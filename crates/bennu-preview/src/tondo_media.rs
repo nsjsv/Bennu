@@ -1,5 +1,5 @@
 //! Tondo 画的停靠栏音频、视频：封面或画面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
-//! 和 iced 版（`docked_media_panel`）看的是同一份状态：播到哪、在不在放在引擎里，倍速、音量、播完怎么办在媒体设置里。
+//! 播到哪、在不在放在引擎里，倍速、音量、播完怎么办在媒体设置里。
 //! 下面那块先排，剩下的高再给封面按比例放（`Length::Shrink`），窄而矮的格子里也挤不掉播放键。
 
 use std::path::Path;
@@ -38,7 +38,7 @@ use crate::video_track_text::{
     audio_track_label, subtitle_label, video_info_rows, video_summary_facts,
 };
 
-/// 封面最大多大（逻辑像素），和 iced 版一样。
+/// 封面最大多大（逻辑像素）。
 const COVER_MAX_EDGE: f32 = 280.0;
 /// 没有封面时那个音符多大。
 const NO_COVER_ICON_EDGE: f32 = 48.0;
@@ -47,7 +47,7 @@ const INFO_GAP: f32 = 6.0;
 const TRANSPORT_GAP: f32 = 14.0;
 /// 封面和下面那块之间。
 const MEDIA_GAP: f32 = 16.0;
-/// 预览窗口里的音频，和 iced 版一样：四周留白、各块之间的空、多宽起改成并排、进度图和上面那行多高、切换多宽。
+/// 预览窗口里的音频：四周留白、各块之间的空、多宽起改成并排、进度图和上面那行多高、切换多宽。
 const WINDOW_PADDING: f32 = 20.0;
 const SECTION_GAP: f32 = 16.0;
 const SIDE_BY_SIDE_MIN_WIDTH: f32 = 560.0;
@@ -56,11 +56,11 @@ const TIMELINE_PICTURE_HEIGHT: f32 = 88.0;
 const VIEW_SWITCH_WIDTH: f32 = 168.0;
 /// 窄窗口里有歌词时封面最大多大：给歌词留出几句。
 const STACKED_COVER_WITH_LYRICS: f32 = 160.0;
-/// 快进快退一下多少：和 iced 版一样，按着 Shift 走得远。
+/// 快进快退一下多少：按着 Shift 走得远。
 const SHORT_SEEK: Duration = Duration::from_secs(5);
 const LONG_SEEK: Duration = Duration::from_secs(30);
 const VOLUME_STEP: f32 = 0.05;
-/// 小画面最多放大到两倍，再大就糊了（和 iced 版一样）。
+/// 小画面最多放大到两倍，再大就糊了。
 const MAX_VIDEO_UPSCALE: f32 = 2.0;
 /// 探测不到画面尺寸时按 16:9 占位。
 const FALLBACK_VIDEO_SIZE: (f32, f32) = (1280.0, 720.0);
@@ -146,7 +146,7 @@ pub(crate) fn audio_dock<H: PreviewHost>(
     media_stack(artwork, below)
 }
 
-/// 预览窗口里的一首歌，照 iced 版（`audio_preview_panel`）：宽的窗口封面、名字和歌词并排在上，进度和按钮在下；窄的
+/// 预览窗口里的一首歌：宽的窗口封面、名字和歌词并排在上，进度和按钮在下；窄的
 /// 从上往下排，歌词在最下面占满剩下的高。进度条换成波形或声谱图（能点、能拖），上面一行切换两种图。
 pub(crate) fn audio_window<H: PreviewHost>(
     host: &H,
@@ -586,9 +586,7 @@ pub(crate) fn video_window<H: PreviewHost>(
     }
     let playing =
         playback.is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing);
-    let keep = !playing
-        || playback
-            .is_some_and(|playback| playback.seek_drag.is_some() || playback.open_menu.is_some());
+    let keep = !playing || playback.is_some_and(|playback| playback.seek_drag.is_some());
     let bar = container(
         container(window_controls(host, details, playback))
             .padding(BAR_PADDING)
@@ -600,7 +598,7 @@ pub(crate) fn video_window<H: PreviewHost>(
     .padding(BAR_MARGIN)
     .align_x(Align::Center)
     .width(fill());
-    // 全屏时（预览窗口全屏，或停靠栏的视频铺满主窗口）停 2 秒就连光标一起藏（和 iced 版一样），窗口里照平常
+    // 全屏时（预览窗口全屏，或停靠栏的视频铺满主窗口）停 2 秒就连光标一起藏，窗口里照平常
     // 停一会儿收条。
     let fullscreen = engine.video_fullscreen.is_some();
     let overlay = hover_overlay(layers(stack).width(fill()).height(fill()), bar)
@@ -728,7 +726,7 @@ fn window_controls<H: PreviewHost>(
             .into(),
         );
     }
-    // 时长不知道时按「已播 + 1 秒」给进度条一个范围，和 iced 版一样。
+    // 时长不知道时按「已播 + 1 秒」给进度条一个范围。
     let total = duration
         .map_or(position.as_secs_f64() + 1.0, |duration| {
             duration.as_secs_f64()
@@ -816,7 +814,7 @@ fn media_key_action<H: PreviewHost>(input: &KeyInput) -> Option<KeyAction<H>> {
     }))
 }
 
-/// 停靠栏里的媒体键：和 iced 版一样，没有信息层（I）；F 是视频全屏，音频没有全屏，交了引擎也不管。
+/// 停靠栏里的媒体键：没有信息层（I）；F 是视频全屏，音频没有全屏，交了引擎也不管。
 fn media_key(input: &KeyInput) -> Option<MediaKeyCommand> {
     let modifiers = input.modifiers;
     if modifiers.ctrl || modifiers.alt || modifiers.logo {
@@ -867,7 +865,7 @@ fn transport_with<H: PreviewHost>(
     transport: Transport,
     progress: Option<Element<H>>,
 ) -> Element<H> {
-    // 时长不知道时按「已播 + 1 秒」给进度条一个范围，和 iced 版一样。
+    // 时长不知道时按「已播 + 1 秒」给进度条一个范围。
     let duration = transport
         .duration
         .map_or(transport.position.as_secs_f64() + 1.0, |duration| {

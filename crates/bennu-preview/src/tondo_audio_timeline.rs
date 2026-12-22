@@ -1,7 +1,6 @@
 //! 音频预览窗口里能点、能拖的进度图（Tondo）：波形是一根根竖条，播过的是强调色；声谱图由调用方用拉满的图片垫在底下
 //! （[`tondo_ui::Fit::Stretch`]），这里只压暗没播的部分、画播放头。按下、拖动发 `AudioPreviewSeekRequested`，松开发
-//! `AudioPreviewSeekCommitted`，和滑杆同一套消息，跳转的节流（松手才起新流）不用另写。照 iced 版
-//! （`audio_timeline.rs`）的样子和手感。
+//! `AudioPreviewSeekCommitted`，和滑杆同一套消息，跳转的节流（松手才起新流）不用另写。
 
 use std::marker::PhantomData;
 use std::sync::Arc;

@@ -8,18 +8,6 @@ const BT709_SDR: VideoColor = VideoColor {
 };
 
 #[test]
-fn shader_parses_and_validates() {
-    let module = naga::front::wgsl::parse_str(include_str!("video.wgsl"))
-        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(include_str!("video.wgsl"))));
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
-    )
-    .validate(&module)
-    .unwrap_or_else(|error| panic!("{error:?}"));
-}
-
-#[test]
 fn software_fallback_converts_nv12_and_p010() {
     // 2×2 的白：亮度 235，色度中点 128。
     let mut nv12 = vec![235; 4];

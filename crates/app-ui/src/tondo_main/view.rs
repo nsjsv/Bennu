@@ -145,7 +145,7 @@ fn rail(shell: &MainShell) -> Element<MainShell> {
         ),
         with_task_indicator(
             shell,
-            // 和 iced 版一样，侧栏放不下（标签多、设备多）时上下滚。
+            // 侧栏放不下（标签多、设备多）时上下滚。
             container(scroll(sidebar::sidebar(shell)))
                 .padding(Edges {
                     left: RAIL_INSET,

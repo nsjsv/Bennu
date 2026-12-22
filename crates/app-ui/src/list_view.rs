@@ -1,4 +1,3 @@
-
 use crate::config::ViewDensityLevel;
 
 pub(crate) use bennu_theme::list_rows::{LIST_OVERSCAN_ROWS, LIST_ROW_HEIGHT};
@@ -6,7 +5,6 @@ pub(crate) use bennu_theme::list_rows::{LIST_OVERSCAN_ROWS, LIST_ROW_HEIGHT};
 /// 属面板 chrome 不随密度缩放;行流构建与渲染共用本常量保证同口径。
 pub(crate) const LIST_GROUP_HEADER_HEIGHT: f32 = 32.0;
 
-mod columns;
 mod search_rows;
 pub(crate) use search_rows::list_snippet_line_height;
 
@@ -47,7 +45,7 @@ mod directory_status_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     #[test]
@@ -75,5 +73,4 @@ mod tests {
         let rows = list_initial_rows(900.0, default_level);
         assert!(rows as f32 * LIST_ROW_HEIGHT >= 900.0 - LIST_HEADER_HEIGHT);
     }
-
 }

@@ -167,7 +167,7 @@ impl PortalShell {
         });
     }
 
-    /// 有了焦点、有过焦点又没了时告诉门户：没固定的预览窗口失焦就关（和 iced 版一样）。
+    /// 有了焦点、有过焦点又没了时告诉门户：没固定的预览窗口失焦就关。
     pub(super) fn preview_window_state(&mut self, state: WindowState) {
         self.preview_window.state = state;
         let Some(window) = self.daemon.preview.engine.preview_window else {
@@ -237,7 +237,7 @@ impl PreviewHost for PortalShell {
         self.preview_picture(handle)
     }
 
-    /// 字号、换行读主程序记住的值，本次会话里改了只当次有效（和 iced 版一样）。
+    /// 字号、换行读主程序记住的值，本次会话里改了只当次有效。
     fn text_view(&self) -> bennu_preview::text_view::TextViewSettings {
         self.daemon.preview.preferences.text_view
     }

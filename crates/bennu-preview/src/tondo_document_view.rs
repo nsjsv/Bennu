@@ -1,8 +1,7 @@
-//! Tondo 画的分页文档（PDF、Office 转出来的 PDF）：和 iced 版（`document_preview_panel`）看的是同一份文档
-//! （[`PagedDocumentPreview`]）。文档管排版（每页多高、在哪、要渲染哪几页）；这里管滚、画看得见的页、把滚到哪报上去
+//! Tondo 画的分页文档（PDF、Office 转出来的 PDF）。文档（[`PagedDocumentPreview`]）管排版（每页多高、在哪、要渲染哪几页）；这里管滚、画看得见的页、把滚到哪报上去
 //! （文档按它决定渲染哪几页），文档自己跳了（翻页、缩放、跳到匹配）就跟着跳。
 //!
-//! 页是白纸（颜色不跟主题，和 iced 版一样），渲染好的页图按页的大小画上去；搜索匹配、当前那处、选中的字按页内比例画成
+//! 页是白纸（颜色不跟主题），渲染好的页图按页的大小画上去；搜索匹配、当前那处、选中的字按页内比例画成
 //! 半透明色块。按下、拖、双击换成页内比例交给文档（拖选、选词）；键盘：PageUp/PageDown/Home/End 翻页，+/-/0 缩放，
 //! Ctrl+滚轮缩放，Ctrl+F 搜索、F3 下一处、Ctrl+C 复制。
 
@@ -114,7 +113,7 @@ fn active<H: PreviewHost>(host: &H) -> Option<&PagedDocumentPreview> {
 }
 
 fn mark_color(kind: PageMarkKind) -> Color {
-    // 和 iced 版一样：匹配黄、当前那处橙、选中蓝，都半透明，盖在字上还看得清字。纸是白的，颜色不跟主题走。
+    // 匹配黄、当前那处橙、选中蓝，都半透明，盖在字上还看得清字。纸是白的，颜色不跟主题走。
     match kind {
         PageMarkKind::Match => Color::rgba(1.0, 0.84, 0.0, 0.35),
         PageMarkKind::CurrentMatch => Color::rgba(1.0, 0.55, 0.0, 0.55),

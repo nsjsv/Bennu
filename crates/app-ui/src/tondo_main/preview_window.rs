@@ -176,7 +176,7 @@ impl MainShell {
         ));
     }
 
-    /// 有了焦点、有过焦点又没了时告诉状态机：没固定的预览窗口失焦就关（和 iced 版一样）。
+    /// 有了焦点、有过焦点又没了时告诉状态机：没固定的预览窗口失焦就关。
     pub(super) fn preview_window_state(&mut self, state: WindowState) {
         self.preview_window.state = state;
         let Some(window) = self.browser.preview_engine.preview_window else {

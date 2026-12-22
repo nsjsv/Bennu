@@ -23,7 +23,7 @@ use crate::tondo_theme::tag_dot;
 /// 颜色那一排和下面标签行的圆点对齐（逻辑像素）：离左边多远、图标那一格多宽。
 const INSET: f32 = 16.0;
 const ICON: f32 = 20.0;
-/// 一簇最多几个点（和 iced 版一样）。
+/// 一簇最多几个点。
 const CLUSTER_DOTS: usize = 3;
 /// 颜色那一排一个颜色点的范围多大。
 const COLOR_BUTTON: f32 = 28.0;

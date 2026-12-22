@@ -247,6 +247,3 @@ fn open_with_error_with_fallback(fallback_error: Option<&str>, open_with_error: 
         None => open_with_error.to_owned(),
     }
 }
-
-#[cfg(test)]
-mod tests {}

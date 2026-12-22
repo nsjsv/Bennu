@@ -7,8 +7,8 @@ use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
 use crate::task::{PortalTask, Task};
-use file_core::{DirectoryEntry, FileKind};
 use bennu_ui_types::window;
+use file_core::{DirectoryEntry, FileKind};
 
 use bennu_preview::commands::preview::original_image_preview_command;
 use bennu_preview::document_preview::DocumentPreviewMessage;
@@ -353,14 +353,6 @@ impl PreviewHost {
                     .accept_animated_image_preview_loaded(path, generation, outcome)
                     .1,
             ),
-            // SQLite 表格列宽拖拽起点：横坐标来自宿主指针簿记（主软件
-            // cursor_position.x 的预览对应物；引擎不持有宿主输入）。
-            PreviewMessage::SqliteTablesResizeStarted => {
-                match self.preview_window_pointer.get().map(|point| point.x) {
-                    Some(x) => Task::preview(self.engine.start_sqlite_tables_resize_drag(x)),
-                    None => Task::none(),
-                }
-            }
             PreviewMessage::DocumentPreview(inner) => self.route_document_preview_message(inner),
             // 图片缩放/平移/重置：面板事件直达引擎（主软件
             // update_preview_image_viewport 的转发）。

@@ -296,7 +296,7 @@ fn ctrl_a_selects_from_the_start_to_the_end_of_the_file() {
     viewer.press(100.0, y);
     viewer.release(100.0, y);
     let selected = viewer.ctrl("a").primary.expect("全选写主选区");
-    // 和 iced 版拼出来的一样：最后的换行后面没有行，不带。
+    // 最后的换行后面没有行，不带。
     assert_eq!(selected, "line 0\nline 1\nline 2");
 }
 

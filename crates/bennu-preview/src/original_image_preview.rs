@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
+use bennu_ui_types::image;
 use file_core::{ImageKind, RasterSource};
-use bennu_ui_types::image as iced_image;
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize, SvgInfo, SvgView};
 use sandboxed_decoding::{
     DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession,
@@ -65,8 +65,8 @@ pub(crate) async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeE
 #[derive(Debug, Clone)]
 pub enum OriginalImagePreview {
     Raster {
-        raster_handle: iced_image::Handle,
-        placeholder_handle: iced_image::Handle,
+        raster_handle: image::Handle,
+        placeholder_handle: image::Handle,
         /// 转正后的原图大小；解出来的像素可能小一些（`pixel_width`）。
         width: u32,
         height: u32,
@@ -75,7 +75,7 @@ pub enum OriginalImagePreview {
     },
     Svg {
         /// 整张按屏幕大小渲染的那张；放大到超过它时再按需渲染看得见的部分（`session`）。
-        base_handle: iced_image::Handle,
+        base_handle: image::Handle,
         base_pixel_width: u32,
         info: SvgInfo,
         session: SharedSvgSession,
@@ -100,7 +100,7 @@ pub(crate) async fn load_original_image_preview(
     path: PathBuf,
     bound: DecodeBound,
     cancellation: CancellationToken,
-    placeholder_handle: Option<iced_image::Handle>,
+    placeholder_handle: Option<image::Handle>,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Result<OriginalImagePreview, String> {
     // 三处都先看取消：取消和别的分支同时就绪时，取消了的加载不再往下解码、不报解码错误。
@@ -151,7 +151,7 @@ pub(crate) async fn load_original_image_preview(
 fn finish_original_preview(
     path: &Path,
     decoded: DecodedImage,
-    placeholder_handle: Option<iced_image::Handle>,
+    placeholder_handle: Option<image::Handle>,
     thumbnail: Option<(PreviewThumbnailStore, thumbnails::ThumbnailSourceMetadata)>,
 ) -> OriginalImagePreview {
     let (width, height) = (decoded.width, decoded.height);
@@ -176,7 +176,7 @@ fn finish_original_preview(
     let placeholder_handle = placeholder_handle.unwrap_or_else(|| placeholder(&raster));
     OriginalImagePreview::Raster {
         pixel_width: raster.width(),
-        raster_handle: iced_image::Handle::from_rgba(
+        raster_handle: image::Handle::from_rgba(
             raster.width(),
             raster.height(),
             raster.into_bytes(),
@@ -188,7 +188,7 @@ fn finish_original_preview(
     }
 }
 
-fn placeholder(raster: &RgbaPixels) -> iced_image::Handle {
+fn placeholder(raster: &RgbaPixels) -> image::Handle {
     let (width, height) = DecodeBound::within(
         ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
         ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
@@ -201,7 +201,7 @@ fn placeholder(raster: &RgbaPixels) -> iced_image::Handle {
     )
     .expect("RgbaPixels always holds width × height × 4 bytes");
     let small = ::image::imageops::thumbnail(&view, width, height);
-    iced_image::Handle::from_rgba(small.width(), small.height(), small.into_raw())
+    image::Handle::from_rgba(small.width(), small.height(), small.into_raw())
 }
 
 /// SVG 在解码进程里解析一次、留着；先按屏幕大小（`bound`，小图也放大到它）渲染整张。
@@ -232,7 +232,7 @@ async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalIma
     let base = session.render(whole, pixels).await.map_err(failed)?;
     Ok(OriginalImagePreview::Svg {
         base_pixel_width: base.width(),
-        base_handle: iced_image::Handle::from_rgba(base.width(), base.height(), base.into_bytes()),
+        base_handle: image::Handle::from_rgba(base.width(), base.height(), base.into_bytes()),
         info,
         session: SharedSvgSession(Arc::new(tokio::sync::Mutex::new(session))),
     })
@@ -288,16 +288,13 @@ mod tests {
         assert_eq!((width, height), (3, 2));
         assert!(matches!(
             raster_handle,
-            iced_image::Handle::Rgba {
+            image::Handle::Rgba {
                 width: 3,
                 height: 2,
                 ..
             }
         ));
-        assert!(matches!(
-            placeholder_handle,
-            iced_image::Handle::Rgba { .. }
-        ));
+        assert!(matches!(placeholder_handle, image::Handle::Rgba { .. }));
     }
 
     /// 原图解出来时顺带存预览档位缩略图：之后只读缓存就能拿到，不用再解一遍。
@@ -346,7 +343,7 @@ mod tests {
         ::image::RgbaImage::from_pixel(3, 2, ::image::Rgba([1, 2, 3, 255]))
             .save_with_format(&path, ::image::ImageFormat::Png)
             .unwrap();
-        let placeholder_handle = iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
+        let placeholder_handle = image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
         let placeholder_id = placeholder_handle.id();
 
         let preview = load_original_image_preview(
@@ -419,7 +416,7 @@ mod tests {
         };
         assert_eq!((info.width, info.height), (7.0, 5.0));
         assert!(info.has_intrinsic_size);
-        assert!(matches!(base_handle, iced_image::Handle::Rgba { .. }));
+        assert!(matches!(base_handle, image::Handle::Rgba { .. }));
 
         let no_size_path = directory.path().join("viewbox-only.svg");
         std::fs::write(
@@ -520,7 +517,7 @@ mod tests {
 
         assert_eq!((width, height), (2, 4));
         let (placeholder_width, placeholder_height) = match placeholder_handle {
-            iced_image::Handle::Rgba { width, height, .. } => (width, height),
+            image::Handle::Rgba { width, height, .. } => (width, height),
             _ => panic!("decoded placeholder must be an RGBA handle"),
         };
         assert!(placeholder_height > placeholder_width);
@@ -639,9 +636,9 @@ mod tests {
         };
 
         assert_eq!((width, height), (WIDTH, HEIGHT));
-        assert!(matches!(raster_handle, iced_image::Handle::Rgba { .. }));
+        assert!(matches!(raster_handle, image::Handle::Rgba { .. }));
         let (placeholder_width, placeholder_height) = match placeholder_handle {
-            iced_image::Handle::Rgba { width, height, .. } => (width, height),
+            image::Handle::Rgba { width, height, .. } => (width, height),
             _ => panic!("decoded placeholder must be an RGBA handle"),
         };
         assert!(placeholder_width <= ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE);

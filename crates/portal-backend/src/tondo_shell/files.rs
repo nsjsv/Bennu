@@ -330,7 +330,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
     .on_shown(shown(portal))
 }
 
-/// 大图的图标；标签圆点叠在右上角（名字是居中的，旁边放不下，和 iced 版一样）。
+/// 大图的图标；标签圆点叠在右上角（名字是居中的，旁边放不下）。
 fn grid_icon(
     shell: &PortalShell,
     session: &PickerSession,

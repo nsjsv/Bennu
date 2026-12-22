@@ -65,8 +65,3 @@ pub fn invalid_entry_name_label(reason: InvalidEntryName) -> String {
         InvalidEntryName::ContainsNul => tr!("Contains NUL"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-
-}

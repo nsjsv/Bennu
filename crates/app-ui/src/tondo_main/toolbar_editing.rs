@@ -318,7 +318,7 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
         .on_change(|shell: &mut MainShell, filter| {
             editing_message(shell, ToolbarEditingMessage::FilterChanged(filter));
         })
-        // 筛选框吃掉的 Esc 照样一层层退（和 iced 版一样）：状态机认的是这个键，照它按下时那样交过去。
+        // 筛选框吃掉的 Esc 照样一层层退：状态机认的是这个键，照它按下时那样交过去。
         .on_cancel(|shell: &mut MainShell| {
             let escape =
                 bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Escape);
@@ -329,7 +329,7 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
             });
         })
         .width(fill());
-    // 恢复默认：同一颗按钮两段式，第一次变红待确认，再点一次才恢复（和 iced 版一样）。
+    // 恢复默认：同一颗按钮两段式，第一次变红待确认，再点一次才恢复。
     let reset = if editing.reset_confirmation {
         button(tr!("Click Again to Reset"))
             .style(ButtonStyle::Danger)

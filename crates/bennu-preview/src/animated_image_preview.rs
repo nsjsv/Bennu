@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_localization::tr;
-use bennu_ui_types::image as iced_image;
+use bennu_ui_types::image;
 use futures::channel::mpsc::Sender as IcedSender;
 use futures::{SinkExt, Stream};
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
@@ -20,7 +20,7 @@ pub struct AnimatedImageFrame {
     pub generation: u64,
     pub position: Duration,
     pub delay: Duration,
-    pub handle: iced_image::Handle,
+    pub handle: image::Handle,
     pub width: u32,
     pub height: u32,
 }
@@ -28,8 +28,8 @@ pub struct AnimatedImageFrame {
 #[derive(Debug, Clone)]
 pub struct AnimatedImagePreview {
     path: PathBuf,
-    current_frame: iced_image::Handle,
-    previous_frame: Option<iced_image::Handle>,
+    current_frame: image::Handle,
+    previous_frame: Option<image::Handle>,
     generation: u64,
     position: Duration,
     stream_start_position: Duration,
@@ -91,11 +91,11 @@ impl AnimatedImagePreview {
         self.height
     }
 
-    pub(crate) fn current_frame_handle(&self) -> &iced_image::Handle {
+    pub(crate) fn current_frame_handle(&self) -> &image::Handle {
         &self.current_frame
     }
 
-    pub(crate) fn previous_frame_handle(&self) -> Option<&iced_image::Handle> {
+    pub(crate) fn previous_frame_handle(&self) -> Option<&image::Handle> {
         self.previous_frame.as_ref()
     }
 
@@ -197,7 +197,7 @@ impl AnimatedImageFrame {
             generation,
             position: frame.position,
             delay: frame.delay,
-            handle: iced_image::Handle::from_rgba(width, height, frame.pixels.into_bytes()),
+            handle: image::Handle::from_rgba(width, height, frame.pixels.into_bytes()),
             width,
             height,
         }
@@ -334,7 +334,7 @@ mod tests {
             generation: 1,
             position: Duration::from_millis(40),
             delay: Duration::from_millis(30),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         };
@@ -352,7 +352,7 @@ mod tests {
             generation: 1,
             position: Duration::ZERO,
             delay: Duration::from_millis(20),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         };

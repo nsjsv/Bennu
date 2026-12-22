@@ -1,7 +1,4 @@
-//! 预览窗口机械：窗口设置、尺寸档位常量与开/关/适配状态机，自 app-ui
-//! 的 app/windows.rs 预览分支迁入（iced window Task 与宿主无关，任务
-//! design.md「窗口命令由引擎直接产出」）。宿主侧窗口管理（焦点簿记、
-//! 最大化观测、滚动条视口回收、Escape 路由）留在宿主转发层。
+//! 预览窗口：多大、开、关、按画面和屏幕收放。焦点和 Esc 归宿主。
 
 use std::path::{Path, PathBuf};
 
@@ -12,10 +9,7 @@ use bennu_ui_types::Size;
 
 use super::PreviewEngine;
 use crate::commands::preview::measure_preview_display_command;
-use crate::preview::{
-    DisplayMetrics, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState,
-    PreviewWindowProfile, PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION,
-};
+use crate::preview::{DisplayMetrics, PreviewSize, PreviewState, PreviewWindowProfile};
 use crate::preview_message::PreviewMessage;
 
 const DEFAULT_PREVIEW_WIDTH: f32 = 720.0;
@@ -202,16 +196,6 @@ pub fn preview_size_matches(actual: PreviewSize, expected: PreviewSize) -> bool 
         && (actual.height - expected.height).abs() <= PREVIEW_RESIZE_MATCH_TOLERANCE
 }
 
-fn preview_window_initial_controls_command(generation: u64) -> Task<PreviewMessage> {
-    Task::perform(
-        async move {
-            tokio::time::sleep(PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION).await;
-            generation
-        },
-        PreviewMessage::PreviewWindowInitialControlsElapsed,
-    )
-}
-
 impl PreviewEngine {
     /// 呈现/聚焦预览窗口，这一档按默认尺寸。宿主焦点簿记不归引擎所有，窗口呈现时随任务
     /// 发出 [`PreviewMessage::PreviewWindowPresented`]，由宿主的消息处理者认领。
@@ -282,20 +266,15 @@ impl PreviewEngine {
         let (window, focus) = match self.preview_window {
             Some(window) => (window, focus_window(window)),
             None => {
-                self.preview_window_pointer_y = None;
                 let window = Id::unique();
                 self.preview_window = Some(window);
                 (window, Task::none())
             }
         };
-        // 新开窗口时上面先清了指针位置：底部控件按新窗口重算，不沿用旧窗口的指针。
-        self.reset_preview_window_bottom_controls();
-        let initial_controls = self.start_preview_window_initial_controls();
         (
             window,
             Task::batch([
                 focus,
-                initial_controls,
                 measure_preview_display_command(),
                 Task::done(PreviewMessage::PreviewWindowPresented(window)),
             ]),
@@ -328,43 +307,6 @@ impl PreviewEngine {
         self.pending_preview_resize = Some(fitted);
     }
 
-    pub(super) fn preview_window_has_bottom_media_controls(&self) -> bool {
-        match self.preview.as_ref() {
-            Some(PreviewState::Ready(PreviewContent::Video { .. })) => true,
-            // 缩略图占位时还不知道原图多大，缩放控件等原图到了才有。
-            Some(PreviewState::Ready(PreviewContent::Image(content))) => {
-                !matches!(content, ImagePreviewContent::Thumbnail { .. })
-            }
-            Some(PreviewState::Ready(PreviewContent::AnimatedImage(preview))) => {
-                preview.playback_duration().is_some()
-            }
-            _ => false,
-        }
-    }
-
-    fn reset_preview_window_bottom_controls(&mut self) {
-        self.preview_window_bottom_controls.reset_hidden();
-        self.refresh_preview_window_bottom_controls();
-    }
-
-    pub fn refresh_preview_window_bottom_controls(&mut self) {
-        // 全屏时控件按「鼠标动没动」显隐（video_fullscreen），不按指针在不在底部。
-        if self.video_fullscreen.is_some() {
-            return;
-        }
-        if !self.preview_window_has_bottom_media_controls() {
-            self.preview_window_bottom_controls.reset_hidden();
-            return;
-        }
-
-        // 指针 y 是窗口坐标；底部控制条贴着内容区底边，换算到内容区坐标。
-        if let Some(pointer_y) = self.preview_window_pointer_y {
-            let panel_height = self.preview_size.height;
-            self.preview_window_bottom_controls
-                .update_for_bottom_cursor_y(pointer_y - HEADER_BAR_HEIGHT, panel_height);
-        }
-    }
-
     pub(crate) fn fit_preview_window_to_video_frame(
         &mut self,
         width: u32,
@@ -381,36 +323,6 @@ impl PreviewEngine {
         .1
     }
 
-    /// 刚打开时把视频底部控制条亮一会儿，再自动淡出。
-    pub fn start_preview_window_initial_controls(&mut self) -> Task<PreviewMessage> {
-        self.cancel_preview_window_initial_controls_hide();
-        if !self.preview_window_has_bottom_media_controls() {
-            self.preview_window_bottom_controls.reset_hidden();
-            return Task::none();
-        }
-        self.preview_window_bottom_controls.start_reveal();
-        preview_window_initial_controls_command(self.preview_window_initial_controls_generation)
-    }
-
-    pub(crate) fn cancel_preview_window_initial_controls_hide(&mut self) {
-        self.preview_window_initial_controls_generation = self
-            .preview_window_initial_controls_generation
-            .wrapping_add(1);
-    }
-
-    pub fn hide_preview_window_initial_controls(&mut self, generation: u64) {
-        if generation != self.preview_window_initial_controls_generation {
-            return;
-        }
-        if !self.preview_window_has_bottom_media_controls() {
-            self.preview_window_bottom_controls.reset_hidden();
-        } else if self.preview_window_pointer_y.is_some() {
-            self.refresh_preview_window_bottom_controls();
-        } else {
-            self.preview_window_bottom_controls.start_hide();
-        }
-    }
-
     /// 关闭预览窗口会话：复位固定/清理内容/复位 chrome 后取走窗口。
     /// 返回被关闭的窗口 id（None = 本就没有窗口，状态复位照常执行），
     /// 宿主用它完成焦点与滚动条视口的收尾。
@@ -422,18 +334,14 @@ impl PreviewEngine {
         self.dismiss_preview_window()
     }
 
-    /// 窗口自己的状态复位（固定、信息层、窗口全屏、底部控件），取走窗口；内容归调用方处理。
+    /// 窗口自己的状态复位（固定、信息层、窗口全屏），取走窗口；内容归调用方处理。
     pub(super) fn dismiss_preview_window(&mut self) -> Option<Id> {
         self.preview_window_pinned = false;
         self.image_info_visible = false;
         if self.video_fullscreen == Some(super::video_fullscreen::VideoFullscreen::PreviewWindow) {
             self.video_fullscreen = None;
-            self.fullscreen_idle = super::video_fullscreen::FullscreenIdle::default();
         }
         self.pending_preview_resize = None;
-        self.preview_window_pointer_y = None;
-        self.cancel_preview_window_initial_controls_hide();
-        self.preview_window_bottom_controls.reset_hidden();
         self.preview_window.take()
     }
 

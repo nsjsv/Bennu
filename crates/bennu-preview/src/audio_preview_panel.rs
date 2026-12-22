@@ -1,17 +1,11 @@
-//! 音频预览面板。够宽时左右分栏（左封面 + 歌曲信息，歌词在右），不够宽时上下排；
-//! 底部整宽是进度区、时间和控件。外面包一层媒体键盘壳（回车、方向键）。
-
+//! 音频预览里的字和按钮的状态。
 
 use bennu_localization::tr;
-
 
 use crate::audio_preview::AudioStreamFacts;
 use crate::audio_track_text::{fact_line, stream_facts};
 use crate::formatting::format_file_size;
-use crate::preview::{
-    AudioPreviewPlayback,
-    AudioPreviewPlaybackStatus,
-};
+use crate::preview::{AudioPreviewPlayback, AudioPreviewPlaybackStatus};
 use crate::preview_config::MediaEndAction;
 
 pub(crate) fn file_summary(stream: &AudioStreamFacts, len: u64) -> String {
@@ -52,4 +46,3 @@ pub(crate) fn audio_end_action_label(action: MediaEndAction) -> String {
         MediaEndAction::Next => tr!("Play Next Track"),
     }
 }
-

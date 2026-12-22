@@ -571,7 +571,6 @@ impl FileBrowser {
                 height,
             );
             preview_engine.preview_size = resized_size;
-            preview_engine.refresh_preview_window_bottom_controls();
             tracing::debug!(
                 target: "app_ui::preview",
                 window = ?window,

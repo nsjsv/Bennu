@@ -174,7 +174,7 @@ fn address_path(
             .size(14.0)
             .tone(Tone::Faint)
     };
-    // 和 iced 版一样：放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 `CRUMB_FLOOR`；缩到底还放不下
+    // 放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 `CRUMB_FLOOR`；缩到底还放不下
     // 就横着滚（滚轮上下转也是），换了文件夹滑到最右，露出现在在的那一段。主目录画成小房子，不缩。点段和段之外的
     // 空白处改成输入框。
     let crumb = |segment: BreadcrumbSegment| -> Element<PortalShell> {

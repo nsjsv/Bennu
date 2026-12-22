@@ -340,7 +340,7 @@ async fn load_preview_leaves_other_text_files_without_a_table() {
     assert!(opened.table.is_none());
 }
 
-/// 仓库里自带的字体（iced 的界面字体）。
+/// 仓库里自带的字体。
 const SAMPLE_FONT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../tondo/test-data/fonts/FiraSans-Regular.ttf"

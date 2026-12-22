@@ -2,8 +2,8 @@
 //! （`file_core::tags`），这里只管怎么画；主程序和选择窗共用。
 
 use bennu_localization::tr;
-use file_core::TagColor;
 use bennu_theme::{AppearanceMode, UiColorRoles};
+use file_core::TagColor;
 use tondo::Color;
 
 /// 名字旁边最多这么多个圆点；再多就少画一个、换成「+N」，看得出还有（全部在信息面板、标签列里看）。
@@ -33,8 +33,7 @@ impl TagColorLook for TagColor {
     }
 }
 
-/// 标签色的 0xRRGGBB：亮色背景上压暗一点、暗色背景上提亮一点，小圆点在两种背景上都分得清。iced 和 Tondo 的窗口
-/// 都按它画。
+/// 标签色的 0xRRGGBB：亮色背景上压暗一点、暗色背景上提亮一点，小圆点在两种背景上都分得清。
 pub fn tag_rgb(color: TagColor, dark: bool) -> u32 {
     match (color, dark) {
         (TagColor::Red, false) => 0xE5484D,

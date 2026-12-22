@@ -64,12 +64,3 @@ fn file_operation_event_message(event: FileOperationEvent) -> Message {
         },
     }
 }
-
-#[cfg(test)]
-mod tests {
-    
-
-    
-    
-
-}

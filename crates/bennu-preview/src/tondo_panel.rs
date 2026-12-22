@@ -1,5 +1,4 @@
-//! Tondo 画的预览面板（主窗口右边停靠栏里那一格）。和 iced 版（`docked_preview_panel`）看的是同一份状态
-//! （[`PreviewEngine`]），按种类一样样搬过来。见 `.trellis/tasks/12-14-tondo-preview-window/design.md` 第 2 步。
+//! Tondo 画的预览面板（主窗口右边停靠栏里那一格），和预览窗口顶栏下面那块。状态在 [`PreviewEngine`]。
 //!
 //! 预览要宿主给的东西（图标的缓存、往状态机交消息）经 [`PreviewHost`] 拿：主窗口、以后的文件选择门户各自实现。
 
@@ -76,12 +75,12 @@ const SPINNER_EDGE: f32 = 28.0;
 /// 说明折行的最大宽度：太宽的一行读起来累。
 const MAX_TEXT_WIDTH: f32 = 420.0;
 const GAP: f32 = 8.0;
-/// 字体样张四周留的边：和 iced 版一样。
+/// 字体样张四周留的边。
 const FONT_PADDING: f32 = 16.0;
 /// 内容到了从底色淡入：和「加载中」同一种淡法，只是不等。
 const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
-/// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次（和 iced 版一样）。
-/// 预览窗口里图片下面那条缩放条：外面留多少、里面留多少、百分比那格多宽（和 iced 版一样）。
+/// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次。
+/// 预览窗口里图片下面那条缩放条：外面留多少、里面留多少、百分比那格多宽。
 const ZOOM_BAR_MARGIN: f32 = 16.0;
 const ZOOM_BAR_PADDING: f32 = 6.0;
 const ZOOM_PERCENT_WIDTH: f32 = 52.0;
@@ -237,7 +236,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
     Element::from(delayed(body, ARRIVE_AT_ONCE)).key(key)
 }
 
-/// 一张图：整张放进面板正中（小图也放大，和 iced 版一样），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
+/// 一张图：整张放进面板正中（小图也放大），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
 /// 垫棋盘格。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张
 /// 半透明叠在一起边缘会变深。
 fn image_media<H: PreviewHost>(
@@ -324,7 +323,7 @@ fn image_media<H: PreviewHost>(
 }
 
 /// 预览窗口里的图：黑底（照 Apple 的照片、预览），I 打开的信息层在左上角；指针一动底部浮出缩放条（缩小、百分比、
-/// 放大、1:1 和整张来回切、信息），停一会儿淡掉。和 iced 版一样，缩略图（原图还没读好）没有缩放条。
+/// 放大、1:1 和整张来回切、信息），停一会儿淡掉。缩略图（原图还没读好）没有缩放条。
 fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Element<H> {
     let engine = host.preview_engine();
     let view = engine.image_view(PreviewLoadSurface::StandaloneWindow);
@@ -408,7 +407,7 @@ fn zoom_bar<H: PreviewHost>(host: &H, percent: f32, info_shown: bool) -> Element
 }
 
 /// 点过图片以后按的键：+/-/0/1 缩放、整张、1:1，←/→ 上一张、下一张，窗口里 I 开关信息层；带 Ctrl、Alt、Super 的
-/// 不管。和 iced 版的 `docked_image_keys` 一样，侧边没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
+/// 不管。侧边没有信息层，I 不接——不然在侧边按 I 会悄悄改掉窗口的开关。
 fn image_key(surface: PreviewLoadSurface, input: &KeyInput) -> Option<PreviewMessage> {
     let modifiers = input.modifiers;
     if modifiers.ctrl || modifiers.alt || modifiers.logo {
@@ -460,7 +459,7 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
     }
 }
 
-/// 渲染好的 Markdown：搜索条在上面，下面一篇可以滚、可以选字复制。和 iced 版一样，焦点在文章里时 Esc 关搜索条，
+/// 渲染好的 Markdown：搜索条在上面，下面一篇可以滚、可以选字复制。焦点在文章里时 Esc 关搜索条，
 /// F3 / Shift+F3、Ctrl+F 是查找。
 fn rendered_markdown<H: PreviewHost>(
     host: &H,
@@ -536,7 +535,7 @@ fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
     .into()
 }
 
-/// 分页文档：搜索开着时搜索条在上面，下面是能滚的页。停靠栏里和 iced 版一样没有缩放、页码浮条（键盘照旧）。
+/// 分页文档：搜索开着时搜索条在上面，下面是能滚的页。停靠栏里没有缩放、页码浮条（键盘照旧）。
 fn paged_document<H: PreviewHost>(
     host: &H,
     surface: PreviewLoadSurface,

@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::engine::{default_preview_size, PreviewEngine, PreviewEngineConfig};
-use crate::preview::VideoMenu;
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::{
     AudioTrack, VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
@@ -328,28 +327,13 @@ fn audio_content_opens_its_own_playback_and_window() {
 }
 
 #[test]
-fn the_default_audio_track_is_chosen_and_menus_toggle_and_close() {
+fn the_default_audio_track_plays_until_another_is_chosen() {
     let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 3);
     // details() 把第 0 条标成默认。
     assert_eq!(playback(&engine).audio_track, 0);
 
-    drop(engine.toggle_video_menu(VideoMenu::Audio));
-    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Audio));
-    drop(engine.toggle_video_menu(VideoMenu::Subtitles));
-    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Subtitles));
-    drop(engine.toggle_video_menu(VideoMenu::Subtitles));
-    assert_eq!(playback(&engine).open_menu, None);
-
-    drop(engine.toggle_video_menu(VideoMenu::Audio));
     drop(engine.select_video_audio_track(2));
     assert_eq!(playback(&engine).audio_track, 2);
-    assert_eq!(playback(&engine).open_menu, None);
-
-    // 菜单开着时点画面只关菜单，不算一次单击。
-    drop(engine.toggle_video_menu(VideoMenu::Audio));
-    drop(engine.video_surface_pressed());
-    assert_eq!(playback(&engine).open_menu, None);
-    assert_eq!(playback(&engine).pending_click, None);
 }
 
 #[test]
@@ -491,13 +475,10 @@ fn speed_menu_and_keys_share_one_speed() {
     use crate::preview_message::MediaKeyCommand;
 
     let (mut engine, _) = opened(PreviewLoadSurface::StandaloneWindow, 1);
-    assert!(engine.handle(PreviewMessage::MediaSpeedMenuToggled).is_ok());
-    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Speed));
     let quicker = PlaybackSpeed::STEPS[4];
     assert!(engine
         .handle(PreviewMessage::MediaSpeedSelected(quicker))
         .is_ok());
-    assert_eq!(playback(&engine).open_menu, None);
     assert_eq!(engine.media_settings.speed, quicker);
 
     drop(engine.handle_media_key(MediaKeyCommand::SpeedUp));

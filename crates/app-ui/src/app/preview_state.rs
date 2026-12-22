@@ -24,7 +24,6 @@ mod folder;
 mod image_viewport;
 mod original_image;
 mod remote_cache;
-mod sqlite;
 #[cfg(test)]
 mod tests;
 
@@ -59,7 +58,9 @@ impl FileBrowser {
             PreviewMessage::FileSizeMeasured(measured) => {
                 match self.preview_engine.accept_file_size(measured) {
                     None => Task::none(),
-                    Some(SizeCheck::TooLarge(task)) => crate::task::Task::preview(task.map(Message::Preview)),
+                    Some(SizeCheck::TooLarge(task)) => {
+                        crate::task::Task::preview(task.map(Message::Preview))
+                    }
                     Some(SizeCheck::Fits {
                         path,
                         classification,
@@ -69,7 +70,6 @@ impl FileBrowser {
             PreviewMessage::DocumentPreview(message) => {
                 self.handle_document_preview_message(message)
             }
-            PreviewMessage::SqliteTablesResizeStarted => self.start_sqlite_tables_resize_drag(),
             PreviewMessage::RemotePreviewCache(message) => {
                 self.accept_remote_preview_cache_message(message)
             }
@@ -79,10 +79,11 @@ impl FileBrowser {
             PreviewMessage::OriginalImagePreviewLoaded(path, generation, outcome) => {
                 self.accept_original_image_preview(path, generation, outcome)
             }
-            PreviewMessage::ZoomTiles(message) => crate::task::Task::preview(self
-                .preview_engine
-                .update_zoom_tiles(message)
-                .map(Message::Preview)),
+            PreviewMessage::ZoomTiles(message) => crate::task::Task::preview(
+                self.preview_engine
+                    .update_zoom_tiles(message)
+                    .map(Message::Preview),
+            ),
             PreviewMessage::RetryImagePreview(path) => self.retry_image_preview(path),
             PreviewMessage::PreviewImageViewport(surface, message) => {
                 self.update_preview_image_viewport(surface, message)

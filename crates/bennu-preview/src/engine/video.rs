@@ -52,11 +52,11 @@ impl super::PreviewEngine {
             _ => VideoOpening::Play,
         };
         self.video_preview = Some(playback);
-        // 先接上全屏：独立窗口还没开时新窗口直接以全屏打开。
-        let fullscreen = match queued.and_then(|queued| queued.fullscreen) {
-            Some(fullscreen) => self.continue_video_fullscreen(fullscreen),
-            None => Task::none(),
-        };
+        // 「播下一个」接着全屏：独立窗口还没开时直接以全屏打开；铺满主窗口的本来就还在全屏（宿主看
+        // `keeps_video_fullscreen`，加载下一个的空当不退回去）。
+        if let Some(fullscreen) = queued.and_then(|queued| queued.fullscreen) {
+            self.video_fullscreen = Some(fullscreen);
+        }
         // 独立窗口按画面比例开好，第一帧到了不再跳一下。
         let window = match &details.probe.video {
             Some(video) if self.preview_load_surface == PreviewLoadSurface::StandaloneWindow => {
@@ -67,7 +67,6 @@ impl super::PreviewEngine {
         };
         Task::batch([
             window,
-            fullscreen,
             measure_video_display_command(path.to_path_buf()),
             self.choose_default_video_tracks(details),
         ])
@@ -136,12 +135,14 @@ impl super::PreviewEngine {
     }
 
     /// 拖进度条：第一下停掉解码和声音，之后每个位置解一张关键帧（同时只解一张）。
-    pub(crate) fn seek_video_preview_playback(&mut self, position_seconds: f32) -> Task<PreviewMessage> {
+    pub(crate) fn seek_video_preview_playback(
+        &mut self,
+        position_seconds: f32,
+    ) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
         if playback.seek_drag.is_none() {
-            playback.open_menu = None;
             playback.seek_drag = Some(VideoSeekDrag {
                 resume_after: playback.status == VideoPreviewPlaybackStatus::Playing,
             });
@@ -194,14 +195,20 @@ impl super::PreviewEngine {
         self.start_video_segment(target, status)
     }
 
-    pub(crate) fn accept_video_preview_frame(&mut self, frame: VideoPreviewFrame) -> Task<PreviewMessage> {
+    pub(crate) fn accept_video_preview_frame(
+        &mut self,
+        frame: VideoPreviewFrame,
+    ) -> Task<PreviewMessage> {
         if !self.video_preview_matches(&frame.path, frame.generation) {
             return Task::none();
         }
         self.show_video_picture(frame)
     }
 
-    pub(crate) fn accept_video_preview_still(&mut self, frame: VideoPreviewFrame) -> Task<PreviewMessage> {
+    pub(crate) fn accept_video_preview_still(
+        &mut self,
+        frame: VideoPreviewFrame,
+    ) -> Task<PreviewMessage> {
         let Some(playback) = self.active_video_preview_mut(&frame.path, frame.generation) else {
             return Task::none();
         };
@@ -337,15 +344,11 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    /// 在画面上按了一下：菜单开着就只是关菜单；已经有一下在等判定就是双击（不切播放），
-    /// 否则等一会儿再算单击。
+    /// 在画面上按了一下：已经有一下在等判定就是双击（不切播放），否则等一会儿再算单击。
     pub(crate) fn video_surface_pressed(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        if playback.open_menu.take().is_some() {
-            return Task::none();
-        }
         if playback.pending_click.take().is_some() {
             return self.toggle_video_fullscreen();
         }

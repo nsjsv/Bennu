@@ -17,10 +17,10 @@ use tondo_ui::{
 
 use crate::pictures::{parse_file_icon, Pictures};
 
-/// 标签圆点多大、隔多远（和 iced 版一样）。
+/// 标签圆点多大、隔多远。
 const TAG_DOT: f32 = 8.0;
 const TAG_DOT_GAP: f32 = 3.0;
-/// 角标里的图标占角标多大（和 iced 版一样）。
+/// 角标里的图标占角标多大。
 const BADGE_ICON_RATIO: f32 = 0.66;
 /// 圆点：一个白的圆，画的时候整个染成标签色。
 const DOT_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#fff"/></svg>"##;

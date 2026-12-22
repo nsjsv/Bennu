@@ -30,8 +30,7 @@ pub(crate) fn focus_window<T: Send + 'static>(window: bennu_ui_types::window::Id
     Task::request(PreviewRequest::FocusWindow(window))
 }
 
-/// 量屏幕：问宿主（[`PreviewRequest::MeasureDisplay`]）。宿主量不了（丢了回话）时是没量到，和 iced 那边找不到
-/// 窗口、量不到屏幕一样。
+/// 量屏幕：问宿主（[`PreviewRequest::MeasureDisplay`]）。宿主量不了（丢了回话）时是没量到。
 pub(crate) fn measure_display() -> Task<Option<crate::preview::DisplayMetrics>> {
     let (reply, answer) = futures::channel::oneshot::channel();
     Task::request(PreviewRequest::MeasureDisplay(reply)).chain(Task::future(async move {
@@ -39,6 +38,3 @@ pub(crate) fn measure_display() -> Task<Option<crate::preview::DisplayMetrics>> 
         answer.await.unwrap_or(None)
     }))
 }
-
-#[cfg(test)]
-mod tests {}

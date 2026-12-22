@@ -1,5 +1,5 @@
-//! Tondo 画的文本查看器：按需读的大文档（几个 GB 也一样）只排看得见的那几行。和 iced 版（`text_preview_viewer`）
-//! 看的是同一份文档（[`TextPreviewDocument`]），行从文档的窗口里拿，窗口外的由引擎按报上去的可见范围补读。
+//! Tondo 画的文本查看器：按需读的大文档（几个 GB 也一样）只排看得见的那几行。行从文档
+//! （[`TextPreviewDocument`]）的窗口里拿，窗口外的由引擎按报上去的可见范围补读。
 //!
 //! 位置见 [`RowPosition`]；滚轮、触控板的手感和滚动区一样（[`Glide`]）。代码按记号上色，颜色跟主题走；行号在左边，
 //! 只在原始行的第一段写，还没数到的先空着。全角文字（汉字、假名）用界面字体，其余等宽。
@@ -37,7 +37,7 @@ use crate::text_preview_viewer::{columns_in_row, selection_text, word_range};
 use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_panel::PreviewHost;
 
-/// 四周留白、行号栏左右的留白、行号栏和正文之间的空（逻辑像素），和 iced 版一样。
+/// 四周留白、行号栏左右的留白、行号栏和正文之间的空（逻辑像素）。
 const PADDING: f32 = 8.0;
 const GUTTER_PADDING: f32 = 8.0;
 const GUTTER_GAP: f32 = 4.0;
@@ -693,7 +693,7 @@ fn match_marks(
     marks
 }
 
-/// 匹配的底色：浅黄，当前那处橙，和 iced 版一样；深色底上淡一点。
+/// 匹配的底色：浅黄，当前那处橙；深色底上淡一点。
 pub(crate) fn match_color(palette: &tondo_ui::Palette, current: bool) -> Color {
     let dark = palette.window.r + palette.window.g + palette.window.b < 1.5;
     match (current, dark) {

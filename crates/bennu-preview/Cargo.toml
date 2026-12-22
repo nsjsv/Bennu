@@ -73,8 +73,5 @@ regex = "1.12.3"
 tracing.workspace = true
 
 [dev-dependencies]
-# 仅测试用：校验视频着色器（wgpu 本来就依赖同一版本的 naga 解析 WGSL）。
-naga = { version = "27.0.3", features = ["wgsl-in"] }
 # 仅测试用：捕获日志事件，断言清理失败被记录。
 tracing-subscriber.workspace = true
-tiny-skia = "0.11"

@@ -21,8 +21,6 @@ pub mod icons;
 pub mod list_rows;
 pub mod measured_text;
 pub mod metrics;
-pub mod pointer_motion;
-pub mod pointer_tracker;
 pub mod scroll_report;
 pub mod segmented_buttons;
 pub mod sidebar_rows;

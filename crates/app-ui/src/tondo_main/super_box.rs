@@ -2,7 +2,7 @@
 //! 命令模式再往下是输出。行、选中、建议都由状态机算好，这里只画；字和按了发的消息和 iced 版一样。
 //!
 //! 键：上下键、回车、Tab、Ctrl+F、Ctrl+S、Ctrl+回车输入框不用，往上交给状态机（[`MainShell::shortcut`]，Tab 在
-//! 框开着时也交）；Esc 输入框自己接，收起框；光标已经在最后时按 → 或 End 收下建议，和 iced 版一样（输入框报上来，
+//! 框开着时也交）；Esc 输入框自己接，收起框；光标已经在最后时按 → 或 End 收下建议（输入框报上来，
 //! 见 `on_past_end`），Ctrl+F 也行。和 iced 版不一样的：建议不是淡淡地接在打的字后面，是框右边一截灰字。
 
 use std::path::Path;
@@ -25,7 +25,7 @@ use crate::super_box::{
     read_history, BoxMode, BoxRow, Exit, FindStatus, NewEntry, RunEnd, RunState, SuperBox, TabList,
 };
 
-/// 框多宽、框里的图标多大（逻辑像素），和 iced 版一样。
+/// 框多宽、框里的图标多大（逻辑像素）。
 const WIDTH: f32 = 560.0;
 const ICON: f32 = 16.0;
 /// 输出不超过这么多行就直接排开，再多就放进这么高的滚动区。跑的时候显示最后这么多行。

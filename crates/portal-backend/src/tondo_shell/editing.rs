@@ -4,8 +4,8 @@
 use bennu_localization::tr;
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::search_marks::{led, marked, snippet_spans};
-use file_core::DirectoryEntry;
 use bennu_ui_types::window;
+use file_core::DirectoryEntry;
 use tondo_ui::{
     button, column, icon_button, menu_item, popover, rich_text, row, separator, text, text_input,
     tooltip, Align, Element, MenuItem, TextSize, Tone,
@@ -85,7 +85,7 @@ pub(super) fn entry_name(
     }
 }
 
-/// 不在改名时的名字：放不下时中间省略（扩展名留着，和 iced 版一样）；是搜索结果时搜到的字加粗，搜到正文的下面多一行
+/// 不在改名时的名字：放不下时中间省略（扩展名留着）；是搜索结果时搜到的字加粗，搜到正文的下面多一行
 /// 灰的摘要（`bennu_tondo::search_marks`，主窗口同一套）。
 fn name_lines(session: &PickerSession, entry: &DirectoryEntry, tone: Tone) -> Element<PortalShell> {
     let label = entry.name().to_string_lossy().into_owned();

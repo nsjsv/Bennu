@@ -1,5 +1,4 @@
-//! YUV 转 RGB、HDR 转普通亮度的参数：公式在 Tondo（`tondo::video`），iced 的着色器（`video.wgsl`）、Tondo 的着色器
-//! 和 CPU 兜底都按它；改公式时三处一起改（删 iced 时这里的 `video.wgsl` 一起删）。
+//! YUV 转 RGB、HDR 转普通亮度的参数：公式在 [`tondo::video`]，显卡的着色器和 CPU 都按它。
 //!
 //! HDR 的做法：PQ/HLG 先换成绝对亮度（尼特），BT.2020 原色换到 BT.709，再用 BT.2390
 //! 的高光压缩把母带峰值压到普通视频的白（203 尼特，BT.2408）以内——暗部和中间调原样保留，

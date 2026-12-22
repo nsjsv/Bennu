@@ -1,9 +1,4 @@
-//! 可点击跳转的进度图：波形或声谱图。按下、拖动发 `AudioPreviewSeekRequested`，松开发
-//! `AudioPreviewSeekCommitted`，和滑杆是同一套消息，跳转的节流（松手才起新流）不用另写。
-
-
-
-
+//! 波形图：每根竖条多高。
 
 /// 每根竖条代表的那几段里最响的一段；竖条比段多时（短文件）就近取。
 pub(crate) fn bar_levels(levels: &[f32], bars: usize) -> Vec<f32> {

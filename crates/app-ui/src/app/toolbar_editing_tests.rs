@@ -37,7 +37,7 @@ fn release(browser: &mut FileBrowser) {
 
 /// 进入编辑，从 `origin` 拖起、挪过激活距离，指针停在 `target` 上（`None` 是栏外），松手。
 fn drag(browser: &mut FileBrowser, origin: ToolbarDragOrigin, target: Option<ToolbarDropTarget>) {
-    browser.cursor_position.set(Some(Point::new(100.0, 20.0)));
+    browser.cursor_position = Some(Point::new(100.0, 20.0));
     edit(browser, ToolbarEditingMessage::DragStarted(origin));
     move_pointer(browser, Point::new(140.0, 30.0));
     move_pointer(browser, Point::new(150.0, 40.0));
@@ -72,7 +72,7 @@ fn toolbar_editing_blocks_shortcuts() {
 #[test]
 fn escape_finishes_toolbar_editing_after_dropping_a_drag_first() {
     let mut browser = editing_browser();
-    browser.cursor_position.set(Some(Point::new(100.0, 20.0)));
+    browser.cursor_position = Some(Point::new(100.0, 20.0));
     edit(
         &mut browser,
         ToolbarEditingMessage::DragStarted(ToolbarDragOrigin::Bar {
@@ -159,7 +159,7 @@ fn toolbar_drag_release_from_the_palette_off_the_bars_does_nothing() {
 fn toolbar_drag_that_never_moved_is_just_a_click() {
     let mut browser = editing_browser();
     let before = browser.user_config.toolbars.clone();
-    browser.cursor_position.set(Some(Point::new(100.0, 20.0)));
+    browser.cursor_position = Some(Point::new(100.0, 20.0));
     edit(
         &mut browser,
         ToolbarEditingMessage::DragStarted(ToolbarDragOrigin::Bar {
@@ -174,7 +174,7 @@ fn toolbar_drag_that_never_moved_is_just_a_click() {
 #[test]
 fn toolbar_drop_target_left_only_clears_its_own_row() {
     let mut browser = editing_browser();
-    browser.cursor_position.set(Some(Point::new(100.0, 20.0)));
+    browser.cursor_position = Some(Point::new(100.0, 20.0));
     edit(
         &mut browser,
         ToolbarEditingMessage::DragStarted(ToolbarDragOrigin::Palette(ToolbarItem::Separator)),

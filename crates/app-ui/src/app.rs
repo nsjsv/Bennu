@@ -68,7 +68,6 @@ mod preferences_sync;
 mod preview_settings;
 pub(crate) mod preview_state;
 #[cfg(test)]
-mod preview_window_keys_tests;
 mod preview_window_view;
 mod properties;
 pub(crate) mod quick_actions_panel;
@@ -415,10 +414,8 @@ pub(crate) struct FileBrowser {
     next_global_error_notification_generation: u64,
     pub(crate) application_logs: ApplicationLogViewState,
     system_language: UiLanguage,
-    /// 最近一次指针事件给出的窗口坐标（主窗口、预览窗口根部的指针记录器静默写入）；
-    /// `None` = 还没有收到过任何指针事件。读取方需要"光标确实在某处"的事实时
-    /// （hover 重算）必须判 `None`；只在指针手势里取起点的读取方经 [`Self::cursor_or_origin`]。
-    pub(crate) cursor_position: bennu_theme::pointer_tracker::PointerPosition,
+    /// 拖着标签、工具栏的项时指针在主窗口的哪里；还没拖过时没有。
+    pub(crate) cursor_position: Option<Point>,
     pub(crate) main_window_width: f32,
     pub(crate) main_window_height: f32,
     /// 主窗口现在是不是在全屏放右侧面板的视频（宿主已切过去的状态，跟着引擎收敛）。
@@ -484,7 +481,7 @@ impl FileBrowser {
     /// 记录；键盘等没有指针的入口触发时退回窗口原点，这是整个应用唯一把
     /// "未知"折成坐标的地方。
     pub(crate) fn cursor_or_origin(&self) -> Point {
-        self.cursor_position.get().unwrap_or(Point::ORIGIN)
+        self.cursor_position.unwrap_or(Point::ORIGIN)
     }
 
     pub(crate) fn active_language(&self) -> UiLanguage {
@@ -507,7 +504,6 @@ impl FileBrowser {
     }
 
     pub(crate) fn advance_window_animation_frame(&mut self) {
-        self.preview_engine.preview_window_bottom_controls.advance();
         self.advance_terminal_panel_height_animation();
         // 终端面板高矮变了，视口跟着收进新内容。
         self.clamp_visible_pane_viewports();
@@ -755,7 +751,7 @@ impl FileBrowser {
                 crate::runtime_logging::journald_initialization_warning(),
             ),
             system_language: UiLanguage::English,
-            cursor_position: bennu_theme::pointer_tracker::PointerPosition::default(),
+            cursor_position: None,
             main_window_video_fullscreen: false,
             main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
             main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
@@ -792,9 +788,6 @@ impl FileBrowser {
             window_icon_appearance,
             application_shutdown_phase: ApplicationShutdownPhase::Running,
         };
-        // 全屏视频的控件亮着时，指针移动只由窗口根部的记录器记下时刻，引擎到点时读。
-        let pointer_motion = browser.cursor_position.motion();
-        browser.preview_engine.share_pointer_motion(pointer_motion);
         browser.preview_engine.owner_window = Some(main_window);
         browser.refresh_current_language();
         browser.apply_media_preferences_to_preview();
@@ -936,13 +929,7 @@ impl FileBrowser {
             );
         }
 
-        if self
-            .preview_engine
-            .preview_window_bottom_controls
-            .is_animating()
-            || self.terminal_panel.is_animating()
-            || self.toolbar_editing_animation_is_active()
-        {
+        if self.terminal_panel.is_animating() || self.toolbar_editing_animation_is_active() {
             subscriptions.push(
                 Subscription::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)
                     .map(|_| Message::WindowChromeAnimationTick),

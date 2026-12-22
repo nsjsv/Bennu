@@ -24,7 +24,7 @@ use crate::model::{
 
 const HEIGHT: f32 = 32.0;
 const ICON: f32 = 16.0;
-/// 有名字的段最窄缩到多宽（逻辑像素，连左右的空），和 iced 版一样。
+/// 有名字的段最窄缩到多宽（逻辑像素，连左右的空）。
 const CRUMB_FLOOR: f32 = 58.0;
 
 /// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。打的时候下面列出能补全的
@@ -201,7 +201,7 @@ fn segment_label(shell: &MainShell, segment: &BreadcrumbSegment) -> Element<Main
             .into(),
         BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
             let name = text(segment.display_text()).elide_middle();
-            // 和 iced 版一样：设了样式的文件夹前面带一个小的线条文件夹（颜色、小图标）。
+            // 设了样式的文件夹前面带一个小的线条文件夹（颜色、小图标）。
             match browser.folder_styles.get(&segment.target) {
                 Some(style) => row![
                     shell.pictures.styled_entry_icon(

@@ -58,7 +58,3 @@ impl super::PreviewEngine {
         Task::none()
     }
 }
-
-#[cfg(test)]
-#[path = "video_storyboard_tests.rs"]
-mod tests;

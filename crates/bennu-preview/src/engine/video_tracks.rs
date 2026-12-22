@@ -8,7 +8,7 @@ use crate::task::Task;
 use bennu_localization::tr;
 
 use crate::preview::{
-    VideoMenu, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
+    VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
     VideoSubtitle,
 };
 use crate::preview_message::PreviewMessage;
@@ -41,13 +41,6 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub(crate) fn toggle_video_menu(&mut self, menu: VideoMenu) -> Task<PreviewMessage> {
-        if let Some(playback) = self.video_preview.as_mut() {
-            playback.open_menu = (playback.open_menu != Some(menu)).then_some(menu);
-        }
-        Task::none()
-    }
-
     /// 选字幕（None 是关掉）。只对这次预览有效。
     pub(crate) fn select_video_subtitle(&mut self, choice: Option<usize>) -> Task<PreviewMessage> {
         let Some(path) = self
@@ -64,7 +57,6 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        playback.open_menu = None;
         match (choice, source) {
             (Some(index), Some(source)) => {
                 if playback.subtitle.choice() == Some(index) {
@@ -132,7 +124,6 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        playback.open_menu = None;
         playback.audio_track = track;
         if let VideoSound::Running(runtime) = &playback.sound {
             if let Err(error) = runtime.switch_track(track, playback.clock.position()) {

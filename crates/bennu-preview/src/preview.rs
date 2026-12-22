@@ -3,11 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use file_core::{ExternalTool, FileKind};
 use bennu_ui_types::image;
+use file_core::{ExternalTool, FileKind};
 
-// 原 app-ui 内 `use super::SqliteDatabasePreview`（model.rs 门面）；下沉后
-// sqlite_preview 是本 crate 顶层模块，改为 crate 路径。
 use crate::animated_image_preview::AnimatedImagePreview;
 use crate::audio_preview::{AudioLyrics, AudioPreviewRuntime, AudioProbe, AudioWaveform};
 use crate::document_preview::PagedDocumentPreview;
@@ -251,7 +249,12 @@ pub fn image_preview_size(size: PreviewSize, width: u32, height: u32) -> (f32, f
     scaled_media_size(max_width, max_height, width, height)
 }
 
-pub(crate) fn scaled_media_size(max_width: f32, max_height: f32, width: u32, height: u32) -> (f32, f32) {
+pub(crate) fn scaled_media_size(
+    max_width: f32,
+    max_height: f32,
+    width: u32,
+    height: u32,
+) -> (f32, f32) {
     if width == 0 || height == 0 {
         return (max_width, max_height);
     }
@@ -405,7 +408,6 @@ pub struct AudioPreviewPlayback {
     /// 正在拖进度条：显示拖到的位置，tick 不拿播放进度覆盖它，松手才真正跳转。
     pub seeking: bool,
     pub lyrics_browse: LyricsBrowse,
-    pub speed_menu_open: bool,
     pub error: Option<String>,
 }
 
@@ -433,7 +435,6 @@ impl AudioPreviewPlayback {
             position: Duration::ZERO,
             seeking: false,
             lyrics_browse: LyricsBrowse::default(),
-            speed_menu_open: false,
             error: None,
         }
     }
@@ -478,10 +479,6 @@ pub struct VideoPreviewPlayback {
     /// 放第几条音轨（`-map 0:a:N`）。
     pub audio_track: usize,
     pub subtitle: VideoSubtitle,
-    /// 控制条上展开着的菜单。
-    pub open_menu: Option<VideoMenu>,
-    /// 全屏时鼠标停了一会儿：画面上不显示鼠标。
-    pub cursor_hidden: bool,
     /// 画面上盖着信息层（按钮或 I 键开关，只对这次预览有效）。
     pub info_visible: bool,
     /// 量好屏幕之后怎么开始。
@@ -515,8 +512,6 @@ impl VideoPreviewPlayback {
             clicks: 0,
             audio_track: 0,
             subtitle: VideoSubtitle::Off,
-            open_menu: None,
-            cursor_hidden: false,
             info_visible: false,
             opening: VideoOpening::ShowStill,
             error: None,
@@ -580,13 +575,6 @@ pub enum VideoOpening {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoMenu {
-    Subtitles,
-    Audio,
-    Speed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VideoSeekDrag {
     /// 松手后接着播（按下时在播）。
     pub resume_after: bool,
@@ -629,175 +617,6 @@ impl PreviewWindowProfile {
     pub(crate) fn keeps_media_aspect(self) -> bool {
         matches!(self, Self::Image | Self::Video)
     }
-}
-const PREVIEW_WINDOW_CHROME_REVEAL_DURATION: Duration = Duration::from_millis(160);
-pub(crate) const PREVIEW_WINDOW_CHROME_HIDE_DURATION: Duration = Duration::from_millis(220);
-pub(crate) const PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION: Duration = Duration::from_millis(1500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PreviewWindowChromeTarget {
-    Hidden,
-    Visible,
-}
-
-impl PreviewWindowChromeTarget {
-    fn opacity(self) -> f32 {
-        match self {
-            Self::Hidden => 0.0,
-            Self::Visible => 1.0,
-        }
-    }
-
-    fn duration(self) -> Duration {
-        match self {
-            Self::Hidden => PREVIEW_WINDOW_CHROME_HIDE_DURATION,
-            Self::Visible => PREVIEW_WINDOW_CHROME_REVEAL_DURATION,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PreviewWindowChromeAnimation {
-    started_at: Instant,
-    initial_opacity: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-/// 视频 / 动图底部播放控制条的淡入淡出：指针移到底部一带才出现，离开后淡出。
-pub struct PreviewBottomControlsState {
-    target: PreviewWindowChromeTarget,
-    opacity: f32,
-    animation: Option<PreviewWindowChromeAnimation>,
-}
-
-impl Default for PreviewBottomControlsState {
-    fn default() -> Self {
-        Self {
-            target: PreviewWindowChromeTarget::Hidden,
-            opacity: 0.0,
-            animation: None,
-        }
-    }
-}
-
-impl PreviewBottomControlsState {
-    /// 就是底部控件那一块的高度：比它矮的话，指针停在上排按钮上控件就淡掉了。
-    pub const REVEAL_HEIGHT: f32 = crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
-
-    pub(crate) fn start_reveal(&mut self) {
-        self.retarget_at(PreviewWindowChromeTarget::Visible, Instant::now());
-    }
-
-    pub(crate) fn start_hide(&mut self) {
-        self.retarget_at(PreviewWindowChromeTarget::Hidden, Instant::now());
-    }
-
-    pub(crate) fn update_for_bottom_cursor_y(&mut self, cursor_y: f32, window_height: f32) {
-        let reveal_start = (window_height - Self::REVEAL_HEIGHT).max(0.0);
-        let target = if cursor_y >= reveal_start && cursor_y <= window_height {
-            PreviewWindowChromeTarget::Visible
-        } else {
-            PreviewWindowChromeTarget::Hidden
-        };
-        self.retarget_at(target, Instant::now());
-    }
-
-    pub(crate) fn reset_hidden(&mut self) {
-        *self = Self::default();
-    }
-
-    // 原 #[cfg(test)] 门控在跨 crate 后失效（app-ui 测试编译不会打开依赖
-    // crate 的 cfg(test)），改为常驻 pub 供宿主测试断言 chrome 目标态。
-    pub fn target_is_visible(self) -> bool {
-        self.target == PreviewWindowChromeTarget::Visible
-    }
-
-    pub fn is_animating(self) -> bool {
-        self.animation.is_some()
-    }
-
-    pub fn advance(&mut self) {
-        self.advance_at(Instant::now());
-    }
-
-    fn retarget_at(&mut self, target: PreviewWindowChromeTarget, now: Instant) {
-        if self.target == target {
-            return;
-        }
-
-        self.opacity = self.opacity_at(now);
-        self.target = target;
-        if (self.opacity - target.opacity()).abs() <= f32::EPSILON {
-            self.animation = None;
-        } else {
-            self.animation = Some(PreviewWindowChromeAnimation {
-                started_at: now,
-                initial_opacity: self.opacity,
-            });
-        }
-    }
-
-    fn advance_at(&mut self, now: Instant) {
-        let Some(animation) = self.animation else {
-            return;
-        };
-        let progress = crate::animation::elapsed_fraction_at(
-            animation.started_at,
-            now,
-            self.target.duration(),
-        );
-        self.opacity = animation.initial_opacity
-            + (self.target.opacity() - animation.initial_opacity)
-                * crate::animation::ease_out_cubic(progress);
-        if progress >= 1.0 {
-            self.opacity = self.target.opacity();
-            self.animation = None;
-        }
-    }
-
-    fn opacity_at(self, now: Instant) -> f32 {
-        let Some(animation) = self.animation else {
-            return self.opacity;
-        };
-        let progress = crate::animation::elapsed_fraction_at(
-            animation.started_at,
-            now,
-            self.target.duration(),
-        );
-        animation.initial_opacity
-            + (self.target.opacity() - animation.initial_opacity)
-                * crate::animation::ease_out_cubic(progress)
-    }
-}
-
-#[cfg(test)]
-mod preview_window_chrome_tests {
-    use super::*;
-
-    #[test]
-    fn bottom_cursor_y_targets_exactly_the_bottom_control_block() {
-        let mut chrome = PreviewBottomControlsState::default();
-        let block_top = 700.0 - crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
-
-        chrome.update_for_bottom_cursor_y(block_top, 700.0);
-        assert!(chrome.target_is_visible());
-
-        chrome.update_for_bottom_cursor_y(block_top - 0.1, 700.0);
-        assert!(!chrome.target_is_visible());
-
-        chrome.update_for_bottom_cursor_y(700.1, 700.0);
-        assert!(!chrome.target_is_visible());
-    }
-
-    #[test]
-    fn bottom_cursor_y_reveals_the_entire_small_window() {
-        let mut chrome = PreviewBottomControlsState::default();
-
-        chrome.update_for_bottom_cursor_y(0.0, 40.0);
-
-        assert!(chrome.target_is_visible());
-    }
-
 }
 
 #[derive(Debug, Clone)]

@@ -68,7 +68,7 @@ pub(crate) fn emblem_motive(emblem: FolderEmblem) -> FolderMotive {
     }
 }
 
-/// 设了小图标的用它的图案，没设的留着文件夹本来的（下载的箭头、src 的尖括号）；iced 和 Tondo 的窗口都按它画。
+/// 设了小图标的用它的图案，没设的留着文件夹本来的（下载的箭头、src 的尖括号）。
 pub fn folder_motive(emblem: Option<FolderEmblem>, parts: FolderParts) -> Option<FolderMotive> {
     emblem.map(emblem_motive).or(parts.motive)
 }
@@ -98,8 +98,8 @@ fn lighten(color: Color, amount: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use bennu_theme::file_icons::FileIcon;
     use super::*;
+    use bennu_theme::file_icons::FileIcon;
 
     #[test]
     fn color_and_emblem_change_independently() {

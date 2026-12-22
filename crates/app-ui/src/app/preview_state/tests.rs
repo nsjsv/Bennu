@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use bennu_ui_types::image;
+use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
 use bennu_ui_types::mouse;
 use bennu_ui_types::Point;
@@ -592,7 +592,6 @@ fn every_message_the_engine_returns_has_a_host_handler() {
     let mut browser = browser_with_image(&path);
 
     for message in [
-        PreviewMessage::SqliteTablesResizeStarted,
         PreviewMessage::RenderedPreviewModeSelected(
             bennu_preview::text_preview::RenderedPreviewMode::Raw,
         ),

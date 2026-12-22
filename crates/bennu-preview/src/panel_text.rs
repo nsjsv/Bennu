@@ -36,8 +36,3 @@ fn is_wide_script(character: char) -> bool {
             | '\u{20000}'..='\u{3134f}' // 汉字扩展 B–G
     )
 }
-
-#[cfg(test)]
-mod tests {
-
-}

@@ -6,7 +6,6 @@ use std::time::Duration;
 use crate::task::Task;
 use tondo_ui::Subscription;
 
-use crate::preview::VideoMenu;
 use crate::preview_config::PlaybackSpeed;
 use crate::preview_message::{MediaKeyCommand, PreviewMessage};
 
@@ -48,29 +47,12 @@ impl super::PreviewEngine {
     /// 选了一档或按了换档键：之后的音频、视频都按它放，这次运行内一直有效。视频有一段在解码就从
     /// 当前位置重开一段（出帧帧率跟着倍速变），没有就等下次开段；音频在放的从当前位置换流。
     pub(crate) fn set_media_speed(&mut self, speed: PlaybackSpeed) -> Task<PreviewMessage> {
-        if let Some(playback) = self.video_preview.as_mut() {
-            playback.open_menu.take_if(|menu| *menu == VideoMenu::Speed);
-        }
-        if let Some(playback) = self.audio_preview.as_mut() {
-            playback.speed_menu_open = false;
-        }
         if self.media_settings.speed == speed {
             return Task::none();
         }
         self.media_settings.speed = speed;
         self.apply_audio_speed();
         self.restart_video_segment_in_place()
-    }
-
-    /// 倍速按钮：开关正在预览的视频或音频的倍速菜单。
-    pub(super) fn toggle_media_speed_menu(&mut self) -> Task<PreviewMessage> {
-        if self.video_preview.is_some() {
-            return self.toggle_video_menu(VideoMenu::Speed);
-        }
-        if let Some(playback) = self.audio_preview.as_mut() {
-            playback.speed_menu_open = !playback.speed_menu_open;
-        }
-        Task::none()
     }
 
     pub(super) fn handle_media_key(&mut self, command: MediaKeyCommand) -> Task<PreviewMessage> {
@@ -152,29 +134,17 @@ mod tests {
     use crate::preview_message::PreviewMessage;
 
     #[test]
-    fn audio_speed_menu_opens_closes_and_the_choice_outlives_the_song() {
+    fn a_chosen_speed_outlives_the_song() {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         drop(engine.open_audio_preview(PathBuf::from("/music/one.opus")));
-        assert!(engine.handle(PreviewMessage::MediaSpeedMenuToggled).is_ok());
-        assert!(engine
-            .audio_preview
-            .as_ref()
-            .is_some_and(|playback| playback.speed_menu_open));
-
         let quicker = PlaybackSpeed::STEPS[4];
         assert!(engine
             .handle(PreviewMessage::MediaSpeedSelected(quicker))
             .is_ok());
-        assert!(engine
-            .audio_preview
-            .as_ref()
-            .is_some_and(|playback| !playback.speed_menu_open));
 
-        // 下一首：菜单是关着的，倍速还是刚才选的。
         drop(engine.open_audio_preview(PathBuf::from("/music/two.opus")));
         let playback = engine.audio_preview.as_ref().expect("audio");
         assert_eq!(playback.status, AudioPreviewPlaybackStatus::Ready);
-        assert!(!playback.speed_menu_open);
         assert_eq!(engine.media_settings.speed, quicker);
     }
 }

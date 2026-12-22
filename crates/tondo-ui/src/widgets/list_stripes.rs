@@ -48,7 +48,14 @@ impl<S: 'static> List<S> {
     /// 不然几百行一闪就过去了。
     pub(super) fn extend_stripes(&mut self, before: f64, bottom: f64, moved: Rearrangement) {
         let height = self.lines.height();
-        let (from, to) = (before.min(bottom), height.min(bottom));
+        // 抽屉走多远，底边也走多远。
+        let (from, to) = match moved {
+            Rearrangement::Folded(_) => {
+                let by = self.motion.drawer() / f64::from(self.scroller.scale());
+                (before.min(height + by), height.min(before + by))
+            }
+            _ => (before.min(bottom), height.min(bottom)),
+        };
         match moved {
             Rearrangement::Unchanged => {
                 // 滑到半路又在后面添了几行：直接到。
@@ -56,12 +63,16 @@ impl<S: 'static> List<S> {
                     self.reach = None;
                 }
             }
-            Rearrangement::Reordered | Rearrangement::Restyled if self.striped && from != to => {
+            Rearrangement::Folded(_) | Rearrangement::Reordered | Rearrangement::Restyled
+                if self.striped && from != to =>
+            {
                 let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
                 progress.set_target(1.0);
                 self.reach = Some(Reach { from, to, progress });
             }
-            Rearrangement::Reordered | Rearrangement::Restyled => self.reach = None,
+            Rearrangement::Folded(_) | Rearrangement::Reordered | Rearrangement::Restyled => {
+                self.reach = None
+            }
         }
     }
 

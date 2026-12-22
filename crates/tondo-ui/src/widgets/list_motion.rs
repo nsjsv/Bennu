@@ -7,6 +7,10 @@
 //! 网格时一行和一格差得多，内容跟着大小插值会挤变形（一行的几列挤进窄格、格子压成一行高），看着不像同一个
 //! 东西挪了地方。内容里两种样子都有的（图标、名字）用 [`crate::morph`] 标上，自己一路变大小。
 //!
+//! 展开、收起（中间插进、拿掉连着的一段）像拉抽屉：里面的几行从上面那一行底下滑出来，和下面的行一起往下走；收起时
+//! 一起原路回去，条目没了的格子留着原来的样子，缩回去才拿掉（2026-12-22 用户：「展开的效果能不能再丝滑一些」：原来插进来的
+//! 等走过一半才淡入，前一半空着一块；收起时里面的马上没了）。走多远最多到看得见的底边，展开几百行也走得匀。
+//!
 //! 每次排版记下这一次的摆法（顺序、各行在哪、格多宽行多高、看得见哪一段）和每个条目画在哪；下次排版和
 //! 新的比，排列变了才动：描述里换了显示方式（列表↔网格、行高、分组），或者看得见的位置上换了条目。只是
 //! 滚动、改了宽度（拖侧栏、拖列宽、窗口变大）、后面多了条目（读目录读到一半）都不算：那些跟着就变，动起来
@@ -41,6 +45,8 @@ const HALFWAY: f64 = 0.5;
 /// 淡入走到这么多就满了，位置接着走完：弹簧越走越慢，最后一成拖得最长，那段里淡的那一点看不出，却每帧都
 /// 要把淡着的条目整块重画（展开文件夹时 4K 一帧多画 5 百万像素，2026-12-15 量）。
 const FADED: f64 = 0.9;
+/// 抽屉里的一行缩到上面那一行底下几成高就完全看不见：两行的字不叠在一起。
+const TUCKED: f64 = 0.5;
 
 /// 这次排版排列怎么变了。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +55,25 @@ pub(super) enum Rearrangement {
     Unchanged,
     /// 换了顺序、插了删了。
     Reordered,
+    /// 展开、收起。
+    Folded(Fold),
     /// 换了显示方式（列表↔网格、行高、分组）：光标那一项留在原来的高度。
     Restyled,
+}
+
+/// 从第 `at` 个起插进来（`opening`）、拿掉了连着的 `len` 个，别的先后没变。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Fold {
+    at: usize,
+    len: usize,
+    opening: bool,
+}
+
+/// 往外走的条目在哪：现在排第几，或者已经没有了。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Seat {
+    At(usize),
+    Gone,
 }
 
 /// 条目的顺序（[`super::List::order`]）：第几个是哪个条目、某个条目排第几，都只看描述时那份顺序（应用
@@ -154,6 +177,14 @@ enum Path {
         drift: (i32, i32),
         arrives: bool,
     },
+    /// 跟着抽屉走：从 `from`（画成 `shown` 那么浓）到 `to`（没有就是该在的地方）。`edge` 是上面那一行的底边从哪走到哪，
+    /// 比它高的在它底下，看不见。
+    Drawer {
+        from: Rect,
+        shown: f32,
+        to: Option<Rect>,
+        edge: Option<(f64, f64)>,
+    },
 }
 
 struct Trip {
@@ -165,10 +196,12 @@ struct Trip {
 #[derive(Default)]
 pub(super) struct Motion {
     /// 上次排版画在哪：（键、在那时的顺序里排第几、内容里的矩形、多浓），看得见的和往外走的都有。
-    placed: Vec<(Key, usize, Rect, f32)>,
+    placed: Vec<(Key, Seat, Rect, f32)>,
     trips: HashMap<Key, Trip>,
     /// 往外走的：键、在现在的顺序里排第几（按它生成、按它摆）。按子控件的先后，走完丢掉。
-    pub(super) leaving: Vec<(Key, usize)>,
+    pub(super) leaving: Vec<(Key, Seat)>,
+    /// 抽屉这一趟走多远（物理像素）。
+    drawer: i32,
     /// 上次排版的摆法。
     shown: Option<Arrangement>,
     /// 描述里换了显示方式，下次排版条目从原来的地方走过去。
@@ -192,7 +225,7 @@ impl Motion {
     pub(super) fn drawn_over(&self, items: &Range<usize>) -> Option<(Rect, f32, bool)> {
         self.placed
             .iter()
-            .filter(|(_, index, ..)| items.contains(index))
+            .filter(|(_, seat, ..)| matches!(seat, Seat::At(index) if items.contains(index)))
             .map(|(key, _, rect, shown)| (*rect, *shown, self.in_flight(*key)))
             .reduce(|(area, most, moving), (rect, shown, travelling)| {
                 (area.union(rect), most.max(shown), moving || travelling)
@@ -206,7 +239,8 @@ impl Motion {
         visible: &Range<usize>,
         order: Option<&Order>,
         count: usize,
-    ) -> Vec<(Key, usize)> {
+        fold: Option<Fold>,
+    ) -> Vec<(Key, Seat)> {
         let Some(shown) = &self.shown else {
             return Vec::new();
         };
@@ -214,9 +248,19 @@ impl Motion {
         self.placed
             .iter()
             .filter(|(key, ..)| !staying.contains(key))
-            .filter_map(|(key, index, ..)| {
-                let now = moved_to(*index, shown.order.as_ref(), order)?;
-                (now < count && !visible.contains(&now)).then_some((*key, now))
+            .filter_map(|(key, seat, ..)| {
+                let index = match seat {
+                    Seat::At(index) => *index,
+                    // 还在缩回去的接着走。
+                    Seat::Gone => return self.in_flight(*key).then_some((*key, Seat::Gone)),
+                };
+                if fold.is_some_and(|fold| {
+                    !fold.opening && (fold.at..fold.at + fold.len).contains(&index)
+                }) {
+                    return Some((*key, Seat::Gone));
+                }
+                let now = moved_to(index, shown.order.as_ref(), order)?;
+                (now < count && !visible.contains(&now)).then_some((*key, Seat::At(now)))
             })
             .collect()
     }
@@ -226,13 +270,58 @@ impl Motion {
         self.restyled = true;
     }
 
+    /// 现在的顺序和上次画的比，是不是只插进、拿掉了连着的一段。只看看得见的位置，和一共几个无关。添在最后的只有
+    /// 比根层深的（`nested`，展开了最后一个文件夹）才算：读目录读到一半也是在最后添。
+    pub(super) fn fold(
+        &self,
+        order: Option<&Order>,
+        count: usize,
+        visible: &Range<usize>,
+        nested: impl Fn(usize) -> bool,
+    ) -> Option<Fold> {
+        let shown = self.shown.as_ref()?;
+        let (old, new) = (shown.order.as_ref()?, order?);
+        if self.restyled || Rc::ptr_eq(&old.key, &new.key) || count == shown.count {
+            return None;
+        }
+        let opening = count > shown.count;
+        let (len, both) = (count.abs_diff(shown.count), count.min(shown.count));
+        let differs = |index: usize| old.key(index) != new.key(index);
+        let at = (visible.start..=visible.end.min(both))
+            .find(|index| *index == both || differs(*index))?;
+        // 看得见的第一个就变了：前面那个还一样，才是从它这里起的。
+        if at == visible.start && at > 0 && differs(at - 1) {
+            return None;
+        }
+        let whole = match (at < both, opening) {
+            (true, true) => new.key(at + len) == old.key(at),
+            (true, false) => old.key(at + len) == new.key(at),
+            (false, true) => nested(at),
+            (false, false) => true,
+        };
+        whole.then_some(Fold { at, len, opening })
+    }
+
+    /// 抽屉这一趟走多远（物理像素）。
+    pub(super) fn drawer(&self) -> f64 {
+        f64::from(self.drawer)
+    }
+
     /// 排列怎么变了：描述里换了显示方式，或者看得见的、原来就有的位置上换了条目。
-    pub(super) fn rearranged(&self, next: &Arrangement, visible: &Range<usize>) -> Rearrangement {
+    pub(super) fn rearranged(
+        &self,
+        next: &Arrangement,
+        visible: &Range<usize>,
+        fold: Option<Fold>,
+    ) -> Rearrangement {
         let Some(shown) = &self.shown else {
             return Rearrangement::Unchanged;
         };
         if self.restyled {
             return Rearrangement::Restyled;
+        }
+        if let Some(fold) = fold {
+            return Rearrangement::Folded(fold);
         }
         let same_order = match (&shown.order, &next.order) {
             (Some(old), Some(new)) => Rc::ptr_eq(&old.key, &new.key),
@@ -271,12 +360,15 @@ impl Motion {
                     .filter(|(_, _, rect, _)| f64::from(rect.y) >= shown.view.0)
                     .min_by_key(|(_, _, rect, _)| rect.y)
             })?;
+        let Seat::At(index) = index else {
+            return None;
+        };
         let now = moved_to(*index, shown.order.as_ref(), next.order.as_ref())?;
         Some((now, f64::from(rect.y) - shown.view.0))
     }
 
     /// 排列变了：每个要画的条目（`drawn`：键、现在排第几）怎么从原来画的地方到该在的地方。
-    pub(super) fn start(&mut self, next: &Arrangement, drawn: &[(Key, usize)]) {
+    pub(super) fn start(&mut self, next: &Arrangement, drawn: &[(Key, Seat)]) {
         self.restyled = false;
         let Some(shown) = self.shown.take() else {
             return;
@@ -301,7 +393,11 @@ impl Motion {
         // 原来画的地方换成新的摆法里的坐标：列头出来、收起（列表↔网格），为了留住光标那一项滚动位置挪了，
         // 条目都从屏幕上原来的地方出发，不先跳一下。
         let shift = ((shown.top - shown.view.0) - (next.top - next.view.0)).round() as i32;
-        for (key, index) in drawn {
+        for (key, seat) in drawn {
+            // 正缩回去的照走。
+            let Seat::At(index) = seat else {
+                continue;
+            };
             let target = next.rect(*index);
             let leaving = self.leaving.iter().any(|(leaver, _)| leaver == key);
             let before = self
@@ -341,6 +437,72 @@ impl Motion {
         self.shown = Some(shown);
     }
 
+    /// 拉开、推回抽屉：里面的、下面的都走一样远。
+    pub(super) fn start_fold(&mut self, next: &Arrangement, drawn: &[(Key, Seat)], fold: Fold) {
+        let shown = self.shown.take().expect("比过上次的才认得出");
+        let shift = ((shown.top - shown.view.0) - (next.top - next.view.0)).round();
+        let top = match fold.at < next.count {
+            true => f64::from(next.rect(fold.at).y),
+            false => (next.lines.height() * next.unit).round(),
+        };
+        let room = (next.view.1 - top).max(0.0);
+        // 整行地走：露出来的最后一行正好接着下面的行。
+        let rows = (room / next.row).ceil().min(fold.len as f64);
+        self.drawer = (rows * next.row).round() as i32;
+        let (by, moved) = (self.drawer, shift as i32);
+        for (key, seat) in drawn {
+            let leaving = self.leaving.iter().any(|(leaver, _)| leaver == key);
+            let before = self
+                .placed
+                .iter()
+                .find(|(placed, ..)| placed == key)
+                .map(|(_, was, rect, shown)| (*was, *rect, *shown));
+            let path = match (*seat, before) {
+                // 上一次收起的，还在缩回去：照走。
+                (Seat::Gone, Some((Seat::Gone, ..)) | None) => continue,
+                (Seat::Gone, Some((Seat::At(_), rect, shown))) => Path::Drawer {
+                    from: rect.translate(0, moved),
+                    shown,
+                    to: Some(rect.translate(0, -by)),
+                    edge: Some((top + shift, top)),
+                },
+                // 推出了看得见的底边。
+                (Seat::At(_), Some((_, rect, shown))) if leaving => Path::Drawer {
+                    from: rect.translate(0, moved),
+                    shown,
+                    to: Some(rect.translate(0, by)),
+                    edge: None,
+                },
+                (Seat::At(index), Some((_, rect, shown))) => {
+                    let from = rect.translate(0, moved);
+                    if from == next.rect(index) && shown >= 1.0 {
+                        self.trips.remove(key);
+                        continue;
+                    }
+                    Path::Slide { from, shown }
+                }
+                (Seat::At(index), None) => {
+                    let inside = (fold.at..fold.at + fold.len).contains(&index);
+                    let (from, edge) = match fold.opening {
+                        true => (-by, inside.then_some((top + shift, top))),
+                        // 从看得见的底边外面跟着上来。
+                        false => (by, None),
+                    };
+                    Path::Drawer {
+                        from: next.rect(index).translate(0, from + moved),
+                        shown: 1.0,
+                        to: None,
+                        edge,
+                    }
+                }
+            };
+            let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
+            progress.set_target(1.0);
+            self.trips.insert(*key, Trip { path, progress });
+        }
+        self.shown = Some(shown);
+    }
+
     /// 键为 `key` 的条目这一帧占哪一格、画多浓：`target` 是它该在的地方。里面的内容按 `target` 的大小
     /// 排，摆在这一格的左上角。
     pub(super) fn now(&self, key: Key, target: Rect) -> (Rect, f32) {
@@ -366,6 +528,25 @@ impl Motion {
                         mix(from.bottom(), target.bottom()),
                     ),
                     shown + (1.0 - shown) * (progress / FADED).clamp(0.0, 1.0) as f32,
+                )
+            }
+            Path::Drawer {
+                from,
+                shown,
+                to,
+                edge,
+            } => {
+                let to = to.unwrap_or(target);
+                let mix = |from: f64, to: f64| from + (to - from) * progress;
+                let y = mix(f64::from(from.y), f64::from(to.y));
+                let clear = edge.map_or(1.0, |(start, end)| {
+                    let above = (mix(start, end) - y) / f64::from(from.height);
+                    (1.0 - above / TUCKED).clamp(0.0, 1.0)
+                });
+                let shown = shown + (1.0 - shown) * (progress / FADED).clamp(0.0, 1.0) as f32;
+                (
+                    from.translate(0, y.round() as i32 - from.y),
+                    shown * clear as f32,
                 )
             }
             Path::Fade { from, drift, .. } if progress < HALFWAY => {
@@ -400,6 +581,18 @@ impl Motion {
 }
 
 impl<S: 'static> List<S> {
+    /// 是不是展开、收起了一段（[`Motion::fold`]）。分了组的列表、网格不算：组名、换行跟着变，不是一起走一样远。
+    pub(super) fn fold(&self, app: &S) -> Option<Fold> {
+        let outline = self.outline.as_ref()?;
+        if self.cell_width.is_some() || !self.groups.is_empty() {
+            return None;
+        }
+        self.motion
+            .fold(self.order.as_ref(), self.count, &self.items, |index| {
+                (outline.shape)(app, index).depth > 0
+            })
+    }
+
     /// 摆看得见的条目（`items`）和往外走的（`leavers`）：在路上的按这一趟走到哪摆，别的照常；记下这一次的
     /// 摆法、每个条目画在哪。
     pub(super) fn place_items(
@@ -431,7 +624,7 @@ impl<S: 'static> List<S> {
                 let (rect, shown) = motion.now(key, target);
                 put(cx, *child, rect, target);
                 cx.fade(*child, shown);
-                placed.push((key, index, rect, shown));
+                placed.push((key, Seat::At(index), rect, shown));
                 continue;
             }
             // 不在路上的照原来那样按小数摆（网格的格宽不是整数）。
@@ -446,14 +639,18 @@ impl<S: 'static> List<S> {
                 (top * next.unit + origin.1) as f32,
             );
             cx.fade(*child, 1.0);
-            placed.push((key, index, target, 1.0));
+            placed.push((key, Seat::At(index), target, 1.0));
         }
-        for ((key, index), child) in motion.leaving.iter().zip(leavers) {
-            let target = next.rect(*index);
+        for ((key, seat), child) in motion.leaving.iter().zip(leavers) {
+            let target = match seat {
+                Seat::At(index) => next.rect(*index),
+                // 没了的只看这一趟走到哪，大小照原来的。
+                Seat::Gone => next.rect(0),
+            };
             let (rect, shown) = motion.now(*key, target);
             put(cx, *child, rect, target);
             cx.fade(*child, shown);
-            placed.push((*key, *index, rect, shown));
+            placed.push((*key, *seat, rect, shown));
         }
         self.motion.shown = Some(next.clone());
         self.motion.placed = placed;

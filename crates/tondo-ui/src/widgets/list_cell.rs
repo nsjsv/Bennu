@@ -4,7 +4,7 @@
 use tondo::accesskit::{Action, Node, Role};
 use tondo::Painter;
 
-use crate::element::Element;
+use crate::element::{Element, Key};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{newer, AccessCx, Change, Children, LayoutCx, PaintCx, Widget};
 
@@ -36,9 +36,28 @@ pub(crate) struct Entry {
 pub(crate) struct Cell<S: 'static> {
     /// 新描述带来的内容，交给树以后就空了。
     content: Option<Element<S>>,
+    /// 条目已经没了，正缩回文件夹底下：里面留着原来那棵，点不到。
+    gone: bool,
     fit: Fit,
     mark: Mark,
     entry: Entry,
+}
+
+/// 条目没了的那一格：键对上原来的格子，里面照原样留着，缩回去以后再拿掉。
+pub(crate) fn gone_cell<S: 'static>(key: Key) -> Element<S> {
+    let mut element = Element::new(Cell {
+        content: None,
+        gone: true,
+        fit: Fit::Fill,
+        mark: Mark::default(),
+        entry: Entry {
+            index: 0,
+            count: 0,
+            selected: false,
+        },
+    });
+    element.key = Some(key);
+    element
 }
 
 pub(crate) fn cell<S: 'static>(
@@ -49,6 +68,7 @@ pub(crate) fn cell<S: 'static>(
 ) -> Element<S> {
     Element::new(Cell {
         content: Some(content),
+        gone: false,
         fit,
         mark,
         entry,
@@ -58,6 +78,10 @@ pub(crate) fn cell<S: 'static>(
 impl<S: 'static> Widget<S> for Cell<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Cell<S> = newer(newer_widget);
+        self.gone = incoming.gone;
+        if self.gone {
+            return Change::NONE;
+        }
         let change = Change::layout_if(&self.fit, &incoming.fit)
             | Change::paint_if(&self.mark, &incoming.mark);
         self.content = incoming.content;
@@ -78,7 +102,14 @@ impl<S: 'static> Widget<S> for Cell<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        Children::New(vec![self.content.take().expect("每份新描述都带着内容")])
+        match self.gone {
+            true => Children::Keep,
+            false => Children::New(vec![self.content.take().expect("每份新描述都带着内容")]),
+        }
+    }
+
+    fn passes_pointer(&self) -> bool {
+        self.gone
     }
 
     fn frame(&self) -> Frame {

@@ -7,7 +7,7 @@ use tondo::FontWeight;
 
 use super::cell::{cell, Entry, Fit, Mark};
 use super::columns::{branching, detail_row};
-use super::motion::key_at;
+use super::motion::{key_at, Seat};
 use super::{List, Rows};
 use crate::element::{hash_key, Element, Key};
 use crate::theme::{TextSize, Tone};
@@ -15,8 +15,8 @@ use crate::tree::NodeId;
 use crate::widget::{EventCx, LayoutCx, Slot};
 use crate::widgets::text::{rich_text, span};
 
-/// 往外走的一个条目：键、它在哪个位置上（新顺序里）、它的节点。
-pub(super) type Leaver = (Key, usize, NodeId);
+/// 往外走的一个条目：键、它在哪、它的节点。
+pub(super) type Leaver = (Key, Seat, NodeId);
 
 impl<S: 'static> List<S> {
     /// 第 `index` 个条目，包在格子里：选了多个时格子自己画选中的底色。
@@ -102,7 +102,7 @@ impl<S: 'static> List<S> {
             .leaving
             .iter()
             .zip(&children[leavers_at..tail_at])
-            .map(|((key, index), node)| (*key, *index, *node))
+            .map(|((key, seat), node)| (*key, *seat, *node))
     }
 
     /// 只是滚动、换了看得见的那段时还要留着的往外走的条目：还没走完的。
@@ -124,7 +124,8 @@ impl<S: 'static> List<S> {
             .map(|(index, node)| (key_at(self.order.as_ref(), index), index, *node))
             .filter(|(key, index, _)| {
                 *index < self.count && !range.contains(index) && self.motion.was_drawn(*key)
-            });
+            })
+            .map(|(key, index, node)| (key, Seat::At(index), node));
         self.leavers(children).chain(departing).collect()
     }
 
@@ -147,7 +148,7 @@ impl<S: 'static> List<S> {
         for index in range.clone() {
             let slot = match self.items.contains(&index) {
                 true => Slot::Keep(children[1 + index - self.items.start]),
-                false => match leaving.iter().position(|(_, at, _)| *at == index) {
+                false => match leaving.iter().position(|(_, at, _)| *at == Seat::At(index)) {
                     Some(position) => Slot::Keep(leaving.remove(position).2),
                     None => Slot::New(self.row(cx.app(), index)),
                 },
@@ -179,7 +180,7 @@ impl<S: 'static> List<S> {
         cx.set_children(slots);
         self.motion.leaving = leaving
             .into_iter()
-            .map(|(key, index, _)| (key, index))
+            .map(|(key, seat, _)| (key, seat))
             .collect();
         if self.on_shown.is_some() && self.shown != range {
             // 下一帧推动画时要一个 Wake，在那里交给应用。

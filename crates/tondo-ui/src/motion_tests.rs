@@ -10,7 +10,7 @@ use tondo::{Application, Rect};
 use super::harness::Harness;
 use crate::widgets::list::cell::Cell;
 use crate::widgets::list::glow::Glow;
-use crate::{grid, list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
+use crate::{grid, list, text, App, Branch, Element, Fold, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -473,6 +473,13 @@ impl App for Tree {
                 move |index| keys[index],
                 move |id: &u32| positions.iter().position(|other| other == id),
             )
+            .outline(
+                move |_: &Tree, index| Branch {
+                    depth: usize::from(ids[index] >= 1000),
+                    fold: Fold::Leaf,
+                },
+                |_, _| {},
+            )
             .striped()
             .into()
     }
@@ -544,5 +551,49 @@ fn stripes_grow_and_shrink_with_the_last_row() {
             .iter()
             .filter(|end| (short + 5..tall - 5).contains(end));
         assert!(between.count() > 3, "滑过去：{ends:?}");
+    }
+}
+
+/// 展开、收起像拉抽屉：里面的几行一出发就在，和下面的行一帧帧走得一样远；收起时缩完了才没有。下面没有行的（最后一个
+/// 文件夹）、下面的被推出去的（几百项）也一样。
+#[test]
+fn a_folder_opens_and_shuts_like_a_drawer() {
+    for (inside, below) in [(3, 5), (3, 0), (300, 5)] {
+        let mut harness = Harness::new(Tree { inside: 0, below }, WIDTH, HEIGHT);
+        harness.settle();
+        for opening in [true, false] {
+            harness.change(|app| app.inside = if opening { inside } else { 0 });
+            // 里面的行：缩在上面第三行底下的淡着，全露出来的是满的。
+            let mut heights = Vec::new();
+            while harness.wants_frame() && heights.len() < 120 {
+                harness.frame();
+                let cells: Vec<(Rect, f32)> = harness
+                    .runtime
+                    .bounds_of::<Cell<Tree>>(MAIN_WINDOW)
+                    .into_iter()
+                    .zip(harness.runtime.opacities_of::<Cell<Tree>>(MAIN_WINDOW))
+                    .filter(|(cell, shown)| {
+                        *shown >= 1.0 && (3 * 26..HEIGHT as i32).contains(&cell.y)
+                    })
+                    .collect();
+                let mut tops: Vec<i32> = cells.iter().map(|(cell, _)| cell.y).collect();
+                tops.sort_unstable();
+                // 露着的一行挨着一行，不空、不叠。
+                assert!(
+                    tops.windows(2)
+                        .all(|pair| (pair[1] - pair[0] - 26).abs() <= 1),
+                    "{inside} 项、下面 {below} 行，展开 {opening}：{tops:?}"
+                );
+                heights.push(cells.len());
+            }
+            let monotone = heights.windows(2).all(|pair| match opening {
+                // 满屏时最下面那行一会儿露一点一会儿不露，差一行。
+                true => pair[0] <= pair[1] + 1,
+                false => pair[0] + 1 >= pair[1],
+            });
+            assert!(monotone, "一行行出来、一行行回去：{heights:?}");
+            let (first, last) = (heights[0], heights[heights.len() - 1]);
+            assert!(first.abs_diff(last) >= 3, "不是一下子：{heights:?}");
+        }
     }
 }

@@ -30,7 +30,7 @@ use header::{Table, HEADER_HEIGHT};
 use hover::{HoverAction, MiddleAction};
 use keys::{FocusAction, ShortcutKeys};
 use lines::Lines;
-use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
+use motion::{key_at, Arrangement, Motion, Order, Rearrangement, Seat};
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction};
@@ -499,6 +499,7 @@ impl<S: 'static> Widget<S> for List<S> {
 
     /// 应用状态变了：看得见的条目都重新生成，按 key 对上原来的，只动变了的。
     fn children(&mut self, app: &S) -> Children<S> {
+        let fold = self.fold(app);
         self.items = self.items.start.min(self.count)..self.items.end.min(self.count);
         let mut children = vec![self.glows.backdrop()];
         children.extend(self.items.clone().map(|index| self.row(app, index)));
@@ -511,15 +512,13 @@ impl<S: 'static> Widget<S> for List<S> {
         }
         children.extend(self.strips.clone().map(|line| self.strip(line)));
         // 换了顺序、看得见的位置上没有了的条目先留着往外走（同一个键对上原来的节点）。
-        self.motion.leaving = self
-            .motion
-            .leavers(&self.items, self.order.as_ref(), self.count);
-        children.extend(
+        self.motion.leaving =
             self.motion
-                .leaving
-                .iter()
-                .map(|(_, index)| self.row(app, *index)),
-        );
+                .leavers(&self.items, self.order.as_ref(), self.count, fold);
+        children.extend(self.motion.leaving.iter().map(|(key, seat)| match seat {
+            Seat::At(index) => self.row(app, *index),
+            Seat::Gone => cell::gone_cell(*key),
+        }));
         if let Some(table) = self.table() {
             children.push(table.header());
         }
@@ -576,7 +575,8 @@ impl<S: 'static> Widget<S> for List<S> {
             view: (0.0, 0.0),
             top: f64::from(pinned),
         };
-        let rearrangement = self.motion.rearranged(&next, &self.items);
+        let fold = self.fold(cx.app());
+        let rearrangement = self.motion.rearranged(&next, &self.items, fold);
         // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。
         if rearrangement == Rearrangement::Restyled {
             if let Some((index, from_top)) = self.motion.anchor(self.selection.cursor(), &next) {
@@ -638,23 +638,26 @@ impl<S: 'static> Widget<S> for List<S> {
             self.materialize(cx, range, titles, strips, leaving);
         }
         next.view = (offset, offset + f64::from(visible));
-        self.extend_stripes(stripes_end, next.view.1 / unit, rearrangement);
-        if self.reach.is_some() {
-            cx.animate();
-        }
         let children = cx.children();
         let titles_at = 1 + self.items.len();
         let strips = titles_at + self.titles.len();
         let tail = children.len() - self.tail();
         let leavers_at = tail - self.motion.leaving.len();
         if rearrangement != Rearrangement::Unchanged {
-            let drawn: Vec<(Key, usize)> = self
+            let drawn: Vec<(Key, Seat)> = self
                 .items
                 .clone()
-                .map(|index| (key_at(self.order.as_ref(), index), index))
+                .map(|index| (key_at(self.order.as_ref(), index), Seat::At(index)))
                 .chain(self.motion.leaving.iter().copied())
                 .collect();
-            self.motion.start(&next, &drawn);
+            match rearrangement {
+                Rearrangement::Folded(fold) => self.motion.start_fold(&next, &drawn, fold),
+                _ => self.motion.start(&next, &drawn),
+            }
+        }
+        self.extend_stripes(stripes_end, next.view.1 / unit, rearrangement);
+        if self.reach.is_some() {
+            cx.animate();
         }
         // 换了显示方式：条目里标了 `morph` 的从原来的样子变过来。
         cx.restyling(rearrangement == Rearrangement::Restyled);

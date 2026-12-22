@@ -362,6 +362,9 @@ fn transferred(transfer: &Transfer) -> Option<String> {
         Transfer::Text(text) => Some(text.replace("\r\n", "\n")),
         Transfer::Files(files) => Some(files.join("\n")),
         // 粘贴、接住时只要文字和文件，平台不会交别的过来。
-        Transfer::Links(_) | Transfer::Image { .. } | Transfer::Formats(_) => None,
+        Transfer::OwnFiles(_)
+        | Transfer::Links(_)
+        | Transfer::Image { .. }
+        | Transfer::Formats(_) => None,
     }
 }

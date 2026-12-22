@@ -24,7 +24,7 @@ use crate::widget::{
     Pressed, Status, Widget,
 };
 use columns::natural_width;
-use drops::{DropInto, RestAction, Resting};
+use drops::{DropInto, LandingItem, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use hover::{HoverAction, MiddleAction};
@@ -65,6 +65,8 @@ mod outline;
 mod rail;
 #[path = "list_select.rs"]
 mod select;
+#[path = "list_stripes.rs"]
+mod stripes;
 
 /// 滚轮一格滚几行。
 const ROWS_PER_STEP: f64 = 3.0;
@@ -92,6 +94,7 @@ pub struct List<S: 'static> {
     groups: Rc<[(String, usize)]>,
     /// 只给人看、不能选的几项（[`List::inert`]），从小到大。
     inert: Rc<[usize]>,
+    striped: bool,
     /// 上次排版的各行排在哪（列数、分组定了以后）：条目在第几行、第几列、多高按它算。
     lines: Lines,
     rows: Rows<S>,
@@ -129,6 +132,7 @@ pub struct List<S: 'static> {
     /// 文件能放进哪几项（[`drops`]）；拖着停久了打开那一项做什么；停在哪一项上；上次问时停在哪；在边上上次自己滚的时刻。
     drop_into: Option<Rc<DropInto<S>>>,
     drop_rest: Option<RestAction<S>>,
+    drop_landing: Option<LandingItem<S>>,
     resting: Option<Resting>,
     drag_point: Option<(f64, f64)>,
     drag_scrolled_at: Option<Instant>,
@@ -204,6 +208,7 @@ fn collection<S: 'static>(
         cell_width,
         groups: Rc::from([]),
         inert: Rc::from([]),
+        striped: false,
         lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0),
         rows,
         outline: None,
@@ -230,6 +235,7 @@ fn collection<S: 'static>(
         on_move: None,
         drop_into: None,
         drop_rest: None,
+        drop_landing: None,
         resting: None,
         drag_point: None,
         drag_scrolled_at: None,
@@ -433,7 +439,14 @@ impl<S: 'static> Widget<S> for List<S> {
         }
         change |= Change::layout_if(&self.cell_width, &incoming.cell_width);
         match (&mut self.rows, incoming.rows) {
-            (Rows::Table(table), Rows::Table(incoming)) => change |= table.merge(*incoming),
+            (Rows::Table(table), Rows::Table(incoming)) => {
+                let columns = table.merge(*incoming);
+                change |= columns;
+                // 条纹和各列加起来一样宽。
+                if self.striped && columns != Change::NONE {
+                    change |= Change::PAINT;
+                }
+            }
             (Rows::Items(build), Rows::Items(incoming)) => *build = incoming,
             (rows, incoming) => {
                 change |= Change::LAYOUT;
@@ -448,6 +461,14 @@ impl<S: 'static> Widget<S> for List<S> {
         self.wants_focus = incoming.wants_focus;
         self.on_focus = incoming.on_focus;
         self.shortcut_keys = incoming.shortcut_keys;
+        // 条纹按位置画：只有行高、分组变了才跟着变，多几项少几项不用重画。
+        if self.striped != incoming.striped
+            || self.striped
+                && (self.row_height != incoming.row_height || self.groups != incoming.groups)
+        {
+            change |= Change::PAINT;
+        }
+        self.striped = incoming.striped;
         self.outline = incoming.outline;
         self.groups = incoming.groups;
         self.rail.labels = incoming.rail.labels;
@@ -468,6 +489,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_move = incoming.on_move;
         self.drop_into = incoming.drop_into;
         self.drop_rest = incoming.drop_rest;
+        self.drop_landing = incoming.drop_landing;
         change
     }
 
@@ -688,6 +710,7 @@ impl<S: 'static> Widget<S> for List<S> {
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         painter.clear(cx.bounds, cx.ground);
+        self.paint_stripes(painter, cx);
         cx.paint_glow(painter, Corner::Square);
         self.paint_gap(painter, cx);
     }

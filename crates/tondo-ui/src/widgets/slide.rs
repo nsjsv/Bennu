@@ -146,6 +146,11 @@ impl Slide {
         });
     }
 
+    /// 按着第几个。
+    pub(super) fn grabbed(&self) -> Option<usize> {
+        self.grab.map(|grab| grab.index)
+    }
+
     /// 按着的时候指针挪到了 `at`，返回要不要重排；没按着时没有。
     pub(super) fn drag(&mut self, at: f64, scale: f32) -> Option<Change> {
         let grab = self.grab.as_mut()?;
@@ -155,6 +160,14 @@ impl Slide {
             true => Change::LAYOUT,
             false => Change::NONE,
         })
+    }
+
+    /// 还按着，但指针不沿着这一排走了：它停在自己的位置上，松手不换顺序。
+    pub(super) fn hold_back(&mut self) -> Option<Change> {
+        let grab = self.grab.as_mut()?;
+        grab.at = grab.from;
+        grab.dragging = true;
+        Some(Change::LAYOUT)
     }
 
     /// 松开：本来就没按着时没有。挪了位置时各个的位移已经按新顺序算好，调用方跟着把顺序改掉。

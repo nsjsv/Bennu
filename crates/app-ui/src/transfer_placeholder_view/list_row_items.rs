@@ -99,6 +99,18 @@ impl ListRowLayout {
             .map(|row| self.row_item(row))
     }
 
+    /// 拖着东西停在第 `item` 项上算停在哪一项：文件夹是它自己，展开的文件夹里的文件是那个文件夹；最外面的文件
+    /// 是它自己（它不接，放进窗格列的那个文件夹）。
+    pub(crate) fn item_a_drop_lands_on(&self, pane: BrowserPaneView<'_>, item: usize) -> usize {
+        let entry = self.item_entry(pane, item);
+        if self.item_branch(pane, item).depth == 0 || entry.expands_as_directory() {
+            return item;
+        }
+        let folder = entry.path().parent().expect("展开的文件夹里的都有上级");
+        self.item_of_path(pane, folder)
+            .expect("里面的行画着，展开的那个文件夹也在行流里")
+    }
+
     /// 选中的条目在哪几项，排好、相邻的并起来。按段扫位图（整段选的不逐项看）；分组的根层按顺序表把下标换成
     /// 位置。选中、行流都没变时用上次算好的：一次重新描述不用把几万个选中的再换一遍。
     pub(crate) fn selected_items(

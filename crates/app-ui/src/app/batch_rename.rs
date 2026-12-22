@@ -29,8 +29,12 @@ impl FileBrowser {
     }
 
     pub(super) fn batch_rename_available_for_selection(&self) -> bool {
+        let location = &self.tab().location;
+        if *location == BrowserLocation::Trash || location.administrator_directory().is_some() {
+            return false;
+        }
         let paths = self.selected_paths_for_operation();
-        self.tab().location != BrowserLocation::Trash && paths.len() > 1 && same_parent(&paths)
+        paths.len() > 1 && same_parent(&paths)
     }
 
     fn open_batch_rename_selected(&mut self) -> Task<Message> {
@@ -179,5 +183,18 @@ mod tests {
         assert_eq!(browser.operation_queue.task_count(), 0);
         assert_eq!(fs::read(first_path).unwrap(), b"first");
         assert_eq!(fs::read(second_path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn renaming_several_files_opens_the_batch_dialog() {
+        let paths = ["/files/a.txt", "/files/b.txt"].map(PathBuf::from);
+        let (mut browser, _) = FileBrowser::new(config::ui_thread_startup_config());
+        browser.tab_mut().entries = paths.clone().map(file_entry).to_vec().into();
+        browser.tab_mut().selected = Some(paths[0].clone());
+        browser.tab_mut().selected_paths = paths.into_iter().collect();
+
+        drop(browser.begin_rename_selected());
+        assert!(browser.batch_rename.is_some());
+        assert!(browser.renaming.is_none());
     }
 }

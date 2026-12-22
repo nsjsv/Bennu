@@ -13,8 +13,8 @@ use super::task_end::TaskOwner;
 use super::FileBrowser;
 use crate::commands::file_operation_driver_task;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, CreatedEntryAfter, DestructiveActionConfirmation, Message,
-    NavigationMode,
+    BatchRenameMessage, BrowserLocation, BrowserViewMode, CreatedEntryAfter,
+    DestructiveActionConfirmation, Message, NavigationMode,
 };
 use crate::operation_history::TaskEnd;
 use crate::ui_request::{TextSelection, UiRequest};
@@ -557,6 +557,9 @@ impl FileBrowser {
     pub(super) fn begin_rename_selected(&mut self) -> Task<Message> {
         if !self.file_browser_content_shortcuts_enabled() {
             return Task::none();
+        }
+        if self.batch_rename_available_for_selection() {
+            return self.handle_batch_rename_message(BatchRenameMessage::OpenSelected);
         }
         let Some(path) = self.tab().selected.clone() else {
             return Task::none();

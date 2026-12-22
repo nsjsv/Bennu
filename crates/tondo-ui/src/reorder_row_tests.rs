@@ -4,7 +4,9 @@
 use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
-use crate::{container, fill, icon_button, reorder_row, row, text, App, Element, Icon, WindowId};
+use crate::{
+    container, fill, icon_button, reorder_row, row, text, App, Element, Icon, Pull, WindowId,
+};
 
 /// 每个多宽、间隔（逻辑像素，测试窗口缩放是 1）；占满时四个平分 `WIDTH`。
 const TAB: f64 = 60.0;
@@ -24,6 +26,7 @@ struct Tabs {
     selected: Vec<usize>,
     closed: Vec<usize>,
     moves: Vec<(usize, usize)>,
+    pulls: Vec<(usize, Pull)>,
 }
 
 impl App for Tabs {
@@ -55,6 +58,7 @@ impl App for Tabs {
                 app.names.insert(to, name);
                 app.moves.push((from, to));
             })
+            .on_pull(|app: &mut Tabs, index, pull| app.pulls.push((index, pull)))
             .into()
     }
 }
@@ -210,4 +214,36 @@ fn too_many_tabs_scroll_and_keep_the_selected_one_in_view() {
     harness.settle();
     press(&mut harness, left_half(1), PointerButton::Primary);
     assert_eq!(harness.runtime.app().selected, [8, 9, 1]);
+}
+
+#[test]
+fn a_tab_pulled_off_the_row_reports_where_it_is_and_keeps_the_order() {
+    let mut harness = tabs(&["一", "二", "三"], false);
+    press(&mut harness, left_half(0), PointerButton::Primary);
+    let mut move_to = |x, y| {
+        harness.send(InputEvent::PointerMoved { x, y });
+        harness.settle();
+    };
+    // 横着挪、手歪一点都还是排顺序。
+    move_to(left_half(1), 110.0);
+    move_to(200.0, 130.0);
+    move_to(left_half(0), Y);
+    move_to(210.0, 140.0);
+    harness.send(InputEvent::PointerReleased {
+        x: 210.0,
+        y: 140.0,
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    let app = harness.runtime.app();
+    assert_eq!(
+        app.pulls,
+        [
+            (0, Pull::At(200.0, 130.0)),
+            (0, Pull::Back),
+            (0, Pull::At(210.0, 140.0)),
+            (0, Pull::Dropped)
+        ]
+    );
+    assert!(app.moves.is_empty(), "松在外面不换顺序");
 }

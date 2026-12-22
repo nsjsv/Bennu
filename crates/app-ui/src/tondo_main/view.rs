@@ -10,10 +10,11 @@ use tondo_ui::{
 };
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
-use super::toolbar::{self, settings_button, window_controls, HEADER_HEIGHT};
+use super::toolbar::{self, settings_button, window_controls};
 use super::toolbar_editing::{self, covered};
 use super::trash_notice::trash_notice;
 use super::{bottom_bar, dialogs, dock, files, sidebar, super_box, tabs, terminal, MainShell};
+use crate::app::toolbar::HEADER_HEIGHT;
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{
@@ -48,18 +49,19 @@ pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     .into()
 }
 
-/// 按住 Ctrl+Shift 拖着标签时，松手会分到的那一半：状态机按窗口里的位置算好，这里垫一块淡淡的强调色。
+/// 拉着标签时，松手会分到的那一边：状态机按窗口里的位置算好，这里压暗、描一圈强调色。
 fn split_target(shell: &MainShell) -> Option<Element<MainShell>> {
-    let bounds = shell.browser.tab_split_overlay_bounds()?;
+    let bounds = shell.browser.pulled_tab_landing()?;
     let target = container(space(bounds.width, bounds.height))
-        .background(Tone::AccentSoft)
+        // 透出底下的内容，看得见分到哪。
+        .background(Tone::Scrim)
         .border(Tone::Accent, 2.0)
         .corner(Corner::Panel);
     Some(
         container(target)
             .padding(Edges {
-                left: bounds.top_left.x,
-                top: bounds.top_left.y,
+                left: bounds.x,
+                top: bounds.y,
                 ..Edges::ZERO
             })
             .into(),

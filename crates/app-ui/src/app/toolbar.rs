@@ -3,9 +3,7 @@
 
 use crate::task::Task;
 
-use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::metrics::CONTROL_HEIGHT;
 use bennu_theme::segmented_buttons::SEGMENT_WIDTH;
 
 use super::toolbar_editing::ToolbarEditingMessage;
@@ -28,10 +26,10 @@ const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
 /// 拖着搜索框进栏时的空位：搜索中更宽。
 const SEARCH_INPUT_WIDTH: f32 = 140.0;
 const SEARCHING_INPUT_WIDTH: f32 = 320.0;
-/// 顶栏折两行时第二行下面留的空：和第一行在标准顶栏里上下各留的一样，两行间距也就是它。
-const SECOND_ROW_BOTTOM_GAP: f32 = (HEADER_BAR_HEIGHT - CONTROL_HEIGHT) / 2.0;
-/// 底部条一行的高度；顶上另有分隔线。
-const BOTTOM_ROW_HEIGHT: f32 = 27.0;
+/// 顶栏第一行、后面每一行，底部条每一行多高：窗格区从哪起、到哪止按它们算，画的也是它们。
+pub(crate) const HEADER_HEIGHT: f32 = 52.0;
+pub(crate) const SECOND_ROW_HEIGHT: f32 = 40.0;
+pub(crate) const BOTTOM_ROW_HEIGHT: f32 = 30.0;
 const DIVIDER_LINE_HEIGHT: f32 = 1.0;
 
 #[derive(Debug, Clone)]
@@ -161,7 +159,7 @@ impl FileBrowser {
     /// 内容顶栏（工具栏）此刻的高度：窗格区起点、悬浮安全区、右侧停靠区都按它让出顶部。
     pub(crate) fn main_toolbar_height(&self) -> f32 {
         let second_rows = self.top_toolbar().rows.len().saturating_sub(1);
-        HEADER_BAR_HEIGHT + second_rows as f32 * (CONTROL_HEIGHT + SECOND_ROW_BOTTOM_GAP)
+        HEADER_HEIGHT + second_rows as f32 * SECOND_ROW_HEIGHT
     }
 
     /// 底部抽屉（底部条加终端）此刻的高度：右侧停靠区按它让出底部。

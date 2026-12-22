@@ -70,8 +70,10 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
     .on_activate(move |shell: &mut MainShell, item| {
         shell.dispatch(opening(&opened_entries[opened.entry(item)]));
     })
-    .drag(move |_: &MainShell, selection: &Selection| {
+    .drag(move |shell: &MainShell, selection: &Selection| {
         carried(
+            &shell.browser,
+            pane,
             selection
                 .iter()
                 .map(|item| entries[dragged_items.entry(item)].path()),

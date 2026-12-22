@@ -188,10 +188,7 @@ pub(crate) use file_drop::{
     FileDropOrigin, FileDropTarget, InternalFileDragSnapshot, TabDropDestination, TabFileDropTarget,
 };
 mod drag;
-pub(crate) use drag::{
-    FileDragDropIntent, FileDragPhase, SidebarBookmarkDropSlot, TabDragMode, TabDragState,
-    TabSplitTarget,
-};
+pub(crate) use drag::{FileDragDropIntent, PulledTab, SidebarBookmarkDropSlot};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollbarRegion {
@@ -686,7 +683,10 @@ pub(crate) enum Message {
     /// 守卫才能按真实点击上下文判定，与右键 EntryRightClicked 同一契约。
     ArchiveMiddlePressed(BrowserPaneId, PathBuf),
     OpenTrashInNewTab(BrowserPaneId),
-    TabPressed(BrowserPaneId, usize),
+    /// 标签拉出了标签条，指针在主窗口里的哪；拉回去、松手了。
+    TabPulled(BrowserPaneId, usize, Point),
+    TabPulledBack,
+    TabPullDropped,
     TabCloseRequested(BrowserPaneId, usize),
     /// 点了一个标签（Tondo 的标签条：拖着排序由它自己认，这里只是换到它）。
     TabChosen(BrowserPaneId, usize),

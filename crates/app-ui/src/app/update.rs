@@ -753,12 +753,15 @@ impl FileBrowser {
                 self.activate_pane(pane_id);
                 Task::batch([self.commit_rename_if_active(), self.open_trash_in_new_tab()])
             }
-            Message::TabPressed(pane_id, tab_id) => {
-                self.activate_pane(pane_id);
-                let rename_command = self.commit_rename_if_active();
-                self.start_tab_drag(pane_id, tab_id);
-                Task::batch([rename_command, self.select_tab(tab_id)])
+            Message::TabPulled(pane_id, tab_id, position) => {
+                self.pull_tab(pane_id, tab_id, position);
+                Task::none()
             }
+            Message::TabPulledBack => {
+                self.pulled_tab = None;
+                Task::none()
+            }
+            Message::TabPullDropped => self.drop_pulled_tab(),
             Message::TabChosen(pane_id, tab_id) => {
                 self.activate_pane(pane_id);
                 Task::batch([self.commit_rename_if_active(), self.select_tab(tab_id)])

@@ -1,12 +1,12 @@
 //! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
-//! 顺序（`reorder_row`，松手报给状态机挪）；按住 Ctrl+Shift 拖出去是分屏（见 [`split_drag`]）。文件
+//! 顺序（`reorder_row`，松手报给状态机挪）；拉出标签条是分屏：拉到窗格的边上分到那一边，拉到另一个窗格上挪过去。文件
 //! 拖到标签上放进它看着的文件夹（回收站标签是扔掉），停半秒换过去。
 
 use std::rc::Rc;
 
 use tondo_ui::{
-    container, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner,
-    Edges, Element, Length, Tone,
+    container, fill, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner, Edges,
+    Element, Length, Pull, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -28,8 +28,6 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         return None;
     }
     let pane_id = pane.id;
-    let modifiers = browser.keyboard_modifiers;
-    let splitting = (modifiers.control() && modifiers.shift()) || browser.splitting_tab();
     let tabs = pane.tabs.iter().map(|tab_state| {
         let (symbol, title) = tab_title(&tab_state.location);
         let tab_id = tab_state.id;
@@ -76,10 +74,7 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
             true => tab.background(Tone::Raised),
             false => tab,
         };
-        let tab: Element<MainShell> = match splitting {
-            true => split_drag(tab.into(), pane_id, tab_id),
-            false => tab.into(),
-        };
+        let tab = Element::from(tab);
         let tab: Element<MainShell> = match tab_state.file_drop_destination() {
             Some(destination) => {
                 let target = FileDropTarget::Tab(TabFileDropTarget {
@@ -105,7 +100,7 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         .position(|tab| tab.id == pane.active_tab_id);
     // 松手时按画这一回的顺序认是哪两个：状态机按 id 挪，这期间关掉了的不挪。
     let ids: Rc<[usize]> = pane.tabs.iter().map(|tab| tab.id).collect();
-    let (chosen, closed, moved) = (Rc::clone(&ids), Rc::clone(&ids), ids);
+    let (chosen, closed, pulled, moved) = (Rc::clone(&ids), Rc::clone(&ids), Rc::clone(&ids), ids);
     let tabs = reorder_row(tabs.collect())
         .gap(4.0)
         .least(TAB_LEAST)
@@ -116,6 +111,16 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         })
         .on_middle_press(move |shell: &mut MainShell, index| {
             shell.dispatch(Message::TabCloseRequested(pane_id, closed[index]));
+        })
+        .on_pull(move |shell: &mut MainShell, index, pull| {
+            shell.dispatch(match pull {
+                Pull::At(x, y) => {
+                    let position = bennu_ui_types::Point::new(x, y);
+                    Message::TabPulled(pane_id, pulled[index], position)
+                }
+                Pull::Back => Message::TabPulledBack,
+                Pull::Dropped => Message::TabPullDropped,
+            });
         })
         .on_move(move |shell: &mut MainShell, from, to| {
             shell.dispatch(Message::TabMoved(pane_id, moved[from], moved[to]));
@@ -132,27 +137,7 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
     )
 }
 
-/// 按住 Ctrl+Shift 时一个标签接自己的按下：标签条不拿它排顺序。按下、拖着报窗口里的指针，状态机按位置认要分到哪一边、
-/// 画那一半的落点；松手分屏（没落在窗格区就不分）。按着时松开了 Ctrl+Shift 也接着拖完。
-fn split_drag(
-    tab: Element<MainShell>,
-    pane_id: BrowserPaneId,
-    tab_id: usize,
-) -> Element<MainShell> {
-    gestures(tab)
-        .in_window()
-        .on_press(move |shell: &mut MainShell, x, y| {
-            pointer_at(shell, x, y);
-            shell.dispatch(Message::TabPressed(pane_id, tab_id));
-        })
-        .on_drag(pointer_at)
-        .on_release(|shell: &mut MainShell| {
-            shell.dispatch(Message::PointerDropped);
-        })
-        .into()
-}
-
-/// 指针在窗口里的哪（逻辑像素）交给状态机：拖标签、拖工具栏的项都按它量。
+/// 指针在窗口里的哪（逻辑像素）交给状态机：拖工具栏的项按它量。
 pub(super) fn pointer_at(shell: &mut MainShell, x: f32, y: f32) {
     shell.dispatch(Message::PointerDragged(bennu_ui_types::Point::new(x, y)));
 }

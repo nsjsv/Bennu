@@ -177,11 +177,23 @@ fn notice(lines: Vec<String>) -> Element<MainShell> {
         .into()
 }
 
-/// 拖走这些文件。
-pub(super) fn carried<'p>(paths: impl Iterator<Item = &'p Path>) -> Transfer {
+/// 从 `pane` 拖走这些文件。压缩包里的、以管理员身份看着的，别的程序照这个路径打不开：只有自己窗口里能放。
+pub(super) fn carried<'p>(
+    browser: &FileBrowser,
+    pane: BrowserPaneId,
+    paths: impl Iterator<Item = &'p Path>,
+) -> Transfer {
+    let mut membership = file_core::ArchiveMembership::default();
     let paths: Vec<PathBuf> = paths.map(Path::to_path_buf).collect();
+    let location = &browser.pane_tab(pane).location;
+    let only_here = location.administrator_directory().is_some()
+        || paths.iter().any(|path| membership.is_inside(path));
     let uris = desktop_linux::serialize_file_uri_list(&paths);
-    Transfer::Files(uris.lines().map(str::to_owned).collect())
+    let uris = uris.lines().map(str::to_owned).collect();
+    match only_here {
+        true => Transfer::OwnFiles(uris),
+        false => Transfer::Files(uris),
+    }
 }
 
 /// 列表认完的那几个（选中的、右键菜单对着的），换成状态机的样子包进 `message` 交给它。
@@ -435,10 +447,14 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             let items = Rc::clone(&items);
             move |shell: &MainShell, selection: &Selection| {
                 let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                carried(selection.iter().map(|item| items.item_path(view, item)))
+                carried(
+                    &shell.browser,
+                    pane,
+                    selection.iter().map(|item| items.item_path(view, item)),
+                )
             }
         });
-    let list = list.inert(items.inert_items());
+    let list = list.inert(items.inert_items()).striped();
     let pressed = Rc::clone(&items);
     let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {
         let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
@@ -451,10 +467,14 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     });
     let list = match rows_take_files(location) {
         true => {
-            let folders = Rc::clone(&items);
+            let (folders, nested) = (Rc::clone(&items), Rc::clone(&items));
             drops_into_folders(list, pane, move |shell: &MainShell, item| {
                 let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
                 folder(folders.item_entry(view, item))
+            })
+            .drop_counts_as(move |shell: &MainShell, item| {
+                let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
+                nested.item_a_drop_lands_on(view, item)
             })
         }
         false => list,

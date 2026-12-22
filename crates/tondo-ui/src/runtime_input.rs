@@ -189,6 +189,7 @@ impl<A: App> Pane<A> {
                 let text = match transfer {
                     Transfer::Text(text) => Some(text),
                     Transfer::Files(_)
+                    | Transfer::OwnFiles(_)
                     | Transfer::Links(_)
                     | Transfer::Image { .. }
                     | Transfer::Formats(_) => None,

@@ -7,11 +7,11 @@ use tondo_ui::{
 
 use super::toolbar::{strip, with_toolbar_menu};
 use super::MainShell;
+use crate::app::toolbar::BOTTOM_ROW_HEIGHT;
 use crate::formatting::format_file_size;
 use crate::model::Message;
 use crate::toolbar::{ToolbarBar, ToolbarItem};
 
-const ROW_HEIGHT: f32 = 30.0;
 const INSET: f32 = 16.0;
 const SUMMARY_ICON: f32 = 14.0;
 
@@ -34,7 +34,7 @@ pub(super) fn bottom_bar(shell: &MainShell) -> Option<Element<MainShell>> {
         .enumerate()
         .map(|(at, row_items)| {
             container(strip(shell, ToolbarBar::Bottom, at, &slots, row_items))
-                .height(ROW_HEIGHT)
+                .height(BOTTOM_ROW_HEIGHT)
                 .into()
         })
         .collect();

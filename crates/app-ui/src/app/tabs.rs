@@ -5,8 +5,8 @@ use crate::task::Task;
 use super::FileBrowser;
 use crate::model::{
     tab_session_from_live, BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab,
-    BrowserViewMode, FileDragPhase, Message, NavigationMode, SearchWorkspaceSessionId, SplitAxis,
-    SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
+    BrowserViewMode, Message, NavigationMode, PulledTab, SearchWorkspaceSessionId, SplitAxis,
+    SplitRegion,
 };
 
 mod closed_tabs;
@@ -93,35 +93,6 @@ impl FileBrowser {
         Task::batch([switched, self.request_browser_session_save()])
     }
 
-    /// 按住 Ctrl+Shift 拖一个标签去分屏，还没松手：Tondo 的标签条这期间一直按窗口里的位置报指针。
-    pub(crate) fn splitting_tab(&self) -> bool {
-        self.tab_drag
-            .as_ref()
-            .is_some_and(|drag| drag.mode == TabDragMode::Split)
-    }
-
-    pub(super) fn start_tab_drag(&mut self, pane_id: BrowserPaneId, tab_id: usize) {
-        if pane_id != self.active_pane_id() || !self.pane().tabs.iter().any(|tab| tab.id == tab_id)
-        {
-            return;
-        }
-
-        let mode = if self.keyboard_modifiers.control() && self.keyboard_modifiers.shift() {
-            TabDragMode::Split
-        } else {
-            TabDragMode::Reorder
-        };
-        self.tab_drag = Some(TabDragState {
-            source_pane_id: pane_id,
-            tab_id,
-            phase: FileDragPhase::WaitingForMovement {
-                origin: self.cursor_or_origin(),
-            },
-            mode,
-            split_target: None,
-        });
-    }
-
     /// Tondo 的标签条拖完松手：`pane_id` 里的标签 `moved` 放到标签 `onto` 原来的位置。按 id 认不按下标：松手时画的
     /// 那一排和现在的可能差一个刚关掉的。认不出了（刚关掉的）就不挪。
     pub(super) fn move_tab_onto(
@@ -149,47 +120,34 @@ impl FileBrowser {
         self.request_browser_session_save()
     }
 
-    pub(super) fn finish_tab_drag(&mut self) -> Task<Message> {
-        let Some(drag) = self.tab_drag.take() else {
-            return Task::none();
-        };
-        if drag.mode != TabDragMode::Split || !drag.is_dragging() {
-            return Task::none();
-        }
-        let Some(target) = drag.split_target else {
-            return Task::none();
-        };
-        let copied_search =
-            self.finish_tab_split_drag(drag.source_pane_id, drag.tab_id, target.region);
-        // 分屏/跨栏移动改变了 panes 与 pane_layout；与会话保存不变量对齐。
-        Task::batch([copied_search, self.request_browser_session_save()])
+    pub(super) fn pull_tab(
+        &mut self,
+        pane_id: BrowserPaneId,
+        tab_id: usize,
+        position: bennu_ui_types::Point,
+    ) {
+        self.pulled_tab = Some(PulledTab {
+            source_pane_id: pane_id,
+            tab_id,
+            lands: self.pulled_tab_lands_at(pane_id, position),
+        });
     }
 
-    pub(super) fn update_tab_drag(&mut self, position: bennu_ui_types::Point) {
-        let mut should_update_split_target = false;
-        if let Some(drag) = &mut self.tab_drag {
-            if let FileDragPhase::WaitingForMovement { origin } = drag.phase {
-                let delta_x = position.x - origin.x;
-                let delta_y = position.y - origin.y;
-                if delta_x * delta_x + delta_y * delta_y
-                    >= super::POINTER_DRAG_ACTIVATION_DISTANCE
-                        * super::POINTER_DRAG_ACTIVATION_DISTANCE
-                {
-                    drag.phase = FileDragPhase::Dragging;
-                }
-            }
-            should_update_split_target = drag.mode == TabDragMode::Split && drag.is_dragging();
-        }
-
-        if !should_update_split_target {
-            return;
-        }
-        let split_target = self
-            .split_region_at(position)
-            .map(|region| TabSplitTarget { region });
-        if let Some(drag) = &mut self.tab_drag {
-            drag.split_target = split_target;
-        }
+    /// 拉出来的标签松了手：分到亮着的那一边；没有亮着的就留在原处。
+    pub(super) fn drop_pulled_tab(&mut self) -> Task<Message> {
+        let Some(PulledTab {
+            source_pane_id,
+            tab_id,
+            lands: Some(region),
+        }) = self.pulled_tab.take()
+        else {
+            return Task::none();
+        };
+        // 分屏、换边改了窗格和布局，存进会话。
+        Task::batch([
+            self.finish_tab_split_drag(source_pane_id, tab_id, region),
+            self.request_browser_session_save(),
+        ])
     }
 
     fn finish_tab_split_drag(
@@ -372,7 +330,7 @@ mod drag_session_save_tests {
         drop(browser.update(Message::TabChosen(BrowserPaneId::PRIMARY, 1)));
 
         assert_eq!(browser.pane().active_tab_id, 1);
-        assert!(browser.tab_drag.is_none());
+        assert!(browser.pulled_tab.is_none());
     }
 
     #[test]
@@ -381,17 +339,13 @@ mod drag_session_save_tests {
             0,
             PathBuf::from("/workspace/left"),
         )]);
-        browser.tab_drag = Some(TabDragState {
+        browser.pulled_tab = Some(PulledTab {
             source_pane_id: BrowserPaneId::PRIMARY,
             tab_id: 0,
-            phase: FileDragPhase::Dragging,
-            mode: TabDragMode::Split,
-            split_target: Some(TabSplitTarget {
-                region: SplitRegion::Right,
-            }),
+            lands: Some(SplitRegion::Right),
         });
 
-        drop(browser.finish_tab_drag());
+        drop(browser.drop_pulled_tab());
 
         assert!(matches!(
             browser.pane_layout,
@@ -406,15 +360,13 @@ mod drag_session_save_tests {
             0,
             PathBuf::from("/workspace/left"),
         )]);
-        browser.tab_drag = Some(TabDragState {
+        browser.pulled_tab = Some(PulledTab {
             source_pane_id: BrowserPaneId::PRIMARY,
             tab_id: 0,
-            phase: FileDragPhase::Dragging,
-            mode: TabDragMode::Split,
-            split_target: None,
+            lands: None,
         });
 
-        drop(browser.finish_tab_drag());
+        drop(browser.drop_pulled_tab());
 
         assert!(matches!(
             browser.pane_layout,

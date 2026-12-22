@@ -1,0 +1,39 @@
+//! 隔行的底色（[`List::striped`]）：按位置画在条目底下，不是条目自己的。展开、收起、插进来几项时条纹停在原处，
+//! 条目在上面滑；最后一项下面空着的地方接着铺到底。分了组的，每组从头数起。
+
+use tondo::{Painter, Rect};
+
+use super::List;
+use crate::widget::{PaintCx, Widget};
+
+/// 正文色的淡色：比悬停的那一层还淡，悬停、选中盖在上面照样分得出。
+const STRIPE: f32 = 0.035;
+
+impl<S: 'static> List<S> {
+    /// 隔一行垫一层淡底，一行很宽时眼睛跟得住。
+    pub fn striped(mut self) -> Self {
+        self.striped = true;
+        self
+    }
+
+    pub(super) fn paint_stripes(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
+        if !self.striped {
+            return;
+        }
+        let area = self.scroll_area(cx.bounds);
+        let scale = f64::from(cx.px(1.0));
+        let offset = self.scroller.pixel_offset();
+        let across = self.table().map_or(0, |table| table.across.pixel_offset());
+        let left = cx.bounds.x - across as i32;
+        let right = left + self.cell_pixels.round() as i32;
+        let radius = cx.px(cx.theme.radius.row);
+        let color = cx.theme.palette.state_layer(STRIPE);
+        let mut inside = painter.clipped(area);
+        let shown = offset as f64 / scale..(offset as f64 + f64::from(area.height)) / scale;
+        for (top, bottom) in self.lines.every_other_row(shown) {
+            let y = |edge: f64| area.y + (edge * scale).round() as i32 - offset as i32;
+            let stripe = Rect::from_edges(left, y(top), right, y(bottom));
+            inside.fill_rounded_rect(stripe, radius, color);
+        }
+    }
+}

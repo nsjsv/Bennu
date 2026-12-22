@@ -26,7 +26,22 @@ use crate::widget::{
 };
 
 type IndexAction<S> = Rc<dyn Fn(&mut S, usize)>;
+type PullAction<S> = Rc<dyn Fn(&mut S, usize, Pull)>;
 type MoveAction<S> = Rc<dyn Fn(&mut S, usize, usize)>;
+
+/// 离这一排的上下边这么远（逻辑像素）算拉了出去：横着排的时候手歪一点不算。
+const PULL_DISTANCE: f64 = 16.0;
+
+/// 按住的那个拉到了这一排外面。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pull {
+    /// 指针在窗口的哪（逻辑像素）。
+    At(f32, f32),
+    /// 又拉回这一排：接着排顺序。
+    Back,
+    /// 在外面松了手；顺序没变。
+    Dropped,
+}
 
 pub struct ReorderRow<S: 'static> {
     gap: f32,
@@ -34,6 +49,9 @@ pub struct ReorderRow<S: 'static> {
     on_select: Option<IndexAction<S>>,
     on_middle_press: Option<IndexAction<S>>,
     on_move: Option<MoveAction<S>>,
+    on_pull: Option<PullAction<S>>,
+    /// 正拉在外面的是第几个。
+    pulled: Option<usize>,
     slide: Slide,
     /// 放不下时最窄缩到多宽（逻辑像素）。
     least: f32,
@@ -58,6 +76,8 @@ pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRowElement<S> {
             on_select: None,
             on_middle_press: None,
             on_move: None,
+            on_pull: None,
+            pulled: None,
             slide: Slide::new(),
             least: 0.0,
             selected: None,
@@ -115,6 +135,12 @@ impl<S: 'static> ReorderRowElement<S> {
         self.widget.on_move = Some(Rc::new(action));
         self
     }
+
+    /// 按住第几个往上、往下拉出了这一排：指针每挪一下、拉回来、松手都报（标签拉到窗格边上分屏）。
+    pub fn on_pull(mut self, action: impl Fn(&mut S, usize, Pull) + 'static) -> Self {
+        self.widget.on_pull = Some(Rc::new(action));
+        self
+    }
 }
 
 impl<S: 'static> From<ReorderRowElement<S>> for Element<S> {
@@ -154,6 +180,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         self.on_select = incoming.on_select;
         self.on_middle_press = incoming.on_middle_press;
         self.on_move = incoming.on_move;
+        self.on_pull = incoming.on_pull;
         // 可能多了少了：按新的一份重排。
         Change::LAYOUT
     }
@@ -261,14 +288,24 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 }
                 Status::Handled
             }
-            Event::PointerMoved { x, .. } => match self.slide.drag(x, cx.scale()) {
-                Some(change) => {
-                    cx.invalidate(change);
-                    Status::Handled
-                }
-                None => Status::Ignored,
-            },
+            Event::PointerMoved { x, y } => {
+                let Some(grabbed) = self.slide.grabbed() else {
+                    return Status::Ignored;
+                };
+                self.pull(grabbed, (x, y), cx);
+                // 拉在外面时它回到自己的位置上，别的不让位。
+                let moved = match self.pulled {
+                    Some(_) => self.slide.hold_back(),
+                    None => self.slide.drag(x, cx.scale()),
+                };
+                cx.invalidate(moved.expect("刚看过按着"));
+                Status::Handled
+            }
             Event::PointerReleased { .. } => {
+                if let Some(index) = self.pulled.take() {
+                    let action = self.on_pull.clone().expect("有动作才拉得出去");
+                    cx.update(|app| action(app, index, Pull::Dropped));
+                }
                 match self.slide.release() {
                     None => return Status::Ignored,
                     Some(Released::Pressed(_)) => return Status::Handled,
@@ -297,6 +334,25 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
 }
 
 impl<S: 'static> ReorderRow<S> {
+    /// 按着第 `index` 个的指针挪到了 `(x, y)`：出了这一排、在外面挪、回来了，告诉应用。
+    fn pull(&mut self, index: usize, (x, y): (f64, f64), cx: &mut EventCx<'_, S>) {
+        let Some(action) = self.on_pull.clone() else {
+            return;
+        };
+        let (bounds, scale) = (cx.bounds(), f64::from(cx.scale()));
+        let reach = PULL_DISTANCE * scale;
+        let outside = y < f64::from(bounds.y) - reach || y > f64::from(bounds.bottom()) + reach;
+        let pull = match (outside, self.pulled.take()) {
+            (true, _) => {
+                self.pulled = Some(index);
+                Pull::At((x / scale) as f32, (y / scale) as f32)
+            }
+            (false, Some(_)) => Pull::Back,
+            (false, None) => return,
+        };
+        cx.update(|app| action(app, index, pull));
+    }
+
     /// 各个排多大：占满的分剩下的，放不下的一起缩，都不窄过 `least`（本来就窄的按本来的）。
     fn measure(
         &self,

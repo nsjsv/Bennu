@@ -23,7 +23,8 @@ pub(crate) const MAX_RECEIVED_BYTES: usize = 64 * 1024 * 1024;
 /// 一份东西按某种叫法写成的字节。
 pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
     match (transfer, mime) {
-        (Transfer::Files(files) | Transfer::Links(files), FILES_MIME) => files
+        (Transfer::Files(files) | Transfer::Links(files), FILES_MIME)
+        | (Transfer::OwnFiles(files), _) => files
             .iter()
             .map(|file| format!("{file}\r\n"))
             .collect::<String>()
@@ -40,6 +41,15 @@ pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
     }
 }
 
+/// [`Transfer::OwnFiles`] 的格式名：带着进程号，另开的一份本程序也不认。
+fn own_files_mime() -> String {
+    format!("application/x-tondo-own-files-{}", std::process::id())
+}
+
+pub(crate) fn is_files(mime: &str) -> bool {
+    mime == FILES_MIME || mime == own_files_mime()
+}
+
 pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
     match transfer {
         Transfer::Text(_) => TEXT_MIMES.map(str::to_owned).to_vec(),
@@ -47,6 +57,7 @@ pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
             .chain(TEXT_MIMES)
             .map(str::to_owned)
             .collect(),
+        Transfer::OwnFiles(_) => vec![own_files_mime()],
         Transfer::Image { mime, .. } => vec![mime.clone()],
         Transfer::Formats(formats) => formats.iter().map(|(mime, _)| mime.clone()).collect(),
     }
@@ -63,8 +74,8 @@ pub(crate) fn requested(transfer: &Transfer, mime: &str) -> Option<Vec<u8>> {
 /// 对方给的东西里挑一种读：要的里面按文件、图片、文字的先后挑；图片先挑 PNG。
 pub(crate) fn pick(offered: &[String], wanted: TransferKinds) -> Option<String> {
     let has = |mime: &str| offered.iter().any(|offer| offer == mime);
-    if wanted.files && has(FILES_MIME) {
-        return Some(FILES_MIME.to_owned());
+    if let (true, Some(files)) = (wanted.files, offered.iter().find(|mime| is_files(mime))) {
+        return Some(files.clone());
     }
     if wanted.image {
         let image = if has(PNG_MIME) {
@@ -102,7 +113,7 @@ pub(crate) fn offered(mimes: &[String]) -> TransferKinds {
     let addresses = mimes.iter().any(|mime| mime == FILES_MIME);
     TransferKinds {
         text: mimes.iter().any(|mime| TEXT_MIMES.contains(&mime.as_str())),
-        files: addresses,
+        files: mimes.iter().any(|mime| is_files(mime)),
         links: addresses,
         image: mimes
             .iter()
@@ -119,7 +130,7 @@ pub(crate) fn decode(bytes: Vec<u8>, mime: &str) -> Transfer {
         };
     }
     match mime {
-        FILES_MIME => Transfer::Files(addresses(&bytes)),
+        mime if is_files(mime) => Transfer::Files(addresses(&bytes)),
         _ => Transfer::Text(String::from_utf8_lossy(&bytes).into_owned()),
     }
 }
@@ -159,6 +170,19 @@ mod tests {
         assert_eq!(requested(&written, "x-none"), None, "没报过的格式");
         assert_eq!(pick(&offered, TEXT).as_deref(), Some("UTF8_STRING"));
         assert_eq!(first_offered(&offered, &["image/png"]), None);
+    }
+
+    #[test]
+    fn files_only_this_program_can_open_mean_nothing_to_others() {
+        let member = vec!["file:///a.zip/member.txt".to_owned()];
+        let offer = mimes(&Transfer::OwnFiles(member.clone()));
+        assert!(offer
+            .iter()
+            .all(|mime| mime != FILES_MIME && !TEXT_MIMES.contains(&mime.as_str())));
+        assert!(offered(&offer).files && !offered(&offer).links);
+        let mime = pick(&offer, ANYTHING).expect("自己认得");
+        let bytes = encode(&Transfer::OwnFiles(member.clone()), &mime);
+        assert_eq!(decode(bytes, &mime), Transfer::Files(member));
     }
 
     #[test]

@@ -170,6 +170,7 @@ fn entry_list(
     )
     .order(key, position)
     .inert(items.placeholder_items())
+    .striped()
     .selection(selection)
     .on_activate(move |shell: &mut MainShell, item| {
         let entry = &opened_entries[opened_items.entry(item)];
@@ -185,8 +186,10 @@ fn entry_list(
             ScrollMotion::Resting,
         ));
     })
-    .drag(move |_: &MainShell, selection: &Selection| {
+    .drag(move |shell: &MainShell, selection: &Selection| {
         carried(
+            &shell.browser,
+            pane,
             selection
                 .iter()
                 .map(|item| dragged_entries[dragged_items.entry(item)].path()),

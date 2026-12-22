@@ -15,14 +15,13 @@ use super::files::dropped_into;
 use super::toolbar_editing::editing_strip;
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
+use crate::app::toolbar::{HEADER_HEIGHT, SECOND_ROW_HEIGHT};
 use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::Message;
 use crate::shortcuts::KeyPress;
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status;
 
-pub(super) const HEADER_HEIGHT: f32 = 52.0;
-const SECOND_ROW_HEIGHT: f32 = 40.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const SEARCH_LEAST: f32 = 140.0;
 const INSET: f32 = 12.0;

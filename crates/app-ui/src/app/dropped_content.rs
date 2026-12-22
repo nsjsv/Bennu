@@ -53,7 +53,9 @@ impl FileBrowser {
                 }
             },
             Ok(Transfer::Image { mime, bytes, name }) => Content::Image { mime, bytes, name },
-            Ok(Transfer::Formats(_)) => unreachable!("只用来放出去，读回来的不是它"),
+            Ok(Transfer::Formats(_) | Transfer::OwnFiles(_)) => {
+                unreachable!("只用来放出去，读回来的不是它")
+            }
             Err(DropFailure::NothingWanted) => {
                 self.show_global_error(cannot_land());
                 return Task::none();

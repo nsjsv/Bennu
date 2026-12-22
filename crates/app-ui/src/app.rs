@@ -188,9 +188,9 @@ use crate::model::{
     AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BrowserPane, BrowserPaneId,
     BrowserPaneLayout, BrowserTab, ClipboardBatch, ContextMenuSettingsPage, CreatedEntryAfter,
     DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDropPrompt,
-    FilePropertiesState, Message, PaneAddressEditingSession, PreviewWindowProfile,
+    FilePropertiesState, Message, PaneAddressEditingSession, PreviewWindowProfile, PulledTab,
     SearchServiceState, SettingsCategory, SettingsSubpage, SidebarLocation,
-    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
+    StartupDirectoryValidationRequest, TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -347,7 +347,7 @@ pub(crate) struct FileBrowser {
     /// 指向，没有第二份工作副本。
     pub(crate) panes: Vec<BrowserPane>,
     pub(crate) pane_layout: BrowserPaneLayout,
-    tab_drag: Option<TabDragState>,
+    pulled_tab: Option<PulledTab>,
     pub(crate) options: ScanOptions,
     application_launch_request: ApplicationLaunchRequest,
     startup_location: startup::StartupLocation,
@@ -690,7 +690,7 @@ impl FileBrowser {
             pane_layout: BrowserPaneLayout::Single {
                 active: BrowserPaneId::PRIMARY,
             },
-            tab_drag: None,
+            pulled_tab: None,
             options: options.clone(),
             application_launch_request,
             startup_location: startup::StartupLocation::Unresolved,

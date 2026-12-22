@@ -48,6 +48,7 @@ impl App for Sheet {
         details(self.count, ROW as f32, columns, |_: &Sheet, row, column| {
             text(format!("{row}·{column}")).into()
         })
+        .striped()
         .sorted(self.sort.0, self.sort.1)
         .on_sort(|app: &mut Sheet, column| {
             app.sort = match app.sort {
@@ -368,4 +369,24 @@ fn dragging_a_title_moves_the_column_without_sorting() {
     harness.settle();
     assert_eq!(harness.runtime.app().titles, ["时间", "名称", "大小"]);
     assert_eq!(harness.runtime.app().sort, (0, SortOrder::Descending));
+}
+
+/// 条纹是位置的，不是条目的：插进来一项，下面的条纹一条都不挪，空着的地方也铺着。
+#[test]
+fn stripes_stay_where_they_are_when_rows_come_and_go() {
+    let mut harness = sheet([150.0, 80.0, 120.0]);
+    harness.change(|app| app.count = 3);
+    harness.settle();
+    // 最右边那一列没有字的地方，一行取一点。
+    let shades = |harness: &Harness<Sheet>| -> Vec<[u8; 4]> {
+        (0..8)
+            .map(|row| harness.pixel(401, (HEADER + ROW * (f64::from(row) + 0.5)) as i32))
+            .collect()
+    };
+    let before = shades(&harness);
+    assert_ne!(before[0], before[1]);
+    assert!((2..8).all(|row| before[row] == before[row % 2]));
+    harness.change(|app| app.count = 4);
+    harness.settle();
+    assert_eq!(shades(&harness), before);
 }

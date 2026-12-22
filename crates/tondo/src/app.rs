@@ -96,6 +96,9 @@ pub enum Transfer {
     Text(String),
     /// 文件，`file://` 开头的地址（从文件管理器拖进来、拖出去）。
     Files(Vec<String>),
+    /// 只有本程序打得开的文件（压缩包里的、要授权才读得到的）：自己窗口里接住时就是 [`Transfer::Files`]，别的程序
+    /// 看不出拖的是什么。只用来放出去。
+    OwnFiles(Vec<String>),
     /// 不是文件的地址：从浏览器拖来的网址。只从拖放里来。
     Links(Vec<String>),
     /// 图片，原样的编码数据（截图、别的程序里复制的图、从浏览器拖来的图）。`mime` 是格式：`image/png` 等；

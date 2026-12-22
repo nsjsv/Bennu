@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
-use file_core::entry::FileKind;
 use bennu_ui_types::window;
+use file_core::entry::FileKind;
 use tondo_ui::{
     container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
     Selection, Tone,
@@ -90,6 +90,7 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
     let lane_list = list(count, ROW_HEIGHT, move |shell: &PortalShell, index| {
         lane_row(shell, portal, lane, index)
     })
+    .striped()
     .selection(lane_selection(session, lane))
     // 几栏并排，上下键只归焦点栏；点进另一栏时焦点跟着选中过去（`ColumnEntriesChosen` 换焦点栏）。
     .focused(lane == session.columns_focused())

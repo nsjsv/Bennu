@@ -40,7 +40,7 @@ fn a_narrow_window_keeps_a_single_top_row() {
         assert_eq!(browser.top_toolbar().rows, [RowItems::All]);
         assert_eq!(
             browser.main_toolbar_height(),
-            bennu_preview::window_shell::HEADER_BAR_HEIGHT
+            crate::app::toolbar::HEADER_HEIGHT
         );
     }
 }

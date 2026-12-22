@@ -1,31 +1,12 @@
-use bennu_ui_types::Point;
-
 use super::{SplitRegion, TransferConflictMode};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabDragMode {
-    Reorder,
-    Split,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TabSplitTarget {
-    pub(crate) region: SplitRegion,
-}
-
+/// 从标签条里拉出来的那个标签；拉回去、松手就没了。
 #[derive(Debug, Clone)]
-pub(crate) struct TabDragState {
+pub(crate) struct PulledTab {
     pub(crate) source_pane_id: super::BrowserPaneId,
     pub(crate) tab_id: usize,
-    pub(crate) phase: FileDragPhase,
-    pub(crate) mode: TabDragMode,
-    pub(crate) split_target: Option<TabSplitTarget>,
-}
-
-impl TabDragState {
-    pub(crate) fn is_dragging(&self) -> bool {
-        matches!(self.phase, FileDragPhase::Dragging)
-    }
+    /// 现在松手分到哪一边；停在分不了的地方时没有。
+    pub(crate) lands: Option<SplitRegion>,
 }
 
 /// 拖放意图:动作胶囊文案与落地传输共用的单一判定结果。创建链接没有
@@ -50,10 +31,4 @@ impl FileDragDropIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SidebarBookmarkDropSlot {
     Insert { index: usize },
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum FileDragPhase {
-    WaitingForMovement { origin: Point },
-    Dragging,
 }

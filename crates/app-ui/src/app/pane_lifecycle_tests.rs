@@ -7,8 +7,7 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, FileDragPhase, SplitAxis,
-    SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
+    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, PulledTab, SplitAxis, SplitRegion,
 };
 
 /// 浏览状态只存在于标签里，所以窗格/标签的任何生命周期操作之后，这些结构
@@ -55,13 +54,11 @@ fn selected_of(tab: &BrowserTab) -> Option<&PathBuf> {
     tab.selected.as_ref()
 }
 
-fn split_drag(tab_id: usize, region: SplitRegion) -> TabDragState {
-    TabDragState {
+fn split_drag(tab_id: usize, region: SplitRegion) -> PulledTab {
+    PulledTab {
         source_pane_id: BrowserPaneId::PRIMARY,
         tab_id,
-        phase: FileDragPhase::Dragging,
-        mode: TabDragMode::Split,
-        split_target: Some(TabSplitTarget { region }),
+        lands: Some(region),
     }
 }
 
@@ -119,9 +116,9 @@ fn splitting_a_tab_off_moves_its_state_to_the_new_pane() {
         tab_with_selection(0, "/a", "x.txt"),
         tab_with_selection(1, "/b", "y.txt"),
     ]);
-    browser.tab_drag = Some(split_drag(1, SplitRegion::Right));
+    browser.pulled_tab = Some(split_drag(1, SplitRegion::Right));
 
-    drop(browser.finish_tab_drag());
+    drop(browser.drop_pulled_tab());
 
     assert_eq!(browser.panes.len(), 2);
     let source = browser.pane_by_id(BrowserPaneId::PRIMARY).unwrap();
@@ -137,9 +134,9 @@ fn splitting_a_tab_off_moves_its_state_to_the_new_pane() {
 #[test]
 fn splitting_the_only_tab_clones_it_without_sharing_mutable_state() {
     let mut browser = browser_with_tabs(vec![tab_with_selection(0, "/a", "x.txt")]);
-    browser.tab_drag = Some(split_drag(0, SplitRegion::Right));
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Right));
 
-    drop(browser.finish_tab_drag());
+    drop(browser.drop_pulled_tab());
 
     assert_eq!(browser.panes.len(), 2);
     let clone_pane_id = browser.active_pane_id();
@@ -154,6 +151,37 @@ fn splitting_the_only_tab_clones_it_without_sharing_mutable_state() {
     assert_eq!(original.current_directory().unwrap(), PathBuf::from("/a"));
     assert_eq!(selected_of(original), Some(&PathBuf::from("/a/x.txt")));
     assert_ownership_invariants(&browser);
+}
+
+/// 拉出来的标签：没分屏时停在边上才分、中间不分；分着时停在另一边是挪过去（它的标签条上也是），停在自己这边不动，
+/// 停在上下两边是换个方向分。
+#[test]
+fn a_pulled_tab_lands_on_edges_and_on_the_other_pane() {
+    let mut browser = browser_with_tabs(vec![
+        tab_with_selection(0, "/a", "x.txt"),
+        tab_with_selection(1, "/b", "y.txt"),
+    ]);
+    let area = browser.panes_area();
+    let at = |x: f32, y: f32| {
+        bennu_ui_types::Point::new(area.x + area.width * x, area.y + area.height * y)
+    };
+    let home = BrowserPaneId::PRIMARY;
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.5, 0.5)), None);
+    let right = browser.pulled_tab_lands_at(home, at(0.95, 0.5));
+    assert_eq!(right, Some(SplitRegion::Right));
+
+    drop(browser.update(crate::model::Message::TabPulled(home, 1, at(0.95, 0.5))));
+    let landing = browser.pulled_tab_landing().expect("亮着右半边");
+    assert!((landing.x - (area.x + area.width / 2.0)).abs() < 1.0);
+    drop(browser.update(crate::model::Message::TabPullDropped));
+    assert_eq!(browser.panes.len(), 2);
+    assert!(browser.pulled_tab_landing().is_none());
+
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.6, 0.5)), right);
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.7, 0.01)), right);
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.4, 0.5)), None);
+    let below = browser.pulled_tab_lands_at(home, at(0.7, 0.95));
+    assert_eq!(below, Some(SplitRegion::Bottom));
 }
 
 #[test]

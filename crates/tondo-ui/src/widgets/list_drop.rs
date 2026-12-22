@@ -16,6 +16,7 @@ const REST: Duration = Duration::from_millis(500);
 type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> TransferKinds>;
 type DropAction<S> = Rc<dyn Fn(&mut S, usize, Dropped, DragOrigin)>;
 pub(super) type RestAction<S> = Rc<dyn Fn(&mut S, usize)>;
+pub(super) type LandingItem<S> = Rc<dyn Fn(&S, usize) -> usize>;
 
 /// 拖着停在能放进去的哪一项上、从什么时候；停够了打开过一次就不再开。
 pub(super) struct Resting {
@@ -42,6 +43,13 @@ impl<S: 'static> List<S> {
             takes: Box::new(takes),
             on_drop: Rc::new(on_drop),
         }));
+        self
+    }
+
+    /// 停在一项上算停在哪一项上（展开的文件夹里的文件算它所在的文件夹）：亮的、问的、放进去的都是那一项。
+    /// 每挪一下问一次，要快。不给就是它自己。
+    pub fn drop_counts_as(mut self, landing: impl Fn(&S, usize) -> usize + 'static) -> Self {
+        self.drop_landing = Some(Rc::new(landing));
         self
     }
 
@@ -210,6 +218,10 @@ impl<S: 'static> List<S> {
         let item = self
             .item_under(self.to_content(cx, (x, y)))
             .filter(|&item| !self.is_inert(item))?;
+        let item = match &self.drop_landing {
+            Some(landing) => landing(cx.app(), item),
+            None => item,
+        };
         let takes = (drop_into.takes)(cx.app(), item, origin);
         takes.any_of(offered).then_some((item, takes))
     }

@@ -2,6 +2,7 @@
 //! 每行带着它对应的快捷键，菜单里显示的键和实际键位是同一份。
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use bennu_ui_types::keyboard;
@@ -178,6 +179,14 @@ pub(crate) fn file_context_menu_rows(
         rows.push(file_grouping_row(file_grouping));
     }
     rows
+}
+
+/// 「重命名」：对着好几个时开批量改名，一个就在原地改。
+fn rename_pressed(menu: &FileContextMenuState, path: &Path) -> Message {
+    match menu.selection.can_batch_rename {
+        true => Message::BatchRename(BatchRenameMessage::OpenSelected),
+        false => Message::BeginRename(path.to_path_buf()),
+    }
 }
 
 /// 快捷操作面板的行：菜单里把选中的文件变成别的东西的那几项（解压、压缩、转换、校验、批量
@@ -368,7 +377,7 @@ fn item_row(
         (FileAreaMenuItem::Rename, Some(path)) => row(
             IconSymbol::Pencil,
             Some(A::RenameSelected),
-            Message::BeginRename(path.clone()),
+            rename_pressed(menu, path),
         ),
         (FileAreaMenuItem::OpenTerminalHere, _) => row(
             IconSymbol::Terminal,
@@ -598,10 +607,9 @@ fn group_row(
             Some(IconSymbol::Pencil),
             FileAreaMenuItem::Rename.label(),
             Some(ShortcutAction::RenameSelected.into()),
-            Some(Message::BeginRename(
-                menu.target
-                    .clone()
-                    .unwrap_or_else(|| menu.paste_directory.clone()),
+            Some(rename_pressed(
+                menu,
+                menu.target.as_ref().unwrap_or(&menu.paste_directory),
             )),
         ),
         other => (Some(other.icon()), other.label(), None, None),

@@ -162,7 +162,7 @@ pub use widgets::faded::{faded, Faded};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
 pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
-pub use widgets::reorder_row::{reorder_row, ReorderRow, ReorderRowElement};
+pub use widgets::reorder_row::{reorder_row, Pull, ReorderRow, ReorderRowElement};
 pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};

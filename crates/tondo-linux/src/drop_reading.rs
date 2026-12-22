@@ -8,7 +8,7 @@ use std::io;
 
 use tondo::{DropFailure, Transfer, TransferKinds};
 
-use crate::transfer::{is_image, FILES_MIME, PNG_MIME, TEXT_MIMES};
+use crate::transfer::{is_files, is_image, PNG_MIME, TEXT_MIMES};
 
 /// 程序把一个文件的内容直接给出来的格式（浏览器拖图片时给原图），后面可以跟 `;name="…"`。
 const FILE_CONTENTS_MIME: &str = "application/octet-stream";
@@ -30,10 +30,10 @@ impl DropReading {
     /// 对方给的 `offered` 里要的（`wanted`）怎么读、先读哪种；一种要的都没有时是 `None`。
     pub(crate) fn start(offered: &[String], wanted: TransferKinds) -> Option<(Self, String)> {
         let given = |mime: &&str| offered.iter().any(|offer| offer == *mime);
-        let addresses = [FILES_MIME]
-            .into_iter()
-            .filter(|_| wanted.files || wanted.links)
-            .filter(given);
+        let addresses = offered
+            .iter()
+            .map(String::as_str)
+            .filter(|mime| is_files(mime) && (wanted.files || wanted.links));
         let images = std::iter::once(PNG_MIME).filter(given).chain(
             offered
                 .iter()
@@ -64,7 +64,7 @@ impl DropReading {
 
     /// 读到了 `mime` 的 `bytes`（对方说有却没给的算空的）：成了，或者接着读哪种。
     pub(crate) fn accept(&mut self, mime: &str, bytes: Vec<u8>) -> DropStep {
-        if mime == FILES_MIME {
+        if is_files(mime) {
             let addresses = addresses(&bytes);
             let files = addresses.iter().filter(|line| is_file(line)).count();
             if self.wanted.files && files > 0 && files == addresses.len() {
@@ -176,6 +176,7 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transfer::FILES_MIME;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
     const NAMED: &str = "application/octet-stream;name=\"photo.php\"";

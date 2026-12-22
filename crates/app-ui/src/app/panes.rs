@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use bennu_ui_types::Point;
+use bennu_ui_types::{Point, Rectangle};
 
 use super::FileBrowser;
 use crate::model::{
@@ -11,7 +11,10 @@ use crate::model::{
 };
 use crate::thumbnail_cache::ColumnViewport;
 
-const SPLIT_TARGET_MIN_CONTENT_WIDTH: f32 = 1.0;
+/// 拉着的标签离窗格区的边多近（占整个宽、高的几成）才算停在边上。
+const SPLIT_EDGE: f32 = 0.25;
+/// 分屏时另一边最上面这么高是它的标签条。
+const TAB_STRIP_HEIGHT: f32 = 40.0;
 
 #[derive(Clone, Copy)]
 pub(crate) struct BrowserPaneView<'a> {
@@ -49,13 +52,6 @@ impl<'a> BrowserPaneView<'a> {
             self.deepest_open_column_directory,
         ))
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SplitOverlayBounds {
-    pub(crate) top_left: Point,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
 }
 
 impl FileBrowser {
@@ -176,73 +172,93 @@ impl FileBrowser {
         pane_id
     }
 
-    pub(super) fn split_region_at(&self, position: Point) -> Option<SplitRegion> {
-        let content_width = self.split_content_width();
-        if content_width <= SPLIT_TARGET_MIN_CONTENT_WIDTH || self.main_window_height <= 1.0 {
-            return None;
-        }
-        let sidebar_width = self.sidebar_layout_width();
-        if position.x < sidebar_width || position.y < 0.0 {
-            return None;
-        }
-        if position.x > sidebar_width + content_width || position.y > self.main_window_height {
-            return None;
-        }
-
-        let local_x = ((position.x - sidebar_width) / content_width).clamp(0.0, 1.0);
-        let local_y = (position.y / self.main_window_height).clamp(0.0, 1.0);
-        let horizontal_bias = (local_x - 0.5).abs();
-        let vertical_bias = (local_y - 0.5).abs();
-
-        if horizontal_bias >= vertical_bias {
-            if local_x < 0.5 {
-                Some(SplitRegion::Left)
-            } else {
-                Some(SplitRegion::Right)
-            }
-        } else if local_y < 0.5 {
-            Some(SplitRegion::Top)
-        } else {
-            Some(SplitRegion::Bottom)
+    /// 所有窗格合起来在主窗口里的哪。
+    pub(super) fn panes_area(&self) -> Rectangle {
+        let top = self.main_panes_area_top();
+        Rectangle {
+            x: self.sidebar_layout_width(),
+            y: top,
+            width: self.split_content_width(),
+            height: self.main_window_height - top - self.bottom_drawer_height(),
         }
     }
 
-    pub(crate) fn tab_split_overlay_bounds(&self) -> Option<SplitOverlayBounds> {
-        let drag = self.tab_drag.as_ref()?;
-        if !drag.is_dragging() {
+    /// 从 `source` 拉出来的标签停在主窗口的 `position` 时，松手分到哪一边。没分屏时停在四边（中间不分）；分着时停在
+    /// 另一个窗格上是挪过去，停在和分界线垂直的两边上是换个方向分。
+    pub(super) fn pulled_tab_lands_at(
+        &self,
+        source: BrowserPaneId,
+        position: Point,
+    ) -> Option<SplitRegion> {
+        let area = self.panes_area();
+        if !area.contains(position) {
             return None;
         }
-        let target = drag.split_target?;
-        let content_width = self.split_content_width();
-        let panes_top = self.main_panes_area_top();
-        let content_height = (self.main_window_height - panes_top).max(1.0);
-        let sidebar_width = self.sidebar_layout_width();
-        let half_width = content_width / 2.0;
-        let half_height = content_height / 2.0;
+        let (x, y) = (position.x - area.x, position.y - area.y);
+        let sides = [
+            (SplitRegion::Left, x / area.width),
+            (SplitRegion::Right, 1.0 - x / area.width),
+            (SplitRegion::Top, y / area.height),
+            (SplitRegion::Bottom, 1.0 - y / area.height),
+        ];
+        let (nearest, distance) = sides
+            .into_iter()
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .expect("四边");
+        match self.pane_layout {
+            BrowserPaneLayout::Single { .. } => (distance < SPLIT_EDGE).then_some(nearest),
+            BrowserPaneLayout::Split {
+                axis,
+                first,
+                first_portion,
+                ..
+            } => {
+                // 标签条那么高的一条不算上边：停在另一边的标签条上是挪过去。
+                let on_tabs = y < TAB_STRIP_HEIGHT;
+                if nearest.axis() != axis && distance < SPLIT_EDGE && !on_tabs {
+                    return Some(nearest);
+                }
+                let (along, before, after) = match axis {
+                    SplitAxis::Horizontal => {
+                        (x / area.width, SplitRegion::Left, SplitRegion::Right)
+                    }
+                    SplitAxis::Vertical => (y / area.height, SplitRegion::Top, SplitRegion::Bottom),
+                };
+                let over_first = along < f32::from(first_portion) / 1000.0;
+                let home = over_first == (source == first);
+                (!home).then_some(if over_first { before } else { after })
+            }
+        }
+    }
 
-        let bounds = match target.region {
-            SplitRegion::Left => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width, panes_top),
-                width: half_width,
-                height: content_height,
-            },
-            SplitRegion::Right => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width + half_width, panes_top),
-                width: half_width,
-                height: content_height,
-            },
-            SplitRegion::Top => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width, panes_top),
-                width: content_width,
-                height: half_height,
-            },
-            SplitRegion::Bottom => SplitOverlayBounds {
-                top_left: Point::new(sidebar_width, panes_top + half_height),
-                width: content_width,
-                height: half_height,
-            },
+    /// 拉着的标签松手会占的那一块；停在分不了的地方时没有。
+    pub(crate) fn pulled_tab_landing(&self) -> Option<Rectangle> {
+        let region = self.pulled_tab.as_ref()?.lands?;
+        let area = self.panes_area();
+        let first = match self.pane_layout {
+            BrowserPaneLayout::Split {
+                axis,
+                first_portion,
+                ..
+            } if axis == region.axis() => f32::from(first_portion) / 1000.0,
+            BrowserPaneLayout::Split { .. } | BrowserPaneLayout::Single { .. } => 0.5,
         };
-        Some(bounds)
+        let (start, share) = match region.places_dragged_first() {
+            true => (0.0, first),
+            false => (first, 1.0 - first),
+        };
+        Some(match region.axis() {
+            SplitAxis::Horizontal => Rectangle {
+                x: area.x + area.width * start,
+                width: area.width * share,
+                ..area
+            },
+            SplitAxis::Vertical => Rectangle {
+                y: area.y + area.height * start,
+                height: area.height * share,
+                ..area
+            },
+        })
     }
 
     /// 活动窗格换了（切换、拆分、合并、恢复会话）之后，清掉只属于上一个

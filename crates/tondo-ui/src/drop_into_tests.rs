@@ -408,3 +408,41 @@ fn an_empty_favorites_group_shows_up_only_while_something_it_takes_is_dragged_in
     dropped_at(&mut harness, 70.0, DragOrigin::ThisApp);
     assert_eq!(harness.runtime.app().inserted, [0]);
 }
+
+/// 0 是展开着的文件夹，1、2 是它里面的文件，3 是外面的文件。
+struct Unfolded {
+    dropped: Vec<usize>,
+}
+
+impl App for Unfolded {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        list(4, ROW as f32, |_: &Unfolded, index| {
+            text(format!("第 {index} 项")).into()
+        })
+        .drop_into(
+            |_: &Unfolded, item, _| match item {
+                0 => FILES,
+                _ => TransferKinds::NONE,
+            },
+            |app: &mut Unfolded, item, _, _| app.dropped.push(item),
+        )
+        .drop_counts_as(|_, item| match item {
+            1 | 2 => 0,
+            _ => item,
+        })
+        .into()
+    }
+}
+
+#[test]
+fn a_file_inside_an_open_folder_stands_for_the_folder() {
+    let app = Unfolded {
+        dropped: Vec::new(),
+    };
+    let mut harness = Harness::new(app, WIDTH, HEIGHT);
+    harness.settle();
+    for row in [2, 3] {
+        dropped_at(&mut harness, middle(row), DragOrigin::OtherApp);
+    }
+    assert_eq!(harness.runtime.app().dropped, [0]);
+}

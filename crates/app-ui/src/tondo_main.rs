@@ -54,16 +54,18 @@ use std::sync::Arc;
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use futures::channel::oneshot;
 use futures::StreamExt;
-use tondo::{Activation, Backdrop, KeyInput, Transfer};
+use tondo::{Activation, Backdrop, KeyInput, PointerButton, Transfer};
 use tondo_ui::{
     App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId,
     WindowState, MAIN_WINDOW,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::app::toolbar::ToolbarMessage;
 use crate::app::{slow_ui_trace, FileBrowser};
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{Message, SearchWorkspaceSessionId};
+use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
 use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
@@ -100,6 +102,7 @@ pub(crate) fn run(
         pictures: Pictures::default(),
         window_state: WindowState::default(),
         search_focused: false,
+        search_requests: 0,
         activation: None,
         rename_focus: None,
         filter_panel: None,
@@ -133,6 +136,8 @@ pub(crate) struct MainShell {
     window_state: WindowState,
     /// 搜索框拿着键盘焦点：这时文件列表不要焦点（快捷键、Ctrl+F 把焦点给搜索框）。
     search_focused: bool,
+    /// 按过几次搜索的快捷键：光标已经在搜索框里时再按，里面的字又全选上。
+    search_requests: u64,
     /// 最近一次要把主窗口提到前面（再次启动、别的窗口里叫它）。
     activation: Option<Activation>,
     /// 状态机要改名框拿焦点了（开始改名时说），拿到时选中哪一段（字节）。记着是哪个文件的：换了一个改名，
@@ -235,7 +240,10 @@ impl MainShell {
     /// 要窗口做的事。搬到用到它的那一块（输入框、滚动区）时一个个接上。
     fn perform(&mut self, request: UiRequest) {
         match request {
-            UiRequest::FocusSearch => self.search_focused = true,
+            UiRequest::FocusSearch => {
+                self.search_focused = true;
+                self.search_requests += 1;
+            }
             UiRequest::FocusRename(selection) => {
                 let name = &self.browser.rename_input;
                 let range = match selection {
@@ -510,12 +518,29 @@ impl App for MainShell {
         key.key != tondo::Key::Tab || takes_tab
     }
 
-    /// 主窗口上任何地方按下左键（收起提示条、关掉没固定的预览窗口，见 `handle_main_window_pressed`）。
-    fn pressed(&mut self, window: WindowId, button: tondo::PointerButton) -> bool {
-        if window != MAIN_WINDOW || button != tondo::PointerButton::Primary {
+    /// 主窗口上任何地方按下左键（收起提示条、关掉没固定的预览窗口，见 `handle_main_window_pressed`）；鼠标侧键是
+    /// 后退、前进，对话框开着时不走。
+    fn pressed(&mut self, window: WindowId, button: PointerButton) -> bool {
+        if window != MAIN_WINDOW {
             return false;
         }
-        self.dispatch(Message::MainWindowPressed);
+        let navigate =
+            |action| Message::Toolbar(ToolbarMessage::Pressed(ShortcutTarget::Builtin(action)));
+        let message = match button {
+            PointerButton::Primary => Message::MainWindowPressed,
+            PointerButton::Back if !self.browser.main_window_dialog_is_open() => {
+                navigate(ShortcutAction::NavigateBack)
+            }
+            PointerButton::Forward if !self.browser.main_window_dialog_is_open() => {
+                navigate(ShortcutAction::NavigateForward)
+            }
+            PointerButton::Back
+            | PointerButton::Forward
+            | PointerButton::Middle
+            | PointerButton::Secondary
+            | PointerButton::Other => return false,
+        };
+        self.dispatch(message);
         true
     }
 

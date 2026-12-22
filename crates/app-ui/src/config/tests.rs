@@ -223,10 +223,7 @@ fn user_preferences_round_trip_through_sqlite() {
         .set_column_width(ListColumnKind::Owner, 140.0);
     config
         .list_view_preferences
-        .move_column_right(ListColumnKind::Name);
-    config
-        .list_view_preferences
-        .move_column_to(ListColumnKind::Owner, ListColumnKind::Name);
+        .move_column_before(ListColumnKind::Owner, Some(ListColumnKind::Name));
     config
         .list_view_preferences
         .select_sort_column(ListColumnKind::Size);
@@ -291,12 +288,11 @@ fn user_preferences_round_trip_through_sqlite() {
         .iter()
         .map(|column| (column.kind, column.visible, column.width))
         .collect::<Vec<_>>();
-    assert_eq!(loaded_columns[0].0, ListColumnKind::Location);
-    assert_eq!(loaded_columns[1].0, ListColumnKind::Owner);
-    assert!(loaded_columns[1].1);
-    assert_eq!(loaded_columns[1].2, 140.0);
-    assert_eq!(loaded_columns[2].0, ListColumnKind::Name);
-    assert_eq!(loaded_columns[2].2, 280.0);
+    assert_eq!(loaded_columns[0].0, ListColumnKind::Owner);
+    assert!(loaded_columns[0].1);
+    assert_eq!(loaded_columns[0].2, 140.0);
+    assert_eq!(loaded_columns[1].0, ListColumnKind::Name);
+    assert_eq!(loaded_columns[1].2, 280.0);
     assert!(loaded
         .list_view_preferences
         .columns()

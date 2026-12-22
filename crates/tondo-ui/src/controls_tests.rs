@@ -462,6 +462,42 @@ fn a_range_chosen_for_focus_is_selected_when_focus_arrives() {
     assert_eq!(harness.runtime.app().0, "n.txt");
 }
 
+/// 框开着时应用再要一次全选（又按了一次编辑地址的快捷键）：接着打的字把整段换掉；没再要时重新描述不动光标。
+#[test]
+fn asking_again_selects_the_whole_field() {
+    struct Address {
+        text: String,
+        requests: u64,
+    }
+    impl App for Address {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            column![crate::text_input(self.text.as_str())
+                .select_all_requests(self.requests)
+                .on_submit(|app: &mut Address| app.requests += 1)
+                .on_change(|app: &mut Address, text| app.text = text)]
+            .padding(16)
+            .into()
+        }
+    }
+    let address = Address {
+        text: "/home".into(),
+        requests: 1,
+    };
+    let mut harness = Harness::new(address, WIDTH, 120);
+    harness.settle();
+    harness.click(300.0, 36.0);
+    harness.send(typed("/a"));
+    harness.settle();
+    harness.send(typed("b"));
+    harness.settle();
+    assert_eq!(harness.runtime.app().text, "/home/ab");
+    harness.send(key(tondo::Key::Enter));
+    harness.settle();
+    harness.send(typed("~"));
+    harness.settle();
+    assert_eq!(harness.runtime.app().text, "~");
+}
+
 /// 滑块悬停时整条被窗口的悬停底包着，圆钮自己不亮光晕（2026-12-14 用户：「拖动条没有鼠标悬浮高亮。是有的，
 /// 但是不是我要的」）；按住拖的时候光晕照样亮。
 #[test]

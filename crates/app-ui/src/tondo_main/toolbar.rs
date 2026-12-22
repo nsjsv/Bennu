@@ -19,7 +19,7 @@ use super::toolbar_editing::editing_strip;
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
-use crate::model::{AddressOpening, BrowserLocation, BrowserPaneId, FileDropTarget, Message};
+use crate::model::{BrowserLocation, BrowserPaneId, FileDropTarget, Message};
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status::keyboard_status;
 
@@ -133,6 +133,7 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
                     shell.dispatch(Message::SearchInputFocusChanged(focused));
                 })
                 .select_on_focus(0..value.len())
+                .select_all_requests(shell.search_requests)
                 .on_change(|shell: &mut MainShell, value| {
                     shell.dispatch(Message::SearchInputChanged(value));
                 })
@@ -221,12 +222,12 @@ fn address(shell: &MainShell) -> Element<MainShell> {
         .expect("活动窗格一直在")
         .address_editing;
     if let Some(session) = editing {
-        let mut field = text_input(session.draft.as_str());
-        let opened = browser
+        let requests = browser
             .address_editing
             .as_ref()
-            .map(|editing| editing.opened);
-        if opened == Some(AddressOpening::WholePath) {
+            .map_or(0, |editing| editing.select_all_requests);
+        let mut field = text_input(session.draft.as_str()).select_all_requests(requests);
+        if requests > 0 {
             field = field.select_on_focus(0..session.draft.len());
         }
         let field = field

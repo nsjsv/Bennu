@@ -14,10 +14,7 @@ impl FileBrowser {
         self.sidebar_bookmark_drop_slot = None;
         self.sidebar_resize_drag = None;
         self.column_resize_drag = None;
-        self.list_column_resize_drag = None;
-        self.list_column_reorder_drag = None;
         self.split_resize_drag = None;
-        self.hovered_list_header_column = None;
     }
 
     pub(super) fn finish_pointer_drag_interactions(&mut self) -> Task<Message> {
@@ -37,8 +34,6 @@ impl FileBrowser {
             self.finish_sidebar_resize_drag_command(),
             self.finish_column_resize_drag_command(),
             self.finish_sqlite_tables_resize_drag(),
-            self.finish_list_column_resize_drag_command(),
-            self.finish_list_column_reorder_drag_command(),
             self.finish_split_resize(),
             self.finish_drag_selection(None),
             self.schedule_thumbnail_refresh(),
@@ -83,9 +78,7 @@ impl FileBrowser {
         self.update_sidebar_bookmark_drag(position);
         self.update_sidebar_resize_drag(position);
         self.update_column_resize_drag(position);
-        self.update_list_column_resize_drag(position);
         self.update_split_resize(position);
-        self.update_list_column_reorder_drag(position);
         self.update_terminal_panel_resize_drag(position);
         self.update_terminal_tab_drag(position);
         self.update_toolbar_drag(position);
@@ -102,6 +95,3 @@ impl FileBrowser {
             || self.terminal_panel.is_resizing()
     }
 }
-
-#[cfg(test)]
-mod tests {}

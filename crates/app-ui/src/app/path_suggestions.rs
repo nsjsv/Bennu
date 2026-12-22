@@ -5,9 +5,9 @@ use crate::task::Task;
 use super::FileBrowser;
 use crate::commands::path_suggestions_command;
 use crate::model::{
-    AddressEditingSession, AddressEditingSessionId, AddressOpening, AddressSuggestionRequest,
-    BrowserPaneId, BrowserViewMode, Message, NavigationMode, PaneAddressBarTransition,
-    PaneAddressEditingSession, PathSuggestionDirection,
+    AddressEditingSession, AddressEditingSessionId, AddressSuggestionRequest, BrowserPaneId,
+    BrowserViewMode, Message, NavigationMode, PaneAddressBarTransition, PaneAddressEditingSession,
+    PathSuggestionDirection,
 };
 use bennu_theme::address_bar::{
     completed_path_text, typed_path, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,
@@ -33,11 +33,12 @@ impl FileBrowser {
             return Task::none();
         };
 
-        if self
+        if let Some(editing) = self
             .address_editing
-            .as_ref()
-            .is_some_and(|editing| editing.pane_id == pane_id)
+            .as_mut()
+            .filter(|editing| editing.pane_id == pane_id)
         {
+            editing.select_all_requests += 1;
             return Task::none();
         }
 
@@ -52,7 +53,7 @@ impl FileBrowser {
         self.address_editing = Some(PaneAddressEditingSession {
             pane_id,
             session: AddressEditingSession::new(session_id, &address_bar_directory),
-            opened: AddressOpening::WholePath,
+            select_all_requests: 1,
         });
         self.address_bar_transition = Some(PaneAddressBarTransition::retarget(
             self.address_bar_transition.as_ref(),

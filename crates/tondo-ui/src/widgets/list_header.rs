@@ -1,13 +1,14 @@
-//! 详细列表的表头：钉在上面不跟着竖着滚，跟着横着滚。点标题换排序，拖两列交界的缝改宽。
+//! 详细列表的表头：钉在上面不跟着竖着滚，跟着横着滚。点标题换排序，拖标题换列的先后，拖两列交界的缝改宽。
 //! 底色自己画满（和列表一样）：行滚到表头底下时被它盖住。
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use tondo::{Axis, Painter, PointerButton, PointerShape, Spring, SpringParams};
 
 use super::columns::{widths, Column, SortOrder, CELL_PADDING, MIN_COLUMN_WIDTH};
 use crate::element::Element;
-use crate::theme::{TextSize, Tone};
+use crate::theme::{Corner, TextSize, Tone};
 use crate::units::{Align, Constraints, Extent};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -16,12 +17,15 @@ use crate::widgets::context_menu::context_menu;
 use crate::widgets::jelly::BOUNCE;
 use crate::widgets::menu_item::MenuItem;
 use crate::widgets::press::hand;
+use crate::widgets::reorder::LiftCard;
 use crate::widgets::scroller::Scroller;
+use crate::widgets::slide::{Released, Slide};
 use crate::widgets::text::text;
 
 pub(super) type CellBuilder<S> = Rc<dyn Fn(&S, usize, usize) -> Element<S>>;
 pub(super) type SortAction<S> = Rc<dyn Fn(&mut S, usize)>;
 pub(super) type ResizeAction<S> = Rc<dyn Fn(&mut S, &[f32])>;
+pub(super) type ReorderAction<S> = Rc<dyn Fn(&mut S, usize, usize)>;
 pub(super) type MenuItems<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 
 /// 表头多高（逻辑像素）。标题用说明那一档的字：比行里的字小一号，不抢内容。
@@ -44,6 +48,7 @@ pub(super) struct Table<S: 'static> {
     pub(super) cell: CellBuilder<S>,
     pub(super) sort: Option<(usize, SortOrder)>,
     pub(super) on_sort: Option<SortAction<S>>,
+    pub(super) on_reorder: Option<ReorderAction<S>>,
     pub(super) on_resize: Option<ResizeAction<S>>,
     pub(super) on_resized: Option<ResizeAction<S>>,
     /// 在表头上按右键弹出的菜单（哪几列显示）；没有时右键表头什么都不做。
@@ -58,6 +63,7 @@ impl<S: 'static> Table<S> {
             cell,
             sort: None,
             on_sort: None,
+            on_reorder: None,
             on_resize: None,
             on_resized: None,
             menu: None,
@@ -72,6 +78,7 @@ impl<S: 'static> Table<S> {
         self.cell = incoming.cell;
         self.sort = incoming.sort;
         self.on_sort = incoming.on_sort;
+        self.on_reorder = incoming.on_reorder;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         self.menu = incoming.menu;
@@ -83,6 +90,8 @@ impl<S: 'static> Table<S> {
             columns: self.columns.clone(),
             sort: self.sort,
             on_sort: self.on_sort.clone(),
+            on_reorder: self.on_reorder.clone(),
+            slide: Rc::new(RefCell::new(Slide::new())),
             on_resize: self.on_resize.clone(),
             on_resized: self.on_resized.clone(),
             shown: Rc::from([]),
@@ -95,11 +104,15 @@ impl<S: 'static> Table<S> {
     }
 }
 
-/// 表头：先是各列的标题，能改宽时再是各列右边的缝（后画的先收到指针，缝压在标题上）。
+/// 表头：先是拖着标题时垫在它底下的卡片，再是各列的标题，能改宽时再是各列右边的缝（后画的先收到指针，缝压在
+/// 标题上）。
 struct Header<S: 'static> {
     columns: Rc<[Column]>,
     sort: Option<(usize, SortOrder)>,
     on_sort: Option<SortAction<S>>,
+    on_reorder: Option<ReorderAction<S>>,
+    /// 各个标题画在哪：按住标题拖的是标题自己（点和拖是同一下），排的是这里。
+    slide: Rc<RefCell<Slide>>,
     on_resize: Option<ResizeAction<S>>,
     on_resized: Option<ResizeAction<S>>,
     /// 上次排版各列排出来多宽（逻辑像素）：给各条缝，拖的时候按它报。重新描述时列没变就不重排，
@@ -116,6 +129,7 @@ impl<S: 'static> Widget<S> for Header<S> {
         self.columns = incoming.columns;
         self.sort = incoming.sort;
         self.on_sort = incoming.on_sort;
+        self.on_reorder = incoming.on_reorder;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         self.menu_opens = incoming.menu_opens;
@@ -127,7 +141,17 @@ impl<S: 'static> Widget<S> for Header<S> {
             let sorted = self
                 .sort
                 .and_then(|(sorted, order)| (sorted == index).then_some(order));
-            title(index, column, sorted, self.on_sort.clone())
+            title(
+                index,
+                column,
+                sorted,
+                self.on_sort.clone(),
+                self.on_reorder.clone(),
+                Rc::clone(&self.slide),
+            )
+        });
+        let card = Element::new(LiftCard {
+            corner: Corner::Inner,
         });
         let dividers = self.on_resize.iter().flat_map(|action| {
             (0..self.columns.len()).map(|column| {
@@ -135,7 +159,7 @@ impl<S: 'static> Widget<S> for Header<S> {
                 divider(column, self.shown.clone(), action.clone(), resized)
             })
         });
-        Children::New(titles.chain(dividers).collect())
+        Children::New([card].into_iter().chain(titles).chain(dividers).collect())
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -146,13 +170,23 @@ impl<S: 'static> Widget<S> for Header<S> {
         // 不动。
         self.shown = widths.iter().map(|width| *width as f32 / scale).collect();
         let children = cx.children();
-        let (titles, dividers) = children.split_at(self.columns.len());
+        let (&card, rest) = children.split_first().expect("第一个是卡片");
+        let (titles, dividers) = rest.split_at(self.columns.len());
+        let mut slide = self.slide.borrow_mut();
+        slide.lay(widths.iter().map(|width| *width as f32), 0.0);
         let divider_width = (DIVIDER_WIDTH * scale).round();
         let mut x = 0.0;
         for (index, width) in widths.into_iter().enumerate() {
             let width = width as f32;
             cx.measure(titles[index], Constraints::tight(width, size.height));
-            cx.place(titles[index], x, 0.0);
+            cx.place(titles[index], slide.drawn(index), 0.0);
+            let is_carried = slide.carried() == Some(index);
+            cx.lift(titles[index], is_carried);
+            if is_carried {
+                let inset = cx.px(TITLE_INSET).round();
+                cx.measure(card, Constraints::tight(width, size.height - 2.0 * inset));
+                cx.place(card, slide.drawn(index), inset);
+            }
             x += width;
             if let (Some(node), Some(action)) = (dividers.get(index), &self.on_resize) {
                 let fresh = divider(
@@ -168,7 +202,25 @@ impl<S: 'static> Widget<S> for Header<S> {
                 cx.place(node, left, 0.0);
             }
         }
+        if slide.carried().is_none() {
+            cx.measure(card, Constraints::tight(0.0, 0.0));
+            cx.place(card, 0.0, 0.0);
+        }
+        cx.lift(card, true);
+        cx.fade(card, slide.lift());
+        if slide.is_moving() {
+            cx.animate();
+        }
         size
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let (change, running) = self.slide.borrow_mut().step(seconds);
+        Animation {
+            change,
+            running,
+            ..Animation::IDLE
+        }
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -194,12 +246,14 @@ impl<S: 'static> Widget<S> for Header<S> {
 
 crate::into_element!(generic Header);
 
-/// 一列的标题：能排序时悬停浮出淡底、点了换排序；按它排着时旁边一个小箭头，换方向时箭头翻过去。
+/// 一列的标题：能排序时悬停浮出淡底、点了换排序，按住拖开换列的先后；按它排着时旁边一个小箭头，换方向时箭头翻过去。
 struct Title<S: 'static> {
     column: usize,
     align: Align,
     sorted: Option<SortOrder>,
     on_sort: Option<SortAction<S>>,
+    on_reorder: Option<ReorderAction<S>>,
+    slide: Rc<RefCell<Slide>>,
     /// 新描述带来的字，交给树以后就空了。
     label: Option<Element<S>>,
     /// 淡底：0 没有，1 悬停，按下更深一点。
@@ -218,6 +272,8 @@ fn title<S: 'static>(
     spec: &Column,
     sorted: Option<SortOrder>,
     on_sort: Option<SortAction<S>>,
+    on_reorder: Option<ReorderAction<S>>,
+    slide: Rc<RefCell<Slide>>,
 ) -> Element<S> {
     let tone = if sorted.is_some() {
         Tone::Text
@@ -231,6 +287,8 @@ fn title<S: 'static>(
         align: spec.align,
         sorted,
         on_sort,
+        on_reorder,
+        slide,
         label: Some(label.into()),
         hover: Spring::new(0.0, SpringParams::FADE),
         pressed: false,
@@ -283,6 +341,8 @@ impl<S: 'static> Widget<S> for Title<S> {
         self.align = incoming.align;
         self.sorted = incoming.sorted;
         self.on_sort = incoming.on_sort;
+        self.on_reorder = incoming.on_reorder;
+        self.slide = incoming.slide;
         self.label = incoming.label;
         change
     }
@@ -364,21 +424,43 @@ impl<S: 'static> Widget<S> for Title<S> {
                 Status::Ignored
             }
             Event::PointerPressed {
+                x,
                 button: PointerButton::Primary,
                 ..
             } => {
                 self.pressed = true;
                 self.hover.set_target(1.7);
+                if self.on_reorder.is_some() {
+                    self.slide.borrow_mut().press(self.column, x);
+                }
                 cx.capture_pointer();
+                Status::Handled
+            }
+            Event::PointerMoved { x, .. } if self.pressed => {
+                if let Some(change) = self.slide.borrow_mut().drag(x, cx.scale()) {
+                    cx.invalidate(change);
+                }
                 Status::Handled
             }
             Event::PointerReleased { x, y, .. } if self.pressed => {
                 self.pressed = false;
                 let inside = cx.bounds().contains(x, y);
                 self.hover.set_target(f64::from(u8::from(inside)));
-                if inside {
-                    let column = self.column;
-                    cx.update(|app| action(app, column));
+                let released = self.slide.borrow_mut().release();
+                match released {
+                    Some(Released::Moved { from, to }) => {
+                        // 这个位置上换成了别的列，指针跟着拖走的那列去了。
+                        self.hover.set_target(0.0);
+                        let reorder = self.on_reorder.clone().expect("按下时看过有");
+                        cx.update(|app| reorder(app, from, to));
+                        cx.invalidate(Change::LAYOUT);
+                    }
+                    Some(Released::Returned) => cx.invalidate(Change::LAYOUT),
+                    Some(Released::Pressed(_)) | None if inside => {
+                        let column = self.column;
+                        cx.update(|app| action(app, column));
+                    }
+                    Some(Released::Pressed(_)) | None => {}
                 }
                 Status::Handled
             }
@@ -387,7 +469,10 @@ impl<S: 'static> Widget<S> for Title<S> {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        hand(self.on_sort.is_some())
+        match self.slide.borrow().is_dragging() {
+            true => PointerShape::Grabbing,
+            false => hand(self.on_sort.is_some()),
+        }
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

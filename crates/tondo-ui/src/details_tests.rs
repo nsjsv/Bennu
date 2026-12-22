@@ -19,6 +19,7 @@ const GUTTER: f64 = 14.0;
 
 struct Sheet {
     count: usize,
+    titles: Vec<&'static str>,
     widths: Vec<f32>,
     /// 名称列分多出来的宽：拖过缝以后不再分，每列照拖的宽排。
     grow: bool,
@@ -30,7 +31,8 @@ struct Sheet {
 
 impl App for Sheet {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        let columns = ["名称", "大小", "时间"]
+        let columns = self
+            .titles
             .iter()
             .zip(&self.widths)
             .enumerate()
@@ -55,6 +57,10 @@ impl App for Sheet {
                 _ => (column, SortOrder::Ascending),
             };
         })
+        .on_reorder(|app: &mut Sheet, from, to| {
+            let title = app.titles.remove(from);
+            app.titles.insert(to, title);
+        })
         .on_resize(|app: &mut Sheet, widths| {
             app.widths = widths.to_vec();
             app.grow = false;
@@ -70,6 +76,7 @@ fn sheet(widths: [f32; 3]) -> Harness<Sheet> {
     let mut harness = Harness::new(
         Sheet {
             count: 50,
+            titles: vec!["名称", "大小", "时间"],
             widths: widths.to_vec(),
             grow: true,
             sort: (0, SortOrder::Ascending),
@@ -330,4 +337,35 @@ fn a_right_click_on_the_header_opens_the_header_menu_not_the_rows_one() {
     }));
     harness.settle();
     assert_eq!(right_click(&mut harness, HEADER + ROW * 1.5), Some("文件"));
+}
+
+/// 按住标题拖开换列的先后，不换排序；没拖开的那一下照旧是点。
+#[test]
+fn dragging_a_title_moves_the_column_without_sorting() {
+    // 各列 0..206、206..286、286..406。
+    let mut harness = sheet([150.0, 80.0, 120.0]);
+    let button = PointerButton::Primary;
+    let y = HEADER / 2.0;
+    harness.send(InputEvent::PointerMoved { x: 350.0, y });
+    harness.send(InputEvent::PointerPressed {
+        x: 350.0,
+        y,
+        button,
+    });
+    for step in 1..=10 {
+        let x = 350.0 - 31.0 * f64::from(step);
+        harness.send(InputEvent::PointerMoved { x, y });
+        harness.frame();
+    }
+    harness.send(InputEvent::PointerReleased { x: 40.0, y, button });
+    harness.settle();
+    assert_eq!(harness.runtime.app().titles, ["时间", "名称", "大小"]);
+    assert_eq!(harness.runtime.app().sort, (0, SortOrder::Ascending));
+
+    harness.send(InputEvent::PointerPressed { x: 40.0, y, button });
+    harness.send(InputEvent::PointerMoved { x: 41.0, y });
+    harness.send(InputEvent::PointerReleased { x: 41.0, y, button });
+    harness.settle();
+    assert_eq!(harness.runtime.app().titles, ["时间", "名称", "大小"]);
+    assert_eq!(harness.runtime.app().sort, (0, SortOrder::Descending));
 }

@@ -318,9 +318,7 @@ fn replace_tab_selection(tab: &mut BrowserTab, selected_paths: &[PathBuf]) {
 mod tests {
     use std::fs;
 
-    use crate::model::{
-        AddressEditingSession, AddressEditingSessionId, AddressOpening, PaneAddressEditingSession,
-    };
+    use crate::model::{AddressEditingSession, AddressEditingSessionId, PaneAddressEditingSession};
     use desktop_linux::DesktopStartupId;
     use tempfile::TempDir;
 
@@ -439,7 +437,7 @@ mod tests {
         browser.address_editing = Some(PaneAddressEditingSession {
             pane_id: browser.active_pane_id(),
             session: AddressEditingSession::new(AddressEditingSessionId(1), &requested),
-            opened: AddressOpening::WholePath,
+            select_all_requests: 1,
         });
 
         let _task = browser.merge_desktop_workspace(workspace, &DesktopStartupId::none());

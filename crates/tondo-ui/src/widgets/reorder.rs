@@ -4,9 +4,10 @@
 
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, Rect, Spring, SpringParams};
+use tondo::{Painter, PointerButton, Rect};
 
 use super::layout::RULE_ALPHA;
+use super::slide::{Released, Slide};
 use crate::element::Element;
 use crate::theme::Corner;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
@@ -26,28 +27,7 @@ pub struct Reorder<S: 'static> {
     divider: Option<f32>,
     frame: Frame,
     on_move: Option<MoveAction<S>>,
-    grab: Option<Grab>,
-    /// 每行画在离排好的位置多远（物理像素）：让位、放下时顺着滑。
-    shifts: Vec<Spring>,
-    /// 上次排版每行的顶和高、行间隔（物理像素，离自己的顶多远）。
-    slots: Vec<(f32, f32)>,
-    gap_px: f32,
-    /// 卡片垫在第几行底下：拖着的那行，放下后它落位、卡片淡掉的这一会儿还是它。
-    carried: Option<usize>,
-    /// 卡片浮起来了几成。
-    lift: Spring,
-    painted: (Vec<i32>, i32),
-}
-
-/// 按住的那一行。
-#[derive(Clone, Copy, Debug)]
-struct Grab {
-    row: usize,
-    /// 按下时、现在指针的竖坐标（窗口里的物理像素）。
-    from: f64,
-    at: f64,
-    /// 挪开过手抖的距离，在拖了。
-    dragging: bool,
+    slide: Slide,
 }
 
 /// `reorder(rows)`：能拖着换顺序的一列行，默认占满宽，行间隔 `gap`（`.gap(…)` 改）。
@@ -61,13 +41,7 @@ pub fn reorder<S: 'static>(rows: Vec<Element<S>>) -> ReorderElement<S> {
                 height: Length::Hug,
             },
             on_move: None,
-            grab: None,
-            shifts: Vec::new(),
-            slots: Vec::new(),
-            gap_px: 0.0,
-            carried: None,
-            lift: Spring::new(0.0, SpringParams::FADE),
-            painted: (Vec::new(), 0),
+            slide: Slide::new(),
         },
         rows,
     }
@@ -115,69 +89,6 @@ impl<S: 'static> From<ReorderElement<S>> for Element<S> {
     }
 }
 
-impl<S: 'static> Reorder<S> {
-    /// 拖着的那行离排好的位置多远（物理像素）：跟着指针，出不了这一列。
-    fn dragged_offset(&self, grab: &Grab) -> f32 {
-        let (top, height) = self.slots[grab.row];
-        let bottom = self.slots.last().map_or(0.0, |(top, height)| top + height);
-        ((grab.at - grab.from) as f32).clamp(-top, bottom - top - height)
-    }
-
-    /// 拖着的那行现在该落在第几个位置：放到第几个时它的顶离现在画的地方最近（[`nearest`]）。
-    fn target(&self, grab: &Grab) -> usize {
-        let drawn = self.slots[grab.row].0 + self.dragged_offset(grab);
-        // 放到第 n 个时它的顶：前面 n 行（不算它自己）连同间隔摞起来多高。
-        let mut top = 0.0;
-        let mut slots = vec![(0, top)];
-        let rest = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| *index != grab.row);
-        for (position, (_, (_, height))) in rest.enumerate() {
-            top += height + self.gap_px;
-            slots.push((position + 1, top));
-        }
-        nearest(slots, drawn)
-    }
-
-    /// 拖着第 `row` 行、它要落在 `target` 时，第 `index` 行该让开多远。
-    fn yield_distance(&self, row: usize, target: usize, index: usize, gap: f32) -> f32 {
-        let step = self.slots[row].1 + gap;
-        if row < target && (row + 1..=target).contains(&index) {
-            -step
-        } else if target < row && (target..row).contains(&index) {
-            step
-        } else {
-            0.0
-        }
-    }
-
-    /// 松手、应用把第 `from` 行挪到了 `to`：各行的位移换成按新顺序算，从现在画的地方滑到新位置。
-    fn settle_moved(&mut self, from: usize, to: usize, dragged: f32) {
-        let mut heights: Vec<f32> = self.slots.iter().map(|(_, height)| *height).collect();
-        let mut drawn: Vec<f32> = self
-            .slots
-            .iter()
-            .zip(&self.shifts)
-            .map(|((top, _), shift)| top + shift.value() as f32)
-            .collect();
-        drawn[from] = self.slots[from].0 + dragged;
-        let height = heights.remove(from);
-        heights.insert(to, height);
-        let top = drawn.remove(from);
-        drawn.insert(to, top);
-        let mut natural = 0.0;
-        for (index, height) in heights.iter().enumerate() {
-            let mut shift = Spring::new(f64::from(drawn[index] - natural), SpringParams::MOTION);
-            shift.set_target(0.0);
-            self.shifts[index] = shift;
-            self.slots[index] = (natural, *height);
-            natural += height + self.gap_px;
-        }
-    }
-}
-
 impl<S: 'static> Widget<S> for Reorder<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Reorder<S> = newer(newer_widget);
@@ -202,60 +113,27 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         };
         let room = constraints.inside(self.frame, cx.scale()).max;
         let gap = cx.px(self.gap);
-        self.gap_px = gap;
-        let mut top = 0.0;
-        self.slots.clear();
-        for row in rows {
-            let size = cx.measure(*row, Constraints::new(room.width, f32::INFINITY));
-            self.slots.push((top, size.height));
-            top += size.height + gap;
-        }
-        let height = (top - gap).max(0.0);
-        self.shifts
-            .resize(rows.len(), Spring::new(0.0, SpringParams::MOTION));
-        if self.grab.is_some_and(|grab| grab.row >= rows.len()) {
-            self.grab = None;
-        }
-        if self.carried.is_some_and(|row| row >= rows.len()) {
-            self.carried = None;
-        }
-        let dragging = self.grab.filter(|grab| grab.dragging);
-        if let Some(grab) = dragging {
-            self.carried = Some(grab.row);
-            let target = self.target(&grab);
-            for index in 0..rows.len() {
-                let distance = self.yield_distance(grab.row, target, index, gap);
-                self.shifts[index].set_target(f64::from(distance));
-            }
-        }
-        // 卡片垫在拖着的那行底下，放下以后跟着它落到新位置、淡掉。
-        self.lift
-            .set_target(f64::from(u8::from(dragging.is_some())));
-        if dragging.is_none() && self.lift.is_settled() {
-            self.carried = None;
-        }
+        let heights: Vec<f32> = rows
+            .iter()
+            .map(|row| {
+                cx.measure(*row, Constraints::new(room.width, f32::INFINITY))
+                    .height
+            })
+            .collect();
+        let height = self.slide.lay(heights.iter().copied(), gap);
         // 卡片垫着谁谁就浮在上面，到卡片淡完：先放下的话卡片盖在它上面，指针也按到卡片上。
         for (index, row) in rows.iter().enumerate() {
-            let offset = match dragging {
-                Some(grab) if grab.row == index => self.dragged_offset(&grab),
-                _ => self.shifts[index].value() as f32,
-            };
-            cx.place(*row, 0.0, self.slots[index].0 + offset);
-            cx.lift(*row, self.carried == Some(index));
+            cx.place(*row, 0.0, self.slide.drawn(index));
+            cx.lift(*row, self.slide.carried() == Some(index));
         }
-        // 让位、落位、卡片浮起是排版时才定下的，要说一声才有人推。
-        if !self.lift.is_settled() || self.shifts.iter().any(|shift| !shift.is_settled()) {
+        if self.slide.is_moving() {
             cx.animate();
         }
-        match self.carried {
+        // 卡片垫在拖着的那行底下，放下以后跟着它落到新位置、淡掉。
+        match self.slide.carried() {
             Some(index) => {
-                let (row_top, row_height) = self.slots[index];
-                let offset = match dragging {
-                    Some(grab) => self.dragged_offset(&grab),
-                    None => self.shifts[index].value() as f32,
-                };
-                cx.measure(card, Constraints::tight(room.width, row_height));
-                cx.place(card, 0.0, row_top + offset);
+                cx.measure(card, Constraints::tight(room.width, heights[index]));
+                cx.place(card, 0.0, self.slide.drawn(index));
             }
             None => {
                 cx.measure(card, Constraints::tight(0.0, 0.0));
@@ -263,14 +141,14 @@ impl<S: 'static> Widget<S> for Reorder<S> {
             }
         }
         cx.lift(card, true);
-        cx.fade(card, self.lift.value().clamp(0.0, 1.0) as f32);
+        cx.fade(card, self.slide.lift());
         constraints.fit(self.frame, Extent::new(room.width, height), cx.scale())
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
-        if self.on_move.is_none() {
+        let Some(on_move) = self.on_move.clone() else {
             return Status::Ignored;
-        }
+        };
         match *event {
             Event::PointerPressed {
                 y,
@@ -278,55 +156,28 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                 ..
             } => {
                 let inside = (y - f64::from(cx.bounds().y)) as f32;
-                let Some(row) = self
-                    .slots
-                    .iter()
-                    .position(|(top, height)| (*top..top + height).contains(&inside))
-                else {
+                let Some(row) = self.slide.index_at(inside) else {
                     return Status::Ignored;
                 };
-                self.grab = Some(Grab {
-                    row,
-                    from: y,
-                    at: y,
-                    dragging: false,
-                });
+                self.slide.press(row, y);
                 cx.capture_pointer();
                 Status::Handled
             }
-            Event::PointerMoved { y, .. } => {
-                let Some(grab) = &mut self.grab else {
-                    return Status::Ignored;
-                };
-                grab.at = y;
-                if !grab.dragging && (y - grab.from).abs() >= DRAG_THRESHOLD * f64::from(cx.scale())
-                {
-                    grab.dragging = true;
+            Event::PointerMoved { y, .. } => match self.slide.drag(y, cx.scale()) {
+                Some(change) => {
+                    if change.relayouts() {
+                        cx.invalidate(change | self.lines_move());
+                    }
+                    Status::Handled
                 }
-                if grab.dragging {
-                    cx.invalidate(Change::LAYOUT | self.lines_move());
-                }
-                Status::Handled
-            }
+                None => Status::Ignored,
+            },
             Event::PointerReleased { .. } => {
-                let Some(grab) = self.grab.take() else {
-                    return Status::Ignored;
-                };
-                if !grab.dragging {
-                    return Status::Handled;
-                }
-                let target = self.target(&grab);
-                let dragged = self.dragged_offset(&grab);
-                self.carried = Some(target);
-                if target == grab.row {
-                    // 没挪位置：回原处。
-                    let mut shift = Spring::new(f64::from(dragged), SpringParams::MOTION);
-                    shift.set_target(0.0);
-                    self.shifts[grab.row] = shift;
-                } else {
-                    self.settle_moved(grab.row, target, dragged);
-                    let action = Rc::clone(self.on_move.as_ref().expect("开头看过有"));
-                    cx.update(|app| action(app, grab.row, target));
+                match self.slide.release() {
+                    None => return Status::Ignored,
+                    Some(Released::Pressed(_)) => return Status::Handled,
+                    Some(Released::Returned) => {}
+                    Some(Released::Moved { from, to }) => cx.update(|app| on_move(app, from, to)),
                 }
                 cx.invalidate(Change::LAYOUT | self.lines_move());
                 Status::Handled
@@ -336,25 +187,10 @@ impl<S: 'static> Widget<S> for Reorder<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        let mut running = false;
-        for shift in &mut self.shifts {
-            shift.step(seconds);
-            running |= !shift.is_settled();
-        }
-        self.lift.step(seconds);
-        running |= !self.lift.is_settled();
-        let painted = (
-            self.shifts
-                .iter()
-                .map(|shift| shift.value().round() as i32)
-                .collect(),
-            (self.lift.value() * 255.0).round() as i32,
-        );
-        let mut change = Change::layout_if(&self.painted, &painted);
+        let (mut change, running) = self.slide.step(seconds);
         if change.relayouts() {
             change |= self.lines_move();
         }
-        self.painted = painted;
         Animation {
             change,
             running,
@@ -366,17 +202,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         let Some(inset) = self.divider else {
             return;
         };
-        let mut drawn: Vec<(f32, f32)> = self
-            .slots
-            .iter()
-            .zip(&self.shifts)
-            .enumerate()
-            .filter(|(index, _)| self.carried != Some(*index))
-            .map(|(_, ((top, height), shift))| {
-                let top = top + shift.value() as f32;
-                (top, top + height)
-            })
-            .collect();
+        let mut drawn: Vec<(f32, f32)> = self.slide.resting().collect();
         drawn.sort_by(|one, other| one.0.total_cmp(&other.0));
         let (inset, thickness) = (cx.px(inset).round() as i32, cx.scale.round().max(1.0));
         let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA);

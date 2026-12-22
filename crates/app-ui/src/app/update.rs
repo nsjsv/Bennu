@@ -288,6 +288,7 @@ impl FileBrowser {
                 self.activate_pane(pane_id);
                 self.select_list_sort_column(pane_id, column)
             }
+            Message::ListColumnMoved(column, next) => self.move_list_column(column, next),
             Message::ListColumnVisibilityToggled(column) => {
                 self.toggle_list_column_visibility(column)
             }

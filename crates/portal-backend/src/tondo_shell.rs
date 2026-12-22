@@ -23,12 +23,13 @@ use bennu_tondo::Pictures;
 use bennu_ui_types::window;
 use futures::channel::oneshot;
 use futures::StreamExt;
-use tondo::{Backdrop, KeyInput, Transfer};
+use tondo::{Backdrop, KeyInput, PointerButton, Transfer};
 use tondo_ui::{
     Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window,
     WindowId, WindowState,
 };
 
+use crate::picker_session::SessionMessage;
 use crate::task::{
     Action, ClipboardBytes, PortalField, PortalRequest, Task, TextSelection, WindowAction,
 };
@@ -182,11 +183,7 @@ impl PortalShell {
     }
 
     /// 发给窗口 `window` 的会话。
-    fn session_message(
-        &mut self,
-        window: window::Id,
-        message: crate::picker_session::SessionMessage,
-    ) {
+    fn session_message(&mut self, window: window::Id, message: SessionMessage) {
         self.dispatch(Message::Session(window, message));
     }
 
@@ -550,6 +547,23 @@ impl App for PortalShell {
             modifiers,
         });
         key.key != tondo::Key::Tab
+    }
+
+    /// 鼠标侧键在选择窗里后退、前进。
+    fn pressed(&mut self, window: WindowId, button: PointerButton) -> bool {
+        let Some(portal) = self.windows.portal(window) else {
+            return false;
+        };
+        let message = match button {
+            PointerButton::Back => SessionMessage::NavigateBack,
+            PointerButton::Forward => SessionMessage::NavigateForward,
+            PointerButton::Primary
+            | PointerButton::Middle
+            | PointerButton::Secondary
+            | PointerButton::Other => return false,
+        };
+        self.session_message(portal, message);
+        true
     }
 
     /// 门户按按着的修饰键合成点选手势、拖放动作。

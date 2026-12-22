@@ -68,6 +68,8 @@ pub struct TextInput<S: 'static> {
     on_past_end: Option<SubmitAction<S>>,
     /// 拿到焦点时选中哪一段（字节）。
     select_on_focus: Option<Range<usize>>,
+    /// 应用要过几次「全选上」。
+    select_all_requests: u64,
     /// 描述里说该不该有焦点；`None` 是不管，由点击、Tab 定。
     wants_focus: Option<bool>,
     /// 一出现就拿焦点，之后不管（HTML 的 autofocus）。
@@ -169,6 +171,7 @@ fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> 
         on_cancel: None,
         on_past_end: None,
         select_on_focus: None,
+        select_all_requests: 0,
         wants_focus: None,
         autofocus: false,
         on_focus: None,
@@ -242,6 +245,12 @@ impl<S: 'static> TextInput<S> {
     /// 拿到焦点时选中 `range`（字节）：改名时选中不带扩展名的那段，打字直接换掉它。
     pub fn select_on_focus(mut self, range: Range<usize>) -> Self {
         self.select_on_focus = Some(range);
+        self
+    }
+
+    /// 框已经开着、有焦点时应用要把字全选上（再按一次编辑地址的快捷键）：每要一次把 `requests` 加一。
+    pub fn select_all_requests(mut self, requests: u64) -> Self {
+        self.select_all_requests = requests;
         self
     }
 
@@ -356,6 +365,11 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         if incoming.value != self.edit.text() {
             self.edit.set_text(incoming.value.clone());
             change |= Change::LAYOUT | Change::PAINT;
+        }
+        if self.select_all_requests != incoming.select_all_requests {
+            self.select_all_requests = incoming.select_all_requests;
+            self.edit.select_all();
+            change |= Change::PAINT;
         }
         if self.placeholder != incoming.placeholder {
             change |= Change::LAYOUT | Change::PAINT;

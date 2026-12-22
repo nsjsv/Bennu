@@ -389,6 +389,14 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             shell.dispatch(Message::ListSortColumnChosen(pane, kinds[column]));
         }
     })
+    .on_reorder({
+        let kinds = Rc::clone(&kinds);
+        move |shell: &mut MainShell, from, to| {
+            let mut rest = kinds.to_vec();
+            let moved = rest.remove(from);
+            shell.dispatch(Message::ListColumnMoved(moved, rest.get(to).copied()));
+        }
+    })
     .on_resize({
         let kinds = Rc::clone(&kinds);
         move |shell: &mut MainShell, widths| {

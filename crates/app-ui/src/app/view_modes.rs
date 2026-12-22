@@ -61,7 +61,6 @@ impl FileBrowser {
         };
         self.tab_mut().choose_view_mode(view_mode);
         self.hovered_entry = None;
-        self.clear_list_header_hover_in_pane(pane_id);
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
         self.cancel_file_drag_interaction();

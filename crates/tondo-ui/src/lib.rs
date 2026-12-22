@@ -73,6 +73,7 @@ mod widgets {
     pub mod select;
     pub(crate) mod selection_edges;
     pub mod shortcuts;
+    mod slide;
     pub mod slider;
     pub mod split;
     pub mod split_button;

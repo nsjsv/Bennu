@@ -7,8 +7,7 @@ use super::{BrowserPaneId, BrowserViewMode};
 // 已下沉 bennu-theme 共享；这里 re-export 保持 crate 内引用路径不变。
 // 共享层不带窗格概念（portal 永远单窗格），主程序的窗格归属走下方旁路。
 pub(crate) use bennu_theme::address_bar::model::{
-    AddressBarTransition, AddressEditingSession, AddressEditingSessionId,
-    AddressSuggestionRequest,
+    AddressBarTransition, AddressEditingSession, AddressEditingSessionId, AddressSuggestionRequest,
 };
 
 pub(crate) fn displayed_address_directory<'a>(
@@ -30,16 +29,9 @@ pub(crate) fn displayed_address_directory<'a>(
 pub(crate) struct PaneAddressEditingSession {
     pub(crate) pane_id: BrowserPaneId,
     pub(crate) session: AddressEditingSession,
-    pub(crate) opened: AddressOpening,
-}
-
-/// 地址栏是怎么进入编辑的：输入框拿到焦点时照它决定里面的字怎么办。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AddressOpening {
-    /// 点空白处、按快捷键：整条路径选上，打字直接换掉。
-    WholePath,
-    /// 打 `/`、`~` 跳进来的：那个字已经在框里，接着它往后打。
-    Typed,
+    /// 要过几次整条路径选上、打字直接换掉：点空白处、按快捷键进来算一次，开着时再按又一次。打 `/`、`~` 跳进来
+    /// 的是 0：那个字已经在框里，接着它往后打。
+    pub(crate) select_all_requests: u64,
 }
 
 /// 地址栏过渡的窗格归属旁路，理由同上。

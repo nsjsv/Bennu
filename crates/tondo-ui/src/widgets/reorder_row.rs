@@ -5,12 +5,13 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, PointerButton, PointerShape, Rect, Spring, SpringParams};
+use tondo::{accesskit, PointerButton, PointerShape, Rect};
 
 use super::content::Content;
 use super::layout::measure_line;
 use super::press::hand;
-use super::reorder::{nearest, LiftCard, DRAG_THRESHOLD};
+use super::reorder::LiftCard;
+use super::slide::{Released, Slide};
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::{Corner, Theme};
@@ -28,28 +29,7 @@ pub struct ReorderRow<S: 'static> {
     on_select: Option<IndexAction<S>>,
     on_middle_press: Option<IndexAction<S>>,
     on_move: Option<MoveAction<S>>,
-    grab: Option<Grab>,
-    /// 每个画在离排好的位置多远（物理像素）：让位、放下时顺着滑。
-    shifts: Vec<Spring>,
-    /// 上次排版每个的左边和宽、间隔（物理像素，离自己的左边多远）。
-    slots: Vec<(f32, f32)>,
-    gap_px: f32,
-    /// 卡片垫在第几个底下：拖着的那个，放下后它落位、卡片淡掉的这一会儿还是它。
-    carried: Option<usize>,
-    /// 卡片浮起来了几成。
-    lift: Spring,
-    painted: (Vec<i32>, i32),
-}
-
-/// 按住的那一个。
-#[derive(Clone, Copy, Debug)]
-struct Grab {
-    index: usize,
-    /// 按下时、现在指针的横坐标（窗口里的物理像素）。
-    from: f64,
-    at: f64,
-    /// 挪开过手抖的距离，在拖了。
-    dragging: bool,
+    slide: Slide,
 }
 
 /// `reorder_row(tabs)`：能拖着换顺序的一排，默认占满宽，间隔 `gap`（`.gap(…)` 改）。每个子控件给一个 key，
@@ -65,13 +45,7 @@ pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRowElement<S> {
             on_select: None,
             on_middle_press: None,
             on_move: None,
-            grab: None,
-            shifts: Vec::new(),
-            slots: Vec::new(),
-            gap_px: 0.0,
-            carried: None,
-            lift: Spring::new(0.0, SpringParams::FADE),
-            painted: (Vec::new(), 0),
+            slide: Slide::new(),
         },
         tabs,
     }
@@ -140,79 +114,6 @@ impl<S: 'static> From<ReorderRowElement<S>> for Element<S> {
     }
 }
 
-impl<S: 'static> ReorderRow<S> {
-    /// 指针下面是第几个（`x` 离自己的左边多远，物理像素）：按画着的地方找。
-    fn tab_at(&self, x: f32) -> Option<usize> {
-        self.slots
-            .iter()
-            .zip(&self.shifts)
-            .position(|((left, width), shift)| {
-                let drawn = left + shift.value() as f32;
-                (drawn..drawn + width).contains(&x)
-            })
-    }
-
-    /// 拖着的那个离排好的位置多远（物理像素）：跟着指针，出不了这一排。
-    fn dragged_offset(&self, grab: &Grab) -> f32 {
-        let (left, width) = self.slots[grab.index];
-        let right = self.slots.last().map_or(0.0, |(left, width)| left + width);
-        ((grab.at - grab.from) as f32).clamp(-left, right - left - width)
-    }
-
-    /// 拖着的那个现在该落在第几个位置：放到第几个时它的左边离现在画的地方最近（[`nearest`]）。
-    fn target(&self, grab: &Grab) -> usize {
-        let drawn = self.slots[grab.index].0 + self.dragged_offset(grab);
-        let mut left = 0.0;
-        let mut slots = vec![(0, left)];
-        let rest = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| *index != grab.index);
-        for (position, (_, (_, width))) in rest.enumerate() {
-            left += width + self.gap_px;
-            slots.push((position + 1, left));
-        }
-        nearest(slots, drawn)
-    }
-
-    /// 拖着第 `dragged` 个、它要落在 `target` 时，第 `index` 个该让开多远。
-    fn yield_distance(&self, dragged: usize, target: usize, index: usize) -> f32 {
-        let step = self.slots[dragged].1 + self.gap_px;
-        if dragged < target && (dragged + 1..=target).contains(&index) {
-            -step
-        } else if target < dragged && (target..dragged).contains(&index) {
-            step
-        } else {
-            0.0
-        }
-    }
-
-    /// 松手、应用把第 `from` 个挪到了 `to`：各个的位移换成按新顺序算，从现在画的地方滑到新位置。
-    fn settle_moved(&mut self, from: usize, to: usize, dragged: f32) {
-        let mut widths: Vec<f32> = self.slots.iter().map(|(_, width)| *width).collect();
-        let mut drawn: Vec<f32> = self
-            .slots
-            .iter()
-            .zip(&self.shifts)
-            .map(|((left, _), shift)| left + shift.value() as f32)
-            .collect();
-        drawn[from] = self.slots[from].0 + dragged;
-        let width = widths.remove(from);
-        widths.insert(to, width);
-        let left = drawn.remove(from);
-        drawn.insert(to, left);
-        let mut natural = 0.0;
-        for (index, width) in widths.iter().enumerate() {
-            let mut shift = Spring::new(f64::from(drawn[index] - natural), SpringParams::MOTION);
-            shift.set_target(0.0);
-            self.shifts[index] = shift;
-            self.slots[index] = (natural, *width);
-            natural += width + self.gap_px;
-        }
-    }
-}
-
 impl<S: 'static> Widget<S> for ReorderRow<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: ReorderRow<S> = newer(newer_widget);
@@ -237,64 +138,27 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         };
         let room = constraints.inside(self.frame, cx.scale()).max;
         let gap = cx.px(self.gap);
-        self.gap_px = gap;
         let gaps = gap * tabs.len().saturating_sub(1) as f32;
         let sizes = measure_line(cx, tabs, Axis::Horizontal, room.width - gaps, room.height);
         let height = sizes
             .iter()
             .fold(0.0_f32, |most, size| most.max(size.height));
-        let mut left = 0.0;
-        self.slots.clear();
-        for size in &sizes {
-            self.slots.push((left, size.width));
-            left += size.width + gap;
-        }
-        let width = (left - gap).max(0.0);
-        self.shifts
-            .resize(tabs.len(), Spring::new(0.0, SpringParams::MOTION));
-        if self.grab.is_some_and(|grab| grab.index >= tabs.len()) {
-            self.grab = None;
-        }
-        if self.carried.is_some_and(|index| index >= tabs.len()) {
-            self.carried = None;
-        }
-        let dragging = self.grab.filter(|grab| grab.dragging);
-        if let Some(grab) = dragging {
-            self.carried = Some(grab.index);
-            let target = self.target(&grab);
-            for index in 0..tabs.len() {
-                let distance = self.yield_distance(grab.index, target, index);
-                self.shifts[index].set_target(f64::from(distance));
-            }
-        }
-        self.lift
-            .set_target(f64::from(u8::from(dragging.is_some())));
-        if dragging.is_none() && self.lift.is_settled() {
-            self.carried = None;
-        }
+        let width = self.slide.lay(sizes.iter().map(|size| size.width), gap);
         // 卡片垫着谁谁就浮在上面，到卡片淡完：先放下的话卡片盖在它上面，指针也按到卡片上。
-        let offset_of = |row: &Self, index: usize| match dragging {
-            Some(grab) if grab.index == index => row.dragged_offset(&grab),
-            _ => row.shifts[index].value() as f32,
-        };
         for (index, tab) in tabs.iter().enumerate() {
             let y = (height - sizes[index].height) / 2.0;
-            cx.place(*tab, self.slots[index].0 + offset_of(self, index), y);
-            cx.lift(*tab, self.carried == Some(index));
+            cx.place(*tab, self.slide.drawn(index), y);
+            cx.lift(*tab, self.slide.carried() == Some(index));
         }
-        // 让位、落位、卡片浮起是排版时才定下的，要说一声才有人推。
-        if !self.lift.is_settled() || self.shifts.iter().any(|shift| !shift.is_settled()) {
+        if self.slide.is_moving() {
             cx.animate();
         }
-        match self.carried {
+        match self.slide.carried() {
             Some(index) => {
                 let size = sizes[index];
                 cx.measure(card, Constraints::tight(size.width, size.height));
-                cx.place(
-                    card,
-                    self.slots[index].0 + offset_of(self, index),
-                    (height - size.height) / 2.0,
-                );
+                let y = (height - size.height) / 2.0;
+                cx.place(card, self.slide.drawn(index), y);
             }
             None => {
                 cx.measure(card, Constraints::tight(0.0, 0.0));
@@ -302,7 +166,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             }
         }
         cx.lift(card, true);
-        cx.fade(card, self.lift.value().clamp(0.0, 1.0) as f32);
+        cx.fade(card, self.slide.lift());
         constraints.fit(self.frame, Extent::new(width, height), cx.scale())
     }
 
@@ -314,9 +178,10 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 button: PointerButton::Middle,
                 ..
             } => {
-                let (Some(index), Some(action)) =
-                    (self.tab_at((x - left) as f32), self.on_middle_press.clone())
-                else {
+                let (Some(index), Some(action)) = (
+                    self.slide.index_at((x - left) as f32),
+                    self.on_middle_press.clone(),
+                ) else {
                     return Status::Ignored;
                 };
                 cx.update(|app| action(app, index));
@@ -327,56 +192,34 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 button: PointerButton::Primary,
                 ..
             } => {
-                let Some(index) = self.tab_at((x - left) as f32) else {
+                let Some(index) = self.slide.index_at((x - left) as f32) else {
                     return Status::Ignored;
                 };
                 if let Some(action) = self.on_select.clone() {
                     cx.update(|app| action(app, index));
                 }
                 if self.on_move.is_some() {
-                    self.grab = Some(Grab {
-                        index,
-                        from: x,
-                        at: x,
-                        dragging: false,
-                    });
+                    self.slide.press(index, x);
                     cx.capture_pointer();
                 }
                 Status::Handled
             }
-            Event::PointerMoved { x, .. } => {
-                let Some(grab) = &mut self.grab else {
-                    return Status::Ignored;
-                };
-                grab.at = x;
-                if !grab.dragging && (x - grab.from).abs() >= DRAG_THRESHOLD * f64::from(cx.scale())
-                {
-                    grab.dragging = true;
+            Event::PointerMoved { x, .. } => match self.slide.drag(x, cx.scale()) {
+                Some(change) => {
+                    cx.invalidate(change);
+                    Status::Handled
                 }
-                if grab.dragging {
-                    cx.invalidate(Change::LAYOUT);
-                }
-                Status::Handled
-            }
+                None => Status::Ignored,
+            },
             Event::PointerReleased { .. } => {
-                let Some(grab) = self.grab.take() else {
-                    return Status::Ignored;
-                };
-                if !grab.dragging {
-                    return Status::Handled;
-                }
-                let target = self.target(&grab);
-                let dragged = self.dragged_offset(&grab);
-                self.carried = Some(target);
-                if target == grab.index {
-                    // 没挪位置：回原处。
-                    let mut shift = Spring::new(f64::from(dragged), SpringParams::MOTION);
-                    shift.set_target(0.0);
-                    self.shifts[grab.index] = shift;
-                } else {
-                    self.settle_moved(grab.index, target, dragged);
-                    let action = Rc::clone(self.on_move.as_ref().expect("按住时看过有"));
-                    cx.update(|app| action(app, grab.index, target));
+                match self.slide.release() {
+                    None => return Status::Ignored,
+                    Some(Released::Pressed(_)) => return Status::Handled,
+                    Some(Released::Returned) => {}
+                    Some(Released::Moved { from, to }) => {
+                        let action = self.on_move.clone().expect("按住时看过有");
+                        cx.update(|app| action(app, from, to));
+                    }
                 }
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
@@ -386,22 +229,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        let mut running = false;
-        for shift in &mut self.shifts {
-            shift.step(seconds);
-            running |= !shift.is_settled();
-        }
-        self.lift.step(seconds);
-        running |= !self.lift.is_settled();
-        let painted = (
-            self.shifts
-                .iter()
-                .map(|shift| shift.value().round() as i32)
-                .collect(),
-            (self.lift.value() * 255.0).round() as i32,
-        );
-        let change = Change::layout_if(&self.painted, &painted);
-        self.painted = painted;
+        let (change, running) = self.slide.step(seconds);
         Animation {
             change,
             running,
@@ -410,9 +238,9 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        match self.grab {
-            Some(grab) if grab.dragging => PointerShape::Grabbing,
-            _ => PointerShape::Default,
+        match self.slide.is_dragging() {
+            true => PointerShape::Grabbing,
+            false => PointerShape::Default,
         }
     }
 }

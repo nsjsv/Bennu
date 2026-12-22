@@ -29,6 +29,7 @@ pub(in crate::tondo_main) fn shell() -> MainShell {
         application_icons: crate::tondo_main::open_with::ApplicationIcons::default(),
         window_state: WindowState::default(),
         search_focused: false,
+        search_requests: 0,
         rename_focus: None,
         filter_panel: None,
         thumbnails: RefCell::<thumbnails::Thumbnails>::default(),

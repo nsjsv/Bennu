@@ -13,8 +13,11 @@ use tondo::{
 use tondo_ui::{List, Runtime, MAIN_WINDOW};
 
 use super::*;
-use crate::model::{DirectoryCollectionPhase, ExpandedDirectory, ExpandedDirectoryStatus};
-use crate::shortcuts::LetterMode;
+use crate::app::toolbar::ToolbarMessage;
+use crate::model::{
+    DirectoryCollectionPhase, ExpandedDirectory, ExpandedDirectoryStatus, HistoryEntry,
+};
+use crate::shortcuts::{LetterMode, ShortcutAction, ShortcutTarget};
 use crate::task::Action;
 use crate::tondo_main::preview_window::tests::shell;
 
@@ -262,6 +265,60 @@ fn vim_v_selects_while_walking_until_escape() {
     assert_eq!(window.browser().tab().selected_paths.len(), 3);
     window.type_letters("j");
     assert_eq!(window.browser().tab().selected_paths.len(), 1);
+}
+
+/// 鼠标侧键后退、前进；对话框开着时不走。
+#[test]
+fn the_side_buttons_go_back_and_forward() {
+    let mut window = Window::showing(BrowserViewMode::List, vec![entry("a.txt", FileKind::File)]);
+    window.change(|shell| {
+        let before = HistoryEntry::Directory(PathBuf::from("/"));
+        shell.browser.tab_mut().back_stack.push(before);
+    });
+    let trail = |window: &Window| {
+        let tab = window.browser().tab();
+        (tab.back_stack.len(), tab.forward_stack.len())
+    };
+    let list = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+    let first = (f64::from(list.x + 40), f64::from(list.y + 40));
+
+    window.press(first, PointerButton::Back);
+    assert_eq!(trail(&window), (0, 1));
+    window.press(first, PointerButton::Forward);
+    assert_eq!(trail(&window), (1, 0));
+
+    window.change(|shell| {
+        let customize = ToolbarMessage::CustomizeRequested;
+        shell.dispatch(Message::Toolbar(customize));
+    });
+    window.press(first, PointerButton::Back);
+    assert_eq!(trail(&window), (1, 0));
+}
+
+/// 地址在编辑时再按编辑地址的快捷键：整条又选上，接着打的字把它换掉。
+#[test]
+fn editing_the_address_again_selects_it_whole() {
+    let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+    let edit = |window: &mut Window| {
+        window.change(|shell| {
+            let edit = ShortcutTarget::Builtin(ShortcutAction::FocusPathInput);
+            shell.dispatch(Message::Toolbar(ToolbarMessage::Pressed(edit)));
+        });
+    };
+    let typed = |window: &mut Window, text: &str| {
+        window.send(InputEvent::Key(KeyInput {
+            key: Key::Other,
+            text: Some(text.to_owned()),
+            modifiers: Modifiers::default(),
+        }));
+        let editing = window.browser().address_editing.as_ref();
+        editing.expect("还在编辑").session.draft.clone()
+    };
+    edit(&mut window);
+    assert_eq!(typed(&mut window, "/usr"), "/usr");
+    assert_eq!(typed(&mut window, "/lib"), "/usr/lib");
+    edit(&mut window);
+    assert_eq!(typed(&mut window, "/etc"), "/etc");
 }
 
 /// 详细列表里右键展开文件夹、再按走进去；左键走回文件夹、再按收起来。

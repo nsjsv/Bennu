@@ -301,6 +301,12 @@ impl<S: 'static> List<S> {
         self
     }
 
+    /// 拖列头换了先后时做什么：第 `from` 列挪到了第 `to` 个位置（`to` 是挪好以后的序号）。应用在这里改顺序。
+    pub fn on_reorder(mut self, action: impl Fn(&mut S, usize, usize) + 'static) -> Self {
+        self.details_mut().on_reorder = Some(Rc::new(action));
+        self
+    }
+
     /// 在列头上按右键弹出的菜单（哪几列显示）：`items` 在打开时才调。列头上的右键不再落到列表外面包着的菜单上。
     pub fn header_menu(mut self, items: impl Fn(&S) -> Vec<MenuItem<S>> + 'static) -> Self {
         self.details_mut().menu = Some(Rc::new(items));

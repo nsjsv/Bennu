@@ -16,6 +16,9 @@ pub enum PointerButton {
     Primary,
     Secondary,
     Middle,
+    /// 侧面的两颗：后退、前进。
+    Back,
+    Forward,
     Other,
 }
 

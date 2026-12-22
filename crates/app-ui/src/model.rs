@@ -39,7 +39,7 @@ pub(crate) use file_core::{TransferConflictItem, TransferConflictMetadata};
 
 mod address_bar;
 pub(crate) use address_bar::{
-    displayed_address_directory, AddressEditingSession, AddressEditingSessionId, AddressOpening,
+    displayed_address_directory, AddressEditingSession, AddressEditingSessionId,
     AddressSuggestionRequest, PaneAddressBarTransition, PaneAddressEditingSession,
 };
 pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
@@ -380,6 +380,8 @@ pub(crate) enum Message {
     /// 拖着文件在窗格里的这个文件夹上停了半秒（Tondo 画的窗口）：打开它接着往里拖。
     DragRestedOnFolder(BrowserPaneId, PathBuf),
     ListColumnVisibilityToggled(ListColumnKind),
+    /// 拖列头换了先后：前一个挪到后一个前面，没有后一个是挪到最后。
+    ListColumnMoved(ListColumnKind, Option<ListColumnKind>),
     FileGroupingModeSelected(FileGroupingMode),
     ListDirectorySummaryLoaded(
         ListDirectorySummaryLoadRequest,

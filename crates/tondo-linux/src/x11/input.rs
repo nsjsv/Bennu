@@ -306,6 +306,8 @@ impl Client {
                     1 => PointerButton::Primary,
                     2 => PointerButton::Middle,
                     3 => PointerButton::Secondary,
+                    8 => PointerButton::Back,
+                    9 => PointerButton::Forward,
                     _ => PointerButton::Other,
                 };
                 match pressed {

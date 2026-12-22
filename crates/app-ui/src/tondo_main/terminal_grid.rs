@@ -246,7 +246,7 @@ impl TerminalGrid {
             PointerButton::Primary => Some(ReportedButton::Left),
             PointerButton::Middle => Some(ReportedButton::Middle),
             PointerButton::Secondary => Some(ReportedButton::Right),
-            PointerButton::Other => None,
+            PointerButton::Back | PointerButton::Forward | PointerButton::Other => None,
         };
         if let (true, Some(reported)) = (self.reporting(), reported) {
             self.reported = Some(reported);
@@ -262,7 +262,10 @@ impl TerminalGrid {
                 cx.invalidate(change);
             }
             PointerButton::Middle => cx.paste_primary(TransferKinds::TEXT),
-            PointerButton::Secondary | PointerButton::Other => {}
+            PointerButton::Secondary
+            | PointerButton::Back
+            | PointerButton::Forward
+            | PointerButton::Other => {}
         }
     }
 

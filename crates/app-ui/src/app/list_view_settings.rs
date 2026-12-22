@@ -1,25 +1,7 @@
 use crate::task::Task;
-use bennu_ui_types::Point;
 
-use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
-use crate::model::{BrowserPaneId, FileDragPhase, ListColumnKind, Message};
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ListColumnResizeDrag {
-    pub(super) kind: ListColumnKind,
-    pub(super) cursor_start_x: f32,
-    pub(super) width_start: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ListColumnReorderDrag {
-    pane_id: BrowserPaneId,
-    kind: ListColumnKind,
-    phase: FileDragPhase,
-    drop_target: Option<ListColumnKind>,
-}
-
-impl ListColumnReorderDrag {}
+use super::FileBrowser;
+use crate::model::{BrowserPaneId, ListColumnKind, Message};
 
 impl FileBrowser {
     /// 点表头排序。搜索结果的顺序属于那次搜索，只改它、对全部结果重搜；文件夹改全局排序。
@@ -76,66 +58,16 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn update_list_column_reorder_drag(&mut self, position: Point) {
-        let Some(drag) = &mut self.list_column_reorder_drag else {
-            return;
-        };
-        let FileDragPhase::WaitingForMovement { origin } = drag.phase else {
-            return;
-        };
-        let delta_x = position.x - origin.x;
-        let delta_y = position.y - origin.y;
-        if delta_x * delta_x + delta_y * delta_y
-            >= POINTER_DRAG_ACTIVATION_DISTANCE * POINTER_DRAG_ACTIVATION_DISTANCE
-        {
-            drag.phase = FileDragPhase::Dragging;
-        }
-    }
-
-    pub(super) fn clear_list_header_hover_in_pane(&mut self, pane_id: BrowserPaneId) {
-        if self.hovered_list_header_column.map(|(id, _)| id) == Some(pane_id) {
-            self.hovered_list_header_column = None;
-        }
-    }
-
-    pub(super) fn finish_list_column_reorder_drag_command(&mut self) -> Task<Message> {
-        let Some(drag) = self.list_column_reorder_drag.take() else {
-            return Task::none();
-        };
-        if matches!(drag.phase, FileDragPhase::WaitingForMovement { .. }) {
-            self.select_list_sort_column(drag.pane_id, drag.kind)
-        } else if let Some(target) = drag.drop_target {
-            if self
-                .user_config
-                .list_view_preferences
-                .move_column_to(drag.kind, target)
-            {
-                self.persist_user_preferences_command()
-            } else {
-                Task::none()
-            }
-        } else {
-            Task::none()
-        }
-    }
-
-    pub(super) fn update_list_column_resize_drag(&mut self, position: Point) {
-        let Some(drag) = self.list_column_resize_drag else {
-            return;
-        };
-
-        let resized_width = drag.width_start + position.x - drag.cursor_start_x;
+    /// 拖列头换先后：`column` 挪到 `next` 前面，后面没有显示着的列了就挪到最后。
+    pub(super) fn move_list_column(
+        &mut self,
+        column: ListColumnKind,
+        next: Option<ListColumnKind>,
+    ) -> Task<Message> {
         self.user_config
             .list_view_preferences
-            .set_column_width(drag.kind, resized_width);
-    }
-
-    pub(super) fn finish_list_column_resize_drag_command(&mut self) -> Task<Message> {
-        if self.list_column_resize_drag.take().is_some() {
-            self.persist_user_preferences_command()
-        } else {
-            Task::none()
-        }
+            .move_column_before(column, next);
+        self.persist_user_preferences_command()
     }
 }
 

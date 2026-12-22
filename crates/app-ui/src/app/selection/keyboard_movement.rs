@@ -7,7 +7,7 @@ use file_core::type_ahead;
 
 use super::super::{FileBrowser, PendingKeyboardColumnFocus};
 use super::RangeSource;
-use crate::model::{AddressOpening, BrowserViewMode, ExpandedDirectoryStatus, Message};
+use crate::model::{BrowserViewMode, ExpandedDirectoryStatus, Message};
 use crate::shortcuts::{MoveStep, SelectionMove};
 use crate::ui_request::UiRequest;
 
@@ -58,7 +58,7 @@ impl FileBrowser {
         self.address_editing
             .as_mut()
             .expect("上面刚看过在编辑")
-            .opened = AddressOpening::Typed;
+            .select_all_requests = 0;
         Task::batch([begin, self.update_address_draft(pane_id, first.to_string())])
     }
 

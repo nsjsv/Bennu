@@ -6,8 +6,8 @@ use smithay_client_toolkit::seat::keyboard::{
     KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers, RepeatInfo,
 };
 use smithay_client_toolkit::seat::pointer::{
-    AxisScroll, PointerData, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, BTN_LEFT,
-    BTN_MIDDLE, BTN_RIGHT,
+    AxisScroll, PointerData, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, BTN_BACK,
+    BTN_EXTRA, BTN_FORWARD, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use tondo::{Axis, InputEvent, Modifiers, PointerButton, ScrollDelta, WindowId};
@@ -469,6 +469,9 @@ fn button_from_code(code: u32) -> PointerButton {
         BTN_LEFT => PointerButton::Primary,
         BTN_RIGHT => PointerButton::Secondary,
         BTN_MIDDLE => PointerButton::Middle,
+        // 同一颗侧键，各家鼠标报的码不一样。
+        BTN_SIDE | BTN_BACK => PointerButton::Back,
+        BTN_EXTRA | BTN_FORWARD => PointerButton::Forward,
         _ => PointerButton::Other,
     }
 }

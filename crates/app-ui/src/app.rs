@@ -197,11 +197,11 @@ use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
     ContextMenuSettingsPage, CreatedEntryAfter, DestructiveActionConfirmation, DirectoryOrderPhase,
     FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt, FileDropSessionState,
-    FilePropertiesState, ListColumnKind, Message, PaneAddressBarTransition,
-    PaneAddressEditingSession, PaneDragPointerPress, PaneDragState, PreviewState,
-    PreviewWindowProfile, SearchServiceState, SettingsCategory, SettingsSubpage,
-    SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarLocation,
-    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
+    FilePropertiesState, Message, PaneAddressBarTransition, PaneAddressEditingSession,
+    PaneDragPointerPress, PaneDragState, PreviewState, PreviewWindowProfile, SearchServiceState,
+    SettingsCategory, SettingsSubpage, SidebarBookmarkDragState, SidebarBookmarkDropSlot,
+    SidebarLocation, StartupDirectoryValidationRequest, TabDragState, TransferConflictState,
+    TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -457,7 +457,6 @@ pub(crate) struct FileBrowser {
     pub(crate) main_window_height: f32,
     /// 主窗口现在是不是在全屏放右侧面板的视频（宿主已切过去的状态，跟着引擎收敛）。
     main_window_video_fullscreen: bool,
-    hovered_list_header_column: Option<(BrowserPaneId, ListColumnKind)>,
     /// 各窗格标签条的滚动（窗格关了就去掉）。
     /// 光标最后进入的分组索引栏:栏是事件屏障(除滚轮),滚动补偿重算
     /// 必须知道"光标正压在栏上",否则会把栏下层的行误判成 hover。
@@ -468,8 +467,6 @@ pub(crate) struct FileBrowser {
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
     column_resize_drag: Option<ColumnResizeDrag>,
-    list_column_resize_drag: Option<crate::app::list_view_settings::ListColumnResizeDrag>,
-    list_column_reorder_drag: Option<crate::app::list_view_settings::ListColumnReorderDrag>,
     last_pointer_press: Option<crate::model::LastPointerPress>,
     pub(crate) operation_queue: FileOperationQueue,
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
@@ -832,15 +829,12 @@ impl FileBrowser {
             main_window_video_fullscreen: false,
             main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
             main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
-            hovered_list_header_column: None,
             hovered_grouping_rail_pane: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
             column_resize_drag: None,
-            list_column_resize_drag: None,
-            list_column_reorder_drag: None,
             last_pointer_press: None,
             operation_queue: FileOperationQueue::new(),
             state_database: None,

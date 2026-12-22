@@ -29,6 +29,7 @@ pub(crate) use find::{FindBar, SearchSummary};
 use highlight::HighlightState;
 pub(crate) use highlight::{highlight_worker, HighlightStart, HighlightedRows};
 pub(crate) use index::{IndexProgress, LineCountStatus};
+pub(crate) use open::MARKDOWN_RENDER_LIMIT_BYTES;
 pub(crate) use open::{FileChange, JumpPlace, RowBatch, TextJump, TextOpened};
 pub(crate) use rows::{TextPosition, TextRow};
 pub(crate) use search_scan::{SearchDirection, TextMatch};
@@ -459,6 +460,15 @@ impl TextPreviewDocument {
     /// 这个文档有渲染形态可切（Markdown 全文或 CSV 表格都解析出来了）。
     pub(crate) fn has_rendered_form(&self) -> bool {
         self.markdown.is_some() || self.table.is_some()
+    }
+
+    /// 正在显示渲染的样子（不是一行行的原文）。
+    pub(crate) fn shows_rendered_form(&self) -> bool {
+        self.shows_rendered_markdown() || self.shows_table()
+    }
+
+    pub(crate) fn too_large_to_highlight(&self) -> bool {
+        self.highlight.too_large()
     }
 
     /// 正在显示 CSV 表格。

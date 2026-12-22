@@ -183,6 +183,8 @@ pub enum DocumentPreviewMessage {
     PageNumberEdited(String),
     /// 页码框里按了回车：跳到那一页。
     PageNumberSubmitted,
+    /// 页码框没回车就不打了（按了 Esc、点了别处）：回到当前页的页码。
+    PageNumberAbandoned,
     /// 文字层：搜索、拖选、复制。
     Text(DocumentTextMessage),
 }
@@ -413,7 +415,11 @@ impl PagedDocumentPreview {
         true
     }
 
-    pub(crate) fn resize(&mut self, preview_width: f32, preview_height: f32) -> Result<f32, String> {
+    pub(crate) fn resize(
+        &mut self,
+        preview_width: f32,
+        preview_height: f32,
+    ) -> Result<f32, String> {
         if self.preview_width == preview_width && self.preview_height == preview_height {
             return Ok(self.viewport_offset);
         }
@@ -664,7 +670,6 @@ impl PagedDocumentPreview {
     pub fn current_render_pages(&self) -> &[usize] {
         &self.current_render_set
     }
-
 }
 
 #[derive(Debug, Clone, Copy)]

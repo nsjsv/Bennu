@@ -85,7 +85,6 @@ impl super::PreviewEngine {
             MediaKeyCommand::SpeedUp => self.set_media_speed(self.media_settings.speed.faster()),
             MediaKeyCommand::NormalSpeed => self.set_media_speed(PlaybackSpeed::NORMAL),
             MediaKeyCommand::ToggleFullscreen => self.toggle_video_fullscreen(),
-            MediaKeyCommand::ToggleInfo => self.toggle_video_info(),
         }
     }
 }

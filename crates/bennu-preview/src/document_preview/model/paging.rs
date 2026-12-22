@@ -63,6 +63,22 @@ impl PagedDocumentPreview {
         self.viewport_offset
     }
 
+    pub(crate) fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// 页码框里写什么：正在打的字，没在打就是看到的那页（从 1 数）。
+    pub(crate) fn page_number_text(&self) -> String {
+        match &self.page_number_draft {
+            Some(draft) => draft.clone(),
+            None => (self.current_page() + 1).to_string(),
+        }
+    }
+
+    pub(crate) fn abandon_page_number(&mut self) {
+        self.page_number_draft = None;
+    }
+
     pub(crate) fn edit_page_number(&mut self, draft: String) {
         // 只收数字：页码框里打别的没有意义。
         self.page_number_draft = Some(draft.chars().filter(char::is_ascii_digit).collect());

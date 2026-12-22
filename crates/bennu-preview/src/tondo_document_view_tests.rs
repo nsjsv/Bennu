@@ -12,7 +12,7 @@ use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, KeyInput, Modifiers, PointerButton,
     ScrollDelta, Size, WindowRequests,
 };
-use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
+use tondo_ui::{space, App, Element, Runtime, TextInput, WindowId, MAIN_WINDOW};
 
 use super::document_view;
 use crate::document_preview::{
@@ -26,7 +26,7 @@ use crate::entry_icons::EntryIcon;
 use crate::preview::{PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::text_view::TextViewSettings;
-use crate::tondo_panel::PreviewHost;
+use crate::tondo_panel::{window_preview, PreviewHost};
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 400;
@@ -41,6 +41,10 @@ struct Host {
 impl Host {
     fn document(&mut self) -> &mut PagedDocumentPreview {
         self.engine.active_document_preview_mut().expect("开着文档")
+    }
+
+    fn shown(&self) -> &PagedDocumentPreview {
+        super::active(self).expect("开着文档")
     }
 }
 
@@ -67,10 +71,22 @@ impl PreviewHost for Host {
                     *content_height,
                 ));
             }
+            PreviewMessage::DocumentPreview(DocumentPreviewMessage::Zoomed(zoom)) => {
+                drop(self.engine.zoom_document_preview(*zoom));
+            }
             PreviewMessage::DocumentPreview(DocumentPreviewMessage::PageTurned(turn)) => {
                 let document = self.document();
                 let page = document.page_after_turn(*turn);
                 document.scroll_to_page(page);
+            }
+            PreviewMessage::DocumentPreview(DocumentPreviewMessage::PageNumberEdited(draft)) => {
+                drop(self.engine.edit_document_page_number(draft.clone()));
+            }
+            PreviewMessage::DocumentPreview(DocumentPreviewMessage::PageNumberSubmitted) => {
+                drop(self.engine.submit_document_page_number());
+            }
+            PreviewMessage::DocumentPreview(DocumentPreviewMessage::PageNumberAbandoned) => {
+                drop(self.engine.abandon_document_page_number());
             }
             _ => {}
         }
@@ -109,7 +125,12 @@ impl PreviewHost for Host {
 
 impl App for Host {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        document_view(PreviewLoadSurface::RightDockedPanel).into()
+        match self.engine.preview_load_surface {
+            PreviewLoadSurface::RightDockedPanel => {
+                document_view(PreviewLoadSurface::RightDockedPanel).into()
+            }
+            PreviewLoadSurface::StandaloneWindow => window_preview(self),
+        }
     }
 }
 
@@ -157,7 +178,12 @@ struct Viewer {
 
 impl Viewer {
     fn new() -> Self {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        Self::on(PreviewLoadSurface::RightDockedPanel)
+    }
+
+    fn on(surface: PreviewLoadSurface) -> Self {
+        let mut engine = test_engine(surface);
+        engine.preview_shown_path = Some(PathBuf::from("/data/report.pdf"));
         engine.preview = Some(PreviewState::Ready(PreviewContent::PagedDocument(
             Box::new(ten_pages()),
         )));
@@ -389,4 +415,39 @@ fn a_press_on_a_page_reports_where_on_the_page_and_ctrl_wheel_zooms() {
         message,
         PreviewMessage::DocumentPreview(DocumentPreviewMessage::Zoomed(DocumentZoom::In))
     )));
+}
+
+/// 预览窗口底下那条：打页码、回车跳过去；打了一半点别处就回到看着的那页。
+#[test]
+fn a_typed_page_number_jumps_there_and_an_unfinished_one_is_forgotten() {
+    let mut viewer = Viewer::on(PreviewLoadSurface::StandaloneWindow);
+    let field = viewer.runtime.bounds_of::<TextInput<Host>>(MAIN_WINDOW)[0];
+    let (x, y) = (
+        f64::from(field.x + field.width / 2),
+        f64::from(field.y + field.height / 2),
+    );
+    viewer.press(x, y);
+    viewer.key(tondo::Key::Other, Some("7"), Modifiers::default());
+    viewer.key(tondo::Key::Enter, None, Modifiers::default());
+    assert_eq!(viewer.runtime.app().shown().current_page(), 6);
+
+    viewer.key(tondo::Key::Other, Some("2"), Modifiers::default());
+    // 点到页上：框里那个 2 不算数。
+    viewer.press(f64::from(WIDTH) / 2.0, 60.0);
+    let document = viewer.runtime.app().shown();
+    assert_eq!(document.page_number_text(), "7");
+    assert_eq!(document.current_page(), 6);
+}
+
+#[test]
+fn zooming_leaves_the_buttons_of_the_page_bar_under_the_pointer() {
+    let mut viewer = Viewer::on(PreviewLoadSurface::StandaloneWindow);
+    let before = viewer.runtime.bounds_of::<TextInput<Host>>(MAIN_WINDOW);
+    viewer.press(f64::from(WIDTH) / 2.0, 60.0);
+    viewer.key(tondo::Key::Other, Some("+"), Modifiers::default());
+    assert!(viewer.runtime.app().shown().zoom() > 1.0);
+    assert_eq!(
+        viewer.runtime.bounds_of::<TextInput<Host>>(MAIN_WINDOW),
+        before
+    );
 }

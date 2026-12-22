@@ -207,6 +207,13 @@ impl super::PreviewEngine {
         Task::none()
     }
 
+    pub fn abandon_document_page_number(&mut self) -> Task<PreviewMessage> {
+        if let Some(document) = self.active_document_preview_mut() {
+            document.abandon_page_number();
+        }
+        Task::none()
+    }
+
     /// 页码框回车：跳过去，框里回到显示当前页。
     pub fn submit_document_page_number(&mut self) -> Task<PreviewMessage> {
         let Some(page) = self

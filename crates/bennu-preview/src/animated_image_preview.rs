@@ -107,6 +107,15 @@ impl AnimatedImagePreview {
         self.duration
     }
 
+    pub(crate) fn playback_position(&self) -> Duration {
+        self.position
+    }
+
+    /// 正拖着进度条，还没松手。
+    pub(crate) fn is_seeking(&self) -> bool {
+        self.is_seeking
+    }
+
     pub(crate) fn is_playing(&self) -> bool {
         self.playback == AnimatedImagePlayback::Animated && !self.is_seeking && !self.is_finished
     }

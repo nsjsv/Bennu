@@ -162,6 +162,4 @@ pub enum MediaKeyCommand {
     NormalSpeed,
     /// F：视频进出全屏（音频没有全屏，不处理）。
     ToggleFullscreen,
-    /// I：视频信息层开关（音频不处理）。
-    ToggleInfo,
 }

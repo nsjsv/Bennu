@@ -57,7 +57,7 @@ impl super::PreviewEngine {
             return Task::none();
         };
         let reads = document.select_rendered_preview_mode(mode);
-        text_read_tasks(document, reads)
+        Task::batch([text_read_tasks(document, reads), focus_preview_keyboard()])
     }
 
     /// 跳行定位到了：跳过去，条关掉，键盘回到查看器。

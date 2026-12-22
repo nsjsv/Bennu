@@ -40,30 +40,36 @@ impl FileBrowser {
                 viewport_height,
                 content_height,
             ),
-            DocumentPreviewMessage::Zoomed(zoom) => {
-                crate::task::Task::preview(self.preview_engine
+            DocumentPreviewMessage::Zoomed(zoom) => crate::task::Task::preview(
+                self.preview_engine
                     .zoom_document_preview(zoom)
-                    .map(Message::Preview))
-            }
-            DocumentPreviewMessage::PageTurned(turn) => {
-                crate::task::Task::preview(self.preview_engine
+                    .map(Message::Preview),
+            ),
+            DocumentPreviewMessage::PageTurned(turn) => crate::task::Task::preview(
+                self.preview_engine
                     .turn_document_page(turn)
-                    .map(Message::Preview))
-            }
-            DocumentPreviewMessage::PageNumberEdited(draft) => crate::task::Task::preview(self
-                .preview_engine
-                .edit_document_page_number(draft)
-                .map(Message::Preview)),
-            DocumentPreviewMessage::PageNumberSubmitted => {
-                crate::task::Task::preview(self.preview_engine
+                    .map(Message::Preview),
+            ),
+            DocumentPreviewMessage::PageNumberEdited(draft) => crate::task::Task::preview(
+                self.preview_engine
+                    .edit_document_page_number(draft)
+                    .map(Message::Preview),
+            ),
+            DocumentPreviewMessage::PageNumberSubmitted => crate::task::Task::preview(
+                self.preview_engine
                     .submit_document_page_number()
-                    .map(Message::Preview))
-            }
-            DocumentPreviewMessage::Text(message) => {
-                crate::task::Task::preview(self.preview_engine
+                    .map(Message::Preview),
+            ),
+            DocumentPreviewMessage::PageNumberAbandoned => crate::task::Task::preview(
+                self.preview_engine
+                    .abandon_document_page_number()
+                    .map(Message::Preview),
+            ),
+            DocumentPreviewMessage::Text(message) => crate::task::Task::preview(
+                self.preview_engine
                     .handle_document_text(message)
-                    .map(Message::Preview))
-            }
+                    .map(Message::Preview),
+            ),
         }
     }
 
@@ -74,7 +80,10 @@ impl FileBrowser {
             .start_document_preview(path, max_file_bytes);
         self.retract_global_error(GlobalErrorSource::Preview);
         let session_save = self.request_browser_session_save();
-        Task::batch([crate::task::Task::preview(command.map(Message::Preview)), session_save])
+        Task::batch([
+            crate::task::Task::preview(command.map(Message::Preview)),
+            session_save,
+        ])
     }
 
     pub(in crate::app) fn accept_document_preview_prepared(
@@ -95,9 +104,11 @@ impl FileBrowser {
         &mut self,
         outcome: DocumentPageRenderOutcome,
     ) -> Task<Message> {
-        crate::task::Task::preview(self.preview_engine
-            .accept_document_page_rendered(outcome)
-            .map(Message::Preview))
+        crate::task::Task::preview(
+            self.preview_engine
+                .accept_document_page_rendered(outcome)
+                .map(Message::Preview),
+        )
     }
 
     pub(in crate::app) fn handle_document_preview_scrolled(

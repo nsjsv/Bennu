@@ -43,6 +43,12 @@ impl StoryboardSheet {
             .mul_f64(f64::from(2 * index + 1) / f64::from(2 * self.count))
     }
 
+    /// `position` 落在哪一格。
+    pub(crate) fn cell_at(self, position: Duration) -> u32 {
+        let share = position.min(self.duration).as_secs_f64() / self.duration.as_secs_f64();
+        ((share * f64::from(self.count)) as u32).min(self.count - 1)
+    }
+
     /// 做的顺序：中间那格，再两半各自的中间……做了一部分时已经大致盖住整条。
     fn subdivision_order(self) -> Vec<u32> {
         let mut order = Vec::with_capacity(self.count as usize);
@@ -70,10 +76,21 @@ pub(crate) fn storyboard_cell_size(plan: &FramePlan) -> Size {
 /// 做好的缩略图：视图拿去画，克隆只是加引用计数。
 #[derive(Debug, Clone)]
 pub(crate) struct StoryboardPictures {
+    sheet: StoryboardSheet,
+    /// 画出来多大（逻辑像素），比例跟画面一样。
+    pub(crate) cell_size: Size,
     cells: Arc<Vec<Option<image::Handle>>>,
 }
 
 impl StoryboardPictures {
+    /// `position` 那一刻用哪张：那一格做好了就用它，没有就用离得最近的做好的那格。
+    pub(crate) fn picture_at(&self, position: Duration) -> Option<&image::Handle> {
+        let wanted = self.sheet.cell_at(position) as usize;
+        let nearest = (0..self.cells.len())
+            .filter(|index| self.cells[*index].is_some())
+            .min_by_key(|index| index.abs_diff(wanted))?;
+        self.cells[nearest].as_ref()
+    }
 }
 
 /// 一个视频的缩略图和在后台做它的任务。
@@ -87,15 +104,21 @@ pub struct VideoStoryboard {
 impl VideoStoryboard {
     pub(crate) fn new(
         sheet: StoryboardSheet,
-        _cell_size: Size,
+        cell_size: Size,
         work: tondo_ui::task::AbortOnDrop,
     ) -> Self {
         Self {
             pictures: StoryboardPictures {
+                sheet,
+                cell_size,
                 cells: Arc::new(vec![None; sheet.count as usize]),
             },
             _work: work,
         }
+    }
+
+    pub(crate) fn pictures(&self) -> &StoryboardPictures {
+        &self.pictures
     }
 
     pub(crate) fn accept_cell(&mut self, index: u32, picture: image::Handle) {

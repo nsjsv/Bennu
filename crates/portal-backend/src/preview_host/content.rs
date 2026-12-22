@@ -449,6 +449,9 @@ impl PreviewHost {
             DocumentPreviewMessage::PageNumberSubmitted => {
                 Task::preview(self.engine.submit_document_page_number())
             }
+            DocumentPreviewMessage::PageNumberAbandoned => {
+                Task::preview(self.engine.abandon_document_page_number())
+            }
             DocumentPreviewMessage::Text(message) => {
                 Task::preview(self.engine.handle_document_text(message))
             }

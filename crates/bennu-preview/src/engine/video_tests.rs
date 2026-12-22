@@ -342,7 +342,7 @@ fn info_layer_toggles_for_this_preview_only() {
     assert!(!playback(&engine).info_visible);
     drop(engine.toggle_video_info());
     assert!(playback(&engine).info_visible);
-    drop(engine.handle_media_key(crate::preview_message::MediaKeyCommand::ToggleInfo));
+    drop(engine.toggle_video_info());
     assert!(!playback(&engine).info_visible);
 }
 

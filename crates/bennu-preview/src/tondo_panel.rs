@@ -18,10 +18,9 @@ use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
     button, column, container, delayed, fill, fitted, gestures, hover_overlay, icon, icon_button,
     image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, text, tooltip,
-    zoom_image, Align, Corner, Edges, Element, KeyAction, TextSize, Tone, Wheel,
+    zoom_image, Align, Container, Corner, Edges, Element, KeyAction, TextSize, Tone, Wheel,
 };
 
-use crate::animated_image_preview::AnimatedImagePreview;
 use crate::audio_track_text::fact_line;
 use crate::delimited_table::DelimitedTable;
 use crate::document_preview::PagedDocumentPreview;
@@ -38,11 +37,14 @@ use crate::preview_message::{ImageStep, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextViewerEvent};
-use crate::text_view::TextViewSettings;
+use crate::text_view::{TextViewChange, TextViewSettings};
+use crate::tondo_animated::{animated_frames, animated_window};
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
 use crate::tondo_media::{audio_dock, audio_window, info_card, video_dock, video_window};
+use crate::tondo_page_bar::page_bar;
 use crate::tondo_sqlite::{sqlite_tables, sqlite_window};
+use crate::tondo_text_bar::{rendered_mode_switch, status_bar};
 use crate::tondo_text_viewer::match_color;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::{archive_tree, folder_tree};
@@ -79,13 +81,13 @@ const GAP: f32 = 8.0;
 const FONT_PADDING: f32 = 16.0;
 /// 内容到了从底色淡入：和「加载中」同一种淡法，只是不等。
 const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
-/// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次。
-/// 预览窗口里图片下面那条缩放条：外面留多少、里面留多少、百分比那格多宽。
-const ZOOM_BAR_MARGIN: f32 = 16.0;
-const ZOOM_BAR_PADDING: f32 = 6.0;
+/// 预览窗口里浮在底下的条里面留多少，图片那条的百分比那格多宽。
+const FLOATING_BAR_PADDING: f32 = 6.0;
+const FLOATING_BAR_SHADOW: f32 = 10.0;
 const ZOOM_PERCENT_WIDTH: f32 = 52.0;
 /// 百分比和 100% 差这么多以内算 1:1（缩放倍率是浮点连乘出来的）。
 const ACTUAL_SIZE_TOLERANCE_PERCENT: f32 = 0.5;
+/// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次。
 const IMAGE_KEY: (&str, std::path::PathBuf) = ("image", std::path::PathBuf::new());
 
 /// 正在显示的是哪个文件：压缩包、字体、SQLite 这些内容自己不带路径，宿主打开预览前把路径写进
@@ -136,9 +138,13 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
                 PreviewLoadSurface::StandaloneWindow => image_window(host, content),
             },
         ),
-        PreviewState::Ready(PreviewContent::Text { path, .. }) => {
-            (("text", path.clone()), text_body(host, path))
-        }
+        PreviewState::Ready(PreviewContent::Text { path, .. }) => (
+            ("text", path.clone()),
+            match surface {
+                PreviewLoadSurface::RightDockedPanel => text_body(host, path),
+                PreviewLoadSurface::StandaloneWindow => text_window(host, path),
+            },
+        ),
         PreviewState::Ready(PreviewContent::Archive {
             entries, summary, ..
         }) => (
@@ -151,7 +157,10 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         ),
         PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => (
             ("animated", preview.path().to_path_buf()),
-            animated_frames(host, preview),
+            match surface {
+                PreviewLoadSurface::RightDockedPanel => animated_frames(host, preview),
+                PreviewLoadSurface::StandaloneWindow => animated_window(host, preview),
+            },
         ),
         PreviewState::Ready(PreviewContent::PagedDocument(document)) => (
             ("document", shown_path(engine)),
@@ -352,16 +361,21 @@ fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Elem
             )
         }
     };
-    let bar = container(
-        container(zoom_bar(host, percent, view.info.is_some()))
-            .padding(ZOOM_BAR_PADDING)
-            .background(Tone::Popover)
-            .corner(Corner::Popover),
+    hover_overlay(
+        shown,
+        floating_bar(zoom_bar(host, percent, view.info.is_some())),
     )
-    .padding(ZOOM_BAR_MARGIN)
-    .align_x(Align::Center)
-    .width(fill());
-    hover_overlay(shown, bar).into()
+    .into()
+}
+
+/// 预览窗口里浮在内容底下的条：缩放、页码、播放。
+pub(crate) fn floating_bar<H: PreviewHost>(content: impl Into<Element<H>>) -> Container<H> {
+    container(content)
+        .padding(FLOATING_BAR_PADDING)
+        .background(Tone::Popover)
+        .corner(Corner::Popover)
+        // 底下的页也是白的，没有影子就看不出是一条。
+        .shadow(FLOATING_BAR_SHADOW)
 }
 
 /// 缩小、百分比、放大，1:1 和整张来回切（在 1:1 时回到整张），信息层开关。
@@ -428,21 +442,36 @@ fn image_key(surface: PreviewLoadSurface, input: &KeyInput) -> Option<PreviewMes
     Some(PreviewMessage::PreviewImageViewport(surface, viewport))
 }
 
-/// 文本：原文用 Tondo 的查看器，Markdown 画成排好的文章，CSV 画成表。文档还没开好时说一声。
-fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
-    let document = host
-        .preview_engine()
+/// 正在看的文本文件的文档；还没开好时没有。
+fn text_document<'a, H: PreviewHost>(host: &'a H, path: &Path) -> Option<&'a TextPreviewDocument> {
+    host.preview_engine()
         .text_preview_document
         .as_ref()
-        .filter(|document| document.path() == path);
-    match document {
+        .filter(|document| document.path() == path)
+}
+
+/// 预览窗口里的文本：上面切换渲染和原文，下面一条状态栏。
+fn text_window<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
+    let body = text_body(host, path);
+    let Some(document) = text_document(host, path) else {
+        return body;
+    };
+    let mut parts: Vec<Element<H>> = rendered_mode_switch(document).into_iter().collect();
+    parts.push(container(body).width(fill()).height(fill()).into());
+    parts.push(status_bar(host, document));
+    column(parts).into()
+}
+
+/// 文本：原文用 Tondo 的查看器，Markdown 画成排好的文章，CSV 画成表。文档还没开好时说一声。
+fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
+    match text_document(host, path) {
         None => centered(caption(tr!("Text preview is not ready"))),
         Some(document) if document.shows_rendered_markdown() => match document.markdown_shared() {
             Some(markdown) => rendered_markdown(host, document, markdown),
             None => centered(named(host, path)),
         },
         Some(document) if document.shows_table() => match document.table() {
-            Some(table) => delimited_table(table),
+            Some(table) => rendered_keys(delimited_table(table), false),
             None => centered(named(host, path)),
         },
         Some(document) => {
@@ -482,32 +511,54 @@ fn rendered_markdown<H: PreviewHost>(
             ),
             None => tondo_ui::markdown(markdown),
         };
-        let page = article.keyboard_target();
+        let zoom = f32::from(host.text_view().zoom_percent) / 100.0;
+        let page = Element::from(article.zoom(zoom)).keyboard_target();
         scroll(container(page).padding(Edges::symmetric(12.0, 16.0))).into()
     };
-    let keys = move |input: &KeyInput| {
-        let shift = input.modifiers.shift;
-        let ctrl_f = input.modifiers.ctrl
-            && input
-                .text
-                .as_deref()
-                .is_some_and(|text| text.eq_ignore_ascii_case("f"));
-        let event = match input.key {
-            Key::Escape if bar_open => FindEvent::Close,
-            Key::Function(3) if shift => FindEvent::Step(SearchDirection::Backward),
-            Key::Function(3) => FindEvent::Step(SearchDirection::Forward),
-            _ if ctrl_f => FindEvent::OpenSearch { seed: None },
-            _ => return None,
-        };
-        let message = PreviewMessage::TextViewer(TextViewerEvent::Find(event));
-        Some(Box::new(move |host: &mut H| host.dispatch_preview(message)) as KeyAction<H>)
-    };
+    // 里面的滚动区按着 Ctrl 不滚，交到这里放大缩小。
+    let article = gestures(article)
+        .wheel_needs_ctrl()
+        .on_wheel(|host: &mut H, wheel, _, _| {
+            let (Wheel::Steps(turned) | Wheel::Distance(turned)) = wheel;
+            let change = match turned > 0.0 {
+                true => TextViewChange::ZoomIn,
+                false => TextViewChange::ZoomOut,
+            };
+            host.dispatch_preview(PreviewMessage::TextViewer(TextViewerEvent::ChangeView(
+                change,
+            )));
+        });
     let mut parts: Vec<Element<H>> = bar.into_iter().collect();
-    parts.push(shortcuts(article, keys).into());
+    parts.push(rendered_keys(article, bar_open));
     if let Some(error) = document.read_error() {
         parts.push(caption(tr!("Could not load more text preview: %1", error)));
     }
     column(parts).into()
+}
+
+/// 渲染的样子不是查看器，外面接住查找和字号的键；表格里没有查找条，一查就回到原文。
+fn rendered_keys<H: PreviewHost>(content: impl Into<Element<H>>, bar_open: bool) -> Element<H> {
+    let keys = move |input: &KeyInput| {
+        let (ctrl, shift) = (input.modifiers.ctrl, input.modifiers.shift);
+        let text = input.text.as_deref().map(str::to_ascii_lowercase);
+        let event = match (input.key, text.as_deref()) {
+            (Key::Escape, _) if bar_open => TextViewerEvent::Find(FindEvent::Close),
+            (Key::Function(3), _) if shift => {
+                TextViewerEvent::Find(FindEvent::Step(SearchDirection::Backward))
+            }
+            (Key::Function(3), _) => {
+                TextViewerEvent::Find(FindEvent::Step(SearchDirection::Forward))
+            }
+            (_, Some("f")) if ctrl => TextViewerEvent::Find(FindEvent::OpenSearch { seed: None }),
+            (_, Some("=" | "+")) if ctrl => TextViewerEvent::ChangeView(TextViewChange::ZoomIn),
+            (_, Some("-" | "_")) if ctrl => TextViewerEvent::ChangeView(TextViewChange::ZoomOut),
+            (_, Some("0")) if ctrl => TextViewerEvent::ChangeView(TextViewChange::ZoomReset),
+            _ => return None,
+        };
+        let message = PreviewMessage::TextViewer(event);
+        Some(Box::new(move |host: &mut H| host.dispatch_preview(message)) as KeyAction<H>)
+    };
+    shortcuts(content, keys).into()
 }
 
 /// CSV、TSV 渲染成表：表头加粗，表自己横着滚，整块竖着滚；只读了前面一部分时下面一行说明。
@@ -535,35 +586,21 @@ fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
     .into()
 }
 
-/// 分页文档：搜索开着时搜索条在上面，下面是能滚的页。停靠栏里没有缩放、页码浮条（键盘照旧）。
+/// 分页文档：搜索开着时搜索条在上面，下面是能滚的页；预览窗口里底下一直浮着缩放和页码。停靠栏里没有（键盘照旧）。
 fn paged_document<H: PreviewHost>(
     host: &H,
     surface: PreviewLoadSurface,
     document: &PagedDocumentPreview,
 ) -> Element<H> {
     let mut parts: Vec<Element<H>> = document_find_bar(host, document).into_iter().collect();
-    parts.push(Element::from(document_view(surface)).keyboard_target());
+    let pages = Element::from(document_view(surface)).keyboard_target();
+    parts.push(match surface {
+        PreviewLoadSurface::RightDockedPanel => pages,
+        PreviewLoadSurface::StandaloneWindow => hover_overlay(pages, page_bar(host, document))
+            .keep(true)
+            .into(),
+    });
     column(parts).into()
-}
-
-/// 动图：当前帧叠在上一帧上（新帧的像素还没换成 Tondo 的图时露着上一帧，换帧不闪），等比放进面板、正中。
-/// 帧由状态机按时间换。
-fn animated_frames<H: PreviewHost>(host: &H, preview: &AnimatedImagePreview) -> Element<H> {
-    let previous = preview
-        .previous_frame_handle()
-        .and_then(|handle| host.picture(handle));
-    let current = host.picture(preview.current_frame_handle());
-    let frames = previous
-        .into_iter()
-        .chain(current)
-        .map(|frame| image(frame).width(fill()).height(fill()).into())
-        .collect();
-    fitted(
-        layers(frames),
-        preview.width() as f32,
-        preview.height() as f32,
-    )
-    .into()
 }
 
 /// 字体：族名、两行事实（档名和全名；轮廓、字形数、版本），下面是解码进程用这个字体排的样张，按面板宽缩小。

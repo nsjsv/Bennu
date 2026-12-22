@@ -20,6 +20,39 @@ fn about_one_cell_every_two_seconds_between_eight_and_forty_eight() {
 }
 
 #[test]
+fn each_cell_shows_its_middle_and_positions_fall_into_cells() {
+    let sheet = sheet(16);
+    assert_eq!(sheet.count, 8);
+    assert_eq!(sheet.cell_time(0), Duration::from_secs(1));
+    assert_eq!(sheet.cell_time(7), Duration::from_secs(15));
+    assert_eq!(sheet.cell_at(Duration::ZERO), 0);
+    assert_eq!(sheet.cell_at(Duration::from_millis(3999)), 1);
+    assert_eq!(sheet.cell_at(Duration::from_secs(16)), 7);
+    assert_eq!(sheet.cell_at(Duration::from_secs(99)), 7);
+}
+
+#[test]
+fn a_missing_cell_borrows_the_nearest_finished_one() {
+    let (_, work) = crate::task::Task::<()>::none().abortable();
+    let mut board = VideoStoryboard::new(sheet(16), Size::new(160.0, 90.0), work);
+    let handle = |shade: u8| image::Handle::from_rgba(1, 1, vec![shade, shade, shade, 255]);
+    let at = |board: &VideoStoryboard, millis| {
+        board
+            .pictures()
+            .picture_at(Duration::from_millis(millis))
+            .map(image::Handle::id)
+    };
+    assert_eq!(at(&board, 0), None);
+
+    let (middle, early) = (handle(10), handle(20));
+    board.accept_cell(4, middle.clone());
+    assert_eq!(at(&board, 0), Some(middle.id()), "只有中间那格：哪里都用它");
+    board.accept_cell(1, early.clone());
+    assert_eq!(at(&board, 500), Some(early.id()));
+    assert_eq!(at(&board, 7000), Some(middle.id()));
+}
+
+#[test]
 fn the_middle_comes_first_then_halves_and_every_cell_once() {
     let order = sheet(16).subdivision_order();
     assert_eq!(order, vec![4, 2, 6, 1, 3, 5, 7, 0]);

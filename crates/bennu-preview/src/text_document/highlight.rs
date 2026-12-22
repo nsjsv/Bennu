@@ -81,6 +81,11 @@ impl HighlightState {
         )
     }
 
+    /// 太大了，不上颜色（状态栏说一声）。
+    pub(crate) fn too_large(&self) -> bool {
+        matches!(self.status, HighlightStatus::TooLarge)
+    }
+
     fn stopped(status: HighlightStatus) -> Self {
         Self {
             status,

@@ -89,24 +89,33 @@ struct Panel {
     now: Instant,
 }
 
+/// 一个文本文件：预览说它打开了，引擎里也建好了它的文档。
+fn text_engine(
+    surface: PreviewLoadSurface,
+    name: &str,
+    bytes: &str,
+    format: TextPreviewFormat,
+) -> PreviewEngine {
+    let path = PathBuf::from(format!("/data/{name}"));
+    let opened = opened_from_bytes(bytes.as_bytes().to_vec(), TextJump::Start, format);
+    let document = TextPreviewDocument::open(1, path.clone(), &opened).0;
+    let mut engine = test_engine(surface);
+    engine.preview = Some(PreviewState::Ready(PreviewContent::Text {
+        path,
+        opened: Arc::new(opened),
+    }));
+    engine.text_preview_document = Some(document);
+    engine
+}
+
 impl Panel {
     fn showing(preview: PreviewState) -> Self {
         Self::with_picture(preview, None)
     }
 
-    /// 一个文本文件：预览说它打开了，引擎里也建好了它的文档。
     fn reading(name: &str, bytes: &str, format: TextPreviewFormat) -> Self {
-        let path = PathBuf::from(format!("/data/{name}"));
-        let opened = opened_from_bytes(bytes.as_bytes().to_vec(), TextJump::Start, format);
-        let document = TextPreviewDocument::open(1, path.clone(), &opened).0;
-        let preview = PreviewState::Ready(PreviewContent::Text {
-            path,
-            opened: Arc::new(opened),
-        });
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
-        engine.preview = Some(preview);
-        engine.text_preview_document = Some(document);
-        Self::with_engine(engine, None)
+        let surface = PreviewLoadSurface::RightDockedPanel;
+        Self::with_engine(text_engine(surface, name, bytes, format), None)
     }
 
     fn key(&mut self, key: Key, text: Option<&str>, modifiers: Modifiers) {
@@ -572,6 +581,10 @@ fn red_area(panel: &Panel) -> Option<(u32, u32, u32, u32)> {
 }
 
 fn animated(width: u32, height: u32) -> PreviewState {
+    animated_lasting(width, height, None)
+}
+
+fn animated_lasting(width: u32, height: u32, duration: Option<Duration>) -> PreviewState {
     use crate::animated_image_preview::{
         AnimatedImageFrame, AnimatedImagePlayback, AnimatedImagePreview,
     };
@@ -585,8 +598,9 @@ fn animated(width: u32, height: u32) -> PreviewState {
         width,
         height,
     };
-    let preview = AnimatedImagePreview::new(path, frame, 1, None, AnimatedImagePlayback::Animated)
-        .expect("有大小");
+    let preview =
+        AnimatedImagePreview::new(path, frame, 1, duration, AnimatedImagePlayback::Animated)
+            .expect("有大小");
     PreviewState::Ready(PreviewContent::AnimatedImage(preview))
 }
 
@@ -849,8 +863,8 @@ fn in_the_window_a_video_fits_the_room_and_a_rounded_bar_floats_over_it_while_pa
     engine.preview = Some(clip(Some(red_picture())));
     let mut panel = Panel::sized(engine, None, 748);
     let (left, _) = panel.left_of("0:00 / 1:35").expect("没在放，条一直在");
-    // 条最宽 720 居中，外面留 12、里面留 10：时间不贴窗边。
-    assert!(left >= 22.0, "条不贴窗边：{left}");
+    // 条最宽 720 居中，外面留 16、里面留 10：时间不贴窗边。
+    assert!(left >= 26.0, "条不贴窗边：{left}");
 
     panel.click((374.0, 60.0));
     assert!(matches!(
@@ -1088,3 +1102,6 @@ fn a_folder_shows_its_tree_and_a_row_can_be_selected_and_opened() {
             if *path == root.join("photo.png")
     )));
 }
+
+#[path = "tondo_window_tests.rs"]
+mod window;

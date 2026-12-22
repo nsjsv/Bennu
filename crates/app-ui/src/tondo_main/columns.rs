@@ -35,6 +35,7 @@ const ICON: f32 = 20.0;
 const NAME_GAP: f32 = 8.0;
 const CHEVRON: f32 = 14.0;
 const INSET: f32 = 6.0;
+const COLUMN_INSET: f32 = 8.0;
 
 pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
@@ -54,13 +55,25 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
         .enumerate()
         .map(|(index, directory)| {
             let opened = directories.get(index + 1).map(PathBuf::as_path);
-            column(
+            let list = column(
                 shell,
                 pane.id,
                 directory,
                 opened,
                 active && focused == index,
-            )
+            );
+            // 第一栏左边有窗格留的空，后面的离分隔线也这么远：条纹、选中的底不贴着线。
+            match index {
+                0 => list,
+                _ => container(list)
+                    .padding(Edges {
+                        left: COLUMN_INSET,
+                        ..Edges::ZERO
+                    })
+                    .width(fill())
+                    .height(fill())
+                    .into(),
+            }
         })
         .collect();
     let shares = (0..directories.len())
@@ -113,7 +126,12 @@ fn column(
     let entries = browser.column_listing(pane, directory).cloned();
     let list = match entries {
         Some(entries) => entry_list(shell, pane, directory, opened, &entries, &items),
-        None => no_entries(pane),
+        // 还在读：条纹先铺着，读到了条目出现在上面，不闪一下。
+        None => {
+            let density = browser.user_config().columns_view_density;
+            let row_height = ColumnGeometry::for_level(density).entry_scroll_height;
+            list(0, row_height, |_: &MainShell, _| unreachable!("一项都没有")).striped()
+        }
     };
     let at = directory.to_path_buf();
     let list = list

@@ -408,6 +408,12 @@ pub trait Widget<S: 'static>: AsAny {
         self.scroll_area(bounds)
     }
 
+    /// [`Overflow::Scroll`] 的控件自己画的底有花样（隔行的条纹）时，花样的左上角离控件的左上角多远（物理像素）。挪像素
+    /// 会把底一起挪走：只有花样和子控件挪得一样多（滚动）才能挪，条目在不动的条纹上滑时不能。底是一整块颜色的没有。
+    fn pattern_origin(&self) -> Option<(i32, i32)> {
+        None
+    }
+
     /// 钉在滚动区上不跟着滚的子控件（列头）：不裁到 [`Widget::scroll_area`] 里。
     fn pinned(&self) -> bool {
         false

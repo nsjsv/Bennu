@@ -282,13 +282,24 @@ impl<S: 'static> Tree<S> {
             Overflow::Scroll => inner_clip.intersect(self.widget(id).scroll_area(bounds)),
             Overflow::Visible | Overflow::Clip => inner_clip,
         };
+        let pattern = self.widget(id).pattern_origin();
+        let pattern_before = std::mem::replace(&mut self.node_mut(id).pattern, pattern);
         let inner_shift = if shift != 0 {
             shift
         } else if overflow == Overflow::Scroll && !self.node(id).dirty {
-            self.plan_blit(id, origin, scrolling_clip, surface)
+            let along = |dy: i32| match (pattern_before, pattern) {
+                (Some(before), Some(now)) => now == (before.0, before.1 + dy),
+                (None, None) => true,
+                (None, Some(_)) | (Some(_), None) => false,
+            };
+            self.plan_blit(id, origin, scrolling_clip, surface, along)
         } else {
             0
         };
+        // 花样挪了，像素没跟着挪：整块重画。
+        if pattern != pattern_before && inner_shift == 0 {
+            self.mark_dirty(id);
+        }
         let morph = self.widget(id).morph(bounds);
         let (dx, dy) = morph.map_or((0, 0), |(_, shift)| shift);
         let mut extent = self.paint_area(id, scale);
@@ -339,7 +350,15 @@ impl<S: 'static> Tree<S> {
     ///
     /// 画出来的像素过半这么挪才挪（滚动、展开时下面那一串）：换排序、列表↔网格时条目各走各的，展开靠底下
     /// 那一项时大半没动，挪一整块像素省不下什么，别的反而都要重画（8K 下列表那块挪一次 5 毫秒多）。
-    fn plan_blit(&mut self, id: NodeId, origin: (f32, f32), area: Rect, surface: Surface) -> i32 {
+    /// `along` 说底上的花样是不是也这么挪。
+    fn plan_blit(
+        &mut self,
+        id: NodeId,
+        origin: (f32, f32),
+        area: Rect,
+        surface: Surface,
+        along: impl Fn(i32) -> bool,
+    ) -> i32 {
         let mut seen_total = 0;
         let mut moves: Vec<(i32, i64)> = Vec::new();
         for child in &self.node(id).children {
@@ -364,7 +383,9 @@ impl<S: 'static> Tree<S> {
             .map(|run| (run[0].0, run.iter().map(|(_, seen)| seen).sum::<i64>()))
             .max_by_key(|(_, together)| *together);
         match most {
-            Some((dy, together)) if dy.abs() < area.height && 2 * together > seen_total => {
+            Some((dy, together))
+                if dy.abs() < area.height && 2 * together > seen_total && along(dy) =>
+            {
                 self.blits.push(Blit { surface, area, dy });
                 dy
             }

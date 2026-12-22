@@ -69,6 +69,10 @@ impl<A: App> Pane<A> {
         if size == self.size && scale == self.scale {
             return;
         }
+        // 悬停底按旧缩放的像素记着自己在哪，换了缩放对不上：从头来，直接出现在该在的地方。
+        if scale != self.scale {
+            self.glow = crate::glow::Glow::new();
+        }
         self.scale = scale;
         self.size = size;
         self.tree.invalidate_layout();

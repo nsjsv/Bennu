@@ -456,3 +456,51 @@ fn a_highlight_rides_with_its_item() {
         "大小一路变：{widths:?}"
     );
 }
+
+/// 展开着的文件夹里有几项；下面还有 `below` 项。
+struct Tree {
+    inside: u32,
+    below: u32,
+}
+
+impl App for Tree {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let ids = (0..3).chain(1000..1000 + self.inside);
+        let ids: Rc<Vec<u32>> = Rc::new(ids.chain(3..3 + self.below).collect());
+        let (keys, positions) = (Rc::clone(&ids), Rc::clone(&ids));
+        list(ids.len(), 26.0, |_: &Tree, _| crate::space(10, 10).into())
+            .order(
+                move |index| keys[index],
+                move |id: &u32| positions.iter().position(|other| other == id),
+            )
+            .striped()
+            .into()
+    }
+}
+
+/// 展开、收起时条目在条纹上面滑：条纹一帧都不动。下面一串条目一起滑的时候也不能连着条纹一起挪像素。
+#[test]
+fn stripes_hold_still_while_rows_slide_over_them() {
+    for (scale, inside, below) in [(1.0, 3, 3), (1.35, 3, 30), (1.35, 300, 8), (1.25, 1, 30)] {
+        let mut harness = Harness::new(Tree { inside: 0, below }, WIDTH, HEIGHT);
+        let size = tondo::Size {
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        harness.runtime.configure(MAIN_WINDOW, size, scale);
+        harness.settle();
+        let column = |harness: &Harness<Tree>| -> Vec<[u8; 4]> {
+            (0..HEIGHT as i32).map(|y| harness.pixel(200, y)).collect()
+        };
+        let still = column(&harness);
+        for inside in [inside, 0] {
+            harness.change(|app| app.inside = inside);
+            let mut frames = 0;
+            while harness.wants_frame() && frames < 120 {
+                harness.frame();
+                frames += 1;
+                assert!(column(&harness) == still, "缩放 {scale}，第 {frames} 帧");
+            }
+        }
+    }
+}

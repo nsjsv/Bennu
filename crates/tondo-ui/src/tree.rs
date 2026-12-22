@@ -74,6 +74,8 @@ struct Node<S: 'static> {
     needs_layout: bool,
     /// 它的像素现在在画布上的哪一块（含画出去的那一圈）。
     painted: Option<Rect>,
+    /// 底上的花样上次在哪（[`Widget::pattern_origin`]）。
+    pattern: Option<(i32, i32)>,
     /// 它和子孙（不含浮层）画得到的整块：子控件的影子、光晕会画到父控件外面，重画一块区域时
     /// 按它决定要不要往下找，不能按父控件自己的范围。
     extent: Rect,

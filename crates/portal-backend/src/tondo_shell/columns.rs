@@ -22,6 +22,7 @@ const ICON: f32 = 20.0;
 const NAME_GAP: f32 = 8.0;
 const CHEVRON: f32 = 14.0;
 const INSET: f32 = 6.0;
+const LANE_INSET: f32 = 8.0;
 
 pub(super) fn columns(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
     let chain = session.columns_chain();
@@ -138,6 +139,14 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
     });
     // 按这一栏的文件夹认：换了文件夹是另一个列表，生成的几项、滚到哪里都从头来。
     let lane_list = context_menu(lane_list, super::editing::file_menu(portal));
+    // 条纹、选中的底不贴着栏间的线。
+    let lane_list = container(lane_list)
+        .padding(Edges {
+            left: LANE_INSET,
+            ..Edges::ZERO
+        })
+        .width(fill())
+        .height(fill());
     Element::from(lane_list).key(&session.columns_chain()[lane])
 }
 

@@ -719,6 +719,10 @@ impl<S: 'static> Widget<S> for List<S> {
         Overflow::Scroll
     }
 
+    fn pattern_origin(&self) -> Option<(i32, i32)> {
+        self.stripes_origin()
+    }
+
     fn scroll_area(&self, bounds: Rect) -> Rect {
         let area = Rect::from_edges(
             bounds.x,

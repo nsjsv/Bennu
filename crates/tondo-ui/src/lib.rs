@@ -76,6 +76,7 @@ mod widgets {
     pub mod shortcuts;
     mod slide;
     pub mod slider;
+    pub(crate) mod slider_hint;
     pub mod split;
     pub mod split_button;
     pub mod squeeze;
@@ -146,7 +147,7 @@ pub use widgets::layout::{
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
-pub use widgets::menu_button::{menu_button, MenuButton};
+pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
 pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, nav_entry, Nav, NavEntry, NavMark, Presence};

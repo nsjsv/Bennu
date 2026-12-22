@@ -86,9 +86,14 @@ impl Sheet {
         for index in visible.clone() {
             let (piece, alpha) = (&self.pieces[index], stage.deco(index));
             match &piece.body {
-                Body::Run(run) => {
-                    run.paint_under(painter, cx, at(index), width, piece.height, alpha)
-                }
+                Body::Run(run) => run.paint_under(
+                    painter,
+                    cx,
+                    at(index),
+                    (width, piece.height),
+                    self.scale,
+                    alpha,
+                ),
                 Body::Table(grid) => grid.paint_under(painter, cx, at(index), alpha),
                 Body::Rule => {
                     let line = cx.px(1.0).round().max(1.0) as i32;
@@ -151,14 +156,14 @@ impl Run {
         )
     }
 
-    /// 字底下的：符号、代码的底、行内代码的底，按 `alpha` 淡。
+    /// 字底下的：符号、代码的底、行内代码的底，按 `alpha` 淡；`scale` 是整篇排的时候的缩放。
     fn paint_under(
         &self,
         painter: &mut Painter,
         cx: &mut PaintCx<'_>,
         at: (i32, i32),
-        width: i32,
-        height: f32,
+        (width, height): (i32, f32),
+        scale: f32,
         alpha: f32,
     ) {
         let palette = &cx.theme.palette;
@@ -177,7 +182,7 @@ impl Run {
                 );
             }
             Deco::Check { x, done } => {
-                let size = cx.px(CHECK_SIZE).round();
+                let size = (CHECK_SIZE * scale).round();
                 let rect = Rect::new(
                     at.0 + x.round() as i32,
                     at.1 + (self.at.1 + (line_height - size) / 2.0).round() as i32,
@@ -199,7 +204,7 @@ impl Run {
                 }
             }
             Deco::Quote { x } => {
-                let bar = cx.px(QUOTE_BAR).round().max(1.0);
+                let bar = (QUOTE_BAR * scale).round().max(1.0);
                 let rect = Rect::new(
                     at.0 + x.round() as i32,
                     at.1 + self.at.1.round() as i32,
@@ -213,7 +218,7 @@ impl Run {
                 let radius = cx.px(cx.theme.radius.of(Corner::Panel));
                 painter.fill_rounded_rect(panel, radius, faded(palette.raised));
                 if let Some(label) = label {
-                    let pad = cx.px(CODE_PADDING).round() as i32;
+                    let pad = (CODE_PADDING * scale).round() as i32;
                     label.draw(
                         painter,
                         cx.text,

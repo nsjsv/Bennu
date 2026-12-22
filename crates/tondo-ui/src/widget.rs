@@ -291,6 +291,8 @@ pub enum Layer {
     Menu(Anchor),
     /// 贴着父控件下面居中的提示，指针穿过它。
     Tip,
+    /// 贴着父控件上面、正中在离它左边 `center`（逻辑像素）处的一块，指针穿过它。
+    Above { center: f32 },
     /// 窗口底部居中的通知。
     Notice,
     /// 贴着父控件下面、至少和它一样宽的一块，在窗口里盖住下面的东西（输入框的补全 [`crate::suggestions`]、
@@ -724,6 +726,16 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
             _ => {}
         }
         self.float()
+    }
+
+    /// `child` 里面有菜单开着（刚量过它，开关菜单都要重排）。
+    pub(crate) fn holds_menu(&self, child: NodeId) -> bool {
+        matches!(self.tree.widget(child).layer(), Some(Layer::Menu(_)))
+            || self
+                .tree
+                .children(child)
+                .iter()
+                .any(|child| self.holds_menu(*child))
     }
 
     fn float(&self) -> Option<NodeId> {

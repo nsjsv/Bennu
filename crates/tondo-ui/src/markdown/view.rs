@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Color, Key, Painter, PointerButton, PointerShape, Rect, Transfer};
+use tondo::{Color, Painter, PointerButton, PointerShape, Rect, Transfer};
 
 use super::document::Document;
 use super::sheet::{Form, Shaper, Sheet, Spot, Still};
@@ -37,9 +37,11 @@ pub struct Marks {
     pub tint: fn(&Palette, bool) -> Color,
 }
 
-pub(super) struct MarkdownView {
+pub struct MarkdownView {
     document: Arc<Document>,
     marks: Option<Marks>,
+    /// 字、缩进、代码块的边一起放大到几倍。
+    zoom: f32,
     /// 排好的整篇和排它时的排法：变了重排。
     sheet: Option<(Form, Sheet)>,
     /// 选中的两头：不动的那头、光标那头。
@@ -61,6 +63,7 @@ impl MarkdownView {
         Self {
             document,
             marks,
+            zoom: 1.0,
             sheet: None,
             selection: None,
             clicks: Clicks::default(),
@@ -72,6 +75,12 @@ impl MarkdownView {
             edges: SelectionEdges::default(),
             painted: [i32::MIN; 2],
         }
+    }
+
+    /// 整篇放大、缩小到几倍：字和缩进一起变，照给的宽重新折行。
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
+        self
     }
 
     /// 选中变了：两头滑到新地方；刚选上从 `from` 那里往两边展开。没焦点时不显示选中。
@@ -173,6 +182,8 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 self.current_mark().cloned(),
             ),
         );
+        change |= Change::layout_if(&self.zoom, &incoming.zoom);
+        self.zoom = incoming.zoom;
         if !Arc::ptr_eq(&self.document, &incoming.document) {
             self.document = incoming.document;
             self.sheet = None;
@@ -215,7 +226,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         self.menu.sync_labels(cx);
         let width = constraints.max.width;
-        let form = Form::of(cx, width);
+        let form = Form::of(cx, width).zoomed(self.zoom);
         if self.sheet.as_ref().is_none_or(|(was, _)| *was != form) {
             // 换了排法：选中的位置还按块、字节记着，照样对。
             let sheet = Sheet::lay(&mut Shaper::new(cx.text(), form), &self.document);
@@ -320,10 +331,6 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 Status::Handled
             }
             Event::Command(_) => Status::Handled,
-            Event::Key(input) if input.key == Key::Escape => {
-                cx.release_focus();
-                Status::Handled
-            }
             Event::PressedElsewhere => {
                 cx.release_focus();
                 Status::Handled

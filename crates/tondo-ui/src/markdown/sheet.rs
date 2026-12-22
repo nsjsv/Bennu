@@ -59,6 +59,15 @@ impl Form {
         }
     }
 
+    /// 除了宽，都放大到 `zoom` 倍。
+    pub(crate) fn zoomed(self, zoom: f32) -> Self {
+        Self {
+            scale: self.scale * zoom,
+            unit: self.unit * zoom,
+            ..self
+        }
+    }
+
     pub(crate) fn scale(&self) -> f32 {
         self.scale
     }
@@ -90,6 +99,8 @@ pub(crate) struct Sheet {
     pieces: Vec<Box<Piece>>,
     /// 块和块之间隔多远（物理像素）。
     gap: f32,
+    /// 按多大的缩放排的：勾、竖条、代码块的边画的时候照它。
+    scale: f32,
     width: f32,
     height: f32,
 }
@@ -148,6 +159,7 @@ impl Sheet {
         Self {
             pieces: Vec::new(),
             gap: (BLOCK_GAP * form.scale).round(),
+            scale: form.scale,
             width: form.width,
             height: 0.0,
         }

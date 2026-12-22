@@ -8,12 +8,14 @@ use tondo::{Key, Painter, PointerButton, PointerShape, Rect, Spring, SpringParam
 
 use super::jelly::{squeezed, JellySpan};
 use super::press::{hand, quantize, Pressable};
+use super::slider_hint::slider_hint;
 use super::thumb;
+use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 
 /// 圆钮半径（逻辑像素）。轨道两头各让出一个半径，圆钮到头时不出界。
@@ -29,6 +31,7 @@ const PAGE_STEP: f64 = 1.0 / 5.0;
 
 type ChangeAction<S> = Rc<dyn Fn(&mut S, f64)>;
 type ReleaseAction<S> = Rc<dyn Fn(&mut S)>;
+type Hint<S> = Rc<dyn Fn(&S, f64) -> Element<S>>;
 
 pub struct Slider<S: 'static> {
     range: RangeInclusive<f64>,
@@ -36,6 +39,12 @@ pub struct Slider<S: 'static> {
     action: Option<ChangeAction<S>>,
     /// 松手（拖完、点完）时做什么：拖动时一路预览，松手才定下来（视频跳到那里）。
     release: Option<ReleaseAction<S>>,
+    /// 指针来到上面时做什么。
+    enter: Option<ReleaseAction<S>>,
+    /// 指针那里浮出来的一块，参数是那里的值。
+    hint: Option<Hint<S>>,
+    /// 指针在上面（或者拖着）时在轨道的哪里（0..=1），离滑块左边多远（逻辑像素）。
+    pointed: Option<(f64, f32)>,
     frame: Frame,
     pressable: Pressable,
     /// 圆钮左右两头在轨道上的位置，0..=1：滑过去、拖着走时拉长，停下晃一下。
@@ -52,6 +61,9 @@ pub fn slider<S: 'static>(range: RangeInclusive<f64>, value: f64) -> Slider<S> {
         value,
         action: None,
         release: None,
+        enter: None,
+        hint: None,
+        pointed: None,
         frame: Frame {
             width: fill(),
             height: Length::Hug,
@@ -86,9 +98,45 @@ impl<S: 'static> Slider<S> {
         self
     }
 
+    /// 指针停在上面、拖着的时候，指针正上方浮出 `hint` 给的一块（视频里那一刻的画面和时间）；参数是指针那里的值。
+    pub fn hint(mut self, hint: impl Fn(&S, f64) -> Element<S> + 'static) -> Self {
+        self.hint = Some(Rc::new(hint));
+        self
+    }
+
+    /// 指针来到上面时做什么：浮出来的那一块要现做的东西到这时才开始做。
+    pub fn on_enter(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.enter = Some(Rc::new(action));
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
+    }
+
+    fn float(&self, app: &S) -> Option<Element<S>> {
+        let hint = self.hint.as_ref()?;
+        let (position, center) = self.pointed?;
+        Some(slider_hint(hint(app, self.value_at(position)), center))
+    }
+
+    /// 指针挪到了 `x`（窗口里的物理像素）；`None` 是出去了。
+    fn point(&mut self, x: Option<f64>, cx: &mut EventCx<'_, S>) {
+        if self.hint.is_none() {
+            return;
+        }
+        let (bounds, scale) = (cx.bounds(), cx.scale());
+        let track = self.track(bounds, scale);
+        let pointed = x.map(|x| {
+            let x = x.clamp(f64::from(track.x), f64::from(track.right()));
+            let center = (x - f64::from(bounds.x)) as f32 / scale;
+            (self.position_at(x, bounds, scale), center)
+        });
+        if pointed != self.pointed {
+            self.pointed = pointed;
+            cx.invalidate(Change::LAYOUT);
+        }
     }
 
     /// 轨道（物理像素）：两头各让出圆钮半径。
@@ -139,8 +187,14 @@ impl<S: 'static> Widget<S> for Slider<S> {
         self.value = incoming.value;
         self.action = incoming.action;
         self.release = incoming.release;
+        self.enter = incoming.enter;
+        self.hint = incoming.hint;
         self.frame = incoming.frame;
         change
+    }
+
+    fn children(&mut self, app: &S) -> Children<S> {
+        Children::New(self.float(app).into_iter().collect())
     }
 
     fn frame(&self) -> Frame {
@@ -154,6 +208,8 @@ impl<S: 'static> Widget<S> for Slider<S> {
         let knob = 2.0 * (KNOB_RADIUS * cx.scale()).round();
         self.position
             .set_own_length(f64::from(knob / (extent.width - knob).max(1.0)));
+        let float = self.float(cx.app());
+        cx.set_float(float);
         extent
     }
 
@@ -239,6 +295,7 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 Status::Handled
             }
             Event::PointerMoved { x, .. } if self.dragging => {
+                self.point(Some(x), cx);
                 let position = self.position_at(x, cx.bounds(), cx.scale());
                 self.position.follow(position, position);
                 report(self, cx, position);
@@ -255,8 +312,17 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 }
                 Status::Handled
             }
+            Event::PointerMoved { x, .. } => {
+                self.point(Some(x), cx);
+                Status::Ignored
+            }
             Event::Hovered(inside) => {
                 self.pressable.hover(inside);
+                match (inside, self.enter.clone()) {
+                    (true, Some(enter)) => cx.update(move |app| enter(app)),
+                    (true, None) => {}
+                    (false, _) => self.point(None, cx),
+                }
                 Status::Ignored
             }
             Event::ShowFocus(shown) => {

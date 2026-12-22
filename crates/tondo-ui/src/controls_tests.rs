@@ -456,7 +456,25 @@ fn a_range_chosen_for_focus_is_selected_when_focus_arrives() {
     }
     let mut harness = Harness::new(Stem("report.txt".into()), WIDTH, 120);
     harness.settle();
-    harness.click(100.0, 36.0);
+    let (x, y, button) = (100.0, 36.0, PointerButton::Primary);
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    // 手抖了一下：不算拖着选。
+    harness.send(InputEvent::PointerMoved { x: x + 1.0, y });
+    harness.send(InputEvent::PointerReleased {
+        x: x + 1.0,
+        y,
+        button,
+    });
+    harness.settle();
+    let tree = harness.tree();
+    let input = tree.collect(|widget| widget.as_any().is::<crate::TextInput<Stem>>())[0];
+    let input = tree
+        .widget(input)
+        .as_any()
+        .downcast_ref::<crate::TextInput<Stem>>()
+        .expect("刚按类型找的");
+    assert!(input.probe().selection.is_some(), "看得出选中了");
     harness.send(typed("n"));
     harness.settle();
     assert_eq!(harness.runtime.app().0, "n.txt");

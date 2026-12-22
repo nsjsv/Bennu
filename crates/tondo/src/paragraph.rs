@@ -422,13 +422,13 @@ impl Paragraph {
         self.hit(x, target)
     }
 
-    /// `byte` 所在的词（标点、空白各自算一段）：双击选词用。
+    /// `byte` 所在的词（标点、空白各自算一段）：双击选词用。落在最后一个字后面的算最后那个词。
     pub fn word_at(&self, byte: usize) -> Range<usize> {
         self.text
             .split_word_bound_indices()
             .map(|(start, word)| start..start + word.len())
-            .find(|range| range.contains(&byte))
-            .unwrap_or(self.text.len()..self.text.len())
+            .find(|range| range.contains(&byte) || range.end == self.text.len())
+            .unwrap_or(0..0)
     }
 
     /// `byte` 所在的那一行（按换行符分的，不含换行符）：三击选一行用。

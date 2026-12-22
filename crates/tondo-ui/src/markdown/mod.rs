@@ -28,19 +28,17 @@ pub use editor::MarkdownEditor;
 #[cfg(test)]
 pub(crate) use editor_motion::MotionProbe;
 
-use crate::element::Element;
-use view::MarkdownView;
-pub use view::{Mark, Marks};
+pub use view::{Mark, MarkdownView, Marks};
 
 /// 画一篇解析好的 Markdown，横着占满给的宽，竖着多长都行（放进滚动区里）。只在换了一篇（不是同一个 `Arc`）时
 /// 重新排：应用状态别的地方变了，这里什么都不做。
-pub fn markdown<S: 'static>(document: Arc<Document>) -> Element<S> {
-    Element::new(MarkdownView::new(document, None))
+pub fn markdown(document: Arc<Document>) -> MarkdownView {
+    MarkdownView::new(document, None)
 }
 
 /// 同 [`markdown`]，`marks` 里的几处垫上底色，当前那处换了时滚到看得见。
-pub fn marked_markdown<S: 'static>(document: Arc<Document>, marks: Marks) -> Element<S> {
-    Element::new(MarkdownView::new(document, Some(marks)))
+pub fn marked_markdown(document: Arc<Document>, marks: Marks) -> MarkdownView {
+    MarkdownView::new(document, Some(marks))
 }
 
 /// 编辑一篇 Markdown，所见即所得：光标所在那块照原文显示（符号淡、别的照格式），别的块显示渲染好的样子。横着占满

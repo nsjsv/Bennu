@@ -190,7 +190,7 @@ impl<S: 'static> Tree<S> {
         }
     }
 
-    /// 窗口上的浮层摆在哪（物理像素）：提示贴着父控件居中，补全贴着父控件靠左，通知在窗口底部；不出窗口。
+    /// 窗口上的浮层摆在哪（物理像素）：提示贴着父控件居中，滑块上的一块在指针正上方，补全贴着父控件靠左，通知在窗口底部；不出窗口。
     fn float_origin(&self, id: NodeId, scale: f32) -> (f32, f32) {
         let size = self.node(id).size;
         let anchor = self
@@ -203,7 +203,11 @@ impl<S: 'static> Tree<S> {
                 window.x as f32 + (window.width as f32 - size.width) / 2.0,
                 window.bottom() as f32 - 24.0 * scale - size.height,
             ),
-            layer => {
+            Layer::Above { center } => (
+                anchor.x as f32 + center * scale - size.width / 2.0,
+                (anchor.y as f32 - 8.0 * scale - size.height).max(window.y as f32),
+            ),
+            layer @ (Layer::Menu(_) | Layer::Tip | Layer::Dropdown) => {
                 let (gap, x) = match layer {
                     Layer::Dropdown => (4.0 * scale, anchor.x as f32),
                     _ => (

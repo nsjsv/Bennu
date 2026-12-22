@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Color, FontStyle, Key, Painter, Paragraph, PointerButton, PointerShape};
+use tondo::{Color, FontStyle, Painter, Paragraph, PointerButton, PointerShape};
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::press::{Clicks, Stretch};
@@ -375,10 +375,6 @@ impl<S: 'static> Widget<S> for TextBlock {
                 Status::Handled
             }
             Event::Command(_) => Status::Handled,
-            Event::Key(input) if input.key == Key::Escape => {
-                cx.release_focus();
-                Status::Handled
-            }
             Event::PressedElsewhere => {
                 cx.release_focus();
                 Status::Handled

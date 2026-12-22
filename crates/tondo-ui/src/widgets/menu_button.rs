@@ -1,12 +1,13 @@
 //! 点了弹出一块菜单的按钮（搜索的筛选条：范围、类型、时间）：菜单贴在按钮下面，至少和按钮一样宽。按钮长什么样
-//! 由应用给（图标加字）；悬停底是窗口的那一块。
+//! 由应用给（图标加字）；悬停底是窗口的那一块。几项里选一项的（[`choice_button`]：编码、倍速）打开时高亮选着的那项，
+//! 项多时在里面滚。
 
 use std::rc::Rc;
 
 use tondo::{Key, PointerButton, PointerShape, PopupSide, Rect};
 
 use super::content::Content;
-use super::menu::menu_panel;
+use super::menu::{menu_panel, options_panel};
 use super::menu_item::MenuItem;
 use super::press::hand;
 use crate::element::Element;
@@ -20,11 +21,34 @@ type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 pub struct MenuButton<S: 'static> {
     content: Content<S>,
     items: Items<S>,
-    open: bool,
-    /// 键盘打开的：先高亮第一项。
-    by_keys: bool,
+    kind: Kind,
+    open: Option<Opened>,
     /// 第几次打开：每次是新的一块菜单（重新淡入）。
     opened: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Menu,
+    Choices,
+}
+
+/// 菜单开着，怎么开的：指针按开的记着在哪按的（选项的高光从那里出来）。
+#[derive(Clone, Copy, Debug)]
+enum Opened {
+    At(f64, f64),
+    ByKeys,
+}
+
+/// 点 `content` 弹出 `items` 给的选项，选着的那项打勾（[`MenuItem::checked`]）；`items` 打开时才调。
+pub fn choice_button<S: 'static>(
+    content: impl Into<Element<S>>,
+    items: impl Fn(&S) -> Vec<MenuItem<S>> + 'static,
+) -> MenuButton<S> {
+    MenuButton {
+        kind: Kind::Choices,
+        ..menu_button(content, items)
+    }
 }
 
 /// 点 `content` 弹出 `items` 给的菜单；`items` 打开时才调。
@@ -35,8 +59,8 @@ pub fn menu_button<S: 'static>(
     MenuButton {
         content: Content::new(content),
         items: Rc::new(items),
-        open: false,
-        by_keys: false,
+        kind: Kind::Menu,
+        open: None,
         opened: 0,
     }
 }
@@ -47,14 +71,19 @@ impl<S: 'static> MenuButton<S> {
             area: None,
             side: PopupSide::Below,
         };
-        self.open
-            .then(|| menu_panel((self.items)(app), anchor, self.by_keys).key(self.opened))
+        let opened = self.open?;
+        let items = (self.items)(app);
+        let panel = match (self.kind, opened) {
+            (Kind::Menu, opened) => menu_panel(items, anchor, matches!(opened, Opened::ByKeys)),
+            (Kind::Choices, Opened::At(x, y)) => options_panel(items, anchor, Some((x, y))),
+            (Kind::Choices, Opened::ByKeys) => options_panel(items, anchor, None),
+        };
+        Some(panel.key(self.opened))
     }
 
-    fn open(&mut self, by_keys: bool, cx: &mut EventCx<'_, S>) {
+    fn open(&mut self, opened: Opened, cx: &mut EventCx<'_, S>) {
         self.opened += 1;
-        self.open = true;
-        self.by_keys = by_keys;
+        self.open = Some(opened);
         cx.invalidate(Change::LAYOUT);
     }
 }
@@ -64,6 +93,7 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
         let incoming: MenuButton<S> = newer(newer_widget);
         self.content = incoming.content;
         self.items = incoming.items;
+        self.kind = incoming.kind;
         Change::NONE
     }
 
@@ -103,29 +133,30 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         match event {
-            Event::PointerPressed {
+            &Event::PointerPressed {
+                x,
+                y,
                 button: PointerButton::Primary,
-                ..
             } => {
                 match self.open {
-                    true => {
-                        self.open = false;
+                    Some(_) => {
+                        self.open = None;
                         cx.invalidate(Change::LAYOUT);
                     }
-                    false => self.open(false, cx),
+                    None => self.open(Opened::At(x, y), cx),
                 }
                 Status::Handled
             }
             Event::Key(input)
-                if !self.open
+                if self.open.is_none()
                     && (matches!(input.key, Key::Enter | Key::Down)
                         || input.text.as_deref() == Some(" ")) =>
             {
-                self.open(true, cx);
+                self.open(Opened::ByKeys, cx);
                 Status::Handled
             }
             Event::Dismiss => {
-                self.open = false;
+                self.open = None;
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }

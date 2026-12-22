@@ -60,6 +60,7 @@ fn words_and_lines_for_double_and_triple_clicks() {
         Some(2000.0),
     );
     assert_eq!(paragraph.word_at(8), 6..11);
+    assert_eq!(paragraph.word_at(22), 18..22, "点在最后一个字后面");
     assert_eq!(paragraph.line_at(8), 0..17);
     assert_eq!(paragraph.line_at(19), 18..22);
 }

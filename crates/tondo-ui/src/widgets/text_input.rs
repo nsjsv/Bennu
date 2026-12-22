@@ -782,6 +782,9 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 self.has_focus = *focused;
                 if let (true, Some(range)) = (*focused, self.select_on_focus.clone()) {
                     self.edit.select(range);
+                    // 点进来的：手抖一下不算拖选，选好的一段不动。
+                    self.dragging = false;
+                    self.edited(cx);
                 }
                 self.motion.set_focus(*focused, cx.caret_blink());
                 // 选中的底色只在有焦点时画。

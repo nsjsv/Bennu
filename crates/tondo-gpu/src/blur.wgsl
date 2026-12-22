@@ -20,6 +20,8 @@ struct Step {
     @location(5) params: vec4<u32>,
     // 盖回去时：玻璃的颜色（预乘过的 0..255，RGBA）。
     @location(6) tint: vec4<u32>,
+    // 底下的留多少（0..255）。
+    @location(7) keep: u32,
 }
 
 struct Varyings {
@@ -29,6 +31,7 @@ struct Varyings {
     @location(2) @interpolate(flat) area: vec4<i32>,
     @location(3) @interpolate(flat) params: vec4<u32>,
     @location(4) @interpolate(flat) tint: vec4<u32>,
+    @location(5) @interpolate(flat) keep: u32,
 }
 
 @vertex
@@ -43,6 +46,7 @@ fn vs_blur(@builtin(vertex_index) corner: u32, step: Step) -> Varyings {
     out.area = step.area;
     out.params = step.params;
     out.tint = step.tint;
+    out.keep = step.keep;
     return out;
 }
 
@@ -95,18 +99,18 @@ fn tap(offset: i32, factor: i32, length: i32) -> vec3<i32> {
     return vec3<i32>(near, far, i32(floor((position - low) * 256.0 + 0.5)));
 }
 
-// 小图上的一格盖上玻璃的颜色，和画布上填一块颜色一样的混法（`x / 255` 四舍五入）。CPU 那路先盖后放大，这里一样。
-fn tinted(at: vec2<i32>, tint: vec4<u32>) -> vec4<u32> {
-    return tint + (load(source, at) * (255u - tint.a) + 127u) / 255u;
+// 小图上的一格混进玻璃的颜色（`x / 255` 四舍五入）。CPU 那路先盖后放大，这里一样。
+fn tinted(at: vec2<i32>, tint: vec4<u32>, keep: u32) -> vec4<u32> {
+    return tint + (load(source, at) * keep + 127u) / 255u;
 }
 
-fn upsample(pixel: vec2<i32>, factor: i32, area: vec4<i32>, size: vec2<i32>, tint: vec4<u32>) -> vec4<u32> {
+fn upsample(pixel: vec2<i32>, factor: i32, area: vec4<i32>, size: vec2<i32>, tint: vec4<u32>, keep: u32) -> vec4<u32> {
     let column = tap(pixel.x - area.x, factor, size.x);
     let row = tap(pixel.y - area.y, factor, size.y);
     let wx = u32(column.z);
     let wy = u32(row.z);
-    let top = tinted(vec2<i32>(column.x, row.x), tint) * (256u - wx) + tinted(vec2<i32>(column.y, row.x), tint) * wx;
-    let bottom = tinted(vec2<i32>(column.x, row.y), tint) * (256u - wx) + tinted(vec2<i32>(column.y, row.y), tint) * wx;
+    let top = tinted(vec2<i32>(column.x, row.x), tint, keep) * (256u - wx) + tinted(vec2<i32>(column.y, row.x), tint, keep) * wx;
+    let bottom = tinted(vec2<i32>(column.x, row.y), tint, keep) * (256u - wx) + tinted(vec2<i32>(column.y, row.y), tint, keep) * wx;
     return (top * (256u - wy) + bottom * wy + 32768u) >> vec4<u32>(16u);
 }
 
@@ -131,7 +135,7 @@ fn fs_blur(in: Varyings) -> @location(0) vec4<f32> {
             if cover <= 0.0 {
                 return store(under);
             }
-            let soft = upsample(pixel, amount, in.area, size, in.tint);
+            let soft = upsample(pixel, amount, in.area, size, in.tint, in.keep);
             if cover >= 1.0 {
                 return store(soft);
             }

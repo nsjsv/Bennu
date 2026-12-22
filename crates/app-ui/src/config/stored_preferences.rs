@@ -236,6 +236,9 @@ pub(crate) struct StoredUserPreferences {
     /// 智能文件夹：存下的 `f:` 写法（词和筛选），侧栏里点开就是这样一次搜索。
     #[serde(default)]
     pub smart_folders: Vec<String>,
+    /// 侧栏里各组、组里各项的先后；拖着换过的才记，收藏、智能文件夹的先后就是上面那两串的。
+    #[serde(default)]
+    pub sidebar_order: bennu_sidebar::SidebarOrder,
     /// 双击文件区空白处执行什么（`none`、内置命令或动作的存储名）；None = 旧版本数据。
     #[serde(default)]
     pub blank_double_click: Option<String>,
@@ -359,6 +362,7 @@ impl Default for StoredUserPreferences {
             super_box_mode: None,
             super_box_found_in_columns: None,
             smart_folders: Vec::new(),
+            sidebar_order: Default::default(),
             blank_double_click: None,
         }
     }

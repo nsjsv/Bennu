@@ -18,7 +18,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
-use crate::transfer::{decode, encode, first_offered, mimes, pick};
+use crate::transfer::{decode, encode, first_offered, mimes, pick, requested};
 
 /// 比这大的分批发：一个请求放得下，又不至于让对方等太久。
 const CHUNK: usize = 256 * 1024;
@@ -234,7 +234,20 @@ impl Client {
     /// 先问选区 `selection` 有哪些格式；之前同一个选区没读完的不要了。
     pub(crate) fn start_read(&mut self, selection: Atom, property: Atom, purpose: Purpose) {
         let clipboard = &mut self.clipboard;
-        clipboard.reads.retain(|read| read.selection != selection);
+        let replaced = clipboard
+            .reads
+            .extract_if(.., |read| read.selection == selection)
+            .filter_map(|read| match read.purpose {
+                Purpose::Format { window, .. } => Some(window),
+                Purpose::Paste { .. } | Purpose::Drop { .. } => None,
+            });
+        for window in replaced {
+            self.loop_handle.insert_idle(move |client| {
+                let read = Err("another clipboard read took its place".to_owned());
+                client.dispatch_input(window, InputEvent::ClipboardFormat(read));
+                client.after_event();
+            });
+        }
         let requested = self.conn.convert_selection(
             clipboard.window,
             selection,
@@ -343,15 +356,13 @@ impl Client {
     /// 读完了（`None` 是对方没有要的格式）：交给应用。
     fn finish_read(&mut self, index: usize, found: Option<(String, Vec<u8>)>) {
         let read = self.clipboard.reads.remove(index);
-        if let Purpose::Format { window, .. } = read.purpose {
-            self.dispatch_input(window, InputEvent::ClipboardFormat(Ok(found)));
-            return;
-        }
-        let transfer = found.map(|(mime, bytes)| decode(bytes, &mime));
+        let decoded = |(mime, bytes): (String, Vec<u8>)| decode(bytes, &mime);
         match read.purpose {
-            Purpose::Format { .. } => unreachable!("上面已经交回去了"),
+            Purpose::Format { window, .. } => {
+                self.dispatch_input(window, InputEvent::ClipboardFormat(Ok(found)));
+            }
             Purpose::Paste { window, .. } => {
-                if let Some(transfer) = transfer {
+                if let Some(transfer) = found.map(decoded) {
                     self.dispatch_input(window, InputEvent::Pasted(transfer));
                 }
             }
@@ -361,7 +372,7 @@ impl Client {
                 source,
                 origin,
             } => {
-                if let Some(transfer) = transfer {
+                if let Some(transfer) = found.map(decoded) {
                     let (x, y) = at;
                     let dropped = InputEvent::Dropped {
                         x,
@@ -485,10 +496,9 @@ impl Client {
             return Ok(true);
         }
         let mime = self.clipboard.name(&self.conn, event.target)?;
-        if !mimes(&transfer).contains(&mime) {
+        let Some(bytes) = requested(&transfer, &mime) else {
             return Ok(false);
-        }
-        let bytes = encode(&transfer, &mime);
+        };
         if bytes.len() <= CHUNK {
             self.conn.change_property8(
                 PropMode::REPLACE,

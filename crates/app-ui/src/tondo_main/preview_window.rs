@@ -14,10 +14,10 @@ use bennu_preview::tondo_panel::{window_preview, PreviewHost};
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
-use tondo::{Activation, Parent, Resize};
+use tondo::{Activation, Backdrop, Parent, Resize};
 use tondo_ui::{
     column, container, drag_window, fill, icon_button, layers, space, text, tooltip, Align, Edges,
-    Element, TextSize, Window, WindowId, WindowState, MAIN_WINDOW,
+    Element, TextSize, Tone, Window, WindowId, WindowState, MAIN_WINDOW,
 };
 
 use super::toolbar::window_controls_for;
@@ -81,6 +81,7 @@ pub(super) fn window(shell: &MainShell) -> Option<Window> {
             (min.height + HEADER_BAR_HEIGHT).round() as u32,
         )
         .parent(Parent::Window(MAIN_WINDOW))
+        .backdrop(Backdrop::Blurred)
         .fullscreen(engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow));
     window.resize = shell.preview_window.resize.clone();
     window.icon = shell.browser.window_icon();
@@ -118,7 +119,11 @@ pub(super) fn view(shell: &MainShell) -> Element<MainShell> {
     if shell.browser.preview_engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow) {
         return body;
     }
-    column![header(shell), container(body).width(fill()).height(fill())].into()
+    let sheet = container(body)
+        .background(Tone::Sheet)
+        .width(fill())
+        .height(fill());
+    column![header(shell), sheet].into()
 }
 
 /// 顶栏：两头是窗口按钮（照设置放哪边），左边按钮后面是「固定」，文件名在正中；拖它挪窗口。
@@ -194,4 +199,4 @@ impl MainShell {
 
 #[cfg(test)]
 #[path = "preview_window_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -14,7 +14,7 @@ pub(crate) use crate::event_cx::Outcome;
 
 use crate::element::{Element, Key};
 use crate::glow::{Look, Parking, Spot};
-use crate::theme::{Corner, Theme};
+use crate::theme::{Corner, Theme, Tone};
 use crate::tree::{NodeId, Tree};
 use crate::units::{Constraints, Extent, Frame};
 
@@ -383,6 +383,12 @@ pub trait Widget<S: 'static>: AsAny {
         0.0
     }
 
+    /// 自己垫了一块底时是哪种，没有的是 `None`。里面的滚动区、钉在上面的列头照它清：滚动时直接挪像素，底得
+    /// 是它自己画的一整块。
+    fn ground(&self) -> Option<Tone> {
+        None
+    }
+
     fn overflow(&self) -> Overflow {
         Overflow::Visible
     }
@@ -444,13 +450,13 @@ pub trait Widget<S: 'static>: AsAny {
         Status::Ignored
     }
 
-    /// 能用 Tab 挪到、拿键盘焦点。拿着焦点、焦点显出来时按空格、回车，先交 [`Event::Key`]，没用掉再交
-    /// [`Event::Activate`]（和读屏软件按一下一样）。
     /// 拿着焦点时从键盘打开的右键菜单弹在哪（窗口里的物理像素）：对着选中的那一项。`None` 是按自己的左上角。
     fn menu_anchor(&self, _bounds: Rect, _scale: f32) -> Option<(f64, f64)> {
         None
     }
 
+    /// 能用 Tab 挪到、拿键盘焦点。拿着焦点、焦点显出来时按空格、回车，先交 [`Event::Key`]，没用掉再交
+    /// [`Event::Activate`]（和读屏软件按一下一样）。
     fn focusable(&self) -> bool {
         false
     }
@@ -594,8 +600,11 @@ pub struct Shared {
     pub text_scale: f32,
     /// 应用给的框架用字（[`crate::App::labels`]）。
     pub labels: Rc<crate::Labels>,
-    /// 窗口底清成的颜色（透明窗口带透明度）。
+    /// 窗口底、内容那张纸（[`Tone::Sheet`]）清成的颜色，透明窗口带透明度。
     pub window: Color,
+    pub sheet: Color,
+    /// 正在画的地方垫着什么底（[`Widget::ground`]）。
+    pub(crate) ground: Color,
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
     /// 正在画的地方归不归窗口那一块悬停底管，它这一帧什么样。
     pub(crate) underglow: Underglow,
@@ -614,6 +623,31 @@ pub(crate) enum Underglow {
 
 impl Shared {
     /// 画浮层、拖着走的图这些不归悬停底管的：画的时候先拿开它。
+    /// 画垫着 `ground` 的那些。
+    pub(crate) fn on_ground<R>(&mut self, ground: Color, paint: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.ground, ground);
+        let painted = paint(self);
+        self.ground = outer;
+        painted
+    }
+
+    /// 画整块淡着的一组：先画在一层透明的上面，再盖到底下已经画好的底上。组里的底留着透明，露出来的正是那块
+    /// 底；再垫一遍的话，半透明的底叠成两层，淡完那一下又变回一层，会闪。
+    pub(crate) fn see_through<R>(&mut self, paint: impl FnOnce(&mut Self) -> R) -> R {
+        let sheet = std::mem::replace(&mut self.sheet, Color::TRANSPARENT);
+        let painted = self.on_ground(Color::TRANSPARENT, paint);
+        self.sheet = sheet;
+        painted
+    }
+
+    /// 垫在底下的 `tone` 是什么颜色。
+    pub(crate) fn ground_color(&self, tone: Tone) -> Color {
+        match tone {
+            Tone::Sheet => self.sheet,
+            tone => self.theme.palette.tone(tone),
+        }
+    }
+
     pub(crate) fn without_glow<R>(&mut self, paint: impl FnOnce(&mut Self) -> R) -> R {
         let underglow = std::mem::replace(&mut self.underglow, Underglow::Absent);
         let painted = paint(self);
@@ -676,15 +710,9 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
     }
 
     /// 挂着的浮层（菜单、提示）换成 `float`：开着、换了（换了种类、key 是新的一个）、收起（`None`）。
-    /// 只挂一个；自己排的子控件原样留着。
-    pub fn set_float(&mut self, float: Option<Element<S>>) {
-        let existing = self
-            .tree
-            .children(self.node)
-            .iter()
-            .copied()
-            .find(|child| self.tree.widget(*child).layer().is_some());
-        match (float, existing) {
+    /// 只挂一个；自己排的子控件原样留着。返回挂着的那个。
+    pub fn set_float(&mut self, float: Option<Element<S>>) -> Option<NodeId> {
+        match (float, self.float()) {
             (Some(float), Some(child)) => {
                 self.update_child(child, float);
             }
@@ -695,6 +723,15 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
             }
             _ => {}
         }
+        self.float()
+    }
+
+    fn float(&self) -> Option<NodeId> {
+        self.tree
+            .children(self.node)
+            .iter()
+            .copied()
+            .find(|child| self.tree.widget(*child).layer().is_some())
     }
 
     pub fn frame_of(&self, child: NodeId) -> Frame {
@@ -779,8 +816,10 @@ pub struct PaintCx<'a> {
     pub text: &'a mut TextSystem,
     pub theme: &'a Theme,
     pub scale: f32,
-    /// 窗口底清成的颜色：[`Overflow::Scroll`] 的控件没有自己的底色时清成它。
-    pub window: Color,
+    /// 这个控件垫在什么底上（[`Widget::ground`]）：[`Overflow::Scroll`] 的控件先把自己清成它。
+    pub ground: Color,
+    /// 内容那张纸（[`Tone::Sheet`]）的颜色。
+    pub(crate) sheet: Color,
     /// 这个控件的范围（物理像素，已对齐到整像素）。
     pub bounds: Rect,
     pub(crate) underglow: Underglow,

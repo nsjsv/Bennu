@@ -54,6 +54,7 @@ fn places() -> SidebarPart {
         locations: vec![home_location()],
         connections: vec![saved_connection("nas")],
         smart_folders: vec!["会议 类型:文档".to_owned()],
+        order: bennu_sidebar::SidebarOrder::default(),
     })
 }
 

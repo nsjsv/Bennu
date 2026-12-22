@@ -573,3 +573,26 @@ fn a_lane_selection_chosen_by_the_list_opens_a_single_folder_only() {
     assert_eq!(chain(&session), vec![root]);
     assert_eq!(session.columns_focused(), 0);
 }
+
+/// 在一栏里按右键：菜单对着点到的那个文件夹，右边开着的栏原样留着。
+#[test]
+fn a_right_click_in_a_lane_targets_the_folder_without_opening_it() {
+    let (mut session, _rx) = open_file_session(true);
+    let (adir, bdir, _) = seeded_root(&mut session);
+    let root = session.current_directory().unwrap().to_path_buf();
+    session.update(SessionMessage::ColumnEntriesChosen {
+        lane: 0,
+        paths: vec![adir.clone()],
+        cursor: Some(adir.clone()),
+    });
+
+    let effect = session.update(SessionMessage::MenuTargeted {
+        lane: Some(0),
+        paths: vec![bdir.clone()],
+        cursor: Some(bdir.clone()),
+    });
+
+    assert!(matches!(effect, SessionEffect::None));
+    assert_eq!(chain(&session), vec![root, adir]);
+    assert_eq!(session.cursor_path(), Some(bdir.as_path()));
+}

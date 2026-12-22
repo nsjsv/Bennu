@@ -10,21 +10,27 @@ use super::MainShell;
 use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
 use crate::model::{BrowserLocation, FilePropertiesMessage, Message, TrashMenuItem};
 
-pub(super) fn file_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
-    if shell.browser.tab().location == BrowserLocation::Trash {
-        return trash_menu(shell);
-    }
-    let mut items = Vec::new();
-    let mut section = None;
-    for row in shell.browser.list_menu_rows() {
-        // 同一段的挨在一起，段和段之间一道线。
-        if section.is_some_and(|section| section != row.section) {
-            items.push(separator());
+/// 对着选中的那几个的菜单；没有选中的是 `blank` 这个文件夹本身的。
+pub(super) fn file_menu(
+    blank: Option<&Path>,
+) -> impl Fn(&MainShell) -> Vec<MenuItem<MainShell>> + 'static {
+    let blank = blank.map(Path::to_path_buf);
+    move |shell: &MainShell| {
+        if shell.browser.tab().location == BrowserLocation::Trash {
+            return trash_menu(shell);
         }
-        section = Some(row.section);
-        items.push(item(shell, row));
+        let mut items = Vec::new();
+        let mut section = None;
+        for row in shell.browser.list_menu_rows(blank.as_deref()) {
+            // 同一段的挨在一起，段和段之间一道线。
+            if section.is_some_and(|section| section != row.section) {
+                items.push(separator());
+            }
+            section = Some(row.section);
+            items.push(item(shell, row));
+        }
+        items
     }
-    items
 }
 
 fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {

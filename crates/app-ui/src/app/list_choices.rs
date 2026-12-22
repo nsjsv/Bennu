@@ -37,14 +37,15 @@ impl FileBrowser {
         }
     }
 
-    /// 在列表上按右键时的菜单。列表已经先把点到的选上了（点在空白处是清空），选中的就是菜单对着的。
-    pub(crate) fn list_menu_rows(&self) -> Vec<MenuRow> {
+    /// 在列表上按右键时的菜单。列表已经先把点到的标出来了（点在空白处是清空），选中的就是菜单对着的；没有选中的
+    /// 是 `blank` 这个文件夹本身的菜单（分栏里是按在空白处的那一栏）。
+    pub(crate) fn list_menu_rows(&self, blank: Option<&Path>) -> Vec<MenuRow> {
         let tab = self.tab();
         let target = tab
             .selected
             .clone()
             .or_else(|| tab.selected_paths.iter().next().map(Path::to_path_buf));
-        let menu = match (&tab.location, target, tab.current_directory()) {
+        let menu = match (&tab.location, target, blank) {
             // 回收站的菜单是另一套，接到回收站那一块时再画。
             (BrowserLocation::Trash, _, _) => return Vec::new(),
             (_, Some(target), _) => self.entry_menu_state(target, Point::ORIGIN),
@@ -121,18 +122,12 @@ impl FileBrowser {
         directory: PathBuf,
         chosen: ListSelection,
     ) -> Task<Message> {
-        self.activate_pane(pane_id);
-        let rename = self.commit_rename_if_active();
-        let entries = self
-            .column_listing(pane_id, &directory)
-            .expect("交回选中的那一栏是照现在的状态画的")
-            .clone();
-        let only = match chosen.ranges.as_slice() {
-            [range] if range.len() == 1 => Some(entries[range.start].path().to_path_buf()),
+        let marked = self.mark_in_column(pane_id, directory.clone(), chosen);
+        let selected = &self.tab().selected_paths;
+        let only = match selected.len() {
+            1 => selected.iter().next().map(Path::to_path_buf),
             _ => None,
         };
-        self.focus_column_from_pointer_click(directory.clone());
-        self.replace_selection_in(&entries, chosen);
         let opened = match only {
             Some(path) => {
                 self.update_open_column_directory_for_entry(&path);
@@ -144,12 +139,29 @@ impl FileBrowser {
             }
         };
         Task::batch([
-            rename,
+            marked,
             opened,
-            self.schedule_selected_metadata_for_all_panes(),
             self.schedule_thumbnail_refresh(),
             self.request_browser_session_save(),
         ])
+    }
+
+    /// 分栏里 `directory` 那一栏选中的换成这几个，不开也不收右边的栏：右键按下时菜单对着的就是它们。
+    pub(super) fn mark_in_column(
+        &mut self,
+        pane_id: BrowserPaneId,
+        directory: PathBuf,
+        chosen: ListSelection,
+    ) -> Task<Message> {
+        self.activate_pane(pane_id);
+        let rename = self.commit_rename_if_active();
+        let entries = self
+            .column_listing(pane_id, &directory)
+            .expect("交回选中的那一栏是照现在的状态画的")
+            .clone();
+        self.focus_column_from_pointer_click(directory);
+        self.replace_selection_in(&entries, chosen);
+        Task::batch([rename, self.schedule_selected_metadata_for_all_panes()])
     }
 
     /// 分栏里 `directory` 那一栏列的条目：第一栏是这个标签的条目，后面的是展开了的文件夹。
@@ -200,12 +212,13 @@ impl FileBrowser {
 #[cfg(test)]
 mod tests {
     use std::ops::Range;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     use crate::app::FileBrowser;
     use crate::config::default_user_config;
+    use crate::context_menu_rows::MenuRow;
     use crate::model::{BrowserLocation, BrowserPaneId, ListSelection, Message};
 
     /// 列表认完交回来的选中，下次描述时原样读得回来：选中的几段、连选起点、焦点都对得上。
@@ -256,7 +269,7 @@ mod tests {
             })
             .collect();
         let renames = |browser: &FileBrowser| -> Vec<PathBuf> {
-            let mut rows = browser.list_menu_rows();
+            let mut rows = browser.list_menu_rows(Some(Path::new("/workspace")));
             let mut found = Vec::new();
             while let Some(row) = rows.pop() {
                 rows.extend(row.members().iter().cloned());
@@ -279,7 +292,9 @@ mod tests {
         assert_eq!(renames(&browser), vec![PathBuf::from("/workspace/item-7")]);
 
         choose(&mut browser, Vec::new(), None);
-        assert!(!browser.list_menu_rows().is_empty());
+        assert!(!browser
+            .list_menu_rows(Some(Path::new("/workspace")))
+            .is_empty());
         assert!(renames(&browser)
             .iter()
             .all(|path| !path.starts_with("/workspace/item-")));
@@ -325,6 +340,55 @@ mod tests {
         choose(&mut browser, vec![1..3], Some(2));
         assert_eq!(browser.tab().deepest_open_column_directory, None);
         assert_eq!(browser.tab().selected_paths.len(), 2);
+    }
+
+    /// 分栏里右键一个文件夹只是标出它：右边开着的栏原样；按在后一栏的空白处，菜单是那一栏的文件夹的。
+    #[test]
+    fn a_right_click_in_a_column_marks_the_entry_and_leaves_the_open_columns() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+        browser.tab_mut().entries = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                DirectoryEntry::new(
+                    PathBuf::from("/workspace").join(name),
+                    FileKind::Directory,
+                    EntryMetadata::default(),
+                    false,
+                )
+            })
+            .collect();
+        let only = |index: usize| ListSelection {
+            ranges: vec![index..index + 1],
+            anchor: Some(index),
+            cursor: Some(index),
+        };
+        let pane = BrowserPaneId::PRIMARY;
+        let first = PathBuf::from("/workspace");
+        drop(browser.update(Message::ColumnSelectionChosen(pane, first.clone(), only(0))));
+
+        drop(browser.update(Message::ColumnMenuTargeted(pane, first.clone(), only(1))));
+        assert!(browser.is_path_selected(Path::new("/workspace/b")));
+        let opened = browser.tab().deepest_open_column_directory.clone();
+        assert_eq!(opened.as_deref(), Some(Path::new("/workspace/a")));
+
+        let nothing = ListSelection {
+            ranges: Vec::new(),
+            anchor: None,
+            cursor: None,
+        };
+        drop(browser.update(Message::ColumnMenuTargeted(pane, first, nothing)));
+        let rows = browser.list_menu_rows(Some(Path::new("/workspace/a")));
+        let creates_here = |row: &MenuRow| {
+            matches!(
+                row.press_message(),
+                Message::CreateDirectory(directory) if directory == Path::new("/workspace/a")
+            )
+        };
+        assert!(rows
+            .iter()
+            .any(|row| creates_here(row) || row.members().iter().any(creates_here)));
+        assert_eq!(browser.tab().deepest_open_column_directory, opened);
     }
 
     /// 拖着列头的缝只是跟着变宽，松开才记进设置。

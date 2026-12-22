@@ -98,27 +98,20 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
             lane_focused(shell, portal, lane);
         }
     })
-    .on_select(move |shell: &mut PortalShell, selection: Selection| {
-        let Some(session) = shell.daemon.windows.get(&portal) else {
-            return;
-        };
-        let entries = lane_entries(session, lane);
-        let paths = selection
-            .iter()
-            .filter_map(|index| entries.get(index).cloned())
-            .collect();
-        let cursor = selection
-            .cursor()
-            .and_then(|index| entries.get(index).cloned());
-        shell.session_message(
-            portal,
-            SessionMessage::ColumnEntriesChosen {
-                lane,
-                paths,
-                cursor,
-            },
-        );
-    })
+    .on_select(picked(portal, lane, move |paths, cursor| {
+        SessionMessage::ColumnEntriesChosen {
+            lane,
+            paths,
+            cursor,
+        }
+    }))
+    .on_menu_target(picked(portal, lane, move |paths, cursor| {
+        SessionMessage::MenuTargeted {
+            lane: Some(lane),
+            paths,
+            cursor,
+        }
+    }))
     .on_activate(move |shell: &mut PortalShell, index| {
         let Some(path) = shell
             .daemon
@@ -141,11 +134,32 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
                 shown,
             },
         );
-    })
-    .background(Tone::Card);
+    });
     // 按这一栏的文件夹认：换了文件夹是另一个列表，生成的几项、滚到哪里都从头来。
     let lane_list = context_menu(lane_list, super::editing::file_menu(portal));
     Element::from(lane_list).key(&session.columns_chain()[lane])
+}
+
+/// 这一栏的列表认完的那几行换成路径（和刚点的那一个），包进 `message` 交给会话。
+fn picked(
+    portal: window::Id,
+    lane: usize,
+    message: impl Fn(Vec<PathBuf>, Option<PathBuf>) -> SessionMessage + 'static,
+) -> impl Fn(&mut PortalShell, Selection) + 'static {
+    move |shell: &mut PortalShell, selection: Selection| {
+        let Some(session) = shell.daemon.windows.get(&portal) else {
+            return;
+        };
+        let entries = lane_entries(session, lane);
+        let paths = selection
+            .iter()
+            .filter_map(|index| entries.get(index).cloned())
+            .collect();
+        let cursor = selection
+            .cursor()
+            .and_then(|index| entries.get(index).cloned());
+        shell.session_message(portal, message(paths, cursor));
+    }
 }
 
 /// 点进了另一栏、选中却没变（点的是它右边开着的那个文件夹）：照点了那个文件夹办，焦点移过来、选中它。

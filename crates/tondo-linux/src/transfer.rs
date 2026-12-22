@@ -29,7 +29,7 @@ pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
         (Transfer::Formats(formats), _) => formats
             .iter()
             .find(|(offered, _)| offered == mime)
-            .expect("对方只能要我们报过的格式")
+            .expect("只编码 `mimes` 里的格式")
             .1
             .to_vec(),
     }
@@ -45,6 +45,14 @@ pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
         Transfer::Image { mime, .. } => vec![mime.clone()],
         Transfer::Formats(formats) => formats.iter().map(|(mime, _)| mime.clone()).collect(),
     }
+}
+
+/// 别的程序来要 `mime` 这种格式：给它的字节。报过哪些它看得见，照样可能要没报过的，那就没有。
+pub(crate) fn requested(transfer: &Transfer, mime: &str) -> Option<Vec<u8>> {
+    mimes(transfer)
+        .iter()
+        .any(|offered| offered == mime)
+        .then(|| encode(transfer, mime))
 }
 
 /// 对方给的东西里挑一种读：要的里面按文件、图片、文字的先后挑；图片先挑 PNG。
@@ -155,6 +163,7 @@ mod tests {
         let offered = mimes(&written);
         let mime = first_offered(&offered, &["x-none", FILES_MIME, "UTF8_STRING"]).unwrap();
         assert_eq!(encode(&written, &mime), b"file:///a");
+        assert_eq!(requested(&written, "x-none"), None, "没报过的格式");
         assert_eq!(pick(&offered, TEXT).as_deref(), Some("UTF8_STRING"));
         assert_eq!(first_offered(&offered, &["image/png"]), None);
     }

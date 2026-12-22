@@ -11,8 +11,8 @@ use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use bennu_ui_types::window;
 use tondo_ui::{
     container, drag_window, fill, gestures, icon, icon_button, item, row, scroll_across, space,
-    squeeze, suggestions, text, text_input, tooltip, window_button, Align, Corner, Edges, Element,
-    Tone, WindowButton, WindowState,
+    squeeze, suggestions, swap, text, text_input, tooltip, window_button, with_pointer, Align,
+    Corner, Edges, Element, PointerShape, Tone, WindowButton, WindowState,
 };
 
 use super::PortalShell;
@@ -131,7 +131,7 @@ fn address(
             .map(|path| path.to_string_lossy().into_owned());
         // 点的是画出来的那份；建议在这之间换了的话门户认不出它，不去。
         let shown = editing.suggestions.clone();
-        return suggestions(field, rows)
+        return suggestions(swap(Element::from(field).key(true)), rows)
             .chosen(editing.suggestion_selection)
             .on_pick(move |shell: &mut PortalShell, row| {
                 let path = shown[row].clone();
@@ -139,6 +139,17 @@ fn address(
             })
             .into();
     }
+    // 改完、不改了：输入框盖在路径上淡掉。
+    let path = address_path(shell, portal, session);
+    suggestions(swap(path.key(false)), Vec::<String>::new()).into()
+}
+
+/// 地址栏平时的样子：一段段的路径，没有路径的写名字。
+fn address_path(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+) -> Element<PortalShell> {
     let started = move |shell: &mut PortalShell| {
         shell.session_message(portal, SessionMessage::AddressEditingStarted);
     };
@@ -210,11 +221,11 @@ fn address(
         .width(fill())
         .height(ADDRESS_HEIGHT)
         .align_y(Align::Center);
-    gestures(crumbs)
-        .on_press(move |shell: &mut PortalShell, _, _| {
-            shell.session_message(portal, SessionMessage::AddressEditingStarted);
-        })
-        .into()
+    let crumbs = gestures(crumbs).on_press(move |shell: &mut PortalShell, _, _| {
+        shell.session_message(portal, SessionMessage::AddressEditingStarted);
+    });
+    // 点空白处是去改字，指针和输入框里一样。
+    with_pointer(PointerShape::Text, crumbs).into()
 }
 
 fn search(
@@ -253,7 +264,7 @@ fn search(
     field.into()
 }
 
-/// 用户放在 `side` 这边的窗口按钮（主程序设置里能挪、能藏），窗口管理器做不了的不放。
+/// 用户放在 `side` 这边的窗口按钮（主程序设置里能挪、能藏）。
 pub(super) fn window_controls(
     shell: &PortalShell,
     side: WindowControlSide,
@@ -265,18 +276,15 @@ pub(super) fn window_controls(
         .window_controls
         .placements_on(side)
         .filter(|placement| placement.visibility().is_visible())
-        .filter_map(|placement| {
+        .map(|placement| {
             let kind = placement.kind();
             let button = match kind {
-                WindowControlKind::Minimize if state.can_minimize => WindowButton::Minimize,
-                WindowControlKind::MaximizeRestore if state.can_maximize && state.maximized => {
-                    WindowButton::Restore
-                }
-                WindowControlKind::MaximizeRestore if state.can_maximize => WindowButton::Maximize,
+                WindowControlKind::Minimize => WindowButton::Minimize,
+                WindowControlKind::MaximizeRestore if state.maximized => WindowButton::Restore,
+                WindowControlKind::MaximizeRestore => WindowButton::Maximize,
                 WindowControlKind::Close => WindowButton::Close,
-                WindowControlKind::Minimize | WindowControlKind::MaximizeRestore => return None,
             };
-            Some(tooltip(window_button(button), kind.label()).into())
+            tooltip(window_button(button), kind.label()).into()
         })
         .collect()
 }

@@ -178,6 +178,7 @@ impl<A: App> Pane<A> {
             InputEvent::WindowState(state) => {
                 if state != self.window_state {
                     self.window_state = state;
+                    self.refresh_grounds(&common.shared.theme);
                     common.app.window_state(self.id, state);
                     common.view_stale = true;
                 }

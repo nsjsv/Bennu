@@ -2,16 +2,16 @@
 //! 时点、按键都只到框里：指针落不到背后，Tab 只在框里转，Esc 调 `on_dismiss`，回车调 `on_confirm`；
 //! 关了焦点回到原来那里（这些由框架按 [`Layer::Dialog`] 管）。框里的字、按钮、输入框由应用拼。
 //!
-//! 压暗是一下子的，不淡入：CPU 画的，淡入的每一帧都得把整个窗口重画一遍。卡片从小一点弹出来
-//! （和菜单一样的 [`JellyPop`]），框里的东西不缩放，跟着卡片露出来（卡片裁住它们）。
+//! 压暗和卡片一起淡入、一起淡出，卡片同时从下面滑几个像素到位（[`Appear`]）。
 
 use std::rc::Rc;
 
 use tondo::accesskit::{Node, Role};
 use tondo::{Key, Painter};
 
-use super::jelly::{pop_scale, JellyPop};
+use super::appear::{Appear, Appearance};
 use crate::element::Element;
+use crate::theme::Tone;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, Layer, LayoutCx, Overflow,
@@ -24,6 +24,8 @@ const PADDING: f32 = 24.0;
 const MARGIN: f32 = 24.0;
 const SHADOW_SIGMA: f32 = 16.0;
 const SHADOW_OFFSET: f32 = 6.0;
+/// 卡片出来时从下面滑多远（逻辑像素）。
+const SLIDE: f32 = 12.0;
 
 type Action<S> = Rc<dyn Fn(&mut S)>;
 
@@ -34,20 +36,20 @@ pub struct Dialog<S: 'static> {
     content: Option<Element<S>>,
     on_dismiss: Option<Action<S>>,
     on_confirm: Option<Action<S>>,
-    pop: JellyPop,
-    painted: (i32, i32),
-    /// 关上、缩完了：不占地方、不画，里面的东西拿掉（里面的输入框不再能 Tab 到）。
+    appear: Appear,
+    painted: Appearance,
+    /// 关上、淡完了：不占地方、不画，里面的东西拿掉（里面的输入框不再能 Tab 到）。
     hidden: bool,
 }
 
 /// 有 `content`（卡片里的东西）时盖在窗口上的对话框，`None` 时关上。和 [`crate::toast`] 一样一直放在
-/// 描述里（哪儿都行，不占父控件的地方）：关的时候还要缩回去，这时应用已经不再描述框里的东西（确认的是哪一个
-/// 已经清掉了），卡片里留着原来那棵照原样缩掉。
+/// 描述里（哪儿都行，不占父控件的地方）：关的时候还要淡出去，这时应用已经不再描述框里的东西（确认的是哪一个
+/// 已经清掉了），卡片里留着原来那棵照原样淡掉。
 pub fn dialog<S: 'static>(content: Option<Element<S>>) -> Dialog<S> {
     let open = content.is_some();
-    let mut pop = JellyPop::hidden();
+    let mut appear = Appear::hidden();
     if open {
-        pop.grow();
+        appear.come();
     }
     Dialog {
         open,
@@ -55,8 +57,8 @@ pub fn dialog<S: 'static>(content: Option<Element<S>>) -> Dialog<S> {
         content,
         on_dismiss: None,
         on_confirm: None,
-        painted: pop.look(),
-        pop,
+        appear,
+        painted: Appearance::HIDDEN,
         hidden: !open,
     }
 }
@@ -84,7 +86,6 @@ impl<S: 'static> Dialog<S> {
         Element::new(Sheet {
             content,
             width: self.width,
-            pop: self.painted,
         })
     }
 }
@@ -104,10 +105,10 @@ impl<S: 'static> Widget<S> for Dialog<S> {
         let mut change = Change::layout_if(&self.width, &incoming.width);
         if incoming.open != self.open {
             if incoming.open {
-                self.pop.grow();
+                self.appear.come();
                 self.hidden = false;
             } else {
-                self.pop.shrink();
+                self.appear.leave();
             }
             change |= Change::ANIMATE | Change::LAYOUT;
         }
@@ -145,16 +146,20 @@ impl<S: 'static> Widget<S> for Dialog<S> {
         let window = constraints.max;
         let sheet = cx.update_child(cx.children()[0], self.sheet(None));
         let size = cx.measure(sheet, Constraints::new(window.width, window.height));
+        let slide = self.painted.offset(cx.px(SLIDE)) as f32;
         cx.place(
             sheet,
             ((window.width - size.width) / 2.0).round(),
-            ((window.height - size.height) / 2.0).round(),
+            ((window.height - size.height) / 2.0).round() + slide,
         );
+        cx.fade(sheet, self.painted.opacity());
         window
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        painter.fill_rect(cx.bounds, cx.theme.palette.scrim);
+        let scrim = cx.theme.palette.scrim;
+        let alpha = scrim.a * self.painted.opacity();
+        painter.fill_rect(cx.bounds, scrim.with_alpha(alpha));
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -175,11 +180,13 @@ impl<S: 'static> Widget<S> for Dialog<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        self.pop.step(seconds);
-        let look = self.pop.look();
-        let mut change = Change::layout_if(&self.painted, &look);
+        self.appear.step(seconds);
+        let look = self.appear.look();
+        // 卡片的位置、浓淡在排版时给；背后的暗幕自己画，要整窗重画，只在它变了时画。
+        let mut change = Change::layout_if(&self.painted, &look)
+            | Change::paint_if(&self.painted.opacity(), &look.opacity());
         self.painted = look;
-        let settled = self.pop.is_settled();
+        let settled = self.appear.is_settled();
         if settled && !self.open && !self.hidden {
             self.hidden = true;
             change |= Change::LAYOUT | Change::PAINT;
@@ -194,20 +201,18 @@ impl<S: 'static> Widget<S> for Dialog<S> {
 
 crate::into_element!(generic Dialog);
 
-/// 卡片：按弹出的倍数从正中长大，里面的东西照原大排在正中、被卡片裁住。
+/// 卡片：圆角的浮起一块，里面的东西四周留边。
 struct Sheet<S: 'static> {
     /// 头一份描述带着内容；排版时换样子的那几份不带，内容留着。
     content: Option<Element<S>>,
     width: f32,
-    pop: (i32, i32),
 }
 
 impl<S: 'static> Widget<S> for Sheet<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Sheet<S> = newer(newer_widget);
-        let change = Change::layout_if(&(self.width, self.pop), &(incoming.width, incoming.pop));
+        let change = Change::layout_if(&self.width, &incoming.width);
         self.width = incoming.width;
-        self.pop = incoming.pop;
         self.content = incoming.content;
         change
     }
@@ -235,15 +240,12 @@ impl<S: 'static> Widget<S> for Sheet<S> {
         };
         let content = cx.children()[0];
         let measured = cx.measure(content, room);
-        let full = Extent::new(width, measured.height + 2.0 * padding);
-        let (pop_x, pop_y) = pop_scale(self.pop);
-        let own = Extent::new((full.width * pop_x).round(), (full.height * pop_y).round());
-        cx.place(
-            content,
-            padding + ((own.width - full.width) / 2.0).round(),
-            padding + ((own.height - full.height) / 2.0).round(),
-        );
-        own
+        cx.place(content, padding, padding);
+        Extent::new(width.round(), (measured.height + 2.0 * padding).round())
+    }
+
+    fn ground(&self) -> Option<Tone> {
+        Some(Tone::Popover)
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

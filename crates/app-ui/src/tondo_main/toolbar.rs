@@ -9,8 +9,9 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, gestures, icon, icon_button, item, menu_item,
-    picture_button, row, scroll_across, space, squeeze, suggestions, text, text_input, tooltip,
-    window_button, Align, Corner, Edges, Element, TextSize, Tone, WindowButton,
+    picture_button, row, scroll_across, space, squeeze, suggestions, swap, text, text_input,
+    tooltip, window_button, with_pointer, Align, Corner, Edges, Element, PointerShape, TextSize,
+    Tone, WindowButton,
 };
 
 use super::files::dropped_into;
@@ -18,7 +19,7 @@ use super::toolbar_editing::editing_strip;
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
-use crate::model::{AddressOpening, BrowserLocation, FileDropTarget, Message};
+use crate::model::{AddressOpening, BrowserLocation, BrowserPaneId, FileDropTarget, Message};
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status::keyboard_status;
 
@@ -245,7 +246,7 @@ fn address(shell: &MainShell) -> Element<MainShell> {
             .map(|path| path.to_string_lossy());
         // 点的是画出来的那份；建议在这之间换了的话状态机认不出它，不去。
         let shown = session.suggestions.clone();
-        return suggestions(field, rows)
+        return suggestions(swap(Element::from(field).key(true)), rows)
             .chosen(session.suggestion_selection)
             .on_pick(move |shell: &mut MainShell, row| {
                 let path = shown[row].clone();
@@ -253,6 +254,14 @@ fn address(shell: &MainShell) -> Element<MainShell> {
             })
             .into();
     }
+    // 改完、不改了：输入框盖在路径上淡掉。
+    let path = address_path(shell, pane);
+    suggestions(swap(path.key(false)), Vec::<String>::new()).into()
+}
+
+/// 地址栏平时的样子：一段段的路径。
+fn address_path(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
+    let browser = &shell.browser;
     let directory = match &browser.tab().location {
         BrowserLocation::Directory(directory) => directory,
         BrowserLocation::Trash => return text(tr!("Trash")).into(),
@@ -327,14 +336,15 @@ fn address(shell: &MainShell) -> Element<MainShell> {
         .width(fill())
         .height(ADDRESS_HEIGHT)
         .align_y(Align::Center);
-    gestures(crumbs)
-        .on_press(move |shell: &mut MainShell, _, _| {
-            shell.dispatch(Message::AddressEditingRequested(pane));
-        })
-        .into()
+    let crumbs = gestures(crumbs).on_press(move |shell: &mut MainShell, _, _| {
+        shell.dispatch(Message::AddressEditingRequested(pane));
+    });
+    // 点空白处是去改字，指针和输入框里一样。
+    with_pointer(PointerShape::Text, crumbs).into()
 }
 
-/// 用户放在 `side` 这边的窗口按钮（设置里能挪、能藏），窗口管理器做不了的不放。
+/// 用户放在 `side` 这边的窗口按钮（设置里能挪、能藏）。只照用户的设置放：平铺的合成器不报能最小化，放上的
+/// 按钮也不能因此没了（2026-12-21 用户：「最小化按钮不见了」）。
 pub(super) fn window_controls(
     shell: &MainShell,
     side: WindowControlSide,
@@ -354,18 +364,15 @@ pub(super) fn window_controls_for(
         .window_controls
         .placements_on(side)
         .filter(|placement| placement.visibility().is_visible())
-        .filter_map(|placement| {
+        .map(|placement| {
             let kind = placement.kind();
             let button = match kind {
-                WindowControlKind::Minimize if state.can_minimize => WindowButton::Minimize,
-                WindowControlKind::MaximizeRestore if state.can_maximize && state.maximized => {
-                    WindowButton::Restore
-                }
-                WindowControlKind::MaximizeRestore if state.can_maximize => WindowButton::Maximize,
+                WindowControlKind::Minimize => WindowButton::Minimize,
+                WindowControlKind::MaximizeRestore if state.maximized => WindowButton::Restore,
+                WindowControlKind::MaximizeRestore => WindowButton::Maximize,
                 WindowControlKind::Close => WindowButton::Close,
-                WindowControlKind::Minimize | WindowControlKind::MaximizeRestore => return None,
             };
-            Some(tooltip(window_button(button), kind.label()).into())
+            tooltip(window_button(button), kind.label()).into()
         })
         .collect()
 }
@@ -379,3 +386,7 @@ pub(super) fn settings_button(shell: &MainShell) -> Element<MainShell> {
     )
     .into()
 }
+
+#[cfg(test)]
+#[path = "toolbar_tests.rs"]
+mod tests;

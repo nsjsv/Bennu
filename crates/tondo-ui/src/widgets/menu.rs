@@ -6,11 +6,12 @@
 use std::time::Duration;
 
 use tondo::accesskit::{self, Node, Role, Toggled};
-use tondo::{FontWeight, Key, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
+use tondo::{FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextLine};
 
+use super::appear::{Appear, Appearance};
 use super::icon::{draw_icon, Icon};
-use super::jelly::{pop_scale, JellyPop};
 use super::menu_item::{Action, MenuItem};
+use super::press::hand;
 use super::scroller::{Scroller, GUTTER};
 use super::type_ahead::TypeAhead;
 use crate::element::Element;
@@ -34,8 +35,8 @@ const ICON_GAP: f32 = 10.0;
 const TRAILING: f32 = 30.0;
 const SHADOW_SIGMA: f32 = 12.0;
 const SHADOW_OFFSET: f32 = 4.0;
-/// 弹出时冲过头最多大出去多少（逻辑像素）：面四周留了这么一圈，二十来行的菜单冲过头也不会被切掉。
-const POP_ROOM: f32 = 16.0;
+/// 出来时从锚点那边滑多远（逻辑像素）。
+const SLIDE: f32 = -6.0;
 /// 指针往开着的子菜单走、路过别的行时，在那一行上停这么久才换过去。
 const SWITCH_DELAY: Duration = Duration::from_millis(180);
 /// 菜单的高光里「开菜单的控件」的编号：不和哪一行撞上。
@@ -66,11 +67,8 @@ pub(crate) struct MenuPanel<S: 'static> {
     shaped: Option<(f32, Vec<TextLine>)>,
     /// 上次排出来多宽（逻辑像素）：子菜单锚在整行上。
     width: f32,
-    shown: Spring,
-    painted_shown: u8,
-    /// 从锚点那个角弹出来的宽、高：从小一点弹到原大，冲过头晃一下再落回。
-    pop: JellyPop,
-    painted_pop: (i32, i32),
+    appear: Appear,
+    painted: Appearance,
     /// 高亮：和窗口的悬停底是同一套（[`crate::glow`]，2026-12-14 用户：「高光应该和主体使用一个。倒是可以从
     /// 圈选的当前项分裂出来」「我想的是从圈选的项分裂」）。开菜单的控件（下拉框、输入框）开着菜单时一直被窗口
     /// 的悬停底包着，菜单里的高光从它那里分出来、回到它那里；开它的控件没有悬停底（右键菜单）时在原地淡入。
@@ -131,10 +129,8 @@ fn panel<S: 'static>(
     active: Option<usize>,
     tallest: f32,
 ) -> MenuPanel<S> {
-    let mut shown = Spring::new(0.0, SpringParams::FADE);
-    shown.set_target(1.0);
-    let mut pop = JellyPop::hidden();
-    pop.grow();
+    let mut appear = Appear::hidden();
+    appear.come();
     MenuPanel {
         items,
         anchor,
@@ -146,10 +142,8 @@ fn panel<S: 'static>(
         keyboard: false,
         shaped: None,
         width: MIN_WIDTH,
-        shown,
-        painted_shown: 0,
-        painted_pop: pop.look(),
-        pop,
+        appear,
+        painted: Appearance::HIDDEN,
         glow: Glow::new(),
         opener: None,
         placed: false,
@@ -487,72 +481,46 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        if self.painted_shown == 0 {
+        if self.painted == Appearance::HIDDEN {
             return;
         }
         let palette = &cx.theme.palette;
-        let alpha = f32::from(self.painted_shown) / 255.0;
-        // 从锚点那个角（左上）弹出来：整块连同每一行按 `pop` 缩放，字照原来的大小画。
-        let bounds = cx.bounds;
-        let room = cx.px(POP_ROOM);
-        let (pop_x, pop_y) = pop_scale(self.painted_pop);
-        let pop_x = pop_x.min(1.0 + room / bounds.width.max(1) as f32);
-        let pop_y = pop_y.min(1.0 + room / bounds.height.max(1) as f32);
-        let place = |rect: Rect| {
-            let map = |value: i32, from: i32, pop: f32| {
-                from + ((value - from) as f32 * pop).round() as i32
-            };
-            Rect::from_edges(
-                map(rect.x, bounds.x, pop_x),
-                map(rect.y, bounds.y, pop_y),
-                map(rect.right(), bounds.x, pop_x),
-                map(rect.bottom(), bounds.y, pop_y),
-            )
-        };
+        let alpha = self.painted.opacity();
+        let bounds = cx.bounds.translate(0, self.painted.offset(cx.px(SLIDE)));
         let radius = cx.px(cx.theme.radius.popover);
         let shadow = palette.shadow.with_alpha(palette.shadow.a * alpha);
         painter.draw_shadow(
-            place(bounds),
+            bounds,
             cx.px(SHADOW_OFFSET).round() as i32,
             radius,
             cx.px(SHADOW_SIGMA),
             shadow,
         );
-        painter.fill_rounded_edges(
-            [
-                bounds.x as f32,
-                bounds.y as f32,
-                bounds.x as f32 + bounds.width as f32 * pop_x,
-                bounds.y as f32 + bounds.height as f32 * pop_y,
-            ],
-            radius,
-            palette.popover.with_alpha(alpha),
-        );
+        painter.fill_rounded_rect(bounds, radius, palette.popover.with_alpha(alpha));
         let Some((_, lines)) = &self.shaped else {
             return;
         };
         let icons = self.items.iter().any(|item| item.icon.is_some());
         let px = |logical: f32| (logical * cx.scale).round() as i32;
         // 滚到一半的行在上下内边距那里切齐；滚出去的不画（几百个字体的列表也只画露出来的十来行）。
-        let visible = place(self.viewport(cx.scale).translate(bounds.x, bounds.y));
+        let visible = self.viewport(cx.scale).translate(bounds.x, bounds.y);
         if let Some((thumb, color)) = self.scroller.drawn_thumb(palette) {
-            let thumb = place(thumb.translate(bounds.x, bounds.y));
+            let thumb = thumb.translate(bounds.x, bounds.y);
             let color = color.with_alpha(color.a * alpha);
             painter.fill_rounded_rect(thumb, thumb.width as f32 / 2.0, color);
         }
         let painter = &mut painter.clipped(visible);
         if let Some(look) = self.painted_glow {
-            // 高亮按菜单左上角排的：挪到面上，跟着弹出时的缩放。停在开菜单的控件那里的那一块在菜单外面，窗口自己画。
+            // 高亮按菜单左上角排的：挪到面上。停在开菜单的控件那里的那一块在菜单外面，窗口自己画。
             let (left, top) = (bounds.x as f32, bounds.y as f32);
             look.without_park()
-                .placed(|x| left + x * pop_x, |y| top + y * pop_y)
+                .placed(|x| left + x, |y| top + y)
                 .paint(painter, visible, cx.theme, alpha);
         }
         for (index, (item, line)) in self.items.iter().zip(lines).enumerate() {
-            let row = place(
-                self.row(index, bounds.width, cx.scale)
-                    .translate(bounds.x, bounds.y),
-            );
+            let row = self
+                .row(index, bounds.width, cx.scale)
+                .translate(bounds.x, bounds.y);
             if row.bottom() <= visible.y || row.y >= visible.bottom() {
                 continue;
             }
@@ -605,7 +573,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     }
 
     fn reach(&self) -> f32 {
-        3.0 * SHADOW_SIGMA + SHADOW_OFFSET + POP_ROOM + 1.0
+        3.0 * SHADOW_SIGMA + SHADOW_OFFSET + SLIDE.abs() + 1.0
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -730,15 +698,16 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         }
     }
 
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.hovered && self.active.is_some())
+    }
+
     fn animate(&mut self, seconds: f64) -> Animation {
-        self.shown.step(seconds);
-        self.pop.step(seconds);
+        self.appear.step(seconds);
         self.glow.step(seconds);
-        let shown = (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
-        let look = (shown, self.pop.look(), self.glow.look());
-        let painted = (self.painted_shown, self.painted_pop, self.painted_glow);
-        let mut change = Change::paint_if(&painted, &look);
-        (self.painted_shown, self.painted_pop, self.painted_glow) = look;
+        let look = (self.appear.look(), self.glow.look());
+        let mut change = Change::paint_if(&(self.painted, self.painted_glow), &look);
+        (self.painted, self.painted_glow) = look;
         // 行是自己画的：滚到新的位置要重排（记下挪了多少）、重画。
         let scrolled = self.scroller.animate(seconds);
         if scrolled.change.relayouts() {
@@ -746,19 +715,13 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         }
         Animation {
             change,
-            running: !self.shown.is_settled()
-                || !self.pop.is_settled()
-                || self.glow.is_running()
-                || scrolled.running,
+            running: !self.appear.is_settled() || self.glow.is_running() || scrolled.running,
             ..Animation::IDLE
         }
     }
 
-    /// 淡出、往锚点那个角缩回一点，比出现快。
     fn animate_out(&mut self) {
-        self.shown.retune(SpringParams::FADE_OUT);
-        self.shown.set_target(0.0);
-        self.pop.shrink();
+        self.appear.leave();
     }
 }
 

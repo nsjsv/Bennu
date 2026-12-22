@@ -262,10 +262,7 @@ async fn load_archive_preview(path: PathBuf) -> Result<PreviewContent, String> {
     }
     let (entries, mut summary) = tree_builder.finish();
     summary.archive_bytes = archive_bytes;
-    Ok(PreviewContent::Archive {
-        entries,
-        summary,
-    })
+    Ok(PreviewContent::Archive { entries, summary })
 }
 
 async fn load_audio_preview(path: PathBuf) -> Result<PreviewContent, String> {

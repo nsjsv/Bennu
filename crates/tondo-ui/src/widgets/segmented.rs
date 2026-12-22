@@ -3,10 +3,10 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role, Toggled};
-use tondo::{FontWeight, Key, Painter, PointerButton, Rect, TextLine};
+use tondo::{FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextLine};
 
 use super::jelly::JellySpan;
-use super::press::Pressable;
+use super::press::{hand, Pressable};
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame, Length};
@@ -320,6 +320,10 @@ impl<S: 'static> Widget<S> for Segmented<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.action.is_some())
     }
 
     fn focusable(&self) -> bool {

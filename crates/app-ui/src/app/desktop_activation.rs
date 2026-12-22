@@ -139,7 +139,7 @@ impl FileBrowser {
     fn focus_main_window(&mut self, startup_id: &DesktopStartupId) -> Task<Message> {
         self.focused_window = self.main_window;
         Task::ui(crate::ui_request::UiRequest::FocusMainWindow {
-            token: Some(startup_id.as_str().to_owned()),
+            token: startup_id.activation_token().map(str::to_owned),
         })
     }
 
@@ -518,6 +518,27 @@ mod tests {
         let _task =
             browser.accept_desktop_activation(DesktopActivationEvent::ShownFoldersRequested(reply));
         assert_eq!(receiver.try_recv().unwrap(), Vec::<PathBuf>::new());
+    }
+
+    /// 命令行转发过来的没有令牌：交空的令牌合成器不认，窗口提不到前面。
+    #[tokio::test]
+    async fn focusing_without_a_startup_id_asks_for_a_token_of_our_own() {
+        use crate::task::Action;
+        use crate::ui_request::UiRequest;
+        use futures::StreamExt;
+
+        let mut browser = FileBrowser::new(crate::config::default_user_config()).0;
+        let actions: Vec<_> = browser
+            .focus_main_window(&DesktopStartupId::none())
+            .into_stream()
+            .expect("有活")
+            .collect()
+            .await;
+
+        assert!(matches!(
+            actions[..],
+            [Action::Request(UiRequest::FocusMainWindow { token: None })]
+        ));
     }
 
     /// 交进来的选中（ShowItems、命令行）列表到了还选着它（视图照选中项滚）：标签本来就开着这个文件夹、新开标签都一样。

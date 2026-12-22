@@ -1,5 +1,6 @@
 //! 自己画的标题栏：按住拖窗口，双击最大化、还原，右键弹出窗口管理器的窗口菜单；最小化、最大化、关闭按钮。
 
+use super::content::Content;
 use super::icon::{icon_button, Icon, IconButton, Press};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
@@ -12,8 +13,7 @@ use tondo::PointerButton;
 const DRAG_THRESHOLD: f64 = 8.0;
 
 pub struct DragWindow<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     /// 按着的地方（物理像素），还没挪出拖动的距离。
     pressed_at: Option<(f64, f64)>,
     clicks: Clicks,
@@ -23,8 +23,7 @@ pub struct DragWindow<S: 'static> {
 /// 管理器的窗口菜单。
 pub fn drag_window<S: 'static>(content: impl Into<Element<S>>) -> DragWindow<S> {
     DragWindow {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
         pressed_at: None,
         clicks: Clicks::default(),
     }
@@ -43,13 +42,11 @@ impl<S: 'static> Widget<S> for DragWindow<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -109,7 +106,7 @@ impl<S: 'static> Widget<S> for DragWindow<S> {
 
 crate::into_element!(generic DragWindow);
 
-/// 自己画的标题栏上的按钮。窗口管理器做不了的（[`tondo::WindowState::can_minimize`] 这些）应用别放。
+/// 自己画的标题栏上的按钮。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowButton {
     Minimize,

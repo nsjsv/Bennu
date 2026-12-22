@@ -297,6 +297,7 @@ impl Renderer {
                     shape,
                     plan,
                     tint,
+                    keep,
                 }) => {
                     // 组里的读不到组外面画好的，不画（和 CPU 路一样）。
                     let Target::Canvas(_) = target else {
@@ -304,9 +305,10 @@ impl Renderer {
                     };
                     let blurs = &mut frame.blurs;
                     let planned = (rect, shape, plan);
+                    let wash = (tint, keep);
                     if let Some(work) =
                         self.blur
-                            .plan(&self.device, blurs, canvas, planned, tint, clip)
+                            .plan(&self.device, blurs, canvas, planned, wash, clip)
                     {
                         frame.end();
                         frame.work.push(Work::Blur(Box::new(work)));

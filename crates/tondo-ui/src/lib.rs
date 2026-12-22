@@ -21,11 +21,13 @@ mod tree;
 mod units;
 mod widget;
 mod widgets {
+    pub(crate) mod appear;
     pub mod button;
     pub(crate) mod caret_breath;
     pub mod carry;
     pub mod checkerboard;
     pub mod choice;
+    pub(crate) mod content;
     pub mod context_menu;
     pub mod delayed;
     pub mod dialog;
@@ -33,6 +35,7 @@ mod widgets {
     pub mod dots;
     pub mod drop_area;
     pub mod edit_menu;
+    pub mod fade_in;
     pub mod faded;
     pub mod fitted;
     pub mod flow;
@@ -76,6 +79,7 @@ mod widgets {
     pub mod squeeze;
     pub mod strip;
     pub mod suggestions;
+    pub mod swap;
     pub mod table;
     pub mod tag;
     pub mod text;
@@ -143,12 +147,13 @@ pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrd
 pub use widgets::menu_button::{menu_button, MenuButton};
 pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
-pub use widgets::nav::{nav, Nav};
+pub use widgets::nav::{nav, nav_entry, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 
 pub use tondo::{Image, Svg, VideoFrame};
+pub use widgets::fade_in::{fade_in, FadeIn};
 pub use widgets::faded::{faded, Faded};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
@@ -171,6 +176,7 @@ pub use widgets::split_button::{split_button, SplitButton};
 pub use widgets::squeeze::{squeeze, Squeeze};
 pub use widgets::strip::{strip, Strip};
 pub use widgets::suggestions::{suggestions, Suggestions};
+pub use widgets::swap::{swap, Swap};
 pub use widgets::table::{table, Table};
 pub use widgets::tag::{tag, Tag};
 pub use widgets::text::{rich_text, span, text, Span, Text};
@@ -308,14 +314,14 @@ pub trait App: Sized + 'static {
         None
     }
 
-    /// 应用要在窗口 `window` 里从键盘打开右键菜单时返回一次真（自己定哪个键打开它），框架每处理完一件事问
-    /// 一次：拿着焦点的控件外面包着的右键菜单对着选中的那一项弹出。
     /// 要不要把键盘交给这个窗口里标着 [`Element::keyboard_target`] 的控件（内容刚出现、盖着它的条刚关掉）。
     /// 答了「要」应用就不再报；窗口里没有这样的控件时什么也不做。
     fn take_keyboard(&mut self, _window: WindowId) -> bool {
         false
     }
 
+    /// 应用要在窗口 `window` 里从键盘打开右键菜单时返回一次真（自己定哪个键打开它），框架每处理完一件事问
+    /// 一次：拿着焦点的控件外面包着的右键菜单对着选中的那一项弹出。
     fn keyboard_menu(&mut self, _window: WindowId) -> bool {
         false
     }

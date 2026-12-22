@@ -123,6 +123,7 @@ pub(crate) fn run(
         shm,
         scales: ScaleManagers::bind(&globals, &queue),
         effects: bind_effects(&globals, &queue),
+        can_blur: false,
         importer: bind_importer(&globals, &queue),
         exporter: bind_exporter(&globals, &queue),
         dialogs: bind_dialogs(&globals, &queue),
@@ -184,6 +185,8 @@ pub(crate) struct Client {
     pub(crate) xdg_shell: XdgShell,
     pub(crate) scales: ScaleManagers,
     pub(crate) effects: Option<ExtBackgroundEffectManagerV1>,
+    /// 合成器说它会模糊窗口后面（绑上 `effects` 以后、配置窗口以前就说了，之后变了再说）。
+    can_blur: bool,
     /// 导入别的程序导出的窗口（挂到它下面）；合成器不支持时没有。
     pub(crate) importer: Option<ZxdgImporterV2>,
     /// 把我们的窗口导出给别的连接当父窗口；合成器不支持时没有。
@@ -305,6 +308,19 @@ impl Client {
         // 挂父窗口要在这之前。
         for top in self.windows.iter().filter(|top| created.contains(&top.id)) {
             top.surface().commit();
+        }
+    }
+
+    /// 合成器会不会模糊变了（用户开关了它的特效）：配置过的窗口告诉应用，还没配置的等配置时一起说。
+    pub(crate) fn blur_changed(&mut self, can_blur: bool) {
+        self.can_blur = can_blur;
+        let told: Vec<_> = self
+            .windows
+            .iter_mut()
+            .filter_map(|top| Some((top.id, top.blur_changed(can_blur)?)))
+            .collect();
+        for (id, state) in told {
+            self.dispatch_input(id, InputEvent::WindowState(state));
         }
     }
 
@@ -531,7 +547,7 @@ impl WindowHandler for Client {
         let Some(index) = self.windows.iter().position(|top| top.window == *window) else {
             return;
         };
-        if let Some(state) = self.windows[index].configure(&configure) {
+        if let Some(state) = self.windows[index].configure(&configure, self.can_blur) {
             let id = self.windows[index].id;
             self.dispatch_input(id, InputEvent::WindowState(state));
         }

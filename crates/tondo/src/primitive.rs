@@ -112,7 +112,7 @@ pub enum Primitive<'a> {
         steps: &'a [Step],
         rounded: Option<Shape>,
     },
-    /// 把 `rect` 上圆角的 `shape` 底下已经画好的按 `plan` 模糊，盖上 `tint`（预乘过的，字节按画布的顺序 B、G、R、A）：
+    /// 把 `rect` 上圆角的 `shape` 底下已经画好的按 `plan` 模糊，留下 `keep`/255、加上 `tint`（预乘过的，字节按画布的顺序 B、G、R、A）：
     /// 要读已经画好的像素，前面的都画完才做，后面的等它做完。只改这一步的裁剪框里的，取样也只取裁剪框里的。组里的
     /// 不画（读不到组外面画好的）。
     Blur {
@@ -120,6 +120,7 @@ pub enum Primitive<'a> {
         shape: Shape,
         plan: BlurPlan,
         tint: [u8; 4],
+        keep: u8,
     },
 }
 
@@ -300,12 +301,16 @@ impl Step {
                 rect,
                 corner,
                 frost,
-            } => Primitive::Blur {
-                rect: *rect,
-                shape: RoundedShape::new(*rect, *corner, 0.0).view(),
-                plan: BlurPlan::new(frost.sigma),
-                tint: frost.tint.premultiplied(1.0),
-            },
+            } => {
+                let (tint, keep) = frost.wash();
+                Primitive::Blur {
+                    rect: *rect,
+                    shape: RoundedShape::new(*rect, *corner, 0.0).view(),
+                    plan: BlurPlan::new(frost.sigma),
+                    tint,
+                    keep,
+                }
+            }
         })
     }
 }

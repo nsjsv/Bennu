@@ -124,10 +124,7 @@ impl FileBrowser {
         }
         self.set_deepest_open_column_directory(Some(path.clone()));
         let load = self.load_column(path);
-        Task::batch([
-            load,
-            self.request_browser_session_save(),
-        ])
+        Task::batch([load, self.request_browser_session_save()])
     }
 
     /// 多栏视图里一路展开到 `folder`（它成为最后一栏），再选中 `selection`。`folder` 在当前第一栏
@@ -163,9 +160,7 @@ impl FileBrowser {
         if let Some(selection) = selection {
             self.select_path(selection);
         }
-        tasks.extend([
-            self.request_browser_session_save(),
-        ]);
+        tasks.extend([self.request_browser_session_save()]);
         Task::batch(tasks)
     }
 

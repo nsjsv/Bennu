@@ -16,14 +16,14 @@ use tondo::{
 
 use crate::tree::{NodeId, Surface, Tree};
 use crate::widget::Shared;
-use crate::widgets::tooltip::Tips;
 use crate::{App, Handle, Theme};
 
 /// 刚从空闲醒来的第一帧按这么长推进动画：按真实间隔会是好几秒，按 0 则这一帧白画。
 const FIRST_FRAME_SECONDS: f64 = 1.0 / 120.0;
 
-/// 窗口透明时窗口底盖多浓：再淡字就看不清了，再浓又看不出后面。
-const TRANSLUCENT_ALPHA: f32 = 0.72;
+/// 窗口透明时窗口底、内容那张纸各盖多浓：再淡次要的字就看不清了，再浓又看不出后面。
+const WINDOW_ALPHA: f32 = 0.82;
+const SHEET_ALPHA: f32 = 0.92;
 
 /// 往下弹的菜单离锚点空多少（逻辑像素）；子菜单往上挪这么多，和菜单的内边距一样。
 const MENU_GAP: f32 = 6.0;
@@ -81,8 +81,8 @@ struct Pane<A: App> {
     /// 标题：读屏软件念窗口的名字。
     title: String,
     backdrop: Backdrop,
-    /// 窗口底清成的颜色（主题的窗口色，透明窗口带上透明度）。
-    window_color: Color,
+    /// 窗口底、内容那张纸清成的颜色（主题的窗口色、卡片色，透明窗口带上透明度）。
+    grounds: (Color, Color),
     tree: Tree<A>,
     size: Size,
     scale: f32,
@@ -108,8 +108,6 @@ struct Pane<A: App> {
     caret_to_reveal: Option<NodeId>,
     /// 对话框开着时把焦点挪进去之前它在哪：关了还回去。
     focus_before_dialog: Option<Option<NodeId>>,
-    /// 悬停提示在不在挨个看。
-    tips: Tips,
     /// 这一阵画帧的统计（[`App::frame_stats`]）。
     frames: Frames,
     /// 窗口管理器给的状态（[`App::window_state`]）。
@@ -156,6 +154,8 @@ impl<A: App> Runtime<A> {
                     text_scale: 1.0,
                     labels,
                     window: theme.palette.window,
+                    sheet: theme.palette.card,
+                    ground: theme.palette.window,
                     pictures: Default::default(),
                     underglow: crate::widget::Underglow::Absent,
                     incoming_drag: None,
@@ -243,7 +243,7 @@ impl<A: App> Runtime<A> {
             .find(|pane| pane.id == window)
             .expect("平台只拿报过、还没收的窗口来调");
         self.common.shared.scale = pane.scale * self.common.zoom;
-        self.common.shared.window = pane.window_color;
+        (self.common.shared.window, self.common.shared.sheet) = pane.grounds;
         self.common.shared.incoming_drag = pane.dragging_in.map(|drag| drag.origin);
         (&mut self.common, pane)
     }
@@ -328,11 +328,8 @@ impl<A: App> Runtime<A> {
         let resized = (theme.text, theme.control_height) != (old.text, old.control_height);
         self.common.shared.theme = theme;
         for pane in &mut self.panes {
-            let color = window_color(pane.backdrop, &theme);
-            if changed || color != pane.window_color {
-                pane.window_color = color;
-                pane.full_repaint = true;
-            }
+            pane.refresh_grounds(&theme);
+            pane.full_repaint |= changed;
             if resized {
                 pane.tree.invalidate_layout();
             }
@@ -587,13 +584,15 @@ impl<A: App> Application for Runtime<A> {
     }
 }
 
-/// 窗口底清成什么颜色：主题的窗口色，透明窗口带上透明度。
-fn window_color(backdrop: Backdrop, theme: &Theme) -> Color {
+/// 窗口底、内容那张纸清成什么颜色：主题的窗口色、卡片色，透明窗口带上透明度。
+fn grounds(backdrop: Backdrop, theme: &Theme) -> (Color, Color) {
+    let (window, sheet) = (theme.palette.window, theme.palette.card);
     match backdrop {
-        Backdrop::Opaque => theme.palette.window,
-        Backdrop::Translucent | Backdrop::Blurred => {
-            theme.palette.window.with_alpha(TRANSLUCENT_ALPHA)
-        }
+        Backdrop::Opaque => (window, sheet),
+        Backdrop::Translucent | Backdrop::Blurred => (
+            window.with_alpha(WINDOW_ALPHA),
+            sheet.with_alpha(SHEET_ALPHA),
+        ),
     }
 }
 
@@ -854,6 +853,10 @@ mod move_tests;
 mod strip_tests;
 
 #[cfg(test)]
+#[path = "swap_tests.rs"]
+mod swap_tests;
+
+#[cfg(test)]
 #[path = "inert_tests.rs"]
 mod inert_tests;
 
@@ -892,3 +895,11 @@ mod tag_tests;
 #[cfg(test)]
 #[path = "option_card_tests.rs"]
 mod option_card_tests;
+
+#[cfg(test)]
+#[path = "translucent_tests.rs"]
+mod translucent_tests;
+
+#[cfg(test)]
+#[path = "nav_arrange_tests.rs"]
+mod nav_arrange_tests;

@@ -2,6 +2,7 @@
 
 use tondo::DragOrigin;
 
+use super::rows::RowKind;
 use super::{Nav, CAPTION_HEIGHT, INSERT_EDGE, ROW_GAP, ROW_HEIGHT};
 use crate::widget::{Change, EventCx};
 
@@ -9,46 +10,54 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     /// 拖着 `origin` 拖来的东西停在 `y`（窗口坐标）时落在能插的那组的哪道缝上：项的上下边、小标题、组下面的空白
     /// 是缝，项的中间不是（放进那一项）；不在那组里、那组不要它是 `None`。
     pub(super) fn gap_at(&self, cx: &EventCx<'_, S>, y: f64, origin: DragOrigin) -> Option<usize> {
-        let inserts = self
+        let section = self
             .inserts
             .as_ref()
-            .filter(|inserts| (inserts.takes)(cx.app(), origin))?;
-        let y = (y - f64::from(cx.bounds().y)) as f32 / cx.scale();
-        let super::Tops {
-            captions,
-            rows,
-            height,
-            ..
-        } = self.tops();
-        let end = captions.get(inserts.section + 1).copied().unwrap_or(height);
-        if !(captions[inserts.section]..end).contains(&y) {
+            .filter(|inserts| (inserts.takes)(cx.app(), origin))?
+            .section;
+        let y = self.inside(cx, y);
+        // 一组到下一组的小标题为止，最后一组到底。
+        let below = self
+            .rows
+            .iter()
+            .find(|row| row.section == section + 1)
+            .map_or(f32::INFINITY, |caption| caption.shown());
+        if !(self.caption_top(section)..below).contains(&y) {
             return None;
         }
-        let rows = &rows[self.rows_of(inserts.section)];
-        for (index, top) in rows.iter().enumerate() {
+        let mut count = 0;
+        for row in self.entry_rows(section) {
+            let top = row.shown();
             if y < top + INSERT_EDGE {
-                return Some(index);
+                return Some(count);
             }
             if y < top + ROW_HEIGHT - INSERT_EDGE {
                 return None;
             }
+            count += 1;
         }
-        Some(rows.len())
+        Some(count)
     }
 
     /// 缝 `gap` 那道线的中线（逻辑像素，离导航顶）：两项中间、最后一项下面；组空着时在小标题下面。
     pub(super) fn gap_line(&self, gap: usize) -> f32 {
         let section = self.inserts.as_ref().expect("停在缝上才画线").section;
-        let super::Tops { captions, rows, .. } = self.tops();
-        let rows = &rows[self.rows_of(section)];
-        match rows.get(gap) {
-            Some(top) => top - ROW_GAP / 2.0,
-            None => rows
-                .last()
-                .map_or(captions[section] + CAPTION_HEIGHT, |top| {
-                    top + ROW_HEIGHT + ROW_GAP / 2.0
-                }),
+        if let Some(row) = self.entry_rows(section).nth(gap) {
+            return row.shown() - ROW_GAP / 2.0;
         }
+        self.entry_rows(section)
+            .last()
+            .map_or(self.caption_top(section) + CAPTION_HEIGHT, |row| {
+                row.shown() + ROW_HEIGHT + ROW_GAP / 2.0
+            })
+    }
+
+    fn caption_top(&self, section: usize) -> f32 {
+        self.rows
+            .iter()
+            .find(|row| row.section == section && row.kind == RowKind::Caption)
+            .expect("每组都有小标题那一行")
+            .shown()
     }
 
     /// 停在了缝 `gap` 上（`None` 是不在缝上）：线挪过去、收起。

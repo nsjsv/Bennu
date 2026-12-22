@@ -5,7 +5,7 @@ use tondo::{Axis, Painter, Rect};
 use super::glass::glass;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
-use crate::theme::{Corner, Tone};
+use crate::theme::Corner;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Status, Widget,
@@ -18,20 +18,17 @@ pub struct Scroll<S: 'static> {
     /// 新描述带来的内容、顶栏，交给树以后就空了。
     content: Option<Element<S>>,
     header: Option<Element<S>>,
-    background: Option<Tone>,
     frame: Frame,
     scroller: Scroller,
     /// 顶栏多高（物理像素，上次排版量的；没有顶栏是 0）：看得清的、滚动条、翻页都从它下面算起。
     top: i32,
 }
 
-/// 内容比看得见的地方长时上下滚。默认占满给它的地方。底色默认是窗口底，放在卡片上时用
-/// `.background(Tone::Card)`：滚动时直接挪像素，底色得是它自己画的一整块。
+/// 内容比看得见的地方长时上下滚。默认占满给它的地方。
 pub fn scroll<S: 'static>(content: impl Into<Element<S>>) -> Scroll<S> {
     Scroll {
         content: Some(content.into()),
         header: None,
-        background: None,
         frame: Frame {
             width: fill(),
             height: fill(),
@@ -42,11 +39,6 @@ pub fn scroll<S: 'static>(content: impl Into<Element<S>>) -> Scroll<S> {
 }
 
 impl<S: 'static> Scroll<S> {
-    pub fn background(mut self, tone: Tone) -> Self {
-        self.background = Some(tone);
-        self
-    }
-
     /// 钉在顶上的一条（标题、返回、关闭）：内容一开始排在它下面，往下滚时从它底下滚过去，隔着它看得见糊开的
     /// 内容（毛玻璃，盖的是滚动区的底色）。滚动条、翻页、把控件滚出来都只算它下面那段。
     pub fn header(mut self, header: impl Into<Element<S>>) -> Self {
@@ -68,11 +60,9 @@ impl<S: 'static> Scroll<S> {
 impl<S: 'static> Widget<S> for Scroll<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Scroll<S> = newer(newer_widget);
-        let change = Change::layout_if(&self.frame, &incoming.frame)
-            | Change::paint_if(&self.background, &incoming.background);
+        let change = Change::layout_if(&self.frame, &incoming.frame);
         self.content = incoming.content;
         self.header = incoming.header;
-        self.background = incoming.background;
         self.frame = incoming.frame;
         change
     }
@@ -80,12 +70,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
     fn children(&mut self, _app: &S) -> Children<S> {
         let content = self.content.take().expect("每份新描述都带着内容");
         // 顶栏放最前（Tab、读屏先到它），排版时抬起来画在内容上面。
-        let mut children: Vec<Element<S>> = self
-            .header
-            .take()
-            .map(|header| glass(self.background, header))
-            .into_iter()
-            .collect();
+        let mut children: Vec<Element<S>> = self.header.take().map(glass).into_iter().collect();
         children.extend([content, self.scroller.thumb_element()]);
         Children::New(children)
     }
@@ -139,10 +124,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let color = self
-            .background
-            .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
-        painter.clear(cx.bounds, color);
+        painter.clear(cx.bounds, cx.ground);
         // 顶栏那几行的悬停底由顶栏的玻璃画在玻璃上面，画在这里会被糊开、盖住。
         let bounds = cx.bounds;
         let below = Rect::from_edges(

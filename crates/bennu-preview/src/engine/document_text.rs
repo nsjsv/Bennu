@@ -9,10 +9,7 @@ use crate::preview_message::PreviewMessage;
 use crate::text_preview_viewer::focus_preview_keyboard;
 
 impl super::PreviewEngine {
-    pub fn handle_document_text(
-        &mut self,
-        message: DocumentTextMessage,
-    ) -> Task<PreviewMessage> {
+    pub fn handle_document_text(&mut self, message: DocumentTextMessage) -> Task<PreviewMessage> {
         let Some(PreviewState::Ready(PreviewContent::PagedDocument(document))) = &mut self.preview
         else {
             return Task::none();

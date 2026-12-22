@@ -512,6 +512,10 @@ impl<S: 'static> Widget<S> for ContainerWidget {
             .map_or(0.0, |sigma| sigma * (3.0 + SHADOW_DROP) + 1.0)
     }
 
+    fn ground(&self) -> Option<Tone> {
+        self.props.background
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let radius = cx.corner(self.props.corner);
         if let Some(sigma) = self.props.shadow {
@@ -525,7 +529,10 @@ impl<S: 'static> Widget<S> for ContainerWidget {
             );
         }
         if let Some(tone) = self.props.background {
-            painter.fill_rounded_rect(cx.bounds, radius, cx.theme.palette.tone(tone));
+            match tone {
+                Tone::Sheet => painter.clear(cx.bounds, cx.sheet),
+                tone => painter.fill_rounded_rect(cx.bounds, radius, cx.theme.palette.tone(tone)),
+            }
             cx.paint_glow(painter, self.props.corner);
         }
         if let Some((tone, width)) = self.props.border {

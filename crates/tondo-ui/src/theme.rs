@@ -19,6 +19,9 @@ const DANGER_HUE: f32 = 25.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Window,
+    /// 窗口里放内容的那张纸，方的一整块，只垫在窗口底上：颜色是 [`Self::Card`]，窗口透明时它也透一点，比窗口底
+    /// 实，字看得清。
+    Sheet,
     Card,
     Raised,
     High,
@@ -142,7 +145,7 @@ impl Palette {
     pub fn tone(&self, tone: Tone) -> Color {
         match tone {
             Tone::Window => self.window,
-            Tone::Card => self.card,
+            Tone::Sheet | Tone::Card => self.card,
             Tone::Raised => self.raised,
             Tone::High => self.high,
             Tone::Outline => self.outline,
@@ -425,7 +428,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     faint: neutral(0.50, 0.007),
     accent: neutral(0.90, 0.004),
     on_accent: neutral(0.22, 0.006),
-    accent_soft: neutral(0.305, 0.008),
+    accent_soft: neutral(0.37, 0.008),
     on_accent_soft: neutral(0.96, 0.003),
     danger: danger(0.70, 0.11),
     danger_soft: danger(0.32, 0.045),
@@ -469,7 +472,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     faint: neutral(0.72, 0.006),
     accent: neutral(0.25, 0.006),
     on_accent: neutral(0.99, 0.003),
-    accent_soft: neutral(0.925, 0.005),
+    accent_soft: neutral(0.85, 0.005),
     on_accent_soft: neutral(0.18, 0.006),
     danger: danger(0.56, 0.14),
     danger_soft: danger(0.94, 0.025),
@@ -548,6 +551,20 @@ mod tests {
                 palette.syntax(TokenKind::Keyword),
                 palette.syntax(TokenKind::String)
             );
+        }
+    }
+
+    /// 列表、侧栏里选中的那一项和指针停着的那一项一眼分得出（原来两种底对比度只有 1.01–1.14）。
+    #[test]
+    fn a_selected_entry_stands_out_from_a_hovered_one() {
+        for (name, palette) in [("深色", *DARK), ("浅色", *LIGHT)] {
+            for back in [palette.window, palette.card] {
+                let hovered = back.over(palette.state_layer(crate::glow::LAYER));
+                let apart = contrast(palette.accent_soft, hovered);
+                let read = contrast(palette.on_accent_soft, palette.accent_soft);
+                assert!(apart >= 1.25, "{name}：选中和悬停只差 {apart:.2}");
+                assert!(read >= 4.5, "{name}：选中的字对比度 {read:.2}");
+            }
         }
     }
 

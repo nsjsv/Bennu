@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use tondo::{KeyInput, PointerButton, PointerShape, ScrollDelta};
 
+use super::content::Content;
 use super::press::Clicks;
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
@@ -30,8 +31,7 @@ pub type KeyAction<S> = Box<dyn FnOnce(&mut S)>;
 type Keys<S> = Rc<dyn Fn(&KeyInput) -> Option<KeyAction<S>>>;
 
 pub struct Gestures<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     on_press: Option<At<S>>,
     on_drag: Option<At<S>>,
     on_secondary_press: Option<At<S>>,
@@ -56,12 +56,8 @@ pub struct Gestures<S: 'static> {
 
 /// 接 `content` 上的手势。
 pub fn gestures<S: 'static>(content: impl Into<Element<S>>) -> Gestures<S> {
-    let content = content.into();
-    // 这就记下：外面再包一层的（不挡指针的那层）要照它占地方，等不到交出子控件。
-    let content_frame = content.widget.frame();
     Gestures {
-        content: Some(content),
-        content_frame,
+        content: Content::new(content),
         on_press: None,
         on_drag: None,
         on_secondary_press: None,
@@ -196,17 +192,11 @@ impl<S: 'static> Widget<S> for Gestures<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        match self.content.take() {
-            Some(content) => {
-                self.content_frame = content.widget.frame();
-                Children::New(vec![content])
-            }
-            None => Children::Keep,
-        }
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

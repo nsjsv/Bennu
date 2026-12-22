@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use tondo::{Rect, Spring, SpringParams};
+use tondo::{PointerShape, Rect, Spring, SpringParams};
 
 use crate::widget::{Animation, Change, EventCx};
 
@@ -33,6 +33,14 @@ const PRESSED_SCALE: f32 = 0.94;
 pub(crate) const PRESS_REACH: f32 = 4.0;
 /// 松手时按下动画至少要走到这么深才弹回：点得再快也看得到按下去了。
 const VISIBLE_PRESS: f64 = 0.7;
+/// 能点的上面指针是手形，点不了的是普通箭头。
+pub(crate) fn hand(clickable: bool) -> PointerShape {
+    match clickable {
+        true => PointerShape::Pointer,
+        false => PointerShape::Default,
+    }
+}
+
 /// 按下、悬停的弹簧，以及画的时候用的那份取整后的样子。键盘焦点显着时和悬停一样亮（浮层里的控件靠它显焦点）。
 pub(crate) struct Pressable {
     hover: Spring,

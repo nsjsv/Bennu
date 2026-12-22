@@ -15,6 +15,8 @@ struct Folder {
     count: usize,
     selection: Selection,
     opened: Vec<usize>,
+    /// 选中改了几次。
+    chosen: usize,
 }
 
 impl App for Folder {
@@ -23,7 +25,11 @@ impl App for Folder {
             text(format!("文件 {index}")).into()
         })
         .selection(self.selection.clone())
-        .on_select(|app: &mut Folder, selection| app.selection = selection)
+        .on_select(|app: &mut Folder, selection| {
+            app.selection = selection;
+            app.chosen += 1;
+        })
+        .on_menu_target(|app: &mut Folder, target| app.selection = target)
         .on_activate(|app: &mut Folder, index| app.opened.push(index))
         .drag(|_: &Folder, selection: &Selection| {
             Transfer::Files(
@@ -163,7 +169,7 @@ fn a_double_click_opens_the_row() {
 }
 
 #[test]
-fn a_right_click_selects_the_row_unless_it_is_already_selected() {
+fn a_right_click_only_tells_what_the_menu_is_for() {
     let mut harness = folder(50);
     click(&mut harness, row(1));
     hold(&mut harness, false, true);
@@ -189,8 +195,11 @@ fn a_right_click_selects_the_row_unless_it_is_already_selected() {
         [1, 2, 3],
         "右键选中的那几个里的一个：菜单对着这几个"
     );
+    assert_eq!(harness.runtime.app().selection.cursor(), Some(2));
+    let chosen = harness.runtime.app().chosen;
     right(&mut harness, row(9));
     assert_eq!(selected(&harness), [9]);
+    assert_eq!(harness.runtime.app().chosen, chosen, "右键不算选中");
 }
 
 #[test]

@@ -118,6 +118,11 @@ impl Scroller {
         )
     }
 
+    /// 指针在滚动条那一条上。
+    pub(crate) fn gutter_hovered(&self) -> bool {
+        self.gutter_hover.target() > 0.0
+    }
+
     /// 指针到了、离开滚动条那一条：变粗时像打勾那样弹一下，变细时平平地回去。
     fn hover(&mut self, inside: bool) {
         let target = f64::from(u8::from(inside));

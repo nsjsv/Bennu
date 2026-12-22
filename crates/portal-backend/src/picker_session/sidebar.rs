@@ -15,7 +15,7 @@ use bennu_localization::tr;
 use bennu_sidebar::{
     normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarDeviceAction,
     SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation, SidebarNetworkConnectionEntry,
-    DEFAULT_SIDEBAR_WIDTH,
+    SidebarOrder, DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
     load_network_mounts, load_storage_devices, MountedNetworkLocation, NetworkConnection,
@@ -45,6 +45,8 @@ pub(crate) struct PickerSidebarState {
     pub(crate) folder_styles: HashMap<PathBuf, FolderStyle>,
     /// 主程序存下的智能文件夹（搜索写法）。
     pub(crate) smart_folders: Vec<String>,
+    /// 用户在主程序的侧栏里拖成的先后。
+    pub(crate) order: SidebarOrder,
     /// 搜索服务索引到的全部标签。
     pub(crate) tags: Vec<Tag>,
     /// 标签树里展开着的行（`TagTreeRow::key`）；有下层的默认收着，不记下来。
@@ -67,6 +69,7 @@ impl Default for PickerSidebarState {
             unlock: None,
             folder_styles: HashMap::new(),
             smart_folders: Vec::new(),
+            order: SidebarOrder::default(),
             tags: Vec::new(),
             unfolded_tags: BTreeSet::new(),
             bennu_folders: Vec::new(),
@@ -107,6 +110,7 @@ pub(crate) struct SidebarPlaces {
     pub(crate) locations: Vec<SidebarLocation>,
     pub(crate) connections: Vec<SidebarNetworkConnectionEntry>,
     pub(crate) smart_folders: Vec<String>,
+    pub(crate) order: SidebarOrder,
 }
 
 impl SidebarPlaces {
@@ -147,6 +151,7 @@ pub(crate) async fn load_sidebar_places() -> SidebarPlaces {
             .map(SidebarNetworkConnectionEntry::new)
             .collect(),
         smart_folders: settings.smart_folders,
+        order: settings.order,
     }
 }
 
@@ -222,6 +227,7 @@ impl PickerSession {
                 sidebar.locations = places.locations;
                 sidebar.connections = places.connections;
                 sidebar.smart_folders = places.smart_folders;
+                sidebar.order = places.order;
             }
             SidebarPart::NetworkMounts(mounts) => {
                 for entry in &mut sidebar.connections {

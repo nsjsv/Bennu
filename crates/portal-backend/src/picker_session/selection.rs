@@ -148,28 +148,35 @@ impl PickerSession {
 
     /// 列表自己认完的选中：和点一样，只留选得了的；只能选一个时只留刚点的那一项；保存窗里点的是文件就拿它的名字。
     pub(super) fn choose_entries(&mut self, paths: Vec<PathBuf>, cursor: Option<PathBuf>) {
+        self.mark_entries(paths, cursor.as_deref());
+        if !matches!(self.kind, PickerKind::SaveFile { .. }) {
+            return;
+        }
+        let picked = self
+            .scope_entries()
+            .into_iter()
+            .find(|entry| Some(entry.path()) == cursor.as_deref())
+            .filter(|entry| entry.followed_kind() == FileKind::File)
+            .map(|entry| entry.name().to_string_lossy().into_owned());
+        if let Some(name) = picked {
+            self.name_input = name;
+            self.overwrite_targets.clear();
+        }
+    }
+
+    /// 选中这些、光标落在 `cursor`：只留选得了的；只能选一个时只留光标那一项。
+    pub(super) fn mark_entries(&mut self, paths: Vec<PathBuf>, cursor: Option<&Path>) {
         let scope = self.scope_entries();
         let selectable: HashSet<PathBuf> = scope
             .iter()
             .filter(|entry| self.entry_selectable(entry))
             .map(|entry| entry.path().to_path_buf())
             .collect();
-        let pointed = cursor
-            .as_deref()
-            .and_then(|cursor| scope.iter().find(|entry| entry.path() == cursor))
-            .map(|entry| (*entry).clone());
-        match &pointed {
-            Some(entry) => self.keyboard_nav.place_cursor(entry.path()),
+        let pointed = cursor.filter(|cursor| scope.iter().any(|entry| entry.path() == *cursor));
+        match pointed {
+            Some(path) => self.keyboard_nav.place_cursor(path),
             // 列表说没有光标（点了空白、右键空白）：旧的光标不留着，不然右键空白会出那一项的菜单。
             None => self.keyboard_nav.clear_cursor(),
-        }
-        if let Some(entry) = &pointed {
-            if matches!(self.kind, PickerKind::SaveFile { .. })
-                && entry.followed_kind() == FileKind::File
-            {
-                self.name_input = entry.name().to_string_lossy().into_owned();
-                self.overwrite_targets.clear();
-            }
         }
         let chosen: HashSet<PathBuf> = match self.selects_many() {
             true => paths
@@ -178,11 +185,12 @@ impl PickerSession {
                 .collect(),
             false => cursor
                 .into_iter()
+                .map(Path::to_path_buf)
                 .filter(|path| selectable.contains(path))
                 .collect(),
         };
         let anchor = pointed
-            .map(|entry| entry.path().to_path_buf())
+            .map(Path::to_path_buf)
             .filter(|path| chosen.contains(path));
         self.selection.set(chosen, anchor);
     }

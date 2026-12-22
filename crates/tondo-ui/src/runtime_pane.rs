@@ -11,7 +11,6 @@ use super::{Common, Frames, IncomingDrag, Pane, FIRST_FRAME_SECONDS};
 use crate::tree::{NodeId, Surface, Tree};
 use crate::units::Constraints;
 use crate::widget::{access_target, Event, EventCx, Outcome, Pressed, Status};
-use crate::widgets::tooltip::Tips;
 use crate::{App, Theme};
 
 /// 键盘打开的菜单没有对着的一项时，离控件左上角这么远（逻辑像素）。
@@ -24,7 +23,7 @@ impl<A: App> Pane<A> {
             listed: true,
             title: window.title.clone(),
             backdrop: window.backdrop,
-            window_color: super::window_color(window.backdrop, theme),
+            grounds: super::grounds(window.backdrop, theme),
             tree: Tree::default(),
             size: Size::default(),
             scale: 1.0,
@@ -41,7 +40,6 @@ impl<A: App> Pane<A> {
             reveal_pending: false,
             caret_to_reveal: None,
             focus_before_dialog: None,
-            tips: Tips::default(),
             frames: Frames::default(),
             window_state: WindowState::default(),
             paste_target: None,
@@ -58,6 +56,13 @@ impl<A: App> Pane<A> {
             #[cfg(test)]
             repainted: Damage::default(),
         }
+    }
+
+    /// 窗口底、内容那张纸照主题和窗口现在透不透明定下来；变了的整窗重画。
+    pub(super) fn refresh_grounds(&mut self, theme: &Theme) {
+        let grounds = super::grounds(self.backdrop.shown(self.window_state), theme);
+        self.full_repaint |= grounds != self.grounds;
+        self.grounds = grounds;
     }
 
     pub(super) fn configure(&mut self, size: Size, scale: f32) {
@@ -145,14 +150,10 @@ impl<A: App> Pane<A> {
             caret_blink: common.caret_blink,
             window_state: self.window_state,
             now,
-            tips_awake: self.tips.awake(now),
             outcome: Outcome::default(),
         };
         let status = widget.event(event, &mut cx);
         let mut outcome = cx.outcome;
-        if let Some(shown) = outcome.tip {
-            self.tips = self.tips.shown(shown, now);
-        }
         self.tree.put_widget(id, widget);
         self.tree.apply(id, outcome.change);
         self.tree.start_animating(id);
@@ -473,10 +474,11 @@ impl<A: App> Pane<A> {
         self.tree.widget(id).text_cursor(self.tree.bounds(id))
     }
 
+    /// 按住的控件先说了算：拖着一个标签时是抓着的样子，不是标签自己的手形。
     pub(super) fn pointer_shape(&self) -> PointerShape {
-        self.hovered
+        self.captured
             .iter()
-            .rev()
+            .chain(self.hovered.iter().rev())
             .map(|id| self.tree.widget(*id).pointer_shape())
             .find(|shape| *shape != PointerShape::Default)
             .unwrap_or(PointerShape::Default)

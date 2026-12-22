@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use tondo::{Key, Painter, PointerButton, Spring, SpringParams};
+use tondo::{Key, Painter, PointerButton, PointerShape, Spring, SpringParams};
 
 use super::List;
 use crate::element::Element;
@@ -14,6 +14,7 @@ use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 use crate::widgets::jelly::BOUNCE;
+use crate::widgets::press::hand;
 
 /// 每深一层缩进多少、小箭头占多宽、箭头画多大（逻辑像素）。
 const INDENT: f32 = 18.0;
@@ -232,6 +233,10 @@ impl<S: 'static> Widget<S> for Chevron<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(true)
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

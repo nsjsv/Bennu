@@ -4,8 +4,8 @@
 use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
 use tondo_ui::{
-    button, checkbox, column, dialog, fill, item, row, scroll, space, text, Align, Element, Length,
-    TextSize, Tone,
+    button, checkbox, column, container, dialog, fill, item, row, scroll, space, text, Align,
+    Corner, Edges, Element, Length, TextSize, Tone,
 };
 
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
@@ -206,20 +206,26 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
             choices
                 .into_iter()
                 .map(|(label, description, message)| {
-                    item(
+                    let choice = item(
                         column![
                             text(label),
                             text(description).size(TextSize::Caption).tone(Tone::Muted),
                         ]
                         .gap(2.0)
-                        .padding(8),
+                        .padding(Edges::symmetric(10.0, 14.0))
+                        .width(fill()),
                     )
-                    .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
-                    .into()
+                    .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()));
+                    // 平时就看得出是能点的一块，几块一样宽。
+                    container(choice)
+                        .background(Tone::High)
+                        .corner(Corner::Row)
+                        .width(fill())
+                        .into()
                 })
                 .collect(),
         )
-        .gap(4.0)
+        .gap(8.0)
         .into(),
     };
     let buttons = ask
@@ -382,7 +388,6 @@ pub(super) fn framed_scrolling(
     buttons: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
     let body = scroll(tondo_ui::column(body).gap(10.0).width(fill()))
-        .background(Tone::Popover)
         .height(Length::Shrink)
         .into();
     sheet(title, subtitle, body, buttons)
@@ -432,4 +437,43 @@ pub(super) fn cancel() -> Element<MainShell> {
         .plain()
         .on_press(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use tondo::{Application, Canvas, Damage, FrameContext, Size};
+    use tondo_ui::{Button, Item, Runtime, MAIN_WINDOW};
+
+    use super::*;
+    use crate::model::FileDropPrompt;
+    use crate::tondo_main::preview_window::tests::shell;
+
+    /// 拖进来问移动还是复制：两个选项一样宽，铺满框，右边和取消按钮对齐。
+    #[test]
+    fn the_choices_of_a_drop_are_equally_wide_and_fill_the_dialog() {
+        let mut shell = shell();
+        shell.browser.file_drop_prompt = Some(FileDropPrompt {
+            paste_directory: "/home/demo".into(),
+            access: desktop_linux::FileAccess::Own,
+            paths: vec!["/tmp/a.txt".into()],
+        });
+        let mut runtime = Runtime::new(shell);
+        let size = Size {
+            width: 900,
+            height: 600,
+        };
+        runtime.configure(MAIN_WINDOW, size, 1.0);
+        let frame = FrameContext {
+            now: std::time::Instant::now(),
+            previous_frame: std::time::Duration::ZERO,
+        };
+        let mut canvas = Canvas::new(size.width, size.height);
+        runtime.paint(MAIN_WINDOW, frame, &mut canvas, &mut Damage::default());
+        let items = runtime.bounds_of::<Item<MainShell>>(MAIN_WINDOW);
+        let cancel = runtime.bounds_of::<Button<MainShell>>(MAIN_WINDOW)[0];
+        let (moving, copying) = (items[0], items[1]);
+        assert_eq!((moving.x, moving.width), (copying.x, copying.width));
+        assert_eq!(moving.right(), cancel.right());
+        assert!(moving.width > 350, "{moving:?}");
+    }
 }

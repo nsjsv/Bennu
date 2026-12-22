@@ -25,8 +25,6 @@ pub struct EventCx<'a, S: 'static> {
     pub(crate) caret_blink: CaretBlink,
     pub(crate) window_state: WindowState,
     pub(crate) now: Instant,
-    /// 悬停提示在不在挨个看（见 [`crate::widgets::tooltip::Tips`]）。
-    pub(crate) tips_awake: bool,
     pub(crate) outcome: Outcome,
 }
 
@@ -46,8 +44,6 @@ pub(crate) struct Outcome {
     pub(crate) window: WindowRequests,
     /// 拖出去时跟着指针的图照哪个节点做；没有就是处理事件的这个控件。
     pub(crate) drag_look: Option<NodeId>,
-    /// 悬停提示出来了（`true`）、收起了。
-    pub(crate) tip: Option<bool>,
     /// 这一下按不动键盘焦点（[`EventCx::keep_focus`]）。
     pub(crate) keep_focus: bool,
     /// 排完版以后把光标滚到看得见（[`EventCx::reveal_caret`]）。
@@ -57,16 +53,6 @@ pub(crate) struct Outcome {
 }
 
 impl<S: 'static> EventCx<'_, S> {
-    /// 有提示亮着或刚收起不久：指针换到这里，提示不用再等半秒。
-    pub(crate) fn tips_awake(&self) -> bool {
-        self.tips_awake
-    }
-
-    /// 这个控件的悬停提示出来了（`true`）、收起了。
-    pub(crate) fn tip_shown(&mut self, shown: bool) {
-        self.outcome.tip = Some(shown);
-    }
-
     /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers

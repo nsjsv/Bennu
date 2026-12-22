@@ -126,9 +126,7 @@ impl FileBrowser {
         }
         self.user_config.right_dock = self.right_dock.layout().clone();
         self.clamp_visible_pane_viewports();
-        Task::batch([
-            self.persist_user_preferences_command(),
-        ])
+        Task::batch([self.persist_user_preferences_command()])
     }
 
     /// 运行时生效的宽度：存的宽度再按当前窗口收；栏和窗格同排，窗格区至少留一栏宽。

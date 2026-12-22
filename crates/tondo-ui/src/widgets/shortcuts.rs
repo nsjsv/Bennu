@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use tondo::KeyInput;
 
+use super::content::Content;
 use super::gestures::KeyAction;
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
@@ -13,8 +14,7 @@ use crate::widget::{newer, Change, Children, Event, EventCx, LayoutCx, Status, W
 type Keys<S> = Rc<dyn Fn(&KeyInput) -> Option<KeyAction<S>>>;
 
 pub struct Shortcuts<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     keys: Keys<S>,
 }
 
@@ -24,8 +24,7 @@ pub fn shortcuts<S: 'static>(
     keys: impl Fn(&KeyInput) -> Option<KeyAction<S>> + 'static,
 ) -> Shortcuts<S> {
     Shortcuts {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
         keys: Rc::new(keys),
     }
 }
@@ -44,17 +43,11 @@ impl<S: 'static> Widget<S> for Shortcuts<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        match self.content.take() {
-            Some(content) => {
-                self.content_frame = content.widget.frame();
-                Children::New(vec![content])
-            }
-            None => Children::Keep,
-        }
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

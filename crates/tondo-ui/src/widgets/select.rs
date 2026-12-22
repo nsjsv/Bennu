@@ -3,12 +3,12 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{FontWeight, Painter, PointerButton, PopupSide, Rect, TextLine};
+use tondo::{FontWeight, Painter, PointerButton, PointerShape, PopupSide, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
 use super::menu::options_panel;
 use super::menu_item::menu_item;
-use super::press::{Pressable, PRESS_REACH};
+use super::press::{hand, Pressable, PRESS_REACH};
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -253,6 +253,10 @@ impl<S: 'static> Widget<S> for Select<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.action.is_some())
     }
 
     fn focusable(&self) -> bool {

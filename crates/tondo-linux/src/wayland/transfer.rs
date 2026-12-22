@@ -34,7 +34,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use super::present::Presenter;
 use super::primary::Primary;
 use super::window::Client;
-use crate::transfer::{decode, encode, first_offered, mimes, offered, pick};
+use crate::transfer::{decode, encode, first_offered, mimes, offered, pick, requested};
 
 /// 写管道一次最多写这么多：管道可写时至少空着这么多，一次写完不会卡住。
 const PIPE_CHUNK: usize = 4096;
@@ -516,7 +516,7 @@ impl DataSourceHandler for Client {
             .into_iter()
             .chain(dragged)
             .find(|(inner, _)| *inner == source)
-            .map(|(_, transfer)| encode(transfer, &mime));
+            .and_then(|(_, transfer)| requested(transfer, &mime));
         if let Some(bytes) = bytes {
             self.write_pipe(pipe, bytes);
         }

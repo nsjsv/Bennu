@@ -5,8 +5,12 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{self, Node, Role};
-use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
+use tondo::{
+    FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams, TextLine,
+};
 
+use super::content::Content;
+use super::press::hand;
 use crate::element::Element;
 use crate::glow::{Glow, Look, Parking, Spot};
 use crate::units::{Constraints, Extent, Frame};
@@ -26,10 +30,8 @@ type PickAction<S> = Rc<dyn Fn(&mut S, usize)>;
 type FooterAction<S> = Rc<dyn Fn(&mut S)>;
 
 pub struct Suggestions<S: 'static> {
-    /// 新描述带来的输入框，交给树以后就空了。
-    field: Option<Element<S>>,
-    /// 输入框要多大：父控件排版时问的是这个节点。
-    field_frame: Frame,
+    /// 输入框。
+    field: Content<S>,
     rows: Rc<[String]>,
     chosen: Option<usize>,
     on_pick: Option<PickAction<S>>,
@@ -45,8 +47,7 @@ pub fn suggestions<S: 'static>(
     rows: impl IntoIterator<Item = impl Into<String>>,
 ) -> Suggestions<S> {
     Suggestions {
-        field: Some(field.into()),
-        field_frame: Frame::default(),
+        field: Content::new(field),
         rows: rows.into_iter().map(Into::into).collect(),
         chosen: None,
         on_pick: None,
@@ -122,13 +123,12 @@ impl<S: 'static> Widget<S> for Suggestions<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let field = self.field.take().expect("每份新描述都带着输入框");
-        self.field_frame = field.widget.frame();
+        let field = self.field.take();
         Children::New(std::iter::once(field).chain(self.list()).collect())
     }
 
     fn frame(&self) -> Frame {
-        self.field_frame
+        self.field.frame()
     }
 
     fn paints(&self) -> bool {
@@ -369,6 +369,10 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_pick.is_some() && self.hovered.is_some())
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

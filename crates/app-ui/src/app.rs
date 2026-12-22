@@ -106,6 +106,7 @@ mod sidebar_devices;
 mod sidebar_resize;
 pub(crate) mod slow_ui_trace;
 pub(crate) use modal::Modal;
+mod sidebar_order;
 mod smart_extract;
 mod smart_folders;
 pub(crate) mod smooth_scroll;
@@ -152,6 +153,7 @@ mod windows;
 
 pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
+pub(crate) use sidebar_order::SidebarArrangement;
 pub(crate) use super_box::SuperBoxMessage;
 
 use std::collections::HashMap;

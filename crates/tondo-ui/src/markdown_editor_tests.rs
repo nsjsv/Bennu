@@ -6,7 +6,7 @@ use tondo::{Application, ImeInput, InputEvent, Key, KeyInput, Modifiers, Preedit
 
 use super::harness::Harness;
 use crate::markdown::{markdown_editor, Draft, MarkdownEditor};
-use crate::{column, scroll, App, Element, Tone, WindowId, MAIN_WINDOW};
+use crate::{column, container, scroll, App, Element, Tone, WindowId, MAIN_WINDOW};
 
 struct Writer {
     draft: Draft,
@@ -15,10 +15,10 @@ struct Writer {
 
 impl App for Writer {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        scroll(
+        container(scroll(
             column![markdown_editor(&self.draft).on_edit(|app: &mut Writer| app.edits += 1)]
                 .padding(16),
-        )
+        ))
         .background(Tone::Card)
         .into()
     }

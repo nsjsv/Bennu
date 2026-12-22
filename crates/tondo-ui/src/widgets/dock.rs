@@ -12,7 +12,7 @@ use std::rc::Rc;
 use tondo::{accesskit, Axis, FontWeight, Painter, PointerButton, PointerShape, Rect, TextLine};
 
 use super::list::glow::paint_drop_target;
-use super::press::Pressable;
+use super::press::{hand, Pressable};
 use super::reorder::DRAG_THRESHOLD;
 use super::split::{grip, grip_thickness, ResizeAction};
 use super::tag::{mark, MARK_WIDTH};
@@ -722,6 +722,11 @@ impl<S: 'static> Widget<S> for DockTab {
             self.pressable.hover(*inside);
         }
         Status::Ignored
+    }
+
+    /// 只有一个面板时它是小标题，点了没有别的可换。
+    fn pointer_shape(&self) -> PointerShape {
+        hand(matches!(self.look, Look::Tab { .. }))
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

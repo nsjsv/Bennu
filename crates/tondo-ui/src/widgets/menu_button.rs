@@ -3,10 +3,12 @@
 
 use std::rc::Rc;
 
-use tondo::{Key, PointerButton, PopupSide, Rect};
+use tondo::{Key, PointerButton, PointerShape, PopupSide, Rect};
 
+use super::content::Content;
 use super::menu::menu_panel;
 use super::menu_item::MenuItem;
+use super::press::hand;
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -16,8 +18,7 @@ use crate::widget::{newer, Anchor, Change, Children, Event, EventCx, LayoutCx, S
 type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 
 pub struct MenuButton<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     items: Items<S>,
     open: bool,
     /// 键盘打开的：先高亮第一项。
@@ -32,8 +33,7 @@ pub fn menu_button<S: 'static>(
     items: impl Fn(&S) -> Vec<MenuItem<S>> + 'static,
 ) -> MenuButton<S> {
     MenuButton {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
         items: Rc::new(items),
         open: false,
         by_keys: false,
@@ -68,10 +68,8 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
     }
 
     fn children(&mut self, app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
         Children::New(
-            [Some(content), self.panel(app)]
+            [Some(self.content.take()), self.panel(app)]
                 .into_iter()
                 .flatten()
                 .collect(),
@@ -79,7 +77,7 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -93,6 +91,10 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
         Some(Spot::filling(bounds, theme.radius.control, scale))
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(true)
     }
 
     fn focusable(&self) -> bool {

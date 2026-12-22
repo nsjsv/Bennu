@@ -174,10 +174,7 @@ impl super::PreviewEngine {
     }
 
     /// 缩放：看着的地方不跑，放大后横向滚到正中。
-    pub fn zoom_document_preview(
-        &mut self,
-        zoom: DocumentZoom,
-    ) -> Task<PreviewMessage> {
+    pub fn zoom_document_preview(&mut self, zoom: DocumentZoom) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
@@ -195,10 +192,7 @@ impl super::PreviewEngine {
     }
 
     /// PageUp/PageDown/Home/End：滚到目标页页头，横向位置不动。
-    pub fn turn_document_page(
-        &mut self,
-        turn: DocumentPageTurn,
-    ) -> Task<PreviewMessage> {
+    pub fn turn_document_page(&mut self, turn: DocumentPageTurn) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
@@ -224,10 +218,7 @@ impl super::PreviewEngine {
         self.scroll_document_to_page(page)
     }
 
-    fn scroll_document_to_page(
-        &mut self,
-        page: usize,
-    ) -> Task<PreviewMessage> {
+    fn scroll_document_to_page(&mut self, page: usize) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };

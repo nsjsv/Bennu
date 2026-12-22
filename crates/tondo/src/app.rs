@@ -298,8 +298,20 @@ pub enum Backdrop {
     #[default]
     Opaque,
     Translucent,
-    /// 半透明，并请合成器把窗口后面的东西模糊掉（合成器不支持时就只是半透明）。
+    /// 半透明，并请合成器把窗口后面的东西模糊掉；它不会模糊时不透明（[`Self::shown`]）。
     Blurred,
+}
+
+impl Backdrop {
+    /// 窗口现在是 `state` 时真画成哪种。合成器不会模糊的，后面的字会清清楚楚透上来，和窗口自己的字叠在一起，
+    /// 不如不透明。全屏时后面什么都没有，也不透明：全屏的视频能直接送屏。
+    pub fn shown(self, state: WindowState) -> Self {
+        match self {
+            Self::Blurred if !state.can_blur => Self::Opaque,
+            Self::Blurred | Self::Translucent if state.fullscreen => Self::Opaque,
+            Self::Opaque | Self::Translucent | Self::Blurred => self,
+        }
+    }
 }
 
 /// 用什么画。环境变量 `TONDO_RENDERER=gpu|cpu` 盖过应用说的（排查用）。
@@ -341,6 +353,8 @@ pub struct WindowState {
     pub can_fullscreen: bool,
     /// 右键标题栏能弹出窗口管理器的窗口菜单。
     pub has_menu: bool,
+    /// 合成器会把半透明的窗口后面模糊掉。
+    pub can_blur: bool,
 }
 
 impl Default for WindowState {
@@ -355,6 +369,7 @@ impl Default for WindowState {
             can_minimize: true,
             can_fullscreen: true,
             has_menu: true,
+            can_blur: true,
         }
     }
 }

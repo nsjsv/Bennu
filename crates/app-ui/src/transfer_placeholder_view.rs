@@ -5,12 +5,9 @@
 
 use std::path::Path;
 
-
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
-use crate::model::{
-    DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory,
-};
+use crate::model::{DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory};
 use crate::transfer_placeholders::{IncomingPlaceholders, TransferSortOptions};
 
 /// 根目录分组划分:目录置顶 + 文件段按组分段,列表/大图的当前目录
@@ -20,9 +17,9 @@ pub(crate) mod root_grouping;
 
 #[path = "transfer_placeholder_view/list_row_layout.rs"]
 mod list_row_layout;
-pub(crate) use list_row_layout::ItemKeys;
 pub(crate) use list_row_layout::ListRowLayout;
 pub(crate) use list_row_layout::ListTransferRow;
+pub(crate) use list_row_layout::{ItemKey, ItemKeys};
 #[path = "transfer_placeholder_view/list_rows.rs"]
 mod list_rows;
 pub(crate) use list_rows::{list_row_layout, ListRowCache};

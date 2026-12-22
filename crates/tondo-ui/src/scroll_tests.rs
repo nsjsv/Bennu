@@ -155,7 +155,7 @@ impl App for Feed {
                 .on_press(|app: &mut Feed| app.likes += 1)
                 .into()
         });
-        scroll(column(posts.collect()).gap(6.0).padding(10))
+        container(scroll(column(posts.collect()).gap(6.0).padding(10)))
             .background(Tone::Card)
             .into()
     }

@@ -3,8 +3,8 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fill, gestures, layers, row, scroll, share, space, split, toast,
-    Align, Axis, Corner, Edges, Element, Tone, Wheel,
+    column, container, drag_window, fade_in, fill, gestures, layers, row, scroll, share, space,
+    split, toast, Align, Axis, Corner, Edges, Element, Tone, Wheel,
 };
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
@@ -73,7 +73,7 @@ fn body(shell: &MainShell) -> Element<MainShell> {
             window_controls(shell, WindowControlSide::Right),
         );
         return container(sheet)
-            .background(Tone::Card)
+            .background(Tone::Sheet)
             .width(fill())
             .height(fill())
             .into();
@@ -85,8 +85,8 @@ fn body(shell: &MainShell) -> Element<MainShell> {
     );
     let width = browser.sidebar_layout_width();
     // 悬浮的侧栏四周空着：拖的缝在空白外面，报给状态机的是卡片本身多宽。
-    let (rail, margin, background) = match browser.user_config().sidebar_style {
-        SidebarStyle::Embedded => (covered(shell, rail(shell), false), 0.0, Tone::Window),
+    let (rail, margin) = match browser.user_config().sidebar_style {
+        SidebarStyle::Embedded => (covered(shell, rail(shell), false), 0.0),
         SidebarStyle::Floating => (
             container(
                 container(covered(shell, rail(shell), false))
@@ -97,33 +97,28 @@ fn body(shell: &MainShell) -> Element<MainShell> {
                     .height(fill()),
             )
             .padding(FLOATING_MARGIN)
+            .background(Tone::Sheet)
             .width(fill())
             .height(fill())
             .into(),
             FLOATING_MARGIN * 2.0,
-            Tone::Card,
         ),
     };
     let sheet = container(sheet)
-        .background(Tone::Card)
+        .background(Tone::Sheet)
         .width(fill())
         .height(fill());
-    container(
-        split(Axis::Horizontal, rail, sheet)
-            .at(width + margin)
-            .min(MIN_SIDEBAR_WIDTH + margin, MIN_COLUMN_WIDTH)
-            .max(MAX_SIDEBAR_WIDTH + margin)
-            .on_resize(move |shell: &mut MainShell, at| {
-                shell.dispatch(Message::SidebarWidthDragged(at - margin));
-            })
-            .on_resized(move |shell: &mut MainShell, at| {
-                shell.dispatch(Message::SidebarWidthChosen(at - margin));
-            }),
-    )
-    .background(background)
-    .width(fill())
-    .height(fill())
-    .into()
+    split(Axis::Horizontal, rail, sheet)
+        .at(width + margin)
+        .min(MIN_SIDEBAR_WIDTH + margin, MIN_COLUMN_WIDTH)
+        .max(MAX_SIDEBAR_WIDTH + margin)
+        .on_resize(move |shell: &mut MainShell, at| {
+            shell.dispatch(Message::SidebarWidthDragged(at - margin));
+        })
+        .on_resized(move |shell: &mut MainShell, at| {
+            shell.dispatch(Message::SidebarWidthChosen(at - margin));
+        })
+        .into()
 }
 
 /// 侧栏：顶上一条和工具栏一样高（左边的窗口按钮、设置），下面是位置。
@@ -286,9 +281,12 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         })
         .width(fill())
         .height(fill());
+    // 分栏和列表、图标是两种控件，条目没法一路滑过去：换过来的那种淡入。列表和图标之间由列表自己滑。
+    let view_mode = shell.browser.pane_tab(pane).view_mode();
+    let files = fade_in(Element::from(files).key(view_mode == BrowserViewMode::Columns));
     // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；和 iced 版一样只在文件区上，
     // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
-    let region = match shell.browser.pane_tab(pane).view_mode() {
+    let region = match view_mode {
         BrowserViewMode::List => ScrollbarRegion::PaneList(pane),
         BrowserViewMode::Icons => ScrollbarRegion::PaneIcons(pane),
         BrowserViewMode::Columns => ScrollbarRegion::ColumnBrowser(pane),

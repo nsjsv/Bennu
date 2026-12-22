@@ -96,7 +96,7 @@ fn column(
     let row_height = geometry.entry_scroll_height;
     let selection = column_selection(browser, pane, entries, opened);
     let (rows, keys, positions) = (entries.clone(), entries.clone(), entries.clone());
-    let at = directory.to_path_buf();
+    let (at, menu_at) = (directory.to_path_buf(), directory.to_path_buf());
     let shown_at = directory.to_path_buf();
     let list = list(
         entries.len(),
@@ -108,13 +108,12 @@ fn column(
         move |path: &PathBuf| positions.position(path),
     )
     .selection(selection)
-    .on_select(move |shell: &mut MainShell, selection: Selection| {
-        shell.dispatch(Message::ColumnSelectionChosen(
-            pane,
-            at.clone(),
-            chosen(&selection),
-        ));
-    })
+    .on_select(chosen(move |rows| {
+        Message::ColumnSelectionChosen(pane, at.clone(), rows)
+    }))
+    .on_menu_target(chosen(move |rows| {
+        Message::ColumnMenuTargeted(pane, menu_at.clone(), rows)
+    }))
     .on_activate({
         let entries = entries.clone();
         move |shell: &mut MainShell, index| {
@@ -133,8 +132,7 @@ fn column(
     })
     .focused(focused && files_take_keys(shell))
     .on_focus(pane_focused(pane))
-    .drag(dragged(entries.clone()))
-    .background(Tone::Card);
+    .drag(dragged(entries.clone()));
     let listed = directory.to_path_buf();
     let location = &browser.pane_tab(pane).location;
     let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, index| {
@@ -154,7 +152,7 @@ fn column(
         folder(&folders[index])
     });
     dropped_into(
-        context_menu(list, menu::file_menu),
+        context_menu(list, menu::file_menu(Some(directory))),
         FileDropTarget::Directory(directory.to_path_buf()),
     )
 }

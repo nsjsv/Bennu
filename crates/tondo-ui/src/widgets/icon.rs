@@ -3,9 +3,9 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, Image, Painter, PointerButton, Rect, Svg};
+use tondo::{accesskit, Color, Image, Painter, PointerButton, PointerShape, Rect, Svg};
 
-use super::press::{Pressable, PRESS_REACH};
+use super::press::{hand, Pressable, PRESS_REACH};
 use crate::glow::Spot;
 use crate::theme::{Theme, Tone};
 use crate::units::{Constraints, Extent, Frame};
@@ -637,6 +637,10 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             animation.ambient |= self.busy;
         }
         animation
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_press.is_some())
     }
 
     /// 标题栏的窗口按钮不拿焦点：Tab 不在它们上面停，关窗口有快捷键。

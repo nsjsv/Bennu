@@ -486,7 +486,6 @@ fn preview(state: &BatchRenameState) -> Element<MainShell> {
     .on_move(|shell: &mut MainShell, from, to| {
         shell.dispatch(send(BatchRenameMessage::PreviewReordered(from, to)));
     })
-    .background(Tone::Popover)
     .height(Length::Shrink);
     let sort = choose(BatchRenameSortMode::options(), state.sort.mode, |mode| {
         BatchRenameMessage::SortModeSelected(mode)

@@ -43,11 +43,13 @@ impl BlurPlan {
     }
 }
 
-/// 一块毛玻璃：底下已经画好的内容按标准差 `sigma` 像素糊开，再盖一层 `tint`。
+/// 一块毛玻璃：底下已经画好的内容按标准差 `sigma` 像素糊开，再往 `tint` 混过去 `strength` 那么多（0 不变，1 就是
+/// 它）。连透明度一起混：底下本来就是这个颜色的，半透明也还是一模一样。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frost {
     pub sigma: f32,
-    pub tint: Color,
+    tint: Color,
+    strength: f32,
 }
 
 impl Frost {
@@ -56,11 +58,22 @@ impl Frost {
         Self {
             sigma,
             tint: Color::TRANSPARENT,
+            strength: 0.0,
         }
     }
 
-    pub fn tint(self, tint: Color) -> Self {
-        Self { tint, ..self }
+    pub fn tint(self, tint: Color, strength: f32) -> Self {
+        Self {
+            tint,
+            strength,
+            ..self
+        }
+    }
+
+    /// 混进去的颜色（按浓度预乘过的，字节按画布的顺序 B、G、R、A）、底下的留多少（0..=255）。
+    pub(crate) fn wash(self) -> ([u8; 4], u8) {
+        let keep = 255 - (self.strength * 255.0 + 0.5) as u8;
+        (self.tint.premultiplied(self.strength), keep)
     }
 }
 
@@ -121,8 +134,8 @@ pub(crate) fn blur_behind(
         std::mem::swap(front, back);
     }
     // 玻璃的颜色盖在模糊好的小图上：盖颜色和双线性插值都是按通道的线性运算，先盖后放大一样，小图上盖只要几千个点。
-    let tint = frost.tint.premultiplied(1.0);
-    let (tint, keep) = (u32::from_le_bytes(tint), 255 - u32::from(tint[3]));
+    let (tint, keep) = frost.wash();
+    let (tint, keep) = (u32::from_le_bytes(tint), u32::from(keep));
     for pixel in front.as_chunks_mut::<4>().0 {
         *pixel = (tint + scale_channels(u32::from_le_bytes(*pixel), keep)).to_le_bytes();
     }
@@ -408,7 +421,7 @@ mod tests {
         let before = pixels.clone();
         let clip = Rect::new(0, 0, canvas_width as i32, canvas_height as i32);
         let (rect, corner) = (Rect::new(10, 12, 280, 660), 14.0);
-        let frost = Frost::new(9.0).tint(Color::hex(0x3a86ff).with_alpha(0.6));
+        let frost = Frost::new(9.0).tint(Color::hex(0x3a86ff), 0.6);
         let mut buffers = super::BlurBuffers::default();
         blur_behind(
             &mut pixels,
@@ -440,7 +453,7 @@ mod tests {
             }
         }
         // 和画布上填一块颜色一样的混法把颜色盖在模糊好的小图上。
-        let tint = frost.tint.premultiplied(1.0);
+        let tint = Color::hex(0x3a86ff).premultiplied(0.6);
         let keep = 255 - u32::from(tint[3]);
         for pixel in front.as_chunks_mut::<4>().0 {
             *pixel = (u32::from_le_bytes(tint) + scale_channels(u32::from_le_bytes(*pixel), keep))

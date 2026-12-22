@@ -209,7 +209,7 @@ impl WindowsApp {
         size: (u32, u32),
         min_size: (u32, u32),
     ) -> Window {
-        let mut window = Window::new(which.id(), title);
+        let mut window = Window::new(which.id(), title).backdrop(Backdrop::Blurred);
         window.size = size;
         window.min_size = min_size;
         window.parent = self.snapshot.parent.clone();
@@ -263,14 +263,12 @@ impl App for WindowsApp {
         let snapshot = &self.snapshot;
         let mut windows = Vec::new();
         if let Some(settings) = &snapshot.settings {
-            let mut window = self.window(
+            windows.push(self.window(
                 SideWindow::Settings,
                 tr!("Settings - Bennu"),
                 settings.size,
                 super::settings::MIN_SIZE,
-            );
-            window.backdrop = Backdrop::Blurred;
-            windows.push(window);
+            ));
         }
         if snapshot.properties.is_some() {
             windows.push(self.window(

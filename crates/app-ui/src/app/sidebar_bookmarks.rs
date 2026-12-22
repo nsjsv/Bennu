@@ -291,6 +291,14 @@ impl FileBrowser {
             .collect()
     }
 
+    /// 收藏换成 `paths` 的先后。
+    pub(super) fn arrange_favorites(&mut self, paths: &[PathBuf]) -> Task<Message> {
+        let mut favorites = self.sidebar_favorite_locations();
+        favorites.sort_by_key(|location| paths.iter().position(|path| *path == location.path));
+        self.replace_sidebar_favorites(favorites);
+        self.save_sidebar_favorites()
+    }
+
     fn replace_sidebar_favorites(&mut self, favorites: Vec<SidebarLocation>) {
         let mut locations = self
             .sidebar_locations

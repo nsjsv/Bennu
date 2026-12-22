@@ -7,7 +7,9 @@ use std::rc::Rc;
 
 use tondo::{accesskit, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
+use super::content::Content;
 use super::layout::measure_line;
+use super::press::hand;
 use super::reorder::{nearest, LiftCard, DRAG_THRESHOLD};
 use crate::element::Element;
 use crate::glow::Spot;
@@ -128,8 +130,7 @@ impl<S: 'static> From<ReorderRowElement<S>> for Element<S> {
                     let mut wrapped = Element::new(Tab {
                         index,
                         select: select.clone(),
-                        content: Some(tab),
-                        content_frame: Frame::default(),
+                        content: Content::new(tab),
                     });
                     wrapped.key = key;
                     wrapped
@@ -421,9 +422,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
 struct Tab<S: 'static> {
     index: usize,
     select: Option<IndexAction<S>>,
-    /// 新描述带来的内容，交给树以后就空了。
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
 }
 
 impl<S: 'static> Widget<S> for Tab<S> {
@@ -441,13 +440,11 @@ impl<S: 'static> Widget<S> for Tab<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -455,6 +452,10 @@ impl<S: 'static> Widget<S> for Tab<S> {
         let size = cx.measure(content, constraints);
         cx.place(content, 0.0, 0.0);
         size
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.select.is_some())
     }
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {

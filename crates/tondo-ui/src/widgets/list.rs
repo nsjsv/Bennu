@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tondo::{accesskit, Painter, Rect, Transfer};
+use tondo::{accesskit, Painter, PointerShape, Rect, Transfer};
 
 pub use columns::{Column, SortOrder};
 pub use outline::{Branch, Fold};
@@ -17,7 +17,7 @@ use super::press::Clicks;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::{Element, Key};
 use crate::selection::Selection;
-use crate::theme::{Corner, Tone};
+use crate::theme::Corner;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx,
@@ -101,7 +101,6 @@ pub struct List<S: 'static> {
     order: Option<Order>,
     /// 条目换位置的动画（[`motion`]）。
     motion: Motion,
-    background: Option<Tone>,
     frame: Frame,
     scroller: Scroller,
     /// 这种看法排过有条目的版没有：头一次排时把光标那一项露出来（换了焦点的情形归 `merge`）。
@@ -116,6 +115,7 @@ pub struct List<S: 'static> {
     strips: Range<usize>,
     selection: Selection,
     on_select: Option<SelectAction<S>>,
+    on_menu_target: Option<SelectAction<S>>,
     on_activate: Option<ActivateAction<S>>,
     on_shown: Option<ShownAction<S>>,
     /// 上次交给 `on_shown` 的条目；排版时生成的换了先记着（排版时改不了应用状态），下一个
@@ -205,7 +205,6 @@ fn collection<S: 'static>(
         outline: None,
         order: None,
         motion: Motion::default(),
-        background: None,
         frame: Frame {
             width: fill(),
             height: fill(),
@@ -218,6 +217,7 @@ fn collection<S: 'static>(
         strips: 0..0,
         selection: Selection::default(),
         on_select: None,
+        on_menu_target: None,
         on_activate: None,
         on_shown: None,
         shown: 0..0,
@@ -262,13 +262,6 @@ impl<S: 'static> List<S> {
     /// 选中了哪些：底下垫强调色的淡底。只选一个时那块淡底换选中时滑过去；焦点换了滚到看得见。
     pub fn selection(mut self, selection: Selection) -> Self {
         self.selection = selection;
-        self
-    }
-
-    /// 点、Ctrl 点、Shift 点、框选、方向键改了选中时做什么：应用存下来，下次描述用 `.selection` 带回来。
-    /// 不给就是不能选，点击照常交给行里的内容。
-    pub fn on_select(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
-        self.on_select = Some(Rc::new(action));
         self
     }
 
@@ -366,11 +359,6 @@ impl<S: 'static> List<S> {
         self
     }
 
-    pub fn background(mut self, tone: Tone) -> Self {
-        self.background = Some(tone);
-        self
-    }
-
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
@@ -393,8 +381,7 @@ impl<S: 'static> Widget<S> for List<S> {
             &incoming.groups,
         );
         let mut change = Change::layout_if(&sizing, &incoming_sizing)
-            | Change::layout_if(&self.rail.labels, &incoming.rail.labels)
-            | Change::paint_if(&self.background, &incoming.background);
+            | Change::layout_if(&self.rail.labels, &incoming.rail.labels);
         // 描述里换了显示方式：条目从原来的地方走过去（只是宽度变了不算，见 [`motion`]）。
         let style = (
             self.cell_width,
@@ -455,9 +442,9 @@ impl<S: 'static> Widget<S> for List<S> {
         self.row_height = incoming.row_height;
         self.cell_width = incoming.cell_width;
         self.order = incoming.order;
-        self.background = incoming.background;
         self.frame = incoming.frame;
         self.on_select = incoming.on_select;
+        self.on_menu_target = incoming.on_menu_target;
         self.on_activate = incoming.on_activate;
         self.on_shown = incoming.on_shown;
         self.on_hover = incoming.on_hover;
@@ -493,7 +480,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 .map(|(_, index)| self.row(app, *index)),
         );
         if let Some(table) = self.table() {
-            children.push(table.header(self.background));
+            children.push(table.header());
         }
         children.push(self.scroller.thumb_element());
         if let Some(table) = self.table() {
@@ -685,10 +672,7 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let color = self
-            .background
-            .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
-        painter.clear(cx.bounds, color);
+        painter.clear(cx.bounds, cx.ground);
         cx.paint_glow(painter, Corner::Square);
         self.paint_gap(painter, cx);
     }
@@ -717,6 +701,10 @@ impl<S: 'static> Widget<S> for List<S> {
 
     fn focusable(&self) -> bool {
         self.on_select.is_some()
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        self.item_pointer()
     }
 
     /// 一项一个节点（格子，[`Entry`]）；有焦点时读屏软件的焦点在光标那一项上。

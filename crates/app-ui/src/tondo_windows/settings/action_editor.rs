@@ -705,7 +705,7 @@ impl SaveBar {
                 top: 12.0,
                 bottom: 14.0,
             })
-            .background(Tone::Card)
+            .background(Tone::Sheet)
             .width(tondo_ui::fill())
             .into()
     }

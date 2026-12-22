@@ -53,8 +53,7 @@ use std::sync::Arc;
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
 use futures::channel::oneshot;
 use futures::StreamExt;
-use tondo::Activation;
-use tondo::{KeyInput, Transfer};
+use tondo::{Activation, Backdrop, KeyInput, Transfer};
 use tondo_ui::{
     App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId,
     WindowState, MAIN_WINDOW,
@@ -369,6 +368,7 @@ impl App for MainShell {
             true => {
                 // 导出给设置这些窗口（另一个界面线程、另一个连接）当父窗口。
                 let mut main = Window::new(MAIN_WINDOW, "Bennu")
+                    .backdrop(Backdrop::Blurred)
                     .fullscreen(self.browser.main_window_shows_video_fullscreen())
                     .export();
                 main.activation = self.activation.clone();

@@ -5,9 +5,9 @@ use smithay_client_toolkit::compositor::{CompositorState, Region};
 use tondo::Backdrop;
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::{
-    self, ExtBackgroundEffectManagerV1,
+    self, Capability, ExtBackgroundEffectManagerV1,
 };
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 
@@ -105,14 +105,17 @@ impl SurfaceRegions {
 
 impl Dispatch<ExtBackgroundEffectManagerV1, ()> for Client {
     fn event(
-        _: &mut Self,
+        client: &mut Self,
         _: &ExtBackgroundEffectManagerV1,
-        _: ext_background_effect_manager_v1::Event,
+        event: ext_background_effect_manager_v1::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // 能力变了不用管：不支持模糊的合成器会忽略模糊区域，窗口照样半透明。
+        if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
+            let can_blur = matches!(flags, WEnum::Value(can) if can.contains(Capability::Blur));
+            client.blur_changed(can_blur);
+        }
     }
 }
 

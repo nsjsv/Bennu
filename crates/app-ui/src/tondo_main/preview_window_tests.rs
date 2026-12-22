@@ -14,7 +14,7 @@ use super::{window, PreviewWindowShell, PREVIEW_WINDOW};
 use crate::app::FileBrowser;
 use crate::tondo_main::{preview_pictures, thumbnails, MainShell, Pictures};
 
-fn shell() -> MainShell {
+pub(in crate::tondo_main) fn shell() -> MainShell {
     let (browser, _) = FileBrowser::new(crate::config::default_user_config());
     MainShell {
         browser,

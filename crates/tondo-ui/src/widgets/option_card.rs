@@ -4,11 +4,11 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Painter, PointerButton, Rect, Spring};
+use tondo::{accesskit, Painter, PointerButton, PointerShape, Rect, Spring};
 
 use super::icon::{draw_icon, Icon};
 use super::jelly::BOUNCE;
-use super::press::{quantize, Pressable, GLIDE};
+use super::press::{hand, quantize, Pressable, GLIDE};
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -156,6 +156,10 @@ impl<S: 'static> Widget<S> for OptionCard<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_press.is_some())
     }
 
     fn focusable(&self) -> bool {

@@ -13,7 +13,7 @@ use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo_ui::{
     column, container, context_menu, delayed, details, fill, grid, icon, row, text, Align, Branch,
-    Column, Corner, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
+    Column, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -63,10 +63,7 @@ pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<Port
             };
             // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。
             let place = session.target_directory().map(std::path::Path::to_path_buf);
-            let list = context_menu(
-                list.background(Tone::Card),
-                super::editing::file_menu(portal),
-            );
+            let list = context_menu(list, super::editing::file_menu(portal));
             Element::from(list).key(place)
         }
     }
@@ -112,6 +109,26 @@ fn shown_selection(session: &PickerSession) -> Selection {
 
 /// 列表认完的选中交给会话：按行换成路径。
 fn chosen(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static {
+    picked(portal, |paths, cursor| SessionMessage::EntriesChosen {
+        paths,
+        cursor,
+    })
+}
+
+/// 右键菜单对着的那几个交给会话。
+fn menu_target(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static {
+    picked(portal, |paths, cursor| SessionMessage::MenuTargeted {
+        lane: None,
+        paths,
+        cursor,
+    })
+}
+
+/// 列表认完的那几行换成路径（和刚点的那一个），包进 `message` 交给会话。
+fn picked(
+    portal: window::Id,
+    message: fn(Vec<PathBuf>, Option<PathBuf>) -> SessionMessage,
+) -> impl Fn(&mut PortalShell, Selection) + 'static {
     move |shell: &mut PortalShell, selection: Selection| {
         let Some(session) = session_of(shell, portal) else {
             return;
@@ -124,7 +141,7 @@ fn chosen(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static 
         };
         let paths: Vec<PathBuf> = selection.iter().filter_map(path).collect();
         let cursor = selection.cursor().and_then(path);
-        shell.session_message(portal, SessionMessage::EntriesChosen { paths, cursor });
+        shell.session_message(portal, message(paths, cursor));
     }
 }
 
@@ -172,6 +189,7 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
     )
     .selection(shown_selection(session))
     .on_select(chosen(portal))
+    .on_menu_target(menu_target(portal))
     .on_activate(activated(portal))
     .on_shown(shown(portal))
     .on_sort(move |shell: &mut PortalShell, column| {
@@ -307,6 +325,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
     )
     .selection(shown_selection(session))
     .on_select(chosen(portal))
+    .on_menu_target(menu_target(portal))
     .on_activate(activated(portal))
     .on_shown(shown(portal))
 }
@@ -347,11 +366,7 @@ pub(super) fn entry_icon(
         .entry_thumbnail(entry)
         .and_then(|cached| shell.thumbnail(&cached.image_handle()));
     if let Some(thumbnail) = thumbnail {
-        let picture = tondo_ui::image(thumbnail)
-            .corner(Corner::Control)
-            .width(side)
-            .height(side)
-            .into();
+        let picture = tondo_ui::image(thumbnail).width(side).height(side).into();
         return shell.pictures.with_link_badge(picture, entry, side);
     }
     if entry.is_broken_symlink() {

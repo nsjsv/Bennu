@@ -353,6 +353,8 @@ pub(crate) struct UserConfig {
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     /// 智能文件夹：存下的 `f:` 写法，侧栏里点开就是这样一次搜索。
     pub(crate) smart_folders: Vec<String>,
+    /// 侧栏里各组、组里各项的先后：拖着换过的才记。
+    pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
     /// 最近一次搜索的范围记忆；打开下一个搜索工作区时恢复为默认档。
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
@@ -496,6 +498,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
+        sidebar_order: Default::default(),
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -565,6 +568,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
+        sidebar_order: Default::default(),
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,

@@ -93,6 +93,11 @@ impl X11Window {
             .chain(self.frame_timer)
     }
 
+    /// 窗口底现在真画成哪种。
+    pub(crate) fn backdrop(&self) -> Backdrop {
+        self.spec.backdrop.shown(self.state.unwrap_or_default())
+    }
+
     /// 内容（画布）多大，物理像素；X 窗口还要加上两边的外框。
     pub(crate) fn size(&self) -> (u32, u32) {
         let bounds = self.output.bounds();
@@ -472,7 +477,7 @@ impl Client {
             gc: top.gc,
             size: top.frame.outer,
             origin: (0, 0),
-            translucent: framed.is_some() || top.spec.backdrop != Backdrop::Opaque,
+            translucent: framed.is_some() || top.backdrop() != Backdrop::Opaque,
         };
         let sent =
             top.output

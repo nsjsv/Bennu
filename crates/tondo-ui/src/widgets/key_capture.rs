@@ -9,10 +9,10 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, FontWeight, KeyInput, Modifiers, Painter, PointerButton, Rect};
-use tondo::{Spring, SpringParams, TextLine};
+use tondo::{accesskit, Color, FontWeight, KeyInput, Modifiers, Painter, PointerButton};
+use tondo::{PointerShape, Rect, Spring, SpringParams, TextLine};
 
-use super::press::{Pressable, GLIDE, PRESS_REACH};
+use super::press::{hand, Pressable, GLIDE, PRESS_REACH};
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{Constraints, Extent};
@@ -334,6 +334,10 @@ impl<S: 'static> Widget<S> for KeyCapture<S> {
                 || !self.width.is_settled(),
             ..Animation::IDLE
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_press.is_some() && !self.recording)
     }
 
     fn focusable(&self) -> bool {

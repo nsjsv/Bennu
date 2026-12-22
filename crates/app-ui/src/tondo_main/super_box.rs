@@ -540,7 +540,6 @@ fn ended(when: Option<String>, end: &RunEnd) -> Element<MainShell> {
         panel.push(match shown.lines <= OUTPUT_LINES_WITHOUT_SCROLLING {
             true => output(shown.text.clone()),
             false => scroll(output(shown.text.clone()))
-                .background(Tone::Popover)
                 .height(OUTPUT_SCROLL_HEIGHT)
                 .into(),
         });

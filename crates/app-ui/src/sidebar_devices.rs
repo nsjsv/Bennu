@@ -108,6 +108,12 @@ impl SidebarDeviceState {
         true
     }
 
+    /// 正在挂上、卸下、解锁这个设备。
+    pub(crate) fn is_action_pending(&self, id: &StorageDeviceId) -> bool {
+        self.pending_action
+            .as_ref()
+            .is_some_and(|request| request.id == *id)
+    }
 }
 
 #[cfg(test)]

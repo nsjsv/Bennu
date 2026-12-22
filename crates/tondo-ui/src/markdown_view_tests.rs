@@ -12,8 +12,8 @@ use tondo::{
 use super::harness::Harness;
 use crate::markdown::Document;
 use crate::{
-    column, markdown, paragraph, scroll, space, table, Align, App, Element, Length, TextBlock,
-    Tone, WindowId, MAIN_WINDOW,
+    column, container, markdown, paragraph, scroll, space, table, Align, App, Element, Length,
+    TextBlock, Tone, WindowId, MAIN_WINDOW,
 };
 
 const SAMPLE: &str = "# Title\n\n\
@@ -30,9 +30,11 @@ struct Reader {
 
 impl App for Reader {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        scroll(column![markdown(Arc::clone(&self.document))].padding(16))
-            .background(Tone::Card)
-            .into()
+        container(scroll(
+            column![markdown(Arc::clone(&self.document))].padding(16),
+        ))
+        .background(Tone::Card)
+        .into()
     }
 }
 

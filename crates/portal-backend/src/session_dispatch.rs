@@ -278,7 +278,7 @@ pub(crate) fn handle_address_input_focus_checked(
     }
 }
 
-/// 剪贴板里能粘贴的：文件（看过是文件夹还是文件）、图片，别的（文字、空的、读不了）都算没有。
+/// 剪贴板里能粘贴的：文件（看过是文件夹还是文件）、图片；文字、空的算没有。
 async fn clipboard_offer(read: ClipboardBytes) -> ClipboardOffer {
     let content = read.and_then(|found| match found {
         Some((mime, bytes)) => {
@@ -303,10 +303,7 @@ async fn clipboard_offer(read: ClipboardBytes) -> ClipboardOffer {
             bytes: image.bytes.into(),
         },
         Ok(Some(DesktopClipboardContent::Text(_)) | None) => ClipboardOffer::Nothing,
-        Err(error) => {
-            tracing::warn!(%error, "选择窗读不了剪贴板");
-            ClipboardOffer::Nothing
-        }
+        Err(error) => ClipboardOffer::Unreadable(error),
     }
 }
 
@@ -322,7 +319,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn pasted_bytes_become_files_an_image_or_nothing() {
+    async fn pasted_bytes_become_files_an_image_nothing_or_the_reason() {
         let folder = tempfile::tempdir().expect("folder");
         let file = folder.path().join("a.txt");
         std::fs::write(&file, b"a").expect("write");
@@ -347,6 +344,9 @@ mod tests {
             "{image:?}"
         );
         assert!(matches!(text, ClipboardOffer::Nothing), "{text:?}");
-        assert!(matches!(failed, ClipboardOffer::Nothing), "{failed:?}");
+        assert!(
+            matches!(&failed, ClipboardOffer::Unreadable(problem) if problem == "gone"),
+            "{failed:?}"
+        );
     }
 }

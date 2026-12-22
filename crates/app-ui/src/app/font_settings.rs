@@ -69,7 +69,6 @@ impl FileBrowser {
         self.user_config.interface_text_size = text_size;
         self.persist_user_preferences_command()
     }
-
 }
 
 #[cfg(test)]

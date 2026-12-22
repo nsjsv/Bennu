@@ -3,10 +3,13 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, FontWeight, Painter, PointerButton, Rect, Spring, SpringParams, TextLine};
+use tondo::{
+    accesskit, FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams,
+    TextLine,
+};
 
 use super::jelly::{squeezed, JellySpan, BOUNCE};
-use super::press::{quantize, Pressable, GLIDE, PRESS_REACH};
+use super::press::{hand, quantize, Pressable, GLIDE, PRESS_REACH};
 use super::thumb;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -548,6 +551,10 @@ impl<S: 'static> Widget<S> for Choice<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.action.is_some())
     }
 
     fn focusable(&self) -> bool {

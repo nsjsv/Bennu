@@ -157,7 +157,11 @@ impl Toplevel {
     }
 
     /// 合成器配置了窗口：大小、最大化平铺（不画外框）、有没有焦点。窗口状态变了的话返回新的，要告诉应用。
-    pub(crate) fn configure(&mut self, configure: &WindowConfigure) -> Option<WindowState> {
+    pub(crate) fn configure(
+        &mut self,
+        configure: &WindowConfigure,
+        can_blur: bool,
+    ) -> Option<WindowState> {
         let (width, height) = self.scaling.logical_size();
         let width = configure.new_size.0.map_or(width, |value| value.get());
         let height = configure.new_size.1.map_or(height, |value| value.get());
@@ -179,8 +183,16 @@ impl Toplevel {
             can_minimize: can(WindowManagerCapabilities::MINIMIZE),
             can_fullscreen: can(WindowManagerCapabilities::FULLSCREEN),
             has_menu: can(WindowManagerCapabilities::WINDOW_MENU),
+            can_blur,
         };
         (self.state.replace(state) != Some(state)).then_some(state)
+    }
+
+    /// 合成器会不会模糊变了：配置过的窗口的新状态。
+    pub(crate) fn blur_changed(&mut self, can_blur: bool) -> Option<WindowState> {
+        let state = self.state.as_mut()?;
+        state.can_blur = can_blur;
+        Some(*state)
     }
 
     /// 收窗口时要从事件循环里拿掉的定时器。
@@ -189,6 +201,11 @@ impl Toplevel {
             .map(|(_, token)| token)
             .into_iter()
             .chain(self.retry)
+    }
+
+    /// 窗口底现在真画成哪种。
+    fn backdrop(&self) -> Backdrop {
+        self.spec.backdrop.shown(self.state.unwrap_or_default())
     }
 
     pub(crate) fn surface(&self) -> &WlSurface {
@@ -449,7 +466,7 @@ impl Client {
             return None;
         }
         let surface = top.window.wl_surface().clone();
-        let wanted = top.spec.backdrop;
+        let wanted = top.backdrop();
         let geometry = SurfaceGeometry {
             margin: top.decoration.margin(),
             content: top.scaling.logical_size(),

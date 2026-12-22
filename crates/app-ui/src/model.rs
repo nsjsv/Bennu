@@ -377,6 +377,8 @@ pub(crate) enum Message {
     ListColumnsResizeChosen(Vec<(ListColumnKind, f32)>),
     /// 分栏里一栏的列表认完的选中（Tondo 画的分栏）：哪一栏（它列的是哪个文件夹），选了它里面的哪些。
     ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
+    /// 在分栏的一栏里按了右键：菜单对着它里面的哪些（空白处是空的）。只标出来，不打开。
+    ColumnMenuTargeted(BrowserPaneId, PathBuf, ListSelection),
     /// 文件放到了这里（Tondo 画的窗口）：拖进来的 `file://` 地址原样，和是不是自己窗口里拖出来的。
     FilesDropped(FileDropTarget, Vec<String>, tondo::DragOrigin),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
@@ -393,6 +395,8 @@ pub(crate) enum Message {
     EntryHoverCleared(BrowserPaneId, PathBuf),
     SidebarBookmarkAddRequested(PathBuf),
     SidebarBookmarkDeleteRequested(PathBuf),
+    /// 侧栏里拖着换了先后。
+    SidebarArranged(crate::app::SidebarArrangement),
     /// 侧栏里点了一个智能文件夹（它存的 `f:` 写法）。
     SmartFolderOpened(String),
     SmartFolderRemoved(String),

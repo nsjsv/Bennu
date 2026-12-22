@@ -4,10 +4,10 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Key, Painter, PointerButton, Rect, Spring, SpringParams};
+use tondo::{Key, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
 use super::jelly::{squeezed, JellySpan};
-use super::press::{quantize, Pressable};
+use super::press::{hand, quantize, Pressable};
 use super::thumb;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -287,6 +287,10 @@ impl<S: 'static> Widget<S> for Slider<S> {
                 _ => Status::Ignored,
             },
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.action.is_some())
     }
 
     fn focusable(&self) -> bool {

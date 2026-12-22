@@ -283,6 +283,9 @@ impl FileBrowser {
             Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
                 self.choose_column_selection(pane_id, directory, chosen)
             }
+            Message::ColumnMenuTargeted(pane_id, directory, target) => {
+                self.mark_in_column(pane_id, directory, target)
+            }
             Message::ListSortColumnChosen(pane_id, column) => {
                 self.activate_pane(pane_id);
                 self.select_list_sort_column(pane_id, column)
@@ -314,6 +317,7 @@ impl FileBrowser {
             }
             Message::SidebarBookmarkAddRequested(path) => self.add_sidebar_bookmark(path),
             Message::SidebarBookmarkDeleteRequested(path) => self.delete_sidebar_bookmark(path),
+            Message::SidebarArranged(arrangement) => self.arrange_sidebar(arrangement),
             Message::SmartFolderOpened(query) => self.open_smart_folder(&query),
             Message::SmartFolderRemoved(query) => self.remove_smart_folder(&query),
             Message::RightDock(message) => self.handle_right_dock_message(message),

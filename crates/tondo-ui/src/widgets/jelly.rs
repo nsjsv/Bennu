@@ -1,7 +1,7 @@
 //! 果冻似的动作（2026-12-12 用户选了「全套 Q 弹」，又嫌不明显，加大了）：移动的东西两头各一个弹簧，
 //! 往哪边走哪头领着、跟得紧，后头那头软、跟不上，所以走的时候拉长；到了领头的冲过头，后头的追上来
-//! 把它挤短，再弹回原长停住。弹出的东西宽和高各一个弹簧，从小一点弹到原大，冲过头、两个方向错开着
-//! 晃一下再落回。
+//! 把它挤短，再弹回原长停住。扯下来的东西（框尾巴上的确定按钮）宽和高各一个弹簧，冲过头、两个方向错开着
+//! 晃一下再落回。弹出的东西（菜单、对话框）不走这里（[`super::appear`]）。
 
 use tondo::{Spring, SpringParams};
 
@@ -40,13 +40,13 @@ pub(crate) const BOUNCE: SpringParams = SpringParams {
     damping_ratio: 0.683,
     rest: 0.001,
 };
-/// 弹出时宽度的弹簧：冲过头 16%，从 0.88 弹到原大时大出约 2%。
+/// 宽度的弹簧：冲过头 16%，从 0.88 弹到原大时大出约 2%。
 const POP_WIDTH: SpringParams = SpringParams {
     stiffness: 600.0,
     damping_ratio: 0.6391,
     rest: REST,
 };
-/// 弹出时高度的弹簧：比宽度慢一点、软一点（冲过头 20%），两个方向错开着晃，才像果冻。
+/// 高度的弹簧：比宽度慢一点、软一点（冲过头 20%），两个方向错开着晃，才像果冻。
 const POP_HEIGHT: SpringParams = SpringParams {
     stiffness: 390.0,
     damping_ratio: 0.5941,
@@ -55,10 +55,6 @@ const POP_HEIGHT: SpringParams = SpringParams {
 /// 慢慢滑时领头、后头的硬度：大约三分之一秒走完。
 const DRIFT_LEAD_STIFFNESS: f64 = 300.0;
 const DRIFT_TRAIL_STIFFNESS: f64 = 120.0;
-/// 弹出的东西从这么大开始。
-const POP_FROM: f64 = 0.88;
-/// 收起时缩回到多大。
-const POP_OUT: f64 = 0.96;
 
 /// 在一条轴上占的一段（选中块的上下边、圆钮的左右边），单位取被移动的东西自己的长度（第几行、第几段、
 /// 圆钮和它走的距离差不多长的开关）；不是的用 [`JellySpan::set_own_length`] 说明自己多长。
@@ -195,21 +191,13 @@ pub(crate) fn squeezed(thickness: f32, length: f32) -> f32 {
     (thickness * (thickness / length).sqrt()).clamp(0.75 * thickness, 1.2 * thickness)
 }
 
-/// 弹出来的东西（菜单、提示）宽和高各缩放多少。
+/// 扯下来的东西（确定按钮）宽和高各缩放多少。
 pub(crate) struct JellyPop {
     width: Spring,
     height: Spring,
 }
 
 impl JellyPop {
-    /// 藏着：停在弹出前那么小。
-    pub(crate) fn hidden() -> Self {
-        Self {
-            width: Spring::new(POP_FROM, POP_WIDTH),
-            height: Spring::new(POP_FROM, POP_HEIGHT),
-        }
-    }
-
     /// 被拉成宽 `width`、高 `height` 倍时松了手：接着调 [`Self::grow`] 弹回原大，两个方向错开着晃（从输入框尾巴上
     /// 扯下来的确定按钮）。都是 1 就是停在原大。
     pub(crate) fn released(width: f64, height: f64) -> Self {
@@ -219,20 +207,9 @@ impl JellyPop {
         }
     }
 
-    /// 弹到原大；还没缩完又要出来的接着现在的样子长回去。
     pub(crate) fn grow(&mut self) {
-        self.width.retune(POP_WIDTH);
-        self.height.retune(POP_HEIGHT);
         self.width.set_target(1.0);
         self.height.set_target(1.0);
-    }
-
-    /// 收起：跟着淡出一起快快地缩回一点。
-    pub(crate) fn shrink(&mut self) {
-        for spring in [&mut self.width, &mut self.height] {
-            spring.retune(SpringParams::FADE_OUT);
-            spring.set_target(POP_OUT);
-        }
     }
 
     pub(crate) fn step(&mut self, seconds: f64) {
@@ -368,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_pop_overshoots_with_width_and_height_out_of_step_and_settles_at_full_size() {
-        let mut pop = JellyPop::hidden();
+        let mut pop = JellyPop::released(0.88, 0.88);
         pop.grow();
         let (mut widest, mut tallest, mut apart): (f32, f32, f32) = (0.0, 0.0, 0.0);
         for _ in 0..240 {

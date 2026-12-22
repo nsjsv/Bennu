@@ -4,7 +4,7 @@
 use tondo::{blur_reach, Frost, Painter, Rect};
 
 use crate::element::Element;
-use crate::theme::{Corner, Tone};
+use crate::theme::Corner;
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Change, LayoutCx, PaintCx, Widget};
 
@@ -14,22 +14,17 @@ const SIGMA: f32 = 10.0;
 /// 「弄得更透一些」。
 const TINT: f32 = 0.5;
 
-pub(crate) struct Glass {
-    /// 滚动区的底色（`None` 是窗口底）。
-    tone: Option<Tone>,
-}
+struct Glass;
 
-/// 垫在 `content` 底下、横着占满给它的宽度的一块玻璃，盖的是 `tone` 那种底色。
-pub(crate) fn glass<S: 'static>(tone: Option<Tone>, content: Element<S>) -> Element<S> {
-    Element::with_children(Glass { tone }, vec![content])
+/// 垫在 `content` 底下、横着占满给它的宽度的一块玻璃，盖的是滚动区的底色。
+pub(crate) fn glass<S: 'static>(content: Element<S>) -> Element<S> {
+    Element::with_children(Glass, vec![content])
 }
 
 impl<S: 'static> Widget<S> for Glass {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: Glass = newer(newer_widget);
-        let change = Change::paint_if(&self.tone, &incoming.tone);
-        self.tone = incoming.tone;
-        change
+        let Glass = newer(newer_widget);
+        Change::NONE
     }
 
     /// 钉在滚动区顶上，不跟着内容滚。
@@ -45,10 +40,7 @@ impl<S: 'static> Widget<S> for Glass {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let color = self
-            .tone
-            .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
-        let frost = Frost::new(cx.px(SIGMA)).tint(color.with_alpha(color.a * TINT));
+        let frost = Frost::new(cx.px(SIGMA)).tint(cx.ground, TINT);
         painter.blur_behind(cx.bounds, 0.0, frost);
         // 顶栏里的按钮被悬停底包着时画在玻璃上面；滚到底下的内容的悬停底不进这里（`Widget::scroll_view`）。
         cx.paint_glow(painter, Corner::Square);

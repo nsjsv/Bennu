@@ -164,41 +164,6 @@ fn bubbles_of(harness: &Harness<Toolbar>, index: usize) -> usize {
 }
 
 #[test]
-fn once_a_tooltip_is_up_the_next_one_shows_almost_at_once() {
-    let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
-    harness.settle();
-    let (first, second) = (
-        center(bounds_of(&harness, 2)),
-        center(bounds_of(&harness, 3)),
-    );
-    let hover = |harness: &mut Harness<Toolbar>, (x, y): (f64, f64)| {
-        harness.send(InputEvent::PointerMoved { x, y });
-        harness
-            .runtime
-            .next_wakeup(MAIN_WINDOW)
-            .expect("等着出提示")
-            - harness.now
-    };
-    assert!(hover(&mut harness, first) >= Duration::from_millis(500));
-    harness.wait_for_wakeup();
-    harness.settle();
-    assert_eq!(bubbles_of(&harness, 2), 1);
-    // 亮着时换到下一个：几乎马上出。
-    assert!(hover(&mut harness, second) <= Duration::from_millis(60));
-    harness.wait_for_wakeup();
-    harness.settle();
-    assert_eq!((bubbles_of(&harness, 2), bubbles_of(&harness, 3)), (0, 1));
-    // 都离开，过了半秒多再来：又得等半秒。
-    harness.send(InputEvent::PointerMoved {
-        x: 5.0,
-        y: f64::from(HEIGHT) - 5.0,
-    });
-    harness.settle();
-    harness.now += Duration::from_millis(600);
-    assert!(hover(&mut harness, first) >= Duration::from_millis(500));
-}
-
-#[test]
 fn a_notice_rises_lingers_and_offers_its_action() {
     let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
     harness.settle();
@@ -255,7 +220,33 @@ fn a_tooltip_also_shows_for_the_keyboard_focus() {
     harness.settle();
     assert_eq!(bubbles(&harness), 1);
     harness.send(tab);
+    let wake = harness
+        .runtime
+        .next_wakeup(MAIN_WINDOW)
+        .expect("等着出提示");
+    assert!(
+        wake >= harness.now + Duration::from_millis(500),
+        "「删除」的也要等够"
+    );
     harness.settle();
     assert_eq!(bubbles(&harness), 0, "焦点挪到「删除」上，「新建」的收起");
-    assert_eq!(bubbles_of(&harness, 3), 1, "挨个看着，「删除」的接着就出来");
+}
+
+#[test]
+fn a_tooltip_waits_just_as_long_right_after_another_one() {
+    let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let (x, y) = center(bounds_of(&harness, 2));
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.settle();
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(bubbles(&harness), 1);
+    let (x, y) = center(bounds_of(&harness, 3));
+    harness.send(InputEvent::PointerMoved { x, y });
+    let wake = harness
+        .runtime
+        .next_wakeup(MAIN_WINDOW)
+        .expect("等着出提示");
+    assert!(wake >= harness.now + Duration::from_millis(500));
 }

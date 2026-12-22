@@ -3,14 +3,14 @@
 
 use tondo::PointerShape;
 
+use super::content::Content;
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{newer, Change, Children, LayoutCx, Widget};
 
 pub struct WithPointer<S: 'static> {
     shape: PointerShape,
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
 }
 
 /// 指针在 `content` 上时是 `shape` 的样子。
@@ -20,8 +20,7 @@ pub fn with_pointer<S: 'static>(
 ) -> WithPointer<S> {
     WithPointer {
         shape,
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
     }
 }
 
@@ -40,13 +39,11 @@ impl<S: 'static> Widget<S> for WithPointer<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

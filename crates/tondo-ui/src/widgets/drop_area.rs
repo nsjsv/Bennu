@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use tondo::{DragOrigin, Painter, Spring, SpringParams, Transfer, TransferKinds};
 
+use super::content::Content;
 use super::list::glow::paint_drop_target;
 use super::press::quantize;
 use crate::element::Element;
@@ -28,8 +29,7 @@ type RestAction<S> = Rc<dyn Fn(&mut S)>;
 const REST: Duration = Duration::from_millis(500);
 
 pub struct DropArea<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     on_drop: DropAction<S>,
     /// 拖着文件停在上面时整块亮起来，按这个圆角（[`DropArea::lit`]）；不亮是 `None`。
     lit: Option<Corner>,
@@ -48,8 +48,7 @@ pub fn drop_area<S: 'static>(
     on_drop: impl Fn(&mut S, Vec<String>, DragOrigin) + 'static,
 ) -> DropArea<S> {
     DropArea {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
         on_drop: Rc::new(on_drop),
         lit: None,
         shown: Spring::new(0.0, SpringParams::FADE),
@@ -127,13 +126,11 @@ impl<S: 'static> Widget<S> for DropArea<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

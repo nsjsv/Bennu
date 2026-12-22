@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Painter, PointerButton, Rect, Transfer};
+use tondo::{accesskit, Painter, PointerButton, PointerShape, Rect, Transfer};
 
-use super::press::Pressable;
+use super::content::Content;
+use super::press::{hand, Pressable};
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -22,8 +23,7 @@ const DRAG_THRESHOLD: f64 = 6.0;
 
 pub struct Item<S: 'static> {
     /// 新描述带来的内容，交给树以后就空了。
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     on_press: Option<Action<S>>,
     on_ctrl_press: Option<Action<S>>,
     on_middle_press: Option<Action<S>>,
@@ -37,8 +37,7 @@ pub struct Item<S: 'static> {
 /// 把 `content` 变成能点的一行。按下（不等松开）就调 `on_press`：选文件要跟手。
 pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
     Item {
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
         on_press: None,
         on_ctrl_press: None,
         on_middle_press: None,
@@ -85,13 +84,11 @@ impl<S: 'static> Widget<S> for Item<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -188,6 +185,10 @@ impl<S: 'static> Widget<S> for Item<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_press.is_some() || self.on_middle_press.is_some())
     }
 
     fn focusable(&self) -> bool {

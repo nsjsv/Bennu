@@ -4,7 +4,8 @@ use tondo::{Application, InputEvent, PointerShape};
 
 use super::harness::Harness;
 use crate::{
-    column, fill, space, text_input, with_pointer, App, Element, Handle, WindowId, MAIN_WINDOW,
+    button, column, fill, list, space, text, text_input, with_pointer, App, Element, Handle,
+    WindowId, MAIN_WINDOW,
 };
 
 struct Busy {
@@ -66,4 +67,51 @@ fn an_area_shows_the_shape_the_app_picks_and_inner_controls_keep_theirs() {
         harness.runtime.pointer_shape(MAIN_WINDOW),
         PointerShape::Text
     );
+}
+
+/// 能点的和点不了的按钮、一个五行的列表（第三行只给人看）。
+struct Clickables;
+
+impl App for Clickables {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![
+            button("能点").on_press(|_: &mut Clickables| {}),
+            button("点不了"),
+            list(5, 30.0, |_: &Clickables, index| text(format!("{index}"))
+                .into())
+            .on_select(|_: &mut Clickables, _| {})
+            .inert([2])
+            .height(200),
+        ]
+        .into()
+    }
+}
+
+#[test]
+fn whatever_can_be_clicked_shows_the_hand_and_nothing_else_does() {
+    let mut harness = Harness::new(Clickables, 300, 400);
+    harness.settle();
+    let buttons = harness
+        .runtime
+        .bounds_of::<crate::Button<Clickables>>(MAIN_WINDOW);
+    let list = harness
+        .runtime
+        .bounds_of::<crate::List<Clickables>>(MAIN_WINDOW)[0];
+    let mut shape_at = |x: i32, y: i32| {
+        harness.send(InputEvent::PointerMoved {
+            x: f64::from(x),
+            y: f64::from(y),
+        });
+        harness.runtime.pointer_shape(MAIN_WINDOW)
+    };
+    let mut over_button = |index: usize| {
+        let button = buttons[index];
+        shape_at(button.x + 5, button.y + button.height / 2)
+    };
+    assert_eq!(over_button(0), PointerShape::Pointer);
+    assert_eq!(over_button(1), PointerShape::Default, "点不了的");
+    let mut over_row = |row: i32| shape_at(list.x + 20, list.y + 30 * row + 15);
+    assert_eq!(over_row(1), PointerShape::Pointer);
+    assert_eq!(over_row(2), PointerShape::Default, "只给人看的一行");
+    assert_eq!(over_row(5), PointerShape::Default, "列表下面空着的地方");
 }

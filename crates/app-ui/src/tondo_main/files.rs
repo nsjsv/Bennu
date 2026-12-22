@@ -31,7 +31,7 @@ use crate::model::{
     Message,
 };
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
-use crate::transfer_placeholder_view::{ItemKeys, ListRowLayout, ListTransferRow};
+use crate::transfer_placeholder_view::{ItemKey, ItemKeys, ListRowLayout, ListTransferRow};
 use crate::transfer_placeholders::TransferPlaceholder;
 use crate::visible_entries::VisibleEntryStatusRow;
 
@@ -71,15 +71,15 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
     };
     let list = list
         .focused(pane == browser.active_pane_id() && files_take_keys(shell))
-        .on_focus(pane_focused(pane))
-        .background(Tone::Card);
+        .on_focus(pane_focused(pane));
     // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
     let place = (
         tab.id,
         std::mem::discriminant(&tab.location),
         tab.location.directory().map(Path::to_path_buf),
     );
-    let area: Element<MainShell> = context_menu(list, menu::file_menu).into();
+    let area: Element<MainShell> =
+        context_menu(list, menu::file_menu(tab.current_directory())).into();
     // 文件能放进这里：真实的文件夹，或者回收站（扔进去）。搜索结果、网络位置不是放东西的地方。
     let target = match &tab.location {
         BrowserLocation::Directory(directory) => Some(FileDropTarget::Directory(directory.clone())),
@@ -163,12 +163,16 @@ fn carried<'p>(paths: impl Iterator<Item = &'p Path>) -> Transfer {
     Transfer::Files(uris.lines().map(str::to_owned).collect())
 }
 
-/// 列表认完的选中，换成交给状态机的样子。
-pub(super) fn chosen(selection: &Selection) -> ListSelection {
-    ListSelection {
-        ranges: selection.ranges().to_vec(),
-        anchor: selection.anchor(),
-        cursor: selection.cursor(),
+/// 列表认完的那几个（选中的、右键菜单对着的），换成状态机的样子包进 `message` 交给它。
+pub(super) fn chosen(
+    message: impl Fn(ListSelection) -> Message,
+) -> impl Fn(&mut MainShell, Selection) {
+    move |shell, selection| {
+        shell.dispatch(message(ListSelection {
+            ranges: selection.ranges().to_vec(),
+            anchor: selection.anchor(),
+            cursor: selection.cursor(),
+        }))
     }
 }
 
@@ -372,15 +376,15 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     .header_menu(move |shell: &MainShell| column_menu(shell, pane));
     let keys = Rc::new(ItemKeys::new(Rc::clone(&items), view));
     let positions = Rc::clone(&keys);
+    let rows_chosen = move |rows| Message::ListSelectionChosen(pane, rows);
     let list = list
         .order(
             move |item| keys.key(item),
             move |key| positions.position(key),
         )
         .selection(selection_shown(browser.list_selection(pane)))
-        .on_select(move |shell: &mut MainShell, selection: Selection| {
-            shell.dispatch(Message::ListSelectionChosen(pane, chosen(&selection)));
-        })
+        .on_select(chosen(rows_chosen))
+        .on_menu_target(chosen(rows_chosen))
         .on_activate({
             let items = Rc::clone(&items);
             move |shell: &mut MainShell, item| {
@@ -614,6 +618,7 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let (key_entries, position_entries) = (entries.clone(), entries.clone());
     let (opened_entries, pointed_entries, folder_entries) =
         (entries.clone(), entries.clone(), entries.clone());
+    let cells_chosen = move |cells| Message::GridSelectionChosen(pane, cells);
     let grid = grid(
         entries.len(),
         (edge + 28.0, icon_side + 64.0),
@@ -641,18 +646,19 @@ fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             entry_marks::faded_entry(shell, entry, cell.into())
         },
     )
+    // 和详细列表用同一种键：两种看法之间切换时认得出是同一个条目，从原来的地方滑过去。
     .order(
-        move |item| key_entries[keys.entry(item)].path().to_path_buf(),
-        move |path: &PathBuf| {
-            position_entries
+        move |item| ItemKey::Entry(key_entries[keys.entry(item)].path().to_path_buf()),
+        move |key| match key {
+            ItemKey::Entry(path) => position_entries
                 .position(path)
-                .map(|entry| positions.item(entry))
+                .map(|entry| positions.item(entry)),
+            ItemKey::Placeholder(_) | ItemKey::Status(_) => None,
         },
     )
     .selection(selection_shown(browser.grid_selection_in(pane, &items)))
-    .on_select(move |shell: &mut MainShell, selection: Selection| {
-        shell.dispatch(Message::GridSelectionChosen(pane, chosen(&selection)));
-    })
+    .on_select(chosen(cells_chosen))
+    .on_menu_target(chosen(cells_chosen))
     .on_activate(move |shell: &mut MainShell, item| {
         shell.dispatch(opening(&opened_entries[opened.entry(item)]));
     })
@@ -756,11 +762,7 @@ pub(super) fn entry_icon(
         .ready_for_entry(entry, edge)
         .and_then(|ready| shell.thumbnail(ready));
     let picture = match thumbnail {
-        Some(thumbnail) => tondo_ui::image(thumbnail)
-            .corner(Corner::Control)
-            .width(side)
-            .height(side)
-            .into(),
+        Some(thumbnail) => tondo_ui::image(thumbnail).width(side).height(side).into(),
         None => shell.pictures.styled_entry_icon(
             file_entry_icon(browser.user_config().file_icon_style, entry),
             entry.folder_style(),

@@ -15,6 +15,7 @@ use crate::widget::{
 use crate::widgets::context_menu::context_menu;
 use crate::widgets::jelly::BOUNCE;
 use crate::widgets::menu_item::MenuItem;
+use crate::widgets::press::hand;
 use crate::widgets::scroller::Scroller;
 use crate::widgets::text::text;
 
@@ -77,14 +78,13 @@ impl<S: 'static> Table<S> {
         change
     }
 
-    pub(super) fn header(&self, background: Option<Tone>) -> Element<S> {
+    pub(super) fn header(&self) -> Element<S> {
         let header = Element::new(Header {
             columns: self.columns.clone(),
             sort: self.sort,
             on_sort: self.on_sort.clone(),
             on_resize: self.on_resize.clone(),
             on_resized: self.on_resized.clone(),
-            background,
             shown: Rc::from([]),
             menu_opens: self.menu.is_some(),
         });
@@ -102,7 +102,6 @@ struct Header<S: 'static> {
     on_sort: Option<SortAction<S>>,
     on_resize: Option<ResizeAction<S>>,
     on_resized: Option<ResizeAction<S>>,
-    background: Option<Tone>,
     /// 上次排版各列排出来多宽（逻辑像素）：给各条缝，拖的时候按它报。重新描述时列没变就不重排，
     /// 得留着。
     shown: Rc<[f32]>,
@@ -113,14 +112,12 @@ struct Header<S: 'static> {
 impl<S: 'static> Widget<S> for Header<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Header<S> = newer(newer_widget);
-        let change = Change::layout_if(&self.columns, &incoming.columns)
-            | Change::paint_if(&self.background, &incoming.background);
+        let change = Change::layout_if(&self.columns, &incoming.columns);
         self.columns = incoming.columns;
         self.sort = incoming.sort;
         self.on_sort = incoming.on_sort;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
-        self.background = incoming.background;
         self.menu_opens = incoming.menu_opens;
         change
     }
@@ -175,10 +172,7 @@ impl<S: 'static> Widget<S> for Header<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let color = self
-            .background
-            .map_or(cx.window, |tone| cx.theme.palette.tone(tone));
-        painter.fill_rect(cx.bounds, color);
+        painter.clear(cx.bounds, cx.ground);
     }
 
     fn pinned(&self) -> bool {
@@ -390,6 +384,10 @@ impl<S: 'static> Widget<S> for Title<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_sort.is_some())
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

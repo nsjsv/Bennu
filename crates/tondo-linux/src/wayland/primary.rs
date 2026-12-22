@@ -21,7 +21,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1;
 
 use super::window::Client;
-use crate::transfer::{decode, encode, mimes, pick};
+use crate::transfer::{decode, encode, mimes, pick, requested};
 
 pub(crate) struct Primary {
     manager: Option<PrimarySelectionManagerState>,
@@ -112,10 +112,12 @@ impl PrimarySelectionSourceHandler for Client {
         pipe: WritePipe,
     ) {
         let bytes = match &self.transfers.primary.selected {
-            Some((own, transfer)) if own.inner() == source => encode(transfer, &mime),
-            _ => return,
+            Some((own, transfer)) if own.inner() == source => requested(transfer, &mime),
+            _ => None,
         };
-        self.write_pipe(pipe, bytes);
+        if let Some(bytes) = bytes {
+            self.write_pipe(pipe, bytes);
+        }
     }
 
     fn cancelled(

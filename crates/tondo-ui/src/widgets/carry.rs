@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::content::Content;
 use super::layout::{Stack, StackProps};
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
@@ -110,18 +111,14 @@ impl<S: 'static> Widget<S> for DropRowWidget<S> {
 /// 指针穿过 `content`：点到、悬停、拖着经过的都是它底下的，或者包着它的那一层。跟着指针走的影子用（不然拖着
 /// 它的时候指针底下永远是它自己）；编辑工具栏时栏上的项也用，按下去的是外面拖它的那一层，不是按钮本身。
 pub fn see_through<S: 'static>(content: impl Into<Element<S>>) -> Element<S> {
-    let content = content.into();
-    let content_frame = content.widget.frame();
     Element::new(SeeThrough {
-        content: Some(content),
-        content_frame,
+        content: Content::new(content),
     })
 }
 
-/// 照里面那个占地方（占满的还是占满）。建的时候就记下：外面再包的手势要照它占地方。
+/// 照里面那个占地方（占满的还是占满）。
 struct SeeThrough<S: 'static> {
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
 }
 
 impl<S: 'static> Widget<S> for SeeThrough<S> {
@@ -131,19 +128,17 @@ impl<S: 'static> Widget<S> for SeeThrough<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: SeeThrough<S> = newer(newer_widget);
-        let change = Change::layout_if(&self.content_frame, &incoming.content_frame);
+        let change = Change::layout_if(&self.content.frame(), &incoming.content.frame());
         self.content = incoming.content;
-        self.content_frame = incoming.content_frame;
         change
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn passes_pointer(&self) -> bool {

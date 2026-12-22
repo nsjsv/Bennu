@@ -22,7 +22,7 @@ use bennu_theme::virtual_range::VirtualRange;
 
 #[path = "list_row_items.rs"]
 mod items;
-pub(crate) use items::ItemKeys;
+pub(crate) use items::{ItemKey, ItemKeys};
 
 /// 列表的一行：真实条目行、展开状态行、传输占位行与组头行交错。
 ///

@@ -201,3 +201,26 @@ fn pressing_the_anchor_of_an_open_popover_lets_the_anchor_close_it() {
     press(&mut harness, at);
     assert!(!harness.runtime.app().open, "再按一下收起");
 }
+
+/// 收起时面板还在淡掉：里面的输入框已经不拿按键，淡完就没了。
+#[test]
+fn a_closing_popover_fades_out_and_no_longer_takes_typing() {
+    let mut harness = Harness::new(Sizes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let fields = |harness: &Harness<Sizes>| {
+        harness
+            .runtime
+            .bounds_of::<crate::TextInput<Sizes>>(MAIN_WINDOW)
+            .len()
+    };
+    harness.change(|app| app.open = true);
+    harness.settle();
+    typed(&mut harness, Key::Other, Some("1"));
+    assert_eq!(harness.runtime.app().min, "1");
+    harness.change(|app| app.open = false);
+    harness.frame();
+    assert_eq!(fields(&harness), 2, "还在淡掉");
+    typed(&mut harness, Key::Other, Some("2"));
+    assert_eq!(harness.runtime.app().min, "1");
+    assert_eq!(fields(&harness), 0, "淡完拿掉");
+}

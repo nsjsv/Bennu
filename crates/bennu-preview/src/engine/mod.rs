@@ -150,10 +150,7 @@ pub enum PreviewAcceptance {
 impl PreviewEngine {
     /// 初始预览窗口尺寸由宿主传入（尺寸常量归各宿主的窗口管理层），
     /// 窗口身份（应用 id/图标）同为宿主进程属性一并注入。
-    pub fn new(
-        config: PreviewEngineConfig,
-        initial_preview_size: PreviewSize,
-    ) -> Self {
+    pub fn new(config: PreviewEngineConfig, initial_preview_size: PreviewSize) -> Self {
         Self {
             config,
             preview: None,

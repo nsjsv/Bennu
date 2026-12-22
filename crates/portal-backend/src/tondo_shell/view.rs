@@ -38,12 +38,12 @@ pub(super) fn picker_window(
         .height(fill()),
         footer::footer(shell, portal, session),
     ])
-    .background(Tone::Card)
+    .background(Tone::Sheet)
     .width(fill())
     .height(fill());
     let sheet = dropped_files(portal, sheet);
-    let (rail, margin, background) = match shell.daemon.look.sidebar_style {
-        SidebarStyle::Embedded => (rail(shell, portal, session, state), 0.0, Tone::Window),
+    let (rail, margin) = match shell.daemon.look.sidebar_style {
+        SidebarStyle::Embedded => (rail(shell, portal, session, state), 0.0),
         SidebarStyle::Floating => (
             container(
                 container(rail(shell, portal, session, state))
@@ -54,28 +54,23 @@ pub(super) fn picker_window(
                     .height(fill()),
             )
             .padding(FLOATING_MARGIN)
+            .background(Tone::Sheet)
             .width(fill())
             .height(fill())
             .into(),
             FLOATING_MARGIN * 2.0,
-            Tone::Card,
         ),
     };
-    container(
-        split(Axis::Horizontal, rail, sheet)
-            .at(session.sidebar_width() + margin)
-            .min(MIN_SIDEBAR + margin, MIN_CONTENT)
-            .max(MAX_SIDEBAR + margin)
-            .on_resize(move |shell: &mut PortalShell, at| {
-                if let Some(session) = shell.daemon.windows.get_mut(&portal) {
-                    session.set_sidebar_width(at - margin);
-                }
-            }),
-    )
-    .background(background)
-    .width(fill())
-    .height(fill())
-    .into()
+    split(Axis::Horizontal, rail, sheet)
+        .at(session.sidebar_width() + margin)
+        .min(MIN_SIDEBAR + margin, MIN_CONTENT)
+        .max(MAX_SIDEBAR + margin)
+        .on_resize(move |shell: &mut PortalShell, at| {
+            if let Some(session) = shell.daemon.windows.get_mut(&portal) {
+                session.set_sidebar_width(at - margin);
+            }
+        })
+        .into()
 }
 
 /// 侧栏：顶上一条和顶栏一样高（左边的窗口按钮、对话框标题），下面是位置。

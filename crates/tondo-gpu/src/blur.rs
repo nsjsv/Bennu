@@ -17,6 +17,7 @@ pub(crate) struct BlurInstance {
     area: [i32; 4],
     params: [u32; 4],
     tint: [u32; 4],
+    keep: u32,
 }
 
 const DOWNSAMPLE: u32 = 0;
@@ -79,7 +80,7 @@ impl BlurPipeline {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+        const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
             0 => Float32x4,
             1 => Float32x2,
             2 => Float32x2,
@@ -87,6 +88,7 @@ impl BlurPipeline {
             4 => Sint32x4,
             5 => Uint32x4,
             6 => Uint32x4,
+            7 => Uint32,
         ];
         let instances = wgpu::VertexBufferLayout {
             array_stride: size_of::<BlurInstance>() as u64,
@@ -128,7 +130,7 @@ impl BlurPipeline {
         }
     }
 
-    /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开、盖上 `tint`，只改、只取 `clip` 里的。八遍的实例
+    /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开、留下 `keep`/255 加上 `tint`，只改、只取 `clip` 里的。八遍的实例
     /// 加到 `instances` 后面。什么都碰不到的没有。
     pub(crate) fn plan(
         &mut self,
@@ -136,7 +138,7 @@ impl BlurPipeline {
         instances: &mut Vec<BlurInstance>,
         canvas: &CanvasTextures,
         (rect, shape, plan): (Rect, Shape, BlurPlan),
-        tint: [u8; 4],
+        (tint, keep): ([u8; 4], u8),
         clip: Rect,
     ) -> Option<BlurWork> {
         let write = rect.intersect(clip);
@@ -161,6 +163,7 @@ impl BlurPipeline {
             params: [kind, amount, size.0, size.1],
             // 画布的字节是 B、G、R、A，着色器读出来是 RGBA。
             tint: [tint[2], tint[1], tint[0], tint[3]].map(u32::from),
+            keep: u32::from(keep),
         };
         let first = instances.len() as u32;
         instances.push(pass(small_bounds, small_target, DOWNSAMPLE, factor as u32));

@@ -21,6 +21,12 @@ pub(crate) enum SessionMessage {
         paths: Vec<PathBuf>,
         cursor: Option<PathBuf>,
     },
+    /// 按了右键：菜单对着这些（空白处是空的），`lane` 是分栏里的哪一栏。只标出来，不打开，也不拿它当保存的名字。
+    MenuTargeted {
+        lane: Option<usize>,
+        paths: Vec<PathBuf>,
+        cursor: Option<PathBuf>,
+    },
     /// Tondo 版的右键菜单点了一项：对着此刻的选中做（`selection_menu_items`）。
     SelectionActionChosen(super::context_menu::MenuAction),
     /// 改名小框：改字、提交、取消，和改的结果。

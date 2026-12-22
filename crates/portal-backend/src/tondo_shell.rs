@@ -23,7 +23,7 @@ use bennu_tondo::Pictures;
 use bennu_ui_types::window;
 use futures::channel::oneshot;
 use futures::StreamExt;
-use tondo::{KeyInput, Transfer};
+use tondo::{Backdrop, KeyInput, Transfer};
 use tondo_ui::{
     Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Parent, Theme, Window,
     WindowId, WindowState,
@@ -408,7 +408,8 @@ impl App for PortalShell {
             .iter()
             .filter_map(|(portal, session)| {
                 let id = *self.windows.ids.get(portal)?;
-                let mut window = Window::new(id, session.window_title());
+                let mut window =
+                    Window::new(id, session.window_title()).backdrop(Backdrop::Blurred);
                 if let Some(size) = self.windows.opened_size.get(&id) {
                     window.size = *size;
                 }

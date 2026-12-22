@@ -10,14 +10,14 @@ use std::hash::Hash;
 
 use tondo::{Rect, Spring, SpringParams};
 
+use super::content::Content;
 use crate::element::{hash_key, Element, Key};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{newer, Animation, Change, Children, LayoutCx, Widget};
 
 pub struct Morph<S: 'static> {
     tag: Key,
-    content: Option<Element<S>>,
-    content_frame: Frame,
+    content: Content<S>,
     flight: Option<Flight>,
 }
 
@@ -31,8 +31,7 @@ struct Flight {
 pub fn morph<S: 'static>(tag: impl Hash, content: impl Into<Element<S>>) -> Morph<S> {
     Morph {
         tag: hash_key(&tag),
-        content: Some(content.into()),
-        content_frame: Frame::default(),
+        content: Content::new(content),
         flight: None,
     }
 }
@@ -62,13 +61,11 @@ impl<S: 'static> Widget<S> for Morph<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let content = self.content.take().expect("每份新描述都带着内容");
-        self.content_frame = content.widget.frame();
-        Children::New(vec![content])
+        Children::New(vec![self.content.take()])
     }
 
     fn frame(&self) -> Frame {
-        self.content_frame
+        self.content.frame()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

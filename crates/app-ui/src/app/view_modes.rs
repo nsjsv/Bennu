@@ -42,9 +42,7 @@ impl FileBrowser {
         self.user_config.file_grouping = mode;
         self.hovered_grouping_rail_pane = None;
         self.clamp_visible_pane_viewports();
-        Task::batch([
-            self.persist_user_preferences_command(),
-        ])
+        Task::batch([self.persist_user_preferences_command()])
     }
 
     pub(super) fn select_browser_view_mode(

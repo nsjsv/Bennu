@@ -8,9 +8,9 @@ use file_core::TagColor;
 use tondo::Color;
 use tondo_ui::{Dot, Palette, Theme};
 
-/// 选中的淡底里混多少强调色：深色底上要多一点才看得出。
-const ACCENT_SOFT_DARK: f32 = 0.22;
-const ACCENT_SOFT_LIGHT: f32 = 0.16;
+/// 选中的淡底里混多少强调色：再少就和悬停的那一层分不出。
+const ACCENT_SOFT_DARK: f32 = 0.24;
+const ACCENT_SOFT_LIGHT: f32 = 0.26;
 
 /// 用户现在的配色：`roles` 是这套配色按现在的深浅铺开的颜色，`preset` 是选的哪一套。
 pub fn of(roles: &UiColorRoles, preset: ColorSchemePreset) -> Theme {

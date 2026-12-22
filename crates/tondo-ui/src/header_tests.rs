@@ -10,8 +10,8 @@ use tondo::{InputEvent, Key, KeyInput, Modifiers, Painter, Rect};
 use super::harness::Harness;
 use crate::widgets::scroller::Thumb;
 use crate::{
-    button, column, fill, row, scroll, text, Align, App, Button, Change, Constraints, Element,
-    Extent, Frame, LayoutCx, PaintCx, Tone, Widget, WindowId, MAIN_WINDOW,
+    button, column, container, fill, row, scroll, text, Align, App, Button, Change, Constraints,
+    Element, Extent, Frame, LayoutCx, PaintCx, Tone, Widget, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 360;
@@ -45,8 +45,7 @@ impl App for Notes {
         .align(Align::Center)
         .width(fill())
         .height(HEADER as f32);
-        let page = scroll(column(posts.collect()).gap(6.0).padding(10))
-            .header(header)
+        let page = container(scroll(column(posts.collect()).gap(6.0).padding(10)).header(header))
             .background(Tone::Card);
         Element::with_children(
             Counted {

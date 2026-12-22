@@ -56,7 +56,7 @@ impl App for Looks {
         ]
         .gap(8.0)
         .padding(12);
-        row![side, scroll(page).background(Tone::Card)].into()
+        row![side, container(scroll(page)).background(Tone::Card)].into()
     }
 
     fn theme(&self) -> Theme {

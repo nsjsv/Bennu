@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bennu_ui_types::Point;
 use super::{BrowserPaneId, FileDropHitTestBounds, SidebarBookmarkDropSlot};
+use bennu_ui_types::Point;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct FileDragGestureId(pub(crate) u64);

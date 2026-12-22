@@ -170,7 +170,7 @@ impl Client {
     /// 哪里不透明、哪里模糊后面，最小多大（含外框）。
     pub(crate) fn announce_frame(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
         let top = &self.windows[index];
-        let (margin, content, backdrop) = (top.frame.margin, top.size(), top.spec.backdrop);
+        let (margin, content, backdrop) = (top.frame.margin, top.size(), top.backdrop());
         let min_size = self.physical(top.spec.min_size);
         let wanted = Some(Announced {
             margin,

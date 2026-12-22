@@ -287,7 +287,7 @@ fn faded_groups_and_backdrop_blur_match_the_cpu() {
             painter.blur_behind(
                 Rect::new(120, 30, 120, 60),
                 14.0,
-                Frost::new(9.0).tint(Color::hex(0xf8f8f6).with_alpha(0.5)),
+                Frost::new(9.0).tint(Color::hex(0xf8f8f6).with_alpha(0.9), 0.5),
             );
             painter.faded(Rect::new(130, 40, 60, 30), 0.8, |inside| {
                 inside.fill_rect(Rect::new(130, 40, 60, 30), Color::hex(0x06d6a0));

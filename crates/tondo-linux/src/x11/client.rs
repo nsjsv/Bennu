@@ -121,6 +121,7 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         last_press: (0, 0),
         wm_shows_menu: false,
         wm_knows_frames: false,
+        can_blur: false,
         startup_id: startup_id(),
         launches: Launches::default(),
         access_events,
@@ -145,6 +146,7 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         .unwrap_or_default();
     client.wm_shows_menu = supported.contains(&client.atoms._GTK_SHOW_WINDOW_MENU);
     client.wm_knows_frames = supported.contains(&client.atoms._GTK_FRAME_EXTENTS);
+    client.can_blur = client.compositor_blurs();
     client.sync_windows();
     client.after_event();
     while !client.exit {
@@ -197,6 +199,8 @@ pub(crate) struct Client {
     pub(crate) wm_shows_menu: bool,
     /// 窗口管理器认 `_GTK_FRAME_EXTENTS`（阴影那一圈不算窗口）：不认的不画阴影。
     pub(crate) wm_knows_frames: bool,
+    /// 混合器会模糊窗口后面（[`Client::compositor_blurs`]）。
+    pub(crate) can_blur: bool,
     /// 程序自己启动时的启动通知编号，还没用在第一个窗口上。
     startup_id: Option<String>,
     /// 应用要开的别的程序，给过令牌的。
@@ -233,6 +237,12 @@ impl Client {
             &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )?;
         Ok(())
+    }
+
+    /// 混合器会不会模糊窗口后面：会的在根窗口上挂着这个属性（里面是空的），关了特效就摘掉。
+    fn compositor_blurs(&self) -> bool {
+        self.atom_list(self.root, self.atoms._KDE_NET_WM_BLUR_BEHIND_REGION)
+            .is_some()
     }
 
     /// 照应用现在报的建、收窗口，标题、最小尺寸、窗口底跟着改；窗口一个都不报、也没有托盘图标了就退出。
@@ -522,6 +532,14 @@ impl Client {
     fn property_changed(&mut self, event: x11rb::protocol::xproto::PropertyNotifyEvent) {
         if [self.atoms._NET_WM_STATE, self.atoms._NET_WM_ALLOWED_ACTIONS].contains(&event.atom) {
             self.refresh_window_state(event.window);
+            return;
+        }
+        if event.window == self.root && event.atom == self.atoms._KDE_NET_WM_BLUR_BEHIND_REGION {
+            self.can_blur = self.compositor_blurs();
+            let windows: Vec<_> = self.windows.iter().map(|top| top.xid).collect();
+            for window in windows {
+                self.refresh_window_state(window);
+            }
             return;
         }
         if event.window != self.root || event.atom != self.atoms.RESOURCE_MANAGER {

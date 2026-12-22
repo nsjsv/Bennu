@@ -553,7 +553,6 @@ fn footer_view(app: &WindowsApp, footer: &Footer) -> Item {
         .align(Align::Center),
     )
     .padding(Edges::symmetric(10.0, SHEET_INSET - ROW_INSET))
-    .background(Tone::Window)
     .width(tondo_ui::fill())
     .into()
 }

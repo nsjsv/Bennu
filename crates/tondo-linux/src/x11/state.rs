@@ -51,6 +51,7 @@ impl Client {
             can_minimize: can(atoms._NET_WM_ACTION_MINIMIZE),
             can_fullscreen: can(atoms._NET_WM_ACTION_FULLSCREEN),
             has_menu: self.wm_shows_menu,
+            can_blur: self.can_blur,
         };
         if self.windows[index].state.replace(state) != Some(state) {
             // 最大化、全屏时贴满，不画外框；没在用时阴影淡一些。

@@ -50,7 +50,7 @@ pub(super) const SHEET_INSET: f32 = 36.0;
 /// 一页：顶上浮着 `header` 那一条（标题、按钮），下面一组组往下排，长了能滚、从那一条的毛玻璃底下过。字离纸的
 /// 左右两边一样远（扣掉行的缩进、右边滚动条那一条）。
 pub(super) fn sheet(header: Item, groups: Vec<Item>) -> Item {
-    tondo_ui::scroll(
+    let page = tondo_ui::scroll(
         column(groups)
             .gap(GROUP_GAP)
             .padding(Edges {
@@ -61,10 +61,12 @@ pub(super) fn sheet(header: Item, groups: Vec<Item>) -> Item {
             })
             .width(tondo_ui::fill()),
     )
-    .header(header)
-    .background(Tone::Card)
-    .height(tondo_ui::fill())
-    .into()
+    .header(header);
+    container(page)
+        .background(Tone::Sheet)
+        .width(tondo_ui::fill())
+        .height(tondo_ui::fill())
+        .into()
 }
 
 /// 一组：可以没有小标题（页里头一组常常不用）。

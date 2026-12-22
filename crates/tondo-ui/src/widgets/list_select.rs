@@ -1,6 +1,7 @@
 //! 列表、网格怎么选：点只选它；Ctrl 点切换它；Shift 点从连选起点
 //! 连到它，Ctrl+Shift 点把这段加上；按在已经选中的一个上先不动（好拖走好几个），松开时没拖才只选它；
-//! 按在空白处清空，拖开就拉框（[`super::marquee`]）；右键先选上点到的，再交给外面的右键菜单。
+//! 按在空白处清空，拖开就拉框（[`super::marquee`]）；右键不算选，菜单对着哪几项另外交
+//! （[`List::on_menu_target`]）。
 
 use std::rc::Rc;
 
@@ -41,6 +42,21 @@ impl<S: 'static> List<S> {
         self
     }
 
+    /// 点、Ctrl 点、Shift 点、框选、方向键改了选中时做什么：应用存下来，下次描述用 `.selection` 带回来。
+    /// 不给就是不能选，点击照常交给行里的内容。
+    pub fn on_select(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
+        self.on_select = Some(Rc::new(action));
+        self
+    }
+
+    /// 右键按下时菜单对着的那几项：按在选中的一个上是选中的全部，按在别的一项上是它一个，按在空白处是空的。
+    /// 每按一次都交，菜单本身由外面包着的右键菜单出。和 [`List::on_select`] 分开：选中了就打开的列表（分栏、
+    /// 文件夹树）右键不能打开。不给就不理右键。
+    pub fn on_menu_target(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
+        self.on_menu_target = Some(Rc::new(action));
+        self
+    }
+
     pub(super) fn is_inert(&self, index: usize) -> bool {
         self.inert.binary_search(&index).is_ok()
     }
@@ -59,18 +75,20 @@ impl<S: 'static> List<S> {
                 self.press(x, y, cx);
                 Status::Handled
             }
-            // 右键菜单按选中的东西出：先把点到的选上，菜单本身交给外面包着的右键菜单。
             Event::PointerPressed {
                 x,
                 y,
                 button: PointerButton::Secondary,
             } => {
-                match self.hit(cx, x, y) {
-                    Some(index) if !self.selection.contains(index) => {
-                        self.select(cx, Selection::only(index));
-                    }
-                    Some(_) => {}
-                    None => self.select(cx, Selection::default()),
+                if let Some(action) = self.on_menu_target.clone() {
+                    let target = match self.hit(cx, x, y) {
+                        Some(index) if self.selection.contains(index) => {
+                            self.selection.focused_on(index)
+                        }
+                        Some(index) => Selection::only(index),
+                        None => Selection::default(),
+                    };
+                    cx.update(|app| action(app, target));
                 }
                 Status::Ignored
             }

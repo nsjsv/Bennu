@@ -4,10 +4,10 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, FontWeight, Key, Painter, PointerButton, Rect, TextLine};
+use tondo::{accesskit, FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextLine};
 
 use super::icon::{draw_icon, Icon};
-use super::press::Pressable;
+use super::press::{hand, Pressable};
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
@@ -245,6 +245,10 @@ impl<S: 'static> Widget<S> for Mark<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(true)
     }
 
     fn focusable(&self) -> bool {

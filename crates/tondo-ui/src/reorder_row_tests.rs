@@ -1,7 +1,7 @@
 //! 能拖着换顺序的一排（标签条）：按下就选上、拖开才算、报从第几挪到第几、中键单独报、里面的关闭按钮照常点、
 //! 占满的平分剩下的宽。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{InputEvent, PointerButton};
+use tondo::{Application, InputEvent, PointerButton};
 
 use super::harness::Harness;
 use crate::{container, fill, icon_button, reorder_row, row, text, App, Element, Icon, WindowId};
@@ -98,6 +98,8 @@ fn pressing_a_tab_chooses_it_and_dragging_it_past_others_moves_it() {
     assert!(harness.runtime.app().moves.is_empty(), "拖着时不报");
     let lifted = harness.bounds_at(left_half(2) + 4.0, Y);
     assert_eq!(lifted.x, (left_half(2) + 4.0 - 10.0) as i32, "跟着指针");
+    let shape = harness.runtime.pointer_shape(crate::MAIN_WINDOW);
+    assert_eq!(shape, tondo::PointerShape::Grabbing);
     release(&mut harness, left_half(2) + 4.0, PointerButton::Primary);
     assert_eq!(harness.runtime.app().moves, vec![(0, 2)]);
     assert_eq!(harness.runtime.app().names, vec!["二", "三", "一", "四"]);

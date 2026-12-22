@@ -91,7 +91,9 @@ impl<S: 'static> Tree<S> {
             look.paint(painter, self.window, &shared.theme, 1.0);
         }
         if let Some(root) = self.root {
-            self.paint_node(root, painter, shared);
+            shared.on_ground(shared.window, |shared| {
+                self.paint_node(root, painter, shared)
+            });
         }
         self.paint_floats(painter, shared);
     }
@@ -115,7 +117,9 @@ impl<S: 'static> Tree<S> {
         if self.stored(float) {
             let window_scale = shared.scale;
             shared.scale = self.surface_scale(Surface::Popup(float));
-            shared.without_glow(|shared| self.paint_node(float, painter, shared));
+            shared.see_through(|shared| {
+                shared.without_glow(|shared| self.paint_node(float, painter, shared));
+            });
             shared.scale = window_scale;
         }
     }
@@ -139,7 +143,9 @@ impl<S: 'static> Tree<S> {
         }
         // 节点按窗口坐标画：画在一张窗口大的画布上（只有卡片那几行真用到内存），再裁下来。
         let mut scratch = Canvas::new(self.window.width as u32, self.window.height as u32);
-        shared.without_glow(|shared| self.paint_node(id, &mut scratch.painter(card), shared));
+        shared.see_through(|shared| {
+            shared.without_glow(|shared| self.paint_node(id, &mut scratch.painter(card), shared));
+        });
         let content = scratch.image(card);
         let margin = ((3.0 * DRAG_SHADOW_SIGMA + DRAG_SHADOW_OFFSET) * scale).ceil() as i32;
         let mut canvas = Canvas::new(
@@ -241,18 +247,29 @@ impl<S: 'static> Tree<S> {
 
     /// 从 `cover` 画起：它自己和子孙，再画每一层祖先里排在它后面的（盖在它上面的）。
     fn paint_from(&self, cover: NodeId, painter: &mut Painter, shared: &mut Shared) {
-        self.paint_node(cover, painter, shared);
+        shared.on_ground(self.ground_around(cover, shared), |shared| {
+            self.paint_node(cover, painter, shared);
+        });
         let mut child = cover;
         while let Some(parent) = self.parent(child) {
-            for sibling in self
-                .paint_order(parent)
-                .skip_while(|sibling| *sibling != child)
-                .skip(1)
-            {
-                self.paint_node(sibling, painter, shared);
-            }
+            shared.on_ground(self.ground_around(child, shared), |shared| {
+                for sibling in self
+                    .paint_order(parent)
+                    .skip_while(|sibling| *sibling != child)
+                    .skip(1)
+                {
+                    self.paint_node(sibling, painter, shared);
+                }
+            });
             child = parent;
         }
+    }
+
+    /// 节点垫在什么底上：最近的垫了底的祖先的，都没有就是窗口底。
+    fn ground_around(&self, id: NodeId, shared: &Shared) -> Color {
+        std::iter::successors(self.parent(id), |parent| self.parent(*parent))
+            .find_map(|ancestor| self.widget(ancestor).ground())
+            .map_or(shared.window, |tone| shared.ground_color(tone))
     }
 
     /// 摆在原地的子控件（不含浮层）按画的顺序：描述里的顺序，抬起来的挪到最后、盖在别的上面。
@@ -313,7 +330,7 @@ impl<S: 'static> Tree<S> {
         }
         if node.opacity < 1.0 {
             return painter.faded(node.extent, node.opacity, |faded| {
-                self.paint_whole(id, faded, shared);
+                shared.see_through(|shared| self.paint_whole(id, faded, shared));
             });
         }
         self.paint_whole(id, painter, shared);
@@ -330,13 +347,17 @@ impl<S: 'static> Tree<S> {
                 text: &mut shared.text,
                 theme: &shared.theme,
                 scale: shared.scale,
-                window: shared.window,
+                ground: shared.ground,
+                sheet: shared.sheet,
                 bounds: node.bounds,
                 underglow: shared.underglow,
             };
             widget.paint(&mut own, &mut cx);
         }
-        match widget.overflow() {
+        let ground = widget
+            .ground()
+            .map_or(shared.ground, |tone| shared.ground_color(tone));
+        shared.on_ground(ground, |shared| match widget.overflow() {
             Overflow::Visible => {
                 for child in self.paint_order(id) {
                     self.paint_node(child, painter, shared);
@@ -348,6 +369,6 @@ impl<S: 'static> Tree<S> {
                     self.paint_node(child, &mut inside, shared);
                 }
             }
-        }
+        });
     }
 }

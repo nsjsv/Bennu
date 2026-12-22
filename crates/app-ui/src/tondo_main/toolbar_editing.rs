@@ -360,9 +360,7 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
         .tone(Tone::Muted)
         .width(fill()),
         filter,
-        scroll(column(groups).gap(14.0).width(fill()))
-            .background(Tone::Popover)
-            .height(fill()),
+        scroll(column(groups).gap(14.0).width(fill())).height(fill()),
         row![reset, space(fill(), 0), done].align(Align::Center),
     ]
     .gap(12.0)
@@ -466,9 +464,7 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     column![
         text(tr!("Change Icon")).size(TextSize::Title),
         text(name).size(TextSize::Caption).tone(Tone::Muted),
-        scroll(wrap(choices).gap(6.0).line_gap(6.0))
-            .background(Tone::Popover)
-            .height(fill()),
+        scroll(wrap(choices).gap(6.0).line_gap(6.0)).height(fill()),
         row![
             button(tr!("Choose Picture…")).on_press(move |shell: &mut MainShell| {
                 editing_message(

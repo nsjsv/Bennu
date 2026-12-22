@@ -38,7 +38,6 @@ pub(super) fn shortcut_help(shell: &MainShell) -> Element<MainShell> {
         .gap(28.0)
         .width(fill()),
     )
-    .background(Tone::Popover)
     .height(Length::Shrink);
     container(
         column![text(tr!("Keyboard Shortcuts")).size(TextSize::Title), body]

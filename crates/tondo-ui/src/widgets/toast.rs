@@ -4,10 +4,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::accesskit::{self, Live, Node, Role};
-use tondo::{FontWeight, Painter, PointerButton, Rect, Spring, TextLine};
+use tondo::{FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, TextLine};
 
 use super::jelly::BOUNCE;
-use super::press::{quantize, GLIDE};
+use super::press::{hand, quantize, GLIDE};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     access_rect, newer, AccessCx, Animation, Change, Event, EventCx, Layer, LayoutCx, PaintCx,
@@ -37,6 +37,8 @@ pub struct Toast<S: 'static> {
     painted: i32,
     /// 这次显出来以后已经定了收起的时间。
     timed: bool,
+    /// 指针停在操作那几个字上。
+    over_action: bool,
 }
 
 /// 窗口底部的通知。`visible` 变成真时升上来，停 3 秒后调 `on_timeout`（应用在里面把它设回
@@ -52,6 +54,7 @@ pub fn toast<S: 'static>(message: impl Into<String>, visible: bool) -> Toast<S> 
         shown: Spring::new(shown, GLIDE),
         painted: quantize(shown),
         timed: false,
+        over_action: false,
     }
 }
 
@@ -86,6 +89,11 @@ impl<S: 'static> Toast<S> {
             width,
             bounds.height,
         ))
+    }
+
+    fn on_action(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> bool {
+        self.action_rect(cx.bounds(), cx.scale())
+            .is_some_and(|rect| rect.contains(x, y))
     }
 }
 
@@ -223,14 +231,16 @@ impl<S: 'static> Widget<S> for Toast<S> {
                 }
                 Status::Handled
             }
+            Event::PointerMoved { x, y } => {
+                self.over_action = self.on_action(cx, x, y);
+                Status::Ignored
+            }
             Event::PointerPressed {
                 x,
                 y,
                 button: PointerButton::Primary,
             } => {
-                let hit = self
-                    .action_rect(cx.bounds(), cx.scale())
-                    .is_some_and(|rect| rect.contains(x, y));
+                let hit = self.on_action(cx, x, y);
                 if let (true, Some((_, action))) = (hit, self.action.clone()) {
                     cx.update(|app| action(app));
                 }
@@ -238,6 +248,10 @@ impl<S: 'static> Widget<S> for Toast<S> {
             }
             _ => Status::Ignored,
         }
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.over_action)
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

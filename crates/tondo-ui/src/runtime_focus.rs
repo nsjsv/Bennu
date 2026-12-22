@@ -148,7 +148,6 @@ impl<A: App> Pane<A> {
         }
     }
 
-    /// 显着焦点的控件（悬停底挪到它上面）。
     /// 排完版以后：控件自己要露出一块的（[`crate::Change::REVEAL`]），滚到看得见。
     pub(super) fn reveal_asked(&mut self) {
         for id in self.tree.take_reveal_requests() {
@@ -162,6 +161,7 @@ impl<A: App> Pane<A> {
         }
     }
 
+    /// 显着焦点的控件（悬停底挪到它上面）。
     pub(super) fn shown_focus(&self) -> Option<NodeId> {
         self.focused.filter(|_| self.focus_shown)
     }

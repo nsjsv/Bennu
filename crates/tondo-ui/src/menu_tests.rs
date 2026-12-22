@@ -524,7 +524,7 @@ fn a_menu_on_a_screen_with_another_scale_is_laid_out_and_hit_at_that_scale() {
 }
 
 #[test]
-fn a_menu_pops_out_of_its_corner_and_lands_at_full_size() {
+fn a_menu_slides_down_into_place_without_changing_its_size() {
     let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
     harness.settle();
     harness.point_at(None, 60.0, 60.0);
@@ -535,33 +535,33 @@ fn a_menu_pops_out_of_its_corner_and_lands_at_full_size() {
     });
     harness.frame();
     let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
-    // 中间那一行上菜单的右边在哪：不透明度不到这一行最大值一半的地方（影子比菜单淡得多）。
-    let middle_row = |harness: &Harness<Desk>| -> Vec<u16> {
-        let y = menu.body.y + menu.body.height / 2;
-        (0..menu.size.width as i32)
-            .map(|x| u16::from(harness.popup_pixel(menu.id, x, y)[3]))
-            .collect()
-    };
-    let right_edge = |alphas: &[u16]| {
+    // 正中那一列上菜单从哪到哪：不透明度过了这一列最大值一半的地方（影子比菜单淡得多）。
+    let extent = |harness: &Harness<Desk>| -> (usize, usize) {
+        let x = menu.body.x + menu.body.width / 2;
+        let alphas: Vec<u16> = (0..menu.size.height as i32)
+            .map(|y| u16::from(harness.popup_pixel(menu.id, x, y)[3]))
+            .collect();
         let strongest = *alphas.iter().max().expect("有像素");
-        alphas
-            .iter()
-            .rposition(|alpha| alpha * 2 >= strongest)
-            .expect("画了菜单") as i32
+        let solid = |alpha: &u16| alpha * 2 >= strongest;
+        (
+            alphas.iter().position(solid).expect("画了菜单"),
+            alphas.iter().rposition(solid).expect("画了菜单"),
+        )
     };
-    // 淡入到看得清（最亮处过四分之一）时，整块还没长到原大。
-    while *middle_row(&harness).iter().max().expect("有像素") < 64 {
+    // 淡入到看得清（过四分之一）时还没滑到。
+    let middle = (
+        menu.body.x + menu.body.width / 2,
+        menu.body.y + menu.body.height / 2,
+    );
+    while harness.popup_pixel(menu.id, middle.0, middle.1)[3] < 64 {
         harness.frame();
     }
-    let first = right_edge(&middle_row(&harness));
+    let (first_top, first_bottom) = extent(&harness);
     harness.settle();
-    let landed = right_edge(&middle_row(&harness));
-    // 从左上角长出来：右边一开始差几个像素，落定时对上菜单本身的右边。
-    assert!(landed - first >= 3, "看得清时 {first}，落定 {landed}");
-    assert!(
-        (landed - (menu.body.right() - 1)).abs() <= 1,
-        "落定 {landed}"
-    );
+    let (top, bottom) = extent(&harness);
+    assert!(first_top < top, "从上面滑下来：{first_top}，落定 {top}");
+    assert_eq!(first_bottom - first_top, bottom - top, "一路都是原大");
+    assert_eq!(top as i32, menu.body.y);
 }
 
 /// 侧栏一项上按右键：弹出对着那一项的菜单（推出这个设备），点了对它做，菜单收起。

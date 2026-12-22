@@ -69,7 +69,7 @@ impl SettingsSnapshot {
         let body = self.page.view(app).key(std::mem::discriminant(&self.page));
         // 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（`pages`），切分类直接换。
         let sheet = container(pages(usize::from(self.subpage.is_some()), body))
-            .background(Tone::Card)
+            .background(Tone::Sheet)
             .width(tondo_ui::fill())
             .height(tondo_ui::fill());
         tondo_ui::column![

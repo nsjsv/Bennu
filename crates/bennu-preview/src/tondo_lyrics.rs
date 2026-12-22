@@ -5,11 +5,11 @@
 use std::marker::PhantomData;
 use std::time::Duration;
 
-use tondo::{FontWeight, ScrollDelta, Spring, SpringParams};
+use tondo::{FontWeight, PointerShape, ScrollDelta, Spring, SpringParams};
 use tondo_ui::{
-    fill, gestures, newer, paragraph, rich_paragraph, scroll, span, Align, Animation, Change,
-    Children, Constraints, Element, Event, EventCx, Extent, Frame, LayoutCx, Overflow, Status,
-    TextSize, Tone, Widget,
+    fill, gestures, newer, paragraph, rich_paragraph, scroll, span, with_pointer, Align, Animation,
+    Change, Children, Constraints, Element, Event, EventCx, Extent, Frame, LayoutCx, Overflow,
+    Status, TextSize, Tone, Widget,
 };
 
 use crate::audio_preview::{AudioLyrics, LyricLine};
@@ -74,11 +74,10 @@ fn synced<H: PreviewHost>(
             .width(fill())
             // 点一句是从那里放，不是选字。
             .selectable(false);
-            gestures(words)
-                .on_press(move |host: &mut H, _, _| {
-                    host.dispatch_preview(PreviewMessage::AudioLyricsLineSelected(index))
-                })
-                .into()
+            let line = gestures(words).on_press(move |host: &mut H, _, _| {
+                host.dispatch_preview(PreviewMessage::AudioLyricsLineSelected(index))
+            });
+            with_pointer(PointerShape::Pointer, line).into()
         })
         .collect();
     let focus = (!lines.is_empty()).then(|| {

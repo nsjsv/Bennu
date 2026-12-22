@@ -1,22 +1,27 @@
 //! 侧栏：常用位置、回收站、LocalSend 和收藏的设备，收藏，智能文件夹，标签（[`tags`]），网络，设备。选中的那一项就是
-//! 现在在哪；中键在新标签里开。
+//! 现在在哪；中键在新标签里开；组和组里的项都能拖着换先后。没挂上的设备、没连上的网络连接画得淡，停在上面说现在怎么样。
 
 use std::iter;
 use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
-use tondo_ui::{fill, icon_button, menu_item, nav, DragOrigin, Element, MenuItem};
+use file_search::TagFilter;
+use tondo_ui::{
+    fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, MenuItem, Nav, NavEntry,
+    Presence,
+};
 
 use super::files::folder_takes;
 use super::MainShell;
 use crate::app::network_neighborhood::NetworkNeighborhoodMessage;
+use crate::app::tags::TagMessage;
 use crate::app::transfer::{device_icon, TransferMessage};
-use crate::app::FileBrowser;
+use crate::app::{FileBrowser, SidebarArrangement};
 use crate::model::{BrowserLocation, FileDropTarget, Message, SidebarBookmarkDropSlot};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::view::location_icon_symbol;
-use bennu_sidebar::SidebarNetworkConnectionAction;
+use bennu_sidebar::{SidebarNetworkConnectionAction, SidebarSection, TRASH_KEY};
 
 #[path = "sidebar_tags.rs"]
 mod tags;
@@ -30,11 +35,52 @@ enum Place {
     LocalSendDevice(String),
     /// 存下的搜索（`f:` 的写法）。
     SmartFolder(String),
+    /// 标签树的一行：按 `filter` 找，`key` 是它的比较写法。
+    Tag {
+        filter: TagFilter,
+        key: String,
+    },
     Neighborhood,
     Connection(NetworkConnectionId),
     /// 连着、但没保存的网络位置（地址栏里连的、别的程序连的），按挂在哪认。
     Unsaved(PathBuf),
     Device(StorageDeviceId),
+}
+
+type Side = Nav<MainShell, Option<Place>>;
+type Entry = NavEntry<MainShell, Option<Place>>;
+
+/// 记先后时认得出这一项的键，同一组里不重。
+fn key(place: &Place) -> String {
+    match place {
+        Place::Folder(path) | Place::Unsaved(path) => path.to_string_lossy().into_owned(),
+        Place::Trash => TRASH_KEY.to_owned(),
+        Place::LocalSend => "local-send".to_owned(),
+        Place::LocalSendDevice(fingerprint) => format!("local-send:{fingerprint}"),
+        Place::SmartFolder(query) => query.clone(),
+        Place::Tag { key, .. } => key.clone(),
+        Place::Neighborhood => "neighborhood".to_owned(),
+        Place::Connection(id) => id.as_str().to_owned(),
+        Place::Device(id) => id.as_str().to_owned(),
+    }
+}
+
+/// `section` 组的几项照用户拖成的先后排。
+fn arranged(
+    browser: &FileBrowser,
+    section: SidebarSection,
+    entries: impl IntoIterator<Item = (Place, Entry)>,
+) -> Vec<Entry> {
+    let keyed = entries
+        .into_iter()
+        .map(|(place, entry)| (key(&place), entry))
+        .collect();
+    let order = &browser.user_config().sidebar_order;
+    order
+        .entries(section, keyed, |(key, _)| key)
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect()
 }
 
 /// 文件放到侧栏的一项上落在哪。
@@ -45,7 +91,7 @@ enum Landing {
 }
 
 /// 放到 `place` 上的文件落在哪：文件夹、回收站、发给 LocalSend；挂着的设备、网络连接是它挂在的地方，没挂上的、
-/// 智能文件夹、局域网放不进。
+/// 智能文件夹、标签、局域网放不进。
 fn landing(browser: &FileBrowser, place: &Place) -> Option<Landing> {
     match place {
         Place::Folder(path) | Place::Unsaved(path) => Some(Landing::Folder(path.clone())),
@@ -54,7 +100,7 @@ fn landing(browser: &FileBrowser, place: &Place) -> Option<Landing> {
         Place::LocalSendDevice(fingerprint) => Some(Landing::Send(
             FileDropTarget::LocalSendDevice(fingerprint.clone()),
         )),
-        Place::SmartFolder(_) | Place::Neighborhood => None,
+        Place::SmartFolder(_) | Place::Tag { .. } | Place::Neighborhood => None,
         Place::Connection(id) => browser
             .network_connections
             .entry(id)
@@ -70,74 +116,46 @@ fn landing(browser: &FileBrowser, place: &Place) -> Option<Landing> {
     }
 }
 
+/// 这一组现在画不画：智能文件夹、标签、设备一个都没有时不画。
+fn is_shown(browser: &FileBrowser, section: SidebarSection) -> bool {
+    match section {
+        SidebarSection::Places | SidebarSection::Favorites | SidebarSection::Network => true,
+        SidebarSection::SmartFolders => !browser.user_config().smart_folders.is_empty(),
+        SidebarSection::Tags => !browser.known_tags.is_empty(),
+        SidebarSection::Devices => {
+            let found = &browser.sidebar_devices;
+            !found.devices.is_empty() || !found.provider_failures.is_empty() || found.is_loading()
+        }
+    }
+}
+
 pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
-    let symbol = |symbol| shell.pictures.symbol(symbol);
-    let folders = |favorite: bool| {
-        browser
-            .sidebar_locations
-            .iter()
-            .filter(move |location| location.kind.is_user_favorite() == favorite)
-            .map(move |location| {
-                (
-                    location.display_label(),
-                    symbol(location_icon_symbol(location)),
-                    Some(Place::Folder(location.path.clone())),
-                )
-            })
-    };
-    let trash = (tr!("Trash"), symbol(IconSymbol::Trash), Some(Place::Trash));
-    let local_send = (
-        tr!("LocalSend"),
-        symbol(IconSymbol::Send),
-        Some(Place::LocalSend),
-    );
-    let favorite_devices = browser
-        .user_config()
-        .transfer_favorite_devices
-        .iter()
-        .map(|favorite| {
-            (
-                favorite.alias.clone(),
-                symbol(device_icon(favorite.device_type.as_deref())),
-                Some(Place::LocalSendDevice(favorite.fingerprint.clone())),
-            )
-        });
-    let first = folders(false)
-        .chain([trash, local_send])
-        .chain(favorite_devices);
-    // 收藏空着时侧栏不画它，自己拖着一个还没收藏的文件夹进了窗口才露出来，好有地方放。
-    let mut sidebar = nav(here(browser))
-        .section("", first)
-        .section(tr!("Favorites"), folders(true))
-        .inserts(
-            |shell: &MainShell, origin| {
-                origin == DragOrigin::ThisApp && shell.browser.own_drag_makes_favorite()
-            },
-            |shell: &mut MainShell, index, uris, origin| {
-                let slot = SidebarBookmarkDropSlot::Insert { index };
-                let target = FileDropTarget::SidebarBookmarkSlot(slot);
-                shell.dispatch(Message::FilesDropped(target, uris, origin));
-            },
-        );
-    // 一个都没有时不画这一组。
-    let smart_folders = &browser.user_config().smart_folders;
-    if !smart_folders.is_empty() {
-        sidebar = sidebar.section(
-            tr!("Smart Folders"),
-            smart_folders.iter().map(|query| {
-                (
-                    query.clone(),
-                    symbol(IconSymbol::Search),
-                    Some(Place::SmartFolder(query.clone())),
-                )
-            }),
-        );
+    let mut shown = browser.user_config().sidebar_order.sections();
+    shown.retain(|section| is_shown(browser, *section));
+    let mut sidebar = nav(here(browser));
+    for section in &shown {
+        sidebar = match section {
+            SidebarSection::Places => places(shell, sidebar),
+            SidebarSection::Favorites => favorites(shell, sidebar),
+            SidebarSection::SmartFolders => smart_folders(shell, sidebar),
+            SidebarSection::Tags => tags::tags(shell, sidebar),
+            SidebarSection::Network => network(shell, sidebar),
+            SidebarSection::Devices => devices(shell, sidebar),
+        };
     }
-    sidebar = tags::tags(shell, sidebar);
-    sidebar = network(shell, sidebar);
-    sidebar = devices(shell, sidebar);
+    let of_index = shown.clone();
     sidebar
+        .on_arrange_sections(move |shell: &mut MainShell, order| {
+            let order = order.into_iter().map(|index| shown[index]).collect();
+            shell.dispatch(Message::SidebarArranged(SidebarArrangement::Sections(
+                order,
+            )));
+        })
+        .on_arrange(move |shell: &mut MainShell, index, places| {
+            let arrangement = arrangement(of_index[index], places);
+            shell.dispatch(Message::SidebarArranged(arrangement));
+        })
         .on_select(|shell: &mut MainShell, place| {
             let message = match place.expect("侧栏里的每一项都是一个地方") {
                 Place::Folder(path) | Place::Unsaved(path) => Message::NavigateTo(path),
@@ -146,6 +164,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                     Message::Transfer(TransferMessage::LocalSendWindowRequested)
                 }
                 Place::SmartFolder(query) => Message::SmartFolderOpened(query),
+                Place::Tag { filter, .. } => Message::Tags(TagMessage::SidebarTagOpened(filter)),
                 Place::Neighborhood => Message::NetworkNeighborhood(
                     NetworkNeighborhoodMessage::Shown(NetworkNeighborhood::whole_network()),
                 ),
@@ -158,7 +177,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
         })
         .on_middle_press(|shell: &mut MainShell, place| {
             let pane = shell.browser.active_pane_id();
-            // LocalSend、智能文件夹、局域网中键不做什么（iced 版也是）。
+            // LocalSend、智能文件夹、标签、局域网中键不做什么（iced 版也是）。
             let message = match place.expect("侧栏里的每一项都是一个地方") {
                 Place::Folder(path) | Place::Unsaved(path) => {
                     Message::OpenDirectoryFromMiddleClick(pane, path)
@@ -171,6 +190,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                 Place::LocalSend
                 | Place::LocalSendDevice(_)
                 | Place::SmartFolder(_)
+                | Place::Tag { .. }
                 | Place::Neighborhood => return,
             };
             shell.dispatch(message);
@@ -198,42 +218,151 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 网络：小标题右边加一个连接，局域网，存下的连接，连着但没存的。一个连接都没有、读不出连着没有时下面一行灰字。
-fn network(
-    shell: &MainShell,
-    sidebar: tondo_ui::Nav<MainShell, Option<Place>>,
-) -> tondo_ui::Nav<MainShell, Option<Place>> {
+/// 松手时 `section` 组并排的几项换成了 `places` 的先后。
+fn arrangement(section: SidebarSection, places: Vec<Option<Place>>) -> SidebarArrangement {
+    let places = places.into_iter().flatten();
+    match section {
+        SidebarSection::Favorites => SidebarArrangement::Favorites(
+            places
+                .map(|place| match place {
+                    Place::Folder(path) => path,
+                    other => unreachable!("收藏里都是文件夹：{}", key(&other)),
+                })
+                .collect(),
+        ),
+        SidebarSection::SmartFolders => {
+            SidebarArrangement::SmartFolders(places.map(|place| key(&place)).collect())
+        }
+        SidebarSection::Places
+        | SidebarSection::Tags
+        | SidebarSection::Network
+        | SidebarSection::Devices => {
+            SidebarArrangement::Entries(section, places.map(|place| key(&place)).collect())
+        }
+    }
+}
+
+/// 一项：`place` 既是它的值，也拿来认它排在哪。
+fn entry(shell: &MainShell, label: String, symbol: IconSymbol, place: Place) -> (Place, Entry) {
+    let icon = shell.pictures.symbol(symbol);
+    (place.clone(), nav_entry(label, icon, Some(place)))
+}
+
+/// 常用位置里的文件夹：`favorite` 是收藏的，否则是主目录、下载这些。
+fn folders(shell: &MainShell, favorite: bool) -> impl Iterator<Item = (Place, Entry)> + '_ {
+    let locations = shell.browser.sidebar_locations.iter();
+    locations
+        .filter(move |location| location.kind.is_user_favorite() == favorite)
+        .map(move |location| {
+            entry(
+                shell,
+                location.display_label(),
+                location_icon_symbol(location),
+                Place::Folder(location.path.clone()),
+            )
+        })
+}
+
+fn places(shell: &MainShell, sidebar: Side) -> Side {
     let browser = &shell.browser;
-    let symbol = |symbol| shell.pictures.symbol(symbol);
+    let trash = entry(shell, tr!("Trash"), IconSymbol::Trash, Place::Trash);
+    let local_send = entry(shell, tr!("LocalSend"), IconSymbol::Send, Place::LocalSend);
+    let devices = browser.user_config().transfer_favorite_devices.iter();
+    let devices = devices.map(|favorite| {
+        entry(
+            shell,
+            favorite.alias.clone(),
+            device_icon(favorite.device_type.as_deref()),
+            Place::LocalSendDevice(favorite.fingerprint.clone()),
+        )
+    });
+    let all = folders(shell, false)
+        .chain([trash, local_send])
+        .chain(devices);
+    sidebar.section("", arranged(browser, SidebarSection::Places, all))
+}
+
+/// 收藏空着时侧栏不画它，自己拖着一个还没收藏的文件夹进了窗口才露出来，好有地方放。
+fn favorites(shell: &MainShell, sidebar: Side) -> Side {
+    sidebar
+        .section(
+            tr!("Favorites"),
+            folders(shell, true).map(|(_, entry)| entry),
+        )
+        .inserts(
+            |shell: &MainShell, origin| {
+                origin == DragOrigin::ThisApp && shell.browser.own_drag_makes_favorite()
+            },
+            |shell: &mut MainShell, index, uris, origin| {
+                let slot = SidebarBookmarkDropSlot::Insert { index };
+                let target = FileDropTarget::SidebarBookmarkSlot(slot);
+                shell.dispatch(Message::FilesDropped(target, uris, origin));
+            },
+        )
+}
+
+fn smart_folders(shell: &MainShell, sidebar: Side) -> Side {
+    let queries = shell.browser.user_config().smart_folders.iter();
+    let entries = queries.map(|query| {
+        let place = Place::SmartFolder(query.clone());
+        entry(shell, query.clone(), IconSymbol::Search, place).1
+    });
+    sidebar.section(tr!("Smart Folders"), entries)
+}
+
+/// 会挂上、卸下的一项（设备、网络连接）现在怎么样：正在弄的转圈，没挂上的画淡；停在上面说名字和 `status`。
+fn with_status(entry: Entry, label: &str, status: String, mounted: bool, pending: bool) -> Entry {
+    let (presence, status) = match (pending, mounted) {
+        (true, _) => (Presence::Busy, tr!("Working...")),
+        (false, true) => (Presence::Here, status),
+        (false, false) => (Presence::Away, status),
+    };
+    entry.presence(presence).hint(format!("{label} · {status}"))
+}
+
+/// 网络：小标题右边加一个连接，局域网，存下的连接，连着但没存的。一个连接都没有、读不出连着没有时下面一行灰字。
+fn network(shell: &MainShell, sidebar: Side) -> Side {
+    let browser = &shell.browser;
     let connections = &browser.network_connections;
-    let neighborhood = (
+    let neighborhood = entry(
+        shell,
         tr!("Local Network"),
-        symbol(IconSymbol::Network),
-        Some(Place::Neighborhood),
+        IconSymbol::Network,
+        Place::Neighborhood,
     );
     let saved = connections.entries.iter().map(|connection| {
-        (
-            connection.label(),
-            symbol(IconSymbol::Link),
-            Some(Place::Connection(connection.id().clone())),
-        )
+        let (id, label) = (connection.id(), connection.label());
+        let place = Place::Connection(id.clone());
+        let (place, entry) = entry(shell, label.clone(), IconSymbol::Link, place);
+        let entry = with_status(
+            entry,
+            &label,
+            connection.status_text(),
+            connection.mount_path().is_some(),
+            connections.pending_actions.contains(id),
+        );
+        (place, entry)
     });
     let unsaved = connections.unsaved.iter().map(|mounted| {
+        let place = Place::Unsaved(mounted.path.clone());
+        let (place, entry) = entry(shell, mounted.label.clone(), IconSymbol::Link, place);
+        let status = mounted.path.to_string_lossy().into_owned();
         (
-            mounted.label.clone(),
-            symbol(IconSymbol::Link),
-            Some(Place::Unsaved(mounted.path.clone())),
+            place,
+            with_status(entry, &mounted.label, status, true, false),
         )
     });
-    let add = icon_button(symbol(IconSymbol::Plus)).on_press(|shell: &mut MainShell| {
-        shell.dispatch(Message::NetworkConnection(
-            NetworkConnectionMessage::AddRequested,
-        ));
-    });
+    let add =
+        icon_button(shell.pictures.symbol(IconSymbol::Plus)).on_press(|shell: &mut MainShell| {
+            shell.dispatch(Message::NetworkConnection(
+                NetworkConnectionMessage::AddRequested,
+            ));
+        });
+    let all = iter::once(neighborhood).chain(saved).chain(unsaved);
     let sidebar = sidebar
         .section(
             tr!("Network"),
-            iter::once(neighborhood).chain(saved).chain(unsaved),
+            arranged(browser, SidebarSection::Network, all),
         )
         .section_action(add);
     if connections.entries.is_empty() && connections.unsaved.is_empty() {
@@ -245,28 +374,28 @@ fn network(
     }
 }
 
-/// 设备：没有设备、也不在读、也没有读不出的时候不画这一组；读不出来、还在读（一个都还没读到）时下面一行灰字。
-fn devices(
-    shell: &MainShell,
-    sidebar: tondo_ui::Nav<MainShell, Option<Place>>,
-) -> tondo_ui::Nav<MainShell, Option<Place>> {
+/// 设备：读不出来、还在读（一个都还没读到）时下面一行灰字。
+fn devices(shell: &MainShell, sidebar: Side) -> Side {
     let found = &shell.browser.sidebar_devices;
-    if found.devices.is_empty() && found.provider_failures.is_empty() && !found.is_loading() {
-        return sidebar;
-    }
+    let devices = found.devices.iter().map(|device| {
+        let icon = match device.locked {
+            true => IconSymbol::Lock,
+            false => IconSymbol::HardDrive,
+        };
+        let place = Place::Device(device.id.clone());
+        let (place, entry) = entry(shell, device.label.clone(), icon, place);
+        let entry = with_status(
+            entry,
+            &device.label,
+            device.status_text(),
+            device.is_mounted(),
+            found.is_action_pending(&device.id),
+        );
+        (place, entry)
+    });
     let sidebar = sidebar.section(
         tr!("Devices"),
-        found.devices.iter().map(|device| {
-            let icon = match device.locked {
-                true => IconSymbol::Lock,
-                false => IconSymbol::HardDrive,
-            };
-            (
-                device.label.clone(),
-                shell.pictures.symbol(icon),
-                Some(Place::Device(device.id.clone())),
-            )
-        }),
+        arranged(&shell.browser, SidebarSection::Devices, devices),
     );
     match device_failure(&found.provider_failures) {
         Some(failure) => sidebar.section_note(failure),
@@ -404,13 +533,14 @@ fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
             | Place::Trash
             | Place::LocalSend
             | Place::LocalSendDevice(_)
+            | Place::Tag { .. }
             | Place::Neighborhood,
         )
         | None => Vec::new(),
     }
 }
 
-/// 现在在哪：侧栏里没有这一处（别的文件夹、搜索结果、网络位置）时哪一项都不亮。
+/// 现在在哪：侧栏里没有这一处（别的文件夹、不是按一个标签找的搜索）时哪一项都不亮。
 fn here(browser: &FileBrowser) -> Option<Place> {
     if let Some(device) = browser
         .sidebar_devices
@@ -440,6 +570,68 @@ fn here(browser: &FileBrowser) -> Option<Place> {
         BrowserLocation::Directory(directory) => Some(Place::Folder(directory.clone())),
         BrowserLocation::Trash => Some(Place::Trash),
         BrowserLocation::Network(_) => Some(Place::Neighborhood),
-        BrowserLocation::Search(_) | BrowserLocation::Administrator(_) => None,
+        BrowserLocation::Search(_) => tags::searched_alone(browser),
+        BrowserLocation::Administrator(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tondo::{Application, Canvas, Damage, FrameContext, InputEvent, PointerButton, Size};
+    use tondo_ui::{Runtime, MAIN_WINDOW};
+
+    use super::*;
+    use crate::tondo_main::preview_window::tests::shell;
+
+    /// 在主窗口里把第二个智能文件夹拖到第一个上面：存下的先后跟着换。中间有没画的组（标签），也不会认错是哪一组。
+    #[test]
+    fn dragging_a_smart_folder_up_changes_the_saved_order() {
+        let mut shell = shell();
+        let mut config = crate::config::default_user_config();
+        config.smart_folders = vec!["甲".to_owned(), "乙".to_owned()];
+        shell.browser = FileBrowser::new(config).0;
+        let mut runtime = Runtime::new(shell);
+        let size = Size {
+            width: 1000,
+            height: 1400,
+        };
+        runtime.configure(MAIN_WINDOW, size, 1.0);
+        let mut canvas = Canvas::new(size.width, size.height);
+        let mut now = std::time::Instant::now();
+        let mut frame = |runtime: &mut Runtime<MainShell>| {
+            let context = FrameContext {
+                now,
+                previous_frame: std::time::Duration::ZERO,
+            };
+            runtime.paint(MAIN_WINDOW, context, &mut canvas, &mut Damage::default());
+            now += std::time::Duration::from_millis(16);
+        };
+        frame(&mut runtime);
+        // 小标题、项的高度和导航里的一样；收藏空着，不画。
+        let places = runtime.app().browser.sidebar_locations.len() as f64 + 2.0;
+        let side = runtime.bounds_of::<Nav<MainShell, Option<Place>>>(MAIN_WINDOW)[0];
+        let first = f64::from(side.y) + 4.0 + places * 42.0 + 10.0 + 30.0 + 20.0;
+        let (x, second) = (f64::from(side.x) + 60.0, first + 42.0);
+        let mut send = |runtime: &mut Runtime<MainShell>, event| {
+            runtime.input(MAIN_WINDOW, event, &mut Default::default());
+            frame(runtime);
+        };
+        let button = PointerButton::Primary;
+        send(&mut runtime, InputEvent::PointerMoved { x, y: second });
+        send(
+            &mut runtime,
+            InputEvent::PointerPressed {
+                x,
+                y: second,
+                button,
+            },
+        );
+        for y in [second - 20.0, first - 5.0] {
+            send(&mut runtime, InputEvent::PointerMoved { x, y });
+        }
+        let y = first - 5.0;
+        send(&mut runtime, InputEvent::PointerReleased { x, y, button });
+        let saved = &runtime.app().browser.user_config().smart_folders;
+        assert_eq!(*saved, ["乙", "甲"]);
     }
 }

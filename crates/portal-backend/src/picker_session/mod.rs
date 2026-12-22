@@ -372,6 +372,17 @@ impl PickerSession {
                 self.choose_entries(paths, cursor);
                 SessionEffect::None
             }
+            SessionMessage::MenuTargeted {
+                lane,
+                paths,
+                cursor,
+            } => {
+                if let Some(lane) = lane {
+                    self.focus_lane(lane);
+                }
+                self.mark_entries(paths, cursor.as_deref());
+                SessionEffect::None
+            }
             SessionMessage::SelectionActionChosen(action) => self.selection_action_chosen(action),
             SessionMessage::RenameNameChanged(name) => {
                 self.rename_name_changed(name);

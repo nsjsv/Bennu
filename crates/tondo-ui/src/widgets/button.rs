@@ -2,9 +2,9 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, FontWeight, Painter, PointerButton, Rect, TextLine};
+use tondo::{accesskit, Color, FontWeight, Painter, PointerButton, PointerShape, Rect, TextLine};
 
-use super::press::{Pressable, PRESS_REACH};
+use super::press::{hand, Pressable, PRESS_REACH};
 use crate::glow::Spot;
 use crate::theme::Theme;
 
@@ -239,6 +239,10 @@ impl<S: 'static> Widget<S> for Button<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         self.pressable.animate(seconds)
+    }
+
+    fn pointer_shape(&self) -> PointerShape {
+        hand(self.on_press.is_some() || self.on_middle_press.is_some())
     }
 
     fn focusable(&self) -> bool {

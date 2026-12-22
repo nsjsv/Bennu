@@ -781,16 +781,12 @@ pub(crate) fn info_card<H: PreviewHost>(rows: Vec<crate::info_overlay::InfoRow>)
         })
         .collect();
     container(
-        // 按内容高，放不下才滚；底色和卡片一样（滚动区挪像素时清成它自己的底色）。
-        container(
-            tondo_ui::scroll(column(lines).gap(4.0))
-                .height(Length::Hug)
-                .background(Tone::Popover),
-        )
-        .padding(INFO_PADDING)
-        .background(Tone::Popover)
-        .corner(Corner::Popover)
-        .max_width(INFO_MAX_WIDTH),
+        // 按内容高，放不下才滚。
+        container(tondo_ui::scroll(column(lines).gap(4.0)).height(Length::Hug))
+            .padding(INFO_PADDING)
+            .background(Tone::Popover)
+            .corner(Corner::Popover)
+            .max_width(INFO_MAX_WIDTH),
     )
     .padding(INFO_MARGIN)
     .align_x(Align::Start)

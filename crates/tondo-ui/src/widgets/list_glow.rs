@@ -12,19 +12,20 @@
 
 use std::ops::Range;
 
-use tondo::{Painter, Rect, Spring, SpringParams};
+use tondo::{Painter, PointerShape, Rect, Spring, SpringParams};
 
 use super::motion::Rearrangement;
 use super::List;
 use crate::element::{hash_key, Element};
+use crate::glow::LAYER;
 use crate::selection::Selection;
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Change, Children, LayoutCx, PaintCx, Widget};
 use crate::widgets::jelly::{JellySpan, BOUNCE};
+use crate::widgets::press::hand;
 
-/// 选中、悬停的底色画多浓（悬停按主题的状态层）；能放进去的那一项的边多粗（逻辑像素）。
-const HOVER_LAYER: f32 = 0.07;
+/// 能放进去的那一项的边多粗（逻辑像素）。
 const DROP_EDGE: f32 = 1.5;
 
 /// 一块底色画成什么样。
@@ -605,6 +606,12 @@ impl<S: 'static> List<S> {
         Some(target)
     }
 
+    /// 悬停那块亮着的那一项能选，指针是手形；空白处、滚动条、只给人看的项上是普通箭头。
+    pub(super) fn item_pointer(&self) -> PointerShape {
+        let item = self.glows.hovered.filter(|item| !self.is_inert(*item));
+        hand(self.on_select.is_some() && item.is_some() && !self.scroller.gutter_hovered())
+    }
+
     /// 内容里 `(x, y)`（物理像素）那一格是第几个条目：整格都算（悬停用；点中只算排了东西的那块）。
     pub(super) fn item_under(&self, (x, y): (f64, f64)) -> Option<usize> {
         let scale = f64::from(self.scroller.scale());
@@ -753,7 +760,7 @@ impl<S: 'static> Widget<S> for Glow {
             .with_alpha(palette.accent_soft.a * alpha);
         match self.shade {
             Shade::Hover => {
-                painter.fill_rounded_rect(rect, radius, palette.state_layer(HOVER_LAYER * alpha))
+                painter.fill_rounded_rect(rect, radius, palette.state_layer(LAYER * alpha))
             }
             Shade::Selected => painter.fill_rounded_rect(rect, radius, soft),
             Shade::Drop => paint_drop_target(painter, cx, rect, radius, alpha),

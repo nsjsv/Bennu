@@ -98,10 +98,7 @@ impl FileBrowser {
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         self.follow_terminal_panel_directory();
         self.prune_list_directory_summaries_to_live_roots();
-        Task::batch([
-            cancel_address_editing,
-            self.request_browser_session_save(),
-        ])
+        Task::batch([cancel_address_editing, self.request_browser_session_save()])
     }
 
     /// 后退或前进回到一次搜索：按记下的意图建一次新搜索并重搜。

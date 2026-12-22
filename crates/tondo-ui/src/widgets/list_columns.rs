@@ -20,6 +20,7 @@ pub struct Column {
     pub(crate) width: f32,
     pub(crate) align: Align,
     pub(crate) grow: bool,
+    pub(crate) branches: bool,
 }
 
 impl Column {
@@ -31,6 +32,7 @@ impl Column {
             width,
             align: Align::Start,
             grow: false,
+            branches: false,
         }
     }
 
@@ -46,6 +48,20 @@ impl Column {
         self.grow = true;
         self
     }
+
+    /// 能展开的列表（[`super::List::outline`]）里缩进和小箭头在这一列，换到第几列都跟着它。哪一列都没说时在第一列。
+    pub fn branches(mut self) -> Self {
+        self.branches = true;
+        self
+    }
+}
+
+/// 缩进和小箭头在第几列。
+pub(crate) fn branching(columns: &[Column]) -> usize {
+    columns
+        .iter()
+        .position(|column| column.branches)
+        .unwrap_or(0)
 }
 
 /// 按哪一列排的序。

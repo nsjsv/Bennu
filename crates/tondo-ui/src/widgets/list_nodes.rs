@@ -6,7 +6,7 @@ use std::ops::Range;
 use tondo::FontWeight;
 
 use super::cell::{cell, Entry, Fit, Mark};
-use super::columns::detail_row;
+use super::columns::{branching, detail_row};
 use super::motion::key_at;
 use super::{List, Rows};
 use crate::element::{hash_key, Element, Key};
@@ -28,10 +28,11 @@ impl<S: 'static> List<S> {
         let content = match &self.rows {
             Rows::Items(build) => twig(build(app, index)),
             Rows::Table(table) => {
+                let branching = branching(&table.columns);
                 let cells = (0..table.columns.len())
-                    .map(|column| match column {
-                        0 => twig((table.cell)(app, index, column)),
-                        _ => (table.cell)(app, index, column),
+                    .map(|column| match column == branching {
+                        true => twig((table.cell)(app, index, column)),
+                        false => (table.cell)(app, index, column),
                     })
                     .collect();
                 detail_row(table.columns.clone(), cells)

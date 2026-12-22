@@ -3,7 +3,7 @@
 
 use tondo::{Spring, SpringParams};
 
-use super::reorder::{nearest, DRAG_THRESHOLD};
+use super::reorder::DRAG_THRESHOLD;
 use crate::widget::Change;
 
 pub(super) struct Slide {
@@ -213,22 +213,22 @@ impl Slide {
         ((grab.at - grab.from) as f32).clamp(-start, end - start - length)
     }
 
-    /// 拖着的现在该落在第几个位置：放到第几个时它的开头离现在画的地方最近（[`nearest`]）。
+    /// 拖着的现在该落在第几个位置：盖住了旁边那个，盖住的有两个里短的那个的一半，就和它换。只看一半自己的话，很宽的
+    /// 那个（列表的名称列）要拖过它大半才换得过去。
     fn target(&self, grab: &Grab) -> usize {
-        let drawn = self.slots[grab.index].0 + self.dragged_offset(grab);
-        // 放到第 n 个时它的开头：前面 n 个（不算它自己）连同间隔多长。
-        let mut start = 0.0;
-        let mut slots = vec![(0, start)];
-        let rest = self
-            .slots
+        let (start, length) = self.slots[grab.index];
+        let start = start + self.dragged_offset(grab);
+        let end = start + length;
+        let half = |other: f32| other.min(length) / 2.0;
+        let before = self.slots[..grab.index]
             .iter()
-            .enumerate()
-            .filter(|(index, _)| *index != grab.index);
-        for (position, (_, (_, length))) in rest.enumerate() {
-            start += length + self.gap;
-            slots.push((position + 1, start));
-        }
-        nearest(slots, drawn)
+            .rposition(|(left, other)| start >= left + other - half(*other))
+            .map_or(0, |passed_by| passed_by + 1);
+        let after = self.slots[grab.index + 1..]
+            .iter()
+            .take_while(|(left, other)| end > left + half(*other))
+            .count();
+        before + after
     }
 
     /// 拖着第 `dragged` 个、它要落在 `target` 时，第 `index` 个该让开多远。
@@ -268,4 +268,26 @@ fn sliding_from(offset: f32) -> Spring {
     let mut shift = Spring::new(f64::from(offset), SpringParams::MOTION);
     shift.set_target(0.0);
     shift
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 窄的拖到很宽的旁边，盖住自己的一半就换；宽的拖到窄的旁边，盖住窄的一半就换。
+    #[test]
+    fn a_neighbour_gives_way_once_half_of_the_shorter_one_is_covered() {
+        let dragged = |from: usize, by: f64| {
+            let mut slide = Slide::new();
+            slide.lay([1000.0, 100.0], 0.0);
+            slide.press(from, 500.0);
+            slide.drag(500.0 + by, 1.0);
+            slide.release()
+        };
+        let moved = |from, to| Some(Released::Moved { from, to });
+        assert_eq!(dragged(1, -45.0), Some(Released::Returned));
+        assert_eq!(dragged(1, -55.0), moved(1, 0));
+        assert_eq!(dragged(0, 45.0), Some(Released::Returned));
+        assert_eq!(dragged(0, 55.0), moved(0, 1));
+    }
 }

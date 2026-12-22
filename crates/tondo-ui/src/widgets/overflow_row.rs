@@ -1,6 +1,6 @@
-//! 放不下时把按钮收进「更多」的一排（工具栏）：占剩下的先缩到各自的下限；还不够，能收的从末尾起一个个收进最后面的
-//! 「更多」，点它弹出收了的那些；收完还不够，能裁的从末尾起变窄。收了哪些只有排版时知道，菜单打开时按那一份列。
-//! 宽是零的项（没话说的状态、压没了的弹性空白）不占间隔。
+//! 放不下时把按钮收进「更多」的一排（工具栏）：占剩下的、能缩的先缩到各自的下限；还不够，能收的从末尾起一个个收进
+//! 最后面的「更多」，点它弹出收了的那些；收完还不够，能裁的从末尾起变窄，最后占剩下的也缩过下限：不压到旁边的东西上。
+//! 收了哪些只有排版时知道，菜单打开时按那一份列。宽是零的项（没话说的状态、压没了的弹性空白）不占间隔。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,6 +15,8 @@ use crate::widget::{newer, Change, Children, LayoutCx, Widget};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Yields {
     Never,
+    /// 收按钮之前先缩，最窄这么宽（逻辑像素）。
+    Shrinks(f32),
     /// 收进「更多」。
     Folds,
     /// 能收的都收了还放不下时变窄。
@@ -76,13 +78,15 @@ fn arrange(
     room: f32,
     scale: f32,
 ) -> Arranged {
+    let least = |yields: &Yields, natural: f32| match yields {
+        Yields::Rest(least) => (least * scale).round(),
+        Yields::Shrinks(least) => natural.min((least * scale).round()),
+        Yields::Never | Yields::Folds | Yields::Narrows => natural,
+    };
     let mut widths: Vec<Option<f32>> = yields
         .iter()
         .zip(natural)
-        .map(|(yields, natural)| match yields {
-            Yields::Rest(least) => Some((least * scale).round()),
-            Yields::Never | Yields::Folds | Yields::Narrows => Some(*natural),
-        })
+        .map(|(yields, natural)| Some(least(yields, *natural)))
         .collect();
     let used = |widths: &[Option<f32>]| {
         let folds = widths.contains(&None).then_some(more);
@@ -100,17 +104,27 @@ fn arrange(
             widths[index] = None;
         }
     }
-    for index in (0..yields.len()).rev() {
-        let over = used(&widths) - room;
-        if over <= 0.0 {
-            break;
-        }
-        if let (Yields::Narrows, Some(width)) = (yields[index], &mut widths[index]) {
-            *width = (*width - over).max(0.0);
+    let narrows = |yields: &Yields| *yields == Yields::Narrows;
+    let rests = |yields: &Yields| matches!(yields, Yields::Rest(_));
+    for gives in [narrows as fn(&Yields) -> bool, rests] {
+        for index in (0..yields.len()).rev() {
+            let over = used(&widths) - room;
+            if over <= 0.0 {
+                break;
+            }
+            if let (true, Some(width)) = (gives(&yields[index]), &mut widths[index]) {
+                *width = (*width - over).max(0.0);
+            }
         }
     }
-    let takes = |yields: &Yields| matches!(yields, Yields::Rest(_));
-    let sharing = yields.iter().filter(|each| takes(each)).count();
+    // 有富余时能缩的先长回自己那么宽，再剩下的才分给占剩下的。
+    for (index, natural) in natural.iter().enumerate() {
+        let spare = (room - used(&widths)).max(0.0);
+        if let (Yields::Shrinks(_), Some(width)) = (yields[index], &mut widths[index]) {
+            *width = natural.min(*width + spare);
+        }
+    }
+    let sharing = yields.iter().filter(|each| rests(each)).count();
     let share = ((room - used(&widths)) / sharing as f32).max(0.0);
     let mut x = 0.0;
     let mut step = |width: f32, spaced: bool| {
@@ -127,7 +141,7 @@ fn arrange(
         .map(|(yields, width)| {
             let width = (*width)?;
             let left = step(width, width > 0.0);
-            match takes(yields) {
+            match rests(yields) {
                 true => {
                     step(share, false);
                     Some((left, width + share))
@@ -178,7 +192,7 @@ impl<S: 'static> Widget<S> for OverflowRow<S> {
             .zip(&self.yields)
             .map(|(item, yields)| match yields {
                 Yields::Rest(_) => 0.0,
-                Yields::Never | Yields::Folds | Yields::Narrows => {
+                Yields::Never | Yields::Shrinks(_) | Yields::Folds | Yields::Narrows => {
                     cx.measure(*item, loose).width.ceil()
                 }
             })
@@ -254,6 +268,24 @@ mod tests {
         assert_eq!(narrow.items[3..], [None, None], "「更多」自己也要地方");
         assert_eq!(narrow.more, Some(375.0));
         assert_eq!(narrow.items[1], Some((34.0, 233.0)));
+    }
+
+    /// 能缩的先缩到下限再收按钮；收完还放不下，占剩下的缩过下限，不排到外面去。
+    #[test]
+    fn everything_stays_inside_however_narrow_it_gets() {
+        use Yields::{Folds, Rest, Shrinks};
+        let yields = [Rest(200.0), Shrinks(140.0), Folds];
+        let natural = [0.0, 220.0, 30.0];
+        let roomy = arranged(&yields, &natural, 458.0);
+        assert_eq!(roomy.items[..2], [Some((0.0, 200.0)), Some((204.0, 220.0))]);
+
+        let shrunk = arranged(&yields, &natural, 398.0);
+        assert_eq!(shrunk.items[1], Some((204.0, 160.0)));
+        assert_eq!(shrunk.more, None);
+
+        let least = arranged(&yields, &natural, 300.0);
+        assert_eq!(least.items[..2], [Some((0.0, 122.0)), Some((126.0, 140.0))]);
+        assert_eq!(least.more, Some(270.0));
     }
 
     /// 按钮收完还放不下才裁文字；没话说的（零宽）不占间隔。

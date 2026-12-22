@@ -43,7 +43,7 @@ use crate::text_view::TextViewSettings;
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
 use crate::tondo_media::{audio_dock, audio_window, info_card, video_dock, video_window};
-use crate::tondo_sqlite::sqlite_dock;
+use crate::tondo_sqlite::{sqlite_tables, sqlite_window};
 use crate::tondo_text_viewer::match_color;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::{archive_tree, folder_tree};
@@ -189,9 +189,13 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
                 }
             },
         ),
-        PreviewState::Ready(PreviewContent::Sqlite(database)) => {
-            (("sqlite", shown_path(engine)), sqlite_dock(host, database))
-        }
+        PreviewState::Ready(PreviewContent::Sqlite(database)) => (
+            ("sqlite", shown_path(engine)),
+            match surface {
+                PreviewLoadSurface::RightDockedPanel => sqlite_tables(host, database),
+                PreviewLoadSurface::StandaloneWindow => sqlite_window(host, database),
+            },
+        ),
         PreviewState::Ready(PreviewContent::Font(font)) => {
             (("font", shown_path(engine)), font_specimen(host, font))
         }

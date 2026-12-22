@@ -6,7 +6,7 @@ use std::cell::Cell;
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{list, text, App, Branch, Element, Fold, Selection, WindowId};
+use crate::{details, list, text, App, Branch, Column, Element, Fold, Selection, WindowId};
 
 const WIDTH: u32 = 300;
 const HEIGHT: u32 = 200;
@@ -14,6 +14,8 @@ const ROW: f64 = 24.0;
 /// 每层缩进、箭头那一格多宽。
 const INDENT: f64 = 18.0;
 const TOGGLE: f64 = 18.0;
+/// 详细列表的列头多高。
+const HEADER: f64 = 30.0;
 
 /// 压平的树：每行第几层、能不能展开、名字；展开时把子项插在后面。
 struct Folders {
@@ -182,4 +184,46 @@ fn opening_a_huge_folder_builds_only_the_visible_rows() {
         "生成了 {} 行",
         harness.runtime.app().built.get()
     );
+}
+
+/// 详细列表里箭头跟着说了 `.branches()` 的那一列：名称挪到第二列，点它前面的箭头照样展开，第一列前面没有。
+#[test]
+fn the_arrow_stays_with_the_column_that_branches() {
+    struct Dated(Folders);
+    impl App for Dated {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let columns = vec![
+                Column::new("时间", 100.0),
+                Column::new("名称", 150.0).branches(),
+            ];
+            details(
+                self.0.rows.len(),
+                ROW as f32,
+                columns,
+                |app: &Dated, index, _| text(app.0.rows[index].2.clone()).into(),
+            )
+            .outline(
+                |app: &Dated, index| {
+                    let (depth, fold, _) = app.0.rows[index];
+                    Branch { depth, fold }
+                },
+                |app: &mut Dated, index| app.0.toggle(index),
+            )
+            .into()
+        }
+    }
+    let folders = Folders {
+        rows: vec![(0, Fold::Closed, "文档".to_owned())],
+        selection: Selection::default(),
+        built: Cell::new(0),
+    };
+    let mut harness = Harness::new(Dated(folders), WIDTH, HEIGHT);
+    harness.settle();
+    let row = HEADER + ROW / 2.0;
+    harness.click(9.0, row);
+    harness.settle();
+    assert_eq!(harness.runtime.app().0.rows.len(), 1);
+    harness.click(109.0, row);
+    harness.settle();
+    assert_eq!(harness.runtime.app().0.rows.len(), 4);
 }

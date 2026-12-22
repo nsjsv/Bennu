@@ -1,18 +1,19 @@
-//! Tondo 画的停靠栏 SQLite：左边表的列表（上面一个筛选框，每个表一行名字一行行数），中间一条能拖的缝，右边选中的
-//! 表的前 200 行。和 iced 版（`sqlite_preview_panel` 的 `tables_tab`）看的是同一份状态（[`SqlitePreviewState`]）；
-//! 停靠栏里和 iced 版一样没有 SQL 那一页。数据到之前右边空着，不闪「加载中」。
+//! SQLite 的预览：左边表的列表（上面一个筛选框，每个表一行名字一行行数），中间一条能拖的缝，右边选中的表的前 200
+//! 行。数据到之前右边空着，不闪「加载中」。预览窗口里多一页：打一句 SQL 看结果；停靠栏窄，没有这一页。
 
 use std::rc::Rc;
 
 use bennu_localization::tr;
 use tondo_ui::{
-    column, container, fill, list, scroll, split, table, text, text_input, Axis, Edges, Element,
-    Selection, TextSize, Tone,
+    column, container, fill, list, scroll, segmented, space, split, table, text, text_input, Axis,
+    Edges, Element, Selection, TextSize, Tone,
 };
 
 use crate::engine::{SqlitePreviewState, SQLITE_DATA_MIN_WIDTH, SQLITE_TABLES_MIN_WIDTH};
 use crate::preview_message::PreviewMessage;
-use crate::sqlite_preview::{SqliteDatabasePreview, SqlitePreviewMessage};
+use crate::sqlite_preview::{
+    SqliteCell, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
+};
 use crate::sqlite_preview_panel::cell_text;
 use crate::tondo_panel::PreviewHost;
 
@@ -24,7 +25,106 @@ fn send(message: SqlitePreviewMessage) -> PreviewMessage {
     PreviewMessage::SqlitePreview(message)
 }
 
-pub(crate) fn sqlite_dock<H: PreviewHost>(host: &H, preview: &SqliteDatabasePreview) -> Element<H> {
+/// 预览窗口里的：上面选看表还是打 SQL。
+pub(crate) fn sqlite_window<H: PreviewHost>(
+    host: &H,
+    preview: &SqliteDatabasePreview,
+) -> Element<H> {
+    let state = session(host);
+    let (chosen, page) = match state.active_tab {
+        SqlitePreviewTab::Tables => (0, sqlite_tables(host, preview)),
+        SqlitePreviewTab::Sql => (1, sql_page(state)),
+    };
+    let tabs = segmented([tr!("Table Data"), tr!("SQL Query")], chosen).on_select(
+        |host: &mut H, chosen| {
+            let tab = [SqlitePreviewTab::Tables, SqlitePreviewTab::Sql][chosen];
+            host.dispatch_preview(send(SqlitePreviewMessage::TabSelected(tab)))
+        },
+    );
+    column![container(tabs).padding(Edges::all(GAP)), page]
+        .width(fill())
+        .height(fill())
+        .into()
+}
+
+fn session<H: PreviewHost>(host: &H) -> &SqlitePreviewState {
+    host.preview_engine()
+        .sqlite_preview
+        .as_ref()
+        .expect("SQLite 的内容和它的会话状态在引擎里同一步建好")
+}
+
+/// 打一句 SQL，回车执行。查询期间留着上次的结果，新的到了直接换。
+fn sql_page<H: PreviewHost>(state: &SqlitePreviewState) -> Element<H> {
+    let input = text_input(state.sql_text.as_str())
+        .placeholder(tr!("SQL query (Enter to run)"))
+        .autofocus()
+        .on_change(|host: &mut H, value| {
+            host.dispatch_preview(send(SqlitePreviewMessage::SqlTextChanged(value)))
+        })
+        .on_submit(|host: &mut H| host.dispatch_preview(send(SqlitePreviewMessage::SqlSubmitted)))
+        .width(fill());
+    let outcome: Element<H> = match &state.sql_result {
+        Some(Ok(outcome)) if outcome.columns.is_empty() => {
+            note(tr!("Statement executed. No result rows."), Tone::Muted)
+        }
+        Some(Ok(outcome)) => rows_table(&outcome.columns, &outcome.rows, outcome.truncated),
+        Some(Err(error)) => note(error.clone(), Tone::Danger),
+        None => space(fill(), fill()).into(),
+    };
+    column![
+        container(input).padding(Edges::symmetric(0.0, GAP)),
+        outcome
+    ]
+    .gap(GAP)
+    .width(fill())
+    .height(fill())
+    .into()
+}
+
+fn note<H: PreviewHost>(words: String, tone: Tone) -> Element<H> {
+    container(text(words).tone(tone))
+        .padding(Edges::all(2.0 * GAP))
+        .width(fill())
+        .height(fill())
+        .into()
+}
+
+/// 表头和各行；只读了前 200 行时下面说一句。
+fn rows_table<H: PreviewHost>(
+    columns: &[String],
+    rows: &[Vec<SqliteCell>],
+    truncated: bool,
+) -> Element<H> {
+    let header = columns
+        .iter()
+        .map(|name| text(name.clone()).into())
+        .collect();
+    let rows = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| text(cell_text(cell)).into())
+                .collect()
+        })
+        .collect();
+    let mut parts: Vec<Element<H>> = vec![table(header, rows).into()];
+    if truncated {
+        parts.push(
+            text(tr!("Only the first 200 rows are shown."))
+                .size(TextSize::Caption)
+                .tone(Tone::Muted)
+                .into(),
+        );
+    }
+    scroll(column(parts).gap(GAP).padding(Edges::all(GAP))).into()
+}
+
+/// 表的列表和选中那个表的数据：停靠栏里就是它。
+pub(crate) fn sqlite_tables<H: PreviewHost>(
+    host: &H,
+    preview: &SqliteDatabasePreview,
+) -> Element<H> {
     if preview.tables.is_empty() {
         return container(text(tr!("This database has no tables")).tone(Tone::Muted))
             .center()
@@ -32,38 +132,9 @@ pub(crate) fn sqlite_dock<H: PreviewHost>(host: &H, preview: &SqliteDatabasePrev
             .height(fill())
             .into();
     }
-    let state = host
-        .preview_engine()
-        .sqlite_preview
-        .as_ref()
-        .expect("SQLite 的内容和它的会话状态在引擎里同一步建好");
+    let state = session(host);
     let data: Element<H> = match &state.table_data {
-        Some(data) => {
-            let header = data
-                .columns
-                .iter()
-                .map(|name| text(name.clone()).into())
-                .collect();
-            let rows = data
-                .rows
-                .iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|cell| text(cell_text(cell)).into())
-                        .collect()
-                })
-                .collect();
-            let mut parts: Vec<Element<H>> = vec![table(header, rows).into()];
-            if data.truncated {
-                parts.push(
-                    text(tr!("Only the first 200 rows are shown."))
-                        .size(TextSize::Caption)
-                        .tone(Tone::Muted)
-                        .into(),
-                );
-            }
-            scroll(column(parts).gap(GAP).padding(Edges::all(GAP))).into()
-        }
+        Some(data) => rows_table(&data.columns, &data.rows, data.truncated),
         None => container(column![]).width(fill()).height(fill()).into(),
     };
     split(Axis::Horizontal, table_list(preview, state), data)

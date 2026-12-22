@@ -1,4 +1,4 @@
-//! 从左往右排、放不下折行（一排按钮、一堆标签）。子控件多了少了、换了顺序，留下的从画着的地方滑到新地方，新来的在
+//! 从左往右排、放不下折行（一排按钮、一堆标签），同一行里高矮不一的上下居中。子控件多了少了、换了顺序，留下的从画着的地方滑到新地方，新来的在
 //! 该在的地方淡入，拿掉的空出来的地方由后面的滑过来补上（删一个后缀，后面的挪过来）。宽度、缩放变了直接到位，
 //! 跟着窗口走的不飞。子控件要给 key 才跟着自己走；没 key 的按位置对上，不会乱动。
 
@@ -104,18 +104,28 @@ impl<S: 'static> Widget<S> for FlowWidget {
         let (mut x, mut y, mut line_height, mut widest) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
         let children = cx.children();
         let mut wanted = Vec::with_capacity(children.len());
+        let mut line_start = 0;
+        let center = |line: &mut [(f32, f32)], line_height: f32| {
+            for (_, y) in line {
+                // 先记着的是行顶减去自己半个高。
+                *y = (*y + line_height / 2.0).round();
+            }
+        };
         for child in &children {
             let size = cx.measure(*child, Constraints::new(room, constraints.max.height));
             if x > 0.0 && x + size.width > room {
+                center(&mut wanted[line_start..], line_height);
+                line_start = wanted.len();
                 x = 0.0;
                 y += line_height + line_gap;
                 line_height = 0.0;
             }
-            wanted.push((x, y));
+            wanted.push((x, y - size.height / 2.0));
             widest = widest.max(x + size.width);
             x += size.width + gap;
             line_height = line_height.max(size.height);
         }
+        center(&mut wanted[line_start..], line_height);
         // 第一次排时都直接在；宽度、缩放变了直接到位，不飞。
         let first = self.laid.is_none();
         let relaid = self.laid != Some((room, cx.scale()));

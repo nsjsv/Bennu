@@ -354,7 +354,7 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
         .map(|config| {
             let column = Column::new(config.kind.label(), config.width);
             match config.kind {
-                ListColumnKind::Name => column.grow(),
+                ListColumnKind::Name => column.grow().branches(),
                 ListColumnKind::Size => column.align(Align::End),
                 _ => column,
             }

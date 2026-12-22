@@ -131,7 +131,6 @@ fn field(super_box: &SuperBox) -> Element<MainShell> {
                 key: right.clone(),
                 modified_key: right,
                 modifiers: bennu_ui_types::keyboard::Modifiers::empty(),
-                status: bennu_ui_types::event::Status::Ignored,
             });
         })
         .width(fill());

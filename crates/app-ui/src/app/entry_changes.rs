@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use file_core::{DiscoveredDirectoryEntry, ResolvedEntryChange};
 use crate::task::Task;
+use file_core::{DiscoveredDirectoryEntry, ResolvedEntryChange};
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
@@ -172,7 +172,7 @@ impl FileBrowser {
             .collect()
     }
 
-    /// 窗格里显示着的目录：每个可见窗格活动标签的当前目录与展开目录，加上图标展开的目录。
+    /// 窗格里显示着的目录：每个可见窗格活动标签的当前目录与展开目录。
     pub(super) fn displayed_directories(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let visible_tabs = self
             .pane_layout
@@ -180,14 +180,12 @@ impl FileBrowser {
             .into_iter()
             .filter_map(|pane_id| self.pane_by_id(pane_id))
             .map(BrowserPane::tab);
-        visible_tabs
-            .flat_map(|tab| {
-                tab.current_directory()
-                    .map(Path::to_path_buf)
-                    .into_iter()
-                    .chain(tab.expanded_directories.keys().cloned())
-            })
-            .chain(self.icon_grid_expansion_watch_directories())
+        visible_tabs.flat_map(|tab| {
+            tab.current_directory()
+                .map(Path::to_path_buf)
+                .into_iter()
+                .chain(tab.expanded_directories.keys().cloned())
+        })
     }
 
     /// 操作完成时的对账：对每个可见面板，凡显示某转移父目录的面板都必须

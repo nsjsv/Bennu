@@ -4,7 +4,7 @@
 use tondo::{InputEvent, PointerButton, ScrollDelta};
 
 use super::harness::Harness;
-use crate::{strip, text, App, Element, Text, WindowId, MAIN_WINDOW};
+use crate::{button, strip, text, App, Element, Text, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 300;
 const HEIGHT: u32 = 200;
@@ -141,4 +141,41 @@ fn dragging_a_line_reports_shares_and_the_last_one_once_on_release() {
         columns(&harness)[2].0 + columns(&harness)[2].1 > WIDTH as i32,
         "放不下了，能横着滚"
     );
+}
+
+/// 栏没放满一页：右边剩下的那块也是应用的，点得着；最后一栏右边那条线还是拖得着。
+#[test]
+fn the_space_left_of_a_page_belongs_to_the_app() {
+    #[derive(Default)]
+    struct Half {
+        pressed: usize,
+        dragged: usize,
+    }
+    impl App for Half {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            strip(vec![text("栏").into()], 3, vec![1.0 / 3.0])
+                .rest(
+                    button("")
+                        .width(crate::fill())
+                        .on_press(|app: &mut Half| app.pressed += 1),
+                )
+                .on_resize(|app: &mut Half, _, _| app.dragged += 1)
+                .into()
+        }
+    }
+    let mut harness = Harness::new(Half::default(), WIDTH, HEIGHT);
+    harness.settle();
+    harness.click(200.0, 10.0);
+    harness.settle();
+    let line = 99.5;
+    harness.send(InputEvent::PointerMoved { x: line, y: 10.0 });
+    harness.send(InputEvent::PointerPressed {
+        x: line,
+        y: 10.0,
+        button: PointerButton::Primary,
+    });
+    harness.send(InputEvent::PointerMoved { x: 120.0, y: 10.0 });
+    harness.settle();
+    let app = harness.runtime.app();
+    assert_eq!((app.pressed, app.dragged), (1, 1));
 }

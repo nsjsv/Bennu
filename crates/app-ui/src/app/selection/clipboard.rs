@@ -128,7 +128,6 @@ impl FileBrowser {
         }
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         // 首选名被占用时执行端原子创建并续编号（新建文件夹 2、3…），这里不查磁盘。
         self.enqueue_file_operation(QueuedFileOperation::GatherSelectionIntoNewFolder {
@@ -313,7 +312,6 @@ impl FileBrowser {
         }
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         self.enqueue_file_operation(match self.access_in_tab(&directory) {
             FileAccess::Own => QueuedFileOperation::CreateDirectory { parent: directory },
@@ -350,7 +348,6 @@ impl FileBrowser {
         }
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         let name = file_operations::new_file_name();
         self.enqueue_file_operation(match self.access_in_tab(&directory) {

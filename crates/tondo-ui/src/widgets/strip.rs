@@ -36,6 +36,9 @@ pub struct Strip<S: 'static> {
     props: StripProps,
     /// 新描述带来的各栏，交给树以后就空了。
     columns: Option<Vec<Element<S>>>,
+    /// 栏没放满一页时右边剩下的那块放什么（[`Strip::rest`]）；同上，交给树以后就空了。
+    rest: Option<Element<S>>,
+    has_rest: bool,
     on_resize: Option<ResizeAction<S>>,
     on_resized: Option<ResizeAction<S>>,
     across: Scroller,
@@ -59,6 +62,8 @@ pub fn strip<S: 'static>(columns: Vec<Element<S>>, page: usize, shares: Vec<f32>
             reveal: 0..1,
         },
         columns: Some(columns),
+        rest: None,
+        has_rest: false,
         on_resize: None,
         on_resized: None,
         across: Scroller::new(Axis::Horizontal),
@@ -74,6 +79,13 @@ impl<S: 'static> Strip<S> {
     /// 要整个看得见的那几栏：换了就滑到它们露出来，滚得最少；一页放不下时先顾前面那栏。
     pub fn reveal(mut self, columns: Range<usize>) -> Self {
         self.props.reveal = columns;
+        self
+    }
+
+    /// 栏没放满一页时，右边剩下的那块放 `content`：点它、在上面按右键也要有反应。
+    pub fn rest(mut self, content: impl Into<Element<S>>) -> Self {
+        self.rest = Some(content.into());
+        self.has_rest = true;
         self
     }
 
@@ -129,6 +141,8 @@ impl<S: 'static> Widget<S> for Strip<S> {
         };
         self.props = incoming.props;
         self.columns = incoming.columns;
+        self.rest = incoming.rest;
+        self.has_rest = incoming.has_rest;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         change
@@ -136,6 +150,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
 
     fn children(&mut self, _app: &S) -> Children<S> {
         let mut children = self.columns.take().expect("每份新描述都带着各栏");
+        children.extend(self.rest.take());
         let scale = self.across.scale();
         children.extend((0..self.lines()).map(|column| self.grip(column, scale)));
         children.push(self.across.thumb_element());
@@ -202,10 +217,20 @@ impl<S: 'static> Widget<S> for Strip<S> {
             cx.measure(*child, Constraints::tight(*width, height));
             cx.place(*child, left - offset, 0.0);
         }
+        // 剩下的那块在栏后面、线能拖的那一条前面：线照样拖得着。
+        let grips = count + usize::from(self.has_rest);
+        if self.has_rest {
+            let left = (content + line).min(own.width);
+            cx.measure(
+                children[count],
+                Constraints::tight(own.width - left, height),
+            );
+            cx.place(children[count], left, 0.0);
+        }
         let grip = (GRIP * scale).round();
         for column in 0..lines {
             let (left, width) = self.spans[column];
-            let node = cx.update_child(children[count + column], self.grip(column, scale));
+            let node = cx.update_child(children[grips + column], self.grip(column, scale));
             cx.measure(node, Constraints::tight(grip, height));
             cx.place(
                 node,
@@ -219,7 +244,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
             own.width.round() as i32,
             own.height.round() as i32,
         );
-        self.across.place_thumb(cx, children[count + lines], rail);
+        self.across.place_thumb(cx, children[grips + lines], rail);
         own
     }
 

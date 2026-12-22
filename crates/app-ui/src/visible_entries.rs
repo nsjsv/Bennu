@@ -1,6 +1,3 @@
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
 use file_core::DirectoryEntry;
 
 use crate::model::{ExpandedDirectory, ExpandedDirectoryStatus};
@@ -40,48 +37,16 @@ pub(crate) fn visible_entry_status_row(
     }
 }
 
-pub(crate) fn entry_is_visible(
-    path: &Path,
-    entries: &[DirectoryEntry],
-    expanded_directories: &HashMap<PathBuf, ExpandedDirectory>,
-) -> bool {
-    entries
-        .iter()
-        .any(|entry| visible_subtree_contains(path, entry, expanded_directories))
-}
-
-fn visible_subtree_contains(
-    path: &Path,
-    entry: &DirectoryEntry,
-    expanded_directories: &HashMap<PathBuf, ExpandedDirectory>,
-) -> bool {
-    if entry.path() == path {
-        return true;
-    }
-    let Some(expanded) = expanded_directories
-        .get(entry.path())
-        .filter(|expanded| expanded.is_expanded || expanded.is_collapsing)
-    else {
-        return false;
-    };
-    expanded.status.has_listing()
-        && expanded
-            .entries
-            .iter()
-            .any(|child| visible_subtree_contains(path, child, expanded_directories))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     use super::*;
     use crate::app::FileBrowser;
     use crate::model::BrowserPaneId;
-    
 
     /// 移动键、Shift 范围走的那一串（行流里能选的行）。
     fn selectable(
@@ -155,7 +120,6 @@ mod tests {
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 0,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,
@@ -206,7 +170,6 @@ mod tests {
                 is_collapsing: false,
                 animation_progress: 1.0,
                 load_generation: 0,
-                load_context: None,
                 load_cancel: None,
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                     field: file_core::SortField::Name,
@@ -236,7 +199,6 @@ mod tests {
                 is_collapsing: false,
                 animation_progress: 1.0,
                 load_generation: 0,
-                load_context: None,
                 load_cancel: None,
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                     field: file_core::SortField::Name,
@@ -249,5 +211,4 @@ mod tests {
 
         assert!(browser.directory_listing(directory.path()).is_none());
     }
-
 }

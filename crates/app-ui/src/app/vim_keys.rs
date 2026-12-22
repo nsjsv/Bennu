@@ -66,8 +66,8 @@ impl FileBrowser {
 mod tests {
     use std::path::PathBuf;
 
-    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
     use bennu_ui_types::keyboard::{key, Key, Modifiers};
+    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     use super::*;
     use crate::config;
@@ -99,7 +99,7 @@ mod tests {
                 character: character.to_ascii_lowercase(),
                 shift: character.is_ascii_uppercase(),
             };
-            drop(browser.invoke_routed_file_content_key(FileContentKey::Letter(letter)));
+            drop(browser.run_file_content_key(FileContentKey::Letter(letter)));
         }
     }
 
@@ -112,42 +112,7 @@ mod tests {
             .map(|name| name.to_string_lossy().into_owned())
     }
 
-    fn selected_count(browser: &FileBrowser) -> usize {
-        browser.tab().selected_paths.len()
-    }
-
     const NAMES: [&str; 5] = ["alpha", "bravo", "report", "readme", "zulu"];
-
-    #[test]
-    fn hjkl_and_g_move_the_cursor() {
-        let mut browser = vim_browser(&NAMES);
-        keys(&mut browser, "jj");
-        assert_eq!(selected(&browser).as_deref(), Some("bravo"));
-        keys(&mut browser, "G");
-        assert_eq!(selected(&browser).as_deref(), Some("zulu"));
-        keys(&mut browser, "k");
-        assert_eq!(selected(&browser).as_deref(), Some("readme"));
-        keys(&mut browser, "gg");
-        assert_eq!(selected(&browser).as_deref(), Some("alpha"));
-        // 打字跳转在 vim 模式里不生效：z 不是命令。
-        keys(&mut browser, "z");
-        assert_eq!(selected(&browser).as_deref(), Some("alpha"));
-    }
-
-    #[test]
-    fn v_turns_moves_into_a_range_until_escape() {
-        let mut browser = vim_browser(&NAMES);
-        keys(&mut browser, "j");
-        keys(&mut browser, "vjj");
-        assert_eq!(selected_count(&browser), 3);
-        assert!(browser.vim.is_visual());
-
-        drop(browser.handle_escape_shortcut());
-        assert!(!browser.vim.is_visual());
-        assert_eq!(selected_count(&browser), 3, "退出范围选择不丢选择");
-        keys(&mut browser, "j");
-        assert_eq!(selected_count(&browser), 1);
-    }
 
     #[test]
     fn slash_jumps_by_name_enter_finishes_and_n_repeats() {
@@ -159,7 +124,6 @@ mod tests {
             Key::Named(key::Named::Enter),
             Key::Named(key::Named::Enter),
             Modifiers::default(),
-            bennu_ui_types::event::Status::Ignored,
         ));
         assert!(!browser.vim.is_jumping(Instant::now()));
         assert_eq!(
@@ -179,7 +143,7 @@ mod tests {
     #[test]
     fn command_letters_run_the_same_actions_as_their_shortcuts() {
         let mut browser = vim_browser(&NAMES);
-        keys(&mut browser, "j");
+        browser.select_path(PathBuf::from("/workspace/alpha"));
         keys(&mut browser, "y");
         assert!(matches!(
             browser.clipboard_batch.as_ref().map(crate::model::ClipboardBatch::operation),

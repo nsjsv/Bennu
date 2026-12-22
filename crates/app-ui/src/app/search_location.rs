@@ -69,7 +69,6 @@ impl FileBrowser {
         location: BrowserLocation,
         mode: NavigationMode,
     ) -> Task<Message> {
-        self.cancel_expansion_follow_plans();
         let cancel_address_editing = self.cancel_address_editing();
         let tab = self.tab_mut();
         if mode == NavigationMode::RecordHistory {
@@ -78,7 +77,6 @@ impl FileBrowser {
                 tab.forward_stack.clear();
             }
         }
-        self.clear_icon_grid_expansion();
         if let Some(drag) = &mut self.file_drag {
             drag.column_directories_snapshot.clear();
         }
@@ -129,9 +127,14 @@ impl FileBrowser {
         }
         let (offset_y, viewport_height, content_height) = match pane.view_mode {
             BrowserViewMode::Icons => {
-                let viewport = pane.icon_grid_viewport;
-                let layout = self.icon_grid_layout_for_pane(pane);
-                (viewport.offset_y, viewport.height, layout.total_height())
+                // 一屏的格数代替一屏的高。
+                let Some(shown) = self.grid_items_shown(pane_id) else {
+                    return Task::none();
+                };
+                return match pane.entries.len() > shown.end + shown.len() {
+                    true => Task::none(),
+                    false => self.load_more_search_results(pane_id),
+                };
             }
             BrowserViewMode::List | BrowserViewMode::Columns => {
                 let Some(viewport) = pane.list_viewport else {

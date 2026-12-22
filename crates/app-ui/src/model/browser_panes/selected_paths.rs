@@ -133,12 +133,8 @@ fn read_bits(source: &[u64], at: usize, count: usize) -> u64 {
 pub(crate) enum SelectionChange {
     Added(PathBuf),
     Removed(PathBuf),
-    /// 一份条目快照里按下标加进来、拿掉的一批。
+    /// 一份条目快照里按下标加进来的一批。
     AddedIndices {
-        entries: DirectoryEntrySnapshot,
-        indices: Vec<u32>,
-    },
-    RemovedIndices {
         entries: DirectoryEntrySnapshot,
         indices: Vec<u32>,
     },
@@ -371,37 +367,7 @@ impl SelectedPaths {
             }
         }
         self.len += changed.len();
-        self.record_indices(entries, changed, true);
-    }
-
-    /// 取消选中 `entries` 里的这些项。
-    pub(crate) fn deselect_indices(
-        &mut self,
-        entries: &DirectoryEntrySnapshot,
-        indices: impl IntoIterator<Item = usize>,
-    ) {
-        let mut changed = Vec::new();
-        for index in indices {
-            let Some(path) = entries.get(index).map(DirectoryEntry::path) else {
-                continue;
-            };
-            let mut removed = self.loose.remove(path);
-            for listing in &mut self.listings {
-                let position = if listing.entries.revision() == entries.revision() {
-                    Some(index)
-                } else {
-                    listing.position_of(path)
-                };
-                if let Some(position) = position {
-                    removed |= listing.set(position, false);
-                }
-            }
-            if removed {
-                changed.push(index as u32);
-            }
-        }
-        self.len -= changed.len();
-        self.record_indices(entries, changed, false);
+        self.record_added(entries, changed);
     }
 
     pub(crate) fn clear(&mut self) {
@@ -654,22 +620,6 @@ impl SelectedPaths {
         }
     }
 
-    /// 选中项里不在 `shown` 这份列表里的（它里面的都看得见，不用问）。
-    pub(crate) fn outside<'s>(
-        &'s self,
-        shown: &'s DirectoryEntrySnapshot,
-    ) -> impl Iterator<Item = &'s Path> + 's {
-        self.listings
-            .iter()
-            .filter(move |listing| listing.entries.revision() != shown.revision())
-            .flat_map(|listing| {
-                listing
-                    .selected_indices()
-                    .map(|index| listing.entries[index].path())
-            })
-            .chain(self.loose.iter().map(PathBuf::as_path))
-    }
-
     /// 只筛不在 `shown` 里的选中项；`shown` 里的整份留着。
     pub(crate) fn retain_outside(
         &mut self,
@@ -736,18 +686,13 @@ impl SelectedPaths {
         }
     }
 
-    fn record_indices(&mut self, entries: &DirectoryEntrySnapshot, indices: Vec<u32>, added: bool) {
+    fn record_added(&mut self, entries: &DirectoryEntrySnapshot, indices: Vec<u32>) {
         if indices.is_empty() {
             return;
         }
         let items = indices.len();
         let entries = entries.clone();
-        let change = if added {
-            SelectionChange::AddedIndices { entries, indices }
-        } else {
-            SelectionChange::RemovedIndices { entries, indices }
-        };
-        self.record(change, items);
+        self.record(SelectionChange::AddedIndices { entries, indices }, items);
     }
 
     fn open_new_ledger(&mut self) {

@@ -170,33 +170,6 @@ impl KeyPress {
     pub(crate) fn is_letter_layer_key(&self) -> bool {
         !self.control && !self.alt && matches!(self.key, ShortcutKey::Character(_))
     }
-
-    /// 文本框自己会用的键：聚焦的输入框在场时这些键归输入框，文件区只在确认没有
-    /// 文本焦点后才用。
-    pub(crate) fn is_editing_key(&self) -> bool {
-        if self.control || self.alt {
-            return false;
-        }
-        match self.key {
-            ShortcutKey::Character(_) => true,
-            ShortcutKey::Named(named) => matches!(
-                named,
-                NamedKey::Enter
-                    | NamedKey::Space
-                    | NamedKey::Tab
-                    | NamedKey::Backspace
-                    | NamedKey::Delete
-                    | NamedKey::Home
-                    | NamedKey::End
-                    | NamedKey::PageUp
-                    | NamedKey::PageDown
-                    | NamedKey::ArrowLeft
-                    | NamedKey::ArrowRight
-                    | NamedKey::ArrowUp
-                    | NamedKey::ArrowDown
-            ),
-        }
-    }
 }
 
 impl ShortcutKey {
@@ -488,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn letter_layer_and_editing_keys() {
+    fn letter_layer_keys() {
         assert!(KeyPress::plain(ShortcutKey::Character('J')).is_letter_layer_key());
         assert!(KeyPress {
             shift: true,
@@ -497,11 +470,6 @@ mod tests {
         .is_letter_layer_key());
         assert!(!KeyPress::ctrl('J').is_letter_layer_key());
         assert!(!KeyPress::named(NamedKey::Backspace).is_letter_layer_key());
-
-        assert!(KeyPress::named(NamedKey::Backspace).is_editing_key());
-        assert!(KeyPress::named(NamedKey::Delete).is_editing_key());
-        assert!(!KeyPress::alt_named(NamedKey::ArrowUp).is_editing_key());
-        assert!(!KeyPress::named(NamedKey::Function(2)).is_editing_key());
     }
 
     #[test]

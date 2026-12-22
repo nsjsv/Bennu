@@ -148,8 +148,7 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             window,
             key,
             modifiers,
-            captured,
-        } => keyboard_route::handle_key(daemon, window, key, modifiers, captured),
+        } => keyboard_route::handle_key(daemon, window, key, modifiers),
         Message::AddressInputFocusChecked { window, is_focused } => {
             handle_address_input_focus_checked(daemon, window, is_focused)
         }

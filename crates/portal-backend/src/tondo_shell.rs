@@ -325,11 +325,6 @@ impl PortalShell {
                     }));
                 }
             }
-            // 交过来的键都是控件没用掉的，预览搜索条的输入框没在打字。
-            PreviewRequest::ReadFindInputFocus(reply) => {
-                // 问的那件活已经被丢掉时没人收，不用管。
-                let _ = reply.send(false);
-            }
             PreviewRequest::FocusWindow(_) => {
                 self.preview_window.activation = Some(Activation::new(None));
             }
@@ -553,7 +548,6 @@ impl App for PortalShell {
             window: portal,
             key: pressed,
             modifiers,
-            captured: false,
         });
         key.key != tondo::Key::Tab
     }

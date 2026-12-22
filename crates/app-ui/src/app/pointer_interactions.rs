@@ -10,7 +10,6 @@ impl FileBrowser {
         self.pane_drag = None;
         self.pane_drag_pointer_press = None;
         self.cancel_file_drag_interaction();
-        self.drag_selection_anchor = None;
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
         self.sidebar_resize_drag = None;
@@ -105,10 +104,4 @@ impl FileBrowser {
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-    
-    
-
-}
+mod tests {}

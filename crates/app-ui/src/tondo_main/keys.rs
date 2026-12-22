@@ -1,10 +1,10 @@
 //! 键交给状态机：状态机的键盘处理还收 iced 的键（阶段 4 换成 Tondo 的），这里照样构造一个交进去。
 
-use bennu_ui_types::event::Status;
 use bennu_ui_types::keyboard::{key::Named, Key, Modifiers};
 use tondo::KeyInput;
 
 use crate::model::Message;
+use crate::shortcuts::{MoveExtent, MoveStep, SelectionMove};
 
 /// 单按修饰键、认不出的键不交（状态机也不认）。
 pub(super) fn key_pressed(input: &KeyInput) -> Option<Message> {
@@ -44,8 +44,6 @@ pub(super) fn key_pressed(input: &KeyInput) -> Option<Message> {
         key,
         modified_key,
         modifiers: modifiers(input.modifiers),
-        // 交过来的都是控件没用掉的键。
-        status: Status::Ignored,
     })
 }
 
@@ -56,6 +54,27 @@ pub(super) fn modifiers(held: tondo::Modifiers) -> Modifiers {
     modifiers.set(Modifiers::ALT, held.alt);
     modifiers.set(Modifiers::LOGO, held.logo);
     modifiers
+}
+
+/// 走这一步的方向键：不带 Shift 是挪光标，带着是扩选。
+pub(super) fn moving(movement: SelectionMove) -> KeyInput {
+    KeyInput {
+        key: match movement.step {
+            MoveStep::Up => tondo::Key::Up,
+            MoveStep::Down => tondo::Key::Down,
+            MoveStep::Left => tondo::Key::Left,
+            MoveStep::Right => tondo::Key::Right,
+            MoveStep::PageUp => tondo::Key::PageUp,
+            MoveStep::PageDown => tondo::Key::PageDown,
+            MoveStep::First => tondo::Key::Home,
+            MoveStep::Last => tondo::Key::End,
+        },
+        text: None,
+        modifiers: tondo::Modifiers {
+            shift: movement.extent == MoveExtent::FromAnchor,
+            ..tondo::Modifiers::default()
+        },
+    }
 }
 
 fn function_key(number: u8) -> Option<Named> {

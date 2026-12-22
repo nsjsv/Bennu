@@ -261,6 +261,51 @@ fn the_application_opens_the_context_menu_from_the_keyboard() {
     assert!(harness.runtime.app().opened);
 }
 
+/// 应用把字母换成方向键：和真按了方向键一样，由拿着焦点的列表走。
+#[test]
+fn a_key_the_app_swaps_for_another_moves_the_list() {
+    #[derive(Default)]
+    struct Letters {
+        chosen: Selection,
+        instead: Option<Key>,
+    }
+    impl App for Letters {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            list(5, ROW as f32, |_: &Letters, index| {
+                text(format!("第 {index} 项")).into()
+            })
+            .selection(self.chosen.clone())
+            .on_select(|app: &mut Letters, chosen| app.chosen = chosen)
+            .focused(true)
+            .into()
+        }
+
+        fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
+            self.instead = (key.text.as_deref() == Some("j")).then_some(Key::Down);
+            self.instead.is_some()
+        }
+
+        fn key_instead(&mut self, _window: WindowId) -> Option<KeyInput> {
+            self.instead.take().map(|key| KeyInput {
+                key,
+                text: None,
+                modifiers: Modifiers::default(),
+            })
+        }
+    }
+    let mut harness = Harness::new(Letters::default(), WIDTH, HEIGHT);
+    harness.settle();
+    for expected in 0..3 {
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Other,
+            text: Some("j".to_owned()),
+            modifiers: Modifiers::default(),
+        }));
+        harness.settle();
+        assert_eq!(harness.runtime.app().chosen.cursor(), Some(expected));
+    }
+}
+
 /// 后台的活交回来以后应用要键盘：不等下一次输入，标着的控件拿到焦点，接着按的键归它。
 #[test]
 fn keyboard_asked_for_after_background_work_goes_to_the_marked_widget() {

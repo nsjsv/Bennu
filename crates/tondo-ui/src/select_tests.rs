@@ -17,6 +17,7 @@ struct Folder {
     opened: Vec<usize>,
     /// 选中改了几次。
     chosen: usize,
+    blank_double_clicks: usize,
 }
 
 impl App for Folder {
@@ -31,6 +32,7 @@ impl App for Folder {
         })
         .on_menu_target(|app: &mut Folder, target| app.selection = target)
         .on_activate(|app: &mut Folder, index| app.opened.push(index))
+        .on_blank_double_click(|app: &mut Folder| app.blank_double_clicks += 1)
         .drag(|_: &Folder, selection: &Selection| {
             Transfer::Files(
                 selection
@@ -166,6 +168,27 @@ fn a_double_click_opens_the_row() {
     harness.settle();
     assert_eq!(harness.runtime.app().opened, [4]);
     assert_eq!(selected(&harness), [4]);
+}
+
+/// 空白处双击：第一下清空（本来就没选也交一次，别的列表里可能选着），第二下只做双击那件事。先按着 Ctrl 点一下、
+/// 先点在一行上，都不算第一下。
+#[test]
+fn a_double_click_on_blank_space_does_its_own_thing() {
+    let mut harness = folder(3);
+    let blank = row(6);
+    harness.click(blank.0, blank.1);
+    harness.click(blank.0, blank.1);
+    harness.settle();
+    let app = harness.runtime.app();
+    assert_eq!((app.chosen, app.blank_double_clicks), (1, 1));
+
+    let mut harness = folder(3);
+    hold(&mut harness, true, false);
+    harness.click(blank.0, blank.1);
+    hold(&mut harness, false, false);
+    harness.click(blank.0, blank.1);
+    harness.settle();
+    assert_eq!(harness.runtime.app().blank_double_clicks, 0);
 }
 
 #[test]

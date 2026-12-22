@@ -65,7 +65,6 @@ fn a_focused_terminal_gets_what_the_keys_type() {
             key: pressed,
             modified_key: typed,
             modifiers,
-            status: bennu_ui_types::event::Status::Ignored,
         }));
     }
 

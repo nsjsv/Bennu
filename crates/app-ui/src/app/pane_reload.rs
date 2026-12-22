@@ -102,7 +102,6 @@ impl FileBrowser {
     /// 重新加载窗格活动标签的内容：回收站视图重拉快照，搜索结果按同样的意图重搜，局域网、
     /// 管理员文件夹重列，其余重扫目录并刷新已展开的子目录。图标展开只属于活动窗格的交互上下文。
     pub(super) fn reload_pane(&mut self, pane_id: BrowserPaneId) -> Task<Message> {
-        let is_active = pane_id == self.active_pane_id();
         let has_trash_snapshot = self.trash_refresh.snapshot().is_some();
         let location = self
             .pane_by_id(pane_id)
@@ -118,9 +117,6 @@ impl FileBrowser {
                 return self.list_administrator_directory(pane_id, directory);
             }
             LocationKey::Trash => {
-                if is_active {
-                    self.clear_icon_grid_expansion();
-                }
                 let pane = self
                     .pane_by_id_mut(pane_id)
                     .expect("a reload targets an existing pane");
@@ -154,9 +150,6 @@ impl FileBrowser {
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
 
         let mut commands = self.refresh_expanded_directory_commands(pane_id);
-        if is_active {
-            commands.extend(self.refresh_icon_grid_expansion_commands());
-        }
         let shown = self
             .pane_by_id(pane_id)
             .map(|pane| pane.tab().entries.clone())
@@ -193,7 +186,6 @@ impl FileBrowser {
         paths
             .into_iter()
             .filter_map(|path| {
-                let load_context = self.expanded_directory_load_context(pane_id, &path);
                 let expanded = self
                     .pane_by_id_mut(pane_id)?
                     .tab_mut()
@@ -201,7 +193,7 @@ impl FileBrowser {
                     .get_mut(&path)?;
                 let shown = expanded.entries.clone();
                 let (request, cancellation) =
-                    Self::next_expanded_directory_load_request(load_context, path, expanded);
+                    Self::next_expanded_directory_load_request(pane_id, path, expanded);
                 Some(reload_expanded_directory_command(
                     request,
                     self.listing_options(pane_id),

@@ -85,14 +85,6 @@ pub(crate) fn selection_summary<'a>(
                             state.sizes_known &= count_entry(&mut state.summary, entry);
                         }
                     }
-                    SelectionChange::RemovedIndices { entries, indices } => {
-                        for entry in indices
-                            .iter()
-                            .filter_map(|index| entries.get(*index as usize))
-                        {
-                            uncount_entry(&mut state.summary, entry);
-                        }
-                    }
                 }
             }
             state.key.entry_metadata_revision = key.entry_metadata_revision;

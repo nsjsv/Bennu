@@ -33,34 +33,23 @@ impl FileBrowser {
                 .map(|pane| pane.directory_load_generation),
         )
             .hash(&mut hasher);
-        // 两张表都按项相加，与遍历顺序无关。
+        // 按项相加，与遍历顺序无关。
         hasher.write_u64(
             pane.expanded_directories
                 .iter()
                 .map(|(path, directory)| expanded_lookup_hash(path, directory, true))
                 .fold(0, u64::wrapping_add),
         );
-        let icon_expansion = self.pane_icon_expansion(pane.id, pane.current_directory());
-        hasher.write_u64(
-            icon_expansion
-                .into_iter()
-                .flat_map(|expansion| expansion.directories())
-                .map(|(path, directory)| {
-                    expanded_lookup_hash(path, &directory.contents, directory.is_interactive())
-                })
-                .fold(0, u64::wrapping_add),
-        );
         hasher.finish()
     }
 
     /// 窗格底部选中统计。按选中路径去找条目,范围与各视图的操作可见集同源:
-    /// 列表/多栏是直接条目+展开子条目,图标是直接条目+交互展开子条目,
+    /// 列表/多栏是直接条目+展开子条目,图标只有直接条目,
     /// 保证底栏数字与删除/复制等操作作用范围一致;已离开窗格的选中路径不计。
     pub(crate) fn pane_selection_summary(
         &self,
         pane: BrowserPaneView<'_>,
     ) -> Option<PaneSelectionSummary> {
-        let icon_expansion = self.pane_icon_expansion(pane.id, pane.current_directory());
         let key = SelectionSummaryKey {
             lookup: self.selection_lookup_fingerprint(pane),
             entry_metadata_revision: self.entry_metadata_revision,
@@ -70,7 +59,6 @@ impl FileBrowser {
                 pane.entries,
                 pane.view_mode,
                 pane.expanded_directories,
-                icon_expansion,
                 path,
             )
         };

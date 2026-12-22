@@ -82,20 +82,10 @@ fn escape_finishes_toolbar_editing_after_dropping_a_drag_first() {
         }),
     );
     let escape = || Key::Named(key::Named::Escape);
-    drop(browser.handle_keyboard_key_pressed(
-        escape(),
-        escape(),
-        Modifiers::default(),
-        event::Status::Ignored,
-    ));
+    drop(browser.handle_keyboard_key_pressed(escape(), escape(), Modifiers::default()));
     let editing = browser.toolbar_editing.as_ref().expect("还在编辑");
     assert!(editing.drag.is_none());
-    drop(browser.handle_keyboard_key_pressed(
-        escape(),
-        escape(),
-        Modifiers::default(),
-        event::Status::Ignored,
-    ));
+    drop(browser.handle_keyboard_key_pressed(escape(), escape(), Modifiers::default()));
     assert!(browser.toolbar_editing.is_none());
 }
 

@@ -12,7 +12,6 @@ pub(super) struct SidebarResizeDrag {
 }
 
 impl FileBrowser {
-
     pub(super) fn update_sidebar_resize_drag(&mut self, position: Point) {
         let Some(drag) = self.sidebar_resize_drag else {
             return;
@@ -78,7 +77,7 @@ impl FileBrowser {
 #[cfg(test)]
 mod tests {
     use bennu_ui_types::keyboard::{key, Key, Modifiers};
-    use bennu_ui_types::{event, Point};
+    use bennu_ui_types::Point;
 
     use super::*;
     use crate::model::BrowserPaneId;
@@ -96,7 +95,6 @@ mod tests {
             Key::Named(key::Named::F9),
             Key::Named(key::Named::F9),
             Modifiers::default(),
-            event::Status::Ignored,
         ));
 
         assert!(!browser.sidebar_visible());

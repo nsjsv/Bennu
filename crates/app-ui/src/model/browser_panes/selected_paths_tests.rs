@@ -112,7 +112,7 @@ fn index_selection_behaves_like_path_selection() {
     assert!(!selected.contains_entry(&entries, 3));
     assert!(selected.remove(Path::new("/d/b")));
     assert!(!selected.contains(Path::new("/d/b")));
-    selected.deselect_indices(&entries, [0, 3]);
+    assert!(selected.remove(Path::new("/d/a")));
     assert_eq!(
         paths(&selected),
         HashSet::from(["/d/c", "/elsewhere/x"].map(PathBuf::from))

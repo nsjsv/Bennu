@@ -11,9 +11,9 @@ use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::{DragOrigin, Transfer, TransferKinds};
 use tondo_ui::{
-    button, column, container, details, drop_area, fill, grid, layers, menu_item, progress_ring,
-    row, space, text, text_input, Align, Column, Corner, DropArea, Element, List, MenuItem,
-    Selection, SortOrder, TextSize, Tone,
+    button, column, container, details, drop_area, fill, layers, list, menu_item, progress_ring,
+    row, see_through, space, text, text_input, Align, Column, Corner, DropArea, Element, List,
+    MenuItem, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::menu::with_file_menu;
@@ -22,6 +22,7 @@ use super::search_rows;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
+use crate::app::placed_items::{PlacedItem, PlacedItems};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::list_cell_text::column_text;
@@ -41,7 +42,8 @@ const ROW_HEIGHT: f32 = 34.0;
 const ROW_ICON: f32 = 20.0;
 const NAME_GAP: f32 = 10.0;
 
-/// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。
+/// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。空着时也是同一个列表，上面压一句为什么空着：
+/// 点得着、有右键菜单、放得进文件，和有东西时一样。
 pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
     let tab = browser.pane_tab(pane);
@@ -49,46 +51,51 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         return super::network::neighborhood(shell, place);
     }
     if let Some(failure) = &tab.read_failure {
-        return notice(read_failure_lines(&failure.reason));
-    }
-    // 空的（读完了才算）：说一句为什么空着，搜索还在搜时说在搜。文件照样能放进来。
-    if tab.entries.is_empty() && !tab.directory_collection_phase.is_discovering() {
-        let note = notice(vec![empty_location(&tab.location).into_text()]);
-        return match &tab.location {
-            BrowserLocation::Directory(directory) => {
-                dropped_into(note, FileDropTarget::Directory(directory.clone())).into()
-            }
-            BrowserLocation::Trash
-            | BrowserLocation::Search(_)
-            | BrowserLocation::Network(_)
-            | BrowserLocation::Administrator(_) => note,
-        };
+        let nothing = no_entries(pane).on_focus(pane_focused(pane));
+        return noted(nothing.into(), notice(read_failure_lines(&failure.reason)));
     }
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
         BrowserViewMode::Columns => return super::columns::columns(shell, pane),
-        BrowserViewMode::Icons => icon_grid(browser, pane),
+        BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane),
         BrowserViewMode::List => detail_list(browser, pane),
     };
     let list = list
         .focused(pane == browser.active_pane_id() && files_take_keys(shell))
-        .on_focus(pane_focused(pane));
+        .on_focus(pane_focused(pane))
+        .on_blank_double_click(blank_double_clicked(pane));
     // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
     let place = (
         tab.id,
         std::mem::discriminant(&tab.location),
         tab.location.directory().map(Path::to_path_buf),
     );
-    let area: Element<MainShell> = with_file_menu(list, tab.current_directory());
-    // 文件能放进这里：真实的文件夹、以管理员身份看着的，或者回收站（扔进去）。搜索结果、网络位置不是放东西的地方。
-    let target = match &tab.location {
-        BrowserLocation::Directory(directory) => Some(FileDropTarget::Directory(directory.clone())),
-        BrowserLocation::Trash => Some(FileDropTarget::Trash),
-        BrowserLocation::Administrator(directory) => {
-            Some(FileDropTarget::AdministratorDirectory(directory.clone()))
-        }
-        BrowserLocation::Search(_) | BrowserLocation::Network(_) => None,
+    // 这里就是一个文件夹（真实的、以管理员身份看着的）时，空白处的菜单是它的。
+    let (folder, target) = match &tab.location {
+        BrowserLocation::Directory(directory) => (
+            Some(directory.as_path()),
+            Some(FileDropTarget::Directory(directory.clone())),
+        ),
+        BrowserLocation::Administrator(directory) => (
+            Some(directory.as_path()),
+            Some(FileDropTarget::AdministratorDirectory(directory.clone())),
+        ),
+        BrowserLocation::Trash => (None, Some(FileDropTarget::Trash)),
+        // 搜索结果不是放东西的地方。
+        BrowserLocation::Search(_) | BrowserLocation::Network(_) => (None, None),
     };
+    // 读完了才算空；正在传进来的也算东西。
+    let is_empty = tab.entries.is_empty()
+        && !tab.directory_collection_phase.is_discovering()
+        && folder.is_none_or(|folder| !browser.has_incoming(folder));
+    let area = match is_empty {
+        true => noted(
+            list.into(),
+            notice(vec![empty_location(&tab.location).into_text()]),
+        ),
+        false => list.into(),
+    };
+    let area = with_file_menu(area, folder);
     let area = match target {
         Some(target) => dropped_into(area, target).into(),
         None => area,
@@ -105,6 +112,24 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
             area
         }
     }
+}
+
+/// 一项都没有的列表：点得着，拿得到键盘。
+pub(super) fn no_entries(pane: BrowserPaneId) -> List<MainShell> {
+    list(0, ROW_HEIGHT, |_: &MainShell, _| unreachable!("一项都没有"))
+        .on_blank_double_click(blank_double_clicked(pane))
+}
+
+/// `note` 压在 `list` 上，不挡着点它。
+pub(super) fn noted(list: Element<MainShell>, note: Element<MainShell>) -> Element<MainShell> {
+    layers(vec![list, see_through(note)])
+        .width(fill())
+        .height(fill())
+        .into()
+}
+
+pub(super) fn blank_double_clicked(pane: BrowserPaneId) -> impl Fn(&mut MainShell) {
+    move |shell: &mut MainShell| shell.dispatch(Message::BlankDoubleClicked(pane))
 }
 
 /// 以管理员身份看着时顶上一条：这里的改动直接作用到系统；可以换回普通身份。
@@ -148,17 +173,8 @@ fn notice(lines: Vec<String>) -> Element<MainShell> {
         .into()
 }
 
-/// 按住选中的拖出去时拖走的：选中的那些文件的地址（`entries` 是这个列表照着画的那份）。
-pub(super) fn dragged(
-    entries: DirectoryEntrySnapshot,
-) -> impl Fn(&MainShell, &Selection) -> Transfer + 'static {
-    move |_: &MainShell, selection: &Selection| {
-        carried(selection.iter().map(|index| entries[index].path()))
-    }
-}
-
 /// 拖走这些文件。
-fn carried<'p>(paths: impl Iterator<Item = &'p Path>) -> Transfer {
+pub(super) fn carried<'p>(paths: impl Iterator<Item = &'p Path>) -> Transfer {
     let paths: Vec<PathBuf> = paths.map(Path::to_path_buf).collect();
     let uris = desktop_linux::serialize_file_uri_list(&paths);
     Transfer::Files(uris.lines().map(str::to_owned).collect())
@@ -178,7 +194,7 @@ pub(super) fn chosen(
 }
 
 /// 双击、回车：文件夹走进去，别的用默认程序打开。
-fn opening(entry: &DirectoryEntry) -> Message {
+pub(super) fn opening(entry: &DirectoryEntry) -> Message {
     let path = entry.path().to_path_buf();
     match entry.followed_kind() {
         FileKind::Directory => Message::NavigateTo(path),
@@ -276,7 +292,7 @@ pub(super) fn folder(entry: &DirectoryEntry) -> Option<PathBuf> {
 
 /// 列表里的文件夹接不接放进来的文件：真实文件夹、搜索结果里列着的接；回收站里的是扔掉的东西；以管理员身份看着
 /// 的只放得进看着的那个文件夹（文件区接）。
-fn rows_take_files(location: &BrowserLocation) -> bool {
+pub(super) fn rows_take_files(location: &BrowserLocation) -> bool {
     match location {
         BrowserLocation::Directory(_) | BrowserLocation::Search(_) => true,
         BrowserLocation::Trash
@@ -503,7 +519,7 @@ fn column_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell
 }
 
 /// 状态机给的选中换成列表认的样子。
-fn selection_shown(chosen: ListSelection) -> Selection {
+pub(super) fn selection_shown(chosen: ListSelection) -> Selection {
     Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
 }
 
@@ -522,10 +538,7 @@ fn entry_cell(
         ListColumnKind::Name => {
             let icon = entry_icon(shell, entry, icon_side, LIST_THUMBNAIL_EDGE);
             let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
-            let icon = match transfer {
-                Some(transfer) => with_progress(icon, transfer, icon_side),
-                None => icon,
-            };
+            let icon = with_transfer(icon, transfer, icon_side);
             let tone = match selected {
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,
@@ -572,38 +585,46 @@ fn placeholder_cell(
     icon_side: f32,
 ) -> Element<MainShell> {
     match kind {
-        ListColumnKind::Name => {
-            let browser = &shell.browser;
-            let file_kind = match placeholder.is_directory {
-                true => FileKind::Directory,
-                false => FileKind::File,
-            };
-            let icon = named_entry_icon(
-                browser.user_config().file_icon_style,
-                file_kind,
-                OsStr::new(&placeholder.name),
-            );
-            let icon = shell
-                .pictures
-                .entry_icon(icon, browser.is_dark(), icon_side);
-            row![
-                with_progress(icon, placeholder, icon_side),
-                space(NAME_GAP, 0),
-                text(placeholder.name.as_str()).tone(Tone::Muted),
-            ]
-            .align(Align::Center)
-            .into()
-        }
+        ListColumnKind::Name => row![
+            placeholder_icon(shell, placeholder, icon_side),
+            space(NAME_GAP, 0),
+            text(placeholder.name.as_str()).tone(Tone::Muted),
+        ]
+        .align(Align::Center)
+        .into(),
         _ => space(0, 0).into(),
     }
 }
 
-/// 图标上叠一圈传输进度；还没开始、不知道多大时是空的一圈。
-fn with_progress(
-    icon: Element<MainShell>,
-    transfer: &TransferPlaceholder,
+/// 正在传进来的那一项的图标，上面一圈进度。
+pub(super) fn placeholder_icon(
+    shell: &MainShell,
+    placeholder: &TransferPlaceholder,
     side: f32,
 ) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let kind = match placeholder.is_directory {
+        true => FileKind::Directory,
+        false => FileKind::File,
+    };
+    let icon = named_entry_icon(
+        browser.user_config().file_icon_style,
+        kind,
+        OsStr::new(&placeholder.name),
+    );
+    let icon = shell.pictures.entry_icon(icon, browser.is_dark(), side);
+    with_transfer(icon, Some(placeholder), side)
+}
+
+/// 正在写着的条目，图标上叠一圈传输进度；还没开始、不知道多大时是空的一圈。
+pub(super) fn with_transfer(
+    icon: Element<MainShell>,
+    transfer: Option<&TransferPlaceholder>,
+    side: f32,
+) -> Element<MainShell> {
+    let Some(transfer) = transfer else {
+        return icon;
+    };
     let fraction = f64::from(transfer.progress.unwrap_or(0.0));
     layers(vec![icon, progress_ring(Some(fraction)).size(side).into()]).into()
 }
@@ -613,90 +634,32 @@ fn with_kinds(kinds: &[ListColumnKind], widths: &[f32]) -> Vec<(ListColumnKind, 
     kinds.iter().copied().zip(widths.iter().copied()).collect()
 }
 
-/// 图标网格一格一个根层条目（不展开）；分组时格子按组排，和条目的顺序不一样，格子、条目的下标按
-/// [`GridItems`](crate::app::grid_items::GridItems) 换。
-fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
-    let icon_edge = browser.user_config().icons_icon_edge();
-    let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
-    let edge = icon_edge as f32;
-    let icon_side = (edge * 0.6).round();
-    let entries = browser.pane_tab(pane).entries.clone();
-    let items = browser.grid_items(pane);
-    let (built, keys, positions) = (Rc::clone(&items), Rc::clone(&items), Rc::clone(&items));
-    let (opened, pressed, pointed) = (Rc::clone(&items), Rc::clone(&items), Rc::clone(&items));
-    let (dragged_items, folders) = (Rc::clone(&items), Rc::clone(&items));
-    let (key_entries, position_entries) = (entries.clone(), entries.clone());
-    let (opened_entries, pointed_entries, folder_entries) =
-        (entries.clone(), entries.clone(), entries.clone());
-    let cells_chosen = move |cells| Message::GridSelectionChosen(pane, cells);
-    let grid = grid(
-        entries.len(),
-        (edge + 28.0, icon_side + 64.0),
-        move |shell: &MainShell, item| {
-            let browser = &shell.browser;
-            let index = built.entry(item);
-            let entry = &browser.pane_tab(pane).entries[index];
-            let tone = match browser
-                .pane_tab(pane)
-                .selected_paths
-                .contains_entry(&browser.pane_tab(pane).entries, index)
-            {
-                true => Tone::OnAccentSoft,
-                false => Tone::Text,
-            };
-            let label = match entry_marks::git_mark(shell, entry, TextSize::Body) {
-                Some(mark) => row(vec![name(shell, entry, tone), mark]).into(),
-                None => name(shell, entry, tone),
-            };
-            let cell = column![grid_icon(shell, entry, icon_side, thumbnail_edge), label]
-                .gap(8.0)
-                .padding(10)
-                .align(Align::Center)
-                .width(edge + 16.0);
-            entry_marks::faded_entry(shell, entry, cell.into())
+/// 列表、网格、分栏的一栏按什么认条目：同一种键，换了看法认得出是同一个条目，从原来的地方滑过去。
+pub(super) fn item_order(
+    entries: &DirectoryEntrySnapshot,
+    items: &Rc<PlacedItems>,
+) -> (
+    impl Fn(usize) -> ItemKey + 'static,
+    impl Fn(&ItemKey) -> Option<usize> + 'static,
+) {
+    let (keys, key_entries) = (Rc::clone(items), entries.clone());
+    let (positions, position_entries) = (Rc::clone(items), entries.clone());
+    (
+        move |item| match keys.get(item) {
+            PlacedItem::Entry(entry, _) => ItemKey::Entry(key_entries[entry].path().to_path_buf()),
+            PlacedItem::Placeholder(placeholder) => {
+                ItemKey::Placeholder(placeholder.target.clone())
+            }
         },
-    )
-    // 和详细列表用同一种键：两种看法之间切换时认得出是同一个条目，从原来的地方滑过去。
-    .order(
-        move |item| ItemKey::Entry(key_entries[keys.entry(item)].path().to_path_buf()),
-        move |key| match key {
+        move |key: &ItemKey| match key {
             ItemKey::Entry(path) => position_entries
                 .position(path)
                 .map(|entry| positions.item(entry)),
-            ItemKey::Placeholder(_) | ItemKey::Status(_) => None,
+            ItemKey::Placeholder(target) => positions.placeholder_item(target),
+            // 只有详细列表里原地展开的文件夹有状态行。
+            ItemKey::Status(_) => None,
         },
     )
-    .selection(selection_shown(browser.grid_selection_in(pane, &items)))
-    .on_select(chosen(cells_chosen))
-    .on_menu_target(chosen(cells_chosen))
-    .on_activate(move |shell: &mut MainShell, item| {
-        shell.dispatch(opening(&opened_entries[opened.entry(item)]));
-    })
-    .drag(move |_: &MainShell, selection: &Selection| {
-        carried(
-            selection
-                .iter()
-                .map(|item| entries[dragged_items.entry(item)].path()),
-        )
-    });
-    let groups = items.groups(&tr!("Folders"));
-    let grid = match groups.is_empty() {
-        true => grid,
-        false => grid.groups(groups).group_rail(items.rail().to_vec()),
-    };
-    let location = &browser.pane_tab(pane).location;
-    let grid = opens_on_middle_press(grid, location, pane, move |shell: &MainShell, item| {
-        &shell.browser.pane_tab(pane).entries[pressed.entry(item)]
-    });
-    let grid = follows_hover(grid, browser, pane, move |_: &MainShell, item| {
-        Some(pointed_entries[pointed.entry(item)].path().to_path_buf())
-    });
-    match rows_take_files(location) {
-        true => drops_into_folders(grid, pane, move |_: &MainShell, item| {
-            folder(&folder_entries[folders.entry(item)])
-        }),
-        false => grid,
-    }
 }
 
 /// 点进、Tab 进窗格里的文件列表时，这个窗格成了活动的：按下已经选中的那一项（选中没变）也算。
@@ -783,27 +746,11 @@ pub(super) fn entry_icon(
     shell.pictures.with_link_badge(picture, entry, side)
 }
 
-/// 大图的图标：标签圆点叠在图标右上角（大图的名字下面没地方放）。
-fn grid_icon(
-    shell: &MainShell,
-    entry: &DirectoryEntry,
-    side: f32,
-    edge: u32,
-) -> Element<MainShell> {
-    let icon = entry_icon(shell, entry, side, edge);
-    let icon = entry_marks::with_pending_badge(shell, icon, entry, side);
-    let Some(dots) = tag_dots(shell, entry) else {
-        return icon;
-    };
-    let dots = container(dots)
-        .align_x(Align::End)
-        .align_y(Align::Start)
-        .width(side)
-        .height(side);
-    tondo_ui::layers(vec![icon, dots.into()]).into()
-}
-
 /// 文件名旁的标签圆点，没有标签时没有。
 pub(super) fn tag_dots(shell: &MainShell, entry: &DirectoryEntry) -> Option<Element<MainShell>> {
     shell.pictures.tag_dots(entry, shell.browser.is_dark())
 }
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

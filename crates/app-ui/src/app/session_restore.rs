@@ -104,7 +104,6 @@ impl FileBrowser {
         pane.tabs = vec![tab];
         pane.active_tab_id = 0;
         pane.reset_directory_view();
-        self.icon_grid_viewports.clear();
         self.pane_layout = BrowserPaneLayout::Single {
             active: BrowserPaneId::PRIMARY,
         };
@@ -145,7 +144,6 @@ impl FileBrowser {
         self.next_pane_id = next_pane_id_after_restore(&restored_panes);
         self.pane_layout = sanitize_layout(layout, &restored_panes);
         self.panes = restored_panes;
-        self.icon_grid_viewports.clear();
         self.reset_active_pane_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
 

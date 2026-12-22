@@ -40,8 +40,8 @@ mod widgets {
     pub mod fitted;
     pub mod flow;
     pub mod gestures;
-    pub mod hover_overlay;
     mod glass;
+    pub mod hover_overlay;
     pub mod icon;
     pub mod item;
     pub(crate) mod jelly;
@@ -70,9 +70,9 @@ mod widgets {
     pub mod scroll_bar;
     pub(crate) mod scroller;
     pub mod segmented;
-    pub mod shortcuts;
     pub mod select;
     pub(crate) mod selection_edges;
+    pub mod shortcuts;
     pub mod slider;
     pub mod split;
     pub mod split_button;
@@ -130,8 +130,8 @@ pub use widgets::delayed::{delayed, Delayed};
 pub use widgets::dialog::{dialog, Dialog};
 pub use widgets::dock::{dock, Dock, DockDrop};
 pub use widgets::dots::{dots, Dots};
-pub use widgets::edit_menu::{EditCommand, EditMenu, Editing};
 pub use widgets::drop_area::{drop_area, DropArea};
+pub use widgets::edit_menu::{EditCommand, EditMenu, Editing};
 pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};
 pub use widgets::gestures::{gestures, Gestures, KeyAction, Wheel};
@@ -168,8 +168,8 @@ pub use widgets::scroll_bar::{scroll_bar, ScrollBar};
 pub const SCROLL_GUTTER: f32 = widgets::scroller::GUTTER;
 pub use widgets::popover::{popover, Popover};
 pub use widgets::segmented::{segmented, Segmented};
-pub use widgets::shortcuts::{shortcuts, Shortcuts};
 pub use widgets::select::{select, Select};
+pub use widgets::shortcuts::{shortcuts, Shortcuts};
 pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
 pub use widgets::split_button::{split_button, SplitButton};
@@ -324,6 +324,12 @@ pub trait App: Sized + 'static {
     /// 一次：拿着焦点的控件外面包着的右键菜单对着选中的那一项弹出。
     fn keyboard_menu(&mut self, _window: WindowId) -> bool {
         false
+    }
+
+    /// 应用把按下的键换成了另一个（字母当方向键用）时给一次换成的那个，框架每处理完一件事问一次：交给拿着焦点的
+    /// 控件，它没用掉就算了，不再问 [`App::shortcut`]。
+    fn key_instead(&mut self, _window: WindowId) -> Option<tondo::KeyInput> {
+        None
     }
 
     /// 应用要读的剪贴板（[`App::clipboard_read`]）读到了；里面不是字时是 `None`。框架接着重新描述。

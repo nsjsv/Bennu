@@ -1,17 +1,13 @@
-//! 键盘路由：全局按键 → 会话消息的裁决层。优先级（对齐主软件
-//! keyboard-routing 规范的 captured 语义）：
-//! 1. 补全面板活跃：↑/↓/Tab/Shift+Tab 无视 captured 优先归补全；
-//! 2. Esc：编辑态退编辑 > type-ahead 清缓冲 > 未捕获时关窗（预览窗同样只在未捕获时关：
-//!    被捕获的 Esc 是查看器在关菜单、搜索条或取消选区）；
-//! 3. 仅 Ignored 的动作：Ctrl+A 全选、Enter、Backspace 上级、列表
-//!    导航与 type-ahead 字符（编辑态的 Enter/字符已被 text_input 捕获，
-//!    天然不进这里）。
+//! 键盘路由：控件没用掉的按键 → 会话消息（输入框里打的字、查看器自己关菜单的 Esc 到不了这里）。优先级：
+//! 1. 补全面板活跃：↑/↓/Tab/Shift+Tab 归补全；
+//! 2. Esc：编辑态退编辑 > type-ahead 清缓冲 > 关窗；
+//! 3. 别的动作：Ctrl+A 全选、Enter、Backspace 上级、列表导航与 type-ahead 字符。
 //!
 //! 从 main.rs 拆出以守住其行数上限；路由判定独立成纯函数便于单测。
 
 use bennu_ui_types::{keyboard, window};
 
-use crate::task::{PortalTask, Task};
+use crate::task::Task;
 
 use bennu_theme::icon_grid_geometry::IconGridDirection;
 
@@ -25,21 +21,12 @@ pub(crate) fn handle_key(
     window_id: window::Id,
     key: keyboard::Key,
     modifiers: keyboard::Modifiers,
-    captured: bool,
 ) -> Task<Message> {
     if matches!(key, keyboard::Key::Named(keyboard::key::Named::Space)) {
-        // Space 预览（主软件 ShortcutAction::Preview / 预览窗内
-        // CapturedPreviewShortcutPressed 的合流）。
-        if let Some(source) = space_toggle_source(daemon, window_id, captured) {
-            if daemon.preview.is_preview_window(window_id) {
-                // 预览窗里的 Space 可能是在文本预览的搜索条里打字：先查真实焦点。
-                return Task::preview(bennu_preview::text_find_bar::unless_find_input_focused(
-                    Message::PreviewSpacePressed { source },
-                ));
-            }
-            return dispatch_space_toggle(source);
-        }
-        return Task::none();
+        return match space_toggle_source(daemon, window_id) {
+            Some(source) => dispatch_space_toggle(source),
+            None => Task::none(),
+        };
     }
     if daemon.preview.is_preview_window(window_id) {
         // 视频全屏时 Esc 只退出全屏，不关预览。
@@ -50,9 +37,8 @@ pub(crate) fn handle_key(
                 bennu_preview::preview_message::PreviewMessage::VideoFullscreenToggled,
             ));
         }
-        // 未捕获的 Esc 关预览（与主软件辅助窗口一致：被捕获的 Esc 只「离开」）；
-        // 其余键归预览窗控件（滚动/媒体控件由 iced widget 自理）。
-        if preview_escape_requested(daemon, window_id, &key, captured) {
+        // Esc 关预览；其余键归预览窗控件。
+        if preview_escape_requested(daemon, window_id, &key) {
             return dispatch_preview_close();
         }
         return Task::none();
@@ -60,7 +46,7 @@ pub(crate) fn handle_key(
     let Some(session) = daemon.windows.get(&window_id) else {
         return Task::none();
     };
-    match key_message(session, &key, modifiers, captured) {
+    match key_message(session, &key, modifiers) {
         Some(message) => dispatch_session_message(window_id, message),
         None => Task::none(),
     }
@@ -69,13 +55,8 @@ pub(crate) fn handle_key(
 /// Space 预览裁决（纯函数便于单测）：Some(source) = 触发 toggle，
 /// source = 选中项所属选择窗（预览窗内按下时为发起会话的请求窗，
 /// 可能已亡 → None → toggle 退化为关闭）；外层 None = 不触发。
-/// 选择窗内仅未捕获且非编辑态触发（Space 是 Named 键，不与仅认
-/// Character 的 type-ahead 竞争）；预览窗内 captured 与否同语义。
-fn space_toggle_source(
-    daemon: &PickerDaemon,
-    window_id: window::Id,
-    captured: bool,
-) -> Option<Option<window::Id>> {
+/// 选择窗内非编辑态触发（Space 是 Named 键，不与仅认 Character 的 type-ahead 竞争）。
+fn space_toggle_source(daemon: &PickerDaemon, window_id: window::Id) -> Option<Option<window::Id>> {
     if daemon.preview.is_preview_window(window_id) {
         return Some(daemon.preview.selection_source_window(window_id));
     }
@@ -83,24 +64,22 @@ fn space_toggle_source(
         .windows
         .get(&window_id)
         .is_some_and(|session| session.address_editing().is_some());
-    (!captured && !editing).then_some(Some(window_id))
+    (!editing).then_some(Some(window_id))
 }
 
 fn dispatch_space_toggle(source: Option<window::Id>) -> Task<Message> {
     Task::perform(async {}, move |_| Message::PreviewSpacePressed { source })
 }
 
-/// Esc 分层门禁（纯函数便于单测）：预览窗里没被控件捕获的 Esc 关预览；
+/// Esc 分层门禁（纯函数便于单测）：预览窗里的 Esc 关预览；
 /// 其余键与选择窗的 Esc 均不走此路（选择窗 Esc 走既有会话裁决：编辑退
 /// 编辑 > type-ahead > 关窗），互不穿透。
 fn preview_escape_requested(
     daemon: &PickerDaemon,
     window_id: window::Id,
     key: &keyboard::Key,
-    captured: bool,
 ) -> bool {
     daemon.preview.is_preview_window(window_id)
-        && !captured
         && matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape))
 }
 
@@ -114,24 +93,15 @@ fn key_message(
     session: &PickerSession,
     key: &keyboard::Key,
     modifiers: keyboard::Modifiers,
-    captured: bool,
 ) -> Option<SessionMessage> {
-    // 补全面板的方向键/Tab 优先于一切：text_input 聚焦会捕获这些键
-    //（captured=true），必须在此消费而不是等 Ignored——与主软件在
-    // 全局 handler 先查 address_suggestion_keyboard_is_active 同构。
+    // 补全面板的方向键/Tab 优先于一切。
     if session.address_suggestion_keyboard_is_active() {
         if let Some(message) = address_suggestion_key_message(key, modifiers) {
             return Some(message);
         }
     }
     if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
-        return escape_message(session, captured);
-    }
-    // 其余全局动作（Enter 确认、Ctrl+A 全选、列表导航、type-ahead）只认
-    // Ignored：text_input 已用 Enter 提交草稿、用 Ctrl+A 选中文本、用
-    // 字符键打字，重复触发会互相打架。
-    if captured {
-        return None;
+        return Some(escape_message(session));
     }
     if let Some(message) = shortcut_message(key, modifiers) {
         return Some(message);
@@ -200,35 +170,31 @@ fn shortcut_message(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Opti
     }
 }
 
-/// Esc 优先级：编辑态退编辑（无视 captured）> type-ahead 清缓冲 > 未
-/// 捕获时关窗。缓冲对用户不可见，直接关窗会丢掉"取消跳转"的意图。
-fn escape_message(session: &PickerSession, captured: bool) -> Option<SessionMessage> {
-    // 解锁表单的密码框总是有焦点（captured），Esc 先收表单。
+/// Esc 优先级：编辑态退编辑 > type-ahead 清缓冲 > 关窗。缓冲对用户不可见，直接关窗会丢掉"取消跳转"的意图。
+fn escape_message(session: &PickerSession) -> SessionMessage {
+    // 解锁表单开着：Esc 先收表单。
     if session.sidebar().unlock.is_some() {
-        return Some(SessionMessage::UnlockCancelled);
+        return SessionMessage::UnlockCancelled;
     }
     // 新建文件夹的起名框同理：Esc 只收起它。
     if session.new_folder_draft().is_some() {
-        return Some(SessionMessage::NewFolderCancelled);
+        return SessionMessage::NewFolderCancelled;
     }
     // 改名框：Esc 只收起它。
     if session.rename_draft().is_some() {
-        return Some(SessionMessage::RenameCancelled);
+        return SessionMessage::RenameCancelled;
     }
     if session.address_editing().is_some() {
-        return Some(SessionMessage::AddressEditingCancelled);
+        return SessionMessage::AddressEditingCancelled;
     }
     // 在搜索里（或搜索框里还有字）：先清掉搜索、回到原文件夹，不关窗。
     if session.location().search().is_some() || !session.search_input().is_empty() {
-        return Some(SessionMessage::SearchCleared);
+        return SessionMessage::SearchCleared;
     }
     if session.type_ahead_is_active() {
-        return Some(SessionMessage::TypeAheadReset);
+        return SessionMessage::TypeAheadReset;
     }
-    if !captured {
-        return Some(SessionMessage::DismissPressed);
-    }
-    None
+    SessionMessage::DismissPressed
 }
 
 /// 非编辑态列表键映射：Enter/Backspace/Home/End/PageUp/PageDown/

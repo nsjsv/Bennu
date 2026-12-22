@@ -10,8 +10,8 @@ use file_core::{
 use super::*;
 use crate::config::ui_thread_startup_config;
 use crate::model::{
-    BrowserLocation, BrowserPaneLayout, BrowserTab, ExpandedDirectory, ExpandedDirectoryStatus, SplitAxis, TransferConflictMode,
-    TransferConflictState,
+    BrowserLocation, BrowserPaneLayout, BrowserTab, ExpandedDirectory, ExpandedDirectoryStatus,
+    SplitAxis, TransferConflictMode, TransferConflictState,
 };
 use crate::network_connections::NetworkConnectionState;
 use file_operations::QueuedTransfer;
@@ -60,6 +60,29 @@ fn missing_viewport_schedules_column_thumbnails_for_full_window_height() {
     );
     assert!(initial_rows > 25);
     assert_eq!(requests.len(), initial_rows.min(120));
+}
+
+/// 大图读的是网格报看得见的那几格，不是开头那些。
+#[test]
+fn the_icon_grid_reads_thumbnails_for_the_items_it_shows() {
+    let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
+    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
+    let images: Vec<_> = (0..120)
+        .map(|index| image_entry(&format!("/workspace/{index}.png")))
+        .collect();
+    browser.tab_mut().entries = images.clone().into();
+
+    drop(browser.show_grid_items(BrowserPaneId::PRIMARY, 100..101));
+
+    let edge =
+        bennu_theme::icon_grid_geometry::thumbnail_edge(browser.user_config.icons_icon_edge());
+    let reading = |index: usize| {
+        let request = ThumbnailRequest::for_entry(&images[index], edge).expect("图片有缩略图");
+        browser.thumbnail_cache.is_in_flight(&request.key())
+    };
+    assert!(reading(100));
+    assert!(!reading(0));
 }
 
 #[test]
@@ -167,7 +190,6 @@ fn icons_pane_rejects_thumbnail_results_from_hidden_persistent_expansions() {
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 0,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,
@@ -618,4 +640,3 @@ fn a_finished_thumbnail_frees_its_slot_while_the_others_are_still_running() {
         "the freed slot is taken by the next queued thumbnail"
     );
 }
-

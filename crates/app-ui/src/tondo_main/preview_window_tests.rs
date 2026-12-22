@@ -19,6 +19,7 @@ pub(in crate::tondo_main) fn shell() -> MainShell {
     MainShell {
         browser,
         executor: tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .expect("测试里建得了运行时"),
         handle: None,
@@ -41,6 +42,7 @@ pub(in crate::tondo_main) fn shell() -> MainShell {
         activation: None,
         format_reply: None,
         keyboard_menu: false,
+        key_instead: None,
         content_keyboard: false,
     }
 }

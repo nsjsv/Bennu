@@ -1,4 +1,4 @@
-use crate::task::{ask, Task, UiTask};
+use crate::task::{ask, Task};
 use bennu_ui_types::window;
 
 use super::FileBrowser;
@@ -198,10 +198,8 @@ impl FileBrowser {
             None => {
                 self.tondo_windows_generation += 1;
                 // 界面线程在自己的连接上：父窗口是主窗口导出的句柄，在快照里（`main_window_export`）。
-                self.tondo_windows = Some(TondoWindows::start(
-                    snapshot,
-                    self.tondo_windows_generation,
-                ));
+                self.tondo_windows =
+                    Some(TondoWindows::start(snapshot, self.tondo_windows_generation));
             }
         }
     }
@@ -276,23 +274,6 @@ impl FileBrowser {
         }
         self.checked_devices
             .clear(super::transfer::DeviceListOwner::TransferWindow);
-    }
-
-    /// 预览窗里按预览键关预览,与事件是否被控件捕获无关;除非文本预览搜索条的输入框
-    /// 在打字:先查真实焦点再决定。
-    pub(super) fn close_preview_window_from_its_keyboard(&mut self) -> Task<Message> {
-        crate::task::Task::preview(bennu_preview::text_find_bar::unless_find_input_focused(
-            Message::PreviewWindowCloseKeyConfirmed,
-        ))
-    }
-
-    /// 焦点查完回来时预览窗可能已经不在前台了。
-    pub(super) fn close_focused_preview_window(&mut self) -> Task<Message> {
-        if self.preview_engine.preview_window == Some(self.focused_window) {
-            self.close_preview_window()
-        } else {
-            Task::none()
-        }
     }
 
     /// 宿主在预览窗口关闭时补引擎不持有的簿记：焦点收尾。窗口里的内容正是侧边面板要显示的
@@ -382,7 +363,6 @@ impl FileBrowser {
     /// Esc 据此往下一层走（清空选择）。点击外部也走这里，但不清空选择。
     fn dismiss_floating_layer(&mut self) -> Option<Task<Message>> {
         self.dismiss_overlay_layer()
-            .or_else(|| self.escape_icon_grid_expansion())
     }
 
     /// [`Self::dismiss_floating_layer`] 里不碰文件区的那几层：弹窗、菜单、拖拽、地址栏编辑、

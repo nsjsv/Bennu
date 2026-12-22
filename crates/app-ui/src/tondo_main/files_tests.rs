@@ -1,0 +1,313 @@
+//! 文件区在真的窗口里：点、滚、按右键，看状态机收到了什么。
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+use futures::{FutureExt, StreamExt};
+use tondo::{
+    Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
+    PointerButton, ScrollDelta, Size,
+};
+use tondo_ui::{List, Runtime, MAIN_WINDOW};
+
+use super::*;
+use crate::model::{DirectoryCollectionPhase, ExpandedDirectory, ExpandedDirectoryStatus};
+use crate::shortcuts::LetterMode;
+use crate::task::Action;
+use crate::tondo_main::preview_window::tests::shell;
+
+const SIZE: Size = Size {
+    width: 1400,
+    height: 900,
+};
+
+/// 一个开着的主窗口，看着 `/files`，里面是 `entries`。
+struct Window {
+    runtime: Runtime<MainShell>,
+    canvas: Canvas,
+    now: Instant,
+}
+
+impl Window {
+    fn showing(view_mode: BrowserViewMode, entries: Vec<DirectoryEntry>) -> Self {
+        let mut shell = shell();
+        let tab = shell.browser.tab_mut();
+        tab.location = BrowserLocation::Directory(PathBuf::from("/files"));
+        tab.choose_view_mode(view_mode);
+        tab.entries = entries.into();
+        tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
+        let mut runtime = Runtime::new(shell);
+        runtime.configure(MAIN_WINDOW, SIZE, 1.0);
+        let mut window = Self {
+            runtime,
+            canvas: Canvas::new(SIZE.width, SIZE.height),
+            now: Instant::now(),
+        };
+        window.settle();
+        window
+    }
+
+    /// 画到动画都走完。
+    fn settle(&mut self) {
+        for _ in 0..40 {
+            let context = FrameContext {
+                now: self.now,
+                previous_frame: Duration::ZERO,
+            };
+            self.runtime.paint(
+                MAIN_WINDOW,
+                context,
+                &mut self.canvas,
+                &mut Damage::default(),
+            );
+            self.now += Duration::from_millis(16);
+        }
+    }
+
+    fn send(&mut self, event: InputEvent) {
+        self.runtime
+            .input(MAIN_WINDOW, event, &mut Default::default());
+        self.settle();
+    }
+
+    /// 依次按下这些字母，大写的按着 Shift。状态机认完要外壳做的事是派出去的活，测试里没有线程跑它，
+    /// 当场取出来做。
+    fn type_letters(&mut self, letters: &str) {
+        for letter in letters.chars() {
+            let input = KeyInput {
+                key: Key::Other,
+                text: Some(letter.to_string()),
+                modifiers: Modifiers {
+                    shift: letter.is_ascii_uppercase(),
+                    ..Modifiers::default()
+                },
+            };
+            self.change(move |shell| {
+                let pressed = crate::tondo_main::keys::key_pressed(&input).expect("字母状态机都认");
+                let _runtime = shell.executor.enter();
+                let Some(mut actions) = shell.browser.update(pressed).into_stream() else {
+                    return;
+                };
+                while let Some(Some(action)) = actions.next().now_or_never() {
+                    if let Action::Request(request) = action {
+                        shell.perform(request);
+                    }
+                }
+            });
+        }
+    }
+
+    fn key(&mut self, key: Key) {
+        self.send(InputEvent::Key(KeyInput {
+            key,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+    }
+
+    /// 选中的那一项叫什么。
+    fn chosen(&self) -> Option<String> {
+        let selected = self.browser().tab().selected.as_ref()?;
+        Some(selected.file_name()?.to_string_lossy().into_owned())
+    }
+
+    fn press(&mut self, (x, y): (f64, f64), button: PointerButton) {
+        self.send(InputEvent::PointerMoved { x, y });
+        self.send(InputEvent::PointerPressed { x, y, button });
+        self.send(InputEvent::PointerReleased { x, y, button });
+    }
+
+    /// 第几个列表靠右下角的一点：里面没有东西的地方。
+    fn blank_of(&self, list: usize) -> (f64, f64) {
+        let area = self.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[list];
+        (
+            f64::from(area.x + area.width - 30),
+            f64::from(area.y + area.height - 30),
+        )
+    }
+
+    fn menu_is_open(&self) -> bool {
+        self.runtime.popups(MAIN_WINDOW).len() == 1
+    }
+
+    fn vim(&mut self) {
+        self.change(|shell| shell.dispatch(Message::LetterModeSelected(LetterMode::Vim)));
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut MainShell) + Send + 'static) {
+        let handle = self.runtime.app().handle.clone();
+        handle.expect("窗口开着就有句柄").update(change);
+        self.runtime.woken();
+        self.runtime
+            .window_requests(MAIN_WINDOW, &mut Default::default());
+        self.settle();
+    }
+
+    fn browser(&self) -> &FileBrowser {
+        &self.runtime.app().browser
+    }
+}
+
+fn entry(name: &str, kind: FileKind) -> DirectoryEntry {
+    let path = Path::new("/files").join(name);
+    DirectoryEntry::new(path, kind, EntryMetadata::default(), false)
+}
+
+/// 空文件夹里也有右键菜单：在里面新建、粘贴就靠它。三种看法都一样。
+#[test]
+fn an_empty_folder_still_has_its_menu() {
+    for view_mode in [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ] {
+        let mut window = Window::showing(view_mode, Vec::new());
+        window.press(window.blank_of(0), PointerButton::Secondary);
+        assert!(window.menu_is_open(), "{view_mode:?}");
+    }
+}
+
+/// 分栏只有一栏时右边空着的那块也是这个文件夹：有它的菜单，点一下不丢选中的。
+#[test]
+fn the_space_beside_the_columns_belongs_to_the_folder() {
+    let entries = vec![entry("a.txt", FileKind::File)];
+    let mut window = Window::showing(BrowserViewMode::Columns, entries);
+    let column = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+    let first = (f64::from(column.x + 40), f64::from(column.y + 14));
+    window.press(first, PointerButton::Primary);
+    let chosen = Some(PathBuf::from("/files/a.txt"));
+    assert_eq!(window.browser().tab().selected, chosen);
+
+    window.press(window.blank_of(1), PointerButton::Primary);
+    assert_eq!(window.browser().tab().selected, chosen);
+    window.press(window.blank_of(1), PointerButton::Secondary);
+    assert!(window.menu_is_open());
+}
+
+/// 大图往下滚：状态机知道现在看得见的是后面那些，缩略图按它们读。
+#[test]
+fn scrolling_the_icon_grid_moves_what_is_shown() {
+    let entries = (0..500)
+        .map(|index| entry(&format!("{index:03}.png"), FileKind::File))
+        .collect();
+    let mut window = Window::showing(BrowserViewMode::Icons, entries);
+    let shown = |window: &Window| -> Range<usize> {
+        let pane = window.browser().active_pane_id();
+        window
+            .browser()
+            .grid_items_shown(pane)
+            .expect("画过的网格报过看得见哪几格")
+    };
+    let first = shown(&window);
+    assert_eq!(first.start, 0);
+    let (x, y) = window.blank_of(0);
+    window.send(InputEvent::PointerMoved { x, y });
+    window.send(InputEvent::Scroll {
+        x,
+        y,
+        axis: Axis::Vertical,
+        delta: ScrollDelta::Steps(30.0),
+    });
+    let scrolled = shown(&window);
+    assert!(
+        scrolled.start >= first.end,
+        "滚了三十行：{first:?} 到 {scrolled:?}"
+    );
+}
+
+fn numbered(count: usize) -> Vec<DirectoryEntry> {
+    (0..count)
+        .map(|index| entry(&format!("{index:03}"), FileKind::File))
+        .collect()
+}
+
+/// vim 方式：字母走的就是方向键走的那一步，大图里 j 是下一行、不是下一项。
+#[test]
+fn vim_letters_walk_like_the_arrows() {
+    for view_mode in [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ] {
+        let mut arrows = Window::showing(view_mode, numbered(60));
+        let mut letters = Window::showing(view_mode, numbered(60));
+        letters.vim();
+        for (letter, key) in [
+            ("j", Key::Down),
+            ("j", Key::Down),
+            ("j", Key::Down),
+            ("k", Key::Up),
+            ("G", Key::End),
+            ("k", Key::Up),
+        ] {
+            arrows.key(key);
+            letters.type_letters(letter);
+            assert_eq!(letters.chosen(), arrows.chosen(), "{view_mode:?} {letter}");
+        }
+        letters.type_letters("gg");
+        assert_eq!(letters.chosen().as_deref(), Some("000"), "{view_mode:?}");
+    }
+}
+
+/// v 以后走到哪选到哪，Esc 退出时选中的还在，再走又是一项。
+#[test]
+fn vim_v_selects_while_walking_until_escape() {
+    let mut window = Window::showing(BrowserViewMode::List, numbered(60));
+    window.vim();
+    window.type_letters("jvjj");
+    assert_eq!(window.browser().tab().selected_paths.len(), 3);
+    window.key(Key::Escape);
+    assert_eq!(window.browser().tab().selected_paths.len(), 3);
+    window.type_letters("j");
+    assert_eq!(window.browser().tab().selected_paths.len(), 1);
+}
+
+/// 详细列表里右键展开文件夹、再按走进去；左键走回文件夹、再按收起来。
+#[test]
+fn left_and_right_open_and_close_folders_in_the_list() {
+    let folder = entry("folder", FileKind::Directory);
+    let inside = DirectoryEntry::new(
+        PathBuf::from("/files/folder/inside"),
+        FileKind::File,
+        EntryMetadata::default(),
+        false,
+    );
+    let mut window = Window::showing(BrowserViewMode::List, vec![folder.clone()]);
+    let at = folder.path().to_path_buf();
+    window.change(|shell| {
+        shell.browser.tab_mut().expanded_directories.insert(
+            at,
+            ExpandedDirectory {
+                entries: vec![inside].into(),
+                listing_source: None,
+                status: ExpandedDirectoryStatus::Loaded,
+                is_expanded: false,
+                is_collapsing: false,
+                animation_progress: 0.0,
+                load_generation: 0,
+                load_cancel: None,
+                directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
+                    field: file_core::SortField::Name,
+                    direction: SortDirection::Ascending,
+                },
+            },
+        );
+    });
+    window.key(Key::Down);
+    let open = |window: &Window| {
+        let expanded = &window.browser().tab().expanded_directories[folder.path()];
+        expanded.is_expanded && !expanded.is_collapsing
+    };
+    for (key, chosen, is_open) in [
+        (Key::Right, "folder", true),
+        (Key::Right, "inside", true),
+        (Key::Left, "folder", true),
+        (Key::Left, "folder", false),
+    ] {
+        window.key(key);
+        assert_eq!(window.chosen().as_deref(), Some(chosen), "{key:?}");
+        assert_eq!(open(&window), is_open, "{key:?}");
+    }
+}

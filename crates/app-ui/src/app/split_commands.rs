@@ -23,7 +23,6 @@ impl FileBrowser {
             return self.open_directory_in_split(directory, SplitAxis::Horizontal);
         };
         let cancel_address_editing = self.cancel_address_editing();
-        self.clear_icon_grid_expansion_for_context_change();
         if self.merge_pane_into(other, self.active_pane_id()).is_none() {
             return cancel_address_editing;
         }

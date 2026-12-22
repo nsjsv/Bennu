@@ -55,9 +55,7 @@ pub(super) fn editing_strip(
         .filter(|(lifted_bar, _)| *lifted_bar == bar)
         .map(|(_, index)| index);
     let lands_in = row_items.lands_in();
-    let strip_editing = StripEditing {
-        lifted,
-    };
+    let strip_editing = StripEditing { lifted };
     let position_without_lifted =
         |index: usize| index - usize::from(lifted.is_some_and(|lifted| lifted < index));
     let mut gap = drag.and_then(|drag| {
@@ -330,7 +328,6 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
                 key: escape.clone(),
                 modified_key: escape,
                 modifiers: bennu_ui_types::keyboard::Modifiers::empty(),
-                status: bennu_ui_types::event::Status::Captured,
             });
         })
         .width(fill());

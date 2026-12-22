@@ -1,14 +1,17 @@
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::DirectoryEntry;
-use crate::task::Task;
 use thumbnails::ThumbnailRequest;
 
+use super::placed_items::PlacedItem;
 use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
-    sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode, LocationKey, Message,
+    sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode, LocationKey,
+    Message,
 };
 use crate::thumbnail_cache::{
     request_for_transfer_conflict_path, ColumnViewport, ThumbnailLoadOutcome, ThumbnailLoadPolicy,
@@ -77,9 +80,7 @@ impl FileBrowser {
             &directory,
             ThumbnailPriority::Focused,
         );
-        Task::batch([
-            self.pump_thumbnail_queue(),
-        ])
+        Task::batch([self.pump_thumbnail_queue()])
     }
 
     pub(super) fn handle_list_scrolled(
@@ -101,6 +102,32 @@ impl FileBrowser {
             self.pump_thumbnail_queue(),
             self.load_more_search_results_near_end(pane_id),
         ])
+    }
+
+    /// 图标网格看得见的换了（滚动、换大小、条目变了）：只为这几格读缩略图、标签，搜索结果快到头了接着取。
+    pub(super) fn show_grid_items(
+        &mut self,
+        pane_id: BrowserPaneId,
+        items: Range<usize>,
+    ) -> Task<Message> {
+        let location = self
+            .pane_view(pane_id)
+            .expect("报的窗格是画着的")
+            .location
+            .key();
+        self.grid_shown.insert(pane_id, (location, items));
+        self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
+        Task::batch([
+            self.pump_thumbnail_queue(),
+            self.load_more_search_results_near_end(pane_id),
+        ])
+    }
+
+    /// 网格报过的看得见的那几格；换了位置、还没报时没有。
+    pub(crate) fn grid_items_shown(&self, pane_id: BrowserPaneId) -> Option<Range<usize>> {
+        let pane = self.pane_view(pane_id)?;
+        let (location, items) = self.grid_shown.get(&pane_id)?;
+        (*location == pane.location.key()).then(|| items.clone())
     }
 
     pub(super) fn schedule_transfer_conflict_thumbnails(&mut self) -> Task<Message> {
@@ -283,22 +310,25 @@ impl FileBrowser {
 
     fn schedule_visible_icon_grid_thumbnails_for_pane(&mut self, pane_id: BrowserPaneId) {
         let icon_edge = self.user_config.icons_icon_edge();
-        let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
-        let Some((location, requests, shown)) = self.pane_view(pane_id).map(|pane| {
-            let layout = self.icon_grid_layout_for_pane(pane);
-            let visible = layout.visible_entries(pane.icon_grid_viewport);
-            let requests = visible
-                .iter()
-                .filter_map(|visible| ThumbnailRequest::for_entry(visible.entry, thumbnail_edge))
-                .collect::<Vec<_>>();
-            let shown = visible
-                .iter()
-                .map(|visible| visible.entry.clone())
-                .collect::<Vec<_>>();
-            (pane.location.key(), requests, shown)
-        }) else {
+        let thumbnail_edge = bennu_theme::icon_grid_geometry::thumbnail_edge(icon_edge);
+        let (Some(pane), Some(items)) = (self.pane_view(pane_id), self.grid_items_shown(pane_id))
+        else {
             return;
         };
+        let location = pane.location.key();
+        let placed = self.grid_items(pane_id);
+        // 报了以后条目可能少了，新的还没排、还没报。
+        let shown = items
+            .take_while(|item| *item < placed.count())
+            .filter_map(|item| match placed.get(item) {
+                PlacedItem::Entry(entry, _) => Some(pane.entries[entry].clone()),
+                PlacedItem::Placeholder(_) => None,
+            })
+            .collect::<Vec<_>>();
+        let requests = shown
+            .iter()
+            .filter_map(|entry| ThumbnailRequest::for_entry(entry, thumbnail_edge))
+            .collect::<Vec<_>>();
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
         self.entry_attribute_reads.want(scope.clone(), &shown);
         let keep = requests
@@ -655,7 +685,7 @@ impl FileBrowser {
         {
             Some(BrowserViewMode::Columns) => COLUMN_THUMBNAIL_EDGE,
             Some(BrowserViewMode::Icons) => {
-                crate::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
+                bennu_theme::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
             }
             Some(BrowserViewMode::List) | None => LIST_THUMBNAIL_EDGE,
         }

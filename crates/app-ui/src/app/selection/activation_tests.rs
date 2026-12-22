@@ -1,15 +1,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use file_core::{DirectoryEntry, DirectoryScan, EntryMetadata, FileKind};
 use bennu_ui_types::window;
+use file_core::{DirectoryEntry, DirectoryScan, EntryMetadata, FileKind};
 
 use crate::app::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, DirectoryExpansionLoadContext, ExpandedDirectory,
-    ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus,
+    BrowserPaneId, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryLoadRequest,
+    ExpandedDirectoryStatus,
 };
 use crate::shortcuts::{MoveStep, SelectionMove};
 
@@ -48,7 +48,6 @@ fn loaded_directory(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
         is_collapsing: false,
         animation_progress: 1.0,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,
@@ -90,37 +89,6 @@ fn right_arrow_enters_loaded_child_column_and_remembers_return_target() {
 }
 
 #[test]
-fn vertical_arrows_open_directory_contents_without_entering_child_column() {
-    let first_parent = PathBuf::from("/workspace/a");
-    let second_parent = PathBuf::from("/workspace/b");
-    let second_child = PathBuf::from("/workspace/b/child.txt");
-    let mut browser = browser_with_entries(&[first_parent.clone(), second_parent.clone()]);
-    browser.tab_mut().entries = vec![
-        test_entry(first_parent.clone(), FileKind::Directory),
-        test_entry(second_parent.clone(), FileKind::Directory),
-    ]
-    .into();
-    browser.tab_mut().expanded_directories.insert(
-        second_parent.clone(),
-        loaded_directory(vec![test_entry(second_child.clone(), FileKind::File)]),
-    );
-    browser.select_path(first_parent);
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-
-    assert_eq!(browser.tab().selected, Some(second_parent.clone()));
-    assert_eq!(
-        browser.tab().selected_paths,
-        HashSet::from([second_parent.clone()])
-    );
-    assert_eq!(
-        browser.tab().deepest_open_column_directory,
-        Some(second_parent)
-    );
-    assert_ne!(browser.tab().selected, Some(second_child));
-}
-
-#[test]
 fn right_arrow_focuses_first_child_after_directory_loads() {
     let parent = PathBuf::from("/workspace/project");
     let child = PathBuf::from("/workspace/project/first.txt");
@@ -141,9 +109,7 @@ fn right_arrow_focuses_first_child_after_directory_loads() {
 
     drop(browser.accept_complete_expanded_directory_fixture(
         ExpandedDirectoryLoadRequest {
-            context: DirectoryExpansionLoadContext::BrowserTree {
-                pane_id: BrowserPaneId::PRIMARY,
-            },
+            pane_id: BrowserPaneId::PRIMARY,
             path: parent.clone(),
             generation: load_generation,
         },
@@ -157,117 +123,6 @@ fn right_arrow_focuses_first_child_after_directory_loads() {
     assert_eq!(browser.tab().selected, Some(child));
     assert!(browser.pending_keyboard_column_focus.is_none());
     assert_eq!(browser.tab().deepest_open_column_directory, Some(parent));
-}
-
-#[test]
-fn list_vertical_arrows_move_across_expanded_directory_levels() {
-    let parent = PathBuf::from("/workspace/project");
-    let child = PathBuf::from("/workspace/project/main.rs");
-    let sibling = PathBuf::from("/workspace/readme.txt");
-    let mut browser = browser_with_entries(&[parent.clone(), sibling.clone()]);
-    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().entries = vec![
-        test_entry(parent.clone(), FileKind::Directory),
-        test_entry(sibling.clone(), FileKind::File),
-    ]
-    .into();
-    browser.tab_mut().expanded_directories.insert(
-        parent.clone(),
-        loaded_directory(vec![test_entry(child.clone(), FileKind::File)]),
-    );
-    browser.select_path(parent.clone());
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-    assert_eq!(browser.tab().selected, Some(child.clone()));
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-    assert_eq!(browser.tab().selected, Some(sibling));
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Up)));
-    assert_eq!(browser.tab().selected, Some(child));
-}
-
-#[test]
-fn list_right_arrow_expands_then_focuses_first_child() {
-    let parent = PathBuf::from("/workspace/project");
-    let child = PathBuf::from("/workspace/project/main.rs");
-    let mut browser = browser_with_entries(&[parent.clone()]);
-    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().entries = vec![test_entry(parent.clone(), FileKind::Directory)].into();
-    browser.tab_mut().expanded_directories.insert(
-        parent.clone(),
-        ExpandedDirectory {
-            entries: vec![test_entry(child.clone(), FileKind::File)].into(),
-            listing_source: None,
-            status: ExpandedDirectoryStatus::Loaded,
-            is_expanded: false,
-            is_collapsing: false,
-            animation_progress: 0.0,
-            load_generation: 0,
-            load_context: None,
-            load_cancel: None,
-            directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
-                field: file_core::SortField::Name,
-                direction: file_core::SortDirection::Ascending,
-            },
-        },
-    );
-    browser.select_path(parent.clone());
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Right)));
-
-    assert_eq!(browser.tab().selected, Some(parent.clone()));
-    assert!(browser
-        .tab()
-        .expanded_directories
-        .get(&parent)
-        .is_some_and(|expanded| expanded.is_expanded));
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Right)));
-
-    assert_eq!(browser.tab().selected, Some(child));
-}
-
-#[test]
-fn list_left_arrow_collapses_then_focuses_visible_parent() {
-    let parent = PathBuf::from("/workspace/project");
-    let child = PathBuf::from("/workspace/project/src");
-    let grandchild = PathBuf::from("/workspace/project/src/main.rs");
-    let mut browser = browser_with_entries(&[parent.clone()]);
-    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().entries = vec![test_entry(parent.clone(), FileKind::Directory)].into();
-    browser.tab_mut().expanded_directories.insert(
-        parent.clone(),
-        loaded_directory(vec![test_entry(child.clone(), FileKind::Directory)]),
-    );
-    browser.tab_mut().expanded_directories.insert(
-        child.clone(),
-        loaded_directory(vec![test_entry(grandchild, FileKind::File)]),
-    );
-    browser.select_path(child.clone());
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Left)));
-
-    assert_eq!(browser.tab().selected, Some(child.clone()));
-    assert!(browser
-        .tab()
-        .expanded_directories
-        .get(&child)
-        .is_some_and(|expanded| expanded.is_expanded && expanded.is_collapsing));
-
-    for _ in 0..8 {
-        drop(browser.advance_list_directory_animations());
-    }
-
-    assert!(browser
-        .tab()
-        .expanded_directories
-        .get(&child)
-        .is_some_and(|expanded| !expanded.is_expanded && !expanded.is_collapsing));
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Left)));
-
-    assert_eq!(browser.tab().selected, Some(parent));
 }
 
 #[test]
@@ -361,4 +216,3 @@ fn trash_select_all_ignores_hovered_entry_real_parent() {
     );
     assert_eq!(browser.tab().selected, Some(first));
 }
-

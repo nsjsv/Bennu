@@ -29,22 +29,15 @@ pub(crate) mod encrypted_unlock;
 mod entry_attributes;
 mod entry_changes;
 mod entry_hover_recalc;
-mod file_grouping_rail_scroll;
+mod entry_marks;
 mod file_operation_notifications;
 mod file_operation_rows;
 mod file_operations;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
-mod entry_marks;
 pub(crate) mod git_status;
 mod global_error;
-mod grid_items;
-mod icon_grid_expansion;
-#[cfg(test)]
-mod icon_grid_file_operation_tests;
-#[cfg(test)]
-mod icon_grid_invariant_tests;
 pub(crate) mod info_panel;
 pub(crate) mod info_panel_rows;
 mod list_choices;
@@ -71,6 +64,7 @@ pub(crate) mod panes;
 mod path_suggestions;
 mod paths;
 mod persistence_feedback;
+pub(crate) mod placed_items;
 mod pointer_interactions;
 mod preferences_sync;
 mod preview_settings;
@@ -131,7 +125,6 @@ mod task_end;
 mod terminal_follow_tests;
 #[cfg(test)]
 mod terminal_keys_tests;
-mod text_input_shortcuts;
 mod thumbnailing;
 pub(crate) mod toolbar;
 pub(crate) mod toolbar_editing;
@@ -163,11 +156,11 @@ use std::time::Duration;
 
 use crate::subscription::Subscription;
 use crate::task::Task;
-use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
-use file_core::ScanOptions;
 use bennu_ui_types::keyboard;
 use bennu_ui_types::window;
 use bennu_ui_types::Point;
+use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
+use file_core::ScanOptions;
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
@@ -204,9 +197,9 @@ use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
     ContextMenuSettingsPage, CreatedEntryAfter, DestructiveActionConfirmation, DirectoryOrderPhase,
     FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt, FileDropSessionState,
-    FilePropertiesState, IconGridExpansionState, IconGridViewport, ListColumnKind, Message,
-    PaneAddressBarTransition, PaneAddressEditingSession, PaneDragPointerPress, PaneDragState,
-    PreviewState, PreviewWindowProfile, SearchServiceState, SettingsCategory, SettingsSubpage,
+    FilePropertiesState, ListColumnKind, Message, PaneAddressBarTransition,
+    PaneAddressEditingSession, PaneDragPointerPress, PaneDragState, PreviewState,
+    PreviewWindowProfile, SearchServiceState, SettingsCategory, SettingsSubpage,
     SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarLocation,
     StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
 };
@@ -253,9 +246,8 @@ pub(crate) struct FileBrowser {
     focused_window: window::Id,
     system_focused_window: Option<window::Id>,
     pub(crate) thumbnail_cache: ThumbnailCache,
-    icon_grid_viewports: HashMap<BrowserPaneId, PaneIconGridViewport>,
-    pub(crate) icon_grid_expansion: Option<IconGridExpansionState>,
-    list_expansion_follow: Option<view_modes::ListExpansionFollowPlan>,
+    /// 各窗格的图标网格看得见哪几格（网格报的），和报的时候在哪个位置。
+    grid_shown: HashMap<BrowserPaneId, (crate::model::LocationKey, std::ops::Range<usize>)>,
     pub(crate) open_with: Option<OpenWithState>,
     /// 拖到「打开」上的文件会开出很多窗口：等人确认再开。
     pub(crate) many_openings: Option<desktop_linux::DefaultOpenings>,
@@ -291,6 +283,7 @@ pub(crate) struct FileBrowser {
     /// 改标签按做的顺序一批一批写。
     /// 最近打开的那个右键菜单里「标签」要的：选中的是哪些、各有什么标签。
     menu_tags: tags::MenuTags,
+    incoming_placements: std::cell::RefCell<placed_items::IncomingPlacements>,
     tag_writes: tags::TagWrites,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
@@ -472,9 +465,6 @@ pub(crate) struct FileBrowser {
     hovered_grouping_rail_pane: Option<BrowserPaneId>,
     pub(crate) keyboard_modifiers: keyboard::Modifiers,
     pub(crate) shortcut_capture: Option<ShortcutCaptureState>,
-    drag_selection_anchor: Option<PathBuf>,
-    /// 上一次 Shift 范围选完的样子（下一步只增删差，见 `range_selection`）。
-    applied_range: Option<selection::AppliedRange>,
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
     column_resize_drag: Option<ColumnResizeDrag>,
@@ -516,18 +506,10 @@ pub(crate) struct FileBrowser {
     /// 本窗口最近关掉的标签页（快照，后关的在最后），Ctrl+Shift+T 依次恢复。只在内存里。
     closed_tabs: Vec<crate::model::BrowserTabSession>,
     next_pane_id: u64,
-    next_icon_grid_expansion_session_id: u64,
-    next_list_expansion_follow_session_id: u64,
     application_theme: ApplicationTheme,
     /// 窗口图标是按哪种深浅给的。
     window_icon_appearance: AppearanceMode,
     application_shutdown_phase: ApplicationShutdownPhase,
-}
-
-#[derive(Debug, Clone)]
-struct PaneIconGridViewport {
-    location: crate::model::LocationKey,
-    viewport: IconGridViewport,
 }
 
 #[derive(Debug, Clone)]
@@ -572,7 +554,7 @@ impl FileBrowser {
         self.preview_engine.preview_window_bottom_controls.advance();
         self.advance_terminal_panel_height_animation();
         self.advance_terminal_tab_shift_animations();
-        // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠、图标展开），
+        // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠），
         // 逐帧把视口收进新内容。
         self.clamp_visible_pane_viewports();
         Task::batch([
@@ -580,7 +562,6 @@ impl FileBrowser {
             self.advance_tab_bar_reveal_animation(),
             self.advance_tab_animations(),
             self.advance_list_directory_animations(),
-            self.advance_icon_grid_expansion_animation(),
             self.advance_sidebar_bookmark_motion(),
         ])
     }
@@ -698,9 +679,7 @@ impl FileBrowser {
             focused_window: main_window,
             system_focused_window: None,
             thumbnail_cache: ThumbnailCache::new(thumbnails::thumbnail_cache_dir()),
-            icon_grid_viewports: HashMap::new(),
-            icon_grid_expansion: None,
-            list_expansion_follow: None,
+            grid_shown: HashMap::new(),
             open_with: None,
             many_openings: None,
             super_box: None,
@@ -723,6 +702,7 @@ impl FileBrowser {
             known_tags: Vec::new(),
             sidebar_tags: tags::SidebarTags::default(),
             menu_tags: tags::MenuTags::default(),
+            incoming_placements: std::cell::RefCell::default(),
             tag_writes: tags::TagWrites::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),
@@ -856,8 +836,6 @@ impl FileBrowser {
             hovered_grouping_rail_pane: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,
-            drag_selection_anchor: None,
-            applied_range: None,
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
             column_resize_drag: None,
@@ -888,8 +866,6 @@ impl FileBrowser {
             shortcut_help_open: false,
             closed_tabs: Vec::new(),
             next_pane_id: 1,
-            next_icon_grid_expansion_session_id: 1,
-            next_list_expansion_follow_session_id: 1,
             // 读到系统设置之前按浅色。
             application_theme: ApplicationTheme::new(AppearanceMode::Light),
             window_icon_appearance,
@@ -1064,7 +1040,6 @@ impl FileBrowser {
             || self.tab_bar_reveal_animation_is_active()
             || self.tab_animation_is_active()
             || self.list_directory_animation_is_active()
-            || self.icon_grid_expansion_animation_is_active()
             || self.sidebar_bookmark_motion_is_active()
             || self.terminal_panel.is_animating()
             || self.toolbar_editing_animation_is_active()

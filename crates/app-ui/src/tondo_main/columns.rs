@@ -4,21 +4,24 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::FileKind;
 use tondo_ui::{
-    container, fill, icon, list, row, space, strip, text, Align, App, Edges, Element, Selection,
-    TextSize, TextSizes, Tone,
+    container, fill, icon, list, row, space, strip, text, Align, App, Edges, Element, List,
+    Selection, TextSize, TextSizes, Tone,
 };
 
 use super::files::{
-    chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
-    follows_hover, opens_on_middle_press, pane_focused, sized_name, tag_dots,
+    blank_double_clicked, carried, chosen, dropped_into, drops_into_folders, entry_icon,
+    files_take_keys, folder, follows_hover, item_order, no_entries, noted, opens_on_middle_press,
+    pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
 };
 use super::menu::with_file_menu;
 use super::{entry_marks, MainShell};
+use crate::app::placed_items::{PlacedItem, PlacedItems};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::model::{
@@ -26,6 +29,7 @@ use crate::model::{
 };
 use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
 use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
+use crate::transfer_placeholders::TransferPlaceholder;
 
 const ICON: f32 = 20.0;
 const NAME_GAP: f32 = 8.0;
@@ -64,6 +68,7 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
         .collect();
     strip(parts, browser.user_config().visible_column_count, shares)
         .reveal(focused..directories.len())
+        .rest(beside_columns(pane.id, &directories[0]))
         .on_resize(|shell: &mut MainShell, column, share| {
             shell.dispatch(Message::ColumnShareDragged(column, share));
         })
@@ -73,7 +78,29 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
         .into()
 }
 
-/// `directory` 那一栏；`opened` 是它右边那一栏开着的文件夹（在这一栏里亮着）。
+/// 栏没放满一页时右边剩下的那块：是正看着的文件夹（第一栏）的空白处。在这里点一下不动选中的。
+fn beside_columns(pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
+    let blank = no_entries(pane)
+        .on_select(|_: &mut MainShell, _| {})
+        .on_focus(pane_focused(pane));
+    column_area(blank, pane, directory)
+}
+
+/// 栏里（或者栏旁边）的列表：右键菜单、放进来的文件都对着 `directory`。
+fn column_area(list: List<MainShell>, pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
+    let menu_at = directory.to_path_buf();
+    let list = list.on_menu_target(chosen(move |rows| {
+        Message::ColumnMenuTargeted(pane, menu_at.clone(), rows)
+    }));
+    dropped_into(
+        with_file_menu(list, Some(directory)),
+        FileDropTarget::Directory(directory.to_path_buf()),
+    )
+    .into()
+}
+
+/// `directory` 那一栏；`opened` 是它右边那一栏开着的文件夹（在这一栏里亮着）。空的、还没读到的也是一个列表
+/// （一项都没有），上面压一句为什么空着。
 fn column(
     shell: &MainShell,
     pane: BrowserPaneId,
@@ -82,45 +109,70 @@ fn column(
     focused: bool,
 ) -> Element<MainShell> {
     let browser = &shell.browser;
-    let Some(entries) = browser
-        .column_listing(pane, directory)
-        .filter(|entries| !entries.is_empty())
-    else {
-        return dropped_into(
-            column_message(browser, pane, directory),
-            FileDropTarget::Directory(directory.to_path_buf()),
-        )
-        .into();
+    let items = Rc::new(browser.column_items(pane, directory));
+    let entries = browser.column_listing(pane, directory).cloned();
+    let list = match entries {
+        Some(entries) => entry_list(shell, pane, directory, opened, &entries, &items),
+        None => no_entries(pane),
     };
+    let at = directory.to_path_buf();
+    let list = list
+        .on_select(chosen(move |rows| {
+            Message::ColumnSelectionChosen(pane, at.clone(), rows)
+        }))
+        .focused(focused && files_take_keys(shell))
+        .on_focus(pane_focused(pane))
+        .on_blank_double_click(blank_double_clicked(pane));
+    let area = column_area(list, pane, directory);
+    match items.count() {
+        0 => noted(area, column_message(browser, pane, directory)),
+        _ => area,
+    }
+}
+
+fn entry_list(
+    shell: &MainShell,
+    pane: BrowserPaneId,
+    directory: &Path,
+    opened: Option<&Path>,
+    entries: &DirectoryEntrySnapshot,
+    items: &Rc<PlacedItems>,
+) -> List<MainShell> {
+    let browser = &shell.browser;
     let density = browser.user_config().columns_view_density.scale();
     let size = density_text(&shell.theme().text, density);
     let geometry = ColumnGeometry::for_level(browser.user_config().columns_view_density);
     let row_height = geometry.entry_scroll_height;
-    let selection = column_selection(browser, pane, entries, opened);
-    let (rows, keys, positions) = (entries.clone(), entries.clone(), entries.clone());
-    let (at, menu_at) = (directory.to_path_buf(), directory.to_path_buf());
+    let selection = column_selection(browser, pane, (entries, items), opened);
+    let (rows, built) = (entries.clone(), Rc::clone(items));
+    let (opened_entries, opened_items) = (entries.clone(), Rc::clone(items));
+    let (dragged_entries, dragged_items) = (entries.clone(), Rc::clone(items));
     let shown_at = directory.to_path_buf();
+    let (key, position) = item_order(entries, items);
     let list = list(
-        entries.len(),
+        items.count(),
         row_height,
-        move |shell: &MainShell, index| column_row(shell, pane, &rows, index, (density, size)),
+        move |shell: &MainShell, item| match built.get(item) {
+            PlacedItem::Entry(index, transfer) => {
+                column_row(shell, pane, &rows, index, transfer, (density, size))
+            }
+            PlacedItem::Placeholder(placeholder) => {
+                let icon = placeholder_icon(shell, placeholder, (ICON * density).round());
+                let name = text(placeholder.name.as_str()).size(size).tone(Tone::Muted);
+                column_line(vec![
+                    icon,
+                    space(NAME_GAP, 0).into(),
+                    container(name).width(fill()).into(),
+                ])
+            }
+        },
     )
-    .order(
-        move |index| keys[index].path().to_path_buf(),
-        move |path: &PathBuf| positions.position(path),
-    )
+    .order(key, position)
+    .inert(items.placeholder_items())
     .selection(selection)
-    .on_select(chosen(move |rows| {
-        Message::ColumnSelectionChosen(pane, at.clone(), rows)
-    }))
-    .on_menu_target(chosen(move |rows| {
-        Message::ColumnMenuTargeted(pane, menu_at.clone(), rows)
-    }))
-    .on_activate({
-        let entries = entries.clone();
-        move |shell: &mut MainShell, index| {
-            shell.dispatch(Message::OpenPath(entries[index].path().to_path_buf()));
-        }
+    .on_activate(move |shell: &mut MainShell, item| {
+        let entry = &opened_entries[opened_items.entry(item)];
+        shell.dispatch(Message::OpenPath(entry.path().to_path_buf()));
     })
     // 状态机按滚动位置算看得见哪几行，读缩略图、补文件信息都按它。
     .on_shown(move |shell: &mut MainShell, shown: Range<usize>| {
@@ -132,53 +184,53 @@ fn column(
             ScrollMotion::Resting,
         ));
     })
-    .focused(focused && files_take_keys(shell))
-    .on_focus(pane_focused(pane))
-    .drag(dragged(entries.clone()));
+    .drag(move |_: &MainShell, selection: &Selection| {
+        carried(
+            selection
+                .iter()
+                .map(|item| dragged_entries[dragged_items.entry(item)].path()),
+        )
+    });
     let listed = directory.to_path_buf();
     let location = &browser.pane_tab(pane).location;
-    let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, index| {
+    let pressed = Rc::clone(items);
+    let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {
         let entries = shell
             .browser
             .column_listing(pane, &listed)
             .expect("按中键的那一栏是画着的");
-        &entries[index]
+        &entries[pressed.entry(item)]
     });
-    let pointed = entries.clone();
-    let list = follows_hover(list, browser, pane, move |_: &MainShell, index| {
-        Some(pointed[index].path().to_path_buf())
+    let (pointed_entries, pointed) = (entries.clone(), Rc::clone(items));
+    let list = follows_hover(list, browser, pane, move |_: &MainShell, item| {
+        pointed.path(&pointed_entries, item).map(Path::to_path_buf)
     });
     // 分栏只看真实文件夹，栏里的文件夹都接放进来的文件。
-    let folders = entries.clone();
-    let list = drops_into_folders(list, pane, move |_: &MainShell, index| {
-        folder(&folders[index])
-    });
-    dropped_into(
-        with_file_menu(list, Some(directory)),
-        FileDropTarget::Directory(directory.to_path_buf()),
-    )
-    .into()
+    let (folder_entries, folders) = (entries.clone(), Rc::clone(items));
+    drops_into_folders(list, pane, move |_: &MainShell, item| {
+        folder(&folder_entries[folders.entry(item)])
+    })
 }
 
 /// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘焦点）。
 fn column_selection(
     browser: &FileBrowser,
     pane: BrowserPaneId,
-    entries: &DirectoryEntrySnapshot,
+    (entries, items): (&DirectoryEntrySnapshot, &PlacedItems),
     opened: Option<&Path>,
 ) -> Selection {
-    let tab = browser.pane_tab(pane);
-    let position = |path: Option<&Path>| path.and_then(|path| entries.position(path));
-    let ranges = tab.selected_paths.ranges_in(entries);
-    if ranges.is_empty() {
-        let opened = position(opened).map(|index| index..index + 1);
-        return Selection::new(opened.into_iter().collect(), None, None);
+    let chosen = browser.placed_selection(pane, entries, items);
+    if chosen.ranges.is_empty() {
+        let opened = opened
+            .and_then(|path| entries.position(path))
+            .map(|entry| items.item(entry));
+        return Selection::new(
+            opened.map(|item| item..item + 1).into_iter().collect(),
+            None,
+            None,
+        );
     }
-    Selection::new(
-        ranges,
-        position(tab.selection_anchor.as_deref()),
-        position(tab.selected.as_deref()),
-    )
+    Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
 }
 
 /// 一行：图标、名字，文件夹后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数），名字按
@@ -188,6 +240,7 @@ fn column_row(
     pane: BrowserPaneId,
     entries: &DirectoryEntrySnapshot,
     index: usize,
+    transfer: Option<&TransferPlaceholder>,
     (density, size): (f32, TextSize),
 ) -> Element<MainShell> {
     let entry = &entries[index];
@@ -202,8 +255,9 @@ fn column_row(
     };
     let side = (ICON * density).round();
     let picture = entry_icon(shell, entry, side, COLUMN_THUMBNAIL_EDGE);
+    let picture = entry_marks::with_pending_badge(shell, picture, entry, side);
     let mut parts = vec![
-        entry_marks::with_pending_badge(shell, picture, entry, side),
+        with_transfer(picture, transfer, side),
         space(NAME_GAP, 0).into(),
         container(sized_name(shell, entry, tone, size))
             .width(fill())
@@ -219,16 +273,20 @@ fn column_row(
                 .into(),
         );
     }
-    // 上下不留边，图标在格子里竖着居中：一格按密度是 26 高（默认），上下再各留 6 就放不下 20 的图标。
-    let line = row(parts)
+    entry_marks::faded_entry(shell, entry, column_line(parts))
+}
+
+/// 上下不留边，图标在格子里竖着居中：一格按密度是 26 高（默认），上下再各留 6 就放不下 20 的图标。
+fn column_line(parts: Vec<Element<MainShell>>) -> Element<MainShell> {
+    row(parts)
         .align(Align::Center)
         .padding(Edges {
             left: INSET,
             right: INSET,
             ..Edges::ZERO
         })
-        .width(fill());
-    entry_marks::faded_entry(shell, entry, line.into())
+        .width(fill())
+        .into()
 }
 
 /// 没有条目的栏：进不去、空的；还在读时什么都不写。

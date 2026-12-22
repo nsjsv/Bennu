@@ -1,6 +1,6 @@
 //! 列表、网格怎么选：点只选它；Ctrl 点切换它；Shift 点从连选起点
 //! 连到它，Ctrl+Shift 点把这段加上；按在已经选中的一个上先不动（好拖走好几个），松开时没拖才只选它；
-//! 按在空白处清空，拖开就拉框（[`super::marquee`]）；右键不算选，菜单对着哪几项另外交
+//! 按在空白处清空（本来就没选也交一次），拖开就拉框（[`super::marquee`]）；右键不算选，菜单对着哪几项另外交
 //! （[`List::on_menu_target`]）。
 
 use std::rc::Rc;
@@ -17,6 +17,7 @@ pub(super) const DRAG_THRESHOLD: f64 = 6.0;
 
 pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
 pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;
+pub(super) type BlankAction<S> = Rc<dyn Fn(&mut S)>;
 pub(super) type DragPayload<S> = Rc<dyn Fn(&S, &Selection) -> Transfer>;
 
 /// 按下以后、松开之前这一下在干什么。
@@ -54,6 +55,12 @@ impl<S: 'static> List<S> {
     /// 文件夹树）右键不能打开。不给就不理右键。
     pub fn on_menu_target(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
         self.on_menu_target = Some(Rc::new(action));
+        self
+    }
+
+    /// 在空白处双击时做什么：第一下已经照常清空了选中，第二下只做这个，不再清空、拉框。
+    pub fn on_blank_double_click(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_blank_double_click = Some(Rc::new(action));
         self
     }
 
@@ -128,18 +135,27 @@ impl<S: 'static> List<S> {
         cx.request_focus();
         let clicks = self.clicks.press(cx, x, y);
         let modifiers = cx.modifiers();
-        let Some(index) = self.hit(cx, x, y) else {
-            let base = if modifiers.ctrl || modifiers.shift {
+        let choosing_many = modifiers.ctrl || modifiers.shift;
+        let pressed = self.hit(cx, x, y);
+        let double = clicks == 2 && !choosing_many && self.last_press == Some(pressed);
+        self.last_press = (!choosing_many).then_some(pressed);
+        let Some(index) = pressed else {
+            if let (true, Some(action)) = (double, self.on_blank_double_click.clone()) {
+                cx.update(|app| action(app));
+                return;
+            }
+            let base = if choosing_many {
                 self.selection.clone()
             } else {
-                self.select(cx, Selection::default());
+                // 自己没选着什么也交：别的列表里可能选着（分栏里的另一栏），点这里一样是清空。
+                self.give_selection(cx, Selection::default());
                 Selection::default()
             };
             self.gesture = Some(Gesture::Blank { at: (x, y), base });
             return;
         };
         let current = &self.selection;
-        let narrow = !modifiers.ctrl && !modifiers.shift && current.contains(index);
+        let narrow = !choosing_many && current.contains(index);
         let next = if modifiers.shift {
             let span = Selection::span(current.anchor().unwrap_or(index), index);
             if modifiers.ctrl {
@@ -160,7 +176,7 @@ impl<S: 'static> List<S> {
             at: (x, y),
             narrow: narrow && self.selection.len() > 1,
         });
-        if let (2, Some(activate)) = (clicks, self.on_activate.clone()) {
+        if let (true, Some(activate)) = (double, self.on_activate.clone()) {
             cx.update(|app| activate(app, index));
         }
     }
@@ -198,9 +214,12 @@ impl<S: 'static> List<S> {
     /// 描述里带回来。
     pub(super) fn select(&self, cx: &mut EventCx<'_, S>, next: Selection) {
         let next = next.without(&self.inert);
-        if next == self.selection {
-            return;
+        if next != self.selection {
+            self.give_selection(cx, next);
         }
+    }
+
+    fn give_selection(&self, cx: &mut EventCx<'_, S>, next: Selection) {
         let on_select = self.on_select.clone().expect("能选的列表才走到这里");
         cx.update(|app| on_select(app, next));
     }

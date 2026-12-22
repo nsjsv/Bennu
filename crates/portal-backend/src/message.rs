@@ -34,9 +34,6 @@ pub(crate) enum Message {
         window: window::Id,
         key: keyboard::Key,
         modifiers: keyboard::Modifiers,
-        /// 事件是否已被焦点控件捕获：补全面板的方向键/Tab 在 captured
-        /// 下仍须生效（text_input 聚焦会捕获），其余全局动作只认 Ignored。
-        captured: bool,
     },
     ModifiersChanged(keyboard::Modifiers),
     /// 空格预览 toggle（keyboard_route 裁决后的延迟消息；source = 选中项

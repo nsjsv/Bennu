@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::FileBrowser;
+use crate::config::BlankDoubleClick;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};
 use crate::list_view::ListGeometry;
 use crate::model::{
@@ -78,6 +79,15 @@ impl FileBrowser {
         rename
     }
 
+    /// 空白处双击：做设置里选的那件事。第一下已经清空了选中。
+    pub(super) fn run_blank_double_click(&mut self, pane_id: BrowserPaneId) -> Task<Message> {
+        self.activate_pane(pane_id);
+        match self.user_config.blank_double_click.clone() {
+            BlankDoubleClick::Run(target) => self.invoke_shortcut_target(target),
+            BlankDoubleClick::Nothing => Task::none(),
+        }
+    }
+
     /// 图标网格认完的选中：下标是这个窗格现在的格子里的（分组时和条目的顺序不一样）。
     pub(super) fn choose_grid_selection(
         &mut self,
@@ -86,7 +96,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.activate_pane(pane_id);
         let rename = self.commit_rename_if_active();
-        let chosen = self.grid_choice_in_entries(pane_id, chosen);
+        let chosen = self.grid_items(pane_id).choice_in_entries(chosen);
         let entries = self.tab().entries.clone();
         self.replace_selection_in(&entries, chosen);
         rename
@@ -151,10 +161,14 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.activate_pane(pane_id);
         let rename = self.commit_rename_if_active();
+        // 还没读到的栏一项都没有，交回来的只会是空的。
         let entries = self
             .column_listing(pane_id, &directory)
-            .expect("交回选中的那一栏是照现在的状态画的")
-            .clone();
+            .cloned()
+            .unwrap_or_else(|| Vec::new().into());
+        let chosen = self
+            .column_items(pane_id, &directory)
+            .choice_in_entries(chosen);
         self.focus_column_from_pointer_click(directory);
         self.replace_selection_in(&entries, chosen);
         Task::batch([rename, self.schedule_selected_metadata_for_all_panes()])
@@ -190,7 +204,6 @@ impl FileBrowser {
         anchor: Option<PathBuf>,
         cursor: Option<PathBuf>,
     ) {
-        self.cancel_expansion_follow_plans();
         let tab = self.tab_mut();
         tab.selected_paths.clear();
         for (entries, ranges) in &chosen {

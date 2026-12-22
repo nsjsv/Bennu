@@ -1,5 +1,5 @@
-use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry};
 use crate::task::Task;
+use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry};
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
@@ -9,10 +9,10 @@ use super::FileBrowser;
 use crate::commands::{load_directory_command, reload_expanded_directory_command};
 use crate::model::{
     empty_directory_entry_snapshot, pane_entry, BrowserLocation, BrowserPaneId, BrowserViewMode,
-    DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryExpansionLoadContext,
-    DirectoryLoadRequest, DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry,
-    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry,
-    IconGridExpansionState, ListingSource, Message, NavigationMode,
+    DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadRequest,
+    DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryOrderPhase, EntryEdit,
+    ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry, ListingSource, Message,
+    NavigationMode,
 };
 use crate::startup_trace;
 /// 「上一级」的目的地，按当前位置的种类分。
@@ -41,7 +41,7 @@ impl FileBrowser {
     }
 
     pub(super) fn next_expanded_directory_load_request(
-        context: DirectoryExpansionLoadContext,
+        pane_id: BrowserPaneId,
         path: PathBuf,
         expanded: &mut ExpandedDirectory,
     ) -> (ExpandedDirectoryLoadRequest, CancellationToken) {
@@ -50,11 +50,10 @@ impl FileBrowser {
         }
         expanded.load_generation = expanded.load_generation.wrapping_add(1);
         let cancellation = CancellationToken::new();
-        expanded.load_context = Some(context.clone());
         expanded.load_cancel = Some(cancellation.clone());
         (
             ExpandedDirectoryLoadRequest {
-                context,
+                pane_id,
                 path,
                 generation: expanded.load_generation,
             },
@@ -67,7 +66,6 @@ impl FileBrowser {
             cancel.cancel();
         }
         expanded.load_generation = expanded.load_generation.wrapping_add(1);
-        expanded.load_context = None;
         expanded.status = expanded.status.scan_abandoned();
     }
 
@@ -172,7 +170,7 @@ impl FileBrowser {
         // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
         replay_changes_queued_during_current_scan(tab, request.generation, &sort_options);
         // 图标视图的选择修正在活动窗格要结合展开状态，非活动窗格只剩直接条目。
-        if tab.view_mode() == BrowserViewMode::Icons && !is_active {
+        if tab.view_mode() == BrowserViewMode::Icons {
             tab.retain_direct_entry_selection();
         }
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
@@ -181,10 +179,6 @@ impl FileBrowser {
         let gone = self.interaction_targets_missing_from(&path, &entries);
         self.release_interactions_targeting(|target| gone.iter().any(|path| path == target));
         self.entries_replaced();
-        if is_active {
-            let entries = self.tab().entries.clone();
-            self.reconcile_icon_grid_root_after_scan(&entries);
-        }
 
         let root_context = crate::model::DirectoryMetadataLoadContext::Root {
             pane_id,
@@ -202,9 +196,6 @@ impl FileBrowser {
             ]);
         }
 
-        if self.tab().view_mode() == BrowserViewMode::Icons {
-            self.retain_icon_grid_visible_selection();
-        }
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         startup_trace::record_directory_collection_ready(self.tab().entries.len());
         if self.tab().directory_order_phase.is_ready() {
@@ -225,7 +216,6 @@ impl FileBrowser {
 
     pub(crate) fn navigate_to(&mut self, path: PathBuf, mode: NavigationMode) -> Task<Message> {
         let came_out_of = self.came_out_of(&path);
-        self.cancel_expansion_follow_plans();
         let cancel_address_editing = self.cancel_address_editing();
         let loading_placeholder = self.capture_directory_loading_placeholder();
         let tab = self.tab_mut();
@@ -240,7 +230,6 @@ impl FileBrowser {
             }
         }
         self.forget_search_interaction();
-        self.clear_icon_grid_expansion();
         // 拖拽栏链快照绑定换目录前的多栏链;拖拽中导航(spring 面包屑
         // 返回 / Alt+←)换目录后快照失效,清空让多栏渲染回到活链。
         if let Some(drag) = &mut self.file_drag {
@@ -316,7 +305,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_trash_view(&mut self, mode: NavigationMode) -> Task<Message> {
-        self.cancel_expansion_follow_plans();
         let cancel_address_editing = self.cancel_address_editing();
         let cached_entries = self
             .trash_refresh
@@ -335,7 +323,6 @@ impl FileBrowser {
             }
         }
         self.forget_search_interaction();
-        self.clear_icon_grid_expansion();
         let has_cached_entries = cached_entries.is_some();
         let trash_entries = cached_entries.unwrap_or_default();
         let displayed_entries = trash_entries
@@ -406,9 +393,6 @@ impl FileBrowser {
 
         self.invalidate_list_directory_summary_subtree_and_ancestor_chain(&path);
         let mut commands = Vec::new();
-        if let Some(command) = self.reload_observed_icon_grid_directory(&path) {
-            commands.push(command);
-        }
         // 监听范围是所有可见窗格，重扫兜底也得覆盖它们，否则非活动窗格丢了
         // 事件就永远陈旧。
         for pane_id in self.pane_layout.visible_pane_ids() {
@@ -432,7 +416,6 @@ impl FileBrowser {
             // 磁盘上的变化不是用户操作：不收右键菜单、不清预览、不打断重命名。
             return self.reload_pane(pane_id);
         }
-        let load_context = self.expanded_directory_load_context(pane_id, path);
         let options = self.listing_options(pane_id);
         let Some(expanded) = self
             .pane_by_id_mut(pane_id)
@@ -447,7 +430,7 @@ impl FileBrowser {
         expanded.animation_progress = 1.0;
         let shown = expanded.entries.clone();
         let (request, cancellation) =
-            Self::next_expanded_directory_load_request(load_context, path.to_path_buf(), expanded);
+            Self::next_expanded_directory_load_request(pane_id, path.to_path_buf(), expanded);
         reload_expanded_directory_command(request, options, cancellation, shown)
     }
 
@@ -541,21 +524,8 @@ impl FileBrowser {
             &tab.entries,
             tab.view_mode(),
             &tab.expanded_directories,
-            self.pane_icon_expansion(self.active_pane_id(), tab.current_directory()),
             path,
         )
-    }
-
-    /// 窗格的图标交互展开：展开的正是这个窗格的当前目录时才算它的。
-    pub(crate) fn pane_icon_expansion(
-        &self,
-        pane_id: BrowserPaneId,
-        current_directory: Option<&Path>,
-    ) -> Option<&IconGridExpansionState> {
-        self.icon_grid_expansion.as_ref().filter(|state| {
-            state.context().pane_id == pane_id
-                && current_directory == Some(state.context().current_dir.as_path())
-        })
     }
 
     fn capture_directory_loading_placeholder(&self) -> Option<DirectoryLoadingPlaceholder> {
@@ -588,25 +558,21 @@ impl FileBrowser {
         // 条纹照抄正在显示的那份行流，换目录时这几行的颜色不跳。
         let entries = (range.start..range.end)
             .filter_map(|row| match layout.row(pane, row)? {
-                crate::transfer_placeholder_view::ListTransferRow::Entry {
-                    visible,
-                    ..
-                } => Some(DirectoryLoadingPlaceholderEntry {
-                    entry: visible.entry.clone(),
-                }),
+                crate::transfer_placeholder_view::ListTransferRow::Entry { visible, .. } => {
+                    Some(DirectoryLoadingPlaceholderEntry {
+                        entry: visible.entry.clone(),
+                    })
+                }
                 _ => None,
             })
             .collect();
 
-        Some(DirectoryLoadingPlaceholder {
-            entries,
-        })
+        Some(DirectoryLoadingPlaceholder { entries })
     }
 
     /// 换位置时清掉依附于旧选择的交互状态（拖拽、悬停、菜单、重命名……）。
     /// 选择本身属于标签，由调用方在标签上清。
     pub(super) fn clear_selection_context(&mut self) {
-        self.drag_selection_anchor = None;
         self.column_resize_drag = None;
         // 不取消进行中的拖拽:spring 悬停导航是拖拽中导航的唯一来源,
         // 拖拽生命周期归拖拽协议(松手/Escape/离窗)管理;导航只负责
@@ -625,7 +591,6 @@ impl FileBrowser {
     }
 
     pub(super) fn clear_transient_interaction_state(&mut self) {
-        self.drag_selection_anchor = None;
         self.column_resize_drag = None;
         self.cancel_file_drag_interaction();
         self.sidebar_bookmark_drag = None;
@@ -687,13 +652,9 @@ mod ancestor_tests;
 
 #[cfg(test)]
 mod tests {
-    use file_core::{
-        discover_directory_with_progress, DirectoryMetadataAvailability,
-        ScanOptions,
-    };
+    use file_core::{discover_directory_with_progress, DirectoryMetadataAvailability, ScanOptions};
 
     use super::*;
-    
 
     #[tokio::test]
     async fn streamed_hints_are_replaced_by_the_authoritative_discovery() {
@@ -734,5 +695,4 @@ mod tests {
         }));
         assert!(browser.tab().listing_source.is_some());
     }
-
 }

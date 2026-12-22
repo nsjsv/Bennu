@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{
     archive_opens_as_folder, is_supported_archive_path, DirectoryEntry, EntryNameKind, FileKind,
 };
-use crate::task::Task;
 
 use super::FileBrowser;
 
@@ -14,15 +14,11 @@ use crate::model::{
 
 #[cfg(test)]
 mod activation_tests;
-#[cfg(test)]
-mod blank_double_click_tests;
 mod clipboard;
 // 高级新建文件夹复用同一收纳谓词，与「用选中项新建文件夹」同语义。
 pub(in crate::app) use clipboard::{gather_sources_in_directory, write_clipboard_text};
 #[cfg(test)]
 mod clipboard_tests;
-#[cfg(test)]
-mod column_gesture_tests;
 mod conflict;
 mod drag;
 mod drag_sources;
@@ -34,11 +30,8 @@ mod file_drop_target;
 mod keyboard_movement;
 pub(in crate::app) use keyboard_movement::letter_input_deadline;
 mod keyboard_navigation;
-mod pointer_press;
-mod menu_state;
-mod range_selection;
-pub(in crate::app) use range_selection::AppliedRange;
 mod media_next;
+mod menu_state;
 mod scope_selection;
 mod selected_entries;
 #[cfg(test)]
@@ -55,7 +48,6 @@ use drag::resolve_file_drag_target;
 
 impl FileBrowser {
     pub(super) fn select_path(&mut self, path: PathBuf) {
-        self.cancel_expansion_follow_plans();
         let tab = self.tab_mut();
         tab.selected_paths.clear();
         tab.selected_paths.insert(path.clone());
@@ -73,7 +65,6 @@ impl FileBrowser {
         let Some(primary) = paths.last().cloned() else {
             return;
         };
-        self.cancel_expansion_follow_plans();
         let tab = self.tab_mut();
         tab.selected_paths = paths.into_iter().collect();
         tab.selection_anchor = Some(anchor);
@@ -96,8 +87,6 @@ impl FileBrowser {
                 Some(target) => self.set_file_drag_target(target),
                 None => self.clear_file_drag_target(),
             }
-        } else {
-            self.extend_drag_selection_to(path);
         }
         Task::batch([
             self.schedule_selected_metadata_for_all_panes(),
@@ -419,12 +408,6 @@ impl FileBrowser {
             return Task::none();
         };
 
-        if self.tab().view_mode() == BrowserViewMode::Icons {
-            let target_directory = self.entry_parent_directory(&target);
-            if let Some(state) = self.icon_grid_expansion.as_mut() {
-                state.set_selection_directory(&target_directory);
-            }
-        }
         self.select_path_from_keyboard(target)
     }
 

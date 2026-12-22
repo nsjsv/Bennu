@@ -101,7 +101,6 @@ fn a_folder_already_known_to_be_locked_asks_without_leaving_the_columns() {
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 1,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,

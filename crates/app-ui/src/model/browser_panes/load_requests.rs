@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use file_core::DirectoryMetadataRequirement;
 
-use super::{BrowserPaneId, IconGridExpansionSessionId, ListExpansionFollowSessionId};
+use super::BrowserPaneId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirectoryLoadRequest {
@@ -51,26 +51,8 @@ pub(crate) enum DirectoryMetadataLoadFailure {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DirectoryExpansionLoadContext {
-    BrowserTree {
-        pane_id: BrowserPaneId,
-    },
-    ListFollow {
-        pane_id: BrowserPaneId,
-        tab_id: usize,
-        current_dir: PathBuf,
-        session_id: ListExpansionFollowSessionId,
-    },
-    IconGrid {
-        pane_id: BrowserPaneId,
-        current_dir: PathBuf,
-        session_id: IconGridExpansionSessionId,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExpandedDirectoryLoadRequest {
-    pub(crate) context: DirectoryExpansionLoadContext,
+    pub(crate) pane_id: BrowserPaneId,
     pub(crate) path: PathBuf,
     pub(crate) generation: u64,
 }

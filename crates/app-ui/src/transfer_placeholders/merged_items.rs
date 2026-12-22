@@ -102,6 +102,14 @@ impl PlaceholderPlacement {
     pub(crate) fn decorations(&self) -> &[(usize, TransferPlaceholder)] {
         &self.decorations
     }
+
+    /// 正在写进第 `entry` 个条目的传输。
+    pub(crate) fn transfer_onto(&self, entry: usize) -> Option<&TransferPlaceholder> {
+        self.decorations
+            .binary_search_by_key(&entry, |(decorated, _)| *decorated)
+            .ok()
+            .map(|found| &self.decorations[found].1)
+    }
 }
 
 /// 一个目录的条目合入占位以后的流：按下标取、遍历、由条目下标换算行号。
@@ -130,11 +138,7 @@ impl<'a> MergedTransferItems<'a> {
             Err(placeholders_before) => {
                 let entry_index = index - placeholders_before;
                 let entry = self.entries.get(entry_index)?;
-                let decorations = &self.placement.decorations;
-                let transfer = decorations
-                    .binary_search_by_key(&entry_index, |(decorated, _)| *decorated)
-                    .ok()
-                    .map(|position| decorations[position].1.clone());
+                let transfer = self.placement.transfer_onto(entry_index).cloned();
                 Some(MergedTransferItem::Entry {
                     entry,
                     index: entry_index,

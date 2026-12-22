@@ -9,7 +9,6 @@ use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ExpandedDirectory,
     ExpandedDirectoryStatus, HistoryEntry, ListDirectorySummary, SplitAxis,
 };
-use crate::shortcuts::{MoveStep, SelectionMove};
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::FileOperationOutcome;
 
@@ -63,7 +62,6 @@ fn loaded_expanded_directory() -> ExpandedDirectory {
         is_collapsing: false,
         animation_progress: 1.0,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,
@@ -664,7 +662,7 @@ fn failed_move_migrates_paths_for_completed_transfers_only() {
 }
 
 #[test]
-fn successful_trash_focuses_next_entry_after_keyboard_selection() {
+fn successful_trash_focuses_the_next_entry() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let first = PathBuf::from("/workspace/first.txt");
     let deleted = PathBuf::from("/workspace/deleted.txt");
@@ -696,9 +694,7 @@ fn successful_trash_focuses_next_entry_after_keyboard_selection() {
     ]
     .into();
 
-    browser.select_path(first);
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-    assert_eq!(browser.tab().selected, Some(deleted.clone()));
+    browser.select_path(deleted.clone());
 
     let task_id = browser.operation_queue.enqueue(QueuedFileOperation::Trash {
         paths: vec![deleted.clone()],

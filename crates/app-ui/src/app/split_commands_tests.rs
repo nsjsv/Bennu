@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use bennu_ui_types::event;
 use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
 use super::FileBrowser;
@@ -15,7 +14,7 @@ fn browser_in(directory: &Path) -> FileBrowser {
 }
 
 fn press(browser: &mut FileBrowser, key: Key, modifiers: Modifiers) {
-    drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers, event::Status::Ignored));
+    drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers));
 }
 
 fn f(number: u8) -> Key {

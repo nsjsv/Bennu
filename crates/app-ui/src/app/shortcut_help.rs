@@ -34,19 +34,13 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use bennu_ui_types::event;
     use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
     use super::*;
     use crate::config;
 
     fn press(browser: &mut FileBrowser, key: Key, modifiers: Modifiers) {
-        drop(browser.handle_keyboard_key_pressed(
-            key.clone(),
-            key,
-            modifiers,
-            event::Status::Ignored,
-        ));
+        drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers));
     }
 
     #[test]

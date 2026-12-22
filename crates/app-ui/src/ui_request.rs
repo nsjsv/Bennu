@@ -6,6 +6,7 @@ use std::sync::Arc;
 use futures::channel::oneshot;
 
 use crate::file_drag_hit_test_bounds::MeasuredDragTargets;
+use crate::shortcuts::SelectionMove;
 
 pub(crate) enum UiRequest {
     /// 键盘给搜索框，里面的字全选上。
@@ -26,14 +27,12 @@ pub(crate) enum UiRequest {
         target: ClipboardTarget,
         reply: oneshot::Sender<Option<String>>,
     },
-    /// 哪个文字控件拿着键盘焦点：文件区的键（删除、全选、撤销）先让给它。
-    ReadTextFocus(oneshot::Sender<TextFocus>),
-    /// 文本预览搜索条里的输入框有没有键盘焦点：在里面打的空格不是关预览。
-    ReadPreviewFindFocus(oneshot::Sender<bool>),
     /// 量预览窗口所在的屏幕（预览按屏幕定窗口多大、原图解多大）：量不了就丢掉回话。
     MeasureDisplay(oneshot::Sender<Option<bennu_preview::preview::DisplayMetrics>>),
     /// 对着选中的项打开右键菜单（快捷键）。
     OpenContextMenu,
+    /// 文件列表的光标走一步（字母当方向键用时）。
+    MoveInFiles(SelectionMove),
     /// 量拖放、框选要的落点在窗口里的位置。
     MeasureDragTargets(oneshot::Sender<MeasuredDragTargets>),
     /// 主窗口提到前面、拿焦点（再次启动、别的窗口里叫它）。`token` 是叫它的那一边给的激活令牌，窗口管理器
@@ -45,11 +44,6 @@ pub(crate) enum UiRequest {
     FocusPreviewWindow,
     /// 键盘交给预览内容（内容刚出现、盖着它的搜索条刚关掉）。
     FocusPreviewContent,
-}
-
-pub(crate) enum TextFocus {
-    /// 没有文字控件拿着焦点，键归文件区。
-    NoText,
 }
 
 /// 改名框拿焦点时名字怎么选。
@@ -82,7 +76,6 @@ impl From<bennu_preview::task::PreviewRequest> for UiRequest {
                 text,
             },
             PreviewRequest::MeasureDisplay(reply) => Self::MeasureDisplay(reply),
-            PreviewRequest::ReadFindInputFocus(reply) => Self::ReadPreviewFindFocus(reply),
             // 主窗口这边只开一个预览窗口，不用按编号认。
             PreviewRequest::FocusWindow(_) => Self::FocusPreviewWindow,
             PreviewRequest::FocusContentKeyboard => Self::FocusPreviewContent,

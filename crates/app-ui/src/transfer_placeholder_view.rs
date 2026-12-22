@@ -52,6 +52,19 @@ pub(crate) fn transfer_sort_for_expanded(
     }
 }
 
+/// 窗格里 `directory` 这个文件夹的排序：正看着的按扫描选项，展开的、分栏里打开的按它自己的。
+pub(crate) fn transfer_sort_in(
+    browser: &FileBrowser,
+    pane: BrowserPaneView<'_>,
+    directory: &Path,
+) -> TransferSortOptions {
+    let root = transfer_sort_for_root(browser);
+    pane.expanded_directories
+        .get(directory)
+        .filter(|_| pane.current_directory() != Some(directory))
+        .map_or(root, |expanded| transfer_sort_for_expanded(root, expanded))
+}
+
 fn column_directory_entries<'a>(
     pane: BrowserPaneView<'a>,
     directory: &Path,

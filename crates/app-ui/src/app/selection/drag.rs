@@ -44,7 +44,6 @@ impl FileBrowser {
         &mut self,
         release_directory: Option<PathBuf>,
     ) -> Task<Message> {
-        self.drag_selection_anchor = None;
         self.sidebar_bookmark_drop_slot = None;
         let Some(file_drag) = self.file_drag.take() else {
             return Task::none();
@@ -65,8 +64,7 @@ impl FileBrowser {
             self.select_path(file_drag.pressed_path.clone());
         }
 
-        match file_drag.stationary_action {
-        }
+        match file_drag.stationary_action {}
     }
 
     pub(crate) fn set_file_drag_target(&mut self, directory: PathBuf) {
@@ -163,10 +161,7 @@ impl FileBrowser {
         sources: &FileDragSources,
         target_directory: &Path,
     ) -> FileDragDropIntent {
-        self.drop_intent(
-            || match *sources {},
-            target_directory,
-        )
+        self.drop_intent(|| match *sources {}, target_directory)
     }
 
     fn drop_intent(
@@ -334,13 +329,6 @@ impl FileBrowser {
             .map(|source| self.symbolic_link_creation_for(source, target_directory))
             .collect::<Vec<_>>();
         self.enqueue_file_operation(QueuedFileOperation::CreateSymbolicLinks { links })
-    }
-
-    pub(crate) fn extend_drag_selection_to(&mut self, path: PathBuf) {
-        let Some(anchor) = self.drag_selection_anchor.clone() else {
-            return;
-        };
-        self.select_drag_range(anchor, path, self.keyboard_modifiers.control());
     }
 }
 

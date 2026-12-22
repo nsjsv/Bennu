@@ -46,9 +46,7 @@ impl FileBrowser {
         self.remember_closed_tab(snapshot);
         self.invalidate_file_drop_for_tab_close();
         let cancel_address_editing = self.cancel_address_editing();
-        self.clear_icon_grid_expansion_for_context_change();
         self.panes.retain(|pane| pane.id != active);
-        self.icon_grid_viewports.remove(&active);
         self.pane_layout = BrowserPaneLayout::Single { active: remaining };
         self.reset_active_pane_context();
         self.follow_terminal_panel_directory();
@@ -91,9 +89,8 @@ impl FileBrowser {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-    use bennu_ui_types::event;
     use bennu_ui_types::keyboard::{Key, Modifiers};
+    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     use super::super::super::FileBrowser;
     use crate::config;
@@ -116,12 +113,7 @@ mod tests {
     }
 
     fn press(browser: &mut FileBrowser, key: Key, modifiers: Modifiers) {
-        drop(browser.handle_keyboard_key_pressed(
-            key.clone(),
-            key,
-            modifiers,
-            event::Status::Ignored,
-        ));
+        drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers));
     }
 
     fn character(value: &str) -> Key {
@@ -129,7 +121,7 @@ mod tests {
     }
 
     fn routed(browser: &mut FileBrowser, action: ShortcutAction) {
-        drop(browser.invoke_routed_file_content_key(FileContentKey::Action(action)));
+        drop(browser.run_file_content_key(FileContentKey::Action(action)));
     }
 
     fn open_tab_count(browser: &FileBrowser) -> usize {

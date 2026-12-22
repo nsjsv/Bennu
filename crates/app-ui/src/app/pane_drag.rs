@@ -46,7 +46,6 @@ impl FileBrowser {
 
         self.pane_drag_pointer_press = None;
         self.cancel_file_drag_interaction();
-        self.drag_selection_anchor = None;
         self.sidebar_bookmark_drop_slot = None;
         self.pane_drag = Some(PaneDragState {
             source_pane_id,
@@ -222,7 +221,6 @@ impl FileBrowser {
             .position(|pane| pane.id == source_pane_id)?;
 
         let source = self.panes.remove(source_index);
-        self.icon_grid_viewports.remove(&source_pane_id);
         let target = self
             .pane_by_id_mut(target_pane_id)
             .expect("the target pane was checked above");
@@ -242,7 +240,6 @@ impl FileBrowser {
             height: self.main_window_height.max(1.0),
         }
     }
-
 }
 
 impl PaneDragContentBounds {
@@ -272,7 +269,6 @@ impl PaneDragContentBounds {
 
         PaneDropTarget::Split(closest_split_region(local_x, local_y))
     }
-
 }
 
 fn closest_split_region(local_x: f32, local_y: f32) -> SplitRegion {
@@ -309,18 +305,14 @@ fn other_split_pane_id(
 
 #[cfg(test)]
 mod tests {
-    
-    
+
     use std::path::PathBuf;
 
     use bennu_ui_types::Point;
 
     use super::*;
     use crate::config;
-    use crate::model::{
-        BrowserPane, BrowserTab, DirectoryCollectionPhase,
-        SplitAxis,
-    };
+    use crate::model::{BrowserPane, BrowserTab, DirectoryCollectionPhase, SplitAxis};
 
     fn split_browser_for_test() -> FileBrowser {
         split_browser_for_test_with(config::default_user_config())

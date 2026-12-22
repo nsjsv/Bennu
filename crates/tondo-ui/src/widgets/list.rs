@@ -33,7 +33,7 @@ use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
-use select::{ActivateAction, DragPayload, Gesture, SelectAction};
+use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction};
 
 #[path = "list_cell.rs"]
 pub(crate) mod cell;
@@ -136,6 +136,9 @@ pub struct List<S: 'static> {
     /// 拉着的框（物理像素，在内容里的位置，见 [`List::to_content`]）。
     band: Option<Rect>,
     clicks: Clicks,
+    /// 上一下按在哪一项上（`Some(None)` 是空白处）；按着 Ctrl、Shift 的那一下是在多选，不算双击的第一下。
+    last_press: Option<Option<usize>>,
+    on_blank_double_click: Option<BlankAction<S>>,
     /// 选中、悬停的底色（会动的果冻块，[`glow`]）。
     glows: Glows,
     /// 指针在哪（物理像素，相对列表左上角）：内容在不动的指针底下滚过去时，悬停那块跟着换条目。上次报给
@@ -232,6 +235,8 @@ fn collection<S: 'static>(
         moving: None,
         band: None,
         clicks: Clicks::default(),
+        last_press: None,
+        on_blank_double_click: None,
         glows: Glows::new(),
         pointer: None,
         pointed: None,
@@ -445,6 +450,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.frame = incoming.frame;
         self.on_select = incoming.on_select;
         self.on_menu_target = incoming.on_menu_target;
+        self.on_blank_double_click = incoming.on_blank_double_click;
         self.on_activate = incoming.on_activate;
         self.on_shown = incoming.on_shown;
         self.on_hover = incoming.on_hover;

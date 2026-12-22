@@ -12,8 +12,8 @@ use crate::commands::{
     open_terminal_command, open_video_from_command,
 };
 use crate::model::{
-    BrowserLocation, DirectoryExpansionLoadContext, ExpandedDirectory, ExpandedDirectoryStatus,
-    ImageViewports, Message, NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
+    BrowserLocation, ExpandedDirectory, ExpandedDirectoryStatus, ImageViewports, Message,
+    NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
 };
 
 impl FileBrowser {
@@ -178,7 +178,6 @@ impl FileBrowser {
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 0,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,
@@ -186,9 +185,7 @@ impl FileBrowser {
             },
         };
         let (request, cancellation) = Self::next_expanded_directory_load_request(
-            DirectoryExpansionLoadContext::BrowserTree {
-                pane_id: self.active_pane_id(),
-            },
+            self.active_pane_id(),
             path.clone(),
             &mut expanded,
         );

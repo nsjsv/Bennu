@@ -97,7 +97,6 @@ impl FileBrowser {
             }
         }
         // 拖动开始时别的指针手势让路，跟侧栏拖宽一样。
-        self.drag_selection_anchor = None;
         Task::none()
     }
 
@@ -196,7 +195,6 @@ impl FileBrowser {
         area.height = (area.height - frame.header_height).max(0.0);
         Some(area)
     }
-
 }
 
 /// 一格至少这么高：标题栏（或标签条）加上内容区的最小高度。

@@ -279,6 +279,8 @@ impl FileBrowser {
             Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
                 self.choose_column_selection(pane_id, directory, chosen)
             }
+            Message::BlankDoubleClicked(pane_id) => self.run_blank_double_click(pane_id),
+            Message::GridShown(pane_id, items) => self.show_grid_items(pane_id, items),
             Message::ColumnMenuTargeted(pane_id, directory, target) => {
                 self.mark_in_column(pane_id, directory, target)
             }
@@ -343,13 +345,9 @@ impl FileBrowser {
                 key,
                 modified_key,
                 modifiers,
-                status,
-            } => self.handle_keyboard_key_pressed(key, modified_key, modifiers, status),
+            } => self.handle_keyboard_key_pressed(key, modified_key, modifiers),
             Message::DuplicatesFound { folder, copies } => {
                 self.accept_duplicates_found(folder, copies)
-            }
-            Message::FileContentKeyRouted(content_key) => {
-                self.invoke_routed_file_content_key(content_key)
             }
             Message::LetterInputDeadlinePassed => {
                 let now = std::time::Instant::now();
@@ -836,7 +834,6 @@ impl FileBrowser {
                     self.cancel_address_editing()
                 }
             }
-            Message::PreviewWindowCloseKeyConfirmed => self.close_focused_preview_window(),
             Message::RenameInputChanged(value) => self.apply_rename_input_change(value),
             Message::RenameCanceled => self.cancel_rename(),
             Message::BeginRename(path) => self.begin_rename(path),

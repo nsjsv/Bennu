@@ -13,8 +13,8 @@ use super::task_end::TaskOwner;
 use super::FileBrowser;
 use crate::commands::file_operation_driver_task;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, CreatedEntryAfter, DestructiveActionConfirmation,
-    IconGridExpansionMigration, Message, NavigationMode,
+    BrowserLocation, BrowserViewMode, CreatedEntryAfter, DestructiveActionConfirmation, Message,
+    NavigationMode,
 };
 use crate::operation_history::TaskEnd;
 use crate::ui_request::{TextSelection, UiRequest};
@@ -316,10 +316,7 @@ impl FileBrowser {
 
         let path_migration_task = self.migrate_paths_after_file_operation(&completion);
         let search_removal_task = match &removed_file_paths {
-            Some(removed_paths) => {
-                self.reconcile_icon_grid_removed_paths(removed_paths);
-                self.remove_deleted_search_results(removed_paths)
-            }
+            Some(removed_paths) => self.remove_deleted_search_results(removed_paths),
             None => Task::none(),
         };
         let rejected_rename_reason = match &completion {
@@ -413,15 +410,6 @@ impl FileBrowser {
         }
 
         self.cancel_file_drag_interaction();
-        self.cancel_expansion_follow_plans();
-
-        let invalidate_icon_grid_expansion =
-            self.icon_grid_expansion.as_mut().is_some_and(|state| {
-                state.migrate_completed_paths(migrations) == IconGridExpansionMigration::Invalidated
-            });
-        if invalidate_icon_grid_expansion {
-            self.clear_icon_grid_expansion();
-        }
 
         for pane in &mut self.panes {
             pane.migrate_completed_paths(migrations);

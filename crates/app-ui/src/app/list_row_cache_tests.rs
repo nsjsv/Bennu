@@ -30,7 +30,6 @@ fn expanded(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDi
         is_collapsing: false,
         animation_progress,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: DirectoryOrderPhase::Ready {
             field: SortField::Name,
@@ -123,4 +122,3 @@ fn row_height_change_lays_out_again() {
     assert!(!Rc::ptr_eq(&before, &taller));
     assert!(taller.content_height() > before.content_height());
 }
-

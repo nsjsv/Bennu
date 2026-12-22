@@ -5,9 +5,8 @@ use super::entry_changes::apply_to_expanded_directory;
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::model::{
-    DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure, EntryEdit,
-    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, ListingSource,
-    Message,
+    DirectoryEntrySnapshot, DirectoryLoadFailure, EntryEdit, ExpandedDirectoryLoadRequest,
+    ExpandedDirectoryStatus, ListingSource, Message,
 };
 
 impl FileBrowser {
@@ -16,22 +15,13 @@ impl FileBrowser {
         request: ExpandedDirectoryLoadRequest,
         batch: DirectoryDiscoveryBatch,
     ) -> Task<Message> {
-        if matches!(
-            &request.context,
-            DirectoryExpansionLoadContext::IconGrid { .. }
-        ) {
-            return self.accept_icon_grid_directory_discovery_batch(request, batch);
-        }
         let mut entries = batch
             .entries
             .iter()
             .map(file_core::DiscoveredDirectoryEntry::display_entry)
             .collect::<Vec<_>>();
         file_core::sort_entries(&mut entries, &self.options);
-        let Some(load_owner) = self.browser_tree_load_owner(&request) else {
-            return Task::none();
-        };
-        let pane_id = load_owner.pane_id();
+        let pane_id = request.pane_id;
         let Some(expanded) = self
             .pane_by_id_mut(pane_id)
             .and_then(|pane| pane.tab_mut().expanded_directories.get_mut(&request.path))
@@ -39,9 +29,7 @@ impl FileBrowser {
             return Task::none();
         };
         // 分批只填第一次加载的空列表；刷新中的旧条目等结果落地整体替换。
-        if !expanded_load_request_matches_directory(&request, expanded)
-            || expanded.status.has_listing()
-        {
+        if expanded.load_generation != request.generation || expanded.status.has_listing() {
             return Task::none();
         }
         expanded.entries.make_mut().extend(entries);
@@ -53,13 +41,6 @@ impl FileBrowser {
         request: ExpandedDirectoryLoadRequest,
         prebuilt: Result<crate::model::PrebuiltDirectoryDiscovery, DirectoryLoadFailure>,
     ) -> Task<Message> {
-        if matches!(
-            &request.context,
-            DirectoryExpansionLoadContext::IconGrid { .. }
-        ) {
-            let entries = prebuilt.map(|prebuilt| prebuilt.display_entries);
-            return self.accept_icon_grid_directory_entries(request, entries);
-        }
         let entries = prebuilt.map(|prebuilt| {
             (
                 prebuilt.display_entries,
@@ -76,13 +57,6 @@ impl FileBrowser {
         request: ExpandedDirectoryLoadRequest,
         scan: Result<file_core::DirectoryScan, DirectoryLoadFailure>,
     ) -> Task<Message> {
-        if matches!(
-            &request.context,
-            DirectoryExpansionLoadContext::IconGrid { .. }
-        ) {
-            return self
-                .accept_icon_grid_directory_entries(request, scan.map(|scan| scan.entries.into()));
-        }
         self.accept_expanded_directory_entries(
             request,
             scan.map(|scan| (scan.entries.into(), None, None)),
@@ -101,13 +75,9 @@ impl FileBrowser {
             DirectoryLoadFailure,
         >,
     ) -> Task<Message> {
-        let Some(load_owner) = self.browser_tree_load_owner(&request) else {
-            return Task::none();
-        };
-        let pane_id = load_owner.pane_id();
+        let pane_id = request.pane_id;
         let options = self.listing_options(pane_id);
         let loaded_path = request.path.clone();
-        let loaded_successfully = entries.is_ok();
         let mut loaded_child_count = None;
         let pending_failure = {
             let Some(tab) = self.pane_by_id_mut(pane_id).map(|pane| pane.tab_mut()) else {
@@ -116,7 +86,7 @@ impl FileBrowser {
             if !tab
                 .expanded_directories
                 .get(&request.path)
-                .is_some_and(|expanded| expanded_load_request_matches_directory(&request, expanded))
+                .is_some_and(|expanded| expanded.load_generation == request.generation)
             {
                 return Task::none();
             }
@@ -126,7 +96,6 @@ impl FileBrowser {
                 .expanded_directories
                 .get_mut(&request.path)
                 .expect("the load request matched this directory");
-            expanded.load_context = None;
 
             match entries {
                 Ok((entries, source, replacement)) => {
@@ -215,17 +184,11 @@ impl FileBrowser {
             ]);
         }
         let pending_keyboard_focus = self.complete_pending_keyboard_column_focus(&loaded_path);
-        let expansion_follow = if load_owner.advances_list_follow() {
-            self.advance_list_expansion_follow(loaded_successfully)
-        } else {
-            Task::none()
-        };
         let command = self.focus_created_entry_for_rename();
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             folder_sizes,
             pending_keyboard_focus,
-            expansion_follow,
             command,
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.schedule_visible_directory_metadata(pane_id, None),
@@ -233,47 +196,4 @@ impl FileBrowser {
             self.remeasure_active_file_drop_layout(),
         ])
     }
-    fn browser_tree_load_owner(
-        &self,
-        request: &ExpandedDirectoryLoadRequest,
-    ) -> Option<BrowserTreeLoadOwner> {
-        match &request.context {
-            DirectoryExpansionLoadContext::BrowserTree { pane_id } => {
-                Some(BrowserTreeLoadOwner::Persistent(*pane_id))
-            }
-            DirectoryExpansionLoadContext::ListFollow { pane_id, .. }
-                if self.list_expansion_follow_request_is_current(request) =>
-            {
-                Some(BrowserTreeLoadOwner::ListFollow(*pane_id))
-            }
-            DirectoryExpansionLoadContext::ListFollow { .. }
-            | DirectoryExpansionLoadContext::IconGrid { .. } => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BrowserTreeLoadOwner {
-    Persistent(crate::model::BrowserPaneId),
-    ListFollow(crate::model::BrowserPaneId),
-}
-
-impl BrowserTreeLoadOwner {
-    fn pane_id(self) -> crate::model::BrowserPaneId {
-        match self {
-            Self::Persistent(pane_id) | Self::ListFollow(pane_id) => pane_id,
-        }
-    }
-
-    fn advances_list_follow(self) -> bool {
-        matches!(self, Self::ListFollow(_))
-    }
-}
-
-fn expanded_load_request_matches_directory(
-    request: &ExpandedDirectoryLoadRequest,
-    expanded: &ExpandedDirectory,
-) -> bool {
-    request.generation == expanded.load_generation
-        && expanded.load_context.as_ref() == Some(&request.context)
 }

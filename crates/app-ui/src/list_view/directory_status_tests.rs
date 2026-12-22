@@ -30,7 +30,6 @@ fn browser_with_expanded_directory(
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 0,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,

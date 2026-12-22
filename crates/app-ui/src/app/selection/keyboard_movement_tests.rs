@@ -2,9 +2,7 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
 use super::*;
 use crate::config;
-use crate::list_view::LIST_ROW_HEIGHT;
 use crate::model::{BrowserLocation, ExpandedDirectory};
-use crate::thumbnail_cache::ColumnViewport;
 
 fn entry(index: usize) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -24,127 +22,12 @@ fn expanded_directory(entries: Vec<DirectoryEntry>, animation_progress: f32) -> 
         is_collapsing: false,
         animation_progress,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,
             direction: file_core::SortDirection::Ascending,
         },
     }
-}
-
-fn browser_for_vertical_keyboard_navigation(
-    view_mode: BrowserViewMode,
-    viewport_height: f32,
-) -> FileBrowser {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
-    browser.tab_mut().choose_view_mode(view_mode);
-    browser.tab_mut().entries = (0..3).map(entry).collect::<Vec<_>>().into();
-    let viewport = ColumnViewport {
-        offset_y: 0.0,
-        height: viewport_height,
-    };
-    if view_mode == BrowserViewMode::List {
-        browser.pane_mut().list_viewport = Some(viewport);
-    } else {
-        let current_dir = browser.tab().current_directory().unwrap().to_path_buf();
-        browser
-            .pane_mut()
-            .column_viewports
-            .insert(current_dir, viewport);
-    }
-    browser.select_path(browser.tab().entries[0].path().to_path_buf());
-    browser
-}
-
-#[test]
-fn list_keyboard_reveal_counts_status_and_animation_rows() {
-    let mut browser = browser_for_vertical_keyboard_navigation(BrowserViewMode::List, 500.0);
-    let directory = DirectoryEntry::new(
-        browser.tab().current_directory().unwrap().join("directory"),
-        FileKind::Directory,
-        EntryMetadata::default(),
-        false,
-    );
-    let sibling = entry(1);
-    browser.tab_mut().entries = vec![directory.clone(), sibling.clone()].into();
-    browser.tab_mut().expanded_directories.insert(
-        directory.path().to_path_buf(),
-        expanded_directory(Vec::new(), 1.0),
-    );
-
-    let bounds_for = |browser: &FileBrowser| {
-        let pane = browser
-            .pane_view(browser.active_pane_id())
-            .expect("active pane");
-        crate::transfer_placeholder_view::list_row_layout(browser, pane, LIST_ROW_HEIGHT)
-            .vertical_bounds(pane, sibling.path(), LIST_HEADER_HEIGHT)
-    };
-
-    // 展开状态行计入:目录行 + 状态行之后才是 sibling。
-    assert_eq!(
-        bounds_for(&browser),
-        Some((LIST_HEADER_HEIGHT + LIST_ROW_HEIGHT * 2.0, LIST_ROW_HEIGHT))
-    );
-
-    let child = DirectoryEntry::new(
-        directory.path().join("child.txt"),
-        FileKind::File,
-        EntryMetadata::default(),
-        false,
-    );
-    browser.tab_mut().expanded_directories.insert(
-        directory.path().to_path_buf(),
-        expanded_directory(vec![child], 0.5),
-    );
-
-    // 动画中的子行按进度收缩:sibling 位于 1.0 + 0.5 行高处。
-    assert_eq!(
-        bounds_for(&browser),
-        Some((LIST_HEADER_HEIGHT + LIST_ROW_HEIGHT * 1.5, LIST_ROW_HEIGHT,))
-    );
-}
-
-#[test]
-fn icon_grid_keyboard_navigation_uses_current_column_count() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
-    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
-    browser.main_window_width = 500.0;
-    browser.sidebar_width_when_shown = 0.0;
-    browser.tab_mut().entries = (0..8).map(entry).collect::<Vec<_>>().into();
-    browser.select_path(browser.tab().entries[1].path().to_path_buf());
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-    assert_eq!(
-        browser.tab().selected,
-        Some(browser.tab().entries[4].path().to_path_buf())
-    );
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Left)));
-    assert_eq!(
-        browser.tab().selected,
-        Some(browser.tab().entries[3].path().to_path_buf())
-    );
-}
-
-#[test]
-fn icon_grid_keyboard_navigation_clamps_in_incomplete_last_row() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
-    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
-    browser.main_window_width = 500.0;
-    browser.sidebar_width_when_shown = 0.0;
-    browser.tab_mut().entries = (0..8).map(entry).collect::<Vec<_>>().into();
-    browser.select_path(browser.tab().entries[5].path().to_path_buf());
-
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-
-    assert_eq!(
-        browser.tab().selected,
-        Some(browser.tab().entries[7].path().to_path_buf())
-    );
 }
 
 #[test]
@@ -183,6 +66,30 @@ fn keyboard_parent_column_from_archive_inner_returns_to_archive_root() {
     assert_eq!(browser.tab().selected.as_deref(), Some(archive.as_path()));
 }
 
+/// 一行几个只有画着的列表知道：移动键都交给它。分栏里左右是换一栏，状态机自己走。
+#[test]
+fn cursor_moves_are_left_to_the_list_on_screen() {
+    use futures::StreamExt;
+
+    for (view_mode, step) in [
+        (BrowserViewMode::List, MoveStep::Down),
+        (BrowserViewMode::Icons, MoveStep::Right),
+        (BrowserViewMode::Columns, MoveStep::PageDown),
+    ] {
+        let mut browser = browser_with_entries(view_mode, 3);
+        let movement = SelectionMove::extend(step);
+        let asked = browser
+            .move_file_selection(movement)
+            .into_stream()
+            .expect("要交给窗口");
+        let first = futures::executor::block_on(asked.into_future()).0;
+        assert!(matches!(
+            first,
+            Some(crate::task::Action::Request(UiRequest::MoveInFiles(asked))) if asked == movement
+        ));
+    }
+}
+
 fn browser_with_entries(view_mode: BrowserViewMode, count: usize) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -213,119 +120,6 @@ fn selected_indices(browser: &FileBrowser) -> Vec<usize> {
     indices
 }
 
-fn press(browser: &mut FileBrowser, movement: SelectionMove) {
-    drop(browser.move_file_selection(movement));
-}
-
-#[test]
-fn list_page_keys_move_by_the_visible_rows_minus_one() {
-    let mut browser = browser_with_entries(BrowserViewMode::List, 30);
-    let row_height =
-        crate::list_view::ListGeometry::for_level(browser.user_config.list_view_density).row_height;
-    browser.pane_mut().list_viewport = Some(ColumnViewport {
-        offset_y: 0.0,
-        height: LIST_HEADER_HEIGHT + row_height * 10.0,
-    });
-    browser.select_path(browser.tab().entries[0].path().to_path_buf());
-
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageDown));
-    assert_eq!(selected_index(&browser), Some(9));
-    press(&mut browser, SelectionMove::cursor(MoveStep::Last));
-    assert_eq!(selected_index(&browser), Some(29));
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageUp));
-    assert_eq!(selected_index(&browser), Some(20));
-    press(&mut browser, SelectionMove::cursor(MoveStep::First));
-    assert_eq!(selected_index(&browser), Some(0));
-    // 到头之后再往上翻停在第一项。
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageUp));
-    assert_eq!(selected_index(&browser), Some(0));
-}
-
-#[test]
-fn shift_movement_extends_from_the_same_anchor_as_shift_click() {
-    let mut browser = browser_with_entries(BrowserViewMode::List, 8);
-    browser.select_path(browser.tab().entries[2].path().to_path_buf());
-
-    press(&mut browser, SelectionMove::extend(MoveStep::Down));
-    press(&mut browser, SelectionMove::extend(MoveStep::Down));
-    assert_eq!(selected_indices(&browser), [2, 3, 4]);
-    assert_eq!(selected_index(&browser), Some(4));
-
-    // 越过锚点往回收：范围翻到锚点另一边。
-    for _ in 0..3 {
-        press(&mut browser, SelectionMove::extend(MoveStep::Up));
-    }
-    assert_eq!(selected_indices(&browser), [1, 2]);
-
-    press(&mut browser, SelectionMove::extend(MoveStep::Last));
-    assert_eq!(selected_indices(&browser), [2, 3, 4, 5, 6, 7]);
-
-    // 不按 Shift 的移动回到单选，锚点跟着走。
-    press(&mut browser, SelectionMove::cursor(MoveStep::Up));
-    assert_eq!(selected_indices(&browser), [6]);
-    press(&mut browser, SelectionMove::extend(MoveStep::Up));
-    assert_eq!(selected_indices(&browser), [5, 6]);
-}
-
-#[test]
-fn column_extension_does_not_open_the_directories_it_passes() {
-    let mut browser = browser_with_entries(BrowserViewMode::Columns, 0);
-    let folder = PathBuf::from("/workspace/folder");
-    browser.tab_mut().entries = vec![
-        entry(0),
-        DirectoryEntry::new(
-            folder.clone(),
-            FileKind::Directory,
-            EntryMetadata::default(),
-            false,
-        ),
-        entry(2),
-    ]
-    .into();
-    browser.select_path(browser.tab().entries[0].path().to_path_buf());
-
-    press(&mut browser, SelectionMove::extend(MoveStep::Down));
-
-    assert_eq!(browser.tab().selected.as_deref(), Some(folder.as_path()));
-    assert_eq!(selected_indices(&browser), [0, 1]);
-    assert_eq!(browser.tab().deepest_open_column_directory, None);
-
-    press(&mut browser, SelectionMove::cursor(MoveStep::Last));
-    assert_eq!(selected_indices(&browser), [2]);
-}
-
-#[test]
-fn icon_grid_page_keys_move_by_whole_rows_and_stop_at_the_ends() {
-    let mut browser = browser_with_entries(BrowserViewMode::Icons, 20);
-    browser.main_window_width = 500.0;
-    browser.sidebar_width_when_shown = 0.0;
-    let row_height = crate::icon_grid_geometry::row_height(browser.user_config.icons_icon_edge());
-    browser.icon_grid_viewports.insert(
-        crate::model::BrowserPaneId::PRIMARY,
-        crate::app::PaneIconGridViewport {
-            location: browser.tab().location.key(),
-            viewport: crate::model::IconGridViewport {
-                offset_y: 0.0,
-                width: 500.0,
-                height: row_height * 3.0,
-            },
-        },
-    );
-    // 500 宽是 3 列；一屏 3 行，翻页走 2 行 = 6 项，同一列。
-    browser.select_path(browser.tab().entries[1].path().to_path_buf());
-
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageDown));
-    assert_eq!(selected_index(&browser), Some(7));
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageDown));
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageDown));
-    assert_eq!(selected_index(&browser), Some(19));
-    press(&mut browser, SelectionMove::cursor(MoveStep::PageDown));
-    assert_eq!(selected_index(&browser), Some(19));
-
-    press(&mut browser, SelectionMove::extend(MoveStep::First));
-    assert_eq!(selected_indices(&browser), (0..20).collect::<Vec<_>>());
-}
-
 #[test]
 fn escape_clears_the_selection_only_when_nothing_else_is_open() {
     let mut browser = browser_with_entries(BrowserViewMode::List, 3);
@@ -339,10 +133,6 @@ fn escape_clears_the_selection_only_when_nothing_else_is_open() {
     drop(browser.handle_escape_shortcut());
     assert!(browser.tab().selected.is_none());
     assert!(browser.tab().selected_paths.is_empty());
-
-    // 选择清空后，方向键从第一项开始。
-    press(&mut browser, SelectionMove::cursor(MoveStep::Down));
-    assert_eq!(selected_index(&browser), Some(0));
 }
 
 #[test]
@@ -478,17 +268,4 @@ fn escape_clears_what_was_typed_before_the_selection() {
 
     drop(browser.handle_escape_shortcut());
     assert!(browser.tab().selected.is_none());
-}
-
-#[test]
-fn letters_captured_by_a_text_field_never_jump() {
-    let mut browser = browser_with_names(BrowserViewMode::List, &["apple.txt", "notes.txt"]);
-    drop(browser.handle_keyboard_key_pressed(
-        bennu_ui_types::keyboard::Key::Character("n".into()),
-        bennu_ui_types::keyboard::Key::Character("n".into()),
-        bennu_ui_types::keyboard::Modifiers::default(),
-        bennu_ui_types::event::Status::Captured,
-    ));
-    assert!(browser.tab().selected.is_none());
-    assert_eq!(browser.type_ahead.typed(), "");
 }

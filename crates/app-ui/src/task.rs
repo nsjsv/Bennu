@@ -3,7 +3,7 @@
 
 use futures::channel::oneshot;
 
-use crate::ui_request::{ClipboardTarget, TextFocus, UiRequest};
+use crate::ui_request::{ClipboardTarget, UiRequest};
 
 pub(crate) type Task<T> = tondo_ui::Task<T, UiRequest>;
 pub(crate) type Action<T> = tondo_ui::task::Action<T, UiRequest>;
@@ -18,9 +18,6 @@ pub(crate) trait UiTask<T>: Sized {
         target: ClipboardTarget,
         f: impl FnOnce(Option<String>) -> T + Send + 'static,
     ) -> Self;
-    /// 问窗口哪个文字控件拿着焦点，`f` 照它定交回什么（`None` 什么都不交）。窗口没答（外壳在退出）就
-    /// 什么都不交：那时按的键也没人要了。
-    fn read_text_focus(f: impl FnOnce(TextFocus) -> Option<T> + Send + 'static) -> Self;
     /// 预览交回的活：预览要窗口做的事换成主窗口的说法。
     fn preview(task: bennu_preview::task::Task<T>) -> Self;
 }
@@ -41,12 +38,6 @@ impl<T: Send + 'static> UiTask<T> for Task<T> {
         let (reply, answer) = oneshot::channel();
         Self::ui(UiRequest::ReadClipboard { target, reply })
             .chain(Self::future(async move { f(answer.await.ok().flatten()) }))
-    }
-
-    fn read_text_focus(f: impl FnOnce(TextFocus) -> Option<T> + Send + 'static) -> Self {
-        let (reply, answer) = oneshot::channel();
-        Self::ui(UiRequest::ReadTextFocus(reply))
-            .chain(Task::future(async move { answer.await.ok().and_then(f) }).and_then(Task::done))
     }
 
     fn preview(task: bennu_preview::task::Task<T>) -> Self {
@@ -71,33 +62,32 @@ mod tests {
     use super::{ask, Action};
     use crate::ui_request::UiRequest;
 
-    /// 外壳怎么回，问的就交回什么；外壳丢了回话（还没有这件事的外壳）就什么都不交。
-    fn answered(focused: Option<bool>) -> Vec<bool> {
-        let stream = ask(UiRequest::ReadPreviewFindFocus)
-            .into_stream()
-            .expect("有活");
-        futures::executor::block_on(
+    /// 外壳怎么回，问的就交回什么；外壳丢了回话（答不上来）就什么都不交。
+    fn answered(answer: Option<Option<tondo::Screen>>) -> usize {
+        let stream = ask(UiRequest::ReadScreen).into_stream().expect("有活");
+        let answers: Vec<Option<tondo::Screen>> = futures::executor::block_on(
             stream
                 .filter_map(|action| async move {
                     match action {
-                        Action::Request(UiRequest::ReadPreviewFindFocus(reply)) => {
-                            match focused {
-                                Some(focused) => reply.send(focused).expect("还在等"),
+                        Action::Request(UiRequest::ReadScreen(reply)) => {
+                            match answer {
+                                Some(screen) => reply.send(screen).expect("还在等"),
                                 None => drop(reply),
                             }
                             None
                         }
-                        Action::Request(_) => panic!("只问焦点"),
-                        Action::Output(focused) => Some(focused),
+                        Action::Request(_) => panic!("只问屏幕"),
+                        Action::Output(screen) => Some(screen),
                     }
                 })
                 .collect(),
-        )
+        );
+        answers.len()
     }
 
     #[test]
     fn a_question_hands_back_what_the_shell_answered_and_nothing_when_it_cannot() {
-        assert_eq!(answered(Some(true)), [true]);
-        assert_eq!(answered(None), Vec::<bool>::new(), "外壳答不上来");
+        assert_eq!(answered(Some(None)), 1);
+        assert_eq!(answered(None), 0, "外壳答不上来");
     }
 }

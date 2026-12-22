@@ -11,8 +11,8 @@ use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode,
-    DirectoryCollectionPhase, DirectoryExpansionLoadContext, DirectoryLoadRequest,
-    ExpandedDirectoryStatus, PrebuiltDirectoryDiscovery, SplitAxis,
+    DirectoryCollectionPhase, DirectoryLoadRequest, ExpandedDirectoryStatus,
+    PrebuiltDirectoryDiscovery, SplitAxis,
 };
 use crate::thumbnail_cache::{ColumnViewport, LIST_THUMBNAIL_EDGE};
 use file_operations::CompletedTransfer;
@@ -192,7 +192,6 @@ fn expanded_loaded(discovery: DirectoryDiscovery) -> crate::model::ExpandedDirec
         is_collapsing: false,
         animation_progress: 1.0,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,
@@ -850,9 +849,7 @@ async fn changes_during_an_expanded_directory_scan_are_applied_after_it_lands() 
     expanded.entries = Default::default();
     expanded.listing_source = None;
     let (request, _cancel) = FileBrowser::next_expanded_directory_load_request(
-        DirectoryExpansionLoadContext::BrowserTree {
-            pane_id: BrowserPaneId::PRIMARY,
-        },
+        BrowserPaneId::PRIMARY,
         child.clone(),
         &mut expanded,
     );

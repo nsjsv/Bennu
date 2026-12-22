@@ -18,6 +18,7 @@ mod dock_info;
 mod dock_tasks;
 mod entry_marks;
 mod files;
+mod icon_grid;
 mod keys;
 mod menu;
 mod network;
@@ -65,7 +66,7 @@ use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{Message, SearchWorkspaceSessionId};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::{ClipboardTarget, TextFocus, TextSelection, UiRequest};
+use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
 use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
@@ -113,6 +114,7 @@ pub(crate) fn run(
         paste_reply: None,
         format_reply: None,
         keyboard_menu: false,
+        key_instead: None,
         content_keyboard: false,
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
@@ -159,6 +161,8 @@ pub(crate) struct MainShell {
     format_reply: Option<oneshot::Sender<Result<Option<(String, Vec<u8>)>, String>>>,
     /// 要对着选中的项开右键菜单：框架下次来问时交出去。
     keyboard_menu: bool,
+    /// 字母当方向键用时换成的那个键，等框架来取。
+    key_instead: Option<KeyInput>,
     /// 要把键盘交给预览内容，还没交。
     content_keyboard: bool,
 }
@@ -231,15 +235,6 @@ impl MainShell {
     /// 要窗口做的事。搬到用到它的那一块（输入框、滚动区）时一个个接上。
     fn perform(&mut self, request: UiRequest) {
         match request {
-            // 交到状态机的键都是控件没用掉的（[`App::shortcut`]），拿着焦点的文字控件不要它。问的那件活
-            // 已经被丢掉时没人收，不用管。
-            UiRequest::ReadTextFocus(reply) => {
-                let _ = reply.send(TextFocus::NoText);
-            }
-            // 同上：交过来的键（预览窗口里的空格）搜索条的输入框没用掉，它没在打字。
-            UiRequest::ReadPreviewFindFocus(reply) => {
-                let _ = reply.send(false);
-            }
             UiRequest::FocusSearch => self.search_focused = true,
             UiRequest::FocusRename(selection) => {
                 let name = &self.browser.rename_input;
@@ -301,6 +296,7 @@ impl MainShell {
                 self.activation = Some(Activation::new(token));
             }
             UiRequest::OpenContextMenu => self.keyboard_menu = true,
+            UiRequest::MoveInFiles(movement) => self.key_instead = Some(keys::moving(movement)),
             // 控件的位置外壳不量：丢掉回话，等的那边什么都不交。
             UiRequest::MeasureDragTargets(reply) => drop(reply),
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
@@ -441,6 +437,10 @@ impl App for MainShell {
 
     fn keyboard_menu(&mut self, _window: WindowId) -> bool {
         std::mem::take(&mut self.keyboard_menu)
+    }
+
+    fn key_instead(&mut self, window: WindowId) -> Option<KeyInput> {
+        self.key_instead.take_if(|_| window == MAIN_WINDOW)
     }
 
     fn pasted_format(

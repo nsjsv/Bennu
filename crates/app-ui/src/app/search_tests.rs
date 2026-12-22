@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
-
 use file_search::{
     MatchSource, SearchFileKind, SearchHit, SearchMatchMode, SearchResultBatch, SearchScope,
     SearchTextScope,
@@ -19,11 +18,10 @@ use crate::model::search::{SearchProvider, SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::BrowserLocation;
 use crate::model::{
     BrowserViewMode, DirectoryFallbackOutcome, HistoryEntry, IndexedSearchOutcome,
-    IndexedSearchRequest, LastSearchScope, Message, SearchDirectoryScope, SearchEntryTypePreset, SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
-    };
+    IndexedSearchRequest, LastSearchScope, Message, SearchDirectoryScope, SearchEntryTypePreset,
+    SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
+};
 
-#[path = "search_tests/filter_menu_tests.rs"]
-mod filter_menu_tests;
 #[path = "search_tests/location_tests.rs"]
 mod location_tests;
 #[path = "search_tests/ranked_snapshot_tests.rs"]

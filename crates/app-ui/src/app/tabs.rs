@@ -5,9 +5,9 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
-    tab_session_from_live, BrowserPane, BrowserPaneId, BrowserPaneLayout,
-    BrowserTab, BrowserViewMode, FileDragPhase, Message, NavigationMode, SearchWorkspaceSessionId,
-    SplitAxis, SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
+    tab_session_from_live, BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab,
+    BrowserViewMode, FileDragPhase, Message, NavigationMode, SearchWorkspaceSessionId, SplitAxis,
+    SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
 };
 use crate::view::{TAB_MIN_WIDTH, TAB_SPACING, TAB_STRIP_PADDING_X};
 
@@ -17,8 +17,6 @@ mod closed_tabs;
 mod folder_middle_click_split;
 mod keyboard_tabs;
 pub(super) use keyboard_tabs::TabDirection;
-#[cfg(test)]
-mod view_mode_follow_tests;
 #[cfg(test)]
 mod view_mode_tests;
 
@@ -86,7 +84,6 @@ impl FileBrowser {
         &mut self,
         new_tab: impl FnOnce(usize, BrowserViewMode) -> BrowserTab,
     ) -> Task<Message> {
-        self.clear_icon_grid_expansion_for_context_change();
         let cancel_address_editing = self.cancel_address_editing();
         self.preview_engine.clear_preview();
 
@@ -145,7 +142,6 @@ impl FileBrowser {
             return None;
         }
 
-        self.clear_icon_grid_expansion_for_context_change();
         let cancel_address_editing = self.cancel_address_editing();
         self.pane_mut().activate_tab(tab_id);
         self.entries_replaced();
@@ -722,5 +718,4 @@ mod drag_session_save_tests {
         assert_eq!(order, [1, 2, 0]);
         assert!(browser.pending_browser_session_save);
     }
-
 }

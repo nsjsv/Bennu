@@ -66,25 +66,24 @@ fn escape_prefers_editing_then_type_ahead_then_close() {
         multiple: false,
         directory: false,
     });
-    // 普通态：未捕获关窗、捕获不响应。
+    // 普通态：关窗。
     assert!(matches!(
-        escape_message(&session, false),
-        Some(SessionMessage::DismissPressed)
+        escape_message(&session),
+        SessionMessage::DismissPressed
     ));
-    assert!(escape_message(&session, true).is_none());
 
     // type-ahead 活跃：Esc 先清缓冲而不是关窗。
     session.update(SessionMessage::TypeAheadChar { ch: 'a' });
     assert!(matches!(
-        escape_message(&session, false),
-        Some(SessionMessage::TypeAheadReset)
+        escape_message(&session),
+        SessionMessage::TypeAheadReset
     ));
 
     // 编辑态优先级最高：退编辑，即使同时有缓冲。
     session.update(SessionMessage::AddressEditingStarted);
     assert!(matches!(
-        escape_message(&session, true),
-        Some(SessionMessage::AddressEditingCancelled)
+        escape_message(&session),
+        SessionMessage::AddressEditingCancelled
     ));
 }
 
@@ -95,7 +94,7 @@ fn list_keys_map_to_navigation_messages() {
         directory: false,
     });
     seeded(&mut session, &[("a.txt", FileKind::File)]);
-    let plain = |key: keyboard::Key| key_message(&session, &key, no_modifiers(), false);
+    let plain = |key: keyboard::Key| key_message(&session, &key, no_modifiers());
 
     assert!(matches!(
         plain(named(keyboard::key::Named::ArrowDown)),
@@ -150,7 +149,7 @@ fn list_keys_map_to_navigation_messages() {
 }
 
 #[test]
-fn captured_events_stop_at_ctrl_a_and_never_reach_list_navigation() {
+fn control_keys_are_not_list_keys() {
     let mut session = picker_session(PickerKind::OpenFile {
         multiple: false,
         directory: false,
@@ -158,30 +157,13 @@ fn captured_events_stop_at_ctrl_a_and_never_reach_list_navigation() {
     seeded(&mut session, &[("a.txt", FileKind::File)]);
     let ctrl = keyboard::Modifiers::CTRL;
 
-    // Ctrl+A 仅 Ignored 生效（捕获时归 text_input 选中文本）。
     assert!(matches!(
-        key_message(&session, &character("a"), ctrl, false),
+        key_message(&session, &character("a"), ctrl),
         Some(SessionMessage::SelectAllPressed)
     ));
-    assert!(key_message(&session, &character("a"), ctrl, true).is_none());
-    // 捕获的方向键/字符不进列表导航（编辑态打字不被劫持）。
-    assert!(key_message(
-        &session,
-        &named(keyboard::key::Named::ArrowDown),
-        no_modifiers(),
-        true
-    )
-    .is_none());
-    assert!(key_message(&session, &character("x"), no_modifiers(), true).is_none());
     // ctrl/alt/command 组合不触发列表键与 type-ahead。
-    assert!(key_message(
-        &session,
-        &named(keyboard::key::Named::ArrowDown),
-        ctrl,
-        false
-    )
-    .is_none());
-    assert!(key_message(&session, &character("x"), ctrl, false).is_none());
+    assert!(key_message(&session, &named(keyboard::key::Named::ArrowDown), ctrl).is_none());
+    assert!(key_message(&session, &character("x"), ctrl).is_none());
 }
 
 #[test]
@@ -199,8 +181,7 @@ fn enter_activates_directory_cursor_and_confirms_otherwise() {
         key_message(
             &session,
             &named(keyboard::key::Named::Enter),
-            no_modifiers(),
-            false
+            no_modifiers()
         ),
         Some(SessionMessage::ConfirmPressed)
     ));
@@ -213,8 +194,7 @@ fn enter_activates_directory_cursor_and_confirms_otherwise() {
         key_message(
             &session,
             &named(keyboard::key::Named::Enter),
-            no_modifiers(),
-            false
+            no_modifiers()
         ),
         Some(SessionMessage::EntryDoubleClicked { path }) if path == session.row_path(0)
     ));
@@ -233,8 +213,7 @@ fn enter_activates_directory_cursor_and_confirms_otherwise() {
         key_message(
             &dir_session,
             &named(keyboard::key::Named::Enter),
-            no_modifiers(),
-            false
+            no_modifiers()
         ),
         Some(SessionMessage::ConfirmPressed)
     ));
@@ -251,7 +230,7 @@ fn grid_arrows_move_cursor_by_columns_and_list_arrows_keep_expansion_semantics()
     session.update(SessionMessage::ViewModeSelected {
         mode: crate::picker_session::PickerViewMode::Icons,
     });
-    let plain = |key: keyboard::Key| key_message(&session, &key, no_modifiers(), false);
+    let plain = |key: keyboard::Key| key_message(&session, &key, no_modifiers());
     assert!(matches!(
         plain(named(keyboard::key::Named::ArrowDown)),
         Some(SessionMessage::ListCursorMoved { delta, .. }) if delta > 0
@@ -294,8 +273,7 @@ fn arrows_toggle_expansion_only_on_directory_rows() {
     assert!(key_message(
         &session,
         &named(keyboard::key::Named::ArrowRight),
-        no_modifiers(),
-        false
+        no_modifiers()
     )
     .is_none());
     // 目录行：←/→ 都映射折叠开关。
@@ -307,8 +285,7 @@ fn arrows_toggle_expansion_only_on_directory_rows() {
         key_message(
             &session,
             &named(keyboard::key::Named::ArrowRight),
-            no_modifiers(),
-            false
+            no_modifiers()
         ),
         Some(SessionMessage::EntryExpandToggled { path }) if path == session.row_path(0)
     ));
@@ -316,8 +293,7 @@ fn arrows_toggle_expansion_only_on_directory_rows() {
         key_message(
             &session,
             &named(keyboard::key::Named::ArrowLeft),
-            no_modifiers(),
-            false
+            no_modifiers()
         ),
         Some(SessionMessage::EntryExpandToggled { path }) if path == session.row_path(0)
     ));
@@ -352,18 +328,12 @@ fn suggestion_panel_takes_priority_over_list_navigation() {
         key_message(
             &session,
             &named(keyboard::key::Named::ArrowDown),
-            no_modifiers(),
-            true
+            no_modifiers()
         ),
         Some(SessionMessage::MoveSuggestionSelection { .. })
     ));
     assert!(matches!(
-        key_message(
-            &session,
-            &named(keyboard::key::Named::Tab),
-            no_modifiers(),
-            false
-        ),
+        key_message(&session, &named(keyboard::key::Named::Tab), no_modifiers()),
         Some(SessionMessage::CompleteSuggestion { .. })
     ));
 }
@@ -396,23 +366,20 @@ fn daemon_with_open_file_session() -> (PickerDaemon, window::Id) {
 }
 
 #[test]
-fn space_triggers_preview_toggle_only_when_ignored_and_not_editing() {
+fn space_toggles_the_preview_unless_the_address_is_being_edited() {
     let (mut daemon, window_id) = daemon_with_open_file_session();
-    // 干净状态：未捕获空格触发 toggle，来源为按下窗。
+    // 干净状态：空格触发 toggle，来源为按下窗。
     assert_eq!(
-        space_toggle_source(&daemon, window_id, false),
+        space_toggle_source(&daemon, window_id),
         Some(Some(window_id))
     );
-    // 编辑态：空格归地址输入框（主软件 captured 语义对齐）。
+    // 编辑态：空格归地址输入框。
     daemon
         .windows
         .get_mut(&window_id)
         .unwrap()
         .update(SessionMessage::AddressEditingStarted);
-    assert_eq!(space_toggle_source(&daemon, window_id, false), None);
-    // 非编辑态但被控件捕获：同样不触发。
-    let (daemon, window_id) = daemon_with_open_file_session();
-    assert_eq!(space_toggle_source(&daemon, window_id, true), None);
+    assert_eq!(space_toggle_source(&daemon, window_id), None);
 }
 
 #[test]
@@ -423,21 +390,14 @@ fn space_inside_preview_window_toggles_from_request_window() {
         .engine
         .ensure_preview_window(PreviewWindowProfile::Regular);
     daemon.preview.engine.owner_window = Some(window_id);
-    // 预览窗内空格：无论 captured 与否都作用于请求窗选中项。
+    // 预览窗内空格作用于请求窗选中项。
     assert_eq!(
-        space_toggle_source(&daemon, preview_window, true),
-        Some(Some(window_id))
-    );
-    assert_eq!(
-        space_toggle_source(&daemon, preview_window, false),
+        space_toggle_source(&daemon, preview_window),
         Some(Some(window_id))
     );
     // 请求窗已亡：toggle 退化为关闭（选中项元 None）。
     daemon.preview.engine.owner_window = None;
-    assert_eq!(
-        space_toggle_source(&daemon, preview_window, false),
-        Some(None)
-    );
+    assert_eq!(space_toggle_source(&daemon, preview_window), Some(None));
 }
 
 #[test]
@@ -451,38 +411,14 @@ fn escape_layers_between_preview_and_picker_windows() {
         .ensure_preview_window(PreviewWindowProfile::Regular);
     let escape = named(keyboard::key::Named::Escape);
     let arrow = named(keyboard::key::Named::ArrowDown);
-    assert!(preview_escape_requested(
-        &daemon,
-        preview_window,
-        &escape,
-        false
-    ));
-    // 被查看器或搜索条捕获的 Esc（关菜单、关搜索条、取消选区）不关预览。
-    assert!(!preview_escape_requested(
-        &daemon,
-        preview_window,
-        &escape,
-        true
-    ));
-    // 预览窗内非 Esc 键不关预览（归 iced 控件）。
-    assert!(!preview_escape_requested(
-        &daemon,
-        preview_window,
-        &arrow,
-        false
-    ));
+    assert!(preview_escape_requested(&daemon, preview_window, &escape));
+    // 预览窗内非 Esc 键不关预览（归控件）。
+    assert!(!preview_escape_requested(&daemon, preview_window, &arrow));
     // 选择窗的 Esc 走会话裁决，不进预览分支。
-    assert!(!preview_escape_requested(
-        &daemon, window_id, &escape, false
-    ));
+    assert!(!preview_escape_requested(&daemon, window_id, &escape));
     // 未知窗口（预览窗已关）：不落入预览分支。
     daemon.preview.engine.preview_window = None;
-    assert!(!preview_escape_requested(
-        &daemon,
-        preview_window,
-        &escape,
-        false
-    ));
+    assert!(!preview_escape_requested(&daemon, preview_window, &escape));
 }
 
 #[test]
@@ -494,7 +430,7 @@ fn navigation_shortcuts_match_the_main_window() {
     let ctrl = keyboard::Modifiers::CTRL;
     let alt = keyboard::Modifiers::ALT;
     let none = keyboard::Modifiers::empty();
-    let message = |key: keyboard::Key, modifiers| key_message(&session, &key, modifiers, false);
+    let message = |key: keyboard::Key, modifiers| key_message(&session, &key, modifiers);
     assert!(matches!(
         message(character("l"), ctrl),
         Some(SessionMessage::AddressEditingStarted)
@@ -528,6 +464,4 @@ fn navigation_shortcuts_match_the_main_window() {
         message(character("~"), none),
         Some(SessionMessage::AddressEditingStartedWith { text }) if text == "~"
     ));
-    // 输入框里打字（captured）不算快捷键。
-    assert!(key_message(&session, &character("l"), ctrl, true).is_none());
 }

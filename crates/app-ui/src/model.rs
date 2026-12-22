@@ -27,11 +27,9 @@ use crate::app::archive_member_password::{
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::config::{RenderingGpuPreference, UiLanguage, UiLanguageSetting, UserConfig};
-use crate::network_connections::{
-    NetworkConnectionMessage, };
-use crate::shortcuts::{CaptureSlot, FileContentKey};
-use crate::sidebar_devices::{
-    SidebarDeviceAction, SidebarDeviceActionRequest, };
+use crate::network_connections::NetworkConnectionMessage;
+use crate::shortcuts::CaptureSlot;
+use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
 use crate::startup_rendering::StartupRenderingEnvironmentStatus;
 use crate::thumbnail_cache::ThumbnailLoadOutcome;
 use file_operations::FileOperationCompletion;
@@ -51,13 +49,11 @@ pub(crate) use browser_panes::next_content_revision;
 pub(crate) use browser_panes::{
     empty_directory_entry_snapshot, pane_entry, BrowserPane, BrowserPaneId, BrowserPaneLayout,
     BrowserTab, BrowserViewMode, ColumnBrowserViewport, DirectoryCollectionPhase,
-    DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure,
-    DirectoryLoadRequest, DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry,
-    DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest,
-    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest,
-    ExpandedDirectoryStatus, IconGridExpansionSessionId, IconGridViewport,
-    ListExpansionFollowSessionId, SelectedItem, SelectedPaths, SelectionChange,
-    SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
+    DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
+    DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryMetadataLoadContext,
+    DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, DirectoryOrderPhase, EntryEdit,
+    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, SelectedItem,
+    SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
 };
 pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
@@ -69,14 +65,6 @@ mod trash;
 pub(crate) use trash::{TrashRefreshCompletionDecision, TrashRefreshRequest, TrashRefreshState};
 mod selection;
 pub(crate) use selection::{ColumnEntryBounds, ListSelection};
-mod icon_grid_expansion;
-#[cfg(test)]
-mod icon_grid_expansion_tests;
-pub(crate) use icon_grid_expansion::{
-    IconGridAnchorReconciliation, IconGridExpandedDirectory,
-    IconGridExpansionAnchor, IconGridExpansionContext, IconGridExpansionFollowAdvance,
-    IconGridExpansionMigration, IconGridExpansionState, IconGridRemovedPathReconciliation,
-};
 mod list_view_preferences;
 pub(crate) use list_view_preferences::{
     list_column_kind_config_value, list_column_kind_from_config_value, ListColumnConfig,
@@ -84,8 +72,7 @@ pub(crate) use list_view_preferences::{
 };
 mod file_grouping;
 pub(crate) use file_grouping::{
-    date_group_key, dynamic_size_buckets,
-    file_group_rail_visible, file_grouping_entry_visible,
+    date_group_key, dynamic_size_buckets, file_group_rail_visible, file_grouping_entry_visible,
     kind_category_group_key, name_initial_group_key, size_group_bucket_index, FileGroupDescriptor,
     FileGroupKey, FileGroupRailEntry, FileGroupingMode,
 };
@@ -119,7 +106,8 @@ pub(crate) use batch_rename::{
     BatchRenameRandomMode, BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameRemoveRule,
     BatchRenameReplaceRule, BatchRenameReplaceScope, BatchRenameRule, BatchRenameRuleKind,
     BatchRenameRuleParams, BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSliceRule,
-    BatchRenameSortMode, BatchRenameSource, BatchRenameSourceNameError, BatchRenameState, BatchRenameTemplateToken,
+    BatchRenameSortMode, BatchRenameSource, BatchRenameSourceNameError, BatchRenameState,
+    BatchRenameTemplateToken,
 };
 mod properties;
 pub(crate) use properties::{
@@ -138,8 +126,8 @@ pub(crate) use properties::{
 // 纯搬移：预览聚合模型已下沉 bennu-preview，此处 re-export 维持
 // crate::model::PreviewState 等既有调用路径不变。
 pub(crate) use bennu_preview::preview::{
-    ImagePreviewContent, PreviewContent, PreviewSize, PreviewState,
-    PreviewWindowProfile, RemotePreviewCacheFinished, RemotePreviewCacheMessage,
+    ImagePreviewContent, PreviewContent, PreviewSize, PreviewState, PreviewWindowProfile,
+    RemotePreviewCacheFinished, RemotePreviewCacheMessage,
 };
 // 纯搬移：视口模型已下沉 bennu-preview，此处 re-export 维持 crate::model:: 调用路径。
 pub(crate) use bennu_preview::image_preview_viewport::{
@@ -202,13 +190,13 @@ pub(crate) use file_drop::{
     TabDropDestination, TabDropHover, TabFileDropTarget, TabFileDropTargetBounds,
 };
 mod drag;
+pub(crate) use drag::FileDragSources;
 pub(crate) use drag::{
     BreadcrumbDropTargetBounds, FileDragDropIntent, FileDragHitTestBounds, FileDragPhase,
     FileDragSpringHover, FileDragSpringSource, FileDragState, FileDropEntryTargetBounds,
     FileDropHitTestBounds, LastPointerPress, PaneDragPointerPress, PaneDragState, PaneDropTarget,
     SidebarBookmarkDragState, SidebarBookmarkDropSlot, TabDragMode, TabDragState, TabSplitTarget,
 };
-pub(crate) use drag::FileDragSources;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollbarRegion {
@@ -381,6 +369,10 @@ pub(crate) enum Message {
     ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
     /// 在分栏的一栏里按了右键：菜单对着它里面的哪些（空白处是空的）。只标出来，不打开。
     ColumnMenuTargeted(BrowserPaneId, PathBuf, ListSelection),
+    /// 文件区空白处双击了：做设置里选的那件事。
+    BlankDoubleClicked(BrowserPaneId),
+    /// 图标网格看得见的是哪几格。
+    GridShown(BrowserPaneId, std::ops::Range<usize>),
     /// 拖着的东西放到了这里：读出来的内容（文件是 `file://` 地址原样）或者没收成的原因，和是不是自己窗口里拖出来的。
     Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
@@ -426,9 +418,7 @@ pub(crate) enum Message {
         /// 这个键按出来的是什么：Shift、AltGr、键盘布局都算进去，只有 Ctrl 不算。终端按它打字。
         modified_key: keyboard::Key,
         modifiers: keyboard::Modifiers,
-        status: event::Status,
     },
-    FileContentKeyRouted(FileContentKey),
     /// 找到的重复文件（多出来的副本）：还在这个文件夹里就选中。
     DuplicatesFound {
         folder: PathBuf,
@@ -725,7 +715,6 @@ pub(crate) enum Message {
     TrashOpened,
     AddressInputFocusChecked(BrowserPaneId, bool),
     /// 预览窗里的预览键不是在搜索条里打字：关预览。
-    PreviewWindowCloseKeyConfirmed,
     RenameInputChanged(String),
     /// 改名框里按了 Esc（Tondo 的输入框自己收着 Esc，交回这一条）：放弃，不提交。
     RenameCanceled,

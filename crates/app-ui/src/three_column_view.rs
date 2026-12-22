@@ -1,11 +1,9 @@
 use crate::config::ViewDensityLevel;
 use std::path::{Path, PathBuf};
 
-use crate::app::panes::{BrowserPaneView};
+use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
-use bennu_theme::virtual_range::{
-    virtual_range_for_viewport, VirtualRange,
-};
+use bennu_theme::virtual_range::{virtual_range_for_viewport, VirtualRange};
 
 pub(crate) const COLUMN_RESIZE_DIVIDER_WIDTH: f32 = 5.0;
 use bennu_theme::column_geometry::COLUMN_OVERSCAN_ROWS;
@@ -13,9 +11,7 @@ use bennu_theme::column_geometry::COLUMN_OVERSCAN_ROWS;
 // 多栏条目几何的唯一实现在 bennu-theme（共享单源）；本文件只保留
 // app-ui 私有的图标密度附加字段与虚拟范围换算。常量原样再导出，
 // 既有调用点的 `COLUMN_*` 路径保持不变。
-pub(crate) use bennu_theme::column_geometry::{
-    ColumnEntryGeometry, COLUMN_PADDING,
-};
+pub(crate) use bennu_theme::column_geometry::{ColumnEntryGeometry, COLUMN_PADDING};
 
 /// 多栏条目几何按当前档位比例缩放；列宽、列间距和面板外层留白固定。
 /// 第 i 行顶边恒为 `entries_top_padding + i * entry_scroll_height`。
@@ -125,10 +121,6 @@ pub(crate) fn append_column_directory_chain(
 }
 
 #[cfg(test)]
-#[path = "three_column_view/directory_content_tests.rs"]
-mod directory_content_tests;
-
-#[cfg(test)]
 mod tests {
     use crate::model::BrowserPaneId;
     use crate::model::ExpandedDirectoryStatus;
@@ -139,7 +131,6 @@ mod tests {
     use super::*;
     use crate::model::BrowserLocation;
     // 回归锚点引用的共享基准常量（生产代码已不再直接使用）。
-    
 
     fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
         DirectoryEntry::new(
@@ -163,7 +154,6 @@ mod tests {
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 0,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,
@@ -191,12 +181,10 @@ mod tests {
             expanded_directories,
             column_viewports,
             list_viewport: None,
-            // 这些测试不排列表行流、图标格子，借一份不回收的空缓存就够。
+            // 这些测试不排列表行流，借一份不回收的空缓存就够。
             list_rows: Box::leak(Box::default()),
-            icon_cells: Box::leak(Box::default()),
             selection_summary: Box::leak(Box::default()),
             root_groups: Box::leak(Box::default()),
-            icon_grid_viewport: crate::model::IconGridViewport::default(),
             view_mode: crate::model::BrowserViewMode::Columns,
             tabs: &[],
             active_tab_id: 0,

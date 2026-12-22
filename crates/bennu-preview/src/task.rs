@@ -11,8 +11,6 @@ pub enum PreviewRequest {
     },
     /// 量预览窗口所在的屏幕：多少物理像素、缩放多少倍。宿主知道就回，量不了就把 `reply` 丢掉（等的那边当没量到）。
     MeasureDisplay(futures::channel::oneshot::Sender<Option<crate::preview::DisplayMetrics>>),
-    /// 文本预览搜索条里的输入框有没有键盘焦点（在里面打空格不是关预览）。宿主答不上来就把 `reply` 丢掉。
-    ReadFindInputFocus(futures::channel::oneshot::Sender<bool>),
     /// 开着的预览窗口拿焦点。窗口还按引擎给的编号认：宿主的消息里也是它。
     FocusWindow(bennu_ui_types::window::Id),
     /// 键盘交给预览内容（文本查看器、Markdown 和音视频的按键壳），别的输入框都失焦。
@@ -43,7 +41,4 @@ pub(crate) fn measure_display() -> Task<Option<crate::preview::DisplayMetrics>> 
 }
 
 #[cfg(test)]
-mod tests {
-
-
-}
+mod tests {}

@@ -252,6 +252,10 @@ impl<A: App> Pane<A> {
         if common.app.keyboard_menu(self.id) {
             self.open_menu_for_focus(common, now);
         }
+        if let (Some(key), Some(target)) = (common.app.key_instead(self.id), self.focused) {
+            let path = self.tree.path_to(target);
+            self.key_along(common, &path, &key, now);
+        }
     }
 
     /// 从键盘打开拿着焦点的那个控件的右键菜单；没有控件拿着焦点就没有菜单可开。

@@ -2,9 +2,7 @@ use crate::task::Task;
 use bennu_ui_types::Point;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
-use crate::model::{
-    BrowserPaneId, FileDragPhase, ListColumnKind, Message,
-};
+use crate::model::{BrowserPaneId, FileDragPhase, ListColumnKind, Message};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ListColumnResizeDrag {
@@ -21,11 +19,9 @@ pub(super) struct ListColumnReorderDrag {
     drop_target: Option<ListColumnKind>,
 }
 
-impl ListColumnReorderDrag {
-}
+impl ListColumnReorderDrag {}
 
 impl FileBrowser {
-
     /// 点表头排序。搜索结果的顺序属于那次搜索，只改它、对全部结果重搜；文件夹改全局排序。
     pub(super) fn select_list_sort_column(
         &mut self,
@@ -179,7 +175,6 @@ mod tests {
             is_collapsing: false,
             animation_progress: 1.0,
             load_generation: 0,
-            load_context: None,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,
@@ -370,5 +365,4 @@ mod tests {
             .summary_for_path(&directory)
             .is_some());
     }
-
 }

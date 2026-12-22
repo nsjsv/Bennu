@@ -378,7 +378,7 @@ pub(crate) fn handle_space_pressed(
 /// pointer_interactions.rs 预览分支的对齐物）。非预览窗一律 no-op，
 /// main 层无需预过滤。
 impl PreviewHost {
-    /// Esc（预览窗聚焦，无视 captured）与 chrome 关闭按钮共用：只关
+    /// Esc（预览窗聚焦）与 chrome 关闭按钮共用：只关
     /// 预览（主软件 handle_focused_window_escape_pressed 的 Preview 分支）。
     pub(crate) fn close_focused_preview(&mut self) -> Task<Message> {
         self.close_preview_session().map(Message::Preview)

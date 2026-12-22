@@ -8,8 +8,8 @@ use super::FileBrowser;
 use crate::model::{
     displayed_address_directory, AddressEditingSession, BrowserLocation, BrowserPane,
     BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, DirectoryCollectionPhase,
-    DirectoryEntrySnapshot, ExpandedDirectory, FileDragState,
-    IconGridViewport, SelectedPaths, SplitAxis, SplitRegion,
+    DirectoryEntrySnapshot, ExpandedDirectory, FileDragState, SelectedPaths, SplitAxis,
+    SplitRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
 
@@ -27,10 +27,8 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) column_viewports: &'a HashMap<PathBuf, ColumnViewport>,
     pub(crate) list_viewport: Option<ColumnViewport>,
     pub(crate) list_rows: &'a crate::transfer_placeholder_view::ListRowCache,
-    pub(crate) icon_cells: &'a crate::icon_grid_layout::IconGridCellCache,
     pub(crate) selection_summary: &'a crate::selection_summary::SelectionSummaryCache,
     pub(crate) root_groups: &'a crate::root_groups::RootGroupsCache,
-    pub(crate) icon_grid_viewport: IconGridViewport,
     pub(crate) view_mode: BrowserViewMode,
     pub(crate) tabs: &'a [BrowserTab],
     pub(crate) active_tab_id: usize,
@@ -54,7 +52,6 @@ impl<'a> BrowserPaneView<'a> {
             self.deepest_open_column_directory,
         ))
     }
-
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -180,10 +177,8 @@ impl FileBrowser {
             column_viewports: &pane.column_viewports,
             list_viewport: pane.list_viewport,
             list_rows: &pane.list_rows,
-            icon_cells: &pane.icon_cells,
             selection_summary: &pane.selection_summary,
             root_groups: &tab.root_groups,
-            icon_grid_viewport: self.icon_grid_viewport_for(pane_id, &tab.location),
             view_mode: tab.view_mode(),
             tabs: &pane.tabs,
             active_tab_id: pane.active_tab_id,
@@ -241,30 +236,11 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn icon_grid_viewport_for(
-        &self,
-        pane_id: BrowserPaneId,
-        location: &BrowserLocation,
-    ) -> IconGridViewport {
-        let mut viewport = self
-            .icon_grid_viewports
-            .get(&pane_id)
-            .filter(|state| state.location == location.key())
-            .map(|state| state.viewport)
-            .unwrap_or_default();
-        let pane_width = self.pane_content_width_for(pane_id);
-        if viewport.width <= f32::EPSILON || (viewport.width - pane_width).abs() > 1.0 {
-            viewport.width = pane_width;
-        }
-        viewport
-    }
-
     pub(super) fn activate_pane(&mut self, pane_id: BrowserPaneId) {
         if pane_id == self.active_pane_id() || self.pane_by_id(pane_id).is_none() {
             return;
         }
 
-        self.clear_icon_grid_expansion_for_context_change();
         let _ = self.cancel_address_editing();
         self.pane_layout = self.pane_layout.with_active(pane_id);
         self.reset_active_pane_context();
@@ -348,7 +324,6 @@ impl FileBrowser {
     /// 活动窗格换了（切换、拆分、合并、恢复会话）之后，清掉只属于上一个
     /// 窗格的交互状态。浏览状态不需要搬运：它本来就只在各窗格自己手里。
     pub(super) fn reset_active_pane_context(&mut self) {
-        self.clear_icon_grid_expansion();
         self.entries_replaced();
         self.tab_bar_reveal = if self.pane().tabs.len() > 1 {
             TabBarReveal::Visible
@@ -359,7 +334,6 @@ impl FileBrowser {
         self.hovered_entry = None;
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
-        self.drag_selection_anchor = None;
         self.column_resize_drag = None;
         self.pending_keyboard_column_focus = None;
         self.last_pointer_press = None;
@@ -375,8 +349,6 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-
-    
 
     use super::*;
 

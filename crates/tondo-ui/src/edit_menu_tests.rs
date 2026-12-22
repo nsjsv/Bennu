@@ -378,3 +378,55 @@ fn an_app_reads_the_clipboard_for_itself() {
     assert_eq!(app.pasted, vec![Some("ls -l".to_owned())]);
     assert!(app.typed.is_empty(), "拿着焦点的输入框没收到");
 }
+
+/// 应用按格式名读剪贴板（文件管理器粘贴文件）：交给平台读，回来的格式名和字节原样交给应用。
+#[test]
+fn an_app_reads_clipboard_formats_by_name() {
+    const WANTED: &[&str] = &["x-files", "image/png"];
+    type Read = Result<Option<(String, Vec<u8>)>, String>;
+    #[derive(Default)]
+    struct Files {
+        wants: bool,
+        read: Vec<Read>,
+    }
+    impl App for Files {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            crate::button("粘贴")
+                .on_press(|app: &mut Files| app.wants = true)
+                .into()
+        }
+
+        fn clipboard_read(&mut self, _window: WindowId) -> Option<crate::ClipboardRead> {
+            std::mem::take(&mut self.wants).then_some(crate::ClipboardRead::Format(WANTED))
+        }
+
+        fn pasted_format(&mut self, _window: WindowId, read: Read) {
+            self.read.push(read);
+        }
+    }
+    let mut harness = Harness::new(Files::default(), 300, 200);
+    harness.settle();
+    let button = harness
+        .runtime
+        .bounds_of::<crate::Button<Files>>(MAIN_WINDOW)[0];
+    let (x, y) = (
+        f64::from(button.x + button.width / 2),
+        f64::from(button.y + button.height / 2),
+    );
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.send(InputEvent::PointerPressed {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    let requests = harness.request(InputEvent::PointerReleased {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    assert_eq!(requests.paste_format, Some(WANTED));
+    let read: Read = Ok(Some(("image/png".to_owned(), vec![1, 2])));
+    harness.send(InputEvent::ClipboardFormat(read.clone()));
+    harness.settle();
+    assert_eq!(harness.runtime.app().read, vec![read]);
+}

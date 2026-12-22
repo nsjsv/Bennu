@@ -3,11 +3,11 @@
 //! 只放版本和环境，不放路径、文件名、用户名。标签固定用英文：给开发者看，各语言用户贴出来的格式一样。
 //! 渲染器问的是渲染器本身（显卡初始化失败会悄悄退回软件渲染，启动探针的结果看不出来）。
 
-use crate::task::{ask, ask_window, Task, UiTask};
+use crate::task::{ask, Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::Message;
-use crate::ui_request::{ClipboardTarget, RendererInfo, UiRequest, WindowRequest};
+use crate::ui_request::{ClipboardTarget, UiRequest};
 
 const UNKNOWN: &str = "unknown";
 
@@ -81,13 +81,10 @@ fn non_empty(value: &str) -> Option<String> {
 
 pub(crate) fn troubleshooting_text(
     app: &AppSummary,
-    renderer: &RendererInfo,
-    window_scale: f32,
+    window_scale: Option<f64>,
     system: &SystemSummary,
 ) -> String {
     let known = |value: &Option<String>| value.clone().unwrap_or_else(|| UNKNOWN.to_owned());
-    let renderer_backend = non_empty(&renderer.backend);
-    let renderer_adapter = non_empty(&renderer.adapter);
     [
         format!("Bennu {}", env!("CARGO_PKG_VERSION")),
         format!(
@@ -100,17 +97,14 @@ pub(crate) fn troubleshooting_text(
             known(&system.desktop),
             system.display_protocol.unwrap_or(UNKNOWN)
         ),
-        format!(
-            "Renderer: {}, {}",
-            known(&renderer_backend),
-            known(&renderer_adapter)
-        ),
+        "Renderer: CPU".to_owned(),
         format!(
             "Startup probe: {}, GPU preference: {}",
             app.startup_backend, app.gpu_preference
         ),
         format!(
-            "Scale: window {window_scale:.2}, interface {:.2}",
+            "Scale: window {}, interface {:.2}",
+            window_scale.map_or_else(|| UNKNOWN.to_owned(), |scale| format!("{scale:.2}")),
             app.interface_scale
         ),
         format!(
@@ -127,19 +121,15 @@ pub(crate) fn troubleshooting_text(
 }
 
 impl FileBrowser {
-    /// 先问主窗口的缩放，再问渲染器，两样都到了再拼文字。
+    /// 先问主窗口所在屏幕的缩放，答到了再拼文字。
     pub(super) fn copy_troubleshooting_info(&self) -> Task<Message> {
         let app = self.troubleshooting_app_summary();
-        ask_window(self.main_window, WindowRequest::ReadScaleFactor).then(move |window_scale| {
-            let app = app.clone();
-            ask(UiRequest::ReadRendererInfo).map(move |renderer| {
-                Message::TroubleshootingInfoGathered(troubleshooting_text(
-                    &app,
-                    &renderer,
-                    window_scale,
-                    &SystemSummary::read(),
-                ))
-            })
+        ask(UiRequest::ReadScreen).map(move |screen| {
+            Message::TroubleshootingInfoGathered(troubleshooting_text(
+                &app,
+                screen.map(|screen| screen.scale),
+                &SystemSummary::read(),
+            ))
         })
     }
 

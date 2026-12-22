@@ -366,10 +366,7 @@ impl FileBrowser {
         self.focused_window = self.main_window;
         Task::batch([
             opened,
-            Task::window(
-                self.main_window,
-                crate::ui_request::WindowRequest::GainFocus,
-            ),
+            Task::ui(crate::ui_request::UiRequest::FocusMainWindow { token: None }),
         ])
     }
 

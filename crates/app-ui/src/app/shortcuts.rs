@@ -1,4 +1,5 @@
 use crate::task::{Task, UiTask};
+use crate::ui_request::UiRequest;
 use bennu_ui_types::event;
 use bennu_ui_types::keyboard::{self, key};
 
@@ -50,7 +51,6 @@ impl FileBrowser {
         if let Some(task) = self.file_context_menu_key(&key, modifiers) {
             return task;
         }
-
         // 高级新建文件夹弹窗:Ctrl+Enter 快捷创建,优先于内容快捷键路由;
         // 编辑器把 Ctrl+Enter 当换行捕获,但事件仍会到达全局路由层。
         if self.advanced_new_folder.is_some()
@@ -421,7 +421,11 @@ impl FileBrowser {
             ShortcutAction::OpenSettings => self.open_settings(),
             ShortcutAction::ShowShortcuts => self.toggle_shortcut_help(),
             ShortcutAction::OpenSuperBox => self.toggle_super_box(),
-            ShortcutAction::OpenContextMenu => self.open_context_menu_from_keyboard(),
+            // 弹在哪、菜单里怎么走归窗口。
+            ShortcutAction::OpenContextMenu => Task::batch([
+                Task::ui(UiRequest::OpenContextMenu),
+                self.open_context_menu_from_keyboard(),
+            ]),
         }
     }
 

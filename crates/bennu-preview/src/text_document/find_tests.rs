@@ -45,6 +45,13 @@ fn current_line(document: &TextPreviewDocument, bytes: &[u8]) -> usize {
         .count()
 }
 
+/// 渲染模式当前匹配所在的块。
+fn current_block(document: &TextPreviewDocument) -> Option<usize> {
+    let (matches, current) = document.rendered_search()?;
+    let found = &matches[current?];
+    document.markdown_shared()?.block_of_unit(found.unit)
+}
+
 #[test]
 fn typing_finds_the_first_match_and_counts_them_all() {
     let bytes = lines_with_marks(100, &[10, 50, 90]);
@@ -258,14 +265,10 @@ fn rendered_markdown_is_searched_without_markup_and_steps_through_blocks() {
             finished: true,
         })
     );
-    assert_eq!(document.rendered_current_block(), Some(0));
+    assert_eq!(current_block(&document), Some(0));
     let reads = document.step_search(SearchDirection::Backward);
     settle(&mut document, reads);
-    assert_eq!(
-        document.rendered_current_block(),
-        Some(2),
-        "wrapped to the table"
-    );
+    assert_eq!(current_block(&document), Some(2), "wrapped to the table");
     // 原文模式里同一个词按文件搜：标记符号里的「**nee**dle」不算。
     let reads = document.select_rendered_preview_mode(RenderedPreviewMode::Raw);
     settle(&mut document, reads);

@@ -89,13 +89,7 @@ pub(crate) fn handle_window_resized(
     }
     let preview_size = daemon.preview.engine.preview_size;
     Task::batch([
-        Task::preview(
-            daemon
-                .preview
-                .engine
-                .resize_document_preview(document_scroll_id()),
-        )
-        .map(Message::Preview),
+        Task::preview(daemon.preview.engine.resize_document_preview()).map(Message::Preview),
         refresh_preview_thumbnail_after_resize(daemon),
         // 放大的图要的像素跟着窗口大小变：超大图补读露出来的块，其余按需解原图。
         Task::preview(daemon.preview.engine.preview_surface_resized(preview_size))
@@ -426,11 +420,10 @@ impl PreviewHost {
                 // 独立窗口会话的排版视口 = 当前预览窗尺寸（主软件
                 // preview_surface_viewport 的 StandaloneWindow 分支）。
                 let layout_size = self.engine.preview_size;
-                Task::preview(self.engine.accept_document_preview_prepared(
-                    outcome,
-                    layout_size,
-                    document_scroll_id(),
-                ))
+                Task::preview(
+                    self.engine
+                        .accept_document_preview_prepared(outcome, layout_size),
+                )
             }
             DocumentPreviewMessage::PageRendered(outcome) => {
                 Task::preview(self.engine.accept_document_page_rendered(outcome))
@@ -452,24 +445,21 @@ impl PreviewHost {
                 Some(command) => Task::preview(command),
                 None => Task::none(),
             },
-            DocumentPreviewMessage::Zoomed(zoom) => Task::preview(
-                self.engine
-                    .zoom_document_preview(zoom, document_scroll_id()),
-            ),
+            DocumentPreviewMessage::Zoomed(zoom) => {
+                Task::preview(self.engine.zoom_document_preview(zoom))
+            }
             DocumentPreviewMessage::PageTurned(turn) => {
-                Task::preview(self.engine.turn_document_page(turn, document_scroll_id()))
+                Task::preview(self.engine.turn_document_page(turn))
             }
             DocumentPreviewMessage::PageNumberEdited(draft) => {
                 Task::preview(self.engine.edit_document_page_number(draft))
             }
-            DocumentPreviewMessage::PageNumberSubmitted => Task::preview(
-                self.engine
-                    .submit_document_page_number(document_scroll_id()),
-            ),
-            DocumentPreviewMessage::Text(message) => Task::preview(
-                self.engine
-                    .handle_document_text(message, document_scroll_id()),
-            ),
+            DocumentPreviewMessage::PageNumberSubmitted => {
+                Task::preview(self.engine.submit_document_page_number())
+            }
+            DocumentPreviewMessage::Text(message) => {
+                Task::preview(self.engine.handle_document_text(message))
+            }
         }
     }
 
@@ -534,9 +524,4 @@ impl PreviewHost {
         }
         Task::none()
     }
-}
-
-/// 预览窗分页文档滚动区的编号（引擎按它要滚动区滚到哪）。进程至多一个预览窗，固定的就唯一。
-fn document_scroll_id() -> bennu_ui_types::widget::Id {
-    bennu_ui_types::widget::Id::new("portal-preview-document")
 }

@@ -297,6 +297,16 @@ impl Scroller {
         self.offset.jump_to(offset.max(0.0));
     }
 
+    /// 内容里 `top` 到 `bottom` 这一段看不见就直接到位（不滑过去）露出它；视口高 `viewport`。
+    pub(crate) fn show(&mut self, top: f64, bottom: f64, viewport: f64) {
+        let current = self.offset.target();
+        if top < current {
+            self.hold(top);
+        } else if bottom > current + viewport {
+            self.hold(bottom - viewport);
+        }
+    }
+
     /// 滚到了哪：0 是顶，1 是底（内容放得下时是 0）。
     pub(crate) fn fraction(&self) -> f64 {
         let max = self.max_offset();

@@ -1,13 +1,15 @@
 //! 只读的 Markdown（[`super::markdown`]）：整篇排在一张纸上（[`Sheet`]），能跨块拖着选、双击选词、三击选一块、
 //! Ctrl+A、复制，选好的进主选区；右键有复制、全选。点了才拿焦点，不在 Tab 的路上（和能选的段落一样）。
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Key, Painter, PointerButton, PointerShape, Transfer};
+use tondo::{Color, Key, Painter, PointerButton, PointerShape, Rect, Transfer};
 
 use super::document::Document;
 use super::sheet::{Form, Shaper, Sheet, Spot, Still};
+use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     access_rect, newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
@@ -17,8 +19,27 @@ use crate::widgets::edit_menu::{EditCommand, EditMenu, Editing};
 use crate::widgets::press::Clicks;
 use crate::widgets::selection_edges::SelectionEdges;
 
+/// 要垫底色标出来的一处：第几个单元、单元文字里的字节范围。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub unit: usize,
+    pub range: Range<usize>,
+}
+
+/// 一篇里标出来的几处（搜索的匹配）。
+#[derive(Clone)]
+pub struct Marks {
+    /// 按单元号、起点排好。
+    pub all: Arc<[Mark]>,
+    /// 当前那一处是第几个：换了就滚到看得见。
+    pub current: Option<usize>,
+    /// 底色照主题和是不是当前那处给。
+    pub tint: fn(&Palette, bool) -> Color,
+}
+
 pub(super) struct MarkdownView {
     document: Arc<Document>,
+    marks: Option<Marks>,
     /// 排好的整篇和排它时的排法：变了重排。
     sheet: Option<(Form, Sheet)>,
     /// 选中的两头：不动的那头、光标那头。
@@ -36,9 +57,10 @@ pub(super) struct MarkdownView {
 }
 
 impl MarkdownView {
-    pub(super) fn new(document: Arc<Document>) -> Self {
+    pub(super) fn new(document: Arc<Document>, marks: Option<Marks>) -> Self {
         Self {
             document,
+            marks,
             sheet: None,
             selection: None,
             clicks: Clicks::default(),
@@ -100,6 +122,36 @@ impl MarkdownView {
         cx.invalidate(Change::ANIMATE);
     }
 
+    fn current_mark(&self) -> Option<&Mark> {
+        let marks = self.marks.as_ref()?;
+        marks.all.get(marks.current?)
+    }
+
+    /// `visible` 这几块里要垫的底色（相对整篇的左上角）。
+    fn tinted(&self, palette: &Palette, visible: Range<usize>) -> Vec<(Rect, Color)> {
+        let (Some(marks), Some((_, sheet))) = (&self.marks, &self.sheet) else {
+            return Vec::new();
+        };
+        let block_of = |mark: &Mark| self.document.block_of_unit(mark.unit);
+        let first = marks
+            .all
+            .partition_point(|mark| block_of(mark).is_some_and(|block| block < visible.start));
+        marks.all[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, mark)| block_of(mark).is_some_and(|block| block < visible.end))
+            .flat_map(|(offset, mark)| {
+                let color = (marks.tint)(palette, marks.current == Some(first + offset));
+                sheet
+                    .unit_span(&self.document, mark.unit, mark.range.clone())
+                    .map(|(from, to)| sheet.rows(from, to, &Still))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |rect| (rect, color))
+            })
+            .collect()
+    }
+
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的位置。
     fn hit<S>(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<Spot> {
         let (_, sheet) = self.sheet.as_ref()?;
@@ -111,14 +163,39 @@ impl MarkdownView {
 impl<S: 'static> Widget<S> for MarkdownView {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: MarkdownView = newer(newer_widget);
-        if Arc::ptr_eq(&self.document, &incoming.document) {
-            return Change::NONE;
+        let current = self.current_mark().cloned();
+        let marked = self.marks.as_ref().map(|marks| Arc::clone(&marks.all));
+        self.marks = incoming.marks;
+        let mut change = Change::paint_if(
+            &(marked, current.clone()),
+            &(
+                self.marks.as_ref().map(|marks| Arc::clone(&marks.all)),
+                self.current_mark().cloned(),
+            ),
+        );
+        if !Arc::ptr_eq(&self.document, &incoming.document) {
+            self.document = incoming.document;
+            self.sheet = None;
+            self.selection = None;
+            self.edges.aim(None, 0.0);
+            change |= Change::LAYOUT | Change::PAINT;
         }
-        self.document = incoming.document;
-        self.sheet = None;
-        self.selection = None;
-        self.edges.aim(None, 0.0);
-        Change::LAYOUT | Change::PAINT
+        if self.current_mark().is_some() && self.current_mark() != current.as_ref() {
+            change |= Change::REVEAL;
+        }
+        change
+    }
+
+    fn wants_reveal(&self) -> bool {
+        self.current_mark().is_some()
+    }
+
+    fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
+        let mark = self.current_mark()?;
+        let (_, sheet) = self.sheet.as_ref()?;
+        let (from, to) = sheet.unit_span(&self.document, mark.unit, mark.range.clone())?;
+        let first = *sheet.rows(from, to, &Still).first()?;
+        Some(first.translate(bounds.x, bounds.y))
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
@@ -169,11 +246,12 @@ impl<S: 'static> Widget<S> for MarkdownView {
             None => Vec::new(),
         };
         let bounds = cx.bounds;
+        let cx_palette = cx.theme.palette;
         sheet.paint(
             painter,
             cx,
-            (bounds.x, bounds.y),
-            bounds.width,
+            bounds,
+            |visible| self.tinted(&cx_palette, visible),
             &rows,
             &Still,
         );

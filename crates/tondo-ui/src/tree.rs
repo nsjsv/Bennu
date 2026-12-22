@@ -58,6 +58,7 @@ struct Node<S: 'static> {
     /// 排版、处理事件时临时取出来（控件要通过上下文改树），平时一定在。
     widget: Option<Box<dyn Widget<S>>>,
     key: Option<Key>,
+    keyboard_target: bool,
     parent: Option<NodeId>,
     children: Vec<NodeId>,
     /// 离父控件左上角多远（物理像素，小数）。
@@ -122,6 +123,8 @@ pub struct Tree<S: 'static> {
     scrolls: Vec<NodeId>,
     /// 控件要焦点、交焦点的请求，按先后。
     focus_requests: Vec<(NodeId, bool)>,
+    /// 要露出自己里面一块的控件，排完版以后处理。
+    reveal_requests: Vec<NodeId>,
     /// 有控件说读屏软件看得见的变了（[`Change::ACCESS`]），还没给读屏软件新树。
     access_changed: bool,
     /// 收起中的菜单（整块的那个节点）。
@@ -148,6 +151,7 @@ impl<S: 'static> Default for Tree<S> {
             readers: Vec::new(),
             scrolls: Vec::new(),
             focus_requests: Vec::new(),
+            reveal_requests: Vec::new(),
             access_changed: false,
             closing: Vec::new(),
             morphs: bounds::Morphs::default(),
@@ -250,12 +254,36 @@ impl<S: 'static> Tree<S> {
         if let Some(wanted) = change.focus() {
             self.focus_requests.push((id, wanted));
         }
+        if change.reveals() {
+            self.reveal_requests.push(id);
+        }
         self.access_changed |= change.changes_access();
     }
 
     /// 有控件说过读屏软件看得见的变了（说过就清掉）。
     pub(crate) fn take_access_changed(&mut self) -> bool {
         std::mem::take(&mut self.access_changed)
+    }
+
+    /// 给标着「键盘给这里」的控件记一个要焦点（[`crate::Element::keyboard_target`]）。
+    pub(crate) fn want_keyboard_target(&mut self) {
+        let target = self.nodes.iter().enumerate().find_map(|(index, node)| {
+            node.as_ref()?.keyboard_target.then(|| NodeId {
+                index: index as u32,
+                generation: self.generations[index],
+            })
+        });
+        if let Some(id) = target {
+            self.focus_requests.push((id, true));
+        }
+    }
+
+    pub(crate) fn has_reveal_requests(&self) -> bool {
+        !self.reveal_requests.is_empty()
+    }
+
+    pub(crate) fn take_reveal_requests(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.reveal_requests)
     }
 
     pub fn take_focus_requests(&mut self) -> Vec<(NodeId, bool)> {

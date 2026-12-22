@@ -75,11 +75,10 @@ impl FileBrowser {
                     .is_some_and(|pane| pane.tab().location == BrowserLocation::Trash)
             })
             .collect::<Vec<_>>();
-        let clamp_command = self.clamp_pane_viewports(&trash_pane_ids);
+        self.clamp_pane_viewports(&trash_pane_ids);
         let thumbnail_commands = trash_pane_ids
             .into_iter()
             .map(|pane_id| self.schedule_thumbnail_refresh_for_pane(pane_id))
-            .chain(std::iter::once(clamp_command))
             .collect::<Vec<_>>();
         let remeasure_drop_layout = if self.tab().location == BrowserLocation::Trash {
             self.remeasure_active_file_drop_layout()

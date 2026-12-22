@@ -7,12 +7,11 @@ use alacritty_terminal::index::{Column, Direction, Point};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::Term;
 
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 
 use super::session::EventProxy;
 use crate::app::FileBrowser;
 use crate::model::Message;
-use crate::ui_request::{TextField, TextSelection, UiRequest};
 
 /// 最多记这么多个匹配：回看一万行里搜一个字母时不至于攒出几十万个。
 const MAX_MATCHES: usize = 1000;
@@ -89,7 +88,7 @@ impl TerminalSearch {
 }
 
 impl FileBrowser {
-    /// Ctrl+Shift+F：给激活的标签打开搜索条（开着就把焦点放回输入框）。
+    /// Ctrl+Shift+F：给激活的标签打开搜索条（它开着时输入框一直拿着焦点）。
     pub(crate) fn open_terminal_search(&mut self) -> Task<Message> {
         let Some(session) = self.terminal_panel.active_session_id else {
             return Task::none();
@@ -97,10 +96,7 @@ impl FileBrowser {
         if self.terminal_panel.search.as_ref().map(|(owner, _)| *owner) != Some(session) {
             self.terminal_panel.search = Some((session, TerminalSearch::default()));
         }
-        Task::ui(UiRequest::Focus {
-            field: TextField::TerminalSearch,
-            selection: TextSelection::Keep,
-        })
+        Task::none()
     }
 
     pub(super) fn change_terminal_search(&mut self, query: String) {

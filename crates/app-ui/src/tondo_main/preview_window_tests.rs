@@ -38,6 +38,10 @@ fn shell() -> MainShell {
         clipboard_writes: Vec::new(),
         clipboard_read: None,
         paste_reply: None,
+        activation: None,
+        format_reply: None,
+        keyboard_menu: false,
+        content_keyboard: false,
     }
 }
 

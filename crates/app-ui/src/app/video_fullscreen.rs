@@ -8,11 +8,10 @@ use bennu_ui_types::keyboard::{self, key};
 
 use super::FileBrowser;
 use crate::model::Message;
-use crate::ui_request::WindowRequest;
 
 impl FileBrowser {
     /// 内容已经不是视频了（换了选中、预览被清掉）就连引擎的状态一起退出全屏。
-    pub(super) fn sync_main_window_video_fullscreen(&mut self) -> Task<Message> {
+    pub(super) fn sync_main_window_video_fullscreen(&mut self) {
         let engine = &mut self.preview_engine;
         let requested = engine.video_fullscreen == Some(VideoFullscreen::MainWindow);
         let showing_video = engine.keeps_video_fullscreen();
@@ -20,11 +19,7 @@ impl FileBrowser {
             engine.video_fullscreen = None;
         }
         let wanted = requested && showing_video;
-        if wanted == self.main_window_video_fullscreen {
-            return Task::none();
-        }
         self.main_window_video_fullscreen = wanted;
-        Task::window(self.main_window, WindowRequest::SetFullscreen(wanted))
     }
 
     /// 主窗口这会儿只铺着停靠栏的视频（Tondo 外壳按它切全屏、换视图）。
@@ -75,11 +70,11 @@ mod tests {
     #[test]
     fn main_window_follows_the_engine_and_drops_fullscreen_without_a_video() {
         let mut browser = browser_playing_in_the_panel();
-        drop(browser.sync_main_window_video_fullscreen());
+        browser.sync_main_window_video_fullscreen();
         assert!(browser.main_window_video_fullscreen);
 
         browser.preview_engine.video_preview = None;
-        drop(browser.sync_main_window_video_fullscreen());
+        browser.sync_main_window_video_fullscreen();
         assert!(!browser.main_window_video_fullscreen);
         assert_eq!(browser.preview_engine.video_fullscreen, None);
     }

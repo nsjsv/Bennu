@@ -24,9 +24,6 @@ impl FileBrowser {
                 Message::ApplicationWindowClosed(window) => {
                     self.accept_application_window_closed(window)
                 }
-                Message::ApplicationWindowCloseCommandsFinished => {
-                    self.accept_application_window_close_commands_finished()
-                }
                 Message::ApplicationShutdownPersisted(outcome) => {
                     self.accept_application_shutdown_persisted(outcome)
                 }
@@ -42,7 +39,7 @@ impl FileBrowser {
         // 交互入口(拖拽起手、菜单、选择变化……)顺手调用,面板内容随时可能被
         // 清掉;不把槽拆开,就只能在出口重新对齐一次。面板关闭时是空操作。
         let right_preview_panel_command = self.sync_right_dock_panels();
-        let fullscreen_command = self.sync_main_window_video_fullscreen();
+        self.sync_main_window_video_fullscreen();
         // 预览区域的大小由窗口、右侧面板宽度和分隔条、终端开关一起决定，改它的入口很多：
         // 在出口比一次，变了才让引擎重新看放大后要多少像素（超大图要补读露出来的块）。
         let preview_surface_command = self
@@ -57,19 +54,16 @@ impl FileBrowser {
         // 分组键对不上了（换了分组方式、补到了文件信息、过了零点）就交给后台重算。
         let root_groups_command = self.compute_stale_root_groups();
         self.sync_window_icons();
-        let tab_strip_command = self.reveal_active_tabs();
         self.sync_tondo_windows();
         Task::batch([
             command,
             right_preview_panel_command,
-            fullscreen_command,
             crate::task::Task::preview(preview_surface_command),
             entry_tags_command,
             folder_styles_command,
             git_status_command,
             directory_totals_command,
             root_groups_command,
-            tab_strip_command,
         ])
     }
 
@@ -353,26 +347,7 @@ impl FileBrowser {
                 modified_key,
                 modifiers,
                 status,
-            } => {
-                let traverses_focus = matches!(
-                    key.as_ref(),
-                    bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Tab)
-                ) && !modifiers.alt()
-                    && !modifiers.control()
-                    && !modifiers.command();
-                let keyboard_command =
-                    self.handle_keyboard_key_pressed(key, modified_key, modifiers, status);
-                if traverses_focus {
-                    Task::batch([
-                        keyboard_command,
-                        self.request_search_input_focus_check(
-                            crate::model::SearchInputFocusCheckOrigin::KeyboardTraversal,
-                        ),
-                    ])
-                } else {
-                    keyboard_command
-                }
-            }
+            } => self.handle_keyboard_key_pressed(key, modified_key, modifiers, status),
             Message::DuplicatesFound { folder, copies } => {
                 self.accept_duplicates_found(folder, copies)
             }
@@ -447,11 +422,7 @@ impl FileBrowser {
             Message::AuxiliaryWindowCloseRequested(window) => self.close_auxiliary_window(window),
             Message::MainWindowLaidOut(size) => self.accept_main_window_layout_size(size),
             Message::AuxiliaryWindowResized(window, width, height) => {
-                let resize_command = self.handle_auxiliary_window_resized(window, width, height);
-                Task::batch([resize_command, self.observe_window_maximized(window)])
-            }
-            Message::WindowMaximizedObserved(window, frame_state) => {
-                self.accept_window_maximized_observation(window, frame_state)
+                self.handle_auxiliary_window_resized(window, width, height)
             }
             Message::WindowFocused(window) => self.handle_window_focused(window),
             Message::WindowUnfocused(window) => self.handle_window_unfocused(window),
@@ -478,14 +449,17 @@ impl FileBrowser {
                 self.accept_search_input_stabilization(request)
             }
             Message::SearchSubmitted => self.submit_search_input(),
-            Message::SearchInputFocusChecked(request, focus) => {
-                self.search_history_interaction
-                    .accept_input_focus_check(request, focus);
-                if !self.search_history_interaction.input_is_focused() {
-                    self.summoned_search_box = false;
-                }
+            Message::SearchInputFocusChanged(focused) => {
+                self.accept_search_input_focus(focused);
                 Task::none()
             }
+            Message::SearchHistoryKeywordSelected(keyword) => {
+                self.select_search_history_keyword(keyword)
+            }
+            Message::SearchHistoryKeywordRemoved(keyword) => {
+                self.remove_search_history_keyword(&keyword)
+            }
+            Message::SearchHistoryCleared => self.clear_search_history(),
             Message::SearchFilterPicked(pick) => self.pick_search_filter(pick),
             Message::SearchEntryTypeToggled(entry_type) => {
                 self.toggle_search_entry_type(entry_type)
@@ -605,8 +579,7 @@ impl FileBrowser {
             Message::ApplicationWindowClosed(window) => {
                 self.accept_application_window_closed(window)
             }
-            Message::ApplicationWindowCloseCommandsFinished
-            | Message::ApplicationShutdownPersisted(_) => Task::none(),
+            Message::ApplicationShutdownPersisted(_) => Task::none(),
             Message::ExpandedDirectoryDiscoveryBatch(request, batch) => {
                 self.accept_expanded_directory_discovery_batch(request, batch)
             }
@@ -908,17 +881,6 @@ impl FileBrowser {
             Message::DesktopActivationRuntimeFailed(error) => {
                 self.accept_desktop_activation_runtime_failure(error)
             }
-            Message::WaylandWindowHandleLoaded(handle) => self.accept_wayland_dnd_handle(handle),
-            Message::WaylandFilesDropped(drop) => self.accept_wayland_file_drop(drop),
-            Message::WaylandFileDropFailed(target_session_id, details) => {
-                self.accept_wayland_drop_failure(target_session_id, details)
-            }
-            Message::WaylandFileDragSourceEvent(event) => self.accept_wayland_source_event(event),
-            Message::WaylandFileDropTargetEvent(event) => self.accept_wayland_target_event(event),
-            Message::WaylandDndRuntimeFailed(error) => {
-                self.accept_wayland_dnd_runtime_failure(error)
-            }
-            Message::X11Dnd(message) => self.accept_x11_dnd_message(message),
             Message::FileDropOperationSelected(operation) => {
                 self.apply_file_drop_operation(operation)
             }

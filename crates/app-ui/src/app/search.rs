@@ -142,6 +142,46 @@ impl FileBrowser {
         Task::batch([entered, persist, self.restart_active_search()])
     }
 
+    pub(super) fn select_search_history_keyword(&mut self, keyword: String) -> Task<Message> {
+        if !self.user_config.search_history.contains(&keyword) {
+            return Task::none();
+        }
+        let entered = match self.ensure_active_search() {
+            Ok(entered) => entered,
+            Err(message) => {
+                self.show_global_error(message);
+                return Task::none();
+            }
+        };
+        let Some(search) = self.active_search_mut() else {
+            return entered;
+        };
+        search.replace_input_immediately(keyword.clone());
+        self.search_history_interaction.dismiss_popup();
+        let persist = if self.user_config.search_history.record_submission(&keyword) {
+            self.persist_user_preferences_command()
+        } else {
+            Task::none()
+        };
+        Task::batch([entered, persist, self.restart_active_search()])
+    }
+
+    pub(super) fn remove_search_history_keyword(&mut self, keyword: &str) -> Task<Message> {
+        if self.user_config.search_history.remove(keyword) {
+            self.persist_user_preferences_command()
+        } else {
+            Task::none()
+        }
+    }
+
+    pub(super) fn clear_search_history(&mut self) -> Task<Message> {
+        if self.user_config.search_history.clear() {
+            self.persist_user_preferences_command()
+        } else {
+            Task::none()
+        }
+    }
+
     pub(super) fn close_search_filter_menu(&mut self) -> Task<Message> {
         self.search_filter_menu = None;
         Task::none()

@@ -5,8 +5,9 @@
 
 use std::rc::Rc;
 
-use tondo::{Key, KeyInput};
+use tondo::{Key, KeyInput, Rect};
 
+use super::super::scroller::GUTTER;
 use super::List;
 use crate::selection::Selection;
 use crate::widget::{EventCx, Status};
@@ -136,5 +137,49 @@ impl<S: 'static> List<S> {
             _ => return None,
         };
         Some(target)
+    }
+}
+
+/// 键盘打开的右键菜单离选中项左边缘多远（逻辑像素），贴着它的下沿出来。
+const MENU_INSET_X: f32 = 24.0;
+
+impl<S: 'static> List<S> {
+    /// 键盘打开的右键菜单弹在哪：选中的那一项下沿。
+    pub(super) fn cursor_anchor(&self, bounds: Rect, scale: f32) -> Option<(f64, f64)> {
+        let cursor = self
+            .selection
+            .cursor()
+            .filter(|&cursor| cursor < self.count)?;
+        let scale = f64::from(scale);
+        let (top, _, column) = self.lines.place(cursor);
+        let cell =
+            (f64::from(bounds.width) - f64::from(GUTTER) * scale) / self.lines.columns() as f64;
+        let bottom = (top + f64::from(self.row_height)) * scale
+            - self.scroller.pixel_offset() as f64
+            + f64::from(self.pinned);
+        // 选中的那一项滚到看不见了：菜单不跟着它弹到外面去。
+        (bottom > f64::from(self.pinned) && bottom <= f64::from(bounds.height)).then(|| {
+            (
+                f64::from(bounds.x) + column as f64 * cell + f64::from(MENU_INSET_X) * scale,
+                f64::from(bounds.y) + bottom,
+            )
+        })
+    }
+
+    /// 这种看法头一次排出条目时，光标那一项滚在外面就露出来；`viewport` 是看得见的高度。
+    pub(super) fn show_cursor_on_arrival(&mut self, viewport: f64) {
+        if self.arrived || self.count == 0 {
+            return;
+        }
+        self.arrived = true;
+        if let Some(cursor) = self
+            .selection
+            .cursor()
+            .filter(|&cursor| cursor < self.count)
+        {
+            let (top, ..) = self.lines.place(cursor);
+            self.scroller
+                .show(top, top + f64::from(self.row_height), viewport);
+        }
     }
 }

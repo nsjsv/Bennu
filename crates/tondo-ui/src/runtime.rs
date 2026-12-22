@@ -278,6 +278,13 @@ impl<A: App> Runtime<A> {
             for pane in &mut self.panes {
                 pane.tree.invalidate_layout();
                 pane.full_repaint = true;
+                // 窗口没变大，按应用的单位量的大小变了：按它排版的（分栏宽、预览内容多大）要重新知道。
+                if pane.scale > 0.0 {
+                    let unit = pane.scale * zoom;
+                    let logical = |physical: u32| (physical as f32 / unit).round() as u32;
+                    let size = (logical(pane.size.width), logical(pane.size.height));
+                    self.common.app.resized(pane.id, size);
+                }
             }
         }
         let theme = self.common.app.theme();
@@ -481,9 +488,18 @@ impl<A: App> Application for Runtime<A> {
         }
         let (common, pane) = self.enter(window);
         pane.input(common, event, now);
-        if let Some(read) = common.app.clipboard_read(window) {
-            pane.read_for_app(read);
+        pane.serve_app(common, now);
+        *requests = std::mem::take(&mut pane.requests);
+    }
+
+    fn window_requests(&mut self, window: WindowId, requests: &mut WindowRequests) {
+        let now = self.now();
+        // 应用要焦点的控件可能这一次才描述出来。
+        if self.common.view_stale {
+            self.rebuild(now);
         }
+        let (common, pane) = self.enter(window);
+        pane.serve_app(common, now);
         *requests = std::mem::take(&mut pane.requests);
     }
 

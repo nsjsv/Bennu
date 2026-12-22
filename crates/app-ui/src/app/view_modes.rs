@@ -1,7 +1,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::load_expanded_directory_command;
@@ -9,10 +9,9 @@ use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
     BrowserPaneId, BrowserViewMode, DirectoryExpansionLoadContext, ExpandedDirectory,
     ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, FileGroupingMode,
-    ListExpansionFollowSessionId, Message, ScrollbarRegion,
+    ListExpansionFollowSessionId, Message,
 };
 use crate::thumbnail_cache::ColumnViewport;
-use crate::ui_request::{ScrollArea, UiRequest};
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 const LIST_DIRECTORY_ANIMATION_STEP: f32 = 0.18;
@@ -42,9 +41,9 @@ impl FileBrowser {
         }
         self.user_config.file_grouping = mode;
         self.hovered_grouping_rail_pane = None;
+        self.clamp_visible_pane_viewports();
         Task::batch([
             self.persist_user_preferences_command(),
-            self.clamp_visible_pane_viewports(),
         ])
     }
 
@@ -122,45 +121,19 @@ impl FileBrowser {
             } else {
                 (Task::none(), Task::none())
             };
-        let view_switch_reveal = self.reveal_selected_after_view_switch();
+        self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             transition_command,
             list_metadata_command,
             list_directory_summary_command,
-            view_switch_reveal,
             self.persist_user_preferences_command(),
             self.schedule_thumbnail_refresh(),
             self.request_browser_session_save(),
-            self.clamp_pane_viewports(&[pane_id]),
         ])
     }
 
-    /// 视图切换后让主选中项在新视图中可见；切到多栏时同时横向滚到选中列。
-    fn reveal_selected_after_view_switch(&mut self) -> Task<Message> {
-        self.pending_selection_reveal = None;
-        let Some(path) = self.tab().selected.clone() else {
-            return Task::none();
-        };
-        let pane_id = self.active_pane_id();
-        let vertical = match self.view_switch_reveal_scroll(&path) {
-            Some(task) => task,
-            // 选中项所在目录仍在加载：挂起等待加载完成后补聚焦
-            None => {
-                self.pending_selection_reveal = Some((pane_id, path.clone()));
-                Task::none()
-            }
-        };
-        let horizontal = if self.tab().view_mode() == BrowserViewMode::Columns {
-            self.focus_column_containing_path(&path)
-        } else {
-            Task::none()
-        };
-        Task::batch([vertical, horizontal])
-    }
-
-    /// 切到 List 后列表的真实起始视口:有可计算的主选中项时与
-    /// `view_switch_reveal_scroll` 的揭示落点一致(scroll_to 后位置要到
-    /// 下一次事件才报告,落点只能在此同步推算),否则列表从顶部开始。
+    /// 切到 List 后列表的真实起始视口:有可计算的主选中项时是露出它的那个位置
+    /// (列表头一次排出来会滚到它,位置要到那时才报告,落点只能在此同步推算),否则从顶部开始。
     /// 不能沿用 `column_viewports` 记录:切换瞬间该键下还是多栏当前列
     /// 的滚动偏移,按它取 demand 范围会漏掉列表首屏行的元数据。
     fn list_demand_viewport_after_view_switch(&self) -> ColumnViewport {
@@ -190,12 +163,12 @@ impl FileBrowser {
     /// 路径迁移、窗口与窗格尺寸、密度、分组）之后，记录的滚动偏移可能超过
     /// 新内容可支撑的最大偏移，虚拟列表按旧偏移算出的可见区间落在内容之外，
     /// 渲染出整屏空白（"列表内容消失"）。引起变化的转换在返回前调用它，
-    /// 把越界视口重钉到内容尾部，并同步 iced 的真实滚动位置。
-    pub(super) fn clamp_visible_pane_viewports(&mut self) -> Task<Message> {
-        self.clamp_pane_viewports(&self.pane_layout.visible_pane_ids())
+    /// 把记着的越界视口收到内容尾部（画面上的滚动区自己收，这里收的是取缩略图、补信息按的那份）。
+    pub(super) fn clamp_visible_pane_viewports(&mut self) {
+        self.clamp_pane_viewports(&self.pane_layout.visible_pane_ids());
     }
 
-    pub(super) fn clamp_pane_viewports(&mut self, pane_ids: &[BrowserPaneId]) -> Task<Message> {
+    pub(super) fn clamp_pane_viewports(&mut self, pane_ids: &[BrowserPaneId]) {
         #[derive(Debug)]
         enum Reclamp {
             List {
@@ -293,18 +266,12 @@ impl FileBrowser {
             }
         }
 
-        let mut commands = Vec::new();
         for reclamp in pending {
             match reclamp {
                 Reclamp::List { pane_id, viewport } => {
                     if let Some(pane) = self.pane_by_id_mut(pane_id) {
                         pane.list_viewport = Some(viewport);
                     }
-                    commands.push(Task::ui(UiRequest::ScrollTo {
-                        area: ScrollArea::Smooth(ScrollbarRegion::PaneList(pane_id)),
-                        x: None,
-                        y: Some(viewport.offset_y),
-                    }));
                 }
                 Reclamp::Column {
                     pane_id,
@@ -312,13 +279,8 @@ impl FileBrowser {
                     viewport,
                 } => {
                     if let Some(pane) = self.pane_by_id_mut(pane_id) {
-                        pane.column_viewports.insert(directory.clone(), viewport);
+                        pane.column_viewports.insert(directory, viewport);
                     }
-                    commands.push(Task::ui(UiRequest::ScrollTo {
-                        area: ScrollArea::Smooth(ScrollbarRegion::Column { pane_id, directory }),
-                        x: None,
-                        y: Some(viewport.offset_y),
-                    }));
                 }
                 Reclamp::Icons {
                     pane_id,
@@ -327,80 +289,9 @@ impl FileBrowser {
                 } => {
                     self.icon_grid_viewports
                         .insert(pane_id, super::PaneIconGridViewport { location, viewport });
-                    commands.push(Task::ui(UiRequest::ScrollTo {
-                        area: ScrollArea::Smooth(ScrollbarRegion::PaneIcons(pane_id)),
-                        x: None,
-                        y: Some(viewport.offset_y),
-                    }));
                 }
             }
         }
-        if commands.is_empty() {
-            Task::none()
-        } else {
-            Task::batch(commands)
-        }
-    }
-
-    /// 主选中项在当前视图中的纵向定位任务；目录内容尚未就绪时返回 None。
-    pub(super) fn view_switch_reveal_scroll(&self, path: &Path) -> Option<Task<Message>> {
-        let pane_id = self.active_pane_id();
-        let (region, target_y) = match self.tab().view_mode() {
-            BrowserViewMode::Icons => {
-                let pane = self.pane_view(pane_id)?;
-                let viewport = pane.icon_grid_viewport;
-                let delta = self
-                    .icon_grid_layout_for_pane(pane)
-                    .scroll_delta_to_reveal(viewport, path);
-                (
-                    ScrollbarRegion::PaneIcons(pane_id),
-                    viewport.offset_y + delta,
-                )
-            }
-            BrowserViewMode::List => {
-                let geometry =
-                    crate::list_view::ListGeometry::for_level(self.user_config.list_view_density);
-                // 与列表渲染同一合并行流(含占位/状态行),落点才与实际行位置一致。
-                let pane = self.pane_view(pane_id)?;
-                let (item_offset, item_height) = crate::transfer_placeholder_view::list_row_layout(
-                    self,
-                    pane,
-                    geometry.row_height,
-                )
-                .vertical_bounds(pane, path, LIST_HEADER_HEIGHT)?;
-                let viewport = self.pane().list_viewport.as_ref();
-                (
-                    ScrollbarRegion::PaneList(pane_id),
-                    reveal_target_y(viewport, item_offset, item_height),
-                )
-            }
-            BrowserViewMode::Columns => {
-                let directory = self.entry_parent_directory(path);
-                // 多栏渲染的是占位合入后的合并序列,行偏移按同一序列推算。
-                let pane = self.pane_view(pane_id)?;
-                let geometry = crate::three_column_view::ColumnGeometry::for_level(
-                    self.user_config.columns_view_density,
-                );
-                let item_offset = geometry.entries_top_padding
-                    + crate::transfer_placeholder_view::column_transfer_item_offset(
-                        self,
-                        pane,
-                        &directory,
-                        path,
-                        geometry.entry_scroll_height,
-                    )?;
-                let viewport = self.pane().column_viewports.get(&directory);
-                (
-                    ScrollbarRegion::Column { pane_id, directory },
-                    reveal_target_y(viewport, item_offset, geometry.entry_height),
-                )
-            }
-        };
-        Some(Task::ui(UiRequest::ScrollTo {
-            area: ScrollArea::Smooth(region),
-            x: None,
-            y: Some(target_y.max(0.0)),
-        }))
     }
 
     pub(super) fn retain_direct_entry_selection(&mut self) {
@@ -712,12 +603,6 @@ impl FileBrowser {
             &tab.expanded_directories,
         ) {
             self.select_path(target_selection.clone());
-            match self.view_switch_reveal_scroll(&target_selection) {
-                Some(task) => return task,
-                None => {
-                    self.pending_selection_reveal = Some((self.active_pane_id(), target_selection));
-                }
-            }
         }
         Task::none()
     }
@@ -942,41 +827,6 @@ impl FileBrowser {
             _ => {
                 self.set_deepest_open_column_directory(None);
                 self.sync_expanded_directories_to_open_columns();
-                Task::none()
-            }
-        }
-    }
-
-    /// 从窗口外交进来的选中（命令行、`FileManager1` 的 ShowItems）：列表到了才知道它在哪一行，那时滚到
-    /// 看得见，和往上走时选中刚出来的子文件夹一样。
-    pub(super) fn reveal_selection_once_listed(&mut self) {
-        self.pending_selection_reveal = self
-            .tab()
-            .selected
-            .clone()
-            .map(|path| (self.active_pane_id(), path));
-    }
-
-    /// 目录加载完成后补做视图切换聚焦：匹配挂起的选中项时纵向定位一次。
-    pub(super) fn complete_pending_selection_reveal(
-        &mut self,
-        loaded_path: &Path,
-    ) -> Task<Message> {
-        let Some((pane_id, path)) = self.pending_selection_reveal.clone() else {
-            return Task::none();
-        };
-        if pane_id != self.active_pane_id() || path.parent() != Some(loaded_path) {
-            return Task::none();
-        }
-        self.pending_selection_reveal = None;
-        if self.tab().selected.as_deref() != Some(path.as_path()) {
-            return Task::none();
-        }
-        match self.view_switch_reveal_scroll(&path) {
-            Some(task) => task,
-            // 链式展开仍在继续：保留等待最后一环加载
-            None => {
-                self.pending_selection_reveal = Some((pane_id, path));
                 Task::none()
             }
         }

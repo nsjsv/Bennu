@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use desktop_linux::{WaylandFileDragIcon, WaylandFileDragSessionId};
 use bennu_ui_types::{Point, Rectangle};
 
 use super::{SplitRegion, TransferConflictMode};
@@ -61,14 +60,6 @@ pub(crate) struct PaneDragPointerPress {
     pub(crate) origin: Point,
 }
 
-/// 拖拽预览中的一个条目:原点相对按下点(提起瞬间的光标位置)的偏移,
-/// 拖动期间保持不变——预览组是被"提起"的瞬时快照,不随源视图滚动重排。
-#[derive(Debug, Clone)]
-pub(crate) struct FileDragPreviewEntry {
-    pub(crate) path: PathBuf,
-    pub(crate) offset: bennu_ui_types::Vector,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileDragStationaryAction {
 }
@@ -102,14 +93,7 @@ pub(crate) struct FileDragState {
     pub(crate) bookmark_source: Option<PathBuf>,
     pub(crate) stationary_action: FileDragStationaryAction,
     pub(crate) phase: FileDragPhase,
-    pub(crate) native_dnd: FileDragNativeDndState,
     pub(crate) column_directories_snapshot: Vec<PathBuf>,
-    /// 提起时的条目偏移快照;空表示尚未由 bounds 测量填充。
-    pub(crate) preview_entries: Vec<FileDragPreviewEntry>,
-    /// bounds 快照回填时后台预渲染好的拖出位图;激活交接时 take 消费,
-    /// 未就绪(极速甩动)则由激活路径现场生成兜底。字段挂在手势状态
-    /// 里,手势取消/更替时随状态一起丢弃,迟到结果无法串手势。
-    pub(crate) wayland_drag_icon: Option<WaylandFileDragIcon>,
 }
 
 impl FileDragState {
@@ -127,11 +111,6 @@ impl FileDragState {
     pub(crate) fn is_dragging(&self) -> bool {
         matches!(self.phase, FileDragPhase::Dragging)
     }
-
-    pub(crate) fn can_start_native_dnd(&self) -> bool {
-        self.native_dnd == FileDragNativeDndState::NotRequested && self.is_dragging()
-    }
-
 }
 
 #[derive(Debug, Clone, Default)]
@@ -224,25 +203,6 @@ pub(crate) struct BreadcrumbDropTargetBounds {
     pub(crate) directory: PathBuf,
     pub(crate) item_bounds: Rectangle,
     pub(crate) viewport_bounds: Rectangle,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileDragNativeDndState {
-    NotRequested,
-    Requested(WaylandFileDragSessionId),
-    Started(WaylandFileDragSessionId),
-    Dropped(WaylandFileDragSessionId),
-}
-
-impl FileDragNativeDndState {
-    pub(crate) fn session_id(self) -> Option<WaylandFileDragSessionId> {
-        match self {
-            Self::NotRequested => None,
-            Self::Requested(session_id) | Self::Started(session_id) | Self::Dropped(session_id) => {
-                Some(session_id)
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::task::{preview_window as preview_window_request, PreviewWindowRequest, Task};
+use crate::task::Task;
 
 use super::PreviewLoadSurface;
 use crate::preview_message::PreviewMessage;
@@ -41,17 +41,11 @@ impl super::PreviewEngine {
         }
         match self.preview_load_surface {
             PreviewLoadSurface::StandaloneWindow => {
-                let Some(preview_window) = self.preview_window else {
+                if self.preview_window.is_none() {
                     return Task::none();
-                };
+                }
                 self.video_fullscreen = Some(VideoFullscreen::PreviewWindow);
-                Task::batch([
-                    preview_window_request(
-                        preview_window,
-                        PreviewWindowRequest::SetFullscreen(true),
-                    ),
-                    self.show_fullscreen_controls(),
-                ])
+                self.show_fullscreen_controls()
             }
             PreviewLoadSurface::RightDockedPanel => {
                 self.video_fullscreen = Some(VideoFullscreen::MainWindow);
@@ -61,21 +55,14 @@ impl super::PreviewEngine {
         }
     }
 
-    /// 「播下一个」接着全屏：预览窗口还在就切全屏，还没开就由开窗时的设置直接全屏
-    /// （`ensure_preview_window` 看 `video_fullscreen`）；铺满主窗口的本来就还在全屏（宿主看
+    /// 「播下一个」接着全屏：预览窗口照 `video_fullscreen` 全屏（还没开的开出来就是）；铺满主窗口的本来就还在全屏（宿主看
     /// `keeps_video_fullscreen`，加载下一个的空当不退回去）。
     pub(super) fn continue_video_fullscreen(
         &mut self,
         fullscreen: VideoFullscreen,
     ) -> Task<PreviewMessage> {
         self.video_fullscreen = Some(fullscreen);
-        let window_mode = match (fullscreen, self.preview_window) {
-            (VideoFullscreen::PreviewWindow, Some(preview_window)) => {
-                preview_window_request(preview_window, PreviewWindowRequest::SetFullscreen(true))
-            }
-            _ => Task::none(),
-        };
-        Task::batch([window_mode, self.show_fullscreen_controls()])
+        self.show_fullscreen_controls()
     }
 
     /// F、Esc、双击退出全屏；没在全屏时什么都不做（宿主的 Esc 照常关窗口）。
@@ -89,16 +76,10 @@ impl super::PreviewEngine {
         }
         self.preview_window_bottom_controls.reset_hidden();
         match fullscreen {
-            VideoFullscreen::PreviewWindow => match self.preview_window {
-                Some(preview_window) => {
-                    self.refresh_preview_window_bottom_controls();
-                    preview_window_request(
-                        preview_window,
-                        PreviewWindowRequest::SetFullscreen(false),
-                    )
-                }
-                None => Task::none(),
-            },
+            VideoFullscreen::PreviewWindow => {
+                self.refresh_preview_window_bottom_controls();
+                Task::none()
+            }
             VideoFullscreen::MainWindow => focus_preview_keyboard(),
         }
     }

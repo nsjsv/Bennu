@@ -5,10 +5,7 @@ use std::time::Duration;
 use bennu_state::{
     BrowserSessionStore, StateDatabase, StoredWindowSize, UserSettingsStore, WindowSizeStore,
 };
-use desktop_linux::{
-    installed_terminals, open_terminal_at_directory, open_url, read_desktop_clipboard,
-    FileClipboardError, TerminalChoice, WaylandDataDevice,
-};
+use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
     create_file_with_contents_at_available_name, scan_trash_with_cancellation, ScanOptions,
@@ -21,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::config;
 use crate::model::{
-    AddressSuggestionRequest, LandingFolder, LoadedStateDatabase, Message, PendingOperation,
-    SidebarLocation, StartupEnvironment, StartupSessionPlanRequest, TransferConflictMode,
+    AddressSuggestionRequest, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
+    StartupSessionPlanRequest, TransferConflictMode,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use crate::startup_trace;
@@ -114,10 +111,6 @@ pub(crate) use startup_paths::classify_startup_session;
 pub(crate) use startup_paths::{
     startup_directory_validation_command, startup_session_plan_command,
 };
-mod wayland_dnd;
-pub(crate) use wayland_dnd::{wayland_dnd_window_handle_command};
-mod x11_dnd;
-pub(crate) use x11_dnd::{x11_dnd_window_handle_command};
 
 pub(crate) fn startup_environment_command(
     startup_rendering_environment: StartupRenderingEnvironment,
@@ -381,27 +374,6 @@ pub(crate) fn open_new_window_command(directory: PathBuf) -> Task<Message> {
                 .map_err(|error| tr!("Could not open a new window: %1", error.to_string()))
         },
         Message::NewWindowOpenFinished,
-    )
-}
-
-/// `clipboard` 是 `None` 时（X11、主窗口还没挂上数据设备）读不了，粘贴退回本程序记着的那一批。
-pub(crate) fn read_desktop_clipboard_command(
-    clipboard: Option<WaylandDataDevice>,
-    paste_target: LandingFolder,
-    fallback_operation: Option<PendingOperation>,
-) -> Task<Message> {
-    let issued_target = paste_target;
-    let issued_fallback = fallback_operation.clone();
-    Task::perform(
-        async move {
-            let clipboard = clipboard.ok_or(FileClipboardError::Unavailable)?;
-            read_desktop_clipboard(&clipboard).await
-        },
-        move |content| Message::DesktopClipboardReadFinished {
-            paste_target: issued_target.clone(),
-            fallback_operation: issued_fallback.clone(),
-            content: content.map_err(|error| error.to_string()),
-        },
     )
 }
 

@@ -121,9 +121,6 @@ impl FileBrowser {
             self.forget_column_widths();
         }
         let mut tasks = Vec::new();
-        if before.interface_text_size != after.interface_text_size {
-            tasks.push(self.reread_preview_window_size());
-        }
         if before.network_connections != after.network_connections {
             self.network_connections
                 .adopt_saved_connections(after.network_connections.clone());

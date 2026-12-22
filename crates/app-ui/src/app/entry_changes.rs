@@ -154,8 +154,8 @@ impl FileBrowser {
             "entry changes applied; rescheduling visible thumbnails"
         );
         let visible_pane_ids = self.pane_layout.visible_pane_ids();
+        self.clamp_pane_viewports(&visible_pane_ids);
         let mut tasks = vec![
-            self.clamp_pane_viewports(&visible_pane_ids),
             self.schedule_visible_list_directory_summaries(),
         ];
         tasks.extend(

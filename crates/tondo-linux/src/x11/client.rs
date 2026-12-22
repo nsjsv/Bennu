@@ -332,6 +332,12 @@ impl Client {
             return requests;
         }
         self.app.input(window, event, &mut requests);
+        self.apply_requests(index, window, &mut requests);
+        requests
+    }
+
+    /// 窗口 `window`（排第 `index`）的应用这次要的：退出、窗口的事、剪贴板和拖出去。
+    fn apply_requests(&mut self, index: usize, window: WindowId, requests: &mut WindowRequests) {
         if requests.quit {
             self.exit = true;
         }
@@ -350,10 +356,22 @@ impl Client {
         if let Some(wanted) = requests.paste_primary {
             self.paste_primary(window, wanted);
         }
+        if let Some(wanted) = requests.paste_format {
+            self.paste_format(window, wanted);
+        }
         if let Some(drag) = requests.drag.take() {
             self.drag_out(window, drag);
         }
-        requests
+    }
+
+    /// 不是哪次输入带出来的请求（[`Application::window_requests`]）。
+    fn sync_window_requests(&mut self) {
+        for index in 0..self.windows.len() {
+            let window = self.windows[index].id;
+            let mut requests = WindowRequests::default();
+            self.app.window_requests(window, &mut requests);
+            self.apply_requests(index, window, &mut requests);
+        }
     }
 
     /// 处理完一批事件、一个定时、一次叫醒：照应用报的建、收窗口，输入法、指针形状跟上，各窗口要画的
@@ -361,6 +379,7 @@ impl Client {
     pub(crate) fn after_event(&mut self) {
         self.sync_windows();
         crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
+        self.sync_window_requests();
         self.sync_launches();
         self.sync_clipboard_writes();
         self.sync_text_input();

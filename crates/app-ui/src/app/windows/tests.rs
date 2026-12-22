@@ -4,12 +4,13 @@ use std::time::Duration;
 use super::*;
 use crate::config;
 use crate::model::{
-    Message, PreviewContent, PreviewMessage, PreviewSize,
-    PreviewState, PreviewWindowProfile, SettingsCategory, SettingsSubpage, WindowFrameState,
+    Message, PreviewContent, PreviewMessage, PreviewSize, PreviewState, PreviewWindowProfile,
+    SettingsCategory, SettingsSubpage,
 };
 use bennu_preview::animated_image_preview::{
     AnimatedImageFrame, AnimatedImagePlayback, AnimatedImagePreview,
 };
+use bennu_preview::engine::preview_window_size_for_content;
 use bennu_preview::preview::PreviewBottomControlsState;
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 
@@ -304,23 +305,6 @@ fn image_preview_content_area_matches_the_image_size() {
 
     assert_close(browser.preview_engine.preview_size.width, 748.0);
     assert_close(browser.preview_engine.preview_size.height, 499.0);
-}
-
-#[test]
-fn maximized_observation_is_isolated_and_removed_when_window_closes() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let preview_window = window::Id::unique();
-    browser.preview_engine.preview_window = Some(preview_window);
-
-    drop(browser.accept_window_maximized_observation(preview_window, WindowFrameState::Maximized));
-    assert!(browser.maximized_windows.contains(&preview_window));
-    assert!(!browser.maximized_windows.contains(&browser.main_window));
-
-    drop(browser.close_preview_window());
-    assert!(!browser.maximized_windows.contains(&preview_window));
-
-    drop(browser.accept_window_maximized_observation(preview_window, WindowFrameState::Maximized));
-    assert!(!browser.maximized_windows.contains(&preview_window));
 }
 
 #[test]

@@ -186,3 +186,21 @@ fn rows_carry_the_shortcut_of_what_they_do() {
     assert!(shortcuts(Modifiers::ALT).contains(&ShortcutAction::CopyPath.into()));
     assert!(shortcuts(Modifiers::SHIFT).contains(&ShortcutAction::DeletePermanently.into()));
 }
+
+#[test]
+fn the_context_menu_shortcut_asks_the_window_to_open_the_menu() {
+    use futures::StreamExt;
+
+    let (mut browser, _) = browser_with_selected_file();
+    let asked = browser
+        .invoke_shortcut(ShortcutAction::OpenContextMenu)
+        .into_stream()
+        .expect("要交给窗口");
+    let first = futures::executor::block_on(asked.into_future()).0;
+    assert!(matches!(
+        first,
+        Some(crate::task::Action::Request(
+            crate::ui_request::UiRequest::OpenContextMenu
+        ))
+    ));
+}

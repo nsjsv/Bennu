@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 use desktop_linux::{Application, ApplicationLaunch, CommandHost, TypeApplications};
 
 use super::global_error::GlobalErrorSource;
@@ -11,7 +11,6 @@ use crate::commands::{
 };
 use crate::model::Message;
 use crate::open_with::{OpenWithRequestId, OpenWithState, OpenWithTypes};
-use crate::ui_request::{TextField, TextSelection, UiRequest};
 
 #[derive(Debug, Clone)]
 pub(crate) enum OpenWithMessage {
@@ -170,13 +169,7 @@ impl FileBrowser {
         let request = open_with.request();
         self.open_with = Some(open_with);
         self.prepare_open_with_floating_state();
-        Task::batch([
-            open_with_listing_command(request, paths),
-            Task::ui(UiRequest::Focus {
-                field: TextField::OpenWithQuery,
-                selection: TextSelection::Keep,
-            }),
-        ])
+        open_with_listing_command(request, paths)
     }
 
     fn open_with_of(&mut self, request: OpenWithRequestId) -> Option<&mut OpenWithState> {

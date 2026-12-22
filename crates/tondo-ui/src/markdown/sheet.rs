@@ -224,6 +224,28 @@ impl Sheet {
         }
     }
 
+    /// 第 `unit` 个单元（`document` 是排这篇的那份）文字里 `range` 这一段在排好的里面从哪到哪。
+    pub(crate) fn unit_span(
+        &self,
+        document: &Document,
+        unit: usize,
+        range: Range<usize>,
+    ) -> Option<(Spot, Spot)> {
+        let block = document.block_of_unit(unit)?;
+        let start = match (&document.blocks()[block], &self.pieces[block].body) {
+            (Block::Table { header, .. }, Body::Table(grid)) => {
+                let cell = unit - header.first()?.unit;
+                grid.at_of(cell / header.len(), cell % header.len(), 0)
+            }
+            _ => 0,
+        };
+        let spot = |at| Spot {
+            block,
+            at: start + at,
+        };
+        Some((spot(range.start), spot(range.end)))
+    }
+
     /// 整篇最后一个位置。
     pub(crate) fn end(&self) -> Spot {
         let block = self.pieces.len().saturating_sub(1);

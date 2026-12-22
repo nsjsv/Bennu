@@ -1,6 +1,5 @@
 //! Tondo 画的预览面板（主窗口右边停靠栏里那一格）。和 iced 版（`docked_preview_panel`）看的是同一份状态
-//! （[`PreviewEngine`]），按种类一样样搬过来；还没搬的种类先只画图标和名字。见
-//! `.trellis/tasks/12-14-tondo-preview-window/design.md` 第 2 步。
+//! （[`PreviewEngine`]），按种类一样样搬过来。见 `.trellis/tasks/12-14-tondo-preview-window/design.md` 第 2 步。
 //!
 //! 预览要宿主给的东西（图标的缓存、往状态机交消息）经 [`PreviewHost`] 拿：主窗口、以后的文件选择门户各自实现。
 
@@ -45,8 +44,9 @@ use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
 use crate::tondo_media::{audio_dock, audio_window, info_card, video_dock, video_window};
 use crate::tondo_sqlite::sqlite_dock;
+use crate::tondo_text_viewer::match_color;
 use crate::tondo_text_viewer::text_viewer;
-use crate::tondo_tree::archive_tree;
+use crate::tondo_tree::{archive_tree, folder_tree};
 use crate::zoom_tiles::ZoomDetail;
 
 /// 预览嵌在哪个应用里：它的状态从这里读，用户的动作从这里交回。
@@ -137,14 +137,18 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
                 PreviewLoadSurface::StandaloneWindow => image_window(host, content),
             },
         ),
-        PreviewState::Ready(content @ PreviewContent::Text { path, .. }) => {
-            (("text", path.clone()), text_body(host, path, content))
+        PreviewState::Ready(PreviewContent::Text { path, .. }) => {
+            (("text", path.clone()), text_body(host, path))
         }
         PreviewState::Ready(PreviewContent::Archive {
             entries, summary, ..
         }) => (
             ("archive", shown_path(engine)),
-            archive_tree(entries, summary),
+            archive_tree(entries, summary, surface, engine.preview_size),
+        ),
+        PreviewState::Ready(PreviewContent::Folder(folder)) => (
+            ("folder", shown_path(engine)),
+            folder_tree(folder, surface, engine.preview_size),
         ),
         PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => (
             ("animated", preview.path().to_path_buf()),
@@ -225,13 +229,6 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
             ("error", shown_path(engine)),
             centered(trouble(host, error.clone(), None)),
         ),
-        PreviewState::Ready(content) => {
-            let path = shown_path(engine);
-            (
-                ("named", path.clone()),
-                centered(named(host, &path, content)),
-            )
-        }
     };
     Element::from(delayed(body, ARRIVE_AT_ONCE)).key(key)
 }
@@ -290,7 +287,7 @@ fn image_media<H: PreviewHost>(
         }
     };
     let at = |x: f32, y: f32| bennu_ui_types::Point::new(x, y);
-    gestures(media)
+    let keys = gestures(media)
         .on_press(move |host: &mut H, x, y| {
             send(PreviewImageViewportMessage::PanStarted(at(x, y)))(host)
         })
@@ -318,8 +315,8 @@ fn image_media<H: PreviewHost>(
         .on_key(move |input| {
             let message = image_key(surface, input)?;
             Some(Box::new(move |host: &mut H| host.dispatch_preview(message)) as KeyAction<H>)
-        })
-        .into()
+        });
+    Element::from(keys).keyboard_target()
 }
 
 /// 预览窗口里的图：黑底（照 Apple 的照片、预览），I 打开的信息层在左上角；指针一动底部浮出缩放条（缩小、百分比、
@@ -428,8 +425,8 @@ fn image_key(surface: PreviewLoadSurface, input: &KeyInput) -> Option<PreviewMes
     Some(PreviewMessage::PreviewImageViewport(surface, viewport))
 }
 
-/// 文本：原文用 Tondo 的查看器；Markdown 渲染、CSV 表格还没搬，先画图标和名字。文档还没开好时说一声。
-fn text_body<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) -> Element<H> {
+/// 文本：原文用 Tondo 的查看器，Markdown 画成排好的文章，CSV 画成表。文档还没开好时说一声。
+fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
     let document = host
         .preview_engine()
         .text_preview_document
@@ -439,18 +436,18 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) ->
         None => centered(caption(tr!("Text preview is not ready"))),
         Some(document) if document.shows_rendered_markdown() => match document.markdown_shared() {
             Some(markdown) => rendered_markdown(host, document, markdown),
-            None => centered(named(host, path, content)),
+            None => centered(named(host, path)),
         },
         Some(document) if document.shows_table() => match document.table() {
             Some(table) => delimited_table(table),
-            None => centered(named(host, path, content)),
+            None => centered(named(host, path)),
         },
         Some(document) => {
             // 搜索条、跳行条在文字上方；读不下去时下面一行说明。
             let bar = find_bar(host, document);
             let viewer = text_viewer(path.to_path_buf(), host.text_view()).find_open(bar.is_some());
             let mut parts: Vec<Element<H>> = bar.into_iter().collect();
-            parts.push(viewer.into());
+            parts.push(Element::from(viewer).keyboard_target());
             if let Some(error) = document.read_error() {
                 parts.push(caption(tr!("Could not load more text preview: %1", error)));
             }
@@ -471,7 +468,19 @@ fn rendered_markdown<H: PreviewHost>(
     let article: Element<H> = if markdown.blocks().is_empty() {
         centered(caption(tr!("(empty file)")))
     } else {
-        scroll(container(tondo_ui::markdown(markdown)).padding(Edges::symmetric(12.0, 16.0))).into()
+        let article = match document.rendered_search() {
+            Some((matches, current)) => tondo_ui::marked_markdown(
+                markdown,
+                tondo_ui::markdown::Marks {
+                    all: Arc::clone(matches),
+                    current,
+                    tint: match_color,
+                },
+            ),
+            None => tondo_ui::markdown(markdown),
+        };
+        let page = article.keyboard_target();
+        scroll(container(page).padding(Edges::symmetric(12.0, 16.0))).into()
     };
     let keys = move |input: &KeyInput| {
         let shift = input.modifiers.shift;
@@ -530,7 +539,7 @@ fn paged_document<H: PreviewHost>(
     document: &PagedDocumentPreview,
 ) -> Element<H> {
     let mut parts: Vec<Element<H>> = document_find_bar(host, document).into_iter().collect();
-    parts.push(document_view(surface).into());
+    parts.push(Element::from(document_view(surface)).keyboard_target());
     column(parts).into()
 }
 
@@ -607,13 +616,9 @@ fn file_facts<H: PreviewHost>(host: &H, facts: &FileFacts) -> Element<H> {
     stacked(lines)
 }
 
-/// 这种预览还没搬到 Tondo：先只画图标和名字。
-fn named<H: PreviewHost>(host: &H, path: &Path, content: &PreviewContent) -> Element<H> {
-    let kind = match content {
-        PreviewContent::Folder(_) => FileKind::Directory,
-        _ => FileKind::File,
-    };
-    stacked(name_lines(host, path, kind))
+/// 渲染不出来的文本：只画图标和名字。
+fn named<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
+    stacked(name_lines(host, path, FileKind::File))
 }
 
 fn name_lines<H: PreviewHost>(host: &H, path: &Path, kind: FileKind) -> Vec<Element<H>> {

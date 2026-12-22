@@ -98,6 +98,9 @@ pub enum Transfer {
         mime: String,
         bytes: Vec<u8>,
     },
+    /// 应用自己写好的几种格式（MIME 名字和字节）：同一批东西给不同的程序各有各的写法，比如复制文件时
+    /// 带着是复制还是剪切。只用来放出去。
+    Formats(Vec<(String, Arc<[u8]>)>),
 }
 
 /// 应用自己要放的：剪贴板（Ctrl+V 粘贴的），或者主选区（中键粘贴的）。
@@ -162,6 +165,9 @@ pub enum InputEvent {
     Exported(Parent),
     /// 应用要的剪贴板、主选区里的东西（[`WindowRequests::paste`]、[`WindowRequests::paste_primary`]）到了。
     Pasted(Transfer),
+    /// 按格式名读的剪贴板（[`WindowRequests::paste_format`]）到了：挑中的格式和原样的字节；剪贴板里
+    /// 一种都没有是 `Ok(None)`，读不成是 `Err`。
+    ClipboardFormat(Result<Option<(String, Vec<u8>)>, String>),
     /// 别的程序拖着东西进了窗口、在窗口里挪：应用在 [`WindowRequests::accept_drop`] 里说这里
     /// 能不能放。
     DragEntered {
@@ -384,6 +390,9 @@ pub struct WindowRequests {
     pub paste: Option<TransferKinds>,
     /// 读主选区（中键粘贴），读到了同样以 [`InputEvent::Pasted`] 交回来。
     pub paste_primary: Option<TransferKinds>,
+    /// 读剪贴板里这几个 MIME 里排在最前面、对方也给了的那一种，原样的字节；总以
+    /// [`InputEvent::ClipboardFormat`] 回话。
+    pub paste_format: Option<&'static [&'static str]>,
     /// 把这些东西拖出去：只在按下指针以后的移动事件里有用。
     pub drag: Option<Drag>,
     /// 处理 [`InputEvent::DragEntered`]、[`InputEvent::DragMoved`] 时：拖着的东西停在这里能放，
@@ -700,6 +709,10 @@ pub trait Application {
 
     /// 别的线程叫醒了平台：应用把交来的事做完。
     fn woken(&mut self) {}
+
+    /// 不是哪次输入带出来的窗口请求（后台的活交回来以后应用要读剪贴板、开菜单）：平台每处理完一件事，
+    /// 对每个窗口问一次。
+    fn window_requests(&mut self, _window: WindowId, _requests: &mut WindowRequests) {}
 
     /// 托盘里要不要有图标、什么样：平台每处理完一件事看一眼，变了才告诉托盘。
     fn tray(&self) -> Option<Tray> {

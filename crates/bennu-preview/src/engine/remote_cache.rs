@@ -105,9 +105,7 @@ impl super::PreviewEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{
-        PreviewEngine, PreviewEngineConfig, PreviewFileSizeLimits, PreviewWindowIdentity,
-    };
+    use crate::engine::{PreviewEngine, PreviewEngineConfig, PreviewFileSizeLimits};
     use crate::preview::RemotePreviewDownload;
 
     fn engine() -> PreviewEngine {
@@ -118,9 +116,6 @@ mod tests {
                 size_limits: PreviewFileSizeLimits::with_default_limits(),
             },
             crate::engine::default_preview_size(crate::preview::PreviewWindowProfile::Regular),
-            PreviewWindowIdentity {
-                app_id: "bennu-preview-tests".to_owned(),
-            },
         )
     }
 

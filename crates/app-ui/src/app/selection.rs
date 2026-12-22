@@ -19,7 +19,7 @@ mod activation_tests;
 mod blank_double_click_tests;
 mod clipboard;
 // 高级新建文件夹复用同一收纳谓词，与「用选中项新建文件夹」同语义。
-pub(in crate::app) use clipboard::gather_sources_in_directory;
+pub(in crate::app) use clipboard::{gather_sources_in_directory, write_clipboard_text};
 #[cfg(test)]
 mod clipboard_tests;
 #[cfg(test)]
@@ -50,10 +50,6 @@ pub(super) mod spring_open;
 #[cfg(test)]
 mod tests;
 use display_order::RangeSource;
-#[cfg(test)]
-mod wayland_drop;
-#[cfg(test)]
-mod x11_drop;
 
 #[cfg(test)]
 use drag::resolve_file_drag_target;

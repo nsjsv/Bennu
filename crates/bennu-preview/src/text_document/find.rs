@@ -5,6 +5,7 @@
 //! Markdown 渲染模式下搜的是渲染后的文字（`rendered_find`），原文模式搜文件。
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
@@ -134,16 +135,9 @@ impl TextPreviewDocument {
     }
 
     /// 渲染模式的匹配与当前匹配的下标。
-    pub(crate) fn rendered_search(&self) -> Option<(&[RenderedMatch], Option<usize>)> {
+    pub(crate) fn rendered_search(&self) -> Option<(&Arc<[RenderedMatch]>, Option<usize>)> {
         let rendered = self.find.rendered.as_ref()?;
         Some((rendered.matches(), rendered.current()))
-    }
-
-    /// 渲染模式当前匹配所在的块（引擎据此把那一块滚进视口）。
-    pub(crate) fn rendered_current_block(&self) -> Option<usize> {
-        let rendered = self.find.rendered.as_ref()?;
-        let found = &rendered.matches()[rendered.current()?];
-        self.markdown()?.block_of_unit(found.unit)
     }
 
     /// 搜索条上的计数；没有在搜时 None。渲染模式一次就数完。

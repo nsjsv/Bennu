@@ -417,6 +417,8 @@ impl PagedDocumentPreview {
         if self.preview_width == preview_width && self.preview_height == preview_height {
             return Ok(self.viewport_offset);
         }
+        // 换了视口宽度，原来横向看到哪已经对不上。
+        self.horizontal_offset = 0.0;
         self.relayout(preview_width, preview_height, self.zoom)
     }
 
@@ -430,7 +432,10 @@ impl PagedDocumentPreview {
         if (zoom - self.zoom).abs() <= f32::EPSILON {
             return Ok(self.viewport_offset);
         }
-        self.relayout(self.preview_width, self.preview_height, zoom)
+        let offset = self.relayout(self.preview_width, self.preview_height, zoom)?;
+        // 页面比视口宽了停在正中，两边一样多。
+        self.horizontal_offset = self.centered_horizontal_offset();
+        Ok(offset)
     }
 
     fn relayout(

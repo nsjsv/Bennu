@@ -30,6 +30,8 @@ pub struct Change {
     access: bool,
     /// 要键盘焦点（真）或者交出焦点（假）。
     focus: Option<bool>,
+    /// 排完版以后要把 [`Widget::reveal_area`] 滚到看得见。
+    reveal: bool,
 }
 
 impl Change {
@@ -39,6 +41,7 @@ impl Change {
         animate: false,
         access: false,
         focus: None,
+        reveal: false,
     };
     /// 自己画出来的样子变了。
     pub const PAINT: Change = Change {
@@ -63,6 +66,11 @@ impl Change {
     /// 要键盘焦点（描述里说这个输入框该有焦点）。
     pub const FOCUS: Change = Change {
         focus: Some(true),
+        ..Change::NONE
+    };
+    /// 自己里面有一块要露出来（[`Widget::reveal_area`]）。
+    pub const REVEAL: Change = Change {
+        reveal: true,
         ..Change::NONE
     };
     /// 有焦点的话交出去。
@@ -105,6 +113,10 @@ impl Change {
         self.focus
     }
 
+    pub(crate) fn reveals(self) -> bool {
+        self.reveal
+    }
+
     pub(crate) fn changes_access(self) -> bool {
         self.access
     }
@@ -120,6 +132,7 @@ impl std::ops::BitOr for Change {
             animate: self.animate || other.animate,
             access: self.access || other.access,
             focus: other.focus.or(self.focus),
+            reveal: self.reveal || other.reveal,
         }
     }
 }
@@ -224,6 +237,12 @@ pub enum Event {
     Dismiss,
     /// 自己要的剪贴板里的东西到了（[`EventCx::paste`]）。
     Pasted(Transfer),
+    /// 应用要在键盘这头打开右键菜单（[`crate::App::keyboard_menu`]）：`(x, y)` 是弹在哪（窗口里的物理像素）。
+    /// 从拿着焦点的控件往上交，第一个有右键菜单的接。
+    MenuKey {
+        x: f64,
+        y: f64,
+    },
     /// 拖着东西停在这里（`origin` 说是不是本程序自己拖出来的）：能放就 [`EventCx::accept_drop`] 并用掉这个事件。
     DragOver {
         x: f64,
@@ -427,8 +446,23 @@ pub trait Widget<S: 'static>: AsAny {
 
     /// 能用 Tab 挪到、拿键盘焦点。拿着焦点、焦点显出来时按空格、回车，先交 [`Event::Key`]，没用掉再交
     /// [`Event::Activate`]（和读屏软件按一下一样）。
+    /// 拿着焦点时从键盘打开的右键菜单弹在哪（窗口里的物理像素）：对着选中的那一项。`None` 是按自己的左上角。
+    fn menu_anchor(&self, _bounds: Rect, _scale: f32) -> Option<(f64, f64)> {
+        None
+    }
+
     fn focusable(&self) -> bool {
         false
+    }
+
+    /// 一出现就要露出自己里面的一块（打开时就停在某一处）；之后要的回 [`Change::REVEAL`]。
+    fn wants_reveal(&self) -> bool {
+        false
+    }
+
+    /// 要露出来的那一块（物理像素，窗口坐标）：排完版以后问，`bounds` 是自己的范围。
+    fn reveal_area(&self, _bounds: Rect) -> Option<Rect> {
+        None
     }
 
     /// 子孙里 `area` 这一块（物理像素，窗口坐标）要露出来（键盘把焦点挪到了它上面）：滚的控件滚到看得见它。

@@ -1,15 +1,14 @@
 use std::path::{Path, PathBuf};
 
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::path_suggestions_command;
 use crate::model::{
-    AddressEditingSession, AddressEditingSessionId, AddressSuggestionRequest, BrowserPaneId,
-    BrowserViewMode, Message, NavigationMode, PaneAddressBarTransition, PaneAddressEditingSession,
-    PathSuggestionDirection, ScrollbarRegion,
+    AddressEditingSession, AddressEditingSessionId, AddressOpening, AddressSuggestionRequest,
+    BrowserPaneId, BrowserViewMode, Message, NavigationMode, PaneAddressBarTransition,
+    PaneAddressEditingSession, PathSuggestionDirection,
 };
-use crate::ui_request::{ScrollArea, TextField, TextSelection, UiRequest};
 use bennu_theme::address_bar::{
     completed_path_text, typed_path, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,
 };
@@ -39,7 +38,7 @@ impl FileBrowser {
             .as_ref()
             .is_some_and(|editing| editing.pane_id == pane_id)
         {
-            return focus_address_input(pane_id);
+            return Task::none();
         }
 
         self.activate_pane(pane_id);
@@ -54,6 +53,7 @@ impl FileBrowser {
         self.address_editing = Some(PaneAddressEditingSession {
             pane_id,
             session: AddressEditingSession::new(session_id, &address_bar_directory),
+            opened: AddressOpening::WholePath,
         });
         self.address_bar_transition = Some(PaneAddressBarTransition::retarget(
             self.address_bar_transition.as_ref(),
@@ -63,7 +63,7 @@ impl FileBrowser {
             std::time::Instant::now(),
         ));
 
-        Task::batch([self.commit_rename_if_active(), focus_address_input(pane_id)])
+        self.commit_rename_if_active()
     }
 
     pub(super) fn update_address_draft(
@@ -268,7 +268,6 @@ impl FileBrowser {
         &mut self,
         direction: PathSuggestionDirection,
     ) -> Task<Message> {
-        let active_pane_id = self.active_pane_id();
         let Some((address_bar_directory, session)) = self.active_address_editing() else {
             return Task::none();
         };
@@ -292,12 +291,7 @@ impl FileBrowser {
 
         let draft = completed_path_text(&session.draft, &path);
         let request = session.replace_draft(draft, &address_bar_directory);
-        Task::batch([
-            path_suggestions_command(request),
-            Task::ui(UiRequest::MoveCursorToEnd(TextField::Address(
-                active_pane_id,
-            ))),
-        ])
+        path_suggestions_command(request)
     }
 
     pub(crate) fn address_suggestion_keyboard_is_active(&self) -> bool {
@@ -351,25 +345,6 @@ impl FileBrowser {
         }
         Task::none()
     }
-
-    pub(super) fn reveal_address_bar_current_segment(
-        &mut self,
-        pane_id: BrowserPaneId,
-    ) -> Task<Message> {
-        Task::ui(UiRequest::ScrollTo {
-            area: ScrollArea::Smooth(ScrollbarRegion::AddressBar(pane_id)),
-            x: Some(f32::MAX),
-            y: Some(0.0),
-        })
-        .chain(self.request_breadcrumb_drop_target_bounds_measurement())
-    }
-}
-
-fn focus_address_input(pane_id: BrowserPaneId) -> Task<Message> {
-    Task::ui(UiRequest::Focus {
-        field: TextField::Address(pane_id),
-        selection: TextSelection::All,
-    })
 }
 
 fn normalize_address_suggestion_selection(session: &mut AddressEditingSession) {

@@ -1,4 +1,4 @@
-use crate::task::{ask, ask_window, Task, UiTask};
+use crate::task::{ask, Task, UiTask};
 use bennu_ui_types::window;
 
 use super::FileBrowser;
@@ -7,7 +7,7 @@ use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, S
 use crate::tondo_windows::{
     SettingsWindow, SideWindow, TondoWindows, WindowsSnapshot, SETTINGS_WINDOW_KEY,
 };
-use crate::ui_request::{TextField, UiRequest, WindowRequest};
+use crate::ui_request::UiRequest;
 use bennu_state::{StoredWindowSize, WindowSizeStore};
 
 // 预览窗口机械（设置/尺寸档位常量/开关适配状态机/初始 chrome 计时）
@@ -15,11 +15,9 @@ use bennu_state::{StoredWindowSize, WindowSizeStore};
 // re-export 维持本模块与 windows/tests 的既有调用路径。
 pub(crate) use bennu_preview::engine::{
     default_preview_size, image_preview_size_from_dimensions, preview_content_size_from_window,
-    preview_size_matches, preview_window_size_for_content,
 };
 // 仅供 windows/tests 使用的尺寸档位纯函数（自引擎 re-export，保持测试
 // 既有调用路径）。
-use bennu_preview::engine::PreviewWindowIdentity;
 #[cfg(test)]
 pub(crate) use bennu_preview::engine::{
     animated_image_preview_size_from_dimensions, clamp_preview_size_to_minimum,
@@ -30,39 +28,23 @@ pub(crate) use bennu_preview::engine::{
 pub(super) const MAIN_WINDOW_INITIAL_WIDTH: f32 = 1180.0;
 pub(super) const MAIN_WINDOW_INITIAL_HEIGHT: f32 = 680.0;
 impl FileBrowser {
+    pub(crate) fn main_window_id(&self) -> window::Id {
+        self.main_window
+    }
+
     /// 窗口图标：跟着界面深浅（`sync_window_icons` 换 `window_icon_appearance`），所有窗口都给。
     pub(crate) fn window_icon(&self) -> Option<tondo::Image> {
         crate::app_icon::window_icon(self.window_icon_appearance)
     }
 }
 
-/// 预览窗口的宿主身份：app id 是 app-ui 进程属性。
-pub(crate) fn preview_window_identity() -> PreviewWindowIdentity {
-    PreviewWindowIdentity {
-        app_id: "bennu-preview".to_owned(),
-    }
-}
-
-fn read_field_focus(field: TextField) -> Task<bool> {
-    ask(|reply| UiRequest::ReadFieldFocus { field, reply })
-}
-
-fn search_input_focus_check_command(
-    request: crate::model::SearchInputFocusCheckRequest,
-) -> Task<Message> {
-    read_field_focus(TextField::Search)
-        .map(move |focused| Message::SearchInputFocusChecked(request, focused.into()))
-}
-
 impl FileBrowser {
-    pub(super) fn request_search_input_focus_check(
-        &mut self,
-        origin: crate::model::SearchInputFocusCheckOrigin,
-    ) -> Task<Message> {
-        let request = self
-            .search_history_interaction
-            .begin_input_focus_check(origin);
-        search_input_focus_check_command(request)
+    /// 搜索框拿到、丢了键盘焦点。最近搜索的那一列跟着出来、收起；按快捷键临时叫出来的搜索框丢了焦点就收掉。
+    pub(super) fn accept_search_input_focus(&mut self, focused: bool) {
+        self.search_history_interaction.focus_changed(focused);
+        if !focused {
+            self.summoned_search_box = false;
+        }
     }
 
     pub(super) fn open_settings(&mut self) -> Task<Message> {
@@ -150,7 +132,14 @@ impl FileBrowser {
             return Task::none();
         }
         let store = self.state_database.clone().map(WindowSizeStore::from);
-        ask_window(self.main_window, WindowRequest::ReadMonitorSize).then(move |screen| {
+        ask(UiRequest::ReadScreen).then(move |screen| {
+            let screen = screen.map(|screen| {
+                let scale = screen.scale as f32;
+                (
+                    screen.pixels.0 as f32 / scale,
+                    screen.pixels.1 as f32 / scale,
+                )
+            });
             Task::perform(
                 crate::commands::read_window_sizes(store.clone(), SETTINGS_WINDOW_KEY),
                 move |remembered| Message::SettingsWindowPlaced { screen, remembered },
@@ -311,7 +300,7 @@ impl FileBrowser {
     /// 宿主在预览窗口关闭时补引擎不持有的簿记：焦点收尾。窗口里的内容正是侧边面板要显示的
     /// 那个时内容还给面板，不清空重读（见 `panel_takes_back_window_session`）。
     pub(super) fn close_preview_window(&mut self) -> Task<Message> {
-        let (closed_window, command) = if self.panel_takes_back_window_session() {
+        let closed_window = if self.panel_takes_back_window_session() {
             self.preview_engine.hand_session_to_panel()
         } else {
             self.preview_engine.close_preview_window()
@@ -319,11 +308,10 @@ impl FileBrowser {
         if let Some(window) = closed_window {
             self.clear_closed_window_focus(window);
         }
-        crate::task::Task::preview(command.map(Message::Preview))
+        Task::none()
     }
 
     pub(super) fn clear_closed_window_focus(&mut self, window: window::Id) {
-        self.maximized_windows.remove(&window);
         if self.focused_window == window {
             self.focused_window = self.main_window;
         }
@@ -338,20 +326,13 @@ impl FileBrowser {
         self.preview_engine.note_window_focused(window);
         if window == self.main_window {
             self.note_git_focus_returned();
-            self.request_search_input_focus_check(
-                crate::model::SearchInputFocusCheckOrigin::MainWindowFocused,
-            )
-        } else {
-            Task::none()
         }
+        Task::none()
     }
 
     pub(super) fn handle_window_unfocused(&mut self, window: window::Id) -> Task<Message> {
         if self.system_focused_window == Some(window) {
             self.system_focused_window = None;
-        }
-        if window == self.main_window {
-            self.search_history_interaction.reset();
         }
         if self.preview_engine.should_close_unfocused_window(window) {
             self.close_preview_window()
@@ -610,8 +591,8 @@ impl FileBrowser {
         let height = size.height.max(1.0);
         self.main_window_width = width;
         self.main_window_height = height;
+        self.clamp_visible_pane_viewports();
         Task::batch([
-            self.clamp_visible_pane_viewports(),
             self.request_breadcrumb_drop_target_bounds_measurement(),
             self.schedule_thumbnail_refresh(),
         ])
@@ -630,32 +611,7 @@ impl FileBrowser {
                 width,
                 height,
             );
-            if let Some(pending_size) = preview_engine.pending_preview_resize {
-                if preview_size_matches(resized_size, pending_size) {
-                    preview_engine.pending_preview_resize = None;
-                    preview_engine.preview_size = resized_size;
-                } else {
-                    tracing::debug!(
-                        target: "app_ui::preview",
-                        window = ?window,
-                        actual_width = resized_size.width,
-                        actual_height = resized_size.height,
-                        pending_width = pending_size.width,
-                        pending_height = pending_size.height,
-                        "preview resize still pending"
-                    );
-                    let size = preview_window_size_for_content(pending_size);
-                    return Task::window(
-                        window,
-                        WindowRequest::Resize {
-                            width: size.width,
-                            height: size.height,
-                        },
-                    );
-                }
-            } else {
-                preview_engine.preview_size = resized_size;
-            }
+            preview_engine.preview_size = resized_size;
             preview_engine.refresh_preview_window_bottom_controls();
             tracing::debug!(
                 target: "app_ui::preview",

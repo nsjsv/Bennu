@@ -18,7 +18,7 @@ use file_core::{ArchivePathIdentity, FileKind, ScanOptions};
 use bennu_preview::commands::preview::image_preview_dimensions_command;
 use bennu_preview::engine::{
     default_preview_size, preview_content_size_from_window, preview_size_matches, PreviewEngine,
-    PreviewEngineConfig, PreviewLoadSurface, PreviewWindowIdentity,
+    PreviewEngineConfig, PreviewLoadSurface,
 };
 use bennu_preview::image_preview_viewport::ImageViewports;
 use bennu_preview::preview::{PreviewState, PreviewWindowProfile};
@@ -35,9 +35,6 @@ mod settings;
 pub(crate) use content::{handle_preview_message, handle_window_resized};
 use settings::load_preview_preferences;
 
-/// 预览窗的 WM 身份：沿用 portal 窗口家族的 bennu-filechooser 前缀
-/// （app-ui 侧对应物是 bennu-preview）。
-const PORTAL_PREVIEW_WINDOW_APP_ID: &str = "bennu-filechooser-preview";
 /// 对话框只提供这两种播完模式：它是拿来选文件的，连播用处不大（用户定的）。
 pub(crate) const DIALOG_AUDIO_END_ACTIONS: [MediaEndAction; 2] =
     [MediaEndAction::Stop, MediaEndAction::Repeat];
@@ -74,9 +71,6 @@ impl PreviewHost {
         let mut engine = PreviewEngine::new(
             Self::engine_config(&preferences),
             default_preview_size(PreviewWindowProfile::Regular),
-            PreviewWindowIdentity {
-                app_id: PORTAL_PREVIEW_WINDOW_APP_ID.to_owned(),
-            },
         );
         let preview_window_pointer = PointerPosition::default();
         engine.share_pointer_motion(preview_window_pointer.motion());
@@ -178,22 +172,18 @@ impl PreviewHost {
     /// 窗已亡时 gain_focus 是 no-op）。域内主动关闭与外部关窗（X）共用
     /// 此路径。
     pub(crate) fn close_preview_session(&mut self) -> Task<PreviewMessage> {
-        let (closed_window, command) = self.engine.close_preview_window();
-        let command = Task::preview(command);
+        let closed_window = self.engine.close_preview_window();
         let request_window = self.engine.owner_window.take();
         let Some(closed) = closed_window else {
-            return command;
+            return Task::none();
         };
         if self.focused_window == Some(closed) {
             self.focused_window = None;
         }
         // 关闭后焦点回请求窗（design：预览窗关闭后焦点回到选择窗）。
         match request_window {
-            Some(request) => command.chain(crate::task::window(
-                request,
-                crate::task::WindowAction::GainFocus,
-            )),
-            None => command,
+            Some(request) => crate::task::window(request, crate::task::WindowAction::GainFocus),
+            None => Task::none(),
         }
     }
 

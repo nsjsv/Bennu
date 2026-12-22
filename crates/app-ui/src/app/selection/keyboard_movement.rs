@@ -2,18 +2,16 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::task::Task;
 use file_core::type_ahead;
-use crate::task::{Task, UiTask};
 
 use super::super::{FileBrowser, PendingKeyboardColumnFocus};
 use super::RangeSource;
 use crate::icon_grid_geometry::IconGridDirection;
 use crate::icon_grid_layout::IconGridJump;
 use crate::list_view::LIST_HEADER_HEIGHT;
-use crate::model::{BrowserViewMode, ExpandedDirectoryStatus, Message, ScrollbarRegion};
+use crate::model::{AddressOpening, BrowserViewMode, ExpandedDirectoryStatus, Message};
 use crate::shortcuts::{MoveExtent, MoveStep, SelectionMove};
-use crate::ui_request::{ScrollArea, TextField, UiRequest};
-use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 /// 列表和多栏里沿一条直线序列移动：往前 / 往后几项，或到头到尾。
 #[derive(Debug, Clone, Copy)]
@@ -176,13 +174,11 @@ impl FileBrowser {
         if self.address_editing.is_none() {
             return begin;
         }
-        let draft = self.update_address_draft(pane_id, first.to_string());
-        Task::batch([
-            begin.chain(Task::ui(UiRequest::MoveCursorToEnd(
-                TextField::Address(pane_id),
-            ))),
-            draft,
-        ])
+        self.address_editing
+            .as_mut()
+            .expect("上面刚看过在编辑")
+            .opened = AddressOpening::Typed;
+        Task::batch([begin, self.update_address_draft(pane_id, first.to_string())])
     }
 
     /// vim 的 n / N：从当前项往后 / 往前找下一个匹配上一次跳转的词的项。
@@ -317,10 +313,7 @@ impl FileBrowser {
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;
-        Task::batch([
-            self.schedule_selected_metadata_for_all_panes(),
-            self.reveal_keyboard_selection(&target),
-        ])
+        self.schedule_selected_metadata_for_all_panes()
     }
 
     fn move_file_selection_to_parent_column(&mut self) -> Task<Message> {
@@ -338,8 +331,7 @@ impl FileBrowser {
 
         self.column_return_targets
             .insert(parent.clone(), selected.clone());
-        let scroll_task = self.select_path_from_keyboard(parent.clone());
-        Task::batch([scroll_task, self.focus_column_containing_path(&parent)])
+        self.select_path_from_keyboard(parent)
     }
 
     fn move_file_selection_to_child_column(&mut self) -> Task<Message> {
@@ -440,88 +432,7 @@ impl FileBrowser {
         self.drag_selection_anchor = None;
         self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;
-        Task::batch([
-            self.schedule_selected_metadata_for_all_panes(),
-            self.reveal_keyboard_selection(&path),
-        ])
-    }
-
-    fn reveal_keyboard_selection(&self, path: &Path) -> Task<Message> {
-        let Some((region, scroll_delta)) = self.keyboard_selection_scroll(path) else {
-            return Task::none();
-        };
-        if scroll_delta.abs() <= f32::EPSILON {
-            return Task::none();
-        }
-        Task::ui(UiRequest::ScrollBy {
-            area: ScrollArea::Smooth(region),
-            x: 0.0,
-            y: scroll_delta,
-        })
-    }
-
-    fn keyboard_selection_scroll(&self, path: &Path) -> Option<(ScrollbarRegion, f32)> {
-        let pane_id = self.active_pane_id();
-        Some(match self.tab().view_mode() {
-            BrowserViewMode::Icons => {
-                let pane = self.pane_view(pane_id)?;
-                let viewport = pane.icon_grid_viewport;
-                let layout = self.icon_grid_layout_for_pane(pane);
-                (
-                    ScrollbarRegion::PaneIcons(pane_id),
-                    layout.scroll_delta_to_reveal(viewport, path),
-                )
-            }
-            BrowserViewMode::List => {
-                let viewport = self.pane().list_viewport?;
-                let geometry =
-                    crate::list_view::ListGeometry::for_level(self.user_config.list_view_density);
-                // 键盘跟随与列表渲染消费同一合并行流(含占位/状态行),
-                // 占位行在选中项上方时不漏算位移。
-                let pane = self.pane_view(pane_id)?;
-                let (item_offset, item_height) = crate::transfer_placeholder_view::list_row_layout(
-                    self,
-                    pane,
-                    geometry.row_height,
-                )
-                .vertical_bounds(pane, path, LIST_HEADER_HEIGHT)?;
-                (
-                    ScrollbarRegion::PaneList(pane_id),
-                    vertical_scroll_delta_to_reveal(
-                        viewport.offset_y,
-                        viewport.height,
-                        item_offset,
-                        item_height,
-                    ),
-                )
-            }
-            BrowserViewMode::Columns => {
-                let directory = self.entry_parent_directory(path);
-                let viewport = self.pane().column_viewports.get(&directory)?;
-                // 多栏渲染的是占位合入后的合并序列,行偏移按同一序列推算。
-                let pane = self.pane_view(pane_id)?;
-                let geometry = crate::three_column_view::ColumnGeometry::for_level(
-                    self.user_config.columns_view_density,
-                );
-                let item_offset = geometry.entries_top_padding
-                    + crate::transfer_placeholder_view::column_transfer_item_offset(
-                        self,
-                        pane,
-                        &directory,
-                        path,
-                        geometry.entry_scroll_height,
-                    )?;
-                (
-                    ScrollbarRegion::Column { pane_id, directory },
-                    vertical_scroll_delta_to_reveal(
-                        viewport.offset_y,
-                        viewport.height,
-                        item_offset,
-                        geometry.entry_height,
-                    ),
-                )
-            }
-        })
+        self.schedule_selected_metadata_for_all_panes()
     }
 }
 

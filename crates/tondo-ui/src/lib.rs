@@ -95,7 +95,7 @@ pub use element::{Element, Key};
 pub use glow::{Parking, Spot};
 pub use handle::Handle;
 pub use labels::Labels;
-pub use markdown::markdown;
+pub use markdown::{markdown, marked_markdown};
 pub use runtime::{FrameStats, Runtime};
 pub use selection::Selection;
 pub use subscription::Subscription;
@@ -190,6 +190,9 @@ pub enum ClipboardRead {
     Clipboard,
     /// 主选区：选中的字，中键粘贴的那一个。
     Primary,
+    /// Ctrl+V 那一个里的原样字节：这几个 MIME 里排在最前面、对方也给了的那一种。读到了交给
+    /// [`App::pasted_format`]。
+    Format(&'static [&'static str]),
 }
 
 use std::time::Instant;
@@ -305,8 +308,29 @@ pub trait App: Sized + 'static {
         None
     }
 
+    /// 应用要在窗口 `window` 里从键盘打开右键菜单时返回一次真（自己定哪个键打开它），框架每处理完一件事问
+    /// 一次：拿着焦点的控件外面包着的右键菜单对着选中的那一项弹出。
+    /// 要不要把键盘交给这个窗口里标着 [`Element::keyboard_target`] 的控件（内容刚出现、盖着它的条刚关掉）。
+    /// 答了「要」应用就不再报；窗口里没有这样的控件时什么也不做。
+    fn take_keyboard(&mut self, _window: WindowId) -> bool {
+        false
+    }
+
+    fn keyboard_menu(&mut self, _window: WindowId) -> bool {
+        false
+    }
+
     /// 应用要读的剪贴板（[`App::clipboard_read`]）读到了；里面不是字时是 `None`。框架接着重新描述。
     fn pasted(&mut self, _window: WindowId, _text: Option<String>) {}
+
+    /// 按格式名读的剪贴板（[`ClipboardRead::Format`]）读到了：格式名和字节；剪贴板里一种都没有是
+    /// `Ok(None)`。框架接着重新描述。
+    fn pasted_format(
+        &mut self,
+        _window: WindowId,
+        _read: Result<Option<(String, Vec<u8>)>, String>,
+    ) {
+    }
 
     /// 编号 `id` 的令牌到了（要不到是 `None`，照样开）：放进新程序的环境变量 `XDG_ACTIVATION_TOKEN` 和
     /// `DESKTOP_STARTUP_ID`，它的窗口凭它拿到焦点。框架接着重新描述。

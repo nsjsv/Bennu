@@ -7,7 +7,6 @@
 use std::path::PathBuf;
 
 use crate::task::Task;
-use bennu_ui_types::widget::Id as WidgetId;
 use tokio_util::sync::CancellationToken;
 
 use crate::commands::document_preview::{prepare_document_command, render_document_page_command};
@@ -61,7 +60,6 @@ impl super::PreviewEngine {
         &mut self,
         outcome: DocumentPrepareOutcome,
         layout_size: PreviewSize,
-        scroll_region_id: WidgetId,
     ) -> Task<PreviewMessage> {
         let key = outcome.key().clone();
         let is_current = self
@@ -101,7 +99,6 @@ impl super::PreviewEngine {
                 self.preview = Some(PreviewState::Ready(PreviewContent::PagedDocument(
                     Box::new(document),
                 )));
-                let reset_scroll = crate::task::scroll_to(scroll_region_id, 0.0, 0.0);
                 // 独立窗口一打开键盘就归文档（缩放、翻页键）；面板点一下才归它。
                 let focus =
                     if self.preview_load_surface == super::PreviewLoadSurface::StandaloneWindow {
@@ -109,10 +106,7 @@ impl super::PreviewEngine {
                     } else {
                         Task::none()
                     };
-                Task::batch([
-                    reset_scroll.chain(self.schedule_document_page_renders()),
-                    focus,
-                ])
+                Task::batch([self.schedule_document_page_renders(), focus])
             }
             DocumentPrepareOutcome::Failed(_, error) => {
                 self.text_preview_document = None;
@@ -166,28 +160,23 @@ impl super::PreviewEngine {
         Some(self.schedule_document_page_renders())
     }
 
-    pub fn resize_document_preview(&mut self, scroll_region_id: WidgetId) -> Task<PreviewMessage> {
+    pub fn resize_document_preview(&mut self) -> Task<PreviewMessage> {
         let preview_size = self.preview_size;
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
-        let offset = match document.resize(preview_size.width, preview_size.height) {
-            Ok(offset) => offset,
-            Err(error) => {
-                document.cancel();
-                self.preview = Some(PreviewState::Error(error));
-                return Task::none();
-            }
-        };
-        let scroll = crate::task::scroll_to(scroll_region_id, 0.0, offset);
-        Task::batch([scroll, self.schedule_document_page_renders()])
+        if let Err(error) = document.resize(preview_size.width, preview_size.height) {
+            document.cancel();
+            self.preview = Some(PreviewState::Error(error));
+            return Task::none();
+        }
+        self.schedule_document_page_renders()
     }
 
     /// 缩放：看着的地方不跑，放大后横向滚到正中。
     pub fn zoom_document_preview(
         &mut self,
         zoom: DocumentZoom,
-        scroll_region_id: WidgetId,
     ) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
@@ -197,33 +186,24 @@ impl super::PreviewEngine {
             DocumentZoom::Out => document.zoom() / DOCUMENT_ZOOM_STEP,
             DocumentZoom::FitWidth => 1.0,
         };
-        let offset = match document.set_zoom(target) {
-            Ok(offset) => offset,
-            Err(error) => {
-                document.cancel();
-                self.preview = Some(PreviewState::Error(error));
-                return Task::none();
-            }
-        };
-        let scroll = crate::task::scroll_to(
-            scroll_region_id,
-            document.centered_horizontal_offset(),
-            offset,
-        );
-        Task::batch([scroll, self.schedule_document_page_renders()])
+        if let Err(error) = document.set_zoom(target) {
+            document.cancel();
+            self.preview = Some(PreviewState::Error(error));
+            return Task::none();
+        }
+        self.schedule_document_page_renders()
     }
 
     /// PageUp/PageDown/Home/End：滚到目标页页头，横向位置不动。
     pub fn turn_document_page(
         &mut self,
         turn: DocumentPageTurn,
-        scroll_region_id: WidgetId,
     ) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
         let page = document.page_after_turn(turn);
-        self.scroll_document_to_page(page, scroll_region_id)
+        self.scroll_document_to_page(page)
     }
 
     pub fn edit_document_page_number(&mut self, draft: String) -> Task<PreviewMessage> {
@@ -234,30 +214,25 @@ impl super::PreviewEngine {
     }
 
     /// 页码框回车：跳过去，框里回到显示当前页。
-    pub fn submit_document_page_number(
-        &mut self,
-        scroll_region_id: WidgetId,
-    ) -> Task<PreviewMessage> {
+    pub fn submit_document_page_number(&mut self) -> Task<PreviewMessage> {
         let Some(page) = self
             .active_document_preview_mut()
             .and_then(PagedDocumentPreview::take_page_number)
         else {
             return Task::none();
         };
-        self.scroll_document_to_page(page, scroll_region_id)
+        self.scroll_document_to_page(page)
     }
 
     fn scroll_document_to_page(
         &mut self,
         page: usize,
-        scroll_region_id: WidgetId,
     ) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
-        let offset = document.scroll_to_page(page);
-        let scroll = crate::task::scroll_to(scroll_region_id, document.horizontal_offset(), offset);
-        Task::batch([scroll, self.schedule_document_page_renders()])
+        document.scroll_to_page(page);
+        self.schedule_document_page_renders()
     }
 
     pub(crate) fn cancel_document_preview(&mut self) {

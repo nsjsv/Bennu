@@ -68,7 +68,7 @@ impl<S: 'static> TextInput<S> {
             Transfer::Text(text) => text.clone(),
             Transfer::Files(files) => files.join("\n"),
             // 粘贴、接住时只要文字和文件（`TAKES`），平台不会交图片过来。
-            Transfer::Image { .. } => return,
+            Transfer::Image { .. } | Transfer::Formats(_) => return,
         };
         let text = match self.lines {
             Lines::Single => text.replace(['\r', '\n'], " "),

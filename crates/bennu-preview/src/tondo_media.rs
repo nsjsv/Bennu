@@ -275,14 +275,14 @@ pub(crate) fn audio_window<H: PreviewHost>(
             .height(fill())
             .into()
     };
-    gestures(
+    let keys = gestures(
         container(body)
             .padding(WINDOW_PADDING)
             .width(fill())
             .height(fill()),
     )
-    .on_key(media_key_action)
-    .into()
+    .on_key(media_key_action);
+    Element::from(keys).keyboard_target()
 }
 
 /// 封面按比例放；没有封面（或者还在换）只占一个音符的地方。
@@ -488,7 +488,7 @@ pub(crate) fn video_dock<H: PreviewHost>(
             host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
         })
         .on_key(media_key_action);
-    let screen = container(frame)
+    let screen = container(Element::from(frame).keyboard_target())
         .width(fill())
         .height(Length::Shrink)
         .max_height(height * MAX_VIDEO_UPSCALE);
@@ -574,6 +574,7 @@ pub(crate) fn video_window<H: PreviewHost>(
             host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
         })
         .on_key(media_key_action);
+    let screen = Element::from(screen).keyboard_target();
     // 画面四周是黑的（照 QuickTime），窗口比画面宽、高时不露出一圈灰。
     let screen = container(screen)
         .background(Tone::Backstage)
@@ -807,9 +808,9 @@ fn media_stack<H: PreviewHost>(
         .gap(MEDIA_GAP)
         .align(Align::Center)
         .width(fill());
-    gestures(container(stack).center().width(fill()).height(fill()))
-        .on_key(media_key_action)
-        .into()
+    let keys =
+        gestures(container(stack).center().width(fill()).height(fill())).on_key(media_key_action);
+    Element::from(keys).keyboard_target()
 }
 
 fn media_key_action<H: PreviewHost>(input: &KeyInput) -> Option<KeyAction<H>> {

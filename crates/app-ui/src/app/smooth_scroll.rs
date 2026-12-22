@@ -1,6 +1,3 @@
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
 
 use crate::task::Task;
 use bennu_ui_types::mouse;
@@ -16,9 +13,7 @@ impl FileBrowser {
         region: ScrollbarRegion,
         delta: mouse::ScrollDelta,
     ) -> Task<Message> {
-        let Some(target) = view_density_target(&region) else {
-            return Task::none();
-        };
+        let target = view_density_target(&region);
         let Some(step) = view_density_step_from_wheel(delta) else {
             return Task::none();
         };
@@ -54,35 +49,11 @@ impl FileBrowser {
         }
         *density = changed;
         // 换档改变可见范围，三种视图统一重新调度可见缩略图。
+        self.clamp_visible_pane_viewports();
         Task::batch([
             self.persist_user_preferences_command(),
-            self.clamp_visible_pane_viewports(),
             self.schedule_thumbnail_refresh(),
         ])
-    }
-}
-
-pub(crate) fn smooth_scroll_id(region: &ScrollbarRegion) -> bennu_ui_types::widget::Id {
-    match region {
-        ScrollbarRegion::AddressBar(pane_id) => {
-            bennu_ui_types::widget::Id::from(format!("address-bar-{}", pane_id.key()))
-        }
-        ScrollbarRegion::TabStrip(pane_id) => {
-            bennu_ui_types::widget::Id::from(format!("tab-strip-{}", pane_id.key()))
-        }
-        ScrollbarRegion::PaneList(pane_id) => {
-            bennu_ui_types::widget::Id::from(format!("pane-list-{}", pane_id.key()))
-        }
-        ScrollbarRegion::PaneIcons(pane_id) => {
-            bennu_ui_types::widget::Id::from(format!("pane-icons-{}", pane_id.key()))
-        }
-        ScrollbarRegion::ColumnBrowser(pane_id) => {
-            bennu_ui_types::widget::Id::from(format!("column-browser-{}", pane_id.key()))
-        }
-        ScrollbarRegion::Column { pane_id, directory } => bennu_ui_types::widget::Id::from(
-            format!("column-scroll-{}-{}", pane_id.key(), path_hash(directory)),
-        ),
-        ScrollbarRegion::PreviewDocument => bennu_ui_types::widget::Id::new("preview-document"),
     }
 }
 
@@ -94,14 +65,11 @@ enum ViewDensityTarget {
     Icons,
 }
 
-fn view_density_target(region: &ScrollbarRegion) -> Option<ViewDensityTarget> {
+fn view_density_target(region: &ScrollbarRegion) -> ViewDensityTarget {
     match region {
-        ScrollbarRegion::PaneList(_) => Some(ViewDensityTarget::List),
-        ScrollbarRegion::PaneIcons(_) => Some(ViewDensityTarget::Icons),
-        ScrollbarRegion::Column { .. } | ScrollbarRegion::ColumnBrowser(_) => {
-            Some(ViewDensityTarget::Columns)
-        }
-        _ => None,
+        ScrollbarRegion::PaneList(_) => ViewDensityTarget::List,
+        ScrollbarRegion::PaneIcons(_) => ViewDensityTarget::Icons,
+        ScrollbarRegion::ColumnBrowser(_) => ViewDensityTarget::Columns,
     }
 }
 
@@ -125,19 +93,6 @@ fn view_density_step_from_wheel(
     } else {
         None
     }
-}
-
-pub(crate) fn path_hash(path: &Path) -> String {
-    let mut hasher = blake3::Hasher::new();
-    #[cfg(unix)]
-    {
-        hasher.update(path.as_os_str().as_bytes());
-    }
-    #[cfg(not(unix))]
-    {
-        hasher.update(path.to_string_lossy().as_bytes());
-    }
-    hasher.finalize().to_hex().to_string()
 }
 
 #[cfg(test)]

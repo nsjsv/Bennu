@@ -76,35 +76,6 @@ fn choosing_a_text_size_scales_the_interface_at_once_and_is_saved() {
     );
 }
 
-/// 合成器报的拖放位置是窗口表面坐标；界面放大后要换成布局坐标，落点才对得上量出来的位置。
-#[test]
-fn native_drop_positions_follow_the_interface_scale() {
-    use desktop_linux::{
-        WaylandDndDropOrigin, WaylandDndDropPosition, WaylandFileDropTargetEvent,
-        WaylandFileDropTargetSessionId,
-    };
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.select_text_size(18));
-
-    drop(
-        browser.accept_wayland_target_event(WaylandFileDropTargetEvent::Entered {
-            target_session_id: WaylandFileDropTargetSessionId::unique(),
-            origin: WaylandDndDropOrigin::External,
-            position: WaylandDndDropPosition { x: 180.0, y: 90.0 },
-        }),
-    );
-
-    let position = browser
-        .file_drop_session
-        .as_ref()
-        .and_then(|session| session.position)
-        .expect("drop position");
-    let scale = 18.0 / 13.0;
-    assert!((position.x - 180.0 / scale).abs() < 0.001, "{position:?}");
-    assert!((position.y - 90.0 / scale).abs() < 0.001, "{position:?}");
-}
-
 /// 主窗口的大小只认排版报出来的（按此刻的界面缩放）：启动时窗口先按默认字号开，读到设置
 /// 换成大字号后，晚到的 Resized 事件还是按默认字号折算的，用它会让栏宽一直偏大、一页摆不下。
 #[test]

@@ -64,10 +64,10 @@ fn shown_pixel_width(engine: &PreviewEngine) -> u32 {
 #[test]
 fn actual_size_follows_the_display_scale_and_toggles_back_to_fit() {
     let mut engine = engine();
-    drop(engine.accept_preview_display(Some(DisplayMetrics {
+    engine.accept_preview_display(Some(DisplayMetrics {
         pixels: bennu_ui_types::Size::new(2560, 1600),
         scale_factor: 2.0,
-    })));
+    }));
     screen_sized_photo(&mut engine);
 
     // 适应窗口 800 宽、两倍缩放：3200 像素的 1:1 是 2 倍。

@@ -3,13 +3,12 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};
 use crate::model::Message;
 use crate::right_dock::DockPanel;
-use crate::ui_request::{ScrollArea, UiRequest};
 
 #[derive(Debug, Clone)]
 pub(crate) enum FolderTreeMessage {
@@ -58,7 +57,7 @@ impl FileBrowser {
     }
 
     /// `update` 出口：面板没显示就丢掉整棵树；显示着就按当前目录定根、展开到它、隐藏文件开关
-    /// 换了重列，当前目录那一行出来后滚到它。
+    /// 换了重列。
     pub(super) fn sync_folder_tree(&mut self) -> Task<Message> {
         if !self.right_dock.layout().shows(DockPanel::FolderTree) {
             self.folder_tree = None;
@@ -91,17 +90,7 @@ impl FileBrowser {
         if let Some(directory) = followed.filter(|directory| tree.current() != Some(directory)) {
             requests.extend(tree.follow(&directory));
         }
-        let scroll = tree
-            .take_reveal()
-            .and_then(|row| tree.scroll_target_for_row(row))
-            .map(|y| {
-                Task::ui(UiRequest::ScrollTo {
-                    area: ScrollArea::FolderTree,
-                    x: Some(0.0),
-                    y: Some(y),
-                })
-            });
-        Task::batch(requests.into_iter().map(list_folders).chain(scroll))
+        Task::batch(requests.into_iter().map(list_folders))
     }
 
     /// 窗格同一套目录监视报来的变化：树看着这个文件夹时按它重列这一层。

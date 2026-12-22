@@ -38,6 +38,7 @@ impl<S: 'static> Tree<S> {
             }
             return self.create(element, parent, app);
         };
+        self.node_mut(id).keyboard_target = element.keyboard_target;
         let mut widget = self.take_widget(id);
         let change = widget.merge(element.widget);
         let children = widget.children(app);
@@ -55,6 +56,7 @@ impl<S: 'static> Tree<S> {
         let node = Node {
             widget: Some(element.widget),
             key: element.key,
+            keyboard_target: element.keyboard_target,
             parent,
             children: Vec::new(),
             origin: (0.0, 0.0),
@@ -95,6 +97,9 @@ impl<S: 'static> Tree<S> {
         self.start_animating(id);
         if self.widget(id).wants_focus() {
             self.focus_requests.push((id, true));
+        }
+        if self.widget(id).wants_reveal() {
+            self.reveal_requests.push(id);
         }
         if let Some(parent) = parent {
             self.mark_layout(parent);

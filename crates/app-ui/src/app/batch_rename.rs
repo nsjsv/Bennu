@@ -1,4 +1,4 @@
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -7,7 +7,6 @@ use crate::model::{
     same_parent, BatchRenameMessage, BatchRenameSource, BatchRenameSourceNameError,
     BatchRenameState, BrowserLocation, Message,
 };
-use crate::ui_request::{TextField, TextSelection, UiRequest};
 use file_operations::QueuedFileOperation;
 
 impl FileBrowser {
@@ -81,25 +80,9 @@ impl FileBrowser {
     }
 
     fn start_batch_rename_preview_name_edit(&mut self, source: PathBuf) -> Task<Message> {
-        let has_row = self
-            .batch_rename
-            .as_ref()
-            .and_then(|state| state.preview_target_name_for_source(&source))
-            .is_some();
-        let update = self.update_batch_rename(|state| {
-            state.apply_update(BatchRenameMessage::PreviewNameEditStarted(source.clone()))
-        });
-        if !has_row {
-            return update;
-        }
-
-        Task::batch([
-            update,
-            Task::ui(UiRequest::Focus {
-                field: TextField::BatchRenameName(source),
-                selection: TextSelection::All,
-            }),
-        ])
+        self.update_batch_rename(|state| {
+            state.apply_update(BatchRenameMessage::PreviewNameEditStarted(source))
+        })
     }
 
     fn batch_rename_existing_paths(&self, selected_paths: &[PathBuf]) -> HashSet<PathBuf> {

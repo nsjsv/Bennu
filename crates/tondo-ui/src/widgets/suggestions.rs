@@ -23,6 +23,7 @@ const SHADOW_SIGMA: f32 = 12.0;
 const SHADOW_OFFSET: f32 = 4.0;
 
 type PickAction<S> = Rc<dyn Fn(&mut S, usize)>;
+type FooterAction<S> = Rc<dyn Fn(&mut S)>;
 
 pub struct Suggestions<S: 'static> {
     /// 新描述带来的输入框，交给树以后就空了。
@@ -32,6 +33,10 @@ pub struct Suggestions<S: 'static> {
     rows: Rc<[String]>,
     chosen: Option<usize>,
     on_pick: Option<PickAction<S>>,
+    /// 条目右边拿掉它的叉：读屏软件念它叫什么、点了做什么。
+    remove: Option<(Rc<str>, PickAction<S>)>,
+    /// 末尾那一条：不是建议，是对整列做的事（全部清掉）。
+    footer: Option<(Rc<str>, FooterAction<S>)>,
 }
 
 /// 给输入框 `field` 下面挂一列建议 `rows`；没有建议时什么都不挂。
@@ -45,6 +50,8 @@ pub fn suggestions<S: 'static>(
         rows: rows.into_iter().map(Into::into).collect(),
         chosen: None,
         on_pick: None,
+        remove: None,
+        footer: None,
     }
 }
 
@@ -61,10 +68,31 @@ impl<S: 'static> Suggestions<S> {
         self
     }
 
+    /// 每一条右边带一个叉，点叉交回是第几条。
+    pub fn on_remove(
+        mut self,
+        label: impl Into<Rc<str>>,
+        action: impl Fn(&mut S, usize) + 'static,
+    ) -> Self {
+        self.remove = Some((label.into(), Rc::new(action)));
+        self
+    }
+
+    /// 列的末尾再接一条，点它做 `action`。
+    pub fn footer(mut self, label: impl Into<Rc<str>>, action: impl Fn(&mut S) + 'static) -> Self {
+        self.footer = Some((label.into(), Rc::new(action)));
+        self
+    }
+
     fn list(&self) -> Option<Element<S>> {
         (!self.rows.is_empty()).then(|| {
+            let footer = self.footer.as_ref().map(|(label, _)| label.to_string());
             Element::new(SuggestionList {
-                rows: Rc::clone(&self.rows),
+                rows: self.rows.iter().cloned().chain(footer).collect(),
+                entries: self.rows.len(),
+                remove: self.remove.clone(),
+                footer: self.footer.clone(),
+                cross: None,
                 chosen: self.chosen,
                 on_pick: self.on_pick.clone(),
                 shaped: None,
@@ -87,6 +115,8 @@ impl<S: 'static> Widget<S> for Suggestions<S> {
         self.rows = incoming.rows;
         self.chosen = incoming.chosen;
         self.on_pick = incoming.on_pick;
+        self.remove = incoming.remove;
+        self.footer = incoming.footer;
         // 输入框、那一列都是子控件，各自看换了什么；自己不画。
         Change::NONE
     }
@@ -117,9 +147,16 @@ crate::into_element!(generic Suggestions);
 
 /// 那一列本身：圆角的浮起一块，一行一条，自己画（几条建议不值得每条一个控件）。
 pub(crate) struct SuggestionList<S> {
+    /// 画出来的每一条：建议，末尾可能还有一条脚注。
     rows: Rc<[String]>,
+    /// 前面几条是建议。
+    entries: usize,
     chosen: Option<usize>,
     on_pick: Option<PickAction<S>>,
+    remove: Option<(Rc<str>, PickAction<S>)>,
+    footer: Option<(Rc<str>, FooterAction<S>)>,
+    /// 排好的叉。
+    cross: Option<TextLine>,
     /// 排好的每一条（按字号）。
     shaped: Option<(f32, Vec<TextLine>)>,
     /// 上次排出来多宽、行的圆角（物理像素）。
@@ -145,6 +182,43 @@ impl<S: 'static> SuggestionList<S> {
             self.width - 2 * px(PADDING),
             px(PADDING + (index + 1) as f32 * ROW_HEIGHT) - top,
         )
+    }
+
+    /// 第 `index` 条右边叉占的那一块；没有叉是 `None`。
+    fn cross_area(&self, index: usize, scale: f32) -> Option<Rect> {
+        let row = self.row(index, scale);
+        let side = row.height.min(row.width);
+        (self.remove.is_some() && index < self.entries)
+            .then(|| Rect::new(row.x + row.width - side, row.y, side, row.height))
+    }
+
+    /// 在 `at`（窗口坐标）按下第 `row` 条：叉拿掉它，脚注做它的事，别处挑它。
+    fn press(&self, row: usize, at: (f64, f64), cx: &mut EventCx<'_, S>) {
+        let bounds = cx.bounds();
+        let on_cross = self
+            .cross_area(row, cx.scale())
+            .is_some_and(|area| area.translate(bounds.x, bounds.y).contains(at.0, at.1));
+        match (&self.remove, on_cross) {
+            (Some((_, remove)), true) => {
+                let remove = Rc::clone(remove);
+                cx.update(move |app| remove(app, row));
+            }
+            _ => self.choose(row, cx),
+        }
+    }
+
+    fn choose(&self, row: usize, cx: &mut EventCx<'_, S>) {
+        match &self.footer {
+            Some((_, footer)) if row == self.entries => {
+                let footer = Rc::clone(footer);
+                cx.update(move |app| footer(app));
+            }
+            _ => {
+                if let Some(pick) = self.on_pick.clone() {
+                    cx.update(move |app| pick(app, row));
+                }
+            }
+        }
     }
 
     /// 窗口里 `y` 那一行是第几条。
@@ -188,13 +262,16 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: SuggestionList<S> = newer(newer_widget);
         let mut change = Change::paint_if(&self.chosen, &incoming.chosen);
-        if self.rows != incoming.rows {
+        if self.rows != incoming.rows || self.remove.is_some() != incoming.remove.is_some() {
             self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
         self.rows = incoming.rows;
         self.chosen = incoming.chosen;
         self.on_pick = incoming.on_pick;
+        self.entries = incoming.entries;
+        self.remove = incoming.remove;
+        self.footer = incoming.footer;
         change
     }
 
@@ -212,19 +289,25 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
 
     fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
         let bounds = cx.bounds();
-        self.rows
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                let mut node = Node::new(Role::ListBoxOption);
-                node.set_label(label.as_str());
-                node.set_selected(self.chosen == Some(index));
-                node.add_action(accesskit::Action::Click);
-                let row = self.row(index, cx.scale()).translate(bounds.x, bounds.y);
-                node.set_bounds(access_rect(row));
-                node
+        let part = |role, label: &str, area: Rect| {
+            let mut node = Node::new(role);
+            node.set_label(label);
+            node.add_action(accesskit::Action::Click);
+            node.set_bounds(access_rect(area.translate(bounds.x, bounds.y)));
+            node
+        };
+        let rows = self.rows.iter().enumerate().map(|(index, label)| {
+            let mut node = part(Role::ListBoxOption, label, self.row(index, cx.scale()));
+            node.set_selected(self.chosen == Some(index));
+            node
+        });
+        let crosses = self.remove.iter().flat_map(|(label, _)| {
+            (0..self.entries).filter_map(move |index| {
+                let area = self.cross_area(index, cx.scale())?;
+                Some(part(Role::Button, label, area))
             })
-            .collect()
+        });
+        rows.chain(crosses).collect()
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
@@ -236,6 +319,7 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
                 .map(|row| cx.text().line(row, size, FontWeight::Regular))
                 .collect();
             self.shaped = Some((size, lines));
+            self.cross = Some(cx.text().line("×", size, FontWeight::Regular));
             self.shown.set_target(1.0);
             cx.animate();
         }
@@ -265,18 +349,21 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
                 self.hover(None, cx);
                 Status::Ignored
             }
-            Event::PointerPressed { y, button, .. } => {
+            Event::PointerPressed { x, y, button } => {
                 cx.keep_focus();
-                if let (PointerButton::Primary, Some(row), Some(pick)) =
-                    (button, self.row_at(cx, y), self.on_pick.clone())
-                {
-                    cx.update(move |app| pick(app, row));
+                if let (PointerButton::Primary, Some(row)) = (button, self.row_at(cx, y)) {
+                    self.press(row, (x, y), cx);
                 }
                 Status::Handled
             }
-            Event::Activate(Pressed::Part(row)) => {
-                if let Some(pick) = self.on_pick.clone() {
-                    cx.update(move |app| pick(app, row));
+            // 读屏软件按的：`entries` 往后的编号是各条的叉。
+            Event::Activate(Pressed::Part(part)) => {
+                match (part.checked_sub(self.rows.len()), &self.remove) {
+                    (Some(row), Some((_, remove))) => {
+                        let remove = Rc::clone(remove);
+                        cx.update(move |app| remove(app, row));
+                    }
+                    _ => self.choose(part, cx),
                 }
                 Status::Handled
             }
@@ -327,14 +414,20 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
                 false => palette.text,
             };
             let y = row.y + ((row.height as f32 - line.height()) / 2.0).round() as i32;
+            let cross = self.cross_area(index, cx.scale);
             line.draw_middle_fitted(
                 painter,
                 cx.text,
                 row.x + inset,
                 y,
-                row.width - 2 * inset,
+                row.width - 2 * inset - cross.map_or(0, |area| area.width),
                 color.with_alpha(alpha),
             );
+            if let (Some(area), Some(sign)) = (cross, &self.cross) {
+                let area = area.translate(bounds.x, bounds.y);
+                let x = area.x + ((area.width as f32 - sign.width()) / 2.0).round() as i32;
+                sign.draw(painter, cx.text, x, y, palette.muted.with_alpha(alpha));
+            }
         }
     }
 }

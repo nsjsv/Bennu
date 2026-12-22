@@ -1,5 +1,3 @@
-mod wayland;
-mod x11;
 
 #[cfg(test)]
 mod column_tab_tests;
@@ -14,8 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::task::Task;
-use bennu_ui_types::Point;
-use desktop_linux::{DroppedPayload, FileAccess, FileClipboardOperation};
+use desktop_linux::FileAccess;
 
 use super::super::FileBrowser;
 use super::drag::{resolve_file_drag_target, safe_file_drop_target};
@@ -27,102 +24,13 @@ use crate::file_drag_hit_test_bounds::{
 use crate::model::{
     BreadcrumbDropTargetBounds, FileDragHitTestBounds, FileDragSpringSource, FileDragState,
     FileDropLayoutRequest, FileDropLayoutState, FileDropOrigin, FileDropSessionIdentity,
-    FileDropSessionPhase, FileDropSessionState, FileDropTarget, FrozenFileDropTarget,
-    InternalFileDragSnapshot, LandingFolder, Message, TabDropDestination, TabDropHover,
-    TabFileDropTarget,
+    FileDropSessionState, FileDropTarget, InternalFileDragSnapshot, LandingFolder, Message,
+    TabDropDestination, TabDropHover, TabFileDropTarget,
 };
 
 const TAB_FILE_DROP_HOVER_DELAY: Duration = Duration::from_millis(500);
 
 impl FileBrowser {
-    pub(super) fn begin_native_external_file_drop_session(
-        &mut self,
-        identity: FileDropSessionIdentity,
-        position: Point,
-    ) -> Task<Message> {
-        self.clear_file_drop_visuals();
-        let request = self.next_file_drop_layout_request(
-            identity,
-            self.active_pane_id(),
-            self.active_tab_id(),
-        );
-        self.file_drop_session = Some(FileDropSessionState {
-            identity,
-            origin: FileDropOrigin::External,
-            phase: FileDropSessionPhase::Hovering,
-            layout: FileDropLayoutState::Pending(request),
-            position: Some(position),
-            hovered_target: None,
-            tab_hover: None,
-            hover_generation: 0,
-            pending_payload: None,
-            frozen_drop_target: None,
-            scroll_refresh_in_flight: None,
-        });
-        file_drag_hit_test_bounds_command(FileDragHitTestBoundsRequest::FileDropLayout(request))
-    }
-
-    pub(super) fn move_native_file_drop_session(
-        &mut self,
-        identity: FileDropSessionIdentity,
-        position: Point,
-    ) -> Task<Message> {
-        let Some(session) = &mut self.file_drop_session else {
-            return Task::none();
-        };
-        if session.identity != identity || session.phase != FileDropSessionPhase::Hovering {
-            return Task::none();
-        }
-        session.position = Some(position);
-        self.cursor_position.set(Some(position));
-        // 内部原生拖放没有指针移动事件,边缘自动滚改由 Moved 事件重算;
-        // 外部拖入悬停不自动滚(与现状一致)。
-        if matches!(session.origin, FileDropOrigin::Internal(_)) {
-            self.update_file_drag_edge_scroll(position);
-        }
-        self.refresh_hovered_target_from_ready_layout()
-    }
-
-    pub(super) fn leave_native_file_drop_session(&mut self, identity: FileDropSessionIdentity) {
-        let hovering = self.file_drop_session.as_ref().is_some_and(|session| {
-            session.identity == identity && session.phase == FileDropSessionPhase::Hovering
-        });
-        if hovering {
-            self.file_drop_session = None;
-            self.clear_file_drop_visuals();
-            // 光标离窗后不再有 Moved 事件,残留计划会在窗口外继续滚动。
-            self.stop_file_drag_edge_scroll();
-        }
-    }
-
-    pub(super) fn drop_native_file_drop_session(
-        &mut self,
-        identity: FileDropSessionIdentity,
-        position: Option<Point>,
-    ) -> Task<Message> {
-        let Some(session) = &mut self.file_drop_session else {
-            return Task::none();
-        };
-        if session.identity != identity || session.phase != FileDropSessionPhase::Hovering {
-            return Task::none();
-        }
-        session.phase = FileDropSessionPhase::Dropped;
-        session.hovered_target = None;
-        session.tab_hover = None;
-        if let Some(position) = position {
-            session.position = Some(position);
-            self.cursor_position.set(Some(position));
-        } else {
-            session.position = None;
-            session.frozen_drop_target = Some(FrozenFileDropTarget::Rejected);
-        }
-        // 终态后不再有 Moved 事件,边缘滚计划必须清掉。
-        self.stop_file_drag_edge_scroll();
-        self.freeze_file_drop_target_from_ready_layout();
-        self.clear_file_drop_visuals();
-        self.consume_ready_file_drop()
-    }
-
     /// Tondo 画的窗口：文件放到了 `target` 上，地址在这里解析。别的程序拖来的问移动还是复制；自己窗口里拖出来的
     /// 和 iced 里拖的一样，按修饰键移动、复制、建链接。拖总是从按下的那个列表开始，按下就拿了焦点、它的窗格成了
     /// 活动的（`PaneFocused`），所以文件是从现在这个标签里拖出来的。
@@ -142,7 +50,6 @@ impl FileBrowser {
         let origin = match origin {
             tondo::DragOrigin::OtherApp => FileDropOrigin::External,
             tondo::DragOrigin::ThisApp => FileDropOrigin::Internal(InternalFileDragSnapshot {
-                source_session_id: None,
                 sources: paths.clone(),
                 access: match self.tab().location.administrator_directory() {
                     Some(_) => FileAccess::Administrator,
@@ -152,35 +59,6 @@ impl FileBrowser {
             }),
         };
         self.dispatch_file_drop(origin, Some(target), paths)
-    }
-
-    pub(super) fn accept_external_file_drop_payload(
-        &mut self,
-        identity: FileDropSessionIdentity,
-        payload: DroppedPayload,
-    ) -> Task<Message> {
-        let matches = self.file_drop_session.as_ref().is_some_and(|session| {
-            session.identity == identity && session.origin == FileDropOrigin::External
-        });
-        if !matches {
-            return Task::none();
-        }
-        if let Some(session) = &mut self.file_drop_session {
-            session.pending_payload = Some(payload);
-        }
-        self.consume_ready_file_drop()
-    }
-
-    pub(super) fn accept_native_file_drop_failure(
-        &mut self,
-        identity: FileDropSessionIdentity,
-        details: String,
-    ) -> Task<Message> {
-        if !self.cancel_file_drop_session(identity) {
-            return Task::none();
-        }
-        self.show_global_error(details);
-        Task::none()
     }
 
     pub(super) fn begin_iced_file_drop_session(&mut self) -> Task<Message> {
@@ -199,15 +77,11 @@ impl FileBrowser {
         self.file_drop_session = Some(FileDropSessionState {
             identity,
             origin: FileDropOrigin::Internal(snapshot),
-            phase: FileDropSessionPhase::Hovering,
             layout: FileDropLayoutState::Pending(request),
             position: self.cursor_position.get(),
             hovered_target: None,
             tab_hover: None,
             hover_generation: 0,
-            pending_payload: None,
-            frozen_drop_target: None,
-            scroll_refresh_in_flight: None,
         });
         file_drag_hit_test_bounds_command(FileDragHitTestBoundsRequest::FileDropLayout(request))
     }
@@ -231,7 +105,6 @@ impl FileBrowser {
             resolve_file_drag_target(&sources, release_directory, session_target, fallback);
         self.dispatch_file_drop(
             FileDropOrigin::Internal(InternalFileDragSnapshot {
-                source_session_id: None,
                 sources: sources.clone(),
                 access: self.file_drag_source_access(&file_drag),
                 bookmark_source: file_drag.bookmark_source,
@@ -249,28 +122,14 @@ impl FileBrowser {
         let Some(session) = self.file_drop_session.as_ref() else {
             return Task::none();
         };
-        // 硬失效测量(tab 切换/目录重载)按 Pending 精确匹配;滚动刷新
-        // 按"同会话同 pane/tab 且代更新于当前 Ready"单调替换,过期代丢弃。
         let pending_matches =
             matches!(session.layout, FileDropLayoutState::Pending(pending) if pending == request);
-        let refresh_in_flight = session.scroll_refresh_in_flight.as_ref() == Some(&request);
-        let scroll_refresh_matches = matches!(
-            session.layout,
-            FileDropLayoutState::Ready { request: ready, .. }
-            if ready.identity == request.identity
-                && ready.pane_id == request.pane_id
-                && ready.tab_id == request.tab_id
-                && ready.generation < request.generation
-        ) && refresh_in_flight;
-        if !pending_matches && !scroll_refresh_matches {
+        if !pending_matches {
             return Task::none();
         }
         if self.active_pane_id() != request.pane_id || self.active_tab_id() != request.tab_id {
-            // 硬失效期间 pane/tab 已切换说明会话上下文作废,整段取消;
-            // 滚动刷新是拖拽中的后台换代,上下文不变,不一致只说明过期。
-            if pending_matches {
-                self.cancel_file_drop_session(request.identity);
-            }
+            // 量的这会儿 pane/tab 换了,会话的上下文作废,整段取消。
+            self.cancel_file_drop_session(request.identity);
             return Task::none();
         }
 
@@ -280,17 +139,9 @@ impl FileBrowser {
                 request,
                 hit_test_bounds: Box::new(hit_test_bounds),
             };
-            session.scroll_refresh_in_flight = None;
         }
 
-        match self.file_drop_session.as_ref().map(|session| session.phase) {
-            Some(FileDropSessionPhase::Hovering) => self.refresh_hovered_target_from_ready_layout(),
-            Some(FileDropSessionPhase::Dropped) => {
-                self.freeze_file_drop_target_from_ready_layout();
-                self.consume_ready_file_drop()
-            }
-            None => Task::none(),
-        }
+        self.refresh_hovered_target_from_ready_layout()
     }
 
     pub(in crate::app) fn accept_tab_hover_elapsed(
@@ -302,7 +153,6 @@ impl FileBrowser {
         }
         let hover_matches = self.file_drop_session.as_ref().is_some_and(|session| {
             session.identity == hover.identity
-                && session.phase == FileDropSessionPhase::Hovering
                 && session.tab_hover.as_ref() == Some(&hover)
                 && session.hovered_target.as_ref()
                     == Some(&FileDropTarget::Tab(hover.target.clone()))
@@ -338,7 +188,7 @@ impl FileBrowser {
         let Some(session) = &mut self.file_drop_session else {
             return false;
         };
-        if session.phase != FileDropSessionPhase::Hovering || session.hovered_target == target {
+        if session.hovered_target == target {
             return false;
         }
         session.hover_generation = session.hover_generation.wrapping_add(1);
@@ -355,73 +205,32 @@ impl FileBrowser {
         self.request_file_drop_layout_measurement(self.active_pane_id(), self.active_tab_id())
     }
 
-    /// 滚动偏移变化是软失效:条目映射不变,只有屏幕坐标过期。保持
-    /// Ready 快照供高亮与松手 freeze 继续使用,后台按新代测量,由
-    /// `accept_drop_layout` 单调替换。仅限内部原生拖放——原生 dnd 期间
-    /// iced 收不到指针移动,落点完全依赖快照;外部拖入不自动滚,iced
-    /// fallback 的 position 不随指针更新(refresh 会用过期位置),均不参与。
-    pub(in crate::app) fn remeasure_file_drop_layout_after_scroll(&mut self) -> Task<Message> {
-        let Some(session) = self.file_drop_session.as_ref() else {
-            return Task::none();
-        };
-        let native_internal = matches!(
-            session.origin,
-            FileDropOrigin::Internal(InternalFileDragSnapshot {
-                source_session_id: Some(_),
-                ..
-            })
-        );
-        if !native_internal
-            || session.phase != FileDropSessionPhase::Hovering
-            || session.frozen_drop_target.is_some()
-            || !matches!(session.layout, FileDropLayoutState::Ready { .. })
-        {
-            return Task::none();
-        }
-        let identity = session.identity.clone();
-        let request = self.next_file_drop_layout_request(
-            identity,
-            self.active_pane_id(),
-            self.active_tab_id(),
-        );
-        if let Some(session) = &mut self.file_drop_session {
-            session.scroll_refresh_in_flight = Some(request.clone());
-        }
-        file_drag_hit_test_bounds_command(FileDragHitTestBoundsRequest::FileDropLayout(request))
-    }
-
     fn request_file_drop_layout_measurement(
         &mut self,
         pane_id: crate::model::BrowserPaneId,
         tab_id: usize,
     ) -> Task<Message> {
-        let Some((identity, phase)) = self.file_drop_session.as_ref().and_then(|session| {
-            session
-                .frozen_drop_target
-                .is_none()
-                .then_some((session.identity, session.phase))
-        }) else {
+        let Some(identity) = self
+            .file_drop_session
+            .as_ref()
+            .map(|session| session.identity)
+        else {
             return Task::none();
         };
         let request = self.next_file_drop_layout_request(identity, pane_id, tab_id);
         if let Some(session) = &mut self.file_drop_session {
             session.layout = FileDropLayoutState::Pending(request);
-            if phase == FileDropSessionPhase::Hovering {
-                session.hover_generation = session.hover_generation.wrapping_add(1);
-                session.hovered_target = None;
-                session.tab_hover = None;
-            }
+            session.hover_generation = session.hover_generation.wrapping_add(1);
+            session.hovered_target = None;
+            session.tab_hover = None;
         }
-        if phase == FileDropSessionPhase::Hovering {
-            self.clear_file_drop_visuals();
-        }
+        self.clear_file_drop_visuals();
         file_drag_hit_test_bounds_command(FileDragHitTestBoundsRequest::FileDropLayout(request))
     }
 
     pub(in crate::app) fn cancel_file_drag_interaction(&mut self) {
         self.file_drag = None;
         self.file_drop_session = None;
-        self.stop_file_drag_edge_scroll();
         self.clear_internal_file_drop_visuals();
     }
 
@@ -468,7 +277,6 @@ impl FileBrowser {
             .then_some(self.file_drag.as_ref())
             .flatten()?;
         Some(InternalFileDragSnapshot {
-            source_session_id: file_drag.native_dnd.session_id(),
             sources: self.drag_source_paths(&file_drag.sources),
             access: self.file_drag_source_access(file_drag),
             bookmark_source: file_drag.bookmark_source.clone(),
@@ -598,77 +406,6 @@ impl FileBrowser {
             async move { tokio::time::sleep(TAB_FILE_DROP_HOVER_DELAY).await },
             move |_| Message::TabFileDropHoverElapsed(hover),
         )
-    }
-
-    fn freeze_file_drop_target_from_ready_layout(&mut self) {
-        let frozen = self.file_drop_session.as_ref().and_then(|session| {
-            let position = session.position?;
-            let FileDropLayoutState::Ready {
-                hit_test_bounds, ..
-            } = &session.layout
-            else {
-                return None;
-            };
-            Some(
-                match resolve_file_drop_target(
-                    hit_test_bounds,
-                    position,
-                    internal_bookmark_source(&session.origin),
-                ) {
-                    Some(target) => FrozenFileDropTarget::Target(target),
-                    None => FrozenFileDropTarget::Rejected,
-                },
-            )
-        });
-        if let (Some(session), Some(frozen)) = (&mut self.file_drop_session, frozen) {
-            session.frozen_drop_target = Some(frozen);
-        }
-    }
-
-    fn consume_ready_file_drop(&mut self) -> Task<Message> {
-        let ready = self.file_drop_session.as_ref().is_some_and(|session| {
-            session.phase == FileDropSessionPhase::Dropped
-                && session.pending_payload.is_some()
-                && session.frozen_drop_target.is_some()
-        });
-        if !ready {
-            return Task::none();
-        }
-        let session = self
-            .file_drop_session
-            .take()
-            .expect("ready file drop session");
-        let internal = matches!(session.origin, FileDropOrigin::Internal(_));
-        if internal {
-            self.clear_internal_file_drop_visuals();
-        } else {
-            self.clear_file_drop_visuals();
-        }
-        let target = match session.frozen_drop_target {
-            Some(FrozenFileDropTarget::Target(target)) => Some(target),
-            Some(FrozenFileDropTarget::Rejected) | None => None,
-        };
-        let payload = match session.pending_payload.expect("ready file drop payload") {
-            DroppedPayload::Files(selection) => selection,
-            // 别的程序拖进来的图片、文字、网址：存成新文件。
-            DroppedPayload::Content(content) => {
-                return match session.origin {
-                    FileDropOrigin::External => self.save_dropped_content(target, content),
-                    FileDropOrigin::Internal(_) => Task::none(),
-                };
-            }
-        };
-        let paths = match &session.origin {
-            FileDropOrigin::Internal(snapshot)
-                if payload.operation == FileClipboardOperation::Move
-                    && payload.paths == snapshot.sources =>
-            {
-                snapshot.sources.clone()
-            }
-            FileDropOrigin::Internal(_) => return Task::none(),
-            FileDropOrigin::External => payload.paths,
-        };
-        self.dispatch_file_drop(session.origin, target, paths)
     }
 
     fn dispatch_file_drop(

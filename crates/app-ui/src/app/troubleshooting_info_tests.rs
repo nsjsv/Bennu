@@ -1,12 +1,5 @@
 use super::*;
 
-fn renderer(backend: &str, adapter: &str) -> RendererInfo {
-    RendererInfo {
-        backend: backend.to_owned(),
-        adapter: adapter.to_owned(),
-    }
-}
-
 fn app() -> AppSummary {
     AppSummary {
         startup_backend: "vulkan",
@@ -27,19 +20,14 @@ fn text_lists_the_environment_line_by_line() {
         display_protocol: Some("wayland"),
         locale: Some("zh_CN.UTF-8".to_owned()),
     };
-    let text = troubleshooting_text(
-        &app(),
-        &renderer("Vulkan", "AMD Radeon 780M (radv Mesa 25.2.0)"),
-        1.25,
-        &system,
-    );
+    let text = troubleshooting_text(&app(), Some(1.25), &system);
     assert_eq!(
         text,
         format!(
             "Bennu {}\n\
              System: Arch Linux, kernel 7.3.6-zen1-2-zen\n\
              Desktop: niri, wayland\n\
-             Renderer: Vulkan, AMD Radeon 780M (radv Mesa 25.2.0)\n\
+             Renderer: CPU\n\
              Startup probe: vulkan, GPU preference: display\n\
              Scale: window 1.25, interface 1.00\n\
              Theme: dark, color scheme default\n\
@@ -52,10 +40,10 @@ fn text_lists_the_environment_line_by_line() {
 /// 读不到的项写 unknown，不会让整段文字出不来。
 #[test]
 fn missing_values_read_as_unknown() {
-    let text = troubleshooting_text(&app(), &renderer("", ""), 1.0, &SystemSummary::default());
+    let text = troubleshooting_text(&app(), None, &SystemSummary::default());
     assert!(text.contains("System: unknown, kernel unknown"), "{text}");
     assert!(text.contains("Desktop: unknown, unknown"), "{text}");
-    assert!(text.contains("Renderer: unknown, unknown"), "{text}");
+    assert!(text.contains("Scale: window unknown"), "{text}");
     assert!(text.contains("Language: system (unknown)"), "{text}");
 }
 

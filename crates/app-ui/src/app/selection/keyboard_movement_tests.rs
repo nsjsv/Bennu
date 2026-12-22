@@ -6,10 +6,6 @@ use crate::list_view::LIST_ROW_HEIGHT;
 use crate::model::{BrowserLocation, ExpandedDirectory};
 use crate::thumbnail_cache::ColumnViewport;
 
-fn default_column_geometry() -> crate::three_column_view::ColumnGeometry {
-    crate::three_column_view::ColumnGeometry::for_level(config::ViewDensityLevel::DEFAULT)
-}
-
 fn entry(index: usize) -> DirectoryEntry {
     DirectoryEntry::new(
         PathBuf::from(format!("/workspace/{index}.txt")),
@@ -60,30 +56,6 @@ fn browser_for_vertical_keyboard_navigation(
     }
     browser.select_path(browser.tab().entries[0].path().to_path_buf());
     browser
-}
-
-#[test]
-fn keyboard_reveal_uses_scroll_content_offsets() {
-    let column_geometry = default_column_geometry();
-    for (view_mode, viewport_height, expected_delta) in [
-        (
-            BrowserViewMode::List,
-            LIST_HEADER_HEIGHT + LIST_ROW_HEIGHT,
-            LIST_ROW_HEIGHT,
-        ),
-        (
-            BrowserViewMode::Columns,
-            column_geometry.entries_top_padding + column_geometry.entry_height,
-            column_geometry.entry_scroll_height,
-        ),
-    ] {
-        let browser = browser_for_vertical_keyboard_navigation(view_mode, viewport_height);
-        let (_, scroll_delta) = browser
-            .keyboard_selection_scroll(browser.tab().entries[1].path())
-            .expect("second row has a scroll target");
-
-        assert_eq!(scroll_delta, expected_delta, "wrong delta in {view_mode:?}");
-    }
 }
 
 #[test]

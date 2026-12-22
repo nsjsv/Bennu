@@ -60,9 +60,9 @@ impl FileBrowser {
     pub(super) fn toggle_sidebar(&mut self) -> Task<Message> {
         self.user_config.sidebar_visible = !self.user_config.sidebar_visible;
         self.sidebar_resize_drag = None;
+        self.clamp_visible_pane_viewports();
         Task::batch([
             self.persist_user_preferences_command(),
-            self.clamp_visible_pane_viewports(),
             self.schedule_thumbnail_refresh(),
         ])
     }

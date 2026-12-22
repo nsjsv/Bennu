@@ -4,9 +4,7 @@ use futures::StreamExt;
 use tempfile::tempdir;
 
 use super::*;
-use crate::engine::{
-    default_preview_size, PreviewEngine, PreviewEngineConfig, PreviewWindowIdentity,
-};
+use crate::engine::{default_preview_size, PreviewEngine, PreviewEngineConfig};
 use crate::preview::PreviewWindowProfile;
 use crate::preview_config::{PreviewExtensionRules, PreviewFileSizeLimits};
 use crate::text_document::{LineCountStatus, TextViewport};
@@ -27,9 +25,6 @@ fn test_engine() -> PreviewEngine {
             size_limits: PreviewFileSizeLimits::with_default_limits(),
         },
         default_preview_size(PreviewWindowProfile::Regular),
-        PreviewWindowIdentity {
-            app_id: "bennu-preview-tests".to_owned(),
-        },
     )
 }
 
@@ -522,4 +517,29 @@ async fn measure_search() {
     println!("dense word, one per line (count all): {dense:?}");
     println!("matches counted: {:?}", document(&engine).search_summary());
     println!("RSS before {rss_before} KiB, after the rare search {rss_after} KiB");
+}
+
+#[tokio::test]
+async fn asking_for_the_find_input_again_moves_the_focus_request_on() {
+    use crate::text_document::FindEvent;
+
+    let dir = tempdir().expect("dir");
+    let path = dir.path().join("notes.log");
+    std::fs::write(&path, numbered(3)).expect("write");
+    let mut engine = test_engine();
+    open(&mut engine, &path).await;
+
+    let mut requests = vec![engine.find_focus_request];
+    for event in [
+        FindEvent::OpenSearch { seed: None },
+        FindEvent::OpenSearch { seed: None },
+        FindEvent::OpenGoto,
+        FindEvent::QueryChanged("line".to_owned()),
+    ] {
+        let task = engine.handle_find_event(event);
+        drive(&mut engine, task).await;
+        requests.push(engine.find_focus_request);
+    }
+
+    assert_eq!(requests, [0, 1, 2, 3, 3]);
 }

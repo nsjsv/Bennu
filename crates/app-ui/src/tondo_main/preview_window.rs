@@ -14,7 +14,7 @@ use bennu_preview::tondo_panel::{window_preview, PreviewHost};
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
-use tondo::{Parent, Resize};
+use tondo::{Activation, Parent, Resize};
 use tondo_ui::{
     column, container, drag_window, fill, icon_button, layers, space, text, tooltip, Align, Edges,
     Element, TextSize, Window, WindowId, WindowState, MAIN_WINDOW,
@@ -35,6 +35,7 @@ pub(super) struct PreviewWindowShell {
     /// 状态机上次要的大小（`pending_preview_resize`）：变成新的一次时换一个 [`Resize`]。
     last_pending: Option<PreviewSize>,
     resize: Option<Resize>,
+    activation: Option<Activation>,
     pub(super) state: WindowState,
     /// 上次告诉状态机的「有没有焦点」。窗口管理器还没说过有焦点时，没焦点不算失焦：刚开的窗口没被给焦点（防抢
     /// 焦点）就关掉不对。
@@ -42,6 +43,11 @@ pub(super) struct PreviewWindowShell {
 }
 
 impl PreviewWindowShell {
+    /// 让开着的预览窗口拿焦点。
+    pub(super) fn focus(&mut self) {
+        self.activation = Some(Activation::new(None));
+    }
+
     /// 状态机处理完一条消息以后：要了新的大小就记一次「改成这么大」，窗口关了就忘掉。
     pub(super) fn follow(&mut self, engine: &bennu_preview::engine::PreviewEngine) {
         if engine.preview_window.is_none() {
@@ -78,6 +84,7 @@ pub(super) fn window(shell: &MainShell) -> Option<Window> {
         .fullscreen(engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow));
     window.resize = shell.preview_window.resize.clone();
     window.icon = shell.browser.window_icon();
+    window.activation = shell.preview_window.activation.clone();
     if video_playing(shell) {
         window = window.keep_awake(tr!("Playing video"));
     }

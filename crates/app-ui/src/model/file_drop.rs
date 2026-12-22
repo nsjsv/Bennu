@@ -2,10 +2,6 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use bennu_ui_types::Point;
-use desktop_linux::{
-    WaylandFileDragSessionId, WaylandFileDropTargetSessionId, X11FileDropTargetSessionId,
-};
-
 use super::{BrowserPaneId, FileDropHitTestBounds, SidebarBookmarkDropSlot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,13 +10,10 @@ pub(crate) struct FileDragGestureId(pub(crate) u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FileDropSessionIdentity {
     Iced(FileDragGestureId),
-    Wayland(WaylandFileDropTargetSessionId),
-    X11(X11FileDropTargetSessionId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InternalFileDragSnapshot {
-    pub(crate) source_session_id: Option<WaylandFileDragSessionId>,
     pub(crate) sources: Vec<PathBuf>,
     /// 源从哪儿读：从以管理员身份看着的文件夹里拖出来的要经 admin 后端读。
     pub(crate) access: desktop_linux::FileAccess,
@@ -97,31 +90,13 @@ pub(crate) struct TabDropHover {
     pub(crate) started_at: Instant,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileDropSessionPhase {
-    Hovering,
-    Dropped,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FrozenFileDropTarget {
-    Target(FileDropTarget),
-    Rejected,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct FileDropSessionState {
     pub(crate) identity: FileDropSessionIdentity,
     pub(crate) origin: FileDropOrigin,
-    pub(crate) phase: FileDropSessionPhase,
     pub(crate) layout: FileDropLayoutState,
     pub(crate) position: Option<Point>,
     pub(crate) hovered_target: Option<FileDropTarget>,
     pub(crate) tab_hover: Option<TabDropHover>,
     pub(crate) hover_generation: u64,
-    pub(crate) pending_payload: Option<desktop_linux::DroppedPayload>,
-    pub(crate) frozen_drop_target: Option<FrozenFileDropTarget>,
-    /// 滚动驱动的在途布局刷新:快照换代期间旧 Ready 快照仍然可用,
-    /// 这里只登记最新在途代,accept 时按代校验并清除。
-    pub(crate) scroll_refresh_in_flight: Option<FileDropLayoutRequest>,
 }

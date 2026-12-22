@@ -95,8 +95,6 @@ pub enum PreviewContent {
     Archive {
         entries: Vec<PreviewTreeEntry>,
         summary: ArchiveSummary,
-        /// 滚到哪了（滚动回流写进来）：几万条只排看得见的行。
-        viewport: TreeViewport,
     },
     PagedDocument(Box<PagedDocumentPreview>),
     Sqlite(SqliteDatabasePreview),
@@ -226,23 +224,6 @@ pub struct ArchiveSummary {
     pub folders: usize,
     pub unpacked_bytes: u64,
     pub archive_bytes: u64,
-}
-
-/// 目录/压缩包树滚到哪：压缩包几万条只排看得见的那些行。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TreeViewport {
-    pub offset: f32,
-    pub height: f32,
-}
-
-impl Default for TreeViewport {
-    /// 还没收到滚动回流时按一个高屏排，第一屏不缺行。
-    fn default() -> Self {
-        Self {
-            offset: 0.0,
-            height: 2_000.0,
-        }
-    }
 }
 
 /// 预览所在屏幕：物理像素大小（图片、视频按它定解多大）和缩放倍数（逻辑像素换物理像素）。
@@ -827,7 +808,6 @@ pub struct PreviewTreeEntry {
     pub depth: usize,
     pub parent: Option<usize>,
     pub is_expanded: bool,
-    pub toggle_rotation_progress: f32,
     /// 压缩包里的大小（文件夹是里面文件加起来）和修改时间。
     pub len: Option<u64>,
     pub modified: Option<std::time::SystemTime>,

@@ -8,8 +8,7 @@ use bennu_ui_types::keyboard;
 use bennu_ui_types::{event, mouse, window, Point};
 use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
-    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop, WaylandFileDragSourceEvent,
-    WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId, WaylandWindowHandle,
+    StorageDeviceSnapshot, TerminalChoice,
 };
 use file_core::{
     DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
@@ -42,9 +41,8 @@ pub(crate) use file_core::{TransferConflictItem, TransferConflictMetadata};
 
 mod address_bar;
 pub(crate) use address_bar::{
-    displayed_address_directory, AddressEditingSession,
-    AddressEditingSessionId, AddressSuggestionRequest,
-    PaneAddressBarTransition, PaneAddressEditingSession,
+    displayed_address_directory, AddressEditingSession, AddressEditingSessionId, AddressOpening,
+    AddressSuggestionRequest, PaneAddressBarTransition, PaneAddressEditingSession,
 };
 pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
@@ -65,8 +63,6 @@ pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
 };
 mod path_migration;
-mod tab_strip;
-pub(crate) use tab_strip::TabStripScroll;
 mod split_layout;
 pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_PORTION_TOTAL};
 mod trash;
@@ -160,7 +156,7 @@ mod context_menu_layout;
 mod context_menu_layout_tests;
 pub(crate) use bennu_theme::window_controls::{
     WindowControlKind, WindowControlPlacement, WindowControlSide, WindowControlVisibility,
-    WindowControlsConfig, WindowFrameState,
+    WindowControlsConfig,
 };
 pub(crate) use context_menu_items::{FileAreaMenuItem, TrashMenuItem};
 pub(crate) use context_menu_layout::{
@@ -183,8 +179,7 @@ pub(crate) use search::{
     DirectoryFallbackOutcome, IndexedSearchOutcome, IndexedSearchRequest, InputHistory,
     LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
     SearchEntryTypePreset, SearchFilterMenu, SearchFilterPick, SearchFilterPresetState,
-    SearchHistory, SearchHistoryInteraction, SearchHitDetail, SearchInputFocus,
-    SearchInputFocusCheckOrigin, SearchInputFocusCheckRequest, SearchInputStabilizationRequest,
+    SearchHistory, SearchHistoryInteraction, SearchHitDetail, SearchInputStabilizationRequest,
     SearchInputStabilizationSubject, SearchResultCompletion, SearchRunId, SearchSizePreset,
     SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
 };
@@ -203,34 +198,23 @@ pub(crate) use session::{
 mod file_drop;
 pub(crate) use file_drop::{
     FileDragGestureId, FileDropLayoutRequest, FileDropLayoutState, FileDropOrigin,
-    FileDropSessionIdentity, FileDropSessionPhase, FileDropSessionState, FileDropTarget,
-    FrozenFileDropTarget, InternalFileDragSnapshot, TabDropDestination, TabDropHover,
-    TabFileDropTarget, TabFileDropTargetBounds,
+    FileDropSessionIdentity, FileDropSessionState, FileDropTarget, InternalFileDragSnapshot,
+    TabDropDestination, TabDropHover, TabFileDropTarget, TabFileDropTargetBounds,
 };
-mod x11_dnd;
-pub(crate) use x11_dnd::X11DndMessage;
 mod drag;
 pub(crate) use drag::{
-    BreadcrumbDropTargetBounds, FileDragDropIntent, FileDragHitTestBounds,
-    FileDragNativeDndState, FileDragPhase, FileDragSpringHover,
-    FileDragSpringSource, FileDragState, FileDropEntryTargetBounds,
-    FileDropHitTestBounds, LastPointerPress, PaneDragPointerPress, PaneDragState, PaneDropTarget, SidebarBookmarkDragState, SidebarBookmarkDropSlot,
-    TabDragMode, TabDragState, TabSplitTarget,
+    BreadcrumbDropTargetBounds, FileDragDropIntent, FileDragHitTestBounds, FileDragPhase,
+    FileDragSpringHover, FileDragSpringSource, FileDragState, FileDropEntryTargetBounds,
+    FileDropHitTestBounds, LastPointerPress, PaneDragPointerPress, PaneDragState, PaneDropTarget,
+    SidebarBookmarkDragState, SidebarBookmarkDropSlot, TabDragMode, TabDragState, TabSplitTarget,
 };
 pub(crate) use drag::FileDragSources;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollbarRegion {
-    AddressBar(BrowserPaneId),
-    TabStrip(BrowserPaneId),
     PaneList(BrowserPaneId),
     PaneIcons(BrowserPaneId),
     ColumnBrowser(BrowserPaneId),
-    Column {
-        pane_id: BrowserPaneId,
-        directory: PathBuf,
-    },
-    PreviewDocument,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -486,8 +470,6 @@ pub(crate) enum Message {
     AuxiliaryWindowResized(window::Id, f32, f32),
     /// 主窗口排出来的大小变了（按此刻的界面缩放）。
     MainWindowLaidOut(bennu_ui_types::Size),
-    X11Dnd(X11DndMessage),
-    WindowMaximizedObserved(window::Id, WindowFrameState),
     WindowFocused(window::Id),
     WindowUnfocused(window::Id),
     /// 在主窗口任何地方按下了左键（哪个控件接了都算）：收起提示条，关掉没固定的预览窗口。
@@ -504,7 +486,10 @@ pub(crate) enum Message {
     SearchInputChanged(String),
     SearchInputStabilized(SearchInputStabilizationRequest),
     SearchSubmitted,
-    SearchInputFocusChecked(SearchInputFocusCheckRequest, SearchInputFocus),
+    SearchInputFocusChanged(bool),
+    SearchHistoryKeywordSelected(String),
+    SearchHistoryKeywordRemoved(String),
+    SearchHistoryCleared,
     SearchFilterPicked(SearchFilterPick),
     SearchEntryTypeToggled(SearchEntryTypePreset),
     /// 筛选栏「标签」里勾或取消一个标签（都要有）。
@@ -679,7 +664,6 @@ pub(crate) enum Message {
     BrowserSessionSaved(Result<(), String>),
     BrowserSessionSaveDelayElapsed,
     ApplicationWindowClosed(window::Id),
-    ApplicationWindowCloseCommandsFinished,
     ApplicationShutdownPersisted(Result<(), String>),
     TerminalEmulatorSelected(TerminalChoice),
     TerminalShellSelected(String),
@@ -764,12 +748,6 @@ pub(crate) enum Message {
     ClipboardFileCreated(Result<PathBuf, String>),
     DesktopActivationReceived(DesktopActivationEvent),
     DesktopActivationRuntimeFailed(String),
-    WaylandWindowHandleLoaded(Result<Option<WaylandWindowHandle>, String>),
-    WaylandFilesDropped(WaylandDndFileDrop),
-    WaylandFileDropFailed(WaylandFileDropTargetSessionId, String),
-    WaylandFileDragSourceEvent(WaylandFileDragSourceEvent),
-    WaylandFileDropTargetEvent(WaylandFileDropTargetEvent),
-    WaylandDndRuntimeFailed(String),
     FileDropOperationSelected(FileClipboardOperation),
     FileDropCancelled,
     /// 冲突检查读不到某项源或目标的信息时 `conflicts` 是错误：无从判断就不能放行入队。

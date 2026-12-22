@@ -7,8 +7,7 @@ use file_core::DirectoryEntry;
 
 use super::{IconGridFlowSegment, IconGridPanelLayout};
 
-/// 单个交互条目的命中几何:键盘导航与 reveal 数学共用同一来源,
-/// 保证落点与渲染一致。
+/// 单个交互条目的命中几何:键盘导航用,和渲染同一来源,保证落点一致。
 #[derive(Debug, Clone, Copy)]
 pub(super) struct IconGridEntryGeometry<'a> {
     /// 条目所在面板的目录；根面板显示的位置不是目录时没有。
@@ -16,8 +15,6 @@ pub(super) struct IconGridEntryGeometry<'a> {
     pub(super) entry: &'a DirectoryEntry,
     pub(super) center_x: f32,
     pub(super) center_y: f32,
-    pub(super) top: f32,
-    pub(super) bottom: f32,
 }
 
 pub(super) fn collect_visible_entries<'a>(

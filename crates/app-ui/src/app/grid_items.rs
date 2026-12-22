@@ -61,15 +61,7 @@ impl GridItems {
     fn items_of(&self, entries: Vec<Range<usize>>) -> Vec<Range<usize>> {
         match &self.order {
             GridOrder::Entries => entries,
-            GridOrder::Grouped { positions, .. } => {
-                let mut items: Vec<usize> = entries
-                    .into_iter()
-                    .flatten()
-                    .map(|entry| positions[entry] as usize)
-                    .collect();
-                items.sort_unstable();
-                joined(items)
-            }
+            GridOrder::Grouped { positions, .. } => renumbered(entries, positions),
         }
     }
 
@@ -77,23 +69,20 @@ impl GridItems {
     fn entries_of(&self, items: Vec<Range<usize>>) -> Vec<Range<usize>> {
         match &self.order {
             GridOrder::Entries => items,
-            GridOrder::Grouped { order, .. } => {
-                let mut entries: Vec<usize> = items
-                    .into_iter()
-                    .flatten()
-                    .map(|item| order[item] as usize)
-                    .collect();
-                entries.sort_unstable();
-                joined(entries)
-            }
+            GridOrder::Grouped { order, .. } => renumbered(items, order),
         }
     }
 }
 
-/// 排好的下标连成一段段。
-fn joined(sorted: Vec<usize>) -> Vec<Range<usize>> {
+/// `chosen` 里的每个下标换成 `to` 里对应的那个，排好、连着的并成一段。全选十万个时每画一帧都走这里：
+/// 打标记扫一遍，不排序。
+fn renumbered(chosen: Vec<Range<usize>>, to: &[u32]) -> Vec<Range<usize>> {
+    let mut marked = vec![false; to.len()];
+    for index in chosen.into_iter().flatten() {
+        marked[to[index] as usize] = true;
+    }
     let mut ranges: Vec<Range<usize>> = Vec::new();
-    for index in sorted {
+    for (index, _) in marked.iter().enumerate().filter(|(_, marked)| **marked) {
         match ranges.last_mut() {
             Some(last) if last.end == index => last.end += 1,
             Some(_) | None => ranges.push(index..index + 1),

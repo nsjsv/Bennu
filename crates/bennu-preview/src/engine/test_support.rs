@@ -1,9 +1,6 @@
 //! 引擎测试共用：按指定呈现面造一个引擎。
 
-use super::{
-    default_preview_size, PreviewEngine, PreviewEngineConfig, PreviewLoadSurface,
-    PreviewWindowIdentity,
-};
+use super::{default_preview_size, PreviewEngine, PreviewEngineConfig, PreviewLoadSurface};
 use crate::preview::PreviewWindowProfile;
 use crate::preview_config::PreviewFileSizeLimits;
 
@@ -15,9 +12,6 @@ pub(crate) fn test_engine(surface: PreviewLoadSurface) -> PreviewEngine {
             size_limits: PreviewFileSizeLimits::with_default_limits(),
         },
         default_preview_size(PreviewWindowProfile::Regular),
-        PreviewWindowIdentity {
-            app_id: "bennu-preview-tests".to_owned(),
-        },
     );
     engine.preview_load_surface = surface;
     engine

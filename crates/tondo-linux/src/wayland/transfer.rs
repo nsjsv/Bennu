@@ -34,7 +34,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use super::present::Presenter;
 use super::primary::Primary;
 use super::window::Client;
-use crate::transfer::{decode, encode, mimes, offered, pick};
+use crate::transfer::{decode, encode, first_offered, mimes, offered, pick};
 
 /// 写管道一次最多写这么多：管道可写时至少空着这么多，一次写完不会卡住。
 const PIPE_CHUNK: usize = 4096;
@@ -120,6 +120,9 @@ impl Client {
         if let Some(wanted) = requests.paste_primary {
             self.paste_primary(window, wanted);
         }
+        if let Some(wanted) = requests.paste_format {
+            self.paste_format(window, wanted);
+        }
         if let Some(drag) = requests.drag.take() {
             self.drag_out(window, drag);
         }
@@ -169,10 +172,50 @@ impl Client {
             return;
         };
         if let Ok(pipe) = offer.receive(mime.clone()) {
-            self.read_pipe(pipe, window, move |bytes| {
+            self.read_pipe(pipe, window, move |bytes, _| {
                 InputEvent::Pasted(decode(bytes, &mime))
             });
         }
+    }
+
+    /// 按格式名读剪贴板，原样的字节交给要的那个窗口；读没读到都回话。
+    fn paste_format(&mut self, window: WindowId, wanted: &[&str]) {
+        // 自己放进去的不经合成器绕一圈：读自己给的管道会等在自己身上。
+        let read = if let Some((_, own)) = &self.transfers.copied {
+            let found = first_offered(&mimes(own), wanted).map(|mime| {
+                let bytes = encode(own, &mime);
+                (mime, bytes)
+            });
+            Ok(found)
+        } else {
+            let offer = self
+                .transfers
+                .device
+                .as_ref()
+                .and_then(|device| device.data().selection_offer());
+            let found = offer.and_then(|offer| {
+                let mime = offer.with_mime_types(|offered| first_offered(offered, wanted))?;
+                Some((offer, mime))
+            });
+            match found {
+                Some((offer, mime)) => match offer.receive(mime.clone()) {
+                    Ok(pipe) => {
+                        self.read_pipe(pipe, window, move |bytes, failed| {
+                            InputEvent::ClipboardFormat(match failed {
+                                Some(error) => Err(error.to_string()),
+                                None => Ok(Some((mime, bytes))),
+                            })
+                        });
+                        return;
+                    }
+                    Err(error) => Err(error.to_string()),
+                },
+                None => Ok(None),
+            }
+        };
+        self.loop_handle.insert_idle(move |client| {
+            client.deliver(window, InputEvent::ClipboardFormat(read));
+        });
     }
 
     fn drag_out(&mut self, window: WindowId, drag: Drag) {
@@ -250,7 +293,7 @@ impl Client {
         &mut self,
         pipe: ReadPipe,
         window: WindowId,
-        finish: impl FnOnce(Vec<u8>) -> InputEvent + 'static,
+        finish: impl FnOnce(Vec<u8>, Option<std::io::Error>) -> InputEvent + 'static,
     ) {
         let mut bytes = Vec::new();
         let mut finish = Some(finish);
@@ -263,9 +306,15 @@ impl Client {
                 let read = (&**file).read(&mut bytes[start..]);
                 bytes.truncate(start + *read.as_ref().unwrap_or(&0));
                 match read {
-                    Ok(0) | Err(_) => {
+                    Ok(0) => {
                         if let Some(finish) = finish.take() {
-                            client.deliver(window, finish(std::mem::take(&mut bytes)));
+                            client.deliver(window, finish(std::mem::take(&mut bytes), None));
+                        }
+                        PostAction::Remove
+                    }
+                    Err(error) => {
+                        if let Some(finish) = finish.take() {
+                            client.deliver(window, finish(std::mem::take(&mut bytes), Some(error)));
                         }
                         PostAction::Remove
                     }
@@ -398,7 +447,7 @@ impl DataDeviceHandler for Client {
         let origin = self.transfers.origin();
         match offer.receive(mime.clone()) {
             Ok(pipe) => {
-                self.read_pipe(pipe, window, move |bytes| {
+                self.read_pipe(pipe, window, move |bytes, _| {
                     // 读完才算接住了：这时告诉对方完事，它才删掉移动过来的原件。
                     offer.finish();
                     offer.destroy();

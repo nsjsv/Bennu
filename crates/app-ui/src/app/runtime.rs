@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::subscription::Subscription;
-use desktop_linux::{DesktopActivationRuntime, X11DndController, X11DndEvent, X11DndWindowHandle};
+use desktop_linux::DesktopActivationRuntime;
 use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
 use futures::SinkExt;
 
 use crate::command_line::ApplicationLaunchRequest;
-use crate::model::{FilePropertiesMessage, Message, X11DndMessage};
+use crate::model::{FilePropertiesMessage, Message};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use bennu_theme::{read_matugen_colors_file, AppearanceMode};
 
@@ -359,19 +359,6 @@ fn network_neighborhood_stream(
         .chain(futures::stream::pending())
 }
 
-pub(super) fn x11_file_dnd_subscription(
-    window_handle: X11DndWindowHandle,
-    controller: Arc<X11DndController>,
-) -> Subscription<Message> {
-    Subscription::run_with(
-        X11DndSubscriptionState {
-            window_handle,
-            controller,
-        },
-        x11_file_dnd_stream,
-    )
-}
-
 fn directory_watch_stream(
     (path, passes_hidden): &(PathBuf, bool),
 ) -> impl futures::Stream<Item = Message> + 'static {
@@ -467,69 +454,6 @@ fn matugen_colors_stream(path: &PathBuf) -> impl futures::Stream<Item = Message>
         }
 
         futures::future::pending().await
-    })
-}
-
-#[derive(Debug, Clone)]
-struct X11DndSubscriptionState {
-    window_handle: X11DndWindowHandle,
-    controller: Arc<X11DndController>,
-}
-
-impl PartialEq for X11DndSubscriptionState {
-    fn eq(&self, other: &Self) -> bool {
-        self.window_handle == other.window_handle && self.controller.id() == other.controller.id()
-    }
-}
-
-impl Eq for X11DndSubscriptionState {}
-
-impl std::hash::Hash for X11DndSubscriptionState {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.window_handle.hash(state);
-        self.controller.id().hash(state);
-    }
-}
-
-fn x11_file_dnd_stream(
-    state: &X11DndSubscriptionState,
-) -> impl futures::Stream<Item = Message> + 'static {
-    let state = state.clone();
-    bennu_ui_types::stream::channel(16, async move |mut output| {
-        let runtime_id = state.controller.id();
-        let (event_sender, mut event_receiver) = tokio::sync::mpsc::unbounded_channel();
-        // 句柄随流 drop，拖放线程退出。线程用自己的 X 连接，不借窗口库的，所以跟着订阅走就行；
-        // Wayland 的借着窗口库的连接和窗口的面，归窗口的主人拿着（见 `WaylandWindowDnd`）。
-        let _runtime = match desktop_linux::spawn_x11_file_dnd(
-            state.window_handle,
-            state.controller,
-            desktop_linux::DropAcceptance::FilesAndContent,
-            event_sender,
-        ) {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                let _ = output
-                    .send(Message::X11Dnd(X11DndMessage::RuntimeEvent {
-                        runtime_id,
-                        event: X11DndEvent::RuntimeFailed(error.to_string()),
-                    }))
-                    .await;
-                return;
-            }
-        };
-
-        while let Some(event) = event_receiver.recv().await {
-            if output
-                .send(Message::X11Dnd(X11DndMessage::RuntimeEvent {
-                    runtime_id,
-                    event,
-                }))
-                .await
-                .is_err()
-            {
-                break;
-            }
-        }
     })
 }
 

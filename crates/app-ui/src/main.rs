@@ -41,7 +41,6 @@ mod directory_summary;
 mod directory_totals;
 mod duplicates;
 mod file_drag_hit_test_bounds;
-mod file_entry_view;
 mod folder_tree;
 mod formatting;
 mod icon_grid_geometry;
@@ -68,7 +67,6 @@ mod startup_rendering;
 mod startup_trace;
 mod subscription;
 mod super_box;
-mod system_clipboard;
 mod tags;
 mod task;
 mod terminal_detach;
@@ -87,7 +85,6 @@ mod transfer_placeholder_view;
 mod transfer_placeholders;
 mod view;
 mod visible_entries;
-mod wayland_drag_icon;
 
 fn main() -> std::process::ExitCode {
     // 限制 glibc 的线程 arena 数量，避免预览关闭后的分配页长期滞留。

@@ -1,10 +1,10 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
+use crate::task::Task;
 use bennu_state::{
     PreferencesChange, StateDatabase, StoredApplicationShutdown, StoredBrowserSessionShutdown,
 };
 use bennu_ui_types::window;
-use crate::task::{Task, UiTask};
 
 use super::file_operations::queue_finish_from_completion;
 use super::FileBrowser;
@@ -14,11 +14,6 @@ use crate::model::{snapshot_to_stored, Message};
 use crate::startup_trace;
 use desktop_linux::DesktopActivationEvent;
 use file_operations::FileOperationCompletion;
-
-enum ShutdownWindowFact {
-    CloseRequired,
-    AlreadyClosed(window::Id),
-}
 
 pub(super) enum ApplicationShutdownPhase {
     Running,
@@ -32,7 +27,6 @@ pub(super) struct ApplicationShutdownDrain {
     store: Option<StateDatabase>,
     commit: Option<StoredApplicationShutdown<config::StoredUserPreferences>>,
     persistence_started: bool,
-    pending_window_ids: HashSet<window::Id>,
 }
 
 impl ApplicationShutdownPhase {
@@ -60,11 +54,8 @@ impl FileBrowser {
         )
     }
 
+    /// 窗口不用在这里关：外壳照 [`Self::main_window_open`]、预览状态报窗口，不报的就收掉。
     pub(super) fn begin_application_shutdown(&mut self) -> Task<Message> {
-        self.start_application_shutdown(ShutdownWindowFact::CloseRequired)
-    }
-
-    fn start_application_shutdown(&mut self, window_fact: ShutdownWindowFact) -> Task<Message> {
         if !self.application_shutdown_phase.is_running() {
             return Task::none();
         }
@@ -105,10 +96,8 @@ impl FileBrowser {
         self.cancel_work_for_application_shutdown();
         self.pending_user_preferences_save = None;
         self.pending_browser_session_save = false;
-        // 拖放线程借着主窗口的面和连接：先等它退完，再关主窗口。
-        self.wayland_dnd = None;
-        // 用 Tondo 画的窗口不是 iced 的窗口，不用等：各走自己的收尾（取消二维码会话、停掉还在读的属性……），
-        // 界面线程跟着关窗口、退出。设置窗口拖过的大小和关窗口一起记下来。
+        // 边上的窗口各走自己的收尾（取消二维码会话、停掉还在读的属性……），界面线程跟着关窗口、退出。设置窗口
+        // 拖过的大小和关窗口一起记下来。
         let open_side_windows = crate::tondo_windows::WindowsSnapshot::of(self)
             .map_or_else(Vec::new, |snapshot| snapshot.open_windows());
         let mut close_commands: Vec<_> = open_side_windows
@@ -116,25 +105,13 @@ impl FileBrowser {
             .map(|window| self.close_side_window(window))
             .collect();
         self.tondo_windows = None;
-        let mut pending_window_ids = HashSet::new();
         // 预览窗口走自己的关闭收尾（内容还给面板……），不只丢掉 id。
-        if let Some(window) = self.preview_engine.preview_window {
-            pending_window_ids.insert(window);
+        if self.preview_engine.preview_window.is_some() {
             close_commands.push(self.close_preview_window());
         }
-        if !matches!(window_fact, ShutdownWindowFact::AlreadyClosed(window) if window == self.main_window)
-        {
-            pending_window_ids.insert(self.main_window);
-            close_commands.push(Task::window(
-                self.main_window,
-                crate::ui_request::WindowRequest::Close,
-            ));
-        }
-        startup_trace::mark("window_close_dispatched");
         startup_trace::mark("shutdown_operation_quiescence_requested");
 
         let waiting_is_empty = waiting_for_operation_ids.is_empty();
-        let pending_windows_are_empty = pending_window_ids.is_empty();
         self.application_shutdown_phase =
             ApplicationShutdownPhase::Draining(Box::new(ApplicationShutdownDrain {
                 waiting_for_operation_ids,
@@ -144,50 +121,23 @@ impl FileBrowser {
                     user_preferences,
                 }),
                 persistence_started: false,
-                pending_window_ids,
             }));
         if waiting_is_empty {
             startup_trace::mark("shutdown_operation_quiescence_finished");
         }
-        if pending_windows_are_empty {
-            startup_trace::mark("window_close_commands_completed");
-            // 没有要等着关的窗口：剩下的只有记设置窗口大小那一件，和关机提交一起发。
-            return Task::batch([
-                Task::batch(close_commands),
-                self.start_application_shutdown_persistence(),
-            ]);
-        }
-        let close_task = Task::batch(close_commands);
-        close_task.chain(Task::done(Message::ApplicationWindowCloseCommandsFinished))
-    }
-
-    pub(super) fn accept_application_window_close_commands_finished(&mut self) -> Task<Message> {
-        let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase else {
-            return Task::none();
-        };
-        if drain.pending_window_ids.is_empty() {
-            return Task::none();
-        }
-        drain.pending_window_ids.clear();
-        startup_trace::mark("window_close_commands_completed");
-        self.start_application_shutdown_persistence()
+        // 没做完的任务还在时这一下什么都不发，最后一个做完时再发。
+        close_commands.push(self.start_application_shutdown_persistence());
+        Task::batch(close_commands)
     }
 
     pub(super) fn accept_application_window_closed(&mut self, window: window::Id) -> Task<Message> {
-        if self.application_shutdown_phase.is_running() {
-            if window == self.main_window {
-                return self.start_application_shutdown(ShutdownWindowFact::AlreadyClosed(window));
-            }
-            return self.close_auxiliary_window(window);
-        }
-        let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase else {
-            return Task::none();
-        };
-        if !drain.pending_window_ids.remove(&window) || !drain.pending_window_ids.is_empty() {
+        if !self.application_shutdown_phase.is_running() {
             return Task::none();
         }
-        startup_trace::mark("window_close_commands_completed");
-        self.start_application_shutdown_persistence()
+        if window == self.main_window {
+            return self.begin_application_shutdown();
+        }
+        self.close_auxiliary_window(window)
     }
 
     pub(super) fn accept_application_shutdown_user_preferences_saved(
@@ -283,12 +233,13 @@ impl FileBrowser {
     /// 关窗口时攒下的最后保存丢掉：再关一次时重新取。关闭时取消了目录加载，看得见的窗格重读。
     fn reopen_main_window(&mut self, activation: DesktopActivationEvent) -> Task<Message> {
         self.application_shutdown_phase = ApplicationShutdownPhase::Running;
-        let (main_window, open_main_window) =
-            Self::open_main_window(self.window_icon_appearance, Some(activation));
-        self.main_window = main_window;
-        self.focused_window = main_window;
-        self.preview_engine.owner_window = Some(main_window);
-        Task::batch([open_main_window, self.reload_visible_panes()])
+        self.main_window = window::Id::unique();
+        self.focused_window = self.main_window;
+        self.preview_engine.owner_window = Some(self.main_window);
+        Task::batch([
+            Task::done(Message::DesktopActivationReceived(activation)),
+            self.reload_visible_panes(),
+        ])
     }
 
     /// 窗口关了以后任务问「空间不够」：没有人能回答了，这个任务还一个字节都没写，取消它。
@@ -322,8 +273,8 @@ impl FileBrowser {
             }
         }
         self.application_shutdown_phase = ApplicationShutdownPhase::ExitRequested;
-        startup_trace::mark("iced_exit_requested");
-        Task::ui(crate::ui_request::UiRequest::Exit)
+        // 窗口早就不报了，这一步以后也不再「还在忙」，平台跟着退出。
+        Task::none()
     }
 
     fn start_application_shutdown_persistence(&mut self) -> Task<Message> {
@@ -331,7 +282,6 @@ impl FileBrowser {
             return Task::none();
         };
         if drain.persistence_started
-            || !drain.pending_window_ids.is_empty()
             || !drain.waiting_for_operation_ids.is_empty()
             || self.user_preferences_save_in_flight
             || self.browser_session_saves_in_flight > 0
@@ -348,7 +298,6 @@ impl FileBrowser {
 
     fn cancel_work_for_application_shutdown(&mut self) {
         self.system_focused_window = None;
-        self.maximized_windows.clear();
         self.forget_search_interaction();
         self.invalidate_startup_directory_validation();
         for pane in &mut self.panes {

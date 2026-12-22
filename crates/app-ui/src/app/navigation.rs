@@ -193,13 +193,12 @@ impl FileBrowser {
         };
         let folder_sizes = self.resort_by_folder_sizes(&root_context);
         if !is_active {
+            self.clamp_pane_viewports(&[pane_id]);
             return Task::batch([
                 folder_sizes,
-                self.clamp_pane_viewports(&[pane_id]),
                 self.schedule_thumbnail_refresh_for_pane(pane_id),
                 self.schedule_visible_list_directory_summaries_for_pane(pane_id),
                 self.schedule_visible_directory_metadata(pane_id, None),
-                self.reveal_address_bar_current_segment(pane_id),
             ]);
         }
 
@@ -212,17 +211,14 @@ impl FileBrowser {
             startup_trace::mark_once("initial_directory_ready");
         }
         let command = self.focus_created_entry_for_rename();
+        self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             command,
             folder_sizes,
-            // 往上走时选中的子文件夹：列表到了才知道它在哪一行，这时滚到看得见。
-            self.complete_pending_selection_reveal(&path),
-            self.clamp_pane_viewports(&[pane_id]),
             self.schedule_thumbnail_refresh_for_pane(pane_id),
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.schedule_visible_directory_metadata(pane_id, None),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(pane_id),
             self.remeasure_active_file_drop_layout(),
         ])
     }
@@ -275,7 +271,6 @@ impl FileBrowser {
                 self.root_groups_request(self.active_pane_id()),
             ),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(self.active_pane_id()),
         ]);
         match came_out_of {
             None => navigated,
@@ -283,8 +278,7 @@ impl FileBrowser {
                 Task::batch([navigated, self.reveal_in_columns(folder, selection)])
             }
             Some(CameOutOf::Folder(child)) => {
-                self.select_path(child.clone());
-                self.pending_selection_reveal = Some((self.active_pane_id(), child));
+                self.select_path(child);
                 navigated
             }
         }
@@ -324,7 +318,6 @@ impl FileBrowser {
     pub(super) fn open_trash_view(&mut self, mode: NavigationMode) -> Task<Message> {
         self.cancel_expansion_follow_plans();
         let cancel_address_editing = self.cancel_address_editing();
-        let pane_id = self.active_pane_id();
         let cached_entries = self
             .trash_refresh
             .snapshot()
@@ -373,7 +366,6 @@ impl FileBrowser {
             cancel_address_editing,
             self.request_trash_snapshot_refresh(),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(pane_id),
         ])
     }
 
@@ -628,7 +620,6 @@ impl FileBrowser {
         self.last_pointer_press = None;
         self.column_return_targets.clear();
         self.pending_keyboard_column_focus = None;
-        self.pending_selection_reveal = None;
         self.preview_engine.clear_preview();
         self.context_menu = None;
         self.renaming = None;

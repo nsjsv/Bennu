@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::task::{Task, UiTask};
-use desktop_linux::{DesktopActivationEvent, LocalWorkspaceRequest};
+use desktop_linux::{DesktopActivationEvent, DesktopStartupId, LocalWorkspaceRequest};
 
 use super::startup::StartupLocation;
 use super::FileBrowser;
@@ -47,7 +47,7 @@ impl FileBrowser {
                     startup_id = startup_id.as_str(),
                     "desktop activation requested main window focus"
                 );
-                self.focus_main_window()
+                self.focus_main_window(&startup_id)
             }
             DesktopActivationEvent::MergeWorkspace(workspace, startup_id) => {
                 tracing::debug!(
@@ -56,7 +56,7 @@ impl FileBrowser {
                     tab_count = workspace.tabs().len(),
                     "desktop activation requested workspace merge"
                 );
-                self.merge_desktop_workspace(workspace)
+                self.merge_desktop_workspace(workspace, &startup_id)
             }
             DesktopActivationEvent::OpenSuperBox(startup_id) => {
                 tracing::debug!(
@@ -64,7 +64,7 @@ impl FileBrowser {
                     startup_id = startup_id.as_str(),
                     "desktop activation requested the super box"
                 );
-                Task::batch([self.focus_main_window(), self.open_super_box()])
+                Task::batch([self.focus_main_window(&startup_id), self.open_super_box()])
             }
             DesktopActivationEvent::HideMainWindow => {
                 tracing::debug!(
@@ -82,7 +82,7 @@ impl FileBrowser {
                 if self.system_focused_window.is_some() {
                     self.begin_application_shutdown()
                 } else {
-                    self.focus_main_window()
+                    self.focus_main_window(&startup_id)
                 }
             }
             DesktopActivationEvent::OpenProperties(targets, startup_id) => {
@@ -136,12 +136,11 @@ impl FileBrowser {
         Task::none()
     }
 
-    fn focus_main_window(&mut self) -> Task<Message> {
+    fn focus_main_window(&mut self, startup_id: &DesktopStartupId) -> Task<Message> {
         self.focused_window = self.main_window;
-        Task::window(
-            self.main_window,
-            crate::ui_request::WindowRequest::GainFocus,
-        )
+        Task::ui(crate::ui_request::UiRequest::FocusMainWindow {
+            token: Some(startup_id.as_str().to_owned()),
+        })
     }
 
     fn prepare_desktop_workspace_merge(&mut self) -> Task<Message> {
@@ -172,7 +171,11 @@ impl FileBrowser {
         ])
     }
 
-    fn merge_desktop_workspace(&mut self, workspace: LocalWorkspaceRequest) -> Task<Message> {
+    fn merge_desktop_workspace(
+        &mut self,
+        workspace: LocalWorkspaceRequest,
+        startup_id: &DesktopStartupId,
+    ) -> Task<Message> {
         let prepare_workspace_merge = self.prepare_desktop_workspace_merge();
         let original_active_pane_id = self.active_pane_id();
         let occupied_tab_ids = self
@@ -237,13 +240,12 @@ impl FileBrowser {
         } else {
             self.select_tab(first_target_tab_id)
         };
-        self.reveal_selection_once_listed();
 
         Task::batch([
             prepare_workspace_merge,
             activate_first_target,
             self.request_browser_session_save(),
-            self.focus_main_window(),
+            self.focus_main_window(startup_id),
         ])
     }
 }
@@ -317,7 +319,9 @@ fn replace_tab_selection(tab: &mut BrowserTab, selected_paths: &[PathBuf]) {
 mod tests {
     use std::fs;
 
-    use crate::model::{AddressEditingSession, AddressEditingSessionId, PaneAddressEditingSession};
+    use crate::model::{
+        AddressEditingSession, AddressEditingSessionId, AddressOpening, PaneAddressEditingSession,
+    };
     use desktop_linux::DesktopStartupId;
     use tempfile::TempDir;
 
@@ -404,7 +408,7 @@ mod tests {
         };
         browser.next_tab_id = 5;
 
-        let _task = browser.merge_desktop_workspace(workspace);
+        let _task = browser.merge_desktop_workspace(workspace, &DesktopStartupId::none());
 
         assert_eq!(browser.active_pane_id(), secondary);
         assert_eq!(browser.active_tab_id(), 5);
@@ -436,9 +440,10 @@ mod tests {
         browser.address_editing = Some(PaneAddressEditingSession {
             pane_id: browser.active_pane_id(),
             session: AddressEditingSession::new(AddressEditingSessionId(1), &requested),
+            opened: AddressOpening::WholePath,
         });
 
-        let _task = browser.merge_desktop_workspace(workspace);
+        let _task = browser.merge_desktop_workspace(workspace, &DesktopStartupId::none());
 
         assert!(browser.address_editing.is_none());
     }
@@ -463,7 +468,7 @@ mod tests {
         browser.next_tab_id = 2;
         let untouched_before = browser.pane().tabs[1].clone();
 
-        let _task = browser.merge_desktop_workspace(workspace);
+        let _task = browser.merge_desktop_workspace(workspace, &DesktopStartupId::none());
 
         let tabs = &browser.pane().tabs;
         assert_eq!(tabs.len(), 2);
@@ -515,9 +520,9 @@ mod tests {
         assert_eq!(receiver.try_recv().unwrap(), Vec::<PathBuf>::new());
     }
 
-    /// 交进来的选中（ShowItems、命令行）列表到了就滚到它：标签本来就开着这个文件夹、新开标签都一样。
+    /// 交进来的选中（ShowItems、命令行）列表到了还选着它（视图照选中项滚）：标签本来就开着这个文件夹、新开标签都一样。
     #[tokio::test]
-    async fn a_shown_item_is_scrolled_to_once_its_folder_is_listed() {
+    async fn a_shown_item_stays_selected_once_its_folder_is_listed() {
         let root = TempDir::new().expect("create root");
         for index in 0..100 {
             fs::write(root.path().join(format!("{index:03}.txt")), b"").expect("write file");
@@ -531,13 +536,8 @@ mod tests {
             browser.pane_mut().active_tab_id = 0;
             browser.next_tab_id = 1;
 
-            drop(browser.merge_desktop_workspace(workspace));
+            drop(browser.merge_desktop_workspace(workspace, &DesktopStartupId::none()));
 
-            assert_eq!(
-                browser.pending_selection_reveal,
-                Some((browser.active_pane_id(), last.clone())),
-                "{current:?}"
-            );
             let request = browser.next_directory_load_request(root.path().to_path_buf());
             let scan = file_core::scan_directory(
                 root.path(),
@@ -547,7 +547,6 @@ mod tests {
             .expect("scan folder");
             drop(browser.accept_complete_directory_fixture(request, scan));
 
-            assert_eq!(browser.pending_selection_reveal, None, "{current:?}");
             assert_eq!(browser.tab().selected.as_deref(), Some(last.as_path()));
         }
     }

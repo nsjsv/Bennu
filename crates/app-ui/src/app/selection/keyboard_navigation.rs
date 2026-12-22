@@ -126,9 +126,7 @@ impl FileBrowser {
         let load = self.load_column(path);
         Task::batch([
             load,
-            self.focus_latest_column(),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(self.active_pane_id()),
         ])
     }
 
@@ -166,9 +164,7 @@ impl FileBrowser {
             self.select_path(selection);
         }
         tasks.extend([
-            self.focus_latest_column(),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(self.active_pane_id()),
         ]);
         Task::batch(tasks)
     }

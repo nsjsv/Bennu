@@ -129,12 +129,12 @@ impl super::PreviewEngine {
     pub(crate) fn accept_preview_display(
         &mut self,
         display: Option<crate::preview::DisplayMetrics>,
-    ) -> Task<PreviewMessage> {
+    ) {
         let Some(display) = display else {
-            return Task::none();
+            return;
         };
         self.display = Some(display);
-        self.refit_preview_window_to_screen()
+        self.refit_preview_window_to_screen();
     }
 
     /// 逻辑像素换物理像素的倍数；还没量到按 1。

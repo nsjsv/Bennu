@@ -168,6 +168,7 @@ fn the_app_zoom_enlarges_controls_and_the_window_it_asks_for() {
 #[derive(Default)]
 struct Sized {
     sizes: Vec<(u32, u32)>,
+    zoom: f32,
 }
 
 impl App for Sized {
@@ -176,7 +177,7 @@ impl App for Sized {
     }
 
     fn zoom(&self) -> f32 {
-        2.0
+        self.zoom
     }
 
     fn resized(&mut self, _window: WindowId, size: (u32, u32)) {
@@ -186,7 +187,11 @@ impl App for Sized {
 
 #[test]
 fn a_new_window_size_reaches_the_app_in_the_units_it_asked_in() {
-    let mut harness = Harness::new(Sized::default(), 800, 600);
+    let zoomed = Sized {
+        zoom: 2.0,
+        ..Sized::default()
+    };
+    let mut harness = Harness::new(zoomed, 800, 600);
     harness.settle();
     let runtime = &mut harness.runtime;
     let size = tondo::Size {
@@ -199,4 +204,21 @@ fn a_new_window_size_reaches_the_app_in_the_units_it_asked_in() {
     let reports = runtime.app().sizes.len();
     runtime.configure(MAIN_WINDOW, size, 1.25);
     assert_eq!(runtime.app().sizes.len(), reports, "没变不报");
+}
+
+#[test]
+fn zooming_reports_the_window_size_in_the_new_units() {
+    let mut harness = Harness::new(Sized::default(), 800, 600);
+    harness.settle();
+    let size = tondo::Size {
+        width: 2000,
+        height: 1000,
+    };
+    // 屏幕缩放 1、应用放大 1：就是 2000×1000。
+    harness.change(|app| app.zoom = 1.0);
+    harness.runtime.configure(MAIN_WINDOW, size, 1.0);
+    harness.settle();
+    harness.change(|app| app.zoom = 2.0);
+    harness.settle();
+    assert_eq!(harness.runtime.app().sizes.last(), Some(&(1000, 500)));
 }

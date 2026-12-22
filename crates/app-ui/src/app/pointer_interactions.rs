@@ -81,7 +81,6 @@ impl FileBrowser {
         self.update_tab_drag(position);
         self.update_pane_drag(position);
         let file_drag_command = self.update_file_drag(position);
-        self.update_file_drag_edge_scroll(position);
         self.update_sidebar_bookmark_drag(position);
         self.update_sidebar_resize_drag(position);
         self.update_column_resize_drag(position);
@@ -92,12 +91,10 @@ impl FileBrowser {
         self.update_terminal_tab_drag(position);
         self.update_toolbar_drag(position);
         // 面板边界拖拽逐帧改变窗格的宽高，视口跟着收。
-        let pane_resize_command = if self.pane_boundary_drag_is_active() {
-            self.clamp_visible_pane_viewports()
-        } else {
-            Task::none()
-        };
-        Task::batch([file_drag_command, pane_resize_command])
+        if self.pane_boundary_drag_is_active() {
+            self.clamp_visible_pane_viewports();
+        }
+        file_drag_command
     }
 
     fn pane_boundary_drag_is_active(&self) -> bool {

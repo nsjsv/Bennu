@@ -2,6 +2,7 @@
 //! 把它跑起来。见 `.trellis/tasks/12-19-tondo-portal/design.md` 第 1 步。
 
 use bennu_ui_types::window;
+use futures::channel::oneshot;
 
 pub(crate) type Task<T> = tondo_ui::Task<T, PortalRequest>;
 pub(crate) type Action<T> = tondo_ui::task::Action<T, PortalRequest>;
@@ -20,6 +21,11 @@ pub(crate) enum PortalRequest {
     },
     /// 字放进剪贴板。
     WriteClipboard(String),
+    /// 读剪贴板里能粘贴进选择窗 `window` 的东西（文件、图片或文字），挑中的格式和原样的字节交给 `reply`。
+    ReadClipboard {
+        window: window::Id,
+        reply: oneshot::Sender<ClipboardBytes>,
+    },
     /// 对选择窗、预览窗做的事。
     Window {
         window: window::Id,
@@ -28,6 +34,9 @@ pub(crate) enum PortalRequest {
     /// 预览要窗口做的事。
     Preview(bennu_preview::task::PreviewRequest),
 }
+
+/// 剪贴板里挑中的那种格式和它的字节；什么都没有是 `Ok(None)`。
+pub(crate) type ClipboardBytes = Result<Option<(String, Vec<u8>)>, String>;
 
 /// 选择窗里能拿键盘焦点的输入框。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +90,13 @@ pub(crate) fn move_cursor_to_end<T: Send + 'static>(
         request_path: request_path.to_owned(),
         field,
     })
+}
+
+/// 问选择窗 `window` 的剪贴板；窗口没了、没人回话时什么都不交。
+pub(crate) fn read_clipboard(window: window::Id) -> Task<ClipboardBytes> {
+    let (reply, answer) = oneshot::channel();
+    Task::request(PortalRequest::ReadClipboard { window, reply })
+        .chain(Task::future(async move { answer.await.ok() }).and_then(Task::done))
 }
 
 pub(crate) fn window<T: Send + 'static>(window: window::Id, action: WindowAction) -> Task<T> {

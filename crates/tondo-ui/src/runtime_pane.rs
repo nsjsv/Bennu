@@ -14,6 +14,9 @@ use crate::widget::{access_target, Event, EventCx, Outcome, Pressed, Status};
 use crate::widgets::tooltip::Tips;
 use crate::{App, Theme};
 
+/// 键盘打开的菜单没有对着的一项时，离控件左上角这么远（逻辑像素）。
+const MENU_INSET: f32 = 48.0;
+
 impl<A: App> Pane<A> {
     pub(super) fn new(window: &Window, theme: &Theme) -> Self {
         Self {
@@ -212,6 +215,7 @@ impl<A: App> Pane<A> {
         requests.window = outcome.window.window.or(requests.window);
         requests.paste = outcome.window.paste.or(requests.paste);
         requests.paste_primary = outcome.window.paste_primary.or(requests.paste_primary);
+        requests.paste_format = outcome.window.paste_format.or(requests.paste_format);
         requests.primary = outcome.window.primary.or(requests.primary.take());
         requests.accept_drop = outcome.window.accept_drop.or(requests.accept_drop);
         requests.copy = outcome.window.copy.or(requests.copy.take());
@@ -233,6 +237,39 @@ impl<A: App> Pane<A> {
             }
         }
         Status::Ignored
+    }
+
+    /// 应用自己要这个窗口做的事：读剪贴板、交键盘、开菜单。输入之后、后台的活交回来之后都问一遍。
+    pub(super) fn serve_app(&mut self, common: &mut Common<A>, now: Instant) {
+        if let Some(read) = common.app.clipboard_read(self.id) {
+            self.read_for_app(read);
+        }
+        if common.app.take_keyboard(self.id) {
+            self.tree.want_keyboard_target();
+            self.settle_focus(common, now);
+        }
+        if common.app.keyboard_menu(self.id) {
+            self.open_menu_for_focus(common, now);
+        }
+    }
+
+    /// 从键盘打开拿着焦点的那个控件的右键菜单；没有控件拿着焦点就没有菜单可开。
+    pub(super) fn open_menu_for_focus(&mut self, common: &mut Common<A>, now: Instant) {
+        let Some(target) = self.focused else {
+            return;
+        };
+        let bounds = self.tree.bounds(target);
+        let scale = self.tree.surface_scale(self.tree.surface(target));
+        let (x, y) = self
+            .tree
+            .widget(target)
+            .menu_anchor(bounds, scale)
+            .unwrap_or_else(|| {
+                let inset = f64::from(MENU_INSET * scale);
+                (f64::from(bounds.x) + inset, f64::from(bounds.y) + inset)
+            });
+        let path = self.tree.path_to(target);
+        self.bubble(common, &path, &Event::MenuKey { x, y }, now);
     }
 
     /// 拖着的东西停在 `(x, y)`：沿着指针下面那一串往上问谁能放；换了接着的控件，原来那个收到
@@ -370,6 +407,7 @@ impl<A: App> Pane<A> {
         }
         self.reveal_shown_focus();
         self.reveal_caret();
+        self.reveal_asked();
         self.place_glow(common);
         // 还没交给平台画过的弹出面：攒着的变化没用，第一次总是整面画。
         let fresh: Vec<NodeId> = self
@@ -427,6 +465,7 @@ impl<A: App> Pane<A> {
             || self.glow.is_running()
             || self.reveal_pending
             || self.caret_to_reveal.is_some()
+            || self.tree.has_reveal_requests()
     }
 
     pub(super) fn text_cursor(&self) -> Option<Rect> {

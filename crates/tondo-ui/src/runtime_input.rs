@@ -21,6 +21,11 @@ impl<A: App> Pane<A> {
         match read {
             ClipboardRead::Clipboard => self.requests.paste = text,
             ClipboardRead::Primary => self.requests.paste_primary = text,
+            // 回话是另一种事件，不会和控件要读的混在一起，不用记着是应用要的。
+            ClipboardRead::Format(wanted) => {
+                self.requests.paste_format = Some(wanted);
+                return;
+            }
         }
         self.app_reads = true;
     }
@@ -186,7 +191,7 @@ impl<A: App> Pane<A> {
                 self.app_reads = false;
                 let text = match transfer {
                     Transfer::Text(text) => Some(text),
-                    Transfer::Files(_) | Transfer::Image { .. } => None,
+                    Transfer::Files(_) | Transfer::Image { .. } | Transfer::Formats(_) => None,
                 };
                 common.app.pasted(self.id, text);
                 common.view_stale = true;
@@ -200,6 +205,10 @@ impl<A: App> Pane<A> {
                 if let Some(id) = target {
                     self.send(common, id, &Event::Pasted(transfer), now);
                 }
+            }
+            InputEvent::ClipboardFormat(read) => {
+                common.app.pasted_format(self.id, read);
+                common.view_stale = true;
             }
             InputEvent::DragEntered {
                 x,

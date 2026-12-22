@@ -455,10 +455,6 @@ impl TextPreviewDocument {
         }
     }
 
-    pub(crate) fn markdown(&self) -> Option<&Document> {
-        self.markdown.as_deref()
-    }
-
     /// 渲染好的 Markdown，共用一份（Tondo 的 Markdown 视图拿着它，不复制）。
     pub(crate) fn markdown_shared(&self) -> Option<Arc<Document>> {
         self.markdown.clone()

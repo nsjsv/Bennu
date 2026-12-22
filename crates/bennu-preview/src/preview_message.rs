@@ -148,9 +148,6 @@ pub enum PreviewMessage {
     VideoPreviewFinished(PathBuf, u64),
     VideoPreviewFailed(PathBuf, u64, String),
     PreviewTreeDirectoryToggled(usize),
-    /// 文件夹、压缩包树滚到哪了：只排看得见的行。
-    PreviewTreeScrolled(crate::preview::TreeViewport),
-    PreviewTreeAnimationTick,
     SqliteTablesResizeStarted,
     PreviewWindowPinToggled,
     /// 引擎呈现（开启或复用）预览窗口时随任务发出：宿主的焦点簿记

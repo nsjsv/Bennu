@@ -283,8 +283,14 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             None => Vec::new(),
         };
         let origin = (bounds.x, bounds.y);
-        laid.sheet
-            .paint(painter, cx, origin, bounds.width, &rows, &self.motion);
+        laid.sheet.paint(
+            painter,
+            cx,
+            Rect::new(origin.0, origin.1, bounds.width, bounds.height),
+            |_| Vec::new(),
+            &rows,
+            &self.motion,
+        );
         self.motion
             .paint_ghosts(painter, cx.text, &cx.theme.palette, origin);
         if let Some(preedit) = state.edit.preedit() {

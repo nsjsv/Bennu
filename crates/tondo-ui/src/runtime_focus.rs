@@ -149,6 +149,19 @@ impl<A: App> Pane<A> {
     }
 
     /// 显着焦点的控件（悬停底挪到它上面）。
+    /// 排完版以后：控件自己要露出一块的（[`crate::Change::REVEAL`]），滚到看得见。
+    pub(super) fn reveal_asked(&mut self) {
+        for id in self.tree.take_reveal_requests() {
+            if !self.tree.contains(id) {
+                continue;
+            }
+            if let Some(area) = self.tree.widget(id).reveal_area(self.tree.bounds(id)) {
+                let margin = (REVEAL_MARGIN * self.scale).round() as i32;
+                self.tree.reveal(id, area.inset(-margin));
+            }
+        }
+    }
+
     pub(super) fn shown_focus(&self) -> Option<NodeId> {
         self.focused.filter(|_| self.focus_shown)
     }

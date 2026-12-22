@@ -12,7 +12,6 @@ use crate::model::{
     DirectoryEntrySnapshot, IconGridExpandedDirectory, IconGridExpansionState, IconGridViewport,
 };
 use crate::transfer_placeholders::{TransferPlaceholder, TransferSortOptions};
-use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 mod cell_plan;
 mod interaction_geometry;
@@ -421,20 +420,6 @@ impl<'a> IconGridLayout<'a> {
             directory: target.directory,
             entry: target.entry,
         })
-    }
-
-    pub(crate) fn scroll_delta_to_reveal(&self, viewport: IconGridViewport, path: &Path) -> f32 {
-        let navigation = self.navigation();
-        let Some(spot) = navigation.locate(path) else {
-            return 0.0;
-        };
-        let entry = navigation.geometry(spot);
-        vertical_scroll_delta_to_reveal(
-            viewport.offset_y,
-            viewport.height,
-            entry.top,
-            entry.bottom - entry.top,
-        )
     }
 
     fn navigation(&self) -> GridNavigation<'_, 'a> {

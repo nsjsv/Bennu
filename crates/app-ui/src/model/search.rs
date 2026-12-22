@@ -60,86 +60,36 @@ impl SearchInputStabilizationRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchInputFocus {
-    Focused,
-    Unfocused,
-}
-
-impl From<bool> for SearchInputFocus {
-    fn from(is_focused: bool) -> Self {
-        if is_focused {
-            Self::Focused
-        } else {
-            Self::Unfocused
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchInputFocusCheckOrigin {
-    KeyboardTraversal,
-    MainWindowFocused,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SearchInputFocusCheckRequest {
-    generation: u64,
-    origin: SearchInputFocusCheckOrigin,
-}
-
+/// 搜索框和它下面那一列最近搜索：框拿着焦点时列出来，Esc、搜了一次以后先收起，焦点重新来过再出。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct SearchHistoryInteraction {
-    focus_check_generation: u64,
-    input_is_focused: bool,
-    pointer_is_over_popup: bool,
-    popup_is_dismissed: bool,
+pub(crate) enum SearchHistoryInteraction {
+    #[default]
+    Unfocused,
+    Focused,
+    Dismissed,
 }
 
 impl SearchHistoryInteraction {
-    pub(crate) fn begin_input_focus_check(
-        &mut self,
-        origin: SearchInputFocusCheckOrigin,
-    ) -> SearchInputFocusCheckRequest {
-        self.focus_check_generation = self.focus_check_generation.wrapping_add(1);
-        SearchInputFocusCheckRequest {
-            generation: self.focus_check_generation,
-            origin,
-        }
-    }
-
-    pub(crate) fn accept_input_focus_check(
-        &mut self,
-        request: SearchInputFocusCheckRequest,
-        focus: SearchInputFocus,
-    ) {
-        if request.generation == self.focus_check_generation {
-            self.input_is_focused = focus == SearchInputFocus::Focused;
-            self.popup_is_dismissed = false;
-        }
-    }
-
-    pub(crate) fn input_is_focused(&self) -> bool {
-        self.input_is_focused
+    pub(crate) fn focus_changed(&mut self, focused: bool) {
+        *self = if focused {
+            Self::Focused
+        } else {
+            Self::Unfocused
+        };
     }
 
     pub(crate) fn popup_is_visible(&self, history: &SearchHistory) -> bool {
-        !self.popup_is_dismissed
-            && !history.entries().is_empty()
-            && (self.input_is_focused || self.pointer_is_over_popup)
+        *self == Self::Focused && !history.entries().is_empty()
     }
 
     pub(crate) fn dismiss_popup(&mut self) {
-        self.focus_check_generation = self.focus_check_generation.wrapping_add(1);
-        self.pointer_is_over_popup = false;
-        self.popup_is_dismissed = true;
+        if *self == Self::Focused {
+            *self = Self::Dismissed;
+        }
     }
 
     pub(crate) fn reset(&mut self) {
-        self.focus_check_generation = self.focus_check_generation.wrapping_add(1);
-        self.input_is_focused = false;
-        self.pointer_is_over_popup = false;
-        self.popup_is_dismissed = false;
+        *self = Self::Unfocused;
     }
 }
 

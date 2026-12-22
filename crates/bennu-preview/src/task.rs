@@ -13,49 +13,10 @@ pub enum PreviewRequest {
     MeasureDisplay(futures::channel::oneshot::Sender<Option<crate::preview::DisplayMetrics>>),
     /// 文本预览搜索条里的输入框有没有键盘焦点（在里面打空格不是关预览）。宿主答不上来就把 `reply` 丢掉。
     ReadFindInputFocus(futures::channel::oneshot::Sender<bool>),
-    /// 开预览窗口：`window` 是它以后的编号，有 `owner` 时挂在它下面（合成器当对话框，摆在主人旁边、保持在它上面）。
-    OpenWindow {
-        window: bennu_ui_types::window::Id,
-        owner: Option<bennu_ui_types::window::Id>,
-        settings: PreviewWindowSettings,
-    },
-    /// 要开着的预览窗口做的事。窗口还按 iced 的编号认：宿主的消息里也是它。
-    Window {
-        window: bennu_ui_types::window::Id,
-        request: PreviewWindowRequest,
-    },
-    /// 这块滚动区滚到这里（逻辑像素）。滚动区按宿主交进来的 iced 控件编号认：主窗口、文件选择门户各自给，
-    /// 换成按区域说要两个宿主一起换。
-    ScrollTo {
-        region: bennu_ui_types::widget::Id,
-        x: f32,
-        y: f32,
-    },
-    /// 键盘给文本预览搜索条的输入框，里面的字全选（直接打字就替换）。
-    FocusFindInput,
-    /// 把 Markdown 的第几块滚进视口：已经看得见就不动，否则放到视口约三分之一高处。
-    RevealMarkdownBlock(usize),
+    /// 开着的预览窗口拿焦点。窗口还按引擎给的编号认：宿主的消息里也是它。
+    FocusWindow(bennu_ui_types::window::Id),
     /// 键盘交给预览内容（文本查看器、Markdown 和音视频的按键壳），别的输入框都失焦。
     FocusContentKeyboard,
-}
-
-/// 开预览窗口用的：内容区多大、按哪一档定最小尺寸、一开就全屏不全屏，宿主的程序身份。
-pub struct PreviewWindowSettings {
-    pub profile: crate::preview::PreviewWindowProfile,
-    pub size: crate::preview::PreviewSize,
-    pub fullscreen: bool,
-    pub identity: crate::engine::PreviewWindowIdentity,
-}
-
-pub enum PreviewWindowRequest {
-    /// 内容区最小能缩到这么大。
-    SetMinContentSize(crate::preview::PreviewSize),
-    /// 内容区改成这么大。
-    ResizeContent(crate::preview::PreviewSize),
-    /// 全屏，或者回到普通窗口。
-    SetFullscreen(bool),
-    GainFocus,
-    Close,
 }
 
 /// 放进剪贴板。
@@ -66,21 +27,9 @@ pub(crate) fn write_clipboard<T: Send + 'static>(
     Task::request(PreviewRequest::WriteClipboard { target, text })
 }
 
-/// 要预览窗口做一件事。
-pub(crate) fn preview_window<T: Send + 'static>(
-    window: bennu_ui_types::window::Id,
-    request: PreviewWindowRequest,
-) -> Task<T> {
-    Task::request(PreviewRequest::Window { window, request })
-}
-
-/// 宿主给的这块滚动区滚到这里。
-pub(crate) fn scroll_to<T: Send + 'static>(
-    region: bennu_ui_types::widget::Id,
-    x: f32,
-    y: f32,
-) -> Task<T> {
-    Task::request(PreviewRequest::ScrollTo { region, x, y })
+/// 开着的预览窗口拿焦点。
+pub(crate) fn focus_window<T: Send + 'static>(window: bennu_ui_types::window::Id) -> Task<T> {
+    Task::request(PreviewRequest::FocusWindow(window))
 }
 
 /// 量屏幕：问宿主（[`PreviewRequest::MeasureDisplay`]）。宿主量不了（丢了回话）时是没量到，和 iced 那边找不到

@@ -45,10 +45,7 @@ fn ctrl_wheel_adjusts_list_and_columns_levels_independently() {
         mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
     ));
     drop(browser.handle_view_density_wheel(
-        ScrollbarRegion::Column {
-            pane_id: BrowserPaneId::PRIMARY,
-            directory: std::path::PathBuf::from("/tmp"),
-        },
+        ScrollbarRegion::ColumnBrowser(BrowserPaneId::PRIMARY),
         mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
     ));
     drop(browser.handle_view_density_wheel(

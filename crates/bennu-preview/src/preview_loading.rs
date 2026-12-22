@@ -15,7 +15,7 @@ use crate::folder_preview::FolderPreview;
 use crate::font_preview::load_font_preview;
 use crate::formatting::file_kind_label;
 use crate::preview::{
-    ArchiveSummary, AudioPreviewDetails, FileFacts, PreviewContent, PreviewTreeEntry, TreeViewport,
+    ArchiveSummary, AudioPreviewDetails, FileFacts, PreviewContent, PreviewTreeEntry,
     VideoPreviewDetails,
 };
 use crate::preview_config::{
@@ -265,7 +265,6 @@ async fn load_archive_preview(path: PathBuf) -> Result<PreviewContent, String> {
     Ok(PreviewContent::Archive {
         entries,
         summary,
-        viewport: TreeViewport::default(),
     })
 }
 
@@ -440,11 +439,6 @@ impl ArchiveTreeBuilder {
             depth,
             parent,
             is_expanded: true,
-            toggle_rotation_progress: if node.kind == FileKind::Directory {
-                1.0
-            } else {
-                0.0
-            },
             len: Some(node.len),
             modified: node.modified,
         });

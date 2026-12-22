@@ -13,7 +13,6 @@ use file_core::{
     UsageProgress, UsageSnapshot,
 };
 
-use crate::preview::TreeViewport;
 use crate::preview_loading::load_directory_preview_children;
 use crate::preview_message::PreviewMessage;
 
@@ -60,8 +59,6 @@ pub struct FolderNode {
 #[derive(Debug, Clone, Default)]
 pub struct FolderState {
     pub expanded: bool,
-    /// 箭头转到哪了（0 收起，1 展开），动画用。
-    pub rotation: f32,
     pub listing: FolderListing,
     /// 没列出过内容时它自己的测量；算完就收起来放进 `measured`。
     measurement: Option<Arc<UsageMeasurement>>,
@@ -87,7 +84,6 @@ pub struct FolderPreview {
     expand_levels: u8,
     entries: Vec<FolderNode>,
     selected: Option<PathBuf>,
-    pub viewport: TreeViewport,
     summary: FolderUsage,
     measuring: bool,
     waiting: VecDeque<PathBuf>,
@@ -105,7 +101,6 @@ impl FolderPreview {
             expand_levels: 0,
             entries: listing.into_iter().map(node_from).collect(),
             selected: None,
-            viewport: TreeViewport::default(),
             summary: FolderUsage::default(),
             measuring: false,
             waiting: VecDeque::new(),
@@ -131,6 +126,14 @@ impl FolderPreview {
 
     pub fn entries(&self) -> &[FolderNode] {
         &self.entries
+    }
+
+    pub(crate) fn selected(&self) -> Option<&Path> {
+        self.selected.as_deref()
+    }
+
+    pub(crate) fn summary(&self) -> FolderUsage {
+        self.summary
     }
 
     /// 有测量在跑：宿主据此挂测量节拍。
@@ -231,15 +234,6 @@ impl FolderPreview {
     pub(crate) fn poll_measurements(&mut self) {
         poll_nodes(&mut self.entries);
         self.refresh_usage();
-    }
-
-    /// 箭头动画：每个文件夹往展开/收起转一步；还有在转的返回 true。
-    pub(crate) fn advance_rotation(&mut self, step: f32) -> bool {
-        advance_rotation(&mut self.entries, step)
-    }
-
-    pub(crate) fn rotation_is_active(&self) -> bool {
-        rotation_is_active(&self.entries)
     }
 
     fn new_folder_plan(&self) -> NewFolderPlan {
@@ -498,37 +492,6 @@ fn collect_watched(nodes: &[FolderNode], directories: &mut Vec<PathBuf>) {
             collect_watched(children, directories);
         }
     }
-}
-
-fn advance_rotation(nodes: &mut [FolderNode], step: f32) -> bool {
-    let mut active = false;
-    for state in nodes
-        .iter_mut()
-        .filter_map(|node| node.folder.as_deref_mut())
-    {
-        let target = if state.expanded { 1.0 } else { 0.0 };
-        state.rotation = if state.rotation < target {
-            (state.rotation + step).min(target)
-        } else {
-            (state.rotation - step).max(target)
-        };
-        active |= state.rotation != target;
-        if let FolderListing::Loaded(children) = &mut state.listing {
-            active |= advance_rotation(children, step);
-        }
-    }
-    active
-}
-
-fn rotation_is_active(nodes: &[FolderNode]) -> bool {
-    nodes
-        .iter()
-        .filter_map(|node| node.folder.as_deref())
-        .any(|state| {
-            let target = if state.expanded { 1.0 } else { 0.0 };
-            state.rotation != target
-                || matches!(&state.listing, FolderListing::Loaded(children) if rotation_is_active(children))
-        })
 }
 
 #[cfg(test)]

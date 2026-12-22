@@ -729,7 +729,7 @@ pub(super) fn sized_name(
         .rename_focus
         .as_ref()
         .filter(|(path, _)| path == entry.path());
-    if let Some((_, Some(range))) = focus {
+    if let Some((_, range)) = focus {
         input = input.select_on_focus(range.clone());
     }
     input

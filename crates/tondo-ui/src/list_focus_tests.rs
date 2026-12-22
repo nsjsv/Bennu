@@ -1,10 +1,15 @@
 //! 两个并排的列表（分屏的两个窗格），焦点归应用说的那个：点进另一个时它拿到焦点并告诉应用，哪怕按的是它已经选中
 //! 的那一项（选中没变、不会报选中）。
 
-use tondo::{InputEvent, Key, KeyInput, Modifiers};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{list, row, text, App, Element, Selection, WindowId, MAIN_WINDOW};
+use crate::{
+    context_menu, list, menu_item, row, text, App, Element, Selection, WindowId, MAIN_WINDOW,
+};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 200;
@@ -181,4 +186,113 @@ fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
     let app = harness.runtime.app();
     assert_eq!(app.pressed, ["标签", "文档", "下载", "第 1 项"]);
     assert_eq!(app.chosen, 0, "中键不算点");
+}
+
+/// 第一次画出来时就带着选中的项（打开文件夹时指定了要选的文件）：滚到它看得见。
+#[test]
+fn a_list_first_shown_with_a_cursor_scrolls_to_it() {
+    struct Opened(Selection);
+    impl App for Opened {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            list(100, ROW as f32, |_: &Opened, index| {
+                text(format!("第 {index} 项")).into()
+            })
+            .selection(self.0.clone())
+            .on_select(|app: &mut Opened, selection| app.0 = selection)
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Opened(Selection::only(80)), WIDTH, HEIGHT);
+    harness.settle();
+    // 第 80 项贴着下沿：最下面那一点点在它身上。
+    harness.click(20.0, f64::from(HEIGHT) - 2.0);
+    harness.settle();
+    assert_eq!(harness.runtime.app().0.cursor(), Some(80));
+}
+
+/// 从键盘打开右键菜单：应用要一次，外面包着的右键菜单对着选中的那一项弹出。
+#[test]
+fn the_application_opens_the_context_menu_from_the_keyboard() {
+    struct Menu {
+        wants: bool,
+    }
+    impl App for Menu {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let rows = list(5, ROW as f32, |_: &Menu, index| {
+                text(format!("第 {index} 项")).into()
+            })
+            .selection(Selection::only(2))
+            .focused(true);
+            context_menu(rows, |_: &Menu| vec![menu_item("打开")]).into()
+        }
+
+        fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
+            self.wants = key.key == Key::Menu;
+            self.wants
+        }
+
+        fn keyboard_menu(&mut self, _window: WindowId) -> bool {
+            std::mem::take(&mut self.wants)
+        }
+    }
+    let mut harness = Harness::new(Menu { wants: false }, WIDTH, HEIGHT);
+    harness.settle();
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Menu,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+    harness.settle();
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1);
+}
+
+/// 后台的活交回来以后应用要键盘：不等下一次输入，标着的控件拿到焦点，接着按的键归它。
+#[test]
+fn keyboard_asked_for_after_background_work_goes_to_the_marked_widget() {
+    // 后台的活改的应用状态：测试从外面置位。
+    #[derive(Default)]
+    struct Preview {
+        wants: Rc<Cell<bool>>,
+        cursor: Selection,
+    }
+    impl App for Preview {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let rows: Element<Self> = list(5, ROW as f32, |_: &Preview, index| {
+                text(format!("第 {index} 项")).into()
+            })
+            .selection(self.cursor.clone())
+            .on_select(|app: &mut Preview, cursor| app.cursor = cursor)
+            .into();
+            rows.keyboard_target()
+        }
+
+        fn take_keyboard(&mut self, _window: WindowId) -> bool {
+            self.wants.take()
+        }
+    }
+    let wants = Rc::new(Cell::new(false));
+    let app = Preview {
+        wants: Rc::clone(&wants),
+        cursor: Selection::default(),
+    };
+    let mut harness = Harness::new(app, WIDTH, HEIGHT);
+    harness.settle();
+    let down = || {
+        InputEvent::Key(KeyInput {
+            key: Key::Down,
+            text: None,
+            modifiers: Modifiers::default(),
+        })
+    };
+    harness.send(down());
+    harness.settle();
+    assert_eq!(harness.runtime.app().cursor.cursor(), None);
+
+    wants.set(true);
+    let mut requests = tondo::WindowRequests::default();
+    tondo::Application::window_requests(&mut harness.runtime, MAIN_WINDOW, &mut requests);
+    harness.send(down());
+    harness.settle();
+    assert_eq!(harness.runtime.app().cursor.cursor(), Some(0));
 }

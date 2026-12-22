@@ -18,7 +18,7 @@ use super::toolbar_editing::editing_strip;
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
-use crate::model::{BrowserLocation, FileDropTarget, Message};
+use crate::model::{AddressOpening, BrowserLocation, FileDropTarget, Message};
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status::keyboard_status;
 
@@ -119,17 +119,21 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
                 .active_search()
                 .map(|search| search.input.as_str())
                 .unwrap_or_default();
-            text_input(value)
+            let field = text_input(value)
                 .icon(shell.pictures.symbol(IconSymbol::Search))
                 .placeholder(tr!("Search"))
                 .focused(shell.search_focused)
-                .on_focus(|shell: &mut MainShell, focused| shell.search_focused = focused)
+                .on_focus(|shell: &mut MainShell, focused| {
+                    shell.search_focused = focused;
+                    shell.dispatch(Message::SearchInputFocusChanged(focused));
+                })
+                .select_on_focus(0..value.len())
                 .on_change(|shell: &mut MainShell, value| {
                     shell.dispatch(Message::SearchInputChanged(value));
                 })
                 .on_submit(|shell: &mut MainShell| shell.dispatch(Message::SearchSubmitted))
-                .width(SEARCH_WIDTH)
-                .into()
+                .width(SEARCH_WIDTH);
+            recent_searches(shell, field.into())
         }
         ToolbarItem::Separator => space(8, 0).into(),
         ToolbarItem::FlexibleSpace => space(fill(), 0).into(),
@@ -172,6 +176,36 @@ fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
     .into()
 }
 
+/// 搜索框拿着焦点时下面列出最近搜过的词：点一条再搜它，右边的叉从记录里拿掉，末尾一条全清掉。
+fn recent_searches(shell: &MainShell, field: Element<MainShell>) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let history = &browser.user_config().search_history;
+    let shown =
+        shell.window_state.active && browser.search_history_interaction.popup_is_visible(history);
+    let keywords: Vec<String> = if shown {
+        history.entries().to_vec()
+    } else {
+        Vec::new()
+    };
+    let removed = keywords.clone();
+    let list = suggestions(field, keywords.clone()).on_pick(move |shell: &mut MainShell, row| {
+        shell.dispatch(Message::SearchHistoryKeywordSelected(keywords[row].clone()));
+    });
+    if !shown {
+        return list.into();
+    }
+    list.on_remove(
+        tr!("Remove from search history"),
+        move |shell: &mut MainShell, row| {
+            shell.dispatch(Message::SearchHistoryKeywordRemoved(removed[row].clone()));
+        },
+    )
+    .footer(tr!("Clear search history"), |shell: &mut MainShell| {
+        shell.dispatch(Message::SearchHistoryCleared);
+    })
+    .into()
+}
+
 /// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。打的时候下面列出能补全的
 /// 路径：上下键挑、Tab 补上，点一条直接去。
 fn address(shell: &MainShell) -> Element<MainShell> {
@@ -182,7 +216,15 @@ fn address(shell: &MainShell) -> Element<MainShell> {
         .expect("活动窗格一直在")
         .address_editing;
     if let Some(session) = editing {
-        let field = text_input(session.draft.as_str())
+        let mut field = text_input(session.draft.as_str());
+        let opened = browser
+            .address_editing
+            .as_ref()
+            .map(|editing| editing.opened);
+        if opened == Some(AddressOpening::WholePath) {
+            field = field.select_on_focus(0..session.draft.len());
+        }
+        let field = field
             .focused(true)
             .on_change(move |shell: &mut MainShell, draft| {
                 shell.dispatch(Message::AddressDraftChanged(pane, draft));

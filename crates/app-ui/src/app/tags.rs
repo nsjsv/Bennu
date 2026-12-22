@@ -15,7 +15,7 @@ pub(crate) use file_search::find_query::tag_name_error_text;
 use super::FileBrowser;
 use crate::model::{ContextMenuState, Message};
 use crate::tags::next_color;
-use crate::ui_request::{TextField, TextSelection, UiRequest};
+use crate::ui_request::UiRequest;
 
 #[derive(Debug, Clone)]
 pub(crate) enum TagMessage {
@@ -635,12 +635,8 @@ impl FileBrowser {
                 targets,
                 tags,
             }),
-            Task::ui(UiRequest::Focus { field: TextField::TagEditor, selection: TextSelection::Keep }),
             // 从属性窗口打开时对话框在主窗口里，把主窗口叫到前面。
-            Task::window(
-                self.main_window,
-                crate::ui_request::WindowRequest::GainFocus,
-            ),
+            Task::ui(UiRequest::FocusMainWindow { token: None }),
         ])
     }
 

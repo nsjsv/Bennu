@@ -9,11 +9,6 @@ use bennu_localization::tr;
 
 use crate::text_document::SearchSummary;
 
-/// 打开条后键盘给输入框，已有的文字全选（直接打字就替换）。
-pub(crate) fn focus_find_input<T: Send + 'static>() -> Task<T> {
-    Task::request(crate::task::PreviewRequest::FocusFindInput)
-}
-
 /// 条里的输入框没有焦点时才发 `message`。宿主处理「被捕获的 Space 关预览」前用它确认
 /// 这一下不是在输入框里打字：问宿主（[`crate::task::PreviewRequest::ReadFindInputFocus`]）。宿主答不上来
 /// （丢了回话）时不发：宁可这一下不关，也不在打字时把预览关掉。

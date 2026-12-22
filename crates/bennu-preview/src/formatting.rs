@@ -36,6 +36,14 @@ pub fn format_system_time(time: SystemTime) -> String {
     format_time_in(time, &Local)
 }
 
+/// 树里的修改时间：列窄，到分钟。
+pub(crate) fn format_time_to_minute(time: SystemTime) -> String {
+    DateTime::<Utc>::from(time)
+        .with_timezone(&Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
 pub fn format_time_in<Zone: TimeZone>(time: SystemTime, zone: &Zone) -> String
 where
     Zone::Offset: Display,

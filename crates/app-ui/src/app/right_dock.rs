@@ -125,9 +125,9 @@ impl FileBrowser {
             self.operation_queue.close_panel();
         }
         self.user_config.right_dock = self.right_dock.layout().clone();
+        self.clamp_visible_pane_viewports();
         Task::batch([
             self.persist_user_preferences_command(),
-            self.clamp_visible_pane_viewports(),
         ])
     }
 

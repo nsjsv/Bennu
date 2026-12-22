@@ -15,6 +15,7 @@ use file_core::{
 use futures::SinkExt;
 use tokio_util::sync::CancellationToken;
 
+use super::selection::write_clipboard_text;
 use super::FileBrowser;
 use crate::model::{BrowserLocation, Message};
 
@@ -357,8 +358,7 @@ impl FileBrowser {
         };
         let digest = digests.digest(algorithm).to_owned();
         state.last_copied = Some(algorithm);
-        self.write_clipboard_text(digest);
-        Task::none()
+        write_clipboard_text(digest)
     }
 
     fn accept_checksum_file_load(&mut self, load: ChecksumFileLoad) {

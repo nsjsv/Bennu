@@ -21,14 +21,17 @@ use std::collections::HashMap;
 use bennu_localization::tr;
 use bennu_tondo::Pictures;
 use bennu_ui_types::window;
+use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{KeyInput, Transfer};
 use tondo_ui::{
-    Activation, App, ClipboardWrite, Element, Handle, Labels, Parent, Theme, Window, WindowId,
-    WindowState,
+    Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Parent, Theme, Window,
+    WindowId, WindowState,
 };
 
-use crate::task::{Action, PortalField, PortalRequest, Task, TextSelection, WindowAction};
+use crate::task::{
+    Action, ClipboardBytes, PortalField, PortalRequest, Task, TextSelection, WindowAction,
+};
 use crate::{Message, PickerDaemon};
 
 /// 程序名：窗口规则按它写（调用方没给父窗口时选择窗不会自动悬浮），和主程序的 `bennu-*` 窗口一家。
@@ -59,6 +62,8 @@ pub(crate) fn run(zoom: f32) -> Result<(), tondo_linux::RunError> {
         screens: HashMap::new(),
         focus: None,
         clipboard_writes: Vec::new(),
+        paste_wanted: None,
+        content_keyboard: false,
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -83,6 +88,10 @@ pub(crate) struct PortalShell {
     focus: Option<Focus>,
     /// 门户要放进剪贴板的，框架下次来取。
     clipboard_writes: Vec<ClipboardWrite>,
+    /// 这个选择窗要读剪贴板，还没交给平台。
+    paste_wanted: Option<WindowId>,
+    /// 要把键盘交给预览内容，还没交。
+    content_keyboard: bool,
 }
 
 /// 一个输入框：哪个会话（请求路径）里的哪个框。
@@ -106,6 +115,8 @@ struct PickerWindows {
     states: HashMap<WindowId, WindowState>,
     /// 门户要把它提到前面（开窗、关了预览把焦点还回来）：换成新的一次平台就提一次。
     activations: HashMap<WindowId, Activation>,
+    /// 在等剪贴板内容的选择窗，内容交给谁；窗口没了跟着作废。
+    paste_replies: HashMap<WindowId, oneshot::Sender<ClipboardBytes>>,
 }
 
 impl PickerWindows {
@@ -140,6 +151,7 @@ impl PickerWindows {
             self.opened_size.remove(&id);
             self.states.remove(&id);
             self.activations.remove(&id);
+            self.paste_replies.remove(&id);
         }
     }
 
@@ -255,6 +267,13 @@ impl PortalShell {
                 self.clipboard_writes
                     .push(ClipboardWrite::Clipboard(Transfer::Text(text)));
             }
+            PortalRequest::ReadClipboard { window, reply } => {
+                // 窗口在这之前关了：丢掉回话，没什么可粘贴的了。
+                if let Some(&id) = self.windows.ids.get(&window) {
+                    self.paste_wanted = Some(id);
+                    self.windows.paste_replies.insert(id, reply);
+                }
+            }
             PortalRequest::Window { window, action } => self.window_action(window, action),
             PortalRequest::Preview(request) => self.perform_preview(request),
         }
@@ -311,13 +330,10 @@ impl PortalShell {
                 // 问的那件活已经被丢掉时没人收，不用管。
                 let _ = reply.send(false);
             }
-            // 预览窗口跟着状态机开关、改大小（`PreviewWindowShell::follow`）；预览里的滚动、焦点还没接上。
-            PreviewRequest::OpenWindow { .. }
-            | PreviewRequest::Window { .. }
-            | PreviewRequest::ScrollTo { .. }
-            | PreviewRequest::FocusFindInput
-            | PreviewRequest::RevealMarkdownBlock(_)
-            | PreviewRequest::FocusContentKeyboard => {}
+            PreviewRequest::FocusWindow(_) => {
+                self.preview_window.activation = Some(Activation::new(None));
+            }
+            PreviewRequest::FocusContentKeyboard => self.content_keyboard = true,
         }
     }
 
@@ -420,6 +436,31 @@ impl App for PortalShell {
     /// 窗口都关了也常驻：下一个请求来了直接开窗（热启动）。
     fn background_work(&self) -> bool {
         true
+    }
+
+    /// 预览开着自己的窗口时内容在那里，否则在开预览的那个选择窗里。
+    fn take_keyboard(&mut self, window: WindowId) -> bool {
+        let engine = &self.daemon.preview.engine;
+        let content = match engine.preview_window {
+            Some(_) => Some(preview::PREVIEW_WINDOW),
+            None => engine
+                .owner_window
+                .and_then(|owner| self.windows.ids.get(&owner).copied()),
+        };
+        content == Some(window) && std::mem::take(&mut self.content_keyboard)
+    }
+
+    fn clipboard_read(&mut self, window: WindowId) -> Option<ClipboardRead> {
+        self.paste_wanted
+            .take_if(|wanted| *wanted == window)
+            .map(|_| ClipboardRead::Format(&desktop_linux::DESKTOP_CLIPBOARD_MIMES))
+    }
+
+    fn pasted_format(&mut self, window: WindowId, read: ClipboardBytes) {
+        if let Some(reply) = self.windows.paste_replies.remove(&window) {
+            // 问的那件活已经被丢掉时没人收，不用管。
+            let _ = reply.send(read);
+        }
     }
 
     fn view(&self, window: WindowId) -> Element<Self> {

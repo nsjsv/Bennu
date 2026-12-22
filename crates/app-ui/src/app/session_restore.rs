@@ -149,10 +149,7 @@ impl FileBrowser {
         self.reset_active_pane_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
 
-        Task::batch([
-            self.reload_visible_panes(),
-            self.restore_visible_column_browser_viewports(),
-        ])
+        self.reload_visible_panes()
     }
 }
 

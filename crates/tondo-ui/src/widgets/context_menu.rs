@@ -104,6 +104,16 @@ impl<S: 'static> Widget<S> for ContextMenu<S> {
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }
+            Event::MenuKey { x, y } => {
+                let (bounds, scale) = (cx.bounds(), cx.scale());
+                self.opened += 1;
+                self.open_at = Some((
+                    (x - f64::from(bounds.x)) as f32 / scale,
+                    (y - f64::from(bounds.y)) as f32 / scale,
+                ));
+                cx.invalidate(Change::LAYOUT);
+                Status::Handled
+            }
             Event::Dismiss => {
                 self.open_at = None;
                 cx.invalidate(Change::LAYOUT);

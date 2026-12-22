@@ -11,6 +11,7 @@ pub struct Element<S: 'static> {
     pub(crate) widget: Box<dyn Widget<S>>,
     pub(crate) children: Vec<Element<S>>,
     pub(crate) key: Option<Key>,
+    pub(crate) keyboard_target: bool,
 }
 
 impl<S: 'static> Element<S> {
@@ -19,6 +20,7 @@ impl<S: 'static> Element<S> {
             widget: Box::new(widget),
             children: Vec::new(),
             key: None,
+            keyboard_target: false,
         }
     }
 
@@ -27,12 +29,19 @@ impl<S: 'static> Element<S> {
             widget: Box::new(widget),
             children,
             key: None,
+            keyboard_target: false,
         }
     }
 
     /// 给它一个 key：兄弟换了顺序，控件跟着 key 走，悬停、动画不串到别的上面。
     pub fn key(mut self, key: impl Hash) -> Self {
         self.key = Some(hash_key(&key));
+        self
+    }
+
+    /// 应用要把键盘交给内容时（[`crate::App::take_keyboard`]）给它。
+    pub fn keyboard_target(mut self) -> Self {
+        self.keyboard_target = true;
         self
     }
 }

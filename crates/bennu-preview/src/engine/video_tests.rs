@@ -1,10 +1,8 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::engine::{
-    default_preview_size, PreviewEngine, PreviewEngineConfig, PreviewWindowIdentity,
-};
-use crate::preview::{VideoMenu};
+use crate::engine::{default_preview_size, PreviewEngine, PreviewEngineConfig};
+use crate::preview::VideoMenu;
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::{
     AudioTrack, VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
@@ -19,9 +17,6 @@ fn engine(surface: PreviewLoadSurface) -> PreviewEngine {
             size_limits: PreviewFileSizeLimits::with_default_limits(),
         },
         default_preview_size(PreviewWindowProfile::Regular),
-        PreviewWindowIdentity {
-            app_id: "bennu-preview-tests".to_owned(),
-        },
     );
     engine.preview_load_surface = surface;
     engine

@@ -1,12 +1,15 @@
 //! 输入框后面时有时无的确定按钮（[`crate::reveal`]）：改了以后跟着让开的边滑进来、弹一下，交了滑出去；收好了不在树里。
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
+use std::sync::Arc;
+
 use tondo::Application;
 
 use super::harness::Harness;
+use crate::markdown::{Document, Mark, Marks};
 use crate::{
-    button, column, fill, reveal, row, text_input, App, Button, Element, TextInput, WindowId,
-    MAIN_WINDOW,
+    button, column, fill, marked_markdown, reveal, row, scroll, text_input, App, Button, Element,
+    TextInput, WindowId, MAIN_WINDOW,
 };
 
 /// 改过没交时后面多一个「确定」。
@@ -137,4 +140,45 @@ fn with_reduced_motion_the_button_appears_at_once() {
     );
     assert!(!harness.wants_frame());
     tondo::set_reduced_motion(false);
+}
+
+/// 打开时就停在远处的匹配、或者换到远处的匹配，外面的滚动区滚到看得见它；看得见时不动。
+#[test]
+fn a_marked_markdown_scrolls_to_its_current_match() {
+    struct Found {
+        document: Arc<Document>,
+        current: usize,
+    }
+    impl App for Found {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let marks = Marks {
+                all: [1, 2, 80].map(|unit| Mark { unit, range: 0..1 }).into(),
+                current: Some(self.current),
+                tint: |palette, _| palette.selection,
+            };
+            scroll(column![
+                button("top"),
+                marked_markdown(self.document.clone(), marks)
+            ])
+            .into()
+        }
+    }
+    let source: String = (0..100).map(|line| format!("line {line}\n\n")).collect();
+    let app = Found {
+        document: Arc::new(Document::parse(&source)),
+        current: 2,
+    };
+    let mut harness = Harness::new(app, 300, 100);
+    let top =
+        |harness: &Harness<Found>| harness.runtime.bounds_of::<Button<Found>>(MAIN_WINDOW)[0].y;
+    harness.settle();
+    let far = top(&harness);
+    assert!(far < -1000, "第 80 段远在下面：{far}");
+    harness.change(|app| app.current = 0);
+    harness.settle();
+    let near = top(&harness);
+    assert!(near > far + 1000, "换回开头的匹配：{near}");
+    harness.change(|app| app.current = 1);
+    harness.settle();
+    assert_eq!(top(&harness), near, "下一处本来就看得见");
 }

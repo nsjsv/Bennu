@@ -1,16 +1,16 @@
 use std::path::{Path, PathBuf};
 
-use crate::task::Task;
+use crate::task::{ask, Task, UiTask};
+use crate::ui_request::{ClipboardTarget, UiRequest};
 use desktop_linux::{
-    write_desktop_clipboard_text, write_file_clipboard, ClipboardImage, DesktopClipboardContent,
-    FileClipboardError, FileClipboardOperation, FileClipboardSelection,
+    file_clipboard_formats, parse_desktop_clipboard, ClipboardImage, DesktopClipboardContent,
+    FileClipboardOperation, FileClipboardSelection,
 };
 use file_core::{entry_name_with_suffix, TransferConflictStrategy};
 
-use crate::app::global_error::GlobalErrorSource;
 use crate::app::paths::{self, PasteTargetMode};
 use crate::app::FileBrowser;
-use crate::commands::{create_clipboard_file_command, read_desktop_clipboard_command};
+use crate::commands::create_clipboard_file_command;
 use crate::model::{
     BrowserLocation, BrowserViewMode, ClipboardBatch, ContextMenuState,
     DestructiveActionConfirmation, FileDropPrompt, LandingFolder, Message, PendingOperation,
@@ -20,6 +20,16 @@ use desktop_linux::FileAccess;
 use file_operations::{
     new_directory_name, AdministratorChange, QueuedFileOperation, QueuedTransfer, TransferAccess,
 };
+
+/// 复制、剪切的这批文件放进剪贴板。
+fn write_clipboard_files(selection: &FileClipboardSelection) -> Task<Message> {
+    Task::ui(UiRequest::CopyFiles(file_clipboard_formats(selection)))
+}
+
+/// 复制路径、校验值这类纯文字。
+pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
+    Task::write_clipboard(ClipboardTarget::Standard, text)
+}
 
 impl FileBrowser {
     pub(in crate::app) fn copy_selected(&mut self) -> Task<Message> {
@@ -38,12 +48,11 @@ impl FileBrowser {
                 access,
             },
         )));
-        self.write_clipboard_files(&FileClipboardSelection::new(
+        write_clipboard_files(&FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             paths,
             access,
-        ));
-        Task::none()
+        ))
     }
 
     pub(in crate::app) fn move_selected(&mut self) -> Task<Message> {
@@ -62,12 +71,11 @@ impl FileBrowser {
                 access,
             },
         )));
-        self.write_clipboard_files(&FileClipboardSelection::new(
+        write_clipboard_files(&FileClipboardSelection::new(
             FileClipboardOperation::Move,
             paths,
             access,
-        ));
-        Task::none()
+        ))
     }
 
     /// 活动标签里的东西以什么身份读写：以管理员身份看着的文件夹里的经 admin 后端。
@@ -381,34 +389,19 @@ impl FileBrowser {
             .clipboard_batch
             .as_ref()
             .map(|batch| batch.operation().clone());
-        read_desktop_clipboard_command(self.desktop_clipboard().cloned(), paste_target, batch)
-    }
-
-    fn write_clipboard_files(&mut self, selection: &FileClipboardSelection) {
-        let written = match self.desktop_clipboard() {
-            Some(clipboard) => write_file_clipboard(clipboard, selection),
-            None => Err(FileClipboardError::Unavailable),
-        };
-        self.report_clipboard_write(written);
-    }
-
-    /// 复制路径、校验值这类纯文字。
-    pub(in crate::app) fn write_clipboard_text(&mut self, text: String) {
-        let written = match self.desktop_clipboard() {
-            Some(clipboard) => write_desktop_clipboard_text(clipboard, text),
-            None => Err(FileClipboardError::Unavailable),
-        };
-        self.report_clipboard_write(written);
-    }
-
-    /// 放成了撤掉上次没放成的提示，没放成显示出来。
-    fn report_clipboard_write(&mut self, written: Result<(), FileClipboardError>) {
-        match written {
-            Ok(()) => self.retract_global_error(GlobalErrorSource::ClipboardWrite),
-            Err(error) => {
-                self.show_global_error_from(GlobalErrorSource::ClipboardWrite, error.to_string())
+        ask(UiRequest::ReadDesktopClipboard).map(move |read| {
+            let content = read.and_then(|found| match found {
+                Some((mime, bytes)) => {
+                    parse_desktop_clipboard(&mime, bytes).map_err(|error| error.to_string())
+                }
+                None => Ok(None),
+            });
+            Message::DesktopClipboardReadFinished {
+                paste_target: paste_target.clone(),
+                fallback_operation: batch.clone(),
+                content,
             }
-        }
+        })
     }
 
     pub(in crate::app) fn accept_desktop_clipboard_paste(

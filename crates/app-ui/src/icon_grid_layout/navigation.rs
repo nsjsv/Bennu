@@ -134,8 +134,6 @@ impl<'l, 'a> GridNavigation<'l, 'a> {
                 .expect("a spot is always an entry cell"),
             center_x: strip.center_x(column, self.icon_edge),
             center_y: top + tile_visual_height(self.icon_edge) / 2.0,
-            top,
-            bottom: top + tile_visual_height(self.icon_edge),
         }
     }
 

@@ -21,7 +21,6 @@ pub(crate) use bennu_theme::column_geometry::{
 /// 第 i 行顶边恒为 `entries_top_padding + i * entry_scroll_height`。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ColumnGeometry {
-    pub(crate) entry_height: f32,
     pub(crate) entry_scroll_height: f32,
     pub(crate) entries_top_padding: f32,
 }
@@ -31,7 +30,6 @@ impl ColumnGeometry {
         // 共享几何按档位 scale 换算；icon_density 是 app-ui 私有附加字段。
         let base = ColumnEntryGeometry::for_scale(level.scale());
         Self {
-            entry_height: base.entry_height,
             entry_scroll_height: base.entry_scroll_height,
             entries_top_padding: base.entries_top_padding,
         }
@@ -196,7 +194,6 @@ mod tests {
             // 这些测试不排列表行流、图标格子，借一份不回收的空缓存就够。
             list_rows: Box::leak(Box::default()),
             icon_cells: Box::leak(Box::default()),
-            column_placements: Box::leak(Box::default()),
             selection_summary: Box::leak(Box::default()),
             root_groups: Box::leak(Box::default()),
             icon_grid_viewport: crate::model::IconGridViewport::default(),
@@ -218,7 +215,7 @@ mod tests {
         let first = column_virtual_range_for_viewport(
             10,
             geometry.entries_top_padding,
-            geometry.entry_height,
+            geometry.entry_scroll_height - 1.0,
             0,
             geometry,
         );
@@ -227,7 +224,7 @@ mod tests {
         let second = column_virtual_range_for_viewport(
             10,
             geometry.entries_top_padding + geometry.entry_scroll_height,
-            geometry.entry_height,
+            geometry.entry_scroll_height - 1.0,
             0,
             geometry,
         );

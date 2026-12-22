@@ -3,8 +3,7 @@ use bennu_ui_types::Point;
 
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::{
-    BrowserPaneId, BrowserPaneLayout, FileDragNativeDndState, FileDragPhase,
-    Message, PaneDragState, PaneDropTarget,
+    BrowserPaneId, BrowserPaneLayout, FileDragPhase, Message, PaneDragState, PaneDropTarget,
     SplitRegion,
 };
 
@@ -136,12 +135,10 @@ impl FileBrowser {
 
     fn active_pointer_drag_for_pane_drag(&self) -> Option<PaneDragPromotion> {
         if let Some(file_drag) = &self.file_drag {
-            return (file_drag.native_dnd == FileDragNativeDndState::NotRequested).then_some(
-                PaneDragPromotion {
-                    source_pane_id: self.active_pane_id(),
-                    phase: file_drag.phase,
-                },
-            );
+            return Some(PaneDragPromotion {
+                source_pane_id: self.active_pane_id(),
+                phase: file_drag.phase,
+            });
         }
 
         self.pane_drag_pointer_press.map(|press| PaneDragPromotion {

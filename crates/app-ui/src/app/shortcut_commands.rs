@@ -8,8 +8,8 @@ use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::commands::open_new_window_command;
-use crate::model::{Message, NavigationMode, SearchInputFocusCheckOrigin};
-use crate::ui_request::{TextField, TextSelection, UiRequest};
+use crate::model::{Message, NavigationMode};
+use crate::ui_request::UiRequest;
 
 impl FileBrowser {
     pub(super) fn navigate_home(&mut self) -> Task<Message> {
@@ -31,12 +31,9 @@ impl FileBrowser {
         {
             self.summoned_search_box = true;
         }
-        Task::ui(UiRequest::Focus { field: TextField::Search, selection: TextSelection::All })
-            .chain(
-                self.request_search_input_focus_check(
-                    SearchInputFocusCheckOrigin::KeyboardTraversal,
-                ),
-            )
+        // 应用要来的焦点输入框不回报（它本来就照描述拿），这里自己记下。
+        self.accept_search_input_focus(true);
+        Task::ui(UiRequest::FocusSearch)
     }
 
     /// Ctrl+Enter：选中的文件夹在新标签页打开；选中的是文件就不做事。

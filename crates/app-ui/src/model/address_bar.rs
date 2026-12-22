@@ -30,6 +30,16 @@ pub(crate) fn displayed_address_directory<'a>(
 pub(crate) struct PaneAddressEditingSession {
     pub(crate) pane_id: BrowserPaneId,
     pub(crate) session: AddressEditingSession,
+    pub(crate) opened: AddressOpening,
+}
+
+/// 地址栏是怎么进入编辑的：输入框拿到焦点时照它决定里面的字怎么办。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AddressOpening {
+    /// 点空白处、按快捷键：整条路径选上，打字直接换掉。
+    WholePath,
+    /// 打 `/`、`~` 跳进来的：那个字已经在框里，接着它往后打。
+    Typed,
 }
 
 /// 地址栏过渡的窗格归属旁路，理由同上。

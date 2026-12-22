@@ -6,7 +6,7 @@ use crate::task::Task;
 use super::super::FileBrowser;
 use crate::model::{
     BrowserPaneId, BrowserViewMode, FileDragDropIntent, FileDragSpringHover, FileDragSpringSource,
-    FileDropSessionPhase, Message, NavigationMode,
+    Message, NavigationMode,
 };
 
 /// 悬停多久才自动打开;固定值,不做设置项。对齐 macOS Finder 的
@@ -22,10 +22,7 @@ impl FileBrowser {
         self.file_drag
             .as_ref()
             .is_some_and(|drag| drag.is_dragging())
-            || self
-                .file_drop_session
-                .as_ref()
-                .is_some_and(|session| session.phase == FileDropSessionPhase::Hovering)
+            || self.file_drop_session.is_some()
     }
 
     /// 移动意图下落点是拖拽源自身或其子树会造成循环移动(落地被整批

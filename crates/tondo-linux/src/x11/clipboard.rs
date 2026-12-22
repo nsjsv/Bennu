@@ -18,7 +18,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
-use crate::transfer::{decode, encode, mimes, pick};
+use crate::transfer::{decode, encode, first_offered, mimes, pick};
 
 /// 比这大的分批发：一个请求放得下，又不至于让对方等太久。
 const CHUNK: usize = 256 * 1024;
@@ -45,6 +45,11 @@ pub(crate) enum Purpose {
     Paste {
         window: WindowId,
         wanted: TransferKinds,
+    },
+    /// 按格式名读，原样的字节交给应用；读没读到都回话。
+    Format {
+        window: WindowId,
+        wanted: &'static [&'static str],
     },
     /// 拖进来放下：读完交给应用，再告诉拖的那边完事了。
     Drop {
@@ -209,6 +214,23 @@ impl Client {
         self.start_read(selection, property, Purpose::Paste { window, wanted });
     }
 
+    /// 按格式名读剪贴板。
+    pub(crate) fn paste_format(&mut self, window: WindowId, wanted: &'static [&'static str]) {
+        if let Some(own) = &self.clipboard.copied {
+            let found = first_offered(&mimes(own), wanted).map(|mime| {
+                let bytes = encode(own, &mime);
+                (mime, bytes)
+            });
+            self.loop_handle.insert_idle(move |client| {
+                client.dispatch_input(window, InputEvent::ClipboardFormat(Ok(found)));
+                client.after_event();
+            });
+            return;
+        }
+        let (selection, property) = (self.atoms.CLIPBOARD, self.atoms.TONDO_TRANSFER);
+        self.start_read(selection, property, Purpose::Format { window, wanted });
+    }
+
     /// 先问选区 `selection` 有哪些格式；之前同一个选区没读完的不要了。
     pub(crate) fn start_read(&mut self, selection: Atom, property: Atom, purpose: Purpose) {
         let clipboard = &mut self.clipboard;
@@ -244,7 +266,7 @@ impl Client {
             return;
         };
         if event.property == x11rb::NONE {
-            self.clipboard.reads.remove(index);
+            self.finish_read(index, None);
             return;
         }
         if let Err(error) = self.read_property(index) {
@@ -272,11 +294,12 @@ impl Client {
                 for atom in atoms {
                     offered.push(self.clipboard.name(&self.conn, atom)?);
                 }
-                let wanted = match self.clipboard.reads[index].purpose {
-                    Purpose::Paste { wanted, .. } => wanted,
-                    Purpose::Drop { .. } => self.dnd.wanted(),
+                let mime = match self.clipboard.reads[index].purpose {
+                    Purpose::Paste { wanted, .. } => pick(&offered, wanted),
+                    Purpose::Format { wanted, .. } => first_offered(&offered, wanted),
+                    Purpose::Drop { .. } => pick(&offered, self.dnd.wanted()),
                 };
-                let Some(mime) = pick(&offered, wanted) else {
+                let Some(mime) = mime else {
                     self.finish_read(index, None);
                     return Ok(());
                 };
@@ -297,7 +320,7 @@ impl Client {
             }
             Stage::Data(mime) => {
                 let mime = mime.clone();
-                self.finish_read(index, Some(decode(reply.value, &mime)));
+                self.finish_read(index, Some((mime, reply.value)));
             }
             Stage::Chunks(..) => self.next_chunk(index, reply.value),
         }
@@ -313,14 +336,20 @@ impl Client {
             bytes.extend_from_slice(&chunk);
             return;
         }
-        let transfer = decode(std::mem::take(bytes), &mime.clone());
-        self.finish_read(index, Some(transfer));
+        let read = (mime.clone(), std::mem::take(bytes));
+        self.finish_read(index, Some(read));
     }
 
     /// 读完了（`None` 是对方没有要的格式）：交给应用。
-    fn finish_read(&mut self, index: usize, transfer: Option<Transfer>) {
+    fn finish_read(&mut self, index: usize, found: Option<(String, Vec<u8>)>) {
         let read = self.clipboard.reads.remove(index);
+        if let Purpose::Format { window, .. } = read.purpose {
+            self.dispatch_input(window, InputEvent::ClipboardFormat(Ok(found)));
+            return;
+        }
+        let transfer = found.map(|(mime, bytes)| decode(bytes, &mime));
         match read.purpose {
+            Purpose::Format { .. } => unreachable!("上面已经交回去了"),
             Purpose::Paste { window, .. } => {
                 if let Some(transfer) = transfer {
                     self.dispatch_input(window, InputEvent::Pasted(transfer));

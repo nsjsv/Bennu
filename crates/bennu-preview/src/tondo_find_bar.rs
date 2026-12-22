@@ -58,7 +58,9 @@ pub(crate) fn find_bar<H: PreviewHost>(
     let bar = container(content)
         .padding(Edges::symmetric(4.0, 8.0))
         .width(fill());
-    Some(shortcuts(bar, keys).into())
+    // 又要了一次焦点时换一个身份，里面的输入框重新拿焦点、全选。
+    let bar: Element<H> = shortcuts(bar, keys).into();
+    Some(bar.key(host.preview_engine().find_focus_request))
 }
 
 fn search_row<H: PreviewHost>(host: &H, document: &TextPreviewDocument) -> Element<H> {
@@ -218,5 +220,7 @@ pub(crate) fn document_find_bar<H: PreviewHost>(
     let bar = container(content)
         .padding(Edges::symmetric(4.0, 8.0))
         .width(fill());
-    Some(shortcuts(bar, keys).into())
+    // 又要了一次焦点时换一个身份，里面的输入框重新拿焦点、全选。
+    let bar: Element<H> = shortcuts(bar, keys).into();
+    Some(bar.key(host.preview_engine().find_focus_request))
 }

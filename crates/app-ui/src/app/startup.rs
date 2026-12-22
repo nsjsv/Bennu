@@ -47,10 +47,7 @@ impl FileBrowser {
             .application_launch_request
             .explicit_browser_session(self.tab().chosen_view_mode());
         let startup_command = if let Some(session) = explicit_startup_session {
-            let restore =
-                self.apply_startup_session_plan(StartupSessionPlan::Session(session), &home);
-            self.reveal_selection_once_listed();
-            restore
+            self.apply_startup_session_plan(StartupSessionPlan::Session(session), &home)
         } else {
             let startup_request = self.startup_session_plan_request(&home);
             match startup_request.source {

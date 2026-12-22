@@ -67,21 +67,9 @@ impl FileBrowser {
             return Task::none();
         }
         self.user_config.interface_text_size = text_size;
-        Task::batch([
-            self.persist_user_preferences_command(),
-            self.reread_preview_window_size(),
-        ])
+        self.persist_user_preferences_command()
     }
 
-    /// 界面一放大缩小，预览窗口的布局尺寸就变了，可窗口实际没变大小，系统不会发 Resized：按新
-    /// 比例取回它的大小，走窗口变大小的同一处理。主窗口的大小由排版报出来，不用取。
-    pub(super) fn reread_preview_window_size(&self) -> Task<Message> {
-        let Some(window) = self.preview_engine.preview_window else {
-            return Task::none();
-        };
-        crate::task::ask_window(window, crate::ui_request::WindowRequest::ReadSize)
-            .map(move |(width, height)| Message::AuxiliaryWindowResized(window, width, height))
-    }
 }
 
 #[cfg(test)]

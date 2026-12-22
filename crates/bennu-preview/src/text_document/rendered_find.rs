@@ -1,27 +1,23 @@
 //! 渲染模式里的搜索：在解析好的 Markdown 的各个单元（正文段、代码块、表格单元格）里
 //! 匹配，不匹配标记符号。内容最多 2 MB、已经在内存里，改词时在界面线程一次算完。
 
-use std::ops::Range;
+use std::sync::Arc;
 
 use super::search_scan::{SearchDirection, SearchMatcher};
 use tondo_ui::markdown::Document;
 
-/// 渲染内容里的一处匹配：第几个单元、单元文字里的字节范围。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RenderedMatch {
-    pub unit: usize,
-    pub range: Range<usize>,
-}
+/// 渲染内容里的一处匹配。
+pub(crate) type RenderedMatch = tondo_ui::markdown::Mark;
 
 pub(crate) struct RenderedSearch {
-    matches: Vec<RenderedMatch>,
+    matches: Arc<[RenderedMatch]>,
     current: Option<usize>,
 }
 
 impl RenderedSearch {
     /// 全部匹配按出现顺序排好；有匹配时当前是第一个。
     pub(crate) fn new(markdown: &Document, matcher: &SearchMatcher) -> Self {
-        let matches: Vec<RenderedMatch> = markdown
+        let matches: Arc<[RenderedMatch]> = markdown
             .units()
             .flat_map(|unit| {
                 matcher
@@ -37,7 +33,7 @@ impl RenderedSearch {
         Self { matches, current }
     }
 
-    pub(crate) fn matches(&self) -> &[RenderedMatch] {
+    pub(crate) fn matches(&self) -> &Arc<[RenderedMatch]> {
         &self.matches
     }
 

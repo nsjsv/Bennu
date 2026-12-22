@@ -26,6 +26,12 @@ pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
         (Transfer::Files(files), _) => files.join("\n").into_bytes(),
         (Transfer::Text(text), _) => text.clone().into_bytes(),
         (Transfer::Image { bytes, .. }, _) => bytes.clone(),
+        (Transfer::Formats(formats), _) => formats
+            .iter()
+            .find(|(offered, _)| offered == mime)
+            .expect("对方只能要我们报过的格式")
+            .1
+            .to_vec(),
     }
 }
 
@@ -37,6 +43,7 @@ pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
             .map(str::to_owned)
             .collect(),
         Transfer::Image { mime, .. } => vec![mime.clone()],
+        Transfer::Formats(formats) => formats.iter().map(|(mime, _)| mime.clone()).collect(),
     }
 }
 
@@ -64,6 +71,14 @@ pub(crate) fn pick(offered: &[String], wanted: TransferKinds) -> Option<String> 
         .filter(|_| wanted.text)
         .find(|mime| has(mime))
         .map(str::to_owned)
+}
+
+/// 按格式名读时挑哪一种：`wanted` 里排在最前面、对方也给了的。
+pub(crate) fn first_offered(offered: &[String], wanted: &[&str]) -> Option<String> {
+    wanted
+        .iter()
+        .find(|wanted| offered.iter().any(|offer| offer == *wanted))
+        .map(|mime| (*mime).to_owned())
 }
 
 pub(crate) fn is_image(mime: &str) -> bool {
@@ -129,6 +144,19 @@ mod tests {
         assert_eq!(pick(&jpeg_only, TEXT), None);
         let files = offer(&["text/plain", FILES_MIME, "image/png"]);
         assert_eq!(pick(&files, ANYTHING).as_deref(), Some(FILES_MIME));
+    }
+
+    #[test]
+    fn formats_written_by_the_app_are_offered_and_read_back_by_name() {
+        let written = Transfer::Formats(vec![
+            ("UTF8_STRING".to_owned(), (*b"/a").into()),
+            (FILES_MIME.to_owned(), (*b"file:///a").into()),
+        ]);
+        let offered = mimes(&written);
+        let mime = first_offered(&offered, &["x-none", FILES_MIME, "UTF8_STRING"]).unwrap();
+        assert_eq!(encode(&written, &mime), b"file:///a");
+        assert_eq!(pick(&offered, TEXT).as_deref(), Some("UTF8_STRING"));
+        assert_eq!(first_offered(&offered, &["image/png"]), None);
     }
 
     #[test]

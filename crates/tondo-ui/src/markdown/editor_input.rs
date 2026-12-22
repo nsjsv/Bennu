@@ -366,6 +366,6 @@ fn transferred(transfer: &Transfer) -> Option<String> {
         Transfer::Text(text) => Some(text.replace("\r\n", "\n")),
         Transfer::Files(files) => Some(files.join("\n")),
         // 粘贴、接住时只要文字和文件（`TAKES`），平台不会交图片过来。
-        Transfer::Image { .. } => None,
+        Transfer::Image { .. } | Transfer::Formats(_) => None,
     }
 }

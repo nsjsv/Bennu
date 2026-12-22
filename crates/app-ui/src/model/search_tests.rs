@@ -232,33 +232,21 @@ fn custom_size_side_edit_invalidates_the_other_side_pending_request() {
 }
 
 #[test]
-fn dismissing_popup_rejects_late_focus_but_a_new_interaction_can_reopen_it() {
+fn a_dismissed_history_list_comes_back_only_when_the_box_is_focused_again() {
     let history = SearchHistory::from_persisted(vec!["report".to_owned()]);
     let mut interaction = SearchHistoryInteraction::default();
-    let initial =
-        interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
-    interaction.accept_input_focus_check(initial, SearchInputFocus::Focused);
-    let stale = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
-
-    interaction.dismiss_popup();
-    interaction.accept_input_focus_check(stale, SearchInputFocus::Focused);
     assert!(!interaction.popup_is_visible(&history));
 
-    let next_interaction =
-        interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
-    interaction.accept_input_focus_check(next_interaction, SearchInputFocus::Focused);
+    interaction.focus_changed(true);
     assert!(interaction.popup_is_visible(&history));
-}
+    assert!(!interaction.popup_is_visible(&SearchHistory::default()));
 
-#[test]
-fn resetting_history_interaction_rejects_late_focus_results() {
-    let history = SearchHistory::from_persisted(vec!["report".to_owned()]);
-    let mut interaction = SearchHistoryInteraction::default();
-    let stale = interaction.begin_input_focus_check(SearchInputFocusCheckOrigin::KeyboardTraversal);
+    interaction.dismiss_popup();
+    assert!(!interaction.popup_is_visible(&history));
+    interaction.focus_changed(true);
+    assert!(interaction.popup_is_visible(&history));
 
     interaction.reset();
-    interaction.accept_input_focus_check(stale, SearchInputFocus::Focused);
-
     assert!(!interaction.popup_is_visible(&history));
 }
 

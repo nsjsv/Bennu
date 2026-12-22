@@ -13,7 +13,6 @@ pub(crate) mod asks;
 mod batch_rename;
 pub(crate) mod checksum;
 mod column_resize;
-mod column_scroll;
 mod config_persistence;
 mod context_menu_keys;
 mod context_menu_settings;
@@ -25,13 +24,11 @@ mod directory_metadata_in_flight;
 mod directory_recovery;
 mod displayed_directory_totals;
 pub(crate) mod dock_hover;
-mod dropped_content;
 mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_attributes;
 mod entry_changes;
 mod entry_hover_recalc;
-mod file_drag_edge_scroll;
 mod file_grouping_rail_scroll;
 mod file_operation_notifications;
 mod file_operation_rows;
@@ -150,23 +147,20 @@ mod update;
 mod video_fullscreen;
 mod view_modes;
 mod vim_keys;
-mod wayland_dnd;
-mod window_chrome;
 mod window_control_settings;
 mod windows;
-mod x11_dnd;
 
 pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
 pub(crate) use super_box::SuperBoxMessage;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::subscription::Subscription;
-use crate::task::{Task, UiTask};
+use crate::task::Task;
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
 use file_core::ScanOptions;
 use bennu_ui_types::keyboard;
@@ -176,11 +170,9 @@ use bennu_ui_types::Point;
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
-use bennu_preview::commands::preview::measure_preview_display_command;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
 use bennu_preview::video_preview::video_preview_subscription;
 
-use bennu_preview::preview_message::PreviewMessage;
 use bennu_theme::{AppearanceMode, ApplicationTheme};
 
 use crate::app::application_shutdown::ApplicationShutdownPhase;
@@ -191,7 +183,7 @@ use crate::app::column_resize::ColumnResizeDrag;
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
     matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
-    storage_change_subscription, system_mode_subscription, x11_file_dnd_subscription,
+    storage_change_subscription, system_mode_subscription,
 };
 use crate::app::sidebar_bookmarks::SidebarBookmarkMotionState;
 use crate::app::sidebar_resize::SidebarResizeDrag;
@@ -201,9 +193,7 @@ use crate::app::windows::{
     default_preview_size, MAIN_WINDOW_INITIAL_HEIGHT, MAIN_WINDOW_INITIAL_WIDTH,
 };
 use crate::command_line::ApplicationLaunchRequest;
-use crate::commands::{
-    startup_environment_command, wayland_dnd_window_handle_command, x11_dnd_window_handle_command,
-};
+use crate::commands::startup_environment_command;
 use crate::config;
 use crate::config::UiLanguage;
 use crate::model::ConvertState;
@@ -229,7 +219,6 @@ use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
 use ::file_operations::FileOperationQueue;
 const POINTER_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
-const PREVIEW_TREE_ANIMATION_INTERVAL: Duration = bennu_theme::animation::FRAME_INTERVAL_60HZ;
 const OPERATION_PROGRESS_ANIMATION_INTERVAL: Duration = Duration::from_millis(80);
 const SEARCH_SERVICE_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const APPLICATION_LOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -259,9 +248,6 @@ pub(crate) struct FileBrowser {
     /// 按大小、日期分组的列表行流靠它知道要重排。
     pub(crate) entry_metadata_revision: u64,
     main_window: window::Id,
-    maximized_windows: HashSet<window::Id>,
-    wayland_dnd: Option<desktop_linux::WaylandWindowDnd>,
-    x11_dnd: Option<x11_dnd::X11DndRuntime>,
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     focused_window: window::Id,
     system_focused_window: Option<window::Id>,
@@ -478,7 +464,6 @@ pub(crate) struct FileBrowser {
     main_window_video_fullscreen: bool,
     hovered_list_header_column: Option<(BrowserPaneId, ListColumnKind)>,
     /// 各窗格标签条的滚动（窗格关了就去掉）。
-    tab_strips: HashMap<BrowserPaneId, tabs::TabStripState>,
     /// 光标最后进入的分组索引栏:栏是事件屏障(除滚轮),滚动补偿重算
     /// 必须知道"光标正压在栏上",否则会把栏下层的行误判成 hover。
     /// 栏不可见时由重算路径自愈清除,不逐个卸载点排查。
@@ -490,7 +475,6 @@ pub(crate) struct FileBrowser {
     applied_range: Option<selection::AppliedRange>,
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
-    pending_selection_reveal: Option<(BrowserPaneId, PathBuf)>,
     column_resize_drag: Option<ColumnResizeDrag>,
     list_column_resize_drag: Option<crate::app::list_view_settings::ListColumnResizeDrag>,
     list_column_reorder_drag: Option<crate::app::list_view_settings::ListColumnReorderDrag>,
@@ -520,7 +504,6 @@ pub(crate) struct FileBrowser {
     pending_browser_session_save: bool,
     browser_session_saves_in_flight: usize,
     last_browser_session_save: Option<std::time::Instant>,
-    file_drag_edge_scroll: Option<file_drag_edge_scroll::FileDragEdgeScroll>,
     next_tab_id: usize,
     /// 打字跳转的输入缓冲（同一时刻只有活动窗格在接收打字）。
     pub(crate) type_ahead: file_core::type_ahead::TypeAheadBuffer,
@@ -589,15 +572,14 @@ impl FileBrowser {
         self.advance_terminal_tab_shift_animations();
         // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠、图标展开），
         // 逐帧把视口收进新内容。
+        self.clamp_visible_pane_viewports();
         Task::batch([
-            self.advance_file_drag_edge_scroll(),
             self.advance_address_bar_transition(),
             self.advance_tab_bar_reveal_animation(),
             self.advance_tab_animations(),
             self.advance_list_directory_animations(),
             self.advance_icon_grid_expansion_animation(),
             self.advance_sidebar_bookmark_motion(),
-            self.clamp_visible_pane_viewports(),
         ])
     }
 
@@ -632,35 +614,6 @@ impl FileBrowser {
             .map(Task::done)
             .unwrap_or_else(Task::none);
         (browser, Task::batch([initial_tasks, activation]))
-    }
-
-    /// 开主窗口（启动时、后台做任务时又被叫出来）。跟着来的激活（`--box`、打开属性）等窗口建好
-    /// 再处理：弹出的框要给输入框焦点，窗口还没有时找不到它。屏幕也等窗口建好再量（量的是最近
-    /// 打开的窗口所在的屏幕）。
-    fn open_main_window(
-        look: AppearanceMode,
-        activation: Option<DesktopActivationEvent>,
-    ) -> (window::Id, Task<Message>) {
-        let main_window = window::Id::unique();
-        let open = crate::task::ask(|opened| crate::ui_request::UiRequest::OpenMainWindow {
-            window: main_window,
-            look,
-            opened,
-        })
-        .then(move |()| {
-            let window_id = main_window;
-            Task::batch([
-                crate::task::Task::preview(measure_preview_display_command().map(Message::Preview)),
-                wayland_dnd_window_handle_command(window_id),
-                x11_dnd_window_handle_command(window_id),
-                activation
-                    .clone()
-                    .map(Message::DesktopActivationReceived)
-                    .map(Task::done)
-                    .unwrap_or_else(Task::none),
-            ])
-        });
-        (main_window, open)
     }
 
     #[cfg(test)]
@@ -731,7 +684,6 @@ impl FileBrowser {
             preview_engine: bennu_preview::engine::PreviewEngine::new(
                 preview_engine_config,
                 default_preview_size(PreviewWindowProfile::Regular),
-                windows::preview_window_identity(),
             ),
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
@@ -740,9 +692,6 @@ impl FileBrowser {
             git_status: Default::default(),
             entry_metadata_revision: 0,
             main_window,
-            maximized_windows: HashSet::new(),
-            wayland_dnd: None,
-            x11_dnd: None,
             file_manager_activation,
             focused_window: main_window,
             system_focused_window: None,
@@ -902,7 +851,6 @@ impl FileBrowser {
             main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
             main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
             hovered_list_header_column: None,
-            tab_strips: HashMap::new(),
             hovered_grouping_rail_pane: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,
@@ -910,7 +858,6 @@ impl FileBrowser {
             applied_range: None,
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
-            pending_selection_reveal: None,
             column_resize_drag: None,
             list_column_resize_drag: None,
             list_column_reorder_drag: None,
@@ -933,7 +880,6 @@ impl FileBrowser {
             pending_browser_session_save: false,
             browser_session_saves_in_flight: 0,
             last_browser_session_save: None,
-            file_drag_edge_scroll: None,
             next_tab_id: 1,
             type_ahead: file_core::type_ahead::TypeAheadBuffer::default(),
             vim: crate::shortcuts::VimState::default(),
@@ -1023,12 +969,6 @@ impl FileBrowser {
         ));
         subscriptions.push(system_mode_subscription());
         subscriptions.extend(self.desktop_activation_subscription());
-        if let Some(runtime) = &self.x11_dnd {
-            subscriptions.push(x11_file_dnd_subscription(
-                runtime.window_handle,
-                runtime.controller.clone(),
-            ));
-        }
 
         let include_hidden = self.options.include_hidden;
         let revealing = self.directories_listing_revealed_entries();
@@ -1114,18 +1054,10 @@ impl FileBrowser {
             );
         }
 
-        if self.preview_engine.preview_tree_animation_is_active() {
-            subscriptions.push(
-                Subscription::every(PREVIEW_TREE_ANIMATION_INTERVAL)
-                    .map(|_| Message::Preview(PreviewMessage::PreviewTreeAnimationTick)),
-            );
-        }
-
         if self
             .preview_engine
             .preview_window_bottom_controls
             .is_animating()
-            || self.file_drag_edge_scroll_is_active()
             || self.address_bar_transition_is_active()
             || self.tab_bar_reveal_animation_is_active()
             || self.tab_animation_is_active()

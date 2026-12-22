@@ -177,12 +177,13 @@ impl FileBrowser {
             }
         }
         if !is_active {
-            return self.clamp_pane_viewports(&[request.pane_id]);
+            self.clamp_pane_viewports(&[request.pane_id]);
+            return Task::none();
         }
         self.entries_replaced();
         // 刚以管理员身份新建的：列出来了就进改名态，同读完普通文件夹。
+        self.clamp_pane_viewports(&[request.pane_id]);
         Task::batch([
-            self.clamp_pane_viewports(&[request.pane_id]),
             self.focus_created_entry_for_rename(),
         ])
     }

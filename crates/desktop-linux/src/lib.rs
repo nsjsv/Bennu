@@ -52,10 +52,11 @@ pub use file_access::{
     FileAccessError,
 };
 pub use file_clipboard::{
-    parse_file_uri_list, parse_gnome_copied_files, read_desktop_clipboard, serialize_file_uri_list,
-    serialize_gnome_copied_files, write_desktop_clipboard_text, write_file_clipboard,
-    ClipboardImage, DesktopClipboardContent, FileClipboardError, FileClipboardOperation,
-    FileClipboardPayloadError, FileClipboardSelection, GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
+    file_clipboard_formats, parse_desktop_clipboard, parse_file_uri_list, parse_gnome_copied_files,
+    read_desktop_clipboard, serialize_file_uri_list, serialize_gnome_copied_files,
+    write_desktop_clipboard_text, write_file_clipboard, ClipboardImage, DesktopClipboardContent,
+    FileClipboardError, FileClipboardOperation, FileClipboardPayloadError, FileClipboardSelection,
+    DESKTOP_CLIPBOARD_MIMES, GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
 };
 pub use file_dnd_runtime::FileDndRuntime;
 pub use file_manager_activation::{

@@ -17,8 +17,6 @@ mod closed_tabs;
 mod folder_middle_click_split;
 mod keyboard_tabs;
 pub(super) use keyboard_tabs::TabDirection;
-mod strip;
-pub(in crate::app) use strip::TabStripState;
 #[cfg(test)]
 mod view_mode_follow_tests;
 #[cfg(test)]
@@ -124,7 +122,6 @@ impl FileBrowser {
             cancel_address_editing,
             self.reload_current(),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(self.active_pane_id()),
         ])
     }
 
@@ -141,7 +138,6 @@ impl FileBrowser {
             cancel_address_editing,
             self.reload_current_for_file_drop(),
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(self.active_pane_id()),
         ])
     }
 

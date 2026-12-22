@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::paste::{existing_items, ClipboardOffer};
 use crate::picker_session::phone_receive::{PhoneReceiveMessage, PhoneReceiveUpdate};
-use crate::task::{self, PortalField, PortalRequest, Task, TextSelection};
+use crate::task::{self, ClipboardBytes, PortalField, PortalRequest, Task, TextSelection};
 
 use crate::picker_session::{self, PickerLocation, SessionEffect, SessionMessage};
 use crate::tasks::{
@@ -194,8 +194,10 @@ pub(crate) fn apply_session_message(
             },
             move |result| Message::Session(window_id, SessionMessage::EntryRenamed { result }),
         ),
-        SessionEffect::ReadClipboard => Task::perform(read_clipboard_offer(None), move |offer| {
-            Message::Session(window_id, SessionMessage::ClipboardRead(offer))
+        SessionEffect::ReadClipboard => task::read_clipboard(window_id).then(move |read| {
+            Task::perform(clipboard_offer(read), move |offer| {
+                Message::Session(window_id, SessionMessage::ClipboardRead(offer))
+            })
         }),
         SessionEffect::SavePastedImage { path, bytes } => Task::perform(
             async move {
@@ -276,20 +278,20 @@ pub(crate) fn handle_address_input_focus_checked(
     }
 }
 
-/// 读剪贴板：文件（看过是文件夹还是文件）、图片，别的（文字、空的、读不了、窗口没挂上数据设备）
-/// 都算没有。
-async fn read_clipboard_offer(
-    clipboard: Option<desktop_linux::WaylandDataDevice>,
-) -> ClipboardOffer {
-    let Some(clipboard) = clipboard else {
-        return ClipboardOffer::Nothing;
-    };
-    match desktop_linux::read_desktop_clipboard(&clipboard).await {
+/// 剪贴板里能粘贴的：文件（看过是文件夹还是文件）、图片，别的（文字、空的、读不了）都算没有。
+async fn clipboard_offer(read: ClipboardBytes) -> ClipboardOffer {
+    let content = read.and_then(|found| match found {
+        Some((mime, bytes)) => {
+            desktop_linux::parse_desktop_clipboard(&mime, bytes).map_err(|error| error.to_string())
+        }
+        None => Ok(None),
+    });
+    match content {
         Ok(Some(DesktopClipboardContent::Files(selection))) => {
             let paths = selection.paths;
             let items = tokio::task::spawn_blocking(move || existing_items(paths))
                 .await
-                .unwrap_or_default();
+                .expect("看文件信息的任务不会崩");
             if items.is_empty() {
                 ClipboardOffer::Nothing
             } else {
@@ -312,5 +314,39 @@ async fn read_clipboard_offer(
 pub(crate) fn stop_phone_receive(daemon: &mut PickerDaemon, window_id: window::Id) {
     if let Some(stop) = daemon.phone_receives.remove(&window_id) {
         stop.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pasted_bytes_become_files_an_image_or_nothing() {
+        let folder = tempfile::tempdir().expect("folder");
+        let file = folder.path().join("a.txt");
+        std::fs::write(&file, b"a").expect("write");
+        let copied = format!(
+            "file://{}\nfile://{}/gone\n",
+            file.display(),
+            folder.path().display()
+        );
+
+        let files =
+            clipboard_offer(Ok(Some(("text/uri-list".to_owned(), copied.into_bytes())))).await;
+        let image = clipboard_offer(Ok(Some(("image/png".to_owned(), vec![1, 2])))).await;
+        let text = clipboard_offer(Ok(Some(("text/plain".to_owned(), b"hello".to_vec())))).await;
+        let failed = clipboard_offer(Err("gone".to_owned())).await;
+
+        assert!(
+            matches!(&files, ClipboardOffer::Files(items) if items.len() == 1 && items[0].0 == file),
+            "{files:?}"
+        );
+        assert!(
+            matches!(&image, ClipboardOffer::Image { extension, bytes } if extension == "png" && bytes[..] == [1, 2]),
+            "{image:?}"
+        );
+        assert!(matches!(text, ClipboardOffer::Nothing), "{text:?}");
+        assert!(matches!(failed, ClipboardOffer::Nothing), "{failed:?}");
     }
 }

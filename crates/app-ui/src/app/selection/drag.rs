@@ -3,21 +3,18 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 
 use super::super::paths::{self, PasteTargetMode};
-use super::super::wayland_dnd::WaylandFileDragRequest;
 use super::super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use super::clipboard::split_archive_member_sources;
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, FileDragDropIntent,
-    FileDragNativeDndState, FileDragPhase, FileDragSources, FileDragState, FileDropTarget, InternalFileDragSnapshot, LandingFolder, Message,
-    PendingOperation, TransferConflictMode,
-    TransferSources,
+    BrowserPaneId, BrowserViewMode, FileDragDropIntent, FileDragPhase, FileDragSources,
+    FileDragState, FileDropTarget, InternalFileDragSnapshot, LandingFolder, Message,
+    PendingOperation, TransferConflictMode, TransferSources,
 };
 use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
 
 impl FileBrowser {
     pub(crate) fn update_file_drag(&mut self, position: bennu_ui_types::Point) -> Task<Message> {
         let mut activated = false;
-        let mut dragging = false;
         if let Some(file_drag) = &mut self.file_drag {
             match file_drag.phase {
                 FileDragPhase::WaitingForMovement { origin } => {
@@ -30,149 +27,23 @@ impl FileBrowser {
                         activated = true;
                     }
                 }
-                FileDragPhase::Dragging => dragging = true,
+                FileDragPhase::Dragging => {}
             }
         } else {
             return Task::none();
         }
 
         if activated {
-            // 激活即交接原生拖放:Wayland 上位图是全程唯一预览,窗口内
-            // 落点由原生目标事件驱动;请求失败回退应用内拖拽,拖拽不凭空
-            // 消失。X11 没有原生拖出通道,保持应用内拖拽。
-            return if self.wayland_dnd.is_some() {
-                self.start_native_file_drag()
-            } else {
-                self.begin_iced_file_drag_after_activation()
-            };
-        }
-        if dragging && self.cursor_in_window_handoff_band(position) {
-            return self.start_native_file_drag_for_cursor_left();
+            // 条目偏移快照已改为按下时测量,这里只需启动应用内落点会话。
+            return self.begin_iced_file_drop_session();
         }
         Task::none()
-    }
-
-    /// 拖动中(左键隐式 grab)Wayland/X11 不发 CursorLeft——指针事件
-    /// 持续发给本窗口,光标越界也一样。激活即已交接原生拖放,此路径
-    /// 只服务恢复:激活时的原生请求失败(回退应用内拖拽)后,光标贴近
-    /// 边缘时重试交接——越过边缘后合成器会结束隐式 grab,按压记录随之
-    /// 失效,越界后才请求的拖放注定被拒。
-    fn cursor_in_window_handoff_band(&self, position: bennu_ui_types::Point) -> bool {
-        const EDGE_HANDOFF_BAND: f32 = 16.0;
-        self.cursor_strictly_outside_main_window(position)
-            || position.x < EDGE_HANDOFF_BAND
-            || position.y < EDGE_HANDOFF_BAND
-            || position.x > self.main_window_width - EDGE_HANDOFF_BAND
-            || position.y > self.main_window_height - EDGE_HANDOFF_BAND
-    }
-
-    fn cursor_strictly_outside_main_window(&self, position: bennu_ui_types::Point) -> bool {
-        position.x < 0.0
-            || position.y < 0.0
-            || position.x > self.main_window_width
-            || position.y > self.main_window_height
-    }
-
-    /// 激活即把拖放交给 Wayland 原生会话:窗口内外从此只有合成器位图
-    /// 一种预览。请求失败时复位原生状态并回退应用内拖拽——拖拽不能
-    /// 凭空消失;后续由缓冲带重试(start_native_file_drag_for_cursor_left)
-    /// 负责恢复交接。
-    pub(crate) fn start_native_file_drag(&mut self) -> Task<Message> {
-        let drag_sources = self.drag_source_paths(
-            &self
-                .file_drag
-                .as_ref()
-                .expect("native drag start requires an active file drag")
-                .sources,
-        );
-        match self.request_wayland_file_drag(drag_sources) {
-            WaylandFileDragRequest::Requested(session_id) => {
-                if let Some(file_drag) = &mut self.file_drag {
-                    file_drag.native_dnd = FileDragNativeDndState::Requested(session_id);
-                }
-                Task::none()
-            }
-            WaylandFileDragRequest::Rejected(error) => {
-                if let Some(file_drag) = &mut self.file_drag {
-                    file_drag.native_dnd = FileDragNativeDndState::NotRequested;
-                }
-                self.show_global_error(error);
-                self.begin_iced_file_drag_after_activation()
-            }
-            WaylandFileDragRequest::Unavailable => self.begin_iced_file_drag_after_activation(),
-        }
-    }
-
-    /// 缓冲带恢复交接:光标离开主窗口前把拖放交给 Wayland 原生会话。
-    /// 只在激活交接失败后(native_dnd 复位 NotRequested)才有实际效果。
-    /// 请求失败时保持应用内拖拽——回到窗口即恢复移动事件,重进后松手
-    /// 仍正常收尾,只有窗口外落放会丢失;此处不能整段取消,用户可能只是
-    /// 晃过窗口边缘。
-    pub(crate) fn start_native_file_drag_for_cursor_left(&mut self) -> Task<Message> {
-        // 光标不在窗口内就没有后续 motion 来重算边缘滚计划,先无条件
-        // 清掉,防止帧循环带着残留计划在窗口外继续滚动。
-        self.stop_file_drag_edge_scroll();
-        let can_start_native_drag = self.wayland_dnd.is_some()
-            && self
-                .file_drag
-                .as_ref()
-                .is_some_and(FileDragState::can_start_native_dnd);
-        if !can_start_native_drag {
-            return Task::none();
-        }
-
-        let drag_sources = self.drag_source_paths(
-            &self
-                .file_drag
-                .as_ref()
-                .expect("native drag handoff requires an active file drag")
-                .sources,
-        );
-        match self.request_wayland_file_drag(drag_sources) {
-            WaylandFileDragRequest::Unavailable => {
-                if let Some(file_drag) = &mut self.file_drag {
-                    file_drag.native_dnd = FileDragNativeDndState::NotRequested;
-                }
-                Task::none()
-            }
-            WaylandFileDragRequest::Rejected(error) => {
-                if let Some(file_drag) = &mut self.file_drag {
-                    file_drag.native_dnd = FileDragNativeDndState::NotRequested;
-                }
-                // 请求已发出但失败:跨窗口拖放不可用需要让用户知道,
-                // 但应用内拖拽仍然有效,不能整段取消。
-                self.show_global_error(error);
-                Task::none()
-            }
-            WaylandFileDragRequest::Requested(session_id) => {
-                if let Some(file_drag) = &mut self.file_drag {
-                    file_drag.native_dnd = FileDragNativeDndState::Requested(session_id);
-                }
-                // 交接后落点归合成器管辖,冻结的应用内落点高亮必须清掉。
-                self.clear_file_drag_target();
-                Task::none()
-            }
-        }
-    }
-
-    fn begin_iced_file_drag_after_activation(&mut self) -> Task<Message> {
-        // 条目偏移快照已改为按下时测量,这里只需启动应用内落点会话。
-        self.begin_iced_file_drop_session()
     }
 
     pub(crate) fn finish_drag_selection(
         &mut self,
         release_directory: Option<PathBuf>,
     ) -> Task<Message> {
-        self.stop_file_drag_edge_scroll();
-        let native_dnd = self
-            .file_drag
-            .as_ref()
-            .map(|file_drag| file_drag.native_dnd);
-        if native_dnd.is_some_and(|state| state.session_id().is_some()) {
-            return Task::none();
-        }
-
         self.drag_selection_anchor = None;
         self.sidebar_bookmark_drop_slot = None;
         let Some(file_drag) = self.file_drag.take() else {

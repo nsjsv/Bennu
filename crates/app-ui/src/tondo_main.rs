@@ -51,7 +51,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
+use futures::channel::oneshot;
 use futures::StreamExt;
+use tondo::Activation;
 use tondo::{KeyInput, Transfer};
 use tondo_ui::{
     App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId,
@@ -64,9 +66,7 @@ use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{Message, SearchWorkspaceSessionId};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
-use crate::ui_request::{
-    ClipboardTarget, TextField, TextFocus, TextSelection, UiRequest, WindowRequest,
-};
+use crate::ui_request::{ClipboardTarget, TextFocus, TextSelection, UiRequest};
 use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
@@ -100,6 +100,7 @@ pub(crate) fn run(
         pictures: Pictures::default(),
         window_state: WindowState::default(),
         search_focused: false,
+        activation: None,
         rename_focus: None,
         filter_panel: None,
         thumbnails: RefCell::default(),
@@ -111,6 +112,9 @@ pub(crate) fn run(
         clipboard_writes: Vec::new(),
         clipboard_read: None,
         paste_reply: None,
+        format_reply: None,
+        keyboard_menu: false,
+        content_keyboard: false,
     };
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
@@ -128,9 +132,11 @@ pub(crate) struct MainShell {
     window_state: WindowState,
     /// 搜索框拿着键盘焦点：这时文件列表不要焦点（快捷键、Ctrl+F 把焦点给搜索框）。
     search_focused: bool,
+    /// 最近一次要把主窗口提到前面（再次启动、别的窗口里叫它）。
+    activation: Option<Activation>,
     /// 状态机要改名框拿焦点了（开始改名时说），拿到时选中哪一段（字节）。记着是哪个文件的：换了一个改名，
     /// 等状态机再说一次才给焦点，不拿上一个的选法。
-    rename_focus: Option<(PathBuf, Option<Range<usize>>)>,
+    rename_focus: Option<(PathBuf, Range<usize>)>,
     /// 搜索筛选条上开着的要打字的小面板，和它是哪一次搜索的：换了一次搜索就不再开着。
     filter_panel: Option<(SearchWorkspaceSessionId, search_bar::FilterPanel)>,
     /// 解好的缩略图：画界面时（只借用）发现缺了才去解，所以在 `RefCell` 里。
@@ -150,6 +156,12 @@ pub(crate) struct MainShell {
     /// 要读剪贴板里的字（终端的粘贴）：框架下次来问时交出去，读到了交给 `paste_reply`。
     clipboard_read: Option<ClipboardRead>,
     paste_reply: Option<PasteReply>,
+    /// 粘贴到文件夹里读的剪贴板，读到了交给它。
+    format_reply: Option<oneshot::Sender<Result<Option<(String, Vec<u8>)>, String>>>,
+    /// 要对着选中的项开右键菜单：框架下次来问时交出去。
+    keyboard_menu: bool,
+    /// 要把键盘交给预览内容，还没交。
+    content_keyboard: bool,
 }
 
 type PasteReply = Box<dyn FnOnce(&mut MainShell, Option<String>)>;
@@ -229,18 +241,11 @@ impl MainShell {
             UiRequest::ReadPreviewFindFocus(reply) => {
                 let _ = reply.send(false);
             }
-            UiRequest::Focus {
-                field: TextField::Search,
-                ..
-            } => self.search_focused = true,
-            UiRequest::Focus {
-                field: TextField::Rename,
-                selection,
-            } => {
+            UiRequest::FocusSearch => self.search_focused = true,
+            UiRequest::FocusRename(selection) => {
                 let name = &self.browser.rename_input;
                 let range = match selection {
-                    TextSelection::Keep => None,
-                    TextSelection::All => Some(0..name.len()),
+                    TextSelection::All => 0..name.len(),
                     TextSelection::Range { start, end } => {
                         // 状态机按字素数说，输入框按字节选。
                         let bytes: Vec<usize> = name
@@ -248,7 +253,7 @@ impl MainShell {
                             .map(|(at, _)| at)
                             .chain([name.len()])
                             .collect();
-                        Some(bytes[start]..bytes[end])
+                        bytes[start]..bytes[end]
                     }
                 };
                 self.rename_focus = self.browser.renaming.clone().map(|path| (path, range));
@@ -258,6 +263,16 @@ impl MainShell {
                     ClipboardTarget::Standard => ClipboardWrite::Clipboard(Transfer::Text(text)),
                     ClipboardTarget::Primary => ClipboardWrite::Primary(text),
                 });
+            }
+            UiRequest::CopyFiles(formats) => {
+                self.clipboard_writes
+                    .push(ClipboardWrite::Clipboard(Transfer::Formats(formats)));
+            }
+            UiRequest::ReadDesktopClipboard(reply) => {
+                self.clipboard_read = Some(ClipboardRead::Format(
+                    &desktop_linux::DESKTOP_CLIPBOARD_MIMES,
+                ));
+                self.format_reply = Some(reply);
             }
             // 问的那件活已经被丢掉时没人收，不用管。
             UiRequest::ReadClipboard { target, reply } => {
@@ -279,35 +294,18 @@ impl MainShell {
                     }));
                 }
             }
-            // 开设置这些边上的窗口前量屏幕（照屏幕大小定窗口多大）：平台还没说过时答量不到，照默认大小开。
-            UiRequest::Window {
-                request: WindowRequest::ReadMonitorSize(reply),
-                ..
-            } => {
-                let size = self.screen.map(|screen| {
-                    let scale = screen.scale as f32;
-                    (
-                        screen.pixels.0 as f32 / scale,
-                        screen.pixels.1 as f32 / scale,
-                    )
-                });
+            UiRequest::ReadScreen(reply) => {
                 // 等的那件活已经被丢掉时没人收。
-                let _ = reply.send(size);
+                let _ = reply.send(self.screen);
             }
-            UiRequest::Focus { .. }
-            | UiRequest::MoveCursorToEnd(_)
-            | UiRequest::ScrollTo { .. }
-            | UiRequest::ScrollBy { .. } => {}
-            // 窗口、量控件位置、预览这些在 Tondo 外壳里还没有对应，不做：要回话的丢掉回话，等的那边什么都不交。
-            // 搬到那一块时接上。
-            UiRequest::ReadFieldFocus { .. }
-            | UiRequest::RevealColumns { .. }
-            | UiRequest::MeasureDragTargets(_)
-            | UiRequest::ReadRendererInfo(_)
-            | UiRequest::OpenMainWindow { .. }
-            | UiRequest::Window { .. }
-            | UiRequest::Exit
-            | UiRequest::Preview(_) => {}
+            UiRequest::FocusMainWindow { token } => {
+                self.activation = Some(Activation::new(token));
+            }
+            UiRequest::OpenContextMenu => self.keyboard_menu = true,
+            // 控件的位置外壳不量：丢掉回话，等的那边什么都不交。
+            UiRequest::MeasureDragTargets(reply) => drop(reply),
+            UiRequest::FocusPreviewWindow => self.preview_window.focus(),
+            UiRequest::FocusPreviewContent => self.content_keyboard = true,
         }
     }
 }
@@ -373,6 +371,7 @@ impl App for MainShell {
                 let mut main = Window::new(MAIN_WINDOW, "Bennu")
                     .fullscreen(self.browser.main_window_shows_video_fullscreen())
                     .export();
+                main.activation = self.activation.clone();
                 main.icon = self.browser.window_icon();
                 // 预览窗口开着时视频在那边放，由它拿着。
                 if self.browser.preview_engine.preview_window.is_none()
@@ -428,6 +427,30 @@ impl App for MainShell {
     fn pasted(&mut self, _window: WindowId, text: Option<String>) {
         if let Some(reply) = self.paste_reply.take() {
             reply(self, text);
+        }
+    }
+
+    /// 预览开着自己的窗口时内容在那里，否则在主窗口的停靠栏。
+    fn take_keyboard(&mut self, window: WindowId) -> bool {
+        let content = match self.browser.preview_engine.preview_window {
+            Some(_) => preview_window::PREVIEW_WINDOW,
+            None => MAIN_WINDOW,
+        };
+        window == content && std::mem::take(&mut self.content_keyboard)
+    }
+
+    fn keyboard_menu(&mut self, _window: WindowId) -> bool {
+        std::mem::take(&mut self.keyboard_menu)
+    }
+
+    fn pasted_format(
+        &mut self,
+        _window: WindowId,
+        read: Result<Option<(String, Vec<u8>)>, String>,
+    ) {
+        if let Some(reply) = self.format_reply.take() {
+            // 等的那件活已经被丢掉时没人收。
+            let _ = reply.send(read);
         }
     }
 

@@ -92,7 +92,6 @@ async fn load_preview_reads_zip_archive_tree() {
     assert_preview_tree_entry(&entries[1], "main.rs", FileKind::File, 1, Some(0));
     assert_preview_tree_entry(&entries[2], "README.md", FileKind::File, 0, None);
     assert!(entries[0].is_expanded);
-    assert_eq!(entries[0].toggle_rotation_progress, 1.0);
     // 文件夹的大小是里面文件加起来；总计数文件、文件夹，带包本身大小算压缩率。
     let file_bytes = entries[1].len.expect("file size") + entries[2].len.expect("file size");
     assert_eq!(entries[0].len, entries[1].len);

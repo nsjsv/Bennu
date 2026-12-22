@@ -53,8 +53,8 @@ impl FileBrowser {
         if pane_id == self.active_pane_id() {
             self.entries_replaced();
         }
+        self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
-            self.clamp_pane_viewports(&[pane_id]),
             self.schedule_thumbnail_refresh_for_pane(pane_id),
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.remeasure_active_file_drop_layout(),
@@ -101,7 +101,6 @@ impl FileBrowser {
         Task::batch([
             cancel_address_editing,
             self.request_browser_session_save(),
-            self.reveal_address_bar_current_segment(self.active_pane_id()),
         ])
     }
 

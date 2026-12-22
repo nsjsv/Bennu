@@ -240,8 +240,6 @@ pub(crate) struct BrowserPane {
     pub(crate) icon_cells: crate::icon_grid_layout::IconGridCellCache,
     /// 状态栏上次算的当前目录统计（同上，见 `directory_file_totals`）。
     pub(crate) directory_totals: crate::directory_totals::DirectoryTotalsCache,
-    /// 多栏各栏上次算的传输占位位置（同上，见 `column_merged_items`）。
-    pub(crate) column_placements: crate::transfer_placeholder_view::ColumnPlacementCache,
     /// 底栏、信息面板上次算的选中统计（同上，见 `selection_summary`）。
     pub(crate) selection_summary: crate::selection_summary::SelectionSummaryCache,
     pub(crate) directory_load_generation: u64,
@@ -288,7 +286,6 @@ impl BrowserPane {
             list_rows: Default::default(),
             icon_cells: Default::default(),
             directory_totals: Default::default(),
-            column_placements: Default::default(),
             selection_summary: Default::default(),
             directory_load_generation: 0,
             directory_load_cancel: None,

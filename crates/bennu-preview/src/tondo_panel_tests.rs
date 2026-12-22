@@ -17,6 +17,7 @@ use super::{docked_preview, window_preview, PreviewHost};
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
+use crate::folder_preview::FolderPreviewMessage;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview::{
     ArchiveSummary, FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState,
@@ -449,7 +450,6 @@ fn archive_entry(
         depth,
         parent,
         is_expanded: true,
-        toggle_rotation_progress: 1.0,
         len: Some(2048),
         modified: None,
     }
@@ -470,7 +470,6 @@ fn archive(docs_open: bool) -> PreviewState {
             unpacked_bytes: 4096,
             archive_bytes: 1024,
         },
-        viewport: Default::default(),
     })
 }
 
@@ -1042,4 +1041,50 @@ fn in_the_window_an_image_sits_on_black_with_a_zoom_bar_and_i_toggles_its_info()
         matches!(sent.last(), Some(PreviewMessage::ImageInfoToggled)),
         "窗口里 I 开关信息层：{sent:?}"
     );
+}
+
+#[test]
+fn a_folder_shows_its_tree_and_a_row_can_be_selected_and_opened() {
+    let root = PathBuf::from("/data/shown");
+    let entry = |name: &str, kind, len| {
+        let metadata = file_core::EntryMetadata {
+            len,
+            ..Default::default()
+        };
+        file_core::DirectoryEntry::new(root.join(name), kind, metadata, false)
+    };
+    let listing = vec![
+        entry("docs", FileKind::Directory, 0),
+        entry("photo.png", FileKind::File, 2048),
+    ];
+    let mut folder =
+        crate::folder_preview::FolderPreview::new(root.clone(), listing, Default::default());
+    drop(folder.begin(1, 1));
+    let mut panel = Panel::showing(PreviewState::Ready(PreviewContent::Folder(Box::new(
+        folder,
+    ))));
+
+    for words in ["docs", "Reading…", "photo.png", "2.0 KiB"] {
+        assert!(panel.find(words).is_some(), "列出了 {words}");
+    }
+    assert!(
+        panel
+            .find("Calculating… 1 files · 1 folders · 2.0 KiB in total")
+            .is_some(),
+        "底下一行总计"
+    );
+
+    let photo = panel.find("photo.png").expect("photo");
+    panel.click(photo);
+    panel.click(photo);
+    assert!(panel.runtime.app().sent.iter().any(|sent| matches!(
+        sent,
+        PreviewMessage::FolderPreview(FolderPreviewMessage::Selected(path))
+            if *path == root.join("photo.png")
+    )));
+    assert!(panel.runtime.app().sent.iter().any(|sent| matches!(
+        sent,
+        PreviewMessage::FolderEntryOpened { path, kind: FileKind::File }
+            if *path == root.join("photo.png")
+    )));
 }

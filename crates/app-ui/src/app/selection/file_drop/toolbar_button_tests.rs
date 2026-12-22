@@ -22,7 +22,6 @@ async fn files_dropped_on_a_toolbar_button_are_what_it_acts_on_wherever_they_com
 
     for origin in [
         FileDropOrigin::Internal(InternalFileDragSnapshot {
-            source_session_id: None,
             access: desktop_linux::FileAccess::Own,
             sources: dragged.clone(),
             bookmark_source: None,

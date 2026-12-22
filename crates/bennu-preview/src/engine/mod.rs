@@ -44,6 +44,8 @@ pub struct PreviewEngine {
     pub preview: Option<PreviewState>,
     pub pending_document_preview: Option<PendingDocumentPreview>,
     pub document_preview_generation: u64,
+    /// 第几次要键盘回到搜索条的输入框（条开着时又按了 Ctrl+F、Ctrl+G）：换了一次就重新拿焦点、全选。
+    pub find_focus_request: u64,
     pub remote_preview_download_cancel: Option<CancellationToken>,
     pub text_preview_document: Option<TextPreviewDocument>,
     pub animated_image_preview_generation: u64,
@@ -116,9 +118,6 @@ pub struct PreviewEngine {
     /// 会话所有；面板会话绝不弹出、缩放或抢占独立窗口（见
     /// [`PreviewLoadSurface`]）。
     pub preview_load_surface: PreviewLoadSurface,
-    /// 预览窗口的宿主进程身份（应用 id 与启动图标）：开窗 Task 由引擎
-    /// 产出，但窗口归属宿主进程，身份由宿主构造引擎时注入。
-    pub window_identity: PreviewWindowIdentity,
 }
 
 /// 当前预览会话由哪个呈现面发起。加载管线的窗口尺寸/聚焦动作只归
@@ -154,7 +153,6 @@ impl PreviewEngine {
     pub fn new(
         config: PreviewEngineConfig,
         initial_preview_size: PreviewSize,
-        window_identity: PreviewWindowIdentity,
     ) -> Self {
         Self {
             config,
@@ -187,6 +185,7 @@ impl PreviewEngine {
             audio_analysis: None,
             audio_analysis_cache: AudioAnalysisCache::default(),
             video_preview: None,
+            find_focus_request: 0,
             video_fullscreen: None,
             fullscreen_idle: video_fullscreen::FullscreenIdle::default(),
             media_settings: MediaPlaybackSettings::default(),
@@ -206,7 +205,6 @@ impl PreviewEngine {
             owner_window: None,
             pending_preview_thumbnail_display: None,
             preview_load_surface: PreviewLoadSurface::StandaloneWindow,
-            window_identity,
         }
     }
 
@@ -280,11 +278,6 @@ impl PreviewEngine {
                 Task::none()
             }
             PreviewMessage::RenderedPreviewModeSelected(mode) => self.select_rendered_mode(mode),
-            PreviewMessage::PreviewTreeAnimationTick => self.advance_preview_tree_animation(),
-            PreviewMessage::PreviewTreeScrolled(scrolled) => {
-                self.scroll_preview_tree(scrolled);
-                Task::none()
-            }
             PreviewMessage::PreviewTreeDirectoryToggled(entry_id) => {
                 self.toggle_archive_tree_directory(entry_id)
             }
@@ -354,7 +347,10 @@ impl PreviewEngine {
             PreviewMessage::VideoPreviewDisplayMeasured(path, display) => {
                 self.accept_video_display(&path, display)
             }
-            PreviewMessage::PreviewDisplayMeasured(display) => self.accept_preview_display(display),
+            PreviewMessage::PreviewDisplayMeasured(display) => {
+                self.accept_preview_display(display);
+                Task::none()
+            }
             PreviewMessage::ImageInfoToggled => self.toggle_image_info(),
             PreviewMessage::ImageInfoLoaded(info) => self.accept_image_info(info),
             PreviewMessage::VideoPreviewSeekRequested(position) => {
@@ -446,7 +442,7 @@ pub use windows::{
     default_preview_size, image_preview_initial_fit_max_size, image_preview_size_from_dimensions,
     preview_content_size_from_window, preview_min_size, preview_size_matches,
     preview_window_size_for_content, video_preview_initial_fit_max_size,
-    video_preview_size_from_frame, PreviewWindowIdentity,
+    video_preview_size_from_frame,
 };
 
 #[cfg(test)]
@@ -465,9 +461,6 @@ mod tests {
                 size_limits: PreviewFileSizeLimits::with_default_limits(),
             },
             default_preview_size(PreviewWindowProfile::Regular),
-            PreviewWindowIdentity {
-                app_id: "bennu-preview-tests".to_owned(),
-            },
         )
     }
 

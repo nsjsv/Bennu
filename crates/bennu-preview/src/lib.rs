@@ -69,7 +69,6 @@ pub mod text_preview_viewer;
 pub(crate) mod panel_text;
 // Markdown 预览渲染面板（借用解析好的内容画块视图），滚动接线经
 // scroll_wiring 由宿主注入。
-pub(crate) mod markdown_preview;
 // CSV/TSV 的表格形态：打开时后台切一次开头一段，文档里留着。
 pub(crate) mod delimited_table;
 // Markdown 渲染内容：打开时后台解析一次，文档里留着。

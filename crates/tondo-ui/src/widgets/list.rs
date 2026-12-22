@@ -104,6 +104,8 @@ pub struct List<S: 'static> {
     background: Option<Tone>,
     frame: Frame,
     scroller: Scroller,
+    /// 这种看法排过有条目的版没有：头一次排时把光标那一项露出来（换了焦点的情形归 `merge`）。
+    arrived: bool,
     /// 上次排版时上面钉着的列头多高（物理像素）：条目从它下面排起，只有它下面那块跟着滚。
     pinned: i32,
     /// 现在生成了哪些条目：第一个子控件是选中块，接着是这些条目（各包在一个格子里），再是看得见的
@@ -209,6 +211,7 @@ fn collection<S: 'static>(
             height: fill(),
         },
         scroller: Scroller::new(Axis::Vertical),
+        arrived: false,
         pinned: 0,
         items: 0..0,
         titles: 0..0,
@@ -408,6 +411,12 @@ impl<S: 'static> Widget<S> for List<S> {
         if style != incoming_style {
             self.motion.restyle();
         }
+        // 换了一种看法（网格、列表、详细列表）：选中的那一项原来滚在外面也露出来。
+        if (self.cell_width.is_some(), self.table().is_some())
+            != (incoming.cell_width.is_some(), incoming.table().is_some())
+        {
+            self.arrived = false;
+        }
         if self.selection != incoming.selection {
             // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。
             if let Some(cursor) = incoming.selection.cursor() {
@@ -560,6 +569,7 @@ impl<S: 'static> Widget<S> for List<S> {
             0.0
         };
         let visible = (own.height - pinned).max(0.0);
+        self.show_cursor_on_arrival(f64::from((visible - below) / scale));
         let offset =
             self.scroller
                 .arrange(content, f64::from((visible - below) / scale), scale) as f64;
@@ -724,6 +734,10 @@ impl<S: 'static> Widget<S> for List<S> {
             node.set_active_descendant(cx.child(1 + cursor - self.items.start));
         }
         Some(node)
+    }
+
+    fn menu_anchor(&self, bounds: Rect, scale: f32) -> Option<(f64, f64)> {
+        self.cursor_anchor(bounds, scale)
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

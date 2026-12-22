@@ -124,7 +124,7 @@ fn closing_hands_the_content_back_to_the_panel_and_goes_quiet() {
     // 声音输出还没开好：开好了也不能在面板里自己响起来。
     engine.audio_preview = Some(AudioPreviewPlayback::loading(path.clone()));
 
-    let (closed, _) = engine.hand_session_to_panel();
+    let closed = engine.hand_session_to_panel();
 
     assert!(closed.is_some());
     assert!(engine.preview_window.is_none());
@@ -165,7 +165,7 @@ fn a_video_plays_in_the_window_and_shows_a_still_back_in_the_panel() {
     assert!(engine.hand_session_to_window().is_some());
     assert_eq!(opening(&engine), Some(VideoOpening::Play));
 
-    drop(engine.hand_session_to_panel());
+    engine.hand_session_to_panel();
     assert_eq!(opening(&engine), Some(VideoOpening::ShowStill));
 }
 
@@ -193,6 +193,6 @@ fn each_surface_keeps_its_own_zoom_across_the_handoff() {
     assert_eq!(engine.image_viewports.panel.scale, 2.0);
 
     engine.image_viewports.window.scale = 1.5;
-    drop(engine.hand_session_to_panel());
+    engine.hand_session_to_panel();
     assert_eq!(engine.image_viewports.panel.scale, 2.0);
 }

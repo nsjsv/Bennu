@@ -23,10 +23,6 @@ fn going_up_selects_the_folder_just_left() {
 
         assert_eq!(browser.tab().current_directory(), Some(Path::new("/w/a")));
         assert_eq!(browser.tab().selected.as_deref(), Some(Path::new("/w/a/b")));
-        assert_eq!(
-            browser.pending_selection_reveal,
-            Some((browser.active_pane_id(), PathBuf::from("/w/a/b")))
-        );
     }
 }
 
@@ -39,7 +35,6 @@ fn a_far_ancestor_selects_the_child_on_the_way_and_elsewhere_selects_nothing() {
 
     drop(browser.navigate_to(PathBuf::from("/x"), NavigationMode::RecordHistory));
     assert_eq!(browser.tab().selected, None);
-    assert_eq!(browser.pending_selection_reveal, None);
 }
 
 /// 后退回到上级同样选中刚出来的。
@@ -90,7 +85,6 @@ async fn the_folder_just_left_is_scrolled_to_once_the_list_arrives() {
 
     drop(browser.accept_complete_directory_fixture(request, scan));
 
-    assert_eq!(browser.pending_selection_reveal, None);
     assert_eq!(
         browser.tab().selected.as_deref(),
         Some(temp.path().join("b").as_path())
@@ -152,5 +146,4 @@ async fn a_vanished_folder_is_not_left_selected_in_its_parent() {
 
     assert_eq!(browser.tab().current_directory(), Some(temp.path()));
     assert_eq!(browser.tab().selected, None);
-    assert_eq!(browser.pending_selection_reveal, None);
 }

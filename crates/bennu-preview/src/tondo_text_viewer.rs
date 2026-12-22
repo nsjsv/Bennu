@@ -694,7 +694,7 @@ fn match_marks(
 }
 
 /// 匹配的底色：浅黄，当前那处橙，和 iced 版一样；深色底上淡一点。
-fn match_color(palette: &tondo_ui::Palette, current: bool) -> Color {
+pub(crate) fn match_color(palette: &tondo_ui::Palette, current: bool) -> Color {
     let dark = palette.window.r + palette.window.g + palette.window.b < 1.5;
     match (current, dark) {
         (false, false) => Color::rgba(250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0, 0.38),

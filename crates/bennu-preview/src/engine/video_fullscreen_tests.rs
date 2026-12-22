@@ -2,10 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::*;
-use crate::engine::{
-    default_preview_size, PreviewEngine, PreviewEngineConfig,
-    PreviewWindowIdentity,
-};
+use crate::engine::{default_preview_size, PreviewEngine, PreviewEngineConfig};
 use crate::preview::{
     PreviewContent, PreviewState, PreviewWindowProfile, VideoMenu, VideoPreviewDetails,
 };
@@ -21,9 +18,6 @@ fn engine_with_video(surface: PreviewLoadSurface) -> PreviewEngine {
             size_limits: PreviewFileSizeLimits::with_default_limits(),
         },
         default_preview_size(PreviewWindowProfile::Regular),
-        PreviewWindowIdentity {
-            app_id: "bennu-preview-tests".to_owned(),
-        },
     );
     engine.preview_load_surface = surface;
     let path = PathBuf::from("/videos/clip.mkv");
@@ -107,7 +101,7 @@ async fn closing_the_fullscreen_preview_window_forgets_fullscreen() {
     let mut engine = engine_with_video(PreviewLoadSurface::StandaloneWindow);
     engine.preview_window = Some(window::Id::unique());
     drop(engine.toggle_video_fullscreen());
-    drop(engine.close_preview_window());
+    engine.close_preview_window();
     assert_eq!(engine.video_fullscreen, None);
 }
 

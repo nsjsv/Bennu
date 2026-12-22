@@ -126,12 +126,7 @@ fn column(
     let entries = browser.column_listing(pane, directory).cloned();
     let list = match entries {
         Some(entries) => entry_list(shell, pane, directory, opened, &entries, &items),
-        // 还在读：条纹先铺着，读到了条目出现在上面，不闪一下。
-        None => {
-            let density = browser.user_config().columns_view_density;
-            let row_height = ColumnGeometry::for_level(density).entry_scroll_height;
-            list(0, row_height, |_: &MainShell, _| unreachable!("一项都没有")).striped()
-        }
+        None => no_entries(pane),
     };
     let at = directory.to_path_buf();
     let list = list

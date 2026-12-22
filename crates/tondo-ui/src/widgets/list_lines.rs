@@ -188,16 +188,12 @@ impl Lines {
             .collect()
     }
 
-    /// 和 `shown` 有重叠的第二、第四……行格子的上下边，每组从头数；最后一组往下当还有行一样接着数。
+    /// 和 `shown` 有重叠的第二、第四……行格子的上下边，每组从头数。
     pub(super) fn every_other_row(&self, shown: Range<f64>) -> Vec<(f64, f64)> {
-        let last = self.groups.len() - 1;
         let mut rows = Vec::new();
-        for (index, span) in self.groups.iter().enumerate() {
+        for span in &self.groups {
             let top = self.items_top(span);
-            let end = match index == last {
-                true => shown.end,
-                false => self.end(span).min(shown.end),
-            };
+            let end = self.end(span).min(shown.end);
             // 从露出来的第一条起，不从头数过来。
             let hidden = ((shown.start - top) / (2.0 * self.row) - 1.0)
                 .ceil()
@@ -306,14 +302,14 @@ mod tests {
     }
 
     #[test]
-    fn stripes_restart_in_each_group_and_run_on_below_the_last_row() {
-        // 两组各三行：组名 10 高、行 20 高。
-        let lines = Lines::new(&[3, 1], 4, 1, 20.0, 10.0);
+    fn stripes_restart_in_each_group_and_end_with_the_last_row() {
+        // 一组三行、一组五行：组名 10 高、行 20 高。
+        let lines = Lines::new(&[3, 5], 8, 1, 20.0, 10.0);
         let tops = |shown| -> Vec<f64> {
             let rows = lines.every_other_row(shown);
             rows.into_iter().map(|(top, _)| top).collect()
         };
-        assert_eq!(tops(0.0..200.0), [30.0, 100.0, 140.0, 180.0]);
+        assert_eq!(tops(0.0..200.0), [30.0, 100.0, 140.0]);
         assert_eq!(tops(110.0..150.0), [100.0, 140.0], "只要露出来的");
         assert_eq!(tops(31.0..70.0), [30.0]);
     }

@@ -461,10 +461,11 @@ impl<S: 'static> Widget<S> for List<S> {
         self.wants_focus = incoming.wants_focus;
         self.on_focus = incoming.on_focus;
         self.shortcut_keys = incoming.shortcut_keys;
-        // 条纹按位置画：只有行高、分组变了才跟着变，多几项少几项不用重画。
         if self.striped != incoming.striped
             || self.striped
-                && (self.row_height != incoming.row_height || self.groups != incoming.groups)
+                && (self.row_height != incoming.row_height
+                    || self.count != incoming.count
+                    || self.groups != incoming.groups)
         {
             change |= Change::PAINT;
         }

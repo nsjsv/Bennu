@@ -492,6 +492,8 @@ fn stripes_hold_still_while_rows_slide_over_them() {
         let column = |harness: &Harness<Tree>| -> Vec<[u8; 4]> {
             (0..HEIGHT as i32).map(|y| harness.pixel(200, y)).collect()
         };
+        // 一直有条目的那几行。
+        let always = (f64::from(3 + below) * 26.0 * scale).min(f64::from(HEIGHT)) as usize;
         let still = column(&harness);
         for inside in [inside, 0] {
             harness.change(|app| app.inside = inside);
@@ -499,7 +501,10 @@ fn stripes_hold_still_while_rows_slide_over_them() {
             while harness.wants_frame() && frames < 120 {
                 harness.frame();
                 frames += 1;
-                assert!(column(&harness) == still, "缩放 {scale}，第 {frames} 帧");
+                assert!(
+                    column(&harness)[..always] == still[..always],
+                    "缩放 {scale}，第 {frames} 帧"
+                );
             }
         }
     }

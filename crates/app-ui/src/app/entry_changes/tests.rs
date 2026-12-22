@@ -189,8 +189,6 @@ fn expanded_loaded(discovery: DirectoryDiscovery) -> crate::model::ExpandedDirec
         listing_source: Some(crate::model::PrebuiltDirectoryDiscovery::build(discovery).source),
         status: crate::model::ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
-        is_collapsing: false,
-        animation_progress: 1.0,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

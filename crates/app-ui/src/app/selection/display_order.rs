@@ -93,9 +93,7 @@ fn column_chain_key(pane: BrowserPaneView<'_>, path: &Path) -> Option<Vec<usize>
     let index = pane
         .expanded_directories
         .get(parent)
-        .filter(|expanded| {
-            expanded.is_expanded && !expanded.is_collapsing && expanded.status.has_listing()
-        })?
+        .filter(|expanded| expanded.is_expanded && expanded.status.has_listing())?
         .entries
         .position(path)?;
     let mut key = column_chain_key(pane, parent)?;

@@ -5,7 +5,7 @@ use bennu_state::StateDatabase;
 use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use bennu_ui_types::keyboard;
-use bennu_ui_types::{event, mouse, window, Point};
+use bennu_ui_types::{mouse, window, Point};
 use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
     StorageDeviceSnapshot, TerminalChoice,
@@ -40,7 +40,7 @@ pub(crate) use file_core::{TransferConflictItem, TransferConflictMetadata};
 mod address_bar;
 pub(crate) use address_bar::{
     displayed_address_directory, AddressEditingSession, AddressEditingSessionId,
-    AddressSuggestionRequest, PaneAddressBarTransition, PaneAddressEditingSession,
+    AddressSuggestionRequest, PaneAddressEditingSession,
 };
 pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
@@ -60,11 +60,11 @@ pub(crate) use directory_listing::{
 };
 mod path_migration;
 mod split_layout;
-pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_PORTION_TOTAL};
+pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL};
 mod trash;
 pub(crate) use trash::{TrashRefreshCompletionDecision, TrashRefreshRequest, TrashRefreshState};
 mod selection;
-pub(crate) use selection::{ColumnEntryBounds, ListSelection};
+pub(crate) use selection::ListSelection;
 mod list_view_preferences;
 pub(crate) use list_view_preferences::{
     list_column_kind_config_value, list_column_kind_from_config_value, ListColumnConfig,
@@ -72,9 +72,9 @@ pub(crate) use list_view_preferences::{
 };
 mod file_grouping;
 pub(crate) use file_grouping::{
-    date_group_key, dynamic_size_buckets, file_group_rail_visible, file_grouping_entry_visible,
-    kind_category_group_key, name_initial_group_key, size_group_bucket_index, FileGroupDescriptor,
-    FileGroupKey, FileGroupRailEntry, FileGroupingMode,
+    date_group_key, dynamic_size_buckets, file_grouping_entry_visible, kind_category_group_key,
+    name_initial_group_key, size_group_bucket_index, FileGroupDescriptor, FileGroupKey,
+    FileGroupRailEntry, FileGroupingMode,
 };
 mod list_directory_summary;
 pub(crate) use list_directory_summary::{
@@ -185,17 +185,12 @@ pub(crate) use session::{
 };
 mod file_drop;
 pub(crate) use file_drop::{
-    FileDragGestureId, FileDropLayoutRequest, FileDropLayoutState, FileDropOrigin,
-    FileDropSessionIdentity, FileDropSessionState, FileDropTarget, InternalFileDragSnapshot,
-    TabDropDestination, TabDropHover, TabFileDropTarget, TabFileDropTargetBounds,
+    FileDropOrigin, FileDropTarget, InternalFileDragSnapshot, TabDropDestination, TabFileDropTarget,
 };
 mod drag;
-pub(crate) use drag::FileDragSources;
 pub(crate) use drag::{
-    BreadcrumbDropTargetBounds, FileDragDropIntent, FileDragHitTestBounds, FileDragPhase,
-    FileDragSpringHover, FileDragSpringSource, FileDragState, FileDropEntryTargetBounds,
-    FileDropHitTestBounds, LastPointerPress, PaneDragPointerPress, PaneDragState, PaneDropTarget,
-    SidebarBookmarkDragState, SidebarBookmarkDropSlot, TabDragMode, TabDragState, TabSplitTarget,
+    FileDragDropIntent, FileDragPhase, SidebarBookmarkDropSlot, TabDragMode, TabDragState,
+    TabSplitTarget,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -330,7 +325,6 @@ pub(crate) enum Message {
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
     StoredUserPreferencesRead(Result<crate::config::UserPreferences, String>),
-    FileDragSpringOpenTick,
     DesktopNotificationPublished(Result<(), String>),
     FileOperationIndicatorPressed,
     /// 在弹出的任务列表外面按了（Tondo 画的窗口）：收起。按在圆钮上时圆钮自己先开关了一次，这里只收不开。
@@ -407,12 +401,10 @@ pub(crate) enum Message {
     InfoPanel(crate::app::info_panel::InfoPanelMessage),
     DockHover(crate::app::dock_hover::DockHoverMessage),
     FolderTree(crate::app::folder_tree::FolderTreeMessage),
-    CursorMoved {
-        window: window::Id,
-        position: Point,
-    },
-    BreadcrumbDropTargetBoundsMeasured(u64, Vec<BreadcrumbDropTargetBounds>),
-    FileDropLayoutMeasured(FileDropLayoutRequest, FileDragHitTestBounds),
+    /// 拖着标签分屏、拖着工具栏的项：指针到了主窗口里的哪儿。
+    PointerDragged(Point),
+    /// 上面拖着的放下了。
+    PointerDropped,
     KeyboardModifiersChanged(keyboard::Modifiers),
     KeyboardKeyPressed {
         /// 按的是哪个键，不算 Shift 这些修饰：快捷键按它认。
@@ -470,7 +462,6 @@ pub(crate) enum Message {
     /// 在主窗口任何地方按下了左键（哪个控件接了都算）：收起提示条，关掉没固定的预览窗口。
     MainWindowPressed,
     /// 任一窗口里松开左键：结束进行中的拖拽（被控件捕获时只结束标签拖拽）。
-    WindowPointerReleased(event::Status),
     AddressEditingRequested(BrowserPaneId),
     BreadcrumbSegmentPressed(BrowserPaneId, PathBuf),
     AddressDraftChanged(BrowserPaneId, String),
@@ -680,6 +671,10 @@ pub(crate) enum Message {
     /// 落点,与渲染同源,不另推布局。
     /// 最后一项说此刻在动还是停下了:滚动中先不开始做缩略图。
     ListScrolled(BrowserPaneId, f32, bennu_ui_types::Rectangle, ScrollMotion),
+    /// 拖着分屏中间的线：前一个窗格要占几成（0–1），先不存。
+    SplitShareDragged(f32),
+    /// 拖完松开：存下来。
+    SplitShareChosen(f32),
     /// 拖着分栏里第几栏右边的线（Tondo 画的窗口）：它要占一页的几成，先不存。
     ColumnShareDragged(usize, f32),
     /// 拖完松开：那一栏最后占一页的几成，存下来。
@@ -698,7 +693,6 @@ pub(crate) enum Message {
     TabChosen(BrowserPaneId, usize),
     /// Tondo 的标签条拖着排好了：窗格里标签（id）放到另一个标签（id）原来的位置，中间的让开。
     TabMoved(BrowserPaneId, usize, usize),
-    TabFileDropHoverElapsed(TabDropHover),
     NavigateTo(PathBuf),
     OpenPath(PathBuf),
     /// 右键「智能解压到当前文件夹」。
@@ -714,7 +708,8 @@ pub(crate) enum Message {
     /// 右键「查看归档内容」：安装包、电子书这类外壳双击交给默认程序，从这里进去看。
     BrowseArchive(PathBuf),
     TrashOpened,
-    AddressInputFocusChecked(BrowserPaneId, bool),
+    /// 地址框丢了键盘焦点：不编辑了。
+    AddressInputBlurred(BrowserPaneId),
     /// 预览窗里的预览键不是在搜索条里打字：关预览。
     RenameInputChanged(String),
     /// 改名框里按了 Esc（Tondo 的输入框自己收着 Esc，交回这一条）：放弃，不提交。

@@ -378,8 +378,6 @@ fn left_and_right_open_and_close_folders_in_the_list() {
                 listing_source: None,
                 status: ExpandedDirectoryStatus::Loaded,
                 is_expanded: false,
-                is_collapsing: false,
-                animation_progress: 0.0,
                 load_generation: 0,
                 load_cancel: None,
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
@@ -390,10 +388,8 @@ fn left_and_right_open_and_close_folders_in_the_list() {
         );
     });
     window.key(Key::Down);
-    let open = |window: &Window| {
-        let expanded = &window.browser().tab().expanded_directories[folder.path()];
-        expanded.is_expanded && !expanded.is_collapsing
-    };
+    let open =
+        |window: &Window| window.browser().tab().expanded_directories[folder.path()].is_expanded;
     for (key, chosen, is_open) in [
         (Key::Right, "folder", true),
         (Key::Right, "inside", true),
@@ -404,4 +400,40 @@ fn left_and_right_open_and_close_folders_in_the_list() {
         assert_eq!(window.chosen().as_deref(), Some(chosen), "{key:?}");
         assert_eq!(open(&window), is_open, "{key:?}");
     }
+}
+
+/// 分屏中间的线拖着改两边多宽：拖着就跟着变，松手以后还是那样。
+#[test]
+fn dragging_the_line_between_split_panes_resizes_them() {
+    let mut window = Window::showing(BrowserViewMode::List, vec![entry("a", FileKind::File)]);
+    window.change(|shell| {
+        let _runtime = shell.executor.enter();
+        drop(shell.browser.invoke_shortcut(ShortcutAction::ToggleSplit));
+    });
+    let panes = |window: &Window| {
+        let [first, second] = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[..] else {
+            panic!("分成两个窗格");
+        };
+        (first, second)
+    };
+    let (first, second) = panes(&window);
+    assert!((first.width - second.width).abs() <= 2, "先对半分");
+    let line = f64::from(first.x + first.width + second.x) / 2.0;
+    let y = f64::from(first.y + first.height / 2);
+
+    window.send(InputEvent::PointerMoved { x: line, y });
+    window.send(InputEvent::PointerPressed {
+        x: line,
+        y,
+        button: PointerButton::Primary,
+    });
+    window.send(InputEvent::PointerMoved { x: line + 150.0, y });
+    let (dragged, _) = panes(&window);
+    assert!((dragged.width - first.width - 150).abs() <= 2, "跟着指针");
+    window.send(InputEvent::PointerReleased {
+        x: line + 150.0,
+        y,
+        button: PointerButton::Primary,
+    });
+    assert_eq!(panes(&window).0, dragged);
 }

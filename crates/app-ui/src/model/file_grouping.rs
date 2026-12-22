@@ -467,12 +467,6 @@ pub(crate) struct FileGroupRailEntry {
     pub(crate) top_offset: f32,
 }
 
-/// 索引栏可见门控：分组开启（行流/流段里有组头即开启）且组数 ≥2。
-/// 单组时索引栏没有导航价值，None 模式时根本没有组头条目。
-pub(crate) fn file_group_rail_visible(entries: &[FileGroupRailEntry]) -> bool {
-    entries.len() >= 2
-}
-
 #[cfg(test)]
 #[path = "file_grouping/file_grouping_tests.rs"]
 mod file_grouping_tests;

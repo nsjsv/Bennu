@@ -42,7 +42,7 @@ impl FileBrowser {
         self.archive_creation = None;
         self.archive_extraction = None;
         self.renaming = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let sources = match self.batch_rename_sources_for_paths(&paths) {
             Ok(sources) => sources,
             Err(error) => {
@@ -62,12 +62,6 @@ impl FileBrowser {
             state.rebuild_preview();
         }
         Task::none()
-    }
-
-    pub(super) fn finish_batch_rename_preview_drag(&mut self) {
-        if let Some(state) = &mut self.batch_rename {
-            state.finish_preview_drag();
-        }
     }
 
     fn apply_batch_rename(&mut self) -> Task<Message> {

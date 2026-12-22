@@ -6,12 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::{
     is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
     FileKind, LinkTarget, ScanOptions,
 };
-use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
@@ -178,7 +178,6 @@ impl FileBrowser {
             self.clamp_pane_viewports(&[request.pane_id]);
             return Task::none();
         }
-        self.entries_replaced();
         // 刚以管理员身份新建的：列出来了就进改名态，同读完普通文件夹。
         self.clamp_pane_viewports(&[request.pane_id]);
         Task::batch([self.focus_created_entry_for_rename()])

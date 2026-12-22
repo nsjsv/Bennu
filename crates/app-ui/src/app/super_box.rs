@@ -163,7 +163,7 @@ impl FileBrowser {
             return Task::none();
         }
         let commit_rename = self.commit_rename_if_active();
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let entries = self.super_box_entries();
         let pipe_actions = self.super_box_pipe_actions();
         let history = self.user_config.super_box_history.entries().to_vec();

@@ -3,100 +3,15 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 
 use super::super::paths::{self, PasteTargetMode};
-use super::super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
+use super::super::FileBrowser;
 use super::clipboard::split_archive_member_sources;
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, FileDragDropIntent, FileDragPhase, FileDragSources,
-    FileDragState, FileDropTarget, InternalFileDragSnapshot, LandingFolder, Message,
-    PendingOperation, TransferConflictMode, TransferSources,
+    BrowserPaneId, BrowserViewMode, FileDragDropIntent, FileDropTarget, InternalFileDragSnapshot,
+    LandingFolder, Message, PendingOperation, TransferConflictMode, TransferSources,
 };
 use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
 
 impl FileBrowser {
-    pub(crate) fn update_file_drag(&mut self, position: bennu_ui_types::Point) -> Task<Message> {
-        let mut activated = false;
-        if let Some(file_drag) = &mut self.file_drag {
-            match file_drag.phase {
-                FileDragPhase::WaitingForMovement { origin } => {
-                    let delta_x = position.x - origin.x;
-                    let delta_y = position.y - origin.y;
-                    if delta_x * delta_x + delta_y * delta_y
-                        >= POINTER_DRAG_ACTIVATION_DISTANCE * POINTER_DRAG_ACTIVATION_DISTANCE
-                    {
-                        file_drag.phase = FileDragPhase::Dragging;
-                        activated = true;
-                    }
-                }
-                FileDragPhase::Dragging => {}
-            }
-        } else {
-            return Task::none();
-        }
-
-        if activated {
-            // 条目偏移快照已改为按下时测量,这里只需启动应用内落点会话。
-            return self.begin_iced_file_drop_session();
-        }
-        Task::none()
-    }
-
-    pub(crate) fn finish_drag_selection(
-        &mut self,
-        release_directory: Option<PathBuf>,
-    ) -> Task<Message> {
-        self.sidebar_bookmark_drop_slot = None;
-        let Some(file_drag) = self.file_drag.take() else {
-            return Task::none();
-        };
-
-        if !file_drag.is_dragging() {
-            self.file_drop_session = None;
-            return self.finish_stationary_file_drag(file_drag);
-        }
-
-        self.finish_iced_file_drop(file_drag, release_directory)
-    }
-
-    fn finish_stationary_file_drag(&mut self, file_drag: FileDragState) -> Task<Message> {
-        if self.drag_sources_len(&file_drag.sources) > 1
-            && self.drag_sources_contain(&file_drag.sources, &file_drag.pressed_path)
-        {
-            self.select_path(file_drag.pressed_path.clone());
-        }
-
-        match file_drag.stationary_action {}
-    }
-
-    pub(crate) fn set_file_drag_target(&mut self, directory: PathBuf) {
-        self.set_file_drop_target(Some(FileDropTarget::Directory(directory)));
-    }
-
-    pub(crate) fn clear_file_drag_target(&mut self) {
-        self.set_file_drop_target(None);
-    }
-
-    pub(crate) fn clear_file_drag_target_if_matching(&mut self, directory: &Path) {
-        let matches = self.file_drop_session.as_ref().is_some_and(|session| {
-            matches!(
-                session.hovered_target.as_ref(),
-                Some(FileDropTarget::Directory(target)) if target == directory
-            )
-        });
-        if matches {
-            self.set_file_drop_target(None);
-        }
-    }
-
-    pub(super) fn file_drag_drop_directory_at_cursor(&self) -> Option<PathBuf> {
-        let pane_id = self.pane_id_at_position(self.cursor_position.get()?)?;
-        if pane_id == self.active_pane_id() {
-            return None;
-        }
-
-        let pane = self.pane_view(pane_id)?;
-        pane.current_directory().map(Path::to_path_buf)
-    }
-
     /// 拖放修饰键实时意图:Ctrl=强制复制(Finder Option 语义,优先于
     /// Alt);Alt=在落点创建指向源的符号链接——源与落点都在本地挂载才
     /// 成立,gvfs 等远程挂载上 symlink 不可靠,与右键菜单「创建符号链接」
@@ -153,15 +68,6 @@ impl FileBrowser {
             }
             BrowserViewMode::List | BrowserViewMode::Icons => self.activate_path(directory),
         }
-    }
-
-    /// 拖动中（每次悬停都问）：拖起来时已经知道源都在不在本地。
-    pub(crate) fn dragged_drop_intent(
-        &self,
-        sources: &FileDragSources,
-        target_directory: &Path,
-    ) -> FileDragDropIntent {
-        self.drop_intent(|| match *sources {}, target_directory)
     }
 
     fn drop_intent(
@@ -329,40 +235,6 @@ impl FileBrowser {
             .map(|source| self.symbolic_link_creation_for(source, target_directory))
             .collect::<Vec<_>>();
         self.enqueue_file_operation(QueuedFileOperation::CreateSymbolicLinks { links })
-    }
-}
-
-pub(super) fn resolve_file_drag_target(
-    sources: &[PathBuf],
-    release_directory: Option<PathBuf>,
-    target: Option<FileDropTarget>,
-    fallback_directory: Option<PathBuf>,
-) -> Option<FileDropTarget> {
-    if let Some(release_directory) = release_directory {
-        return Some(FileDropTarget::Directory(release_directory));
-    }
-
-    match target {
-        Some(FileDropTarget::Directory(target_directory)) => {
-            if file_drag_directory_target_needs_fallback(sources, &target_directory) {
-                fallback_directory
-                    .map(FileDropTarget::Directory)
-                    .or(Some(FileDropTarget::Directory(target_directory)))
-            } else {
-                Some(FileDropTarget::Directory(target_directory))
-            }
-        }
-        target @ Some(
-            FileDropTarget::AdministratorDirectory(_)
-            | FileDropTarget::Trash
-            | FileDropTarget::LocalSend
-            | FileDropTarget::LocalSendDevice(_)
-            | FileDropTarget::SidebarBookmarkSlot(_)
-            | FileDropTarget::Tab(_)
-            | FileDropTarget::Terminal(_)
-            | FileDropTarget::ToolbarButton(_),
-        ) => target,
-        None => fallback_directory.map(FileDropTarget::Directory),
     }
 }
 

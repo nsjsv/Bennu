@@ -1136,8 +1136,6 @@ mod tests {
                 listing_source: Some(expanded_listing.source),
                 status: ExpandedDirectoryStatus::Loaded,
                 is_expanded: true,
-                is_collapsing: false,
-                animation_progress: 1.0,
                 load_generation: 7,
                 load_cancel: Some(CancellationToken::new()),
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

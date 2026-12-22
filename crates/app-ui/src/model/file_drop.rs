@@ -1,17 +1,7 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
-use super::{BrowserPaneId, FileDropHitTestBounds, SidebarBookmarkDropSlot};
-use bennu_ui_types::Point;
+use super::{BrowserPaneId, SidebarBookmarkDropSlot};
 use tondo::{DragOrigin, TransferKinds};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct FileDragGestureId(pub(crate) u64);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum FileDropSessionIdentity {
-    Iced(FileDragGestureId),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InternalFileDragSnapshot {
@@ -84,48 +74,4 @@ impl FileDropTarget {
             | Self::ToolbarButton(_) => TransferKinds::FILES,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TabFileDropTargetBounds {
-    pub(crate) target: TabFileDropTarget,
-    pub(crate) bounds: bennu_ui_types::Rectangle,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FileDropLayoutRequest {
-    pub(crate) identity: FileDropSessionIdentity,
-    pub(crate) pane_id: BrowserPaneId,
-    pub(crate) tab_id: usize,
-    pub(crate) generation: u64,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum FileDropLayoutState {
-    Pending(FileDropLayoutRequest),
-    Ready {
-        request: FileDropLayoutRequest,
-        /// 装箱：各种落点的列表加起来比 `Pending` 大得多，会话状态里不白占那么多。
-        hit_test_bounds: Box<FileDropHitTestBounds>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TabDropHover {
-    pub(crate) identity: FileDropSessionIdentity,
-    pub(crate) target: TabFileDropTarget,
-    pub(crate) layout_generation: u64,
-    pub(crate) hover_generation: u64,
-    pub(crate) started_at: Instant,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct FileDropSessionState {
-    pub(crate) identity: FileDropSessionIdentity,
-    pub(crate) origin: FileDropOrigin,
-    pub(crate) layout: FileDropLayoutState,
-    pub(crate) position: Option<Point>,
-    pub(crate) hovered_target: Option<FileDropTarget>,
-    pub(crate) tab_hover: Option<TabDropHover>,
-    pub(crate) hover_generation: u64,
 }

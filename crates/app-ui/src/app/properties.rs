@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use file_core::ResolvedEntryChange;
 use crate::task::Task;
+use file_core::ResolvedEntryChange;
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;
@@ -67,7 +67,9 @@ impl FileBrowser {
                 self.accept_file_properties_enclosed_permissions(request, outcome)
             }
             FilePropertiesMessage::Requested(path) => self.open_file_properties(path),
-            FilePropertiesMessage::FolderStyleEdited(edit) => self.edit_properties_folder_style(edit),
+            FilePropertiesMessage::FolderStyleEdited(edit) => {
+                self.edit_properties_folder_style(edit)
+            }
             FilePropertiesMessage::FolderCoverRequested => self.request_properties_folder_cover(),
             FilePropertiesMessage::FolderStyleWritten(request, report) => {
                 self.accept_properties_folder_style(request, report)
@@ -210,10 +212,7 @@ impl FileBrowser {
         self.archive_creation = None;
         self.archive_extraction = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let (request, cancellation) = self.next_file_properties_request(targets);
         self.properties = Some(FilePropertiesState::loading(
             request.clone(),

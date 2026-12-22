@@ -8,9 +8,7 @@ use file_core::{
 
 use super::FileBrowser;
 
-use crate::model::{
-    BrowserPaneId, BrowserViewMode, FileDeleteAction, FileDragSpringSource, Message,
-};
+use crate::model::{BrowserViewMode, FileDeleteAction, Message};
 
 #[cfg(test)]
 mod activation_tests;
@@ -21,14 +19,13 @@ pub(in crate::app) use clipboard::{gather_sources_in_directory, write_clipboard_
 mod clipboard_tests;
 mod conflict;
 mod drag;
-mod drag_sources;
 #[cfg(test)]
 mod drag_tests;
 mod entry_actions;
 mod file_drop;
-mod file_drop_target;
 mod keyboard_movement;
 pub(in crate::app) use keyboard_movement::letter_input_deadline;
+mod display_order;
 mod keyboard_navigation;
 mod media_next;
 mod menu_state;
@@ -36,15 +33,9 @@ mod scope_selection;
 mod selected_entries;
 #[cfg(test)]
 mod summary_tests;
-// spring_open 的 tick 间隔常量由 app.rs 的 subscription 引用。
-mod display_order;
-pub(super) mod spring_open;
 #[cfg(test)]
 mod tests;
 use display_order::RangeSource;
-
-#[cfg(test)]
-use drag::resolve_file_drag_target;
 
 impl FileBrowser {
     pub(super) fn select_path(&mut self, path: PathBuf) {
@@ -75,19 +66,6 @@ impl FileBrowser {
     pub(super) fn handle_entry_hovered(&mut self, path: PathBuf) -> Task<Message> {
         self.hovered_entry = Some(path.clone());
         self.set_cursor_paste_directory(self.entry_parent_directory(&path));
-        if self.file_drag.is_some() {
-            let pane_id = self.active_pane_id();
-            let target = self.directory_drop_target_for_entry_in_pane(pane_id, &path);
-            // 目录条目的落点是条目自身，构成 spring 候选；其余条目清除候选。
-            self.note_file_drag_spring_hover(
-                (target.as_deref() == Some(path.as_path()))
-                    .then(|| (pane_id, path.clone(), FileDragSpringSource::Entry)),
-            );
-            match target {
-                Some(target) => self.set_file_drag_target(target),
-                None => self.clear_file_drag_target(),
-            }
-        }
         Task::batch([
             self.schedule_selected_metadata_for_all_panes(),
             self.schedule_thumbnail_refresh(),
@@ -98,61 +76,6 @@ impl FileBrowser {
         if self.hovered_entry.as_ref() == Some(&path) {
             self.hovered_entry = None;
             self.set_cursor_paste_directory(self.entry_parent_directory(&path));
-            self.note_file_drag_spring_hover(None);
-        }
-        Task::none()
-    }
-
-    pub(super) fn handle_file_drag_entry_hovered_in_pane(
-        &mut self,
-        pane_id: BrowserPaneId,
-        path: PathBuf,
-    ) -> Task<Message> {
-        if self.file_drag.is_none() {
-            return Task::none();
-        }
-
-        let Some(target_directory) = self.directory_drop_target_for_entry_in_pane(pane_id, &path)
-        else {
-            self.clear_file_drag_target();
-            self.note_file_drag_spring_hover(None);
-            return Task::none();
-        };
-
-        self.set_file_drag_target(target_directory.clone());
-        // 与活动 pane 的 handle_entry_hovered 同语义:目录条目的落点是
-        // 条目自身,构成 spring 候选;其余条目清除候选。
-        self.note_file_drag_spring_hover(
-            (target_directory == path)
-                .then(|| (pane_id, path.clone(), FileDragSpringSource::Entry)),
-        );
-        Task::none()
-    }
-
-    pub(super) fn handle_file_drag_entry_hover_cleared_in_pane(
-        &mut self,
-        pane_id: BrowserPaneId,
-        path: PathBuf,
-    ) -> Task<Message> {
-        if self.file_drag.is_none() {
-            return Task::none();
-        }
-
-        if let Some(target_directory) = self.directory_drop_target_for_entry_in_pane(pane_id, &path)
-        {
-            self.clear_file_drag_target_if_matching(&target_directory);
-            // 仅当当前候选正是该目录条目时清除,避免与相邻条目的 enter
-            // 事件乱序时误杀新候选(与面包屑 cleared 同款收敛)。
-            let cleared_spring_candidate =
-                self.file_drag_spring_hover
-                    .as_ref()
-                    .is_some_and(|candidate| {
-                        candidate.source == FileDragSpringSource::Entry
-                            && candidate.directory == path
-                    });
-            if cleared_spring_candidate {
-                self.note_file_drag_spring_hover(None);
-            }
         }
         Task::none()
     }
@@ -286,50 +209,6 @@ impl FileBrowser {
         self.tab().current_directory().is_some_and(|directory| {
             file_core::archive_path_identity(directory) != file_core::ArchivePathIdentity::RealFile
         })
-    }
-
-    pub(in crate::app) fn directory_drop_target_for_entry_in_pane(
-        &self,
-        pane_id: BrowserPaneId,
-        path: &Path,
-    ) -> Option<PathBuf> {
-        let pane = self.pane_view(pane_id)?;
-        let entry_kind = match pane.view_mode {
-            BrowserViewMode::Icons if pane_id == self.active_pane_id() => {
-                self.followed_entry_kind(path)
-            }
-            BrowserViewMode::Icons => pane
-                .entries
-                .iter()
-                .find(|entry| entry.path() == path)
-                .map(DirectoryEntry::followed_kind),
-            BrowserViewMode::Columns | BrowserViewMode::List => pane
-                .entries
-                .iter()
-                .chain(
-                    pane.expanded_directories
-                        .values()
-                        .flat_map(|expanded| expanded.entries.iter()),
-                )
-                .find(|entry| entry.path() == path)
-                .map(DirectoryEntry::followed_kind),
-        };
-
-        if entry_kind == Some(FileKind::Directory) {
-            return pane
-                .location
-                .folder_entries_are_live()
-                .then(|| path.to_path_buf());
-        }
-        // 文件条目代表它所在的文件夹（当前文件夹或展开的子文件夹）。搜索结果里的文件来自
-        // 各处，放到它上面没有明确的去处。
-        let current_directory = pane.current_directory()?;
-        Some(path.parent().unwrap_or(current_directory).to_path_buf())
-    }
-
-    fn pane_accepts_file_drag(&self, pane_id: BrowserPaneId) -> bool {
-        self.pane_view(pane_id)
-            .is_some_and(|pane| pane.current_directory().is_some())
     }
 
     /// 条目所在的目录。只有根目录 `/` 没有父目录，这时退回当前目录或它自己。

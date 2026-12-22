@@ -441,23 +441,3 @@ fn index_labels_compress_size_ranges_with_endpoint_semantics() {
     };
     assert_eq!(index_label_of(single, UiLanguage::English), "1.0K");
 }
-
-#[test]
-fn rail_visibility_requires_at_least_two_groups() {
-    assert!(!file_group_rail_visible(&[]));
-    assert!(!file_group_rail_visible(&[FileGroupRailEntry {
-        index_label: "A".to_owned(),
-        top_offset: 0.0,
-    }]));
-    assert!(file_group_rail_visible(&[
-        FileGroupRailEntry {
-            index_label: "A".to_owned(),
-            top_offset: 0.0,
-        },
-        FileGroupRailEntry {
-            index_label: "B".to_owned(),
-            top_offset: 32.0,
-        },
-    ]));
-}
-

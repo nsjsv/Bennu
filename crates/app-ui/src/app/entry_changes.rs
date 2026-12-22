@@ -135,7 +135,6 @@ impl FileBrowser {
         }
         self.follow_selection_derivations(derivations, &selection_effects);
         self.release_interactions_targeting(|path| removed_paths.iter().any(|gone| gone == path));
-        self.entries_replaced();
 
         // summaries：递归量失效重算（异步），直接子条目数用精确新值立即回填。
         self.invalidate_list_directory_summary(directory);

@@ -471,7 +471,6 @@ impl BatchRenameState {
             manual_target_name_overrides: HashMap::new(),
             editing_target_name_source: None,
             editing_target_name_input: String::new(),
-            dragging_preview_source: None,
             existing_paths,
             preview: BatchRenamePreview::default(),
         };
@@ -754,10 +753,6 @@ impl BatchRenameState {
             .map(|row| row.target_name.as_str())
     }
 
-    pub(crate) fn finish_preview_drag(&mut self) {
-        self.dragging_preview_source = None;
-    }
-
     pub(crate) fn can_apply(&self) -> bool {
         self.preview.applicable
     }
@@ -816,7 +811,6 @@ impl BatchRenameState {
         self.items = shown;
         self.sort.mode = BatchRenameSortMode::SelectionOrder;
     }
-
 }
 
 #[derive(Debug, Clone)]
@@ -830,7 +824,6 @@ pub(crate) struct BatchRenameState {
     manual_target_name_overrides: HashMap<PathBuf, String>,
     editing_target_name_source: Option<PathBuf>,
     editing_target_name_input: String,
-    dragging_preview_source: Option<PathBuf>,
     existing_paths: HashSet<PathBuf>,
     pub(crate) preview: BatchRenamePreview,
 }

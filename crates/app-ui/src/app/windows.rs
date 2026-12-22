@@ -53,10 +53,7 @@ impl FileBrowser {
         self.archive_extraction = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let refresh_visible_page = self.refresh_visible_settings_page();
         Task::batch([
             self.commit_rename_if_active(),
@@ -258,10 +255,7 @@ impl FileBrowser {
         self.archive_extraction = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.commit_rename_if_active()
     }
 
@@ -338,7 +332,8 @@ impl FileBrowser {
             return self.close_preview_window();
         }
         if self.address_editing.is_some() {
-            return self.cancel_address_editing();
+            self.cancel_address_editing();
+            return Task::none();
         }
         self.dismiss_floating_layer()
             .unwrap_or_else(|| self.clear_selection_by_escape())
@@ -501,20 +496,11 @@ impl FileBrowser {
 
         let dismissed_existing_interaction = self.address_editing.is_some()
             || self.operation_queue.is_panel_open()
-            || self.file_drag.is_some()
-            || self.file_drop_session.is_some()
-            || self.sidebar_bookmark_drag.is_some()
-            || self.sidebar_bookmark_drop_slot.is_some()
             || self.renaming.is_some();
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let dismiss_command = Task::batch([
-            self.cancel_address_editing(),
-            self.commit_rename_if_active(),
-        ]);
-        dismissed_existing_interaction.then_some(dismiss_command)
+        self.cancel_address_editing();
+        let renamed = self.commit_rename_if_active();
+        dismissed_existing_interaction.then_some(renamed)
     }
 
     /// Esc 的最后几层：没有别的东西可关时，先退 vim 的 `/` 跳转、待定键、范围选择，再清掉
@@ -568,10 +554,7 @@ impl FileBrowser {
         self.main_window_width = width;
         self.main_window_height = height;
         self.clamp_visible_pane_viewports();
-        Task::batch([
-            self.request_breadcrumb_drop_target_bounds_measurement(),
-            self.schedule_thumbnail_refresh(),
-        ])
+        self.schedule_thumbnail_refresh()
     }
 
     pub(super) fn handle_auxiliary_window_resized(

@@ -198,10 +198,9 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
         .gap(TAB_GAP)
         .least(TAB_LEAST)
         .selected(selected)
-        // 按下就换过去：和 iced 版按下、松开一样，状态机不留着拖动，拖着排由标签条自己认。
+        // 按下就换过去；拖着排由标签条自己认。
         .on_select(move |shell: &mut MainShell, index| {
-            dispatch(shell, TerminalPanelMessage::TabPressed(chosen[index]));
-            dispatch(shell, TerminalPanelMessage::TabDragFinished);
+            dispatch(shell, TerminalPanelMessage::TabChosen(chosen[index]));
         })
         .on_middle_press(move |shell: &mut MainShell, index| {
             dispatch(

@@ -6,8 +6,8 @@
 //! 输出在各会话自己的读线程里解析（`session.rs`），所有会话的事件经一条通道
 //! （[`SessionEvents`]）、一个常驻订阅交给界面。
 
-pub(crate) mod emulator;
 mod dropped_paths;
+pub(crate) mod emulator;
 mod events;
 pub(crate) mod follow;
 pub(crate) mod grid;
@@ -20,11 +20,9 @@ pub(crate) mod session;
 pub(crate) mod tabs;
 pub(crate) mod view;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::task::{Task, UiTask};
-use bennu_ui_types::Point;
 
 use crate::app::FileBrowser;
 use crate::model::Message;
@@ -47,17 +45,13 @@ pub(crate) const PANEL_HORIZONTAL_PADDING: f32 = 12.0;
 const HEIGHT_ANIMATION_STEPS: f32 = 8.0;
 /// 面板未展开时高度。
 pub(crate) const COLLAPSED_HEIGHT: f32 = 0.0;
-/// 终端标签拖拽的移动激活距离(与主区标签一致)。
-pub(crate) const TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
-
 #[derive(Debug, Clone)]
 pub(crate) enum TerminalPanelMessage {
     /// 底部条上的终端抽屉开关：显示 / 收起，shell 留着。
     ToggleRequested,
     TabAddRequested,
-    TabPressed(SessionId),
+    TabChosen(SessionId),
     TabCloseRequested(SessionId),
-    TabDragFinished,
     /// Tondo 画的标签条拖完松手：前一个标签落在了后一个现在的位置上。
     TabDropped(SessionId, SessionId),
     /// 会话们攒下的一批事（同一会话的屏幕变化已合并）。
@@ -97,12 +91,6 @@ struct HeightAnimation {
     step: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PanelResizeDrag {
-    cursor_start_y: f32,
-    height_start: f32,
-}
-
 pub(crate) struct TerminalPanelState {
     /// 用户意图:展开(true)/收起(false);height 动画跟随此值。
     expanded: bool,
@@ -111,7 +99,6 @@ pub(crate) struct TerminalPanelState {
     /// 展开时的目标高度(拖拽记忆值)。
     expanded_height: f32,
     height_animation: Option<HeightAnimation>,
-    resize_drag: Option<PanelResizeDrag>,
     pub(crate) tabs: Vec<TerminalTab>,
     /// 超级输入框执行的命令：有终端、还没显示出来的标签（见 `hidden.rs`）。
     pub(crate) hidden_tabs: Vec<TerminalTab>,
@@ -121,8 +108,6 @@ pub(crate) struct TerminalPanelState {
     pub(crate) focused: bool,
     /// 文件区跟随目标的上次快照;None 表示下次检查必须重新同步(刚展开/收起过)。
     follow_target_snapshot: Option<PathBuf>,
-    pub(crate) tab_drag: Option<tabs::TerminalTabDrag>,
-    pub(crate) tab_shift_animations: HashMap<SessionId, tabs::TabShiftAnimation>,
     pub(crate) events: SessionEvents,
     /// 开着的回看搜索属于哪个标签；切标签、点网格时关掉。
     pub(crate) search: Option<(SessionId, search::TerminalSearch)>,
@@ -135,15 +120,12 @@ impl TerminalPanelState {
             height: COLLAPSED_HEIGHT,
             expanded_height: DEFAULT_PANEL_HEIGHT,
             height_animation: None,
-            resize_drag: None,
             tabs: Vec::new(),
             hidden_tabs: Vec::new(),
             active_session_id: None,
             next_session_id: 1,
             focused: false,
             follow_target_snapshot: None,
-            tab_drag: None,
-            tab_shift_animations: HashMap::new(),
             events: SessionEvents::new(),
             search: None,
         }
@@ -159,10 +141,6 @@ impl TerminalPanelState {
         session_id
     }
 
-    pub(crate) fn is_resizing(&self) -> bool {
-        self.resize_drag.is_some()
-    }
-
     /// 不启动 shell 就展开面板，用来测文件区转换是否更新跟随目标。
     #[cfg(test)]
     pub(crate) fn expand_without_shell(&mut self) {
@@ -176,8 +154,6 @@ impl TerminalPanelState {
 
     pub(crate) fn is_animating(&self) -> bool {
         self.height_animation.is_some()
-            || self.resize_drag.is_some()
-            || !self.tab_shift_animations.is_empty()
     }
 
     pub(crate) fn is_expanded(&self) -> bool {
@@ -236,8 +212,6 @@ impl FileBrowser {
         self.terminal_panel.expanded = false;
         self.terminal_panel.focused = false;
         self.terminal_panel.follow_target_snapshot = None;
-        self.terminal_panel.tab_drag = None;
-        self.terminal_panel.tab_shift_animations.clear();
         // 丢掉会话就是挂断它（`TerminalSession` 的 Drop）。
         self.terminal_panel.tabs.clear();
         self.terminal_panel.active_session_id = None;
@@ -335,14 +309,6 @@ impl FileBrowser {
         self.sync_terminal_panel_size();
     }
 
-    /// 拖拽面板上边缘调高;鼠标位置由全局 CursorMoved 提供。
-    pub(crate) fn update_terminal_panel_resize_drag(&mut self, position: Point) {
-        let Some(drag) = self.terminal_panel.resize_drag else {
-            return;
-        };
-        self.set_terminal_panel_height(drag.height_start + (drag.cursor_start_y - position.y));
-    }
-
     /// 拖着上沿改高：夹在最矮、窗口的几成之间，马上到，终端跟着换行数。
     fn set_terminal_panel_height(&mut self, height: f32) {
         let clamped = self
@@ -354,12 +320,6 @@ impl FileBrowser {
         self.sync_terminal_panel_size();
     }
 
-    /// 全局左键释放:结束拖拽调高、选区拖动与标签拖拽。
-    pub(crate) fn finish_terminal_panel_pointer_interaction(&mut self) {
-        self.terminal_panel.resize_drag = None;
-        self.finish_terminal_tab_drag();
-    }
-
     pub(crate) fn handle_terminal_panel_message(
         &mut self,
         message: TerminalPanelMessage,
@@ -367,14 +327,9 @@ impl FileBrowser {
         match message {
             TerminalPanelMessage::ToggleRequested => return self.toggle_terminal_panel(),
             TerminalPanelMessage::TabAddRequested => return self.add_terminal_tab(),
-            TerminalPanelMessage::TabPressed(session_id) => {
-                self.start_terminal_tab_drag(session_id);
-            }
+            TerminalPanelMessage::TabChosen(session_id) => self.select_terminal_tab(session_id),
             TerminalPanelMessage::TabCloseRequested(session_id) => {
                 return self.close_terminal_tab(session_id);
-            }
-            TerminalPanelMessage::TabDragFinished => {
-                self.finish_terminal_tab_drag();
             }
             TerminalPanelMessage::TabDropped(dragged, onto) => {
                 self.move_terminal_tab_onto(dragged, onto);
@@ -481,10 +436,9 @@ impl FileBrowser {
                     ));
                 }
                 bennu_ui_types::keyboard::Key::Character("v") => {
-                    return Some(Task::read_clipboard(
-                        ClipboardTarget::Standard,
-                        |text| Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text)),
-                    ));
+                    return Some(Task::read_clipboard(ClipboardTarget::Standard, |text| {
+                        Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text))
+                    }));
                 }
                 _ => {}
             }

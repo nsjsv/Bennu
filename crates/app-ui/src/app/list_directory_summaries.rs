@@ -72,7 +72,6 @@ impl FileBrowser {
             effects.entry(pane.id).or_default().push(effect);
         }
         self.follow_selection_derivations(derivations, &effects);
-        self.entries_replaced();
     }
 
     pub(super) fn schedule_visible_list_directory_summaries(&mut self) -> Task<Message> {

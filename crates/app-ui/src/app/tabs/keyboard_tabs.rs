@@ -64,13 +64,8 @@ impl FileBrowser {
             return Task::none();
         };
         let neighbor = match direction {
-            TabDirection::Left => tabs[..from]
-                .iter()
-                .rposition(|tab| !self.tab_is_closing(tab.id)),
-            TabDirection::Right => tabs[from + 1..]
-                .iter()
-                .position(|tab| !self.tab_is_closing(tab.id))
-                .map(|offset| from + 1 + offset),
+            TabDirection::Left => from.checked_sub(1),
+            TabDirection::Right => Some(from + 1).filter(|to| *to < tabs.len()),
         };
         match neighbor {
             Some(to) => self.move_tab_within_pane(from, to),
@@ -79,11 +74,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_tab_ids(&self) -> Vec<usize> {
-        self.pane()
-            .tabs
-            .iter()
-            .filter(|tab| !self.tab_is_closing(tab.id))
-            .map(|tab| tab.id)
-            .collect()
+        self.pane().tabs.iter().map(|tab| tab.id).collect()
     }
 }

@@ -24,11 +24,6 @@ impl FileBrowser {
         self.reload_panes_on_request(vec![self.active_pane_id()])
     }
 
-    /// 拖着文件停在标签上切了过去：拖拽还没完，不清交互状态。
-    pub(super) fn reload_current_for_file_drop(&mut self) -> Task<Message> {
-        self.reload_panes_on_request(vec![self.active_pane_id()])
-    }
-
     /// 显不显示隐藏文件、怎么排序是所有窗格共用的列表规则：变了以后可见窗格都按新规则重读
     /// （后台标签切过去时本来就重读）。回收站快照按旧规则拉，正在拉的作废重拉。目录摘要
     /// 隐藏的也数、和顺序无关，留着。
@@ -179,8 +174,6 @@ impl FileBrowser {
         for expanded in expanded_directories.values_mut() {
             expanded.status = expanded.status.reloading();
             expanded.is_expanded = true;
-            expanded.is_collapsing = false;
-            expanded.animation_progress = 1.0;
         }
 
         paths

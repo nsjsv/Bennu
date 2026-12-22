@@ -50,14 +50,11 @@ impl FileBrowser {
         let Some(pane_id) = self.pane_showing_search(session_id) else {
             return Task::none();
         };
-        if pane_id == self.active_pane_id() {
-            self.entries_replaced();
-        }
+        if pane_id == self.active_pane_id() {}
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             self.schedule_thumbnail_refresh_for_pane(pane_id),
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
-            self.remeasure_active_file_drop_layout(),
         ])
     }
 
@@ -69,7 +66,7 @@ impl FileBrowser {
         location: BrowserLocation,
         mode: NavigationMode,
     ) -> Task<Message> {
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         let tab = self.tab_mut();
         if mode == NavigationMode::RecordHistory {
             if let Some(entry) = tab.history_entry() {
@@ -77,10 +74,6 @@ impl FileBrowser {
                 tab.forward_stack.clear();
             }
         }
-        if let Some(drag) = &mut self.file_drag {
-            drag.column_directories_snapshot.clear();
-        }
-        let tab = self.tab_mut();
         tab.location = location;
         tab.trash_entries.clear();
         tab.listing_source = None;
@@ -96,7 +89,7 @@ impl FileBrowser {
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         self.follow_terminal_panel_directory();
         self.prune_list_directory_summaries_to_live_roots();
-        Task::batch([cancel_address_editing, self.request_browser_session_save()])
+        self.request_browser_session_save()
     }
 
     /// 后退或前进回到一次搜索：按记下的意图建一次新搜索并重搜。

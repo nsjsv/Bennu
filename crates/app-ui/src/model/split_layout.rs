@@ -50,12 +50,6 @@ impl BrowserPaneLayout {
             / SPLIT_PORTION_TOTAL as f32
     }
 
-    pub(crate) fn split_divider_center(self, axis_extent: f32) -> f32 {
-        let (first, _) = self.effective_split_portions(axis_extent);
-        split_available_extent(axis_extent) * first as f32 / SPLIT_PORTION_TOTAL as f32
-            + SPLIT_DIVIDER_WIDTH / 2.0
-    }
-
     fn portion_for_pane(self, pane_id: BrowserPaneId, axis_extent: f32) -> u16 {
         let (first, second) = self.effective_split_portions(axis_extent);
         match self {
@@ -111,10 +105,6 @@ mod tests {
         let second_extent = layout.pane_extent(BrowserPaneId(1), 1_000.0);
 
         assert!((first_extent + second_extent + SPLIT_DIVIDER_WIDTH - 1_000.0).abs() < 0.01);
-        assert_eq!(
-            layout.split_divider_center(1_000.0),
-            first_extent + SPLIT_DIVIDER_WIDTH / 2.0
-        );
     }
 
     #[test]

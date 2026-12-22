@@ -60,9 +60,7 @@ impl ListRowLayout {
                 {
                     false => Fold::Leaf,
                     true => match pane.expanded_directories.get(entry.path()) {
-                        Some(expanded) if expanded.is_expanded && !expanded.is_collapsing => {
-                            Fold::Open
-                        }
+                        Some(expanded) if expanded.is_expanded => Fold::Open,
                         _ => Fold::Closed,
                     },
                 };

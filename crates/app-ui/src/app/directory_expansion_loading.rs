@@ -193,7 +193,6 @@ impl FileBrowser {
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.schedule_visible_directory_metadata(pane_id, None),
             self.schedule_thumbnail_refresh(),
-            self.remeasure_active_file_drop_layout(),
         ])
     }
 }

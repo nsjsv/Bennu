@@ -145,7 +145,7 @@ impl FileBrowser {
 
     fn prepare_desktop_workspace_merge(&mut self) -> Task<Message> {
         let commit_rename = self.commit_rename_if_active();
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         let close_search_workspace = self.close_search_workspace();
 
         self.destructive_action_confirmation = None;
@@ -161,13 +161,8 @@ impl FileBrowser {
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
         self.clear_transient_interaction_state();
-        self.clear_pointer_driven_interaction_state();
 
-        Task::batch([
-            commit_rename,
-            cancel_address_editing,
-            close_search_workspace,
-        ])
+        Task::batch([commit_rename, close_search_workspace])
     }
 
     fn merge_desktop_workspace(
@@ -196,7 +191,6 @@ impl FileBrowser {
             .expect("validated desktop workspace has a tab");
         let first_target_pane_id = first_target.pane_id;
         let first_target_tab_id = first_target.tab_id;
-        let mut appended_tab_ids = Vec::new();
 
         for tab_merge in &plan.tabs {
             let pane = self
@@ -217,7 +211,6 @@ impl FileBrowser {
                     tab.choose_view_mode(pane.tab().chosen_view_mode());
                     replace_tab_selection(&mut tab, &tab_merge.selected_paths);
                     pane.tabs.push(tab);
-                    appended_tab_ids.push(tab_merge.tab_id);
                 }
             }
         }
@@ -227,12 +220,6 @@ impl FileBrowser {
         if first_target_pane_id != original_active_pane_id {
             self.activate_pane(first_target_pane_id);
         }
-        if first_target_pane_id == original_active_pane_id {
-            for tab_id in appended_tab_ids {
-                self.start_tab_intro_animation(tab_id);
-            }
-        }
-        self.sync_tab_bar_visibility();
 
         let activate_first_target = if first_target_tab_id == self.active_tab_id() {
             self.reload_current()

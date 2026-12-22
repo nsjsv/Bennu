@@ -1,4 +1,3 @@
-use super::entry_hover_recalc::ScrolledView;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
@@ -182,7 +181,6 @@ impl FileBrowser {
                     self.operation_progress_animation_frame.wrapping_add(1);
                 Task::none()
             }
-            Message::FileDragSpringOpenTick => self.handle_file_drag_spring_open_tick(),
             Message::DesktopNotificationPublished(outcome) => {
                 self.accept_desktop_notification_published(outcome)
             }
@@ -264,6 +262,11 @@ impl FileBrowser {
                 Task::none()
             }
             Message::SidebarWidthChosen(width) => self.choose_sidebar_width(width),
+            Message::SplitShareDragged(share) => {
+                self.drag_split_share(share);
+                Task::none()
+            }
+            Message::SplitShareChosen(share) => self.choose_split_share(share),
             Message::ColumnShareDragged(column_index, share) => {
                 self.drag_column_share(column_index, share);
                 Task::none()
@@ -299,8 +302,6 @@ impl FileBrowser {
             Message::EntryHovered(pane_id, path) => {
                 if pane_id == self.active_pane_id() {
                     self.handle_entry_hovered(path)
-                } else if self.file_drag.is_some() {
-                    self.handle_file_drag_entry_hovered_in_pane(pane_id, path)
                 } else {
                     Task::none()
                 }
@@ -308,8 +309,6 @@ impl FileBrowser {
             Message::EntryHoverCleared(pane_id, path) => {
                 if pane_id == self.active_pane_id() {
                     self.handle_entry_hover_cleared(path)
-                } else if self.file_drag.is_some() {
-                    self.handle_file_drag_entry_hover_cleared_in_pane(pane_id, path)
                 } else {
                     Task::none()
                 }
@@ -326,20 +325,12 @@ impl FileBrowser {
             Message::FolderTree(message) => self.handle_folder_tree_message(message),
             Message::UndoFileOperations(count) => self.undo_file_operations(count),
             Message::TerminalPanel(message) => self.handle_terminal_panel_message(message),
-            Message::CursorMoved { window, position } => {
-                self.update_pointer_motion(window, position)
-            }
-            Message::BreadcrumbDropTargetBoundsMeasured(generation, bounds) => {
-                self.accept_breadcrumb_drop_target_bounds(generation, bounds)
-            }
-            Message::FileDropLayoutMeasured(request, bounds) => {
-                self.accept_drop_layout(request, bounds)
+            Message::PointerDragged(position) => {
+                self.move_pointer(position);
+                Task::none()
             }
             Message::KeyboardModifiersChanged(modifiers) => {
                 self.keyboard_modifiers = modifiers;
-                if self.promote_ctrl_shift_pane_drag_from_active_pointer_drag() {
-                    self.update_pane_drag(self.cursor_or_origin());
-                }
                 Task::none()
             }
             Message::KeyboardKeyPressed {
@@ -368,20 +359,7 @@ impl FileBrowser {
             Message::ShortcutKeyRecorded(press) => self.record_shortcut_key(press),
             Message::ShortcutCapturedKeyRemoved => self.remove_captured_shortcut_key(),
             Message::ShortcutBindingReset(action) => self.reset_shortcut_keys(action),
-            Message::WindowPointerReleased(status) => {
-                self.release_pointer();
-                // 拖工具栏项时松手落在哪个控件上（面板的瓦片、栏上的按钮）都算放下。
-                let toolbar_drop = self.finish_toolbar_drag();
-                let finished = match status {
-                    bennu_ui_types::event::Status::Captured => {
-                        self.finish_tab_drag_from_captured_release()
-                    }
-                    bennu_ui_types::event::Status::Ignored => {
-                        self.finish_pointer_drag_interactions()
-                    }
-                };
-                Task::batch([toolbar_drop, finished])
-            }
+            Message::PointerDropped => self.release_pointer(),
             Message::GlobalErrorNotificationDismissed(generation) => {
                 self.dismiss_global_error_notification(generation);
                 Task::none()
@@ -732,7 +710,10 @@ impl FileBrowser {
             Message::ViewDensityWheel(region, delta) => {
                 self.handle_view_density_wheel(region, delta)
             }
-            Message::WindowChromeAnimationTick => self.advance_window_animation_frame(),
+            Message::WindowChromeAnimationTick => {
+                self.advance_window_animation_frame();
+                Task::none()
+            }
             Message::ColumnScrolled(pane_id, directory, offset_y, height, motion) => {
                 self.note_scroll_motion(
                     pane_id,
@@ -747,12 +728,6 @@ impl FileBrowser {
             Message::ListScrolled(pane_id, offset_y, viewport, motion) => {
                 self.note_pane_scroll_motion(pane_id, motion);
                 let scrolled = self.handle_list_scrolled(pane_id, offset_y, viewport.height);
-                self.recalculate_hovered_entry_after_scroll(
-                    pane_id,
-                    ScrolledView::List,
-                    offset_y,
-                    viewport,
-                );
                 Task::batch([
                     scrolled,
                     self.schedule_visible_directory_metadata(
@@ -798,7 +773,6 @@ impl FileBrowser {
                 self.activate_pane(pane_id);
                 self.close_tab(tab_id)
             }
-            Message::TabFileDropHoverElapsed(hover) => self.accept_tab_hover_elapsed(hover),
             Message::NavigateTo(path) => Task::batch([
                 self.commit_rename_if_active(),
                 self.navigate_to(path, NavigationMode::RecordHistory),
@@ -820,16 +794,15 @@ impl FileBrowser {
                 self.commit_rename_if_active(),
                 self.open_trash_view(NavigationMode::RecordHistory),
             ]),
-            Message::AddressInputFocusChecked(pane_id, is_focused) => {
-                let checked_session_is_current = self
+            Message::AddressInputBlurred(pane_id) => {
+                if self
                     .address_editing
                     .as_ref()
-                    .is_some_and(|editing| editing.pane_id == pane_id);
-                if is_focused || !checked_session_is_current {
-                    Task::none()
-                } else {
-                    self.cancel_address_editing()
+                    .is_some_and(|editing| editing.pane_id == pane_id)
+                {
+                    self.cancel_address_editing();
                 }
+                Task::none()
             }
             Message::RenameInputChanged(value) => self.apply_rename_input_change(value),
             Message::RenameCanceled => self.cancel_rename(),

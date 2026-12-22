@@ -21,14 +21,12 @@ fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
     DirectoryEntry::new(PathBuf::from(path), kind, EntryMetadata::default(), false)
 }
 
-fn expanded(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDirectory {
+fn expanded(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
-        is_collapsing: false,
-        animation_progress,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: DirectoryOrderPhase::Ready {
@@ -38,7 +36,7 @@ fn expanded(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDi
     }
 }
 
-/// /workspace：project（展开到一半）、a.txt、m.txt。
+/// /workspace：project（展开着）、a.txt、m.txt。
 fn browser() -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -54,10 +52,7 @@ fn browser() -> FileBrowser {
     browser.tab_mut().directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
     browser.tab_mut().expanded_directories.insert(
         PathBuf::from("/workspace/project"),
-        expanded(
-            vec![entry("/workspace/project/main.rs", FileKind::File)],
-            0.5,
-        ),
+        expanded(vec![entry("/workspace/project/main.rs", FileKind::File)]),
     );
     browser
 }

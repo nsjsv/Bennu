@@ -4,14 +4,11 @@
 //! 拖到其他标签上立即换位,被挤开的标签播放位移动画。
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use crate::task::Task;
-use bennu_ui_types::Point;
 
 use super::session::{SessionId, TerminalSession};
-use super::{FileBrowser, MIN_PANEL_HEIGHT, TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE};
-use crate::animation::elapsed_fraction;
+use super::{FileBrowser, MIN_PANEL_HEIGHT};
 use crate::model::Message;
 use file_operations::CommandInvocation;
 
@@ -32,37 +29,6 @@ pub(crate) enum TabProgram {
     Shell(super::follow::ShellQuoting),
     /// 超级输入框执行的一条命令：不跟着换目录，往它的输入里打 `cd` 会打进程序里。
     Command,
-}
-
-/// 终端标签拖拽状态;phase 语义与主区 [`crate::model::TabDragState`] 一致。
-pub(crate) struct TerminalTabDrag {
-    pub(crate) session_id: SessionId,
-    pub(crate) phase: TerminalTabDragPhase,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum TerminalTabDragPhase {
-    WaitingForMovement { origin: Point },
-    Dragging,
-}
-
-impl TerminalTabDrag {
-}
-
-/// 重排位移动画的时长;与主区标签一致。
-const TAB_SHIFT_DURATION: Duration = Duration::from_millis(160);
-
-/// 被挤开标签的位移动画;初值可以是负数(累计进行中的动画)。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct TabShiftAnimation {
-    started_at: Instant,
-}
-
-impl TabShiftAnimation {
-
-    fn is_finished(self) -> bool {
-        elapsed_fraction(self.started_at, TAB_SHIFT_DURATION) >= 1.0
-    }
 }
 
 /// 拖拽换位后的会话顺序;被拖标签不存在或与目标相同时返回 `None`。
@@ -185,16 +151,6 @@ impl FileBrowser {
 
         // 丢掉会话就是挂断它（`TerminalSession` 的 Drop）。
         drop(self.terminal_panel.tabs.remove(index));
-        self.terminal_panel.tab_shift_animations.remove(&session_id);
-        if self
-            .terminal_panel
-            .tab_drag
-            .as_ref()
-            .is_some_and(|drag| drag.session_id == session_id)
-        {
-            self.terminal_panel.tab_drag = None;
-        }
-
         if self.terminal_panel.active_session_id == Some(session_id) {
             self.terminal_panel.active_session_id = None;
             self.terminal_panel.focused = false;
@@ -245,34 +201,6 @@ impl FileBrowser {
         self.terminal_panel.focused = true;
     }
 
-    /// 按下标签:先激活,再进入"等待移动"阶段;移动阈值达成前不算拖拽。
-    pub(crate) fn start_terminal_tab_drag(&mut self, session_id: SessionId) {
-        self.select_terminal_tab(session_id);
-        self.terminal_panel.tab_drag = Some(TerminalTabDrag {
-            session_id,
-            phase: TerminalTabDragPhase::WaitingForMovement {
-                origin: self.cursor_or_origin(),
-            },
-        });
-    }
-
-    /// 全局光标移动:推进拖拽相位(未过阈值前保持等待)。
-    pub(crate) fn update_terminal_tab_drag(&mut self, position: Point) {
-        let Some(drag) = &mut self.terminal_panel.tab_drag else {
-            return;
-        };
-        if let TerminalTabDragPhase::WaitingForMovement { origin } = drag.phase {
-            let delta_x = position.x - origin.x;
-            let delta_y = position.y - origin.y;
-            let distance_squared = delta_x * delta_x + delta_y * delta_y;
-            if distance_squared
-                >= TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE * TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE
-            {
-                drag.phase = TerminalTabDragPhase::Dragging;
-            }
-        }
-    }
-
     /// 把 `dragged` 挪到 `entered` 现在的位置上（先拿出来再插进去）。两个是同一个、有一个已经关掉了（拖着的时候
     /// shell 退出了）时不挪，返回 `false`。
     pub(crate) fn move_terminal_tab_onto(
@@ -302,24 +230,6 @@ impl FileBrowser {
         }
         self.terminal_panel.tabs = reordered_tabs;
         true
-    }
-
-    pub(crate) fn finish_terminal_tab_drag(&mut self) {
-        self.terminal_panel.tab_drag = None;
-    }
-
-    /// 每帧推进位移动画;由 [`FileBrowser::advance_window_animation_frame`] 驱动。
-    pub(crate) fn advance_terminal_tab_shift_animations(&mut self) {
-        self.terminal_panel
-            .tab_shift_animations
-            .retain(|session_id, animation| {
-                !animation.is_finished()
-                    && self
-                        .terminal_panel
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.session.id == *session_id)
-            });
     }
 }
 

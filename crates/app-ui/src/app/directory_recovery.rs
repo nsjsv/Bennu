@@ -143,7 +143,6 @@ impl FileBrowser {
         if let Some(pane) = self.pane_by_id_mut(pane_id) {
             pane.discard_unavailable_directory_subtree(unavailable_directory);
         }
-        self.entries_replaced();
     }
 }
 
@@ -593,8 +592,6 @@ mod tests {
             listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 1.0,
             load_generation: generation,
             load_cancel: Some(tokio_util::sync::CancellationToken::new()),
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

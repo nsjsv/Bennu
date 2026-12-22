@@ -82,9 +82,7 @@ pub(crate) struct TopToolbar {
 impl FileBrowser {
     pub(super) fn handle_toolbar_message(&mut self, message: ToolbarMessage) -> Task<Message> {
         match message {
-            ToolbarMessage::Pressed(target) => {
-                self.invoke_shortcut_target(target)
-            }
+            ToolbarMessage::Pressed(target) => self.invoke_shortcut_target(target),
             ToolbarMessage::CustomizeRequested => self.begin_toolbar_editing(),
             ToolbarMessage::PictureRead { path, handle } => {
                 self.accept_toolbar_picture(path, handle);
@@ -203,17 +201,8 @@ impl FileBrowser {
             )
     }
 
-    /// 能按的项此刻的样子；别的项是 `None`。拖着文件停在上面时亮起：松手就对这些文件做它的
-    /// 事——不管平时这会儿能不能按。
+    /// 能按的项此刻的样子；别的项是 `None`。
     pub(crate) fn toolbar_press(&self, item: &ToolbarItem) -> Option<ToolbarPress> {
-        let mut press = self.toolbar_press_at_rest(item)?;
-        if self.toolbar_item_is_drop_hovered(item) {
-            press.state = ToolbarButtonState::Lit;
-        }
-        Some(press)
-    }
-
-    fn toolbar_press_at_rest(&self, item: &ToolbarItem) -> Option<ToolbarPress> {
         match item {
             ToolbarItem::Button(target) => Some(ToolbarPress {
                 icon: self.toolbar_glyph(
@@ -339,7 +328,7 @@ impl FileBrowser {
             A::Redo => self.operation_history.has_entries(HistoryDirection::Redo),
             A::RestoreClosedTab => !self.closed_tabs.is_empty(),
             A::NextTab | A::PreviousTab | A::MoveTabLeft | A::MoveTabRight => {
-                self.open_tab_count() > 1
+                self.pane().tabs.len() > 1
             }
             A::FocusOtherPane => self.other_pane_id().is_some(),
             A::CopyToOtherPane | A::MoveToOtherPane => {

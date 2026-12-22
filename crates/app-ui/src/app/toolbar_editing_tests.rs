@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use bennu_ui_types::keyboard::{key, Key, Modifiers};
-use bennu_ui_types::{event, Point};
+use bennu_ui_types::Point;
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
@@ -28,12 +28,11 @@ fn command(action: ShortcutAction) -> ToolbarItem {
 }
 
 fn move_pointer(browser: &mut FileBrowser, position: Point) {
-    let window = browser.main_window;
-    drop(browser.update(Message::CursorMoved { window, position }));
+    drop(browser.update(Message::PointerDragged(position)));
 }
 
 fn release(browser: &mut FileBrowser) {
-    drop(browser.update(Message::WindowPointerReleased(event::Status::Ignored)));
+    drop(browser.update(Message::PointerDropped));
 }
 
 /// 进入编辑，从 `origin` 拖起、挪过激活距离，指针停在 `target` 上（`None` 是栏外），松手。

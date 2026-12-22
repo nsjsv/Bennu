@@ -145,7 +145,6 @@ impl FileBrowser {
         };
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.cancel_file_drag_interaction();
         self.enqueue_file_operation(QueuedFileOperation::CreateDirectories {
             parent: state.directory,
             names,
@@ -182,7 +181,6 @@ async fn directory_names(path: &Path) -> std::io::Result<HashSet<String>> {
 mod tests {
     use super::*;
     use crate::config;
-    
 
     #[tokio::test]
     async fn a_missing_parent_is_empty_and_an_unreadable_one_is_reported() {
@@ -242,5 +240,4 @@ mod tests {
             .collect();
         assert_eq!(planned, ["照片", "影像"]);
     }
-
 }

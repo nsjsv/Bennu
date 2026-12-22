@@ -13,14 +13,12 @@ fn entry(index: usize) -> DirectoryEntry {
     )
 }
 
-fn expanded_directory(entries: Vec<DirectoryEntry>, animation_progress: f32) -> ExpandedDirectory {
+fn expanded_directory(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
     ExpandedDirectory {
         entries: entries.into(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
         is_expanded: true,
-        is_collapsing: false,
-        animation_progress,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
@@ -48,15 +46,12 @@ fn keyboard_parent_column_from_archive_inner_returns_to_archive_root() {
     .into();
     browser.tab_mut().expanded_directories.insert(
         archive.clone(),
-        expanded_directory(
-            vec![DirectoryEntry::new(
-                inner.clone(),
-                FileKind::Directory,
-                EntryMetadata::default(),
-                false,
-            )],
-            1.0,
-        ),
+        expanded_directory(vec![DirectoryEntry::new(
+            inner.clone(),
+            FileKind::Directory,
+            EntryMetadata::default(),
+            false,
+        )]),
     );
     browser.tab_mut().deepest_open_column_directory = Some(inner.clone());
     browser.select_path(inner.clone());
@@ -230,23 +225,20 @@ fn typing_in_columns_stays_in_the_current_column() {
     .into();
     browser.tab_mut().expanded_directories.insert(
         projects.clone(),
-        expanded_directory(
-            vec![
-                DirectoryEntry::new(
-                    projects.join("alpha"),
-                    FileKind::File,
-                    EntryMetadata::default(),
-                    false,
-                ),
-                DirectoryEntry::new(
-                    projects.join("zulu"),
-                    FileKind::File,
-                    EntryMetadata::default(),
-                    false,
-                ),
-            ],
-            1.0,
-        ),
+        expanded_directory(vec![
+            DirectoryEntry::new(
+                projects.join("alpha"),
+                FileKind::File,
+                EntryMetadata::default(),
+                false,
+            ),
+            DirectoryEntry::new(
+                projects.join("zulu"),
+                FileKind::File,
+                EntryMetadata::default(),
+                false,
+            ),
+        ]),
     );
     browser.tab_mut().deepest_open_column_directory = Some(projects.clone());
     browser.select_path(projects.join("alpha"));

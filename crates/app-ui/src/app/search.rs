@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::task::{Task, UiTask};
 use chrono::Local;
 use file_search::{
     SearchError, SearchExcludeRules, SearchHit, SearchMatchMode, SearchQuery, SearchScope,
     SearchTextScope,
 };
-use crate::task::{Task, UiTask};
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;
@@ -19,10 +19,10 @@ use crate::model::search::{SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryFallbackOutcome,
     IndexedSearchOutcome, IndexedSearchRequest, Message, NavigationMode, SearchDateField,
-    SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset,
-    SearchFilterPick, SearchInputStabilizationRequest, SearchInputStabilizationSubject,
-    SearchServiceDiagnostic, SearchServiceDiagnosticKind, SearchServiceRecoveryAction,
-    SearchServiceStatusRequest, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
+    SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset, SearchFilterPick,
+    SearchInputStabilizationRequest, SearchInputStabilizationSubject, SearchServiceDiagnostic,
+    SearchServiceDiagnosticKind, SearchServiceRecoveryAction, SearchServiceStatusRequest,
+    SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
 };
 use crate::ui_request::ClipboardTarget;
 
@@ -385,7 +385,6 @@ impl FileBrowser {
             self.user_config.last_search_scope.clone(),
             self.next_search_session_id(),
         );
-        self.clear_pointer_driven_interaction_state();
         Ok(self.enter_location(
             BrowserLocation::Search(Box::new(state)),
             NavigationMode::RecordHistory,

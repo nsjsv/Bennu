@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
 use crate::task::Task;
 
@@ -9,10 +8,7 @@ use crate::model::{
     BrowserViewMode, FileDragPhase, Message, NavigationMode, SearchWorkspaceSessionId, SplitAxis,
     SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
 };
-use crate::view::{TAB_MIN_WIDTH, TAB_SPACING, TAB_STRIP_PADDING_X};
 
-mod animation;
-pub(crate) use animation::{TabAnimationState, TabBarReveal};
 mod closed_tabs;
 mod folder_middle_click_split;
 mod keyboard_tabs;
@@ -21,58 +17,25 @@ pub(super) use keyboard_tabs::TabDirection;
 mod view_mode_tests;
 
 impl FileBrowser {
-    pub(crate) fn tab_bar_reveal_fraction(&self) -> f32 {
-        self.tab_bar_reveal.fraction()
-    }
-
-    pub(super) fn tab_bar_reveal_animation_is_active(&self) -> bool {
-        self.tab_bar_reveal.is_animating()
-    }
-
-    pub(super) fn advance_tab_bar_reveal_animation(&mut self) -> Task<Message> {
-        match self.tab_bar_reveal {
-            TabBarReveal::Opening { .. } if self.tab_bar_reveal_fraction() >= 1.0 => {
-                self.tab_bar_reveal = TabBarReveal::Visible;
-            }
-            TabBarReveal::Closing { .. } if self.tab_bar_reveal_fraction() <= f32::EPSILON => {
-                self.tab_bar_reveal = TabBarReveal::Hidden;
-            }
-            _ => {}
-        }
-        Task::none()
-    }
-
-    pub(super) fn tab_animation_is_active(&self) -> bool {
-        !self.tab_animations.is_empty()
-    }
-
-    pub(super) fn advance_tab_animations(&mut self) -> Task<Message> {
-        self.remove_closed_tabs_after_animation();
-        self.prune_tab_animations();
-        Task::none()
-    }
-
     pub(super) fn open_directory_in_new_tab(&mut self, directory: PathBuf) -> Task<Message> {
-        let cancel_address_editing = self.add_tab_and_activate(|id, view_mode| {
+        self.add_tab_and_activate(|id, view_mode| {
             let mut tab = BrowserTab::directory(id, directory.clone());
             tab.choose_view_mode(view_mode);
             tab
         });
         Task::batch([
-            cancel_address_editing,
             self.navigate_to(directory, NavigationMode::KeepHistory),
             self.request_browser_session_save(),
         ])
     }
 
     pub(super) fn open_trash_in_new_tab(&mut self) -> Task<Message> {
-        let cancel_address_editing = self.add_tab_and_activate(|id, view_mode| {
+        self.add_tab_and_activate(|id, view_mode| {
             let mut tab = BrowserTab::trash(id);
             tab.choose_view_mode(view_mode);
             tab
         });
         Task::batch([
-            cancel_address_editing,
             self.open_trash_view(NavigationMode::KeepHistory),
             self.request_browser_session_save(),
         ])
@@ -80,11 +43,8 @@ impl FileBrowser {
 
     /// 在活动窗格末尾新增标签并切过去。新标签沿用当前标签的视图模式，
     /// 目录由调用方随后导航。
-    fn add_tab_and_activate(
-        &mut self,
-        new_tab: impl FnOnce(usize, BrowserViewMode) -> BrowserTab,
-    ) -> Task<Message> {
-        let cancel_address_editing = self.cancel_address_editing();
+    fn add_tab_and_activate(&mut self, new_tab: impl FnOnce(usize, BrowserViewMode) -> BrowserTab) {
+        self.cancel_address_editing();
         self.preview_engine.clear_preview();
 
         let tab_id = self.next_tab_id;
@@ -93,100 +53,44 @@ impl FileBrowser {
         let pane = self.pane_mut();
         pane.tabs.push(new_tab(tab_id, view_mode));
         pane.activate_tab(tab_id);
-        self.start_tab_intro_animation(tab_id);
-        self.sync_tab_bar_visibility();
         self.follow_terminal_panel_directory();
-        cancel_address_editing
-    }
-
-    pub(in crate::app) fn finish_tab_drag_from_captured_release(&mut self) -> Task<Message> {
-        if self.file_drop_session.is_some() {
-            Task::none()
-        } else {
-            self.finish_pointer_drag_interactions()
-        }
     }
 
     pub(super) fn select_tab(&mut self, tab_id: usize) -> Task<Message> {
         if tab_id == self.pane().active_tab_id {
             return Task::none();
         }
-        let Some(cancel_address_editing) = self.apply_tab_selection(tab_id) else {
+        if !self.pane().tabs.iter().any(|tab| tab.id == tab_id) {
             return Task::none();
-        };
-        Task::batch([
-            cancel_address_editing,
-            self.reload_current(),
-            self.request_browser_session_save(),
-        ])
-    }
-
-    pub(in crate::app) fn select_tab_for_file_drop(
-        &mut self,
-        pane_id: BrowserPaneId,
-        tab_id: usize,
-    ) -> Task<Message> {
-        self.activate_pane(pane_id);
-        let Some(cancel_address_editing) = self.apply_tab_selection(tab_id) else {
-            return Task::none();
-        };
-        Task::batch([
-            cancel_address_editing,
-            self.reload_current_for_file_drop(),
-            self.request_browser_session_save(),
-        ])
-    }
-
-    fn apply_tab_selection(&mut self, tab_id: usize) -> Option<Task<Message>> {
-        if self.tab_is_closing(tab_id) || !self.pane().tabs.iter().any(|tab| tab.id == tab_id) {
-            return None;
         }
-
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.pane_mut().activate_tab(tab_id);
-        self.entries_replaced();
         self.clear_column_interaction_context();
         self.follow_terminal_panel_directory();
-        Some(cancel_address_editing)
+        Task::batch([self.reload_current(), self.request_browser_session_save()])
     }
 
+    /// 关掉一个标签；窗格里只剩这一个时不关。关的是正看着的，换到左边那个，左边没有就右边。
     pub(super) fn close_tab(&mut self, tab_id: usize) -> Task<Message> {
-        if self.open_tab_count() <= 1 || self.tab_is_closing(tab_id) {
-            return Task::none();
-        }
-
-        let Some(closing_index) = self.pane().tabs.iter().position(|tab| tab.id == tab_id) else {
+        let tabs = &self.pane().tabs;
+        let Some(closing) = tabs.iter().position(|tab| tab.id == tab_id) else {
             return Task::none();
         };
-        let was_active = tab_id == self.pane().active_tab_id;
-        let closing_snapshot = tab_session_from_live(&self.pane().tabs[closing_index]);
-        self.remember_closed_tab(closing_snapshot);
-        self.invalidate_file_drop_for_tab_close();
-
-        let drag_finish_task = if self
-            .tab_drag
-            .as_ref()
-            .is_some_and(|drag| drag.tab_id == tab_id)
-        {
-            self.finish_tab_drag()
+        if tabs.len() == 1 {
+            return Task::none();
+        }
+        let neighbor = tabs[if closing > 0 { closing - 1 } else { 1 }].id;
+        let closed = tab_session_from_live(&tabs[closing]);
+        self.remember_closed_tab(closed);
+        let switched = if tab_id == self.active_tab_id() {
+            self.select_tab(neighbor)
         } else {
             Task::none()
         };
-
-        self.start_tab_close_animation(tab_id);
-
-        if !was_active {
-            return drag_finish_task;
-        }
-
-        let Some(adjacent_tab_id) = self.adjacent_open_tab_id(closing_index, tab_id) else {
-            return drag_finish_task;
-        };
-        Task::batch([
-            self.select_tab(adjacent_tab_id),
-            drag_finish_task,
-            self.request_browser_session_save(),
-        ])
+        self.pane_mut().tabs.remove(closing);
+        // 关掉的那个展开着的文件夹，数过的大小不再留着。
+        self.prune_list_directory_summaries_to_live_roots();
+        Task::batch([switched, self.request_browser_session_save()])
     }
 
     /// 按住 Ctrl+Shift 拖一个标签去分屏，还没松手：Tondo 的标签条这期间一直按窗口里的位置报指针。
@@ -197,9 +101,7 @@ impl FileBrowser {
     }
 
     pub(super) fn start_tab_drag(&mut self, pane_id: BrowserPaneId, tab_id: usize) {
-        if pane_id != self.active_pane_id()
-            || self.tab_is_closing(tab_id)
-            || !self.pane().tabs.iter().any(|tab| tab.id == tab_id)
+        if pane_id != self.active_pane_id() || !self.pane().tabs.iter().any(|tab| tab.id == tab_id)
         {
             return;
         }
@@ -238,20 +140,11 @@ impl FileBrowser {
         }
     }
 
-    /// 把活动窗格第 `from` 个标签页挪到第 `to` 个，中间的标签页带动画让位。拖动重排和
-    /// 键盘左移右移共用。
+    /// 把活动窗格第 `from` 个标签页挪到第 `to` 个。拖动重排和键盘左移右移共用。
     fn move_tab_within_pane(&mut self, from: usize, to: usize) -> Task<Message> {
-        let shifted_tab_ids = self.shifted_tab_ids_for_reorder(from, to);
-        let shift_offset = if from < to {
-            self.tab_reorder_slot_width()
-        } else {
-            -self.tab_reorder_slot_width()
-        };
-
         let tabs = &mut self.pane_mut().tabs;
         let moved_tab = tabs.remove(from);
         tabs.insert(to, moved_tab);
-        self.start_tab_reorder_animations(shifted_tab_ids, shift_offset);
         // 标签顺序属于会话模型；重排落点必须标记保存，否则重启后顺序回退。
         self.request_browser_session_save()
     }
@@ -449,179 +342,6 @@ impl FileBrowser {
         self.next_tab_id += 1;
         let copied_search = self.rebind_copied_search(&mut cloned);
         Some((cloned, copied_search))
-    }
-
-    pub(super) fn sync_tab_bar_visibility(&mut self) {
-        if self.pane().tabs.len() > 1 {
-            self.reveal_tab_bar();
-        } else {
-            self.hide_tab_bar();
-        }
-    }
-
-    fn reveal_tab_bar(&mut self) {
-        if matches!(
-            self.tab_bar_reveal,
-            TabBarReveal::Visible | TabBarReveal::Opening { .. }
-        ) {
-            return;
-        }
-
-        let initial_fraction = self.tab_bar_reveal_fraction();
-        self.tab_bar_reveal = if (1.0 - initial_fraction) <= f32::EPSILON {
-            TabBarReveal::Visible
-        } else {
-            TabBarReveal::Opening {
-                started_at: Instant::now(),
-                initial_fraction,
-            }
-        };
-    }
-
-    fn hide_tab_bar(&mut self) {
-        if matches!(
-            self.tab_bar_reveal,
-            TabBarReveal::Hidden | TabBarReveal::Closing { .. }
-        ) {
-            return;
-        }
-
-        let initial_fraction = self.tab_bar_reveal_fraction();
-        self.tab_bar_reveal = if initial_fraction <= f32::EPSILON {
-            TabBarReveal::Hidden
-        } else {
-            TabBarReveal::Closing {
-                started_at: Instant::now(),
-                initial_fraction,
-            }
-        };
-    }
-
-    pub(super) fn start_tab_intro_animation(&mut self, tab_id: usize) {
-        self.tab_animations.entry(tab_id).or_default().start_intro();
-    }
-
-    fn start_tab_close_animation(&mut self, tab_id: usize) {
-        let initial_fraction = self
-            .tab_animations
-            .get(&tab_id)
-            .map(|animation| animation.width_fraction())
-            .unwrap_or(1.0);
-        self.tab_animations
-            .entry(tab_id)
-            .or_default()
-            .start_close(initial_fraction);
-    }
-
-    fn start_tab_reorder_animations(&mut self, tab_ids: Vec<usize>, shift_offset: f32) {
-        for tab_id in tab_ids {
-            let current_offset = self
-                .tab_animations
-                .get(&tab_id)
-                .map(|animation| animation.shift_offset())
-                .unwrap_or(0.0);
-            self.tab_animations
-                .entry(tab_id)
-                .or_default()
-                .start_shift(current_offset + shift_offset);
-        }
-    }
-
-    fn remove_closed_tabs_after_animation(&mut self) {
-        let closed_tab_ids = self
-            .tab_animations
-            .iter()
-            .filter_map(|(tab_id, animation)| animation.close_is_finished().then_some(*tab_id))
-            .collect::<Vec<_>>();
-        if closed_tab_ids.is_empty() {
-            return;
-        }
-
-        for tab_id in closed_tab_ids {
-            let tabs = &mut self.pane_mut().tabs;
-            if let Some(tab_index) = tabs.iter().position(|tab| tab.id == tab_id) {
-                tabs.remove(tab_index);
-            }
-            self.tab_animations.remove(&tab_id);
-            if self
-                .tab_drag
-                .as_ref()
-                .is_some_and(|drag| drag.tab_id == tab_id)
-            {
-                // 被关闭标签的拖拽已在 close_tab 时结束；此处兜底不产生布局变更。
-                let _ = self.finish_tab_drag();
-            }
-        }
-
-        self.sync_tab_bar_visibility();
-        // 标签关闭后存活树变化：裁剪摘要缓存（内存上界机制）。
-        self.prune_list_directory_summaries_to_live_roots();
-    }
-
-    fn shifted_tab_ids_for_reorder(
-        &self,
-        dragged_index: usize,
-        entered_index: usize,
-    ) -> Vec<usize> {
-        let tabs = &self.pane().tabs;
-        if dragged_index < entered_index {
-            tabs[dragged_index + 1..=entered_index]
-                .iter()
-                .map(|tab| tab.id)
-                .collect()
-        } else {
-            tabs[entered_index..dragged_index]
-                .iter()
-                .map(|tab| tab.id)
-                .collect()
-        }
-    }
-
-    pub(in crate::app) fn tab_is_closing_for_file_drop(&self, tab_id: usize) -> bool {
-        self.tab_is_closing(tab_id)
-    }
-
-    fn tab_is_closing(&self, tab_id: usize) -> bool {
-        self.tab_animations
-            .get(&tab_id)
-            .is_some_and(|animation| animation.is_closing())
-    }
-
-    pub(in crate::app) fn open_tab_count(&self) -> usize {
-        self.pane()
-            .tabs
-            .iter()
-            .filter(|tab| !self.tab_is_closing(tab.id))
-            .count()
-    }
-
-    fn adjacent_open_tab_id(&self, closing_index: usize, closing_tab_id: usize) -> Option<usize> {
-        let tabs = &self.pane().tabs;
-        tabs[..closing_index]
-            .iter()
-            .rev()
-            .chain(tabs[closing_index + 1..].iter())
-            .find(|tab| tab.id != closing_tab_id && !self.tab_is_closing(tab.id))
-            .map(|tab| tab.id)
-    }
-
-    fn prune_tab_animations(&mut self) {
-        let visible_tab_ids = self
-            .pane()
-            .tabs
-            .iter()
-            .map(|tab| tab.id)
-            .collect::<Vec<_>>();
-        self.tab_animations.retain(|tab_id, animation| {
-            visible_tab_ids.contains(tab_id) && animation.is_animating()
-        });
-    }
-
-    fn tab_reorder_slot_width(&self) -> f32 {
-        let tab_count = self.pane().tabs.len().max(1) as f32;
-        let available_width =
-            self.pane_content_width() - 2.0 * TAB_STRIP_PADDING_X - TAB_SPACING * (tab_count - 1.0);
-        (available_width / tab_count).max(TAB_MIN_WIDTH)
     }
 }
 

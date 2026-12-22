@@ -7,8 +7,8 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, FileDragPhase, PaneDragState,
-    PaneDropTarget, SplitAxis, SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
+    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, FileDragPhase, SplitAxis,
+    SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
 };
 
 /// 浏览状态只存在于标签里，所以窗格/标签的任何生命周期操作之后，这些结构
@@ -174,13 +174,9 @@ fn merging_panes_moves_every_tab_with_its_state_into_the_target() {
         first_portion: 500,
     };
     drop(browser.select_tab(2));
-    browser.pane_drag = Some(PaneDragState {
-        source_pane_id: BrowserPaneId::PRIMARY,
-        phase: FileDragPhase::Dragging,
-        target: Some(PaneDropTarget::Merge(BrowserPaneId(1))),
-    });
+    browser.activate_pane(BrowserPaneId(1));
 
-    drop(browser.finish_pane_drag());
+    drop(browser.toggle_split_view());
 
     assert_eq!(browser.panes.len(), 1);
     assert_eq!(browser.active_pane_id(), BrowserPaneId(1));
@@ -189,8 +185,7 @@ fn merging_panes_moves_every_tab_with_its_state_into_the_target() {
         merged.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
         vec![1, 0, 2]
     );
-    // 源窗格的活动标签随合并成为目标窗格的活动标签。
-    assert_eq!(browser.active_tab_id(), 2);
+    assert_eq!(browser.active_tab_id(), 1, "正看着的标签不变");
     for (id, selected) in [(0, "/a/x.txt"), (1, "/b/y.txt"), (2, "/c/z.txt")] {
         let tab = merged.tabs.iter().find(|tab| tab.id == id).unwrap();
         assert_eq!(selected_of(tab), Some(&PathBuf::from(selected)));

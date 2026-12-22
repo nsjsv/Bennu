@@ -3,11 +3,7 @@ use std::path::PathBuf;
 use crate::model::BrowserLocation;
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
-use crate::{
-    app::FileBrowser,
-    config,
-    model::FileDropTarget as FileDragTarget,
-};
+use crate::{app::FileBrowser, config};
 
 fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -20,65 +16,6 @@ fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
         },
         false,
     )
-}
-
-#[test]
-fn drag_target_falls_back_from_source_parent_to_pane_directory() {
-    let source = PathBuf::from("/right/file.txt");
-    let source_parent = PathBuf::from("/right");
-    let fallback = PathBuf::from("/left");
-
-    let target = super::resolve_file_drag_target(
-        &[source],
-        None,
-        Some(FileDragTarget::Directory(source_parent)),
-        Some(fallback.clone()),
-    );
-
-    assert!(matches!(target, Some(FileDragTarget::Directory(path)) if path == fallback));
-}
-
-#[test]
-fn drag_target_keeps_hovered_directory_in_target_pane() {
-    let source = PathBuf::from("/right/file.txt");
-    let hovered = PathBuf::from("/left/folder");
-    let fallback = PathBuf::from("/left");
-
-    let target = super::resolve_file_drag_target(
-        &[source],
-        None,
-        Some(FileDragTarget::Directory(hovered.clone())),
-        Some(fallback),
-    );
-
-    assert!(matches!(target, Some(FileDragTarget::Directory(path)) if path == hovered));
-}
-
-#[test]
-fn drag_target_prefers_release_column_over_stale_hover_target() {
-    let source = PathBuf::from("/right/file.txt");
-    let stale_hover_target = PathBuf::from("/right");
-    let release_column = PathBuf::from("/left/actual-column");
-    let fallback = PathBuf::from("/left");
-
-    let target = super::resolve_file_drag_target(
-        &[source],
-        Some(release_column.clone()),
-        Some(FileDragTarget::Directory(stale_hover_target)),
-        Some(fallback),
-    );
-
-    assert!(matches!(target, Some(FileDragTarget::Directory(path)) if path == release_column));
-}
-
-#[test]
-fn drag_target_uses_pane_directory_when_hover_target_missing() {
-    let source = PathBuf::from("/right/file.txt");
-    let fallback = PathBuf::from("/left");
-
-    let target = super::resolve_file_drag_target(&[source], None, None, Some(fallback.clone()));
-
-    assert!(matches!(target, Some(FileDragTarget::Directory(path)) if path == fallback));
 }
 
 /// 渲染行用 `DirectoryEntry::expands_as_directory`，事件入口只有路径时用

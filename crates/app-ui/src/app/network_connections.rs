@@ -1,7 +1,7 @@
+use crate::task::Task;
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkProtocol,
 };
-use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::{
@@ -14,7 +14,8 @@ use crate::model::{Message, NavigationMode};
 use crate::network_connections::{
     NetworkConnectionCredentialFallback, NetworkConnectionEditorMode, NetworkConnectionEditorState,
     NetworkConnectionMessage, NetworkConnectionMountCompletion, SavedNetworkConnection,
-    SidebarNetworkConnectionAction, };
+    SidebarNetworkConnectionAction,
+};
 
 impl FileBrowser {
     pub(crate) fn network_connection_is_selected(&self, id: &NetworkConnectionId) -> bool {
@@ -487,9 +488,8 @@ impl FileBrowser {
         self.archive_creation = None;
         self.archive_extraction = None;
         self.operation_queue.close_panel();
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.shortcut_capture = None;
-        self.clear_pointer_driven_interaction_state();
     }
 
     fn select_network_connection_editor_protocol(

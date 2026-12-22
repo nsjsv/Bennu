@@ -56,10 +56,8 @@ impl FileBrowser {
         };
 
         self.reset_active_pane_context();
-        self.sync_tab_bar_visibility();
         Task::batch([
             self.reload_current(),
-            self.request_breadcrumb_drop_target_bounds_measurement(),
             // 中键分屏同样改变 panes 与 pane_layout，归属会话保存不变量。
             self.request_browser_session_save(),
         ])

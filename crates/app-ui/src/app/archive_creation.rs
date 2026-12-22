@@ -373,10 +373,7 @@ impl FileBrowser {
         self.archive_extraction = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.archive_creation = Some(ArchiveCreationState::new(
             sources,
             target_directory,

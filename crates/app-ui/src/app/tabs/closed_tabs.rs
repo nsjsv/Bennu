@@ -22,7 +22,7 @@ impl FileBrowser {
     /// Ctrl+W：窗格里还有别的标签页就只关这一个；窗格只剩它时收掉这个窗格；整个窗口只剩它时
     /// 关窗口（标签栏只有一个标签页时不显示，这两种情况只有键盘走得到）。
     pub(in crate::app) fn close_active_tab_from_keyboard(&mut self) -> Task<Message> {
-        if self.open_tab_count() > 1 {
+        if self.pane().tabs.len() > 1 {
             return self.close_tab(self.pane().active_tab_id);
         }
         match self.pane_layout {
@@ -44,13 +44,12 @@ impl FileBrowser {
         let remaining = if active == first { second } else { first };
         let snapshot = tab_session_from_live(self.tab());
         self.remember_closed_tab(snapshot);
-        self.invalidate_file_drop_for_tab_close();
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.panes.retain(|pane| pane.id != active);
         self.pane_layout = BrowserPaneLayout::Single { active: remaining };
         self.reset_active_pane_context();
         self.follow_terminal_panel_directory();
-        Task::batch([cancel_address_editing, self.request_browser_session_save()])
+        self.request_browser_session_save()
     }
 
     /// Ctrl+Shift+T：在当前窗格末尾重新打开最近关掉的标签页，先关的后开。
@@ -59,7 +58,7 @@ impl FileBrowser {
             return Task::none();
         };
         let location = snapshot.location.clone();
-        let cancel_address_editing = self.add_tab_and_activate(|id, _| {
+        self.add_tab_and_activate(|id, _| {
             snapshot.id = id;
             snapshot.to_browser_tab()
         });
@@ -77,11 +76,7 @@ impl FileBrowser {
             // 快照里的搜索标签已经换成了发起搜索的文件夹。
             BrowserLocation::Search(_) => Task::none(),
         };
-        Task::batch([
-            cancel_address_editing,
-            load,
-            self.request_browser_session_save(),
-        ])
+        Task::batch([load, self.request_browser_session_save()])
     }
 }
 
@@ -125,7 +120,7 @@ mod tests {
     }
 
     fn open_tab_count(browser: &FileBrowser) -> usize {
-        browser.open_tab_count()
+        browser.pane().tabs.len()
     }
 
     #[test]

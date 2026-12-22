@@ -28,7 +28,6 @@ mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_attributes;
 mod entry_changes;
-mod entry_hover_recalc;
 mod entry_marks;
 mod file_operation_notifications;
 mod file_operation_rows;
@@ -56,7 +55,6 @@ mod network_connections;
 pub(crate) mod network_neighborhood;
 mod network_settings;
 pub(crate) mod open_with;
-mod pane_drag;
 #[cfg(test)]
 mod pane_lifecycle_tests;
 mod pane_reload;
@@ -174,16 +172,11 @@ use crate::app::application_shutdown::ApplicationShutdownPhase;
 use crate::app::archive_creation::ArchiveCreationState;
 use crate::app::archive_extraction::ArchiveExtractionState;
 use crate::app::checksum::ChecksumState;
-use crate::app::column_resize::ColumnResizeDrag;
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
     matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
     storage_change_subscription, system_mode_subscription,
 };
-use crate::app::sidebar_bookmarks::SidebarBookmarkMotionState;
-use crate::app::sidebar_resize::SidebarResizeDrag;
-use crate::app::split_resize::SplitResizeDrag;
-use crate::app::tabs::{TabAnimationState, TabBarReveal};
 use crate::app::windows::{
     default_preview_size, MAIN_WINDOW_INITIAL_HEIGHT, MAIN_WINDOW_INITIAL_WIDTH,
 };
@@ -193,15 +186,12 @@ use crate::config;
 use crate::config::UiLanguage;
 use crate::model::ConvertState;
 use crate::model::{
-    AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BreadcrumbDropTargetBounds,
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
-    ContextMenuSettingsPage, CreatedEntryAfter, DestructiveActionConfirmation, DirectoryOrderPhase,
-    FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt, FileDropSessionState,
-    FilePropertiesState, Message, PaneAddressBarTransition, PaneAddressEditingSession,
-    PaneDragPointerPress, PaneDragState, PreviewState, PreviewWindowProfile, SearchServiceState,
-    SettingsCategory, SettingsSubpage, SidebarBookmarkDragState, SidebarBookmarkDropSlot,
-    SidebarLocation, StartupDirectoryValidationRequest, TabDragState, TransferConflictState,
-    TrashRefreshState,
+    AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BrowserPane, BrowserPaneId,
+    BrowserPaneLayout, BrowserTab, ClipboardBatch, ContextMenuSettingsPage, CreatedEntryAfter,
+    DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDropPrompt,
+    FilePropertiesState, Message, PaneAddressEditingSession, PreviewState, PreviewWindowProfile,
+    SearchServiceState, SettingsCategory, SettingsSubpage, SidebarLocation,
+    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -224,7 +214,6 @@ pub(crate) struct FileBrowser {
     /// 批量任务终结时统一补刷一次,避免逐条全量重扫的平方级风暴。
     trash_batch_rescan_pending: bool,
     pub(crate) hovered_entry: Option<PathBuf>,
-    pub(crate) hovered_sidebar: Option<PathBuf>,
     cursor_paste_directory: Option<PathBuf>,
     /// 预览状态机聚合体（bennu-preview）：预览会话、窗口与媒体播放状态都在
     /// 引擎里，宿主一律经本字段显式访问。右侧停靠区的预览面板与 Space 预览共用它；
@@ -291,13 +280,9 @@ pub(crate) struct FileBrowser {
     pub(crate) sidebar_devices: SidebarDeviceState,
     pub(crate) network_connections: NetworkConnectionState,
     pub(crate) network_connection_editor: Option<NetworkConnectionEditorState>,
-    pub(crate) sidebar_bookmark_drop_slot: Option<SidebarBookmarkDropSlot>,
-    pub(crate) sidebar_bookmark_drag: Option<SidebarBookmarkDragState>,
-    pub(crate) sidebar_bookmark_motion: HashMap<PathBuf, SidebarBookmarkMotionState>,
     /// 侧栏显示时的宽度（用户拖出来的，存盘的也是它）。布局和命中区域一律用
     /// `sidebar_layout_width()`：侧栏隐藏时那里是 0。
     pub(crate) sidebar_width_when_shown: f32,
-    sidebar_resize_drag: Option<SidebarResizeDrag>,
     /// 本窗口在用的右侧停靠区（`user_config.right_dock` 是存盘的那份）。
     pub(crate) right_dock: crate::right_dock::RightDock,
     /// Tondo 外壳排版时量到的预览面板内容多大（准的）。iced 外壳不报，照窗口宽和停靠区估。
@@ -360,27 +345,11 @@ pub(crate) struct FileBrowser {
     pub(crate) transfer_pin_input: Option<String>,
     /// 上一次保存的 PIN 是空的（配置未改）。
     pub(crate) transfer_pin_invalid: bool,
-    tab_bar_reveal: TabBarReveal,
-    pub(crate) tab_animations: HashMap<usize, TabAnimationState>,
     /// 全部窗格；浏览状态只存在这里（窗格→标签），活动窗格由 `pane_layout`
     /// 指向，没有第二份工作副本。
     pub(crate) panes: Vec<BrowserPane>,
     pub(crate) pane_layout: BrowserPaneLayout,
     tab_drag: Option<TabDragState>,
-    pane_drag: Option<PaneDragState>,
-    pane_drag_pointer_press: Option<PaneDragPointerPress>,
-    split_resize_drag: Option<SplitResizeDrag>,
-    pub(crate) file_drag: Option<FileDragState>,
-    pub(crate) file_drop_session: Option<FileDropSessionState>,
-    /// 拖拽悬停目录自动打开(spring)候选:spring_open 模块收敛。
-    pub(crate) file_drag_spring_hover: Option<FileDragSpringHover>,
-    /// 拖拽会话存续期间条目内容变化(spring 导航加载完成/watcher 增量/
-    /// 元数据落地)后落点布局过期;由 spring tick 消化重测。
-    file_drop_layout_stale: bool,
-    file_drop_layout_generation: u64,
-    file_entry_bounds: Vec<ColumnEntryBounds>,
-    breadcrumb_drop_target_bounds: Vec<BreadcrumbDropTargetBounds>,
-    breadcrumb_drop_target_measurement_generation: u64,
     pub(crate) options: ScanOptions,
     application_launch_request: ApplicationLaunchRequest,
     startup_location: startup::StartupLocation,
@@ -408,7 +377,6 @@ pub(crate) struct FileBrowser {
     pub(super) pending_renderer_restart_environment:
         Option<crate::startup_rendering::StartupRenderingEnvironment>,
     pub(crate) address_editing: Option<PaneAddressEditingSession>,
-    pub(crate) address_bar_transition: Option<PaneAddressBarTransition>,
     next_address_editing_session_id: u64,
     pub(crate) column_width_overrides: HashMap<usize, f32>,
     /// 所有栏宽 override 共享的参考内容宽度:override 值语义上是"参考宽度下的宽度",
@@ -451,23 +419,14 @@ pub(crate) struct FileBrowser {
     /// `None` = 还没有收到过任何指针事件。读取方需要"光标确实在某处"的事实时
     /// （hover 重算）必须判 `None`；只在指针手势里取起点的读取方经 [`Self::cursor_or_origin`]。
     pub(crate) cursor_position: bennu_theme::pointer_tracker::PointerPosition,
-    /// 按住左键的那个窗口：按住期间该窗口的指针移动才作为消息进来（拖动、改大小、框选都要按住）。
-    pointer_held_window: Option<window::Id>,
     pub(crate) main_window_width: f32,
     pub(crate) main_window_height: f32,
     /// 主窗口现在是不是在全屏放右侧面板的视频（宿主已切过去的状态，跟着引擎收敛）。
     main_window_video_fullscreen: bool,
-    /// 各窗格标签条的滚动（窗格关了就去掉）。
-    /// 光标最后进入的分组索引栏:栏是事件屏障(除滚轮),滚动补偿重算
-    /// 必须知道"光标正压在栏上",否则会把栏下层的行误判成 hover。
-    /// 栏不可见时由重算路径自愈清除,不逐个卸载点排查。
-    hovered_grouping_rail_pane: Option<BrowserPaneId>,
     pub(crate) keyboard_modifiers: keyboard::Modifiers,
     pub(crate) shortcut_capture: Option<ShortcutCaptureState>,
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
-    column_resize_drag: Option<ColumnResizeDrag>,
-    last_pointer_press: Option<crate::model::LastPointerPress>,
     pub(crate) operation_queue: FileOperationQueue,
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
     pub(crate) state_database: Option<bennu_state::StateDatabase>,
@@ -547,20 +506,11 @@ impl FileBrowser {
         self.application_theme.matugen_available()
     }
 
-    pub(crate) fn advance_window_animation_frame(&mut self) -> Task<Message> {
+    pub(crate) fn advance_window_animation_frame(&mut self) {
         self.preview_engine.preview_window_bottom_controls.advance();
         self.advance_terminal_panel_height_animation();
-        self.advance_terminal_tab_shift_animations();
-        // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠），
-        // 逐帧把视口收进新内容。
+        // 终端面板高矮变了，视口跟着收进新内容。
         self.clamp_visible_pane_viewports();
-        Task::batch([
-            self.advance_address_bar_transition(),
-            self.advance_tab_bar_reveal_animation(),
-            self.advance_tab_animations(),
-            self.advance_list_directory_animations(),
-            self.advance_sidebar_bookmark_motion(),
-        ])
     }
 
     fn refresh_current_language(&self) {
@@ -659,7 +609,6 @@ impl FileBrowser {
             trash_refresh: TrashRefreshState::default(),
             trash_batch_rescan_pending: false,
             hovered_entry: None,
-            hovered_sidebar: None,
             cursor_paste_directory: None,
             preview_engine: bennu_preview::engine::PreviewEngine::new(
                 preview_engine_config,
@@ -706,11 +655,7 @@ impl FileBrowser {
             sidebar_devices: SidebarDeviceState::loading(),
             network_connections: NetworkConnectionState::default(),
             network_connection_editor: None,
-            sidebar_bookmark_drop_slot: None,
-            sidebar_bookmark_drag: None,
-            sidebar_bookmark_motion: HashMap::new(),
             sidebar_width_when_shown: user_config.sidebar_width,
-            sidebar_resize_drag: None,
             right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
             measured_right_preview_panel: None,
             info_panel: info_panel::InfoPanelState::default(),
@@ -747,24 +692,11 @@ impl FileBrowser {
             transfer_port_invalid: false,
             transfer_download_dir_input: String::new(),
             transfer_download_dir_invalid: false,
-            tab_bar_reveal: TabBarReveal::default(),
-            tab_animations: HashMap::new(),
             panes: vec![initial_pane],
             pane_layout: BrowserPaneLayout::Single {
                 active: BrowserPaneId::PRIMARY,
             },
             tab_drag: None,
-            pane_drag: None,
-            pane_drag_pointer_press: None,
-            split_resize_drag: None,
-            file_drag: None,
-            file_drop_session: None,
-            file_drag_spring_hover: None,
-            file_drop_layout_stale: false,
-            file_drop_layout_generation: 0,
-            file_entry_bounds: Vec::new(),
-            breadcrumb_drop_target_bounds: Vec::new(),
-            breadcrumb_drop_target_measurement_generation: 0,
             options: options.clone(),
             application_launch_request,
             startup_location: startup::StartupLocation::Unresolved,
@@ -795,7 +727,6 @@ impl FileBrowser {
             startup_rendering_environment,
             pending_renderer_restart_environment: None,
             address_editing: None,
-            address_bar_transition: None,
             next_address_editing_session_id: 1,
             column_width_overrides: HashMap::new(),
             column_width_reference_content_width: MAIN_WINDOW_INITIAL_WIDTH,
@@ -825,17 +756,13 @@ impl FileBrowser {
             ),
             system_language: UiLanguage::English,
             cursor_position: bennu_theme::pointer_tracker::PointerPosition::default(),
-            pointer_held_window: None,
             main_window_video_fullscreen: false,
             main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
             main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
-            hovered_grouping_rail_pane: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
-            column_resize_drag: None,
-            last_pointer_press: None,
             operation_queue: FileOperationQueue::new(),
             state_database: None,
             operation_progress_animation_frame: 0,
@@ -1009,25 +936,10 @@ impl FileBrowser {
             );
         }
 
-        // spring 候选存在期间:tick 驱动进度环重绘,到点触发自动打开。
-        if self.file_drag_spring_hover.is_some() {
-            subscriptions.push(
-                Subscription::every(
-                    crate::app::selection::spring_open::FILE_DRAG_SPRING_OPEN_TICK_INTERVAL,
-                )
-                .map(|_| Message::FileDragSpringOpenTick),
-            );
-        }
-
         if self
             .preview_engine
             .preview_window_bottom_controls
             .is_animating()
-            || self.address_bar_transition_is_active()
-            || self.tab_bar_reveal_animation_is_active()
-            || self.tab_animation_is_active()
-            || self.list_directory_animation_is_active()
-            || self.sidebar_bookmark_motion_is_active()
             || self.terminal_panel.is_animating()
             || self.toolbar_editing_animation_is_active()
         {

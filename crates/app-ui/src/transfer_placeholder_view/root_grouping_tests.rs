@@ -77,7 +77,7 @@ fn browser_with_a_and_z() -> crate::app::FileBrowser {
 
 fn layout() -> ListRowLayout {
     let mut layout = ListRowLayout::new(0, 40.0);
-    layout.add_segment(None, 0, 1.0);
+    layout.add_segment(None, 0);
     layout
 }
 
@@ -156,9 +156,6 @@ fn rail_entries_derive_from_row_stream_with_render_height_accumulation() {
         rail.last().unwrap().top_offset + 32.0 + 40.0,
         rows.content_height()
     );
-
-    // 门控:两组才显示索引栏。
-    assert!(crate::model::file_group_rail_visible(rail));
 }
 
 #[test]
@@ -169,7 +166,6 @@ fn rail_entries_stay_empty_without_group_header_rows() {
     rows.push_entry(0, 0, 0.0, None);
     rows.push_entry(0, 1, 0.0, None);
     assert!(rows.rail_entries().is_empty());
-    assert!(!crate::model::file_group_rail_visible(rows.rail_entries()));
 }
 
 const BY_NAME: TransferSortOptions = TransferSortOptions {

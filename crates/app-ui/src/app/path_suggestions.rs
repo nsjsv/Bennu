@@ -6,8 +6,7 @@ use super::FileBrowser;
 use crate::commands::path_suggestions_command;
 use crate::model::{
     AddressEditingSession, AddressEditingSessionId, AddressSuggestionRequest, BrowserPaneId,
-    BrowserViewMode, Message, NavigationMode, PaneAddressBarTransition, PaneAddressEditingSession,
-    PathSuggestionDirection,
+    BrowserViewMode, Message, NavigationMode, PaneAddressEditingSession, PathSuggestionDirection,
 };
 use bennu_theme::address_bar::{
     completed_path_text, typed_path, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,
@@ -55,14 +54,6 @@ impl FileBrowser {
             session: AddressEditingSession::new(session_id, &address_bar_directory),
             select_all_requests: 1,
         });
-        self.address_bar_transition = Some(PaneAddressBarTransition::retarget(
-            self.address_bar_transition.as_ref(),
-            pane_id,
-            1.0,
-            None,
-            std::time::Instant::now(),
-        ));
-
         self.commit_rename_if_active()
     }
 
@@ -125,17 +116,11 @@ impl FileBrowser {
         };
 
         if let Some(directory) = desktop_linux::admin_path_from_uri(&session.draft) {
-            let Some(editing) = self.take_address_editing_session(pane_id) else {
-                return Task::none();
-            };
-            self.start_address_bar_exit(pane_id, editing.session.draft);
+            self.cancel_address_editing();
             return self.open_as_administrator(directory, NavigationMode::RecordHistory);
         }
         if let Some(network) = typed_network_address(&session.draft) {
-            let Some(editing) = self.take_address_editing_session(pane_id) else {
-                return Task::none();
-            };
-            self.start_address_bar_exit(pane_id, editing.session.draft);
+            self.cancel_address_editing();
             return match network {
                 Ok(target) => self.open_network_address(target),
                 Err(error) => {
@@ -154,10 +139,11 @@ impl FileBrowser {
             &file_core::app_dirs::home_dir(),
         );
         let Some(target) = selected_suggestion.or(parsed_draft) else {
-            return self.cancel_address_editing();
+            self.cancel_address_editing();
+            return Task::none();
         };
 
-        self.finish_address_submission(pane_id, target)
+        self.finish_address_submission(target)
     }
 
     pub(super) fn submit_address_suggestion(
@@ -174,18 +160,11 @@ impl FileBrowser {
             return Task::none();
         }
 
-        self.finish_address_submission(pane_id, target)
+        self.finish_address_submission(target)
     }
 
-    fn finish_address_submission(
-        &mut self,
-        pane_id: BrowserPaneId,
-        target: PathBuf,
-    ) -> Task<Message> {
-        let Some(editing) = self.take_address_editing_session(pane_id) else {
-            return Task::none();
-        };
-        self.start_address_bar_exit(pane_id, editing.session.draft);
+    fn finish_address_submission(&mut self, target: PathBuf) -> Task<Message> {
+        self.cancel_address_editing();
         // 多栏里输入的在第一栏下面：第一栏不动，往右一路打开到它，和在栏里一级级点进去一样。
         // 打的字里的 `..` 已经化简掉，这里比的是真正要去的地方。
         let tab = self.tab();
@@ -199,37 +178,8 @@ impl FileBrowser {
         self.navigate_to(target, NavigationMode::RecordHistory)
     }
 
-    pub(super) fn cancel_address_editing(&mut self) -> Task<Message> {
-        let Some(editing) = self.address_editing.take() else {
-            return Task::none();
-        };
-        self.start_address_bar_exit(editing.pane_id, editing.session.draft);
-        Task::none()
-    }
-
-    fn take_address_editing_session(
-        &mut self,
-        pane_id: BrowserPaneId,
-    ) -> Option<PaneAddressEditingSession> {
-        if self
-            .address_editing
-            .as_ref()
-            .is_some_and(|editing| editing.pane_id == pane_id)
-        {
-            self.address_editing.take()
-        } else {
-            None
-        }
-    }
-
-    fn start_address_bar_exit(&mut self, pane_id: BrowserPaneId, snapshot: String) {
-        self.address_bar_transition = Some(PaneAddressBarTransition::retarget(
-            self.address_bar_transition.as_ref(),
-            pane_id,
-            0.0,
-            Some(snapshot),
-            std::time::Instant::now(),
-        ));
+    pub(super) fn cancel_address_editing(&mut self) {
+        self.address_editing = None;
     }
 
     pub(super) fn activate_breadcrumb_target(
@@ -245,12 +195,9 @@ impl FileBrowser {
             return self.begin_address_editing(pane_id);
         }
 
-        let cancel_task = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.activate_pane(pane_id);
-        Task::batch([
-            cancel_task,
-            self.navigate_to(target, NavigationMode::RecordHistory),
-        ])
+        self.navigate_to(target, NavigationMode::RecordHistory)
     }
 
     pub(super) fn move_path_suggestion_selection_from_keyboard(
@@ -328,22 +275,6 @@ impl FileBrowser {
                     .session
                     .matches_suggestion_request(request, address_bar_directory)
         })
-    }
-
-    pub(super) fn address_bar_transition_is_active(&self) -> bool {
-        self.address_bar_transition
-            .as_ref()
-            .is_some_and(|owned| !owned.transition.is_complete())
-    }
-
-    pub(super) fn advance_address_bar_transition(&mut self) -> Task<Message> {
-        let should_remove = self.address_bar_transition.as_ref().is_some_and(|owned| {
-            owned.transition.is_complete() && owned.transition.target_fraction() <= f32::EPSILON
-        });
-        if should_remove {
-            self.address_bar_transition = None;
-        }
-        Task::none()
     }
 }
 
@@ -425,7 +356,7 @@ mod tests {
         session.draft = "docs".to_owned();
         let request = session.next_suggestion_request(Path::new("/tmp"));
 
-        let _ = browser.cancel_address_editing();
+        browser.cancel_address_editing();
         assert!(!browser.address_suggestion_request_matches(&request));
         let _ = browser.accept_address_suggestions(request, vec![PathBuf::from("/tmp/stale")]);
         assert!(browser.address_editing.is_none());
@@ -446,7 +377,7 @@ mod tests {
         let pane_id = BrowserPaneId::PRIMARY;
         let _ = browser.begin_address_editing(pane_id);
 
-        let _ = browser.update(Message::AddressInputFocusChecked(pane_id, false));
+        let _ = browser.update(Message::AddressInputBlurred(pane_id));
 
         assert!(browser.address_editing.is_none());
     }
@@ -531,11 +462,11 @@ mod tests {
 
         let _ = browser.jump_to_typed_name('~');
         assert_eq!(draft(&browser).as_deref(), Some("~"));
-        let _ = browser.cancel_address_editing();
+        browser.cancel_address_editing();
 
         let _ = browser.jump_to_typed_name('/');
         assert_eq!(draft(&browser).as_deref(), Some("/"));
-        let _ = browser.cancel_address_editing();
+        browser.cancel_address_editing();
 
         let _ = browser.jump_to_typed_name('a');
         let _ = browser.jump_to_typed_name('~');

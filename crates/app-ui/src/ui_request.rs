@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 
-use crate::file_drag_hit_test_bounds::MeasuredDragTargets;
 use crate::shortcuts::SelectionMove;
 
 pub(crate) enum UiRequest {
@@ -33,8 +32,6 @@ pub(crate) enum UiRequest {
     OpenContextMenu,
     /// 文件列表的光标走一步（字母当方向键用时）。
     MoveInFiles(SelectionMove),
-    /// 量拖放、框选要的落点在窗口里的位置。
-    MeasureDragTargets(oneshot::Sender<MeasuredDragTargets>),
     /// 主窗口提到前面、拿焦点（再次启动、别的窗口里叫它）。`token` 是叫它的那一边给的激活令牌，窗口管理器
     /// 凭它放行。
     FocusMainWindow { token: Option<String> },

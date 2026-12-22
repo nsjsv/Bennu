@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fade_in, fill, gestures, layers, row, scroll, share, space,
-    split, toast, Align, Axis, Corner, Edges, Element, Tone, Wheel,
+    column, container, drag_window, fade_in, fill, gestures, layers, scroll, space, split, toast,
+    Align, Axis, Corner, Edges, Element, Tone, Wheel,
 };
 
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
@@ -18,7 +18,7 @@ use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserViewMode, Message, ScrollbarRegion,
-    SplitAxis,
+    SplitAxis, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL,
 };
 
 /// 悬浮侧栏离窗口边多远（逻辑像素）。
@@ -214,7 +214,7 @@ fn sheet(
     terminal::with_terminal(shell, content)
 }
 
-/// 一个窗格，或者分屏时左右（上下）两个，中间一道线，按状态机记的比例分。
+/// 一个窗格，或者分屏时左右（上下）两个，按状态机记的比例分，中间的线拖着改。
 fn panes(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let BrowserPaneLayout::Split {
@@ -226,39 +226,24 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
     else {
         return pane(shell, browser.active_pane_id());
     };
-    let (first_portion, second_portion) = browser
+    let (first_portion, _) = browser
         .pane_layout
         .effective_split_portions(browser.split_axis_extent(axis));
-    let (first_share, second_share) = (
-        share(f32::from(first_portion)),
-        share(f32::from(second_portion)),
-    );
-    match axis {
-        SplitAxis::Horizontal => row![
-            container(pane(shell, first))
-                .width(first_share)
-                .height(fill()),
-            container(space(1, fill())).background(Tone::Outline),
-            container(pane(shell, second))
-                .width(second_share)
-                .height(fill()),
-        ]
-        .width(fill())
-        .height(fill())
-        .into(),
-        SplitAxis::Vertical => column![
-            container(pane(shell, first))
-                .width(fill())
-                .height(first_share),
-            container(space(fill(), 1)).background(Tone::Outline),
-            container(pane(shell, second))
-                .width(fill())
-                .height(second_share),
-        ]
-        .width(fill())
-        .height(fill())
-        .into(),
-    }
+    let axis = match axis {
+        SplitAxis::Horizontal => Axis::Horizontal,
+        SplitAxis::Vertical => Axis::Vertical,
+    };
+    split(axis, pane(shell, first), pane(shell, second))
+        .share(f32::from(first_portion) / f32::from(SPLIT_PORTION_TOTAL))
+        .lined()
+        .min(SPLIT_MIN_PANE_SIZE, SPLIT_MIN_PANE_SIZE)
+        .on_resize(|shell: &mut MainShell, share| {
+            shell.dispatch(Message::SplitShareDragged(share));
+        })
+        .on_resized(|shell: &mut MainShell, share| {
+            shell.dispatch(Message::SplitShareChosen(share));
+        })
+        .into()
 }
 
 /// 一个窗格：它的标签条（有两个以上标签时），在回收站里读出问题时一条提醒（空着也有），下面是它的文件区。

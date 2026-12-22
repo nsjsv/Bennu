@@ -562,7 +562,10 @@ impl FileBrowser {
         crate::task::Task::none()
     }
 
-    fn accept_local_send_service_event(&mut self, event: ServiceEvent) -> crate::task::Task<Message> {
+    fn accept_local_send_service_event(
+        &mut self,
+        event: ServiceEvent,
+    ) -> crate::task::Task<Message> {
         match event {
             ServiceEvent::DeviceSeen(device) => {
                 let favorite_refresh = self.refresh_favorite_from(&device);
@@ -633,10 +636,7 @@ impl FileBrowser {
     fn prepare_transfer_modal(&mut self) -> crate::task::Task<Message> {
         self.open_with = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.commit_rename_if_active()
     }
 

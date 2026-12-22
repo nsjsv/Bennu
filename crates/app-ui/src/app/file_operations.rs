@@ -409,12 +409,9 @@ impl FileBrowser {
             return Task::none();
         }
 
-        self.cancel_file_drag_interaction();
-
         for pane in &mut self.panes {
             pane.migrate_completed_paths(migrations);
         }
-        self.entries_replaced();
         self.column_return_targets = self
             .column_return_targets
             .drain()

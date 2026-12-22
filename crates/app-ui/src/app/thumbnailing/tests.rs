@@ -187,8 +187,6 @@ fn icons_pane_rejects_thumbnail_results_from_hidden_persistent_expansions() {
             listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 1.0,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

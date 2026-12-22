@@ -4,8 +4,8 @@ use file_core::{TrashEntry, TrashScan};
 use super::FileBrowser;
 use crate::commands::load_trash_command;
 use crate::model::{
-    BrowserLocation, BrowserTab, DirectoryCollectionPhase, Message,
-    TrashRefreshCompletionDecision, TrashRefreshRequest,
+    BrowserLocation, BrowserTab, DirectoryCollectionPhase, Message, TrashRefreshCompletionDecision,
+    TrashRefreshRequest,
 };
 
 impl FileBrowser {
@@ -33,11 +33,7 @@ impl FileBrowser {
             Err(error) => {
                 self.finish_trash_views_loading();
                 self.trash_refresh.record_error(error);
-                return if self.tab().location == BrowserLocation::Trash {
-                    self.remeasure_active_file_drop_layout()
-                } else {
-                    Task::none()
-                };
+                return Task::none();
             }
         };
         let entries = scan.entries.clone();
@@ -59,16 +55,10 @@ impl FileBrowser {
             .into_iter()
             .map(|pane_id| self.schedule_thumbnail_refresh_for_pane(pane_id))
             .collect::<Vec<_>>();
-        let remeasure_drop_layout = if self.tab().location == BrowserLocation::Trash {
-            self.remeasure_active_file_drop_layout()
-        } else {
-            Task::none()
-        };
         Task::batch(
             thumbnail_commands
                 .into_iter()
-                .chain(std::iter::once(self.request_browser_session_save()))
-                .chain(std::iter::once(remeasure_drop_layout)),
+                .chain(std::iter::once(self.request_browser_session_save())),
         )
     }
 
@@ -85,7 +75,6 @@ impl FileBrowser {
                 pane.directory_loading_placeholder = None;
             }
         }
-        self.entries_replaced();
     }
 
     fn finish_trash_views_loading(&mut self) {

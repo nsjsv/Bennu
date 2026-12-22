@@ -236,8 +236,7 @@ impl FileBrowser {
         self.archive_creation = None;
         self.archive_extraction = None;
         self.operation_queue.close_panel();
-        let _ = self.cancel_address_editing();
-        self.clear_pointer_driven_interaction_state();
+        self.cancel_address_editing();
         self.shortcut_capture = None;
     }
 }
@@ -250,14 +249,4 @@ fn open_with_error_with_fallback(fallback_error: Option<&str>, open_with_error: 
 }
 
 #[cfg(test)]
-mod tests {
-    
-
-    
-
-    
-    
-    
-    
-
-}
+mod tests {}

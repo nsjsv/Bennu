@@ -318,7 +318,6 @@ impl FileBrowser {
         self.clear_file_properties_state();
         self.archive_creation = None;
         self.archive_extraction = None;
-        self.cancel_file_drag_interaction();
         self.preview_engine.clear_preview();
         self.preview_engine.pending_preview_resize = None;
     }

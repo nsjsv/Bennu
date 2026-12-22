@@ -76,27 +76,3 @@ mod sidebar_style_tests {
         assert!(browser.user_preferences_save_in_flight);
     }
 }
-
-#[cfg(test)]
-mod tests {
-
-    use super::*;
-    use crate::config;
-    
-
-    #[test]
-    fn settings_and_pointer_lifecycle_leave_window_controls_untouched() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-        drop(browser.select_settings_category(crate::model::SettingsCategory::Appearance));
-        drop(browser.close_settings_window());
-        drop(browser.finish_pointer_drag_interactions());
-        browser.clear_pointer_driven_interaction_state();
-
-        assert_eq!(
-            browser.user_config().window_controls,
-            crate::model::WindowControlsConfig::default()
-        );
-    }
-
-}

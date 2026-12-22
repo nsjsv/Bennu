@@ -251,7 +251,6 @@ impl FileBrowser {
         }
         self.select_path(path.clone());
         self.tab_mut().selection_anchor = Some(path.clone());
-        self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;
         self.schedule_selected_metadata_for_all_panes()
     }

@@ -1,35 +1,10 @@
 use crate::task::Task;
-use bennu_ui_types::Point;
 
 use super::FileBrowser;
 use crate::config;
 use crate::model::Message;
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct SidebarResizeDrag {
-    cursor_start_x: f32,
-    width_start: f32,
-}
-
 impl FileBrowser {
-    pub(super) fn update_sidebar_resize_drag(&mut self, position: Point) {
-        let Some(drag) = self.sidebar_resize_drag else {
-            return;
-        };
-
-        self.sidebar_width_when_shown =
-            self.sidebar_width_for_window(drag.width_start + position.x - drag.cursor_start_x);
-    }
-
-    pub(super) fn finish_sidebar_resize_drag_command(&mut self) -> Task<Message> {
-        if self.sidebar_resize_drag.take().is_none() {
-            return Task::none();
-        }
-
-        self.user_config.sidebar_width = self.sidebar_width_when_shown;
-        self.persist_user_preferences_command()
-    }
-
     /// Tondo 画的窗口：拖着侧栏边时，跟着变宽窄，先不存。
     pub(super) fn drag_sidebar_width(&mut self, width: f32) {
         self.sidebar_width_when_shown = self.sidebar_width_for_window(width);
@@ -58,7 +33,6 @@ impl FileBrowser {
     /// F9：隐藏 / 显示侧栏，重启后保持。隐藏不改宽度，再显示时还是原来那么宽。
     pub(super) fn toggle_sidebar(&mut self) -> Task<Message> {
         self.user_config.sidebar_visible = !self.user_config.sidebar_visible;
-        self.sidebar_resize_drag = None;
         self.clamp_visible_pane_viewports();
         Task::batch([
             self.persist_user_preferences_command(),
@@ -77,19 +51,15 @@ impl FileBrowser {
 #[cfg(test)]
 mod tests {
     use bennu_ui_types::keyboard::{key, Key, Modifiers};
-    use bennu_ui_types::Point;
 
     use super::*;
-    use crate::model::BrowserPaneId;
 
     #[test]
-    fn f9_hides_the_sidebar_for_layout_and_hit_testing_and_keeps_its_width() {
+    fn f9_hides_the_sidebar_and_keeps_its_width() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
         browser.main_window_width = 1000.0;
         browser.main_window_height = 700.0;
         browser.sidebar_width_when_shown = 220.0;
-        let inside_old_sidebar = Point::new(100.0, 400.0);
-        assert_eq!(browser.pane_id_at_position(inside_old_sidebar), None);
 
         drop(browser.handle_keyboard_key_pressed(
             Key::Named(key::Named::F9),
@@ -100,10 +70,6 @@ mod tests {
         assert!(!browser.sidebar_visible());
         assert_eq!(browser.sidebar_layout_width(), 0.0);
         assert_eq!(browser.main_content_width(), 1000.0);
-        assert_eq!(
-            browser.pane_id_at_position(inside_old_sidebar),
-            Some(BrowserPaneId::PRIMARY)
-        );
         assert!(!browser.user_config.user_preferences().sidebar_visible);
 
         drop(browser.toggle_sidebar());

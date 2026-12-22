@@ -832,8 +832,6 @@ pub(crate) struct ExpandedDirectory {
     pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) status: ExpandedDirectoryStatus,
     pub(crate) is_expanded: bool,
-    pub(crate) is_collapsing: bool,
-    pub(crate) animation_progress: f32,
     pub(crate) load_generation: u64,
     pub(crate) load_cancel: Option<CancellationToken>,
     pub(crate) directory_order_phase: DirectoryOrderPhase,

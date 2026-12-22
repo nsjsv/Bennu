@@ -13,8 +13,6 @@ use crate::model::{
 use crate::thumbnail_cache::ColumnViewport;
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
-const LIST_DIRECTORY_ANIMATION_STEP: f32 = 0.18;
-
 impl FileBrowser {
     /// 选择文件分组维度:只写全局配置并持久化。分组是纯视图概念,
     /// 视图层下次渲染自然重算,绝不触碰目录加载生命周期(不重扫)。
@@ -23,7 +21,6 @@ impl FileBrowser {
             return Task::none();
         }
         self.user_config.file_grouping = mode;
-        self.hovered_grouping_rail_pane = None;
         self.clamp_visible_pane_viewports();
         Task::batch([self.persist_user_preferences_command()])
     }
@@ -63,10 +60,7 @@ impl FileBrowser {
         self.hovered_entry = None;
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
-        self.cancel_file_drag_interaction();
         self.pending_keyboard_column_focus = None;
-        self.column_resize_drag = None;
-        self.file_entry_bounds.clear();
         self.user_config.browser_view_mode = view_mode;
         self.follow_terminal_panel_directory();
         let (list_metadata_command, list_directory_summary_command) =
@@ -239,21 +233,6 @@ impl FileBrowser {
             .is_some_and(|selected| tab.entries.iter().any(|entry| entry.path() == *selected))
     }
 
-    pub(super) fn list_directory_animation_is_active(&self) -> bool {
-        self.panes.iter().flat_map(|pane| &pane.tabs).any(|tab| {
-            tab.expanded_directories
-                .values()
-                .any(expanded_directory_is_animating)
-        })
-    }
-
-    pub(super) fn advance_list_directory_animations(&mut self) -> Task<Message> {
-        for tab in self.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
-            advance_expanded_directories(&mut tab.expanded_directories);
-        }
-        Task::none()
-    }
-
     pub(super) fn toggle_list_directory(
         &mut self,
         pane_id: BrowserPaneId,
@@ -272,7 +251,7 @@ impl FileBrowser {
             .tab()
             .expanded_directories
             .get(&path)
-            .is_some_and(|expanded| expanded.is_expanded && !expanded.is_collapsing)
+            .is_some_and(|expanded| expanded.is_expanded)
         {
             return self.collapse_list_directory(path);
         }
@@ -283,8 +262,7 @@ impl FileBrowser {
     fn collapse_list_directory(&mut self, path: PathBuf) -> Task<Message> {
         if let Some(expanded) = self.tab_mut().expanded_directories.get_mut(&path) {
             Self::cancel_expanded_directory_load(expanded);
-            expanded.is_collapsing = true;
-            expanded.animation_progress = expanded.animation_progress.clamp(0.0, 1.0);
+            expanded.is_expanded = false;
         }
         Task::batch([
             self.schedule_thumbnail_refresh(),
@@ -299,8 +277,6 @@ impl FileBrowser {
         }
         if let Some(expanded) = self.tab_mut().expanded_directories.get_mut(&path) {
             expanded.is_expanded = true;
-            expanded.is_collapsing = false;
-            expanded.animation_progress = expanded.animation_progress.clamp(0.0, 1.0);
             return Task::batch([
                 self.schedule_thumbnail_refresh(),
                 self.request_browser_session_save(),
@@ -312,8 +288,6 @@ impl FileBrowser {
             listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 0.0,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
@@ -348,8 +322,6 @@ impl FileBrowser {
             .retain(|path, expanded| {
                 if retained_paths.contains(path) {
                     expanded.is_expanded = true;
-                    expanded.is_collapsing = false;
-                    expanded.animation_progress = 1.0;
                     return true;
                 }
                 Self::cancel_expanded_directory_load(expanded);
@@ -395,29 +367,6 @@ fn reveal_target_y(viewport: Option<&ColumnViewport>, item_offset: f32, item_hei
                 )
         }
         None => item_offset,
-    }
-}
-
-fn expanded_directory_is_animating(expanded: &ExpandedDirectory) -> bool {
-    (expanded.is_expanded && !expanded.is_collapsing && expanded.animation_progress < 1.0)
-        || expanded.is_collapsing
-}
-
-fn advance_expanded_directories(
-    expanded_directories: &mut std::collections::HashMap<PathBuf, ExpandedDirectory>,
-) {
-    for expanded in expanded_directories.values_mut() {
-        if expanded.is_collapsing {
-            expanded.animation_progress =
-                (expanded.animation_progress - LIST_DIRECTORY_ANIMATION_STEP).max(0.0);
-            if expanded.animation_progress <= f32::EPSILON {
-                expanded.is_expanded = false;
-                expanded.is_collapsing = false;
-            }
-        } else if expanded.is_expanded && expanded.animation_progress < 1.0 {
-            expanded.animation_progress =
-                (expanded.animation_progress + LIST_DIRECTORY_ANIMATION_STEP).min(1.0);
-        }
     }
 }
 
@@ -559,9 +508,8 @@ mod tests {
             height: 800.0,
         });
 
-        // 终端面板收起、标签栏出现、列表折叠这些动画都改变内容或视口高度，
-        // 逐帧推进时视口跟着收。
-        drop(browser.advance_window_animation_frame());
+        // 终端面板收起时一帧帧改视口高度，视口跟着收。
+        browser.advance_window_animation_frame();
 
         assert_eq!(browser.pane().list_viewport.unwrap().offset_y, 0.0);
     }
@@ -595,7 +543,7 @@ mod tests {
                     height: viewport_height,
                 },
             );
-            drop(browser.advance_window_animation_frame());
+            browser.advance_window_animation_frame();
             assert_eq!(browser.pane().column_viewports[&root].offset_y, expected);
         }
     }

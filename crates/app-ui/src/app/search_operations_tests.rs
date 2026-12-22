@@ -226,25 +226,6 @@ fn escape_and_close_return_to_the_starting_folder() {
 }
 
 #[test]
-fn only_folder_results_accept_drops() {
-    let fixture = searched_folder();
-    let pane_id = fixture.browser.active_pane_id();
-    assert_eq!(
-        fixture
-            .browser
-            .directory_drop_target_for_entry_in_pane(pane_id, &fixture.folder),
-        Some(fixture.folder.clone())
-    );
-    // 文件结果来自各处，放到它上面没有明确的去处。
-    assert_eq!(
-        fixture
-            .browser
-            .directory_drop_target_for_entry_in_pane(pane_id, &fixture.first),
-        None
-    );
-}
-
-#[test]
 fn columns_view_shows_search_results_as_a_list() {
     let mut fixture = searched_folder();
     fixture

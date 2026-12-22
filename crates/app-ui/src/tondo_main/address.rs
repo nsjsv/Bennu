@@ -56,7 +56,7 @@ pub(super) fn address(shell: &MainShell) -> Element<MainShell> {
             // Esc、点到别处都是不改了。
             .on_focus(move |shell: &mut MainShell, focused| {
                 if !focused {
-                    shell.dispatch(Message::AddressInputFocusChecked(pane, false));
+                    shell.dispatch(Message::AddressInputBlurred(pane));
                 }
             })
             .width(fill());

@@ -3,13 +3,11 @@ use std::path::{Path, PathBuf};
 
 use bennu_ui_types::Point;
 
-use super::tabs::TabBarReveal;
 use super::FileBrowser;
 use crate::model::{
     displayed_address_directory, AddressEditingSession, BrowserLocation, BrowserPane,
     BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, DirectoryCollectionPhase,
-    DirectoryEntrySnapshot, ExpandedDirectory, FileDragState, SelectedPaths, SplitAxis,
-    SplitRegion,
+    DirectoryEntrySnapshot, ExpandedDirectory, SelectedPaths, SplitAxis, SplitRegion,
 };
 use crate::thumbnail_cache::ColumnViewport;
 
@@ -34,7 +32,6 @@ pub(crate) struct BrowserPaneView<'a> {
     pub(crate) active_tab_id: usize,
     pub(crate) address_editing: Option<&'a AddressEditingSession>,
     pub(crate) directory_collection_phase: DirectoryCollectionPhase,
-    pub(crate) file_drag: Option<&'a FileDragState>,
 }
 
 impl<'a> BrowserPaneView<'a> {
@@ -114,57 +111,14 @@ impl FileBrowser {
         self.main_window_width - self.sidebar_layout_width()
     }
 
-    pub(super) fn pane_id_at_position(&self, position: Point) -> Option<BrowserPaneId> {
-        let sidebar_width = self.sidebar_layout_width();
-        let content_width = self.split_content_width();
-        let panes_top = self.main_panes_area_top();
-        let content_height = (self.main_window_height - panes_top).max(1.0);
-        if position.x < sidebar_width
-            || position.x > sidebar_width + content_width
-            || position.y < panes_top
-            || position.y > panes_top + content_height
-        {
-            return None;
-        }
-
-        match self.pane_layout {
-            BrowserPaneLayout::Single { active } => Some(active),
-            BrowserPaneLayout::Split {
-                axis: crate::model::SplitAxis::Horizontal,
-                first,
-                second,
-                ..
-            } => {
-                let local_x = position.x - sidebar_width;
-                let boundary = self.pane_layout.split_divider_center(content_width);
-                if local_x < boundary {
-                    Some(first)
-                } else {
-                    Some(second)
-                }
-            }
-            BrowserPaneLayout::Split {
-                axis: crate::model::SplitAxis::Vertical,
-                first,
-                second,
-                ..
-            } => {
-                let boundary = panes_top + self.pane_layout.split_divider_center(content_height);
-                if position.y < boundary {
-                    Some(first)
-                } else {
-                    Some(second)
-                }
-            }
-        }
-    }
-
     pub(crate) fn pane_view(&self, pane_id: BrowserPaneId) -> Option<BrowserPaneView<'_>> {
         let pane = self.pane_by_id(pane_id)?;
         let tab = pane.tab();
-        let is_active = pane_id == self.active_pane_id();
-        let (address_editing, _address_transition_fraction, _address_exit_snapshot) =
-            self.address_bar_presentation(pane_id);
+        let address_editing = self
+            .address_editing
+            .as_ref()
+            .filter(|editing| editing.pane_id == pane_id)
+            .map(|editing| &editing.session);
         // hover、重命名、文件拖拽和标签动画只属于活动窗格的交互，其它窗格静态呈现。
         Some(BrowserPaneView {
             id: pane_id,
@@ -184,33 +138,7 @@ impl FileBrowser {
             active_tab_id: pane.active_tab_id,
             address_editing,
             directory_collection_phase: tab.directory_collection_phase,
-            file_drag: self.file_drag.as_ref().filter(|_| is_active),
         })
-    }
-
-    fn address_bar_presentation(
-        &self,
-        pane_id: BrowserPaneId,
-    ) -> (Option<&AddressEditingSession>, f32, Option<&str>) {
-        let editing = self
-            .address_editing
-            .as_ref()
-            .filter(|editing| editing.pane_id == pane_id)
-            .map(|editing| &editing.session);
-        let transition = self
-            .address_bar_transition
-            .as_ref()
-            .filter(|owned| owned.pane_id == pane_id)
-            .map(|owned| &owned.transition);
-        let editing_fraction = transition
-            .map(|transition| transition.fraction())
-            .unwrap_or_else(|| if editing.is_some() { 1.0 } else { 0.0 });
-        let exit_snapshot = editing
-            .is_none()
-            .then(|| transition.and_then(|transition| transition.exit_snapshot.as_deref()))
-            .flatten();
-
-        (editing, editing_fraction, exit_snapshot)
     }
 
     pub(super) fn pane_by_id(&self, pane_id: BrowserPaneId) -> Option<&BrowserPane> {
@@ -219,10 +147,6 @@ impl FileBrowser {
 
     pub(super) fn pane_by_id_mut(&mut self, pane_id: BrowserPaneId) -> Option<&mut BrowserPane> {
         self.panes.iter_mut().find(|pane| pane.id == pane_id)
-    }
-
-    pub(crate) fn pane_content_width(&self) -> f32 {
-        self.pane_content_width_for(self.active_pane_id())
     }
 
     pub(crate) fn pane_content_width_for(&self, pane_id: BrowserPaneId) -> f32 {
@@ -241,7 +165,7 @@ impl FileBrowser {
             return;
         }
 
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.pane_layout = self.pane_layout.with_active(pane_id);
         self.reset_active_pane_context();
     }
@@ -324,19 +248,10 @@ impl FileBrowser {
     /// 活动窗格换了（切换、拆分、合并、恢复会话）之后，清掉只属于上一个
     /// 窗格的交互状态。浏览状态不需要搬运：它本来就只在各窗格自己手里。
     pub(super) fn reset_active_pane_context(&mut self) {
-        self.entries_replaced();
-        self.tab_bar_reveal = if self.pane().tabs.len() > 1 {
-            TabBarReveal::Visible
-        } else {
-            TabBarReveal::Hidden
-        };
-        self.tab_animations.clear();
         self.hovered_entry = None;
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
-        self.column_resize_drag = None;
         self.pending_keyboard_column_focus = None;
-        self.last_pointer_press = None;
         self.follow_terminal_panel_directory();
     }
 
@@ -358,12 +273,18 @@ mod tests {
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         browser.main_window_width = 1_200.0;
         browser.sidebar_width_when_shown = 180.0;
-        assert_eq!(browser.pane_content_width(), 1_020.0);
+        assert_eq!(
+            browser.pane_content_width_for(BrowserPaneId::PRIMARY),
+            1_020.0
+        );
 
         browser.right_dock.toggle_visible();
         let panel_width = browser.right_dock_effective_width();
         assert!(panel_width > 0.0);
-        assert_eq!(browser.pane_content_width(), 1_020.0 - panel_width);
+        assert_eq!(
+            browser.pane_content_width_for(BrowserPaneId::PRIMARY),
+            1_020.0 - panel_width
+        );
 
         browser.pane_layout = BrowserPaneLayout::Split {
             axis: SplitAxis::Horizontal,
@@ -375,57 +296,5 @@ mod tests {
         let split_total = browser.pane_content_width_for(BrowserPaneId::PRIMARY)
             + browser.pane_content_width_for(BrowserPaneId(1));
         assert!(split_total <= 1_020.0 - panel_width + 0.5);
-    }
-
-    #[test]
-    fn unequal_split_uses_same_boundary_for_hit_test_and_pane_width() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.main_window_width = 1_000.0;
-        browser.main_window_height = 800.0;
-        browser.sidebar_width_when_shown = 200.0;
-        browser.pane_layout = BrowserPaneLayout::Split {
-            axis: SplitAxis::Horizontal,
-            first: BrowserPaneId::PRIMARY,
-            second: BrowserPaneId(1),
-            active: BrowserPaneId::PRIMARY,
-            first_portion: 700,
-        };
-
-        assert_eq!(
-            browser.pane_id_at_position(Point::new(700.0, 400.0)),
-            Some(BrowserPaneId::PRIMARY)
-        );
-        assert_eq!(
-            browser.pane_id_at_position(Point::new(780.0, 400.0)),
-            Some(BrowserPaneId(1))
-        );
-        assert!(
-            browser.pane_content_width_for(BrowserPaneId::PRIMARY)
-                > browser.pane_content_width_for(BrowserPaneId(1))
-        );
-    }
-
-    #[test]
-    fn unequal_vertical_split_uses_shared_boundary_for_hit_test() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.main_window_width = 1_000.0;
-        browser.main_window_height = 800.0;
-        browser.sidebar_width_when_shown = 200.0;
-        browser.pane_layout = BrowserPaneLayout::Split {
-            axis: SplitAxis::Vertical,
-            first: BrowserPaneId::PRIMARY,
-            second: BrowserPaneId(1),
-            active: BrowserPaneId::PRIMARY,
-            first_portion: 300,
-        };
-
-        assert_eq!(
-            browser.pane_id_at_position(Point::new(600.0, 200.0)),
-            Some(BrowserPaneId::PRIMARY)
-        );
-        assert_eq!(
-            browser.pane_id_at_position(Point::new(600.0, 300.0)),
-            Some(BrowserPaneId(1))
-        );
     }
 }

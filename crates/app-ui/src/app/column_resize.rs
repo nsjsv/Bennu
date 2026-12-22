@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use crate::task::Task;
 use bennu_state::UserSettingsStore;
-use bennu_ui_types::Point;
 
 use crate::app::FileBrowser;
 use crate::commands::save_column_width_overrides_command;
@@ -10,26 +9,7 @@ use crate::config::{self, ColumnWidthAdjustMode};
 use crate::model::{BrowserPaneId, Message};
 use crate::three_column_view::{column_directories, COLUMN_RESIZE_DIVIDER_WIDTH};
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ColumnResizeDrag {
-    pub(super) column_index: usize,
-    pub(super) cursor_start_x: f32,
-    pub(super) width_start: f32,
-}
-
 impl FileBrowser {
-
-    pub(super) fn update_column_resize_drag(&mut self, position: Point) {
-        let Some(drag) = self.column_resize_drag else {
-            return;
-        };
-
-        self.set_column_width(
-            drag.column_index,
-            drag.width_start + position.x - drag.cursor_start_x,
-        );
-    }
-
     /// 第 `column_index` 栏拖成 `width`（参考宽度下）；等宽模式下各栏一起变。
     fn set_column_width(&mut self, column_index: usize, width: f32) {
         let width = config::normalize_column_width(width);
@@ -62,10 +42,6 @@ impl FileBrowser {
     pub(super) fn choose_column_share(&mut self, column_index: usize, share: f32) -> Task<Message> {
         self.drag_column_share(column_index, share);
         self.persist_column_width_overrides_command()
-    }
-
-    pub(super) fn finish_column_resize_drag(&mut self) -> bool {
-        self.column_resize_drag.take().is_some()
     }
 
     /// 一栏的宽。没拖过的栏把窗格一页均分成“可见栏数”份；拖过的按拖时的宽占一页的比例，
@@ -149,14 +125,6 @@ impl FileBrowser {
                 self.column_width_reference_content_width = reference;
             }
             _ => self.refresh_column_width_reference_content_width(),
-        }
-    }
-
-    pub(super) fn finish_column_resize_drag_command(&mut self) -> Task<Message> {
-        if self.finish_column_resize_drag() {
-            self.persist_column_width_overrides_command()
-        } else {
-            Task::none()
         }
     }
 

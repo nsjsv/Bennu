@@ -261,10 +261,7 @@ impl FileBrowser {
         self.transfer_conflict = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.renaming = None;
         self.dismiss_global_error();
         // 成员密码弹窗与整包解压弹窗同为模态,二者互斥:任何一个打开时

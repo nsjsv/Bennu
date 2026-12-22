@@ -104,8 +104,6 @@ mod tests {
             listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 1.0,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

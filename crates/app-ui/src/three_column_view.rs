@@ -80,12 +80,6 @@ pub(crate) fn column_directories_for_pane(pane: BrowserPaneView<'_>) -> Vec<Path
         return Vec::new();
     };
 
-    if let Some(directories) = pane
-        .file_drag
-        .and_then(|drag| drag.source_column_directories(pane.id, pane.active_tab_id))
-    {
-        return directories.to_vec();
-    }
     let mut directories = vec![current_directory.to_path_buf()];
     if let Some(open_directory) = pane.deepest_open_column_directory {
         append_column_directory_chain(&mut directories, current_directory, open_directory);
@@ -151,8 +145,6 @@ mod tests {
             listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
             is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 1.0,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
@@ -190,7 +182,6 @@ mod tests {
             active_tab_id: 0,
             address_editing: None,
             directory_collection_phase: crate::model::DirectoryCollectionPhase::Ready,
-            file_drag: None,
         }
     }
 

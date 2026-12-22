@@ -181,7 +181,7 @@ impl FileBrowser {
 
     /// 右键菜单「自定义工具栏…」、设置里的入口。从设置窗口来时先把主窗口叫到前面。
     pub(super) fn begin_toolbar_editing(&mut self) -> Task<Message> {
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.summoned_search_box = false;
         self.toolbar_editing = Some(ToolbarEditing {
             filter: String::new(),
@@ -191,10 +191,7 @@ impl FileBrowser {
             icon_choice: None,
             revision: 0,
         });
-        Task::batch([
-            cancel_address_editing,
-            Task::ui(crate::ui_request::UiRequest::FocusMainWindow { token: None }),
-        ])
+        Task::ui(crate::ui_request::UiRequest::FocusMainWindow { token: None })
     }
 
     pub(super) fn finish_toolbar_editing(&mut self) -> Task<Message> {

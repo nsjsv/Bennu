@@ -178,7 +178,6 @@ impl FileBrowser {
             directory_order_phase_after_collection(&sort_options, &tab.entries);
         let gone = self.interaction_targets_missing_from(&path, &entries);
         self.release_interactions_targeting(|target| gone.iter().any(|path| path == target));
-        self.entries_replaced();
 
         let root_context = crate::model::DirectoryMetadataLoadContext::Root {
             pane_id,
@@ -210,13 +209,12 @@ impl FileBrowser {
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.schedule_visible_directory_metadata(pane_id, None),
             self.request_browser_session_save(),
-            self.remeasure_active_file_drop_layout(),
         ])
     }
 
     pub(crate) fn navigate_to(&mut self, path: PathBuf, mode: NavigationMode) -> Task<Message> {
         let came_out_of = self.came_out_of(&path);
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         let loading_placeholder = self.capture_directory_loading_placeholder();
         let tab = self.tab_mut();
         if mode == NavigationMode::RecordHistory {
@@ -230,11 +228,6 @@ impl FileBrowser {
             }
         }
         self.forget_search_interaction();
-        // 拖拽栏链快照绑定换目录前的多栏链;拖拽中导航(spring 面包屑
-        // 返回 / Alt+←)换目录后快照失效,清空让多栏渲染回到活链。
-        if let Some(drag) = &mut self.file_drag {
-            drag.column_directories_snapshot.clear();
-        }
         let tab = self.tab_mut();
         tab.location = BrowserLocation::Directory(path.clone());
         tab.trash_entries.clear();
@@ -252,7 +245,6 @@ impl FileBrowser {
         // 目录已切换：按新存活树裁剪摘要缓存（内存上界机制）。
         self.prune_list_directory_summaries_to_live_roots();
         let navigated = Task::batch([
-            cancel_address_editing,
             load_directory_command(
                 request,
                 self.listing_options(self.active_pane_id()),
@@ -305,7 +297,7 @@ impl FileBrowser {
     }
 
     pub(super) fn open_trash_view(&mut self, mode: NavigationMode) -> Task<Message> {
-        let cancel_address_editing = self.cancel_address_editing();
+        self.cancel_address_editing();
         let cached_entries = self
             .trash_refresh
             .snapshot()
@@ -350,7 +342,6 @@ impl FileBrowser {
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         self.follow_terminal_panel_directory();
         Task::batch([
-            cancel_address_editing,
             self.request_trash_snapshot_refresh(),
             self.request_browser_session_save(),
         ])
@@ -426,8 +417,6 @@ impl FileBrowser {
         };
         expanded.status = expanded.status.reloading();
         expanded.is_expanded = true;
-        expanded.is_collapsing = false;
-        expanded.animation_progress = 1.0;
         let shown = expanded.entries.clone();
         let (request, cancellation) =
             Self::next_expanded_directory_load_request(pane_id, path.to_path_buf(), expanded);
@@ -505,17 +494,6 @@ impl FileBrowser {
     // 活动标签主列表条目的写入边界：整体替换经这里。
     pub(super) fn set_entries(&mut self, entries: DirectoryEntrySnapshot) {
         self.tab_mut().entries = entries;
-        self.entries_replaced();
-    }
-
-    // 主列表条目被整体换掉（或换了一个活动标签/窗格）之后的善后。
-    pub(super) fn entries_replaced(&mut self) {
-        // 分组索引栏随条目分组出现或消失，消失的栏发不出 exit，屏障必须在
-        // 条目变化时就地作废，否则栏再出现前滚动补偿一直被它挡住。
-        self.hovered_grouping_rail_pane = None;
-        // 拖拽会话存续时条目集变化意味着落点布局快照内容级过期(不同于
-        // 滚动的坐标级软失效);由 spring tick 消化重测。
-        self.file_drop_layout_stale |= self.file_drop_session.is_some();
     }
 
     pub(crate) fn entry_for_path(&self, path: &Path) -> Option<&DirectoryEntry> {
@@ -573,17 +551,12 @@ impl FileBrowser {
     /// 换位置时清掉依附于旧选择的交互状态（拖拽、悬停、菜单、重命名……）。
     /// 选择本身属于标签，由调用方在标签上清。
     pub(super) fn clear_selection_context(&mut self) {
-        self.column_resize_drag = None;
         // 不取消进行中的拖拽:spring 悬停导航是拖拽中导航的唯一来源,
         // 拖拽生命周期归拖拽协议(松手/Escape/离窗)管理;导航只负责
         // 清选择上下文,落点布局过期由 stale 标记驱动重测。
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
         self.hovered_entry = None;
-        self.hovered_sidebar = None;
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
-        self.last_pointer_press = None;
         self.column_return_targets.clear();
         self.pending_keyboard_column_focus = None;
         self.preview_engine.clear_preview();
@@ -591,14 +564,8 @@ impl FileBrowser {
     }
 
     pub(super) fn clear_transient_interaction_state(&mut self) {
-        self.column_resize_drag = None;
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
         self.hovered_entry = None;
-        self.hovered_sidebar = None;
         self.cursor_paste_directory = None;
-        self.last_pointer_press = None;
         self.pending_keyboard_column_focus = None;
         self.preview_engine.clear_preview();
         self.renaming = None;

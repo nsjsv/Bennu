@@ -165,8 +165,6 @@ impl FileBrowser {
     fn load_column(&mut self, path: PathBuf) -> Task<Message> {
         if let Some(expanded) = self.tab_mut().expanded_directories.get_mut(&path) {
             expanded.is_expanded = true;
-            expanded.is_collapsing = false;
-            expanded.animation_progress = 1.0;
             return Task::none();
         }
 
@@ -175,8 +173,6 @@ impl FileBrowser {
             listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
             is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 1.0,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

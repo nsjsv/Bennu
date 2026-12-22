@@ -306,8 +306,6 @@ impl MainShell {
             }
             UiRequest::OpenContextMenu => self.keyboard_menu = true,
             UiRequest::MoveInFiles(movement) => self.key_instead = Some(keys::moving(movement)),
-            // 控件的位置外壳不量：丢掉回话，等的那边什么都不交。
-            UiRequest::MeasureDragTargets(reply) => drop(reply),
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
             UiRequest::FocusPreviewContent => self.content_keyboard = true,
         }

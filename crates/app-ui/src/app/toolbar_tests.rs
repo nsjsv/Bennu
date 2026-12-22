@@ -166,7 +166,7 @@ fn toolbar_summoned_address_bar_appears_while_editing_and_goes_away_after() {
         Some(ToolbarItem::AddressBar)
     );
 
-    drop(browser.cancel_address_editing());
+    browser.cancel_address_editing();
     assert!(!has_address(&browser));
 }
 

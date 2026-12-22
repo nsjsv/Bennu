@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
-use bennu_ui_types::Point;
 
 use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
@@ -45,8 +44,7 @@ pub(crate) enum ListTransferRow<'a> {
         placeholder: &'a TransferPlaceholder,
     },
     /// 根目录分组标题行:仅分组开启时插入文件段之前,标题是构造时本地化的成品文案。
-    GroupHeader {
-    },
+    GroupHeader {},
 }
 
 /// 不是条目的一行：占位和组头放旁表。
@@ -115,9 +113,6 @@ impl ListRowPiece {
 struct ListRowSegment {
     directory: Option<PathBuf>,
     depth: usize,
-    animation_progress: f32,
-    /// 移动键、Shift 范围走得到这段的行：正在收起（及其里面）的段只是动画，不能选。
-    selectable: bool,
     /// （起始下标, 行段）按下标排好：按条目下标找行只在这里二分。分组的根层按分好的顺序记（见
     /// `order`），这里的"下标"是在那个顺序里的位置。
     pieces_by_index: Vec<(u32, u32)>,
@@ -180,23 +175,14 @@ impl ListRowLayout {
         self.row_height
     }
 
-    pub(super) fn add_segment(
-        &mut self,
-        directory: Option<PathBuf>,
-        depth: usize,
-        animation_progress: f32,
-    ) -> u32 {
-        self.push_segment(directory, depth, animation_progress, true)
-    }
-
-    /// 正在收起的展开目录：行照常画（收起动画），但不在移动键走的那一串里。
-    pub(super) fn add_closing_segment(
-        &mut self,
-        directory: PathBuf,
-        depth: usize,
-        animation_progress: f32,
-    ) -> u32 {
-        self.push_segment(Some(directory), depth, animation_progress, false)
+    pub(super) fn add_segment(&mut self, directory: Option<PathBuf>, depth: usize) -> u32 {
+        self.segments.push(ListRowSegment {
+            directory,
+            depth,
+            pieces_by_index: Vec::new(),
+            order: None,
+        });
+        (self.segments.len() - 1) as u32
     }
 
     /// 分组的根层：条目行按 `order` 里的位置放（`push_entries` 给的是位置）。
@@ -205,41 +191,16 @@ impl ListRowLayout {
         order: Rc<[u32]>,
         positions: Rc<[u32]>,
     ) -> u32 {
-        let segment = self.push_segment(None, 0, 1.0, true);
+        let segment = self.add_segment(None, 0);
         self.segments[segment as usize].order = Some((order, positions));
         segment
     }
 
-    fn push_segment(
-        &mut self,
-        directory: Option<PathBuf>,
-        depth: usize,
-        animation_progress: f32,
-        selectable: bool,
-    ) -> u32 {
-        self.segments.push(ListRowSegment {
-            directory,
-            depth,
-            animation_progress,
-            selectable,
-            pieces_by_index: Vec::new(),
-            order: None,
-        });
-        (self.segments.len() - 1) as u32
+    pub(super) fn segment_depth(&self, segment: u32) -> usize {
+        self.segments[segment as usize].depth
     }
 
-    /// 段里的行能不能选（收起中的段里再展开的子段也不能）。
-    pub(super) fn segment_is_selectable(&self, segment: u32) -> bool {
-        self.segments[segment as usize].selectable
-    }
-
-    /// 段的（深度, 展开动画进度）。
-    pub(super) fn segment_depth_progress(&self, segment: u32) -> (usize, f32) {
-        let segment = &self.segments[segment as usize];
-        (segment.depth, segment.animation_progress)
-    }
-
-    /// 一个条目行，按所在段的展开动画进度收缩（与 list_entry_row 的容器高度一致）。
+    /// 一个条目行，有摘要的高出 `snippet_height`。
     pub(super) fn push_entry(
         &mut self,
         segment: u32,
@@ -263,8 +224,7 @@ impl ListRowLayout {
         if indices.is_empty() {
             return;
         }
-        let progress = self.segments[segment as usize].animation_progress;
-        let row_height = (self.row_height + snippet_height) * progress.clamp(0.0, 1.0);
+        let row_height = self.row_height + snippet_height;
         let count = indices.len() as u32;
         if let Some(ListRowPiece {
             rows:
@@ -282,9 +242,7 @@ impl ListRowLayout {
                 && last_height.to_bits() == row_height.to_bits()
             {
                 *last_count += count;
-                if self.segments[segment as usize].selectable {
-                    self.selectable_count += count as usize;
-                }
+                self.selectable_count += count as usize;
                 return;
             }
         }
@@ -292,11 +250,9 @@ impl ListRowLayout {
         self.segments[segment as usize]
             .pieces_by_index
             .push((indices.start as u32, piece));
-        if self.segments[segment as usize].selectable {
-            self.selectable_pieces
-                .push((piece, self.selectable_count as u32));
-            self.selectable_count += count as usize;
-        }
+        self.selectable_pieces
+            .push((piece, self.selectable_count as u32));
+        self.selectable_count += count as usize;
         self.push_piece(PieceRows::Entries {
             segment,
             first_index: indices.start as u32,
@@ -449,8 +405,7 @@ impl ListRowLayout {
                 }
                 ListRowSlot::GroupHeader { header } => {
                     let _header = &self.headers[header as usize];
-                    ListTransferRow::GroupHeader {
-                    }
+                    ListTransferRow::GroupHeader {}
                 }
             },
         })
@@ -702,7 +657,6 @@ impl ListRowLayout {
     ) -> Option<usize> {
         self.segments
             .iter()
-            .filter(|segment| segment.selectable)
             .filter_map(|segment| self.row_in_segment(pane, segment, path))
             .filter_map(|row| {
                 let found = self.selectable_pieces.partition_point(|(piece, _)| {
@@ -715,24 +669,4 @@ impl ListRowLayout {
             })
             .min()
     }
-
-    /// 光标落点 → 条目路径:与虚拟范围/reveal 用同一份高度。组头/状态行/占位行不是条目,
-    /// 落在表尾空白同样为 None。
-    pub(crate) fn entry_path_at<'p>(
-        &self,
-        pane: BrowserPaneView<'p>,
-        header_height: f32,
-        point: Point,
-    ) -> Option<&'p Path> {
-        if self.row_height <= f32::EPSILON {
-            return None;
-        }
-        let y = point.y - header_height;
-        let row = self.rows_with_bottom_at_or_above(y);
-        if row >= self.len() || y < self.top(row) {
-            return None;
-        }
-        self.entry_at(pane, row).map(|(_, entry)| entry.path())
-    }
-
 }

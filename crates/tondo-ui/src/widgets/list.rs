@@ -95,6 +95,8 @@ pub struct List<S: 'static> {
     /// 只给人看、不能选的几项（[`List::inert`]），从小到大。
     inert: Rc<[usize]>,
     striped: bool,
+    /// 条纹的底边正在滑（[`stripes`]）。
+    reach: Option<stripes::Reach>,
     /// 上次排版的各行排在哪（列数、分组定了以后）：条目在第几行、第几列、多高按它算。
     lines: Lines,
     rows: Rows<S>,
@@ -209,6 +211,7 @@ fn collection<S: 'static>(
         groups: Rc::from([]),
         inert: Rc::from([]),
         striped: false,
+        reach: None,
         lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0),
         rows,
         outline: None,
@@ -554,6 +557,7 @@ impl<S: 'static> Widget<S> for List<S> {
         };
         let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
         let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
+        let stripes_end = self.stripes_end();
         self.lines = Lines::new(
             &sizes,
             self.count,
@@ -634,6 +638,10 @@ impl<S: 'static> Widget<S> for List<S> {
             self.materialize(cx, range, titles, strips, leaving);
         }
         next.view = (offset, offset + f64::from(visible));
+        self.extend_stripes(stripes_end, next.view.1 / unit, rearrangement);
+        if self.reach.is_some() {
+            cx.animate();
+        }
         let children = cx.children();
         let titles_at = 1 + self.items.len();
         let strips = titles_at + self.titles.len();
@@ -829,10 +837,20 @@ impl<S: 'static> Widget<S> for List<S> {
         self.motion.step(seconds);
         // 底色、换位置的条目都在排版时摆：走到了新的样子才要重排。
         let moved = self.glows.moved(self.glow_unit()) || travelling;
+        let mut change = scrolled.change;
+        if self.step_stripes(seconds) {
+            change |= Change::PAINT;
+        }
+        if moved {
+            change |= Change::LAYOUT;
+        }
         let unreported = self.on_shown.is_some() && self.shown != self.items;
         Animation {
-            change: scrolled.change | if moved { Change::LAYOUT } else { Change::NONE },
-            running: scrolled.running || !self.glows.is_settled() || !self.motion.is_settled(),
+            change,
+            running: scrolled.running
+                || !self.glows.is_settled()
+                || !self.motion.is_settled()
+                || self.reach.is_some(),
             wake: unreported.then_some(Duration::ZERO),
             ..Animation::IDLE
         }

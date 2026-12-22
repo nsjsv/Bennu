@@ -509,3 +509,40 @@ fn stripes_hold_still_while_rows_slide_over_them() {
         }
     }
 }
+
+/// 展开时条纹的底边跟着最后一行滑下去，收起时跟着滑回来，不一下子全亮、全没。
+#[test]
+fn stripes_grow_and_shrink_with_the_last_row() {
+    let mut harness = Harness::new(
+        Tree {
+            inside: 0,
+            below: 3,
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    let blank = harness.pixel(200, HEIGHT as i32 - 2);
+    let end = |harness: &Harness<Tree>| {
+        (0..HEIGHT as i32)
+            .rev()
+            .find(|y| harness.pixel(200, *y) != blank)
+            .expect("有条纹")
+    };
+    // 六行、十行的最后一行都有条纹。
+    let (short, tall) = (6 * 26 - 1, 10 * 26 - 1);
+    assert_eq!(end(&harness), short);
+    for (inside, target) in [(4, tall), (0, short)] {
+        harness.change(|app| app.inside = inside);
+        let mut ends = Vec::new();
+        while harness.wants_frame() && ends.len() < 120 {
+            harness.frame();
+            ends.push(end(&harness));
+        }
+        assert_eq!(ends.last(), Some(&target));
+        let between = ends
+            .iter()
+            .filter(|end| (short + 5..tall - 5).contains(end));
+        assert!(between.count() > 3, "滑过去：{ends:?}");
+    }
+}

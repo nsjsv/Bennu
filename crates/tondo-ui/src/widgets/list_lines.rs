@@ -188,12 +188,17 @@ impl Lines {
             .collect()
     }
 
-    /// 和 `shown` 有重叠的第二、第四……行格子的上下边，每组从头数。
-    pub(super) fn every_other_row(&self, shown: Range<f64>) -> Vec<(f64, f64)> {
+    /// 和 `shown` 有重叠的第二、第四……行格子的上下边，每组从头数；最后一组数到 `until`。
+    pub(super) fn every_other_row(&self, shown: Range<f64>, until: f64) -> Vec<(f64, f64)> {
+        let last = self.groups.len() - 1;
         let mut rows = Vec::new();
-        for span in &self.groups {
+        for (index, span) in self.groups.iter().enumerate() {
             let top = self.items_top(span);
-            let end = self.end(span).min(shown.end);
+            let end = match index == last {
+                true => until,
+                false => self.end(span),
+            };
+            let end = end.min(shown.end);
             // 从露出来的第一条起，不从头数过来。
             let hidden = ((shown.start - top) / (2.0 * self.row) - 1.0)
                 .ceil()
@@ -306,7 +311,7 @@ mod tests {
         // 一组三行、一组五行：组名 10 高、行 20 高。
         let lines = Lines::new(&[3, 5], 8, 1, 20.0, 10.0);
         let tops = |shown| -> Vec<f64> {
-            let rows = lines.every_other_row(shown);
+            let rows = lines.every_other_row(shown, lines.height());
             rows.into_iter().map(|(top, _)| top).collect()
         };
         assert_eq!(tops(0.0..200.0), [30.0, 100.0, 140.0]);

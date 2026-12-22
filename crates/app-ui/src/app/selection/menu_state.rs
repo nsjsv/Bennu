@@ -7,18 +7,14 @@ use file_core::FileKind;
 use crate::app::actions::ActionSubject;
 use crate::app::FileBrowser;
 use crate::model::{
-    file_grouping_entry_visible, BrowserLocation, FileContextMenuExpansion, FileContextMenuState,
-    FileDeleteAction, FileMenuPlace, FileMenuTargetKind, SelectionMenuAvailability,
+    file_grouping_entry_visible, BrowserLocation, FileContextMenuState, FileDeleteAction,
+    FileMenuPlace, FileMenuTargetKind, SelectionMenuAvailability,
 };
 
 impl FileBrowser {
     /// 对选中项的菜单（`path` 是点中的那个，选中已经定好）。右键条目菜单和快捷操作面板都从这里
     /// 拿，两边列出的动作才一定一样。
-    pub(in crate::app) fn entry_menu_state(
-        &self,
-        path: PathBuf,
-        _position: bennu_ui_types::Point,
-    ) -> FileContextMenuState {
+    pub(in crate::app) fn entry_menu_state(&self, path: PathBuf) -> FileContextMenuState {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
         let can_browse_archive =
             file_core::archive_kind_for_path(&path) == Some(file_core::ArchiveKind::Container);
@@ -35,38 +31,29 @@ impl FileBrowser {
                 can_browse_archive,
             },
             delete_action: self.file_delete_action_for_selection(),
-            expansion: FileContextMenuExpansion::None,
             // 分组方式入口只属于空白菜单,条目菜单一律不带。
             grouping_entry_visible: false,
             // 解压菜单的消费数据:选中集合里的归档与「是否在包内」。
             selection_archives: self.archive_selection_paths(),
             inside_archive: self.current_directory_is_inside_archive(),
-            keyboard_highlight: None,
             actions: self.applicable_actions(&ActionSubject::Selection),
-            // 打开右键菜单时才填（`read_menu_tags`）；快捷操作面板不用它。
-            tags: Default::default(),
+            tags: self.menu_tags.clone(),
         }
     }
 
     /// 对文件夹本身的菜单（空白处右键、没选中时的快捷操作面板）。
-    pub(in crate::app) fn blank_menu_state(
-        &self,
-        directory: PathBuf,
-        _position: bennu_ui_types::Point,
-    ) -> FileContextMenuState {
+    pub(in crate::app) fn blank_menu_state(&self, directory: PathBuf) -> FileContextMenuState {
         FileContextMenuState {
             place: self.file_menu_place(),
             target: None,
             target_kind: FileMenuTargetKind::File,
             selection: SelectionMenuAvailability::default(),
             delete_action: FileDeleteAction::MoveToTrash,
-            expansion: FileContextMenuExpansion::None,
             // 按打开菜单那一刻的视图模式定死入口可见性,后续视图
             // 切换不会让已打开的菜单中途长出入口。
             grouping_entry_visible: file_grouping_entry_visible(self.tab().view_mode()),
             selection_archives: Vec::new(),
             inside_archive: self.current_directory_is_inside_archive(),
-            keyboard_highlight: None,
             actions: self.applicable_actions(&ActionSubject::Folder(directory.clone())),
             paste_directory: directory,
             tags: Default::default(),

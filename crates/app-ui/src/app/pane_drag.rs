@@ -123,7 +123,6 @@ impl FileBrowser {
     fn pane_drag_shared_state_allows_start(&self) -> bool {
         self.destructive_action_confirmation.is_none()
             && self.transfer_conflict.is_none()
-            && self.context_menu.is_none()
             && self.open_with.is_none()
             && self.address_editing.is_none()
             && !self.operation_queue_interaction_is_open()

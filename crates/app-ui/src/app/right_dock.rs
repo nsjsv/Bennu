@@ -61,7 +61,6 @@ impl FileBrowser {
             }
             // 菜单里的勾是「在栏里」：在就关，不在就开（藏在别的标签后面的也算在）。
             RightDockMessage::PanelToggled(panel) => {
-                self.context_menu = None;
                 if self.right_dock.layout().contains(panel) {
                     self.right_dock.close(panel);
                 } else {
@@ -70,7 +69,6 @@ impl FileBrowser {
                 return self.right_dock_changed();
             }
             RightDockMessage::LockToggled => {
-                self.context_menu = None;
                 self.right_dock.toggle_locked();
                 return self.right_dock_changed();
             }

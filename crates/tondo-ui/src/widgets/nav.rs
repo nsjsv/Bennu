@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use tondo::accesskit::{Node, Role};
 use tondo::{
-    DragOrigin, FontWeight, Key, Painter, PointerButton, PointerShape, PopupSide, Rect, Spring,
-    SpringParams, Transfer, TransferKinds,
+    DragOrigin, Dropped, FontWeight, Key, Painter, PointerButton, PointerShape, PopupSide, Rect,
+    Spring, SpringParams, TransferKinds,
 };
 
 use super::jelly::JellySpan;
@@ -69,26 +69,21 @@ struct Section<S: 'static, T> {
 type SelectAction<S, T> = Rc<dyn Fn(&mut S, T)>;
 type MenuItems<S, T> = Rc<dyn Fn(&S, &T) -> Vec<MenuItem<S>>>;
 type ChooseAction<S> = Rc<dyn Fn(&mut S)>;
-type Takes<S, T> = Rc<dyn Fn(&S, &T, DragOrigin) -> bool>;
-type DropAction<S, T> = Rc<dyn Fn(&mut S, &T, Vec<String>, DragOrigin)>;
-type ItemTakes<S> = Rc<dyn Fn(&S, DragOrigin) -> bool>;
-type ItemDropAction<S> = Rc<dyn Fn(&mut S, Vec<String>, DragOrigin)>;
-type InsertAction<S> = Rc<dyn Fn(&mut S, usize, Vec<String>, DragOrigin)>;
+type Takes<S, T> = Rc<dyn Fn(&S, &T, DragOrigin) -> TransferKinds>;
+type DropAction<S, T> = Rc<dyn Fn(&mut S, &T, Dropped, DragOrigin)>;
+type ItemTakes<S> = Rc<dyn Fn(&S, DragOrigin) -> TransferKinds>;
+type ItemDropAction<S> = Rc<dyn Fn(&mut S, Dropped, DragOrigin)>;
+type InsertTakes<S> = Rc<dyn Fn(&S, DragOrigin) -> bool>;
+type InsertAction<S> = Rc<dyn Fn(&mut S, usize, Dropped, DragOrigin)>;
 type ArrangeAction<S, T> = Rc<dyn Fn(&mut S, usize, Vec<T>)>;
 type ArrangeSections<S> = Rc<dyn Fn(&mut S, Vec<usize>)>;
 
 /// 拖来的东西插进第 `section` 组的缝里（[`Nav::inserts`]）：插不插得进、插进第几个以后做什么。
 struct Inserts<S> {
     section: usize,
-    takes: ItemTakes<S>,
+    takes: InsertTakes<S>,
     on_insert: InsertAction<S>,
 }
-
-const FILES: TransferKinds = TransferKinds {
-    text: false,
-    files: true,
-    image: false,
-};
 
 pub struct Nav<S: 'static, T: 'static> {
     sections: Vec<Section<S, T>>,
@@ -200,24 +195,24 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self
     }
 
-    /// 文件能放进哪几项（文件夹、回收站）：拖着文件停在 `takes` 说放得进的那一项上它亮起来，放下了交给 `on_drop`
-    /// （那一项、`file://` 地址、谁拖来的）。
+    /// 东西能放进哪几项（文件夹、回收站）：`takes` 说这一项收哪几种，拖着的里面有要的，停在上面它就亮起来，放下了
+    /// 交给 `on_drop`（那一项、内容或者没收成的原因、谁拖来的）。
     pub fn drop_into(
         mut self,
-        takes: impl Fn(&S, &T, DragOrigin) -> bool + 'static,
-        on_drop: impl Fn(&mut S, &T, Vec<String>, DragOrigin) + 'static,
+        takes: impl Fn(&S, &T, DragOrigin) -> TransferKinds + 'static,
+        on_drop: impl Fn(&mut S, &T, Dropped, DragOrigin) + 'static,
     ) -> Self {
         self.drops = Some((Rc::new(takes), Rc::new(on_drop)));
         self
     }
 
-    /// 刚加的这一组的缝里放得进拖来的东西，插成新的一项（文件夹拖进收藏）：拖着 `takes` 说要的东西时，项的上下边、
-    /// 小标题、组下面的空白算缝，停在上面亮一道线，放下了交给 `on_insert`（插在第几个、`file://` 地址、谁拖来的）；
+    /// 刚加的这一组的缝里放得进拖来的文件，插成新的一项（文件夹拖进收藏）：拖着 `takes` 说要的文件时，项的上下边、
+    /// 小标题、组下面的空白算缝，停在上面亮一道线，放下了交给 `on_insert`（插在第几个、内容或者没收成的原因、谁拖来的）；
     /// 项的中间照旧是放进那一项。这组空着时平时不画，拖着要的东西进了窗口才露出小标题。
     pub fn inserts(
         mut self,
         takes: impl Fn(&S, DragOrigin) -> bool + 'static,
-        on_insert: impl Fn(&mut S, usize, Vec<String>, DragOrigin) + 'static,
+        on_insert: impl Fn(&mut S, usize, Dropped, DragOrigin) + 'static,
     ) -> Self {
         self.inserts = Some(Inserts {
             section: self
@@ -309,7 +304,9 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
                 },
                 on_drop: {
                     let value = value.clone();
-                    Rc::new(move |app: &mut S, uris, origin| on_drop(app, &value, uris, origin))
+                    Rc::new(move |app: &mut S, dropped, origin| {
+                        on_drop(app, &value, dropped, origin)
+                    })
                 },
             }),
             edges: self
@@ -479,14 +476,19 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                 y,
                 button: PointerButton::Secondary,
             } if self.menu.is_some() => {
+                let Some(value) = self.entry_at(cx, y).cloned() else {
+                    return Status::Ignored;
+                };
+                // 这一项没有能做的事：不弹一块空的。
+                let items = self.menu.clone().expect("刚看过有菜单");
+                if items(cx.app(), &value).is_empty() {
+                    return Status::Handled;
+                }
                 let (bounds, scale) = (cx.bounds(), cx.scale());
                 let at = (
                     (x - f64::from(bounds.x)) as f32 / scale,
                     (y - f64::from(bounds.y)) as f32 / scale,
                 );
-                let Some(value) = self.entry_at(cx, y).cloned() else {
-                    return Status::Ignored;
-                };
                 self.menus_opened += 1;
                 self.menu_open = Some((value, at));
                 cx.invalidate(Change::LAYOUT);
@@ -506,7 +508,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                 if gap.is_none() {
                     return Status::Ignored;
                 }
-                cx.accept_drop(FILES);
+                cx.accept_drop(TransferKinds::FILES);
                 return Status::Handled;
             }
             Event::DragLeft => {
@@ -515,7 +517,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             }
             Event::Drop {
                 y,
-                transfer: Transfer::Files(ref uris),
+                ref transfer,
                 origin,
                 ..
             } => {
@@ -525,8 +527,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                     return Status::Ignored;
                 };
                 let on_insert = Rc::clone(&self.inserts.as_ref().expect("有缝才插").on_insert);
-                let uris = uris.clone();
-                cx.update(move |app| on_insert(app, gap, uris, origin));
+                let dropped = transfer.clone();
+                cx.update(move |app| on_insert(app, gap, dropped, origin));
                 return Status::Handled;
             }
             _ => {}

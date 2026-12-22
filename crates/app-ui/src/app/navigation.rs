@@ -621,7 +621,6 @@ impl FileBrowser {
         self.column_return_targets.clear();
         self.pending_keyboard_column_focus = None;
         self.preview_engine.clear_preview();
-        self.context_menu = None;
         self.renaming = None;
     }
 
@@ -637,7 +636,6 @@ impl FileBrowser {
         self.last_pointer_press = None;
         self.pending_keyboard_column_focus = None;
         self.preview_engine.clear_preview();
-        self.context_menu = None;
         self.renaming = None;
     }
 }

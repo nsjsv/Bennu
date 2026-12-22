@@ -3,6 +3,8 @@
 
 use tondo::{Transfer, TransferKinds};
 
+use crate::drop_reading::{addresses, is_file_contents};
+
 /// 文字的几种叫法，按我们给出、想要的先后。
 pub(crate) const TEXT_MIMES: [&str; 5] = [
     "text/plain;charset=utf-8",
@@ -15,15 +17,18 @@ pub(crate) const FILES_MIME: &str = "text/uri-list";
 /// 图片有好几种格式时先挑它：截图、浏览器复制的图都给。
 pub(crate) const PNG_MIME: &str = "image/png";
 
+/// 别的程序给的一种格式最多收这么大，再大的不收：不能为一次粘贴、一次拖放把内存撑爆。
+pub(crate) const MAX_RECEIVED_BYTES: usize = 64 * 1024 * 1024;
+
 /// 一份东西按某种叫法写成的字节。
 pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
     match (transfer, mime) {
-        (Transfer::Files(files), FILES_MIME) => files
+        (Transfer::Files(files) | Transfer::Links(files), FILES_MIME) => files
             .iter()
             .map(|file| format!("{file}\r\n"))
             .collect::<String>()
             .into_bytes(),
-        (Transfer::Files(files), _) => files.join("\n").into_bytes(),
+        (Transfer::Files(files) | Transfer::Links(files), _) => files.join("\n").into_bytes(),
         (Transfer::Text(text), _) => text.clone().into_bytes(),
         (Transfer::Image { bytes, .. }, _) => bytes.clone(),
         (Transfer::Formats(formats), _) => formats
@@ -38,7 +43,7 @@ pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
 pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
     match transfer {
         Transfer::Text(_) => TEXT_MIMES.map(str::to_owned).to_vec(),
-        Transfer::Files(_) => std::iter::once(FILES_MIME)
+        Transfer::Files(_) | Transfer::Links(_) => std::iter::once(FILES_MIME)
             .chain(TEXT_MIMES)
             .map(str::to_owned)
             .collect(),
@@ -94,10 +99,14 @@ pub(crate) fn is_image(mime: &str) -> bool {
 }
 
 pub(crate) fn offered(mimes: &[String]) -> TransferKinds {
+    let addresses = mimes.iter().any(|mime| mime == FILES_MIME);
     TransferKinds {
         text: mimes.iter().any(|mime| TEXT_MIMES.contains(&mime.as_str())),
-        files: mimes.iter().any(|mime| mime == FILES_MIME),
-        image: mimes.iter().any(|mime| is_image(mime)),
+        files: addresses,
+        links: addresses,
+        image: mimes
+            .iter()
+            .any(|mime| is_image(mime) || is_file_contents(mime)),
     }
 }
 
@@ -106,20 +115,12 @@ pub(crate) fn decode(bytes: Vec<u8>, mime: &str) -> Transfer {
         return Transfer::Image {
             mime: mime.to_owned(),
             bytes,
+            name: None,
         };
     }
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    if mime == FILES_MIME {
-        // uri-list：一行一个，`#` 开头的是注释。
-        let files = text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(str::to_owned)
-            .collect();
-        Transfer::Files(files)
-    } else {
-        Transfer::Text(text)
+    match mime {
+        FILES_MIME => Transfer::Files(addresses(&bytes)),
+        _ => Transfer::Text(String::from_utf8_lossy(&bytes).into_owned()),
     }
 }
 
@@ -131,16 +132,8 @@ mod tests {
         mimes.iter().map(|mime| (*mime).to_owned()).collect()
     }
 
-    const TEXT: TransferKinds = TransferKinds {
-        text: true,
-        files: false,
-        image: false,
-    };
-    const ANYTHING: TransferKinds = TransferKinds {
-        text: true,
-        files: true,
-        image: true,
-    };
+    const TEXT: TransferKinds = TransferKinds::TEXT;
+    const ANYTHING: TransferKinds = TransferKinds::ANYTHING;
 
     #[test]
     fn the_receiver_gets_the_first_kind_it_wants_in_files_image_text_order() {
@@ -173,6 +166,7 @@ mod tests {
         let image = Transfer::Image {
             mime: "image/png".into(),
             bytes: vec![0x89, b'P', b'N', b'G'],
+            name: None,
         };
         assert_eq!(mimes(&image), ["image/png"]);
         assert_eq!(decode(encode(&image, "image/png"), "image/png"), image);

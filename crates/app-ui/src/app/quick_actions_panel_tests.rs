@@ -7,8 +7,8 @@ use crate::actions::type_filter::TypeFilter;
 use crate::actions::{ActionDefinition, ActionId, ActionLibrary, ActionNotice, ActionStep};
 use crate::app::actions::{ActionMessage, ActionSubject};
 use crate::config;
-use crate::context_menu_rows::{file_context_menu_rows, quick_action_rows, MenuRow};
-use crate::model::{ContextMenuState, FileAreaMenuItem, Message};
+use crate::context_menu_rows::{quick_action_rows, MenuRow};
+use crate::model::{FileAreaMenuItem, Message};
 
 fn definition(stem: &str) -> ActionDefinition {
     ActionDefinition {
@@ -53,17 +53,8 @@ fn panel_labels(browser: &mut FileBrowser) -> Vec<String> {
     labels(&quick_action_rows(menu, &browser.user_config.context_menus))
 }
 
-fn right_click_labels(browser: &mut FileBrowser, path: PathBuf) -> Vec<String> {
-    drop(browser.open_entry_context_menu(path, bennu_ui_types::Point::ORIGIN));
-    let Some(ContextMenuState::FileArea(menu)) = &browser.context_menu else {
-        panic!("the file menu is not open");
-    };
-    labels(&file_context_menu_rows(
-        menu,
-        &browser.user_config.context_menus,
-        browser.keyboard_modifiers,
-        browser.user_config.file_grouping,
-    ))
+fn right_click_labels(browser: &FileBrowser) -> Vec<String> {
+    labels(&browser.list_menu_rows(None))
 }
 
 #[test]
@@ -78,7 +69,7 @@ fn the_panel_shows_what_the_right_click_menu_offers_for_the_selection() {
     for (path, offers_extract) in [(archive, true), (notes, false)] {
         browser.select_path(path.clone());
         let panel = panel_labels(&mut browser);
-        let menu = right_click_labels(&mut browser, path.clone());
+        let menu = right_click_labels(&browser);
 
         for label in &panel {
             assert!(
@@ -132,7 +123,7 @@ fn convert_format_is_offered_only_when_the_selection_has_a_file_the_dialog_takes
             browser.tab_mut().selected_paths.insert((*extra).clone());
         }
         let panel = panel_labels(&mut browser);
-        let menu = right_click_labels(&mut browser, selection[0].clone());
+        let menu = right_click_labels(&browser);
         assert_eq!(panel.contains(&convert), offered, "panel for {selection:?}");
         assert_eq!(menu.contains(&convert), offered, "menu for {selection:?}");
     }
@@ -177,10 +168,10 @@ fn an_action_in_the_panel_runs_on_the_selection_like_the_menu() {
     let row = rows.iter().find(|row| row.label == "for-anything").unwrap();
     assert!(matches!(
         row.press_message(),
-        Message::Action(ActionMessage::Invoked {
+        Some(Message::Action(ActionMessage::Invoked {
             subject: ActionSubject::Selection,
             ..
-        })
+        }))
     ));
 }
 
@@ -209,7 +200,7 @@ fn archive_items_fold_under_smart_extract_and_containers_can_be_browsed() {
     for (name, browsable) in [("photos.zip", false), ("tool.deb", true)] {
         let path = directory.path().join(name);
         browser.select_path(path.clone());
-        let menu = right_click_labels(&mut browser, path.clone());
+        let menu = right_click_labels(&browser);
         for label in &doers {
             assert!(menu.contains(label), "{label} missing for {name}");
         }

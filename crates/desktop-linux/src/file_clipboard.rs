@@ -6,13 +6,19 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::wayland_data_device::{
-    SelectionContent, SelectionTarget, WaylandDataDevice, WaylandDataDeviceError, TEXT_MIME_TYPES,
-};
 use crate::FileAccess;
 
 pub const GNOME_COPIED_FILES_MIME: &str = "x-special/gnome-copied-files";
 pub const URI_LIST_MIME: &str = "text/uri-list";
+
+/// 文字的几种叫法，按给出、想要的先后。
+const TEXT_MIME_TYPES: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+    "TEXT",
+    "STRING",
+];
 
 const IMAGE_MIME_EXTENSIONS: [(&str, &str); 5] = [
     ("image/png", "png"),
@@ -72,10 +78,6 @@ impl ClipboardImage {
 
 #[derive(Debug, Error)]
 pub enum FileClipboardError {
-    #[error("the desktop clipboard is not available")]
-    Unavailable,
-    #[error(transparent)]
-    DataDevice(#[from] WaylandDataDeviceError),
     #[error("the clipboard's {mime} is not UTF-8 text: {source}")]
     NotText {
         mime: String,
@@ -162,28 +164,6 @@ pub fn parse_desktop_clipboard(
     Ok(Some(DesktopClipboardContent::Files(selection)))
 }
 
-pub fn write_file_clipboard(
-    device: &WaylandDataDevice,
-    selection: &FileClipboardSelection,
-) -> Result<(), FileClipboardError> {
-    let content = file_clipboard_formats(selection)
-        .into_iter()
-        .fold(SelectionContent::default(), |content, (mime, bytes)| {
-            content.with_format(&mime, bytes)
-        });
-    device.write_selection(SelectionTarget::Clipboard, content)?;
-    Ok(())
-}
-
-/// 把纯文字放进剪贴板（复制路径、校验值；复制文件走 [`write_file_clipboard`]）。
-pub fn write_desktop_clipboard_text(
-    device: &WaylandDataDevice,
-    text: String,
-) -> Result<(), FileClipboardError> {
-    device.write_selection(SelectionTarget::Clipboard, SelectionContent::text(text))?;
-    Ok(())
-}
-
 /// 文件放进剪贴板时给的格式：所有文字格式都是明文路径（终端粘贴出来就是路径），`text/uri-list` 是
 /// 百分号编码的地址（非 UTF-8 文件名也不丢），`x-special/gnome-copied-files` 带着复制还是剪切。
 pub fn file_clipboard_formats(selection: &FileClipboardSelection) -> Vec<(String, Arc<[u8]>)> {
@@ -203,22 +183,6 @@ pub fn file_clipboard_formats(selection: &FileClipboardSelection) -> Vec<(String
         serialize_gnome_copied_files(selection).into_bytes().into(),
     ));
     formats
-}
-
-pub async fn read_desktop_clipboard(
-    device: &WaylandDataDevice,
-) -> Result<Option<DesktopClipboardContent>, FileClipboardError> {
-    let offered = device.selection_formats(SelectionTarget::Clipboard).await?;
-    let Some(mime) = DESKTOP_CLIPBOARD_MIMES
-        .into_iter()
-        .find(|mime| offered.iter().any(|offer| offer == mime))
-    else {
-        return Ok(None);
-    };
-    let bytes = device
-        .read_selection(SelectionTarget::Clipboard, mime)
-        .await?;
-    parse_desktop_clipboard(mime, bytes)
 }
 
 pub fn serialize_gnome_copied_files(selection: &FileClipboardSelection) -> String {

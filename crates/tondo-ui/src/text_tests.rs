@@ -427,7 +427,7 @@ fn text_dragged_in_drops_where_the_pointer_is() {
     harness.send(InputEvent::Dropped {
         x,
         y,
-        transfer: Transfer::Text("c".into()),
+        transfer: Ok(Transfer::Text("c".into())),
         origin: tondo::DragOrigin::OtherApp,
     });
     harness.settle();

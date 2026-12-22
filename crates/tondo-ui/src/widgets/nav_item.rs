@@ -6,7 +6,7 @@ use std::rc::Rc;
 use tondo::accesskit::{Action, Node, Role};
 use tondo::{
     DragOrigin, FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams,
-    TextLine, Transfer,
+    TextLine, TransferKinds,
 };
 
 use super::super::dots::dots;
@@ -15,8 +15,8 @@ use super::super::list::glow::paint_drop_target;
 use super::super::press::{hand, quantize};
 use super::super::ring::progress_ring;
 use super::{
-    ChooseAction, ItemDropAction, ItemTakes, NavMark, Presence, FILES, ICON, ICON_GAP, INSERT_EDGE,
-    INSET,
+    ChooseAction, InsertTakes, ItemDropAction, ItemTakes, NavMark, Presence, ICON, ICON_GAP,
+    INSERT_EDGE, INSET,
 };
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
@@ -43,7 +43,7 @@ pub(super) struct NavItem<S: 'static> {
     pub(super) draggable: bool,
     pub(super) drop: Option<ItemDrop<S>>,
     /// 在能插的那组里：拖着这个说要的东西时，上下边是缝（交给导航插一项），不是放进这一项。
-    pub(super) edges: Option<ItemTakes<S>>,
+    pub(super) edges: Option<InsertTakes<S>>,
     pub(super) state: ItemState,
 }
 
@@ -74,11 +74,12 @@ pub(super) struct ItemDrop<S> {
 }
 
 impl<S: 'static> NavItem<S> {
-    /// 拖着的文件停在上面放不放得进来。
-    fn takes(&self, cx: &EventCx<'_, S>, origin: DragOrigin) -> bool {
-        self.drop
-            .as_ref()
-            .is_some_and(|drop| (drop.takes)(cx.app(), origin))
+    /// 拖着的东西停在 `y`（窗口坐标）时放得进来的哪几种：这一项不接的、停在交给导航插一项的缝里的都没有。
+    fn takes(&self, cx: &EventCx<'_, S>, y: f64, origin: DragOrigin) -> TransferKinds {
+        match &self.drop {
+            Some(drop) if !self.on_edge(cx, y, origin) => (drop.takes)(cx.app(), origin),
+            Some(_) | None => TransferKinds::NONE,
+        }
     }
 
     /// 拖着的停在 `y`（窗口坐标）是在上下边的缝里，交给导航插一项。
@@ -292,8 +293,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             }
             Event::DragOver {
                 y, offered, origin, ..
-            } if offered.files && self.takes(cx, origin) && !self.on_edge(cx, y, origin) => {
-                cx.accept_drop(FILES);
+            } if self.takes(cx, y, origin).any_of(offered) => {
+                cx.accept_drop(self.takes(cx, y, origin));
                 self.light(true, cx);
                 Status::Handled
             }
@@ -303,14 +304,14 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             }
             Event::Drop {
                 y,
-                transfer: Transfer::Files(ref uris),
+                ref transfer,
                 origin,
                 ..
-            } if self.takes(cx, origin) && !self.on_edge(cx, y, origin) => {
+            } if self.takes(cx, y, origin) != TransferKinds::NONE => {
                 self.light(false, cx);
                 let on_drop = Rc::clone(&self.drop.as_ref().expect("放得进才接").on_drop);
-                let uris = uris.clone();
-                cx.update(move |app| on_drop(app, uris, origin));
+                let dropped = transfer.clone();
+                cx.update(move |app| on_drop(app, dropped, origin));
                 Status::Handled
             }
             _ => Status::Ignored,

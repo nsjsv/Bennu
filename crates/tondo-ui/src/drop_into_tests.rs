@@ -29,23 +29,27 @@ impl App for Folder {
         })
         .drop_into(
             |_: &Folder, item, origin| {
-                FOLDERS.contains(&item) && !(origin == DragOrigin::ThisApp && item == DRAGGED)
+                let own = origin == DragOrigin::ThisApp && item == DRAGGED;
+                match FOLDERS.contains(&item) && !own {
+                    true => FILES,
+                    false => TransferKinds::NONE,
+                }
             },
             |app: &mut Folder, item, _, origin| app.dropped.push((Some(item), origin)),
         )
         .on_drag_rest(|app: &mut Folder, item| app.opened.push(item));
-        drop_area(rows, |app: &mut Folder, _, origin| {
-            app.dropped.push((None, origin));
-        })
+        drop_area(
+            rows,
+            |_, _| FILES,
+            |app: &mut Folder, _, origin| {
+                app.dropped.push((None, origin));
+            },
+        )
         .into()
     }
 }
 
-const FILES: TransferKinds = TransferKinds {
-    text: false,
-    files: true,
-    image: false,
-};
+const FILES: TransferKinds = TransferKinds::FILES;
 
 fn middle(row: usize) -> f64 {
     ROW * row as f64 + ROW / 2.0
@@ -64,7 +68,7 @@ fn dropped(harness: &mut Harness<Folder>, row: usize, origin: DragOrigin) {
     harness.send(InputEvent::Dropped {
         x: 40.0,
         y: middle(row),
-        transfer: Transfer::Files(vec!["file:///a".into()]),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
         origin,
     });
     harness.settle();
@@ -123,39 +127,52 @@ impl App for Places {
                 [
                     ("主目录", crate::Icon::Home, "主目录"),
                     ("设备", crate::Icon::Home, "设备"),
+                    ("回收站", crate::Icon::Home, "回收站"),
                 ],
             )
             .drop_into(
-                |_: &Places, place, _| *place == "主目录",
+                |_: &Places, place, _| match *place {
+                    "主目录" => TransferKinds::ANYTHING,
+                    "回收站" => FILES,
+                    _ => TransferKinds::NONE,
+                },
                 |app: &mut Places, place, _, _| app.dropped.push(place),
             )
             .into()
     }
 }
 
-/// 侧栏的一项放得进文件时接住拖着停在上面的文件，放下交给它；放不进的（还没挂上的设备）不接。
+/// 侧栏的每一项只接应用说它收的那几种：文件夹连浏览器里拖来的图片也收，回收站只收文件，还没挂上的设备都不收。
 #[test]
-fn a_sidebar_place_takes_files_only_where_the_app_says_they_fit() {
+fn a_sidebar_place_takes_only_the_kinds_the_app_says_fit() {
     let mut harness = Harness::new(Places::default(), WIDTH, HEIGHT);
     harness.settle();
-    // 第一项在 4 到 44，第二项在 46 到 86（逻辑像素，缩放 1）。
-    let over = |harness: &mut Harness<Places>, y: f64| {
+    // 第一项在 4 到 44，第二项在 46 到 86，第三项在 88 到 128（逻辑像素，缩放 1）。
+    let picture = TransferKinds {
+        image: true,
+        ..TransferKinds::NONE
+    };
+    let over = |harness: &mut Harness<Places>, y: f64, offered: TransferKinds| {
         harness
             .request(InputEvent::DragEntered {
                 x: 60.0,
                 y,
-                offered: FILES,
+                offered,
                 origin: DragOrigin::OtherApp,
             })
             .accept_drop
     };
-    assert_eq!(over(&mut harness, 66.0), None, "设备不接");
+    assert_eq!(over(&mut harness, 66.0, FILES), None, "设备不接");
     harness.send(InputEvent::DragLeft);
-    assert_eq!(over(&mut harness, 24.0), Some(FILES));
+    assert_eq!(over(&mut harness, 108.0, picture), None, "回收站不收图片");
+    assert_eq!(over(&mut harness, 108.0, FILES), Some(FILES));
+    harness.send(InputEvent::DragLeft);
+    let folder = over(&mut harness, 24.0, picture);
+    assert_eq!(folder, Some(TransferKinds::ANYTHING));
     harness.send(InputEvent::Dropped {
         x: 60.0,
         y: 24.0,
-        transfer: Transfer::Files(vec!["file:///a".into()]),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
         origin: DragOrigin::OtherApp,
     });
     harness.settle();
@@ -212,10 +229,18 @@ impl App for Long {
             text(format!("第 {index} 项")).into()
         })
         .drop_into(
-            |_: &Long, item, _| item >= FAR_FOLDERS,
+            |_: &Long, item, _| match item >= FAR_FOLDERS {
+                true => FILES,
+                false => TransferKinds::NONE,
+            },
             |app: &mut Long, item, _, _| app.dropped.push(Some(item)),
         );
-        drop_area(rows, |app: &mut Long, _, _| app.dropped.push(None)).into()
+        drop_area(
+            rows,
+            |_, _| FILES,
+            |app: &mut Long, _, _| app.dropped.push(None),
+        )
+        .into()
     }
 }
 
@@ -238,7 +263,7 @@ fn files_held_at_the_bottom_edge_scroll_the_list_to_folders_below() {
         harness.send(InputEvent::Dropped {
             x: 40.0,
             y: bottom,
-            transfer: Transfer::Files(vec!["file:///a".into()]),
+            transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
             origin: DragOrigin::OtherApp,
         });
         harness.settle();
@@ -290,7 +315,7 @@ impl App for Favorites {
                 |app: &mut Favorites, index, _, _| app.inserted.push(index),
             )
             .drop_into(
-                |_: &Favorites, _, _| true,
+                |_: &Favorites, _, _| FILES,
                 |app: &mut Favorites, place, _, _| app.dropped.push(place),
             )
             .into()
@@ -308,7 +333,7 @@ fn dropped_at<A: App>(harness: &mut Harness<A>, y: f64, origin: DragOrigin) {
     harness.send(InputEvent::Dropped {
         x: 60.0,
         y,
-        transfer: Transfer::Files(vec!["file:///a".into()]),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
         origin,
     });
     harness.settle();

@@ -111,7 +111,11 @@ pub(super) fn strip(
 pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     let browser = &shell.browser;
     if let Some(press) = browser.toolbar_press(item) {
-        return pressable(shell, press);
+        let pressed = pressable(shell, press);
+        return match browser.toolbar_item_drop_target(item) {
+            Some(target) => dropped_into(pressed, target).lit(Corner::Control).into(),
+            None => pressed,
+        };
     }
     match item {
         ToolbarItem::AddressBar => address(shell),
@@ -314,7 +318,7 @@ fn address_path(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
             .on_middle_press(move |shell: &mut MainShell| {
                 shell.dispatch(Message::OpenDirectoryFromMiddleClick(pane, opened.clone()));
             });
-        dropped_into(pressed, FileDropTarget::Directory(segment.target))
+        dropped_into(pressed, FileDropTarget::Directory(segment.target)).into()
     };
     let mut parts: Vec<Element<MainShell>> = Vec::new();
     let mut floors = Vec::new();

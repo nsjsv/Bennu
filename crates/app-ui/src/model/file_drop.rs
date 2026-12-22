@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use super::{BrowserPaneId, FileDropHitTestBounds, SidebarBookmarkDropSlot};
 use bennu_ui_types::Point;
+use tondo::{DragOrigin, TransferKinds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct FileDragGestureId(pub(crate) u64);
@@ -55,6 +56,34 @@ pub(crate) enum FileDropTarget {
     Terminal(crate::terminal_panel::session::SessionId),
     /// 工具栏上能接文件的按钮：当作选中这些文件再按它。按什么键都一样。
     ToolbarButton(crate::shortcuts::ShortcutTarget),
+}
+
+impl FileDropTarget {
+    /// 收 `origin` 拖来的哪几种：别的程序拖来的，文件夹里能存成新文件，什么都收，别的地方只对着现成的文件做事；
+    /// 自己窗口里拖出来的只收文件（编辑器里拖着挪的字碰到文件区不该变成文件）。
+    pub(crate) fn takes(&self, origin: DragOrigin) -> TransferKinds {
+        if origin == DragOrigin::ThisApp {
+            return TransferKinds::FILES;
+        }
+        match self {
+            Self::Directory(_)
+            | Self::Tab(TabFileDropTarget {
+                destination: TabDropDestination::Directory(_),
+                ..
+            }) => TransferKinds::ANYTHING,
+            Self::AdministratorDirectory(_)
+            | Self::Trash
+            | Self::LocalSend
+            | Self::LocalSendDevice(_)
+            | Self::SidebarBookmarkSlot(_)
+            | Self::Tab(TabFileDropTarget {
+                destination: TabDropDestination::Trash,
+                ..
+            })
+            | Self::Terminal(_)
+            | Self::ToolbarButton(_) => TransferKinds::FILES,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

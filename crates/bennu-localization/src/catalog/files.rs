@@ -26,8 +26,16 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Dropped Text", "拖进来的文字"),
     ("Dropped File", "拖进来的文件"),
     (
-        "Dropped content can't be saved into a folder opened as administrator.",
-        "拖进来的内容不能直接存进以管理员身份打开的文件夹。",
+        "What was dropped can't be put here.",
+        "拖进来的东西放不到这里。",
+    ),
+    (
+        "What was dropped is too large to save.",
+        "拖进来的东西太大，存不下来。",
+    ),
+    (
+        "Couldn't read what was dropped: %1",
+        "读不了拖进来的东西：%1",
     ),
     // 以管理员身份打开
     ("Open as Administrator", "以管理员身份打开"),

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tondo::DragOrigin;
+use tondo::{DragOrigin, Transfer};
 
 use super::*;
 use crate::config;
@@ -14,9 +14,11 @@ use crate::app::task_driving_tests::drive;
 fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-    drop(browser.update(Message::FilesDropped(
+    drop(browser.update(Message::Dropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
-        vec!["file:///home/me/a%20b.txt".to_owned()],
+        Ok(Transfer::Files(vec![
+            "file:///home/me/a%20b.txt".to_owned(),
+        ])),
         DragOrigin::OtherApp,
     )));
 
@@ -29,9 +31,11 @@ fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
 fn a_drop_that_is_not_local_files_moves_nothing() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-    drop(browser.update(Message::FilesDropped(
+    drop(browser.update(Message::Dropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
-        vec!["https://example.com/a.txt".to_owned()],
+        Ok(Transfer::Files(vec![
+            "https://example.com/a.txt".to_owned(),
+        ])),
         DragOrigin::OtherApp,
     )));
 
@@ -50,9 +54,9 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let dropped = |file: PathBuf, into: &Path| {
         let uris = desktop_linux::serialize_file_uri_list(&[file]);
-        Message::FilesDropped(
+        Message::Dropped(
             FileDropTarget::Directory(into.to_path_buf()),
-            uris.lines().map(str::to_owned).collect(),
+            Ok(Transfer::Files(uris.lines().map(str::to_owned).collect())),
             DragOrigin::ThisApp,
         )
     };
@@ -170,11 +174,11 @@ fn an_own_drag_of_one_new_folder_becomes_a_favorite_where_it_is_dropped() {
     assert!(makes_favorite(&mut browser, &[0]));
 
     let uris = desktop_linux::serialize_file_uri_list(&[PathBuf::from("/w/a")]);
-    drop(browser.update(Message::FilesDropped(
+    drop(browser.update(Message::Dropped(
         FileDropTarget::SidebarBookmarkSlot(crate::model::SidebarBookmarkDropSlot::Insert {
             index: 0,
         }),
-        uris.lines().map(str::to_owned).collect(),
+        Ok(Transfer::Files(uris.lines().map(str::to_owned).collect())),
         DragOrigin::ThisApp,
     )));
 

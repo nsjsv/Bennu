@@ -33,13 +33,6 @@ const CARET: f32 = 2.0;
 const FLASH: f32 = 0.3;
 const ICON: f32 = 18.0;
 const ICON_GAP: f32 = 10.0;
-/// 粘贴、拖进来时收文字和文件（文件按路径插进去），不收图片。
-const TAKES: TransferKinds = TransferKinds {
-    text: true,
-    files: true,
-    image: false,
-};
-
 type ChangeAction<S> = Rc<dyn Fn(&mut S, String)>;
 type SubmitAction<S> = Rc<dyn Fn(&mut S)>;
 type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
@@ -643,7 +636,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                     self.column = None;
                     self.edited(cx);
                 }
-                cx.paste_primary(TAKES);
+                cx.paste_primary(TransferKinds::TEXT_AND_FILES);
                 Status::Handled
             }
             Event::Key(input) if input.key == Key::Escape => {
@@ -687,15 +680,18 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 self.edited(cx);
                 Status::Handled
             }
-            Event::DragOver { offered, .. } if offered.text || offered.files => {
-                cx.accept_drop(TAKES);
+            Event::DragOver { offered, .. } if TransferKinds::TEXT_AND_FILES.any_of(*offered) => {
+                cx.accept_drop(TransferKinds::TEXT_AND_FILES);
                 Status::Handled
             }
             Event::Drop { x, y, transfer, .. } => {
                 if let Some(byte) = self.hit(cx.bounds(), *x, *y) {
                     self.select_shown(byte, byte);
                 }
-                self.insert_transfer(transfer);
+                // 没收成的没有东西可插。
+                if let Ok(transfer) = transfer {
+                    self.insert_transfer(transfer);
+                }
                 cx.request_focus();
                 self.edited(cx);
                 Status::Handled

@@ -22,7 +22,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_smart_folder(&mut self, query: &str) -> Task<Message> {
-        self.context_menu = None;
         match crate::super_box::read_find_query(query) {
             Ok(found) => self.open_search_with(found.terms, found.filters),
             // 存下以后筛选的写法变了：说明，不打开。
@@ -34,7 +33,6 @@ impl FileBrowser {
     }
 
     pub(super) fn remove_smart_folder(&mut self, query: &str) -> Task<Message> {
-        self.context_menu = None;
         self.user_config
             .smart_folders
             .retain(|saved| saved != query);

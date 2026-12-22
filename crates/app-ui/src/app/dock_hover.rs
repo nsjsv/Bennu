@@ -76,7 +76,6 @@ impl FileBrowser {
                 }
             }
             DockHoverMessage::ShowHoveredItemToggled => {
-                self.context_menu = None;
                 self.user_config.dock_shows_hovered_item =
                     !self.user_config.dock_shows_hovered_item;
                 return self.persist_user_preferences_command();

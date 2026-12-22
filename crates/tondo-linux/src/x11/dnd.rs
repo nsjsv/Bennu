@@ -2,7 +2,9 @@
 //! 按剪贴板那样读数据（[`super::clipboard`]），读完回「完事」。拖出去：占住 `XdndSelection`、抓住指针，指针
 //! 挪动时找它底下认 XDND 的窗口给它发消息，松开时发放下；跟着指针的图不接输入，找窗口时穿过它。
 
-use tondo::{Drag, DragImage, DragOrigin, InputEvent, Transfer, TransferKinds, WindowId};
+use tondo::{
+    Drag, DragImage, DragOrigin, DropFailure, InputEvent, Transfer, TransferKinds, WindowId,
+};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::shape::{self, ConnectionExt as _};
@@ -14,8 +16,9 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::client::Client;
-use super::clipboard::Purpose;
+use super::clipboard::{Purpose, Stage};
 use super::present::Image;
+use crate::drop_reading::{DropReading, DropStep};
 use crate::transfer::{mimes, offered};
 
 const XDND_VERSION: u32 = 5;
@@ -26,12 +29,21 @@ pub(crate) struct Dnd {
     outgoing: Option<Outgoing>,
 }
 
-/// 拖进来的：给了哪几种、停在我们哪个窗口的哪、应用说能放的话要哪几种（拖的那边每条消息都带着）。
+/// 拖进来的：给了哪几种格式、停在我们哪个窗口的哪、应用说能放的话要哪几种（拖的那边每条消息都带着）。
 struct Incoming {
-    offered: TransferKinds,
+    given: Vec<String>,
     window: Option<WindowId>,
     at: (f64, f64),
     wanted: Option<TransferKinds>,
+}
+
+/// 放下了、正在读的一次拖放。
+pub(crate) struct Dropped {
+    window: WindowId,
+    at: (f64, f64),
+    source: XWindow,
+    origin: DragOrigin,
+    reading: DropReading,
 }
 
 /// 拖出去的：东西、现在停在谁上面（它认的 XDND 版本）、对方说能不能放、跟着指针的图。
@@ -56,14 +68,6 @@ impl Dnd {
             Some(_) => DragOrigin::ThisApp,
             None => DragOrigin::OtherApp,
         }
-    }
-
-    /// 拖进来的东西应用要哪几种（放下时按它挑格式）。
-    pub(crate) fn wanted(&self) -> TransferKinds {
-        self.incoming
-            .as_ref()
-            .and_then(|incoming| incoming.wanted)
-            .unwrap_or_default()
     }
 
     /// 正在拖出去的（别人放下时来要）。
@@ -101,12 +105,12 @@ impl Client {
                     .filter(|atom| *atom != 0)
                     .collect(),
             };
-            let names: Vec<String> = listed
+            let given = listed
                 .into_iter()
                 .filter_map(|atom| self.clipboard.name(&self.conn, atom).ok())
                 .collect();
             self.dnd.incoming = Some(Incoming {
-                offered: offered(&names),
+                given,
                 window: None,
                 at: (0.0, 0.0),
                 wanted: None,
@@ -118,23 +122,74 @@ impl Client {
             self.dispatch_input(window, InputEvent::DragLeft);
         } else if type_ == atoms.XdndDrop {
             self.last_time = data[2];
-            let at = self.dnd.incoming.as_ref().map(|incoming| incoming.at);
-            match (self.dnd.wanted(), at) {
-                (wanted, Some(at)) if wanted != TransferKinds::default() => {
-                    let purpose = Purpose::Drop {
+            let incoming = self.dnd.incoming.take();
+            let reading = incoming.and_then(|incoming| {
+                let (reading, mime) = DropReading::start(&incoming.given, incoming.wanted?)?;
+                Some((incoming.at, reading, mime))
+            });
+            match reading {
+                Some((at, reading, mime)) => {
+                    let dropped = Dropped {
                         window,
                         at,
                         source,
                         origin: self.dnd.origin(),
+                        reading,
                     };
-                    self.start_read(atoms.XdndSelection, atoms.XdndSelection, purpose);
+                    self.read_dropped(dropped, mime);
                 }
-                _ => {
+                None => {
                     self.dispatch_input(window, InputEvent::DragLeft);
-                    self.drop_finished(window, source);
+                    self.drop_finished(window, source, false);
                 }
             }
         }
+    }
+
+    /// 读放下的东西的 `mime` 这一种。
+    fn read_dropped(&mut self, dropped: Dropped, mime: String) {
+        let selection = self.atoms.XdndSelection;
+        self.start_read(
+            selection,
+            selection,
+            Purpose::Drop(dropped),
+            Stage::Data(mime),
+        );
+    }
+
+    /// 放下的东西读到了 `mime` 这一种：照读法接着读下一种，或者交给应用，再告诉拖的那边完事了。
+    pub(crate) fn dropped_format_read(
+        &mut self,
+        mut dropped: Dropped,
+        mime: &str,
+        read: Result<Vec<u8>, DropFailure>,
+    ) {
+        let step = match read {
+            Ok(bytes) => dropped.reading.accept(mime, bytes),
+            Err(failed) => DropStep::Finished(Err(failed)),
+        };
+        let transfer = match step {
+            DropStep::Read(next) => return self.read_dropped(dropped, next),
+            DropStep::Finished(transfer) => transfer,
+        };
+        let Dropped {
+            window,
+            at: (x, y),
+            source,
+            origin,
+            ..
+        } = dropped;
+        let taken = transfer.is_ok();
+        self.dispatch_input(
+            window,
+            InputEvent::Dropped {
+                x,
+                y,
+                transfer,
+                origin,
+            },
+        );
+        self.drop_finished(window, source, taken);
     }
 
     /// 拖着的停在屏幕上的这一点：换成窗口里的，问应用能不能放，回给拖的那边。
@@ -167,7 +222,7 @@ impl Client {
             true => InputEvent::DragEntered {
                 x,
                 y,
-                offered: incoming.offered,
+                offered: offered(&incoming.given),
                 origin,
             },
             false => InputEvent::DragMoved { x, y },
@@ -191,10 +246,8 @@ impl Client {
         );
     }
 
-    /// 放下的东西读完了（或者读不成）：告诉拖的那边完事了。
-    pub(crate) fn drop_finished(&mut self, window: WindowId, source: XWindow) {
-        let accepted = self.dnd.wanted() != TransferKinds::default();
-        self.dnd.incoming = None;
+    /// 告诉拖的那边完事了，东西收没收下。
+    fn drop_finished(&mut self, window: WindowId, source: XWindow, accepted: bool) {
         let Some(index) = self.index_of(window) else {
             return;
         };

@@ -509,7 +509,11 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
                 crate::text("文件区")
                     .width(crate::fill())
                     .height(crate::fill()),
-                |app: &mut Folder, uris: Vec<String>, origin| {
+                |_: &Folder, _| tondo::TransferKinds::FILES,
+                |app: &mut Folder, dropped, origin| {
+                    let Ok(tondo::Transfer::Files(uris)) = dropped else {
+                        unreachable!("只收文件");
+                    };
                     app.dropped
                         .extend(uris.into_iter().map(|uri| (uri, origin)));
                 },
@@ -522,7 +526,7 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
     let offered = |files: bool| tondo::TransferKinds {
         text: !files,
         files,
-        image: false,
+        ..tondo::TransferKinds::NONE
     };
     let accepted = |harness: &mut Harness<Folder>, files: bool| {
         harness
@@ -540,7 +544,7 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
     harness.send(InputEvent::Dropped {
         x: 50.0,
         y: 50.0,
-        transfer: tondo::Transfer::Files(vec!["file:///a".into()]),
+        transfer: Ok(tondo::Transfer::Files(vec!["file:///a".into()])),
         origin: tondo::DragOrigin::ThisApp,
     });
     harness.settle();

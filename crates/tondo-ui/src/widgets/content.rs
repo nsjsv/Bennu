@@ -55,7 +55,7 @@ mod tests {
                 with_pointer(PointerShape::Text, content).into()
             }),
             ("放文件", |content| {
-                drop_area(content, |_, _, _| {}).into()
+                drop_area(content, |_, _| tondo::TransferKinds::NONE, |_, _, _| {}).into()
             }),
             ("能点的", |content| item(content).into()),
             ("拖窗口", |content| drag_window(content).into()),

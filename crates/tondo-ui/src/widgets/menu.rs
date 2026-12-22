@@ -3,14 +3,15 @@
 //! 划过去不被路过的行抢走），不是往那边走就马上换；键盘上下选、回车点、右键进子菜单、左键退出来。
 //! 行比能占的高度多时在菜单里滚；滚轮只滚菜单，不交给后面的窗口。
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::accesskit::{self, Node, Role, Toggled};
-use tondo::{FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextLine};
+use tondo::{FontWeight, Key, KeyInput, Painter, PointerButton, PointerShape, Rect, TextLine};
 
 use super::appear::{Appear, Appearance};
 use super::icon::{draw_icon, Icon};
-use super::menu_item::{Action, MenuItem};
+use super::menu_item::{Action, Leading, Mark, MenuItem};
 use super::press::hand;
 use super::scroller::{Scroller, GUTTER};
 use super::type_ahead::TypeAhead;
@@ -33,6 +34,10 @@ const ICON: f32 = 18.0;
 const ICON_GAP: f32 = 10.0;
 /// 右边的勾、子菜单箭头占多宽。
 const TRAILING: f32 = 30.0;
+/// 名字和右边的快捷键之间至少空多少。
+const SHORTCUT_GAP: f32 = 28.0;
+/// 标签颜色的小圆点多大。
+const DOT: f32 = 10.0;
 const SHADOW_SIGMA: f32 = 12.0;
 const SHADOW_OFFSET: f32 = 4.0;
 /// 出来时从锚点那边滑多远（逻辑像素）。
@@ -47,6 +52,9 @@ const OPTIONS_TALLEST: f32 = 400.0;
 const LAUNCH_DOT: f32 = 16.0;
 /// 滚轮一格滚三行。
 const WHEEL_STEP: f64 = 3.0 * ITEM_HEIGHT as f64;
+
+/// 菜单里这一下当哪个键用；`None` 是照键本来的意思。
+pub(super) type MenuKeys<S> = Rc<dyn Fn(&S, &KeyInput) -> Option<Key>>;
 
 /// 一块菜单（挂在打开它的控件下面）。
 pub(crate) struct MenuPanel<S: 'static> {
@@ -64,7 +72,9 @@ pub(crate) struct MenuPanel<S: 'static> {
     pointer: Option<(f64, f64)>,
     /// 子菜单是键盘打开的：进去时先高亮第一行。
     keyboard: bool,
-    shaped: Option<(f32, Vec<TextLine>)>,
+    /// 应用另外定的键（[`super::context_menu::ContextMenu::keys`]），子菜单里也一样。
+    keys: Option<MenuKeys<S>>,
+    shaped: Option<(f32, Vec<RowText>)>,
     /// 上次排出来多宽（逻辑像素）：子菜单锚在整行上。
     width: f32,
     appear: Appear,
@@ -98,16 +108,34 @@ pub(crate) struct MenuPanel<S: 'static> {
     launch: Option<(f64, f64)>,
 }
 
+/// 一行里排好的字：名字、快捷键。
+struct RowText {
+    label: TextLine,
+    shortcut: Option<TextLine>,
+}
+
 /// 新开的一块菜单。`first_active` 是键盘打开的：先高亮第一行能点的。
 pub(crate) fn menu_panel<S: 'static>(
     items: Vec<MenuItem<S>>,
     anchor: Anchor,
     first_active: bool,
 ) -> Element<S> {
+    keyed_menu_panel(items, anchor, first_active, None)
+}
+
+/// 同 [`menu_panel`]，`keys` 是应用另外定的键。
+pub(super) fn keyed_menu_panel<S: 'static>(
+    items: Vec<MenuItem<S>>,
+    anchor: Anchor,
+    first_active: bool,
+    keys: Option<MenuKeys<S>>,
+) -> Element<S> {
     let active = first_active
         .then(|| items.iter().position(MenuItem::enabled))
         .flatten();
-    Element::new(panel(items, anchor, active, f32::INFINITY))
+    let mut panel = panel(items, anchor, active, f32::INFINITY);
+    panel.keys = keys;
+    Element::new(panel)
 }
 
 /// 下拉框的选项：最高 [`OPTIONS_TALLEST`]；打开时高亮选着的那项，键盘从它往上下选。指针点开的（`launch` 是按下的
@@ -117,7 +145,7 @@ pub(crate) fn options_panel<S: 'static>(
     anchor: Anchor,
     launch: Option<(f64, f64)>,
 ) -> Element<S> {
-    let active = items.iter().position(|item| item.checked);
+    let active = items.iter().position(|item| item.mark == Some(Mark::Check));
     let mut panel = panel(items, anchor, active, OPTIONS_TALLEST);
     panel.launch = launch;
     Element::new(panel)
@@ -140,6 +168,7 @@ fn panel<S: 'static>(
         hovered: false,
         pointer: None,
         keyboard: false,
+        keys: None,
         shaped: None,
         width: MIN_WIDTH,
         appear,
@@ -227,22 +256,40 @@ impl<S: 'static> MenuPanel<S> {
             .find(|index| self.items[*index].enabled())
     }
 
-    /// 点了第 `index` 行：有子菜单就打开，能点的做完收起所有菜单。
-    fn activate(&mut self, index: usize, keyboard: bool, cx: &mut EventCx<'_, S>) {
-        let item = &self.items[index];
-        if !item.submenu.is_empty() {
-            self.open_submenu(Some(index), keyboard, cx);
-        } else if let Some(action) = item.action.clone() {
-            match action {
-                Action::App(action) => cx.update(|app| action(app)),
-                Action::Owner(command) => cx.command_owner(command),
+    /// 点了第 `index` 行：做它的事（要勾上、去掉的菜单留着，别的收起所有菜单）；没有自己的事的打开子菜单。
+    fn press(&mut self, index: usize, cx: &mut EventCx<'_, S>) {
+        match self.items[index].action.clone() {
+            Some(Action::App(action)) => {
+                cx.update(|app| action(app));
+                cx.close_menus();
             }
-            cx.close_menus();
+            Some(Action::Toggle(action)) => cx.update(|app| action(app)),
+            Some(Action::Owner(command)) => {
+                cx.command_owner(command);
+                cx.close_menus();
+            }
+            None => self.open_submenu(Some(index), false, cx),
         }
     }
 
+    /// 在第 `index` 行上按了回车：有子菜单就进去，没有就和点它一样。
+    fn enter(&mut self, index: usize, cx: &mut EventCx<'_, S>) {
+        match self.items[index].submenu.is_empty() {
+            true => self.press(index, cx),
+            false => self.open_submenu(Some(index), true, cx),
+        }
+    }
+
+    /// 这一下是哪个键：应用另外定了的照它的。
+    fn key_meant(&self, input: &KeyInput, cx: &EventCx<'_, S>) -> Key {
+        self.keys
+            .as_ref()
+            .and_then(|keys| keys(cx.app(), input))
+            .unwrap_or(input.key)
+    }
+
     /// 按键打出了字（没按着 Ctrl、Alt）：交给直接打字找，找到就高亮、滚到看得见。返回是不是当成了打字。
-    fn typed_search(&mut self, input: &tondo::KeyInput, cx: &mut EventCx<'_, S>) -> bool {
+    fn typed_search(&mut self, input: &KeyInput, cx: &mut EventCx<'_, S>) -> bool {
         let Some(text) = input.text.as_deref() else {
             return false;
         };
@@ -328,15 +375,22 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 if item.separator {
                     return Node::new(Role::Splitter);
                 }
-                let mut node = match item.checked {
-                    true => {
+                let toggled = item.mark.map(|mark| match mark {
+                    Mark::Check => Toggled::True,
+                    Mark::Dash => Toggled::Mixed,
+                });
+                let mut node = match toggled {
+                    Some(toggled) => {
                         let mut node = Node::new(Role::MenuItemCheckBox);
-                        node.set_toggled(Toggled::True);
+                        node.set_toggled(toggled);
                         node
                     }
-                    false => Node::new(Role::MenuItem),
+                    None => Node::new(Role::MenuItem),
                 };
                 node.set_label(item.label.as_str());
+                if let Some(keys) = &item.shortcut {
+                    node.set_keyboard_shortcut(keys.as_str());
+                }
                 if !item.submenu.is_empty() {
                     node.set_expanded(self.open == Some(index));
                 }
@@ -369,6 +423,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         self.items = incoming.items;
         self.anchor = incoming.anchor;
         self.tallest = incoming.tallest;
+        self.keys = incoming.keys;
         change
     }
 
@@ -393,17 +448,31 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             .as_ref()
             .is_none_or(|(shaped_at, _)| *shaped_at != size)
         {
+            let small = cx.font_px(cx.theme().text.caption);
             let text = cx.text();
             let lines = self
                 .items
                 .iter()
-                .map(|item| text.line(&item.label, size, FontWeight::Regular))
+                .map(|item| RowText {
+                    label: text.line(&item.label, size, FontWeight::Regular),
+                    shortcut: item
+                        .shortcut
+                        .as_ref()
+                        .map(|keys| text.line(keys, small, FontWeight::Regular)),
+                })
                 .collect();
             self.shaped = Some((size, lines));
         }
         let (_, lines) = self.shaped.as_ref().expect("刚排好");
-        let widest = lines.iter().map(TextLine::width).fold(0.0, f32::max).ceil();
-        let icons = self.items.iter().any(|item| item.icon.is_some());
+        let widest = lines
+            .iter()
+            .map(|line| {
+                let keys = line.shortcut.as_ref();
+                line.label.width() + keys.map_or(0.0, |keys| cx.px(SHORTCUT_GAP) + keys.width())
+            })
+            .fold(0.0, f32::max)
+            .ceil();
+        let icons = self.items.iter().any(|item| item.leading.is_some());
         let leading = TEXT_INSET + if icons { ICON + ICON_GAP } else { 0.0 };
         let rows = self.row_top(self.items.len());
         let height = (2.0 * PADDING + rows)
@@ -419,7 +488,11 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         self.size = (own.width.round() as i32, own.height.round() as i32);
         let viewport = f64::from(own.height / scale - 2.0 * PADDING);
         if std::mem::take(&mut self.fresh) {
-            if let Some(index) = self.items.iter().position(|item| item.checked) {
+            if let Some(index) = self
+                .items
+                .iter()
+                .position(|item| item.mark == Some(Mark::Check))
+            {
                 let middle = self.row_top(index) + Self::row_height(&self.items[index]) / 2.0;
                 self.scroller.hold(f64::from(middle) - viewport / 2.0);
             }
@@ -500,7 +573,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         let Some((_, lines)) = &self.shaped else {
             return;
         };
-        let icons = self.items.iter().any(|item| item.icon.is_some());
+        let icons = self.items.iter().any(|item| item.leading.is_some());
         let px = |logical: f32| (logical * cx.scale).round() as i32;
         // 滚到一半的行在上下内边距那里切齐；滚出去的不画（几百个字体的列表也只画露出来的十来行）。
         let visible = self.viewport(cx.scale).translate(bounds.x, bounds.y);
@@ -540,33 +613,52 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             let mut x = row.x + px(TEXT_INSET);
             let icon = px(ICON);
             let icon_frame = |x: i32| Rect::new(x, row.y + (row.height - icon) / 2, icon, icon);
-            if let Some(glyph) = &item.icon {
-                draw_icon(
+            match &item.leading {
+                Some(Leading::Icon(glyph)) => draw_icon(
                     painter,
                     glyph,
                     icon_frame(x),
                     palette.muted.with_alpha(alpha),
-                );
+                ),
+                Some(Leading::Dot(dot)) => {
+                    let color = dot.color(palette);
+                    let center = (
+                        x as f32 + icon as f32 / 2.0,
+                        row.y as f32 + row.height as f32 / 2.0,
+                    );
+                    let radius = cx.px(DOT / 2.0);
+                    painter.fill_circle(center, radius, color.with_alpha(color.a * alpha));
+                }
+                None => {}
             }
             if icons {
                 x += px(ICON + ICON_GAP);
             }
-            let y = row.y + ((row.height as f32 - line.height()) / 2.0).round() as i32;
-            line.draw(painter, cx.text, x, y, ink.with_alpha(alpha));
-            let trailing = icon_frame(row.right() - px(8.0) - icon);
-            if !item.submenu.is_empty() {
-                draw_icon(
+            let middle = |line: &TextLine| {
+                row.y + ((row.height as f32 - line.height()) / 2.0).round() as i32
+            };
+            let (label, y) = (&line.label, middle(&line.label));
+            label.draw(painter, cx.text, x, y, ink.with_alpha(alpha));
+            let trailing = match (item.submenu.is_empty(), item.mark) {
+                (false, _) => Some((Icon::ChevronRight, palette.muted)),
+                (true, Some(Mark::Check)) => Some((Icon::Check, palette.accent)),
+                (true, Some(Mark::Dash)) => Some((Icon::Minimize, palette.accent)),
+                (true, None) => None,
+            };
+            let mut right = row.right() - px(TEXT_INSET);
+            if let Some((glyph, color)) = trailing {
+                let frame = icon_frame(row.right() - px(8.0) - icon);
+                draw_icon(painter, &glyph, frame, color.with_alpha(alpha));
+                right = frame.x - px(4.0);
+            }
+            if let Some(keys) = &line.shortcut {
+                let x = right - keys.width().ceil() as i32;
+                keys.draw(
                     painter,
-                    &Icon::ChevronRight,
-                    trailing,
+                    cx.text,
+                    x,
+                    middle(keys),
                     palette.muted.with_alpha(alpha),
-                );
-            } else if item.checked {
-                draw_icon(
-                    painter,
-                    &Icon::Check,
-                    trailing,
-                    palette.accent.with_alpha(alpha),
                 );
             }
         }
@@ -590,7 +682,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         match event {
             Event::Activate(Pressed::Part(index)) => {
                 if self.items.get(*index).is_some_and(MenuItem::enabled) {
-                    self.activate(*index, true, cx);
+                    self.press(*index, cx);
                 }
                 Status::Handled
             }
@@ -640,24 +732,24 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     .row_under(local(*x, *y), scale)
                     .filter(|index| self.items[*index].enabled())
                 {
-                    self.activate(index, false, cx);
+                    self.press(index, cx);
                 }
                 Status::Handled
             }
             Event::PointerPressed { .. } | Event::PointerReleased { .. } => Status::Handled,
             // 菜单是自己一块面，盖在窗口上：滚不动（放得下）也不往后交，后面的内容不跟着滚。
             Event::Scroll { .. } => Status::Handled,
-            Event::Key(input) => match input.key {
-                Key::Down | Key::Up => {
-                    let next = self.step(input.key == Key::Down);
+            Event::Key(input) => match self.key_meant(input, cx) {
+                key @ (Key::Down | Key::Up) => {
+                    let next = self.step(key == Key::Down);
                     self.highlight(next, cx);
                     self.reveal(next);
                     Status::Handled
                 }
                 // Home、End 到头一项、最后一项（跳过灰掉的）。
-                Key::Home | Key::End => {
+                key @ (Key::Home | Key::End) => {
                     let enabled = |index: &usize| self.items[*index].enabled();
-                    let next = match input.key {
+                    let next = match key {
                         Key::Home => (0..self.items.len()).find(enabled),
                         _ => (0..self.items.len()).rev().find(enabled),
                     };
@@ -684,7 +776,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 // 空格和回车一样按下高亮的那一项。
                 _ if input.key == Key::Enter || input.text.as_deref() == Some(" ") => {
                     if let Some(index) = self.active {
-                        self.activate(index, true, cx);
+                        self.enter(index, cx);
                     }
                     Status::Handled
                 }

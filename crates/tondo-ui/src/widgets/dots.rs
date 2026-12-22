@@ -44,12 +44,8 @@ impl<S: 'static> Widget<S> for Dots {
         let radius = cx.px(SIZE / 2.0);
         let y = bounds.y as f32 + bounds.height as f32 / 2.0;
         for (index, dot) in self.dots.iter().enumerate() {
-            let color = match dot {
-                Dot::Hue(hue) => palette.tag(*hue),
-                Dot::Gray => palette.tag_gray(),
-            };
             let x = bounds.x as f32 + radius + cx.px(STEP * index as f32);
-            painter.fill_circle((x, y), radius, color);
+            painter.fill_circle((x, y), radius, dot.color(palette));
         }
     }
 }

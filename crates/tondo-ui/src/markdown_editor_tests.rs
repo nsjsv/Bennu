@@ -769,7 +769,7 @@ fn dragging_selected_text_out_of_the_window_hands_its_source_to_drag_and_drop() 
     harness.send(InputEvent::Dropped {
         x: 17.0,
         y: inside.1,
-        transfer: Transfer::Text("**two**".into()),
+        transfer: Ok(Transfer::Text("**two**".into())),
         origin: tondo::DragOrigin::OtherApp,
     });
     harness.settle();

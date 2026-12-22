@@ -52,7 +52,6 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             AdminFolderMessage::Opened(directory) => {
-                self.context_menu = None;
                 self.admin_open_prompt = None;
                 self.open_as_administrator(directory, NavigationMode::RecordHistory)
             }
@@ -98,7 +97,6 @@ impl FileBrowser {
         directory: PathBuf,
         reason: ReadFailureReason,
     ) {
-        self.context_menu = None;
         self.admin_open_prompt = Some(AdminOpenPrompt { directory, reason });
     }
 

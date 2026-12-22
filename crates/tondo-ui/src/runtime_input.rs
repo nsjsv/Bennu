@@ -13,11 +13,7 @@ use crate::{App, ClipboardRead};
 impl<A: App> Pane<A> {
     /// 应用要读剪贴板里的字：和控件要读一样交给平台，读到了交给应用（[`App::pasted`]）。
     pub(super) fn read_for_app(&mut self, read: ClipboardRead) {
-        let text = Some(TransferKinds {
-            text: true,
-            files: false,
-            image: false,
-        });
+        let text = Some(TransferKinds::TEXT);
         match read {
             ClipboardRead::Clipboard => self.requests.paste = text,
             ClipboardRead::Primary => self.requests.paste_primary = text,
@@ -192,7 +188,10 @@ impl<A: App> Pane<A> {
                 self.app_reads = false;
                 let text = match transfer {
                     Transfer::Text(text) => Some(text),
-                    Transfer::Files(_) | Transfer::Image { .. } | Transfer::Formats(_) => None,
+                    Transfer::Files(_)
+                    | Transfer::Links(_)
+                    | Transfer::Image { .. }
+                    | Transfer::Formats(_) => None,
                 };
                 common.app.pasted(self.id, text);
                 common.view_stale = true;

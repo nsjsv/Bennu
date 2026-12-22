@@ -162,7 +162,6 @@ impl FileBrowser {
         if self.super_box.take().is_some() {
             return Task::none();
         }
-        self.context_menu = None;
         let commit_rename = self.commit_rename_if_active();
         let _ = self.cancel_address_editing();
         let entries = self.super_box_entries();

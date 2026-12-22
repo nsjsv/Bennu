@@ -96,7 +96,6 @@ impl FileBrowser {
     /// Shift+新建文件夹入口：打开弹窗。目标目录下的选中项作为
     /// 「建完移入」候选（与「用选中项新建文件夹」同一收纳语义）。
     pub(super) fn open_advanced_new_folder(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         // 新建要落在当前文件夹里：回收站和搜索结果都不是文件夹。
         if self.tab().current_directory().is_none() {
             return Task::none();

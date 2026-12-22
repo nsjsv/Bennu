@@ -631,7 +631,6 @@ impl FileBrowser {
     /// 传输弹窗（接收确认、收到的文字）要盖在主窗口上：先清掉主窗口同层的输入状态
     /// （菜单、拖拽、框选、地址栏编辑），进行中的重命名照常提交。
     fn prepare_transfer_modal(&mut self) -> crate::task::Task<Message> {
-        self.context_menu = None;
         self.open_with = None;
         self.operation_queue.close_panel();
         self.cancel_file_drag_interaction();

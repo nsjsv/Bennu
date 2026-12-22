@@ -399,7 +399,6 @@ impl FileBrowser {
                 }
             }
             TerminalPanelMessage::SelectAllRequested => {
-                self.context_menu = None;
                 if let Some(text) = self
                     .terminal_panel
                     .active_tab()
@@ -409,7 +408,6 @@ impl FileBrowser {
                 }
             }
             TerminalPanelMessage::ClearRequested => {
-                self.context_menu = None;
                 if let Some(tab) = self.terminal_panel.active_tab() {
                     tab.session.emulator.clear_history();
                     // shell 清屏重画提示符，全屏程序重画自己；不打断正在跑的程序。
@@ -441,7 +439,6 @@ impl FileBrowser {
                 self.terminal_panel.search = None;
             }
             TerminalPanelMessage::CopySelectionRequested => {
-                self.context_menu = None;
                 if let Some(active_tab) = self.terminal_panel.active_tab() {
                     if let Some(text) = active_tab.session.emulator.selection_string() {
                         return Task::write_clipboard(ClipboardTarget::Standard, text);

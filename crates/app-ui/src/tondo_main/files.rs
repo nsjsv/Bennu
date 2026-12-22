@@ -9,16 +9,17 @@ use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
-use tondo::{DragOrigin, Transfer};
+use tondo::{DragOrigin, Transfer, TransferKinds};
 use tondo_ui::{
-    button, column, container, context_menu, details, drop_area, fill, grid, layers, menu_item,
-    progress_ring, row, space, text, text_input, Align, Column, Corner, Element, List, MenuItem,
+    button, column, container, details, drop_area, fill, grid, layers, menu_item, progress_ring,
+    row, space, text, text_input, Align, Column, Corner, DropArea, Element, List, MenuItem,
     Selection, SortOrder, TextSize, Tone,
 };
 
+use super::menu::with_file_menu;
 use super::search_bar::search_bar;
 use super::search_rows;
-use super::{entry_marks, menu, MainShell};
+use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
 use crate::app::FileBrowser;
@@ -55,7 +56,7 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         let note = notice(vec![empty_location(&tab.location).into_text()]);
         return match &tab.location {
             BrowserLocation::Directory(directory) => {
-                dropped_into(note, FileDropTarget::Directory(directory.clone()))
+                dropped_into(note, FileDropTarget::Directory(directory.clone())).into()
             }
             BrowserLocation::Trash
             | BrowserLocation::Search(_)
@@ -78,18 +79,18 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         std::mem::discriminant(&tab.location),
         tab.location.directory().map(Path::to_path_buf),
     );
-    let area: Element<MainShell> =
-        context_menu(list, menu::file_menu(tab.current_directory())).into();
-    // 文件能放进这里：真实的文件夹，或者回收站（扔进去）。搜索结果、网络位置不是放东西的地方。
+    let area: Element<MainShell> = with_file_menu(list, tab.current_directory());
+    // 文件能放进这里：真实的文件夹、以管理员身份看着的，或者回收站（扔进去）。搜索结果、网络位置不是放东西的地方。
     let target = match &tab.location {
         BrowserLocation::Directory(directory) => Some(FileDropTarget::Directory(directory.clone())),
         BrowserLocation::Trash => Some(FileDropTarget::Trash),
-        BrowserLocation::Search(_)
-        | BrowserLocation::Network(_)
-        | BrowserLocation::Administrator(_) => None,
+        BrowserLocation::Administrator(directory) => {
+            Some(FileDropTarget::AdministratorDirectory(directory.clone()))
+        }
+        BrowserLocation::Search(_) | BrowserLocation::Network(_) => None,
     };
     let area = match target {
-        Some(target) => dropped_into(area, target),
+        Some(target) => dropped_into(area, target).into(),
         None => area,
     };
     let area = area.key(place);
@@ -217,12 +218,14 @@ pub(super) fn drops_into_folders(
     let (dropped_into, rested_on) = (Rc::clone(&folder_of), Rc::clone(&folder_of));
     list.drop_into(
         move |shell: &MainShell, item, origin| {
-            folder_of(shell, item).is_some_and(|folder| folder_takes(shell, &folder, origin))
+            folder_of(shell, item).map_or(TransferKinds::NONE, |folder| {
+                folder_takes(shell, folder, origin)
+            })
         },
-        move |shell: &mut MainShell, item, uris, origin| {
+        move |shell: &mut MainShell, item, content, origin| {
             let folder = dropped_into(shell, item).expect("放下的是接了的那一项");
             let target = FileDropTarget::Directory(folder);
-            shell.dispatch(Message::FilesDropped(target, uris, origin));
+            shell.dispatch(Message::Dropped(target, content, origin));
         },
     )
     .on_drag_rest(move |shell: &mut MainShell, item| {
@@ -254,13 +257,16 @@ pub(super) fn follows_hover(
     })
 }
 
-/// 拖着的文件放不放得进 `folder`：别的程序拖来的都放得进；自己拖着的放不进它们自己、它们里面、它们原来就在的
-/// 那个文件夹。
-pub(super) fn folder_takes(shell: &MainShell, folder: &Path, origin: DragOrigin) -> bool {
-    match origin {
-        DragOrigin::ThisApp => shell.browser.own_drag_fits_into(folder),
-        DragOrigin::OtherApp => true,
+/// `folder` 收 `origin` 拖来的哪几种：自己拖着的文件放不进它们自己、它们里面、它们原来就在的那个文件夹。
+pub(super) fn folder_takes(
+    shell: &MainShell,
+    folder: PathBuf,
+    origin: DragOrigin,
+) -> TransferKinds {
+    if origin == DragOrigin::ThisApp && !shell.browser.own_drag_fits_into(&folder) {
+        return TransferKinds::NONE;
     }
+    FileDropTarget::Directory(folder).takes(origin)
 }
 
 /// 条目是文件夹（链到文件夹的也算）时是它的路径。
@@ -268,8 +274,8 @@ pub(super) fn folder(entry: &DirectoryEntry) -> Option<PathBuf> {
     (entry.followed_kind() == FileKind::Directory).then(|| entry.path().to_path_buf())
 }
 
-/// 列表里的文件夹接不接放进来的文件：真实文件夹、搜索结果里列着的接；回收站里的是扔掉的东西，以管理员身份看着
-/// 的放不进来（文件区本身也不接）。
+/// 列表里的文件夹接不接放进来的文件：真实文件夹、搜索结果里列着的接；回收站里的是扔掉的东西；以管理员身份看着
+/// 的只放得进看着的那个文件夹（文件区接）。
 fn rows_take_files(location: &BrowserLocation) -> bool {
     match location {
         BrowserLocation::Directory(_) | BrowserLocation::Search(_) => true,
@@ -279,15 +285,19 @@ fn rows_take_files(location: &BrowserLocation) -> bool {
     }
 }
 
-/// 文件放到 `content` 上就是放进 `target`。
+/// 东西放到 `content` 上就是放进 `target`。
 pub(super) fn dropped_into(
     content: impl Into<Element<MainShell>>,
     target: FileDropTarget,
-) -> Element<MainShell> {
-    drop_area(content, move |shell: &mut MainShell, uris, origin| {
-        shell.dispatch(Message::FilesDropped(target.clone(), uris, origin));
-    })
-    .into()
+) -> DropArea<MainShell> {
+    let taker = target.clone();
+    drop_area(
+        content,
+        move |_: &MainShell, origin| taker.takes(origin),
+        move |shell: &mut MainShell, content, origin| {
+            shell.dispatch(Message::Dropped(target.clone(), content, origin));
+        },
+    )
 }
 
 /// 看得见的项交给状态机：缩略图、文件信息、搜索结果往下读都按它。状态机还是照 iced 列表的几何从滚动位置

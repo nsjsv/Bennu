@@ -590,7 +590,6 @@ impl FileBrowser {
 
     /// 打开结果所在的文件夹并选中它；这次搜索记进历史。
     pub(super) fn open_search_containing_directory(&mut self, path: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         let Some(parent) = path.parent().map(std::path::Path::to_path_buf) else {
             self.fail_active_search(tr!("The result has no containing directory"));
             return Task::none();

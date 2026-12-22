@@ -32,7 +32,6 @@ impl FileBrowser {
         directory: PathBuf,
         axis: SplitAxis,
     ) -> Task<Message> {
-        self.context_menu = None;
         self.preview_engine.clear_preview();
 
         let source_id = self.active_pane_id();

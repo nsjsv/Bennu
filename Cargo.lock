@@ -718,7 +718,6 @@ dependencies = [
  "bennu-ui-types",
  "cosmic-text",
  "serde",
- "serde_json",
  "tempfile",
  "tokio",
  "toml",
@@ -1383,7 +1382,6 @@ dependencies = [
  "gio",
  "gio-unix",
  "rustix 1.1.4",
- "smithay-client-toolkit",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -1391,10 +1389,6 @@ dependencies = [
  "tracing",
  "udisks2",
  "url",
- "wayland-client",
- "wayland-protocols",
- "wayland-server",
- "x11rb 0.13.2",
  "zbus",
 ]
 
@@ -5303,7 +5297,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "x11rb 0.14.0",
+ "x11rb",
  "xim",
  "xkbcommon",
  "zbus",
@@ -5896,19 +5890,6 @@ dependencies = [
  "proc-macro2",
  "quick-xml",
  "quote",
-]
-
-[[package]]
-name = "wayland-server"
-version = "0.31.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dde9c29be0f723a573977de51ee455bf3dfa03652730a74f9dd3b337e374d75"
-dependencies = [
- "bitflags 2.11.1",
- "downcast-rs",
- "rustix 1.1.4",
- "wayland-backend",
- "wayland-scanner",
 ]
 
 [[package]]
@@ -6629,17 +6610,6 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
 
 [[package]]
 name = "x11rb"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
-dependencies = [
- "gethostname",
- "rustix 1.1.4",
- "x11rb-protocol 0.13.2",
-]
-
-[[package]]
-name = "x11rb"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
@@ -6648,15 +6618,9 @@ dependencies = [
  "gethostname",
  "libc",
  "rustix 1.1.4",
- "x11rb-protocol 0.14.0",
+ "x11rb-protocol",
  "xcursor",
 ]
-
-[[package]]
-name = "x11rb-protocol"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "x11rb-protocol"
@@ -6713,7 +6677,7 @@ dependencies = [
  "ahash",
  "hashbrown 0.17.1",
  "log",
- "x11rb 0.14.0",
+ "x11rb",
  "xim-ctext",
  "xim-parser",
 ]

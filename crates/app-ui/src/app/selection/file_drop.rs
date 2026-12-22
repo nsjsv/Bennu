@@ -30,8 +30,8 @@ use crate::model::{
 const TAB_FILE_DROP_HOVER_DELAY: Duration = Duration::from_millis(500);
 
 impl FileBrowser {
-    /// Tondo 画的窗口：文件放到了 `target` 上，地址在这里解析。别的程序拖来的问移动还是复制；自己窗口里拖出来的
-    /// 和 iced 里拖的一样，按修饰键移动、复制、建链接。拖总是从按下的那个列表开始，按下就拿了焦点、它的窗格成了
+    /// 文件放到了 `target` 上，地址在这里解析。别的程序拖来的问移动还是复制；自己窗口里拖出来的按修饰键移动、
+    /// 复制、建链接。拖总是从按下的那个列表开始，按下就拿了焦点、它的窗格成了
     /// 活动的（`PaneFocused`），所以文件是从现在这个标签里拖出来的。
     pub(in crate::app) fn accept_files_dropped(
         &mut self,
@@ -504,7 +504,11 @@ impl FileBrowser {
         }
     }
 
-    fn live_file_drop_target(&self, target: FileDropTarget) -> Option<FileDropTarget> {
+    /// 落点还在的话是哪儿：标签换成它看着的地方，标签关了、换了地方就没有。
+    pub(in crate::app) fn live_file_drop_target(
+        &self,
+        target: FileDropTarget,
+    ) -> Option<FileDropTarget> {
         match target {
             FileDropTarget::Tab(tab_target) => self
                 .tab_file_drop_target_is_selectable(&tab_target)

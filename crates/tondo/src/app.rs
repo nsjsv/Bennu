@@ -93,10 +93,14 @@ pub enum Transfer {
     Text(String),
     /// 文件，`file://` 开头的地址（从文件管理器拖进来、拖出去）。
     Files(Vec<String>),
-    /// 图片，原样的编码数据（截图、别的程序里复制的图）。`mime` 是格式：`image/png` 等。
+    /// 不是文件的地址：从浏览器拖来的网址。只从拖放里来。
+    Links(Vec<String>),
+    /// 图片，原样的编码数据（截图、别的程序里复制的图、从浏览器拖来的图）。`mime` 是格式：`image/png` 等；
+    /// `name` 是对方给它起的文件名（浏览器拖原图时给）。
     Image {
         mime: String,
         bytes: Vec<u8>,
+        name: Option<String>,
     },
     /// 应用自己写好的几种格式（MIME 名字和字节）：同一批东西给不同的程序各有各的写法，比如复制文件时
     /// 带着是复制还是剪切。只用来放出去。
@@ -111,12 +115,65 @@ pub enum ClipboardWrite {
 }
 
 /// 剪贴板、拖放里的东西有哪几种：拖进来的有哪几种（放下以前只知道种类，不知道内容），粘贴、接住
-/// 拖进来的东西时要哪几种（对方给了好几种时，在要的里面按文件、图片、文字的先后挑一种）。
+/// 拖进来的东西时要哪几种（对方给了好几种时，在要的里面按文件、图片、网址、文字的先后挑一种）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TransferKinds {
     pub text: bool,
+    /// 拖进来的有地址列表时 `files`、`links` 都是真：里面是文件还是网址要放下了才读得到。
     pub files: bool,
     pub image: bool,
+    pub links: bool,
+}
+
+impl TransferKinds {
+    pub const NONE: Self = Self {
+        text: false,
+        files: false,
+        image: false,
+        links: false,
+    };
+    pub const TEXT: Self = Self {
+        text: true,
+        ..Self::NONE
+    };
+    pub const FILES: Self = Self {
+        files: true,
+        ..Self::NONE
+    };
+    /// 输入框收的：文件按地址插进去。
+    pub const TEXT_AND_FILES: Self = Self {
+        text: true,
+        files: true,
+        ..Self::NONE
+    };
+    pub const ANYTHING: Self = Self {
+        text: true,
+        files: true,
+        image: true,
+        links: true,
+    };
+
+    /// 要的（`self`）里面，对方给的 `offered` 里有没有一种。
+    pub fn any_of(self, offered: Self) -> bool {
+        (self.text && offered.text)
+            || (self.files && offered.files)
+            || (self.image && offered.image)
+            || (self.links && offered.links)
+    }
+}
+
+/// 放下的东西：读出来的内容，或者没收成。
+pub type Dropped = Result<Transfer, DropFailure>;
+
+/// 放下的东西为什么没收成。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropFailure {
+    /// 给的格式都看过了，没有一种是要的：只收文件的地方放了网址，说是图片的认不出是图片。
+    NothingWanted,
+    /// 大得收不下。
+    TooLarge,
+    /// 对方没给成。
+    Unreadable(String),
 }
 
 /// 放下的东西是谁拖来的：本程序自己拖出去、又放回自己窗口里的（同一个程序里挪），还是别的程序。
@@ -181,11 +238,11 @@ pub enum InputEvent {
         y: f64,
     },
     DragLeft,
-    /// 放下了，内容已经读出来。
+    /// 放下了，内容已经读出来（或者没收成）。
     Dropped {
         x: f64,
         y: f64,
-        transfer: Transfer,
+        transfer: Dropped,
         origin: DragOrigin,
     },
     /// 指针到了哪个面上：`None` 是窗口，`Some` 是这个编号的弹出面（[`Popup::id`]）。之后的指针

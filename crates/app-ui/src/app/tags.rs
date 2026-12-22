@@ -13,7 +13,7 @@ use crate::task::{Task, UiTask};
 pub(crate) use file_search::find_query::tag_name_error_text;
 
 use super::FileBrowser;
-use crate::model::{ContextMenuState, Message};
+use crate::model::Message;
 use crate::tags::next_color;
 use crate::ui_request::UiRequest;
 
@@ -477,23 +477,16 @@ impl FileBrowser {
     pub(super) fn handle_tag_message(&mut self, message: TagMessage) -> Task<Message> {
         match message {
             TagMessage::MenuTagsRead { targets, tags } => {
-                if let Some(ContextMenuState::FileArea(menu)) = &mut self.context_menu {
-                    if menu.tags.targets == targets {
-                        menu.tags.accept_read(tags);
-                    }
+                if self.menu_tags.targets == targets {
+                    self.menu_tags.accept_read(tags);
                 }
                 Task::none()
             }
             TagMessage::MenuTagToggled(tag) => {
-                let Some(ContextMenuState::FileArea(menu)) = &mut self.context_menu else {
-                    return Task::none();
-                };
-                let Some(shown) = menu.tags.shown() else {
-                    return Task::none();
-                };
+                let shown = self.menu_tags.shown().expect("菜单里列出了标签就是读到了");
                 let edit = toggle_edit(shown, &tag);
-                menu.tags.edited.push(edit.clone());
-                let targets = menu.tags.targets.clone();
+                self.menu_tags.edited.push(edit.clone());
+                let targets = self.menu_tags.targets.clone();
                 self.tag_writes.write(targets, vec![edit])
             }
             TagMessage::EditorRequested(targets) => self.open_tag_editor(targets),
@@ -569,7 +562,6 @@ impl FileBrowser {
                 Task::none()
             }
             TagMessage::SidebarTagOpened(filter) => {
-                self.context_menu = None;
                 if self.keyboard_modifiers.control() && self.active_search().is_some() {
                     return self.toggle_search_tag(filter);
                 }
@@ -603,18 +595,14 @@ impl FileBrowser {
     /// 读到了子菜单才列出勾。
     pub(super) fn read_menu_tags(&mut self) -> Task<Message> {
         let targets = self.selected_paths_for_operation();
-        let known = self.known_tags.clone();
-        let Some(ContextMenuState::FileArea(menu)) = &mut self.context_menu else {
-            return Task::none();
-        };
-        if menu.target.is_none() || targets.is_empty() {
-            return Task::none();
-        }
-        menu.tags = MenuTags {
+        self.menu_tags = MenuTags {
             targets: targets.clone(),
-            known,
+            known: self.known_tags.clone(),
             ..MenuTags::default()
         };
+        if targets.is_empty() {
+            return Task::none();
+        }
         read_selection_tags_command(targets, |targets, tags| TagMessage::MenuTagsRead {
             targets,
             tags,
@@ -622,7 +610,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_tag_editor(&mut self, targets: Vec<PathBuf>) -> Task<Message> {
-        self.context_menu = None;
         if targets.is_empty() {
             return Task::none();
         }

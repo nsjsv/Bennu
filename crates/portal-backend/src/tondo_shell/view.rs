@@ -3,6 +3,7 @@
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use bennu_ui_types::window;
+use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
     column, container, drag_window, fill, row, space, split, text, Align, Axis, Corner, Edges,
     Element, TextSize, Tone, WindowId,
@@ -119,24 +120,37 @@ fn dropped_files(
     portal: window::Id,
     content: impl Into<Element<PortalShell>>,
 ) -> Element<PortalShell> {
-    tondo_ui::drop_area(content, move |shell: &mut PortalShell, uris, _origin| {
-        let paths = match desktop_linux::file_clipboard::parse_file_uri_list(&uris.join("\n")) {
-            Ok(paths) => paths,
-            Err(error) => {
-                tracing::warn!(%error, "拖进来的不是本机文件的地址，不收");
-                return;
-            }
-        };
-        let handle = shell.handle.clone().expect("拖放时框架已经开始跑了");
-        shell.executor.spawn_blocking(move || {
-            let items = crate::picker_session::paste::existing_items(paths);
-            if items.is_empty() {
-                return;
-            }
-            handle.update(move |shell| {
-                shell.session_message(portal, SessionMessage::ItemsDropped { items });
+    let takes = |_: &PortalShell, _| TransferKinds::FILES;
+    tondo_ui::drop_area(
+        content,
+        takes,
+        move |shell: &mut PortalShell, dropped, _| {
+            let uris = match dropped {
+                Ok(Transfer::Files(uris)) => uris,
+                Ok(other) => unreachable!("只收文件：{other:?}"),
+                Err(failure) => {
+                    tracing::warn!(?failure, "拖进来的没收成");
+                    return;
+                }
+            };
+            let paths = match desktop_linux::file_clipboard::parse_file_uri_list(&uris.join("\n")) {
+                Ok(paths) => paths,
+                Err(error) => {
+                    tracing::warn!(%error, "拖进来的不是本机文件的地址，不收");
+                    return;
+                }
+            };
+            let handle = shell.handle.clone().expect("拖放时框架已经开始跑了");
+            shell.executor.spawn_blocking(move || {
+                let items = crate::picker_session::paste::existing_items(paths);
+                if items.is_empty() {
+                    return;
+                }
+                handle.update(move |shell| {
+                    shell.session_message(portal, SessionMessage::ItemsDropped { items });
+                });
             });
-        });
-    })
+        },
+    )
     .into()
 }

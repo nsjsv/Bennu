@@ -14,7 +14,6 @@ mod batch_rename;
 pub(crate) mod checksum;
 mod column_resize;
 mod config_persistence;
-mod context_menu_keys;
 mod context_menu_settings;
 pub(crate) mod convert;
 mod desktop_activation;
@@ -24,6 +23,7 @@ mod directory_metadata_in_flight;
 mod directory_recovery;
 mod displayed_directory_totals;
 pub(crate) mod dock_hover;
+mod dropped_content;
 mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_attributes;
@@ -202,14 +202,13 @@ use crate::model::ConvertState;
 use crate::model::{
     AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BreadcrumbDropTargetBounds,
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
-    ContextMenuSettingsPage, ContextMenuState, CreatedEntryAfter, DestructiveActionConfirmation,
-    DirectoryOrderPhase, FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt,
-    FileDropSessionState, FilePropertiesState, IconGridExpansionState, IconGridViewport,
-    ListColumnKind, Message, PaneAddressBarTransition, PaneAddressEditingSession,
-    PaneDragPointerPress, PaneDragState, PreviewState, PreviewWindowProfile, SearchServiceState,
-    SettingsCategory, SettingsSubpage, SidebarBookmarkDragState, SidebarBookmarkDropSlot,
-    SidebarLocation, StartupDirectoryValidationRequest, TabDragState, TransferConflictState,
-    TrashRefreshState,
+    ContextMenuSettingsPage, CreatedEntryAfter, DestructiveActionConfirmation, DirectoryOrderPhase,
+    FileAreaMenuItem, FileDragSpringHover, FileDragState, FileDropPrompt, FileDropSessionState,
+    FilePropertiesState, IconGridExpansionState, IconGridViewport, ListColumnKind, Message,
+    PaneAddressBarTransition, PaneAddressEditingSession, PaneDragPointerPress, PaneDragState,
+    PreviewState, PreviewWindowProfile, SearchServiceState, SettingsCategory, SettingsSubpage,
+    SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarLocation,
+    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -257,7 +256,6 @@ pub(crate) struct FileBrowser {
     icon_grid_viewports: HashMap<BrowserPaneId, PaneIconGridViewport>,
     pub(crate) icon_grid_expansion: Option<IconGridExpansionState>,
     list_expansion_follow: Option<view_modes::ListExpansionFollowPlan>,
-    pub(crate) context_menu: Option<ContextMenuState>,
     pub(crate) open_with: Option<OpenWithState>,
     /// 拖到「打开」上的文件会开出很多窗口：等人确认再开。
     pub(crate) many_openings: Option<desktop_linux::DefaultOpenings>,
@@ -291,6 +289,8 @@ pub(crate) struct FileBrowser {
     /// 侧栏「标签」那排颜色收着还是展开、挑了哪个颜色，树里展开了哪些。不存：下次打开照旧。
     pub(crate) sidebar_tags: tags::SidebarTags,
     /// 改标签按做的顺序一批一批写。
+    /// 最近打开的那个右键菜单里「标签」要的：选中的是哪些、各有什么标签。
+    menu_tags: tags::MenuTags,
     tag_writes: tags::TagWrites,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
@@ -701,7 +701,6 @@ impl FileBrowser {
             icon_grid_viewports: HashMap::new(),
             icon_grid_expansion: None,
             list_expansion_follow: None,
-            context_menu: None,
             open_with: None,
             many_openings: None,
             super_box: None,
@@ -723,6 +722,7 @@ impl FileBrowser {
             tag_editor: None,
             known_tags: Vec::new(),
             sidebar_tags: tags::SidebarTags::default(),
+            menu_tags: tags::MenuTags::default(),
             tag_writes: tags::TagWrites::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),

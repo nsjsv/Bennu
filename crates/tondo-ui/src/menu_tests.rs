@@ -651,3 +651,100 @@ fn a_menu_button_drops_its_menu_below_and_an_item_closes_it() {
     assert_eq!(harness.runtime.app().picked, Some("所有位置"));
     assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
 }
+
+/// 一块菜单里各种样子的行：自己有事、又有子菜单的，勾上去掉、菜单留着的。
+#[derive(Default)]
+struct Bench {
+    /// 菜单里什么都没有。
+    bare: bool,
+    asked: usize,
+    done: Vec<&'static str>,
+}
+
+impl App for Bench {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let bare = self.bare;
+        context_menu(
+            text("台面").width(crate::fill()).height(crate::fill()),
+            move |app: &Bench| {
+                if bare {
+                    return Vec::new();
+                }
+                vec![
+                    menu_item("复制")
+                        .shortcut("Ctrl+C")
+                        .on_press(|app: &mut Bench| app.done.push("复制"))
+                        .submenu(vec![menu_item("复制路径")
+                            .on_press(|app: &mut Bench| app.done.push("复制路径"))]),
+                    menu_item("标签")
+                        .dot(crate::Dot::Hue(30.0))
+                        .checked(app.done.contains(&"标签"))
+                        .on_toggle(|app: &mut Bench| app.done.push("标签")),
+                ]
+            },
+        )
+        .on_open(|app: &mut Bench| app.asked += 1)
+        .keys(|_, input| (input.text.as_deref() == Some("j")).then_some(Key::Down))
+        .into()
+    }
+}
+
+fn open_bench(bench: Bench) -> Harness<Bench> {
+    let mut harness = Harness::new(bench, WIDTH, HEIGHT);
+    harness.settle();
+    harness.point_at(None, 60.0, 60.0);
+    harness.send(InputEvent::PointerPressed {
+        x: 60.0,
+        y: 60.0,
+        button: PointerButton::Secondary,
+    });
+    harness.settle();
+    harness
+}
+
+/// 有子菜单的一行也有自己的事（「复制」里收着「复制路径」）：点它做它的事、菜单收起；键盘的回车进子菜单。勾上、去掉
+/// 的一行点了菜单留着，勾跟着变。
+#[test]
+fn a_row_does_its_own_thing_and_toggles_leave_the_menu_open() {
+    let mut harness = open_bench(Bench::default());
+    assert_eq!(harness.runtime.app().asked, 1, "打开时先让应用准备");
+    let menu = harness.runtime.popups(MAIN_WINDOW)[0].clone();
+    let toggle = row_center(&menu, 34.0 * 1.5);
+    harness.point_at(Some(menu.id), toggle.0, toggle.1);
+    harness.click(toggle.0, toggle.1);
+    harness.settle();
+    assert_eq!(harness.runtime.app().done, ["标签"]);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1, "菜单还在");
+    let copy = row_center(&menu, 34.0 * 0.5);
+    harness.point_at(Some(menu.id), copy.0, copy.1);
+    harness.click(copy.0, copy.1);
+    harness.settle();
+    assert_eq!(harness.runtime.app().done, ["标签", "复制"]);
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+
+    let mut harness = open_bench(Bench::default());
+    let press = |harness: &mut Harness<Bench>, key, text: Option<&str>| {
+        harness.send(InputEvent::Key(KeyInput {
+            key,
+            text: text.map(str::to_owned),
+            modifiers: Modifiers::default(),
+        }));
+        harness.settle();
+    };
+    // 应用说这个字当「下」用：头一下到第一行。
+    press(&mut harness, Key::Other, Some("j"));
+    press(&mut harness, Key::Enter, None);
+    assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 2, "进了子菜单");
+    press(&mut harness, Key::Enter, None);
+    assert_eq!(harness.runtime.app().done, ["复制路径"]);
+}
+
+/// 没有一项能做的地方，右键不弹一块空的。
+#[test]
+fn a_menu_with_nothing_in_it_does_not_open() {
+    let harness = open_bench(Bench {
+        bare: true,
+        ..Bench::default()
+    });
+    assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+}

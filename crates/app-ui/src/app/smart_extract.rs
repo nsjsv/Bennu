@@ -107,7 +107,6 @@ impl FileBrowser {
         &mut self,
         archive: PathBuf,
     ) -> crate::task::Task<Message> {
-        self.context_menu = None;
         if !self.current_location_accepts_extraction() {
             return crate::task::Task::none();
         }
@@ -123,7 +122,6 @@ impl FileBrowser {
 
     /// 右键菜单上对选中压缩包的那几项共用：先收起菜单，位置不对时什么都不做。
     fn selected_archives_to_work_on(&mut self) -> Vec<PathBuf> {
-        self.context_menu = None;
         if !self.current_location_accepts_extraction() {
             return Vec::new();
         }
@@ -356,10 +354,8 @@ mod tests {
 
         drop(browser.extract_archive_from_middle_click(PathBuf::from("/workspace/bundle.zip")));
 
-        // 与右键智能解压同规：回收站视图里中键解压不成立，无动作；
-        // 菜单清空与守卫判定同属入口契约，守卫拒绝时也已生效。
+        // 与右键智能解压同规：回收站视图里中键解压不成立，无动作。
         assert!(browser.archive_extraction.is_none());
-        assert!(browser.context_menu.is_none());
     }
 
     #[test]

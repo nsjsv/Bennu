@@ -85,9 +85,7 @@ impl Client {
             return;
         };
         if let Ok(pipe) = offer.receive(mime.clone()) {
-            self.read_pipe(pipe, window, move |bytes, _| {
-                InputEvent::Pasted(decode(bytes, &mime))
-            });
+            self.read_pipe(pipe, move |client, read| client.pasted(window, &mime, read));
         }
     }
 }

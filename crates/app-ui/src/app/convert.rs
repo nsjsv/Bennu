@@ -79,7 +79,6 @@ impl FileBrowser {
             return Task::none();
         };
 
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;

@@ -66,7 +66,7 @@ struct PickerDaemon {
     /// 各窗口正在读的位置（目录、搜索）：换位置、关窗时停掉上一次的。
     listing_cancels: HashMap<window::Id, tokio_util::sync::CancellationToken>,
     /// 调用方给的父窗口，等原生窗口拿到再挂。
-    pending_parents: HashMap<window::Id, desktop_linux::foreign_parent::ForeignParent>,
+    pending_parents: HashMap<window::Id, tondo::Parent>,
     /// ffmpeg 有哪些编码器：进程里第一次遇到带过滤规则的请求时探测一次。
     conversion_encoders: EncoderProbe,
 }

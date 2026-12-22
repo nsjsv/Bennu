@@ -112,7 +112,7 @@ mod tests {
             .is_some_and(|hint| hint.text.contains('2')));
         drop(browser.accept_duplicates_found(root.join("别处"), vec![root.join("a.jpg")]));
         assert!(
-            !browser.is_path_selected(&root.join("a.jpg")),
+            !browser.tab().selected_paths.contains(&root.join("a.jpg")),
             "a result for another folder is dropped"
         );
     }

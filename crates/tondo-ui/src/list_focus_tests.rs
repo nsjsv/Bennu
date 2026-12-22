@@ -210,11 +210,13 @@ fn a_list_first_shown_with_a_cursor_scrolls_to_it() {
     assert_eq!(harness.runtime.app().0.cursor(), Some(80));
 }
 
-/// 从键盘打开右键菜单：应用要一次，外面包着的右键菜单对着选中的那一项弹出。
+/// 从键盘打开右键菜单：应用要一次，外面包着的右键菜单对着选中的那一项弹出，第一项已经亮着，回车就做它。
 #[test]
 fn the_application_opens_the_context_menu_from_the_keyboard() {
+    #[derive(Default)]
     struct Menu {
         wants: bool,
+        opened: bool,
     }
     impl App for Menu {
         fn view(&self, _window: WindowId) -> Element<Self> {
@@ -223,7 +225,13 @@ fn the_application_opens_the_context_menu_from_the_keyboard() {
             })
             .selection(Selection::only(2))
             .focused(true);
-            context_menu(rows, |_: &Menu| vec![menu_item("打开")]).into()
+            context_menu(rows, |_: &Menu| {
+                vec![
+                    menu_item("打开").on_press(|menu: &mut Menu| menu.opened = true),
+                    menu_item("删除"),
+                ]
+            })
+            .into()
         }
 
         fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
@@ -235,16 +243,22 @@ fn the_application_opens_the_context_menu_from_the_keyboard() {
             std::mem::take(&mut self.wants)
         }
     }
-    let mut harness = Harness::new(Menu { wants: false }, WIDTH, HEIGHT);
+    let mut harness = Harness::new(Menu::default(), WIDTH, HEIGHT);
     harness.settle();
     assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
-    harness.send(InputEvent::Key(KeyInput {
-        key: Key::Menu,
-        text: None,
-        modifiers: Modifiers::default(),
-    }));
+    let press = |key| {
+        InputEvent::Key(KeyInput {
+            key,
+            text: None,
+            modifiers: Modifiers::default(),
+        })
+    };
+    harness.send(press(Key::Menu));
     harness.settle();
     assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1);
+    harness.send(press(Key::Enter));
+    harness.settle();
+    assert!(harness.runtime.app().opened);
 }
 
 /// 后台的活交回来以后应用要键盘：不等下一次输入，标着的控件拿到焦点，接着按的键归它。

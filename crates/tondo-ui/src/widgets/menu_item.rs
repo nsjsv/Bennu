@@ -1,13 +1,16 @@
-//! 菜单里的一项：名字、图标、勾、点了做什么、子菜单，或者一道分隔线。
+//! 菜单里的一项：名字、图标、快捷键、勾、点了做什么、子菜单，或者一道分隔线。
 
 use std::rc::Rc;
 
+use super::choice::Dot;
 use super::icon::Icon;
 
 /// 点了以后做的事。
 pub(super) enum Action<S> {
-    /// 改应用状态。
+    /// 改应用状态，菜单收起。
     App(Rc<dyn Fn(&mut S)>),
+    /// 改应用状态，菜单留着。
+    Toggle(Rc<dyn Fn(&mut S)>),
     /// 交回开这个菜单的控件（[`Event::Command`](crate::widget::Event::Command)）：控件自己带的菜单（输入框、能选的字的复制、全选），要做的事
     /// 在控件里，不在应用状态里。
     Owner(u32),
@@ -18,16 +21,44 @@ impl<S> Clone for Action<S> {
     fn clone(&self) -> Self {
         match self {
             Self::App(action) => Self::App(Rc::clone(action)),
+            Self::Toggle(action) => Self::Toggle(Rc::clone(action)),
             Self::Owner(command) => Self::Owner(*command),
         }
     }
 }
 
+/// 名字前面的：图标，或者标签自己颜色的小圆点。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Leading {
+    Icon(Icon),
+    Dot(Dot),
+}
+
+/// 右边的记号：选着的打勾，几样东西里只有一部分是的打横杠。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mark {
+    Check,
+    Dash,
+}
+
+/// 画出来的样子（比较变没变用）。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Look {
+    label: String,
+    leading: Option<Leading>,
+    mark: Option<Mark>,
+    shortcut: Option<String>,
+    separator: bool,
+    enabled: bool,
+    submenu: bool,
+}
+
 /// 菜单里的一项。
 pub struct MenuItem<S: 'static> {
     pub(super) label: String,
-    pub(super) icon: Option<Icon>,
-    pub(super) checked: bool,
+    pub(super) leading: Option<Leading>,
+    pub(super) mark: Option<Mark>,
+    pub(super) shortcut: Option<String>,
     pub(super) action: Option<Action<S>>,
     pub(super) submenu: Vec<MenuItem<S>>,
     pub(super) separator: bool,
@@ -37,8 +68,9 @@ impl<S: 'static> Clone for MenuItem<S> {
     fn clone(&self) -> Self {
         Self {
             label: self.label.clone(),
-            icon: self.icon.clone(),
-            checked: self.checked,
+            leading: self.leading.clone(),
+            mark: self.mark,
+            shortcut: self.shortcut.clone(),
             action: self.action.clone(),
             submenu: self.submenu.clone(),
             separator: self.separator,
@@ -50,8 +82,9 @@ impl<S: 'static> Clone for MenuItem<S> {
 pub fn menu_item<S: 'static>(label: impl Into<String>) -> MenuItem<S> {
     MenuItem {
         label: label.into(),
-        icon: None,
-        checked: false,
+        leading: None,
+        mark: None,
+        shortcut: None,
         action: None,
         submenu: Vec::new(),
         separator: false,
@@ -68,18 +101,43 @@ pub fn separator<S: 'static>() -> MenuItem<S> {
 
 impl<S: 'static> MenuItem<S> {
     pub fn icon(mut self, icon: Icon) -> Self {
-        self.icon = Some(icon);
+        self.leading = Some(Leading::Icon(icon));
+        self
+    }
+
+    /// 图标那一格里放一个标签颜色的小圆点。
+    pub fn dot(mut self, dot: Dot) -> Self {
+        self.leading = Some(Leading::Dot(dot));
         self
     }
 
     /// 右边打一个勾（下拉框里选中的那项、开着的选项）。
     pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
+        self.mark = checked.then_some(Mark::Check);
         self
     }
 
+    /// 右边打一道横杠：选中的几样东西里只有一部分是。
+    pub fn mixed(mut self) -> Self {
+        self.mark = Some(Mark::Dash);
+        self
+    }
+
+    /// 右边淡淡地写上做同一件事的快捷键。
+    pub fn shortcut(mut self, keys: impl Into<String>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// 点了做的事，做完菜单收起。有子菜单的一行也可以有：点它做这件事，指针停上去打开子菜单。
     pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.action = Some(Action::App(Rc::new(action)));
+        self
+    }
+
+    /// 点了勾上、去掉：菜单留着，可以接着点别的。
+    pub fn on_toggle(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.action = Some(Action::Toggle(Rc::new(action)));
         self
     }
 
@@ -98,15 +156,15 @@ impl<S: 'static> MenuItem<S> {
         !self.separator && (self.action.is_some() || !self.submenu.is_empty())
     }
 
-    /// 画出来的样子（比较变没变用）。
-    pub(super) fn look(&self) -> (String, Option<Icon>, bool, bool, bool, bool) {
-        (
-            self.label.clone(),
-            self.icon.clone(),
-            self.checked,
-            self.separator,
-            self.enabled(),
-            !self.submenu.is_empty(),
-        )
+    pub(super) fn look(&self) -> Look {
+        Look {
+            label: self.label.clone(),
+            leading: self.leading.clone(),
+            mark: self.mark,
+            shortcut: self.shortcut.clone(),
+            separator: self.separator,
+            enabled: self.enabled(),
+            submenu: !self.submenu.is_empty(),
+        }
     }
 }

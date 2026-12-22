@@ -5,12 +5,13 @@
 use std::rc::Rc;
 
 use tondo_ui::{
-    container, drop_area, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip,
-    Align, Corner, Edges, Element, Tone,
+    container, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner,
+    Edges, Element, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
 
+use super::files::dropped_into;
 use super::MainShell;
 use crate::model::{BrowserPaneId, FileDropTarget, Message, TabFileDropTarget};
 use crate::view::tab_title;
@@ -81,15 +82,13 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
                     tab_id,
                     destination,
                 });
-                drop_area(tab, move |shell: &mut MainShell, uris, origin| {
-                    shell.dispatch(Message::FilesDropped(target.clone(), uris, origin));
-                })
-                .lit(Corner::Control)
-                // 拖着停半秒换到这个标签，接着往它看着的文件夹里拖。
-                .on_rest(move |shell: &mut MainShell| {
-                    shell.dispatch(Message::TabChosen(pane_id, tab_id));
-                })
-                .into()
+                dropped_into(tab, target)
+                    .lit(Corner::Control)
+                    // 拖着停半秒换到这个标签，接着往它看着的文件夹里拖。
+                    .on_rest(move |shell: &mut MainShell| {
+                        shell.dispatch(Message::TabChosen(pane_id, tab_id));
+                    })
+                    .into()
             }
             None => tab,
         };

@@ -1,8 +1,8 @@
 //! 输入框里改了字以后的事：交给应用、重排；剪切复制粘贴全选；粘贴、拖进来的东西插进去；多行里按排出来的行挪。
 
-use tondo::{DisplayedText, Key, KeyInput, Rect, Transfer};
+use tondo::{DisplayedText, Key, KeyInput, Rect, Transfer, TransferKinds};
 
-use super::{Lines, Shown, TextInput, TAKES};
+use super::{Lines, Shown, TextInput};
 use crate::widget::{Change, EventCx};
 use crate::widgets::edit_menu::EditCommand;
 
@@ -22,7 +22,7 @@ impl<S: 'static> TextInput<S> {
                 }
             }
             EditCommand::Cut | EditCommand::Copy => {}
-            EditCommand::Paste => cx.paste(TAKES),
+            EditCommand::Paste => cx.paste(TransferKinds::TEXT_AND_FILES),
             EditCommand::SelectAll => {
                 self.edit.select_all();
                 self.offer_primary(cx);
@@ -67,8 +67,8 @@ impl<S: 'static> TextInput<S> {
         let text = match transfer {
             Transfer::Text(text) => text.clone(),
             Transfer::Files(files) => files.join("\n"),
-            // 粘贴、接住时只要文字和文件（`TAKES`），平台不会交图片过来。
-            Transfer::Image { .. } | Transfer::Formats(_) => return,
+            // 粘贴、接住时只要文字和文件，平台不会交别的过来。
+            Transfer::Links(_) | Transfer::Image { .. } | Transfer::Formats(_) => return,
         };
         let text = match self.lines {
             Lines::Single => text.replace(['\r', '\n'], " "),

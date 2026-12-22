@@ -14,7 +14,6 @@ cosmic-text = "0.15"
 # 选字体（跟随系统、汉字回退到黑体）和界面框架共用一份。
 tondo = { path = "../tondo" }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 # 与 cosmic-text 用的同一个版本：字体回退按它的文字系统类型划分。

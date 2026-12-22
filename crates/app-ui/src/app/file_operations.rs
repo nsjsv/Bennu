@@ -483,7 +483,6 @@ impl FileBrowser {
         }
 
         self.renaming = None;
-        self.context_menu = None;
         let new_name = name.into();
         let administrator = self.tab().location.administrator_directory().is_some();
         self.enqueue_file_operation(if administrator {
@@ -528,7 +527,6 @@ impl FileBrowser {
         if self.renaming.is_some() || self.entry_for_path(path).is_none() {
             return Task::none();
         }
-        self.context_menu = None;
         self.select_path(path.to_path_buf());
         self.rename_input = attempted_name.to_string_lossy().into_owned();
         self.rename_input_history.reset();
@@ -557,7 +555,6 @@ impl FileBrowser {
             return Task::none();
         }
 
-        self.context_menu = None;
         self.select_path(path.clone());
         self.rename_input_history.reset();
         self.rename_rejection = None;

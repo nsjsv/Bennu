@@ -10,6 +10,7 @@ use super::dock::dock_menu;
 use super::MainShell;
 use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
 use crate::context_menu_rows::{quick_action_rows, MenuRow, MenuRowKind};
+use crate::model::Message;
 
 /// 一行多高、图标多大、图标和字隔多远、行里两头留多少（逻辑像素）。
 const ROW_HEIGHT: f32 = 32.0;
@@ -27,7 +28,8 @@ pub(super) fn actions(shell: &MainShell) -> Element<MainShell> {
     let mut lines: Vec<Element<MainShell>> = Vec::new();
     for menu_row in &rows {
         match &menu_row.kind {
-            MenuRowKind::Action(_) => lines.push(action(shell, menu_row)),
+            MenuRowKind::Action(message) => lines.push(action(shell, menu_row, message)),
+            MenuRowKind::Toggle { .. } => unreachable!("快捷操作里没有勾上、去掉的行"),
             MenuRowKind::Submenu { members, .. } => {
                 lines.push(
                     container(
@@ -38,7 +40,10 @@ pub(super) fn actions(shell: &MainShell) -> Element<MainShell> {
                     .padding(tondo_ui::Edges::symmetric(6.0, ROW_INSET))
                     .into(),
                 );
-                lines.extend(members.iter().map(|member| action(shell, member)));
+                lines.extend(members.iter().map(|member| {
+                    let message = member.press_message().expect("子菜单里都是能点的");
+                    action(shell, member, message)
+                }));
             }
         }
     }
@@ -53,12 +58,12 @@ pub(super) fn actions(shell: &MainShell) -> Element<MainShell> {
 }
 
 /// 能点的一行：图标（没有时空着，字照样对齐）、名字。
-fn action(shell: &MainShell, menu_row: &MenuRow) -> Element<MainShell> {
+fn action(shell: &MainShell, menu_row: &MenuRow, message: &Message) -> Element<MainShell> {
     let mark: Element<MainShell> = match menu_row.icon {
         Some(symbol) => icon(shell.pictures.symbol(symbol)).size(ICON).into(),
         None => space(ICON, 0).into(),
     };
-    let message = menu_row.press_message();
+    let message = message.clone();
     item(
         row![mark, space(ICON_GAP, 0), text(menu_row.label.clone())]
             .align(Align::Center)

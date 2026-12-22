@@ -133,7 +133,6 @@ impl FileBrowser {
                 }
             }
             InfoPanelMessage::FieldToggled(field) => {
-                self.context_menu = None;
                 self.user_config.info_panel.toggle(field);
                 return self.persist_user_preferences_command();
             }

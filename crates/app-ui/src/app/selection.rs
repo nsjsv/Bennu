@@ -9,8 +9,7 @@ use crate::task::Task;
 use super::FileBrowser;
 
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserViewMode, ContextMenuState, FileContextMenuExpansion,
-    FileContextMenuState, FileDeleteAction, FileDragSpringSource, Message,
+    BrowserPaneId, BrowserViewMode, FileDeleteAction, FileDragSpringSource, Message,
 };
 
 #[cfg(test)]
@@ -55,10 +54,6 @@ use display_order::RangeSource;
 use drag::resolve_file_drag_target;
 
 impl FileBrowser {
-    pub(crate) fn is_path_selected(&self, path: &Path) -> bool {
-        self.tab().selected_paths.contains(path)
-    }
-
     pub(super) fn select_path(&mut self, path: PathBuf) {
         self.cancel_expansion_follow_plans();
         let tab = self.tab_mut();
@@ -173,90 +168,11 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 条目菜单：右键点在条目上，或键盘对选中项打开（`position` 是菜单左上角）。
-    pub(in crate::app) fn open_entry_context_menu(
-        &mut self,
-        path: PathBuf,
-        position: bennu_ui_types::Point,
-    ) -> Task<Message> {
-        if self.tab().view_mode() == BrowserViewMode::Columns {
-            self.record_pointer_clicked_column(self.entry_parent_directory(&path));
-        }
-        let expansion_command = self.prepare_icon_grid_entry_interaction(&path);
-        let rename_command = self.commit_rename_if_active();
-        self.select_context_menu_target(path.clone());
-        self.preview_engine.clear_preview();
-        self.drag_selection_anchor = None;
-        self.cancel_file_drag_interaction();
-        if self.tab().location == BrowserLocation::Trash {
-            self.open_trash_context_menu(Some(path), position);
-        } else {
-            let menu = self.entry_menu_state(path, position);
-            self.open_file_area_menu(menu);
-        }
-        Task::batch([
-            expansion_command,
-            rename_command,
-            self.schedule_selected_metadata_for_all_panes(),
-            self.read_menu_tags(),
-        ])
-    }
-
-    /// 空白处菜单：右键点在空白处，或键盘在没有选中项时打开。
-    pub(in crate::app) fn open_blank_context_menu(
-        &mut self,
-        directory: PathBuf,
-        position: bennu_ui_types::Point,
-    ) -> Task<Message> {
-        let expansion_command = if self.tab().view_mode() == BrowserViewMode::Icons
-            && self.tab().current_directory() == Some(directory.as_path())
-        {
-            self.dismiss_icon_grid_expansion_from_outside()
-        } else {
-            if let Some(state) = self.icon_grid_expansion.as_mut() {
-                state.set_selection_directory(&directory);
-            }
-            Task::none()
-        };
-        let rename_command = self.commit_rename_if_active();
-        self.preview_engine.clear_preview();
-        self.drag_selection_anchor = None;
-        let menu = self.blank_menu_state(directory, position);
-        self.open_file_area_menu(menu);
-        Task::batch([expansion_command, rename_command])
-    }
-
-    /// 与 view 层 entry/blank 面板选择同一谓词,配置后无可见面板时菜单不进入状态。
-    /// 一行都没有的菜单不打开：用户可能在设置里把能显示的项都关了，动作位置也可能没有匹配的动作。
-    fn open_file_area_menu(&mut self, menu: FileContextMenuState) {
-        let rows = crate::context_menu_rows::file_context_menu_rows(
-            &menu,
-            &self.user_config.context_menus,
-            self.keyboard_modifiers,
-            self.user_config.file_grouping,
-        );
-        if !rows.is_empty() {
-            self.context_menu = Some(ContextMenuState::FileArea(Box::new(menu)));
-        }
-    }
-
     /// 选中项全部位于本地挂载时才允许创建符号链接;混合选中按远程处理。
     fn selection_all_paths_local(&self) -> bool {
         self.selected_paths_for_operation()
             .iter()
             .all(|path| !self.path_is_remote_mount(path))
-    }
-
-    pub(super) fn update_file_context_menu_expansion(
-        &mut self,
-        expansion: FileContextMenuExpansion,
-    ) -> Task<Message> {
-        // 只有鼠标发这条消息（悬停、点没有自己动作的组行）：鼠标接手，键盘高亮让开。
-        if let Some(ContextMenuState::FileArea(menu)) = &mut self.context_menu {
-            menu.expansion = expansion;
-            menu.keyboard_highlight = None;
-        }
-        Task::none()
     }
 
     pub(super) fn update_open_column_directory_for_entry(&mut self, path: &Path) {
@@ -435,18 +351,6 @@ impl FileBrowser {
             .to_path_buf()
     }
 
-    fn select_context_menu_target(&mut self, path: PathBuf) {
-        if self.is_path_selected(&path) {
-            return;
-        }
-
-        self.cancel_expansion_follow_plans();
-        let tab = self.tab_mut();
-        tab.selected_paths.clear();
-        tab.selected_paths.insert(path.clone());
-        tab.selection_anchor = Some(path);
-    }
-
     /// 选中且看得见的项，按显示顺序（操作、拖动按这个顺序）；没有时是焦点那一项。
     pub(super) fn selected_paths_for_operation(&self) -> Vec<PathBuf> {
         let tab = self.tab();
@@ -573,7 +477,6 @@ impl FileBrowser {
         self.update_rename_input(&path);
         self.tab_mut().selected = Some(path);
         self.preview_engine.clear_preview();
-        self.context_menu = None;
     }
 
     fn update_rename_input(&mut self, path: &Path) {

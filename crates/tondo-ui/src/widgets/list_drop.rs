@@ -5,22 +5,16 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tondo::{DragOrigin, Transfer, TransferKinds};
+use tondo::{DragOrigin, Dropped, TransferKinds};
 
 use super::List;
 use crate::widget::{Change, Event, EventCx, Status};
 
-const FILES: TransferKinds = TransferKinds {
-    text: false,
-    files: true,
-    image: false,
-};
-
 /// 拖着文件在能放进去的一项上停多久打开它。
 const REST: Duration = Duration::from_millis(500);
 
-type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> bool>;
-type DropAction<S> = Rc<dyn Fn(&mut S, usize, Vec<String>, DragOrigin)>;
+type Takes<S> = Box<dyn Fn(&S, usize, DragOrigin) -> TransferKinds>;
+type DropAction<S> = Rc<dyn Fn(&mut S, usize, Dropped, DragOrigin)>;
 pub(super) type RestAction<S> = Rc<dyn Fn(&mut S, usize)>;
 
 /// 拖着停在能放进去的哪一项上、从什么时候；停够了打开过一次就不再开。
@@ -36,12 +30,13 @@ pub(super) struct DropInto<S> {
 }
 
 impl<S: 'static> List<S> {
-    /// 文件能放进哪几项（文件夹）：拖着文件停在 `takes` 说放得进的那一项上时它亮起来，放下了交给 `on_drop`
-    /// （第几项、`file://` 地址、谁拖来的）。`takes` 也知道谁拖来的：自己拖出来的文件夹不能放进它自己。
+    /// 东西能放进哪几项（文件夹）：`takes` 说这一项收哪几种，拖着的里面有要的，停在上面它就亮起来，放下了交给
+    /// `on_drop`（第几项、内容或者没收成的原因、谁拖来的）。`takes` 也知道谁拖来的：自己拖出来的文件夹不能放进
+    /// 它自己。
     pub fn drop_into(
         mut self,
-        takes: impl Fn(&S, usize, DragOrigin) -> bool + 'static,
-        on_drop: impl Fn(&mut S, usize, Vec<String>, DragOrigin) + 'static,
+        takes: impl Fn(&S, usize, DragOrigin) -> TransferKinds + 'static,
+        on_drop: impl Fn(&mut S, usize, Dropped, DragOrigin) + 'static,
     ) -> Self {
         self.drop_into = Some(Rc::new(DropInto {
             takes: Box::new(takes),
@@ -73,11 +68,12 @@ impl<S: 'static> List<S> {
                 y,
                 offered,
                 origin,
-            } if offered.files => {
+            } => {
                 if self.drag_scrolled_at.is_none() && self.drag_scroll_speed(cx, y) != 0.0 {
                     self.drag_scrolled_at = Some(cx.now());
                 }
-                let target = self.drop_target(&drop_into, cx, (x, y), origin);
+                let landing = self.drop_target(&drop_into, cx, (x, y), offered, origin);
+                let target = landing.map(|(item, _)| item);
                 self.rest_on(target, cx);
                 self.wake_for_drag(cx);
                 // 停在原地又问了一遍，是内容在底下挪了（排完版框架重问）：亮的那块直接到位，滑过去会一路落在后面。
@@ -86,9 +82,9 @@ impl<S: 'static> List<S> {
                     false => self.drop_over(target),
                 }
                 cx.invalidate(Change::ANIMATE);
-                match target {
-                    Some(_) => {
-                        cx.accept_drop(FILES);
+                match landing {
+                    Some((_, takes)) => {
+                        cx.accept_drop(takes);
                         Status::Handled
                     }
                     None => Status::Ignored,
@@ -101,15 +97,16 @@ impl<S: 'static> List<S> {
             &Event::Drop {
                 x,
                 y,
-                transfer: Transfer::Files(ref uris),
+                ref transfer,
                 origin,
             } => {
-                let target = self.drop_target(&drop_into, cx, (x, y), origin);
+                let landing =
+                    self.drop_target(&drop_into, cx, (x, y), TransferKinds::ANYTHING, origin);
                 self.leave_drag(cx);
-                match target {
-                    Some(item) => {
-                        let (on_drop, uris) = (Rc::clone(&drop_into.on_drop), uris.clone());
-                        cx.update(move |app| on_drop(app, item, uris, origin));
+                match landing {
+                    Some((item, _)) => {
+                        let (on_drop, dropped) = (Rc::clone(&drop_into.on_drop), transfer.clone());
+                        cx.update(move |app| on_drop(app, item, dropped, origin));
                         Status::Handled
                     }
                     None => Status::Ignored,
@@ -198,18 +195,22 @@ impl<S: 'static> List<S> {
         }
     }
 
-    /// 窗口里 `(x, y)` 下面能放进去的那一项：整格都算，列头底下、只给人看的不算。
+    /// 窗口里 `(x, y)` 下面收得下 `offered` 里一种的那一项和它收哪几种：整格都算，列头底下、只给人看的不算。
     fn drop_target(
         &self,
         drop_into: &DropInto<S>,
         cx: &EventCx<'_, S>,
         (x, y): (f64, f64),
+        offered: TransferKinds,
         origin: DragOrigin,
-    ) -> Option<usize> {
+    ) -> Option<(usize, TransferKinds)> {
         if y < f64::from(cx.bounds().y + self.pinned) {
             return None;
         }
-        self.item_under(self.to_content(cx, (x, y)))
-            .filter(|&item| !self.is_inert(item) && (drop_into.takes)(cx.app(), item, origin))
+        let item = self
+            .item_under(self.to_content(cx, (x, y)))
+            .filter(|&item| !self.is_inert(item))?;
+        let takes = (drop_into.takes)(cx.app(), item, origin);
+        takes.any_of(offered).then_some((item, takes))
     }
 }

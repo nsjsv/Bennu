@@ -12,13 +12,6 @@ use crate::widget::{Change, Event, EventCx, Status};
 use crate::widgets::edit_menu::EditCommand;
 use crate::widgets::text_input::clipboard_key;
 
-/// 粘贴、拖进来时收文字和文件（文件按路径插进去），不收图片。
-const TAKES: TransferKinds = TransferKinds {
-    text: true,
-    files: true,
-    image: false,
-};
-
 impl<S: 'static> MarkdownEditor<S> {
     pub(super) fn handle(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         if self.menu.open_on(event, cx) {
@@ -60,7 +53,7 @@ impl<S: 'static> MarkdownEditor<S> {
                     self.draft.state_mut().edit.place_cursor(at);
                     self.changed(cx);
                 }
-                cx.paste_primary(TAKES);
+                cx.paste_primary(TransferKinds::TEXT_AND_FILES);
                 Status::Handled
             }
             Event::Key(input) if input.key == Key::Escape => {
@@ -93,8 +86,10 @@ impl<S: 'static> MarkdownEditor<S> {
                 cx.reveal_caret();
                 Status::Handled
             }
-            Event::DragOver { x, y, offered, .. } if offered.text || offered.files => {
-                cx.accept_drop(TAKES);
+            Event::DragOver { x, y, offered, .. }
+                if TransferKinds::TEXT_AND_FILES.any_of(*offered) =>
+            {
+                cx.accept_drop(TransferKinds::TEXT_AND_FILES);
                 self.aim_drop(cx, Some((*x, *y)));
                 Status::Handled
             }
@@ -103,7 +98,8 @@ impl<S: 'static> MarkdownEditor<S> {
                 Status::Handled
             }
             Event::Drop { x, y, transfer, .. } => {
-                if let Some(text) = transferred(transfer) {
+                // 没收成的没有东西可插。
+                if let Some(text) = transfer.as_ref().ok().and_then(transferred) {
                     self.dropped(cx, *x, *y, text);
                 }
                 Status::Handled
@@ -343,7 +339,7 @@ impl<S: 'static> MarkdownEditor<S> {
                 }
             }
             EditCommand::Cut | EditCommand::Copy => {}
-            EditCommand::Paste => cx.paste(TAKES),
+            EditCommand::Paste => cx.paste(TransferKinds::TEXT_AND_FILES),
             EditCommand::SelectAll => {
                 self.draft.state_mut().edit.select_all();
                 cx.select_primary(&self.selected_text());
@@ -365,7 +361,7 @@ fn transferred(transfer: &Transfer) -> Option<String> {
     match transfer {
         Transfer::Text(text) => Some(text.replace("\r\n", "\n")),
         Transfer::Files(files) => Some(files.join("\n")),
-        // 粘贴、接住时只要文字和文件（`TAKES`），平台不会交图片过来。
-        Transfer::Image { .. } | Transfer::Formats(_) => None,
+        // 粘贴、接住时只要文字和文件，平台不会交别的过来。
+        Transfer::Links(_) | Transfer::Image { .. } | Transfer::Formats(_) => None,
     }
 }

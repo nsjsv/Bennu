@@ -33,7 +33,6 @@ impl FileBrowser {
         if self.standalone_preview_session_active()
             && self.preview_engine.preview_shown_path.as_deref() == self.tab().selected.as_deref()
         {
-            self.context_menu = None;
             return self.close_preview_window();
         }
 
@@ -49,7 +48,6 @@ impl FileBrowser {
     }
 
     pub(crate) fn open_path(&mut self, path: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         self.activate_path(path)
     }
 
@@ -107,7 +105,6 @@ impl FileBrowser {
     }
 
     pub(crate) fn open_terminal_here(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -204,7 +201,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_preview(&mut self) -> Task<Message> {
-        self.context_menu = None;
         // 包内成员按空格完全无动作:虚拟路径读不了文件,加载必然失败
         // 并弹「could not read image」全局错误;按只读浏览语义静默忽略。
         // 归档文件本身是 BrowsingRoot 但仍是真实文件,归档预览照常发起。

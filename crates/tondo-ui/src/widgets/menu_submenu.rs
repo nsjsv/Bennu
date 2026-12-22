@@ -2,7 +2,7 @@
 
 use tondo::{PopupSide, Rect};
 
-use super::{menu_panel, MenuPanel, PADDING, SWITCH_DELAY};
+use super::{keyed_menu_panel, MenuPanel, PADDING, SWITCH_DELAY};
 use crate::element::Element;
 use crate::widget::{Anchor, Change, EventCx};
 
@@ -17,7 +17,7 @@ impl<S: 'static> MenuPanel<S> {
             side: PopupSide::Beside,
         };
         // 按行认：换了一行就是新的一块菜单（新的面、重新淡入），不是把原来那块改成另一行的。
-        menu_panel(item.submenu.clone(), anchor, keyboard).key(index)
+        keyed_menu_panel(item.submenu.clone(), anchor, keyboard, self.keys.clone()).key(index)
     }
 
     /// 指针移到 `to`，下面是 `target`（有子菜单的那一行，或者 `None`）：和开着的一样就不动；

@@ -42,12 +42,6 @@ const CURSOR_STROKE_WIDTH: f32 = 2.0;
 /// 滚轮一格滚几行。
 const WHEEL_LINES_PER_NOTCH: f64 = 3.0;
 
-const TEXT: TransferKinds = TransferKinds {
-    text: true,
-    files: false,
-    image: false,
-};
-
 pub(super) struct TerminalGrid {
     session: SessionId,
     term: SharedTerm,
@@ -267,7 +261,7 @@ impl TerminalGrid {
                 let change = self.repaint();
                 cx.invalidate(change);
             }
-            PointerButton::Middle => cx.paste_primary(TEXT),
+            PointerButton::Middle => cx.paste_primary(TransferKinds::TEXT),
             PointerButton::Secondary | PointerButton::Other => {}
         }
     }
@@ -594,7 +588,7 @@ impl Widget<MainShell> for TerminalGrid {
                         .as_deref()
                         .is_some_and(|text| text.eq_ignore_ascii_case("v")) =>
             {
-                cx.paste(TEXT);
+                cx.paste(TransferKinds::TEXT);
                 Status::Handled
             }
             Event::Ime(ImeInput::Commit(text)) => {

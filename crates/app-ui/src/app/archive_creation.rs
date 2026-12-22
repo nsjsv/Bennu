@@ -369,7 +369,6 @@ impl FileBrowser {
             [source] => self.followed_entry_kind(source),
             _ => None,
         };
-        self.context_menu = None;
         self.open_with = None;
         self.archive_extraction = None;
         self.shortcut_capture = None;

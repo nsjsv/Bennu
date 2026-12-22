@@ -43,7 +43,6 @@ impl FileBrowser {
 
         self.activate_pane(pane_id);
 
-        self.context_menu = None;
         self.open_with = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();

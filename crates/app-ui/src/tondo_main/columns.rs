@@ -9,15 +9,16 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::FileKind;
 use tondo_ui::{
-    container, context_menu, fill, icon, list, row, space, strip, text, Align, App, Edges, Element,
-    Selection, TextSize, TextSizes, Tone,
+    container, fill, icon, list, row, space, strip, text, Align, App, Edges, Element, Selection,
+    TextSize, TextSizes, Tone,
 };
 
 use super::files::{
     chosen, dragged, dropped_into, drops_into_folders, entry_icon, files_take_keys, folder,
     follows_hover, opens_on_middle_press, pane_focused, sized_name, tag_dots,
 };
-use super::{entry_marks, menu, MainShell};
+use super::menu::with_file_menu;
+use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::model::{
@@ -88,7 +89,8 @@ fn column(
         return dropped_into(
             column_message(browser, pane, directory),
             FileDropTarget::Directory(directory.to_path_buf()),
-        );
+        )
+        .into();
     };
     let density = browser.user_config().columns_view_density.scale();
     let size = density_text(&shell.theme().text, density);
@@ -152,9 +154,10 @@ fn column(
         folder(&folders[index])
     });
     dropped_into(
-        context_menu(list, menu::file_menu(Some(directory))),
+        with_file_menu(list, Some(directory)),
         FileDropTarget::Directory(directory.to_path_buf()),
     )
+    .into()
 }
 
 /// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘焦点）。

@@ -64,7 +64,6 @@ impl FileBrowser {
             self.rename_input.clear();
         }
         self.preview_engine.clear_preview();
-        self.context_menu = None;
         self.schedule_selected_metadata_for_all_panes()
     }
 

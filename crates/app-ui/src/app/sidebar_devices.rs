@@ -43,7 +43,6 @@ impl FileBrowser {
         let Some(device) = self.sidebar_devices.device(&id).cloned() else {
             return rename_command;
         };
-        self.context_menu = None;
 
         if let Some(path) = device.primary_mount_path().map(PathBuf::from) {
             return Task::batch([
@@ -91,7 +90,6 @@ impl FileBrowser {
         id: StorageDeviceId,
         action: SidebarDeviceAction,
     ) -> Task<Message> {
-        self.context_menu = None;
         let Some(request) = self.sidebar_devices.begin_action(id) else {
             return Task::none();
         };

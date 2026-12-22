@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tondo::{DragOrigin, Painter, Spring, SpringParams, Transfer, TransferKinds};
+use tondo::{DragOrigin, Dropped, Painter, Spring, SpringParams, TransferKinds};
 
 use super::content::Content;
 use super::list::glow::paint_drop_target;
@@ -16,13 +16,8 @@ use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 
-const FILES: TransferKinds = TransferKinds {
-    text: false,
-    files: true,
-    image: false,
-};
-
-type DropAction<S> = Rc<dyn Fn(&mut S, Vec<String>, DragOrigin)>;
+type Takes<S> = Rc<dyn Fn(&S, DragOrigin) -> TransferKinds>;
+type DropAction<S> = Rc<dyn Fn(&mut S, Dropped, DragOrigin)>;
 type RestAction<S> = Rc<dyn Fn(&mut S)>;
 
 /// 拖着文件在上面停多久算停住了（[`DropArea::on_rest`]）。
@@ -30,6 +25,7 @@ const REST: Duration = Duration::from_millis(500);
 
 pub struct DropArea<S: 'static> {
     content: Content<S>,
+    takes: Takes<S>,
     on_drop: DropAction<S>,
     /// 拖着文件停在上面时整块亮起来，按这个圆角（[`DropArea::lit`]）；不亮是 `None`。
     lit: Option<Corner>,
@@ -41,14 +37,17 @@ pub struct DropArea<S: 'static> {
     resting: Option<(Instant, bool)>,
 }
 
-/// 文件放在 `content` 上时调 `on_drop`，给的是 `file://` 地址（对方给的原样，应用自己解析）和谁拖来的：
-/// 自己拖出来的在自己里面挪（文件管理器直接移动），别的程序拖来的（先问移动还是复制）。
+/// 东西放在 `content` 上时调 `on_drop`。`takes` 说收谁拖来的哪几种，给的是内容（文件是 `file://` 地址，对方给的原样，应用自己
+/// 解析）或者没收成的原因，和谁拖来的：自己拖出来的在自己里面挪（文件管理器直接移动），别的程序拖来的（先问移动
+/// 还是复制）。
 pub fn drop_area<S: 'static>(
     content: impl Into<Element<S>>,
-    on_drop: impl Fn(&mut S, Vec<String>, DragOrigin) + 'static,
+    takes: impl Fn(&S, DragOrigin) -> TransferKinds + 'static,
+    on_drop: impl Fn(&mut S, Dropped, DragOrigin) + 'static,
 ) -> DropArea<S> {
     DropArea {
         content: Content::new(content),
+        takes: Rc::new(takes),
         on_drop: Rc::new(on_drop),
         lit: None,
         shown: Spring::new(0.0, SpringParams::FADE),
@@ -100,6 +99,7 @@ impl<S: 'static> Widget<S> for DropArea<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: DropArea<S> = newer(newer_widget);
         self.content = incoming.content;
+        self.takes = incoming.takes;
         self.on_drop = incoming.on_drop;
         self.lit = incoming.lit;
         self.on_rest = incoming.on_rest;
@@ -142,8 +142,14 @@ impl<S: 'static> Widget<S> for DropArea<S> {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         match event {
-            Event::DragOver { offered, .. } if offered.files => {
-                cx.accept_drop(FILES);
+            Event::DragOver {
+                offered, origin, ..
+            } => {
+                let takes = (self.takes)(cx.app(), *origin);
+                if !takes.any_of(*offered) {
+                    return Status::Ignored;
+                }
+                cx.accept_drop(takes);
                 self.light(true, cx);
                 self.hold(true, cx);
                 Status::Handled
@@ -165,14 +171,13 @@ impl<S: 'static> Widget<S> for DropArea<S> {
                 Status::Ignored
             }
             Event::Drop {
-                transfer: Transfer::Files(uris),
-                origin,
-                ..
+                transfer, origin, ..
             } => {
-                let (on_drop, uris, origin) = (Rc::clone(&self.on_drop), uris.clone(), *origin);
+                let (on_drop, dropped) = (Rc::clone(&self.on_drop), transfer.clone());
+                let origin = *origin;
                 self.light(false, cx);
                 self.hold(false, cx);
-                cx.update(move |app| on_drop(app, uris, origin));
+                cx.update(move |app| on_drop(app, dropped, origin));
                 Status::Handled
             }
             _ => Status::Ignored,

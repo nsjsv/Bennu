@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::{
-    accesskit, Axis, Color, DragOrigin, ImeInput, KeyInput, Modifiers, Painter, PointerButton,
-    PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
+    accesskit, Axis, Color, DragOrigin, Dropped, ImeInput, KeyInput, Modifiers, Painter,
+    PointerButton, PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
 };
 
 pub use crate::event_cx::EventCx;
@@ -264,7 +264,7 @@ pub enum Event {
     Drop {
         x: f64,
         y: f64,
-        transfer: Transfer,
+        transfer: Dropped,
         origin: DragOrigin,
     },
     /// 读屏软件要「按一下」。

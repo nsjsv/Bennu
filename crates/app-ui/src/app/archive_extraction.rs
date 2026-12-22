@@ -255,7 +255,6 @@ impl FileBrowser {
     }
 
     pub(super) fn clear_state_for_archive_extraction(&mut self) {
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.destructive_action_confirmation = None;

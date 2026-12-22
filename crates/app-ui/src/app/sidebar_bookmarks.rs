@@ -81,7 +81,6 @@ impl FileBrowser {
 
     /// 右键「加入收藏夹」：加到最后。
     pub(super) fn add_sidebar_bookmark(&mut self, path: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         let index = self.sidebar_favorite_locations().len();
         self.insert_sidebar_bookmark(SidebarBookmarkDropSlot::Insert { index }, path)
     }
@@ -111,7 +110,6 @@ impl FileBrowser {
     }
 
     pub(super) fn delete_sidebar_bookmark(&mut self, path: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         self.sidebar_bookmark_drag = None;
         self.sidebar_bookmark_drop_slot = None;
         self.sidebar_bookmark_motion.remove(path.as_path());

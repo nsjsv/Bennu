@@ -94,11 +94,11 @@ pub(super) fn folders(shell: &MainShell) -> Element<MainShell> {
     })
     .drop_into(
         move |shell: &MainShell, index, origin: DragOrigin| {
-            folder_takes(shell, &takes[index].path, origin)
+            folder_takes(shell, takes[index].path.clone(), origin)
         },
-        move |shell: &mut MainShell, index, uris, origin| {
+        move |shell: &mut MainShell, index, content, origin| {
             let target = FileDropTarget::Directory(dropped[index].path.clone());
-            shell.dispatch(Message::FilesDropped(target, uris, origin));
+            shell.dispatch(Message::Dropped(target, content, origin));
         },
     );
     let tree = container(tree)

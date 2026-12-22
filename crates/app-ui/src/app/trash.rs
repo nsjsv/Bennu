@@ -1,35 +1,14 @@
-use std::path::PathBuf;
-
 use crate::task::Task;
 use file_core::{TrashEntry, TrashScan};
 
 use super::FileBrowser;
 use crate::commands::load_trash_command;
 use crate::model::{
-    BrowserLocation, BrowserTab, ContextMenuState, DirectoryCollectionPhase, Message,
-    TrashContextMenuState, TrashRefreshCompletionDecision, TrashRefreshRequest,
+    BrowserLocation, BrowserTab, DirectoryCollectionPhase, Message,
+    TrashRefreshCompletionDecision, TrashRefreshRequest,
 };
 
 impl FileBrowser {
-
-    /// 配置后没有可见项时不进入菜单状态，与界面的面板选择同一谓词。
-    pub(super) fn open_trash_context_menu(
-        &mut self,
-        target: Option<PathBuf>,
-        _position: bennu_ui_types::Point,
-    ) {
-        if self
-            .user_config
-            .context_menus
-            .trash_items(target.is_some())
-            .is_empty()
-        {
-            return;
-        }
-        self.context_menu = Some(ContextMenuState::Trash(TrashContextMenuState {
-        }));
-    }
-
     pub(super) fn accept_trash_refresh_completion(
         &mut self,
         generation: u64,

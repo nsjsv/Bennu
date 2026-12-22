@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
+use tondo::TransferKinds;
 use tondo_ui::{
     fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, MenuItem, Nav, NavEntry,
     Presence,
@@ -83,36 +84,29 @@ fn arranged(
         .collect()
 }
 
-/// 文件放到侧栏的一项上落在哪。
-enum Landing {
-    Folder(PathBuf),
-    Trash,
-    Send(FileDropTarget),
-}
-
 /// 放到 `place` 上的文件落在哪：文件夹、回收站、发给 LocalSend；挂着的设备、网络连接是它挂在的地方，没挂上的、
 /// 智能文件夹、标签、局域网放不进。
-fn landing(browser: &FileBrowser, place: &Place) -> Option<Landing> {
+fn landing(browser: &FileBrowser, place: &Place) -> Option<FileDropTarget> {
     match place {
-        Place::Folder(path) | Place::Unsaved(path) => Some(Landing::Folder(path.clone())),
-        Place::Trash => Some(Landing::Trash),
-        Place::LocalSend => Some(Landing::Send(FileDropTarget::LocalSend)),
-        Place::LocalSendDevice(fingerprint) => Some(Landing::Send(
-            FileDropTarget::LocalSendDevice(fingerprint.clone()),
-        )),
+        Place::Folder(path) | Place::Unsaved(path) => Some(FileDropTarget::Directory(path.clone())),
+        Place::Trash => Some(FileDropTarget::Trash),
+        Place::LocalSend => Some(FileDropTarget::LocalSend),
+        Place::LocalSendDevice(fingerprint) => {
+            Some(FileDropTarget::LocalSendDevice(fingerprint.clone()))
+        }
         Place::SmartFolder(_) | Place::Tag { .. } | Place::Neighborhood => None,
         Place::Connection(id) => browser
             .network_connections
             .entry(id)
             .and_then(|connection| connection.mount_path())
-            .map(|mount| Landing::Folder(mount.to_path_buf())),
+            .map(|mount| FileDropTarget::Directory(mount.to_path_buf())),
         Place::Device(id) => browser
             .sidebar_devices
             .devices
             .iter()
             .find(|device| device.id == *id)
             .and_then(|device| device.mount_points.first())
-            .map(|mount| Landing::Folder(mount.clone())),
+            .map(|mount| FileDropTarget::Directory(mount.clone())),
     }
 }
 
@@ -199,19 +193,16 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
         .drop_into(
             |shell: &MainShell, place, origin| {
                 let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
-                landing(&shell.browser, place).is_some_and(|landing| match landing {
-                    Landing::Folder(folder) => folder_takes(shell, &folder, origin),
-                    Landing::Trash | Landing::Send(_) => true,
-                })
+                match landing(&shell.browser, place) {
+                    Some(FileDropTarget::Directory(folder)) => folder_takes(shell, folder, origin),
+                    Some(target) => target.takes(origin),
+                    None => TransferKinds::NONE,
+                }
             },
-            |shell: &mut MainShell, place, uris, origin| {
+            |shell: &mut MainShell, place, content, origin| {
                 let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
-                let target = match landing(&shell.browser, place).expect("放得进才接") {
-                    Landing::Folder(folder) => FileDropTarget::Directory(folder),
-                    Landing::Trash => FileDropTarget::Trash,
-                    Landing::Send(target) => target,
-                };
-                shell.dispatch(Message::FilesDropped(target, uris, origin));
+                let target = landing(&shell.browser, place).expect("放得进才接");
+                shell.dispatch(Message::Dropped(target, content, origin));
             },
         )
         .width(fill())
@@ -293,10 +284,10 @@ fn favorites(shell: &MainShell, sidebar: Side) -> Side {
             |shell: &MainShell, origin| {
                 origin == DragOrigin::ThisApp && shell.browser.own_drag_makes_favorite()
             },
-            |shell: &mut MainShell, index, uris, origin| {
+            |shell: &mut MainShell, index, content, origin| {
                 let slot = SidebarBookmarkDropSlot::Insert { index };
                 let target = FileDropTarget::SidebarBookmarkSlot(slot);
-                shell.dispatch(Message::FilesDropped(target, uris, origin));
+                shell.dispatch(Message::Dropped(target, content, origin));
             },
         )
 }

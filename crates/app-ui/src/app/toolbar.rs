@@ -11,9 +11,7 @@ use super::toolbar_file_drop::DroppedFilesCommand;
 use super::toolbar_icons::ToolbarGlyph;
 use super::transfer::TransferMessage;
 use super::FileBrowser;
-use crate::model::{
-    BrowserLocation, BrowserPaneLayout, BrowserViewMode, Message,
-};
+use crate::model::{BrowserLocation, BrowserPaneLayout, BrowserViewMode, Message};
 use crate::operation_history::HistoryDirection;
 use crate::right_dock::DockPanel;
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
@@ -85,7 +83,6 @@ impl FileBrowser {
     pub(super) fn handle_toolbar_message(&mut self, message: ToolbarMessage) -> Task<Message> {
         match message {
             ToolbarMessage::Pressed(target) => {
-                self.context_menu = None;
                 self.invoke_shortcut_target(target)
             }
             ToolbarMessage::CustomizeRequested => self.begin_toolbar_editing(),

@@ -5,6 +5,7 @@ mod access;
 mod bus;
 mod cursor;
 mod decoration;
+mod drop_reading;
 mod gpu;
 mod icon;
 mod inhibit;

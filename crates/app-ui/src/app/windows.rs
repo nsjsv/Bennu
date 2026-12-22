@@ -48,7 +48,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_settings(&mut self) -> Task<Message> {
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
@@ -256,7 +255,6 @@ impl FileBrowser {
 
     /// 打开传输、LocalSend 窗口前清理主窗口同层输入状态（与 Properties 打开先例一致）。
     pub(super) fn prepare_auxiliary_window_open(&mut self) -> Task<Message> {
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
@@ -521,15 +519,13 @@ impl FileBrowser {
             return Some(Task::none());
         }
 
-        let dismissed_existing_interaction = self.context_menu.is_some()
-            || self.address_editing.is_some()
+        let dismissed_existing_interaction = self.address_editing.is_some()
             || self.operation_queue.is_panel_open()
             || self.file_drag.is_some()
             || self.file_drop_session.is_some()
             || self.sidebar_bookmark_drag.is_some()
             || self.sidebar_bookmark_drop_slot.is_some()
             || self.renaming.is_some();
-        self.context_menu = None;
         self.operation_queue.close_panel();
         self.cancel_file_drag_interaction();
         self.sidebar_bookmark_drag = None;

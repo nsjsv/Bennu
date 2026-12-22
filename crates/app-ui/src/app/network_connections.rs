@@ -156,7 +156,6 @@ impl FileBrowser {
 
     fn press_network_connection(&mut self, id: NetworkConnectionId) -> Task<Message> {
         let rename_command = self.commit_rename_if_active();
-        self.context_menu = None;
         if let Some(path) = self.network_connections.mounted_path_for(&id) {
             return Task::batch([
                 rename_command,
@@ -193,7 +192,6 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             NetworkConnectionMessage::UnsavedDisconnectRequested(location) => {
-                self.context_menu = None;
                 network_location_unmount_command(location)
             }
             NetworkConnectionMessage::UnsavedDisconnected(result) => {
@@ -203,7 +201,6 @@ impl FileBrowser {
                 self.refresh_network_mount_states()
             }
             NetworkConnectionMessage::UnsavedSaveRequested(mounted) => {
-                self.context_menu = None;
                 self.save_unsaved_network_location(mounted)
             }
             _ => Task::none(),
@@ -242,7 +239,6 @@ impl FileBrowser {
         id: NetworkConnectionId,
         action: SidebarNetworkConnectionAction,
     ) -> Task<Message> {
-        self.context_menu = None;
         match action {
             SidebarNetworkConnectionAction::Connect => {
                 let Some(connection) = self.network_connections.connection(&id).cloned() else {
@@ -487,7 +483,6 @@ impl FileBrowser {
     }
 
     fn prepare_network_connection_editor_surface(&mut self) {
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;

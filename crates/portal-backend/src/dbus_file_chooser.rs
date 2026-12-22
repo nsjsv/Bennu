@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use tokio::sync::{mpsc, oneshot};
+use tondo::Parent;
 use zbus::fdo;
 use zbus::zvariant::{ObjectPath, Value};
 
@@ -32,13 +33,30 @@ pub(crate) struct PickerInvocation {
     pub(crate) request_path: String,
     pub(crate) spec: PickerRequestSpec,
     /// 调用方的窗口（`parent_window`）：选择窗挂在它下面；没给、认不出就是独立窗口。
-    pub(crate) parent: Option<desktop_linux::foreign_parent::ForeignParent>,
+    pub(crate) parent: Option<Parent>,
     pub(crate) reply: oneshot::Sender<PickerResolution>,
 }
 
 /// D-Bus 事件到 UI 的通道消息。
 pub(crate) enum BridgeEvent {
     Invocation(PickerInvocation),
+}
+
+/// 请求里的 `parent_window`：`wayland:<导出的句柄>`、`x11:<十六进制 XID>`。空的（调用方没有窗口，或在沙箱外拿不到）、
+/// 认不出的是 `None`：照常当独立窗口。
+fn parent_window_of(text: &str) -> Option<Parent> {
+    let (kind, handle) = text.split_once(':')?;
+    match kind {
+        "wayland" if !handle.is_empty() => Some(Parent::Wayland(handle.to_owned())),
+        "x11" => {
+            let digits = handle.trim_start_matches("0x").trim_start_matches("0X");
+            u32::from_str_radix(digits, 16)
+                .ok()
+                .filter(|xid| *xid != 0)
+                .map(Parent::X11)
+        }
+        _ => None,
+    }
 }
 
 /// 成功响应码（results 携带 uris）；1 = 用户取消。
@@ -68,7 +86,7 @@ impl FileChooserInterface {
         let invocation = PickerInvocation {
             request_path: handle.to_string(),
             spec: PickerRequestSpec::from_options(kind_seed, title, options),
-            parent: desktop_linux::foreign_parent::ForeignParent::parse(parent_window),
+            parent: parent_window_of(parent_window),
             reply: reply_sender,
         };
 
@@ -200,6 +218,18 @@ pub(crate) fn path_to_file_uri(path: &std::path::Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portal_parent_window_strings_are_parsed_by_protocol() {
+        let wayland = Parent::Wayland("abc-123".to_owned());
+        assert_eq!(parent_window_of("wayland:abc-123"), Some(wayland));
+        for x11 in ["x11:3c00007", "x11:0x3c00007"] {
+            assert_eq!(parent_window_of(x11), Some(Parent::X11(0x3c0_0007)));
+        }
+        for unusable in ["", "wayland:", "x11:", "x11:zz", "x11:0", "mir:1"] {
+            assert_eq!(parent_window_of(unusable), None, "{unusable}");
+        }
+    }
 
     fn payload(
         paths: &[&str],

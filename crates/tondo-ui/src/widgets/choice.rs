@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use tondo::{
-    accesskit, FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams,
+    accesskit, Color, FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams,
     TextLine,
 };
 
@@ -12,7 +12,7 @@ use super::jelly::{squeezed, JellySpan, BOUNCE};
 use super::press::{hand, quantize, Pressable, GLIDE, PRESS_REACH};
 use super::thumb;
 use crate::glow::Spot;
-use crate::theme::Theme;
+use crate::theme::{Palette, Theme};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
@@ -46,6 +46,15 @@ pub enum Dot {
     Hue(f32),
     /// 和标签色一样亮的灰。
     Gray,
+}
+
+impl Dot {
+    pub(crate) fn color(self, palette: &Palette) -> Color {
+        match self {
+            Dot::Hue(hue) => palette.tag(hue),
+            Dot::Gray => palette.tag_gray(),
+        }
+    }
 }
 
 impl Kind {
@@ -359,15 +368,11 @@ impl<S: 'static> Choice<S> {
         }
         let mut x = bounds.x + cx.px(14.0).round() as i32;
         if let Some(dot) = dot {
-            let color = match dot {
-                Dot::Hue(hue) => palette.tag(hue),
-                Dot::Gray => palette.tag_gray(),
-            };
             let center = (
                 bounds.x as f32 + cx.px(16.0).round(),
                 bounds.y as f32 + bounds.height as f32 / 2.0,
             );
-            painter.fill_circle(center, cx.px(4.0).round(), color);
+            painter.fill_circle(center, cx.px(4.0).round(), dot.color(palette));
             x = bounds.x + cx.px(28.0).round() as i32;
         }
         if let Some((_, line)) = &self.shaped {

@@ -88,7 +88,6 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.clear_icon_grid_expansion_for_context_change();
         let cancel_address_editing = self.cancel_address_editing();
-        self.context_menu = None;
         self.preview_engine.clear_preview();
 
         let tab_id = self.next_tab_id;

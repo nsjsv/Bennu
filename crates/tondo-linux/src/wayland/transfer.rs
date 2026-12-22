@@ -7,7 +7,7 @@
 //!   合成器可能还没把新的发过来。
 //! - 读、写管道都是可读、可写时做一段，不卡事件循环：拖到自己窗口里时，两头都在这个线程上。
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 
 use smithay_client_toolkit::compositor::Surface;
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
@@ -19,8 +19,8 @@ use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, ReadPi
 use smithay_client_toolkit::delegate_data_device;
 use smithay_client_toolkit::reexports::calloop::PostAction;
 use tondo::{
-    ClipboardWrite, Damage, Drag, DragImage, DragOrigin, InputEvent, Transfer, TransferKinds,
-    WindowId, WindowRequests,
+    ClipboardWrite, Damage, Drag, DragImage, DragOrigin, DropFailure, InputEvent, Transfer,
+    TransferKinds, WindowId, WindowRequests,
 };
 use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
@@ -34,7 +34,10 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use super::present::Presenter;
 use super::primary::Primary;
 use super::window::Client;
-use crate::transfer::{decode, encode, first_offered, mimes, offered, pick, requested};
+use crate::drop_reading::{unread, DropReading, DropStep};
+use crate::transfer::{
+    decode, encode, first_offered, mimes, offered, pick, requested, MAX_RECEIVED_BYTES,
+};
 
 /// 写管道一次最多写这么多：管道可写时至少空着这么多，一次写完不会卡住。
 const PIPE_CHUNK: usize = 4096;
@@ -172,9 +175,15 @@ impl Client {
             return;
         };
         if let Ok(pipe) = offer.receive(mime.clone()) {
-            self.read_pipe(pipe, window, move |bytes, _| {
-                InputEvent::Pasted(decode(bytes, &mime))
-            });
+            self.read_pipe(pipe, move |client, read| client.pasted(window, &mime, read));
+        }
+    }
+
+    /// 要的粘贴读完了：交给要的那个窗口。没读成的不粘：粘进去半截比没粘上更糟。
+    pub(super) fn pasted(&mut self, window: WindowId, mime: &str, read: io::Result<Vec<u8>>) {
+        match read {
+            Ok(bytes) => self.deliver(window, InputEvent::Pasted(decode(bytes, mime))),
+            Err(error) => eprintln!("读不了要粘贴的内容（{mime}）：{error}"),
         }
     }
 
@@ -200,11 +209,11 @@ impl Client {
             match found {
                 Some((offer, mime)) => match offer.receive(mime.clone()) {
                     Ok(pipe) => {
-                        self.read_pipe(pipe, window, move |bytes, failed| {
-                            InputEvent::ClipboardFormat(match failed {
-                                Some(error) => Err(error.to_string()),
-                                None => Ok(Some((mime, bytes))),
-                            })
+                        self.read_pipe(pipe, move |client, read| {
+                            let read = read
+                                .map(|bytes| Some((mime, bytes)))
+                                .map_err(|error| error.to_string());
+                            client.deliver(window, InputEvent::ClipboardFormat(read));
                         });
                         return;
                     }
@@ -288,12 +297,11 @@ impl Client {
         surface.commit();
     }
 
-    /// 管道可读时读一段，读完（对方关掉）把内容换成输入交给窗口 `window`。
+    /// 管道可读时读一段，读完（对方关掉）、读不下去、大得收不下时交给 `finish`。
     pub(super) fn read_pipe(
         &mut self,
         pipe: ReadPipe,
-        window: WindowId,
-        finish: impl FnOnce(Vec<u8>, Option<std::io::Error>) -> InputEvent + 'static,
+        finish: impl FnOnce(&mut Self, io::Result<Vec<u8>>) + 'static,
     ) {
         let mut bytes = Vec::new();
         let mut finish = Some(finish);
@@ -305,21 +313,19 @@ impl Client {
                 bytes.resize(start + READ_CHUNK, 0);
                 let read = (&**file).read(&mut bytes[start..]);
                 bytes.truncate(start + *read.as_ref().unwrap_or(&0));
-                match read {
-                    Ok(0) => {
-                        if let Some(finish) = finish.take() {
-                            client.deliver(window, finish(std::mem::take(&mut bytes), None));
-                        }
-                        PostAction::Remove
+                let done = match read {
+                    Ok(0) => Ok(()),
+                    Err(error) => Err(error),
+                    Ok(_) if bytes.len() > MAX_RECEIVED_BYTES => {
+                        Err(io::ErrorKind::FileTooLarge.into())
                     }
-                    Err(error) => {
-                        if let Some(finish) = finish.take() {
-                            client.deliver(window, finish(std::mem::take(&mut bytes), Some(error)));
-                        }
-                        PostAction::Remove
-                    }
-                    Ok(_) => PostAction::Continue,
+                    Ok(_) => return PostAction::Continue,
+                };
+                if let Some(finish) = finish.take() {
+                    let bytes = std::mem::take(&mut bytes);
+                    finish(client, done.map(|()| bytes));
                 }
+                PostAction::Remove
             });
     }
 
@@ -363,7 +369,8 @@ impl Client {
         self.transfers.drop_wanted = requests.accept_drop;
         let mime = requests
             .accept_drop
-            .and_then(|wanted| offer.with_mime_types(|offered| pick(offered, wanted)));
+            .and_then(|wanted| offer.with_mime_types(|given| DropReading::start(given, wanted)))
+            .map(|(_, first)| first);
         let accepted = mime.is_some();
         offer.accept_mime_type(offer.serial, mime);
         // 偏好的动作必须在给的动作里面：放不了时两个都给空，给了「复制」合成器会当协议错误断开连接。
@@ -427,40 +434,84 @@ impl DataDeviceHandler for Client {
         let Some(offer) = self.current_drag() else {
             return;
         };
-        let (Some(window), Some(mime)) = (
-            self.transfers.drop_window.take(),
-            self.transfers
-                .drop_wanted
-                .and_then(|wanted| offer.with_mime_types(|offered| pick(offered, wanted))),
-        ) else {
+        let Some(window) = self.transfers.drop_window.take() else {
             offer.destroy();
             return;
         };
-        let Some(index) = self.index_of(window) else {
+        let reading = self
+            .transfers
+            .drop_wanted
+            .and_then(|wanted| offer.with_mime_types(|given| DropReading::start(given, wanted)));
+        let (Some((reading, mime)), Some(index)) = (reading, self.index_of(window)) else {
             offer.destroy();
             return;
         };
         let top = &self.windows[index];
         let factor = top.scaling.factor();
         let margin = f64::from(top.margin);
-        let (x, y) = (offer.x * factor - margin, offer.y * factor - margin);
-        let origin = self.transfers.origin();
-        match offer.receive(mime.clone()) {
-            Ok(pipe) => {
-                self.read_pipe(pipe, window, move |bytes, _| {
-                    // 读完才算接住了：这时告诉对方完事，它才删掉移动过来的原件。
-                    offer.finish();
-                    offer.destroy();
-                    InputEvent::Dropped {
-                        x,
-                        y,
-                        transfer: decode(bytes, &mime),
-                        origin,
-                    }
-                });
+        let dropped = Dropped {
+            window,
+            at: (offer.x * factor - margin, offer.y * factor - margin),
+            origin: self.transfers.origin(),
+            offer,
+            reading,
+        };
+        self.read_dropped(dropped, mime);
+    }
+}
+
+/// 放下了、正在读的一次拖放。
+struct Dropped {
+    window: WindowId,
+    at: (f64, f64),
+    origin: DragOrigin,
+    offer: DragOffer,
+    reading: DropReading,
+}
+
+impl Client {
+    /// 读放下的东西的 `mime` 这一种，读完照读法接着读下一种或者交给应用。
+    fn read_dropped(&mut self, mut dropped: Dropped, mime: String) {
+        match dropped.offer.receive(mime.clone()) {
+            Ok(pipe) => self.read_pipe(pipe, move |client, read| {
+                let step = match read {
+                    Ok(bytes) => dropped.reading.accept(&mime, bytes),
+                    Err(error) => DropStep::Finished(Err(unread(error))),
+                };
+                match step {
+                    DropStep::Read(next) => client.read_dropped(dropped, next),
+                    DropStep::Finished(transfer) => client.dropped(dropped, transfer),
+                }
+            }),
+            Err(error) => {
+                let failed = DropFailure::Unreadable(error.to_string());
+                self.dropped(dropped, Err(failed));
             }
-            Err(_) => offer.destroy(),
         }
+    }
+
+    /// 放下的东西读完了。读成了才告诉对方完事：对方这时才删掉移动过来的原件。
+    fn dropped(&mut self, dropped: Dropped, transfer: Result<Transfer, DropFailure>) {
+        let Dropped {
+            window,
+            at: (x, y),
+            origin,
+            offer,
+            ..
+        } = dropped;
+        if transfer.is_ok() {
+            offer.finish();
+        }
+        offer.destroy();
+        self.deliver(
+            window,
+            InputEvent::Dropped {
+                x,
+                y,
+                transfer,
+                origin,
+            },
+        );
     }
 }
 

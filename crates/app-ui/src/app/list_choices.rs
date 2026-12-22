@@ -5,8 +5,6 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use bennu_ui_types::Point;
-
 use super::FileBrowser;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};
 use crate::list_view::ListGeometry;
@@ -48,10 +46,8 @@ impl FileBrowser {
         let menu = match (&tab.location, target, blank) {
             // 回收站的菜单是另一套，接到回收站那一块时再画。
             (BrowserLocation::Trash, _, _) => return Vec::new(),
-            (_, Some(target), _) => self.entry_menu_state(target, Point::ORIGIN),
-            (_, None, Some(directory)) => {
-                self.blank_menu_state(directory.to_path_buf(), Point::ORIGIN)
-            }
+            (_, Some(target), _) => self.entry_menu_state(target),
+            (_, None, Some(directory)) => self.blank_menu_state(directory.to_path_buf()),
             // 搜索结果、网络位置没有「这个文件夹」的菜单。
             (_, None, None) => return Vec::new(),
         };
@@ -214,12 +210,17 @@ mod tests {
     use std::ops::Range;
     use std::path::{Path, PathBuf};
 
+    use bennu_ui_types::keyboard::Modifiers;
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+    use futures::StreamExt;
 
     use crate::app::FileBrowser;
     use crate::config::default_user_config;
     use crate::context_menu_rows::MenuRow;
     use crate::model::{BrowserLocation, BrowserPaneId, ListSelection, Message};
+    use crate::shortcuts::ShortcutAction;
+    use crate::task::Action;
+    use crate::ui_request::UiRequest;
 
     /// 列表认完交回来的选中，下次描述时原样读得回来：选中的几段、连选起点、焦点都对得上。
     #[test]
@@ -273,8 +274,8 @@ mod tests {
             let mut found = Vec::new();
             while let Some(row) = rows.pop() {
                 rows.extend(row.members().iter().cloned());
-                if let Message::BeginRename(path) = row.press_message() {
-                    found.push(path);
+                if let Some(Message::BeginRename(path)) = row.press_message() {
+                    found.push(path.clone());
                 }
             }
             found
@@ -298,6 +299,43 @@ mod tests {
         assert!(renames(&browser)
             .iter()
             .all(|path| !path.starts_with("/workspace/item-")));
+    }
+
+    /// 菜单里显示的键就是这一行做的事的键：按住 Alt、Shift 时行变成复制路径、永久删除，键跟着变。
+    #[test]
+    fn menu_rows_carry_the_shortcut_of_what_they_do() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+        browser.select_path(PathBuf::from("/workspace/report.txt"));
+        for (held, carried) in [
+            (Modifiers::default(), ShortcutAction::Copy),
+            (Modifiers::default(), ShortcutAction::Delete),
+            (Modifiers::ALT, ShortcutAction::CopyPath),
+            (Modifiers::SHIFT, ShortcutAction::DeletePermanently),
+        ] {
+            browser.keyboard_modifiers = held;
+            assert!(
+                browser
+                    .list_menu_rows(None)
+                    .iter()
+                    .any(|row| row.shortcut == Some(carried.into())),
+                "{carried:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_context_menu_shortcut_asks_the_window_to_open_the_menu() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        let asked = browser
+            .invoke_shortcut(ShortcutAction::OpenContextMenu)
+            .into_stream()
+            .expect("要交给窗口");
+        let first = futures::executor::block_on(asked.into_future()).0;
+        assert!(matches!(
+            first,
+            Some(Action::Request(UiRequest::OpenContextMenu))
+        ));
     }
 
     /// 分栏里只选一个文件夹：右边开出它那一栏；选了好几个：右边的栏收起来。
@@ -368,7 +406,10 @@ mod tests {
         drop(browser.update(Message::ColumnSelectionChosen(pane, first.clone(), only(0))));
 
         drop(browser.update(Message::ColumnMenuTargeted(pane, first.clone(), only(1))));
-        assert!(browser.is_path_selected(Path::new("/workspace/b")));
+        assert!(browser
+            .tab()
+            .selected_paths
+            .contains(Path::new("/workspace/b")));
         let opened = browser.tab().deepest_open_column_directory.clone();
         assert_eq!(opened.as_deref(), Some(Path::new("/workspace/a")));
 
@@ -382,7 +423,7 @@ mod tests {
         let creates_here = |row: &MenuRow| {
             matches!(
                 row.press_message(),
-                Message::CreateDirectory(directory) if directory == Path::new("/workspace/a")
+                Some(Message::CreateDirectory(directory)) if directory == Path::new("/workspace/a")
             )
         };
         assert!(rows

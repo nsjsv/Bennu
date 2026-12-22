@@ -10,7 +10,6 @@ use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction};
 impl FileBrowser {
     pub(super) fn toggle_shortcut_help(&mut self) -> Task<Message> {
         self.shortcut_help_open = !self.shortcut_help_open;
-        self.context_menu = None;
         Task::none()
     }
 

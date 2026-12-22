@@ -64,7 +64,6 @@ impl FileBrowser {
     }
 
     fn replay_history(&mut self, direction: HistoryDirection) -> Task<Message> {
-        self.context_menu = None;
         let queue = &mut self.operation_queue;
         self.operation_history
             .request(direction, &mut |operation| queue.enqueue(operation));

@@ -25,7 +25,7 @@ use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Backdrop, KeyInput, Transfer};
 use tondo_ui::{
-    Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Parent, Theme, Window,
+    Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window,
     WindowId, WindowState,
 };
 
@@ -416,12 +416,7 @@ impl App for PortalShell {
                 let min = crate::window_size::window_min_size();
                 window.min_size = (min.width as u32, min.height as u32);
                 if let Some(parent) = self.daemon.pending_parents.get(portal) {
-                    window.parent = Some(match parent {
-                        desktop_linux::foreign_parent::ForeignParent::Wayland(handle) => {
-                            Parent::Wayland(handle.clone())
-                        }
-                        desktop_linux::foreign_parent::ForeignParent::X11(xid) => Parent::X11(*xid),
-                    });
+                    window.parent = Some(parent.clone());
                     window.modal = true;
                 }
                 window.activation = self.windows.activations.get(&id).cloned();

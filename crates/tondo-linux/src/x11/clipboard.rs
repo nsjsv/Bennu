@@ -5,8 +5,9 @@
 //! 剪贴板、主选区是自己放的（还没被别人占走）就直接给自己放的内容，不经服务器绕一圈。
 
 use std::collections::HashMap;
+use std::io;
 
-use tondo::{ClipboardWrite, DragOrigin, InputEvent, Transfer, TransferKinds, WindowId};
+use tondo::{ClipboardWrite, InputEvent, Transfer, TransferKinds, WindowId};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xproto::{
@@ -18,7 +19,9 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
-use crate::transfer::{decode, encode, first_offered, mimes, pick, requested};
+use super::dnd::Dropped;
+use crate::drop_reading::unread;
+use crate::transfer::{decode, encode, first_offered, mimes, pick, requested, MAX_RECEIVED_BYTES};
 
 /// 比这大的分批发：一个请求放得下，又不至于让对方等太久。
 const CHUNK: usize = 256 * 1024;
@@ -40,29 +43,29 @@ pub(crate) struct Clipboard {
 }
 
 /// 读来做什么。
-#[derive(Clone, Copy)]
 pub(crate) enum Purpose {
     Paste {
         window: WindowId,
-        wanted: TransferKinds,
     },
     /// 按格式名读，原样的字节交给应用；读没读到都回话。
     Format {
         window: WindowId,
-        wanted: &'static [&'static str],
     },
-    /// 拖进来放下：读完交给应用，再告诉拖的那边完事了。
-    Drop {
-        window: WindowId,
-        at: (f64, f64),
-        source: XWindow,
-        origin: DragOrigin,
-    },
+    /// 拖进来放下的：一种一种读。
+    Drop(Dropped),
 }
 
-enum Stage {
+/// 知道有哪些格式以后要哪一种。
+#[derive(Clone, Copy)]
+pub(crate) enum Wanted {
+    Kinds(TransferKinds),
+    Formats(&'static [&'static str]),
+}
+
+pub(crate) enum Stage {
     /// 问过有哪些格式。
-    Targets,
+    Targets(Wanted),
+    /// 要了这一种。
     Data(String),
     /// 对方分批给，攒着。
     Chunks(String, Vec<u8>),
@@ -211,7 +214,8 @@ impl Client {
             });
             return;
         }
-        self.start_read(selection, property, Purpose::Paste { window, wanted });
+        let stage = Stage::Targets(Wanted::Kinds(wanted));
+        self.start_read(selection, property, Purpose::Paste { window }, stage);
     }
 
     /// 按格式名读剪贴板。
@@ -228,18 +232,35 @@ impl Client {
             return;
         }
         let (selection, property) = (self.atoms.CLIPBOARD, self.atoms.TONDO_TRANSFER);
-        self.start_read(selection, property, Purpose::Format { window, wanted });
+        let stage = Stage::Targets(Wanted::Formats(wanted));
+        self.start_read(selection, property, Purpose::Format { window }, stage);
     }
 
-    /// 先问选区 `selection` 有哪些格式；之前同一个选区没读完的不要了。
-    pub(crate) fn start_read(&mut self, selection: Atom, property: Atom, purpose: Purpose) {
+    /// 从选区 `selection` 读起：先问有哪些格式，已经知道的（拖进来的）直接要那一种。之前同一个选区没读完的
+    /// 不要了。
+    pub(crate) fn start_read(
+        &mut self,
+        selection: Atom,
+        property: Atom,
+        purpose: Purpose,
+        stage: Stage,
+    ) {
+        let target = match &stage {
+            Stage::Targets(_) => self.atoms.TARGETS,
+            Stage::Data(mime) | Stage::Chunks(mime, _) => {
+                match self.clipboard.atom(&self.conn, mime) {
+                    Ok(atom) => atom,
+                    Err(error) => return self.fail(error.into()),
+                }
+            }
+        };
         let clipboard = &mut self.clipboard;
         let replaced = clipboard
             .reads
             .extract_if(.., |read| read.selection == selection)
             .filter_map(|read| match read.purpose {
-                Purpose::Format { window, .. } => Some(window),
-                Purpose::Paste { .. } | Purpose::Drop { .. } => None,
+                Purpose::Format { window } => Some(window),
+                Purpose::Paste { .. } | Purpose::Drop(_) => None,
             });
         for window in replaced {
             self.loop_handle.insert_idle(move |client| {
@@ -251,7 +272,7 @@ impl Client {
         let requested = self.conn.convert_selection(
             clipboard.window,
             selection,
-            self.atoms.TARGETS,
+            target,
             property,
             self.last_time,
         );
@@ -260,7 +281,7 @@ impl Client {
                 selection,
                 property,
                 purpose,
-                stage: Stage::Targets,
+                stage,
             });
         }
     }
@@ -279,7 +300,7 @@ impl Client {
             return;
         };
         if event.property == x11rb::NONE {
-            self.finish_read(index, None);
+            self.finish_read(index, Ok(None));
             return;
         }
         if let Err(error) = self.read_property(index) {
@@ -301,19 +322,18 @@ impl Client {
             )?
             .reply()?;
         match &self.clipboard.reads[index].stage {
-            Stage::Targets => {
+            &Stage::Targets(wanted) => {
                 let atoms: Vec<Atom> = reply.value32().into_iter().flatten().collect();
                 let mut offered = Vec::new();
                 for atom in atoms {
                     offered.push(self.clipboard.name(&self.conn, atom)?);
                 }
-                let mime = match self.clipboard.reads[index].purpose {
-                    Purpose::Paste { wanted, .. } => pick(&offered, wanted),
-                    Purpose::Format { wanted, .. } => first_offered(&offered, wanted),
-                    Purpose::Drop { .. } => pick(&offered, self.dnd.wanted()),
+                let mime = match wanted {
+                    Wanted::Kinds(wanted) => pick(&offered, wanted),
+                    Wanted::Formats(wanted) => first_offered(&offered, wanted),
                 };
                 let Some(mime) = mime else {
-                    self.finish_read(index, None);
+                    self.finish_read(index, Ok(None));
                     return Ok(());
                 };
                 let target = self.clipboard.atom(&self.conn, &mime)?;
@@ -333,7 +353,7 @@ impl Client {
             }
             Stage::Data(mime) => {
                 let mime = mime.clone();
-                self.finish_read(index, Some((mime, reply.value)));
+                self.finish_read(index, Ok(Some((mime, reply.value))));
             }
             Stage::Chunks(..) => self.next_chunk(index, reply.value),
         }
@@ -345,44 +365,42 @@ impl Client {
         let Stage::Chunks(mime, bytes) = &mut self.clipboard.reads[index].stage else {
             return;
         };
+        if bytes.len() + chunk.len() > MAX_RECEIVED_BYTES {
+            self.finish_read(index, Err(io::ErrorKind::FileTooLarge.into()));
+            return;
+        }
         if !chunk.is_empty() {
             bytes.extend_from_slice(&chunk);
             return;
         }
         let read = (mime.clone(), std::mem::take(bytes));
-        self.finish_read(index, Some(read));
+        self.finish_read(index, Ok(Some(read)));
     }
 
     /// 读完了（`None` 是对方没有要的格式）：交给应用。
-    fn finish_read(&mut self, index: usize, found: Option<(String, Vec<u8>)>) {
-        let read = self.clipboard.reads.remove(index);
-        let decoded = |(mime, bytes): (String, Vec<u8>)| decode(bytes, &mime);
-        match read.purpose {
-            Purpose::Format { window, .. } => {
-                self.dispatch_input(window, InputEvent::ClipboardFormat(Ok(found)));
+    fn finish_read(&mut self, index: usize, read: io::Result<Option<(String, Vec<u8>)>>) {
+        let Read { purpose, stage, .. } = self.clipboard.reads.remove(index);
+        match purpose {
+            Purpose::Format { window } => {
+                let read = read.map_err(|error| error.to_string());
+                self.dispatch_input(window, InputEvent::ClipboardFormat(read));
             }
-            Purpose::Paste { window, .. } => {
-                if let Some(transfer) = found.map(decoded) {
-                    self.dispatch_input(window, InputEvent::Pasted(transfer));
+            Purpose::Paste { window } => match read {
+                Ok(Some((mime, bytes))) => {
+                    self.dispatch_input(window, InputEvent::Pasted(decode(bytes, &mime)));
                 }
-            }
-            Purpose::Drop {
-                window,
-                at,
-                source,
-                origin,
-            } => {
-                if let Some(transfer) = found.map(decoded) {
-                    let (x, y) = at;
-                    let dropped = InputEvent::Dropped {
-                        x,
-                        y,
-                        transfer,
-                        origin,
-                    };
-                    self.dispatch_input(window, dropped);
-                }
-                self.drop_finished(window, source);
+                Ok(None) => {}
+                Err(error) => eprintln!("读不了要粘贴的内容：{error}"),
+            },
+            Purpose::Drop(dropped) => {
+                let (Stage::Data(mime) | Stage::Chunks(mime, _)) = stage else {
+                    unreachable!("拖进来的有哪些格式进来时就知道了，不再问");
+                };
+                // 说有却没给的算空的：读法接着试下一种。
+                let read = read
+                    .map(|found| found.map_or_else(Vec::new, |(_, bytes)| bytes))
+                    .map_err(unread);
+                self.dropped_format_read(dropped, &mime, read);
             }
         }
     }

@@ -47,7 +47,6 @@ impl FileBrowser {
                 }
             }
             FolderTreeMessage::LimitToHomeToggled => {
-                self.context_menu = None;
                 self.user_config.folder_tree_limit_to_home =
                     !self.user_config.folder_tree_limit_to_home;
                 return self.persist_user_preferences_command();

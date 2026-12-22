@@ -187,7 +187,6 @@ impl FileBrowser {
                 self.accept_desktop_notification_published(outcome)
             }
             Message::FileOperationIndicatorPressed => {
-                self.context_menu = None;
                 self.open_with = None;
                 if self.operation_queue.is_panel_open() {
                     self.operation_queue.close_panel();
@@ -210,16 +209,14 @@ impl FileBrowser {
                 self.operation_queue.cancel(task_id);
                 Task::none()
             }
-            Message::FileOperationDetailsCopyRequested(task_id) => {
-                self.context_menu = None;
-                self.operation_queue
-                    .tasks()
-                    .iter()
-                    .find(|task| task.id == task_id)
-                    .map(crate::operation_queue_display::file_operation_copy_text)
-                    .map(|text| Task::write_clipboard(ClipboardTarget::Standard, text))
-                    .unwrap_or_else(Task::none)
-            }
+            Message::FileOperationDetailsCopyRequested(task_id) => self
+                .operation_queue
+                .tasks()
+                .iter()
+                .find(|task| task.id == task_id)
+                .map(crate::operation_queue_display::file_operation_copy_text)
+                .map(|text| Task::write_clipboard(ClipboardTarget::Standard, text))
+                .unwrap_or_else(Task::none),
             Message::FileOperationLandingOpened(task_id) => {
                 self.open_file_operation_landing(task_id)
             }
@@ -243,6 +240,7 @@ impl FileBrowser {
                 Task::none()
             }
             Message::GitStatus(message) => self.handle_git_status_message(message),
+            Message::FileMenuOpened => self.read_menu_tags(),
             Message::Tags(message) => self.handle_tag_message(message),
             Message::ListDirectoryToggled(pane_id, path) => {
                 self.toggle_list_directory(pane_id, path)
@@ -253,9 +251,7 @@ impl FileBrowser {
             Message::GridSelectionChosen(pane_id, chosen) => {
                 self.choose_grid_selection(pane_id, chosen)
             }
-            Message::FilesDropped(target, uris, origin) => {
-                self.accept_files_dropped(target, uris, origin)
-            }
+            Message::Dropped(target, dropped, origin) => self.accept_drop(target, dropped, origin),
             Message::PaneFocused(pane_id) => {
                 self.activate_pane(pane_id);
                 Task::none()
@@ -329,9 +325,6 @@ impl FileBrowser {
             Message::TerminalPanel(message) => self.handle_terminal_panel_message(message),
             Message::CursorMoved { window, position } => {
                 self.update_pointer_motion(window, position)
-            }
-            Message::KeyboardContextMenuAnchorMeasured(bounds) => {
-                self.open_context_menu_at_measured_selection(&bounds)
             }
             Message::BreadcrumbDropTargetBoundsMeasured(generation, bounds) => {
                 self.accept_breadcrumb_drop_target_bounds(generation, bounds)
@@ -414,9 +407,6 @@ impl FileBrowser {
             } => self.request_archive_member_password(action, invalid_retry),
             Message::BatchRename(message) => self.handle_batch_rename_message(message),
             Message::Transfer(message) => self.handle_transfer_message(message),
-            Message::FileContextMenuExpansionChanged(expansion) => {
-                self.update_file_context_menu_expansion(expansion)
-            }
             Message::DeleteSelectedPermanently => self.delete_selected_permanently(),
             Message::ContextMenuPreviewExpansionChanged(expansion) => {
                 self.update_context_menu_preview_expansion(expansion)
@@ -829,7 +819,6 @@ impl FileBrowser {
             }
             Message::CheckSelectedArchives => self.check_selected_archives(),
             Message::BrowseArchive(archive) => {
-                self.context_menu = None;
                 self.navigate_to(archive, NavigationMode::RecordHistory)
             }
             Message::TrashOpened => Task::batch([

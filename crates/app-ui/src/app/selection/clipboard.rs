@@ -12,9 +12,9 @@ use crate::app::paths::{self, PasteTargetMode};
 use crate::app::FileBrowser;
 use crate::commands::create_clipboard_file_command;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, ClipboardBatch, ContextMenuState,
-    DestructiveActionConfirmation, FileDropPrompt, LandingFolder, Message, PendingOperation,
-    TransferConflictMode, TransferSources,
+    BrowserLocation, BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation,
+    FileDropPrompt, LandingFolder, Message, PendingOperation, TransferConflictMode,
+    TransferSources,
 };
 use desktop_linux::FileAccess;
 use file_operations::{
@@ -33,7 +33,6 @@ pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
 
 impl FileBrowser {
     pub(in crate::app) fn copy_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -56,7 +55,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn move_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -90,7 +88,6 @@ impl FileBrowser {
     /// 「复制副本」(Finder Duplicate):每个选中项在所在父目录原位复制,
     /// 目标名按共享命名规则起名;完成后由 accept_file_operation_finished 选中副本。
     pub(in crate::app) fn duplicate_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -122,7 +119,6 @@ impl FileBrowser {
     /// 「用选中项新建文件夹」:在活动栏目录下创建「新建文件夹( 2/3…)」,
     /// 把 parent 等于该目录的选中项整批移入;跨栏选中项留在原地。
     pub(in crate::app) fn new_folder_from_selection(&mut self) -> Task<Message> {
-        self.context_menu = None;
         let Some(directory) = self.keyboard_target_directory() else {
             return Task::none();
         };
@@ -173,7 +169,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn trash_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return self.delete_selected_trash_entries();
         }
@@ -186,7 +181,6 @@ impl FileBrowser {
     /// Shift+删除:跳过回收站直接永久删除,仍走破坏性操作确认框。以管理员身份看着的文件夹里
     /// 没有回收站，删除都走这里。
     pub(in crate::app) fn delete_selected_permanently(&mut self) -> Task<Message> {
-        self.context_menu = None;
         let paths = self.active_file_selection();
         if paths.is_empty() {
             return Task::none();
@@ -202,7 +196,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn trash_explicit_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
-        self.context_menu = None;
         if paths.is_empty() {
             return Task::none();
         }
@@ -232,7 +225,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn restore_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location != BrowserLocation::Trash {
             return Task::none();
         }
@@ -258,7 +250,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn empty_trash_requested(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location != BrowserLocation::Trash || self.tab().trash_entries.is_empty() {
             return Task::none();
         }
@@ -313,12 +304,10 @@ impl FileBrowser {
     ) {
         self.destructive_action_confirmation = Some(confirmation);
         self.transfer_conflict = None;
-        self.context_menu = None;
         self.operation_queue.close_panel();
     }
 
     pub(in crate::app) fn create_directory_in(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -356,7 +345,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn create_empty_file_in(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -381,7 +369,6 @@ impl FileBrowser {
 
     pub(in crate::app) fn paste_pending(&mut self) -> Task<Message> {
         let paste_target = self.paste_target();
-        self.context_menu = None;
         let Some(paste_target) = paste_target else {
             return Task::none();
         };
@@ -458,7 +445,6 @@ impl FileBrowser {
             ));
             return Task::none();
         }
-        self.context_menu = None;
         self.open_with = None;
         self.operation_queue.close_panel();
         let _ = self.cancel_address_editing();
@@ -530,7 +516,6 @@ impl FileBrowser {
         paste_directory: PathBuf,
         text: String,
     ) -> Task<Message> {
-        self.context_menu = None;
         let target = paste_directory.join("Pasted Text.txt");
         create_clipboard_file_command(target, text.into_bytes())
     }
@@ -540,7 +525,6 @@ impl FileBrowser {
         paste_directory: PathBuf,
         image: ClipboardImage,
     ) -> Task<Message> {
-        self.context_menu = None;
         let target = paste_directory.join(format!("Screenshot.{}", image.extension));
         create_clipboard_file_command(target, image.bytes)
     }
@@ -671,11 +655,7 @@ impl FileBrowser {
         }
         let current_directory = self.tab().current_directory()?;
         Some(LandingFolder::own(
-            self.context_menu
-                .as_ref()
-                .and_then(ContextMenuState::paste_directory)
-                .cloned()
-                .unwrap_or_else(|| self.keyboard_paste_directory(current_directory)),
+            self.keyboard_paste_directory(current_directory),
         ))
     }
 

@@ -171,7 +171,10 @@ async fn going_to_a_folder_opens_it_and_going_to_a_file_selects_it() {
         browser.tab().location,
         BrowserLocation::Directory(root.join("资料"))
     );
-    assert!(browser.is_path_selected(&root.join("资料/报告.pdf")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("资料/报告.pdf")));
 }
 
 #[tokio::test]
@@ -194,7 +197,7 @@ async fn new_items_are_made_with_their_names_selected_and_undoable() {
 
     type_and_run(&mut browser, "n:笔记.md").await;
     assert!(root.join("笔记.md").is_file());
-    assert!(browser.is_path_selected(&root.join("笔记.md")));
+    assert!(browser.tab().selected_paths.contains(&root.join("笔记.md")));
     assert!(browser.renaming.is_none(), "the name was already given");
 
     type_and_run(&mut browser, "n：素材/").await;
@@ -712,7 +715,10 @@ async fn in_columns_a_found_file_opens_column_by_column_from_the_first_one() {
             root.join("work/proj/src")
         ]
     );
-    assert!(browser.is_path_selected(&root.join("work/proj/src/main.rs")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/proj/src/main.rs")));
     assert!(browser
         .entry_for_path(&root.join("work/proj/src/main.rs"))
         .is_some());
@@ -729,7 +735,10 @@ async fn in_columns_a_file_elsewhere_opens_from_the_common_folder() {
         crate::three_column_view::column_directories(&browser),
         [root.join("work"), root.join("work/docs")]
     );
-    assert!(browser.is_path_selected(&root.join("work/docs/a.md")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/docs/a.md")));
 }
 
 #[tokio::test]
@@ -745,7 +754,10 @@ async fn the_setting_can_make_its_folder_the_first_column() {
         crate::three_column_view::column_directories(&browser),
         [root.join("work/proj/src")]
     );
-    assert!(browser.is_path_selected(&root.join("work/proj/src/main.rs")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/proj/src/main.rs")));
 }
 
 #[tokio::test]
@@ -765,7 +777,10 @@ async fn other_views_open_the_folder_and_select_the_file() {
         browser.tab().location,
         BrowserLocation::Directory(root.join("work/proj/src"))
     );
-    assert!(browser.is_path_selected(&root.join("work/proj/src/main.rs")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/proj/src/main.rs")));
 }
 
 #[tokio::test]

@@ -357,6 +357,8 @@ pub(crate) enum Message {
     FileOperationClearRequested(u64),
     FileOperationClearFinishedRequested,
     ThumbnailLoaded(ThumbnailLoadOutcome),
+    /// 文件区的右键菜单打开了：读选中的有哪些标签，菜单里「标签」要勾。
+    FileMenuOpened,
     Tags(crate::app::tags::TagMessage),
     /// 刚读完的一批显示着的条目里有带标签、文件夹样式的（已写进条目里）：界面要重画。
     EntryAttributesFound,
@@ -379,8 +381,8 @@ pub(crate) enum Message {
     ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
     /// 在分栏的一栏里按了右键：菜单对着它里面的哪些（空白处是空的）。只标出来，不打开。
     ColumnMenuTargeted(BrowserPaneId, PathBuf, ListSelection),
-    /// 文件放到了这里（Tondo 画的窗口）：拖进来的 `file://` 地址原样，和是不是自己窗口里拖出来的。
-    FilesDropped(FileDropTarget, Vec<String>, tondo::DragOrigin),
+    /// 拖着的东西放到了这里：读出来的内容（文件是 `file://` 地址原样）或者没收成的原因，和是不是自己窗口里拖出来的。
+    Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
     PaneFocused(BrowserPaneId),
     /// 拖着文件在窗格里的这个文件夹上停了半秒（Tondo 画的窗口）：打开它接着往里拖。
@@ -415,7 +417,6 @@ pub(crate) enum Message {
         window: window::Id,
         position: Point,
     },
-    KeyboardContextMenuAnchorMeasured(Vec<ColumnEntryBounds>),
     BreadcrumbDropTargetBoundsMeasured(u64, Vec<BreadcrumbDropTargetBounds>),
     FileDropLayoutMeasured(FileDropLayoutRequest, FileDragHitTestBounds),
     KeyboardModifiersChanged(keyboard::Modifiers),
@@ -465,7 +466,6 @@ pub(crate) enum Message {
     AdvancedNewFolder(AdvancedNewFolderMessage),
     /// 本地文件传输:二维码下载会话、LocalSend 直推、接收确认与设置。
     Transfer(crate::app::transfer::TransferMessage),
-    FileContextMenuExpansionChanged(FileContextMenuExpansion),
     DeleteSelectedPermanently,
     ContextMenuPreviewExpansionChanged(Option<FileAreaMenuItem>),
     DestructiveActionConfirmed,
@@ -901,28 +901,6 @@ pub(crate) struct StartupEnvironment {
     pub(crate) rendering_environment_status: StartupRenderingEnvironmentStatus,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) enum ContextMenuState {
-    FileArea(Box<FileContextMenuState>),
-    Trash(TrashContextMenuState),
-}
-
-impl ContextMenuState {
-
-    pub(crate) fn paste_directory(&self) -> Option<&PathBuf> {
-        match self {
-            Self::FileArea(menu) => Some(&menu.paste_directory),
-            Self::Trash(_) => None,
-        }
-    }
-}
-
-/// 回收站里的右键菜单。回收站不是目录，没有粘贴、新建的落点，只有恢复、彻底删除、
-/// 清空和属性。
-#[derive(Debug, Clone)]
-pub(crate) struct TrashContextMenuState {
-}
-
 /// 文件区菜单在哪儿打开：文件夹里能粘贴、新建；搜索结果里没有落点，多一项「打开所在
 /// 文件夹」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -956,7 +934,6 @@ pub(crate) struct FileContextMenuState {
     pub(crate) paste_directory: PathBuf,
     pub(crate) selection: SelectionMenuAvailability,
     pub(crate) delete_action: FileDeleteAction,
-    pub(crate) expansion: FileContextMenuExpansion,
     /// 打开菜单时按 pane 视图模式求值的分组方式入口门控
     /// （仅空白菜单为真）；渲染层只读该结果，不再感知视图模式。
     pub(crate) grouping_entry_visible: bool,
@@ -964,19 +941,10 @@ pub(crate) struct FileContextMenuState {
     pub(crate) selection_archives: Vec<PathBuf>,
     /// 菜单发起位置在压缩包内部（含包根）：条目菜单切换为只读子集。
     pub(crate) inside_archive: bool,
-    /// 键盘在菜单里停在哪；鼠标移进菜单行就清掉，两种高亮不同时出现。
-    pub(crate) keyboard_highlight: Option<MenuHighlight>,
     /// 打开菜单那一刻适用于这一批的自定义动作和服务菜单。
     pub(crate) actions: crate::actions::ApplicableActions,
     /// 「标签」子菜单要的：这一批是哪些、各有什么标签、已知标签和颜色。
     pub(crate) tags: crate::app::tags::MenuTags,
-}
-
-/// 键盘在菜单里的位置：第几行，展开了子菜单时还有子菜单里的第几项。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MenuHighlight {
-    pub(crate) row: usize,
-    pub(crate) member: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -994,20 +962,6 @@ impl FileDeleteAction {
             Self::MixedSelection => tr!("Delete"),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileContextMenuExpansion {
-    None,
-    /// 展开锚点组的子菜单;锚点是组内一级行对应的菜单项。
-    Group(FileAreaMenuItem),
-    /// 空白菜单末尾固定的「分组方式」子菜单;不进可配置菜单体系,
-    /// 与组锚点共用悬停展开状态。
-    FileGrouping,
-    /// 服务菜单自己的子菜单（`X-KDE-Submenu`），序号是它在菜单里的第几个。
-    ServiceSubmenu(usize),
-    /// 「标签」子菜单：列出标签，勾上的是选中的都有的。
-    Tags,
 }
 
 // 纯搬移：SidebarLocation/SidebarLocationKind 已下沉 bennu-sidebar

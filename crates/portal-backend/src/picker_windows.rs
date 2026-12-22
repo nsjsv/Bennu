@@ -139,7 +139,7 @@ pub(crate) fn close_picker_window(daemon: &mut PickerDaemon, window_id: window::
 pub(crate) fn remember_parent(
     daemon: &mut PickerDaemon,
     window: window::Id,
-    parent: Option<desktop_linux::foreign_parent::ForeignParent>,
+    parent: Option<tondo::Parent>,
 ) {
     if let Some(parent) = parent {
         daemon.pending_parents.insert(window, parent);

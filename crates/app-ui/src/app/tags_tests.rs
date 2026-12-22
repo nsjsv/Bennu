@@ -650,3 +650,39 @@ fn a_name_known_in_several_colors_takes_a_fresh_color_unless_a_suggestion_is_pic
     assert_eq!(rows(&editor), [(blue_work, TagPresence::All)]);
     assert!(editor.input.is_empty());
 }
+
+/// 右键菜单一打开就去读选中项的标签：读到了「标签」里列出来，都有的打勾、部分有的打横杠；点一下写进文件。
+#[tokio::test]
+async fn the_menu_marks_the_tags_the_selection_has() {
+    use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
+
+    let (directory, first, second) = two_files();
+    let root = directory.path().canonicalize().unwrap();
+    let mut browser = browser_listing(&root).await;
+    let marks = |browser: &FileBrowser| -> Vec<(String, RowMark)> {
+        let rows = browser.list_menu_rows(None);
+        let marked = |row: &MenuRow| match &row.kind {
+            MenuRowKind::Toggle { mark, .. } => Some((row.label.clone(), *mark)),
+            MenuRowKind::Action(_) | MenuRowKind::Submenu { .. } => None,
+        };
+        rows.iter()
+            .flat_map(|row| row.members())
+            .filter_map(marked)
+            .collect()
+    };
+
+    for (selected, mark) in [
+        (vec![&first], RowMark::Checked),
+        (vec![&first, &second], RowMark::Mixed),
+    ] {
+        browser.select_operation_result_paths(selected.into_iter().cloned().collect());
+        let opened = browser.update(Message::FileMenuOpened);
+        drive(&mut browser, opened).await;
+        assert_eq!(marks(&browser), [("工作".to_owned(), mark)]);
+    }
+
+    let toggled = browser.update(Message::Tags(TagMessage::MenuTagToggled(gray("工作"))));
+    assert_eq!(marks(&browser), [("工作".to_owned(), RowMark::Checked)]);
+    drive(&mut browser, toggled).await;
+    assert_eq!(names_on(&second), ["工作"]);
+}

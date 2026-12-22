@@ -17,6 +17,10 @@ struct Tabs {
     names: Vec<&'static str>,
     /// 占满宽（终端的标签）还是按内容宽（每个 `TAB`）。
     filled: bool,
+    /// 放不下时最窄缩到多宽。
+    least: f32,
+    /// 现在是第几个；不说的那几条测试不管它滚到哪。
+    current: Option<usize>,
     selected: Vec<usize>,
     closed: Vec<usize>,
     moves: Vec<(usize, usize)>,
@@ -39,7 +43,12 @@ impl App for Tabs {
             .collect();
         reorder_row(tabs)
             .gap(GAP as f32)
-            .on_select(|app: &mut Tabs, index| app.selected.push(index))
+            .least(self.least)
+            .selected(self.current)
+            .on_select(|app: &mut Tabs, index| {
+                app.selected.push(index);
+                app.current = app.current.map(|_| index);
+            })
             .on_middle_press(|app: &mut Tabs, index| app.closed.push(index))
             .on_move(|app: &mut Tabs, from, to| {
                 let name = app.names.remove(from);
@@ -164,4 +173,43 @@ fn filled_tabs_share_the_width_and_still_move() {
     release(&mut harness, 5.0, PointerButton::Primary);
     assert_eq!(harness.runtime.app().moves, vec![(3, 0)]);
     assert_eq!(harness.runtime.app().names, vec!["四", "一", "二", "三"]);
+}
+
+/// 放不下时缩到最窄为止，再多就横着滚：选着的那个一直看得见，点到的、滚轮换到的都是看着的那一个。
+#[test]
+fn too_many_tabs_scroll_and_keep_the_selected_one_in_view() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let mut harness = Harness::new(
+        Tabs {
+            names: names.to_vec(),
+            filled: true,
+            least: TAB as f32,
+            current: Some(9),
+            ..Tabs::default()
+        },
+        WIDTH,
+        100,
+    );
+    harness.settle();
+    // 十个 60 宽、隔 4：一共 636，看得见 400，滚在最右；最右边那一点是最后一个。
+    let right = f64::from(WIDTH) - 1.0;
+    assert_eq!(harness.bounds_at(right, Y).right(), WIDTH as i32);
+
+    // 滚轮往上转一格换到前一个；半格攒着。
+    let turn = |harness: &mut Harness<Tabs>, steps: f64| {
+        harness.wheel(200.0, Y, steps);
+        harness.settle();
+    };
+    turn(&mut harness, -1.0);
+    turn(&mut harness, 0.5);
+    assert_eq!(harness.runtime.app().selected, [8]);
+    turn(&mut harness, 0.5);
+    turn(&mut harness, 1.0);
+    assert_eq!(harness.runtime.app().selected, [8, 9], "到头为止");
+
+    // 换到最前面那个：滑回最左。按着的位置照滚了多少认。
+    harness.change(|app| app.current = Some(0));
+    harness.settle();
+    press(&mut harness, left_half(1), PointerButton::Primary);
+    assert_eq!(harness.runtime.app().selected, [8, 9, 1]);
 }

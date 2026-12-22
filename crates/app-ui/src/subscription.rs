@@ -88,31 +88,6 @@ impl<T: Send + 'static> Subscription<T> {
         }
     }
 
-    /// 每一条交回的都带上 `value`；`value` 也算在「是不是同一条」里。
-    pub(crate) fn with<A>(self, value: A) -> Subscription<(A, T)>
-    where
-        A: Hash + Clone + Send + Sync + 'static,
-    {
-        Subscription {
-            recipes: self
-                .recipes
-                .into_iter()
-                .map(|recipe| match recipe {
-                    Recipe::Stream { identity, start } => {
-                        let value = value.clone();
-                        Recipe::Stream {
-                            identity: mixed(identity, &value),
-                            start: Arc::new(move || {
-                                let value = value.clone();
-                                start().map(move |item| (value.clone(), item)).boxed()
-                            }),
-                        }
-                    }
-                })
-                .collect(),
-        }
-    }
-
     /// 外壳自己跑：每条流和认它的编号。
     pub(crate) fn into_streams(self) -> Vec<(u64, StreamStarter<T>)> {
         self.recipes
@@ -133,7 +108,6 @@ impl<T: Send + 'static> Subscription<T> {
                 .collect(),
         }
     }
-
 }
 
 impl Subscription<Instant> {
@@ -155,4 +129,3 @@ fn mixed(identity: u64, extra: impl Hash) -> u64 {
     extra.hash(&mut hasher);
     hasher.finish()
 }
-

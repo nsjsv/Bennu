@@ -927,13 +927,6 @@ impl FileBrowser {
                 ));
             }
         }
-        if let Some((generation, remaining)) = self.global_error_notification_countdown() {
-            subscriptions.push(
-                Subscription::every(remaining)
-                    .with(generation)
-                    .map(|(generation, _)| Message::GlobalErrorNotificationElapsed(generation)),
-            );
-        }
         subscriptions.push(storage_change_subscription());
         subscriptions.extend(self.network_neighborhood_subscriptions());
         subscriptions.push(matugen_colors_subscription(

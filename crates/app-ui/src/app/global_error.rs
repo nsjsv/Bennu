@@ -1,12 +1,8 @@
-use std::time::{Duration, Instant};
-
 use super::FileBrowser;
 use crate::model::sanitized_application_log_detail;
 
-const ERROR_NOTIFICATION_DISPLAY_DURATION: Duration = Duration::from_secs(5);
-
 /// 能收回自己报的错的来源：同一件事后来成功了（或重新开始），它的旧错误就过时了。
-/// 别的来源、别的事件都动不了这条错误（同 libadwaita：toast 只由创建它的代码撤回）。
+/// 别的来源、别的事件都动不了这条错误。
 /// 不归任何来源的错误只会到期、被用户关闭或被新错误替换。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GlobalErrorSource {
@@ -22,31 +18,6 @@ pub(super) struct GlobalErrorNotification {
     message: String,
     source: Option<GlobalErrorSource>,
     generation: u64,
-    remaining: Duration,
-    countdown_started_at: Option<Instant>,
-}
-
-impl GlobalErrorNotification {
-    fn new(message: String, source: Option<GlobalErrorSource>, generation: u64) -> Self {
-        Self {
-            message,
-            source,
-            generation,
-            remaining: ERROR_NOTIFICATION_DISPLAY_DURATION,
-            countdown_started_at: Some(Instant::now()),
-        }
-    }
-
-    fn new_paused(message: String, source: Option<GlobalErrorSource>, generation: u64) -> Self {
-        Self {
-            message,
-            source,
-            generation,
-            remaining: ERROR_NOTIFICATION_DISPLAY_DURATION,
-            countdown_started_at: None,
-        }
-    }
-
 }
 
 #[cfg(test)]
@@ -90,18 +61,6 @@ impl FileBrowser {
             .map(|notification| (notification.message.as_str(), notification.generation))
     }
 
-    pub(super) fn global_error_notification_countdown(&self) -> Option<(u64, Duration)> {
-        self.global_error_notification
-            .as_ref()
-            .and_then(|notification| {
-                notification
-                    .countdown_started_at
-                    .is_some()
-                    .then_some((notification.generation, notification.remaining))
-                    .filter(|(_, remaining)| !remaining.is_zero())
-            })
-    }
-
     /// 不归任何来源的错误：只会到期、被用户关闭或被新错误替换。
     pub(crate) fn show_global_error(&mut self, error: impl Into<String>) {
         self.show_global_error_notification(error.into(), None);
@@ -135,32 +94,15 @@ impl FileBrowser {
     fn show_global_error_notification(&mut self, error: String, source: Option<GlobalErrorSource>) {
         let log_error = sanitized_application_log_detail(&error);
         record_global_error(&log_error);
-        let notification_was_paused = self
-            .global_error_notification
-            .as_ref()
-            .is_some_and(|notification| notification.countdown_started_at.is_none());
-        let generation = self.next_global_error_notification_generation();
-        self.global_error_notification = Some(if notification_was_paused {
-            GlobalErrorNotification::new_paused(error, source, generation)
-        } else {
-            GlobalErrorNotification::new(error, source, generation)
+        self.global_error_notification = Some(GlobalErrorNotification {
+            message: error,
+            source,
+            generation: self.next_global_error_notification_generation(),
         });
     }
 
     fn clear_global_error(&mut self) {
         self.global_error_notification = None;
-    }
-
-    pub(super) fn expire_global_error_notification(&mut self, generation: u64) {
-        if self
-            .global_error_notification
-            .as_ref()
-            .is_some_and(|notification| {
-                notification.generation == generation && notification.countdown_started_at.is_some()
-            })
-        {
-            self.clear_global_error();
-        }
     }
 
     pub(super) fn dismiss_global_error_notification(&mut self, generation: u64) {
@@ -196,12 +138,6 @@ mod tests {
         assert_eq!(
             browser.current_error(),
             Some("smb://alice:secret@example.test/share")
-        );
-        assert_eq!(
-            browser
-                .global_error_notification_countdown()
-                .map(|(_, remaining)| remaining),
-            Some(ERROR_NOTIFICATION_DISPLAY_DURATION)
         );
         assert_eq!(recorded_global_error_count(), 1);
 
@@ -276,12 +212,10 @@ mod tests {
             .1;
         assert_ne!(first_generation, second_generation);
 
-        drop(browser.update(Message::GlobalErrorNotificationElapsed(first_generation)));
         drop(browser.update(Message::GlobalErrorNotificationDismissed(first_generation)));
         assert_eq!(browser.current_error(), Some("second failure"));
 
-        drop(browser.update(Message::GlobalErrorNotificationElapsed(second_generation)));
+        drop(browser.update(Message::GlobalErrorNotificationDismissed(second_generation)));
         assert_eq!(browser.current_error(), None);
     }
-
 }

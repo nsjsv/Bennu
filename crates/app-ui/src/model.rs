@@ -438,7 +438,6 @@ pub(crate) enum Message {
     ShortcutKeyRecorded(Option<crate::shortcuts::KeyPress>),
     ShortcutCapturedKeyRemoved,
     ShortcutBindingReset(crate::shortcuts::ShortcutTarget),
-    GlobalErrorNotificationElapsed(u64),
     GlobalErrorNotificationDismissed(u64),
     DismissFloating,
     ArchiveCreation(ArchiveCreationMessage),

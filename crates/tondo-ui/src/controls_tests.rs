@@ -498,6 +498,39 @@ fn asking_again_selects_the_whole_field() {
     assert_eq!(harness.runtime.app().text, "~");
 }
 
+/// 清空的叉：有字才有，点了清空交给应用，光标还在框里接着打；空着时那块地方点的是框。
+#[test]
+fn the_clear_button_empties_the_field_and_keeps_the_focus() {
+    struct Search(String);
+    impl App for Search {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            column![crate::text_input(self.0.as_str())
+                .clearable("清空")
+                .on_change(|app: &mut Search, text| app.0 = text)]
+            .padding(16)
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Search("report".into()), WIDTH, 120);
+    harness.settle();
+    let field = harness
+        .runtime
+        .bounds_of::<crate::TextInput<Search>>(MAIN_WINDOW)[0];
+    let cross = (f64::from(field.right() - 20), f64::from(field.y + 20));
+    harness.click(cross.0, cross.1);
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, "");
+    harness.send(typed("a"));
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, "a");
+    harness.click(cross.0, cross.1);
+    harness.settle();
+    harness.click(cross.0, cross.1);
+    harness.send(typed("b"));
+    harness.settle();
+    assert_eq!(harness.runtime.app().0, "b");
+}
+
 /// 滑块悬停时整条被窗口的悬停底包着，圆钮自己不亮光晕（2026-12-14 用户：「拖动条没有鼠标悬浮高亮。是有的，
 /// 但是不是我要的」）；按住拖的时候光晕照样亮。
 #[test]

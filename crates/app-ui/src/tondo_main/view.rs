@@ -1,6 +1,8 @@
 //! Tondo 画的主窗口：侧栏、工具栏、文件区、状态行。侧栏两种样子：嵌入的是窗口底那一档、贴着窗口左边
 //! 从顶到底，和亮一档的内容区之间不画线；悬浮的是浮在内容区那一档上的圆角卡片，四周留空。
 
+use std::time::Duration;
+
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
     column, container, drag_window, fade_in, fill, gestures, layers, row, scroll, share, space,
@@ -26,6 +28,8 @@ const RAIL_INSET: f32 = 10.0;
 const CONTENT_INSET: f32 = 8.0;
 /// 出错提示最多这么多字，长了从中间省略。
 const ERROR_MAX_CHARS: usize = 96;
+/// 出错提示停多久：一句话来得及读完。
+const ERROR_LINGER: Duration = Duration::from_secs(5);
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     // 停靠栏的视频铺满主窗口：只有视频，按预览窗口那套画（浮动条、四周黑、停住藏光标）。
@@ -319,9 +323,13 @@ fn error_notice(shell: &MainShell) -> Element<MainShell> {
         return toast(last.clone(), false).into();
     };
     *last = format_middle_ellipsized_text(error, ERROR_MAX_CHARS);
+    let dismiss = move |shell: &mut MainShell| {
+        shell.dispatch(Message::GlobalErrorNotificationDismissed(generation));
+    };
     toast(last.clone(), true)
-        .action(tr!("Close"), move |shell: &mut MainShell| {
-            shell.dispatch(Message::GlobalErrorNotificationDismissed(generation));
-        })
+        .occurrence(generation)
+        .linger(ERROR_LINGER)
+        .action(tr!("Close"), dismiss)
+        .on_timeout(dismiss)
         .into()
 }

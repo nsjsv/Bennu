@@ -16,6 +16,9 @@ use crate::widget::{
 const DELAY: Duration = Duration::from_millis(500);
 /// 提示里字离四边多远（逻辑像素）。
 const PADDING: (f32, f32) = (10.0, 5.0);
+/// 快捷键离说明多远（逻辑像素），比说明淡几成。
+const KEYS_GAP: f32 = 10.0;
+const KEYS_OPACITY: f32 = 0.6;
 /// 出来时从控件那边滑多远（逻辑像素）。
 const SLIDE: f32 = -4.0;
 
@@ -23,6 +26,7 @@ pub struct Tooltip<S: 'static> {
     /// 被说明的控件。
     content: Content<S>,
     text: String,
+    keys: String,
     hovered: bool,
     focus_shown: bool,
     appear: Appear,
@@ -34,6 +38,7 @@ pub fn tooltip<S: 'static>(content: impl Into<Element<S>>, text: impl Into<Strin
     Tooltip {
         content: Content::new(content),
         text: text.into(),
+        keys: String::new(),
         hovered: false,
         focus_shown: false,
         appear: Appear::hidden(),
@@ -42,6 +47,12 @@ pub fn tooltip<S: 'static>(content: impl Into<Element<S>>, text: impl Into<Strin
 }
 
 impl<S: 'static> Tooltip<S> {
+    /// 说明后面淡淡地写上快捷键。
+    pub fn keys(mut self, keys: impl Into<String>) -> Self {
+        self.keys = keys.into();
+        self
+    }
+
     /// 指针在不在上面、焦点显没显在里面换了：有一样就过一会儿出提示，两样都没了收起。
     fn want(&mut self, hovered: bool, focus_shown: bool, cx: &mut EventCx<'_, S>) {
         let was = self.hovered || self.focus_shown;
@@ -56,6 +67,7 @@ impl<S: 'static> Tooltip<S> {
     fn bubble(&self) -> Element<S> {
         Element::new(Bubble {
             text: self.text.clone(),
+            keys: self.keys.clone(),
             look: self.painted,
             shaped: None,
         })
@@ -68,9 +80,11 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
     }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Tooltip<S> = newer(newer_widget);
-        let change = Change::layout_if(&self.text, &incoming.text);
+        let change = Change::layout_if(&self.text, &incoming.text)
+            | Change::layout_if(&self.keys, &incoming.keys);
         self.content = incoming.content;
         self.text = incoming.text;
+        self.keys = incoming.keys;
         change
     }
 
@@ -124,19 +138,22 @@ crate::into_element!(generic Tooltip);
 /// 提示本身：反色的小圆角块。
 struct Bubble {
     text: String,
+    keys: String,
     look: Appearance,
-    shaped: Option<(f32, TextLine)>,
+    /// 按多大的字排的、说明、快捷键（没有就是空的）。
+    shaped: Option<(f32, TextLine, TextLine)>,
 }
 
 impl<S: 'static> Widget<S> for Bubble {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Bubble = newer(newer_widget);
         let mut change = Change::paint_if(&self.look, &incoming.look);
-        if self.text != incoming.text {
+        if self.text != incoming.text || self.keys != incoming.keys {
             self.shaped = None;
             change |= Change::LAYOUT | Change::PAINT;
         }
         self.text = incoming.text;
+        self.keys = incoming.keys;
         self.look = incoming.look;
         change
     }
@@ -154,20 +171,27 @@ impl<S: 'static> Widget<S> for Bubble {
         if self
             .shaped
             .as_ref()
-            .is_none_or(|(shaped_at, _)| *shaped_at != size)
+            .is_none_or(|(shaped_at, _, _)| *shaped_at != size)
         {
-            self.shaped = Some((size, cx.text().line(&self.text, size, FontWeight::Regular)));
+            let text = cx.text();
+            let line = text.line(&self.text, size, FontWeight::Regular);
+            let keys = text.line(&self.keys, size, FontWeight::Regular);
+            self.shaped = Some((size, line, keys));
         }
-        let (_, line) = self.shaped.as_ref().expect("刚排好");
+        let (_, line, keys) = self.shaped.as_ref().expect("刚排好");
+        let keys_width = match self.keys.is_empty() {
+            true => 0.0,
+            false => keys.width().ceil() + cx.px(KEYS_GAP),
+        };
         let content = Extent::new(
-            line.width().ceil() + cx.px(2.0 * PADDING.0),
+            line.width().ceil() + keys_width + cx.px(2.0 * PADDING.0),
             line.height().ceil() + cx.px(2.0 * PADDING.1),
         );
         constraints.fit(Frame::default(), content, cx.scale())
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let (_, line) = self.shaped.as_ref().expect("排过版才画");
+        let (_, line, keys) = self.shaped.as_ref().expect("排过版才画");
         let palette = &cx.theme.palette;
         let alpha = self.look.opacity();
         let bounds = cx.bounds.translate(0, self.look.offset(cx.px(SLIDE)));
@@ -176,6 +200,9 @@ impl<S: 'static> Widget<S> for Bubble {
         let x = bounds.x + cx.px(PADDING.0).round() as i32;
         let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
         line.draw(painter, cx.text, x, y, palette.on_inverse.with_alpha(alpha));
+        let x = x + (line.width().ceil() + cx.px(KEYS_GAP)).round() as i32;
+        let faint = palette.on_inverse.with_alpha(alpha * KEYS_OPACITY);
+        keys.draw(painter, cx.text, x, y, faint);
     }
 }
 

@@ -382,10 +382,6 @@ impl FileBrowser {
                 };
                 Task::batch([toolbar_drop, finished])
             }
-            Message::GlobalErrorNotificationElapsed(generation) => {
-                self.expire_global_error_notification(generation);
-                Task::none()
-            }
             Message::GlobalErrorNotificationDismissed(generation) => {
                 self.dismiss_global_error_notification(generation);
                 Task::none()

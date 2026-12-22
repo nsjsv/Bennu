@@ -1,23 +1,28 @@
 //! 能拖着换顺序的一排（标签条）：按下一个就选上它，按住横着拖开它浮起来跟着指针走，别的滑开让出位置；松手报从
 //! 第几个挪到第几个，应用在回调里改顺序，下一份描述就是新顺序，各个从松手时画的地方滑到新位置。中键按在一个上
 //! 单独报（关掉这个标签）。里面自己接按下的（关闭按钮）照常点，从那里拖不起来。各个多宽和一排（[`crate::row`]）
-//! 一样分：按内容的按内容，占满的分剩下的。
+//! 一样分：按内容的按内容，占满的分剩下的；放不下时一起缩到 `.least(…)`，还放不下就横着滚（触控板横着滑、按着
+//! Shift 转滚轮），选着的那个一直滚到看得见。滚轮上下转是换到前一个、后一个。
 
 use std::rc::Rc;
 
-use tondo::{accesskit, PointerButton, PointerShape, Rect};
+use tondo::{accesskit, PointerButton, PointerShape, Rect, ScrollDelta};
 
 use super::content::Content;
-use super::layout::measure_line;
 use super::press::hand;
 use super::reorder::LiftCard;
+use super::scroll::WHEEL_STEP;
+use super::scroller::Scroller;
 use super::slide::{Released, Slide};
+use super::squeeze::allocate;
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::{Corner, Theme};
+use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Pressed, Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, Pressed,
+    Status, Widget,
 };
 
 type IndexAction<S> = Rc<dyn Fn(&mut S, usize)>;
@@ -30,6 +35,14 @@ pub struct ReorderRow<S: 'static> {
     on_middle_press: Option<IndexAction<S>>,
     on_move: Option<MoveAction<S>>,
     slide: Slide,
+    /// 放不下时最窄缩到多宽（逻辑像素）。
+    least: f32,
+    selected: Option<usize>,
+    across: Scroller,
+    /// 上次滚到看得见的是第几个、一共几个、这一排多宽：哪样变了就再露出来一次，用户自己横着滚开的不动。
+    revealed: Option<(usize, usize, i32)>,
+    /// 滚轮上下转攒下的，满一格换一个。
+    turned: f64,
 }
 
 /// `reorder_row(tabs)`：能拖着换顺序的一排，默认占满宽，间隔 `gap`（`.gap(…)` 改）。每个子控件给一个 key，
@@ -46,6 +59,11 @@ pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRowElement<S> {
             on_middle_press: None,
             on_move: None,
             slide: Slide::new(),
+            least: 0.0,
+            selected: None,
+            across: Scroller::new(Axis::Horizontal),
+            revealed: None,
+            turned: 0.0,
         },
         tabs,
     }
@@ -65,6 +83,18 @@ impl<S: 'static> ReorderRowElement<S> {
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.widget.frame.width = width.into();
+        self
+    }
+
+    /// 放不下时各个最窄缩到多宽（本来就窄的不动），缩到底还放不下就横着滚。
+    pub fn least(mut self, logical: f32) -> Self {
+        self.widget.least = logical;
+        self
+    }
+
+    /// 选着第几个：滚到看得见，滚轮上下转从它换到前一个、后一个。
+    pub fn selected(mut self, index: Option<usize>) -> Self {
+        self.widget.selected = index;
         self
     }
 
@@ -117,14 +147,15 @@ impl<S: 'static> From<ReorderRowElement<S>> for Element<S> {
 impl<S: 'static> Widget<S> for ReorderRow<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: ReorderRow<S> = newer(newer_widget);
-        let change = Change::layout_if(&(self.gap, self.frame), &(incoming.gap, incoming.frame));
         self.gap = incoming.gap;
         self.frame = incoming.frame;
+        self.least = incoming.least;
+        self.selected = incoming.selected;
         self.on_select = incoming.on_select;
         self.on_middle_press = incoming.on_middle_press;
         self.on_move = incoming.on_move;
         // 可能多了少了：按新的一份重排。
-        change | Change::LAYOUT
+        Change::LAYOUT
     }
 
     fn frame(&self) -> Frame {
@@ -139,15 +170,17 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         let room = constraints.inside(self.frame, cx.scale()).max;
         let gap = cx.px(self.gap);
         let gaps = gap * tabs.len().saturating_sub(1) as f32;
-        let sizes = measure_line(cx, tabs, Axis::Horizontal, room.width - gaps, room.height);
+        let sizes = self.measure(cx, tabs, room.width - gaps, room.height);
         let height = sizes
             .iter()
             .fold(0.0_f32, |most, size| most.max(size.height));
-        let width = self.slide.lay(sizes.iter().map(|size| size.width), gap);
+        let content = self.slide.lay(sizes.iter().map(|size| size.width), gap);
+        let size = constraints.fit(self.frame, Extent::new(content, height), cx.scale());
+        let scrolled = self.scroll_to_selected(cx, content, size.width);
         // 卡片垫着谁谁就浮在上面，到卡片淡完：先放下的话卡片盖在它上面，指针也按到卡片上。
         for (index, tab) in tabs.iter().enumerate() {
             let y = (height - sizes[index].height) / 2.0;
-            cx.place(*tab, self.slide.drawn(index), y);
+            cx.place(*tab, self.slide.drawn(index) - scrolled, y);
             cx.lift(*tab, self.slide.carried() == Some(index));
         }
         if self.slide.is_moving() {
@@ -158,7 +191,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 let size = sizes[index];
                 cx.measure(card, Constraints::tight(size.width, size.height));
                 let y = (height - size.height) / 2.0;
-                cx.place(card, self.slide.drawn(index), y);
+                cx.place(card, self.slide.drawn(index) - scrolled, y);
             }
             None => {
                 cx.measure(card, Constraints::tight(0.0, 0.0));
@@ -167,12 +200,36 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         }
         cx.lift(card, true);
         cx.fade(card, self.slide.lift());
-        constraints.fit(self.frame, Extent::new(width, height), cx.scale())
+        size
+    }
+
+    /// 放得下时不裁：浮起来的那个的影子落在外面。
+    fn overflow(&self) -> Overflow {
+        match self.across.has_room(1.0) || self.across.has_room(-1.0) {
+            true => Overflow::Clip,
+            false => Overflow::Visible,
+        }
+    }
+
+    fn reveal(&mut self, area: Rect, bounds: Rect) -> Change {
+        let scale = f64::from(self.across.scale());
+        let start = self.across.pixel_offset() as f64 - f64::from(bounds.x);
+        self.across.reveal(
+            (f64::from(area.x) + start) / scale,
+            (f64::from(area.right()) + start) / scale,
+        );
+        Change::ANIMATE
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
-        let left = f64::from(cx.bounds().x);
+        let left = f64::from(cx.bounds().x) - self.across.pixel_offset() as f64;
         match *event {
+            Event::Scroll {
+                axis: Axis::Vertical,
+                delta,
+                ..
+            } => self.turn(delta, cx),
+            Event::Scroll { .. } => self.across.event(event, cx, WHEEL_STEP),
             Event::PointerPressed {
                 x,
                 button: PointerButton::Middle,
@@ -230,9 +287,10 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let (change, running) = self.slide.step(seconds);
+        let across = self.across.animate(seconds);
         Animation {
-            change,
-            running,
+            change: change | across.change,
+            running: running || across.running,
             ..Animation::IDLE
         }
     }
@@ -242,6 +300,99 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             true => PointerShape::Grabbing,
             false => PointerShape::Default,
         }
+    }
+}
+
+impl<S: 'static> ReorderRow<S> {
+    /// 各个排多大：占满的分剩下的，放不下的一起缩，都不窄过 `least`（本来就窄的按本来的）。
+    fn measure(
+        &self,
+        cx: &mut LayoutCx<'_, S>,
+        tabs: &[NodeId],
+        room: f32,
+        height: f32,
+    ) -> Vec<Extent> {
+        let least = cx.px(self.least);
+        let fills = |cx: &LayoutCx<'_, S>, tab| matches!(cx.frame_of(tab).width, Length::Fill(_));
+        let mut wanted: Vec<f32> = tabs
+            .iter()
+            .map(|tab| match fills(cx, *tab) {
+                true => 0.0,
+                false => {
+                    let loose = Constraints::new(f32::INFINITY, height);
+                    cx.measure(*tab, loose).width.ceil()
+                }
+            })
+            .collect();
+        let shared = tabs.iter().filter(|tab| fills(cx, **tab)).count() as f32;
+        let share = ((room - wanted.iter().sum::<f32>()) / shared).max(least);
+        for (width, tab) in wanted.iter_mut().zip(tabs) {
+            if fills(cx, *tab) {
+                *width = share;
+            }
+        }
+        let floors: Vec<f32> = wanted.iter().map(|width| width.min(least)).collect();
+        allocate(&wanted, &floors, room)
+            .into_iter()
+            .zip(tabs)
+            .map(|(width, tab)| {
+                let constraints = Constraints {
+                    min: Extent::new(width, 0.0),
+                    max: Extent::new(width, height),
+                };
+                cx.measure(*tab, constraints)
+            })
+            .collect()
+    }
+
+    /// 横着滚到哪（物理像素）：选着的那个换了、这一排变了，就滑到看得见它。第一次排版直接在那里。
+    fn scroll_to_selected(&mut self, cx: &mut LayoutCx<'_, S>, content: f32, room: f32) -> f32 {
+        let scale = cx.scale();
+        let logical = |length: f32| f64::from(length / scale);
+        self.across.arrange(logical(content), logical(room), scale);
+        if let Some(index) = self.selected {
+            let now = Some((index, self.slide.count(), room as i32));
+            if self.revealed != now {
+                let (start, length) = self.slide.slot(index);
+                let (left, right) = (logical(start), logical(start + length));
+                match self.revealed {
+                    Some(_) => {
+                        self.across.reveal(left, right);
+                        cx.animate();
+                    }
+                    None => self.across.show(left, right, logical(room)),
+                }
+                self.revealed = now;
+            }
+        }
+        self.across.arrange(logical(content), logical(room), scale) as f32
+    }
+
+    /// 滚轮上下转：满一格换到前一个、后一个，到头为止。反方向从头攒。
+    fn turn(&mut self, delta: ScrollDelta, cx: &mut EventCx<'_, S>) -> Status {
+        let (Some(selected), Some(select)) = (self.selected, self.on_select.clone()) else {
+            return Status::Ignored;
+        };
+        let turned = match delta {
+            ScrollDelta::Steps(steps) => steps,
+            ScrollDelta::Pixels(pixels) => pixels / f64::from(cx.scale()) / WHEEL_STEP,
+            ScrollDelta::Released => {
+                self.turned = 0.0;
+                return Status::Handled;
+            }
+        };
+        if turned * self.turned < 0.0 {
+            self.turned = 0.0;
+        }
+        self.turned += turned;
+        let whole = self.turned.trunc();
+        self.turned -= whole;
+        let last = self.slide.count() - 1;
+        let wanted = (selected as f64 + whole).clamp(0.0, last as f64) as usize;
+        if wanted != selected {
+            cx.update(|app| select(app, wanted));
+        }
+        Status::Handled
     }
 }
 

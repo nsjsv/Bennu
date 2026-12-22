@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use tondo_ui::{
     container, fill, gestures, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner,
-    Edges, Element, Tone,
+    Edges, Element, Length, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -18,6 +18,8 @@ use crate::view::tab_title;
 
 const TAB_HEIGHT: f32 = 34.0;
 const TAB_ICON: f32 = 16.0;
+/// 标签多了名字最多省略到这么窄，再多就横着滚。
+const TAB_LEAST: f32 = 140.0;
 
 pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Element<MainShell>> {
     let browser = &shell.browser;
@@ -42,7 +44,10 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
                     .size(TAB_ICON)
                     .tone(tone),
             ),
-            text(title).tone(tone).into(),
+            // 关闭按钮先占地方，名字用剩下的，放不下省略。
+            container(text(title).tone(tone))
+                .width(Length::Shrink)
+                .into(),
         ];
         if active {
             label.push(
@@ -94,11 +99,17 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         };
         tab.key(tab_id)
     });
+    let selected = pane
+        .tabs
+        .iter()
+        .position(|tab| tab.id == pane.active_tab_id);
     // 松手时按画这一回的顺序认是哪两个：状态机按 id 挪，这期间关掉了的不挪。
     let ids: Rc<[usize]> = pane.tabs.iter().map(|tab| tab.id).collect();
     let (chosen, closed, moved) = (Rc::clone(&ids), Rc::clone(&ids), ids);
     let tabs = reorder_row(tabs.collect())
         .gap(4.0)
+        .least(TAB_LEAST)
+        .selected(selected)
         // 按下就换过去，拖着排由标签条自己认，状态机不留着拖动。
         .on_select(move |shell: &mut MainShell, index| {
             shell.dispatch(Message::TabChosen(pane_id, chosen[index]));

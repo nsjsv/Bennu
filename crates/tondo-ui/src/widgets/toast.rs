@@ -1,4 +1,4 @@
-//! 通知：窗口底部浮出一句话，可以带一个操作（撤销），停几秒自己收起。
+//! 通知：窗口底部浮出一句话，可以带一个操作（撤销），停几秒自己收起；指针停在上面时不收，移开了从头停够。
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -14,7 +14,7 @@ use crate::widget::{
     Pressed, Status, Widget,
 };
 
-/// 显出来以后停多久。
+/// 显出来以后停多久，没另说时。
 const LINGER: Duration = Duration::from_secs(3);
 const HEIGHT: f32 = 44.0;
 const PADDING: f32 = 16.0;
@@ -35,13 +35,18 @@ pub struct Toast<S: 'static> {
     shaped: Option<(f32, TextLine, Option<TextLine>)>,
     shown: Spring,
     painted: i32,
-    /// 这次显出来以后已经定了收起的时间。
+    linger: Duration,
+    /// 第几句：换了就从头停够。
+    occurrence: u64,
+    /// 这一句已经定了收起的时间。
     timed: bool,
+    /// 指针停在上面：到时间也不收。
+    hovered: bool,
     /// 指针停在操作那几个字上。
     over_action: bool,
 }
 
-/// 窗口底部的通知。`visible` 变成真时升上来，停 3 秒后调 `on_timeout`（应用在里面把它设回
+/// 窗口底部的通知。`visible` 变成真时升上来，停够了调 `on_timeout`（应用在里面把它设回
 /// 假，它就落下去）。放在描述里哪儿都行，不占父控件的地方。
 pub fn toast<S: 'static>(message: impl Into<String>, visible: bool) -> Toast<S> {
     let shown = f64::from(u8::from(visible));
@@ -53,7 +58,10 @@ pub fn toast<S: 'static>(message: impl Into<String>, visible: bool) -> Toast<S> 
         shaped: None,
         shown: Spring::new(shown, GLIDE),
         painted: quantize(shown),
+        linger: LINGER,
+        occurrence: 0,
         timed: false,
+        hovered: false,
         over_action: false,
     }
 }
@@ -68,6 +76,18 @@ impl<S: 'static> Toast<S> {
     /// 停够了时做什么：一般是把显示它的状态设回假。
     pub fn on_timeout(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_timeout = Some(Rc::new(action));
+        self
+    }
+
+    /// 停多久：要读一会儿的话停久一点。
+    pub fn linger(mut self, linger: Duration) -> Self {
+        self.linger = linger;
+        self
+    }
+
+    /// 这是第几句。还没收起时又来一句（哪怕字一样），换个数就从头停够。
+    pub fn occurrence(mut self, occurrence: u64) -> Self {
+        self.occurrence = occurrence;
         self
     }
 
@@ -138,6 +158,12 @@ impl<S: 'static> Widget<S> for Toast<S> {
             // 从完全落下去到升起来，尺寸从零变回来。
             change |= Change::ANIMATE | Change::LAYOUT;
         }
+        if self.occurrence != incoming.occurrence {
+            self.occurrence = incoming.occurrence;
+            self.timed = false;
+            change |= Change::ANIMATE;
+        }
+        self.linger = incoming.linger;
         self.message = incoming.message;
         self.action = incoming.action;
         self.on_timeout = incoming.on_timeout;
@@ -225,7 +251,14 @@ impl<S: 'static> Widget<S> for Toast<S> {
                 }
                 Status::Handled
             }
-            Event::Wake if self.visible => {
+            Event::Hovered(hovered) => {
+                self.hovered = hovered;
+                if self.visible && self.timed && !hovered {
+                    cx.wake_after(self.linger);
+                }
+                Status::Ignored
+            }
+            Event::Wake if self.visible && !self.hovered => {
                 if let Some(timeout) = self.on_timeout.clone() {
                     cx.update(|app| timeout(app));
                 }
@@ -264,8 +297,8 @@ impl<S: 'static> Widget<S> for Toast<S> {
             change |= Change::LAYOUT;
         }
         let settled = self.shown.is_settled();
-        // 升稳了才开始计时：停留的 3 秒从看得清那一刻算。
-        let wake = (settled && self.visible && !self.timed).then_some(LINGER);
+        // 升稳了才开始计时：停留的时间从看得清那一刻算。
+        let wake = (settled && self.visible && !self.timed).then_some(self.linger);
         self.timed |= wake.is_some();
         Animation {
             change,

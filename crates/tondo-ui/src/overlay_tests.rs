@@ -186,7 +186,12 @@ fn a_notice_rises_lingers_and_offers_its_action() {
     harness.click(f64::from(notice.right()) - 20.0, f64::from(notice.y) + 20.0);
     harness.settle();
     assert!(harness.runtime.app().undone);
-    // 停 3 秒自己收起。
+    // 指针停在上面时不收。
+    harness.now += Duration::from_secs(10);
+    harness.settle();
+    assert!(harness.runtime.app().notice);
+    // 移开了从头停 3 秒，自己收起。
+    harness.send(InputEvent::PointerMoved { x: 1.0, y: 1.0 });
     let wake = harness
         .runtime
         .next_wakeup(MAIN_WINDOW)

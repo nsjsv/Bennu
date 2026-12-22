@@ -28,6 +28,8 @@ const MIN_ABOVE: f32 = 160.0;
 /// 标签条多高、标签之间隔多远、未读的小圆点多大（逻辑像素）。
 const TAB_STRIP_HEIGHT: f32 = 34.0;
 const TAB_GAP: f32 = 4.0;
+/// 标签多了最窄缩到这么宽，再多就横着滚。
+const TAB_LEAST: f32 = 120.0;
 const UNREAD_DOT: f32 = 6.0;
 /// 回看搜索的输入框多宽（逻辑像素）。
 const SEARCH_FIELD_WIDTH: f32 = 220.0;
@@ -185,11 +187,17 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
             Element::from(tab).key(id)
         })
         .collect();
+    let selected = panel
+        .tabs
+        .iter()
+        .position(|tab| panel.active_session_id == Some(tab.session.id));
     // 拖完松手时按画这一回的顺序认是哪两个：这期间关掉了的（shell 退出）状态机不挪。
     let ids: Rc<[SessionId]> = panel.tabs.iter().map(|tab| tab.session.id).collect();
     let (chosen, closed, moved) = (Rc::clone(&ids), Rc::clone(&ids), ids);
     let tabs = reorder_row(tabs)
         .gap(TAB_GAP)
+        .least(TAB_LEAST)
+        .selected(selected)
         // 按下就换过去：和 iced 版按下、松开一样，状态机不留着拖动，拖着排由标签条自己认。
         .on_select(move |shell: &mut MainShell, index| {
             dispatch(shell, TerminalPanelMessage::TabPressed(chosen[index]));

@@ -2,6 +2,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
@@ -9,9 +10,9 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, gestures, icon, icon_button, item, menu_item,
-    picture_button, row, scroll_across, space, squeeze, suggestions, swap, text, text_input,
-    tooltip, window_button, with_pointer, Align, Corner, Edges, Element, PointerShape, TextSize,
-    Tone, WindowButton,
+    overflow_row, picture_button, row, scroll_across, space, squeeze, suggestions, swap, text,
+    text_input, tooltip, window_button, with_pointer, Align, Corner, Edges, Element, MenuItem,
+    PointerShape, TextSize, Tone, WindowButton, Yields,
 };
 
 use super::files::dropped_into;
@@ -20,6 +21,7 @@ use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
 use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::{BrowserLocation, BrowserPaneId, FileDropTarget, Message};
+use crate::shortcuts::KeyPress;
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status::keyboard_status;
 
@@ -28,6 +30,10 @@ const SECOND_ROW_HEIGHT: f32 = 40.0;
 const SEARCH_WIDTH: f32 = 220.0;
 const INSET: f32 = 12.0;
 const ADDRESS_HEIGHT: f32 = 32.0;
+/// 「更多」的图标四周空多少：和图标按钮一样大。
+const MORE_PADDING: f32 = 8.0;
+/// 地址栏最窄缩到多宽，再窄就开始收按钮。
+const ADDRESS_LEAST: f32 = 200.0;
 /// 路径栏有名字的段最窄缩到多宽（逻辑像素，连左右的空），和 iced 版一样。
 const CRUMB_FLOOR: f32 = 58.0;
 
@@ -93,25 +99,85 @@ pub(super) fn strip(
         let strip = u8::try_from(at).expect("一条栏只有几行");
         return editing_strip(shell, editing, bar, strip, slots, row_items);
     }
-    let items = slots
+    let items: Rc<[ToolbarItem]> = slots
         .iter()
         .enumerate()
         .filter(|(position, (_, item))| {
             row_items.holds(*position) && browser.toolbar_item_present(item)
         })
-        .map(|(_, (_, item))| item_element(shell, item))
+        .map(|(_, (_, item))| item.clone())
         .collect();
-    row(items)
-        .gap(4.0)
-        .align(Align::Center)
-        .width(fill())
-        .into()
+    let addressed = items.contains(&ToolbarItem::AddressBar);
+    let elements = items
+        .iter()
+        .map(|item| (item_element(shell, item), yields(item, addressed)))
+        .collect();
+    let more =
+        container(icon(shell.pictures.symbol(IconSymbol::ChevronsRight))).padding(MORE_PADDING);
+    overflow_row(elements, more, move |shell: &MainShell, folded| {
+        folded
+            .iter()
+            .map(|index| folded_item(shell, &items[*index]))
+            .collect()
+    })
+    .gap(4.0)
+    .into()
+}
+
+/// 放不下时各项怎么让：地址栏先缩，再从末尾起收按钮，最后才裁文字；搜索框不动。有地址栏时剩下的宽都归它，弹性空白
+/// 不占。
+fn yields(item: &ToolbarItem, addressed: bool) -> Yields {
+    match item {
+        ToolbarItem::AddressBar => Yields::Rest(ADDRESS_LEAST),
+        ToolbarItem::FlexibleSpace if !addressed => Yields::Rest(0.0),
+        ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => Yields::Narrows,
+        ToolbarItem::FlexibleSpace | ToolbarItem::SearchBox | ToolbarItem::Separator => {
+            Yields::Never
+        }
+        ToolbarItem::Button(_)
+        | ToolbarItem::TerminalDrawer
+        | ToolbarItem::LocalSend
+        | ToolbarItem::LocalSendDevice(_) => Yields::Folds,
+    }
+}
+
+/// 这一项的快捷键（好几个取第一个）。
+fn item_keys(shell: &MainShell, item: &ToolbarItem) -> Option<String> {
+    let ToolbarItem::Button(target) = item else {
+        return None;
+    };
+    let keys = shell.browser.keymap().keys(target.clone());
+    keys.first().map(KeyPress::display_label)
+}
+
+/// 收进「更多」的一项在菜单里：图标、名字、快捷键，开着的打勾，这一刻做不了的变灰。
+fn folded_item(shell: &MainShell, item: &ToolbarItem) -> MenuItem<MainShell> {
+    let press = shell
+        .browser
+        .toolbar_press(item)
+        .expect("收进去的都是能按的");
+    let symbol = match press.icon {
+        ToolbarGlyph::Symbol(symbol) => symbol,
+        // 菜单里只有单色的图标。
+        ToolbarGlyph::Picture(_) => ACTION_ICON,
+    };
+    let mut row = menu_item(press.name).icon(shell.pictures.symbol(symbol));
+    if let Some(keys) = item_keys(shell, item) {
+        row = row.shortcut(keys);
+    }
+    let message = press.message;
+    let run = move |shell: &mut MainShell| shell.dispatch(message.clone());
+    match press.state {
+        ToolbarButtonState::Ready => row.on_press(run),
+        ToolbarButtonState::Lit => row.checked(true).on_press(run),
+        ToolbarButtonState::Unavailable => row,
+    }
 }
 
 pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     let browser = &shell.browser;
     if let Some(press) = browser.toolbar_press(item) {
-        let pressed = pressable(shell, press);
+        let pressed = pressable(shell, press, item_keys(shell, item));
         return match browser.toolbar_item_drop_target(item) {
             Some(target) => dropped_into(pressed, target).lit(Corner::Control).into(),
             None => pressed,
@@ -127,6 +193,7 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
             let field = text_input(value)
                 .icon(shell.pictures.symbol(IconSymbol::Search))
                 .placeholder(tr!("Search"))
+                .clearable(tr!("Clear search text"))
                 .focused(shell.search_focused)
                 .on_focus(|shell: &mut MainShell, focused| {
                     shell.search_focused = focused;
@@ -142,7 +209,8 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
             recent_searches(shell, field.into())
         }
         ToolbarItem::Separator => space(8, 0).into(),
-        ToolbarItem::FlexibleSpace => space(fill(), 0).into(),
+        // 多宽由这一排给（[`yields`]）。
+        ToolbarItem::FlexibleSpace => space(0, 0).into(),
         ToolbarItem::SelectionSummary => super::bottom_bar::selection_summary(shell),
         // 平时没有要说的，不占地方。
         ToolbarItem::KeyboardStatus => match keyboard_status(browser) {
@@ -160,7 +228,7 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
 }
 
 /// 能按的一项：开着的画成按下去的样子，这一刻做不了的不接按。
-fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
+fn pressable(shell: &MainShell, press: ToolbarPress, keys: Option<String>) -> Element<MainShell> {
     let symbol = |symbol| icon_button(shell.pictures.symbol(symbol));
     let mut pressed = match press.icon {
         ToolbarGlyph::Symbol(glyph) => symbol(glyph),
@@ -172,13 +240,18 @@ fn pressable(shell: &MainShell, press: ToolbarPress) -> Element<MainShell> {
     match press.state {
         ToolbarButtonState::Ready => {}
         ToolbarButtonState::Lit => pressed = pressed.toggled(true),
-        ToolbarButtonState::Unavailable => return tooltip(pressed, press.name).into(),
+        ToolbarButtonState::Unavailable => {
+            return tooltip(pressed, press.name)
+                .keys(keys.unwrap_or_default())
+                .into();
+        }
     }
     let message = press.message;
     tooltip(
         pressed.on_press(move |shell: &mut MainShell| shell.dispatch(message.clone())),
         press.name,
     )
+    .keys(keys.unwrap_or_default())
     .into()
 }
 

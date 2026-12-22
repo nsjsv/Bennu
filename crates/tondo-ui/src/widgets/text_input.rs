@@ -33,6 +33,10 @@ const CARET: f32 = 2.0;
 const FLASH: f32 = 0.3;
 const ICON: f32 = 18.0;
 const ICON_GAP: f32 = 10.0;
+/// 清空的叉画多大、能点的那块（方的）多大、离框的右边多远。
+const CLEAR: f32 = 14.0;
+const CLEAR_SIDE: f32 = 28.0;
+const CLEAR_INSET: f32 = 6.0;
 type ChangeAction<S> = Rc<dyn Fn(&mut S, String)>;
 type SubmitAction<S> = Rc<dyn Fn(&mut S)>;
 type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
@@ -59,6 +63,9 @@ pub struct TextInput<S: 'static> {
     invalid: bool,
     /// 字前面的图标（搜索框的放大镜）。
     icon: Option<Icon>,
+    /// 有字时最右边出一个叉，点了清空；这是读屏软件念的名字。
+    clear: Option<String>,
+    over_clear: bool,
     lines: Lines,
     shown: Shown,
     on_change: Option<ChangeAction<S>>,
@@ -164,6 +171,8 @@ fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> 
         placeholder: String::new(),
         invalid: false,
         icon: None,
+        clear: None,
+        over_clear: false,
         lines,
         shown,
         on_change: None,
@@ -201,6 +210,12 @@ impl<S: 'static> TextInput<S> {
     /// 字前面放一个图标。
     pub fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// 有字时最右边出一个叉，点了清空，光标留在框里。`label` 是读屏软件念的名字。
+    pub fn clearable(mut self, label: impl Into<String>) -> Self {
+        self.clear = Some(label.into());
         self
     }
 
@@ -289,7 +304,7 @@ impl<S: 'static> TextInput<S> {
         Rect::from_edges(
             bounds.x + self.text_left(scale),
             bounds.y + vertical,
-            bounds.right() - px(PADDING),
+            bounds.right() - px(self.text_right()),
             bounds.bottom() - vertical,
         )
     }
@@ -356,6 +371,13 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         node.add_action(Action::Focus);
         Some(node)
     }
+
+    fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
+        self.clear_node(cx.bounds(), cx.scale())
+            .into_iter()
+            .collect()
+    }
+
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: TextInput<S> = newer(newer_widget);
         let mut change =
@@ -375,6 +397,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             change |= Change::LAYOUT | Change::PAINT;
         }
         change |= Change::paint_if(&self.icon, &incoming.icon);
+        change |= Change::layout_if(&self.clear, &incoming.clear);
+        self.clear = incoming.clear;
         if self.invalid != incoming.invalid {
             self.motion.set_invalid(incoming.invalid);
             change |= Change::ANIMATE;
@@ -510,6 +534,14 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 palette.muted,
             );
         }
+        if let Some(area) = self.clear_area(bounds, cx.scale) {
+            let tone = match self.over_clear {
+                true => palette.text,
+                false => palette.muted,
+            };
+            let spare = (area.width - cx.px(CLEAR).round() as i32) / 2;
+            draw_icon(painter, &Icon::Close, area.inset(spare), tone);
+        }
         let inner = self.inner(bounds, cx.scale);
         // 光标在最右边时有两个像素宽，裁的时候给它留出来。
         let mut inside = painter.clipped(Rect::from_edges(
@@ -588,6 +620,9 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         }
         if let Some(command) = EditCommand::of(event) {
             self.edit_command(command, cx);
+            return Status::Handled;
+        }
+        if self.clear_on(event, cx) {
             return Status::Handled;
         }
         match event {
@@ -777,7 +812,10 @@ impl<S: 'static> Widget<S> for TextInput<S> {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        PointerShape::Text
+        match self.over_clear {
+            true => PointerShape::Pointer,
+            false => PointerShape::Text,
+        }
     }
 
     fn text_cursor(&self, bounds: Rect) -> Option<Rect> {
@@ -787,6 +825,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
 
 crate::into_element!(generic TextInput);
 
+#[path = "text_input_clear.rs"]
+mod clear;
 #[path = "text_input_edit.rs"]
 mod edit;
 pub(crate) use edit::clipboard_key;

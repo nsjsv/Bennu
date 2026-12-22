@@ -87,6 +87,15 @@ impl Slide {
         (start - gap).max(0.0)
     }
 
+    pub(super) fn count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// 第 `index` 个排在哪、多长：不算正在滑的、拖着的。
+    pub(super) fn slot(&self, index: usize) -> (f32, f32) {
+        self.slots[index]
+    }
+
     /// 第 `index` 个画在哪。
     pub(super) fn drawn(&self, index: usize) -> f32 {
         let offset = match self.dragging() {

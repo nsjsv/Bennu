@@ -55,6 +55,7 @@ mod widgets {
     pub mod morph;
     pub mod nav;
     pub mod option_card;
+    pub mod overflow_row;
     pub mod pages;
     pub mod picture;
     pub mod pointer;
@@ -150,6 +151,7 @@ pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, nav_entry, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
+pub use widgets::overflow_row::{overflow_row, OverflowRow, Yields};
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 

@@ -316,17 +316,12 @@ fn hovering_a_thing_rings_it_in_its_own_shape() {
 }
 
 #[test]
-fn the_pointer_is_an_open_hand_over_a_thing_and_a_closed_one_while_dragging() {
+fn the_pointer_stays_an_arrow_over_a_thing_that_can_only_be_dragged() {
     let mut harness = bar(&[30], &[50]);
     let shape = |harness: &Harness<Bar>| harness.runtime.pointer_shape(MAIN_WINDOW);
-    harness.send(InputEvent::PointerMoved { x: 100.0, y: Y });
-    assert_eq!(shape(&harness), PointerShape::Default, "中间空着的地方");
     harness.send(InputEvent::PointerMoved { x: 15.0, y: Y });
-    assert_eq!(shape(&harness), PointerShape::Grab);
+    assert_eq!(shape(&harness), PointerShape::Default);
     press(&mut harness, 15.0);
     drag(&mut harness, 60.0);
-    assert_eq!(shape(&harness), PointerShape::Grabbing);
-    release(&mut harness, 60.0);
-    harness.settle();
-    assert_eq!(shape(&harness), PointerShape::Grab, "松手时还在它上面");
+    assert_eq!(shape(&harness), PointerShape::Default);
 }

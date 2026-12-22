@@ -1,8 +1,6 @@
 //! 在主窗口里摆工具栏：编辑状态、拖起 / 放下 / 移除、恢复默认。改布局只走 `ToolbarLayout` 的
 //! `insert` / `remove`，每次改完就存。
 
-use std::time::{Duration, Instant};
-
 use crate::task::{Task, UiTask};
 use bennu_ui_types::Point;
 
@@ -11,9 +9,6 @@ use crate::model::Message;
 use crate::toolbar::{
     ToolbarBar, ToolbarIcon, ToolbarIcons, ToolbarItem, ToolbarLayout, ToolbarRow,
 };
-
-/// 进入编辑时淡罩、面板出现的时长。
-pub(crate) const TOOLBAR_EDITING_ENTER_DURATION: Duration = Duration::from_millis(180);
 
 #[derive(Debug, Clone)]
 pub(crate) enum ToolbarEditingMessage {
@@ -67,11 +62,8 @@ pub(crate) struct ToolbarEditing {
     pub(crate) drag: Option<ToolbarDrag>,
     /// 「恢复默认」点过一次，再点才真恢复。
     pub(crate) reset_confirmation: bool,
-    pub(crate) opened_at: Instant,
     /// 正在给它换图标：面板画更改图标页。
     pub(crate) icon_choice: Option<ToolbarItem>,
-    /// 编辑期间布局改过几次：栏按布局下标认项来做滑动，布局一改下标就对不上了，要从头算。
-    pub(crate) revision: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -97,10 +89,6 @@ impl ToolbarDrag {
 }
 
 impl ToolbarEditing {
-    pub(crate) fn enter_progress(&self) -> f32 {
-        crate::animation::elapsed_fraction(self.opened_at, TOOLBAR_EDITING_ENTER_DURATION)
-    }
-
     pub(crate) fn dragging(&self) -> Option<&ToolbarDrag> {
         self.drag.as_ref().filter(|drag| drag.activated)
     }
@@ -159,7 +147,6 @@ impl FileBrowser {
             ToolbarEditingMessage::ResetRequested => editing.reset_confirmation = true,
             ToolbarEditingMessage::ResetConfirmed => {
                 editing.reset_confirmation = false;
-                editing.revision += 1;
                 // 换过的图标一起回去：恢复默认就是整份工具栏设置回到没动过的样子。
                 self.user_config.toolbars = ToolbarLayout::default();
                 self.user_config.toolbar_icons = ToolbarIcons::default();
@@ -187,9 +174,7 @@ impl FileBrowser {
             filter: String::new(),
             drag: None,
             reset_confirmation: false,
-            opened_at: Instant::now(),
             icon_choice: None,
-            revision: 0,
         });
         Task::ui(crate::ui_request::UiRequest::FocusMainWindow { token: None })
     }
@@ -237,9 +222,6 @@ impl FileBrowser {
         if !drag.activated {
             return Task::none();
         }
-        if drag.target.is_some() || matches!(drag.origin, ToolbarDragOrigin::Bar { .. }) {
-            editing.revision += 1;
-        }
         let layout = &mut self.user_config.toolbars;
         match (drag.origin, drag.target) {
             (ToolbarDragOrigin::Palette(_), None) => return Task::none(),
@@ -256,12 +238,6 @@ impl FileBrowser {
             }
         }
         self.persist_user_preferences_command()
-    }
-
-    pub(super) fn toolbar_editing_animation_is_active(&self) -> bool {
-        self.toolbar_editing
-            .as_ref()
-            .is_some_and(|editing| editing.enter_progress() < 1.0)
     }
 }
 

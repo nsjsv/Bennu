@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::config;
 use crate::right_dock::RightDockLayout;
@@ -34,9 +33,7 @@ fn browser_with_inflated_stored_portions() -> FileBrowser {
 
 /// 栏那一列在窗口里实际占的高度：窗格区顶到终端抽屉上沿，视图里栏就是这一段。
 fn dock_column_height(browser: &FileBrowser) -> f32 {
-    browser.main_window_height
-        - crate::view::bottom_drawer_height(browser)
-        - browser.main_panes_area_top()
+    browser.main_window_height - browser.bottom_drawer_height() - browser.main_panes_area_top()
 }
 
 fn frames_bottom(frames: &[GroupFrame]) -> f32 {
@@ -87,9 +84,8 @@ fn the_frames_fill_the_dock_column_exactly_even_for_an_old_inflated_layout() {
     let dividers = DIVIDER_HEIGHT * 3.0;
     assert!((heights + dividers - dock_column_height(&browser)).abs() < 0.01);
     assert!(
-        (frames_bottom(&frames)
-            - (browser.main_window_height - crate::view::bottom_drawer_height(&browser)))
-        .abs()
+        (frames_bottom(&frames) - (browser.main_window_height - browser.bottom_drawer_height()))
+            .abs()
             < 0.01,
         "no group is pushed past the dock"
     );
@@ -183,17 +179,17 @@ fn gestures_finished_on_the_drawn_dock_are_saved_and_drags_are_not() {
     drop(browser.handle_right_dock_message(RightDockMessage::SplitChosen(0, 0.2)));
     assert_eq!(browser.user_config.right_dock, *browser.right_dock.layout());
 
-    drop(browser.handle_right_dock_message(RightDockMessage::PanelMoved(
-        DockPanel::Info,
-        DropTarget::Join(0),
-    )));
+    drop(
+        browser.handle_right_dock_message(RightDockMessage::PanelMoved(
+            DockPanel::Info,
+            DropTarget::Join(0),
+        )),
+    );
     assert_eq!(
         arrangement(&browser),
         vec![vec![DockPanel::Preview, DockPanel::Info]]
     );
-    drop(browser.handle_right_dock_message(RightDockMessage::PanelChosen(
-        DockPanel::Preview,
-    )));
+    drop(browser.handle_right_dock_message(RightDockMessage::PanelChosen(DockPanel::Preview)));
     let layout = browser.right_dock.layout();
     assert_eq!(layout.groups()[0].active_panel(), DockPanel::Preview);
     assert_eq!(browser.user_config.right_dock, *layout);

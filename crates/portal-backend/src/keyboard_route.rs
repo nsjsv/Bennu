@@ -122,7 +122,7 @@ fn key_message(
             return Some(SessionMessage::PasteRequested);
         }
     }
-    // 打 `/`、`~`（type-ahead 没在打字时）= 开始输路径，与 GTK 同；打字途中的 `/`、`~` 照旧是找名字。
+    // 打 `/`、`~`（type-ahead 没在打字时）= 开始输路径；打字途中的 `/`、`~` 照旧是找名字。
     if let keyboard::Key::Character(character) = key {
         if (character.as_str() == "/" || character.as_str() == "~")
             && list_key_modifiers_clear(modifiers)

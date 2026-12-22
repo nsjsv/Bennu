@@ -1,9 +1,9 @@
 //! 超级输入框：开着时在内容区顶上、正中，盖住下面的东西。上面是输入框（有模式时前面是模式的胶囊），下面是结果，
-//! 命令模式再往下是输出。行、选中、建议都由状态机算好，这里只画；字和按了发的消息和 iced 版一样。
+//! 命令模式再往下是输出。行、选中、建议都由状态机算好，这里只画。
 //!
 //! 键：上下键、回车、Tab、Ctrl+F、Ctrl+S、Ctrl+回车输入框不用，往上交给状态机（[`MainShell::shortcut`]，Tab 在
 //! 框开着时也交）；Esc 输入框自己接，收起框；光标已经在最后时按 → 或 End 收下建议（输入框报上来，
-//! 见 `on_past_end`），Ctrl+F 也行。和 iced 版不一样的：建议不是淡淡地接在打的字后面，是框右边一截灰字。
+//! 见 `on_past_end`），Ctrl+F 也行。建议不是淡淡地接在打的字后面，是框右边一截灰字。
 
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
@@ -122,7 +122,11 @@ fn field(super_box: &SuperBox) -> Element<MainShell> {
             shell.dispatch(send(SuperBoxMessage::InputChanged(text)));
         })
         .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating))
-        // 光标在最后按 → 或 End：和 iced 版一样收下接在后面的建议。状态机认的是这个键，照它按下时那样交过去。
+        // 空的又变成空的：状态机据此删掉模式的胶囊。
+        .on_backspace_when_empty(|shell: &mut MainShell| {
+            shell.dispatch(send(SuperBoxMessage::InputChanged(String::new())));
+        })
+        // 光标在最后按 → 或 End：收下接在后面的建议。状态机认的是这个键，照它按下时那样交过去。
         .on_past_end(|shell: &mut MainShell| {
             let right = bennu_ui_types::keyboard::Key::Named(
                 bennu_ui_types::keyboard::key::Named::ArrowRight,
@@ -420,8 +424,8 @@ fn row_parts(super_box: &SuperBox, row: &BoxRow, context: &RowContext<'_>) -> Ro
     }
 }
 
-/// 一行：点了是选它做；选中的那行（上下键挪）垫着强调色的淡底。iced 版指针经过时也把它当选中的，Tondo 的项还没有
-/// 「指针进来了」可接，先没有。
+/// 一行：点了是选它做；选中的那行（上下键挪）垫着强调色的淡底。指针经过不算选中：项还没有
+/// 「指针进来了」可接。
 fn result_row(
     shell: &MainShell,
     super_box: &SuperBox,

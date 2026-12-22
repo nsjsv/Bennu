@@ -21,7 +21,7 @@ mod retry;
 use incoming::IncomingEntries;
 pub use incoming::{IncomingDirectory, IncomingEntry};
 
-/// 新建、收纳时的首选名，跟界面语言（同 GNOME、KDE）；被占用时 file-core 续编号。
+/// 新建、收纳时的首选名，跟界面语言；被占用时 file-core 续编号。
 pub fn new_directory_name() -> String {
     tr!("New Folder")
 }

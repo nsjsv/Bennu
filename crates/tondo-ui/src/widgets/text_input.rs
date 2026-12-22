@@ -73,6 +73,8 @@ pub struct TextInput<S: 'static> {
     on_cancel: Option<SubmitAction<S>>,
     /// 光标已经在最后、没选着字时按 → 或 End（收下接在后面的建议）。
     on_past_end: Option<SubmitAction<S>>,
+    /// 框已经空着时按退格（删掉接在前面的标签）。
+    on_backspace_when_empty: Option<SubmitAction<S>>,
     /// 拿到焦点时选中哪一段（字节）。
     select_on_focus: Option<Range<usize>>,
     /// 应用要过几次「全选上」。
@@ -179,6 +181,7 @@ fn field<S: 'static>(value: String, lines: Lines, shown: Shown) -> TextInput<S> 
         on_submit: None,
         on_cancel: None,
         on_past_end: None,
+        on_backspace_when_empty: None,
         select_on_focus: None,
         select_all_requests: 0,
         wants_focus: None,
@@ -254,6 +257,12 @@ impl<S: 'static> TextInput<S> {
     /// 光标已经在最后、没选着字时按 → 或 End 做什么（收下灰着接在后面的建议，像终端里那样）。不给时照常挪光标。
     pub fn on_past_end(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_past_end = Some(Rc::new(action));
+        self
+    }
+
+    /// 框已经空着时按退格做什么（删掉前面的标签）。删最后一个字的那一下不算。
+    pub fn on_backspace_when_empty(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_backspace_when_empty = Some(Rc::new(action));
         self
     }
 
@@ -420,6 +429,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         self.on_submit = incoming.on_submit;
         self.on_cancel = incoming.on_cancel;
         self.on_past_end = incoming.on_past_end;
+        self.on_backspace_when_empty = incoming.on_backspace_when_empty;
         self.select_on_focus = incoming.select_on_focus;
         self.frame = incoming.frame;
         change
@@ -699,6 +709,14 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 cx.release_focus();
                 Status::Handled
             }
+            // 换不了行的 Ctrl+回车留给外面（填完了、提交）。
+            Event::Key(input)
+                if input.key == Key::Enter
+                    && input.modifiers.ctrl
+                    && matches!(self.lines, Lines::Multi { .. }) =>
+            {
+                Status::Ignored
+            }
             Event::Key(input) if input.key == Key::Enter => {
                 match (self.lines, self.on_submit.clone()) {
                     (Lines::Multi { .. }, _) => {
@@ -748,6 +766,16 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             Event::Key(input) if self.past_end(input) => {
                 let action = self.on_past_end.clone().expect("有动作才算");
                 cx.update(|app| action(app));
+                Status::Handled
+            }
+            Event::Key(input)
+                if input.key == Key::Backspace
+                    && self.edit.text().is_empty()
+                    && self.edit.preedit().is_none() =>
+            {
+                if let Some(action) = self.on_backspace_when_empty.clone() {
+                    cx.update(|app| action(app));
+                }
                 Status::Handled
             }
             Event::Key(input) => {

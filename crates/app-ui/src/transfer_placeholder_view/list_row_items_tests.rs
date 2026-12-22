@@ -14,7 +14,7 @@ use super::super::super::stripe_index_tests::{
 use super::super::{ListRowLayout, ListTransferRow};
 use super::{ItemKey, ItemKeys};
 use crate::app::FileBrowser;
-use crate::list_view::ListGeometry;
+use crate::list_view::list_row_height;
 use crate::model::{
     BrowserPaneId, ExpandedDirectoryStatus, FileGroupingMode, ListSelection, Message,
 };
@@ -54,7 +54,7 @@ fn grouped_and_open() -> FileBrowser {
 
 fn with_placeholder(browser: &FileBrowser) -> Rc<ListRowLayout> {
     let pane = browser.pane_view(PANE).unwrap();
-    let row_height = ListGeometry::for_level(browser.user_config().list_view_density).row_height;
+    let row_height = list_row_height(browser.user_config().list_view_density);
     Rc::new(list_row_layout_with_root_placeholders(
         browser,
         pane,

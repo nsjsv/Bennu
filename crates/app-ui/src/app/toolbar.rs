@@ -3,7 +3,9 @@
 
 use crate::task::Task;
 
+use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::metrics::CONTROL_HEIGHT;
 use bennu_theme::segmented_buttons::SEGMENT_WIDTH;
 
 use super::toolbar_editing::ToolbarEditingMessage;
@@ -23,6 +25,14 @@ pub(crate) const ACTION_ICON: IconSymbol = IconSymbol::Play;
 pub(crate) const TOOLBAR_ICON_SIZE: f32 = 16.0;
 /// 拖着选中统计、键盘状态进栏时留的空位：它们的宽度随内容变，取个看得出的宽度。
 const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
+/// 拖着搜索框进栏时的空位：搜索中更宽。
+const SEARCH_INPUT_WIDTH: f32 = 140.0;
+const SEARCHING_INPUT_WIDTH: f32 = 320.0;
+/// 顶栏折两行时第二行下面留的空：和第一行在标准顶栏里上下各留的一样，两行间距也就是它。
+const SECOND_ROW_BOTTOM_GAP: f32 = (HEADER_BAR_HEIGHT - CONTROL_HEIGHT) / 2.0;
+/// 底部条一行的高度；顶上另有分隔线。
+const BOTTOM_ROW_HEIGHT: f32 = 27.0;
+const DIVIDER_LINE_HEIGHT: f32 = 1.0;
 
 #[derive(Debug, Clone)]
 pub(crate) enum ToolbarMessage {
@@ -150,23 +160,25 @@ impl FileBrowser {
 
     /// 内容顶栏（工具栏）此刻的高度：窗格区起点、悬浮安全区、右侧停靠区都按它让出顶部。
     pub(crate) fn main_toolbar_height(&self) -> f32 {
-        crate::view::main_toolbar_height(self.top_toolbar().rows.len())
+        let second_rows = self.top_toolbar().rows.len().saturating_sub(1);
+        HEADER_BAR_HEIGHT + second_rows as f32 * (CONTROL_HEIGHT + SECOND_ROW_BOTTOM_GAP)
     }
 
-    /// 排版之前就知道的宽度：按钮、搜索框。其余按种类处理，填 0。
-    fn toolbar_item_known_width(&self, item: &ToolbarItem) -> f32 {
-        match item {
-            ToolbarItem::Button(_)
-            | ToolbarItem::TerminalDrawer
-            | ToolbarItem::LocalSend
-            | ToolbarItem::LocalSendDevice(_) => SEGMENT_WIDTH,
-            ToolbarItem::SearchBox => crate::view::search_box_width(self),
-            ToolbarItem::AddressBar
-            | ToolbarItem::SelectionSummary
-            | ToolbarItem::KeyboardStatus
-            | ToolbarItem::Separator
-            | ToolbarItem::FlexibleSpace => 0.0,
-        }
+    /// 底部抽屉（底部条加终端）此刻的高度：右侧停靠区按它让出底部。
+    pub(crate) fn bottom_drawer_height(&self) -> f32 {
+        // 底部条一项都没有时不显示，编辑时空着也留出来好往里放。
+        let present = self
+            .user_config
+            .toolbars
+            .items(ToolbarBar::Bottom)
+            .iter()
+            .any(|item| self.toolbar_item_present(item));
+        let bar = if !present && self.toolbar_editing.is_none() {
+            0.0
+        } else {
+            DIVIDER_LINE_HEIGHT + self.bottom_toolbar_rows().len() as f32 * BOTTOM_ROW_HEIGHT
+        };
+        bar + crate::terminal_panel::view::terminal_panel_height(self)
     }
 
     /// 拖着一项进栏时给它留多宽的空位：按钮、输入框按它们的宽度，看不见的项按编辑时画的那一格。
@@ -175,8 +187,9 @@ impl FileBrowser {
             ToolbarItem::Button(_)
             | ToolbarItem::TerminalDrawer
             | ToolbarItem::LocalSend
-            | ToolbarItem::LocalSendDevice(_)
-            | ToolbarItem::SearchBox => self.toolbar_item_known_width(item),
+            | ToolbarItem::LocalSendDevice(_) => SEGMENT_WIDTH,
+            ToolbarItem::SearchBox if self.active_search().is_some() => SEARCHING_INPUT_WIDTH,
+            ToolbarItem::SearchBox => SEARCH_INPUT_WIDTH,
             ToolbarItem::AddressBar => crate::toolbar::ADDRESS_BAR_MIN_WIDTH,
             ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => TEXT_ITEM_DRAG_WIDTH,
             ToolbarItem::Separator => crate::toolbar::EDITING_SEPARATOR_WIDTH,

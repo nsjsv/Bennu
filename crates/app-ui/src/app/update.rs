@@ -176,11 +176,6 @@ impl FileBrowser {
             }
             Message::StateDatabaseChanged => self.reread_user_preferences_command(),
             Message::StoredUserPreferencesRead(read) => self.accept_stored_user_preferences(read),
-            Message::OperationProgressAnimationTick => {
-                self.operation_progress_animation_frame =
-                    self.operation_progress_animation_frame.wrapping_add(1);
-                Task::none()
-            }
             Message::DesktopNotificationPublished(outcome) => {
                 self.accept_desktop_notification_published(outcome)
             }

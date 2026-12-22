@@ -1,8 +1,6 @@
-//! 预览里的图（原图、垫着的上一张、SVG 的整张渲染）画进 Tondo：状态机给的是 iced 的图片（解码进程交回的像素），
+//! 预览里的图（原图、垫着的上一张、SVG 的整张渲染）画进 Tondo：状态机给的是 `bennu_ui_types` 的图片（解码进程交回的像素），
 //! 第一次要画时在后台换成 Tondo 的（预乘、换字节顺序），换好交回界面线程。只留最近要画的那些：预览一次只看一张，
 //! 加上换图时垫着的上一张、放大后读进来的块；原图按屏幕大小解，一张就是几十 MB，不能像缩略图那样攒着。
-//!
-//! 预览的模型里存 iced 的图是过渡：iced 删掉时模型直接存 Tondo 的图，这一层跟着删。
 
 use std::cell::RefCell;
 
@@ -71,7 +69,7 @@ impl MainShell {
         let handle = self.handle.clone().expect("画界面时框架已经开始跑了");
         self.executor.spawn_blocking(move || {
             let image = tondo::Image::from_rgba(width, height, pixels.to_vec())
-                .expect("iced 的图是按宽高给的像素");
+                .expect("解出来的像素是按宽高给的");
             handle.update(move |shell| shell.preview_pictures.converted(id, image));
         });
         None

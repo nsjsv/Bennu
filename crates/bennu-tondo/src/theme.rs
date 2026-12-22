@@ -5,7 +5,7 @@
 
 use bennu_theme::{AppearanceMode, ColorSchemePreset, UiColorRoles};
 use file_core::TagColor;
-use tondo::Color;
+use tondo::{Color, PointerShape};
 use tondo_ui::{Dot, Palette, Theme};
 
 /// 选中的淡底里混多少强调色：再少就和悬停的那一层分不出。
@@ -13,11 +13,18 @@ const ACCENT_SOFT_DARK: f32 = 0.24;
 const ACCENT_SOFT_LIGHT: f32 = 0.26;
 
 /// 用户现在的配色：`roles` 是这套配色按现在的深浅铺开的颜色，`preset` 是选的哪一套。
-pub fn of(roles: &UiColorRoles, preset: ColorSchemePreset) -> Theme {
+pub fn of(
+    roles: &UiColorRoles,
+    preset: ColorSchemePreset,
+    clickable_pointer: PointerShape,
+) -> Theme {
     let dark = roles.mode == AppearanceMode::Dark;
-    let base = match dark {
-        true => Theme::dark(),
-        false => Theme::light(),
+    let base = Theme {
+        clickable_pointer,
+        ..match dark {
+            true => Theme::dark(),
+            false => Theme::light(),
+        }
     };
     match preset {
         ColorSchemePreset::Default => base,
@@ -31,6 +38,14 @@ pub fn of(roles: &UiColorRoles, preset: ColorSchemePreset) -> Theme {
             palette: tinted(&base.palette, roles, dark),
             ..base
         },
+    }
+}
+
+/// 设置里「能点的上面显示手形」开没开。
+pub fn clickable_pointer(hand_on_controls: bool) -> PointerShape {
+    match hand_on_controls {
+        true => PointerShape::Pointer,
+        false => PointerShape::Default,
     }
 }
 
@@ -73,7 +88,7 @@ fn tinted(base: &Palette, roles: &UiColorRoles, dark: bool) -> Palette {
     }
 }
 
-/// 标签色的点：色相和 iced 版标签的颜色一样。
+/// 标签色的点。
 pub fn tag_dot(color: TagColor) -> Dot {
     match color {
         TagColor::Red => Dot::Hue(22.0),

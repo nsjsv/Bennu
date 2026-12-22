@@ -273,7 +273,7 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     // 分栏和列表、图标是两种控件，条目没法一路滑过去：换过来的那种淡入。列表和图标之间由列表自己滑。
     let view_mode = shell.browser.pane_tab(pane).view_mode();
     let files = fade_in(Element::from(files).key(view_mode == BrowserViewMode::Columns));
-    // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；和 iced 版一样只在文件区上，
+    // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；只在文件区上，
     // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
     let region = match view_mode {
         BrowserViewMode::List => ScrollbarRegion::PaneList(pane),

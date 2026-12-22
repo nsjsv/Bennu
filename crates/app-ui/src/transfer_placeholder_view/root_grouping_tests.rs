@@ -137,31 +137,24 @@ fn grouping_applies_only_when_enabled() {
 }
 
 #[test]
-fn rail_entries_derive_from_row_stream_with_render_height_accumulation() {
-    // 索引定位与渲染高度累计同口径:组头顶点偏移 = 之前所有行高之和,
-    // 末组顶点 + 组头自身高 + 末行 = 内容总高。
+fn rail_entries_follow_the_group_headers() {
     let mut rows = layout();
     header(&mut rows, "A");
     rows.push_entry(0, 0, 0.0, None);
     header(&mut rows, "Z");
     rows.push_entry(0, 1, 0.0, None);
 
-    let rail = rows.rail_entries();
-    assert_eq!(rail.len(), 2);
-    assert_eq!(rail[0].index_label, "A");
-    assert_eq!(rail[0].top_offset, 0.0);
-    assert_eq!(rail[1].index_label, "Z");
-    assert_eq!(rail[1].top_offset, 32.0 + 40.0);
-    assert_eq!(
-        rail.last().unwrap().top_offset + 32.0 + 40.0,
-        rows.content_height()
-    );
+    let labels: Vec<&str> = rows
+        .rail_entries()
+        .iter()
+        .map(|entry| entry.index_label.as_str())
+        .collect();
+    assert_eq!(labels, ["A", "Z"]);
 }
 
 #[test]
 fn rail_entries_stay_empty_without_group_header_rows() {
-    // 分组关闭(None)/展开子目录平铺时行流没有组头行,索引栏无数据,
-    // 渲染层按可见门控直接不挂叠层。
+    // 分组关闭、展开子目录平铺时行流没有组头行，索引栏没有内容。
     let mut rows = layout();
     rows.push_entry(0, 0, 0.0, None);
     rows.push_entry(0, 1, 0.0, None);

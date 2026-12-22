@@ -1,4 +1,4 @@
-//! 要密码的框：解锁加密盘、压缩包的密码、连网络位置（登录，或者服务器问的问题）。字、按了发的消息和 iced 版一样。
+//! 要密码的框：解锁加密盘、压缩包的密码、连网络位置（登录，或者服务器问的问题）。
 
 use bennu_sidebar::{EncryptedUnlock, Passphrase};
 use tondo_ui::{button, checkbox, password_input, segmented, switch, text_input, Element};
@@ -20,9 +20,11 @@ use crate::app::network_address::{
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;
 use crate::network_connections::{
+    network_connection_editor_action, network_connection_editor_title,
+};
+use crate::network_connections::{
     NetworkConnectionEditorMode, NetworkConnectionEditorState, NetworkConnectionMessage,
 };
-use crate::view::{network_connection_editor_action, network_connection_editor_title};
 use desktop_linux::NetworkProtocol;
 
 /// 出错的那句最多这么多字。

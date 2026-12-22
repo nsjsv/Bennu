@@ -320,7 +320,7 @@ pub(super) fn dropped_into(
     )
 }
 
-/// 看得见的项交给状态机：缩略图、文件信息、搜索结果往下读都按它。状态机还是照 iced 列表的几何从滚动位置
+/// 看得见的项交给状态机：缩略图、文件信息、搜索结果往下读都按它。状态机按固定的列表几何从滚动位置
 /// 算看得见哪几行，这里把项换成那套几何下的位置交进去（阶段 4 改成直接收项）。
 fn items_shown(
     items: Rc<ListRowLayout>,
@@ -742,7 +742,7 @@ pub(super) fn sized_name(
 }
 
 /// 条目的缩略图（做好了的话），不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角
-/// 叠小箭头角标。和 iced 版、文件选择窗口是同一套（`bennu_tondo::entry_looks`）。`edge` 是向状态机要的缩略图多大。
+/// 叠小箭头角标。和文件选择窗口是同一套（`bennu_tondo::entry_looks`）。`edge` 是向状态机要的缩略图多大。
 pub(super) fn entry_icon(
     shell: &MainShell,
     entry: &DirectoryEntry,

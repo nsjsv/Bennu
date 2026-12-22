@@ -713,9 +713,7 @@ name = "bennu-theme"
 version = "0.6.2-rc.6"
 dependencies = [
  "bennu-localization",
- "bennu-ui-types",
  "cosmic-text",
- "serde",
  "tempfile",
  "tokio",
  "toml",

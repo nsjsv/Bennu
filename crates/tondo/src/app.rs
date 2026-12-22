@@ -302,8 +302,10 @@ pub struct Popup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerShape {
     Default,
-    /// 能点（链接、按钮）。
+    /// 能点（按钮、列表项）：是手形还是箭头，用户能选的界面自己换。
     Pointer,
+    /// 真的链接：和网页里一样总是手形。
+    Link,
     Text,
     VerticalText,
     /// 有右键菜单。

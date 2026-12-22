@@ -3,12 +3,10 @@
 //! 字号只按“这段文字是什么”取档；正文是应用默认字号，调用方不写 `.size()`。
 //! 终端格子、文本预览正文这类内容字号不属于这里。
 
-/// 正文：iced `default_text_size`，所以正文不写 `.size()`。
+/// 正文：界面的默认字号，所以正文不写 `.size()`。
 pub(crate) const BODY_SIZE: f32 = 13.0;
 /// 说明文字，一般配灰色。
 pub const CAPTION_SIZE: f32 = 12.0;
-/// 行高系数：与 iced `LineHeight::default()` 一致，几何计算按它推行高。
-pub(crate) const LINE_HEIGHT: f32 = 1.3;
 
 /// 设置里能选的正文字号（像素）。默认就是 [`BODY_SIZE`]。
 pub const TEXT_SIZE_CHOICES: [u16; 6] = [12, 13, 14, 15, 16, 18];

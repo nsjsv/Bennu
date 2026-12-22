@@ -219,7 +219,7 @@ mod tests {
         assert!(browser.operation_queue.tasks().is_empty());
     }
 
-    /// 名字列表整段换掉（Tondo 的框交回全文）：草稿和 iced 的编辑内容一起换，两边说的是同一份。
+    /// 名字列表整段换掉（框交回全文）：草稿和编辑内容一起换，两边说的是同一份。
     #[test]
     fn replacing_the_name_list_keeps_the_editor_and_the_draft_in_step() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());

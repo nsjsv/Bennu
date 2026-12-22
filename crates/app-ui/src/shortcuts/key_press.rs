@@ -1,6 +1,6 @@
 use bennu_ui_types::keyboard::{self, key, Key};
 
-/// 一次按键：修饰键 + 键。字符键存基础层字符（iced 给的是不带修饰的逻辑键，
+/// 一次按键：修饰键 + 键。字符键存基础层字符（收到的是不带修饰的逻辑键，
 /// Shift+/ 送来的是 `/` 加 Shift），字母统一大写。Super 组合归窗口管理器，不在这里表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct KeyPress {

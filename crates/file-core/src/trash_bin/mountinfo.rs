@@ -27,8 +27,8 @@ pub(super) fn parse_mountinfo(content: &[u8]) -> MountInfoSnapshot {
     }
 }
 
-/// Filesystem types that never host a trash directory. Mirrors glib's
-/// `ignore_fs` list plus virtual filesystems observed on modern kernels.
+/// Filesystem types that never host a trash directory, including virtual
+/// filesystems observed on modern kernels.
 const SYSTEM_FS_TYPES: &[&str] = &[
     "auto",
     "autofs",
@@ -87,9 +87,8 @@ fn device_has_block_prefix(device: &OsStr) -> bool {
 /// Mounts whose device is not a `/dev/*` block path (network filesystems,
 /// FUSE bridges like rclone or gvfs, ZFS datasets) are skipped: probing them
 /// happens on this scan's synchronous critical path, and one network stat can
-/// block for seconds. This matches glib's
-/// `g_unix_mount_entry_is_system_internal` behavior. Moving to Trash refuses
-/// these mounts with the same filter, so nothing recoverable is ever hidden.
+/// block for seconds. Moving to Trash refuses these mounts with the same
+/// filter, so nothing recoverable is ever hidden.
 pub(super) fn mounts_candidate_for_trash_probing(entry: &MountTableEntry) -> bool {
     !is_system_fs_type(entry.fs_type.as_os_str())
         && device_has_block_prefix(entry.device.as_os_str())

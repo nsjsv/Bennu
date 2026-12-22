@@ -64,8 +64,8 @@ pub fn parse_mount_table(content: &[u8]) -> MountTableSnapshot {
             continue;
         }
         if seen.insert(path_bytes(&mount_point)) {
-            // Like glib's mountinfo parsing, fs_type and device are kept as raw
-            // fields: only the path fields carry \040-style escapes.
+            // fs_type and device are kept as raw fields: only the path fields carry
+            // \040-style escapes.
             mounts.push(MountTableEntry {
                 mount_point,
                 fs_type: os_string_from_bytes(fields[separator_index + 1].to_vec()),

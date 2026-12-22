@@ -54,7 +54,7 @@ pub(super) fn read_menu_file(
     if !file.has_group(ENTRY) {
         return Err(tr!("It has no [Desktop Entry] group"));
     }
-    let service_types = kde_list(file.value(ENTRY, "ServiceTypes"));
+    let service_types = listed_values(file.value(ENTRY, "ServiceTypes"));
     if folder == MenuFolder::Legacy && !service_types.iter().any(|kind| kind == LEGACY_MARKER) {
         return Ok(MenuFile::default());
     }
@@ -75,11 +75,11 @@ pub(super) fn read_menu_file(
         ));
     }
     let excluded = patterns(
-        &kde_list(file.value(ENTRY, "ExcludeServiceTypes")),
+        &listed_values(file.value(ENTRY, "ExcludeServiceTypes")),
         context.types,
     );
     let count = ItemCount {
-        exactly: kde_list(file.value(ENTRY, "X-KDE-RequiredNumberOfUrls"))
+        exactly: listed_values(file.value(ENTRY, "X-KDE-RequiredNumberOfUrls"))
             .iter()
             .filter_map(|number| number.parse().ok())
             .collect(),
@@ -162,15 +162,15 @@ fn shows_for_local_files(file: &DesktopFile) -> bool {
         };
     }
     match file.value(ENTRY, "X-KDE-Protocols") {
-        Some(protocols) => kde_list(Some(protocols))
+        Some(protocols) => listed_values(Some(protocols))
             .iter()
             .any(|protocol| protocol == "file"),
         None => true,
     }
 }
 
-/// KConfig 的列表用 `,` 分隔；有人照 XDG 的习惯写 `;`，一起认。
-fn kde_list(value: Option<String>) -> Vec<String> {
+/// 服务菜单的列表用 `,` 分隔；有人照 XDG 的习惯写 `;`，一起认。
+fn listed_values(value: Option<String>) -> Vec<String> {
     value
         .unwrap_or_default()
         .split([',', ';'])

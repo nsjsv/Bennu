@@ -1,5 +1,5 @@
 //! freedesktop 缩略图规范的磁盘格式：档目录、文件名、PNG 里的 `Thumb::*` 元数据。
-//! 照 gnome-desktop 的缩略图工厂写，Nautilus、Dolphin 写的合规文件也能直接用。
+//! 照规范写，别的程序写的合规文件也能直接用。
 
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter};
@@ -69,8 +69,8 @@ pub(crate) fn thumbnail_file_path(cache_dir: &Path, uri: &str, bucket: Thumbnail
     cache_dir.join(bucket.dir_name()).join(name + ".png")
 }
 
-/// 同 GLib `g_filename_to_uri`：字母、数字和 `!$&'()*+,-./:=@_~` 原样，其它字节写成
-/// 大写 `%XX`。差一个字符，算出的 MD5 就和 Nautilus 的对不上。
+/// 字母、数字和 `!$&'()*+,-./:=@_~` 原样，其它字节写成
+/// 大写 `%XX`。差一个字符，算出的 MD5 就和别的程序的对不上。
 pub fn file_uri(path: &Path) -> String {
     let mut uri = String::from("file://");
     for &byte in path.as_os_str().as_bytes() {
@@ -83,8 +83,8 @@ pub fn file_uri(path: &Path) -> String {
     uri
 }
 
-/// 磁盘上的缩略图对得上源文件时返回它的宽高（同 gnome-desktop
-/// `thumbnail_is_valid`）：URI 相同、修改时间整秒相同，写了大小的话大小也相同。
+/// 磁盘上的缩略图对得上源文件时返回它的宽高：
+/// URI 相同、修改时间整秒相同，写了大小的话大小也相同。
 /// 不存在、读不了、对不上都返回 `None`，由调用方重新生成。
 pub(crate) fn valid_thumbnail_dimensions(
     path: &Path,

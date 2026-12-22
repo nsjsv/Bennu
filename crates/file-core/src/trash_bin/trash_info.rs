@@ -23,8 +23,7 @@ pub(super) struct ParsedTrashInfo {
     pub warnings: Vec<ScanWarning>,
 }
 
-/// 新建并写好 `.trashinfo`，返回它的身份。`create_new` 独占名字（同 GLib 的
-/// `O_EXCL`），已被占用时返回 `AlreadyExists`；写完先 sync 再移动文件，别的程序
+/// 新建并写好 `.trashinfo`，返回它的身份。`create_new` 独占名字（`O_EXCL`），已被占用时返回 `AlreadyExists`；写完先 sync 再移动文件，别的程序
 /// 不会读到半个文件。`path_value` 是 home 的绝对路径或卷顶层下的相对路径。
 pub(super) fn create_trash_info(
     info_path: &Path,

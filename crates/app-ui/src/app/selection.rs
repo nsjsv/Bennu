@@ -48,7 +48,7 @@ impl FileBrowser {
     }
 
     /// 批量操作(复制副本等)完成后的整批选中:全部进入选中集,
-    /// 主选中与焦点落在最后一个目标上(与 Finder 的批次选中一致)。
+    /// 主选中与焦点落在最后一个目标上。
     pub(super) fn select_operation_result_paths(&mut self, paths: Vec<PathBuf>) {
         let Some(anchor) = paths.first().cloned() else {
             return;

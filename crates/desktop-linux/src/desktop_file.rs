@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn values_with_escapes_glib_rejects_are_read_the_way_kde_reads_them() {
+    fn values_with_escapes_the_spec_rejects_are_read_as_far_as_they_convert() {
         let file = DesktopFile::parse(
             "[Desktop Entry]\n\
              Quoted=sh -c \"echo \\\"hi\\\"\"\n\

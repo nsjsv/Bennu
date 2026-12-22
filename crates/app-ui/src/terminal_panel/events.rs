@@ -49,7 +49,7 @@ impl SessionEvents {
     }
 }
 
-/// 订阅第一次启动时取走接收端。整个应用只有这一个订阅，哈希不随内容变，iced 不会重建它。
+/// 订阅第一次启动时取走接收端。整个应用只有这一个订阅，哈希不随内容变，外壳不会重建它。
 #[derive(Clone)]
 struct EventsReceiver(Arc<Mutex<Option<UnboundedReceiver<(SessionId, SessionEvent)>>>>);
 

@@ -171,7 +171,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
         })
         .on_middle_press(|shell: &mut MainShell, place| {
             let pane = shell.browser.active_pane_id();
-            // LocalSend、智能文件夹、标签、局域网中键不做什么（iced 版也是）。
+            // LocalSend、智能文件夹、标签、局域网中键不做什么。
             let message = match place.expect("侧栏里的每一项都是一个地方") {
                 Place::Folder(path) | Place::Unsaved(path) => {
                     Message::OpenDirectoryFromMiddleClick(pane, path)

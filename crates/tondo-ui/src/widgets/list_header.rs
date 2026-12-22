@@ -469,10 +469,7 @@ impl<S: 'static> Widget<S> for Title<S> {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        match self.slide.borrow().is_dragging() {
-            true => PointerShape::Grabbing,
-            false => hand(self.on_sort.is_some()),
-        }
+        hand(self.on_sort.is_some())
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

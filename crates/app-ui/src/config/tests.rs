@@ -746,18 +746,6 @@ fn normalizes_legacy_sidebar_width_from_config() {
 }
 
 #[test]
-fn maps_rendering_gpu_preferences_to_iced_backend() {
-    assert_eq!(
-        RenderingGpuPreference::DisplayGpu.iced_backend_candidates(),
-        "wgpu,tiny-skia"
-    );
-    assert_eq!(
-        RenderingGpuPreference::HighPerformanceGpu.iced_backend_candidates(),
-        "wgpu,tiny-skia"
-    );
-}
-
-#[test]
 fn display_gpu_preference_leaves_power_to_the_probe() {
     assert_eq!(
         RenderingGpuPreference::DisplayGpu.wgpu_power_preference(),

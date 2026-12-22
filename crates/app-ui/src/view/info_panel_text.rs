@@ -3,14 +3,13 @@
 //! 值是可选中的控件，它的内容是面板状态（选区在里面），不能在每次画面重建时现拼。所以文字
 //! 在这里算好一次，状态拿它和手上的比，变了才换（`InfoPanelRows::reconcile`）；画面只读状态。
 
-use super::info_panel::info_field_label;
 use super::property_text::{
     display_optional_time, display_path, display_permissions, display_size, type_text,
 };
 use crate::app::info_panel::{EntryFacts, InfoTarget};
 use crate::app::FileBrowser;
 use crate::formatting::{format_file_size, format_system_time};
-use crate::info_panel::{InfoField, InfoPanelPreferences};
+use crate::info_panel::{info_field_label, InfoField, InfoPanelPreferences};
 use crate::model::{FilePropertiesKindDetails, FilePropertiesSnapshot};
 
 #[derive(Debug, Default, PartialEq, Eq)]

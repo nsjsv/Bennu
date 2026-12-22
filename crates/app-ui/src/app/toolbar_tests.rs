@@ -40,7 +40,7 @@ fn a_narrow_window_keeps_a_single_top_row() {
         assert_eq!(browser.top_toolbar().rows, [RowItems::All]);
         assert_eq!(
             browser.main_toolbar_height(),
-            crate::view::main_toolbar_height(1)
+            bennu_preview::window_shell::HEADER_BAR_HEIGHT
         );
     }
 }
@@ -214,21 +214,21 @@ fn toolbar_does_not_summon_a_search_box_that_is_already_placed() {
 #[test]
 fn the_bottom_bar_hides_when_empty_and_is_as_tall_as_its_rows() {
     let mut browser = browser_in("/tmp");
-    let one_row = crate::view::bottom_drawer_height(&browser);
+    let one_row = browser.bottom_drawer_height();
     assert!(one_row > 0.0);
 
     browser.user_config.toolbars = ToolbarLayout::from_storage_names([&[], &[]], [&[], &[]]).0;
-    assert_eq!(crate::view::bottom_drawer_height(&browser), 0.0);
+    assert_eq!(browser.bottom_drawer_height(), 0.0);
 
     let search = ["search_box".to_owned()];
     browser.user_config.toolbars = ToolbarLayout::from_storage_names([&[], &[]], [&search, &[]]).0;
-    assert_eq!(crate::view::bottom_drawer_height(&browser), one_row);
+    assert_eq!(browser.bottom_drawer_height(), one_row);
 
     let summary = ["selection_summary".to_owned()];
     browser.user_config.toolbars =
         ToolbarLayout::from_storage_names([&[], &[]], [&search, &summary]).0;
     assert_eq!(browser.bottom_toolbar_rows().len(), 2);
-    assert!(crate::view::bottom_drawer_height(&browser) > one_row);
+    assert!(browser.bottom_drawer_height() > one_row);
 }
 
 /// 收藏设备按钮：图标、名字（悬停提示里）跟着收藏走，点一下和侧栏一样只开 LocalSend 窗口；收藏删掉了就不显示。
@@ -270,4 +270,19 @@ fn local_send_buttons_open_the_window_and_devices_follow_the_favorites() {
 
     browser.user_config.transfer_favorite_devices.clear();
     assert!(!browser.toolbar_item_present(&phone));
+}
+
+#[test]
+fn the_search_box_widens_while_searching() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory("/tmp".into());
+    let idle = browser.toolbar_item_drag_width(&ToolbarItem::SearchBox);
+    browser.tab_mut().location =
+        BrowserLocation::Search(Box::new(crate::model::search::SearchWorkspaceState::new(
+            "/tmp".into(),
+            "/home/user".into(),
+            None,
+            crate::model::search::SearchWorkspaceSessionId(1),
+        )));
+    assert!(browser.toolbar_item_drag_width(&ToolbarItem::SearchBox) > idle);
 }

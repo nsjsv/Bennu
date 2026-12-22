@@ -1,4 +1,4 @@
-//! 批量重命名框里写的字：规则一行的概要、预览里新名字哪段变了。两个外壳的框写同一份。
+//! 批量重命名框里写的字：规则一行的概要、预览里新名字哪段变了。
 
 use crate::model::{BatchRenameRule, BatchRenameRuleParams};
 

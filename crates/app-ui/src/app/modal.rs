@@ -1,4 +1,4 @@
-//! 盖在主窗口上、要用户先答的那个框：一次只有一个，哪个先问在这里定，两个外壳照它画。
+//! 盖在主窗口上、要用户先答的那个框：一次只有一个，哪个先问在这里定，界面照它画。
 
 use super::admin_folders::AdminOpenPrompt;
 use super::archive_extraction::ArchiveExtractionState;
@@ -100,5 +100,26 @@ mod tests {
 
         browser.file_drop_prompt = None;
         assert!(browser.modal().is_none());
+    }
+
+    /// 弹着的框底下还有一个在等：Esc 关的是看得见的，不是底下的。
+    #[test]
+    fn dismissing_closes_the_question_on_screen() {
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser.file_drop_prompt = Some(FileDropPrompt {
+            paste_directory: PathBuf::from("/workspace"),
+            access: desktop_linux::FileAccess::Own,
+            paths: vec![PathBuf::from("/elsewhere/a")],
+        });
+        browser.shortcut_help_open = true;
+        browser.destructive_action_confirmation = Some(DestructiveActionConfirmation::EmptyTrash);
+
+        drop(browser.dismiss_floating());
+        assert!(matches!(browser.modal(), Some(Modal::FileDrop(_))));
+        assert!(browser.shortcut_help_open);
+        drop(browser.dismiss_floating());
+        assert!(browser.modal().is_none() && browser.shortcut_help_open);
+        drop(browser.dismiss_floating());
+        assert!(!browser.shortcut_help_open);
     }
 }

@@ -1,5 +1,4 @@
-//! Tondo 画的列表自己认手势（点、Ctrl 点、Shift 点、框选、方向键），认完把选中的结果交过来；这里照结果
-//! 改状态机里的选中。iced 版按指针事件自己认（`selection.rs`），主窗口搬完后那条路删掉。
+//! 列表自己认手势（点、Ctrl 点、Shift 点、框选、方向键），认完把选中的结果交过来；这里照结果改状态机里的选中。
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -8,7 +7,6 @@ use std::rc::Rc;
 use super::FileBrowser;
 use crate::config::BlankDoubleClick;
 use crate::context_menu_rows::{file_context_menu_rows, MenuRow};
-use crate::list_view::ListGeometry;
 use crate::model::{
     BrowserLocation, BrowserPaneId, DirectoryEntrySnapshot, ListColumnKind, ListSelection, Message,
 };
@@ -16,11 +14,11 @@ use crate::task::Task;
 use crate::transfer_placeholder_view::{list_row_layout, ListRowLayout};
 
 impl FileBrowser {
-    /// 详细列表的一项一项（组头不算，展开的文件夹、传入中的占位都算）：和 iced 版排的是同一份行流。
+    /// 详细列表的一项一项（组头不算，展开的文件夹、传入中的占位都算）：和缩略图、键盘揭示用的是同一份行流。
     pub(crate) fn list_items(&self, pane_id: BrowserPaneId) -> Rc<ListRowLayout> {
         let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
-        let geometry = ListGeometry::for_level(self.user_config.list_view_density);
-        list_row_layout(self, pane, geometry.row_height)
+        let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
+        list_row_layout(self, pane, row_height)
     }
 
     /// 详细列表选中了哪几项，按列表认的样子给。

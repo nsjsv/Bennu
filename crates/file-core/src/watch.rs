@@ -48,7 +48,7 @@ pub struct DirectoryEntryChanges {
     pub changes: Vec<ResolvedEntryChange>,
 }
 
-/// inotify 用不了时轮询目录本身的间隔，取 KDE `KDirWatch` 本地目录的默认值：
+/// inotify 用不了时轮询目录本身的间隔：
 /// 每次只 stat 一个目录，代价很小。
 const DIRECTORY_POLL_INTERVAL: Duration = Duration::from_millis(500);
 

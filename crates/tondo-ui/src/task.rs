@@ -1,5 +1,4 @@
-//! 应用交回给外壳的活：后台要跑的（跑完交回一条或几条消息），和要窗口做的事（`R`，应用自己定有哪些）。语义照
-//! iced 的 `Task`（`iced_runtime`），同名同义：`none`、`batch`、`perform`、`then`、`chain`……。框架不跑它：
+//! 应用交回给外壳的活：后台要跑的（跑完交回一条或几条消息），和要窗口做的事（`R`，应用自己定有哪些）。框架不跑它：
 //! 外壳按自己的线程模型把它跑起来（通常放进异步运行时，一步步经 [`crate::Handle`] 交回界面线程）。
 
 use std::future::Future;
@@ -53,7 +52,7 @@ impl<T: Send + 'static, R: Send + 'static> Task<T, R> {
         Self::stream(stream::once(future))
     }
 
-    /// 和 iced 一样先让一次：建活的那一下不在调用者的栈上同步跑起流来。
+    /// 先让一次：建活的那一下不在调用者的栈上同步跑起流来。
     pub fn stream(stream: impl Stream<Item = T> + Send + 'static) -> Self {
         Self {
             stream: Some(

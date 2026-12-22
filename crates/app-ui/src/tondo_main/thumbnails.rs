@@ -100,8 +100,7 @@ impl Thumbnails {
     }
 }
 
-/// 缩略图缓存里的 PNG（规范格式，我们自己的缩略图进程写的，或者别的文件管理器按同一规范写的；iced 版也在
-/// 进程里读它）。
+/// 缩略图缓存里的 PNG（规范格式，我们自己的缩略图进程写的，或者别的文件管理器按同一规范写的）。
 #[allow(clippy::disallowed_methods, reason = "缩略图缓存里的 PNG，见上")]
 fn decode(path: &std::path::Path) -> Option<tondo::Image> {
     let rgba = image::open(path).ok()?.to_rgba8();

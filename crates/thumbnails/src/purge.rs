@@ -1,6 +1,6 @@
-//! 照 GNOME 的 gsd-housekeeping 清理共享缩略图目录：四个尺寸目录里的 `.png`
+//! 清理共享缩略图目录：四个尺寸目录里的 `.png`
 //! 按修改时间，太旧的删掉，总量超了从最旧的删起。别的程序写的和旧版本留下的文件
-//! 一视同仁，同 GNOME。
+//! 一视同仁。
 
 use std::ffi::OsStr;
 use std::fs;
@@ -10,11 +10,11 @@ use std::time::{Duration, SystemTime};
 
 use crate::cache_format::ThumbnailBucket;
 
-/// GNOME `org.gnome.desktop.thumbnail-cache` 的默认值：180 天、512 MB。
+/// 缓存上限：180 天、512 MB。
 const THUMBNAIL_MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60);
 const THUMBNAIL_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
-/// 同 gsd-housekeeping：启动 2 分钟后一次，之后每天一次。
+/// 启动 2 分钟后一次，之后每天一次。
 const FIRST_PURGE_DELAY: Duration = Duration::from_secs(2 * 60);
 const PURGE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 

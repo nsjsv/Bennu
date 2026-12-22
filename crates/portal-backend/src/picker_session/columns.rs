@@ -1,4 +1,4 @@
-//! 多栏视图状态（访达式栏链）：栏 0 = 根 `listing`，栏 n>0 内容复用 `expansions[chain[n]]` 的扫描缓存，
+//! 多栏视图状态（栏链）：栏 0 = 根 `listing`，栏 n>0 内容复用 `expansions[chain[n]]` 的扫描缓存，
 //! `ScanDirectory` 按路径回填。选中、光标、悬停不在这里：它们按路径记在会话上，作用域是焦点栏
 //! （见 selection 子模块）；焦点栏左边各栏“打开着的”那一行就是 `chain[n+1]`。
 
@@ -186,9 +186,6 @@ impl PickerSession {
                     directory.clone(),
                     ExpansionState {
                         listing: DirectoryListing::Pending,
-                        is_collapsing: false,
-                        // 多栏没有展开动画：直接满进度，不挂帧时钟。
-                        animation_progress: 1.0,
                     },
                 );
                 SessionEffect::ColumnScan(directory)
@@ -211,7 +208,7 @@ impl PickerSession {
         PAGE_FALLBACK_ROWS
     }
 
-    /// ←：焦点回父栏，落到打开原焦点栏的那个文件夹上（Finder 同：选文件夹时它就是选中项）。
+    /// ←：焦点回父栏，落到打开原焦点栏的那个文件夹上（选文件夹时它就是选中项）。
     pub(crate) fn columns_backward(&mut self) -> SessionEffect {
         self.keyboard_nav.clear_type_ahead();
         let focused = self.columns.focused();

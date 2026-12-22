@@ -14,6 +14,7 @@ use tondo::{
 use super::jelly::JellySpan;
 use super::menu::menu_panel;
 use super::menu_item::MenuItem;
+use super::press::hand;
 use super::reorder::LiftCard;
 use super::text::text;
 use super::tooltip::tooltip;
@@ -443,13 +444,13 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         own
     }
 
-    /// 拖着时是抓着的样子；按住还没拖是选它的手形。
+    /// 按住、拖着一项时和指在它上面一样。
     fn pointer_shape(&self) -> PointerShape {
-        match &self.grab {
-            Some(_) if self.is_dragging() => PointerShape::Grabbing,
-            Some(grab) if self.entry(grab.row).is_some() => PointerShape::Pointer,
-            Some(_) | None => PointerShape::Default,
-        }
+        hand(
+            self.grab
+                .as_ref()
+                .is_some_and(|grab| self.entry(grab.row).is_some()),
+        )
     }
 
     /// 选中的那项拿着焦点时：上下键选上一项、下一项，Home、End 选头尾。到头了不动，也不往上交（不滚页面）。

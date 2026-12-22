@@ -12,7 +12,7 @@ use crate::model::{
 use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
 
 impl FileBrowser {
-    /// 拖放修饰键实时意图:Ctrl=强制复制(Finder Option 语义,优先于
+    /// 拖放修饰键实时意图:Ctrl=强制复制(优先于
     /// Alt);Alt=在落点创建指向源的符号链接——源与落点都在本地挂载才
     /// 成立,gvfs 等远程挂载上 symlink 不可靠,与右键菜单「创建符号链接」
     /// 同源 gating,不成立时回退移动;Shift 与无修饰均为移动意图(Shift
@@ -53,8 +53,8 @@ impl FileBrowser {
         !inside && !holds_children
     }
 
-    /// Tondo 画的窗口：拖着文件在 `pane_id` 里的文件夹 `directory` 上停了半秒，打开它接着往里拖，和 iced 版的
-    /// spring 一样：分栏里在右边开出一栏，别的走进去。
+    /// 拖着文件在 `pane_id` 里的文件夹 `directory` 上停了半秒，打开它接着往里拖：分栏里在右边开出一栏，
+    /// 别的走进去。
     pub(crate) fn open_rested_folder(
         &mut self,
         pane_id: BrowserPaneId,

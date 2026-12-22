@@ -1,4 +1,3 @@
-
 use crate::app::transfer::{TransferTask, TransferTasks};
 use crate::model::Message;
 use bennu_theme::icons::IconSymbol;
@@ -115,7 +114,8 @@ pub(crate) enum QueueIndicatorTone {
 pub(crate) enum QueueIndicatorBadge {
     Hidden,
     Count(usize),
-    Error,
+    /// 没看过的里有失败的；一共几个没看过。
+    Error(usize),
     Warning,
     Paused,
 }
@@ -158,11 +158,11 @@ pub(crate) fn queue_indicator_badge(
     queue: &FileOperationQueue,
     transfers: &TransferTasks,
 ) -> QueueIndicatorBadge {
-    let unread = queue.unread_count() + transfers.unread_count();
-    if unread > 1 {
-        QueueIndicatorBadge::Count(unread.min(99))
-    } else if queue.has_unread_failed_task() || transfers.has_unread_failed() {
-        QueueIndicatorBadge::Error
+    let unread = (queue.unread_count() + transfers.unread_count()).min(99);
+    if queue.has_unread_failed_task() || transfers.has_unread_failed() {
+        QueueIndicatorBadge::Error(unread)
+    } else if unread > 1 {
+        QueueIndicatorBadge::Count(unread)
     } else if queue.has_unread_warning_task() {
         QueueIndicatorBadge::Warning
     } else if queue.active_work_is_paused() {
@@ -229,4 +229,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_failure_shows_however_many_other_tasks_are_unread() {
+        let mut queue = FileOperationQueue::new();
+        let transfers = TransferTasks::default();
+        let create = || file_operations::QueuedFileOperation::CreateDirectory {
+            parent: std::path::PathBuf::from("/first"),
+        };
+        let failing = queue.enqueue(create());
+        queue.enqueue(create());
+        assert_eq!(
+            queue_indicator_badge(&queue, &transfers),
+            QueueIndicatorBadge::Count(2)
+        );
+        queue.finish(
+            failing,
+            file_operations::FileOperationFinish::Failed(
+                "no room".to_owned(),
+                file_operations::FileOperationOutcome::NoHistory,
+            ),
+        );
+        assert_eq!(
+            queue_indicator_badge(&queue, &transfers),
+            QueueIndicatorBadge::Error(2)
+        );
+    }
 }

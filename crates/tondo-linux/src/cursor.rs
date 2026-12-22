@@ -9,7 +9,7 @@ use tondo::PointerShape;
 pub(crate) fn cursor_icon(shape: PointerShape) -> Option<CursorIcon> {
     let icon = match shape {
         PointerShape::Default => CursorIcon::Default,
-        PointerShape::Pointer => CursorIcon::Pointer,
+        PointerShape::Pointer | PointerShape::Link => CursorIcon::Pointer,
         PointerShape::Text => CursorIcon::Text,
         PointerShape::VerticalText => CursorIcon::VerticalText,
         PointerShape::ContextMenu => CursorIcon::ContextMenu,

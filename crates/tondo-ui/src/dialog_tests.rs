@@ -339,3 +339,44 @@ fn a_dialog_taller_than_the_window_shrinks_only_its_scroll_area() {
         "放不下时按钮还在窗口里、在滚动区下面：{scroll:?} {button:?}"
     );
 }
+
+/// 框里是一个多行输入框；Ctrl+回车是填完了。
+#[derive(Default)]
+struct Names {
+    draft: String,
+    done: u32,
+}
+
+impl App for Names {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let draft = crate::text_area(self.draft.as_str())
+            .on_change(|app: &mut Names, draft| app.draft = draft);
+        dialog(Some(draft.into()))
+            .on_key(|input| {
+                (input.key == Key::Enter && input.modifiers.ctrl)
+                    .then(|| Box::new(|app: &mut Names| app.done += 1) as crate::KeyAction<Names>)
+            })
+            .into()
+    }
+}
+
+#[test]
+fn a_dialog_takes_the_keys_its_fields_leave() {
+    let mut harness = Harness::new(Names::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let mut enter = |ctrl| {
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Enter,
+            text: None,
+            modifiers: Modifiers {
+                ctrl,
+                ..Modifiers::default()
+            },
+        }));
+        harness.settle();
+        let app = harness.runtime.app();
+        (app.draft.clone(), app.done)
+    };
+    assert_eq!(enter(false), ("\n".to_owned(), 0), "单按是换行");
+    assert_eq!(enter(true), ("\n".to_owned(), 1));
+}

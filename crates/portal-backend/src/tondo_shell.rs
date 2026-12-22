@@ -1,4 +1,4 @@
-//! 用 Tondo 跑文件选择门户（iced 版 2026-12-20 删了，只有这一个外壳）。门户的状态（[`PickerDaemon`]）
+//! 用 Tondo 跑文件选择门户。门户的状态（[`PickerDaemon`]）
 //! 就在 Tondo 的界面线程上：它交回的活（[`Task`]）放进 tokio 跑，一步步交回来按顺序处理；它要听的
 //! （[`crate::subscriptions::subscription`]）每次处理完消息对一遍，同一条接着跑，没了的停掉、新的开起来。窗口跟着
 //! 状态走：有一个选择会话就报一个窗口，没有窗口时照样常驻（D-Bus 随时会来新请求）。见
@@ -105,7 +105,7 @@ struct Focus {
     at_end: bool,
 }
 
-/// 选择窗在 Tondo 里的编号、开窗时多大、窗口管理器给的状态。门户按 iced 的窗口编号认会话（只当唯一编号用），
+/// 选择窗在 Tondo 里的编号、开窗时多大、窗口管理器给的状态。门户按 `window::Id` 认会话（只当唯一编号用），
 /// 这里对上 Tondo 的。
 #[derive(Default)]
 struct PickerWindows {
@@ -462,8 +462,8 @@ impl App for PortalShell {
     }
 
     fn theme(&self) -> Theme {
-        let roles = self.daemon.look.theme;
-        bennu_tondo::theme::of(&roles, self.daemon.look.color_scheme)
+        let look = &self.daemon.look;
+        bennu_tondo::theme::of(&look.theme, look.color_scheme, look.clickable_pointer)
     }
 
     fn zoom(&self) -> f32 {

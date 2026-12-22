@@ -426,6 +426,26 @@ fn network_connection_id_base(label: &str, uri: &str) -> String {
     }
 }
 
+pub(crate) fn network_connection_editor_title(mode: NetworkConnectionEditorMode) -> String {
+    match mode {
+        NetworkConnectionEditorMode::Add => tr!("Add Network Connection"),
+        NetworkConnectionEditorMode::Edit => tr!("Edit Network Connection"),
+        NetworkConnectionEditorMode::Connect => tr!("Connect Network Location"),
+    }
+}
+
+pub(crate) fn network_connection_editor_action(editor: &NetworkConnectionEditorState) -> String {
+    match editor.mode {
+        NetworkConnectionEditorMode::Connect => tr!("Connect"),
+        NetworkConnectionEditorMode::Add | NetworkConnectionEditorMode::Edit
+            if editor.password_is_filled() =>
+        {
+            tr!("Save & Connect")
+        }
+        NetworkConnectionEditorMode::Add | NetworkConnectionEditorMode::Edit => tr!("Save"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,5 +479,4 @@ mod tests {
 
         assert_eq!(id.as_str(), "nas-2");
     }
-
 }

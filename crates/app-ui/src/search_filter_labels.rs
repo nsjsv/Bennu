@@ -1,4 +1,4 @@
-//! 搜索筛选条上写的字：各个筛选按钮上的当前值、结果数、提示。两个外壳的筛选条写同一份。
+//! 搜索筛选条上写的字：各个筛选按钮上的当前值、结果数、提示。
 
 use file_search::{SearchMatchMode, SearchTextScope, TagFilter};
 

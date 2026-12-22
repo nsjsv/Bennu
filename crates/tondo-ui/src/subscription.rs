@@ -1,6 +1,5 @@
 //! 应用要一直听着的东西（文件变化、播放节拍、解码出来的帧）：每次状态变了重新描述一遍，宿主按「是不是同一条」
-//! 决定哪些接着跑、哪些新开、哪些停掉。语义照 iced 的 Subscription（`run`、`run_with`、`batch`、`map`、`with`
-//! 同名同义）；只描述流，不带运行时：宿主拿 [`Subscription::into_streams`] 放进自己的执行器跑。
+//! 决定哪些接着跑、哪些新开、哪些停掉。只描述流，不带运行时：宿主拿 [`Subscription::into_streams`] 放进自己的执行器跑。
 
 use std::any::TypeId;
 use std::hash::{DefaultHasher, Hash, Hasher};

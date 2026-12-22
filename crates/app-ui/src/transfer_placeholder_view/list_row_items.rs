@@ -279,7 +279,7 @@ impl ListRowLayout {
             .map(|(_, entry)| entry.path())
     }
 
-    /// 这几项在 iced 列表的几何里从哪儿起、多高（不算表头）：状态机还按它算看得见哪几行。
+    /// 这几项在行流里从哪儿起、多高（不算表头）：状态机按它算看得见哪几行。
     pub(crate) fn items_span(&self, items: Range<usize>) -> (f32, f32) {
         let top = self.top(self.item_row(items.start));
         match items.is_empty() {

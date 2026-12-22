@@ -1,6 +1,6 @@
 //! 摆工具栏：编辑时栏上的各项按住能拖（右键动作、设备换图标），拖着的项要落进来的地方让出一格；文件区、侧栏
 //! 压暗，点了没反应，文件区中间一个面板列着能放的项；跟着指针走一个影子。编辑到哪、拖着什么、落在哪都在
-//! 状态机里（`app::toolbar_editing`），这里只画、报指针，和 iced 版同一套消息。
+//! 状态机里（`app::toolbar_editing`），这里只画、报指针。
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
@@ -23,7 +23,7 @@ use crate::toolbar::{
     RowItems, StripEditing, ToolbarBar, ToolbarIcon, ToolbarItem, EDITING_FLEXIBLE_SPACE_MIN_WIDTH,
     EDITING_SEPARATOR_WIDTH, PICKABLE_SYMBOLS,
 };
-use crate::view::keyboard_status::keyboard_status;
+use crate::view::keyboard_status;
 
 /// 面板尽量大（2026-12-07 用户：「窗口可看到的内容太少了」）：一行放得下 7 格，高到文件区放得下为止。
 const PALETTE_WIDTH: f32 = 720.0;
@@ -125,7 +125,7 @@ pub(super) fn editing_strip(
         .width(fill())
         .height(fill());
     let strip = drop_row(slots, move |shell: &mut MainShell, before| {
-        // 落点按第几个子控件比：中线在指针左边的有 `before` 个，和 iced 版按中线横坐标比是一回事。
+        // 落点按第几个子控件比：中线在指针左边的有 `before` 个。
         let laid = shown
             .iter()
             .enumerate()

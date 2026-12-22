@@ -6,12 +6,13 @@ use crate::app::FileBrowser;
 use bennu_theme::virtual_range::{virtual_range_for_viewport, VirtualRange};
 
 pub(crate) const COLUMN_RESIZE_DIVIDER_WIDTH: f32 = 5.0;
-use bennu_theme::column_geometry::COLUMN_OVERSCAN_ROWS;
-
-// 多栏条目几何的唯一实现在 bennu-theme（共享单源）；本文件只保留
-// app-ui 私有的图标密度附加字段与虚拟范围换算。常量原样再导出，
-// 既有调用点的 `COLUMN_*` 路径保持不变。
-pub(crate) use bennu_theme::column_geometry::{ColumnEntryGeometry, COLUMN_PADDING};
+/// 栏内容外层留白 [纵向, 横向]。
+pub(crate) const COLUMN_PADDING: [u16; 2] = [5, 5];
+/// 每栏视口上下各多排这么多行。
+const COLUMN_OVERSCAN_ROWS: usize = 16;
+/// 默认档的行高和行间空隙。
+const COLUMN_ENTRY_HEIGHT: f32 = 24.0;
+const COLUMN_ENTRY_GAP: f32 = 2.0;
 
 /// 多栏条目几何按当前档位比例缩放；列宽、列间距和面板外层留白固定。
 /// 第 i 行顶边恒为 `entries_top_padding + i * entry_scroll_height`。
@@ -23,17 +24,16 @@ pub(crate) struct ColumnGeometry {
 
 impl ColumnGeometry {
     pub(crate) fn for_level(level: ViewDensityLevel) -> Self {
-        // 共享几何按档位 scale 换算；icon_density 是 app-ui 私有附加字段。
-        let base = ColumnEntryGeometry::for_scale(level.scale());
+        // 行高和空隙各自取整到整数像素，整行对齐的视口运算才精确。
+        let scaled = |base: f32| (base * level.scale()).round();
         Self {
-            entry_scroll_height: base.entry_scroll_height,
-            entries_top_padding: base.entries_top_padding,
+            entry_scroll_height: scaled(COLUMN_ENTRY_HEIGHT) + scaled(COLUMN_ENTRY_GAP),
+            entries_top_padding: f32::from(COLUMN_PADDING[0]),
         }
     }
 
-    /// 一栏 `item_count` 行的内容总高：上下 padding + 行槽。`virtual_column_content`
-    /// 排出来的高度恒等于它，与当前切出哪一段行无关；视口重钉按它算最大偏移，
-    /// 与 iced 实际能滚到的底部一致。
+    /// 一栏 `item_count` 行的内容总高（上下留白加行槽），和当前切出哪一段行无关；
+    /// 视口重钉按它算最大偏移。
     pub(crate) fn content_height(&self, item_count: usize) -> f32 {
         2.0 * f32::from(COLUMN_PADDING[0]) + item_count as f32 * self.entry_scroll_height
     }
@@ -87,8 +87,8 @@ pub(crate) fn column_directories_for_pane(pane: BrowserPaneView<'_>) -> Vec<Path
     directories
 }
 
-/// 从 current_dir 向 deepest 逐级展开祖先链;拖拽扩链(spring_open)
-/// 复用同一规则,保证快照写回与渲染链一致。
+/// 从 current_dir 向 deepest 逐级展开祖先链；拖着文件停在文件夹上打开它时按同一规则接链，
+/// 写回的链和画出来的一致。
 pub(crate) fn append_column_directory_chain(
     directories: &mut Vec<PathBuf>,
     current_dir: &Path,
@@ -124,7 +124,6 @@ mod tests {
 
     use super::*;
     use crate::model::BrowserLocation;
-    // 回归锚点引用的共享基准常量（生产代码已不再直接使用）。
 
     fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
         DirectoryEntry::new(

@@ -77,7 +77,7 @@ impl PickerSession {
                 else {
                     return SessionEffect::None;
                 };
-                // 是已有的文件夹：进去、名字框清空，不是要覆盖它（GTK、KDE 同）。
+                // 是已有的文件夹：进去、名字框清空，不是要覆盖它。
                 if typed.is_dir() {
                     self.name_input.clear();
                     return self.begin_navigation(PickerLocation::Directory(typed));

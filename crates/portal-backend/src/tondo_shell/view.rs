@@ -5,15 +5,15 @@ use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
-    column, container, drag_window, fill, row, space, split, text, Align, Axis, Corner, Edges,
-    Element, TextSize, Tone, WindowId,
+    column, container, drag_window, fill, paragraph, row, space, split, text, Align, Axis, Corner,
+    Edges, Element, TextSize, Tone, WindowId,
 };
 
 use super::toolbar::{toolbar, window_controls, HEADER_HEIGHT};
 use super::{files, footer, sidebar, PortalShell};
 use crate::picker_session::{PickerSession, SessionMessage};
 
-/// 侧栏最窄、内容区最窄（逻辑像素），和 iced 版拖宽时夹的一样。
+/// 侧栏最窄、内容区最窄（逻辑像素）。
 const MIN_SIDEBAR: f32 = 140.0;
 const MAX_SIDEBAR: f32 = 360.0;
 const MIN_CONTENT: f32 = 420.0;
@@ -89,7 +89,19 @@ fn rail(
             .width(fill())
             .into(),
     );
-    column![
+    let notice = session.sidebar().notice.clone().map(|notice| {
+        container(
+            container(paragraph(notice).size(TextSize::Caption).tone(Tone::Danger))
+                .padding(Edges::symmetric(6.0, 10.0))
+                .background(Tone::DangerSoft)
+                .corner(Corner::Control)
+                .width(fill()),
+        )
+        .padding(RAIL_INSET)
+        .width(fill())
+        .into()
+    });
+    let mut parts: Vec<Element<PortalShell>> = vec![
         drag_window(
             row(header)
                 .gap(4.0)
@@ -101,7 +113,8 @@ fn rail(
                 })
                 .width(fill())
                 .height(HEADER_HEIGHT),
-        ),
+        )
+        .into(),
         container(sidebar::sidebar(shell, portal, session))
             .padding(Edges {
                 left: RAIL_INSET,
@@ -109,12 +122,14 @@ fn rail(
                 ..Edges::ZERO
             })
             .width(fill())
-            .height(fill()),
-    ]
-    .into()
+            .height(fill())
+            .into(),
+    ];
+    parts.extend(notice);
+    tondo_ui::column(parts).into()
 }
 
-/// 别的程序拖进来的文件放在窗口里：进到它所在的文件夹选中它（会话的 `ItemsDropped`，和 GTK 文件选择器一样）。
+/// 别的程序拖进来的文件放在窗口里：进到它所在的文件夹选中它（会话的 `ItemsDropped`）。
 /// 看是文件夹还是文件要读磁盘，放后台。
 fn dropped_files(
     portal: window::Id,

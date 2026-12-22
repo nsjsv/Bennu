@@ -3,7 +3,7 @@
 //! 请求在会话内积攒（`queued`），main 层在每条会话消息处理后 drain 并
 //! `Task::perform` 发起加载，结果经 `SessionMessage::ThumbnailReady`
 //! 回信——滚动类消息绕过 `SessionEffect` 路径，drain 机制对滚动路径与
-//! update 路径统一生效。本模块不 import iced 类型，可脱离窗口单测。
+//! update 路径统一生效。本模块可脱离窗口单测。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ const READY_LIMIT: usize = 2048;
 const FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 
 /// 回信失败标记。`ThumbnailError` 不实现 Clone，而 SessionMessage 必须
-/// 整体 Clone（iced widget 的 Element 转换要求 Message: Clone）；错误
+/// 整体 Clone；错误
 /// 细节由 main 层在边界用 tracing 记录一次，会话层只需要"失败"事实
 /// 来记 backoff。
 #[derive(Debug, Clone)]

@@ -1,6 +1,6 @@
 //! local-send：LocalSend v2 协议层 + 二维码下载服务。
 //!
-//! 纯协议/服务层，只依赖 tokio 生态，不依赖 iced；app-ui 通过本文件暴露的
+//! 纯协议/服务层，只依赖 tokio 生态，不依赖界面框架；app-ui 通过本文件暴露的
 //! 窄接口消费。公共 API 原则上只增不改形；例外是设备身份（2026-10）：本机
 //! fingerprint 必须等于出示的客户端证书哈希，旧接口让调用方自填 fingerprint、
 //! 直推每次另造身份，表达不了这条约束，所以 `ServiceConfig` 与直推入口改了形。
@@ -10,8 +10,7 @@
 //! （2026-11）：信任回调只能回答"信不信"，扫描还要知道收藏设备记住的地址，所以
 //! 换成服务持有的收藏快照（`ServiceConfig.favorites` + `ServiceHandle::set_favorites`）。
 //!
-//! 全部服务任务要求在 tokio 运行时上下文中使用（app-ui 的 iced tokio executor
-//! 已在 update/命令上下文进入 tokio runtime，见 design.md 阶段 A 结论）。
+//! 全部服务任务要求在 tokio 运行时上下文中使用。
 
 mod device;
 mod discovery;

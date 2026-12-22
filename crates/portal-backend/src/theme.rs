@@ -16,7 +16,9 @@ use bennu_theme::{
     parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, MatugenColors,
     ThemeMode, UiColorRoles,
 };
+use bennu_tondo::theme::clickable_pointer;
 use serde::{Deserialize, Serialize};
+use tondo_ui::PointerShape;
 
 /// 从主程序状态库读出的外观偏好（解析失败视为未设置）。
 pub(crate) struct StoredAppearance {
@@ -25,6 +27,7 @@ pub(crate) struct StoredAppearance {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
+    pub(crate) hand_pointer_on_controls: bool,
 }
 
 /// 选择窗、预览窗画出来的样子：一次读设置得到的配色、侧栏样式、窗口按钮（放哪边、
@@ -36,6 +39,7 @@ pub(crate) struct PickerLook {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
+    pub(crate) clickable_pointer: PointerShape,
 }
 
 pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
@@ -53,6 +57,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: appearance.sidebar_style,
             window_controls: appearance.window_controls,
             file_icon_style: appearance.file_icon_style,
+            clickable_pointer: clickable_pointer(appearance.hand_pointer_on_controls),
         },
         None => PickerLook {
             theme,
@@ -60,6 +65,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: SidebarStyle::default(),
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
+            clickable_pointer: clickable_pointer(false),
         },
     }
 }
@@ -195,6 +201,7 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
             .as_deref()
             .and_then(FileIconStyle::from_config_value)
             .unwrap_or_default(),
+        hand_pointer_on_controls: stored.hand_pointer_on_controls.unwrap_or_default(),
     })
 }
 
@@ -320,6 +327,7 @@ mod tests {
             sidebar_style: SidebarStyle::Embedded,
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
+            hand_pointer_on_controls: false,
         }
     }
 

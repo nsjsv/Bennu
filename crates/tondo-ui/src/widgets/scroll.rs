@@ -86,14 +86,24 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             [content, thumb] => (None, content, thumb),
             _ => unreachable!("滚动区的子控件是内容、滚动条，有顶栏时还有它"),
         };
-        let gutter = GUTTER * scale;
-        let room = (constraints.max.width - gutter).max(0.0);
         // 横向和看得见的一样宽，竖向多长都行。
-        let content_constraints = Constraints {
-            min: Extent::new(room, 0.0),
-            max: Extent::new(room, f32::INFINITY),
+        let measure = |cx: &mut LayoutCx<'_, S>, gutter: f32| {
+            let room = (constraints.max.width - gutter).max(0.0);
+            let measured = cx.measure(
+                content,
+                Constraints {
+                    min: Extent::new(room, 0.0),
+                    max: Extent::new(room, f32::INFINITY),
+                },
+            );
+            (measured, gutter)
         };
-        let measured = cx.measure(content, content_constraints);
+        // 跟着内容高矮的，放得下就没有滚动条：不给它留那一条，里面的右边和外面的对齐。
+        let hugging = self.frame.height == Length::Shrink && header.is_none();
+        let (measured, gutter) = hugging
+            .then(|| measure(cx, 0.0))
+            .filter(|(whole, _)| whole.height <= constraints.max.height)
+            .unwrap_or_else(|| measure(cx, GUTTER * scale));
         let natural = |top: f32| Extent::new(measured.width + gutter, measured.height + top);
         // 顶栏横着占满（滚动条那一条上面也是它），多高按它自己的。
         let width = constraints.fit(self.frame, natural(0.0), scale).width;

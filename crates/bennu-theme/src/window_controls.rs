@@ -130,12 +130,6 @@ impl From<bool> for WindowControlVisibility {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowFrameState {
-    Restored,
-    Maximized,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowControlPlacement {
     kind: WindowControlKind,
     side: WindowControlSide,

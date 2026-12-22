@@ -375,6 +375,27 @@ fn failed_expansion_scan_collapses_the_node() {
 }
 
 #[test]
+fn toggling_an_open_folder_puts_its_rows_away() {
+    let (mut session, _receiver) = session(PickerKind::OpenFile {
+        multiple: false,
+        directory: false,
+    });
+    seeded_listing(&mut session, &[("sub", FileKind::Directory)]);
+    let child = session.current_directory().unwrap().join("sub");
+    session.update(session.expand_toggle(0));
+    session.update(basics::scan_ready(
+        PickerLocation::Directory(child),
+        &["inner.txt"],
+    ));
+    assert_eq!(session.rows().len(), 2);
+    assert!(session.rows()[0].is_open);
+
+    session.update(session.expand_toggle(0));
+    assert_eq!(session.rows().len(), 1);
+    assert!(!session.rows()[0].is_open);
+}
+
+#[test]
 fn history_back_and_forward_follow_the_visit_order() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: false,

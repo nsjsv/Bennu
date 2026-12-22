@@ -188,7 +188,7 @@ use crate::model::{
     AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BrowserPane, BrowserPaneId,
     BrowserPaneLayout, BrowserTab, ClipboardBatch, ContextMenuSettingsPage, CreatedEntryAfter,
     DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDropPrompt,
-    FilePropertiesState, Message, PaneAddressEditingSession, PreviewState, PreviewWindowProfile,
+    FilePropertiesState, Message, PaneAddressEditingSession, PreviewWindowProfile,
     SearchServiceState, SettingsCategory, SettingsSubpage, SidebarLocation,
     StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
 };
@@ -202,7 +202,6 @@ use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
 use ::file_operations::FileOperationQueue;
 const POINTER_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
-const OPERATION_PROGRESS_ANIMATION_INTERVAL: Duration = Duration::from_millis(80);
 const SEARCH_SERVICE_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const APPLICATION_LOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -284,7 +283,7 @@ pub(crate) struct FileBrowser {
     pub(crate) sidebar_width_when_shown: f32,
     /// 本窗口在用的右侧停靠区（`user_config.right_dock` 是存盘的那份）。
     pub(crate) right_dock: crate::right_dock::RightDock,
-    /// Tondo 外壳排版时量到的预览面板内容多大（准的）。iced 外壳不报，照窗口宽和停靠区估。
+    /// 外壳排版时量到的预览面板内容多大（准的）；还没量到时照窗口宽和停靠区估。
     measured_right_preview_panel: Option<bennu_preview::preview::PreviewSize>,
     pub(crate) info_panel: info_panel::InfoPanelState,
     dock_hover: dock_hover::DockHoverState,
@@ -427,7 +426,6 @@ pub(crate) struct FileBrowser {
     pub(crate) operation_queue: FileOperationQueue,
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
     pub(crate) state_database: Option<bennu_state::StateDatabase>,
-    pub(crate) operation_progress_animation_frame: u8,
     operation_history: FileOperationHistory,
     /// 动作文件夹最近一次读出来的内容；第一次读完之前是空的。
     pub(crate) action_library: crate::actions::ActionLibrary,
@@ -761,7 +759,6 @@ impl FileBrowser {
             pending_keyboard_column_focus: None,
             operation_queue: FileOperationQueue::new(),
             state_database: None,
-            operation_progress_animation_frame: 0,
             operation_history: FileOperationHistory::new(),
             action_library: crate::actions::ActionLibrary::empty(),
             action_runs: actions::ActionRuns::default(),
@@ -915,21 +912,7 @@ impl FileBrowser {
         subscriptions.push(actions::action_library_subscription(self.active_language()));
         subscriptions.extend(self.rule_watch_subscriptions());
 
-        let remote_preview_progress_is_indeterminate = matches!(
-            self.preview_engine.preview.as_ref(),
-            Some(PreviewState::DownloadingRemoteFile(download)) if download.fraction().is_none()
-        );
-        if self.operation_queue.has_active_indeterminate_progress()
-            || self.transfer_tasks.has_indeterminate()
-            || remote_preview_progress_is_indeterminate
-        {
-            subscriptions.push(
-                Subscription::every(OPERATION_PROGRESS_ANIMATION_INTERVAL)
-                    .map(|_| Message::OperationProgressAnimationTick),
-            );
-        }
-
-        if self.terminal_panel.is_animating() || self.toolbar_editing_animation_is_active() {
+        if self.terminal_panel.is_animating() {
             subscriptions.push(
                 Subscription::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)
                     .map(|_| Message::WindowChromeAnimationTick),

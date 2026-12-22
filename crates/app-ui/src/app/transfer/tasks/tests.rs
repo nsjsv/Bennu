@@ -190,7 +190,6 @@ fn unread_clear_and_the_indicator_cover_localsend_rows() {
     ));
     assert_eq!(browser.transfer_tasks.unread_count(), 2);
     assert_eq!(browser.transfer_tasks.active_fraction(), Some(0.25));
-    assert!(!browser.transfer_tasks.has_indeterminate());
 
     // 打开面板 = 都看过了。
     drop(browser.update(crate::model::Message::FileOperationIndicatorPressed));
@@ -204,13 +203,12 @@ fn unread_clear_and_the_indicator_cover_localsend_rows() {
 }
 
 #[test]
-fn waiting_for_acceptance_animates_the_indicator() {
+fn waiting_for_acceptance_reports_no_fraction() {
     let mut browser = browser();
     start_sending(&mut browser, "phone");
 
     assert!(browser.transfer_tasks.has_active());
     assert_eq!(browser.transfer_tasks.active_fraction(), None);
-    assert!(browser.transfer_tasks.has_indeterminate());
 }
 
 #[test]

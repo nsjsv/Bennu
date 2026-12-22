@@ -75,8 +75,8 @@ pub(crate) enum FileOperationHistoryItem {
         original_paths: Vec<PathBuf>,
         restore_entries: Vec<TrashRestoreEntry>,
     },
-    /// 这次操作放出来的条目：从回收站还原的，或者转换、压缩、解压新生成的。撤销 = 移到回收站
-    /// （同 Nautilus 撤销压缩、解压），重做 = 从回收站拿回来。`trash_entries` 是撤销时它们在
+    /// 这次操作放出来的条目：从回收站还原的，或者转换、压缩、解压新生成的。撤销 = 移到回收站，
+    /// 重做 = 从回收站拿回来。`trash_entries` 是撤销时它们在
     /// 回收站里的位置，还没撤销过时为空。
     Appeared {
         paths: Vec<PathBuf>,
@@ -140,7 +140,10 @@ fn transfer_summary(verb: String, transfers: &[CompletedTransfer]) -> String {
         [transfer] => file_name(&transfer.source),
         transfers => items(transfers.len()),
     };
-    match transfers.first().and_then(|transfer| transfer.target.parent()) {
+    match transfers
+        .first()
+        .and_then(|transfer| transfer.target.parent())
+    {
         Some(destination) => tr!("%1 %2 to %3", verb, what, file_name(destination)),
         None => tr!("%1 %2", verb, what),
     }
@@ -686,10 +689,6 @@ fn create_directory_operation(path: &Path) -> Option<QueuedFileOperation> {
         .map(Path::to_path_buf)
         .map(|parent| QueuedFileOperation::CreateDirectory { parent })
 }
-
-/// 从成果目录列表反推批量重建操作：名字取各目录末段，父目录取首项父目录。
-// 原反推函数已删:嵌套链无法从目录列表反推,redo 直接重放原叶子路径
-// (见 redo_operation 的 CreateDirectories 分支)。
 
 /// 重做时按原来的名字再建（被占用时照常编号）。
 fn create_empty_file_operation(path: &Path) -> Option<QueuedFileOperation> {

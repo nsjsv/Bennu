@@ -34,7 +34,7 @@ pub(crate) struct DirectoryScanOutcome {
     pub(crate) search_matches: HashMap<PathBuf, SearchMatch>,
 }
 
-/// 读一个位置的内容（上层在 iced Task 里调用）：目录走常规扫描，回收站走
+/// 读一个位置的内容（上层在 Task 里调用）：目录走常规扫描，回收站走
 /// 回收站列表。
 /// 换了位置（`cancellation` 被取消）时停下：慢的网络盘、大范围搜索不白跑。
 pub(crate) async fn scan_location(

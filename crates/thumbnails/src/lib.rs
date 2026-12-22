@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use file_core::{media_by_name, ImageKind, MediaByName, RasterSource};
 use bennu_ui_types::image::Handle;
+use file_core::{media_by_name, ImageKind, MediaByName, RasterSource};
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize};
 use sandboxed_decoding::{DecodeError, DecoderPool, RgbaPixels, SourceFile, DECODER_PROCESS_BYTES};
 use thiserror::Error;
@@ -435,7 +435,7 @@ fn open_source(path: &Path) -> Result<SourceFile, ThumbnailError> {
     })
 }
 
-/// 比这一档小的原图不放大（同 gnome-desktop），显示时再缩放。
+/// 比这一档小的原图不放大，显示时再缩放。
 async fn raster_thumbnail(
     path: &Path,
     source: RasterSource,

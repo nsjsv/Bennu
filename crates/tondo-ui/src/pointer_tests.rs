@@ -115,3 +115,41 @@ fn whatever_can_be_clicked_shows_the_hand_and_nothing_else_does() {
     assert_eq!(over_row(2), PointerShape::Default, "只给人看的一行");
     assert_eq!(over_row(5), PointerShape::Default, "列表下面空着的地方");
 }
+
+/// 设置里关了手形：能点的是箭头，链接还是手形。
+struct Arrows;
+
+impl App for Arrows {
+    fn theme(&self) -> crate::Theme {
+        crate::Theme {
+            clickable_pointer: PointerShape::Default,
+            ..crate::Theme::dark()
+        }
+    }
+
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![
+            button("能点").on_press(|_: &mut Arrows| {}),
+            crate::with_pointer(PointerShape::Link, text("链接")),
+        ]
+        .into()
+    }
+}
+
+#[test]
+fn with_the_hand_turned_off_only_links_show_it() {
+    let mut harness = Harness::new(Arrows, 300, 100);
+    harness.settle();
+    let button = harness
+        .runtime
+        .bounds_of::<crate::Button<Arrows>>(MAIN_WINDOW)[0];
+    let mut shape_at = |y: i32| {
+        harness.send(InputEvent::PointerMoved {
+            x: 10.0,
+            y: f64::from(y),
+        });
+        harness.runtime.pointer_shape(MAIN_WINDOW)
+    };
+    assert_eq!(shape_at(button.y + 5), PointerShape::Default);
+    assert_eq!(shape_at(button.bottom() + 5), PointerShape::Link);
+}

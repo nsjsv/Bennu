@@ -556,13 +556,6 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
             _ => Status::Ignored,
         }
     }
-
-    fn pointer_shape(&self) -> PointerShape {
-        match self.grab {
-            Some(Grab { dragging: true, .. }) => PointerShape::Grabbing,
-            _ => PointerShape::Default,
-        }
-    }
 }
 
 impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {

@@ -6,8 +6,8 @@
 
 use std::io::Write;
 
-use desktop_linux::display_renderer::HardwareRenderingBackend;
 use bennu_ui_types::Size;
+use desktop_linux::display_renderer::HardwareRenderingBackend;
 use tondo::{Color, PaintTarget};
 use tondo_gpu::{wgpu, GpuCanvas, GpuContext};
 
@@ -22,11 +22,8 @@ const RENDER_MISMATCH_EXIT_CODE: i32 = 3;
 /// 探针画布的边长（物理像素）。
 const PROBE_SIDE: u32 = 16;
 
-/// 2026-12-20 去掉 iced 后探针改用 Tondo 的显卡那一路（`tondo_gpu`）：建设备、在显卡的画布上铺满底色、
-/// 读回来逐像素核对。Tondo 只走 Vulkan，硬件只有 GL 时按软件画报告。
+/// 探针走界面画图用的那一路显卡（`tondo_gpu`）：建设备、在显卡的画布上铺满底色、读回来逐像素核对。Tondo 只走 Vulkan，硬件只有 GL 时按软件画报告。
 pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
-    std::env::set_var(ICED_BACKEND_ENV, "wgpu");
-
     let display_gpu = (std::env::var(WGPU_POWER_PREF_ENV).ok().as_deref() == Some("none"))
         .then(desktop_linux::detect_display_renderer_gpu)
         .flatten();
@@ -69,7 +66,10 @@ pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let mut canvas = GpuCanvas::new(context, PROBE_SIDE, PROBE_SIDE);
     let bounds = canvas.bounds();
-    canvas.painting().region(bounds).fill_rect(bounds, PROBE_BACKGROUND);
+    canvas
+        .painting()
+        .region(bounds)
+        .fill_rect(bounds, PROBE_BACKGROUND);
     let rgba = canvas.read_pixels();
     if !renders_background(&rgba, Size::new(PROBE_SIDE, PROBE_SIDE)) {
         std::process::exit(RENDER_MISMATCH_EXIT_CODE);

@@ -1,8 +1,8 @@
 //! Tondo 画的终端网格：画屏幕（背景、选区、光标、下划线、字），认鼠标（选区、主选区、中键粘贴、上报给程序、
 //! 滚轮、Ctrl+点链接）和输入法上屏的字。键盘的键不在这里：拿着焦点时控件不用掉键，键交给状态机，状态机按
-//! 终端的规矩打进去（和 iced 版同一份）。
+//! 终端的规矩打进去。
 //!
-//! 要画的按格子算好（`paint`，和 iced 版同一个纯函数）：描述换了、自己选了字、滚了时重算一次，算出来一样就
+//! 要画的按格子算好（纯函数 `paint`）：描述换了、自己选了字、滚了时重算一次，算出来一样就
 //! 不重画。字按状态机的格宽一个字一格放，不按 Tondo 字体的字宽。
 
 use std::cell::RefCell;
@@ -525,7 +525,7 @@ impl Widget<MainShell> for TerminalGrid {
             });
             let (x, y) = self.origin(bounds, run.line, run.column);
             let top = (y + (cell_height - line.height()) / 2.0).round() as i32;
-            // 格宽是状态机按 iced 量的等宽字体定的（列数也按它算），Tondo 挑的等宽字体宽一点窄一点时，一段 ASCII
+            // 格宽是状态机定的（列数也按它算），Tondo 挑的等宽字体宽一点窄一点时，一段 ASCII
             // 照字宽排会和格子越错越开：按格子一个字一格放。别的字一个一段，已经落在自己那一格上。
             match run.ascii {
                 true => line.draw_in_cells(painter, cx.text, (x, top), self.cell.0, run.color),
@@ -646,7 +646,7 @@ impl Widget<MainShell> for TerminalGrid {
             &self.ctrl_link,
             self.term.lock().mode().intersects(TermMode::MOUSE_MODE),
         ) {
-            (Some(_), _) => PointerShape::Pointer,
+            (Some(_), _) => PointerShape::Link,
             (None, true) => PointerShape::Default,
             (None, false) => PointerShape::Text,
         }

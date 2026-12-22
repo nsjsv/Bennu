@@ -165,8 +165,7 @@ impl PickerRequestSpec {
         if let Some(value) = options.get("current_folder") {
             spec.start_folder = value_as_path(value);
         }
-        // “另存已有文件”：起始文件夹和名字都取自它，压过 current_folder 与 current_name
-        // （GTK 后端最后调 set_file，同样以它为准）。
+        // “另存已有文件”：起始文件夹和名字都取自它，压过 current_folder 与 current_name。
         if let PickerKind::SaveFile { default_name } = &mut spec.kind {
             let existing = options.get("current_file").and_then(value_as_path);
             if let Some((folder, name)) = existing

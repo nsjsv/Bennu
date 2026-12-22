@@ -294,13 +294,6 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             ..Animation::IDLE
         }
     }
-
-    fn pointer_shape(&self) -> PointerShape {
-        match self.slide.is_dragging() {
-            true => PointerShape::Grabbing,
-            false => PointerShape::Default,
-        }
-    }
 }
 
 impl<S: 'static> ReorderRow<S> {

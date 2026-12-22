@@ -91,15 +91,14 @@ impl FileBrowser {
     /// 不能沿用 `column_viewports` 记录:切换瞬间该键下还是多栏当前列
     /// 的滚动偏移,按它取 demand 范围会漏掉列表首屏行的元数据。
     fn list_demand_viewport_after_view_switch(&self) -> ColumnViewport {
-        let geometry =
-            crate::list_view::ListGeometry::for_level(self.user_config.list_view_density);
+        let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
         let pane_id = self.active_pane_id();
         let anchor = self.tab().selected.as_ref().and_then(|path| {
             // 列表渲染的是"真实条目+传输占位+状态行"的合并行流,reveal
             // 落点必须按同一条流推算,占位行在选中项上方时不漏算。
             let pane = self.pane_view(pane_id)?;
             let (item_offset, item_height) =
-                crate::transfer_placeholder_view::list_row_layout(self, pane, geometry.row_height)
+                crate::transfer_placeholder_view::list_row_layout(self, pane, row_height)
                     .vertical_bounds(pane, path, LIST_HEADER_HEIGHT)?;
             Some(reveal_target_y(
                 self.pane().list_viewport.as_ref(),
@@ -146,17 +145,12 @@ impl FileBrowser {
                     let Some(viewport) = pane.list_viewport else {
                         continue;
                     };
-                    let geometry = crate::list_view::ListGeometry::for_level(
-                        self.user_config.list_view_density,
-                    );
+                    let row_height =
+                        crate::list_view::list_row_height(self.user_config.list_view_density);
                     // 与列表渲染同流:真实条目+传输占位+展开状态行。
                     let content_height = LIST_HEADER_HEIGHT
-                        + crate::transfer_placeholder_view::list_row_layout(
-                            self,
-                            pane,
-                            geometry.row_height,
-                        )
-                        .content_height();
+                        + crate::transfer_placeholder_view::list_row_layout(self, pane, row_height)
+                            .content_height();
                     let max_offset = (content_height - viewport.height).max(0.0);
                     if viewport.offset_y > max_offset {
                         pending.push(Reclamp::List {

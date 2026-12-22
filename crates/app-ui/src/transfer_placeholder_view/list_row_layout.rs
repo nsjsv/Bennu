@@ -280,13 +280,10 @@ impl ListRowLayout {
         });
     }
 
-    /// 组头行：索引栏条目（短标签 → 组头顶）同时记下，与渲染同一份高度。
+    /// 组头行：索引栏的短标签同时记下。
     pub(super) fn push_group_header(&mut self, title: String, index_label: String) {
         let row = self.len();
-        self.rail.push(FileGroupRailEntry {
-            index_label,
-            top_offset: self.content_height(),
-        });
+        self.rail.push(FileGroupRailEntry { index_label });
         self.headers.push(ListGroupHeader {
             row,
             first_item: row - self.headers.len(),

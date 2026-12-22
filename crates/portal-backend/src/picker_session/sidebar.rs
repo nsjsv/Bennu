@@ -1,5 +1,5 @@
 //! 侧边栏状态机与数据加载（design.md 第 3 节）。纯逻辑 + 桌面平台层
-//! 调用，不 import iced/zbus 运行时类型；挂载/数据加载效果以
+//! 调用，不 import zbus 运行时类型；挂载/数据加载效果以
 //! `SessionEffect` 输出由 main 层翻译执行。
 //!
 //! 数据时机与主程序一致：每次窗口打开读一次（`LoadSidebarData`，各来源分开回填），

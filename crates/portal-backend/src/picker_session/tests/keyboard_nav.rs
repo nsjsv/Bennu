@@ -90,7 +90,7 @@ fn click_records_cursor_and_arrow_moves_from_last_click() {
     session.update(session.entry_click(0, true, false));
     session.update(session.entry_click(2, true, false));
     assert_eq!(session.selection(), &[0, 2]);
-    // 点击即落光标：最后点击行=键盘导航起点（资源管理器语义）。
+    // 点击即落光标：最后点击行=键盘导航起点。
     assert_eq!(session.list_cursor(), Some(2));
 
     session.update(SessionMessage::ListCursorMoved {
@@ -98,7 +98,7 @@ fn click_records_cursor_and_arrow_moves_from_last_click() {
         gesture: SelectionGesture::Replace,
     });
     assert_eq!(session.list_cursor(), Some(3));
-    // 多选模式下光标移动重置选中集为光标行（资源管理器语义；shift
+    // 多选模式下光标移动重置选中集为光标行（shift
     // 范围扩展不在本任务范围）。
     assert_eq!(session.selection(), &[3]);
     session.update(SessionMessage::ListCursorMoved {

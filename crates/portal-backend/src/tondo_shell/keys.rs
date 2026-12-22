@@ -1,5 +1,4 @@
-//! Tondo 交来的键换成门户键盘路由认的 iced 的键：路由（`keyboard_route`）还按 iced 的说法写，iced 删掉时换成
-//! 自己的键。
+//! Tondo 交来的键换成门户键盘路由（`keyboard_route`）认的键（`bennu_ui_types::keyboard`）。
 
 use bennu_ui_types::keyboard::{self, key::Named};
 use tondo::{Key, KeyInput, Modifiers};

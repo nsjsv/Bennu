@@ -392,7 +392,7 @@ impl FileBrowser {
         }
 
         let list_density = self.user_config.list_view_density;
-        let row_height = crate::list_view::ListGeometry::for_level(list_density).row_height;
+        let row_height = crate::list_view::list_row_height(list_density);
         let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
         let range = viewport_override
             .or(pane.list_viewport)

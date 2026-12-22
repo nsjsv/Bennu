@@ -269,7 +269,7 @@ impl Text {
         self
     }
 
-    /// 放不下时去掉中间、两头留着，像访达里的文件名（「很长的名字…最后.png」）。分了段的字（[`rich_text`]）
+    /// 放不下时去掉中间、两头留着（「很长的名字…最后.png」）。分了段的字（[`rich_text`]）
     /// 还是省略末尾。
     pub fn elide_middle(mut self) -> Self {
         self.props.elide_middle = true;

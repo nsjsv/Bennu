@@ -478,14 +478,19 @@ impl<A: App> Pane<A> {
         self.tree.widget(id).text_cursor(self.tree.bounds(id))
     }
 
-    /// 按住的控件先说了算：拖着一个标签时是抓着的样子，不是标签自己的手形。
-    pub(super) fn pointer_shape(&self) -> PointerShape {
-        self.captured
+    /// 按住的控件先说了算：抓着图片平移时指针划到别的控件上还是抓着的样子。能点的是手形还是箭头照主题。
+    pub(super) fn pointer_shape(&self, theme: &Theme) -> PointerShape {
+        let shape = self
+            .captured
             .iter()
             .chain(self.hovered.iter().rev())
             .map(|id| self.tree.widget(*id).pointer_shape())
-            .find(|shape| *shape != PointerShape::Default)
-            .unwrap_or(PointerShape::Default)
+            .find(|shape| *shape != PointerShape::Default);
+        match shape {
+            Some(PointerShape::Pointer) => theme.clickable_pointer,
+            Some(shape) => shape,
+            None => PointerShape::Default,
+        }
     }
 
     /// 读屏软件要做的事：「按一下」交给那个控件，它不接就往上交（上面的知道是它第几个子控件那一支）；

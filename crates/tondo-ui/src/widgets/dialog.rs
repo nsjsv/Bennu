@@ -7,9 +7,10 @@
 use std::rc::Rc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Key, Painter};
+use tondo::{Key, KeyInput, Painter};
 
 use super::appear::{Appear, Appearance};
+use super::gestures::KeyAction;
 use crate::element::Element;
 use crate::theme::Tone;
 use crate::units::{Constraints, Extent, Frame};
@@ -28,6 +29,7 @@ const SHADOW_OFFSET: f32 = 6.0;
 const SLIDE: f32 = 12.0;
 
 type Action<S> = Rc<dyn Fn(&mut S)>;
+type Keys<S> = Rc<dyn Fn(&KeyInput) -> Option<KeyAction<S>>>;
 
 pub struct Dialog<S: 'static> {
     open: bool,
@@ -36,6 +38,7 @@ pub struct Dialog<S: 'static> {
     content: Option<Element<S>>,
     on_dismiss: Option<Action<S>>,
     on_confirm: Option<Action<S>>,
+    keys: Option<Keys<S>>,
     appear: Appear,
     painted: Appearance,
     /// 关上、淡完了：不占地方、不画，里面的东西拿掉（里面的输入框不再能 Tab 到）。
@@ -57,6 +60,7 @@ pub fn dialog<S: 'static>(content: Option<Element<S>>) -> Dialog<S> {
         content,
         on_dismiss: None,
         on_confirm: None,
+        keys: None,
         appear,
         painted: Appearance::HIDDEN,
         hidden: !open,
@@ -79,6 +83,13 @@ impl<S: 'static> Dialog<S> {
     /// 按回车时做什么：默认那个按钮（删除确认里的「删除」）做的事。
     pub fn on_confirm(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_confirm = Some(Rc::new(action));
+        self
+    }
+
+    /// 框里的控件没用掉的键先问 `keys`：要就交回要做的事。框开着时应用的快捷键都不响，框自己的键（Ctrl+回车、
+    /// 再按一次打开它的那个键）在这里接。
+    pub fn on_key(mut self, keys: impl Fn(&KeyInput) -> Option<KeyAction<S>> + 'static) -> Self {
+        self.keys = Some(Rc::new(keys));
         self
     }
 
@@ -117,6 +128,7 @@ impl<S: 'static> Widget<S> for Dialog<S> {
         self.content = incoming.content;
         self.on_dismiss = incoming.on_dismiss;
         self.on_confirm = incoming.on_confirm;
+        self.keys = incoming.keys;
         change
     }
 
@@ -165,6 +177,12 @@ impl<S: 'static> Widget<S> for Dialog<S> {
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         if !self.open {
             return Status::Ignored;
+        }
+        if let (Event::Key(input), Some(keys)) = (event, &self.keys) {
+            if let Some(action) = keys(input) {
+                cx.update(action);
+                return Status::Handled;
+            }
         }
         let action = match event {
             Event::Key(input) if input.key == Key::Escape => self.on_dismiss.clone(),

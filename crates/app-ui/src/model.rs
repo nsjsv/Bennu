@@ -320,7 +320,6 @@ pub(crate) enum Message {
         moves: Vec<file_operations::CompletedTransfer>,
     },
     FileOperationFinished(u64, FileOperationCompletion),
-    OperationProgressAnimationTick,
     /// 状态库有写入（或刚开始监视）：看看别的进程是否改了设置。
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。

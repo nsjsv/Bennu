@@ -6,14 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# 状态机说话用的界面数据（坐标、按键、窗口号、图片……）。
-bennu-ui-types = { path = "../bennu-ui-types" }
 bennu-localization = { path = "../bennu-localization" }
 # 界面字体库（选字体、量等宽字宽、给 SVG 找字）；和 Tondo 排版用的同一个版本。
 cosmic-text = "0.15"
 # 选字体（跟随系统、汉字回退到黑体）和界面框架共用一份。
 tondo = { path = "../tondo" }
-serde = { version = "1.0.228", features = ["derive"] }
 tokio.workspace = true
 tracing.workspace = true
 # 与 cosmic-text 用的同一个版本：字体回退按它的文字系统类型划分。

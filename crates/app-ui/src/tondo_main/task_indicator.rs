@@ -62,12 +62,13 @@ pub(super) fn task_indicator(shell: &MainShell) -> Option<Element<MainShell>> {
     )
 }
 
-/// 角上的小圆点：几个没看过的（多于一个时）、出错了、有提醒、暂停着。
+/// 角上的小圆点：几个没看过的（多于一个时）、有出错的（红的，几个没看过照样写）、有提醒、暂停着。
 fn badge(badge: QueueIndicatorBadge) -> Option<Element<MainShell>> {
     let (label, background, tone) = match badge {
         QueueIndicatorBadge::Hidden => return None,
         QueueIndicatorBadge::Count(count) => (count.to_string(), Tone::Accent, Tone::OnAccent),
-        QueueIndicatorBadge::Error => ("!".to_owned(), Tone::Danger, Tone::OnAccent),
+        QueueIndicatorBadge::Error(1) => ("!".to_owned(), Tone::Danger, Tone::OnAccent),
+        QueueIndicatorBadge::Error(count) => (count.to_string(), Tone::Danger, Tone::OnAccent),
         QueueIndicatorBadge::Warning => ("!".to_owned(), Tone::AccentSoft, Tone::OnAccentSoft),
         QueueIndicatorBadge::Paused => ("‖".to_owned(), Tone::High, Tone::Text),
     };

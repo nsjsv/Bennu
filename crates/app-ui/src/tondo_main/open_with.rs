@@ -1,12 +1,12 @@
 //! 打开方式：搜程序或者打一条命令，列出默认的、推荐的、相关的、别的程序，点一个就用它打开；打了命令时能选在终端里
-//! 跑，单选一个文件时能设成默认。字、按了发的消息和 iced 版一样。
+//! 跑，单选一个文件时能设成默认。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use bennu_theme::icons::IconSymbol;
-use desktop_linux::CommandHost;
 use bennu_ui_types::image::{Handle, Id};
+use desktop_linux::CommandHost;
 use tondo_ui::{
     button, checkbox, column, container, fill, icon, image, item, row, scroll, text, text_input,
     Align, Element, TextSize, Tone,
@@ -49,7 +49,7 @@ impl ApplicationIcons {
             .entry(*id)
             .or_insert_with(|| {
                 tondo::Image::from_rgba(*width, *height, pixels.to_vec())
-                    .expect("iced 的图是按宽高给的像素")
+                    .expect("解出来的像素是按宽高给的")
             })
             .clone()
     }

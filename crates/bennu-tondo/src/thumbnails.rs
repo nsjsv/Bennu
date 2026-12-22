@@ -98,8 +98,8 @@ impl Thumbnails {
     }
 }
 
-/// 解缩略图缓存里的 PNG（规范格式，我们自己的缩略图进程写的，或者别的文件管理器按同一规范写的；iced 版也在
-/// 进程里读它）。解不了时记一条警告，返回 `None`：调用方画类型图标，不再试这一张。
+/// 解缩略图缓存里的 PNG（规范格式，我们自己的缩略图进程写的，或者别的文件管理器按同一规范写的）。
+/// 解不了时记一条警告，返回 `None`：调用方画类型图标，不再试这一张。
 #[allow(clippy::disallowed_methods, reason = "缩略图缓存里的 PNG，见上")]
 pub fn decode(path: &Path) -> Option<tondo::Image> {
     let rgba = match image::open(path) {

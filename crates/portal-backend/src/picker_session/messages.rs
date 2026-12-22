@@ -45,7 +45,7 @@ pub(crate) enum SessionMessage {
         path: std::path::PathBuf,
         kind: file_core::FileKind,
     },
-    /// 目录行的展开/收起开关（访达列表语义）。
+    /// 目录行的展开/收起开关。
     EntryExpandToggled {
         path: PathBuf,
     },

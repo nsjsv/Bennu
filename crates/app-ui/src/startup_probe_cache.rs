@@ -160,8 +160,8 @@ mod tests {
 
     use super::*;
     use crate::startup_rendering::{
-        environment_matches, ICED_BACKEND_ENV, MESA_VK_DEVICE_SELECT_ENV,
-        VK_LOADER_DRIVERS_SELECT_ENV, WGPU_BACKEND_ENV, WGPU_POWER_PREF_ENV,
+        environment_matches, MESA_VK_DEVICE_SELECT_ENV, VK_LOADER_DRIVERS_SELECT_ENV,
+        WGPU_BACKEND_ENV, WGPU_POWER_PREF_ENV,
     };
 
     fn display_gpu(vendor: &str, device: &str) -> desktop_linux::DisplayRendererGpu {
@@ -185,7 +185,6 @@ mod tests {
         power: &str,
     ) -> HashMap<&'static str, Option<&str>> {
         HashMap::from([
-            (ICED_BACKEND_ENV, Some("wgpu,tiny-skia")),
             (WGPU_BACKEND_ENV, backend.wgpu_backend()),
             (WGPU_POWER_PREF_ENV, Some(power)),
             (MESA_VK_DEVICE_SELECT_ENV, Some("1002:15bf!")),
@@ -246,7 +245,7 @@ mod tests {
         ));
     }
 
-    /// 没有真显卡的机器记成 software，下次启动直接用 tiny-skia，不再探测。
+    /// 没有真显卡的机器记成 software，下次启动直接按软件画，不再探测。
     #[test]
     fn cached_software_environment_round_trips() {
         let preference = RenderingGpuPreference::DisplayGpu;
@@ -298,7 +297,6 @@ mod tests {
         assert!(environment_matches(
             &cached,
             &HashMap::from([
-                (ICED_BACKEND_ENV, Some("wgpu,tiny-skia")),
                 (WGPU_BACKEND_ENV, Some("vulkan")),
                 (WGPU_POWER_PREF_ENV, Some("none")),
                 (MESA_VK_DEVICE_SELECT_ENV, None),

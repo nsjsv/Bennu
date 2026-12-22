@@ -17,7 +17,7 @@ pub(super) async fn persist_browser_session(
         .map_err(|error| error.to_string())
 }
 
-/// 读不懂的会话只记日志、原样留在库里，下次保存会话时覆盖（同 Firefox、Dolphin）。
+/// 读不懂的会话只记日志、原样留在库里，下次保存会话时覆盖。
 pub(super) fn read_saved_browser_session(
     store: &BrowserSessionStore,
 ) -> StoreResult<SavedBrowserSession> {

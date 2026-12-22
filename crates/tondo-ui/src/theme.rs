@@ -7,7 +7,7 @@
 
 use std::sync::LazyLock;
 
-use tondo::{Color, FontWeight};
+use tondo::{Color, FontWeight, PointerShape};
 
 use crate::highlight::TokenKind;
 
@@ -39,7 +39,7 @@ pub enum Tone {
     Popover,
     Inverse,
     OnInverse,
-    /// 看片、看图时画面四周：深浅两套都是纯黑（照 Apple 的全屏视频和照片），不跟主题，画面边缘不被一圈灰抢走。
+    /// 看片、看图时画面四周：深浅两套都是纯黑，不跟主题，画面边缘不被一圈灰抢走。
     Backstage,
     /// 压在后面东西上的那一层暗（[`Palette::scrim`]）：对话框背后，编辑工具栏时文件区、侧栏上面。
     Scrim,
@@ -369,6 +369,8 @@ pub struct Theme {
     pub text: TextSizes,
     /// 按钮、输入框的高度。
     pub control_height: f32,
+    /// 能点的上面指针什么样：手形，或者普通箭头。真的链接（[`PointerShape::Link`]）不管这个。
+    pub clickable_pointer: PointerShape,
 }
 
 impl Default for Theme {
@@ -405,6 +407,7 @@ impl Theme {
             radius: Radii::default(),
             text: TextSizes::default(),
             control_height: 36.0,
+            clickable_pointer: PointerShape::Pointer,
         }
     }
 }

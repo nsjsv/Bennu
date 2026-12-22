@@ -1,7 +1,7 @@
 //! 索引总开关：设置里关掉索引，存在主程序配置文件（`config.toml`）的 `search_index_enabled`。主程序
 //! 按它拉不拉服务；服务的 unit 启动前（`ExecCondition`，`bennu-searchd --check-enabled`）也按它，关着
 //! 就不起——开机自启、手动 start 都一样，不会背着关掉的开关把主目录整个重新索引一遍（2026-12-07
-//! B-018；KDE 的 Baloo 也这样：关了索引，索引进程启动时看到配置就退出）。
+//! B-018）。
 
 use std::path::Path;
 

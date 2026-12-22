@@ -442,7 +442,7 @@ fn splitting_a_group_down_to_a_single_portion_still_sums_to_the_scale() {
 
 #[test]
 fn a_stored_layout_whose_portions_grew_past_u16_is_scaled_down_in_proportion() {
-    // 旧版本存下来的：合计 101018，渲染时会让 iced 的 u16 回绕。
+    // 旧版本存下来的：合计 101018，超出了 u16。
     let stored = [20650_u16, 16368, 32000, 32000];
     let (layout, dropped) = RightDockLayout::from_parts(
         true,

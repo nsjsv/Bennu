@@ -1,4 +1,4 @@
-//! 详细列表里名称以外各列写什么字：iced 版和 Tondo 版画同一份。
+//! 详细列表里名称以外各列写什么字。
 
 use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata};
 

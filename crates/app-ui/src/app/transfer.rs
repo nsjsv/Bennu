@@ -2,7 +2,7 @@
 //! 直推与接收确认 Modal。
 //!
 //! 职责边界（design.md 阶段 B）：
-//! - 常驻服务在 update 上下文同步启动（iced tokio executor 保证 tokio 上下文，
+//! - 常驻服务在 update 上下文同步启动（update 跑在 tokio 运行时里，
 //!   见 design.md A0 结论）；`ServiceHandle` 常驻不主动关停，设置变更时重启。
 //! - 二维码下载服务是一次性会话：服务句柄随事件转发流存活，窗口关闭通过
 //!   `CancellationToken` 收尾；完成/超时由服务自停。

@@ -54,7 +54,7 @@ pub struct Caret {
 }
 
 impl Paragraph {
-    /// 每行在 `width` 宽里居中（空着的提示、出错的说明照苹果的做法居中）。不重新折行：`width` 不能比排的时候窄。
+    /// 每行在 `width` 宽里居中（空着的提示、出错的说明用）。不重新折行：`width` 不能比排的时候窄。
     pub fn center_lines(&mut self, system: &mut TextSystem, width: f32) {
         let fonts = system.fonts();
         for line in &mut self.buffer.lines {

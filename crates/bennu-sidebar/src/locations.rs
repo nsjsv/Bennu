@@ -26,7 +26,7 @@ pub enum SidebarLocationKind {
 }
 
 impl SidebarLocation {
-    /// 主目录和 XDG 用户目录显示系统名字（同 GNOME），书签显示它自己的名字。
+    /// 主目录和 XDG 用户目录显示系统名字，书签显示它自己的名字。
     /// `label` 只是书签名，不拿来当文案查。
     pub fn display_label(&self) -> String {
         match self.kind {

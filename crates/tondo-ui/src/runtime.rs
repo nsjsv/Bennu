@@ -524,7 +524,7 @@ impl<A: App> Application for Runtime<A> {
     }
 
     fn pointer_shape(&self, window: WindowId) -> PointerShape {
-        self.pane(window).pointer_shape()
+        self.pane(window).pointer_shape(&self.common.shared.theme)
     }
 
     fn next_wakeup(&self, window: WindowId) -> Option<Instant> {

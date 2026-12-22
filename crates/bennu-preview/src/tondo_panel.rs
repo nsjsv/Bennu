@@ -331,7 +331,7 @@ fn image_media<H: PreviewHost>(
     Element::from(keys).keyboard_target()
 }
 
-/// 预览窗口里的图：黑底（照 Apple 的照片、预览），I 打开的信息层在左上角；指针一动底部浮出缩放条（缩小、百分比、
+/// 预览窗口里的图：黑底，I 打开的信息层在左上角；指针一动底部浮出缩放条（缩小、百分比、
 /// 放大、1:1 和整张来回切、信息），停一会儿淡掉。缩略图（原图还没读好）没有缩放条。
 fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Element<H> {
     let engine = host.preview_engine();

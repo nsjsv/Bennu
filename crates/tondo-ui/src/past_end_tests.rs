@@ -1,4 +1,4 @@
-//! 输入框里光标已经在最后时按 → 或 End：交给 `on_past_end`（收下接在后面的建议），不挪光标；光标不在最后、选着字
+//! 输入框的边上：空着时按退格交给 `on_backspace_when_empty`；光标已经在最后时按 → 或 End：交给 `on_past_end`（收下接在后面的建议），不挪光标；光标不在最后、选着字
 //! 时照常挪。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
@@ -10,6 +10,7 @@ use crate::{text_input, App, Element, WindowId};
 struct Field {
     value: String,
     accepted: u32,
+    tag_removed: u32,
 }
 
 impl App for Field {
@@ -17,6 +18,7 @@ impl App for Field {
         text_input(self.value.as_str())
             .focused(true)
             .on_change(|app: &mut Field, value| app.value = value)
+            .on_backspace_when_empty(|app: &mut Field| app.tag_removed += 1)
             .on_past_end(|app: &mut Field| {
                 app.accepted += 1;
                 app.value.push_str("uments");
@@ -61,4 +63,16 @@ fn right_at_the_end_takes_the_suggestion_and_elsewhere_moves_the_cursor() {
     assert_eq!(harness.runtime.app().accepted, 2);
     typed(&mut harness, "/");
     assert_eq!(harness.runtime.app().value, "Documentsuments/");
+}
+
+#[test]
+fn backspace_reaches_the_app_only_once_the_field_is_already_empty() {
+    let mut harness = Harness::new(Field::default(), 300, 60);
+    harness.settle();
+    typed(&mut harness, "D");
+    key(&mut harness, Key::Backspace);
+    assert_eq!(harness.runtime.app().value, "");
+    assert_eq!(harness.runtime.app().tag_removed, 0, "删的是最后一个字");
+    key(&mut harness, Key::Backspace);
+    assert_eq!(harness.runtime.app().tag_removed, 1);
 }

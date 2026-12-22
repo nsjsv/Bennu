@@ -357,8 +357,7 @@ impl FileBrowser {
         let Some(pane) = self.pane_view(pane_id) else {
             return;
         };
-        let geometry =
-            crate::list_view::ListGeometry::for_level(self.user_config.list_view_density);
+        let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
         let location = pane.location.key();
         // 初始预热行数必须由真实视口高度推导；固定行数在窗口较高时会让
         // 折叠线以下的可见条目永远等不到调度，只能靠 hover/滚动补救。
@@ -366,8 +365,7 @@ impl FileBrowser {
             self.main_window_height,
             self.user_config.list_view_density,
         );
-        let layout =
-            crate::transfer_placeholder_view::list_row_layout(self, pane, geometry.row_height);
+        let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
         let range = viewport
             .map(|viewport| {
                 layout.range_for_viewport(

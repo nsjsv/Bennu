@@ -8,35 +8,20 @@ pub(crate) const LIST_GROUP_HEADER_HEIGHT: f32 = 32.0;
 mod search_rows;
 pub(crate) use search_rows::list_snippet_line_height;
 
-/// 列表条目几何在 100% 基础上按当前档位比例缩放；
-/// 表头、列宽和面板外层留白不参与密度缩放。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ListGeometry {
-    pub(crate) row_height: f32,
-}
-
-impl ListGeometry {
-    pub(crate) fn for_level(level: ViewDensityLevel) -> Self {
-        let scale = level.scale();
-        // 缩放尺寸一律取整到整数像素：行高等整数几何让整行对齐的 viewport
-        // 运算保持精确，虚拟范围、键盘揭示与缩略图调度不会各舍入到不同行。
-        let scaled = |base: f32| (base * scale).round();
-        let _row_padding_horizontal = scaled(LIST_ROW_PADDING[1] as f32);
-        Self {
-            row_height: scaled(LIST_ROW_HEIGHT),
-        }
-    }
+/// 当前档位的行高；表头、列宽和面板外层留白不参与密度缩放。取整到整数像素，整行对齐的
+/// 视口运算才精确，虚拟范围、键盘揭示与缩略图调度不会各舍入到不同行。
+pub(crate) fn list_row_height(level: ViewDensityLevel) -> f32 {
+    (LIST_ROW_HEIGHT * level.scale()).round()
 }
 
 pub(crate) fn list_initial_rows(window_height: f32, level: ViewDensityLevel) -> usize {
     bennu_theme::virtual_range::initial_rows_for_height(
         window_height - LIST_HEADER_HEIGHT,
-        ListGeometry::for_level(level).row_height,
+        list_row_height(level),
         LIST_OVERSCAN_ROWS,
     )
 }
 pub(crate) use bennu_theme::list_rows::LIST_HEADER_HEIGHT;
-use bennu_theme::list_rows::LIST_ROW_PADDING;
 
 #[cfg(test)]
 #[path = "list_view/directory_status_tests.rs"]

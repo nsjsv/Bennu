@@ -1,13 +1,15 @@
-//! 盖在主窗口上的对话框：一次一个，哪个先问照 iced 版的先后。文字和 iced 版同一份，按了发的消息也一样。
+//! 盖在主窗口上的对话框：一次一个。
 //! 对话框一直在描述里（关的时候要缩回去），没有要问的就是空的。
 
 use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
+use tondo_ui::keyboard::Key;
 use tondo_ui::{
     button, checkbox, column, container, dialog, fill, item, row, scroll, space, text, Align,
     Corner, Edges, Element, Length, TextSize, Tone,
 };
 
+use super::keys::key_pressed;
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
 use super::{
     archive_creation, batch_rename, checksum, convert, new_folders, open_with, secrets,
@@ -34,7 +36,7 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let asking = match browser.modal() {
         Some(modal) => asking(shell, modal),
-        // F1 一览盖在开着的框上面（iced 版也是后放的那一层）；关掉回到原来那个。
+        // F1 一览盖在开着的框上面；关掉回到原来那个。
         None if browser.shortcut_help_open => Some((
             shortcut_help::shortcut_help(shell),
             shortcut_help::WIDTH,
@@ -48,9 +50,23 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
     let Some((content, width, dismiss)) = asking else {
         return dialog(None).into();
     };
+    let naming_folders = matches!(browser.modal(), Some(Modal::AdvancedNewFolder(_)));
+    let listing_shortcuts = browser.modal().is_none() && browser.shortcut_help_open;
     // Esc 是不做了。
     dialog(Some(content))
         .width(width)
+        .on_key(move |input| {
+            // 一览开着时再按一次它的键就关（哪个键由状态机认）；名单里回车是换行，建要按 Ctrl+回车。
+            let asked = match input.key {
+                Key::Escape | Key::Tab => false,
+                Key::Enter => naming_folders && input.modifiers.ctrl,
+                _ => listing_shortcuts,
+            };
+            let pressed = asked.then(|| key_pressed(input)).flatten()?;
+            Some(Box::new(move |shell: &mut MainShell| {
+                shell.dispatch(pressed)
+            }))
+        })
         .on_dismiss(move |shell: &mut MainShell| shell.dispatch(dismiss.clone()))
         .into()
 }
@@ -124,7 +140,7 @@ fn asking<'a>(
     })
 }
 
-/// 没有要先答的时，右键菜单、快捷键开的要填几项的框（打开方式），哪个先照 iced 版的先后；Esc、点外面都是不做了。
+/// 没有要先答的时，右键菜单、快捷键开的要填几项的框（打开方式）；Esc、点外面都是不做了。
 fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
     let browser = &shell.browser;
     if let Some(state) = &browser.archive_creation {
@@ -155,7 +171,7 @@ fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
             Message::DismissFloating,
         ));
     }
-    // 设置里改了要重启才生效的（显卡、字体）：iced 版是浮在文件区上面的一张卡片，不挡别的；这里照对话框问。
+    // 设置里改了要重启才生效的（显卡、字体）：照对话框问。
     if browser.restart_notice_visible {
         return Some((restart_notice(), WIDTH, Message::RestartNoticeDismissed));
     }

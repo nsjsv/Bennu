@@ -542,7 +542,7 @@ const INFO_LABEL_WIDTH: f32 = 96.0;
 const INFO_MAX_WIDTH: f32 = 520.0;
 
 /// 预览窗口（和全屏）里的一段视频：画面铺满、按比例放进窗口正中；播放条浮在画面下面，指针一动浮出来、停一会儿
-/// 淡掉，暂停着、拖着进度条、菜单开着时一直在（照 QuickTime）。单击画面交给引擎判定（单击播放暂停、双击全屏），
+/// 淡掉，暂停着、拖着进度条、菜单开着时一直在。单击画面交给引擎判定（单击播放暂停、双击全屏），
 /// 按 I 开关信息层。
 pub(crate) fn video_window<H: PreviewHost>(
     host: &H,
@@ -576,7 +576,7 @@ pub(crate) fn video_window<H: PreviewHost>(
         })
         .on_key(video_window_key);
     let screen = Element::from(screen).keyboard_target();
-    // 画面四周是黑的（照 QuickTime），窗口比画面宽、高时不露出一圈灰。
+    // 画面四周是黑的，窗口比画面宽、高时不露出一圈灰。
     let screen = container(screen)
         .background(Tone::Backstage)
         .width(fill())

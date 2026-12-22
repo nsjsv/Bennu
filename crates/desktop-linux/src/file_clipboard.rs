@@ -33,8 +33,8 @@ pub enum FileClipboardOperation {
     Move,
 }
 
-/// 剪贴板上的一批文件。以管理员身份看着的文件夹里复制的写成 `admin:///` 地址（同 GNOME
-/// 文件）：粘贴的一头据此知道要以管理员身份去读。
+/// 剪贴板上的一批文件。以管理员身份看着的文件夹里复制的写成 `admin:///` 地址：
+/// 粘贴的一头据此知道要以管理员身份去读。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileClipboardSelection {
     pub operation: FileClipboardOperation,

@@ -1,5 +1,5 @@
 //! 校验和：选了几个文件时上面一列切换哪个，四种算法的值（算着时写百分比，能复制），下面核对：贴一个期望值，或者
-//! 读一个校验和文件。字、按了发的消息和 iced 版一样。
+//! 读一个校验和文件。
 
 use bennu_theme::icons::IconSymbol;
 use file_core::{ChecksumAlgorithm, ALL_CHECKSUM_ALGORITHMS};

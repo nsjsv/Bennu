@@ -5,7 +5,7 @@ const MIB: u64 = KIB * KIB;
 const GIB: u64 = MIB * KIB;
 
 #[test]
-fn file_sizes_are_written_the_kde_way() {
+fn file_sizes_are_written_in_binary_units() {
     for (bytes, regular, compact) in [
         (0, "0 B", "0B"),
         (1023, "1023 B", "1023B"),

@@ -14,7 +14,7 @@ use crate::ops::copy::{CopyProgress, FileOperationControls, ProgressSender};
 use crate::FileError;
 
 /// 内核搬运（`copy_file_range`、`sendfile`）单块搬运量，也是进度最细能报到多细：每块报一次，界面那边按
-/// 100 ms 合并。照 KDE 文件管理（KIO 本地复制每次 512 KiB、进度每秒最多十次）：原来 8 MiB 一块，U 盘每秒一两
+/// 100 ms 合并。原来 8 MiB 一块，U 盘每秒一两
 /// MiB 时要好几秒才动一下。页缓存里拷 512 MiB 量过，同盘 `copy_file_range` 最多慢一成，`sendfile` 不变，真盘上看不出。
 const KERNEL_CHUNK_SIZE: usize = 512 * 1024;
 /// 用户态循环缓冲：顺序大文件所需系统调用次数比旧 1 MiB 实现少 4 倍。

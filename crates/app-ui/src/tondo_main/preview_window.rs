@@ -1,8 +1,8 @@
 //! 空格开的预览窗口：主窗口的第二个窗口（`App::windows` 里多一项），挂在主窗口下面。开不开、多大、全屏没有都
-//! 是预览状态机说了算（`PreviewEngine::preview_window` 记着 iced 那边的窗口号，状态机照旧按它认窗口）；这里把
+//! 是预览状态机说了算（`PreviewEngine::preview_window` 记着这个窗口的 `window::Id`，状态机按它认窗口）；这里把
 //! 它说的照着报给 Tondo，窗口那边的事（关、改大小、焦点）换成状态机原来就认的消息交回去。
 //!
-//! 内容和停靠栏同一套画法（`bennu_preview::tondo_panel::window_preview`），顶栏照 iced 版：窗口按钮、「固定」、
+//! 内容和停靠栏同一套画法（`bennu_preview::tondo_panel::window_preview`），顶栏：窗口按钮、「固定」、
 //! 正中的文件名；视频全屏时没有顶栏，内容铺满屏幕。
 
 use bennu_localization::tr;
@@ -156,14 +156,14 @@ fn header(shell: &MainShell) -> Element<MainShell> {
 }
 
 impl MainShell {
-    /// 预览窗口那边的事：换成状态机原来就认的消息（按 iced 那边的窗口号）。
+    /// 预览窗口那边的事：换成状态机原来就认的消息（按状态机的 `window::Id`）。
     pub(super) fn preview_window_closed(&mut self) {
         if let Some(window) = self.browser.preview_engine.preview_window {
             self.dispatch(Message::AuxiliaryWindowCloseRequested(window));
         }
     }
 
-    /// Tondo 照着做一次就算数（不像 iced 那样等窗口管理器回话、不对再要一次）：窗口量出来多大就是多大。
+    /// Tondo 照着做一次就算数：窗口量出来多大就是多大。
     pub(super) fn preview_window_resized(&mut self, (width, height): (u32, u32)) {
         let Some(window) = self.browser.preview_engine.preview_window else {
             return;

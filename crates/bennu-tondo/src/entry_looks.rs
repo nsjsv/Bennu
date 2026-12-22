@@ -1,5 +1,5 @@
-//! 条目身上用户给的样子：文件夹设的颜色、小图标（和 iced 版 `bennu_preview::folder_looks` 同一条规则），文件名旁的
-//! 标签圆点（`bennu_preview::tag_looks` 同一套颜色）。主窗口和文件选择门户都用。
+//! 条目身上用户给的样子：文件夹设的颜色、小图标（规则在 `bennu_preview::folder_looks`），文件名旁的
+//! 标签圆点（颜色在 `bennu_preview::tag_looks`）。主窗口和文件选择门户都用。
 
 use bennu_preview::entry_icons::{link_badge, EntryIcon};
 use bennu_preview::folder_looks::{
@@ -112,8 +112,8 @@ impl Pictures {
         layers(vec![folder.into(), emblem.into()]).into()
     }
 
-    /// 画的是链接指向的东西时，`side` 见方的图标右下角叠一个小箭头角标（亮底细边，压在缩略图、彩色图标上都看得清；
-    /// 和 iced 版 `entry_badges` 同样大小）。不是链接原样返回。
+    /// 画的是链接指向的东西时，`side` 见方的图标右下角叠一个小箭头角标（亮底细边，压在缩略图、彩色图标上都看得清）。
+    /// 不是链接原样返回。
     pub fn with_link_badge<A: 'static>(
         &self,
         content: Element<A>,
@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn tag_colors_follow_the_iced_table() {
+    fn red_tag_keeps_its_fixed_color() {
         let red = tag_color(TagColor::Red, false);
         assert_eq!(
             (

@@ -19,7 +19,7 @@ use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::Message;
 use crate::shortcuts::KeyPress;
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
-use crate::view::keyboard_status::keyboard_status;
+use crate::view::keyboard_status;
 
 pub(super) const HEADER_HEIGHT: f32 = 52.0;
 const SECOND_ROW_HEIGHT: f32 = 40.0;

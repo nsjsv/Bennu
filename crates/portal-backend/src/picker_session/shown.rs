@@ -1,5 +1,5 @@
 //! Tondo 版窗口的列表自己虚拟化，它告诉会话这会儿生成了哪几项（看得见的加上下多生成的几行），不报滚动位置。
-//! 缩略图和扩展属性就照这几项排；iced 版照旧按滚动位置算（`schedule_visible_thumbnails` 先看有没有位置）。
+//! 缩略图和扩展属性就照这几项排。
 
 use std::collections::HashMap;
 use std::ops::Range;

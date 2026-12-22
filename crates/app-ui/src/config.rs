@@ -142,7 +142,6 @@ impl UserConfig {
     pub(crate) fn icons_icon_edge(&self) -> u32 {
         self.icons_view_density.icon_grid_size()
     }
-
 }
 
 // 纯搬移：UiLanguage 枚举本体已下沉 bennu-localization（翻译表按它
@@ -204,12 +203,6 @@ impl RenderingGpuPreference {
         match self {
             Self::DisplayGpu => "display",
             Self::HighPerformanceGpu => "gpu",
-        }
-    }
-
-    pub(crate) fn iced_backend_candidates(self) -> &'static str {
-        match self {
-            Self::DisplayGpu | Self::HighPerformanceGpu => "wgpu,tiny-skia",
         }
     }
 
@@ -327,7 +320,7 @@ pub(crate) struct UserConfig {
     pub(crate) sidebar_width: f32,
     pub(crate) right_dock: crate::right_dock::RightDockLayout,
     pub(crate) info_panel: crate::info_panel::InfoPanelPreferences,
-    /// 文件夹树在主目录里时从主目录开始（照 Dolphin）；关掉总从 `/` 开始。
+    /// 文件夹树在主目录里时从主目录开始；关掉总从 `/` 开始。
     pub(crate) folder_tree_limit_to_home: bool,
     /// 停靠区的信息、预览面板跟着指针停稳的条目；关掉（默认）时只跟选中项。
     pub(crate) dock_shows_hovered_item: bool,

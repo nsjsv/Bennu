@@ -33,7 +33,7 @@ const PRESSED_SCALE: f32 = 0.94;
 pub(crate) const PRESS_REACH: f32 = 4.0;
 /// 松手时按下动画至少要走到这么深才弹回：点得再快也看得到按下去了。
 const VISIBLE_PRESS: f64 = 0.7;
-/// 能点的上面指针是手形，点不了的是普通箭头。
+/// 能点的说一声能点（什么形状照 [`crate::Theme::clickable_pointer`]），点不了的是普通箭头。
 pub(crate) fn hand(clickable: bool) -> PointerShape {
     match clickable {
         true => PointerShape::Pointer,

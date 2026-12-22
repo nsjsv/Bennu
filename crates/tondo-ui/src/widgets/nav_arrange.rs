@@ -133,10 +133,6 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         (0..self.rows.len()).collect()
     }
 
-    pub(super) fn is_dragging(&self) -> bool {
-        self.grab.as_ref().is_some_and(|grab| grab.dragging)
-    }
-
     /// 按住、拖着、松手。不归这里管的是 `None`。
     pub(super) fn arrange_event(
         &mut self,

@@ -122,8 +122,7 @@ impl FileBrowser {
         match pane.view_mode {
             BrowserViewMode::List => {
                 let row_height =
-                    crate::list_view::ListGeometry::for_level(self.user_config.list_view_density)
-                        .row_height;
+                    crate::list_view::list_row_height(self.user_config.list_view_density);
                 Some(ItemSequence::Rows {
                     pane: Box::new(pane),
                     rows: crate::transfer_placeholder_view::list_row_layout(self, pane, row_height),

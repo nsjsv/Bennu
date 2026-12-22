@@ -265,7 +265,7 @@ async fn shutdown_watch(mut rx: tokio::sync::watch::Receiver<bool>) {
 
 /// 监控任务：全部下载完成 → 立刻 Finished；空闲到点 → TimedOut；两个终态都
 /// 必须真正关停 HTTP 服务（R4：传完/超时后端口不再监听）。传输中每秒报一次
-/// 进度，窗口据此算速度（同 KIO 每秒更新速度）。
+/// 进度，窗口据此算速度。
 async fn run_monitor(
     shared: Arc<QrShared>,
     idle_timeout: Duration,
@@ -354,7 +354,7 @@ async fn source_size(source: &QrSource) -> Result<ItemSize, LocalSendError> {
     }
 }
 
-/// 与主程序文件夹大小同一规则（同 Nautilus 属性）：目录本身读不了就报错；
+/// 与主程序文件夹大小同一规则：目录本身读不了就报错；
 /// 更深处读不了的跳过，并标明大小不完整。
 async fn dir_size(dir: &Path) -> Result<ItemSize, LocalSendError> {
     let mut size = ItemSize {

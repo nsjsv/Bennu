@@ -13,8 +13,8 @@ use crate::app::right_dock::RightDockMessage;
 use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
 use crate::config::{MAX_RIGHT_DOCK_WIDTH, MIN_COLUMN_WIDTH, MIN_RIGHT_DOCK_WIDTH};
 use crate::model::Message;
+use crate::right_dock::dock_panel_label;
 use crate::right_dock::{DockPanel, DropTarget};
-use crate::view::dock_panel_label;
 
 /// 栏显示着时文件区右边挂上它。藏着时也包着这一层（后一块是 0、拖不动）：开关栏时文件区还在树上原来的
 /// 地方，列表的滚动位置、焦点不重建。
@@ -113,7 +113,7 @@ fn panel(shell: &MainShell, panel: DockPanel) -> Element<MainShell> {
     }
 }
 
-/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时和 iced 版一样写一句「选一项来预览」。
+/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时写一句「选一项来预览」。
 fn docked_preview(shell: &MainShell) -> Element<MainShell> {
     if !shell.browser.right_preview_panel_shows_preview() {
         return container(text(tr!("Select an item to preview")).tone(Tone::Muted))

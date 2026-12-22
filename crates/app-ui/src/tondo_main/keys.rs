@@ -1,4 +1,4 @@
-//! 键交给状态机：状态机的键盘处理还收 iced 的键（阶段 4 换成 Tondo 的），这里照样构造一个交进去。
+//! 键交给状态机：状态机的键盘处理收 `bennu_ui_types::keyboard` 的键，这里构造一个交进去。
 
 use bennu_ui_types::keyboard::{key::Named, Key, Modifiers};
 use tondo::KeyInput;
@@ -34,7 +34,7 @@ pub(super) fn key_pressed(input: &KeyInput) -> Option<Message> {
         tondo::Key::Paste => named(Named::Paste),
         tondo::Key::Modifier => None,
     }?;
-    // 和 iced 一样：`key` 是不带 Shift 的那个字（终端里的 Ctrl+Shift+C 要认成 c，不然当成 Ctrl+C 打进去），
+    // `key` 是不带 Shift 的那个字（终端里的 Ctrl+Shift+C 要认成 c，不然当成 Ctrl+C 打进去），
     // 打出来的是 `modified_key`。
     let key = match (&modified_key, input.modifiers.shift) {
         (Key::Character(text), true) => Key::Character(text.to_lowercase().into()),

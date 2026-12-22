@@ -248,7 +248,7 @@ impl FileBrowser {
             }
         }
 
-        // 复制副本对齐 Finder:成功后整批选中新副本(撤销重放不抢焦点)。
+        // 复制副本成功后整批选中新副本(撤销重放不抢焦点)。
         if user_task
             && completed_operation
                 .as_ref()
@@ -276,7 +276,7 @@ impl FileBrowser {
             }
             None => Task::none(),
         };
-        // 删掉后从目录里消失的路径。放不进回收站的还在原地，同 Nautilus 问要不要永久删除。
+        // 删掉后从目录里消失的路径。放不进回收站的还在原地，问要不要永久删除。
         let removed_file_paths = match (completed_operation.as_ref(), &completion) {
             (
                 Some(QueuedFileOperation::Trash { paths }),
@@ -528,7 +528,7 @@ impl FileBrowser {
         }
     }
 
-    /// Esc 放弃改名：名字不改、不入队。点别处才是提交（`dismiss_overlay_layer` 收尾时）。
+    /// Esc 放弃改名：名字不改、不入队。点别处才是提交（`dismiss_floating` 收尾时）。
     pub(super) fn cancel_rename(&mut self) -> Task<Message> {
         self.renaming = None;
         self.rename_rejection = None;

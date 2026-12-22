@@ -1,6 +1,5 @@
 //! 主窗口的状态机要一直听着的东西（服务事件、目录变化、定时）：每次状态变了重新描述一遍，外壳按「是不是同
-//! 一条」决定哪些接着跑、哪些新开、哪些停掉。语义照 iced 的 Subscription（`run`、`run_with`、`batch`、`map`、
-//! `with` 同名同义），但不靠 iced 的运行时。见 `.trellis/tasks/12-17-tondo-main-window/design.md` 阶段 1。
+//! 一条」决定哪些接着跑、哪些新开、哪些停掉。
 
 use std::any::TypeId;
 use std::hash::{DefaultHasher, Hash, Hasher};

@@ -1,7 +1,7 @@
 //! 空格开的预览窗口：选择窗之外的一个窗口（`App::windows` 里多一项），挂在开它的那个选择窗下面。开不开、多大、全屏
-//! 没有都是预览状态机说了算（`PreviewEngine::preview_window` 记着 iced 那边的窗口号，门户照旧按它认窗口）；这里把
+//! 没有都是预览状态机说了算（`PreviewEngine::preview_window` 记着这个窗口的 `window::Id`，门户按它认窗口）；这里把
 //! 它说的照着报给 Tondo，窗口那边的事（关、改大小、焦点）换成门户原来就认的消息交回去。内容和主窗口的预览同一套
-//! 画法（`bennu_preview::tondo_panel::window_preview`），顶栏照 iced 版：窗口按钮、「固定」、正中的文件名。
+//! 画法（`bennu_preview::tondo_panel::window_preview`），顶栏：窗口按钮、「固定」、正中的文件名。
 
 use bennu_localization::tr;
 use bennu_preview::engine::{preview_min_size, preview_window_size_for_content};
@@ -154,7 +154,7 @@ impl PortalShell {
         }
     }
 
-    /// Tondo 照着做一次就算数（不像 iced 那样等窗口管理器回话、不对再要一次）：窗口量出来多大就是多大。
+    /// Tondo 照着做一次就算数：窗口量出来多大就是多大。
     pub(super) fn preview_window_resized(&mut self, (width, height): (u32, u32)) {
         let Some(window) = self.daemon.preview.engine.preview_window else {
             return;

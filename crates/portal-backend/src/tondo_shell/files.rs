@@ -210,7 +210,7 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
                 };
             };
             let fold = match row.entry.followed_kind() {
-                FileKind::Directory if row.expand_progress > 0.0 => Fold::Open,
+                FileKind::Directory if row.is_open => Fold::Open,
                 FileKind::Directory => Fold::Closed,
                 FileKind::File | FileKind::Symlink | FileKind::Other => Fold::Leaf,
             };

@@ -3,7 +3,7 @@
 use super::tests::{end_replay, entry, moved, request, transfer, FakeQueue};
 use super::*;
 
-/// 转换、压缩、解压生成的东西：撤销 = 移到回收站，重做 = 从回收站拿回来（同 Nautilus 撤销压缩、解压）。
+/// 转换、压缩、解压生成的东西：撤销 = 移到回收站，重做 = 从回收站拿回来。
 #[test]
 fn made_files_go_to_the_trash_on_undo_and_come_back_on_redo() {
     let made = [

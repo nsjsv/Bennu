@@ -12,9 +12,9 @@ use super::MainShell;
 use crate::app::info_panel::InfoPanelMessage;
 use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
 use crate::formatting::format_middle_ellipsized_text;
+use crate::info_panel::info_field_label;
 use crate::info_panel::InfoField;
 use crate::model::Message;
-use crate::view::info_field_label;
 
 /// 标签那一列多宽；值在右边，长了折行。名字太长时从中间省略到这么多字。
 const LABEL_WIDTH: f32 = 84.0;

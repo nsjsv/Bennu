@@ -1,7 +1,6 @@
 //! 每个选择窗口的核心状态机：目录导航（含历史栈）、条目选择、目录原地
-//! 展开（访达列表语义）、SaveFile 命名与覆盖确认、地址栏编辑。不触碰
-//! iced 类型，效果以 `SessionEffect` 输出由上层翻译执行，保证逻辑可
-//! 脱离窗口环境单测。
+//! 展开、SaveFile 命名与覆盖确认、地址栏编辑。效果以 `SessionEffect` 输出由上层翻译执行，
+//! 保证逻辑可脱离窗口环境单测。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -322,7 +321,7 @@ impl PickerSession {
             return false;
         }
         match &self.kind {
-            // 选文件夹时什么都没选 = 选当前所在的文件夹（GTK、KDE 同）；回收站不是文件夹。
+            // 选文件夹时什么都没选 = 选当前所在的文件夹；回收站不是文件夹。
             PickerKind::OpenFile {
                 directory: true, ..
             } => !self.selection.is_empty() || self.target_directory().is_some(),
@@ -613,7 +612,7 @@ impl PickerSession {
     /// 扁平化行列表的唯一重建点：根条目与展开子级在此统一过过滤规则，
     /// 选中/悬停索引在行数变化后重新验证。
     fn refresh_rows(&mut self) {
-        // 光标所在的条目没了（删了、被过滤掉）时光标留在原来的位置上（Dolphin 同），先记下位置。
+        // 光标所在的条目没了（删了、被过滤掉）时光标留在原来的位置上，先记下位置。
         let cursor_row = self
             .keyboard_nav
             .cursor()
@@ -638,7 +637,6 @@ impl PickerSession {
                 self.keyboard_nav.place_cursor(&landing);
             }
         }
-        self.sync_row_animation();
         // 行集重建即重算可见区间：扫描回填/展开/过滤都在此触发缩略图
         // 请求的积攒，main 层随后 drain 发起。
         self.schedule_visible_thumbnails();
@@ -665,8 +663,7 @@ impl PickerSession {
             self.rows.push(PickerRow {
                 entry: entry.clone(),
                 depth,
-                height_progress: 1.0,
-                expand_progress: 0.0,
+                is_open: has_expansion,
             });
             if !has_expansion {
                 continue;
@@ -690,10 +687,8 @@ impl PickerSession {
         }
     }
 
-    /// 目录行的展开开关（访达列表语义）：加载中忽略重复点击；再次
-    /// 点击进入收起动画（不立即移除）。展开请求通过
-    /// `SessionEffect::ScanDirectory` 发出，结果由 `apply_scan` 按
-    /// 路径回填。
+    /// 目录行的展开开关：开着的收起，没开的展开；还在读时的重复点击不管。读文件夹通过
+    /// `SessionEffect::ScanDirectory` 发出，由 `apply_scan` 按路径回填。
     fn toggle_expansion(&mut self, path: &Path) -> SessionEffect {
         let is_directory = self.rows.iter().any(|row| {
             row.entry.path() == path && row.entry.followed_kind() == FileKind::Directory
@@ -702,25 +697,18 @@ impl PickerSession {
             return SessionEffect::None;
         }
         let path = path.to_path_buf();
-        if let Some(state) = self.expansions.get_mut(&path) {
-            if state.is_collapsing {
-                // 收起动画中再点 = 反悔：恢复向展开推进（与主应用
-                // open_list_directory 同语义），进度保持当前值。
-                state.is_collapsing = false;
-                return SessionEffect::None;
-            }
+        if let Some(state) = self.expansions.get(&path) {
             if matches!(state.listing, DirectoryListing::Pending) {
                 return SessionEffect::None;
             }
-            state.is_collapsing = true;
+            self.expansions.remove(&path);
+            self.refresh_rows();
             return SessionEffect::None;
         }
         self.expansions.insert(
             path.clone(),
             ExpansionState {
                 listing: DirectoryListing::Pending,
-                is_collapsing: false,
-                animation_progress: 0.0,
             },
         );
         self.refresh_rows();

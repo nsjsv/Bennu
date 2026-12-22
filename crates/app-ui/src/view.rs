@@ -1,46 +1,28 @@
-mod bottom_bar;
-mod incoming_transfer_panel;
-mod info_panel;
+//! 画面要的字和图标里由状态推出来的部分。
+
 mod info_panel_text;
-pub(crate) mod keyboard_status;
-mod network_connections;
 pub(crate) mod property_text;
-mod right_dock;
-mod search_panel;
-mod sidebar_panel;
-mod super_box;
 mod transfer_conflict;
 pub(crate) mod transfer_task_row;
-mod window_chrome;
 
-pub(crate) use bottom_bar::bottom_drawer_height;
-pub(crate) use sidebar_panel::location_icon_symbol;
-pub(crate) use window_chrome::main_toolbar_height;
-
-pub(crate) use info_panel::info_field_label;
 pub(crate) use info_panel_text::{info_panel_text, InfoPanelText};
-pub(crate) use right_dock::dock_panel_label;
-pub(crate) use search_panel::search_box_width;
-pub(crate) use super_box::super_box_output_columns;
-
-use std::path::Path;
-
-use crate::model::BrowserLocation;
-use bennu_theme::icons::IconSymbol;
-
-// 图标色调词汇已下沉 bennu-theme（主程序与 portal 同源）；这里重导出
-// 保持 view 子模块 `use super::{…}` 调用点不变。
-pub(crate) use incoming_transfer_panel::incoming_entry_icon;
-pub(crate) use network_connections::{
-    editor_primary_action_label as network_connection_editor_action,
-    editor_title as network_connection_editor_title,
-};
 pub(crate) use transfer_conflict::{
     conflict_modified_label, conflict_section_title, conflict_size_label, conflict_title,
     ConflictFileSectionKind,
 };
 
-/// 标签上的图标和名字：两个外壳的标签条、拖着的标签都用它。
+use std::ffi::OsStr;
+use std::path::Path;
+
+use crate::app::FileBrowser;
+use crate::model::{BrowserLocation, SidebarLocation};
+use bennu_preview::entry_icons::{named_entry_icon, EntryIcon};
+use bennu_sidebar::SidebarLocationKind;
+use bennu_theme::file_icons::FileIconStyle;
+use bennu_theme::icons::IconSymbol;
+use file_core::FileKind;
+
+/// 标签上的图标和名字：标签条、拖着的标签都用它。
 pub(crate) fn tab_title(location: &BrowserLocation) -> (IconSymbol, String) {
     match location {
         BrowserLocation::Directory(directory) => (IconSymbol::Folder, tab_title_text(directory)),
@@ -69,4 +51,49 @@ fn tab_title_text(directory: &Path) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| directory.to_string_lossy().into_owned())
+}
+
+/// 现在要说的键盘状态（打字跳转正在打的字、`/` 跳转、待定的第一个键、范围选择、按了不适用的
+/// 动作快捷键时的说明）；没有要说的是 `None`。
+pub(crate) fn keyboard_status(browser: &FileBrowser) -> Option<String> {
+    let typed = browser.type_ahead.typed();
+    let now = std::time::Instant::now();
+    Some(if let Some(hint) = &browser.action_hint {
+        hint.text.clone()
+    } else if browser.vim.is_jumping(now) {
+        format!("/{typed}")
+    } else if let Some(first) = browser.vim.pending_key() {
+        format!("{first}…")
+    } else if !typed.is_empty() {
+        tr!("Jump to: %1", typed)
+    } else if browser.vim.is_visual() {
+        tr!("-- Select --")
+    } else {
+        return None;
+    })
+}
+
+/// 侧栏位置行的图标。
+pub(crate) fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
+    match location.kind {
+        SidebarLocationKind::Home => IconSymbol::House,
+        SidebarLocationKind::Desktop => IconSymbol::Monitor,
+        SidebarLocationKind::Documents => IconSymbol::FileText,
+        SidebarLocationKind::Downloads => IconSymbol::Download,
+        SidebarLocationKind::Pictures => IconSymbol::FileImage,
+        SidebarLocationKind::Music => IconSymbol::Music,
+        SidebarLocationKind::Videos => IconSymbol::Video,
+        SidebarLocationKind::Bookmark => IconSymbol::Bookmark,
+    }
+}
+
+/// 接收确认框里的图标：彩色图标按名字挑；单色时只分文件夹和文件。
+pub(crate) fn incoming_entry_icon(icons: FileIconStyle, kind: FileKind, name: &str) -> EntryIcon {
+    match icons {
+        FileIconStyle::Colored => named_entry_icon(icons, kind, OsStr::new(name)),
+        FileIconStyle::Monochrome => EntryIcon::Monochrome(match kind {
+            FileKind::Directory => IconSymbol::Folder,
+            _ => IconSymbol::File,
+        }),
+    }
 }

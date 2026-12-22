@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use tondo::{PointerButton, PointerShape, Rect, Spring, SpringParams};
+use tondo::{PointerButton, Rect, Spring, SpringParams};
 
 use super::reorder::{nearest, LiftCard, DRAG_THRESHOLD};
 use crate::element::Element;
@@ -45,8 +45,6 @@ pub struct ReorderBar<S: 'static> {
     places: Vec<Place>,
     /// 上次排版排成什么样；还没排过是 `None`。
     laid: Option<Laid>,
-    /// 指针停在哪个东西上（没按着时）：换成抓手。
-    pointing: bool,
     /// 卡片垫在谁底下：拖着的那个，放下后它落位、卡片淡掉的这一会儿还是它。
     carried: Option<NodeId>,
     /// 卡片浮起来了几成。
@@ -196,7 +194,6 @@ pub fn reorder_bar<S: 'static>(
             grab: None,
             places: Vec::new(),
             laid: None,
-            pointing: false,
             carried: None,
             lift: Spring::new(0.0, SpringParams::FADE),
             painted: (Vec::new(), 0),
@@ -421,7 +418,6 @@ impl<S: 'static> Widget<S> for ReorderBar<S> {
             }
             Event::PointerMoved { x, .. } => {
                 let Some(grab) = &mut self.grab else {
-                    self.pointing = self.item_at((x - left) as f32).is_some();
                     return Status::Ignored;
                 };
                 grab.at = x;
@@ -466,10 +462,6 @@ impl<S: 'static> Widget<S> for ReorderBar<S> {
                 cx.invalidate(Change::LAYOUT | Change::ANIMATE);
                 Status::Handled
             }
-            Event::Hovered(false) => {
-                self.pointing = false;
-                Status::Ignored
-            }
             _ => Status::Ignored,
         }
     }
@@ -501,15 +493,6 @@ impl<S: 'static> Widget<S> for ReorderBar<S> {
             change,
             running,
             ..Animation::IDLE
-        }
-    }
-
-    fn pointer_shape(&self) -> PointerShape {
-        match self.grab {
-            Some(grab) if grab.dragging => PointerShape::Grabbing,
-            Some(_) => PointerShape::Grab,
-            None if self.pointing => PointerShape::Grab,
-            None => PointerShape::Default,
         }
     }
 }

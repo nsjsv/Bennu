@@ -87,7 +87,7 @@ fn the_icon_grid_reads_thumbnails_for_the_items_it_shows() {
 
 #[test]
 fn finished_directory_load_starts_visible_thumbnails_at_once() {
-    // 目录读完当场就把可见项缩略图送出去，不等固定延时（Nautilus 同）。
+    // 目录读完当场就把可见项缩略图送出去，不等固定延时。
     let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());
     browser.tab_mut().choose_view_mode(BrowserViewMode::List);
     browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -148,7 +148,7 @@ fn measured_viewport_schedules_list_rows_from_shared_geometry() {
 }
 
 #[test]
-fn column_thumbnail_range_uses_shared_column_geometry() {
+fn column_thumbnail_range_uses_column_geometry() {
     let geometry = crate::three_column_view::ColumnGeometry::for_level(
         crate::config::ViewDensityLevel::DEFAULT,
     );

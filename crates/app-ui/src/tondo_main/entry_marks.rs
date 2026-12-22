@@ -1,5 +1,5 @@
 //! 条目上的标记：名字后面的 git 标记（文件一个字母、文件夹一个点），还没粘贴的剪切、复制在图标左下角的角标，剪切的、
-//! 被 `.gitignore` 忽略的整条画淡。和 iced 版（`git_marks`、`file_entry_view`）一样。
+//! 被 `.gitignore` 忽略的整条画淡。
 
 use bennu_theme::entry_badges::EntryBadge;
 use file_core::git_status::GitTone;

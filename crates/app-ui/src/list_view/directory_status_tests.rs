@@ -45,7 +45,7 @@ fn expanded_directory_status_row_exists(browser: &FileBrowser) -> bool {
     let layout = crate::transfer_placeholder_view::list_row_layout(
         browser,
         pane,
-        ListGeometry::for_level(browser.user_config().list_view_density).row_height,
+        list_row_height(browser.user_config().list_view_density),
     );
     (0..layout.len()).any(|row| {
         matches!(
@@ -90,7 +90,7 @@ fn refreshing_expanded_directory_keeps_showing_its_children() {
     let layout = crate::transfer_placeholder_view::list_row_layout(
         &browser,
         pane,
-        ListGeometry::for_level(browser.user_config().list_view_density).row_height,
+        list_row_height(browser.user_config().list_view_density),
     );
 
     let paths = (0..layout.len())

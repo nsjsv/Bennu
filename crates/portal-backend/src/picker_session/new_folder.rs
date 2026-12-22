@@ -1,4 +1,4 @@
-//! 新建文件夹（保存窗、选文件夹窗；GTK 文件选择器同）：顶栏按钮或 Ctrl+Shift+N 打开一个小框，
+//! 新建文件夹（保存窗、选文件夹窗）：顶栏按钮或 Ctrl+Shift+N 打开一个小框，
 //! 预填不重名的「新建文件夹」；建好直接进去。建在当前文件夹（多栏 = 焦点栏文件夹），回收站里不能建。
 
 use std::ffi::OsStr;
@@ -22,7 +22,7 @@ pub(crate) struct NewFolderDraft {
 }
 
 impl PickerSession {
-    /// 这种窗口有没有新建文件夹：保存、选文件夹有；选文件没有（GTK 同）。
+    /// 这种窗口有没有新建文件夹：保存、选文件夹有；选文件没有。
     pub(crate) fn offers_new_folder(&self) -> bool {
         matches!(
             self.kind,

@@ -298,7 +298,7 @@ fn system_mode_stream() -> impl futures::Stream<Item = Message> {
     use futures::StreamExt;
     desktop_linux::portal_prefers_dark_changes()
         .map(|prefers_dark| Message::SystemModeChanged(system_mode(prefers_dark)))
-        // 连不上 portal 时上面只出一项就结束；流结束会被 iced 重新拉起，反复连 portal。
+        // 连不上 portal 时上面只出一项就结束；流结束会被重新拉起，反复连 portal。
         .chain(futures::stream::pending())
 }
 
@@ -319,7 +319,7 @@ fn storage_change_stream() -> impl futures::Stream<Item = Message> {
     use futures::StreamExt;
     desktop_linux::storage_changes()
         .map(|()| Message::StorageChanged)
-        // 两路信号源都连不上时流会结束；结束会被 iced 重新拉起反复重连，所以挂住。
+        // 两路信号源都连不上时流会结束；结束会被重新拉起反复重连，所以挂住。
         .chain(futures::stream::pending())
 }
 
@@ -355,7 +355,7 @@ fn network_neighborhood_stream(
                 listed,
             ))
         })
-        // 列不出来时流只有一项就结束；结束会被 iced 重新拉起反复重列，所以挂住。
+        // 列不出来时流只有一项就结束；结束会被重新拉起反复重列，所以挂住。
         .chain(futures::stream::pending())
 }
 

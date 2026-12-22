@@ -1,7 +1,6 @@
 //! bennu-portal：Bennu 文件管理器的 xdg-desktop-portal FileChooser 后端。
-//! 进程由 D-Bus activation 拉起后常驻（对齐 xdg-desktop-portal-gtk 的
-//! 生命周期模型）；每个 FileChooser 请求弹一个独立的选择窗口，窗口全部
-//! 关闭后继续驻留，换取后续唤出的热启动速度。
+//! 进程由 D-Bus activation 拉起后常驻；每个 FileChooser
+//! 请求弹一个独立的选择窗口，窗口全部关闭后继续驻留，换取后续唤出的热启动速度。
 
 mod conversion_task;
 mod dbus_file_chooser;
@@ -106,9 +105,8 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::Bridge(bridge_event) => {
-            // 桥事件携带一次性 reply sender，本体不可 Clone；Message 的
-            // Clone bound 是 iced 面板/控件的静态要求，桥事件从不进控件
-            // 树，Arc 包裹即可满足。
+            // 桥事件携带一次性 reply sender，本体不可 Clone，而 Message 要
+            // Clone：用 Arc 包。
             // Arc 拆包：桥事件在消息队列里独占所有权，try_unwrap 必成。
             let bridge_event = match std::sync::Arc::try_unwrap(bridge_event) {
                 Ok(event) => event,
@@ -226,8 +224,8 @@ fn main() {
         .set(Mutex::new(Some(bridge_receiver)))
         .expect("引导只跑一次，桥只放这一回");
 
-    // zbus 与其 tokio runtime 驻留独立线程：iced 的 daemon 必须在
-    // main 线程同步驱动（其内部自建 executor），二者互不嵌套。
+    // zbus 与其 tokio runtime 驻留独立线程：main 线程由窗口的事件循环
+    // 占着。
     std::thread::Builder::new()
         .name("portal-dbus".to_string())
         .spawn(move || {
@@ -277,6 +275,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
             window_controls: bennu_theme::window_controls::WindowControlsConfig::default(),
             file_icon_style: bennu_theme::file_icons::FileIconStyle::default(),
+            clickable_pointer: tondo_ui::PointerShape::Default,
         },
         system_mode: bennu_theme::AppearanceMode::Light,
         keyboard_modifiers: keyboard::Modifiers::default(),

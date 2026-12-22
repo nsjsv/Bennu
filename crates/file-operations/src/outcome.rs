@@ -136,7 +136,7 @@ pub enum FileOperationOutcome {
 }
 
 /// 停下的任务带着 `partial_outcome`：停下前已经生效的那部分（什么都没做时为
-/// `NoHistory`），浏览路径按它迁移，普通任务按它记撤销历史（同 Nautilus）。
+/// `NoHistory`），浏览路径按它迁移，普通任务按它记撤销历史。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileOperationCompletion {
     Succeeded(FileOperationOutcome),

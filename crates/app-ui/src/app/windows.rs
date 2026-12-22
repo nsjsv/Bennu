@@ -1,7 +1,9 @@
 use crate::task::{ask, Task};
 use bennu_ui_types::window;
 
+use super::space_shortage::SpaceShortageAnswer;
 use super::FileBrowser;
+use super::Modal;
 use crate::model::{Message, SettingsCategory, SettingsSubpage};
 use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::{
@@ -354,130 +356,26 @@ impl FileBrowser {
         self.dismiss_floating_layer().unwrap_or_else(Task::none)
     }
 
-    /// 关掉最上面的一层（弹窗、菜单、拖拽、重命名、图标展开树）；什么都没关时返回 None，
-    /// Esc 据此往下一层走（清空选择）。点击外部也走这里，但不清空选择。
+    /// 关掉最上面的一层（弹窗、任务列表、地址栏编辑、重命名）；什么都没关时返回 None，Esc 据此往下一层走
+    /// （清空选择）。
     fn dismiss_floating_layer(&mut self) -> Option<Task<Message>> {
-        self.dismiss_overlay_layer()
-    }
+        if let Some(dismissed) = self.dismiss_modal() {
+            return Some(dismissed);
+        }
 
-    /// [`Self::dismiss_floating_layer`] 里不碰文件区的那几层：弹窗、菜单、拖拽、地址栏编辑、
-    /// 重命名。文字控件吃掉 Esc 时只走这几层。
-    pub(super) fn dismiss_overlay_layer(&mut self) -> Option<Task<Message>> {
+        // 下面几个的先后和界面画哪一个一样：要先答的都没有了才轮到它们。
         if self.shortcut_help_open {
             self.shortcut_help_open = false;
             return Some(Task::none());
         }
-
-        if self.destructive_action_confirmation.is_some() {
-            self.destructive_action_confirmation = None;
+        if self.archive_creation.take().is_some() || self.convert.take().is_some() {
             return Some(Task::none());
         }
-
-        // 接收确认 Modal 的 Escape/外部清理按拒绝收敛：服务侧挂起会话
-        // 要及时释放，不能静默丢弃。
-        if self.incoming_transfer.is_some() {
-            return Some(self.reject_pending_incoming_transfer());
-        }
-
-        // 收到的文字：Esc/外部点击关掉当前这条，下一条接着显示。
-        if !self.incoming_messages.is_empty() {
-            self.close_incoming_message();
-            return Some(Task::none());
-        }
-
-        if self.file_drop_prompt.is_some() {
-            self.file_drop_prompt = None;
-            return Some(Task::none());
-        }
-
-        if self.admin_open_prompt.is_some() {
-            self.admin_open_prompt = None;
-            return Some(Task::none());
-        }
-
-        if self.many_openings.take().is_some() {
-            return Some(Task::none());
-        }
-
-        if self.transfer_conflict.is_some() {
-            self.transfer_conflict = None;
-            return Some(Task::none());
-        }
-
-        if self.archive_creation.is_some() {
-            self.archive_creation = None;
-            return Some(Task::none());
-        }
-
-        if self.convert.is_some() {
-            self.convert = None;
-            return Some(Task::none());
-        }
-
         if let Some(checksum) = self.checksum.take() {
             crate::app::checksum::cancel_running_checksum(&checksum);
             return Some(Task::none());
         }
-
-        if self.archive_extraction.is_some() {
-            // 跳过这一个，后面也要密码的接着问。
-            self.advance_archive_password_prompt();
-            return Some(Task::none());
-        }
-
-        if self.archive_member_password.is_some() {
-            self.archive_member_password = None;
-            return Some(Task::none());
-        }
-
-        if self.encrypted_unlock.is_some() {
-            self.encrypted_unlock = None;
-            return Some(Task::none());
-        }
-
-        // 关掉网络地址的框：不再等这次连接（它在后台连上了也不打开）。
-        if self.network_address.is_some() {
-            self.network_address = None;
-            return Some(Task::none());
-        }
-
-        // 关掉「空间不够」框等于取消那个任务：它还停着等回答。
-        if !self.space_shortage.is_empty() {
-            return Some(
-                self.answer_space_shortage(crate::app::space_shortage::SpaceShortageAnswer::Cancel),
-            );
-        }
-
-        if self.batch_rename.is_some() {
-            self.batch_rename = None;
-            return Some(Task::none());
-        }
-
-        // 编辑标签：先收起展开的颜色，再按一次才关（没改的不写）。
-        if let Some(editor) = &mut self.tag_editor {
-            if editor.colors_open.take().is_none() {
-                self.tag_editor = None;
-            }
-            return Some(Task::none());
-        }
-
-        if let Some(state) = &mut self.advanced_new_folder {
-            // 同 GTK：Esc 先收起展开的菜单，再按一次才关对话框。
-            if state.after_menu_open {
-                state.after_menu_open = false;
-            } else {
-                self.advanced_new_folder = None;
-            }
-            return Some(Task::none());
-        }
-
-        if self.network_connection_editor.is_some() {
-            self.network_connection_editor = None;
-            return Some(Task::none());
-        }
-
-        if self.open_with.is_some() {
-            self.open_with = None;
+        if self.open_with.take().is_some() {
             return Some(Task::none());
         }
 
@@ -501,6 +399,47 @@ impl FileBrowser {
         self.cancel_address_editing();
         let renamed = self.commit_rename_if_active();
         dismissed_existing_interaction.then_some(renamed)
+    }
+
+    /// 不答了：关掉看得见的那个要先答的框（[`FileBrowser::modal`]），后面还排着的接着问。
+    fn dismiss_modal(&mut self) -> Option<Task<Message>> {
+        match self.modal()? {
+            Modal::Destructive(_) => self.destructive_action_confirmation = None,
+            // 按拒绝收敛：服务那边挂起的会话要及时释放，不能静默丢弃。
+            Modal::IncomingTransfer(_) => return Some(self.reject_pending_incoming_transfer()),
+            Modal::IncomingMessage(..) => self.close_incoming_message(),
+            Modal::ManyOpenings(_) => self.many_openings = None,
+            Modal::AdminOpen(_) => self.admin_open_prompt = None,
+            Modal::FileDrop(_) => self.file_drop_prompt = None,
+            Modal::TransferConflict(_) => self.transfer_conflict = None,
+            // 跳过这一个，后面也要密码的接着问。
+            Modal::ArchiveExtraction(_) => self.advance_archive_password_prompt(),
+            Modal::ArchiveMemberPassword(_) => self.archive_member_password = None,
+            // 不再等这次连接：它在后台连上了也不打开。
+            Modal::NetworkAddress(_) => self.network_address = None,
+            // 等于取消那个任务：它还停着等回答。
+            Modal::SpaceShortage(_) => {
+                return Some(self.answer_space_shortage(SpaceShortageAnswer::Cancel))
+            }
+            Modal::EncryptedUnlock(_) => self.encrypted_unlock = None,
+            Modal::BatchRename(_) => self.batch_rename = None,
+            // 先收起展开的颜色，再按一次才关（没改的不写）。
+            Modal::TagEditor(_) => {
+                let editor = self.tag_editor.as_mut().expect("看得见的就是它");
+                if editor.colors_open.take().is_none() {
+                    self.tag_editor = None;
+                }
+            }
+            // 先收起展开的菜单，再按一次才关。
+            Modal::AdvancedNewFolder(_) => {
+                let state = self.advanced_new_folder.as_mut().expect("看得见的就是它");
+                if !std::mem::take(&mut state.after_menu_open) {
+                    self.advanced_new_folder = None;
+                }
+            }
+            Modal::NetworkConnectionEditor(_) => self.network_connection_editor = None,
+        }
+        Some(Task::none())
     }
 
     /// Esc 的最后几层：没有别的东西可关时，先退 vim 的 `/` 跳转、待定键、范围选择，再清掉
@@ -538,7 +477,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 除了主窗口，iced 画的只剩预览窗口（别的窗口用 Tondo 画，见 `tondo_windows`）。
     pub(crate) fn is_preview_window(&self, window: window::Id) -> bool {
         self.preview_engine.preview_window == Some(window)
     }

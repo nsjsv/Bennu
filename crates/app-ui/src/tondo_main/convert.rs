@@ -1,5 +1,5 @@
 //! 转换格式：最上面快捷设置，中间每类媒体一块（图片、视频、声音），下面存到哪。次要的选项收在每块的「更多」里，
-//! 平常只露格式和质量。字、按了发的消息和 iced 版一样；视频那一块在 `convert_video.rs`。
+//! 平常只露格式和质量。视频那一块在 `convert_video.rs`。
 
 use bennu_theme::icons::IconSymbol;
 use file_core::{

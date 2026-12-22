@@ -458,13 +458,10 @@ pub(crate) fn size_group_bucket_index(buckets: &[(u64, u64)], size_bytes: u64) -
         .unwrap_or(0)
 }
 
-/// 分组索引栏的一个条目：组短标签 + 组头顶点在内容流中的纵向偏移。
-/// 偏移由列表行流/网格流段的渲染同源数据派生，与渲染高度累计天然
-/// 同口径——不存在第二份分组划分或高度计算。
+/// 分组索引栏的一个条目：组的短标签。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FileGroupRailEntry {
     pub(crate) index_label: String,
-    pub(crate) top_offset: f32,
 }
 
 #[cfg(test)]

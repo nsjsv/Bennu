@@ -320,7 +320,7 @@ fn column_message(
         .into()
 }
 
-/// 名字的字号跟着密度：照 iced 版（正文 × 密度）要多大，取离它最近的一档。字号是几档的：最挤的密度下一格 16 高，
+/// 名字的字号跟着密度：按正文 × 密度算要多大，取离它最近的一档。字号是几档的：最挤的密度下一格 16 高，
 /// 小字刚好放得下。
 fn density_text(sizes: &TextSizes, density: f32) -> TextSize {
     let wanted = sizes.body * density;

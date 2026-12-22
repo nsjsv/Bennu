@@ -85,7 +85,7 @@ impl FileBrowser {
         }
     }
 
-    /// 「复制副本」(Finder Duplicate):每个选中项在所在父目录原位复制,
+    /// 「复制副本」:每个选中项在所在父目录原位复制,
     /// 目标名按共享命名规则起名;完成后由 accept_file_operation_finished 选中副本。
     pub(in crate::app) fn duplicate_selected(&mut self) -> Task<Message> {
         if self.tab().location == BrowserLocation::Trash {

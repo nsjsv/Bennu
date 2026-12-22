@@ -6,7 +6,7 @@ use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::list_view::{ListGeometry, LIST_HEADER_HEIGHT};
+use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::search::SearchRecall;
 use crate::model::{
     empty_directory_entry_snapshot, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
@@ -50,7 +50,6 @@ impl FileBrowser {
         let Some(pane_id) = self.pane_showing_search(session_id) else {
             return Task::none();
         };
-        if pane_id == self.active_pane_id() {}
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             self.schedule_thumbnail_refresh_for_pane(pane_id),
@@ -134,7 +133,7 @@ impl FileBrowser {
                     return Task::none();
                 };
                 let row_height =
-                    ListGeometry::for_level(self.user_config.list_view_density).row_height;
+                    crate::list_view::list_row_height(self.user_config.list_view_density);
                 (
                     viewport.offset_y,
                     viewport.height,

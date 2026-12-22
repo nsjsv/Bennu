@@ -137,10 +137,6 @@ impl Slide {
         !self.lift.is_settled() || self.shifts.iter().any(|shift| !shift.is_settled())
     }
 
-    pub(super) fn is_dragging(&self) -> bool {
-        self.dragging().is_some()
-    }
-
     pub(super) fn press(&mut self, index: usize, at: f64) {
         self.grab = Some(Grab {
             index,

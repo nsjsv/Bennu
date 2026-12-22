@@ -547,7 +547,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         group: G::View,
         scope: Browser,
         reach: App,
-        // 主键盘上的 + 是 Shift+=（iced 送来的是不带修饰的 =），小键盘的 + 直接是 +。
+        // 主键盘上的 + 是 Shift+=（送来的是不带修饰的 =），小键盘的 + 直接是 +。
         keys: &[
             KeyPress::ctrl('='),
             KeyPress::ctrl_shift('='),
@@ -708,7 +708,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
             KeyPress::ctrl_shift('/'),
         ],
     },
-    // GNOME 默认把 Alt+Space 给了窗口菜单，KDE 常给 KRunner：系统先拿走时在设置里改键。
+    // 不少桌面把 Alt+Space 给了窗口菜单或启动器：系统先拿走时在设置里改键。
     ActionSpec {
         action: ShortcutAction::OpenSuperBox,
         config_key: "open_super_box",

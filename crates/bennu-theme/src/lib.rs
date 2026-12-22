@@ -1,7 +1,7 @@
 //! Bennu 共享主题库：主程序（app-ui）与 portal-backend（FileChooser）共用
 //! 的唯一主题来源。持有 Material 角色模型（UiColorRoles）、主题优先级裁决
 //! （ApplicationTheme::active）、内置配色、Matugen 文件解析，以及共享的
-//! lucide 图标与样式词汇（styles）。消费者各自组合。
+//! 图标和几何常量。消费者各自组合。
 
 use tondo::Color;
 
@@ -12,7 +12,6 @@ mod scheme;
 
 pub mod address_bar;
 pub mod animation;
-pub mod column_geometry;
 pub mod entry_badges;
 pub mod file_icons;
 pub mod font_families;
@@ -23,7 +22,6 @@ pub mod measured_text;
 pub mod metrics;
 pub mod scroll_report;
 pub mod segmented_buttons;
-pub mod sidebar_rows;
 pub mod typography;
 pub mod virtual_range;
 pub mod window_controls;

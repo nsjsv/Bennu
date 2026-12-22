@@ -23,12 +23,14 @@ pub(super) type ResizeAction<S> = Rc<dyn Fn(&mut S, f32)>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Held {
     Start,
+    /// 前一块，按占两块加起来的几成（0–1）管。
+    StartShare,
     End,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Limits {
-    /// 应用管的那一块多大（逻辑像素，沿着分的方向）。
+    /// 应用管的那一块多大（逻辑像素，沿着分的方向；[`Held::StartShare`] 时是几成）。
     at: f32,
     held: Held,
     gap: f32,
@@ -42,17 +44,33 @@ impl Limits {
     /// 总共 `total` 那么长（逻辑像素）时，应用管的那一块能有多大：放不下两边的最小时先保它。
     fn clamp(&self, wanted: f32, total: f32) -> f32 {
         let (own_min, other_min) = match self.held {
-            Held::Start => (self.start_min, self.end_min),
+            Held::Start | Held::StartShare => (self.start_min, self.end_min),
             Held::End => (self.end_min, self.start_min),
         };
         let most = (total - self.gap - other_min).min(self.max);
         wanted.min(most).max(own_min)
     }
 
+    /// 总共 `total` 那么长（逻辑像素）时，应用要的是多大。
+    fn wanted(&self, total: f32) -> f32 {
+        match self.held {
+            Held::Start | Held::End => self.at,
+            Held::StartShare => self.at * (total - self.gap),
+        }
+    }
+
+    /// 应用管的那一块 `logical` 大时，照应用管它的办法报多少。
+    fn reported(&self, logical: f32, total: f32) -> f32 {
+        match self.held {
+            Held::Start | Held::End => logical,
+            Held::StartShare => logical / (total - self.gap),
+        }
+    }
+
     /// 指针沿着分的方向挪了 `moved`，应用管的那一块跟着变多少：后一块是往前拖变大。
     fn grown(&self, moved: f32) -> f32 {
         match self.held {
-            Held::Start => moved,
+            Held::Start | Held::StartShare => moved,
             Held::End => -moved,
         }
     }
@@ -103,6 +121,10 @@ pub struct Split<S: 'static> {
     /// 上次排版应用管的那一块排出来多大、总共多长（逻辑像素）：给缝，拖的时候从这里加减。重新描述时没变
     /// 就不重排，得留着。
     placed: (f32, f32),
+    /// 缝里画一条线。
+    lined: bool,
+    /// 上次排版前一块多大（物理像素）：线画在它后面。
+    start: f32,
 }
 
 /// 沿着 `axis` 分成两块（`Horizontal` 是左右，`Vertical` 是上下），中间隔一条缝。默认占满给它的地方，
@@ -126,6 +148,8 @@ pub fn split<S: 'static>(
         on_resized: None,
         panes: Some((start.into(), end.into())),
         placed: (0.0, 0.0),
+        lined: false,
+        start: 0.0,
     }
 }
 
@@ -134,6 +158,13 @@ impl<S: 'static> Split<S> {
     pub fn at(mut self, logical: f32) -> Self {
         self.limits.at = logical;
         self.limits.held = Held::Start;
+        self
+    }
+
+    /// 前一块占两块加起来的几成（0–1）：窗口变大变小，两块按比例跟着变。这时拖缝报的也是几成。
+    pub fn share(mut self, share: f32) -> Self {
+        self.limits.at = share;
+        self.limits.held = Held::StartShare;
         self
     }
 
@@ -148,6 +179,13 @@ impl<S: 'static> Split<S> {
     /// 两块中间隔多远（逻辑像素），缝就在这里面。
     pub fn gap(mut self, logical: f32) -> Self {
         self.limits.gap = logical;
+        self
+    }
+
+    /// 两块中间画一条一像素宽的线。
+    pub fn lined(mut self) -> Self {
+        self.limits.gap = 1.0;
+        self.lined = true;
         self
     }
 
@@ -205,6 +243,7 @@ impl<S: 'static> Widget<S> for Split<S> {
             Change::layout_if(&(self.axis, self.limits), &(incoming.axis, incoming.limits));
         self.axis = incoming.axis;
         self.limits = incoming.limits;
+        self.lined = incoming.lined;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         self.panes = incoming.panes;
@@ -227,10 +266,11 @@ impl<S: 'static> Widget<S> for Split<S> {
         let scale = cx.scale();
         let own = constraints.inside(self.frame(), scale).max;
         let (total, cross) = self.oriented(own.width, own.height);
-        let held = (self.limits.clamp(self.limits.at, total / scale) * scale).round();
+        let wanted = self.limits.wanted(total / scale);
+        let held = (self.limits.clamp(wanted, total / scale) * scale).round();
         let gap = (self.limits.gap * scale).round();
         let at = match self.limits.held {
-            Held::Start => held,
+            Held::Start | Held::StartShare => held,
             Held::End => (total - gap - held).max(0.0),
         };
         let rest = (total - at - gap).max(0.0);
@@ -249,17 +289,31 @@ impl<S: 'static> Widget<S> for Split<S> {
         let grip_at = (at + gap / 2.0 - grip / 2.0).round();
         let grip_size = self.oriented(grip, grip_cross);
         self.placed = (held / scale, total / scale);
+        self.start = at;
         let node = cx.update_child(children[2], self.grip());
         cx.measure(node, Constraints::tight(grip_size.0, grip_size.1));
         let grip_at = self.oriented(grip_at, 0.0);
         cx.place(node, grip_at.0, grip_at.1);
         own
     }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        if !self.lined {
+            return;
+        }
+        let (bounds, start) = (cx.bounds, self.start as i32);
+        let thickness = cx.px(self.limits.gap).round() as i32;
+        let line = match self.axis {
+            Axis::Horizontal => Rect::new(bounds.x + start, bounds.y, thickness, bounds.height),
+            Axis::Vertical => Rect::new(bounds.x, bounds.y + start, bounds.width, thickness),
+        };
+        painter.fill_rect(line, cx.theme.palette.outline);
+    }
 }
 
 crate::into_element!(generic Split);
 
-/// 两块中间能拖的那条：指针在上面时换成拖的光标、中间显一条细线，拖着报前一块要多大。
+/// 两块中间能拖的那条：指针在上面时换成拖的光标、中间显一条细线，拖着报应用管的那一块要多大。
 struct Grip<S: 'static> {
     axis: Axis,
     limits: Limits,
@@ -363,7 +417,8 @@ impl<S: 'static> Widget<S> for Grip<S> {
                             .clamp(*at + self.limits.grown(moved), self.placed.1);
                         if wanted != *reported {
                             *reported = wanted;
-                            cx.update(|app| action(app, wanted));
+                            let told = self.limits.reported(wanted, self.placed.1);
+                            cx.update(|app| action(app, told));
                         }
                         Status::Handled
                     }
@@ -376,7 +431,8 @@ impl<S: 'static> Widget<S> for Grip<S> {
                     self.hover.set_target(f64::from(u8::from(inside)));
                     // 最后报的那次（排版可能还没跟上）。
                     if let Some(resized) = self.on_resized.clone() {
-                        cx.update(|app| resized(app, reported));
+                        let told = self.limits.reported(reported, self.placed.1);
+                        cx.update(|app| resized(app, told));
                     }
                     Status::Handled
                 }

@@ -19,7 +19,7 @@ struct Panes {
     kept: Vec<f32>,
 }
 
-fn pane(tone: Tone) -> Element<Panes> {
+fn pane<S: 'static>(tone: Tone) -> Element<S> {
     container(space(0, 0))
         .background(tone)
         .width(fill())
@@ -210,4 +210,57 @@ fn a_split_that_cannot_be_dragged_leaves_its_edge_to_the_start() {
     harness.click(298.0, 10.0);
     harness.settle();
     assert_eq!(harness.runtime.app().clicks, 1);
+}
+
+/// 按几成分的两块（分屏的两个窗格）。
+struct Halves {
+    share: f32,
+    kept: Vec<f32>,
+}
+
+impl App for Halves {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        split(Axis::Horizontal, pane(Tone::Card), pane(Tone::Raised))
+            .share(self.share)
+            .lined()
+            .min(100.0, 100.0)
+            .on_resize(|app: &mut Halves, share| app.share = share)
+            .on_resized(|app: &mut Halves, share| app.kept.push(share))
+            .into()
+    }
+}
+
+#[test]
+fn a_shared_split_reports_shares_and_keeps_them_when_the_window_changes() {
+    let halves = |share, width| {
+        let app = Halves {
+            share,
+            kept: Vec::new(),
+        };
+        let mut harness = Harness::new(app, width, HEIGHT);
+        harness.settle();
+        harness
+    };
+    let mut harness = halves(0.5, 401);
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 200);
+    assert_eq!(harness.bounds_at(300.0, 10.0).x, 201, "中间留一像素的线");
+
+    harness.send(InputEvent::PointerPressed {
+        x: 200.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    harness.send(InputEvent::PointerMoved { x: 300.0, y: 100.0 });
+    harness.settle();
+    assert_eq!(harness.bounds_at(10.0, 10.0).width, 300, "跟着指针");
+    harness.send(InputEvent::PointerReleased {
+        x: 300.0,
+        y: 100.0,
+        button: PointerButton::Primary,
+    });
+    let [kept] = harness.runtime.app().kept[..] else {
+        panic!("松开报一次");
+    };
+    assert_eq!(kept, 0.75);
+    assert_eq!(halves(kept, 801).bounds_at(10.0, 10.0).width, 600);
 }

@@ -290,7 +290,8 @@ fn color_chip(label: String, color: Option<TagColor>, chosen: bool, editable: bo
 
 /// 小图标：一个下拉框，第一项是不要。几个文件夹一起改时没有「当前」，显示第一项。
 fn emblem_select(current: Option<Option<FolderEmblem>>, editable: bool) -> Item {
-    let names = std::iter::once(tr!("None")).chain(FolderEmblem::ALL.into_iter().map(emblem_label));
+    let names =
+        std::iter::once(tr!("No emblem")).chain(FolderEmblem::ALL.into_iter().map(emblem_label));
     let selected = match current {
         Some(Some(emblem)) => FolderEmblem::ALL
             .iter()

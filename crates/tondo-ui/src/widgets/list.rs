@@ -28,7 +28,7 @@ use drops::{DropInto, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
 use hover::{HoverAction, MiddleAction};
-use keys::FocusAction;
+use keys::{FocusAction, ShortcutKeys};
 use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement};
 use moves::{MoveAction, Moving};
@@ -151,6 +151,7 @@ pub struct List<S: 'static> {
     wants_focus: Option<bool>,
     has_focus: bool,
     on_focus: Option<FocusAction<S>>,
+    shortcut_keys: Option<ShortcutKeys<S>>,
     /// 上次排版的格宽（物理像素）。
     cell_pixels: f64,
     /// 分组的索引栏（[`rail`]）。
@@ -244,6 +245,7 @@ fn collection<S: 'static>(
         on_middle_press: None,
         wants_focus: None,
         on_focus: None,
+        shortcut_keys: None,
         has_focus: false,
         cell_pixels: 0.0,
         rail: rail::Rail::default(),
@@ -445,6 +447,7 @@ impl<S: 'static> Widget<S> for List<S> {
         }
         self.wants_focus = incoming.wants_focus;
         self.on_focus = incoming.on_focus;
+        self.shortcut_keys = incoming.shortcut_keys;
         self.outline = incoming.outline;
         self.groups = incoming.groups;
         self.rail.labels = incoming.rail.labels;

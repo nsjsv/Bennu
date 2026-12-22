@@ -103,10 +103,14 @@ impl Window {
     }
 
     fn key(&mut self, key: Key) {
+        self.held(Modifiers::default(), key);
+    }
+
+    fn held(&mut self, modifiers: Modifiers, key: Key) {
         self.send(InputEvent::Key(KeyInput {
             key,
             text: None,
-            modifiers: Modifiers::default(),
+            modifiers,
         }));
     }
 
@@ -293,6 +297,39 @@ fn the_side_buttons_go_back_and_forward() {
     });
     window.press(first, PointerButton::Back);
     assert_eq!(trail(&window), (1, 0));
+}
+
+/// 绑着快捷键的键在文件列表里也是快捷键：Ctrl+PageUp 换标签、Alt+回车看属性，不是翻页、打开。
+#[test]
+fn bound_keys_are_shortcuts_even_with_the_list_focused() {
+    let entries = vec![
+        entry("a.txt", FileKind::File),
+        entry("b.txt", FileKind::File),
+    ];
+    let mut window = Window::showing(BrowserViewMode::List, entries);
+    let first_tab = window.browser().tab().id;
+    window.key(Key::Down);
+    window.change(|shell| {
+        let new_tab = ShortcutTarget::Builtin(ShortcutAction::NewTab);
+        shell.dispatch(Message::Toolbar(ToolbarMessage::Pressed(new_tab)));
+    });
+    assert_ne!(window.browser().tab().id, first_tab);
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    window.held(ctrl, Key::PageUp);
+    assert_eq!(window.browser().tab().id, first_tab);
+
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    window.held(alt, Key::Enter);
+    assert!(window.browser().open_with.is_none(), "没有拿它打开");
+    assert_eq!(window.chosen().as_deref(), Some("a.txt"));
+    window.held(alt, Key::Up);
+    assert_eq!(window.browser().tab().back_stack.len(), 1, "去了上级");
 }
 
 /// 地址在编辑时再按编辑地址的快捷键：整条又选上，接着打的字把它换掉。

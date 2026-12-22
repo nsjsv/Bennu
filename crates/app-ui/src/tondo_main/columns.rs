@@ -15,9 +15,9 @@ use tondo_ui::{
 };
 
 use super::files::{
-    blank_double_clicked, carried, chosen, dropped_into, drops_into_folders, entry_icon,
-    files_take_keys, folder, follows_hover, item_order, no_entries, noted, opens_on_middle_press,
-    pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
+    blank_double_clicked, bound_to_shortcut, carried, chosen, dropped_into, drops_into_folders,
+    entry_icon, files_take_keys, folder, follows_hover, item_order, no_entries, noted,
+    opens_on_middle_press, pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
 };
 use super::menu::with_file_menu;
 use super::{entry_marks, MainShell};
@@ -122,6 +122,7 @@ fn column(
         }))
         .focused(focused && files_take_keys(shell))
         .on_focus(pane_focused(pane))
+        .shortcut_keys(bound_to_shortcut)
         .on_blank_double_click(blank_double_clicked(pane));
     let area = column_area(list, pane, directory);
     match items.count() {

@@ -1,7 +1,7 @@
 //! 拿着焦点的列表、网格的键盘：方向键挪焦点并只选它，Shift 从连选起点连过去，Ctrl 只挪焦点不改选中，
 //! Ctrl+空格切换焦点那个，Ctrl+A 全选，Home/End、翻页，回车打开。网格里左右走一格、上下走一行；树里
 //! 左右展开、收起（[`super::outline`]）；列表的左右、字母键不管，留给应用（上一级、打字跳转、vim
-//! 字母层）。
+//! 字母层）。按着 Alt 的、带修饰键的回车也不管；应用的快捷键（[`List::shortcut_keys`]）先归应用。
 
 use std::rc::Rc;
 
@@ -13,6 +13,7 @@ use crate::selection::Selection;
 use crate::widget::{EventCx, Status};
 
 pub(super) type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
+pub(super) type ShortcutKeys<S> = Rc<dyn Fn(&S, &KeyInput) -> bool>;
 
 impl<S: 'static> List<S> {
     /// 该不该有键盘焦点：文件视图是页面的主体，搜索框没占着时焦点就在它上面，方向键、翻页都归它
@@ -29,6 +30,13 @@ impl<S: 'static> List<S> {
         self
     }
 
+    /// 哪些键是应用的快捷键：列表不拿它挪焦点、打开，交回应用。用户能把 Ctrl+PageDown 这样的键绑给别的事，列表自己
+    /// 不知道。
+    pub fn shortcut_keys(mut self, bound: impl Fn(&S, &KeyInput) -> bool + 'static) -> Self {
+        self.shortcut_keys = Some(Rc::new(bound));
+        self
+    }
+
     pub(super) fn focus_changed(&mut self, focused: bool, cx: &mut EventCx<'_, S>) {
         self.has_focus = focused;
         if let (Some(action), true) = (self.on_focus.clone(), self.wants_focus != Some(focused)) {
@@ -38,6 +46,10 @@ impl<S: 'static> List<S> {
 
     pub(super) fn key_pressed(&mut self, input: &KeyInput, cx: &mut EventCx<'_, S>) -> Status {
         let modifiers = input.modifiers;
+        let bound = self.shortcut_keys.as_ref();
+        if modifiers.alt || bound.is_some_and(|bound| bound(cx.app(), input)) {
+            return Status::Ignored;
+        }
         let control_letter = modifiers.ctrl.then_some(input.text.as_deref()).flatten();
         let current = &self.selection;
         let cursor = current.cursor();
@@ -51,6 +63,7 @@ impl<S: 'static> List<S> {
                 Some(cursor) => current.toggled(cursor),
                 None => return Status::Ignored,
             },
+            (Key::Enter, _) if !plain => return Status::Ignored,
             (Key::Enter, _) => {
                 let (Some(cursor), Some(activate)) = (cursor, self.on_activate.clone()) else {
                     return Status::Ignored;

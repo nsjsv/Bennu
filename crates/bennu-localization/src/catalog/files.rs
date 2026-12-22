@@ -86,7 +86,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "The user name or password was not accepted.",
-        "用户名或密码不对。"
+        "用户名或密码不对。",
     ),
     ("Add Network Connection", "添加网络连接"),
     ("Edit Network Connection", "编辑网络连接"),
@@ -300,13 +300,20 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Style", "样式"),
     ("Color", "颜色"),
     ("Emblem", "小图标"),
+    ("No emblem", "无"),
     ("Cover", "封面"),
     ("No cover", "没有封面"),
     ("Choose...", "选择…"),
     ("Reset style", "恢复默认样式"),
     ("Choose a cover picture", "选一张封面图"),
-    ("This location can't store a folder style", "这里存不了文件夹样式"),
-    ("No permission to change this folder", "没有权限改这个文件夹"),
+    (
+        "This location can't store a folder style",
+        "这里存不了文件夹样式",
+    ),
+    (
+        "No permission to change this folder",
+        "没有权限改这个文件夹",
+    ),
     (
         "The file system has no room left for this folder's attributes",
         "文件系统给这个文件夹的扩展属性的空间不够了",

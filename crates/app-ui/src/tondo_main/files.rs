@@ -9,7 +9,7 @@ use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
 use file_core::{DirectoryEntry, FileKind, SortDirection};
-use tondo::{DragOrigin, Transfer, TransferKinds};
+use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
     button, column, container, details, drop_area, fill, layers, list, menu_item, progress_ring,
     row, see_through, space, text, text_input, Align, Column, Corner, DropArea, Element, List,
@@ -32,6 +32,7 @@ use crate::model::{
     DirectoryEntrySnapshot, FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection,
     Message,
 };
+use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 use crate::transfer_placeholder_view::{ItemKey, ItemKeys, ListRowLayout, ListTransferRow};
 use crate::transfer_placeholders::TransferPlaceholder;
@@ -41,6 +42,8 @@ use crate::visible_entries::VisibleEntryStatusRow;
 const ROW_HEIGHT: f32 = 34.0;
 const ROW_ICON: f32 = 20.0;
 const NAME_GAP: f32 = 10.0;
+/// 改名框离这一行的边多远：焦点那一圈画在框外面，贴着边的话第一行的被列头裁掉。
+const RENAME_INSET: f32 = 3.0;
 
 /// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。空着时也是同一个列表，上面压一句为什么空着：
 /// 点得着、有右键菜单、放得进文件，和有东西时一样。
@@ -63,6 +66,7 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
     let list = list
         .focused(pane == browser.active_pane_id() && files_take_keys(shell))
         .on_focus(pane_focused(pane))
+        .shortcut_keys(bound_to_shortcut)
         .on_blank_double_click(blank_double_clicked(pane));
     // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
     let place = (
@@ -526,6 +530,14 @@ fn column_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell
         .collect()
 }
 
+/// 文件列表里这个键绑着快捷键：Alt+↑ 去上级、Ctrl+PageDown 换标签，都不是在列表里走。
+pub(super) fn bound_to_shortcut(shell: &MainShell, key: &KeyInput) -> bool {
+    KeyPress::from_tondo(key).is_some_and(|press| {
+        let keymap = shell.browser.keymap();
+        keymap.target_for(KeyArea::FileBrowser, &press).is_some()
+    })
+}
+
 /// 状态机给的选中换成列表认的样子。
 pub(super) fn selection_shown(chosen: ListSelection) -> Selection {
     Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
@@ -719,14 +731,14 @@ pub(super) fn sized_name(
     if let Some((_, range)) = focus {
         input = input.select_on_focus(range.clone());
     }
-    input
+    let input = input
         .focused(focus.is_some())
         .invalid(browser.rename_hint().is_some())
         .on_change(|shell: &mut MainShell, name| shell.dispatch(Message::RenameInputChanged(name)))
         .on_submit(|shell: &mut MainShell| shell.dispatch(Message::RenameSelected))
         .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::RenameCanceled))
-        .width(fill())
-        .into()
+        .width(fill());
+    container(input).padding(RENAME_INSET).into()
 }
 
 /// 条目的缩略图（做好了的话），不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角

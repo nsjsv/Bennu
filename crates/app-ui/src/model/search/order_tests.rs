@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use file_core::SortDirection;
 use file_search::{SearchOrder, SearchSortDirection, SearchSortField};
 
 use crate::model::search::{SearchWorkspaceSessionId, SearchWorkspaceState};
@@ -27,6 +28,25 @@ fn by_name(direction: SearchSortDirection) -> SearchOrder {
 #[test]
 fn a_new_search_is_ordered_by_relevance() {
     assert_eq!(search_for("report").order(), SearchOrder::Relevance);
+}
+
+#[test]
+fn clicking_a_column_cycles_ascending_descending_relevance() {
+    let mut search = search_for("report");
+    assert!(search.click_sort_column(ListColumnKind::Name, true));
+    assert_eq!(search.order(), by_name(SearchSortDirection::Ascending));
+    assert_eq!(
+        search.column_sort_direction(ListColumnKind::Name),
+        Some(SortDirection::Ascending)
+    );
+    assert_eq!(search.column_sort_direction(ListColumnKind::Size), None);
+
+    assert!(search.click_sort_column(ListColumnKind::Name, true));
+    assert_eq!(search.order(), by_name(SearchSortDirection::Descending));
+
+    assert!(search.click_sort_column(ListColumnKind::Name, true));
+    assert_eq!(search.order(), SearchOrder::Relevance);
+    assert_eq!(search.column_sort_direction(ListColumnKind::Name), None);
 }
 
 #[test]

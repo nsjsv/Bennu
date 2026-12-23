@@ -492,16 +492,21 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     .on_shown(items_shown(Rc::clone(&items), pane))
     .header_menu(move |shell: &MainShell| column_menu(shell, pane));
     let list = of_entries(list, browser, pane, &items).striped();
-    let sort = preferences.sort();
-    let order = match sort.direction {
-        SortDirection::Ascending => SortOrder::Ascending,
-        SortDirection::Descending => SortOrder::Descending,
+    // 搜索里是这次搜索的顺序，按相关度排时哪一列都没有。
+    let direction = |kind: ListColumnKind| match location.search() {
+        Some(search) => search.column_sort_direction(kind),
+        None => {
+            let sort = preferences.sort();
+            (kind.sort_field() == Some(sort.field)).then_some(sort.direction)
+        }
     };
     let sorted = visible
         .iter()
-        .position(|column| column.kind.sort_field() == Some(sort.field));
+        .enumerate()
+        .find_map(|(index, column)| Some((index, direction(column.kind)?)));
     match sorted {
-        Some(column) => list.sorted(column, order),
+        Some((column, SortDirection::Ascending)) => list.sorted(column, SortOrder::Ascending),
+        Some((column, SortDirection::Descending)) => list.sorted(column, SortOrder::Descending),
         None => list,
     }
 }

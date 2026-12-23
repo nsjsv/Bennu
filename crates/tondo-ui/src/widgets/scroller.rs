@@ -78,8 +78,8 @@ pub(crate) struct Scroller {
     held: Spring,
     /// 正在拖滑块：按下的地方离滑块顶多远（物理像素）。
     grab: Option<f64>,
-    /// 上次排版量出的内容总长和看得见的长度（逻辑像素）。
-    content: f64,
+    /// 上次排版定的最多滚多远、看得见的长度（逻辑像素）。
+    max_offset: f64,
     viewport: f64,
     scale: f32,
     /// 上次排版给滚动条的那一条（物理像素，相对控件左上角）。
@@ -99,7 +99,7 @@ impl Scroller {
             gutter_hover: Spring::new(0.0, GLIDE),
             held: Spring::new(0.0, GLIDE),
             grab: None,
-            content: 0.0,
+            max_offset: 0.0,
             viewport: 0.0,
             scale: 1.0,
             gutter: Rect::default(),
@@ -109,10 +109,6 @@ impl Scroller {
 
     pub(crate) fn scale(&self) -> f32 {
         self.scale
-    }
-
-    fn max_offset(&self) -> f64 {
-        (self.content - self.viewport).max(0.0)
     }
 
     fn look(&self) -> (i64, i32, i32) {
@@ -148,10 +144,14 @@ impl Scroller {
     /// 排版时调：记下内容和看得见的长度（逻辑像素），内容变短了把偏移夹回来。返回内容往上
     /// 挪多少（物理像素，整数：子控件整体挪整数个像素，框架才能直接挪像素）。
     pub(crate) fn arrange(&mut self, content: f64, viewport: f64, scale: f32) -> i64 {
-        self.content = content;
+        self.arrange_until((content - viewport).max(0.0), viewport, scale)
+    }
+
+    /// 同 [`Self::arrange`]，滚到头不是内容的末尾贴着边、由控件自己定的（分栏）：最多滚 `max` 远。
+    pub(crate) fn arrange_until(&mut self, max: f64, viewport: f64, scale: f32) -> i64 {
+        self.max_offset = max;
         self.viewport = viewport;
         self.scale = scale;
-        let max = self.max_offset();
         if self.offset.target() > max || self.offset.value() > max {
             self.inertia = None;
             self.offset.jump_to(self.offset.value().min(max));
@@ -177,7 +177,7 @@ impl Scroller {
 
     /// 滑块在控件里的位置（物理像素，相对控件左上角）；内容放得下就没有滑块。
     fn thumb(&self) -> Option<Rect> {
-        let max = self.max_offset();
+        let max = self.max_offset;
         if max <= 0.0 || self.gutter.is_empty() {
             return None;
         }
@@ -185,7 +185,7 @@ impl Scroller {
         // 滑槽沿着滚的方向两头各缩进一点，滑块横过来在这一条正中。
         let (start, length) = self.span(self.gutter);
         let track = (start + px(TRACK_INSET), length - 2 * px(TRACK_INSET));
-        let share = self.viewport / self.content;
+        let share = self.viewport / (self.viewport + max);
         let thumb_length = ((f64::from(track.1) * share).round() as i32)
             .max(px(THUMB_MIN_LENGTH))
             .min(track.1);
@@ -283,7 +283,7 @@ impl Scroller {
     /// 拉框拉到边上时自动滚：直接挪 `distance`（逻辑像素），夹在内容范围里。
     pub(crate) fn shift(&mut self, distance: f64) {
         self.inertia = None;
-        let next = (self.offset.value() + distance).clamp(0.0, self.max_offset());
+        let next = (self.offset.value() + distance).clamp(0.0, self.max_offset);
         self.offset.jump_to(next);
     }
 
@@ -292,13 +292,13 @@ impl Scroller {
         let offset = self.offset.value();
         match toward < 0.0 {
             true => offset > 0.0,
-            false => offset < self.max_offset(),
+            false => offset < self.max_offset,
         }
     }
 
     /// 停在最后：要去的和现在的都在头上（不在往回滚，也不在往那边滑）。内容放得下时也算。
     pub(crate) fn resting_at_end(&self) -> bool {
-        let end = self.max_offset() - 0.5;
+        let end = self.max_offset - 0.5;
         self.offset.target() >= end && self.offset.value() >= end
     }
 
@@ -320,7 +320,7 @@ impl Scroller {
 
     /// 滚到了哪：0 是顶，1 是底（内容放得下时是 0）。
     pub(crate) fn fraction(&self) -> f64 {
-        let max = self.max_offset();
+        let max = self.max_offset;
         if max <= 0.0 {
             0.0
         } else {
@@ -343,6 +343,11 @@ impl Scroller {
         self.look().0
     }
 
+    /// 现在滚到了哪（逻辑像素，没取整）。
+    pub(crate) fn offset(&self) -> f64 {
+        self.offset.value()
+    }
+
     /// 正往哪滚（逻辑像素）：没在滚就是现在的地方。
     pub(crate) fn heading(&self) -> f64 {
         self.offset.target()
@@ -359,7 +364,7 @@ impl Scroller {
         } else {
             current
         }
-        .clamp(0.0, self.max_offset());
+        .clamp(0.0, self.max_offset);
         if wanted == current {
             return;
         }
@@ -380,11 +385,11 @@ impl Scroller {
             Key::PageUp => target - page,
             Key::PageDown => target + page,
             Key::Home => 0.0,
-            Key::End => self.max_offset(),
+            Key::End => self.max_offset,
             _ => return false,
         };
         self.inertia = None;
-        self.offset.set_target(wanted.clamp(0.0, self.max_offset()));
+        self.offset.set_target(wanted.clamp(0.0, self.max_offset));
         true
     }
 
@@ -395,7 +400,7 @@ impl Scroller {
         let status = match *event {
             // 按着 Ctrl 转滚轮是放大缩小（文档、文件区的疏密），不滚。
             Event::Scroll { axis, delta, .. }
-                if axis == self.axis && self.max_offset() > 0.0 && !cx.modifiers().ctrl =>
+                if axis == self.axis && self.max_offset > 0.0 && !cx.modifiers().ctrl =>
             {
                 self.scroll(delta, step, cx.now());
                 Status::Handled
@@ -404,7 +409,7 @@ impl Scroller {
                 x,
                 y,
                 button: PointerButton::Primary,
-            } if gutter.contains(x, y) && self.max_offset() > 0.0 => {
+            } if gutter.contains(x, y) && self.max_offset > 0.0 => {
                 let thumb = self
                     .thumb()
                     .expect("内容放不下就有滑块")
@@ -450,7 +455,7 @@ impl Scroller {
     }
 
     fn scroll(&mut self, delta: ScrollDelta, step: f64, now: Instant) {
-        let max = self.max_offset();
+        let max = self.max_offset;
         match delta {
             ScrollDelta::Steps(steps) => {
                 self.inertia = None;
@@ -494,7 +499,7 @@ impl Scroller {
         let travel = (f64::from(length) - 2.0 * inset - f64::from(self.span(thumb).1)).max(1.0);
         let progress = ((at - grab - f64::from(start) - inset) / travel).clamp(0.0, 1.0);
         self.inertia = None;
-        self.offset.jump_to(progress * self.max_offset());
+        self.offset.jump_to(progress * self.max_offset);
     }
 
     pub(crate) fn animate(&mut self, seconds: f64) -> Animation {
@@ -502,7 +507,7 @@ impl Scroller {
             Some(inertia) => match inertia.step(seconds) {
                 Some(distance) => {
                     let wanted = self.offset.value() + distance;
-                    let offset = wanted.clamp(0.0, self.max_offset());
+                    let offset = wanted.clamp(0.0, self.max_offset);
                     self.offset.jump_to(offset);
                     if offset != wanted {
                         self.inertia = None;

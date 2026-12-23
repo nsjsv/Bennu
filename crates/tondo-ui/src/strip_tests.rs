@@ -1,5 +1,5 @@
 //! 一排栏：一页均分、照几成排宽，要看得见的栏滑过去（第一次直接跳过去）、滚得最少，拖线报几成、松开报一次，
-//! 横着滚。每一帧照样核对两条不变量（见 [`super::harness`]）。
+//! 横着滚到最后一栏贴着左边。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use tondo::{InputEvent, PointerButton, ScrollDelta};
 
@@ -59,18 +59,65 @@ fn columns(harness: &Harness<Shelf>) -> Vec<(i32, i32)> {
         .collect()
 }
 
-#[test]
-fn a_page_is_split_evenly_with_a_line_between_columns_and_nothing_to_scroll() {
-    let mut harness = shelf(3, 3, 0..1);
-    assert_eq!(columns(&harness), [(0, 99), (100, 100), (201, 99)]);
+/// 触控板横着滑：滑到头为止。
+fn swipe(harness: &mut Harness<Shelf>, distance: f64) {
     harness.send(InputEvent::Scroll {
         x: 150.0,
         y: 100.0,
         axis: tondo::Axis::Horizontal,
-        delta: ScrollDelta::Steps(3.0),
+        delta: ScrollDelta::Pixels(distance),
     });
     harness.settle();
-    assert_eq!(columns(&harness)[0].0, 0, "一页正好放下，不滚");
+}
+
+#[test]
+fn a_page_is_split_evenly_with_a_line_between_columns() {
+    let harness = shelf(3, 3, 0..1);
+    assert_eq!(columns(&harness), [(0, 99), (100, 100), (201, 99)]);
+}
+
+/// 放满一页就能接着往右滚，滚到最后一栏贴着左边为止：屏上总留着它。没放满一页的都看得见，不滚。
+#[test]
+fn a_full_page_scrolls_until_the_last_column_is_at_the_left_edge() {
+    for count in [3, 5] {
+        let mut harness = shelf(count, 3, 0..1);
+        swipe(&mut harness, 5000.0);
+        assert_eq!(columns(&harness)[count - 1].0, 0, "{count} 栏");
+    }
+    let mut harness = shelf(2, 3, 0..1);
+    swipe(&mut harness, 5000.0);
+    assert_eq!(columns(&harness)[0].0, 0);
+}
+
+/// 滚过了头再收、再开一栏，指针底下的栏不动：收了几栏放不满一页也留在原处，只能往回滚；开的一栏从左边那栏底下拉出来。
+#[test]
+fn columns_stay_put_when_one_closes_or_opens_beside_the_room_after_them() {
+    let mut harness = shelf(3, 3, 1..3);
+    swipe(&mut harness, 100.0);
+    assert_eq!(columns(&harness)[1].0, 0);
+    let change = |harness: &mut Harness<Shelf>, count: usize| {
+        harness.change(|app| {
+            app.shares = vec![1.0 / 3.0; count];
+            app.reveal = 1..count;
+        });
+        let mut third = Vec::new();
+        while harness.wants_frame() {
+            harness.frame();
+            assert_eq!(columns(harness)[1].0, 0, "第二栏一直在原处");
+            third.extend(columns(harness).get(2).map(|column| column.0));
+        }
+        third
+    };
+    change(&mut harness, 2);
+    let opening = change(&mut harness, 3);
+    assert!(opening[0] < 30 && opening.is_sorted(), "{opening:?}");
+    change(&mut harness, 2);
+    swipe(&mut harness, 40.0);
+    assert_eq!(columns(&harness)[1].0, 0, "放不满一页，不能再往右");
+    swipe(&mut harness, -40.0);
+    assert_eq!(columns(&harness)[1].0, 40);
+    swipe(&mut harness, 40.0);
+    assert_eq!(columns(&harness)[1].0, 40, "滚回来的就收回了");
 }
 
 #[test]
@@ -143,17 +190,18 @@ fn dragging_a_line_reports_shares_and_the_last_one_once_on_release() {
     );
 }
 
-/// 栏没放满一页：右边剩下的那块也是应用的，点得着；最后一栏右边那条线还是拖得着。
+/// 栏没放满一页、滚过了最后一栏：右边空出来的那块也是应用的，点得着；最后一栏右边那条线拖得着。
 #[test]
-fn the_space_left_of_a_page_belongs_to_the_app() {
-    #[derive(Default)]
+fn the_room_after_the_columns_belongs_to_the_app() {
     struct Half {
+        count: usize,
         pressed: usize,
         dragged: usize,
     }
     impl App for Half {
         fn view(&self, _window: WindowId) -> Element<Self> {
-            strip(vec![text("栏").into()], 3, vec![1.0 / 3.0])
+            let columns = (0..self.count).map(|_| text("栏").into()).collect();
+            strip(columns, 3, vec![1.0 / 3.0; self.count])
                 .rest(
                     button("")
                         .width(crate::fill())
@@ -163,21 +211,39 @@ fn the_space_left_of_a_page_belongs_to_the_app() {
                 .into()
         }
     }
-    let mut harness = Harness::new(Half::default(), WIDTH, HEIGHT);
-    harness.settle();
-    harness.click(200.0, 10.0);
-    harness.settle();
-    let line = 99.5;
-    harness.send(InputEvent::PointerMoved { x: line, y: 10.0 });
-    harness.send(InputEvent::PointerPressed {
-        x: line,
-        y: 10.0,
-        button: PointerButton::Primary,
-    });
-    harness.send(InputEvent::PointerMoved { x: 120.0, y: 10.0 });
-    harness.settle();
-    let app = harness.runtime.app();
-    assert_eq!((app.pressed, app.dragged), (1, 1));
+    for count in [1, 4] {
+        let mut harness = Harness::new(
+            Half {
+                count,
+                pressed: 0,
+                dragged: 0,
+            },
+            WIDTH,
+            HEIGHT,
+        );
+        harness.settle();
+        // 四栏的滚到最后一栏贴着左边，和只有一栏一个样。
+        harness.send(InputEvent::Scroll {
+            x: 150.0,
+            y: 100.0,
+            axis: tondo::Axis::Horizontal,
+            delta: ScrollDelta::Pixels(5000.0),
+        });
+        harness.settle();
+        harness.click(200.0, 10.0);
+        harness.settle();
+        let line = 99.5;
+        harness.send(InputEvent::PointerMoved { x: line, y: 10.0 });
+        harness.send(InputEvent::PointerPressed {
+            x: line,
+            y: 10.0,
+            button: PointerButton::Primary,
+        });
+        harness.send(InputEvent::PointerMoved { x: 120.0, y: 10.0 });
+        harness.settle();
+        let app = harness.runtime.app();
+        assert_eq!((app.pressed, app.dragged), (1, 1), "{count} 栏");
+    }
 }
 
 /// 开一栏从左边那栏底下一路拉出来，收一栏照原路推回去，推完才拿掉；收着的停在原样，不再照应用现在的状态生成。

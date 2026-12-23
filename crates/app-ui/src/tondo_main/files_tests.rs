@@ -16,7 +16,7 @@ use super::*;
 use crate::app::toolbar::ToolbarMessage;
 use crate::model::{
     DirectoryCollectionPhase, ExpandedDirectory, ExpandedDirectoryStatus, HistoryEntry,
-    SearchWorkspaceSessionId,
+    LastSearchScope, SearchWorkspaceSessionId,
 };
 use crate::shortcuts::{LetterMode, MoveStep, SelectionMove, ShortcutAction, ShortcutTarget};
 use crate::task::Action;
@@ -220,6 +220,25 @@ fn the_space_beside_the_columns_belongs_to_the_folder() {
     assert_eq!(window.browser().tab().selected, chosen);
     window.press(window.blank_of(1), PointerButton::Secondary);
     assert!(window.menu_is_open());
+}
+
+/// 开着几栏时，右边空着的那块是紧挨着它的最后一栏的：第一栏可能已经滚出去了，落在那里看不见。
+#[test]
+fn the_space_beside_the_columns_belongs_to_the_last_one() {
+    let folder = entry("folder", FileKind::Directory);
+    let mut window = Window::showing(BrowserViewMode::Columns, vec![folder.clone()]);
+    window.read(&folder, "inside");
+    let column = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+    let first = (f64::from(column.x + 40), f64::from(column.y + 14));
+    window.press(first, PointerButton::Primary);
+    window.press(window.blank_of(2), PointerButton::Secondary);
+    window.key(Key::Escape);
+
+    // 从点过的那一栏的文件夹搜起。
+    window.change(|shell| shell.dispatch(Message::SearchInputFocusChanged(true)));
+    let search = window.browser().open_search().expect("筛选条出来了");
+    let at_folder = LastSearchScope::Directory(folder.path().to_path_buf());
+    assert_eq!(search.root.last_search_scope(), at_folder);
 }
 
 /// 大图往下滚：状态机知道现在看得见的是后面那些，缩略图按它们读。

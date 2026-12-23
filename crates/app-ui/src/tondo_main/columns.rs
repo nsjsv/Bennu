@@ -87,7 +87,7 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
     strip(parts, browser.user_config().visible_column_count, shares)
         .reveal(focused..directories.len())
         .slides_under(room_under_rail(shell, pane_id))
-        .rest(beside_columns(pane.id, &directories[0]))
+        .rest(beside_columns(pane.id, &directories[directories.len() - 1]))
         .on_resize(|shell: &mut MainShell, column, share| {
             shell.dispatch(Message::ColumnShareDragged(column, share));
         })
@@ -97,7 +97,7 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
         .into()
 }
 
-/// 栏没放满一页时右边剩下的那块：是正看着的文件夹（第一栏）的空白处。在这里点一下不动选中的。
+/// 栏右边空出来的那块：是紧挨着它的最后一栏的空白处，那一栏总在屏上，放进来的看得见落在哪。在这里点一下不动选中的。
 fn beside_columns(pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
     let blank = no_entries(pane)
         .on_select(|_: &mut MainShell, _| {})

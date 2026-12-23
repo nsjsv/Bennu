@@ -1,6 +1,7 @@
-//! 一排横着放的栏（分栏视图）：没拖过宽的栏把看得见的宽均分成一页几栏，拖过的按占一页的几成；栏比一页多时
-//! 横着滚（触控板横着滑、按着 Shift 转滚轮、拖下面的滚动条）。应用说要看得见哪几栏，换了就滑过去，滚得最少。
-//! 多了少了一栏时像抽屉一样拉出来、推回去（[`drawer`]）；放不下要滚的，滚过去就是滑进来，不再拉。
+//! 一排横着放的栏（分栏视图）：没拖过宽的栏把看得见的宽均分成一页几栏，拖过的按占一页的几成；放满一页就能
+//! 横着滚（触控板横着滑、按着 Shift 转滚轮、拖下面的滚动条），最多滚到最后一栏贴着左边，右边空出来的给下一栏留着。
+//! 应用说要看得见哪几栏，换了就滑过去，滚得最少。
+//! 多了少了一栏时像抽屉一样拉出来、推回去（[`drawer`]）；开在外面的，滚过去就是滑进来，不再拉。
 //! 栏中间一道细线，拖它改左边那一栏的宽。横着滚时各栏整块重画：框架只会上下挪像素，横着滚又不常有。
 
 use std::ops::Range;
@@ -34,7 +35,7 @@ type ResizeAction<S> = Rc<dyn Fn(&mut S, usize, f32)>;
 struct StripProps {
     /// 各栏占一页的几成。一页是看得见的宽减去一页里那几道线。
     shares: Vec<f32>,
-    /// 一页几栏（至少一栏）：一页里有几道线；栏没放满一页时最后一栏右边也有线，能拖。
+    /// 一页几栏（至少一栏）：一页里有几道线。
     page: usize,
     /// 要看得见的那几栏。
     reveal: Range<usize>,
@@ -46,7 +47,7 @@ pub struct Strip<S: 'static> {
     props: StripProps,
     /// 新描述带来的各栏，交给树以后就空了。
     columns: Option<Vec<Element<S>>>,
-    /// 栏没放满一页时右边剩下的那块放什么（[`Strip::rest`]）；同上，交给树以后就空了。
+    /// 栏右边空出来的那块放什么（[`Strip::rest`]）；同上，交给树以后就空了。
     rest: Option<Element<S>>,
     has_rest: bool,
     on_resize: Option<ResizeAction<S>>,
@@ -110,7 +111,7 @@ impl<S: 'static> Strip<S> {
         self
     }
 
-    /// 栏没放满一页时，右边剩下的那块放 `content`：点它、在上面按右键也要有反应。
+    /// 栏没放满一页、滚过了最后一栏时，右边空出来的那块放 `content`：点它、在上面按右键也要有反应。
     pub fn rest(mut self, content: impl Into<Element<S>>) -> Self {
         self.rest = Some(content.into());
         self.has_rest = true;
@@ -139,14 +140,6 @@ impl<S: 'static> Strip<S> {
             on_resized: self.on_resized.clone(),
             grab: None,
         })
-    }
-
-    /// `count` 栏时前几栏右边有线：栏中间都有；没放满一页时最后一栏右边也有。
-    fn lines(&self, count: usize) -> usize {
-        match count < self.props.page {
-            true => count,
-            false => count - 1,
-        }
     }
 
     /// 没有拉着、推着的栏，线也不在淡入。
@@ -211,7 +204,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
         children.extend((count..self.drawers.len()).map(|_| shut_slot()));
         children.extend(self.rest.take());
         let scale = self.across.scale();
-        children.extend((0..self.lines(count)).map(|column| self.grip(column, scale)));
+        children.extend((0..count).map(|column| self.grip(column, scale)));
         children.push(self.across.thumb_element());
         Children::New(children)
     }
@@ -245,10 +238,12 @@ impl<S: 'static> Widget<S> for Strip<S> {
                 (share * self.page_px).round() - left
             })
             .collect();
-        // 到最后一栏右边为止：没放满一页时放得下，用不着算它右边那道线。
-        let settled = widths[..count].iter().sum::<f32>() + (count - 1) as f32 * line;
-        if settled > own.width {
-            for drawer in &mut self.drawers[..count] {
+        // 各栏都拉到头时从哪儿起：滚到哪按这个算，拉着、推着的半路不变。
+        let settled_left =
+            |column: usize| widths[..column].iter().sum::<f32>() + column as f32 * line;
+        let scrolled = self.across.pixel_offset() as f32;
+        for (column, drawer) in self.drawers[..count].iter_mut().enumerate() {
+            if settled_left(column) - scrolled >= own.width {
                 drawer.open_at_once();
             }
         }
@@ -259,16 +254,21 @@ impl<S: 'static> Widget<S> for Strip<S> {
             self.spans.push((left, drawn));
             left += drawn + line;
         }
-        let content = left - line;
-        let lines = self.lines(count);
         let viewport = f64::from(own.width / scale);
-        self.across
-            .arrange(f64::from(content / scale), viewport, scale);
+        let last = widths.len() - 1;
+        let (last_left, last_width) = (settled_left(last), widths[last]);
+        // 最多滚到最后一栏贴着左边；它比一页还宽时滚到它的右边。
+        let end = f64::from((last_left + (last_width - own.width).max(0.0)) / scale);
+        // 没放满一页不用滚。收了几栏才放不满的，滚过来的先留在原处，往回滚多少收回多少：一下跳回去，指针底下就换了一栏。
+        let farthest = match last_left + last_width >= own.width {
+            true => end,
+            false => end.min(self.across.offset().max(0.0)),
+        };
+        self.across.arrange_until(farthest, viewport, scale);
         if self.revealed.as_ref() != Some(&self.props.reveal) {
             let reveal = &self.props.reveal;
-            let left = self.spans[reveal.start].0;
-            let (last_left, last_width) = self.spans[reveal.end - 1];
-            let right = (last_left + last_width).min(left + own.width);
+            let left = settled_left(reveal.start);
+            let right = (settled_left(reveal.end) - line).min(left + own.width);
             match self.revealed {
                 Some(_) => {
                     self.across
@@ -284,12 +284,10 @@ impl<S: 'static> Widget<S> for Strip<S> {
         if !self.is_settled() {
             cx.animate();
         }
-        let offset = self
-            .across
-            .arrange(f64::from(content / scale), viewport, scale) as f32;
+        let offset = self.across.arrange_until(farthest, viewport, scale) as f32;
         self.offset = offset;
         self.slid = offset.min((self.props.under * scale).round()) as i32;
-        let gutter = match content > own.width {
+        let gutter = match (farthest * f64::from(scale)).round() > 0.0 {
             true => (GUTTER * scale).round(),
             false => 0.0,
         };
@@ -304,11 +302,11 @@ impl<S: 'static> Widget<S> for Strip<S> {
             cx.measure(*child, room);
             cx.place(*child, left - offset, 0.0);
         }
-        // 剩下的那块在栏后面、线能拖的那一条前面：线照样拖得着。
+        // 空出来的那块在栏后面、线能拖的那一条前面：线照样拖得着。
         let slots = self.drawers.len();
         let grips = slots + usize::from(self.has_rest);
         if self.has_rest {
-            let left = (content + line).min(own.width);
+            let left = (left - offset).min(own.width);
             cx.measure(
                 children[slots],
                 Constraints::tight(own.width - left, height),
@@ -316,7 +314,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
             cx.place(children[slots], left, 0.0);
         }
         let grip = (GRIP * scale).round();
-        for column in 0..lines {
+        for column in 0..count {
             let (left, width) = self.spans[column];
             let node = cx.update_child(children[grips + column], self.grip(column, scale));
             cx.measure(node, Constraints::tight(grip, height));
@@ -332,7 +330,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
             own.width.round() as i32,
             own.height.round() as i32,
         );
-        self.across.place_thumb(cx, children[grips + lines], rail);
+        self.across.place_thumb(cx, children[grips + count], rail);
         own
     }
 
@@ -342,7 +340,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
         let thickness = cx.px(LINE).round() as i32;
         let shown = self.lines_shown.value() as f32;
         let color = cx.theme.palette.outline.faded(RULE_ALPHA * shown);
-        for (left, width) in &self.spans[..self.lines(self.spans.len())] {
+        for (left, width) in &self.spans {
             let x = bounds.x + (left + width - self.offset).round() as i32;
             painter.fill_rect(Rect::new(x, bounds.y, thickness, self.height as i32), color);
         }

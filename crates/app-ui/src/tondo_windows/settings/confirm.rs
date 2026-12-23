@@ -95,10 +95,10 @@ impl Confirmation {
     }
 }
 
-/// 一直在描述里：没在问时关着（关的时候框里照原样缩回去）。
+/// 一直在描述里：没在问时关着（关的时候框里照原样淡出去）。
 pub(super) fn confirm_dialog(asking: Option<&Confirmation>) -> Element<WindowsApp> {
     let Some((title, body, confirm, cancel, confirmed)) = asking.map(Confirmation::words) else {
-        return dialog(None).width(460.0).into();
+        return dialog(None).into();
     };
     let cancel = move |app: &mut WindowsApp| app.send(cancel.clone());
     let confirm_action = move |app: &mut WindowsApp| app.send(confirmed.clone());

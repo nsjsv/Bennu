@@ -248,40 +248,46 @@ struct Asking {
 
 impl App for Asking {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        let question = self
-            .file
-            .as_ref()
-            .map(|file| text(format!("删掉「{file}」？")).into());
-        column![dialog(question).on_dismiss(|app: &mut Asking| app.file = None)].into()
+        let Some(file) = &self.file else {
+            return column![dialog(None)].into();
+        };
+        let question = text(format!("删掉「{file}」？")).width(crate::fill());
+        column![dialog(Some(question.into()))
+            .width(560.0)
+            .on_dismiss(|app: &mut Asking| app.file = None)]
+        .into()
     }
 }
 
+/// 关上时应用只说没有了，卡片照原来的话、原来的宽淡出去，只往下退几个像素。
 #[test]
 fn a_closing_dialog_keeps_saying_what_it_asked_until_it_is_gone() {
     let mut harness = Harness::new(
         Asking {
             file: Some("报告.pdf".into()),
         },
-        300,
+        700,
         200,
     );
     harness.settle();
+    let question = |harness: &Harness<Asking>| {
+        let texts = harness.runtime.bounds_of::<crate::Text>(crate::MAIN_WINDOW);
+        texts.first().copied()
+    };
+    let open = question(&harness).expect("开着");
     press_in_asking(&mut harness, Key::Escape);
     assert_eq!(harness.runtime.app().file, None);
-    harness.frames(2);
-    assert_eq!(
-        harness
-            .runtime
-            .bounds_of::<crate::Text>(crate::MAIN_WINDOW)
-            .len(),
-        1,
-        "缩着的卡片里还是原来那句"
-    );
-    harness.settle();
-    assert!(harness
-        .runtime
-        .bounds_of::<crate::Text>(crate::MAIN_WINDOW)
-        .is_empty());
+    let mut last = open;
+    let mut frames = 0;
+    while let Some(now) = question(&harness) {
+        assert_eq!((now.x, now.width), (open.x, open.width));
+        assert_eq!(now.height, open.height);
+        assert!(now.y >= last.y, "{now:?}");
+        last = now;
+        frames += 1;
+        harness.frame();
+    }
+    assert!(frames > 3 && last.y > open.y);
 }
 
 fn press_in_asking(harness: &mut Harness<Asking>, key: Key) {

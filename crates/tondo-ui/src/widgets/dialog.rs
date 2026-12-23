@@ -113,7 +113,12 @@ impl<S: 'static> Widget<S> for Dialog<S> {
     }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Dialog<S> = newer(newer_widget);
-        let mut change = Change::layout_if(&self.width, &incoming.width);
+        let mut change = Change::NONE;
+        // 关上的描述里没有内容，也就没有它多宽：留着的那张卡片照原来的宽淡出去，不缩一下。
+        if incoming.open {
+            change |= Change::layout_if(&self.width, &incoming.width);
+            self.width = incoming.width;
+        }
         if incoming.open != self.open {
             if incoming.open {
                 self.appear.come();
@@ -124,7 +129,6 @@ impl<S: 'static> Widget<S> for Dialog<S> {
             change |= Change::ANIMATE | Change::LAYOUT;
         }
         self.open = incoming.open;
-        self.width = incoming.width;
         self.content = incoming.content;
         self.on_dismiss = incoming.on_dismiss;
         self.on_confirm = incoming.on_confirm;

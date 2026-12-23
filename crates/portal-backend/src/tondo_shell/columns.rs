@@ -25,7 +25,11 @@ const CHEVRON: f32 = 14.0;
 const INSET: f32 = 6.0;
 const LANE_INSET: f32 = 8.0;
 
-pub(super) fn columns(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
+pub(super) fn columns(
+    portal: window::Id,
+    session: &PickerSession,
+    under: f32,
+) -> Element<PortalShell> {
     let chain = session.columns_chain();
     let lanes = (0..chain.len())
         // 点了别的文件夹，这一栏换成它的：旧的留在原处淡掉。
@@ -34,6 +38,7 @@ pub(super) fn columns(portal: window::Id, session: &PickerSession) -> Element<Po
     let shares = vec![1.0 / VISIBLE_LANE_COUNT as f32; chain.len()];
     strip(lanes, VISIBLE_LANE_COUNT, shares)
         .reveal(session.columns_focused()..chain.len())
+        .slides_under(under)
         .into()
 }
 

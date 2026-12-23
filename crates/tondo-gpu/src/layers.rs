@@ -131,7 +131,7 @@ pub(crate) fn place_groups(steps: &[Step], bound: Rect, layer: (u32, u32)) -> Ve
     let mut allocator: Option<AtlasAllocator> = None;
     let mut round = 0;
     for (index, step) in steps.iter().enumerate() {
-        if let Some(Primitive::Blur { .. }) = step.primitive() {
+        if let Some(Primitive::Blur { .. } | Primitive::BlurAgain { .. }) = step.primitive() {
             round += usize::from(allocator.take().is_some());
             continue;
         }

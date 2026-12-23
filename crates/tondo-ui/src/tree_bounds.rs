@@ -58,6 +58,66 @@ struct Aloft {
 pub struct Repaint {
     pub blits: Vec<Blit>,
     pub regions: Damage,
+    /// 这些区域里唯一的那块玻璃，底下没变、画布上还留着糊好的：直接用，不用把它要读的一圈都重画。
+    pub kept_glass: Option<NodeId>,
+}
+
+/// 一块露着的毛玻璃（[`crate::Widget::backdrop`]）：玻璃盖着哪、要读哪，这一帧读的里面有没有变了的。
+pub(super) struct Glass {
+    pub(super) id: NodeId,
+    pub(super) pane: Rect,
+    pub(super) read: Rect,
+    changed: bool,
+}
+
+impl Glass {
+    /// 碰到哪儿就得重画它：读的变了是整个一圈，只是上面的变了是玻璃自己。
+    fn repainted_by(&self) -> Rect {
+        match self.changed {
+            true => self.read,
+            false => self.pane,
+        }
+    }
+
+    fn is_touched(&self, regions: &Damage) -> bool {
+        let area = self.repainted_by();
+        regions.rects().iter().any(|rect| rect.intersects(area))
+    }
+}
+
+/// 一帧里要重画的，和露着的玻璃读的变没变。
+struct Stale {
+    regions: Damage,
+    glasses: Vec<Glass>,
+}
+
+impl Stale {
+    /// `area` 要重画，变的是玻璃 `above` 上面的东西：别的玻璃读到它的得重新糊。
+    fn add(&mut self, area: Rect, above: Option<NodeId>) {
+        self.regions.add(area);
+        for glass in &mut self.glasses {
+            glass.changed |= above != Some(glass.id) && area.intersects(glass.read);
+        }
+    }
+
+    /// `area` 里的像素整块挪了。
+    fn shifted(&mut self, area: Rect) {
+        for glass in &mut self.glasses {
+            glass.changed |= area.intersects(glass.read);
+        }
+    }
+
+    /// 挪像素以前画上去的 `area`：原地要重画，被挪到滚动区里别处的那一份也要。
+    fn moved(&mut self, area: Rect, blits: &[Blit], above: Option<NodeId>) {
+        self.add(area, above);
+        for blit in blits {
+            let carried = area
+                .intersect(blit.area)
+                .translate(0, blit.dy)
+                .intersect(blit.area);
+            self.add(carried, above);
+        }
+    }
 }
 
 impl<S: 'static> Tree<S> {
@@ -116,6 +176,7 @@ impl<S: 'static> Tree<S> {
         let previous = std::mem::take(&mut self.popups);
         self.readers.clear();
         self.scrolls.clear();
+        self.slid_out.clear();
         self.morphs.aloft.clear();
         self.update_bounds(
             root,
@@ -297,6 +358,9 @@ impl<S: 'static> Tree<S> {
         if node.laid_over {
             self.morphs.stage = Some((id, clip));
         }
+        if self.widget(id).floats() {
+            self.float_over(id, bounds);
+        }
         if moved_along {
             // 原来露着的部分跟着像素挪到了新位置，新露出来的部分在露出的那一条里重画。
             let area = self.paint_area(id, scale);
@@ -310,7 +374,8 @@ impl<S: 'static> Tree<S> {
             let area = self.paint_area(id, scale);
             self.node_mut(id).painted = Some(area);
         }
-        if self.widget(id).backdrop(bounds, scale).is_some() {
+        let opaque = self.widget(id).floats() && !self.node(id).laid_over;
+        if !opaque && self.widget(id).backdrop(bounds, scale).is_some() {
             self.readers.push(id);
         }
         let overflow = self.widget(id).overflow();
@@ -319,7 +384,13 @@ impl<S: 'static> Tree<S> {
         }
         let inner_clip = match overflow {
             Overflow::Visible => clip,
-            Overflow::Clip | Overflow::Scroll => clip.intersect(bounds),
+            Overflow::Clip | Overflow::Scroll => {
+                let area = clip.intersect(self.widget(id).clip_area(bounds));
+                if !bounds.contains_rect(area) {
+                    self.slid_out.push((id, area));
+                }
+                area
+            }
         };
         let scrolling_clip = match overflow {
             Overflow::Scroll => inner_clip.intersect(self.widget(id).scroll_area(bounds)),
@@ -344,8 +415,16 @@ impl<S: 'static> Tree<S> {
             self.mark_dirty(id);
         }
         let mut extent = self.paint_area(id, scale);
-        for index in 0..self.node(id).children.len() {
+        // 照画的顺序（[`Tree::paint_order`]）：抬起来的在最后，那时已经知道底下挪了哪些像素、滑过来了什么。
+        let children = self.node(id).children.len();
+        for (lifted, index) in [false, true]
+            .into_iter()
+            .flat_map(|lifted| (0..children).map(move |index| (lifted, index)))
+        {
             let child = self.node(id).children[index];
+            if self.node(child).lifted != lifted {
+                continue;
+            }
             if self.layer(child).is_some() {
                 self.floating.push(child);
                 continue;
@@ -373,6 +452,18 @@ impl<S: 'static> Tree<S> {
         if let (Some(morph), Some(content)) = (morph, self.node(id).children.first()) {
             let drawn = self.node(*content).bounds;
             self.morphs.now.insert(morph.tag, drawn);
+        }
+    }
+
+    /// 浮着的面板（[`Widget::floats`]）底下滑过来了内容、都滑走了：毛玻璃和自己垫的底换过来，整块重画。
+    fn float_over(&mut self, id: NodeId, bounds: Rect) {
+        let over = self
+            .slid_out
+            .iter()
+            .any(|(_, area)| area.intersects(bounds));
+        if self.node(id).laid_over != over {
+            self.node_mut(id).laid_over = over;
+            self.mark_dirty(id);
         }
     }
 
@@ -482,24 +573,16 @@ impl<S: 'static> Tree<S> {
             .into_iter()
             .partition(|blit| blit.surface == surface);
         self.blits = others;
-        let mut regions = Damage::default();
-        // 挪像素以前画上去的：原地要重画，被挪到滚动区里别处的那一份也要。
-        let stale = |regions: &mut Damage, rect: Rect| {
-            regions.add(rect);
-            for blit in &blits {
-                regions.add(
-                    rect.intersect(blit.area)
-                        .translate(0, blit.dy)
-                        .intersect(blit.area),
-                );
-            }
+        let mut stale = Stale {
+            regions: Damage::default(),
+            glasses: self.glasses(surface, scale).collect(),
         };
-        let (removed, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.removed)
+        let (vacated, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.vacated)
             .into_iter()
-            .partition(|(on, _)| *on == surface);
-        self.removed = others;
-        for (_, rect) in removed {
-            stale(&mut regions, rect);
+            .partition(|vacated| vacated.surface == surface);
+        self.vacated = others;
+        for vacated in vacated {
+            stale.moved(vacated.area, &blits, vacated.above);
         }
         let (dirty, others): (Vec<NodeId>, Vec<NodeId>) = std::mem::take(&mut self.dirty)
             .into_iter()
@@ -507,28 +590,81 @@ impl<S: 'static> Tree<S> {
         self.dirty = others;
         for id in dirty {
             let area = self.paint_area(id, scale);
+            let above = self.glass_around(id);
             let node = self.node_mut(id);
             node.dirty = false;
             if let Some(previous) = node.painted.replace(area) {
-                stale(&mut regions, previous);
+                stale.moved(previous, &blits, above);
             }
-            regions.add(area);
+            stale.add(area, above);
         }
         for blit in &blits {
-            regions.add(blit.exposed());
+            stale.add(blit.exposed(), None);
+            stale.shifted(blit.area);
         }
-        let backdrops: Vec<(Rect, Rect)> = self
-            .readers
+        let Stale {
+            mut regions,
+            glasses,
+        } = stale;
+        let mut touched = glasses.iter().filter(|glass| glass.is_touched(&regions));
+        let kept_glass = match (touched.next(), touched.next()) {
+            (Some(glass), None) if !glass.changed && surface == Surface::Window => {
+                self.kept_glass.filter(|kept| *kept == glass.id)
+            }
+            _ => None,
+        };
+        if kept_glass.is_none() {
+            let backdrops: Vec<(Rect, Rect)> = glasses
+                .iter()
+                .map(|glass| (glass.repainted_by(), glass.read))
+                .collect();
+            regions.absorb(&backdrops);
+            if surface == Surface::Window {
+                let blurred = glasses.iter().filter(|glass| glass.is_touched(&regions));
+                self.remember_glass(&blurred.map(|glass| glass.id).collect::<Vec<_>>());
+            }
+        }
+        Repaint {
+            blits,
+            regions,
+            kept_glass,
+        }
+    }
+
+    /// `surface` 面上露着的玻璃。
+    pub(super) fn glasses(&self, surface: Surface, scale: f32) -> impl Iterator<Item = Glass> + '_ {
+        self.readers
             .iter()
-            .filter(|id| self.contains(**id) && self.surface(**id) == surface)
-            .filter_map(|id| {
+            .filter(move |id| self.contains(**id) && self.surface(**id) == surface)
+            .filter_map(move |id| {
                 let node = self.node(*id);
-                let (glass, region) = self.widget(*id).backdrop(node.bounds, scale)?;
-                Some((glass, region.intersect(node.clip)))
+                let (pane, read) = self.widget(*id).backdrop(node.bounds, scale)?;
+                let (pane, read) = (pane.intersect(node.clip), read.intersect(node.clip));
+                (!pane.is_empty()).then_some(Glass {
+                    id: *id,
+                    pane,
+                    read,
+                    changed: false,
+                })
             })
-            .collect();
-        regions.absorb(&backdrops);
-        Repaint { blits, regions }
+    }
+
+    /// 窗口的画布上刚糊了 `blurred` 这几块：画布只留最近的那一份，好几块时分不清是哪一块。
+    fn remember_glass(&mut self, blurred: &[NodeId]) {
+        self.kept_glass = match blurred {
+            [] => self.kept_glass,
+            [only] => Some(*only),
+            _ => None,
+        };
+    }
+
+    /// `id` 在哪块玻璃上面：它变了，玻璃底下的没变。玻璃自己变了（挪了、换了颜色）不算。
+    pub(super) fn glass_around(&self, id: NodeId) -> Option<NodeId> {
+        if self.readers.is_empty() {
+            return None;
+        }
+        std::iter::successors(self.parent(id), |at| self.parent(*at))
+            .find(|around| self.readers.contains(around))
     }
 
     /// 删掉的节点、收起的弹出面上还记着的要重画的丢掉：它们的面已经没了，不会再来取。
@@ -545,10 +681,10 @@ impl<S: 'static> Tree<S> {
             .into_iter()
             .filter(|id| self.stored(*id) && alive(self, self.surface(*id)))
             .collect();
-        let removed = std::mem::take(&mut self.removed);
-        self.removed = removed
+        let vacated = std::mem::take(&mut self.vacated);
+        self.vacated = vacated
             .into_iter()
-            .filter(|(surface, _)| alive(self, *surface))
+            .filter(|vacated| alive(self, vacated.surface))
             .collect();
         let blits = std::mem::take(&mut self.blits);
         self.blits = blits
@@ -560,8 +696,13 @@ impl<S: 'static> Tree<S> {
     /// `surface` 整面重画：上面的节点都按这次的范围记下，要重画的都清掉。
     pub fn mark_painted(&mut self, surface: Surface) {
         let scale = self.surface_scale(surface);
+        if surface == Surface::Window {
+            let blurred: Vec<NodeId> = self.glasses(surface, scale).map(|glass| glass.id).collect();
+            self.kept_glass = None;
+            self.remember_glass(&blurred);
+        }
         self.forget_gone_surfaces();
-        self.removed.retain(|(on, _)| *on != surface);
+        self.vacated.retain(|vacated| vacated.surface != surface);
         self.blits.retain(|blit| blit.surface != surface);
         let dirty = std::mem::take(&mut self.dirty);
         self.dirty = dirty
@@ -588,8 +729,12 @@ impl<S: 'static> Tree<S> {
 
     pub(super) fn paint_area(&self, id: NodeId, scale: f32) -> Rect {
         let node = self.node(id);
-        let reach = (self.widget(id).reach() * scale).ceil() as i32;
-        node.bounds.inset(-reach).intersect(node.clip)
+        let widget = self.widget(id);
+        let reach = (widget.reach() * scale).ceil() as i32;
+        widget
+            .clip_area(node.bounds)
+            .inset(-reach)
+            .intersect(node.clip)
     }
 }
 

@@ -1,7 +1,8 @@
 //! 排布用的控件：横排、竖排、叠放、折行、瀑布流、容器、留白。
 
-use tondo::Painter;
+use tondo::{Painter, Rect};
 
+use super::glass;
 use crate::element::Element;
 use crate::theme::{Corner, Tone};
 use crate::tree::NodeId;
@@ -516,6 +517,15 @@ impl<S: 'static> Widget<S> for ContainerWidget {
         self.props.background
     }
 
+    fn floats(&self) -> bool {
+        self.props.background == Some(Tone::Rail)
+    }
+
+    fn backdrop(&self, bounds: Rect, scale: f32) -> Option<(Rect, Rect)> {
+        (self.props.background == Some(Tone::Rail))
+            .then(|| (bounds, glass::read_area(bounds, scale)))
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let radius = cx.corner(self.props.corner);
         if let Some(sigma) = self.props.shadow {
@@ -531,6 +541,10 @@ impl<S: 'static> Widget<S> for ContainerWidget {
         if let Some(tone) = self.props.background {
             match tone {
                 Tone::Sheet => painter.clear(cx.bounds, cx.grounds.sheet),
+                Tone::Rail if cx.laid_over => {
+                    let frost = glass::frost(cx.grounds.rail, cx.grounds.sheet, cx.scale);
+                    cx.lay_glass(painter, radius, frost);
+                }
                 Tone::Rail => painter.replace_rounded_rect(cx.bounds, radius, cx.grounds.rail),
                 tone => painter.fill_rounded_rect(cx.bounds, radius, cx.theme.palette.tone(tone)),
             }

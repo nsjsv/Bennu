@@ -21,6 +21,7 @@ use super::files::{
     pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
 };
 use super::menu::with_file_menu;
+use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::placed_items::{PlacedItem, PlacedItems};
 use crate::app::FileBrowser;
@@ -85,6 +86,7 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
         .collect();
     strip(parts, browser.user_config().visible_column_count, shares)
         .reveal(focused..directories.len())
+        .slides_under(room_under_rail(shell, pane_id))
         .rest(beside_columns(pane.id, &directories[0]))
         .on_resize(|shell: &mut MainShell, column, share| {
             shell.dispatch(Message::ColumnShareDragged(column, share));

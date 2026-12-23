@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use bennu_theme::window_controls::SidebarStyle;
 use bennu_ui_types::{Point, Rectangle};
 
 use super::FileBrowser;
@@ -180,6 +181,22 @@ impl FileBrowser {
             y: top,
             width: self.split_content_width(),
             height: self.main_window_height - top - self.bottom_drawer_height(),
+        }
+    }
+
+    /// 窗格左边有多宽一段在悬浮的侧栏底下：横着滚的内容从那里滑过去。只有最左边的窗格挨着侧栏。
+    pub(crate) fn pane_room_under_sidebar(&self, pane_id: BrowserPaneId) -> f32 {
+        let beside_sidebar = match self.pane_layout {
+            BrowserPaneLayout::Split {
+                axis: SplitAxis::Horizontal,
+                first,
+                ..
+            } => pane_id == first,
+            BrowserPaneLayout::Single { .. } | BrowserPaneLayout::Split { .. } => true,
+        };
+        match self.user_config.sidebar_style {
+            SidebarStyle::Floating if beside_sidebar => self.sidebar_layout_width(),
+            SidebarStyle::Floating | SidebarStyle::Embedded => 0.0,
         }
     }
 

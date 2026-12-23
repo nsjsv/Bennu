@@ -232,30 +232,44 @@ fn flexible_space_mark(shell: &MainShell) -> Element<MainShell> {
     .into()
 }
 
-/// 侧栏、文件区上面的那一层：编辑时压暗、点了没反应，文件区那一块中间放面板。不编辑时是空的，一直在描述里：
-/// 下面的列表、侧栏不因为它来去重建（滚动位置、焦点都还在）。
-pub(super) fn covered(
+/// 侧栏（圆角 `corner`）上面的那一层：编辑时压暗、点了没反应。
+pub(super) fn dimmed_rail(
     shell: &MainShell,
-    content: Element<MainShell>,
-    panel: bool,
+    rail: Element<MainShell>,
+    corner: Corner,
 ) -> Element<MainShell> {
-    let cover: Element<MainShell> = match &shell.browser.toolbar_editing {
-        Some(editing) => {
-            let mut parts = vec![container(space(fill(), fill()))
-                .background(Tone::Scrim)
-                .into()];
-            if panel {
-                parts.push(
-                    container(palette(shell, editing))
-                        .center()
-                        .padding(16.0)
-                        .width(fill())
-                        .height(fill())
-                        .into(),
-                );
-            }
-            layers(parts).width(fill()).height(fill()).into()
-        }
+    let editing = shell.browser.toolbar_editing.as_ref();
+    covered(rail, editing.map(|_| vec![scrim(corner)]))
+}
+
+/// 文件区上面的那一层：编辑时压暗、点了没反应，中间放面板。
+pub(super) fn with_palette(shell: &MainShell, files: Element<MainShell>) -> Element<MainShell> {
+    let editing = shell.browser.toolbar_editing.as_ref();
+    let cover = editing.map(|editing| {
+        let palette = container(palette(shell, editing))
+            .center()
+            .padding(16.0)
+            .width(fill())
+            .height(fill());
+        vec![scrim(Corner::Square), palette.into()]
+    });
+    covered(files, cover)
+}
+
+fn scrim(corner: Corner) -> Element<MainShell> {
+    container(space(fill(), fill()))
+        .background(Tone::Scrim)
+        .corner(corner)
+        .into()
+}
+
+/// `cover` 没有时也占着一层，一直在描述里：下面的列表、侧栏不因为它来去重建（滚动位置、焦点都还在）。
+fn covered(
+    content: Element<MainShell>,
+    cover: Option<Vec<Element<MainShell>>>,
+) -> Element<MainShell> {
+    let cover = match cover {
+        Some(parts) => layers(parts).width(fill()).height(fill()).into(),
         None => space(0, 0).into(),
     };
     layers(vec![content, cover])

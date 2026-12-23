@@ -21,6 +21,7 @@ use tondo_ui::{
 use super::entry_items::{of_entries, pane_shown};
 use super::menu::with_file_menu;
 use super::search_rows;
+use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
@@ -64,7 +65,9 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
         BrowserViewMode::Columns => return super::columns::columns(shell, pane),
         BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane),
-        BrowserViewMode::List => detail_list(browser, pane),
+        BrowserViewMode::List => {
+            detail_list(browser, pane).slides_under(room_under_rail(shell, pane))
+        }
     };
     let list = match tab.location.search() {
         Some(search) => list.from_top((search.session_id(), search.results_generation())),

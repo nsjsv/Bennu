@@ -69,18 +69,23 @@ impl<A: App> Pane<A> {
             |look: Option<crate::glow::Look>| look.map(|look| look.areas()).unwrap_or_default();
         if look != self.painted_glow {
             for area in areas(self.painted_glow).into_iter().chain(areas(look)) {
-                self.tree.repaint_area(Surface::Window, area);
+                self.tree.repaint_glow(area);
             }
         } else {
             // 垫在滚动区里的那部分被内容带着挪走了：它不跟着内容走，原地重画。
             for area in areas(look) {
                 if self.tree.shifts_pixels_in(Surface::Window, area) {
-                    self.tree.repaint_area(Surface::Window, area);
+                    self.tree.repaint_glow(area);
                 }
             }
         }
         self.painted_glow = look;
-        common.shared.underglow = Underglow::Window(look);
+        common.shared.window_glow = look;
+        let panel = self.tree.floating_panel();
+        common.shared.underglow = Underglow::Window(look.map(|look| match panel {
+            Some(panel) => look.clipped(|clip| self.tree.beside_panel(panel, clip)),
+            None => look,
+        }));
     }
 }
 

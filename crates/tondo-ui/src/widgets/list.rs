@@ -15,10 +15,9 @@ pub use weave::Unfolded;
 
 use super::menu_item::MenuItem;
 use super::press::Clicks;
-use super::scroller::{Scroller, GUTTER};
+use super::scroller::{slid_out, Scroller, GUTTER};
 use crate::element::{Element, Key};
 use crate::selection::Selection;
-use crate::theme::Corner;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx,
@@ -188,6 +187,9 @@ pub struct List<S: 'static> {
     cell_pixels: f64,
     /// 分组的索引栏（[`rail`]）。
     rail: rail::Rail,
+    /// 横着滚过去的能滑到左边多远（逻辑像素，[`List::slides_under`]）；上次排版滑过去了多宽（物理像素）。
+    under: f32,
+    slid: i32,
 }
 
 /// `count` 行、每行 `row_height` 逻辑像素高的列表，第 `index` 行由 `row` 生成。只生成看得见的
@@ -295,6 +297,8 @@ fn collection<S: 'static>(
         has_focus: false,
         cell_pixels: 0.0,
         rail: rail::Rail::default(),
+        under: 0.0,
+        slid: 0,
     }
 }
 
@@ -310,6 +314,13 @@ impl<S: 'static> List<S> {
     ) -> Self {
         self.item_order = Some(Order::new(key_of, position_of));
         self.order = self.item_order.clone();
+        self
+    }
+
+    /// 左边 `width` 宽（逻辑像素）的地方浮着一块面板（[`crate::Split::floating`]）：横着滚过去的从它底下滑过去，不在
+    /// 这里切断。
+    pub fn slides_under(mut self, width: f32) -> Self {
+        self.under = width;
         self
     }
 
@@ -452,7 +463,9 @@ impl<S: 'static> Widget<S> for List<S> {
             &incoming.groups,
         );
         let mut change = Change::layout_if(&sizing, &incoming_sizing)
-            | Change::layout_if(&self.rail.labels, &incoming.rail.labels);
+            | Change::layout_if(&self.rail.labels, &incoming.rail.labels)
+            | Change::layout_if(&self.under, &incoming.under);
+        self.under = incoming.under;
         // 描述里换了显示方式：条目从原来的地方走过去（只是宽度变了不算，见 [`motion`]）。
         let style = (
             self.cell_width,
@@ -690,6 +703,7 @@ impl<S: 'static> Widget<S> for List<S> {
             ),
             Rows::Items(_) => 0,
         };
+        self.slid = (across as f32).min((self.under * scale).round()) as i32;
         if let Rearrangement::Folded(fold) = rearrangement {
             self.show_unfolded(fold, f64::from(visible));
         } else if self.motion.is_settled() {
@@ -817,11 +831,16 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        cx.lay_ground(painter);
+        let area = self.clip_area(cx.bounds);
+        cx.lay_ground(painter, area);
         self.paint_stripes(painter, cx);
         self.paint_bands(painter, cx);
-        cx.paint_glow(painter, Corner::Square);
+        cx.paint_glow_in(painter, area);
         self.paint_gap(painter, cx);
+    }
+
+    fn clip_area(&self, bounds: Rect) -> Rect {
+        slid_out(bounds, self.slid)
     }
 
     fn overflow(&self) -> Overflow {
@@ -833,11 +852,12 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn scroll_area(&self, bounds: Rect) -> Rect {
+        let whole = self.clip_area(bounds);
         let area = Rect::from_edges(
-            bounds.x,
-            bounds.y + self.covered,
-            bounds.right(),
-            bounds.bottom(),
+            whole.x,
+            whole.y + self.covered,
+            whole.right(),
+            whole.bottom(),
         );
         let area = self.scroller.beside_gutter(area, bounds);
         match &self.rows {

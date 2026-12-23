@@ -183,7 +183,6 @@ fn a_floating_rail_is_more_see_through_than_the_sheet_it_floats_on() {
                 .background(Tone::Rail)
                 .corner(Corner::Panel)
                 .padding(10.0)
-                .shadow(8.0)
                 .width(fill())
                 .height(fill());
             container(rail)

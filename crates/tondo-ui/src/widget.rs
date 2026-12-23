@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::{
-    accesskit, Axis, Color, DragOrigin, Dropped, ImeInput, KeyInput, Modifiers, Painter,
+    accesskit, Axis, Color, DragOrigin, Dropped, Frost, ImeInput, KeyInput, Modifiers, Painter,
     PointerButton, PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
 };
 
@@ -395,6 +395,18 @@ pub trait Widget<S: 'static>: AsAny {
         Overflow::Visible
     }
 
+    /// [`Overflow::Clip`]、[`Overflow::Scroll`] 的控件把子控件裁到哪（物理像素，`bounds` 是自己的范围）。内容能从旁边
+    /// 浮着的面板底下滑过去的（[`crate::Strip::slides_under`]），滑出去的那一截也在里面：照样画，也照样点得到。
+    fn clip_area(&self, bounds: Rect) -> Rect {
+        bounds
+    }
+
+    /// 浮在旁边的内容上面的面板（悬浮的侧栏）。有内容滑到它底下（[`Widget::clip_area`]）时它是毛玻璃：读底下的像素
+    /// （[`Widget::backdrop`]），里面的滚动区不清底；没有时自己垫底，和别的控件一样省着画。
+    fn floats(&self) -> bool {
+        false
+    }
+
     /// [`Overflow::Scroll`] 的控件里跟着滚的那一块（物理像素，`bounds` 是自己的范围）：滚动时
     /// 框架只挪这一块的像素，跟着滚的子控件也裁到这里面。钉在上面不滚的列头不在里面，滚的时候
     /// 不用重画，滚上去的行也不会画到它底下。
@@ -616,6 +628,10 @@ pub struct Shared {
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
     /// 正在画的地方归不归窗口那一块悬停底管，它这一帧什么样。
     pub(crate) underglow: Underglow,
+    /// 窗口那一块悬停底这一帧什么样，不管正画着哪里。
+    pub(crate) window_glow: Option<Look>,
+    /// 这次重画里底下没变的那块玻璃：用画布上糊好的那一份（[`Tree::take_damage`]）。
+    pub(crate) kept_glass: Option<NodeId>,
     /// 拖进这个窗口来的东西是谁拖的（[`LayoutCx::incoming_drag`]）。
     pub(crate) incoming_drag: Option<tondo::DragOrigin>,
 }
@@ -899,6 +915,8 @@ pub struct PaintCx<'a> {
     /// 这个控件的范围（物理像素，已对齐到整像素）。
     pub bounds: Rect,
     pub(crate) underglow: Underglow,
+    /// 它是玻璃，画布上糊好的那一份还能用。
+    pub(crate) keeps_glass: bool,
 }
 
 impl PaintCx<'_> {
@@ -906,11 +924,19 @@ impl PaintCx<'_> {
         logical * self.scale
     }
 
-    /// [`Overflow::Scroll`] 的控件先把自己清成垫着的底，重画就能从它画起，不画它后面的。盖在正在淡掉的旧内容上面时
-    /// 不清（[`LayoutCx::lay_over`]）：后面的还要露着。
-    pub(crate) fn lay_ground(&self, painter: &mut Painter) {
+    /// [`Overflow::Scroll`] 的控件先把自己（`area`）清成垫着的底，重画就能从它画起，不画它后面的。底下还露着别的
+    /// （正在淡掉的旧内容，[`LayoutCx::lay_over`]；滑到悬浮的侧栏底下的）时不清。
+    pub(crate) fn lay_ground(&self, painter: &mut Painter, area: Rect) {
         if !self.laid_over {
-            painter.clear(self.bounds, self.ground);
+            painter.clear(area, self.ground);
+        }
+    }
+
+    /// 自己的范围（圆角 `radius`，物理像素）是一块玻璃 `frost`：底下的变了才重新糊。
+    pub(crate) fn lay_glass(&self, painter: &mut Painter, radius: f32, frost: Frost) {
+        match self.keeps_glass {
+            true => painter.blur_again(self.bounds, radius, frost),
+            false => painter.blur_behind(self.bounds, radius, frost),
         }
     }
 
@@ -939,6 +965,13 @@ impl PaintCx<'_> {
             painter.rounded(self.bounds, self.corner(corner), |painter| {
                 look.paint(painter, self.bounds, self.theme, 1.0);
             });
+        }
+    }
+
+    /// 同 [`Self::paint_glow`]，底是方的一块 `area`。
+    pub(crate) fn paint_glow_in(&self, painter: &mut Painter, area: Rect) {
+        if let Underglow::Window(Some(look)) = self.underglow {
+            look.paint(painter, area, self.theme, 1.0);
         }
     }
 }

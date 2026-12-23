@@ -127,6 +127,14 @@ pub enum Primitive<'a> {
         tint: [u8; 4],
         keep: u8,
     },
+    /// 同一块画布上最近糊好的那一份再盖一次（最后放大、盖回去那一步），底下的不用重新读。样子和那次的
+    /// [`Primitive::Blur`] 一样。
+    BlurAgain {
+        rect: Rect,
+        shape: Shape,
+        tint: [u8; 4],
+        keep: u8,
+    },
 }
 
 /// 覆盖率蒙版是哪个：存起来的图标（画的人给的键）或者某个字形。
@@ -316,6 +324,19 @@ impl Step {
                     rect: *rect,
                     shape: RoundedShape::new(*rect, *corner, 0.0).view(),
                     plan: BlurPlan::new(frost.sigma),
+                    tint,
+                    keep,
+                }
+            }
+            Command::BlurAgain {
+                rect,
+                corner,
+                frost,
+            } => {
+                let (tint, keep) = frost.wash();
+                Primitive::BlurAgain {
+                    rect: *rect,
+                    shape: RoundedShape::new(*rect, *corner, 0.0).view(),
                     tint,
                     keep,
                 }

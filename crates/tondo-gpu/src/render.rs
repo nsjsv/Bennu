@@ -2,7 +2,7 @@
 //! 写进缓冲区、一次交上去。几个窗口的画布共用一个（管线、图集、图片纹理都只有一份）。
 
 use bytemuck::Pod;
-use tondo::{Color, MaskKey, Primitive, Rect, Step};
+use tondo::{BlurPlan, Color, MaskKey, Primitive, Rect, Shape, Step};
 
 use crate::atlas::Atlas;
 use crate::blur::BlurPipeline;
@@ -310,24 +310,45 @@ impl Renderer {
                     tint,
                     keep,
                 }) => {
-                    // 组里的读不到组外面画好的，不画（和 CPU 路一样）。
-                    let Target::Canvas(_) = target else {
-                        continue;
-                    };
-                    let blurs = &mut frame.blurs;
-                    let planned = (rect, shape, plan);
-                    let wash = (tint, keep);
-                    if let Some(work) =
-                        self.blur
-                            .plan(&self.device, blurs, canvas, planned, wash, clip)
-                    {
-                        frame.end();
-                        frame.work.push(Work::Blur(Box::new(work)));
-                        frame.begin(target.view().clone(), target.viewport());
-                    }
+                    let planned = (rect, shape, Some(plan));
+                    self.blur_canvas(frame, target, canvas, planned, (tint, keep), clip);
+                }
+                Some(Primitive::BlurAgain {
+                    rect,
+                    shape,
+                    tint,
+                    keep,
+                }) => {
+                    let planned = (rect, shape, None);
+                    self.blur_canvas(frame, target, canvas, planned, (tint, keep), clip);
                 }
                 None => {}
             }
+        }
+    }
+
+    /// 排一次背景模糊（[`BlurPipeline::plan`]）：正在画的那一段先停下，它做完接着画。组里的读不到组外面画好的，不画
+    /// （和 CPU 路一样）。
+    fn blur_canvas(
+        &mut self,
+        frame: &mut Frame,
+        target: &Target<'_>,
+        canvas: &CanvasTextures,
+        planned: (Rect, Shape, Option<BlurPlan>),
+        wash: ([u8; 4], u8),
+        clip: Rect,
+    ) {
+        let Target::Canvas(_) = target else {
+            return;
+        };
+        let blurs = &mut frame.blurs;
+        let work = self
+            .blur
+            .plan(&self.device, blurs, canvas, planned, wash, clip);
+        if let Some(work) = work {
+            frame.end();
+            frame.work.push(Work::Blur(Box::new(work)));
+            frame.begin(target.view().clone(), target.viewport());
         }
     }
 

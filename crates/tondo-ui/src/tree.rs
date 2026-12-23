@@ -87,7 +87,8 @@ struct Node<S: 'static> {
     cut: i32,
     /// 在兄弟们上面画（拖着的那一行），点也先点到它。
     lifted: bool,
-    /// 画在换走的内容上面、自己不垫底（[`Tree::lay_over`]）。
+    /// 底下还露着别的、自己不垫底：画在换走的内容上面（[`Tree::lay_over`]），或者有内容滑到它底下
+    /// （[`Widget::floats`]）。
     laid_over: bool,
     /// 正从别处飞过来的 [`crate::morph`]：不和兄弟一起画，等那一块（[`Tree::lay_over`]）别的都画完了画在最上面。
     aloft: bool,
@@ -107,6 +108,14 @@ struct Node<S: 'static> {
     popup_scale: Option<f32>,
 }
 
+/// 没有节点标着、要用底下的东西重画的一块。
+struct Vacated {
+    surface: Surface,
+    area: Rect,
+    /// 变的是哪块玻璃上面的东西（玻璃底下的没变）；说不准的当底下也变了。
+    above: Option<NodeId>,
+}
+
 pub struct Tree<S: 'static> {
     nodes: Vec<Option<Node<S>>>,
     generations: Vec<u32>,
@@ -118,7 +127,7 @@ pub struct Tree<S: 'static> {
     /// 一直在动、现在看不见的（[`Animation::ambient`]）：排版后露出来了再接着推。
     out_of_sight: Vec<NodeId>,
     /// 删掉的节点上次画的范围、窗口的悬停底走过的地方：那里要用底下的东西重画。
-    removed: Vec<(Surface, Rect)>,
+    vacated: Vec<Vacated>,
     /// 这一帧排版定下的平移。
     blits: Vec<Blit>,
     /// 窗口的范围（物理像素）：浮层按它摆、裁。
@@ -131,8 +140,12 @@ pub struct Tree<S: 'static> {
     popups: Vec<PopupPlacement>,
     /// 读底下像素的节点（毛玻璃）。
     readers: Vec<NodeId>,
+    /// 窗口的画布上最近糊的是哪块玻璃：它底下没变时直接再用（[`tondo::Painter::blur_again`]）。
+    kept_glass: Option<NodeId>,
     /// 滚动区：画自己时把整个范围清掉，压在底下的不用画。
     scrolls: Vec<NodeId>,
+    /// 内容正滑出自己的范围的（[`Widget::clip_area`]），连同滑出去以后的那一块。
+    slid_out: Vec<(NodeId, Rect)>,
     /// 控件要焦点、交焦点的请求，按先后。
     focus_requests: Vec<(NodeId, bool)>,
     /// 要露出自己里面一块的控件，排完版以后处理。
@@ -154,7 +167,8 @@ impl<S: 'static> Default for Tree<S> {
             dirty: Vec::new(),
             animating: Vec::new(),
             out_of_sight: Vec::new(),
-            removed: Vec::new(),
+            vacated: Vec::new(),
+            kept_glass: None,
             blits: Vec::new(),
             window: Rect::default(),
             window_scale: 1.0,
@@ -162,6 +176,7 @@ impl<S: 'static> Default for Tree<S> {
             popups: Vec::new(),
             readers: Vec::new(),
             scrolls: Vec::new(),
+            slid_out: Vec::new(),
             focus_requests: Vec::new(),
             reveal_requests: Vec::new(),
             access_changed: false,
@@ -350,7 +365,7 @@ impl<S: 'static> Tree<S> {
     }
 
     pub fn has_damage(&self) -> bool {
-        !self.dirty.is_empty() || !self.removed.is_empty()
+        !self.dirty.is_empty() || !self.vacated.is_empty()
     }
 
     /// 推进所有在动的节点，看得出变化的标记重画，停了的不再推。返回停下以后要过多久叫醒的。
@@ -373,7 +388,7 @@ impl<S: 'static> Tree<S> {
                 let area = area
                     .translate(node.bounds.x, node.bounds.y)
                     .intersect(node.clip);
-                self.repaint_area(node.surface, area);
+                self.repaint_area(node.surface, area, self.glass_around(id));
             }
             if let Some(delay) = step.wake {
                 wakes.push((id, delay));
@@ -537,7 +552,7 @@ impl<S: 'static> Tree<S> {
         self.node_mut(id).laid_over = over;
     }
 
-    /// 在画在旧内容上面的那一块里（[`Self::lay_over`]）：底下还露着别的，不能从它画起，也不能整块挪它的像素。
+    /// 在底下还露着别的那一块里（[`Node::laid_over`]）：不能从它画起，也不能整块挪它的像素。
     pub(super) fn is_laid_over(&self, id: NodeId) -> bool {
         self.path_to(id)
             .iter()
@@ -619,7 +634,8 @@ impl<S: 'static> Tree<S> {
 
     fn hit_node(&self, id: NodeId, x: f64, y: f64, path: &mut Vec<NodeId>) -> bool {
         let node = self.node(id);
-        if node.inert || !node.bounds.contains(x, y) || self.widget(id).passes_pointer() {
+        let reached = node.bounds.contains(x, y) || self.slid_out_at(id, x, y);
+        if node.inert || !reached || self.widget(id).passes_pointer() {
             return false;
         }
         path.push(id);
@@ -629,6 +645,13 @@ impl<S: 'static> Tree<S> {
             }
         }
         true
+    }
+
+    /// 这一点上露着的是 `id` 里滑到外面去的内容（[`Widget::clip_area`]）。
+    fn slid_out_at(&self, id: NodeId, x: f64, y: f64) -> bool {
+        self.slid_out
+            .iter()
+            .any(|(from, area)| area.contains(x, y) && self.is_within(*from, id))
     }
 
     /// 按树的顺序列出能拿焦点的节点（Tab 换焦点用）；对话框开着时只列它里面的。退场中的不列。

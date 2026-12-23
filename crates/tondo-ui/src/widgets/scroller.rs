@@ -19,6 +19,12 @@ use crate::theme::{Palette, Theme};
 use crate::units::{Constraints, Extent};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Status, Widget};
 
+/// 横着滚的控件，有 `slid` 宽（物理像素）滚过去的内容滑到了左边浮着的面板底下：内容一共露在哪
+/// （[`Widget::clip_area`]）。
+pub(crate) fn slid_out(bounds: Rect, slid: i32) -> Rect {
+    Rect::from_edges(bounds.x - slid, bounds.y, bounds.right(), bounds.bottom())
+}
+
 /// 离上下边这么近（逻辑像素）就开始自动滚（拉框、拖着选字）：窗口占满屏时指针出不去，得在里面留一条。
 const SCROLL_ZONE: f64 = 32.0;
 /// 自动滚的速度：每伸进去（或伸出去）1 逻辑像素，每秒滚这么多逻辑像素。

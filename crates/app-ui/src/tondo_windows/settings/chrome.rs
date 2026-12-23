@@ -1,10 +1,10 @@
 //! 设置窗口的架子：左边分类栏（两种样子见 [`bennu_tondo::rail`]），右边一张纸，顶上浮着分类名那一条。
 
 use bennu_theme::icons::IconSymbol;
-use bennu_tondo::rail::{rail, rail_margin};
+use bennu_tondo::rail::{beside_rail, rail_margin};
 use tondo_ui::{
     container, drag_window, icon_button, nav, pages, row, scroll, text, Align, Edges, Element,
-    TextSize, Tone,
+    TextSize,
 };
 
 use super::snapshot::{Page, SettingsSnapshot};
@@ -69,18 +69,13 @@ impl SettingsSnapshot {
         // 换了一页是新的一块：上一页滚到的位置不带到这一页。
         let body = self.page.view(app).key(std::mem::discriminant(&self.page));
         // 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（`pages`），切分类直接换。
-        let sheet = container(pages(usize::from(self.subpage.is_some()), body))
-            .background(Tone::Sheet)
-            .width(tondo_ui::fill())
-            .height(tondo_ui::fill());
+        let sheet = pages(usize::from(self.subpage.is_some()), body);
         let style = app.snapshot.sidebar_style;
         let margins = 2.0 * rail_margin(style);
-        let rail = container(rail(style, self.rail_content(app, HEADER_HEIGHT - margins)))
-            .width(RAIL_WIDTH + margins)
-            .height(tondo_ui::fill());
+        let rail = self.rail_content(app, HEADER_HEIGHT - margins);
         tondo_ui::column![
             super::confirm::confirm_dialog(self.confirming.as_ref()),
-            row![rail, sheet],
+            beside_rail(style, rail, sheet.into()).at(RAIL_WIDTH + margins),
         ]
         .into()
     }

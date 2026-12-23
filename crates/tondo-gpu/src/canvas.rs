@@ -1,7 +1,8 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tondo::{PaintTarget, Painting, Rasterizer, Recorder, Rect, Step};
 
+use crate::blur::Glass;
 use crate::GpuContext;
 
 /// 画布像素的格式：和 CPU 画布（[`tondo::Canvas`]）一样的字节顺序、预乘、按 sRGB 的数值混（不在线性空间
@@ -30,6 +31,8 @@ pub(crate) struct CanvasTextures {
     pub(crate) texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
     pub(crate) scratch: wgpu::Texture,
+    /// 这块画布上最近糊好的那一份（[`tondo::Painter::blur_again`]），还没糊过是 `None`。
+    pub(crate) glass: Arc<Mutex<Option<Glass>>>,
 }
 
 impl GpuCanvas {
@@ -184,6 +187,7 @@ impl CanvasTextures {
             view: canvas.create_view(&Default::default()),
             texture: canvas,
             scratch: texture("tondo scratch"),
+            glass: Arc::default(),
         }
     }
 }

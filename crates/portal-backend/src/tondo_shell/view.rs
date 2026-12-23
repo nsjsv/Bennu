@@ -1,13 +1,13 @@
 //! 一个选择窗：左边侧栏（顶上写对话框标题，左边的窗口按钮），右边内容区（顶栏、文件区、确认栏）。侧栏和内容区
 //! 之间的缝拖宽侧栏；侧栏的两种样子（嵌入、悬浮）见 [`bennu_tondo::rail`]。
 
-use bennu_theme::window_controls::WindowControlSide;
-use bennu_tondo::rail::{rail, rail_margin};
+use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
+use bennu_tondo::rail::{beside_rail, rail_margin};
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
-    column, container, drag_window, fill, paragraph, row, space, split, text, Align, Axis, Corner,
-    Edges, Element, TextSize, Tone, WindowId,
+    column, container, drag_window, fill, paragraph, row, space, text, Align, Corner, Edges,
+    Element, TextSize, Tone, WindowId,
 };
 
 use super::toolbar::{toolbar, window_controls, HEADER_HEIGHT};
@@ -29,34 +29,35 @@ pub(super) fn picker_window(
         return space(0, 0).into();
     };
     let state = shell.windows.state(window);
-    let sheet = container(column![
+    let style = shell.daemon.look.sidebar_style;
+    let margins = 2.0 * rail_margin(style);
+    let edge = session.sidebar_width() + margins;
+    // 横着滚的内容能从悬浮的侧栏底下滑过去多宽。
+    let under = match style {
+        SidebarStyle::Embedded => 0.0,
+        SidebarStyle::Floating => edge,
+    };
+    let sheet = column![
         toolbar(shell, portal, session, state),
         container(
             super::phone_receive::panel(shell, portal, session)
-                .unwrap_or_else(|| files::files(portal, session))
+                .unwrap_or_else(|| files::files(portal, session, under))
         )
         .width(fill())
         .height(fill()),
         footer::footer(shell, portal, session),
-    ])
-    .background(Tone::Sheet)
+    ]
     .width(fill())
     .height(fill());
     let sheet = dropped_files(portal, sheet);
-    let style = shell.daemon.look.sidebar_style;
-    let margin = 2.0 * rail_margin(style);
-    let header_height = HEADER_HEIGHT - margin;
-    let rail = rail(
-        style,
-        rail_content(shell, portal, session, state, header_height),
-    );
-    split(Axis::Horizontal, rail, sheet)
-        .at(session.sidebar_width() + margin)
-        .min(MIN_SIDEBAR + margin, MIN_CONTENT)
-        .max(MAX_SIDEBAR + margin)
+    let rail = rail_content(shell, portal, session, state, HEADER_HEIGHT - margins);
+    beside_rail(style, rail, sheet)
+        .at(edge)
+        .min(MIN_SIDEBAR + margins, MIN_CONTENT)
+        .max(MAX_SIDEBAR + margins)
         .on_resize(move |shell: &mut PortalShell, at| {
             if let Some(session) = shell.daemon.windows.get_mut(&portal) {
-                session.set_sidebar_width(at - margin);
+                session.set_sidebar_width(at - margins);
             }
         })
         .into()

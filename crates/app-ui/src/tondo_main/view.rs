@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bennu_theme::window_controls::WindowControlSide;
-use bennu_tondo::rail::{rail, rail_margin};
+use bennu_tondo::rail::{beside_rail, rail_corner};
 use tondo_ui::{
     column, container, drag_window, fill, gestures, layers, scroll, space, split, swap, toast,
     unfold, Align, Axis, Corner, Edges, Element, Tone, Wheel,
@@ -12,7 +12,7 @@ use tondo_ui::{
 use super::search_bar::search_bar;
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls};
-use super::toolbar_editing::{self, covered};
+use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
 use super::{bottom_bar, dialogs, dock, files, sidebar, super_box, tabs, terminal, MainShell};
 use crate::app::toolbar::HEADER_HEIGHT;
@@ -88,25 +88,19 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         Vec::new(),
         window_controls(shell, WindowControlSide::Right),
     );
-    let width = browser.sidebar_layout_width();
     let style = browser.user_config().sidebar_style;
-    // 悬浮的侧栏四周空着：拖的缝在空白外面，报给状态机的是面板本身多宽。
-    let margin = 2.0 * rail_margin(style);
-    let rail = rail(style, rail_content(shell, HEADER_HEIGHT - margin));
-    let rail = covered(shell, rail, false);
-    let sheet = container(sheet)
-        .background(Tone::Sheet)
-        .width(fill())
-        .height(fill());
-    split(Axis::Horizontal, rail, sheet)
-        .at(width + margin)
-        .min(MIN_SIDEBAR_WIDTH + margin, MIN_COLUMN_WIDTH)
-        .max(MAX_SIDEBAR_WIDTH + margin)
-        .on_resize(move |shell: &mut MainShell, at| {
-            shell.dispatch(Message::SidebarWidthDragged(at - margin));
+    let margins = browser.sidebar_margins();
+    let rail = rail_content(shell, HEADER_HEIGHT - margins);
+    let rail = dimmed_rail(shell, rail, rail_corner(style));
+    beside_rail(style, rail, sheet)
+        .at(browser.sidebar_layout_width())
+        .min(MIN_SIDEBAR_WIDTH + margins, MIN_COLUMN_WIDTH)
+        .max(MAX_SIDEBAR_WIDTH + margins)
+        .on_resize(|shell: &mut MainShell, at| {
+            shell.dispatch(Message::SidebarEdgeDragged(at));
         })
-        .on_resized(move |shell: &mut MainShell, at| {
-            shell.dispatch(Message::SidebarWidthChosen(at - margin));
+        .on_resized(|shell: &mut MainShell, at| {
+            shell.dispatch(Message::SidebarEdgeChosen(at));
         })
         .into()
 }
@@ -193,7 +187,7 @@ fn sheet(
     let mut parts = vec![
         toolbar::toolbar(shell, start, end),
         super_box::super_box(shell),
-        covered(shell, dock::with_dock(shell, files), true),
+        with_palette(shell, dock::with_dock(shell, files)),
     ];
     parts.extend(bottom_bar::bottom_bar(shell));
     let content = tondo_ui::column(parts).width(fill()).height(fill()).into();
@@ -300,6 +294,14 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
             .into(),
     );
     tondo_ui::column(parts).width(fill()).height(fill()).into()
+}
+
+/// 窗格里横着滚的内容能滑到自己左边多远（逻辑像素）：一直到窗口的边，隔着悬浮的侧栏透出来。
+pub(super) fn room_under_rail(shell: &MainShell, pane: BrowserPaneId) -> f32 {
+    match shell.browser.pane_room_under_sidebar(pane) {
+        0.0 => 0.0,
+        under => under + CONTENT_INSET,
+    }
 }
 
 /// 出错时窗口底下浮出来的一句：状态机定多久收起（指针停在上面不收），点「关闭」马上收。收起时还要往下落一会儿，

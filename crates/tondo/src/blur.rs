@@ -91,14 +91,38 @@ impl Painter<'_> {
             },
         );
     }
+
+    /// 再盖一次这块画布上最近糊的那一块（`rect`、`corner`、`frost` 和那次 [`Self::blur_behind`] 一样）：底下的没变，只是
+    /// 上面的东西变了，画哪儿补哪儿，不用重新读、重新糊。
+    pub fn blur_again(&mut self, rect: Rect, corner: f32, frost: Frost) {
+        self.record(
+            rect,
+            Command::BlurAgain {
+                rect,
+                corner,
+                frost,
+            },
+        );
+    }
 }
 
-/// 模糊用的缓冲区，跨帧留着：缩小的图来回倒的两块，放大回去时横着放大好的那几行小图。
+/// 模糊用的缓冲区，跨帧留着：缩小的图来回倒的两块，放大回去时横着放大好的那几行小图。最近糊好的那一份在 `front` 里，
+/// `kept` 是它对着画布上哪儿。
 #[derive(Default)]
 pub(crate) struct BlurBuffers {
     front: Vec<u8>,
     back: Vec<u8>,
     wide: Vec<u16>,
+    kept: Option<SmallArea>,
+}
+
+/// 缩小的图：`width`×`height`，一格是画布上 `factor`×`factor` 那么大，左上角对着画布上的 `origin`。
+#[derive(Clone, Copy)]
+struct SmallArea {
+    width: usize,
+    height: usize,
+    factor: usize,
+    origin: (i32, i32),
 }
 
 /// 见 [`Painter::blur_behind`]：在整块画布（`canvas_width` 宽）上、只改 `clip` 里的像素。
@@ -120,11 +144,13 @@ pub(crate) fn blur_behind(
         (source.width as usize).div_ceil(factor),
         (source.height as usize).div_ceil(factor),
     );
-    let canvas_width = canvas_width as usize;
-    let BlurBuffers { front, back, wide } = buffers;
+    let columns = canvas_width as usize;
+    let BlurBuffers {
+        front, back, kept, ..
+    } = buffers;
     front.resize(width * height * 4, 0);
     back.resize(width * height * 4, 0);
-    downsample(pixels, canvas_width, source, factor, front, width);
+    downsample(pixels, columns, source, factor, front, width);
     for radius in plan.radii {
         box_pass(front, back, (width, height), radius, Direction::Horizontal);
         std::mem::swap(front, back);
@@ -139,24 +165,40 @@ pub(crate) fn blur_behind(
     for pixel in front.as_chunks_mut::<4>().0 {
         *pixel = (tint + scale_channels(u32::from_le_bytes(*pixel), keep)).to_le_bytes();
     }
-    let small = Small {
-        pixels: front,
+    *kept = Some(SmallArea {
         width,
         height,
         factor,
         origin: (source.x, source.y),
-    };
-    let shape = RoundedShape::new(rect, corner, 0.0);
-    upsample(pixels, canvas_width, write, &shape, &small, wide);
+    });
+    blur_again(pixels, canvas_width, clip, (rect, corner), buffers);
 }
 
-/// 模糊好的小图：`width`×`height`，一格是画布上 `factor`×`factor` 那么大，左上角对着画布上的 `origin`。
+/// 见 [`Painter::blur_again`]：最近糊好的那一份盖回画布上 `clip` 里的那块。
+pub(crate) fn blur_again(
+    pixels: &mut [u8],
+    canvas_width: i32,
+    clip: Rect,
+    (rect, corner): (Rect, f32),
+    buffers: &mut BlurBuffers,
+) {
+    let write = rect.intersect(clip);
+    if write.is_empty() {
+        return;
+    }
+    let small = Small {
+        pixels: &buffers.front,
+        area: buffers.kept.expect("这块画布上糊过"),
+    };
+    let shape = RoundedShape::new(rect, corner, 0.0);
+    let columns = canvas_width as usize;
+    upsample(pixels, columns, write, &shape, &small, &mut buffers.wide);
+}
+
+/// 模糊好的小图。
 struct Small<'a> {
     pixels: &'a [u8],
-    width: usize,
-    height: usize,
-    factor: usize,
-    origin: (i32, i32),
+    area: SmallArea,
 }
 
 /// 把小图双线性放大回画布上的 `write`，按圆角 `shape` 的覆盖率盖上去。先把用得到的那几行小图横着放大到
@@ -170,16 +212,17 @@ fn upsample(
     small: &Small,
     wide: &mut Vec<u16>,
 ) {
+    let area = small.area;
     let columns: Vec<Tap> = (write.x..write.right())
-        .map(|x| Tap::new(x - small.origin.0, small.factor, small.width))
+        .map(|x| Tap::new(x - area.origin.0, area.factor, area.width))
         .collect();
-    let row_at = |y: i32| Tap::new(y - small.origin.1, small.factor, small.height);
+    let row_at = |y: i32| Tap::new(y - area.origin.1, area.factor, area.height);
     let first = row_at(write.y).near;
     let last = row_at(write.bottom() - 1).far;
     let span = columns.len() * 4;
     wide.resize((last + 1 - first) * span, 0);
     for (row, out) in (first..=last).zip(wide.chunks_exact_mut(span)) {
-        let line = &small.pixels[row * small.width * 4..][..small.width * 4];
+        let line = &small.pixels[row * area.width * 4..][..area.width * 4];
         for (column, out) in columns.iter().zip(out.as_chunks_mut::<4>().0) {
             let (left, right) = (&line[column.near * 4..][..4], &line[column.far * 4..][..4]);
             // 最大 255 × 256，放得进 16 位。
@@ -498,6 +541,34 @@ mod tests {
                 variance.sqrt()
             );
         }
+    }
+
+    /// 玻璃上面的东西擦掉一块：那块重新铺底、再盖一次糊好的那一份，和没画过上面的一样（底下的没重画全，不能重新读）。
+    #[test]
+    fn covering_a_patch_again_restores_the_glass_under_what_was_on_it() {
+        let whole = Rect::new(0, 0, 160, 120);
+        let glass = Rect::new(20, 10, 90, 100);
+        let frost = Frost::new(8.0).tint(Color::hex(0x3a86ff), 0.5);
+        let below = |painter: &mut crate::Painter| {
+            painter.fill_rect(whole, Color::hex(0xffffff));
+            painter.fill_rect(Rect::new(0, 40, 160, 20), Color::hex(0x101010));
+        };
+        let mut canvas = Canvas::new(160, 120);
+        {
+            let mut painter = canvas.painter(whole);
+            below(&mut painter);
+            painter.blur_behind(glass, 14.0, frost);
+        }
+        let clear = canvas.pixels().to_vec();
+        let label = Rect::new(18, 8, 40, 50);
+        canvas.painter(label).fill_rect(label, Color::hex(0xe63946));
+        assert_ne!(canvas.pixels(), clear);
+        {
+            let mut painter = canvas.painter(label);
+            below(&mut painter);
+            painter.blur_again(glass, 14.0, frost);
+        }
+        assert_eq!(canvas.pixels(), clear);
     }
 
     /// 黑白分界模糊以后中间是灰的、两边还是原色，圆角外面一个像素都不动。

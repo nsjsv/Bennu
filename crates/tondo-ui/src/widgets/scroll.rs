@@ -5,7 +5,6 @@ use tondo::{Axis, Painter, Rect};
 use super::glass::glass;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
-use crate::theme::Corner;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Status, Widget,
@@ -134,7 +133,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        cx.lay_ground(painter);
+        cx.lay_ground(painter, cx.bounds);
         // 顶栏那几行的悬停底由顶栏的玻璃画在玻璃上面，画在这里会被糊开、盖住。
         let bounds = cx.bounds;
         let below = Rect::from_edges(
@@ -143,7 +142,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             bounds.right(),
             bounds.bottom(),
         );
-        cx.paint_glow(&mut painter.clipped(below), Corner::Square);
+        cx.paint_glow_in(painter, below);
     }
 
     fn overflow(&self) -> Overflow {

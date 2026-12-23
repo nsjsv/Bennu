@@ -174,6 +174,19 @@ impl Look {
         }
     }
 
+    /// 两块各自只画在 `clip` 换出来的那块里。
+    pub(crate) fn clipped(&self, clip: impl Fn(Rect) -> Rect) -> Look {
+        let shape = |shape: Shape| Shape {
+            clip: clip(shape.clip),
+            ..shape
+        };
+        Look {
+            park: self.park.map(shape),
+            roam: self.roam.map(shape),
+            shown: self.shown,
+        }
+    }
+
     /// 只有跑出去的那一块（菜单里：停的那一块是开菜单的控件，在菜单外面，窗口那边画）。
     pub(crate) fn without_park(&self) -> Look {
         Look {

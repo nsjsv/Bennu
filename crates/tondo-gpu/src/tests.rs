@@ -305,6 +305,12 @@ fn faded_groups_and_backdrop_blur_match_the_cpu() {
                 Color::hex(0xffffff),
             );
         });
+        // 下一帧只有玻璃上面的变了：补一块，用上一帧最后糊好的那一份。
+        let patch = Rect::new(125, 118, 30, 40);
+        let mut painting = target.painting();
+        let mut painter = painting.region(patch);
+        painter.fill_rect(patch, Color::hex(0x20242a));
+        painter.blur_again(Rect::new(130, 120, 60, 60), 12.0, Frost::new(6.0));
     });
     assert_close(&cpu, &gpu, 2);
 }

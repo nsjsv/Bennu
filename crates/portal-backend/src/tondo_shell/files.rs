@@ -34,17 +34,22 @@ const GRID_EDGE: f32 = ICON_GRID_EDGE as f32;
 const GRID_ICON: f32 = (GRID_EDGE * 0.6).round();
 const GRID_CELL: (f32, f32) = (GRID_EDGE + 28.0, GRID_ICON + 64.0);
 
-pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
+/// `under` 是横着滚的内容能滑到左边多远（[`tondo_ui::Strip::slides_under`]）。
+pub(super) fn files(
+    portal: window::Id,
+    session: &PickerSession,
+    under: f32,
+) -> Element<PortalShell> {
     // 分栏和列表、大图是两种控件，整块换；列表和大图之间由列表自己变。条目都从原来的地方飞过去
     // （[`bennu_tondo::entry_parts`]）。
     let in_columns = session.view_mode() == PickerViewMode::Columns;
-    let shown = container(content(portal, session))
+    let shown = container(content(portal, session, under))
         .width(fill())
         .height(fill());
     swap(Element::from(shown).key(in_columns)).flying().into()
 }
 
-fn content(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
+fn content(portal: window::Id, session: &PickerSession, under: f32) -> Element<PortalShell> {
     let searching = matches!(session.location(), PickerLocation::Search(_));
     match session.listing() {
         // 稍等才出现：瞬间读完就不闪。
@@ -69,8 +74,10 @@ fn content(portal: window::Id, session: &PickerSession) -> Element<PortalShell> 
         DirectoryListing::Ready(_) => {
             let list = match session.view_mode() {
                 PickerViewMode::Icons => icon_grid(portal, session),
-                PickerViewMode::List => detail_list(portal, session),
-                PickerViewMode::Columns => return super::columns::columns(portal, session),
+                PickerViewMode::List => detail_list(portal, session).slides_under(under),
+                PickerViewMode::Columns => {
+                    return super::columns::columns(portal, session, under);
+                }
             };
             // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。
             let place = session.target_directory().map(std::path::Path::to_path_buf);

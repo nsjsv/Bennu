@@ -28,29 +28,41 @@ const COMPOSITE: u32 = 3;
 /// 横竖各三遍：来回倒六次，最后落回缩小时写的那张。
 const BOX_PASSES: usize = 6;
 
-/// 排好的一次模糊：八遍的实例从第 `first` 个起，和每遍读写的纹理。
+/// 排好的一次模糊。
 pub(crate) struct BlurWork {
-    first: u32,
-    front: wgpu::TextureView,
-    back: wgpu::TextureView,
-    /// 读画布、读 front、读 back、盖回去时读 front 和画布原来的像素。
-    reads: [wgpu::BindGroup; 4],
+    /// 底下的重新糊；没有就用上次糊好的。
+    soften: Option<Soften>,
+    /// 盖回去那一遍是第几个实例，读糊好的和画布原来的像素。
+    composite: u32,
+    read: wgpu::BindGroup,
     canvas: CanvasTextures,
     /// 要盖回去的那块：先把画布上这块拷出来，覆盖率不满的地方和它混。
     write: Rect,
 }
 
-/// 缩小、来回模糊用的两张小纹理。
-struct Small {
+/// 糊开的七遍：实例从第 `first` 个起，和每遍读写的纹理。
+struct Soften {
+    first: u32,
     front: wgpu::TextureView,
     back: wgpu::TextureView,
+    /// 读画布、读 front、读 back。
+    reads: [wgpu::BindGroup; 3],
+}
+
+/// 一块画布上糊好的（在 `front` 里）：缩小、来回模糊用的两张小纹理，糊的是画布上的 `area`，缩小了几倍、缩完多大。
+pub(crate) struct Glass {
+    front: wgpu::TextureView,
+    back: wgpu::TextureView,
+    /// 两张小纹理多大：至少和缩完的一样大。
+    room: (u32, u32),
+    area: Rect,
+    factor: u32,
     size: (u32, u32),
 }
 
 pub(crate) struct BlurPipeline {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    small: Option<Small>,
 }
 
 impl BlurPipeline {
@@ -123,21 +135,17 @@ impl BlurPipeline {
             multiview: None,
             cache: None,
         });
-        Self {
-            pipeline,
-            layout,
-            small: None,
-        }
+        Self { pipeline, layout }
     }
 
-    /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开、留下 `keep`/255 加上 `tint`，只改、只取 `clip` 里的。八遍的实例
-    /// 加到 `instances` 后面。什么都碰不到的没有。
+    /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开（`None` 是用这块画布上最近糊好的那一份）、留下 `keep`/255
+    /// 加上 `tint`，只改、只取 `clip` 里的。各遍的实例加到 `instances` 后面。什么都碰不到的没有。
     pub(crate) fn plan(
-        &mut self,
+        &self,
         device: &wgpu::Device,
         instances: &mut Vec<BlurInstance>,
         canvas: &CanvasTextures,
-        (rect, shape, plan): (Rect, Shape, BlurPlan),
+        (rect, shape, plan): (Rect, Shape, Option<BlurPlan>),
         (tint, keep): ([u8; 4], u8),
         clip: Rect,
     ) -> Option<BlurWork> {
@@ -145,15 +153,13 @@ impl BlurPipeline {
         if write.is_empty() {
             return None;
         }
-        let area = rect.inset(-plan.reach).intersect(clip);
-        let factor = plan.factor as i32;
-        let size = (
-            (area.width as u32).div_ceil(plan.factor as u32),
-            (area.height as u32).div_ceil(plan.factor as u32),
-        );
-        let small = self.small(device, size);
-        let small_bounds = [0.0, 0.0, size.0 as f32, size.1 as f32];
-        let small_target = [small.size.0 as f32, small.size.1 as f32];
+        let mut kept = canvas.glass.lock().expect("画的时候不会出错");
+        if let Some(plan) = plan {
+            let area = rect.inset(-plan.reach).intersect(clip);
+            *kept = Some(Glass::over(device, kept.take(), area, plan.factor as u32));
+        }
+        let glass = kept.as_ref().expect("这块画布上糊过");
+        let (area, size) = (glass.area, glass.size);
         let pass = |bounds, target, kind, amount| BlurInstance {
             bounds,
             target,
@@ -165,14 +171,26 @@ impl BlurPipeline {
             tint: [tint[2], tint[1], tint[0], tint[3]].map(u32::from),
             keep: u32::from(keep),
         };
-        let first = instances.len() as u32;
-        instances.push(pass(small_bounds, small_target, DOWNSAMPLE, factor as u32));
-        for kind in [HORIZONTAL, VERTICAL] {
-            for radius in plan.radii {
-                instances.push(pass(small_bounds, small_target, kind, radius as u32));
+        let soften = plan.map(|plan| {
+            let first = instances.len() as u32;
+            let bounds = [0.0, 0.0, size.0 as f32, size.1 as f32];
+            let room = [glass.room.0 as f32, glass.room.1 as f32];
+            instances.push(pass(bounds, room, DOWNSAMPLE, glass.factor));
+            for kind in [HORIZONTAL, VERTICAL] {
+                for radius in plan.radii {
+                    instances.push(pass(bounds, room, kind, radius as u32));
+                }
             }
-        }
+            Soften {
+                first,
+                reads: [&canvas.view, &glass.front, &glass.back]
+                    .map(|source| self.read(device, source, source)),
+                front: glass.front.clone(),
+                back: glass.back.clone(),
+            }
+        });
         let canvas_size = canvas.texture.size();
+        let composite = instances.len() as u32;
         instances.push(pass(
             [
                 write.x as f32,
@@ -182,98 +200,62 @@ impl BlurPipeline {
             ],
             [canvas_size.width as f32, canvas_size.height as f32],
             COMPOSITE,
-            factor as u32,
+            glass.factor,
         ));
         let scratch = canvas
             .scratch
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let read = |first: &wgpu::TextureView, second: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("tondo blur"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(first),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(second),
-                    },
-                ],
-            })
-        };
-        let small = self.small.as_ref().expect("上面刚备好");
         Some(BlurWork {
-            first,
-            reads: [
-                read(&canvas.view, &canvas.view),
-                read(&small.front, &small.front),
-                read(&small.back, &small.back),
-                read(&small.front, &scratch),
-            ],
-            front: small.front.clone(),
-            back: small.back.clone(),
+            soften,
+            composite,
+            read: self.read(device, &glass.front, &scratch),
             canvas: canvas.clone(),
             write,
         })
     }
 
-    /// 至少 `size` 那么大的两张小纹理，不够大时换大的（以后的模糊多半一样大）。
-    fn small(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &Small {
-        let fits = self
-            .small
-            .as_ref()
-            .is_some_and(|small| small.size.0 >= size.0 && small.size.1 >= size.1);
-        if !fits {
-            let old = self.small.as_ref().map_or((1, 1), |small| small.size);
-            let size = (size.0.max(old.0), size.1.max(old.1));
-            let texture = || {
-                device
-                    .create_texture(&wgpu::TextureDescriptor {
-                        label: Some("tondo blur"),
-                        size: wgpu::Extent3d {
-                            width: size.0,
-                            height: size.1,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: FORMAT,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
-                    })
-                    .create_view(&wgpu::TextureViewDescriptor::default())
-            };
-            self.small = Some(Small {
-                front: texture(),
-                back: texture(),
-                size,
-            });
-        }
-        self.small.as_ref().expect("上面刚备好")
+    fn read(
+        &self,
+        device: &wgpu::Device,
+        source: &wgpu::TextureView,
+        backdrop: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tondo blur"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(backdrop),
+                },
+            ],
+        })
     }
 
-    /// 把排好的八遍和中间的拷贝录进 `encoder`；实例在 `instances` 里。
+    /// 把排好的几遍和中间的拷贝录进 `encoder`；实例在 `instances` 里。
     pub(crate) fn encode(
         &self,
         work: &BlurWork,
         encoder: &mut wgpu::CommandEncoder,
         instances: &wgpu::Buffer,
     ) {
-        let [canvas, front, back, composite] = &work.reads;
-        let one = |encoder: &mut wgpu::CommandEncoder, target, read, index: u32| {
-            self.draw_one(encoder, target, read, instances, work.first + index);
-        };
-        one(encoder, &work.front, canvas, 0);
-        for index in 0..BOX_PASSES {
-            let (target, read) = match index % 2 {
-                0 => (&work.back, front),
-                _ => (&work.front, back),
+        if let Some(soften) = &work.soften {
+            let [canvas, front, back] = &soften.reads;
+            let mut one = |target, read, index: u32| {
+                self.draw_one(encoder, target, read, instances, soften.first + index);
             };
-            one(encoder, target, read, 1 + index as u32);
+            one(&soften.front, canvas, 0);
+            for index in 0..BOX_PASSES {
+                let (target, read) = match index % 2 {
+                    0 => (&soften.back, front),
+                    _ => (&soften.front, back),
+                };
+                one(target, read, 1 + index as u32);
+            }
         }
         let write = work.write;
         let corner = |texture| wgpu::TexelCopyTextureInfo {
@@ -295,7 +277,13 @@ impl BlurPipeline {
                 depth_or_array_layers: 1,
             },
         );
-        one(encoder, &work.canvas.view, composite, 1 + BOX_PASSES as u32);
+        self.draw_one(
+            encoder,
+            &work.canvas.view,
+            &work.read,
+            instances,
+            work.composite,
+        );
     }
 
     /// 一遍：读 `read`、画第 `index` 个实例到 `target` 上。
@@ -327,4 +315,55 @@ impl BlurPipeline {
         pass.set_vertex_buffer(0, instances.slice(..));
         pass.draw(0..4, index..index + 1);
     }
+}
+
+impl Glass {
+    /// 糊画布上的 `area`，缩小 `factor` 倍：原来的两张小纹理够大就接着用，不够大时换大的（以后的模糊多半一样大）。
+    fn over(device: &wgpu::Device, old: Option<Glass>, area: Rect, factor: u32) -> Self {
+        let size = (
+            (area.width as u32).div_ceil(factor),
+            (area.height as u32).div_ceil(factor),
+        );
+        let (front, back, room) = match old {
+            Some(old) if old.room.0 >= size.0 && old.room.1 >= size.1 => {
+                (old.front, old.back, old.room)
+            }
+            old => {
+                let old = old.map_or((1, 1), |old| old.room);
+                let room = (size.0.max(old.0), size.1.max(old.1));
+                (
+                    small_texture(device, room),
+                    small_texture(device, room),
+                    room,
+                )
+            }
+        };
+        Self {
+            front,
+            back,
+            room,
+            area,
+            factor,
+            size,
+        }
+    }
+}
+
+fn small_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("tondo blur"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }

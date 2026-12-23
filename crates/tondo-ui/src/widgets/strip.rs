@@ -10,7 +10,7 @@ use tondo::{Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
 use super::layout::RULE_ALPHA;
 use super::scroll::WHEEL_STEP;
-use super::scroller::{Scroller, GUTTER};
+use super::scroller::{slid_out, Scroller, GUTTER};
 use drawer::{shut_slot, slot, Drawer};
 
 use crate::element::Element;
@@ -38,6 +38,8 @@ struct StripProps {
     page: usize,
     /// 要看得见的那几栏。
     reveal: Range<usize>,
+    /// 滚过去的栏能滑到左边多远（逻辑像素，[`Strip::slides_under`]）。
+    under: f32,
 }
 
 pub struct Strip<S: 'static> {
@@ -62,6 +64,8 @@ pub struct Strip<S: 'static> {
     /// 上次排版横着滚了多少、各栏多高（物理像素）：线是自己画的，跟着挪，和栏一样高（不伸进滚动条那一条）。
     offset: f32,
     height: f32,
+    /// 上次排版有多宽的栏滑到了左边外面、还画着（物理像素）。
+    slid: i32,
 }
 
 /// `columns` 排成一排，一页 `page` 栏、各栏占一页的几成是 `shares`（和栏一样多）。默认占满给它的地方，
@@ -75,6 +79,7 @@ pub fn strip<S: 'static>(columns: Vec<Element<S>>, page: usize, shares: Vec<f32>
             shares,
             page,
             reveal: 0..1,
+            under: 0.0,
         },
         columns: Some(columns),
         rest: None,
@@ -87,6 +92,7 @@ pub fn strip<S: 'static>(columns: Vec<Element<S>>, page: usize, shares: Vec<f32>
         revealed: None,
         offset: 0.0,
         height: 0.0,
+        slid: 0,
     }
 }
 
@@ -94,6 +100,13 @@ impl<S: 'static> Strip<S> {
     /// 要整个看得见的那几栏：换了就滑到它们露出来，滚得最少；一页放不下时先顾前面那栏。
     pub fn reveal(mut self, columns: Range<usize>) -> Self {
         self.props.reveal = columns;
+        self
+    }
+
+    /// 左边 `width` 宽（逻辑像素）的地方浮着一块面板（[`crate::Split::floating`]）：滚过去的栏从它底下滑过去，不在这里
+    /// 切断。一页多宽、滚到哪算看得见，都还按自己的范围。
+    pub fn slides_under(mut self, width: f32) -> Self {
+        self.props.under = width;
         self
     }
 
@@ -275,6 +288,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
             .across
             .arrange(f64::from(content / scale), viewport, scale) as f32;
         self.offset = offset;
+        self.slid = offset.min((self.props.under * scale).round()) as i32;
         let gutter = match content > own.width {
             true => (GUTTER * scale).round(),
             false => 0.0,
@@ -336,6 +350,10 @@ impl<S: 'static> Widget<S> for Strip<S> {
 
     fn overflow(&self) -> Overflow {
         Overflow::Clip
+    }
+
+    fn clip_area(&self, bounds: Rect) -> Rect {
+        slid_out(bounds, self.slid)
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

@@ -2,7 +2,7 @@
 
 use tondo::{Canvas, Color, DragImage, FontWeight, Painter, Rect};
 
-use super::{NodeId, Surface, Tree};
+use super::{NodeId, Surface, Tree, Vacated};
 use crate::widget::{Overflow, PaintCx, Shared, Underglow};
 
 /// 拖着走的图最宽多少（逻辑像素）：一整行太宽，只取左边一段（图标和名字在那里）。
@@ -18,20 +18,16 @@ impl<S: 'static> Tree<S> {
     /// 这块碰到滚动区的部分从滚动区画起（再画按顺序盖在它上面的），其余部分照常从根画起。
     pub fn paint(&self, painter: &mut Painter, shared: &mut Shared) {
         let region = painter.clip();
-        let backdrops = self.backdrops(region, shared.scale);
+        let backdrops = self.backdrops(region, shared);
         self.paint_split(region, &backdrops, painter, shared);
     }
 
-    /// 在 `region` 里画的读底下像素的控件（毛玻璃）各要读哪块：要在同一次里先画好（[`crate::Widget::backdrop`]）。
-    fn backdrops(&self, region: Rect, scale: f32) -> Vec<Rect> {
-        self.readers
-            .iter()
-            .filter(|id| self.contains(**id) && self.surface(**id) == Surface::Window)
-            .filter_map(|id| {
-                let node = self.node(*id);
-                let (glass, read) = self.widget(*id).backdrop(node.bounds, scale)?;
-                glass.intersects(region).then(|| read.intersect(node.clip))
-            })
+    /// 在 `region` 里画的读底下像素的控件（毛玻璃）各要读哪块：要在同一次里先画好（[`crate::Widget::backdrop`]）。用上次
+    /// 糊好的那块不读。
+    fn backdrops(&self, region: Rect, shared: &Shared) -> Vec<Rect> {
+        self.glasses(Surface::Window, shared.scale)
+            .filter(|glass| Some(glass.id) != shared.kept_glass && glass.pane.intersects(region))
+            .map(|glass| glass.read)
             .collect()
     }
 
@@ -206,7 +202,8 @@ impl<S: 'static> Tree<S> {
         self.window
     }
 
-    /// 节点露出来的那块（祖先裁剪、滚动区的范围，滚动区顶栏底下的不算）：窗口的悬停底到了它底下只画在这里面。
+    /// 节点露出来的那块（祖先裁剪、滚动区的范围，滚动区顶栏底下的、滑到左边浮着的面板底下的不算）：窗口的悬停底到了
+    /// 它底下只画在这里面。
     pub(crate) fn clip(&self, id: NodeId) -> Rect {
         let mut clip = self.node(id).clip;
         let mut child = id;
@@ -217,7 +214,18 @@ impl<S: 'static> Tree<S> {
             }
             child = parent;
         }
-        clip
+        match self.floating_panel() {
+            Some(panel) if !self.is_within(id, panel) => {
+                clip.intersect(self.beside_panel(panel, clip))
+            }
+            _ => clip,
+        }
+    }
+
+    /// `area` 在浮着的面板 `panel` 右边的那部分。
+    pub(crate) fn beside_panel(&self, panel: NodeId, area: Rect) -> Rect {
+        let left = area.x.max(self.bounds(panel).right());
+        Rect::from_edges(left, area.y, area.right(), area.bottom())
     }
 
     /// 在浮层（提示、对话框、菜单）里：悬停底不归窗口那一块管。
@@ -232,11 +240,34 @@ impl<S: 'static> Tree<S> {
         false
     }
 
-    /// `surface` 面上这一块下一帧要重画（窗口的悬停底走过的地方）。
-    pub(crate) fn repaint_area(&mut self, surface: Surface, area: Rect) {
+    /// `surface` 面上这一块下一帧要重画；变的是玻璃 `above` 上面的东西。
+    pub(super) fn repaint_area(&mut self, surface: Surface, area: Rect, above: Option<NodeId>) {
         if !area.is_empty() {
-            self.removed.push((surface, area));
+            self.vacated.push(Vacated {
+                surface,
+                area,
+                above,
+            });
         }
+    }
+
+    /// 窗口的悬停底走过的 `area` 下一帧要重画。整块在一块玻璃里的画在玻璃上面（[`crate::Widget::scroll_view`]、
+    /// [`Self::clip`]），底下的没变。
+    pub(crate) fn repaint_glow(&mut self, area: Rect) {
+        let above = self
+            .readers
+            .iter()
+            .copied()
+            .find(|glass| self.contains(*glass) && self.bounds(*glass).contains_rect(area));
+        self.repaint_area(Surface::Window, area, above);
+    }
+
+    /// 有内容滑到底下的浮着的面板（[`crate::Widget::floats`]）。
+    pub(crate) fn floating_panel(&self) -> Option<NodeId> {
+        self.readers
+            .iter()
+            .copied()
+            .find(|id| self.contains(*id) && self.node(*id).laid_over)
     }
 
     /// 这一帧 `surface` 面上要挪的像素碰到 `area`：画在那里、不跟着内容走的（悬停底）要重画。
@@ -369,6 +400,11 @@ impl<S: 'static> Tree<S> {
         let outside = shared.laid_over;
         shared.laid_over |= node.laid_over;
         let widget = self.widget(id);
+        // 滑到浮着的面板底下的内容不画悬停底（会糊进玻璃里），面板上照常画。
+        let beside = shared.underglow;
+        if widget.floats() && node.laid_over {
+            shared.underglow = Underglow::Window(shared.window_glow);
+        }
         let area = self.paint_area(id, shared.scale);
         if area.intersects(painter.clip()) {
             let mut own = painter.clipped(area);
@@ -381,6 +417,7 @@ impl<S: 'static> Tree<S> {
                 grounds: shared.grounds,
                 bounds: node.bounds,
                 underglow: shared.underglow,
+                keeps_glass: shared.kept_glass == Some(id),
             };
             widget.paint(&mut own, &mut cx);
         }
@@ -394,7 +431,7 @@ impl<S: 'static> Tree<S> {
                 }
             }
             Overflow::Clip | Overflow::Scroll => {
-                let mut inside = painter.clipped(node.bounds);
+                let mut inside = painter.clipped(widget.clip_area(node.bounds));
                 for child in self.paint_order(id) {
                     self.paint_node(child, &mut inside, shared);
                 }
@@ -403,6 +440,7 @@ impl<S: 'static> Tree<S> {
         if node.laid_over {
             self.paint_aloft(id, painter, shared);
         }
+        shared.underglow = beside;
         shared.laid_over = outside;
     }
 }

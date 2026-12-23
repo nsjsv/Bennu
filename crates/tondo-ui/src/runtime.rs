@@ -154,6 +154,8 @@ impl<A: App> Runtime<A> {
                     ground: theme.palette.window,
                     pictures: Default::default(),
                     underglow: crate::widget::Underglow::Absent,
+                    window_glow: None,
+                    kept_glass: None,
                     laid_over: false,
                     incoming_drag: None,
                 },
@@ -680,6 +682,10 @@ mod checkerboard_tests;
 #[cfg(test)]
 #[path = "fitted_tests.rs"]
 mod fitted_tests;
+
+#[cfg(test)]
+#[path = "floating_tests.rs"]
+mod floating_tests;
 
 #[cfg(test)]
 #[path = "zoom_image_tests.rs"]

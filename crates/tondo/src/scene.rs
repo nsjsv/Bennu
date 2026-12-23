@@ -133,6 +133,12 @@ pub(crate) enum Command {
         corner: f32,
         frost: crate::blur::Frost,
     },
+    /// 再盖一次最近糊的那一块（[`crate::Painter::blur_again`]）：放大、盖回去和模糊的最后一步一样，也以它为界分开画。
+    BlurAgain {
+        rect: Rect,
+        corner: f32,
+        frost: crate::blur::Frost,
+    },
     /// 整块按 `opacity` 淡下去的一组（[`crate::Painter::faded`]），只画在 `area` 里；有 `rounded` 时只露出那个圆角
     /// 矩形里面，角上按它的覆盖率表淡掉（[`crate::Painter::rounded`]）。
     Group {
@@ -270,7 +276,7 @@ impl Step {
             } => raster.draw_group(*area, *opacity, steps, rounded.as_ref()),
             // 最外面一层的模糊在分界处单独做，到不了这里；淡入淡出的组里的模糊读不到组外面画好的东西，
             // 不画（只在淡的那一会儿看不出毛玻璃）。
-            Command::Blur { .. } => {}
+            Command::Blur { .. } | Command::BlurAgain { .. } => {}
         }
     }
 }
@@ -300,21 +306,28 @@ pub(crate) fn rasterize(
     let area = regions.iter().map(Rect::area).sum();
     let mut rest = steps;
     loop {
-        let barrier = rest
-            .iter()
-            .position(|step| matches!(step.command, Command::Blur { .. }));
+        let blurs = |step: &Step| {
+            matches!(
+                step.command,
+                Command::Blur { .. } | Command::BlurAgain { .. }
+            )
+        };
+        let barrier = rest.iter().position(blurs);
         let (before, after) = rest.split_at(barrier.unwrap_or(rest.len()));
         paint_rows(before, pixels, width, span, area);
         let Some((step, after)) = after.split_first() else {
             return;
         };
-        if let Command::Blur {
-            rect,
-            corner,
-            frost,
-        } = step.command
-        {
-            crate::blur::blur_behind(pixels, width, step.clip, (rect, corner, frost), blur);
+        match step.command {
+            Command::Blur {
+                rect,
+                corner,
+                frost,
+            } => crate::blur::blur_behind(pixels, width, step.clip, (rect, corner, frost), blur),
+            Command::BlurAgain { rect, corner, .. } => {
+                crate::blur::blur_again(pixels, width, step.clip, (rect, corner), blur);
+            }
+            _ => unreachable!("在模糊那一步切开的"),
         }
         rest = after;
     }

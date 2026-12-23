@@ -7,6 +7,7 @@ use std::rc::Rc;
 use tondo::{Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
 use crate::element::Element;
+use crate::theme::Tone;
 use crate::units::{fill, Axis, Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -123,6 +124,8 @@ pub struct Split<S: 'static> {
     placed: (f32, f32),
     /// 缝里画一条线。
     lined: bool,
+    /// 前一块浮着时四周空多少（逻辑像素，[`Split::floating`]）。
+    float: Option<f32>,
     /// 上次排版前一块多大（物理像素）：线画在它后面。
     start: f32,
 }
@@ -149,6 +152,7 @@ pub fn split<S: 'static>(
         panes: Some((start.into(), end.into())),
         placed: (0.0, 0.0),
         lined: false,
+        float: None,
         start: 0.0,
     }
 }
@@ -186,6 +190,13 @@ impl<S: 'static> Split<S> {
     pub fn lined(mut self) -> Self {
         self.limits.gap = 1.0;
         self.lined = true;
+        self
+    }
+
+    /// 前一块浮在后一块那张纸（[`Tone::Sheet`]）上面：四周空 `margin`（逻辑像素，算在前一块的大小里）露出纸，后一块的
+    /// 内容能从它底下滑过去（[`crate::Strip::slides_under`]）。空的那一圈不归它，点得到滑过去的内容。
+    pub fn floating(mut self, margin: f32) -> Self {
+        self.float = Some(margin);
         self
     }
 
@@ -240,10 +251,15 @@ impl<S: 'static> Widget<S> for Split<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Split<S> = newer(newer_widget);
         let change =
-            Change::layout_if(&(self.axis, self.limits), &(incoming.axis, incoming.limits));
+            Change::layout_if(&(self.axis, self.limits), &(incoming.axis, incoming.limits))
+                | match self.float == incoming.float {
+                    true => Change::NONE,
+                    false => Change::LAYOUT | Change::PAINT,
+                };
         self.axis = incoming.axis;
         self.limits = incoming.limits;
         self.lined = incoming.lined;
+        self.float = incoming.float;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         self.panes = incoming.panes;
@@ -276,8 +292,13 @@ impl<S: 'static> Widget<S> for Split<S> {
         let rest = (total - at - gap).max(0.0);
         let children = cx.children();
         let (start_size, end_size) = (self.oriented(at, cross), self.oriented(rest, cross));
-        cx.measure(children[0], Constraints::tight(start_size.0, start_size.1));
-        cx.place(children[0], 0.0, 0.0);
+        let margin = (self.float.unwrap_or(0.0) * scale).round();
+        cx.measure(
+            children[0],
+            Constraints::tight(start_size.0 - 2.0 * margin, start_size.1 - 2.0 * margin),
+        );
+        cx.place(children[0], margin, margin);
+        cx.lift(children[0], self.float.is_some());
         cx.measure(children[1], Constraints::tight(end_size.0, end_size.1));
         let end_at = self.oriented(at + gap, 0.0);
         cx.place(children[1], end_at.0, end_at.1);
@@ -297,11 +318,26 @@ impl<S: 'static> Widget<S> for Split<S> {
         own
     }
 
+    fn ground(&self) -> Option<Tone> {
+        self.float.map(|_| Tone::Sheet)
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let (bounds, start) = (cx.bounds, self.start as i32);
+        if self.float.is_some() {
+            let (width, height) = self.oriented(start, i32::MAX);
+            let under = Rect::new(
+                bounds.x,
+                bounds.y,
+                width.min(bounds.width),
+                height.min(bounds.height),
+            );
+            painter.clear(under, cx.grounds.sheet);
+            cx.paint_glow_in(painter, under);
+        }
         if !self.lined {
             return;
         }
-        let (bounds, start) = (cx.bounds, self.start as i32);
         let thickness = cx.px(self.limits.gap).round() as i32;
         let line = match self.axis {
             Axis::Horizontal => Rect::new(bounds.x + start, bounds.y, thickness, bounds.height),

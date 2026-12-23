@@ -3,7 +3,7 @@
 
 use tondo::Rect;
 
-use super::{Node, NodeId, Surface, Tree};
+use super::{Node, NodeId, Surface, Tree, Vacated};
 use crate::element::{Element, Key};
 use crate::units::Extent;
 use crate::widget::{Children, Layer, Slot};
@@ -151,7 +151,11 @@ impl<S: 'static> Tree<S> {
             .expect("编号指向活着的节点");
         self.generations[id.index as usize] += 1;
         if let Some(painted) = node.painted {
-            self.removed.push((node.surface, painted));
+            self.vacated.push(Vacated {
+                surface: node.surface,
+                area: painted,
+                above: None,
+            });
         }
         self.free.push(id.index);
         node

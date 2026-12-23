@@ -1,7 +1,7 @@
-//! 滚动区顶栏垫的毛玻璃：把底下已经画好的（滚过去的内容）糊开，再盖一层半透明的滚动区底色。没滚时底下只有
-//! 底色，糊开、盖上还是同一个颜色，看着和不透明的一样。
+//! 毛玻璃：把底下已经画好的（滚过去的内容）糊开，再盖一层半透明的底色。底下没有内容、只有底时，糊开、盖上正好是
+//! 玻璃自己的底色，看着和不透明的一样。滚动区的顶栏（[`glass`]）和浮着的面板（[`crate::Tone::Rail`]）用。
 
-use tondo::{blur_reach, Frost, Painter, Rect};
+use tondo::{blur_reach, Color, Frost, Painter, Rect};
 
 use crate::element::Element;
 use crate::theme::Corner;
@@ -13,6 +13,29 @@ const SIGMA: f32 = 10.0;
 /// 盖的底色多浓：糊开的内容透出一半，看得出底下滚过去的是什么；标题照样清楚。原来 0.72，2026-12-16 用户：
 /// 「弄得更透一些」。
 const TINT: f32 = 0.5;
+
+/// 底色是 `ground` 的玻璃，压在 `under` 这个底上：盖的颜色按 `under` 透上来的那几成反推，底下没有内容时正好是
+/// `ground`。
+pub(crate) fn frost(ground: Color, under: Color, scale: f32) -> Frost {
+    let through = 1.0 - TINT;
+    let alpha = (ground.a - under.a * through) / TINT;
+    let channel = |ground_channel: f32, under_channel: f32| {
+        let whole = ground_channel * ground.a - under_channel * under.a * through;
+        whole / (TINT * alpha)
+    };
+    let tint = Color::rgba(
+        channel(ground.r, under.r),
+        channel(ground.g, under.g),
+        channel(ground.b, under.b),
+        alpha,
+    );
+    Frost::new(SIGMA * scale).tint(tint, TINT)
+}
+
+/// 玻璃 `glass` 要读到多远。
+pub(crate) fn read_area(glass: Rect, scale: f32) -> Rect {
+    glass.inset(-blur_reach(SIGMA * scale))
+}
 
 struct Glass;
 
@@ -40,13 +63,12 @@ impl<S: 'static> Widget<S> for Glass {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let frost = Frost::new(cx.px(SIGMA)).tint(cx.ground, TINT);
-        painter.blur_behind(cx.bounds, 0.0, frost);
+        cx.lay_glass(painter, 0.0, frost(cx.ground, cx.ground, cx.scale));
         // 顶栏里的按钮被悬停底包着时画在玻璃上面；滚到底下的内容的悬停底不进这里（`Widget::scroll_view`）。
         cx.paint_glow(painter, Corner::Square);
     }
 
     fn backdrop(&self, bounds: Rect, scale: f32) -> Option<(Rect, Rect)> {
-        Some((bounds, bounds.inset(-blur_reach(SIGMA * scale))))
+        Some((bounds, read_area(bounds, scale)))
     }
 }

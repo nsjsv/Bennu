@@ -8,11 +8,16 @@ use crate::glyph::Glyph;
 use crate::scene::Command;
 use crate::{Color, Painter, Rect};
 
+fn is_plain(text: &str) -> bool {
+    text.is_ascii() && !text.contains('\t')
+}
+
 /// 排一段字用哪种排法。纯 ASCII 的（日期、大小、英文名）用简单的：不找回退字体、不做复杂的字形
 /// 替换，快好几倍，界面字体都有这些字；别的（中文、带音调的字母、表情）要完整排，否则成方框、
-/// 拆开。列表一屏几十行，每行几段字，第一次进来全要排，这一刀省掉大半。
+/// 拆开。列表一屏几十行，每行几段字，第一次进来全要排，这一刀省掉大半。Tab 也要完整排：字体里没有它的字形，
+/// 简单的排法画成方框，宽也不对。
 pub(crate) fn shaping_for(text: &str) -> Shaping {
-    if text.is_ascii() {
+    if is_plain(text) {
         Shaping::Basic
     } else {
         Shaping::Advanced
@@ -21,6 +26,9 @@ pub(crate) fn shaping_for(text: &str) -> Shaping {
 
 /// 行高是字号的这么多倍。
 pub(crate) const LINE_HEIGHT: f32 = 1.35;
+
+/// 一个 Tab 几个空格宽：代码里缩进看得出层次，又不把一行推出老远。
+pub(crate) const TAB_WIDTH: u16 = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontWeight {
@@ -122,6 +130,7 @@ impl TextSystem {
             .weight(weight.to_cosmic());
         let fonts = self.fonts();
         let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_tab_width(fonts, TAB_WIDTH);
         buffer.set_text(fonts, text, &attrs, shaping_for(text), None);
         buffer.shape_until_scroll(fonts, false);
         let width = buffer
@@ -144,14 +153,15 @@ impl TextSystem {
         let weight = spans
             .first()
             .map_or(FontWeight::Regular, |(_, style)| style.weight);
-        // 和 [`shaping_for`] 一样：全是 ASCII 的用简单的排法。
-        let shaping = if spans.iter().all(|(text, _)| text.is_ascii()) {
+        // 每一段都简单的才用简单的排法（[`shaping_for`]）。
+        let shaping = if spans.iter().all(|(text, _)| is_plain(text)) {
             Shaping::Basic
         } else {
             Shaping::Advanced
         };
         let fonts = self.fonts();
         let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_tab_width(fonts, TAB_WIDTH);
         let attrs = spans
             .iter()
             .enumerate()

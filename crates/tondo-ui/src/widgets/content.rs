@@ -37,20 +37,22 @@ impl<S: 'static> Content<S> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use tondo::PointerShape;
 
     use super::*;
     use crate::units::fill;
     use crate::{
-        context_menu, drag_window, drop_area, gestures, item, menu_button, popover, shortcuts,
-        space, suggestions, swap, tooltip, with_pointer,
+        awaiting, context_menu, delayed, drag_window, drop_area, gestures, item, menu_button,
+        popover, shortcuts, space, suggestions, swap, tooltip, with_pointer,
     };
 
     /// 占满剩下地方的东西外面包几层，都还占满：答成「按内容」的话，一行里它先把地方吃光，后面的挤成一团。
     #[test]
     fn wrappers_say_how_big_their_content_is_as_soon_as_they_are_built() {
         type Wrap = fn(Element<()>) -> Element<()>;
-        let wraps: [(&str, Wrap); 12] = [
+        let wraps: [(&str, Wrap); 14] = [
             ("手形", |content| {
                 with_pointer(PointerShape::Text, content).into()
             }),
@@ -73,6 +75,10 @@ mod tests {
             }),
             ("手势", |content| gestures(content).into()),
             ("换内容", |content| swap(content).into()),
+            ("等着", |content| delayed(content, Duration::ZERO).into()),
+            ("没读好", |content| {
+                awaiting(content, Duration::ZERO).into()
+            }),
         ];
         for (outer, wrap) in wraps {
             for (inner, content) in wraps {

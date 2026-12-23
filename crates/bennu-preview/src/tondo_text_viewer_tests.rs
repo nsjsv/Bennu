@@ -359,6 +359,27 @@ fn dragging_the_scroll_bar_to_the_bottom_shows_the_end() {
 }
 
 #[test]
+fn copying_too_much_says_so_and_selecting_it_does_not() {
+    let line = "x".repeat(1023) + "\n";
+    let mut viewer = Viewer::showing(line.repeat(16 * 1024).into_bytes());
+    let refused = |viewer: &Viewer| {
+        let refusals = viewer.runtime.app().sent.iter().filter(|message| {
+            matches!(
+                message,
+                PreviewMessage::TextViewer(TextViewerEvent::CopyRefused)
+            )
+        });
+        refusals.count()
+    };
+    viewer.press(100.0, 20.0);
+    viewer.release(100.0, 20.0);
+    viewer.ctrl("a");
+    assert_eq!(refused(&viewer), 0, "选上就写的主选区不打扰人");
+    assert!(viewer.ctrl("c").copy.is_none());
+    assert_eq!(refused(&viewer), 1);
+}
+
+#[test]
 fn a_right_click_opens_the_copy_menu() {
     let mut viewer = Viewer::showing(lines(10));
     let (y, _) = first_line(&viewer);

@@ -1,4 +1,4 @@
-//! Tondo 画的停靠栏音频、视频：封面或画面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
+//! Tondo 画的音频，和音频、视频共用的零件。停靠栏里封面或画面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
 //! 播到哪、在不在放在引擎里，倍速、音量、播完怎么办在媒体设置里。
 //! 下面那块先排，剩下的高再给封面按比例放（`Length::Shrink`），窄而矮的格子里也挤不掉播放键。
 
@@ -11,41 +11,33 @@ use bennu_theme::icons::IconSymbol;
 use bennu_ui_types::image::Handle as ImageHandle;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{
-    button, choice_button, column, container, fill, fitted, gestures, hover_overlay, icon,
-    icon_button, image, layers, menu_item, paragraph, row, segmented, slider, space, text, tooltip,
-    video, Align, Corner, Edges, Element, Fit, KeyAction, Length, Slider, TextSize, Tone,
+    button, choice_button, column, container, fill, fitted, gestures, icon, icon_button, image,
+    layers, menu_item, paragraph, progress, row, segmented, slider, space, text, tooltip, Align,
+    Corner, Edges, Element, Fit, KeyAction, Length, Progress, Slider, TextSize, Tone,
 };
 
 use crate::audio_preview::AudioLyrics;
 use crate::audio_preview_panel::{
     audio_end_action_label, audio_is_starting_or_playing, file_summary, status_line,
 };
-use crate::audio_track_text::{fact_line, track_subtitle, track_title};
-use crate::engine::video_fullscreen::FULLSCREEN_IDLE;
+use crate::audio_track_text::{track_subtitle, track_title};
 use crate::media_controls::end_action_icon;
 use crate::preview::{
-    AudioAnalysis, AudioAnalysisState, AudioPreviewDetails, AudioPreviewPlayback,
-    AudioTimelineView, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus,
+    AudioAnalysis, AudioAnalysisState, AudioPreviewDetails, AudioPreviewPlayback, AudioTimelineView,
 };
 use crate::preview_config::{MediaEndAction, PlaybackSpeed};
 use crate::preview_message::{MediaKeyCommand, PreviewMessage};
 use crate::tondo_audio_timeline::{audio_timeline, TimelineArt};
 use crate::tondo_lyrics;
-use crate::tondo_panel::{floating_bar, PreviewHost};
-use crate::tondo_scrub;
-use crate::video_preview_panel::video_end_action_label;
-use crate::video_surface::VideoPicture;
-use crate::video_track_text::{
-    audio_track_label, subtitle_label, video_info_rows, video_summary_facts,
-};
+use crate::tondo_panel::PreviewHost;
 
 /// 封面最大多大（逻辑像素）。
 const COVER_MAX_EDGE: f32 = 280.0;
 /// 没有封面时那个音符多大。
 const NO_COVER_ICON_EDGE: f32 = 48.0;
-const INFO_GAP: f32 = 6.0;
+pub(crate) const INFO_GAP: f32 = 6.0;
 /// 名字、参数和进度条之间。
-const TRANSPORT_GAP: f32 = 14.0;
+pub(crate) const TRANSPORT_GAP: f32 = 14.0;
 /// 封面和下面那块之间。
 const MEDIA_GAP: f32 = 16.0;
 /// 预览窗口里的音频：四周留白、各块之间的空、多宽起改成并排、进度图和上面那行多高、切换多宽。
@@ -61,10 +53,8 @@ const STACKED_COVER_WITH_LYRICS: f32 = 160.0;
 const SHORT_SEEK: Duration = Duration::from_secs(5);
 const LONG_SEEK: Duration = Duration::from_secs(30);
 const VOLUME_STEP: f32 = 0.05;
-/// 小画面最多放大到两倍，再大就糊了。
-const MAX_VIDEO_UPSCALE: f32 = 2.0;
-/// 探测不到画面尺寸时按 16:9 占位。
-const FALLBACK_VIDEO_SIZE: (f32, f32) = (1280.0, 720.0);
+/// 播放条收起时底边那条多高。
+const RESTING_PROGRESS_HEIGHT: f32 = 3.0;
 
 /// 停靠栏里的一首歌。
 pub(crate) fn audio_dock<H: PreviewHost>(
@@ -82,11 +72,10 @@ pub(crate) fn audio_dock<H: PreviewHost>(
     let artwork: Element<H> = match cover.and_then(|handle| host.picture(handle)) {
         Some(picture) => {
             let (width, height) = (picture.width() as f32, picture.height() as f32);
-            container(fitted(
-                image(picture).width(fill()).height(fill()),
-                width,
-                height,
-            ))
+            container(
+                fitted(image(picture).width(fill()).height(fill()), width, height)
+                    .height(Length::Shrink),
+            )
             .width(fill())
             .height(Length::Shrink)
             .max_height(COVER_MAX_EDGE)
@@ -452,293 +441,13 @@ fn frequency_scale<H: PreviewHost>(sample_rate: Option<u32>) -> Element<H> {
     .into()
 }
 
-/// 停靠栏里的一段视频：画面按比例放（最多放大两倍），第一帧到之前按探测到的显示尺寸占位，帧到了不跳。
-/// 单击画面交给引擎判定（要等一会儿看是不是双击全屏）；没有音轨、字幕菜单和信息层，那些在空格窗口里。
-pub(crate) fn video_dock<H: PreviewHost>(
-    host: &H,
-    path: &Path,
-    details: &VideoPreviewDetails,
-    picture: Option<&Arc<VideoPicture>>,
-) -> Element<H> {
-    let engine = host.preview_engine();
-    let playback = engine
-        .video_preview
-        .as_ref()
-        .filter(|playback| playback.path.as_path() == path);
-    let settings = engine.media_settings;
-    let (width, height) = details
-        .probe
-        .video
-        .as_ref()
-        .map_or(FALLBACK_VIDEO_SIZE, |video| {
-            let (width, height) = video.display_size();
-            (width as f32, height as f32)
-        });
-    let content: Element<H> = match picture {
-        Some(picture) => video(picture.frame().clone())
-            .width(fill())
-            .height(fill())
-            .into(),
-        None => space(fill(), fill()).into(),
-    };
-    // 点画面也拿到键盘（外面那块够不着这一下）。
-    let frame = gestures(fitted(content, width, height))
-        .on_press(|host: &mut H, _, _| {
-            host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
-        })
-        .on_key(media_key_action);
-    let screen = container(Element::from(frame).keyboard_target())
-        .width(fill())
-        .height(Length::Shrink)
-        .max_height(height * MAX_VIDEO_UPSCALE);
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let info = column![
-        paragraph(name).size(TextSize::Title).align(Align::Center),
-        paragraph(fact_line(video_summary_facts(details)))
-            .tone(Tone::Muted)
-            .align(Align::Center),
-    ]
-    .gap(INFO_GAP)
-    .align(Align::Center)
-    .width(fill());
-    let position = playback.map_or(Duration::ZERO, |playback| playback.position);
-    let duration = playback
-        .and_then(|playback| playback.duration)
-        .or(details.probe.duration);
-    let controls = transport(
-        host,
-        Transport {
-            position,
-            duration,
-            playing: playback
-                .is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing),
-            toggle: PreviewMessage::VideoPreviewPlaybackToggled,
-            end_action: settings.end_action,
-            end_action_label: video_end_action_label(settings.end_action),
-            speed: settings.speed,
-            volume: settings.volume,
-        },
-        video_progress(position, duration, playback),
-    );
-    let below = column![info, controls].gap(TRANSPORT_GAP).width(fill());
-    media_stack(screen, below)
-}
-
-/// 播放条里面留多少。
-const BAR_PADDING: f32 = 10.0;
 const CHOICE_HEIGHT: f32 = 36.0;
 const CHOICE_INSET: f32 = 8.0;
-/// 播放条最宽多少：大窗口里不横贯整个画面。
-const BAR_MAX_WIDTH: f32 = 720.0;
-/// 音量条多宽。
-const VOLUME_WIDTH: f32 = 96.0;
 /// 信息层：离画面边、行和列之间、标签那一列多宽。
 const INFO_MARGIN: f32 = 16.0;
 const INFO_PADDING: f32 = 14.0;
 const INFO_LABEL_WIDTH: f32 = 96.0;
 const INFO_MAX_WIDTH: f32 = 520.0;
-
-/// 预览窗口（和全屏）里的一段视频：画面铺满、按比例放进窗口正中；播放条浮在画面下面，指针一动浮出来、停一会儿
-/// 淡掉，暂停着、拖着进度条、菜单开着时一直在。单击画面交给引擎判定（单击播放暂停、双击全屏），
-/// 按 I 开关信息层。
-pub(crate) fn video_window<H: PreviewHost>(
-    host: &H,
-    path: &Path,
-    details: &VideoPreviewDetails,
-    picture: Option<&Arc<VideoPicture>>,
-) -> Element<H> {
-    let engine = host.preview_engine();
-    let playback = engine
-        .video_preview
-        .as_ref()
-        .filter(|playback| playback.path.as_path() == path);
-    let (width, height) = details
-        .probe
-        .video
-        .as_ref()
-        .map_or(FALLBACK_VIDEO_SIZE, |video| {
-            let (width, height) = video.display_size();
-            (width as f32, height as f32)
-        });
-    let content: Element<H> = match picture {
-        Some(picture) => video(picture.frame().clone())
-            .width(fill())
-            .height(fill())
-            .into(),
-        None => space(fill(), fill()).into(),
-    };
-    let screen = gestures(fitted(content, width, height))
-        .on_press(|host: &mut H, _, _| {
-            host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
-        })
-        .on_key(video_window_key);
-    let screen = Element::from(screen).keyboard_target();
-    // 画面四周是黑的，窗口比画面宽、高时不露出一圈灰。
-    let screen = container(screen)
-        .background(Tone::Backstage)
-        .width(fill())
-        .height(fill());
-    let mut stack: Vec<Element<H>> = vec![screen.into()];
-    if playback.is_some_and(|playback| playback.info_visible) {
-        stack.push(info_card(video_info_rows(details)));
-    }
-    let playing =
-        playback.is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing);
-    let keep = !playing || playback.is_some_and(|playback| playback.seek_drag.is_some());
-    let bar = floating_bar(window_controls(host, details, playback))
-        .padding(BAR_PADDING)
-        .width(fill())
-        .max_width(BAR_MAX_WIDTH);
-    // 全屏时（预览窗口全屏，或停靠栏的视频铺满主窗口）停 2 秒就连光标一起藏，窗口里照平常
-    // 停一会儿收条。
-    let fullscreen = engine.video_fullscreen.is_some();
-    let overlay = hover_overlay(layers(stack).width(fill()).height(fill()), bar)
-        .keep(keep)
-        .hide_pointer(fullscreen);
-    if fullscreen {
-        overlay.idle(FULLSCREEN_IDLE).into()
-    } else {
-        overlay.into()
-    }
-}
-
-/// 窗口里的播放条：上面一行「播放 时间 … 播完怎么办 倍速 信息 字幕 音轨」，下面进度条和音量。
-fn window_controls<H: PreviewHost>(
-    host: &H,
-    details: &VideoPreviewDetails,
-    playback: Option<&VideoPreviewPlayback>,
-) -> Element<H> {
-    let settings = host.preview_engine().media_settings;
-    let position = playback.map_or(Duration::ZERO, |playback| playback.position);
-    let duration = playback
-        .and_then(|playback| playback.duration)
-        .or(details.probe.duration);
-    let playing =
-        playback.is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing);
-    let play = icon_button(host.symbol(if playing {
-        IconSymbol::Pause
-    } else {
-        IconSymbol::Play
-    }))
-    .on_press(|host: &mut H| host.dispatch_preview(PreviewMessage::VideoPreviewPlaybackToggled));
-    let time = text(format!(
-        "{} / {}",
-        format_duration(position),
-        duration.map_or_else(|| "--:--".to_owned(), format_duration)
-    ))
-    .size(TextSize::Caption)
-    .tone(Tone::Muted);
-    let end_action = tooltip(
-        icon_button(host.symbol(end_action_icon(settings.end_action)))
-            .on_press(|host: &mut H| host.dispatch_preview(PreviewMessage::MediaEndActionCycled)),
-        video_end_action_label(settings.end_action),
-    );
-    let info_shown = playback.is_some_and(|playback| playback.info_visible);
-    let info = tooltip(
-        icon_button(host.symbol(IconSymbol::Info))
-            .toggled(info_shown)
-            .on_press(|host: &mut H| {
-                host.dispatch_preview(PreviewMessage::VideoPreviewInfoToggled)
-            }),
-        tr!("Info"),
-    );
-    let mut top: Vec<Element<H>> = vec![
-        play.into(),
-        time.into(),
-        space(fill(), 0.0).into(),
-        end_action.into(),
-        speed_button(settings.speed),
-        info.into(),
-    ];
-    if !details.subtitles.is_empty() {
-        let chosen = playback.and_then(|playback| playback.subtitle.choice());
-        let labels: Vec<String> = details.subtitles.iter().map(subtitle_label).collect();
-        top.push(
-            choice_button(
-                choice_face(icon(host.symbol(IconSymbol::Captions))),
-                move |_: &H| {
-                    std::iter::once((tr!("No Subtitles"), None))
-                        .chain(
-                            labels
-                                .iter()
-                                .cloned()
-                                .enumerate()
-                                .map(|(index, label)| (label, Some(index))),
-                        )
-                        .map(|(label, choice)| {
-                            menu_item(label).checked(chosen == choice).on_press(
-                                move |host: &mut H| {
-                                    host.dispatch_preview(
-                                        PreviewMessage::VideoPreviewSubtitleSelected(choice),
-                                    )
-                                },
-                            )
-                        })
-                        .collect()
-                },
-            )
-            .into(),
-        );
-    }
-    if details.probe.audio_tracks.len() > 1 {
-        let current = playback.map_or(0, |playback| playback.audio_track);
-        let tracks: Vec<(usize, String)> = details
-            .probe
-            .audio_tracks
-            .iter()
-            .map(|track| (track.ordinal, audio_track_label(track)))
-            .collect();
-        top.push(
-            choice_button(
-                choice_face(icon(host.symbol(IconSymbol::AudioLines))),
-                move |_: &H| {
-                    tracks
-                        .iter()
-                        .cloned()
-                        .map(|(ordinal, label)| {
-                            menu_item(label).checked(ordinal == current).on_press(
-                                move |host: &mut H| {
-                                    host.dispatch_preview(
-                                        PreviewMessage::VideoPreviewAudioTrackSelected(ordinal),
-                                    )
-                                },
-                            )
-                        })
-                        .collect()
-                },
-            )
-            .into(),
-        );
-    }
-    let progress = video_progress(position, duration, playback);
-    let volume = row![
-        icon(host.symbol(IconSymbol::Volume2)).tone(Tone::Muted),
-        container(slider(0.0..=1.0, f64::from(settings.volume)).on_change(
-            |host: &mut H, value| {
-                host.dispatch_preview(PreviewMessage::MediaVolumeChanged(value as f32))
-            }
-        ))
-        .width(VOLUME_WIDTH),
-    ]
-    .gap(6.0)
-    .align(Align::Center);
-    column![
-        tondo_ui::row(top)
-            .gap(4.0)
-            .align(Align::Center)
-            .width(fill()),
-        row![container(progress).width(fill()), volume]
-            .gap(14.0)
-            .align(Align::Center)
-            .width(fill()),
-    ]
-    .gap(6.0)
-    .width(fill())
-    .into()
-}
 
 /// 盖在画面左上角的信息层：标签一列、内容一列，行多时在框里滚。
 pub(crate) fn info_card<H: PreviewHost>(rows: Vec<crate::info_overlay::InfoRow>) -> Element<H> {
@@ -769,7 +478,7 @@ pub(crate) fn info_card<H: PreviewHost>(rows: Vec<crate::info_overlay::InfoRow>)
 
 /// 画面（封面）在上、下面那块在下，整块在格子里正中；点一下拿到键盘：回车播放暂停、左右快退快进、上下音量、
 /// [ ] 倍速、F 全屏（音频不管 F）。
-fn media_stack<H: PreviewHost>(
+pub(crate) fn media_stack<H: PreviewHost>(
     media: impl Into<Element<H>>,
     below: impl Into<Element<H>>,
 ) -> Element<H> {
@@ -782,23 +491,11 @@ fn media_stack<H: PreviewHost>(
     Element::from(keys).keyboard_target()
 }
 
-fn media_key_action<H: PreviewHost>(input: &KeyInput) -> Option<KeyAction<H>> {
+pub(crate) fn media_key_action<H: PreviewHost>(input: &KeyInput) -> Option<KeyAction<H>> {
     let command = media_key(input)?;
     Some(Box::new(move |host: &mut H| {
         host.dispatch_preview(PreviewMessage::MediaKey(command))
     }))
-}
-
-/// 预览窗口里的视频多一个 I：开关信息层。
-fn video_window_key<H: PreviewHost>(input: &KeyInput) -> Option<KeyAction<H>> {
-    let modifiers = input.modifiers;
-    let plain = !(modifiers.ctrl || modifiers.alt || modifiers.logo);
-    if plain && matches!(input.text.as_deref(), Some("i" | "I")) {
-        return Some(Box::new(|host: &mut H| {
-            host.dispatch_preview(PreviewMessage::VideoPreviewInfoToggled)
-        }));
-    }
-    media_key_action(input)
 }
 
 /// 停靠栏里的媒体键：没有信息层（I）；F 是视频全屏，音频没有全屏，交了引擎也不管。
@@ -828,7 +525,7 @@ fn media_key(input: &KeyInput) -> Option<MediaKeyCommand> {
 }
 
 /// 取值是秒的进度条：拖着交 `seek`，松手交 `committed`。时长不知道时按「已播 + 1 秒」给它一个范围。
-fn progress_slider<H: PreviewHost>(
+pub(crate) fn progress_slider<H: PreviewHost>(
     position: Duration,
     duration: Option<Duration>,
     seek: fn(f32) -> PreviewMessage,
@@ -843,6 +540,12 @@ fn progress_slider<H: PreviewHost>(
         .on_release(move |host: &mut H| host.dispatch_preview(committed.clone()))
 }
 
+/// 播放条收起时贴着画面底边的一条：播到几成了。
+pub(crate) fn resting_progress(position: Duration, duration: Option<Duration>) -> Progress {
+    let total = duration.unwrap_or(position + Duration::from_secs(1));
+    progress(position.as_secs_f64() / total.as_secs_f64()).height(RESTING_PROGRESS_HEIGHT)
+}
+
 fn audio_progress<H: PreviewHost>(position: Duration, duration: Option<Duration>) -> Element<H> {
     progress_slider(
         position,
@@ -853,26 +556,8 @@ fn audio_progress<H: PreviewHost>(position: Duration, duration: Option<Duration>
     .into()
 }
 
-fn video_progress<H: PreviewHost>(
-    position: Duration,
-    duration: Option<Duration>,
-    playback: Option<&VideoPreviewPlayback>,
-) -> Element<H> {
-    let progress = progress_slider(
-        position,
-        duration,
-        PreviewMessage::VideoPreviewSeekRequested,
-        PreviewMessage::VideoPreviewSeekCommitted,
-    );
-    match duration {
-        Some(_) => tondo_scrub::with_pictures(progress, playback).into(),
-        // 不知道一共多长，指针那里是几秒说不准。
-        None => progress.into(),
-    }
-}
-
 /// 点开菜单的那几个和旁边的图标按钮一样大：只有字那么大的不好点中。
-fn choice_face<H: PreviewHost>(content: impl Into<Element<H>>) -> Element<H> {
+pub(crate) fn choice_face<H: PreviewHost>(content: impl Into<Element<H>>) -> Element<H> {
     container(content)
         .padding(Edges::symmetric(0.0, CHOICE_INSET))
         .height(CHOICE_HEIGHT)
@@ -880,7 +565,7 @@ fn choice_face<H: PreviewHost>(content: impl Into<Element<H>>) -> Element<H> {
         .into()
 }
 
-fn speed_button<H: PreviewHost>(current: PlaybackSpeed) -> Element<H> {
+pub(crate) fn speed_button<H: PreviewHost>(current: PlaybackSpeed) -> Element<H> {
     let label = text(current.label()).tone(Tone::Muted);
     choice_button(choice_face(label), move |_: &H| {
         PlaybackSpeed::STEPS
@@ -911,7 +596,11 @@ pub(crate) struct Transport {
 }
 
 /// `progress` 是最上面那条进度：滑杆，或者预览窗口里音频的波形、声谱图。
-fn transport<H: PreviewHost>(host: &H, transport: Transport, progress: Element<H>) -> Element<H> {
+pub(crate) fn transport<H: PreviewHost>(
+    host: &H,
+    transport: Transport,
+    progress: Element<H>,
+) -> Element<H> {
     let caption = |words: String| text(words).size(TextSize::Caption).tone(Tone::Muted);
     let times = row![
         caption(format_duration(transport.position)),

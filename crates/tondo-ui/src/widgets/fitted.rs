@@ -2,7 +2,7 @@
 //! 和图片叠在同一块里，大小一样。
 
 use crate::element::Element;
-use crate::units::{Constraints, Extent};
+use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Change, Children, LayoutCx, Widget};
 
 /// `content` 按 `width : height` 的比例放进给的地方，正中。比例的两项有一项是 0 时铺满。
@@ -10,12 +10,26 @@ pub fn fitted<S: 'static>(content: impl Into<Element<S>>, width: f32, height: f3
     Fitted {
         content: Some(content.into()),
         ratio: (width, height),
+        frame: Frame {
+            width: fill(),
+            height: fill(),
+        },
     }
 }
 
 pub struct Fitted<S: 'static> {
     content: Option<Element<S>>,
     ratio: (f32, f32),
+    /// 占多大地方。默认占满给的，画面在里面正中。
+    frame: Frame,
+}
+
+impl<S: 'static> Fitted<S> {
+    /// [`Length::Shrink`]：画面多高就占多高，下面紧接着放别的。
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        self.frame.height = height.into();
+        self
+    }
 }
 
 /// 等比放进 `room`：先按宽，高放不下再按高；一个方向不限（在滚动区里）就按另一个方向。按整物理像素，
@@ -44,14 +58,6 @@ fn contained(room: Extent, (width, height): (f32, f32)) -> Extent {
     )
 }
 
-fn finite_or(limit: f32, size: f32) -> f32 {
-    if limit.is_finite() {
-        limit
-    } else {
-        size
-    }
-}
-
 impl<S: 'static> Widget<S> for Fitted<S> {
     /// 只摆子控件，自己不画。
     fn paints(&self) -> bool {
@@ -60,9 +66,11 @@ impl<S: 'static> Widget<S> for Fitted<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Fitted<S> = newer(newer_widget);
-        let change = Change::layout_if(&self.ratio, &incoming.ratio);
+        let change =
+            Change::layout_if(&(self.ratio, self.frame), &(incoming.ratio, incoming.frame));
         self.content = incoming.content;
         self.ratio = incoming.ratio;
+        self.frame = incoming.frame;
         change
     }
 
@@ -73,16 +81,16 @@ impl<S: 'static> Widget<S> for Fitted<S> {
         }
     }
 
+    fn frame(&self) -> Frame {
+        self.frame
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let Some(&content) = cx.children().first() else {
             return constraints.min;
         };
         let size = contained(constraints.max, self.ratio);
-        // 有边的方向占满给的地方（在里面正中），不限的方向就是这块的大小。
-        let room = Extent::new(
-            finite_or(constraints.max.width, size.width).max(constraints.min.width),
-            finite_or(constraints.max.height, size.height).max(constraints.min.height),
-        );
+        let room = constraints.fit(self.frame, size, cx.scale());
         cx.measure(content, Constraints::tight(size.width, size.height));
         cx.place(
             content,

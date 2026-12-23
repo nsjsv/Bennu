@@ -186,6 +186,14 @@ pub struct ImageInfo {
 }
 
 impl ImagePreviewContent {
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            ImagePreviewContent::Thumbnail { path, .. }
+            | ImagePreviewContent::OriginalRaster { path, .. }
+            | ImagePreviewContent::OriginalSvg { path, .. } => path,
+        }
+    }
+
     /// 显示的是哪个文件、按什么方式画（信息层、上一张/下一张用）。缩略图占位时还不算。
     pub(crate) fn shown_source(&self) -> Option<(&Path, file_core::ImageKind)> {
         match self {

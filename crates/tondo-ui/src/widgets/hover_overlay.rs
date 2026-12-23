@@ -26,6 +26,8 @@ pub const HOVER_OVERLAY_IDLE: Duration = Duration::from_millis(2500);
 pub struct HoverOverlay<S: 'static> {
     content: Option<Element<S>>,
     overlay: Option<Element<S>>,
+    /// 条收起时贴着底边的一条（[`HoverOverlay::resting`]）。
+    resting: Option<Element<S>>,
     /// 应用要它一直在（拖着进度条、暂停着）。
     keep: bool,
     /// 条上弹出的菜单开着：指针进了菜单就算出了窗口，条收了菜单就没着落了。
@@ -60,6 +62,7 @@ pub fn hover_overlay<S: 'static>(
             }
             .into(),
         ),
+        resting: None,
         keep: false,
         menu_open: false,
         idle: HOVER_OVERLAY_IDLE,
@@ -76,6 +79,12 @@ impl<S: 'static> HoverOverlay<S> {
     /// 应用要条一直在（不管指针）。
     pub fn keep(mut self, keep: bool) -> Self {
         self.keep = keep;
+        self
+    }
+
+    /// 条收起时贴着底边、和内容一样宽的一条（播到哪了的细线）：条淡掉它淡入，条出来它淡掉。只看不点。
+    pub fn resting(mut self, line: impl Into<Element<S>>) -> Self {
+        self.resting = Some(line.into());
         self
     }
 
@@ -115,6 +124,7 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
         let incoming: HoverOverlay<S> = newer(newer_widget);
         self.content = incoming.content;
         self.overlay = incoming.overlay;
+        self.resting = incoming.resting;
         self.idle = incoming.idle;
         self.hide_pointer = incoming.hide_pointer;
         // 条外面那层换成新的一份，和这里共用新的「指针在不在条上」，接着记着现在的。
@@ -135,7 +145,12 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
 
     fn children(&mut self, _app: &S) -> Children<S> {
         match (self.content.take(), self.overlay.take()) {
-            (Some(content), Some(overlay)) => Children::New(vec![content, overlay]),
+            (Some(content), Some(overlay)) => Children::New(
+                [content, overlay]
+                    .into_iter()
+                    .chain(self.resting.take())
+                    .collect(),
+            ),
             _ => Children::Keep,
         }
     }
@@ -150,7 +165,7 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let own = constraints.max;
         let children = cx.children().to_vec();
-        let [content, overlay] = children[..] else {
+        let [content, overlay, ref resting @ ..] = children[..] else {
             return own;
         };
         cx.measure(content, Constraints::tight(own.width, own.height));
@@ -181,6 +196,12 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
         self.painted = self.look();
         cx.fade(overlay, f32::from(self.painted) / 255.0);
         cx.inert(overlay, self.painted == 0);
+        if let [line] = resting[..] {
+            let extent = cx.measure(line, Constraints::new(own.width, own.height));
+            cx.place(line, 0.0, own.height - extent.height);
+            cx.fade(line, f32::from(u8::MAX - self.painted) / 255.0);
+            cx.inert(line, true);
+        }
         own
     }
 

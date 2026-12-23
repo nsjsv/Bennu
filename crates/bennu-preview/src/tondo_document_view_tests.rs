@@ -116,6 +116,10 @@ impl PreviewHost for Host {
 
     fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, size: PreviewSize) {
         self.sized = Some(size);
+        if let Some(document) = self.engine.active_document_preview_mut() {
+            document.resize(size.width, size.height).expect("排得下");
+            render_wanted(document);
+        }
     }
 
     fn text_view(&self) -> TextViewSettings {
@@ -136,9 +140,15 @@ impl App for Host {
 
 /// 十页 A4 竖着的文档，排在 `WIDTH` 宽的面板里；要渲染的页都已经渲染好了。
 fn ten_pages() -> PagedDocumentPreview {
+    let mut document = ten_blank_pages();
+    render_wanted(&mut document);
+    document
+}
+
+fn ten_blank_pages() -> PagedDocumentPreview {
     let path = PathBuf::from("/data/report.pdf");
     let page = DocumentPageSize::from_crop_box(595.0, 842.0, 0).expect("A4");
-    let mut document = PagedDocumentPreview::new(
+    PagedDocumentPreview::new(
         PreparedDocumentPreview {
             key: DocumentPreviewRequestKey {
                 source_path: path.clone(),
@@ -152,9 +162,7 @@ fn ten_pages() -> PagedDocumentPreview {
         HEIGHT as f32,
         1.0,
     )
-    .expect("十页");
-    render_wanted(&mut document);
-    document
+    .expect("十页")
 }
 
 fn render_wanted(document: &mut PagedDocumentPreview) {
@@ -182,10 +190,16 @@ impl Viewer {
     }
 
     fn on(surface: PreviewLoadSurface) -> Self {
+        let mut viewer = Self::reading(surface, ten_pages(), 1.0);
+        viewer.settle();
+        viewer
+    }
+
+    fn reading(surface: PreviewLoadSurface, document: PagedDocumentPreview, scale: f64) -> Self {
         let mut engine = test_engine(surface);
         engine.preview_shown_path = Some(PathBuf::from("/data/report.pdf"));
         engine.preview = Some(PreviewState::Ready(PreviewContent::PagedDocument(
-            Box::new(ten_pages()),
+            Box::new(document),
         )));
         let mut runtime = Runtime::new(Host {
             engine,
@@ -198,29 +212,39 @@ impl Viewer {
                 width: WIDTH,
                 height: HEIGHT,
             },
-            1.0,
+            scale,
         );
-        let mut viewer = Self {
+        Self {
             runtime,
             canvas: Canvas::new(WIDTH, HEIGHT),
             now: Instant::now(),
-        };
-        viewer.settle();
-        viewer
+        }
+    }
+
+    fn frame(&mut self) {
+        self.runtime.paint(
+            MAIN_WINDOW,
+            FrameContext {
+                now: self.now,
+                previous_frame: Duration::ZERO,
+            },
+            &mut self.canvas,
+            &mut Damage::default(),
+        );
+        self.now += Duration::from_micros(16_667);
     }
 
     fn settle(&mut self) {
+        self.settle_until(|_| false);
+    }
+
+    /// 画到 `seen`，或者不再动。
+    fn settle_until(&mut self, seen: impl Fn(&Self) -> bool) {
         for _ in 0..600 {
-            self.runtime.paint(
-                MAIN_WINDOW,
-                FrameContext {
-                    now: self.now,
-                    previous_frame: Duration::ZERO,
-                },
-                &mut self.canvas,
-                &mut Damage::default(),
-            );
-            self.now += Duration::from_micros(16_667);
+            self.frame();
+            if seen(self) {
+                return;
+            }
             if !self.runtime.wants_frame(MAIN_WINDOW) {
                 match self.runtime.next_wakeup(MAIN_WINDOW) {
                     Some(at) => self.now = self.now.max(at),
@@ -450,4 +474,61 @@ fn zooming_leaves_the_buttons_of_the_page_bar_under_the_pointer() {
         viewer.runtime.bounds_of::<TextInput<Host>>(MAIN_WINDOW),
         before
     );
+}
+
+#[test]
+fn pages_fit_the_panel_at_any_screen_scale() {
+    let mut viewer = Viewer::reading(PreviewLoadSurface::RightDockedPanel, ten_pages(), 1.25);
+    viewer.settle();
+    let y = viewer.red_runs(WIDTH / 2)[0].0 + 4;
+    assert_ne!(viewer.canvas.rgba_at(WIDTH - 5, y), RED, "右边留白");
+    assert_eq!(
+        viewer.canvas.rgba_at(WIDTH - 20, y),
+        RED,
+        "页铺到右边留白前"
+    );
+}
+
+#[test]
+fn dragging_the_scroll_bar_scrolls_the_document() {
+    let mut viewer = Viewer::new();
+    // 滚动条贴着右边，滑块在最上面。
+    let x = f64::from(WIDTH) - 7.0;
+    viewer.send(InputEvent::PointerMoved { x, y: 10.0 });
+    viewer.send(InputEvent::PointerPressed {
+        x,
+        y: 10.0,
+        button: PointerButton::Primary,
+    });
+    let y = f64::from(HEIGHT) + 200.0;
+    viewer.send(InputEvent::PointerMoved { x, y });
+    viewer.send(InputEvent::PointerReleased {
+        x,
+        y,
+        button: PointerButton::Primary,
+    });
+    let content = viewer.runtime.app().shown().content_height();
+    assert!(
+        (viewer.offset() - (content - HEIGHT as f32)).abs() < 1.0,
+        "滚到了底：{}",
+        viewer.offset()
+    );
+}
+
+#[test]
+fn a_rendered_page_fades_in_from_blank_paper() {
+    let mut viewer = Viewer::reading(PreviewLoadSurface::RightDockedPanel, ten_blank_pages(), 1.0);
+    let (x, y) = (WIDTH / 2, 60);
+    viewer.frame();
+    let paper = viewer.canvas.rgba_at(x, y);
+    assert_eq!(paper, [255, 255, 255, 255], "先是白纸");
+    // 头一帧报了多大，宿主随后把页渲染好。
+    viewer.settle_until(|viewer| ![paper, RED].contains(&viewer.canvas.rgba_at(x, y)));
+    let halfway = viewer.canvas.rgba_at(x, y);
+    assert!(
+        halfway != paper && halfway != RED,
+        "淡入到一半：{halfway:?}"
+    );
+    viewer.settle();
+    assert_eq!(viewer.canvas.rgba_at(x, y), RED);
 }

@@ -1,27 +1,48 @@
-//! 同一个地方换成另一样东西（地址栏的输入框换回一段段的路径，文件区从列表换成分栏）：新的马上在底下，旧的盖在上面
-//! 淡掉；说了 [`Swap::flying`] 的，两边都有的（[`crate::morph`]）从旧的那里飞到新的那里，旧的在底下淡掉，不挡着它们。
-//! 换没换按内容的 key 认。
+//! 同一个地方换成另一样东西（地址栏的输入框换回一段段的路径，文件区从列表换成分栏，预览换了一个文件）：旧的盖在上面淡掉，
+//! 新的怎么来见 [`Arrival`]。换没换按内容的 key 认。新的还没读好时先交一个 [`awaiting`]：旧的留着，不空一下。
 //!
 //! 旧的应用已经不再描述，这里留着原来那棵子树，停在换走时的样子（[`LayoutCx::freeze`]），淡完从树里拿掉。
 
+use std::time::Duration;
+
 use super::appear::{Appear, Appearance};
+use super::delayed::delayed;
 use crate::element::{Element, Key};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, Children, LayoutCx, Slot, Widget};
+use crate::widget::{
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Slot, Status, Widget,
+};
+
+/// 新的怎么来。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arrival {
+    /// 马上就在底下，旧的从上面淡掉。
+    AtOnce,
+    /// 两边画的是同一批东西（[`Swap::flying`]）。
+    Flying,
+    /// 跟着旧的淡掉淡入（[`Swap::fading_in`]）。
+    FadingIn,
+}
 
 pub struct Swap<S: 'static> {
     /// 新描述带来的内容：没换就照常更新，换了留到排版时，那时才能留着旧的、另建新的。
     incoming: Option<Element<S>>,
     frame: Frame,
     key: Option<Key>,
-    /// 两边画的是同一批东西（[`Swap::flying`]）。
-    flying: bool,
+    arrival: Arrival,
+    /// 交来的是「还没读好」（[`awaiting`]）：旧的再留这么久。
+    patience: Option<Duration>,
     /// 正在淡掉的那一个。
     leaving: Option<NodeId>,
-    /// 旧的还剩几成。
+    /// 新的还没读好，旧的先不淡。
+    held: bool,
+    /// 现在这一个来了几成，旧的还剩几成。
+    arriving: Appear,
     fading: Appear,
-    painted: Appearance,
+    painted: (Appearance, Appearance),
+    /// 要框架过多久叫醒。
+    wake: Option<Duration>,
 }
 
 /// `content` 换了 key 时，原来的留在原处淡掉。
@@ -29,25 +50,83 @@ pub fn swap<S: 'static>(content: Element<S>) -> Swap<S> {
     Swap {
         frame: content.widget.frame(),
         key: content.key,
-        flying: false,
+        arrival: Arrival::AtOnce,
+        patience: None,
         incoming: Some(content),
         leaving: None,
+        held: false,
+        arriving: Appear::shown(),
         fading: Appear::hidden(),
-        painted: Appearance::HIDDEN,
+        painted: (Appear::shown().look(), Appearance::HIDDEN),
+        wake: None,
     }
+}
+
+/// 要换成的内容还没读好：原来的再留 `patience` 这么久（点不到），还没好才淡成 `hint`。读得快的从旧的直接淡成新的，中间
+/// 不空、不闪一下「加载中」。一直在等的不重新计时。
+pub fn awaiting<S: 'static>(hint: impl Into<Element<S>>, patience: Duration) -> Swap<S> {
+    let hint = Element::from(delayed(hint, patience)).key("还没读好");
+    let mut waiting = swap(hint);
+    waiting.patience = Some(patience);
+    waiting
 }
 
 impl<S: 'static> Swap<S> {
     /// 两边画的是同一批东西，只是样子不同：都有的从旧的那里飞到新的那里，只有新样子才有的等飞过一半再淡入。没说时新的
     /// 马上就在。
     pub fn flying(mut self) -> Self {
-        self.flying = true;
+        self.arrival = Arrival::Flying;
         self
+    }
+
+    /// 两边是不相干的东西（两份文件）：旧的淡掉，新的淡入。头一个也从空处淡入。
+    pub fn fading_in(mut self) -> Self {
+        self.arrival = Arrival::FadingIn;
+        self.arriving = Self::arrival_of(self.arrival);
+        self.painted.0 = self.arriving.look();
+        self
+    }
+
+    fn arrival_of(arrival: Arrival) -> Appear {
+        match arrival {
+            Arrival::AtOnce | Arrival::Flying => Appear::shown(),
+            Arrival::FadingIn => {
+                let mut arriving = Appear::hidden();
+                arriving.come();
+                arriving
+            }
+        }
     }
 
     /// 新描述还是现在这一样、也没有正在淡掉的：照常就地更新就行。
     fn in_place(&self, incoming: Option<Key>) -> bool {
         self.leaving.is_none() && incoming == self.key
+    }
+
+    /// 换成 `content`：现在这一个留下来淡掉；还在等的（提示还没露面）直接拿掉，淡掉的还是等之前的那一个。
+    fn exchange(&mut self, cx: &mut LayoutCx<'_, S>, content: Element<S>) {
+        self.key = content.key;
+        if self.held {
+            let leaving = self.leaving.expect("留着旧的才叫等");
+            cx.set_children(vec![Slot::New(content), Slot::Keep(leaving)]);
+        } else {
+            // 上一个还没淡完又换了：它直接拿掉，只留刚换走的这一个，从现在画着的浓淡接着走。
+            let current = cx.children()[0];
+            cx.set_children(vec![Slot::New(content), Slot::Keep(current)]);
+            cx.freeze(current);
+            cx.leave_in_place(current);
+            cx.lay_over(current, false);
+            self.leaving = Some(current);
+            self.fading = std::mem::replace(&mut self.arriving, Appear::shown());
+        }
+        self.arriving = Self::arrival_of(self.arrival);
+        self.wake = self.patience;
+        self.held = self.patience.is_some();
+        if !self.held {
+            self.fading.leave();
+        }
+        self.painted = (self.arriving.look(), self.fading.look());
+        cx.animate();
     }
 }
 
@@ -61,7 +140,8 @@ impl<S: 'static> Widget<S> for Swap<S> {
         let incoming: Swap<S> = newer(newer_widget);
         let change = Change::layout_if(&self.frame, &incoming.frame);
         self.frame = incoming.frame;
-        self.flying = incoming.flying;
+        self.arrival = incoming.arrival;
+        self.patience = incoming.patience;
         self.incoming = incoming.incoming;
         match self.in_place(incoming.key) {
             true => change,
@@ -84,58 +164,63 @@ impl<S: 'static> Widget<S> for Swap<S> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let mut swapped = false;
         if let Some(content) = self.incoming.take() {
-            let current = cx.children()[0];
             if content.key == self.key {
-                cx.update_child(current, content);
+                cx.update_child(cx.children()[0], content);
             } else {
-                // 上一个还没淡完又换了：它直接拿掉，只留刚换走的这一个。
-                self.key = content.key;
-                cx.set_children(vec![Slot::New(content), Slot::Keep(current)]);
-                cx.freeze(current);
-                cx.leave_in_place(current);
-                cx.lay_over(current, false);
-                self.leaving = Some(current);
-                self.fading = Appear::shown();
-                self.fading.leave();
-                self.painted = self.fading.look();
-                cx.animate();
+                self.exchange(cx, content);
                 swapped = true;
             }
         }
-        if self.leaving.is_some() && self.fading.is_settled() {
+        if self.leaving.is_some() && !self.held && self.fading.is_settled() {
             let current = cx.children()[0];
             cx.set_children(vec![Slot::Keep(current)]);
             self.leaving = None;
         }
+        let flying = self.arrival == Arrival::Flying;
         let current = cx.children()[0];
-        let size = cx.restyling(swapped && self.flying, |cx| {
-            cx.measure(current, constraints)
-        });
+        let size = cx.restyling(swapped && flying, |cx| cx.measure(current, constraints));
         cx.place(current, 0.0, 0.0);
+        let (arriving, fading) = self.painted;
+        cx.fade(current, arriving.opacity());
         if let Some(leaving) = self.leaving {
             if swapped {
                 cx.hide_flown(leaving);
             }
-            cx.fade(leaving, self.painted.opacity());
+            cx.fade(leaving, fading.opacity());
         }
-        cx.lay_over(current, self.flying && self.leaving.is_some());
+        cx.lay_over(current, flying && self.leaving.is_some());
         size
+    }
+
+    /// 等够了：旧的淡掉，提示自己淡入。
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        match event {
+            Event::Wake if self.held => {
+                self.held = false;
+                self.fading.leave();
+                cx.invalidate(Change::ANIMATE);
+                Status::Handled
+            }
+            _ => Status::Ignored,
+        }
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let was_running = !self.fading.is_settled();
+        self.arriving.step(seconds);
         self.fading.step(seconds);
-        let running = !self.fading.is_settled();
-        let look = self.fading.look();
-        // 停下的那一帧一定重排一次：淡完的那个在排版里拿掉。
-        let change = match was_running && !running {
+        let fading = !self.fading.is_settled();
+        let look = (self.arriving.look(), self.fading.look());
+        // 旧的停下的那一帧一定重排一次：淡完的那个在排版里拿掉。
+        let change = match was_running && !fading {
             true => Change::LAYOUT,
             false => Change::layout_if(&self.painted, &look),
         };
         self.painted = look;
         Animation {
             change,
-            running,
+            running: fading || !self.arriving.is_settled(),
+            wake: self.wake.take(),
             ..Animation::IDLE
         }
     }

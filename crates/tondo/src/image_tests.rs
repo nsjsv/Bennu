@@ -1,6 +1,6 @@
 //! 图片：预乘、缩放不糊不闪、圆角外面透明、SVG 按尺寸画。
 
-use super::{Image, Resample, Svg, WrongPixelCount};
+use super::{Image, Resample, Svg, WrongPixelCount, BAND_PIXELS};
 use crate::{Canvas, Rect};
 
 #[test]
@@ -130,4 +130,36 @@ fn a_region_is_scaled_alone_and_pixels_stay_blocks() {
     // 超出原图的那部分不算：只剩最右边那一格。
     let clipped = image.region_scaled([7.0, 0.0, 5.0, 1.0], 1, 1, Resample::Pixels);
     assert_eq!(&*clipped.pixels.data, &[255, 0, 0, 255]);
+}
+
+/// 大图切成横条几个线程一起缩，条和条接起来的地方和整块缩的一样。
+#[test]
+fn bands_scaled_apart_join_without_a_seam() {
+    let noise: Vec<u8> = (0..64 * 64u32)
+        .flat_map(|at| {
+            let [r, g, b, _] = at.wrapping_mul(2_654_435_761).to_le_bytes();
+            [r, g, b, 255]
+        })
+        .collect();
+    let image = Image::from_rgba(64, 64, noise).expect("64×64");
+    let side = 1024;
+    assert!(side * side > 2 * BAND_PIXELS, "切了好几条");
+    let whole = image.scaled(side as u32, side as u32);
+    let seam = BAND_PIXELS / side;
+    let rows = seam - 4..seam + 4;
+    let per_row = 64.0 / side as f64;
+    let alone = image.region_scaled(
+        [0.0, rows.start as f64 * per_row, 64.0, 8.0 * per_row],
+        side as u32,
+        8,
+        Resample::Smooth,
+    );
+    let row = side * 4;
+    let joined = &whole.premultiplied_pixels()[rows.start * row..rows.end * row];
+    let apart = joined
+        .iter()
+        .zip(alone.premultiplied_pixels())
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+    assert!(apart <= Some(1), "差了 {apart:?}");
 }

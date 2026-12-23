@@ -10,6 +10,7 @@ use tondo_ui::{
 
 use crate::animated_image_preview::AnimatedImagePreview;
 use crate::preview_message::PreviewMessage;
+use crate::tondo_media::resting_progress;
 use crate::tondo_panel::{floating_bar, PreviewHost};
 
 /// 进度条那一条最宽多宽。
@@ -70,7 +71,10 @@ pub(crate) fn animated_window<H: PreviewHost>(
     )
     .width(fill())
     .max_width(BAR_MAX_WIDTH);
-    hover_overlay(screen, bar).keep(preview.is_seeking()).into()
+    hover_overlay(screen, bar)
+        .keep(preview.is_seeking())
+        .resting(resting_progress(position, Some(duration)))
+        .into()
 }
 
 fn position_label(position: Duration, duration: Duration) -> String {

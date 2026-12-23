@@ -1,7 +1,9 @@
 //! 按长宽比放进给的地方（[`crate::fitted`]）：等比缩到放得下，正中，小的也放大。
 
 use super::harness::Harness;
-use crate::{checkerboard, fitted, App, Element, WindowId};
+use crate::{
+    checkerboard, column, fitted, space, App, Element, Length, Space, WindowId, MAIN_WINDOW,
+};
 
 struct Square;
 
@@ -36,4 +38,25 @@ fn a_wide_picture_fills_the_width_and_centers_vertically() {
     let outside = harness.pixel(30, 10);
     assert_ne!(harness.pixel(2, 50), outside, "宽顶满，高 30，从 35 起");
     assert_eq!(harness.pixel(30, 90), outside);
+}
+
+/// 画面在上、一条在下，整块在窗口里：画面让着下面那条，自己只占画出来的高。
+struct Captioned;
+
+impl App for Captioned {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![
+            fitted(checkerboard(), 2.0, 1.0).height(Length::Shrink),
+            space(60, 10),
+        ]
+        .into()
+    }
+}
+
+#[test]
+fn what_follows_a_shrinking_picture_sits_right_under_it() {
+    let mut harness = Harness::new(Captioned, 60, 100);
+    harness.settle();
+    let below = harness.runtime.bounds_of::<Space>(MAIN_WINDOW)[0];
+    assert_eq!(below.y, 30);
 }

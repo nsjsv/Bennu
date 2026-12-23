@@ -7,8 +7,10 @@ use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::widgets::hover_overlay::OverlayHost;
+use crate::widgets::slider::Progress;
 use crate::{
-    fill, hover_overlay, menu_button, menu_item, space, text, App, Element, WindowId, MAIN_WINDOW,
+    fill, hover_overlay, menu_button, menu_item, progress, space, text, App, Element, WindowId,
+    MAIN_WINDOW,
 };
 
 struct Player {
@@ -26,6 +28,7 @@ impl App for Player {
             .height(40.0),
         )
         .keep(self.keep)
+        .resting(progress(0.5))
         .hide_pointer(self.fullscreen)
         .into()
     }
@@ -35,6 +38,11 @@ fn bar(harness: &Harness<Player>) -> f32 {
     harness
         .runtime
         .opacities_of::<OverlayHost<Player>>(MAIN_WINDOW)[0]
+}
+
+/// 条收起时底边的那条细线。
+fn resting_line(harness: &Harness<Player>) -> f32 {
+    harness.runtime.opacities_of::<Progress>(MAIN_WINDOW)[0]
 }
 
 /// 像平台那样把时间推过 `duration`（中间按要的帧画）。
@@ -168,4 +176,23 @@ fn in_fullscreen_the_pointer_hides_with_the_bar_and_comes_back_on_a_move() {
         PointerShape::Default,
         "一动又出来"
     );
+}
+
+#[test]
+fn the_resting_line_shows_only_while_the_bar_is_away() {
+    let mut harness = Harness::new(
+        Player {
+            keep: false,
+            fullscreen: false,
+        },
+        300,
+        200,
+    );
+    harness.settle();
+    assert_eq!(resting_line(&harness), 0.0, "条在，细线不在");
+    idle(&mut harness, Duration::from_secs(4));
+    assert_eq!(resting_line(&harness), 1.0, "条收起，细线出来");
+    harness.send(InputEvent::PointerMoved { x: 150.0, y: 40.0 });
+    harness.settle();
+    assert_eq!(resting_line(&harness), 0.0, "条出来，细线又收");
 }

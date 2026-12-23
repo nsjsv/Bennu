@@ -8,6 +8,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{
     draw_runs, record_glyph, shaping_for, FontStyle, FontWeight, LineBox, TextSystem, LINE_HEIGHT,
+    TAB_WIDTH,
 };
 use crate::{Color, Painter, Rect};
 
@@ -134,6 +135,7 @@ impl TextSystem {
     ) -> Buffer {
         let fonts = self.fonts();
         let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_tab_width(fonts, TAB_WIDTH);
         buffer.set_wrap(fonts, Wrap::WordOrGlyph);
         buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
         match pieces {

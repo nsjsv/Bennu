@@ -2,21 +2,23 @@
 //! （文档按它决定渲染哪几页），文档自己跳了（翻页、缩放、跳到匹配）就跟着跳。
 //!
 //! 页是白纸（颜色不跟主题），渲染好的页图按页的大小画上去；搜索匹配、当前那处、选中的字按页内比例画成
-//! 半透明色块。按下、拖、双击换成页内比例交给文档（拖选、选词）；键盘：PageUp/PageDown/Home/End 翻页，+/-/0 缩放，
+//! 半透明色块；还没渲染好的先是一张白纸，图到了淡入，等久了才写「正在渲染」。右边一条滚动条。按下、拖、双击换成页内比例交给文档（拖选、选词）；键盘：PageUp/PageDown/Home/End 翻页，+/-/0 缩放，
 //! Ctrl+滚轮缩放，Ctrl+F 搜索、F3 下一处、Ctrl+C 复制。
 
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::marker::PhantomData;
+use std::rc::Rc;
 use std::time::Duration;
 
 use bennu_localization::tr;
 use tondo::{
-    Axis, Color, FontWeight, Image, Key, KeyInput, Painter, PointerButton, Rect, TextLine,
+    Axis, Color, FontWeight, Key, KeyInput, Painter, PointerButton, Rect, Spring, SpringParams,
+    TextLine,
 };
 use tondo_ui::glide::{Glide, WHEEL_STEP};
 use tondo_ui::{
-    newer, Animation, Change, Constraints, Element, Event, EventCx, Extent, LayoutCx, PaintCx,
-    Status, Widget,
+    newer, scroll_bar, Animation, Change, Children, Constraints, Element, Event, EventCx, Extent,
+    LayoutCx, PaintCx, Resample, ScaledPicture, Status, Widget, SCROLL_GUTTER, WHOLE,
 };
 
 use crate::document_preview::{
@@ -26,6 +28,7 @@ use crate::document_preview::{
 use crate::engine::PreviewLoadSurface;
 use crate::preview::{PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::PreviewMessage;
+use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::text_document::SearchDirection;
 use crate::tondo_panel::PreviewHost;
 
@@ -42,13 +45,16 @@ const SAME_OFFSET: f32 = 0.5;
 pub(crate) fn document_view<H: PreviewHost>(surface: PreviewLoadSurface) -> DocumentView<H> {
     DocumentView {
         state: State::default(),
+        bar: Some(scroll_bar(0.0, 1.0).into()),
         surface,
         host: PhantomData,
     }
 }
 
-pub(crate) struct DocumentView<H> {
+pub(crate) struct DocumentView<H: 'static> {
     state: State,
+    /// 滚动条：新建时交给框架，之后在排版时照滚到哪更新。
+    bar: Option<Element<H>>,
     /// 在停靠栏还是预览窗口里：排出来多大按它交给宿主。
     surface: PreviewLoadSurface,
     host: PhantomData<fn(&H)>,
@@ -62,6 +68,8 @@ struct State {
     pending: (f32, f32),
     vertical: Glide,
     horizontal: Glide,
+    /// 滚动条拖到了哪（0 到 1），排版时照着滚。
+    thumb: Rc<Cell<Option<f64>>>,
     /// 上次看到的文档位置：文档自己挪了（不是照着报上去的挪的）就跟着跳。
     seen: Option<(f32, f32)>,
     /// 上次报上去的：位置、视口高、文档的排版代号。
@@ -73,8 +81,6 @@ struct State {
     scale: f32,
     /// 看得见的页：在控件里的位置（逻辑像素，已经减掉滚动）、页图、标记、没图时那行字。
     pages: Vec<ShownPage>,
-    /// 缩到页的大小的页图：按页号记着原图和大小，原图和大小都没变就不重缩。
-    scaled: HashMap<usize, (usize, u32, u32, Image)>,
     /// 文字层好了：指针在页上是文字光标。
     text_ready: bool,
     /// 按着主键（在拖选）。
@@ -99,10 +105,63 @@ struct ShownPage {
     index: usize,
     /// 控件里的位置（逻辑像素）。
     rect: (f32, f32, f32, f32),
-    picture: Option<Image>,
+    /// 页图，缩好看得见的那一块；还没来时没有。
+    picture: Option<ScaledPicture>,
     marks: Vec<(PageRect, PageMarkKind)>,
     /// 页图还没来：「正在渲染」「读不了」……居中一行灰字。
     note: Option<TextLine>,
+    arrival: Arrival,
+}
+
+/// 一页来到了哪一步：先是白纸，等过 [`LOADING_HINT_DELAY`] 才淡入那行灰字（渲染得快就不闪字），图到了从白纸上淡入。
+struct Arrival {
+    /// 露出来以后等了多久（秒）。
+    waited: f64,
+    note: Spring,
+    picture: Spring,
+}
+
+impl Arrival {
+    /// 刚露出来的一页：图已经在的直接画，不淡入。
+    fn new(picture_ready: bool) -> Self {
+        let picture = if picture_ready { 1.0 } else { 0.0 };
+        Self {
+            waited: 0.0,
+            note: Spring::new(0.0, SpringParams::FADE),
+            picture: Spring::new(picture, SpringParams::FADE),
+        }
+    }
+
+    fn follow(&mut self, picture_ready: bool) {
+        match picture_ready {
+            true => self.picture.set_target(1.0),
+            // 渲染好的图因为内存上限收走了：回到白纸，重新等。
+            false if self.picture.target() > 0.0 => *self = Self::new(false),
+            false => {}
+        }
+    }
+
+    fn waiting(&self) -> bool {
+        self.picture.target() == 0.0 && self.waited < LOADING_HINT_DELAY.as_secs_f64()
+    }
+
+    fn moving(&self) -> bool {
+        self.waiting() || !self.note.is_settled() || !self.picture.is_settled()
+    }
+
+    /// 走一步，看得出变化时返回真。
+    fn step(&mut self, seconds: f64) -> bool {
+        if self.waiting() {
+            self.waited += seconds;
+            if !self.waiting() {
+                self.note.set_target(1.0);
+            }
+        }
+        let before = (self.note.value(), self.picture.value());
+        self.note.step(seconds);
+        self.picture.step(seconds);
+        before != (self.note.value(), self.picture.value())
+    }
 }
 
 fn active<H: PreviewHost>(host: &H) -> Option<&PagedDocumentPreview> {
@@ -119,6 +178,12 @@ fn mark_color(kind: PageMarkKind) -> Color {
         PageMarkKind::CurrentMatch => Color::rgba(1.0, 0.55, 0.0, 0.55),
         PageMarkKind::Selection => Color::rgba(0.16, 0.45, 0.95, 0.35),
     }
+}
+
+/// 控件里的一块（逻辑像素）按整物理像素画在哪。
+fn physical((left, top, width, height): (f32, f32, f32, f32), scale: f32) -> Rect {
+    let px = |logical: f32| (logical * scale).round() as i32;
+    Rect::new(px(left), px(top), px(width).max(1), px(height).max(1))
 }
 
 impl State {
@@ -166,7 +231,7 @@ impl State {
     }
 
     /// 文档自己挪了就跟过去；再加上滚轮、触控板推出来的，夹在文档的范围里。
-    fn sync(&mut self, document: &PagedDocumentPreview, own: Extent) {
+    fn sync(&mut self, document: &PagedDocumentPreview, room: Extent) {
         let model = (document.horizontal_offset(), document.viewport_offset());
         let echo = self.reported.is_some_and(|reported| {
             (reported.offset.0 - model.0).abs() < SAME_OFFSET
@@ -183,8 +248,12 @@ impl State {
             self.horizontal.stop();
         }
         self.seen = Some(model);
-        let max_x = (document.content_width() - own.width).max(0.0);
-        let max_y = (document.content_height() - own.height).max(0.0);
+        let max_x = (document.content_width() - room.width).max(0.0);
+        let max_y = (document.content_height() - room.height).max(0.0);
+        if let Some(fraction) = self.thumb.take() {
+            self.offset.1 = (fraction * f64::from(max_y)) as f32;
+            self.vertical.stop();
+        }
         let (right, down) = std::mem::take(&mut self.pending);
         self.offset = (
             (self.offset.0 + right).clamp(0.0, max_x),
@@ -193,14 +262,14 @@ impl State {
     }
 
     /// 和上次报的不一样就报：文档按它决定渲染哪几页、页码框显示第几页。
-    fn queue_report(&mut self, document: &PagedDocumentPreview, own: Extent) {
+    fn queue_report(&mut self, document: &PagedDocumentPreview, room: Extent) {
         let key = document.viewport_key();
         let report = Report {
             offset: self.offset,
-            viewport_height: own.height,
+            viewport_height: room.height,
             layout_generation: key.layout_generation,
         };
-        if self.reported == Some(report) || own.height <= 0.0 {
+        if self.reported == Some(report) || room.height <= 0.0 {
             return;
         }
         self.reported = Some(report);
@@ -208,7 +277,7 @@ impl State {
             key,
             offset_x: self.offset.0,
             offset_y: self.offset.1,
-            viewport_height: own.height,
+            viewport_height: room.height,
             content_height: document.content_height(),
         });
     }
@@ -217,22 +286,23 @@ impl State {
         &mut self,
         cx: &mut LayoutCx<'_, H>,
         document: &PagedDocumentPreview,
-        own: Extent,
+        room: Extent,
     ) {
         let host = cx.app();
         let page_width = document.page_width();
         let left = (document.content_width() - page_width) / 2.0 - self.offset.0;
-        let mut pages = Vec::new();
-        let mut kept = HashMap::new();
+        let window = physical((0.0, 0.0, room.width, room.height), self.scale);
+        let mut before = std::mem::take(&mut self.pages);
         for &index in document.wanted_pages() {
             let Some(layout) = document.page_layout(index) else {
                 continue;
             };
-            let top = layout.top - self.offset.1;
-            if top > own.height || top + layout.height < 0.0 {
+            let rect = (left, layout.top - self.offset.1, page_width, layout.height);
+            let paper = physical(rect, self.scale);
+            if !paper.intersects(window) {
                 continue;
             }
-            let (picture, note) = match document.page_view(index) {
+            let (image, note) = match document.page_view(index) {
                 DocumentPageView::Ready(handle) => (host.picture(handle), None),
                 DocumentPageView::Error(error) => (None, Some(error.to_owned())),
                 DocumentPageView::Loading => (None, Some(tr!("Rendering page..."))),
@@ -240,37 +310,39 @@ impl State {
                     (None, Some(tr!("Page deferred by preview memory limit")))
                 }
             };
-            let physical = (
-                (page_width * self.scale).round().max(1.0) as u32,
-                (layout.height * self.scale).round().max(1.0) as u32,
-            );
-            let picture = picture.map(|image| {
-                let reuse = self.scaled.remove(&index).filter(|(identity, w, h, _)| {
-                    (*identity, *w, *h) == (image.identity(), physical.0, physical.1)
-                });
-                let scaled = match reuse {
-                    Some((_, _, _, scaled)) => scaled,
-                    None if (image.width(), image.height()) == physical => image.clone(),
-                    None => image.scaled(physical.0, physical.1),
-                };
-                kept.insert(
-                    index,
-                    (image.identity(), physical.0, physical.1, scaled.clone()),
+            let (mut arrival, scaled) = before
+                .iter()
+                .position(|page| page.index == index)
+                .map(|at| before.swap_remove(at))
+                .map_or_else(
+                    || (Arrival::new(image.is_some()), None),
+                    |page| (page.arrival, page.picture),
+                );
+            arrival.follow(image.is_some());
+            if arrival.moving() {
+                cx.animate();
+            }
+            let picture = image.map(|image| {
+                let mut scaled = scaled.unwrap_or_default();
+                scaled.show(
+                    &[(&image, WHOLE)],
+                    (paper.width, paper.height),
+                    Resample::Smooth,
+                    paper.intersect(window).translate(-paper.x, -paper.y),
                 );
                 scaled
             });
             let note_px = cx.font_px(NOTE_SIZE);
             let note = note.map(|line| cx.text().line(&line, note_px, FontWeight::Regular));
-            pages.push(ShownPage {
+            self.pages.push(ShownPage {
                 index,
-                rect: (left, top, page_width, layout.height),
+                rect,
                 picture,
                 marks: document.page_marks(index),
                 note,
+                arrival,
             });
         }
-        self.scaled = kept;
-        self.pages = pages;
         self.text_ready = matches!(document.text_layer(), DocumentTextLayer::Ready(_));
     }
 
@@ -315,6 +387,24 @@ impl State {
 }
 
 impl<H: PreviewHost> DocumentView<H> {
+    /// 右边的滚动条：滑块照滚到哪、看得见几成摆，拖到哪记下来，排版时照着滚。
+    fn place_bar(&self, cx: &mut LayoutCx<'_, H>, content_height: f32, own: Extent) {
+        let room = own.height / self.state.scale;
+        let hidden = (content_height - room).max(0.0);
+        let position = match hidden > 0.0 {
+            true => self.state.offset.1 / hidden,
+            false => 0.0,
+        };
+        let share = (room / content_height.max(room)).into();
+        let thumb = self.state.thumb.clone();
+        let bar = scroll_bar(position.into(), share)
+            .on_drag(move |_host: &mut H, at| thumb.set(Some(at)));
+        let bar = cx.update_child(cx.children()[0], bar.into());
+        let width = cx.px(SCROLL_GUTTER);
+        cx.measure(bar, Constraints::tight(width, own.height));
+        cx.place(bar, own.width - width, 0.0);
+    }
+
     /// 排版时定下要交的事，在事件里交（排版时改不了应用）。
     fn flush(&mut self, cx: &mut EventCx<'_, H>) {
         if self.state.outbox.is_empty() {
@@ -341,6 +431,13 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
         Change::LAYOUT | Change::PAINT
     }
 
+    fn children(&mut self, _app: &H) -> Children<H> {
+        match self.bar.take() {
+            Some(bar) => Children::New(vec![bar]),
+            None => Children::Keep,
+        }
+    }
+
     fn frame(&self) -> tondo_ui::Frame {
         tondo_ui::Frame {
             width: tondo_ui::fill(),
@@ -350,10 +447,13 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, H>, constraints: Constraints) -> Extent {
         let own = constraints.max;
-        self.state.scale = cx.scale();
+        let scale = cx.scale();
+        self.state.scale = scale;
+        // 文档的排版（页宽、滚到哪）都是逻辑像素。
+        let room = Extent::new(own.width / scale, own.height / scale);
         let size = PreviewSize {
-            width: own.width,
-            height: own.height,
+            width: room.width,
+            height: room.height,
         };
         if self.state.size != Some(size) && own.width.is_finite() && own.height.is_finite() {
             self.state.size = Some(size);
@@ -362,13 +462,13 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
         let host = cx.app();
         match active(host) {
             Some(document) => {
-                self.state.sync(document, own);
-                self.state.place_pages(cx, document, own);
-                self.state.queue_report(document, own);
+                self.state.sync(document, room);
+                self.state.place_pages(cx, document, room);
+                self.state.queue_report(document, room);
+                self.place_bar(cx, document.content_height(), own);
             }
             None => {
                 self.state.pages.clear();
-                self.state.scaled.clear();
             }
         }
         if !self.state.outbox.is_empty() {
@@ -379,27 +479,26 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let bounds = cx.bounds;
-        let scale = cx.scale;
-        let px = |logical: f32| (logical * scale).round() as i32;
         let palette = &cx.theme.palette;
         let mut painter = painter.clipped(bounds);
         for page in &self.state.pages {
-            let (left, top, width, height) = page.rect;
-            let paper = Rect::new(
-                bounds.x + px(left),
-                bounds.y + px(top),
-                px(width).max(1),
-                px(height).max(1),
-            );
+            let paper = physical(page.rect, cx.scale).translate(bounds.x, bounds.y);
             // 细边：浅色界面里白纸和底色挨得近，描一圈看得出纸的边。
             painter.fill_rounded_rect(paper.inset(-1), cx.px(3.0), palette.outline);
             painter.fill_rounded_rect(paper, cx.px(3.0), PAPER);
             if let Some(picture) = &page.picture {
-                painter.draw_image(picture, (paper.x, paper.y), paper, 0.0);
+                picture.paint(&mut painter.clipped(paper), (paper.x, paper.y));
+                // 纸是白的，图上盖一层越来越淡的白就是从白纸上淡入。
+                let veil = 1.0 - page.arrival.picture.value() as f32;
+                if veil > 0.0 {
+                    painter.fill_rect(paper, PAPER.with_alpha(veil));
+                }
             } else if let Some(note) = &page.note {
+                let muted = palette.muted;
+                let ink = muted.with_alpha(muted.a * page.arrival.note.value() as f32);
                 let x = paper.x + ((paper.width as f32 - note.width()) / 2.0).round() as i32;
                 let y = paper.y + ((paper.height as f32 - note.height()) / 2.0).round() as i32;
-                note.draw_fitted(&mut painter, cx.text, x, y, paper.width, palette.muted);
+                note.draw_fitted(&mut painter, cx.text, x, y, paper.width, ink);
             }
             for (mark, kind) in &page.marks {
                 let rect = Rect::from_edges(
@@ -420,13 +519,19 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
         state.pending.0 += right;
         state.pending.1 += down;
         let moved = down != 0.0 || right != 0.0;
+        let mut fading = false;
+        for page in &mut state.pages {
+            fading |= page.arrival.step(seconds);
+        }
         Animation {
-            change: if moved {
-                Change::LAYOUT | Change::PAINT
-            } else {
-                Change::NONE
+            change: match (moved, fading) {
+                (true, _) => Change::LAYOUT | Change::PAINT,
+                (false, true) => Change::PAINT,
+                (false, false) => Change::NONE,
             },
-            running: state.vertical.moving() || state.horizontal.moving(),
+            running: state.vertical.moving()
+                || state.horizontal.moving()
+                || state.pages.iter().any(|page| page.arrival.moving()),
             wake: (!state.outbox.is_empty()).then_some(Duration::ZERO),
             ..Animation::IDLE
         }

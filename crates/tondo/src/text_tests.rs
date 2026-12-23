@@ -267,3 +267,11 @@ fn text_drawn_in_cells_keeps_each_letter_in_its_own_cell() {
         );
     }
 }
+
+#[test]
+fn a_tab_is_four_spaces_wide() {
+    let mut text = TextSystem::new();
+    let mut width = |words: &str| text.line(words, 14.0, FontWeight::Regular).width();
+    let (tab, spaces) = (width("\ta"), width("    a"));
+    assert!((tab - spaces).abs() < 0.5, "{tab} 和 {spaces}");
+}

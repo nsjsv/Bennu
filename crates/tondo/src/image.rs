@@ -2,6 +2,7 @@
 //! 交进来，框架按显示尺寸缩、画，带不带圆角都行。SVG 解析一次留着，按显示尺寸画成图片。
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use fast_image_resize::images::{Image as ResizeTarget, ImageRef};
@@ -11,8 +12,11 @@ use resvg::usvg;
 
 use crate::corner::{CornerMask, RoundedShape};
 use crate::raster::Raster;
-use crate::scene::Command;
+use crate::scene::{share_bands, Command};
 use crate::{Painter, Rect};
+
+/// 缩图时一条多少像素：太窄的话相邻两条在接缝上重算的占得多。
+const BAND_PIXELS: usize = 256 * 1024;
 
 /// 一张图片。克隆只多一个引用；两张图「一样」指的是同一份像素（换图时控件靠它认出来要重缩）。
 /// 能交给别的线程：缩略图在后台解码、预乘好整张交回界面，界面线程不碰像素。
@@ -97,6 +101,11 @@ impl Image {
         self.pixels.width
     }
 
+    /// 每个像素都不透明：盖在上面时底下的看不见。
+    pub fn is_opaque(&self) -> bool {
+        self.pixels.opaque
+    }
+
     /// 这份像素的身份（地址）：拿来当缓存的键。只在这张图还活着时有意义。
     pub fn identity(&self) -> usize {
         Arc::as_ptr(&self.pixels) as usize
@@ -164,47 +173,65 @@ impl Image {
         {
             return empty();
         }
-        let Ok(source) = ImageRef::new(
+        let source = ImageRef::new(
             self.width(),
             self.height(),
             &self.pixels.data,
             PixelType::U8x4,
-        ) else {
-            return empty();
-        };
-        let mut target = ResizeTarget::new(width, height, PixelType::U8x4);
-        let shrinking = match crop {
-            Some([_, _, crop_width, _]) => f64::from(width) < crop_width,
-            None => width < self.width(),
-        };
+        )
+        .expect("建图时核对过像素数");
+        let [left, top, crop_width, crop_height] =
+            crop.unwrap_or([0.0, 0.0, f64::from(self.width()), f64::from(self.height())]);
         let algorithm = match resample {
             // 缩小按 Lanczos 取面积平均（不糊、不闪）；放大用 Catmull-Rom，一样清楚、滤波窗口小一半。
-            Resample::Smooth if shrinking => ResizeAlg::Convolution(FilterType::Lanczos3),
+            Resample::Smooth if f64::from(width) < crop_width => {
+                ResizeAlg::Convolution(FilterType::Lanczos3)
+            }
             Resample::Smooth => ResizeAlg::Convolution(FilterType::CatmullRom),
             Resample::Quick => ResizeAlg::Convolution(FilterType::Bilinear),
             Resample::Pixels => ResizeAlg::Nearest,
         };
         // 像素已经预乘过：不让它再乘、除一次透明度。
-        let mut options = ResizeOptions::new().resize_alg(algorithm).use_alpha(false);
-        if let Some([left, top, crop_width, crop_height]) = crop {
-            options = options.crop(left, top, crop_width, crop_height);
-        }
-        match Resizer::new().resize(&source, &mut target, &options) {
-            Ok(()) => {
-                let mut pixels = target.into_vec();
+        let options = ResizeOptions::new().resize_alg(algorithm).use_alpha(false);
+        // 切成横条几个线程一起缩：每一条按自己在整块里的位置取原图，接起来和一次缩完的一样。
+        let row = width as usize * 4;
+        let band = (BAND_PIXELS / width as usize).max(1);
+        let per_row = crop_height / f64::from(height);
+        let mut pixels = vec![0; row * height as usize];
+        let opaque = AtomicBool::new(true);
+        share_bands(&mut pixels, row * band, |index, rows| {
+            let first = index * band;
+            let count = rows.len() / row;
+            let mut target =
+                ResizeTarget::from_slice_u8(width, count as u32, rows, PixelType::U8x4)
+                    .expect("这一条正好这么多行");
+            // 乘出来的可能比原图的底边多一丁点，夹回去。
+            let edge = |row: usize| (top + per_row * row as f64).min(f64::from(self.height()));
+            let from = edge(first);
+            let options = options.crop(left, from, crop_width, edge(first + count) - from);
+            Resizer::new()
+                .resize(&source, &mut target, &options)
+                .expect("取的那一块在原图里面");
+            for pixel in rows.as_chunks_mut::<4>().0 {
+                let alpha = pixel[3];
+                if alpha == 255 {
+                    continue;
+                }
+                opaque.store(false, Ordering::Relaxed);
                 // Lanczos 和 Catmull-Rom 有负的瓣：透明边上颜色会冲过透明度（预乘的颜色不能比透明度大），
                 // 混色时一个通道就溢到下一个里去了。压回透明度以内。
-                if resample == Resample::Smooth {
-                    for pixel in pixels.as_chunks_mut::<4>().0 {
-                        let alpha = pixel[3];
-                        for channel in &mut pixel[..3] {
-                            *channel = (*channel).min(alpha);
-                        }
-                    }
+                for channel in &mut pixel[..3] {
+                    *channel = (*channel).min(alpha);
                 }
-                Self::premultiplied(width, height, pixels)
             }
-            Err(_) => empty(),
+        });
+        Self {
+            pixels: Arc::new(Pixels {
+                width,
+                height,
+                data: pixels.into_boxed_slice(),
+                opaque: opaque.into_inner(),
+            }),
         }
     }
 }

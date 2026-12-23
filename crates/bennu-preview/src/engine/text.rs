@@ -34,7 +34,10 @@ impl super::PreviewEngine {
         task
     }
 
-    pub(crate) fn handle_text_viewer_event(&mut self, event: TextViewerEvent) -> Task<PreviewMessage> {
+    pub(crate) fn handle_text_viewer_event(
+        &mut self,
+        event: TextViewerEvent,
+    ) -> Task<PreviewMessage> {
         let Some(document) = self.active_text_preview_document_mut() else {
             return Task::none();
         };
@@ -50,11 +53,15 @@ impl super::PreviewEngine {
             // 视图设置归宿主，引擎的 handle 已经把它还给宿主。
             TextViewerEvent::ChangeView(_) => Task::none(),
             TextViewerEvent::Find(event) => self.handle_find_event(event),
+            TextViewerEvent::CopyRefused => {
+                document.refuse_copy();
+                Task::none()
+            }
+            TextViewerEvent::CopyRefusalSeen => {
+                document.hide_copy_refusal();
+                Task::none()
+            }
             TextViewerEvent::CopyRequested { from, to, target } => {
-                // 超过 15 MB 不复制（子任务 4 补提示）。
-                if !TextPreviewDocument::copy_fits(from, to) {
-                    return Task::none();
-                }
                 let source = document.source();
                 let decoding = document.decoding();
                 let len = document.len();

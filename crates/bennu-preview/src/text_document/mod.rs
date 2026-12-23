@@ -94,6 +94,10 @@ pub enum TextViewerEvent {
         to: TextPosition,
         target: ClipboardTarget,
     },
+    /// 选得太多，没有复制（[`TextPreviewDocument::copy_fits`]）：说一声。
+    CopyRefused,
+    /// 那句话停够了，收起。
+    CopyRefusalSeen,
     /// 调整字号或换行；设置归宿主（主程序记住，对话框只当次有效），引擎原样还给宿主。
     ChangeView(crate::text_view::TextViewChange),
     /// 搜索条、跳行条（查看器的快捷键与条上的控件都发它）。
@@ -268,8 +272,16 @@ pub struct TextPreviewDocument {
     jump: Option<ViewerJump>,
     revision: u64,
     read_error: Option<String>,
+    copy_refusal: CopyRefusal,
     highlight: HighlightState,
     find: TextFind,
+}
+
+/// 「选得太多，没复制」那句话：第几次、现在显示着没有。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CopyRefusal {
+    pub(crate) occurrence: u64,
+    pub(crate) shown: bool,
 }
 
 struct IndexRun {
@@ -321,6 +333,7 @@ impl TextPreviewDocument {
             jump: None,
             revision: 0,
             read_error: None,
+            copy_refusal: CopyRefusal::default(),
             highlight,
             find: TextFind::default(),
         };
@@ -417,6 +430,21 @@ impl TextPreviewDocument {
 
     pub(crate) fn read_error(&self) -> Option<&str> {
         self.read_error.as_deref()
+    }
+
+    pub(crate) fn copy_refusal(&self) -> CopyRefusal {
+        self.copy_refusal
+    }
+
+    pub(crate) fn refuse_copy(&mut self) {
+        self.copy_refusal = CopyRefusal {
+            occurrence: self.copy_refusal.occurrence + 1,
+            shown: true,
+        };
+    }
+
+    pub(crate) fn hide_copy_refusal(&mut self) {
+        self.copy_refusal.shown = false;
     }
 
     pub(crate) fn line_count_status(&self) -> LineCountStatus {

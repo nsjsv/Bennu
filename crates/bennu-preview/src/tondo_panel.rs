@@ -2,9 +2,9 @@
 //!
 //! 预览要宿主给的东西（图标的缓存、往状态机交消息）经 [`PreviewHost`] 拿：主窗口、以后的文件选择门户各自实现。
 
+use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bennu_localization::tr;
 use bennu_theme::file_icons::FileIconStyle;
@@ -16,9 +16,10 @@ use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
-    button, column, container, delayed, fill, fitted, gestures, hover_overlay, icon, icon_button,
-    image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, text, tooltip,
-    zoom_image, Align, Container, Corner, Edges, Element, KeyAction, TextSize, Tone, Wheel,
+    awaiting, button, column, container, fill, fitted, gestures, hover_overlay, icon, icon_button,
+    image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, swap, text, toast,
+    tooltip, zoom_image, Align, Container, Corner, Edges, Element, KeyAction, TextSize, Tone,
+    Wheel,
 };
 
 use crate::audio_track_text::fact_line;
@@ -41,13 +42,14 @@ use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_animated::{animated_frames, animated_window};
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
-use crate::tondo_media::{audio_dock, audio_window, info_card, video_dock, video_window};
+use crate::tondo_media::{audio_dock, audio_window, info_card};
 use crate::tondo_page_bar::page_bar;
 use crate::tondo_sqlite::{sqlite_tables, sqlite_window};
 use crate::tondo_text_bar::{rendered_mode_switch, status_bar};
 use crate::tondo_text_viewer::match_color;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::{archive_tree, folder_tree};
+use crate::tondo_video::{video_dock, video_window};
 use crate::zoom_tiles::ZoomDetail;
 
 /// 预览嵌在哪个应用里：它的状态从这里读，用户的动作从这里交回。
@@ -79,15 +81,13 @@ const MAX_TEXT_WIDTH: f32 = 420.0;
 const GAP: f32 = 8.0;
 /// 字体样张四周留的边。
 const FONT_PADDING: f32 = 16.0;
-/// 内容到了从底色淡入：和「加载中」同一种淡法，只是不等。
-const ARRIVE_AT_ONCE: Duration = Duration::ZERO;
 /// 预览窗口里浮在底下的条里面留多少，图片那条的百分比那格多宽。
 const FLOATING_BAR_PADDING: f32 = 6.0;
 const FLOATING_BAR_SHADOW: f32 = 10.0;
 const ZOOM_PERCENT_WIDTH: f32 = 52.0;
 /// 百分比和 100% 差这么多以内算 1:1（缩放倍率是浮点连乘出来的）。
 const ACTUAL_SIZE_TOLERANCE_PERCENT: f32 = 0.5;
-/// 图片都认成同一份内容：一张接一张看时直接换，不每张从底色淡入一次。
+/// 图片都认成同一份内容：一张接一张看时新的在底下、旧的从上面淡掉（[`image_media`]），不从底色过一下。
 const IMAGE_KEY: (&str, std::path::PathBuf) = ("image", std::path::PathBuf::new());
 
 /// 正在显示的是哪个文件：压缩包、字体、SQLite 这些内容自己不带路径，宿主打开预览前把路径写进
@@ -120,7 +120,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         PreviewState::Loading(_) => match engine.image_view(surface).loading_backdrop {
             Some(backdrop) => (IMAGE_KEY, image_media(host, surface, backdrop)),
             None => {
-                return delayed(
+                return awaiting(
                     centered(waiting(tr!("Loading preview..."))),
                     LOADING_HINT_DELAY,
                 )
@@ -242,11 +242,21 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
             centered(trouble(host, error.clone(), None)),
         ),
     };
-    Element::from(delayed(body, ARRIVE_AT_ONCE)).key(key)
+    shown_in_turn(key, body)
+}
+
+/// 停靠栏里没有可预览的：写一句 `hint`，和预览内容之间同样淡入淡出。
+pub fn no_preview<H: PreviewHost>(hint: String) -> Element<H> {
+    shown_in_turn("no-preview", centered(text(hint).tone(Tone::Muted).into()))
+}
+
+/// 换了 `key` 就是换了一份内容：旧的淡掉、新的淡入。
+fn shown_in_turn<H: PreviewHost>(key: impl Hash, body: Element<H>) -> Element<H> {
+    swap(body.key(key)).fading_in().into()
 }
 
 /// 一张图：整张放进面板正中（小图也放大），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
-/// 垫棋盘格。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张
+/// 垫棋盘格。换了一张时新的马上就在，旧的盖在上面淡掉。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张
 /// 半透明叠在一起边缘会变深。
 fn image_media<H: PreviewHost>(
     host: &H,
@@ -299,7 +309,7 @@ fn image_media<H: PreviewHost>(
         }
     };
     let at = |x: f32, y: f32| bennu_ui_types::Point::new(x, y);
-    let keys = gestures(media)
+    let keys = gestures(swap(Element::from(media).key(content.path())))
         .on_press(move |host: &mut H, x, y| {
             send(PreviewImageViewportMessage::PanStarted(at(x, y)))(host)
         })
@@ -480,6 +490,17 @@ fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
             let viewer = text_viewer(path.to_path_buf(), host.text_view()).find_open(bar.is_some());
             let mut parts: Vec<Element<H>> = bar.into_iter().collect();
             parts.push(Element::from(viewer).keyboard_target());
+            let refusal = document.copy_refusal();
+            parts.push(
+                toast(tr!("The selection is too large to copy."), refusal.shown)
+                    .occurrence(refusal.occurrence)
+                    .on_timeout(|host: &mut H| {
+                        host.dispatch_preview(PreviewMessage::TextViewer(
+                            TextViewerEvent::CopyRefusalSeen,
+                        ));
+                    })
+                    .into(),
+            );
             if let Some(error) = document.read_error() {
                 parts.push(caption(tr!("Could not load more text preview: %1", error)));
             }

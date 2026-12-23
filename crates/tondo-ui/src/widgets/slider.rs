@@ -406,6 +406,12 @@ impl Progress {
         self.frame.width = width.into();
         self
     }
+
+    /// 细线那样的一条；没说时和别处的进度条一样高。
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        self.frame.height = height.into();
+        self
+    }
 }
 
 impl<S: 'static> Widget<S> for Progress {

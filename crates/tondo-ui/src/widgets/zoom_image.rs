@@ -1,5 +1,5 @@
 //! 能放大、拖着看的一张图（预览里的图片）：适应大小时整张放进来正中，放大以后按偏移摆，只缩看得见的那一块
-//! （放到几十倍也只算一屏的像素）。缩放是滑过去的，不一下跳到；拖着走时紧跟手指。
+//! （[`crate::ScaledPicture`]）。缩放是滑过去的，不一下跳到；拖着走时紧跟手指。
 //! 动着的那几帧用快的双线性缩，停下来换成清楚的。
 //!
 //! 缩放和偏移由应用定（照 [`zoom`](ZoomImage::zoom) 给的画），手势另由 [`crate::gestures`] 接。
@@ -7,6 +7,7 @@
 use tondo::{Image, Painter, Rect, Resample, Spring, SpringParams};
 
 use super::checkerboard::paint_squares;
+use crate::scaled_picture::{ScaledPicture, WHOLE};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, LayoutCx, PaintCx, Widget};
 
@@ -42,15 +43,10 @@ impl Placement {
     }
 }
 
-/// 盖在整张图上面的一块更清楚的（超大图放大后读进来的块、SVG 看得见那部分的渲染）：图和它占整张图的哪一部分
-/// （左、上、右、下，0 到 1）。
-type Piece = (Image, [f32; 4]);
-
-const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-
 pub struct ZoomImage {
     image: Option<Image>,
-    pieces: Vec<Piece>,
+    /// 盖在上面更清楚的几块，各占整张图的哪一部分。
+    pieces: Vec<(Image, [f32; 4])>,
     /// 图的长宽比（宽、高）：原图还没到、先画占位小图时也按原图的比例摆。
     aspect: (f32, f32),
     target: Placement,
@@ -67,25 +63,10 @@ pub struct ZoomImage {
     progress: Spring,
     /// 新建以后还没摆过：头一次直接摆到位。
     placed: bool,
-    shown: Option<Shown>,
-}
-
-/// 排好版的样子（相对控件左上角的物理像素）。
-struct Shown {
-    /// 整张图摆在哪（放大后比控件大得多，大部分在外面）。
-    board: Rect,
-    /// 缩好的露出来的那些块（整张图在最前面），和各自摆在哪。
-    pictures: Vec<(Image, Rect)>,
-    /// 按什么缩的：同样的位置、同样的图、同样的取法不重缩。
-    key: ShownKey,
-}
-
-#[derive(PartialEq)]
-struct ShownKey {
-    pieces: Vec<(usize, [f32; 4])>,
-    board: Rect,
-    room: Rect,
-    resample: Resample,
+    /// 排好版：整张图的左上角在控件里的哪、多大（物理像素；放大后比控件大得多，大部分在外面）。
+    at: (i32, i32),
+    size: (i32, i32),
+    shown: ScaledPicture,
 }
 
 /// 一张能放大的图，`width : height` 是它（原图）的长宽比。
@@ -107,7 +88,9 @@ pub fn zoom_image(image: Option<Image>, width: f32, height: f32) -> ZoomImage {
         to: FIT,
         progress: Spring::new(1.0, GLIDE),
         placed: false,
-        shown: None,
+        at: (0, 0),
+        size: (0, 0),
+        shown: ScaledPicture::default(),
     }
 }
 
@@ -177,48 +160,6 @@ impl ZoomImage {
         self.to = self.target;
         self.placed = true;
     }
-}
-
-/// `image` 占整张图（摆在 `board`）的 `area` 那部分，露在 `room` 里的那块缩好，和它摆在哪。块的边界按同一套
-/// 取整，相邻两块正好接上，不留缝。
-fn cut(
-    image: &Image,
-    [left, top, right, bottom]: [f32; 4],
-    board: Rect,
-    room: Rect,
-    resample: Resample,
-) -> Option<(Image, Rect)> {
-    let edge =
-        |from: i32, length: i32, fraction: f32| from + (length as f32 * fraction).round() as i32;
-    let (x0, x1) = (
-        edge(board.x, board.width, left),
-        edge(board.x, board.width, right),
-    );
-    let (y0, y1) = (
-        edge(board.y, board.height, top),
-        edge(board.y, board.height, bottom),
-    );
-    let placed = Rect::new(x0, y0, x1 - x0, y1 - y0);
-    let visible = placed.intersect(room);
-    if visible.is_empty() || placed.width <= 0 || placed.height <= 0 {
-        return None;
-    }
-    // 露出来那块对应这张图的哪一块（按它的像素，带小数）。
-    let per_x = f64::from(image.width()) / f64::from(placed.width);
-    let per_y = f64::from(image.height()) / f64::from(placed.height);
-    let region = [
-        f64::from(visible.x - placed.x) * per_x,
-        f64::from(visible.y - placed.y) * per_y,
-        f64::from(visible.width) * per_x,
-        f64::from(visible.height) * per_y,
-    ];
-    let scaled = image.region_scaled(
-        region,
-        visible.width as u32,
-        visible.height as u32,
-        resample,
-    );
-    Some((scaled, visible))
 }
 
 /// 等比放进 `room`（物理像素），不取整。
@@ -301,50 +242,22 @@ impl<S: 'static> Widget<S> for ZoomImage {
             .map(|image| (image, WHOLE))
             .chain(self.pieces.iter().map(|(image, area)| (image, *area)))
             .collect();
-        let key = ShownKey {
-            pieces: pieces
-                .iter()
-                .map(|(image, area)| (image.identity(), *area))
-                .collect(),
-            board,
-            room,
-            resample,
-        };
-        if self.shown.as_ref().is_none_or(|shown| shown.key != key) {
-            let pictures = pieces
-                .iter()
-                .filter_map(|(image, area)| cut(image, *area, board, room, resample))
-                .collect();
-            self.shown = Some(Shown {
-                board,
-                pictures,
-                key,
-            });
-        }
+        self.at = (board.x, board.y);
+        let visible = board.intersect(room).translate(-board.x, -board.y);
+        self.shown
+            .show(&pieces, (board.width, board.height), resample, visible);
+        self.size = (board.width, board.height);
         own
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let Some(shown) = &self.shown else {
-            return;
-        };
         let bounds = cx.bounds;
-        let moved = |rect: Rect| {
-            Rect::new(
-                bounds.x + rect.x,
-                bounds.y + rect.y,
-                rect.width,
-                rect.height,
-            )
-        };
-        let board = moved(shown.board);
+        let (x, y) = (bounds.x + self.at.0, bounds.y + self.at.1);
         if self.checkered {
+            let board = Rect::new(x, y, self.size.0, self.size.1);
             paint_squares(painter, board, bounds, cx.scale);
         }
-        for (image, at) in &shown.pictures {
-            let at = moved(*at);
-            painter.draw_image(image, (at.x, at.y), at, 0.0);
-        }
+        self.shown.paint(&mut painter.clipped(bounds), (x, y));
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

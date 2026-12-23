@@ -544,6 +544,11 @@ fn write_selection(
         return;
     };
     if !TextPreviewDocument::copy_fits(from, to) {
+        match target {
+            ClipboardTarget::Standard => state.outbox.push(TextViewerEvent::CopyRefused),
+            // 一选就写的主选区不打扰人。
+            ClipboardTarget::Primary => {}
+        }
         return;
     }
     match selection_text(document, from, to) {

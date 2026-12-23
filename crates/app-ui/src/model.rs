@@ -662,7 +662,6 @@ pub(crate) enum Message {
     TextSizeSelected(u16),
     /// 浏览内容区上的 Ctrl+滚轮：调密度档（普通滚轮在滚动控件里自己滚，不经过应用）。
     ViewDensityWheel(ScrollbarRegion, mouse::ScrollDelta),
-    WindowChromeAnimationTick,
     ColumnScrolled(BrowserPaneId, PathBuf, f32, f32, ScrollMotion),
     /// 列表滚动位置(`report_scroll` 只在应用需要时报告:越过已排行的余量、
     /// 有输入、停下):offset_y 为内容偏移,viewport 是滚动区的可视区

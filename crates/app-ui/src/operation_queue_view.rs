@@ -98,9 +98,7 @@ pub(crate) enum QueueIndicatorRing {
         fraction: f32,
         tone: QueueIndicatorTone,
     },
-    ActiveIndeterminate {
-        animation_frame: u8,
-    },
+    ActiveIndeterminate,
     PausedIndeterminate,
 }
 
@@ -123,7 +121,6 @@ pub(crate) enum QueueIndicatorBadge {
 pub(crate) fn queue_indicator_ring(
     queue: &FileOperationQueue,
     transfers: &TransferTasks,
-    animation_frame: u8,
 ) -> QueueIndicatorRing {
     if let Some(fraction) = queue.indicator_progress() {
         return QueueIndicatorRing::Determinate {
@@ -148,7 +145,7 @@ pub(crate) fn queue_indicator_ring(
         }
     }
     if queue.has_active_task() || transfers.has_active() {
-        QueueIndicatorRing::ActiveIndeterminate { animation_frame }
+        QueueIndicatorRing::ActiveIndeterminate
     } else {
         QueueIndicatorRing::Hidden
     }

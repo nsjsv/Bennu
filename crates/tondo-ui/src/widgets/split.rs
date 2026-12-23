@@ -1,18 +1,26 @@
 //! 分成两块、中间一条能拖的缝（侧栏和内容、内容和右边的面板栏、上面和下面的终端）。一块多大由应用管（默认
 //! 前一块，右边的面板栏是后一块），另一块拿剩下的：拖的时候每动一下报一次，应用存下来、下次描述带回来；两边
 //! 各有最小的大小，应用管的那块还能有最大的。
+//!
+//! 哪一块不要了（收起侧栏、关掉终端、关掉一个窗格）就不给：它从边上滑出去，另一块跟着占满；又要了再滑回来（[`Sides`]）。
 
 use std::rc::Rc;
 
 use tondo::{Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
+use sides::Sides;
+
 use super::panel::Panel;
+use super::sliding::{sliding, Shows};
 use crate::element::Element;
 use crate::theme::{Corner, Tone};
 use crate::units::{fill, Axis, Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Slot, Status, Widget,
 };
+
+#[path = "split_sides.rs"]
+mod sides;
 
 /// 缝窄于这么多（逻辑像素）时，能拖的那条照这么宽，两边各压一点在两块上：一两像素宽的线拖不着。
 const GRIP: f32 = 8.0;
@@ -128,6 +136,11 @@ impl Float {
         self.margin * self.lift.value() as f32
     }
 
+    /// 浮起来了，哪怕才一点。
+    fn is_up(&self) -> bool {
+        self.lift.value() > 0.0
+    }
+
     /// 照现在浮起来几成装着 `content` 的面板；没有 `content` 是只换样子。
     fn panel<S: 'static>(&self, content: Option<Element<S>>) -> Element<S> {
         Panel {
@@ -158,8 +171,11 @@ pub struct Split<S: 'static> {
     limits: Limits,
     on_resize: Option<ResizeAction<S>>,
     on_resized: Option<ResizeAction<S>>,
-    /// 新描述带来的两块，交给树以后就空了。
-    panes: Option<(Element<S>, Element<S>)>,
+    /// 新描述带来的前后两块（不要的没有），交给树以后就空了。
+    panes: [Option<Element<S>>; 2],
+    sides: Sides,
+    /// 前一块顶上的那一条和它最窄多宽（[`Split::header`]）；内容交给树以后就空了。
+    header: Option<(Option<Element<S>>, f32)>,
     /// 上次排版应用管的那一块排出来多大、总共多长（逻辑像素）：给缝，拖的时候从这里加减。重新描述时没变
     /// 就不重排，得留着。
     placed: (f32, f32),
@@ -172,12 +188,14 @@ pub struct Split<S: 'static> {
 }
 
 /// 沿着 `axis` 分成两块（`Horizontal` 是左右，`Vertical` 是上下），中间隔一条缝。默认占满给它的地方，
-/// 前一块 200 宽、两边最小 0，用 `.at(…)`（或 `.end_at(…)`）、`.min(…)` 改。
+/// 前一块 200 宽、两边最小 0，用 `.at(…)`（或 `.end_at(…)`）、`.min(…)` 改。收着的那一块给 `None`，剩下的占满：这时
+/// 放前放后都行，说的方向、大小也不作数。
 pub fn split<S: 'static>(
     axis: Axis,
-    start: impl Into<Element<S>>,
-    end: impl Into<Element<S>>,
+    start: impl Into<Option<Element<S>>>,
+    end: impl Into<Option<Element<S>>>,
 ) -> Split<S> {
+    let panes = [start.into(), end.into()];
     Split {
         axis,
         limits: Limits {
@@ -190,7 +208,9 @@ pub fn split<S: 'static>(
         },
         on_resize: None,
         on_resized: None,
-        panes: Some((start.into(), end.into())),
+        sides: Sides::new(&panes),
+        panes,
+        header: None,
         placed: (0.0, 0.0),
         lined: false,
         float: None,
@@ -247,11 +267,30 @@ impl<S: 'static> Split<S> {
         self
     }
 
-    /// 前一块浮起来了，哪怕才一点。
+    /// 前一块（浮得起来的侧栏）顶上放一条 `content`，和它一样宽。前一块滑走时这一条留在原处，收窄到 `least`（逻辑像素）为止，
+    /// 压在后一块的左上角：窗口按钮不跟着侧栏跑掉。
+    pub fn header(mut self, content: impl Into<Element<S>>, least: f32) -> Self {
+        self.header = Some((Some(content.into()), least));
+        self
+    }
+
     fn floats(&self) -> bool {
-        self.float
-            .as_ref()
-            .is_some_and(|float| float.lift.value() > 0.0)
+        self.float.as_ref().is_some_and(Float::is_up)
+    }
+
+    /// 第 `index` 块装进滑得出去的一格；`None` 是正滑出去、里面照原样留着。
+    fn pane(&self, index: usize, content: Option<Element<S>>) -> Element<S> {
+        let shows = match index {
+            0 => Shows::Tail,
+            _ => Shows::Head,
+        };
+        let slot = sliding(self.axis, shows, content);
+        let mut pane = match &self.float {
+            Some(float) if index == 0 => float.panel(Some(slot)),
+            Some(_) | None => slot,
+        };
+        pane.key = self.sides.key(index);
+        pane
     }
 
     /// 前一块、后一块最小多大（逻辑像素）。
@@ -304,28 +343,36 @@ impl<S: 'static> Split<S> {
 impl<S: 'static> Widget<S> for Split<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Split<S> = newer(newer_widget);
-        let mut change =
-            Change::layout_if(&(self.axis, self.limits), &(incoming.axis, incoming.limits));
+        let mut change = Change::NONE;
+        // 收着一块时说的方向、大小不作数：滑出去的那块照原来的样子。
+        if incoming.panes.iter().all(Option::is_some) {
+            let (was, wanted) = ((self.axis, self.limits), (incoming.axis, incoming.limits));
+            change |= Change::layout_if(&was, &wanted);
+            (self.axis, self.limits) = wanted;
+            self.lined = incoming.lined;
+        }
+        self.panes = incoming.panes;
+        change |= self.sides.turn_to(&mut self.panes);
         match (&mut self.float, incoming.float) {
             (Some(float), Some(wanted)) => change |= float.turn_to(wanted),
             (float, wanted) => *float = wanted,
         }
-        self.axis = incoming.axis;
-        self.limits = incoming.limits;
-        self.lined = incoming.lined;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
-        self.panes = incoming.panes;
+        self.header = incoming.header;
         change
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let (start, end) = self.panes.take().expect("每份新描述都带着两块");
-        let start = match &self.float {
-            Some(float) => float.panel(Some(start)),
-            None => start,
-        };
-        Children::New(vec![start, end, self.grip()])
+        let there = (0..2).filter(|index| self.sides.has(*index));
+        let contents: Vec<_> = there.map(|index| (index, self.panes[index].take())).collect();
+        let mut children: Vec<Element<S>> = contents
+            .into_iter()
+            .map(|(index, content)| self.pane(index, content))
+            .collect();
+        children.extend(self.header.as_mut().and_then(|(content, _)| content.take()));
+        children.push(self.grip());
+        Children::New(children)
     }
 
     fn frame(&self) -> Frame {
@@ -353,29 +400,86 @@ impl<S: 'static> Widget<S> for Split<S> {
         };
         let at = start + 2.0 * margin;
         let rest = (total - at - gap).max(0.0);
+        // 后一块滑出去时缝挪到底；前一块滑出去时它自己、缝一起往外挪。
+        let away = self.sides.away();
+        let (line, hidden) = match self.sides.moving() {
+            0 => {
+                let hidden = ((at + gap) * away).round();
+                (at - hidden, hidden)
+            }
+            _ => (at + ((total - at) * away).round(), 0.0),
+        };
+        let end_at = line + gap;
+        let left = (total - end_at).max(0.0);
+        // 滑着的那块一直按整个那么大排，另一块占剩下的。
+        let ((start, start_shown), end) = match self.sides.moving() {
+            0 => ((start, line.max(0.0)), left),
+            _ => ((line - 2.0 * margin, line - 2.0 * margin), rest),
+        };
+        let gone = |index| match index {
+            0 => start_shown <= 0.0,
+            _ => left <= 0.0,
+        };
         let mut children = cx.children();
-        if let Some(float) = &self.float {
-            children[0] = cx.update_child(children[0], float.panel(None));
-            cx.lift(children[0], self.floats());
-            cx.confine(children[1], !self.floats());
+        if let Some(shut) = self.sides.shutting().filter(|index| gone(*index)) {
+            children.remove(shut);
+            cx.set_children(children.iter().copied().map(Slot::Keep).collect());
+            self.sides.drop_shut();
         }
-        let start_size = self.oriented(start, cross - 2.0 * margin);
-        let end_size = self.oriented(rest, cross);
-        cx.measure(children[0], Constraints::tight(start_size.0, start_size.1));
-        cx.place(children[0], margin, margin);
-        cx.measure(children[1], Constraints::tight(end_size.0, end_size.1));
-        let end_at = self.oriented(at + gap, 0.0);
-        cx.place(children[1], end_at.0, end_at.1);
-        // 拖不动的缝（收着的面板：后一块是 0、不给 `on_resize`）不占地方：不然贴着边的那一条挡着底下的点击。
+        let mut children = children.into_iter();
+        if self.sides.has(0) {
+            let mut node = children.next().expect("前一块在树上");
+            let whole = self.oriented(start, cross - 2.0 * margin);
+            match &self.float {
+                Some(float) => {
+                    let mut panel = float.panel(None);
+                    panel.key = self.sides.key(0);
+                    node = cx.update_child(node, panel);
+                    cx.lift(node, float.is_up());
+                    cx.measure(node, Constraints::tight(whole.0, whole.1));
+                }
+                None => {
+                    let shown = self.oriented(start_shown, cross);
+                    cx.measure(node, showing(shown, whole));
+                }
+            }
+            let start_at = match self.float {
+                Some(_) => self.oriented(margin - hidden, margin),
+                None => (0.0, 0.0),
+            };
+            cx.place(node, start_at.0, start_at.1);
+        }
+        if self.sides.has(1) {
+            let node = children.next().expect("后一块在树上");
+            cx.confine(node, self.sides.has(0) && !self.floats());
+            let whole = self.oriented(end, cross);
+            cx.measure(node, showing(self.oriented(left.min(end), cross), whole));
+            let end_at = self.oriented(end_at, 0.0);
+            cx.place(node, end_at.0, end_at.1);
+        }
+        // 拖不动的缝（收着一块、正滑着、没给 `on_resize`）不占地方：不然贴着边的那一条挡着底下的点击。
         let (grip, grip_cross) = match self.on_resize {
-            Some(_) => (grip_thickness(gap, scale), cross),
-            None => (0.0, 0.0),
+            Some(_) if self.sides.is_open() => (grip_thickness(gap, scale), cross),
+            Some(_) | None => (0.0, 0.0),
         };
         let grip_at = (at + gap / 2.0 - grip / 2.0).round();
         let grip_size = self.oriented(grip, grip_cross);
         self.placed = (held / scale, room / scale);
-        self.start = at;
-        let node = cx.update_child(children[2], self.grip());
+        self.start = line;
+        if let Some((_, least)) = &self.header {
+            let node = children.next().expect("顶上那一条在树上");
+            let x = (margin * (1.0 - away)).round();
+            let width = (line - margin - x).max((least * scale).round());
+            let room = Constraints {
+                min: Extent::new(width, 0.0),
+                max: Extent::new(width, own.height),
+            };
+            cx.measure(node, room);
+            cx.place(node, x, 0.0);
+            cx.lift(node, self.floats());
+        }
+        let node = children.next().expect("缝一直在");
+        let node = cx.update_child(node, self.grip());
         cx.measure(node, Constraints::tight(grip_size.0, grip_size.1));
         let grip_at = self.oriented(grip_at, 0.0);
         cx.place(node, grip_at.0, grip_at.1);
@@ -399,7 +503,7 @@ impl<S: 'static> Widget<S> for Split<S> {
             painter.clear(under, cx.grounds.sheet);
             cx.paint_glow_in(painter, under);
         }
-        if !self.lined {
+        if !self.lined || !(self.sides.has(0) && self.sides.has(1)) {
             return;
         }
         let thickness = cx.px(self.limits.gap).round() as i32;
@@ -411,21 +515,35 @@ impl<S: 'static> Widget<S> for Split<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        let Some(float) = &mut self.float else {
-            return Animation::IDLE;
-        };
-        let before = float.lift.value();
-        float.lift.step(seconds);
-        let now = float.lift.value();
-        Animation {
-            change: Change::layout_if(&before, &now) | Change::paint_if(&before, &now),
-            running: !float.lift.is_settled(),
-            ..Animation::IDLE
+        let mut animation = Animation::IDLE;
+        if let Some(float) = &mut self.float {
+            let before = float.lift.value();
+            float.lift.step(seconds);
+            let now = float.lift.value();
+            animation.change |= Change::layout_if(&before, &now) | Change::paint_if(&before, &now);
+            animation.running |= !float.lift.is_settled();
         }
+        if self.sides.step(seconds) {
+            animation.change |= Change::LAYOUT;
+            // 线、浮着的面板底下的纸是自己画的。
+            if self.lined || self.floats() {
+                animation.change |= Change::PAINT;
+            }
+        }
+        animation.running |= !self.sides.is_settled();
+        animation
     }
 }
 
 crate::into_element!(generic Split);
+
+/// 滑着的一格露出来 `shown`，整个有 `whole` 那么大。
+fn showing(shown: (f32, f32), whole: (f32, f32)) -> Constraints {
+    Constraints {
+        min: Extent::new(shown.0, shown.1),
+        max: Extent::new(whole.0, whole.1),
+    }
+}
 
 /// 两块中间能拖的那条：指针在上面时换成拖的光标、中间显一条细线，拖着报应用管的那一块要多大。
 struct Grip<S: 'static> {

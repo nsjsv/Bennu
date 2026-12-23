@@ -74,7 +74,7 @@ impl App for Browser {
             .background(Tone::Sheet)
             .width(fill())
             .height(fill());
-        split(Axis::Horizontal, rail, sheet)
+        split(Axis::Horizontal, Element::from(rail), Element::from(sheet))
             .at(SEAM - 2.0 * MARGIN)
             .floating(self.margin, Corner::Popover)
             .on_resize(|_: &mut Browser, _| {})
@@ -277,7 +277,7 @@ impl App for Places {
             .background(Tone::Sheet)
             .width(fill())
             .height(fill());
-        split(Axis::Horizontal, rail, sheet)
+        split(Axis::Horizontal, Element::from(rail), Element::from(sheet))
             .at(SEAM - 2.0 * MARGIN)
             .floating(MARGIN, Corner::Popover)
             .into()

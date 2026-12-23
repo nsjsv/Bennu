@@ -17,16 +17,17 @@ pub const fn rail_margin(style: SidebarStyle) -> f32 {
 }
 
 /// 左边的侧栏 `rail` 和右边的内容 `sheet` 照 `style` 放好，占满窗口。`.at(…)` 这些说的都是侧栏本身多宽。侧栏的上沿和
-/// 内容的齐，不管哪种样子：顶上那条和工具栏一样高，按钮就在一条线上。
+/// 内容的齐，不管哪种样子：顶上那条和工具栏一样高，按钮就在一条线上。收着侧栏时给 `None`。
 pub fn beside_rail<S: 'static>(
     style: SidebarStyle,
-    rail: Element<S>,
+    rail: impl Into<Option<Element<S>>>,
     sheet: Element<S>,
 ) -> Split<S> {
-    let sheet = container(sheet)
+    let sheet: Element<S> = container(sheet)
         .background(Tone::Sheet)
         .width(fill())
-        .height(fill());
+        .height(fill())
+        .into();
     // 不加影子：四周只空这么窄一圈，影子会把它整圈压黑。底色的明暗够把玻璃和纸分开。
     split(Axis::Horizontal, rail, sheet).floating(rail_margin(style), RAIL_CORNER)
 }

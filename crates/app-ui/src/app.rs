@@ -501,12 +501,6 @@ impl FileBrowser {
         self.application_theme.matugen_available()
     }
 
-    pub(crate) fn advance_window_animation_frame(&mut self) {
-        self.advance_terminal_panel_height_animation();
-        // 终端面板高矮变了，视口跟着收进新内容。
-        self.clamp_visible_pane_viewports();
-    }
-
     fn refresh_current_language(&self) {
         bennu_localization::set_current_language(self.active_language());
     }
@@ -911,13 +905,6 @@ impl FileBrowser {
         subscriptions.push(self.terminal_events_subscription());
         subscriptions.push(actions::action_library_subscription(self.active_language()));
         subscriptions.extend(self.rule_watch_subscriptions());
-
-        if self.terminal_panel.is_animating() {
-            subscriptions.push(
-                Subscription::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)
-                    .map(|_| Message::WindowChromeAnimationTick),
-            );
-        }
 
         if self.preview_engine.audio_preview_is_active() {
             subscriptions.push(Subscription::tondo(

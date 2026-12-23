@@ -5,8 +5,8 @@ use std::time::Duration;
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
-    column, container, drag_window, fill, gestures, layers, scroll, space, split, swap, toast,
-    unfold, Align, Axis, Corner, Edges, Element, Tone, Wheel,
+    column, container, drag_window, fill, gestures, layers, scroll, space, split, stretch, swap,
+    toast, unfold, Align, Axis, Corner, Edges, Element, Stretch, Tone, Wheel, CONTROL_HEIGHT,
 };
 
 use super::search_bar::search_bar;
@@ -26,6 +26,8 @@ use crate::model::{
 /// 侧栏里的项离侧栏两边多远（逻辑像素）：选中那块不贴着边。
 const RAIL_INSET: f32 = 10.0;
 const CONTENT_INSET: f32 = 8.0;
+/// 侧栏顶上那一条里按钮之间隔多远（逻辑像素）。
+const HEADER_GAP: f32 = 4.0;
 /// 出错提示最多这么多字，长了从中间省略。
 const ERROR_MAX_CHARS: usize = 96;
 /// 出错提示停多久：一句话来得及读完。
@@ -67,30 +69,19 @@ fn split_target(shell: &MainShell) -> Option<Element<MainShell>> {
     )
 }
 
+/// 侧栏收着时滑到窗口左边外面，顶上那一条（窗口按钮、设置）留在原处，工具栏给它让出地方。
 fn body(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
-    if !browser.sidebar_visible() {
-        let mut start = window_controls(shell, WindowControlSide::Left);
-        start.push(settings_button(shell));
-        let sheet = sheet(
-            shell,
-            start,
-            window_controls(shell, WindowControlSide::Right),
-        );
-        return container(sheet)
-            .background(Tone::Sheet)
-            .width(fill())
-            .height(fill())
-            .into();
-    }
-    let sheet = sheet(
-        shell,
-        Vec::new(),
-        window_controls(shell, WindowControlSide::Right),
-    );
     let style = browser.user_config().sidebar_style;
-    let rail = dimmed_rail(shell, rail_content(shell), style);
-    beside_rail(style, rail, sheet)
+    let rail = || dimmed_rail(shell, rail_content(shell), style);
+    let rail = browser.sidebar_visible().then(rail);
+    let (header, header_width) = rail_header(shell);
+    let covered = match rail {
+        Some(_) => None,
+        None => Some(space(0, 0).into()),
+    };
+    beside_rail(style, rail, sheet(shell, stretch(covered, header_width)))
+        .header(header, header_width)
         .at(browser.sidebar_width_when_shown)
         .min(MIN_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH)
         .max(MAX_SIDEBAR_WIDTH)
@@ -103,26 +94,33 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 侧栏里：顶上一条和工具栏一样高（左边的窗口按钮、设置），下面是位置。
+/// 侧栏顶上和工具栏一样高的一条：左边的窗口按钮、设置，和它最窄能到多宽（逻辑像素）。
+fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
+    let mut buttons = window_controls(shell, WindowControlSide::Left);
+    let left = RAIL_INSET + 2.0;
+    let least = left + (buttons.len() + 1) as f32 * (CONTROL_HEIGHT + HEADER_GAP) + HEADER_GAP;
+    buttons.push(space(fill(), 0).into());
+    buttons.push(settings_button(shell));
+    let header = drag_window(
+        tondo_ui::row(buttons)
+            .gap(HEADER_GAP)
+            .align(Align::Center)
+            .padding(Edges {
+                left,
+                right: RAIL_INSET,
+                ..Edges::ZERO
+            })
+            .width(fill())
+            .height(HEADER_HEIGHT),
+    );
+    (header.into(), least)
+}
+
+/// 侧栏里：给顶上那一条（[`rail_header`]）空出来，下面是位置。
 fn rail_content(shell: &MainShell) -> Element<MainShell> {
-    let mut header = window_controls(shell, WindowControlSide::Left);
-    header.push(space(fill(), 0).into());
-    header.push(settings_button(shell));
     column![
-        drag_window(
-            tondo_ui::row(header)
-                .gap(4.0)
-                .align(Align::Center)
-                .padding(Edges {
-                    left: RAIL_INSET + 2.0,
-                    right: RAIL_INSET,
-                    ..Edges::ZERO
-                })
-                .width(fill())
-                .height(HEADER_HEIGHT),
-        ),
+        space(0, HEADER_HEIGHT),
         with_task_indicator(
-            shell,
             // 侧栏放不下（标签多、设备多）时上下滚。
             container(scroll(sidebar::sidebar(shell)))
                 .padding(Edges {
@@ -133,6 +131,7 @@ fn rail_content(shell: &MainShell) -> Element<MainShell> {
                 .width(fill())
                 .height(fill())
                 .into(),
+            task_indicator(shell),
             Align::End,
         ),
     ]
@@ -141,12 +140,12 @@ fn rail_content(shell: &MainShell) -> Element<MainShell> {
     .into()
 }
 
-/// 有任务时在 `area` 的下面一角压一个任务圆钮：侧栏的右下角（`Align::End`），侧栏藏起来时文件区的左下角
-/// （`Align::Start`）。圆钮只占它自己那一块，别处照样点得到底下的。没有任务时也包着这一层：圆钮出来、收起时
-/// `area` 还在树上原来的地方，列表的滚动位置、焦点不重建。
+/// 在 `area` 的下面一角压着任务圆钮：侧栏的右下角（`Align::End`），侧栏藏起来时文件区的左下角（`Align::Start`）。圆钮只占
+/// 它自己那一块，别处照样点得到底下的；来去时淡入淡出。没有时也包着这一层：`area` 还在树上原来的地方，列表的滚动位置、
+/// 焦点不重建。
 fn with_task_indicator(
-    shell: &MainShell,
     area: Element<MainShell>,
+    indicator: Option<Element<MainShell>>,
     side: Align,
 ) -> Element<MainShell> {
     let margin = match side {
@@ -161,9 +160,10 @@ fn with_task_indicator(
             ..Edges::ZERO
         },
     };
-    let indicator = task_indicator(shell).map(|indicator| container(indicator).padding(margin));
-    let parts = std::iter::once(area).chain(indicator.map(Element::from));
-    layers(parts.collect())
+    let there = indicator.is_some();
+    let indicator = indicator.unwrap_or_else(|| space(0, 0).into());
+    let indicator = Element::from(container(indicator).padding(margin)).key(there);
+    layers(vec![area, swap(indicator).fading_in().into()])
         .align(side)
         .align_y(Align::End)
         .width(fill())
@@ -171,30 +171,30 @@ fn with_task_indicator(
         .into()
 }
 
-/// 内容区：工具栏、文件、状态行，展开着的终端在最下面。
-fn sheet(
-    shell: &MainShell,
-    start: Vec<Element<MainShell>>,
-    end: Vec<Element<MainShell>>,
-) -> Element<MainShell> {
-    let files = match shell.browser.sidebar_visible() {
-        true => panes(shell),
-        false => with_task_indicator(shell, panes(shell), Align::Start),
+/// 内容区：工具栏（最前面是 `room`，给压在左上角的那一条让的地方）、文件、状态行，展开着的终端在最下面。
+fn sheet(shell: &MainShell, room: Stretch<MainShell>) -> Element<MainShell> {
+    let indicator = match shell.browser.sidebar_visible() {
+        true => None,
+        false => task_indicator(shell),
     };
-    // 超级输入框从工具栏下面弹出来，那一条不占高。
-    let mut parts = vec![
-        toolbar::toolbar(shell, start, end),
+    let files = with_task_indicator(panes(shell), indicator, Align::Start);
+    let end = window_controls(shell, WindowControlSide::Right);
+    let content = column![
+        toolbar::toolbar(shell, room, end),
+        // 超级输入框从工具栏下面弹出来，那一条不占高。
         super_box::super_box(shell),
         with_palette(shell, dock::with_dock(shell, files)),
+        unfold(bottom_bar::bottom_bar(shell)),
     ];
-    parts.extend(bottom_bar::bottom_bar(shell));
-    let content = tondo_ui::column(parts).width(fill()).height(fill()).into();
+    let content = content.width(fill()).height(fill()).into();
     terminal::with_terminal(shell, content)
 }
 
-/// 一个窗格，或者分屏时左右（上下）两个，按状态机记的比例分，中间的线拖着改。
+/// 一个窗格，或者分屏时左右（上下）两个，按状态机记的比例分，中间的线拖着改。窗格按 id 认：分开、关掉一个时，留下的还是
+/// 原来那一个，滚动位置、焦点都在。
 fn panes(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
+    let pane = |id| pane(shell, id).key(id);
     let BrowserPaneLayout::Split {
         axis,
         first,
@@ -202,7 +202,8 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
         ..
     } = browser.pane_layout
     else {
-        return pane(shell, browser.active_pane_id());
+        let alone = pane(browser.active_pane_id());
+        return split(Axis::Horizontal, alone, None).into();
     };
     let (first_portion, _) = browser
         .pane_layout
@@ -211,7 +212,7 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
         SplitAxis::Horizontal => Axis::Horizontal,
         SplitAxis::Vertical => Axis::Vertical,
     };
-    split(axis, pane(shell, first), pane(shell, second))
+    split(axis, pane(first), pane(second))
         .share(f32::from(first_portion) / f32::from(SPLIT_PORTION_TOTAL))
         .lined()
         .min(SPLIT_MIN_PANE_SIZE, SPLIT_MIN_PANE_SIZE)
@@ -226,22 +227,25 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
 
 /// 一个窗格：它的标签条（有两个以上标签时），在回收站里读出问题时一条提醒（空着也有），下面是它的文件区。
 fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
-    let mut parts: Vec<Element<MainShell>> = tabs::tab_strip(shell, pane).into_iter().collect();
-    if shell.browser.pane_tab(pane).location == BrowserLocation::Trash {
-        parts.extend(trash_notice(shell).map(|notice| {
-            container(notice)
-                .padding(Edges {
-                    left: CONTENT_INSET,
-                    right: CONTENT_INSET,
-                    bottom: CONTENT_INSET,
-                    ..Edges::ZERO
-                })
-                .width(fill())
-                .into()
-        }));
-    }
-    // 筛选条在文件区外面：进出搜索时滑出来、收回去，结果在它下面换。
     let tab = shell.browser.pane_tab(pane);
+    let in_trash = tab.location == BrowserLocation::Trash;
+    let notice = in_trash.then(|| trash_notice(shell)).flatten();
+    let notice = notice.map(|notice| {
+        container(notice)
+            .padding(Edges {
+                left: CONTENT_INSET,
+                right: CONTENT_INSET,
+                bottom: CONTENT_INSET,
+                ..Edges::ZERO
+            })
+            .width(fill())
+            .into()
+    });
+    let mut parts: Vec<Element<MainShell>> = vec![
+        unfold(tabs::tab_strip(shell, pane)).into(),
+        unfold(notice).into(),
+    ];
+    // 筛选条在文件区外面：进出搜索时滑出来、收回去，结果在它下面换。
     let bar = tab.open_search().map(|search| {
         // 还没搜：下面是这个文件夹的文件，不是结果。
         let results = tab.location.search().map_or(0, |_| tab.entries.len());
@@ -295,10 +299,10 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
 }
 
 /// 窗格里横着滚的内容能滑到自己左边多远（逻辑像素）：最左边的一直到窗口的边，隔着悬浮的侧栏透出来；侧栏贴着边时到
-/// 侧栏为止。
+/// 侧栏为止。收着侧栏时也照它露着算：正往外滑的侧栏底下还透着这些内容。
 pub(super) fn room_under_rail(shell: &MainShell, pane: BrowserPaneId) -> f32 {
     match shell.browser.pane_is_leftmost(pane) {
-        true => shell.browser.sidebar_layout_width() + CONTENT_INSET,
+        true => shell.browser.sidebar_width_with_margins() + CONTENT_INSET,
         false => 0.0,
     }
 }

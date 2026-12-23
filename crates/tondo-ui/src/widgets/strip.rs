@@ -12,7 +12,8 @@ use tondo::{Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 use super::layout::RULE_ALPHA;
 use super::scroll::WHEEL_STEP;
 use super::scroller::{slid_out, Scroller, GUTTER};
-use drawer::{shut_slot, slot, Drawer};
+use super::sliding::{sliding, Shows};
+use drawer::Drawer;
 
 use crate::element::Element;
 use crate::tree::NodeId;
@@ -200,8 +201,12 @@ impl<S: 'static> Widget<S> for Strip<S> {
     fn children(&mut self, _app: &S) -> Children<S> {
         let columns = self.columns.take().expect("每份新描述都带着各栏");
         let count = columns.len();
-        let mut children: Vec<Element<S>> = columns.into_iter().map(slot).collect();
-        children.extend((count..self.drawers.len()).map(|_| shut_slot()));
+        let columns = columns.into_iter().map(Some);
+        let shut = (count..self.drawers.len()).map(|_| None);
+        let slots = columns.chain(shut);
+        let mut children: Vec<Element<S>> = slots
+            .map(|column| sliding(Axis::Horizontal, Shows::Tail, column))
+            .collect();
         children.extend(self.rest.take());
         let scale = self.across.scale();
         children.extend((0..count).map(|column| self.grip(column, scale)));

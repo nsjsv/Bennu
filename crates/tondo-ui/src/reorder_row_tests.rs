@@ -5,7 +5,8 @@ use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
 use crate::{
-    container, fill, icon_button, reorder_row, row, text, App, Element, Icon, Pull, WindowId,
+    container, fill, icon_button, reorder_row, row, text, App, Element, Icon, IconButton, Pull,
+    WindowId, MAIN_WINDOW,
 };
 
 /// 每个多宽、间隔（逻辑像素，测试窗口缩放是 1）；占满时四个平分 `WIDTH`。
@@ -246,4 +247,46 @@ fn a_tab_pulled_off_the_row_reports_where_it_is_and_keeps_the_order() {
         ]
     );
     assert!(app.moves.is_empty(), "松在外面不换顺序");
+}
+
+/// 多一个标签从零撑开，少一个收到零，旁边的一帧一帧地让，不跳；收着的点不到，序号照还在的数。
+#[test]
+fn tabs_grow_in_and_shrink_away_while_the_others_make_room() {
+    for filled in [false, true] {
+        let mut harness = tabs(&["一", "二", "三"], filled);
+        // 各个的关闭按钮贴着自己的右边。
+        let edges = |harness: &Harness<Tabs>| -> Vec<i32> {
+            let closes = harness.runtime.bounds_of::<IconButton<Tabs>>(MAIN_WINDOW);
+            closes.iter().map(|close| close.right()).collect()
+        };
+        let resting = edges(&harness);
+        harness.change(|app| {
+            app.names.insert(1, "新");
+        });
+        harness.frame();
+        let mut seen = vec![edges(&harness)];
+        while harness.wants_frame() {
+            harness.frame();
+            seen.push(edges(&harness));
+        }
+        let last = |at: usize| -> Vec<i32> { seen.iter().map(|edges| edges[at]).collect() };
+        let farthest = |edges: Vec<i32>| {
+            let steps = edges.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+            steps.max()
+        };
+        assert!(farthest(last(3)) < Some(TAB as i32 / 2), "{seen:?}");
+        assert_eq!(seen.last().map(Vec::len), Some(4));
+
+        harness.change(|app| {
+            app.names.remove(1);
+        });
+        harness.frame();
+        harness.frame();
+        // 正收着的那个后面的「二」：点它报的是现在的第几个。
+        let second = edges(&harness)[2];
+        harness.click(f64::from(second) - 45.0, Y);
+        harness.settle();
+        assert_eq!(harness.runtime.app().selected, vec![1]);
+        assert_eq!(edges(&harness), resting, "收完和原来一样");
+    }
 }

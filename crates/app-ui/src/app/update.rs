@@ -707,10 +707,6 @@ impl FileBrowser {
             Message::ViewDensityWheel(region, delta) => {
                 self.handle_view_density_wheel(region, delta)
             }
-            Message::WindowChromeAnimationTick => {
-                self.advance_window_animation_frame();
-                Task::none()
-            }
             Message::ColumnScrolled(pane_id, directory, offset_y, height, motion) => {
                 self.note_scroll_motion(
                     pane_id,

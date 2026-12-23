@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 
 use super::session::{SessionId, TerminalSession};
-use super::{FileBrowser, MIN_PANEL_HEIGHT};
+use super::FileBrowser;
 use crate::model::Message;
 use file_operations::CommandInvocation;
 
@@ -63,24 +63,14 @@ impl FileBrowser {
     /// 新建终端标签:始终拉起新 shell;面板收起时先展开。
     pub(crate) fn add_terminal_tab(&mut self) -> Task<Message> {
         let directory = self.terminal_panel_spawn_directory();
-        if !self.terminal_panel.expanded {
-            let target = self.terminal_panel.clamp_height_for_window(
-                self.terminal_panel.expanded_height,
-                self.main_window_height,
-            );
-            self.terminal_panel.expanded_height = target;
-            self.terminal_panel.focused = true;
-            let spawned = self.spawn_terminal_tab_in_directory(directory, target);
-            if spawned {
-                self.terminal_panel.expanded = true;
-                self.terminal_panel.start_height_animation(target);
-                self.sync_terminal_panel_size();
-            }
-            return Task::none();
+        let was_expanded = self.terminal_panel.expanded;
+        if !was_expanded {
+            self.terminal_panel.expand(self.main_window_height);
         }
         self.terminal_panel.focused = true;
-        let height = self.terminal_panel.height.max(MIN_PANEL_HEIGHT);
-        self.spawn_terminal_tab_in_directory(directory, height);
+        let height = self.terminal_panel.height;
+        let spawned = self.spawn_terminal_tab_in_directory(directory, height);
+        self.terminal_panel.expanded = was_expanded || spawned;
         // 标签数跨过 1↔2 边界时标签条出现/消失,画布高度变化,其余标签随之重算。
         self.sync_terminal_panel_size();
         Task::none()
@@ -159,8 +149,6 @@ impl FileBrowser {
             } else if self.terminal_panel.expanded {
                 self.terminal_panel.expanded = false;
                 self.terminal_panel.follow_target_snapshot = None;
-                self.terminal_panel
-                    .start_height_animation(super::COLLAPSED_HEIGHT);
             }
         }
         // 关到 1 个标签时标签条隐藏、画布变高,存留标签随之重算。
@@ -180,7 +168,7 @@ impl FileBrowser {
     pub(crate) fn select_terminal_tab(&mut self, session_id: SessionId) {
         let columns = self.terminal_panel_grid_columns();
         let rows = super::terminal_panel_canvas_rows(
-            self.terminal_panel.height.max(MIN_PANEL_HEIGHT),
+            self.terminal_panel.height,
             self.terminal_panel.tab_strip_visible(),
         );
         let Some(tab) = self

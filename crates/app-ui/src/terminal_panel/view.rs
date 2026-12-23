@@ -37,9 +37,7 @@ pub(crate) fn canvas_height_for_panel(height: f32, tab_strip_visible: bool) -> f
 /// 展开的终端占的高度（拖动线 + 标签条 + 画布）；收起时为 0。底部抽屉的高度由它和底部条
 /// 一起算（`view::bottom_drawer_height`），和 [`terminal_panel`] 的分支是同一个判断。
 pub(crate) fn terminal_panel_height(browser: &FileBrowser) -> f32 {
-    if browser.terminal_panel.active_tab().is_some()
-        && browser.terminal_panel.height() >= CELL_HEIGHT
-    {
+    if browser.terminal_panel.is_expanded() && browser.terminal_panel.active_tab().is_some() {
         let tab_strip_visible = browser.terminal_panel.tab_strip_visible();
         DRAG_HANDLE_HEIGHT
             + tab_strip_height(tab_strip_visible)

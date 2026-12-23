@@ -16,14 +16,11 @@ use crate::model::Message;
 use crate::right_dock::dock_panel_label;
 use crate::right_dock::{DockPanel, DropTarget};
 
-/// 栏显示着时文件区右边挂上它。藏着时也包着这一层（后一块是 0、拖不动）：开关栏时文件区还在树上原来的
-/// 地方，列表的滚动位置、焦点不重建。
+/// 栏显示着时文件区右边挂上它。藏着时也包着这一层：开关栏时文件区还在树上原来的地方，列表的滚动位置、焦点不重建。
 pub(super) fn with_dock(shell: &MainShell, panes: Element<MainShell>) -> Element<MainShell> {
     let layout = shell.browser.right_dock.layout();
     if !layout.is_visible() {
-        return split(Axis::Horizontal, panes, space(0, 0))
-            .end_at(0.0)
-            .into();
+        return split(Axis::Horizontal, panes, None).into();
     }
     let mut cells = dock::<MainShell, DockPanel>();
     for group in layout.groups() {
@@ -74,7 +71,7 @@ pub(super) fn with_dock(shell: &MainShell, panes: Element<MainShell>) -> Element
     ]
     .width(fill())
     .height(fill());
-    split(Axis::Horizontal, panes, side)
+    split(Axis::Horizontal, panes, Element::from(side))
         .end_at(layout.width())
         .min(MIN_COLUMN_WIDTH, MIN_RIGHT_DOCK_WIDTH)
         .max(MAX_RIGHT_DOCK_WIDTH)

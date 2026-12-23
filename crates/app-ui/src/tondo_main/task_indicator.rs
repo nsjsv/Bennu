@@ -32,11 +32,10 @@ pub(super) fn task_indicator(shell: &MainShell) -> Option<Element<MainShell>> {
     {
         return None;
     }
-    // 圆钮自己转、自己滑，不用状态机那一帧一帧的计数。
-    let ring = match queue_indicator_ring(queue, transfers, 0) {
+    let ring = match queue_indicator_ring(queue, transfers) {
         QueueIndicatorRing::Hidden => None,
         QueueIndicatorRing::Determinate { fraction, .. } => Some(Some(f64::from(fraction))),
-        QueueIndicatorRing::ActiveIndeterminate { .. } => Some(None),
+        QueueIndicatorRing::ActiveIndeterminate => Some(None),
         // 暂停着不转：停在一圈的开头，角上的小圆点说暂停了。
         QueueIndicatorRing::PausedIndeterminate => Some(Some(0.0)),
     };

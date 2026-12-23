@@ -33,15 +33,13 @@ const UNREAD_DOT: f32 = 6.0;
 /// 回看搜索的输入框多宽（逻辑像素）。
 const SEARCH_FIELD_WIDTH: f32 = 220.0;
 
-/// `content`（工具栏、文件区、底栏）下面挂着终端。收着时也包着这一层（终端那一块是 0、拖不动）：开关终端时
-/// 文件区还在树上原来的地方，列表的滚动位置、焦点不重建。
+/// `content`（工具栏、文件区、底栏）下面挂着终端。收着时也包着这一层：开关终端时文件区还在树上原来的地方，列表的滚动位置、
+/// 焦点不重建。
 pub(super) fn with_terminal(shell: &MainShell, content: Element<MainShell>) -> Element<MainShell> {
     let browser = &shell.browser;
     let height = terminal_panel_height(browser);
     let Some(tab) = browser.terminal_panel.active_tab().filter(|_| height > 0.0) else {
-        return split(Axis::Vertical, content, space(0, 0))
-            .end_at(0.0)
-            .into();
+        return split(Axis::Vertical, content, None).into();
     };
     split(Axis::Vertical, content, drawer(shell, tab))
         .end_at(height)

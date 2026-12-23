@@ -58,13 +58,7 @@ impl FileBrowser {
         self.terminal_panel.active_session_id = Some(session_id);
         self.terminal_panel.focused = true;
         if !self.terminal_panel.expanded {
-            let target = self.terminal_panel.clamp_height_for_window(
-                self.terminal_panel.expanded_height,
-                self.main_window_height,
-            );
-            self.terminal_panel.expanded_height = target;
-            self.terminal_panel.expanded = true;
-            self.terminal_panel.start_height_animation(target);
+            self.terminal_panel.expand(self.main_window_height);
         }
         self.sync_terminal_panel_size();
         true

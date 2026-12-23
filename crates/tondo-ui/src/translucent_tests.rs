@@ -181,7 +181,7 @@ fn a_floating_rail_is_more_see_through_than_the_sheet_it_floats_on() {
         fn view(&self, _window: WindowId) -> Element<Self> {
             let rail = scroll(column![text("侧栏")]).height(fill());
             let sheet = container(space(fill(), fill())).background(Tone::Sheet);
-            split(Axis::Horizontal, rail, sheet)
+            split(Axis::Horizontal, Element::from(rail), Element::from(sheet))
                 .floating(8.0, Corner::Panel)
                 .into()
         }

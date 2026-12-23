@@ -2,27 +2,29 @@
 //! 第几个挪到第几个，应用在回调里改顺序，下一份描述就是新顺序，各个从松手时画的地方滑到新位置。中键按在一个上
 //! 单独报（关掉这个标签）。里面自己接按下的（关闭按钮）照常点，从那里拖不起来。各个多宽和一排（[`crate::row`]）
 //! 一样分：按内容的按内容，占满的分剩下的；放不下时一起缩到 `.least(…)`，还放不下就横着滚（触控板横着滑、按着
-//! Shift 转滚轮），选着的那个一直滚到看得见。滚轮上下转是换到前一个、后一个。
+//! Shift 转滚轮），选着的那个一直滚到看得见。滚轮上下转是换到前一个、后一个。多了一个从零撑开、少了一个收到零，旁边的
+//! 一路让（[`Comings`]）。
 
 use std::rc::Rc;
 
 use tondo::{accesskit, PointerButton, PointerShape, Rect, ScrollDelta};
 
-use super::content::Content;
+use super::comings::Comings;
 use super::press::hand;
 use super::reorder::LiftCard;
 use super::scroll::WHEEL_STEP;
 use super::scroller::Scroller;
 use super::slide::{Released, Slide};
+use super::sliding::{sliding, Shows};
 use super::squeeze::allocate;
-use crate::element::Element;
+use crate::element::{hash_key, Element, Key};
 use crate::glow::Spot;
 use crate::theme::{Corner, Theme};
 use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, Pressed,
-    Status, Widget,
+    Slot, Status, Widget,
 };
 
 type IndexAction<S> = Rc<dyn Fn(&mut S, usize)>;
@@ -44,6 +46,9 @@ pub enum Pull {
 }
 
 pub struct ReorderRow<S: 'static> {
+    /// 新描述带来的各个和它们的 key，交给树以后就空了。
+    tabs: Vec<(Key, Element<S>)>,
+    comings: Comings,
     gap: f32,
     frame: Frame,
     on_select: Option<IndexAction<S>>,
@@ -65,108 +70,79 @@ pub struct ReorderRow<S: 'static> {
 
 /// `reorder_row(tabs)`：能拖着换顺序的一排，默认占满宽，间隔 `gap`（`.gap(…)` 改）。每个子控件给一个 key，
 /// 换了顺序才认得出谁是谁。
-pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRowElement<S> {
-    ReorderRowElement {
-        widget: ReorderRow {
-            gap: 0.0,
-            frame: Frame {
-                width: fill(),
-                height: Length::Hug,
-            },
-            on_select: None,
-            on_middle_press: None,
-            on_move: None,
-            on_pull: None,
-            pulled: None,
-            slide: Slide::new(),
-            least: 0.0,
-            selected: None,
-            across: Scroller::new(Axis::Horizontal),
-            revealed: None,
-            turned: 0.0,
-        },
+pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRow<S> {
+    let keyed = |(index, tab): (usize, Element<S>)| {
+        let key = tab.key.unwrap_or_else(|| hash_key(&index));
+        (key, tab)
+    };
+    let tabs: Vec<(Key, Element<S>)> = tabs.into_iter().enumerate().map(keyed).collect();
+    ReorderRow {
+        comings: Comings::here(tabs.iter().map(|(key, _)| *key)),
         tabs,
+        gap: 0.0,
+        frame: Frame {
+            width: fill(),
+            height: Length::Hug,
+        },
+        on_select: None,
+        on_middle_press: None,
+        on_move: None,
+        on_pull: None,
+        pulled: None,
+        slide: Slide::new(),
+        least: 0.0,
+        selected: None,
+        across: Scroller::new(Axis::Horizontal),
+        revealed: None,
+        turned: 0.0,
     }
 }
 
-/// 还没交给树的 [`ReorderRow`] 和它的各个。
-pub struct ReorderRowElement<S: 'static> {
-    widget: ReorderRow<S>,
-    tabs: Vec<Element<S>>,
-}
-
-impl<S: 'static> ReorderRowElement<S> {
+impl<S: 'static> ReorderRow<S> {
     pub fn gap(mut self, logical: f32) -> Self {
-        self.widget.gap = logical;
+        self.gap = logical;
         self
     }
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
-        self.widget.frame.width = width.into();
+        self.frame.width = width.into();
         self
     }
 
     /// 放不下时各个最窄缩到多宽（本来就窄的不动），缩到底还放不下就横着滚。
     pub fn least(mut self, logical: f32) -> Self {
-        self.widget.least = logical;
+        self.least = logical;
         self
     }
 
     /// 选着第几个：滚到看得见，滚轮上下转从它换到前一个、后一个。
     pub fn selected(mut self, index: Option<usize>) -> Self {
-        self.widget.selected = index;
+        self.selected = index;
         self
     }
 
     /// 按下第几个（不等松开，也不等拖没拖），或者键盘焦点在它上面按了空格、回车。
     pub fn on_select(mut self, action: impl Fn(&mut S, usize) + 'static) -> Self {
-        self.widget.on_select = Some(Rc::new(action));
+        self.on_select = Some(Rc::new(action));
         self
     }
 
     /// 中键按在第几个上：不算选上它。
     pub fn on_middle_press(mut self, action: impl Fn(&mut S, usize) + 'static) -> Self {
-        self.widget.on_middle_press = Some(Rc::new(action));
+        self.on_middle_press = Some(Rc::new(action));
         self
     }
 
     /// 拖完松手时：第 `from` 个挪到了第 `to` 个位置（`to` 是挪好以后的序号）。应用在这里改顺序。
     pub fn on_move(mut self, action: impl Fn(&mut S, usize, usize) + 'static) -> Self {
-        self.widget.on_move = Some(Rc::new(action));
+        self.on_move = Some(Rc::new(action));
         self
     }
 
     /// 按住第几个往上、往下拉出了这一排：指针每挪一下、拉回来、松手都报（标签拉到窗格边上分屏）。
     pub fn on_pull(mut self, action: impl Fn(&mut S, usize, Pull) + 'static) -> Self {
-        self.widget.on_pull = Some(Rc::new(action));
+        self.on_pull = Some(Rc::new(action));
         self
-    }
-}
-
-impl<S: 'static> From<ReorderRowElement<S>> for Element<S> {
-    fn from(element: ReorderRowElement<S>) -> Self {
-        let select = element.widget.on_select.clone();
-        // 第一个子控件是拖着时垫在底下的卡片；每个外面包一层 `Tab`，key 挪到它上面才对得上。
-        let mut children = vec![Element::new(LiftCard {
-            corner: Corner::Control,
-        })];
-        children.extend(
-            element
-                .tabs
-                .into_iter()
-                .enumerate()
-                .map(|(index, mut tab)| {
-                    let key = tab.key.take();
-                    let mut wrapped = Element::new(Tab {
-                        index,
-                        select: select.clone(),
-                        content: Content::new(tab),
-                    });
-                    wrapped.key = key;
-                    wrapped
-                }),
-        );
-        Element::with_children(element.widget, children)
     }
 }
 
@@ -181,8 +157,44 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         self.on_middle_press = incoming.on_middle_press;
         self.on_move = incoming.on_move;
         self.on_pull = incoming.on_pull;
-        // 可能多了少了：按新的一份重排。
-        Change::LAYOUT
+        let keys: Vec<Key> = incoming.tabs.iter().map(|(key, _)| *key).collect();
+        self.tabs = incoming.tabs;
+        match self.comings.turn_to(&keys) {
+            true => Change::LAYOUT | Change::ANIMATE,
+            // 换了先后、换了选着的：按新的一份重排。
+            false => Change::LAYOUT,
+        }
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let mut tabs = std::mem::take(&mut self.tabs).into_iter().enumerate();
+        // 第一个子控件是拖着时垫在底下的卡片。
+        let mut children = vec![Element::new(LiftCard {
+            corner: Corner::Control,
+        })];
+        for seat in self.comings.seats() {
+            let described = match seat.leaving {
+                true => None,
+                false => tabs.next(),
+            };
+            let mut tab = Element::new(match described {
+                Some((index, (_, tab))) => Tab {
+                    index,
+                    frame: Some(tab.widget.frame()),
+                    select: self.on_select.clone(),
+                    content: Some(sliding(Axis::Horizontal, Shows::Head, Some(tab))),
+                },
+                None => Tab {
+                    index: 0,
+                    frame: None,
+                    select: None,
+                    content: Some(sliding(Axis::Horizontal, Shows::Head, None)),
+                },
+            });
+            tab.key = Some(seat.key);
+            children.push(tab);
+        }
+        Children::New(children)
     }
 
     fn frame(&self) -> Frame {
@@ -190,35 +202,51 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let children = cx.children();
-        let Some((&card, tabs)) = children.split_first() else {
-            return Extent::ZERO;
-        };
+        let mut children = cx.children();
+        if let Some(kept) = self.comings.drop_gone() {
+            let tabs = kept.into_iter().map(|seat| children[seat + 1]);
+            children = std::iter::once(children[0]).chain(tabs).collect();
+            cx.set_children(children.iter().copied().map(Slot::Keep).collect());
+        }
+        let (&card, tabs) = children.split_first().expect("卡片一直在");
         let room = constraints.inside(self.frame, cx.scale()).max;
         let gap = cx.px(self.gap);
-        let gaps = gap * tabs.len().saturating_sub(1) as f32;
-        let sizes = self.measure(cx, tabs, room.width - gaps, room.height);
+        let sizes = self.measure(cx, tabs, room, gap);
         let height = sizes
             .iter()
             .fold(0.0_f32, |most, size| most.max(size.height));
-        let content = self.slide.lay(sizes.iter().map(|size| size.width), gap);
+        // 每个后面跟着一道间距，撑开了几成就占几成；最后那道不算。
+        let mut start = 0.0;
+        let mut starts = Vec::with_capacity(tabs.len());
+        for (seat, size) in self.comings.seats().iter().zip(&sizes) {
+            starts.push(start);
+            start += size.width + gap * seat.open();
+        }
+        let content = (start - gap).max(0.0);
+        let there: Vec<usize> = self.there().collect();
+        let slots = there.iter().map(|seat| (starts[*seat], sizes[*seat].width));
+        self.slide.arrange(slots.collect(), gap);
         let size = constraints.fit(self.frame, Extent::new(content, height), cx.scale());
         let scrolled = self.scroll_to_selected(cx, content, size.width);
+        for (index, seat) in there.iter().enumerate() {
+            starts[*seat] = self.slide.drawn(index);
+        }
+        let carried = self.slide.carried().map(|index| there[index]);
         // 卡片垫着谁谁就浮在上面，到卡片淡完：先放下的话卡片盖在它上面，指针也按到卡片上。
-        for (index, tab) in tabs.iter().enumerate() {
-            let y = (height - sizes[index].height) / 2.0;
-            cx.place(*tab, self.slide.drawn(index) - scrolled, y);
-            cx.lift(*tab, self.slide.carried() == Some(index));
+        for (seat, tab) in tabs.iter().enumerate() {
+            let y = (height - sizes[seat].height) / 2.0;
+            cx.place(*tab, starts[seat] - scrolled, y);
+            cx.lift(*tab, carried == Some(seat));
         }
         if self.slide.is_moving() {
             cx.animate();
         }
-        match self.slide.carried() {
-            Some(index) => {
-                let size = sizes[index];
+        match carried {
+            Some(seat) => {
+                let size = sizes[seat];
                 cx.measure(card, Constraints::tight(size.width, size.height));
                 let y = (height - size.height) / 2.0;
-                cx.place(card, self.slide.drawn(index) - scrolled, y);
+                cx.place(card, starts[seat] - scrolled, y);
             }
             None => {
                 cx.measure(card, Constraints::tight(0.0, 0.0));
@@ -323,15 +351,20 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        let (change, running) = self.slide.step(seconds);
+        let (mut change, running) = self.slide.step(seconds);
         let across = self.across.animate(seconds);
+        if self.comings.step(seconds) {
+            change |= Change::LAYOUT;
+        }
         Animation {
             change: change | across.change,
-            running: running || across.running,
+            running: running || across.running || !self.comings.is_settled(),
             ..Animation::IDLE
         }
     }
 }
+
+crate::into_element!(generic ReorderRow);
 
 impl<S: 'static> ReorderRow<S> {
     /// 按着第 `index` 个的指针挪到了 `(x, y)`：出了这一排、在外面挪、回来了，告诉应用。
@@ -353,41 +386,68 @@ impl<S: 'static> ReorderRow<S> {
         cx.update(|app| action(app, index, pull));
     }
 
-    /// 各个排多大：占满的分剩下的，放不下的一起缩，都不窄过 `least`（本来就窄的按本来的）。
+    /// 还要着的各个在这一串里排第几：序号按它们数，正收着的不算。
+    fn there(&self) -> impl Iterator<Item = usize> + '_ {
+        let seats = self.comings.seats().iter().enumerate();
+        seats.filter(|(_, seat)| !seat.leaving).map(|(at, _)| at)
+    }
+
+    /// 各个（正收着的也算）排多大：占满的分剩下的，放不下的一起缩，都不窄过 `least`（本来就窄的按本来的）。撑开了几成的就按
+    /// 几成分，旁边的一路让；里面照撑满了那么宽排。
     fn measure(
         &self,
         cx: &mut LayoutCx<'_, S>,
         tabs: &[NodeId],
-        room: f32,
-        height: f32,
+        room: Extent,
+        gap: f32,
     ) -> Vec<Extent> {
         let least = cx.px(self.least);
-        let fills = |cx: &LayoutCx<'_, S>, tab| matches!(cx.frame_of(tab).width, Length::Fill(_));
-        let mut wanted: Vec<f32> = tabs
+        let opens: Vec<f32> = self.comings.seats().iter().map(|seat| seat.open()).collect();
+        let width = (room.width - gap * (opens.iter().sum::<f32>() - 1.0)).max(0.0);
+        // 按内容的本来多宽；占满的没有。
+        let natural: Vec<Option<f32>> = tabs
             .iter()
-            .map(|tab| match fills(cx, *tab) {
-                true => 0.0,
-                false => {
-                    let loose = Constraints::new(f32::INFINITY, height);
-                    cx.measure(*tab, loose).width.ceil()
+            .map(|tab| match cx.frame_of(*tab).width {
+                Length::Fill(_) => None,
+                _ => {
+                    let loose = Constraints::new(f32::INFINITY, room.height);
+                    Some(cx.measure(*tab, loose).width.ceil())
                 }
             })
             .collect();
-        let shared = tabs.iter().filter(|tab| fills(cx, **tab)).count() as f32;
-        let share = ((room - wanted.iter().sum::<f32>()) / shared).max(least);
-        for (width, tab) in wanted.iter_mut().zip(tabs) {
-            if fills(cx, *tab) {
-                *width = share;
-            }
-        }
-        let floors: Vec<f32> = wanted.iter().map(|width| width.min(least)).collect();
-        allocate(&wanted, &floors, room)
+        let taken: f32 = natural
+            .iter()
+            .zip(&opens)
+            .filter_map(|(natural, open)| natural.map(|natural| natural * open))
+            .sum();
+        let shares: f32 = natural
+            .iter()
+            .zip(&opens)
+            .filter_map(|(natural, open)| natural.is_none().then_some(open))
+            .sum();
+        let share = ((width - taken) / shares).max(least);
+        let wanted: Vec<f32> = natural
+            .iter()
+            .zip(&opens)
+            .map(|(natural, open)| natural.unwrap_or(share) * open)
+            .collect();
+        let floors: Vec<f32> = wanted
+            .iter()
+            .zip(&opens)
+            .map(|(width, open)| width.min(least * open))
+            .collect();
+        allocate(&wanted, &floors, width)
             .into_iter()
-            .zip(tabs)
-            .map(|(width, tab)| {
+            .zip(tabs.iter().zip(opens))
+            .map(|(shown, (tab, open))| {
+                // 刚要撑开时一点没有，除不出来。
+                let whole = match open > 0.0 {
+                    true => (shown / open).round(),
+                    false => 0.0,
+                };
                 let constraints = Constraints {
-                    min: Extent::new(width, 0.0),
-                    max: Extent::new(width, height),
+                    min: Extent::new(shown, 0.0),
+                    max: Extent::new(whole, room.height),
                 };
                 cx.measure(*tab, constraints)
             })
@@ -401,7 +461,8 @@ impl<S: 'static> ReorderRow<S> {
         self.across.arrange(logical(content), logical(room), scale);
         if let Some(index) = self.selected {
             let now = Some((index, self.slide.count(), room as i32));
-            if self.revealed != now {
+            // 正撑开的，撑到哪跟到哪。
+            if self.revealed != now || !self.comings.is_settled() {
                 let (start, length) = self.slide.slot(index);
                 let (left, right) = (logical(start), logical(start + length));
                 match self.revealed {
@@ -449,8 +510,11 @@ impl<S: 'static> ReorderRow<S> {
 /// 按下、拖由外面那一排认。
 struct Tab<S: 'static> {
     index: usize,
+    /// 里面那个说的多宽；正收着的没有新描述，还照原来的。
+    frame: Option<Frame>,
     select: Option<IndexAction<S>>,
-    content: Content<S>,
+    /// 交给树以后就空了。
+    content: Option<Element<S>>,
 }
 
 impl<S: 'static> Widget<S> for Tab<S> {
@@ -461,6 +525,7 @@ impl<S: 'static> Widget<S> for Tab<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Tab<S> = newer(newer_widget);
+        self.frame = incoming.frame.or(self.frame);
         self.index = incoming.index;
         self.select = incoming.select;
         self.content = incoming.content;
@@ -468,11 +533,11 @@ impl<S: 'static> Widget<S> for Tab<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        Children::New(vec![self.content.take()])
+        Children::New(self.content.take().into_iter().collect())
     }
 
     fn frame(&self) -> Frame {
-        self.content.frame()
+        self.frame.expect("头一次描述时都还要着")
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

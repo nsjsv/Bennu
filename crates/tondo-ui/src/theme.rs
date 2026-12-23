@@ -418,6 +418,9 @@ impl TextSizes {
     }
 }
 
+/// 默认的 [`Theme::control_height`]。
+pub const CONTROL_HEIGHT: f32 = 36.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub palette: Palette,
@@ -466,7 +469,7 @@ impl Theme {
             palette,
             radius: Radii::default(),
             text: TextSizes::default(),
-            control_height: 36.0,
+            control_height: CONTROL_HEIGHT,
             clickable_pointer: PointerShape::Pointer,
         }
     }

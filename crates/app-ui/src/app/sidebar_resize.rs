@@ -23,6 +23,11 @@ impl FileBrowser {
         self.user_config.sidebar_visible
     }
 
+    /// 侧栏露着时占多宽，悬浮的连同两边空的。
+    pub(crate) fn sidebar_width_with_margins(&self) -> f32 {
+        self.sidebar_width_when_shown + self.sidebar_margins()
+    }
+
     /// 侧栏左右一共空多少：悬浮的四周露出纸。
     fn sidebar_margins(&self) -> f32 {
         2.0 * rail_margin(self.user_config.sidebar_style)
@@ -31,7 +36,7 @@ impl FileBrowser {
     /// 布局、命中区域用的侧栏宽度，悬浮时连同两边空的：内容区从离窗口左边这么远开始。侧栏隐藏时是 0。
     pub(crate) fn sidebar_layout_width(&self) -> f32 {
         if self.sidebar_visible() {
-            self.sidebar_width_when_shown + self.sidebar_margins()
+            self.sidebar_width_with_margins()
         } else {
             0.0
         }

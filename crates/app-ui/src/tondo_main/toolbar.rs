@@ -7,7 +7,7 @@ use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, icon, icon_button, menu_item, overflow_row,
     picture_button, row, space, stretch, suggestions, text, text_input, tooltip, window_button,
-    Align, Corner, Edges, Element, MenuItem, TextSize, Tone, WindowButton, Yields,
+    Align, Corner, Edges, Element, MenuItem, Stretch, TextSize, Tone, WindowButton, Yields,
 };
 
 use super::address::address;
@@ -30,10 +30,10 @@ const MORE_PADDING: f32 = 8.0;
 /// 地址栏最窄缩到多宽，再窄就开始收按钮。
 const ADDRESS_LEAST: f32 = 200.0;
 
-/// `start`、`end` 是排在用户那几项前后的（窗口按钮、设置），侧栏藏起来时它们挪到这里。
+/// `room` 是最前面让出来的地方（侧栏藏起来时窗口按钮、设置压在那里），`end` 是排在用户那几项后面的窗口按钮。
 pub(super) fn toolbar(
     shell: &MainShell,
-    start: Vec<Element<MainShell>>,
+    room: Stretch<MainShell>,
     end: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
     let top = shell.browser.top_toolbar();
@@ -42,15 +42,15 @@ pub(super) fn toolbar(
         .iter()
         .enumerate()
         .map(|(at, row_items)| strip(shell, ToolbarBar::Top, at, &top.slots, row_items));
-    let mut first = start;
-    first.push(rows.next().unwrap_or_else(|| space(fill(), 0).into()));
+    let mut first = vec![rows.next().unwrap_or_else(|| space(fill(), 0).into())];
     first.extend(end);
-    let mut bars = vec![Element::from(
+    let mut bars = vec![Element::from(row![
+        room,
         row(first)
             .gap(8.0)
             .align(Align::Center)
             .height(HEADER_HEIGHT),
-    )];
+    ])];
     bars.extend(rows.map(|each| container(each).height(SECOND_ROW_HEIGHT).into()));
     with_toolbar_menu(
         shell,

@@ -57,20 +57,24 @@ impl Window {
         window
     }
 
+    fn frame(&mut self) {
+        let context = FrameContext {
+            now: self.now,
+            previous_frame: Duration::ZERO,
+        };
+        self.runtime.paint(
+            MAIN_WINDOW,
+            context,
+            &mut self.canvas,
+            &mut Damage::default(),
+        );
+        self.now += Duration::from_millis(16);
+    }
+
     /// 画到动画都走完。
     fn settle(&mut self) {
         for _ in 0..40 {
-            let context = FrameContext {
-                now: self.now,
-                previous_frame: Duration::ZERO,
-            };
-            self.runtime.paint(
-                MAIN_WINDOW,
-                context,
-                &mut self.canvas,
-                &mut Damage::default(),
-            );
-            self.now += Duration::from_millis(16);
+            self.frame();
         }
     }
 
@@ -149,12 +153,17 @@ impl Window {
     }
 
     fn change(&mut self, change: impl FnOnce(&mut MainShell) + Send + 'static) {
+        self.begin(change);
+        self.settle();
+    }
+
+    /// 改了状态，还没画。
+    fn begin(&mut self, change: impl FnOnce(&mut MainShell) + Send + 'static) {
         let handle = self.runtime.app().handle.clone();
         handle.expect("窗口开着就有句柄").update(change);
         self.runtime.woken();
         self.runtime
             .window_requests(MAIN_WINDOW, &mut Default::default());
-        self.settle();
     }
 
     /// `folder` 已经读过了，里面只有 `inside` 一个文件，收着。
@@ -495,6 +504,54 @@ fn dragging_the_line_between_split_panes_resizes_them() {
         button: PointerButton::Primary,
     });
     assert_eq!(panes(&window).0, dragged);
+}
+
+/// 开关侧栏、停靠栏、分屏：文件区一帧一帧地让开、占回来，不一下跳到位；还是原来那个列表，滚到的地方都在。终端也是这么开关的，
+/// 这里不真开一个 shell。
+#[test]
+fn panels_come_and_go_without_a_jump_or_losing_the_place() {
+    let entries = (0..500)
+        .map(|index| entry(&format!("{index:03}.png"), FileKind::File))
+        .collect();
+    let mut window = Window::showing(BrowserViewMode::Icons, entries);
+    let (x, y) = window.blank_of(0);
+    window.send(InputEvent::PointerMoved { x, y });
+    window.send(InputEvent::Scroll {
+        x,
+        y,
+        axis: Axis::Vertical,
+        delta: ScrollDelta::Steps(30.0),
+    });
+    let size = |window: &Window| {
+        let files = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+        files.width + files.height
+    };
+    let first = window.browser().active_pane_id();
+    for action in [
+        ShortcutAction::ToggleSidebar,
+        ShortcutAction::ToggleSidebar,
+        ShortcutAction::ToggleRightDock,
+        ShortcutAction::ToggleRightDock,
+        ShortcutAction::ToggleSplit,
+    ] {
+        let toggled = action.clone();
+        window.begin(move |shell| {
+            let _runtime = shell.executor.enter();
+            drop(shell.browser.invoke_shortcut(toggled));
+        });
+        let mut sizes = vec![size(&window)];
+        for _ in 0..40 {
+            window.frame();
+            sizes.push(size(&window));
+        }
+        let whole = (sizes[40] - sizes[0]).abs();
+        assert!(whole > 100, "{action:?}：{sizes:?}");
+        let jump = |pair: &[i32]| (pair[1] - pair[0]).abs();
+        let farthest = sizes.windows(2).map(jump).max();
+        assert!(farthest < Some(whole / 3), "{action:?}：{sizes:?}");
+        let shown = window.browser().grid_items_shown(first).expect("画过");
+        assert!(shown[0].start > 0, "{action:?}：滚到的地方没了");
+    }
 }
 
 fn searching() -> SearchWorkspaceState {

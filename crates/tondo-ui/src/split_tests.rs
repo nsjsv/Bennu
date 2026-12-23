@@ -196,13 +196,8 @@ fn a_split_that_cannot_be_dragged_leaves_its_edge_to_the_start() {
             let start = crate::button("文件")
                 .on_press(|app: &mut Folded| app.clicks += 1)
                 .width(fill());
-            split(
-                Axis::Horizontal,
-                container(start).height(fill()),
-                space(0, 0),
-            )
-            .end_at(0.0)
-            .into()
+            let start = Element::from(container(start).height(fill()));
+            split(Axis::Horizontal, start, None).into()
         }
     }
     let mut harness = Harness::new(Folded { clicks: 0 }, 300, HEIGHT);

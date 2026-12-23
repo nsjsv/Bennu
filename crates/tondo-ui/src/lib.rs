@@ -28,6 +28,7 @@ mod widgets {
     pub mod carry;
     pub mod checkerboard;
     pub mod choice;
+    mod comings;
     pub(crate) mod content;
     pub mod context_menu;
     pub mod delayed;
@@ -78,6 +79,7 @@ mod widgets {
     mod slide;
     pub mod slider;
     pub(crate) mod slider_hint;
+    mod sliding;
     pub mod split;
     pub mod split_button;
     pub mod squeeze;
@@ -110,7 +112,9 @@ pub use scaled_picture::{ScaledPicture, WHOLE};
 pub use selection::Selection;
 pub use subscription::Subscription;
 pub use task::Task;
-pub use theme::{Corner, Grounds, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
+pub use theme::{
+    Corner, Grounds, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone, CONTROL_HEIGHT,
+};
 pub use tondo::accesskit;
 pub use tondo::{
     Activation, ClipboardWrite, DragOrigin, Parent, PointerShape, PopupSide, Rendering,
@@ -164,7 +168,7 @@ pub use widgets::faded::{faded, Faded};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};
 pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
-pub use widgets::reorder_row::{reorder_row, Pull, ReorderRow, ReorderRowElement};
+pub use widgets::reorder_row::{reorder_row, Pull, ReorderRow};
 pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};

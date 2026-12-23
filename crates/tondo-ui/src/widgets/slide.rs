@@ -55,15 +55,22 @@ impl Slide {
         }
     }
 
-    /// 按各个的长短排一遍，拖着的话定下谁让开。返回一共多长。
+    /// 按各个的长短一个挨一个排一遍。返回一共多长。
     pub(super) fn lay(&mut self, lengths: impl IntoIterator<Item = f32>, gap: f32) -> f32 {
-        self.gap = gap;
-        self.slots.clear();
         let mut start = 0.0;
-        for length in lengths {
-            self.slots.push((start, length));
+        let after = |length: f32| {
+            let slot = (start, length);
             start += length + gap;
-        }
+            slot
+        };
+        self.arrange(lengths.into_iter().map(after).collect(), gap);
+        (start - gap).max(0.0)
+    }
+
+    /// 各个就排在 `slots`（开头、长短），一个挨一个隔 `gap`；正撑开、收着的旁边隔得不一样。拖着的话定下谁让开。
+    pub(super) fn arrange(&mut self, slots: Vec<(f32, f32)>, gap: f32) {
+        self.gap = gap;
+        self.slots = slots;
         let count = self.slots.len();
         self.shifts
             .resize(count, Spring::new(0.0, SpringParams::MOTION));
@@ -84,7 +91,6 @@ impl Slide {
         if dragging.is_none() && self.lift.is_settled() {
             self.carried = None;
         }
-        (start - gap).max(0.0)
     }
 
     pub(super) fn count(&self) -> usize {

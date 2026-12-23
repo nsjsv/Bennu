@@ -471,7 +471,7 @@ mod tests {
     }
 
     #[test]
-    fn animation_frames_reclamp_viewports_to_the_shrinking_content() {
+    fn a_viewport_past_the_end_comes_back_to_the_content() {
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         let root = PathBuf::from("/workspace");
         browser.tab_mut().location = BrowserLocation::Directory(root.clone());
@@ -485,16 +485,15 @@ mod tests {
             height: 800.0,
         });
 
-        // 终端面板收起时一帧帧改视口高度，视口跟着收。
-        browser.advance_window_animation_frame();
+        browser.clamp_visible_pane_viewports();
 
         assert_eq!(browser.pane().list_viewport.unwrap().offset_y, 0.0);
     }
 
-    /// 回归：滚动动画每帧都会重钉视口；停在栏真实底部的偏移必须原样保留，
+    /// 回归：停在栏真实底部的偏移必须原样保留，
     /// 只有越过真实底部才收回到真实底部，否则滚到底时画面来回弹。
     #[test]
-    fn animation_frames_keep_a_column_viewport_parked_at_the_real_bottom() {
+    fn a_column_viewport_parked_at_the_real_bottom_stays_there() {
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
         let root = PathBuf::from("/workspace");
         browser.tab_mut().location = BrowserLocation::Directory(root.clone());
@@ -520,7 +519,7 @@ mod tests {
                     height: viewport_height,
                 },
             );
-            browser.advance_window_animation_frame();
+            browser.clamp_visible_pane_viewports();
             assert_eq!(browser.pane().column_viewports[&root].offset_y, expected);
         }
     }

@@ -4,7 +4,7 @@
 use tondo::Rect;
 
 use super::{Node, NodeId, Surface, Tree};
-use crate::element::Element;
+use crate::element::{Element, Key};
 use crate::units::Extent;
 use crate::widget::{Children, Layer, Slot};
 
@@ -161,17 +161,16 @@ impl<S: 'static> Tree<S> {
     fn reconcile_children(&mut self, parent: NodeId, elements: Vec<Element<S>>, app: &S) {
         let old = std::mem::take(&mut self.node_mut(parent).children);
         let mut unused: Vec<Option<NodeId>> = old.iter().copied().map(Some).collect();
-        let unkeyed: Vec<usize> = old
-            .iter()
-            .enumerate()
-            .filter(|(_, id)| self.node(**id).key.is_none())
-            .map(|(index, _)| index)
+        // 先记下来：对上了、却换了种类的，对的过程中就拿掉了。
+        let keys: Vec<Option<Key>> = old.iter().map(|id| self.node(*id).key).collect();
+        let unkeyed: Vec<usize> = (0..keys.len())
+            .filter(|index| keys[*index].is_none())
             .collect();
         let mut next_unkeyed = 0;
         let mut children = Vec::with_capacity(elements.len());
         for element in elements {
             let slot = match element.key {
-                Some(key) => old.iter().position(|id| self.node(*id).key == Some(key)),
+                Some(key) => keys.iter().position(|old| *old == Some(key)),
                 None => {
                     let slot = unkeyed.get(next_unkeyed).copied();
                     next_unkeyed += 1;

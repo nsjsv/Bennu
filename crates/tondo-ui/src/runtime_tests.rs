@@ -2,8 +2,8 @@
 
 use super::harness::Harness;
 use crate::{
-    button, column, container, fill, row, share, space, text, App, Corner, Element, TextSize, Tone,
-    WindowId,
+    button, column, container, fill, row, share, space, text, App, Corner, Element, Space, Text,
+    TextSize, Tone, WindowId, MAIN_WINDOW,
 };
 
 struct Counter {
@@ -427,4 +427,37 @@ fn a_growing_column_repaints_what_moved_and_not_the_rows_above() {
         !repainted.is_empty() && repainted.y >= above.bottom(),
         "上面不动的行不重画：{repainted:?}"
     );
+}
+
+/// 顶上临时多一条提醒，中间那一格按 key 认，两边的没 key。
+struct Notice {
+    shown: bool,
+}
+
+impl App for Notice {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let mut parts: Vec<Element<Self>> = Vec::new();
+        if self.shown {
+            parts.push(text("提醒").into());
+        }
+        parts.push(Element::from(space(40, 10)).key("中间"));
+        parts.push(container(space(30, 10)).background(Tone::Card).into());
+        column(parts).into()
+    }
+}
+
+#[test]
+fn a_keyed_child_is_found_after_the_one_beside_it_changed_kind() {
+    let mut harness = Harness::new(Notice { shown: false }, 200, 100);
+    harness.settle();
+    for shown in [true, false] {
+        harness.change(move |app| app.shown = shown);
+        harness.settle();
+        let notice = i32::from(shown);
+        assert_eq!(harness.runtime.bounds_of::<Space>(MAIN_WINDOW).len(), 2);
+        assert_eq!(
+            harness.runtime.bounds_of::<Text>(MAIN_WINDOW).len() as i32,
+            notice
+        );
+    }
 }

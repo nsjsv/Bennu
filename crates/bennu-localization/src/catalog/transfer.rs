@@ -143,6 +143,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "Enter the PIN in the LocalSend window.",
         "在 LocalSend 窗口里输入 PIN。",
     ),
+    ("%1 sent", "已发送 %1 个"),
+    ("%1 received", "已接收 %1 个"),
     ("%1 sent, %2 failed", "已发送 %1 个，%2 个失败"),
     ("%1 received, %2 failed", "已接收 %1 个，%2 个失败"),
     ("%1 file(s) kept", "留下了 %1 个收完的文件"),

@@ -5,6 +5,7 @@
 use tondo_ui::{
     column, come_and_go, container, fill, icon_button, layers, popover, progress_ring, reveal, row,
     scroll, space, text, tooltip, Align, Corner, Edges, Element, Length, TextSize, Tone,
+    CONTROL_HEIGHT,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -82,25 +83,26 @@ fn badge(badge: QueueIndicatorBadge) -> Option<Element<MainShell>> {
     )
 }
 
-/// 弹出的任务列表：标题、清除已完成、共几个，下面是任务卡片，多了在里面滚。
+/// 弹出的任务列表：标题、共几个，右边清除已完成，下面是任务卡片，多了在里面滚。
 fn task_list(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let count = panel_rows(&browser.operation_queue, &browser.transfer_tasks).len();
     let title = text(tr!("Tasks"))
         .size(TextSize::Heading)
         .weight(tondo::FontWeight::Semibold);
-    let count = text(match count {
-        1 => tr!("1 task"),
-        count => tr!("%1 tasks", count),
-    });
     let header = row![
-        container(title).width(fill()),
-        reveal(dock_tasks::clear_finished(browser)),
+        title,
         space(8, 0),
-        count.tone(Tone::Muted),
+        text(count.to_string()).tone(Tone::Muted),
+        space(fill(), 0),
+        reveal(dock_tasks::clear_finished(browser)),
     ];
     column![
-        header.align(Align::Center).width(fill()),
+        // 一直和按钮一样高：清掉以后按钮没了，下面的卡片不往上跳。
+        header
+            .align(Align::Center)
+            .height(CONTROL_HEIGHT)
+            .width(fill()),
         container(scroll(dock_tasks::task_list(shell)).height(Length::Hug))
             .max_height(LIST_MAX_HEIGHT),
     ]

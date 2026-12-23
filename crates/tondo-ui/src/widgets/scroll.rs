@@ -98,7 +98,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             (measured, gutter)
         };
         // 跟着内容高矮的，放得下就没有滚动条：不给它留那一条，里面的右边和外面的对齐。
-        let hugging = self.frame.height == Length::Shrink && header.is_none();
+        let hugging = matches!(self.frame.height, Length::Hug | Length::Shrink) && header.is_none();
         let (measured, gutter) = hugging
             .then(|| measure(cx, 0.0))
             .filter(|(whole, _)| whole.height <= constraints.max.height)

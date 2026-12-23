@@ -7,7 +7,7 @@ use file_operations::{FileOperationStatus, FileOperationTask, Landing};
 use tondo_ui::{
     button, column, container, context_menu, fill, gathering, icon_button, item, menu_item,
     paragraph, progress, progress_ring, reveal, row, scroll, space, text, tooltip, Align, Corner,
-    Edges, Element, TextSize, Tone,
+    Edges, Element, TextSize, Tone, CONTROL_HEIGHT,
 };
 
 use super::dock::dock_menu;
@@ -32,6 +32,7 @@ pub(super) fn tasks(shell: &MainShell) -> Element<MainShell> {
     let content = column![
         row![heading(tr!("Tasks")), reveal(clear_finished(browser))]
             .align(Align::Center)
+            .height(CONTROL_HEIGHT)
             .width(fill()),
         task_list(shell),
         heading(tr!("History")),

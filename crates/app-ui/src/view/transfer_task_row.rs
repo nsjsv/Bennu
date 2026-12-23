@@ -88,12 +88,11 @@ fn send_lines(send: &DirectSendState, fraction: Option<f32>) -> Lines {
         ),
         DirectSendPhase::Canceling => (tr!("Canceling"), None, Vec::new()),
         DirectSendPhase::Canceled => (tr!("Canceled"), None, Vec::new()),
+        DirectSendPhase::Finished { sent, failed, .. } if failed.is_empty() => {
+            (tr!("Completed"), Some(tr!("%1 sent", sent)), Vec::new())
+        }
         DirectSendPhase::Finished { sent, failed, .. } => (
-            if failed.is_empty() {
-                tr!("Completed")
-            } else {
-                tr!("Failed")
-            },
+            tr!("Failed"),
             Some(tr!("%1 sent, %2 failed", sent, failed.len())),
             failure_lines(
                 failed
@@ -156,12 +155,11 @@ fn receive_lines(receive: &ReceiveTask) -> Lines {
             Some(tr!("%1 file(s) kept", saved)),
             Vec::new(),
         ),
+        ReceivePhase::Finished { saved, failed } if failed.is_empty() => {
+            (tr!("Completed"), Some(tr!("%1 received", saved)), Vec::new())
+        }
         ReceivePhase::Finished { saved, failed } => (
-            if failed.is_empty() {
-                tr!("Completed")
-            } else {
-                tr!("Failed")
-            },
+            tr!("Failed"),
             Some(tr!("%1 received, %2 failed", saved, failed.len())),
             failure_lines(
                 failed

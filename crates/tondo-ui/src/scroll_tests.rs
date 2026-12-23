@@ -458,25 +458,35 @@ fn holding_the_thumb_darkens_it_until_it_is_let_go() {
 /// 对话框中间那块：跟着内容高矮，窗口矮了才滚。
 struct Card {
     rows: usize,
+    height: Length,
 }
 
 impl App for Card {
     fn view(&self, _window: WindowId) -> Element<Self> {
         let rows = (0..self.rows).map(|index| button(format!("{index}")).width(fill()).into());
-        column![scroll(column(rows.collect())).height(Length::Shrink)].into()
+        column![scroll(column(rows.collect())).height(self.height)].into()
     }
 }
 
 #[test]
 fn a_hugging_scroll_area_leaves_room_for_a_scrollbar_only_when_it_scrolls() {
-    let row_width = |rows| {
-        let mut harness = Harness::new(Card { rows }, WIDTH, HEIGHT);
+    let row_width = |rows, height| {
+        let mut harness = Harness::new(Card { rows, height }, WIDTH, HEIGHT);
         harness.settle();
         harness
             .runtime
             .bounds_of::<crate::Button<Card>>(MAIN_WINDOW)[0]
             .width
     };
-    assert_eq!(row_width(2), WIDTH as i32, "放得下：和外面的右边对齐");
-    assert_eq!(row_width(200), WIDTH as i32 - crate::SCROLL_GUTTER as i32);
+    for height in [Length::Hug, Length::Shrink] {
+        assert_eq!(
+            row_width(2, height),
+            WIDTH as i32,
+            "放得下：和外面的右边对齐"
+        );
+        assert_eq!(
+            row_width(200, height),
+            WIDTH as i32 - crate::SCROLL_GUTTER as i32
+        );
+    }
 }

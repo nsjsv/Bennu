@@ -30,8 +30,8 @@ const MAX_SEEN_SHADES: usize = 1024;
 type ShadeKey = (i32, i32, u32, u32, i32);
 
 impl Painter<'_> {
-    /// 画 `caster` 往下错开 `drop` 像素的阴影。`caster` 里面会被调用方随后画的不透明形状盖住，
-    /// 不必算：一大块卡片的阴影只算露在卡片外面的那一圈。
+    /// 画 `caster` 往下错开 `drop` 像素的阴影，只画在 `caster` 外面：随后画上去的形状是半透明的，里面也透不出
+    /// 自己的影子；一大块卡片也只算露在外面的那一圈。
     pub fn draw_shadow(&mut self, caster: Rect, drop: i32, radius: f32, sigma: f32, color: Color) {
         if sigma <= 0.0 || color.a <= 0.0 {
             return;
@@ -79,7 +79,7 @@ pub(crate) struct ShadowField {
     half: (f32, f32),
     /// 离角落这么远以后，角的形状对阴影没有影响。
     corner_zone: f32,
-    /// 投下阴影的形状：它整个盖住的像素会被它自己画上，不算。
+    /// 投下阴影的形状：里面没有阴影，边上的像素被它盖住几成就少几成。
     caster: RoundedShape,
     profile: ShadowProfile,
     /// 四个角共用的浓度表（形状够大时才有）。
@@ -141,24 +141,25 @@ impl ShadowField {
     }
 
     /// 对 `area` 里每段要算的像素调用 `visit(x, y, 个数, 浓度)`：从 `(x, y)` 起往右这么多个像素
-    /// 浓度相同（直边外面的整段一次给出），其余一个一个给。形状里面会被盖住的那段跳过。
+    /// 浓度相同（直边外面的整段一次给出），其余一个一个给。投影的形状里面那段跳过。
     pub(crate) fn for_each(&self, area: Rect, mut visit: impl FnMut(i32, i32, i32, f32)) {
         if let Some(shade) = self.shade.get() {
             return shade.for_each(self.bounds(), area, visit);
         }
         let mut column_values = vec![f32::NAN; area.width.max(0) as usize];
         let mut smooth = SmoothRows::new(self);
-        // 离左右两边都超过角的范围的那段：浓度只看这一行。
-        let straight = self.half.0 - self.corner_zone;
+        // 离左右两边都超过角的范围（阴影的、投影子的）的那段：浓度只看这一行。
+        let straight = self.half.0 - self.corner_zone.max(self.caster.view().extent);
         let straight_from = (self.center.0 - straight - 0.5).ceil() as i32;
         let straight_to = (self.center.0 + straight - 0.5).floor() as i32 + 1;
         for y in area.y..area.bottom() {
             let local_y = y as f32 + 0.5 - self.center.1;
-            // 投影的形状整个盖住的那段跳过，只走两头：大卡片的阴影只算露在外面的一圈。
-            let (skip_from, skip_to) = match self.caster.row_between_corners(y) {
+            // 投影的形状整个盖住的那段跳过，只走两头；两头里它碰得到的只有圆角上那几个像素。
+            let (skip_from, skip_to) = match self.caster.row_interior(y) {
                 (start, end, coverage) if coverage >= 1.0 => (start, end),
                 _ => (area.right(), area.right()),
             };
+            let (touched_from, touched_to) = self.caster.row_reach(y).unwrap_or_default();
             let parts = [
                 (area.x, area.right().min(skip_from)),
                 (skip_to.max(area.x), area.right()),
@@ -191,7 +192,11 @@ impl ShadowField {
                             None => smooth.value(&self.profile, x, local_y),
                         }
                     };
-                    visit(x, y, 1, value);
+                    let bare = match (touched_from..touched_to).contains(&x) {
+                        true => 1.0 - self.caster.coverage(x, y),
+                        false => 1.0,
+                    };
+                    visit(x, y, 1, value * bare);
                 }
             }
         }
@@ -501,6 +506,52 @@ mod tests {
         assert!(alpha_at(&canvas, 100, 115) > 0);
     }
 
+    /// 半透明的形状盖在自己的影子上：里面处处和没有影子时一样，圆角里也看不出影子。大的（角查表）、小的（逐点算、
+    /// 第二次画查存着的）都是。
+    #[test]
+    fn a_see_through_shape_shows_none_of_its_own_shadow() {
+        let veil = Color::rgba(1.0, 1.0, 1.0, 0.1);
+        for (shape, drop, radius, sigma) in [
+            (Rect::new(40, 30, 160, 120), 4, 16.0, 6.0),
+            (Rect::new(40, 30, 148, 80), 2, 16.0, 6.0),
+            (Rect::new(40, 30, 64, 64), 3, 32.0, 16.0),
+            (Rect::new(40, 30, 160, 120), 0, 40.0, 1.0),
+        ] {
+            let mut shaded = Canvas::new(260, 200);
+            let mut plain = Canvas::new(260, 200);
+            for _ in 0..2 {
+                for canvas in [&mut shaded, &mut plain] {
+                    let bounds = canvas.bounds();
+                    canvas.painter(bounds).clear(bounds, Color::hex(0x404040));
+                }
+                shaded.painter(shaded.bounds()).draw_shadow(
+                    shape,
+                    drop,
+                    radius,
+                    sigma,
+                    Color::rgba(0.0, 0.0, 0.0, 0.5),
+                );
+                for canvas in [&mut shaded, &mut plain] {
+                    let bounds = canvas.bounds();
+                    canvas
+                        .painter(bounds)
+                        .fill_rounded_rect(shape, radius, veil);
+                }
+                let outline = RoundedShape::new(shape, radius, 0.0);
+                for (x, y) in (0..200).flat_map(|y| (0..260).map(move |x| (x, y))) {
+                    if outline.coverage(x, y) >= 1.0 {
+                        let (x, y) = (x as u32, y as u32);
+                        assert_eq!(
+                            shaded.rgba_at(x, y),
+                            plain.rgba_at(x, y),
+                            "{shape:?} 里的 ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_shared_corner_table_matches_integrating_each_pixel() {
         let caster = Rect::new(100, 100, 600, 400);
@@ -527,7 +578,8 @@ mod tests {
             for x in x..x + run {
                 let exact = field
                     .profile
-                    .value(x as f32 + 0.5 - center.0, y as f32 + 0.5 - center.1);
+                    .value(x as f32 + 0.5 - center.0, y as f32 + 0.5 - center.1)
+                    * (1.0 - field.caster.coverage(x, y));
                 worst = worst.max((value - exact).abs());
             }
         });

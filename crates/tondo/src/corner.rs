@@ -179,23 +179,6 @@ impl RoundedShape {
         (start, end, (0.5 - vertical).clamp(0.0, 1.0))
     }
 
-    /// 第 `y` 行里两个角中间的那段（不进角里）和它的覆盖率。阴影跳过投影子盖住的部分只跳这段：显卡那路的着色器
-    /// （`under_caster`）照同一条线跳，两路画出来一样；半透明的投影子底下露出没跳过的那一圈。
-    pub(crate) fn row_between_corners(&self, y: i32) -> (i32, i32, f32) {
-        let center_y = y as f32 + 0.5;
-        let (inner_left, inner_right) = match self.corner_depth(center_y) {
-            Some(_) => (
-                (self.left + self.extent).max(self.left + 0.5),
-                (self.right - self.extent).min(self.right - 0.5),
-            ),
-            None => (self.left + 0.5, self.right - 0.5),
-        };
-        let start = (inner_left - 0.5).ceil() as i32;
-        let end = ((inner_right - 0.5).floor() as i32 + 1).max(start);
-        let vertical = (self.top - center_y).max(center_y - self.bottom);
-        (start, end, (0.5 - vertical).clamp(0.0, 1.0))
-    }
-
     /// 中心在 `center_y` 的这一行在角里时离角心竖着多远（大于 0）；不在角里是 `None`。
     fn corner_depth(&self, center_y: f32) -> Option<f32> {
         let dy = (self.top + self.extent - center_y).max(center_y - (self.bottom - self.extent));

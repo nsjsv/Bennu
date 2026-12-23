@@ -93,23 +93,6 @@ fn polyline_coverage(line: vec4<f32>, point: vec2<f32>) -> f32 {
     return clamp(line.z + 0.5 - away, 0.0, 1.0);
 }
 
-// 投影子（四条边，弯曲范围 extent）在这一行整个盖住、覆盖率只看这一行的那段里有没有这个像素：这段 CPU 路
-// 不画（投影子随后自己画在上面），这里一样跳过，两边画出来一样。
-fn under_caster(edges: vec4<f32>, extent: f32, pixel: vec2<f32>) -> bool {
-    let y = pixel.y;
-    var inner_left = edges.x + 0.5;
-    var inner_right = edges.z - 0.5;
-    if y < edges.y + extent || y > edges.w - extent {
-        inner_left = max(edges.x + extent, inner_left);
-        inner_right = min(edges.z - extent, inner_right);
-    }
-    let start = ceil(inner_left - 0.5);
-    let end = max(floor(inner_right - 0.5) + 1.0, start);
-    let vertical = max(edges.y - y, y - edges.w);
-    let x = floor(pixel.x);
-    return 0.5 - vertical >= 1.0 && x >= start && x < end;
-}
-
 @fragment
 fn fs_shape(in: Varyings) -> @location(0) vec4<f32> {
     let center = in.position.xy + viewport.origin - in.offset;
@@ -134,14 +117,13 @@ fn fs_shape(in: Varyings) -> @location(0) vec4<f32> {
         case 5u: {
             cover = polyline_coverage(in.outer, center);
         }
-        // 阴影形状的四条边、投影子的四条边；角半径、σ、投影子的弯曲范围。
+        // 阴影形状的四条边、投影子的四条边；角半径、σ、投影子的弯曲范围和指数。阴影只在投影子外面。
         case 6u: {
-            if under_caster(in.inner, in.corners.z, center) {
-                cover = 0.0;
-            } else {
+            cover = 1.0 - coverage(in.inner, in.corners.z, in.corners.w, center);
+            if cover > 0.0 {
                 let middle = (in.outer.xy + in.outer.zw) * 0.5;
                 let half = (in.outer.zw - in.outer.xy) * 0.5;
-                cover = shadow_value(center - middle, half, in.corners.x, in.corners.y);
+                cover *= shadow_value(center - middle, half, in.corners.x, in.corners.y);
             }
         }
         default: {}

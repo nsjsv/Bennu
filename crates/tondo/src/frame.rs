@@ -185,11 +185,11 @@ impl Frame {
             u32::from(line[channel]) + (u32::from(content[channel]) * keep + 127) / 255
         });
         let under = shadow.premultiplied(f32::from(self.ring.alpha(x, y)) / 255.0);
-        // 只有内容边上这几圈像素走到这里，不值得查表。
+        // 只有内容边上这几圈像素走到这里，不值得查表。阴影在内容盖住的地方已经少了那么多，直接加上；两边各自取整，
+        // 合起来可能多出 1。
         let weight = (shape * 256.0) as u32;
         std::array::from_fn(|channel| {
-            ((outlined[channel] * weight + u32::from(under[channel]) * (256 - weight) + 128) >> 8)
-                as u8
+            (((outlined[channel] * weight + 128) >> 8) + u32::from(under[channel])).min(255) as u8
         })
     }
 }

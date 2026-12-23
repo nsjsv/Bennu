@@ -66,6 +66,7 @@ fn a_favorite_is_named_by_its_favorite_name_but_a_plain_device_never_is() {
         address: None,
         device_type: None,
         added_at: String::new(),
+        hidden_in_sidebar: false,
     }];
 
     drop(receive(&mut browser, sender("F", "https"), "hi"));

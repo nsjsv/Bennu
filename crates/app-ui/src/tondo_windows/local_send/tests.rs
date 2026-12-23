@@ -27,6 +27,7 @@ fn favorite(fingerprint: &str, alias: &str) -> FavoriteTransferDevice {
         address: Some("192.168.1.20:53317".parse().unwrap()),
         device_type: Some("mobile".to_owned()),
         added_at: String::new(),
+        hidden_in_sidebar: false,
     }
 }
 

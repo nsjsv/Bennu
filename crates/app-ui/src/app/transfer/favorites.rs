@@ -136,6 +136,19 @@ impl FileBrowser {
         })
     }
 
+    /// 侧栏 LocalSend 下面列不列这台。
+    pub(super) fn toggle_favorite_in_sidebar(&mut self, fingerprint: &str) -> Task<Message> {
+        self.change_favorites(|favorites| {
+            let mut favorites = favorites.iter_mut();
+            // 菜单开着时设置里可能刚把它删了。
+            let Some(favorite) = favorites.find(|each| each.fingerprint == fingerprint) else {
+                return false;
+            };
+            favorite.hidden_in_sidebar = !favorite.hidden_in_sidebar;
+            true
+        })
+    }
+
     /// 侧栏收藏设备上松手：不先检测，直接发（在线连它，不在线按记住的地址连）。发送本身
     /// 就是检测，连不上在任务面板里显示失败。还没见过它的地址时没地方可连，提示一下。
     pub(in crate::app) fn send_paths_to_favorite(
@@ -388,6 +401,7 @@ fn merge_favorite(
         address: device_address(device),
         device_type: device.device_type.clone(),
         added_at: chrono::Utc::now().to_rfc3339(),
+        hidden_in_sidebar: false,
     });
     true
 }

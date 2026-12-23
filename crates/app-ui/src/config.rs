@@ -348,6 +348,8 @@ pub(crate) struct UserConfig {
     pub(crate) smart_folders: Vec<String>,
     /// 侧栏里各组、组里各项的先后：拖着换过的才记。
     pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
+    /// 侧栏 LocalSend 下面的设备收起来了。
+    pub(crate) sidebar_local_send_folded: bool,
     /// 最近一次搜索的范围记忆；打开下一个搜索工作区时恢复为默认档。
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
@@ -456,6 +458,8 @@ pub(crate) struct FavoriteTransferDevice {
     /// 对方自报的设备类型(mobile/desktop/…):不在线时也要按它选图标;还没见过时 None。
     pub(crate) device_type: Option<String>,
     pub(crate) added_at: String,
+    /// 侧栏 LocalSend 下面不列它；LocalSend 窗口、工具栏里照样有。
+    pub(crate) hidden_in_sidebar: bool,
 }
 
 pub(crate) fn default_state_database_path() -> PathBuf {
@@ -493,6 +497,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
         sidebar_order: Default::default(),
+        sidebar_local_send_folded: false,
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -564,6 +569,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
         sidebar_order: Default::default(),
+        sidebar_local_send_folded: false,
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,

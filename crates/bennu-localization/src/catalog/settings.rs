@@ -161,6 +161,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Home Folder", "Home"),
     ("Show or Hide Hidden Files", "显示 / 隐藏隐藏文件"),
     ("Show or Hide Sidebar", "显示 / 隐藏侧栏"),
+    ("Show in Sidebar", "在侧栏显示"),
+    ("Hide from Sidebar", "从侧栏隐藏"),
     ("Jump to: %1", "跳转：%1"),
     ("Letter Keys", "字母键"),
     ("What plain letters do in the file list. With Vim commands, h j k l move, y x p copy, cut and paste, d moves to the trash and / jumps to a name; F1 lists them all.", "在文件列表里直接按字母时做什么。选 vim 命令时，h j k l 移动，y x p 复制、剪切、粘贴，d 移到回收站，/ 跳到名字；按 F1 看全部。"),

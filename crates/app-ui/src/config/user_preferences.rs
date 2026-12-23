@@ -90,6 +90,7 @@ pub(crate) struct UserPreferences {
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     pub(crate) smart_folders: Vec<String>,
     pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
+    pub(crate) sidebar_local_send_folded: bool,
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
@@ -159,6 +160,7 @@ impl UserPreferences {
             super_box_found_in_columns: config.super_box_found_in_columns,
             smart_folders: config.smart_folders.clone(),
             sidebar_order: config.sidebar_order.clone(),
+            sidebar_local_send_folded: config.sidebar_local_send_folded,
             last_search_scope: config.last_search_scope.clone(),
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
@@ -227,6 +229,7 @@ impl UserPreferences {
         config.super_box_found_in_columns = self.super_box_found_in_columns;
         config.smart_folders = self.smart_folders.clone();
         config.sidebar_order = self.sidebar_order.clone();
+        config.sidebar_local_send_folded = self.sidebar_local_send_folded;
         config.last_search_scope = self.last_search_scope.clone();
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
@@ -333,6 +336,7 @@ impl UserPreferences {
             Some(self.super_box_found_in_columns.config_value().to_owned());
         stored.smart_folders = self.smart_folders.clone();
         stored.sidebar_order = self.sidebar_order.clone();
+        stored.sidebar_local_send_folded = self.sidebar_local_send_folded;
         stored.last_search_scope = self.last_search_scope.as_ref().map(|scope| match scope {
             LastSearchScope::Global => StoredLastSearchScope::Global,
             LastSearchScope::Directory(path) => StoredLastSearchScope::Directory {
@@ -562,6 +566,7 @@ impl UserPreferences {
             ),
             smart_folders: stored.smart_folders.clone(),
             sidebar_order: stored.sidebar_order.clone(),
+            sidebar_local_send_folded: stored.sidebar_local_send_folded,
             // None = 旧版本数据，用默认值。
             super_box_found_in_columns: match stored.super_box_found_in_columns.as_deref() {
                 None => default_preferences.super_box_found_in_columns,

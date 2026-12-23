@@ -55,6 +55,8 @@ const QUIET_GAP: f32 = 12.0;
 const INSET: f32 = 16.0;
 const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 12.0;
+/// 下一层往里缩多少：看得出是下一层就行，侧栏窄，再多名字就被截了。
+const LEVEL_INDENT: f32 = 16.0;
 /// 能插的那组里一项的上下这么宽算在缝里：放下是插一项，不是放进它。
 const INSERT_EDGE: f32 = 8.0;
 /// 缝里那道线多粗。

@@ -33,6 +33,7 @@ fn favorite(fingerprint: &str, alias: &str, address: Option<&str>) -> FavoriteTr
         // 和 `device` 造的一样是手机。
         device_type: Some("mobile".to_owned()),
         added_at: String::new(),
+        hidden_in_sidebar: false,
     }
 }
 

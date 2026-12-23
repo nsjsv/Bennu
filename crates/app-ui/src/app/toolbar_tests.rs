@@ -240,6 +240,7 @@ fn local_send_buttons_open_the_window_and_devices_follow_the_favorites() {
             address: None,
             device_type: Some("mobile".to_owned()),
             added_at: String::new(),
+            hidden_in_sidebar: false,
         });
     let phone = ToolbarItem::LocalSendDevice("PHONE".to_owned());
     let opens_the_window = |press: ToolbarPress| {

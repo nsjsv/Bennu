@@ -142,6 +142,7 @@ mod tests {
                 address: None,
                 device_type: Some("mobile".to_owned()),
                 added_at: String::new(),
+                hidden_in_sidebar: false,
             });
         let (browser, _) = FileBrowser::new(user_config);
 

@@ -416,13 +416,14 @@ fn trusted_devices_saved_before_favorites_existed_become_favorites() {
             address: None,
             device_type: None,
             added_at: "2026-10-01T00:00:00Z".to_owned(),
+            hidden_in_sidebar: false,
         }]
     );
     assert!(interpreted.unrecognized.into_keys().is_empty());
 }
 
 #[test]
-fn favorites_keep_their_address_custom_name_and_type_across_saves() {
+fn favorites_keep_what_was_set_about_them_across_saves() {
     let mut config = default_user_config();
     config.transfer_favorite_devices = vec![FavoriteTransferDevice {
         fingerprint: "AB12CD".to_owned(),
@@ -431,7 +432,9 @@ fn favorites_keep_their_address_custom_name_and_type_across_saves() {
         address: Some("192.168.1.9:53318".parse().unwrap()),
         device_type: Some("mobile".to_owned()),
         added_at: String::new(),
+        hidden_in_sidebar: true,
     }];
+    config.sidebar_local_send_folded = true;
 
     let stored = UserPreferences::from_user_config(&config).to_stored();
     let interpreted = UserPreferences::from_stored(stored, &default_user_config());
@@ -440,6 +443,7 @@ fn favorites_keep_their_address_custom_name_and_type_across_saves() {
         interpreted.preferences.transfer_favorite_devices,
         config.transfer_favorite_devices
     );
+    assert!(interpreted.preferences.sidebar_local_send_folded);
     assert!(interpreted.unrecognized.into_keys().is_empty());
 }
 
@@ -454,6 +458,7 @@ fn an_unreadable_favorite_address_is_dropped_but_the_favorite_stays() {
             address: Some("not an address".to_owned()),
             device_type: None,
             added_at: String::new(),
+            hidden_in_sidebar: false,
         },
         // 空 fingerprint 不能匹配上任何设备：丢掉。
         StoredFavoriteTransferDevice {
@@ -463,6 +468,7 @@ fn an_unreadable_favorite_address_is_dropped_but_the_favorite_stays() {
             address: None,
             device_type: None,
             added_at: String::new(),
+            hidden_in_sidebar: false,
         },
     ];
 

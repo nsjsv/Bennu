@@ -16,7 +16,7 @@ use super::super::press::{hand, quantize};
 use super::super::ring::progress_ring;
 use super::{
     ChooseAction, InsertTakes, ItemDropAction, ItemTakes, NavMark, Presence, ICON, ICON_GAP,
-    INSERT_EDGE, INSET,
+    INSERT_EDGE, INSET, LEVEL_INDENT,
 };
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
@@ -100,9 +100,9 @@ impl<S: 'static> NavItem<S> {
         cx.invalidate(Change::ANIMATE);
     }
 
-    /// 图标那一格的左边离自己左边多远（逻辑像素）：下一层缩进一个图标加间隔，对齐上一层名字的起点。
+    /// 图标那一格的左边离自己左边多远（逻辑像素）。
     fn mark_left(&self) -> f32 {
-        INSET + self.depth as f32 * (ICON + ICON_GAP)
+        INSET + self.depth as f32 * LEVEL_INDENT
     }
 }
 

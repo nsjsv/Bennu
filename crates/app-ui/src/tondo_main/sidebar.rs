@@ -9,8 +9,8 @@ use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
 use tondo::TransferKinds;
 use tondo_ui::{
-    fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, MenuItem, Nav, NavEntry,
-    Presence,
+    fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, Icon, MenuItem, Nav,
+    NavEntry, Presence,
 };
 
 use super::files::folder_takes;
@@ -67,11 +67,11 @@ fn key(place: &Place) -> String {
 }
 
 /// `section` 组的几项照用户拖成的先后排。
-fn arranged(
+fn arranged<E>(
     browser: &FileBrowser,
     section: SidebarSection,
-    entries: impl IntoIterator<Item = (Place, Entry)>,
-) -> Vec<Entry> {
+    entries: impl IntoIterator<Item = (Place, E)>,
+) -> Vec<E> {
     let keyed = entries
         .into_iter()
         .map(|(place, entry)| (key(&place), entry))
@@ -257,20 +257,53 @@ fn folders(shell: &MainShell, favorite: bool) -> impl Iterator<Item = (Place, En
 fn places(shell: &MainShell, sidebar: Side) -> Side {
     let browser = &shell.browser;
     let trash = entry(shell, tr!("Trash"), IconSymbol::Trash, Place::Trash);
-    let local_send = entry(shell, tr!("LocalSend"), IconSymbol::Send, Place::LocalSend);
-    let devices = browser.user_config().transfer_favorite_devices.iter();
-    let devices = devices.map(|favorite| {
-        entry(
-            shell,
-            favorite.alias.clone(),
-            device_icon(favorite.device_type.as_deref()),
-            Place::LocalSendDevice(favorite.fingerprint.clone()),
-        )
-    });
     let all = folders(shell, false)
-        .chain([trash, local_send])
-        .chain(devices);
-    sidebar.section("", arranged(browser, SidebarSection::Places, all))
+        .chain([trash])
+        .map(|(place, entry)| (place, vec![entry]))
+        .chain([(Place::LocalSend, local_send(shell))]);
+    let all = arranged(browser, SidebarSection::Places, all);
+    sidebar.section("", all.into_iter().flatten())
+}
+
+/// LocalSend 和它下面一层收藏的设备：右边的箭头收起、展开，没有列着的设备时没有箭头。
+fn local_send(shell: &MainShell) -> Vec<Entry> {
+    let config = shell.browser.user_config();
+    let favorites = config.transfer_favorite_devices.iter();
+    let listed: Vec<(Place, Entry)> = favorites
+        .filter(|favorite| !favorite.hidden_in_sidebar)
+        .map(|favorite| {
+            let (place, entry) = entry(
+                shell,
+                favorite.alias.clone(),
+                device_icon(favorite.device_type.as_deref()),
+                Place::LocalSendDevice(favorite.fingerprint.clone()),
+            );
+            (place, entry.depth(1))
+        })
+        .collect();
+    let (_, own) = entry(shell, tr!("LocalSend"), IconSymbol::Send, Place::LocalSend);
+    if listed.is_empty() {
+        return vec![own];
+    }
+    let folded = config.sidebar_local_send_folded;
+    let fold = icon_button(chevron(!folded)).on_press(|shell: &mut MainShell| {
+        shell.dispatch(Message::Transfer(
+            TransferMessage::SidebarDevicesFoldToggled,
+        ));
+    });
+    let below = match folded {
+        true => Vec::new(),
+        false => arranged(&shell.browser, SidebarSection::Places, listed),
+    };
+    iter::once(own.trailing(fold)).chain(below).collect()
+}
+
+/// 向右的箭头，展开时朝下。
+fn chevron(open: bool) -> Icon {
+    match open {
+        true => Icon::ChevronDown,
+        false => Icon::ChevronRight,
+    }
 }
 
 /// 收藏空着时侧栏不画它，自己拖着一个还没收藏的文件夹进了窗口才露出来，好有地方放。
@@ -409,7 +442,7 @@ fn device_failure(failures: &[desktop_linux::StorageDeviceProviderFailure]) -> O
 }
 
 /// 在一项上按右键：收藏的能拿掉，设备能挂载、卸载、推出，存下的网络连接能连、断开、改、删（这两样照设置里摆的），
-/// 智能文件夹能拿掉，连着没存的能断开、存下来。别的没有菜单。
+/// 智能文件夹能拿掉，连着没存的能断开、存下来，LocalSend 的设备能藏起来、从 LocalSend 那里放回来。别的没有菜单。
 fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
     let browser = &shell.browser;
     let menus = &browser.user_config().context_menus;
@@ -519,16 +552,38 @@ fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
             IconSymbol::Trash,
             Message::SmartFolderRemoved(query.clone()),
         )],
-        Some(
-            Place::Folder(_)
-            | Place::Trash
-            | Place::LocalSend
-            | Place::LocalSendDevice(_)
-            | Place::Tag { .. }
-            | Place::Neighborhood,
-        )
-        | None => Vec::new(),
+        Some(Place::LocalSend) => local_send_menu(shell),
+        Some(Place::LocalSendDevice(fingerprint)) => vec![item(
+            tr!("Hide from Sidebar"),
+            IconSymbol::EyeOff,
+            Message::Transfer(TransferMessage::SidebarDeviceToggled(fingerprint.clone())),
+        )],
+        Some(Place::Folder(_) | Place::Trash | Place::Tag { .. } | Place::Neighborhood) | None => {
+            Vec::new()
+        }
     }
+}
+
+/// LocalSend 的右键菜单：收藏的设备都在，打着勾的列在它下面；点一下藏起、放回，菜单留着接着点。
+fn local_send_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let favorites = &shell.browser.user_config().transfer_favorite_devices;
+    if favorites.is_empty() {
+        return Vec::new();
+    }
+    let devices = favorites.iter().map(|favorite| {
+        let fingerprint = favorite.fingerprint.clone();
+        let symbol = device_icon(favorite.device_type.as_deref());
+        menu_item(favorite.alias.clone())
+            .icon(shell.pictures.symbol(symbol))
+            .checked(!favorite.hidden_in_sidebar)
+            .on_toggle(move |shell: &mut MainShell| {
+                let toggled = TransferMessage::SidebarDeviceToggled(fingerprint.clone());
+                shell.dispatch(Message::Transfer(toggled));
+            })
+    });
+    iter::once(menu_item(tr!("Show in Sidebar")))
+        .chain(devices)
+        .collect()
 }
 
 /// 现在在哪：侧栏里没有这一处（别的文件夹、不是按一个标签找的搜索）时哪一项都不亮。
@@ -573,6 +628,34 @@ mod tests {
 
     use super::*;
     use crate::tondo_main::preview_window::tests::shell;
+
+    /// 收起时一台都不列；藏起来的那台只在 LocalSend 的右键菜单里，从那里放回来。
+    #[test]
+    fn devices_under_local_send_fold_away_and_come_back_after_being_hidden() {
+        let mut shell = shell();
+        let mut config = crate::config::default_user_config();
+        let favorite = |name: &str| crate::config::FavoriteTransferDevice {
+            fingerprint: name.to_owned(),
+            alias: name.to_owned(),
+            custom_alias: false,
+            address: None,
+            device_type: None,
+            added_at: String::new(),
+            hidden_in_sidebar: false,
+        };
+        config.transfer_favorite_devices = vec![favorite("PHONE"), favorite("TABLET")];
+        shell.browser = FileBrowser::new(config).0;
+        let below = |shell: &MainShell| local_send(shell).len() - 1;
+        let fold = || Message::Transfer(TransferMessage::SidebarDevicesFoldToggled);
+        let toggle = || Message::Transfer(TransferMessage::SidebarDeviceToggled("PHONE".into()));
+        assert_eq!(below(&shell), 2);
+        for (message, listed) in [(fold(), 0), (fold(), 2), (toggle(), 1), (toggle(), 2)] {
+            shell.dispatch(message);
+            assert_eq!(below(&shell), listed);
+            // 头一行是「在侧栏显示」。
+            assert_eq!(local_send_menu(&shell).len(), 1 + 2);
+        }
+    }
 
     /// 在主窗口里把第二个智能文件夹拖到第一个上面：存下的先后跟着换。中间有没画的组（标签），也不会认错是哪一组。
     #[test]

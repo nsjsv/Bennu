@@ -9,11 +9,11 @@ use bennu_sidebar::{TagFold, TagTreeRow};
 use file_core::TagColor;
 use tondo_ui::{
     container, dots, fill, icon_button, item, nav_entry, row, tooltip, Align, Corner, Edges,
-    Element, Icon, NavMark, Tone,
+    Element, NavMark, Tone,
 };
 
 use super::super::MainShell;
-use super::{Entry, Place, Side};
+use super::{chevron, Entry, Place, Side};
 use crate::app::tags::TagMessage;
 use crate::app::FileBrowser;
 use crate::model::Message;
@@ -123,14 +123,6 @@ fn picked(content: Element<MainShell>, picked: bool) -> Element<MainShell> {
     match picked {
         true => content.background(Tone::AccentSoft).into(),
         false => content.into(),
-    }
-}
-
-/// 向右的箭头，展开时朝下。
-fn chevron(open: bool) -> Icon {
-    match open {
-        true => Icon::ChevronDown,
-        false => Icon::ChevronRight,
     }
 }
 

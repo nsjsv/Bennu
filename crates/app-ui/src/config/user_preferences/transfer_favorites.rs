@@ -15,6 +15,7 @@ pub(super) fn stored_favorite_transfer_devices(
             address: device.address.map(|address| address.to_string()),
             device_type: device.device_type.clone(),
             added_at: device.added_at.clone(),
+            hidden_in_sidebar: device.hidden_in_sidebar,
         })
         .collect()
 }
@@ -45,6 +46,7 @@ pub(super) fn favorite_transfer_devices_from_stored(
             }),
             device_type: device.device_type.clone(),
             added_at: device.added_at.clone(),
+            hidden_in_sidebar: device.hidden_in_sidebar,
         })
         .collect::<Vec<_>>();
     unrecognized.note_dropped("transfer_trusted_devices", stored.len(), devices.len());

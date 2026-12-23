@@ -157,6 +157,10 @@ pub(crate) enum TransferMessage {
         value: String,
     },
     FavoriteAliasCommitted(String),
+    /// 侧栏 LocalSend 下面的设备收起、展开。
+    SidebarDevicesFoldToggled,
+    /// 侧栏里藏起、放回这台收藏的设备（证书指纹）。
+    SidebarDeviceToggled(String),
     AddressForm(AddressFormMessage),
     LinkReceive(LinkReceiveMessage),
 }
@@ -489,6 +493,14 @@ impl FileBrowser {
             }
             TransferMessage::FavoritePressed(device) => self.favor_device(&device, None),
             TransferMessage::UnfavoritePressed(fingerprint) => self.unfavor_device(&fingerprint),
+            TransferMessage::SidebarDevicesFoldToggled => {
+                let folded = &mut self.user_config.sidebar_local_send_folded;
+                *folded = !*folded;
+                self.persist_user_preferences_command()
+            }
+            TransferMessage::SidebarDeviceToggled(fingerprint) => {
+                self.toggle_favorite_in_sidebar(&fingerprint)
+            }
             TransferMessage::FavoriteAliasInputChanged { fingerprint, value } => {
                 self.edit_favorite_alias(fingerprint, value);
                 crate::task::Task::none()

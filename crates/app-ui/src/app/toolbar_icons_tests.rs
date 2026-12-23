@@ -29,6 +29,7 @@ fn editing_browser() -> FileBrowser {
             address: None,
             device_type: Some("mobile".to_owned()),
             added_at: String::new(),
+            hidden_in_sidebar: false,
         });
     let (mut browser, _) = FileBrowser::new(user_config);
     drop(browser.update(Message::Toolbar(ToolbarMessage::CustomizeRequested)));

@@ -242,6 +242,9 @@ pub(crate) struct StoredUserPreferences {
     /// 侧栏里各组、组里各项的先后；拖着换过的才记，收藏、智能文件夹的先后就是上面那两串的。
     #[serde(default)]
     pub sidebar_order: bennu_sidebar::SidebarOrder,
+    /// 侧栏 LocalSend 下面的设备收着；缺省（旧版本数据）= 展开。
+    #[serde(default)]
+    pub sidebar_local_send_folded: bool,
     /// 双击文件区空白处执行什么（`none`、内置命令或动作的存储名）；None = 旧版本数据。
     #[serde(default)]
     pub blank_double_click: Option<String>,
@@ -264,6 +267,9 @@ pub(crate) struct StoredFavoriteTransferDevice {
     /// ISO 8601 字符串;仅展示用途,解析失败不参与逻辑。
     #[serde(default)]
     pub added_at: String,
+    /// 侧栏里不列它；缺省(旧数据)= 列着。
+    #[serde(default)]
+    pub hidden_in_sidebar: bool,
 }
 
 /// 最近一次搜索的范围；目录用 StoredPath 保留非 UTF-8 路径字节。
@@ -367,6 +373,7 @@ impl Default for StoredUserPreferences {
             super_box_found_in_columns: None,
             smart_folders: Vec::new(),
             sidebar_order: Default::default(),
+            sidebar_local_send_folded: false,
             blank_double_click: None,
         }
     }

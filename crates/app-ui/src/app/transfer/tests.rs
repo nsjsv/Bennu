@@ -38,6 +38,7 @@ fn service_config_carries_favorites_with_their_last_address() {
         address: Some("192.168.1.9:53317".parse().unwrap()),
         device_type: None,
         added_at: String::new(),
+        hidden_in_sidebar: false,
     }];
 
     let config = service_config(&user_config, &ReceiverRole::Receiving { _lock: None });

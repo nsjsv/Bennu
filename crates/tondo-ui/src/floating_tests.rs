@@ -261,3 +261,78 @@ fn the_rail_settles_against_the_edge_and_lifts_off_again_without_a_jump() {
     harness.settle();
     assert!(whole(&harness) == floating, "换回来和原来一样");
 }
+
+/// 侧栏里滚动的那一块一直铺到面板的边：设置窗口的分类栏就是这样。
+struct Places;
+
+impl App for Places {
+    fn windows(&self) -> Vec<Window> {
+        vec![Window::new(MAIN_WINDOW, "").backdrop(Backdrop::Blurred)]
+    }
+
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let places = (0..12).map(|_| button("位置").on_press(|_: &mut Places| ()).into());
+        let rail = scroll(column(places.collect()).padding(20.0).width(fill())).height(fill());
+        let sheet = container(space(10, 10))
+            .background(Tone::Sheet)
+            .width(fill())
+            .height(fill());
+        split(Axis::Horizontal, rail, sheet)
+            .at(SEAM - 2.0 * MARGIN)
+            .floating(MARGIN, Corner::Popover)
+            .into()
+    }
+}
+
+/// 滚动的那一块铺到面板的边，也不把圆角盖方：停着、滚着、悬停时四个角外面都露着纸。
+#[test]
+fn a_scroll_area_reaching_the_edge_leaves_the_corners_of_the_rail_round() {
+    let mut harness = Harness::new(Places, WIDTH, HEIGHT);
+    harness.settle();
+    let round = |harness: &Harness<Places>| {
+        let (left, right) = (MARGIN as i32, (SEAM - MARGIN) as i32 - 1);
+        let (top, bottom) = (MARGIN as i32, HEIGHT as i32 - MARGIN as i32 - 1);
+        let paper = harness.pixel(2, HEIGHT as i32 / 2);
+        for (x, y) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+            assert_eq!(harness.pixel(x, y), paper, "({x}, {y})");
+        }
+        assert!(harness.pixel(left, HEIGHT as i32 / 2) != paper);
+    };
+    round(&harness);
+    for steps in [1.0, 0.5, 30.0, -2.0] {
+        harness.wheel(60.0, 150.0, steps);
+        while harness.wants_frame() {
+            harness.frame();
+            round(&harness);
+        }
+    }
+    harness.send(InputEvent::PointerMoved {
+        x: f64::from(MARGIN) + 3.0,
+        y: f64::from(HEIGHT) - f64::from(MARGIN) - 3.0,
+    });
+    harness.settle();
+    round(&harness);
+}
+
+/// 侧栏里的悬停底只有一层，底下有没有内容滑过来都一样深。
+#[test]
+fn hovering_in_the_rail_is_as_strong_with_files_below_as_without() {
+    let hovered = |slid: f64| {
+        let mut harness = browser(Files::Columns);
+        wheel(&mut harness, (300.0, 150.0), Axis::Horizontal, slid);
+        harness.send(InputEvent::PointerLeft);
+        harness.settle();
+        let place = harness.runtime.bounds_of::<Button<Browser>>(MAIN_WINDOW)[2];
+        // 悬停底包着按钮，比它宽出一圈：按钮外面、侧栏里面的那一点。
+        let (x, y) = (place.right() + 5, place.y + place.height / 2);
+        let before = harness.pixel(x, y)[1];
+        harness.send(InputEvent::PointerMoved {
+            x: f64::from(place.x + 10),
+            y: f64::from(y),
+        });
+        harness.settle();
+        i32::from(harness.pixel(x, y)[1]) - i32::from(before)
+    };
+    let (clear, glass) = (hovered(0.0), hovered(2.0));
+    assert!(clear != 0 && (clear - glass).abs() <= 1, "{clear} {glass}");
+}

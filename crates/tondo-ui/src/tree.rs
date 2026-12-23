@@ -554,11 +554,22 @@ impl<S: 'static> Tree<S> {
         self.node_mut(id).laid_over = over;
     }
 
-    /// 在底下还露着别的那一块里（[`Node::laid_over`]）：不能从它画起，也不能整块挪它的像素。
-    pub(super) fn is_laid_over(&self, id: NodeId) -> bool {
-        self.path_to(id)
-            .iter()
-            .any(|node| self.node(*node).laid_over)
+    /// 滚动区 `id` 能自己清底的范围：只有这里能从它画起、整块挪像素。底下还露着别的（[`Node::laid_over`]）时没有；在圆角的
+    /// 面板里时不进圆角弯着的那两截（[`Widget::straight_part`]），那里的底归面板垫，方的一块会把圆角盖掉。
+    pub(super) fn own_ground(&self, id: NodeId) -> Rect {
+        let mut area = self.widget(id).clip_area(self.bounds(id));
+        let mut current = Some(id);
+        while let Some(at) = current {
+            if self.node(at).laid_over {
+                return Rect::default();
+            }
+            if let Some(straight) = self.widget(at).straight_part(self.bounds(at)) {
+                area = area.intersect(straight);
+            }
+            // 浮层单独画，不在它外面那些的底上。
+            current = self.parent(at).filter(|_| self.layer(at).is_none());
+        }
+        area
     }
 
     /// 在退场的子树里（[`Self::set_inert`]）：悬停、按住、焦点都不该落在它上面。

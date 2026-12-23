@@ -832,10 +832,10 @@ impl<S: 'static> Widget<S> for List<S> {
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let area = self.clip_area(cx.bounds);
-        cx.lay_ground(painter, area);
+        cx.lay_ground(painter);
         self.paint_stripes(painter, cx);
         self.paint_bands(painter, cx);
-        cx.paint_glow_in(painter, area);
+        cx.restore_glow(painter, area);
         self.paint_gap(painter, cx);
     }
 

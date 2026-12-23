@@ -48,7 +48,6 @@ impl<S: 'static> Tree<S> {
             .scrolls
             .iter()
             .filter(|id| self.contains(**id) && self.surface(**id) == Surface::Window)
-            .filter(|id| !self.is_laid_over(**id))
             // 从滚动区画起就不画它底下的祖先了：它或祖先淡着的话底下会透出来，不能这样省。
             .filter(|id| {
                 self.path_to(**id)
@@ -61,6 +60,7 @@ impl<S: 'static> Tree<S> {
                     self.node(*id)
                         .bounds
                         .intersect(self.node(*id).clip)
+                        .intersect(self.own_ground(*id))
                         .intersect(region),
                 )
             })
@@ -401,8 +401,6 @@ impl<S: 'static> Tree<S> {
     /// 节点自己和子孙，不管它淡没淡。
     fn paint_whole(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
         let node = self.node(id);
-        let outside = shared.laid_over;
-        shared.laid_over |= node.laid_over;
         let widget = self.widget(id);
         // 滑到浮着的面板底下的内容不画悬停底（会糊进玻璃里），面板上照常画。
         let beside = shared.underglow;
@@ -417,7 +415,11 @@ impl<S: 'static> Tree<S> {
                 theme: &shared.theme,
                 scale: shared.scale,
                 ground: shared.ground,
-                laid_over: shared.laid_over,
+                laid_over: node.laid_over,
+                own_ground: match widget.overflow() {
+                    Overflow::Scroll => self.own_ground(id),
+                    Overflow::Visible | Overflow::Clip => Rect::default(),
+                },
                 grounds: shared.grounds,
                 bounds: node.bounds,
                 underglow: shared.underglow,
@@ -445,6 +447,5 @@ impl<S: 'static> Tree<S> {
             self.paint_aloft(id, painter, shared);
         }
         shared.underglow = beside;
-        shared.laid_over = outside;
     }
 }

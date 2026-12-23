@@ -133,7 +133,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        cx.lay_ground(painter, cx.bounds);
+        cx.lay_ground(painter);
         // 顶栏那几行的悬停底由顶栏的玻璃画在玻璃上面，画在这里会被糊开、盖住。
         let bounds = cx.bounds;
         let below = Rect::from_edges(
@@ -142,7 +142,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             bounds.right(),
             bounds.bottom(),
         );
-        cx.paint_glow_in(painter, below);
+        cx.restore_glow(painter, below);
     }
 
     fn overflow(&self) -> Overflow {

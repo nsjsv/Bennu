@@ -17,6 +17,8 @@ pub(super) struct Panel<S: 'static> {
     pub(super) margin: f32,
     /// 浮起来几成（0–1）。
     pub(super) lift: f32,
+    /// 上下两头圆角弯着的那一截多高（物理像素），排版时算。
+    pub(super) bend: i32,
 }
 
 /// 右边糊到面板外面多远，合四周空的几倍：过了空白、到内容静止时开始的地方，从那里往面板渐渐糊开。
@@ -26,6 +28,16 @@ impl<S: 'static> Panel<S> {
     /// 有内容滑过来时糊开的那一块：面板和它四周。`bounds` 是面板的范围。
     fn haze(&self, bounds: Rect, scale: f32) -> Rect {
         bounds.inset(-(self.reach_across(scale) as i32))
+    }
+
+    /// 面板上下两头圆角之间的那一截。
+    fn straight(&self, bounds: Rect) -> Rect {
+        Rect::from_edges(
+            bounds.x,
+            bounds.y + self.bend,
+            bounds.right(),
+            bounds.bottom() - self.bend,
+        )
     }
 
     /// 右边从清楚到糊开有多宽（物理像素）。
@@ -47,7 +59,10 @@ impl<S: 'static> Widget<S> for Panel<S> {
             true => Change::NONE,
             false => Change::LAYOUT | Change::PAINT,
         };
-        *self = incoming;
+        *self = Panel {
+            bend: self.bend,
+            ..incoming
+        };
         change
     }
 
@@ -61,6 +76,8 @@ impl<S: 'static> Widget<S> for Panel<S> {
     /// 内容的上沿一直和旁边那块的上沿齐，浮不浮起来都不上下挪：顶上那条里的按钮总和旁边的工具栏在一条线上。
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let own = constraints.max;
+        // 平滑圆角的弯不到半径的两倍长。
+        self.bend = (2.0 * cx.px(cx.theme().radius.of(self.corner)) * self.lift).ceil() as i32;
         let above = cx.px(self.margin).round();
         let content = cx.children()[0];
         cx.measure(content, Constraints::tight(own.width, own.height + above));
@@ -74,6 +91,10 @@ impl<S: 'static> Widget<S> for Panel<S> {
 
     fn ground(&self) -> Option<Tone> {
         (self.lift > 0.0).then_some(Tone::Rail)
+    }
+
+    fn straight_part(&self, bounds: Rect) -> Option<Rect> {
+        Some(self.straight(bounds))
     }
 
     fn floats(&self) -> bool {
@@ -101,15 +122,12 @@ impl<S: 'static> Widget<S> for Panel<S> {
                 let haze = self.haze(cx.bounds, cx.scale);
                 let outside = haze.inset(-(feather as i32));
                 let around = Rect::from_edges(outside.x, outside.y, haze.right(), outside.bottom());
-                // 面板除了上下有圆角的那两截都盖得满满的（平滑圆角的弯不到半径的两倍长），这一圈不用画到它底下。
-                let (pane, bend) = (cx.bounds, (2.0 * radius).ceil() as i32);
-                let covered =
-                    Rect::from_edges(pane.x, pane.y + bend, pane.right(), pane.bottom() - bend);
+                // 面板除了上下有圆角的那两截都盖得满满的，这一圈不用画到它底下。
                 let paper = glass::frost(sheet, sheet, tint, cx.scale)
                     .feather(feather)
-                    .around(covered);
+                    .around(self.straight(cx.bounds));
                 cx.lay_glass(painter, around, 0.0, paper);
-                painter.blur_again(pane, radius, glass::frost(rail, sheet, tint, cx.scale));
+                painter.blur_again(cx.bounds, radius, glass::frost(rail, sheet, tint, cx.scale));
             }
             false => painter.replace_rounded_rect(cx.bounds, radius, rail),
         }

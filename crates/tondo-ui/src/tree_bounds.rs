@@ -406,13 +406,21 @@ impl<S: 'static> Tree<S> {
         let pattern_before = std::mem::replace(&mut self.node_mut(id).pattern, pattern);
         let inner_shift = if shift != 0 {
             shift
-        } else if overflow == Overflow::Scroll && !self.node(id).dirty && !self.is_laid_over(id) {
+        } else if overflow == Overflow::Scroll && !self.node(id).dirty {
             let along = |dy: i32| match (pattern_before, pattern) {
                 (Some(before), Some(now)) => now == (before.0, before.1 + dy),
                 (None, None) => true,
                 (None, Some(_)) | (Some(_), None) => false,
             };
-            self.plan_blit(id, origin, scrolling_clip, surface, along)
+            let area = scrolling_clip.intersect(self.own_ground(id));
+            let shifted = self.plan_blit(id, origin, area, surface, along);
+            if shifted != 0 {
+                // 圆角弯着的那两截没挪，整块重画。
+                for bent in scrolling_clip.minus(area) {
+                    self.repaint_area(surface, bent, self.glass_around(id));
+                }
+            }
+            shifted
         } else {
             0
         };

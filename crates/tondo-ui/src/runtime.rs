@@ -156,7 +156,6 @@ impl<A: App> Runtime<A> {
                     underglow: crate::widget::Underglow::Absent,
                     window_glow: None,
                     kept_glass: None,
-                    laid_over: false,
                     incoming_drag: None,
                 },
                 view_stale: true,

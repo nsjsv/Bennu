@@ -401,6 +401,12 @@ pub trait Widget<S: 'static>: AsAny {
         bounds
     }
 
+    /// 圆角的底上，四边都是直的那一截（物理像素，`bounds` 是自己的范围）。里面的滚动区只在这里清底、挪像素：到了圆角
+    /// 弯着的地方，方的一块会把圆角盖掉。`None` 是不管里面的。
+    fn straight_part(&self, _bounds: Rect) -> Option<Rect> {
+        None
+    }
+
     /// 浮在旁边的内容上面的面板（悬浮的侧栏）。有内容滑到它底下（[`Widget::clip_area`]）时它是毛玻璃：读底下的像素
     /// （[`Widget::backdrop`]），里面的滚动区不清底；没有时自己垫底，和别的控件一样省着画。
     fn floats(&self) -> bool {
@@ -623,8 +629,6 @@ pub struct Shared {
     pub(crate) grounds: Grounds,
     /// 正在画的地方垫着什么底（[`Widget::ground`]）。
     pub(crate) ground: Color,
-    /// 正画着盖在旧内容上面的那一块（[`Tree::lay_over`]）。
-    pub(crate) laid_over: bool,
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
     /// 正在画的地方归不归窗口那一块悬停底管，它这一帧什么样。
     pub(crate) underglow: Underglow,
@@ -914,7 +918,10 @@ pub struct PaintCx<'a> {
     pub scale: f32,
     /// 这个控件垫在什么底上（[`Widget::ground`]）。
     pub ground: Color,
+    /// 它底下还露着别的（[`LayoutCx::lay_over`]、[`Widget::floats`]）。
     pub(crate) laid_over: bool,
+    /// 它是滚动区：在哪里自己清底（[`Tree::own_ground`]）。
+    pub(crate) own_ground: Rect,
     /// 垫在最底下的几种底。
     pub(crate) grounds: Grounds,
     /// 这个控件的范围（物理像素，已对齐到整像素）。
@@ -929,12 +936,10 @@ impl PaintCx<'_> {
         logical * self.scale
     }
 
-    /// [`Overflow::Scroll`] 的控件先把自己（`area`）清成垫着的底，重画就能从它画起，不画它后面的。底下还露着别的
-    /// （正在淡掉的旧内容，[`LayoutCx::lay_over`]；滑到悬浮的侧栏底下的）时不清。
-    pub(crate) fn lay_ground(&self, painter: &mut Painter, area: Rect) {
-        if !self.laid_over {
-            painter.clear(area, self.ground);
-        }
+    /// [`Overflow::Scroll`] 的控件先把自己清成垫着的底，重画就能从它画起，不画它后面的。底下还露着别的（正在淡掉的
+    /// 旧内容，[`LayoutCx::lay_over`]；滑到悬浮的侧栏底下的）时不清，圆角弯着的地方也不清（[`Widget::straight_part`]）。
+    pub(crate) fn lay_ground(&self, painter: &mut Painter) {
+        painter.clear(self.own_ground, self.ground);
     }
 
     /// `area`（圆角 `radius`，物理像素）是一块玻璃 `frost`：底下的变了才重新糊。
@@ -978,5 +983,10 @@ impl PaintCx<'_> {
         if let Underglow::Window(Some(look)) = self.underglow {
             look.paint(painter, area, self.theme, 1.0);
         }
+    }
+
+    /// [`Self::lay_ground`] 清底时盖掉的悬停底在 `area` 里补上。没清的地方，垫底的那个已经画着，再画一遍就深了。
+    pub(crate) fn restore_glow(&self, painter: &mut Painter, area: Rect) {
+        self.paint_glow_in(painter, area.intersect(self.own_ground));
     }
 }

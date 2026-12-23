@@ -135,6 +135,7 @@ impl Float {
             corner: self.corner,
             margin: self.margin(),
             lift: self.lift.value() as f32,
+            bend: 0,
         }
         .into()
     }

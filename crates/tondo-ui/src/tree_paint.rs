@@ -326,11 +326,32 @@ impl<S: 'static> Tree<S> {
 
     fn paint_node(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
         let node = self.node(id);
-        if !node.extent.intersects(painter.clip()) || node.opacity <= 0.0 {
+        if !node.aloft {
+            self.paint_faded(id, node.opacity, painter, shared);
+        }
+    }
+
+    /// 飞着的画在 `stage` 这一块的最上面，照样跟着它上面各层的浓淡。
+    fn paint_aloft(&self, stage: NodeId, painter: &mut Painter, shared: &mut Shared) {
+        for id in self.aloft_on(stage) {
+            let above = std::iter::successors(Some(id), |at| self.parent(*at));
+            let opacity = above
+                .take_while(|at| *at != stage)
+                .map(|at| self.node(at).opacity)
+                .product();
+            shared.on_ground(self.ground_around(id, shared), |shared| {
+                self.paint_faded(id, opacity, painter, shared);
+            });
+        }
+    }
+
+    fn paint_faded(&self, id: NodeId, opacity: f32, painter: &mut Painter, shared: &mut Shared) {
+        let node = self.node(id);
+        if !node.extent.intersects(painter.clip()) || opacity <= 0.0 {
             return;
         }
-        if node.opacity < 1.0 {
-            return painter.faded(node.extent, node.opacity, |faded| {
+        if opacity < 1.0 {
+            return painter.faded(node.extent, opacity, |faded| {
                 shared.see_through(|shared| self.paint_whole(id, faded, shared));
             });
         }
@@ -374,6 +395,9 @@ impl<S: 'static> Tree<S> {
                 }
             }
         });
+        if node.laid_over {
+            self.paint_aloft(id, painter, shared);
+        }
         shared.laid_over = outside;
     }
 }

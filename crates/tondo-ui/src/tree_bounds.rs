@@ -8,7 +8,7 @@ use tondo::{Damage, Rect};
 use super::{NodeId, PopupPlacement, Surface, Tree};
 use crate::element::Key;
 use crate::units::{Constraints, Extent};
-use crate::widget::{Anchor, Layer, Overflow, Shared};
+use crate::widget::{Anchor, Layer, Morphing, Overflow, Shared, Sizing};
 
 /// 一块整体平移的像素：先挪，再画要重画的。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,12 +37,21 @@ impl Blit {
 pub(super) struct Morphs {
     before: HashMap<Key, Rect>,
     now: HashMap<Key, Rect>,
-    /// 这次排版里起飞了、一出发就看得见的。
+    /// 这次排版里起飞了的。
     flown: HashSet<Key>,
-    /// 这次排版里换走的内容（[`Tree::hide_flown`]）。
-    left: Vec<NodeId>,
+    /// 正在定范围的这一块盖在换走的内容上面（[`Tree::lay_over`]）：是哪个节点、露出来的范围。
+    stage: Option<(NodeId, Rect)>,
+    /// 飞着的。
+    aloft: Vec<Aloft>,
     /// 正在排换了样子的子控件（[`crate::widget::LayoutCx::restyling`]）：只有这时排的才飞。
     restyling: bool,
+}
+
+struct Aloft {
+    id: NodeId,
+    /// 在哪一块上（[`Tree::lay_over`]）。
+    stage: NodeId,
+    sizing: Sizing,
 }
 
 /// 这一帧画布上要做的：先挪这几块像素，再重画这些区域。
@@ -107,6 +116,7 @@ impl<S: 'static> Tree<S> {
         let previous = std::mem::take(&mut self.popups);
         self.readers.clear();
         self.scrolls.clear();
+        self.morphs.aloft.clear();
         self.update_bounds(
             root,
             (0.0, 0.0),
@@ -152,9 +162,6 @@ impl<S: 'static> Tree<S> {
             }
         }
         self.keep_closing_popups(previous);
-        for left in std::mem::take(&mut self.morphs.left) {
-            self.stop_drawing_flown(left);
-        }
         self.resume_in_sight();
     }
 
@@ -263,6 +270,20 @@ impl<S: 'static> Tree<S> {
                 clip.bottom().max(bounds.y + cut),
             )),
         };
+        let morph = self.widget(id).morph(bounds);
+        let (dx, dy) = morph.map_or((0, 0), |morph| morph.shift);
+        let flying = morph.filter(|_| (dx, dy) != (0, 0) && !node.frozen);
+        let stage_around = self.morphs.stage;
+        let (aloft, clip) = match (flying, stage_around) {
+            // 从隔壁一栏飞过来的，路上不在自己那一栏里。上下照旧：顶上是列头的边。
+            (Some(Morphing { sizing, .. }), Some((stage, area))) => {
+                self.morphs.aloft.push(Aloft { id, stage, sizing });
+                let across = Rect::from_edges(area.x, clip.y, area.right(), clip.bottom());
+                (true, across)
+            }
+            (Some(_), None) | (None, _) => (false, clip),
+        };
+        let node = self.node(id);
         let moved_along = shift != 0
             && !node.dirty
             && node.painted.is_some()
@@ -272,6 +293,10 @@ impl<S: 'static> Tree<S> {
         node.bounds = bounds;
         node.clip = clip;
         node.surface = surface;
+        node.aloft = aloft;
+        if node.laid_over {
+            self.morphs.stage = Some((id, clip));
+        }
         if moved_along {
             // 原来露着的部分跟着像素挪到了新位置，新露出来的部分在露出的那一条里重画。
             let area = self.paint_area(id, scale);
@@ -318,8 +343,6 @@ impl<S: 'static> Tree<S> {
         if pattern != pattern_before && inner_shift == 0 {
             self.mark_dirty(id);
         }
-        let morph = self.widget(id).morph(bounds);
-        let (dx, dy) = morph.map_or((0, 0), |(_, shift)| shift);
         let mut extent = self.paint_area(id, scale);
         for index in 0..self.node(id).children.len() {
             let child = self.node(id).children[index];
@@ -344,16 +367,24 @@ impl<S: 'static> Tree<S> {
             extent = extent.union(self.node(child).extent);
         }
         self.node_mut(id).extent = extent;
+        self.morphs.stage = stage_around;
         // 换走的那一份停在原处，飞的是新的那一份。
         let morph = morph.filter(|_| !self.node(id).frozen);
-        if let (Some((tag, _)), Some(content)) = (morph, self.node(id).children.first()) {
-            let content = self.node(*content);
-            let (drawn, clip) = (content.bounds, content.clip);
-            if !drawn.intersects(clip) {
-                self.morphs.flown.remove(&tag);
-            }
-            self.morphs.now.insert(tag, drawn);
+        if let (Some(morph), Some(content)) = (morph, self.node(id).children.first()) {
+            let drawn = self.node(*content).bounds;
+            self.morphs.now.insert(morph.tag, drawn);
         }
+    }
+
+    /// `stage` 这一块上飞着的，按画的顺序：各走各的会叠在一起，字画在图标上面，不被别的图标遮住。
+    pub(super) fn aloft_on(&self, stage: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        [Sizing::Grows, Sizing::Kept]
+            .into_iter()
+            .flat_map(move |sizing| {
+                let aloft = self.morphs.aloft.iter();
+                aloft.filter(move |flight| (flight.stage, flight.sizing) == (stage, sizing))
+            })
+            .map(|flight| flight.id)
     }
 
     /// 标签是 `tag` 的 [`crate::morph`] 上一次排版画在哪：它从那里飞过来。
@@ -371,18 +402,12 @@ impl<S: 'static> Tree<S> {
         self.morphs.restyling = restyling;
     }
 
-    /// 换走的内容（[`Self::freeze`]）里，这次排版飞到新内容里去了的不再画：同一个东西只有一份。从新内容看不见的地方
-    /// 出发的（起点在自己那一栏外面）照样留在原处淡掉，不然它先没了、过一会才从栏边出来。
+    /// 换走的内容（[`Self::freeze`]）里，这次排版飞到新内容里去了的不再画：同一个东西只有一份。
     pub(crate) fn hide_flown(&mut self, id: NodeId) {
-        // 新内容摆好了才知道一出发看不看得见。
-        self.morphs.left.push(id);
-    }
-
-    fn stop_drawing_flown(&mut self, id: NodeId) {
         let mut pending = vec![id];
         while let Some(next) = pending.pop() {
             let morph = self.widget(next).morph(self.bounds(next));
-            match morph.is_some_and(|(tag, _)| self.morphs.flown.contains(&tag)) {
+            match morph.is_some_and(|morph| self.morphs.flown.contains(&morph.tag)) {
                 true => self.fade(next, 0.0),
                 false => pending.extend_from_slice(&self.node(next).children),
             }

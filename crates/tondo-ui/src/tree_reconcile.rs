@@ -74,6 +74,7 @@ impl<S: 'static> Tree<S> {
             cut: 0,
             lifted: false,
             laid_over: false,
+            aloft: false,
             inert: false,
             frozen: false,
             left_at: None,

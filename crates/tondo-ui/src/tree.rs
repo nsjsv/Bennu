@@ -89,6 +89,8 @@ struct Node<S: 'static> {
     lifted: bool,
     /// 画在换走的内容上面、自己不垫底（[`Tree::lay_over`]）。
     laid_over: bool,
+    /// 正从别处飞过来的 [`crate::morph`]：不和兄弟一起画，等那一块（[`Tree::lay_over`]）别的都画完了画在最上面。
+    aloft: bool,
     /// 正在退场（收起的内容、换走的页）：照常排、画，但点不到、Tab 不到、读屏不念。里面的回调是退场前的，
     /// 点了会发过时的消息。整棵子树一起设（[`Tree::set_inert`]）。
     inert: bool,
@@ -529,7 +531,7 @@ impl<S: 'static> Tree<S> {
     }
 
     /// 换来的 `id` 画在正在淡掉的旧内容上面，里面的滚动区不清底（[`crate::widget::PaintCx::lay_ground`]），旧的从空处
-    /// 露出来；`false` 回到自己垫底。
+    /// 露出来；里面飞着的画在最上面，左右不归各自的滚动区裁。`false` 回到自己垫底。
     pub(crate) fn lay_over(&mut self, id: NodeId, over: bool) {
         self.lift(id, over);
         self.node_mut(id).laid_over = over;

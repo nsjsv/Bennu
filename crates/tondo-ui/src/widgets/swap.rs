@@ -5,8 +5,11 @@
 
 use std::time::Duration;
 
+use tondo::{Spring, SpringParams};
+
 use super::appear::{Appear, Appearance};
 use super::delayed::delayed;
+use super::morph::flight;
 use crate::element::{Element, Key};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent, Frame};
@@ -41,6 +44,8 @@ pub struct Swap<S: 'static> {
     arriving: Appear,
     fading: Appear,
     painted: (Appearance, Appearance),
+    /// 飞着的走了几成，和它们同时到（[`flight`]）：到了以前新的都盖在上面，飞的不被自己那一栏裁掉。
+    flight: Spring,
     /// 要框架过多久叫醒。
     wake: Option<Duration>,
 }
@@ -58,6 +63,7 @@ pub fn swap<S: 'static>(content: Element<S>) -> Swap<S> {
         arriving: Appear::shown(),
         fading: Appear::hidden(),
         painted: (Appear::shown().look(), Appearance::HIDDEN),
+        flight: Spring::new(1.0, SpringParams::REARRANGE),
         wake: None,
     }
 }
@@ -120,6 +126,9 @@ impl<S: 'static> Swap<S> {
             self.fading = std::mem::replace(&mut self.arriving, Appear::shown());
         }
         self.arriving = Self::arrival_of(self.arrival);
+        if self.arrival == Arrival::Flying {
+            self.flight = flight();
+        }
         self.wake = self.patience;
         self.held = self.patience.is_some();
         if !self.held {
@@ -176,9 +185,9 @@ impl<S: 'static> Widget<S> for Swap<S> {
             cx.set_children(vec![Slot::Keep(current)]);
             self.leaving = None;
         }
-        let flying = self.arrival == Arrival::Flying;
         let current = cx.children()[0];
-        let size = cx.restyling(swapped && flying, |cx| cx.measure(current, constraints));
+        let flies = swapped && self.arrival == Arrival::Flying;
+        let size = cx.restyling(flies, |cx| cx.measure(current, constraints));
         cx.place(current, 0.0, 0.0);
         let (arriving, fading) = self.painted;
         cx.fade(current, arriving.opacity());
@@ -188,7 +197,8 @@ impl<S: 'static> Widget<S> for Swap<S> {
             }
             cx.fade(leaving, fading.opacity());
         }
-        cx.lay_over(current, flying && self.leaving.is_some());
+        let flying = self.leaving.is_some() || !self.flight.is_settled();
+        cx.lay_over(current, self.arrival == Arrival::Flying && flying);
         size
     }
 
@@ -207,19 +217,22 @@ impl<S: 'static> Widget<S> for Swap<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let was_running = !self.fading.is_settled();
+        let was_flying = !self.flight.is_settled();
         self.arriving.step(seconds);
         self.fading.step(seconds);
+        self.flight.step(seconds);
+        let flying = !self.flight.is_settled();
         let fading = !self.fading.is_settled();
         let look = (self.arriving.look(), self.fading.look());
-        // 旧的停下的那一帧一定重排一次：淡完的那个在排版里拿掉。
-        let change = match was_running && !fading {
+        // 停下的那一帧一定重排一次：淡完的旧的拿掉，飞到了的新的回到自己垫底。
+        let change = match (was_running && !fading) || (was_flying && !flying) {
             true => Change::LAYOUT,
             false => Change::layout_if(&self.painted, &look),
         };
         self.painted = look;
         Animation {
             change,
-            running: fading || !self.arriving.is_settled(),
+            running: fading || flying || !self.arriving.is_settled(),
             wake: self.wake.take(),
             ..Animation::IDLE
         }

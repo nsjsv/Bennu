@@ -172,28 +172,28 @@ fn what_both_views_have_flies_across_and_is_drawn_once() {
     );
 }
 
-/// 列表换成分栏：飞到右边那一栏的从左边出发，那里归左边那一栏，右边的画不过去；旧的那一份就留在原处淡掉，不一下子没了。
+/// 列表换成分栏：飞到右边那一栏的从左边出发，路上经过左边那一栏也一直看得见，只画一份；到了以后归自己那一栏裁。
 #[test]
-fn what_starts_out_of_sight_stays_behind_and_fades() {
+fn what_flies_in_from_another_lane_is_seen_all_the_way() {
     let mut harness = files(View::Table);
-    let was = harness.runtime.bounds_of::<Space>(MAIN_WINDOW)[2];
-    let center = (was.x + was.width / 2, was.y + was.height / 2);
-    let there = harness.pixel(center.0, center.1);
-    harness.change(|app| app.view = View::Halves);
-    harness.frame();
-    let fading = harness.pixel(center.0, center.1);
-    harness.settle();
-    let gone = harness.pixel(center.0, center.1);
-    let off = |a: [u8; 4], b: [u8; 4]| -> i32 {
-        (0..3)
-            .map(|at| (i32::from(a[at]) - i32::from(b[at])).abs())
-            .sum()
-    };
-    assert!(off(there, gone) > 60, "{there:?} {gone:?}");
+    let icon = |harness: &Harness<Files>| harness.runtime.bounds_of::<Space>(MAIN_WINDOW)[2];
+    let was = icon(&harness);
+    let center = |at: Rect| (at.x + at.width / 2, at.y + at.height / 2);
+    let accent = harness.pixel(center(was).0, center(was).1);
+    let path = change(&mut harness, View::Halves, |harness| {
+        let at = icon(harness);
+        let (x, y) = center(at);
+        assert_eq!(harness.pixel(x, y), accent, "飞到 {at:?} 时没画出来");
+        at
+    });
+    let halves = harness.runtime.bounds_of::<crate::List<Files>>(MAIN_WINDOW);
+    let lands_in = halves[1];
+    assert!((path[0].x - was.x).abs() < 20, "{was:?} → {path:?}");
     assert!(
-        off(fading, gone) > off(there, gone) / 2,
-        "{there:?} → {fading:?} → {gone:?}"
+        path.iter().filter(|at| at.right() < lands_in.x).count() > 3,
+        "从左边那一栏里过来：{path:?}，那一栏 {lands_in:?}"
     );
+    assert!(lands_in.contains_rect(*path.last().expect("飞了几帧")));
 }
 
 /// 只有新看法才有的（大小那一列）等飞的走过一半再淡入，不一下子冒出来。
@@ -227,4 +227,68 @@ fn what_the_new_view_lacks_fades_where_it_was() {
         gone > 2 && seen[gone..].iter().all(|there| !there),
         "{seen:?}"
     );
+}
+
+/// 图标下面是名字的网格，换成一行一个的栏。
+struct Named {
+    in_lane: bool,
+}
+
+const NAME: f32 = 90.0;
+
+impl App for Named {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let icon = |index: usize, side: f32| {
+            morph(index, container(space(side, side)).background(Tone::Accent))
+        };
+        let name = |index: usize| {
+            let block = container(space(NAME, 14.0)).background(Tone::Danger);
+            morph((index, "名字"), block).keep_size()
+        };
+        let content: Element<Self> = match self.in_lane {
+            true => {
+                let lane = list(6, 24.0, move |_: &Named, index| {
+                    row![icon(index, 14.0), name(index)].into()
+                });
+                row![lane, space(200.0, 10.0)].into()
+            }
+            false => grid(6, (110.0, 80.0), move |_: &Named, index| {
+                crate::column![icon(index, 40.0), name(index)].into()
+            })
+            .into(),
+        };
+        swap(content.key(self.in_lane)).flying().into()
+    }
+}
+
+/// 一排收成一列，路上后一个的图标从前一个的名字上过：名字一直在上面，看得全。
+#[test]
+fn icons_passing_by_never_cover_a_name() {
+    let mut harness = Harness::new(Named { in_lane: false }, 360, 300);
+    harness.settle();
+    let blocks = |harness: &Harness<Named>| -> (Vec<Rect>, Vec<Rect>) {
+        let all = harness.runtime.bounds_of::<Space>(MAIN_WINDOW);
+        let shown = all
+            .into_iter()
+            .filter(|at| at.height > 10 && at.width < 200);
+        shown.partition(|at| at.width == NAME as i32)
+    };
+    let (names, _) = blocks(&harness);
+    let red = harness.pixel(names[0].x + 2, names[0].y + 2);
+    harness.change(|app| app.in_lane = true);
+    let mut crossed = 0;
+    while harness.wants_frame() {
+        harness.frame();
+        let (names, icons) = blocks(&harness);
+        for name in &names[..5] {
+            for over in icons.iter().map(|icon| icon.intersect(*name)) {
+                if !over.is_empty() {
+                    crossed += 1;
+                    let at = (over.x + over.width / 2, over.y + over.height / 2);
+                    assert_eq!(harness.pixel(at.0, at.1), red, "{at:?} 被图标盖住了");
+                }
+            }
+        }
+    }
+    assert!(crossed > 10, "路上真有叠着的：{crossed}");
 }

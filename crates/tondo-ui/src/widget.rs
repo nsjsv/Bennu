@@ -448,9 +448,8 @@ pub trait Widget<S: 'static>: AsAny {
         None
     }
 
-    /// 换了样子还是同一个东西（[`crate::morph`]）：它的标签，和子控件这一帧从排好的地方挪多少（物理
-    /// 像素，`bounds` 是自己的范围）。框架按标签记下它每次画在哪，下一次新出现的同一个标签从那里来。
-    fn morph(&self, _bounds: Rect) -> Option<(Key, (i32, i32))> {
+    /// 换了样子还是同一个东西（[`crate::morph`]），`bounds` 是自己的范围。
+    fn morph(&self, _bounds: Rect) -> Option<Morphing> {
         None
     }
 
@@ -866,6 +865,25 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
     pub fn animate(&mut self) {
         self.tree.start_animating(self.node);
     }
+}
+
+/// [`crate::morph`] 这一帧在哪。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Morphing {
+    /// 框架按它记下每次画在哪，下一次新出现的同一个标签从那里来。
+    pub tag: Key,
+    /// 子控件从排好的地方挪多少（物理像素）。
+    pub shift: (i32, i32),
+    pub sizing: Sizing,
+}
+
+/// [`crate::morph`] 一路上多大。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sizing {
+    /// 从原来的大小一路变过来（图标）。
+    Grows,
+    /// 一出发就是新的大小（字）。
+    Kept,
 }
 
 /// 绘制时控件拿到的。

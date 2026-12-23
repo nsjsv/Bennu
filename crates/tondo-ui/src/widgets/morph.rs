@@ -13,7 +13,7 @@ use tondo::{Rect, Spring, SpringParams};
 use super::content::Content;
 use crate::element::{hash_key, Element, Key};
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, Children, LayoutCx, Widget};
+use crate::widget::{newer, Animation, Change, Children, LayoutCx, Morphing, Sizing, Widget};
 
 /// 上次没画的在这一趟的这一段里淡入。
 const FADES_IN: (f32, f32) = (0.5, 0.9);
@@ -26,14 +26,6 @@ pub struct Morph<S: 'static> {
     /// 排过了：一直在的，换样子时不重新淡入。
     laid_out: bool,
     arrival: Option<Arrival>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Sizing {
-    /// 大小从原来的一路变过来。
-    Grows,
-    /// 一出发就是新的大小。
-    Kept,
 }
 
 /// 换了样子以后这一趟：从 `from`（窗口里的物理像素）飞过来，上次没画的就地淡入。
@@ -83,6 +75,13 @@ impl Arrival {
     }
 }
 
+/// 一趟刚出发：装着它们的（[`crate::swap`]）用同一个，和它们同时到。
+pub(super) fn flight() -> Spring {
+    let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
+    progress.set_target(1.0);
+    progress
+}
+
 /// 从 `from` 走到 `to` 走了 `progress` 成。
 fn toward(from: f32, to: f32, progress: f32) -> f32 {
     from + (to - from) * progress
@@ -114,12 +113,10 @@ impl<S: 'static> Widget<S> for Morph<S> {
         let content = cx.children()[0];
         let natural = cx.measure(content, constraints);
         if cx.is_restyling() && (self.tag.is_some() || !self.laid_out) {
-            let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
-            progress.set_target(1.0);
             cx.animate();
             self.arrival = Some(Arrival {
                 from: self.tag.and_then(|tag| cx.morphed_from(tag)),
-                progress,
+                progress: flight(),
             });
         }
         self.laid_out = true;
@@ -141,7 +138,7 @@ impl<S: 'static> Widget<S> for Morph<S> {
         natural
     }
 
-    fn morph(&self, bounds: Rect) -> Option<(Key, (i32, i32))> {
+    fn morph(&self, bounds: Rect) -> Option<Morphing> {
         let flight = self
             .arrival
             .as_ref()
@@ -152,7 +149,11 @@ impl<S: 'static> Widget<S> for Morph<S> {
             };
             (at(from.x, bounds.x), at(from.y, bounds.y))
         });
-        Some((self.tag?, shift))
+        Some(Morphing {
+            tag: self.tag?,
+            shift,
+            sizing: self.sizing,
+        })
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

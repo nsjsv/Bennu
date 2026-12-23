@@ -144,6 +144,10 @@ fn files_slide_under_the_floating_rail_and_show_through_it_until_they_slide_back
         // 糊开了的：上下挨着的像素没有字的那种硬边。
         let step = |pair: &[[u8; 4]]| pair[0][1].abs_diff(pair[1][1]);
         assert!(glass.windows(2).map(step).max() <= Some(6), "{glass:?}");
+        // 四周空着的那一圈也糊开，不剩下清清楚楚的碎块。
+        let left: Vec<_> = (60..260).map(|y| harness.pixel(3, y)).collect();
+        assert!(left.iter().any(|pixel| *pixel != left[0]), "那里也透得出来");
+        assert!(left.windows(2).map(step).max() <= Some(6), "{left:?}");
         wheel(&mut harness, (300.0, 150.0), Axis::Horizontal, -30.0);
         harness.send(InputEvent::PointerLeft);
         harness.settle();

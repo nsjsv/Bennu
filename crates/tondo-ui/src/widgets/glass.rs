@@ -63,7 +63,8 @@ impl<S: 'static> Widget<S> for Glass {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        cx.lay_glass(painter, 0.0, frost(cx.ground, cx.ground, TINT, cx.scale));
+        let paper = frost(cx.ground, cx.ground, TINT, cx.scale);
+        cx.lay_glass(painter, cx.bounds, 0.0, paper);
         // 顶栏里的按钮被悬停底包着时画在玻璃上面；滚到底下的内容的悬停底不进这里（`Widget::scroll_view`）。
         cx.paint_glow(painter, Corner::Square);
     }

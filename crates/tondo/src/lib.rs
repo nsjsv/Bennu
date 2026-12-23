@@ -34,7 +34,7 @@ pub use app::{
     SystemSettings, Transfer, TransferKinds, Tray, TrayEvent, TrayItem, Waker, Window,
     WindowAction, WindowId, WindowRequests, WindowState, MAIN_WINDOW,
 };
-pub use blur::{blur_reach, BlurPlan, Frost};
+pub use blur::{blur_reach, BlurPlan, Frost, Wash};
 pub use canvas::Canvas;
 pub use color::Color;
 pub use damage::Damage;

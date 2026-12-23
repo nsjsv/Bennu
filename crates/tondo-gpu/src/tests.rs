@@ -293,6 +293,13 @@ fn faded_groups_and_backdrop_blur_match_the_cpu() {
                 inside.fill_rect(Rect::new(130, 40, 60, 30), Color::hex(0x06d6a0));
             });
             painter.blur_behind(Rect::new(20, 60, 50, 30), 8.0, Frost::new(2.0));
+            // 边上渐渐糊开的，里面再放一块别的颜色的。
+            let pane = Rect::new(8, 130, 60, 50);
+            let haze = Frost::new(7.0).tint(Color::hex(0x20242a), 0.4);
+            let haze = haze.feather(22.0).around(pane.inset(12));
+            painter.blur_behind(Rect::new(-30, 100, 130, 130), 0.0, haze);
+            let amber = Frost::new(7.0).tint(Color::hex(0xffb703), 0.3);
+            painter.blur_again(pane, 12.0, amber);
             painter.clipped(Rect::new(0, 0, 160, 200)).blur_behind(
                 Rect::new(130, 120, 60, 60),
                 12.0,

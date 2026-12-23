@@ -3,6 +3,8 @@
 //! 用三次盒式模糊逼近高斯：每次用滑动窗口求和，计算量只和面积有关，模糊半径再大也一样快。
 //! 画布里是预乘透明度的像素，直接对预乘值模糊就是对的。
 
+use std::ops::Range;
+
 use crate::corner::RoundedShape;
 use crate::raster::scale_channels;
 use crate::scene::{share_bands, Command, BAND_PIXELS};
@@ -50,6 +52,21 @@ pub struct Frost {
     pub sigma: f32,
     tint: Color,
     strength: f32,
+    feather: f32,
+    hollow: Rect,
+}
+
+/// 盖回画布时怎么盖。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wash {
+    /// 混进去的颜色：按浓度预乘过的，字节按画布的顺序 B、G、R、A。
+    pub tint: [u8; 4],
+    /// 糊开的留多少（0..=255）。
+    pub keep: u8,
+    /// 离边不到这么远（像素）的渐渐淡出来：正好在边上的一点不盖。
+    pub feather: f32,
+    /// 这一块里不盖。
+    pub hollow: Rect,
 }
 
 impl Frost {
@@ -59,6 +76,8 @@ impl Frost {
             sigma,
             tint: Color::TRANSPARENT,
             strength: 0.0,
+            feather: 0.0,
+            hollow: Rect::default(),
         }
     }
 
@@ -70,10 +89,29 @@ impl Frost {
         }
     }
 
-    /// 混进去的颜色（按浓度预乘过的，字节按画布的顺序 B、G、R、A）、底下的留多少（0..=255）。
-    pub(crate) fn wash(self) -> ([u8; 4], u8) {
-        let keep = 255 - (self.strength * 255.0 + 0.5) as u8;
-        (self.tint.premultiplied(self.strength), keep)
+    /// 从边上往里 `width` 像素渐渐糊开：里面的和外面清楚的连得上，没有一道边。
+    pub fn feather(self, width: f32) -> Self {
+        Self {
+            feather: width,
+            ..self
+        }
+    }
+
+    /// `inner` 里不盖：紧接着要在那里再放一块玻璃（[`Painter::blur_again`]），盖了也看不见。
+    pub fn around(self, inner: Rect) -> Self {
+        Self {
+            hollow: inner,
+            ..self
+        }
+    }
+
+    pub(crate) fn wash(self) -> Wash {
+        Wash {
+            tint: self.tint.premultiplied(self.strength),
+            keep: 255 - (self.strength * 255.0 + 0.5) as u8,
+            feather: self.feather,
+            hollow: self.hollow,
+        }
     }
 }
 
@@ -92,8 +130,8 @@ impl Painter<'_> {
         );
     }
 
-    /// 再盖一次这块画布上最近糊的那一块（`rect`、`corner`、`frost` 和那次 [`Self::blur_behind`] 一样）：底下的没变，只是
-    /// 上面的东西变了，画哪儿补哪儿，不用重新读、重新糊。
+    /// 再盖一次这块画布上最近糊的那一份（[`Self::blur_behind`]），不用重新读、重新糊：底下的没变、只是上面的东西变了，
+    /// 画哪儿补哪儿；或者在糊好的那块里再放一块，形状、盖的颜色不一样。`rect` 在那次的里面，糊多开也和那次一样。
     pub fn blur_again(&mut self, rect: Rect, corner: f32, frost: Frost) {
         self.record(
             rect,
@@ -107,7 +145,7 @@ impl Painter<'_> {
 }
 
 /// 模糊用的缓冲区，跨帧留着：缩小的图来回倒的两块，放大回去时横着放大好的那几行小图。最近糊好的那一份在 `front` 里，
-/// `kept` 是它对着画布上哪儿。
+/// `kept` 是它对着画布上哪儿；盖回去时 `back` 里是盖好颜色的。
 #[derive(Default)]
 pub(crate) struct BlurBuffers {
     front: Vec<u8>,
@@ -159,19 +197,13 @@ pub(crate) fn blur_behind(
         box_pass(front, back, (width, height), radius, Direction::Vertical);
         std::mem::swap(front, back);
     }
-    // 玻璃的颜色盖在模糊好的小图上：盖颜色和双线性插值都是按通道的线性运算，先盖后放大一样，小图上盖只要几千个点。
-    let (tint, keep) = frost.wash();
-    let (tint, keep) = (u32::from_le_bytes(tint), u32::from(keep));
-    for pixel in front.as_chunks_mut::<4>().0 {
-        *pixel = (tint + scale_channels(u32::from_le_bytes(*pixel), keep)).to_le_bytes();
-    }
     *kept = Some(SmallArea {
         width,
         height,
         factor,
         origin: (source.x, source.y),
     });
-    blur_again(pixels, canvas_width, clip, (rect, corner), buffers);
+    blur_again(pixels, canvas_width, clip, (rect, corner, frost), buffers);
 }
 
 /// 见 [`Painter::blur_again`]：最近糊好的那一份盖回画布上 `clip` 里的那块。
@@ -179,20 +211,72 @@ pub(crate) fn blur_again(
     pixels: &mut [u8],
     canvas_width: i32,
     clip: Rect,
-    (rect, corner): (Rect, f32),
+    (rect, corner, frost): (Rect, f32, Frost),
     buffers: &mut BlurBuffers,
 ) {
     let write = rect.intersect(clip);
     if write.is_empty() {
         return;
     }
-    let small = Small {
-        pixels: &buffers.front,
-        area: buffers.kept.expect("这块画布上糊过"),
+    let BlurBuffers {
+        front,
+        back,
+        wide,
+        kept,
+    } = buffers;
+    let area = kept.expect("这块画布上糊过");
+    // 玻璃的颜色盖在模糊好的小图上：盖颜色和双线性插值都是按通道的线性运算，先盖后放大一样，小图上盖只要几千个点。
+    let wash = frost.wash();
+    let (tint, keep) = (u32::from_le_bytes(wash.tint), u32::from(wash.keep));
+    let washed = back.as_chunks_mut::<4>().0.iter_mut();
+    for (washed, soft) in washed.zip(front.as_chunks::<4>().0) {
+        *washed = (tint + scale_channels(u32::from_le_bytes(*soft), keep)).to_le_bytes();
+    }
+    let small = Small { pixels: back, area };
+    let cover = Cover {
+        shape: RoundedShape::new(rect, corner, 0.0),
+        rect,
+        feather: wash.feather,
     };
-    let shape = RoundedShape::new(rect, corner, 0.0);
-    let columns = canvas_width as usize;
-    upsample(pixels, columns, write, &shape, &small, &mut buffers.wide);
+    for strip in write.minus(wash.hollow) {
+        upsample(pixels, canvas_width as usize, strip, &cover, &small, wide);
+    }
+}
+
+/// 盖到哪、每个点盖多少：圆角的覆盖率，离边不到 `feather` 的再淡一些。
+struct Cover {
+    shape: RoundedShape,
+    rect: Rect,
+    feather: f32,
+}
+
+impl Cover {
+    /// 离两头 `start`、`end` 近的那头有多远，合 `feather` 的几成（0–1）。
+    fn ramp(&self, at: i32, start: i32, end: i32) -> f32 {
+        if self.feather <= 0.0 {
+            return 1.0;
+        }
+        let center = at as f32 + 0.5;
+        let inside = (center - start as f32).min(end as f32 - center);
+        (inside / self.feather).clamp(0.0, 1.0)
+    }
+
+    /// 第 `y` 行里盖多少只看横着离边多远的那一段（圆角里面，上下也离边够远），和其中盖满的那一段。
+    fn spans(&self, y: i32) -> (Range<i32>, Range<i32>) {
+        let (start, end, interior) = self.shape.row_interior(y);
+        if interior * self.ramp(y, self.rect.y, self.rect.bottom()) < 1.0 {
+            return (self.rect.x..self.rect.x, self.rect.x..self.rect.x);
+        }
+        let feather = self.feather.ceil() as i32;
+        let solid = start.max(self.rect.x + feather)..end.min(self.rect.right() - feather);
+        (start..end, solid)
+    }
+
+    fn at(&self, x: i32, y: i32) -> f32 {
+        let across = self.ramp(x, self.rect.x, self.rect.right());
+        let down = self.ramp(y, self.rect.y, self.rect.bottom());
+        self.shape.coverage(x, y) * across.min(down)
+    }
 }
 
 /// 模糊好的小图。
@@ -201,20 +285,27 @@ struct Small<'a> {
     area: SmallArea,
 }
 
-/// 把小图双线性放大回画布上的 `write`，按圆角 `shape` 的覆盖率盖上去。先把用得到的那几行小图横着放大到
+/// 把小图双线性放大回画布上的 `write`，按 `cover` 盖上去。先把用得到的那几行小图横着放大到
 /// `write` 那么宽（不取整，存进 `wide`），每个点再竖着在两行之间插、取整：和四个点一起插出来的一模一样，每个点
 /// 只取两个数。大的时候按行分给画画的几个线程（[`crate::scene::share_bands`]）。
 fn upsample(
     pixels: &mut [u8],
     canvas_width: usize,
     write: Rect,
-    shape: &RoundedShape,
+    cover: &Cover,
     small: &Small,
     wide: &mut Vec<u16>,
 ) {
     let area = small.area;
     let columns: Vec<Tap> = (write.x..write.right())
         .map(|x| Tap::new(x - area.origin.0, area.factor, area.width))
+        .collect();
+    // 渐渐淡出来的那几列各混多少（一个通道一个），每行都一样。
+    let weights: Vec<u16> = (write.x..write.right())
+        .flat_map(|x| {
+            let across = cover.ramp(x, cover.rect.x, cover.rect.right());
+            [(across * 256.0) as u16; 4]
+        })
         .collect();
     let row_at = |y: i32| Tap::new(y - area.origin.1, area.factor, area.height);
     let first = row_at(write.y).near;
@@ -248,32 +339,35 @@ fn upsample(
             let soft = |top: u16, bottom: u16| {
                 ((u32::from(top) * above + u32::from(bottom) * below + (1 << 15)) >> 16) as u8
             };
-            let (start, end, interior) = shape.row_interior(y);
-            // 盖满的那段（几乎所有像素）直接写，两头和角上按覆盖率混。
-            let solid = match interior >= 1.0 {
-                true => start.clamp(write.x, write.right())..end.clamp(write.x, write.right()),
-                false => write.x..write.x,
+            // 盖满的那段（几乎所有像素）直接写，两头渐渐淡出来的整段混，角上一个个点按覆盖率混。
+            let (even, solid) = cover.spans(y);
+            let even = within(even, &(write.x..write.right()));
+            let solid = within(solid, &even);
+            let bytes = |span: &Range<i32>| {
+                (span.start - write.x) as usize * 4..(span.end - write.x) as usize * 4
             };
-            let skip = (solid.start - write.x) as usize * 4;
-            let values = &mut line[solid.start as usize * 4..solid.end as usize * 4];
-            let count = values.len();
-            let pairs = upper[skip..skip + count]
-                .iter()
-                .zip(&lower[skip..skip + count]);
-            for (value, (top, bottom)) in values.iter_mut().zip(pairs) {
+            let line = &mut line[write.x as usize * 4..write.right() as usize * 4];
+            let inner = bytes(&solid);
+            let pairs = upper[inner.clone()].iter().zip(&lower[inner.clone()]);
+            for (value, (top, bottom)) in line[inner].iter_mut().zip(pairs) {
                 *value = soft(*top, *bottom);
             }
-            for x in (write.x..solid.start).chain(solid.end..write.right()) {
-                let coverage = match (start..end).contains(&x) {
-                    true => interior,
-                    false => shape.coverage(x, y),
-                };
+            for side in [even.start..solid.start, solid.end..even.end] {
+                let side = bytes(&side);
+                let pairs = upper[side.clone()].iter().zip(&lower[side.clone()]);
+                let weighed = pairs.zip(&weights[side.clone()]);
+                for (value, ((top, bottom), weight)) in line[side].iter_mut().zip(weighed) {
+                    *value = blend(*value, soft(*top, *bottom), *weight);
+                }
+            }
+            for x in (write.x..even.start).chain(even.end..write.right()) {
+                let coverage = cover.at(x, y);
                 if coverage <= 0.0 {
                     continue;
                 }
-                let weight = (coverage.min(1.0) * 256.0) as u32;
+                let weight = (coverage * 256.0) as u16;
                 let at = (x - write.x) as usize * 4;
-                for (channel, value) in line[x as usize * 4..][..4].iter_mut().enumerate() {
+                for (channel, value) in line[at..at + 4].iter_mut().enumerate() {
                     let over = soft(upper[at + channel], lower[at + channel]);
                     *value = blend(*value, over, weight);
                 }
@@ -282,9 +376,15 @@ fn upsample(
     });
 }
 
-/// `under` 上按 `weight`（0..=256）混上 `over`（一个通道）。
-fn blend(under: u8, over: u8, weight: u32) -> u8 {
-    ((u32::from(under) * (256 - weight) + u32::from(over) * weight + 128) >> 8) as u8
+/// `span` 落在 `room` 里的那一段；一点都不在里面时是空的，也落在 `room` 里。
+fn within(span: Range<i32>, room: &Range<i32>) -> Range<i32> {
+    let start = span.start.clamp(room.start, room.end);
+    start..span.end.clamp(start, room.end)
+}
+
+/// `under` 上按 `weight`（0..=256）混上 `over`（一个通道）。最大 255 × 256 + 128，16 位放得下。
+fn blend(under: u8, over: u8, weight: u16) -> u8 {
+    ((u16::from(under) * (256 - weight) + u16::from(over) * weight + 128) >> 8) as u8
 }
 
 /// 模糊会读到 `rect` 外面多远：重画区域要把这一圈一起包进来。
@@ -569,6 +669,32 @@ mod tests {
             painter.blur_again(glass, 14.0, frost);
         }
         assert_eq!(canvas.pixels(), clear);
+    }
+
+    /// 边上渐渐糊开：正好在边上的几乎没动，往里一路变，过了那一段就全糊开；同一份糊好的在里面再放一块别的颜色，圆角外面
+    /// 还是原来那块。
+    #[test]
+    fn a_feathered_glass_fades_in_from_its_edges_and_can_hold_another_pane() {
+        let whole = Rect::new(0, 0, 160, 80);
+        let mut canvas = Canvas::new(160, 80);
+        let tint = |color| Frost::new(6.0).tint(Color::hex(color), 1.0);
+        let mut painter = canvas.painter(whole);
+        painter.fill_rect(whole, Color::hex(0x000000));
+        let pane = Rect::new(10, 10, 60, 60);
+        let haze = tint(0xffffff).feather(20.0).around(pane.inset(16));
+        painter.blur_behind(Rect::new(-40, -40, 160, 160), 0.0, haze);
+        drop(painter);
+        assert_eq!(canvas.rgba_at(40, 40)[0], 0, "里面留给那一块，不白盖");
+        let mut painter = canvas.painter(whole);
+        painter.blur_again(pane, 16.0, tint(0x808080));
+        drop(painter);
+        let across: Vec<u8> = (90..130).map(|x| canvas.rgba_at(x, 40)[0]).collect();
+        assert_eq!(across[..10], [255; 10], "离边够远的盖满");
+        let fading = across[10..30].windows(2).all(|pair| pair[1] < pair[0]);
+        assert!(fading, "{across:?}");
+        assert!(across[29] < 12 && across[30..] == [0; 10], "{across:?}");
+        assert_eq!(canvas.rgba_at(40, 40)[0], 0x80);
+        assert_eq!(canvas.rgba_at(10, 10)[0], 255);
     }
 
     /// 黑白分界模糊以后中间是灰的、两边还是原色，圆角外面一个像素都不动。

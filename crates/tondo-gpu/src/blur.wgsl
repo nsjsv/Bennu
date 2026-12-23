@@ -22,6 +22,8 @@ struct Step {
     @location(6) tint: vec4<u32>,
     // 底下的留多少（0..255）。
     @location(7) keep: u32,
+    // 盖回去时：离边不到这么远的渐渐淡出来。
+    @location(8) feather: f32,
 }
 
 struct Varyings {
@@ -32,6 +34,7 @@ struct Varyings {
     @location(3) @interpolate(flat) params: vec4<u32>,
     @location(4) @interpolate(flat) tint: vec4<u32>,
     @location(5) @interpolate(flat) keep: u32,
+    @location(6) @interpolate(flat) feather: f32,
 }
 
 @vertex
@@ -47,6 +50,7 @@ fn vs_blur(@builtin(vertex_index) corner: u32, step: Step) -> Varyings {
     out.params = step.params;
     out.tint = step.tint;
     out.keep = step.keep;
+    out.feather = step.feather;
     return out;
 }
 
@@ -114,6 +118,15 @@ fn upsample(pixel: vec2<i32>, factor: i32, area: vec4<i32>, size: vec2<i32>, tin
     return (top * (256u - wy) + bottom * wy + 32768u) >> vec4<u32>(16u);
 }
 
+// 离最近的边有多远，合 feather 的几成。
+fn ramp(edges: vec4<f32>, center: vec2<f32>, feather: f32) -> f32 {
+    if feather <= 0.0 {
+        return 1.0;
+    }
+    let near = min(center - edges.xy, edges.zw - center);
+    return clamp(min(near.x, near.y) / feather, 0.0, 1.0);
+}
+
 @fragment
 fn fs_blur(in: Varyings) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(floor(in.position.xy));
@@ -131,7 +144,8 @@ fn fs_blur(in: Varyings) -> @location(0) vec4<f32> {
         }
         default: {
             let under = load(backdrop, pixel);
-            let cover = coverage(in.edges, in.corner.x, in.corner.y, in.position.xy);
+            let cover = coverage(in.edges, in.corner.x, in.corner.y, in.position.xy)
+                * ramp(in.edges, in.position.xy, in.feather);
             if cover <= 0.0 {
                 return store(under);
             }

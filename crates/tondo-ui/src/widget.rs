@@ -937,11 +937,11 @@ impl PaintCx<'_> {
         }
     }
 
-    /// 自己的范围（圆角 `radius`，物理像素）是一块玻璃 `frost`：底下的变了才重新糊。
-    pub(crate) fn lay_glass(&self, painter: &mut Painter, radius: f32, frost: Frost) {
+    /// `area`（圆角 `radius`，物理像素）是一块玻璃 `frost`：底下的变了才重新糊。
+    pub(crate) fn lay_glass(&self, painter: &mut Painter, area: Rect, radius: f32, frost: Frost) {
         match self.keeps_glass {
-            true => painter.blur_again(self.bounds, radius, frost),
-            false => painter.blur_behind(self.bounds, radius, frost),
+            true => painter.blur_again(area, radius, frost),
+            false => painter.blur_behind(area, radius, frost),
         }
     }
 

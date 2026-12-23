@@ -1,8 +1,10 @@
 //! 背景模糊（毛玻璃）在显卡上：缩小进一张小纹理，在两张小纹理之间来回做六遍盒式模糊，再盖回画布。
 //! 一遍一个实例、一个渲染遍，排在一帧的活里（[`crate::frame::Work::Blur`]），前面画的都画完了才读。
 
+use std::ops::Range;
+
 use bytemuck::{Pod, Zeroable};
-use tondo::{BlurPlan, Rect, Shape};
+use tondo::{BlurPlan, Rect, Shape, Wash};
 
 use crate::canvas::{CanvasTextures, FORMAT};
 
@@ -18,6 +20,7 @@ pub(crate) struct BlurInstance {
     params: [u32; 4],
     tint: [u32; 4],
     keep: u32,
+    feather: f32,
 }
 
 const DOWNSAMPLE: u32 = 0;
@@ -32,12 +35,12 @@ const BOX_PASSES: usize = 6;
 pub(crate) struct BlurWork {
     /// 底下的重新糊；没有就用上次糊好的。
     soften: Option<Soften>,
-    /// 盖回去那一遍是第几个实例，读糊好的和画布原来的像素。
+    /// 盖回去那一遍的实例从第几个起（`write` 里一块一个），读糊好的和画布原来的像素。
     composite: u32,
     read: wgpu::BindGroup,
     canvas: CanvasTextures,
-    /// 要盖回去的那块：先把画布上这块拷出来，覆盖率不满的地方和它混。
-    write: Rect,
+    /// 要盖回去的那几块：先把画布上这几块拷出来，覆盖率不满的地方和它混。
+    write: Vec<Rect>,
 }
 
 /// 糊开的七遍：实例从第 `first` 个起，和每遍读写的纹理。
@@ -92,7 +95,7 @@ impl BlurPipeline {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        const ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+        const ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
             0 => Float32x4,
             1 => Float32x2,
             2 => Float32x2,
@@ -101,6 +104,7 @@ impl BlurPipeline {
             5 => Uint32x4,
             6 => Uint32x4,
             7 => Uint32,
+            8 => Float32,
         ];
         let instances = wgpu::VertexBufferLayout {
             array_stride: size_of::<BlurInstance>() as u64,
@@ -138,19 +142,24 @@ impl BlurPipeline {
         Self { pipeline, layout }
     }
 
-    /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开（`None` 是用这块画布上最近糊好的那一份）、留下 `keep`/255
-    /// 加上 `tint`，只改、只取 `clip` 里的。各遍的实例加到 `instances` 后面。什么都碰不到的没有。
+    /// 排一次模糊：`rect` 上圆角 `shape` 底下的，按 `plan` 糊开（`None` 是用这块画布上最近糊好的那一份）、按 `wash`
+    /// 盖回去，只改、只取 `clip` 里的。各遍的实例加到 `instances` 后面。什么都碰不到的没有。
     pub(crate) fn plan(
         &self,
         device: &wgpu::Device,
         instances: &mut Vec<BlurInstance>,
         canvas: &CanvasTextures,
         (rect, shape, plan): (Rect, Shape, Option<BlurPlan>),
-        (tint, keep): ([u8; 4], u8),
+        wash: Wash,
         clip: Rect,
     ) -> Option<BlurWork> {
         let write = rect.intersect(clip);
         if write.is_empty() {
+            return None;
+        }
+        let write: Vec<Rect> = write.minus(wash.hollow).collect();
+        // 只补里面那块玻璃上的东西时，外面这一圈没有要盖的。
+        if write.is_empty() && plan.is_none() {
             return None;
         }
         let mut kept = canvas.glass.lock().expect("画的时候不会出错");
@@ -168,8 +177,9 @@ impl BlurPipeline {
             area: [area.x, area.y, area.width, area.height],
             params: [kind, amount, size.0, size.1],
             // 画布的字节是 B、G、R、A，着色器读出来是 RGBA。
-            tint: [tint[2], tint[1], tint[0], tint[3]].map(u32::from),
-            keep: u32::from(keep),
+            tint: [2, 1, 0, 3].map(|channel| u32::from(wash.tint[channel])),
+            keep: u32::from(wash.keep),
+            feather: wash.feather,
         };
         let soften = plan.map(|plan| {
             let first = instances.len() as u32;
@@ -191,17 +201,19 @@ impl BlurPipeline {
         });
         let canvas_size = canvas.texture.size();
         let composite = instances.len() as u32;
-        instances.push(pass(
-            [
-                write.x as f32,
-                write.y as f32,
-                write.right() as f32,
-                write.bottom() as f32,
-            ],
-            [canvas_size.width as f32, canvas_size.height as f32],
-            COMPOSITE,
-            glass.factor,
-        ));
+        instances.extend(write.iter().map(|strip| {
+            pass(
+                [
+                    strip.x as f32,
+                    strip.y as f32,
+                    strip.right() as f32,
+                    strip.bottom() as f32,
+                ],
+                [canvas_size.width as f32, canvas_size.height as f32],
+                COMPOSITE,
+                glass.factor,
+            )
+        }));
         let scratch = canvas
             .scratch
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -246,7 +258,8 @@ impl BlurPipeline {
         if let Some(soften) = &work.soften {
             let [canvas, front, back] = &soften.reads;
             let mut one = |target, read, index: u32| {
-                self.draw_one(encoder, target, read, instances, soften.first + index);
+                let index = soften.first + index;
+                self.draw(encoder, target, read, instances, index..index + 1);
             };
             one(&soften.front, canvas, 0);
             for index in 0..BOX_PASSES {
@@ -257,43 +270,44 @@ impl BlurPipeline {
                 one(target, read, 1 + index as u32);
             }
         }
-        let write = work.write;
-        let corner = |texture| wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: write.x as u32,
-                y: write.y as u32,
-                z: 0,
-            },
-            aspect: wgpu::TextureAspect::All,
-        };
-        encoder.copy_texture_to_texture(
-            corner(&work.canvas.texture),
-            corner(&work.canvas.scratch),
-            wgpu::Extent3d {
-                width: write.width as u32,
-                height: write.height as u32,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.draw_one(
+        for strip in &work.write {
+            let corner = |texture| wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: strip.x as u32,
+                    y: strip.y as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            };
+            encoder.copy_texture_to_texture(
+                corner(&work.canvas.texture),
+                corner(&work.canvas.scratch),
+                wgpu::Extent3d {
+                    width: strip.width as u32,
+                    height: strip.height as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.draw(
             encoder,
             &work.canvas.view,
             &work.read,
             instances,
-            work.composite,
+            work.composite..work.composite + work.write.len() as u32,
         );
     }
 
-    /// 一遍：读 `read`、画第 `index` 个实例到 `target` 上。
-    fn draw_one(
+    /// 一遍：读 `read`、把 `steps` 那几个实例画到 `target` 上。
+    fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         read: &wgpu::BindGroup,
         instances: &wgpu::Buffer,
-        index: u32,
+        steps: Range<u32>,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tondo blur"),
@@ -313,7 +327,7 @@ impl BlurPipeline {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, read, &[]);
         pass.set_vertex_buffer(0, instances.slice(..));
-        pass.draw(0..4, index..index + 1);
+        pass.draw(0..4, steps);
     }
 }
 

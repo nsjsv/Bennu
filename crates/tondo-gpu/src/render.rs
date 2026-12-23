@@ -2,7 +2,7 @@
 //! 写进缓冲区、一次交上去。几个窗口的画布共用一个（管线、图集、图片纹理都只有一份）。
 
 use bytemuck::Pod;
-use tondo::{BlurPlan, Color, MaskKey, Primitive, Rect, Shape, Step};
+use tondo::{BlurPlan, Color, MaskKey, Primitive, Rect, Shape, Step, Wash};
 
 use crate::atlas::Atlas;
 use crate::blur::BlurPipeline;
@@ -307,20 +307,14 @@ impl Renderer {
                     rect,
                     shape,
                     plan,
-                    tint,
-                    keep,
+                    wash,
                 }) => {
                     let planned = (rect, shape, Some(plan));
-                    self.blur_canvas(frame, target, canvas, planned, (tint, keep), clip);
+                    self.blur_canvas(frame, target, canvas, planned, wash, clip);
                 }
-                Some(Primitive::BlurAgain {
-                    rect,
-                    shape,
-                    tint,
-                    keep,
-                }) => {
+                Some(Primitive::BlurAgain { rect, shape, wash }) => {
                     let planned = (rect, shape, None);
-                    self.blur_canvas(frame, target, canvas, planned, (tint, keep), clip);
+                    self.blur_canvas(frame, target, canvas, planned, wash, clip);
                 }
                 None => {}
             }
@@ -335,7 +329,7 @@ impl Renderer {
         target: &Target<'_>,
         canvas: &CanvasTextures,
         planned: (Rect, Shape, Option<BlurPlan>),
-        wash: ([u8; 4], u8),
+        wash: Wash,
         clip: Rect,
     ) {
         let Target::Canvas(_) = target else {

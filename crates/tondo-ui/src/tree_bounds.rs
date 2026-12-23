@@ -363,7 +363,9 @@ impl<S: 'static> Tree<S> {
             self.morphs.stage = Some((id, clip));
         }
         if self.widget(id).floats() {
-            self.float_over(id, bounds);
+            let backdrop = self.widget(id).backdrop(bounds, scale);
+            let (pane, _) = backdrop.expect("浮着的面板是玻璃");
+            self.float_over(id, pane);
         }
         if moved_along {
             // 原来露着的部分跟着像素挪到了新位置，新露出来的部分在露出的那一条里重画。
@@ -460,11 +462,8 @@ impl<S: 'static> Tree<S> {
     }
 
     /// 浮着的面板（[`Widget::floats`]）底下滑过来了内容、都滑走了：毛玻璃和自己垫的底换过来，整块重画。
-    fn float_over(&mut self, id: NodeId, bounds: Rect) {
-        let over = self
-            .slid_out
-            .iter()
-            .any(|(_, area)| area.intersects(bounds));
+    fn float_over(&mut self, id: NodeId, pane: Rect) {
+        let over = self.slid_out.iter().any(|(_, area)| area.intersects(pane));
         if self.node(id).laid_over != over {
             self.node_mut(id).laid_over = over;
             self.mark_dirty(id);

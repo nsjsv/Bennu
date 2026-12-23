@@ -133,7 +133,7 @@ pub(crate) enum Command {
         corner: f32,
         frost: crate::blur::Frost,
     },
-    /// 再盖一次最近糊的那一块（[`crate::Painter::blur_again`]）：放大、盖回去和模糊的最后一步一样，也以它为界分开画。
+    /// 再盖一次最近糊的那一份（[`crate::Painter::blur_again`]）：放大、盖回去和模糊的最后一步一样，也以它为界分开画。
     BlurAgain {
         rect: Rect,
         corner: f32,
@@ -324,9 +324,11 @@ pub(crate) fn rasterize(
                 corner,
                 frost,
             } => crate::blur::blur_behind(pixels, width, step.clip, (rect, corner, frost), blur),
-            Command::BlurAgain { rect, corner, .. } => {
-                crate::blur::blur_again(pixels, width, step.clip, (rect, corner), blur);
-            }
+            Command::BlurAgain {
+                rect,
+                corner,
+                frost,
+            } => crate::blur::blur_again(pixels, width, step.clip, (rect, corner, frost), blur),
             _ => unreachable!("在模糊那一步切开的"),
         }
         rest = after;

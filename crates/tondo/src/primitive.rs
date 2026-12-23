@@ -4,7 +4,7 @@
 use cosmic_text::SwashContent;
 use rayon::prelude::*;
 
-use crate::blur::BlurPlan;
+use crate::blur::{BlurPlan, Wash};
 use crate::corner::RoundedShape;
 use crate::glyph::Glyph;
 use crate::scene::{Command, Step};
@@ -117,23 +117,21 @@ pub enum Primitive<'a> {
         steps: &'a [Step],
         rounded: Option<Shape>,
     },
-    /// 把 `rect` 上圆角的 `shape` 底下已经画好的按 `plan` 模糊，留下 `keep`/255、加上 `tint`（预乘过的，字节按画布的顺序 B、G、R、A）：
+    /// 把 `rect` 上圆角的 `shape` 底下已经画好的按 `plan` 模糊、按 `wash` 盖回去：
     /// 要读已经画好的像素，前面的都画完才做，后面的等它做完。只改这一步的裁剪框里的，取样也只取裁剪框里的。组里的
     /// 不画（读不到组外面画好的）。
     Blur {
         rect: Rect,
         shape: Shape,
         plan: BlurPlan,
-        tint: [u8; 4],
-        keep: u8,
+        wash: Wash,
     },
-    /// 同一块画布上最近糊好的那一份再盖一次（最后放大、盖回去那一步），底下的不用重新读。样子和那次的
-    /// [`Primitive::Blur`] 一样。
+    /// 同一块画布上最近糊好的那一份再盖一次（最后放大、盖回去那一步），底下的不用重新读。`rect` 在那次的
+    /// [`Primitive::Blur`] 里面，形状、盖的颜色可以不一样。
     BlurAgain {
         rect: Rect,
         shape: Shape,
-        tint: [u8; 4],
-        keep: u8,
+        wash: Wash,
     },
 }
 
@@ -318,29 +316,21 @@ impl Step {
                 rect,
                 corner,
                 frost,
-            } => {
-                let (tint, keep) = frost.wash();
-                Primitive::Blur {
-                    rect: *rect,
-                    shape: RoundedShape::new(*rect, *corner, 0.0).view(),
-                    plan: BlurPlan::new(frost.sigma),
-                    tint,
-                    keep,
-                }
-            }
+            } => Primitive::Blur {
+                rect: *rect,
+                shape: RoundedShape::new(*rect, *corner, 0.0).view(),
+                plan: BlurPlan::new(frost.sigma),
+                wash: frost.wash(),
+            },
             Command::BlurAgain {
                 rect,
                 corner,
                 frost,
-            } => {
-                let (tint, keep) = frost.wash();
-                Primitive::BlurAgain {
-                    rect: *rect,
-                    shape: RoundedShape::new(*rect, *corner, 0.0).view(),
-                    tint,
-                    keep,
-                }
-            }
+            } => Primitive::BlurAgain {
+                rect: *rect,
+                shape: RoundedShape::new(*rect, *corner, 0.0).view(),
+                wash: frost.wash(),
+            },
         })
     }
 }

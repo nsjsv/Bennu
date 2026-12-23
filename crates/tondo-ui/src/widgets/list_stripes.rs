@@ -4,6 +4,7 @@
 
 use tondo::{Painter, Rect, Spring, SpringParams};
 
+use super::lines::Lines;
 use super::motion::Rearrangement;
 use super::List;
 use crate::widget::{PaintCx, Widget};
@@ -57,7 +58,7 @@ impl<S: 'static> List<S> {
             _ => (before.min(bottom), height.min(bottom)),
         };
         match moved {
-            Rearrangement::Unchanged => {
+            Rearrangement::Unchanged | Rearrangement::Arrived => {
                 // 滑到半路又在后面添了几行：直接到。
                 if self.reach.as_ref().is_some_and(|reach| reach.to > height) {
                     self.reach = None;
@@ -88,25 +89,50 @@ impl<S: 'static> List<S> {
         true
     }
 
+    /// 现在画着的条纹。
+    pub(super) fn stripes(&self) -> Option<Stripes> {
+        Some(Stripes {
+            origin: self.stripes_origin()?,
+            width: self.cell_pixels.round() as i32,
+            lines: self.lines.clone(),
+            end: self.stripes_end(),
+        })
+    }
+
     pub(super) fn paint_stripes(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
-        let Some((left, top_of_rows)) = self.stripes_origin() else {
+        let shed = self.dress.shed_stripes();
+        let Some(stripes) = shed.cloned().or_else(|| self.stripes()) else {
             return;
         };
         let area = self.scroll_area(cx.bounds);
+        let strength = self.dress.shown() as f32;
+        stripes.paint(&mut painter.clipped(area), cx, area, strength);
+    }
+}
+
+/// 画出来的一片条纹：从哪儿画起（离列表的左上角多远）、多宽、按哪几行隔、画到多高（内容里的高度，逻辑像素）。
+#[derive(Clone)]
+pub(super) struct Stripes {
+    origin: (i32, i32),
+    width: i32,
+    lines: Lines,
+    end: f64,
+}
+
+impl Stripes {
+    /// 画看得见的 `area` 里的那几条，`strength` 是露出来了几成。
+    fn paint(&self, painter: &mut Painter, cx: &PaintCx<'_>, area: Rect, strength: f32) {
         let scale = f64::from(cx.px(1.0));
-        let offset = self.scroller.pixel_offset();
-        let left = cx.bounds.x + left;
-        let right = left + self.cell_pixels.round() as i32;
+        let (left, top) = (cx.bounds.x + self.origin.0, cx.bounds.y + self.origin.1);
         let radius = cx.px(cx.theme.radius.row);
-        let color = cx.theme.palette.state_layer(STRIPE);
-        let mut inside = painter.clipped(area);
-        let shown = offset as f64 / scale..(offset as f64 + f64::from(area.height)) / scale;
-        let end = self.stripes_end();
-        for (top, bottom) in self.lines.every_other_row(shown, end) {
-            let y = |edge: f64| cx.bounds.y + top_of_rows + (edge * scale).round() as i32;
-            let stripe = Rect::from_edges(left, y(top), right, y(bottom.min(end)));
+        let color = cx.theme.palette.state_layer(STRIPE * strength);
+        let content = |y: i32| f64::from(y - top) / scale;
+        let shown = content(area.y).max(0.0)..content(area.bottom());
+        for (from, to) in self.lines.every_other_row(shown, self.end) {
+            let y = |edge: f64| top + (edge * scale).round() as i32;
+            let stripe = Rect::from_edges(left, y(from), left + self.width, y(to.min(self.end)));
             let radius = radius.min(stripe.height as f32 / 2.0);
-            inside.fill_rounded_rect(stripe, radius, color);
+            painter.fill_rounded_rect(stripe, radius, color);
         }
     }
 }

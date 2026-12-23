@@ -274,14 +274,14 @@ impl FileBrowser {
                 Task::none()
             }
             Message::ListColumnsResizeChosen(widths) => self.choose_list_column_widths(widths),
-            Message::ColumnSelectionChosen(pane_id, directory, chosen) => {
-                self.choose_column_selection(pane_id, directory, chosen)
+            Message::ColumnMarked(pane_id, directory, chosen) => {
+                self.mark_in_column(pane_id, directory, chosen)
+            }
+            Message::ColumnChoiceSettled(pane_id, directory) => {
+                self.open_settled_column(pane_id, directory)
             }
             Message::BlankDoubleClicked(pane_id) => self.run_blank_double_click(pane_id),
             Message::GridShown(pane_id, items) => self.show_grid_items(pane_id, items),
-            Message::ColumnMenuTargeted(pane_id, directory, target) => {
-                self.mark_in_column(pane_id, directory, target)
-            }
             Message::ListSortColumnChosen(pane_id, column) => {
                 self.activate_pane(pane_id);
                 self.select_list_sort_column(pane_id, column)

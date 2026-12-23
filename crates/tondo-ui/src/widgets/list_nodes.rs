@@ -13,6 +13,7 @@ use crate::element::{hash_key, Element, Key};
 use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
 use crate::widget::{EventCx, LayoutCx, Slot};
+use crate::widgets::swap::swap;
 use crate::widgets::text::{rich_text, span};
 
 /// 往外走的一个条目：键、它在哪、它的节点。
@@ -43,6 +44,9 @@ impl<S: 'static> List<S> {
             count: self.count,
             selected: self.selection.contains(index),
         };
+        // 行换成格子：原来那一行里格子没有的（日期、大小）淡掉，不一下子没了。
+        let look = (self.cell_width.is_some(), self.table().is_some());
+        let content = swap(content.key(look)).into();
         let mut element = cell(content, self.fit(), self.mark(index), entry);
         element.key = Some(key_at(self.order.as_ref(), index));
         element
@@ -72,11 +76,9 @@ impl<S: 'static> List<S> {
 
     /// 条目和框后面钉着不跟着滚的子控件有几个：滑块；详细列表还有列头、横着的滑块；有分组索引栏时还有它。
     pub(super) fn tail(&self) -> usize {
-        let pinned = match self.rows {
-            Rows::Table(_) => 3,
-            Rows::Items(_) => 1,
-        };
-        pinned + usize::from(self.rail.shown())
+        1 + usize::from(self.headed_table().is_some())
+            + usize::from(self.table().is_some())
+            + usize::from(self.rail.shown())
     }
 
     /// 第 `group` 组的组名：组名淡一点，后面跟着几个，更淡。

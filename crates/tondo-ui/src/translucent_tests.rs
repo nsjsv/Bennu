@@ -6,7 +6,7 @@ use tondo::{Backdrop, Color, InputEvent, WindowState};
 use super::{grounds, harness::Harness};
 use crate::theme::contrast;
 use crate::{
-    column, container, dialog, fade_in, fill, row, scroll, space, text, App, Element, Theme, Tone,
+    column, container, dialog, fill, row, scroll, space, swap, text, App, Element, Theme, Tone,
     Window, WindowId, MAIN_WINDOW,
 };
 
@@ -30,7 +30,7 @@ impl App for Glass {
             .asking
             .then(|| scroll(column![text("内容")]).height(120.0).into());
         let page = Element::from(scroll(column![text("第一页")])).key(self.page);
-        let sheet = container(fade_in(page))
+        let sheet = container(swap(page))
             .background(Tone::Sheet)
             .width(fill())
             .height(fill());

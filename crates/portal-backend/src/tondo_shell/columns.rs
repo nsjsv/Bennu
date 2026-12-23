@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use bennu_ui_types::window;
 use file_core::entry::FileKind;
 use tondo_ui::{
-    container, context_menu, fill, icon, list, row, space, strip, text, Align, Edges, Element,
-    Selection, Tone,
+    container, context_menu, fill, icon, list, row, space, strip, swap, text, Align, Edges,
+    Element, Selection, Tone,
 };
 
 use super::files::entry_icon;
@@ -27,7 +28,8 @@ const LANE_INSET: f32 = 8.0;
 pub(super) fn columns(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
     let chain = session.columns_chain();
     let lanes = (0..chain.len())
-        .map(|lane| lane_view(portal, session, lane))
+        // 点了别的文件夹，这一栏换成它的：旧的留在原处淡掉。
+        .map(|lane| swap(lane_view(portal, session, lane).key(&chain[lane])).into())
         .collect();
     let shares = vec![1.0 / VISIBLE_LANE_COUNT as f32; chain.len()];
     strip(lanes, VISIBLE_LANE_COUNT, shares)
@@ -137,7 +139,6 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
             },
         );
     });
-    // 按这一栏的文件夹认：换了文件夹是另一个列表，生成的几项、滚到哪里都从头来。
     let lane_list = context_menu(lane_list, super::editing::file_menu(portal));
     // 条纹、选中的底不贴着栏间的线。
     let lane_list = container(lane_list)
@@ -147,7 +148,7 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
         })
         .width(fill())
         .height(fill());
-    Element::from(lane_list).key(&session.columns_chain()[lane])
+    lane_list.into()
 }
 
 /// 这一栏的列表认完的那几行换成路径（和刚点的那一个），包进 `message` 交给会话。
@@ -211,23 +212,20 @@ fn lane_row(
         true => Tone::Faint,
         false => Tone::Text,
     };
+    let part = |part, content| entry_part((), entry, part, content);
+    let name = super::editing::entry_name(shell, portal, session, entry, tone);
     let mut parts = vec![
-        entry_icon(shell, session, entry, ICON),
+        part(EntryPart::Icon, entry_icon(shell, session, entry, ICON)),
         space(NAME_GAP, 0).into(),
-        container(super::editing::entry_name(
-            shell, portal, session, entry, tone,
-        ))
-        .width(fill())
-        .into(),
+        container(part(EntryPart::Name, name)).width(fill()).into(),
     ];
-    parts.extend(shell.pictures.tag_dots(entry, shell.dark()));
+    let dots = shell.pictures.tag_dots(entry, shell.dark());
+    parts.extend(dots.map(|dots| part(EntryPart::TagDots, dots)));
     if entry.followed_kind() == FileKind::Directory {
-        parts.push(
-            icon(shell.pictures.symbol(IconSymbol::ChevronRight))
-                .size(CHEVRON)
-                .tone(Tone::Faint)
-                .into(),
-        );
+        let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
+            .size(CHEVRON)
+            .tone(Tone::Faint);
+        parts.push(part(EntryPart::Chevron, chevron.into()));
     }
     row(parts)
         .align(Align::Center)

@@ -1,12 +1,10 @@
-//! 同一个地方换成另一样东西（[`crate::swap`]、[`crate::fade_in`]）：旧的淡掉期间不接输入、淡完拿掉；没换的不动。
+//! 同一个地方换成另一样东西（[`crate::swap`]）：旧的淡掉期间不接输入、淡完拿掉；没换的不动。
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
-use crate::{
-    button, fade_in, swap, text, text_input, App, Button, Element, TextInput, WindowId, MAIN_WINDOW,
-};
+use crate::{button, swap, text_input, App, Button, Element, TextInput, WindowId, MAIN_WINDOW};
 
 /// 一条地址栏：平时是一个按钮，点了改成输入框。
 #[derive(Default)]
@@ -62,47 +60,4 @@ fn the_old_content_fades_away_without_taking_input() {
     assert_eq!(harness.runtime.app().draft, "a");
     harness.settle();
     assert_eq!(fields(&harness), (1, 0));
-}
-
-/// 换了一种看法的文件区。
-struct Folder {
-    columns: bool,
-    name: &'static str,
-}
-
-impl App for Folder {
-    fn view(&self, _window: WindowId) -> Element<Self> {
-        fade_in(Element::from(text(self.name)).key(self.columns)).into()
-    }
-}
-
-#[test]
-fn only_a_different_kind_of_content_fades_in() {
-    let folder = Folder {
-        columns: false,
-        name: "甲",
-    };
-    let mut harness = Harness::new(folder, 200, 60);
-    harness.frame();
-    assert_eq!(
-        harness.runtime.opacities_of::<crate::Text>(MAIN_WINDOW),
-        [1.0]
-    );
-    harness.settle();
-    harness.change(|app| app.name = "乙");
-    harness.frame();
-    assert_eq!(
-        harness.runtime.opacities_of::<crate::Text>(MAIN_WINDOW),
-        [1.0]
-    );
-    harness.settle();
-    harness.change(|app| app.columns = true);
-    harness.frame();
-    let fading = harness.runtime.opacities_of::<crate::Text>(MAIN_WINDOW)[0];
-    assert!(fading < 1.0, "{fading}");
-    harness.settle();
-    assert_eq!(
-        harness.runtime.opacities_of::<crate::Text>(MAIN_WINDOW),
-        [1.0]
-    );
 }

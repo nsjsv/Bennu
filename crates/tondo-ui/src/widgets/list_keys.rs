@@ -90,7 +90,11 @@ impl<S: 'static> List<S> {
                 }
             }
         };
+        let stepped = plain && next.len() == 1 && next.cursor() != cursor;
         self.select(cx, next);
+        if stepped {
+            self.settle(cx);
+        }
         Status::Handled
     }
 

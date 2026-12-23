@@ -64,6 +64,18 @@ impl Thumbnails {
         }
     }
 
+    /// 这张已经解好了就拿来画；没解的不去解（要的那一张还没好，先拿手上别的尺寸顶着）。
+    pub fn at_hand(&mut self, handle: &Handle) -> Option<tondo::Image> {
+        self.clock += 1;
+        match self.pictures.get_mut(&handle.id())? {
+            Picture::Ready { image, drawn, .. } => {
+                *drawn = self.clock;
+                Some(image.clone())
+            }
+            Picture::Decoding | Picture::Unreadable => None,
+        }
+    }
+
     pub fn decoded(&mut self, id: Id, image: Option<tondo::Image>) {
         let Some(image) = image else {
             self.pictures.insert(id, Picture::Unreadable);
@@ -152,6 +164,11 @@ mod tests {
             "最早的那张被扔了，要了再解"
         );
         assert!(matches!(thumbnails.lookup(&handle("6")), Lookup::Ready(_)));
+        assert!(thumbnails.at_hand(&handle("6")).is_some());
+        assert!(
+            thumbnails.at_hand(&handle("0")).is_none(),
+            "还在解的不算手上有"
+        );
     }
 
     #[test]

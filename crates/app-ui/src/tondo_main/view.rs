@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
-    column, container, drag_window, fade_in, fill, gestures, layers, scroll, space, split, toast,
+    column, container, drag_window, fill, gestures, layers, scroll, space, split, swap, toast,
     Align, Axis, Corner, Edges, Element, Tone, Wheel,
 };
 
@@ -272,9 +272,10 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         })
         .width(fill())
         .height(fill());
-    // 分栏和列表、图标是两种控件，条目没法一路滑过去：换过来的那种淡入。列表和图标之间由列表自己滑。
+    // 分栏和列表、图标是两种控件，整块换；列表和图标之间由列表自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
     let view_mode = shell.browser.pane_tab(pane).view_mode();
-    let files = fade_in(Element::from(files).key(view_mode == BrowserViewMode::Columns));
+    let files = Element::from(files).key(view_mode == BrowserViewMode::Columns);
+    let files = swap(files).flying();
     // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；只在文件区上，
     // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
     let region = match view_mode {

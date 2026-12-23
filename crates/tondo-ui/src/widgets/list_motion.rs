@@ -59,6 +59,8 @@ pub(super) enum Rearrangement {
     Folded(Fold),
     /// 换了显示方式（列表↔网格、行高、分组）：光标那一项留在原来的高度。
     Restyled,
+    /// 头一次排，是整块从另一种控件换过来的（分栏换成列表）。
+    Arrived,
 }
 
 /// 从第 `at` 个起插进来（`opening`）、拿掉了连着的 `len` 个，别的先后没变。

@@ -355,10 +355,11 @@ pub(crate) enum Message {
     ListColumnsResized(Vec<(ListColumnKind, f32)>),
     /// 拖完松开：各列最后多宽，存下来。
     ListColumnsResizeChosen(Vec<(ListColumnKind, f32)>),
-    /// 分栏里一栏的列表认完的选中（Tondo 画的分栏）：哪一栏（它列的是哪个文件夹），选了它里面的哪些。
-    ColumnSelectionChosen(BrowserPaneId, PathBuf, ListSelection),
-    /// 在分栏的一栏里按了右键：菜单对着它里面的哪些（空白处是空的）。只标出来，不打开。
-    ColumnMenuTargeted(BrowserPaneId, PathBuf, ListSelection),
+    /// 分栏里一栏选中的换成了哪些（空白处是空的），或者右键菜单对着哪些：哪一栏（它列的是哪个文件夹），它里面的哪些。只标
+    /// 出来，不开也不收右边的栏。
+    ColumnMarked(BrowserPaneId, PathBuf, ListSelection),
+    /// 分栏里那一栏选中的定下来了（点了松开、方向键挪过去的）：右边的栏照它开、收。
+    ColumnChoiceSettled(BrowserPaneId, PathBuf),
     /// 文件区空白处双击了：做设置里选的那件事。
     BlankDoubleClicked(BrowserPaneId),
     /// 图标网格看得见的是哪几格。

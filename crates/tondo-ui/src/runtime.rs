@@ -158,6 +158,7 @@ impl<A: App> Runtime<A> {
                     ground: theme.palette.window,
                     pictures: Default::default(),
                     underglow: crate::widget::Underglow::Absent,
+                    laid_over: false,
                     incoming_drag: None,
                 },
                 view_stale: true,
@@ -858,6 +859,10 @@ mod strip_tests;
 #[cfg(test)]
 #[path = "swap_tests.rs"]
 mod swap_tests;
+
+#[cfg(test)]
+#[path = "view_change_tests.rs"]
+mod view_change_tests;
 
 #[cfg(test)]
 #[path = "inert_tests.rs"]

@@ -35,7 +35,6 @@ mod widgets {
     pub mod dots;
     pub mod drop_area;
     pub mod edit_menu;
-    pub mod fade_in;
     pub mod faded;
     pub mod fitted;
     pub mod flow;
@@ -157,7 +156,6 @@ pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 
 pub use tondo::{Image, Svg, VideoFrame};
-pub use widgets::fade_in::{fade_in, FadeIn};
 pub use widgets::faded::{faded, Faded};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder, ReorderElement};

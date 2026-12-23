@@ -6,7 +6,7 @@ use tondo::Rect;
 
 use super::harness::Harness;
 use crate::widgets::layout::Space;
-use crate::{column, grid, list, morph, row, space, text, App, Element, WindowId, MAIN_WINDOW};
+use crate::{column, grid, list, morph, row, space, text, App, Element, WindowId};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -35,9 +35,14 @@ impl App for Files {
     }
 }
 
-/// 标了的那几块，按条目排第几。
+/// 标了的那几块，按条目排第几（换走了、正淡掉的那一份不算）。
 fn marked(harness: &Harness<Files>) -> Vec<Rect> {
-    harness.runtime.bounds_of::<Space>(MAIN_WINDOW)
+    let tree = harness.tree();
+    tree.collect(|widget| widget.as_any().is::<Space>())
+        .into_iter()
+        .filter(|id| !tree.is_inert(*id))
+        .map(|id| tree.bounds(id))
+        .collect()
 }
 
 /// 一帧帧画到停，每帧记下第二个条目标了的那块。

@@ -1,20 +1,28 @@
 //! 一排横着放的栏（分栏视图）：没拖过宽的栏把看得见的宽均分成一页几栏，拖过的按占一页的几成；栏比一页多时
 //! 横着滚（触控板横着滑、按着 Shift 转滚轮、拖下面的滚动条）。应用说要看得见哪几栏，换了就滑过去，滚得最少。
+//! 多了少了一栏时像抽屉一样拉出来、推回去（[`drawer`]）；放不下要滚的，滚过去就是滑进来，不再拉。
 //! 栏中间一道细线，拖它改左边那一栏的宽。横着滚时各栏整块重画：框架只会上下挪像素，横着滚又不常有。
 
 use std::ops::Range;
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, PointerShape, Rect};
+use tondo::{Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
 use super::layout::RULE_ALPHA;
 use super::scroll::WHEEL_STEP;
 use super::scroller::{Scroller, GUTTER};
+use drawer::{shut_slot, slot, Drawer};
+
 use crate::element::Element;
+use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Status, Widget,
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Slot, Status,
+    Widget,
 };
+
+#[path = "strip_slot.rs"]
+mod drawer;
 
 /// 栏中间那道线多宽、能拖着的那一条多宽（逻辑像素，跨在线上）。
 const LINE: f32 = 1.0;
@@ -42,6 +50,10 @@ pub struct Strip<S: 'static> {
     on_resize: Option<ResizeAction<S>>,
     on_resized: Option<ResizeAction<S>>,
     across: Scroller,
+    /// 画着的各栏，后面是正推回去的。
+    drawers: Vec<Drawer>,
+    /// 栏中间的线显出来几成：整块换过来的（从列表换成分栏）淡入。
+    lines_shown: Spring,
     /// 上次排版各栏在内容里从哪儿起、多宽，一页多宽（物理像素）。
     spans: Vec<(f32, f32)>,
     page_px: f32,
@@ -55,7 +67,10 @@ pub struct Strip<S: 'static> {
 /// `columns` 排成一排，一页 `page` 栏、各栏占一页的几成是 `shares`（和栏一样多）。默认占满给它的地方，
 /// 看得见第一栏；`.reveal(…)` 换要看得见的。
 pub fn strip<S: 'static>(columns: Vec<Element<S>>, page: usize, shares: Vec<f32>) -> Strip<S> {
+    let drawers = shares.iter().copied().map(Drawer::open).collect();
     Strip {
+        drawers,
+        lines_shown: Spring::new(1.0, SpringParams::FADE),
         props: StripProps {
             shares,
             page,
@@ -113,13 +128,32 @@ impl<S: 'static> Strip<S> {
         })
     }
 
-    /// 哪几栏右边有线：栏中间都有；没放满一页时最后一栏右边也有。
-    fn lines(&self) -> usize {
-        let count = self.props.shares.len();
+    /// `count` 栏时前几栏右边有线：栏中间都有；没放满一页时最后一栏右边也有。
+    fn lines(&self, count: usize) -> usize {
         match count < self.props.page {
             true => count,
             false => count - 1,
         }
+    }
+
+    /// 没有拉着、推着的栏，线也不在淡入。
+    fn is_settled(&self) -> bool {
+        self.lines_shown.is_settled() && self.drawers.iter().all(Drawer::is_settled)
+    }
+
+    /// 推回去了的栏从子控件里拿掉。
+    fn drop_shut_drawers(&mut self, cx: &mut LayoutCx<'_, S>) {
+        let shut = |drawer: &Drawer| drawer.is_shut();
+        if !self.drawers.iter().any(shut) {
+            return;
+        }
+        let nodes = cx.children();
+        let kept = |(index, node): (usize, NodeId)| {
+            let gone = self.drawers.get(index).is_some_and(shut);
+            (!gone).then_some(Slot::Keep(node))
+        };
+        cx.set_children(nodes.into_iter().enumerate().filter_map(kept).collect());
+        self.drawers.retain(|drawer| !drawer.is_shut());
     }
 
     /// 横着滚动了：线是自己画的，要重画。
@@ -140,6 +174,15 @@ impl<S: 'static> Widget<S> for Strip<S> {
             false => Change::LAYOUT | Change::PAINT,
         };
         self.props = incoming.props;
+        let shares = &self.props.shares;
+        for (drawer, share) in self.drawers.iter_mut().zip(shares) {
+            drawer.wanted(*share);
+        }
+        for drawer in self.drawers.iter_mut().skip(shares.len()) {
+            drawer.shut();
+        }
+        let opening = shares.iter().skip(self.drawers.len()).copied();
+        self.drawers.extend(opening.map(Drawer::opening));
         self.columns = incoming.columns;
         self.rest = incoming.rest;
         self.has_rest = incoming.has_rest;
@@ -149,10 +192,13 @@ impl<S: 'static> Widget<S> for Strip<S> {
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let mut children = self.columns.take().expect("每份新描述都带着各栏");
+        let columns = self.columns.take().expect("每份新描述都带着各栏");
+        let count = columns.len();
+        let mut children: Vec<Element<S>> = columns.into_iter().map(slot).collect();
+        children.extend((count..self.drawers.len()).map(|_| shut_slot()));
         children.extend(self.rest.take());
         let scale = self.across.scale();
-        children.extend((0..self.lines()).map(|column| self.grip(column, scale)));
+        children.extend((0..self.lines(count)).map(|column| self.grip(column, scale)));
         children.push(self.across.thumb_element());
         Children::New(children)
     }
@@ -170,18 +216,38 @@ impl<S: 'static> Widget<S> for Strip<S> {
         let line = (LINE * scale).round();
         let count = self.props.shares.len();
         self.page_px = own.width - (self.props.page - 1) as f32 * line;
-        // 各栏的左右边按累计的几成取整：均分的一页加起来正好一页，不会多出一个像素来滚。
-        self.spans.clear();
-        let mut share = 0.0;
-        for (index, own_share) in self.props.shares.iter().enumerate() {
-            let left = (share * self.page_px).round() + index as f32 * line;
-            share += own_share;
-            let right = (share * self.page_px).round() + index as f32 * line;
-            self.spans.push((left, right - left));
+        self.drop_shut_drawers(cx);
+        if cx.is_restyling() {
+            self.lines_shown = Spring::new(0.0, SpringParams::FADE);
+            self.lines_shown.set_target(1.0);
         }
-        let lines = self.lines();
+        // 各栏的左右边按累计的几成取整：均分的一页加起来正好一页，不会多出一个像素来滚。
+        let mut share = 0.0;
+        let widths: Vec<f32> = self
+            .drawers
+            .iter()
+            .map(|drawer| {
+                let left = (share * self.page_px).round();
+                share += drawer.share;
+                (share * self.page_px).round() - left
+            })
+            .collect();
         // 到最后一栏右边为止：没放满一页时放得下，用不着算它右边那道线。
-        let content = self.spans.last().map_or(0.0, |(left, width)| left + width);
+        let settled = widths[..count].iter().sum::<f32>() + (count - 1) as f32 * line;
+        if settled > own.width {
+            for drawer in &mut self.drawers[..count] {
+                drawer.open_at_once();
+            }
+        }
+        self.spans.clear();
+        let mut left = 0.0;
+        for (drawer, width) in self.drawers.iter().zip(&widths) {
+            let drawn = drawer.drawn(*width);
+            self.spans.push((left, drawn));
+            left += drawn + line;
+        }
+        let content = left - line;
+        let lines = self.lines(count);
         let viewport = f64::from(own.width / scale);
         self.across
             .arrange(f64::from(content / scale), viewport, scale);
@@ -202,6 +268,9 @@ impl<S: 'static> Widget<S> for Strip<S> {
             }
             self.revealed = Some(reveal.clone());
         }
+        if !self.is_settled() {
+            cx.animate();
+        }
         let offset = self
             .across
             .arrange(f64::from(content / scale), viewport, scale) as f32;
@@ -213,19 +282,24 @@ impl<S: 'static> Widget<S> for Strip<S> {
         let height = own.height - gutter;
         self.height = height;
         let children = cx.children();
-        for (child, (left, width)) in children.iter().zip(&self.spans) {
-            cx.measure(*child, Constraints::tight(*width, height));
+        for ((child, (left, drawn)), whole) in children.iter().zip(&self.spans).zip(&widths) {
+            let room = Constraints {
+                min: Extent::new(*drawn, height),
+                max: Extent::new(*whole, height),
+            };
+            cx.measure(*child, room);
             cx.place(*child, left - offset, 0.0);
         }
         // 剩下的那块在栏后面、线能拖的那一条前面：线照样拖得着。
-        let grips = count + usize::from(self.has_rest);
+        let slots = self.drawers.len();
+        let grips = slots + usize::from(self.has_rest);
         if self.has_rest {
             let left = (content + line).min(own.width);
             cx.measure(
-                children[count],
+                children[slots],
                 Constraints::tight(own.width - left, height),
             );
-            cx.place(children[count], left, 0.0);
+            cx.place(children[slots], left, 0.0);
         }
         let grip = (GRIP * scale).round();
         for column in 0..lines {
@@ -252,8 +326,9 @@ impl<S: 'static> Widget<S> for Strip<S> {
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let bounds = cx.bounds;
         let thickness = cx.px(LINE).round() as i32;
-        let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA);
-        for (left, width) in &self.spans[..self.lines()] {
+        let shown = self.lines_shown.value() as f32;
+        let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA * shown);
+        for (left, width) in &self.spans[..self.lines(self.spans.len())] {
             let x = bounds.x + (left + width - self.offset).round() as i32;
             painter.fill_rect(Rect::new(x, bounds.y, thickness, self.height as i32), color);
         }
@@ -274,6 +349,14 @@ impl<S: 'static> Widget<S> for Strip<S> {
         let before = self.across.pixel_offset();
         let mut animation = self.across.animate(seconds);
         animation.change |= self.scrolled(before);
+        if !self.is_settled() {
+            self.lines_shown.step(seconds);
+            for drawer in &mut self.drawers {
+                drawer.step(seconds);
+            }
+            animation.change |= Change::LAYOUT | Change::PAINT;
+            animation.running |= !self.is_settled();
+        }
         animation
     }
 }

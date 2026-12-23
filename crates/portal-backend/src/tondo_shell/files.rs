@@ -8,12 +8,13 @@ use bennu_localization::tr;
 use bennu_preview::entry_icons::file_entry_icon;
 use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo_ui::{
-    column, container, context_menu, delayed, details, fill, grid, icon, row, text, Align, Branch,
-    Column, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
+    column, container, context_menu, delayed, details, fill, grid, icon, row, swap, text, Align,
+    Branch, Column, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -34,6 +35,16 @@ const GRID_ICON: f32 = (GRID_EDGE * 0.6).round();
 const GRID_CELL: (f32, f32) = (GRID_EDGE + 28.0, GRID_ICON + 64.0);
 
 pub(super) fn files(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
+    // 分栏和列表、大图是两种控件，整块换；列表和大图之间由列表自己变。条目都从原来的地方飞过去
+    // （[`bennu_tondo::entry_parts`]）。
+    let in_columns = session.view_mode() == PickerViewMode::Columns;
+    let shown = container(content(portal, session))
+        .width(fill())
+        .height(fill());
+    swap(Element::from(shown).key(in_columns)).flying().into()
+}
+
+fn content(portal: window::Id, session: &PickerSession) -> Element<PortalShell> {
     let searching = matches!(session.location(), PickerLocation::Search(_));
     match session.listing() {
         // 稍等才出现：瞬间读完就不闪。
@@ -260,13 +271,24 @@ fn cell(
     };
     let metadata = entry.metadata();
     let known = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
+    let value = |value: String| {
+        entry_part(
+            (),
+            entry,
+            EntryPart::Column(column as usize),
+            text(value).tone(Tone::Muted),
+        )
+    };
     match column {
         ListColumn::Name => {
+            let part = |part, content| entry_part((), entry, part, content);
+            let name = super::editing::entry_name(shell, portal, session, entry, tone);
             let mut parts = vec![
-                entry_icon(shell, session, entry, ROW_ICON),
-                super::editing::entry_name(shell, portal, session, entry, tone),
+                part(EntryPart::Icon, entry_icon(shell, session, entry, ROW_ICON)),
+                part(EntryPart::Name, name),
             ];
-            parts.extend(shell.pictures.tag_dots(entry, shell.dark()));
+            let dots = shell.pictures.tag_dots(entry, shell.dark());
+            parts.extend(dots.map(|dots| part(EntryPart::TagDots, dots)));
             row(parts).gap(10.0).align(Align::Center).into()
         }
         ListColumn::Location => {
@@ -276,14 +298,14 @@ fn cell(
                 Ok(inside) => format!("~/{}", inside.display()),
                 Err(_) => folder.display().to_string(),
             };
-            text(shown).tone(Tone::Muted).into()
+            value(shown)
         }
         ListColumn::Modified => {
             let modified = metadata
                 .modified
                 .filter(|_| known)
                 .map_or_else(|| "-".to_owned(), format_system_time);
-            text(modified).tone(Tone::Muted).into()
+            value(modified)
         }
         // 调用方不收这种格式、但能转换过去的文件：大小一栏写要转成什么（确认时先转换）。
         ListColumn::Size => {
@@ -292,9 +314,9 @@ fn cell(
                 None if entry.kind() == FileKind::Directory || !known => "-".to_owned(),
                 None => format_file_size(metadata.len),
             };
-            text(size).tone(Tone::Muted).into()
+            value(size)
         }
-        ListColumn::Kind => text(entry_kind_label(entry)).tone(Tone::Muted).into(),
+        ListColumn::Kind => value(entry_kind_label(entry)),
     }
 }
 
@@ -311,11 +333,12 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 true => Tone::Faint,
                 false => Tone::Text,
             };
+            let name = text(entry.name().to_string_lossy().into_owned())
+                .size(TextSize::Caption)
+                .tone(tone);
             column![
                 grid_icon(shell, session, entry),
-                text(entry.name().to_string_lossy().into_owned())
-                    .size(TextSize::Caption)
-                    .tone(tone),
+                entry_part((), entry, EntryPart::Name, name),
             ]
             .gap(8.0)
             .padding(10)
@@ -338,11 +361,13 @@ fn grid_icon(
     session: &PickerSession,
     entry: &DirectoryEntry,
 ) -> Element<PortalShell> {
+    let part = |part, content| entry_part((), entry, part, content);
     let icon = entry_icon(shell, session, entry, GRID_ICON);
+    let icon = part(EntryPart::Icon, icon);
     let Some(dots) = shell.pictures.tag_dots(entry, shell.dark()) else {
         return icon;
     };
-    let dots = container(dots)
+    let dots = container(part(EntryPart::TagDots, dots))
         .align_x(Align::End)
         .align_y(Align::Start)
         .width(GRID_ICON)
@@ -364,9 +389,12 @@ pub(super) fn entry_icon(
     entry: &DirectoryEntry,
     side: f32,
 ) -> Element<PortalShell> {
-    let thumbnail = session
-        .entry_thumbnail(entry)
-        .and_then(|cached| shell.thumbnail(&cached.image_handle()));
+    let thumbnail = session.entry_thumbnail(entry).and_then(|(ready, smaller)| {
+        shell.thumbnail(&ready.image_handle()).or_else(|| {
+            let mut thumbnails = shell.thumbnails.borrow_mut();
+            thumbnails.at_hand(&smaller?.image_handle())
+        })
+    });
     if let Some(thumbnail) = thumbnail {
         let picture = tondo_ui::image(thumbnail).width(side).height(side).into();
         return shell.pictures.with_link_badge(picture, entry, side);

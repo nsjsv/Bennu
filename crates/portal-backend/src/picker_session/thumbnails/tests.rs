@@ -288,7 +288,10 @@ fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrade
     let large = session.drained_requests().pop().unwrap();
     assert_eq!(large.max_edge, 192);
     session.accept_thumbnail_ready(large.clone(), Ok(Some(cached_png(&large))));
-    assert_eq!(session.thumbnails.ready[&source].0, 192);
+    let ready = &session.thumbnails.ready[&source];
+    assert_eq!(ready.edge, 192);
+    // 大的还没解成像素时接着画小的。
+    assert_eq!(ready.smaller, Some(cached_png(&small)));
 
     // 切回列表：大档覆盖小档需求，不再请求。
     session.update(SessionMessage::ViewModeSelected {
@@ -300,7 +303,7 @@ fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrade
     // 迟到的小档回信不降档。
     session.thumbnails.in_flight.insert(small.key());
     session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
-    assert_eq!(session.thumbnails.ready[&source].0, 192);
+    assert_eq!(session.thumbnails.ready[&source].edge, 192);
 }
 
 /// Tondo 版不报滚动位置，列表说生成了哪几项：只给这几项排缩略图。

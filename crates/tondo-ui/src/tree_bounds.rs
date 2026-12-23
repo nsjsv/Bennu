@@ -1,7 +1,7 @@
 //! 排完以后：每个节点在哪个面上、在面上的范围，浮层、弹出面摆在哪，滚动能不能直接挪像素，
 //! 每个面这一帧要重画哪里。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tondo::{Damage, Rect};
 
@@ -32,11 +32,15 @@ impl Blit {
 }
 
 /// [`crate::morph`] 每次排版画在哪（窗口里的物理像素），按标签记：只留上一次和这一次的，上一次没画的
-/// （滚出去了、早删了）新出现时就地出现，不从很久以前的地方飞过来。
+/// （滚出去了、早删了）新出现时就地淡入，不从很久以前的地方飞过来。
 #[derive(Default)]
 pub(super) struct Morphs {
     before: HashMap<Key, Rect>,
     now: HashMap<Key, Rect>,
+    /// 这次排版里起飞了、一出发就看得见的。
+    flown: HashSet<Key>,
+    /// 这次排版里换走的内容（[`Tree::hide_flown`]）。
+    left: Vec<NodeId>,
     /// 正在排换了样子的子控件（[`crate::widget::LayoutCx::restyling`]）：只有这时排的才飞。
     restyling: bool,
 }
@@ -96,6 +100,7 @@ impl<S: 'static> Tree<S> {
         let morphs = &mut self.morphs;
         std::mem::swap(&mut morphs.before, &mut morphs.now);
         morphs.now.clear();
+        morphs.flown.clear();
         self.layout_node(root, constraints, shared, app);
         self.place(root, 0.0, 0.0);
         self.floating.clear();
@@ -147,6 +152,9 @@ impl<S: 'static> Tree<S> {
             }
         }
         self.keep_closing_popups(previous);
+        for left in std::mem::take(&mut self.morphs.left) {
+            self.stop_drawing_flown(left);
+        }
         self.resume_in_sight();
     }
 
@@ -244,6 +252,7 @@ impl<S: 'static> Tree<S> {
         surface: Surface,
     ) {
         let node = self.node(id);
+        let origin = node.left_at.unwrap_or(origin);
         let bounds = snap(origin, node.size);
         let moved_along = shift != 0
             && !node.dirty
@@ -286,7 +295,7 @@ impl<S: 'static> Tree<S> {
         let pattern_before = std::mem::replace(&mut self.node_mut(id).pattern, pattern);
         let inner_shift = if shift != 0 {
             shift
-        } else if overflow == Overflow::Scroll && !self.node(id).dirty {
+        } else if overflow == Overflow::Scroll && !self.node(id).dirty && !self.is_laid_over(id) {
             let along = |dy: i32| match (pattern_before, pattern) {
                 (Some(before), Some(now)) => now == (before.0, before.1 + dy),
                 (None, None) => true,
@@ -326,22 +335,49 @@ impl<S: 'static> Tree<S> {
             extent = extent.union(self.node(child).extent);
         }
         self.node_mut(id).extent = extent;
+        // 换走的那一份停在原处，飞的是新的那一份。
+        let morph = morph.filter(|_| !self.node(id).frozen);
         if let (Some((tag, _)), Some(content)) = (morph, self.node(id).children.first()) {
-            let drawn = self.node(*content).bounds;
+            let content = self.node(*content);
+            let (drawn, clip) = (content.bounds, content.clip);
+            if !drawn.intersects(clip) {
+                self.morphs.flown.remove(&tag);
+            }
             self.morphs.now.insert(tag, drawn);
         }
     }
 
-    /// 正在排换了样子的子控件时，标签是 `tag` 的 [`crate::morph`] 上一次排版画在哪。
-    pub(crate) fn morphed_from(&self, tag: Key) -> Option<Rect> {
-        self.morphs
-            .restyling
-            .then(|| self.morphs.before.get(&tag).copied())
-            .flatten()
+    /// 标签是 `tag` 的 [`crate::morph`] 上一次排版画在哪：它从那里飞过来。
+    pub(crate) fn morphed_from(&mut self, tag: Key) -> Option<Rect> {
+        let from = self.morphs.before.get(&tag).copied()?;
+        self.morphs.flown.insert(tag);
+        Some(from)
+    }
+
+    pub(crate) fn is_restyling(&self) -> bool {
+        self.morphs.restyling
     }
 
     pub(crate) fn set_restyling(&mut self, restyling: bool) {
         self.morphs.restyling = restyling;
+    }
+
+    /// 换走的内容（[`Self::freeze`]）里，这次排版飞到新内容里去了的不再画：同一个东西只有一份。从新内容看不见的地方
+    /// 出发的（起点在自己那一栏外面）照样留在原处淡掉，不然它先没了、过一会才从栏边出来。
+    pub(crate) fn hide_flown(&mut self, id: NodeId) {
+        // 新内容摆好了才知道一出发看不看得见。
+        self.morphs.left.push(id);
+    }
+
+    fn stop_drawing_flown(&mut self, id: NodeId) {
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            let morph = self.widget(next).morph(self.bounds(next));
+            match morph.is_some_and(|(tag, _)| self.morphs.flown.contains(&tag)) {
+                true => self.fade(next, 0.0),
+                false => pending.extend_from_slice(&self.node(next).children),
+            }
+        }
     }
 
     /// 滚动区里的子控件一起上下挪了多少：按画过的子控件里画出来的像素最多的那个挪法算，能挪像素就记下。

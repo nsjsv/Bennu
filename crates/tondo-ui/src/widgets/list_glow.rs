@@ -471,6 +471,8 @@ impl<S: 'static> List<S> {
                 block
             })
             .collect();
+        // 选中变了才出现的（全选、拉框）、整块换过来的淡入；滚进来的本来就在。
+        let fades_in = changed.is_some() || rearrangement == Rearrangement::Arrived;
         for run in fresh {
             let ((top, bottom), (left, right)) = self.glow_target(&run);
             let key = self.glows.next_key;
@@ -480,8 +482,7 @@ impl<S: 'static> List<S> {
                 items: run.clone(),
                 rows: JellySpan::new(top, bottom),
                 columns: JellySpan::new(left, right),
-                // 选中变了才出现的（全选、拉框）淡入；滚进来的本来就在。
-                shown: Spring::new(f64::from(u8::from(changed.is_none())), SpringParams::FADE),
+                shown: Spring::new(f64::from(u8::from(!fades_in)), SpringParams::FADE),
                 trip: None,
                 riding: false,
             };

@@ -85,9 +85,15 @@ struct Node<S: 'static> {
     opacity: f32,
     /// 在兄弟们上面画（拖着的那一行），点也先点到它。
     lifted: bool,
+    /// 画在换走的内容上面、自己不垫底（[`Tree::lay_over`]）。
+    laid_over: bool,
     /// 正在退场（收起的内容、换走的页）：照常排、画，但点不到、Tab 不到、读屏不念。里面的回调是退场前的，
     /// 点了会发过时的消息。整棵子树一起设（[`Tree::set_inert`]）。
     inert: bool,
+    /// 换走了的内容（[`Tree::freeze`]）：停在换走时的样子，不再排、不再推动画。
+    frozen: bool,
+    /// 换走时在窗口里的哪儿（左上角）：装它的那一格挪走了，它还在原处淡掉。只有换走的那一整块的根有。
+    left_at: Option<(f32, f32)>,
     animating: bool,
     /// 在收起中的菜单里（菜单自己和它开着的子菜单）：不算在树里，只是还画着。
     closing: bool,
@@ -348,7 +354,7 @@ impl<S: 'static> Tree<S> {
         let animating = std::mem::take(&mut self.animating);
         let mut wakes = Vec::new();
         for id in animating {
-            if !self.stored(id) {
+            if !self.stored(id) || self.node(id).frozen {
                 continue;
             }
             let step = self
@@ -413,6 +419,9 @@ impl<S: 'static> Tree<S> {
         app: &S,
     ) -> Extent {
         let node = self.node(id);
+        if node.frozen {
+            return node.size;
+        }
         if !node.needs_layout {
             if let Some((measured, size)) = node.measured {
                 if measured == constraints {
@@ -498,6 +507,37 @@ impl<S: 'static> Tree<S> {
             pending.extend_from_slice(&self.node(next).children);
         }
         self.access_changed = true;
+    }
+
+    /// 换走了的内容（[`crate::swap`]）停在现在的样子，只等着淡掉：不再排、不再推动画，也点不到。它是照换走之前的
+    /// 应用状态生成的，应用已经变了，再排就会拿旧的回调问新的状态。
+    pub(crate) fn freeze(&mut self, id: NodeId) {
+        self.set_inert(id, true);
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            self.node_mut(next).frozen = true;
+            pending.extend_from_slice(&self.node(next).children);
+        }
+    }
+
+    /// 换走的 `id` 留在窗口里现在的地方，装它的挪到哪都不跟着。
+    pub(crate) fn leave_in_place(&mut self, id: NodeId) {
+        let bounds = self.bounds(id);
+        self.node_mut(id).left_at = Some((bounds.x as f32, bounds.y as f32));
+    }
+
+    /// 换来的 `id` 画在正在淡掉的旧内容上面，里面的滚动区不清底（[`crate::widget::PaintCx::lay_ground`]），旧的从空处
+    /// 露出来；`false` 回到自己垫底。
+    pub(crate) fn lay_over(&mut self, id: NodeId, over: bool) {
+        self.lift(id, over);
+        self.node_mut(id).laid_over = over;
+    }
+
+    /// 在画在旧内容上面的那一块里（[`Self::lay_over`]）：底下还露着别的，不能从它画起，也不能整块挪它的像素。
+    pub(super) fn is_laid_over(&self, id: NodeId) -> bool {
+        self.path_to(id)
+            .iter()
+            .any(|node| self.node(*node).laid_over)
     }
 
     /// 在退场的子树里（[`Self::set_inert`]）：悬停、按住、焦点都不该落在它上面。

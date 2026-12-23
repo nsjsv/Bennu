@@ -14,6 +14,7 @@ use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 use crate::widgets::jelly::BOUNCE;
+use crate::widgets::morph::emerging;
 use crate::widgets::press::hand;
 
 /// 每深一层缩进多少、小箭头占多宽、箭头画多大（逻辑像素）。
@@ -111,15 +112,17 @@ impl<S: 'static> Widget<S> for Twig<S> {
         let open = self.branch.fold == Fold::Open;
         let chevron = match self.branch.fold {
             Fold::Leaf => None,
-            Fold::Closed | Fold::Open => Some(Element::new(Chevron {
+            Fold::Closed | Fold::Open => Some(Chevron {
                 index: self.index,
                 open,
                 on_toggle: self.on_toggle.clone(),
                 turn: Spring::new(f64::from(u8::from(open)), BOUNCE),
                 hover: Spring::new(0.0, SpringParams::FADE),
                 painted: (if open { 150 } else { 50 }, 0),
-            })),
+            }),
         };
+        // 网格里没有箭头：换成列表时淡入。
+        let chevron = chevron.map(|chevron| emerging(chevron).into());
         Children::New([content].into_iter().chain(chevron).collect())
     }
 

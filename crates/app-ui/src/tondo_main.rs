@@ -147,7 +147,7 @@ pub(crate) struct MainShell {
     /// 搜索筛选条上开着的要打字的小面板，和它是哪一次搜索的：换了一次搜索就不再开着。
     filter_panel: Option<(SearchWorkspaceSessionId, search_bar::FilterPanel)>,
     /// 解好的缩略图：画界面时（只借用）发现缺了才去解，所以在 `RefCell` 里。
-    thumbnails: RefCell<thumbnails::Thumbnails>,
+    thumbnails: RefCell<bennu_tondo::thumbnails::Thumbnails>,
     /// 预览里正在看的图换成的 Tondo 的图。
     preview_pictures: preview_pictures::PreviewPictures,
     /// 打开方式里的程序图标换成的 Tondo 的图。

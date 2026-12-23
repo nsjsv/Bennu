@@ -52,6 +52,7 @@ impl<S: 'static> Tree<S> {
             .scrolls
             .iter()
             .filter(|id| self.contains(**id) && self.surface(**id) == Surface::Window)
+            .filter(|id| !self.is_laid_over(**id))
             // 从滚动区画起就不画它底下的祖先了：它或祖先淡着的话底下会透出来，不能这样省。
             .filter(|id| {
                 self.path_to(**id)
@@ -339,6 +340,8 @@ impl<S: 'static> Tree<S> {
     /// 节点自己和子孙，不管它淡没淡。
     fn paint_whole(&self, id: NodeId, painter: &mut Painter, shared: &mut Shared) {
         let node = self.node(id);
+        let outside = shared.laid_over;
+        shared.laid_over |= node.laid_over;
         let widget = self.widget(id);
         let area = self.paint_area(id, shared.scale);
         if area.intersects(painter.clip()) {
@@ -348,6 +351,7 @@ impl<S: 'static> Tree<S> {
                 theme: &shared.theme,
                 scale: shared.scale,
                 ground: shared.ground,
+                laid_over: shared.laid_over,
                 sheet: shared.sheet,
                 bounds: node.bounds,
                 underglow: shared.underglow,
@@ -370,5 +374,6 @@ impl<S: 'static> Tree<S> {
                 }
             }
         });
+        shared.laid_over = outside;
     }
 }

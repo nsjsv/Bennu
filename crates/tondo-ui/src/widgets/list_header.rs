@@ -106,7 +106,7 @@ impl<S: 'static> Table<S> {
 
 /// 表头：先是拖着标题时垫在它底下的卡片，再是各列的标题，能改宽时再是各列右边的缝（后画的先收到指针，缝压在
 /// 标题上）。
-struct Header<S: 'static> {
+pub(crate) struct Header<S: 'static> {
     columns: Rc<[Column]>,
     sort: Option<(usize, SortOrder)>,
     on_sort: Option<SortAction<S>>,

@@ -53,6 +53,15 @@ impl DueThumbnail {
     }
 }
 
+/// 一个源文件做好了的缩略图：请求的是哪一档，和它顶掉的小一档。
+#[derive(Debug)]
+struct ReadyThumbnail {
+    edge: u32,
+    cached: CachedThumbnail,
+    /// 换到大图要的那一档刚做好、还没解成像素时，接着画它，不变回类型图标。
+    smaller: Option<CachedThumbnail>,
+}
+
 /// 缩略图调度状态：就绪表（LRU）、在途集合、排队队列、失败 backoff。
 #[derive(Debug)]
 pub(crate) struct SessionThumbnailState {
@@ -61,7 +70,7 @@ pub(crate) struct SessionThumbnailState {
     /// 按源路径存最新就绪图，附带其请求档位：列表 128 档就绪后切到大图
     /// 必须能判出“档位不足”并补请求 192 档，否则大图永远显示小图。
     /// 不用像素尺寸判定：小原图的缩略图永远达不到档位，会反复重请求。
-    ready: HashMap<PathBuf, (u32, CachedThumbnail)>,
+    ready: HashMap<PathBuf, ReadyThumbnail>,
     /// ready 的插入顺序（LRU 淘汰依据；同源重复就绪先移除旧序防重复）。
     ready_order: VecDeque<PathBuf>,
     in_flight: HashSet<ThumbnailKey>,
@@ -172,7 +181,7 @@ impl SessionThumbnailState {
             let ready_covers_edge = self
                 .ready
                 .get(&request.source)
-                .is_some_and(|(ready_edge, _)| *ready_edge >= edge);
+                .is_some_and(|ready| ready.edge >= edge);
             if ready_covers_edge || self.in_flight.contains(&key) || self.queued_keys.contains(&key)
             {
                 continue;
@@ -229,7 +238,7 @@ impl SessionThumbnailState {
                 if self
                     .ready
                     .get(&source)
-                    .is_some_and(|(ready_edge, _)| *ready_edge > edge)
+                    .is_some_and(|ready| ready.edge > edge)
                 {
                     return false;
                 }
@@ -237,7 +246,15 @@ impl SessionThumbnailState {
                     self.ready_order.remove(position);
                 }
                 self.ready_order.push_back(source.clone());
-                self.ready.insert(source, (edge, cached));
+                let smaller = self.ready.remove(&source).map(|ready| ready.cached);
+                self.ready.insert(
+                    source,
+                    ReadyThumbnail {
+                        edge,
+                        cached,
+                        smaller,
+                    },
+                );
                 while self.ready.len() > READY_LIMIT {
                     let Some(evicted) = self.ready_order.pop_front() else {
                         break;
@@ -256,10 +273,6 @@ impl SessionThumbnailState {
     /// 源文件不在缓存目录里（不给缩略图做缩略图）。
     fn can_cache(&self, source: &Path) -> bool {
         !thumbnails::path_is_in_thumbnail_cache(&self.cache_dir, source)
-    }
-
-    fn ready_for(&self, source: &Path) -> Option<&CachedThumbnail> {
-        self.ready.get(source).map(|(_, cached)| cached)
     }
 
     /// 预览档位缩略图入队（预览宿主专用，主软件 thumbnail_cache
@@ -347,15 +360,19 @@ impl PickerSession {
 
     /// 预览查询：这个源文件的缩略图就绪了没有。
     pub(crate) fn thumbnail_ready(&self, source: &Path) -> Option<&CachedThumbnail> {
-        self.thumbnails.ready_for(source)
+        self.thumbnails.ready.get(source).map(|ready| &ready.cached)
     }
 
-    /// 行里这个条目的缩略图（文件夹的是它的封面图的）；没有就画图标。
-    pub(crate) fn entry_thumbnail(&self, entry: &DirectoryEntry) -> Option<&CachedThumbnail> {
+    /// 行里这个条目的缩略图（文件夹的是它的封面图的），没有就画图标；后一张是它还没解好时先画的小一档。
+    pub(crate) fn entry_thumbnail(
+        &self,
+        entry: &DirectoryEntry,
+    ) -> Option<(&CachedThumbnail, Option<&CachedThumbnail>)> {
         let source = entry
             .folder_cover()
             .map_or(entry.path(), |cover| cover.path.as_path());
-        self.thumbnails.ready_for(source)
+        let ready = self.thumbnails.ready.get(source)?;
+        Some((&ready.cached, ready.smaller.as_ref()))
     }
 
     /// 预览档位入队入口（预览宿主调用；main 层随后的 drain 照常发起）。

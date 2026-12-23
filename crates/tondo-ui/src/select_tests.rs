@@ -17,6 +17,8 @@ struct Folder {
     opened: Vec<usize>,
     /// 选中改了几次。
     chosen: usize,
+    /// 每次定下来时选着哪些。
+    settled: Vec<Vec<usize>>,
     blank_double_clicks: usize,
 }
 
@@ -30,6 +32,7 @@ impl App for Folder {
             app.selection = selection;
             app.chosen += 1;
         })
+        .on_settled(|app: &mut Folder| app.settled.push(app.selection.iter().collect()))
         .on_menu_target(|app: &mut Folder, target| app.selection = target)
         .on_activate(|app: &mut Folder, index| app.opened.push(index))
         .on_blank_double_click(|app: &mut Folder| app.blank_double_clicks += 1)
@@ -260,6 +263,32 @@ fn dragging_a_selected_row_takes_every_selected_file_and_shows_the_pressed_row()
         "图是按住的那一行（加上四周的影子），不是整个列表：{}",
         image.canvas.height()
     );
+}
+
+/// 点了松开、方向键挪过去才算定下来：按下时、拖走、按着 Ctrl 和 Shift 选好几个都不算。
+#[test]
+fn a_choice_settles_on_a_still_release_or_a_plain_arrow_key() {
+    let mut harness = folder(5);
+    let button = PointerButton::Primary;
+    let (x, y) = row(2);
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    assert_eq!(selected(&harness), [2]);
+    assert!(harness.runtime.app().settled.is_empty(), "还按着");
+    harness.send(InputEvent::PointerReleased { x, y, button });
+    press_key(&mut harness, Key::Down, None, false, false);
+    press_key(&mut harness, Key::Down, None, false, true);
+    hold(&mut harness, true, false);
+    click(&mut harness, row(0));
+    hold(&mut harness, false, false);
+    click(&mut harness, (row(0).0, ROW * 7.0));
+    let settled = [vec![2], vec![3], vec![]];
+    assert_eq!(harness.runtime.app().settled, settled);
+
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    harness.request(InputEvent::PointerMoved { x: x + 30.0, y });
+    harness.send(InputEvent::PointerReleased { x, y, button });
+    assert_eq!(harness.runtime.app().settled, settled, "拖走了");
 }
 
 /// 图标网格：每格 100×100，内容 80×80 放在正中，格子之间有空白能拉框。

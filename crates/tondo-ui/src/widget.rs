@@ -613,6 +613,8 @@ pub struct Shared {
     pub sheet: Color,
     /// 正在画的地方垫着什么底（[`Widget::ground`]）。
     pub(crate) ground: Color,
+    /// 正画着盖在旧内容上面的那一块（[`Tree::lay_over`]）。
+    pub(crate) laid_over: bool,
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
     /// 正在画的地方归不归窗口那一块悬停底管，它这一帧什么样。
     pub(crate) underglow: Underglow,
@@ -767,16 +769,48 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
         self.tree.place(child, x, y);
     }
 
-    /// 正在排换了样子的子控件（[`LayoutCx::restyling`]）时，标签是 `tag` 的 [`crate::morph`] 上一次排版
-    /// 画在哪（窗口里的物理像素）；那时不在的、不是在换样子的没有。
-    pub fn morphed_from(&self, tag: Key) -> Option<Rect> {
+    /// 标签是 `tag` 的 [`crate::morph`] 上一次排版画在哪（窗口里的物理像素），它从那里飞过来；那时不在的没有。
+    pub(crate) fn morphed_from(&mut self, tag: Key) -> Option<Rect> {
         self.tree.morphed_from(tag)
     }
 
-    /// 自己管的子控件换了样子（列表↔网格）：`true` 到 `false` 之间排的 [`crate::morph`] 从上次画的地方
-    /// 飞过来。别的时候（滚动、换排序、拖宽）一直在的跟着就变，不飞。
-    pub fn restyling(&mut self, restyling: bool) {
-        self.tree.set_restyling(restyling);
+    /// 正在排换了样子的内容（[`LayoutCx::restyling`]）：这一次才排出来的东西要有个来处，飞过来、滑出来或者淡入。
+    pub(crate) fn is_restyling(&self) -> bool {
+        self.tree.is_restyling()
+    }
+
+    /// 排 `layout` 里的子控件；`restyled` 是它们换了样子（列表↔网格、整块换成另一种控件）：里面的
+    /// [`crate::morph`] 从上次画的地方飞过来，上次没有的淡入。别的时候（滚动、换排序、拖宽）一直在的跟着就变，不飞。
+    pub(crate) fn restyling<R>(
+        &mut self,
+        restyled: bool,
+        layout: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.tree.is_restyling();
+        self.tree.set_restyling(outer || restyled);
+        let laid_out = layout(self);
+        self.tree.set_restyling(outer);
+        laid_out
+    }
+
+    /// 换走的 `child` 停在现在的样子（[`Tree::freeze`]）。
+    pub(crate) fn freeze(&mut self, child: NodeId) {
+        self.tree.freeze(child);
+    }
+
+    /// 换走的 `child` 留在窗口里现在的地方（[`Tree::leave_in_place`]），不用再摆它。
+    pub(crate) fn leave_in_place(&mut self, child: NodeId) {
+        self.tree.leave_in_place(child);
+    }
+
+    /// 换来的 `child` 画在正在淡掉的旧内容上面，旧的从空处露出来（[`Tree::lay_over`]）；`false` 是旧的淡完了。
+    pub(crate) fn lay_over(&mut self, child: NodeId, over: bool) {
+        self.tree.lay_over(child, over);
+    }
+
+    /// 换走的 `child` 里飞到新内容里去了的不再画（[`Tree::hide_flown`]）。
+    pub(crate) fn hide_flown(&mut self, child: NodeId) {
+        self.tree.hide_flown(child);
     }
 
     /// 子控件（连同它的子孙）整块画多浓：1 照常，0 不画，中间的整块淡下去（淡入淡出）。
@@ -834,8 +868,9 @@ pub struct PaintCx<'a> {
     pub text: &'a mut TextSystem,
     pub theme: &'a Theme,
     pub scale: f32,
-    /// 这个控件垫在什么底上（[`Widget::ground`]）：[`Overflow::Scroll`] 的控件先把自己清成它。
+    /// 这个控件垫在什么底上（[`Widget::ground`]）。
     pub ground: Color,
+    pub(crate) laid_over: bool,
     /// 内容那张纸（[`Tone::Sheet`]）的颜色。
     pub(crate) sheet: Color,
     /// 这个控件的范围（物理像素，已对齐到整像素）。
@@ -846,6 +881,14 @@ pub struct PaintCx<'a> {
 impl PaintCx<'_> {
     pub fn px(&self, logical: f32) -> f32 {
         logical * self.scale
+    }
+
+    /// [`Overflow::Scroll`] 的控件先把自己清成垫着的底，重画就能从它画起，不画它后面的。盖在正在淡掉的旧内容上面时
+    /// 不清（[`LayoutCx::lay_over`]）：后面的还要露着。
+    pub(crate) fn lay_ground(&self, painter: &mut Painter) {
+        if !self.laid_over {
+            painter.clear(self.bounds, self.ground);
+        }
     }
 
     /// 悬停底归窗口那一块管（[`crate::glow`]）：给了 [`Widget::hover_spot`] 的控件不画自己的悬停底。

@@ -118,21 +118,15 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    /// 分栏里 `directory` 那一栏的列表认完的选中。只选了一个时照点一下办：是文件夹就在右边开一栏，
-    /// 是文件就收起它右边的栏；选了好几个时收起右边的栏。
-    pub(super) fn choose_column_selection(
+    /// 分栏里 `directory` 那一栏选中的定下来了：是一个文件夹就在右边开一栏，是文件、点在空白处就收起它右边的栏。
+    pub(super) fn open_settled_column(
         &mut self,
         pane_id: BrowserPaneId,
         directory: PathBuf,
-        chosen: ListSelection,
     ) -> Task<Message> {
-        let marked = self.mark_in_column(pane_id, directory.clone(), chosen);
-        let selected = &self.tab().selected_paths;
-        let only = match selected.len() {
-            1 => selected.iter().next().map(Path::to_path_buf),
-            _ => None,
-        };
-        let opened = match only {
+        self.activate_pane(pane_id);
+        let selected = self.tab().selected_paths.iter().next();
+        let opened = match selected.map(Path::to_path_buf) {
             Some(path) => {
                 self.update_open_column_directory_for_entry(&path);
                 self.open_column_for_directory(path)
@@ -143,14 +137,14 @@ impl FileBrowser {
             }
         };
         Task::batch([
-            marked,
             opened,
             self.schedule_thumbnail_refresh(),
             self.request_browser_session_save(),
         ])
     }
 
-    /// 分栏里 `directory` 那一栏选中的换成这几个，不开也不收右边的栏：右键按下时菜单对着的就是它们。
+    /// 分栏里 `directory` 那一栏选中的换成这几个，不开也不收右边的栏：按下时还不知道是不是要拖走它们，右键的菜单也只对着
+    /// 它们。
     pub(super) fn mark_in_column(
         &mut self,
         pane_id: BrowserPaneId,
@@ -169,7 +163,11 @@ impl FileBrowser {
             .choice_in_entries(chosen);
         self.focus_column_from_pointer_click(directory);
         self.replace_selection_in(&entries, chosen);
-        Task::batch([rename, self.schedule_selected_metadata_for_all_panes()])
+        Task::batch([
+            rename,
+            self.schedule_selected_metadata_for_all_panes(),
+            self.request_browser_session_save(),
+        ])
     }
 
     /// 分栏里 `directory` 那一栏列的条目：第一栏是这个标签的条目，后面的是展开了的文件夹。
@@ -349,9 +347,9 @@ mod tests {
         ));
     }
 
-    /// 分栏里只选一个文件夹：右边开出它那一栏；选了好几个：右边的栏收起来。
+    /// 分栏里点一个文件夹：松开了才在右边开出它那一栏；再选好几个（拖着、按着 Ctrl），开着的栏原样；点了文件收起来。
     #[test]
-    fn choosing_one_folder_in_a_column_opens_it_and_several_close_the_rest() {
+    fn a_column_opens_only_once_the_choice_settles_and_choosing_several_keeps_it() {
         let (mut browser, _) = FileBrowser::new(default_user_config());
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
         browser.tab_mut().entries = [
@@ -376,19 +374,27 @@ mod tests {
                 cursor,
             };
             let message =
-                Message::ColumnSelectionChosen(BrowserPaneId::PRIMARY, "/workspace".into(), chosen);
+                Message::ColumnMarked(BrowserPaneId::PRIMARY, "/workspace".into(), chosen);
             drop(browser.update(message));
         };
+        let settle = |browser: &mut FileBrowser| {
+            let message = Message::ColumnChoiceSettled(BrowserPaneId::PRIMARY, "/workspace".into());
+            drop(browser.update(message));
+        };
+        let opened = |browser: &FileBrowser| browser.tab().deepest_open_column_directory.clone();
 
         choose(&mut browser, vec![0..1], Some(0));
-        assert_eq!(
-            browser.tab().deepest_open_column_directory.as_deref(),
-            Some(std::path::Path::new("/workspace/a"))
-        );
+        assert_eq!(opened(&browser), None);
+        settle(&mut browser);
+        assert_eq!(opened(&browser), Some(PathBuf::from("/workspace/a")));
 
         choose(&mut browser, vec![1..3], Some(2));
-        assert_eq!(browser.tab().deepest_open_column_directory, None);
+        assert_eq!(opened(&browser), Some(PathBuf::from("/workspace/a")));
         assert_eq!(browser.tab().selected_paths.len(), 2);
+
+        choose(&mut browser, vec![1..2], Some(1));
+        settle(&mut browser);
+        assert_eq!(opened(&browser), None);
     }
 
     /// 分栏里右键一个文件夹只是标出它：右边开着的栏原样；按在后一栏的空白处，菜单是那一栏的文件夹的。
@@ -414,9 +420,10 @@ mod tests {
         };
         let pane = BrowserPaneId::PRIMARY;
         let first = PathBuf::from("/workspace");
-        drop(browser.update(Message::ColumnSelectionChosen(pane, first.clone(), only(0))));
+        drop(browser.update(Message::ColumnMarked(pane, first.clone(), only(0))));
+        drop(browser.update(Message::ColumnChoiceSettled(pane, first.clone())));
 
-        drop(browser.update(Message::ColumnMenuTargeted(pane, first.clone(), only(1))));
+        drop(browser.update(Message::ColumnMarked(pane, first.clone(), only(1))));
         assert!(browser
             .tab()
             .selected_paths
@@ -429,7 +436,7 @@ mod tests {
             anchor: None,
             cursor: None,
         };
-        drop(browser.update(Message::ColumnMenuTargeted(pane, first, nothing)));
+        drop(browser.update(Message::ColumnMarked(pane, first, nothing)));
         let rows = browser.list_menu_rows(Some(Path::new("/workspace/a")));
         let creates_here = |row: &MenuRow| {
             matches!(

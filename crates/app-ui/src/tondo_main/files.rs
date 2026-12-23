@@ -8,6 +8,7 @@ use std::rc::Rc;
 use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
+use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
@@ -588,20 +589,28 @@ fn entry_cell(
                 .and_then(|view| view.location.search());
             let detail = search.and_then(|search| search.detail(entry.path()));
             let name = search_rows::name_lines(shell, detail, entry, tone, selected);
-            let mut parts = vec![icon, space(NAME_GAP, 0).into(), name];
-            parts.extend(entry_marks::git_mark(shell, entry, TextSize::Body));
+            let part = |part, content| entry_part(pane, entry, part, content);
+            let mut parts = vec![
+                part(EntryPart::Icon, icon),
+                space(NAME_GAP, 0).into(),
+                part(EntryPart::Name, name),
+            ];
+            let mark = entry_marks::git_mark(shell, entry, TextSize::Body);
+            parts.extend(mark.map(|mark| part(EntryPart::GitMark, mark)));
             if let Some(dots) = tag_dots(shell, entry) {
-                parts.extend([space(NAME_GAP, 0).into(), dots]);
+                parts.extend([space(NAME_GAP, 0).into(), part(EntryPart::TagDots, dots)]);
             }
             entry_marks::faded_entry(shell, entry, row(parts).align(Align::Center).into())
         }
-        kind => text(column_text(browser, entry, &entry.metadata(), kind))
-            .size(TextSize::Caption)
-            .tone(match selected {
-                true => Tone::OnAccentSoft,
-                false => Tone::Muted,
-            })
-            .into(),
+        kind => {
+            let value = text(column_text(browser, entry, &entry.metadata(), kind))
+                .size(TextSize::Caption)
+                .tone(match selected {
+                    true => Tone::OnAccentSoft,
+                    false => Tone::Muted,
+                });
+            entry_part(pane, entry, EntryPart::Column(kind as usize), value)
+        }
     }
 }
 
@@ -770,11 +779,7 @@ pub(super) fn entry_icon(
     edge: u32,
 ) -> Element<MainShell> {
     let browser = &shell.browser;
-    let thumbnail = browser
-        .thumbnail_cache
-        .ready_for_entry(entry, edge)
-        .and_then(|ready| shell.thumbnail(ready));
-    let picture = match thumbnail {
+    let picture = match shell.entry_thumbnail(entry, edge) {
         Some(thumbnail) => tondo_ui::image(thumbnail).width(side).height(side).into(),
         None => shell.pictures.styled_entry_icon(
             file_entry_icon(browser.user_config().file_icon_style, entry),

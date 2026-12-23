@@ -2,6 +2,7 @@
 //! （portal-backend）都用。
 
 pub mod entry_looks;
+pub mod entry_parts;
 pub mod pictures;
 pub mod preview_pictures;
 pub mod search_marks;

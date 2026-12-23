@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-use file_core::DirectoryEntry;
+use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use tondo_ui::{
     column, container, grid, row, text, Align, Element, List, Selection, TextSize, Tone,
 };
@@ -114,15 +114,27 @@ fn grid_cell(
         true => Tone::OnAccentSoft,
         false => Tone::Text,
     };
+    let part = |part, content| entry_part(pane, entry, part, content);
+    let name = part(EntryPart::Name, name(shell, entry, tone));
     let label = match entry_marks::git_mark(shell, entry, TextSize::Body) {
-        Some(mark) => row(vec![name(shell, entry, tone), mark]).into(),
-        None => name(shell, entry, tone),
+        Some(mark) => row(vec![name, part(EntryPart::GitMark, mark)]).into(),
+        None => name,
     };
-    let icon = with_transfer(
-        grid_icon(shell, entry, icon_side, thumbnail_edge),
-        transfer,
-        icon_side,
-    );
+    let icon = entry_icon(shell, entry, icon_side, thumbnail_edge);
+    let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
+    let icon = part(EntryPart::Icon, with_transfer(icon, transfer, icon_side));
+    // 标签圆点叠在图标右上角：大图的名字下面没地方放。
+    let icon = match tag_dots(shell, entry) {
+        Some(dots) => {
+            let dots = container(part(EntryPart::TagDots, dots))
+                .align_x(Align::End)
+                .align_y(Align::Start)
+                .width(icon_side)
+                .height(icon_side);
+            tondo_ui::layers(vec![icon, dots.into()]).into()
+        }
+        None => icon,
+    };
     entry_marks::faded_entry(shell, entry, cell(icon, label, edge))
 }
 
@@ -133,24 +145,4 @@ fn cell(icon: Element<MainShell>, label: Element<MainShell>, edge: f32) -> Eleme
         .align(Align::Center)
         .width(edge + 16.0)
         .into()
-}
-
-/// 大图的图标：标签圆点叠在图标右上角（大图的名字下面没地方放）。
-fn grid_icon(
-    shell: &MainShell,
-    entry: &DirectoryEntry,
-    side: f32,
-    edge: u32,
-) -> Element<MainShell> {
-    let icon = entry_icon(shell, entry, side, edge);
-    let icon = entry_marks::with_pending_badge(shell, icon, entry, side);
-    let Some(dots) = tag_dots(shell, entry) else {
-        return icon;
-    };
-    let dots = container(dots)
-        .align_x(Align::End)
-        .align_y(Align::Start)
-        .width(side)
-        .height(side);
-    tondo_ui::layers(vec![icon, dots.into()]).into()
 }

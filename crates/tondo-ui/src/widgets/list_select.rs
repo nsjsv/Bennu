@@ -17,20 +17,26 @@ pub(super) const DRAG_THRESHOLD: f64 = 6.0;
 
 pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
 pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;
+pub(super) type SettledAction<S> = Rc<dyn Fn(&mut S)>;
 pub(super) type BlankAction<S> = Rc<dyn Fn(&mut S)>;
 pub(super) type DragPayload<S> = Rc<dyn Fn(&S, &Selection) -> Transfer>;
 
 /// 按下以后、松开之前这一下在干什么。
 pub(super) enum Gesture {
     /// 按在第 `index` 个上，按在 `at`：挪远了把选中的拖走。`narrow`：它原来就在选中的几个里、
-    /// 没按 Ctrl/Shift，松开时没拖就只选它。
+    /// 没按 Ctrl/Shift，松开时没拖就只选它。`settles`：松开时没拖就定下来（[`List::on_settled`]）。
     Item {
         index: usize,
         at: (f64, f64),
         narrow: bool,
+        settles: bool,
     },
     /// 按在空白处，按在 `at`；`base` 是拉框时要留下的（按着 Ctrl 或 Shift 时原来选的）。
-    Blank { at: (f64, f64), base: Selection },
+    Blank {
+        at: (f64, f64),
+        base: Selection,
+        settles: bool,
+    },
     /// 在拉框。
     Marquee(Marquee),
 }
@@ -47,6 +53,13 @@ impl<S: 'static> List<S> {
     /// 不给就是不能选，点击照常交给行里的内容。
     pub fn on_select(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
         self.on_select = Some(Rc::new(action));
+        self
+    }
+
+    /// 选中定下来了做什么：点了一下松开、没拖没拉框（点空白处也算），或者方向键挪过去的。选中了就打开的列表（分栏）在这里
+    /// 打开：按下那一刻还不知道是不是要拖走它。按着 Ctrl、Shift 选好几个不算。
+    pub fn on_settled(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_settled = Some(Rc::new(action));
         self
     }
 
@@ -107,14 +120,23 @@ impl<S: 'static> List<S> {
                 button: PointerButton::Primary,
                 ..
             } if self.gesture.is_some() => {
-                match self.gesture.take() {
-                    Some(Gesture::Item {
+                match self.gesture.take().expect("刚看过") {
+                    Gesture::Item {
                         index,
-                        narrow: true,
+                        narrow,
+                        settles,
                         ..
-                    }) => self.select(cx, Selection::only(index)),
-                    Some(Gesture::Marquee(_)) => self.end_marquee(cx),
-                    _ => {}
+                    } => {
+                        if narrow {
+                            self.select(cx, Selection::only(index));
+                        }
+                        if settles {
+                            self.settle(cx);
+                        }
+                    }
+                    Gesture::Blank { settles: true, .. } => self.settle(cx),
+                    Gesture::Blank { .. } => {}
+                    Gesture::Marquee(_) => self.end_marquee(cx),
                 }
                 Status::Handled
             }
@@ -151,7 +173,11 @@ impl<S: 'static> List<S> {
                 self.give_selection(cx, Selection::default());
                 Selection::default()
             };
-            self.gesture = Some(Gesture::Blank { at: (x, y), base });
+            self.gesture = Some(Gesture::Blank {
+                at: (x, y),
+                base,
+                settles: !choosing_many,
+            });
             return;
         };
         let current = &self.selection;
@@ -175,6 +201,7 @@ impl<S: 'static> List<S> {
             index,
             at: (x, y),
             narrow: narrow && self.selection.len() > 1,
+            settles: !choosing_many,
         });
         if let (true, Some(activate)) = (double, self.on_activate.clone()) {
             cx.update(|app| activate(app, index));
@@ -190,7 +217,7 @@ impl<S: 'static> List<S> {
                 self.gesture = Some(Gesture::Marquee(marquee));
                 return;
             }
-            Some(Gesture::Blank { at, base }) if moved_away(at) => {
+            Some(Gesture::Blank { at, base, .. }) if moved_away(at) => {
                 let mut marquee = self.start_marquee(cx, at, base);
                 self.drag_marquee(&mut marquee, cx, (x, y));
                 self.gesture = Some(Gesture::Marquee(marquee));
@@ -216,6 +243,12 @@ impl<S: 'static> List<S> {
         let next = next.without(&self.inert);
         if next != self.selection {
             self.give_selection(cx, next);
+        }
+    }
+
+    pub(super) fn settle(&self, cx: &mut EventCx<'_, S>) {
+        if let Some(action) = self.on_settled.clone() {
+            cx.update(|app| action(app));
         }
     }
 

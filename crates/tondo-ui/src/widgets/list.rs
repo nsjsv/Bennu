@@ -24,6 +24,7 @@ use crate::widget::{
     Pressed, Status, Widget,
 };
 use columns::natural_width;
+use dress::Dress;
 use drops::{DropInto, LandingItem, RestAction, Resting};
 use glow::Glows;
 use header::{Table, HEADER_HEIGHT};
@@ -33,18 +34,20 @@ use lines::Lines;
 use motion::{key_at, Arrangement, Motion, Order, Rearrangement, Seat};
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
-use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction};
+use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction, SettledAction};
 
 #[path = "list_cell.rs"]
 pub(crate) mod cell;
 #[path = "list_columns.rs"]
 mod columns;
+#[path = "list_dress.rs"]
+mod dress;
 #[path = "list_drop.rs"]
 mod drops;
 #[path = "list_glow.rs"]
 pub(crate) mod glow;
 #[path = "list_header.rs"]
-mod header;
+pub(crate) mod header;
 #[path = "list_hover.rs"]
 mod hover;
 #[path = "list_keys.rs"]
@@ -110,8 +113,11 @@ pub struct List<S: 'static> {
     scroller: Scroller,
     /// 这种看法排过有条目的版没有：头一次排时把光标那一项露出来（换了焦点的情形归 `merge`）。
     arrived: bool,
-    /// 上次排版时上面钉着的列头多高（物理像素）：条目从它下面排起，只有它下面那块跟着滚。
+    /// 上次排版时上面钉着的列头多高（物理像素）：条目从它下面排起。
     pinned: i32,
+    /// 列头和条纹怎么来、怎么走（[`dress`]）；列头滑出来了多少（物理像素），只有它下面那块跟着滚。
+    dress: Dress<S>,
+    covered: i32,
     /// 现在生成了哪些条目：第一个子控件是选中块，接着是这些条目（各包在一个格子里），再是看得见的
     /// 组名（`titles` 这几组），再是拉的框在看得见的各行上的那一条（`strips` 这几行），最后是钉着的
     /// 几个（[`List::tail`]）。
@@ -120,6 +126,7 @@ pub struct List<S: 'static> {
     strips: Range<usize>,
     selection: Selection,
     on_select: Option<SelectAction<S>>,
+    on_settled: Option<SettledAction<S>>,
     on_menu_target: Option<SelectAction<S>>,
     on_activate: Option<ActivateAction<S>>,
     on_shown: Option<ShownAction<S>>,
@@ -224,11 +231,14 @@ fn collection<S: 'static>(
         scroller: Scroller::new(Axis::Vertical),
         arrived: false,
         pinned: 0,
+        dress: Dress::on(),
+        covered: 0,
         items: 0..0,
         titles: 0..0,
         strips: 0..0,
         selection: Selection::default(),
         on_select: None,
+        on_settled: None,
         on_menu_target: None,
         on_activate: None,
         on_shown: None,
@@ -451,9 +461,13 @@ impl<S: 'static> Widget<S> for List<S> {
                 }
             }
             (Rows::Items(build), Rows::Items(incoming)) => *build = incoming,
-            (rows, incoming) => {
+            (_, incoming) => {
                 change |= Change::LAYOUT;
-                *rows = incoming;
+                let stripes = self.stripes();
+                match std::mem::replace(&mut self.rows, incoming) {
+                    Rows::Table(table) => self.dress.take_off(table, stripes),
+                    Rows::Items(_) => self.dress.put_on(),
+                }
             }
         }
         match incoming.wants_focus {
@@ -483,6 +497,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.order = incoming.order;
         self.frame = incoming.frame;
         self.on_select = incoming.on_select;
+        self.on_settled = incoming.on_settled;
         self.on_menu_target = incoming.on_menu_target;
         self.on_blank_double_click = incoming.on_blank_double_click;
         self.on_activate = incoming.on_activate;
@@ -519,9 +534,7 @@ impl<S: 'static> Widget<S> for List<S> {
             Seat::At(index) => self.row(app, *index),
             Seat::Gone => cell::gone_cell(*key),
         }));
-        if let Some(table) = self.table() {
-            children.push(table.header());
-        }
+        children.extend(self.headed_table().map(Table::header));
         children.push(self.scroller.thumb_element());
         if let Some(table) = self.table() {
             children.push(table.across.thumb_element());
@@ -542,14 +555,13 @@ impl<S: 'static> Widget<S> for List<S> {
         let gutter = (GUTTER * scale).round();
         let view_width = (constraints.inside(self.frame, scale).max.width - gutter).max(0.0);
         // 详细列表：上面让出列头；各列加起来比看得见的宽就按各列加起来排，横着滚。
-        let (pinned, natural_width) = match self.table() {
-            Some(table) => (
-                (HEADER_HEIGHT * scale).round(),
-                natural_width(&table.columns, scale) as f32,
-            ),
+        let header_height = (HEADER_HEIGHT * scale).round();
+        let (pinned, columns_width) = match self.table() {
+            Some(table) => (header_height, natural_width(&table.columns, scale) as f32),
             None => (0.0, 0.0),
         };
-        let width = view_width.max(natural_width);
+        self.drop_shed_header(cx);
+        let width = view_width.max(columns_width);
         let columns = match self.cell_width {
             Some(cell) => ((width / (cell * scale)).floor() as usize).max(1),
             None => 1,
@@ -576,7 +588,13 @@ impl<S: 'static> Widget<S> for List<S> {
             top: f64::from(pinned),
         };
         let fold = self.fold(cx.app());
-        let rearrangement = self.motion.rearranged(&next, &self.items, fold);
+        let rearrangement = match cx.is_restyling() {
+            true => Rearrangement::Arrived,
+            false => self.motion.rearranged(&next, &self.items, fold),
+        };
+        if rearrangement == Rearrangement::Arrived {
+            self.dress.put_on();
+        }
         // 换了显示方式：光标那一项（看得见的话）或最上面那一项留在屏幕上原来的高度。
         if rearrangement == Rearrangement::Restyled {
             if let Some((index, from_top)) = self.motion.anchor(self.selection.cursor(), &next) {
@@ -592,7 +610,7 @@ impl<S: 'static> Widget<S> for List<S> {
         );
         let own = constraints.fit(self.frame, natural, scale);
         // 横着的滚动条压在最下面一条上：竖着多滚这么一点，最后一行能滚到它上面。
-        let below = if natural_width > view_width {
+        let below = if columns_width > view_width {
             gutter
         } else {
             0.0
@@ -604,7 +622,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 .arrange(content, f64::from((visible - below) / scale), scale) as f64;
         let across = match &mut self.rows {
             Rows::Table(table) => table.across.arrange(
-                f64::from(natural_width / scale),
+                f64::from(columns_width / scale),
                 f64::from(view_width / scale),
                 scale,
             ),
@@ -652,23 +670,26 @@ impl<S: 'static> Widget<S> for List<S> {
                 .collect();
             match rearrangement {
                 Rearrangement::Folded(fold) => self.motion.start_fold(&next, &drawn, fold),
-                _ => self.motion.start(&next, &drawn),
+                Rearrangement::Reordered | Rearrangement::Restyled => {
+                    self.motion.start(&next, &drawn);
+                }
+                Rearrangement::Arrived | Rearrangement::Unchanged => {}
             }
         }
         self.extend_stripes(stripes_end, next.view.1 / unit, rearrangement);
-        if self.reach.is_some() {
+        if self.reach.is_some() || !self.dress.is_settled() {
             cx.animate();
         }
         // 换了显示方式：条目里标了 `morph` 的从原来的样子变过来。
-        cx.restyling(rearrangement == Rearrangement::Restyled);
-        self.place_items(
-            cx,
-            &children[1..titles_at],
-            &children[leavers_at..tail],
-            &next,
-            origin,
-        );
-        cx.restyling(false);
+        cx.restyling(rearrangement == Rearrangement::Restyled, |cx| {
+            self.place_items(
+                cx,
+                &children[1..titles_at],
+                &children[leavers_at..tail],
+                &next,
+                origin,
+            );
+        });
         let inset = (TITLE_INSET * scale).round();
         for (group, child) in self.titles.clone().zip(&children[titles_at..strips]) {
             let room = (width - 2.0 * inset).max(0.0);
@@ -695,23 +716,27 @@ impl<S: 'static> Widget<S> for List<S> {
             cx.animate();
         }
         self.place_strips(cx, &children[strips..leavers_at], origin);
+        let mut tail = children[tail..].iter();
+        self.covered = 0;
+        if let Some(table) = self.headed_table() {
+            let header = *tail.next().expect("有列头就有它的节点");
+            let width = view_width.max(natural_width(&table.columns, scale) as f32);
+            let across = table.across.pixel_offset() as f32;
+            let covered = (header_height * self.dress.shown() as f32).round();
+            cx.measure(header, Constraints::tight(width, header_height));
+            cx.place(header, -across, covered - header_height);
+            cx.inert(header, self.table().is_none());
+            self.covered = covered as i32;
+        }
         let (right, bottom) = (own.width.round() as i32, own.height.round() as i32);
         let gutter = gutter as i32;
-        match &mut self.rows {
-            Rows::Table(table) => {
-                let header = children[tail];
-                cx.measure(header, Constraints::tight(width, pinned));
-                cx.place(header, origin.0 as f32, 0.0);
-                let vertical =
-                    Rect::from_edges(right - gutter, self.pinned, right, bottom - below as i32);
-                self.scroller.place_thumb(cx, children[tail + 1], vertical);
-                let horizontal = Rect::from_edges(0, bottom - gutter, right - gutter, bottom);
-                table.across.place_thumb(cx, children[tail + 2], horizontal);
-            }
-            Rows::Items(_) => {
-                let vertical = Rect::from_edges(right - gutter, 0, right, bottom);
-                self.scroller.place_thumb(cx, children[tail], vertical);
-            }
+        let thumb = *tail.next().expect("一直有竖着的滑块");
+        let vertical = Rect::from_edges(right - gutter, self.pinned, right, bottom - below as i32);
+        self.scroller.place_thumb(cx, thumb, vertical);
+        if let Rows::Table(table) = &mut self.rows {
+            let thumb = *tail.next().expect("详细列表有横着的滑块");
+            let horizontal = Rect::from_edges(0, bottom - gutter, right - gutter, bottom);
+            table.across.place_thumb(cx, thumb, horizontal);
         }
         if self.rail.shown() {
             let rail = *children.last().expect("有栏就有它的节点");
@@ -721,7 +746,7 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        painter.clear(cx.bounds, cx.ground);
+        cx.lay_ground(painter);
         self.paint_stripes(painter, cx);
         cx.paint_glow(painter, Corner::Square);
         self.paint_gap(painter, cx);
@@ -738,7 +763,7 @@ impl<S: 'static> Widget<S> for List<S> {
     fn scroll_area(&self, bounds: Rect) -> Rect {
         let area = Rect::from_edges(
             bounds.x,
-            bounds.y + self.pinned,
+            bounds.y + self.covered,
             bounds.right(),
             bounds.bottom(),
         );
@@ -844,6 +869,10 @@ impl<S: 'static> Widget<S> for List<S> {
         if self.step_stripes(seconds) {
             change |= Change::PAINT;
         }
+        // 列头一路露出来、盖上的那一条不跟着滚：整块重画，不挪像素。
+        if self.dress.step(seconds) {
+            change |= Change::LAYOUT | Change::PAINT;
+        }
         if moved {
             change |= Change::LAYOUT;
         }
@@ -853,6 +882,7 @@ impl<S: 'static> Widget<S> for List<S> {
             running: scrolled.running
                 || !self.glows.is_settled()
                 || !self.motion.is_settled()
+                || !self.dress.is_settled()
                 || self.reach.is_some(),
             wake: unreported.then_some(Duration::ZERO),
             ..Animation::IDLE

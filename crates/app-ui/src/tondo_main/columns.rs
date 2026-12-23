@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::scroll_report::ScrollMotion;
+use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::FileKind;
 use tondo_ui::{
-    container, fill, icon, list, row, space, strip, text, Align, App, Edges, Element, List,
+    container, fill, icon, list, row, space, strip, swap, text, Align, App, Edges, Element, List,
     Selection, TextSize, TextSizes, Tone,
 };
 
@@ -62,6 +63,8 @@ pub(super) fn columns(shell: &MainShell, pane_id: BrowserPaneId) -> Element<Main
                 opened,
                 active && focused == index,
             );
+            // 点了别的文件夹，这一栏换成它的：旧的盖在上面淡掉。
+            let list = swap(list.key(directory)).into();
             // 第一栏左边有窗格留的空，后面的离分隔线也这么远：条纹、选中的底不贴着线。
             match index {
                 0 => list,
@@ -103,7 +106,7 @@ fn beside_columns(pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
 fn column_area(list: List<MainShell>, pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
     let menu_at = directory.to_path_buf();
     let list = list.on_menu_target(chosen(move |rows| {
-        Message::ColumnMenuTargeted(pane, menu_at.clone(), rows)
+        Message::ColumnMarked(pane, menu_at.clone(), rows)
     }));
     dropped_into(
         with_file_menu(list, Some(directory)),
@@ -128,11 +131,14 @@ fn column(
         Some(entries) => entry_list(shell, pane, directory, opened, &entries, &items),
         None => no_entries(pane),
     };
-    let at = directory.to_path_buf();
+    let (at, settled_at) = (directory.to_path_buf(), directory.to_path_buf());
     let list = list
         .on_select(chosen(move |rows| {
-            Message::ColumnSelectionChosen(pane, at.clone(), rows)
+            Message::ColumnMarked(pane, at.clone(), rows)
         }))
+        .on_settled(move |shell: &mut MainShell| {
+            shell.dispatch(Message::ColumnChoiceSettled(pane, settled_at.clone()));
+        })
         .focused(focused && files_take_keys(shell))
         .on_focus(pane_focused(pane))
         .shortcut_keys(bound_to_shortcut)
@@ -273,22 +279,21 @@ fn column_row(
     let side = (ICON * density).round();
     let picture = entry_icon(shell, entry, side, COLUMN_THUMBNAIL_EDGE);
     let picture = entry_marks::with_pending_badge(shell, picture, entry, side);
+    let part = |part, content| entry_part(pane, entry, part, content);
+    let name = part(EntryPart::Name, sized_name(shell, entry, tone, size));
     let mut parts = vec![
-        with_transfer(picture, transfer, side),
+        part(EntryPart::Icon, with_transfer(picture, transfer, side)),
         space(NAME_GAP, 0).into(),
-        container(sized_name(shell, entry, tone, size))
-            .width(fill())
-            .into(),
+        container(name).width(fill()).into(),
     ];
-    parts.extend(entry_marks::git_mark(shell, entry, size));
-    parts.extend(tag_dots(shell, entry));
+    let mark = entry_marks::git_mark(shell, entry, size);
+    parts.extend(mark.map(|mark| part(EntryPart::GitMark, mark)));
+    parts.extend(tag_dots(shell, entry).map(|dots| part(EntryPart::TagDots, dots)));
     if entry.followed_kind() == FileKind::Directory {
-        parts.push(
-            icon(shell.pictures.symbol(IconSymbol::ChevronRight))
-                .size((CHEVRON * density).round())
-                .tone(Tone::Faint)
-                .into(),
-        );
+        let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
+            .size((CHEVRON * density).round())
+            .tone(Tone::Faint);
+        parts.push(part(EntryPart::Chevron, chevron.into()));
     }
     entry_marks::faded_entry(shell, entry, column_line(parts))
 }

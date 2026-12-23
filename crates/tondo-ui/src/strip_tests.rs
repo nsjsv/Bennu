@@ -179,3 +179,51 @@ fn the_space_left_of_a_page_belongs_to_the_app() {
     let app = harness.runtime.app();
     assert_eq!((app.pressed, app.dragged), (1, 1));
 }
+
+/// 开一栏从左边那栏底下一路拉出来，收一栏照原路推回去，推完才拿掉；收着的停在原样，不再照应用现在的状态生成。
+#[test]
+fn a_column_is_pulled_out_from_under_its_neighbour_and_pushed_back() {
+    let mut harness = shelf(1, 3, 0..1);
+    let second = |harness: &Harness<Shelf>| columns(harness).get(1).copied();
+    let run = |harness: &mut Harness<Shelf>| {
+        let mut seen = Vec::new();
+        while harness.wants_frame() {
+            harness.frame();
+            seen.push(second(harness));
+        }
+        seen
+    };
+    harness.change(|app| app.shares.push(1.0 / 3.0));
+    let out: Vec<_> = run(&mut harness).into_iter().flatten().collect();
+    assert!(out[0].0 < 30, "从左边那栏底下出来：{out:?}");
+    assert!(out.is_sorted(), "一路往右：{out:?}");
+    assert_eq!(out.last(), Some(&(100, 100)));
+
+    harness.change(|app| {
+        app.shares.pop();
+    });
+    let back = run(&mut harness);
+    let gone = back.iter().position(Option::is_none).expect("推完拿掉");
+    let back: Vec<_> = back[..gone].iter().flatten().copied().collect();
+    assert!(gone > 5 && back.is_sorted_by(|a, b| a >= b), "{back:?}");
+    assert!(back[gone - 1].0 < 10, "推到底才拿掉：{back:?}");
+}
+
+/// 推回去一半又打开，从半路接着拉。
+#[test]
+fn a_column_pushed_halfway_back_is_pulled_out_again_from_there() {
+    let mut harness = shelf(2, 3, 0..1);
+    harness.change(|app| {
+        app.shares.pop();
+    });
+    for _ in 0..8 {
+        harness.frame();
+    }
+    let halfway = columns(&harness)[1].0;
+    harness.change(|app| app.shares.push(1.0 / 3.0));
+    harness.frame();
+    let next = columns(&harness)[1].0;
+    assert!((10..90).contains(&halfway) && (next - halfway).abs() < 15);
+    harness.settle();
+    assert_eq!(columns(&harness)[1], (100, 100));
+}

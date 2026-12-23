@@ -1,12 +1,12 @@
 //! 透明的窗口：窗口底、内容那张纸透多少，浮层里的滚动区不会打出洞，淡入时半透明的底不叠两层。
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{Backdrop, Color, InputEvent, WindowState};
+use tondo::{Axis, Backdrop, Color, InputEvent, WindowState};
 
 use super::harness::Harness;
 use crate::{
-    column, container, dialog, fill, row, scroll, space, swap, text, App, Corner, Element, Grounds,
-    Palette, Theme, Tone, Window, WindowId, MAIN_WINDOW,
+    column, container, dialog, fill, row, scroll, space, split, swap, text, App, Corner, Element,
+    Grounds, Palette, Theme, Tone, Window, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 400;
@@ -179,17 +179,10 @@ fn a_floating_rail_is_more_see_through_than_the_sheet_it_floats_on() {
             vec![Window::new(MAIN_WINDOW, "").backdrop(Backdrop::Blurred)]
         }
         fn view(&self, _window: WindowId) -> Element<Self> {
-            let rail = container(scroll(column![text("侧栏")]).height(fill()))
-                .background(Tone::Rail)
-                .corner(Corner::Panel)
-                .padding(10.0)
-                .width(fill())
-                .height(fill());
-            container(rail)
-                .padding(8.0)
-                .background(Tone::Sheet)
-                .width(fill())
-                .height(fill())
+            let rail = scroll(column![text("侧栏")]).height(fill());
+            let sheet = container(space(fill(), fill())).background(Tone::Sheet);
+            split(Axis::Horizontal, rail, sheet)
+                .floating(8.0, Corner::Panel)
                 .into()
         }
     }

@@ -24,6 +24,8 @@ enum Files {
 
 struct Browser {
     files: Files,
+    /// 侧栏四周空多少：0 是贴着边。
+    margin: f32,
     pressed: Vec<&'static str>,
     chosen: Vec<(usize, Selection)>,
 }
@@ -47,8 +49,6 @@ impl App for Browser {
         ]
         .width(fill());
         let rail = container(scroll(places))
-            .background(Tone::Rail)
-            .corner(Corner::Popover)
             .padding(10.0)
             .width(fill())
             .height(fill());
@@ -75,8 +75,8 @@ impl App for Browser {
             .width(fill())
             .height(fill());
         split(Axis::Horizontal, rail, sheet)
-            .at(SEAM)
-            .floating(MARGIN)
+            .at(SEAM - 2.0 * MARGIN)
+            .floating(self.margin, Corner::Popover)
             .on_resize(|_: &mut Browser, _| {})
             .into()
     }
@@ -96,6 +96,7 @@ fn files_in(column: usize) -> Element<Browser> {
 fn browser(files: Files) -> Harness<Browser> {
     let app = Browser {
         files,
+        margin: MARGIN,
         pressed: Vec::new(),
         chosen: Vec::new(),
     };
@@ -219,4 +220,40 @@ fn scrolling_and_hovering_keep_the_glass_in_step_with_the_files_below() {
         assert!(through_the_glass(&harness) != before, "底下跟着滚了");
         wheel(&mut harness, (60.0, 150.0), Axis::Vertical, 2.0);
     }
+}
+
+/// 换成贴着边的样子、再换回来：一路收回去、浮起来，不跳。侧栏里的项上下一点不动，底下的内容一帧比一帧淡，贴着边以后
+/// 一点不透；换回来和原来一模一样。
+#[test]
+fn the_rail_settles_against_the_edge_and_lifts_off_again_without_a_jump() {
+    let mut harness = browser(Files::Columns);
+    wheel(&mut harness, (300.0, 150.0), Axis::Horizontal, 2.0);
+    harness.send(InputEvent::PointerLeft);
+    harness.settle();
+    let floating = whole(&harness);
+    let place =
+        |harness: &Harness<Browser>| harness.runtime.bounds_of::<Button<Browser>>(MAIN_WINDOW)[0];
+    let shows = |harness: &Harness<Browser>| {
+        let greens: Vec<u8> = through_the_glass(harness).iter().map(|p| p[1]).collect();
+        let (least, most) = (greens.iter().min(), greens.iter().max());
+        most.zip(least).map_or(0, |(most, least)| most - least)
+    };
+    let (start, shown) = (place(&harness), shows(&harness));
+    let mut seen = vec![(start.x, shown)];
+    harness.change(|app| app.margin = 0.0);
+    while harness.wants_frame() {
+        harness.frame();
+        assert_eq!(place(&harness).y, start.y);
+        seen.push((place(&harness).x, shows(&harness)));
+    }
+    assert_eq!(seen.last(), Some(&(start.x - MARGIN as i32, 0)));
+    // 糊开的颜色取整会差一。
+    let smooth = |pair: &[(i32, u8)]| {
+        let (before, after) = (pair[0], pair[1]);
+        after.0 <= before.0 && after.1 <= before.1 + 1 && before.1 <= after.1 + shown / 2
+    };
+    assert!(seen.windows(2).all(smooth), "{seen:?}");
+    harness.change(|app| app.margin = MARGIN);
+    harness.settle();
+    assert!(whole(&harness) == floating, "换回来和原来一样");
 }

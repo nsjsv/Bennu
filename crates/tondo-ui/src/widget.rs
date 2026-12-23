@@ -844,6 +844,11 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
         self.tree.lift(child, lifted);
     }
 
+    /// 子控件里横着滚过去的内容到它的边为止，不滑到外面去（[`Widget::clip_area`]）。
+    pub(crate) fn confine(&mut self, child: NodeId, confined: bool) {
+        self.tree.confine(child, confined);
+    }
+
     /// 子控件（连同子孙）在退场：照常排、画，但点不到、Tab 不到、读屏不念，拿着的焦点交出来。应用已经
     /// 不再描述它（收起的内容、换走的页），里面的回调是旧的。`false` 回到能用（半路又展开了）。
     pub fn inert(&mut self, child: NodeId, inert: bool) {

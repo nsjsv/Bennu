@@ -10,9 +10,9 @@ use bennu_theme::window_controls::SidebarStyle;
 use bennu_theme::{label_on, AppearanceMode, ColorSchemePreset, UiColorRoles};
 use file_core::TagColor;
 use tondo::{Backdrop, Color, PointerShape};
-use tondo_ui::{Corner, Dot, Grounds, Palette, Theme, Tint, HOVER_LAYER};
+use tondo_ui::{Dot, Grounds, Palette, Theme, Tint, HOVER_LAYER};
 
-use crate::rail::rail_margin;
+use crate::rail::{rail_margin, RAIL_CORNER};
 
 /// 几种字和底的对比度至少多少：正文、次要的字、占位的字；警示、强调色当大字和图形看。
 const TEXT_CONTRAST: f32 = 5.5;
@@ -36,13 +36,6 @@ pub fn of(
         AppearanceMode::Light => Theme::light(),
     };
     theme.clickable_pointer = clickable_pointer;
-    // 悬浮的侧栏和窗口的圆角同心：窗口的大出侧栏四周空的那一圈。
-    match sidebar {
-        SidebarStyle::Embedded => {}
-        SidebarStyle::Floating => {
-            theme.radius.window = theme.radius.of(Corner::Popover) + rail_margin(sidebar);
-        }
-    }
     match preset {
         ColorSchemePreset::Default => {}
         ColorSchemePreset::Claude
@@ -52,6 +45,14 @@ pub fn of(
         | ColorSchemePreset::Nord
         | ColorSchemePreset::TokyoNight
         | ColorSchemePreset::Matugen => theme.palette = tinted(&theme.palette, roles),
+    }
+    match sidebar {
+        // 贴着边的就是窗口底。
+        SidebarStyle::Embedded => theme.palette.rail = theme.palette.window,
+        // 和窗口的圆角同心：窗口的大出侧栏四周空的那一圈。
+        SidebarStyle::Floating => {
+            theme.radius.window = theme.radius.of(RAIL_CORNER) + rail_margin(sidebar);
+        }
     }
     theme
 }
@@ -77,6 +78,7 @@ fn tinted(base: &Palette, roles: &UiColorRoles) -> Palette {
     let surfaces = Palette {
         window: layer(base.window),
         card: background,
+        rail: veil(base.raised).laid_on(background),
         raised: veil(base.raised),
         high: veil(base.high),
         outline: veil(base.outline),
@@ -199,10 +201,10 @@ mod tests {
         parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, ThemeMode,
     };
     use tondo::{Backdrop, Color, PointerShape};
-    use tondo_ui::{Corner, Grounds, Palette, Theme, Tone, HOVER_LAYER};
+    use tondo_ui::{Grounds, Palette, Theme, Tone, HOVER_LAYER};
 
     use super::of;
-    use crate::rail::rail_margin;
+    use crate::rail::{rail_margin, RAIL_CORNER};
 
     /// 每套配色（自动生成的用样例文件）、深浅两样。
     fn every_scheme() -> Vec<(String, Palette, Color)> {
@@ -217,7 +219,7 @@ mod tests {
                 let theme = of(
                     &roles,
                     preset,
-                    SidebarStyle::Embedded,
+                    SidebarStyle::Floating,
                     PointerShape::Default,
                 );
                 let name = format!("{preset:?} {mode:?}");
@@ -312,11 +314,28 @@ mod tests {
                 .window
         };
         let floating = SidebarStyle::Floating;
-        let panel = Theme::light().radius.of(Corner::Popover);
+        let panel = Theme::light().radius.of(RAIL_CORNER);
         assert_eq!(window_radius(floating), panel + rail_margin(floating));
         assert_eq!(
             window_radius(SidebarStyle::Embedded),
             Theme::light().radius.window
         );
+    }
+
+    /// 贴着边的侧栏就是窗口底：浮起来、收回去时颜色从这里变起、变到这里，头尾都不跳。
+    #[test]
+    fn an_embedded_rail_is_the_window_ground_in_every_scheme() {
+        let schemes = ApplicationTheme::new(AppearanceMode::Dark);
+        for preset in ColorSchemePreset::ALL {
+            let roles = schemes.scheme_roles(ThemeMode::Dark, preset);
+            let theme = of(
+                &roles,
+                preset,
+                SidebarStyle::Embedded,
+                PointerShape::Default,
+            );
+            let grounds = theme.palette.grounds(Backdrop::Blurred);
+            assert_eq!(grounds.rail, grounds.window, "{preset:?}");
+        }
     }
 }

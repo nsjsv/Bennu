@@ -249,11 +249,11 @@ impl FileBrowser {
             Message::DragRestedOnFolder(pane_id, directory) => {
                 self.open_rested_folder(pane_id, directory)
             }
-            Message::SidebarEdgeDragged(at) => {
-                self.drag_sidebar_edge(at);
+            Message::SidebarWidthDragged(width) => {
+                self.drag_sidebar_width(width);
                 Task::none()
             }
-            Message::SidebarEdgeChosen(at) => self.choose_sidebar_edge(at),
+            Message::SidebarWidthChosen(width) => self.choose_sidebar_width(width),
             Message::SplitShareDragged(share) => {
                 self.drag_split_share(share);
                 Task::none()

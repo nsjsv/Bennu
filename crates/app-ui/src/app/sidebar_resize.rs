@@ -7,14 +7,14 @@ use crate::config;
 use crate::model::Message;
 
 impl FileBrowser {
-    /// 侧栏和内容之间的缝拖到了离窗口左边 `at` 远：跟着变宽窄，先不存。
-    pub(super) fn drag_sidebar_edge(&mut self, at: f32) {
-        self.sidebar_width_when_shown = self.sidebar_width_for_window(at - self.sidebar_margins());
+    /// Tondo 画的窗口：拖着侧栏边时，跟着变宽窄，先不存。
+    pub(super) fn drag_sidebar_width(&mut self, width: f32) {
+        self.sidebar_width_when_shown = self.sidebar_width_for_window(width);
     }
 
-    /// 拖完松开，存下来。
-    pub(super) fn choose_sidebar_edge(&mut self, at: f32) -> Task<Message> {
-        self.drag_sidebar_edge(at);
+    /// Tondo 画的窗口：拖完松开，存下来。
+    pub(super) fn choose_sidebar_width(&mut self, width: f32) -> Task<Message> {
+        self.drag_sidebar_width(width);
         self.user_config.sidebar_width = self.sidebar_width_when_shown;
         self.persist_user_preferences_command()
     }
@@ -24,7 +24,7 @@ impl FileBrowser {
     }
 
     /// 侧栏左右一共空多少：悬浮的四周露出纸。
-    pub(crate) fn sidebar_margins(&self) -> f32 {
+    fn sidebar_margins(&self) -> f32 {
         2.0 * rail_margin(self.user_config.sidebar_style)
     }
 
@@ -92,16 +92,16 @@ mod tests {
         browser.main_window_width = 1200.0;
         let saved = browser.user_config.sidebar_width;
 
-        drop(browser.update(Message::SidebarEdgeDragged(300.0)));
+        drop(browser.update(Message::SidebarWidthDragged(300.0)));
         assert_eq!(browser.sidebar_layout_width(), 300.0);
         assert_eq!(browser.user_config.sidebar_width, saved);
 
-        drop(browser.update(Message::SidebarEdgeChosen(280.0)));
+        drop(browser.update(Message::SidebarWidthChosen(280.0)));
         assert_eq!(browser.sidebar_layout_width(), 280.0);
         assert_eq!(browser.user_config.sidebar_width, 280.0);
     }
 
-    /// 悬浮的侧栏两边空着：窗格、落点从空白外面算起，缝拖到哪内容就从哪开始，存的还是面板本身多宽。
+    /// 悬浮的侧栏两边空着：窗格、落点从空白外面算起，存的是侧栏本身多宽。
     #[test]
     fn a_floating_sidebar_starts_the_content_past_its_margins() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
@@ -109,10 +109,10 @@ mod tests {
         browser.user_config.sidebar_style = SidebarStyle::Floating;
         let margins = 2.0 * rail_margin(SidebarStyle::Floating);
 
-        drop(browser.update(Message::SidebarEdgeChosen(300.0)));
+        drop(browser.update(Message::SidebarWidthChosen(300.0)));
 
-        assert_eq!(browser.user_config.sidebar_width, 300.0 - margins);
-        assert_eq!(browser.sidebar_layout_width(), 300.0);
-        assert_eq!(browser.main_content_width(), 900.0);
+        assert_eq!(browser.user_config.sidebar_width, 300.0);
+        assert_eq!(browser.sidebar_layout_width(), 300.0 + margins);
+        assert_eq!(browser.main_content_width(), 900.0 - margins);
     }
 }

@@ -57,6 +57,7 @@ mod widgets {
     pub mod option_card;
     pub mod overflow_row;
     pub mod pages;
+    mod panel;
     pub mod picture;
     pub mod pointer;
     pub mod popover;

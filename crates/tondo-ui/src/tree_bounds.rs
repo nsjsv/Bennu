@@ -331,6 +331,10 @@ impl<S: 'static> Tree<S> {
                 clip.bottom().max(bounds.y + cut),
             )),
         };
+        let clip = match node.confined {
+            true => clip.intersect(bounds),
+            false => clip,
+        };
         let morph = self.widget(id).morph(bounds);
         let (dx, dy) = morph.map_or((0, 0), |morph| morph.shift);
         let flying = morph.filter(|_| (dx, dy) != (0, 0) && !node.frozen);

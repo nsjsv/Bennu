@@ -3,6 +3,8 @@
 //! 状态机里（`app::toolbar_editing`），这里只画、报指针。
 
 use bennu_theme::icons::IconSymbol;
+use bennu_theme::window_controls::SidebarStyle;
+use bennu_tondo::rail::{rail_margin, RAIL_CORNER};
 use tondo_ui::{
     button, column, container, drop_row, fill, gestures, icon, icon_button, image, item, layers,
     paragraph, row, scroll, see_through, space, text, text_input, tooltip, wrap, Align,
@@ -232,14 +234,24 @@ fn flexible_space_mark(shell: &MainShell) -> Element<MainShell> {
     .into()
 }
 
-/// 侧栏（圆角 `corner`）上面的那一层：编辑时压暗、点了没反应。
+/// 侧栏上面的那一层：编辑时压暗、点了没反应。悬浮的侧栏里的内容从窗口顶上排起，压暗的只有面板那一块。
 pub(super) fn dimmed_rail(
     shell: &MainShell,
     rail: Element<MainShell>,
-    corner: Corner,
+    style: SidebarStyle,
 ) -> Element<MainShell> {
-    let editing = shell.browser.toolbar_editing.as_ref();
-    covered(rail, editing.map(|_| vec![scrim(corner)]))
+    let corner = match style {
+        SidebarStyle::Embedded => Corner::Square,
+        SidebarStyle::Floating => RAIL_CORNER,
+    };
+    let cover = shell.browser.toolbar_editing.as_ref().map(|_| {
+        let panel = container(scrim(corner)).padding(Edges {
+            top: rail_margin(style),
+            ..Edges::ZERO
+        });
+        vec![panel.into()]
+    });
+    covered(rail, cover)
 }
 
 /// 文件区上面的那一层：编辑时压暗、点了没反应，中间放面板。

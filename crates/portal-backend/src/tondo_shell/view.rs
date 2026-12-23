@@ -1,7 +1,7 @@
 //! 一个选择窗：左边侧栏（顶上写对话框标题，左边的窗口按钮），右边内容区（顶栏、文件区、确认栏）。侧栏和内容区
 //! 之间的缝拖宽侧栏；侧栏的两种样子（嵌入、悬浮）见 [`bennu_tondo::rail`]。
 
-use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
+use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::{beside_rail, rail_margin};
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
@@ -30,13 +30,8 @@ pub(super) fn picker_window(
     };
     let state = shell.windows.state(window);
     let style = shell.daemon.look.sidebar_style;
-    let margins = 2.0 * rail_margin(style);
-    let edge = session.sidebar_width() + margins;
-    // 横着滚的内容能从悬浮的侧栏底下滑过去多宽。
-    let under = match style {
-        SidebarStyle::Embedded => 0.0,
-        SidebarStyle::Floating => edge,
-    };
+    // 横着滚的内容能从悬浮的侧栏底下滑过去多宽：一直到窗口的边。
+    let under = session.sidebar_width() + 2.0 * rail_margin(style);
     let sheet = column![
         toolbar(shell, portal, session, state),
         container(
@@ -50,26 +45,25 @@ pub(super) fn picker_window(
     .width(fill())
     .height(fill());
     let sheet = dropped_files(portal, sheet);
-    let rail = rail_content(shell, portal, session, state, HEADER_HEIGHT - margins);
+    let rail = rail_content(shell, portal, session, state);
     beside_rail(style, rail, sheet)
-        .at(edge)
-        .min(MIN_SIDEBAR + margins, MIN_CONTENT)
-        .max(MAX_SIDEBAR + margins)
-        .on_resize(move |shell: &mut PortalShell, at| {
+        .at(session.sidebar_width())
+        .min(MIN_SIDEBAR, MIN_CONTENT)
+        .max(MAX_SIDEBAR)
+        .on_resize(move |shell: &mut PortalShell, width| {
             if let Some(session) = shell.daemon.windows.get_mut(&portal) {
-                session.set_sidebar_width(at - margins);
+                session.set_sidebar_width(width);
             }
         })
         .into()
 }
 
-/// 侧栏里：顶上一条 `header_height` 高（左边的窗口按钮、对话框标题），下面是位置。
+/// 侧栏里：顶上一条和工具栏一样高（左边的窗口按钮、对话框标题），下面是位置。
 fn rail_content(
     shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
     state: tondo_ui::WindowState,
-    header_height: f32,
 ) -> Element<PortalShell> {
     let mut header = window_controls(shell, WindowControlSide::Left, state);
     header.push(
@@ -102,7 +96,7 @@ fn rail_content(
                     ..Edges::ZERO
                 })
                 .width(fill())
-                .height(header_height),
+                .height(HEADER_HEIGHT),
         )
         .into(),
         container(sidebar::sidebar(shell, portal, session))

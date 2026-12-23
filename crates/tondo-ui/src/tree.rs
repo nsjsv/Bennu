@@ -85,6 +85,8 @@ struct Node<S: 'static> {
     opacity: f32,
     /// 上面这么高的一截（物理像素）被裁掉了（[`Tree::cut`]）。
     cut: i32,
+    /// 里面的内容不能滑到它外面去（[`Tree::confine`]）。
+    confined: bool,
     /// 在兄弟们上面画（拖着的那一行），点也先点到它。
     lifted: bool,
     /// 底下还露着别的、自己不垫底：画在换走的内容上面（[`Tree::lay_over`]），或者有内容滑到它底下
@@ -580,6 +582,11 @@ impl<S: 'static> Tree<S> {
         }
         self.node_mut(id).cut = cut;
         self.mark_all_dirty(id);
+    }
+
+    /// 旁边没有浮着的面板（侧栏贴着边）时，里面横着滚过去的内容（[`Widget::clip_area`]）到它的边为止。
+    pub(crate) fn confine(&mut self, id: NodeId, confined: bool) {
+        self.node_mut(id).confined = confined;
     }
 
     fn mark_all_dirty(&mut self, id: NodeId) {

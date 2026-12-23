@@ -30,8 +30,8 @@ pub enum Tone {
     /// 窗口里放内容的那张纸，方的一整块，只垫在窗口底上：颜色是 [`Self::Card`]，窗口透明时它也透一点，比窗口底
     /// 实，字看得清。
     Sheet,
-    /// 悬浮的侧栏：浮在 [`Self::Sheet`] 上的圆角面板，窗口透明时和窗口底一样透，比四周的纸更看得见后面。纸上的内容滑到
-    /// 它底下时它是毛玻璃，糊开了透出来。
+    /// 悬浮的侧栏（[`crate::Split::floating`]）：浮在 [`Self::Sheet`] 上的圆角面板，窗口透明时和窗口底一样透，比四周的纸
+    /// 更看得见后面。纸上的内容滑到它底下时它是毛玻璃，糊开了透出来。
     Rail,
     Card,
     /// 底上浅浅一层、再深一层的灰（卡片；按钮、输入框）：半透明，垫在哪种底上都看得出来。
@@ -65,6 +65,8 @@ pub enum Tone {
 pub struct Palette {
     pub window: Color,
     pub card: Color,
+    /// 侧栏的底（[`Tone::Rail`]）。
+    pub rail: Color,
     /// 底上浅浅一层、再深一层的灰，和更深的边线：半透明（见模块说明）。
     pub raised: Color,
     pub high: Color,
@@ -192,7 +194,7 @@ impl Palette {
         match tone {
             Tone::Window => self.window,
             Tone::Sheet | Tone::Card => self.card,
-            Tone::Rail => self.raised.laid_on(self.card),
+            Tone::Rail => self.rail,
             Tone::Raised => self.raised,
             Tone::High => self.high,
             Tone::Outline => self.outline,
@@ -226,6 +228,7 @@ impl Palette {
         Palette {
             window: mix(self.window, other.window),
             card: mix(self.card, other.card),
+            rail: mix(self.rail, other.rail),
             raised: mix(self.raised, other.raised),
             high: mix(self.high, other.high),
             outline: mix(self.outline, other.outline),
@@ -442,10 +445,14 @@ impl Theme {
         Self::with_palette(DARK.mix(&LIGHT, t))
     }
 
-    /// 从这套主题过渡到 `other` 走到 `t`：颜色渐变，尺寸直接用 `other` 的。
+    /// 从这套主题过渡到 `other` 走到 `t`：颜色渐变，窗口的圆角一路变；别的尺寸直接用 `other` 的，变一点就要重排。
     pub fn mix(&self, other: &Theme, t: f32) -> Theme {
         Theme {
             palette: self.palette.mix(&other.palette, t),
+            radius: Radii {
+                window: self.radius.window + (other.radius.window - self.radius.window) * t,
+                ..other.radius
+            },
             ..*other
         }
     }
@@ -472,6 +479,9 @@ fn danger(lightness: f32, chroma: f32) -> Color {
 static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     window: neutral(0.204, 0.004),
     card: neutral(0.231, 0.005),
+    rail: neutral(0.928, 0.003)
+        .with_alpha(0.035)
+        .laid_on(neutral(0.231, 0.005)),
     raised: neutral(0.928, 0.003).with_alpha(0.035),
     high: neutral(0.928, 0.003).with_alpha(0.075),
     outline: neutral(0.928, 0.003).with_alpha(0.22),
@@ -517,6 +527,9 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
 static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     window: neutral(0.967, 0.002),
     card: neutral(1.0, 0.0),
+    rail: neutral(0.235, 0.006)
+        .with_alpha(0.04)
+        .laid_on(neutral(1.0, 0.0)),
     raised: neutral(0.235, 0.006).with_alpha(0.04),
     high: neutral(0.235, 0.006).with_alpha(0.08),
     outline: neutral(0.235, 0.006).with_alpha(0.26),

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bennu_theme::window_controls::WindowControlSide;
-use bennu_tondo::rail::{beside_rail, rail_corner};
+use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
     column, container, drag_window, fill, gestures, layers, scroll, space, split, swap, toast,
     unfold, Align, Axis, Corner, Edges, Element, Tone, Wheel,
@@ -89,24 +89,22 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         window_controls(shell, WindowControlSide::Right),
     );
     let style = browser.user_config().sidebar_style;
-    let margins = browser.sidebar_margins();
-    let rail = rail_content(shell, HEADER_HEIGHT - margins);
-    let rail = dimmed_rail(shell, rail, rail_corner(style));
+    let rail = dimmed_rail(shell, rail_content(shell), style);
     beside_rail(style, rail, sheet)
-        .at(browser.sidebar_layout_width())
-        .min(MIN_SIDEBAR_WIDTH + margins, MIN_COLUMN_WIDTH)
-        .max(MAX_SIDEBAR_WIDTH + margins)
-        .on_resize(|shell: &mut MainShell, at| {
-            shell.dispatch(Message::SidebarEdgeDragged(at));
+        .at(browser.sidebar_width_when_shown)
+        .min(MIN_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH)
+        .max(MAX_SIDEBAR_WIDTH)
+        .on_resize(|shell: &mut MainShell, width| {
+            shell.dispatch(Message::SidebarWidthDragged(width));
         })
-        .on_resized(|shell: &mut MainShell, at| {
-            shell.dispatch(Message::SidebarEdgeChosen(at));
+        .on_resized(|shell: &mut MainShell, width| {
+            shell.dispatch(Message::SidebarWidthChosen(width));
         })
         .into()
 }
 
-/// 侧栏里：顶上一条 `header_height` 高（左边的窗口按钮、设置），下面是位置。
-fn rail_content(shell: &MainShell, header_height: f32) -> Element<MainShell> {
+/// 侧栏里：顶上一条和工具栏一样高（左边的窗口按钮、设置），下面是位置。
+fn rail_content(shell: &MainShell) -> Element<MainShell> {
     let mut header = window_controls(shell, WindowControlSide::Left);
     header.push(space(fill(), 0).into());
     header.push(settings_button(shell));
@@ -121,7 +119,7 @@ fn rail_content(shell: &MainShell, header_height: f32) -> Element<MainShell> {
                     ..Edges::ZERO
                 })
                 .width(fill())
-                .height(header_height),
+                .height(HEADER_HEIGHT),
         ),
         with_task_indicator(
             shell,
@@ -296,11 +294,12 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     tondo_ui::column(parts).width(fill()).height(fill()).into()
 }
 
-/// 窗格里横着滚的内容能滑到自己左边多远（逻辑像素）：一直到窗口的边，隔着悬浮的侧栏透出来。
+/// 窗格里横着滚的内容能滑到自己左边多远（逻辑像素）：最左边的一直到窗口的边，隔着悬浮的侧栏透出来；侧栏贴着边时到
+/// 侧栏为止。
 pub(super) fn room_under_rail(shell: &MainShell, pane: BrowserPaneId) -> f32 {
-    match shell.browser.pane_room_under_sidebar(pane) {
-        0.0 => 0.0,
-        under => under + CONTENT_INSET,
+    match shell.browser.pane_is_leftmost(pane) {
+        true => shell.browser.sidebar_layout_width() + CONTENT_INSET,
+        false => 0.0,
     }
 }
 

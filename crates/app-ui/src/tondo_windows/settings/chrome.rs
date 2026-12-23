@@ -1,7 +1,7 @@
 //! 设置窗口的架子：左边分类栏（两种样子见 [`bennu_tondo::rail`]），右边一张纸，顶上浮着分类名那一条。
 
 use bennu_theme::icons::IconSymbol;
-use bennu_tondo::rail::{beside_rail, rail_margin};
+use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
     container, drag_window, icon_button, nav, pages, row, scroll, text, Align, Edges, Element,
     TextSize,
@@ -70,18 +70,15 @@ impl SettingsSnapshot {
         let body = self.page.view(app).key(std::mem::discriminant(&self.page));
         // 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（`pages`），切分类直接换。
         let sheet = pages(usize::from(self.subpage.is_some()), body);
-        let style = app.snapshot.sidebar_style;
-        let margins = 2.0 * rail_margin(style);
-        let rail = self.rail_content(app, HEADER_HEIGHT - margins);
         tondo_ui::column![
             super::confirm::confirm_dialog(self.confirming.as_ref()),
-            beside_rail(style, rail, sheet.into()).at(RAIL_WIDTH + margins),
+            beside_rail(app.snapshot.sidebar_style, self.rail(app), sheet.into()).at(RAIL_WIDTH),
         ]
         .into()
     }
 
-    /// 分类栏里：顶上一条 `header_height` 高（窗口的名字），下面是各个分类。
-    fn rail_content(&self, app: &WindowsApp, header_height: f32) -> Element<WindowsApp> {
+    /// 分类栏里：顶上是窗口的名字，下面是各个分类。
+    fn rail(&self, app: &WindowsApp) -> Element<WindowsApp> {
         let entries = |categories: &[SettingsCategory]| {
             categories
                 .iter()
@@ -116,7 +113,7 @@ impl SettingsSnapshot {
             title
                 .align(Align::Center)
                 .width(tondo_ui::fill())
-                .height(header_height),
+                .height(HEADER_HEIGHT),
         );
         tondo_ui::column![
             title,

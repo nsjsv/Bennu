@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use tondo::{Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 
+use super::panel::Panel;
 use crate::element::Element;
-use crate::theme::Tone;
+use crate::theme::{Corner, Tone};
 use crate::units::{fill, Axis, Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -112,6 +113,45 @@ pub(super) fn grip<S: 'static>(
     })
 }
 
+/// 浮得起来的前一块（[`Split::floating`]）。
+struct Float {
+    corner: Corner,
+    /// 浮起来时四周空多少（逻辑像素）。
+    margin: f32,
+    /// 浮起来几成（0–1）。颜色、窗口的圆角是主题在变，用同一档一起走完。
+    lift: Spring,
+}
+
+impl Float {
+    /// 这时四周空多少（逻辑像素）。
+    fn margin(&self) -> f32 {
+        self.margin * self.lift.value() as f32
+    }
+
+    /// 照现在浮起来几成装着 `content` 的面板；没有 `content` 是只换样子。
+    fn panel<S: 'static>(&self, content: Option<Element<S>>) -> Element<S> {
+        Panel {
+            content,
+            corner: self.corner,
+            margin: self.margin(),
+            lift: self.lift.value() as f32,
+        }
+        .into()
+    }
+
+    /// 换成 `wanted` 那样：落回边上时照原来的空、圆角走回去。
+    fn turn_to(&mut self, wanted: Float) -> Change {
+        if wanted.lift.target() > 0.0 {
+            (self.corner, self.margin) = (wanted.corner, wanted.margin);
+        }
+        if self.lift.target() == wanted.lift.target() {
+            return Change::NONE;
+        }
+        self.lift.set_target(wanted.lift.target());
+        Change::ANIMATE | Change::LAYOUT | Change::PAINT
+    }
+}
+
 pub struct Split<S: 'static> {
     axis: Axis,
     limits: Limits,
@@ -124,9 +164,9 @@ pub struct Split<S: 'static> {
     placed: (f32, f32),
     /// 缝里画一条线。
     lined: bool,
-    /// 前一块浮着时四周空多少（逻辑像素，[`Split::floating`]）。
-    float: Option<f32>,
-    /// 上次排版前一块多大（物理像素）：线画在它后面。
+    /// 前一块浮得起来（[`Split::floating`]）。
+    float: Option<Float>,
+    /// 上次排版前一块多大（物理像素，连同浮着时两边空的）：线画在它后面。
     start: f32,
 }
 
@@ -193,11 +233,24 @@ impl<S: 'static> Split<S> {
         self
     }
 
-    /// 前一块浮在后一块那张纸（[`Tone::Sheet`]）上面：四周空 `margin`（逻辑像素，算在前一块的大小里）露出纸，后一块的
-    /// 内容能从它底下滑过去（[`crate::Strip::slides_under`]）。空的那一圈不归它，点得到滑过去的内容。
-    pub fn floating(mut self, margin: f32) -> Self {
-        self.float = Some(margin);
+    /// 前一块是能浮在后一块那张纸（[`Tone::Sheet`]）上面的面板（[`Tone::Rail`]，圆角 `corner`）：四周空 `margin`（逻辑
+    /// 像素，不算在前一块的大小里）露出纸，后一块的内容能从它底下滑过去（[`crate::Strip::slides_under`]）。空的那一圈不
+    /// 归它，点得到滑过去的内容。`margin` 是 0 时贴着边、不垫底，露着窗口底；两种换着变时一路浮起来、落回去。
+    pub fn floating(mut self, margin: f32, corner: Corner) -> Self {
+        let lifted = f64::from(u8::from(margin > 0.0));
+        self.float = Some(Float {
+            corner,
+            margin,
+            lift: Spring::new(lifted, SpringParams::FADE),
+        });
         self
+    }
+
+    /// 前一块浮起来了，哪怕才一点。
+    fn floats(&self) -> bool {
+        self.float
+            .as_ref()
+            .is_some_and(|float| float.lift.value() > 0.0)
     }
 
     /// 前一块、后一块最小多大（逻辑像素）。
@@ -250,16 +303,15 @@ impl<S: 'static> Split<S> {
 impl<S: 'static> Widget<S> for Split<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Split<S> = newer(newer_widget);
-        let change =
-            Change::layout_if(&(self.axis, self.limits), &(incoming.axis, incoming.limits))
-                | match self.float == incoming.float {
-                    true => Change::NONE,
-                    false => Change::LAYOUT | Change::PAINT,
-                };
+        let mut change =
+            Change::layout_if(&(self.axis, self.limits), &(incoming.axis, incoming.limits));
+        match (&mut self.float, incoming.float) {
+            (Some(float), Some(wanted)) => change |= float.turn_to(wanted),
+            (float, wanted) => *float = wanted,
+        }
         self.axis = incoming.axis;
         self.limits = incoming.limits;
         self.lined = incoming.lined;
-        self.float = incoming.float;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
         self.panes = incoming.panes;
@@ -268,6 +320,10 @@ impl<S: 'static> Widget<S> for Split<S> {
 
     fn children(&mut self, _app: &S) -> Children<S> {
         let (start, end) = self.panes.take().expect("每份新描述都带着两块");
+        let start = match &self.float {
+            Some(float) => float.panel(Some(start)),
+            None => start,
+        };
         Children::New(vec![start, end, self.grip()])
     }
 
@@ -282,23 +338,30 @@ impl<S: 'static> Widget<S> for Split<S> {
         let scale = cx.scale();
         let own = constraints.inside(self.frame(), scale).max;
         let (total, cross) = self.oriented(own.width, own.height);
-        let wanted = self.limits.wanted(total / scale);
-        let held = (self.limits.clamp(wanted, total / scale) * scale).round();
+        let margin = self
+            .float
+            .as_ref()
+            .map_or(0.0, |float| (float.margin() * scale).round());
+        let room = total - 2.0 * margin;
+        let wanted = self.limits.wanted(room / scale);
+        let held = (self.limits.clamp(wanted, room / scale) * scale).round();
         let gap = (self.limits.gap * scale).round();
-        let at = match self.limits.held {
+        let start = match self.limits.held {
             Held::Start | Held::StartShare => held,
-            Held::End => (total - gap - held).max(0.0),
+            Held::End => (room - gap - held).max(0.0),
         };
+        let at = start + 2.0 * margin;
         let rest = (total - at - gap).max(0.0);
-        let children = cx.children();
-        let (start_size, end_size) = (self.oriented(at, cross), self.oriented(rest, cross));
-        let margin = (self.float.unwrap_or(0.0) * scale).round();
-        cx.measure(
-            children[0],
-            Constraints::tight(start_size.0 - 2.0 * margin, start_size.1 - 2.0 * margin),
-        );
+        let mut children = cx.children();
+        if let Some(float) = &self.float {
+            children[0] = cx.update_child(children[0], float.panel(None));
+            cx.lift(children[0], self.floats());
+            cx.confine(children[1], !self.floats());
+        }
+        let start_size = self.oriented(start, cross - 2.0 * margin);
+        let end_size = self.oriented(rest, cross);
+        cx.measure(children[0], Constraints::tight(start_size.0, start_size.1));
         cx.place(children[0], margin, margin);
-        cx.lift(children[0], self.float.is_some());
         cx.measure(children[1], Constraints::tight(end_size.0, end_size.1));
         let end_at = self.oriented(at + gap, 0.0);
         cx.place(children[1], end_at.0, end_at.1);
@@ -309,7 +372,7 @@ impl<S: 'static> Widget<S> for Split<S> {
         };
         let grip_at = (at + gap / 2.0 - grip / 2.0).round();
         let grip_size = self.oriented(grip, grip_cross);
-        self.placed = (held / scale, total / scale);
+        self.placed = (held / scale, room / scale);
         self.start = at;
         let node = cx.update_child(children[2], self.grip());
         cx.measure(node, Constraints::tight(grip_size.0, grip_size.1));
@@ -319,12 +382,12 @@ impl<S: 'static> Widget<S> for Split<S> {
     }
 
     fn ground(&self) -> Option<Tone> {
-        self.float.map(|_| Tone::Sheet)
+        self.floats().then_some(Tone::Sheet)
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let (bounds, start) = (cx.bounds, self.start as i32);
-        if self.float.is_some() {
+        if self.floats() {
             let (width, height) = self.oriented(start, i32::MAX);
             let under = Rect::new(
                 bounds.x,
@@ -344,6 +407,20 @@ impl<S: 'static> Widget<S> for Split<S> {
             Axis::Vertical => Rect::new(bounds.x, bounds.y + start, bounds.width, thickness),
         };
         painter.fill_rect(line, cx.theme.palette.outline);
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let Some(float) = &mut self.float else {
+            return Animation::IDLE;
+        };
+        let before = float.lift.value();
+        float.lift.step(seconds);
+        let now = float.lift.value();
+        Animation {
+            change: Change::layout_if(&before, &now) | Change::paint_if(&before, &now),
+            running: !float.lift.is_settled(),
+            ..Animation::IDLE
+        }
     }
 }
 

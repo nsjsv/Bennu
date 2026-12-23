@@ -252,8 +252,12 @@ impl<S: 'static> Tree<S> {
     }
 
     /// 窗口的悬停底走过的 `area` 下一帧要重画。整块在一块玻璃里的画在玻璃上面（[`crate::Widget::scroll_view`]、
-    /// [`Self::clip`]），底下的没变。
+    /// [`Self::clip`]），底下的没变。包着面板边上的控件时伸出面板的那几像素没有画（[`Self::beside_panel`]）。
     pub(crate) fn repaint_glow(&mut self, area: Rect) {
+        let area = match self.floating_panel().map(|panel| self.bounds(panel)) {
+            Some(panel) if area.right() <= panel.right() => area.intersect(panel),
+            _ => area,
+        };
         let above = self
             .readers
             .iter()

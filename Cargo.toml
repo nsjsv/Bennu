@@ -83,12 +83,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# Tondo 逐像素地画，不优化的话测试里一帧要上百毫秒（逐帧核对的测试要跑几分钟）；只给这两个
-# crate 开，依赖库照旧。
+# Tondo 逐像素地画，不优化的话测试里一帧要上百毫秒（逐帧核对的测试要跑几分钟）；只给它开，依赖库照旧。
+# tondo-ui 不开：控件按每个测试里的应用各生成一份，优化一遍要 13 分钟 CPU（编 2 分多钟），测试才快 10 秒。
 [profile.dev.package.tondo]
-opt-level = 2
-
-[profile.dev.package.tondo-ui]
 opt-level = 2
 
 # 本地上手试功能用（`cargo build --profile fast -p app-ui`，产物在 target/fast）：依赖库全速优化、

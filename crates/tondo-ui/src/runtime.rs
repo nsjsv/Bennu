@@ -862,6 +862,10 @@ mod stretch_tests;
 mod gathering_tests;
 
 #[cfg(test)]
+#[path = "sliding_out_tests.rs"]
+mod sliding_out_tests;
+
+#[cfg(test)]
 #[path = "swap_tests.rs"]
 mod swap_tests;
 

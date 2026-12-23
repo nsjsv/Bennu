@@ -132,7 +132,7 @@ pub mod keyboard {
 pub use tree::NodeId;
 pub use units::{fill, share, Align, Axis, Constraints, Edges, Extent, Frame, Length};
 pub use widget::{
-    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, Layer, LayoutCx,
+    newer, AccessCx, Anchor, Animation, Change, Children, Edge, Event, EventCx, Layer, LayoutCx,
     Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
 pub use widgets::button::{button, Button, ButtonStyle};

@@ -14,7 +14,7 @@ use super::press::GLIDE;
 
 use crate::element::Element;
 use crate::units::{Constraints, Extent};
-use crate::widget::{newer, Animation, Change, Children, LayoutCx, Overflow, Widget};
+use crate::widget::{newer, Animation, Change, Children, Edge, LayoutCx, Overflow, Widget};
 
 pub struct Reveal<S: 'static> {
     shown: bool,
@@ -109,7 +109,7 @@ impl<S: 'static> Widget<S> for Reveal<S> {
         // 照样画。
         let (gap, content) = self.span;
         match (self.painted.width as f32) < (gap + content).round() {
-            true => Overflow::Clip,
+            true => Overflow::Cut(Edge::Right),
             false => Overflow::Visible,
         }
     }

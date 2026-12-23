@@ -185,10 +185,33 @@ pub enum Overflow {
     Visible,
     /// 裁到自己的范围里。
     Clip,
+    /// 正从这条边底下滑出来：伸到这条边外面的看不见，另外三边照常画出去。
+    Cut(Edge),
     /// 裁到自己的范围里，而且控件画自己时把整个范围清成一种颜色、盖掉底下所有东西。这样子控件
     /// 一起上下平移时，框架直接挪画布上的像素，只重画新露出来的一条；底下要是还透出别的东西，
     /// 挪过去的像素就错了。
     Scroll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+impl Edge {
+    /// `area` 里没伸到 `bounds` 这条边外面的那一块。
+    pub(crate) fn cut(self, area: Rect, bounds: Rect) -> Rect {
+        let (left, top, right, bottom) = (area.x, area.y, area.right(), area.bottom());
+        match self {
+            Edge::Left => Rect::from_edges(left.max(bounds.x), top, right, bottom),
+            Edge::Top => Rect::from_edges(left, top.max(bounds.y), right, bottom),
+            Edge::Right => Rect::from_edges(left, top, right.min(bounds.right()), bottom),
+            Edge::Bottom => Rect::from_edges(left, top, right, bottom.min(bounds.bottom())),
+        }
+    }
 }
 
 /// 控件看到的输入，坐标是窗口内的物理像素。

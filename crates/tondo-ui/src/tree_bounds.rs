@@ -390,6 +390,7 @@ impl<S: 'static> Tree<S> {
         }
         let inner_clip = match overflow {
             Overflow::Visible => clip,
+            Overflow::Cut(edge) => edge.cut(clip, bounds),
             Overflow::Clip | Overflow::Scroll => {
                 let area = clip.intersect(self.widget(id).clip_area(bounds));
                 if !bounds.contains_rect(area) {
@@ -400,7 +401,7 @@ impl<S: 'static> Tree<S> {
         };
         let scrolling_clip = match overflow {
             Overflow::Scroll => inner_clip.intersect(self.widget(id).scroll_area(bounds)),
-            Overflow::Visible | Overflow::Clip => inner_clip,
+            Overflow::Visible | Overflow::Cut(_) | Overflow::Clip => inner_clip,
         };
         let pattern = self.widget(id).pattern_origin();
         let pattern_before = std::mem::replace(&mut self.node_mut(id).pattern, pattern);

@@ -418,7 +418,7 @@ impl<S: 'static> Tree<S> {
                 laid_over: node.laid_over,
                 own_ground: match widget.overflow() {
                     Overflow::Scroll => self.own_ground(id),
-                    Overflow::Visible | Overflow::Clip => Rect::default(),
+                    Overflow::Visible | Overflow::Cut(_) | Overflow::Clip => Rect::default(),
                 },
                 grounds: shared.grounds,
                 bounds: node.bounds,
@@ -434,6 +434,12 @@ impl<S: 'static> Tree<S> {
             Overflow::Visible => {
                 for child in self.paint_order(id) {
                     self.paint_node(child, painter, shared);
+                }
+            }
+            Overflow::Cut(edge) => {
+                let mut inside = painter.clipped(edge.cut(painter.clip(), node.bounds));
+                for child in self.paint_order(id) {
+                    self.paint_node(child, &mut inside, shared);
                 }
             }
             Overflow::Clip | Overflow::Scroll => {

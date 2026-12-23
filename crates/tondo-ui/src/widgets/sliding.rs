@@ -3,7 +3,7 @@
 
 use crate::element::{hash_key, Element};
 use crate::units::{fill, Axis, Constraints, Extent, Frame};
-use crate::widget::{newer, Change, Children, LayoutCx, Overflow, Widget};
+use crate::widget::{newer, Change, Children, Edge, LayoutCx, Overflow, Widget};
 
 /// 露出来的是哪一头：它从哪条边底下滑出来。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ impl<S: 'static> Widget<S> for Sliding<S> {
         }
     }
 
-    /// 沿着滑的方向，`constraints` 最小是露出来的那么长，最大是整个那么长；不限长是来量里面的本来多大。
+    /// 沿着滑的方向，`constraints` 最小是露出来的那么长，最大是整个那么长；不限长的是整个都露着，里面要多大就多大。
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let content = cx.children()[0];
         if self.shut {
@@ -89,7 +89,11 @@ impl<S: 'static> Widget<S> for Sliding<S> {
         let whole = match self.axis {
             Axis::Horizontal if max.width.is_finite() => Extent::new(max.width, min.height),
             Axis::Vertical if max.height.is_finite() => Extent::new(min.width, max.height),
-            Axis::Horizontal | Axis::Vertical => return cx.measure(content, constraints),
+            Axis::Horizontal | Axis::Vertical => {
+                self.partly = false;
+                cx.place(content, 0.0, 0.0);
+                return cx.measure(content, constraints);
+            }
         };
         let size = cx.measure(content, Constraints { min: whole, max });
         let (shown, hidden) = match self.axis {
@@ -108,11 +112,14 @@ impl<S: 'static> Widget<S> for Sliding<S> {
         shown
     }
 
-    /// 全出来了不裁：里面横着滚的内容能滑到浮着的面板底下去。
+    /// 全出来了不裁：输入框的圈、悬停底画在里面的边上，横着滚的内容能滑到浮着的面板底下去。
     fn overflow(&self) -> Overflow {
-        match self.partly {
-            true => Overflow::Clip,
-            false => Overflow::Visible,
+        match (self.partly, self.axis, self.shows) {
+            (false, ..) => Overflow::Visible,
+            (true, Axis::Horizontal, Shows::Head) => Overflow::Cut(Edge::Right),
+            (true, Axis::Horizontal, Shows::Tail) => Overflow::Cut(Edge::Left),
+            (true, Axis::Vertical, Shows::Head) => Overflow::Cut(Edge::Bottom),
+            (true, Axis::Vertical, Shows::Tail) => Overflow::Cut(Edge::Top),
         }
     }
 }

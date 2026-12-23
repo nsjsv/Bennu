@@ -11,7 +11,7 @@ use tondo::{Spring, SpringParams};
 
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame, Length};
-use crate::widget::{newer, Animation, Change, Children, LayoutCx, Overflow, Widget};
+use crate::widget::{newer, Animation, Change, Children, Edge, LayoutCx, Overflow, Widget};
 
 pub struct Unfold<S: 'static> {
     shown: bool,
@@ -113,8 +113,13 @@ impl<S: 'static> Widget<S> for Unfold<S> {
         }
     }
 
+    /// 撑到底了不裁：输入框的圈、悬停底画在里面的边上。
     fn overflow(&self) -> Overflow {
-        Overflow::Clip
+        let (gap, content) = self.span;
+        match (self.painted.height as f32) < (gap + content).round() {
+            true => Overflow::Cut(Edge::Top),
+            false => Overflow::Visible,
+        }
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

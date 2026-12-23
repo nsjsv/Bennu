@@ -1,9 +1,9 @@
-//! Tondo 画的主窗口：侧栏、工具栏、文件区、状态行。侧栏两种样子：嵌入的是窗口底那一档、贴着窗口左边
-//! 从顶到底，和亮一档的内容区之间不画线；悬浮的是浮在内容区那一档上的圆角卡片，四周留空。
+//! Tondo 画的主窗口：侧栏、工具栏、文件区、状态行。侧栏的两种样子（嵌入、悬浮）见 [`bennu_tondo::rail`]。
 
 use std::time::Duration;
 
-use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
+use bennu_theme::window_controls::WindowControlSide;
+use bennu_tondo::rail::{rail, rail_margin};
 use tondo_ui::{
     column, container, drag_window, fill, gestures, layers, scroll, space, split, swap, toast,
     unfold, Align, Axis, Corner, Edges, Element, Tone, Wheel,
@@ -23,9 +23,7 @@ use crate::model::{
     SplitAxis, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL,
 };
 
-/// 悬浮侧栏离窗口边多远（逻辑像素）。
-const FLOATING_MARGIN: f32 = 8.0;
-/// 侧栏里的项离侧栏两边多远：选中那块不贴着边。
+/// 侧栏里的项离侧栏两边多远（逻辑像素）：选中那块不贴着边。
 const RAIL_INSET: f32 = 10.0;
 const CONTENT_INSET: f32 = 8.0;
 /// 出错提示最多这么多字，长了从中间省略。
@@ -91,26 +89,11 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         window_controls(shell, WindowControlSide::Right),
     );
     let width = browser.sidebar_layout_width();
-    // 悬浮的侧栏四周空着：拖的缝在空白外面，报给状态机的是卡片本身多宽。
-    let (rail, margin) = match browser.user_config().sidebar_style {
-        SidebarStyle::Embedded => (covered(shell, rail(shell), false), 0.0),
-        SidebarStyle::Floating => (
-            container(
-                container(covered(shell, rail(shell), false))
-                    .background(Tone::Raised)
-                    .corner(Corner::Panel)
-                    .border(Tone::Outline, 1.0)
-                    .width(fill())
-                    .height(fill()),
-            )
-            .padding(FLOATING_MARGIN)
-            .background(Tone::Sheet)
-            .width(fill())
-            .height(fill())
-            .into(),
-            FLOATING_MARGIN * 2.0,
-        ),
-    };
+    let style = browser.user_config().sidebar_style;
+    // 悬浮的侧栏四周空着：拖的缝在空白外面，报给状态机的是面板本身多宽。
+    let margin = 2.0 * rail_margin(style);
+    let rail = rail(style, rail_content(shell, HEADER_HEIGHT - margin));
+    let rail = covered(shell, rail, false);
     let sheet = container(sheet)
         .background(Tone::Sheet)
         .width(fill())
@@ -128,8 +111,8 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 侧栏：顶上一条和工具栏一样高（左边的窗口按钮、设置），下面是位置。
-fn rail(shell: &MainShell) -> Element<MainShell> {
+/// 侧栏里：顶上一条 `header_height` 高（左边的窗口按钮、设置），下面是位置。
+fn rail_content(shell: &MainShell, header_height: f32) -> Element<MainShell> {
     let mut header = window_controls(shell, WindowControlSide::Left);
     header.push(space(fill(), 0).into());
     header.push(settings_button(shell));
@@ -144,7 +127,7 @@ fn rail(shell: &MainShell) -> Element<MainShell> {
                     ..Edges::ZERO
                 })
                 .width(fill())
-                .height(HEADER_HEIGHT),
+                .height(header_height),
         ),
         with_task_indicator(
             shell,

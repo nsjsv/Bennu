@@ -68,6 +68,13 @@ fn torn(harness: &Harness<Entry>) -> bool {
         .torn()
 }
 
+/// 看着是同一个颜色：叠好了换上去的和一层层盖上去的，取整会差 1。
+fn same_colour(one: [u8; 4], other: [u8; 4]) -> bool {
+    one.iter()
+        .zip(other)
+        .all(|(one, other)| one.abs_diff(other) <= 1)
+}
+
 #[test]
 fn the_button_is_pulled_out_of_the_field_and_snaps_off_like_jelly() {
     let mut harness = entry("", "");
@@ -90,7 +97,7 @@ fn the_button_is_pulled_out_of_the_field_and_snaps_off_like_jelly() {
             width,
             torn(&harness),
             shown,
-            beside == field,
+            same_colour(beside, field),
             colors.len() > 3,
         ));
     }
@@ -121,9 +128,8 @@ fn the_button_is_pulled_out_of_the_field_and_snaps_off_like_jelly() {
             .all(|frame| frame.2 == 0.0),
         "扯着、弹着的时候自己画，真按钮不露面：{frames:?}"
     );
-    assert_ne!(
-        harness.pixel(12 + narrow + 3, MIDDLE),
-        field,
+    assert!(
+        !same_colour(harness.pixel(12 + narrow + 3, MIDDLE), field),
         "断干净了：框和按钮中间空着"
     );
 }

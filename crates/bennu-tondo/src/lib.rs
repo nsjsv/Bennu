@@ -5,6 +5,7 @@ pub mod entry_looks;
 pub mod entry_parts;
 pub mod pictures;
 pub mod preview_pictures;
+pub mod rail;
 pub mod search_marks;
 pub mod theme;
 pub mod thumbnails;

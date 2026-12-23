@@ -601,7 +601,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 let y = row.y + row.height / 2;
                 painter.fill_rect(
                     Rect::new(row.x + px(8.0), y, row.width - px(16.0), px(1.0).max(1)),
-                    palette.outline.with_alpha(0.5 * alpha),
+                    palette.outline.faded(0.5 * alpha),
                 );
                 continue;
             }

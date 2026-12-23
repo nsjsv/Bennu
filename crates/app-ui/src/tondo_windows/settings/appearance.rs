@@ -221,7 +221,8 @@ impl AppearancePage {
         )
         .min_column(THUMBNAIL.0 + 2.0 * CARD_PADDING)
         .max_columns(SCHEMES_PER_LINE)
-        .gap(10.0);
+        // 侧栏悬浮时四周空着、内容区窄一些：默认大小的窗口里照样排得下四张，换样子时底下的不跳。
+        .gap(4.0);
         let hand_pointer = self.hand_pointer;
         page(
             app,

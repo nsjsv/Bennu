@@ -177,6 +177,23 @@ fn pixel_bounds(shape: &Shape) -> Rect {
     )
 }
 
+/// 形状中间盖满的那一块，和它四周（上、下、左、右）带着圆角、没盖满的边：换掉整块颜色时中间画一遍就够，要按覆盖率
+/// 过渡的只有边上。
+pub(crate) fn full_and_rims(shape: &Shape) -> (Rect, [Rect; 4]) {
+    let outer = pixel_bounds(shape);
+    let top = (shape.top + shape.extent).ceil() as i32;
+    // 两头的圆角挨着时（胶囊）中间没有盖满的一块，上下两条边直接接上。
+    let bottom = ((shape.bottom - shape.extent).floor() as i32).max(top);
+    let (left, right) = (shape.left.ceil() as i32, shape.right.floor() as i32);
+    let rims = [
+        Rect::from_edges(outer.x, outer.y, outer.right(), top),
+        Rect::from_edges(outer.x, bottom, outer.right(), outer.bottom()),
+        Rect::from_edges(outer.x, top, left, bottom),
+        Rect::from_edges(right, top, outer.right(), bottom),
+    ];
+    (Rect::from_edges(left, top, right, bottom), rims)
+}
+
 /// 盖住半径 `radius` 的圆的整像素范围，多留一圈给抗锯齿。
 fn around(center: (f32, f32), radius: f32) -> Rect {
     Rect::from_edges(
@@ -187,10 +204,12 @@ fn around(center: (f32, f32), radius: f32) -> Rect {
     )
 }
 
-/// 这类图元的两条管线：混上去的（预乘透明度的「盖在上面」），和直接换掉的（清空）。
+/// 这类图元的几条管线：混上去的（预乘透明度的「盖在上面」）、直接换掉的（清空）、按盖住多少擦掉的、加上去的。
 pub(crate) struct ShapePipelines {
     pub(crate) blend: wgpu::RenderPipeline,
     pub(crate) replace: wgpu::RenderPipeline,
+    pub(crate) erase: wgpu::RenderPipeline,
+    pub(crate) add: wgpu::RenderPipeline,
     pub(crate) viewport: wgpu::BindGroupLayout,
     /// 折线的点（一帧里的连在一起）。
     pub(crate) points: wgpu::BindGroupLayout,
@@ -280,9 +299,23 @@ impl ShapePipelines {
                 cache: None,
             })
         };
+        let blending = |src_factor, dst_factor| {
+            let component = wgpu::BlendComponent {
+                src_factor,
+                dst_factor,
+                operation: wgpu::BlendOperation::Add,
+            };
+            Some(wgpu::BlendState {
+                color: component,
+                alpha: component,
+            })
+        };
+        use wgpu::BlendFactor::{One, OneMinusSrcAlpha, Zero};
         Self {
             blend: pipeline(Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
             replace: pipeline(None),
+            erase: pipeline(blending(Zero, OneMinusSrcAlpha)),
+            add: pipeline(blending(One, One)),
             viewport,
             points,
         }

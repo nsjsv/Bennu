@@ -1,7 +1,8 @@
 //! 一个选择窗：左边侧栏（顶上写对话框标题，左边的窗口按钮），右边内容区（顶栏、文件区、确认栏）。侧栏和内容区
-//! 之间的缝拖宽侧栏；侧栏悬浮时是浮在内容区那一档上的圆角卡片，和主程序同。
+//! 之间的缝拖宽侧栏；侧栏的两种样子（嵌入、悬浮）见 [`bennu_tondo::rail`]。
 
-use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
+use bennu_theme::window_controls::WindowControlSide;
+use bennu_tondo::rail::{rail, rail_margin};
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
@@ -17,7 +18,6 @@ use crate::picker_session::{PickerSession, SessionMessage};
 const MIN_SIDEBAR: f32 = 140.0;
 const MAX_SIDEBAR: f32 = 360.0;
 const MIN_CONTENT: f32 = 420.0;
-const FLOATING_MARGIN: f32 = 8.0;
 const RAIL_INSET: f32 = 10.0;
 
 pub(super) fn picker_window(
@@ -43,25 +43,13 @@ pub(super) fn picker_window(
     .width(fill())
     .height(fill());
     let sheet = dropped_files(portal, sheet);
-    let (rail, margin) = match shell.daemon.look.sidebar_style {
-        SidebarStyle::Embedded => (rail(shell, portal, session, state), 0.0),
-        SidebarStyle::Floating => (
-            container(
-                container(rail(shell, portal, session, state))
-                    .background(Tone::Raised)
-                    .corner(Corner::Panel)
-                    .border(Tone::Outline, 1.0)
-                    .width(fill())
-                    .height(fill()),
-            )
-            .padding(FLOATING_MARGIN)
-            .background(Tone::Sheet)
-            .width(fill())
-            .height(fill())
-            .into(),
-            FLOATING_MARGIN * 2.0,
-        ),
-    };
+    let style = shell.daemon.look.sidebar_style;
+    let margin = 2.0 * rail_margin(style);
+    let header_height = HEADER_HEIGHT - margin;
+    let rail = rail(
+        style,
+        rail_content(shell, portal, session, state, header_height),
+    );
     split(Axis::Horizontal, rail, sheet)
         .at(session.sidebar_width() + margin)
         .min(MIN_SIDEBAR + margin, MIN_CONTENT)
@@ -74,12 +62,13 @@ pub(super) fn picker_window(
         .into()
 }
 
-/// 侧栏：顶上一条和顶栏一样高（左边的窗口按钮、对话框标题），下面是位置。
-fn rail(
+/// 侧栏里：顶上一条 `header_height` 高（左边的窗口按钮、对话框标题），下面是位置。
+fn rail_content(
     shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
     state: tondo_ui::WindowState,
+    header_height: f32,
 ) -> Element<PortalShell> {
     let mut header = window_controls(shell, WindowControlSide::Left, state);
     header.push(
@@ -112,7 +101,7 @@ fn rail(
                     ..Edges::ZERO
                 })
                 .width(fill())
-                .height(HEADER_HEIGHT),
+                .height(header_height),
         )
         .into(),
         container(sidebar::sidebar(shell, portal, session))

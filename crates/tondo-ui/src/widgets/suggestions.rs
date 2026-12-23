@@ -402,7 +402,7 @@ impl<S: 'static> Widget<S> for SuggestionList<S> {
         painter.fill_rounded_rect(bounds, radius, palette.popover.with_alpha(alpha));
         if let Some(chosen) = self.chosen {
             let row = self.row(chosen, cx.scale).translate(bounds.x, bounds.y);
-            let color = palette.accent_soft.with_alpha(alpha);
+            let color = palette.accent_soft.faded(alpha);
             painter.fill_rounded_rect(row, self.row_radius, color);
         }
         if let Some(look) = self.painted_glow {

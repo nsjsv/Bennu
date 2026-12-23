@@ -62,6 +62,12 @@ pub(crate) enum Command {
         shape: RoundedShape,
         color: Color,
     },
+    /// 圆角矩形里面直接换成这个颜色，不混色；边上没盖满的从原来的过渡到它。整像素对齐的带上矩形和角的覆盖率表。
+    Replace {
+        shape: RoundedShape,
+        mask: Option<(Rect, Arc<CornerMask>)>,
+        color: Color,
+    },
     /// 外框减内框的一圈边。整像素对齐、整像素宽的带上两框的角的覆盖率表（`masks`），按表画，不逐个像素
     /// 算曲线：大圆角的卡片描一圈细线，逐个算的话角里几千个像素各算两遍曲线。
     Stroke {
@@ -163,7 +169,10 @@ impl Step {
     /// 淡下去的一组里这一步能不能直接画在底下的像素上（[`Raster::fade`]）：直接换色的不和底下混，
     /// 套着的一组自己要先画进一层，都得先画进组的那一层。
     pub(crate) fn fades_in_place(&self) -> bool {
-        !matches!(self.command, Command::Clear { .. } | Command::Group { .. })
+        !matches!(
+            self.command,
+            Command::Clear { .. } | Command::Replace { .. } | Command::Group { .. }
+        )
     }
 
     pub(crate) fn paint(&self, raster: &mut Raster) {
@@ -178,6 +187,10 @@ impl Step {
                 rect, mask, color, ..
             } => raster.fill_rounded_rect(*rect, mask, *color),
             Command::Shape { shape, color } => raster.fill_shape(shape, *color),
+            Command::Replace { shape, mask, color } => match mask {
+                Some((rect, mask)) => raster.replace_rounded_rect(*rect, mask, *color),
+                None => raster.replace_shape(shape, *color),
+            },
             Command::Stroke {
                 outer,
                 inner,

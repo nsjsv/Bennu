@@ -23,7 +23,7 @@ impl<A: App> Pane<A> {
             listed: true,
             title: window.title.clone(),
             backdrop: window.backdrop,
-            grounds: super::grounds(window.backdrop, theme),
+            grounds: theme.palette.grounds(window.backdrop),
             tree: Tree::default(),
             size: Size::default(),
             scale: 1.0,
@@ -60,7 +60,8 @@ impl<A: App> Pane<A> {
 
     /// 窗口底、内容那张纸照主题和窗口现在透不透明定下来；变了的整窗重画。
     pub(super) fn refresh_grounds(&mut self, theme: &Theme) {
-        let grounds = super::grounds(self.backdrop.shown(self.window_state), theme);
+        let backdrop = self.backdrop.shown(self.window_state);
+        let grounds = theme.palette.grounds(backdrop);
         self.full_repaint |= grounds != self.grounds;
         self.grounds = grounds;
     }

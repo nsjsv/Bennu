@@ -667,10 +667,7 @@ impl<S: 'static> Widget<S> for NavPill {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        painter.fill_rounded_rect(
-            cx.bounds,
-            cx.px(cx.theme.radius.control),
-            cx.theme.palette.accent_soft,
-        );
+        let radius = cx.px(cx.theme.radius.control);
+        cx.lay(painter, cx.bounds, radius, cx.theme.palette.accent_soft);
     }
 }

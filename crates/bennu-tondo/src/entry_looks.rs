@@ -143,7 +143,7 @@ impl Pictures {
             .center()
             .width(plate_side)
             .height(plate_side)
-            .background(Tone::Raised)
+            .background(Tone::Popover)
             .border(Tone::Outline, 1.0)
             .corner(Corner::Inner);
         let corner = container(plate)

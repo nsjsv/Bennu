@@ -67,10 +67,10 @@ fn badge(badge: QueueIndicatorBadge) -> Option<Element<MainShell>> {
     let (label, background, tone) = match badge {
         QueueIndicatorBadge::Hidden => return None,
         QueueIndicatorBadge::Count(count) => (count.to_string(), Tone::Accent, Tone::OnAccent),
-        QueueIndicatorBadge::Error(1) => ("!".to_owned(), Tone::Danger, Tone::OnAccent),
-        QueueIndicatorBadge::Error(count) => (count.to_string(), Tone::Danger, Tone::OnAccent),
-        QueueIndicatorBadge::Warning => ("!".to_owned(), Tone::AccentSoft, Tone::OnAccentSoft),
-        QueueIndicatorBadge::Paused => ("‖".to_owned(), Tone::High, Tone::Text),
+        QueueIndicatorBadge::Error(1) => ("!".to_owned(), Tone::Danger, Tone::Window),
+        QueueIndicatorBadge::Error(count) => (count.to_string(), Tone::Danger, Tone::Window),
+        QueueIndicatorBadge::Warning => ("!".to_owned(), Tone::Accent, Tone::OnAccent),
+        QueueIndicatorBadge::Paused => ("‖".to_owned(), Tone::Popover, Tone::Text),
     };
     Some(
         container(

@@ -1,44 +1,59 @@
 //! Tondo 画的窗口跟着用户选的配色。默认配色就是 Tondo 自己的深浅两套。别的配色只给了底色、文字色、强调色
-//! 三样：照 Tondo 那套的明暗层次铺开——内容区就是配色的底色，侧栏、浮起来的、悬停的照 Tondo 两层之间差多少明度
-//! 往上下推（色相、彩度跟着底色），次要文字、细线是底色和文字色按 Tondo 的比例混出来的，选中的淡底是底色里混一点
-//! 强调色。这样每套配色都有同样的层次，又一眼认得出是那套配色。
+//! 三样：照 Tondo 那套的明暗层次铺开——内容区就是配色的底色，窗口底、浮起来的照 Tondo 两层之间差多少明度往上下推
+//! （色相、彩度跟着底色），按钮、卡片、边线是文字色淡淡的一层，和 Tondo 那套一样淡。这样每套配色都有同样的层次，
+//! 又一眼认得出是那套配色。
+//!
+//! 窗口是半透明的，后面可能是一片白也可能是一片黑，窗口底跟着变亮变暗。字、强调色在最难看清的那种底上不够清楚时，
+//! 只动明度、不动色相，推到够清楚为止；配色给的够清楚就原样用。
 
-use bennu_theme::{AppearanceMode, ColorSchemePreset, UiColorRoles};
+use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::{label_on, AppearanceMode, ColorSchemePreset, UiColorRoles};
 use file_core::TagColor;
-use tondo::{Color, PointerShape};
-use tondo_ui::{Dot, Palette, Theme};
+use tondo::{Backdrop, Color, PointerShape};
+use tondo_ui::{Corner, Dot, Grounds, Palette, Theme, Tint, HOVER_LAYER};
 
-/// 选中的淡底里混多少强调色：再少就和悬停的那一层分不出。
-const ACCENT_SOFT_DARK: f32 = 0.24;
-const ACCENT_SOFT_LIGHT: f32 = 0.26;
+use crate::rail::rail_margin;
+
+/// 几种字和底的对比度至少多少：正文、次要的字、占位的字；警示、强调色当大字和图形看。
+const TEXT_CONTRAST: f32 = 5.5;
+const MUTED_CONTRAST: f32 = 3.2;
+const FAINT_CONTRAST: f32 = 1.9;
+const MARK_CONTRAST: f32 = 3.0;
+/// 选中的那一项上的字。
+const SELECTED_TEXT_CONTRAST: f32 = 4.5;
+/// 选中的和悬停的至少差多少：一眼分得出。
+const SELECTED_FROM_HOVERED: f32 = 1.25;
 
 /// 用户现在的配色：`roles` 是这套配色按现在的深浅铺开的颜色，`preset` 是选的哪一套。
 pub fn of(
     roles: &UiColorRoles,
     preset: ColorSchemePreset,
+    sidebar: SidebarStyle,
     clickable_pointer: PointerShape,
 ) -> Theme {
-    let dark = roles.mode == AppearanceMode::Dark;
-    let base = Theme {
-        clickable_pointer,
-        ..match dark {
-            true => Theme::dark(),
-            false => Theme::light(),
-        }
+    let mut theme = match roles.mode {
+        AppearanceMode::Dark => Theme::dark(),
+        AppearanceMode::Light => Theme::light(),
     };
+    theme.clickable_pointer = clickable_pointer;
+    // 悬浮的侧栏和窗口的圆角同心：窗口的大出侧栏四周空的那一圈。
+    match sidebar {
+        SidebarStyle::Embedded => {}
+        SidebarStyle::Floating => {
+            theme.radius.window = theme.radius.of(Corner::Popover) + rail_margin(sidebar);
+        }
+    }
     match preset {
-        ColorSchemePreset::Default => base,
+        ColorSchemePreset::Default => {}
         ColorSchemePreset::Claude
         | ColorSchemePreset::Catppuccin
         | ColorSchemePreset::Everforest
         | ColorSchemePreset::Gruvbox
         | ColorSchemePreset::Nord
         | ColorSchemePreset::TokyoNight
-        | ColorSchemePreset::Matugen => Theme {
-            palette: tinted(&base.palette, roles, dark),
-            ..base
-        },
+        | ColorSchemePreset::Matugen => theme.palette = tinted(&theme.palette, roles),
     }
+    theme
 }
 
 /// 设置里「能点的上面显示手形」开没开。
@@ -49,43 +64,119 @@ pub fn clickable_pointer(hand_on_controls: bool) -> PointerShape {
     }
 }
 
-fn tinted(base: &Palette, roles: &UiColorRoles, dark: bool) -> Palette {
+fn tinted(base: &Palette, roles: &UiColorRoles) -> Palette {
     let background = roles.background;
-    let text = roles.on_background;
-    let accent = roles.primary;
+    let ink = roles.on_background;
     let (lightness, chroma, hue) = background.to_oklch();
     let card = base.card.to_oklch().0;
     // 这一层比内容区亮（暗）多少，照样推。
     let layer = |of: Color| Color::oklch(lightness + of.to_oklch().0 - card, chroma, hue);
+    // 文字色离底色近的配色，灰淡得按那么多加浓，这一层才和 Tondo 那套差得一样多。
+    let reach = (base.text.to_oklch().0 - card) / (ink.to_oklch().0 - lightness);
+    let veil = |of: Color| ink.with_alpha(of.a * reach);
+    let surfaces = Palette {
+        window: layer(base.window),
+        card: background,
+        raised: veil(base.raised),
+        high: veil(base.high),
+        outline: veil(base.outline),
+        knob: match roles.mode {
+            AppearanceMode::Dark => veil(base.knob),
+            AppearanceMode::Light => layer(base.knob),
+        },
+        popover: layer(base.popover),
+        code: Tint {
+            lightness: base.code.lightness + lightness - card,
+            ..base.code
+        },
+        ..*base
+    };
+
+    let Grounds {
+        window,
+        sheet,
+        rail,
+    } = surfaces.grounds(Backdrop::Blurred);
+    let behind = [Color::hex(0xffffff), Color::hex(0x000000)];
+    let shown = |ground: Color| behind.map(|behind| behind.over(ground));
+    let [[a, b], [c, d], [e, f]] = [shown(window), shown(rail), shown(sheet)];
+    let everywhere = [a, b, c, d, e, f];
+
     // 在内容区和文字之间的哪儿（按明度），就在配色的底色和文字色之间的哪儿。
     let between = |of: Color| {
         let toward = (of.to_oklch().0 - card) / (base.text.to_oklch().0 - card);
-        background.mix(text, toward)
+        background.mix(ink, toward)
     };
-    let soft = match dark {
-        true => ACCENT_SOFT_DARK,
-        false => ACCENT_SOFT_LIGHT,
-    };
+    let text = readable(ink, &everywhere, TEXT_CONTRAST);
+    let accent = readable(roles.primary, &[e, f], MARK_CONTRAST);
+    // 警示的字也垫在它自己的淡底上（按钮、出错的卡片）。
+    let warned = everywhere.map(|ground| ground.over(base.danger_soft));
+    let danger = readable(base.danger, &warned, MARK_CONTRAST);
+    let accent_soft = selection_layer(accent.mix(text, 0.5), text, &everywhere);
+    let selected = everywhere.map(|ground| ground.over(accent_soft));
     Palette {
-        window: layer(base.window),
-        card: background,
-        raised: layer(base.raised),
-        high: layer(base.high),
-        outline: between(base.outline),
         text,
-        muted: between(base.muted),
-        faint: between(base.faint),
+        muted: readable(between(base.muted), &everywhere, MUTED_CONTRAST),
+        faint: readable(between(base.faint), &everywhere, FAINT_CONTRAST),
         accent,
-        on_accent: roles.on_primary,
-        accent_soft: background.mix(accent, soft),
-        on_accent_soft: text,
-        selection: accent.with_alpha(0.30),
-        knob: layer(base.knob),
-        popover: layer(base.popover),
+        accent_ink: readable(accent, &selected, MARK_CONTRAST),
+        on_accent: label_on(accent),
+        accent_soft,
+        on_accent_soft: readable(text, &selected, SELECTED_TEXT_CONTRAST),
+        danger,
+        selection: accent.with_alpha(base.selection.a),
         inverse: text,
         on_inverse: background,
-        ..*base
+        ..surfaces
     }
+}
+
+/// 在每一种 `grounds` 上都有 `contrast` 那么清楚的 `ink`：不够时只推明度，比底亮的往亮推、比底暗的往暗推。
+fn readable(ink: Color, grounds: &[Color], contrast: f32) -> Color {
+    let reads = |ink: Color| {
+        grounds
+            .iter()
+            .all(|ground| ink.contrast(*ground) >= contrast)
+    };
+    if reads(ink) {
+        return ink;
+    }
+    let (lightness, chroma, hue) = ink.to_oklch();
+    let brightest = grounds
+        .iter()
+        .map(|ground| ground.luminance())
+        .fold(0.0, f32::max);
+    let end = match ink.luminance() > brightest {
+        true => 1.0,
+        false => 0.0,
+    };
+    let pushed = |amount: f32| Color::oklch(lightness + (end - lightness) * amount, chroma, hue);
+    pushed(least(|amount| reads(pushed(amount))))
+}
+
+/// 选中的那一项垫的一层：`tint` 刚好浓到在每一种 `grounds` 上都和悬停的分得出，再浓字就看不清了。
+fn selection_layer(tint: Color, text: Color, grounds: &[Color]) -> Color {
+    let hover = text.with_alpha(HOVER_LAYER);
+    tint.with_alpha(least(|alpha| {
+        grounds.iter().all(|ground| {
+            let selected = ground.over(tint.with_alpha(alpha));
+            selected.contrast(ground.over(hover)) >= SELECTED_FROM_HOVERED
+        })
+    }))
+}
+
+/// 0..=1 里最小的够用的那个数（越大越够，1 一定够）。
+fn least(enough: impl Fn(f32) -> bool) -> f32 {
+    let (mut short, mut wide) = (0.0, 1.0);
+    // 十次以后差不到千分之一，颜色上看不出。
+    for _ in 0..10 {
+        let middle = (short + wide) / 2.0;
+        match enough(middle) {
+            true => wide = middle,
+            false => short = middle,
+        }
+    }
+    wide
 }
 
 /// 标签色的点。
@@ -103,44 +194,129 @@ pub fn tag_dot(color: TagColor) -> Dot {
 
 #[cfg(test)]
 mod tests {
-    use bennu_theme::{AppearanceMode, ApplicationTheme, ColorSchemePreset, ThemeMode};
-    use tondo_ui::Theme;
+    use bennu_theme::window_controls::SidebarStyle;
+    use bennu_theme::{
+        parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, ThemeMode,
+    };
+    use tondo::{Backdrop, Color, PointerShape};
+    use tondo_ui::{Corner, Grounds, Palette, Theme, Tone, HOVER_LAYER};
 
-    use super::tinted;
+    use super::of;
+    use crate::rail::rail_margin;
 
-    /// 每套配色、深浅两样：内容区就是配色的底色；各层比内容区亮（暗）多少和 Tondo 那套一样，层次不乱。
+    /// 每套配色（自动生成的用样例文件）、深浅两样。
+    fn every_scheme() -> Vec<(String, Palette, Color)> {
+        let mut schemes = ApplicationTheme::new(AppearanceMode::Light);
+        let generated = include_str!("../../bennu-theme/test-data/matugen.toml");
+        schemes.replace_matugen(Some(parse_matugen_colors(generated).expect("样例文件")));
+        ColorSchemePreset::ALL
+            .into_iter()
+            .flat_map(|preset| [(preset, ThemeMode::Dark), (preset, ThemeMode::Light)])
+            .map(|(preset, mode)| {
+                let roles = schemes.scheme_roles(mode, preset);
+                let theme = of(
+                    &roles,
+                    preset,
+                    SidebarStyle::Embedded,
+                    PointerShape::Default,
+                );
+                let name = format!("{preset:?} {mode:?}");
+                (name, theme.palette, roles.background)
+            })
+            .collect()
+    }
+
+    /// 透明窗口的窗口底、悬浮的侧栏、内容那张纸，后面分别是一片白、一片黑时露出来的样子。
+    fn every_ground(palette: &Palette) -> [Color; 6] {
+        let Grounds {
+            window,
+            sheet,
+            rail,
+        } = palette.grounds(Backdrop::Blurred);
+        let (white, black) = (Color::hex(0xffffff), Color::hex(0x000000));
+        [
+            white.over(window),
+            white.over(rail),
+            white.over(sheet),
+            black.over(window),
+            black.over(rail),
+            black.over(sheet),
+        ]
+    }
+
+    /// 不管后面是什么，每套配色的字都看得清，选中的和悬停的分得出，按钮、边线不和底混在一起。
     #[test]
-    fn every_scheme_keeps_the_layers_of_the_default_look() {
-        let schemes = ColorSchemePreset::ALL.into_iter().filter(|preset| {
-            !matches!(
-                preset,
-                ColorSchemePreset::Default | ColorSchemePreset::Matugen
-            )
-        });
-        for preset in schemes {
-            for (mode, base) in [
-                (ThemeMode::Dark, Theme::dark()),
-                (ThemeMode::Light, Theme::light()),
-            ] {
-                let roles = ApplicationTheme::new(AppearanceMode::Light).scheme_roles(mode, preset);
-                let palette = tinted(&base.palette, &roles, mode == ThemeMode::Dark);
-                let background = roles.background;
-                assert_eq!(palette.card, background, "{preset:?} {mode:?}");
-                let step =
-                    |of: tondo::Color, card: tondo::Color| of.to_oklch().0 - card.to_oklch().0;
-                for (ours, theirs) in [
-                    (palette.window, base.palette.window),
-                    (palette.raised, base.palette.raised),
-                    (palette.high, base.palette.high),
+    fn every_scheme_reads_well_whatever_is_behind_the_window() {
+        for (name, palette, _) in every_scheme() {
+            for ground in every_ground(&palette) {
+                let on_ground = |ink: Color| ink.contrast(ground);
+                let selected = ground.over(palette.accent_soft);
+                let hovered = ground.over(palette.state_layer(HOVER_LAYER));
+                let warned = ground.over(palette.danger_soft);
+                for (what, got, least) in [
+                    ("正文", on_ground(palette.text), 5.45),
+                    ("次要的字", on_ground(palette.muted), 3.15),
+                    ("占位的字", on_ground(palette.faint), 1.85),
+                    ("警示的字", palette.danger.contrast(warned), 2.95),
+                    ("选中的和悬停的", selected.contrast(hovered), 1.24),
+                    ("选中的字", palette.on_accent_soft.contrast(selected), 4.45),
+                    ("选中的图标", palette.accent_ink.contrast(selected), 2.95),
+                    ("按钮", on_ground(ground.over(palette.high)), 1.12),
+                    ("边线", on_ground(ground.over(palette.outline)), 1.5),
                 ] {
-                    let (ours, theirs) =
-                        (step(ours, palette.card), step(theirs, base.palette.card));
-                    assert!(
-                        (ours - theirs).abs() < 0.01,
-                        "{preset:?} {mode:?}: {ours} {theirs}"
-                    );
+                    assert!(got >= least, "{name} {ground:?}：{what}只有 {got:.2}");
                 }
             }
+            let label = palette.on_accent.contrast(palette.accent);
+            assert!(label >= 3.0, "{name}：强调色上的字只有 {label:.2}");
         }
+    }
+
+    /// 内容区就是配色的底色；窗口底、灰的几层和内容区差多少跟 Tondo 那套一样，层次不乱。
+    #[test]
+    fn every_scheme_keeps_the_layers_of_the_default_look() {
+        for (name, palette, background) in every_scheme() {
+            let dark = palette.text.luminance() > palette.card.luminance();
+            let base = match dark {
+                true => Theme::dark().palette,
+                false => Theme::light().palette,
+            };
+            if name.starts_with("Default") {
+                assert_eq!(palette, base);
+                continue;
+            }
+            assert_eq!(palette.card, background, "{name}");
+            for layer in [Tone::Window, Tone::Raised, Tone::High] {
+                let step = |of: &Palette| {
+                    let laid = of.card.over(of.tone(layer));
+                    laid.to_oklch().0 - of.card.to_oklch().0
+                };
+                let (ours, theirs) = (step(&palette), step(&base));
+                assert!(
+                    (ours - theirs).abs() < 0.015,
+                    "{name} {layer:?}：{ours} {theirs}"
+                );
+            }
+        }
+    }
+
+    /// 悬浮的侧栏和窗口的圆角同心：窗口的圆角正好大出侧栏四周空的那一圈；嵌入的窗口圆角不变。
+    #[test]
+    fn a_floating_rail_shares_its_corner_centre_with_the_window() {
+        let roles = ApplicationTheme::new(AppearanceMode::Light)
+            .scheme_roles(ThemeMode::Light, ColorSchemePreset::Default);
+        let window_radius = |sidebar| {
+            let preset = ColorSchemePreset::Default;
+            of(&roles, preset, sidebar, PointerShape::Default)
+                .radius
+                .window
+        };
+        let floating = SidebarStyle::Floating;
+        let panel = Theme::light().radius.of(Corner::Popover);
+        assert_eq!(window_radius(floating), panel + rail_margin(floating));
+        assert_eq!(
+            window_radius(SidebarStyle::Embedded),
+            Theme::light().radius.window
+        );
     }
 }

@@ -327,7 +327,7 @@ impl<S: 'static> Widget<S> for Strip<S> {
         let bounds = cx.bounds;
         let thickness = cx.px(LINE).round() as i32;
         let shown = self.lines_shown.value() as f32;
-        let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA * shown);
+        let color = cx.theme.palette.outline.faded(RULE_ALPHA * shown);
         for (left, width) in &self.spans[..self.lines(self.spans.len())] {
             let x = bounds.x + (left + width - self.offset).round() as i32;
             painter.fill_rect(Rect::new(x, bounds.y, thickness, self.height as i32), color);

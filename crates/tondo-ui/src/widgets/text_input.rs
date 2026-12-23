@@ -525,7 +525,7 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         painter.fill_rounded_rect(
             bounds,
             radius,
-            palette.high.over(palette.state_layer(0.03 * hover)),
+            palette.state_layer(0.03 * hover).laid_on(palette.high),
         );
         let flash = motion.flash_alpha();
         if flash > 0.0 {

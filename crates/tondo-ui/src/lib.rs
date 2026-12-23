@@ -100,7 +100,7 @@ mod widgets {
 }
 
 pub use element::{Element, Key};
-pub use glow::{Parking, Spot};
+pub use glow::{Parking, Spot, HOVER_LAYER};
 pub use handle::Handle;
 pub use labels::Labels;
 pub use markdown::{markdown, marked_markdown};
@@ -109,7 +109,7 @@ pub use scaled_picture::{ScaledPicture, WHOLE};
 pub use selection::Selection;
 pub use subscription::Subscription;
 pub use task::Task;
-pub use theme::{Corner, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
+pub use theme::{Corner, Grounds, Palette, Radii, TextSize, TextSizes, Theme, Tint, Tone};
 pub use tondo::accesskit;
 pub use tondo::{
     Activation, ClipboardWrite, DragOrigin, Parent, PointerShape, PopupSide, Rendering,

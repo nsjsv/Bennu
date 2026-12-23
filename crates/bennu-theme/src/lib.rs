@@ -78,6 +78,7 @@ impl ThemeMode {
 
 pub use catalog::ColorSchemePreset;
 pub use matugen::{parse_matugen_colors, read_matugen_colors_file, MatugenColors};
+pub use scheme::label_on;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiColorRoles {

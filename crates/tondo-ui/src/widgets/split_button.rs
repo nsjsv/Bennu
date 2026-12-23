@@ -163,12 +163,13 @@ impl<S: 'static> SplitButton<S> {
         let (edge, right) = (bounds.x as f32, bounds.right() as f32);
         let middle = bounds.y as f32 + bounds.height as f32 / 2.0;
         let (left, piece, neck) = (edge + unit(left), unit(piece), unit(neck));
-        let color = cx.theme.palette.high;
+        // 和框叠着的地方也是这一块料，不更深：连着垫的底一起换上去，不是再盖一层。
+        let color = cx.theme.palette.high.laid_on(cx.ground);
         // 右头一直是整个的圆角：窄得放不下两边的圆角时（刚开始扯、快吞完）往框里多画一点（在框上、同一个颜色，
         // 伸进去的那截按 `reach` 裁到框的圆角那么远，碰不到字），看着是框的尾巴圆圆地伸出去、缩回来。
         let round = radius.min(piece / 2.0).max(0.0);
         let body = left.min(right - 2.0 * round);
-        painter.fill_rounded_edges(
+        painter.replace_rounded_edges(
             [body, middle - piece / 2.0, right, middle + piece / 2.0],
             round,
             color,
@@ -177,7 +178,7 @@ impl<S: 'static> SplitButton<S> {
             // 不伸过这块右头的圆角：原来伸到 `left + radius`，快吞完时这块比圆角还窄，方头露在外面（用户：「按钮
             // 消失的时候不会圆角」）。
             let reach = (left + round).min(right - round);
-            painter.fill_rounded_edges(
+            painter.replace_rounded_edges(
                 [
                     edge - radius,
                     middle - neck / 2.0,

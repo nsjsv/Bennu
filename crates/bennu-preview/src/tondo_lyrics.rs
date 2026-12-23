@@ -65,7 +65,7 @@ fn synced<H: PreviewHost>(
             // 当前句加粗、强调色，别的句子淡一些。
             let words = if now {
                 rich_paragraph([span(line.text.clone()).weight(FontWeight::Bold)])
-                    .tone(Tone::Accent)
+                    .tone(Tone::AccentInk)
             } else {
                 paragraph(line.text.clone()).tone(Tone::Muted)
             }

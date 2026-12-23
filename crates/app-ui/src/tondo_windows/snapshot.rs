@@ -1,6 +1,8 @@
 //! 主窗口每次 `update` 完从自己的状态里取一份，克隆过去（界面线程拿不到主窗口的状态）。开着的窗口才有自己那一份，
 //! 一个都没开时没有快照（也不取深浅这些共用的）；和上一份一样就不交，界面线程不醒。
 
+use bennu_theme::window_controls::SidebarStyle;
+
 use super::app::SideWindow;
 use super::local_send::LocalSendSnapshot;
 use super::properties::PropertiesSnapshot;
@@ -24,6 +26,7 @@ pub(crate) struct WindowsSnapshot {
     pub(super) parent: Option<tondo::Parent>,
     /// 关闭按钮放哪边：各窗口顶上的关闭跟着「窗口控制」放。
     pub(super) close_side: WindowControlSide,
+    pub(super) sidebar_style: SidebarStyle,
     pub(super) settings: Option<SettingsSnapshot>,
     pub(super) properties: Option<PropertiesSnapshot>,
     pub(super) local_send: Option<LocalSendSnapshot>,
@@ -58,6 +61,7 @@ impl WindowsSnapshot {
                 .window_controls
                 .placement(WindowControlKind::Close)
                 .side(),
+            sidebar_style: browser.user_config().sidebar_style,
             settings,
             properties,
             local_send,

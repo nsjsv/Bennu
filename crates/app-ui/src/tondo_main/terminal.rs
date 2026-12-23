@@ -180,7 +180,7 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
                 .height(TAB_STRIP_HEIGHT - 6.0);
             let tab = container(label).corner(Corner::Control).width(fill());
             let tab = match active {
-                true => tab.background(Tone::Raised),
+                true => tab.background(Tone::High),
                 false => tab,
             };
             Element::from(tab).key(id)

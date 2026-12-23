@@ -17,7 +17,7 @@ use tondo::{Painter, PointerShape, Rect, Spring, SpringParams};
 use super::motion::{key_at, Rearrangement};
 use super::List;
 use crate::element::{hash_key, Element};
-use crate::glow::LAYER;
+use crate::glow::HOVER_LAYER;
 use crate::selection::Selection;
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent};
@@ -295,9 +295,10 @@ impl Glows {
 
     /// 现在各块的样子：（key、内容里的范围、浓淡、是不是悬停那块）。
     fn looks(&self, unit: (f64, f64)) -> Vec<(u64, Rect, u8, Shade)> {
-        self.blocks
+        // 淡出中的垫在最下面：选中的底是换上去的（[`PaintCx::lay`]），盖在上面会把下面实的那块挖淡。
+        self.leaving
             .iter()
-            .chain(&self.leaving)
+            .chain(&self.blocks)
             .map(|block| {
                 let (rect, alpha) = block.look(unit);
                 (block.key, rect, alpha, Shade::Selected)
@@ -804,14 +805,11 @@ impl<S: 'static> Widget<S> for Glow {
         rect.height -= 2 * above as i32;
         let alpha = f32::from(self.alpha) / 255.0;
         let radius = cx.px(cx.theme.radius.row);
-        let soft = palette
-            .accent_soft
-            .with_alpha(palette.accent_soft.a * alpha);
         match self.shade {
             Shade::Hover => {
-                painter.fill_rounded_rect(rect, radius, palette.state_layer(LAYER * alpha))
+                painter.fill_rounded_rect(rect, radius, palette.state_layer(HOVER_LAYER * alpha))
             }
-            Shade::Selected => painter.fill_rounded_rect(rect, radius, soft),
+            Shade::Selected => cx.lay(painter, rect, radius, palette.accent_soft.faded(alpha)),
             Shade::Drop => paint_drop_target(painter, cx, rect, radius, alpha),
         }
     }
@@ -828,10 +826,7 @@ pub(crate) fn paint_drop_target(
     alpha: f32,
 ) {
     let palette = &cx.theme.palette;
-    let soft = palette
-        .accent_soft
-        .with_alpha(palette.accent_soft.a * alpha);
-    painter.fill_rounded_rect(rect, radius, soft);
-    let edge = palette.accent.with_alpha(palette.accent.a * alpha);
+    painter.fill_rounded_rect(rect, radius, palette.accent_soft.faded(alpha));
+    let edge = palette.accent.faded(alpha);
     painter.stroke_rounded_rect(rect, radius, cx.px(DROP_EDGE), edge);
 }

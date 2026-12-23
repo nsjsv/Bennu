@@ -181,10 +181,10 @@ impl UiColorRoles {
 /// 把 `color` 一点点往 `toward` 靠（保持色相），直到在每个 `surfaces` 上都有 `min_contrast`。
 /// 强调色对底色不够 3:1 时（例如 Everforest 浅色的绿）也靠它往文字色调。
 fn readable_on(color: Color, toward: Color, surfaces: &[Color], min_contrast: f32) -> Color {
-    let readable = |candidate| {
+    let readable = |candidate: Color| {
         surfaces
             .iter()
-            .all(|surface| contrast_ratio(candidate, *surface) >= min_contrast)
+            .all(|surface| candidate.contrast(*surface) >= min_contrast)
     };
     let mut adjusted = color;
     let mut amount = 0.0;
@@ -205,8 +205,8 @@ fn extreme_text(mode: AppearanceMode) -> Color {
 
 /// 放在实色（强调色按钮、开关圆点、状态色徽标）上的字：优先白色，饱和的强调色上白字
 /// 最干净；白色不到 3:1 时（浅黄、浅绿、默认配色深色下的白色强调）才用黑色。
-fn label_on(fill: Color) -> Color {
-    if contrast_ratio(WHITE, fill) >= MIN_LABEL_CONTRAST {
+pub fn label_on(fill: Color) -> Color {
+    if WHITE.contrast(fill) >= MIN_LABEL_CONTRAST {
         WHITE
     } else {
         BLACK
@@ -227,20 +227,6 @@ pub(super) fn mix(from: Color, to: Color, amount: f32) -> Color {
         b: from.b + (to.b - from.b) * amount,
     }
     .to_color()
-}
-
-/// WCAG 2 对比度（1..=21）。
-pub(crate) fn contrast_ratio(first: Color, second: Color) -> f32 {
-    let (lighter, darker) = {
-        let first = relative_luminance(first);
-        let second = relative_luminance(second);
-        (first.max(second), first.min(second))
-    };
-    (lighter + 0.05) / (darker + 0.05)
-}
-
-fn relative_luminance(color: Color) -> f32 {
-    0.2126 * to_linear(color.r) + 0.7152 * to_linear(color.g) + 0.0722 * to_linear(color.b)
 }
 
 fn to_linear(channel: f32) -> f32 {
@@ -316,18 +302,12 @@ mod tests {
     }
 
     #[test]
-    fn contrast_matches_the_wcag_reference_values() {
-        assert!((contrast_ratio(WHITE, BLACK) - 21.0).abs() < 0.01);
-        assert!((contrast_ratio(rgb(0x777777), WHITE) - 4.48).abs() < 0.02);
-    }
-
-    #[test]
     fn a_faint_accent_is_pulled_toward_the_text_until_it_reads_on_the_background() {
         let background = rgb(0xfdf6e3);
         let faint = rgb(0xd5e0a0);
         let text = rgb(0x5c6a72);
         let readable = readable_on(faint, text, &[background], MIN_ACCENT_CONTRAST);
-        assert!(contrast_ratio(readable, background) >= MIN_ACCENT_CONTRAST);
+        assert!(readable.contrast(background) >= MIN_ACCENT_CONTRAST);
         let already_fine = rgb(0x3584e4);
         assert_eq!(
             readable_on(already_fine, text, &[rgb(0xfafafb)], MIN_ACCENT_CONTRAST),

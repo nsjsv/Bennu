@@ -318,6 +318,24 @@ impl Painter<'_> {
         );
     }
 
+    /// 圆角矩形（边可以落在小数像素上，`edges` 是左、上、右、下）里面直接换成 `color`，不和原来的像素混：半透明的底
+    /// 上再放一块圆角的、更透的底，或者几块同色的叠在一起不越叠越实。
+    pub fn replace_rounded_edges(&mut self, edges: [f32; 4], radius: f32, color: Color) {
+        let [left, top, right, bottom] = edges;
+        let shape = RoundedShape::from_edges(left, top, right, bottom, radius);
+        let mask = whole_pixels(edges).map(|rect| (rect, self.caches.corners.mask_for(&shape)));
+        self.record(
+            shape.pixel_bounds(),
+            Command::Replace { shape, mask, color },
+        );
+    }
+
+    /// 同 [`Self::replace_rounded_edges`]，整像素对齐的。
+    pub fn replace_rounded_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        let edges = [rect.x, rect.y, rect.right(), rect.bottom()].map(|edge| edge as f32);
+        self.replace_rounded_edges(edges, radius, color);
+    }
+
     fn fill_shape(&mut self, shape: RoundedShape, color: Color) {
         if color.a > 0.0 {
             self.record(shape.pixel_bounds(), Command::Shape { shape, color });

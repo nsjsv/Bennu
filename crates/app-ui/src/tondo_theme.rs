@@ -12,6 +12,7 @@ pub(crate) fn of(browser: &FileBrowser) -> tondo_ui::Theme {
     bennu_tondo::theme::of(
         &roles,
         config.color_scheme,
+        config.sidebar_style,
         clickable_pointer(config.hand_pointer_on_controls),
     )
 }

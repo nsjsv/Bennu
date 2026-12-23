@@ -145,14 +145,10 @@ impl<S: 'static> Widget<S> for Button<S> {
         let palette = &cx.theme.palette;
         let enabled = self.on_press.is_some();
         let (fill, ink, layer) = match (self.style, enabled) {
-            (_, false) => (
-                palette.high.with_alpha(0.55),
-                palette.faint,
-                Color::TRANSPARENT,
-            ),
+            (_, false) => (palette.high.faded(0.55), palette.faint, Color::TRANSPARENT),
             (ButtonStyle::Primary, true) => (palette.accent, palette.on_accent, palette.on_accent),
             (ButtonStyle::Tonal, true) => (palette.high, palette.text, palette.text),
-            (ButtonStyle::Plain, true) => (Color::TRANSPARENT, palette.accent, palette.accent),
+            (ButtonStyle::Plain, true) => (Color::TRANSPARENT, palette.accent_ink, palette.accent),
             (ButtonStyle::Danger, true) => (palette.danger_soft, palette.danger, palette.danger),
         };
         let rect = cx.bounds;

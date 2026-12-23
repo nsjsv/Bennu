@@ -11,7 +11,7 @@ use crate::frame::{Frame, Pass, Sheet, Work};
 use crate::images::Images;
 use crate::layers::{place_groups, shown, Layers, Placed};
 use crate::present::PresentPipelines;
-use crate::shapes::{ShapeInstance, ShapePipelines};
+use crate::shapes::{full_and_rims, ShapeInstance, ShapePipelines};
 use crate::sprites::{SpriteInstance, SpritePipeline};
 use crate::videos::{VideoPipeline, Videos};
 
@@ -152,6 +152,17 @@ impl Renderer {
                 }
                 Some(Primitive::Shape { shape, color }) => {
                     frame.shape(Pass::Blend, ShapeInstance::shape(&shape, clip, color));
+                }
+                Some(Primitive::Replace { shape, color }) => {
+                    let (full, rims) = full_and_rims(&shape);
+                    frame.shape(Pass::Clear, ShapeInstance::fill(full, clip, color));
+                    let whole = Color::rgba(0.0, 0.0, 0.0, 1.0);
+                    for (pass, color) in [(Pass::Erase, whole), (Pass::Add, color)] {
+                        for rim in rims {
+                            let instance = ShapeInstance::shape(&shape, clip.intersect(rim), color);
+                            frame.shape(pass, instance);
+                        }
+                    }
                 }
                 Some(Primitive::Stroke {
                     outer,
@@ -443,6 +454,8 @@ impl Renderer {
                 let (pipeline, group, instances) = match batch.pass {
                     Pass::Clear => (&self.shapes.replace, &buffers.points_group, &buffers.shapes),
                     Pass::Blend => (&self.shapes.blend, &buffers.points_group, &buffers.shapes),
+                    Pass::Erase => (&self.shapes.erase, &buffers.points_group, &buffers.shapes),
+                    Pass::Add => (&self.shapes.add, &buffers.points_group, &buffers.shapes),
                     Pass::Atlas(sheet) => (
                         &self.sprites.pipeline,
                         &self.atlases[sheet as usize].group,

@@ -88,6 +88,41 @@ impl Color {
         self.mix(overlay.with_alpha(1.0), overlay.a)
     }
 
+    /// 把 `self` 这一层叠在 `ground` 上得到的一个颜色，两样都可以半透明：盖在 `ground` 后面的东西上，和先盖
+    /// `ground` 再盖 `self` 一样。
+    pub fn laid_on(self, ground: Color) -> Color {
+        let below = ground.a * (1.0 - self.a);
+        let alpha = self.a + below;
+        if alpha <= 0.0 {
+            return Color::TRANSPARENT;
+        }
+        let channel = |layer: f32, ground: f32| (layer * self.a + ground * below) / alpha;
+        Color::rgba(
+            channel(self.r, ground.r),
+            channel(self.g, ground.g),
+            channel(self.b, ground.b),
+            alpha,
+        )
+    }
+
+    /// 淡到原来的 `opacity`（0..=1）：自己本来就半透明的接着往下淡。
+    pub const fn faded(self, opacity: f32) -> Color {
+        self.with_alpha(self.a * opacity)
+    }
+
+    /// 相对亮度（无障碍标准的算法，0 纯黑、1 纯白），不看透明度。
+    pub fn luminance(self) -> f32 {
+        0.2126 * srgb_to_linear(self.r)
+            + 0.7152 * srgb_to_linear(self.g)
+            + 0.0722 * srgb_to_linear(self.b)
+    }
+
+    /// 两种不透明颜色的对比度（1..=21）：相对亮度大的加 0.05 比小的加 0.05（无障碍标准的算法）。
+    pub fn contrast(self, other: Color) -> f32 {
+        let (one, other) = (self.luminance(), other.luminance());
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
     /// 预乘后的一个像素（字节顺序见 [`crate::Canvas`]），透明度再乘上 `coverage`（抗锯齿覆盖率）。
     pub(crate) fn premultiplied(self, coverage: f32) -> [u8; 4] {
         let alpha = (self.a * coverage).clamp(0.0, 1.0);
@@ -146,6 +181,31 @@ mod tests {
             assert!((c - chroma).abs() < 2e-3, "{c} {chroma}");
             assert!((h - hue).abs() < 1.0, "{h} {hue}");
         }
+    }
+
+    /// 几层半透明的先叠成一层再盖，和一层层盖上去一样。
+    #[test]
+    fn layers_laid_together_cover_like_laying_them_one_by_one() {
+        let ground = Color::hex(0x336699).with_alpha(0.8);
+        let layer = Color::hex(0xffcc00).with_alpha(0.3);
+        for behind in [Color::hex(0x000000), Color::hex(0xffffff)] {
+            let together = behind.over(layer.laid_on(ground));
+            let one_by_one = behind.over(ground).over(layer);
+            for (got, wanted) in [
+                (together.r, one_by_one.r),
+                (together.g, one_by_one.g),
+                (together.b, one_by_one.b),
+            ] {
+                assert!((got - wanted).abs() < 1e-5, "{got} {wanted}");
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_matches_the_reference_values() {
+        let (white, black) = (Color::hex(0xffffff), Color::hex(0x000000));
+        assert!((white.contrast(black) - 21.0).abs() < 0.01);
+        assert!((Color::hex(0x777777).contrast(white) - 4.48).abs() < 0.02);
     }
 
     #[test]

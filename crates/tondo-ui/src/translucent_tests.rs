@@ -3,11 +3,10 @@
 
 use tondo::{Backdrop, Color, InputEvent, WindowState};
 
-use super::{grounds, harness::Harness};
-use crate::theme::contrast;
+use super::harness::Harness;
 use crate::{
-    column, container, dialog, fill, row, scroll, space, swap, text, App, Element, Theme, Tone,
-    Window, WindowId, MAIN_WINDOW,
+    column, container, dialog, fill, row, scroll, space, swap, text, App, Corner, Element, Grounds,
+    Palette, Theme, Tone, Window, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 400;
@@ -118,21 +117,89 @@ fn content_fading_in_leaves_the_sheet_as_see_through_as_before() {
     assert!(frames > 3, "没有淡入");
 }
 
-/// 后面是最亮的白、最暗的黑时，窗口底和纸上的字也看得清：正文 4.5:1，次要的字 3:1。
+/// 后面是最亮的白、最暗的黑时，窗口底、纸、悬浮的侧栏上的字也看得清：正文 4.5:1，次要的字 3:1。
 #[test]
 fn text_reads_well_whatever_is_behind_the_window() {
     for theme in [Theme::dark(), Theme::light()] {
-        let (window, sheet) = grounds(Backdrop::Blurred, &theme);
-        for behind in [Color::hex(0xffffff), Color::hex(0x000000)] {
-            for ground in [window, sheet] {
-                let back = behind.over(ground);
-                let palette = &theme.palette;
-                let (text, muted) = (contrast(palette.text, back), contrast(palette.muted, back));
-                assert!(
-                    text >= 4.5 && muted >= 3.0,
-                    "{back:?}：正文 {text:.2}，次要的字 {muted:.2}"
-                );
-            }
+        let palette = &theme.palette;
+        for back in grounds_over_anything(palette) {
+            let (text, muted) = (palette.text.contrast(back), palette.muted.contrast(back));
+            assert!(
+                text >= 4.5 && muted >= 3.0,
+                "{back:?}：正文 {text:.2}，次要的字 {muted:.2}"
+            );
         }
     }
+}
+
+/// 透明窗口的几种底，后面分别是最亮的白、最暗的黑时露出来的样子。
+fn grounds_over_anything(palette: &Palette) -> [Color; 6] {
+    let Grounds {
+        window,
+        sheet,
+        rail,
+    } = palette.grounds(Backdrop::Blurred);
+    let (white, black) = (Color::hex(0xffffff), Color::hex(0x000000));
+    [
+        white.over(window),
+        white.over(sheet),
+        white.over(rail),
+        black.over(window),
+        black.over(sheet),
+        black.over(rail),
+    ]
+}
+
+/// 后面是什么颜色，选中的和悬停的都一眼分得出（实色的淡底在白的前面和深色窗口底是同一个颜色），按钮的灰底也不和
+/// 底混在一起；选中的字看得清。
+#[test]
+fn selection_and_controls_stand_out_whatever_is_behind_the_window() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let palette = &theme.palette;
+        for back in grounds_over_anything(palette) {
+            let hovered = back.over(palette.state_layer(crate::glow::HOVER_LAYER));
+            let selected = back.over(palette.accent_soft);
+            let apart = selected.contrast(hovered);
+            let button = back.over(palette.high).contrast(back);
+            let read = palette.on_accent_soft.contrast(selected);
+            let mark = palette.accent_ink.contrast(selected);
+            assert!(apart >= 1.2, "{back:?}：选中和悬停只差 {apart:.2}");
+            assert!(button >= 1.12, "{back:?}：按钮和底只差 {button:.2}");
+            assert!(read >= 4.5 && mark >= 3.0, "{back:?}：{read:.2} {mark:.2}");
+        }
+    }
+}
+
+/// 悬浮的侧栏比四周的纸透，圆角外面还是纸；垫在它上面的滚动区清成的是它，不是纸。
+#[test]
+fn a_floating_rail_is_more_see_through_than_the_sheet_it_floats_on() {
+    struct Rail;
+    impl App for Rail {
+        fn windows(&self) -> Vec<Window> {
+            vec![Window::new(MAIN_WINDOW, "").backdrop(Backdrop::Blurred)]
+        }
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let rail = container(scroll(column![text("侧栏")]).height(fill()))
+                .background(Tone::Rail)
+                .corner(Corner::Panel)
+                .padding(10.0)
+                .shadow(8.0)
+                .width(fill())
+                .height(fill());
+            container(rail)
+                .padding(8.0)
+                .background(Tone::Sheet)
+                .width(fill())
+                .height(fill())
+                .into()
+        }
+    }
+    let mut harness = Harness::new(Rail, WIDTH, HEIGHT);
+    harness.settle();
+    let alpha = |x: i32, y: i32| harness.pixel(x, y)[3];
+    let (inside, corner) = (alpha(200, 200), alpha(8, 8));
+    assert!(
+        inside < corner && corner < 255,
+        "里面 {inside}，角外 {corner}"
+    );
 }

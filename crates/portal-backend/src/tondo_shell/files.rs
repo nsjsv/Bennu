@@ -257,7 +257,16 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
     }
 }
 
-/// 一行的一格：名字那一格是图标和名字，别的格是这一列的值。选不了的（选文件夹时的文件）字淡下去。
+/// 名字的颜色：选中的垫着淡底，用那上面看得清的；选不了的（选文件夹时的文件）淡下去。
+fn name_tone(session: &PickerSession, entry: &DirectoryEntry) -> Tone {
+    match session.entry_selected(entry.path()) {
+        true => Tone::OnAccentSoft,
+        false if session.entry_dimmed(entry) => Tone::Faint,
+        false => Tone::Text,
+    }
+}
+
+/// 一行的一格：名字那一格是图标和名字，别的格是这一列的值。
 fn cell(
     shell: &PortalShell,
     portal: window::Id,
@@ -265,10 +274,6 @@ fn cell(
     entry: &DirectoryEntry,
     column: ListColumn,
 ) -> Element<PortalShell> {
-    let tone = match session.entry_dimmed(entry) {
-        true => Tone::Faint,
-        false => Tone::Text,
-    };
     let metadata = entry.metadata();
     let known = metadata.filesystem_availability == DirectoryMetadataAvailability::Complete;
     let value = |value: String| {
@@ -276,12 +281,16 @@ fn cell(
             (),
             entry,
             EntryPart::Column(column as usize),
-            text(value).tone(Tone::Muted),
+            text(value).tone(match session.entry_selected(entry.path()) {
+                true => Tone::OnAccentSoft,
+                false => Tone::Muted,
+            }),
         )
     };
     match column {
         ListColumn::Name => {
             let part = |part, content| entry_part((), entry, part, content);
+            let tone = name_tone(session, entry);
             let name = super::editing::entry_name(shell, portal, session, entry, tone);
             let mut parts = vec![
                 part(EntryPart::Icon, entry_icon(shell, session, entry, ROW_ICON)),
@@ -329,13 +338,9 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 return tondo_ui::space(0, 0).into();
             };
             let entry = &session.rows()[index].entry;
-            let tone = match session.entry_dimmed(entry) {
-                true => Tone::Faint,
-                false => Tone::Text,
-            };
             let name = text(entry.name().to_string_lossy().into_owned())
                 .size(TextSize::Caption)
-                .tone(tone);
+                .tone(name_tone(session, entry));
             column![
                 grid_icon(shell, session, entry),
                 entry_part((), entry, EntryPart::Name, name),

@@ -21,6 +21,9 @@ pub(crate) enum Sheet {
 pub(crate) enum Pass {
     Clear,
     Blend,
+    /// 换掉一块的边上分两步：先按覆盖率把原来的擦掉，再把新的按覆盖率加上去。
+    Erase,
+    Add,
     Atlas(Sheet),
     /// 图片在哪张纹理上。
     Image(Home),

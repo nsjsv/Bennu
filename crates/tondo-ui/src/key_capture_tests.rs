@@ -70,7 +70,8 @@ fn key(harness: &mut Harness<Keys>, key: Key) {
 fn pressing_a_key_starts_recording_in_place_and_turns_it_to_the_accent() {
     let mut harness = keys(None);
     let palette = harness.runtime.common.shared.theme.palette;
-    assert_eq!(fill(&harness), opaque(palette.high), "平常和普通按钮一样");
+    let plain = harness.on_window(palette.high);
+    assert_eq!(fill(&harness), plain, "平常和普通按钮一样");
     let ids = harness
         .tree()
         .collect(|widget| widget.as_any().is::<KeyCapture<Keys>>());
@@ -86,7 +87,7 @@ fn pressing_a_key_starts_recording_in_place_and_turns_it_to_the_accent() {
     assert!(
         fills
             .iter()
-            .any(|color| *color != opaque(palette.high) && *color != opaque(palette.accent)),
+            .any(|color| *color != plain && *color != opaque(palette.accent)),
         "颜色平滑过去：{fills:?}"
     );
     assert_eq!(
@@ -143,7 +144,7 @@ fn a_recorded_key_turns_the_same_control_back_into_a_button() {
         app.recording = None;
     });
     harness.settle();
-    assert_eq!(fill(&harness), opaque(palette.high));
+    assert_eq!(fill(&harness), harness.on_window(palette.high));
     assert_eq!(
         harness
             .tree()

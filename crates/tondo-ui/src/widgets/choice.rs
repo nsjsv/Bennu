@@ -269,7 +269,7 @@ impl<S: 'static> Choice<S> {
                 radius,
                 press,
                 cx.px(1.8).round(),
-                palette.outline.with_alpha(1.0 - on),
+                palette.outline.faded(1.0 - on),
             );
         }
         if on > 0.0 {

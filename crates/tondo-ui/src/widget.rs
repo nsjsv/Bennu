@@ -14,7 +14,7 @@ pub(crate) use crate::event_cx::Outcome;
 
 use crate::element::{Element, Key};
 use crate::glow::{Look, Parking, Spot};
-use crate::theme::{Corner, Theme, Tone};
+use crate::theme::{Corner, Grounds, Theme, Tone};
 use crate::tree::{NodeId, Tree};
 use crate::units::{Constraints, Extent, Frame};
 
@@ -607,9 +607,8 @@ pub struct Shared {
     pub text_scale: f32,
     /// 应用给的框架用字（[`crate::App::labels`]）。
     pub labels: Rc<crate::Labels>,
-    /// 窗口底、内容那张纸（[`Tone::Sheet`]）清成的颜色，透明窗口带透明度。
-    pub window: Color,
-    pub sheet: Color,
+    /// 垫在最底下的几种底，透明窗口的带透明度。
+    pub(crate) grounds: Grounds,
     /// 正在画的地方垫着什么底（[`Widget::ground`]）。
     pub(crate) ground: Color,
     /// 正画着盖在旧内容上面的那一块（[`Tree::lay_over`]）。
@@ -643,17 +642,18 @@ impl Shared {
     /// 画整块淡着的一组：先画在一层透明的上面，再盖到底下已经画好的底上。组里的底留着透明，露出来的正是那块
     /// 底；再垫一遍的话，半透明的底叠成两层，淡完那一下又变回一层，会闪。
     pub(crate) fn see_through<R>(&mut self, paint: impl FnOnce(&mut Self) -> R) -> R {
-        let sheet = std::mem::replace(&mut self.sheet, Color::TRANSPARENT);
+        let sheet = std::mem::replace(&mut self.grounds.sheet, Color::TRANSPARENT);
         let painted = self.on_ground(Color::TRANSPARENT, paint);
-        self.sheet = sheet;
+        self.grounds.sheet = sheet;
         painted
     }
 
-    /// 垫在底下的 `tone` 是什么颜色。
-    pub(crate) fn ground_color(&self, tone: Tone) -> Color {
+    /// `below` 上面再垫了 `tone`，这时底是什么颜色：纸和悬浮的侧栏是换上去的，别的是叠上去的。
+    pub(crate) fn ground_color(&self, tone: Tone, below: Color) -> Color {
         match tone {
-            Tone::Sheet => self.sheet,
-            tone => self.theme.palette.tone(tone),
+            Tone::Sheet => self.grounds.sheet,
+            Tone::Rail => self.grounds.rail,
+            tone => self.theme.palette.tone(tone).laid_on(below),
         }
     }
 
@@ -894,8 +894,8 @@ pub struct PaintCx<'a> {
     /// 这个控件垫在什么底上（[`Widget::ground`]）。
     pub ground: Color,
     pub(crate) laid_over: bool,
-    /// 内容那张纸（[`Tone::Sheet`]）的颜色。
-    pub(crate) sheet: Color,
+    /// 垫在最底下的几种底。
+    pub(crate) grounds: Grounds,
     /// 这个控件的范围（物理像素，已对齐到整像素）。
     pub bounds: Rect,
     pub(crate) underglow: Underglow,
@@ -912,6 +912,12 @@ impl PaintCx<'_> {
         if !self.laid_over {
             painter.clear(self.bounds, self.ground);
         }
+    }
+
+    /// 在垫着的底上放一层 `layer`（选中的淡底）：整块换成叠好的颜色。滑动时两块叠在一起、垫在下面的条纹和悬停底，
+    /// 都不会让它更深。
+    pub(crate) fn lay(&self, painter: &mut Painter, rect: Rect, radius: f32, layer: Color) {
+        painter.replace_rounded_rect(rect, radius, layer.laid_on(self.ground));
     }
 
     /// 悬停底归窗口那一块管（[`crate::glow`]）：给了 [`Widget::hover_spot`] 的控件不画自己的悬停底。

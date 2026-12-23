@@ -65,7 +65,7 @@ impl<S: 'static> List<S> {
             .map(|(row, (_, label))| {
                 let lit = active == Some(row);
                 let tone = match lit {
-                    true => Tone::Accent,
+                    true => Tone::AccentInk,
                     false => Tone::Muted,
                 };
                 let row = container(text(label.as_str()).size(TextSize::Caption).tone(tone))

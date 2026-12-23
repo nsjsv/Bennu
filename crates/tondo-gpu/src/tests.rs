@@ -344,6 +344,31 @@ fn rounded_groups_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
+/// 圆角里面整块换掉的（半透明的底上更透的面板、叠着的选中块）：整像素对齐的、边在小数像素上的、只露出一角的。
+#[test]
+fn replaced_rounded_rects_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let (cpu, gpu) = both(context, |target| {
+        whole(target, |painter| {
+            let glass = Color::hex(0x3366aa).with_alpha(0.5);
+            painter.clear(
+                Rect::new(0, 0, 320, 200),
+                Color::hex(0xffffff).with_alpha(0.92),
+            );
+            painter.replace_rounded_rect(Rect::new(10, 10, 100, 180), 14.0, glass);
+            painter.replace_rounded_edges([130.3, 20.0, 219.6, 50.4], 9.0, glass);
+            painter.replace_rounded_edges([200.0, 24.2, 260.0, 46.0], 0.0, glass);
+            painter.replace_rounded_rect(Rect::new(230, 60, 80, 24), 12.0, glass);
+            painter
+                .clipped(Rect::new(130, 90, 60, 50))
+                .replace_rounded_rect(Rect::new(140, 80, 160, 100), 20.0, glass);
+        });
+    });
+    assert_close(&cpu, &gpu, 2);
+}
+
 /// 转着的图标（刷新的箭头一直转）：几个角度、贴着裁剪框的，都和 CPU 路一样。
 #[test]
 fn turned_masks_match_the_cpu() {

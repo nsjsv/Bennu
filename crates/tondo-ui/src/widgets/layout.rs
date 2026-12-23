@@ -530,7 +530,8 @@ impl<S: 'static> Widget<S> for ContainerWidget {
         }
         if let Some(tone) = self.props.background {
             match tone {
-                Tone::Sheet => painter.clear(cx.bounds, cx.sheet),
+                Tone::Sheet => painter.clear(cx.bounds, cx.grounds.sheet),
+                Tone::Rail => painter.replace_rounded_rect(cx.bounds, radius, cx.grounds.rail),
                 tone => painter.fill_rounded_rect(cx.bounds, radius, cx.theme.palette.tone(tone)),
             }
             cx.paint_glow(painter, self.props.corner);
@@ -616,7 +617,7 @@ impl<S: 'static> Widget<S> for Rule {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        painter.fill_rect(cx.bounds, cx.theme.palette.outline.with_alpha(RULE_ALPHA));
+        painter.fill_rect(cx.bounds, cx.theme.palette.outline.faded(RULE_ALPHA));
     }
 }
 

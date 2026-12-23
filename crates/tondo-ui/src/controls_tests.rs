@@ -152,7 +152,7 @@ fn clicking_two_state_controls_hands_the_new_state_to_the_app() {
     assert!(!harness.wants_frame());
     assert_eq!(
         switch_track(&harness, false),
-        opaque(palette.high),
+        harness.on_window(palette.high),
         "关了以后轨道回到底色"
     );
 }
@@ -215,7 +215,7 @@ fn a_chosen_chip_stands_out_from_an_unchosen_one() {
         harness.settle();
         assert!(harness.runtime.app().work);
         let on = harness.pixel(x, y);
-        let contrast = crate::theme::contrast(pixel_color(on), pixel_color(off));
+        let contrast = pixel_color(on).contrast(pixel_color(off));
         assert!(
             contrast >= 3.0,
             "浅色 {light}：选中 {on:?}、没选 {off:?} 对比度只有 {contrast:.2}"
@@ -280,7 +280,7 @@ fn a_pressed_segment_knob_takes_its_shadow_along_when_it_shrinks() {
     harness.frames(20);
     // 选中块原大时的左边（离轨道边 3 像素）：按下缩小以后离块两个像素，影子得跟着块走、贴在这里；
     // 影子还按原大画的话，这里是一道没影子的缝，影子成了离开块的一圈框。
-    let track = opaque(harness.runtime.common.shared.theme.palette.high);
+    let track = harness.on_window(harness.runtime.common.shared.theme.palette.high);
     let shown = harness.pixel(bounds.x + 3, y as i32);
     let shade = |pixel: [u8; 4]| {
         pixel[..3]

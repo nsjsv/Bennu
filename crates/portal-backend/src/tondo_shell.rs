@@ -463,7 +463,12 @@ impl App for PortalShell {
 
     fn theme(&self) -> Theme {
         let look = &self.daemon.look;
-        bennu_tondo::theme::of(&look.theme, look.color_scheme, look.clickable_pointer)
+        bennu_tondo::theme::of(
+            &look.theme,
+            look.color_scheme,
+            look.sidebar_style,
+            look.clickable_pointer,
+        )
     }
 
     fn zoom(&self) -> f32 {

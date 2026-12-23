@@ -481,7 +481,7 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
 
 /// 一格：底槽里一个图标；用着的那格描一圈强调色。当前那张图没有 `on_press`，点了没反应。
 fn choice(shell: &MainShell, icon: &ToolbarGlyph, chosen: bool) -> tondo_ui::Item<MainShell> {
-    let tone = if chosen { Tone::Accent } else { Tone::Text };
+    let tone = if chosen { Tone::AccentInk } else { Tone::Text };
     let face = container(glyph(shell, icon, tone, CHOICE_ICON_SIZE))
         .center()
         .background(Tone::High)
@@ -526,7 +526,7 @@ pub(super) fn drag_ghost(shell: &MainShell) -> Element<MainShell> {
         let badge = container(
             icon(shell.pictures.symbol(IconSymbol::Minus))
                 .size(10.0)
-                .tone(Tone::OnAccent),
+                .tone(Tone::Window),
         )
         .center()
         .background(Tone::Danger)

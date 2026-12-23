@@ -17,6 +17,7 @@ use crate::tondo_windows::app::{SideWindow, WindowsApp};
 use crate::tondo_windows::test_window::{save, shots_dir, Opened};
 use crate::tondo_windows::WindowsSnapshot;
 use bennu_state::StoredWindowSize;
+use bennu_theme::window_controls::SidebarStyle;
 
 const WIDTH: u32 = 900;
 const HEIGHT: u32 = 680;
@@ -403,13 +404,19 @@ fn the_size_is_remembered_per_screen_and_only_after_a_drag() {
 }
 
 /// 配色卡片铺满整行：两头和上下各行的悬停底对齐，左右空得一样（差不过一个像素）；默认大小和拖宽了都是一排
-/// 四张，窄到放不下才少排几张。各种缩放下都这样。
+/// 四张，窄到放不下才少排几张。各种缩放、侧栏嵌入还是悬浮都这样：在这页换侧栏的样子时，下面的不跳。
 #[test]
 fn color_schemes_span_the_rows_evenly_at_any_width() {
     let (default_width, height) = super::chrome::initial_size(None, None);
-    for (width, per_line) in [(default_width, 4), (1000, 4), (640, 3)] {
+    let layouts = [(default_width, 4), (1000, 4), (640, 3)];
+    let styles = SidebarStyle::ALL.map(|style| layouts.map(|layout| (style, layout)));
+    for (style, (width, per_line)) in styles.into_iter().flatten() {
         for scale in [1.0, 1.25, 1.5, 2.0, 1.25 * 14.0 / 13.0] {
-            let mut window = open(&browser_on(SettingsCategory::Appearance));
+            let mut config = crate::config::default_user_config();
+            config.sidebar_style = style;
+            let mut browser = browser_with_settings(config);
+            browser.selected_settings_category = SettingsCategory::Appearance;
+            let mut window = open(&browser);
             window.resize((width, height), scale);
             let cards = window
                 .runtime
@@ -418,7 +425,7 @@ fn color_schemes_span_the_rows_evenly_at_any_width() {
             let rule = window.runtime.bounds_of::<tondo_ui::Rule>(window.window)[0];
             let (first, last) = (line[0], line[line.len() - 1]);
             let (left, right) = (rule.x - first.x, last.right() - rule.right());
-            let at = format!("{width} 宽、放大 {scale}：{line:?} {rule:?}");
+            let at = format!("{style:?} {width} 宽、放大 {scale}：{line:?} {rule:?}");
             assert_eq!(line.len(), per_line, "{at}");
             assert!(left > 0 && (left - right).abs() <= 1, "{at}");
         }

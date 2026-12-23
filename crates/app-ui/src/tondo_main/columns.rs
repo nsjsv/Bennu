@@ -321,7 +321,10 @@ fn column_row(
     if entry.followed_kind() == FileKind::Directory {
         let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
             .size((CHEVRON * density).round())
-            .tone(Tone::Faint);
+            .tone(match selected {
+                true => Tone::OnAccentSoft,
+                false => Tone::Faint,
+            });
         parts.push(part(EntryPart::Chevron, chevron.into()));
     }
     entry_marks::faded_entry(shell, entry, column_line(parts))

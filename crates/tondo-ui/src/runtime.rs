@@ -9,21 +9,18 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    accesskit, Application, Backdrop, Canvas, CaretBlink, Color, Damage, FrameContext, FrameStyle,
+    accesskit, Application, Backdrop, Canvas, CaretBlink, Damage, FrameContext, FrameStyle,
     InputEvent, Modifiers, PaintTarget, PointerShape, Rect, Size, Spring, SpringParams,
     SystemSettings, TextSystem, Tray, TrayEvent, Window, WindowId, WindowRequests, WindowState,
 };
 
+use crate::theme::Grounds;
 use crate::tree::{NodeId, Surface, Tree};
 use crate::widget::Shared;
 use crate::{App, Handle, Theme};
 
 /// 刚从空闲醒来的第一帧按这么长推进动画：按真实间隔会是好几秒，按 0 则这一帧白画。
 const FIRST_FRAME_SECONDS: f64 = 1.0 / 120.0;
-
-/// 窗口透明时窗口底、内容那张纸各盖多浓：再淡次要的字就看不清了，再浓又看不出后面。
-const WINDOW_ALPHA: f32 = 0.82;
-const SHEET_ALPHA: f32 = 0.92;
 
 /// 往下弹的菜单离锚点空多少（逻辑像素）；子菜单往上挪这么多，和菜单的内边距一样。
 const MENU_GAP: f32 = 6.0;
@@ -81,8 +78,8 @@ struct Pane<A: App> {
     /// 标题：读屏软件念窗口的名字。
     title: String,
     backdrop: Backdrop,
-    /// 窗口底、内容那张纸清成的颜色（主题的窗口色、卡片色，透明窗口带上透明度）。
-    grounds: (Color, Color),
+    /// 垫在最底下的几种底（透明窗口的带透明度）。
+    grounds: Grounds,
     tree: Tree<A>,
     size: Size,
     scale: f32,
@@ -153,8 +150,7 @@ impl<A: App> Runtime<A> {
                     scale: 1.0,
                     text_scale: 1.0,
                     labels,
-                    window: theme.palette.window,
-                    sheet: theme.palette.card,
+                    grounds: theme.palette.grounds(Backdrop::Opaque),
                     ground: theme.palette.window,
                     pictures: Default::default(),
                     underglow: crate::widget::Underglow::Absent,
@@ -244,7 +240,7 @@ impl<A: App> Runtime<A> {
             .find(|pane| pane.id == window)
             .expect("平台只拿报过、还没收的窗口来调");
         self.common.shared.scale = pane.scale * self.common.zoom;
-        (self.common.shared.window, self.common.shared.sheet) = pane.grounds;
+        self.common.shared.grounds = pane.grounds;
         self.common.shared.incoming_drag = pane.dragging_in.map(|drag| drag.origin);
         (&mut self.common, pane)
     }
@@ -582,18 +578,6 @@ impl<A: App> Application for Runtime<A> {
             border: theme.palette.frame_border,
             shadow: theme.palette.frame_shadow,
         }
-    }
-}
-
-/// 窗口底、内容那张纸清成什么颜色：主题的窗口色、卡片色，透明窗口带上透明度。
-fn grounds(backdrop: Backdrop, theme: &Theme) -> (Color, Color) {
-    let (window, sheet) = (theme.palette.window, theme.palette.card);
-    match backdrop {
-        Backdrop::Opaque => (window, sheet),
-        Backdrop::Translucent | Backdrop::Blurred => (
-            window.with_alpha(WINDOW_ALPHA),
-            sheet.with_alpha(SHEET_ALPHA),
-        ),
     }
 }
 

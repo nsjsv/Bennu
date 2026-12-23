@@ -1,6 +1,7 @@
-//! 设置窗口的架子：左边分类栏（模糊的窗口底），右边一张纸，顶上浮着分类名那一条。
+//! 设置窗口的架子：左边分类栏（两种样子见 [`bennu_tondo::rail`]），右边一张纸，顶上浮着分类名那一条。
 
 use bennu_theme::icons::IconSymbol;
+use bennu_tondo::rail::{rail, rail_margin};
 use tondo_ui::{
     container, drag_window, icon_button, nav, pages, row, scroll, text, Align, Edges, Element,
     TextSize, Tone,
@@ -72,14 +73,20 @@ impl SettingsSnapshot {
             .background(Tone::Sheet)
             .width(tondo_ui::fill())
             .height(tondo_ui::fill());
+        let style = app.snapshot.sidebar_style;
+        let margins = 2.0 * rail_margin(style);
+        let rail = container(rail(style, self.rail_content(app, HEADER_HEIGHT - margins)))
+            .width(RAIL_WIDTH + margins)
+            .height(tondo_ui::fill());
         tondo_ui::column![
             super::confirm::confirm_dialog(self.confirming.as_ref()),
-            row![self.rail(app), sheet],
+            row![rail, sheet],
         ]
         .into()
     }
 
-    fn rail(&self, app: &WindowsApp) -> Element<WindowsApp> {
+    /// 分类栏里：顶上一条 `header_height` 高（窗口的名字），下面是各个分类。
+    fn rail_content(&self, app: &WindowsApp, header_height: f32) -> Element<WindowsApp> {
         let entries = |categories: &[SettingsCategory]| {
             categories
                 .iter()
@@ -98,8 +105,7 @@ impl SettingsSnapshot {
                 app.send(Message::SettingsCategorySelected(category));
             })
             .width(tondo_ui::fill());
-        // 分类栏就是模糊的窗口底，顶上是窗口的名字；项离窗口边留一点，选中的那块不贴边。关闭放在左边时
-        // 在这里（窗口的左上角），名字跟在它后面。
+        // 项离分类栏的边留一点，选中的那块不贴边。关闭放在左边时在这里（窗口的左上角），名字跟在它后面。
         let name = text(tr!("Settings")).size(TextSize::Heading);
         let title = match app.snapshot.close_side {
             WindowControlSide::Left => row![close_button(), name].gap(4.0).padding(Edges {
@@ -115,7 +121,7 @@ impl SettingsSnapshot {
             title
                 .align(Align::Center)
                 .width(tondo_ui::fill())
-                .height(HEADER_HEIGHT),
+                .height(header_height),
         );
         tondo_ui::column![
             title,
@@ -127,8 +133,6 @@ impl SettingsSnapshot {
             }))
             .height(tondo_ui::fill()),
         ]
-        .width(RAIL_WIDTH)
-        .height(tondo_ui::fill())
         .into()
     }
 }

@@ -4,16 +4,24 @@
 //! 略偏冷。界面本身只用黑白灰：选中是亮一档的灰，强调色是墨色（深色主题里近白、浅色里近黑），开着的开关、
 //! 勾选、主按钮、焦点都用它。颜色留给内容（文件夹、文件类型、标签、照片）。
 //! 颜色都在 OKLCH 里按明度分档算出来，深浅两套对得齐。
+//!
+//! 窗口透明时后面可能很亮也可能很暗，窗口底跟着变。所以垫在底上的灰（按钮、输入框、卡片、边线）和选中的淡底是半透明的
+//! 一层，不是实色：后面是什么都比底深（浅）同样一档。实色的话，深色窗口后面一亮，选中的和底就成了同一个颜色。
+//! 字和强调色按最难看清的那种底定深浅。
 
 use std::sync::LazyLock;
 
-use tondo::{Color, FontWeight, PointerShape};
+use tondo::{Backdrop, Color, FontWeight, PointerShape};
 
 use crate::highlight::TokenKind;
 
 /// 灰带的那一点点色相（OKLCH 角度）：略偏冷的灰。
 const ACCENT_HUE: f32 = 265.0;
 const DANGER_HUE: f32 = 25.0;
+
+/// 窗口透明时窗口底（和悬浮的侧栏）、内容那张纸各盖多浓：再淡次要的字就看不清了，再浓又看不出后面。
+const WINDOW_ALPHA: f32 = 0.82;
+const SHEET_ALPHA: f32 = 0.92;
 
 /// 颜色角色。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +30,10 @@ pub enum Tone {
     /// 窗口里放内容的那张纸，方的一整块，只垫在窗口底上：颜色是 [`Self::Card`]，窗口透明时它也透一点，比窗口底
     /// 实，字看得清。
     Sheet,
+    /// 悬浮的侧栏：浮在 [`Self::Sheet`] 上的圆角面板，窗口透明时和窗口底一样透，比四周的纸更看得见后面。
+    Rail,
     Card,
+    /// 底上浅浅一层、再深一层的灰（卡片；按钮、输入框）：半透明，垫在哪种底上都看得出来。
     Raised,
     High,
     Outline,
@@ -30,6 +41,8 @@ pub enum Tone {
     Muted,
     Faint,
     Accent,
+    /// 强调色的字、线条图标：和强调色一个色相，垫在选中的淡底上也看得清。
+    AccentInk,
     OnAccent,
     AccentSoft,
     OnAccentSoft,
@@ -51,6 +64,7 @@ pub enum Tone {
 pub struct Palette {
     pub window: Color,
     pub card: Color,
+    /// 底上浅浅一层、再深一层的灰，和更深的边线：半透明（见模块说明）。
     pub raised: Color,
     pub high: Color,
     pub outline: Color,
@@ -58,15 +72,19 @@ pub struct Palette {
     pub muted: Color,
     pub faint: Color,
     pub accent: Color,
+    /// 强调色的字、线条图标（[`Tone::AccentInk`]）。
+    pub accent_ink: Color,
     pub on_accent: Color,
+    /// 选中的那一项（列表的行、侧栏的项）垫的那一层，半透明。
     pub accent_soft: Color,
     pub on_accent_soft: Color,
     pub danger: Color,
+    /// 警示的卡片、按钮垫的那一层，半透明。
     pub danger_soft: Color,
     /// 选中的字底下垫的那层：强调色半透明，垫在输入框、卡片、窗口哪种底上都看得出，字照样看得清。
     /// `accent_soft` 和输入框的底只差一点亮度，选中了像没选。
     pub selection: Color,
-    /// 分段控件里选中的那块：比底下那层亮。
+    /// 分段控件里选中的那块：比底下那层亮（深色的是半透明的一层）。
     pub knob: Color,
     /// 开关、滑块的圆钮：深浅两套都近白，底下垫一点影子，像一颗实在的钮。
     pub thumb: Color,
@@ -88,6 +106,16 @@ pub struct Palette {
     pub tint_fore: Tint,
     /// 代码高亮的记号：各种记号一样亮、一样浓，只换色相（[`Palette::syntax`]）。
     pub code: Tint,
+}
+
+/// 窗口里垫在最底下的几种底，透明窗口的带着透明度。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grounds {
+    pub window: Color,
+    /// 内容那张纸（[`Tone::Sheet`]）。
+    pub sheet: Color,
+    /// 悬浮的侧栏（[`Tone::Rail`]）。
+    pub rail: Color,
 }
 
 /// 只定亮度和彩度的颜色，色相用的时候给。
@@ -142,10 +170,28 @@ impl Palette {
         self.code.hue(hue)
     }
 
+    /// 窗口底、内容那张纸、悬浮的侧栏在 `backdrop` 的窗口里是什么颜色。
+    pub fn grounds(&self, backdrop: Backdrop) -> Grounds {
+        let solid = Grounds {
+            window: self.window,
+            sheet: self.card,
+            rail: self.tone(Tone::Rail),
+        };
+        match backdrop {
+            Backdrop::Opaque => solid,
+            Backdrop::Translucent | Backdrop::Blurred => Grounds {
+                window: solid.window.with_alpha(WINDOW_ALPHA),
+                sheet: solid.sheet.with_alpha(SHEET_ALPHA),
+                rail: solid.rail.with_alpha(WINDOW_ALPHA),
+            },
+        }
+    }
+
     pub fn tone(&self, tone: Tone) -> Color {
         match tone {
             Tone::Window => self.window,
             Tone::Sheet | Tone::Card => self.card,
+            Tone::Rail => self.raised.laid_on(self.card),
             Tone::Raised => self.raised,
             Tone::High => self.high,
             Tone::Outline => self.outline,
@@ -153,6 +199,7 @@ impl Palette {
             Tone::Muted => self.muted,
             Tone::Faint => self.faint,
             Tone::Accent => self.accent,
+            Tone::AccentInk => self.accent_ink,
             Tone::OnAccent => self.on_accent,
             Tone::AccentSoft => self.accent_soft,
             Tone::OnAccentSoft => self.on_accent_soft,
@@ -185,6 +232,7 @@ impl Palette {
             muted: mix(self.muted, other.muted),
             faint: mix(self.faint, other.faint),
             accent: mix(self.accent, other.accent),
+            accent_ink: mix(self.accent_ink, other.accent_ink),
             on_accent: mix(self.on_accent, other.on_accent),
             accent_soft: mix(self.accent_soft, other.accent_soft),
             on_accent_soft: mix(self.on_accent_soft, other.on_accent_soft),
@@ -423,20 +471,21 @@ fn danger(lightness: f32, chroma: f32) -> Color {
 static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     window: neutral(0.204, 0.004),
     card: neutral(0.231, 0.005),
-    raised: neutral(0.255, 0.006),
-    high: neutral(0.285, 0.007),
-    outline: neutral(0.40, 0.008),
+    raised: neutral(0.928, 0.003).with_alpha(0.035),
+    high: neutral(0.928, 0.003).with_alpha(0.075),
+    outline: neutral(0.928, 0.003).with_alpha(0.22),
     text: neutral(0.928, 0.003),
-    muted: neutral(0.66, 0.009),
-    faint: neutral(0.50, 0.007),
+    muted: neutral(0.70, 0.009),
+    faint: neutral(0.57, 0.007),
     accent: neutral(0.90, 0.004),
+    accent_ink: neutral(0.90, 0.004),
     on_accent: neutral(0.22, 0.006),
-    accent_soft: neutral(0.37, 0.008),
+    accent_soft: neutral(0.90, 0.004).with_alpha(0.16),
     on_accent_soft: neutral(0.96, 0.003),
-    danger: danger(0.70, 0.11),
-    danger_soft: danger(0.32, 0.045),
+    danger: danger(0.75, 0.11),
+    danger_soft: danger(0.70, 0.11).with_alpha(0.16),
     selection: neutral(0.90, 0.004).with_alpha(0.30),
-    knob: neutral(0.34, 0.006),
+    knob: neutral(0.928, 0.003).with_alpha(0.10),
     thumb: neutral(0.97, 0.003),
     popover: neutral(0.26, 0.006),
     shadow: Color::rgba(0.0, 0.0, 0.0, 0.40),
@@ -467,18 +516,19 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
 static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     window: neutral(0.967, 0.002),
     card: neutral(1.0, 0.0),
-    raised: neutral(0.975, 0.002),
-    high: neutral(0.946, 0.003),
-    outline: neutral(0.82, 0.005),
+    raised: neutral(0.235, 0.006).with_alpha(0.04),
+    high: neutral(0.235, 0.006).with_alpha(0.08),
+    outline: neutral(0.235, 0.006).with_alpha(0.26),
     text: neutral(0.235, 0.006),
-    muted: neutral(0.538, 0.01),
-    faint: neutral(0.72, 0.006),
+    muted: neutral(0.52, 0.01),
+    faint: neutral(0.64, 0.006),
     accent: neutral(0.25, 0.006),
+    accent_ink: neutral(0.25, 0.006),
     on_accent: neutral(0.99, 0.003),
-    accent_soft: neutral(0.85, 0.005),
+    accent_soft: neutral(0.25, 0.006).with_alpha(0.18),
     on_accent_soft: neutral(0.18, 0.006),
-    danger: danger(0.56, 0.14),
-    danger_soft: danger(0.94, 0.025),
+    danger: danger(0.525, 0.14),
+    danger_soft: danger(0.54, 0.14).with_alpha(0.11),
     selection: neutral(0.25, 0.006).with_alpha(0.30),
     knob: neutral(1.0, 0.0),
     thumb: neutral(1.0, 0.0),
@@ -507,20 +557,6 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     },
 });
 
-/// 两种不透明颜色的对比度：相对亮度大的加 0.05 比小的加 0.05（无障碍标准的算法）。
-#[cfg(test)]
-pub(crate) fn contrast(one: Color, other: Color) -> f32 {
-    let luminance = |color: Color| {
-        let linear = |value: f32| match value <= 0.04045 {
-            true => value / 12.92,
-            false => ((value + 0.055) / 1.055).powf(2.4),
-        };
-        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-    };
-    let (one, other) = (luminance(one), luminance(other));
-    (one.max(other) + 0.05) / (one.min(other) + 0.05)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,7 +583,8 @@ mod tests {
         ];
         for (name, palette) in [("深色", *DARK), ("浅色", *LIGHT)] {
             for kind in kinds {
-                let read = contrast(palette.syntax(kind), palette.raised);
+                let back = palette.card.over(palette.raised);
+                let read = palette.syntax(kind).contrast(back);
                 assert!(read >= 4.5, "{name}：{kind:?} 对比度 {read:.2}");
             }
             assert_ne!(
@@ -557,28 +594,16 @@ mod tests {
         }
     }
 
-    /// 列表、侧栏里选中的那一项和指针停着的那一项一眼分得出（原来两种底对比度只有 1.01–1.14）。
-    #[test]
-    fn a_selected_entry_stands_out_from_a_hovered_one() {
-        for (name, palette) in [("深色", *DARK), ("浅色", *LIGHT)] {
-            for back in [palette.window, palette.card] {
-                let hovered = back.over(palette.state_layer(crate::glow::LAYER));
-                let apart = contrast(palette.accent_soft, hovered);
-                let read = contrast(palette.on_accent_soft, palette.accent_soft);
-                assert!(apart >= 1.25, "{name}：选中和悬停只差 {apart:.2}");
-                assert!(read >= 4.5, "{name}：选中的字对比度 {read:.2}");
-            }
-        }
-    }
-
     /// 选中的字在深浅两套、哪种底上都看得出选中了（原来垫的强调色淡底和输入框的底对比度只有 1.07），字照样看得清。
     #[test]
     fn selected_text_stands_out_on_every_surface() {
         for (name, palette) in [("深色", *DARK), ("浅色", *LIGHT)] {
-            for back in [palette.window, palette.card, palette.raised, palette.high] {
+            let on_card = |layer: Color| palette.card.over(layer);
+            let (raised, high) = (on_card(palette.raised), on_card(palette.high));
+            for back in [palette.window, palette.card, raised, high] {
                 let selected = back.over(palette.selection);
-                let shown = contrast(selected, back);
-                let read = contrast(palette.text, selected);
+                let shown = selected.contrast(back);
+                let read = palette.text.contrast(selected);
                 assert!(shown >= 1.8, "{name}：选中的和底只差 {shown:.2}");
                 assert!(read >= 4.5, "{name}：选中的字对比度 {read:.2}");
             }

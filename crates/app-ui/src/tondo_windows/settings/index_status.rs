@@ -200,7 +200,7 @@ impl StatusCard {
 fn status_ring(app: &WindowsApp, indicator: StatusIndicator) -> Element<WindowsApp> {
     let (symbol, tone) = match indicator {
         StatusIndicator::Busy => return progress_ring(None).size(RING_SIZE).into(),
-        StatusIndicator::UpToDate => (IconSymbol::Check, Tone::Accent),
+        StatusIndicator::UpToDate => (IconSymbol::Check, Tone::AccentInk),
         StatusIndicator::Attention => (IconSymbol::TriangleAlert, Tone::Danger),
     };
     container(icon(app.symbol(symbol)).size(RING_ICON_SIZE).tone(tone))

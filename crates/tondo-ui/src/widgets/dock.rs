@@ -676,7 +676,7 @@ impl<S: 'static> Widget<S> for DockTab {
         let hover = self.pressable.hover_amount();
         let color = match self.look {
             Look::Tab { active: true } => {
-                painter.fill_rounded_rect(bounds, radius, palette.raised);
+                painter.fill_rounded_rect(bounds, radius, palette.high);
                 palette.text
             }
             Look::Tab { active: false } => {

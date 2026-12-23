@@ -177,7 +177,7 @@ impl<S: 'static> Widget<S> for TableWidget {
         painter.fill_rounded_rect(head, radius, palette.raised);
         // 行与行之间一道线，最后一行下面不画。
         let thickness = cx.px(1.0).round().max(1.0) as i32;
-        let line = palette.outline.with_alpha(RULE_ALPHA);
+        let line = palette.outline.faded(RULE_ALPHA);
         for bottom in rows.iter().rev().skip(1) {
             let y = bounds.y + bottom - thickness / 2;
             painter.fill_rect(Rect::from_edges(left, y, right, y + thickness), line);

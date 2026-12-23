@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    Application, Axis, Canvas, Damage, FrameContext, InputEvent, PointerButton, Rect, ScrollDelta,
-    Size, WindowId, WindowRequests, MAIN_WINDOW,
+    Application, Axis, Canvas, Color, Damage, FrameContext, InputEvent, PointerButton, Rect,
+    ScrollDelta, Size, WindowId, WindowRequests, MAIN_WINDOW,
 };
 
 use super::Runtime;
@@ -329,6 +329,17 @@ impl<A: App> Harness<A> {
     /// 画布上某个像素（预乘的 RGBA）。
     pub(super) fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
         self.surface().canvas.rgba_at(x as u32, y as u32)
+    }
+
+    /// 窗口底（不透明）上垫了一层 `layer` 以后，画布上的像素。
+    pub(super) fn on_window(&self, layer: Color) -> [u8; 4] {
+        let mut canvas = Canvas::new(1, 1);
+        let pixel = canvas.bounds();
+        let mut painting = canvas.painter(pixel);
+        painting.clear(pixel, self.runtime.common.shared.theme.palette.window);
+        painting.fill_rect(pixel, layer);
+        drop(painting);
+        canvas.rgba_at(0, 0)
     }
 
     /// 上一帧真正重画了的区域（不含挪像素的那块）。

@@ -71,7 +71,7 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
             .height(TAB_HEIGHT);
         let tab = container(tab).corner(Corner::Control);
         let tab = match active {
-            true => tab.background(Tone::Raised),
+            true => tab.background(Tone::High),
             false => tab,
         };
         let tab = Element::from(tab);

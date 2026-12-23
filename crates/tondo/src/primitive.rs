@@ -39,6 +39,11 @@ pub enum Primitive<'a> {
         shape: Shape,
         color: Color,
     },
+    /// 圆角形状里面直接换成这个颜色，不和底下混；没盖满的像素按覆盖率从原来的过渡到它。
+    Replace {
+        shape: Shape,
+        color: Color,
+    },
     /// 一圈边：外框盖住的减去内框盖住的。
     Stroke {
         outer: Shape,
@@ -178,6 +183,10 @@ impl Step {
                     color: *color,
                 }
             }
+            Command::Replace { shape, color, .. } => Primitive::Replace {
+                shape: shape.view(),
+                color: *color,
+            },
             Command::Stroke {
                 outer,
                 inner,

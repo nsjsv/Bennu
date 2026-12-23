@@ -205,7 +205,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         let mut drawn: Vec<(f32, f32)> = self.slide.resting().collect();
         drawn.sort_by(|one, other| one.0.total_cmp(&other.0));
         let (inset, thickness) = (cx.px(inset).round() as i32, cx.scale.round().max(1.0));
-        let color = cx.theme.palette.outline.with_alpha(RULE_ALPHA);
+        let color = cx.theme.palette.outline.faded(RULE_ALPHA);
         for pair in drawn.windows(2) {
             let middle = (pair[0].1 + pair[1].0 - thickness) / 2.0;
             painter.fill_rect(

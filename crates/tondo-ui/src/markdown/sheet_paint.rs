@@ -102,7 +102,7 @@ impl Sheet {
                     let color = cx.theme.palette.outline;
                     painter.fill_rect(
                         Rect::new(x, y, width, line),
-                        color.with_alpha(RULE_ALPHA * alpha),
+                        color.faded(RULE_ALPHA * alpha),
                     );
                 }
             }

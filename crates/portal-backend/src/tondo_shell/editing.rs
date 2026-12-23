@@ -97,9 +97,13 @@ fn name_lines(session: &PickerSession, entry: &DirectoryEntry, tone: Tone) -> El
         return title.into();
     };
     let (shown, highlights) = led(snippet, &found.snippet_highlights);
-    let snippet = rich_text(snippet_spans(&shown, &highlights, Tone::Muted))
+    let quiet = match session.entry_selected(entry.path()) {
+        true => Tone::OnAccentSoft,
+        false => Tone::Muted,
+    };
+    let snippet = rich_text(snippet_spans(&shown, &highlights, quiet))
         .size(TextSize::Caption)
-        .tone(Tone::Muted);
+        .tone(quiet);
     column![title, snippet].gap(2.0).into()
 }
 

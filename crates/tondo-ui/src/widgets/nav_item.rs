@@ -245,7 +245,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         if let (NavMark::Icon(mark), Presence::Here | Presence::Away) = (&self.mark, self.presence)
         {
             let color = match (lit, here) {
-                (true, _) => palette.accent,
+                (true, _) => palette.accent_ink,
                 (false, true) => palette.muted,
                 (false, false) => palette.faint,
             };

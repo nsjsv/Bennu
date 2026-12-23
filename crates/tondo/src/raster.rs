@@ -222,19 +222,29 @@ impl<'a> Raster<'a> {
 
     pub(crate) fn clear(&mut self, rect: Rect, color: Color) {
         let area = rect.intersect(self.clip);
-        if area.is_empty() {
-            return;
-        }
         let source = color.premultiplied(1.0);
         for y in area.y..area.bottom() {
-            for pixel in self
-                .span_mut(y, area.x, area.right())
-                .as_chunks_mut::<4>()
-                .0
-            {
+            self.replace_span(y, area.x, area.right(), source);
+        }
+    }
+
+    /// 一行里 `[start, end)` 直接换成同一个预乘颜色。
+    fn replace_span(&mut self, y: i32, start: i32, end: i32, source: [u8; 4]) {
+        if start < end {
+            for pixel in self.span_mut(y, start, end).as_chunks_mut::<4>().0 {
                 *pixel = source;
             }
         }
+    }
+
+    /// 从原来的像素朝预乘颜色 `source` 走 `coverage`（0..=255）：满的就是换成它。
+    fn replace_pixel(&mut self, x: i32, y: i32, source: [u8; 4], coverage: u32) {
+        let index = self.index(x, y);
+        let pixel = &mut self.pixels[index..index + 4];
+        let below = u32::from_le_bytes((&*pixel).try_into().expect("一个像素四个字节"));
+        let mixed = scale_channels(below, 255 - coverage)
+            + scale_channels(u32::from_le_bytes(source), coverage);
+        pixel.copy_from_slice(&mixed.to_le_bytes());
     }
 
     pub(crate) fn fill_rect(&mut self, rect: Rect, color: Color) {
@@ -247,15 +257,44 @@ impl<'a> Raster<'a> {
 
     /// 整像素对齐的圆角矩形，四个角查 `mask`（这种角的覆盖率表），其余整段填。
     pub(crate) fn fill_rounded_rect(&mut self, rect: Rect, mask: &CornerMask, color: Color) {
+        let solid = color.premultiplied(1.0);
+        self.masked_rows(
+            rect,
+            mask,
+            |raster, y, start, end| raster.fill_span(y, start, end, solid),
+            |raster, x, y, coverage| {
+                let scaled =
+                    solid.map(|channel| div255(u32::from(channel) * u32::from(coverage)) as u8);
+                raster.blend_pixel(x, y, scaled);
+            },
+        );
+    }
+
+    /// 同 [`Self::fill_rounded_rect`]，盖到的像素直接换成 `color`，不和原来的混；角上按覆盖率从原来的过渡到它。
+    pub(crate) fn replace_rounded_rect(&mut self, rect: Rect, mask: &CornerMask, color: Color) {
+        let source = color.premultiplied(1.0);
+        self.masked_rows(
+            rect,
+            mask,
+            |raster, y, start, end| raster.replace_span(y, start, end, source),
+            |raster, x, y, coverage| raster.replace_pixel(x, y, source, u32::from(coverage)),
+        );
+    }
+
+    /// 整像素对齐的圆角矩形在裁剪框里盖到的像素：盖满的一段段交给 `span`（行、起、止），角上没盖满的逐个交给
+    /// `pixel`（x、y、覆盖率）。
+    fn masked_rows(
+        &mut self,
+        rect: Rect,
+        mask: &CornerMask,
+        span: impl Fn(&mut Self, i32, i32, i32),
+        pixel: impl Fn(&mut Self, i32, i32, u8),
+    ) {
         let area = rect.intersect(self.clip);
         if area.is_empty() {
             return;
         }
         let size = mask.size;
-        let solid = color.premultiplied(1.0);
-        let scaled = |coverage: u8| {
-            solid.map(|channel| div255(u32::from(channel) * u32::from(coverage)) as u8)
-        };
         // 角那几行、几列的范围；奇数宽高时左右（上下）的角会共用中间一列（一行），只画一次。
         let top_end = (rect.y + size).min(rect.bottom());
         let bottom_start = (rect.bottom() - size).max(top_end);
@@ -267,7 +306,7 @@ impl<'a> Raster<'a> {
             } else if y >= bottom_start {
                 rect.bottom() - 1 - y
             } else {
-                self.fill_span(y, area.x, area.right(), solid);
+                span(self, y, area.x, area.right());
                 continue;
             };
             let row = &mask.coverage[(mask_row * size) as usize..((mask_row + 1) * size) as usize];
@@ -278,19 +317,14 @@ impl<'a> Raster<'a> {
             for x in area.x..left_end.min(area.right()) {
                 let coverage = row[(x - rect.x) as usize];
                 if coverage > 0 {
-                    self.blend_pixel(x, y, scaled(coverage));
+                    pixel(self, x, y, coverage);
                 }
             }
-            self.fill_span(
-                y,
-                left_end.max(area.x),
-                right_start.min(area.right()),
-                solid,
-            );
+            span(self, y, left_end.max(area.x), right_start.min(area.right()));
             for x in right_start.max(area.x)..area.right() {
                 let coverage = row[(rect.right() - 1 - x) as usize];
                 if coverage > 0 {
-                    self.blend_pixel(x, y, scaled(coverage));
+                    pixel(self, x, y, coverage);
                 }
             }
         }
@@ -299,8 +333,50 @@ impl<'a> Raster<'a> {
     /// 边缘不在整像素上的形状（缩放中）：每行中间覆盖率只取决于这一行的那段整段填，两头和角上
     /// 的像素逐个算。查不了表：小数位置一变覆盖率就变。
     pub(crate) fn fill_shape(&mut self, shape: &RoundedShape, color: Color) {
+        self.shape_rows(
+            shape,
+            |raster, y, start, end, coverage| {
+                raster.fill_span(y, start, end, color.premultiplied(coverage));
+            },
+            |raster, x, y, coverage| raster.blend_pixel(x, y, color.premultiplied(coverage)),
+        );
+    }
+
+    /// 同 [`Self::fill_shape`]，盖到的像素直接换成 `color`，不和原来的混；没盖满的按覆盖率从原来的过渡到它。
+    pub(crate) fn replace_shape(&mut self, shape: &RoundedShape, color: Color) {
+        let source = color.premultiplied(1.0);
+        let level = |coverage: f32| (coverage * 255.0 + 0.5) as u32;
+        self.shape_rows(
+            shape,
+            |raster, y, start, end, coverage| match level(coverage) {
+                255 => raster.replace_span(y, start, end, source),
+                partial => {
+                    for x in start..end {
+                        raster.replace_pixel(x, y, source, partial);
+                    }
+                }
+            },
+            |raster, x, y, coverage| raster.replace_pixel(x, y, source, level(coverage)),
+        );
+    }
+
+    /// 形状在裁剪框里盖到的像素：每行中间盖得一样多的一段交给 `span`（行、起、止、覆盖率），两头和角上的逐个交给
+    /// `pixel`（x、y、覆盖率）。
+    fn shape_rows(
+        &mut self,
+        shape: &RoundedShape,
+        span: impl Fn(&mut Self, i32, i32, i32, f32),
+        pixel: impl Fn(&mut Self, i32, i32, f32),
+    ) {
         let area = shape.pixel_bounds().intersect(self.clip);
-        let solid = color.premultiplied(1.0);
+        let each = |raster: &mut Self, y: i32, from: i32, to: i32| {
+            for x in from..to {
+                let coverage = shape.coverage(x, y);
+                if coverage > 0.0 {
+                    pixel(raster, x, y, coverage);
+                }
+            }
+        };
         for y in area.y..area.bottom() {
             let Some((reach_start, reach_end)) = shape.row_reach(y) else {
                 continue;
@@ -310,13 +386,11 @@ impl<'a> Raster<'a> {
             let (start, end, coverage) = shape.row_interior(y);
             let start = start.clamp(reach_start, reach_end);
             let end = end.clamp(start, reach_end);
-            self.blend_shape_pixels(y, reach_start, start, color, shape);
-            if coverage >= 1.0 {
-                self.fill_span(y, start, end, solid);
-            } else if coverage > 0.0 {
-                self.fill_span(y, start, end, color.premultiplied(coverage));
+            each(self, y, reach_start, start);
+            if coverage > 0.0 {
+                span(self, y, start, end, coverage);
             }
-            self.blend_shape_pixels(y, end, reach_end, color, shape);
+            each(self, y, end, reach_end);
         }
     }
 
@@ -521,22 +595,6 @@ impl<'a> Raster<'a> {
                         alpha as u8,
                     ],
                 );
-            }
-        }
-    }
-
-    fn blend_shape_pixels(
-        &mut self,
-        y: i32,
-        start: i32,
-        end: i32,
-        color: Color,
-        shape: &RoundedShape,
-    ) {
-        for x in start..end {
-            let coverage = shape.coverage(x, y);
-            if coverage > 0.0 {
-                self.blend_pixel(x, y, color.premultiplied(coverage));
             }
         }
     }

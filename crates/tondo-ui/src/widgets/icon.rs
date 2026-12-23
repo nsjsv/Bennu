@@ -540,7 +540,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), palette.accent_soft);
         }
         let layer = match self.destructive {
-            true => palette.danger_soft.with_alpha(hover_layer.max(press)),
+            true => palette.danger_soft.faded(hover_layer.max(press)),
             false => palette.state_layer(0.08 * hover_layer + 0.08 * press),
         };
         if layer.a > 0.0 {

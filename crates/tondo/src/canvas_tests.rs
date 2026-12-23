@@ -129,6 +129,45 @@ fn corner_masks_match_per_pixel_coverage() {
     }
 }
 
+/// 圆角里面整块换掉：里面就是新颜色（比原来的底还透也行），角外不动，边上从原来的过渡到新的；同一块再换一遍，里面
+/// 不会越叠越实。整像素对齐的查表画，边在小数像素上的逐个算，对齐时两种画出来一样。
+#[test]
+fn replacing_a_rounded_rect_swaps_the_ground_instead_of_piling_on_it() {
+    let area = Rect::new(0, 0, 60, 40);
+    let (ground, glass) = (
+        Color::hex(0xffffff).with_alpha(0.92),
+        Color::hex(0x808080).with_alpha(0.6),
+    );
+    let panel = Rect::new(8, 6, 44, 28);
+    let painted = |paint: &dyn Fn(&mut crate::Painter)| {
+        let mut canvas = Canvas::new(60, 40);
+        {
+            let mut painter = canvas.painter(area);
+            painter.clear(area, ground);
+            paint(&mut painter);
+        }
+        canvas
+    };
+    let once = painted(&|painter| painter.replace_rounded_rect(panel, 12.0, glass));
+    let plain = |color: Color| painted(&|painter| painter.clear(area, color)).rgba_at(30, 20);
+    assert_eq!(once.rgba_at(30, 20), plain(glass), "里面");
+    assert_eq!(once.rgba_at(8, 6), plain(ground), "角外");
+    let (thin, solid) = (plain(glass)[3], plain(ground)[3]);
+    let partial = (8..20).any(|x| (thin + 1..solid).contains(&once.rgba_at(x, 7)[3]));
+    assert!(partial, "角的边上从底过渡到面板");
+    let twice = painted(&|painter| {
+        painter.replace_rounded_rect(panel, 12.0, glass);
+        painter.replace_rounded_rect(panel, 12.0, glass);
+    });
+    assert_eq!(twice.rgba_at(30, 20), once.rgba_at(30, 20));
+    let nudged = painted(&|painter| {
+        painter.replace_rounded_edges([8.002, 6.0, 52.0, 34.0], 12.0, glass);
+    });
+    for (got, wanted) in nudged.pixels().iter().zip(once.pixels()) {
+        assert!(got.abs_diff(*wanted) <= 2, "{got} 对 {wanted}");
+    }
+}
+
 /// 描边整段算的部分、整像素宽的查表画的，都和逐个像素算「外框减内框」一样：大圆角、胶囊、比圆角还窄的也是。
 #[test]
 fn stroke_spans_match_per_pixel_coverage() {

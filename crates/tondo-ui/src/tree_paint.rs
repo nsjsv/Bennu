@@ -86,13 +86,13 @@ impl<S: 'static> Tree<S> {
     /// 不挑起点，清成窗口底色以后从根画起：测试拿它当标准答案，核对省掉的那些是不是真能省。
     pub fn paint_everything(&self, painter: &mut Painter, shared: &mut Shared) {
         let clip = painter.clip();
-        painter.clear(clip, shared.window);
+        painter.clear(clip, shared.grounds.window);
         // 窗口底也是一层底：悬停底飞过没有自己底色的地方（侧栏）时画在这上面。
         if let Underglow::Window(Some(look)) = shared.underglow {
             look.paint(painter, self.window, &shared.theme, 1.0);
         }
         if let Some(root) = self.root {
-            shared.on_ground(shared.window, |shared| {
+            shared.on_ground(shared.grounds.window, |shared| {
                 self.paint_node(root, painter, shared)
             });
         }
@@ -266,11 +266,16 @@ impl<S: 'static> Tree<S> {
         }
     }
 
-    /// 节点垫在什么底上：最近的垫了底的祖先的，都没有就是窗口底。
+    /// 节点垫在什么底上：窗口底上一层层叠着垫了底的祖先的。
     fn ground_around(&self, id: NodeId, shared: &Shared) -> Color {
-        std::iter::successors(self.parent(id), |parent| self.parent(*parent))
-            .find_map(|ancestor| self.widget(ancestor).ground())
-            .map_or(shared.window, |tone| shared.ground_color(tone))
+        let Some(parent) = self.parent(id) else {
+            return shared.grounds.window;
+        };
+        let below = self.ground_around(parent, shared);
+        match self.widget(parent).ground() {
+            Some(tone) => shared.ground_color(tone, below),
+            None => below,
+        }
     }
 
     /// 摆在原地的子控件（不含浮层）按画的顺序：描述里的顺序，抬起来的挪到最后、盖在别的上面。
@@ -373,15 +378,15 @@ impl<S: 'static> Tree<S> {
                 scale: shared.scale,
                 ground: shared.ground,
                 laid_over: shared.laid_over,
-                sheet: shared.sheet,
+                grounds: shared.grounds,
                 bounds: node.bounds,
                 underglow: shared.underglow,
             };
             widget.paint(&mut own, &mut cx);
         }
-        let ground = widget
-            .ground()
-            .map_or(shared.ground, |tone| shared.ground_color(tone));
+        let ground = widget.ground().map_or(shared.ground, |tone| {
+            shared.ground_color(tone, shared.ground)
+        });
         shared.on_ground(ground, |shared| match widget.overflow() {
             Overflow::Visible => {
                 for child in self.paint_order(id) {

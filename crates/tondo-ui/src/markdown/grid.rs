@@ -263,7 +263,7 @@ impl Grid {
         }
         // 行与行之间一道线（表头下面、最后一行下面不画）。
         let thickness = cx.px(1.0).round().max(1.0) as i32;
-        let line = palette.outline.with_alpha(RULE_ALPHA * alpha);
+        let line = palette.outline.faded(RULE_ALPHA * alpha);
         let body = self.rows.get(1..).unwrap_or_default();
         for (_, bottom) in body.iter().rev().skip(1) {
             let y = at.1 + bottom.round() as i32 - thickness / 2;

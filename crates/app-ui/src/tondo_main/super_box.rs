@@ -161,7 +161,7 @@ fn chip(mode: BoxMode) -> Element<MainShell> {
     container(
         text(mode.label())
             .size(TextSize::Caption)
-            .tone(Tone::Accent),
+            .tone(Tone::AccentInk),
     )
     .padding(Edges::symmetric(1.0, 8.0))
     .background(Tone::AccentSoft)

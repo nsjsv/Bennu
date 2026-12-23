@@ -10,19 +10,17 @@ use tokio_util::sync::CancellationToken;
 use super::browser_panes::BrowserTab;
 use super::search::{
     DirectoryFallbackOutcome, IndexedSearchRequest, SearchHitsPlacement, SearchRunId,
-    SEARCH_RESULT_TOTAL_LIMIT,
+    SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
 };
 use super::DirectoryCollectionPhase;
 
 impl BrowserTab {
-    /// 发起一次新查询：旧结果和选择清掉，等第一页。
+    /// 发起一次新查询：旧结果留着，第一页到了才换。
     pub(crate) fn begin_search_query(
         &mut self,
         query: SearchQuery,
     ) -> Option<(IndexedSearchRequest, CancellationToken)> {
-        let started = self.location.search_mut()?.begin_indexed_query(query);
-        self.clear_search_entries();
-        Some(started)
+        Some(self.location.search_mut()?.begin_indexed_query(query))
     }
 
     /// 还有下一页且没在等时发起下一页。
@@ -50,17 +48,32 @@ impl BrowserTab {
         else {
             return false;
         };
-        let (placement, hits) = search.accept_indexed_batch(request, batch);
+        let (placement, hits) = search.accept_indexed_batch(batch);
         self.place_search_hits(placement, hits);
         true
     }
 
-    /// 第一页失败：之前的结果不再算数。
-    pub(crate) fn accept_search_failure(&mut self, request: IndexedSearchRequest, message: String) {
-        let Some(search) = self.location.search_mut() else {
-            return;
-        };
-        if search.apply_indexed_failure(request, message) {
+    pub(crate) fn accept_search_failure(&mut self, message: String) {
+        if let Some(search) = self.location.search_mut() {
+            search.apply_indexed_failure(message);
+        }
+        self.drop_previous_results();
+    }
+
+    pub(crate) fn accept_search_cancellation(&mut self, request: IndexedSearchRequest) {
+        if let Some(search) = self.location.search_mut() {
+            search.apply_indexed_cancellation(request);
+        }
+        self.drop_previous_results();
+    }
+
+    /// 这一次一批结果都没来就结束了：标签上还是上一次的，不再算数。
+    fn drop_previous_results(&mut self) {
+        let ended_empty = self
+            .location
+            .search_mut()
+            .is_some_and(SearchWorkspaceState::ends_without_results);
+        if ended_empty {
             self.clear_search_entries();
         }
     }
@@ -74,8 +87,8 @@ impl BrowserTab {
         else {
             return;
         };
-        search.accept_directory_batch();
-        self.place_search_hits(SearchHitsPlacement::Append, hits);
+        let placement = search.accept_directory_batch();
+        self.place_search_hits(placement, hits);
     }
 
     pub(crate) fn finish_fallback_search(
@@ -89,6 +102,7 @@ impl BrowserTab {
             .filter(|search| search.accepts_directory_fallback(run))
         {
             search.finish_directory_fallback(outcome);
+            self.drop_previous_results();
         }
     }
 
@@ -185,6 +199,9 @@ impl BrowserTab {
     }
 
     fn clear_search_entries(&mut self) {
+        if let Some(search) = self.location.search_mut() {
+            search.details_mut().clear();
+        }
         self.entries.make_mut().clear();
         self.clear_selection();
         self.directory_collection_phase = DirectoryCollectionPhase::Ready;

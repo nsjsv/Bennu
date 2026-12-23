@@ -58,8 +58,8 @@ use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Activation, Backdrop, KeyInput, PointerButton, Transfer};
 use tondo_ui::{
-    App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window, WindowId,
-    WindowState, MAIN_WINDOW,
+    App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
+    WindowId, WindowState, MAIN_WINDOW,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -67,7 +67,7 @@ use crate::app::toolbar::ToolbarMessage;
 use crate::app::{slow_ui_trace, FileBrowser};
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{Message, SearchWorkspaceSessionId};
-use crate::shortcuts::{ShortcutAction, ShortcutTarget};
+use crate::shortcuts::{MoveStep, ShortcutAction, ShortcutTarget};
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::task::{Action, Task};
 use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
@@ -239,6 +239,22 @@ impl MainShell {
         self.listening = still;
     }
 
+    /// 搜索框里按 ↓：键盘交给文件区，还没选着东西就选上头一个。没有结果就还在框里。
+    fn enter_files_from_search(&mut self) {
+        let pane = self.browser.active_pane_id();
+        let tab = self.browser.pane_tab(pane);
+        if tab.entries.is_empty() {
+            return;
+        }
+        let nothing_chosen = tab.selected.is_none();
+        self.search_focused = false;
+        self.dispatch(Message::SearchInputFocusChanged(false));
+        if nothing_chosen {
+            let choose = files::chosen(move |items| Message::ListSelectionChosen(pane, items));
+            choose(self, Selection::only(0));
+        }
+    }
+
     /// 要窗口做的事。搬到用到它的那一块（输入框、滚动区）时一个个接上。
     fn perform(&mut self, request: UiRequest) {
         match request {
@@ -306,7 +322,12 @@ impl MainShell {
                 self.activation = Some(Activation::new(token));
             }
             UiRequest::OpenContextMenu => self.keyboard_menu = true,
-            UiRequest::MoveInFiles(movement) => self.key_instead = Some(keys::moving(movement)),
+            UiRequest::MoveInFiles(movement) => match self.search_focused {
+                true if movement.step == MoveStep::Down => self.enter_files_from_search(),
+                // 光标在搜索框里：别的方向键不挪文件。
+                true => {}
+                false => self.key_instead = Some(keys::moving(movement)),
+            },
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
             UiRequest::FocusPreviewContent => self.content_keyboard = true,
         }

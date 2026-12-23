@@ -130,6 +130,8 @@ pub struct List<S: 'static> {
     scroller: Scroller,
     /// 这种看法排过有条目的版没有：头一次排时把光标那一项露出来（换了焦点的情形归 `merge`）。
     arrived: bool,
+    /// 列的是哪一批（[`List::from_top`]）。
+    batch: Option<Key>,
     /// 上次排版时上面钉着的列头多高（物理像素）：条目从它下面排起。
     pinned: i32,
     /// 列头和条纹怎么来、怎么走（[`dress`]）；列头滑出来了多少（物理像素），只有它下面那块跟着滚。
@@ -254,6 +256,7 @@ fn collection<S: 'static>(
         },
         scroller: Scroller::new(Axis::Vertical),
         arrived: false,
+        batch: None,
         pinned: 0,
         dress: Dress::on(),
         covered: 0,
@@ -493,6 +496,11 @@ impl<S: 'static> Widget<S> for List<S> {
             }
             self.selection = incoming.selection;
             change |= Change::ANIMATE | Change::LAYOUT;
+        }
+        if self.batch != incoming.batch {
+            self.batch = incoming.batch;
+            self.scroller.hold(0.0);
+            change |= Change::LAYOUT;
         }
         change |= Change::layout_if(&self.cell_width, &incoming.cell_width);
         match (&mut self.rows, incoming.rows) {

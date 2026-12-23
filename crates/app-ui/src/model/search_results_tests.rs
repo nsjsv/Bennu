@@ -119,6 +119,49 @@ fn clearing_the_query_stops_the_directory_fallback() {
     assert!(tab.entries.is_empty());
 }
 
+/// 换了词再搜：上一次的结果留到这一次的头一批到了，从哪儿来的都一样；一批都没有才空。
+#[test]
+fn earlier_results_stay_until_the_new_ones_arrive() {
+    let mut tab = search_tab();
+    let (first, _) = tab.begin_search_query(query(1, "re")).unwrap();
+    assert!(tab.accept_search_batch(first, page(1, vec![hit(1), hit(2)], None)));
+    let kept = search(&tab).results_generation();
+
+    let (second, _) = tab.begin_search_query(query(2, "rep")).unwrap();
+    assert_eq!(entry_paths(&tab), vec![hit(1).path, hit(2).path]);
+    assert_eq!(search(&tab).results_generation(), kept);
+    assert!(tab.accept_search_batch(second, page(2, vec![hit(2)], None)));
+    assert_eq!(entry_paths(&tab), vec![hit(2).path]);
+    assert_ne!(search(&tab).results_generation(), kept);
+
+    let _ = tab.begin_search_query(query(3, "repo")).unwrap();
+    tab.location
+        .search_mut()
+        .unwrap()
+        .begin_directory_fallback();
+    let run = search(&tab).run_id();
+    tab.accept_fallback_hits(run, vec![hit(3)]);
+    tab.accept_fallback_hits(run, vec![hit(4)]);
+    tab.finish_fallback_search(run, DirectoryFallbackOutcome::Completed);
+    assert_eq!(entry_paths(&tab), vec![hit(3).path, hit(4).path]);
+
+    let _ = tab.begin_search_query(query(4, "repor")).unwrap();
+    tab.location
+        .search_mut()
+        .unwrap()
+        .begin_directory_fallback();
+    let run = search(&tab).run_id();
+    assert_eq!(tab.entries.len(), 2);
+    tab.finish_fallback_search(run, DirectoryFallbackOutcome::Completed);
+    assert!(tab.entries.is_empty());
+
+    let (fifth, _) = tab.begin_search_query(query(5, "re")).unwrap();
+    assert!(tab.accept_search_batch(fifth, page(5, vec![hit(1)], None)));
+    let _ = tab.begin_search_query(query(6, "rep")).unwrap();
+    tab.accept_search_failure("服务没了".to_owned());
+    assert!(tab.entries.is_empty(), "失败了，上一次的也不再算数");
+}
+
 #[test]
 fn completion_tells_an_exact_page_from_more_results() {
     let mut tab = search_tab();

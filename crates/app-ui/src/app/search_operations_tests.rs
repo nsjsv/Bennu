@@ -261,7 +261,11 @@ fn clicking_a_header_resorts_all_results_without_touching_folder_sorting() {
         }
     ));
     assert!(search.run.pending_indexed_request.unwrap().cursor.is_none());
-    assert!(fixture.browser.tab().entries.is_empty());
+    assert_eq!(
+        fixture.browser.tab().entries.len(),
+        3,
+        "新的顺序到了再换，不先空一下"
+    );
     assert_eq!(
         fixture.browser.user_config.list_view_preferences.sort(),
         folder_sort

@@ -41,11 +41,13 @@ impl FileBrowser {
 }
 
 impl FileBrowser {
-    /// 搜索框拿到、丢了键盘焦点。最近搜索的那一列跟着出来、收起；按快捷键临时叫出来的搜索框丢了焦点就收掉。
+    /// 搜索框拿到、丢了键盘焦点。最近搜索的那一列跟着出来、收起；筛选条拿到时出来，之后等搜索关掉才收（焦点去了筛选
+    /// 按钮上）。按快捷键临时叫出来的搜索框跟着筛选条走，没有筛选条的丢了焦点就收掉。
     pub(super) fn accept_search_input_focus(&mut self, focused: bool) {
         self.search_history_interaction.focus_changed(focused);
-        if !focused {
-            self.summoned_search_box = false;
+        match focused {
+            true => self.prepare_search(),
+            false => self.summoned_search_box = false,
         }
     }
 

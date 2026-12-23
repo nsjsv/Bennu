@@ -14,7 +14,7 @@ use crate::element::{Element, Key};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Slot, Status, Widget,
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, Slot, Status, Widget,
 };
 
 /// 新的怎么来。
@@ -120,7 +120,6 @@ impl<S: 'static> Swap<S> {
             let current = cx.children()[0];
             cx.set_children(vec![Slot::New(content), Slot::Keep(current)]);
             cx.freeze(current);
-            cx.leave_in_place(current);
             cx.lay_over(current, false);
             self.leaving = Some(current);
             self.fading = std::mem::replace(&mut self.arriving, Appear::shown());
@@ -170,6 +169,15 @@ impl<S: 'static> Widget<S> for Swap<S> {
         self.frame
     }
 
+    /// 旧的还是换走时那么大，这里让出一条以后它会伸到外面，压着下面的东西。
+    fn overflow(&self) -> Overflow {
+        let waited = self.patience.is_some() || self.arrival == Arrival::FadingIn;
+        match self.leaving.is_some() && waited {
+            true => Overflow::Clip,
+            false => Overflow::Visible,
+        }
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let mut swapped = false;
         if let Some(content) = self.incoming.take() {
@@ -196,6 +204,11 @@ impl<S: 'static> Widget<S> for Swap<S> {
                 cx.hide_flown(leaving);
             }
             cx.fade(leaving, fading.opacity());
+            match self.held {
+                // 还当它是这里的内容：上面多出一条时跟着往下让，不盖住人家。
+                true => cx.place(leaving, 0.0, 0.0),
+                false => cx.leave_in_place(leaving),
+            }
         }
         let flying = self.leaving.is_some() || !self.flight.is_settled();
         cx.lay_over(current, self.arrival == Arrival::Flying && flying);

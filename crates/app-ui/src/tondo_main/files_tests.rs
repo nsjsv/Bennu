@@ -10,16 +10,18 @@ use tondo::{
     Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
     PointerButton, ScrollDelta, Size,
 };
-use tondo_ui::{List, Runtime, MAIN_WINDOW};
+use tondo_ui::{List, Runtime, TextInput, MAIN_WINDOW};
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
 use crate::model::{
     DirectoryCollectionPhase, ExpandedDirectory, ExpandedDirectoryStatus, HistoryEntry,
+    SearchWorkspaceSessionId,
 };
-use crate::shortcuts::{LetterMode, ShortcutAction, ShortcutTarget};
+use crate::shortcuts::{LetterMode, MoveStep, SelectionMove, ShortcutAction, ShortcutTarget};
 use crate::task::Action;
-use crate::tondo_main::preview_window::tests::shell;
+use crate::tondo_main::preview_window::tests::{shell, shell_with};
+use crate::ui_request::UiRequest;
 
 const SIZE: Size = Size {
     width: 1400,
@@ -35,7 +37,10 @@ struct Window {
 
 impl Window {
     fn showing(view_mode: BrowserViewMode, entries: Vec<DirectoryEntry>) -> Self {
-        let mut shell = shell();
+        Self::of(shell(), view_mode, entries)
+    }
+
+    fn of(mut shell: MainShell, view_mode: BrowserViewMode, entries: Vec<DirectoryEntry>) -> Self {
         let tab = shell.browser.tab_mut();
         tab.location = BrowserLocation::Directory(PathBuf::from("/files"));
         tab.choose_view_mode(view_mode);
@@ -471,4 +476,107 @@ fn dragging_the_line_between_split_panes_resizes_them() {
         button: PointerButton::Primary,
     });
     assert_eq!(panes(&window).0, dragged);
+}
+
+fn searching() -> SearchWorkspaceState {
+    let folder = PathBuf::from("/files");
+    let home = PathBuf::from("/home/test");
+    SearchWorkspaceState::new(folder, home, None, SearchWorkspaceSessionId(1))
+}
+
+/// 光标在搜索框里按 ↓：键盘到结果上，选着头一个，接着走就是下一个；左右还是挪光标。在搜索框里按一次 Esc 就退出搜索。
+#[test]
+fn down_from_the_search_box_enters_the_results_and_escape_leaves_the_search() {
+    let mut window = Window::showing(BrowserViewMode::List, Vec::new());
+    let moved = |window: &mut Window, step| {
+        window.change(move |shell| {
+            shell.perform(UiRequest::MoveInFiles(SelectionMove::cursor(step)));
+        });
+    };
+    window.change(|shell| {
+        shell.browser.tab_mut().location = BrowserLocation::Search(Box::new(searching()));
+        shell.perform(UiRequest::FocusSearch);
+    });
+    moved(&mut window, MoveStep::Down);
+    assert!(window.runtime.app().search_focused, "没有结果可去");
+    window.change(|shell| {
+        let found = vec![
+            entry("a.txt", FileKind::File),
+            entry("b.txt", FileKind::File),
+        ];
+        shell.browser.tab_mut().entries = found.into();
+    });
+    moved(&mut window, MoveStep::Right);
+    assert_eq!(window.chosen(), None);
+    moved(&mut window, MoveStep::Down);
+    assert_eq!(window.chosen().as_deref(), Some("a.txt"));
+    window.key(Key::Down);
+    assert_eq!(window.chosen().as_deref(), Some("b.txt"));
+
+    window.change(|shell| shell.perform(UiRequest::FocusSearch));
+    window.key(Key::Escape);
+    assert!(window.browser().active_search().is_none());
+}
+
+/// 工具栏里没有搜索框时临时叫出来的：收回去以后不留在树里，按键回到文件上。
+#[test]
+fn a_called_out_search_box_hands_the_keys_back_to_the_files_when_it_is_put_away() {
+    let found = vec![
+        entry("a.txt", FileKind::File),
+        entry("b.txt", FileKind::File),
+    ];
+    let mut user_config = crate::config::default_user_config();
+    user_config.toolbars =
+        crate::toolbar::ToolbarLayout::from_storage_names([&[], &[]], [&[], &[]]).0;
+    let mut window = Window::of(shell_with(user_config), BrowserViewMode::List, found);
+    let boxes = |window: &Window| {
+        let inputs = window
+            .runtime
+            .bounds_of::<TextInput<MainShell>>(MAIN_WINDOW);
+        inputs.len()
+    };
+    assert_eq!(boxes(&window), 0);
+    window.change(|shell| {
+        let search = ShortcutTarget::Builtin(ShortcutAction::Search);
+        shell.dispatch(Message::Toolbar(ToolbarMessage::Pressed(search)));
+        shell.perform(UiRequest::FocusSearch);
+    });
+    assert_eq!(boxes(&window), 1);
+    assert!(window.runtime.app().search_focused);
+    window.key(Key::Escape);
+    assert_eq!(boxes(&window), 0);
+    assert!(!window.runtime.app().search_focused);
+    window.key(Key::Down);
+    assert_eq!(window.chosen().as_deref(), Some("a.txt"));
+}
+
+/// 没搜到时给的下一步只有还没做的：已经在搜整个主目录、没筛过的不给。还在搜的时候都不给。
+#[test]
+fn an_empty_search_only_offers_steps_that_would_widen_it() {
+    let mut search = searching();
+    assert!(next_steps(&search).is_empty(), "还没搜");
+    let query = file_search::SearchQuery {
+        query_id: 1,
+        terms: "report".to_owned(),
+        text_scope: file_search::SearchTextScope::NameAndContent,
+        match_mode: file_search::SearchMatchMode::Plain,
+        scope: file_search::SearchScope::Directory(PathBuf::from("/files")),
+        recursive: true,
+        filters: Default::default(),
+        order: file_search::SearchOrder::Relevance,
+        limit: 1,
+        cursor: None,
+    };
+    let _ = search.begin_indexed_query(query);
+    assert!(next_steps(&search).is_empty(), "还在搜");
+    search.window.is_loading = false;
+    assert_eq!(next_steps(&search).len(), 1);
+    search
+        .filters
+        .select_size_preset(crate::model::SearchSizePreset::Custom);
+    assert_eq!(next_steps(&search).len(), 2);
+    assert!(search.root.select_scope(SearchDirectoryScope::Home));
+    assert_eq!(next_steps(&search).len(), 1);
+    search.filters = Default::default();
+    assert!(next_steps(&search).is_empty());
 }

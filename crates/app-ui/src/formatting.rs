@@ -47,7 +47,7 @@ pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
         BrowserLocation::Search(search) => {
             if let Some(failure) = &search.window.failure {
                 failure.clone()
-            } else if search.window.is_loading {
+            } else if search.awaits_results() {
                 return EmptyLocation::Waiting(tr!("Searching..."));
             } else if search.run.active_query.is_none() {
                 tr!("Type to search")

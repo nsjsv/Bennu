@@ -19,7 +19,7 @@ use super::path_migration::{
 };
 use super::{
     displayed_address_directory, BrowserLocation, HistoryEntry, LocationReadFailure,
-    ReadFailureReason, TabDropDestination,
+    ReadFailureReason, SearchWorkspaceState, TabDropDestination,
 };
 
 mod load_requests;
@@ -391,6 +391,9 @@ impl BrowserPane {
 pub(crate) struct BrowserTab {
     pub(crate) id: usize,
     pub(crate) location: BrowserLocation,
+    /// 筛选条开着、还没有东西可搜的那次搜索：先选着条件，看着的还是 `location` 里的文件；打了字、选了筛选就成了
+    /// `location`。去了别处就没了。
+    pub(crate) prepared_search: Option<Box<SearchWorkspaceState>>,
     pub(crate) entries: DirectoryEntrySnapshot,
     pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) trash_entries: Vec<TrashEntry>,
@@ -427,6 +430,11 @@ pub(crate) struct PendingDirectoryChanges {
 }
 
 impl BrowserTab {
+    /// 筛选条说的那次搜索：正在搜的，或者还没搜、先选着条件的。
+    pub(crate) fn open_search(&self) -> Option<&SearchWorkspaceState> {
+        self.location.search().or(self.prepared_search.as_deref())
+    }
+
     /// 正在看的真实目录；回收站没有。
     pub(crate) fn current_directory(&self) -> Option<&Path> {
         self.location.directory()
@@ -505,6 +513,7 @@ impl BrowserTab {
         Self {
             id,
             location,
+            prepared_search: None,
             entries: empty_directory_entry_snapshot(),
             listing_source: None,
             trash_entries: Vec::new(),

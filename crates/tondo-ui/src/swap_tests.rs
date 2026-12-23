@@ -7,8 +7,8 @@ use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::{
-    awaiting, button, swap, text, text_input, App, Button, Element, Text, TextInput, WindowId,
-    MAIN_WINDOW,
+    awaiting, button, column, fill, space, swap, text, text_input, unfold, App, Button, Element,
+    Text, TextInput, WindowId, MAIN_WINDOW,
 };
 
 /// 一条地址栏：平时是一个按钮，点了改成输入框。
@@ -69,17 +69,23 @@ fn the_old_content_fades_away_without_taking_input() {
 
 const PATIENCE: Duration = Duration::from_millis(500);
 
-/// 看文件的地方：读着时是 `None`，读好了是它的名字。
+/// 看文件的地方：读着时是 `None`，读好了是它的名字。读着时上面滑出一条工具条。
 struct Reader {
     ready: Option<&'static str>,
 }
 
+const TOOLS: i32 = 20;
+
 impl App for Reader {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        match self.ready {
-            Some(name) => swap(Element::from(text(name)).key(name)).fading_in().into(),
-            None => awaiting(text("Loading"), PATIENCE).into(),
-        }
+        let (tools, shown) = match self.ready {
+            Some(name) => (None, swap(Element::from(text(name)).key(name)).fading_in()),
+            None => (
+                Some(space(fill(), TOOLS).into()),
+                awaiting(text("Loading"), PATIENCE),
+            ),
+        };
+        column![unfold(tools), shown].width(fill()).into()
     }
 }
 
@@ -127,4 +133,27 @@ fn a_long_wait_lets_the_old_content_go_and_shows_the_hint() {
     harness.wait_for_wakeup();
     harness.settle();
     assert_eq!(shown(&harness), vec![1.0], "只剩提示");
+}
+
+/// 旧的可能自己铺着底色（列表）：停在原处就把滑出来的那一条盖住了。
+#[test]
+fn what_is_kept_while_waiting_makes_room_for_what_slides_in_above() {
+    let mut harness = reader();
+    let tops = |harness: &Harness<Reader>| -> Vec<i32> {
+        let bounds = harness.runtime.bounds_of::<Text>(MAIN_WINDOW);
+        bounds.iter().map(|text| text.y).collect()
+    };
+    assert_eq!(tops(&harness), vec![0]);
+    harness.change(|app| app.ready = None);
+    harness.settle();
+    assert_eq!(tops(&harness), vec![TOOLS, TOOLS]);
+
+    harness.change(|app| app.ready = Some("乙"));
+    harness.frame();
+    harness.frame();
+    let [new, old] = tops(&harness)[..] else {
+        panic!("旧的还没淡完");
+    };
+    assert!(new < TOOLS);
+    assert_eq!(old, TOOLS, "淡掉时停住");
 }

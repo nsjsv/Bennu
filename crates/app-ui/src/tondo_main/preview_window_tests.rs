@@ -15,7 +15,11 @@ use crate::app::FileBrowser;
 use crate::tondo_main::{preview_pictures, MainShell, Pictures};
 
 pub(in crate::tondo_main) fn shell() -> MainShell {
-    let (browser, _) = FileBrowser::new(crate::config::default_user_config());
+    shell_with(crate::config::default_user_config())
+}
+
+pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) -> MainShell {
+    let (browser, _) = FileBrowser::new(user_config);
     MainShell {
         browser,
         executor: tokio::runtime::Builder::new_current_thread()

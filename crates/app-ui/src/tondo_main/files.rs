@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
@@ -12,25 +13,25 @@ use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
-    button, column, container, details, drop_area, fill, layers, list, menu_item, progress_ring,
-    row, see_through, space, text, text_input, Align, Column, Corner, DropArea, Element, List,
-    MenuItem, Selection, SortOrder, TextSize, Tone,
+    awaiting, button, column, container, details, drop_area, fill, layers, list, menu_item,
+    progress_ring, row, see_through, space, swap, text, text_input, Align, Column, Corner,
+    DropArea, Element, List, MenuItem, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::entry_items::{of_entries, pane_shown};
 use super::menu::with_file_menu;
-use super::search_bar::search_bar;
 use super::search_rows;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
 use crate::app::FileBrowser;
-use crate::formatting::empty_location;
+use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
     entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserViewMode, FileDropTarget,
-    ListColumnConfig, ListColumnKind, ListSelection, Message,
+    ListColumnConfig, ListColumnKind, ListSelection, Message, SearchDirectoryScope,
+    SearchFilterPick, SearchWorkspaceState,
 };
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
@@ -42,6 +43,8 @@ use crate::visible_entries::VisibleEntryStatusRow;
 const ROW_HEIGHT: f32 = 34.0;
 const ROW_ICON: f32 = 20.0;
 const NAME_GAP: f32 = 10.0;
+/// 搜索的第一批结果多久没到才说在搜：比这快的从原来看着的直接换过去。
+const SEARCHING_HINT_DELAY: Duration = Duration::from_millis(500);
 /// 改名框离这一行的边多远：焦点那一圈画在框外面，贴着边的话第一行的被列头裁掉。
 const RENAME_INSET: f32 = 3.0;
 
@@ -62,6 +65,10 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         BrowserViewMode::Columns => return super::columns::columns(shell, pane),
         BrowserViewMode::Icons => super::icon_grid::icon_grid(browser, pane),
         BrowserViewMode::List => detail_list(browser, pane),
+    };
+    let list = match tab.location.search() {
+        Some(search) => list.from_top((search.session_id(), search.results_generation())),
+        None => list,
     };
     let list = list
         .focused(pane == browser.active_pane_id() && files_take_keys(shell))
@@ -92,30 +99,83 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
     let is_empty = tab.entries.is_empty()
         && !tab.directory_collection_phase.is_discovering()
         && folder.is_none_or(|folder| !browser.has_incoming(folder));
-    let area = match is_empty {
-        true => noted(
-            list.into(),
-            notice(vec![empty_location(&tab.location).into_text()]),
-        ),
-        false => list.into(),
+    let searching = tab.location.search();
+    let note: Element<MainShell> = match is_empty.then(|| empty_location(&tab.location)) {
+        // 第一批结果还没到：原来看着的（搜之前的文件夹、上一次的结果）先留着，不空一下。
+        Some(EmptyLocation::Waiting(hint)) => {
+            let waiting = column![progress_ring(None), text(hint).tone(Tone::Muted)]
+                .gap(12.0)
+                .align(Align::Center);
+            return Element::from(awaiting(centered(waiting), SEARCHING_HINT_DELAY)).key(tab.id);
+        }
+        Some(EmptyLocation::Message(message)) => empty_note(message, searching),
+        None => space(0, 0).into(),
     };
+    let area: Element<MainShell> = layers![list, swap(note).fading_in()]
+        .width(fill())
+        .height(fill())
+        .into();
     let area = with_file_menu(area, folder);
     let area = match target {
         Some(target) => dropped_into(area, target).into(),
         None => area,
     };
     let area = area.key(place);
-    match &tab.location {
+    let area = match &tab.location {
         BrowserLocation::Administrator(directory) => {
             column![administrator_notice(shell, directory), area].into()
         }
-        BrowserLocation::Search(search) => {
-            column![search_bar(shell, search, tab.entries.len()), area].into()
-        }
-        BrowserLocation::Directory(_) | BrowserLocation::Trash | BrowserLocation::Network(_) => {
-            area
-        }
+        BrowserLocation::Search(_)
+        | BrowserLocation::Directory(_)
+        | BrowserLocation::Trash
+        | BrowserLocation::Network(_) => area,
+    };
+    // 进出搜索：旧的淡掉，结果淡入。文件夹之间照旧马上换，各标签各是各的。
+    let place = container(area).width(fill()).height(fill());
+    let shown = swap(Element::from(place).key(searching.map(SearchWorkspaceState::session_id)));
+    let shown = match searching {
+        Some(_) => shown.fading_in(),
+        None => shown,
+    };
+    Element::from(shown).key(tab.id)
+}
+
+/// 一项都没有时正中写的：为什么空着；没搜到的给两个下一步。
+fn empty_note(message: String, search: Option<&SearchWorkspaceState>) -> Element<MainShell> {
+    let line = text(message.clone()).tone(Tone::Muted);
+    let steps = search.map(next_steps).unwrap_or_default();
+    let note = match steps.is_empty() {
+        true => see_through(centered(line)),
+        false => centered(
+            column![line, row(steps).gap(8.0)]
+                .gap(14.0)
+                .align(Align::Center),
+        ),
+    };
+    note.key(message)
+}
+
+/// 没搜到时能做的：范围比主目录小的换成整个主目录，筛过的去掉筛选。
+fn next_steps(search: &SearchWorkspaceState) -> Vec<Element<MainShell>> {
+    if search.awaits_results() || search.run.active_query.is_none() {
+        return Vec::new();
     }
+    let within_home = match search.root.selected_scope() {
+        SearchDirectoryScope::CurrentFolder | SearchDirectoryScope::LastLocation => true,
+        SearchDirectoryScope::Home | SearchDirectoryScope::AllIndexedLocations => false,
+    };
+    let step = |label: String, message: Message| {
+        button(label)
+            .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+            .into()
+    };
+    let wider = within_home.then(|| {
+        let home = SearchFilterPick::Scope(SearchDirectoryScope::Home);
+        step(tr!("Search all of Home"), Message::SearchFilterPicked(home))
+    });
+    let unfiltered = (!search.filters.is_default())
+        .then(|| step(tr!("Reset filters"), Message::SearchFiltersReset));
+    wider.into_iter().chain(unfiltered).collect()
 }
 
 /// 一项都没有的列表：点得着，拿得到键盘。
@@ -170,7 +230,12 @@ fn notice(lines: Vec<String>) -> Element<MainShell> {
         .into_iter()
         .map(|line| text(line).tone(Tone::Muted).into())
         .collect();
-    container(column(lines).gap(12.0).align(Align::Center))
+    centered(column(lines).gap(12.0).align(Align::Center))
+}
+
+/// 放在文件区正中。
+fn centered(content: impl Into<Element<MainShell>>) -> Element<MainShell> {
+    container(content)
         .center()
         .width(fill())
         .height(fill())

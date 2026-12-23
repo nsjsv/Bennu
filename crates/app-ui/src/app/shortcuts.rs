@@ -359,7 +359,7 @@ impl FileBrowser {
     }
 
     fn dismiss_search_layers(&mut self) -> Option<Task<Message>> {
-        if self.summoned_search_box && self.active_search().is_none() {
+        if self.summoned_search_box && self.open_search().is_none() {
             self.summoned_search_box = false;
             return Some(Task::none());
         }
@@ -373,7 +373,7 @@ impl FileBrowser {
         if self.search_filter_menu.is_some() {
             return Some(self.close_search_filter_menu());
         }
-        if self.active_search().is_some() && self.file_browser_content_shortcuts_enabled() {
+        if self.open_search().is_some() && self.file_browser_content_shortcuts_enabled() {
             return Some(self.close_search_workspace());
         }
         None

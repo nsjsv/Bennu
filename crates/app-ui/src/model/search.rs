@@ -60,7 +60,8 @@ impl SearchInputStabilizationRequest {
     }
 }
 
-/// 搜索框和它下面那一列最近搜索：框拿着焦点时列出来，Esc、搜了一次以后先收起，焦点重新来过再出。
+/// 搜索框和它下面那一列最近搜索：框拿着焦点、还空着时列出来，打了字就收起，不挡着结果；Esc、搜了一次以后先收起，
+/// 清空了、焦点重新来过再出。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum SearchHistoryInteraction {
     #[default]
@@ -75,6 +76,14 @@ impl SearchHistoryInteraction {
             Self::Focused
         } else {
             Self::Unfocused
+        };
+    }
+
+    pub(crate) fn input_changed(&mut self, input: &str) {
+        *self = match (*self, input.is_empty()) {
+            (Self::Unfocused, _) => Self::Unfocused,
+            (Self::Focused | Self::Dismissed, true) => Self::Focused,
+            (Self::Focused | Self::Dismissed, false) => Self::Dismissed,
         };
     }
 
@@ -270,6 +279,12 @@ pub(crate) struct SearchWorkspaceState {
     chosen_order: Option<order::ChosenSearchOrder>,
     pub(crate) run: SearchRunState,
     pub(crate) window: SearchResultWindow,
+    /// 标签上的结果是第几次查询的。新的一次发起时旧结果先留着，它的第一批到了整个换掉，一批都没有才清空：发起时就清的话，
+    /// 打一个字列表就空一下，两次都搜到的也没有来处。
+    results_generation: u64,
+    /// 标签上的结果要的是名字和内容，内容索引用不上，只按名字找了。跟着结果换：按这一次查询现算的话，每打一个字都
+    /// 先问索引、再退回遍历，警示就灭一下又亮。
+    results_match_names_only: bool,
     /// 已到结果的摘要与高亮，按路径找；与标签条目一一对应。改动只走 `details_mut`：列表里有摘要的行
     /// 高一行，行流按 `details_revision` 判断要不要重排。
     details: HashMap<PathBuf, SearchHitDetail>,
@@ -294,6 +309,8 @@ impl SearchWorkspaceState {
             chosen_order: None,
             run: SearchRunState::new(),
             window: SearchResultWindow::new(),
+            results_generation: 0,
+            results_match_names_only: false,
             details: HashMap::new(),
             details_revision: 0,
         }
@@ -454,7 +471,6 @@ impl SearchWorkspaceState {
         self.run.next_cursor = None;
         self.run.pending_indexed_request = Some(request);
         self.window.begin_loading();
-        self.details_mut().clear();
         (request, cancellation)
     }
 
@@ -497,18 +513,12 @@ impl SearchWorkspaceState {
     /// 收下一页：返回这页的命中和它们落到标签上的方式。
     pub(crate) fn accept_indexed_batch(
         &mut self,
-        request: IndexedSearchRequest,
         mut batch: SearchResultBatch,
     ) -> (SearchHitsPlacement, Vec<SearchHit>) {
         self.run.cancellation = None;
         self.run.pending_indexed_request = None;
         batch.hits.truncate(SEARCH_RESULT_WINDOW);
-        let placement = if request.cursor.is_none() {
-            self.window.truncated = false;
-            SearchHitsPlacement::Replace
-        } else {
-            SearchHitsPlacement::Append
-        };
+        let placement = self.next_placement();
         self.run.next_cursor = batch.next_cursor;
         self.window.is_loading = false;
         self.window.failure = None;
@@ -520,17 +530,57 @@ impl SearchWorkspaceState {
         (placement, batch.hits)
     }
 
-    /// 第一页失败时之前的结果不再算数，返回 true 让标签清空结果。
-    pub(crate) fn apply_indexed_failure(
-        &mut self,
-        request: IndexedSearchRequest,
-        message: String,
-    ) -> bool {
+    /// 新到的一批落到标签上的方式：标签上还是上一次的结果就换掉。
+    fn next_placement(&mut self) -> SearchHitsPlacement {
+        self.results_match_names_only = self.run.provider
+            == Some(SearchProvider::DirectoryFallback)
+            && self
+                .run
+                .active_query
+                .as_ref()
+                .is_some_and(|query| query.text_scope == SearchTextScope::NameAndContent);
+        match std::mem::replace(&mut self.results_generation, self.run.generation) {
+            shown if shown == self.run.generation => SearchHitsPlacement::Append,
+            _ => SearchHitsPlacement::Replace,
+        }
+    }
+
+    /// 在搜，或者打了要搜的、等输入停下来就搜。
+    pub(crate) fn awaits_results(&self) -> bool {
+        let about_to_search =
+            self.run.active_query.is_none() && self.window.failure.is_none() && self.can_run();
+        self.window.is_loading || about_to_search
+    }
+
+    /// 有东西可搜：打了词，或者选了哪一样会挑掉东西的筛选（「图片」「近 7 天」），不打字也出结果。只说怎么找的（在哪儿、
+    /// 找名字还是内容、按哪个时间）不算。比 `searches_without_terms` 宽：那是超级输入框的，写着写着就搜、后面还能接
+    /// 命令，类型、时间在那里只缩小范围；这里每一样都是自己点的。
+    pub(crate) fn can_run(&self) -> bool {
+        let filters = &self.filters;
+        !self.input.trim().is_empty()
+            || !filters.selected_entry_types.is_empty()
+            || filters.date_preset != SearchDatePreset::Any
+            || !matches!(
+                filters.size_preset,
+                SearchSizePreset::Any | SearchSizePreset::Custom
+            )
+            || filters.searches_without_terms()
+    }
+
+    pub(crate) fn results_generation(&self) -> u64 {
+        self.results_generation
+    }
+
+    /// 这一次搜完了：一批都没来过时标签上还是上一次的结果，返回 true 让标签清空。
+    pub(crate) fn ends_without_results(&mut self) -> bool {
+        self.next_placement() == SearchHitsPlacement::Replace
+    }
+
+    pub(crate) fn apply_indexed_failure(&mut self, message: String) {
         self.run.cancellation = None;
         self.run.pending_indexed_request = None;
         self.window.is_loading = false;
         self.window.failure = Some(message);
-        request.cursor.is_none()
     }
 
     pub(crate) fn apply_indexed_cancellation(&mut self, request: IndexedSearchRequest) {
@@ -560,7 +610,6 @@ impl SearchWorkspaceState {
         self.run.next_cursor = None;
         self.run.pending_indexed_request = None;
         self.window.begin_loading();
-        self.details_mut().clear();
         cancellation
     }
 
@@ -568,8 +617,9 @@ impl SearchWorkspaceState {
         run == self.run_id() && self.run.provider == Some(SearchProvider::DirectoryFallback)
     }
 
-    pub(crate) fn accept_directory_batch(&mut self) {
+    pub(crate) fn accept_directory_batch(&mut self) -> SearchHitsPlacement {
         self.window.failure = None;
+        self.next_placement()
     }
 
     /// 命中转成详情（摘要、高亮）记下；高亮按这次查询的词与匹配方式算。
@@ -669,10 +719,9 @@ impl SearchWorkspaceState {
         self.run.provider = None;
         self.run.next_cursor = None;
         self.run.pending_indexed_request = None;
-        self.window.is_loading = false;
-        self.window.failure = None;
-        self.window.completion = None;
-        self.window.truncated = false;
+        self.window = SearchResultWindow::new();
+        self.results_generation = self.run.generation;
+        self.results_match_names_only = false;
         self.details_mut().clear();
     }
 
@@ -686,12 +735,7 @@ impl SearchWorkspaceState {
     }
 
     pub(crate) fn content_search_is_degraded(&self) -> bool {
-        self.run.provider == Some(SearchProvider::DirectoryFallback)
-            && self
-                .run
-                .active_query
-                .as_ref()
-                .is_some_and(|query| query.text_scope == SearchTextScope::NameAndContent)
+        self.results_match_names_only
     }
 }
 

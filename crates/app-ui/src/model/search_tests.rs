@@ -232,7 +232,7 @@ fn custom_size_side_edit_invalidates_the_other_side_pending_request() {
 }
 
 #[test]
-fn a_dismissed_history_list_comes_back_only_when_the_box_is_focused_again() {
+fn recent_searches_show_while_the_focused_box_is_empty_and_come_back_with_the_focus() {
     let history = SearchHistory::from_persisted(vec!["report".to_owned()]);
     let mut interaction = SearchHistoryInteraction::default();
     assert!(!interaction.popup_is_visible(&history));
@@ -246,8 +246,15 @@ fn a_dismissed_history_list_comes_back_only_when_the_box_is_focused_again() {
     interaction.focus_changed(true);
     assert!(interaction.popup_is_visible(&history));
 
+    interaction.input_changed("rep");
+    assert!(!interaction.popup_is_visible(&history), "不挡着结果");
+    interaction.input_changed("");
+    assert!(interaction.popup_is_visible(&history));
+
     interaction.reset();
     assert!(!interaction.popup_is_visible(&history));
+    interaction.input_changed("");
+    assert!(!interaction.popup_is_visible(&history), "光标不在框里");
 }
 
 #[test]
@@ -255,11 +262,45 @@ fn content_degradation_is_derived_from_provider_and_active_text_scope() {
     let mut workspace = search_workspace_for_tests("/workspace", 1);
     let _ = workspace.begin_indexed_query(directory_query(1, "report"));
     workspace.begin_directory_fallback();
+    let _ = workspace.accept_directory_batch();
     assert!(workspace.content_search_is_degraded());
 
     let mut name_only = directory_query(2, "report");
     name_only.text_scope = SearchTextScope::NameOnly;
     let _ = workspace.begin_indexed_query(name_only);
     workspace.begin_directory_fallback();
+    assert!(
+        workspace.content_search_is_degraded(),
+        "看着的还是上一次的结果"
+    );
+    let _ = workspace.accept_directory_batch();
     assert!(!workspace.content_search_is_degraded());
+}
+
+#[test]
+fn any_filter_that_narrows_the_results_is_enough_to_search() {
+    let narrowing: [fn(&mut SearchFilterPresetState); 5] = [
+        |filters| filters.toggle_entry_type(SearchEntryTypePreset::Images),
+        |filters| filters.date_preset = SearchDatePreset::Today,
+        |filters| filters.select_size_preset(SearchSizePreset::Huge),
+        |filters| filters.custom_extensions = "pdf".to_owned(),
+        |filters| filters.custom_size_min = "2GB".to_owned(),
+    ];
+    for narrow in narrowing {
+        let mut workspace = search_workspace_for_tests("/workspace", 1);
+        // 自定义大小还没填：不算选了。
+        workspace
+            .filters
+            .select_size_preset(SearchSizePreset::Custom);
+        assert!(!workspace.can_run());
+        narrow(&mut workspace.filters);
+        assert!(workspace.can_run(), "{:?}", workspace.filters);
+    }
+
+    let mut workspace = search_workspace_for_tests("/workspace", 1);
+    assert!(workspace.root.select_scope(SearchDirectoryScope::Home));
+    workspace.filters.match_mode = SearchMatchMode::Regex;
+    workspace.filters.text_scope = SearchTextScope::NameOnly;
+    workspace.filters.date_field = SearchDateField::Created;
+    assert!(!workspace.can_run(), "只说了怎么找");
 }

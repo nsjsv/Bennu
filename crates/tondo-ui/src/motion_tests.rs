@@ -23,6 +23,8 @@ struct Shelf {
     positions: Rc<Vec<usize>>,
     grid: bool,
     selection: Selection,
+    /// 列的是第几批。
+    batch: u32,
 }
 
 impl Shelf {
@@ -32,6 +34,7 @@ impl Shelf {
             positions: Rc::new(Vec::new()),
             grid: false,
             selection: Selection::default(),
+            batch: 0,
         };
         shelf.arrange((0..COUNT).collect());
         shelf
@@ -61,6 +64,7 @@ impl App for Shelf {
                 move |id: &u32| positions.get(*id as usize).copied(),
             )
             .selection(self.selection.clone())
+            .from_top(self.batch)
             .into()
     }
 }
@@ -98,6 +102,32 @@ const NEAREST: i32 = 16;
 /// 一帧里看得见的格子：（范围、多浓），按子控件的先后。
 fn frame_cells(harness: &Harness<Shelf>) -> Vec<(Rect, f32)> {
     cells(harness).into_iter().zip(opacities(harness)).collect()
+}
+
+/// 滚下去以后换了一批（重新搜了）：从头看起；两批都有的从屏幕上原来的地方滑过去，不跳。
+#[test]
+fn a_new_batch_is_read_from_the_top_and_what_stays_slides_there() {
+    let mut harness = shelf();
+    harness.wheel(100.0, 100.0, 1000.0);
+    harness.settle();
+    let row = ROW as i32;
+    let was = cells(&harness)
+        .into_iter()
+        .filter(|cell| cell.y >= 2 * row)
+        .min_by_key(|cell| cell.y)
+        .expect("看得见好几行");
+    // 滚到了底。
+    let above = COUNT as i32 * row - HEIGHT as i32;
+    let kept = ((was.y + above) / row) as u32;
+    harness.change(|app| {
+        let mut order: Vec<u32> = (0..COUNT).filter(|id| *id != kept).collect();
+        order.insert(1, kept);
+        app.arrange(order);
+        app.batch += 1;
+    });
+    let path = track(&mut harness, |cells| cells[1]);
+    assert!((path[0].y - was.y).abs() < row, "{was:?} → {path:?}");
+    assert_eq!(path.last().expect("动了几帧").y, row, "回到顶上，排第二");
 }
 
 #[test]

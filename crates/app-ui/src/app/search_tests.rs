@@ -24,6 +24,8 @@ use crate::model::{
 
 #[path = "search_tests/location_tests.rs"]
 mod location_tests;
+#[path = "search_tests/prepared_search_tests.rs"]
+mod prepared_search_tests;
 #[path = "search_tests/ranked_snapshot_tests.rs"]
 mod ranked_snapshot_tests;
 #[path = "search_tests/search_scope_tests.rs"]
@@ -854,11 +856,15 @@ fn switching_size_preset_clears_custom_inputs_and_restarts() {
     drop(browser.accept_search_input_stabilization(request));
     assert!(browser.active_search().unwrap().run.active_query.is_some());
 
-    // 从 Custom 切走：清空两侧输入；空关键词回到空闲态。
+    // 从 Custom 切走：清空两侧输入，按新的档位搜。
     drop(browser.select_search_size_preset(SearchSizePreset::Medium));
     let workspace = browser.active_search().unwrap();
     assert_eq!(workspace.filters.size_preset, SearchSizePreset::Medium);
     assert!(workspace.filters.custom_size_min.is_empty());
     assert!(workspace.filters.custom_size_max.is_empty());
-    assert!(workspace.run.active_query.is_none());
+    assert!(workspace.run.active_query.is_some());
+
+    // 什么都不限了：空关键词回到空闲态。
+    drop(browser.select_search_size_preset(SearchSizePreset::Any));
+    assert!(browser.active_search().unwrap().run.active_query.is_none());
 }

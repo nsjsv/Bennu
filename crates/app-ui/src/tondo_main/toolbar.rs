@@ -6,8 +6,8 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, icon, icon_button, menu_item, overflow_row,
-    picture_button, row, space, suggestions, text, text_input, tooltip, window_button, Align,
-    Corner, Edges, Element, MenuItem, TextSize, Tone, WindowButton, Yields,
+    picture_button, row, space, stretch, suggestions, text, text_input, tooltip, window_button,
+    Align, Corner, Edges, Element, MenuItem, TextSize, Tone, WindowButton, Yields,
 };
 
 use super::address::address;
@@ -15,15 +15,15 @@ use super::files::dropped_into;
 use super::toolbar_editing::editing_strip;
 use super::MainShell;
 use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
-use crate::app::toolbar::{HEADER_HEIGHT, SECOND_ROW_HEIGHT};
+use crate::app::toolbar::{
+    HEADER_HEIGHT, SEARCHING_INPUT_WIDTH, SEARCH_INPUT_WIDTH, SECOND_ROW_HEIGHT,
+};
 use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::Message;
 use crate::shortcuts::KeyPress;
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status;
 
-const SEARCH_WIDTH: f32 = 220.0;
-const SEARCH_LEAST: f32 = 140.0;
 const INSET: f32 = 12.0;
 /// 「更多」的图标四周空多少：和图标按钮一样大。
 const MORE_PADDING: f32 = 8.0;
@@ -124,7 +124,7 @@ fn yields(item: &ToolbarItem, addressed: bool) -> Yields {
         ToolbarItem::AddressBar => Yields::Rest(ADDRESS_LEAST),
         ToolbarItem::FlexibleSpace if !addressed => Yields::Rest(0.0),
         ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => Yields::Narrows,
-        ToolbarItem::SearchBox => Yields::Shrinks(SEARCH_LEAST),
+        ToolbarItem::SearchBox => Yields::Shrinks(SEARCH_INPUT_WIDTH),
         ToolbarItem::FlexibleSpace | ToolbarItem::Separator => Yields::Never,
         ToolbarItem::Button(_)
         | ToolbarItem::TerminalDrawer
@@ -178,8 +178,8 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
     match item {
         ToolbarItem::AddressBar => address(shell),
         ToolbarItem::SearchBox => {
-            let value = browser
-                .active_search()
+            let search = browser.open_search();
+            let value = search
                 .map(|search| search.input.as_str())
                 .unwrap_or_default();
             let field = text_input(value)
@@ -197,8 +197,16 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
                     shell.dispatch(Message::SearchInputChanged(value));
                 })
                 .on_submit(|shell: &mut MainShell| shell.dispatch(Message::SearchSubmitted))
-                .width(SEARCH_WIDTH);
-            recent_searches(shell, field.into())
+                .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::SearchWorkspaceClosed))
+                .width(fill());
+            let width = match shell.search_focused || search.is_some() {
+                true => SEARCHING_INPUT_WIDTH,
+                false => SEARCH_INPUT_WIDTH,
+            };
+            let field = browser
+                .search_box_is_out()
+                .then(|| recent_searches(shell, field.into()));
+            stretch(field, width).into()
         }
         ToolbarItem::Separator => space(8, 0).into(),
         // 多宽由这一排给（[`yields`]）。

@@ -24,8 +24,9 @@ pub(crate) const TOOLBAR_ICON_SIZE: f32 = 16.0;
 /// 拖着选中统计、键盘状态进栏时留的空位：它们的宽度随内容变，取个看得出的宽度。
 const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
 /// 拖着搜索框进栏时的空位：搜索中更宽。
-const SEARCH_INPUT_WIDTH: f32 = 140.0;
-const SEARCHING_INPUT_WIDTH: f32 = 320.0;
+/// 搜索框平时多宽；拿着焦点、筛选条开着时多宽。
+pub(crate) const SEARCH_INPUT_WIDTH: f32 = 140.0;
+pub(crate) const SEARCHING_INPUT_WIDTH: f32 = 320.0;
 /// 顶栏第一行、后面每一行，底部条每一行多高：窗格区从哪起、到哪止按它们算，画的也是它们。
 pub(crate) const HEADER_HEIGHT: f32 = 52.0;
 pub(crate) const SECOND_ROW_HEIGHT: f32 = 40.0;
@@ -81,7 +82,7 @@ pub(crate) struct ToolbarPress {
     pub(crate) message: Message,
 }
 
-/// 顶部此刻的各项（布局里的带下标；临时展开的输入框不在布局里，下标是 `None`）和画成的行。
+/// 顶部此刻的各项（布局里的带下标；不在布局里的输入框下标是 `None`）和画成的行。
 pub(crate) struct TopToolbar {
     pub(crate) slots: Vec<(Option<usize>, ToolbarItem)>,
     pub(crate) rows: Vec<RowItems>,
@@ -121,17 +122,23 @@ impl FileBrowser {
             .enumerate()
             .map(|(index, item)| (Some(index), item))
             .collect();
-        // 地址栏、搜索框不在任何一条栏里时，用到的那一刻接在顶部末尾。
+        // 地址栏、搜索框不在任何一条栏里时接在顶部末尾：地址栏用到的那一刻才有；搜索框的位置一直留着，没叫出来时不占
+        // 地方，拉开、收回才有得动。
         if !layout.contains(&ToolbarItem::AddressBar) && self.address_editing.is_some() {
             slots.push((None, ToolbarItem::AddressBar));
         }
-        if !layout.contains(&ToolbarItem::SearchBox)
-            && (self.active_search().is_some() || self.summoned_search_box)
-        {
+        if !layout.contains(&ToolbarItem::SearchBox) {
             slots.push((None, ToolbarItem::SearchBox));
         }
         let rows = self.toolbar_rows(ToolbarBar::Top);
         TopToolbar { slots, rows }
+    }
+
+    /// 搜索框露着：摆在栏里，或者临时叫出来、还没收。
+    pub(crate) fn search_box_is_out(&self) -> bool {
+        self.user_config.toolbars.contains(&ToolbarItem::SearchBox)
+            || self.summoned_search_box
+            || self.open_search().is_some()
     }
 
     /// 底部条此刻画成的行。
@@ -186,7 +193,7 @@ impl FileBrowser {
             | ToolbarItem::TerminalDrawer
             | ToolbarItem::LocalSend
             | ToolbarItem::LocalSendDevice(_) => SEGMENT_WIDTH,
-            ToolbarItem::SearchBox if self.active_search().is_some() => SEARCHING_INPUT_WIDTH,
+            ToolbarItem::SearchBox if self.open_search().is_some() => SEARCHING_INPUT_WIDTH,
             ToolbarItem::SearchBox => SEARCH_INPUT_WIDTH,
             ToolbarItem::AddressBar => crate::toolbar::ADDRESS_BAR_MIN_WIDTH,
             ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => TEXT_ITEM_DRAG_WIDTH,

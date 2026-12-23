@@ -6,9 +6,10 @@ use std::time::Duration;
 use bennu_theme::window_controls::{SidebarStyle, WindowControlSide};
 use tondo_ui::{
     column, container, drag_window, fill, gestures, layers, scroll, space, split, swap, toast,
-    Align, Axis, Corner, Edges, Element, Tone, Wheel,
+    unfold, Align, Axis, Corner, Edges, Element, Tone, Wheel,
 };
 
+use super::search_bar::search_bar;
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls};
 use super::toolbar_editing::{self, covered};
@@ -264,6 +265,21 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
                 .into()
         }));
     }
+    // 筛选条在文件区外面：进出搜索时滑出来、收回去，结果在它下面换。
+    let tab = shell.browser.pane_tab(pane);
+    let bar = tab.open_search().map(|search| {
+        // 还没搜：下面是这个文件夹的文件，不是结果。
+        let results = tab.location.search().map_or(0, |_| tab.entries.len());
+        container(search_bar(shell, search, results))
+            .padding(Edges {
+                left: CONTENT_INSET,
+                right: CONTENT_INSET,
+                ..Edges::ZERO
+            })
+            .width(fill())
+            .into()
+    });
+    parts.push(Element::from(unfold(bar)).key(("筛选条", tab.id)));
     let files = container(files::files(shell, pane))
         .padding(Edges {
             left: CONTENT_INSET,
@@ -273,7 +289,7 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         .width(fill())
         .height(fill());
     // 分栏和列表、图标是两种控件，整块换；列表和图标之间由列表自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
-    let view_mode = shell.browser.pane_tab(pane).view_mode();
+    let view_mode = tab.view_mode();
     let files = Element::from(files).key(view_mode == BrowserViewMode::Columns);
     let files = swap(files).flying();
     // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；只在文件区上，

@@ -27,6 +27,19 @@ fn an_expired_ranked_snapshot_restarts_the_search_from_the_top() {
     let restarted = pending_indexed_request(&browser);
     assert_ne!(restarted.run.generation, generation);
     assert!(restarted.cursor.is_none());
-    assert!(browser.tab().entries.is_empty());
     assert!(browser.active_search().unwrap().window.failure.is_none());
+
+    let again = vec![search_hit(
+        PathBuf::from("/workspace/result-1.txt"),
+        SearchFileKind::File,
+    )];
+    drop(browser.accept_search_results(
+        restarted,
+        IndexedSearchOutcome::Batch(indexed_batch(restarted.run.generation, again, true)),
+    ));
+    assert_eq!(
+        browser.tab().entries.len(),
+        1,
+        "从头来的换掉原来的，不接在后面"
+    );
 }

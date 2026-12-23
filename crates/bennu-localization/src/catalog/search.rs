@@ -35,6 +35,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Remove from search history", "从搜索历史移除"),
     ("Searching...", "正在搜索..."),
     ("No search results", "没有搜索结果"),
+    ("Search all of Home", "搜整个主目录"),
     ("Type to search", "输入要搜索的内容"),
     ("1 result", "1 个结果"),
     ("%1 results", "%1 个结果"),

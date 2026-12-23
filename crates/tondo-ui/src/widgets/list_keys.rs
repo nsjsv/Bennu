@@ -3,12 +3,14 @@
 //! 左右展开、收起（[`super::outline`]）；列表的左右、字母键不管，留给应用（上一级、打字跳转、vim
 //! 字母层）。按着 Alt 的、带修饰键的回车也不管；应用的快捷键（[`List::shortcut_keys`]）先归应用。
 
+use std::hash::Hash;
 use std::rc::Rc;
 
 use tondo::{Key, KeyInput, Rect};
 
 use super::super::scroller::GUTTER;
 use super::List;
+use crate::element::hash_key;
 use crate::selection::Selection;
 use crate::widget::{EventCx, Status};
 
@@ -16,6 +18,12 @@ pub(super) type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
 pub(super) type ShortcutKeys<S> = Rc<dyn Fn(&S, &KeyInput) -> bool>;
 
 impl<S: 'static> List<S> {
+    /// 列的是哪一批（第几次搜索的结果）：换了一批从头看起，不停在上一批滚到的地方。两批都有的照样滑到新位置。
+    pub fn from_top(mut self, batch: impl Hash) -> Self {
+        self.batch = Some(hash_key(&batch));
+        self
+    }
+
     /// 该不该有键盘焦点：文件视图是页面的主体，搜索框没占着时焦点就在它上面，方向键、翻页都归它
     /// （它知道自己多高，一页翻多少行它自己算）。
     pub fn focused(mut self, focused: bool) -> Self {

@@ -861,6 +861,10 @@ mod move_tests;
 mod strip_tests;
 
 #[cfg(test)]
+#[path = "stretch_tests.rs"]
+mod stretch_tests;
+
+#[cfg(test)]
 #[path = "swap_tests.rs"]
 mod swap_tests;
 

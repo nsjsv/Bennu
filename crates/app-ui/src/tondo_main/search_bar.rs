@@ -3,12 +3,14 @@
 //! 自定义后缀、自定义大小要打字：菜单（另一块弹出面）里放不了输入框，选了「自定义…」以后按钮下面弹出只有输入框
 //! 的小面板（用户 2026-12-18 定的）。
 
+use std::time::Duration;
+
 use bennu_theme::icons::IconSymbol;
 use file_search::{SearchMatchMode, SearchTextScope};
 use tondo_ui::{
-    button, column, container, fill, icon, icon_button, menu_button, menu_item, popover, row,
-    separator, text, text_input, tooltip, wrap, Align, Corner, Edges, Element, MenuItem, TextSize,
-    Tone,
+    button, column, container, delayed, fill, icon, icon_button, menu_button, menu_item, popover,
+    progress_ring, row, separator, text, text_input, tooltip, wrap, Align, Corner, Edges, Element,
+    MenuItem, TextSize, Tone,
 };
 
 use super::MainShell;
@@ -22,6 +24,8 @@ use crate::search_filter_labels::{
 use crate::tags::TagColorLook;
 
 const FILTER_ICON: f32 = 14.0;
+/// 搜了多久还没完才转圈：打一个字就搜一次，快的不闪。
+const WORKING_DELAY: Duration = Duration::from_millis(300);
 /// 要打字的小面板多宽（逻辑像素）。
 const PANEL_WIDTH: f32 = 240.0;
 
@@ -134,15 +138,19 @@ pub(super) fn search_bar(
     }
     let notices = search_notices(search, results);
     if !notices.is_empty() {
-        parts.push(
-            tooltip(
-                icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
-                    .size(FILTER_ICON)
-                    .tone(Tone::Danger),
-                notices.join("\n"),
-            )
-            .into(),
+        let warning = tooltip(
+            icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
+                .size(FILTER_ICON)
+                .tone(Tone::Danger),
+            notices.join("\n"),
         );
+        // 前面的结果数时有时无，按位置对会当成新的，又淡入一遍。
+        parts.push(Element::from(warning).key("警示"));
+    }
+    // 排在最后：露面、收起都不挤别的。
+    if search.window.is_loading {
+        let working = progress_ring(None).size(FILTER_ICON);
+        parts.push(delayed(working, WORKING_DELAY).into());
     }
     let close = tooltip(
         icon_button(shell.pictures.symbol(IconSymbol::Close))
@@ -278,9 +286,9 @@ fn close_panel(shell: &mut MainShell) {
     shell.filter_panel = None;
 }
 
-/// 筛选条只在看搜索结果时画，菜单开着时也是。
+/// 筛选条只在搜索开着时画，菜单开着时也是。
 fn searching(browser: &crate::app::FileBrowser) -> &SearchWorkspaceState {
-    browser.active_search().expect("筛选条只在看搜索结果时画")
+    browser.open_search().expect("筛选条只在搜索开着时画")
 }
 
 /// 菜单里选了一档：开着的要打字的小面板收起（菜单挂在它的按钮上，按菜单不算按在面板外面）。

@@ -29,7 +29,7 @@ fn the_address_bar_only_takes_the_room_the_others_leave() {
     let [search] = shown[..] else {
         panic!("平时只有搜索框一个输入框：{shown:?}");
     };
-    assert_eq!(search.width, SEARCH_WIDTH as i32);
+    assert_eq!(search.width, SEARCH_INPUT_WIDTH as i32);
 
     // 路径后面的空白处按一下就能改字。
     let (x, y) = (

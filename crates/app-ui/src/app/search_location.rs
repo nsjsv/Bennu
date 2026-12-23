@@ -57,6 +57,73 @@ impl FileBrowser {
         ])
     }
 
+    /// 筛选条说的那次搜索：正在搜的，或者还没搜、先选着条件的。
+    pub(crate) fn open_search(&self) -> Option<&SearchWorkspaceState> {
+        self.tab().open_search()
+    }
+
+    /// 光标进了搜索框：筛选条先出来，看着的文件还是这个文件夹的，有东西可搜了才换成结果。
+    pub(super) fn prepare_search(&mut self) {
+        if self.open_search().is_some() {
+            return;
+        }
+        // 这里不能搜（回收站、远程文件夹）：没有筛选条，打了字再说原因。
+        if let Ok(root) = self.searchable_directory() {
+            let search = self.new_search(root);
+            self.tab_mut().prepared_search = Some(Box::new(search));
+        }
+    }
+
+    /// 活动标签还不在搜索里时，从它的文件夹进入搜索：先选好的条件带进去。
+    pub(super) fn ensure_active_search(&mut self) -> Result<Task<Message>, String> {
+        if self.active_search().is_some() {
+            return Ok(Task::none());
+        }
+        let root = self.searchable_directory()?;
+        let search = match self.tab_mut().prepared_search.take() {
+            Some(mut prepared) => {
+                prepared.root.start_from(root);
+                prepared
+            }
+            None => Box::new(self.new_search(root)),
+        };
+        Ok(self.enter_location(
+            BrowserLocation::Search(search),
+            NavigationMode::RecordHistory,
+        ))
+    }
+
+    fn new_search(&mut self, root: PathBuf) -> SearchWorkspaceState {
+        SearchWorkspaceState::new(
+            root,
+            self.home_dir.clone(),
+            self.user_config.last_search_scope.clone(),
+            self.next_search_session_id(),
+        )
+    }
+
+    /// 从哪个文件夹搜；这里不能搜时说为什么。
+    fn searchable_directory(&self) -> Result<PathBuf, String> {
+        let Some(root) = self.current_search_directory() else {
+            return Err(tr!("Search is available from a local folder"));
+        };
+        if self.path_is_remote_mount(&root) {
+            return Err(tr!("Search is unavailable for remote folders"));
+        }
+        Ok(root)
+    }
+
+    /// 搜索的起点目录；回收站不是目录，不能从那里搜。
+    fn current_search_directory(&self) -> Option<PathBuf> {
+        let current_directory = self.tab().current_directory()?;
+        if self.tab().view_mode() == BrowserViewMode::Columns {
+            if let Some(directory) = self.last_pointer_clicked_rendered_column_directory() {
+                return Some(directory);
+            }
+        }
+        Some(current_directory.to_path_buf())
+    }
+
     /// 活动标签进入一处不是文件夹、内容不从目录读的位置（一次搜索、局域网里的一处）。与进入
     /// 文件夹同一套清理：离开的位置记进历史（`mode` 要求时），展开、选择、视口、在途的目录
     /// 读取都作废。
@@ -74,6 +141,7 @@ impl FileBrowser {
             }
         }
         tab.location = location;
+        tab.prepared_search = None;
         tab.trash_entries.clear();
         tab.listing_source = None;
         tab.close_expanded_directories();
@@ -242,6 +310,7 @@ impl FileBrowser {
         &mut self,
         tab: &mut BrowserTab,
     ) -> Option<SearchWorkspaceSessionId> {
+        tab.prepared_search = None;
         let session_id = self.next_search_session_id();
         tab.location.search_mut()?.rebind_session(session_id);
         Some(session_id)

@@ -184,23 +184,18 @@ fn toolbar_does_not_summon_an_address_bar_that_is_already_placed() {
 }
 
 #[test]
-fn toolbar_summoned_search_box_comes_with_ctrl_f_and_leaves_when_it_loses_focus() {
+fn toolbar_summoned_search_box_comes_with_ctrl_f_and_leaves_with_the_filters() {
     let mut browser = browser_in("/tmp");
     use_layout(&mut browser, &["navigate_back", "address_bar"]);
-    let has_search = |browser: &FileBrowser| {
-        browser
-            .top_toolbar()
-            .slots
-            .iter()
-            .any(|(_, item)| *item == ToolbarItem::SearchBox)
-    };
-    assert!(!has_search(&browser));
+    assert!(!browser.search_box_is_out());
 
     press(&mut browser, ShortcutAction::Search);
-    assert!(has_search(&browser));
+    assert!(browser.search_box_is_out());
 
     drop(browser.update(Message::SearchInputFocusChanged(false)));
-    assert!(!has_search(&browser));
+    assert!(browser.search_box_is_out(), "筛选条还开着");
+    drop(browser.update(Message::SearchWorkspaceClosed));
+    assert!(!browser.search_box_is_out());
 }
 
 #[test]

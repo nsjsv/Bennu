@@ -4,8 +4,7 @@ use std::time::Duration;
 use crate::task::{Task, UiTask};
 use chrono::Local;
 use file_search::{
-    SearchError, SearchExcludeRules, SearchHit, SearchMatchMode, SearchQuery, SearchScope,
-    SearchTextScope,
+    SearchError, SearchExcludeRules, SearchMatchMode, SearchQuery, SearchScope, SearchTextScope,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -17,11 +16,12 @@ use crate::commands::{
 };
 use crate::model::search::{SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::{
-    BrowserPaneId, DirectoryFallbackOutcome, IndexedSearchOutcome, IndexedSearchRequest, Message,
-    NavigationMode, SearchDateField, SearchDatePreset, SearchDirectoryScope, SearchEntryTypePreset,
-    SearchFilterPick, SearchInputStabilizationRequest, SearchInputStabilizationSubject,
-    SearchServiceDiagnostic, SearchServiceDiagnosticKind, SearchServiceRecoveryAction,
-    SearchServiceStatusRequest, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
+    BrowserPaneId, DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome,
+    IndexedSearchRequest, Message, NavigationMode, SearchDateField, SearchDatePreset,
+    SearchDirectoryScope, SearchEntryTypePreset, SearchFilterPick, SearchInputStabilizationRequest,
+    SearchInputStabilizationSubject, SearchServiceDiagnostic, SearchServiceDiagnosticKind,
+    SearchServiceRecoveryAction, SearchServiceStatusRequest, SearchSizePreset,
+    SearchWorkspaceSessionId, SearchWorkspaceState,
 };
 use crate::ui_request::ClipboardTarget;
 
@@ -534,12 +534,12 @@ impl FileBrowser {
     pub(super) fn accept_directory_search_batch(
         &mut self,
         run: SearchRunId,
-        hits: Vec<SearchHit>,
+        found: FoundEntries,
     ) -> Task<Message> {
         let Some(tab) = self.search_tab_mut(run.session_id) else {
             return Task::none();
         };
-        tab.accept_fallback_hits(run, hits);
+        tab.accept_fallback_entries(run, found);
         self.search_results_changed(run.session_id)
     }
 

@@ -1,4 +1,3 @@
-
 use file_search::{SearchFileKind, SearchScope};
 use tempfile::tempdir;
 
@@ -76,10 +75,10 @@ fn folder_outside_the_index_is_scanned_instead_of_showing_no_results() {
     start_default_directory_fallback(&mut browser, request.run, "This folder is not indexed");
     drop(browser.accept_directory_search_batch(
         request.run,
-        vec![search_hit(
+        found(vec![search_hit(
             PathBuf::from("/mnt/disk/report.txt"),
             SearchFileKind::File,
-        )],
+        )]),
     ));
 
     let workspace = browser.active_search().unwrap();

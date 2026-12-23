@@ -35,15 +35,12 @@ pub(crate) fn result_count_label(
     if loaded_results == 0 {
         return None;
     }
-    Some(
-        if search.window.completion == Some(SearchResultCompletion::MoreAvailable) {
-            tr!("%1+ results", loaded_results)
-        } else if loaded_results == 1 {
-            tr!("1 result")
-        } else {
-            tr!("%1 results", loaded_results)
-        },
-    )
+    use SearchResultCompletion::{Complete, LimitReached, MoreAvailable};
+    Some(match (search.window.completion, loaded_results) {
+        (Some(MoreAvailable | LimitReached), _) => tr!("%1+ results", loaded_results),
+        (Some(Complete) | None, 1) => tr!("1 result"),
+        (Some(Complete) | None, _) => tr!("%1 results", loaded_results),
+    })
 }
 
 /// 结果之外要说的话：退化、正则限制、翻页失败、部分结果、截断。空结果的原因在列表里说。
@@ -62,13 +59,11 @@ pub(crate) fn search_notices(search: &SearchWorkspaceState, loaded_results: usiz
             notices.push(failure.clone());
         }
     }
-    if !search.window.is_loading {
-        if search.window.truncated {
-            notices.push(tr!(
-                "Result limit reached (%1); the oldest results were dropped. Narrow the search to see more.",
-                SEARCH_RESULT_TOTAL_LIMIT
-            ));
-        }
+    if search.window.completion == Some(SearchResultCompletion::LimitReached) {
+        notices.push(tr!(
+            "Only the first %1 results are listed. Narrow the search to find the rest.",
+            SEARCH_RESULT_TOTAL_LIMIT
+        ));
     }
     notices
 }

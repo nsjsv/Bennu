@@ -7,8 +7,9 @@ use file_search::{
 };
 
 use super::super::search::{
-    DirectoryFallbackOutcome, SearchResultCompletion, SearchWorkspaceSessionId,
-    SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT, SEARCH_RESULT_WINDOW,
+    DirectoryFallbackOutcome, FoundEntries, SearchHighlighter, SearchResultCompletion,
+    SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
+    SEARCH_RESULT_WINDOW,
 };
 use super::super::{BrowserLocation, BrowserTab};
 
@@ -41,6 +42,10 @@ fn hit(index: usize) -> SearchHit {
         match_source: MatchSource::Name,
         tags: Vec::new(),
     }
+}
+
+fn found(hits: Vec<SearchHit>) -> FoundEntries {
+    FoundEntries::new(hits, &SearchHighlighter::for_query(&query(1, "report")))
 }
 
 fn page(query_id: u64, hits: Vec<SearchHit>, next_offset: Option<usize>) -> SearchResultBatch {
@@ -107,7 +112,7 @@ fn clearing_the_query_stops_the_directory_fallback() {
         .unwrap()
         .begin_directory_fallback();
     let run = search(&tab).run_id();
-    tab.accept_fallback_hits(run, vec![hit(1)]);
+    tab.accept_fallback_entries(run, found(vec![hit(1)]));
     assert_eq!(entry_paths(&tab), vec![hit(1).path]);
 
     tab.clear_search_query();
@@ -115,7 +120,7 @@ fn clearing_the_query_stops_the_directory_fallback() {
     assert!(indexed.is_cancelled());
     assert!(fallback.is_cancelled());
     assert!(tab.entries.is_empty());
-    tab.accept_fallback_hits(run, vec![hit(2)]);
+    tab.accept_fallback_entries(run, found(vec![hit(2)]));
     assert!(tab.entries.is_empty());
 }
 
@@ -140,8 +145,8 @@ fn earlier_results_stay_until_the_new_ones_arrive() {
         .unwrap()
         .begin_directory_fallback();
     let run = search(&tab).run_id();
-    tab.accept_fallback_hits(run, vec![hit(3)]);
-    tab.accept_fallback_hits(run, vec![hit(4)]);
+    tab.accept_fallback_entries(run, found(vec![hit(3)]));
+    tab.accept_fallback_entries(run, found(vec![hit(4)]));
     tab.finish_fallback_search(run, DirectoryFallbackOutcome::Completed);
     assert_eq!(entry_paths(&tab), vec![hit(3).path, hit(4).path]);
 
@@ -235,7 +240,7 @@ fn fallback_keeps_every_hit_beyond_the_window_when_the_scan_completes() {
         .unwrap()
         .begin_directory_fallback();
     let run = search(&tab).run_id();
-    tab.accept_fallback_hits(run, (0..=SEARCH_RESULT_WINDOW).map(hit).collect());
+    tab.accept_fallback_entries(run, found((0..=SEARCH_RESULT_WINDOW).map(hit).collect()));
     tab.finish_fallback_search(run, DirectoryFallbackOutcome::Completed);
 
     assert_eq!(tab.entries.len(), SEARCH_RESULT_WINDOW + 1);
@@ -243,27 +248,6 @@ fn fallback_keeps_every_hit_beyond_the_window_when_the_scan_completes() {
         search(&tab).window.completion,
         Some(SearchResultCompletion::Complete)
     );
-}
-
-#[test]
-fn results_beyond_the_total_limit_drop_the_oldest_with_their_details() {
-    let mut tab = search_tab();
-    let _ = tab.begin_search_query(query(1, "report")).unwrap();
-    tab.location
-        .search_mut()
-        .unwrap()
-        .begin_directory_fallback();
-    let run = search(&tab).run_id();
-    let total = SEARCH_RESULT_TOTAL_LIMIT + SEARCH_RESULT_WINDOW;
-    tab.accept_fallback_hits(run, (0..total).map(hit).collect());
-
-    assert_eq!(tab.entries.len(), SEARCH_RESULT_TOTAL_LIMIT);
-    let search = search(&tab);
-    assert!(search.window.truncated);
-    assert_eq!(search.detail_count(), SEARCH_RESULT_TOTAL_LIMIT);
-    let excess = total - SEARCH_RESULT_TOTAL_LIMIT;
-    assert_eq!(tab.entries[0].path(), hit(excess).path);
-    assert!(search.detail(&hit(0).path).is_none());
 }
 
 #[test]
@@ -292,7 +276,6 @@ fn paging_stops_at_the_total_limit() {
     }
 
     assert_eq!(tab.entries.len(), SEARCH_RESULT_TOTAL_LIMIT);
-    assert!(!search(&tab).window.truncated);
     assert!(tab.begin_next_search_page().is_none());
 }
 

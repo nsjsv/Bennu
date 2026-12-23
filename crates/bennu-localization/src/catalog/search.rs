@@ -51,7 +51,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Created · %1", "创建于%1"),
     ("Accessed · %1", "访问于%1"),
     ("“%1” no longer exists", "“%1”已不存在"),
-    ("Result limit reached (%1); the oldest results were dropped. Narrow the search to see more.", "已达到结果上限（%1），最早的结果已被丢弃。缩小搜索范围可查看更多。"),
+    ("Only the first %1 results are listed. Narrow the search to find the rest.", "只列出前 %1 个结果。把条件写细一点，再找其余的。"),
     ("Close search", "关闭搜索"),
     ("Current folder", "当前文件夹"),
     ("Last location", "上次位置"),

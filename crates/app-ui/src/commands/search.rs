@@ -1,3 +1,5 @@
+use std::ops::ControlFlow;
+
 use crate::task::Task;
 use file_search::{
     default_socket_path, search_directory_fallback, search_via_socket_with_cancellation,
@@ -7,7 +9,8 @@ use futures::SinkExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{
-    DirectoryFallbackOutcome, IndexedSearchOutcome, IndexedSearchRequest, Message, SearchRunId,
+    DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome, IndexedSearchRequest, Message,
+    SearchHighlighter, SearchRunId, SEARCH_RESULT_TOTAL_LIMIT,
 };
 
 const DIRECTORY_FALLBACK_STREAM_CAPACITY: usize = 8;
@@ -62,16 +65,30 @@ pub(crate) fn directory_fallback_search_command(
                 tokio::sync::mpsc::channel(DIRECTORY_FALLBACK_WORKER_CAPACITY);
             let worker_cancellation = cancellation.clone();
             let fallback_worker = tokio::task::spawn_blocking(move || {
-                search_directory_fallback(&query, &rules, &worker_cancellation, |hits| {
-                    if batch_sender.blocking_send(hits).is_err() {
-                        worker_cancellation.cancel();
+                let highlighter = SearchHighlighter::for_query(&query);
+                let mut room = SEARCH_RESULT_TOTAL_LIMIT;
+                let mut ending = DirectoryFallbackOutcome::Completed;
+                search_directory_fallback(&query, &rules, &worker_cancellation, |mut hits| {
+                    if hits.len() > room {
+                        ending = DirectoryFallbackOutcome::LimitReached;
+                    }
+                    hits.truncate(room);
+                    room -= hits.len();
+                    let found = FoundEntries::new(hits, &highlighter);
+                    match batch_sender.blocking_send(found) {
+                        Ok(()) if ending == DirectoryFallbackOutcome::Completed => {
+                            ControlFlow::Continue(())
+                        }
+                        // 够多了，或者没人要了（搜索关了、换了词）。
+                        Ok(()) | Err(_) => ControlFlow::Break(()),
                     }
                 })
+                .map(|()| ending)
             });
 
-            while let Some(hits) = batch_receiver.recv().await {
+            while let Some(found) = batch_receiver.recv().await {
                 if output
-                    .send(Message::SearchDirectoryBatchLoaded(run, hits))
+                    .send(Message::SearchDirectoryBatchLoaded(run, found))
                     .await
                     .is_err()
                 {
@@ -83,7 +100,7 @@ pub(crate) fn directory_fallback_search_command(
             drop(batch_receiver);
 
             let completion = match fallback_worker.await {
-                Ok(Ok(())) => DirectoryFallbackOutcome::Completed,
+                Ok(Ok(ending)) => ending,
                 Ok(Err(SearchError::Cancelled)) => DirectoryFallbackOutcome::Cancelled,
                 Ok(Err(error)) => DirectoryFallbackOutcome::Failed(error.to_string()),
                 Err(error) => DirectoryFallbackOutcome::Failed(format!(

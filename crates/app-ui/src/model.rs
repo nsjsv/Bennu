@@ -15,7 +15,7 @@ use file_core::{
     TrashRestoreEntry, TrashScan,
 };
 use file_search::{
-    SearchHit, SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
+    SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
 };
 
@@ -164,12 +164,13 @@ pub(crate) use file_core::log_detail::{
 };
 pub(crate) mod search;
 pub(crate) use search::{
-    DirectoryFallbackOutcome, IndexedSearchOutcome, IndexedSearchRequest, InputHistory,
-    LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
+    DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome, IndexedSearchRequest,
+    InputHistory, LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
     SearchEntryTypePreset, SearchFilterMenu, SearchFilterPick, SearchFilterPresetState,
-    SearchHistory, SearchHistoryInteraction, SearchHitDetail, SearchInputStabilizationRequest,
-    SearchInputStabilizationSubject, SearchResultCompletion, SearchRunId, SearchSizePreset,
-    SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
+    SearchHighlighter, SearchHistory, SearchHistoryInteraction, SearchHitDetail,
+    SearchInputStabilizationRequest, SearchInputStabilizationSubject, SearchResultCompletion,
+    SearchRunId, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
+    SEARCH_RESULT_TOTAL_LIMIT,
 };
 mod search_service;
 pub(crate) use search_service::{
@@ -489,7 +490,7 @@ pub(crate) enum Message {
         tokio_util::sync::CancellationToken,
         bool,
     ),
-    SearchDirectoryBatchLoaded(SearchRunId, Vec<SearchHit>),
+    SearchDirectoryBatchLoaded(SearchRunId, FoundEntries),
     SearchDirectoryFinished(SearchRunId, DirectoryFallbackOutcome),
     SearchOpenContainingDirectory(PathBuf),
     SearchServiceEnsured(

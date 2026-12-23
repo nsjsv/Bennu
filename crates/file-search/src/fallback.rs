@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
@@ -15,16 +16,16 @@ use crate::model::{
 };
 use crate::text_matching::{normalize_search_text, SearchTerms};
 
-/// 攒着的命中最多等这么久就交出去：命中稀疏时不等攒满一批，扫一棵大树时结果边扫边出。
+/// 头一批够一屏就交，之后隔这么久交一次：扫一棵大树时结果边扫边出，收的一头又不用为零零碎碎的每一小批重排一遍。
 const BATCH_WAIT: Duration = Duration::from_millis(100);
 
 /// 当场遍历目录树找名字对得上的条目，按批交出去，整棵扫完才停（或被取消）：和用户在别的文件管理器里
-/// 递归搜一样，结果是全的。命中总数由调用方的结果窗口兜住，内存不随树的大小涨。
+/// 递归搜一样，结果是全的。要多少由收的一头定：`emit_batch` 回 `Break` 就不再找。
 pub fn search_directory_fallback(
     query: &SearchQuery,
     rules: &SearchExcludeRules,
     cancellation: &CancellationToken,
-    mut emit_batch: impl FnMut(Vec<SearchHit>),
+    mut emit_batch: impl FnMut(Vec<SearchHit>) -> ControlFlow<()>,
 ) -> SearchResult<()> {
     let SearchScope::Directory(root) = &query.scope else {
         return Err(SearchError::InvalidQuery(
@@ -99,8 +100,8 @@ pub fn search_directory_fallback(
         .transpose()?;
     let types = MimeDatabase::system();
     let filters = query.filters.resolve(&types);
-    let batch_size = query.limit.clamp(1, 200);
-    let mut batch = Vec::with_capacity(batch_size);
+    let mut enough = query.limit.clamp(1, 200);
+    let mut batch = Vec::with_capacity(enough);
     let mut emitted_at = Instant::now();
     let name_matches = |name: &str| match &name_regex {
         // 正则自行处理大小写折叠，匹配原名。
@@ -110,6 +111,14 @@ pub fn search_directory_fallback(
 
     loop {
         ensure_not_cancelled(cancellation)?;
+        let waited = !batch.is_empty() && emitted_at.elapsed() >= BATCH_WAIT;
+        if waited || batch.len() >= enough {
+            if emit_batch(std::mem::take(&mut batch)).is_break() {
+                return Ok(());
+            }
+            emitted_at = Instant::now();
+            enough = usize::MAX;
+        }
         // 名字对不上的文件不看磁盘；目录照样交出来，往下走，名字在下面比。
         let Some(event) =
             walker.next_event_keeping(|name| name_matches(&name.to_string_lossy()))?
@@ -152,8 +161,8 @@ pub fn search_directory_fallback(
         if !filters.matches(&facts) {
             continue;
         }
-        let tags = filter_tags
-            .unwrap_or_else(|| file_core::read_tags(entry.path()).unwrap_or_default());
+        let tags =
+            filter_tags.unwrap_or_else(|| file_core::read_tags(entry.path()).unwrap_or_default());
 
         batch.push(SearchHit {
             path: entry.path().to_path_buf(),
@@ -172,22 +181,12 @@ pub fn search_directory_fallback(
             },
             tags,
         });
-
-        if batch.len() == batch_size || emitted_at.elapsed() >= BATCH_WAIT {
-            ensure_not_cancelled(cancellation)?;
-            emit_batch(std::mem::replace(
-                &mut batch,
-                Vec::with_capacity(batch_size),
-            ));
-            emitted_at = Instant::now();
-            ensure_not_cancelled(cancellation)?;
-        }
     }
 
     ensure_not_cancelled(cancellation)?;
     if !batch.is_empty() {
-        emit_batch(batch);
-        ensure_not_cancelled(cancellation)?;
+        // 已经扫完了，要不要接着找都一样。
+        let _ = emit_batch(batch);
     }
     Ok(())
 }
@@ -195,6 +194,7 @@ pub fn search_directory_fallback(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::ops::ControlFlow;
     use std::path::PathBuf;
 
     use tempfile::tempdir;
@@ -204,7 +204,7 @@ mod tests {
     use crate::error::SearchError;
     use crate::filesystem::file_time_ms;
     use crate::model::{
-        MatchSource, SearchCursor, SearchEntryTypeRule, SearchFileKind, SearchFilters,
+        MatchSource, SearchCursor, SearchEntryTypeRule, SearchFileKind, SearchFilters, SearchHit,
         SearchMatchMode, SearchQuery, SearchScope, SearchTextScope, SizeRange, TimeRange,
     };
 
@@ -225,6 +225,21 @@ mod tests {
         }
     }
 
+    fn batches_of(query: &SearchQuery) -> Vec<Vec<SearchHit>> {
+        let mut batches = Vec::new();
+        search_directory_fallback(
+            query,
+            &SearchExcludeRules::new(Vec::new()),
+            &CancellationToken::new(),
+            |batch| {
+                batches.push(batch);
+                ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+        batches
+    }
+
     /// 服务没运行时按标签找：直接读条目的标签；命中都带着自己的标签，没有标签条件时也带。
     #[test]
     fn tag_filters_read_the_entries_own_tags() {
@@ -235,7 +250,12 @@ mod tests {
         fs::write(content.path().join("plain.txt"), "y").unwrap();
         fs::create_dir(&folder).unwrap();
         xattr::set(&invoice, file_core::TAGS_ATTRIBUTE, "工作,发票".as_bytes()).unwrap();
-        xattr::set(&invoice, file_core::TAG_COLORS_ATTRIBUTE, "工作\tred".as_bytes()).unwrap();
+        xattr::set(
+            &invoice,
+            file_core::TAG_COLORS_ATTRIBUTE,
+            "工作\tred".as_bytes(),
+        )
+        .unwrap();
         xattr::set(&folder, file_core::TAGS_ATTRIBUTE, "工作".as_bytes()).unwrap();
         let filter = |name: &str, color| crate::TagFilter {
             name: name.to_owned(),
@@ -246,14 +266,7 @@ mod tests {
             color,
         };
         let run = |query: &SearchQuery| {
-            let mut hits = Vec::new();
-            search_directory_fallback(
-                query,
-                &SearchExcludeRules::new(Vec::new()),
-                &CancellationToken::new(),
-                |batch| hits.extend(batch),
-            )
-            .unwrap();
+            let mut hits: Vec<_> = batches_of(query).into_iter().flatten().collect();
             hits.sort_by(|left, right| left.path.cmp(&right.path));
             hits
         };
@@ -293,15 +306,7 @@ mod tests {
         fs::write(content.path().join("alpha notes.txt"), "three").unwrap();
         let mut query = directory_query(content.path().to_path_buf(), "ALPHA report");
         query.limit = 0;
-        let mut batches = Vec::new();
-
-        search_directory_fallback(
-            &query,
-            &SearchExcludeRules::new(Vec::new()),
-            &CancellationToken::new(),
-            |batch| batches.push(batch),
-        )
-        .unwrap();
+        let batches = batches_of(&query);
 
         assert_eq!(batches.len(), 2);
         assert!(batches.iter().all(|batch| batch.len() == 1));
@@ -323,15 +328,7 @@ mod tests {
         fs::create_dir(content.path().join("folder.pdf")).unwrap();
         let mut query = directory_query(content.path().to_path_buf(), "");
         query.filters.extensions = vec!["pdf".to_owned(), "md".to_owned()];
-        let mut batches = Vec::new();
-
-        search_directory_fallback(
-            &query,
-            &SearchExcludeRules::new(Vec::new()),
-            &CancellationToken::new(),
-            |batch| batches.push(batch),
-        )
-        .unwrap();
+        let batches = batches_of(&query);
 
         let mut names = batches
             .into_iter()
@@ -350,15 +347,7 @@ mod tests {
         }
         let mut query = directory_query(content.path().to_path_buf(), "match");
         query.limit = usize::MAX;
-        let mut batch_lengths = Vec::new();
-
-        search_directory_fallback(
-            &query,
-            &SearchExcludeRules::new(Vec::new()),
-            &CancellationToken::new(),
-            |batch| batch_lengths.push(batch.len()),
-        )
-        .unwrap();
+        let batch_lengths: Vec<usize> = batches_of(&query).iter().map(Vec::len).collect();
 
         assert_eq!(batch_lengths, vec![200, 1]);
     }
@@ -370,15 +359,7 @@ mod tests {
         fs::write(content.path().join("unrelated.txt"), "two").unwrap();
         let mut query = directory_query(content.path().to_path_buf(), "^alpha \\w+ \\d\\.txt$");
         query.match_mode = SearchMatchMode::Regex;
-        let mut batches = Vec::new();
-
-        search_directory_fallback(
-            &query,
-            &SearchExcludeRules::new(Vec::new()),
-            &CancellationToken::new(),
-            |batch| batches.push(batch),
-        )
-        .unwrap();
+        let batches = batches_of(&query);
 
         let hits = batches.into_iter().flatten().collect::<Vec<_>>();
         assert_eq!(hits.len(), 1);
@@ -397,7 +378,7 @@ mod tests {
             &query,
             &SearchExcludeRules::new(Vec::new()),
             &CancellationToken::new(),
-            |_| {},
+            |_| ControlFlow::Continue(()),
         )
         .unwrap_err();
 
@@ -405,24 +386,41 @@ mod tests {
     }
 
     #[test]
-    fn emits_matching_results_in_stable_batches() {
+    fn the_scan_stops_as_soon_as_the_receiver_has_enough() {
         let content = tempdir().unwrap();
         for index in 0..250 {
             fs::write(content.path().join(format!("match-{index}.bin")), "match").unwrap();
         }
         let mut query = directory_query(content.path().to_path_buf(), "match");
         query.limit = 100;
-        let mut batch_lengths = Vec::new();
+        let mut received = 0;
 
         search_directory_fallback(
             &query,
             &SearchExcludeRules::new(Vec::new()),
             &CancellationToken::new(),
-            |batch| batch_lengths.push(batch.len()),
+            |batch| {
+                received += batch.len();
+                ControlFlow::Break(())
+            },
         )
         .unwrap();
 
-        assert_eq!(batch_lengths, vec![100, 100, 50]);
+        assert_eq!(received, 100);
+    }
+
+    /// 头一屏先出来，后面的攒在一起：收的一头每收一批都要重排一遍。
+    #[test]
+    fn the_first_screenful_comes_early_and_the_rest_comes_together() {
+        let content = tempdir().unwrap();
+        for index in 0..250 {
+            fs::write(content.path().join(format!("match-{index}.bin")), "match").unwrap();
+        }
+        let mut query = directory_query(content.path().to_path_buf(), "match");
+        query.limit = 100;
+        let batch_lengths: Vec<usize> = batches_of(&query).iter().map(Vec::len).collect();
+
+        assert_eq!(batch_lengths, vec![100, 150]);
     }
 
     #[test]
@@ -451,18 +449,9 @@ mod tests {
             start_ms: modified_ms.min(pdf_modified_ms).min(directory_modified_ms),
             end_ms: modified_ms.max(pdf_modified_ms).max(directory_modified_ms),
         });
-        let mut hits = Vec::new();
-
-        search_directory_fallback(
-            &query,
-            &SearchExcludeRules::new(Vec::new()),
-            &CancellationToken::new(),
-            |batch| hits.extend(batch),
-        )
-        .unwrap();
+        let hits = batches_of(&query).into_iter().flatten();
 
         let hits_by_path = hits
-            .into_iter()
             .map(|hit| (hit.path.clone(), hit))
             .collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(hits_by_path.len(), 3);
@@ -507,14 +496,7 @@ mod tests {
         for (expected_file_name, pattern) in cases {
             let mut query = directory_query(content.path().to_path_buf(), "");
             query.filters.entry_type_rules = vec![SearchEntryTypeRule::Mime(pattern)];
-            let mut hits = Vec::new();
-            search_directory_fallback(
-                &query,
-                &SearchExcludeRules::new(Vec::new()),
-                &CancellationToken::new(),
-                |batch| hits.extend(batch),
-            )
-            .unwrap();
+            let hits: Vec<_> = batches_of(&query).into_iter().flatten().collect();
 
             assert_eq!(hits.len(), 1, "unexpected hits for {expected_file_name}");
             assert_eq!(
@@ -537,15 +519,7 @@ mod tests {
         let hit_names = |range: SizeRange| {
             let mut query = directory_query(content.path().to_path_buf(), "");
             query.filters.size = Some(range);
-            let mut batches = Vec::new();
-            search_directory_fallback(
-                &query,
-                &SearchExcludeRules::new(Vec::new()),
-                &CancellationToken::new(),
-                |batch| batches.push(batch),
-            )
-            .unwrap();
-            batches
+            batches_of(&query)
                 .into_iter()
                 .flatten()
                 .map(|hit| hit.display_name)
@@ -586,14 +560,8 @@ mod tests {
     }
 
     fn fallback_names(query: &SearchQuery) -> Vec<String> {
-        let mut names = Vec::new();
-        search_directory_fallback(
-            query,
-            &SearchExcludeRules::new(Vec::new()),
-            &CancellationToken::new(),
-            |batch| names.extend(batch.into_iter().map(|hit| hit.display_name)),
-        )
-        .unwrap();
+        let hits = batches_of(query).into_iter().flatten();
+        let mut names: Vec<_> = hits.map(|hit| hit.display_name).collect();
         names.sort();
         names
     }
@@ -650,7 +618,12 @@ mod tests {
         let pre_cancelled = CancellationToken::new();
         pre_cancelled.cancel();
         assert!(matches!(
-            search_directory_fallback(&query, &rules, &pre_cancelled, |_| {}),
+            search_directory_fallback(
+                &query,
+                &rules,
+                &pre_cancelled,
+                |_| ControlFlow::Continue(())
+            ),
             Err(SearchError::Cancelled)
         ));
 
@@ -660,6 +633,7 @@ mod tests {
         let error = search_directory_fallback(&query, &rules, &cancellation, |_| {
             batches += 1;
             cancellation_from_batch.cancel();
+            ControlFlow::Continue(())
         })
         .unwrap_err();
 
@@ -676,7 +650,7 @@ mod tests {
                 &SearchQuery::global(1, "name"),
                 &rules,
                 &cancellation,
-                |_| {}
+                |_| ControlFlow::Continue(())
             ),
             Err(SearchError::InvalidQuery(_))
         ));
@@ -685,7 +659,7 @@ mod tests {
         let mut query = directory_query(content.path().to_path_buf(), "name");
         query.cursor = Some(SearchCursor::Offset { offset: 1 });
         assert!(matches!(
-            search_directory_fallback(&query, &rules, &cancellation, |_| {}),
+            search_directory_fallback(&query, &rules, &cancellation, |_| ControlFlow::Continue(())),
             Err(SearchError::InvalidQuery(_))
         ));
     }
@@ -700,7 +674,7 @@ mod tests {
             &query,
             &SearchExcludeRules::new(Vec::new()),
             &CancellationToken::new(),
-            |_| {},
+            |_| ControlFlow::Continue(()),
         )
         .unwrap_err();
 

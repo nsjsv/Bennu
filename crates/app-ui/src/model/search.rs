@@ -1,13 +1,7 @@
 use std::collections::HashMap;
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use file_search::text_highlight::{content_match_ranges, name_match_ranges};
-use file_search::text_matching::SearchTerms;
-use file_search::{
-    MatchSource, SearchCursor, SearchHit, SearchMatchMode, SearchOrder, SearchQuery,
-    SearchResultBatch, SearchTextScope,
-};
+use file_search::{SearchCursor, SearchOrder, SearchQuery, SearchResultBatch, SearchTextScope};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use file_search::filter_presets::{
@@ -16,6 +10,8 @@ pub(crate) use file_search::filter_presets::{
 };
 mod history;
 pub(crate) use history::{InputHistory, SearchHistory};
+mod found;
+pub(crate) use found::{FoundEntries, SearchHighlighter, SearchHitDetail};
 mod filter_menu;
 pub(crate) use filter_menu::{SearchFilterMenu, SearchFilterPick};
 mod order;
@@ -119,6 +115,8 @@ pub(crate) enum IndexedSearchOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DirectoryFallbackOutcome {
     Completed,
+    /// 找够 [`SEARCH_RESULT_TOTAL_LIMIT`] 个就停了，还有没列出来的。
+    LimitReached,
     Cancelled,
     Failed(String),
 }
@@ -133,6 +131,8 @@ pub(crate) enum SearchProvider {
 pub(crate) enum SearchResultCompletion {
     Complete,
     MoreAvailable,
+    /// 还有，但不再往下列了。
+    LimitReached,
 }
 
 /// 一次查询的身份：哪个标签的哪次搜索（会话号）、第几次发起（代号）。异步回信凭它找回
@@ -198,7 +198,6 @@ pub(crate) struct SearchResultWindow {
     pub(crate) is_loading: bool,
     pub(crate) failure: Option<String>,
     pub(crate) completion: Option<SearchResultCompletion>,
-    pub(crate) truncated: bool,
 }
 
 impl SearchResultWindow {
@@ -207,7 +206,6 @@ impl SearchResultWindow {
             is_loading: false,
             failure: None,
             completion: None,
-            truncated: false,
         }
     }
 
@@ -215,36 +213,6 @@ impl SearchResultWindow {
         self.is_loading = true;
         self.failure = None;
         self.completion = None;
-        self.truncated = false;
-    }
-}
-
-/// 一条结果里条目装不下的信息：正文摘要、命中来源，以及名字和摘要里要高亮的位置
-/// （字节区间，按显示的文字算）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SearchHitDetail {
-    pub(crate) snippet: Option<String>,
-    pub(crate) match_source: MatchSource,
-    pub(crate) name_highlights: Vec<Range<usize>>,
-    pub(crate) snippet_highlights: Vec<Range<usize>>,
-}
-
-/// 名字高亮与匹配同一规则：正则模式按正则命中的位置，否则按规范化后的子串。
-struct SearchHighlighter {
-    terms: SearchTerms,
-    name_regex: Option<regex::Regex>,
-}
-
-impl SearchHighlighter {
-    fn name_ranges(&self, display_name: &str) -> Vec<Range<usize>> {
-        match &self.name_regex {
-            Some(regex) => regex
-                .find_iter(display_name)
-                .filter(|found| !found.is_empty())
-                .map(|found| found.range())
-                .collect(),
-            None => name_match_ranges(display_name, &self.terms),
-        }
     }
 }
 
@@ -510,11 +478,11 @@ impl SearchWorkspaceState {
             && self.run.pending_indexed_request == Some(request)
     }
 
-    /// 收下一页：返回这页的命中和它们落到标签上的方式。
+    /// 收下一页：返回这页的结果和它们落到标签上的方式。
     pub(crate) fn accept_indexed_batch(
         &mut self,
         mut batch: SearchResultBatch,
-    ) -> (SearchHitsPlacement, Vec<SearchHit>) {
+    ) -> (SearchHitsPlacement, FoundEntries) {
         self.run.cancellation = None;
         self.run.pending_indexed_request = None;
         batch.hits.truncate(SEARCH_RESULT_WINDOW);
@@ -527,7 +495,9 @@ impl SearchWorkspaceState {
         } else {
             SearchResultCompletion::MoreAvailable
         });
-        (placement, batch.hits)
+        let query = self.run.active_query.as_ref().expect("等着回信就在搜");
+        let highlighter = SearchHighlighter::for_query(query);
+        (placement, FoundEntries::new(batch.hits, &highlighter))
     }
 
     /// 新到的一批落到标签上的方式：标签上还是上一次的结果就换掉。
@@ -622,32 +592,14 @@ impl SearchWorkspaceState {
         self.next_placement()
     }
 
-    /// 命中转成详情（摘要、高亮）记下；高亮按这次查询的词与匹配方式算。
-    pub(crate) fn remember_details(&mut self, hits: &[SearchHit], display_names: &[String]) {
-        let highlighter = self.highlighter();
-        let details = self.details_mut();
-        for (hit, display_name) in hits.iter().zip(display_names) {
-            let snippet = hit.snippet.clone().filter(|snippet| !snippet.is_empty());
-            let snippet_highlights = snippet
-                .as_deref()
-                .map(|snippet| content_match_ranges(snippet, &highlighter.terms))
-                .unwrap_or_default();
-            details.insert(
-                hit.path.clone(),
-                SearchHitDetail {
-                    snippet,
-                    match_source: hit.match_source,
-                    name_highlights: highlighter.name_ranges(display_name),
-                    snippet_highlights,
-                },
-            );
-        }
-    }
-
     /// 结果改名或移动：详情跟到新路径，名字高亮按新名字重算。每项是（旧路径、新路径、
     /// 新的显示名）。
     pub(crate) fn migrate_details(&mut self, moved: Vec<(PathBuf, PathBuf, String)>) {
-        let highlighter = self.highlighter();
+        // 没在搜就没有结果，也就没有详情。
+        let Some(query) = &self.run.active_query else {
+            return;
+        };
+        let highlighter = SearchHighlighter::for_query(query);
         let details = self.details_mut();
         let migrated = moved
             .into_iter()
@@ -674,27 +626,6 @@ impl SearchWorkspaceState {
         self.details.len()
     }
 
-    fn highlighter(&self) -> SearchHighlighter {
-        let (terms, match_mode) = self
-            .run
-            .active_query
-            .as_ref()
-            .map(|query| (query.terms.as_str(), query.match_mode))
-            .unwrap_or(("", SearchMatchMode::Plain));
-        SearchHighlighter {
-            terms: SearchTerms::parse(terms),
-            name_regex: match match_mode {
-                SearchMatchMode::Regex => match_mode.name_regex(terms).ok(),
-                SearchMatchMode::Plain => None,
-            },
-        }
-    }
-
-    /// 超出总量上界时丢掉了最旧的若干条。
-    pub(crate) fn note_truncated(&mut self) {
-        self.window.truncated = true;
-    }
-
     pub(crate) fn finish_directory_fallback(&mut self, outcome: DirectoryFallbackOutcome) {
         self.run.cancellation = None;
         self.window.is_loading = false;
@@ -702,6 +633,10 @@ impl SearchWorkspaceState {
             DirectoryFallbackOutcome::Completed => {
                 self.window.failure = None;
                 self.window.completion = Some(SearchResultCompletion::Complete);
+            }
+            DirectoryFallbackOutcome::LimitReached => {
+                self.window.failure = None;
+                self.window.completion = Some(SearchResultCompletion::LimitReached);
             }
             DirectoryFallbackOutcome::Cancelled => {
                 self.window.failure = None;

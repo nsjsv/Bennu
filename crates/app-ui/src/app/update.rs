@@ -446,8 +446,8 @@ impl FileBrowser {
                     root_is_available,
                 )
             }
-            Message::SearchDirectoryBatchLoaded(run, hits) => {
-                self.accept_directory_search_batch(run, hits)
+            Message::SearchDirectoryBatchLoaded(run, found) => {
+                self.accept_directory_search_batch(run, found)
             }
             Message::SearchDirectoryFinished(run, completion) => {
                 self.accept_directory_search_finished(run, completion)

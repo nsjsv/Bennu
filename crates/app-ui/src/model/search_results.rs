@@ -4,13 +4,13 @@
 use std::path::PathBuf;
 
 use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
-use file_search::{SearchHit, SearchQuery, SearchResultBatch};
+use file_search::{SearchQuery, SearchResultBatch};
 use tokio_util::sync::CancellationToken;
 
 use super::browser_panes::BrowserTab;
 use super::search::{
-    DirectoryFallbackOutcome, IndexedSearchRequest, SearchHitsPlacement, SearchRunId,
-    SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
+    DirectoryFallbackOutcome, FoundEntries, IndexedSearchRequest, SearchHitsPlacement, SearchRunId,
+    SearchWorkspaceState,
 };
 use super::DirectoryCollectionPhase;
 
@@ -48,8 +48,8 @@ impl BrowserTab {
         else {
             return false;
         };
-        let (placement, hits) = search.accept_indexed_batch(batch);
-        self.place_search_hits(placement, hits);
+        let (placement, found) = search.accept_indexed_batch(batch);
+        self.place_found(placement, found);
         true
     }
 
@@ -79,7 +79,7 @@ impl BrowserTab {
     }
 
     /// 本地回退扫描的一批结果，接在后面。
-    pub(crate) fn accept_fallback_hits(&mut self, run: SearchRunId, hits: Vec<SearchHit>) {
+    pub(crate) fn accept_fallback_entries(&mut self, run: SearchRunId, found: FoundEntries) {
         let Some(search) = self
             .location
             .search_mut()
@@ -88,7 +88,7 @@ impl BrowserTab {
             return;
         };
         let placement = search.accept_directory_batch();
-        self.place_search_hits(placement, hits);
+        self.place_found(placement, found);
     }
 
     pub(crate) fn finish_fallback_search(
@@ -207,35 +207,18 @@ impl BrowserTab {
         self.directory_collection_phase = DirectoryCollectionPhase::Ready;
     }
 
-    fn place_search_hits(&mut self, placement: SearchHitsPlacement, hits: Vec<SearchHit>) {
+    fn place_found(&mut self, placement: SearchHitsPlacement, found: FoundEntries) {
         let Some(search) = self.location.search_mut() else {
             return;
         };
-        let entries = hits
-            .iter()
-            .map(SearchHit::directory_entry)
-            .collect::<Vec<_>>();
-        let display_names = entries
-            .iter()
-            .map(|entry| entry.name().to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        if placement == SearchHitsPlacement::Replace {
-            search.details_mut().clear();
-        }
-        search.remember_details(&hits, &display_names);
+        let details = search.details_mut();
         let listing = self.entries.make_mut();
         if placement == SearchHitsPlacement::Replace {
+            details.clear();
             listing.clear();
         }
-        listing.extend(entries);
-        let excess = listing.len().saturating_sub(SEARCH_RESULT_TOTAL_LIMIT);
-        if excess > 0 {
-            let details = search.details_mut();
-            for dropped in listing.drain(..excess) {
-                details.remove(dropped.path());
-            }
-            search.note_truncated();
-        }
+        details.extend(found.details);
+        listing.extend(found.entries);
         self.directory_collection_phase = DirectoryCollectionPhase::Ready;
         self.retain_direct_entry_selection();
     }

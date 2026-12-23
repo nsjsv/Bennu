@@ -10,6 +10,7 @@ use file_search::{
 };
 use tempfile::tempdir;
 
+use crate::search_filter_labels::search_notices;
 use crate::task::Task;
 
 use super::FileBrowser;
@@ -17,9 +18,10 @@ use crate::config;
 use crate::model::search::{SearchProvider, SearchRunId, SEARCH_RESULT_WINDOW};
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, DirectoryFallbackOutcome, HistoryEntry, IndexedSearchOutcome,
+    BrowserViewMode, DirectoryFallbackOutcome, FoundEntries, HistoryEntry, IndexedSearchOutcome,
     IndexedSearchRequest, LastSearchScope, Message, SearchDirectoryScope, SearchEntryTypePreset,
-    SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
+    SearchHighlighter, SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
+    SEARCH_RESULT_TOTAL_LIMIT,
 };
 
 #[path = "search_tests/location_tests.rs"]
@@ -61,6 +63,22 @@ fn search_hit(path: PathBuf, kind: SearchFileKind) -> SearchHit {
         match_source: MatchSource::Name,
         tags: Vec::new(),
     }
+}
+
+fn found(hits: Vec<SearchHit>) -> FoundEntries {
+    let query = file_search::SearchQuery {
+        query_id: 1,
+        terms: "report".to_owned(),
+        text_scope: SearchTextScope::NameAndContent,
+        match_mode: SearchMatchMode::Plain,
+        scope: SearchScope::Global,
+        recursive: true,
+        filters: Default::default(),
+        order: file_search::SearchOrder::Relevance,
+        limit: SEARCH_RESULT_WINDOW,
+        cursor: None,
+    };
+    FoundEntries::new(hits, &SearchHighlighter::for_query(&query))
 }
 
 fn indexed_batch(query_id: u64, hits: Vec<SearchHit>, finished: bool) -> SearchResultBatch {
@@ -273,7 +291,7 @@ fn clearing_search_rejects_old_indexed_and_fallback_messages() {
     let stale_path = PathBuf::from("/workspace/stale.txt");
     drop(browser.accept_directory_search_batch(
         stale_run,
-        vec![search_hit(stale_path.clone(), SearchFileKind::File)],
+        found(vec![search_hit(stale_path.clone(), SearchFileKind::File)]),
     ));
     browser.select_path(stale_path.clone());
     assert!(browser.tab().selected_paths.contains(&stale_path));
@@ -309,10 +327,10 @@ fn clearing_search_rejects_old_indexed_and_fallback_messages() {
     ));
     drop(browser.accept_directory_search_batch(
         stale_run,
-        vec![search_hit(
+        found(vec![search_hit(
             PathBuf::from("/workspace/late-fallback.txt"),
             SearchFileKind::File,
-        )],
+        )]),
     ));
     drop(browser.accept_directory_search_finished(stale_run, DirectoryFallbackOutcome::Cancelled));
 
@@ -536,10 +554,10 @@ fn fallback_completion_and_overflow_have_distinct_truthful_states() {
     start_default_directory_fallback(&mut browser, run, "not ready");
     drop(browser.accept_directory_search_batch(
         run,
-        vec![search_hit(
+        found(vec![search_hit(
             PathBuf::from("/workspace/partial.txt"),
             SearchFileKind::File,
-        )],
+        )]),
     ));
     drop(browser.accept_directory_search_finished(run, DirectoryFallbackOutcome::Completed));
     assert_eq!(
@@ -563,8 +581,36 @@ fn fallback_completion_and_overflow_have_distinct_truthful_states() {
             )
         })
         .collect();
-    drop(browser.accept_directory_search_batch(run, hits));
+    drop(browser.accept_directory_search_batch(run, found(hits)));
     assert_eq!(browser.tab().entries.len(), SEARCH_RESULT_WINDOW + 1);
+}
+
+/// 当场找的够多了就停：先找到的留着，不被后找到的挤掉，也不再白找。
+#[tokio::test]
+async fn a_scan_stops_at_the_total_limit_and_keeps_what_it_found_first() {
+    let folder = tempdir().unwrap();
+    for index in 0..SEARCH_RESULT_TOTAL_LIMIT + 3 {
+        std::fs::File::create(folder.path().join(format!("report {index}"))).unwrap();
+    }
+    let mut browser = browser_for_search_tests(folder.path().to_path_buf());
+    stabilize_search_input(&mut browser, "report");
+    let request = pending_indexed_request(&browser);
+    drop(browser.accept_search_results(request, IndexedSearchOutcome::ScopeNotIndexed));
+    let scan = browser.start_verified_directory_fallback(
+        request.run,
+        "not indexed".to_owned(),
+        Ok(file_search::SearchPathPreferences::default()),
+    );
+    crate::app::task_driving_tests::drive(&mut browser, scan).await;
+
+    let search = browser.active_search().unwrap();
+    assert_eq!(browser.tab().entries.len(), SEARCH_RESULT_TOTAL_LIMIT);
+    assert_eq!(search.detail_count(), SEARCH_RESULT_TOTAL_LIMIT);
+    assert_eq!(
+        search.window.completion,
+        Some(SearchResultCompletion::LimitReached)
+    );
+    assert_eq!(search_notices(search, SEARCH_RESULT_TOTAL_LIMIT).len(), 2);
 }
 
 #[test]

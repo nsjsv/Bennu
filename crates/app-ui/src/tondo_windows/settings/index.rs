@@ -129,11 +129,7 @@ impl IndexPage {
         if !details.issues.is_empty() {
             groups.push(group(
                 Some(tr!("Issue history")),
-                details
-                    .issues
-                    .iter()
-                    .map(|issue| inset(issue.view()))
-                    .collect(),
+                details.issues.iter().map(|issue| issue.view()).collect(),
             ));
         }
         groups.push(group(

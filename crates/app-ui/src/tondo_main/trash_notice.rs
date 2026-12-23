@@ -2,7 +2,8 @@
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, column, container, fill, icon, row, text, Align, Corner, Element, TextSize, Tone,
+    button, column, container, fill, icon, row, text, unfold, Align, Corner, Element, TextSize,
+    Tone,
 };
 
 use super::MainShell;
@@ -42,11 +43,10 @@ pub(super) fn trash_notice(shell: &MainShell) -> Option<Element<MainShell>> {
                 .into(),
         );
     }
-    let mut lines = vec![Element::from(
-        row(heading).gap(8.0).align(Align::Center).width(fill()),
-    )];
-    if expanded {
-        lines.extend(warnings.iter().take(MAX_DETAILS).map(|warning| {
+    let heading = row(heading).gap(8.0).align(Align::Center).width(fill());
+    let details = expanded.then(|| {
+        let mut details: Vec<Element<MainShell>> = Vec::new();
+        details.extend(warnings.iter().take(MAX_DETAILS).map(|warning| {
             text(format!("{}: {}", warning.path.display(), warning.message))
                 .size(TextSize::Caption)
                 .elide_middle()
@@ -54,15 +54,17 @@ pub(super) fn trash_notice(shell: &MainShell) -> Option<Element<MainShell>> {
                 .into()
         }));
         if warnings.len() > MAX_DETAILS {
-            lines.push(
+            details.push(
                 text(tr!("%1 more warning(s)", warnings.len() - MAX_DETAILS))
                     .size(TextSize::Caption)
                     .into(),
             );
         }
-    }
+        column(details).gap(5.0).width(fill()).into()
+    });
+    let content = column![heading, unfold(details).gap(5.0)];
     Some(
-        container(column(lines).gap(5.0).padding(10).width(fill()))
+        container(content.padding(10).width(fill()))
             .background(Tone::DangerSoft)
             .corner(Corner::Control)
             .width(fill())

@@ -4,8 +4,8 @@
 use bennu_theme::icons::IconSymbol;
 use file_core::TagColor;
 use tondo_ui::{
-    button, chip, column, icon_button, row, space, text, text_input, tooltip, wrap, Align, Element,
-    TextSize, Tone,
+    button, chip, column, gathering, icon_button, row, space, text, text_input, tooltip, wrap,
+    Align, Element, TextSize, Tone,
 };
 
 use super::dialogs::actions;
@@ -50,9 +50,10 @@ pub(super) fn tag_editor(shell: &MainShell, editor: &TagEditorState) -> Element<
                     )
                     .into(),
                 );
-                list.push(row(line).gap(6.0).align(Align::Center).into());
+                let line = Element::from(row(line).gap(6.0).align(Align::Center));
+                list.push(line.key(&target));
                 if editor.colors_open_at(&target) {
-                    list.push(color_choices(tag.color, target));
+                    list.push(color_choices(tag.color, target.clone()).key(("颜色", target)));
                 }
             }
         }
@@ -77,10 +78,10 @@ pub(super) fn tag_editor(shell: &MainShell, editor: &TagEditorState) -> Element<
     .align(Align::Center)
     .into()];
     if editor.colors_open_at(&EditorColorTarget::Typed) {
-        adding.push(color_choices(typed, EditorColorTarget::Typed));
+        adding.push(color_choices(typed, EditorColorTarget::Typed).key("颜色"));
     }
     if let Some(problem) = &editor.input_error {
-        adding.push(text(problem.clone()).tone(Tone::Danger).into());
+        adding.push(Element::from(text(problem.clone()).tone(Tone::Danger)).key("出错"));
     }
     let suggestions: Vec<Element<MainShell>> = editor
         .suggestions()
@@ -96,7 +97,7 @@ pub(super) fn tag_editor(shell: &MainShell, editor: &TagEditorState) -> Element<
         })
         .collect();
     if !suggestions.is_empty() {
-        adding.push(wrap(suggestions).gap(4.0).into());
+        adding.push(Element::from(wrap(suggestions).gap(4.0)).key("补全"));
     }
 
     let subtitle = match editor.targets.as_slice() {
@@ -114,8 +115,8 @@ pub(super) fn tag_editor(shell: &MainShell, editor: &TagEditorState) -> Element<
             text(subtitle).size(TextSize::Caption).tone(Tone::Muted),
         ]
         .gap(4.0),
-        tondo_ui::column(list).gap(2.0),
-        tondo_ui::column(adding).gap(6.0),
+        gathering(list).gap(2.0),
+        gathering(adding).gap(6.0),
         space(0, 4),
         actions(vec![
             button(tr!("Cancel"))

@@ -4,7 +4,7 @@ pub(crate) const APPLICATION_LOG_ENTRY_LIMIT: usize = 200;
 pub(crate) const APP_JOURNAL_IDENTIFIER: &str = "bennu-ui";
 pub(crate) const SEARCH_JOURNAL_IDENTIFIER: &str = "bennu-search";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ApplicationLogLevel {
     Error,
     Warning,

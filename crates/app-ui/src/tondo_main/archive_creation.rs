@@ -3,7 +3,8 @@
 
 use file_core::{ArchiveFormat, ExternalTool};
 use tondo_ui::{
-    button, column, password_input, row, segmented, select, text, text_input, Align, Element,
+    button, column, gathering, password_input, reveal, row, segmented, select, text, text_input,
+    unfold, Align, Element,
 };
 
 use super::dialogs::{cancel, error, field, framed, hint};
@@ -92,7 +93,7 @@ fn formats(state: &ArchiveCreationState) -> Element<MainShell> {
         .map(|tool| tr!("Needs %1", tool.to_string()))
         .collect();
     if !small_tools.is_empty() {
-        control.push(hint(small_tools.join(" · ")));
+        control.push(hint(small_tools.join(" · ")).key("小工具"));
     }
     if !state.format_available(ArchiveFormat::Zip) {
         match ExternalTool::SevenZip.install_command() {
@@ -115,7 +116,7 @@ fn formats(state: &ArchiveCreationState) -> Element<MainShell> {
             ))),
         }
     }
-    tondo_ui::column(control).gap(6.0).into()
+    gathering(control).gap(6.0).into()
 }
 
 fn compression(state: &ArchiveCreationState) -> Element<MainShell> {
@@ -155,36 +156,32 @@ fn volumes(state: &ArchiveCreationState) -> Element<MainShell> {
             ARCHIVE_VOLUME_CHOICES[index],
         )));
     });
-    if state.volume_choice() != ArchiveVolumeChoice::Custom {
-        return choices.into();
-    }
-    let size = text_input(state.custom_volume())
-        .on_change(|shell: &mut MainShell, mebibytes| {
-            shell.dispatch(send(ArchiveCreationMessage::CustomVolumeChanged(mebibytes)));
-        })
-        .on_submit(submit)
-        .width(CUSTOM_VOLUME_WIDTH);
-    row![choices, size, text("MB")]
-        .gap(8.0)
-        .align(Align::Center)
-        .into()
+    let custom = (state.volume_choice() == ArchiveVolumeChoice::Custom).then(|| {
+        let size = text_input(state.custom_volume())
+            .on_change(|shell: &mut MainShell, mebibytes| {
+                shell.dispatch(send(ArchiveCreationMessage::CustomVolumeChanged(mebibytes)));
+            })
+            .on_submit(submit)
+            .width(CUSTOM_VOLUME_WIDTH);
+        row![size, text("MB")].gap(8.0).align(Align::Center).into()
+    });
+    row![choices, reveal(custom).gap(8.0)].into()
 }
 
 fn password(state: &ArchiveCreationState) -> Element<MainShell> {
     let mut input = password_input(state.password().as_str()).placeholder(tr!("Optional password"));
-    if !state.password_supported() {
-        return column![input, hint(tr!("tar archives do not support passwords."))]
-            .gap(6.0)
-            .into();
+    let supported = state.password_supported();
+    if supported {
+        input = input
+            .on_change(|shell: &mut MainShell, password| {
+                shell.dispatch(send(ArchiveCreationMessage::PasswordChanged(
+                    ArchivePasswordDraft::new(password),
+                )));
+            })
+            .on_submit(submit);
     }
-    input = input
-        .on_change(|shell: &mut MainShell, password| {
-            shell.dispatch(send(ArchiveCreationMessage::PasswordChanged(
-                ArchivePasswordDraft::new(password),
-            )));
-        })
-        .on_submit(submit);
-    input.into()
+    let unsupported = (!supported).then(|| hint(tr!("tar archives do not support passwords.")));
+    column![input, unfold(unsupported).gap(6.0)].into()
 }
 
 fn sources_into_target(state: &ArchiveCreationState) -> String {

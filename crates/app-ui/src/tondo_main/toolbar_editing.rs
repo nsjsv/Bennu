@@ -6,9 +6,9 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_tondo::rail::{rail_margin, RAIL_CORNER};
 use tondo_ui::{
-    button, column, container, drop_row, fill, gestures, icon, icon_button, image, item, layers,
-    paragraph, row, scroll, see_through, space, text, text_input, tooltip, wrap, Align,
-    ButtonStyle, Corner, Edges, Element, TextSize, Tone,
+    button, column, come_and_go, container, drop_row, fill, gestures, icon, icon_button, image,
+    item, layers, pages, paragraph, row, scroll, see_through, space, text, text_input, tooltip,
+    wrap, Align, ButtonStyle, Corner, Edges, Element, TextSize, Tone,
 };
 
 use super::tabs::pointer_at;
@@ -275,16 +275,13 @@ fn scrim(corner: Corner) -> Element<MainShell> {
         .into()
 }
 
-/// `cover` 没有时也占着一层，一直在描述里：下面的列表、侧栏不因为它来去重建（滚动位置、焦点都还在）。
+/// `cover` 淡入淡出；没有时也占着一层，一直在描述里：下面的列表、侧栏不因为它来去重建（滚动位置、焦点都还在）。
 fn covered(
     content: Element<MainShell>,
     cover: Option<Vec<Element<MainShell>>>,
 ) -> Element<MainShell> {
-    let cover = match cover {
-        Some(parts) => layers(parts).width(fill()).height(fill()).into(),
-        None => space(0, 0).into(),
-    };
-    layers(vec![content, cover])
+    let cover = cover.map(|parts| layers(parts).width(fill()).height(fill()).into());
+    layers(vec![content, come_and_go(cover).into()])
         .width(fill())
         .height(fill())
         .into()
@@ -292,12 +289,12 @@ fn covered(
 
 /// 中间的面板：能放的项一组组排着，上面按名字筛；右键动作、设备时换成更改图标页，大小不变。
 fn palette(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShell> {
-    let content = match &editing.icon_choice {
-        Some(item) => icon_chooser(shell, item),
-        None => palette_items(shell, editing),
+    let (depth, page) = match &editing.icon_choice {
+        Some(item) => (1, icon_chooser(shell, item)),
+        None => (0, palette_items(shell, editing)),
     };
-    container(content)
-        .padding(24.0)
+    let page = container(page).padding(24.0).width(fill()).height(fill());
+    container(pages(depth, Element::from(page).key(depth)))
         .background(Tone::Popover)
         .border(Tone::Outline, 1.0)
         .corner(Corner::Panel)

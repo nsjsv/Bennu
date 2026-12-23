@@ -3,8 +3,9 @@
 //! 是建完进去、在新标签里进去。
 
 use tondo_ui::{
-    button, checkbox, column, fill, icon_button, menu_button, menu_item, row, scroll, segmented,
-    space, text, text_area, text_input, tooltip, Align, Element, MenuItem, TextSize, Tone,
+    button, checkbox, column, fill, gathering, icon_button, menu_button, menu_item, reveal, row,
+    scroll, segmented, space, text, text_area, text_input, tooltip, Align, Element, MenuItem,
+    TextSize, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -61,7 +62,7 @@ pub(super) fn new_folders(shell: &MainShell, state: &AdvancedNewFolderState) -> 
         .gap(8.0)
         .into(),
     };
-    let mut body = vec![Element::from(mode), editor];
+    let mut body = vec![Element::from(mode), editor.key(state.mode)];
     if !state.gather_sources.is_empty() {
         body.push(
             checkbox(
@@ -75,7 +76,8 @@ pub(super) fn new_folders(shell: &MainShell, state: &AdvancedNewFolderState) -> 
         );
     }
     let planned = state.plan_detailed();
-    let preview: Element<MainShell> = match planned.is_empty() {
+    let nothing = planned.is_empty();
+    let preview: Element<MainShell> = match nothing {
         true => text(tr!("No folders to create")).tone(Tone::Muted).into(),
         false => scroll(tondo_ui::column(
             planned
@@ -110,44 +112,39 @@ pub(super) fn new_folders(shell: &MainShell, state: &AdvancedNewFolderState) -> 
         .into(),
     };
     body.push(
-        column![
+        gathering(vec![
             text(tr!("Folders"))
                 .size(TextSize::Caption)
-                .tone(Tone::Muted),
-            preview
-        ]
+                .tone(Tone::Muted)
+                .into(),
+            preview.key(nothing),
+        ])
         .gap(6.0)
         .into(),
     );
     let can_create = state.can_confirm();
     let mut create = button(tr!("Create")).primary();
-    let mut buttons = vec![button(tr!("Cancel"))
-        .plain()
-        .on_press(|shell: &mut MainShell| {
-            shell.dispatch(send(AdvancedNewFolderMessage::Cancel));
-        })
-        .into()];
     if can_create {
         create = create.on_press(|shell: &mut MainShell| {
             shell.dispatch(send(AdvancedNewFolderMessage::Confirmed));
         });
-        buttons.push(
-            menu_button(
-                tooltip(
-                    icon_button(shell.pictures.symbol(IconSymbol::ArrowDown)),
-                    tr!("Create"),
-                ),
-                |_: &MainShell| after_creation(),
-            )
-            .into(),
-        );
     }
-    buttons.push(create.into());
+    let cancel = button(tr!("Cancel"))
+        .plain()
+        .on_press(|shell: &mut MainShell| {
+            shell.dispatch(send(AdvancedNewFolderMessage::Cancel));
+        });
+    let after = can_create.then(|| {
+        let arrow = icon_button(shell.pictures.symbol(IconSymbol::ArrowDown));
+        let arrow = tooltip(arrow, tr!("Create"));
+        menu_button(arrow, |_: &MainShell| after_creation()).into()
+    });
+    let cancel = row![cancel, reveal(after).gap(8.0)];
     column![
         text(tr!("Advanced New Folder")).size(TextSize::Title),
-        tondo_ui::column(body).gap(12.0),
+        gathering(body).gap(12.0),
         space(0, 4),
-        actions(buttons),
+        actions(vec![cancel.into(), create.into()]),
     ]
     .gap(12.0)
     .width(fill())

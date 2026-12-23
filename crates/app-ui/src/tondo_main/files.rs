@@ -30,8 +30,8 @@ use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode, FileDropTarget,
-    ListColumnConfig, ListColumnKind, ListSelection, Message, SearchDirectoryScope,
+    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
+    FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message, SearchDirectoryScope,
     SearchFilterPick, SearchWorkspaceState,
 };
 use crate::shortcuts::{KeyArea, KeyPress};

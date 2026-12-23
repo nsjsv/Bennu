@@ -5,8 +5,8 @@ use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
 use tondo_ui::keyboard::Key;
 use tondo_ui::{
-    button, checkbox, column, container, dialog, fill, item, row, scroll, space, text, Align,
-    Corner, Edges, Element, Length, TextSize, Tone,
+    button, checkbox, column, container, dialog, fill, gathering, item, reveal, row, scroll, space,
+    swap, text, Align, Corner, Edges, Element, Length, TextSize, Tone,
 };
 
 use super::keys::key_pressed;
@@ -309,13 +309,14 @@ fn transfer_conflict(
             .into(),
         choice(tr!("Skip"), TransferConflictChoice::Skip),
         choice(tr!("Keep Both"), TransferConflictChoice::KeepBoth),
-        choice(tr!("Replace"), TransferConflictChoice::Replace),
     ];
     // 「合并」只在两头都是文件夹时有。
-    if conflict.can_merge() {
-        buttons.push(choice(tr!("Merge"), TransferConflictChoice::Merge));
-    }
-    Some(
+    let merge = conflict.can_merge();
+    let merge = merge.then(|| choice(tr!("Merge"), TransferConflictChoice::Merge));
+    let replace = choice(tr!("Replace"), TransferConflictChoice::Replace);
+    buttons.push(row![replace, reveal(merge).gap(8.0)].into());
+    // 答完一个换下一个：两边原地淡过去，按钮不动，能接着点。
+    let asked = Element::from(
         column![
             tondo_ui::column(heading).gap(4.0),
             side(
@@ -330,6 +331,13 @@ fn transfer_conflict(
                 &conflict.source_metadata,
                 &conflict.source,
             ),
+        ]
+        .gap(14.0)
+        .width(fill()),
+    );
+    Some(
+        column![
+            swap(asked.key(state.current_index)),
             checkbox(
                 tr!("Apply this action to all files and folders"),
                 state.apply_to_all,
@@ -392,7 +400,7 @@ pub(super) fn framed(
     body: Vec<Element<MainShell>>,
     buttons: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
-    let body = tondo_ui::column(body).gap(10.0).into();
+    let body = gathering(body).gap(10.0).into();
     sheet(title, subtitle, body, buttons)
 }
 
@@ -403,7 +411,7 @@ pub(super) fn framed_scrolling(
     body: Vec<Element<MainShell>>,
     buttons: Vec<Element<MainShell>>,
 ) -> Element<MainShell> {
-    let body = scroll(tondo_ui::column(body).gap(10.0).width(fill()))
+    let body = scroll(gathering(body).gap(10.0))
         .height(Length::Shrink)
         .into();
     sheet(title, subtitle, body, buttons)
@@ -445,7 +453,8 @@ pub(super) fn hint(line: String) -> Element<MainShell> {
 }
 
 pub(super) fn error(line: String) -> Element<MainShell> {
-    text(line).size(TextSize::Caption).tone(Tone::Danger).into()
+    let line = text(line).size(TextSize::Caption).tone(Tone::Danger);
+    Element::from(line).key("出错")
 }
 
 pub(super) fn cancel() -> Element<MainShell> {

@@ -18,9 +18,9 @@ const TEXT_PREVIEW_CHARS: usize = 34;
 const RESULT_MAX_CHARS: usize = 24;
 const ICON_CIRCLE: f32 = 36.0;
 
-pub(super) fn history_list(app: &WindowsApp, records: &[HistoryRecord]) -> Item {
+pub(super) fn history_list(app: &WindowsApp, records: &[HistoryRecord]) -> Vec<Item> {
     if records.is_empty() {
-        return column![
+        let nothing = column![
             icon(app.symbol(IconSymbol::History))
                 .size(28.0)
                 .tone(Tone::Muted),
@@ -31,8 +31,8 @@ pub(super) fn history_list(app: &WindowsApp, records: &[HistoryRecord]) -> Item 
         .gap(10.0)
         .padding(Edges::symmetric(48.0, 0.0))
         .align(Align::Center)
-        .width(tondo_ui::fill())
-        .into();
+        .width(tondo_ui::fill());
+        return vec![Item::from(nothing).key("没有")];
     }
     let today = Local::now().date_naive();
     let mut days: Vec<Item> = Vec::new();
@@ -47,13 +47,13 @@ pub(super) fn history_list(app: &WindowsApp, records: &[HistoryRecord]) -> Item 
             current = Some((day, Vec::new()));
         }
         if let Some((_, rows)) = &mut current {
-            rows.push(history_row(app, record, at));
+            rows.push(history_row(app, record, at).key(&record.id));
         }
     }
     if let Some((day, rows)) = current {
         days.push(group(Some(day_label(day, today)), rows));
     }
-    column(days).gap(24.0).width(tondo_ui::fill()).into()
+    days
 }
 
 fn local_time(at: SystemTime) -> DateTime<Local> {

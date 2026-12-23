@@ -11,6 +11,8 @@ use tondo::{
     Spring, SpringParams, TransferKinds,
 };
 
+use super::appear::Appear;
+use super::chosen_block::BlockCard;
 use super::jelly::JellySpan;
 use super::menu::menu_panel;
 use super::menu_item::MenuItem;
@@ -18,7 +20,7 @@ use super::press::hand;
 use super::reorder::LiftCard;
 use super::text::text;
 use super::tooltip::tooltip;
-use crate::element::Element;
+use crate::element::{self, Element};
 use crate::theme::{Corner, TextSize, Tone};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent, Frame, Length};
@@ -102,6 +104,10 @@ pub struct Nav<S: 'static, T: 'static> {
     arrange_sections: Option<ArrangeSections<S>>,
     /// 从上到下的每一行（不画的组也在里面），画在哪。
     rows: Vec<Row<T>>,
+    /// 已经没了、正收起来淡掉的几行。
+    gone: Vec<Row<T>>,
+    /// 下一个多出来的行的 key。
+    fresh: element::Key,
     /// 按住的那一行。
     grab: Option<arrange::Grab>,
     /// 浮起来的是第几行带着的那一块：拖着的，放下后落位、卡片淡掉的这一会儿还是它。
@@ -119,10 +125,12 @@ pub struct Nav<S: 'static, T: 'static> {
     frame: Frame,
     /// 选中块的上下边（按行高算，离导航顶几行）：走的时候拉长，到了晃一下。
     pill: JellySpan,
-    /// 上次排版选中的那一行画在哪（逻辑像素）：它挪了选中块跟着挪。头一次直接放，不从顶上滑下来。
+    /// 上次排版选中的那一行画在哪（逻辑像素）：它挪了选中块跟着挪。没有时直接放，不从顶上滑下来。
     pill_row: Option<f32>,
     /// 换了选中的项，选中块滑过去。
     pill_glides: bool,
+    /// 选中块还剩几成：换到哪一项都不是的地方时在原处淡掉，再换到某一项时在那里淡入。
+    pill_appear: Appear,
     /// 上次排版时的缩放：动画按它换算选中块走到哪个像素。
     scale: f32,
     /// 拿着焦点时按方向键换了项：新选中的那项接过焦点（Tab 只停在选中的那项上，上下键在项之间走）。
@@ -144,6 +152,8 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         arrange: None,
         arrange_sections: None,
         rows: Vec::new(),
+        gone: Vec::new(),
+        fresh: 0,
         grab: None,
         carried: None,
         lift: Spring::new(0.0, SpringParams::FADE),
@@ -158,6 +168,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         pill: JellySpan::new(0.0, 1.0),
         pill_row: None,
         pill_glides: false,
+        pill_appear: Appear::shown(),
         scale: 1.0,
         keys_moved: false,
     }
@@ -274,8 +285,13 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     fn placed(&self) -> impl Iterator<Item = i32> + '_ {
         let (top, bottom) = self.pill_pixels();
         let lift = (self.lift.value() * 255.0).round() as i32;
-        let pixel = |row: &Row<T>| (row.shown() * self.scale).round() as i32;
-        self.rows.iter().map(pixel).chain([top, bottom, lift])
+        let shade = |appear: &Appear| (appear.look().opacity() * 255.0) as i32;
+        let look = move |row: &Row<T>| {
+            let top = (row.shown() * self.scale).round() as i32;
+            [top, shade(&row.appear)]
+        };
+        let rows = self.rows.iter().chain(&self.gone).flat_map(look);
+        rows.chain([top, bottom, lift, shade(&self.pill_appear)])
     }
 
     /// 第 `section` 组的 `entry` 的控件；有说明的外面包着悬停提示。
@@ -353,7 +369,11 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         let card = LiftCard {
             corner: Corner::Control,
         };
-        let mut children = vec![Element::new(card), Element::new(NavPill)];
+        let mut children = vec![
+            Element::new(card),
+            Element::new(BlockCard(Tone::AccentSoft)),
+        ];
+        let keys: Vec<element::Key> = self.rows.iter().map(|row| row.key).collect();
         for section in 0..self.sections.len() {
             let caption = text(self.sections[section].caption.as_str())
                 .size(TextSize::Caption)
@@ -377,8 +397,14 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.keys_moved = false;
         let actions = std::mem::take(&mut self.actions);
         self.action_sections = actions.iter().map(|(section, _)| *section).collect();
+        for (row, key) in children[2..].iter_mut().zip(keys) {
+            row.key = Some(key);
+        }
         children.extend(actions.into_iter().map(|(_, action)| action));
-        Children::New(children)
+        Children::Lingering {
+            now: children,
+            gone: self.gone.iter().map(|row| row.key).collect(),
+        }
     }
 
     fn frame(&self) -> Frame {
@@ -406,13 +432,15 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         let own = constraints.fit(self.frame, Extent::new(cx.px(212.0), height * scale), scale);
         let children = cx.children();
         let (card, pill, rest) = (children[0], children[1], &children[2..]);
-        let (rows, actions) = rest.split_at(self.rows.len());
+        let (rows, rest) = rest.split_at(self.rows.len());
+        let (actions, gone) = rest.split_at(self.action_sections.len());
         for (index, node) in rows.iter().enumerate() {
             self.place_row(cx, *node, index, own.width);
         }
         for (node, section) in actions.iter().zip(&self.action_sections) {
             self.place_action(cx, *node, *section, own.width);
         }
+        self.place_gone(cx, gone);
         self.place_pill(cx, pill, own.width);
         self.lift.set_target(f64::from(u8::from(dragged.is_some())));
         if dragged.is_none() && self.lift.is_settled() {
@@ -578,8 +606,10 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         let before: Vec<i32> = self.placed().collect();
         self.pill.step(seconds);
         self.lift.step(seconds);
-        for row in &mut self.rows {
+        self.pill_appear.step(seconds);
+        for row in self.rows.iter_mut().chain(&mut self.gone) {
             row.top.step(seconds);
+            row.appear.step(seconds);
         }
         // 停下的那一刻还要排一次，把浮起来的放回去。
         let stopped = was_moving && !self.is_moving();
@@ -599,31 +629,41 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
 
 impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     fn is_moving(&self) -> bool {
-        let settled = |row: &Row<T>| row.top.is_settled();
-        !self.pill.is_settled() || !self.lift.is_settled() || !self.rows.iter().all(settled)
+        let settled = |row: &Row<T>| row.top.is_settled() && row.appear.is_settled();
+        !self.pill.is_settled()
+            || !self.pill_appear.is_settled()
+            || !self.lift.is_settled()
+            || !self.rows.iter().chain(&self.gone).all(settled)
     }
 
-    /// 选中块垫在选中的那一行底下：换了选中的滑过去，那一行自己挪了就跟着挪。
+    /// 选中块垫在选中的那一行底下：换了选中的滑过去，那一行自己挪了就跟着挪；选中的不在这里了在原处淡掉。
     fn place_pill(&mut self, cx: &mut LayoutCx<'_, S>, pill: NodeId, width: f32) {
-        let Some(row) = self.selected_row() else {
-            cx.measure(pill, Constraints::tight(0.0, 0.0));
-            return;
-        };
-        let shown = self.rows[row].shown();
-        let top = f64::from(shown / ROW_HEIGHT);
-        match self.pill_row {
-            None => self.pill.jump_to(top, top + 1.0),
-            Some(_) if self.pill_glides => self.pill.move_to(top, top + 1.0),
-            Some(before) => {
-                let moved = f64::from((shown - before) / ROW_HEIGHT);
-                self.pill.shift(moved, moved);
+        if let Some(row) = self.selected_row() {
+            let shown = self.rows[row].shown();
+            let top = f64::from(shown / ROW_HEIGHT);
+            match self.pill_row {
+                None => self.pill.jump_to(top, top + 1.0),
+                Some(_) if self.pill_glides => self.pill.move_to(top, top + 1.0),
+                Some(before) => {
+                    let moved = f64::from((shown - before) / ROW_HEIGHT);
+                    self.pill.shift(moved, moved);
+                }
+            }
+            self.pill_row = Some(shown);
+            self.pill_appear.come();
+        } else {
+            self.pill_appear.leave();
+            // 一开始就没有、已经淡完了：再有选中的时在那里淡入，不从老地方滑过去。
+            if self.pill_row.is_none() || self.pill_appear.is_settled() {
+                self.pill_row = None;
+                self.pill_appear = Appear::hidden();
             }
         }
         self.pill_glides = false;
-        self.pill_row = Some(shown);
         let (top, bottom) = self.pill_pixels();
         cx.measure(pill, Constraints::tight(width, (bottom - top) as f32));
         cx.place(pill, 0.0, top as f32);
+        cx.fade(pill, self.pill_appear.look().opacity());
     }
 
     /// 卡片垫在浮起来的那一块（`block`，空的是没有）底下，跟着它走，浮起、放下时淡入淡出。
@@ -651,23 +691,5 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
 impl<S: 'static, T: PartialEq + Clone + 'static> From<Nav<S, T>> for Element<S> {
     fn from(nav: Nav<S, T>) -> Self {
         Element::new(nav)
-    }
-}
-
-/// 垫在选中项底下的淡底。位置由导航定。
-struct NavPill;
-
-impl<S: 'static> Widget<S> for NavPill {
-    fn merge(&mut self, _newer: Box<dyn Widget<S>>) -> Change {
-        Change::NONE
-    }
-
-    fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        constraints.min
-    }
-
-    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let radius = cx.px(cx.theme.radius.control);
-        cx.lay(painter, cx.bounds, radius, cx.theme.palette.accent_soft);
     }
 }

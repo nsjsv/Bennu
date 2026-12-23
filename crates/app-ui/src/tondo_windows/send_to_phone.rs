@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{column, container, row, text, Align, Element, TextSize, Tone};
+use tondo_ui::{container, gathering, row, text, Align, Element, TextSize, Tone};
 
 use super::app::{close_button, header_row, WindowsApp, CLOSE_INSET};
 use super::devices::DevicesSnapshot;
@@ -104,31 +104,31 @@ impl SendToPhoneSnapshot {
         let mut lines: Vec<Item> = vec![text(self.summary.clone()).size(TextSize::Heading).into()];
         match &self.phase {
             TransferSessionPhase::Preparing => {
-                lines.push(Note::Hint(tr!("Preparing download link...")).view());
+                let preparing = Note::Hint(tr!("Preparing download link...")).view();
+                lines.push(preparing.key("在准备"));
             }
             TransferSessionPhase::Failed(error) => {
-                lines.push(Note::Error(tr!("Could not start download service")).view());
-                lines.push(Note::Error(error.clone()).view());
+                let failed = Note::Error(tr!("Could not start download service")).view();
+                lines.push(failed.key("没成"));
+                lines.push(Note::Error(error.clone()).view().key("原因"));
             }
             TransferSessionPhase::Ready(links) => {
                 if self.offers_code {
-                    lines.push(qr_view(
+                    let code = qr_view(
                         app,
                         links,
                         |url| tr!("Scan the code or open the link on your phone: %1", url),
                         |index| Message::Transfer(TransferMessage::QrAddressSelected(index)),
                         Message::Transfer(TransferMessage::QrAddressListRequested),
-                    ));
+                    );
+                    lines.push(code.key("二维码"));
                 }
-                lines.push(Note::Hint(self.status.clone()).view());
-                lines.extend(
-                    self.progress
-                        .clone()
-                        .map(|progress| Note::Hint(progress).view()),
-                );
+                lines.push(Note::Hint(self.status.clone()).view().key("状态"));
+                let progress = self.progress.clone().map(|words| Note::Hint(words).view());
+                lines.extend(progress.map(|progress| progress.key("进度")));
             }
         }
-        container(column(lines).gap(10.0).width(tondo_ui::fill()))
+        container(gathering(lines).gap(10.0))
             .padding(14.0)
             .background(Tone::Raised)
             .corner(tondo_ui::Corner::Panel)

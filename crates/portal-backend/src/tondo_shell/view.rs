@@ -6,8 +6,8 @@ use bennu_tondo::rail::{beside_rail, rail_margin};
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
-    column, container, drag_window, fill, paragraph, row, space, text, Align, Corner, Edges,
-    Element, TextSize, Tone, WindowId,
+    column, container, drag_window, fill, paragraph, row, space, swap, text, unfold, Align, Corner,
+    Edges, Element, TextSize, Tone, WindowId,
 };
 
 use super::toolbar::{toolbar, window_controls, HEADER_HEIGHT};
@@ -32,14 +32,13 @@ pub(super) fn picker_window(
     let style = shell.daemon.look.sidebar_style;
     // 横着滚的内容能从悬浮的侧栏底下滑过去多宽：一直到窗口的边。
     let under = session.sidebar_width() + 2.0 * rail_margin(style);
+    // 「从手机接收」盖住文件区，收完淡掉。
+    let phone = super::phone_receive::panel(shell, portal, session);
+    let receiving = phone.is_some();
+    let area = phone.unwrap_or_else(|| files::files(portal, session, under));
     let sheet = column![
         toolbar(shell, portal, session, state),
-        container(
-            super::phone_receive::panel(shell, portal, session)
-                .unwrap_or_else(|| files::files(portal, session, under))
-        )
-        .width(fill())
-        .height(fill()),
+        swap(area.key(receiving)),
         footer::footer(shell, portal, session),
     ]
     .width(fill())
@@ -85,7 +84,7 @@ fn rail_content(
         .width(fill())
         .into()
     });
-    let mut parts: Vec<Element<PortalShell>> = vec![
+    column![
         drag_window(
             row(header)
                 .gap(4.0)
@@ -97,8 +96,7 @@ fn rail_content(
                 })
                 .width(fill())
                 .height(HEADER_HEIGHT),
-        )
-        .into(),
+        ),
         container(sidebar::sidebar(shell, portal, session))
             .padding(Edges {
                 left: RAIL_INSET,
@@ -106,11 +104,10 @@ fn rail_content(
                 ..Edges::ZERO
             })
             .width(fill())
-            .height(fill())
-            .into(),
-    ];
-    parts.extend(notice);
-    tondo_ui::column(parts).into()
+            .height(fill()),
+        unfold(notice),
+    ]
+    .into()
 }
 
 /// 别的程序拖进来的文件放在窗口里：进到它所在的文件夹选中它（会话的 `ItemsDropped`）。

@@ -6,6 +6,7 @@ use tondo::{Spring, SpringParams};
 
 use super::press::quantize;
 
+#[derive(Clone, Copy)]
 pub(crate) struct Appear {
     /// 0 不在，1 到位。
     shown: Spring,

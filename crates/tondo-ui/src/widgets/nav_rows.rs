@@ -1,15 +1,17 @@
 //! 侧栏从上到下的一行行：每组的小标题、项，还有应用加的灰字（还没有保存的连接、设备读不出来）、应用自己画的行
-//! （标签颜色那一排）。每行该在哪、现在画在哪：多了少了、换了先后时，各行从画着的地方滑过去。
+//! （标签颜色那一排）。每行该在哪、现在画在哪：多了少了、换了先后时，各行从画着的地方滑过去；多出来的从上面那一行
+//! 底下滑出来淡入，没了的收回上面那一行底下淡掉。
 
 use tondo::{Spring, SpringParams};
 
+use super::super::appear::Appear;
 use super::super::text::text;
 use super::{Nav, NavEntry, CAPTION_HEIGHT, GROUP_GAP, INSET, QUIET_GAP, ROW_GAP, ROW_HEIGHT, TOP};
-use crate::element::Element;
+use crate::element::{Element, Key};
 use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
 use crate::units::Constraints;
-use crate::widget::LayoutCx;
+use crate::widget::{LayoutCx, Slot};
 
 /// 一行是什么。项是它那一组的第几项。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,8 +37,12 @@ pub(super) struct Row<T> {
     pub(super) kind: RowKind,
     group: (String, usize),
     id: RowId<T>,
-    /// 顶边画在哪（逻辑像素，离导航的顶）；新加的行一列出来就在它该在的地方。
+    /// 树上认它的 key：是同一行的一直用这一个。
+    pub(super) key: Key,
+    /// 顶边画在哪（逻辑像素，离导航的顶）。
     pub(super) top: Spring,
+    /// 多出来的淡入几成，没了的还剩几成。
+    pub(super) appear: Appear,
 }
 
 impl<T> Row<T> {
@@ -108,7 +114,9 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
                 kind,
                 group: group.clone(),
                 id,
+                key: 0,
                 top: resting(TOP),
+                appear: Appear::shown(),
             };
             rows.push(row(RowKind::Caption, RowId::Caption));
             let mut extras = 0..;
@@ -130,13 +138,22 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
             }
         };
         let (mut held, mut carried) = (None, None);
+        let first = old.is_empty();
+        let mut kept = vec![false; old.len()];
+        let mut above = None;
         let mut added = Vec::new();
         for (index, row) in rows.iter_mut().enumerate() {
             let Some(was) = was_at(row, index) else {
-                added.push(index);
+                row.key = self.fresh;
+                self.fresh += 1;
+                added.push((index, above));
                 continue;
             };
+            kept[was] = true;
+            row.key = old[was].key;
             row.top = old[was].top;
+            row.appear = old[was].appear;
+            above = Some(row.shown());
             if self.grab.as_ref().is_some_and(|grab| grab.row == was) {
                 held = Some(index);
             }
@@ -152,9 +169,60 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self.carried = carried;
         self.rows = rows;
         let (tops, _) = self.tops(&self.described());
-        for index in added {
-            self.rows[index].top = resting(tops[index]);
+        for (index, above) in added {
+            let row = &mut self.rows[index];
+            row.top = resting(above.filter(|_| !first).unwrap_or(tops[index]));
+            if !first {
+                row.appear = Appear::hidden();
+                row.appear.come();
+            }
         }
+        // 没了的往还在的上面那一行收。
+        let mut above = TOP;
+        for (mut row, kept) in old.into_iter().zip(kept) {
+            if kept {
+                let now = self.rows.iter().position(|now| now.key == row.key);
+                above = tops[now.expect("留着的还在")];
+                continue;
+            }
+            row.top.set_target(f64::from(above));
+            row.appear.leave();
+            self.gone.push(row);
+        }
+    }
+
+    /// 没了的几行在 `nodes`（和它们一一对应）：接着往上收、淡掉，淡完的从树里拿掉。
+    pub(super) fn place_gone(&mut self, cx: &mut LayoutCx<'_, S>, nodes: &[NodeId]) {
+        let faded: Vec<NodeId> = nodes
+            .iter()
+            .zip(&self.gone)
+            .filter(|(_, row)| row.appear.is_settled())
+            .map(|(node, _)| *node)
+            .collect();
+        for (node, row) in nodes.iter().zip(&self.gone) {
+            self.set_row(cx, *node, row, Constraints::tight(0.0, 0.0));
+        }
+        if !faded.is_empty() {
+            self.gone.retain(|row| !row.appear.is_settled());
+            let mut children = cx.children();
+            children.retain(|node| !faded.contains(node));
+            cx.set_children(children.into_iter().map(Slot::Keep).collect());
+        }
+    }
+
+    /// 量、摆一行的控件：项贴着左边，字和项里的图标对齐、竖着在中间。
+    fn set_row(&self, cx: &mut LayoutCx<'_, S>, node: NodeId, row: &Row<T>, room: Constraints) {
+        let size = cx.measure(node, room);
+        let top = row.shown() * cx.scale();
+        let (x, y) = match row.kind {
+            RowKind::Entry(_) | RowKind::Drawn => (0.0, top),
+            RowKind::Caption | RowKind::Note => {
+                let spare = cx.px(row.height()) - size.height;
+                (cx.px(INSET), top + spare / 2.0)
+            }
+        };
+        cx.place(node, x.round(), y.round());
+        cx.fade(node, row.appear.look().opacity());
     }
 
     /// 按 `order`（各行的序号，从上到下）排时每一行的顶边（逻辑像素，按行的序号给），以及总高。不画的组小标题
@@ -233,20 +301,14 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
             cx.place(node, 0.0, 0.0);
             return;
         }
-        let top = row.shown() * cx.scale();
         let height = cx.px(row.height());
-        match row.kind {
-            RowKind::Entry(_) | RowKind::Drawn => {
-                cx.measure(node, Constraints::tight(width, height.round()));
-                cx.place(node, 0.0, top.round());
-            }
+        let room = match row.kind {
+            RowKind::Entry(_) | RowKind::Drawn => Constraints::tight(width, height.round()),
             RowKind::Caption | RowKind::Note => {
-                let room = (width - 2.0 * cx.px(INSET)).max(0.0);
-                let size = cx.measure(node, Constraints::new(room, height));
-                let y = top + (height - size.height) / 2.0;
-                cx.place(node, cx.px(INSET).round(), y.round());
+                Constraints::new((width - 2.0 * cx.px(INSET)).max(0.0), height)
             }
-        }
+        };
+        self.set_row(cx, node, row, room);
     }
 
     /// 小标题右边的控件竖着在那一条中间、贴右边。
@@ -272,6 +334,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         let x = width - size.width - cx.px(INSET / 2.0);
         let y = caption.shown() * cx.scale() + (room - size.height) / 2.0;
         cx.place(node, x.round(), y.round());
+        cx.fade(node, caption.appear.look().opacity());
     }
 
     /// 各行往 `tops` 走；`held` 是拖着的那几行和它们画在哪，跟着指针，不走弹簧。

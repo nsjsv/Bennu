@@ -8,7 +8,7 @@ use bennu_ui_types::window;
 use file_core::DirectoryEntry;
 use tondo_ui::{
     button, column, icon_button, menu_item, popover, rich_text, row, separator, text, text_input,
-    tooltip, Align, Element, MenuItem, TextSize, Tone,
+    tooltip, unfold, Align, Element, MenuItem, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -163,10 +163,11 @@ fn new_folder_panel(
             shell.session_message(portal, SessionMessage::NewFolderSubmitted);
         });
     }
-    let mut parts: Vec<Element<PortalShell>> =
-        vec![row![field, create].gap(8.0).align(Align::Center).into()];
-    if let Some(problem) = &draft.problem {
-        parts.push(text(problem.clone()).tone(Tone::Danger).into());
-    }
-    column(parts).gap(6.0).into()
+    let problem = draft.problem.clone();
+    let problem = problem.map(|problem| text(problem).tone(Tone::Danger).into());
+    column![
+        row![field, create].gap(8.0).align(Align::Center),
+        unfold(problem).gap(6.0),
+    ]
+    .into()
 }

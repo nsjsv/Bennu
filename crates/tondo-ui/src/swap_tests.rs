@@ -187,9 +187,7 @@ fn what_lies_ahead_comes_from_the_right_and_what_lies_behind_from_the_left() {
     let mut turns = |change: fn(&mut Folders)| {
         harness.change(change);
         harness.frame();
-        let at = |harness: &Harness<Folders>| {
-            harness.runtime.bounds_of::<Text>(MAIN_WINDOW)[0].x
-        };
+        let at = |harness: &Harness<Folders>| harness.runtime.bounds_of::<Text>(MAIN_WINDOW)[0].x;
         let mut steps = vec![at(&harness)];
         while harness.wants_frame() {
             harness.frame();
@@ -203,7 +201,11 @@ fn what_lies_ahead_comes_from_the_right_and_what_lies_behind_from_the_left() {
         assert_eq!(harness.runtime.bounds_of::<Text>(MAIN_WINDOW).len(), 1);
         steps[0].signum()
     };
-    assert_eq!(turns(|app| app.path = vec!["a", "b", "c", "d"]), 1, "走进去");
+    assert_eq!(
+        turns(|app| app.path = vec!["a", "b", "c", "d"]),
+        1,
+        "走进去"
+    );
     assert_eq!(turns(|app| app.path = vec!["a", "b"]), -1, "走出来");
     assert_eq!(turns(|app| app.path = vec!["a", "z"]), 0, "旁边的");
     assert_eq!(turns(|app| app.tab = 2), 1, "右边的标签");

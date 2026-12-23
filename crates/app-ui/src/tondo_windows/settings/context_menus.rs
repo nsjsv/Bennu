@@ -3,8 +3,8 @@
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, checkbox, column, container, icon, icon_button, reorder, reveal, row, text, Align,
-    Corner, Edges, Element, Tone,
+    button, checkbox, column, container, icon, icon_button, reorder, reveal, row, swap, text,
+    Align, Corner, Edges, Element, Tone,
 };
 
 use super::chrome::page;
@@ -116,6 +116,7 @@ impl ContextMenusPage {
                 .into()
         });
         let panels = row![panel(list.into()), reveal(members).gap(8.0)].align(Align::Start);
+        let panels = swap(Element::from(panels).key(menu));
         let reset = button(tr!("Restore defaults")).on_press(move |app: &mut WindowsApp| {
             app.send(Message::SettingsResetRequested(SettingsReset::ContextMenu(
                 menu,

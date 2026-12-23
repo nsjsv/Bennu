@@ -7,8 +7,8 @@ use std::path::Path;
 use bennu_theme::icons::IconSymbol;
 use file_search::{IndexPhase, SearchServicePhase};
 use tondo_ui::{
-    button, column, container, icon, paragraph, progress_ring, reveal, row, text, unfold, Align,
-    Corner, Edges, Element, TextSize, Tone,
+    button, column, container, gathering, icon, paragraph, progress_ring, reveal, row, swap, text,
+    unfold, Align, Corner, Edges, Element, TextSize, Tone,
 };
 
 use crate::formatting::{format_middle_ellipsized_text, format_system_time};
@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::search_result_text::home_relative_text;
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{notice, Note};
+use crate::tondo_windows::page::{inset, notice, Note};
 
 /// 圆环的直径、线宽，里面图标的大小（逻辑像素）。
 const RING_SIZE: f32 = 36.0;
@@ -100,15 +100,12 @@ impl StatusCard {
         let mut words: Vec<Element<WindowsApp>> = Vec::new();
         match line.indexed_files {
             Some(indexed_files) => {
-                words.push(
-                    row![
-                        text(format_count(indexed_files)).size(TextSize::Display),
-                        text(tr!("files indexed")).tone(Tone::Muted),
-                    ]
-                    .gap(8.0)
-                    .align(Align::End)
-                    .into(),
-                );
+                let count = row![
+                    text(format_count(indexed_files)).size(TextSize::Display),
+                    text(tr!("files indexed")).tone(Tone::Muted),
+                ];
+                let count = Element::from(count.gap(8.0).align(Align::End));
+                words.push(count.key("多少个"));
                 let tone = match indicator {
                     StatusIndicator::Attention => Tone::Danger,
                     StatusIndicator::Busy | StatusIndicator::UpToDate => Tone::Muted,
@@ -124,17 +121,15 @@ impl StatusCard {
             None => words.push(paragraph(summary).width(tondo_ui::fill()).into()),
         }
         if let (StatusIndicator::Attention, Some(recommendation)) = (indicator, &line.detail) {
-            words.push(
-                paragraph(recommendation.clone())
-                    .size(TextSize::Caption)
-                    .tone(Tone::Muted)
-                    .width(tondo_ui::fill())
-                    .into(),
-            );
+            let recommendation = paragraph(recommendation.clone())
+                .size(TextSize::Caption)
+                .tone(Tone::Muted)
+                .width(tondo_ui::fill());
+            words.push(Element::from(recommendation).key("怎么办"));
         }
         let mut parts: Vec<Element<WindowsApp>> = vec![row![
             status_ring(app, indicator),
-            column(words).gap(2.0).width(tondo_ui::fill()),
+            gathering(words).gap(2.0),
             self.buttons(),
         ]
         .gap(16.0)
@@ -142,27 +137,22 @@ impl StatusCard {
         .width(tondo_ui::fill())
         .into()];
         if let Some(directory) = &line.current_directory {
-            parts.push(
-                row![
-                    icon(app.symbol(IconSymbol::FolderOpen))
-                        .size(14.0)
-                        .tone(Tone::Muted),
-                    text(directory.clone())
-                        .size(TextSize::Caption)
-                        .tone(Tone::Muted),
-                ]
-                .gap(8.0)
-                .align(Align::Center)
-                .padding(Edges {
-                    left: (RING_SIZE - 14.0) / 2.0,
-                    ..Edges::ZERO
-                })
-                .into(),
-            );
+            let directory = row![
+                icon(app.symbol(IconSymbol::FolderOpen))
+                    .size(14.0)
+                    .tone(Tone::Muted),
+                text(directory.clone())
+                    .size(TextSize::Caption)
+                    .tone(Tone::Muted),
+            ];
+            let directory = directory.gap(8.0).align(Align::Center).padding(Edges {
+                left: (RING_SIZE - 14.0) / 2.0,
+                ..Edges::ZERO
+            });
+            parts.push(Element::from(directory).key("在哪个文件夹"));
         }
         parts.extend(self.note.clone().map(notice));
-        column(parts)
-            .gap(10.0)
+        container(gathering(parts).gap(10.0))
             .padding(Edges {
                 top: 8.0,
                 bottom: 8.0,
@@ -180,29 +170,35 @@ impl StatusCard {
                 app.send(Message::SearchServiceRestartRequested);
             });
         }
-        let mut buttons: Vec<Element<WindowsApp>> = vec![restart.into()];
         let press = |app: &mut WindowsApp| app.send(Message::SearchServiceForceRestartPressed);
-        match self.force_restart {
-            ForceRestartOffer::Hidden => {}
+        let force = match self.force_restart {
+            ForceRestartOffer::Hidden => None,
             ForceRestartOffer::Offered => {
                 let force = button(tr!("Force Restart"));
-                buttons.push(match self.idle {
+                Some(match self.idle {
                     true => force.on_press(press).into(),
                     false => force.into(),
-                });
+                })
             }
-        }
-        row(buttons).gap(8.0).into()
+        };
+        row![restart, reveal(force).gap(8.0)].into()
     }
 }
 
 /// 在忙时转圈；好了、有问题时是同样大小的圆环里一个图标，换的时候这一块不跳。
 fn status_ring(app: &WindowsApp, indicator: StatusIndicator) -> Element<WindowsApp> {
-    let (symbol, tone) = match indicator {
-        StatusIndicator::Busy => return progress_ring(None).size(RING_SIZE).into(),
-        StatusIndicator::UpToDate => (IconSymbol::Check, Tone::AccentInk),
-        StatusIndicator::Attention => (IconSymbol::TriangleAlert, Tone::Danger),
+    let marked = |symbol, tone| ring_mark(app, symbol, tone);
+    let ring = match indicator {
+        StatusIndicator::Busy => progress_ring(None).size(RING_SIZE).into(),
+        StatusIndicator::UpToDate => marked(IconSymbol::Check, Tone::AccentInk),
+        StatusIndicator::Attention => marked(IconSymbol::TriangleAlert, Tone::Danger),
     };
+    swap(ring.key(std::mem::discriminant(&indicator)))
+        .fading_in()
+        .into()
+}
+
+fn ring_mark(app: &WindowsApp, symbol: IconSymbol, tone: Tone) -> Element<WindowsApp> {
     container(icon(app.symbol(symbol)).size(RING_ICON_SIZE).tone(tone))
         .align_x(Align::Center)
         .align_y(Align::Center)
@@ -287,7 +283,7 @@ impl Issue {
                 })
                 .into()
         });
-        column![
+        let lines = column![
             text(self.title.clone()),
             paragraph(self.recommendation.clone())
                 .size(TextSize::Caption)
@@ -308,8 +304,8 @@ impl Issue {
             bottom: 8.0,
             ..Edges::ZERO
         })
-        .width(tondo_ui::fill())
-        .into()
+        .width(tondo_ui::fill());
+        inset(lines).key(&self.title)
     }
 }
 

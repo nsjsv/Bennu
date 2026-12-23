@@ -47,7 +47,7 @@ pub(crate) enum NestedParentListing {
 /// 整理场景,同时防误输入 100000 之类的值拖垮队列。
 pub(crate) const ADVANCED_NEW_FOLDER_MAX_COUNT: u32 = 500;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum AdvancedNewFolderMode {
     /// 每行一个名字。
     NameList,

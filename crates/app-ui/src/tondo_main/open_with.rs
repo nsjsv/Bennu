@@ -8,8 +8,8 @@ use bennu_theme::icons::IconSymbol;
 use bennu_ui_types::image::{Handle, Id};
 use desktop_linux::CommandHost;
 use tondo_ui::{
-    button, checkbox, column, container, fill, icon, image, item, row, scroll, text, text_input,
-    Align, Element, TextSize, Tone,
+    button, checkbox, column, container, fill, gathering, icon, image, item, row, scroll, text,
+    text_input, Align, Element, TextSize, Tone,
 };
 
 use super::dialogs::actions;
@@ -120,32 +120,28 @@ pub(super) fn open_with<'a>(shell: &'a MainShell, state: &'a OpenWithState) -> E
         Some(_) => applications(shell, state),
     });
     if !state.query().trim().is_empty() {
-        body.push(
-            checkbox(
-                tr!("Run the command in a terminal"),
-                state.command_host() == CommandHost::Terminal,
-            )
-            .on_toggle(|shell: &mut MainShell, chosen| {
-                shell.dispatch(send(OpenWithMessage::RunInTerminalToggled(chosen)));
-            })
-            .into(),
-        );
+        let in_terminal = checkbox(
+            tr!("Run the command in a terminal"),
+            state.command_host() == CommandHost::Terminal,
+        )
+        .on_toggle(|shell: &mut MainShell, chosen| {
+            shell.dispatch(send(OpenWithMessage::RunInTerminalToggled(chosen)));
+        });
+        body.push(Element::from(in_terminal).key("终端"));
     }
     if state.offers_default() {
-        body.push(
-            checkbox(tr!("Set as default application"), state.set_as_default())
-                .on_toggle(|shell: &mut MainShell, chosen| {
-                    shell.dispatch(send(OpenWithMessage::SetAsDefaultToggled(chosen)));
-                })
-                .into(),
-        );
+        let default = checkbox(tr!("Set as default application"), state.set_as_default())
+            .on_toggle(|shell: &mut MainShell, chosen| {
+                shell.dispatch(send(OpenWithMessage::SetAsDefaultToggled(chosen)));
+            });
+        body.push(Element::from(default).key("默认"));
     }
     let cancel = button(tr!("Cancel"))
         .plain()
         .on_press(|shell: &mut MainShell| shell.dispatch(Message::DismissFloating));
     column![
         tondo_ui::column(heading).gap(4.0),
-        tondo_ui::column(body).gap(12.0),
+        gathering(body).gap(12.0),
         actions(vec![cancel.into()]),
     ]
     .gap(18.0)

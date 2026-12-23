@@ -290,3 +290,30 @@ fn tabs_grow_in_and_shrink_away_while_the_others_make_room() {
         assert_eq!(edges(&harness), resting, "收完和原来一样");
     }
 }
+
+/// 选着的底下那块：换了选着的，它从那边一路滑过来，不一下子换过去；停稳时正好垫满选着的那个。
+#[test]
+fn the_block_under_the_chosen_tab_slides_to_the_next_one() {
+    // 名字是空白的：只看得见那一块。
+    let mut harness = tabs(&[" ", "  ", "   "], false);
+    harness.change(|app| app.current = Some(0));
+    harness.settle();
+    let block = harness.pixel(TAB as i32 / 2, 2);
+    let left_edge =
+        |harness: &Harness<Tabs>| (0..WIDTH as i32).find(|x| harness.pixel(*x, Y as i32) == block);
+    let start = |index: i32| Some(index * (TAB + GAP) as i32);
+    assert_eq!(left_edge(&harness), start(0));
+    harness.change(|app| app.current = Some(2));
+    let mut lefts = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        lefts.push(left_edge(&harness));
+    }
+    assert!(
+        lefts
+            .iter()
+            .any(|left| *left > start(0) && *left < start(2)),
+        "{lefts:?}"
+    );
+    assert_eq!(left_edge(&harness), start(2));
+}

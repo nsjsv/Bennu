@@ -11,6 +11,7 @@ use tondo::{Spring, SpringParams};
 
 use super::appear::{Appear, Appearance};
 use super::delayed::delayed;
+use super::layout::space;
 use super::morph::flight;
 use crate::element::{hash_key, Element, Key};
 use crate::tree::NodeId;
@@ -47,6 +48,8 @@ pub struct Swap<S: 'static> {
     incoming: Option<Element<S>>,
     frame: Frame,
     key: Option<Key>,
+    /// 上一样读好了的内容和它在哪：从哪边来和它比，中间等的那一会儿不算。
+    came_from: Option<Key>,
     whereabouts: Whereabouts,
     arrival: Arrival,
     /// 交来的是「还没读好」（[`awaiting`]）：旧的再留这么久。
@@ -73,6 +76,7 @@ pub fn swap<S: 'static>(content: Element<S>) -> Swap<S> {
     Swap {
         frame: content.widget.frame(),
         key: content.key,
+        came_from: content.key,
         whereabouts: Whereabouts::default(),
         arrival: Arrival::AtOnce,
         patience: None,
@@ -91,6 +95,13 @@ pub fn swap<S: 'static>(content: Element<S>) -> Swap<S> {
         flight: Spring::new(1.0, SpringParams::REARRANGE),
         wake: None,
     }
+}
+
+/// 有时有、有时没有的一块（浮在上面的按钮、搜索条、压暗的那层）：来了淡入，没了照原样淡掉。
+pub fn come_and_go<S: 'static>(content: Option<Element<S>>) -> Swap<S> {
+    let there = content.is_some();
+    let content = content.unwrap_or_else(|| space(0, 0).into());
+    swap(content.key(there)).fading_in()
 }
 
 /// 要换成的内容还没读好：原来的再留 `patience` 这么久（点不到），还没好才淡成 `hint`。读得快的从旧的直接淡成新的，中间
@@ -134,7 +145,7 @@ impl<S: 'static> Swap<S> {
     fn side_of(&self, key: Option<Key>, to: &Whereabouts) -> f32 {
         let from = &self.whereabouts;
         let inside = |outer: &[Key], key: Option<Key>| key.is_some_and(|key| outer.contains(&key));
-        if inside(&to.outer, self.key) || to.index > from.index {
+        if inside(&to.outer, self.came_from) || to.index > from.index {
             1.0
         } else if inside(&from.outer, key) || to.index < from.index {
             -1.0
@@ -207,10 +218,15 @@ impl<S: 'static> Widget<S> for Swap<S> {
         let change = Change::layout_if(&self.frame, &incoming.frame);
         self.frame = incoming.frame;
         self.arrival = incoming.arrival;
-        if incoming.key != self.key {
-            self.side = self.side_of(incoming.key, &incoming.whereabouts);
+        if incoming.patience.is_some() {
+            self.side = 0.0;
+        } else {
+            if incoming.key != self.came_from {
+                self.side = self.side_of(incoming.key, &incoming.whereabouts);
+            }
+            self.came_from = incoming.key;
+            self.whereabouts = incoming.whereabouts;
         }
-        self.whereabouts = incoming.whereabouts;
         self.patience = incoming.patience;
         self.incoming = incoming.incoming;
         match self.in_place(incoming.key) {
@@ -309,10 +325,7 @@ impl<S: 'static> Widget<S> for Swap<S> {
         self.painted = look;
         Animation {
             change,
-            running: fading
-                || flying
-                || !self.arriving.is_settled()
-                || !self.drift.is_settled(),
+            running: fading || flying || !self.arriving.is_settled() || !self.drift.is_settled(),
             wake: self.wake.take(),
             ..Animation::IDLE
         }

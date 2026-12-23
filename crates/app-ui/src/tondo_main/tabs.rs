@@ -1,12 +1,12 @@
-//! 标签条：只有一个标签时不占地方。现在这个标签是凸起的一块、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
+//! 标签条：只有一个标签时不占地方。现在这个标签底下垫着一块（换了标签时滑过去）、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
 //! 顺序（`reorder_row`，松手报给状态机挪）；拉出标签条是分屏：拉到窗格的边上分到那一边，拉到另一个窗格上挪过去。文件
 //! 拖到标签上放进它看着的文件夹（回收站标签是扔掉），停半秒换过去。
 
 use std::rc::Rc;
 
 use tondo_ui::{
-    container, fill, icon, icon_button, reorder_row, row, text, tooltip, Align, Corner, Edges,
-    Element, Length, Pull, Tone,
+    container, fill, icon, icon_button, reorder_row, row, stretch, text, tooltip, Align, Corner,
+    Edges, Element, Length, Pull, Tone, CONTROL_HEIGHT,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -18,6 +18,8 @@ use crate::view::tab_title;
 
 const TAB_HEIGHT: f32 = 34.0;
 const TAB_ICON: f32 = 16.0;
+/// 关闭按钮连它前面的空一共多宽。
+const CLOSE_WIDTH: f32 = 8.0 + CONTROL_HEIGHT;
 /// 标签多了名字最多省略到这么窄，再多就横着滚。
 const TAB_LEAST: f32 = 140.0;
 
@@ -36,32 +38,28 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
             true => Tone::Text,
             false => Tone::Muted,
         };
-        let mut label = vec![
-            Element::from(
-                icon(shell.pictures.symbol(symbol))
-                    .size(TAB_ICON)
-                    .tone(tone),
-            ),
-            // 关闭按钮先占地方，名字用剩下的，放不下省略。
-            container(text(title).tone(tone))
-                .width(Length::Shrink)
-                .into(),
+        let label = row![
+            icon(shell.pictures.symbol(symbol))
+                .size(TAB_ICON)
+                .tone(tone),
+            text(title).tone(tone).width(Length::Shrink),
         ];
-        if active {
-            label.push(
-                tooltip(
-                    icon_button(shell.pictures.symbol(IconSymbol::Close)).on_press(
-                        move |shell: &mut MainShell| {
-                            shell.dispatch(Message::TabCloseRequested(pane_id, tab_id));
-                        },
-                    ),
-                    tr!("Close Tab"),
-                )
-                .into(),
-            );
-        }
-        let tab = row(label)
-            .gap(8.0)
+        let close = active.then(|| {
+            let close = icon_button(shell.pictures.symbol(IconSymbol::Close));
+            let close = close.on_press(move |shell: &mut MainShell| {
+                shell.dispatch(Message::TabCloseRequested(pane_id, tab_id));
+            });
+            container(tooltip(close, tr!("Close Tab")))
+                .align_x(Align::End)
+                .width(fill())
+                .into()
+        });
+        // 关闭按钮先占地方，名字用剩下的，放不下省略。
+        let tab = row![
+            label.gap(8.0).align(Align::Center).width(Length::Shrink),
+            stretch(close, CLOSE_WIDTH),
+        ];
+        let tab = tab
             .align(Align::Center)
             .padding(Edges {
                 left: 10.0,
@@ -69,11 +67,6 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
                 ..Edges::ZERO
             })
             .height(TAB_HEIGHT);
-        let tab = container(tab).corner(Corner::Control);
-        let tab = match active {
-            true => tab.background(Tone::High),
-            false => tab,
-        };
         let tab = Element::from(tab);
         let tab: Element<MainShell> = match tab_state.file_drop_destination() {
             Some(destination) => {

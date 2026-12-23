@@ -3,8 +3,8 @@
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
-    container, drag_window, icon_button, nav, pages, row, scroll, text, Align, Edges, Element,
-    TextSize,
+    container, drag_window, icon_button, nav, pages, row, scroll, swap, text, Align, Edges,
+    Element, TextSize,
 };
 
 use super::snapshot::{Page, SettingsSnapshot};
@@ -68,8 +68,11 @@ impl SettingsSnapshot {
     pub(in crate::tondo_windows) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
         // 换了一页是新的一块：上一页滚到的位置不带到这一页。
         let body = self.page.view(app).key(std::mem::discriminant(&self.page));
-        // 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（`pages`），切分类直接换。
-        let sheet = pages(usize::from(self.subpage.is_some()), body);
+        // 内容那张纸：这一页，顶栏在页里。进、出二级页时整页一起滑（`pages`）；切分类时原地淡过去，顶上的关闭按钮不动。
+        let sheet = match &self.subpage {
+            Some(_) => pages(1, body),
+            None => pages(0, Element::from(swap(body)).key("分类")),
+        };
         tondo_ui::column![
             super::confirm::confirm_dialog(self.confirming.as_ref()),
             beside_rail(app.snapshot.sidebar_style, self.rail(app), sheet.into()).at(RAIL_WIDTH),

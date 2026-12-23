@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use tondo::{Axis, Painter, PointerButton, Rect};
 
+use super::chosen_block::BlockCard;
 use super::dock_cell::{head_rects, DockCell, DockTab, Look, HEADER};
 use super::dock_cells::{Cell, Cells, Placed, Room};
 use super::list::glow::paint_drop_target;
@@ -21,6 +22,7 @@ use super::split::{grip, grip_thickness, ResizeAction};
 use super::swap::swap;
 use super::tag::mark;
 use crate::element::Element;
+use crate::theme::Tone;
 use crate::units::{fill, Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Slot, Status, Widget,
@@ -206,10 +208,16 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
 
     /// 一格：显示着的面板 `content`，上面是各面板的头。
     fn cell_element(&self, cell: &Cell<T>, headed: bool, content: Element<S>) -> Element<S> {
-        let active = cell.tabs.iter().position(|(_, panel)| *panel == cell.active);
+        let active = cell
+            .tabs
+            .iter()
+            .position(|(_, panel)| *panel == cell.active);
         let active = active.expect("显示着的是叠在里面的一个");
         let content = swap(content.key(cell.active)).in_row(active);
         let mut children = vec![content.into()];
+        if headed {
+            children.push(Element::new(BlockCard(Tone::High)));
+        }
         for (label, panel) in cell.tabs.iter().filter(|_| headed) {
             let look = match cell.tabs.len() {
                 1 => Look::Title,
@@ -225,7 +233,7 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
             let head = Element::with_children(head, close.into_iter().collect());
             children.push(head.key(panel));
         }
-        Element::with_children(DockCell, children)
+        Element::with_children(DockCell::new(active), children)
     }
 
     /// 第 `upper` 格下面的缝，按上次排好的两格：两格剩下的高（逻辑像素）里上面那格占几成就是拖着报的。剩下的是
@@ -349,7 +357,7 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
                     let content = contents.next().expect("每格一份内容");
                     self.cell_element(&stand.cell, stand.headed, content)
                 });
-                Element::from(sliding(Axis::Vertical, Shows::Head, cell)).key(key)
+                sliding(Axis::Vertical, Shows::Head, cell).key(key)
             })
             .collect();
         // 缝按上次排好的各格多高给：格子没变时不重排，给空的就拖不动了。多了少了一格时会重排，排版时换成新的。

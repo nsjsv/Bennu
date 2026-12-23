@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, column, container, icon, icon_button, row, segmented, switch, text, tooltip, Align,
-    Edges, Element, TextSize, Tone,
+    button, column, container, gathering, icon, icon_button, pages, row, segmented, switch, text,
+    tooltip, Align, Edges, Element, TextSize, Tone,
 };
 
 use super::app::{close_button, header_row, InputField, WindowsApp, CLOSE_INSET};
@@ -148,35 +148,33 @@ impl LocalSendSnapshot {
     }
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
-        match &self.body {
-            Body::History(records) => sheet(
-                history_header(app, records),
-                vec![history::history_list(app, records)],
-            ),
+        // 记录是从设备页点进去的一页：整页滑进来、滑回去。
+        let (depth, page) = match &self.body {
+            Body::History(records) => {
+                let days = history::history_list(app, records);
+                (1, sheet(history_header(app, records), days))
+            }
             Body::Devices(page) => {
                 let mut groups = Vec::new();
                 if let Some(link) = &page.link {
-                    groups.push(panel(
-                        column![
-                            text(tr!("Receive from phone")).size(TextSize::Heading),
-                            link_receive_view(app, link),
-                        ]
-                        .gap(10.0),
-                    ));
+                    let phase = link_receive_view(app, link).key(std::mem::discriminant(link));
+                    let heading = text(tr!("Receive from phone")).size(TextSize::Heading);
+                    let link = gathering(vec![heading.into(), phase]).gap(10.0);
+                    groups.push(panel(link).key("从手机接收"));
                 }
                 groups.push(panel(outgoing_view(app, page)));
                 groups.push(page.devices.view(app));
                 if let Some(form) = &page.address_form {
-                    groups.push(panel(address_form_view(app, form)));
+                    groups.push(panel(address_form_view(app, form)).key("地址"));
                 }
-                column![
+                let page = column![
                     sheet(devices_header(app, page.link.is_some()), groups),
                     footer_view(app, &page.footer),
-                ]
-                .height(tondo_ui::fill())
-                .into()
+                ];
+                (0, page.height(tondo_ui::fill()).into())
             }
-        }
+        };
+        pages(depth, page.key(depth)).into()
     }
 }
 
@@ -278,14 +276,11 @@ fn outgoing_view(app: &WindowsApp, page: &DevicesPage) -> Item {
         app.send(transfer(TransferMessage::StagedTabSelected(tab)));
     });
     let content = match page.tab {
-        StagedTab::Files if page.staged.is_empty() => empty_files(app),
-        StagedTab::Files => staged_files(app, page),
-        StagedTab::Text => staged_text(app, &page.text),
+        StagedTab::Files if page.staged.is_empty() => empty_files(app).key("没选文件"),
+        StagedTab::Files => staged_files(app, page).key("文件"),
+        StagedTab::Text => staged_text(app, &page.text).key("文字"),
     };
-    column![tabs, content]
-        .gap(12.0)
-        .width(tondo_ui::fill())
-        .into()
+    gathering(vec![tabs.into(), content]).gap(12.0).into()
 }
 
 /// 没选文件时是一块大的「选择文件」。
@@ -336,7 +331,7 @@ fn staged_files(app: &WindowsApp, page: &DevicesPage) -> Item {
     .into()];
     lines.extend(page.staged.iter().map(|each| {
         let path = each.path.clone();
-        row![
+        let line = row![
             text(each.name.clone()).width(tondo_ui::fill()),
             text(each.size.clone())
                 .size(TextSize::Caption)
@@ -347,13 +342,11 @@ fn staged_files(app: &WindowsApp, page: &DevicesPage) -> Item {
                 }),
                 tr!("Remove"),
             ),
-        ]
-        .gap(8.0)
-        .align(Align::Center)
-        .into()
+        ];
+        Item::from(line.gap(8.0).align(Align::Center)).key(&each.path)
     }));
     lines.push(choose_buttons());
-    column(lines).gap(6.0).width(tondo_ui::fill()).into()
+    gathering(lines).gap(6.0).into()
 }
 
 /// 要发的文字：多行，发完还在，可以接着发给别人。
@@ -487,7 +480,8 @@ fn address_form_view(app: &WindowsApp, form: &FavoriteAddressForm) -> Item {
         .align(Align::Center)
         .into(),
     ];
-    lines.extend(form.error.clone().map(|error| Note::Error(error).view()));
+    let error = form.error.clone().map(|error| Note::Error(error).view());
+    lines.extend(error.map(|error| error.key("出错")));
     let cancel = button(tr!("Cancel")).on_press(|app: &mut WindowsApp| {
         app.send(transfer(TransferMessage::AddressForm(
             AddressFormMessage::Canceled,
@@ -505,7 +499,7 @@ fn address_form_view(app: &WindowsApp, form: &FavoriteAddressForm) -> Item {
             .width(tondo_ui::fill())
             .into(),
     );
-    column(lines).gap(8.0).width(tondo_ui::fill()).into()
+    gathering(lines).gap(8.0).into()
 }
 
 fn footer(browser: &FileBrowser) -> Footer {

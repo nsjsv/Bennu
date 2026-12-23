@@ -12,8 +12,8 @@ use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, container, fill, icon, item, popover, rich_text, row, scroll, space, span, text,
-    text_input, wrap, Align, Corner, Edges, Element, TextSize, Tone,
+    button, container, fill, gathering, icon, item, popover, rich_text, row, scroll, space, span,
+    text, text_input, wrap, Align, Corner, Edges, Element, TextSize, Tone,
 };
 
 use super::MainShell;
@@ -56,44 +56,44 @@ pub(super) fn super_box(shell: &MainShell) -> Element<MainShell> {
 fn panel<'a>(shell: &'a MainShell, super_box: &'a SuperBox) -> Element<MainShell> {
     let browser = &shell.browser;
     let mut parts = vec![field(super_box)];
-    parts.extend(super_box.tab_list().map(tab_list));
-    parts.extend(super_box.notice().map(|notice| problem(notice.to_owned())));
+    let names = super_box.tab_list().map(tab_list);
+    parts.extend(names.map(|names| names.key("补全")));
+    let notice = super_box.notice().map(|notice| problem(notice.to_owned()));
+    parts.extend(notice.map(|notice| notice.key("提示")));
     let rows = super_box.rows();
-    if rows.is_empty() {
-        // 说明长了折行，不截掉。
-        parts.push(
-            container(
-                tondo_ui::paragraph(empty_hint(super_box))
-                    .size(TextSize::Caption)
-                    .tone(Tone::Muted)
-                    .width(fill()),
-            )
-            .padding(8)
-            .width(fill())
-            .into(),
-        );
-    }
     let context = RowContext {
         home: &browser.home_dir,
         folder: browser.tab().current_directory(),
         selected_items: browser.tab().selected_paths.len(),
         icons: browser.user_config().file_icon_style,
     };
-    parts.extend(rows.iter().enumerate().map(|(index, row)| {
-        result_row(
-            shell,
-            super_box,
-            index,
-            row,
-            super_box.selected() == Some(index),
-            &context,
+    let results = match rows.is_empty() {
+        // 说明长了折行，不截掉。
+        true => container(
+            tondo_ui::paragraph(empty_hint(super_box))
+                .size(TextSize::Caption)
+                .tone(Tone::Muted)
+                .width(fill()),
         )
-    }));
+        .padding(8)
+        .width(fill())
+        .into(),
+        false => {
+            let result = |(index, row)| {
+                let selected = super_box.selected() == Some(index);
+                result_row(shell, super_box, index, row, selected, &context)
+            };
+            let results = rows.iter().enumerate().map(result).collect();
+            tondo_ui::column(results).gap(6.0).width(fill()).into()
+        }
+    };
+    // 一边打字一边变的结果马上换，不加动画：眼睛追着打的字走。
+    parts.push(results);
     // 命令模式：这次跑的那条的结果；没跑过时，选中的那条历史上次的结果。
     if let Some(run) = super_box.run() {
         parts.push(match &run.state {
-            RunState::Running => running(shell, &run.command, run.session),
-            RunState::Ended(end) => ended(None, end),
+            RunState::Running => running(shell, &run.command, run.session).key("在跑"),
+            RunState::Ended(end) => ended(None, end).key("跑完"),
         });
     } else if let Some((BoxMode::Shell, command)) =
         super_box.selected_row().and_then(|row| match row {
@@ -103,13 +103,11 @@ fn panel<'a>(shell: &'a MainShell, super_box: &'a SuperBox) -> Element<MainShell
     {
         if let Some(past) = browser.super_box_commands.past(command) {
             let at = UNIX_EPOCH + Duration::from_millis(past.at_ms.max(0) as u64);
-            parts.push(ended(
-                Some(tr!("Last run %1", format_system_time(at))),
-                &past.end,
-            ));
+            let when = tr!("Last run %1", format_system_time(at));
+            parts.push(ended(Some(when), &past.end).key("上次"));
         }
     }
-    tondo_ui::column(parts).gap(6.0).width(WIDTH).into()
+    container(gathering(parts).gap(6.0)).width(WIDTH).into()
 }
 
 /// 输入框：打了标签时前面是那个模式的胶囊（默认模式没有），后面是建议的那截灰字。框开着时它一直拿着焦点。

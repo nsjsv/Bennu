@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use tondo::FontWeight;
 use tondo_ui::{
-    column, container, icon, item, row, rule, segmented, select, space, text, unfold, Align, Edges,
-    Element, Icon, TextSize, Tone,
+    column, container, gathering, icon, item, row, rule, segmented, select, space, text, unfold,
+    Align, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::app::WindowsApp;
@@ -51,8 +51,7 @@ pub(super) const SHEET_INSET: f32 = 36.0;
 /// 左右两边一样远（扣掉行的缩进、右边滚动条那一条）。
 pub(super) fn sheet(header: Item, groups: Vec<Item>) -> Item {
     let page = tondo_ui::scroll(
-        column(groups)
-            .gap(GROUP_GAP)
+        container(gathering(groups).gap(GROUP_GAP))
             .padding(Edges {
                 left: SHEET_INSET - ROW_INSET,
                 right: SHEET_INSET - ROW_INSET - tondo_ui::SCROLL_GUTTER,
@@ -69,30 +68,29 @@ pub(super) fn sheet(header: Item, groups: Vec<Item>) -> Item {
         .into()
 }
 
-/// 一组：可以没有小标题（页里头一组常常不用）。
+/// 一组：可以没有小标题（页里头一组常常不用）。组按标题认，多了少了一组时撑开、收起。
 pub(super) fn group(title: Option<String>, entries: Vec<Item>) -> Item {
-    under(title.map(heading).into_iter().collect(), entries)
+    match title {
+        Some(title) => under(vec![heading(title.clone())], entries).key(title),
+        None => under(Vec::new(), entries),
+    }
 }
 
 /// 小标题下面还有一段灰字说明这一组是什么的一组。说明跟着标题，和第一项之间不画线。
 pub(super) fn described_group(title: String, caption: String, entries: Vec<Item>) -> Item {
-    under(vec![heading(title), described(caption)], entries)
+    under(vec![heading(title.clone()), described(caption)], entries).key(title)
 }
 
-/// 标题下面一项项往下排，项和项之间一条细线，和字一样缩进。
+/// 标题下面一项项往下排，项和项之间一条细线，和字一样缩进。项按名字认，多了少了一项时撑开、收起，说明那段也是。
 fn under(mut children: Vec<Item>, entries: Vec<Item>) -> Item {
-    for (index, entry) in entries.into_iter().enumerate() {
-        if index > 0 {
-            children.push(inset(rule()));
-        }
-        children.push(entry);
-    }
-    column(children).gap(2.0).width(tondo_ui::fill()).into()
+    let entries = gathering(entries).gap(2.0).divided(ROW_INSET);
+    children.push(Item::from(entries).key("各项"));
+    gathering(children).gap(2.0).into()
 }
 
 /// 一项由几行组成（一行和挂在它下面的报错、展开的编辑区、录键的那一行）：线画在项和项之间，不把它们切开。
 pub(super) fn entry(rows: Vec<Item>) -> Item {
-    column(rows).gap(2.0).width(tondo_ui::fill()).into()
+    gathering(rows).gap(2.0).into()
 }
 
 fn heading(title: String) -> Item {
@@ -136,27 +134,28 @@ pub(super) fn dependent(row: Item) -> Item {
 
 /// 组标题下面一段说明这一组是什么的灰字。
 fn described(words: String) -> Item {
-    container(Note::Hint(words).view())
+    let words = container(Note::Hint(words).view())
         .padding(Edges {
             bottom: 6.0,
             ..row_edges(0.0)
         })
-        .width(tondo_ui::fill())
-        .into()
+        .width(tondo_ui::fill());
+    Item::from(words).key("说明")
 }
 
-/// 名字和说明那一列。
+/// 名字和说明那一列。说明来去时撑开、收起。
 fn label(title: String, note: Option<Note>) -> Item {
-    let mut label = vec![text(title).into()];
-    label.extend(note.as_ref().map(Note::view));
-    column(label).gap(3.0).width(tondo_ui::fill()).into()
+    let note = note.as_ref().map(Note::view);
+    column![text(title), unfold(note).gap(3.0)]
+        .width(tondo_ui::fill())
+        .into()
 }
 
 /// 一行：名字、可选的说明，右边控件。
 pub(super) fn setting(title: String, note: Option<Note>, control: impl Into<Item>) -> Item {
     // 控件靠右：下拉框、输入框占满那一栏，开关、分段这些贴着右边。
-    row![
-        label(title, note),
+    let line = row![
+        label(title.clone(), note),
         space(16, 0),
         container(control.into())
             .align_x(Align::End)
@@ -164,20 +163,15 @@ pub(super) fn setting(title: String, note: Option<Note>, control: impl Into<Item
             .width(CONTROL_WIDTH),
         // 撑住最矮的行高：只有一个开关的行和有下拉框的行一样高；说明折了行就跟着长。
         space(0, ROW_HEIGHT),
-    ]
-    .align(Align::Center)
-    .padding(row_edges(4.0))
-    .width(tondo_ui::fill())
-    .into()
+    ];
+    let line = line.align(Align::Center).padding(row_edges(4.0));
+    Item::from(line.width(tondo_ui::fill())).key(title)
 }
 
 /// 控件比右边那一栏宽的一行（路径输入框、几个键）：名字在上，控件在下面占满。
 pub(super) fn wide_setting(title: String, note: Option<Note>, control: impl Into<Item>) -> Item {
-    column![label(title, note), control.into()]
-        .gap(8.0)
-        .padding(row_edges(8.0))
-        .width(tondo_ui::fill())
-        .into()
+    let lines = column![label(title.clone(), note), control.into()].gap(8.0);
+    Item::from(lines.padding(row_edges(8.0)).width(tondo_ui::fill())).key(title)
 }
 
 /// 控件按自己的宽贴在右边、名字占剩下的一行（几个键、几个图标按钮）：不受右边那一栏的宽限制。
@@ -186,24 +180,20 @@ pub(super) fn trailing_setting(
     note: Option<Note>,
     control: impl Into<Item>,
 ) -> Item {
-    row![
-        label(title, note),
+    let line = row![
+        label(title.clone(), note),
         space(16, 0),
         control.into(),
         space(0, ROW_HEIGHT)
-    ]
-    .align(Align::Center)
-    .padding(row_edges(4.0))
-    .width(tondo_ui::fill())
-    .into()
+    ];
+    let line = line.align(Align::Center).padding(row_edges(4.0));
+    Item::from(line.width(tondo_ui::fill())).key(title)
 }
 
 /// 只有一句话的一行（在读、没有东西、出了什么问题）。
 pub(super) fn notice(note: Note) -> Item {
-    container(note.view())
-        .padding(row_edges(8.0))
-        .width(tondo_ui::fill())
-        .into()
+    let line = container(note.view()).padding(row_edges(8.0));
+    Item::from(line.width(tondo_ui::fill())).key("一句话")
 }
 
 /// 整行能点的一行（进二级页、开链接、做一件事）：右边一个小图标说明点了去哪。
@@ -213,9 +203,9 @@ pub(super) fn link(
     sign: Icon,
     action: impl Fn(&mut WindowsApp) + 'static,
 ) -> Item {
-    item(
+    let line = item(
         row![
-            label(title, note),
+            label(title.clone(), note),
             space(16, 0),
             icon(sign).size(16.0).tone(Tone::Muted),
             space(0, ROW_HEIGHT),
@@ -224,16 +214,14 @@ pub(super) fn link(
         .padding(row_edges(4.0))
         .width(tondo_ui::fill()),
     )
-    .on_press(action)
-    .into()
+    .on_press(action);
+    Item::from(line).key(title)
 }
 
 /// 名字下面一行灰字、右边不放控件的一行（服务菜单这种只能看的）。
 pub(super) fn label_row(title: String, note: Option<Note>) -> Item {
-    container(label(title, note))
-        .padding(row_edges(8.0))
-        .width(tondo_ui::fill())
-        .into()
+    let line = container(label(title.clone(), note)).padding(row_edges(8.0));
+    Item::from(line.width(tondo_ui::fill())).key(title)
 }
 
 /// 输入框和后面的小东西（✓、选目录的按钮）隔开多远。

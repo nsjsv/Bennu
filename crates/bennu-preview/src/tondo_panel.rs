@@ -16,10 +16,10 @@ use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
 use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
-    awaiting, button, column, container, fill, fitted, gestures, hover_overlay, icon, icon_button,
-    image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, swap, text, toast,
-    tooltip, zoom_image, Align, Container, Corner, Edges, Element, KeyAction, TextSize, Tone,
-    Wheel,
+    awaiting, button, column, come_and_go, container, fill, fitted, gestures, hover_overlay, icon,
+    icon_button, image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, swap,
+    text, toast, tooltip, unfold, zoom_image, Align, Container, Corner, Edges, Element, KeyAction,
+    TextSize, Tone, Wheel,
 };
 
 use crate::audio_track_text::fact_line;
@@ -354,11 +354,11 @@ fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Elem
     .background(Tone::Backstage)
     .width(fill())
     .height(fill());
-    let mut stack: Vec<Element<H>> = vec![media.into()];
-    if let Some(info) = view.info {
-        stack.push(info_card(image_info_rows(content, info)));
-    }
-    let shown = layers(stack).width(fill()).height(fill());
+    let info = view.info;
+    let info = info.map(|info| info_card(image_info_rows(content, info)));
+    let shown = layers(vec![media.into(), come_and_go(info).into()])
+        .width(fill())
+        .height(fill());
     let percent = match content {
         ImagePreviewContent::Thumbnail { .. } => return shown.into(),
         ImagePreviewContent::OriginalRaster { .. } | ImagePreviewContent::OriginalSvg { .. } => {
@@ -472,41 +472,49 @@ fn text_window<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
     column(parts).into()
 }
 
-/// 文本：原文用 Tondo 的查看器，Markdown 画成排好的文章，CSV 画成表。文档还没开好时说一声。
+/// 文本：原文用 Tondo 的查看器，Markdown 画成排好的文章，CSV 画成表，换着看时淡过去。文档还没开好时说一声。
 fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
-    match text_document(host, path) {
-        None => centered(caption(tr!("Text preview is not ready"))),
+    let (look, body) = match text_document(host, path) {
+        None => {
+            let waiting = centered(caption(tr!("Text preview is not ready")));
+            ("没开好", waiting)
+        }
         Some(document) if document.shows_rendered_markdown() => match document.markdown_shared() {
-            Some(markdown) => rendered_markdown(host, document, markdown),
-            None => centered(named(host, path)),
+            Some(markdown) => ("文章", rendered_markdown(host, document, markdown)),
+            None => ("名字", centered(named(host, path))),
         },
         Some(document) if document.shows_table() => match document.table() {
-            Some(table) => rendered_keys(delimited_table(table), false),
-            None => centered(named(host, path)),
+            Some(table) => ("表", rendered_keys(delimited_table(table), false)),
+            None => ("名字", centered(named(host, path))),
         },
         Some(document) => {
             // 搜索条、跳行条在文字上方；读不下去时下面一行说明。
             let bar = find_bar(host, document);
             let viewer = text_viewer(path.to_path_buf(), host.text_view()).find_open(bar.is_some());
-            let mut parts: Vec<Element<H>> = bar.into_iter().collect();
-            parts.push(Element::from(viewer).keyboard_target());
             let refusal = document.copy_refusal();
-            parts.push(
-                toast(tr!("The selection is too large to copy."), refusal.shown)
-                    .occurrence(refusal.occurrence)
-                    .on_timeout(|host: &mut H| {
-                        host.dispatch_preview(PreviewMessage::TextViewer(
-                            TextViewerEvent::CopyRefusalSeen,
-                        ));
-                    })
-                    .into(),
-            );
-            if let Some(error) = document.read_error() {
-                parts.push(caption(tr!("Could not load more text preview: %1", error)));
-            }
-            column(parts).into()
+            let refused = toast(tr!("The selection is too large to copy."), refusal.shown)
+                .occurrence(refusal.occurrence)
+                .on_timeout(|host: &mut H| {
+                    host.dispatch_preview(PreviewMessage::TextViewer(
+                        TextViewerEvent::CopyRefusalSeen,
+                    ));
+                });
+            let body = column![
+                unfold(bar),
+                Element::from(viewer).keyboard_target(),
+                refused,
+                unfold(read_error(document)),
+            ];
+            ("原文", body.into())
         }
-    }
+    };
+    swap(body.key(look)).into()
+}
+
+/// 后面的读不下去时最下面的一行。
+fn read_error<H: PreviewHost>(document: &TextPreviewDocument) -> Option<Element<H>> {
+    let error = document.read_error()?;
+    Some(caption(tr!("Could not load more text preview: %1", error)))
 }
 
 /// 渲染好的 Markdown：搜索条在上面，下面一篇可以滚、可以选字复制。焦点在文章里时 Esc 关搜索条，
@@ -549,12 +557,12 @@ fn rendered_markdown<H: PreviewHost>(
                 change,
             )));
         });
-    let mut parts: Vec<Element<H>> = bar.into_iter().collect();
-    parts.push(rendered_keys(article, bar_open));
-    if let Some(error) = document.read_error() {
-        parts.push(caption(tr!("Could not load more text preview: %1", error)));
-    }
-    column(parts).into()
+    column![
+        unfold(bar),
+        rendered_keys(article, bar_open),
+        unfold(read_error(document)),
+    ]
+    .into()
 }
 
 /// 渲染的样子不是查看器，外面接住查找和字号的键；表格里没有查找条，一查就回到原文。
@@ -613,15 +621,14 @@ fn paged_document<H: PreviewHost>(
     surface: PreviewLoadSurface,
     document: &PagedDocumentPreview,
 ) -> Element<H> {
-    let mut parts: Vec<Element<H>> = document_find_bar(host, document).into_iter().collect();
     let pages = Element::from(document_view(surface)).keyboard_target();
-    parts.push(match surface {
+    let pages: Element<H> = match surface {
         PreviewLoadSurface::RightDockedPanel => pages,
         PreviewLoadSurface::StandaloneWindow => hover_overlay(pages, page_bar(host, document))
             .keep(true)
             .into(),
-    });
-    column(parts).into()
+    };
+    column![unfold(document_find_bar(host, document)), pages].into()
 }
 
 /// 字体：族名、两行事实（档名和全名；轮廓、字形数、版本），下面是解码进程用这个字体排的样张，按面板宽缩小。

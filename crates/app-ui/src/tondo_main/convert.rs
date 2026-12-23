@@ -6,8 +6,9 @@ use file_core::{
     AudioChannelSpec, ConversionEncoderAvailability, ConversionQualityPreset, PhotoMetadata,
 };
 use tondo_ui::{
-    button, chip, container, fill, icon, icon_button, item, row, rule, segmented, select, space,
-    text, text_input, tooltip, Align, Corner, Edges, Element, Icon, TextSize, Tone,
+    button, chip, column, container, fill, gathering, icon, icon_button, item, row, rule,
+    segmented, select, space, text, text_input, tooltip, Align, Corner, Edges, Element, Icon,
+    TextSize, Tone,
 };
 
 use super::dialogs::{error, field, framed_scrolling};
@@ -29,7 +30,8 @@ const TARGET_SIZE_WIDTH: f32 = 120.0;
 const SIZE_UNIT_WIDTH: f32 = 90.0;
 
 /// 卡片里的一行。
-pub(super) type Row = Element<MainShell>;
+/// 一行和它的名字：选别的格式时多了少了的几行按名字认。
+pub(super) type Row = (String, Element<MainShell>);
 
 pub(super) fn convert(shell: &MainShell, state: &ConvertState) -> Element<MainShell> {
     let encoders = state.probed_encoders();
@@ -46,7 +48,7 @@ pub(super) fn convert(shell: &MainShell, state: &ConvertState) -> Element<MainSh
     body.push(output(shell, state));
     // 没探测完不提示：探测很快，先出一行再没了只会让框跳一下。
     if encoders.is_some_and(|encoders| encoders.is_empty()) {
-        body.push(ffmpeg_notice(shell));
+        body.push(ffmpeg_notice(shell).key("没有编码器"));
     }
     let input_error = state.input_error();
     body.extend(input_error.and_then(input_error_text).map(error));
@@ -214,14 +216,14 @@ pub(super) fn section_card<O>(
         true => tr!("%1 · %2 files · %3", kind, count, size),
         false => tr!("%1 · %2 files · %3 · %4", kind, count, formats, size),
     };
-    let mut lined = Vec::new();
-    for (index, each) in rows.into_iter().enumerate() {
-        if index > 0 {
-            lined.push(rule().into());
-        }
-        lined.push(each);
-    }
-    let card = container(tondo_ui::column(lined).gap(2.0).width(fill()))
+    let lined = rows.into_iter().enumerate().map(|(index, (name, row))| {
+        let lined = match index {
+            0 => row,
+            _ => column![rule(), row].gap(2.0).into(),
+        };
+        lined.key(name)
+    });
+    let card = container(gathering(lined.collect()).gap(2.0))
         .background(Tone::Raised)
         .corner(Corner::Control)
         .padding(Edges::symmetric(2.0, 12.0))
@@ -235,22 +237,22 @@ pub(super) fn control_row(
     caption: Option<String>,
     control: impl Into<Element<MainShell>>,
 ) -> Row {
-    let mut words = vec![Element::from(text(label))];
+    let mut words = vec![Element::from(text(label.as_str()))];
     words.extend(caption.map(|caption| {
         text(caption)
             .size(TextSize::Caption)
             .tone(Tone::Muted)
             .into()
     }));
-    row![
+    let line = row![
         tondo_ui::column(words).gap(2.0).width(fill()),
         control.into()
     ]
     .gap(12.0)
     .align(Align::Center)
     .padding(Edges::symmetric(8.0, 0.0))
-    .width(fill())
-    .into()
+    .width(fill());
+    (label, line.into())
 }
 
 pub(super) fn muted(words: String) -> Element<MainShell> {
@@ -408,7 +410,7 @@ pub(super) fn more_rows<O: MediaOptions>(
         .padding(Edges::symmetric(8.0, 0.0)),
     )
     .on_press(dispatching(wrap(SectionEdit::MoreToggled)));
-    let mut all = vec![Element::from(toggle)];
+    let mut all = vec![(tr!("More"), toggle.into())];
     if section.more_expanded {
         all.extend(rows);
     }

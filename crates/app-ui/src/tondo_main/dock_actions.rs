@@ -2,8 +2,8 @@
 //! （`quick_action_rows`）。菜单里收进子菜单的在这里摊开，子菜单名是一行小标题。
 
 use tondo_ui::{
-    container, context_menu, fill, icon, item, row, scroll, space, text, Align, Element, TextSize,
-    Tone,
+    container, context_menu, fill, gathering, icon, item, row, scroll, space, text, Align, Element,
+    TextSize, Tone,
 };
 
 use super::dock::dock_menu;
@@ -31,15 +31,11 @@ pub(super) fn actions(shell: &MainShell) -> Element<MainShell> {
             MenuRowKind::Action(message) => lines.push(action(shell, menu_row, message)),
             MenuRowKind::Toggle { .. } => unreachable!("快捷操作里没有勾上、去掉的行"),
             MenuRowKind::Submenu { members, .. } => {
-                lines.push(
-                    container(
-                        text(menu_row.label.clone())
-                            .size(TextSize::Caption)
-                            .tone(Tone::Muted),
-                    )
-                    .padding(tondo_ui::Edges::symmetric(6.0, ROW_INSET))
-                    .into(),
-                );
+                let label = text(menu_row.label.clone())
+                    .size(TextSize::Caption)
+                    .tone(Tone::Muted);
+                let label = container(label).padding(tondo_ui::Edges::symmetric(6.0, ROW_INSET));
+                lines.push(Element::from(label).key(("小标题", &menu_row.label)));
                 lines.extend(members.iter().map(|member| {
                     let message = member.press_message().expect("子菜单里都是能点的");
                     action(shell, member, message)
@@ -47,13 +43,13 @@ pub(super) fn actions(shell: &MainShell) -> Element<MainShell> {
             }
         }
     }
-    let body: Element<MainShell> = match lines.is_empty() {
-        true => text(tr!("No quick actions for these items"))
-            .tone(Tone::Muted)
-            .into(),
-        false => tondo_ui::column(lines).gap(2.0).width(fill()).into(),
-    };
-    let content = container(body).padding(PANEL_CONTENT_PADDING).width(fill());
+    if lines.is_empty() {
+        let nothing = text(tr!("No quick actions for these items")).tone(Tone::Muted);
+        lines.push(Element::from(nothing).key("没有"));
+    }
+    let content = container(gathering(lines).gap(2.0))
+        .padding(PANEL_CONTENT_PADDING)
+        .width(fill());
     context_menu(scroll(content), dock_menu).into()
 }
 
@@ -64,7 +60,7 @@ fn action(shell: &MainShell, menu_row: &MenuRow, message: &Message) -> Element<M
         None => space(ICON, 0).into(),
     };
     let message = message.clone();
-    item(
+    let line = item(
         row![mark, space(ICON_GAP, 0), text(menu_row.label.clone())]
             .align(Align::Center)
             .padding(tondo_ui::Edges {
@@ -75,6 +71,6 @@ fn action(shell: &MainShell, menu_row: &MenuRow, message: &Message) -> Element<M
             .width(fill())
             .height(ROW_HEIGHT),
     )
-    .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
-    .into()
+    .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()));
+    Element::from(line).key(&menu_row.label)
 }

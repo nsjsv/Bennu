@@ -323,7 +323,7 @@ impl TagWrites {
 }
 
 /// 编辑对话框里给哪一处挑颜色：列表里已有的一个标签，或输入框里正要加的那个。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum EditorColorTarget {
     Tag(Tag),
     Typed,

@@ -5,9 +5,9 @@
 use std::rc::Rc;
 
 use tondo_ui::{
-    container, context_menu, fill, icon, icon_button, layers, menu_item, reorder_row, row, space,
-    split, text, text_input, tooltip, Align, Axis, ClipboardRead, Corner, Edges, Element, MenuItem,
-    TextSize, Tone,
+    column, come_and_go, container, context_menu, fill, icon, icon_button, layers, menu_item,
+    reorder_row, row, space, split, swap, text, text_input, tooltip, unfold, Align, Axis,
+    ClipboardRead, Corner, Edges, Element, MenuItem, TextSize, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -75,45 +75,44 @@ fn drawer<'a>(shell: &'a MainShell, tab: &'a TerminalTab) -> Element<MainShell> 
         })
         .width(fill())
         .height(fill());
-    // 网格总在第一个：标签条、加号、断开的提示出来收起时它不重建，屏幕上的选区、滚动不丢。
-    let mut canvas: Vec<Element<MainShell>> = vec![grid.into()];
     let strip = browser.terminal_panel.tab_strip_visible();
-    if !strip {
-        canvas.push(container(add_button(shell)).padding(4.0).into());
-    }
-    if let Some(search) = search {
-        canvas.push(
-            container(search_bar(shell, search))
-                .padding(Edges::symmetric(6.0, 12.0))
-                .into(),
-        );
-    }
-    let canvas = layers(canvas)
-        .align(Align::End)
-        .align_y(Align::Start)
-        .width(fill())
-        .height(fill());
-    let mut parts: Vec<Element<MainShell>> = vec![canvas.into()];
-    if let Some(reason) = session.disconnected() {
-        parts.push(
-            container(text(tr!("Disconnected: %1", reason)).tone(Tone::Danger))
-                .padding(Edges::symmetric(4.0, 10.0))
-                .background(Tone::DangerSoft)
-                .width(fill())
-                .into(),
-        );
-    }
-    let canvas = layers(parts)
+    let add = (!strip).then(|| container(add_button(shell)).padding(4.0).into());
+    let search = search.map(|search| {
+        container(search_bar(shell, search))
+            .padding(Edges::symmetric(6.0, 12.0))
+            .into()
+    });
+    let canvas = layers(vec![
+        grid.into(),
+        come_and_go(add).into(),
+        come_and_go(search).into(),
+    ])
+    .align(Align::End)
+    .align_y(Align::Start)
+    .width(fill())
+    .height(fill());
+    let disconnected = session.disconnected().map(|reason| {
+        container(text(tr!("Disconnected: %1", reason)).tone(Tone::Danger))
+            .padding(Edges::symmetric(4.0, 10.0))
+            .background(Tone::DangerSoft)
+            .width(fill())
+            .into()
+    });
+    let canvas = layers(vec![canvas.into(), unfold(disconnected).into()])
         .align_y(Align::End)
         .width(fill())
         .height(fill());
-    let mut drawer: Vec<Element<MainShell>> =
-        vec![container(space(fill(), 1)).background(Tone::Outline).into()];
-    if strip {
-        drawer.push(Element::from(tab_strip(shell)).key("tabs"));
-    }
-    drawer.push(Element::from(canvas).key("canvas"));
-    container(tondo_ui::column(drawer).width(fill()).height(fill()))
+    // 换到别的终端：旧的淡掉，新的从它在标签条上的那一边挪过来。
+    let tabs = &browser.terminal_panel.tabs;
+    let index = tabs.iter().position(|each| each.session.id == session.id);
+    let index = index.expect("画的是标签条里的一个");
+    let canvas = swap(Element::from(canvas).key(session.id)).in_row(index);
+    let drawer = column![
+        container(space(fill(), 1)).background(Tone::Outline),
+        unfold(strip.then(|| tab_strip(shell))),
+        canvas,
+    ];
+    container(drawer.width(fill()).height(fill()))
         .background(Tone::Card)
         .width(fill())
         .height(fill())
@@ -176,12 +175,7 @@ fn tab_strip(shell: &MainShell) -> Element<MainShell> {
                 })
                 .width(fill())
                 .height(TAB_STRIP_HEIGHT - 6.0);
-            let tab = container(label).corner(Corner::Control).width(fill());
-            let tab = match active {
-                true => tab.background(Tone::High),
-                false => tab,
-            };
-            Element::from(tab).key(id)
+            Element::from(label).key(id)
         })
         .collect();
     let selected = panel

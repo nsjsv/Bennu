@@ -365,7 +365,9 @@ impl<S: 'static> Widget<S> for Split<S> {
 
     fn children(&mut self, _app: &S) -> Children<S> {
         let there = (0..2).filter(|index| self.sides.has(*index));
-        let contents: Vec<_> = there.map(|index| (index, self.panes[index].take())).collect();
+        let contents: Vec<_> = there
+            .map(|index| (index, self.panes[index].take()))
+            .collect();
         let mut children: Vec<Element<S>> = contents
             .into_iter()
             .map(|(index, content)| self.pane(index, content))

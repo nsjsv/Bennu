@@ -47,10 +47,7 @@ impl Sides {
     }
 
     /// 换成应用现在要的，各份内容挪到它该在的那一边。
-    pub(super) fn turn_to<S: 'static>(
-        &mut self,
-        contents: &mut [Option<Element<S>>; 2],
-    ) -> Change {
+    pub(super) fn turn_to<S: 'static>(&mut self, contents: &mut [Option<Element<S>>; 2]) -> Change {
         let staying = self.staying();
         let alone = match contents {
             [Some(first), Some(second)] => {

@@ -89,7 +89,10 @@ fn a_side_no_longer_wanted_slides_out_while_the_other_takes_its_room() {
         });
         let slid: Vec<(i32, i32)> = seen.iter().copied().map_while(|each| each).collect();
         assert!(slid.len() > 5, "{seen:?}");
-        assert!(slid.windows(2).all(|pair| pair[0].0 <= pair[1].0), "{slid:?}");
+        assert!(
+            slid.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+            "{slid:?}"
+        );
         assert!(slid.iter().all(|(_, width)| *width == slid[0].1), "不挤扁");
         assert_eq!(seen.last(), Some(&None), "滑完拿掉");
         let (right, bottom) = (WIDTH as i32, HEIGHT as i32);

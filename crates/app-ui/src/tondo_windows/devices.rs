@@ -8,8 +8,8 @@
 use bennu_theme::icons::IconSymbol;
 use local_send::DeviceInfo;
 use tondo_ui::{
-    button, column, container, icon, icon_button, item, layers, progress_ring, row, text, tooltip,
-    wrap, Align, Corner, Edges, TextSize, Tone,
+    button, column, come_and_go, container, gathering, icon, icon_button, item, layers,
+    progress_ring, row, text, tooltip, wrap, Align, Corner, Edges, TextSize, Tone,
 };
 
 use super::app::{InputField, WindowsApp};
@@ -54,6 +54,17 @@ struct Tile {
     progress: Option<f32>,
     press: TilePress,
     star: Option<Star>,
+}
+
+impl Tile {
+    /// 来了、走了哪一台按它认：还没见过地址的收藏只有名字。
+    fn identity(&self) -> &str {
+        match &self.press {
+            TilePress::Device(device) => &device.fingerprint,
+            TilePress::AddByIp => "按 IP 添加",
+            TilePress::Nowhere => &self.name,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,31 +226,26 @@ impl DevicesSnapshot {
             let clear = button(tr!("Clear selection")).on_press(move |app: &mut WindowsApp| {
                 app.send(transfer(TransferMessage::CheckedCleared(owner)));
             });
-            section.push(row![send, clear].gap(8.0).into());
+            let checked = Item::from(row![send, clear].gap(8.0));
+            section.push(checked.key("选中的"));
         }
         section.push(
             wrap(
                 self.tiles
                     .iter()
-                    .map(|each| tile_view(app, owner, each))
+                    .map(|each| tile_view(app, owner, each).key(each.identity()))
                     .collect(),
             )
             .gap(4.0)
             .into(),
         );
         if !self.active.is_empty() {
-            section.push(
-                column(
-                    self.active
-                        .iter()
-                        .map(|each| active_view(app, each))
-                        .collect(),
-                )
-                .gap(10.0)
-                .into(),
-            );
+            let active = self.active.iter();
+            let active = active.map(|each| active_view(app, each).key(&each.fingerprint));
+            let active = gathering(active.collect()).gap(10.0);
+            section.push(Item::from(active).key("在发的"));
         }
-        column(section).gap(10.0).width(tondo_ui::fill()).into()
+        gathering(section).gap(10.0).into()
     }
 }
 
@@ -527,19 +533,19 @@ fn avatar(app: &WindowsApp, tile: &Tile) -> Item {
     if tile.checked {
         circle = circle.border(Tone::Accent, 2.0);
     }
-    let mut parts: Vec<Item> = vec![container(circle)
+    let circle = container(circle)
         .width(RING_SIZE)
         .height(RING_SIZE)
-        .center()
-        .into()];
-    if let Some(progress) = tile.progress {
-        parts.push(
-            progress_ring(Some(f64::from(progress)))
-                .size(RING_SIZE)
-                .into(),
-        );
-    }
-    layers(parts).width(RING_SIZE).height(RING_SIZE).into()
+        .center();
+    let ring = tile.progress.map(|progress| {
+        progress_ring(Some(f64::from(progress)))
+            .size(RING_SIZE)
+            .into()
+    });
+    layers(vec![circle.into(), come_and_go(ring).into()])
+        .width(RING_SIZE)
+        .height(RING_SIZE)
+        .into()
 }
 
 /// 一台正在发的：名字，下面状态和能做的事（取消、看详情、输 PIN）。
@@ -578,15 +584,14 @@ fn active_view(app: &WindowsApp, send: &ActiveSend) -> Item {
         text(send.name.clone()).size(TextSize::Caption).into(),
         row(status_line).gap(6.0).align(Align::Center).into(),
     ];
-    lines.extend(
-        send.failures
-            .iter()
-            .map(|failure| Note::Error(failure.clone()).view()),
-    );
+    lines.extend(send.failures.iter().enumerate().map(|(index, failure)| {
+        let failure = Note::Error(failure.clone()).view();
+        failure.key(("没成的", index))
+    }));
     if let Some(pin) = &send.pin {
-        lines.push(pin_prompt(app, &fingerprint, pin));
+        lines.push(pin_prompt(app, &fingerprint, pin).key("PIN"));
     }
-    column(lines).gap(4.0).width(tondo_ui::fill()).into()
+    gathering(lines).gap(4.0).into()
 }
 
 /// 对方要 PIN：输入框（回车即发）+ 取消 / 发送；用同一份准备结果重发。

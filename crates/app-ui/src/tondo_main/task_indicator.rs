@@ -3,8 +3,8 @@
 //! 同一套卡片。侧栏藏起来时圆钮在文件区左下角。停靠栏显示着任务面板时进度在那里看得到，不画圆钮。
 
 use tondo_ui::{
-    button, column, container, fill, icon_button, layers, popover, progress_ring, scroll, text,
-    tooltip, Align, Corner, Edges, Element, Length, TextSize, Tone,
+    column, come_and_go, container, fill, icon_button, layers, popover, progress_ring, reveal, row,
+    scroll, space, text, tooltip, Align, Corner, Edges, Element, Length, TextSize, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -43,17 +43,14 @@ pub(super) fn task_indicator(shell: &MainShell) -> Option<Element<MainShell>> {
     let press = icon_button(shell.pictures.symbol(IconSymbol::ListChecks))
         .toggled(open)
         .on_press(|shell: &mut MainShell| shell.dispatch(Message::FileOperationIndicatorPressed));
-    let mut parts: Vec<Element<MainShell>> = Vec::new();
-    if let Some(fraction) = ring {
-        parts.push(progress_ring(fraction).size(RING).into());
-    }
-    parts.push(tooltip(press, tr!("Tasks")).into());
-    let mut indicator = vec![layers(parts).align(Align::Center).into()];
-    if let Some(badge) = badge(queue_indicator_badge(queue, transfers)) {
-        indicator.push(badge);
-    }
+    let ring = ring.map(|fraction| progress_ring(fraction).size(RING).into());
+    let press = tooltip(press, tr!("Tasks"));
+    let button = layers(vec![come_and_go(ring).into(), press.into()]).align(Align::Center);
+    let badge = badge(queue_indicator_badge(queue, transfers));
     // 小圆点压在右上角。
-    let indicator = layers(indicator).align(Align::End).align_y(Align::Start);
+    let indicator = layers(vec![button.into(), come_and_go(badge).into()])
+        .align(Align::End)
+        .align_y(Align::Start);
     Some(
         popover(indicator, open.then(|| task_list(shell)))
             .on_dismiss(|shell: &mut MainShell| shell.dispatch(Message::FileOperationListDismissed))
@@ -89,36 +86,21 @@ fn badge(badge: QueueIndicatorBadge) -> Option<Element<MainShell>> {
 fn task_list(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let count = panel_rows(&browser.operation_queue, &browser.transfer_tasks).len();
-    let mut header: Vec<Element<MainShell>> = vec![container(
-        text(tr!("Tasks"))
-            .size(TextSize::Heading)
-            .weight(tondo::FontWeight::Semibold),
-    )
-    .width(fill())
-    .into()];
-    if browser.operation_queue.has_terminal_tasks() || browser.transfer_tasks.has_terminal() {
-        header.push(
-            button(tr!("Clear Finished"))
-                .plain()
-                .on_press(|shell: &mut MainShell| {
-                    shell.dispatch(Message::FileOperationClearFinishedRequested);
-                })
-                .into(),
-        );
-    }
-    header.push(
-        text(match count {
-            1 => tr!("1 task"),
-            count => tr!("%1 tasks", count),
-        })
-        .tone(Tone::Muted)
-        .into(),
-    );
+    let title = text(tr!("Tasks"))
+        .size(TextSize::Heading)
+        .weight(tondo::FontWeight::Semibold);
+    let count = text(match count {
+        1 => tr!("1 task"),
+        count => tr!("%1 tasks", count),
+    });
+    let header = row![
+        container(title).width(fill()),
+        reveal(dock_tasks::clear_finished(browser)),
+        space(8, 0),
+        count.tone(Tone::Muted),
+    ];
     column![
-        tondo_ui::row(header)
-            .gap(8.0)
-            .align(Align::Center)
-            .width(fill()),
+        header.align(Align::Center).width(fill()),
         container(scroll(dock_tasks::task_list(shell)).height(Length::Hug))
             .max_height(LIST_MAX_HEIGHT),
     ]

@@ -360,7 +360,7 @@ impl ContextMenuPreferences {
 }
 
 /// 设置页翻页器的页序(与翻页展示顺序一致)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ContextMenuSettingsPage {
     FileEntry,
     FileBlank,

@@ -320,6 +320,12 @@ pub enum Children<S: 'static> {
     Keep,
     /// 用控件自己生成的这一份（`lazy` 依赖变了；列表生成看得见的那几行）。
     New(Vec<Element<S>>),
+    /// 用 `now` 这一份；`gone` 是已经不在里面、还要留一会儿淡掉的几个的 key：停在现在的样子（[`LayoutCx::freeze`]），依次
+    /// 跟在后面。不再报的就拿掉。
+    Lingering {
+        now: Vec<Element<S>>,
+        gone: Vec<Key>,
+    },
 }
 
 /// 排版时自己管子控件的（列表滚动）给出的新子控件：留着原来的节点，或者从描述新建。

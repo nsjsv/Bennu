@@ -5,8 +5,9 @@ use std::time::Duration;
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
-    column, container, drag_window, fill, gestures, layers, scroll, space, split, stretch, swap,
-    toast, unfold, Align, Axis, Corner, Edges, Element, Stretch, Tone, Wheel, CONTROL_HEIGHT,
+    column, come_and_go, container, drag_window, fill, gestures, layers, scroll, space, split,
+    stretch, swap, toast, unfold, Align, Axis, Corner, Edges, Element, Stretch, Tone, Wheel,
+    CONTROL_HEIGHT,
 };
 
 use super::search_bar::search_bar;
@@ -160,10 +161,8 @@ fn with_task_indicator(
             ..Edges::ZERO
         },
     };
-    let there = indicator.is_some();
-    let indicator = indicator.unwrap_or_else(|| space(0, 0).into());
-    let indicator = Element::from(container(indicator).padding(margin)).key(there);
-    layers(vec![area, swap(indicator).fading_in().into()])
+    let indicator = indicator.map(|indicator| container(indicator).padding(margin).into());
+    layers(vec![area, come_and_go(indicator).into()])
         .align(side)
         .align_y(Align::End)
         .width(fill())

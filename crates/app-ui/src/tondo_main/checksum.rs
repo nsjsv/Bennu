@@ -4,8 +4,8 @@
 use bennu_theme::icons::IconSymbol;
 use file_core::{ChecksumAlgorithm, ALL_CHECKSUM_ALGORITHMS};
 use tondo_ui::{
-    button, container, fill, icon, icon_button, item, row, rule, scroll, text, text_input, Align,
-    Corner, Edges, Element, Tone,
+    button, container, fill, gathering, icon, icon_button, item, row, rule, scroll, text,
+    text_input, Align, Corner, Edges, Element, Tone,
 };
 
 use super::dialogs::{field, framed_scrolling};
@@ -107,8 +107,8 @@ fn computation(shell: &MainShell, state: &ChecksumState) -> Element<MainShell> {
         ChecksumComputation::Failed(error) => Some(retry(shell, error.clone())),
     };
     let mut section = vec![Element::from(card)];
-    section.extend(notice);
-    tondo_ui::column(section).gap(6.0).width(fill()).into()
+    section.extend(notice.map(|notice| notice.key("重算")));
+    gathering(section).gap(6.0).into()
 }
 
 fn digest_row(
@@ -163,7 +163,8 @@ fn verify(shell: &MainShell, state: &ChecksumState) -> Element<MainShell> {
             shell.dispatch(send(ChecksumMessage::ExpectedValueChanged(text)));
         });
     let mut rows = vec![Element::from(expected)];
-    rows.extend(expected_verdict(shell, state.expected_value_verdict()));
+    let expected = expected_verdict(shell, state.expected_value_verdict());
+    rows.extend(expected.map(|verdict| verdict.key("期望值")));
     let mut load = vec![Element::from(
         button(tr!("Load checksum file...")).on_press(|shell: &mut MainShell| {
             shell.dispatch(send(ChecksumMessage::ChecksumFileLoadPressed));
@@ -181,9 +182,9 @@ fn verify(shell: &MainShell, state: &ChecksumState) -> Element<MainShell> {
     }
     rows.push(row(load).gap(8.0).align(Align::Center).width(fill()).into());
     if let Some(verdict) = state.checksum_file_verdict() {
-        rows.push(file_verdict(shell, verdict));
+        rows.push(file_verdict(shell, verdict).key("校验文件"));
     }
-    tondo_ui::column(rows).gap(6.0).width(fill()).into()
+    gathering(rows).gap(6.0).into()
 }
 
 /// 贴的期望值对不对；什么都没贴时不占地方。

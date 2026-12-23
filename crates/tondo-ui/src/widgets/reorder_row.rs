@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use tondo::{accesskit, PointerButton, PointerShape, Rect, ScrollDelta};
 
+use super::chosen_block::{BlockCard, ChosenBlock};
 use super::comings::Comings;
 use super::press::hand;
 use super::reorder::LiftCard;
@@ -19,7 +20,7 @@ use super::sliding::{sliding, Shows};
 use super::squeeze::allocate;
 use crate::element::{hash_key, Element, Key};
 use crate::glow::Spot;
-use crate::theme::{Corner, Theme};
+use crate::theme::{Corner, Theme, Tone};
 use crate::tree::NodeId;
 use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -61,6 +62,7 @@ pub struct ReorderRow<S: 'static> {
     /// 放不下时最窄缩到多宽（逻辑像素）。
     least: f32,
     selected: Option<usize>,
+    block: ChosenBlock,
     across: Scroller,
     /// 上次滚到看得见的是第几个、一共几个、这一排多宽：哪样变了就再露出来一次，用户自己横着滚开的不动。
     revealed: Option<(usize, usize, i32)>,
@@ -92,6 +94,7 @@ pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRow<S> {
         slide: Slide::new(),
         least: 0.0,
         selected: None,
+        block: ChosenBlock::new(),
         across: Scroller::new(Axis::Horizontal),
         revealed: None,
         turned: 0.0,
@@ -115,7 +118,7 @@ impl<S: 'static> ReorderRow<S> {
         self
     }
 
-    /// 选着第几个：滚到看得见，滚轮上下转从它换到前一个、后一个。
+    /// 选着第几个：它底下垫着一块，换了就滑过去；滚到看得见，滚轮上下转从它换到前一个、后一个。
     pub fn selected(mut self, index: Option<usize>) -> Self {
         self.selected = index;
         self
@@ -168,10 +171,11 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
 
     fn children(&mut self, _app: &S) -> Children<S> {
         let mut tabs = std::mem::take(&mut self.tabs).into_iter().enumerate();
-        // 第一个子控件是拖着时垫在底下的卡片。
-        let mut children = vec![Element::new(LiftCard {
+        // 前两个子控件是拖着时垫在底下的卡片、选着的那个底下的一块。
+        let card = LiftCard {
             corner: Corner::Control,
-        })];
+        };
+        let mut children = vec![Element::new(card), Element::new(BlockCard(Tone::High))];
         for seat in self.comings.seats() {
             let described = match seat.leaving {
                 true => None,
@@ -204,11 +208,14 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let mut children = cx.children();
         if let Some(kept) = self.comings.drop_gone() {
-            let tabs = kept.into_iter().map(|seat| children[seat + 1]);
-            children = std::iter::once(children[0]).chain(tabs).collect();
+            let tabs = kept.into_iter().map(|seat| children[seat + 2]);
+            children = children[..2].iter().copied().chain(tabs).collect();
             cx.set_children(children.iter().copied().map(Slot::Keep).collect());
         }
-        let (&card, tabs) = children.split_first().expect("卡片一直在");
+        let [card, block, tabs @ ..] = &children[..] else {
+            unreachable!("卡片和垫着的那块一直在");
+        };
+        let (card, block) = (*card, *block);
         let room = constraints.inside(self.frame, cx.scale()).max;
         let gap = cx.px(self.gap);
         let sizes = self.measure(cx, tabs, room, gap);
@@ -238,7 +245,20 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             cx.place(*tab, starts[seat] - scrolled, y);
             cx.lift(*tab, carried == Some(seat));
         }
-        if self.slide.is_moving() {
+        let (left, right) = match self.selected {
+            Some(index) => {
+                let seat = there[index];
+                let end = starts[seat] + sizes[seat].width;
+                self.block.follow(tabs[seat], starts[seat], end)
+            }
+            None => {
+                self.block.vanish();
+                (0.0, 0.0)
+            }
+        };
+        cx.measure(block, Constraints::tight(right - left, height));
+        cx.place(block, left - scrolled, 0.0);
+        if self.slide.is_moving() || !self.block.is_settled() {
             cx.animate();
         }
         match carried {
@@ -353,12 +373,14 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
     fn animate(&mut self, seconds: f64) -> Animation {
         let (mut change, running) = self.slide.step(seconds);
         let across = self.across.animate(seconds);
-        if self.comings.step(seconds) {
+        let came = self.comings.step(seconds);
+        if self.block.step(seconds) || came {
             change |= Change::LAYOUT;
         }
+        let settled = self.comings.is_settled() && self.block.is_settled();
         Animation {
             change: change | across.change,
-            running: running || across.running || !self.comings.is_settled(),
+            running: running || across.running || !settled,
             ..Animation::IDLE
         }
     }
@@ -402,7 +424,12 @@ impl<S: 'static> ReorderRow<S> {
         gap: f32,
     ) -> Vec<Extent> {
         let least = cx.px(self.least);
-        let opens: Vec<f32> = self.comings.seats().iter().map(|seat| seat.open()).collect();
+        let opens: Vec<f32> = self
+            .comings
+            .seats()
+            .iter()
+            .map(|seat| seat.open())
+            .collect();
         let width = (room.width - gap * (opens.iter().sum::<f32>() - 1.0)).max(0.0);
         // 按内容的本来多宽；占满的没有。
         let natural: Vec<Option<f32>> = tabs

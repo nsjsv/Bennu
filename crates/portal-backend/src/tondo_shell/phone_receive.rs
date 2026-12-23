@@ -5,7 +5,8 @@ use bennu_localization::tr;
 use bennu_preview::formatting::format_file_size;
 use bennu_ui_types::window;
 use tondo_ui::{
-    button, column, container, fill, image, paragraph, row, text, Align, Element, TextSize, Tone,
+    button, column, container, fill, image, paragraph, row, swap, text, Align, Element, TextSize,
+    Tone,
 };
 
 use super::PortalShell;
@@ -104,16 +105,11 @@ pub(super) fn panel(
             .into(),
         ],
     };
-    Some(
-        container(
-            column(parts)
-                .gap(12.0)
-                .align(Align::Center)
-                .width(MAX_WIDTH),
-        )
-        .center()
-        .width(fill())
-        .height(fill())
-        .into(),
-    )
+    let words = column(parts)
+        .gap(12.0)
+        .align(Align::Center)
+        .width(MAX_WIDTH);
+    let page = container(words).center().width(fill()).height(fill());
+    let page = Element::from(page).key(std::mem::discriminant(phase));
+    Some(swap(page).fading_in().into())
 }

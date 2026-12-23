@@ -4,8 +4,8 @@
 use bennu_localization::tr;
 use bennu_ui_types::window;
 use tondo_ui::{
-    button, checkbox, container, fill, progress_ring, row, select, space, text, text_input,
-    tooltip, Align, Corner, Edges, Element, Tone,
+    button, checkbox, container, fill, gathering, progress_ring, row, select, space, text,
+    text_input, tooltip, Align, Corner, Edges, Element, Tone,
 };
 
 use super::PortalShell;
@@ -27,10 +27,10 @@ pub(super) fn footer(
     let mut parts: Vec<Element<PortalShell>> = Vec::new();
     parts.extend(choices(portal, session));
     if let Some(unlock) = &session.sidebar().unlock {
-        parts.push(unlock_form(portal, unlock));
+        parts.push(unlock_form(portal, unlock).key("解锁"));
     }
     parts.extend(conversion_status(session));
-    parts.extend(overwrite_notice(portal, session));
+    parts.extend(overwrite_notice(portal, session).map(|notice| notice.key("覆盖")));
 
     let mut bar: Vec<Element<PortalShell>> = Vec::new();
     match session.kind() {
@@ -113,7 +113,7 @@ pub(super) fn footer(
     bar.push(confirm.into());
     parts.push(row(bar).gap(8.0).align(Align::Center).width(fill()).into());
 
-    container(tondo_ui::column(parts).gap(8.0))
+    container(gathering(parts).gap(8.0))
         .padding(Edges::symmetric(10.0, 12.0))
         .width(fill())
         .into()
@@ -259,9 +259,10 @@ fn unlock_form(
             .into(),
     ];
     if let Some(problem) = unlock.problem() {
-        form.push(text(problem.to_owned()).tone(Tone::Danger).into());
+        let problem = text(problem.to_owned()).tone(Tone::Danger);
+        form.push(Element::from(problem).key("出错"));
     }
-    container(tondo_ui::column(form).gap(6.0))
+    container(gathering(form).gap(6.0))
         .padding(Edges::symmetric(8.0, 12.0))
         .background(Tone::Raised)
         .corner(Corner::Control)
@@ -272,33 +273,27 @@ fn unlock_form(
 /// 交出去之前处理文件：处理中写到第几个并转圈；上次失败写原因；选中的里面有要先转换的写一句提示。
 fn conversion_status(session: &PickerSession) -> Option<Element<PortalShell>> {
     if let Some((finished, total)) = session.conversion_progress() {
-        return Some(
-            row![
-                progress_ring(None).size(SPINNER),
-                text(tr!(
-                    "Preparing %1 of %2...",
-                    (finished + 1).min(total),
-                    total
-                )),
-            ]
-            .gap(8.0)
-            .align(Align::Center)
-            .into(),
-        );
+        let status = row![
+            progress_ring(None).size(SPINNER),
+            text(tr!(
+                "Preparing %1 of %2...",
+                (finished + 1).min(total),
+                total
+            )),
+        ];
+        let status = status.gap(8.0).align(Align::Center);
+        return Some(Element::from(status).key("在转换"));
     }
     if let Some(reason) = session.conversion_failure() {
-        return Some(notice(text(reason.to_owned()).into()));
+        return Some(notice(text(reason.to_owned()).into()).key("没转成"));
     }
     let first = session
         .pending_conversions()
         .first()?
         .extension()
         .to_ascii_uppercase();
-    Some(
-        text(tr!("Selected files will be converted to %1 first", first))
-            .tone(Tone::Muted)
-            .into(),
-    )
+    let first = text(tr!("Selected files will be converted to %1 first", first));
+    Some(Element::from(first.tone(Tone::Muted)).key("要转换"))
 }
 
 /// 要覆盖已有的文件：问一句，能换个名字（多个时只写有几个）。

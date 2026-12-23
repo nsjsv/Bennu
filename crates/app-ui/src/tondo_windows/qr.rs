@@ -1,6 +1,6 @@
 //! 扫码下载和从手机接收共用的「选地址、出码」：先列本机地址，点一个才出码，下面是链接和「重新选择地址」。
 
-use tondo_ui::{button, column, container, paragraph, text, Align, TextSize, Tone};
+use tondo_ui::{button, column, container, gathering, paragraph, text, Align, TextSize, Tone};
 
 use super::app::WindowsApp;
 use super::page::Item;
@@ -18,7 +18,8 @@ pub(super) fn qr_view(
     choose: fn(usize) -> Message,
     addresses: Message,
 ) -> Item {
-    match links.chosen.and_then(|index| links.urls.get(index)) {
+    let chosen = links.chosen.and_then(|index| links.urls.get(index));
+    let shown: Item = match chosen {
         Some(url) => column![
             container(app.qr_code(url, QR_SIZE))
                 .align_x(Align::Center)
@@ -45,7 +46,9 @@ pub(super) fn qr_view(
             }));
             column(lines).gap(8.0).width(tondo_ui::fill()).into()
         }
-    }
+    };
+    // 选了地址换成码、退回去选别的：一个收起一个展开。
+    gathering(vec![shown.key(chosen.is_some())]).into()
 }
 
 /// 地址列表只显示 host:port，不展示带随机码的完整链接。

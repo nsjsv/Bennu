@@ -6,9 +6,10 @@ use std::fmt;
 use bennu_theme::icons::IconSymbol;
 use tondo::FontWeight;
 use tondo_ui::{
-    button, checkbox, chip, column, container, details, fill, icon, icon_button, item, menu_button,
-    menu_item, reorder, rich_text, row, select, space, span, text, text_area, text_input, wrap,
-    Align, Column, Corner, Edges, Element, Icon, Length, MenuItem, Select, TextSize, Tone,
+    button, checkbox, chip, column, container, details, fill, gathering, icon, icon_button, item,
+    menu_button, menu_item, reorder, rich_text, row, select, space, span, text, text_area,
+    text_input, wrap, Align, Column, Corner, Edges, Element, Icon, Length, MenuItem, Select,
+    TextSize, Tone,
 };
 
 use super::dialogs::actions;
@@ -56,7 +57,11 @@ pub(super) fn batch_rename(shell: &MainShell, state: &BatchRenameState) -> Eleme
         ),
         rules(shell, state),
     ];
-    body.extend(state.selected_rule().map(rule_editor));
+    body.extend(
+        state
+            .selected_rule()
+            .map(|rule| rule_editor(rule).key("规则")),
+    );
     body.push(preview(state));
     let mut apply = button(tr!("Apply")).primary();
     if state.can_apply() {
@@ -72,7 +77,7 @@ pub(super) fn batch_rename(shell: &MainShell, state: &BatchRenameState) -> Eleme
             .into(),
         apply.into(),
     ]));
-    tondo_ui::column(body).gap(16.0).width(fill()).into()
+    gathering(body).gap(16.0).into()
 }
 
 fn rules(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {

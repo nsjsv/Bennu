@@ -5,13 +5,13 @@
 
 use file_operations::{FileOperationStatus, FileOperationTask, Landing};
 use tondo_ui::{
-    button, column, container, context_menu, fill, icon_button, item, menu_item, paragraph,
-    progress, progress_ring, row, scroll, space, text, tooltip, Align, Corner, Edges, Element,
-    TextSize, Tone,
+    button, column, container, context_menu, fill, gathering, icon_button, item, menu_item,
+    paragraph, progress, progress_ring, reveal, row, scroll, space, text, tooltip, Align, Corner,
+    Edges, Element, TextSize, Tone,
 };
 
 use super::dock::dock_menu;
-use super::MainShell;
+use super::{FileBrowser, MainShell};
 use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
 use crate::app::transfer::TransferTask;
 use crate::formatting::format_middle_ellipsized_text;
@@ -29,20 +29,8 @@ const SPINNER: f32 = 12.0;
 
 pub(super) fn tasks(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
-    let mut tasks_header = vec![heading(tr!("Tasks"))];
-    let queue = &browser.operation_queue;
-    if queue.has_terminal_tasks() || browser.transfer_tasks.has_terminal() {
-        tasks_header.push(
-            button(tr!("Clear Finished"))
-                .plain()
-                .on_press(|shell: &mut MainShell| {
-                    shell.dispatch(Message::FileOperationClearFinishedRequested);
-                })
-                .into(),
-        );
-    }
     let content = column![
-        tondo_ui::row(tasks_header)
+        row![heading(tr!("Tasks")), reveal(clear_finished(browser))]
             .align(Align::Center)
             .width(fill()),
         task_list(shell),
@@ -57,6 +45,25 @@ pub(super) fn tasks(shell: &MainShell) -> Element<MainShell> {
     context_menu(scroll(content), dock_menu).into()
 }
 
+/// 有做完的才有的「清除已完成」。
+pub(super) fn clear_finished(browser: &FileBrowser) -> Option<Element<MainShell>> {
+    let finished =
+        browser.operation_queue.has_terminal_tasks() || browser.transfer_tasks.has_terminal();
+    finished.then(|| {
+        button(tr!("Clear Finished"))
+            .plain()
+            .on_press(|shell: &mut MainShell| {
+                shell.dispatch(Message::FileOperationClearFinishedRequested);
+            })
+            .into()
+    })
+}
+
+/// 一个都没有时说的那一句；有了就收掉。
+fn nothing_there(words: String) -> Element<MainShell> {
+    Element::from(text(words).tone(Tone::Muted)).key("没有")
+}
+
 fn heading(label: String) -> Element<MainShell> {
     container(text(label).weight(tondo::FontWeight::Semibold))
         .width(fill())
@@ -67,17 +74,15 @@ fn heading(label: String) -> Element<MainShell> {
 pub(super) fn task_list(shell: &MainShell) -> Element<MainShell> {
     let browser = &shell.browser;
     let rows = panel_rows(&browser.operation_queue, &browser.transfer_tasks);
-    if rows.is_empty() {
-        return text(tr!("No tasks")).tone(Tone::Muted).into();
-    }
-    let cards = rows
-        .into_iter()
-        .map(|row| match row {
-            PanelRow::File(task) => file_task(shell, task),
-            PanelRow::Transfer(task) => transfer_task(shell, task),
-        })
-        .collect();
-    tondo_ui::column(cards).gap(CARD_GAP).width(fill()).into()
+    let nothing = || nothing_there(tr!("No tasks"));
+    let nothing = rows.is_empty().then(nothing);
+    let cards = rows.into_iter().map(|row| match row {
+        PanelRow::File(task) => file_task(shell, task).key(("文件", task.id)),
+        PanelRow::Transfer(task) => transfer_task(shell, task).key(("收发", task.id)),
+    });
+    gathering(nothing.into_iter().chain(cards).collect())
+        .gap(CARD_GAP)
+        .into()
 }
 
 fn file_task(shell: &MainShell, task: &FileOperationTask) -> Element<MainShell> {
@@ -192,9 +197,8 @@ fn card(shell: &MainShell, card: Card) -> Element<MainShell> {
         .align(Align::Center)
         .width(fill())
         .into()];
-    if let Some(fraction) = card.fraction {
-        lines.push(progress(fraction).into());
-    }
+    let progress = card.fraction.map(|fraction| progress(fraction).into());
+    lines.extend(progress.map(|bar: Element<MainShell>| bar.key("进度")));
     let detail = text(card.detail).size(TextSize::Caption).tone(Tone::Muted);
     lines.push(match card.spinning {
         true => row![progress_ring(None).size(SPINNER), detail]
@@ -204,18 +208,16 @@ fn card(shell: &MainShell, card: Card) -> Element<MainShell> {
         false => detail.into(),
     });
     // 出错的原因、没成的文件可能很长：折行，能选着复制。
-    lines.extend(card.notes.into_iter().map(|(note, tone)| {
-        paragraph(note)
-            .size(TextSize::Caption)
-            .tone(tone)
-            .width(fill())
-            .into()
-    }));
+    let note = |(index, (note, tone)): (usize, (String, Tone))| {
+        let note = paragraph(note).size(TextSize::Caption).tone(tone);
+        Element::from(note.width(fill())).key(("提醒", index))
+    };
+    lines.extend(card.notes.into_iter().enumerate().map(note));
     let background = match card.failed {
         true => Tone::DangerSoft,
         false => Tone::Raised,
     };
-    container(tondo_ui::column(lines).gap(4.0).width(fill()))
+    container(gathering(lines).gap(4.0))
         .padding(CARD_PADDING)
         .background(background)
         .corner(Corner::Control)
@@ -226,28 +228,25 @@ fn card(shell: &MainShell, card: Card) -> Element<MainShell> {
 /// 能撤销的操作，最新的在上；点第 n 条撤到那里。
 fn history(shell: &MainShell) -> Element<MainShell> {
     let summaries = shell.browser.undo_summaries();
-    if summaries.is_empty() {
-        return text(tr!("Nothing to undo")).tone(Tone::Muted).into();
-    }
-    let rows = summaries
-        .into_iter()
-        .enumerate()
-        .map(|(index, summary)| {
-            let label = match index {
-                0 => tr!("Undo"),
-                _ => tr!("Undo to Here"),
-            };
-            row![
-                container(text(summary)).width(fill()),
-                space(8, 0),
-                button(label).on_press(move |shell: &mut MainShell| {
-                    shell.dispatch(Message::UndoFileOperations(index + 1));
-                }),
-            ]
-            .align(Align::Center)
-            .width(fill())
-            .into()
-        })
-        .collect();
-    tondo_ui::column(rows).gap(6.0).width(fill()).into()
+    let nothing = || nothing_there(tr!("Nothing to undo"));
+    let nothing = summaries.is_empty().then(nothing);
+    let count = summaries.len();
+    let rows = summaries.into_iter().enumerate().map(|(index, summary)| {
+        let label = match index {
+            0 => tr!("Undo"),
+            _ => tr!("Undo to Here"),
+        };
+        let line = row![
+            container(text(summary)).width(fill()),
+            space(8, 0),
+            button(label).on_press(move |shell: &mut MainShell| {
+                shell.dispatch(Message::UndoFileOperations(index + 1));
+            }),
+        ];
+        // 按从最早的数起第几条认：撤销、新做的都只动最上面几条。
+        Element::from(line.align(Align::Center).width(fill())).key(count - index)
+    });
+    gathering(nothing.into_iter().chain(rows).collect())
+        .gap(6.0)
+        .into()
 }

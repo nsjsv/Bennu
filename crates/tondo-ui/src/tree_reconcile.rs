@@ -45,8 +45,9 @@ impl<S: 'static> Tree<S> {
         self.put_widget(id, widget);
         self.apply(id, change);
         match children {
-            Children::Given => self.reconcile_children(id, element.children, app),
-            Children::New(children) => self.reconcile_children(id, children, app),
+            Children::Given => self.reconcile_children(id, element.children, &[], app),
+            Children::New(children) => self.reconcile_children(id, children, &[], app),
+            Children::Lingering { now, gone } => self.reconcile_children(id, now, &gone, app),
             Children::Keep => {}
         }
         id
@@ -116,7 +117,7 @@ impl<S: 'static> Tree<S> {
         self.put_widget(id, widget);
         let children = match children {
             Children::Given => element.children,
-            Children::New(children) => children,
+            Children::New(children) | Children::Lingering { now: children, .. } => children,
             Children::Keep => Vec::new(),
         };
         let created: Vec<NodeId> = children
@@ -162,8 +163,15 @@ impl<S: 'static> Tree<S> {
         node
     }
 
-    /// 子控件换成这几个：有 key 的按 key 对上原来的，没 key 的按在没 key 的兄弟里的位置。
-    fn reconcile_children(&mut self, parent: NodeId, elements: Vec<Element<S>>, app: &S) {
+    /// 子控件换成这几个：有 key 的按 key 对上原来的，没 key 的按在没 key 的兄弟里的位置。没对上的拿掉，key 在 `gone` 里的
+    /// 停在现在的样子跟在后面（[`Children::Lingering`]）。
+    fn reconcile_children(
+        &mut self,
+        parent: NodeId,
+        elements: Vec<Element<S>>,
+        gone: &[Key],
+        app: &S,
+    ) {
         let old = std::mem::take(&mut self.node_mut(parent).children);
         let mut unused: Vec<Option<NodeId>> = old.iter().copied().map(Some).collect();
         // 先记下来：对上了、却换了种类的，对的过程中就拿掉了。
@@ -175,7 +183,11 @@ impl<S: 'static> Tree<S> {
         let mut children = Vec::with_capacity(elements.len());
         for element in elements {
             let slot = match element.key {
-                Some(key) => keys.iter().position(|old| *old == Some(key)),
+                // 多半没多没少，先看原来的位置。
+                Some(key) => match keys.get(children.len()) == Some(&Some(key)) {
+                    true => Some(children.len()),
+                    false => keys.iter().position(|old| *old == Some(key)),
+                },
                 None => {
                     let slot = unkeyed.get(next_unkeyed).copied();
                     next_unkeyed += 1;
@@ -184,6 +196,13 @@ impl<S: 'static> Tree<S> {
             };
             let existing = slot.and_then(|slot| unused[slot].take());
             children.push(self.reconcile(existing, element, Some(parent), app));
+        }
+        for key in gone {
+            let left = keys.iter().position(|old| *old == Some(*key));
+            let left = left.and_then(|slot| unused[slot].take());
+            let left = left.expect("留下来淡掉的，上一次还在");
+            self.freeze(left);
+            children.push(left);
         }
         for leftover in unused.into_iter().flatten() {
             self.remove_subtree(leftover);

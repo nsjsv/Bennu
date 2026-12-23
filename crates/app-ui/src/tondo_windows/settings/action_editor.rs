@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use bennu_theme::icons::IconSymbol;
 use file_core::ArchiveExtractionPlacement;
 use tondo_ui::{
-    button, checkbox, column, container, icon, icon_button, paragraph, reorder, row, tooltip, wrap,
-    Align, Edges, Element, Tone,
+    button, checkbox, column, container, icon, icon_button, paragraph, reorder, reveal, row, space,
+    tooltip, wrap, Align, Edges, Element, Tone,
 };
 
 use super::actions::{editor, file_name};
@@ -659,46 +659,33 @@ impl SaveBar {
             true => Tone::Danger,
             false => Tone::Muted,
         };
-        let mut parts: Vec<Element<WindowsApp>> = vec![paragraph(self.status.clone())
+        let status = paragraph(self.status.clone())
             .tone(tone)
-            .width(tondo_ui::fill())
-            .into()];
+            .width(tondo_ui::fill());
         let send =
             |message: EditorMessage| move |app: &mut WindowsApp| app.send(editor(message.clone()));
-        if self.leaving {
-            parts.push(
-                button(tr!("Keep Editing"))
-                    .plain()
-                    .on_press(send(EditorMessage::LeaveCanceled))
-                    .into(),
-            );
-            parts.push(
-                button(tr!("Discard Changes"))
-                    .danger()
-                    .on_press(send(EditorMessage::LeaveConfirmed))
-                    .into(),
-            );
-        }
-        if self.reload {
-            parts.push(
-                button(tr!("Reload"))
-                    .on_press(send(EditorMessage::Reload))
-                    .into(),
-            );
-        }
-        if self.save_anyway {
-            parts.push(
-                button(tr!("Save Anyway"))
-                    .on_press(send(EditorMessage::SaveAnyway))
-                    .into(),
-            );
-        }
+        // 要用户选的几个按钮从「保存」左边撑出来，选完收回去。
+        let asked = |asked: bool, answer: tondo_ui::Button<WindowsApp>, message| {
+            let answer = asked.then(|| answer.on_press(send(message)).into());
+            reveal(answer).gap(10.0)
+        };
+        let keep = button(tr!("Keep Editing")).plain();
+        let discard = button(tr!("Discard Changes")).danger();
+        let (reload, save_anyway) = (button(tr!("Reload")), button(tr!("Save Anyway")));
         let mut save = button(tr!("Save")).primary();
         if self.can_save {
             save = save.on_press(send(EditorMessage::Save));
         }
-        parts.push(save.into());
-        container(row(parts).gap(10.0).align(Align::Center))
+        let line = row![
+            status,
+            asked(self.leaving, keep, EditorMessage::LeaveCanceled),
+            asked(self.leaving, discard, EditorMessage::LeaveConfirmed),
+            asked(self.reload, reload, EditorMessage::Reload),
+            asked(self.save_anyway, save_anyway, EditorMessage::SaveAnyway),
+            space(10, 0),
+            save,
+        ];
+        container(line.align(Align::Center))
             .padding(Edges {
                 left: crate::tondo_windows::page::SHEET_INSET,
                 right: crate::tondo_windows::page::SHEET_INSET,

@@ -4,8 +4,8 @@ use bennu_preview::folder_looks::emblem_label;
 use bennu_theme::icons::IconSymbol;
 use file_core::{FolderEmblem, FolderStyleEdit, TagColor};
 use tondo_ui::{
-    button, chip, column, icon_button, progress, progress_ring, row, select, text, tooltip, wrap,
-    Align, Element, TextSize, Tone,
+    button, chip, column, icon_button, progress, progress_ring, reveal, row, select, text, tooltip,
+    wrap, Align, Element, TextSize, Tone,
 };
 
 use super::{Group, Heading, PropertiesSnapshot, Row};
@@ -129,7 +129,7 @@ fn row_view(each: &Row) -> Item {
             value,
             counting,
         } => value_row(label, value, *counting),
-        Row::Meter { label, value, used } => column![
+        Row::Meter { label, value, used } => Item::from(column![
             value_row(label, value, false),
             tondo_ui::container(progress(f64::from(*used)).width(tondo_ui::fill())).padding(
                 tondo_ui::Edges {
@@ -139,8 +139,8 @@ fn row_view(each: &Row) -> Item {
                     ..tondo_ui::Edges::ZERO
                 }
             ),
-        ]
-        .into(),
+        ])
+        .key(label),
         Row::Notice(note) => notice(note.clone()),
         Row::Label { title, note } => label_row(title.clone(), note.clone()),
         Row::Tags { note, editor } => {
@@ -210,27 +210,24 @@ fn row_view(each: &Row) -> Item {
 /// 左边名字，右边灰字的值：贴着右边，长了在剩下的宽度里折行；能选、能复制。比有控件的行矮：一串值读起来
 /// 不散。
 fn value_row(label: &str, value: &str, counting: bool) -> Item {
-    let mut line = vec![
-        text(label.to_owned()).into(),
-        tondo_ui::space(tondo_ui::fill(), 0).into(),
+    let counting = counting.then(|| progress_ring(None).size(14.0).into());
+    let words = row![
+        text(label.to_owned()),
+        tondo_ui::space(tondo_ui::fill(), 0),
         tondo_ui::paragraph(value.to_owned())
             .size(TextSize::Caption)
             .tone(Tone::Muted)
-            .width(tondo_ui::Length::Hug)
-            .into(),
+            .width(tondo_ui::Length::Hug),
     ];
-    if counting {
-        line.push(progress_ring(None).size(14.0).into());
-    }
-    row(line)
-        .gap(6.0)
+    let words = words.gap(6.0).align(Align::Center).width(tondo_ui::fill());
+    let line = row![words, reveal(counting).gap(6.0)]
         .align(Align::Center)
         .padding(tondo_ui::Edges::symmetric(
             VALUE_ROW_PADDING,
             crate::tondo_windows::page::ROW_INSET,
         ))
-        .width(tondo_ui::fill())
-        .into()
+        .width(tondo_ui::fill());
+    Item::from(line).key(label)
 }
 
 /// 读、写、执行：开着的是选中的样子；正在保存时都点不了，免得两次 chmod 交错。

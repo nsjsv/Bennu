@@ -45,6 +45,14 @@ impl<W> Comings<W> {
 
     /// 现在有的是 `now`，按这个先后；原来就在的用 `renew` 换上新的。没了的留在它前面那一个后面。返回有没有要动的。
     pub(super) fn turn_to(&mut self, now: Vec<(Key, W)>, renew: impl Fn(&mut W, W)) -> bool {
+        // 大多数时候还是那几个：不用一个个对。
+        let there = self.seats.iter().map(|seat| (seat.key, seat.leaving));
+        if there.eq(now.iter().map(|(key, _)| (*key, false))) {
+            for (seat, (_, what)) in self.seats.iter_mut().zip(now) {
+                renew(&mut seat.what, what);
+            }
+            return !self.is_settled();
+        }
         let before = std::mem::take(&mut self.seats);
         let mut previous = None;
         let mut leaving = Vec::new();

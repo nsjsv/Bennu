@@ -9,9 +9,9 @@ use bennu_localization::{format_duration, tr};
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::keyboard::KeyInput;
 use tondo_ui::{
-    choice_button, column, container, fill, fitted, gestures, hover_overlay, icon, icon_button,
-    layers, menu_item, paragraph, row, slider, space, swap, text, tooltip, video, Align, Element,
-    KeyAction, Length, TextSize, Tone,
+    choice_button, column, come_and_go, container, fill, fitted, gestures, hover_overlay, icon,
+    icon_button, layers, menu_item, paragraph, row, slider, space, swap, text, tooltip, video,
+    Align, Element, KeyAction, Length, TextSize, Tone,
 };
 
 use crate::audio_track_text::fact_line;
@@ -162,10 +162,9 @@ pub(crate) fn video_window<H: PreviewHost>(
         .background(Tone::Backstage)
         .width(fill())
         .height(fill());
-    let mut stack: Vec<Element<H>> = vec![screen.into()];
-    if playback.is_some_and(|playback| playback.info_visible) {
-        stack.push(info_card(video_info_rows(details)));
-    }
+    let informed = playback.is_some_and(|playback| playback.info_visible);
+    let info = informed.then(|| info_card(video_info_rows(details)));
+    let screen = layers(vec![screen.into(), come_and_go(info).into()]);
     let (position, duration) = progress_of(details, playback);
     let playing =
         playback.is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing);
@@ -177,7 +176,7 @@ pub(crate) fn video_window<H: PreviewHost>(
     // 全屏时（预览窗口全屏，或停靠栏的视频铺满主窗口）停 2 秒就连光标一起藏，窗口里照平常
     // 停一会儿收条。
     let fullscreen = engine.video_fullscreen.is_some();
-    let overlay = hover_overlay(layers(stack).width(fill()).height(fill()), bar)
+    let overlay = hover_overlay(screen.width(fill()).height(fill()), bar)
         .keep(keep)
         .hide_pointer(fullscreen)
         .resting(resting_progress(position, duration));

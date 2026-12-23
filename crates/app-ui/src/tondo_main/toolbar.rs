@@ -6,8 +6,9 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, icon, icon_button, menu_item, overflow_row,
-    picture_button, row, space, stretch, suggestions, text, text_input, tooltip, window_button,
-    Align, Corner, Edges, Element, MenuItem, Stretch, TextSize, Tone, WindowButton, Yields,
+    picture_button, row, space, stretch, suggestions, swap, text, text_input, tooltip,
+    window_button, Align, Corner, Edges, Element, MenuItem, Stretch, TextSize, Tone, WindowButton,
+    Yields,
 };
 
 use super::address::address;
@@ -86,12 +87,24 @@ pub(super) fn strip(
     slots: &[(Option<usize>, ToolbarItem)],
     row_items: &RowItems,
 ) -> Element<MainShell> {
+    let shown = match &shell.browser.toolbar_editing {
+        Some(editing) => {
+            // 一条栏最多两行，再加编辑时那条空行。
+            let strip = u8::try_from(at).expect("一条栏只有几行");
+            editing_strip(shell, editing, bar, strip, slots, row_items).key("摆")
+        }
+        None => items_strip(shell, slots, row_items).key("用"),
+    };
+    swap(shown).into()
+}
+
+/// 平时的一行：点得动的各项，放不下的收进「更多」。
+fn items_strip(
+    shell: &MainShell,
+    slots: &[(Option<usize>, ToolbarItem)],
+    row_items: &RowItems,
+) -> Element<MainShell> {
     let browser = &shell.browser;
-    if let Some(editing) = &browser.toolbar_editing {
-        // 一条栏最多两行，再加编辑时那条空行。
-        let strip = u8::try_from(at).expect("一条栏只有几行");
-        return editing_strip(shell, editing, bar, strip, slots, row_items);
-    }
     let items: Rc<[ToolbarItem]> = slots
         .iter()
         .enumerate()

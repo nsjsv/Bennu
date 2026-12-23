@@ -13,7 +13,7 @@ use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo_ui::{
-    column, container, context_menu, delayed, details, fill, grid, icon, row, swap, text, Align,
+    awaiting, column, container, context_menu, details, fill, grid, icon, row, swap, text, Align,
     Branch, Column, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
 };
 
@@ -49,27 +49,35 @@ pub(super) fn files(
     swap(Element::from(shown).key(in_columns)).flying().into()
 }
 
+/// 文件区里画的是哪一种：换了一种，旧的淡掉。
+#[derive(Clone, Copy, Hash)]
+enum Shown {
+    Failed,
+    Empty,
+    Entries,
+}
+
+/// 换了地方时旧的留着，读好了才淡掉；走进去的从右边挪过来，走出来的从左边。
 fn content(portal: window::Id, session: &PickerSession, under: f32) -> Element<PortalShell> {
     let searching = matches!(session.location(), PickerLocation::Search(_));
-    match session.listing() {
+    let (kind, shown) = match session.listing() {
         // 稍等才出现：瞬间读完就不闪。
-        DirectoryListing::Pending => delayed(
-            notice(vec![match searching {
+        DirectoryListing::Pending => {
+            let reading = notice(vec![match searching {
                 true => tr!("Searching..."),
                 false => tr!("Reading the folder..."),
-            }]),
-            WAITING_DELAY,
-        )
-        .into(),
-        DirectoryListing::Failed(details) => notice(vec![
-            match searching {
+            }]);
+            return awaiting(reading, WAITING_DELAY).into();
+        }
+        DirectoryListing::Failed(details) => {
+            let failed = match searching {
                 true => tr!("Search failed"),
                 false => tr!("Could not open this folder"),
-            },
-            details.clone(),
-        ]),
+            };
+            (Shown::Failed, notice(vec![failed, details.clone()]))
+        }
         DirectoryListing::Ready(_) if session.rows().is_empty() => {
-            notice(vec![session.empty_message()])
+            (Shown::Empty, notice(vec![session.empty_message()]))
         }
         DirectoryListing::Ready(_) => {
             let list = match session.view_mode() {
@@ -79,12 +87,23 @@ fn content(portal: window::Id, session: &PickerSession, under: f32) -> Element<P
                     return super::columns::columns(portal, session, under);
                 }
             };
-            // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。
-            let place = session.target_directory().map(std::path::Path::to_path_buf);
             let list = context_menu(list, super::editing::file_menu(portal));
-            Element::from(list).key(place)
+            (Shown::Entries, list.into())
         }
-    }
+    };
+    // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。分栏里换文件夹是各栏自己换。
+    let place = match session.view_mode() {
+        PickerViewMode::Columns => None,
+        PickerViewMode::List | PickerViewMode::Icons => session.location().directory(),
+    };
+    let outer = place
+        .into_iter()
+        .flat_map(|place| place.ancestors().skip(1));
+    let outer = outer.flat_map(|outer| {
+        let kinds = [Shown::Failed, Shown::Empty, Shown::Entries];
+        kinds.map(|kind| (kind, Some(outer)))
+    });
+    swap(shown.key((kind, place))).nested(outer).into()
 }
 
 /// 一行或几行灰字，放在文件区正中。

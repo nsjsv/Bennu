@@ -1,14 +1,14 @@
 //! 「关于」：程序图标、名字、版本，许可证，仓库链接、日志、复制排错信息；日志是它下面的二级页。
 
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{column, container, paragraph, text, Align, Edges, Element, TextSize, Tone};
+use tondo_ui::{column, container, paragraph, swap, text, Align, Edges, Element, TextSize, Tone};
 
 use super::chrome::page;
 use crate::app::FileBrowser;
 use crate::formatting::format_system_time;
 use crate::model::{ApplicationLogLevel, Message, SettingsSubpage};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{group, inset, link, notice, Choices, Note};
+use crate::tondo_windows::page::{dependent, group, inset, link, notice, setting, Choices, Note};
 
 /// 品牌名，不翻译。
 const APP_DISPLAY_NAME: &str = "Bennu";
@@ -100,7 +100,8 @@ impl AboutPage {
 /// 「日志」二级页：按级别筛的日志，每条一段。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LogsPage {
-    threshold: Choices<ApplicationLogLevel>,
+    level: ApplicationLogLevel,
+    levels: Choices<ApplicationLogLevel>,
     notices: Vec<Note>,
     /// 每条：时间 · 级别 · 来源，和内容。
     entries: Vec<(String, String)>,
@@ -131,7 +132,8 @@ impl LogsPage {
             notices.push(Note::Hint(tr!("No logs for this level.")));
         }
         Self {
-            threshold: Choices::new(
+            level: logs.threshold,
+            levels: Choices::new(
                 ApplicationLogLevel::ALL,
                 |level| level.label(),
                 &logs.threshold,
@@ -143,8 +145,9 @@ impl LogsPage {
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
         let mut rows: Vec<Element<WindowsApp>> = self.notices.iter().cloned().map(notice).collect();
-        rows.extend(self.entries.iter().map(|(metadata, message)| {
-            inset(
+        let entries = self.entries.iter().enumerate();
+        let entries = entries.map(|(index, (metadata, message))| {
+            let entry = inset(
                 column![
                     text(metadata.clone())
                         .size(TextSize::Caption)
@@ -158,17 +161,26 @@ impl LogsPage {
                     ..Edges::ZERO
                 })
                 .width(tondo_ui::fill()),
-            )
-        }));
+            );
+            match index {
+                0 => entry,
+                _ => dependent(entry),
+            }
+        });
+        if !self.entries.is_empty() {
+            // 两百条一条条来去又乱又重：换级别时整列一起淡过去。
+            let entries = Element::from(column(entries.collect()).gap(2.0)).key(self.level);
+            rows.push(Element::from(swap(entries)).key("日志"));
+        }
         page(
             app,
             vec![
                 group(
                     None,
-                    vec![crate::tondo_windows::page::setting(
+                    vec![setting(
                         tr!("Display level"),
                         None,
-                        self.threshold
+                        self.levels
                             .segmented(Message::ApplicationLogThresholdSelected),
                     )],
                 ),

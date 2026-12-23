@@ -2,7 +2,8 @@
 
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    container, fill, icon, item, row, rule, text, tooltip, Align, Edges, Element, TextSize, Tone,
+    container, fill, icon, item, reveal, row, rule, space, text, tooltip, Align, Edges, Element,
+    TextSize, Tone,
 };
 
 use super::toolbar::{strip, with_toolbar_menu};
@@ -72,16 +73,17 @@ pub(super) fn selection_summary(shell: &MainShell) -> Element<MainShell> {
         if !groups.is_empty() {
             groups.push(caption("|".to_owned()).into());
         }
+        // 选中了什么才写什么：从旁边撑出来，不选了收回去。
+        let selection = entry.selection;
+        let folders = selection.map_or(0, |selection| selection.directory_count);
+        let files = selection.map_or(0, |selection| selection.file_count);
+        let folders = (folders > 0).then(|| {
+            let folders = caption(folders.to_string());
+            let folders = row![symbol(IconSymbol::Folder), folders, space(0, 0)];
+            folders.gap(6.0).align(Align::Center).into()
+        });
+        let files = (files > 0).then(|| row![symbol(IconSymbol::File), space(6, 0)].into());
         let mut group: Vec<Element<MainShell>> = Vec::new();
-        if let Some(selection) = entry.selection {
-            if selection.directory_count > 0 {
-                group.push(symbol(IconSymbol::Folder).into());
-                group.push(caption(selection.directory_count.to_string()).into());
-            }
-            if selection.file_count > 0 {
-                group.push(symbol(IconSymbol::File).into());
-            }
-        }
         let total = entry
             .visible_files_total_size_bytes
             .map(format_file_size)
@@ -121,7 +123,9 @@ pub(super) fn selection_summary(shell: &MainShell) -> Element<MainShell> {
                 .into(),
             );
         }
-        groups.push(row(group).gap(6.0).align(Align::Center).into());
+        let sizes = row(group).gap(6.0).align(Align::Center);
+        let group = row![reveal(folders), reveal(files), sizes];
+        groups.push(group.align(Align::Center).into());
     }
     row(groups).gap(16.0).align(Align::Center).into()
 }

@@ -157,3 +157,55 @@ fn what_is_kept_while_waiting_makes_room_for_what_slides_in_above() {
     assert!(new < TOOLS);
     assert_eq!(old, TOOLS, "淡掉时停住");
 }
+
+/// 三个标签，每个看着一个文件夹（一层层的路径）；读着的是 `tab` 那个。
+struct Folders {
+    tab: usize,
+    path: Vec<&'static str>,
+}
+
+impl App for Folders {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let outer = (0..self.path.len()).map(|depth| self.path[..depth].to_vec());
+        let shown = Element::from(text(self.path.concat())).key(&self.path);
+        let folder = swap(shown).nested(outer);
+        swap(Element::from(folder).key(self.tab))
+            .in_row(self.tab)
+            .into()
+    }
+}
+
+/// 走进去、换到右边的标签从右边来，出来、换到左边的从左边来，不分先后的原地换；挪的时候一直往自己的地方走，不来回。
+#[test]
+fn what_lies_ahead_comes_from_the_right_and_what_lies_behind_from_the_left() {
+    let start = Folders {
+        tab: 1,
+        path: vec!["a", "b"],
+    };
+    let mut harness = Harness::new(start, 300, 60);
+    harness.settle();
+    let mut turns = |change: fn(&mut Folders)| {
+        harness.change(change);
+        harness.frame();
+        let at = |harness: &Harness<Folders>| {
+            harness.runtime.bounds_of::<Text>(MAIN_WINDOW)[0].x
+        };
+        let mut steps = vec![at(&harness)];
+        while harness.wants_frame() {
+            harness.frame();
+            steps.push(at(&harness));
+        }
+        assert!(
+            steps.windows(2).all(|pair| pair[1].abs() <= pair[0].abs()),
+            "{steps:?}"
+        );
+        assert_eq!(*steps.last().expect("画了几帧"), 0);
+        assert_eq!(harness.runtime.bounds_of::<Text>(MAIN_WINDOW).len(), 1);
+        steps[0].signum()
+    };
+    assert_eq!(turns(|app| app.path = vec!["a", "b", "c", "d"]), 1, "走进去");
+    assert_eq!(turns(|app| app.path = vec!["a", "b"]), -1, "走出来");
+    assert_eq!(turns(|app| app.path = vec!["a", "z"]), 0, "旁边的");
+    assert_eq!(turns(|app| app.tab = 2), 1, "右边的标签");
+    assert_eq!(turns(|app| app.tab = 0), -1, "左边的标签");
+}

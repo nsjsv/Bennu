@@ -43,6 +43,14 @@ impl<'a> BrowserPaneView<'a> {
         self.location.directory()
     }
 
+    /// 现在这个标签是标签条上的第几个。
+    pub(crate) fn active_tab_index(&self) -> usize {
+        self.tabs
+            .iter()
+            .position(|tab| tab.id == self.active_tab_id)
+            .expect("窗格的活动标签在它的标签里")
+    }
+
     /// 地址栏面包屑与路径补全依据的目录；回收站不是目录，没有。
     pub(crate) fn address_bar_directory(&self) -> Option<&'a Path> {
         let current_directory = self.current_directory()?;

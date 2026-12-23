@@ -14,7 +14,7 @@ use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, layers, list, menu_item,
-    progress_ring, row, see_through, space, swap, text, text_input, Align, Column, Corner,
+    progress_ring, row, see_through, space, swap, text, text_input, unfold, Align, Column, Corner,
     DropArea, Element, List, MenuItem, Selection, SortOrder, TextSize, Tone,
 };
 
@@ -30,7 +30,7 @@ use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserViewMode, FileDropTarget,
+    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode, FileDropTarget,
     ListColumnConfig, ListColumnKind, ListSelection, Message, SearchDirectoryScope,
     SearchFilterPick, SearchWorkspaceState,
 };
@@ -49,9 +49,56 @@ const SEARCHING_HINT_DELAY: Duration = Duration::from_millis(500);
 /// 改名框离这一行的边多远：焦点那一圈画在框外面，贴着边的话第一行的被列头裁掉。
 const RENAME_INSET: f32 = 3.0;
 
-/// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。空着时也是同一个列表，上面压一句为什么空着：
-/// 点得着、有右键菜单、放得进文件，和有东西时一样。
+/// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。换了地方时旧的淡掉，走进去的从右边挪过来、走出来的从
+/// 左边；新的马上就在底下，点得到。搜索的结果淡入。
 pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
+    let tab = shell.browser.pane_tab(pane);
+    let failed = tab.read_failure.is_some();
+    // 每个位置一份：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。分栏里换文件夹是各栏自己换。
+    let place = match tab.view_mode() {
+        BrowserViewMode::Columns if !failed => None,
+        BrowserViewMode::Columns | BrowserViewMode::List | BrowserViewMode::Icons => {
+            Some(tab.location.key())
+        }
+    };
+    let shown = match emptiness(&shell.browser, tab) {
+        // 第一批结果还没到：原来看着的（搜之前的文件夹、上一次的结果）先留着，不空一下。
+        Some(EmptyLocation::Waiting(hint)) => {
+            let waiting = column![progress_ring(None), text(hint).tone(Tone::Muted)]
+                .gap(12.0)
+                .align(Align::Center);
+            awaiting(centered(waiting), SEARCHING_HINT_DELAY)
+        }
+        Some(EmptyLocation::Message(_)) | None => {
+            let outer = tab.location.outer_keys().into_iter();
+            swap(location_area(shell, pane).key((place, failed)))
+                .nested(outer.map(|outer| (Some(outer), false)))
+        }
+    };
+    let shown = match tab.location.search() {
+        Some(_) => shown.fading_in(),
+        None => shown,
+    };
+    let notice = tab.location.administrator_directory();
+    let notice = notice.map(|directory| administrator_notice(shell, directory));
+    column![unfold(notice), shown]
+        .width(fill())
+        .height(fill())
+        .into()
+}
+
+/// 这个标签看着的地方一项都没有时写什么；读完了才算空，正在传进来的也算东西。
+fn emptiness(browser: &FileBrowser, tab: &BrowserTab) -> Option<EmptyLocation> {
+    let is_empty = tab.entries.is_empty()
+        && !tab.directory_collection_phase.is_discovering()
+        && (tab.location.directory())
+            .or(tab.location.administrator_directory())
+            .is_none_or(|folder| !browser.has_incoming(folder));
+    is_empty.then(|| empty_location(&tab.location))
+}
+
+/// 现在这个位置的条目。空着时也是同一个列表，上面压一句为什么空着：点得着、有右键菜单、放得进文件，和有东西时一样。
+fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let browser = &shell.browser;
     let tab = browser.pane_tab(pane);
     if let BrowserLocation::Network(place) = &tab.location {
@@ -69,7 +116,8 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
             detail_list(browser, pane).slides_under(room_under_rail(shell, pane))
         }
     };
-    let list = match tab.location.search() {
+    let searching = tab.location.search();
+    let list = match searching {
         Some(search) => list.from_top((search.session_id(), search.results_generation())),
         None => list,
     };
@@ -78,12 +126,6 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         .on_focus(pane_focused(pane))
         .shortcut_keys(bound_to_shortcut)
         .on_blank_double_click(blank_double_clicked(pane));
-    // 每个位置一个列表：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。
-    let place = (
-        tab.id,
-        std::mem::discriminant(&tab.location),
-        tab.location.directory().map(Path::to_path_buf),
-    );
     // 这里就是一个文件夹（真实的、以管理员身份看着的）时，空白处的菜单是它的。
     let (folder, target) = match &tab.location {
         BrowserLocation::Directory(directory) => (
@@ -98,20 +140,8 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         // 搜索结果不是放东西的地方。
         BrowserLocation::Search(_) | BrowserLocation::Network(_) => (None, None),
     };
-    // 读完了才算空；正在传进来的也算东西。
-    let is_empty = tab.entries.is_empty()
-        && !tab.directory_collection_phase.is_discovering()
-        && folder.is_none_or(|folder| !browser.has_incoming(folder));
-    let searching = tab.location.search();
-    let note: Element<MainShell> = match is_empty.then(|| empty_location(&tab.location)) {
-        // 第一批结果还没到：原来看着的（搜之前的文件夹、上一次的结果）先留着，不空一下。
-        Some(EmptyLocation::Waiting(hint)) => {
-            let waiting = column![progress_ring(None), text(hint).tone(Tone::Muted)]
-                .gap(12.0)
-                .align(Align::Center);
-            return Element::from(awaiting(centered(waiting), SEARCHING_HINT_DELAY)).key(tab.id);
-        }
-        Some(EmptyLocation::Message(message)) => empty_note(message, searching),
+    let note: Element<MainShell> = match emptiness(browser, tab) {
+        Some(empty) => empty_note(empty.into_text(), searching),
         None => space(0, 0).into(),
     };
     let area: Element<MainShell> = layers![list, swap(note).fading_in()]
@@ -119,28 +149,10 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
         .height(fill())
         .into();
     let area = with_file_menu(area, folder);
-    let area = match target {
+    match target {
         Some(target) => dropped_into(area, target).into(),
         None => area,
-    };
-    let area = area.key(place);
-    let area = match &tab.location {
-        BrowserLocation::Administrator(directory) => {
-            column![administrator_notice(shell, directory), area].into()
-        }
-        BrowserLocation::Search(_)
-        | BrowserLocation::Directory(_)
-        | BrowserLocation::Trash
-        | BrowserLocation::Network(_) => area,
-    };
-    // 进出搜索：旧的淡掉，结果淡入。文件夹之间照旧马上换，各标签各是各的。
-    let place = container(area).width(fill()).height(fill());
-    let shown = swap(Element::from(place).key(searching.map(SearchWorkspaceState::session_id)));
-    let shown = match searching {
-        Some(_) => shown.fading_in(),
-        None => shown,
-    };
-    Element::from(shown).key(tab.id)
+    }
 }
 
 /// 一项都没有时正中写的：为什么空着；没搜到的给两个下一步。

@@ -1,8 +1,10 @@
 //! 同一个地方换成另一样东西（地址栏的输入框换回一段段的路径，文件区从列表换成分栏，预览换了一个文件）：旧的盖在上面淡掉，
-//! 新的怎么来见 [`Arrival`]。换没换按内容的 key 认。新的还没读好时先交一个 [`awaiting`]：旧的留着，不空一下。
+//! 新的怎么来见 [`Arrival`]，分得出先后的（走进文件夹、换到右边的标签）还从那一边挪过来一点，见 [`Whereabouts`]。换没换
+//! 按内容的 key 认。新的还没读好时先交一个 [`awaiting`]：旧的留着，不空一下。
 //!
 //! 旧的应用已经不再描述，这里留着原来那棵子树，停在换走时的样子（[`LayoutCx::freeze`]），淡完从树里拿掉。
 
+use std::hash::Hash;
 use std::time::Duration;
 
 use tondo::{Spring, SpringParams};
@@ -10,12 +12,24 @@ use tondo::{Spring, SpringParams};
 use super::appear::{Appear, Appearance};
 use super::delayed::delayed;
 use super::morph::flight;
-use crate::element::{Element, Key};
+use crate::element::{hash_key, Element, Key};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, Slot, Status, Widget,
 };
+
+/// 新的从旁边多远挪过来（逻辑像素）。伸到外面的那一截落在两边的留白里，不裁。
+const DRIFT: f32 = 16.0;
+
+/// 内容在哪，和换走的那一样比出新的从哪边来。
+#[derive(Default)]
+struct Whereabouts {
+    /// 一层层套着的（文件夹）：外面各层的 key。
+    outer: Vec<Key>,
+    /// 一排里的（标签）：第几个。
+    index: usize,
+}
 
 /// 新的怎么来。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +47,7 @@ pub struct Swap<S: 'static> {
     incoming: Option<Element<S>>,
     frame: Frame,
     key: Option<Key>,
+    whereabouts: Whereabouts,
     arrival: Arrival,
     /// 交来的是「还没读好」（[`awaiting`]）：旧的再留这么久。
     patience: Option<Duration>,
@@ -43,7 +58,10 @@ pub struct Swap<S: 'static> {
     /// 现在这一个来了几成，旧的还剩几成。
     arriving: Appear,
     fading: Appear,
-    painted: (Appearance, Appearance),
+    /// 新的从哪边挪过来（1 是右边，-1 是左边），挪了几成。
+    side: f32,
+    drift: Appear,
+    painted: (Appearance, Appearance, Appearance),
     /// 飞着的走了几成，和它们同时到（[`flight`]）：到了以前新的都盖在上面，飞的不被自己那一栏裁掉。
     flight: Spring,
     /// 要框架过多久叫醒。
@@ -55,6 +73,7 @@ pub fn swap<S: 'static>(content: Element<S>) -> Swap<S> {
     Swap {
         frame: content.widget.frame(),
         key: content.key,
+        whereabouts: Whereabouts::default(),
         arrival: Arrival::AtOnce,
         patience: None,
         incoming: Some(content),
@@ -62,7 +81,13 @@ pub fn swap<S: 'static>(content: Element<S>) -> Swap<S> {
         held: false,
         arriving: Appear::shown(),
         fading: Appear::hidden(),
-        painted: (Appear::shown().look(), Appearance::HIDDEN),
+        side: 0.0,
+        drift: Appear::shown(),
+        painted: (
+            Appear::shown().look(),
+            Appearance::HIDDEN,
+            Appear::shown().look(),
+        ),
         flight: Spring::new(1.0, SpringParams::REARRANGE),
         wake: None,
     }
@@ -93,6 +118,31 @@ impl<S: 'static> Swap<S> {
         self
     }
 
+    /// 内容是一层层套着的，`outer` 是它外面各层的 key：走进去的从右边挪过来，走出来的从左边，不套着的原地换。
+    pub fn nested(mut self, outer: impl Iterator<Item: Hash>) -> Self {
+        self.whereabouts.outer = outer.map(|key| hash_key(&key)).collect();
+        self
+    }
+
+    /// 内容是横着一排里的第 `index` 个：换到后面的从右边挪过来，换到前面的从左边。
+    pub fn in_row(mut self, index: usize) -> Self {
+        self.whereabouts.index = index;
+        self
+    }
+
+    /// 换到 `key`（在 `to`）时新的从哪边来：1 是右边，-1 是左边，0 是原地换。
+    fn side_of(&self, key: Option<Key>, to: &Whereabouts) -> f32 {
+        let from = &self.whereabouts;
+        let inside = |outer: &[Key], key: Option<Key>| key.is_some_and(|key| outer.contains(&key));
+        if inside(&to.outer, self.key) || to.index > from.index {
+            1.0
+        } else if inside(&from.outer, key) || to.index < from.index {
+            -1.0
+        } else {
+            0.0
+        }
+    }
+
     fn arrival_of(arrival: Arrival) -> Appear {
         match arrival {
             Arrival::AtOnce | Arrival::Flying => Appear::shown(),
@@ -102,6 +152,10 @@ impl<S: 'static> Swap<S> {
                 arriving
             }
         }
+    }
+
+    fn look(&self) -> (Appearance, Appearance, Appearance) {
+        (self.arriving.look(), self.fading.look(), self.drift.look())
     }
 
     /// 新描述还是现在这一样、也没有正在淡掉的：照常就地更新就行。
@@ -125,6 +179,10 @@ impl<S: 'static> Swap<S> {
             self.fading = std::mem::replace(&mut self.arriving, Appear::shown());
         }
         self.arriving = Self::arrival_of(self.arrival);
+        if self.side != 0.0 {
+            self.drift = Appear::hidden();
+            self.drift.come();
+        }
         if self.arrival == Arrival::Flying {
             self.flight = flight();
         }
@@ -133,7 +191,7 @@ impl<S: 'static> Swap<S> {
         if !self.held {
             self.fading.leave();
         }
-        self.painted = (self.arriving.look(), self.fading.look());
+        self.painted = self.look();
         cx.animate();
     }
 }
@@ -149,6 +207,10 @@ impl<S: 'static> Widget<S> for Swap<S> {
         let change = Change::layout_if(&self.frame, &incoming.frame);
         self.frame = incoming.frame;
         self.arrival = incoming.arrival;
+        if incoming.key != self.key {
+            self.side = self.side_of(incoming.key, &incoming.whereabouts);
+        }
+        self.whereabouts = incoming.whereabouts;
         self.patience = incoming.patience;
         self.incoming = incoming.incoming;
         match self.in_place(incoming.key) {
@@ -196,8 +258,9 @@ impl<S: 'static> Widget<S> for Swap<S> {
         let current = cx.children()[0];
         let flies = swapped && self.arrival == Arrival::Flying;
         let size = cx.restyling(flies, |cx| cx.measure(current, constraints));
-        cx.place(current, 0.0, 0.0);
-        let (arriving, fading) = self.painted;
+        let (arriving, fading, drift) = self.painted;
+        let from = self.side * DRIFT * cx.scale();
+        cx.place(current, drift.offset(from) as f32, 0.0);
         cx.fade(current, arriving.opacity());
         if let Some(leaving) = self.leaving {
             if swapped {
@@ -233,10 +296,11 @@ impl<S: 'static> Widget<S> for Swap<S> {
         let was_flying = !self.flight.is_settled();
         self.arriving.step(seconds);
         self.fading.step(seconds);
+        self.drift.step(seconds);
         self.flight.step(seconds);
         let flying = !self.flight.is_settled();
         let fading = !self.fading.is_settled();
-        let look = (self.arriving.look(), self.fading.look());
+        let look = self.look();
         // 停下的那一帧一定重排一次：淡完的旧的拿掉，飞到了的新的回到自己垫底。
         let change = match (was_running && !fading) || (was_flying && !flying) {
             true => Change::LAYOUT,
@@ -245,7 +309,10 @@ impl<S: 'static> Widget<S> for Swap<S> {
         self.painted = look;
         Animation {
             change,
-            running: fading || flying || !self.arriving.is_settled(),
+            running: fading
+                || flying
+                || !self.arriving.is_settled()
+                || !self.drift.is_settled(),
             wake: self.wake.take(),
             ..Animation::IDLE
         }

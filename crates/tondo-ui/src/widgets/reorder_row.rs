@@ -48,7 +48,7 @@ pub enum Pull {
 pub struct ReorderRow<S: 'static> {
     /// 新描述带来的各个和它们的 key，交给树以后就空了。
     tabs: Vec<(Key, Element<S>)>,
-    comings: Comings,
+    comings: Comings<()>,
     gap: f32,
     frame: Frame,
     on_select: Option<IndexAction<S>>,
@@ -77,7 +77,7 @@ pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRow<S> {
     };
     let tabs: Vec<(Key, Element<S>)> = tabs.into_iter().enumerate().map(keyed).collect();
     ReorderRow {
-        comings: Comings::here(tabs.iter().map(|(key, _)| *key)),
+        comings: Comings::here(tabs.iter().map(|(key, _)| (*key, ()))),
         tabs,
         gap: 0.0,
         frame: Frame {
@@ -157,9 +157,9 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         self.on_middle_press = incoming.on_middle_press;
         self.on_move = incoming.on_move;
         self.on_pull = incoming.on_pull;
-        let keys: Vec<Key> = incoming.tabs.iter().map(|(key, _)| *key).collect();
+        let keys = incoming.tabs.iter().map(|(key, _)| (*key, ())).collect();
         self.tabs = incoming.tabs;
-        match self.comings.turn_to(&keys) {
+        match self.comings.turn_to(keys, |(), ()| {}) {
             true => Change::LAYOUT | Change::ANIMATE,
             // 换了先后、换了选着的：按新的一份重排。
             false => Change::LAYOUT,

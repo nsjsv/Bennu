@@ -227,6 +227,8 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
 
 /// 一个窗格：它的标签条（有两个以上标签时），在回收站里读出问题时一条提醒（空着也有），下面是它的文件区。
 fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
+    let view = shell.browser.pane_view(pane);
+    let tab_index = view.expect("画的窗格都是现在有的").active_tab_index();
     let tab = shell.browser.pane_tab(pane);
     let in_trash = tab.location == BrowserLocation::Trash;
     let notice = in_trash.then(|| trash_notice(shell)).flatten();
@@ -249,16 +251,16 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let bar = tab.open_search().map(|search| {
         // 还没搜：下面是这个文件夹的文件，不是结果。
         let results = tab.location.search().map_or(0, |_| tab.entries.len());
-        container(search_bar(shell, search, results))
+        let bar = container(search_bar(shell, search, results))
             .padding(Edges {
                 left: CONTENT_INSET,
                 right: CONTENT_INSET,
                 ..Edges::ZERO
             })
-            .width(fill())
-            .into()
+            .width(fill());
+        Element::from(bar).key(tab.id)
     });
-    parts.push(Element::from(unfold(bar)).key(("筛选条", tab.id)));
+    parts.push(unfold(bar).into());
     let files = container(files::files(shell, pane))
         .padding(Edges {
             left: CONTENT_INSET,
@@ -270,7 +272,9 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     // 分栏和列表、图标是两种控件，整块换；列表和图标之间由列表自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
     let view_mode = tab.view_mode();
     let files = Element::from(files).key(view_mode == BrowserViewMode::Columns);
-    let files = swap(files).flying();
+    // 换到别的标签：旧的淡掉，新的从它在标签条上的那一边挪过来。
+    let files = Element::from(swap(files).flying()).key(tab.id);
+    let files = swap(files).in_row(tab_index);
     // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；只在文件区上，
     // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
     let region = match view_mode {

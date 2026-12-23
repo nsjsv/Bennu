@@ -94,17 +94,13 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         };
         tab.key(tab_id)
     });
-    let selected = pane
-        .tabs
-        .iter()
-        .position(|tab| tab.id == pane.active_tab_id);
     // 松手时按画这一回的顺序认是哪两个：状态机按 id 挪，这期间关掉了的不挪。
     let ids: Rc<[usize]> = pane.tabs.iter().map(|tab| tab.id).collect();
     let (chosen, closed, pulled, moved) = (Rc::clone(&ids), Rc::clone(&ids), Rc::clone(&ids), ids);
     let tabs = reorder_row(tabs.collect())
         .gap(4.0)
         .least(TAB_LEAST)
-        .selected(selected)
+        .selected(Some(pane.active_tab_index()))
         // 按下就换过去，拖着排由标签条自己认，状态机不留着拖动。
         .on_select(move |shell: &mut MainShell, index| {
             shell.dispatch(Message::TabChosen(pane_id, chosen[index]));

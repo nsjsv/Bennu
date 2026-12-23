@@ -48,6 +48,22 @@ impl BrowserLocation {
         }
     }
 
+    /// 外面各层（上一级、再上一级……）的身份。
+    pub(crate) fn outer_keys(&self) -> Vec<LocationKey> {
+        let above = |directory: &Path, key: fn(PathBuf) -> LocationKey| {
+            let outer = directory.ancestors().skip(1);
+            outer.map(|outer| key(outer.to_path_buf())).collect()
+        };
+        match self {
+            Self::Directory(directory) => above(directory, LocationKey::Directory),
+            Self::Administrator(directory) => above(directory, LocationKey::Administrator),
+            Self::Network(place) if !place.is_whole_network() => {
+                vec![LocationKey::Network(NetworkNeighborhood::whole_network())]
+            }
+            Self::Network(_) | Self::Trash | Self::Search(_) => Vec::new(),
+        }
+    }
+
     pub(crate) fn network_neighborhood(&self) -> Option<&NetworkNeighborhood> {
         match self {
             Self::Network(place) => Some(place),

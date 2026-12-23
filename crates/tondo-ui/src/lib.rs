@@ -34,6 +34,8 @@ mod widgets {
     pub mod delayed;
     pub mod dialog;
     pub mod dock;
+    mod dock_cell;
+    mod dock_cells;
     pub mod dots;
     pub mod drop_area;
     pub mod edit_menu;

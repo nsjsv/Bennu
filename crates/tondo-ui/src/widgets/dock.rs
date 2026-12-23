@@ -4,36 +4,29 @@
 //! 面板时才有头（名字、拖的地方、×），不能时直接是内容。
 //!
 //! 各格多高：先各给头加最小内容那么高，剩下的按份额分；栏矮得连最小的都放不下时平分。拖缝报的是上面那格在
-//! 两格剩下的高里占几成，所以指针走多少缝就走多少，应用存下来就是两格的份额比。
+//! 两格剩下的高里占几成，所以指针走多少缝就走多少，应用存下来就是两格的份额比。开关一格、把面板拖成另一格时格子撑开、
+//! 收起（[`super::dock_cells`]）；换标签时旧的淡掉，新的从它在标签条上的那一边挪过来。
 
 use std::hash::Hash;
 use std::rc::Rc;
 
-use tondo::{accesskit, Axis, FontWeight, Painter, PointerButton, PointerShape, Rect, TextLine};
+use tondo::{Axis, Painter, PointerButton, Rect};
 
+use super::dock_cell::{head_rects, DockCell, DockTab, Look, HEADER};
+use super::dock_cells::{Cell, Cells, Placed, Room};
 use super::list::glow::paint_drop_target;
-use super::press::{hand, Pressable};
 use super::reorder::DRAG_THRESHOLD;
+use super::sliding::{sliding, Shows};
 use super::split::{grip, grip_thickness, ResizeAction};
-use super::tag::{mark, MARK_WIDTH};
+use super::swap::swap;
+use super::tag::mark;
 use crate::element::Element;
-use crate::glow::Spot;
-use crate::theme::Theme;
 use crate::units::{fill, Constraints, Extent, Frame};
 use crate::widget::{
-    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Slot, Status, Widget,
 };
 
 /// 尺寸（逻辑像素）。
-const HEADER: f32 = 32.0;
-/// 标签条两头、标签之间、标签上下留多少。
-const STRIP_INSET: f32 = 4.0;
-const TAB_GAP: f32 = 4.0;
-const TAB_INSET_Y: f32 = 3.0;
-/// 只有一个面板时名字离左边多远。
-const TITLE_INSET: f32 = 12.0;
-/// × 离头的右边多远。
-const MARK_INSET: f32 = 2.0;
 /// 每格内容至少这么高：份额和拖缝都不会把一格压得更矮。
 const MIN_CONTENT: f32 = 80.0;
 /// 格间的线多粗。
@@ -59,23 +52,6 @@ type Moves<S, T> = Rc<dyn Fn(&S, T, DockDrop) -> bool>;
 type MoveAction<S, T> = Rc<dyn Fn(&mut S, T, DockDrop)>;
 type SplitAction<S> = Rc<dyn Fn(&mut S, usize, f32)>;
 
-/// 一格：叠在里面的面板（名字、应用认的值）、正显示的那个、份额。
-#[derive(Clone, PartialEq)]
-struct Cell<T> {
-    tabs: Vec<(String, T)>,
-    active: T,
-    portion: f32,
-}
-
-/// 一格排在哪（物理像素，离栏的顶多远）、头多高、至少多高。
-#[derive(Clone, Copy, Debug)]
-struct Placed {
-    top: f32,
-    height: f32,
-    header: f32,
-    least: f32,
-}
-
 /// 按住的面板头。
 #[derive(Clone, Copy, Debug)]
 struct Grab<T> {
@@ -88,6 +64,8 @@ struct Grab<T> {
 
 pub struct Dock<S: 'static, T: 'static> {
     cells: Vec<Cell<T>>,
+    /// 树上的各格，连正在收起的；放进树里以后才有。
+    stands: Option<Cells<T>>,
     /// 新描述带来的各格内容，交给树以后就空了。
     contents: Vec<Element<S>>,
     on_select: Option<PanelAction<S, T>>,
@@ -95,8 +73,9 @@ pub struct Dock<S: 'static, T: 'static> {
     moves: Option<(Moves<S, T>, MoveAction<S, T>)>,
     on_resize: Option<SplitAction<S>>,
     on_resized: Option<SplitAction<S>>,
-    /// 上次排版各格在哪、按的缩放。
+    /// 上次排版各格在哪（不算正在收起的）、各道缝的顶、按的缩放。
     placed: Vec<Placed>,
+    seams: Vec<f32>,
     scale: f32,
     /// 上次排版各面板的头在哪（物理像素，离栏的左上角多远）。
     heads: Vec<(Rect, T)>,
@@ -109,6 +88,7 @@ pub struct Dock<S: 'static, T: 'static> {
 pub fn dock<S: 'static, T: Copy + PartialEq + Hash + 'static>() -> Dock<S, T> {
     Dock {
         cells: Vec::new(),
+        stands: None,
         contents: Vec::new(),
         on_select: None,
         on_close: None,
@@ -116,6 +96,7 @@ pub fn dock<S: 'static, T: Copy + PartialEq + Hash + 'static>() -> Dock<S, T> {
         on_resize: None,
         on_resized: None,
         placed: Vec::new(),
+        seams: Vec::new(),
         scale: 1.0,
         heads: Vec::new(),
         grab: None,
@@ -217,43 +198,34 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
         })
     }
 
-    /// 各格的顶和高：先各给最小的，剩下的按份额分；剩的不够时平分。边一律取整，挨着的格子之间不漏缝。
-    fn place_cells(&self, height: f32, header: f32, least_content: f32, seam: f32) -> Vec<Placed> {
-        let count = self.cells.len();
-        let headers: Vec<f32> = self
-            .cells
-            .iter()
-            .map(|cell| match self.headed(cell) {
-                true => header,
-                false => 0.0,
-            })
-            .collect();
-        let available = height - seam * (count - 1) as f32;
-        let least: f32 = headers.iter().map(|header| header + least_content).sum();
-        let spare = available - least;
-        let portions: f32 = self.cells.iter().map(|cell| cell.portion).sum();
-        let mut edge = 0.0;
-        let mut top = 0.0;
-        self.cells
-            .iter()
-            .zip(headers)
-            .map(|(cell, header)| {
-                edge += match spare > 0.0 {
-                    true => header + least_content + spare * cell.portion / portions,
-                    false => available / count as f32,
-                };
-                let bottom = edge.round();
-                let placed = Placed {
-                    top,
-                    height: bottom - top,
-                    header,
-                    least: header + least_content,
-                };
-                top = bottom + seam;
-                edge += seam;
-                placed
-            })
-            .collect()
+    /// 描述里的各格和它们有没有头。
+    fn described(&self) -> Vec<(Cell<T>, bool)> {
+        let headed = |cell: &Cell<T>| (cell.clone(), self.headed(cell));
+        self.cells.iter().map(headed).collect()
+    }
+
+    /// 一格：显示着的面板 `content`，上面是各面板的头。
+    fn cell_element(&self, cell: &Cell<T>, headed: bool, content: Element<S>) -> Element<S> {
+        let active = cell.tabs.iter().position(|(_, panel)| *panel == cell.active);
+        let active = active.expect("显示着的是叠在里面的一个");
+        let content = swap(content.key(cell.active)).in_row(active);
+        let mut children = vec![content.into()];
+        for (label, panel) in cell.tabs.iter().filter(|_| headed) {
+            let look = match cell.tabs.len() {
+                1 => Look::Title,
+                _ => Look::Tab {
+                    active: *panel == cell.active,
+                },
+            };
+            let close = self.on_close.clone().map(|close| {
+                let panel = *panel;
+                mark(label.clone(), Rc::new(move |app: &mut S| close(app, panel)))
+            });
+            let head = DockTab::new(label.clone(), look, close.is_some());
+            let head = Element::with_children(head, close.into_iter().collect());
+            children.push(head.key(panel));
+        }
+        Element::with_children(DockCell, children)
     }
 
     /// 第 `upper` 格下面的缝，按上次排好的两格：两格剩下的高（逻辑像素）里上面那格占几成就是拖着报的。剩下的是
@@ -328,7 +300,8 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
 }
 
 impl<S: 'static, T: Copy + PartialEq + Hash + 'static> From<Dock<S, T>> for Element<S> {
-    fn from(dock: Dock<S, T>) -> Self {
+    fn from(mut dock: Dock<S, T>) -> Self {
+        dock.stands = Some(Cells::here(dock.described()));
         Element::new(dock)
     }
 }
@@ -343,7 +316,7 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
                 dock.moves.is_some(),
             )
         };
-        let change = Change::layout_if(&shape(self), &shape(&incoming));
+        let mut change = Change::layout_if(&shape(self), &shape(&incoming));
         self.cells = incoming.cells;
         self.contents = incoming.contents;
         self.on_select = incoming.on_select;
@@ -351,12 +324,13 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
         self.moves = incoming.moves;
         self.on_resize = incoming.on_resize;
         self.on_resized = incoming.on_resized;
+        let described = self.described();
+        if self.stands_mut().turn_to(described) {
+            change |= Change::ANIMATE;
+        }
         // 拖着的面板被应用拿走了（快捷键关掉）：这次拖就不算了。
         if let Some(grab) = self.grab {
-            let present = self
-                .cells
-                .iter()
-                .any(|cell| cell.tabs.iter().any(|(_, panel)| *panel == grab.panel));
+            let present = self.cells.iter().any(|cell| cell.holds(&grab.panel));
             if !present {
                 self.grab = None;
                 self.drop = None;
@@ -366,36 +340,18 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
-        let contents = std::mem::take(&mut self.contents);
-        let mut children: Vec<Element<S>> = contents
-            .into_iter()
-            .zip(&self.cells)
-            .map(|(content, cell)| content.key((0u8, cell.active)))
-            .collect();
-        for cell in self.cells.iter().filter(|cell| self.headed(cell)) {
-            for (label, panel) in &cell.tabs {
-                let look = match cell.tabs.len() {
-                    1 => Look::Title,
-                    _ => Look::Tab {
-                        active: *panel == cell.active,
-                    },
-                };
-                let close = self.on_close.clone().map(|close| {
-                    let panel = *panel;
-                    mark(label.clone(), Rc::new(move |app: &mut S| close(app, panel)))
+        let mut contents = std::mem::take(&mut self.contents).into_iter();
+        let stands = self.stands.as_ref().expect("进了树就有");
+        let mut children: Vec<Element<S>> = stands
+            .seats()
+            .map(|(key, stand)| {
+                let cell = stand.map(|stand| {
+                    let content = contents.next().expect("每格一份内容");
+                    self.cell_element(&stand.cell, stand.headed, content)
                 });
-                let head = DockTab {
-                    label: label.clone(),
-                    look,
-                    closable: close.is_some(),
-                    shaped: None,
-                    pressable: Pressable::new(),
-                };
-                children.push(
-                    Element::with_children(head, close.into_iter().collect()).key((1u8, *panel)),
-                );
-            }
-        }
+                Element::from(sliding(Axis::Vertical, Shows::Head, cell)).key(key)
+            })
+            .collect();
         // 缝按上次排好的各格多高给：格子没变时不重排，给空的就拖不动了。多了少了一格时会重排，排版时换成新的。
         let laid = self.placed.len() == self.cells.len();
         for upper in 1..self.cells.len() {
@@ -421,44 +377,46 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
         let own = constraints.inside(self.frame(), scale).max;
         let width = own.width;
         let seam = seam_px(scale);
-        self.scale = scale;
-        self.placed = self.place_cells(
-            own.height,
-            cx.px(HEADER).round(),
-            cx.px(MIN_CONTENT).round(),
+        let room = Room {
+            height: own.height,
+            header: cx.px(HEADER).round(),
+            least_content: cx.px(MIN_CONTENT).round(),
             seam,
-        );
-        let children = cx.children();
-        let count = self.cells.len();
-        let heads: usize = self
-            .cells
-            .iter()
-            .filter(|cell| self.headed(cell))
-            .map(|cell| cell.tabs.len())
-            .sum();
-        let (contents, rest) = children.split_at(count);
-        let (head_nodes, rest) = rest.split_at(heads);
-        let (grips, hint) = rest.split_at(count - 1);
-        for (node, cell) in contents.iter().zip(&self.placed) {
-            cx.measure(*node, Constraints::tight(width, cell.height - cell.header));
-            cx.place(*node, 0.0, cell.top + cell.header);
+        };
+        self.scale = scale;
+        let mut children = cx.children();
+        // 后面是各道缝和落点，一共和格子一样多。
+        let rest = children.split_off(children.len() - self.cells.len());
+        if let Some(kept) = self.stands_mut().drop_gone() {
+            children = kept.into_iter().map(|index| children[index]).collect();
+            let kept = children.iter().chain(&rest);
+            cx.set_children(kept.copied().map(Slot::Keep).collect());
         }
+        let (grips, hint) = rest.split_at(self.cells.len() - 1);
+        let stands = self.stands.as_ref().expect("进了树就有");
+        let placed = stands.placed(room);
+        let tops = placed.iter().skip(1).map(|(cell, _)| cell.top);
+        self.seams = tops.map(|top| top - seam).collect();
+        self.placed.clear();
         self.heads.clear();
-        let mut nodes = head_nodes.iter();
-        for (cell, placed) in self.cells.iter().zip(&self.placed) {
-            if placed.header == 0.0 {
+        let cells = children.iter().zip(placed).zip(stands.seats());
+        for ((node, (cell, whole)), (_, stand)) in cells {
+            let slot = Constraints {
+                min: Extent::new(width, cell.height),
+                max: Extent::new(width, whole),
+            };
+            cx.measure(*node, slot);
+            cx.place(*node, 0.0, cell.top);
+            let Some(stand) = stand else {
                 continue;
-            }
-            let rects = head_rects(cell.tabs.len(), width, placed, scale);
-            for (rect, (_, panel)) in rects.into_iter().zip(&cell.tabs) {
-                let node = *nodes.next().expect("每个有头的面板一个头");
-                cx.measure(
-                    node,
-                    Constraints::tight(rect.width as f32, rect.height as f32),
-                );
-                cx.place(node, rect.x as f32, rect.y as f32);
-                self.heads.push((rect, *panel));
-            }
+            };
+            self.placed.push(cell);
+            let tabs = stand.cell.tabs.iter().filter(|_| stand.headed);
+            let rects = head_rects(stand.cell.tabs.len(), width, cell.header, scale);
+            self.heads.extend(tabs.zip(rects).map(|((_, panel), rect)| {
+                let rect = Rect::new(rect.x, rect.y + cell.top as i32, rect.width, rect.height);
+                (rect, *panel)
+            }));
         }
         let thickness = grip_thickness(seam, scale);
         for (upper, node) in grips.iter().enumerate() {
@@ -484,8 +442,8 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let seam = seam_px(cx.scale) as i32;
         let color = cx.theme.palette.outline;
-        for cell in self.placed.iter().skip(1) {
-            let y = cx.bounds.y + cell.top as i32 - seam;
+        for top in &self.seams {
+            let y = cx.bounds.y + *top as i32;
             painter.fill_rect(Rect::new(cx.bounds.x, y, cx.bounds.width, seam), color);
         }
     }
@@ -556,9 +514,26 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
             _ => Status::Ignored,
         }
     }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let stands = self.stands_mut();
+        let change = match stands.step(seconds) {
+            true => Change::LAYOUT | Change::PAINT,
+            false => Change::NONE,
+        };
+        Animation {
+            change,
+            running: !stands.is_settled(),
+            ..Animation::IDLE
+        }
+    }
 }
 
 impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
+    fn stands_mut(&mut self) -> &mut Cells<T> {
+        self.stands.as_mut().expect("进了树就有")
+    }
+
     fn select(&self, panel: T, cx: &mut EventCx<'_, S>) {
         if let Some(action) = self.on_select.clone() {
             cx.update(move |app| action(app, panel));
@@ -569,171 +544,6 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
 /// 格间的线多粗（物理像素）：再小的缩放也有一像素。
 fn seam_px(scale: f32) -> f32 {
     (SEAM * scale).round().max(1.0)
-}
-
-/// 一格头上各面板的头在哪（物理像素，离栏的左上角多远）：只有一个是整条；几个是一排等宽的标签，两头、中间、上下
-/// 留一点。
-fn head_rects(count: usize, width: f32, cell: &Placed, scale: f32) -> Vec<Rect> {
-    if count == 1 {
-        return vec![Rect::new(
-            0,
-            cell.top as i32,
-            width as i32,
-            cell.header as i32,
-        )];
-    }
-    let px = |logical: f32| (logical * scale).round();
-    let (inset, gap, inset_y) = (px(STRIP_INSET), px(TAB_GAP), px(TAB_INSET_Y));
-    let each = (width - 2.0 * inset - gap * (count - 1) as f32) / count as f32;
-    let (top, height) = (cell.top + inset_y, cell.header - 2.0 * inset_y);
-    (0..count)
-        .map(|index| {
-            let left = (inset + (each + gap) * index as f32).round();
-            let right = (inset + (each + gap) * index as f32 + each).round();
-            Rect::new(
-                left as i32,
-                top as i32,
-                (right - left) as i32,
-                height as i32,
-            )
-        })
-        .collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Look {
-    /// 一格只有这一个面板：头是一整条，名字靠左。
-    Title,
-    /// 叠着的几个之一：显示着的那个是凸起的一块。
-    Tab { active: bool },
-}
-
-/// 一个面板的头：名字、能关时后面的 ×（子控件）。按下交给栏（点了换过去、拖着换地方）。
-struct DockTab {
-    label: String,
-    look: Look,
-    /// 后面有 ×：名字让出那一头。
-    closable: bool,
-    /// 排好的名字和排的字号（物理像素）。
-    shaped: Option<(f32, TextLine)>,
-    /// 没显示的标签悬停时的淡底（浮层里自己画）。
-    pressable: Pressable,
-}
-
-impl DockTab {
-    /// 名字的字重：只有一个面板时是小标题的样子。
-    fn weight(&self) -> FontWeight {
-        match self.look {
-            Look::Title => FontWeight::Semibold,
-            Look::Tab { .. } => FontWeight::Medium,
-        }
-    }
-}
-
-impl<S: 'static> Widget<S> for DockTab {
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: DockTab = newer(newer_widget);
-        let mut change = Change::paint_if(&self.look, &incoming.look);
-        if self.look != incoming.look {
-            change |= Change::ACCESS;
-        }
-        if self.label != incoming.label || self.weight() != incoming.weight() {
-            self.shaped = None;
-            change |= Change::LAYOUT | Change::PAINT | Change::ACCESS;
-        }
-        change |= Change::paint_if(&self.closable, &incoming.closable);
-        self.label = incoming.label;
-        self.look = incoming.look;
-        self.closable = incoming.closable;
-        change
-    }
-
-    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        let size = cx.font_px(cx.theme().text.caption);
-        if self.shaped.as_ref().is_none_or(|(at, _)| *at != size) {
-            let line = cx.text().line(&self.label, size, self.weight());
-            self.shaped = Some((size, line));
-        }
-        let own = constraints.max;
-        if let Some(&close) = cx.children().first() {
-            let width = cx.px(MARK_WIDTH).round();
-            cx.measure(close, Constraints::tight(width, own.height));
-            cx.place(close, own.width - width - cx.px(MARK_INSET).round(), 0.0);
-        }
-        own
-    }
-
-    fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
-        match self.look {
-            Look::Tab { active: false } => Some(Spot::filling(bounds, theme.radius.control, scale)),
-            Look::Tab { active: true } | Look::Title => None,
-        }
-    }
-
-    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let (bounds, palette) = (cx.bounds, &cx.theme.palette);
-        let radius = cx.px(cx.theme.radius.control);
-        let hover = self.pressable.hover_amount();
-        let color = match self.look {
-            Look::Tab { active: true } => {
-                painter.fill_rounded_rect(bounds, radius, palette.high);
-                palette.text
-            }
-            Look::Tab { active: false } => {
-                if hover > 0.0 && !cx.glow_covers_hover() {
-                    painter.fill_rounded_rect(bounds, radius, palette.state_layer(0.07 * hover));
-                }
-                palette.muted.mix(palette.text, hover)
-            }
-            Look::Title => palette.muted,
-        };
-        let Some((_, line)) = &self.shaped else {
-            return;
-        };
-        // × 占着右边那一头，名字在剩下的地方里。
-        let reserved = match self.closable {
-            true => cx.px(MARK_WIDTH + MARK_INSET).round() as i32,
-            false => 0,
-        };
-        let room = bounds.width - reserved;
-        let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
-        match self.look {
-            Look::Title => {
-                let x = bounds.x + cx.px(TITLE_INSET).round() as i32;
-                line.draw_fitted(painter, cx.text, x, y, room - (x - bounds.x), color);
-            }
-            Look::Tab { .. } => {
-                let fitted = (line.width().ceil() as i32).min(room);
-                let x = bounds.x + (room - fitted) / 2;
-                line.draw_fitted(painter, cx.text, x, y, fitted, color);
-            }
-        }
-    }
-
-    fn event(&mut self, event: &Event, _cx: &mut EventCx<'_, S>) -> Status {
-        if let Event::Hovered(inside) = event {
-            self.pressable.hover(*inside);
-        }
-        Status::Ignored
-    }
-
-    /// 只有一个面板时它是小标题，点了没有别的可换。
-    fn pointer_shape(&self) -> PointerShape {
-        hand(matches!(self.look, Look::Tab { .. }))
-    }
-
-    fn animate(&mut self, seconds: f64) -> Animation {
-        self.pressable.animate(seconds)
-    }
-
-    fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<accesskit::Node> {
-        let mut node = accesskit::Node::new(accesskit::Role::Tab);
-        node.set_label(self.label.as_str());
-        if let Look::Tab { active } = self.look {
-            node.set_selected(active);
-        }
-        Some(node)
-    }
 }
 
 /// 拖着时落点亮在哪：叠进去的那一格是强调色的淡底加一圈边，另起一格是缝上一道强调色的线。

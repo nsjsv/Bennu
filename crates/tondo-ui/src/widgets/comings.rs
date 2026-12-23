@@ -5,14 +5,16 @@ use tondo::{Spring, SpringParams};
 
 use crate::element::Key;
 
-pub(super) struct Seat {
+/// 一个位子；`what` 是控件跟着它记的东西。
+pub(super) struct Seat<W> {
     pub(super) key: Key,
+    pub(super) what: W,
     /// 应用不要它了，正收着。
     pub(super) leaving: bool,
     open: Spring,
 }
 
-impl Seat {
+impl<W> Seat<W> {
     /// 撑开了几成（0–1）。
     pub(super) fn open(&self) -> f32 {
         self.open.value().clamp(0.0, 1.0) as f32
@@ -23,43 +25,48 @@ impl Seat {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Comings {
-    seats: Vec<Seat>,
+pub(super) struct Comings<W> {
+    seats: Vec<Seat<W>>,
 }
 
-impl Comings {
+impl<W> Comings<W> {
     /// 头一次描述时就在的，不从零长出来。
-    pub(super) fn here(keys: impl IntoIterator<Item = Key>) -> Self {
-        let seat = |key| Seat {
+    pub(super) fn here(now: impl IntoIterator<Item = (Key, W)>) -> Self {
+        let seat = |(key, what)| Seat {
             key,
+            what,
             leaving: false,
             open: Spring::new(1.0, SpringParams::REARRANGE),
         };
         Self {
-            seats: keys.into_iter().map(seat).collect(),
+            seats: now.into_iter().map(seat).collect(),
         }
     }
 
-    /// 现在有的是 `keys`，按这个先后。没了的留在它前面那一个后面。返回有没有要动的。
-    pub(super) fn turn_to(&mut self, keys: &[Key]) -> bool {
+    /// 现在有的是 `now`，按这个先后；原来就在的用 `renew` 换上新的。没了的留在它前面那一个后面。返回有没有要动的。
+    pub(super) fn turn_to(&mut self, now: Vec<(Key, W)>, renew: impl Fn(&mut W, W)) -> bool {
         let before = std::mem::take(&mut self.seats);
         let mut previous = None;
         let mut leaving = Vec::new();
         let mut there = Vec::new();
         for seat in before {
             let key = seat.key;
-            match keys.contains(&key) {
+            match now.iter().any(|(now, _)| *now == key) {
                 true => there.push(seat),
                 false => leaving.push((previous, seat)),
             }
             previous = Some(key);
         }
-        for key in keys {
-            let mut seat = match there.iter().position(|seat| seat.key == *key) {
-                Some(index) => there.swap_remove(index),
+        for (key, what) in now {
+            let mut seat = match there.iter().position(|seat| seat.key == key) {
+                Some(index) => {
+                    let mut seat = there.swap_remove(index);
+                    renew(&mut seat.what, what);
+                    seat
+                }
                 None => Seat {
-                    key: *key,
+                    key,
+                    what,
                     leaving: false,
                     open: Spring::new(0.0, SpringParams::REARRANGE),
                 },
@@ -78,8 +85,12 @@ impl Comings {
         !self.is_settled()
     }
 
-    pub(super) fn seats(&self) -> &[Seat] {
+    pub(super) fn seats(&self) -> &[Seat<W>] {
         &self.seats
+    }
+
+    pub(super) fn seats_mut(&mut self) -> &mut [Seat<W>] {
+        &mut self.seats
     }
 
     /// 收到零了的拿掉。返回原来排第几的留下了；一个都没拿掉时是 `None`。
@@ -87,7 +98,7 @@ impl Comings {
         if !self.seats.iter().any(Seat::is_gone) {
             return None;
         }
-        let kept = |(index, seat): (usize, &Seat)| (!seat.is_gone()).then_some(index);
+        let kept = |(index, seat): (usize, &Seat<W>)| (!seat.is_gone()).then_some(index);
         let kept = self.seats.iter().enumerate().filter_map(kept).collect();
         self.seats.retain(|seat| !seat.is_gone());
         Some(kept)
@@ -112,7 +123,7 @@ mod tests {
     use super::*;
     use crate::element::hash_key;
 
-    fn order(comings: &Comings) -> Vec<(Key, bool)> {
+    fn order(comings: &Comings<()>) -> Vec<(Key, bool)> {
         let seats = comings.seats().iter();
         seats.map(|seat| (seat.key, seat.leaving)).collect()
     }
@@ -121,8 +132,8 @@ mod tests {
     #[test]
     fn what_is_gone_shrinks_where_it_was() {
         let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|each| hash_key(&each));
-        let mut comings = Comings::here([a, b, c, d]);
-        assert!(comings.turn_to(&[d, e]));
+        let mut comings = Comings::here([a, b, c, d].map(|key| (key, ())));
+        assert!(comings.turn_to(vec![(d, ()), (e, ())], |(), ()| {}));
         assert_eq!(
             order(&comings),
             [(a, true), (b, true), (c, true), (d, false), (e, false)]

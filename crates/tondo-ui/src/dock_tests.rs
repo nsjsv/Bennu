@@ -247,3 +247,29 @@ fn the_seam_still_drags_after_an_unchanged_redescription() {
     release(&mut harness, 150.0, 350.0);
     assert_eq!(harness.runtime.app().kept.len(), 1);
 }
+
+/// 开关一格、把叠着的面板拖出来另起一格：没动过的那一格一点点让开、补上，不跳，底下一直不空。
+#[test]
+fn cells_grow_in_and_shrink_away_while_the_others_give_way() {
+    let mut harness = panels(&[&["上"], &["中", "乙"], &["下"]], true, 700);
+    let mut turns = |cells: Vec<(Vec<&'static str>, usize, f32)>| {
+        let last = |harness: &Harness<Panels>| harness.bounds_at(150.0, 690.0);
+        let mut heights = vec![last(&harness).height];
+        harness.change(|app| app.cells = cells);
+        while harness.wants_frame() {
+            harness.frame();
+            assert_eq!(last(&harness).bottom(), 700);
+            heights.push(last(&harness).height);
+        }
+        let whole = (heights[heights.len() - 1] - heights[0]).abs();
+        assert!(whole > 50, "{heights:?}");
+        let farthest = heights.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        assert!(farthest.max() < Some(whole / 2), "{heights:?}");
+    };
+    turns(vec![(vec!["中", "乙"], 0, 1.5), (vec!["下"], 0, 1.5)]);
+    turns(vec![
+        (vec!["中"], 0, 1.0),
+        (vec!["乙"], 0, 1.0),
+        (vec!["下"], 0, 1.0),
+    ]);
+}

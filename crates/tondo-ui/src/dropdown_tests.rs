@@ -5,7 +5,10 @@ use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect};
 
 use super::harness::Harness;
 use crate::widgets::suggestions::SuggestionList;
-use crate::{button, column, suggestions, text_input, App, Element, WindowId, MAIN_WINDOW};
+use crate::{
+    button, column, come_and_go, space, suggestions, text_input, App, Button, Element, WindowId,
+    MAIN_WINDOW,
+};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 300;
@@ -223,4 +226,38 @@ fn a_closing_popover_fades_out_and_no_longer_takes_typing() {
     typed(&mut harness, Key::Other, Some("2"));
     assert_eq!(harness.runtime.app().min, "1");
     assert_eq!(fields(&harness), 0, "淡完拿掉");
+}
+
+/// 有任务时才有的圆钮，开着它弹出的列表；做完清掉以后两样一起没了。
+struct Tasks {
+    any: bool,
+}
+
+impl App for Tasks {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let button = self.any.then(|| {
+            let list = Element::from(space(200.0, 100.0));
+            crate::popover(button("任务"), Some(list)).into()
+        });
+        column![come_and_go(button)].into()
+    }
+}
+
+#[test]
+fn an_open_panel_fades_away_together_with_what_it_hangs_from() {
+    let mut harness = Harness::new(Tasks { any: true }, WIDTH, HEIGHT);
+    harness.settle();
+    let button = harness.runtime.bounds_of::<Button<Tasks>>(MAIN_WINDOW)[0];
+    let on_panel = |harness: &Harness<Tasks>| harness.pixel(button.x + 60, button.bottom() + 60);
+    let ground = harness.pixel(WIDTH as i32 - 1, HEIGHT as i32 - 1);
+    let mut seen = vec![on_panel(&harness)];
+    assert_ne!(seen[0], ground);
+    harness.change(|app| app.any = false);
+    while harness.wants_frame() {
+        harness.frame();
+        seen.push(on_panel(&harness));
+    }
+    assert_eq!(seen.last(), Some(&ground));
+    seen.dedup();
+    assert!(seen.len() > 4, "一路淡掉，不是停一会儿再没了：{seen:?}");
 }

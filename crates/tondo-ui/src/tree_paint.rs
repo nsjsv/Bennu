@@ -95,12 +95,13 @@ impl<S: 'static> Tree<S> {
         self.paint_floats(painter, shared);
     }
 
-    /// 窗口上的浮层（提示、通知）：菜单在自己的面上画。浮在悬停底上面，里面的控件自己画悬停底。
+    /// 窗口上的浮层（提示、通知）：菜单在自己的面上画。浮在悬停底上面，里面的控件自己画悬停底。挂着它的正在淡掉时跟着
+    /// 一起淡。
     fn paint_floats(&self, painter: &mut Painter, shared: &mut Shared) {
         shared.without_glow(|shared| {
             for float in &self.floating {
                 if self.contains(*float) && self.surface(*float) == Surface::Window {
-                    self.paint_node(*float, painter, shared);
+                    self.paint_faded(*float, self.opacity_within(*float, None), painter, shared);
                 }
             }
         });
@@ -374,15 +375,19 @@ impl<S: 'static> Tree<S> {
     /// 飞着的画在 `stage` 这一块的最上面，照样跟着它上面各层的浓淡。
     fn paint_aloft(&self, stage: NodeId, painter: &mut Painter, shared: &mut Shared) {
         for id in self.aloft_on(stage) {
-            let above = std::iter::successors(Some(id), |at| self.parent(*at));
-            let opacity = above
-                .take_while(|at| *at != stage)
-                .map(|at| self.node(at).opacity)
-                .product();
+            let opacity = self.opacity_within(id, Some(stage));
             shared.on_ground(self.ground_around(id, shared), |shared| {
                 self.paint_faded(id, opacity, painter, shared);
             });
         }
+    }
+
+    /// `id` 连同它上面各层一共多浓，算到 `top` 里面为止；`None` 一直算到根。
+    fn opacity_within(&self, id: NodeId, top: Option<NodeId>) -> f32 {
+        std::iter::successors(Some(id), |at| self.parent(*at))
+            .take_while(|at| Some(*at) != top)
+            .map(|at| self.node(at).opacity)
+            .product()
     }
 
     fn paint_faded(&self, id: NodeId, opacity: f32, painter: &mut Painter, shared: &mut Shared) {

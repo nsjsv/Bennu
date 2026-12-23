@@ -10,8 +10,8 @@ use file_core::{
 use super::*;
 use crate::config::ui_thread_startup_config;
 use crate::model::{
-    BrowserLocation, BrowserPaneLayout, BrowserTab, ExpandedDirectory, ExpandedDirectoryStatus,
-    SplitAxis, TransferConflictMode, TransferConflictState,
+    BrowserLocation, BrowserPaneLayout, BrowserTab, SplitAxis, TransferConflictMode,
+    TransferConflictState,
 };
 use crate::network_connections::NetworkConnectionState;
 use file_operations::QueuedTransfer;
@@ -73,7 +73,7 @@ fn the_icon_grid_reads_thumbnails_for_the_items_it_shows() {
         .collect();
     browser.tab_mut().entries = images.clone().into();
 
-    drop(browser.show_grid_items(BrowserPaneId::PRIMARY, 100..101));
+    drop(browser.show_grid_items(BrowserPaneId::PRIMARY, vec![100..101]));
 
     let edge =
         bennu_theme::icon_grid_geometry::thumbnail_edge(browser.user_config.icons_icon_edge());
@@ -170,33 +170,6 @@ fn inactive_pane_thumbnail_request_matches_current_entry() {
         ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("image request");
 
     assert!(browser.is_current_thumbnail_request(&request));
-}
-
-#[test]
-fn icons_pane_rejects_thumbnail_results_from_hidden_persistent_expansions() {
-    let (mut browser, _, _, image_entry) = browser_with_inactive_image_pane();
-    let request =
-        ThumbnailRequest::for_entry(&image_entry, LIST_THUMBNAIL_EDGE).expect("image request");
-    let tab = browser.panes.last_mut().unwrap().tab_mut();
-    tab.choose_view_mode(BrowserViewMode::Icons);
-    tab.entries = Vec::new().into();
-    tab.expanded_directories.insert(
-        PathBuf::from("/inactive/hidden"),
-        ExpandedDirectory {
-            entries: vec![image_entry].into(),
-            listing_source: None,
-            status: ExpandedDirectoryStatus::Loaded,
-            is_expanded: true,
-            load_generation: 0,
-            load_cancel: None,
-            directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
-                field: file_core::SortField::Name,
-                direction: file_core::SortDirection::Ascending,
-            },
-        },
-    );
-
-    assert!(!browser.is_current_thumbnail_request(&request));
 }
 
 #[test]

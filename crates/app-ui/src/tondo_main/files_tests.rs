@@ -152,6 +152,30 @@ impl Window {
         self.settle();
     }
 
+    /// `folder` 已经读过了，里面只有 `inside` 一个文件，收着。
+    fn read(&mut self, folder: &DirectoryEntry, inside: &str) {
+        let at = folder.path().to_path_buf();
+        let path = at.join(inside);
+        let inside = DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false);
+        self.change(|shell| {
+            shell.browser.tab_mut().expanded_directories.insert(
+                at,
+                ExpandedDirectory {
+                    entries: vec![inside].into(),
+                    listing_source: None,
+                    status: ExpandedDirectoryStatus::Loaded,
+                    is_expanded: false,
+                    load_generation: 0,
+                    load_cancel: None,
+                    directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
+                        field: file_core::SortField::Name,
+                        direction: SortDirection::Ascending,
+                    },
+                },
+            );
+        });
+    }
+
     fn browser(&self) -> &FileBrowser {
         &self.runtime.app().browser
     }
@@ -202,10 +226,11 @@ fn scrolling_the_icon_grid_moves_what_is_shown() {
     let mut window = Window::showing(BrowserViewMode::Icons, entries);
     let shown = |window: &Window| -> Range<usize> {
         let pane = window.browser().active_pane_id();
-        window
-            .browser()
-            .grid_items_shown(pane)
-            .expect("画过的网格报过看得见哪几格")
+        let shown = window.browser().grid_items_shown(pane);
+        match shown.expect("画过的网格报过看得见哪几格") {
+            [shown] => shown.clone(),
+            runs => panic!("没有展开着的，看得见的是连着的一段：{runs:?}"),
+        }
     };
     let first = shown(&window);
     assert_eq!(first.start, 0);
@@ -222,6 +247,39 @@ fn scrolling_the_icon_grid_moves_what_is_shown() {
         scrolled.start >= first.end,
         "滚了三十行：{first:?} 到 {scrolled:?}"
     );
+}
+
+/// 大图里文件夹就地展开：里面的排在它那一行后面，读缩略图的那几项里有它们；往右走一格一格走过这一行，才走到里面。
+#[test]
+fn a_folder_opens_in_place_in_the_icon_grid() {
+    let folder = entry("folder", FileKind::Directory);
+    let mut entries = vec![folder.clone()];
+    entries.extend((0..500).map(|index| entry(&format!("{index:03}.png"), FileKind::File)));
+    let mut window = Window::showing(BrowserViewMode::Icons, entries);
+    window.read(&folder, "inside");
+    let at = folder.path().to_path_buf();
+    window.change(move |shell| {
+        let pane = shell.browser.active_pane_id();
+        shell.dispatch(Message::ListDirectoryToggled(pane, at));
+    });
+
+    let pane = window.browser().active_pane_id();
+    let shown = window.browser().grid_items_shown(pane).expect("画过了");
+    // 压平的一串里里面的紧跟着文件夹，看着它在这一行后面。
+    let row = match shown {
+        [folder, beside, inside, _] => {
+            assert_eq!((folder.clone(), inside.clone()), (0..1, 1..2));
+            1 + beside.len()
+        }
+        runs => panic!("{runs:?}"),
+    };
+    window.key(Key::Home);
+    for _ in 1..row {
+        window.key(Key::Right);
+    }
+    assert_eq!(window.chosen(), Some(format!("{:03}.png", row - 2)));
+    window.key(Key::Right);
+    assert_eq!(window.chosen().as_deref(), Some("inside"));
 }
 
 fn numbered(count: usize) -> Vec<DirectoryEntry> {
@@ -362,31 +420,8 @@ fn editing_the_address_again_selects_it_whole() {
 #[test]
 fn left_and_right_open_and_close_folders_in_the_list() {
     let folder = entry("folder", FileKind::Directory);
-    let inside = DirectoryEntry::new(
-        PathBuf::from("/files/folder/inside"),
-        FileKind::File,
-        EntryMetadata::default(),
-        false,
-    );
     let mut window = Window::showing(BrowserViewMode::List, vec![folder.clone()]);
-    let at = folder.path().to_path_buf();
-    window.change(|shell| {
-        shell.browser.tab_mut().expanded_directories.insert(
-            at,
-            ExpandedDirectory {
-                entries: vec![inside].into(),
-                listing_source: None,
-                status: ExpandedDirectoryStatus::Loaded,
-                is_expanded: false,
-                load_generation: 0,
-                load_cancel: None,
-                directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
-                    field: file_core::SortField::Name,
-                    direction: SortDirection::Ascending,
-                },
-            },
-        );
-    });
+    window.read(&folder, "inside");
     window.key(Key::Down);
     let open =
         |window: &Window| window.browser().tab().expanded_directories[folder.path()].is_expanded;

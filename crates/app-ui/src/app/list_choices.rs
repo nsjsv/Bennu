@@ -14,14 +14,14 @@ use crate::task::Task;
 use crate::transfer_placeholder_view::{list_row_layout, ListRowLayout};
 
 impl FileBrowser {
-    /// 详细列表的一项一项（组头不算，展开的文件夹、传入中的占位都算）：和缩略图、键盘揭示用的是同一份行流。
+    /// 列表、图标网格的一项一项（组头不算，展开的文件夹里的、传入中的占位都算）：和缩略图、键盘揭示用的是同一份行流。
     pub(crate) fn list_items(&self, pane_id: BrowserPaneId) -> Rc<ListRowLayout> {
         let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
         let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
         list_row_layout(self, pane, row_height)
     }
 
-    /// 详细列表选中了哪几项，按列表认的样子给。
+    /// 列表、图标网格选中了哪几项，按它们认的样子给。
     pub(crate) fn list_selection(&self, pane_id: BrowserPaneId) -> ListSelection {
         let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
         let items = self.list_items(pane_id);
@@ -84,20 +84,6 @@ impl FileBrowser {
             BlankDoubleClick::Run(target) => self.invoke_shortcut_target(target),
             BlankDoubleClick::Nothing => Task::none(),
         }
-    }
-
-    /// 图标网格认完的选中：下标是这个窗格现在的格子里的（分组时和条目的顺序不一样）。
-    pub(super) fn choose_grid_selection(
-        &mut self,
-        pane_id: BrowserPaneId,
-        chosen: ListSelection,
-    ) -> Task<Message> {
-        self.activate_pane(pane_id);
-        let rename = self.commit_rename_if_active();
-        let chosen = self.grid_items(pane_id).choice_in_entries(chosen);
-        let entries = self.tab().entries.clone();
-        self.replace_selection_in(&entries, chosen);
-        rename
     }
 
     /// 拖着列头之间的缝：各列跟着变宽窄，先不存。

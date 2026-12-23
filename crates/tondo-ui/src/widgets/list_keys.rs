@@ -55,7 +55,9 @@ impl<S: 'static> List<S> {
         let cursor = current.cursor();
         let plain = !modifiers.ctrl && !modifiers.shift;
         let next = match (input.key, control_letter) {
-            (Key::Left | Key::Right, None) if plain && self.outline.is_some() => {
+            (Key::Left | Key::Right, None)
+                if plain && self.cell_width.is_none() && self.outline.is_some() =>
+            {
                 return self.fold_key(input.key, cx);
             }
             (_, Some("a")) => current.all(self.count),
@@ -68,7 +70,8 @@ impl<S: 'static> List<S> {
                 let (Some(cursor), Some(activate)) = (cursor, self.on_activate.clone()) else {
                     return Status::Ignored;
                 };
-                cx.update(|app| activate(app, cursor));
+                let item = self.item(cursor);
+                cx.update(|app| activate(app, item));
                 return Status::Handled;
             }
             (key, _) => {

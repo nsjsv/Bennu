@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
+use tondo_ui::Unfolded;
 
 use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
@@ -145,6 +146,8 @@ pub(crate) struct ListRowLayout {
     rail: Vec<FileGroupRailEntry>,
     /// 上次换成项的选中（选中的版本号、哪几项）：[`Self::selected_items`]。
     selected_items: RefCell<Option<(u64, Rc<[Range<usize>]>)>>,
+    /// 展开着、下面排着东西的文件夹（项和它里面的几项，连更深的），按项的先后。
+    unfolded: Vec<Unfolded>,
     /// [`Self::inert_items`]，第一次要时算。
     inert_items: OnceCell<Rc<[usize]>>,
 }
@@ -163,6 +166,7 @@ impl ListRowLayout {
             headers: Vec::new(),
             rail: Vec::new(),
             selected_items: RefCell::new(None),
+            unfolded: Vec::new(),
             inert_items: OnceCell::new(),
         }
     }
@@ -307,11 +311,20 @@ impl ListRowLayout {
         });
     }
 
-    /// 排完：各段按下标找行的表排好（分组会打乱段里的下标顺序）。
+    /// 第 `folder` 项是展开着的文件夹，它里面的刚排完，都在它后面。
+    pub(super) fn close_unfolded(&mut self, folder: usize) {
+        let len = self.item_count() - folder - 1;
+        if len > 0 {
+            self.unfolded.push(Unfolded { item: folder, len });
+        }
+    }
+
+    /// 排完：各段按下标找行的表排好（分组会打乱段里的下标顺序），展开着的按先后排（里面的先排完）。
     pub(super) fn finish(mut self) -> Self {
         for segment in &mut self.segments {
             segment.pieces_by_index.sort_unstable();
         }
+        self.unfolded.sort_unstable_by_key(|folder| folder.item);
         self
     }
 

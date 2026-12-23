@@ -344,11 +344,9 @@ pub(crate) enum Message {
     FolderStylesRead(Vec<(std::path::PathBuf, file_core::FolderStyle)>),
     GitStatus(crate::app::git_status::GitStatusMessage),
     ListDirectoryToggled(BrowserPaneId, PathBuf),
-    /// 详细列表自己认完点、Ctrl 点、Shift 点、框选、方向键以后选中的那几项（Tondo 画的列表，项见
+    /// 详细列表、图标网格自己认完点、Ctrl 点、Shift 点、框选、方向键以后选中的那几项（Tondo 画的列表，项见
     /// `FileBrowser::list_items`）。
     ListSelectionChosen(BrowserPaneId, ListSelection),
-    /// 图标网格认完的选中：一格一个条目，下标是窗格条目里的。
-    GridSelectionChosen(BrowserPaneId, ListSelection),
     /// 点了列头（Tondo 画的列表）：按这一列排，已经按它排着就换方向。
     ListSortColumnChosen(BrowserPaneId, ListColumnKind),
     /// 拖着列头之间的缝（Tondo 画的列表）：各列要多宽，先不存。
@@ -362,8 +360,8 @@ pub(crate) enum Message {
     ColumnChoiceSettled(BrowserPaneId, PathBuf),
     /// 文件区空白处双击了：做设置里选的那件事。
     BlankDoubleClicked(BrowserPaneId),
-    /// 图标网格看得见的是哪几格。
-    GridShown(BrowserPaneId, std::ops::Range<usize>),
+    /// 图标网格看得见的是哪几项（有就地展开的文件夹时好几段）。
+    GridShown(BrowserPaneId, Vec<std::ops::Range<usize>>),
     /// 拖着的东西放到了这里：读出来的内容（文件是 `file://` 地址原样）或者没收成的原因，和是不是自己窗口里拖出来的。
     Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。

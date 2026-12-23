@@ -17,25 +17,24 @@ use tondo_ui::{
     MenuItem, Selection, SortOrder, TextSize, Tone,
 };
 
+use super::entry_items::{of_entries, pane_shown};
 use super::menu::with_file_menu;
 use super::search_bar::search_bar;
 use super::search_rows;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
-use crate::app::placed_items::{PlacedItem, PlacedItems};
 use crate::app::FileBrowser;
 use crate::formatting::empty_location;
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserViewMode,
-    DirectoryEntrySnapshot, FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection,
-    Message,
+    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserViewMode, FileDropTarget,
+    ListColumnConfig, ListColumnKind, ListSelection, Message,
 };
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
-use crate::transfer_placeholder_view::{ItemKey, ItemKeys, ListRowLayout, ListTransferRow};
+use crate::transfer_placeholder_view::{ListRowLayout, ListTransferRow};
 use crate::transfer_placeholders::TransferPlaceholder;
 use crate::visible_entries::VisibleEntryStatusRow;
 
@@ -381,18 +380,20 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let row_height = (search_rows::row_height(location, ROW_HEIGHT) * scale).round();
     let icon_side = (ROW_ICON * scale).round();
     let items = browser.list_items(pane);
-    let view = browser.pane_view(pane).expect("画的窗格都是现在有的");
     let list = details(items.item_count(), row_height, columns, {
         let items = Rc::clone(&items);
         let kinds = Rc::clone(&kinds);
         move |shell: &MainShell, item, column| {
-            let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
+            let view = pane_shown(shell, pane);
             let kind = kinds[column];
             match items.row(view, items.item_row(item)).expect("项都在行流里") {
                 ListTransferRow::Entry {
                     visible, transfer, ..
                 } => entry_cell(shell, pane, visible.entry, transfer, kind, icon_side),
-                ListTransferRow::DirectoryStatusRow { status, .. } => status_cell(status, kind),
+                ListTransferRow::DirectoryStatusRow { status, .. } => match kind {
+                    ListColumnKind::Name => status_line(status),
+                    _ => space(0, 0).into(),
+                },
                 ListTransferRow::Placeholder { placeholder, .. } => {
                     placeholder_cell(shell, placeholder, kind, icon_side)
                 }
@@ -425,91 +426,7 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     })
     .on_shown(items_shown(Rc::clone(&items), pane))
     .header_menu(move |shell: &MainShell| column_menu(shell, pane));
-    let keys = Rc::new(ItemKeys::new(Rc::clone(&items), view));
-    let positions = Rc::clone(&keys);
-    let rows_chosen = move |rows| Message::ListSelectionChosen(pane, rows);
-    let list = list
-        .order(
-            move |item| keys.key(item),
-            move |key| positions.position(key),
-        )
-        .selection(selection_shown(browser.list_selection(pane)))
-        .on_select(chosen(rows_chosen))
-        .on_menu_target(chosen(rows_chosen))
-        .on_activate({
-            let items = Rc::clone(&items);
-            move |shell: &mut MainShell, item| {
-                let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                let opened = opening(items.item_entry(view, item));
-                shell.dispatch(opened);
-            }
-        })
-        .drag({
-            let items = Rc::clone(&items);
-            move |shell: &MainShell, selection: &Selection| {
-                let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                carried(
-                    &shell.browser,
-                    pane,
-                    selection.iter().map(|item| items.item_path(view, item)),
-                )
-            }
-        });
-    let list = list.inert(items.inert_items()).striped();
-    let pressed = Rc::clone(&items);
-    let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {
-        let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-        pressed.item_entry(view, item)
-    });
-    let pointed = Rc::clone(&items);
-    let list = follows_hover(list, browser, pane, move |shell: &MainShell, item| {
-        let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-        pointed.pointed_path(view, item).map(Path::to_path_buf)
-    });
-    let list = match rows_take_files(location) {
-        true => {
-            let (folders, nested) = (Rc::clone(&items), Rc::clone(&items));
-            drops_into_folders(list, pane, move |shell: &MainShell, item| {
-                let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                folder(folders.item_entry(view, item))
-            })
-            .drop_counts_as(move |shell: &MainShell, item| {
-                let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                nested.item_a_drop_lands_on(view, item)
-            })
-        }
-        false => list,
-    };
-    let groups = items.item_groups(&tr!("Folders"));
-    // 索引栏按组头列，最前面那段没有组头的文件夹不在栏上：栏上第一格是它后面那组。
-    let skipped = groups.len().saturating_sub(items.rail_entries().len());
-    let rail: Vec<(usize, String)> = items
-        .rail_entries()
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| (skipped + index, entry.index_label.clone()))
-        .collect();
-    let list = match groups.is_empty() {
-        true => list,
-        false => list.groups(groups).group_rail(rail),
-    };
-    let list = match location.expands_entries_in_place() {
-        true => {
-            let toggled = Rc::clone(&items);
-            list.outline(
-                move |shell: &MainShell, item| {
-                    let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                    items.item_branch(view, item)
-                },
-                move |shell: &mut MainShell, item| {
-                    let view = shell.browser.pane_view(pane).expect("画的窗格都是现在有的");
-                    let directory = toggled.item_path(view, item).to_path_buf();
-                    shell.dispatch(Message::ListDirectoryToggled(pane, directory));
-                },
-            )
-        }
-        false => list,
-    };
+    let list = of_entries(list, browser, pane, &items).striped();
     let sort = preferences.sort();
     let order = match sort.direction {
         SortDirection::Ascending => SortOrder::Ascending,
@@ -557,11 +474,6 @@ pub(super) fn bound_to_shortcut(shell: &MainShell, key: &KeyInput) -> bool {
         let keymap = shell.browser.keymap();
         keymap.target_for(KeyArea::FileBrowser, &press).is_some()
     })
-}
-
-/// 状态机给的选中换成列表认的样子。
-pub(super) fn selection_shown(chosen: ListSelection) -> Selection {
-    Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
 }
 
 /// 条目那一项的一格：名字那一格是图标和名字（同名的正在传进来时图标上一圈进度），别的格是这一列的值。
@@ -614,16 +526,13 @@ fn entry_cell(
     }
 }
 
-/// 展开的文件夹是空的、读不了时，它下面那一项：名字那一格一句灰字。
-fn status_cell(status: VisibleEntryStatusRow, kind: ListColumnKind) -> Element<MainShell> {
+/// 展开的文件夹是空的、读不了时，它下面那一项：一句灰字。
+pub(super) fn status_line(status: VisibleEntryStatusRow) -> Element<MainShell> {
     let line = match status {
         VisibleEntryStatusRow::Error => tr!("Could not load"),
         VisibleEntryStatusRow::Empty => tr!("No items"),
     };
-    match kind {
-        ListColumnKind::Name => text(line).size(TextSize::Caption).tone(Tone::Muted).into(),
-        _ => space(0, 0).into(),
-    }
+    text(line).size(TextSize::Caption).tone(Tone::Muted).into()
 }
 
 /// 正在传进来、还没落地的那一项：图标上一圈进度，名字是灰的，别的格空着。
@@ -681,34 +590,6 @@ pub(super) fn with_transfer(
 /// 列表报的各列宽配上是哪一列。
 fn with_kinds(kinds: &[ListColumnKind], widths: &[f32]) -> Vec<(ListColumnKind, f32)> {
     kinds.iter().copied().zip(widths.iter().copied()).collect()
-}
-
-/// 列表、网格、分栏的一栏按什么认条目：同一种键，换了看法认得出是同一个条目，从原来的地方滑过去。
-pub(super) fn item_order(
-    entries: &DirectoryEntrySnapshot,
-    items: &Rc<PlacedItems>,
-) -> (
-    impl Fn(usize) -> ItemKey + 'static,
-    impl Fn(&ItemKey) -> Option<usize> + 'static,
-) {
-    let (keys, key_entries) = (Rc::clone(items), entries.clone());
-    let (positions, position_entries) = (Rc::clone(items), entries.clone());
-    (
-        move |item| match keys.get(item) {
-            PlacedItem::Entry(entry, _) => ItemKey::Entry(key_entries[entry].path().to_path_buf()),
-            PlacedItem::Placeholder(placeholder) => {
-                ItemKey::Placeholder(placeholder.target.clone())
-            }
-        },
-        move |key: &ItemKey| match key {
-            ItemKey::Entry(path) => position_entries
-                .position(path)
-                .map(|entry| positions.item(entry)),
-            ItemKey::Placeholder(target) => positions.placeholder_item(target),
-            // 只有详细列表里原地展开的文件夹有状态行。
-            ItemKey::Status(_) => None,
-        },
-    )
 }
 
 /// 点进、Tab 进窗格里的文件列表时，这个窗格成了活动的：按下已经选中的那一项（选中没变）也算。

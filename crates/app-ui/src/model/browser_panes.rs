@@ -637,7 +637,7 @@ impl BrowserTab {
         }
     }
 
-    /// 只保留仍是主列表直接条目的选择（切换到/离开图标视图时展开内容不再可见）。
+    /// 只保留仍是主列表直接条目的选择。
     pub(crate) fn retain_direct_entry_selection(&mut self) {
         retain_direct_entry_selection(
             &self.entries,
@@ -810,20 +810,15 @@ fn drop_subtree_from(entries: &mut DirectoryEntrySnapshot, root: &Path) -> Optio
     }
 }
 
-/// 窗格里路径对应的条目：先找直接条目；列表、多栏里不在其中时找它父目录展开的那一份。
-/// 都按路径直接找，与条目总数无关。
+/// 窗格里路径对应的条目：先找直接条目，不在其中时找它父目录展开的那一份。都按路径直接找，与条目总数无关。
 pub(crate) fn pane_entry<'a>(
     entries: &'a DirectoryEntrySnapshot,
-    view_mode: BrowserViewMode,
     expanded_directories: &'a HashMap<PathBuf, ExpandedDirectory>,
     path: &Path,
 ) -> Option<&'a DirectoryEntry> {
-    entries.find(path).or_else(|| match view_mode {
-        BrowserViewMode::Icons => None,
-        BrowserViewMode::List | BrowserViewMode::Columns => {
-            expanded_directories.get(path.parent()?)?.entries.find(path)
-        }
-    })
+    entries
+        .find(path)
+        .or_else(|| expanded_directories.get(path.parent()?)?.entries.find(path))
 }
 
 #[derive(Debug, Clone)]

@@ -38,23 +38,17 @@ impl FileBrowser {
         // 下面的过渡都按实际显示方式算：回收站里在列表和分栏之间换，显示不变，只记下选择。
         let previous_mode = self.tab().view_mode();
         let shown_mode = self.tab().view_mode_when_chosen(view_mode);
-        if previous_mode == BrowserViewMode::Icons || shown_mode == BrowserViewMode::Icons {
-            self.retain_direct_entry_selection();
-        }
+        // 列表和图标网格展开着的是同一批文件夹：互相换不动它。
         let transition_command = match (previous_mode, shown_mode) {
-            (BrowserViewMode::Columns, BrowserViewMode::List) => {
+            (BrowserViewMode::Columns, BrowserViewMode::List | BrowserViewMode::Icons) => {
                 self.sync_expanded_directories_to_open_columns();
                 Task::none()
             }
-            (BrowserViewMode::List, BrowserViewMode::Columns) => {
-                self.sync_open_column_directory_to_list_selection()
+            (BrowserViewMode::List | BrowserViewMode::Icons, BrowserViewMode::Columns) => {
+                self.sync_open_column_directory_to_selection()
             }
-            (BrowserViewMode::Icons, BrowserViewMode::Columns)
-                if self.selected_is_direct_entry() =>
-            {
-                self.sync_open_column_directory_to_list_selection()
-            }
-            _ => Task::none(),
+            (BrowserViewMode::List | BrowserViewMode::Icons, _)
+            | (BrowserViewMode::Columns, BrowserViewMode::Columns) => Task::none(),
         };
         self.tab_mut().choose_view_mode(view_mode);
         self.hovered_entry = None;
@@ -216,17 +210,6 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn retain_direct_entry_selection(&mut self) {
-        self.tab_mut().retain_direct_entry_selection();
-    }
-
-    fn selected_is_direct_entry(&self) -> bool {
-        let tab = self.tab();
-        tab.selected
-            .as_ref()
-            .is_some_and(|selected| tab.entries.iter().any(|entry| entry.path() == *selected))
-    }
-
     pub(super) fn toggle_list_directory(
         &mut self,
         pane_id: BrowserPaneId,
@@ -264,7 +247,7 @@ impl FileBrowser {
         ])
     }
 
-    /// 列表原地展开的入口：点箭头和键盘展开都经过这里。
+    /// 列表、图标网格原地展开的入口：点箭头和键盘展开都经过这里。
     fn open_list_directory(&mut self, path: PathBuf) -> Task<Message> {
         if !self.tab().location.expands_entries_in_place() {
             return Task::none();
@@ -323,7 +306,7 @@ impl FileBrowser {
             });
     }
 
-    fn sync_open_column_directory_to_list_selection(&mut self) -> Task<Message> {
+    fn sync_open_column_directory_to_selection(&mut self) -> Task<Message> {
         let selected = self.tab().selected.clone();
         let selected_is_directory = selected
             .as_deref()

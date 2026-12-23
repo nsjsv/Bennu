@@ -51,6 +51,7 @@ impl<S: 'static> List<S> {
         else {
             return Status::Ignored;
         };
+        let item = self.item(item);
         cx.update(move |app| action(app, item));
         Status::Handled
     }
@@ -79,6 +80,7 @@ impl<S: 'static> List<S> {
         }
         self.pointed = under;
         if let Some(action) = self.on_hover.clone() {
+            let under = under.map(|under| self.item(under));
             cx.update(move |app| action(app, under));
         }
     }

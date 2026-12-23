@@ -347,7 +347,6 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
             .into()
         },
     )
-    .striped()
     .selection(shown_selection(session))
     .on_select(chosen(portal))
     .on_menu_target(menu_target(portal))

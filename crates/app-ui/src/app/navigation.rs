@@ -169,10 +169,6 @@ impl FileBrowser {
         tab.listing_source = source;
         // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
         replay_changes_queued_during_current_scan(tab, request.generation, &sort_options);
-        // 图标视图的选择修正在活动窗格要结合展开状态，非活动窗格只剩直接条目。
-        if tab.view_mode() == BrowserViewMode::Icons {
-            tab.retain_direct_entry_selection();
-        }
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
         tab.directory_order_phase =
             directory_order_phase_after_collection(&sort_options, &tab.entries);
@@ -498,12 +494,7 @@ impl FileBrowser {
 
     pub(crate) fn entry_for_path(&self, path: &Path) -> Option<&DirectoryEntry> {
         let tab = self.tab();
-        pane_entry(
-            &tab.entries,
-            tab.view_mode(),
-            &tab.expanded_directories,
-            path,
-        )
+        pane_entry(&tab.entries, &tab.expanded_directories, path)
     }
 
     fn capture_directory_loading_placeholder(&self) -> Option<DirectoryLoadingPlaceholder> {

@@ -214,7 +214,7 @@ impl<S: 'static> List<S> {
             return Vec::new();
         };
         let mut ranges = Vec::new();
-        for (top, first, count) in self.lines.groups_between(band.1 / scale, band.3 / scale) {
+        for (top, first, count) in self.lines.spans_between(band.1 / scale, band.3 / scale) {
             let origin = top * scale;
             let rows = touched(
                 band.1 - origin,

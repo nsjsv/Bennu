@@ -384,20 +384,21 @@ impl<'a> ListRowSources<'a> {
         else {
             return;
         };
+        let folder = layout.item_count() - 1;
         let depth = layout.segment_depth(parent) + 1;
         if let Some(status) = visible_entry_status_row(expanded) {
             layout.push_status(status, depth, layout.row_height());
         }
-        if !expanded.status.has_listing() {
-            return;
+        if expanded.status.has_listing() {
+            let children = layout.add_segment(Some(path.to_path_buf()), depth);
+            let merged = merge_entries_with_placeholders(
+                &expanded.entries,
+                placeholders_in(placeholders, Some(path)),
+                transfer_sort_for_expanded(self.root_sort, expanded),
+            );
+            self.push_merged(layout, placeholders, children, &expanded.entries, &merged);
         }
-        let children = layout.add_segment(Some(path.to_path_buf()), depth);
-        let merged = merge_entries_with_placeholders(
-            &expanded.entries,
-            placeholders_in(placeholders, Some(path)),
-            transfer_sort_for_expanded(self.root_sort, expanded),
-        );
-        self.push_merged(layout, placeholders, children, &expanded.entries, &merged);
+        layout.close_unfolded(folder);
     }
 }
 

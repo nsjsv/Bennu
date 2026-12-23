@@ -11,6 +11,7 @@ use tondo::{accesskit, Painter, PointerShape, Rect, Transfer};
 
 pub use columns::{Column, SortOrder};
 pub use outline::{Branch, Fold};
+pub use weave::Unfolded;
 
 use super::menu_item::MenuItem;
 use super::press::Clicks;
@@ -23,6 +24,7 @@ use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx,
     Pressed, Status, Widget,
 };
+use band::Bands;
 use columns::natural_width;
 use dress::Dress;
 use drops::{DropInto, LandingItem, RestAction, Resting};
@@ -35,7 +37,10 @@ use motion::{key_at, Arrangement, Motion, Order, Rearrangement, Seat};
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction, SettledAction};
+use weave::Weave;
 
+#[path = "list_band.rs"]
+mod band;
 #[path = "list_cell.rs"]
 pub(crate) mod cell;
 #[path = "list_columns.rs"]
@@ -70,6 +75,8 @@ mod rail;
 mod select;
 #[path = "list_stripes.rs"]
 mod stripes;
+#[path = "list_weave.rs"]
+mod weave;
 
 /// 滚轮一格滚几行。
 const ROWS_PER_STEP: f64 = 3.0;
@@ -79,7 +86,7 @@ const TITLE_BOTTOM: f32 = 8.0;
 const TITLE_INSET: f32 = 12.0;
 
 type RowBuilder<S> = Rc<dyn Fn(&S, usize) -> Element<S>>;
-type ShownAction<S> = Rc<dyn Fn(&mut S, Range<usize>)>;
+type ShownAction<S> = Rc<dyn Fn(&mut S, &[Range<usize>])>;
 
 /// 条目怎么生成：列表、网格一个条目一块内容；详细列表一个条目一行、每列一格，还有列头和横着滚。
 enum Rows<S: 'static> {
@@ -95,8 +102,15 @@ pub struct List<S: 'static> {
     cell_width: Option<f32>,
     /// 分组（应用给的组名、每组几个）；空的是不分组。
     groups: Rc<[(String, usize)]>,
-    /// 只给人看、不能选的几项（[`List::inert`]），从小到大。
+    /// 只给人看、不能选的几项（[`List::inert`]），从小到大：应用给的，按格算的。
+    inert_items: Rc<[usize]>,
     inert: Rc<[usize]>,
+    /// 网格里就地展开着的文件夹（[`List::unfolded`]），第几格是第几个条目，各层底（[`band`]）；正拉开的那一段要露出来的
+    /// 滚到哪（物理像素），这一趟里那么远的也先生成着。
+    unfolded: Rc<[Unfolded]>,
+    weave: Rc<Weave>,
+    bands: Bands,
+    unfolding_to: Option<f64>,
     striped: bool,
     /// 条纹的底边正在滑（[`stripes`]）。
     reach: Option<stripes::Reach>,
@@ -105,7 +119,10 @@ pub struct List<S: 'static> {
     rows: Rows<S>,
     /// 条目是压平的树：每行前面的缩进、小箭头。
     outline: Option<Outline<S>>,
-    /// 条目的顺序（[`List::order`]）；没给就按第几个认条目。
+    /// 网格里小箭头放在格子的哪儿（[`List::unfold_corner`]）。
+    unfold_corner: Option<(f32, f32)>,
+    /// 条目的顺序（[`List::order`]）：应用给的，按格算的；没给就按第几个认条目。
+    item_order: Option<Order>,
     order: Option<Order>,
     /// 条目换位置的动画（[`motion`]）。
     motion: Motion,
@@ -216,12 +233,19 @@ fn collection<S: 'static>(
         row_height,
         cell_width,
         groups: Rc::from([]),
+        inert_items: Rc::from([]),
         inert: Rc::from([]),
+        unfolded: Rc::from([]),
+        weave: Rc::default(),
+        bands: Bands::default(),
+        unfolding_to: None,
         striped: false,
         reach: None,
-        lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0),
+        lines: Lines::new(&[], count, 1, f64::from(row_height), 0.0, &[]),
         rows,
         outline: None,
+        unfold_corner: None,
+        item_order: None,
         order: None,
         motion: Motion::default(),
         frame: Frame {
@@ -281,7 +305,8 @@ impl<S: 'static> List<S> {
         key_of: impl Fn(usize) -> K + 'static,
         position_of: impl Fn(&K) -> Option<usize> + 'static,
     ) -> Self {
-        self.order = Some(Order::new(key_of, position_of));
+        self.item_order = Some(Order::new(key_of, position_of));
+        self.order = self.item_order.clone();
         self
     }
 
@@ -299,7 +324,17 @@ impl<S: 'static> List<S> {
 
     /// 生成的条目换了时做什么（看得见的那些，加上下多生成的几行；滚动、换大小、条目变了都算）：应用照它
     /// 只为这几行读缩略图、补文件信息。
-    pub fn on_shown(mut self, action: impl Fn(&mut S, Range<usize>) + 'static) -> Self {
+    pub fn on_shown(self, action: impl Fn(&mut S, Range<usize>) + 'static) -> Self {
+        self.on_shown_runs(move |app, runs| {
+            let [shown] = runs else {
+                panic!("有就地展开的网格看得见的不连着：用 on_shown_runs");
+            };
+            action(app, shown.clone());
+        })
+    }
+
+    /// 同 [`List::on_shown`]，给有就地展开的文件夹（[`List::unfolded`]）的网格：看得见的是好几段。
+    pub fn on_shown_runs(mut self, action: impl Fn(&mut S, &[Range<usize>]) + 'static) -> Self {
         self.on_shown = Some(Rc::new(action));
         self
     }
@@ -404,7 +439,8 @@ impl<S: 'static> List<S> {
 
 impl<S: 'static> Widget<S> for List<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: List<S> = newer(newer_widget);
+        let mut incoming: List<S> = newer(newer_widget);
+        incoming.weave(self.lines.columns());
         let sizing = (self.count, self.row_height, self.frame, &self.groups);
         let incoming_sizing = (
             incoming.count,
@@ -437,16 +473,24 @@ impl<S: 'static> Widget<S> for List<S> {
             self.arrived = false;
         }
         if self.selection != incoming.selection {
-            // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。
+            let carried = self.carries_selection(&incoming);
+            // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。展开、收起了文件夹，
+            // 同一项只是换了格的不算。
+            let unfolds = self.unfolded != incoming.unfolded;
             if let Some(cursor) = incoming.selection.cursor() {
-                if Some(cursor) != self.selection.cursor() && cursor < self.count {
+                let moved = Some(cursor) != self.selection.cursor();
+                if moved && !(unfolds && carried) && cursor < self.count {
                     let (top, _, _) = self.lines.place(cursor);
                     self.scroller
                         .reveal(top, top + f64::from(incoming.row_height));
                 }
             }
-            self.glows
-                .selection_changed(&self.selection, &incoming.selection);
+            match carried {
+                true => self.glows.carry(&self.selection, &incoming.selection),
+                false => self
+                    .glows
+                    .selection_changed(&self.selection, &incoming.selection),
+            }
             self.selection = incoming.selection;
             change |= Change::ANIMATE | Change::LAYOUT;
         }
@@ -479,7 +523,8 @@ impl<S: 'static> Widget<S> for List<S> {
         self.on_focus = incoming.on_focus;
         self.shortcut_keys = incoming.shortcut_keys;
         if self.striped != incoming.striped
-            || self.striped
+            || self.unfolded != incoming.unfolded
+            || (self.striped || !self.unfolded.is_empty())
                 && (self.row_height != incoming.row_height
                     || self.count != incoming.count
                     || self.groups != incoming.groups)
@@ -488,12 +533,17 @@ impl<S: 'static> Widget<S> for List<S> {
         }
         self.striped = incoming.striped;
         self.outline = incoming.outline;
+        self.unfold_corner = incoming.unfold_corner;
+        self.unfolded = incoming.unfolded;
+        self.weave = incoming.weave;
         self.groups = incoming.groups;
         self.rail.labels = incoming.rail.labels;
+        self.inert_items = incoming.inert_items;
         self.inert = incoming.inert;
         self.count = incoming.count;
         self.row_height = incoming.row_height;
         self.cell_width = incoming.cell_width;
+        self.item_order = incoming.item_order;
         self.order = incoming.order;
         self.frame = incoming.frame;
         self.on_select = incoming.on_select;
@@ -516,7 +566,7 @@ impl<S: 'static> Widget<S> for List<S> {
     fn children(&mut self, app: &S) -> Children<S> {
         let fold = self.fold(app);
         self.items = self.items.start.min(self.count)..self.items.end.min(self.count);
-        let mut children = vec![self.glows.backdrop()];
+        let mut children = vec![self.glows.backdrop(self.glow_gap())];
         children.extend(self.items.clone().map(|index| self.row(app, index)));
         self.titles =
             self.titles.start.min(self.groups.len())..self.titles.end.min(self.groups.len());
@@ -569,12 +619,14 @@ impl<S: 'static> Widget<S> for List<S> {
         let sizes: Vec<usize> = self.groups.iter().map(|(_, count)| *count).collect();
         let title_height = if sizes.is_empty() { 0.0 } else { TITLE_HEIGHT };
         let stripes_end = self.stripes_end();
+        let rewoven = self.reweave(columns);
         self.lines = Lines::new(
             &sizes,
             self.count,
             columns,
             f64::from(self.row_height),
             f64::from(title_height),
+            self.weave.strands(),
         );
         let cell = f64::from(width) / columns as f64;
         let mut next = Arrangement {
@@ -590,7 +642,9 @@ impl<S: 'static> Widget<S> for List<S> {
         let fold = self.fold(cx.app());
         let rearrangement = match cx.is_restyling() {
             true => Rearrangement::Arrived,
-            false => self.motion.rearranged(&next, &self.items, fold),
+            false => self
+                .motion
+                .rearranged(&next, &self.items, fold, rewoven.is_some()),
         };
         if rearrangement == Rearrangement::Arrived {
             self.dress.put_on();
@@ -628,12 +682,16 @@ impl<S: 'static> Widget<S> for List<S> {
             ),
             Rows::Items(_) => 0,
         };
+        if let Rearrangement::Folded(fold) = rearrangement {
+            self.show_unfolded(fold, f64::from(visible));
+        } else if self.motion.is_settled() {
+            self.unfolding_to = None;
+        }
         self.pinned = pinned as i32;
         let origin = (-(across as f64), f64::from(pinned) - offset);
         let unit = f64::from(scale);
-        let lines = self
-            .lines
-            .lines_between(offset / unit, (offset + f64::from(visible)) / unit);
+        let shown_to = (offset + f64::from(visible)).max(self.unfolding_to.unwrap_or(0.0));
+        let lines = self.lines.lines_between(offset / unit, shown_to / unit);
         let range = self.lines.items_in(&lines);
         let titles = self.lines.titles_in(&lines);
         let strips = self.band_rows(lines);
@@ -647,20 +705,23 @@ impl<S: 'static> Widget<S> for List<S> {
             || strips != self.strips
             || rearrangement != Rearrangement::Unchanged
             || arrived
+            || rewoven.is_some()
         {
             let children = cx.children();
+            let drawn = self.drawn_cells(&children, rewoven.as_deref());
             let leaving = match rearrangement {
                 Rearrangement::Unchanged => self.still_leaving(&children),
-                _ => self.leaving_after_rearrange(&children, &range),
+                _ => self.leaving_after_rearrange(&children, &drawn, &range),
             };
-            self.materialize(cx, range, titles, strips, leaving);
+            self.materialize(cx, &drawn, range, titles, strips, leaving);
         }
-        next.view = (offset, offset + f64::from(visible));
+        next.view = (offset, shown_to);
         let children = cx.children();
         let titles_at = 1 + self.items.len();
         let strips = titles_at + self.titles.len();
         let tail = children.len() - self.tail();
         let leavers_at = tail - self.motion.leaving.len();
+        let shift = self.motion.shift(&next);
         if rearrangement != Rearrangement::Unchanged {
             let drawn: Vec<(Key, Seat)> = self
                 .items
@@ -677,7 +738,9 @@ impl<S: 'static> Widget<S> for List<S> {
             }
         }
         self.extend_stripes(stripes_end, next.view.1 / unit, rearrangement);
-        if self.reach.is_some() || !self.dress.is_settled() {
+        let pull = (self.motion.drawer(), shift);
+        self.bands.arrange(&next, rearrangement, pull);
+        if self.reach.is_some() || !self.dress.is_settled() || !self.bands.is_settled() {
             cx.animate();
         }
         // 换了显示方式：条目里标了 `morph` 的从原来的样子变过来。
@@ -748,6 +811,7 @@ impl<S: 'static> Widget<S> for List<S> {
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         cx.lay_ground(painter);
         self.paint_stripes(painter, cx);
+        self.paint_bands(painter, cx);
         cx.paint_glow(painter, Corner::Square);
         self.paint_gap(painter, cx);
     }
@@ -825,8 +889,8 @@ impl<S: 'static> Widget<S> for List<S> {
         if let (Event::Wake, Some(shown)) = (event, self.on_shown.clone()) {
             if self.shown != self.items {
                 self.shown = self.items.clone();
-                let items = self.items.clone();
-                cx.update(|app| shown(app, items));
+                let items = self.weave.items(&self.items);
+                cx.update(|app| shown(app, &items));
             }
         }
         if self.rail_event(event, cx) == Status::Handled {
@@ -873,6 +937,9 @@ impl<S: 'static> Widget<S> for List<S> {
         if self.dress.step(seconds) {
             change |= Change::LAYOUT | Change::PAINT;
         }
+        if self.bands.step(seconds) {
+            change |= Change::LAYOUT | Change::PAINT;
+        }
         if moved {
             change |= Change::LAYOUT;
         }
@@ -883,6 +950,7 @@ impl<S: 'static> Widget<S> for List<S> {
                 || !self.glows.is_settled()
                 || !self.motion.is_settled()
                 || !self.dress.is_settled()
+                || !self.bands.is_settled()
                 || self.reach.is_some(),
             wake: unreported.then_some(Duration::ZERO),
             ..Animation::IDLE

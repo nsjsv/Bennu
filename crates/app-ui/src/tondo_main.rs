@@ -17,6 +17,7 @@ mod dock_actions;
 mod dock_folders;
 mod dock_info;
 mod dock_tasks;
+mod entry_items;
 mod entry_marks;
 mod files;
 mod icon_grid;

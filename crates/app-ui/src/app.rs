@@ -233,8 +233,8 @@ pub(crate) struct FileBrowser {
     focused_window: window::Id,
     system_focused_window: Option<window::Id>,
     pub(crate) thumbnail_cache: ThumbnailCache,
-    /// 各窗格的图标网格看得见哪几格（网格报的），和报的时候在哪个位置。
-    grid_shown: HashMap<BrowserPaneId, (crate::model::LocationKey, std::ops::Range<usize>)>,
+    /// 各窗格的图标网格看得见哪几项（网格报的），和报的时候在哪个位置。
+    grid_shown: HashMap<BrowserPaneId, (crate::model::LocationKey, Vec<std::ops::Range<usize>>)>,
     pub(crate) open_with: Option<OpenWithState>,
     /// 拖到「打开」上的文件会开出很多窗口：等人确认再开。
     pub(crate) many_openings: Option<desktop_linux::DefaultOpenings>,

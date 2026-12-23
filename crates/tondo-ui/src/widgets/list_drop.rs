@@ -25,6 +25,13 @@ pub(super) struct Resting {
     opened: bool,
 }
 
+impl Resting {
+    /// 条目换了格（[`List::reweave`]）。
+    pub(super) fn renumber(&mut self, moved: impl Fn(usize) -> usize) {
+        self.item = moved(self.item);
+    }
+}
+
 pub(super) struct DropInto<S> {
     takes: Takes<S>,
     on_drop: DropAction<S>,
@@ -113,6 +120,7 @@ impl<S: 'static> List<S> {
                 self.leave_drag(cx);
                 match landing {
                     Some((item, _)) => {
+                        let item = self.item(item);
                         let (on_drop, dropped) = (Rc::clone(&drop_into.on_drop), transfer.clone());
                         cx.update(move |app| on_drop(app, item, dropped, origin));
                         Status::Handled
@@ -168,7 +176,7 @@ impl<S: 'static> List<S> {
             return;
         }
         resting.opened = true;
-        let item = resting.item;
+        let item = self.weave.item(resting.item);
         cx.update(|app| action(app, item));
     }
 
@@ -203,7 +211,8 @@ impl<S: 'static> List<S> {
         }
     }
 
-    /// 窗口里 `(x, y)` 下面收得下 `offered` 里一种的那一项和它收哪几种：整格都算，列头底下、只给人看的不算。
+    /// 窗口里 `(x, y)` 下面收得下 `offered` 里一种的那一项和它收哪几种：整格都算，列头底下、只给人看的不算；在展开的
+    /// 文件夹那层底上、没停在哪一项上的，算那个文件夹。
     fn drop_target(
         &self,
         drop_into: &DropInto<S>,
@@ -215,14 +224,18 @@ impl<S: 'static> List<S> {
         if y < f64::from(cx.bounds().y + self.pinned) {
             return None;
         }
-        let item = self
-            .item_under(self.to_content(cx, (x, y)))
-            .filter(|&item| !self.is_inert(item))?;
-        let item = match &self.drop_landing {
-            Some(landing) => landing(cx.app(), item),
-            None => item,
+        let at = self.to_content(cx, (x, y));
+        let slot = match self.item_under(at).filter(|&slot| !self.is_inert(slot)) {
+            Some(slot) => match &self.drop_landing {
+                Some(landing) => self.weave.slot(landing(cx.app(), self.item(slot))),
+                None => slot,
+            },
+            None => {
+                let band = self.lines.band_at(at.1 / f64::from(cx.scale()))?;
+                band.strand.folder
+            }
         };
-        let takes = (drop_into.takes)(cx.app(), item, origin);
-        takes.any_of(offered).then_some((item, takes))
+        let takes = (drop_into.takes)(cx.app(), self.item(slot), origin);
+        takes.any_of(offered).then_some((slot, takes))
     }
 }

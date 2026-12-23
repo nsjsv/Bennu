@@ -145,7 +145,7 @@ pub use widgets::layout::{
     column, container, layers, masonry, row, rule, space, Container, Masonry, Rule, Space, Stack,
 };
 pub use widgets::lazy::{lazy, Lazy};
-pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder};
+pub use widgets::list::{details, grid, list, Branch, Column, Fold, List, SortOrder, Unfolded};
 pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
 pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};

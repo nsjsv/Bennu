@@ -337,6 +337,11 @@ impl Scroller {
         self.look().0
     }
 
+    /// 正往哪滚（逻辑像素）：没在滚就是现在的地方。
+    pub(crate) fn heading(&self) -> f64 {
+        self.offset.target()
+    }
+
     /// 让内容里 `top..bottom`（逻辑像素）露出来：滑过去。隔了两屏以上先跳到离它一屏的地方，再滑最后这一屏
     /// （一路滑过去只会糊成一片，直接跳过去又看不出是往哪边走的）。
     pub(crate) fn reveal(&mut self, top: f64, bottom: f64) {

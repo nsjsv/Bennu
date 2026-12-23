@@ -41,11 +41,21 @@ pub(super) enum Gesture {
     Marquee(Marquee),
 }
 
+impl Gesture {
+    /// 条目换了格（[`List::reweave`]）。
+    pub(super) fn renumber(&mut self, moved: impl Fn(usize) -> usize) {
+        if let Self::Item { index, .. } = self {
+            *index = moved(*index);
+        }
+    }
+}
+
 impl<S: 'static> List<S> {
     /// 这几项（从小到大）只给人看，不是能挑的东西（空文件夹下面那句「没有项目」、还在传进来的文件）：
     /// 不能选，方向键跳过，点上去和点空白一样，拉框、全选都不带上。
     pub fn inert(mut self, items: impl Into<Rc<[usize]>>) -> Self {
-        self.inert = items.into();
+        self.inert_items = items.into();
+        self.inert = Rc::clone(&self.inert_items);
         self
     }
 
@@ -108,6 +118,7 @@ impl<S: 'static> List<S> {
                         Some(index) => Selection::only(index),
                         None => Selection::default(),
                     };
+                    let target = self.weave.selection_in_items(&target);
                     cx.update(|app| action(app, target));
                 }
                 Status::Ignored
@@ -204,7 +215,8 @@ impl<S: 'static> List<S> {
             settles: !choosing_many,
         });
         if let (true, Some(activate)) = (double, self.on_activate.clone()) {
-            cx.update(|app| activate(app, index));
+            let item = self.item(index);
+            cx.update(|app| activate(app, item));
         }
     }
 
@@ -233,7 +245,7 @@ impl<S: 'static> List<S> {
         let (Some(payload), Some(cell)) = (self.payload.clone(), self.cell_node(cx, index)) else {
             return;
         };
-        let transfer = payload(cx.app(), &self.selection);
+        let transfer = payload(cx.app(), &self.weave.selection_in_items(&self.selection));
         cx.start_drag_showing(cell, transfer);
     }
 
@@ -254,6 +266,7 @@ impl<S: 'static> List<S> {
 
     fn give_selection(&self, cx: &mut EventCx<'_, S>, next: Selection) {
         let on_select = self.on_select.clone().expect("能选的列表才走到这里");
+        let next = self.weave.selection_in_items(&next);
         cx.update(|app| on_select(app, next));
     }
 

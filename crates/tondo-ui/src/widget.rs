@@ -818,6 +818,11 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
         self.tree.fade(child, opacity);
     }
 
+    /// 子控件（连同子孙）上面 `cut` 物理像素高的一截不画（[`Tree::cut`]）；0 是整个都画。
+    pub fn cut(&mut self, child: NodeId, cut: i32) {
+        self.tree.cut(child, cut);
+    }
+
     /// 子控件抬起来，画在别的子控件上面（拖着换位置的那一行从别的行上面滑过去）；`false` 放回描述里
     /// 的顺序。
     pub fn lift(&mut self, child: NodeId, lifted: bool) {

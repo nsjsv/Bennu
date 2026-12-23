@@ -83,6 +83,8 @@ struct Node<S: 'static> {
     dirty: bool,
     /// 它和子孙整块画多浓（淡入淡出）：1 照常，0 不画。
     opacity: f32,
+    /// 上面这么高的一截（物理像素）被裁掉了（[`Tree::cut`]）。
+    cut: i32,
     /// 在兄弟们上面画（拖着的那一行），点也先点到它。
     lifted: bool,
     /// 画在换走的内容上面、自己不垫底（[`Tree::lay_over`]）。
@@ -551,6 +553,19 @@ impl<S: 'static> Tree<S> {
             return;
         }
         self.node_mut(id).opacity = opacity;
+        self.mark_all_dirty(id);
+    }
+
+    /// 节点和子孙上面 `cut` 这么高的一截不画：从抽屉口里滑出来的，还没出来的那一截看不见。裁在哪儿跟着节点挪。
+    pub fn cut(&mut self, id: NodeId, cut: i32) {
+        if self.node(id).cut == cut {
+            return;
+        }
+        self.node_mut(id).cut = cut;
+        self.mark_all_dirty(id);
+    }
+
+    fn mark_all_dirty(&mut self, id: NodeId) {
         let mut pending = vec![id];
         while let Some(next) = pending.pop() {
             self.mark_dirty(next);

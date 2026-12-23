@@ -1,62 +1,37 @@
 //! 选择按什么顺序走：移动键、Shift 范围、打字跳转、框选、操作的先后。都从显示用的数据里取（条目
-//! 快照、排好的行流、网格），按路径找位置、按位置找路径都不把全部路径复制一遍——原来每按一次键、
+//! 快照、排好的行流），按路径找位置、按位置找路径都不把全部路径复制一遍——原来每按一次键、
 //! 每次单击都把整个目录的路径复制一份再逐个比，10 万项时几毫秒到几十毫秒。
 
 use std::path::Path;
 use std::rc::Rc;
 
 use crate::app::panes::BrowserPaneView;
-use crate::app::placed_items::PlacedItems;
 use crate::app::FileBrowser;
 use crate::model::{BrowserViewMode, DirectoryEntrySnapshot};
 use crate::transfer_placeholder_view::ListRowLayout;
 
-/// 列表、图标视图里能选的那一串项，按屏幕上的顺序（分组、展开的子项都算在内）。
-pub(crate) enum ItemSequence<'a> {
-    Rows {
-        pane: Box<BrowserPaneView<'a>>,
-        rows: Rc<ListRowLayout>,
-    },
-    Grid {
-        entries: &'a DirectoryEntrySnapshot,
-        items: Rc<PlacedItems>,
-    },
+/// 列表、图标视图里能选的那一串项，按先后（分组、展开的子项都算在内）。
+pub(crate) struct ItemSequence<'a> {
+    pane: Box<BrowserPaneView<'a>>,
+    rows: Rc<ListRowLayout>,
 }
 
 impl<'a> ItemSequence<'a> {
     pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Rows { rows, .. } => rows.selectable_len(),
-            Self::Grid { entries, .. } => entries.len(),
-        }
+        self.rows.selectable_len()
     }
 
     pub(crate) fn path(&self, position: usize) -> Option<&'a Path> {
-        match self {
-            Self::Rows { pane, rows } => rows.selectable_path(**pane, position),
-            Self::Grid { entries, items } => {
-                (position < entries.len()).then(|| entries[items.nth_entry(position)].path())
-            }
-        }
+        self.rows.selectable_path(*self.pane, position)
     }
 
     /// 第 `position` 项在哪份条目快照的第几项。
     pub(crate) fn entry(&self, position: usize) -> Option<(&'a DirectoryEntrySnapshot, usize)> {
-        match self {
-            Self::Rows { pane, rows } => rows.selectable_entry(**pane, position),
-            Self::Grid { entries, items } => {
-                (position < entries.len()).then(|| (*entries, items.nth_entry(position)))
-            }
-        }
+        self.rows.selectable_entry(*self.pane, position)
     }
 
     pub(crate) fn position(&self, path: &Path) -> Option<usize> {
-        match self {
-            Self::Rows { pane, rows } => rows.selectable_position(**pane, path),
-            Self::Grid { entries, items } => {
-                entries.position(path).map(|entry| items.order_of(entry))
-            }
-        }
+        self.rows.selectable_position(*self.pane, path)
     }
 }
 
@@ -102,8 +77,8 @@ fn column_chain_key(pane: BrowserPaneView<'_>, path: &Path) -> Option<Vec<usize>
 }
 
 impl FileBrowser {
-    /// 一个目录在当前视图里显示着的条目：当前目录是标签的条目，列表、多栏里还有展开着、有完整条目的
-    /// 子目录（图标视图只有一层）。多栏的移动键、全选都在它上面。
+    /// 一个目录在当前视图里显示着的条目：当前目录是标签的条目，还有展开着、有完整条目的子目录。多栏的移动键、
+    /// 全选都在它上面。
     pub(crate) fn directory_listing(&self, directory: &Path) -> Option<&DirectoryEntrySnapshot> {
         let tab = self.tab();
         if tab.current_directory() == Some(directory) {
@@ -111,7 +86,6 @@ impl FileBrowser {
         }
         tab.expanded_directories
             .get(directory)
-            .filter(|_| tab.view_mode() != BrowserViewMode::Icons)
             .filter(|expanded| expanded.is_expanded && expanded.status.has_listing())
             .map(|expanded| &expanded.entries)
     }
@@ -120,17 +94,9 @@ impl FileBrowser {
     pub(crate) fn item_sequence(&self) -> Option<ItemSequence<'_>> {
         let pane = self.pane_view(self.active_pane_id())?;
         match pane.view_mode {
-            BrowserViewMode::List => {
-                let row_height =
-                    crate::list_view::list_row_height(self.user_config.list_view_density);
-                Some(ItemSequence::Rows {
-                    pane: Box::new(pane),
-                    rows: crate::transfer_placeholder_view::list_row_layout(self, pane, row_height),
-                })
-            }
-            BrowserViewMode::Icons => Some(ItemSequence::Grid {
-                entries: pane.entries,
-                items: self.grid_items(pane.id),
+            BrowserViewMode::List | BrowserViewMode::Icons => Some(ItemSequence {
+                pane: Box::new(pane),
+                rows: self.list_items(pane.id),
             }),
             BrowserViewMode::Columns => None,
         }

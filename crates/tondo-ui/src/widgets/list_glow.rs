@@ -14,7 +14,7 @@ use std::ops::Range;
 
 use tondo::{Painter, PointerShape, Rect, Spring, SpringParams};
 
-use super::motion::Rearrangement;
+use super::motion::{key_at, Rearrangement};
 use super::List;
 use crate::element::{hash_key, Element};
 use crate::glow::LAYER;
@@ -25,6 +25,10 @@ use crate::widget::{newer, Change, Children, LayoutCx, PaintCx, Widget};
 use crate::widgets::jelly::{JellySpan, BOUNCE};
 use crate::widgets::press::hand;
 
+/// 底色比条目占的地方左右、上下各缩进多少（逻辑像素），挨着的两块中间有缝：列表里只隔开上下两行，网格里四面都隔开，
+/// 靠边的一格不伸到就地展开的那层底外面（[`super::band`]）。
+const ROW_GAP: (f32, f32) = (0.0, 1.0);
+pub(super) const TILE_GAP: (f32, f32) = (4.0, 2.0);
 /// 能放进去的那一项的边多粗（逻辑像素）。
 const DROP_EDGE: f32 = 1.5;
 
@@ -235,6 +239,14 @@ impl Glows {
         }
     }
 
+    /// 选中的那一段没变，只是换到了别的格（[`List::carries_selection`]）：那一块还是它的，贴着条目走。
+    pub(super) fn carry(&mut self, old: &Selection, new: &Selection) {
+        let (from, to) = (old.ranges()[0].start, new.ranges()[0].start);
+        for block in &mut self.blocks {
+            block.items = block.items.start + to - from..block.items.end + to - from;
+        }
+    }
+
     /// 选中从 `old` 换成 `new`：下次排版时对上各块。只多了一个、焦点在它上面的（Ctrl 点加上）
     /// 从原来焦点那块分出来。
     pub(super) fn selection_changed(&mut self, old: &Selection, new: &Selection) {
@@ -255,6 +267,16 @@ impl Glows {
             }
             _ => None,
         };
+    }
+
+    /// 条目换了格（[`List::reweave`]）：只有网格会，一块就是一格。原来的地方不算数了，下次排版直接在新的地方。
+    pub(super) fn renumber(&mut self, moved: impl Fn(usize) -> usize) {
+        let blocks = self.blocks.iter_mut().chain(&mut self.leaving);
+        for block in blocks.chain([&mut self.hover]) {
+            let slot = moved(block.items.start);
+            block.items = slot..slot + 1;
+        }
+        self.hovered = self.hovered.map(moved);
     }
 
     pub(super) fn step(&mut self, seconds: f64) {
@@ -292,15 +314,29 @@ impl Glows {
         self.looks(unit) != self.placed
     }
 
-    /// 托底的描述，各块按上次排版摆的样子。
-    pub(super) fn backdrop<S: 'static>(&self) -> Element<S> {
+    /// 托底的描述，各块按上次排版摆的样子，四面缩进 `gap`。
+    pub(super) fn backdrop<S: 'static>(&self, gap: (f32, f32)) -> Element<S> {
         Element::new(Backdrop {
+            gap,
             glows: self.placed.clone(),
         })
     }
 }
 
 impl<S: 'static> List<S> {
+    /// 新的描述里选中的还是原来连着的那几个，只是前面多了、少了条目，换到了别的格。
+    pub(super) fn carries_selection(&self, incoming: &Self) -> bool {
+        let ([was], [now]) = (self.selection.ranges(), incoming.selection.ranges()) else {
+            return false;
+        };
+        let key = |list: &Self, index| key_at(list.order.as_ref(), index);
+        was.len() == now.len()
+            && self.order.is_some()
+            && incoming.order.is_some()
+            && key(self, was.start) == key(incoming, now.start)
+            && key(self, was.end - 1) == key(incoming, now.end - 1)
+    }
+
     /// 第 `items` 这一段（同一行或连着的几行）底色该在的地方：上下边（按行高算）、左右边（第几列）。
     fn glow_target(&self, items: &Range<usize>) -> ((f64, f64), (f64, f64)) {
         let row = f64::from(self.row_height);
@@ -314,7 +350,7 @@ impl<S: 'static> List<S> {
     fn one_run(&self, items: &Range<usize>) -> bool {
         match self.cell_width {
             Some(_) => items.len() == 1,
-            None => items.end <= self.count && self.lines.same_group(items.start, items.end - 1),
+            None => items.end <= self.count && self.lines.same_span(items.start, items.end - 1),
         }
     }
 
@@ -373,7 +409,7 @@ impl<S: 'static> List<S> {
             let mut at = start;
             while at < end {
                 let mut stop = at + 1;
-                while !grid && stop < end && self.lines.same_group(at, stop) {
+                while !grid && stop < end && self.lines.same_span(at, stop) {
                     stop += 1;
                 }
                 runs.push(at..stop);
@@ -636,7 +672,7 @@ impl<S: 'static> List<S> {
         origin: (f64, f64),
     ) {
         self.glows.placed = self.glows.looks(self.glow_unit());
-        let node = cx.update_child(backdrop, self.glows.backdrop());
+        let node = cx.update_child(backdrop, self.glows.backdrop(self.glow_gap()));
         cx.measure(node, Constraints::tight(0.0, 0.0));
         cx.place(node, origin.0 as f32, origin.1 as f32);
     }
@@ -673,6 +709,13 @@ impl<S: 'static> List<S> {
         }
     }
 
+    pub(super) fn glow_gap(&self) -> (f32, f32) {
+        match self.cell_width {
+            Some(_) => TILE_GAP,
+            None => ROW_GAP,
+        }
+    }
+
     /// 一列多宽、一行多高（物理像素）：底色的位置按它们换算。
     pub(super) fn glow_unit(&self) -> (f64, f64) {
         (
@@ -684,6 +727,7 @@ impl<S: 'static> List<S> {
 
 /// 托底：零大小、放在内容的原点上（随内容滚），各块底色是它的子控件。
 pub(super) struct Backdrop {
+    gap: (f32, f32),
     /// 各块：key、相对内容原点的范围（物理像素）、浓淡、画成什么样。
     glows: Vec<(u64, Rect, u8, Shade)>,
 }
@@ -691,8 +735,8 @@ pub(super) struct Backdrop {
 impl<S: 'static> Widget<S> for Backdrop {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Backdrop = newer(newer_widget);
-        let change = Change::layout_if(&self.glows, &incoming.glows);
-        self.glows = incoming.glows;
+        let change = Change::layout_if(&(self.gap, &self.glows), &(incoming.gap, &incoming.glows));
+        *self = incoming;
         change
     }
 
@@ -702,6 +746,7 @@ impl<S: 'static> Widget<S> for Backdrop {
                 .iter()
                 .map(|(key, _, alpha, shade)| {
                     let mut element = Element::new(Glow {
+                        gap: self.gap,
                         alpha: *alpha,
                         shade: *shade,
                     });
@@ -726,9 +771,10 @@ impl<S: 'static> Widget<S> for Backdrop {
 
 crate::into_element!(Backdrop);
 
-/// 一块底色（[`Shade`]）；上下各缩进一个像素，挨着的两块中间有缝。
+/// 一块底色（[`Shade`]），四面缩进 `gap`。
 #[derive(PartialEq)]
 pub(crate) struct Glow {
+    gap: (f32, f32),
     alpha: u8,
     shade: Shade,
 }
@@ -750,10 +796,12 @@ impl<S: 'static> Widget<S> for Glow {
             return;
         }
         let palette = &cx.theme.palette;
-        let inset = cx.px(1.0).round() as i32;
+        let (beside, above) = (cx.px(self.gap.0).round(), cx.px(self.gap.1).round());
         let mut rect = cx.bounds;
-        rect.y += inset;
-        rect.height -= 2 * inset;
+        rect.x += beside as i32;
+        rect.width -= 2 * beside as i32;
+        rect.y += above as i32;
+        rect.height -= 2 * above as i32;
         let alpha = f32::from(self.alpha) / 255.0;
         let radius = cx.px(cx.theme.radius.row);
         let soft = palette

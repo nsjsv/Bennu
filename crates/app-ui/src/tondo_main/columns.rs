@@ -17,8 +17,8 @@ use tondo_ui::{
 
 use super::files::{
     blank_double_clicked, bound_to_shortcut, carried, chosen, dropped_into, drops_into_folders,
-    entry_icon, files_take_keys, folder, follows_hover, item_order, no_entries, noted,
-    opens_on_middle_press, pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
+    entry_icon, files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press,
+    pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
 };
 use super::menu::with_file_menu;
 use super::{entry_marks, MainShell};
@@ -30,6 +30,7 @@ use crate::model::{
 };
 use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
 use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
+use crate::transfer_placeholder_view::ItemKey;
 use crate::transfer_placeholders::TransferPlaceholder;
 
 const ICON: f32 = 20.0;
@@ -233,6 +234,34 @@ fn entry_list(
     drops_into_folders(list, pane, move |_: &MainShell, item| {
         folder(&folder_entries[folders.entry(item)])
     })
+}
+
+/// 按什么认条目：和列表、图标网格同一种键，换了看法认得出是同一个条目，从原来的地方滑过去。
+fn item_order(
+    entries: &DirectoryEntrySnapshot,
+    items: &Rc<PlacedItems>,
+) -> (
+    impl Fn(usize) -> ItemKey + 'static,
+    impl Fn(&ItemKey) -> Option<usize> + 'static,
+) {
+    let (keys, key_entries) = (Rc::clone(items), entries.clone());
+    let (positions, position_entries) = (Rc::clone(items), entries.clone());
+    (
+        move |item| match keys.get(item) {
+            PlacedItem::Entry(entry, _) => ItemKey::Entry(key_entries[entry].path().to_path_buf()),
+            PlacedItem::Placeholder(placeholder) => {
+                ItemKey::Placeholder(placeholder.target.clone())
+            }
+        },
+        move |key: &ItemKey| match key {
+            ItemKey::Entry(path) => position_entries
+                .position(path)
+                .map(|entry| positions.item(entry)),
+            ItemKey::Placeholder(target) => positions.placeholder_item(target),
+            // 只有列表、图标网格里原地展开的文件夹有状态行。
+            ItemKey::Status(_) => None,
+        },
+    )
 }
 
 /// 这一栏里选中的；没选这一栏里的东西时，右边开着的那个文件夹亮着（没有键盘焦点）。

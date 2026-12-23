@@ -1,6 +1,7 @@
 //! 列表生成哪些子节点：底色那一块、看得见的条目、组名、拉的框的各条、往外走的条目（[`super::motion`]），
 //! 最后是钉着不跟着滚的滑块、列头。
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use tondo::FontWeight;
@@ -8,6 +9,7 @@ use tondo::FontWeight;
 use super::cell::{cell, Entry, Fit, Mark};
 use super::columns::{branching, detail_row};
 use super::motion::{key_at, Seat};
+use super::weave::Weave;
 use super::{List, Rows};
 use crate::element::{hash_key, Element, Key};
 use crate::theme::{TextSize, Tone};
@@ -20,11 +22,16 @@ use crate::widgets::text::{rich_text, span};
 pub(super) type Leaver = (Key, Seat, NodeId);
 
 impl<S: 'static> List<S> {
-    /// 第 `index` 个条目，包在格子里：选了多个时格子自己画选中的底色。
+    /// 第 `index` 格，内容包在格子里：选了多个时格子自己画选中的底色。
     pub(super) fn row(&self, app: &S, index: usize) -> Element<S> {
-        let twig = |content| match &self.outline {
-            Some(outline) => outline.twig(app, index, content),
-            None => content,
+        let (slot, index) = (index, self.item(index));
+        let twig = |content| match (&self.outline, self.unfold_corner) {
+            (Some(outline), None) => outline.twig(app, index, content),
+            (Some(outline), Some(corner)) => {
+                let selected = self.selection.contains(slot);
+                outline.corner(app, index, content, corner, selected)
+            }
+            (None, _) => content,
         };
         let content = match &self.rows {
             Rows::Items(build) => twig(build(app, index)),
@@ -40,15 +47,15 @@ impl<S: 'static> List<S> {
             }
         };
         let entry = Entry {
-            index,
+            index: slot,
             count: self.count,
-            selected: self.selection.contains(index),
+            selected: self.selection.contains(slot),
         };
         // 行换成格子：原来那一行里格子没有的（日期、大小）淡掉，不一下子没了。
         let look = (self.cell_width.is_some(), self.table().is_some());
         let content = swap(content.key(look)).into();
-        let mut element = cell(content, self.fit(), self.mark(index), entry);
-        element.key = Some(key_at(self.order.as_ref(), index));
+        let mut element = cell(content, self.fit(), self.mark(slot), entry);
+        element.key = Some(key_at(self.order.as_ref(), slot));
         element
     }
 
@@ -114,16 +121,31 @@ impl<S: 'static> List<S> {
             .collect()
     }
 
-    /// 排列变了以后往外走的条目：原来往外走的从现在的地方接着走，原来画着、在新的排列里不在
+    /// 生成了的条目在第几格、它的节点。刚换过格的（[`List::reweave`]，`was` 是原来的那份）给的是新的格。
+    pub(super) fn drawn_cells(
+        &self,
+        children: &[NodeId],
+        was: Option<&Weave>,
+    ) -> BTreeMap<usize, NodeId> {
+        let now = |slot| was.map_or(slot, |was| self.weave.slot(was.item(slot)));
+        self.items
+            .clone()
+            .map(now)
+            .zip(children[1..].iter().copied())
+            .collect()
+    }
+
+    /// 排列变了以后往外走的条目：原来往外走的从现在的地方接着走，原来画着（`drawn`）、在新的排列里不在
     /// `range` 里的也走。
     pub(super) fn leaving_after_rearrange(
         &self,
         children: &[NodeId],
+        drawn: &BTreeMap<usize, NodeId>,
         range: &Range<usize>,
     ) -> Vec<Leaver> {
-        let drawn = self.items.clone().zip(&children[1..1 + self.items.len()]);
         let departing = drawn
-            .map(|(index, node)| (key_at(self.order.as_ref(), index), index, *node))
+            .iter()
+            .map(|(index, node)| (key_at(self.order.as_ref(), *index), *index, *node))
             .filter(|(key, index, _)| {
                 *index < self.count && !range.contains(index) && self.motion.was_drawn(*key)
             })
@@ -131,11 +153,12 @@ impl<S: 'static> List<S> {
         self.leavers(children).chain(departing).collect()
     }
 
-    /// 生成的条目换成 `range` 这些：还在的留着，滚出去的删掉，滚进来的新建。组名、拉的框的各条同理，
+    /// 生成的条目从 `drawn` 换成 `range` 这些：还在的留着，滚出去的删掉，滚进来的新建。组名、拉的框的各条同理，
     /// 按组、按行换。`leaving` 排在框的各条后面；其中又回到 `range` 里的接着当条目用。
     pub(super) fn materialize(
         &mut self,
         cx: &mut LayoutCx<'_, S>,
+        drawn: &BTreeMap<usize, NodeId>,
         range: Range<usize>,
         titles: Range<usize>,
         strips: Range<usize>,
@@ -148,9 +171,9 @@ impl<S: 'static> List<S> {
         let old_strips = old_titles + self.titles.len();
         let mut items = Vec::with_capacity(range.len());
         for index in range.clone() {
-            let slot = match self.items.contains(&index) {
-                true => Slot::Keep(children[1 + index - self.items.start]),
-                false => match leaving.iter().position(|(_, at, _)| *at == Seat::At(index)) {
+            let slot = match drawn.get(&index) {
+                Some(node) => Slot::Keep(*node),
+                None => match leaving.iter().position(|(_, at, _)| *at == Seat::At(index)) {
                     Some(position) => Slot::Keep(leaving.remove(position).2),
                     None => Slot::New(self.row(cx.app(), index)),
                 },

@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use tondo_ui::{Branch, Fold};
+use tondo_ui::{Branch, Fold, Unfolded};
 
 use super::super::super::list_rows::list_row_layout_with_root_placeholders;
 use super::super::super::stripe_index_tests::{
@@ -135,6 +135,40 @@ fn list_items_are_the_rows_without_group_headers() {
             fold: leaf
         }
     );
+}
+
+/// 图标网格按「第几项下面有几项」把展开着的排到那一行下面：状态行算一项，更深的算在每一层上面，收着的、还在读的没有。
+#[test]
+fn an_open_folder_reports_everything_laid_out_under_it() {
+    let mut browser = grouped_and_open();
+    let unfolded = |browser: &FileBrowser| browser.list_items(PANE).unfolded().to_vec();
+    let open = |item, len| Unfolded { item, len };
+    assert_eq!(unfolded(&browser), [open(0, 1), open(2, 2)]);
+
+    let project = PathBuf::from("/workspace/project");
+    let source = directory_entry("/workspace/project/src");
+    let deeper = expanded(
+        vec![file_entry("/workspace/project/src/main.rs")],
+        ExpandedDirectoryStatus::Loaded,
+    );
+    let directories = &mut browser.tab_mut().expanded_directories;
+    directories.insert(
+        project.clone(),
+        expanded(
+            vec![source.clone(), file_entry("/workspace/project/x.rs")],
+            ExpandedDirectoryStatus::Loaded,
+        ),
+    );
+    directories.insert(source.path().to_path_buf(), deeper);
+    assert_eq!(unfolded(&browser), [open(0, 1), open(2, 3), open(3, 1)]);
+
+    let directories = &mut browser.tab_mut().expanded_directories;
+    directories.get_mut(&project).unwrap().is_expanded = false;
+    directories
+        .get_mut(&PathBuf::from("/workspace/docs"))
+        .unwrap()
+        .status = ExpandedDirectoryStatus::Loading;
+    assert_eq!(unfolded(&browser), []);
 }
 
 /// 选中的几段在状态行两边、伸进分组（组里的顺序和读出来的条目顺序不一样）：读回来还是同样几项。

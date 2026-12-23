@@ -254,6 +254,15 @@ impl<S: 'static> Tree<S> {
         let node = self.node(id);
         let origin = node.left_at.unwrap_or(origin);
         let bounds = snap(origin, node.size);
+        let clip = match node.cut {
+            0 => clip,
+            cut => clip.intersect(Rect::from_edges(
+                clip.x,
+                bounds.y + cut,
+                clip.right(),
+                clip.bottom().max(bounds.y + cut),
+            )),
+        };
         let moved_along = shift != 0
             && !node.dirty
             && node.painted.is_some()

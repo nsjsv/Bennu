@@ -147,7 +147,13 @@ fn switching_tabs_restores_view_mode_and_expanded_directories() {
 }
 
 #[test]
-fn switching_from_columns_to_list_keeps_only_open_column_chain() {
+fn leaving_columns_keeps_only_the_open_chain() {
+    for view_mode in [BrowserViewMode::List, BrowserViewMode::Icons] {
+        leave_columns_for(view_mode);
+    }
+}
+
+fn leave_columns_for(view_mode: BrowserViewMode) {
     let root = PathBuf::from("/workspace");
     let project = root.join("project");
     let src = project.join("src");
@@ -176,9 +182,9 @@ fn switching_from_columns_to_list_keeps_only_open_column_chain() {
         loaded_directory(vec![test_entry(stale_child, FileKind::File)]),
     );
 
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::List));
+    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, view_mode));
 
-    assert_eq!(browser.tab().view_mode(), BrowserViewMode::List);
+    assert_eq!(browser.tab().view_mode(), view_mode);
     assert_eq!(
         browser
             .tab_mut()
@@ -253,43 +259,30 @@ fn switching_from_list_to_columns_replaces_stale_column_history() {
     );
 }
 
+/// 列表和图标网格展开着的是同一批文件夹：换过去、换回来，展开的、选中的里面的条目都在。
 #[test]
-fn entering_icons_keeps_hierarchy_and_removes_hidden_selection() {
+fn the_list_and_the_icon_grid_share_open_folders_and_what_is_chosen_in_them() {
     let root = PathBuf::from("/workspace");
     let project = root.join("project");
-    let hidden_child = project.join("hidden.txt");
+    let child = project.join("inside.txt");
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(root);
     browser.tab_mut().entries = vec![test_entry(project.clone(), FileKind::Directory)].into();
     browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().deepest_open_column_directory = Some(project.clone());
     browser.tab_mut().expanded_directories.insert(
         project.clone(),
-        loaded_directory(vec![test_entry(hidden_child.clone(), FileKind::File)]),
+        loaded_directory(vec![test_entry(child.clone(), FileKind::File)]),
     );
-    browser.tab_mut().selected = Some(hidden_child.clone());
-    browser
-        .tab_mut()
-        .selected_paths
-        .replace(HashSet::from([hidden_child.clone()]));
-    browser.tab_mut().selection_anchor = Some(hidden_child);
+    browser.select_path(child.clone());
 
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::Icons));
+    for view_mode in [BrowserViewMode::Icons, BrowserViewMode::List] {
+        drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, view_mode));
 
-    assert_eq!(browser.tab().view_mode(), BrowserViewMode::Icons);
-    assert_eq!(
-        browser.tab().deepest_open_column_directory,
-        Some(project.clone())
-    );
-    assert!(browser.tab().expanded_directories.contains_key(&project));
-    assert_eq!(browser.tab().selected, None);
-    assert!(browser.tab_mut().selected_paths.is_empty());
-    assert_eq!(browser.tab().selection_anchor, None);
-
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::List));
-
-    assert!(browser.tab().expanded_directories.contains_key(&project));
-    assert_eq!(browser.tab().deepest_open_column_directory, Some(project));
+        assert_eq!(browser.tab().view_mode(), view_mode);
+        assert!(browser.tab().expanded_directories[&project].is_expanded);
+        assert_eq!(browser.tab().selected.as_ref(), Some(&child));
+        assert!(browser.tab().selected_paths.contains(&child));
+    }
 }
 
 #[test]
@@ -339,55 +332,6 @@ fn icons_to_columns_rebuilds_chain_from_direct_selection() {
         crate::three_column_view::column_directories(&browser),
         vec![root, project]
     );
-}
-
-#[test]
-fn icons_to_columns_without_selection_preserves_hidden_chain() {
-    let root = PathBuf::from("/workspace");
-    let project = root.join("project");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(root);
-    browser.tab_mut().entries = vec![test_entry(project.clone(), FileKind::Directory)].into();
-    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
-    browser.tab_mut().deepest_open_column_directory = Some(project.clone());
-    browser
-        .tab_mut()
-        .expanded_directories
-        .insert(project.clone(), loaded_directory(Vec::new()));
-
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::Columns));
-
-    assert_eq!(
-        browser.tab().deepest_open_column_directory,
-        Some(project.clone())
-    );
-    assert!(browser.tab().expanded_directories.contains_key(&project));
-}
-
-#[test]
-fn icon_selection_without_focus_restores_direct_focus_before_columns() {
-    let root = PathBuf::from("/workspace");
-    let project = root.join("project");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(root.clone());
-    browser.tab_mut().entries = vec![test_entry(project.clone(), FileKind::Directory)].into();
-    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().selected = None;
-    browser
-        .tab_mut()
-        .selected_paths
-        .replace(HashSet::from([project.clone()]));
-    browser
-        .tab_mut()
-        .expanded_directories
-        .insert(project.clone(), loaded_directory(Vec::new()));
-
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::Icons));
-
-    assert_eq!(browser.tab().selected, Some(project.clone()));
-    drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, BrowserViewMode::Columns));
-
-    assert_eq!(browser.tab().deepest_open_column_directory, Some(project));
 }
 
 #[test]

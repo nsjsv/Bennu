@@ -119,8 +119,8 @@ impl FileBrowser {
         }
         let (offset_y, viewport_height, content_height) = match pane.view_mode {
             BrowserViewMode::Icons => {
-                // 一屏的格数代替一屏的高。
-                let Some(shown) = self.grid_items_shown(pane_id) else {
+                // 一屏的格数代替一屏的高。搜索结果不就地展开，看得见的只有一段。
+                let Some([shown]) = self.grid_items_shown(pane_id) else {
                     return Task::none();
                 };
                 return match pane.entries.len() > shown.end + shown.len() {

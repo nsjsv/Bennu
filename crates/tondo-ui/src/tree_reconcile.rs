@@ -71,6 +71,7 @@ impl<S: 'static> Tree<S> {
             pattern: None,
             dirty: false,
             opacity: 1.0,
+            cut: 0,
             lifted: false,
             laid_over: false,
             inert: false,

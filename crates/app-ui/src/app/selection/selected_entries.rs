@@ -21,7 +21,7 @@ use crate::selection_summary::{
 
 impl FileBrowser {
     /// "按路径找到选中项的条目、给它们补文件信息"读到的全部状态（不含选中本身），算成一个数：
-    /// 根层条目和它的扫描代号、展开目录（列表、多栏）或交互展开目录（图标）的条目与加载状态。
+    /// 根层条目和它的扫描代号、展开目录的条目与加载状态。
     /// 文件信息补上时条目快照不变，不在里面。
     pub(crate) fn selection_lookup_fingerprint(&self, pane: BrowserPaneView<'_>) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -43,8 +43,7 @@ impl FileBrowser {
         hasher.finish()
     }
 
-    /// 窗格底部选中统计。按选中路径去找条目,范围与各视图的操作可见集同源:
-    /// 列表/多栏是直接条目+展开子条目,图标只有直接条目,
+    /// 窗格底部选中统计。按选中路径去找条目,范围与操作可见集同源（直接条目+展开子条目）,
     /// 保证底栏数字与删除/复制等操作作用范围一致;已离开窗格的选中路径不计。
     pub(crate) fn pane_selection_summary(
         &self,
@@ -54,14 +53,7 @@ impl FileBrowser {
             lookup: self.selection_lookup_fingerprint(pane),
             entry_metadata_revision: self.entry_metadata_revision,
         };
-        let entry_of = |path: &Path| {
-            pane_entry(
-                pane.entries,
-                pane.view_mode,
-                pane.expanded_directories,
-                path,
-            )
-        };
+        let entry_of = |path: &Path| pane_entry(pane.entries, pane.expanded_directories, path);
         let summary = selection_summary(pane.selection_summary, key, pane.selected_paths, entry_of);
         (!summary.is_empty()).then_some(summary)
     }

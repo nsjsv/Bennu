@@ -241,9 +241,6 @@ impl FileBrowser {
             Message::ListSelectionChosen(pane_id, chosen) => {
                 self.choose_list_selection(pane_id, chosen)
             }
-            Message::GridSelectionChosen(pane_id, chosen) => {
-                self.choose_grid_selection(pane_id, chosen)
-            }
             Message::Dropped(target, dropped, origin) => self.accept_drop(target, dropped, origin),
             Message::PaneFocused(pane_id) => {
                 self.activate_pane(pane_id);

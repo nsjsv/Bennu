@@ -46,7 +46,43 @@ pub(super) struct Outline<S: 'static> {
     pub(super) on_toggle: ToggleAction<S>,
 }
 
+/// 网格里小箭头那个圆钮多大（逻辑像素）。
+const BUTTON: f32 = 22.0;
+
+impl<S: 'static> List<S> {
+    /// 网格里小箭头放在哪：圆钮的中心离格子内容的正中往右 `right`、离上边 `down`（逻辑像素），图标的右下角。指针在这一格上、
+    /// 选中了、展开着时才有。
+    pub fn unfold_corner(mut self, right: f32, down: f32) -> Self {
+        self.unfold_corner = Some((right, down));
+        self
+    }
+}
+
 impl<S: 'static> Outline<S> {
+    /// 网格里第 `index` 个条目的内容，能展开的右下角叠一个箭头（`corner` 见 [`List::unfold_corner`]）。
+    pub(super) fn corner(
+        &self,
+        app: &S,
+        index: usize,
+        content: Element<S>,
+        corner: (f32, f32),
+        selected: bool,
+    ) -> Element<S> {
+        let open = match (self.shape)(app, index).fold {
+            Fold::Leaf => return content,
+            Fold::Closed => false,
+            Fold::Open => true,
+        };
+        Element::new(Cornered {
+            corner,
+            content: Some(content),
+            chevron: Some(Chevron::new(index, open, true, self.on_toggle.clone())),
+            always: open || selected,
+            shown: Spring::new(f64::from(u8::from(open || selected)), SpringParams::FADE),
+            hovered: false,
+        })
+    }
+
     /// 第 `index` 行的内容前面加上缩进和箭头。
     pub(super) fn twig(&self, app: &S, index: usize, content: Element<S>) -> Element<S> {
         Element::new(Twig {
@@ -112,14 +148,12 @@ impl<S: 'static> Widget<S> for Twig<S> {
         let open = self.branch.fold == Fold::Open;
         let chevron = match self.branch.fold {
             Fold::Leaf => None,
-            Fold::Closed | Fold::Open => Some(Chevron {
-                index: self.index,
+            Fold::Closed | Fold::Open => Some(Chevron::new(
+                self.index,
                 open,
-                on_toggle: self.on_toggle.clone(),
-                turn: Spring::new(f64::from(u8::from(open)), BOUNCE),
-                hover: Spring::new(0.0, SpringParams::FADE),
-                painted: (if open { 150 } else { 50 }, 0),
-            }),
+                false,
+                self.on_toggle.clone(),
+            )),
         };
         // 网格里没有箭头：换成列表时淡入。
         let chevron = chevron.map(|chevron| emerging(chevron).into());
@@ -165,17 +199,119 @@ impl<S: 'static> Widget<S> for Twig<S> {
 
 crate::into_element!(generic Twig);
 
-/// 能展开的那行前面的小箭头：收着朝右，展开时转下去（带一点回弹）。按下就报，和点文件夹前面的
-/// 箭头一样跟手；按在箭头上不选中这一行。
+/// 网格里能展开的一格：小箭头叠在图标的右下角（[`List::unfold_corner`]），指针来了淡入，走了淡出。
+struct Cornered<S: 'static> {
+    corner: (f32, f32),
+    /// 新描述带来的内容、箭头，交给树以后就空了。
+    content: Option<Element<S>>,
+    chevron: Option<Chevron<S>>,
+    /// 展开着、选中了：指针不在也有。
+    always: bool,
+    hovered: bool,
+    shown: Spring,
+}
+
+impl<S: 'static> Cornered<S> {
+    fn aim(&mut self) {
+        let wanted = self.always || self.hovered;
+        self.shown.set_target(f64::from(u8::from(wanted)));
+    }
+}
+
+impl<S: 'static> Widget<S> for Cornered<S> {
+    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
+        let incoming: Cornered<S> = newer(newer_widget);
+        let mut change = Change::layout_if(&self.corner, &incoming.corner);
+        if self.always != incoming.always {
+            change |= Change::ANIMATE;
+        }
+        self.corner = incoming.corner;
+        self.content = incoming.content;
+        self.chevron = incoming.chevron;
+        self.always = incoming.always;
+        self.aim();
+        change
+    }
+
+    /// 只摆子控件，自己不画。
+    fn paints(&self) -> bool {
+        false
+    }
+
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let content = self.content.take().expect("每份新描述都带着内容");
+        let chevron = self.chevron.take().expect("每份新描述都带着箭头");
+        // 列表里箭头在名字前面：换成网格时淡入。
+        Children::New(vec![content, emerging(chevron).into()])
+    }
+
+    fn frame(&self) -> Frame {
+        Frame::default()
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let children = cx.children();
+        let size = cx.measure(children[0], constraints);
+        cx.place(children[0], 0.0, 0.0);
+        let button = cx.px(BUTTON).round();
+        let (right, down) = (cx.px(self.corner.0), cx.px(self.corner.1));
+        cx.measure(children[1], Constraints::tight(button, button));
+        cx.place(
+            children[1],
+            (size.width / 2.0 + right - button / 2.0).round(),
+            (down - button / 2.0).round(),
+        );
+        cx.fade(children[1], self.shown.value().clamp(0.0, 1.0) as f32);
+        size
+    }
+
+    fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if let Event::Hovered(inside) = *event {
+            self.hovered = inside;
+            self.aim();
+            cx.invalidate(Change::ANIMATE);
+        }
+        Status::Ignored
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        self.shown.step(seconds);
+        Animation {
+            change: Change::LAYOUT,
+            running: !self.shown.is_settled(),
+            ..Animation::IDLE
+        }
+    }
+}
+
+crate::into_element!(generic Cornered);
+
+/// 能展开的小箭头：收着朝右，展开时转下去（带一点回弹）；网格里展开的内容在下面，收着朝下，展开时转上去，画在一个圆钮
+/// 上（底下可能是图片）。按下就报，和点文件夹前面的箭头一样跟手；按在箭头上不选中这一项。
 struct Chevron<S: 'static> {
     index: usize,
     open: bool,
+    round: bool,
     on_toggle: ToggleAction<S>,
     /// 转了多少：0 朝右，1 朝下。
     turn: Spring,
     hover: Spring,
     /// 画出来的转角（转了多少 × 100 + 50，回弹时冲过头也装得下）和悬停深浅。
     painted: (u8, u8),
+}
+
+impl<S: 'static> Chevron<S> {
+    fn new(index: usize, open: bool, round: bool, on_toggle: ToggleAction<S>) -> Self {
+        Self {
+            index,
+            open,
+            round,
+            on_toggle,
+            turn: Spring::new(f64::from(u8::from(open)), BOUNCE),
+            hover: Spring::new(0.0, SpringParams::FADE),
+            painted: (if open { 150 } else { 50 }, 0),
+        }
+    }
 }
 
 impl<S: 'static> Widget<S> for Chevron<S> {
@@ -205,7 +341,12 @@ impl<S: 'static> Widget<S> for Chevron<S> {
         );
         // 24 格上朝右的箭头，绕中心转。
         let unit = cx.px(CHEVRON) / 24.0;
-        let angle = ((f32::from(self.painted.0) - 50.0) / 100.0 * 90.0).to_radians();
+        let turned = (f32::from(self.painted.0) - 50.0) / 100.0;
+        let angle = match self.round {
+            true => 90.0 - 180.0 * turned,
+            false => 90.0 * turned,
+        }
+        .to_radians();
         let (sin, cos) = angle.sin_cos();
         let points: Vec<(f32, f32)> = [(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]
             .iter()
@@ -214,9 +355,14 @@ impl<S: 'static> Widget<S> for Chevron<S> {
                 (center.0 + x * cos - y * sin, center.1 + x * sin + y * cos)
             })
             .collect();
-        let color = palette
-            .muted
-            .mix(palette.text, f32::from(self.painted.1) / 255.0);
+        let hover = f32::from(self.painted.1) / 255.0;
+        let color = palette.muted.mix(palette.text, hover);
+        if self.round {
+            let radius = bounds.width as f32 / 2.0;
+            painter.fill_circle(center, radius, palette.outline);
+            let face = palette.popover.mix(palette.text, 0.08 * hover);
+            painter.fill_circle(center, radius - cx.px(1.0), face);
+        }
         painter.draw_polyline(&points, 1.85 * unit, color);
     }
 

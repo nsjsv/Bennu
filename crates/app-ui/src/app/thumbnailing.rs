@@ -6,12 +6,11 @@ use bennu_theme::scroll_report::ScrollMotion;
 use file_core::DirectoryEntry;
 use thumbnails::ThumbnailRequest;
 
-use super::placed_items::PlacedItem;
 use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
-    sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode, LocationKey,
-    Message,
+    pane_entry, sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode,
+    LocationKey, Message,
 };
 use crate::thumbnail_cache::{
     request_for_transfer_conflict_path, ColumnViewport, ThumbnailLoadOutcome, ThumbnailLoadPolicy,
@@ -104,11 +103,11 @@ impl FileBrowser {
         ])
     }
 
-    /// 图标网格看得见的换了（滚动、换大小、条目变了）：只为这几格读缩略图、标签，搜索结果快到头了接着取。
+    /// 图标网格看得见的换了（滚动、换大小、条目变了）：只为这几项读缩略图、标签，搜索结果快到头了接着取。
     pub(super) fn show_grid_items(
         &mut self,
         pane_id: BrowserPaneId,
-        items: Range<usize>,
+        items: Vec<Range<usize>>,
     ) -> Task<Message> {
         let location = self
             .pane_view(pane_id)
@@ -123,11 +122,11 @@ impl FileBrowser {
         ])
     }
 
-    /// 网格报过的看得见的那几格；换了位置、还没报时没有。
-    pub(crate) fn grid_items_shown(&self, pane_id: BrowserPaneId) -> Option<Range<usize>> {
+    /// 网格报过的看得见的那几段；换了位置、还没报时没有。
+    pub(crate) fn grid_items_shown(&self, pane_id: BrowserPaneId) -> Option<&[Range<usize>]> {
         let pane = self.pane_view(pane_id)?;
         let (location, items) = self.grid_shown.get(&pane_id)?;
-        (*location == pane.location.key()).then(|| items.clone())
+        (*location == pane.location.key()).then_some(items.as_slice())
     }
 
     pub(super) fn schedule_transfer_conflict_thumbnails(&mut self) -> Task<Message> {
@@ -316,14 +315,13 @@ impl FileBrowser {
             return;
         };
         let location = pane.location.key();
-        let placed = self.grid_items(pane_id);
-        // 报了以后条目可能少了，新的还没排、还没报。
+        let placed = self.list_items(pane_id);
+        // 报了以后条目可能少了，新的还没排、还没报：不在了的那几项没有条目。
         let shown = items
-            .take_while(|item| *item < placed.count())
-            .filter_map(|item| match placed.get(item) {
-                PlacedItem::Entry(entry, _) => Some(pane.entries[entry].clone()),
-                PlacedItem::Placeholder(_) => None,
-            })
+            .iter()
+            .cloned()
+            .flatten()
+            .filter_map(|item| placed.entry_shown_at(pane, item).cloned())
             .collect::<Vec<_>>();
         let requests = shown
             .iter()
@@ -707,22 +705,8 @@ fn thumbnail_request_matches_entry(entry: &DirectoryEntry, request: &ThumbnailRe
 
 fn thumbnail_request_matches_pane(pane: &BrowserPane, request: &ThumbnailRequest) -> bool {
     let tab = pane.tab();
-    let entry = match tab.view_mode() {
-        BrowserViewMode::Icons => tab
-            .entries
-            .iter()
-            .find(|entry| entry.path() == request.shown_for()),
-        BrowserViewMode::Columns | BrowserViewMode::List => tab
-            .entries
-            .iter()
-            .chain(
-                tab.expanded_directories
-                    .values()
-                    .flat_map(|expanded| expanded.entries.iter()),
-            )
-            .find(|entry| entry.path() == request.shown_for()),
-    };
-    entry.is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
+    pane_entry(&tab.entries, &tab.expanded_directories, request.shown_for())
+        .is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
 }
 
 fn thumbnail_request_matches_transfer_conflict(

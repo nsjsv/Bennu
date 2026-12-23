@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
-use tondo_ui::{Branch, Fold};
+use tondo_ui::{Branch, Fold, Unfolded};
 
 use super::{ListRowLayout, ListRowSegment, ListRowSlot, PieceRows};
 use crate::app::panes::BrowserPaneView;
@@ -281,14 +281,19 @@ impl ListRowLayout {
         self.item_entry(pane, item).path()
     }
 
-    /// 第 `item` 项是条目时它的路径；只给人看的项（状态行、传入中的占位）没有：指针停在哪一项上按它认。
-    pub(crate) fn pointed_path<'p>(
+    /// 第 `item` 项是条目时那个条目；只给人看的项（状态行、传入中的占位）没有：指针停在哪一项上、看得见哪些条目按它认。
+    pub(crate) fn entry_shown_at<'p>(
         &self,
         pane: BrowserPaneView<'p>,
         item: usize,
-    ) -> Option<&'p Path> {
+    ) -> Option<&'p DirectoryEntry> {
         self.entry_at(pane, self.item_row(item))
-            .map(|(_, entry)| entry.path())
+            .map(|(_, entry)| entry)
+    }
+
+    /// 展开着、下面排着东西的文件夹：图标网格把它们里面的排到那一行下面。
+    pub(crate) fn unfolded(&self) -> &[Unfolded] {
+        &self.unfolded
     }
 
     /// 这几项在行流里从哪儿起、多高（不算表头）：状态机按它算看得见哪几行。

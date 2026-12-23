@@ -741,6 +741,10 @@ mod details_tests;
 mod outline_tests;
 
 #[cfg(test)]
+#[path = "unfolded_tests.rs"]
+mod unfolded_tests;
+
+#[cfg(test)]
 #[path = "split_tests.rs"]
 mod split_tests;
 

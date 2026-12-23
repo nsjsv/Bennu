@@ -27,6 +27,7 @@ pub(crate) struct WindowsSnapshot {
     /// 关闭按钮放哪边：各窗口顶上的关闭跟着「窗口控制」放。
     pub(super) close_side: WindowControlSide,
     pub(super) sidebar_style: SidebarStyle,
+    pub(super) backdrop: tondo::Backdrop,
     pub(super) settings: Option<SettingsSnapshot>,
     pub(super) properties: Option<PropertiesSnapshot>,
     pub(super) local_send: Option<LocalSendSnapshot>,
@@ -62,6 +63,7 @@ impl WindowsSnapshot {
                 .placement(WindowControlKind::Close)
                 .side(),
             sidebar_style: browser.user_config().sidebar_style,
+            backdrop: browser.user_config().window_transparency.backdrop(),
             settings,
             properties,
             local_send,

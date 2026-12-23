@@ -608,6 +608,11 @@ impl FileBrowser {
             }
             Message::WindowControlsReset => self.reset_window_controls(),
             Message::SidebarStyleSelected(style) => self.select_sidebar_style(style),
+            Message::WindowTransparencyChanged(transparency) => {
+                self.user_config.window_transparency = transparency;
+                Task::none()
+            }
+            Message::WindowTransparencySettled => self.persist_user_preferences_command(),
             Message::ApplicationLogsRefreshRequested => self.refresh_application_logs(),
             Message::ApplicationLogsLoaded(request, outcome) => {
                 self.accept_application_logs(request, outcome)

@@ -168,6 +168,9 @@ pub(crate) struct StoredUserPreferences {
     /// 带侧栏的窗口里侧栏的样子：`embedded`（贴边平铺）/ `floating`（圆角卡片）。
     #[serde(default = "default_sidebar_style")]
     pub sidebar_style: String,
+    /// 窗口底看得见后面百分之几，0 不透明。
+    #[serde(default = "default_window_transparency")]
+    pub window_transparency: u8,
     #[serde(default = "default_sidebar_visible")]
     pub sidebar_visible: bool,
     #[serde(default)]
@@ -339,6 +342,7 @@ impl Default for StoredUserPreferences {
             file_grouping: None,
             window_controls: default_stored_window_controls(),
             sidebar_style: default_sidebar_style(),
+            window_transparency: default_window_transparency(),
             sidebar_visible: default_sidebar_visible(),
             search_history: Vec::new(),
             last_search_scope: None,
@@ -469,6 +473,10 @@ fn default_visible_column_count() -> u32 {
 
 fn default_sidebar_style() -> String {
     "embedded".to_owned()
+}
+
+fn default_window_transparency() -> u8 {
+    bennu_theme::window_controls::WindowTransparency::default().percent()
 }
 
 fn default_sidebar_visible() -> bool {

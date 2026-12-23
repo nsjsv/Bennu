@@ -17,7 +17,7 @@ use crate::tondo_windows::app::{SideWindow, WindowsApp};
 use crate::tondo_windows::test_window::{save, shots_dir, Opened};
 use crate::tondo_windows::WindowsSnapshot;
 use bennu_state::StoredWindowSize;
-use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
 
 const WIDTH: u32 = 900;
 const HEIGHT: u32 = 680;
@@ -430,6 +430,40 @@ fn color_schemes_span_the_rows_evenly_at_any_width() {
             assert!(left > 0 && (left - right).abs() <= 1, "{at}");
         }
     }
+}
+
+/// 拖着「窗口透明度」：百分数跟着手走，主窗口一路听到，松手才说定了；拖出头停在最透的那一档。
+#[test]
+fn dragging_the_transparency_is_heard_all_the_way_and_settles_on_release() {
+    let mut window = open(&browser_on(SettingsCategory::Appearance));
+    window.resize((1000, 1400), 1.0);
+    // 改大小也报了一条。
+    window.sent();
+    let track = window
+        .runtime
+        .bounds_of::<tondo_ui::Slider<WindowsApp>>(window.window)[0];
+    let y = f64::from(track.y + track.height / 2);
+    window.press((f64::from(track.x), y));
+    window.words("0%");
+    let end = (f64::from(track.right() + 40), y);
+    window.send(InputEvent::PointerMoved { x: end.0, y: end.1 });
+    window.words("30%");
+    let at = |percent| WindowTransparency::from_percent(percent).expect("在范围里");
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::WindowTransparencyChanged(none), Message::WindowTransparencyChanged(most)]
+                if (*none, *most) == (at(0), at(WindowTransparency::MAX_PERCENT))
+        ),
+        "{sent:?}"
+    );
+    window.release(end);
+    let sent = window.sent();
+    assert!(
+        matches!(sent.as_slice(), [Message::WindowTransparencySettled]),
+        "{sent:?}"
+    );
 }
 
 #[test]

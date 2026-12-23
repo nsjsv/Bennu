@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
-use tondo::{Backdrop, Key, KeyInput, WindowState};
+use tondo::{Key, KeyInput, WindowState};
 use tondo_ui::{
     drag_window, row, space, split_button, window_button, Activation, Align, App, Edges, Element,
     Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
@@ -209,7 +209,7 @@ impl WindowsApp {
         size: (u32, u32),
         min_size: (u32, u32),
     ) -> Window {
-        let mut window = Window::new(which.id(), title).backdrop(Backdrop::Blurred);
+        let mut window = Window::new(which.id(), title).backdrop(self.snapshot.backdrop);
         window.size = size;
         window.min_size = min_size;
         window.parent = self.snapshot.parent.clone();

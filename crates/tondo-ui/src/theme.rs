@@ -19,9 +19,9 @@ use crate::highlight::TokenKind;
 const ACCENT_HUE: f32 = 265.0;
 const DANGER_HUE: f32 = 25.0;
 
-/// 窗口透明时窗口底（和悬浮的侧栏）、内容那张纸各盖多浓：再淡次要的字就看不清了，再浓又看不出后面。
-const WINDOW_ALPHA: f32 = 0.82;
-const SHEET_ALPHA: f32 = 0.92;
+/// 窗口透明时，窗口底看得见后面几成（[`Palette::see_through`]）；内容那张纸看得见的是它的几成：纸上的字多，实一些。
+const SEE_THROUGH: f32 = 0.18;
+const SHEET_SHARE: f32 = 4.0 / 9.0;
 
 /// 颜色角色。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +67,8 @@ pub struct Palette {
     pub card: Color,
     /// 侧栏的底（[`Tone::Rail`]）。
     pub rail: Color,
+    /// 透明的窗口，窗口底和悬浮的侧栏看得见后面几成（0 不透）。
+    pub see_through: f32,
     /// 底上浅浅一层、再深一层的灰，和更深的边线：半透明（见模块说明）。
     pub raised: Color,
     pub high: Color,
@@ -183,9 +185,9 @@ impl Palette {
         match backdrop {
             Backdrop::Opaque => solid,
             Backdrop::Translucent | Backdrop::Blurred => Grounds {
-                window: solid.window.with_alpha(WINDOW_ALPHA),
-                sheet: solid.sheet.with_alpha(SHEET_ALPHA),
-                rail: solid.rail.with_alpha(WINDOW_ALPHA),
+                window: solid.window.with_alpha(1.0 - self.see_through),
+                sheet: solid.sheet.with_alpha(1.0 - self.see_through * SHEET_SHARE),
+                rail: solid.rail.with_alpha(1.0 - self.see_through),
             },
         }
     }
@@ -229,6 +231,8 @@ impl Palette {
             window: mix(self.window, other.window),
             card: mix(self.card, other.card),
             rail: mix(self.rail, other.rail),
+            // 拖着滑杆调的，跟着手走，不渐变。
+            see_through: other.see_through,
             raised: mix(self.raised, other.raised),
             high: mix(self.high, other.high),
             outline: mix(self.outline, other.outline),
@@ -482,6 +486,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     rail: neutral(0.928, 0.003)
         .with_alpha(0.035)
         .laid_on(neutral(0.231, 0.005)),
+    see_through: SEE_THROUGH,
     raised: neutral(0.928, 0.003).with_alpha(0.035),
     high: neutral(0.928, 0.003).with_alpha(0.075),
     outline: neutral(0.928, 0.003).with_alpha(0.22),
@@ -530,6 +535,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     rail: neutral(0.235, 0.006)
         .with_alpha(0.04)
         .laid_on(neutral(1.0, 0.0)),
+    see_through: SEE_THROUGH,
     raised: neutral(0.235, 0.006).with_alpha(0.04),
     high: neutral(0.235, 0.006).with_alpha(0.08),
     outline: neutral(0.235, 0.006).with_alpha(0.26),

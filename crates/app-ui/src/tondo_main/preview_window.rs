@@ -14,7 +14,7 @@ use bennu_preview::tondo_panel::{window_preview, PreviewHost};
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
-use tondo::{Activation, Backdrop, Parent, Resize};
+use tondo::{Activation, Parent, Resize};
 use tondo_ui::{
     column, container, drag_window, fill, icon_button, layers, space, text, tooltip, Align, Edges,
     Element, TextSize, Tone, Window, WindowId, WindowState, MAIN_WINDOW,
@@ -81,7 +81,7 @@ pub(super) fn window(shell: &MainShell) -> Option<Window> {
             (min.height + HEADER_BAR_HEIGHT).round() as u32,
         )
         .parent(Parent::Window(MAIN_WINDOW))
-        .backdrop(Backdrop::Blurred)
+        .backdrop(shell.browser.user_config().window_transparency.backdrop())
         .fullscreen(engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow));
     window.resize = shell.preview_window.resize.clone();
     window.icon = shell.browser.window_icon();

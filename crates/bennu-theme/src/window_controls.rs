@@ -1,9 +1,10 @@
-//! 窗口 chrome 域模型：窗口控件摆放/可见性/侧别偏好、侧栏样式与窗框状态。主程序与
+//! 窗口 chrome 域模型：窗口控件摆放/可见性/侧别偏好、侧栏样式、透明度与窗框状态。主程序与
 //! portal 的所有窗口经 `window_shell` 同源消费。
 
 use std::collections::HashSet;
 
 use bennu_localization::tr;
+use tondo::Backdrop;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowControlKind {
@@ -72,6 +73,42 @@ impl SidebarStyle {
         Self::ALL
             .into_iter()
             .find(|style| style.config_value() == value)
+    }
+}
+
+/// 窗口底看得见后面百分之几；放文件的那张纸按比例少透一些。所有窗口一样。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowTransparency(u8);
+
+impl WindowTransparency {
+    /// 再透，后面是一片白时深色配色的字怎么调亮都看不清。
+    pub const MAX_PERCENT: u8 = 30;
+
+    pub fn from_percent(percent: u8) -> Option<Self> {
+        (percent <= Self::MAX_PERCENT).then_some(Self(percent))
+    }
+
+    pub const fn percent(self) -> u8 {
+        self.0
+    }
+
+    /// 透几成，0..=1。
+    pub fn amount(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
+    /// 一点不透时按不透明的窗口开：合成器不用白白模糊后面，被挡住的也不用画。
+    pub const fn backdrop(self) -> Backdrop {
+        match self.0 {
+            0 => Backdrop::Opaque,
+            _ => Backdrop::Blurred,
+        }
+    }
+}
+
+impl Default for WindowTransparency {
+    fn default() -> Self {
+        Self(18)
     }
 }
 

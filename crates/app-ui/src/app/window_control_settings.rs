@@ -60,9 +60,10 @@ impl FileBrowser {
 }
 
 #[cfg(test)]
-mod sidebar_style_tests {
+mod window_style_tests {
     use super::*;
-    use bennu_theme::window_controls::SidebarStyle;
+    use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
+    use tondo::Backdrop;
 
     #[test]
     fn choosing_a_sidebar_style_saves_only_a_real_change() {
@@ -73,6 +74,28 @@ mod sidebar_style_tests {
 
         drop(browser.select_sidebar_style(SidebarStyle::Floating));
         assert_eq!(browser.user_config.sidebar_style, SidebarStyle::Floating);
+        assert!(browser.user_preferences_save_in_flight);
+    }
+
+    /// 拖着滑杆时窗口马上按新的透明度画，松手才写盘；拖到头不透时窗口整个不透明，不再请合成器模糊后面。
+    #[test]
+    fn a_dragged_transparency_shows_at_once_and_is_saved_when_let_go() {
+        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let window = |browser: &FileBrowser| {
+            let palette = crate::tondo_theme::of(browser).palette;
+            let backdrop = browser.user_config.window_transparency.backdrop();
+            (backdrop, palette.grounds(backdrop).window.a)
+        };
+        assert_eq!(window(&browser), (Backdrop::Blurred, 0.82));
+
+        for (percent, shown) in [(30, (Backdrop::Blurred, 0.7)), (0, (Backdrop::Opaque, 1.0))] {
+            let dragged = WindowTransparency::from_percent(percent).expect("在范围里");
+            drop(browser.update(Message::WindowTransparencyChanged(dragged)));
+            assert_eq!(window(&browser), shown);
+            assert!(!browser.user_preferences_save_in_flight);
+        }
+
+        drop(browser.update(Message::WindowTransparencySettled));
         assert!(browser.user_preferences_save_in_flight);
     }
 }

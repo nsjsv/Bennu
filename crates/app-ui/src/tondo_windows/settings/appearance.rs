@@ -1,12 +1,12 @@
-//! 「外观」：深浅、配色、文件图标、字体、窗口按钮、工具栏、侧栏、指针。
+//! 「外观」：深浅、配色、透明度、文件图标、字体、窗口按钮、工具栏、侧栏、指针。
 
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
-use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
 use tondo_ui::{
-    button, column, container, icon, masonry, option_card, reorder_bar, row, switch, text, Align,
-    BarEnd, BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
+    button, column, container, icon, masonry, option_card, reorder_bar, row, slider, switch, text,
+    Align, BarEnd, BarSlot, Corner, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::chrome::page;
@@ -15,7 +15,7 @@ use crate::app::font_settings::{FontRole, InstalledFontList};
 use crate::app::FileBrowser;
 use crate::model::{Message, WindowControlKind, WindowControlSide, WindowControlsConfig};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{group, inset, setting, Choices, Note};
+use crate::tondo_windows::page::{field_line, group, inset, setting, Choices, Note};
 
 /// 配色缩略图多大（逻辑像素）：一个迷你窗口。
 const THUMBNAIL: (f32, f32) = (96.0, 64.0);
@@ -30,11 +30,14 @@ const CONTROL_ICON: f32 = 12.0;
 const CONTROL_GAP: f32 = 12.0;
 const TITLE_BAR_HEIGHT: f32 = 48.0;
 const TITLE_BAR_INSET: f32 = 8.0;
+/// 滑杆后面的百分数占多宽（逻辑像素）：最长的「30%」也放得下，拖着时滑杆不变长变短。
+const PERCENT_WIDTH: f32 = 36.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearancePage {
     mode: Choices<ThemeMode>,
     schemes: Vec<SchemeCard>,
+    transparency: WindowTransparency,
     icons: Choices<FileIconStyle>,
     interface_font: Choices<String>,
     monospace_font: Choices<String>,
@@ -182,6 +185,7 @@ impl AppearancePage {
         Self {
             mode: Choices::new(ThemeMode::ALL, |mode| mode.label(), &config.theme_mode),
             schemes,
+            transparency: config.window_transparency,
             icons: Choices::new(
                 FileIconStyle::ALL,
                 |style| style.label(),
@@ -243,6 +247,13 @@ impl AppearancePage {
                                 ..tondo_ui::Edges::ZERO
                             })
                             .into(),
+                        setting(
+                            tr!("Window transparency"),
+                            Some(Note::Hint(tr!(
+                                "Shows only when the desktop blurs what is behind windows"
+                            ))),
+                            transparency_slider(self.transparency),
+                        ),
                         setting(
                             tr!("File icons"),
                             None,
@@ -308,6 +319,30 @@ impl AppearancePage {
             ],
         )
     }
+}
+
+/// 拖着时所有窗口跟着变，松手才存。
+fn transparency_slider(transparency: WindowTransparency) -> Element<WindowsApp> {
+    let range = 0.0..=f64::from(WindowTransparency::MAX_PERCENT);
+    let slider = slider(range, f64::from(transparency.percent()))
+        .on_change(|app: &mut WindowsApp, percent| {
+            let dragged = WindowTransparency::from_percent(percent.round() as u8)
+                .expect("滑杆到头就是最大的透明度");
+            let mut changed = false;
+            app.adjust(|page| {
+                if let Page::Appearance(page) = page {
+                    changed = std::mem::replace(&mut page.transparency, dragged) != dragged;
+                }
+            });
+            if changed {
+                app.send(Message::WindowTransparencyChanged(dragged));
+            }
+        })
+        .on_release(|app: &mut WindowsApp| app.send(Message::WindowTransparencySettled));
+    let percent = container(text(format!("{}%", transparency.percent())).tone(Tone::Muted))
+        .align_x(Align::End)
+        .width(PERCENT_WIDTH);
+    field_line(slider.into(), vec![percent.into()])
 }
 
 /// 一套配色：缩略图和名字，点了换上。

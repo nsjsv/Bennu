@@ -273,6 +273,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             ),
             color_scheme: bennu_theme::ColorSchemePreset::Default,
             sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
+            window_transparency: bennu_theme::window_controls::WindowTransparency::default(),
             window_controls: bennu_theme::window_controls::WindowControlsConfig::default(),
             file_icon_style: bennu_theme::file_icons::FileIconStyle::default(),
             clickable_pointer: tondo_ui::PointerShape::Default,

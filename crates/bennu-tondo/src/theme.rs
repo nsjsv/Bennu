@@ -3,10 +3,10 @@
 //! （色相、彩度跟着底色），按钮、卡片、边线是文字色淡淡的一层，和 Tondo 那套一样淡。这样每套配色都有同样的层次，
 //! 又一眼认得出是那套配色。
 //!
-//! 窗口是半透明的，后面可能是一片白也可能是一片黑，窗口底跟着变亮变暗。字、强调色在最难看清的那种底上不够清楚时，
+//! 窗口是半透明的（透多少在设置里调），后面可能是一片白也可能是一片黑，窗口底跟着变亮变暗。字、强调色在最难看清的那种底上不够清楚时，
 //! 只动明度、不动色相，推到够清楚为止；配色给的够清楚就原样用。
 
-use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
 use bennu_theme::{label_on, AppearanceMode, ColorSchemePreset, UiColorRoles};
 use file_core::TagColor;
 use tondo::{Backdrop, Color, PointerShape};
@@ -29,6 +29,7 @@ pub fn of(
     roles: &UiColorRoles,
     preset: ColorSchemePreset,
     sidebar: SidebarStyle,
+    transparency: WindowTransparency,
     clickable_pointer: PointerShape,
 ) -> Theme {
     let mut theme = match roles.mode {
@@ -36,16 +37,17 @@ pub fn of(
         AppearanceMode::Light => Theme::light(),
     };
     theme.clickable_pointer = clickable_pointer;
-    match preset {
-        ColorSchemePreset::Default => {}
+    theme.palette.see_through = transparency.amount();
+    theme.palette = match preset {
+        ColorSchemePreset::Default => legible(&theme.palette),
         ColorSchemePreset::Claude
         | ColorSchemePreset::Catppuccin
         | ColorSchemePreset::Everforest
         | ColorSchemePreset::Gruvbox
         | ColorSchemePreset::Nord
         | ColorSchemePreset::TokyoNight
-        | ColorSchemePreset::Matugen => theme.palette = tinted(&theme.palette, roles),
-    }
+        | ColorSchemePreset::Matugen => tinted(&theme.palette, roles),
+    };
     match sidebar {
         // 贴着边的就是窗口底。
         SidebarStyle::Embedded => theme.palette.rail = theme.palette.window,
@@ -75,7 +77,12 @@ fn tinted(base: &Palette, roles: &UiColorRoles) -> Palette {
     // 文字色离底色近的配色，灰淡得按那么多加浓，这一层才和 Tondo 那套差得一样多。
     let reach = (base.text.to_oklch().0 - card) / (ink.to_oklch().0 - lightness);
     let veil = |of: Color| ink.with_alpha(of.a * reach);
-    let surfaces = Palette {
+    // 在内容区和文字之间的哪儿（按明度），就在配色的底色和文字色之间的哪儿。
+    let between = |of: Color| {
+        let toward = (of.to_oklch().0 - card) / (base.text.to_oklch().0 - card);
+        background.mix(ink, toward)
+    };
+    let scheme = legible(&Palette {
         window: layer(base.window),
         card: background,
         rail: veil(base.raised).laid_on(background),
@@ -91,45 +98,51 @@ fn tinted(base: &Palette, roles: &UiColorRoles) -> Palette {
             lightness: base.code.lightness + lightness - card,
             ..base.code
         },
+        text: ink,
+        muted: between(base.muted),
+        faint: between(base.faint),
+        accent: roles.primary,
+        accent_soft: roles.primary.mix(ink, 0.5).with_alpha(0.0),
+        on_accent_soft: ink,
         ..*base
-    };
+    });
+    Palette {
+        on_accent: label_on(scheme.accent),
+        selection: scheme.accent.with_alpha(base.selection.a),
+        inverse: scheme.text,
+        on_inverse: background,
+        ..scheme
+    }
+}
 
+/// 把 `palette` 里看不清的推清楚：窗口后面是一片白、一片黑都得看得清。
+fn legible(palette: &Palette) -> Palette {
     let Grounds {
         window,
         sheet,
         rail,
-    } = surfaces.grounds(Backdrop::Blurred);
+    } = palette.grounds(Backdrop::Blurred);
     let behind = [Color::hex(0xffffff), Color::hex(0x000000)];
     let shown = |ground: Color| behind.map(|behind| behind.over(ground));
     let [[a, b], [c, d], [e, f]] = [shown(window), shown(rail), shown(sheet)];
     let everywhere = [a, b, c, d, e, f];
 
-    // 在内容区和文字之间的哪儿（按明度），就在配色的底色和文字色之间的哪儿。
-    let between = |of: Color| {
-        let toward = (of.to_oklch().0 - card) / (base.text.to_oklch().0 - card);
-        background.mix(ink, toward)
-    };
-    let text = readable(ink, &everywhere, TEXT_CONTRAST);
-    let accent = readable(roles.primary, &[e, f], MARK_CONTRAST);
+    let text = readable(palette.text, &everywhere, TEXT_CONTRAST);
+    let accent = readable(palette.accent, &[e, f], MARK_CONTRAST);
     // 警示的字也垫在它自己的淡底上（按钮、出错的卡片）。
-    let warned = everywhere.map(|ground| ground.over(base.danger_soft));
-    let danger = readable(base.danger, &warned, MARK_CONTRAST);
-    let accent_soft = selection_layer(accent.mix(text, 0.5), text, &everywhere);
+    let warned = everywhere.map(|ground| ground.over(palette.danger_soft));
+    let accent_soft = selection_layer(palette.accent_soft, text, &everywhere);
     let selected = everywhere.map(|ground| ground.over(accent_soft));
     Palette {
         text,
-        muted: readable(between(base.muted), &everywhere, MUTED_CONTRAST),
-        faint: readable(between(base.faint), &everywhere, FAINT_CONTRAST),
+        muted: readable(palette.muted, &everywhere, MUTED_CONTRAST),
+        faint: readable(palette.faint, &everywhere, FAINT_CONTRAST),
         accent,
         accent_ink: readable(accent, &selected, MARK_CONTRAST),
-        on_accent: label_on(accent),
         accent_soft,
-        on_accent_soft: readable(text, &selected, SELECTED_TEXT_CONTRAST),
-        danger,
-        selection: accent.with_alpha(base.selection.a),
-        inverse: text,
-        on_inverse: background,
-        ..surfaces
+        on_accent_soft: readable(palette.on_accent_soft, &selected, SELECTED_TEXT_CONTRAST),
+        danger: readable(palette.danger, &warned, MARK_CONTRAST),
+        ..*palette
     }
 }
 
@@ -156,15 +169,19 @@ fn readable(ink: Color, grounds: &[Color], contrast: f32) -> Color {
     pushed(least(|amount| reads(pushed(amount))))
 }
 
-/// 选中的那一项垫的一层：`tint` 刚好浓到在每一种 `grounds` 上都和悬停的分得出，再浓字就看不清了。
+/// 选中的那一项垫的一层：`tint` 不够浓时加到刚好在每一种 `grounds` 上都和悬停的分得出，再浓字就看不清了。
 fn selection_layer(tint: Color, text: Color, grounds: &[Color]) -> Color {
     let hover = text.with_alpha(HOVER_LAYER);
-    tint.with_alpha(least(|alpha| {
+    let stands_out = |alpha: f32| {
         grounds.iter().all(|ground| {
             let selected = ground.over(tint.with_alpha(alpha));
             selected.contrast(ground.over(hover)) >= SELECTED_FROM_HOVERED
         })
-    }))
+    };
+    match stands_out(tint.a) {
+        true => tint,
+        false => tint.with_alpha(least(stands_out)),
+    }
 }
 
 /// 0..=1 里最小的够用的那个数（越大越够，1 一定够）。
@@ -196,7 +213,7 @@ pub fn tag_dot(color: TagColor) -> Dot {
 
 #[cfg(test)]
 mod tests {
-    use bennu_theme::window_controls::SidebarStyle;
+    use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
     use bennu_theme::{
         parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, ThemeMode,
     };
@@ -207,7 +224,7 @@ mod tests {
     use crate::rail::{rail_margin, RAIL_CORNER};
 
     /// 每套配色（自动生成的用样例文件）、深浅两样。
-    fn every_scheme() -> Vec<(String, Palette, Color)> {
+    fn every_scheme(transparency: WindowTransparency) -> Vec<(String, Palette, Color)> {
         let mut schemes = ApplicationTheme::new(AppearanceMode::Light);
         let generated = include_str!("../../bennu-theme/test-data/matugen.toml");
         schemes.replace_matugen(Some(parse_matugen_colors(generated).expect("样例文件")));
@@ -220,6 +237,7 @@ mod tests {
                     &roles,
                     preset,
                     SidebarStyle::Floating,
+                    transparency,
                     PointerShape::Default,
                 );
                 let name = format!("{preset:?} {mode:?}");
@@ -246,38 +264,54 @@ mod tests {
         ]
     }
 
-    /// 不管后面是什么，每套配色的字都看得清，选中的和悬停的分得出，按钮、边线不和底混在一起。
+    /// 不管后面是什么、透明度调到哪，每套配色的字都看得清，选中的和悬停的分得出，按钮、边线不和底混在一起。
+    /// 比默认的更透时字已经推到头，正文、选中的字和几层灰淡一些，也还认得出。
     #[test]
     fn every_scheme_reads_well_whatever_is_behind_the_window() {
-        for (name, palette, _) in every_scheme() {
-            for ground in every_ground(&palette) {
-                let on_ground = |ink: Color| ink.contrast(ground);
-                let selected = ground.over(palette.accent_soft);
-                let hovered = ground.over(palette.state_layer(HOVER_LAYER));
-                let warned = ground.over(palette.danger_soft);
-                for (what, got, least) in [
-                    ("正文", on_ground(palette.text), 5.45),
-                    ("次要的字", on_ground(palette.muted), 3.15),
-                    ("占位的字", on_ground(palette.faint), 1.85),
-                    ("警示的字", palette.danger.contrast(warned), 2.95),
-                    ("选中的和悬停的", selected.contrast(hovered), 1.24),
-                    ("选中的字", palette.on_accent_soft.contrast(selected), 4.45),
-                    ("选中的图标", palette.accent_ink.contrast(selected), 2.95),
-                    ("按钮", on_ground(ground.over(palette.high)), 1.12),
-                    ("边线", on_ground(ground.over(palette.outline)), 1.5),
-                ] {
-                    assert!(got >= least, "{name} {ground:?}：{what}只有 {got:.2}");
+        let at = |percent| WindowTransparency::from_percent(percent).expect("在范围里");
+        for (transparency, text, selected_text, button, outline) in [
+            (at(0), 5.45, 4.45, 1.12, 1.5),
+            (WindowTransparency::default(), 5.45, 4.45, 1.12, 1.5),
+            (at(WindowTransparency::MAX_PERCENT), 4.5, 3.25, 1.09, 1.35),
+        ] {
+            for (name, palette, _) in every_scheme(transparency) {
+                for ground in every_ground(&palette) {
+                    let on_ground = |ink: Color| ink.contrast(ground);
+                    let selected = ground.over(palette.accent_soft);
+                    let hovered = ground.over(palette.state_layer(HOVER_LAYER));
+                    let warned = ground.over(palette.danger_soft);
+                    for (what, got, least) in [
+                        ("正文", on_ground(palette.text), text),
+                        ("次要的字", on_ground(palette.muted), 3.15),
+                        ("占位的字", on_ground(palette.faint), 1.85),
+                        ("警示的字", palette.danger.contrast(warned), 2.95),
+                        ("选中的和悬停的", selected.contrast(hovered), 1.24),
+                        (
+                            "选中的字",
+                            palette.on_accent_soft.contrast(selected),
+                            selected_text,
+                        ),
+                        ("选中的图标", palette.accent_ink.contrast(selected), 2.95),
+                        ("按钮", on_ground(ground.over(palette.high)), button),
+                        ("边线", on_ground(ground.over(palette.outline)), outline),
+                    ] {
+                        assert!(
+                            got >= least,
+                            "{name} {transparency:?} {ground:?}：{what}只有 {got:.2}"
+                        );
+                    }
                 }
+                let label = palette.on_accent.contrast(palette.accent);
+                assert!(label >= 3.0, "{name}：强调色上的字只有 {label:.2}");
             }
-            let label = palette.on_accent.contrast(palette.accent);
-            assert!(label >= 3.0, "{name}：强调色上的字只有 {label:.2}");
         }
     }
 
-    /// 内容区就是配色的底色；窗口底、灰的几层和内容区差多少跟 Tondo 那套一样，层次不乱。
+    /// 内容区就是配色的底色；窗口底、灰的几层和内容区差多少跟 Tondo 那套一样，层次不乱。没调过透明度的默认配色就是
+    /// Tondo 那两套，一个颜色都不动。
     #[test]
     fn every_scheme_keeps_the_layers_of_the_default_look() {
-        for (name, palette, background) in every_scheme() {
+        for (name, palette, background) in every_scheme(WindowTransparency::default()) {
             let dark = palette.text.luminance() > palette.card.luminance();
             let base = match dark {
                 true => Theme::dark().palette,
@@ -309,9 +343,15 @@ mod tests {
             .scheme_roles(ThemeMode::Light, ColorSchemePreset::Default);
         let window_radius = |sidebar| {
             let preset = ColorSchemePreset::Default;
-            of(&roles, preset, sidebar, PointerShape::Default)
-                .radius
-                .window
+            of(
+                &roles,
+                preset,
+                sidebar,
+                WindowTransparency::default(),
+                PointerShape::Default,
+            )
+            .radius
+            .window
         };
         let floating = SidebarStyle::Floating;
         let panel = Theme::light().radius.of(RAIL_CORNER);
@@ -332,6 +372,7 @@ mod tests {
                 &roles,
                 preset,
                 SidebarStyle::Embedded,
+                WindowTransparency::default(),
                 PointerShape::Default,
             );
             let grounds = theme.palette.grounds(Backdrop::Blurred);

@@ -38,7 +38,7 @@ use bennu_preview::preview_config::{
 };
 use bennu_preview::text_view::TextViewSettings;
 use bennu_theme::file_icons::FileIconStyle;
-use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +68,7 @@ pub(crate) struct UserPreferences {
     pub(crate) visible_column_count: usize,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) sidebar_style: SidebarStyle,
+    pub(crate) window_transparency: WindowTransparency,
     pub(crate) sidebar_visible: bool,
     pub(crate) columns_view_density: ViewDensityLevel,
     pub(crate) list_view_density: ViewDensityLevel,
@@ -136,6 +137,7 @@ impl UserPreferences {
             visible_column_count: normalize_visible_column_count(config.visible_column_count),
             window_controls: config.window_controls.clone(),
             sidebar_style: config.sidebar_style,
+            window_transparency: config.window_transparency,
             sidebar_visible: config.sidebar_visible,
             columns_view_density: config.columns_view_density,
             list_view_density: config.list_view_density,
@@ -203,6 +205,7 @@ impl UserPreferences {
         config.visible_column_count = normalize_visible_column_count(self.visible_column_count);
         config.window_controls = self.window_controls.clone();
         config.sidebar_style = self.sidebar_style;
+        config.window_transparency = self.window_transparency;
         config.sidebar_visible = self.sidebar_visible;
         config.columns_view_density = self.columns_view_density;
         config.list_view_density = self.list_view_density;
@@ -301,6 +304,7 @@ impl UserPreferences {
             normalize_visible_column_count(self.visible_column_count) as u32;
         stored.window_controls = stored_window_controls(&self.window_controls);
         stored.sidebar_style = self.sidebar_style.config_value().to_owned();
+        stored.window_transparency = self.window_transparency.percent();
         stored.sidebar_visible = self.sidebar_visible;
         stored.columns_view_density = Some(self.columns_view_density.index());
         stored.list_view_density = Some(self.list_view_density.index());
@@ -393,6 +397,11 @@ impl UserPreferences {
             "sidebar_style",
             SidebarStyle::from_config_value(&stored.sidebar_style),
             default_preferences.sidebar_style,
+        );
+        let window_transparency = unrecognized.value_or_default(
+            "window_transparency",
+            WindowTransparency::from_percent(stored.window_transparency),
+            default_preferences.window_transparency,
         );
         let context_menus =
             context_menu_preferences_from_stored(&stored, &default_preferences, &mut unrecognized);
@@ -503,6 +512,7 @@ impl UserPreferences {
             ),
             window_controls,
             sidebar_style,
+            window_transparency,
             sidebar_visible: stored.sidebar_visible,
             columns_view_density,
             list_view_density,

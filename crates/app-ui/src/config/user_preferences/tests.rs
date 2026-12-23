@@ -51,6 +51,30 @@ fn sidebar_style_round_trips_and_an_unknown_value_falls_back_to_embedded() {
 }
 
 #[test]
+fn window_transparency_round_trips_and_one_out_of_range_falls_back_to_the_default() {
+    let mut config = default_user_config();
+    config.window_transparency = WindowTransparency::from_percent(7).expect("在范围里");
+    let mut stored = UserPreferences::from_user_config(&config).to_stored();
+    let interpreted = UserPreferences::from_stored(stored.clone(), &default_user_config());
+    assert_eq!(
+        interpreted.preferences.window_transparency,
+        config.window_transparency
+    );
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+
+    stored.window_transparency = WindowTransparency::MAX_PERCENT + 1;
+    let interpreted = UserPreferences::from_stored(stored, &default_user_config());
+    assert_eq!(
+        interpreted.preferences.window_transparency,
+        WindowTransparency::default()
+    );
+    assert_eq!(
+        interpreted.unrecognized.into_keys(),
+        vec!["window_transparency"]
+    );
+}
+
+#[test]
 fn file_icon_style_round_trips_and_old_records_get_the_colored_icons() {
     let mut config = default_user_config();
     assert_eq!(config.file_icon_style, FileIconStyle::Colored);

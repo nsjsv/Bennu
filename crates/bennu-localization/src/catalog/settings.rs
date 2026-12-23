@@ -41,6 +41,12 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Color scheme", "配色"),
     // Matugen 壁纸取色还没有生成配色文件。
     ("Not generated", "还没有生成"),
+    // 外观 → 主题：窗口底透出后面多少。合成器不会模糊时窗口总是不透明的。
+    ("Window transparency", "窗口透明度"),
+    (
+        "Shows only when the desktop blurs what is behind windows",
+        "桌面会模糊窗口后面时才看得出来",
+    ),
     // 外观 → 主题：文件、文件夹图标用彩色的还是跟文字同色的线条图标。
     ("File icons", "文件图标"),
     ("Colored", "彩色"),

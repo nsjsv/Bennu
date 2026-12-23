@@ -360,6 +360,7 @@ pub(crate) struct UserConfig {
     pub(crate) visible_column_count: usize,
     pub(crate) window_controls: crate::model::WindowControlsConfig,
     pub(crate) sidebar_style: bennu_theme::window_controls::SidebarStyle,
+    pub(crate) window_transparency: bennu_theme::window_controls::WindowTransparency,
     /// F9 隐藏后为 false；隐藏不改 `sidebar_width`，再显示时还是原来的宽度。
     pub(crate) sidebar_visible: bool,
     pub(crate) columns_view_density: ViewDensityLevel,
@@ -501,6 +502,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
         window_controls: crate::model::WindowControlsConfig::default(),
         sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
+        window_transparency: bennu_theme::window_controls::WindowTransparency::default(),
         sidebar_visible: true,
         columns_view_density: ViewDensityLevel::DEFAULT,
         list_view_density: ViewDensityLevel::DEFAULT,
@@ -571,6 +573,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
         window_controls: crate::model::WindowControlsConfig::default(),
         sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
+        window_transparency: bennu_theme::window_controls::WindowTransparency::default(),
         sidebar_visible: true,
         columns_view_density: ViewDensityLevel::DEFAULT,
         list_view_density: ViewDensityLevel::DEFAULT,

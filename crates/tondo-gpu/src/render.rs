@@ -223,13 +223,14 @@ impl Renderer {
                         .prepare(&self.device, &self.queue, shaders, video, size)
                     {
                         Ok(work) => {
+                            video.drawn_by_gpu();
                             if let Some(work) = work {
                                 // 转换是另一遍渲染：正在画的这一段先停下，转完接着画。
                                 frame.end();
                                 frame.work.push(Work::Video(work));
                                 frame.begin(target.view().clone(), target.viewport());
                             }
-                            frame.sprite(Pass::Video(video.identity()), sprite.at((0, 0)));
+                            frame.sprite(Pass::Video(video.identity(), size), sprite.at((0, 0)));
                         }
                         // 帧大过显卡允许的纹理（弱显卡上的 8K）：在 CPU 上转好、缩到要画的大小，当图片传。
                         Err(_) => {
@@ -442,7 +443,8 @@ impl Renderer {
                     continue;
                 }
                 Work::Video(work) => {
-                    self.videos.encode(&self.video, work, &mut encoder);
+                    self.videos
+                        .encode(&self.device, &self.video, work, &mut encoder);
                     continue;
                 }
             };
@@ -486,9 +488,9 @@ impl Renderer {
                         &frame.layers[index],
                         &buffers.sprites,
                     ),
-                    Pass::Video(identity) => (
+                    Pass::Video(identity, size) => (
                         &self.sprites.pipeline,
-                        self.videos.group(identity),
+                        self.videos.group(identity, size),
                         &buffers.sprites,
                     ),
                 };
@@ -498,7 +500,9 @@ impl Renderer {
                 pass.draw(0..4, batch.instances.clone());
             }
         }
+        self.videos.finish_uploads();
         self.queue.submit([encoder.finish()]);
+        self.videos.recall_uploads();
     }
 }
 

@@ -8,7 +8,7 @@ use bennu_preview::preview::{
     PreviewSize, PreviewWindowProfile, VideoPreviewPlayback, VideoPreviewPlaybackStatus,
 };
 use tondo::Parent;
-use tondo_ui::WindowState;
+use tondo_ui::{WindowState, MAIN_WINDOW};
 
 use super::{window, PreviewWindowShell, PREVIEW_WINDOW};
 use crate::app::FileBrowser;
@@ -194,4 +194,42 @@ fn the_window_showing_a_playing_video_keeps_the_screen_awake() {
         .expect("刚放进去")
         .status = VideoPreviewPlaybackStatus::Paused;
     assert_eq!(awake(&shell), [false, false], "暂停了谁都不拿");
+}
+
+#[test]
+fn only_the_window_showing_a_video_is_painted_by_the_gpu() {
+    use crate::startup_rendering::{StartupRenderingBackend, StartupRenderingEnvironment};
+    use tondo_ui::{App, Rendering};
+    let mut shell = shell();
+    shell
+        .browser
+        .start_rendering_with(StartupRenderingEnvironment::fast_default(
+            StartupRenderingBackend::Vulkan,
+        ));
+    let painted_by = |shell: &MainShell| {
+        [
+            shell.rendering(MAIN_WINDOW),
+            shell.rendering(PREVIEW_WINDOW),
+        ]
+    };
+    assert_eq!(
+        painted_by(&shell),
+        [Rendering::Cpu, Rendering::Cpu],
+        "没有视频不碰显卡"
+    );
+    let playback = VideoPreviewPlayback::ready("/videos/clip.mp4".into(), None, false);
+    shell.browser.preview_engine.video_preview = Some(playback);
+    assert_eq!(painted_by(&shell), [Rendering::Gpu, Rendering::Cpu]);
+    opened(&mut shell);
+    assert_eq!(painted_by(&shell), [Rendering::Cpu, Rendering::Gpu]);
+    shell
+        .browser
+        .start_rendering_with(StartupRenderingEnvironment::fast_default(
+            StartupRenderingBackend::Software,
+        ));
+    assert_eq!(
+        painted_by(&shell),
+        [Rendering::Cpu, Rendering::Cpu],
+        "启动时没试通显卡"
+    );
 }

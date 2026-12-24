@@ -543,11 +543,11 @@ impl Client {
         }
     }
 
-    /// 应用要的画法和窗口现在用的不一样（开关了 GPU、显卡用不了了）：窗口和它的弹出面都换上新的画布，
+    /// 应用要的画法和窗口现在用的不一样（开始、结束用显卡，显卡用不了了）：窗口和它的弹出面都换上新的画布，
     /// 应用看到新画布会整面画。
     fn sync_rendering(&mut self, index: usize) -> Result<(), ReplyOrIdError> {
-        let wanted = self.gpu.wanted(&*self.app);
         let top = &self.windows[index];
+        let wanted = self.gpu.wanted(&*self.app, top.id);
         if top.output.uses(wanted.as_ref()) {
             return Ok(());
         }
@@ -557,6 +557,7 @@ impl Client {
         let old = std::mem::replace(&mut self.windows[index].output, output);
         old.destroy(&self.conn);
         self.switch_popups(index);
+        self.gpu.release_unused();
         Ok(())
     }
 

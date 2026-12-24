@@ -4,11 +4,10 @@
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::Sender as IcedSender;
 use futures::{SinkExt, Stream};
-use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::time;
 use tondo_ui::Subscription;
 
@@ -18,6 +17,7 @@ use crate::preview_message::PreviewMessage;
 use crate::video_surface::VideoPicture;
 
 mod clock;
+mod frame_times;
 mod frames;
 mod hwaccel;
 mod probe;
@@ -42,10 +42,10 @@ pub use subtitles::{
 };
 pub use subtitles::{SubtitleBurn, SubtitleChoice};
 
-/// ffmpeg 出错时只留 stderr 末尾这么多字节，防止管道写满把它卡死。
-const STDERR_TAIL_BYTES: usize = 16 * 1024;
-/// 等下一帧时最多睡这么久就再看一眼时钟：暂停、声音卡顿都能及时反应。
-const MAX_WAIT_SLICE: Duration = Duration::from_millis(50);
+/// 等声音放完时隔这么久看一眼。
+const SOUND_CHECK: Duration = Duration::from_millis(50);
+/// 解码一直跟不上时，画面最久这么一会儿换一张：晚了也给，不冻在那里。
+const LONGEST_FREEZE: Duration = Duration::from_millis(100);
 
 pub(crate) async fn probe_video_preview(path: PathBuf) -> Result<VideoProbe, VideoProbeError> {
     tokio::task::spawn_blocking(move || probe::probe_video_blocking(&path))
@@ -85,7 +85,8 @@ async fn decode_still(
         .stdout
         .take()
         .ok_or_else(|| "could not read the video frame from ffmpeg".to_owned())?;
-    let stderr_tail = child.stderr.take().map(stderr_tail_task);
+    let errors = child.stderr.take().expect("stderr 接了管道");
+    let (_, errors) = frame_times::split_from_errors(errors);
     let picture = frames::read_picture(&mut stdout, plan)
         .await
         .map_err(|error| format!("could not read the video frame: {error}"))?;
@@ -94,9 +95,19 @@ async fn decode_still(
         .await
         .map_err(|error| format!("could not finish ffmpeg: {error}"))?;
     match picture {
-        Some(picture) => Ok(Arc::new(picture)),
-        None => Err(ffmpeg_failure(status, stderr_tail).await),
+        Some(picture) => Ok(Arc::new(prepared(picture).await)),
+        None => Err(ffmpeg_failure(status, errors).await),
     }
+}
+
+/// 照上次画的大小先在后台转好颜色、缩好：一帧要几毫秒到十几毫秒，留到画的时候做会拖住界面。
+async fn prepared(picture: VideoPicture) -> VideoPicture {
+    tokio::task::spawn_blocking(move || {
+        picture.frame().prepare();
+        picture
+    })
+    .await
+    .expect("转颜色不会崩，运行时关掉前也不会取消它")
 }
 
 /// 一段连续解码：从 `start` 起，直到播完或被跳转换掉。暂停不结束这一段。
@@ -149,13 +160,13 @@ async fn stream_frames(
         path,
         plan,
         clock,
-        generation,
         start,
         subtitle,
         speed,
+        ..
     } = segment;
     let plan = &plan.at_speed(*speed);
-    let hwaccel = hwaccel::decoder();
+    let hwaccel = hwaccel::decoder().await;
     let mut child = frames::stream_command(path, plan, *start, hwaccel, subtitle.as_deref())
         .spawn()
         .map_err(|error| format!("could not start ffmpeg: {error}"))?;
@@ -163,72 +174,106 @@ async fn stream_frames(
         .stdout
         .take()
         .ok_or_else(|| "could not read video frames from ffmpeg".to_owned())?;
-    let stderr_tail = child.stderr.take().map(stderr_tail_task);
+    let errors = child.stderr.take().expect("stderr 接了管道");
+    let (mut times, errors) = frame_times::split_from_errors(errors);
+    let mut read_next = async || match frames::read_picture(&mut stdout, plan).await {
+        // 时间在画面之前就写出来了。
+        Ok(Some(picture)) => match times.recv().await {
+            Some(time) => Ok(Some((picture, time))),
+            None => Err("ffmpeg gave a frame without its time".to_owned()),
+        },
+        Ok(None) => Ok(None),
+        Err(error) => Err(format!("could not read video frames: {error}")),
+    };
 
-    let frame_duration = plan.frame_offset(1);
-    let mut index = 0_u64;
-    while let Some(picture) = frames::read_picture(&mut stdout, plan)
-        .await
-        .map_err(|error| format!("could not read video frames: {error}"))?
-    {
-        let due = *start + plan.frame_offset(index);
-        index += 1;
-        if index > 1 && !wait_until_due(clock, due, frame_duration).await {
-            continue;
-        }
-        output
-            .send(PreviewMessage::VideoPreviewFrameLoaded(VideoPreviewFrame {
-                path: path.clone(),
-                generation: *generation,
-                position: due,
-                picture: Arc::new(picture),
-            }))
-            .await
-            .map_err(|_| "video preview window was closed".to_owned())?;
+    let mut pace = Pace {
+        clock,
+        frame_length: plan.frame_length(),
+        next_due: *start,
+        shown_at: None,
+    };
+    let mut frame = read_next().await?;
+    while let Some((picture, time)) = frame {
+        // 等这一帧到点的时候读着下一帧：读一帧、转一帧、等，轮着来的话 4K 一帧的时间不够用。
+        let (shown, next) = tokio::join!(pace.show(picture, time, segment, output), read_next());
+        shown?;
+        frame = next?;
     }
     let status = child
         .wait()
         .await
         .map_err(|error| format!("could not finish ffmpeg: {error}"))?;
-    if status.success() || index > 0 {
-        return Ok(());
+    if pace.shown_at.is_none() && !status.success() {
+        return Err(ffmpeg_failure(status, errors).await);
     }
-    Err(ffmpeg_failure(status, stderr_tail).await)
+    pace.finish().await;
+    Ok(())
 }
 
-/// 等到时钟走到 `due`；已经晚了一帧以上就返回 false，这帧不显示（解码跟不上时声音照常，
-/// 画面掉帧，而不是越拖越慢）。
-async fn wait_until_due(clock: &PlaybackClock, due: Duration, frame_duration: Duration) -> bool {
-    loop {
-        clock.wait_until_running().await;
-        let now = clock.position();
-        if now >= due {
-            return now < due + frame_duration;
+/// 一段里什么时候放哪一帧。
+struct Pace<'a> {
+    clock: &'a PlaybackClock,
+    frame_length: Duration,
+    /// 下一帧大概在哪一刻：片源没给它写时间时用。
+    next_due: Duration,
+    /// 上一张给界面的时刻；还没给过是 `None`。
+    shown_at: Option<Instant>,
+}
+
+impl Pace<'_> {
+    /// 到点了把一帧交给界面。晚了一帧以上就不显示：声音照常，画面掉帧，而不是越拖越慢。
+    async fn show(
+        &mut self,
+        picture: VideoPicture,
+        time: Option<Duration>,
+        segment: &VideoSegment,
+        output: &mut IcedSender<PreviewMessage>,
+    ) -> Result<(), String> {
+        let due = time.unwrap_or(self.next_due);
+        self.next_due = due + self.frame_length;
+        if self.is_too_late(due) {
+            return Ok(());
         }
-        time::sleep(clock.wall_duration(due - now).min(MAX_WAIT_SLICE)).await;
+        let picture = prepared(picture).await;
+        // 第一帧马上给：暂停着跳转过去也看得见。
+        if self.shown_at.is_some() {
+            self.clock.wait_until(due).await;
+            if self.is_too_late(due) {
+                return Ok(());
+            }
+        }
+        self.shown_at = Some(Instant::now());
+        output
+            .send(PreviewMessage::VideoPreviewFrameLoaded(VideoPreviewFrame {
+                path: segment.path.clone(),
+                generation: segment.generation,
+                position: due,
+                picture: Arc::new(picture),
+            }))
+            .await
+            .map_err(|_| "video preview window was closed".to_owned())
     }
-}
 
-fn stderr_tail_task<R>(mut stderr: R) -> tokio::task::JoinHandle<Vec<u8>>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes).await;
-        let keep_from = bytes.len().saturating_sub(STDERR_TAIL_BYTES);
-        bytes.split_off(keep_from)
-    })
+    fn is_too_late(&self, due: Duration) -> bool {
+        self.shown_at
+            .is_some_and(|shown_at| shown_at.elapsed() < LONGEST_FREEZE)
+            && self.clock.position() >= due + self.frame_length
+    }
+
+    /// 最后一帧也要放够时间；声音比画面长的，等声音放完。
+    async fn finish(&self) {
+        self.clock.wait_until(self.next_due).await;
+        while self.clock.sound_is_playing() {
+            time::sleep(SOUND_CHECK).await;
+        }
+    }
 }
 
 async fn ffmpeg_failure(
     status: std::process::ExitStatus,
-    stderr_tail: Option<tokio::task::JoinHandle<Vec<u8>>>,
+    errors: tokio::task::JoinHandle<Vec<u8>>,
 ) -> String {
-    let stderr = match stderr_tail {
-        Some(task) => task.await.unwrap_or_default(),
-        None => Vec::new(),
-    };
+    let stderr = errors.await.expect("读报错的任务不会崩，也没人取消它");
     let stderr = String::from_utf8_lossy(&stderr);
     match stderr.lines().rev().find(|line| !line.trim().is_empty()) {
         Some(line) => format!("could not decode the video: {}", line.trim()),

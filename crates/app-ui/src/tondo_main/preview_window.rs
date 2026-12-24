@@ -92,7 +92,15 @@ pub(super) fn window(shell: &MainShell) -> Option<Window> {
     Some(window)
 }
 
-/// 预览里有视频在放：放视频的那个窗口开着不让屏幕变黑（预览窗口开着就是它，否则是主窗口的停靠栏）。
+/// 预览的内容在哪个窗口：预览窗口开着就是它，否则在主窗口的停靠栏。
+pub(super) fn content_window(shell: &MainShell) -> WindowId {
+    match shell.browser.preview_engine.preview_window {
+        Some(_) => PREVIEW_WINDOW,
+        None => MAIN_WINDOW,
+    }
+}
+
+/// 预览里有视频在放：放视频的那个窗口（[`content_window`]）开着不让屏幕变黑。
 pub(super) fn video_playing(shell: &MainShell) -> bool {
     shell
         .browser

@@ -15,5 +15,5 @@ etagere = "0.2"
 futures-lite = "2"
 tondo = { path = "../tondo" }
 tracing.workspace = true
-# 和工作区里别的（app-ui、display-renderer）同一个版本，只要 Vulkan：GL 那半套建实例时要多映射一堆库、多开线程。
+# 只要 Vulkan：GL 那半套建实例时要多映射一堆库、多开线程。
 wgpu = { version = "27", default-features = false, features = ["std", "vulkan", "wgsl"] }

@@ -1,4 +1,5 @@
-//! 视频播放的时钟：有声音就以声卡实际放到哪为准（画面跟着声音走），没有声音按墙钟。
+//! 视频播放的时钟：照墙钟匀速走；有声音时和听到的那一刻对着，差了就慢慢补上（画面跟着声音走，又不跟着声卡
+//! 报数的毛刺一跳一跳）。
 //! 帧流订阅和引擎（进度条、时间）读同一个时钟；暂停时帧流停在等待上，ffmpeg 被管道背压挂起，
 //! 继续时不用重开。
 
@@ -7,12 +8,15 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
-use crate::audio_preview::AudioPreviewRuntime;
+use crate::audio_preview::{PlaybackExchange, SoundPosition};
 use crate::preview_config::PlaybackSpeed;
 
-/// 声卡回调一次取一块采样，报上来的位置是一格一格跳的；两次跳变之间按墙钟补（乘倍速），
-/// 最多补这么多墙钟时间（声音卡住时画面也跟着停，而不是一直往前走）。
-const AUDIO_INTERPOLATION_LIMIT: Duration = Duration::from_millis(60);
+/// 等的时候最多睡这么久就再看一眼。
+const MAX_WAIT_SLICE: Duration = Duration::from_millis(50);
+/// 和声音差的这一截多久补上。差最多的时候（`FOLLOW_LIMIT`）快慢也不过一半，看不出来。
+const CATCH_UP: Duration = Duration::from_millis(500);
+/// 差得比这还多就直接跳过去：慢慢补要补好几秒，嘴一直对不上。
+const FOLLOW_LIMIT: Duration = Duration::from_millis(250);
 
 pub struct PlaybackClock {
     state: Mutex<ClockState>,
@@ -20,7 +24,7 @@ pub struct PlaybackClock {
 }
 
 struct ClockState {
-    /// 上次定位（打开、跳转、暂停）时的位置。
+    /// 上次定位（打开、跳转、暂停、和声音对过）时的位置。
     origin: Duration,
     /// 在走就是从什么时候开始走的；暂停时是 None。
     running_since: Option<Instant>,
@@ -30,6 +34,24 @@ struct ClockState {
 }
 
 impl ClockState {
+    fn position(&mut self, now: Instant) -> Duration {
+        let Some(since) = self.running_since else {
+            return self.origin;
+        };
+        let elapsed = now.saturating_duration_since(since);
+        let on_the_wall = self.origin + elapsed.mul_f64(self.speed.factor());
+        match &self.source {
+            ClockSource::Wall => on_the_wall,
+            ClockSource::AwaitingAudio => self.origin,
+            ClockSource::Audio(exchange) => {
+                let position = following(on_the_wall, elapsed, exchange.sound_position(now));
+                self.origin = position;
+                self.running_since = Some(now);
+                position
+            }
+        }
+    }
+
     /// 从 `position` 起重新计时，走着的接着走。
     fn rebase(&mut self, position: Duration) {
         self.origin = position;
@@ -43,12 +65,25 @@ enum ClockSource {
     Wall,
     /// 有音轨但声音还没起来：停在 `origin`，画面等声音。
     AwaitingAudio,
-    Audio {
-        runtime: AudioPreviewRuntime,
-        /// 声卡上次报的位置和看到它变化的时刻，用来在两次跳变之间插值。
-        reported: Duration,
-        reported_at: Instant,
-    },
+    Audio(Arc<PlaybackExchange>),
+}
+
+/// 离上次对过去了 `elapsed`，照墙钟该走到 `on_the_wall`，声音在 `sound`：现在算走到哪。
+fn following(on_the_wall: Duration, elapsed: Duration, sound: SoundPosition) -> Duration {
+    // 声音停在那里（还没放出来、断了）：画面不越过它，停下来等。
+    if !sound.advancing {
+        return on_the_wall.min(sound.position);
+    }
+    let apart = sound.position.abs_diff(on_the_wall);
+    if apart > FOLLOW_LIMIT {
+        return sound.position;
+    }
+    let made_up = apart.mul_f64(elapsed.div_duration_f64(CATCH_UP).min(1.0));
+    if sound.position > on_the_wall {
+        on_the_wall + made_up
+    } else {
+        on_the_wall - made_up
+    }
 }
 
 impl std::fmt::Debug for PlaybackClock {
@@ -78,43 +113,11 @@ impl PlaybackClock {
     }
 
     pub(crate) fn position(&self) -> Duration {
-        let mut state = self.lock();
-        let running = state.running_since.is_some();
-        let origin = state.origin;
-        let speed = state.speed.factor();
-        match &mut state.source {
-            ClockSource::AwaitingAudio => origin,
-            ClockSource::Wall => {
-                origin
-                    + state
-                        .running_since
-                        .map_or(Duration::ZERO, |since| since.elapsed().mul_f64(speed))
-            }
-            ClockSource::Audio {
-                runtime,
-                reported,
-                reported_at,
-            } => {
-                let now = runtime.position();
-                if now != *reported {
-                    *reported = now;
-                    *reported_at = Instant::now();
-                    return now;
-                }
-                if running {
-                    now + reported_at
-                        .elapsed()
-                        .min(AUDIO_INTERPOLATION_LIMIT)
-                        .mul_f64(speed)
-                } else {
-                    now
-                }
-            }
-        }
+        self.lock().position(Instant::now())
     }
 
     /// 视频里走 `span` 这么长，墙钟上要多久（倍速放时更短）。
-    pub(crate) fn wall_duration(&self, span: Duration) -> Duration {
+    fn wall_duration(&self, span: Duration) -> Duration {
         span.div_f64(self.lock().speed.factor())
     }
 
@@ -123,9 +126,8 @@ impl PlaybackClock {
     }
 
     pub(crate) fn pause(&self) {
-        let position = self.position();
         let mut state = self.lock();
-        state.origin = position;
+        state.origin = state.position(Instant::now());
         state.running_since = None;
     }
 
@@ -136,57 +138,62 @@ impl PlaybackClock {
                 return;
             }
             state.running_since = Some(Instant::now());
-            if let ClockSource::Audio { reported_at, .. } = &mut state.source {
-                *reported_at = Instant::now();
-            }
         }
         self.resumed.notify_waiters();
     }
 
     /// 跳到 `position`，走着的接着走。有声音时声卡那边由调用方让播放器换流。
     pub(crate) fn seek(&self, position: Duration) {
-        let mut state = self.lock();
-        state.rebase(position);
-        if let ClockSource::Audio {
-            reported,
-            reported_at,
-            ..
-        } = &mut state.source
-        {
-            *reported = position;
-            *reported_at = Instant::now();
-        }
+        self.lock().rebase(position);
     }
 
-    /// 声音起来了：之后以声卡为准。
-    pub(crate) fn follow_audio(&self, runtime: AudioPreviewRuntime) {
-        let mut state = self.lock();
-        let reported = runtime.position();
-        state.source = ClockSource::Audio {
-            runtime,
-            reported,
-            reported_at: Instant::now(),
-        };
+    /// 声音起来了：从当前位置起跟着它走。
+    pub(crate) fn follow_audio(&self, sound: Arc<PlaybackExchange>) {
+        self.follow(ClockSource::Audio(sound));
     }
 
-    /// 声音起不来（或放到一半坏了）：从当前位置起按墙钟走，画面不跟着卡住。
+    /// 声音起不来（或放到一半坏了、先放完了）：从当前位置起按墙钟走，画面不跟着卡住。
     pub(crate) fn follow_wall(&self) {
-        let position = self.position();
+        self.follow(ClockSource::Wall);
+    }
+
+    fn follow(&self, source: ClockSource) {
         let mut state = self.lock();
+        let position = state.position(Instant::now());
         state.rebase(position);
-        state.source = ClockSource::Wall;
+        state.source = source;
     }
 
     /// 从当前位置起按 `speed` 走。只在开新的一段时调用：帧流按开段时的倍速定出帧率。
     pub(crate) fn set_speed(&self, speed: PlaybackSpeed) {
-        let position = self.position();
         let mut state = self.lock();
+        let position = state.position(Instant::now());
         state.rebase(position);
         state.speed = speed;
     }
 
+    /// 等到走到 `due`；暂停着就一直等。最多睡一小会儿就再看一眼：暂停、声音卡顿都能及时反应。
+    pub(crate) async fn wait_until(&self, due: Duration) {
+        loop {
+            self.wait_until_running().await;
+            let now = self.position();
+            if now >= due {
+                return;
+            }
+            tokio::time::sleep(self.wall_duration(due - now).min(MAX_WAIT_SLICE)).await;
+        }
+    }
+
+    /// 跟着的声音还没放完（没有声音、声音坏了都算放完了）。
+    pub(crate) fn sound_is_playing(&self) -> bool {
+        match &self.lock().source {
+            ClockSource::Audio(exchange) => !exchange.has_ended(Instant::now()),
+            ClockSource::Wall | ClockSource::AwaitingAudio => false,
+        }
+    }
+
     /// 在走就立刻返回，暂停时等到继续。
-    pub(crate) async fn wait_until_running(&self) {
+    async fn wait_until_running(&self) {
         loop {
             let notified = self.resumed.notified();
             tokio::pin!(notified);
@@ -262,6 +269,45 @@ mod tests {
         clock.follow_wall();
         std::thread::sleep(Duration::from_millis(20));
         assert!(clock.position() > Duration::from_secs(2));
+    }
+
+    /// 声卡一块一块地要（约 43 毫秒一次），报的「什么时候放出来」还带几毫秒毛刺：画面的时钟照样匀着走，
+    /// 每 1/60 秒走一帧，不停不跳，和听到的差不出几毫秒。
+    #[test]
+    fn a_clock_following_sound_moves_evenly_whatever_the_card_reports() {
+        const BLOCK: Duration = Duration::from_micros(42_667);
+        const LATENCY: Duration = Duration::from_millis(85);
+        let clock = PlaybackClock::new(true);
+        clock.resume();
+        let sound = Arc::new(PlaybackExchange::new());
+        clock.follow_audio(Arc::clone(&sound));
+        let start = Instant::now();
+        let mut blocks = 0;
+        let mut previous = Duration::ZERO;
+        for refresh in 0..600 {
+            let now = start + Duration::from_micros(16_667) * refresh;
+            while start + BLOCK * blocks <= now {
+                let jitter = Duration::from_micros(u64::from(blocks * 7919 % 6000));
+                let handed = BLOCK * (blocks + 1);
+                sound.hand_over(handed, start + handed + LATENCY + jitter);
+                blocks += 1;
+            }
+            let position = clock.lock().position(now);
+            let heard = (now - start).saturating_sub(LATENCY + Duration::from_millis(3));
+            assert!(
+                position.abs_diff(heard) < Duration::from_millis(6),
+                "{refresh}"
+            );
+            // 声音放出来以后（前面是等它）。
+            if refresh > 12 {
+                let step = position - previous;
+                assert!(step.abs_diff(Duration::from_micros(16_667)) < Duration::from_millis(1));
+            }
+            previous = position;
+        }
+        // 声音断了：停在断的地方等。
+        let last = clock.lock().position(start + Duration::from_secs(30));
+        assert_eq!(last, BLOCK * blocks);
     }
 
     #[tokio::test]

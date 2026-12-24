@@ -257,7 +257,7 @@ impl Step {
                 frame: *frame,
                 rounded: rounded.as_ref().map(|(shape, _)| shape.view()),
             },
-            Command::Video { video, rect } => Primitive::Video { video, rect: *rect },
+            Command::Video { video, rect, .. } => Primitive::Video { video, rect: *rect },
             Command::Shadow { field, color, .. } => {
                 let (shape, corner, sigma, caster) = field.params();
                 Primitive::Shadow {

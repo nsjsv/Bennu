@@ -110,7 +110,7 @@ fn step_position(
 // 播放位置刷新节拍（自 app-ui 订阅桥迁入）：音频与视频共用同一周期，
 // 驱动 update_*_preview_playback 前进；门禁条件（*_is_active）由宿主
 // 读引擎状态后决定是否挂订阅，与迁移前 app.rs 的写法一致。
-const MEDIA_PLAYBACK_TICK_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const MEDIA_PLAYBACK_TICK_INTERVAL: Duration = Duration::from_millis(250);
 
 pub fn audio_preview_tick_subscription() -> Subscription<PreviewMessage> {
     crate::subscription::every(MEDIA_PLAYBACK_TICK_INTERVAL)

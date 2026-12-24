@@ -34,9 +34,7 @@ pub use applications::{
     ApplicationLaunch, CommandHost, DefaultOpening, DefaultOpenings, TypeApplications,
 };
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
-pub use display_renderer::{
-    detect_display_renderer_gpu, DisplayRendererGpu, DisplayRendererGpuClass,
-};
+pub use display_renderer::{detect_display_renderer_gpu, DisplayRendererGpu};
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
 pub use file_access::{
     access_copy_file, access_create_file, access_delete, access_entry_info, access_list_directory,

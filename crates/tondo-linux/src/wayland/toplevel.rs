@@ -413,10 +413,10 @@ impl Client {
         }
     }
 
-    /// 应用要的画法和窗口现在用的不一样（开关了 GPU、显卡用不了了）：窗口和它的弹出面都换上新的画布，
+    /// 应用要的画法和窗口现在用的不一样（开始、结束用显卡，显卡用不了了）：窗口和它的弹出面都换上新的画布，
     /// 应用看到新画布会整面画。
     fn sync_rendering(&mut self, index: usize) {
-        let wanted = self.gpu.wanted(&*self.app);
+        let wanted = self.gpu.wanted(&*self.app, self.windows[index].id);
         if self.windows[index].output.uses(wanted.as_ref()) {
             return;
         }
@@ -429,6 +429,7 @@ impl Client {
         top.output = output;
         top.output.resize(bounds.width as u32, bounds.height as u32);
         self.switch_popups(index);
+        self.gpu.release_unused();
     }
 
     /// 在 `surface` 上用 `wanted`（`None` 是 CPU）画的画布。显卡交不了画面时退回 CPU。

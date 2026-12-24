@@ -10,6 +10,7 @@ use crate::task::Task;
 use bennu_localization::tr;
 use bennu_ui_types::Size;
 
+use super::media::MEDIA_PLAYBACK_TICK_INTERVAL;
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;
 use crate::commands::preview::{
@@ -199,8 +200,12 @@ impl super::PreviewEngine {
         &mut self,
         frame: VideoPreviewFrame,
     ) -> Task<PreviewMessage> {
-        if !self.video_preview_matches(&frame.path, frame.generation) {
+        let Some(playback) = self.active_video_preview_mut(&frame.path, frame.generation) else {
             return Task::none();
+        };
+        // 进度和画面一起换，一次画完：分开的话进度自己的那次重画会把下一帧挤晚。
+        if playback.status == VideoPreviewPlaybackStatus::Playing {
+            playback.position = clamp_position(frame.position, playback.duration);
         }
         self.show_video_picture(frame)
     }
@@ -275,7 +280,8 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    /// 播放中的刷新节拍：进度从时钟取；声音坏了或先放完了，时钟改按墙钟，画面接着走。
+    /// 播放中的刷新节拍：一帧停得比一拍还久的（幻灯片那样的）进度从时钟取，别的跟着画面走；声音坏了或先
+    /// 放完了，时钟改按墙钟，画面接着走。
     pub(crate) fn update_video_preview_playback(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
@@ -283,7 +289,10 @@ impl super::PreviewEngine {
         if playback.status != VideoPreviewPlaybackStatus::Playing {
             return Task::none();
         }
-        playback.position = clamp_position(playback.clock.position(), playback.duration);
+        let now = clamp_position(playback.clock.position(), playback.duration);
+        if now > playback.position + MEDIA_PLAYBACK_TICK_INTERVAL {
+            playback.position = now;
+        }
         if let VideoSound::Running(runtime) = &playback.sound {
             if let Some(failure) = runtime.take_failure() {
                 playback.error = Some(tr!("Audio unavailable: %1", failure));
@@ -533,12 +542,6 @@ impl super::PreviewEngine {
             })) if preview_path == path => Some(details),
             _ => None,
         }
-    }
-
-    fn video_preview_matches(&self, path: &Path, generation: u64) -> bool {
-        self.video_preview
-            .as_ref()
-            .is_some_and(|playback| playback.path == path && playback.generation == generation)
     }
 
     fn active_video_preview_mut(

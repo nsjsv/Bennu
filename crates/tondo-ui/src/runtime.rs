@@ -569,8 +569,8 @@ impl<A: App> Application for Runtime<A> {
         pane.accessibility_action(common, &request, now);
     }
 
-    fn rendering(&self) -> tondo::Rendering {
-        self.common.app.rendering()
+    fn rendering(&self, window: WindowId) -> tondo::Rendering {
+        self.common.app.rendering(window)
     }
 
     /// 窗口的边和阴影跟着主题走，换主题时和画面一起渐变。

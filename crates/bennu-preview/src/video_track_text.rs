@@ -52,7 +52,7 @@ pub(crate) fn video_detail_rows(probe: &VideoProbe, subtitles: &[SubtitleChoice]
     }
     if let Some(video) = &probe.video {
         let mut codec = video_codec_name(&video.codec);
-        if let Some(bits) = video.pixel_format.as_deref().and_then(bit_depth) {
+        if let Some(bits) = video.bit_depth().filter(|bits| *bits > 8) {
             codec = format!("{codec} · {}", tr!("%1-bit", bits));
         }
         push(tr!("Video"), codec);
@@ -65,7 +65,7 @@ pub(crate) fn video_detail_rows(probe: &VideoProbe, subtitles: &[SubtitleChoice]
             tr!("Dynamic range"),
             match video.color.transfer {
                 VideoTransfer::Sdr => "SDR",
-                VideoTransfer::Pq => "HDR10",
+                VideoTransfer::Pq { .. } => "HDR10",
                 VideoTransfer::Hlg => "HLG",
             }
             .to_owned(),
@@ -108,22 +108,6 @@ fn bit_rate_text(bits_per_second: u64) -> String {
     } else {
         format!("{} kbps", (bits_per_second + 500) / 1000)
     }
-}
-
-/// 像素格式里的位深（yuv420p10le → 10，p010le → 10）；8 位不写。nv12 这类名字里的数字不是位深。
-fn bit_depth(pixel_format: &str) -> Option<u32> {
-    let name = pixel_format
-        .strip_suffix("le")
-        .or_else(|| pixel_format.strip_suffix("be"))
-        .unwrap_or(pixel_format);
-    let digits_start = name.rfind(|character: char| !character.is_ascii_digit())? + 1;
-    if !name[..digits_start].ends_with('p') {
-        return None;
-    }
-    name[digits_start..]
-        .parse::<u32>()
-        .ok()
-        .filter(|bits| *bits > 8)
 }
 
 /// 编码名给人看的写法；没收录的原样大写。
@@ -258,10 +242,6 @@ mod tests {
         assert_eq!(frame_rate_text((30, 1)), "30 fps");
         assert_eq!(bit_rate_text(8_460_000), "8.5 Mbps");
         assert_eq!(bit_rate_text(640_000), "640 kbps");
-        assert_eq!(bit_depth("yuv420p10le"), Some(10));
-        assert_eq!(bit_depth("p010le"), Some(10));
-        assert_eq!(bit_depth("yuv420p"), None);
-        assert_eq!(bit_depth("nv12"), None);
         assert_eq!(video_codec_name("hevc"), "HEVC (H.265)");
         assert_eq!(video_codec_name("ffv1"), "FFV1");
     }

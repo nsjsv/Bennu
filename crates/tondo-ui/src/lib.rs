@@ -251,8 +251,8 @@ pub trait App: Sized + 'static {
         true
     }
 
-    /// 用什么画（设置里的「显卡加速」）：变了框架给所有窗口换上新的画布、整面重画。默认 CPU。
-    fn rendering(&self) -> Rendering {
+    /// 窗口 `window` 用什么画：变了框架给它换上新的画布、整面重画。默认 CPU。
+    fn rendering(&self, _window: WindowId) -> Rendering {
         Rendering::Cpu
     }
 

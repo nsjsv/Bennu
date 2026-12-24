@@ -59,6 +59,17 @@ impl PreviewWindowShell {
     }
 }
 
+/// 预览的内容在哪个窗口：预览开着自己的窗口就是它，否则在开预览的那个选择窗里。
+pub(super) fn content_window(shell: &PortalShell) -> Option<WindowId> {
+    let engine = &shell.daemon.preview.engine;
+    match engine.preview_window {
+        Some(_) => Some(PREVIEW_WINDOW),
+        None => engine
+            .owner_window
+            .and_then(|owner| shell.windows.ids.get(&owner).copied()),
+    }
+}
+
 /// 开着的话报预览窗口，挂在开它的选择窗下面。
 pub(super) fn window(shell: &PortalShell) -> Option<Window> {
     let engine = &shell.daemon.preview.engine;

@@ -129,7 +129,7 @@ impl super::PreviewEngine {
             if let Err(error) = runtime.switch_track(track, playback.clock.position()) {
                 playback.error = Some(tr!("Audio unavailable: %1", error));
             }
-            playback.clock.follow_audio(runtime.clone());
+            playback.clock.follow_audio(runtime.exchange());
         }
         Task::none()
     }

@@ -562,8 +562,12 @@ fn images_coming_and_going_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
-/// 一样颜色的 nv12 帧：BT.709 有限范围。
-fn flat_video(width: u32, height: u32, (y, cb, cr): (u8, u8, u8)) -> tondo::VideoFrame {
+/// 一帧 nv12（BT.709 有限范围）：每个亮度采样、每对色度采样照给的算。
+fn video(
+    (width, height): (u32, u32),
+    luma: impl Fn(u32, u32) -> u8,
+    chroma: impl Fn(u32, u32) -> [u8; 2],
+) -> tondo::VideoFrame {
     use tondo::video::{ColorParams, SampleDepth};
     let (kr, kb) = (0.2126_f32, 0.0722_f32);
     let kg = 1.0 - kr - kb;
@@ -580,9 +584,12 @@ fn flat_video(width: u32, height: u32, (y, cb, cr): (u8, u8, u8)) -> tondo::Vide
         ],
         modes: [1.0, 0.0, 0.0, 0.0],
     };
-    let mut bytes = vec![y; (width * height) as usize];
-    for _ in 0..(width * height / 4) {
-        bytes.extend([cb, cr]);
+    let mut bytes = Vec::new();
+    for y in 0..height {
+        bytes.extend((0..width).map(|x| luma(x, y)));
+    }
+    for y in 0..height / 2 {
+        bytes.extend((0..width / 2).flat_map(|x| chroma(x, y)));
     }
     tondo::VideoFrame::new(width, height, SampleDepth::Eight, color, bytes).expect("偶数边")
 }
@@ -592,13 +599,57 @@ fn a_video_frame_is_converted_and_scaled_like_the_cpu() {
     let Some(context) = context() else {
         return;
     };
-    // 偏橙的一块：三个通道都不在两头，颜色换算错了看得出来。
-    let video = flat_video(64, 32, (150, 90, 170));
-    let (cpu, gpu) = both(context, |target| {
-        whole(target, |painter| {
-            painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x1e2226));
-            painter.draw_video(&video, Rect::new(20, 20, 200, 160));
+    // 一块偏橙的（三个通道都不在两头，颜色换算错了看得出来），和一块有明暗、颜色花纹的（放大用的核、色度的位置错了看得
+    // 出来）。
+    let flat = video((64, 32), |_, _| 150, |_, _| [90, 170]);
+    let patterned = video(
+        (64, 32),
+        |x, y| 60 + ((x * 37 + y * 23) % 120) as u8,
+        |x, y| [100 + (x % 5 * 12) as u8, 110 + (y % 4 * 10) as u8],
+    );
+    for video in [flat, patterned] {
+        let (cpu, gpu) = both(context.clone(), |target| {
+            whole(target, |painter| {
+                painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x1e2226));
+                painter.draw_video(&video, Rect::new(20, 20, 200, 160));
+            });
         });
-    });
-    assert_close(&cpu, &gpu, 2);
+        assert_close(&cpu, &gpu, 2);
+    }
+}
+
+/// 放着视频切全屏：纹理一帧接一帧地重复用，中间几帧新旧两种大小同时画着，每一帧画出来的都是它自己。
+#[test]
+fn frames_reusing_textures_show_themselves_at_every_size() {
+    let Some(context) = context() else {
+        return;
+    };
+    let mut cpu = Canvas::new(SIZE.0, SIZE.1);
+    let mut gpu = GpuCanvas::new(context, SIZE.0, SIZE.1);
+    let small = Rect::new(4, 4, 128, 64);
+    let large = Rect::new(60, 80, 240, 120);
+    let shown: [&[Rect]; 6] = [
+        &[small],
+        &[small],
+        &[small, large],
+        &[small, large],
+        &[large],
+        &[large],
+    ];
+    for (index, places) in (0..).zip(shown) {
+        let frame = video((64, 32), |x, _| 40 + index * 30 + (x % 8) as u8, |_, _| {
+            [90 + index * 10, 170 - index * 12]
+        });
+        let draw = |target: &mut dyn PaintTarget| {
+            whole(target, |painter| {
+                painter.clear(Rect::new(0, 0, 320, 200), Color::hex(0x1e2226));
+                for place in places {
+                    painter.draw_video(&frame, *place);
+                }
+            });
+        };
+        draw(&mut cpu);
+        draw(&mut gpu);
+        assert_close(cpu.pixels(), &gpu.read_pixels(), 2);
+    }
 }

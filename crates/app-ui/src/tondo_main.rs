@@ -397,7 +397,7 @@ impl App for MainShell {
                 main.activation = self.activation.clone();
                 main.icon = self.browser.window_icon();
                 // 预览窗口开着时视频在那边放，由它拿着。
-                if self.browser.preview_engine.preview_window.is_none()
+                if preview_window::content_window(self) == MAIN_WINDOW
                     && preview_window::video_playing(self)
                 {
                     main = main.keep_awake(tr!("Playing video"));
@@ -453,13 +453,19 @@ impl App for MainShell {
         }
     }
 
-    /// 预览开着自己的窗口时内容在那里，否则在主窗口的停靠栏。
     fn take_keyboard(&mut self, window: WindowId) -> bool {
-        let content = match self.browser.preview_engine.preview_window {
-            Some(_) => preview_window::PREVIEW_WINDOW,
-            None => MAIN_WINDOW,
-        };
-        window == content && std::mem::take(&mut self.content_keyboard)
+        window == preview_window::content_window(self)
+            && std::mem::take(&mut self.content_keyboard)
+    }
+
+    /// 放着视频的窗口能用显卡画就用。暂停了还算，接着放时不用再换。
+    fn rendering(&self, window: WindowId) -> tondo_ui::Rendering {
+        let shows_video = window == preview_window::content_window(self)
+            && self.browser.preview_engine.video_preview.is_some();
+        match shows_video {
+            true => self.browser.startup_rendering_backend().video_rendering(),
+            false => tondo_ui::Rendering::Cpu,
+        }
     }
 
     fn keyboard_menu(&mut self, _window: WindowId) -> bool {

@@ -299,6 +299,7 @@ impl Client {
             self.pointer_window = self.pointer_window.filter(|id| *id != closed.id);
             self.keyboard_window = self.keyboard_window.filter(|id| *id != closed.id);
             closed.destroy(&self.conn);
+            self.gpu.release_unused();
         }
         let mut created = Vec::new();
         for spec in wanted {

@@ -30,7 +30,7 @@ pub(crate) enum Pass {
     /// 贴回第几个组画好的层（[`Frame::layers`] 里的绑定组）。
     Layer(usize),
     /// 贴这一帧转好的视频画面（按帧的身份认）。
-    Video(usize),
+    Video(usize, (u32, u32)),
 }
 
 pub(crate) struct Batch {

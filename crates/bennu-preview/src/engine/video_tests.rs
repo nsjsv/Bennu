@@ -6,7 +6,7 @@ use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::{
     AudioTrack, VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
 };
-use crate::video_surface::{picture_bytes, SampleDepth, VideoPicture};
+use crate::video_surface::{SampleDepth, VideoPicture};
 
 fn engine(surface: PreviewLoadSurface) -> PreviewEngine {
     let mut engine = PreviewEngine::new(
@@ -86,7 +86,7 @@ fn frame(path: &Path, generation: u64) -> VideoPreviewFrame {
         path: path.to_path_buf(),
         generation,
         position: Duration::ZERO,
-        picture: Arc::new(VideoPicture::new(
+        picture: Arc::new(VideoPicture::of_bytes(
             2,
             2,
             SampleDepth::Eight,
@@ -95,7 +95,7 @@ fn frame(path: &Path, generation: u64) -> VideoPreviewFrame {
                 transfer: VideoTransfer::Sdr,
                 primaries: VideoPrimaries::Bt709,
             },
-            vec![16; picture_bytes(2, 2, SampleDepth::Eight)],
+            vec![16; 6],
         )),
     }
 }
@@ -225,6 +225,32 @@ fn frames_from_an_earlier_segment_are_dropped() {
             ..
         }))
     ));
+}
+
+#[test]
+fn progress_moves_with_the_picture_while_playing() {
+    let (mut engine, path) = opened(PreviewLoadSurface::StandaloneWindow, 0);
+    let generation = playback(&engine).generation;
+    let at = |millis| VideoPreviewFrame {
+        position: Duration::from_millis(millis),
+        ..frame(&path, generation)
+    };
+    drop(engine.accept_video_preview_frame(at(900)));
+    assert_eq!(playback(&engine).position, Duration::from_millis(900));
+    // 画面还在一帧帧换：节拍不另外动进度。
+    playback(&engine).clock.pause();
+    playback(&engine).clock.seek(Duration::from_millis(930));
+    drop(engine.update_video_preview_playback());
+    assert_eq!(playback(&engine).position, Duration::from_millis(900));
+    // 一张停好几秒的：节拍推着走。
+    playback(&engine).clock.seek(Duration::from_secs(3));
+    drop(engine.update_video_preview_playback());
+    assert_eq!(playback(&engine).position, Duration::from_secs(3));
+
+    // 按了暂停才到的那一帧不把进度拉回去。
+    drop(engine.toggle_video_preview_playback());
+    drop(engine.accept_video_preview_frame(at(960)));
+    assert_eq!(playback(&engine).position, Duration::from_secs(3));
 }
 
 #[tokio::test]

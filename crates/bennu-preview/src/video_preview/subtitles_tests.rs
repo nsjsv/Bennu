@@ -118,7 +118,7 @@ fn external_subtitles_are_copied_as_utf8_with_their_extension() {
 async fn embedded_text_subtitles_are_extracted_once_and_burned_in() {
     let directory = tempfile::tempdir().expect("temp dir");
     let srt = directory.path().join("lines.srt");
-    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:02,000\nHello\n").expect("write srt");
+    std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:00,500\nHello\n").expect("write srt");
     let srt_argument = srt.to_string_lossy().into_owned();
     let Some(video) = video_fixture(
         directory.path(),
@@ -157,14 +157,24 @@ async fn embedded_text_subtitles_are_extracted_once_and_burned_in() {
         bit_rate: None,
     };
     let plan = FramePlan::new(&facts, bennu_ui_types::Size::new(1920, 1080));
-    let mut child = stream_command(&video, &plan, Duration::ZERO, None, Some(&burn))
-        .spawn()
-        .expect("spawn ffmpeg");
-    let mut stdout = child.stdout.take().expect("stdout");
-    assert!(read_picture(&mut stdout, &plan)
-        .await
-        .expect("read")
-        .is_some());
+    let first_frame = async |start, burn: Option<&SubtitleBurn>| {
+        let mut child = stream_command(&video, &plan, start, None, burn)
+            .spawn()
+            .expect("spawn ffmpeg");
+        let mut stdout = child.stdout.take().expect("stdout");
+        read_picture(&mut stdout, &plan)
+            .await
+            .expect("read")
+            .expect("picture")
+    };
+    // 字幕到 0.5 秒为止：开头有，跳到 0.7 秒就没有了（跳转以后时间不从头数）。
+    let later = Duration::from_millis(700);
+    let is_written = async |start| {
+        let with = first_frame(start, Some(&burn)).await;
+        !with.same_pixels(&first_frame(start, None).await)
+    };
+    assert!(is_written(Duration::ZERO).await);
+    assert!(!is_written(later).await);
 }
 
 #[test]

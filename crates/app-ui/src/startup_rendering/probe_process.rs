@@ -7,9 +7,11 @@
 use std::io::Write;
 
 use bennu_ui_types::Size;
-use desktop_linux::display_renderer::HardwareRenderingBackend;
 use tondo::{Color, PaintTarget};
-use tondo_gpu::{wgpu, GpuCanvas, GpuContext};
+use tondo_gpu::{
+    wgpu::{self, AdapterInfo, DeviceType},
+    GpuCanvas, GpuContext,
+};
 
 use super::*;
 
@@ -22,12 +24,12 @@ const RENDER_MISMATCH_EXIT_CODE: i32 = 3;
 /// 探针画布的边长（物理像素）。
 const PROBE_SIDE: u32 = 16;
 
-/// 探针走界面画图用的那一路显卡（`tondo_gpu`）：建设备、在显卡的画布上铺满底色、读回来逐像素核对。Tondo 只走 Vulkan，硬件只有 GL 时按软件画报告。
+/// 探针走界面画图用的那一路显卡（`tondo_gpu`，只有 Vulkan）：建设备、在显卡的画布上铺满底色、读回来逐像素核对。
 pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
     let display_gpu = (std::env::var(WGPU_POWER_PREF_ENV).ok().as_deref() == Some("none"))
         .then(desktop_linux::detect_display_renderer_gpu)
         .flatten();
-    if let Some(display_gpu) = display_gpu {
+    if let Some(display_gpu) = &display_gpu {
         std::env::set_var(
             MESA_VK_DEVICE_SELECT_ENV,
             display_gpu.mesa_vulkan_device_select(),
@@ -38,30 +40,20 @@ pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
             }
             None => std::env::remove_var(VK_LOADER_DRIVERS_SELECT_ENV),
         }
-        // 设好设备选择和驱动过滤之后再问类型：Vulkan 只加载这块卡的驱动。
-        let class = display_gpu.vulkan_class();
+    }
+    // 设好设备选择和驱动过滤之后再问：Vulkan 只加载这块卡的驱动，不会唤醒别的卡。
+    let adapters = vulkan_adapters();
+    if let Some(display_gpu) = &display_gpu {
+        let device_type = type_of_the_display_card(display_gpu, &adapters);
         emit_renderer_probe_line(
-            &RendererProbeGpuSelection::from_display_gpu(&display_gpu, class).encode(),
+            &RendererProbeGpuSelection::from_display_gpu(display_gpu, device_type).encode(),
         );
     }
-    // 没有真显卡就不画：lavapipe、llvmpipe 上照样画得出来，主程序就会跑在 CPU 光栅器上。
-    let (backend, wgpu_backend) =
-        match desktop_linux::display_renderer::hardware_rendering_backend() {
-            Some(HardwareRenderingBackend::Vulkan) => {
-                (StartupRenderingBackend::Vulkan, VULKAN_BACKEND_VALUE)
-            }
-            Some(HardwareRenderingBackend::Gl) => (StartupRenderingBackend::Gl, GL_BACKEND_VALUE),
-            None => {
-                emit_renderer_probe_line(&encode_backend_line(StartupRenderingBackend::Software));
-                return Ok(());
-            }
-        };
-    std::env::set_var(WGPU_BACKEND_ENV, wgpu_backend);
-    if backend == StartupRenderingBackend::Gl {
-        // Tondo 的显卡那一路只有 Vulkan：只有 GL 的机器上 Tondo 照样用 CPU 画。
+    if !any_hardware(&adapters) {
         emit_renderer_probe_line(&encode_backend_line(StartupRenderingBackend::Software));
         return Ok(());
     }
+    std::env::set_var(WGPU_BACKEND_ENV, VULKAN_BACKEND_VALUE);
     let context = GpuContext::new(wgpu::PowerPreference::HighPerformance)
         .map_err(|error| error.to_string())?;
     let mut canvas = GpuCanvas::new(context, PROBE_SIDE, PROBE_SIDE);
@@ -70,12 +62,45 @@ pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
         .painting()
         .region(bounds)
         .fill_rect(bounds, PROBE_BACKGROUND);
-    let rgba = canvas.read_pixels();
-    if !renders_background(&rgba, Size::new(PROBE_SIDE, PROBE_SIDE)) {
+    let pixels = canvas.read_pixels();
+    if !renders_background(&pixels, Size::new(PROBE_SIDE, PROBE_SIDE)) {
         std::process::exit(RENDER_MISMATCH_EXIT_CODE);
     }
     // 没有后端行就是 Vulkan（见 `RendererProbeReport`）。
     Ok(())
+}
+
+fn vulkan_adapters() -> Vec<AdapterInfo> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
+    instance
+        .enumerate_adapters(wgpu::Backends::VULKAN)
+        .iter()
+        .map(wgpu::Adapter::get_info)
+        .collect()
+}
+
+/// 驱动说画屏幕的那块卡是哪一类；驱动没列出它时为 `None`。
+fn type_of_the_display_card(
+    display_gpu: &DisplayRendererGpu,
+    adapters: &[AdapterInfo],
+) -> Option<DeviceType> {
+    let display_ids = display_gpu.pci_ids()?;
+    adapters
+        .iter()
+        .find(|adapter| (adapter.vendor, adapter.device) == display_ids)
+        .map(|adapter| adapter.device_type)
+}
+
+/// 有不靠 CPU 光栅的卡。lavapipe、SwiftShader 都是 `Cpu`，在它们上面照样画得出来，主程序就会每帧
+/// 整窗光栅，比只画变化区域的软件画法费几倍 CPU 和内存。virgl 这类把绘制转给宿主显卡的虚拟卡
+/// 不是 `Cpu`，算真显卡。
+fn any_hardware(adapters: &[AdapterInfo]) -> bool {
+    adapters
+        .iter()
+        .any(|adapter| adapter.device_type != DeviceType::Cpu)
 }
 
 fn emit_renderer_probe_line(line: &str) {
@@ -87,12 +112,12 @@ fn emit_renderer_probe_line(line: &str) {
 }
 
 /// 读回的整帧都是底色。
-fn renders_background(rgba: &[u8], size: Size<u32>) -> bool {
-    let expected = rgba8(PROBE_BACKGROUND);
+fn renders_background(bytes: &[u8], size: Size<u32>) -> bool {
+    let expected = canvas_bytes(PROBE_BACKGROUND);
     let pixel_count = size.width as usize * size.height as usize;
-    let (pixels, _) = rgba.as_chunks::<4>();
+    let (pixels, _) = bytes.as_chunks::<4>();
     pixel_count > 0
-        && rgba.len() == pixel_count * 4
+        && bytes.len() == pixel_count * 4
         && pixels.iter().all(|pixel| {
             pixel
                 .iter()
@@ -101,8 +126,9 @@ fn renders_background(rgba: &[u8], size: Size<u32>) -> bool {
         })
 }
 
-fn rgba8(color: Color) -> [u8; 4] {
-    [color.r, color.g, color.b, color.a].map(|channel| (channel * 255.0).round() as u8)
+/// 不透明的 `color` 在画布里的四个字节：蓝在最前面。
+fn canvas_bytes(color: Color) -> [u8; 4] {
+    [color.b, color.g, color.r, color.a].map(|channel| (channel * 255.0).round() as u8)
 }
 
 #[cfg(test)]

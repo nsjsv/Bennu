@@ -387,8 +387,8 @@ pub enum Rendering {
     /// CPU 画，只重画变了的块：省电、不唤醒显卡、占用小。
     #[default]
     Cpu,
-    /// 显卡画（用强的那块，有独显就是独显）：4K 以上的大窗口、CPU 弱显卡强的机器上快。显卡用不了时
-    /// 退回 CPU。
+    /// 显卡画：放视频、4K 以上的大窗口快。显卡在后台建，建好以前先用 CPU 画，用不了就一直用 CPU。哪一块照
+    /// `WGPU_POWER_PREF`，没说就是强的那块（有独显就是独显）。
     Gpu,
 }
 
@@ -863,8 +863,9 @@ pub trait Application {
     /// 里按 [`FrameContext::now`] 处理到点的事。
     fn next_wakeup(&self, window: WindowId) -> Option<Instant>;
 
-    /// 现在要用什么画。平台每次画之前看一眼，变了就给窗口、弹出面都换上新的画布（[`PaintTarget::fresh`]）。
-    fn rendering(&self) -> Rendering {
+    /// 窗口 `window` 现在要用什么画，它的弹出面跟着它。平台每次画之前看一眼，变了就换上新的画布
+    /// （[`PaintTarget::fresh`]）；没有窗口用显卡了就放开它。
+    fn rendering(&self, _window: WindowId) -> Rendering {
         Rendering::Cpu
     }
 

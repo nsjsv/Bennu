@@ -5,8 +5,9 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use fast_image_resize::images::{Image as ResizeTarget, ImageRef};
-use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use fast_image_resize::images::{TypedImage, TypedImageRef};
+use fast_image_resize::pixels::U8x4;
+use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
 
@@ -86,6 +87,23 @@ impl Image {
             *pixel = [premultiply(b), premultiply(g), premultiply(r), pixel[3]];
         }
         Ok(Self::premultiplied(width, height, rgba))
+    }
+
+    /// `data` 每个像素都不透明、是画布的字节顺序（视频的一帧）：不用再扫一遍看透不透。
+    pub(crate) fn opaque(width: u32, height: u32, data: Box<[u8]>) -> Self {
+        Self {
+            pixels: Arc::new(Pixels {
+                width,
+                height,
+                data,
+                opaque: true,
+            }),
+        }
+    }
+
+    /// 没有别人还拿着就把像素交回来，好给下一张用。
+    pub(crate) fn into_data(self) -> Option<Box<[u8]>> {
+        Arc::into_inner(self.pixels).map(|pixels| pixels.data)
     }
 
     /// `data` 已经预乘、是画布的字节顺序。
@@ -177,13 +195,9 @@ impl Image {
         {
             return empty();
         }
-        let source = ImageRef::new(
-            self.width(),
-            self.height(),
-            &self.pixels.data,
-            PixelType::U8x4,
-        )
-        .expect("建图时核对过像素数");
+        let source =
+            TypedImageRef::<U8x4>::from_buffer(self.width(), self.height(), &self.pixels.data)
+                .expect("建图时核对过像素数");
         let [left, top, crop_width, crop_height] =
             crop.unwrap_or([0.0, 0.0, f64::from(self.width()), f64::from(self.height())]);
         let algorithm = match resample {
@@ -206,15 +220,14 @@ impl Image {
         share_bands(&mut pixels, row * band, |index, rows| {
             let first = index * band;
             let count = rows.len() / row;
-            let mut target =
-                ResizeTarget::from_slice_u8(width, count as u32, rows, PixelType::U8x4)
-                    .expect("这一条正好这么多行");
+            let mut target = TypedImage::<U8x4>::from_buffer(width, count as u32, rows)
+                .expect("这一条正好这么多行");
             // 乘出来的可能比原图的底边多一丁点，夹回去。
             let edge = |row: usize| (top + per_row * row as f64).min(f64::from(self.height()));
             let from = edge(first);
             let options = options.crop(left, from, crop_width, edge(first + count) - from);
             Resizer::new()
-                .resize(&source, &mut target, &options)
+                .resize_typed(&source, &mut target, &options)
                 .expect("取的那一块在原图里面");
             for pixel in rows.as_chunks_mut::<4>().0 {
                 let alpha = pixel[3];
@@ -400,6 +413,7 @@ impl Painter<'_> {
             Command::Video {
                 video: video.clone(),
                 rect,
+                picture: std::sync::OnceLock::new(),
             },
         );
     }

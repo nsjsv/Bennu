@@ -25,8 +25,8 @@ use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{KeyInput, PointerButton, Transfer};
 use tondo_ui::{
-    Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Theme, Window,
-    WindowId, WindowState,
+    Activation, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Rendering, Theme,
+    Window, WindowId, WindowState,
 };
 
 use crate::picker_session::SessionMessage;
@@ -38,8 +38,8 @@ use crate::{Message, PickerDaemon};
 /// 程序名：窗口规则按它写（调用方没给父窗口时选择窗不会自动悬浮），和主程序的 `bennu-*` 窗口一家。
 const APP_ID: &str = "bennu-filechooser";
 
-/// `zoom` 是主程序设置里的界面字号。
-pub(crate) fn run(zoom: f32) -> Result<(), tondo_linux::RunError> {
+/// `zoom` 是主程序设置里的界面字号，`video_rendering` 是放视频的窗口用什么画。
+pub(crate) fn run(zoom: f32, video_rendering: Rendering) -> Result<(), tondo_linux::RunError> {
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("bennu-portal-tasks")
@@ -49,28 +49,13 @@ pub(crate) fn run(zoom: f32) -> Result<(), tondo_linux::RunError> {
     let runtime = executor.enter();
     let daemon = PickerDaemon::new();
     drop(runtime);
-    let shell = PortalShell {
-        zoom,
-        daemon,
-        executor,
-        handle: None,
-        listening: HashMap::new(),
-        windows: PickerWindows::default(),
-        pictures: Pictures::default(),
-        thumbnails: std::cell::RefCell::default(),
-        preview_window: preview::PreviewWindowShell::default(),
-        preview_pictures: std::cell::RefCell::default(),
-        screens: HashMap::new(),
-        focus: None,
-        clipboard_writes: Vec::new(),
-        paste_wanted: None,
-        content_keyboard: false,
-    };
+    let shell = PortalShell::new(daemon, executor, zoom, video_rendering);
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
 
 pub(crate) struct PortalShell {
     zoom: f32,
+    video_rendering: Rendering,
     daemon: PickerDaemon,
     executor: tokio::runtime::Runtime,
     handle: Option<Handle<PortalShell>>,
@@ -82,7 +67,6 @@ pub(crate) struct PortalShell {
     thumbnails: std::cell::RefCell<bennu_tondo::Thumbnails>,
     preview_window: preview::PreviewWindowShell,
     /// 预览里的图换成 Tondo 的（画界面时要）。
-    preview_pictures: std::cell::RefCell<bennu_tondo::PreviewPictures>,
     /// 每个窗口在哪块屏幕上（平台说过的）：预览量屏幕时答开它的那个选择窗所在的。
     screens: HashMap<WindowId, tondo::Screen>,
     /// 哪个输入框该有键盘焦点（门户要的，或者用户点进去的），拿到焦点时怎么选。
@@ -166,6 +150,31 @@ impl PickerWindows {
 }
 
 impl PortalShell {
+    fn new(
+        daemon: PickerDaemon,
+        executor: tokio::runtime::Runtime,
+        zoom: f32,
+        video_rendering: Rendering,
+    ) -> Self {
+        PortalShell {
+            zoom,
+            video_rendering,
+            daemon,
+            executor,
+            handle: None,
+            listening: HashMap::new(),
+            windows: PickerWindows::default(),
+            pictures: Pictures::default(),
+            thumbnails: std::cell::RefCell::default(),
+            preview_window: preview::PreviewWindowShell::default(),
+            screens: HashMap::new(),
+            focus: None,
+            clipboard_writes: Vec::new(),
+            paste_wanted: None,
+            content_keyboard: false,
+        }
+    }
+
     /// 控件、后台交回来的消息都从这里进门户的状态机。
     pub(crate) fn dispatch(&mut self, message: Message) {
         // 门户处理消息时会直接起 tokio 的活（读目录、读侧栏），要在运行时里面。
@@ -428,14 +437,17 @@ impl App for PortalShell {
 
     /// 预览开着自己的窗口时内容在那里，否则在开预览的那个选择窗里。
     fn take_keyboard(&mut self, window: WindowId) -> bool {
-        let engine = &self.daemon.preview.engine;
-        let content = match engine.preview_window {
-            Some(_) => Some(preview::PREVIEW_WINDOW),
-            None => engine
-                .owner_window
-                .and_then(|owner| self.windows.ids.get(&owner).copied()),
-        };
-        content == Some(window) && std::mem::take(&mut self.content_keyboard)
+        preview::content_window(self) == Some(window) && std::mem::take(&mut self.content_keyboard)
+    }
+
+    /// 放着视频的窗口按主程序说的画。暂停了还算，接着放时不用再换。
+    fn rendering(&self, window: WindowId) -> Rendering {
+        let shows_video = preview::content_window(self) == Some(window)
+            && self.daemon.preview.engine.video_preview.is_some();
+        match shows_video {
+            true => self.video_rendering,
+            false => Rendering::Cpu,
+        }
     }
 
     fn clipboard_read(&mut self, window: WindowId) -> Option<ClipboardRead> {
@@ -586,5 +598,27 @@ impl App for PortalShell {
     fn started(&mut self, handle: Handle<Self>) {
         self.handle = Some(handle);
         self.listen();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bennu_preview::preview::VideoPreviewPlayback;
+
+    #[test]
+    fn only_the_window_showing_a_video_is_painted_as_told() {
+        let executor = tokio::runtime::Runtime::new().expect("build runtime");
+        let mut shell = PortalShell::new(crate::test_daemon(), executor, 1.0, Rendering::Gpu);
+        let (picker, preview) = (window::Id::unique(), window::Id::unique());
+        shell.windows.ids.insert(picker, 1);
+        shell.daemon.preview.engine.owner_window = Some(picker);
+        shell.daemon.preview.engine.preview_window = Some(preview);
+        assert_eq!(shell.rendering(preview::PREVIEW_WINDOW), Rendering::Cpu);
+
+        let playback = VideoPreviewPlayback::ready("/videos/clip.mp4".into(), None, false);
+        shell.daemon.preview.engine.video_preview = Some(playback);
+        assert_eq!(shell.rendering(preview::PREVIEW_WINDOW), Rendering::Gpu);
+        assert_eq!(shell.rendering(1), Rendering::Cpu);
     }
 }

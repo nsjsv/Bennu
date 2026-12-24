@@ -2,7 +2,8 @@ use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use desktop_linux::{DisplayRendererGpu, DisplayRendererGpuClass};
+use desktop_linux::DisplayRendererGpu;
+use tondo_gpu::wgpu::DeviceType;
 
 #[cfg(test)]
 use crate::config::DEFAULT_RENDERING_GPU_PREFERENCE;
@@ -45,6 +46,15 @@ impl StartupRenderingBackend {
             GL_BACKEND_VALUE => Some(Self::Gl),
             SOFTWARE_BACKEND_NAME => Some(Self::Software),
             _ => None,
+        }
+    }
+
+    /// 放视频的窗口用什么画：转颜色、缩放一秒几十遍，CPU 画要多花一个核。启动时没在画屏幕的那块显卡上试通的一直用
+    /// CPU。
+    pub(crate) fn video_rendering(self) -> tondo_ui::Rendering {
+        match self {
+            Self::Vulkan => tondo_ui::Rendering::Gpu,
+            Self::Gl | Self::Software => tondo_ui::Rendering::Cpu,
         }
     }
 
@@ -299,15 +309,18 @@ fn decode_backend_line(line: &str) -> Option<StartupRenderingBackend> {
 }
 
 impl RendererProbeGpuSelection {
-    /// `class` 是 Vulkan 驱动报告的类型；问不到时偏好 `none`：设备已钉住，
-    /// wgpu 取第一块就是它。
+    /// `device_type` 是 Vulkan 驱动报告的类型（驱动用的是内核事实：APU 标志、有没有独立
+    /// 显存），不按厂商猜。问不到时偏好 `none`：设备已钉住，wgpu 取第一块就是它。
     fn from_display_gpu(
         display_renderer_gpu: &DisplayRendererGpu,
-        class: Option<DisplayRendererGpuClass>,
+        device_type: Option<DeviceType>,
     ) -> Self {
         Self {
-            wgpu_power_preference: class
-                .map_or("none", DisplayRendererGpuClass::wgpu_power_preference),
+            wgpu_power_preference: match device_type {
+                Some(DeviceType::IntegratedGpu) => "low",
+                Some(DeviceType::DiscreteGpu) => "high",
+                Some(DeviceType::Other | DeviceType::VirtualGpu | DeviceType::Cpu) | None => "none",
+            },
             mesa_vulkan_device_select: display_renderer_gpu.mesa_vulkan_device_select(),
             vulkan_loader_driver_select: display_renderer_gpu.vulkan_loader_driver_select(),
         }
@@ -797,22 +810,23 @@ mod tests {
     }
 
     #[test]
-    fn probe_selection_takes_power_from_the_vulkan_class() {
+    fn probe_selection_takes_power_from_what_the_driver_says_the_card_is() {
+        // 同一个厂商既有核显也有独显（Intel Arc），按厂商分会错。
         let gpu = DisplayRendererGpu::from_drm_ids("0x8086", "0x56a0");
-        let discrete = RendererProbeGpuSelection::from_display_gpu(
-            &gpu,
-            Some(DisplayRendererGpuClass::Discrete),
-        );
-        let unknown = RendererProbeGpuSelection::from_display_gpu(&gpu, None);
-
-        // Intel Arc 独显:以前按厂商一律当集显。
-        assert_eq!(discrete.wgpu_power_preference, "high");
-        assert_eq!(unknown.wgpu_power_preference, "none");
-        assert_eq!(
-            RendererProbeReport::decode(unknown.encode().as_bytes())
-                .and_then(|report| report.gpu_selection),
-            Some(unknown)
-        );
+        for (device_type, power) in [
+            (Some(DeviceType::DiscreteGpu), "high"),
+            (Some(DeviceType::IntegratedGpu), "low"),
+            (Some(DeviceType::Cpu), "none"),
+            (None, "none"),
+        ] {
+            let selection = RendererProbeGpuSelection::from_display_gpu(&gpu, device_type);
+            assert_eq!(selection.wgpu_power_preference, power, "{device_type:?}");
+            assert_eq!(
+                RendererProbeReport::decode(selection.encode().as_bytes())
+                    .and_then(|report| report.gpu_selection),
+                Some(selection)
+            );
+        }
     }
 
     #[test]

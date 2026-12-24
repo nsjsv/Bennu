@@ -23,7 +23,7 @@ use crate::{Color, Image, Rect};
 /// 是一个线程画的两倍上下）。按像素多少估不准：同样大的一块，确认框带着大阴影、压暗整窗，比换深浅贵
 /// 两三倍，所以照这一帧已经画完的几条量出来估。试过 1.5 毫秒：CPU 少一成上下，列表↔网格最慢一帧到
 /// 4 毫秒边上；1 毫秒时 3.6。
-const SHARE: Duration = Duration::from_micros(1000);
+pub(crate) const SHARE: Duration = Duration::from_micros(1000);
 /// 切多细（像素）：先画的几条拿来估全部要多久，也让叫来帮忙的有条可拿。
 pub(crate) const BAND_PIXELS: i64 = 64 * 1024;
 const MAX_BANDS: i64 = 48;
@@ -98,10 +98,11 @@ pub(crate) enum Command {
         frame: Rect,
         rounded: Option<(RoundedShape, Arc<CornerMask>)>,
     },
-    /// 一帧视频，缩到 `rect`（物理像素）那么大画。
+    /// 一帧视频，缩到 `rect`（物理像素）那么大画。`picture` 是 CPU 画法转好的那张（[`Step::convert_videos`]）。
     Video {
         video: crate::video::VideoFrame,
         rect: Rect,
+        picture: OnceLock<Image>,
     },
     Shadow {
         field: Box<ShadowField>,
@@ -159,6 +160,36 @@ impl Step {
     /// 只准画在这里面。
     pub fn clip(&self) -> Rect {
         self.clip
+    }
+
+    /// 把要画的视频换成屏幕颜色、缩好。要在分条画以前做：它也找画画的那几个线程帮忙，留到画的时候转，几个线程都等着
+    /// 它，就没有线程来帮它，谁也走不动。
+    fn convert_videos(&self) {
+        match &self.command {
+            Command::Video {
+                video,
+                rect,
+                picture,
+            } => {
+                picture.get_or_init(|| video.scaled(rect.width as u32, rect.height as u32));
+            }
+            Command::Group { steps, .. } => steps.iter().for_each(Self::convert_videos),
+            Command::Clear { .. }
+            | Command::FillRect { .. }
+            | Command::RoundedRect { .. }
+            | Command::Shape { .. }
+            | Command::Replace { .. }
+            | Command::Stroke { .. }
+            | Command::Mask { .. }
+            | Command::Glyph { .. }
+            | Command::Image { .. }
+            | Command::Shadow { .. }
+            | Command::Polyline { .. }
+            | Command::Circle { .. }
+            | Command::Arc { .. }
+            | Command::Blur { .. }
+            | Command::BlurAgain { .. } => {}
+        }
     }
 
     /// 画到的地方真正有多大：字形这时已经光栅化了，按它实际的大小；别的就是记的时候算的。
@@ -245,9 +276,9 @@ impl Step {
                 let corners = rounded.as_ref().map(|(_, corners)| &**corners);
                 raster.draw_image(image, *origin, *frame, corners);
             }
-            Command::Video { video, rect } => {
-                let image = video.scaled(rect.width as u32, rect.height as u32);
-                raster.draw_image(&image, (rect.x, rect.y), *rect, None);
+            Command::Video { rect, picture, .. } => {
+                let picture = picture.get().expect("分条画之前转好了");
+                raster.draw_image(picture, (rect.x, rect.y), *rect, None);
             }
             Command::Shadow { field, levels, .. } => raster.draw_shadow(field, levels),
             Command::Polyline {
@@ -304,6 +335,7 @@ pub(crate) fn rasterize(
         .iter()
         .fold(Rect::default(), |span, region| span.union(*region));
     let area = regions.iter().map(Rect::area).sum();
+    steps.iter().for_each(Step::convert_videos);
     let mut rest = steps;
     loop {
         let blurs = |step: &Step| {
@@ -355,9 +387,19 @@ fn paint_rows(steps: &[Step], pixels: &mut [u8], width: i32, region: Rect, area:
     });
 }
 
-/// 把 `rows` 每 `band` 个字节切一条交给 `paint(第几条, 那一条)`：调用的线程先画，照已经画完的几条估一个线程画完
-/// 全部要多久，每个线程最多画 [`SHARE`]，差几个叫几个。
+/// 正等着看的画：[`share_bands_by`]，每个线程最多画 [`SHARE`]。
 pub(crate) fn share_bands(rows: &mut [u8], band: usize, paint: impl Fn(usize, &mut [u8]) + Sync) {
+    share_bands_by(SHARE, rows, band, paint);
+}
+
+/// 把 `rows` 每 `band` 个字节切一条交给 `paint(第几条, 那一条)`：调用的线程先画，照已经画完的几条估一个线程画完
+/// 全部要多久，每个线程最多画 `share`，差几个叫几个。
+pub(crate) fn share_bands_by(
+    share: Duration,
+    rows: &mut [u8],
+    band: usize,
+    paint: impl Fn(usize, &mut [u8]) + Sync,
+) {
     let bands = rows.len().div_ceil(band.max(1));
     let Some(pool) = pool().filter(|_| bands > 1) else {
         for (index, chunk) in rows.chunks_mut(band.max(1)).enumerate() {
@@ -389,7 +431,7 @@ pub(crate) fn share_bands(rows: &mut [u8], band: usize, paint: impl Fn(usize, &m
             run(chunk);
             let done = painted.load(Ordering::Relaxed).max(1) as u64;
             let alone = work.load(Ordering::Relaxed) / done * bands as u64;
-            let wanted = (alone.div_ceil(SHARE.as_nanos() as u64) as usize).min(most);
+            let wanted = (alone.div_ceil(share.as_nanos() as u64) as usize).min(most);
             while threads < wanted {
                 scope.spawn(|_| help());
                 threads += 1;

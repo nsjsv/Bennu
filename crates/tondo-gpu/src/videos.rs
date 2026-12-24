@@ -1,10 +1,13 @@
 //! 视频画面：YUV 两层原样传上去，一遍渲染在显卡上换成屏幕颜色、缩到要画的大小，画进一张输出纹理；之后和
 //! 普通图片一样贴（[`crate::frame::Pass::Video`]），裁剪、组、圆角都照旧。CPU 一个像素都不转。
 //!
-//! 每帧一组纹理，按帧的身份认（同一帧画几遍只传一遍、转一遍）；帧没了（[`tondo::video::VideoWatch`]）纹理收进
-//! 备用里，同样大小的下一帧接着用：放视频时一秒几十帧，不每帧新建纹理。
+//! 每帧一组纹理，按帧的身份认（同一帧画几遍只传一遍，一种大小转一遍）；帧没了（[`tondo::video::VideoWatch`]）纹理收进
+//! 备用里，同样大小的下一帧接着用，上传用的缓冲区也是轮着用：放视频时一秒几十帧，每帧新建、扔掉十几 MB，光是向系统要内存就占掉
+//! 主线程一小半时间。
 
 use std::collections::HashMap;
+
+use wgpu::util::StagingBelt;
 
 use tondo::video::{SampleDepth, VideoWatch};
 use tondo::VideoFrame;
@@ -95,16 +98,18 @@ struct Slot {
     depth: SampleDepth,
     luma: wgpu::Texture,
     chroma: wgpu::Texture,
-    params: wgpu::Buffer,
-    input: wgpu::BindGroup,
-    /// 转好的那张、贴它用的绑定组，按多大转的。
-    output: Option<Output>,
+    /// 转好的，一种大小一张：切全屏时新旧两种大小同时画着。
+    outputs: Vec<Output>,
 }
 
 struct Output {
     size: (u32, u32),
+    params: wgpu::Buffer,
+    input: wgpu::BindGroup,
     view: wgpu::TextureView,
     group: wgpu::BindGroup,
+    /// 里面是现在这一帧，不是上一帧留下的。
+    current: bool,
 }
 
 struct Entry {
@@ -112,15 +117,29 @@ struct Entry {
     slot: Slot,
 }
 
-/// 一遍转换：把第 `identity` 帧转进它的输出纹理（这一帧里要画它之前做）。
+/// 一遍转换：把第 `identity` 帧转进它 `size` 那么大的输出纹理（这一帧里要画它之前做）。
 pub(crate) struct VideoWork {
     identity: usize,
+    size: (u32, u32),
+    /// 第一次画这一帧：先把两层传上去。
+    upload: Option<VideoFrame>,
 }
 
-#[derive(Default)]
 pub(crate) struct Videos {
     entries: HashMap<usize, Entry>,
     spare: Vec<Slot>,
+    /// 上传用的缓冲区，按现在这种帧的大小。
+    uploads: StagingBelt,
+}
+
+impl Default for Videos {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            spare: Vec::new(),
+            uploads: StagingBelt::new(0),
+        }
+    }
 }
 
 impl Videos {
@@ -156,58 +175,82 @@ impl Videos {
             return Err(max);
         }
         let identity = video.identity();
+        let mut upload = None;
         if !self.entries.contains_key(&identity) {
-            let fits = |slot: &Slot| {
-                (slot.width, slot.height, slot.depth)
-                    == (video.width(), video.height(), video.depth())
-            };
-            let slot = match self.spare.iter().position(fits) {
-                Some(at) => self.spare.swap_remove(at),
-                None => Slot::new(device, pipeline, video),
-            };
-            upload(queue, &slot, video);
-            self.entries.insert(
-                identity,
-                Entry {
-                    watch: video.watch(),
-                    slot: Slot {
-                        output: None,
-                        ..slot
-                    },
-                },
-            );
+            let slot = self.slot_for(device, video);
+            let watch = video.watch();
+            self.entries.insert(identity, Entry { watch, slot });
+            upload = Some(video.clone());
         }
         let slot = &mut self.entries.get_mut(&identity).expect("刚放进去的").slot;
-        if slot
-            .output
-            .as_ref()
-            .is_some_and(|output| output.size == size)
-        {
+        let output = match slot.outputs.iter().position(|output| output.size == size) {
+            Some(at) => &mut slot.outputs[at],
+            None => {
+                let output = Output::new(device, pipeline, sprite_texture, slot, size);
+                slot.outputs.push(output);
+                slot.outputs.last_mut().expect("刚放进去的")
+            }
+        };
+        if output.current {
             return Ok(None);
         }
-        write_params(queue, slot, video, size);
-        slot.output = Some(Output::new(device, sprite_texture, size));
-        Ok(Some(VideoWork { identity }))
+        output.current = true;
+        write_params(queue, &output.params, video, size);
+        Ok(Some(VideoWork {
+            identity,
+            size,
+            upload,
+        }))
     }
 
-    /// 贴第 `identity` 帧转好的那张用的绑定组。
-    pub(crate) fn group(&self, identity: usize) -> &wgpu::BindGroup {
-        &self.entries[&identity]
-            .slot
-            .output
-            .as_ref()
-            .expect("贴之前转过")
-            .group
+    /// 装 `video` 的一组纹理：备用里有一样大的就用它。没有就是换了片子，原来那种大小的都不留了。
+    fn slot_for(&mut self, device: &wgpu::Device, video: &VideoFrame) -> Slot {
+        let fits = |slot: &Slot| {
+            (slot.width, slot.height, slot.depth) == (video.width(), video.height(), video.depth())
+        };
+        match self.spare.iter().position(fits) {
+            Some(at) => {
+                let mut slot = self.spare.swap_remove(at);
+                // 上一帧没画过的大小（全屏切完了）不留。
+                slot.outputs
+                    .retain_mut(|output| std::mem::take(&mut output.current));
+                slot
+            }
+            None => {
+                self.spare.clear();
+                self.uploads = StagingBelt::new(upload_bytes(video));
+                Slot::new(device, video)
+            }
+        }
+    }
+
+    /// 贴第 `identity` 帧转成 `size` 那么大的那张用的绑定组。
+    pub(crate) fn group(&self, identity: usize, size: (u32, u32)) -> &wgpu::BindGroup {
+        &self.entries[&identity].slot.output(size).group
+    }
+
+    /// 排好的上传都录进命令了，交上去以前。
+    pub(crate) fn finish_uploads(&mut self) {
+        self.uploads.finish();
+    }
+
+    /// 交上去以后：显卡拷完的缓冲区拿回来下一帧用。
+    pub(crate) fn recall_uploads(&mut self) {
+        self.uploads.recall();
     }
 
     pub(crate) fn encode(
-        &self,
+        &mut self,
+        device: &wgpu::Device,
         pipeline: &VideoPipeline,
         work: &VideoWork,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         let slot = &self.entries[&work.identity].slot;
-        let output = slot.output.as_ref().expect("排转换时建好的");
+        if let Some(video) = &work.upload {
+            upload(device, &mut self.uploads, encoder, slot, video);
+        }
+        let output = slot.output(work.size);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tondo video"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -224,13 +267,13 @@ impl Videos {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&pipeline.pipeline);
-        pass.set_bind_group(0, &slot.input, &[]);
+        pass.set_bind_group(0, &output.input, &[]);
         pass.draw(0..3, 0..1);
     }
 }
 
 impl Slot {
-    fn new(device: &wgpu::Device, pipeline: &VideoPipeline, video: &VideoFrame) -> Self {
+    fn new(device: &wgpu::Device, video: &VideoFrame) -> Self {
         let (luma_format, chroma_format) = match video.depth() {
             SampleDepth::Eight => (wgpu::TextureFormat::R8Uint, wgpu::TextureFormat::Rg8Uint),
             SampleDepth::Sixteen => (wgpu::TextureFormat::R16Uint, wgpu::TextureFormat::Rg16Uint),
@@ -254,6 +297,32 @@ impl Slot {
         let (width, height) = (video.width(), video.height());
         let luma = texture("tondo video luma", width, height, luma_format);
         let chroma = texture("tondo video chroma", width / 2, height / 2, chroma_format);
+        Self {
+            width,
+            height,
+            depth: video.depth(),
+            luma,
+            chroma,
+            outputs: Vec::new(),
+        }
+    }
+
+    fn output(&self, size: (u32, u32)) -> &Output {
+        self.outputs
+            .iter()
+            .find(|output| output.size == size)
+            .expect("排转换时建好的")
+    }
+}
+
+impl Output {
+    fn new(
+        device: &wgpu::Device,
+        pipeline: &VideoPipeline,
+        sprite_texture: &wgpu::BindGroupLayout,
+        slot: &Slot,
+        size: (u32, u32),
+    ) -> Self {
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tondo video params"),
             size: PARAMS_BYTES as u64,
@@ -267,13 +336,13 @@ impl Slot {
                 wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(
-                        &luma.create_view(&Default::default()),
+                        &slot.luma.create_view(&Default::default()),
                     ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(
-                        &chroma.create_view(&Default::default()),
+                        &slot.chroma.create_view(&Default::default()),
                     ),
                 },
                 wgpu::BindGroupEntry {
@@ -282,25 +351,6 @@ impl Slot {
                 },
             ],
         });
-        Self {
-            width,
-            height,
-            depth: video.depth(),
-            luma,
-            chroma,
-            params,
-            input,
-            output: None,
-        }
-    }
-}
-
-impl Output {
-    fn new(
-        device: &wgpu::Device,
-        sprite_texture: &wgpu::BindGroupLayout,
-        size: (u32, u32),
-    ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("tondo video picture"),
             size: wgpu::Extent3d {
@@ -324,26 +374,65 @@ impl Output {
                 resource: wgpu::BindingResource::TextureView(&view),
             }],
         });
-        Self { size, view, group }
+        Self {
+            size,
+            params,
+            input,
+            view,
+            group,
+            current: false,
+        }
     }
 }
 
-fn upload(queue: &wgpu::Queue, slot: &Slot, video: &VideoFrame) {
-    let bytes = video.depth().bytes() as u32;
-    let plane = |texture: &wgpu::Texture, data: &[u8], width: u32, height: u32, row: u32| {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+/// 两层各占几行、一行多少字节、在缓冲区里一行占多少（显卡拷纹理要对齐）。色度一半宽、一半高，一个纹素两个采样（Cb、Cr）：
+/// 一行的字节数和亮度一样。
+fn upload_rows(video: &VideoFrame) -> (u32, u32) {
+    let row = video.width() * video.depth().bytes() as u32;
+    (
+        row,
+        row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+    )
+}
+
+fn upload_bytes(video: &VideoFrame) -> u64 {
+    let (_, padded) = upload_rows(video);
+    u64::from(padded) * u64::from(video.height() + video.height() / 2)
+}
+
+fn upload(
+    device: &wgpu::Device,
+    uploads: &mut StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
+    slot: &Slot,
+    video: &VideoFrame,
+) {
+    let (row, padded) = upload_rows(video);
+    let size = wgpu::BufferSize::new(upload_bytes(video)).expect("帧不是空的");
+    let alignment =
+        wgpu::BufferSize::new(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)).expect("对齐不是零");
+    let staging = uploads.allocate(size, alignment, device);
+    let mut mapped = staging.get_mapped_range_mut();
+    let rows = video
+        .luma_bytes()
+        .chunks_exact(row as usize)
+        .chain(video.chroma_bytes().chunks_exact(row as usize));
+    for (to, from) in mapped.chunks_exact_mut(padded as usize).zip(rows) {
+        to[..row as usize].copy_from_slice(from);
+    }
+    drop(mapped);
+    let (width, height) = (video.width(), video.height());
+    let mut plane = |texture: &wgpu::Texture, first_row: u32, width: u32, height: u32| {
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: staging.buffer(),
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: staging.offset() + u64::from(first_row) * u64::from(padded),
+                    bytes_per_row: Some(padded),
+                    rows_per_image: None,
+                },
             },
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(row),
-                rows_per_image: None,
-            },
+            texture.as_image_copy(),
             wgpu::Extent3d {
                 width,
                 height,
@@ -351,20 +440,12 @@ fn upload(queue: &wgpu::Queue, slot: &Slot, video: &VideoFrame) {
             },
         );
     };
-    let (width, height) = (video.width(), video.height());
-    plane(&slot.luma, video.luma_bytes(), width, height, width * bytes);
-    // 色度一半宽、一半高，一个纹素两个采样（Cb、Cr）：一行的字节数和亮度一样。
-    plane(
-        &slot.chroma,
-        video.chroma_bytes(),
-        width / 2,
-        height / 2,
-        width * bytes,
-    );
+    plane(&slot.luma, 0, width, height);
+    plane(&slot.chroma, height, width / 2, height / 2);
 }
 
 /// 着色器参数：颜色换算、亮度层多大、每轴取几点、一个输出像素盖住多少源纹素。
-fn write_params(queue: &wgpu::Queue, slot: &Slot, video: &VideoFrame, size: (u32, u32)) {
+fn write_params(queue: &wgpu::Queue, params: &wgpu::Buffer, video: &VideoFrame, size: (u32, u32)) {
     let color = video.color();
     let footprint = (
         video.width() as f32 / size.0 as f32,
@@ -384,5 +465,5 @@ fn write_params(queue: &wgpu::Queue, slot: &Slot, video: &VideoFrame, size: (u32
         ],
         [footprint.0, footprint.1, 0.0, 0.0],
     ];
-    queue.write_buffer(&slot.params, 0, bytemuck::cast_slice(&values));
+    queue.write_buffer(params, 0, bytemuck::cast_slice(&values));
 }

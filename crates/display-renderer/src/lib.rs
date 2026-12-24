@@ -3,6 +3,9 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+mod video_card;
+pub use video_card::{VideoCard, CUDA_IN_PCI_ORDER};
+
 const COMPOSITOR_COMM_PRIORITY: &[&str] = &[
     "gnome-shell",
     "kwin_wayland",
@@ -20,66 +23,6 @@ const COMPOSITOR_COMM_PRIORITY: &[&str] = &[
     "x",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DisplayRendererGpuClass {
-    Integrated,
-    Discrete,
-}
-
-impl DisplayRendererGpuClass {
-    pub fn wgpu_power_preference(self) -> &'static str {
-        match self {
-            Self::Integrated => "low",
-            Self::Discrete => "high",
-        }
-    }
-}
-
-/// 有真显卡（不是 CPU 光栅）的 wgpu 后端。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HardwareRenderingBackend {
-    Vulkan,
-    Gl,
-}
-
-/// 有真显卡的后端，Vulkan 优先；都没有时为 `None`，只能软件渲染。
-///
-/// llvmpipe、lavapipe、SwiftShader 在 wgpu 里都是 `Cpu`：拿它们跑 wgpu 每帧都要
-/// 整窗光栅，比只画变化区域的软件渲染器费几倍 CPU 和内存。virgl 这类把绘制
-/// 转给宿主显卡的虚拟显卡不是 `Cpu`，照旧算真显卡。
-///
-/// 调用前先写好显示 GPU 的设备选择与驱动过滤（同 [`DisplayRendererGpu::vulkan_class`]），
-/// Vulkan 只加载那块卡的驱动。只在 Vulkan 没有真显卡时才问 GL：EGL 会加载所有
-/// 厂商的库，混合显卡笔记本上可能唤醒睡着的独显。
-pub fn hardware_rendering_backend() -> Option<HardwareRenderingBackend> {
-    if has_hardware_adapter(wgpu::Backends::VULKAN) {
-        Some(HardwareRenderingBackend::Vulkan)
-    } else if has_hardware_adapter(wgpu::Backends::GL) {
-        Some(HardwareRenderingBackend::Gl)
-    } else {
-        None
-    }
-}
-
-fn has_hardware_adapter(backends: wgpu::Backends) -> bool {
-    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends,
-        ..Default::default()
-    });
-    any_hardware(
-        instance
-            .enumerate_adapters(backends)
-            .iter()
-            .map(|adapter| adapter.get_info().device_type),
-    )
-}
-
-fn any_hardware(device_types: impl IntoIterator<Item = wgpu::DeviceType>) -> bool {
-    device_types
-        .into_iter()
-        .any(|device_type| device_type != wgpu::DeviceType::Cpu)
-}
-
 /// 合成器正在用的那块卡（DRM 报告的 PCI vendor/device）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayRendererGpu {
@@ -95,45 +38,10 @@ impl DisplayRendererGpu {
         }
     }
 
-    /// 这块卡是集显还是独显，以 Vulkan 驱动报告的设备类型为准：驱动用的是
-    /// 和 switcheroo-control 一样的内核事实（APU 标志、有没有独立显存），
-    /// 不靠设备号表。调用前先把本卡的 `mesa_vulkan_device_select` 与
-    /// `vulkan_loader_driver_select` 写进环境，Vulkan 只加载这块卡的驱动，
-    /// 不会唤醒其它卡。拿不到（找不到这块卡、CPU/虚拟卡）时返回 `None`。
-    pub fn vulkan_class(&self) -> Option<DisplayRendererGpuClass> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN,
-            ..Default::default()
-        });
-        self.class_among(
-            instance
-                .enumerate_adapters(wgpu::Backends::VULKAN)
-                .iter()
-                .map(|adapter| {
-                    let info = adapter.get_info();
-                    (info.vendor, info.device, info.device_type)
-                }),
-        )
-    }
-
-    fn class_among(
-        &self,
-        adapters: impl IntoIterator<Item = (u32, u32, wgpu::DeviceType)>,
-    ) -> Option<DisplayRendererGpuClass> {
-        let vendor = u32::from_str_radix(hex_id_without_prefix(&self.vendor_id), 16).ok()?;
-        let device = u32::from_str_radix(hex_id_without_prefix(&self.device_id), 16).ok()?;
-        adapters
-            .into_iter()
-            .find(|(adapter_vendor, adapter_device, _)| {
-                (*adapter_vendor, *adapter_device) == (vendor, device)
-            })
-            .and_then(|(_, _, device_type)| match device_type {
-                wgpu::DeviceType::IntegratedGpu => Some(DisplayRendererGpuClass::Integrated),
-                wgpu::DeviceType::DiscreteGpu => Some(DisplayRendererGpuClass::Discrete),
-                wgpu::DeviceType::Other | wgpu::DeviceType::VirtualGpu | wgpu::DeviceType::Cpu => {
-                    None
-                }
-            })
+    /// PCI 的厂商号、设备号，和显卡驱动报的比着认是不是这块卡；不是十六进制数时为 `None`。
+    pub fn pci_ids(&self) -> Option<(u32, u32)> {
+        let parse = |id: &str| u32::from_str_radix(hex_id_without_prefix(id), 16).ok();
+        Some((parse(&self.vendor_id)?, parse(&self.device_id)?))
     }
 
     pub fn mesa_vulkan_device_select(&self) -> String {
@@ -169,13 +77,37 @@ fn detect_display_renderer_gpu_at(
     proc_root: &Path,
     drm_class_root: &Path,
 ) -> Option<DisplayRendererGpu> {
-    compositor_candidates(proc_root)
-        .into_iter()
-        .flat_map(|candidate| drm_nodes_for_pid(proc_root, candidate.pid, drm_class_root))
+    display_nodes(proc_root, drm_class_root)
         .find_map(|node| gpu_from_drm_node(&node, drm_class_root))
 }
 
-/// 合成器正在用的那块卡的 render 节点（`/dev/dri/renderDN`），和 `detect_display_renderer_gpu`
+/// 画桌面的卡的节点：先看合成器开着哪块；合成器不在认识的名单里、看不到它开了什么时，看哪块卡接着屏幕。
+fn display_nodes<'a>(
+    proc_root: &'a Path,
+    drm_class_root: &'a Path,
+) -> impl Iterator<Item = String> + 'a {
+    compositor_candidates(proc_root)
+        .into_iter()
+        .flat_map(|candidate| drm_nodes_for_pid(proc_root, candidate.pid, drm_class_root))
+        .chain(cards_with_a_screen(drm_class_root))
+}
+
+/// 接着屏幕的卡，笔记本自己的屏幕在前。只读内核记着的接口状态，不会唤醒断电的卡。
+fn cards_with_a_screen(drm_class_root: &Path) -> Vec<String> {
+    let Ok(drm_entries) = fs::read_dir(drm_class_root) else {
+        return Vec::new();
+    };
+    let mut cards: Vec<String> = drm_entries
+        .flatten()
+        .filter_map(|drm_entry| drm_entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| name.starts_with("card") && !name.contains('-'))
+        .filter(|card| has_connected_connector(card, drm_class_root))
+        .collect();
+    cards.sort_by_cached_key(|card| (drm_node_rank(card, drm_class_root), card.clone()));
+    cards
+}
+
+/// 画桌面的那块卡的 render 节点（`/dev/dri/renderDN`），和 `detect_display_renderer_gpu`
 /// 挑的是同一块卡。要在一块肯定醒着的卡上做事、又不能碰别的卡时用（视频硬解：混合显卡笔记本
 /// 上默认的第一块卡常是断电的独显，碰一下就要唤醒好几秒）。
 pub fn display_render_node() -> Option<PathBuf> {
@@ -183,9 +115,7 @@ pub fn display_render_node() -> Option<PathBuf> {
 }
 
 fn display_render_node_at(proc_root: &Path, drm_class_root: &Path) -> Option<PathBuf> {
-    compositor_candidates(proc_root)
-        .into_iter()
-        .flat_map(|candidate| drm_nodes_for_pid(proc_root, candidate.pid, drm_class_root))
+    display_nodes(proc_root, drm_class_root)
         .find_map(|node| render_node_for_drm_node(&node, drm_class_root))
         .map(|render_node| Path::new("/dev/dri").join(render_node))
 }
@@ -474,6 +404,30 @@ mod tests {
         );
     }
 
+    /// 合成器认不出来时用接着屏幕的卡；没接屏幕的那块多半断着电，不能碰。
+    #[test]
+    fn an_unknown_compositor_leaves_the_card_with_a_screen() {
+        let temp_dir = tempfile::tempdir().expect("create temp dir");
+        let proc_root = temp_dir.path().join("proc");
+        let drm_root = temp_dir.path().join("drm");
+        create_compositor_fd(&proc_root, 100, "some-desktop", "card1");
+        create_drm_device(&drm_root, "card1", "renderD129", "0x1002", "0x15bf");
+        create_drm_device(&drm_root, "card0", "renderD128", "0x10de", "0x28e0");
+        assert_eq!(display_render_node_at(&proc_root, &drm_root), None);
+
+        create_connected_connector(&drm_root, "card1-eDP-1");
+        assert_eq!(
+            display_render_node_at(&proc_root, &drm_root),
+            Some(PathBuf::from("/dev/dri/renderD129"))
+        );
+        // 外接屏幕插在另一块卡上时，还是笔记本自己屏幕的那块。
+        create_connected_connector(&drm_root, "card0-HDMI-A-1");
+        assert_eq!(
+            detected_device(&proc_root, &drm_root).as_deref(),
+            Some("1002:15bf!")
+        );
+    }
+
     #[test]
     fn detects_niri_compositor_gpu() {
         let temp_dir = tempfile::tempdir().expect("create temp dir");
@@ -486,45 +440,6 @@ mod tests {
             detected_device(&proc_root, &drm_root).as_deref(),
             Some("1002:15bf!")
         );
-    }
-
-    #[test]
-    fn only_cpu_rasterizers_mean_software_rendering() {
-        use wgpu::DeviceType::{Cpu, IntegratedGpu, Other, VirtualGpu};
-        assert!(!any_hardware([]));
-        assert!(!any_hardware([Cpu, Cpu])); // llvmpipe + lavapipe
-        assert!(any_hardware([Cpu, IntegratedGpu]));
-        assert!(any_hardware([Other])); // virgl：绘制在宿主显卡上
-        assert!(any_hardware([VirtualGpu])); // venus
-    }
-
-    #[test]
-    fn takes_the_class_the_vulkan_driver_reports_for_this_card() {
-        use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu};
-        // 同一台机器上 Vulkan 看到的卡：合成器那块按 vendor/device 找出来，
-        // 类型照驱动说的，不看厂商。
-        let adapters = [
-            (0x8086, 0x9a49, IntegratedGpu), // Intel 核显
-            (0x8086, 0x56a0, DiscreteGpu),   // Intel Arc A770
-            (0x1002, 0x15bf, IntegratedGpu), // AMD APU（780M）
-            (0x1002, 0x744c, DiscreteGpu),   // AMD RX 7900
-            (0x10de, 0x2484, DiscreteGpu),   // NVIDIA RTX 3070
-            (0x10005, 0x0000, Cpu),          // llvmpipe
-        ];
-        use DisplayRendererGpuClass::{Discrete, Integrated};
-
-        for (vendor, device, expected) in [
-            ("0x8086", "0x9a49", Some(Integrated)),
-            ("0x8086", "0x56a0", Some(Discrete)),
-            ("0x1002", "0x15bf", Some(Integrated)),
-            ("0x1002", "0x744c", Some(Discrete)),
-            ("0x10de", "0x2484", Some(Discrete)),
-            ("0x10005", "0x0000", None),
-            ("0x1234", "0x5678", None),
-        ] {
-            let gpu = DisplayRendererGpu::from_drm_ids(vendor, device);
-            assert_eq!(gpu.class_among(adapters), expected, "{vendor}:{device}");
-        }
     }
 
     #[test]

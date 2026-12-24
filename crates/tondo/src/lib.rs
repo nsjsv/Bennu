@@ -49,4 +49,4 @@ pub use shadow::shadow_bounds;
 pub use spring::{reduced_motion, set_reduced_motion, Inertia, Spring, SpringParams};
 pub use text::{FontStyle, FontWeight, TextLine, TextSystem};
 pub use text_edit::{DisplayedText, Preedit, TextChange, TextEdit};
-pub use video::VideoFrame;
+pub use video::{VideoFrame, VideoSource};

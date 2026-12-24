@@ -11,8 +11,9 @@ description = "Tondo 界面框架的核心：画布、只重画变化区域、�
 # 读屏软件看的那棵树（角色、名字、状态、能做的事）的标准写法；各平台的适配器在平台层。
 accesskit = "0.25"
 cosmic-text = "0.15"
-# 图片缩放：按面积卷积缩小（不糊、不闪），带 SIMD；只编 RGBA8 一种。选它的理由见任务 12-12-tondo-widgets-more。
-fast_image_resize = { version = "6.2", features = ["only_u8x4"] }
+# 图片、视频的缩放：按面积卷积缩小（不糊、不闪），带 SIMD。只按类型调（`resize_typed`）：不分类型的那个入口把十几种像素
+# 都编进来。选它的理由见任务 12-12-tondo-widgets-more。
+fast_image_resize = "6.2"
 # 整窗重画时几个线程各画一条（见 scene 模块）。
 rayon = "1.12"
 # SVG 图标按显示尺寸画成图片。

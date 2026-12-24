@@ -20,8 +20,8 @@ use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, Window
 use smithay_client_toolkit::shell::xdg::XdgShell;
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_keyboard, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+    delegate_compositor, delegate_output, delegate_pointer, delegate_registry, delegate_seat,
+    delegate_shm, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 use tondo::{Application, InputEvent, Modifiers, PointerShape, Rect, WindowId, WindowRequests};
 use wayland_client::globals::{registry_queue_init, GlobalList};
@@ -599,7 +599,6 @@ delegate_compositor!(Client);
 delegate_output!(Client);
 delegate_shm!(Client);
 delegate_seat!(Client);
-delegate_keyboard!(Client);
 delegate_pointer!(Client);
 delegate_xdg_shell!(Client);
 delegate_xdg_window!(Client);

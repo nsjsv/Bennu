@@ -3,7 +3,7 @@ use std::time::Duration;
 use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::seat::keyboard::{
-    KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers, RepeatInfo,
+    KeyEvent, KeyboardData, KeyboardHandler, Keymap, Keysym, Modifiers as XkbModifiers, RepeatInfo,
 };
 use smithay_client_toolkit::seat::pointer::{
     AxisScroll, PointerData, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, BTN_BACK,
@@ -11,11 +11,11 @@ use smithay_client_toolkit::seat::pointer::{
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use tondo::{Axis, InputEvent, Modifiers, PointerButton, ScrollDelta, WindowId};
-use wayland_client::protocol::wl_keyboard::WlKeyboard;
+use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_pointer::{AxisSource, WlPointer};
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use xkbcommon::xkb;
 
 use super::window::Client;
@@ -83,19 +83,34 @@ impl SeatHandler for Client {
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: WlSeat) {}
 }
 
-impl KeyboardHandler for Client {
+/// 键盘来了、走了自己听，别的交给键盘库：没收到过布局表时它把「来了」整个丢掉。座位上最后用的是已经没了的虚拟键盘
+/// （打字、粘贴的小工具用完就走）时，合成器先说来了、等真按键才给布局表，丢了的话这个窗口的键就一直没处交。
+impl Dispatch<WlKeyboard, KeyboardData<Client>> for Client {
+    fn event(
+        client: &mut Self,
+        keyboard: &WlKeyboard,
+        event: wl_keyboard::Event,
+        data: &KeyboardData<Client>,
+        connection: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        match &event {
+            wl_keyboard::Event::Enter {
+                serial, surface, ..
+            } => client.keyboard_came(surface, *serial),
+            wl_keyboard::Event::Leave { surface, .. } => client.keyboard_left(surface),
+            _ => {}
+        }
+        <SeatState as Dispatch<WlKeyboard, KeyboardData<Client>, Client>>::event(
+            client, keyboard, event, data, connection, queue,
+        );
+    }
+}
+
+impl Client {
     /// 键盘到了某个窗口或它的弹出面上（菜单抓着输入时在菜单上）：按键交给那个窗口。只有到了窗口本身
     /// 才算它有了焦点。
-    fn enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        surface: &WlSurface,
-        serial: u32,
-        _: &[u32],
-        _: &[Keysym],
-    ) {
+    fn keyboard_came(&mut self, surface: &WlSurface, serial: u32) {
         let Some((index, popup)) = self.locate(surface) else {
             return;
         };
@@ -108,14 +123,7 @@ impl KeyboardHandler for Client {
         }
     }
 
-    fn leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &WlKeyboard,
-        surface: &WlSurface,
-        _: u32,
-    ) {
+    fn keyboard_left(&mut self, surface: &WlSurface) {
         self.stop_repeat();
         let Some((index, popup)) = self.locate(surface) else {
             return;
@@ -128,6 +136,31 @@ impl KeyboardHandler for Client {
             self.set_modifiers(window, Modifiers::default());
             self.dispatch_input(window, InputEvent::KeyboardFocus(false));
         }
+    }
+}
+
+impl KeyboardHandler for Client {
+    /// 来了、走了在 [`Client::keyboard_came`]、[`Client::keyboard_left`] 里管。
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: &WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlKeyboard,
+        _: &WlSurface,
+        _: u32,
+    ) {
     }
 
     fn press_key(

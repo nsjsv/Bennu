@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
+use crate::picker_session::context_menu::MenuAction;
 use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
 use crate::picker_session::{PickerViewMode, SessionMessage};
 use file_core::entry::EntryMetadata;
@@ -574,9 +575,9 @@ fn a_lane_selection_chosen_by_the_list_opens_a_single_folder_only() {
     assert_eq!(session.columns_focused(), 0);
 }
 
-/// 在一栏里按右键：菜单对着点到的那个文件夹，右边开着的栏原样留着。
+/// 在一栏里按右键：菜单对着按到的，右边开着的栏、停在哪一栏都不动；空白处的菜单是那一栏的文件夹的。
 #[test]
-fn a_right_click_in_a_lane_targets_the_folder_without_opening_it() {
+fn a_right_click_in_a_lane_neither_opens_nor_moves_there() {
     let (mut session, _rx) = open_file_session(true);
     let (adir, bdir, _) = seeded_root(&mut session);
     let root = session.current_directory().unwrap().to_path_buf();
@@ -585,14 +586,36 @@ fn a_right_click_in_a_lane_targets_the_folder_without_opening_it() {
         paths: vec![adir.clone()],
         cursor: Some(adir.clone()),
     });
+    let standing = |session: &PickerSession| {
+        (
+            chain(session),
+            session.columns_focused(),
+            session.cursor_path().map(Path::to_path_buf),
+            session.selected_paths(),
+        )
+    };
+    let before = standing(&session);
 
     let effect = session.update(SessionMessage::MenuTargeted {
         lane: Some(0),
         paths: vec![bdir.clone()],
-        cursor: Some(bdir.clone()),
     });
-
     assert!(matches!(effect, SessionEffect::None));
-    assert_eq!(chain(&session), vec![root, adir]);
-    assert_eq!(session.cursor_path(), Some(bdir.as_path()));
+    assert_eq!(
+        session.unselected_menu_target(Some(0)),
+        Some(bdir.as_path())
+    );
+    assert_eq!(session.unselected_menu_target(Some(1)), None);
+
+    session.update(SessionMessage::MenuTargeted {
+        lane: Some(0),
+        paths: Vec::new(),
+    });
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
+    assert!(matches!(
+        &effect,
+        SessionEffect::CopyText(text) if *text == root.display().to_string()
+    ));
+    session.update(SessionMessage::MenuClosed);
+    assert_eq!(standing(&session), before);
 }

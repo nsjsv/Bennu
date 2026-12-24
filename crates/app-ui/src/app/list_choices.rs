@@ -25,17 +25,29 @@ impl FileBrowser {
     pub(crate) fn list_selection(&self, pane_id: BrowserPaneId) -> ListSelection {
         let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
         let items = self.list_items(pane_id);
-        let tab = self.pane_tab(pane_id);
+        let choice = self.shown_choice(pane_id);
         let item = |path: Option<&PathBuf>| path.and_then(|path| items.item_of_path(pane, path));
         ListSelection {
-            ranges: items.selected_items(pane, &tab.selected_paths).to_vec(),
-            anchor: item(tab.selection_anchor.as_ref()),
-            cursor: item(tab.selected.as_ref()),
+            ranges: items.selected_items(pane, choice.paths).to_vec(),
+            anchor: item(choice.anchor),
+            cursor: item(choice.focus),
         }
     }
 
-    /// 在列表上按右键时的菜单。列表已经先把点到的标出来了（点在空白处是清空），选中的就是菜单对着的；没有选中的
-    /// 是 `blank` 这个文件夹本身的菜单（分栏里是按在空白处的那一栏）。
+    /// 列表里右键菜单对着、又没选中的那几项（没开着菜单、对着选中的时是空的）。
+    pub(crate) fn list_menu_target(&self, pane_id: BrowserPaneId) -> ListSelection {
+        let Some(target) = self.unselected_menu_target(pane_id) else {
+            return ListSelection::default();
+        };
+        let pane = self.pane_view(pane_id).expect("画的窗格都是现在有的");
+        let items = self.list_items(pane_id);
+        ListSelection {
+            ranges: items.selected_items(pane, target).to_vec(),
+            ..ListSelection::default()
+        }
+    }
+
+    /// 在列表上按右键时的菜单。菜单开着时选中的就是菜单对着的（见 `menu_target`）；没有选中的是 `blank` 这个文件夹本身的菜单（分栏里是按在空白处的那一栏）。
     pub(crate) fn list_menu_rows(&self, blank: Option<&Path>) -> Vec<MenuRow> {
         let tab = self.tab();
         let target = tab

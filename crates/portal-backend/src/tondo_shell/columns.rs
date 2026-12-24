@@ -9,8 +9,8 @@ use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use bennu_ui_types::window;
 use file_core::entry::FileKind;
 use tondo_ui::{
-    container, context_menu, fill, icon, list, row, space, strip, swap, text, Align, Edges,
-    Element, Selection, Tone,
+    container, fill, icon, list, row, space, strip, swap, text, Align, Edges, Element, Selection,
+    Tone,
 };
 
 use super::files::entry_icon;
@@ -81,6 +81,21 @@ fn lane_selection(session: &PickerSession, lane: usize) -> Selection {
     Selection::new(ranges, cursor, cursor)
 }
 
+/// 右键菜单对着、又没选中的那一行。右边开着的那个文件夹本来就亮着，不另围。
+fn lane_menu_ring(session: &PickerSession, lane: usize) -> Selection {
+    session
+        .unselected_menu_target(Some(lane))
+        .filter(|target| {
+            session.columns_chain().get(lane + 1).map(PathBuf::as_path) != Some(*target)
+        })
+        .and_then(|target| {
+            session
+                .column_entries_iter(lane)
+                .position(|entry| entry.path() == target)
+        })
+        .map_or_else(Selection::default, Selection::only)
+}
+
 fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Element<PortalShell> {
     let count = session.column_entry_count(lane);
     if count == 0 {
@@ -114,11 +129,11 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
             cursor,
         }
     }))
-    .on_menu_target(picked(portal, lane, move |paths, cursor| {
+    .menu_on(lane_menu_ring(session, lane))
+    .on_menu_target(picked(portal, lane, move |paths, _| {
         SessionMessage::MenuTargeted {
             lane: Some(lane),
             paths,
-            cursor,
         }
     }))
     .on_activate(move |shell: &mut PortalShell, index| {
@@ -145,7 +160,7 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
             },
         );
     });
-    let lane_list = context_menu(lane_list, super::editing::file_menu(portal));
+    let lane_list = super::editing::with_file_menu(portal, lane_list);
     // 条纹、选中的底不贴着栏间的线。
     let lane_list = container(lane_list)
         .padding(Edges {

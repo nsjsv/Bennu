@@ -5,15 +5,17 @@
 
 use std::rc::Rc;
 
-use tondo::{PointerButton, Transfer};
+use tondo::{Painter, PointerButton, Rect, Transfer};
 
 use super::marquee::Marquee;
 use super::List;
 use crate::selection::Selection;
-use crate::widget::{Event, EventCx, Status};
+use crate::widget::{Event, EventCx, PaintCx, Status};
 
 /// 按下以后挪出这么远（逻辑像素）才算开始拖，手抖一下不算。
 pub(super) const DRAG_THRESHOLD: f64 = 6.0;
+/// 右键菜单对着、又没选中的那一项围的那圈边多宽（逻辑像素）。
+const MENU_RING: f32 = 1.5;
 
 pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
 pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;
@@ -79,6 +81,33 @@ impl<S: 'static> List<S> {
     pub fn on_menu_target(mut self, action: impl Fn(&mut S, Selection) + 'static) -> Self {
         self.on_menu_target = Some(Rc::new(action));
         self
+    }
+
+    /// 右键菜单正对着这几项，它们没有选中：各围一圈边。右键不是点，选中的那几个照样亮着。
+    pub fn menu_on(mut self, items: Selection) -> Self {
+        self.menu_on = items;
+        self
+    }
+
+    pub(super) fn paint_menu_ring(&self, painter: &mut Painter, cx: &PaintCx<'_>) {
+        let ((unit_x, unit_y), scale) = (self.glow_unit(), f64::from(self.scroller.scale()));
+        let (beside, above) = self.glow_gap();
+        let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
+        let across = self.table().map_or(0, |table| table.across.pixel_offset());
+        let left = cx.bounds.x - across as i32;
+        let top = cx.bounds.y + self.pinned - self.scroller.pixel_offset() as i32;
+        for item in self.menu_on.iter().filter(|item| self.items.contains(item)) {
+            let (y, _, column) = self.lines.place(item);
+            let (x, y) = (column as f64 * unit_x, y * scale);
+            let rect = Rect::from_edges(
+                left + x.round() as i32 + beside,
+                top + y.round() as i32 + above,
+                left + (x + unit_x).round() as i32 - beside,
+                top + (y + unit_y).round() as i32 - above,
+            );
+            let (radius, width) = (cx.px(cx.theme.radius.row), cx.px(MENU_RING).round());
+            painter.stroke_rounded_rect(rect, radius, width, cx.theme.palette.accent);
+        }
     }
 
     /// 在空白处双击时做什么：第一下已经照常清空了选中，第二下只做这个，不再清空、拉框。

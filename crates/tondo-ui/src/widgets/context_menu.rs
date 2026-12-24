@@ -19,6 +19,7 @@ pub struct ContextMenu<S: 'static> {
     content: Content<S>,
     items: Items<S>,
     on_open: Option<OpenAction<S>>,
+    on_close: Option<OpenAction<S>>,
     keys: Option<MenuKeys<S>>,
     open: Option<Open>,
     /// 第几次打开：在别处再点右键是新的一块菜单（新的面、重新淡入），不是把原来那块挪过去。
@@ -43,6 +44,7 @@ pub fn context_menu<S: 'static>(
         content: Content::new(content),
         items: Rc::new(items),
         on_open: None,
+        on_close: None,
         keys: None,
         open: None,
         opened: 0,
@@ -53,6 +55,12 @@ impl<S: 'static> ContextMenu<S> {
     /// 每次打开时先做的事：菜单里有要现读的内容（选中的有哪些标签）。
     pub fn on_open(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_open = Some(Rc::new(action));
+        self
+    }
+
+    /// 菜单收起以后做的事：点了哪一项（那一项的事先做）、在外面点了一下、按了 Esc，还有没东西可弹的那次。
+    pub fn on_close(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+        self.on_close = Some(Rc::new(action));
         self
     }
 
@@ -75,6 +83,12 @@ impl<S: 'static> ContextMenu<S> {
         Some(panel.key(self.opened))
     }
 
+    fn closed(&self, cx: &mut EventCx<'_, S>) {
+        if let Some(action) = self.on_close.clone() {
+            cx.update(|app| action(app));
+        }
+    }
+
     /// 在窗口里的 `(x, y)` 打开。
     fn open(&mut self, (x, y): (f64, f64), by_keys: bool, cx: &mut EventCx<'_, S>) {
         if let Some(action) = self.on_open.clone() {
@@ -82,6 +96,7 @@ impl<S: 'static> ContextMenu<S> {
         }
         // 这里没有能做的事：不弹一块空的。
         if (self.items)(cx.app()).is_empty() {
+            self.closed(cx);
             return;
         }
         let (bounds, scale) = (cx.bounds(), cx.scale());
@@ -103,6 +118,7 @@ impl<S: 'static> Widget<S> for ContextMenu<S> {
         self.content = incoming.content;
         self.items = incoming.items;
         self.on_open = incoming.on_open;
+        self.on_close = incoming.on_close;
         self.keys = incoming.keys;
         Change::NONE
     }
@@ -149,7 +165,9 @@ impl<S: 'static> Widget<S> for ContextMenu<S> {
                 Status::Handled
             }
             Event::Dismiss => {
-                self.open = None;
+                if self.open.take().is_some() {
+                    self.closed(cx);
+                }
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }

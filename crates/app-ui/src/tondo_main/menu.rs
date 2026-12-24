@@ -40,6 +40,7 @@ pub(super) fn with_file_menu(
             shell.dispatch(Message::FileMenuOpened);
         }
     })
+    .on_close(|shell: &mut MainShell| shell.dispatch(Message::FileMenuClosed))
     .keys(letter_arrows)
     .into()
 }
@@ -70,7 +71,7 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
         item = item.shortcut(keys.display_label());
     }
     match row.kind {
-        MenuRowKind::Action(message) => item.on_press(sends(message)),
+        MenuRowKind::Action(message) => item.on_press(acts(message)),
         MenuRowKind::Toggle { mark, dot, message } => {
             let item = match dot {
                 Some(color) => item.dot(tag_dot(color)),
@@ -87,10 +88,18 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
             let members = members.into_iter().map(|member| self::item(shell, member));
             let item = item.submenu(members.collect());
             match on_press {
-                Some(message) => item.on_press(sends(message)),
+                Some(message) => item.on_press(acts(message)),
                 None => item,
             }
         }
+    }
+}
+
+/// 点了菜单里的一项：菜单对着的那几个这才成了选中的，再做这件事。
+fn acts(message: Message) -> impl Fn(&mut MainShell) + 'static {
+    move |shell: &mut MainShell| {
+        shell.dispatch(Message::FileMenuActed);
+        shell.dispatch(message.clone());
     }
 }
 
@@ -98,7 +107,7 @@ fn sends(message: Message) -> impl Fn(&mut MainShell) + 'static {
     move |shell: &mut MainShell| shell.dispatch(message.clone())
 }
 
-/// 回收站里按右键：列表已经先把点到的选上了（点在空白处是清空），选中的就是菜单对着的；对着东西时才有恢复、
+/// 回收站里按右键：选中的就是菜单对着的（菜单开着时借用选中，见 `app::menu_target`）；对着东西时才有恢复、
 /// 永久删除、属性。
 fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     let tab = shell.browser.tab();
@@ -109,7 +118,7 @@ fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     let action = |item: TrashMenuItem, symbol: IconSymbol, message: Message| {
         menu_item(item.label())
             .icon(shell.pictures.symbol(symbol))
-            .on_press(move |shell: &mut MainShell| shell.dispatch(message.clone()))
+            .on_press(acts(message))
     };
     shell
         .browser

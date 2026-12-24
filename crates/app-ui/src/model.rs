@@ -340,6 +340,11 @@ pub(crate) enum Message {
     ThumbnailLoaded(ThumbnailLoadOutcome),
     /// 文件区的右键菜单打开了：读选中的有哪些标签，菜单里「标签」要勾。
     FileMenuOpened,
+    /// 在列表上按了右键，菜单对着这几项（空的是空白处）；分栏里带着是哪一栏。
+    MenuTargeted(BrowserPaneId, Option<PathBuf>, ListSelection),
+    /// 点了文件菜单里的一项（跟着就是那一项的事）、文件菜单收起了。
+    FileMenuActed,
+    FileMenuClosed,
     Tags(crate::app::tags::TagMessage),
     /// 刚读完的一批显示着的条目里有带标签、文件夹样式的（已写进条目里）：界面要重画。
     EntryAttributesFound,

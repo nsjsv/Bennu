@@ -7,8 +7,8 @@ use bennu_tondo::search_marks::{led, marked, snippet_spans};
 use bennu_ui_types::window;
 use file_core::DirectoryEntry;
 use tondo_ui::{
-    button, column, icon_button, menu_item, popover, rich_text, row, separator, text, text_input,
-    tooltip, unfold, Align, Element, MenuItem, TextSize, Tone,
+    button, column, context_menu, icon_button, menu_item, popover, rich_text, row, separator, text,
+    text_input, tooltip, unfold, Align, Element, List, MenuItem, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -17,32 +17,37 @@ use crate::task::PortalField;
 
 const NEW_FOLDER_FIELD_WIDTH: f32 = 220.0;
 
-/// 文件区的右键菜单：列表右键时已经认好了选中，菜单对着选中的（`selection_menu_items`）。
-pub(super) fn file_menu(portal: window::Id) -> impl Fn(&PortalShell) -> Vec<MenuItem<PortalShell>> {
-    move |shell: &PortalShell| {
-        let Some(session) = shell.daemon.windows.get(&portal) else {
-            return Vec::new();
-        };
-        let mut items = Vec::new();
-        let mut section = None;
-        for item in session.selection_menu_items() {
-            if section.is_some_and(|section| section != item.section) {
-                items.push(separator());
-            }
-            section = Some(item.section);
-            let action = item.action;
-            items.push(
-                menu_item(item.label)
-                    .icon(shell.pictures.symbol(item.icon))
-                    .checked(item.checked)
-                    .on_press(move |shell: &mut PortalShell| {
-                        shell
-                            .session_message(portal, SessionMessage::SelectionActionChosen(action));
-                    }),
-            );
+/// 在 `list` 上按右键（或者按菜单键）弹出的菜单。
+pub(super) fn with_file_menu(portal: window::Id, list: List<PortalShell>) -> Element<PortalShell> {
+    let menu = context_menu(list, move |shell: &PortalShell| file_menu(shell, portal));
+    menu.on_close(move |shell: &mut PortalShell| {
+        shell.session_message(portal, SessionMessage::MenuClosed);
+    })
+    .into()
+}
+
+fn file_menu(shell: &PortalShell, portal: window::Id) -> Vec<MenuItem<PortalShell>> {
+    let Some(session) = shell.daemon.windows.get(&portal) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    let mut section = None;
+    for item in session.menu_items() {
+        if section.is_some_and(|section| section != item.section) {
+            items.push(separator());
         }
-        items
+        section = Some(item.section);
+        let action = item.action;
+        items.push(
+            menu_item(item.label)
+                .icon(shell.pictures.symbol(item.icon))
+                .checked(item.checked)
+                .on_press(move |shell: &mut PortalShell| {
+                    shell.session_message(portal, SessionMessage::MenuActionChosen(action));
+                }),
+        );
     }
+    items
 }
 
 /// 条目的名字；正在改名的那个是改名框（回车改、Esc 收起，改不成时框标红，指上去看原因）。

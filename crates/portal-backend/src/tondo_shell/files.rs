@@ -87,8 +87,7 @@ fn content(portal: window::Id, session: &PickerSession, under: f32) -> Element<P
                     return super::columns::columns(portal, session, under);
                 }
             };
-            let list = context_menu(list, super::editing::file_menu(portal));
-            (Shown::Entries, list.into())
+            (Shown::Entries, super::editing::with_file_menu(portal, list))
         }
     };
     // 换了位置是另一份内容：滚动位置、条目都不从上一处带过来。分栏里换文件夹是各栏自己换。
@@ -144,6 +143,15 @@ fn shown_selection(session: &PickerSession) -> Selection {
     Selection::new(ranges, cursor, cursor)
 }
 
+/// 右键菜单对着、又没选中的那一行。
+fn menu_ring(session: &PickerSession) -> Selection {
+    let rows = session.rows();
+    session
+        .unselected_menu_target(None)
+        .and_then(|target| rows.iter().position(|row| row.entry.path() == target))
+        .map_or_else(Selection::default, Selection::only)
+}
+
 /// 列表认完的选中交给会话：按行换成路径。
 fn chosen(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static {
     picked(portal, |paths, cursor| SessionMessage::EntriesChosen {
@@ -154,10 +162,9 @@ fn chosen(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static 
 
 /// 右键菜单对着的那几个交给会话。
 fn menu_target(portal: window::Id) -> impl Fn(&mut PortalShell, Selection) + 'static {
-    picked(portal, |paths, cursor| SessionMessage::MenuTargeted {
+    picked(portal, |paths, _| SessionMessage::MenuTargeted {
         lane: None,
         paths,
-        cursor,
     })
 }
 
@@ -227,6 +234,7 @@ fn detail_list(portal: window::Id, session: &PickerSession) -> List<PortalShell>
     .striped()
     .selection(shown_selection(session))
     .on_select(chosen(portal))
+    .menu_on(menu_ring(session))
     .on_menu_target(menu_target(portal))
     .on_activate(activated(portal))
     .on_shown(shown(portal))
@@ -380,6 +388,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
     )
     .selection(shown_selection(session))
     .on_select(chosen(portal))
+    .menu_on(menu_ring(session))
     .on_menu_target(menu_target(portal))
     .on_activate(activated(portal))
     .on_shown(shown(portal))

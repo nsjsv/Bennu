@@ -247,6 +247,14 @@ impl FileBrowser {
             }
             Message::GitStatus(message) => self.handle_git_status_message(message),
             Message::FileMenuOpened => self.read_menu_tags(),
+            Message::MenuTargeted(pane_id, column, chosen) => {
+                self.point_menu_at(pane_id, column, chosen)
+            }
+            Message::FileMenuActed => {
+                self.keep_menu_target();
+                Task::none()
+            }
+            Message::FileMenuClosed => self.restore_choice_before_menu(),
             Message::Tags(message) => self.handle_tag_message(message),
             Message::ListDirectoryToggled(pane_id, path) => {
                 self.toggle_list_directory(pane_id, path)

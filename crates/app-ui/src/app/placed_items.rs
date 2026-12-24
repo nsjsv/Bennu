@@ -239,15 +239,31 @@ impl FileBrowser {
         entries: &DirectoryEntrySnapshot,
         items: &PlacedItems,
     ) -> ListSelection {
-        let tab = self.pane_tab(pane_id);
+        let choice = self.shown_choice(pane_id);
         let position = |path: Option<&PathBuf>| {
             path.and_then(|path| entries.position(path))
                 .map(|entry| items.item(entry))
         };
         ListSelection {
-            ranges: items.items_of(tab.selected_paths.ranges_in(entries)),
-            anchor: position(tab.selection_anchor.as_ref()),
-            cursor: position(tab.selected.as_ref()),
+            ranges: items.items_of(choice.paths.ranges_in(entries)),
+            anchor: position(choice.anchor),
+            cursor: position(choice.focus),
+        }
+    }
+
+    /// `entries` 里右键菜单对着、又没选中的那几项。
+    pub(crate) fn placed_menu_target(
+        &self,
+        pane_id: BrowserPaneId,
+        entries: &DirectoryEntrySnapshot,
+        items: &PlacedItems,
+    ) -> ListSelection {
+        match self.unselected_menu_target(pane_id) {
+            Some(target) => ListSelection {
+                ranges: items.items_of(target.ranges_in(entries)),
+                ..ListSelection::default()
+            },
+            None => ListSelection::default(),
         }
     }
 }

@@ -14,6 +14,7 @@ use tondo_ui::{
     Selection, TextSize, TextSizes, Tone,
 };
 
+use super::entry_items::selection_shown;
 use super::files::{
     blank_double_clicked, bound_to_shortcut, carried, chosen, dropped_into, drops_into_folders,
     entry_icon, files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press,
@@ -108,7 +109,7 @@ fn beside_columns(pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
 fn column_area(list: List<MainShell>, pane: BrowserPaneId, directory: &Path) -> Element<MainShell> {
     let menu_at = directory.to_path_buf();
     let list = list.on_menu_target(chosen(move |rows| {
-        Message::ColumnMarked(pane, menu_at.clone(), rows)
+        Message::MenuTargeted(pane, Some(menu_at.clone()), rows)
     }));
     dropped_into(
         with_file_menu(list, Some(directory)),
@@ -193,6 +194,9 @@ fn entry_list(
     .inert(items.placeholder_items())
     .striped()
     .selection(selection)
+    .menu_on(selection_shown(
+        browser.placed_menu_target(pane, entries, items),
+    ))
     .on_activate(move |shell: &mut MainShell, item| {
         let entry = &opened_entries[opened_items.entry(item)];
         shell.dispatch(Message::OpenPath(entry.path().to_path_buf()));

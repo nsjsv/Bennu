@@ -146,6 +146,8 @@ pub struct List<S: 'static> {
     titles: Range<usize>,
     strips: Range<usize>,
     selection: Selection,
+    /// 开着的右键菜单对着的几项，不在选中里的（[`List::menu_on`]）。
+    menu_on: Selection,
     on_select: Option<SelectAction<S>>,
     on_settled: Option<SettledAction<S>>,
     on_menu_target: Option<SelectAction<S>>,
@@ -267,6 +269,7 @@ fn collection<S: 'static>(
         titles: 0..0,
         strips: 0..0,
         selection: Selection::default(),
+        menu_on: Selection::default(),
         on_select: None,
         on_settled: None,
         on_menu_target: None,
@@ -541,6 +544,10 @@ impl<S: 'static> Widget<S> for List<S> {
         self.unfold_corner = incoming.unfold_corner;
         self.unfolded = incoming.unfolded;
         self.weave = incoming.weave;
+        if self.menu_on != incoming.menu_on {
+            self.menu_on = incoming.menu_on;
+            change |= Change::PAINT;
+        }
         self.groups = incoming.groups;
         self.rail.labels = incoming.rail.labels;
         self.inert_items = incoming.inert_items;
@@ -821,6 +828,7 @@ impl<S: 'static> Widget<S> for List<S> {
         self.paint_bands(painter, cx);
         cx.restore_glow(painter, area);
         self.paint_gap(painter, cx);
+        self.paint_menu_ring(painter, cx);
     }
 
     fn clip_area(&self, bounds: Rect) -> Rect {

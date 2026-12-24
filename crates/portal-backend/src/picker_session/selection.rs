@@ -175,7 +175,7 @@ impl PickerSession {
         let pointed = cursor.filter(|cursor| scope.iter().any(|entry| entry.path() == *cursor));
         match pointed {
             Some(path) => self.keyboard_nav.place_cursor(path),
-            // 列表说没有光标（点了空白、右键空白）：旧的光标不留着，不然右键空白会出那一项的菜单。
+            // 列表说没有光标（点了空白）：旧的光标不留着。
             None => self.keyboard_nav.clear_cursor(),
         }
         let chosen: HashSet<PathBuf> = match self.selects_many() {

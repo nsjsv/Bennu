@@ -48,6 +48,7 @@ mod list_size_sorting_tests;
 mod list_view_settings;
 pub(crate) mod listing_order;
 mod listing_resort;
+mod menu_target;
 mod modal;
 mod navigation;
 pub(crate) mod network_address;
@@ -288,6 +289,7 @@ pub(crate) struct FileBrowser {
     /// 外壳排版时量到的预览面板内容多大（准的）；还没量到时照窗口宽和停靠区估。
     measured_right_preview_panel: Option<bennu_preview::preview::PreviewSize>,
     pub(crate) info_panel: info_panel::InfoPanelState,
+    menu_target: Option<menu_target::ChoiceBeforeMenu>,
     dock_hover: dock_hover::DockHoverState,
     pub(crate) quick_actions: quick_actions_panel::QuickActionsPanel,
     /// 文件夹树面板显示着时才有。
@@ -655,6 +657,7 @@ impl FileBrowser {
             right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
             measured_right_preview_panel: None,
             info_panel: info_panel::InfoPanelState::default(),
+            menu_target: None,
             dock_hover: dock_hover::DockHoverState::default(),
             quick_actions: quick_actions_panel::QuickActionsPanel::default(),
             folder_tree: None,

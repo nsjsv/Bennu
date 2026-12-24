@@ -22,7 +22,7 @@ pub(super) fn pane_shown(shell: &MainShell, pane: BrowserPaneId) -> BrowserPaneV
 }
 
 /// 状态机给的选中换成列表认的样子。
-fn selection_shown(chosen: ListSelection) -> Selection {
+pub(super) fn selection_shown(chosen: ListSelection) -> Selection {
     Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
 }
 
@@ -47,7 +47,10 @@ pub(super) fn of_entries(
         .inert(items.inert_items())
         .selection(selection_shown(browser.list_selection(pane)))
         .on_select(chosen(items_chosen))
-        .on_menu_target(chosen(items_chosen))
+        .menu_on(selection_shown(browser.list_menu_target(pane)))
+        .on_menu_target(chosen(move |items| {
+            Message::MenuTargeted(pane, None, items)
+        }))
         .on_activate(move |shell: &mut MainShell, item| {
             let opened = opening(opened.item_entry(pane_shown(shell, pane), item));
             shell.dispatch(opened);

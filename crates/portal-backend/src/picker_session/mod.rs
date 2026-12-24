@@ -107,6 +107,8 @@ pub(crate) struct PickerSession {
     rows: Vec<PickerRow>,
     /// 选中集与锚点，按路径记（见 selection 子模块）。
     selection: EntrySelection,
+    /// 按右键弹出的菜单对着谁，见 context_menu 子模块。
+    pointed_menu: Option<context_menu::PointedMenu>,
     /// 正在改名的条目，见 context_menu 子模块。
     rename_draft: Option<context_menu::RenameDraft>,
     /// 键盘光标（路径）与 type-ahead 缓冲，见子模块。
@@ -204,6 +206,7 @@ impl PickerSession {
             expansions: HashMap::new(),
             rows: Vec::new(),
             selection: EntrySelection::default(),
+            pointed_menu: None,
             rename_draft: None,
             keyboard_nav: KeyboardNavState::default(),
             name_input,
@@ -371,18 +374,15 @@ impl PickerSession {
                 self.choose_entries(paths, cursor);
                 SessionEffect::None
             }
-            SessionMessage::MenuTargeted {
-                lane,
-                paths,
-                cursor,
-            } => {
-                if let Some(lane) = lane {
-                    self.focus_lane(lane);
-                }
-                self.mark_entries(paths, cursor.as_deref());
+            SessionMessage::MenuTargeted { lane, paths } => {
+                self.pointed_menu = Some(context_menu::PointedMenu { lane, paths });
                 SessionEffect::None
             }
-            SessionMessage::SelectionActionChosen(action) => self.selection_action_chosen(action),
+            SessionMessage::MenuActionChosen(action) => self.menu_action_chosen(action),
+            SessionMessage::MenuClosed => {
+                self.pointed_menu = None;
+                SessionEffect::None
+            }
             SessionMessage::RenameNameChanged(name) => {
                 self.rename_name_changed(name);
                 SessionEffect::None

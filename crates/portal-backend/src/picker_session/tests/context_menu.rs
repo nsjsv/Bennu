@@ -5,7 +5,7 @@ use crate::picker_session::context_menu::MenuAction;
 
 fn actions(session: &PickerSession) -> Vec<MenuAction> {
     session
-        .selection_menu_items()
+        .menu_items()
         .iter()
         .map(|item| item.action)
         .collect()
@@ -21,7 +21,7 @@ fn the_menu_on_entries_offers_path_rename_and_trash() {
         &mut session,
         &[("a.txt", FileKind::File), ("b.txt", FileKind::File)],
     );
-    // 右键先让列表选上它，菜单照选中的出。
+    // 按菜单键弹出的对着选中的。
     session.update(session.entry_click(1, false, false));
     assert_eq!(session.selection(), &[1]);
     assert_eq!(
@@ -32,21 +32,19 @@ fn the_menu_on_entries_offers_path_rename_and_trash() {
             MenuAction::MoveToTrash
         ]
     );
-    let effect = session.update(SessionMessage::SelectionActionChosen(MenuAction::CopyPaths));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
     assert!(matches!(
         &effect,
         SessionEffect::CopyText(text) if *text == session.row_path(1).display().to_string()
     ));
 
-    // 两个都选着时右键其中一个（列表不改选中）：对着两个，不能改名。
+    // 两个都选着：对着两个，不能改名。
     session.update(SessionMessage::SelectAllPressed);
     assert_eq!(
         actions(&session),
         [MenuAction::CopyPaths, MenuAction::MoveToTrash]
     );
-    let effect = session.update(SessionMessage::SelectionActionChosen(
-        MenuAction::MoveToTrash,
-    ));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::MoveToTrash));
     assert!(matches!(
         &effect,
         SessionEffect::TrashEntries(paths) if paths.len() == 2
@@ -66,13 +64,11 @@ fn with_nothing_chosen_the_menu_toggles_hidden_files_and_copies_the_folder_path(
         ]
     );
     let shown = session.shows_hidden();
-    session.update(SessionMessage::SelectionActionChosen(
-        MenuAction::ToggleHidden,
-    ));
+    session.update(SessionMessage::MenuActionChosen(MenuAction::ToggleHidden));
     assert_eq!(session.shows_hidden(), !shown);
 
     let folder = session.current_directory().unwrap().display().to_string();
-    let effect = session.update(SessionMessage::SelectionActionChosen(MenuAction::CopyPaths));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
     assert!(matches!(&effect, SessionEffect::CopyText(text) if *text == folder));
 }
 
@@ -85,7 +81,7 @@ fn renaming_checks_the_name_and_selects_the_renamed_entry_after_rereading() {
     seeded_listing(&mut session, &[("old.txt", FileKind::File)]);
     let old = session.row_path(0);
     session.update(session.entry_click(0, false, false));
-    let effect = session.update(SessionMessage::SelectionActionChosen(MenuAction::Rename));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::Rename));
     assert!(matches!(effect, SessionEffect::FocusRenameInput));
     assert_eq!(session.rename_draft().unwrap().name, "old.txt");
 
@@ -147,50 +143,61 @@ fn the_trash_only_offers_copying_paths() {
     assert_eq!(actions(&session), [MenuAction::CopyPaths]);
 }
 
-/// Tondo 版：菜单照列表认好的选中出；选不了的那一项右键时对着光标；点了空白（列表说没有光标）是空白处的菜单。
+/// 右键不是点：选中的、光标都不动，菜单对着按到的那一个（选不了的也行），点了菜单里的一项也不换选中的。
 #[test]
-fn the_menu_follows_what_the_list_chose_before_it_opened() {
+fn a_right_click_leaves_the_choice_alone_and_the_menu_is_for_what_was_pressed() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
+        multiple: true,
         directory: false,
     });
     seeded_listing(
         &mut session,
-        &[("docs", FileKind::Directory), ("a.txt", FileKind::File)],
+        &[
+            ("docs", FileKind::Directory),
+            ("a.txt", FileKind::File),
+            ("b.txt", FileKind::File),
+        ],
     );
-    let items = |session: &PickerSession| -> Vec<MenuAction> {
-        session
-            .selection_menu_items()
-            .iter()
-            .map(|item| item.action)
-            .collect()
-    };
-    let folder = session.row_path(0);
-    // 选文件的窗口里文件夹选不了：右键它时列表报光标在它上面，菜单还是对着它。
-    session.update(SessionMessage::EntriesChosen {
+    let (folder, chosen) = (session.row_path(0), session.row_path(1));
+    session.update(session.entry_click(1, false, false));
+
+    session.update(SessionMessage::MenuTargeted {
+        lane: None,
         paths: vec![folder.clone()],
-        cursor: Some(folder.clone()),
     });
-    assert!(session.selected_paths().is_empty());
     assert_eq!(
-        items(&session),
+        actions(&session),
         [
             MenuAction::CopyPaths,
             MenuAction::Rename,
             MenuAction::MoveToTrash
         ]
     );
-    let effect = session.update(SessionMessage::SelectionActionChosen(MenuAction::CopyPaths));
+    assert_eq!(session.unselected_menu_target(None), Some(folder.as_path()));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
     assert!(matches!(
         &effect,
         SessionEffect::CopyText(text) if *text == folder.display().to_string()
     ));
-    session.update(SessionMessage::EntriesChosen {
+    session.update(SessionMessage::MenuClosed);
+    assert_eq!(session.unselected_menu_target(None), None);
+    assert_eq!(session.selected_paths(), std::slice::from_ref(&chosen));
+    assert_eq!(session.cursor_path(), Some(chosen.as_path()));
+
+    // 按在选中的一个上：不另围圈。
+    session.update(SessionMessage::MenuTargeted {
+        lane: None,
+        paths: vec![chosen.clone()],
+    });
+    assert_eq!(session.unselected_menu_target(None), None);
+
+    // 按在空白处：是文件夹本身的菜单，选着东西也一样。
+    session.update(SessionMessage::MenuTargeted {
+        lane: None,
         paths: Vec::new(),
-        cursor: None,
     });
     assert_eq!(
-        items(&session),
+        actions(&session),
         [
             MenuAction::ToggleHidden,
             MenuAction::Refresh,
@@ -198,4 +205,5 @@ fn the_menu_follows_what_the_list_chose_before_it_opened() {
         ],
         "选文件的窗口没有新建文件夹"
     );
+    assert_eq!(session.selected_paths(), [chosen]);
 }

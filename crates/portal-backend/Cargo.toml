@@ -5,10 +5,6 @@ publish.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "bennu-portal"
-path = "src/main.rs"
-
 [dependencies]
 # 状态机说话用的界面数据（坐标、按键、窗口号、图片……）。
 bennu-ui-types = { path = "../bennu-ui-types" }
@@ -34,7 +30,6 @@ tondo = { path = "../tondo" }
 tondo-linux = { path = "../tondo-linux" }
 bennu-tondo = { path = "../bennu-tondo" }
 futures = "0.3"
-display-renderer = { path = "../display-renderer" }
 thumbnails = { path = "../thumbnails" }
 gio = "=0.22.8"
 serde = { version = "1.0.228", features = ["derive"] }

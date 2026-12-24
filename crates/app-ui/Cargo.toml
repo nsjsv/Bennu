@@ -31,6 +31,8 @@ libc = "0.2"
 lexopt.workspace = true
 local-send = { path = "../local-send" }
 parking_lot = "0.12"
+# 文件选择窗口：同一个程序带 `--file-chooser-service` 起的另一个进程。
+portal-backend = { path = "../portal-backend" }
 regex = "1.12.3"
 resvg.workspace = true
 sandboxed-decoding = { path = "../sandboxed-decoding" }

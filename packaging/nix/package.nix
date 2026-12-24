@@ -26,7 +26,7 @@
 }:
 
 let
-  # 运行时才加载（dlopen）的库：写进主程序和文件选择窗口的库搜索路径。不用 LD_LIBRARY_PATH：
+  # 运行时才加载（dlopen）的库：写进主程序的库搜索路径。不用 LD_LIBRARY_PATH：
   # 它会传给 Bennu 起的每个程序（终端面板里的 shell、打开文件用的程序）。
   runtimeLibraries = [
     libGL
@@ -88,7 +88,7 @@ rustPlatform.buildRustPackage {
   buildPhase = ''
     runHook preBuild
     cargo build -j "$NIX_BUILD_CORES" --release --offline --locked \
-      -p app-ui -p file-search-daemon -p portal-backend -p bennu-confine
+      -p app-ui -p file-search-daemon -p bennu-confine
     cargo build -j "$NIX_BUILD_CORES" --release --offline --locked -p bennu-decoder
     runHook postBuild
   '';
@@ -101,17 +101,15 @@ rustPlatform.buildRustPackage {
     bash packaging/common/install-payload.sh payload \
       target/release/app-ui \
       target/release/bennu-searchd \
-      target/release/bennu-portal \
       target/release/bennu-decoder \
       target/release/bennu-confine
     mkdir -p $out
     cp -r payload/usr/. $out/
-    substituteInPlace $out/share/dbus-1/services/io.github.nsjsv.Bennu.service \
-      --replace-fail /usr/bin/bennu $out/bin/bennu
     substituteInPlace \
+      $out/share/dbus-1/services/io.github.nsjsv.Bennu.service \
       $out/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bennu.service \
       $out/lib/systemd/user/bennu-portal.service \
-      --replace-fail /usr/bin/bennu-portal $out/bin/bennu-portal
+      --replace-fail /usr/bin/bennu $out/bin/bennu
     substituteInPlace $out/lib/systemd/user/bennu-search.service \
       --replace-fail /usr/lib/bennu/bennu-searchd $out/lib/bennu/bennu-searchd
     if grep -rn /usr/ $out/share/dbus-1 $out/lib/systemd; then
@@ -123,21 +121,19 @@ rustPlatform.buildRustPackage {
 
   # 在默认的整理（会删掉没用到的库路径）之后加：这些库是运行时才加载的，链接时看不出用到。
   postFixup = ''
-    patchelf --add-rpath "${lib.makeLibraryPath runtimeLibraries}" \
-      $out/bin/bennu $out/bin/bennu-portal
-    for program in bennu bennu-portal; do
-      wrapProgram $out/bin/$program --suffix PATH : "${lib.makeBinPath runtimeTools}"
-    done
+    patchelf --add-rpath "${lib.makeLibraryPath runtimeLibraries}" $out/bin/bennu
+    wrapProgram $out/bin/bennu --suffix PATH : "${lib.makeBinPath runtimeTools}"
   '';
 
   meta = {
     description = "Multi-column file manager for Linux written in Rust";
     homepage = "https://github.com/nsjsv/Bennu";
-    # 内置图标：Material Icon Theme（MIT）、Lucide（ISC）。
+    # 内置图标：Material Icon Theme（MIT）、Lucide（ISC）、Material Icons（Apache 2.0）。
     license = with lib.licenses; [
       gpl3Plus
       mit
       isc
+      asl20
     ];
     mainProgram = "bennu";
     platforms = [ "x86_64-linux" ];

@@ -8,7 +8,7 @@ pkgrel=1
 pkgdesc='@PKGDESC@'
 arch=('x86_64')
 url='https://github.com/nsjsv/Bennu'
-license=('GPL-3.0-or-later' 'MIT' 'ISC')
+license=('GPL-3.0-or-later' 'MIT' 'ISC' 'Apache-2.0')
 depends=(
     'acl'
     'alsa-lib'
@@ -17,7 +17,9 @@ depends=(
     'glib2'
     'libjpeg-turbo'
     'libnotify'
+    'libxcb'
     'libxkbcommon'
+    'libxkbcommon-x11'
     'wayland'
     'xdg-utils'
 )

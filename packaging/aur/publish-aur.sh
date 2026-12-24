@@ -12,8 +12,8 @@ sha256="$3"
 # pacman 的版本号里不能有横线：0.6.2-rc.1 写成 0.6.2rc1，它排在 0.6.2 前面。
 pkgver="${tag/-rc./rc}"
 case "${pkgname}" in
-    bennu-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust and Iced' ;;
-    bennu-preview-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust and Iced (preview releases)' ;;
+    bennu-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust' ;;
+    bennu-preview-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust (preview releases)' ;;
     *)
         echo "::error::unknown AUR package ${pkgname}" >&2
         exit 2

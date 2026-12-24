@@ -147,7 +147,7 @@ bennu --version
 
 ```bash
 sudo pacman -S --needed base-devel git rust cargo pkgconf \
-  acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxkbcommon wayland xdg-utils
+  acl alsa-lib dav1d fontconfig glib2 libjpeg-turbo libnotify libxcb libxkbcommon libxkbcommon-x11 wayland xdg-utils
 ```
 
 克隆仓库，构建并运行：
@@ -232,4 +232,4 @@ Bennu 免费开源。如果它帮到了你，可以在[爱发电](https://afdian
 
 感谢 [LinuxDo](https://linux.do/) 社区的交流与反馈。
 
-文件和文件夹图标来自 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)（MIT 许可，见[许可证](crates/bennu-theme/assets/icons/material/LICENSE.md)）。界面图标，以及设置里可以换回的单色文件图标，来自 [Lucide](https://lucide.dev/)（ISC 许可，见[许可证](crates/bennu-theme/assets/icons/lucide/LICENSE.md)）。
+文件和文件夹图标来自 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)（MIT 许可，见[许可证](crates/bennu-theme/assets/icons/material/LICENSE.md)）。界面图标，以及设置里可以换回的单色文件图标，来自 [Lucide](https://lucide.dev/)（ISC 许可，见[许可证](crates/bennu-theme/assets/icons/lucide/LICENSE.md)）。验证 LocalSend 设备时的图标来自 [Material Icons](https://github.com/google/material-design-icons)（Apache 2.0 许可，见[许可证](crates/bennu-theme/assets/icons/verification/LICENSE.md)）。

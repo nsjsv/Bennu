@@ -141,6 +141,19 @@ fn main() -> std::process::ExitCode {
             None,
         ),
         command_line::CommandLineAction::ActivationService => (None, true, None),
+        command_line::CommandLineAction::FileChooserService => {
+            // 进程里所有读写状态库的地方共用这一份连接，挑渲染方式时就要读。
+            let _state_database =
+                bennu_state::StateDatabase::open(config::default_state_database_path());
+            let environment = startup_rendering::apply_fast_startup_environment();
+            return match portal_backend::run(environment.backend().video_rendering()) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bennu: file chooser service failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
         command_line::CommandLineAction::RendererProbe => {
             return match startup_rendering::run_renderer_probe_process() {
                 Ok(()) => std::process::ExitCode::SUCCESS,

@@ -1,6 +1,7 @@
 # Bennu 文件选择后端
 
-`bennu-portal` 是独立的 xdg-desktop-portal FileChooser 后端进程。接管系统
+Bennu 自带 xdg-desktop-portal 的 FileChooser 后端：同一个程序 `bennu` 带
+`--file-chooser-service` 起的另一个进程，主窗口关了、崩了都不影响它。接管系统
 文件选择框后，浏览器、Flatpak 应用等走 portal 协议的软件弹出"选文件 /
 另存为"时显示的是 Bennu 的选择窗口。
 
@@ -66,7 +67,7 @@
 
 ## 常驻生命周期
 
-`bennu-portal` 常驻运行：首次拉起后不再空闲自退，后续唤出直接复用进程，
+文件选择服务常驻运行：首次拉起后不再空闲自退，后续唤出直接复用进程，
 避免每次冷启动约 2 秒的首帧延迟（代价是约 20MB 常驻内存，与
 xdg-desktop-portal-gtk 的常驻形态一致）。
 
@@ -84,35 +85,29 @@ xdg-desktop-portal-gtk 的常驻形态一致）。
 脚本安装 dev 专用 unit `bennu-portal-dev.service`（命名对齐
 `bennu-search-dev.service` 惯例，避免遮蔽系统安装包的同名 unit）：
 
-- `ExecStart=%h/.local/bin/bennu-portal`，二进制仍由开发者手动维护；
+- `ExecStart` 是脚本装进开发目录的 `bennu` 加 `--file-chooser-service`，和主程序一起换新；
 - 用户级 D-Bus service 文件
   （`~/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bennu.service`）
   由脚本幂等维护 `SystemdService=bennu-portal-dev.service` 一行，
   已有手写内容（如自定义 `Exec=`）保持不变；
-- portal 进程在启动第一步设定渲染链（核显 → 独显 → 软件渲染）：
-  `ICED_BACKEND=wgpu,tiny-skia`，并把 wgpu 首选钉在驱动显示器的 GPU（与主软件
-  DisplayGpu 偏好同配方：`WGPU_POWER_PREF` + `MESA_VK_DEVICE_SELECT` +
-  `VK_LOADER_DRIVERS_SELECT`，检测逻辑在独立 crate `display-renderer`，
-  纯 sysfs 读取）。已存在的同名环境变量不覆盖，保留运维/实验入口。共享主题库
-  renderer-neutral，renderer 选择由各进程自己负责，避免 systemd、
-  D-Bus activation 和手动启动出现不同结果；
 - `systemctl --user enable` 挂到 `graphical-session.target`，登录自启。
 
-这个设置只选择 portal 的 renderer，不创建隐藏窗口，也不改变每次请求创建真实选择
-窗口的语义。安装包和 dev unit 不重复声明环境变量，避免 renderer 选择分散在多个
-启动入口。
+窗口用 CPU 画，只有预览里放着视频的窗口用显卡画：用哪块卡、能不能用，和主窗口一样按启动时试出来的记录走
+（设置 › 渲染显卡），没试通就一直用 CPU。
 
 ### 升级流程
 
 二进制更新后必须重启服务，否则旧进程继续用旧代码服务请求：
 
-    # 开发环境：先构建并复制新二进制
-    cargo build --release -p portal-backend
-    cp target/release/bennu-portal ~/.local/bin/bennu-portal
-    systemctl --user restart bennu-portal-dev
+    # 开发环境：构建后重跑安装脚本，它会重启服务
+    scripts/install-bennu-dev.sh --yes
 
     # 安装包版：deb/rpm/AUR 升级后
+    systemctl --user daemon-reload
     systemctl --user restart bennu-portal
+
+0.6.2-rc.7 和更早的安装包里它是单独的程序 `/usr/bin/bennu-portal`，之后并进了 `bennu`。从那些版本升上来，
+少了 `daemon-reload` 会按旧的路径起、起不来；注销再登录也行。
 
 ### 排障
 
@@ -120,7 +115,7 @@ xdg-desktop-portal-gtk 的常驻形态一致）。
   `bennu-portal-dev`）。
 - bus 名 `org.freedesktop.impl.portal.desktop.bennu` 被残留进程占用导致
   新进程起不来：先 `systemctl --user stop bennu-portal`，再手动前台运行
-  `/usr/bin/bennu-portal`（开发环境为 `~/.local/bin/bennu-portal`）
+  `/usr/bin/bennu --file-chooser-service`（开发环境为 `~/.local/share/bennu-dev/prefix/bin/bennu`）
   定位原因。
 
 ## 验证

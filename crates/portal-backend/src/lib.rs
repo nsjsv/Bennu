@@ -1,4 +1,4 @@
-//! bennu-portal：Bennu 文件管理器的 xdg-desktop-portal FileChooser 后端。
+//! Bennu 文件管理器的 xdg-desktop-portal FileChooser 后端：主程序带服务参数起的另一个进程跑它。
 //! 进程由 D-Bus activation 拉起后常驻；每个 FileChooser
 //! 请求弹一个独立的选择窗口，窗口全部关闭后继续驻留，换取后续唤出的热启动速度。
 
@@ -13,7 +13,6 @@ mod picker_request;
 mod picker_session;
 mod picker_windows;
 mod preview_host;
-mod renderer_env;
 mod session_dispatch;
 mod sidebar_bridge;
 mod sidebar_settings;
@@ -205,8 +204,9 @@ async fn build_portal_connection(
         .await
 }
 
-fn main() {
-    renderer_env::apply_renderer_environment();
+/// 跑文件选择服务，界面出错才返回。渲染用的环境变量、状态库的连接由调用方先备好：主题、侧边栏、预览偏好都读主程序的
+/// 状态库。`video_rendering`：放视频的窗口用什么画。
+pub fn run(video_rendering: tondo_ui::Rendering) -> Result<(), tondo_linux::RunError> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -214,10 +214,6 @@ fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
-
-    // 主题、侧边栏、预览偏好都读主程序的状态库，整个进程共用这一份连接。
-    // 打开失败不在这里处理：各读取方拿不到库时会各自记日志并回退默认值。
-    let _state_database = bennu_state::StateDatabase::open(theme::state_database_path());
 
     let (bridge_sender, bridge_receiver) = mpsc::channel(16);
     BRIDGE_SLOT
@@ -255,11 +251,7 @@ fn main() {
     let fonts = theme::read_stored_fonts(&theme::state_database_path());
     bennu_theme::font_families::adopt_font_families(&fonts.interface_font, &fonts.monospace_font);
     bennu_preview::svg_fonts::share_interface_fonts();
-    let interface_scale = fonts.interface_scale();
-    if let Err(error) = tondo_shell::run(interface_scale) {
-        tracing::error!("选择窗口运行失败: {error}");
-        std::process::exit(1);
-    }
+    tondo_shell::run(fonts.interface_scale(), video_rendering)
 }
 
 #[cfg(test)]
@@ -291,5 +283,5 @@ pub(crate) fn test_daemon() -> PickerDaemon {
 }
 
 #[cfg(test)]
-#[path = "main_tests.rs"]
+#[path = "lib_tests.rs"]
 mod tests;

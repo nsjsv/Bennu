@@ -143,7 +143,6 @@ mod tests {
             entries: entries.into(),
             listing_source: None,
             status: ExpandedDirectoryStatus::Loaded,
-            is_expanded: true,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

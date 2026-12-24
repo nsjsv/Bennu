@@ -439,7 +439,6 @@ fn restored_expanded_directory() -> ExpandedDirectory {
         entries: Default::default(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
-        is_expanded: true,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

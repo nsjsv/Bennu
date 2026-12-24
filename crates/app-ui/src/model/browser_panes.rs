@@ -405,6 +405,7 @@ pub(crate) struct BrowserTab {
     /// 用户点名要去的路径（地址栏、定位找到的文件），见 `ScanOptions::revealed_path`。
     /// 一直留到离开这棵目录树：在栏里点到别处时，上一级栏里那个隐藏条目还在，点得回去。
     pub(crate) revealed_path: Option<PathBuf>,
+    /// 就地展开着的文件夹、多栏开着的栏：在里面就是展开着，收起就拿掉。
     pub(crate) expanded_directories: HashMap<PathBuf, ExpandedDirectory>,
     /// 用户给这个标签选的视图，会话保存的也是它；实际显示方式见 `view_mode()`。
     chosen_view_mode: BrowserViewMode,
@@ -616,6 +617,24 @@ impl BrowserTab {
         self.deepest_open_column_directory = None;
         self.revealed_path = None;
         cancel_and_clear_expanded_directories(&mut self.expanded_directories);
+    }
+
+    /// 收起一个就地展开的文件夹：它的条目不留着，再展开重读。里面选中的不再选着，看不见的不能还被删掉、复制走。
+    /// 它下面展开着的那几层照旧，再展开时还是原样。
+    pub(crate) fn close_expanded_directory(&mut self, directory: &Path) {
+        if let Some(cancellation) = self
+            .expanded_directories
+            .remove(directory)
+            .and_then(|closed| closed.load_cancel)
+        {
+            cancellation.cancel();
+        }
+        self.selected_paths.forget_inside(directory);
+        for focused in [&mut self.selected, &mut self.selection_anchor] {
+            if focused.as_deref() != Some(directory) {
+                retain_optional_path_outside_subtree(focused, directory);
+            }
+        }
     }
 
     pub(crate) fn clear_selection(&mut self) {
@@ -835,7 +854,6 @@ pub(crate) struct ExpandedDirectory {
     pub(crate) entries: DirectoryEntrySnapshot,
     pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) status: ExpandedDirectoryStatus,
-    pub(crate) is_expanded: bool,
     pub(crate) load_generation: u64,
     pub(crate) load_cancel: Option<CancellationToken>,
     pub(crate) directory_order_phase: DirectoryOrderPhase,

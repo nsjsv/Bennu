@@ -26,7 +26,6 @@ fn loading_expanded_directory(load_cancel: CancellationToken) -> ExpandedDirecto
         entries: Default::default(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
-        is_expanded: true,
         load_generation: 1,
         load_cancel: Some(load_cancel),
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

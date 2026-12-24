@@ -630,6 +630,17 @@ impl SelectedPaths {
         self.retain_listed(|listing| listing.entries.revision() == revision, keep);
     }
 
+    /// 拿掉 `directory` 里面选中的，它自己选着的话照旧。
+    pub(crate) fn forget_inside(&mut self, directory: &Path) {
+        let listed_elsewhere = |listing: &ListingSelection| {
+            let listed = listing.entries.directory();
+            listed.is_some_and(|listed| !listed.starts_with(directory))
+        };
+        self.retain_listed(listed_elsewhere, |path| {
+            path == directory || !path.starts_with(directory)
+        });
+    }
+
     /// 按 `keep` 筛选中项；`kept_whole` 说的那几份位图不看、整份留着。
     fn retain_listed(
         &mut self,

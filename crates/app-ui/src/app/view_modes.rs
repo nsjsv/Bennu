@@ -4,12 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::task::Task;
 
 use super::FileBrowser;
-use crate::commands::load_expanded_directory_command;
 use crate::list_view::LIST_HEADER_HEIGHT;
-use crate::model::{
-    BrowserPaneId, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryStatus, FileGroupingMode,
-    Message,
-};
+use crate::model::{BrowserPaneId, BrowserViewMode, FileGroupingMode, Message};
 use crate::thumbnail_cache::ColumnViewport;
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
@@ -219,71 +215,21 @@ impl FileBrowser {
         self.toggle_list_directory_for_path(path)
     }
 
+    /// 列表、图标网格就地展开、收起一个文件夹：点箭头和键盘都经过这里。
     fn toggle_list_directory_for_path(&mut self, path: PathBuf) -> Task<Message> {
         if !self.entry_acts_as_directory(&path) {
             return Task::none();
         }
-
-        if self
-            .tab()
-            .expanded_directories
-            .get(&path)
-            .is_some_and(|expanded| expanded.is_expanded)
-        {
-            return self.collapse_list_directory(path);
-        }
-
-        self.open_list_directory(path)
-    }
-
-    fn collapse_list_directory(&mut self, path: PathBuf) -> Task<Message> {
-        if let Some(expanded) = self.tab_mut().expanded_directories.get_mut(&path) {
-            Self::cancel_expanded_directory_load(expanded);
-            expanded.is_expanded = false;
-        }
-        Task::batch([
-            self.schedule_thumbnail_refresh(),
-            self.request_browser_session_save(),
-        ])
-    }
-
-    /// 列表、图标网格原地展开的入口：点箭头和键盘展开都经过这里。
-    fn open_list_directory(&mut self, path: PathBuf) -> Task<Message> {
-        if !self.tab().location.expands_entries_in_place() {
+        let load = if self.tab().expanded_directories.contains_key(&path) {
+            self.tab_mut().close_expanded_directory(&path);
+            Task::none()
+        } else if self.tab().location.expands_entries_in_place() {
+            self.load_column(path)
+        } else {
             return Task::none();
-        }
-        if let Some(expanded) = self.tab_mut().expanded_directories.get_mut(&path) {
-            expanded.is_expanded = true;
-            return Task::batch([
-                self.schedule_thumbnail_refresh(),
-                self.request_browser_session_save(),
-            ]);
-        }
-
-        let mut expanded = ExpandedDirectory {
-            entries: Default::default(),
-            listing_source: None,
-            status: ExpandedDirectoryStatus::Loading,
-            is_expanded: true,
-            load_generation: 0,
-            load_cancel: None,
-            directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
-                field: file_core::SortField::Name,
-                direction: file_core::SortDirection::Ascending,
-            },
         };
-        let (request, cancellation) = Self::next_expanded_directory_load_request(
-            self.active_pane_id(),
-            path.clone(),
-            &mut expanded,
-        );
-        self.tab_mut().expanded_directories.insert(path, expanded);
         Task::batch([
-            load_expanded_directory_command(
-                request,
-                self.listing_options(self.active_pane_id()),
-                cancellation,
-            ),
+            load,
             self.schedule_thumbnail_refresh(),
             self.request_browser_session_save(),
         ])
@@ -297,12 +243,11 @@ impl FileBrowser {
         self.tab_mut()
             .expanded_directories
             .retain(|path, expanded| {
-                if retained_paths.contains(path) {
-                    expanded.is_expanded = true;
-                    return true;
+                let open = retained_paths.contains(path);
+                if let (false, Some(cancellation)) = (open, &expanded.load_cancel) {
+                    cancellation.cancel();
                 }
-                Self::cancel_expanded_directory_load(expanded);
-                false
+                open
             });
     }
 

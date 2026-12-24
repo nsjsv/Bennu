@@ -20,9 +20,6 @@ pub(crate) enum VisibleEntryStatusRow {
 pub(crate) fn visible_entry_status_row(
     expanded: &ExpandedDirectory,
 ) -> Option<VisibleEntryStatusRow> {
-    if !expanded.is_expanded {
-        return None;
-    }
     match &expanded.status {
         ExpandedDirectoryStatus::Loading => None,
         ExpandedDirectoryStatus::Error | ExpandedDirectoryStatus::AccessDenied => {
@@ -111,21 +108,6 @@ mod tests {
         );
     }
 
-    fn expanded(entries: Vec<DirectoryEntry>, is_expanded: bool) -> ExpandedDirectory {
-        ExpandedDirectory {
-            entries: entries.into(),
-            listing_source: None,
-            status: ExpandedDirectoryStatus::Loaded,
-            is_expanded,
-            load_generation: 0,
-            load_cancel: None,
-            directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
-                field: file_core::SortField::Name,
-                direction: file_core::SortDirection::Ascending,
-            },
-        }
-    }
-
     #[test]
     fn visible_entries_include_root_rows() {
         let root = PathBuf::from("/workspace");
@@ -136,20 +118,6 @@ mod tests {
         let paths = selectable(entries.clone(), HashMap::new());
 
         assert_eq!(paths, vec![first.path(), second.path()]);
-    }
-
-    #[test]
-    fn collapsed_directory_hides_children() {
-        let root = PathBuf::from("/workspace");
-        let directory = test_entry(root.join("project"), FileKind::Directory);
-        let child = test_entry(directory.path().join("main.rs"), FileKind::File);
-        let entries = vec![directory.clone()];
-        let expanded_directories =
-            HashMap::from([(directory.path().to_path_buf(), expanded(vec![child], false))]);
-
-        let paths = selectable(entries.clone(), expanded_directories.clone());
-
-        assert_eq!(paths, vec![directory.path()]);
     }
 
     #[test]
@@ -164,7 +132,6 @@ mod tests {
                 entries: vec![child].into(),
                 listing_source: None,
                 status: ExpandedDirectoryStatus::Loading,
-                is_expanded: true,
                 load_generation: 0,
                 load_cancel: None,
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
@@ -191,7 +158,6 @@ mod tests {
                 entries: vec![child].into(),
                 listing_source: None,
                 status: ExpandedDirectoryStatus::Loading,
-                is_expanded: true,
                 load_generation: 0,
                 load_cancel: None,
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

@@ -163,7 +163,7 @@ fn an_open_folder_reports_everything_laid_out_under_it() {
     assert_eq!(unfolded(&browser), [open(0, 1), open(2, 3), open(3, 1)]);
 
     let directories = &mut browser.tab_mut().expanded_directories;
-    directories.get_mut(&project).unwrap().is_expanded = false;
+    directories.remove(&project);
     directories
         .get_mut(&PathBuf::from("/workspace/docs"))
         .unwrap()

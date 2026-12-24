@@ -161,10 +161,9 @@ impl FileBrowser {
         Task::batch(tasks)
     }
 
-    /// 让这一栏显示出来：已经有了就展开，没有就建一份“加载中”并去读。
-    fn load_column(&mut self, path: PathBuf) -> Task<Message> {
-        if let Some(expanded) = self.tab_mut().expanded_directories.get_mut(&path) {
-            expanded.is_expanded = true;
+    /// 展开 `path`（就地展开、开一栏都是它）：已经开着就不动，没有就建一份“加载中”并去读。
+    pub(in crate::app) fn load_column(&mut self, path: PathBuf) -> Task<Message> {
+        if self.tab().expanded_directories.contains_key(&path) {
             return Task::none();
         }
 
@@ -172,7 +171,6 @@ impl FileBrowser {
             entries: Default::default(),
             listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
-            is_expanded: true,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

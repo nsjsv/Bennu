@@ -15,8 +15,8 @@ use tondo_ui::{List, ReorderRow, Runtime, TextInput, MAIN_WINDOW};
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
 use crate::model::{
-    DirectoryCollectionPhase, ExpandedDirectory, ExpandedDirectoryStatus, HistoryEntry,
-    LastSearchScope, SearchWorkspaceSessionId,
+    DirectoryCollectionPhase, ExpandedDirectoryStatus, HistoryEntry, LastSearchScope,
+    SearchWorkspaceSessionId,
 };
 use crate::shortcuts::{LetterMode, MoveStep, SelectionMove, ShortcutAction, ShortcutTarget};
 use crate::task::Action;
@@ -166,27 +166,16 @@ impl Window {
             .window_requests(MAIN_WINDOW, &mut Default::default());
     }
 
-    /// `folder` 已经读过了，里面只有 `inside` 一个文件，收着。
+    /// 刚展开的 `folder` 读完了：里面只有 `inside` 一个文件。
     fn read(&mut self, folder: &DirectoryEntry, inside: &str) {
         let at = folder.path().to_path_buf();
         let path = at.join(inside);
         let inside = DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false);
-        self.change(|shell| {
-            shell.browser.tab_mut().expanded_directories.insert(
-                at,
-                ExpandedDirectory {
-                    entries: vec![inside].into(),
-                    listing_source: None,
-                    status: ExpandedDirectoryStatus::Loaded,
-                    is_expanded: false,
-                    load_generation: 0,
-                    load_cancel: None,
-                    directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
-                        field: file_core::SortField::Name,
-                        direction: SortDirection::Ascending,
-                    },
-                },
-            );
+        self.change(move |shell| {
+            let open = &mut shell.browser.tab_mut().expanded_directories;
+            let folder = open.get_mut(&at).expect("展开着的才会读");
+            folder.entries = vec![inside].into();
+            folder.status = ExpandedDirectoryStatus::Loaded;
         });
     }
 
@@ -236,10 +225,10 @@ fn the_space_beside_the_columns_belongs_to_the_folder() {
 fn the_space_beside_the_columns_belongs_to_the_last_one() {
     let folder = entry("folder", FileKind::Directory);
     let mut window = Window::showing(BrowserViewMode::Columns, vec![folder.clone()]);
-    window.read(&folder, "inside");
     let column = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
     let first = (f64::from(column.x + 40), f64::from(column.y + 14));
     window.press(first, PointerButton::Primary);
+    window.read(&folder, "inside");
     window.press(window.blank_of(2), PointerButton::Secondary);
     window.key(Key::Escape);
 
@@ -325,12 +314,12 @@ fn a_folder_opens_in_place_in_the_icon_grid() {
     let mut entries = vec![folder.clone()];
     entries.extend((0..500).map(|index| entry(&format!("{index:03}.png"), FileKind::File)));
     let mut window = Window::showing(BrowserViewMode::Icons, entries);
-    window.read(&folder, "inside");
     let at = folder.path().to_path_buf();
     window.change(move |shell| {
         let pane = shell.browser.active_pane_id();
         shell.dispatch(Message::ListDirectoryToggled(pane, at));
     });
+    window.read(&folder, "inside");
 
     let pane = window.browser().active_pane_id();
     let shown = window.browser().grid_items_shown(pane).expect("画过了");
@@ -490,12 +479,14 @@ fn editing_the_address_again_selects_it_whole() {
 fn left_and_right_open_and_close_folders_in_the_list() {
     let folder = entry("folder", FileKind::Directory);
     let mut window = Window::showing(BrowserViewMode::List, vec![folder.clone()]);
-    window.read(&folder, "inside");
     window.key(Key::Down);
-    let open =
-        |window: &Window| window.browser().tab().expanded_directories[folder.path()].is_expanded;
+    let open = |window: &Window| {
+        let open = &window.browser().tab().expanded_directories;
+        open.contains_key(folder.path())
+    };
+    window.key(Key::Right);
+    window.read(&folder, "inside");
     for (key, chosen, is_open) in [
-        (Key::Right, "folder", true),
         (Key::Right, "inside", true),
         (Key::Left, "folder", true),
         (Key::Left, "folder", false),

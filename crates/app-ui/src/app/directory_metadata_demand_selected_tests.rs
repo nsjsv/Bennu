@@ -47,7 +47,6 @@ async fn browser_with_selected_expanded_child() -> (tempfile::TempDir, FileBrows
                 crate::model::PrebuiltDirectoryDiscovery::build(expanded_discovery).source,
             ),
             status: ExpandedDirectoryStatus::Loaded,
-            is_expanded: true,
             load_generation: 3,
             load_cancel: None,
             directory_order_phase: DirectoryOrderPhase::Ready {

@@ -173,7 +173,6 @@ impl FileBrowser {
         let paths = expanded_directories.keys().cloned().collect::<Vec<_>>();
         for expanded in expanded_directories.values_mut() {
             expanded.status = expanded.status.reloading();
-            expanded.is_expanded = true;
         }
 
         paths

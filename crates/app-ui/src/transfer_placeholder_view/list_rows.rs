@@ -77,11 +77,7 @@ struct ListRowSources<'a> {
 impl<'a> ListRowSources<'a> {
     fn of(browser: &'a FileBrowser, pane: BrowserPaneView<'a>, row_height: f32) -> Self {
         // 传输只会落进真实目录，回收站、搜索的根层没有占位。
-        let shown_expanded = pane
-            .expanded_directories
-            .iter()
-            .filter(|(_, expanded)| expanded.is_expanded)
-            .map(|(path, _)| path.as_path());
+        let shown_expanded = pane.expanded_directories.keys().map(PathBuf::as_path);
         let incoming = pane
             .current_directory()
             .into_iter()
@@ -156,7 +152,6 @@ impl<'a> ListRowSources<'a> {
                 path,
                 directory.entries.revision(),
                 std::mem::discriminant(&directory.status),
-                directory.is_expanded,
                 transfer_sort_for_expanded(*root_sort, directory),
             )
                 .hash(&mut hasher);
@@ -330,9 +325,8 @@ impl<'a> ListRowSources<'a> {
     fn expanded_positions(&self, entries: &DirectoryEntrySnapshot) -> Vec<usize> {
         let mut positions = self
             .expanded
-            .iter()
-            .filter(|(_, expanded)| expanded.is_expanded)
-            .filter_map(|(path, _)| entries.position(path))
+            .keys()
+            .filter_map(|path| entries.position(path))
             .collect::<Vec<_>>();
         positions.sort_unstable();
         positions
@@ -377,11 +371,7 @@ impl<'a> ListRowSources<'a> {
         parent: u32,
         path: &Path,
     ) {
-        let Some(expanded) = self
-            .expanded
-            .get(path)
-            .filter(|expanded| expanded.is_expanded)
-        else {
+        let Some(expanded) = self.expanded.get(path) else {
             return;
         };
         let folder = layout.item_count() - 1;

@@ -59,9 +59,9 @@ impl ListRowLayout {
                     && entry.expands_as_directory()
                 {
                     false => Fold::Leaf,
-                    true => match pane.expanded_directories.get(entry.path()) {
-                        Some(expanded) if expanded.is_expanded => Fold::Open,
-                        _ => Fold::Closed,
+                    true => match pane.expanded_directories.contains_key(entry.path()) {
+                        true => Fold::Open,
+                        false => Fold::Closed,
                     },
                 };
                 Branch {

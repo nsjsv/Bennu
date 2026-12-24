@@ -29,7 +29,6 @@ async fn loaded(path: &Path) -> ExpandedDirectory {
         entries: crate::model::PrebuiltDirectoryDiscovery::build(discovery.clone()).display_entries,
         listing_source: Some(crate::model::PrebuiltDirectoryDiscovery::build(discovery).source),
         status: crate::model::ExpandedDirectoryStatus::Loaded,
-        is_expanded: true,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

@@ -69,7 +69,6 @@ pub(super) fn expanded(
         entries: entries.into(),
         listing_source: None,
         status,
-        is_expanded: true,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

@@ -59,7 +59,7 @@ impl DisplayOrder<'_> {
     }
 }
 
-/// 多栏里 `path` 从根层往下每一级的下标：根层条目，或者展开着（不在收起）、条目完整的文件夹里的条目。
+/// 多栏里 `path` 从根层往下每一级的下标：根层条目，或者展开着、条目完整的文件夹里的条目。
 fn column_chain_key(pane: BrowserPaneView<'_>, path: &Path) -> Option<Vec<usize>> {
     if let Some(index) = pane.entries.position(path) {
         return Some(vec![index]);
@@ -68,7 +68,7 @@ fn column_chain_key(pane: BrowserPaneView<'_>, path: &Path) -> Option<Vec<usize>
     let index = pane
         .expanded_directories
         .get(parent)
-        .filter(|expanded| expanded.is_expanded && expanded.status.has_listing())?
+        .filter(|expanded| expanded.status.has_listing())?
         .entries
         .position(path)?;
     let mut key = column_chain_key(pane, parent)?;
@@ -86,7 +86,7 @@ impl FileBrowser {
         }
         tab.expanded_directories
             .get(directory)
-            .filter(|expanded| expanded.is_expanded && expanded.status.has_listing())
+            .filter(|expanded| expanded.status.has_listing())
             .map(|expanded| &expanded.entries)
     }
 

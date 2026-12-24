@@ -30,7 +30,6 @@ fn loaded_directory(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
         entries: entries.into(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
-        is_expanded: true,
         load_generation: 0,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
@@ -194,11 +193,6 @@ fn leave_columns_for(view_mode: BrowserViewMode) {
             .collect::<HashSet<_>>(),
         HashSet::from([project.clone(), src.clone()])
     );
-    assert!(browser
-        .tab_mut()
-        .expanded_directories
-        .values()
-        .all(|expanded| expanded.is_expanded));
     assert!(!browser.tab().expanded_directories.contains_key(&stale));
 }
 
@@ -279,9 +273,45 @@ fn the_list_and_the_icon_grid_share_open_folders_and_what_is_chosen_in_them() {
         drop(browser.select_browser_view_mode(BrowserPaneId::PRIMARY, view_mode));
 
         assert_eq!(browser.tab().view_mode(), view_mode);
-        assert!(browser.tab().expanded_directories[&project].is_expanded);
+        assert!(browser.tab().expanded_directories.contains_key(&project));
         assert_eq!(browser.tab().selected.as_ref(), Some(&child));
         assert!(browser.tab().selected_paths.contains(&child));
+    }
+}
+
+/// 收起的文件夹就是收着：刷新当前文件夹不会把它再打开，存下来的会话里也没有它。里面选中的不再选着，外面的照旧。
+#[test]
+fn a_closed_folder_stays_closed_and_nothing_inside_stays_chosen() {
+    let root = PathBuf::from("/workspace");
+    let [closed, open] = ["closed", "open"].map(|name| root.join(name));
+    let inside = closed.join("inside.txt");
+    for view_mode in [BrowserViewMode::Icons, BrowserViewMode::List] {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        let pane = browser.active_pane_id();
+        let tab = browser.tab_mut();
+        tab.location = BrowserLocation::Directory(root.clone());
+        tab.entries = [&closed, &open]
+            .map(|folder| test_entry(folder.clone(), FileKind::Directory))
+            .to_vec()
+            .into();
+        tab.choose_view_mode(view_mode);
+        for folder in [&closed, &open] {
+            let children = vec![test_entry(folder.join("inside.txt"), FileKind::File)];
+            tab.expanded_directories
+                .insert(folder.clone(), loaded_directory(children));
+        }
+        browser.select_path(inside.clone());
+        browser.tab_mut().selected_paths.insert(open.clone());
+
+        drop(browser.toggle_list_directory(pane, closed.clone()));
+        assert_eq!(browser.selected_paths_for_operation(), [open.clone()]);
+        assert_eq!(browser.tab().selected, None);
+
+        drop(browser.reload_pane(pane));
+        let still_open: Vec<_> = browser.tab().expanded_directories.keys().collect();
+        assert_eq!(still_open, [&open], "{view_mode:?}");
+        let saved = browser.browser_session_snapshot();
+        assert_eq!(saved.panes[0].tabs[0].expanded_directories, [open.clone()]);
     }
 }
 

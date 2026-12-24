@@ -591,7 +591,6 @@ mod tests {
             entries: Default::default(),
             listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
-            is_expanded: true,
             load_generation: generation,
             load_cancel: Some(tokio_util::sync::CancellationToken::new()),
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {

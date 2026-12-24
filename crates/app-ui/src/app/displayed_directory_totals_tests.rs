@@ -186,7 +186,6 @@ async fn columns_report_the_deepest_open_column() {
                 crate::model::PrebuiltDirectoryDiscovery::build(column_discovery).source,
             ),
             status: ExpandedDirectoryStatus::Loaded,
-            is_expanded: true,
             load_generation: 0,
             load_cancel: None,
             directory_order_phase: DirectoryOrderPhase::Ready {

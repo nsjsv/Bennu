@@ -61,14 +61,6 @@ impl FileBrowser {
         )
     }
 
-    pub(super) fn cancel_expanded_directory_load(expanded: &mut ExpandedDirectory) {
-        if let Some(cancel) = expanded.load_cancel.take() {
-            cancel.cancel();
-        }
-        expanded.load_generation = expanded.load_generation.wrapping_add(1);
-        expanded.status = expanded.status.scan_abandoned();
-    }
-
     pub(super) fn accept_directory_discovery_batch(
         &mut self,
         request: DirectoryLoadRequest,
@@ -412,7 +404,6 @@ impl FileBrowser {
             return Task::none();
         };
         expanded.status = expanded.status.reloading();
-        expanded.is_expanded = true;
         let shown = expanded.entries.clone();
         let (request, cancellation) =
             Self::next_expanded_directory_load_request(pane_id, path.to_path_buf(), expanded);

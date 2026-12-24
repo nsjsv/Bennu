@@ -1,4 +1,5 @@
 use super::NetworkMountError;
+use crate::gvfs_paths::percent_decode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NetworkUriParts {
@@ -42,19 +43,6 @@ impl NetworkUriParts {
         self.uri_with_authority(scheme, &self.host)
     }
 
-    /// SMB 的共享根：`smb://user@host:port/share`，去掉共享里的子目录。
-    pub(super) fn smb_share_uri(&self) -> Option<String> {
-        let share = self.path_segments.first()?;
-        let authority = match self.userinfo.as_deref() {
-            Some(userinfo) => format!("{userinfo}@{}", self.host),
-            None => self.host.clone(),
-        };
-        Some(format!(
-            "{}://{authority}/{share}",
-            self.canonical_scheme()
-        ))
-    }
-
     pub(super) fn username(&self) -> Option<String> {
         self.userinfo
             .as_deref()
@@ -64,7 +52,24 @@ impl NetworkUriParts {
                     .map_or(userinfo, |(username, _)| username)
             })
             .filter(|username| !username.is_empty())
-            .map(percent_decode_userinfo)
+            .map(percent_decode)
+    }
+
+    /// 用户名也要一样：没写用户名的地址，在别人用账号挂的那个挂载里取不到本地路径。
+    pub(super) fn is_on_the_same_server(&self, mount: &Self) -> bool {
+        self.canonical_scheme() == mount.canonical_scheme()
+            && self.host == mount.host
+            && self.username() == mount.username()
+    }
+
+    /// GVfs 把共享名报成小写，中文和空格写成百分号编码；用户打的多半是原样。
+    pub(super) fn names_the_same_share(&self, mount: &Self) -> bool {
+        match (self.path_segments.first(), mount.path_segments.first()) {
+            (Some(share), Some(mounted_share)) => {
+                percent_decode(share).to_lowercase() == percent_decode(mounted_share).to_lowercase()
+            }
+            _ => false,
+        }
     }
 
     fn to_uri_with_encoded_userinfo(&self, scheme: &str, userinfo: Option<&str>) -> String {
@@ -129,23 +134,4 @@ fn percent_encode_userinfo(value: &str) -> String {
         }
     }
     output
-}
-
-fn percent_decode_userinfo(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut output = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = &value[index + 1..index + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                output.push(byte);
-                index += 3;
-                continue;
-            }
-        }
-        output.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&output).into_owned()
 }

@@ -102,11 +102,6 @@ impl NetworkProtocol {
         }
     }
 
-    /// 整台服务器挂成一个挂载（SFTP、FTP、NFS），还是一个共享、一个网址一个挂载（SMB、WebDAV）。
-    pub(super) fn mounts_whole_server(self) -> bool {
-        matches!(self, Self::Sftp | Self::Ftp | Self::Nfs)
-    }
-
     fn mount_scheme(self, scheme: &str) -> Option<&'static str> {
         match self {
             Self::Smb if scheme == "smb" => Some("smb"),
@@ -545,21 +540,6 @@ fn network_connection_label_from_uri(uri: &str) -> String {
             None => parts.host,
         })
         .unwrap_or_else(|_| uri.to_owned())
-}
-
-fn network_uris_match(left: &str, right: &str) -> bool {
-    match (parse_network_uri(left), parse_network_uri(right)) {
-        (Ok(left), Ok(right)) => left.normalized() == right.normalized(),
-        _ => false,
-    }
-}
-
-fn server_mount_users_match(connection_user: Option<&str>, mount_user: Option<&str>) -> bool {
-    match (connection_user, mount_user) {
-        (Some(connection_user), Some(mount_user)) => connection_user == mount_user,
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 #[cfg(test)]

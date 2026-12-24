@@ -45,10 +45,9 @@ fn normalizes_webdav_http_schemes_to_gvfs_mount_schemes() {
     .unwrap();
 
     assert_eq!(connection.uri, "davs://user@example.test/docs");
-    assert!(network_uris_match(
-        "https://example.test/docs/",
-        "davs://example.test/docs"
-    ));
+    assert!(connection
+        .location()
+        .matches_mounted_uri("https://example.test/docs/"));
 }
 
 #[test]
@@ -160,23 +159,6 @@ fn rejects_unsupported_or_password_network_uris() {
 }
 
 #[test]
-fn smb_mounts_the_share_root_and_keeps_the_subdirectory_for_the_local_path() {
-    let location = NetworkLocation::parse(
-        "smb://lsf@192.168.0.75:4415/Users/lsf/Documents/WXWork/1688853099616558/Cache/File/2026-12",
-    )
-    .unwrap();
-
-    assert_eq!(
-        location.mount_uri(),
-        "smb://lsf@192.168.0.75:4415/Users"
-    );
-    assert_eq!(
-        location.uri,
-        "smb://lsf@192.168.0.75:4415/Users/lsf/Documents/WXWork/1688853099616558/Cache/File/2026-12"
-    );
-}
-
-#[test]
 fn sftp_mounted_uri_matches_host_and_user_without_remote_path() {
     let connection = connection(NetworkProtocol::Sftp, "sftp://ym@server/srv/share");
 
@@ -192,24 +174,22 @@ fn sftp_mounted_uri_matches_host_and_user_without_remote_path() {
 fn smb_connections_in_a_subdirectory_match_the_share_mount() {
     let connection = connection(
         NetworkProtocol::Smb,
-        "smb://192.168.0.75:4415/Users/lsf/Documents/WXWork/1688853099616558/Cache/File/2026-12",
+        "smb://lsf@192.168.0.75:4415/Users/lsf/Documents/WXWork/1688853099616558/Cache/File/2026-12",
     );
     let location = connection.location();
 
-    assert!(location.matches_mounted_uri("smb://192.168.0.75:4415/Users/"));
-    assert!(location.matches_mounted_uri("smb://192.168.0.75:4415/Users"));
-    assert!(location.matches_mounted_uri("smb://192.168.0.75:4415/users/"));
-    assert!(!location.matches_mounted_uri("smb://192.168.0.75:4415/Other/"));
-    assert!(!location.matches_mounted_uri("smb://192.168.0.75:445/Users/"));
-    assert!(!location.matches_mounted_uri("smb://192.168.0.76:4415/Users/"));
+    assert!(location.matches_mounted_uri("smb://lsf@192.168.0.75:4415/Users/"));
+    assert!(location.matches_mounted_uri("smb://lsf@192.168.0.75:4415/users"));
+    assert!(!location.matches_mounted_uri("smb://lsf@192.168.0.75:4415/Other/"));
+    assert!(!location.matches_mounted_uri("smb://lsf@192.168.0.75:445/Users/"));
+    assert!(!location.matches_mounted_uri("smb://lsf@192.168.0.76:4415/Users/"));
+    assert!(!location.matches_mounted_uri("smb://other@192.168.0.75:4415/Users/"));
+    assert!(!location.matches_mounted_uri("smb://192.168.0.75:4415/Users/"));
 
-    let mounted = MountedNetworkLocation {
-        location: NetworkLocation::parse("smb://192.168.0.75:4415/Users/").unwrap(),
-        label: "Users".to_owned(),
-        path: PathBuf::from("/run/user/1000/gvfs/smb-share:server=192.168.0.75,share=users,port=4415"),
-        default_uri: "smb://192.168.0.75:4415/Users/".to_owned(),
-    };
-    assert!(mounted.belongs_to(&location));
+    let typed_as_is = NetworkLocation::parse("smb://lsf@nas/影音/电影").unwrap();
+    assert!(typed_as_is.matches_mounted_uri("smb://lsf@nas/%E5%BD%B1%E9%9F%B3"));
+    let bare_percent = NetworkLocation::parse("smb://lsf@nas/50%折扣").unwrap();
+    assert!(bare_percent.matches_mounted_uri("smb://lsf@nas/50%25%E6%8A%98%E6%89%A3"));
 }
 
 #[test]

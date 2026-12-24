@@ -184,6 +184,52 @@ fn a_pulled_tab_lands_on_edges_and_on_the_other_pane() {
     assert_eq!(below, Some(SplitRegion::Bottom));
 }
 
+/// 窗格里只有一个标签时拉它：挪到另一边，空了的窗格收掉；停在上下两边，整个窗格换到那一边。都不多出一份。
+#[test]
+fn pulling_the_only_tab_of_a_pane_takes_the_pane_along() {
+    let split = || {
+        let mut browser = browser_with_tabs(vec![
+            tab_with_selection(0, "/a", "x.txt"),
+            tab_with_selection(1, "/b", "y.txt"),
+        ]);
+        browser.pulled_tab = Some(split_drag(1, SplitRegion::Right));
+        drop(browser.drop_pulled_tab());
+        browser
+    };
+    let tab_ids = |browser: &FileBrowser| -> Vec<Vec<usize>> {
+        let ids = |pane: &BrowserPane| pane.tabs.iter().map(|tab| tab.id).collect();
+        browser.panes.iter().map(ids).collect()
+    };
+
+    let mut browser = split();
+    let right = browser.active_pane_id();
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Right));
+    drop(browser.drop_pulled_tab());
+    assert_eq!(tab_ids(&browser), [[1, 0]]);
+    assert_eq!(
+        browser.pane_layout,
+        BrowserPaneLayout::Single { active: right }
+    );
+    assert_eq!(selected_of(browser.tab()), Some(&PathBuf::from("/a/x.txt")));
+    assert_ownership_invariants(&browser);
+
+    let mut browser = split();
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Bottom));
+    drop(browser.drop_pulled_tab());
+    assert_eq!(tab_ids(&browser), [[0], [1]]);
+    assert_eq!(
+        browser.pane_layout,
+        BrowserPaneLayout::Split {
+            axis: SplitAxis::Vertical,
+            first: right,
+            second: BrowserPaneId::PRIMARY,
+            active: BrowserPaneId::PRIMARY,
+            first_portion: 500,
+        }
+    );
+    assert_ownership_invariants(&browser);
+}
+
 #[test]
 fn merging_panes_moves_every_tab_with_its_state_into_the_target() {
     let mut browser = browser_with_tabs(vec![

@@ -77,7 +77,7 @@ impl FileBrowser {
             return Task::none();
         };
         if tabs.len() == 1 {
-            return Task::none();
+            return self.close_active_pane();
         }
         let neighbor = tabs[if closing > 0 { closing - 1 } else { 1 }].id;
         let closed = tab_session_from_live(&tabs[closing]);
@@ -216,16 +216,23 @@ impl FileBrowser {
         second: BrowserPaneId,
         current_first_portion: u16,
     ) -> Task<Message> {
-        let current_destination = if region.places_dragged_first() {
+        let landed_on = if region.places_dragged_first() {
             first
         } else {
             second
         };
-        let destination_id = if current_destination == source_pane_id {
-            source_pane_id
-        } else {
-            current_destination
-        };
+        let source = self.pane_by_id(source_pane_id);
+        let alone = source.is_some_and(|source| source.tabs.len() == 1);
+        if alone && region.axis() == current_axis && landed_on != source_pane_id {
+            // 唯一的标签挪到另一边：原来那个窗格空了，两个并成一个。
+            self.activate_pane(landed_on);
+            self.merge_into_active_pane(source_pane_id);
+            self.pane_mut().activate_tab(tab_id);
+            self.reset_active_pane_context();
+            return Task::none();
+        }
+        // 唯一的标签换个方向分：整个窗格挪到那一边，标签还在它里面。
+        let destination_id = if alone { source_pane_id } else { landed_on };
 
         let mut copied_search = None;
         if destination_id == source_pane_id {

@@ -1,4 +1,4 @@
-//! 标签条：只有一个标签时不占地方。现在这个标签底下垫着一块（换了标签时滑过去）、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
+//! 标签条：分屏时两边都有，看得出哪边是哪个文件夹；没分屏、又只有一个标签时不占地方。现在这个标签底下垫着一块（换了标签时滑过去）、带关闭按钮，别的按下换过去，中键关掉；按住横着拖换
 //! 顺序（`reorder_row`，松手报给状态机挪）；拉出标签条它离开原位跟着指针走，松手是分屏：拉到窗格的边上分到那一边，拉到另
 //! 一个窗格上挪过去，别处飞回原位。文件
 //! 拖到标签上放进它看着的文件夹（回收站标签是扔掉），停半秒换过去。
@@ -23,11 +23,13 @@ const TAB_ICON: f32 = 16.0;
 const CLOSE_WIDTH: f32 = 8.0 + CONTROL_HEIGHT;
 /// 标签多了名字最多省略到这么窄，再多就横着滚。
 const TAB_LEAST: f32 = 140.0;
+/// 上面是分界线时离它多远；挨着顶栏的不用留，顶栏里的按钮离底边就有这么远。
+const BELOW_DIVIDER: f32 = 7.0;
 
 pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Element<MainShell>> {
     let browser = &shell.browser;
     let pane = browser.pane_view(pane_id).expect("画的窗格都是现在有的");
-    if pane.tabs.len() <= 1 {
+    if pane.tabs.len() == 1 && browser.other_pane_id().is_none() {
         return None;
     }
     let pane_id = pane.id;
@@ -93,9 +95,14 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
         .on_move(move |shell: &mut MainShell, from, to| {
             shell.dispatch(Message::TabMoved(pane_id, moved[from], moved[to]));
         });
+    let top = match browser.pane_is_topmost(pane_id) {
+        true => 0.0,
+        false => BELOW_DIVIDER,
+    };
     Some(
         container(tabs)
             .padding(Edges {
+                top,
                 left: 12.0,
                 right: 12.0,
                 ..Edges::ZERO
@@ -105,13 +112,13 @@ pub(super) fn tab_strip(shell: &MainShell, pane_id: BrowserPaneId) -> Option<Ele
     )
 }
 
-/// 一个标签的样子：图标、名字，现在这个后面带关闭按钮。拉出标签条跟着指针走的也是这个样子。
+/// 一个标签的样子：图标、名字，现在这个后面带关闭按钮；字亮着的只有正用着的那个窗格里的这一个。拉出标签条跟着指针走的也是这个样子。
 fn tab_face(shell: &MainShell, pane_id: BrowserPaneId, tab: &BrowserTab) -> Element<MainShell> {
     let (symbol, title) = tab_title(&tab.location);
     let tab_id = tab.id;
     let pane = shell.browser.pane_view(pane_id);
     let active = tab_id == pane.expect("画的窗格都是现在有的").active_tab_id;
-    let tone = match active {
+    let tone = match active && pane_id == shell.browser.active_pane_id() {
         true => Tone::Text,
         false => Tone::Muted,
     };

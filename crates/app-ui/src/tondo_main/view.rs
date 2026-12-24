@@ -206,7 +206,7 @@ fn panes(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 一个窗格：它的标签条（有两个以上标签时），在回收站里读出问题时一条提醒（空着也有），下面是它的文件区。
+/// 一个窗格：它的标签条（分屏时，或者有两个以上标签时），在回收站里读出问题时一条提醒（空着也有），下面是它的文件区。
 fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let view = shell.browser.pane_view(pane);
     let tab_index = view.expect("画的窗格都是现在有的").active_tab_index();

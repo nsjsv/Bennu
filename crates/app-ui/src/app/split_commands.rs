@@ -29,7 +29,7 @@ impl FileBrowser {
     }
 
     /// 把另一个窗格 `other` 的标签页接到活动窗格后面，回到单窗格，活动窗格的当前标签页不变。
-    fn merge_into_active_pane(&mut self, other: BrowserPaneId) {
+    pub(super) fn merge_into_active_pane(&mut self, other: BrowserPaneId) {
         let active = self.active_pane_id();
         let index = self
             .panes
@@ -77,7 +77,7 @@ impl FileBrowser {
             .and_then(|pane| landing_folder_of(&pane.tab().location))
     }
 
-    pub(super) fn other_pane_id(&self) -> Option<BrowserPaneId> {
+    pub(crate) fn other_pane_id(&self) -> Option<BrowserPaneId> {
         match self.pane_layout {
             BrowserPaneLayout::Single { .. } => None,
             BrowserPaneLayout::Split {

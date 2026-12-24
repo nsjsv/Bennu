@@ -10,7 +10,7 @@ use tondo::{
     Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
     PointerButton, ScrollDelta, Size,
 };
-use tondo_ui::{List, ReorderRow, Runtime, TextInput, MAIN_WINDOW};
+use tondo_ui::{IconButton, List, ReorderRow, Runtime, TextInput, MAIN_WINDOW};
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
@@ -258,7 +258,8 @@ fn the_space_beside_the_columns_belongs_to_the_last_one() {
     assert_eq!(search.root.last_search_scope(), at_folder);
 }
 
-/// 从标签条拉下来的标签跟着指针走；停在右边松手，那一边开出它来，原来的窗格剩下一个标签、标签条收起来。
+/// 从标签条拉下来的标签跟着指针走；停在右边松手，那一边开出它来。分着时两边各有一个标签也都有标签条；关掉一边的，
+/// 那个窗格收掉，标签条也收起来。
 #[test]
 fn a_tab_pulled_to_the_side_splits_the_window_there() {
     let mut window = Window::showing(BrowserViewMode::List, vec![entry("a.txt", FileKind::File)]);
@@ -291,7 +292,24 @@ fn a_tab_pulled_to_the_side_splits_the_window_there() {
         button,
     });
     assert_eq!(window.browser().panes.len(), 2);
-    assert!(strips(&window).is_empty(), "两个窗格各剩一个标签");
+    assert_eq!(strips(&window).len(), 2, "两边各有一个标签");
+
+    let right = strips(&window)[1];
+    let close = window
+        .runtime
+        .bounds_of::<IconButton<MainShell>>(MAIN_WINDOW);
+    let close = close
+        .iter()
+        .find(|button| right.contains(f64::from(button.x), f64::from(button.y)));
+    let close = close.expect("现在这个标签带 ×");
+    let middle = (
+        f64::from(close.x + close.width / 2),
+        f64::from(close.y + close.height / 2),
+    );
+    window.press(middle, button);
+    let left: Vec<_> = window.browser().panes.iter().map(|pane| pane.id).collect();
+    assert_eq!(left, [BrowserPaneId::PRIMARY], "收掉的是按了 × 的那边");
+    assert!(strips(&window).is_empty());
 }
 
 /// 大图往下滚：状态机知道现在看得见的是后面那些，缩略图按它们读。

@@ -19,19 +19,20 @@ impl FileBrowser {
         self.closed_tabs.push(snapshot);
     }
 
-    /// Ctrl+W：窗格里还有别的标签页就只关这一个；窗格只剩它时收掉这个窗格；整个窗口只剩它时
-    /// 关窗口（标签栏只有一个标签页时不显示，这两种情况只有键盘走得到）。
+    /// Ctrl+W：和按标签上的 × 一样（[`Self::close_tab`]）；整个窗口只剩这一个标签页时没有 ×，关窗口。
     pub(in crate::app) fn close_active_tab_from_keyboard(&mut self) -> Task<Message> {
-        if self.pane().tabs.len() > 1 {
-            return self.close_tab(self.pane().active_tab_id);
-        }
         match self.pane_layout {
-            BrowserPaneLayout::Split { .. } => self.close_active_pane(),
-            BrowserPaneLayout::Single { .. } => self.close_auxiliary_window(self.main_window),
+            BrowserPaneLayout::Single { .. } if self.pane().tabs.len() == 1 => {
+                self.close_auxiliary_window(self.main_window)
+            }
+            BrowserPaneLayout::Single { .. } | BrowserPaneLayout::Split { .. } => {
+                self.close_tab(self.pane().active_tab_id)
+            }
         }
     }
 
-    fn close_active_pane(&mut self) -> Task<Message> {
+    /// 收掉活动窗格，剩下的那个占满；没分屏时没有可收的。
+    pub(super) fn close_active_pane(&mut self) -> Task<Message> {
         let BrowserPaneLayout::Split {
             first,
             second,

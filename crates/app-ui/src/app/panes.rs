@@ -203,6 +203,18 @@ impl FileBrowser {
         }
     }
 
+    /// 窗格在最上面，挨着顶栏；不是的上面是分界线。
+    pub(crate) fn pane_is_topmost(&self, pane_id: BrowserPaneId) -> bool {
+        match self.pane_layout {
+            BrowserPaneLayout::Split {
+                axis: SplitAxis::Vertical,
+                first,
+                ..
+            } => pane_id == first,
+            BrowserPaneLayout::Single { .. } | BrowserPaneLayout::Split { .. } => true,
+        }
+    }
+
     /// 从 `source` 拉出来的标签停在主窗口的 `position` 时，松手分到哪一边。没分屏时停在四边（中间不分）；分着时停在
     /// 另一个窗格上是挪过去，停在和分界线垂直的两边上是换个方向分。
     pub(super) fn pulled_tab_lands_at(

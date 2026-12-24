@@ -8,8 +8,8 @@ use gio::prelude::{FileExt, MountExt, VolumeMonitorExt};
 use super::answers::MountAnswers;
 use super::uri::parse_network_uri;
 use super::{
-    mount_enclosing_volume, mount_uris, network_connection_label_from_uri, network_uris_match,
-    normalize_network_connection_uri, server_mount_users_match, NetworkMountError, NetworkProtocol,
+    mount_enclosing_volume, mount_uris, network_connection_label_from_uri,
+    normalize_network_connection_uri, NetworkMountError, NetworkProtocol,
 };
 use crate::gio_runtime::run_on_gio_thread;
 
@@ -47,21 +47,21 @@ impl NetworkLocation {
     }
 
     /// 某个挂载的地址是不是这个位置的：SFTP、FTP、NFS 整台服务器挂成一个挂载，同一台机器、
-    /// 同一个用户就算；SMB、WebDAV 一个共享、一个网址一个挂载。
+    /// 同一个用户就算；SMB 一个共享一个挂载，还要共享名一样；WebDAV 一个网址一个挂载。
     pub(super) fn matches_mounted_uri(&self, mount_uri: &str) -> bool {
-        if !self.protocol.mounts_whole_server() {
-            return network_uris_match(&self.uri, mount_uri);
-        }
-        match (parse_network_uri(&self.uri), parse_network_uri(mount_uri)) {
-            (Ok(location), Ok(mount)) => {
-                location.canonical_scheme() == mount.canonical_scheme()
-                    && location.host == mount.host
-                    && server_mount_users_match(
-                        location.username().as_deref(),
-                        mount.username().as_deref(),
-                    )
+        let (Ok(location), Ok(mount)) =
+            (parse_network_uri(&self.uri), parse_network_uri(mount_uri))
+        else {
+            return false;
+        };
+        match self.protocol {
+            NetworkProtocol::WebDav => location.normalized() == mount.normalized(),
+            NetworkProtocol::Smb => {
+                location.is_on_the_same_server(&mount) && location.names_the_same_share(&mount)
             }
-            _ => false,
+            NetworkProtocol::Sftp | NetworkProtocol::Ftp | NetworkProtocol::Nfs => {
+                location.is_on_the_same_server(&mount)
+            }
         }
     }
 

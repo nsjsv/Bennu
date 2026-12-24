@@ -160,7 +160,7 @@ fn parse_gvfs_uri(uri: &str) -> Result<(GvfsMountIdentity, Vec<OsString>), GvfsM
     ))
 }
 
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&percent_decode_bytes(value)).into_owned()
 }
 
@@ -169,8 +169,12 @@ fn percent_decode_bytes(value: &str) -> Vec<u8> {
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+        if bytes[index] == b'%' {
+            // `%` 后面可能直接是汉字，两个字节正好切在字中间。
+            if let Some(byte) = value
+                .get(index + 1..index + 3)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            {
                 decoded.push(byte);
                 index += 3;
                 continue;

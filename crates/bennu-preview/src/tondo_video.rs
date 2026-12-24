@@ -208,8 +208,7 @@ fn window_controls<H: PreviewHost>(
         format_duration(position),
         duration.map_or_else(|| "--:--".to_owned(), format_duration)
     ))
-    .size(TextSize::Caption)
-    .tone(Tone::Muted);
+    .size(TextSize::Caption);
     let end_action = tooltip(
         icon_button(host.symbol(end_action_icon(settings.end_action)))
             .on_press(|host: &mut H| host.dispatch_preview(PreviewMessage::MediaEndActionCycled)),
@@ -294,7 +293,7 @@ fn window_controls<H: PreviewHost>(
     }
     let progress = video_progress(position, duration, playback);
     let volume = row![
-        icon(host.symbol(IconSymbol::Volume2)).tone(Tone::Muted),
+        icon(host.symbol(IconSymbol::Volume2)),
         container(slider(0.0..=1.0, f64::from(settings.volume)).on_change(
             |host: &mut H, value| {
                 host.dispatch_preview(PreviewMessage::MediaVolumeChanged(value as f32))

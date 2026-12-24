@@ -19,6 +19,8 @@ const TEXT_CONTRAST: f32 = 5.5;
 const MUTED_CONTRAST: f32 = 3.2;
 const FAINT_CONTRAST: f32 = 1.9;
 const MARK_CONTRAST: f32 = 3.0;
+/// 浮在内容上的条（毛玻璃）底下是一片白、一片黑时，上面的字。
+const BAR_TEXT_CONTRAST: f32 = 4.5;
 /// 选中的那一项上的字。
 const SELECTED_TEXT_CONTRAST: f32 = 4.5;
 /// 选中的和悬停的至少差多少：一眼分得出。
@@ -142,6 +144,7 @@ fn legible(palette: &Palette) -> Palette {
         accent_soft,
         on_accent_soft: readable(palette.on_accent_soft, &selected, SELECTED_TEXT_CONTRAST),
         danger: readable(palette.danger, &warned, MARK_CONTRAST),
+        bar_tint: bar_tint(palette, text, behind),
         ..*palette
     }
 }
@@ -167,6 +170,20 @@ fn readable(ink: Color, grounds: &[Color], contrast: f32) -> Color {
     };
     let pushed = |amount: f32| Color::oklch(lightness + (end - lightness) * amount, chroma, hue);
     pushed(least(|amount| reads(pushed(amount))))
+}
+
+/// 浮在内容上的条盖多浓：配色给的盖上去、底下是 `behind` 里哪一种时字都看得清就用它，不够时加到刚好够。
+fn bar_tint(palette: &Palette, text: Color, behind: [Color; 2]) -> f32 {
+    let reads = |tint: f32| {
+        behind.iter().all(|under| {
+            let bar = under.mix(palette.popover, tint);
+            text.contrast(bar) >= BAR_TEXT_CONTRAST
+        })
+    };
+    match reads(palette.bar_tint) {
+        true => palette.bar_tint,
+        false => least(reads),
+    }
 }
 
 /// 选中的那一项垫的一层：`tint` 不够浓时加到刚好在每一种 `grounds` 上都和悬停的分得出，再浓字就看不清了。
@@ -300,6 +317,11 @@ mod tests {
                             "{name} {transparency:?} {ground:?}：{what}只有 {got:.2}"
                         );
                     }
+                }
+                for under in [0xffffff, 0x000000].map(Color::hex) {
+                    let bar = under.mix(palette.popover, palette.bar_tint);
+                    let got = palette.text.contrast(bar);
+                    assert!(got >= 4.45, "{name} {under:?}：浮着的条上的字只有 {got:.2}");
                 }
                 let label = palette.on_accent.contrast(palette.accent);
                 assert!(label >= 3.0, "{name}：强调色上的字只有 {label:.2}");

@@ -1,5 +1,6 @@
 //! 毛玻璃：把底下已经画好的（滚过去的内容）糊开，再盖一层半透明的底色。底下没有内容、只有底时，糊开、盖上正好是
-//! 玻璃自己的底色，看着和不透明的一样。滚动区的顶栏（[`glass`]）和浮着的面板（[`super::panel`]）用。
+//! 玻璃自己的底色，看着和不透明的一样。滚动区的顶栏（[`glass`]）、浮着的面板（[`super::panel`]）和浮在内容上的条
+//! （[`developing`]）用。
 
 use tondo::{blur_reach, Color, Frost, Painter, Rect};
 
@@ -32,9 +33,15 @@ pub(crate) fn frost(ground: Color, under: Color, tint: f32, scale: f32) -> Frost
     Frost::new(SIGMA * scale).tint(color, tint)
 }
 
-/// 玻璃 `glass` 要读到多远。
-pub(crate) fn read_area(glass: Rect, scale: f32) -> Rect {
-    glass.inset(-blur_reach(SIGMA * scale))
+/// 浮在内容上的条：盖 `ground`，`tint` 那么浓。`shown` 是浮出来几成（0–1）：从清清楚楚一路糊开、盖上，头尾都不跳。整块
+/// 淡入淡出（[`crate::LayoutCx::fade`]）做不到：淡着的先画在一层透明的上面，读不到底下的内容。
+pub(super) fn developing(ground: Color, tint: f32, shown: f32, scale: f32) -> Frost {
+    Frost::new(SIGMA * shown * scale).tint(ground, tint * shown)
+}
+
+/// 糊开了 `shown` 那么多（0–1）的玻璃 `glass` 要读到多远。
+pub(super) fn read_area(glass: Rect, shown: f32, scale: f32) -> Rect {
+    glass.inset(-blur_reach(SIGMA * shown * scale))
 }
 
 struct Glass;
@@ -70,6 +77,6 @@ impl<S: 'static> Widget<S> for Glass {
     }
 
     fn backdrop(&self, bounds: Rect, scale: f32) -> Option<(Rect, Rect)> {
-        Some((bounds, read_area(bounds, scale)))
+        Some((bounds, read_area(bounds, 1.0, scale)))
     }
 }

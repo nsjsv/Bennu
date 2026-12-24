@@ -61,9 +61,7 @@ pub(crate) fn animated_window<H: PreviewHost>(
     let bar = floating_bar(
         row![
             container(progress).width(fill()),
-            text(position_label(position, duration))
-                .size(TextSize::Caption)
-                .tone(Tone::Muted),
+            text(position_label(position, duration)).size(TextSize::Caption),
         ]
         .gap(10.0)
         .align(Align::Center)

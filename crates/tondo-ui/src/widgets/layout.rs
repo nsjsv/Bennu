@@ -425,6 +425,24 @@ struct ContainerWidget {
 /// 影子往下偏多少（占 σ 的几成）：光从上面来。
 const SHADOW_DROP: f32 = 0.3;
 
+/// 散开 `sigma` 的影子画到外面多远（逻辑像素）。
+pub(super) fn shadow_reach(sigma: f32) -> f32 {
+    sigma * (3.0 + SHADOW_DROP) + 1.0
+}
+
+/// 自己的范围（圆角 `radius`，物理像素）底下散开 `sigma`（逻辑像素）的影子，`strength` 那么浓（0–1）。
+pub(super) fn cast_shadow(
+    painter: &mut Painter,
+    cx: &PaintCx<'_>,
+    radius: f32,
+    sigma: f32,
+    strength: f32,
+) {
+    let offset = cx.px(sigma * SHADOW_DROP).round() as i32;
+    let color = cx.theme.palette.shadow.faded(strength);
+    painter.draw_shadow(cx.bounds, offset, radius, cx.px(sigma), color);
+}
+
 impl<S: 'static> Widget<S> for ContainerWidget {
     /// 有底色、边、影子才画。
     fn paints(&self) -> bool {
@@ -507,9 +525,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     }
 
     fn reach(&self) -> f32 {
-        self.props
-            .shadow
-            .map_or(0.0, |sigma| sigma * (3.0 + SHADOW_DROP) + 1.0)
+        self.props.shadow.map_or(0.0, shadow_reach)
     }
 
     fn ground(&self) -> Option<Tone> {
@@ -519,14 +535,7 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let radius = cx.corner(self.props.corner);
         if let Some(sigma) = self.props.shadow {
-            let offset = cx.px(sigma * SHADOW_DROP).round() as i32;
-            painter.draw_shadow(
-                cx.bounds,
-                offset,
-                radius,
-                cx.px(sigma),
-                cx.theme.palette.shadow,
-            );
+            cast_shadow(painter, cx, radius, sigma, 1.0);
         }
         if let Some(tone) = self.props.background {
             match tone {

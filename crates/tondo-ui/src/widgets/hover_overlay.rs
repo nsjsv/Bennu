@@ -1,24 +1,32 @@
-//! 盖在内容底部、指针一动就浮出来的一条（看视频时的播放条）：指针在上面挪就淡入，停下一会儿（或者出去了）就淡掉，
-//! 内容露全。不用非得挪到底部那一条，画面上哪里动一下都出来；指针停在条上、应用说要
+//! 盖在内容底部、指针一动就浮出来的一条（看视频时的播放条），底是毛玻璃：指针在上面挪就淡入，停下一会儿（或者出去了）
+//! 就淡掉，内容露全。不用非得挪到底部那一条，画面上哪里动一下都出来；指针停在条上、应用说要
 //! 留着（拖着进度条、暂停着）、条上弹出的菜单开着时不收。刚出来时先露一会儿，让人知道有它。淡掉以后条点不到、
 //! Tab 不到（[`LayoutCx::inert`]）。
 //!
-//! 条上的控件会把指针移动用掉，这里收不到：条自己包一层看着「指针在不在条上」，在就一直留着。
+//! 条上的控件会把指针移动用掉，这里收不到：条自己包一层（[`OverlayHost`]）看着「指针在不在条上」，在就一直留着。玻璃
+//! 也归这一层画。
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tondo::Spring;
+use tondo::{Painter, Rect, Spring};
 
-use super::press::GLIDE;
+use super::layout::{cast_shadow, shadow_reach};
+use super::{glass, press::GLIDE};
 
 use crate::element::Element;
+use crate::theme::{Corner, Tone};
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, Children, Event, EventCx, LayoutCx, Status, Widget};
+use crate::widget::{
+    newer, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
+};
 
 /// 条离底边、离两边至少多远（逻辑像素）。
 const MARGIN: f32 = 16.0;
+const CORNER: Corner = Corner::Popover;
+/// 底下的页是白的，条也是白的：没有影子就看不出是一条。
+const SHADOW: f32 = 10.0;
 
 /// 指针停下多久收起。
 pub const HOVER_OVERLAY_IDLE: Duration = Duration::from_millis(2500);
@@ -52,16 +60,9 @@ pub fn hover_overlay<S: 'static>(
     content: impl Into<Element<S>>,
     overlay: impl Into<Element<S>>,
 ) -> HoverOverlay<S> {
-    let over_overlay = Rc::new(Cell::new(false));
     HoverOverlay {
         content: Some(content.into()),
-        overlay: Some(
-            OverlayHost {
-                content: Some(overlay.into()),
-                hovered: over_overlay.clone(),
-            }
-            .into(),
-        ),
+        overlay: Some(overlay.into()),
         resting: None,
         keep: false,
         menu_open: false,
@@ -71,7 +72,7 @@ pub fn hover_overlay<S: 'static>(
         painted: u8::MAX,
         moved_at: None,
         timing: false,
-        over_overlay,
+        over_overlay: Rc::default(),
     }
 }
 
@@ -104,6 +105,16 @@ impl<S: 'static> HoverOverlay<S> {
         (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8
     }
 
+    /// 照现在浮出来几成装着 `content` 的那一层；没有 `content` 是只换浓淡。
+    fn host(&self, content: Option<Element<S>>) -> Element<S> {
+        OverlayHost {
+            content,
+            hovered: self.over_overlay.clone(),
+            shown: self.painted,
+        }
+        .into()
+    }
+
     /// 现在该不该露着：应用要留、条上的菜单开着、指针在条上、指针在这块上挪了还没停够。
     fn wanted(&self, now: Instant) -> bool {
         self.keep
@@ -127,9 +138,6 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
         self.resting = incoming.resting;
         self.idle = incoming.idle;
         self.hide_pointer = incoming.hide_pointer;
-        // 条外面那层换成新的一份，和这里共用新的「指针在不在条上」，接着记着现在的。
-        incoming.over_overlay.set(self.over_overlay.get());
-        self.over_overlay = incoming.over_overlay;
         if incoming.keep == self.keep {
             return Change::NONE;
         }
@@ -146,7 +154,7 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
     fn children(&mut self, _app: &S) -> Children<S> {
         match (self.content.take(), self.overlay.take()) {
             (Some(content), Some(overlay)) => Children::New(
-                [content, overlay]
+                [content, self.host(Some(overlay))]
                     .into_iter()
                     .chain(self.resting.take())
                     .collect(),
@@ -170,6 +178,8 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
         };
         cx.measure(content, Constraints::tight(own.width, own.height));
         cx.place(content, 0.0, 0.0);
+        self.painted = self.look();
+        let overlay = cx.update_child(overlay, self.host(None));
         let margin = cx.px(MARGIN).round();
         let bar = cx.measure(
             overlay,
@@ -193,8 +203,6 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
             self.timing = false;
             cx.animate();
         }
-        self.painted = self.look();
-        cx.fade(overlay, f32::from(self.painted) / 255.0);
         cx.inert(overlay, self.painted == 0);
         if let [line] = resting[..] {
             let extent = cx.measure(line, Constraints::new(own.width, own.height));
@@ -274,24 +282,30 @@ impl<S: 'static> Widget<S> for HoverOverlay<S> {
 
 crate::into_element!(generic HoverOverlay);
 
-/// 包在条外面的一层：指针在条上（包括条上的控件）时记下来。
+/// 包在条外面的一层：条底下的毛玻璃，指针在条上（包括条上的控件）时记下来。
 pub(crate) struct OverlayHost<S: 'static> {
+    /// 只换浓淡时没有，原来的不动。
     content: Option<Element<S>>,
     hovered: Rc<Cell<bool>>,
+    /// 浮出来几成（几个 1/255）。玻璃和上面的东西分开淡，见 [`glass::developing`]。
+    shown: u8,
+}
+
+impl<S: 'static> OverlayHost<S> {
+    fn share(&self) -> f32 {
+        f32::from(self.shown) / 255.0
+    }
 }
 
 impl<S: 'static> Widget<S> for OverlayHost<S> {
-    fn paints(&self) -> bool {
-        false
-    }
-
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: OverlayHost<S> = newer(newer_widget);
-        self.content = incoming.content;
-        // 指针还在条上：新的那份接着记着。
-        incoming.hovered.set(self.hovered.get());
-        self.hovered = incoming.hovered;
-        Change::NONE
+        let change = match incoming.shown == self.shown {
+            true => Change::NONE,
+            false => Change::LAYOUT | Change::PAINT,
+        };
+        *self = incoming;
+        change
     }
 
     fn children(&mut self, _app: &S) -> Children<S> {
@@ -307,7 +321,34 @@ impl<S: 'static> Widget<S> for OverlayHost<S> {
         };
         let extent = cx.measure(content, constraints);
         cx.place(content, 0.0, 0.0);
+        cx.fade(content, self.share());
         extent
+    }
+
+    fn reach(&self) -> f32 {
+        shadow_reach(SHADOW)
+    }
+
+    fn ground(&self) -> Option<Tone> {
+        Some(Tone::Popover)
+    }
+
+    fn backdrop(&self, bounds: Rect, scale: f32) -> Option<(Rect, Rect)> {
+        (self.shown > 0).then(|| (bounds, glass::read_area(bounds, self.share(), scale)))
+    }
+
+    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        if self.shown == 0 {
+            return;
+        }
+        let radius = cx.corner(CORNER);
+        let palette = &cx.theme.palette;
+        let paper = glass::developing(palette.popover, palette.bar_tint, self.share(), cx.scale);
+        cx.lay_glass(painter, cx.bounds, radius, paper);
+        cast_shadow(painter, cx, radius, SHADOW, self.share());
+        painter.faded(cx.bounds, self.share(), |painter| {
+            cx.paint_glow(painter, CORNER);
+        });
     }
 
     fn event(&mut self, event: &Event, _cx: &mut EventCx<'_, S>) -> Status {

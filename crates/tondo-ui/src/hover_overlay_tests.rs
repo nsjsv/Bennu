@@ -1,5 +1,5 @@
 //! 指针一动就浮出来的底部条（[`crate::hover_overlay`]）：刚出来时露一会儿，没动静就淡掉、点不到；画面上哪里动一下都
-//! 淡入，停够了淡掉；指针停在条上、条上的菜单开着、应用要留着时不收。
+//! 淡入，停够了淡掉；指针停在条上、条上的菜单开着、应用要留着时不收。底是毛玻璃，一路糊开、一路变清楚。
 
 use std::time::Duration;
 
@@ -9,8 +9,8 @@ use super::harness::Harness;
 use crate::widgets::hover_overlay::OverlayHost;
 use crate::widgets::slider::Progress;
 use crate::{
-    fill, hover_overlay, menu_button, menu_item, progress, space, text, App, Element, WindowId,
-    MAIN_WINDOW,
+    container, fill, hover_overlay, menu_button, menu_item, progress, row, space, text, App,
+    Element, Tone, WindowId, MAIN_WINDOW,
 };
 
 struct Player {
@@ -34,10 +34,15 @@ impl App for Player {
     }
 }
 
+/// 条浮出来几成。
 fn bar(harness: &Harness<Player>) -> f32 {
     harness
-        .runtime
-        .opacities_of::<OverlayHost<Player>>(MAIN_WINDOW)[0]
+        .tree()
+        .collect(|widget| widget.as_any().is::<OverlayHost<Player>>())
+        .into_iter()
+        .map(|host| harness.tree().opacity(harness.tree().children(host)[0]))
+        .next()
+        .expect("有条")
 }
 
 /// 条收起时底边的那条细线。
@@ -195,4 +200,64 @@ fn the_resting_line_shows_only_while_the_bar_is_away() {
     harness.send(InputEvent::PointerMoved { x: 150.0, y: 40.0 });
     harness.settle();
     assert_eq!(resting_line(&harness), 0.0, "条出来，细线又收");
+}
+
+/// 左半边一片黑、右半边一片白的画面，上面浮着一条空的。
+struct Screen;
+
+impl App for Screen {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let half = |tone| {
+            container(space(fill(), fill()))
+                .background(tone)
+                .width(fill())
+                .height(fill())
+        };
+        hover_overlay(
+            row![half(Tone::Backstage), half(Tone::Inverse)],
+            space(200.0, 40.0),
+        )
+        .into()
+    }
+}
+
+/// 条里左边、右边各一点，离黑白交界远远的。
+const OVER_BLACK: (i32, i32) = (70, 164);
+const OVER_WHITE: (i32, i32) = (230, 164);
+
+/// 底下是黑是白，条上看得出来；条的底色还是盖得比底下的多。
+#[test]
+fn the_bar_lets_what_is_under_it_through() {
+    let mut harness = Harness::new(Screen, 300, 200);
+    harness.settle();
+    let at = |(x, y): (i32, i32)| i32::from(harness.pixel(x, y)[1]);
+    let apart = at(OVER_WHITE) - at(OVER_BLACK);
+    assert!((40..128).contains(&apart), "黑白两边差 {apart}");
+}
+
+/// 收起时一路变清楚：每一帧只变一点，收完就是原来的画面。整块淡着画的话读不到底下的内容，淡入的最后一帧会突然糊开。
+#[test]
+fn the_glass_clears_a_little_every_frame_until_nothing_is_left() {
+    let mut harness = Harness::new(Screen, 300, 200);
+    harness.settle();
+    // 紧挨着黑白交界：糊开时是灰的，清楚时是黑的。
+    let seam = (145, 164);
+    let shown = harness.pixel(seam.0, seam.1);
+    harness.wait_for_wakeup();
+    let mut greys = vec![i32::from(shown[1])];
+    while harness.wants_frame() {
+        harness.frame();
+        greys.push(i32::from(harness.pixel(seam.0, seam.1)[1]));
+    }
+    let whole = greys[0] - greys[greys.len() - 1];
+    let jump = greys.windows(2).map(|two| two[0] - two[1]).max();
+    assert_eq!(
+        harness.pixel(seam.0, seam.1),
+        [0, 0, 0, 255],
+        "收完露着原来的"
+    );
+    assert!(
+        whole > 40 && jump.is_some_and(|jump| jump * 2 < whole),
+        "{greys:?}"
+    );
 }

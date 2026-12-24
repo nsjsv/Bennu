@@ -95,6 +95,9 @@ pub struct Palette {
     pub thumb: Color,
     /// 下拉菜单这种浮在上面的面板。
     pub popover: Color,
+    /// 浮在内容上的条（[`crate::hover_overlay`]）是毛玻璃，`popover` 盖多浓（0–1）：底下是什么颜色都可能，盖到正文在
+    /// 一片白、一片黑上都看得清为止，剩下的都透出来。
+    pub bar_tint: f32,
     pub shadow: Color,
     /// 对话框开着时盖住整个窗口的那层：背后看得出是什么，又明显退到后面。
     pub scrim: Color,
@@ -250,6 +253,7 @@ impl Palette {
             knob: mix(self.knob, other.knob),
             thumb: mix(self.thumb, other.thumb),
             popover: mix(self.popover, other.popover),
+            bar_tint: self.bar_tint + (other.bar_tint - self.bar_tint) * t,
             shadow: mix(self.shadow, other.shadow),
             scrim: mix(self.scrim, other.scrim),
             inverse: mix(self.inverse, other.inverse),
@@ -507,6 +511,7 @@ static DARK: LazyLock<Palette> = LazyLock::new(|| Palette {
     knob: neutral(0.928, 0.003).with_alpha(0.10),
     thumb: neutral(0.97, 0.003),
     popover: neutral(0.26, 0.006),
+    bar_tint: 0.70,
     shadow: Color::rgba(0.0, 0.0, 0.0, 0.40),
     scrim: Color::rgba(0.0, 0.0, 0.0, 0.45),
     inverse: neutral(0.90, 0.004),
@@ -556,6 +561,7 @@ static LIGHT: LazyLock<Palette> = LazyLock::new(|| Palette {
     knob: neutral(1.0, 0.0),
     thumb: neutral(1.0, 0.0),
     popover: neutral(1.0, 0.0),
+    bar_tint: 0.55,
     shadow: Color::oklch(0.25, 0.01, ACCENT_HUE).with_alpha(0.10),
     scrim: Color::oklch(0.20, 0.01, ACCENT_HUE).with_alpha(0.28),
     inverse: neutral(0.28, 0.005),

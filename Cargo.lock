@@ -145,7 +145,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "app-ui"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "alacritty_terminal",
  "ashpd",
@@ -598,7 +598,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bennu-confine"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "landlock",
  "libc",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "bennu-decoder"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "cc",
  "gif 0.14.2",
@@ -635,11 +635,11 @@ dependencies = [
 
 [[package]]
 name = "bennu-localization"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 
 [[package]]
 name = "bennu-preview"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-localization",
  "bennu-subprocess",
@@ -680,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "bennu-sidebar"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-localization",
  "bennu-state",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "bennu-state"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "rusqlite",
  "rustix 1.1.4",
@@ -704,14 +704,14 @@ dependencies = [
 
 [[package]]
 name = "bennu-subprocess"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "bennu-theme"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-localization",
  "cosmic-text",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "bennu-tondo"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-preview",
  "bennu-theme",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "bennu-ui-types"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bitflags 2.11.1",
  "futures",
@@ -1370,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-linux"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "display-renderer",
  "freedesktop-icons",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "display-renderer"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "tempfile",
 ]
@@ -1649,7 +1649,7 @@ checksum = "7bf10938a7681e32b5b7d82ada720a04837f120e671c1e653309053e92c9e1e2"
 
 [[package]]
 name = "file-core"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "blake3",
  "chardetng",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "file-operations"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-localization",
  "bennu-subprocess",
@@ -1707,7 +1707,7 @@ dependencies = [
 
 [[package]]
 name = "file-search"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-localization",
  "chrono",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "file-search-daemon"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "blake3",
  "encoding_rs",
@@ -2913,7 +2913,7 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 
 [[package]]
 name = "local-send"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "async_zip",
  "axum",
@@ -3758,7 +3758,7 @@ dependencies = [
 
 [[package]]
 name = "portal-backend"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-localization",
  "bennu-preview",
@@ -4409,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "sandboxed-decoding"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bytes",
  "image",
@@ -4970,7 +4970,7 @@ dependencies = [
 
 [[package]]
 name = "thumbnails"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bennu-ui-types",
  "blake3",
@@ -5197,7 +5197,7 @@ checksum = "756daf9b1013ebe47a8776667b466417e2d4c5679d441c26230efd9ef78692db"
 
 [[package]]
 name = "tondo"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "accesskit",
  "cosmic-text",
@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "tondo-gpu"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "bytemuck",
  "etagere",
@@ -5225,7 +5225,7 @@ dependencies = [
 
 [[package]]
 name = "tondo-linux"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "accesskit_unix",
  "async-channel",
@@ -5247,7 +5247,7 @@ dependencies = [
 
 [[package]]
 name = "tondo-ui"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "futures",
  "pulldown-cmark",
@@ -5258,7 +5258,7 @@ dependencies = [
 
 [[package]]
 name = "tool-confinement"
-version = "0.6.2-rc.6"
+version = "0.7.0-rc.1"
 dependencies = [
  "libc",
  "tempfile",

@@ -98,6 +98,17 @@ enum Rows<S: 'static> {
     Table(Box<Table<S>>),
 }
 
+/// 光标那一项要不要露出来、怎么露。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CursorDue {
+    /// 不用。
+    Shown,
+    /// 这种看法还没排过有条目的版：直接到位。
+    Arriving,
+    /// 换了焦点（方向键、应用自己选的）：滑过去。
+    Moved,
+}
+
 pub struct List<S: 'static> {
     count: usize,
     /// 行高（逻辑像素）。
@@ -132,8 +143,8 @@ pub struct List<S: 'static> {
     motion: Motion,
     frame: Frame,
     scroller: Scroller,
-    /// 这种看法排过有条目的版没有：头一次排时把光标那一项露出来（换了焦点的情形归 `merge`）。
-    arrived: bool,
+    /// 下次排版要不要把光标那一项露出来：条目排在哪、有几个，排版时才是新的。
+    cursor_due: CursorDue,
     /// 列的是哪一批（[`List::from_top`]）。
     batch: Option<Key>,
     /// 上次排版时上面钉着的列头多高（物理像素）：条目从它下面排起。
@@ -262,7 +273,7 @@ fn collection<S: 'static>(
             height: fill(),
         },
         scroller: Scroller::new(Axis::Vertical),
-        arrived: false,
+        cursor_due: CursorDue::Arriving,
         batch: None,
         pinned: 0,
         dress: Dress::on(),
@@ -475,20 +486,16 @@ impl<S: 'static> Widget<S> for List<S> {
         if (self.cell_width.is_some(), self.table().is_some())
             != (incoming.cell_width.is_some(), incoming.table().is_some())
         {
-            self.arrived = false;
+            self.cursor_due = CursorDue::Arriving;
         }
         if self.selection != incoming.selection {
             let carried = self.carries_selection(&incoming);
             // 焦点换了（方向键、应用自己选的）滚到看得见；拉框时焦点不跟着指针，不会和自动滚打架。展开、收起了文件夹，
             // 同一项只是换了格的不算。
             let unfolds = self.unfolded != incoming.unfolded;
-            if let Some(cursor) = incoming.selection.cursor() {
-                let moved = Some(cursor) != self.selection.cursor();
-                if moved && !(unfolds && carried) && cursor < self.count {
-                    let (top, _, _) = self.lines.place(cursor);
-                    self.scroller
-                        .reveal(top, top + f64::from(incoming.row_height));
-                }
+            let moved = incoming.selection.cursor() != self.selection.cursor();
+            if moved && !(unfolds && carried) && self.cursor_due == CursorDue::Shown {
+                self.cursor_due = CursorDue::Moved;
             }
             match carried {
                 true => self.glows.carry(&self.selection, &incoming.selection),
@@ -502,6 +509,9 @@ impl<S: 'static> Widget<S> for List<S> {
         if self.batch != incoming.batch {
             self.batch = incoming.batch;
             self.scroller.hold(0.0);
+            if self.cursor_due == CursorDue::Moved {
+                self.cursor_due = CursorDue::Shown;
+            }
             change |= Change::LAYOUT;
         }
         change |= Change::layout_if(&self.cell_width, &incoming.cell_width);
@@ -684,10 +694,12 @@ impl<S: 'static> Widget<S> for List<S> {
             0.0
         };
         let visible = (own.height - pinned).max(0.0);
-        self.show_cursor_on_arrival(f64::from((visible - below) / scale));
-        let offset =
-            self.scroller
-                .arrange(content, f64::from((visible - below) / scale), scale) as f64;
+        let viewport = f64::from((visible - below) / scale);
+        self.scroller.arrange(content, viewport, scale);
+        if self.show_due_cursor(viewport) {
+            cx.animate();
+        }
+        let offset = self.scroller.arrange(content, viewport, scale) as f64;
         let across = match &mut self.rows {
             Rows::Table(table) => table.across.arrange(
                 f64::from(columns_width / scale),

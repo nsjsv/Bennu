@@ -210,6 +210,51 @@ fn a_list_first_shown_with_a_cursor_scrolls_to_it() {
     assert_eq!(harness.runtime.app().0.cursor(), Some(80));
 }
 
+/// 早就列着的列表里多出几项、同时选中其中一个（刚下完的文件排在最后）：照样滚到它看得见；前面多出一组，也按新的位置找。
+#[test]
+fn a_cursor_on_an_item_that_arrives_with_it_scrolls_into_view() {
+    struct Growing {
+        groups: Vec<(&'static str, usize)>,
+        chosen: Selection,
+    }
+    impl App for Growing {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let count = self.groups.iter().map(|(_, count)| count).sum();
+            list(count, ROW as f32, |_: &Growing, index| {
+                text(format!("第 {index} 项")).into()
+            })
+            .groups(self.groups.clone())
+            .selection(self.chosen.clone())
+            .on_select(|app: &mut Growing, chosen| app.chosen = chosen)
+            .into()
+        }
+    }
+    for grown in [vec![("旧的", 121)], vec![("新的", 60), ("旧的", 61)]] {
+        let mut harness = Harness::new(
+            Growing {
+                groups: vec![("旧的", 100)],
+                chosen: Selection::default(),
+            },
+            WIDTH,
+            HEIGHT,
+        );
+        harness.settle();
+        harness.change(|app| {
+            app.groups = grown.clone();
+            app.chosen = Selection::only(120);
+        });
+        harness.settle();
+        harness.change(|app| app.chosen = Selection::default());
+        harness.click(20.0, f64::from(HEIGHT) - 2.0);
+        harness.settle();
+        assert_eq!(
+            harness.runtime.app().chosen.cursor(),
+            Some(120),
+            "{grown:?}"
+        );
+    }
+}
+
 /// 从键盘打开右键菜单：应用要一次，外面包着的右键菜单对着选中的那一项弹出，第一项已经亮着，回车就做它。
 #[test]
 fn the_application_opens_the_context_menu_from_the_keyboard() {

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use tondo::{Key, KeyInput, Rect};
 
 use super::super::scroller::GUTTER;
-use super::List;
+use super::{CursorDue, List};
 use crate::element::hash_key;
 use crate::selection::Selection;
 use crate::widget::{EventCx, Status};
@@ -194,20 +194,31 @@ impl<S: 'static> List<S> {
         })
     }
 
-    /// 这种看法头一次排出条目时，光标那一项滚在外面就露出来；`viewport` 是看得见的高度。
-    pub(super) fn show_cursor_on_arrival(&mut self, viewport: f64) {
-        if self.arrived || self.count == 0 {
-            return;
+    /// 光标那一项该露出来又滚在外面就滚过去；`viewport` 是看得见的高度。返回是不是要滑过去。
+    pub(super) fn show_due_cursor(&mut self, viewport: f64) -> bool {
+        if self.count == 0 {
+            return false;
         }
-        self.arrived = true;
-        if let Some(cursor) = self
+        let due = std::mem::replace(&mut self.cursor_due, CursorDue::Shown);
+        let Some(cursor) = self
             .selection
             .cursor()
             .filter(|&cursor| cursor < self.count)
-        {
-            let (top, ..) = self.lines.place(cursor);
-            self.scroller
-                .show(top, top + f64::from(self.row_height), viewport);
+        else {
+            return false;
+        };
+        let (top, ..) = self.lines.place(cursor);
+        let bottom = top + f64::from(self.row_height);
+        match due {
+            CursorDue::Shown => false,
+            CursorDue::Arriving => {
+                self.scroller.show(top, bottom, viewport);
+                false
+            }
+            CursorDue::Moved => {
+                self.scroller.reveal(top, bottom);
+                true
+            }
         }
     }
 }

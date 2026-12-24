@@ -99,13 +99,16 @@ pub use media::{
 pub use ops::{
     available_conversion_encoders, batch_rename_paths, convert_file_with_controls, copy_path,
     copy_path_with_options, create_directory, create_empty_file, create_file_with_contents,
-    delete_path_permanently, locate_media_tool, media_duration, rename_entry, AudioChannelSpec,
-    AudioTargetFormat, BatchRenameItem, CompletedBatchRename, ConversionEncoderAvailability,
+    delete_path_permanently, locate_media_tool, media_facts, preview_conversion, rename_entry,
+    AudioChannelSpec, AudioEncoder, AudioTargetFormat, BatchRenameItem, Carry, ChromaSampling,
+    ColorRange, ColorSpace, CompletedBatchRename, ConversionEncoderAvailability, ConversionPreview,
     ConversionQualityPreset, ConversionRequest, ConversionTarget, ConvertedFile, CopyProgress,
-    FileOperationControls, FileOperationRunState, FileTransferOptions, ImageTargetFormat,
-    MediaEdits, OutputLocation, PhotoMetadata, ProgressSender, QualitySpec, ResizeSpec,
-    TransferConflictStrategy, TrimRange, UnrestoredEntry, VideoRotation, VideoSound,
-    VideoTargetFormat,
+    Crop, Deinterlace, Dimensions, EncodeTuning, ExtraArgs, ExtraArgsError, FastStart,
+    FileOperationControls, FileOperationRunState, FileTransferOptions, FilterStrength, Flip,
+    FrameHandling, ImageCompression, ImageTargetFormat, JpegScan, Loudness, MediaEdits, MediaFacts,
+    OutputLocation, Passes, PhotoMetadata, ProgressSender, QualitySpec, RateControl, ResizeSpec,
+    Scaler, ToneMap, TrackChoice, TransferConflictStrategy, TrimRange, UnrestoredEntry,
+    VideoEncoder, VideoEncoderTraits, VideoRotation, VideoSound, VideoTargetFormat,
 };
 pub use ops::{
     copy_without_photo_location, create_directory_at_available_name,

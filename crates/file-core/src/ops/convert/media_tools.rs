@@ -1,17 +1,18 @@
-//! 探测 ffmpeg 安装与媒体本身:命令在不在、有哪些编码器、时长多长、有没有音轨。
+//! 探测 ffmpeg 安装:命令在不在、有哪些编码器,以及媒体有没有音轨。
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::Arc;
 
 use tokio::process::Command;
 
-use super::{AudioTargetFormat, ImageTargetFormat, VideoTargetFormat};
+use super::card::{card_encoding, CardEncoder, CardEncoding};
+use super::{AudioTargetFormat, ImageTargetFormat, VideoEncoder, VideoTargetFormat};
 
 /// 与 7z 的候选名循环同模式:预留给发行版改名场景。
 pub(super) const FFMPEG_TOOL_CANDIDATES: [&str; 1] = ["ffmpeg"];
-const FFPROBE_TOOL_CANDIDATES: [&str; 1] = ["ffprobe"];
+pub(super) const FFPROBE_TOOL_CANDIDATES: [&str; 1] = ["ffprobe"];
 
 /// UI 与执行层共用的 ffmpeg 可执行文件发现:spawn `-version` 成功即视为存在。
 pub async fn locate_media_tool(candidates: &[&str]) -> Option<String> {
@@ -30,10 +31,11 @@ pub async fn locate_media_tool(candidates: &[&str]) -> Option<String> {
     None
 }
 
-/// 编码器可用性:UI 据此禁用系统 ffmpeg 不支持的目标格式选项。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 编码器可用性:UI 据此禁用系统 ffmpeg 不支持的目标格式选项,每个转换请求带着它,引擎不用逐个文件再探。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConversionEncoderAvailability {
-    encoder_names: HashSet<String>,
+    encoder_names: Arc<HashSet<String>>,
+    card: Option<Arc<CardEncoding>>,
 }
 
 impl ConversionEncoderAvailability {
@@ -44,32 +46,63 @@ impl ConversionEncoderAvailability {
 
     /// UI 初始状态:尚未探测到任何编码器。
     pub fn unavailable() -> Self {
+        Self::default()
+    }
+
+    /// 名字与 `ffmpeg -encoders` 列出的一致(`libx264`、`aac`……)。显卡的编码器列了也不算能用,要在卡上试过。
+    pub fn from_encoder_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
-            encoder_names: HashSet::new(),
+            encoder_names: Arc::new(names.into_iter().map(str::to_owned).collect()),
+            card: None,
         }
     }
 
-    /// 名字与 `ffmpeg -encoders` 列出的一致(`libx264`、`aac`……)。
-    pub fn from_encoder_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+    pub(super) fn with_card(self, card: CardEncoding) -> Self {
         Self {
-            encoder_names: names.into_iter().map(str::to_owned).collect(),
+            card: Some(Arc::new(card)),
+            ..self
         }
+    }
+
+    /// 能编出这个目标的视频编码器,第一个是不指定时用的。
+    pub fn video_encoders(&self, format: VideoTargetFormat) -> Vec<VideoEncoder> {
+        VideoEncoder::choices(format)
+            .iter()
+            .copied()
+            .filter(|&encoder| {
+                if encoder.needs_a_card() {
+                    self.card_encoder(encoder).is_some()
+                } else {
+                    // mpeg4 是内置编码器，有 ffmpeg 就有。
+                    encoder == VideoEncoder::Mpeg4 && !self.is_empty()
+                        || self.contains(encoder.traits().name)
+                }
+            })
+            .collect()
+    }
+
+    /// 这个编码器在显卡上的哪里编;不是显卡的、这块卡不会的都是 `None`。
+    pub(super) fn card_encoder(&self, encoder: VideoEncoder) -> Option<CardEncoder<'_>> {
+        self.card.as_ref()?.encoder(encoder)
+    }
+
+    /// 在显卡上编,界面据此标出来。
+    pub fn encodes_on_card(&self, encoder: VideoEncoder) -> bool {
+        self.card_encoder(encoder).is_some()
     }
 
     pub fn supports_video(&self, format: VideoTargetFormat) -> bool {
         match format {
-            VideoTargetFormat::Mp4H264 | VideoTargetFormat::MovH264 => {
-                self.encoder_names.contains("libx264")
-            }
-            VideoTargetFormat::Mp4H265 | VideoTargetFormat::MkvH265 => {
-                self.encoder_names.contains("libx265")
-            }
-            VideoTargetFormat::MkvAv1 | VideoTargetFormat::WebmAv1 => {
-                self.any(&["libsvtav1", "libaom-av1"])
-            }
-            VideoTargetFormat::WebmVp9 => self.encoder_names.contains("libvpx-vp9"),
-            // mpeg4 与 gif 是 ffmpeg 内置编码器,存在 ffmpeg 即可用。
-            VideoTargetFormat::AviMpeg4 | VideoTargetFormat::Gif => !self.is_empty(),
+            // gif 是内置编码器。
+            VideoTargetFormat::Gif => !self.is_empty(),
+            VideoTargetFormat::Mp4H264
+            | VideoTargetFormat::Mp4H265
+            | VideoTargetFormat::MkvH265
+            | VideoTargetFormat::MkvAv1
+            | VideoTargetFormat::WebmVp9
+            | VideoTargetFormat::WebmAv1
+            | VideoTargetFormat::MovH264
+            | VideoTargetFormat::AviMpeg4 => !self.video_encoders(format).is_empty(),
         }
     }
 
@@ -103,28 +136,32 @@ impl ConversionEncoderAvailability {
         }
     }
 
-    pub(super) fn contains(&self, name: &str) -> bool {
+    pub fn contains(&self, name: &str) -> bool {
         self.encoder_names.contains(name)
     }
 
-    pub(super) fn any(&self, names: &[&str]) -> bool {
+    fn any(&self, names: &[&str]) -> bool {
         names.iter().any(|name| self.contains(name))
     }
 }
 
-/// 解析 `ffmpeg -encoders` 输出;ffmpeg 缺失时返回空集,由 UI 统一禁用选项。
+/// 系统 ffmpeg 有的编码器,加上画屏幕的那块显卡真会编的几种;ffmpeg 缺失时返回空集,由 UI 统一禁用选项。
 pub async fn available_conversion_encoders() -> ConversionEncoderAvailability {
     let Some(ffmpeg_command) = locate_media_tool(&FFMPEG_TOOL_CANDIDATES).await else {
         return ConversionEncoderAvailability::unavailable();
     };
-    probe_encoder_names(&ffmpeg_command)
-        .await
-        .unwrap_or_else(ConversionEncoderAvailability::unavailable)
+    let (listed, card) = tokio::join!(
+        listed_encoders(&ffmpeg_command),
+        card_encoding(&ffmpeg_command)
+    );
+    match (listed, card) {
+        (Some(listed), Some(card)) => listed.with_card(card),
+        (Some(listed), None) => listed,
+        (None, _) => ConversionEncoderAvailability::unavailable(),
+    }
 }
 
-pub(super) async fn probe_encoder_names(
-    ffmpeg_command: &str,
-) -> Option<ConversionEncoderAvailability> {
+async fn listed_encoders(ffmpeg_command: &str) -> Option<ConversionEncoderAvailability> {
     let output = Command::new(ffmpeg_command)
         .arg("-hide_banner")
         .arg("-encoders")
@@ -143,35 +180,6 @@ pub(super) async fn probe_encoder_names(
             .lines()
             .filter_map(|line| line.split_whitespace().nth(1)),
     ))
-}
-
-/// ffprobe 读取媒体总时长;视频/音频体积模式依赖它做码率估算。
-pub async fn media_duration(path: &Path) -> Option<Duration> {
-    let ffprobe_command = locate_media_tool(&FFPROBE_TOOL_CANDIDATES).await?;
-    let output = tool_confinement::file_operation_command(ffprobe_command)
-        .arg("-v")
-        .arg("error")
-        .arg("-show_entries")
-        .arg("format=duration")
-        .arg("-of")
-        .arg("default=noprint_wrappers=1:nokey=1")
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let seconds = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<f64>()
-        .ok()?;
-    if seconds.is_finite() && seconds > 0.0 {
-        Some(Duration::from_secs_f64(seconds))
-    } else {
-        None
-    }
 }
 
 pub(super) async fn has_audio_stream(path: &Path) -> Option<bool> {

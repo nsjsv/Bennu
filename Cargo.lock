@@ -1654,6 +1654,7 @@ dependencies = [
  "chardetng",
  "chrono",
  "dirs",
+ "display-renderer",
  "encoding_rs",
  "exacl",
  "filetime",
@@ -1661,6 +1662,7 @@ dependencies = [
  "getrandom 0.4.2",
  "image",
  "img-parts",
+ "jpeg-encoder",
  "kamadak-exif",
  "libc",
  "md-5",
@@ -1674,6 +1676,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
+ "shlex",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -2747,6 +2750,12 @@ dependencies = [
  "quote",
  "syn 2.0.117",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"

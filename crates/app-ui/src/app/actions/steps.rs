@@ -169,9 +169,11 @@ async fn prepare_convert(format: ConvertFormat, input: Vec<PathBuf>) -> Result<S
             continue;
         };
         match ConversionSettings::factory_default(target, &encoders) {
-            Ok(settings) => {
-                requests.push(settings.request(&source.path, &OutputLocation::BesideSource))
-            }
+            Ok(settings) => requests.push(settings.request(
+                &source.path,
+                &OutputLocation::BesideSource,
+                &encoders,
+            )),
             Err(ConvertInputError::MissingEncoder) => missing_encoder = true,
             Err(_) => skipped.push(tr!(
                 "%1: cannot be converted to %2",

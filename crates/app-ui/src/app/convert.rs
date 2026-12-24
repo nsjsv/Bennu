@@ -1,11 +1,14 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use file_core::{available_conversion_encoders, ConversionEncoderAvailability, FileKind};
+use file_core::{
+    available_conversion_encoders, media_facts, ConversionEncoderAvailability, FileKind, MediaFacts,
+};
 
 use super::FileBrowser;
 use crate::model::{
-    BrowserLocation, ConvertEdit, ConvertSource, ConvertState, ConvertibleMediaKind, Message,
+    BrowserLocation, ConvertEdit, ConvertPage, ConvertSource, ConvertState, ConvertibleMediaKind,
+    Message,
 };
 use file_operations::QueuedFileOperation;
 
@@ -17,6 +20,11 @@ pub(crate) enum ConvertMessage {
     Edit(ConvertEdit),
     OutputDirectoryBrowse,
     OutputDirectoryChosen(Result<Option<PathBuf>, String>),
+    /// 进高级页时读出来的：第一个视频、第一个声音文件。
+    SourcesProbed {
+        video: Option<MediaFacts>,
+        audio: Option<MediaFacts>,
+    },
     Submitted,
 }
 
@@ -32,9 +40,11 @@ impl FileBrowser {
                 }
                 Task::none()
             }
-            ConvertMessage::Edit(edit) => {
+            ConvertMessage::Edit(edit) => self.edit_convert(edit),
+            ConvertMessage::SourcesProbed { video, audio } => {
                 if let Some(state) = &mut self.convert {
-                    state.apply(edit);
+                    state.video_facts = video;
+                    state.audio_facts = audio;
                 }
                 Task::none()
             }
@@ -56,6 +66,25 @@ impl FileBrowser {
         }
     }
 
+    /// 预设的改动马上写进用户配置，不等点“转换”。
+    fn edit_convert(&mut self, edit: ConvertEdit) -> Task<Message> {
+        let Some(state) = &mut self.convert else {
+            return Task::none();
+        };
+        let entering_advanced = edit == ConvertEdit::Page(ConvertPage::Advanced);
+        state.apply(edit);
+        let probe = if entering_advanced {
+            probe_sources(state)
+        } else {
+            Task::none()
+        };
+        if state.presets == self.user_config.convert_presets {
+            return probe;
+        }
+        self.user_config.convert_presets = state.presets.clone();
+        Task::batch([probe, self.persist_user_preferences_command()])
+    }
+
     fn open_convert(&mut self) -> Task<Message> {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
@@ -75,7 +104,11 @@ impl FileBrowser {
     }
 
     fn show_convert(&mut self, sources: Vec<ConvertSource>) -> Task<Message> {
-        let Some(state) = ConvertState::new(sources, &self.user_config.convert_defaults) else {
+        let Some(state) = ConvertState::new(
+            sources,
+            &self.user_config.convert_defaults,
+            &self.user_config.convert_presets,
+        ) else {
             return Task::none();
         };
 
@@ -109,6 +142,27 @@ impl FileBrowser {
         self.user_config.convert_defaults = remembered;
         Task::batch([enqueue, self.persist_user_preferences_command()])
     }
+}
+
+/// 读不到就留空：预览上写着要知道时长才算得出码率，转换时引擎自己再读并报错。
+fn probe_sources(state: &ConvertState) -> Task<Message> {
+    let first = |sources: Option<&crate::model::SourceGroup>| {
+        sources.map(|sources| sources.paths[0].clone())
+    };
+    let video = first(state.video.as_ref().map(|section| &section.sources));
+    let audio = first(state.audio.as_ref().map(|section| &section.sources));
+    Task::perform(
+        async move {
+            let read = |path: Option<PathBuf>| async move {
+                match path {
+                    Some(path) => media_facts(&path).await,
+                    None => None,
+                }
+            };
+            tokio::join!(read(video), read(audio))
+        },
+        |(video, audio)| Message::Convert(ConvertMessage::SourcesProbed { video, audio }),
+    )
 }
 
 /// 名字定不下来的视频后缀（`.ts`）要读开头内容，放到后台线程：网络挂载卡住也不冻界面。

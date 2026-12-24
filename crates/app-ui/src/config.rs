@@ -399,6 +399,8 @@ pub(crate) struct UserConfig {
     pub(crate) transfer_receive_pin: Option<String>,
     /// 转换对话框每类媒体上次提交的选项。
     pub(crate) convert_defaults: crate::model::ConvertDefaults,
+    /// 转换对话框里用户存的预设。
+    pub(crate) convert_presets: Vec<crate::model::ConvertPreset>,
 }
 
 /// 谁发来的文件不用确认就收;默认收藏自动收(合并收藏前"信任设备自动收"的行为)。
@@ -534,6 +536,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         transfer_accept_mode: TransferAcceptMode::AcceptFavorites,
         transfer_receive_pin: None,
         convert_defaults: crate::model::ConvertDefaults::default(),
+        convert_presets: Vec::new(),
     }
 }
 
@@ -606,6 +609,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         transfer_accept_mode: TransferAcceptMode::AcceptFavorites,
         transfer_receive_pin: None,
         convert_defaults: crate::model::ConvertDefaults::default(),
+        convert_presets: Vec::new(),
     }
 }
 

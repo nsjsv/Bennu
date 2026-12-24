@@ -168,29 +168,12 @@ fn target_for(family: SourceFamily, extension: &str) -> Option<ConversionTarget>
     }
 }
 
-/// 这台机器能不能转成它：JPEG、PNG、TIFF、BMP、ICO 不用 ffmpeg；其余看 ffmpeg 有没有对应编码器
-/// （还没探测完按没有算）。
-fn target_available(
-    target: ConversionTarget,
-    encoders: Option<&ConversionEncoderAvailability>,
-) -> bool {
+/// 这台机器能不能转成它（还没探测完时按没有 ffmpeg 算）。
+fn target_available(target: ConversionTarget, encoders: &ConversionEncoderAvailability) -> bool {
     match target {
-        ConversionTarget::Image(
-            ImageTargetFormat::Jpeg
-            | ImageTargetFormat::Png
-            | ImageTargetFormat::Tiff
-            | ImageTargetFormat::Bmp
-            | ImageTargetFormat::Ico,
-        ) => true,
-        ConversionTarget::Image(format) => {
-            encoders.is_some_and(|encoders| encoders.supports_lossy_image(format))
-        }
-        ConversionTarget::Video(format) => {
-            encoders.is_some_and(|encoders| encoders.supports_video(format))
-        }
-        ConversionTarget::Audio(format) => {
-            encoders.is_some_and(|encoders| encoders.supports_audio(format))
-        }
+        ConversionTarget::Image(format) => encoders.supports_lossy_image(format),
+        ConversionTarget::Video(format) => encoders.supports_video(format),
+        ConversionTarget::Audio(format) => encoders.supports_audio(format),
     }
 }
 
@@ -201,6 +184,7 @@ pub(crate) fn conversion_request(
     photo_metadata: PhotoMetadata,
     resize: ResizeSpec,
     output: &Path,
+    encoders: &ConversionEncoderAvailability,
 ) -> ConversionRequest {
     let lossless = matches!(
         target,
@@ -225,6 +209,8 @@ pub(crate) fn conversion_request(
         edits: MediaEdits::default(),
         photo_metadata,
         output: OutputLocation::Directory(output.to_path_buf()),
+        tuning: Default::default(),
+        encoders: encoders.clone(),
     }
 }
 
@@ -240,7 +226,7 @@ pub(crate) enum ConversionOutcome {
 /// 会话里的转换状态。
 #[derive(Debug, Default)]
 pub(crate) struct ConversionState {
-    encoders: Option<ConversionEncoderAvailability>,
+    encoders: ConversionEncoderAvailability,
     /// 正在转：要交回的全部路径（按选中顺序）、已转完几个、要转几个。
     running: Option<RunningConversion>,
     /// 上一次转换失败的原因（下一次确认或换选择前一直显示）。
@@ -298,13 +284,17 @@ impl PickerSession {
             .iter()
             .filter_map(pattern_extension)
             .filter_map(|extension| target_for(family, &extension))
-            .find(|target| target_available(*target, self.conversion.encoders.as_ref()))
+            .find(|target| target_available(*target, &self.conversion.encoders))
     }
 
     /// ffmpeg 的编码器探测完了：能转的文件可能多了，重排行。
     pub(crate) fn set_conversion_encoders(&mut self, encoders: ConversionEncoderAvailability) {
-        self.conversion.encoders = Some(encoders);
+        self.conversion.encoders = encoders;
         self.refresh_rows();
+    }
+
+    pub(crate) fn conversion_encoders(&self) -> &ConversionEncoderAvailability {
+        &self.conversion.encoders
     }
 
     /// 正在转换：（转完几个，一共几个）。
@@ -394,7 +384,7 @@ impl PickerSession {
             .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
         extension
             .and_then(|extension| target_for(SourceFamily::Image, &extension))
-            .filter(|target| target_available(*target, self.conversion.encoders.as_ref()))
+            .filter(|target| target_available(*target, &self.conversion.encoders))
             .unwrap_or(ConversionTarget::Image(ImageTargetFormat::Jpeg))
     }
 
@@ -521,20 +511,20 @@ mod tests {
     fn image_crate_targets_need_no_ffmpeg_and_others_wait_for_the_probe() {
         assert!(target_available(
             ConversionTarget::Image(ImageTargetFormat::Jpeg),
-            None
+            &ConversionEncoderAvailability::unavailable()
         ));
         assert!(!target_available(
             ConversionTarget::Image(ImageTargetFormat::Webp),
-            None
+            &ConversionEncoderAvailability::unavailable()
         ));
         let encoders = ConversionEncoderAvailability::from_encoder_names(["libmp3lame"]);
         assert!(target_available(
             ConversionTarget::Audio(AudioTargetFormat::Mp3),
-            Some(&encoders)
+            &encoders
         ));
         assert!(!target_available(
             ConversionTarget::Audio(AudioTargetFormat::Opus),
-            Some(&encoders)
+            &encoders
         ));
     }
 
@@ -547,6 +537,7 @@ mod tests {
             PhotoMetadata::Keep,
             ResizeSpec::Keep,
             output,
+            &ConversionEncoderAvailability::unavailable(),
         );
         assert_eq!(png.quality, QualitySpec::Lossless);
         let jpeg = conversion_request(
@@ -555,6 +546,7 @@ mod tests {
             PhotoMetadata::Keep,
             ResizeSpec::LongEdge(SHRUNK_LONG_EDGE),
             output,
+            &ConversionEncoderAvailability::unavailable(),
         );
         assert_eq!(
             jpeg.quality,

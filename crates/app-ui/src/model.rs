@@ -92,10 +92,12 @@ pub(crate) use advanced_new_folder::{
 };
 mod convert;
 pub(crate) use convert::{
-    AudioConvertOptions, AudioEdit, ConversionSettings, ConvertDefaults, ConvertEdit,
-    ConvertInputError, ConvertScene, ConvertSource, ConvertState, ConvertibleMediaKind,
-    ImageConvertOptions, ImageEdit, MediaOptions, MediaSection, QualityChoice, QualityControl,
-    QualitySelection, ResizeChoice, ResizeSelection, SectionEdit, SizeUnit, VideoClip,
+    extra_args_message, AdvancedChoices, AudioConvertOptions, AudioEdit, ConversionSettings,
+    ConvertDefaults, ConvertEdit, ConvertInputError, ConvertPage, ConvertPreset, ConvertScene,
+    ConvertSource, ConvertState, ConvertibleMediaKind, ImageConvertOptions, ImageEdit, Knob,
+    KnobControl, KnobGroup, KnobGroupKind, KnobRow, MediaOptions, MediaSection, PresetEdit,
+    PresetNameProblem, PresetNaming, PresetPanel, QualityChoice, QualityControl, QualitySelection,
+    ResizeChoice, ResizeSelection, SectionEdit, SizeUnit, SourceGroup, VideoClip,
     VideoConvertOptions, VideoEdit, VideoTarget, AUDIO_TARGET_FORMATS, CONVERT_SCENES, FPS_CHOICES,
     IMAGE_TARGET_FORMATS, QUALITY_PRESETS, RESIZE_PERCENT_CHOICES, SIZE_UNITS,
 };

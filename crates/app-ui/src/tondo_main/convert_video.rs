@@ -68,7 +68,7 @@ pub(super) fn video_section(
     section_card(tr!("Videos"), section, rows)
 }
 
-fn video_edit(edit: SectionEdit<VideoEdit>) -> Message {
+pub(super) fn video_edit(edit: SectionEdit<VideoEdit>) -> Message {
     Message::Convert(ConvertMessage::Edit(ConvertEdit::Video(edit)))
 }
 
@@ -101,7 +101,7 @@ fn rotation_label(rotation: VideoRotation) -> Option<String> {
     }
 }
 
-fn rotation_row(selected: VideoRotation) -> Row {
+pub(super) fn rotation_row(selected: VideoRotation) -> Row {
     let options = [
         VideoRotation::None,
         VideoRotation::Clockwise,
@@ -123,7 +123,7 @@ fn rotation_row(selected: VideoRotation) -> Row {
     )
 }
 
-fn sound_row(selected: VideoSound) -> Row {
+pub(super) fn sound_row(selected: VideoSound) -> Row {
     let options = vec![
         (VideoSound::Keep, tr!("Keep")),
         (VideoSound::Remove, tr!("Remove")),
@@ -153,7 +153,7 @@ fn trim_summary(clip: &VideoClip) -> Option<String> {
     ))
 }
 
-fn trim_row(clip: &VideoClip) -> Row {
+pub(super) fn trim_row(clip: &VideoClip) -> Row {
     let start = text_input(&clip.trim_start_text)
         .placeholder(tr!("Beginning"))
         .on_change(|shell: &mut MainShell, text| {

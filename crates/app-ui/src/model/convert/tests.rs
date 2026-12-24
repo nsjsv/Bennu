@@ -42,6 +42,7 @@ fn mixed_state(encoders: ConversionEncoderAvailability) -> ConvertState {
             source("/p/song.flac", ConvertibleMediaKind::Audio, 500),
         ],
         &ConvertDefaults::default(),
+        &[],
     )
     .expect("convertible");
     state.accept_encoder_probe(encoders);
@@ -176,6 +177,7 @@ fn sources_are_grouped_with_size_and_most_common_formats_first() {
             source("/p/song.mp3", ConvertibleMediaKind::Audio, 7),
         ],
         &ConvertDefaults::default(),
+        &[],
     )
     .expect("convertible");
     let images = &state.image.as_ref().expect("images").sources;
@@ -197,7 +199,7 @@ fn sources_are_grouped_with_size_and_most_common_formats_first() {
 
 #[test]
 fn nothing_convertible_opens_no_dialog() {
-    assert!(ConvertState::new(Vec::new(), &ConvertDefaults::default()).is_none());
+    assert!(ConvertState::new(Vec::new(), &ConvertDefaults::default(), &[]).is_none());
 }
 
 #[test]
@@ -205,6 +207,7 @@ fn requests_wait_for_the_encoder_probe() {
     let state = ConvertState::new(
         vec![source("/p/a.png", ConvertibleMediaKind::Image, 1)],
         &ConvertDefaults::default(),
+        &[],
     )
     .expect("convertible");
     assert_eq!(state.requests(), Err(ConvertInputError::MissingEncoder));
@@ -264,6 +267,7 @@ fn missing_ffmpeg_falls_back_to_image_crate_formats_and_blocks_media() {
             source("/p/clip.mkv", ConvertibleMediaKind::Video, 1),
         ],
         &defaults,
+        &[],
     )
     .expect("convertible");
     state.accept_encoder_probe(ConversionEncoderAvailability::unavailable());
@@ -336,6 +340,7 @@ fn scenes_wait_for_the_encoder_probe() {
     let mut state = ConvertState::new(
         vec![source("/p/a.png", ConvertibleMediaKind::Image, 1)],
         &ConvertDefaults::default(),
+        &[],
     )
     .expect("convertible");
     state.apply(ConvertEdit::Scene(ConvertScene::Smallest));
@@ -353,6 +358,7 @@ fn remembered_defaults_replace_only_the_sections_present() {
     let mut state = ConvertState::new(
         vec![source("/p/a.png", ConvertibleMediaKind::Image, 1)],
         &previous,
+        &[],
     )
     .expect("convertible");
     state.apply(ConvertEdit::Image(SectionEdit::Options(ImageEdit::Format(
@@ -370,6 +376,7 @@ fn single_video_state(encoders: ConversionEncoderAvailability) -> ConvertState {
     let mut state = ConvertState::new(
         vec![source("/p/talk.mkv", ConvertibleMediaKind::Video, 1000)],
         &ConvertDefaults::default(),
+        &[],
     )
     .expect("convertible");
     state.accept_encoder_probe(encoders);
@@ -471,6 +478,7 @@ fn a_remembered_sound_only_target_falls_back_to_another_sound_format() {
     let mut state = ConvertState::new(
         vec![source("/p/talk.mkv", ConvertibleMediaKind::Video, 1)],
         &defaults,
+        &[],
     )
     .expect("convertible");
     state.accept_encoder_probe(bare_encoders());

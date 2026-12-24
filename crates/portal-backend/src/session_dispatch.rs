@@ -146,9 +146,10 @@ pub(crate) fn apply_session_message(
         }
         SessionEffect::Dismissed => crate::picker_windows::close_window(daemon, window_id),
         SessionEffect::PrepareFiles(pending) => {
+            let encoders = session.conversion_encoders().clone();
             let cancel = tokio_util::sync::CancellationToken::new();
             daemon.conversion_cancels.insert(window_id, cancel.clone());
-            conversion_task::conversion_task(window_id, pending, cancel)
+            conversion_task::conversion_task(window_id, pending, encoders, cancel)
         }
         SessionEffect::StabilizeSearchInput { generation } => Task::perform(
             tokio::time::sleep(SEARCH_INPUT_STABILIZATION_DELAY),

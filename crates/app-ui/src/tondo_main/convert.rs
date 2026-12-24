@@ -1,25 +1,26 @@
 //! 转换格式：最上面快捷设置，中间每类媒体一块（图片、视频、声音），下面存到哪。次要的选项收在每块的「更多」里，
-//! 平常只露格式和质量。视频那一块在 `convert_video.rs`。
+//! 平常只露格式和质量。视频那一块在 `convert_video.rs`，快捷设置和预设那一行在 `convert_presets.rs`，
+//! 把引擎能调的全列出来的二级页在 `convert_advanced.rs`。
 
 use bennu_theme::icons::IconSymbol;
 use file_core::{
     AudioChannelSpec, ConversionEncoderAvailability, ConversionQualityPreset, PhotoMetadata,
 };
 use tondo_ui::{
-    button, chip, column, container, fill, gathering, icon, icon_button, item, row, rule,
+    button, column, container, fill, gathering, icon, icon_button, item, pages, row, rule,
     segmented, select, space, text, text_input, tooltip, Align, Corner, Edges, Element, Icon,
     TextSize, Tone,
 };
 
 use super::dialogs::{error, field, framed_scrolling};
-use super::{convert_video, MainShell};
+use super::{convert_advanced, convert_presets as presets, convert_video, MainShell};
 use crate::app::convert::ConvertMessage;
 use crate::model::{
-    AudioConvertOptions, AudioEdit, ConvertEdit, ConvertInputError, ConvertScene, ConvertState,
-    ImageConvertOptions, ImageEdit, MediaOptions, MediaSection, Message, QualityChoice,
-    QualityControl, QualitySelection, ResizeChoice, ResizeSelection, SectionEdit,
-    AUDIO_TARGET_FORMATS, CONVERT_SCENES, IMAGE_TARGET_FORMATS, QUALITY_PRESETS,
-    RESIZE_PERCENT_CHOICES, SIZE_UNITS,
+    extra_args_message, AudioConvertOptions, AudioEdit, ConvertEdit, ConvertInputError,
+    ConvertPage, ConvertState, ImageConvertOptions, ImageEdit, MediaOptions, MediaSection, Message,
+    QualityChoice, QualityControl, QualitySelection, ResizeChoice, ResizeSelection, SectionEdit,
+    AUDIO_TARGET_FORMATS, IMAGE_TARGET_FORMATS, QUALITY_PRESETS, RESIZE_PERCENT_CHOICES,
+    SIZE_UNITS,
 };
 
 pub(super) const WIDTH: f32 = 600.0;
@@ -33,9 +34,26 @@ const SIZE_UNIT_WIDTH: f32 = 90.0;
 /// 一行和它的名字：选别的格式时多了少了的几行按名字认。
 pub(super) type Row = (String, Element<MainShell>);
 
+/// Esc：在高级页是返回，在第一页是不做了。
+pub(super) fn dismissal(state: &ConvertState) -> Message {
+    match state.page {
+        ConvertPage::Main => Message::DismissFloating,
+        ConvertPage::Advanced => edit(ConvertEdit::Page(ConvertPage::Main)),
+    }
+}
+
+/// 两页之间左右滑。
 pub(super) fn convert(shell: &MainShell, state: &ConvertState) -> Element<MainShell> {
+    let (depth, page) = match state.page {
+        ConvertPage::Main => (0, main_page(shell, state)),
+        ConvertPage::Advanced => (1, convert_advanced::advanced_page(shell, state)),
+    };
+    pages(depth, page.key(depth)).into()
+}
+
+fn main_page(shell: &MainShell, state: &ConvertState) -> Element<MainShell> {
     let encoders = state.probed_encoders();
-    let mut body = vec![field(tr!("Quick settings"), scenes(state))];
+    let mut body = vec![field(tr!("Quick settings"), presets::quick_settings(state))];
     if let Some(section) = &state.image {
         body.push(image_section(section, encoders));
     }
@@ -46,57 +64,64 @@ pub(super) fn convert(shell: &MainShell, state: &ConvertState) -> Element<MainSh
         body.push(audio_section(section, encoders));
     }
     body.push(output(shell, state));
+    body.push(advanced_entry(state));
     // 没探测完不提示：探测很快，先出一行再没了只会让框跳一下。
     if encoders.is_some_and(|encoders| encoders.is_empty()) {
         body.push(ffmpeg_notice(shell).key("没有编码器"));
     }
     let input_error = state.input_error();
-    body.extend(input_error.and_then(input_error_text).map(error));
-    let mut submit = button(tr!("Convert")).primary();
-    if input_error.is_none() {
-        submit = submit.on_press(|shell: &mut MainShell| {
-            shell.dispatch(Message::Convert(ConvertMessage::Submitted));
-        });
-    }
+    let ready = input_error.is_none();
+    body.extend(
+        input_error
+            .and_then(|problem| input_error_text(state, problem))
+            .map(error),
+    );
     framed_scrolling(
         tr!("Convert Format"),
         Some(tr!("%1 items", state.source_count())),
         body,
-        vec![super::dialogs::cancel(), submit.into()],
+        vec![super::dialogs::cancel(), submit_button(ready)],
     )
+}
+
+pub(super) fn submit_button(ready: bool) -> Element<MainShell> {
+    let mut submit = button(tr!("Convert")).primary();
+    if ready {
+        submit = submit.on_press(|shell: &mut MainShell| {
+            shell.dispatch(Message::Convert(ConvertMessage::Submitted));
+        });
+    }
+    submit.into()
+}
+
+/// 进高级页的一行；右边灰字是设过几项。
+fn advanced_entry(state: &ConvertState) -> Element<MainShell> {
+    let count = state.advanced_count();
+    let summary = match count {
+        0 => String::new(),
+        _ => tr!("%1 changed", count),
+    };
+    let entry = item(
+        row![
+            text(tr!("Advanced")),
+            space(fill(), 0),
+            muted(summary),
+            icon(Icon::ChevronRight).size(NOTICE_ICON).tone(Tone::Muted),
+        ]
+        .gap(8.0)
+        .align(Align::Center)
+        .padding(Edges::symmetric(8.0, 0.0)),
+    )
+    .on_press(dispatching(edit(ConvertEdit::Page(ConvertPage::Advanced))));
+    entry.into()
 }
 
 pub(super) fn dispatching(message: Message) -> impl Fn(&mut MainShell) + 'static {
     move |shell: &mut MainShell| shell.dispatch(message.clone())
 }
 
-fn edit(edit: ConvertEdit) -> Message {
+pub(super) fn edit(edit: ConvertEdit) -> Message {
     Message::Convert(ConvertMessage::Edit(edit))
-}
-
-/// 快捷设置可能一个都没选上（自己改过选项），所以是一排能点的小块，不是分段。场景要按编码器挑格式，探测完之前点不了。
-fn scenes(state: &ConvertState) -> Element<MainShell> {
-    let ready = state.probed_encoders().is_some();
-    let active = state.active_scene();
-    let chips = CONVERT_SCENES
-        .into_iter()
-        .map(|scene| {
-            let mut choice = chip(scene_label(scene), active == Some(scene));
-            if ready {
-                choice = choice.on_select(dispatching(edit(ConvertEdit::Scene(scene))));
-            }
-            choice.into()
-        })
-        .collect();
-    row(chips).gap(6.0).into()
-}
-
-fn scene_label(scene: ConvertScene) -> String {
-    match scene {
-        ConvertScene::MostCompatible => tr!("Most compatible"),
-        ConvertScene::ForWeb => tr!("For the web"),
-        ConvertScene::Smallest => tr!("Smallest size"),
-    }
 }
 
 /// 空着就放在原文件旁边；能手打，右边按钮开选目录的框。
@@ -133,7 +158,7 @@ fn ffmpeg_notice(shell: &MainShell) -> Element<MainShell> {
 }
 
 /// 缺编码器不出红字：上面那句 ffmpeg 没装已经说了。
-fn input_error_text(error: ConvertInputError) -> Option<String> {
+pub(super) fn input_error_text(state: &ConvertState, error: ConvertInputError) -> Option<String> {
     match error {
         ConvertInputError::MissingEncoder => None,
         ConvertInputError::TargetSize => Some(tr!("Enter a number for the target size.")),
@@ -142,6 +167,11 @@ fn input_error_text(error: ConvertInputError) -> Option<String> {
             "Write times like 1:30 or 0:01:30.5, with the end after the start."
         )),
         ConvertInputError::OutputDirectory => Some(tr!("Enter an absolute path.")),
+        ConvertInputError::Advanced(knob) => Some(tr!(
+            "“%1” in Advanced is not valid.",
+            state.knob_label(knob)
+        )),
+        ConvertInputError::ExtraArgs(error) => Some(extra_args_message(&error)),
     }
 }
 
@@ -194,11 +224,11 @@ fn audio_section(
     section_card(tr!("Audio"), section, rows)
 }
 
-fn image_edit(edit: SectionEdit<ImageEdit>) -> Message {
+pub(super) fn image_edit(edit: SectionEdit<ImageEdit>) -> Message {
     Message::Convert(ConvertMessage::Edit(ConvertEdit::Image(edit)))
 }
 
-fn audio_edit(edit: SectionEdit<AudioEdit>) -> Message {
+pub(super) fn audio_edit(edit: SectionEdit<AudioEdit>) -> Message {
     Message::Convert(ConvertMessage::Edit(ConvertEdit::Audio(edit)))
 }
 
@@ -216,6 +246,11 @@ pub(super) fn section_card<O>(
         true => tr!("%1 · %2 files · %3", kind, count, size),
         false => tr!("%1 · %2 files · %3 · %4", kind, count, formats, size),
     };
+    card(heading, rows)
+}
+
+/// 小标题加一块底色，行和行之间一条细线。
+pub(super) fn card(heading: String, rows: Vec<Row>) -> Element<MainShell> {
     let lined = rows.into_iter().enumerate().map(|(index, (name, row))| {
         let lined = match index {
             0 => row,
@@ -458,7 +493,7 @@ pub(super) fn resize_rows(
 }
 
 /// 拍摄时间、相机、GPS、颜色配置；去掉时连位置一起去掉，发给别人放心些。
-fn photo_metadata_row(selected: PhotoMetadata) -> Row {
+pub(super) fn photo_metadata_row(selected: PhotoMetadata) -> Row {
     let options = vec![
         (PhotoMetadata::Keep, tr!("Keep")),
         (PhotoMetadata::Strip, tr!("Remove")),

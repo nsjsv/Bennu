@@ -1,13 +1,16 @@
-#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "测试只解自己造的、自己产出的文件"
+)]
 // 真实 ffmpeg 冒烟:仅当系统存在 ffmpeg 时运行,覆盖体积模式与视频转码的端到端路径。
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use file_core::{
-    convert_file_with_controls, ConversionRequest, ConversionTarget, FileOperationControls,
-    ImageTargetFormat, MediaEdits, QualitySpec, ResizeSpec, TrimRange, VideoRotation, VideoSound,
-    VideoTargetFormat,
+    available_conversion_encoders, convert_file_with_controls, ConversionRequest, ConversionTarget,
+    FileOperationControls, ImageTargetFormat, MediaEdits, QualitySpec, ResizeSpec, TrimRange,
+    VideoRotation, VideoSound, VideoTargetFormat,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -128,7 +131,11 @@ fn audio_stream_count(path: &Path) -> usize {
     String::from_utf8_lossy(&output.stdout).lines().count()
 }
 
-fn clip_request(source: PathBuf, target: ConversionTarget, edits: MediaEdits) -> ConversionRequest {
+async fn clip_request(
+    source: PathBuf,
+    target: ConversionTarget,
+    edits: MediaEdits,
+) -> ConversionRequest {
     ConversionRequest {
         source,
         target,
@@ -139,6 +146,8 @@ fn clip_request(source: PathBuf, target: ConversionTarget, edits: MediaEdits) ->
         edits,
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     }
 }
 
@@ -162,7 +171,8 @@ async fn video_edits_trim_rotate_and_drop_sound() {
             source,
             ConversionTarget::Video(VideoTargetFormat::Mp4H264),
             edits,
-        ),
+        )
+        .await,
         &controls(),
     )
     .await
@@ -170,8 +180,9 @@ async fn video_edits_trim_rotate_and_drop_sound() {
 
     assert_eq!(video_dimensions(&converted.output), (240, 320));
     assert_eq!(audio_stream_count(&converted.output), 0);
-    let duration = file_core::media_duration(&converted.output)
+    let duration = file_core::media_facts(&converted.output)
         .await
+        .and_then(|facts| facts.duration)
         .expect("duration");
     assert!(
         (0.8..1.3).contains(&duration.as_secs_f64()),
@@ -188,7 +199,7 @@ async fn sound_is_extracted_from_videos_and_missing_sound_is_named() {
     let with_sound = write_test_video_with_sound(directory.path(), "talk.mkv");
     let mp3 = ConversionTarget::Audio(file_core::AudioTargetFormat::Mp3);
     let converted = convert_file_with_controls(
-        clip_request(with_sound, mp3, MediaEdits::default()),
+        clip_request(with_sound, mp3, MediaEdits::default()).await,
         &controls(),
     )
     .await
@@ -198,7 +209,7 @@ async fn sound_is_extracted_from_videos_and_missing_sound_is_named() {
 
     let silent = write_test_video(directory.path(), "silent.mp4");
     let error = convert_file_with_controls(
-        clip_request(silent.clone(), mp3, MediaEdits::default()),
+        clip_request(silent.clone(), mp3, MediaEdits::default()).await,
         &controls(),
     )
     .await
@@ -229,6 +240,8 @@ async fn ffmpeg_long_edge_caps_images_and_videos_without_upscaling() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(image_request, &controls())
         .await
@@ -248,6 +261,8 @@ async fn ffmpeg_long_edge_caps_images_and_videos_without_upscaling() {
             edits: file_core::MediaEdits::default(),
             photo_metadata: file_core::PhotoMetadata::Keep,
             output: file_core::OutputLocation::BesideSource,
+            tuning: Default::default(),
+            encoders: available_conversion_encoders().await,
         };
         let converted = convert_file_with_controls(request, &controls())
             .await
@@ -274,6 +289,8 @@ async fn png_to_webp_target_size_converges() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await
@@ -304,6 +321,8 @@ async fn mp4_quality_and_resize_conversion() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await
@@ -330,6 +349,8 @@ async fn mp4_target_size_estimates_bitrate() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await
@@ -348,7 +369,10 @@ async fn duration_probe_reads_test_video() {
     }
     let directory = tempfile::tempdir().expect("tempdir");
     let source = write_test_video(directory.path(), "clip.mp4");
-    let duration = file_core::media_duration(&source).await.expect("duration");
+    let duration = file_core::media_facts(&source)
+        .await
+        .and_then(|facts| facts.duration)
+        .expect("duration");
     assert!(
         (duration - Duration::from_secs_f64(2.0))
             .as_secs_f64()
@@ -375,6 +399,8 @@ async fn png_to_gif_palette_conversion() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await
@@ -401,6 +427,8 @@ async fn mp4_to_gif_uses_palette_chain() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await
@@ -426,6 +454,8 @@ async fn mp4_to_avi_mpeg4_conversion() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await
@@ -466,6 +496,8 @@ async fn wav_to_m4a_conversion() {
         edits: file_core::MediaEdits::default(),
         photo_metadata: file_core::PhotoMetadata::Keep,
         output: file_core::OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let converted = convert_file_with_controls(request, &controls())
         .await

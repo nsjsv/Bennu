@@ -6,7 +6,7 @@ use bennu_state::{PreferencesChange, StoreResult, StoredPath, UserSettingsStore}
 use desktop_linux::TerminalChoice;
 
 use super::app_config::AppConfig;
-use super::convert_defaults::StoredConvertDefaults;
+use super::convert_defaults::{StoredConvertDefaults, StoredConvertPreset};
 use super::startup::StartupLocationPolicy;
 use super::unrecognized_settings::UnrecognizedSettings;
 use super::{
@@ -107,6 +107,7 @@ pub(crate) struct UserPreferences {
     pub(crate) transfer_accept_mode: TransferAcceptMode,
     pub(crate) transfer_receive_pin: Option<String>,
     pub(crate) convert_defaults: crate::model::ConvertDefaults,
+    pub(crate) convert_presets: Vec<crate::model::ConvertPreset>,
 }
 
 impl UserPreferences {
@@ -177,6 +178,7 @@ impl UserPreferences {
             transfer_accept_mode: config.transfer_accept_mode,
             transfer_receive_pin: config.transfer_receive_pin.clone(),
             convert_defaults: config.convert_defaults.clone(),
+            convert_presets: config.convert_presets.clone(),
         }
     }
 
@@ -246,6 +248,7 @@ impl UserPreferences {
         config.transfer_accept_mode = self.transfer_accept_mode;
         config.transfer_receive_pin = self.transfer_receive_pin.clone();
         config.convert_defaults = self.convert_defaults.clone();
+        config.convert_presets = self.convert_presets.clone();
     }
 
     pub(crate) fn to_stored(&self) -> StoredUserPreferences {
@@ -362,6 +365,11 @@ impl UserPreferences {
         stored.transfer_receive_pin = self.transfer_receive_pin.clone();
         stored.convert_defaults =
             Some(StoredConvertDefaults::from_defaults(&self.convert_defaults));
+        stored.convert_presets = self
+            .convert_presets
+            .iter()
+            .map(StoredConvertPreset::from_preset)
+            .collect();
         stored
     }
 
@@ -639,6 +647,11 @@ impl UserPreferences {
                 || default_preferences.convert_defaults.clone(),
                 |stored| stored.to_defaults(&mut unrecognized),
             ),
+            convert_presets: stored
+                .convert_presets
+                .iter()
+                .map(|preset| preset.to_preset(&mut unrecognized))
+                .collect(),
         };
         InterpretedPreferences {
             preferences,

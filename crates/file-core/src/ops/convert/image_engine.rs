@@ -2,11 +2,15 @@ use std::io::Cursor;
 use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{imageops::FilterType, DynamicImage, ImageFormat, ImageResult};
+use image::error::{EncodingError, ImageFormatHint};
+use image::{imageops::FilterType, DynamicImage, ImageError, ImageFormat, ImageResult};
+use img_parts::png::{Png, PngChunk};
+use jpeg_encoder::{ColorType, PixelDensity, PixelDensityUnit, SamplingFactor};
 use sandboxed_decoding::DecoderPool;
 
 use super::super::FileOperationControls;
 use super::command_plan::lossy_image_preset_quality;
+use super::tuning::{ChromaSampling, Dimensions, EncodeTuning, JpegScan};
 use super::{ConversionRequest, QualitySpec, ResizeSpec};
 use crate::FileError;
 
@@ -29,16 +33,29 @@ pub(super) async fn convert_with_image_crate(
             message: error.to_string(),
         })?;
 
-    let image = apply_resize(decoded, request.resize);
+    let image = match request.tuning.dimensions {
+        Some(dimensions) => apply_dimensions(decoded, dimensions),
+        None => apply_resize(decoded, request.resize),
+    };
+    let jpeg = JpegSettings::of(&request.tuning);
     let encoded = match request.quality {
         QualitySpec::Preset(preset) => {
-            encode_jpeg_with_quality(&image, lossy_image_preset_quality(preset), controls).await?
+            let quality = request
+                .tuning
+                .image_quality
+                .unwrap_or_else(|| lossy_image_preset_quality(preset));
+            encode_jpeg_with_quality(&image, jpeg, quality, controls).await?
         }
         QualitySpec::TargetBytes(target_bytes) => {
-            encode_jpeg_towards_target(&image, target_bytes, controls).await?
+            encode_jpeg_towards_target(&image, jpeg, target_bytes, controls).await?
         }
         QualitySpec::Lossless => {
-            encode_lossless(&image, lossless_format(request), controls).await?
+            let format = lossless_format(request);
+            let encoded = encode_lossless(&image, format, controls).await?;
+            match (format, request.tuning.dpi) {
+                (ImageFormat::Png, Some(dpi)) => png_with_density(encoded, dpi, output)?,
+                _ => encoded,
+            }
         }
     };
 
@@ -68,13 +85,14 @@ fn scaled_dimension(dimension: u32, numerator: u32, denominator: u32) -> u32 {
 
 async fn encode_jpeg_with_quality(
     image: &DynamicImage,
+    jpeg: JpegSettings,
     level: u8,
     controls: &FileOperationControls,
 ) -> Result<Vec<u8>, FileError> {
     controls.checkpoint_now()?;
     encode_in_blocking(
         image.clone(),
-        move |image| encode_jpeg_bytes(image, level),
+        move |image| encode_jpeg_bytes(image, jpeg, level),
         controls,
     )
     .await
@@ -84,6 +102,7 @@ async fn encode_jpeg_with_quality(
 /// 由调用方按容差判定 reached_target。
 async fn encode_jpeg_towards_target(
     image: &DynamicImage,
+    jpeg: JpegSettings,
     target_bytes: u64,
     controls: &FileOperationControls,
 ) -> Result<Vec<u8>, FileError> {
@@ -92,7 +111,7 @@ async fn encode_jpeg_towards_target(
     // 快路径:最高质量已达标就无需二分。
     let top_quality_bytes = encode_in_blocking(
         snapshot.clone(),
-        move |image| encode_jpeg_bytes(image, 100),
+        move |image| encode_jpeg_bytes(image, jpeg, 100),
         controls,
     )
     .await?;
@@ -111,7 +130,7 @@ async fn encode_jpeg_towards_target(
         let mid = low + (high - low) / 2;
         let bytes = encode_in_blocking(
             snapshot.clone(),
-            move |image| encode_jpeg_bytes(image, mid),
+            move |image| encode_jpeg_bytes(image, jpeg, mid),
             controls,
         )
         .await?;
@@ -129,7 +148,12 @@ async fn encode_jpeg_towards_target(
         Some(bytes) => Ok(bytes),
         None => {
             controls.checkpoint_now()?;
-            encode_in_blocking(snapshot, move |image| encode_jpeg_bytes(image, 1), controls).await
+            encode_in_blocking(
+                snapshot,
+                move |image| encode_jpeg_bytes(image, jpeg, 1),
+                controls,
+            )
+            .await
         }
     }
 }
@@ -189,12 +213,98 @@ where
     })?
 }
 
-fn encode_jpeg_bytes(image: DynamicImage, quality: u8) -> ImageResult<Vec<u8>> {
+/// 高级里和 JPEG 编码有关的项；一项都没设时照旧用 image 自带的编码器。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct JpegSettings {
+    chroma: Option<ChromaSampling>,
+    scan: Option<JpegScan>,
+    dpi: Option<u16>,
+}
+
+impl JpegSettings {
+    fn of(tuning: &EncodeTuning) -> Self {
+        Self {
+            chroma: tuning.chroma,
+            scan: tuning.jpeg_scan,
+            dpi: tuning.dpi,
+        }
+    }
+}
+
+fn encode_jpeg_bytes(image: DynamicImage, jpeg: JpegSettings, quality: u8) -> ImageResult<Vec<u8>> {
+    let quality = quality.clamp(1, 100);
     let mut bytes = Vec::new();
-    let mut cursor = Cursor::new(&mut bytes);
-    let encoder = JpegEncoder::new_with_quality(&mut cursor, quality.clamp(1, 100));
-    image.write_with_encoder(encoder)?;
+    if jpeg == JpegSettings::default() {
+        let mut cursor = Cursor::new(&mut bytes);
+        let encoder = JpegEncoder::new_with_quality(&mut cursor, quality);
+        image.write_with_encoder(encoder)?;
+        return Ok(bytes);
+    }
+    let unsupported = |message: String| {
+        ImageError::Encoding(EncodingError::new(
+            ImageFormatHint::Exact(ImageFormat::Jpeg),
+            message,
+        ))
+    };
+    let (Ok(width), Ok(height)) = (u16::try_from(image.width()), u16::try_from(image.height()))
+    else {
+        return Err(unsupported("picture is larger than JPEG allows".to_owned()));
+    };
+    let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, quality);
+    if let Some(chroma) = jpeg.chroma {
+        encoder.set_sampling_factor(match chroma {
+            ChromaSampling::Quarter => SamplingFactor::F_2_2,
+            ChromaSampling::Half => SamplingFactor::F_2_1,
+            ChromaSampling::Full => SamplingFactor::F_1_1,
+        });
+    }
+    encoder.set_progressive(jpeg.scan == Some(JpegScan::Progressive));
+    if let Some(dpi) = jpeg.dpi {
+        encoder.set_density(PixelDensity {
+            density: (dpi, dpi),
+            unit: PixelDensityUnit::Inches,
+        });
+    }
+    let encoded = if image.color().has_color() {
+        encoder.encode(&image.to_rgb8(), width, height, ColorType::Rgb)
+    } else {
+        encoder.encode(&image.to_luma8(), width, height, ColorType::Luma)
+    };
+    encoded.map_err(|error| unsupported(error.to_string()))?;
     Ok(bytes)
+}
+
+/// image 的 PNG 编码器不写分辨率：补一个 `pHYs` 块（单位是每米像素数），放在画面数据前。
+fn png_with_density(encoded: Vec<u8>, dpi: u16, output: &Path) -> Result<Vec<u8>, FileError> {
+    let mut png = Png::from_bytes(encoded.into()).map_err(|error| FileError::Convert {
+        path: output.to_path_buf(),
+        message: format!("could not add the resolution to the png: {error}"),
+    })?;
+    let per_metre = (f64::from(dpi) / 0.0254).round() as u32;
+    let mut contents = Vec::with_capacity(9);
+    contents.extend_from_slice(&per_metre.to_be_bytes());
+    contents.extend_from_slice(&per_metre.to_be_bytes());
+    contents.push(1);
+    let chunk = PngChunk::new(*b"pHYs", contents.into());
+    // IHDR 总是第一个块。
+    png.chunks_mut().insert(1, chunk);
+    Ok(png.encoder().bytes().to_vec())
+}
+
+/// 高级里指定的宽高；只给一边时另一边按比例。
+fn apply_dimensions(image: DynamicImage, dimensions: Dimensions) -> DynamicImage {
+    let (width, height) = match dimensions {
+        Dimensions::Width(width) => (
+            width.get(),
+            scaled_dimension(image.height(), width.get(), image.width()),
+        ),
+        Dimensions::Height(height) => (
+            scaled_dimension(image.width(), height.get(), image.height()),
+            height.get(),
+        ),
+        Dimensions::Exact(width, height) => (width.get(), height.get()),
+    };
+    image.resize_exact(width, height, FilterType::Lanczos3)
 }
 
 async fn write_encoded_output(output: &Path, bytes: &[u8]) -> Result<(), FileError> {
@@ -213,8 +323,8 @@ mod tests {
     use super::super::photo_metadata::fixtures::{exif_of, icc, write_phone_photo};
     use super::super::ConversionRequest;
     use super::super::{
-        AudioChannelSpec, ConversionQualityPreset, MediaEdits, OutputLocation, PhotoMetadata,
-        TARGET_BYTES_TOLERANCE_DENOMINATOR,
+        AudioChannelSpec, ConversionQualityPreset, EncodeTuning, MediaEdits, OutputLocation,
+        PhotoMetadata, TARGET_BYTES_TOLERANCE_DENOMINATOR,
     };
     use super::*;
     use tokio_util::sync::CancellationToken;
@@ -245,6 +355,8 @@ mod tests {
             edits: MediaEdits::default(),
             photo_metadata: PhotoMetadata::Keep,
             output: OutputLocation::BesideSource,
+            tuning: EncodeTuning::default(),
+            encoders: crate::ops::convert::ConversionEncoderAvailability::unavailable(),
         }
     }
 

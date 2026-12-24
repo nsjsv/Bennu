@@ -15,6 +15,8 @@ fn base_request(target: ConversionTarget, quality: QualitySpec) -> ConversionReq
         edits: MediaEdits::default(),
         photo_metadata: PhotoMetadata::Keep,
         output: OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: ConversionEncoderAvailability::unavailable(),
     }
 }
 
@@ -241,6 +243,8 @@ async fn convert_failure_cleans_up_placeholder() {
         edits: MediaEdits::default(),
         photo_metadata: PhotoMetadata::Keep,
         output: OutputLocation::BesideSource,
+        tuning: Default::default(),
+        encoders: available_conversion_encoders().await,
     };
     let controls = FileOperationControls::running(tokio_util::sync::CancellationToken::new());
     let result = convert_file_with_controls(request, &controls).await;
@@ -252,4 +256,46 @@ async fn convert_failure_cleans_up_placeholder() {
         .filter(|entry| entry.path() != source)
         .count();
     assert_eq!(leftovers, 0, "no leftover output files");
+}
+
+/// 探测时好好的显卡，真转换时不一定行（画面太大、别的程序占满了）：没点名要它就换 CPU，点了名就报错。
+#[tokio::test]
+async fn a_card_that_fails_leaves_the_video_to_the_cpu_unless_it_was_asked_for() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = directory.path().join("clip.mkv");
+    let generated = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=duration=0.5:size=192x160:rate=10", "-c:v", "ffv1"])
+        .arg(&source)
+        .status()
+        .expect("spawn ffmpeg");
+    assert!(generated.success());
+    let broken_card = card::CardEncoding::new(
+        display_renderer::VideoCard::Vaapi {
+            render_node: PathBuf::from("/dev/null"),
+        },
+        vec![(VideoEncoder::H264Vaapi, card::EncodingUnit::Main)],
+    );
+    let mut request = base_request(
+        ConversionTarget::Video(VideoTargetFormat::Mp4H264),
+        QualitySpec::Preset(ConversionQualityPreset::Medium),
+    );
+    request.source = source.clone();
+    request.encoders =
+        ConversionEncoderAvailability::from_encoder_names(["libx264"]).with_card(broken_card);
+    let controls = FileOperationControls::running(tokio_util::sync::CancellationToken::new());
+    let converted = convert_file_with_controls(request.clone(), &controls)
+        .await
+        .expect("the CPU takes over");
+    assert!(converted.byte_count > 1000);
+
+    request.tuning.video_encoder = Some(VideoEncoder::H264Vaapi);
+    convert_file_with_controls(request, &controls)
+        .await
+        .expect_err("the chosen encoder cannot run");
+    assert_eq!(
+        std::fs::read_dir(directory.path()).expect("list").count(),
+        2,
+        "a failed conversion leaves nothing behind"
+    );
 }

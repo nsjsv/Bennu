@@ -10,6 +10,8 @@ mod bottom_bar;
 mod checksum;
 mod columns;
 mod convert;
+mod convert_advanced;
+mod convert_presets;
 mod convert_video;
 mod dialogs;
 mod dock;

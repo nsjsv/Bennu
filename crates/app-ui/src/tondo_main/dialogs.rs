@@ -151,7 +151,7 @@ fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
         return Some((
             convert::convert(shell, state),
             convert::WIDTH,
-            Message::DismissFloating,
+            convert::dismissal(state),
         ));
     }
     if let Some(state) = &browser.checksum {

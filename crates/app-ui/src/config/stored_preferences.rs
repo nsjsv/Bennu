@@ -227,6 +227,9 @@ pub(crate) struct StoredUserPreferences {
     /// 转换对话框记住的设置;None = 旧数据或从没转换过。
     #[serde(default)]
     pub convert_defaults: Option<super::convert_defaults::StoredConvertDefaults>,
+    /// 转换对话框里用户存的预设。
+    #[serde(default)]
+    pub convert_presets: Vec<super::convert_defaults::StoredConvertPreset>,
     /// 超级输入框执行过的输入，带模式前缀，最新的在前。
     #[serde(default)]
     pub super_box_history: Vec<String>,
@@ -368,6 +371,7 @@ impl Default for StoredUserPreferences {
             transfer_accept_mode: default_transfer_accept_mode(),
             transfer_receive_pin: None,
             convert_defaults: None,
+            convert_presets: Vec::new(),
             super_box_history: Vec::new(),
             super_box_mode: None,
             super_box_found_in_columns: None,

@@ -21,10 +21,14 @@ mod scripted_pacer;
 mod symbolic_links;
 pub use convert::{
     available_conversion_encoders, convert_file_with_controls, copy_without_photo_location,
-    image_long_edge, locate_media_tool, media_duration, AudioChannelSpec, AudioTargetFormat,
-    ConversionEncoderAvailability, ConversionQualityPreset, ConversionRequest, ConversionTarget,
-    ConvertedFile, ImageTargetFormat, MediaEdits, OutputLocation, PhotoLocationCopy, PhotoMetadata,
-    QualitySpec, ResizeSpec, TrimRange, VideoRotation, VideoSound, VideoTargetFormat,
+    image_long_edge, locate_media_tool, media_facts, preview_conversion, AudioChannelSpec,
+    AudioEncoder, AudioTargetFormat, Carry, ChromaSampling, ColorRange, ColorSpace,
+    ConversionEncoderAvailability, ConversionPreview, ConversionQualityPreset, ConversionRequest,
+    ConversionTarget, ConvertedFile, Crop, Deinterlace, Dimensions, EncodeTuning, ExtraArgs,
+    ExtraArgsError, FastStart, FilterStrength, Flip, FrameHandling, ImageCompression,
+    ImageTargetFormat, JpegScan, Loudness, MediaEdits, MediaFacts, OutputLocation, Passes, PhotoLocationCopy,
+    PhotoMetadata, QualitySpec, RateControl, ResizeSpec, Scaler, ToneMap, TrackChoice, TrimRange,
+    VideoEncoder, VideoEncoderTraits, VideoRotation, VideoSound, VideoTargetFormat,
 };
 mod rename_noreplace;
 pub(crate) use entry_moves::{move_without_replacing, SystemEntryFilesystem};

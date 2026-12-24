@@ -51,9 +51,9 @@ fn current_uid() -> Option<u32> {
 
 /// UDisks-side counterpart of GVfs' `should_include_volume()` (issue #1):
 /// mounted devices only surface when a mount point sits in a user-visible
-/// location, so snap loops under `/snap/...` and mounts under `/mnt`, `/srv`
-/// or a separate `/home` stay out of the sidebar unless their fstab row asks
-/// for them with `x-gvfs-show` (issue #29).
+/// location, so snap loops under `/snap/...` and a separate `/home` stay out
+/// of the sidebar unless their fstab row asks for them with `x-gvfs-show`
+/// (issue #29).
 pub(super) fn udisks_device_is_visible(
     facts: &UdisksVisibilityFacts,
     user: &DesktopUserContext,
@@ -71,6 +71,15 @@ pub(super) fn udisks_device_is_visible(
         {
             return false;
         }
+    }
+    // 系统盘别的子卷常另外挂在 /mnt 下面，那还是系统盘，不能让人从侧栏卸载；fstab 里写明要显示的照听。
+    if facts.mount_points.iter().any(|path| path == Path::new("/"))
+        && !facts
+            .fstab_entries
+            .iter()
+            .any(|entry| entry.visibility_override == Some(true))
+    {
+        return false;
     }
     if facts.mount_points.is_empty() {
         if let Some(visible) = facts.crypttab_visibility {
@@ -103,7 +112,8 @@ fn fstab_entry_is_visible(entry: &UdisksFstabEntry, user: &DesktopUserContext) -
 
 /// GVfs `should_include()`: everything outside the user's own locations is
 /// hidden by default, with `$HOME`, `/media/<direct child>` and
-/// `/run/media/$USER/...` as the allowlist.
+/// `/run/media/$USER/...` as the allowlist. `/mnt/...` and `/srv/...` are
+/// allowed on top of that: data disks are commonly mounted there by hand.
 pub(super) fn mount_point_is_user_visible(path: &Path, user: &DesktopUserContext) -> bool {
     let path = path.as_os_str().as_bytes();
     if mount_path_is_system_internal(path) {
@@ -112,6 +122,9 @@ pub(super) fn mount_point_is_user_visible(path: &Path, user: &DesktopUserContext
     // Mounts inside a dot directory were hidden on purpose.
     if path.windows(2).any(|window| window == b"/.") {
         return false;
+    }
+    if path.starts_with(b"/mnt/") || path.starts_with(b"/srv/") {
+        return true;
     }
     let home = user.home_dir.as_os_str().as_bytes();
     if !home.is_empty() && path.starts_with(home) && path.get(home.len()) == Some(&b'/') {
@@ -273,8 +286,8 @@ mod tests {
             "/boot",
             "/home",
             "/var/log",
-            "/mnt/data",
-            "/srv/backup",
+            "/var/lib/docker",
+            "/opt/data",
         ] {
             let facts = mounted_facts(&[path], None);
             assert!(
@@ -282,6 +295,26 @@ mod tests {
                 "{path} must stay hidden"
             );
         }
+    }
+
+    #[test]
+    fn data_disks_under_mnt_and_srv_are_listed() {
+        for path in ["/mnt/data", "/mnt/disks/first", "/srv/backup"] {
+            let facts = mounted_facts(&[path], None);
+            assert!(udisks_device_is_visible(&facts, &user()), "{path}");
+        }
+    }
+
+    #[test]
+    fn system_disk_stays_hidden_when_a_subvolume_is_mounted_under_mnt() {
+        let facts = mounted_facts(&["/", "/mnt/btrfs-top"], None);
+        let shown_in_fstab = UdisksVisibilityFacts {
+            fstab_entries: vec![fstab_entry("/", Some(true))],
+            ..mounted_facts(&["/", "/mnt/btrfs-top"], None)
+        };
+
+        assert!(!udisks_device_is_visible(&facts, &user()));
+        assert!(udisks_device_is_visible(&shown_in_fstab, &user()));
     }
 
     #[test]
@@ -351,7 +384,7 @@ mod tests {
         let shown = UdisksVisibilityFacts {
             crypttab_visibility: Some(true),
             ..unmounted_facts(vec![UdisksFstabEntry {
-                dir: PathBuf::from("/srv/data"),
+                dir: PathBuf::from("/opt/data"),
                 visibility_override: None,
             }])
         };
@@ -364,7 +397,7 @@ mod tests {
     fn crypttab_options_do_not_override_where_the_volume_is_mounted() {
         let facts = UdisksVisibilityFacts {
             crypttab_visibility: Some(true),
-            ..mounted_facts(&["/srv/data"], None)
+            ..mounted_facts(&["/opt/data"], None)
         };
 
         assert!(!udisks_device_is_visible(&facts, &user()));
@@ -380,13 +413,13 @@ mod tests {
     #[test]
     fn unmounted_volume_with_system_fstab_entry_is_hidden() {
         let hidden = unmounted_facts(vec![fstab_entry("/boot", None)]);
-        let hidden_in_mnt = unmounted_facts(vec![fstab_entry("/mnt/backup-disk", None)]);
+        let shown_in_mnt = unmounted_facts(vec![fstab_entry("/mnt/backup-disk", None)]);
         let shown = unmounted_facts(vec![fstab_entry("/media/backup-disk", None)]);
         let forced_show = unmounted_facts(vec![fstab_entry("/var/backups", Some(true))]);
         let forced_hide = unmounted_facts(vec![fstab_entry("/media/usb0", Some(false))]);
 
         assert!(!udisks_device_is_visible(&hidden, &user()));
-        assert!(!udisks_device_is_visible(&hidden_in_mnt, &user()));
+        assert!(udisks_device_is_visible(&shown_in_mnt, &user()));
         assert!(udisks_device_is_visible(&shown, &user()));
         assert!(udisks_device_is_visible(&forced_show, &user()));
         assert!(!udisks_device_is_visible(&forced_hide, &user()));
@@ -395,8 +428,10 @@ mod tests {
     #[test]
     fn fstab_options_judge_a_place_the_same_mounted_or_not() {
         for (dir, visibility_override, expected) in [
-            ("/mnt/06E4A61CE4A60DCD", Some(true), true),
-            ("/mnt/06E4A61CE4A60DCD", None, false),
+            ("/opt/data", Some(true), true),
+            ("/opt/data", None, false),
+            ("/mnt/06E4A61CE4A60DCD", Some(false), false),
+            ("/mnt/06E4A61CE4A60DCD", None, true),
             ("/media/usb0", Some(false), false),
             ("/media/usb0", None, true),
         ] {
@@ -423,7 +458,7 @@ mod tests {
     fn fstab_options_do_not_follow_a_volume_mounted_elsewhere() {
         let shown_in_fstab = UdisksVisibilityFacts {
             fstab_entries: vec![fstab_entry("/mnt/data", Some(true))],
-            ..mounted_facts(&["/srv/data"], None)
+            ..mounted_facts(&["/opt/data"], None)
         };
         let hidden_in_fstab = UdisksVisibilityFacts {
             fstab_entries: vec![fstab_entry("/mnt/data", Some(false))],

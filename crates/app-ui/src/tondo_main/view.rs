@@ -5,8 +5,8 @@ use std::time::Duration;
 use bennu_theme::window_controls::WindowControlSide;
 use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
-    column, come_and_go, container, drag_window, fill, gestures, layers, scroll, space, split,
-    stretch, swap, toast, unfold, Align, Axis, Corner, Edges, Element, Stretch, Tone, Wheel,
+    column, come_and_go, container, drag_window, fill, gestures, landing_area, layers, scroll,
+    space, split, stretch, swap, toast, unfold, Align, Axis, Edges, Element, Stretch, Wheel,
     CONTROL_HEIGHT,
 };
 
@@ -41,33 +41,15 @@ pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     }
     // 对话框、出错的提示不占地方，盖在上面。
     let window = column![dialogs::dialogs(shell), error_notice(shell), body(shell)];
-    // 落点那一层一直在（没有时是空的）：有没有它窗口的树都一样，拖着标签的那一块不被换掉，不丢正抓着的指针。
-    let target = split_target(shell).unwrap_or_else(|| space(0, 0).into());
+    // 拉着标签时，松手会分到的那一边：状态机按窗口里的位置算好。
+    let landing = shell.browser.pulled_tab_landing();
+    let landing = landing.map(|area| (area.x, area.y, area.width, area.height));
     layers(vec![
         window.into(),
-        target,
+        landing_area(landing).into(),
         toolbar_editing::drag_ghost(shell),
     ])
     .into()
-}
-
-/// 拉着标签时，松手会分到的那一边：状态机按窗口里的位置算好，这里压暗、描一圈强调色。
-fn split_target(shell: &MainShell) -> Option<Element<MainShell>> {
-    let bounds = shell.browser.pulled_tab_landing()?;
-    let target = container(space(bounds.width, bounds.height))
-        // 透出底下的内容，看得见分到哪。
-        .background(Tone::Scrim)
-        .border(Tone::Accent, 2.0)
-        .corner(Corner::Panel);
-    Some(
-        container(target)
-            .padding(Edges {
-                left: bounds.x,
-                top: bounds.y,
-                ..Edges::ZERO
-            })
-            .into(),
-    )
 }
 
 /// 侧栏收着时滑到窗口左边外面，顶上那一条（窗口按钮、设置）留在原处，工具栏给它让出地方。

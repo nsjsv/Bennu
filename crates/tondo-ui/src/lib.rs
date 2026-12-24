@@ -51,6 +51,7 @@ mod widgets {
     pub mod item;
     pub(crate) mod jelly;
     pub mod key_capture;
+    pub mod landing_area;
     pub mod layout;
     pub mod lazy;
     pub mod list;
@@ -67,6 +68,7 @@ mod widgets {
     pub mod pointer;
     pub mod popover;
     pub(crate) mod press;
+    pub(crate) mod pulled_tab;
     pub mod reorder;
     pub mod reorder_bar;
     pub mod reorder_row;
@@ -154,6 +156,7 @@ pub use widgets::hover_overlay::{hover_overlay, HoverOverlay, HOVER_OVERLAY_IDLE
 pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};
+pub use widgets::landing_area::{landing_area, LandingArea};
 pub use widgets::layout::{
     column, container, layers, masonry, row, rule, space, Container, Masonry, Rule, Space, Stack,
 };
@@ -175,7 +178,7 @@ pub use widgets::faded::{faded, Faded};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::reorder::{reorder, Reorder};
 pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
-pub use widgets::reorder_row::{reorder_row, Pull, ReorderRow};
+pub use widgets::reorder_row::{reorder_row, Landing, Pull, ReorderRow};
 pub use widgets::reveal::{reveal, Reveal};
 pub use widgets::ring::{progress_ring, ProgressRing};
 pub use widgets::scroll::{scroll, Scroll};

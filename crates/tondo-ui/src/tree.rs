@@ -490,6 +490,7 @@ impl<S: 'static> Tree<S> {
                 Layer::Menu(_)
                 | Layer::Tip
                 | Layer::Above { .. }
+                | Layer::Carried { .. }
                 | Layer::Notice
                 | Layer::Dialog { .. } => 0.0,
             };
@@ -630,7 +631,12 @@ impl<S: 'static> Tree<S> {
                 || self.surface(*float) != Surface::Window
                 || matches!(
                     self.layer(*float),
-                    Some(Layer::Tip | Layer::Above { .. } | Layer::Dialog { modal: false })
+                    Some(
+                        Layer::Tip
+                            | Layer::Above { .. }
+                            | Layer::Carried { .. }
+                            | Layer::Dialog { modal: false }
+                    )
                 )
             {
                 continue;

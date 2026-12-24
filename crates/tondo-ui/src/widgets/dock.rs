@@ -1,6 +1,6 @@
 //! 停靠栏（窗口右边一列面板）：从上到下几格，格间的缝上下拖改两格的高；一格里一个或几个面板，几个时头上一排
 //! 等宽的标签，点了换过去。能改布局时（[`Dock::on_move`]）按住面板的头拖到别的格中间是叠进去，拖到一格的上下
-//! 四分之一是在那里另起一格；拖着时落点那一格亮起来，或者缝上亮一道线。只有一个面板的格子在能改布局、能关
+//! 四分之一是在那里另起一格；拖着时落点那一格亮起来，或者缝上亮一道线（[`super::landing_area`]）。只有一个面板的格子在能改布局、能关
 //! 面板时才有头（名字、拖的地方、×），不能时直接是内容。
 //!
 //! 各格多高：先各给头加最小内容那么高，剩下的按份额分；栏矮得连最小的都放不下时平分。拖缝报的是上面那格在
@@ -15,7 +15,7 @@ use tondo::{Axis, Painter, PointerButton, Rect};
 use super::chosen_block::BlockCard;
 use super::dock_cell::{head_rects, DockCell, DockTab, Look, HEADER};
 use super::dock_cells::{Cell, Cells, Placed, Room};
-use super::list::glow::paint_drop_target;
+use super::landing_area::{landing_mark, LandingGlide};
 use super::reorder::DRAG_THRESHOLD;
 use super::sliding::{sliding, Shows};
 use super::split::{grip, grip_thickness, ResizeAction};
@@ -84,6 +84,8 @@ pub struct Dock<S: 'static, T: 'static> {
     grab: Option<Grab<T>>,
     /// 拖着时的落点：放下去布局会变的那些（[`Dock::on_move`] 的 `moves`）。
     drop: Option<DockDrop>,
+    /// 落点亮着的那一块。
+    landing: LandingGlide,
 }
 
 /// 停靠栏，`T` 是应用认面板的值。默认占满给它的地方，`.cell(…)` 从上往下加格子。
@@ -103,6 +105,7 @@ pub fn dock<S: 'static, T: Copy + PartialEq + Hash + 'static>() -> Dock<S, T> {
         heads: Vec::new(),
         grab: None,
         drop: None,
+        landing: LandingGlide::new(),
     }
 }
 
@@ -259,15 +262,6 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
         )
     }
 
-    /// 落点亮成什么样。
-    fn hint_look(&self) -> DropHint {
-        match self.drop {
-            None => DropHint::Hidden,
-            Some(DockDrop::Join(_)) => DropHint::Cell,
-            Some(DockDrop::Gap(_)) => DropHint::Line,
-        }
-    }
-
     /// 落点亮在哪（物理像素，离栏的左上角多远）：叠进去是那一格往里缩一点，另起一格是缝上的一道线。
     fn drop_hint(&self, drop: DockDrop, width: f32) -> Rect {
         let (scale, seam) = (self.scale, seam_px(self.scale));
@@ -368,8 +362,7 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
                 false => grip(Axis::Vertical, (0.0, 0.0), (0.0, 0.0), 0.0, None, None),
             });
         }
-        // 拖着时来了新描述（后台任务的进度）：落点照样亮着。
-        children.push(Element::new(self.hint_look()));
+        children.push(landing_mark());
         Children::New(children)
     }
 
@@ -433,16 +426,12 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
             cx.measure(node, Constraints::tight(width, thickness));
             cx.place(node, 0.0, (below - seam / 2.0 - thickness / 2.0).round());
         }
-        let rect = match self.drop {
-            Some(drop) => self.drop_hint(drop, width),
-            None => Rect::new(0, 0, 0, 0),
-        };
-        let node = cx.update_child(hint[0], Element::new(self.hint_look()));
-        cx.measure(
-            node,
-            Constraints::tight(rect.width as f32, rect.height as f32),
-        );
-        cx.place(node, rect.x as f32, rect.y as f32);
+        let landing = self.drop.map(|drop| self.drop_hint(drop, width));
+        self.landing.aim(landing, scale);
+        self.landing.show(cx, hint[0]);
+        if !self.landing.is_settled() {
+            cx.animate();
+        }
         own
     }
 
@@ -524,14 +513,19 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
+        let gliding = match self.landing.step(seconds) {
+            true => Change::LAYOUT,
+            false => Change::NONE,
+        };
+        let landed = self.landing.is_settled();
         let stands = self.stands_mut();
         let change = match stands.step(seconds) {
             true => Change::LAYOUT | Change::PAINT,
             false => Change::NONE,
         };
         Animation {
-            change,
-            running: !stands.is_settled(),
+            change: change | gliding,
+            running: !stands.is_settled() || !landed,
             ..Animation::IDLE
         }
     }
@@ -552,40 +546,4 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Dock<S, T> {
 /// 格间的线多粗（物理像素）：再小的缩放也有一像素。
 fn seam_px(scale: f32) -> f32 {
     (SEAM * scale).round().max(1.0)
-}
-
-/// 拖着时落点亮在哪：叠进去的那一格是强调色的淡底加一圈边，另起一格是缝上一道强调色的线。
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum DropHint {
-    /// 不在拖，或者拖到的地方放下去布局不变：排成空的一块。
-    Hidden,
-    Cell,
-    Line,
-}
-
-impl<S: 'static> Widget<S> for DropHint {
-    fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: DropHint = newer(newer_widget);
-        let change = Change::paint_if(self, &incoming);
-        *self = incoming;
-        change
-    }
-
-    fn layout(&mut self, _cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        constraints.max
-    }
-
-    fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let bounds = cx.bounds;
-        match self {
-            DropHint::Hidden => {}
-            DropHint::Cell => {
-                paint_drop_target(painter, cx, bounds, cx.px(cx.theme.radius.panel), 1.0);
-            }
-            DropHint::Line => {
-                let radius = bounds.height as f32 / 2.0;
-                painter.fill_rounded_rect(bounds, radius, cx.theme.palette.accent);
-            }
-        }
-    }
 }

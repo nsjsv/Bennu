@@ -5,6 +5,7 @@
 use tondo::{InputEvent, PointerButton, Rect};
 
 use super::harness::Harness;
+use crate::widgets::landing_area::LandingMark;
 use crate::{container, dock, fill, space, App, DockDrop, Element, Tone, WindowId};
 
 const WIDTH: u32 = 300;
@@ -118,6 +119,13 @@ fn release(harness: &mut Harness<Panels>, x: f64, y: f64) {
     harness.settle();
 }
 
+/// 亮着的落点在哪。
+fn landing(harness: &Harness<Panels>) -> Rect {
+    let tree = harness.tree();
+    let mark = tree.collect(|widget| widget.as_any().is::<LandingMark>())[0];
+    tree.bounds(mark)
+}
+
 #[test]
 fn cells_take_their_least_height_and_share_the_rest_by_portion() {
     let mut harness = panels(&[&["上"], &["下"]], false, 600);
@@ -188,24 +196,43 @@ fn a_panel_dragged_onto_a_cells_middle_joins_it_and_onto_its_edge_opens_a_new_ce
     let mut harness = panels(&[&["一"], &["二"], &["三"]], true, 600);
     press(&mut harness, 50.0, 16.0);
     drag(&mut harness, 150.0, 300.0);
-    assert_eq!(
-        harness.bounds_at(150.0, 300.0),
-        Rect::new(3, 203, 294, 194),
-        "叠进去的那一格亮起来"
-    );
+    let joining = Rect::new(3, 203, 294, 194);
+    assert_eq!(landing(&harness), joining, "叠进去的那一格亮起来");
     release(&mut harness, 150.0, 300.0);
     assert_eq!(harness.runtime.app().moved, vec![("一", DockDrop::Join(1))]);
 
     press(&mut harness, 50.0, 417.0);
     // 第二格的上四分之一：落在第一、二格之间，缝上一道线。
     drag(&mut harness, 150.0, 230.0);
-    assert_eq!(harness.bounds_at(150.0, 200.0), Rect::new(8, 199, 284, 2));
+    assert_eq!(landing(&harness), Rect::new(8, 199, 284, 2));
     release(&mut harness, 150.0, 230.0);
     assert_eq!(
         harness.runtime.app().moved,
         vec![("一", DockDrop::Join(1)), ("三", DockDrop::Gap(1))]
     );
     assert!(harness.runtime.app().selected.is_empty(), "拖了不算点");
+}
+
+/// 落点从一格挪到缝上：亮着的那块滑过去、收成一道线，不一下子换过去。
+#[test]
+fn the_lit_landing_glides_to_the_next_one() {
+    let mut harness = panels(&[&["一"], &["二"], &["三"]], true, 600);
+    press(&mut harness, 50.0, 16.0);
+    drag(&mut harness, 150.0, 300.0);
+    let from = landing(&harness);
+    harness.send(InputEvent::PointerMoved { x: 150.0, y: 580.0 });
+    let mut heights = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        heights.push(landing(&harness).height);
+    }
+    assert!(
+        heights
+            .iter()
+            .any(|height| *height > 2 && *height < from.height),
+        "{heights:?}"
+    );
+    assert_eq!(landing(&harness), Rect::new(8, 598, 284, 2));
 }
 
 #[test]

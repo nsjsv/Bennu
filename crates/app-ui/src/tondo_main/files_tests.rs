@@ -10,7 +10,7 @@ use tondo::{
     Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
     PointerButton, ScrollDelta, Size,
 };
-use tondo_ui::{List, Runtime, TextInput, MAIN_WINDOW};
+use tondo_ui::{List, ReorderRow, Runtime, TextInput, MAIN_WINDOW};
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
@@ -248,6 +248,42 @@ fn the_space_beside_the_columns_belongs_to_the_last_one() {
     let search = window.browser().open_search().expect("筛选条出来了");
     let at_folder = LastSearchScope::Directory(folder.path().to_path_buf());
     assert_eq!(search.root.last_search_scope(), at_folder);
+}
+
+/// 从标签条拉下来的标签跟着指针走；停在右边松手，那一边开出它来，原来的窗格剩下一个标签、标签条收起来。
+#[test]
+fn a_tab_pulled_to_the_side_splits_the_window_there() {
+    let mut window = Window::showing(BrowserViewMode::List, vec![entry("a.txt", FileKind::File)]);
+    window.change(|shell| {
+        let other = BrowserTab::directory(7, PathBuf::from("/files"));
+        shell.browser.pane_mut().tabs.push(other);
+    });
+    let strips = |window: &Window| {
+        window
+            .runtime
+            .bounds_of::<ReorderRow<MainShell>>(MAIN_WINDOW)
+    };
+    let strip = strips(&window)[0];
+    let (x, y) = (
+        f64::from(strip.x + 40),
+        f64::from(strip.y + strip.height / 2),
+    );
+    let side = (f64::from(SIZE.width - 60), f64::from(SIZE.height / 2));
+    window.send(InputEvent::PointerMoved { x, y });
+    let button = PointerButton::Primary;
+    window.send(InputEvent::PointerPressed { x, y, button });
+    window.send(InputEvent::PointerMoved {
+        x: side.0,
+        y: side.1,
+    });
+    assert!(window.browser().pulled_tab_landing().is_some(), "亮着右边");
+    window.send(InputEvent::PointerReleased {
+        x: side.0,
+        y: side.1,
+        button,
+    });
+    assert_eq!(window.browser().panes.len(), 2);
+    assert!(strips(&window).is_empty(), "两个窗格各剩一个标签");
 }
 
 /// 大图往下滚：状态机知道现在看得见的是后面那些，缩略图按它们读。

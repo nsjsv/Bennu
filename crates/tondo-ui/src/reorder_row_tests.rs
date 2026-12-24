@@ -1,12 +1,13 @@
 //! 能拖着换顺序的一排（标签条）：按下就选上、拖开才算、报从第几挪到第几、中键单独报、里面的关闭按钮照常点、
 //! 占满的平分剩下的宽。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{InputEvent, PointerButton};
+use tondo::{InputEvent, PointerButton, Rect};
 
 use super::harness::Harness;
+use crate::widgets::pulled_tab::PulledTab;
 use crate::{
-    container, fill, icon_button, reorder_row, row, text, App, Element, Icon, IconButton, Pull,
-    WindowId, MAIN_WINDOW,
+    column, container, fill, icon_button, reorder_row, row, text, App, Element, Icon, IconButton,
+    Landing, Pull, WindowId, MAIN_WINDOW,
 };
 
 /// 每个多宽、间隔（逻辑像素，测试窗口缩放是 1）；占满时四个平分 `WIDTH`。
@@ -28,6 +29,16 @@ struct Tabs {
     closed: Vec<usize>,
     moves: Vec<(usize, usize)>,
     pulls: Vec<(usize, Pull)>,
+    /// 拉出去的松手有没有地方收。
+    taken: bool,
+}
+
+/// 一个标签的样子：名字、关闭按钮。
+fn face(name: &'static str) -> Element<Tabs> {
+    let close = icon_button(Icon::Close).on_press(|app: &mut Tabs| app.closed.push(99));
+    row![container(text(name)).width(fill()), close]
+        .height(30.0)
+        .into()
 }
 
 impl App for Tabs {
@@ -36,16 +47,14 @@ impl App for Tabs {
             .names
             .iter()
             .map(|name| {
-                let close = icon_button(Icon::Close).on_press(|app: &mut Tabs| app.closed.push(99));
-                let label = row![container(text(*name)).width(fill()), close].height(30.0);
                 let tab = match self.filled {
-                    true => container(label).width(fill()),
-                    false => container(label).width(TAB as f32),
+                    true => container(face(name)).width(fill()),
+                    false => container(face(name)).width(TAB as f32),
                 };
                 Element::from(tab).key(*name)
             })
             .collect();
-        reorder_row(tabs)
+        let tabs = reorder_row(tabs)
             .gap(GAP as f32)
             .least(self.least)
             .selected(self.current)
@@ -59,8 +68,22 @@ impl App for Tabs {
                 app.names.insert(to, name);
                 app.moves.push((from, to));
             })
-            .on_pull(|app: &mut Tabs, index, pull| app.pulls.push((index, pull)))
-            .into()
+            .on_pull(
+                |app: &Tabs, index| face(app.names[index]),
+                |app: &mut Tabs, index, pull| {
+                    app.pulls.push((index, pull));
+                    match app.taken {
+                        true => {
+                            if pull == Pull::Dropped {
+                                app.names.remove(index);
+                            }
+                            Landing::Taken
+                        }
+                        false => Landing::Refused,
+                    }
+                },
+            );
+        column![tabs].width(fill()).into()
     }
 }
 
@@ -226,7 +249,7 @@ fn a_tab_pulled_off_the_row_reports_where_it_is_and_keeps_the_order() {
         harness.settle();
     };
     // 横着挪、手歪一点都还是排顺序。
-    move_to(left_half(1), 110.0);
+    move_to(left_half(1), 44.0);
     move_to(200.0, 130.0);
     move_to(left_half(0), Y);
     move_to(210.0, 140.0);
@@ -316,4 +339,114 @@ fn the_block_under_the_chosen_tab_slides_to_the_next_one() {
         "{lefts:?}"
     );
     assert_eq!(left_edge(&harness), start(2));
+}
+
+/// 飞着的那个画在哪（窗口坐标）；没有拉出去的是 `None`。
+fn flying(harness: &Harness<Tabs>) -> Option<Rect> {
+    let tree = harness.tree();
+    let found = tree.collect(|widget| widget.as_any().is::<PulledTab<Tabs>>());
+    found.first().map(|id| tree.bounds(*id))
+}
+
+/// 每一帧飞着的那个画在哪，一直到停。
+fn flight(harness: &mut Harness<Tabs>) -> Vec<Option<Rect>> {
+    let mut path = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        path.push(flying(harness));
+    }
+    path
+}
+
+/// 一路上哪一帧都没有一下子跳出去一大截。
+fn assert_glides(path: &[Option<Rect>]) {
+    let steps = path
+        .windows(2)
+        .filter_map(|pair| Some((pair[0]?, pair[1]?)));
+    for (before, after) in steps {
+        let jump = (after.x - before.x).abs().max((after.y - before.y).abs());
+        assert!(jump <= 30, "{before:?} → {after:?}");
+    }
+}
+
+/// 往下拉出去的离开原位跟着指针走；松手没地方收它，它飞回去，停稳时原位上又是它。
+#[test]
+fn a_pulled_tab_follows_the_pointer_and_flies_back_home() {
+    let mut harness = tabs(&["一", "二"], true);
+    let before = harness.pixel(100, Y as i32);
+    let resting: Vec<_> = (0..200).map(|x| harness.pixel(x, Y as i32)).collect();
+    press(&mut harness, 90.0, PointerButton::Primary);
+    harness.settle();
+    let away = |x, y| InputEvent::PointerMoved { x, y };
+    harness.send(away(120.0, 70.0));
+    harness.frame();
+    let start = flying(&harness).expect("拉出去了");
+    assert!(start.y < 20, "从原来的地方出发：{start:?}");
+    assert_glides(&flight(&mut harness));
+    let carried = flying(&harness).expect("还拉着");
+    assert!(carried.contains(120.0, 70.0), "在指针底下：{carried:?}");
+    assert_eq!(carried.y + carried.height / 2, 70);
+
+    // 再挪，它一直贴着指针。
+    harness.send(away(220.0, 75.0));
+    harness.frame();
+    assert_eq!(flying(&harness).map(|drawn| drawn.x), Some(carried.x + 100));
+
+    harness.send(InputEvent::PointerReleased {
+        x: 220.0,
+        y: 75.0,
+        button: PointerButton::Primary,
+    });
+    let path = flight(&mut harness);
+    assert_glides(&path);
+    let landed = path.iter().flatten().last().expect("飞了一会儿");
+    assert!(
+        (landed.x, landed.y) == (0, 0),
+        "到了原位才换回来：{landed:?}"
+    );
+    assert_eq!(flying(&harness), None);
+    harness.send(away(300.0, 90.0));
+    harness.settle();
+    let after: Vec<_> = (0..200).map(|x| harness.pixel(x, Y as i32)).collect();
+    assert_eq!(harness.pixel(100, Y as i32), before);
+    assert_eq!(after, resting, "和拉出去之前一样");
+}
+
+/// 拉出去又拉回这一排：滑回指针底下接着排顺序。
+#[test]
+fn a_tab_pulled_back_goes_on_reordering_from_where_it_was() {
+    let mut harness = tabs(&["一", "二", "三"], false);
+    press(&mut harness, left_half(0), PointerButton::Primary);
+    harness.send(InputEvent::PointerMoved { x: 40.0, y: 70.0 });
+    harness.settle();
+    harness.send(InputEvent::PointerMoved {
+        x: left_half(1) + 20.0,
+        y: Y,
+    });
+    assert_glides(&flight(&mut harness));
+    assert_eq!(flying(&harness), None, "回到了这一排里");
+    release(&mut harness, left_half(1) + 20.0, PointerButton::Primary);
+    assert_eq!(harness.runtime.app().moves, [(0, 1)]);
+    assert_eq!(harness.runtime.app().names, ["二", "一", "三"]);
+}
+
+/// 松手有地方收它：不飞回来，就地淡掉，原位收拢时也不再露出来。
+#[test]
+fn a_tab_taken_elsewhere_fades_where_it_was_dropped() {
+    let mut harness = tabs(&["一", "二", "三"], false);
+    harness.change(|app| app.taken = true);
+    harness.settle();
+    press(&mut harness, left_half(0), PointerButton::Primary);
+    harness.send(InputEvent::PointerMoved { x: 200.0, y: 70.0 });
+    harness.settle();
+    let carried = flying(&harness).expect("拉着");
+    harness.send(InputEvent::PointerReleased {
+        x: 200.0,
+        y: 70.0,
+        button: PointerButton::Primary,
+    });
+    let path = flight(&mut harness);
+    assert!(path.iter().flatten().all(|drawn| *drawn == carried));
+    assert_eq!(flying(&harness), None);
+    assert_eq!(harness.runtime.app().names, ["二", "三"]);
 }

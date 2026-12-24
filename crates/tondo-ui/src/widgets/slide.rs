@@ -27,8 +27,17 @@ struct Grab {
     /// 按下时、现在指针在哪。
     from: f64,
     at: f64,
-    /// 挪开过手抖的距离，在拖了。
-    dragging: bool,
+    stage: Stage,
+}
+
+/// 按住以后走到了哪一步。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// 还没挪过手抖的距离。
+    Pressed,
+    Dragging,
+    /// 指针不沿着这一排走了：它回自己的位置上，别的不让位。
+    Held,
 }
 
 /// 按住的松开了。
@@ -104,11 +113,11 @@ impl Slide {
 
     /// 第 `index` 个画在哪。
     pub(super) fn drawn(&self, index: usize) -> f32 {
-        let offset = match self.dragging() {
+        let dragged = match self.dragging() {
             Some(grab) if grab.index == index => self.dragged_offset(&grab),
-            _ => self.shifts[index].value() as f32,
+            _ => 0.0,
         };
-        self.slots[index].0 + offset
+        self.slots[index].0 + dragged + self.shifts[index].value() as f32
     }
 
     /// 画着的地方盖着 `at` 的是第几个。
@@ -148,7 +157,7 @@ impl Slide {
             index,
             from: at,
             at,
-            dragging: false,
+            stage: Stage::Pressed,
         });
     }
 
@@ -157,39 +166,59 @@ impl Slide {
         self.grab.map(|grab| grab.index)
     }
 
-    /// 按着的时候指针挪到了 `at`，返回要不要重排；没按着时没有。
+    /// 按着的时候指针挪到了 `at`，返回要不要重排；没按着时没有。停着的（[`Self::hold_back`]）接着拖，从现在画的地方
+    /// 滑到指针底下。
     pub(super) fn drag(&mut self, at: f64, scale: f32) -> Option<Change> {
         let grab = self.grab.as_mut()?;
         grab.at = at;
-        grab.dragging |= (at - grab.from).abs() >= DRAG_THRESHOLD * f64::from(scale);
-        Some(match grab.dragging {
-            true => Change::LAYOUT,
-            false => Change::NONE,
-        })
+        let moved = (at - grab.from).abs() >= DRAG_THRESHOLD * f64::from(scale);
+        match grab.stage {
+            Stage::Pressed if !moved => return Some(Change::NONE),
+            Stage::Pressed | Stage::Dragging => grab.stage = Stage::Dragging,
+            Stage::Held => {
+                grab.stage = Stage::Dragging;
+                let grab = *grab;
+                let behind = self.shifts[grab.index].value() as f32;
+                self.shifts[grab.index] = sliding_from(behind - self.dragged_offset(&grab));
+            }
+        }
+        Some(Change::LAYOUT)
     }
 
-    /// 还按着，但指针不沿着这一排走了：它停在自己的位置上，松手不换顺序。
+    /// 还按着，但指针不沿着这一排走了：它滑回自己的位置，别的也都回来，松手不换顺序。
     pub(super) fn hold_back(&mut self) -> Option<Change> {
-        let grab = self.grab.as_mut()?;
-        grab.at = grab.from;
-        grab.dragging = true;
+        let grab = self.grab?;
+        if grab.stage != Stage::Held {
+            let left = self.drawn(grab.index) - self.slots[grab.index].0;
+            self.shifts[grab.index] = sliding_from(left);
+            for shift in &mut self.shifts {
+                shift.set_target(0.0);
+            }
+            self.grab = Some(Grab {
+                stage: Stage::Held,
+                ..grab
+            });
+        }
         Some(Change::LAYOUT)
     }
 
     /// 松开：本来就没按着时没有。挪了位置时各个的位移已经按新顺序算好，调用方跟着把顺序改掉。
     pub(super) fn release(&mut self) -> Option<Released> {
-        let grab = self.grab.take()?;
-        if !grab.dragging {
-            return Some(Released::Pressed(grab.index));
+        let grab = self.grab?;
+        let left = self.drawn(grab.index) - self.slots[grab.index].0;
+        self.grab = None;
+        match grab.stage {
+            Stage::Pressed => return Some(Released::Pressed(grab.index)),
+            Stage::Held => return Some(Released::Returned),
+            Stage::Dragging => {}
         }
         let to = self.target(&grab);
-        let dragged = self.dragged_offset(&grab);
         self.carried = Some(to);
         if to == grab.index {
-            self.shifts[to] = sliding_from(dragged);
+            self.shifts[to] = sliding_from(left);
             return Some(Released::Returned);
         }
-        self.settle_moved(grab.index, to, dragged);
+        self.settle_moved(grab.index, to, left);
         Some(Released::Moved {
             from: grab.index,
             to,
@@ -215,10 +244,10 @@ impl Slide {
     }
 
     fn dragging(&self) -> Option<Grab> {
-        self.grab.filter(|grab| grab.dragging)
+        self.grab.filter(|grab| grab.stage == Stage::Dragging)
     }
 
-    /// 拖着的离排好的位置多远：跟着指针，出不了这一排。
+    /// 指针把拖着的带离排好的位置多远：出不了这一排。
     fn dragged_offset(&self, grab: &Grab) -> f32 {
         let (start, length) = self.slots[grab.index];
         let end = self
@@ -304,5 +333,25 @@ mod tests {
         assert_eq!(dragged(1, -55.0), moved(1, 0));
         assert_eq!(dragged(0, 45.0), Some(Released::Returned));
         assert_eq!(dragged(0, 55.0), moved(0, 1));
+    }
+
+    /// 指针拉出这一排、又拉回来：它从画着的地方滑回去、滑过来，不跳。
+    #[test]
+    fn being_held_back_and_dragged_on_starts_from_where_it_is_drawn() {
+        let mut slide = Slide::new();
+        slide.lay([100.0, 100.0, 100.0], 0.0);
+        slide.press(0, 50.0);
+        slide.drag(110.0, 1.0);
+        assert_eq!(slide.drawn(0), 60.0);
+        slide.hold_back();
+        assert_eq!(slide.drawn(0), 60.0);
+        for _ in 0..600 {
+            slide.step(1.0 / 60.0);
+        }
+        assert_eq!(slide.drawn(0), 0.0);
+        slide.drag(130.0, 1.0);
+        assert_eq!(slide.drawn(0), 0.0);
+        slide.hold_back();
+        assert_eq!(slide.release(), Some(Released::Returned));
     }
 }

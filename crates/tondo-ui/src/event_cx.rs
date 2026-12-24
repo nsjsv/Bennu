@@ -70,9 +70,9 @@ impl<S: 'static> EventCx<'_, S> {
     }
 
     /// 改应用状态；改完框架会重新生成描述。
-    pub fn update(&mut self, change: impl FnOnce(&mut S)) {
-        change(self.app);
+    pub fn update<T>(&mut self, change: impl FnOnce(&mut S) -> T) -> T {
         self.outcome.app_changed = true;
+        change(self.app)
     }
 
     /// 控件自己的样子变了（状态在控件里，不在应用里）。

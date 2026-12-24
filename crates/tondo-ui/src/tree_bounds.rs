@@ -275,6 +275,9 @@ impl<S: 'static> Tree<S> {
         let window = self.window;
         let (x, y) = match self.layer(id).expect("只摆浮层") {
             Layer::Dialog { .. } => (window.x as f32, window.y as f32),
+            Layer::Carried { left, top } => {
+                return ((anchor.x + left) as f32, (anchor.y + top) as f32);
+            }
             Layer::Notice => (
                 window.x as f32 + (window.width as f32 - size.width) / 2.0,
                 window.bottom() as f32 - 24.0 * scale - size.height,

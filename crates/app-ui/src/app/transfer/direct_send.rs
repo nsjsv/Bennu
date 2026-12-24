@@ -89,8 +89,24 @@ pub(crate) enum DirectSendPhase {
 pub(crate) enum DirectSendFailure {
     Declined,
     TooManyPinAttempts,
+    /// 对方要 PIN 时主窗口已经关了，没处输。
+    PinUnanswered,
     NothingToSend,
     Other(String),
+}
+
+impl DirectSendFailure {
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Declined => tr!("The device declined."),
+            Self::TooManyPinAttempts => tr!(
+                "Too many wrong PINs. The device no longer accepts files from this computer for now."
+            ),
+            Self::PinUnanswered => tr!("This device requires a PIN"),
+            Self::NothingToSend => tr!("Nothing to send. Empty folders cannot be sent."),
+            Self::Other(reason) => reason.clone(),
+        }
+    }
 }
 
 /// 直推结束时的结果：`LocalSendError` 不能 Clone，在命令边界映射成它进消息。
@@ -433,6 +449,9 @@ impl FileBrowser {
             DirectSendOutcome::Failed(DirectSendFailure::TooManyPinAttempts) => {
                 HistoryResult::TooManyPinAttempts
             }
+            DirectSendOutcome::Failed(DirectSendFailure::PinUnanswered) => {
+                HistoryResult::Failed("the device requires a PIN".to_owned())
+            }
             DirectSendOutcome::Failed(DirectSendFailure::NothingToSend) => {
                 HistoryResult::Failed("nothing to send".to_owned())
             }
@@ -528,7 +547,8 @@ impl FileBrowser {
             DirectSendOutcome::Failed(failure) => DirectSendPhase::Failed(failure),
         };
         self.transfer_tasks.mark_changed(id, panel_open);
-        self.record_history(records)
+        let notification = self.notify_send_finished(id);
+        crate::task::Task::batch([self.record_history(records), notification])
     }
 }
 
@@ -650,6 +670,9 @@ fn logged_failure(outcome: &DirectSendOutcome) -> Option<String> {
         }
         DirectSendOutcome::Failed(DirectSendFailure::TooManyPinAttempts) => {
             Some("too many wrong PINs".to_owned())
+        }
+        DirectSendOutcome::Failed(DirectSendFailure::PinUnanswered) => {
+            Some("the device requires a PIN, and the window was closed".to_owned())
         }
         DirectSendOutcome::Failed(DirectSendFailure::NothingToSend) => {
             Some("nothing to send".to_owned())

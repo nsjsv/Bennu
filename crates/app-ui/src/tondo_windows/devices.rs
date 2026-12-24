@@ -6,7 +6,7 @@
 //! 是多选，勾上的头像带强调色的圈。要输 PIN、能取消、失败要看详情的，在格子下面一台一行。
 
 use bennu_theme::icons::IconSymbol;
-use local_send::DeviceInfo;
+use local_send::{DeviceInfo, Verification};
 use tondo_ui::{
     button, column, come_and_go, container, gathering, icon, icon_button, item, layers,
     progress_ring, row, text, tooltip, wrap, Align, Corner, Edges, TextSize, Tone,
@@ -16,11 +16,12 @@ use super::app::{InputField, WindowsApp};
 use super::page::{Item, Note};
 use crate::app::transfer::{
     device_icon, AddressFormMessage, DeviceListOwner, DirectSendFailure, DirectSendPhase,
-    DirectSendState, TransferMessage,
+    DirectSendState, SenderTrust, TransferMessage, VerificationLook,
 };
 use crate::app::FileBrowser;
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;
+use crate::verification_view::verification_view;
 
 const TILE_WIDTH: f32 = 112.0;
 const AVATAR_SIZE: f32 = 56.0;
@@ -100,6 +101,14 @@ struct ActiveSend {
     failures: Vec<String>,
     /// 对方要 PIN：输了一半的。
     pin: Option<String>,
+    /// 能和对方对照时有（等对方接受、发送中）。
+    verification: Option<SendVerification>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum SendVerification {
+    Folded,
+    Shown(Verification, VerificationLook),
 }
 
 impl DevicesSnapshot {
@@ -126,7 +135,7 @@ impl DevicesSnapshot {
             let name = row.favorite.alias.clone();
             tiles.push(match row.target() {
                 Some(target) => {
-                    active.extend(active_send(browser, &name, &target.fingerprint));
+                    active.extend(active_send(browser, &name, &target));
                     device_tile(
                         browser,
                         target,
@@ -153,7 +162,7 @@ impl DevicesSnapshot {
                 true => Star::Favorite(device.clone()),
                 false => Star::Unavailable,
             });
-            active.extend(active_send(browser, &device.alias, &device.fingerprint));
+            active.extend(active_send(browser, &device.alias, device));
             tiles.push(device_tile(
                 browser,
                 device.clone(),
@@ -261,6 +270,12 @@ fn device_tile(
     let status = match (state, online) {
         _ if browser.is_checking_device(&device.fingerprint) => Note::Hint(tr!("Connecting...")),
         (Some(state), _) => tile_status(browser, state),
+        (None, _) if browser.sender_trust(&device) == SenderTrust::FingerprintChanged => {
+            Note::Error(tr!("Fingerprint changed"))
+        }
+        (None, true) if browser.sender_trust(&device) == SenderTrust::Verified => {
+            Note::Hint(tr!("Verified"))
+        }
         (None, true) => Note::Hint(device.device_model.clone().unwrap_or_default()),
         (None, false) => Note::Hint(tr!("Offline")),
     };
@@ -320,7 +335,8 @@ fn tile_status(browser: &FileBrowser, state: &DirectSendState) -> Note {
 }
 
 /// 发完、取消了这类结果格子上看得清，不用占一行；正在发（能取消）、要 PIN、有失败的才要。
-fn active_send(browser: &FileBrowser, name: &str, fingerprint: &str) -> Option<ActiveSend> {
+fn active_send(browser: &FileBrowser, name: &str, device: &DeviceInfo) -> Option<ActiveSend> {
+    let fingerprint = &device.fingerprint;
     let state = browser.direct_send_to(fingerprint)?;
     let (status, cancelable) = match &state.phase {
         DirectSendPhase::Checking => (
@@ -338,10 +354,7 @@ fn active_send(browser: &FileBrowser, name: &str, fingerprint: &str) -> Option<A
             true,
         ),
         // 还没报过进度：对方在决定要不要收。
-        DirectSendPhase::Sending => (
-            Note::Hint(tr!("Waiting for the device to accept...")),
-            true,
-        ),
+        DirectSendPhase::Sending => (Note::Hint(tr!("Waiting for the device to accept...")), true),
         DirectSendPhase::Canceling => (Note::Hint(tr!("Canceling...")), false),
         DirectSendPhase::NeedsPin { wrong: false, .. } => {
             (Note::Hint(tr!("This device requires a PIN")), false)
@@ -351,28 +364,14 @@ fn active_send(browser: &FileBrowser, name: &str, fingerprint: &str) -> Option<A
         }
         DirectSendPhase::Finished { failed, .. } if failed.is_empty() => return None,
         DirectSendPhase::Finished { sent: 0, .. } => (Note::Error(tr!("Send failed")), false),
-        DirectSendPhase::Finished { failed, .. } => (
-            Note::Hint(tr!("Sent, %1 failed", failed.len())),
-            false,
-        ),
-        DirectSendPhase::Canceled => return None,
-        DirectSendPhase::Failed(DirectSendFailure::Declined) => {
-            (Note::Error(tr!("The device declined.")), false)
+        DirectSendPhase::Finished { failed, .. } => {
+            (Note::Hint(tr!("Sent, %1 failed", failed.len())), false)
         }
-        DirectSendPhase::Failed(DirectSendFailure::TooManyPinAttempts) => (
-            Note::Error(tr!(
-                "Too many wrong PINs. The device no longer accepts files from this computer for now."
-            )),
-            false,
-        ),
-        DirectSendPhase::Failed(DirectSendFailure::NothingToSend) => (
-            Note::Error(tr!("Nothing to send. Empty folders cannot be sent.")),
-            false,
-        ),
-        DirectSendPhase::Failed(DirectSendFailure::Other(error)) => (
-            Note::Error(tr!("Send failed: %1", error)),
-            false,
-        ),
+        DirectSendPhase::Canceled => return None,
+        DirectSendPhase::Failed(DirectSendFailure::Other(error)) => {
+            (Note::Error(tr!("Send failed: %1", error)), false)
+        }
+        DirectSendPhase::Failed(failure) => (Note::Error(failure.message()), false),
     };
     let (details, failures) = match &state.phase {
         DirectSendPhase::Finished {
@@ -399,7 +398,17 @@ fn active_send(browser: &FileBrowser, name: &str, fingerprint: &str) -> Option<A
         DirectSendPhase::NeedsPin { input, .. } => Some(input.clone()),
         _ => None,
     };
+    let verification = cancelable
+        .then(|| browser.verification_with(device))
+        .flatten()
+        .map(
+            |code| match browser.send_verification_shown.as_ref() == Some(fingerprint) {
+                true => SendVerification::Shown(code, browser.verification_look),
+                false => SendVerification::Folded,
+            },
+        );
     Some(ActiveSend {
+        verification,
         name: name.to_owned(),
         fingerprint: fingerprint.to_owned(),
         status,
@@ -564,6 +573,18 @@ fn active_view(app: &WindowsApp, send: &ActiveSend) -> Item {
                 .into(),
         );
     }
+    if send.verification.is_some() {
+        let fingerprint = fingerprint.clone();
+        status_line.push(
+            button(tr!("Verify device"))
+                .on_press(move |app: &mut WindowsApp| {
+                    app.send(transfer(TransferMessage::DirectSendVerificationToggled(
+                        fingerprint.clone(),
+                    )));
+                })
+                .into(),
+        );
+    }
     if let Some(open) = send.details {
         let fingerprint = fingerprint.clone();
         let label = match open {
@@ -584,6 +605,17 @@ fn active_view(app: &WindowsApp, send: &ActiveSend) -> Item {
         text(send.name.clone()).size(TextSize::Caption).into(),
         row(status_line).gap(6.0).align(Align::Center).into(),
     ];
+    if let Some(SendVerification::Shown(code, look)) = &send.verification {
+        let code = verification_view(
+            &app.pictures.verification,
+            code,
+            *look,
+            |app: &mut WindowsApp, look| {
+                app.send(transfer(TransferMessage::VerificationLookSelected(look)));
+            },
+        );
+        lines.push(code.key("对照"));
+    }
     lines.extend(send.failures.iter().enumerate().map(|(index, failure)| {
         let failure = Note::Error(failure.clone()).view();
         failure.key(("没成的", index))

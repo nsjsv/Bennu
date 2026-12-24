@@ -42,7 +42,7 @@ impl FileBrowser {
             self.destructive_action_confirmation
                 .as_ref()
                 .map(Modal::Destructive),
-            self.incoming_transfer.as_ref().map(Modal::IncomingTransfer),
+            self.incoming_transfers.front().map(Modal::IncomingTransfer),
             self.incoming_messages
                 .front()
                 .map(|message| Modal::IncomingMessage(message, self.incoming_messages.len() - 1)),

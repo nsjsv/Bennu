@@ -3,8 +3,8 @@
 
 
 use crate::app::transfer::{
-    DirectSendFailure, DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind,
-    TransferMessage, TransferTask,
+    DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind, TransferMessage,
+    TransferTask,
 };
 use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::Message;
@@ -100,20 +100,7 @@ fn send_lines(send: &DirectSendState, fraction: Option<f32>) -> Lines {
                     .map(|failure| (failure.file_name.as_str(), failure.reason.as_str())),
             ),
         ),
-        DirectSendPhase::Failed(failure) => (
-            tr!("Failed"),
-            Some(match failure {
-                DirectSendFailure::Declined => tr!("The device declined."),
-                DirectSendFailure::TooManyPinAttempts => tr!(
-                    "Too many wrong PINs. The device no longer accepts files from this computer for now."
-                ),
-                DirectSendFailure::NothingToSend => {
-                    tr!("Nothing to send. Empty folders cannot be sent.")
-                }
-                DirectSendFailure::Other(reason) => reason.clone(),
-            }),
-            Vec::new(),
-        ),
+        DirectSendPhase::Failed(failure) => (tr!("Failed"), Some(failure.message()), Vec::new()),
     };
     (title, status, detail, failures)
 }

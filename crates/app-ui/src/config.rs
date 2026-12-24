@@ -47,9 +47,10 @@ pub(crate) use stored_preferences::{
     StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts, StoredDockGroup,
     StoredFavoriteTransferDevice, StoredInfoPanel, StoredLastSearchScope, StoredListViewColumn,
     StoredRightDock, StoredShortcutOverride, StoredToolbarIcon, StoredToolbarIconSource,
-    StoredToolbars, StoredUserPreferences, StoredWindowControlPlacement,
-    COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN, COLUMN_WIDTH_ADJUST_MODE_UNIFORM,
-    LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING, LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
+    StoredToolbars, StoredUserPreferences, StoredVerifiedTransferDevice,
+    StoredWindowControlPlacement, COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN,
+    COLUMN_WIDTH_ADJUST_MODE_UNIFORM, LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING,
+    LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
 };
 mod user_config_loading;
 pub(crate) use user_config_loading::{
@@ -390,6 +391,7 @@ pub(crate) struct UserConfig {
     pub(crate) transfer_device_alias: Option<String>,
     /// 收藏的 LocalSend 设备:发来的文件自动接收,发送时一直在列表里。
     pub(crate) transfer_favorite_devices: Vec<FavoriteTransferDevice>,
+    pub(crate) transfer_verified_devices: Vec<crate::app::transfer::VerifiedTransferDevice>,
     /// 接收文件开关;关掉后不监听接收端口、不在网络上露面,发现与直推照常。
     pub(crate) transfer_receive_enabled: bool,
     /// 发现与接收共用的 LocalSend 端口;只存 `transfer_port_from` 认可的值。
@@ -531,6 +533,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         transfer_download_dir: None,
         transfer_device_alias: None,
         transfer_favorite_devices: Vec::new(),
+        transfer_verified_devices: Vec::new(),
         transfer_receive_enabled: true,
         transfer_port: local_send::DEFAULT_PORT,
         transfer_accept_mode: TransferAcceptMode::AcceptFavorites,
@@ -604,6 +607,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         transfer_download_dir: None,
         transfer_device_alias: None,
         transfer_favorite_devices: Vec::new(),
+        transfer_verified_devices: Vec::new(),
         transfer_receive_enabled: true,
         transfer_port: local_send::DEFAULT_PORT,
         transfer_accept_mode: TransferAcceptMode::AcceptFavorites,

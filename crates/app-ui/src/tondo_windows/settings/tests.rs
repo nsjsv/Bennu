@@ -6,7 +6,7 @@ use tondo::{Application, InputEvent, Key, Modifiers, WindowState};
 use super::SettingsWindow;
 use crate::actions::editor::{ActionEditor, ActionTemplate};
 use crate::actions::RunValues;
-use crate::app::transfer::TransferMessage;
+use crate::app::transfer::{TransferMessage, VerifiedTransferDevice};
 use crate::app::FileBrowser;
 use crate::model::{
     ContextMenuSettingsPage, Message, SettingsCategory, SettingsSubpage, WindowControlKind,
@@ -48,7 +48,9 @@ fn open_at(snapshot: WindowsSnapshot, size: (u32, u32)) -> Opened {
 #[ignore = "调样子时手动跑"]
 fn settings_shots() {
     let dir = shots_dir();
-    let mut browser = browser_with_settings(crate::config::default_user_config());
+    let mut config = crate::config::default_user_config();
+    config.transfer_verified_devices = two_verified_phones();
+    let mut browser = browser_with_settings(config);
     // 启动时才填的输入框，照启动那样填上。
     browser.transfer_device_alias_input = browser.effective_transfer_device_alias();
     browser.transfer_port_input = browser.user_config().transfer_port.to_string();
@@ -329,6 +331,40 @@ fn typing_in_a_field_keeps_the_draft_and_reports_each_change() {
     assert_eq!(changes, ["533178", "5331789"]);
 }
 
+fn two_verified_phones() -> Vec<VerifiedTransferDevice> {
+    ["AA11", "BB22"]
+        .map(|start| VerifiedTransferDevice {
+            fingerprint: start.repeat(16),
+            alias: "手机".to_owned(),
+        })
+        .into()
+}
+
+/// 同名的两台各有各的「取消验证」，按哪台去掉哪台。
+#[test]
+fn each_verified_device_can_be_forgotten_on_its_own() {
+    let mut config = crate::config::default_user_config();
+    config.transfer_verified_devices = two_verified_phones();
+    let mut browser = browser_with_settings(config);
+    browser.selected_settings_category = SettingsCategory::Transfer;
+    let mut window = open_at(snapshot_of(&browser), (WIDTH, 1000));
+    let buttons = window.spots(Role::Button);
+    window.click(buttons[buttons.len() - 1]);
+
+    let sent = window.sent();
+    let [Message::Transfer(TransferMessage::VerificationForgotten(fingerprint))] = sent.as_slice()
+    else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(*fingerprint, "BB22".repeat(16));
+
+    drop(browser.update(sent[0].clone()));
+    assert_eq!(
+        browser.user_config().transfer_verified_devices,
+        two_verified_phones()[..1]
+    );
+}
+
 #[test]
 fn a_field_changed_but_not_entered_has_a_confirm_button_beside_it() {
     let mut browser = browser_on(SettingsCategory::Transfer);
@@ -366,7 +402,13 @@ fn only_a_size_the_user_dragged_is_reported() {
         ..WindowState::default()
     }));
     window.resize((1600, 1120), 1.25);
-    assert!(window.sent().is_empty());
+    let sent = window.sent();
+    assert!(
+        !sent
+            .iter()
+            .any(|message| matches!(message, Message::SettingsWindowResized(_))),
+        "{sent:?}"
+    );
 }
 
 #[test]

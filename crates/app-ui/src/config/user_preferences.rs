@@ -21,6 +21,7 @@ use super::{
     StoredUserPreferences, StoredWindowControlPlacement, TransferAcceptMode, UiLanguageSetting,
     UserConfig, ViewDensityLevel,
 };
+use crate::app::transfer::VerifiedTransferDevice;
 use crate::model::{
     list_column_kind_config_value, list_column_kind_from_config_value, BrowserViewMode,
     ContextMenuPreferences, FileGroupingMode, LastSearchScope, ListColumnConfig,
@@ -102,6 +103,7 @@ pub(crate) struct UserPreferences {
     pub(crate) transfer_download_dir: Option<PathBuf>,
     pub(crate) transfer_device_alias: Option<String>,
     pub(crate) transfer_favorite_devices: Vec<FavoriteTransferDevice>,
+    pub(crate) transfer_verified_devices: Vec<VerifiedTransferDevice>,
     pub(crate) transfer_receive_enabled: bool,
     pub(crate) transfer_port: u16,
     pub(crate) transfer_accept_mode: TransferAcceptMode,
@@ -173,6 +175,7 @@ impl UserPreferences {
             transfer_download_dir: config.transfer_download_dir.clone(),
             transfer_device_alias: config.transfer_device_alias.clone(),
             transfer_favorite_devices: config.transfer_favorite_devices.clone(),
+            transfer_verified_devices: config.transfer_verified_devices.clone(),
             transfer_receive_enabled: config.transfer_receive_enabled,
             transfer_port: config.transfer_port,
             transfer_accept_mode: config.transfer_accept_mode,
@@ -243,6 +246,7 @@ impl UserPreferences {
         config.transfer_download_dir = self.transfer_download_dir.clone();
         config.transfer_device_alias = self.transfer_device_alias.clone();
         config.transfer_favorite_devices = self.transfer_favorite_devices.clone();
+        config.transfer_verified_devices = self.transfer_verified_devices.clone();
         config.transfer_receive_enabled = self.transfer_receive_enabled;
         config.transfer_port = self.transfer_port;
         config.transfer_accept_mode = self.transfer_accept_mode;
@@ -359,6 +363,8 @@ impl UserPreferences {
         stored.transfer_device_alias = self.transfer_device_alias.clone();
         stored.transfer_trusted_devices =
             stored_favorite_transfer_devices(&self.transfer_favorite_devices);
+        stored.transfer_verified_devices =
+            stored_verified_transfer_devices(&self.transfer_verified_devices);
         stored.transfer_receive_enabled = self.transfer_receive_enabled;
         stored.transfer_port = self.transfer_port;
         stored.transfer_accept_mode = self.transfer_accept_mode.config_value().to_owned();
@@ -625,6 +631,10 @@ impl UserPreferences {
                 &stored.transfer_trusted_devices,
                 &mut unrecognized,
             ),
+            transfer_verified_devices: verified_transfer_devices_from_stored(
+                &stored.transfer_verified_devices,
+                &mut unrecognized,
+            ),
             transfer_receive_enabled: stored.transfer_receive_enabled,
             transfer_port: unrecognized.value_or_default(
                 "transfer_port",
@@ -841,7 +851,10 @@ use right_dock_storage::{
     info_panel_from_stored, info_panel_to_stored, right_dock_from_stored, right_dock_to_stored,
 };
 mod transfer_favorites;
-use transfer_favorites::{favorite_transfer_devices_from_stored, stored_favorite_transfer_devices};
+use transfer_favorites::{
+    favorite_transfer_devices_from_stored, stored_favorite_transfer_devices,
+    stored_verified_transfer_devices, verified_transfer_devices_from_stored,
+};
 
 #[cfg(test)]
 mod tests;

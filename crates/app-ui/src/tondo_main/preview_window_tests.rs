@@ -31,6 +31,7 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         listening: HashMap::new(),
         pictures: Pictures::default(),
         window_state: WindowState::default(),
+        focus_reported: false,
         search_focused: false,
         search_requests: 0,
         rename_focus: None,

@@ -137,10 +137,13 @@ impl FileBrowser {
     }
 
     fn focus_main_window(&mut self, startup_id: &DesktopStartupId) -> Task<Message> {
+        self.raise_main_window(startup_id.activation_token().map(str::to_owned))
+    }
+
+    /// `token` 是叫它的那一边给的激活令牌。
+    pub(super) fn raise_main_window(&mut self, token: Option<String>) -> Task<Message> {
         self.focused_window = self.main_window;
-        Task::ui(crate::ui_request::UiRequest::FocusMainWindow {
-            token: startup_id.activation_token().map(str::to_owned),
-        })
+        Task::ui(crate::ui_request::UiRequest::FocusMainWindow { token })
     }
 
     fn prepare_desktop_workspace_merge(&mut self) -> Task<Message> {

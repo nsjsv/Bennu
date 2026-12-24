@@ -214,12 +214,14 @@ fn waiting_for_acceptance_reports_no_fraction() {
 #[test]
 fn a_withdrawn_request_closes_its_confirmation() {
     let mut browser = browser();
-    browser.incoming_transfer = Some(IncomingTransferConfirmation {
-        device: sample_device("phone"),
-        session_id: "s".to_owned(),
-        files: Vec::new(),
-        add_to_favorites: false,
-    });
+    browser
+        .incoming_transfers
+        .push_back(IncomingTransferConfirmation::new(
+            sample_device("phone"),
+            "s".to_owned(),
+            Vec::new(),
+            None,
+        ));
 
     event(
         &mut browser,
@@ -227,14 +229,14 @@ fn a_withdrawn_request_closes_its_confirmation() {
             session_id: "other".to_owned(),
         },
     );
-    assert!(browser.incoming_transfer.is_some());
+    assert_eq!(browser.incoming_transfers.len(), 1);
     event(
         &mut browser,
         ServiceEvent::RequestRejected {
             session_id: "s".to_owned(),
         },
     );
-    assert!(browser.incoming_transfer.is_none());
+    assert!(browser.incoming_transfers.is_empty());
 }
 
 #[test]

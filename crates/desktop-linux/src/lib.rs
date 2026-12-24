@@ -1,3 +1,4 @@
+mod actionable_notifications;
 mod admin_files;
 mod applications;
 pub mod command_line;
@@ -24,6 +25,10 @@ mod terminal_emulators;
 mod video_handoff;
 mod web_link_file;
 
+pub use actionable_notifications::{
+    show_actionable_notification, ActionableNotification, NotificationAction, NotificationChoice,
+    NotificationError,
+};
 pub use admin_files::{
     admin_path_from_uri, list_admin_directory, read_only_copy_of_admin_file,
     remove_admin_file_copies, AdminEntry, AdminEntryKind,

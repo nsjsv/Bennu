@@ -86,6 +86,10 @@ impl ActionRuns {
         self.run_waiting_for(task_id).is_some()
     }
 
+    pub(crate) fn has_active(&self) -> bool {
+        !self.runs.is_empty()
+    }
+
     #[cfg(test)]
     pub(crate) fn runs_started(&self) -> u64 {
         self.next_run
@@ -188,7 +192,7 @@ impl FileBrowser {
         })
     }
 
-    pub(super) fn accept_action_step(
+    pub(in crate::app) fn accept_action_step(
         &mut self,
         run_id: u64,
         prepared: PreparedStep,

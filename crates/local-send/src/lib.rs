@@ -21,6 +21,7 @@ mod outbound_tls;
 mod qr;
 mod receive;
 mod send;
+mod verification;
 
 #[cfg(test)]
 mod integration;
@@ -38,9 +39,10 @@ pub use device::{Announce, DeviceInfo, FileMetadata, PrepareUploadRequest, Prepa
 pub use error::LocalSendError;
 pub use link::{LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveHandle, LinkReceiveServer};
 pub use qr::{QrDownloadHandle, QrItem, QrSource};
-pub use receive::{ReceiveReport, ReceivedFile, ReceivedOutcome, TextLease};
+pub use receive::{ReceiveReport, ReceivedFile, ReceivedOutcome, TextLease, CONFIRM_TIMEOUT};
 pub use send::prepare::{prepare_files, FileFailure, PrepareProgress, PreparedFiles};
 pub use send::{FileOutcome, FileReport, SendProgress, SendReport};
+pub use verification::{Verification, ICON_ALPHABET_LEN};
 
 use identity::DeviceIdentity;
 use send::DirectSender;
@@ -283,11 +285,18 @@ pub struct ServiceHandle {
 /// UI → 常驻服务的命令（经无界通道路由到各服务任务）。
 enum ServiceCommand {
     /// 接收确认 Modal 的回写。
-    ResolveSession { session_id: String, accept: bool },
+    ResolveSession {
+        session_id: String,
+        accept: bool,
+    },
     /// 手动刷新：清空设备表（逐个广播 DeviceLost）并立即找一轮整的，找完回这个 oneshot。
     RefreshDevices(oneshot::Sender<()>),
     /// 本机取消一次接收。
-    CancelReceive { session_id: String },
+    CancelReceive {
+        session_id: String,
+    },
+    RefuseNewRequests,
+    TakeNewRequests,
 }
 
 impl ServiceHandle {
@@ -333,6 +342,13 @@ impl ServiceHandle {
         }
     }
 
+    /// 本机和 `peer` 两边对照的图标和字（见 `verification`）；`peer` 没开加密时指纹只是它
+    /// 自报的，对了也证明不了什么，是 `None`。
+    pub fn verification(&self, peer: &DeviceInfo) -> Option<Verification> {
+        peer.is_certified()
+            .then(|| Verification::between(self.sender.fingerprint(), &peer.fingerprint))
+    }
+
     /// 确认 Modal 回写：接受不是收藏的设备的请求。要"加入收藏"时先 `set_favorites`。
     pub fn accept_session(&self, session_id: &str) {
         let _ = self.commands.send(ServiceCommand::ResolveSession {
@@ -347,6 +363,16 @@ impl ServiceHandle {
             session_id: session_id.to_string(),
             accept: false,
         });
+    }
+
+    /// 从现在起不收新的（文件、文字都回拒绝，还在等确认的也是），正在传的照常传完；
+    /// `take_new_requests` 再收。
+    pub fn refuse_new_requests(&self) {
+        let _ = self.commands.send(ServiceCommand::RefuseNewRequests);
+    }
+
+    pub fn take_new_requests(&self) {
+        let _ = self.commands.send(ServiceCommand::TakeNewRequests);
     }
 
     /// 换收藏快照：立刻生效，下一个接收请求、下一轮扫描就按它来。持久化归 app-ui。
@@ -510,6 +536,16 @@ impl LocalSendService {
                         Some(ServiceCommand::CancelReceive { session_id }) => {
                             if let Some(state) = &receive_state {
                                 state.sessions.end_session(&session_id).await;
+                            }
+                        }
+                        Some(ServiceCommand::RefuseNewRequests) => {
+                            if let Some(state) = &receive_state {
+                                state.refuse_new_requests();
+                            }
+                        }
+                        Some(ServiceCommand::TakeNewRequests) => {
+                            if let Some(state) = &receive_state {
+                                state.take_new_requests();
                             }
                         }
                         Some(ServiceCommand::RefreshDevices(done)) => {

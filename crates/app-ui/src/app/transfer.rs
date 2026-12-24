@@ -13,8 +13,8 @@ use std::time::Instant;
 
 use futures::{SinkExt, StreamExt};
 use local_send::{
-    DeviceInfo, FileMetadata, LocalSendError, LocalSendService, QrDownloadServer, QrEvent, QrItem,
-    QrSource, ReceiverFailure, SendProgress, ServiceEvent,
+    DeviceInfo, LocalSendError, LocalSendService, QrDownloadServer, QrEvent, QrItem, QrSource,
+    ReceiverFailure, SendProgress, ServiceEvent,
 };
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -94,7 +94,27 @@ pub(crate) enum TransferMessage {
     HistoryRecordOpened(String),
     // ---- 接收确认（R7） ----
     IncomingAddToFavoritesToggled(bool),
+    /// 接收确认换一步（要发的东西 / 对照验证）。
+    IncomingStepSelected(IncomingStep),
+    /// 用户对照过了、两边一致：记下这台设备并接收。
+    IncomingVerifiedAccepted {
+        session_id: String,
+    },
+    /// 不再认为这台设备验证过（证书指纹）。
+    VerificationForgotten(String),
+    /// 正在发给这台设备时展开 / 收起对照（证书指纹）。
+    DirectSendVerificationToggled(String),
+    /// 对照时看图标还是看字：收、发共用。
+    VerificationLookSelected(VerificationLook),
+    /// 主窗口关了以后还等不等。
+    Background(BackgroundWait),
+    /// 一条传输通知有了结局。
+    NotificationAnswered {
+        subject: NoticeSubject,
+        outcome: Result<Option<desktop_linux::NotificationChoice>, String>,
+    },
     IncomingConfirmed {
+        session_id: String,
         accept: bool,
     },
     // ---- 收到的文字（主窗口弹窗，当前显示的是队首那条） ----
@@ -200,15 +220,6 @@ pub(crate) enum TransferSessionPhase {
     Failed(String),
 }
 
-/// 接收确认 Modal 状态：不是收藏的设备发来文件。
-#[derive(Debug, Clone)]
-pub(crate) struct IncomingTransferConfirmation {
-    pub(crate) device: DeviceInfo,
-    pub(crate) session_id: String,
-    pub(crate) files: Vec<FileMetadata>,
-    pub(crate) add_to_favorites: bool,
-}
-
 impl FileBrowser {
     /// 启动（或设置变更后重启）常驻 LocalSend 服务。
     ///
@@ -224,7 +235,7 @@ impl FileBrowser {
             .as_ref()
             .map_or(0, |runtime| runtime.generation + 1);
         // 旧服务的挂起确认随重启作废：Modal 不能指向死会话。
-        self.incoming_transfer = None;
+        self.incoming_transfers.clear();
         let config = service_config(&self.user_config, &self.transfer_receiver_role);
         // 重启交给服务：旧接收端放掉端口后新接收端才绑定。
         let started = match previous {
@@ -389,12 +400,35 @@ impl FileBrowser {
                 crate::task::Task::none()
             }
             TransferMessage::IncomingAddToFavoritesToggled(add) => {
-                if let Some(incoming) = &mut self.incoming_transfer {
+                if let Some(incoming) = self.incoming_transfers.front_mut() {
                     incoming.add_to_favorites = add;
                 }
                 crate::task::Task::none()
             }
-            TransferMessage::IncomingConfirmed { accept } => self.confirm_incoming_transfer(accept),
+            TransferMessage::IncomingConfirmed { session_id, accept } => {
+                self.confirm_incoming_transfer(&session_id, accept)
+            }
+            TransferMessage::IncomingStepSelected(step) => {
+                self.select_incoming_step(step);
+                crate::task::Task::none()
+            }
+            TransferMessage::IncomingVerifiedAccepted { session_id } => {
+                self.accept_verified_transfer(&session_id)
+            }
+            TransferMessage::VerificationForgotten(fingerprint) => {
+                self.forget_verified_device(&fingerprint)
+            }
+            TransferMessage::DirectSendVerificationToggled(fingerprint) => {
+                self.toggle_send_verification(fingerprint);
+                crate::task::Task::none()
+            }
+            TransferMessage::VerificationLookSelected(look) => {
+                self.verification_look = look;
+                crate::task::Task::none()
+            }
+            TransferMessage::NotificationAnswered { subject, outcome } => {
+                self.accept_notification_answer(subject, outcome)
+            }
             TransferMessage::IncomingMessageCopied => self.copy_incoming_message(),
             TransferMessage::IncomingMessageLinkOpened => self.open_incoming_message_link(),
             TransferMessage::IncomingMessageLinkFailed(error) => {
@@ -510,6 +544,8 @@ impl FileBrowser {
             }
             TransferMessage::AddressForm(message) => self.handle_address_form(message),
             TransferMessage::LinkReceive(message) => self.handle_link_receive(message),
+            // 窗口又开着了：用户自己看得见、能取消。
+            TransferMessage::Background(_) => crate::task::Task::none(),
         }
     }
 
@@ -540,38 +576,6 @@ impl FileBrowser {
                 session.finished = Some(event);
             }
         }
-    }
-
-    /// 接收确认回写：要加入收藏时先换掉服务的收藏快照，再放行这次请求。
-    fn confirm_incoming_transfer(&mut self, accept: bool) -> crate::task::Task<Message> {
-        let Some(incoming) = self.incoming_transfer.take() else {
-            return crate::task::Task::none();
-        };
-        let persist = if accept && incoming.add_to_favorites {
-            self.favor_device(&incoming.device, None)
-        } else {
-            crate::task::Task::none()
-        };
-        let Some(runtime) = self.transfer_runtime.as_ref() else {
-            return persist;
-        };
-        if accept {
-            runtime.handle.accept_session(&incoming.session_id);
-        } else {
-            runtime.handle.reject_session(&incoming.session_id);
-        }
-        persist
-    }
-
-    /// Escape/外部点击对 Modal 的清理语义：按拒绝收敛（dismiss_floating 调用）。
-    pub(super) fn reject_pending_incoming_transfer(&mut self) -> crate::task::Task<Message> {
-        let Some(incoming) = self.incoming_transfer.take() else {
-            return crate::task::Task::none();
-        };
-        if let Some(runtime) = self.transfer_runtime.as_ref() {
-            runtime.handle.reject_session(&incoming.session_id);
-        }
-        crate::task::Task::none()
     }
 
     fn accept_local_send_service_event(
@@ -650,46 +654,6 @@ impl FileBrowser {
         self.operation_queue.close_panel();
         self.cancel_address_editing();
         self.commit_rename_if_active()
-    }
-
-    /// 不是收藏的设备发来文件：清理主窗口同层输入状态后弹出确认 Modal。
-    fn begin_incoming_transfer_confirmation(
-        &mut self,
-        device: DeviceInfo,
-        session_id: String,
-        files: Vec<FileMetadata>,
-    ) -> crate::task::Task<Message> {
-        let rename_command = self.prepare_transfer_modal();
-        self.incoming_transfer = Some(IncomingTransferConfirmation {
-            device,
-            session_id,
-            files,
-            add_to_favorites: false,
-        });
-        rename_command
-    }
-
-    /// 接收完成桌面通知：仅在应用整体后台时发布（与文件任务通知同一门控）。
-    fn notify_transfer_receive_finished(
-        &mut self,
-        saved_paths: Vec<PathBuf>,
-        failed: Vec<(String, String)>,
-    ) -> crate::task::Task<Message> {
-        // 前台不通知；空会话（无成功也无失败）同样静默。
-        if self.system_focused_window.is_some() || (saved_paths.is_empty() && failed.is_empty()) {
-            return crate::task::Task::none();
-        }
-        let summary = tr!("Files received");
-        let body = if failed.is_empty() {
-            tr!("Received %1 file(s).", saved_paths.len())
-        } else {
-            tr!(
-                "Received %1 file(s), %2 failed.",
-                saved_paths.len(),
-                failed.len()
-            )
-        };
-        crate::commands::publish_desktop_notification_command(summary, body)
     }
 }
 
@@ -771,6 +735,7 @@ fn transfer_service_start_failed(error: &LocalSendError) -> String {
     tr!("Could not start transfer service: %1", error)
 }
 
+mod background;
 mod device_checks;
 mod device_search;
 mod direct_send;
@@ -780,12 +745,15 @@ mod incoming;
 mod link_receive;
 mod local_send_window;
 mod messages;
+mod notices;
 mod qr_links;
 mod receive_tasks;
 mod receiver_role;
 mod settings;
 mod tasks;
+mod verification;
 
+pub(crate) use background::BackgroundWait;
 pub(crate) use device_checks::{CheckedDevices, DeviceListOwner};
 use device_search::DeviceSearch;
 pub(crate) use direct_send::{
@@ -795,15 +763,21 @@ pub(crate) use favorites::{
     device_icon, service_favorites, AddressFormMessage, FavoriteAddressForm, FavoriteRow,
 };
 pub(crate) use history::{Direction, HistoryItem, HistoryRecord, HistoryResult, TransferHistory};
-pub(crate) use incoming::{incoming_entries, IncomingEntry};
+pub(crate) use incoming::{
+    incoming_entries, IncomingEntry, IncomingStep, IncomingTransferConfirmation,
+};
 pub(crate) use link_receive::{LinkReceiveMessage, LinkReceivePhase, LinkReceiving};
 pub(crate) use local_send_window::LocalSendPage;
 pub(crate) use local_send_window::{ChooserTarget, LocalSendWindow, StagedSize, StagedTab};
 pub(crate) use messages::{message_link, IncomingMessage, MessageTitle};
+pub(crate) use notices::{NoticeSubject, NotificationOnScreen};
 pub(crate) use qr_links::QrLinks;
 pub(crate) use receiver_role::{receiver_lock_subscription, ReceiverLock, ReceiverRole};
 pub(crate) use tasks::{
     ReceivePhase, ReceiveSource, ReceiveTask, TransferKind, TransferTask, TransferTasks,
+};
+pub(crate) use verification::{
+    verification_lines, SenderTrust, VerificationLook, VerifiedTransferDevice,
 };
 
 pub(crate) use settings::receiver_failure_message;

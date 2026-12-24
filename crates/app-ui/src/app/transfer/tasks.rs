@@ -24,6 +24,8 @@ pub(crate) struct TransferTasks {
     /// 还在准备（展开文件夹、算校验）的批次：几台设备共用一次准备。
     pub(super) batches: HashMap<u64, Batch>,
     next_id: u64,
+    /// 主窗口关了以后，上一次有动静是什么时候。
+    pub(super) heard_at: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -331,6 +333,23 @@ impl TransferTasks {
 
     pub(crate) fn has_active(&self) -> bool {
         self.panel_tasks().any(|task| !task.is_terminal())
+    }
+
+    /// 还没结束的，包括不进面板的文字：窗口关了也等它们。
+    pub(super) fn unfinished(&self) -> Vec<u64> {
+        self.tasks
+            .iter()
+            .filter(|task| !task.is_terminal())
+            .map(|task| task.id)
+            .collect()
+    }
+
+    pub(crate) fn has_unfinished(&self) -> bool {
+        self.tasks.iter().any(|task| !task.is_terminal())
+    }
+
+    pub(super) fn forget_unfinished(&mut self) {
+        self.tasks.retain(TransferTask::is_terminal);
     }
 
     /// 图标的进度环：第一个有确定进度的进行中任务。

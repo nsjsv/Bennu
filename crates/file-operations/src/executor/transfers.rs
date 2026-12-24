@@ -11,10 +11,11 @@ use std::time::Instant;
 
 use file_core::{
     claim_keep_both_targets, copy_path_with_options, move_path_with_options, CopiedTarget,
-    FileError, FileOperationControls, FileTransferOptions, TransferConflictStrategy,
+    FileError, FileOperationControls, FileTransferOptions, SpaceShortage, TransferConflictStrategy,
     TransferOperation, TransferRequest, TransferStrategyEngine, TransferSurvey,
 };
 
+use crate::events::space_shortage_reason;
 use crate::{
     CompletedTransfer, FileOperationCompletion, FileOperationEvent, FileOperationEventSender,
     FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer, TransferEntryChange,
@@ -67,7 +68,13 @@ pub(super) async fn run_queued_transfers(
         Err(error) => return settled.stopped(error),
     };
     if let Err(error) = wait_until_space_fits(&survey, &controls, task_id, output).await {
-        return settled.stopped(error);
+        return match error {
+            NoSpace::Interrupted(error) => settled.stopped(error),
+            NoSpace::Unanswered(shortage) => FileOperationCompletion::Failed {
+                error: space_shortage_reason(&shortage),
+                partial_outcome: settled.outcome(),
+            },
+        };
     }
     progress.count(&survey);
 
@@ -278,23 +285,36 @@ async fn survey_transfers(
 }
 
 /// 动手前看目标盘放不放得下。放不下就停住问用户，一个字节都不写：界面把任务暂停、弹框；
-/// 恢复运行（重试）就重新算，取消就按取消收尾。
+/// 恢复运行（重试）就重新算，取消就按取消收尾，没人能答就是放不下、做不成。
 async fn wait_until_space_fits(
     survey: &TransferSurvey,
     controls: &FileOperationControls,
     task_id: u64,
     output: &FileOperationEventSender,
-) -> Result<(), FileError> {
+) -> Result<(), NoSpace> {
     let mut controls = controls.clone();
     while let Some(shortage) = survey.space_shortage().await {
         let ask = async {
             let _ = output
-                .send(FileOperationEvent::SpaceShortage { task_id, shortage })
+                .send(FileOperationEvent::SpaceShortage {
+                    task_id,
+                    shortage: shortage.clone(),
+                })
                 .await;
         };
-        controls.ask_and_wait_for_resume(ask).await?;
+        match controls.ask_and_wait_for_resume(ask).await {
+            Ok(()) => {}
+            Err(FileError::ApplicationStopping) => return Err(NoSpace::Unanswered(shortage)),
+            Err(error) => return Err(NoSpace::Interrupted(error)),
+        }
     }
     Ok(())
+}
+
+/// 等地方时停下的原因。
+enum NoSpace {
+    Interrupted(FileError),
+    Unanswered(SpaceShortage),
 }
 
 /// 搬运策略（克隆 / 内核快拷 / 用户态）和并行度取决于目标盘：同一个目标目录只探测一次，

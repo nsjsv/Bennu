@@ -9,7 +9,7 @@ use desktop_linux::FileClipboardOperation;
 use super::admin_folders::{AdminFolderMessage, AdminOpenPrompt};
 use super::space_shortage::{SpaceShortageAnswer, SpaceShortagePrompt};
 use super::toolbar::ToolbarMessage;
-use crate::formatting::{format_file_size, item_count_label};
+use crate::formatting::item_count_label;
 use crate::model::{DestructiveActionConfirmation, FileDropPrompt, Message, ReadFailureReason};
 
 /// 副标题里的名字最多这么多字。
@@ -181,18 +181,12 @@ pub(crate) fn read_failure_lines(reason: &ReadFailureReason) -> Vec<String> {
 
 /// 目标盘放不下：往哪儿写、要多少、剩多少；还一个字节都没写。
 pub(crate) fn space_shortage(prompt: &SpaceShortagePrompt) -> Ask {
-    let shortage = &prompt.shortage;
     let canceled = Message::SpaceShortageAnswered(SpaceShortageAnswer::Cancel);
     Ask {
         title: tr!("Not Enough Space"),
         subtitle: None,
         body: AskBody::Hints(vec![
-            tr!(
-                "%1 needs %2, but only %3 is free there.",
-                shortage.destination.to_string_lossy(),
-                format_file_size(shortage.required_bytes),
-                format_file_size(shortage.available_bytes)
-            ),
+            file_operations::space_shortage_reason(&prompt.shortage),
             tr!("Nothing has been written yet. Make some room, then press Retry."),
         ]),
         answers: vec![

@@ -33,7 +33,7 @@ impl FileBrowser {
         terminal_status: FileOperationTerminalStatus,
         completion: &FileOperationCompletion,
     ) -> Task<Message> {
-        if self.system_focused_window.is_some() {
+        if self.application_has_focus() {
             return Task::none();
         }
 

@@ -1,7 +1,9 @@
+use super::actions::ActionMessage;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
 use crate::task::{Task, UiTask};
+use crate::terminal_panel::TerminalPanelMessage;
 use crate::ui_request::ClipboardTarget;
 use file_operations::TransferAccess;
 impl FileBrowser {
@@ -12,7 +14,18 @@ impl FileBrowser {
                     self.accept_application_shutdown_operation_finished(task_id, completion)
                 }
                 Message::FileOperationSpaceShortage { task_id, .. } => {
-                    self.accept_application_shutdown_space_shortage(task_id)
+                    self.operation_queue.fail_unanswered(task_id);
+                    Task::none()
+                }
+                Message::Action(ActionMessage::StepPrepared { run, prepared }) => {
+                    self.accept_application_shutdown_action_step(run, prepared)
+                }
+                Message::Transfer(message) => self.accept_application_shutdown_transfer(message),
+                Message::TerminalPanel(message @ TerminalPanelMessage::SessionEvents(_)) => {
+                    self.handle_terminal_panel_message(message)
+                }
+                Message::DesktopNotificationPublished(outcome) => {
+                    self.accept_desktop_notification_published(outcome)
                 }
                 Message::BrowserSessionSaved(outcome) => {
                     self.accept_application_shutdown_browser_session_saved(outcome)
@@ -388,6 +401,14 @@ impl FileBrowser {
             }
             Message::WindowFocused(window) => self.handle_window_focused(window),
             Message::WindowUnfocused(window) => self.handle_window_unfocused(window),
+            Message::SideWindowFocused(window) => {
+                self.handle_side_window_focused(window);
+                Task::none()
+            }
+            Message::SideWindowUnfocused(window) => {
+                self.handle_side_window_unfocused(window);
+                Task::none()
+            }
             Message::MainWindowPressed => self.handle_main_window_pressed(),
             Message::AddressEditingRequested(pane_id) => self.begin_address_editing(pane_id),
             Message::BreadcrumbSegmentPressed(pane_id, target) => {

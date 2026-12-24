@@ -232,6 +232,8 @@ pub(crate) struct FileBrowser {
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     focused_window: window::Id,
     system_focused_window: Option<window::Id>,
+    /// 拿着系统焦点的设置、属性、LocalSend 这些窗口（另一个界面线程，没有主窗口那种编号）。
+    focused_side_window: Option<crate::tondo_windows::SideWindow>,
     pub(crate) thumbnail_cache: ThumbnailCache,
     /// 各窗格的图标网格看得见哪几项（网格报的），和报的时候在哪个位置。
     grid_shown: HashMap<BrowserPaneId, (crate::model::LocationKey, Vec<std::ops::Range<usize>>)>,
@@ -328,7 +330,12 @@ pub(crate) struct FileBrowser {
     /// 收到的文字，排队一次弹一条（队首在显示）。
     pub(crate) incoming_messages: std::collections::VecDeque<transfer::IncomingMessage>,
     /// 接收确认 Modal 状态（不是收藏的设备发来文件）。
-    pub(crate) incoming_transfer: Option<transfer::IncomingTransferConfirmation>,
+    pub(crate) incoming_transfers:
+        std::collections::VecDeque<transfer::IncomingTransferConfirmation>,
+    /// 正在发给它的设备里，展开着对照的那一台（证书指纹）。
+    pub(crate) send_verification_shown: Option<String>,
+    /// 对照时看图标还是看字。
+    pub(crate) verification_look: transfer::VerificationLook,
     /// 设置页设备名输入缓冲。
     pub(crate) transfer_device_alias_input: String,
     /// 设置页端口输入缓冲；启动时与已保存端口同步。
@@ -612,6 +619,7 @@ impl FileBrowser {
             file_manager_activation,
             focused_window: main_window,
             system_focused_window: None,
+            focused_side_window: None,
             thumbnail_cache: ThumbnailCache::new(thumbnails::thumbnail_cache_dir()),
             grid_shown: HashMap::new(),
             open_with: None,
@@ -671,7 +679,9 @@ impl FileBrowser {
             transfer_runtime: None,
             transfer_receiver_role: transfer::ReceiverRole::Unclaimed,
             transfer_session: None,
-            incoming_transfer: None,
+            incoming_transfers: std::collections::VecDeque::new(),
+            send_verification_shown: None,
+            verification_look: transfer::VerificationLook::default(),
             incoming_messages: std::collections::VecDeque::new(),
             transfer_device_alias_input: String::new(),
             transfer_port_input: String::new(),
@@ -805,13 +815,27 @@ impl FileBrowser {
             .then(|| desktop_activation_subscription(Arc::clone(runtime)))
     }
 
+    /// 接收端只能取一次的流：窗口关了、活还在后台做时也留着。扔了再开窗口就接不上：收不到再次启动，终端不动，
+    /// LocalSend 收不到东西。
+    fn single_use_subscriptions(&self) -> Vec<Subscription<Message>> {
+        let mut subscriptions = vec![self.terminal_events_subscription()];
+        subscriptions.extend(self.desktop_activation_subscription());
+        // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
+        if let Some(runtime) = &self.transfer_runtime {
+            subscriptions.push(transfer_service::local_send_event_subscription(
+                runtime.generation,
+                runtime.events.share(),
+            ));
+        }
+        subscriptions
+    }
+
     pub(crate) fn subscription(&self) -> Subscription<Message> {
         if !self.application_shutdown_phase.is_running() {
             if self.application_shutdown_phase.is_draining() {
                 // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
                 // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
-                // 激活订阅要留着：接收端只能取一次，扔了就再也收不到后台时的再次启动。
-                return Subscription::batch(self.desktop_activation_subscription());
+                return Subscription::batch(self.single_use_subscriptions());
             }
             return Subscription::none();
         }
@@ -822,12 +846,8 @@ impl FileBrowser {
             .map(|windows| windows.subscription())
             .into_iter()
             .collect();
-        // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
+        subscriptions.extend(self.single_use_subscriptions());
         if let Some(runtime) = &self.transfer_runtime {
-            subscriptions.push(transfer_service::local_send_event_subscription(
-                runtime.generation,
-                runtime.events.share(),
-            ));
             if self.waits_for_receiver_lock() {
                 subscriptions.push(transfer::receiver_lock_subscription());
             }
@@ -844,7 +864,6 @@ impl FileBrowser {
             config::matugen_theme_file_path(),
         ));
         subscriptions.push(system_mode_subscription());
-        subscriptions.extend(self.desktop_activation_subscription());
 
         let include_hidden = self.options.include_hidden;
         let revealing = self.directories_listing_revealed_entries();
@@ -902,7 +921,6 @@ impl FileBrowser {
             subscriptions.push(known_tags_subscription());
         }
         subscriptions.extend(self.git_dir_watch_subscriptions());
-        subscriptions.push(self.terminal_events_subscription());
         subscriptions.push(actions::action_library_subscription(self.active_language()));
         subscriptions.extend(self.rule_watch_subscriptions());
 

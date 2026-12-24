@@ -77,6 +77,7 @@ mod thumbnail_cache;
 mod toolbar;
 mod transfer_placeholder_view;
 mod transfer_placeholders;
+mod verification_view;
 mod view;
 mod visible_entries;
 

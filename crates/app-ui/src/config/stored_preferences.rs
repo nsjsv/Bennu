@@ -212,6 +212,9 @@ pub(crate) struct StoredUserPreferences {
     /// 那张表,旧版本 Bennu 读回来照样是信任设备(新增字段它会忽略)。
     #[serde(default)]
     pub transfer_trusted_devices: Vec<StoredFavoriteTransferDevice>,
+    /// 用户对照过、确认是那台的设备。
+    #[serde(default)]
+    pub transfer_verified_devices: Vec<StoredVerifiedTransferDevice>,
     /// 接收文件开关;缺省 = 开,旧数据升级后行为不变。
     #[serde(default = "default_transfer_receive_enabled")]
     pub transfer_receive_enabled: bool,
@@ -273,6 +276,12 @@ pub(crate) struct StoredFavoriteTransferDevice {
     /// 侧栏里不列它；缺省(旧数据)= 列着。
     #[serde(default)]
     pub hidden_in_sidebar: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredVerifiedTransferDevice {
+    pub fingerprint: String,
+    pub alias: String,
 }
 
 /// 最近一次搜索的范围；目录用 StoredPath 保留非 UTF-8 路径字节。
@@ -366,6 +375,7 @@ impl Default for StoredUserPreferences {
             transfer_download_dir: None,
             transfer_device_alias: None,
             transfer_trusted_devices: Vec::new(),
+            transfer_verified_devices: Vec::new(),
             transfer_receive_enabled: default_transfer_receive_enabled(),
             transfer_port: default_transfer_port(),
             transfer_accept_mode: default_transfer_accept_mode(),

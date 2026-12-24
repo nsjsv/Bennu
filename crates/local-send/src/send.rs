@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::mpsc;
@@ -121,6 +122,11 @@ impl DirectSender {
             outbound,
             own_device,
         }
+    }
+
+    /// 本机身份证书的指纹。
+    pub(crate) fn fingerprint(&self) -> &str {
+        &self.own_device.fingerprint
     }
 
     /// 直推准备好的文件；进度通道满时丢弃进度（UI 只需要最新值）。整次被拒（PIN、
@@ -458,10 +464,16 @@ impl Upload<'_> {
     }
 }
 
+const CANCEL_NOTICE_TIMEOUT: Duration = Duration::from_secs(5);
+
 async fn cancel_session(client: &reqwest::Client, base: &str, session_id: &str) {
     let url = format!("{base}/api/localsend/v2/cancel?sessionId={session_id}");
-    // cancel 是尽力而为的清理，失败只记日志不改变错误传播。
-    let _ = client.post(&url).send().await;
+    // 只是告诉对方一声，没送到也不改变这次发送的结果；对方已经不在网上时不能一直等。
+    let _ = client
+        .post(&url)
+        .timeout(CANCEL_NOTICE_TIMEOUT)
+        .send()
+        .await;
 }
 
 /// 扩展名 → MIME；未知类型统一 octet-stream（浏览器/对端都按下载处理）。

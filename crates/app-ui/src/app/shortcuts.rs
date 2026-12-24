@@ -192,7 +192,7 @@ impl FileBrowser {
     pub(crate) fn dialog_above_super_box_is_open(&self) -> bool {
         self.destructive_action_confirmation.is_some()
             || self.toolbar_editing.is_some()
-            || self.incoming_transfer.is_some()
+            || !self.incoming_transfers.is_empty()
             || !self.incoming_messages.is_empty()
             || self.file_drop_prompt.is_some()
             || self.admin_open_prompt.is_some()

@@ -345,6 +345,7 @@ impl FileBrowser {
                     text,
                     lease: None,
                     copied: false,
+                    notification: None,
                 })
             }
             HistoryItem::File {

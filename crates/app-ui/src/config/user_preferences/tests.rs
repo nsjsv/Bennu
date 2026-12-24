@@ -448,6 +448,24 @@ fn favorites_keep_what_was_set_about_them_across_saves() {
 }
 
 #[test]
+fn verified_devices_are_remembered_across_saves() {
+    let mut config = default_user_config();
+    config.transfer_verified_devices = vec![crate::app::transfer::VerifiedTransferDevice {
+        fingerprint: "AB12CD".to_owned(),
+        alias: "Phone".to_owned(),
+    }];
+
+    let stored = UserPreferences::from_user_config(&config).to_stored();
+    let interpreted = UserPreferences::from_stored(stored, &default_user_config());
+
+    assert_eq!(
+        interpreted.preferences.transfer_verified_devices,
+        config.transfer_verified_devices
+    );
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+}
+
+#[test]
 fn an_unreadable_favorite_address_is_dropped_but_the_favorite_stays() {
     let mut stored = UserPreferences::from_user_config(&default_user_config()).to_stored();
     stored.transfer_trusted_devices = vec![

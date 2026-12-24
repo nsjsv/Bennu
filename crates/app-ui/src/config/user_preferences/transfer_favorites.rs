@@ -1,7 +1,10 @@
-//! 收藏设备的存储形态 ↔ 配置：读配置是收藏设备进程序的唯一入口，校验只在这里做。
+//! 收藏设备、已验证设备的存储形态 ↔ 配置：读配置是收藏设备进程序的唯一入口，校验只在这里做。
 
 use super::super::unrecognized_settings::UnrecognizedSettings;
-use super::super::{FavoriteTransferDevice, StoredFavoriteTransferDevice};
+use super::super::{
+    FavoriteTransferDevice, StoredFavoriteTransferDevice, StoredVerifiedTransferDevice,
+};
+use crate::app::transfer::VerifiedTransferDevice;
 
 pub(super) fn stored_favorite_transfer_devices(
     devices: &[FavoriteTransferDevice],
@@ -53,5 +56,34 @@ pub(super) fn favorite_transfer_devices_from_stored(
     if unreadable_address {
         unrecognized.note("transfer_trusted_devices");
     }
+    devices
+}
+
+pub(super) fn stored_verified_transfer_devices(
+    devices: &[VerifiedTransferDevice],
+) -> Vec<StoredVerifiedTransferDevice> {
+    devices
+        .iter()
+        .map(|device| StoredVerifiedTransferDevice {
+            fingerprint: device.fingerprint.clone(),
+            alias: device.alias.clone(),
+        })
+        .collect()
+}
+
+/// 空 fingerprint 丢弃：不能让它匹配上任何设备。
+pub(super) fn verified_transfer_devices_from_stored(
+    stored: &[StoredVerifiedTransferDevice],
+    unrecognized: &mut UnrecognizedSettings,
+) -> Vec<VerifiedTransferDevice> {
+    let devices = stored
+        .iter()
+        .filter(|device| !device.fingerprint.is_empty())
+        .map(|device| VerifiedTransferDevice {
+            fingerprint: device.fingerprint.to_ascii_uppercase(),
+            alias: device.alias.clone(),
+        })
+        .collect::<Vec<_>>();
+    unrecognized.note_dropped("transfer_verified_devices", stored.len(), devices.len());
     devices
 }

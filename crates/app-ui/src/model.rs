@@ -457,6 +457,8 @@ pub(crate) enum Message {
     MainWindowLaidOut(bennu_ui_types::Size),
     WindowFocused(window::Id),
     WindowUnfocused(window::Id),
+    SideWindowFocused(crate::tondo_windows::SideWindow),
+    SideWindowUnfocused(crate::tondo_windows::SideWindow),
     /// 在主窗口任何地方按下了左键（哪个控件接了都算）：收起提示条，关掉没固定的预览窗口。
     MainWindowPressed,
     /// 任一窗口里松开左键：结束进行中的拖拽（被控件捕获时只结束标签拖拽）。

@@ -22,6 +22,7 @@ pub mod measured_text;
 pub mod metrics;
 pub mod segmented_buttons;
 pub mod typography;
+pub mod verification_icons;
 pub mod virtual_range;
 pub mod window_controls;
 

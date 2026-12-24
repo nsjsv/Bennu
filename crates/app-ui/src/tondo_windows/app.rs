@@ -52,6 +52,8 @@ pub(crate) struct WindowsApp {
     activations: Vec<(SideWindow, Activation)>,
     /// 窗口管理器给设置窗口的状态：平铺、最大化、全屏时大小是布局定的，不算用户拖的。
     settings_state: WindowState,
+    /// 拿着系统焦点的那个窗口：变了才告诉主窗口。
+    focused: Option<SideWindow>,
     pub(super) pictures: Pictures,
     /// 正在打字的那个输入框和它里面的字：以这里为准，主窗口那边的快照还没跟上时接着打字不会拿旧的值拼。
     typing: Option<(InputField, String)>,
@@ -102,6 +104,7 @@ impl WindowsApp {
             closing: false,
             activations: Vec::new(),
             settings_state: WindowState::default(),
+            focused: None,
             pictures,
             typing: None,
         }
@@ -109,6 +112,9 @@ impl WindowsApp {
 
     pub(super) fn show(&mut self, snapshot: WindowsSnapshot) {
         self.pictures.learn(&snapshot);
+        // 收掉的窗口不一定再报失焦，同一个窗口再开时要能重新报。
+        let open = snapshot.open_windows();
+        self.focused = self.focused.filter(|window| open.contains(window));
         self.snapshot = snapshot;
     }
 
@@ -331,8 +337,23 @@ impl App for WindowsApp {
     }
 
     fn window_state(&mut self, window: WindowId, state: WindowState) {
-        if SideWindow::of(window) == Some(SideWindow::Settings) {
+        let Some(window) = SideWindow::of(window) else {
+            return;
+        };
+        if window == SideWindow::Settings {
             self.settings_state = state;
+        }
+        // 主窗口按它认人在不在本程序这儿（在后台才发通知）。
+        match (self.focused == Some(window), state.active) {
+            (false, true) => {
+                self.focused = Some(window);
+                self.send(Message::SideWindowFocused(window));
+            }
+            (true, false) => {
+                self.focused = None;
+                self.send(Message::SideWindowUnfocused(window));
+            }
+            _ => {}
         }
     }
 

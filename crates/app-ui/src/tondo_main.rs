@@ -105,6 +105,7 @@ pub(crate) fn run(
         listening: HashMap::new(),
         pictures: Pictures::default(),
         window_state: WindowState::default(),
+        focus_reported: false,
         search_focused: false,
         search_requests: 0,
         activation: None,
@@ -136,6 +137,8 @@ pub(crate) struct MainShell {
     pictures: Pictures,
     /// 窗口管理器说的：最大化没有、能做什么（自己画的窗口按钮照它）。
     window_state: WindowState,
+    /// 上次告诉状态机的主窗口焦点。
+    focus_reported: bool,
     /// 搜索框拿着键盘焦点：这时文件列表不要焦点（快捷键、Ctrl+F 把焦点给搜索框）。
     search_focused: bool,
     /// 按过几次搜索的快捷键：光标已经在搜索框里时再按，里面的字又全选上。
@@ -510,7 +513,8 @@ impl App for MainShell {
         if window == preview_window::PREVIEW_WINDOW {
             return self.preview_window_state(state);
         }
-        let was_active = self.window_state.active;
+        // 不拿 `window_state` 里上一份比：它开头的默认值就是「用着」，头一回报「用着、平铺着」时会漏掉。
+        let was_active = std::mem::replace(&mut self.focus_reported, state.active);
         self.window_state = state;
         let main_window = self.browser.main_window_id();
         match (was_active, state.active) {

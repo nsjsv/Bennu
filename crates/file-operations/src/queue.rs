@@ -714,6 +714,19 @@ impl FileOperationQueue {
         }
     }
 
+    /// 任务停着等用户拿主意（目标盘放不下），可窗口关了、没人能答：它就按「没人答」那条失败收尾。
+    pub fn fail_unanswered(&self, id: u64) {
+        if let Some(task) = self
+            .tasks
+            .iter()
+            .find(|task| task.id == id && task.is_active())
+        {
+            let _ = task
+                .run_state_sender
+                .send(FileOperationRunState::ApplicationStopping);
+        }
+    }
+
     /// 请求取消：触发取消令牌、放开暂停，等驱动收敛后由 `finish` 进入终态。
     pub fn cancel(&mut self, id: u64) {
         let is_read = self.is_panel_open;

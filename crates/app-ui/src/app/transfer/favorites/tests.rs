@@ -345,13 +345,17 @@ fn a_failed_connection_keeps_the_form_open_with_the_reason() {
 
 fn confirm_incoming(sender: DeviceInfo, add_to_favorites: bool, accept: bool) -> FileBrowser {
     let mut browser = browser();
-    browser.incoming_transfer = Some(IncomingTransferConfirmation {
-        device: sender,
-        session_id: "session".to_owned(),
-        files: Vec::new(),
-        add_to_favorites,
-    });
-    send(&mut browser, TransferMessage::IncomingConfirmed { accept });
+    let mut incoming =
+        IncomingTransferConfirmation::new(sender, "session".to_owned(), Vec::new(), None);
+    incoming.add_to_favorites = add_to_favorites;
+    browser.incoming_transfers.push_back(incoming);
+    send(
+        &mut browser,
+        TransferMessage::IncomingConfirmed {
+            session_id: "session".to_owned(),
+            accept,
+        },
+    );
     browser
 }
 

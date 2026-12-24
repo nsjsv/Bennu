@@ -87,7 +87,8 @@ fn asking<'a>(
         Modal::IncomingTransfer(incoming) => (
             incoming_transfer(shell, incoming),
             WIDTH,
-            Message::Transfer(TransferMessage::IncomingConfirmed { accept: false }),
+            // Esc：对照那一步退回，否则按拒绝。
+            Message::DismissFloating,
         ),
         Modal::IncomingMessage(message, queued) => (
             incoming_message(message, queued),

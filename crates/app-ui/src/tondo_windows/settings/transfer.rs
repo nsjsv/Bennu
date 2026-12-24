@@ -1,18 +1,23 @@
-//! 「传输」：接收开关和没开起来的原因、接收确认、PIN、端口、接收目录、设备名；收藏的设备。
+//! 「传输」：接收开关和没开起来的原因、接收确认、PIN、端口、接收目录、设备名；收藏的设备；验证过的设备。
 
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{icon_button, switch, Element};
+use tondo_ui::{button, icon_button, switch, Element};
 
 use super::chrome::page;
-use crate::app::transfer::{receiver_failure_message, TransferMessage};
+use crate::app::transfer::{
+    receiver_failure_message, verification_lines, TransferMessage, VerifiedTransferDevice,
+};
 use crate::app::FileBrowser;
 use crate::config::{TransferAcceptMode, TRANSFER_PORT_RANGE};
 use crate::model::Message;
 use crate::tondo_windows::app::{InputField, WindowsApp};
 use crate::tondo_windows::page::{
-    dependent, described_group, group, label_row, notice, setting, unfolding, wide_setting,
-    Choices, Note,
+    dependent, described_group, group, label_row, notice, setting, trailing_setting, unfolding,
+    wide_setting, Choices, Note,
 };
+
+/// 指纹只用来分清同名的两台，开头这几个字就够。
+const FINGERPRINT_SHOWN: usize = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TransferPage {
@@ -25,6 +30,8 @@ pub(crate) struct TransferPage {
     directory: (String, String, bool),
     alias: (String, String),
     favorites: Vec<Favorite>,
+    /// 名字和收到文件时框里写的一样：收藏了的用收藏里的。
+    verified: Vec<VerifiedTransferDevice>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +107,19 @@ impl TransferPage {
                         .favorite_alias_inputs
                         .get(&device.fingerprint)
                         .unwrap_or(&device.alias)
+                        .clone(),
+                })
+                .collect(),
+            verified: config
+                .transfer_verified_devices
+                .iter()
+                .map(|device| VerifiedTransferDevice {
+                    fingerprint: device.fingerprint.clone(),
+                    alias: config
+                        .transfer_favorite_devices
+                        .iter()
+                        .find(|favorite| favorite.fingerprint == device.fingerprint)
+                        .map_or(&device.alias, |favorite| &favorite.alias)
                         .clone(),
                 })
                 .collect(),
@@ -181,7 +201,11 @@ impl TransferPage {
         ));
         page(
             app,
-            vec![group(Some(tr!("Receive")), rows), self.favorites_group(app)],
+            vec![
+                group(Some(tr!("Receive")), rows),
+                self.favorites_group(app),
+                self.verified_group(),
+            ],
         )
     }
 
@@ -303,11 +327,53 @@ impl TransferPage {
                     vec![remove.into()],
                 ),
             )
+            .key(&device.fingerprint)
         });
         described_group(
             tr!("Favorite devices"),
             tr!(
                 "Press Enter to save a name. Clear it and press Enter to use the device's own name again. Files from favorite devices are accepted automatically."
+            ),
+            rows.collect(),
+        )
+    }
+
+    /// 验证过的设备：每台一行，右边随时能取消。同名的靠名字下面那段指纹认。
+    fn verified_group(&self) -> Element<WindowsApp> {
+        if self.verified.is_empty() {
+            return group(
+                Some(tr!("Verified devices")),
+                vec![label_row(
+                    tr!("No verified devices yet"),
+                    Some(Note::Hint(tr!(
+                        "When a device sends you files, choose Verify and compare the icons on both sides. Devices that match are listed here."
+                    ))),
+                )],
+            );
+        }
+        let rows = self.verified.iter().map(|device| {
+            let fingerprint = device.fingerprint.clone();
+            let forget =
+                button(tr!("Forget verification")).on_press(move |app: &mut WindowsApp| {
+                    app.send(transfer(TransferMessage::VerificationForgotten(
+                        fingerprint.clone(),
+                    )));
+                });
+            let start: String = device.fingerprint.chars().take(FINGERPRINT_SHOWN).collect();
+            trailing_setting(
+                device.alias.clone(),
+                Some(Note::Hint(tr!(
+                    "Fingerprint %1…",
+                    verification_lines(&start).concat()
+                ))),
+                forget,
+            )
+            .key(&device.fingerprint)
+        });
+        described_group(
+            tr!("Verified devices"),
+            tr!(
+                "You compared these devices yourself. When one of them sends you files, it is marked as verified."
             ),
             rows.collect(),
         )

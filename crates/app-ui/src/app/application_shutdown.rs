@@ -1,12 +1,12 @@
-use std::collections::BTreeSet;
-
 use crate::task::Task;
 use bennu_state::{
     PreferencesChange, StateDatabase, StoredApplicationShutdown, StoredBrowserSessionShutdown,
 };
 use bennu_ui_types::window;
 
+use super::actions::PreparedStep;
 use super::file_operations::queue_finish_from_completion;
+use super::transfer::TransferMessage;
 use super::FileBrowser;
 use crate::commands::commit_application_shutdown_command;
 use crate::config;
@@ -23,7 +23,6 @@ pub(super) enum ApplicationShutdownPhase {
 }
 
 pub(super) struct ApplicationShutdownDrain {
-    waiting_for_operation_ids: BTreeSet<u64>,
     store: Option<StateDatabase>,
     commit: Option<StoredApplicationShutdown<config::StoredUserPreferences>>,
     persistence_started: bool,
@@ -85,12 +84,12 @@ impl FileBrowser {
             });
         // 还没做完的任务（复制、移动……）在后台做完再退出，窗口照关：用户关窗口是不想看了，
         // 不是想丢掉做了一半的复制。每个做完照常发桌面通知。
-        let waiting_for_operation_ids = self.operation_queue.active_task_ids();
+        let active_task_ids = self.operation_queue.active_task_ids();
         // 暂停着的接着做：窗口关了就没人能点继续，留着只会让进程永远等下去。
-        for &task_id in &waiting_for_operation_ids {
+        for &task_id in &active_task_ids {
             self.operation_queue.resume(task_id);
         }
-        startup_trace::record_application_shutdown_plan(waiting_for_operation_ids.len());
+        startup_trace::record_application_shutdown_plan(active_task_ids.len());
         startup_trace::mark("shutdown_state_captured");
 
         self.cancel_work_for_application_shutdown();
@@ -111,10 +110,8 @@ impl FileBrowser {
         }
         startup_trace::mark("shutdown_operation_quiescence_requested");
 
-        let waiting_is_empty = waiting_for_operation_ids.is_empty();
         self.application_shutdown_phase =
             ApplicationShutdownPhase::Draining(Box::new(ApplicationShutdownDrain {
-                waiting_for_operation_ids,
                 store,
                 commit: Some(StoredApplicationShutdown {
                     browser_session,
@@ -122,11 +119,10 @@ impl FileBrowser {
                 }),
                 persistence_started: false,
             }));
-        if waiting_is_empty {
-            startup_trace::mark("shutdown_operation_quiescence_finished");
-        }
+        let unanswered = self.leave_transfers_to_background();
+        close_commands.push(self.watch_background_transfers());
         // 没做完的任务还在时这一下什么都不发，最后一个做完时再发。
-        close_commands.push(self.start_application_shutdown_persistence());
+        close_commands.push(self.exit_after(unanswered));
         Task::batch(close_commands)
     }
 
@@ -175,36 +171,40 @@ impl FileBrowser {
         task_id: u64,
         completion: FileOperationCompletion,
     ) -> Task<Message> {
-        let is_waiting = matches!(
-            &self.application_shutdown_phase,
-            ApplicationShutdownPhase::Draining(drain)
-                if drain.waiting_for_operation_ids.contains(&task_id)
-        );
-        if !is_waiting {
-            return Task::none();
-        }
         let operation = self.operation_queue.operation(task_id).cloned();
-        let notification = match (
-            operation,
-            self.operation_queue
-                .finish(task_id, queue_finish_from_completion(&completion)),
-        ) {
-            (Some(operation), Some(terminal_status)) => {
-                self.file_operation_notification_command(&operation, terminal_status, &completion)
-            }
-            _ => Task::none(),
+        let terminal_status = self
+            .operation_queue
+            .finish(task_id, queue_finish_from_completion(&completion));
+        let (Some(operation), Some(terminal_status)) = (operation, terminal_status) else {
+            return Task::none();
         };
+        let notification =
+            self.finished_task_notification(task_id, &operation, terminal_status, &completion);
+        let next = self.accept_finished_task(task_id, &completion);
+        self.exit_after(Task::batch([notification, next]))
+    }
 
-        let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase else {
-            return notification;
-        };
-        drain.waiting_for_operation_ids.remove(&task_id);
-        if !drain.waiting_for_operation_ids.is_empty() {
-            return notification;
-        }
-        startup_trace::mark("shutdown_operation_quiescence_finished");
-        // 通知发出去之后再提交、退出：先退出的话通知可能还没送到桌面。
-        notification.chain(self.start_application_shutdown_persistence())
+    /// 动作做了一半关的窗口：剩下的步骤接着做，和窗口开着一样。
+    pub(super) fn accept_application_shutdown_action_step(
+        &mut self,
+        run_id: u64,
+        prepared: PreparedStep,
+    ) -> Task<Message> {
+        let next = self.accept_action_step(run_id, prepared);
+        self.exit_after(next)
+    }
+
+    pub(super) fn accept_application_shutdown_transfer(
+        &mut self,
+        message: TransferMessage,
+    ) -> Task<Message> {
+        let next = self.accept_background_transfer(message);
+        self.exit_after(next)
+    }
+
+    /// 通知发出去之后再提交、退出：先退出的话通知可能还没送到桌面。
+    fn exit_after(&mut self, last_words: Task<Message>) -> Task<Message> {
+        last_words.chain(self.start_application_shutdown_persistence())
     }
 
     /// 后台做任务时又有人要窗口（再次启动、文件管理器总线请求、`--box`）：在这个进程里重开主窗口，
@@ -236,19 +236,11 @@ impl FileBrowser {
         self.main_window = window::Id::unique();
         self.focused_window = self.main_window;
         self.preview_engine.owner_window = Some(self.main_window);
+        self.take_new_transfers_again();
         Task::batch([
             Task::done(Message::DesktopActivationReceived(activation)),
             self.reload_visible_panes(),
         ])
-    }
-
-    /// 窗口关了以后任务问「空间不够」：没有人能回答了，这个任务还一个字节都没写，取消它。
-    pub(super) fn accept_application_shutdown_space_shortage(
-        &mut self,
-        task_id: u64,
-    ) -> Task<Message> {
-        self.operation_queue.cancel(task_id);
-        Task::none()
     }
 
     pub(super) fn accept_application_shutdown_persisted(
@@ -281,8 +273,11 @@ impl FileBrowser {
         let ApplicationShutdownPhase::Draining(drain) = &mut self.application_shutdown_phase else {
             return Task::none();
         };
+        // 动作在两步之间时队列是空的，活还没完。
         if drain.persistence_started
-            || !drain.waiting_for_operation_ids.is_empty()
+            || self.operation_queue.has_active_task()
+            || self.action_runs.has_active()
+            || self.transfer_tasks.has_unfinished()
             || self.user_preferences_save_in_flight
             || self.browser_session_saves_in_flight > 0
         {
@@ -298,6 +293,11 @@ impl FileBrowser {
 
     fn cancel_work_for_application_shutdown(&mut self) {
         self.system_focused_window = None;
+        self.focused_side_window = None;
+        // 收尾中点通知已经没人接：收掉。
+        for message in &mut self.incoming_messages {
+            message.notification = None;
+        }
         self.forget_search_interaction();
         self.invalidate_startup_directory_validation();
         for pane in &mut self.panes {
@@ -318,6 +318,8 @@ impl FileBrowser {
         self.clear_file_properties_state();
         self.archive_creation = None;
         self.archive_extraction = None;
+        // 停着等回答的任务都接着跑了，还放不下会再说一次。
+        self.space_shortage.clear();
         self.preview_engine.clear_preview();
         self.preview_engine.pending_preview_resize = None;
     }

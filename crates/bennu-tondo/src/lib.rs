@@ -8,6 +8,8 @@ pub mod rail;
 pub mod search_marks;
 pub mod theme;
 pub mod thumbnails;
+pub mod verification_icons;
 
 pub use pictures::Pictures;
 pub use thumbnails::Thumbnails;
+pub use verification_icons::VerificationIcons;

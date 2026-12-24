@@ -192,8 +192,15 @@ impl FileBrowser {
     pub(crate) fn sync_tondo_windows(&mut self) {
         let Some(snapshot) = WindowsSnapshot::of(self) else {
             self.tondo_windows = None;
+            self.focused_side_window = None;
             return;
         };
+        // 收掉的窗口不一定再报失焦。
+        if let Some(focused) = self.focused_side_window {
+            if !snapshot.open_windows().contains(&focused) {
+                self.focused_side_window = None;
+            }
+        }
         match &mut self.tondo_windows {
             Some(windows) => windows.show(snapshot),
             None => {
@@ -294,6 +301,22 @@ impl FileBrowser {
         }
         if self.system_focused_window == Some(window) {
             self.system_focused_window = None;
+        }
+    }
+
+    /// 本程序的哪个窗口拿着键盘焦点：都没有才算在后台（发桌面通知的门槛）。
+    pub(super) fn application_has_focus(&self) -> bool {
+        self.system_focused_window.is_some() || self.focused_side_window.is_some()
+    }
+
+    pub(super) fn handle_side_window_focused(&mut self, window: SideWindow) {
+        self.focused_side_window = Some(window);
+    }
+
+    /// 迟到的失焦不能清掉后来聚焦的那个。
+    pub(super) fn handle_side_window_unfocused(&mut self, window: SideWindow) {
+        if self.focused_side_window == Some(window) {
+            self.focused_side_window = None;
         }
     }
 
@@ -407,8 +430,8 @@ impl FileBrowser {
     fn dismiss_modal(&mut self) -> Option<Task<Message>> {
         match self.modal()? {
             Modal::Destructive(_) => self.destructive_action_confirmation = None,
-            // 按拒绝收敛：服务那边挂起的会话要及时释放，不能静默丢弃。
-            Modal::IncomingTransfer(_) => return Some(self.reject_pending_incoming_transfer()),
+            // 对照那一步退回；否则按拒绝收敛：服务那边挂起的会话要及时释放，不能静默丢弃。
+            Modal::IncomingTransfer(_) => return Some(self.dismiss_incoming_transfer()),
             Modal::IncomingMessage(..) => self.close_incoming_message(),
             Modal::ManyOpenings(_) => self.many_openings = None,
             Modal::AdminOpen(_) => self.admin_open_prompt = None,

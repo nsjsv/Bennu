@@ -7,8 +7,61 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Remove from favorites", "取消收藏"),
     ("Accept", "接受"),
     ("Decline", "拒绝"),
+    (
+        "Verify device",
+        "验证",
+    ),
+    (
+        "Verify this device",
+        "验证这台设备",
+    ),
+    (
+        "Verified",
+        "已验证",
+    ),
+    (
+        "Verified device",
+        "已验证的设备",
+    ),
+    (
+        "Fingerprint changed",
+        "指纹变了",
+    ),
+    (
+        "Fingerprint differs from the one you verified.",
+        "指纹和之前验证过的不一样。",
+    ),
+    (
+        "Cannot be verified: this device has encryption turned off.",
+        "无法验证：这台设备没有开加密。",
+    ),
+    (
+        "On the other device open Verify. Accept only if both show exactly the same.",
+        "在对方设备上打开「验证」，两边一模一样才接收。",
+    ),
+    ("Icons", "图标"),
+    (
+        "They match, accept",
+        "一致，接收",
+    ),
+    (
+        "Forget verification",
+        "取消验证",
+    ),
     ("Files received", "文件接收完成"),
     ("Received %1 file(s).", "已接收 %1 个文件。"),
+    ("Files sent", "文件发送完成"),
+    ("Sent %1 file(s) to %2.", "已发送 %1 个文件给 %2。"),
+    (
+        "Sent %1 file(s) to %2, %3 failed.",
+        "已发送 %1 个文件给 %2，%3 个失败。",
+    ),
+    ("Could not send to %1", "没能发给 %1"),
+    ("Transfer stopped", "传输停下了"),
+    (
+        "The other device did not respond for %1 minutes.",
+        "对方 %1 分钟没有反应。",
+    ),
     (
         "Received %1 file(s), %2 failed.",
         "已接收 %1 个文件，%2 个失败。",
@@ -87,6 +140,17 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Add by IP", "按 IP 添加"),
     ("No favorite devices yet", "还没有收藏的设备"),
+    ("Verified devices", "已验证的设备"),
+    ("No verified devices yet", "还没有验证过的设备"),
+    (
+        "When a device sends you files, choose Verify and compare the icons on both sides. Devices that match are listed here.",
+        "对方发文件过来时点「验证」，两边的图标一样再接收，那台设备就会列在这里。",
+    ),
+    (
+        "You compared these devices yourself. When one of them sends you files, it is marked as verified.",
+        "这些设备你对照过。它们发文件过来时会标上「已验证的设备」。",
+    ),
+    ("Fingerprint %1…", "指纹 %1…"),
     ("IP", "IP"),
     (
         "Optional. Uses the device's own name.",

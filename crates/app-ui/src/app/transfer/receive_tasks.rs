@@ -116,12 +116,8 @@ impl FileBrowser {
 
     /// 发送方撤回了还在等确认的请求：收起确认弹窗。
     pub(super) fn accept_request_withdrawn(&mut self, session_id: &str) -> Task<Message> {
-        if self
-            .incoming_transfer
-            .as_ref()
-            .is_some_and(|incoming| incoming.session_id == session_id)
-        {
-            self.incoming_transfer = None;
+        if let Some(at) = self.incoming_transfer_at(session_id) {
+            self.incoming_transfers.remove(at);
         }
         Task::none()
     }

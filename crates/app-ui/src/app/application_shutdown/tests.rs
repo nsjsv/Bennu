@@ -3,9 +3,11 @@ use std::path::PathBuf;
 use desktop_linux::{DesktopActivationEvent, DesktopStartupId, ShownFoldersReply};
 use file_operations::{FileOperationCompletion, QueuedFileOperation, QueuedTransfer};
 
+use crate::actions::{ActionNotice, ActionStep, PathTemplate};
+use crate::app::actions::RunPlan;
 use crate::app::FileBrowser;
 use crate::config;
-use crate::model::Message;
+use crate::model::{BrowserLocation, Message};
 
 fn browser_copying_in_the_background() -> (FileBrowser, u64) {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
@@ -104,4 +106,59 @@ async fn a_closed_window_goes_away_at_once_while_its_copy_finishes_in_the_backgr
 
     assert!(!browser.main_window_open());
     assert!(!browser.working_in_background());
+}
+
+/// 动作做到一半关了窗口：剩下的步骤在后台接着做，全做完才退出。
+#[tokio::test]
+async fn an_action_finishes_its_remaining_steps_after_the_window_closes() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let note = root.join("note.txt");
+    std::fs::write(&note, b"hello").unwrap();
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.tab_mut().location = BrowserLocation::Directory(root.clone());
+    let into = |folder: &str| ActionStep::MoveTo(PathTemplate::parse(folder).unwrap());
+    let start = browser.start_action_run(
+        RunPlan {
+            name: "测试动作".to_owned(),
+            steps: vec![into("{dir}/a"), into("{dir}/b")],
+            notice: ActionNotice::Silent,
+            then: None,
+            rule: None,
+        },
+        vec![note],
+    );
+
+    let closed = browser.update(Message::ApplicationWindowClosed(browser.main_window));
+    crate::app::task_driving_tests::drive(&mut browser, closed).await;
+    assert!(browser.working_in_background());
+    crate::app::task_driving_tests::drive(&mut browser, start).await;
+
+    assert_eq!(std::fs::read(root.join("a/b/note.txt")).unwrap(), b"hello");
+    assert!(!browser.working_in_background());
+}
+
+/// 窗口关了才发现放不下：没人能答，任务带着原因失败（照常通知），不悄悄取消。
+#[test]
+fn a_shortage_after_the_window_closed_fails_the_task() {
+    let (mut browser, task_id) = browser_copying_in_the_background();
+    let controls = browser
+        .operation_queue
+        .active_subscription()
+        .unwrap()
+        .controls;
+
+    drop(browser.update(Message::FileOperationSpaceShortage {
+        task_id,
+        shortage: file_core::SpaceShortage {
+            destination: PathBuf::from("/media/usb"),
+            required_bytes: 5 << 30,
+            available_bytes: 1 << 30,
+        },
+    }));
+
+    assert!(matches!(
+        controls.interruption(),
+        Some(file_core::FileError::ApplicationStopping)
+    ));
 }

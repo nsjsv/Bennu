@@ -16,7 +16,6 @@ use crate::model::{
     BatchRenameMessage, BrowserLocation, BrowserViewMode, CreatedEntryAfter,
     DestructiveActionConfirmation, Message, NavigationMode,
 };
-use crate::operation_history::TaskEnd;
 use crate::ui_request::{TextSelection, UiRequest};
 use file_operations::{FileOperationFinish, QueuedFileOperation};
 
@@ -200,8 +199,7 @@ impl FileBrowser {
         };
 
         let completed_successfully = matches!(completion, FileOperationCompletion::Succeeded(_));
-        let owner = self.task_owner(task_id);
-        let user_task = owner == TaskOwner::User;
+        let user_task = self.task_owner(task_id) == TaskOwner::User;
         let created_path = (completed_successfully && user_task)
             .then(|| match &completion {
                 FileOperationCompletion::Succeeded(outcome) => outcome_created_path(outcome),
@@ -268,11 +266,9 @@ impl FileBrowser {
             }
         }
 
-        // 动作里的各步不发自己的通知，整个动作结束时由动作发。
         let desktop_notification_task = match completed_operation.as_ref() {
-            Some(_) if owner == TaskOwner::Action => Task::none(),
             Some(operation) => {
-                self.file_operation_notification_command(operation, terminal_status, &completion)
+                self.finished_task_notification(task_id, operation, terminal_status, &completion)
             }
             None => Task::none(),
         };
@@ -319,30 +315,7 @@ impl FileBrowser {
             Some(removed_paths) => self.remove_deleted_search_results(removed_paths),
             None => Task::none(),
         };
-        let rejected_rename_reason = match &completion {
-            FileOperationCompletion::RenameRejected { reason, .. } => {
-                reason.message(self.active_language())
-            }
-            _ => String::new(),
-        };
-        let end = match &completion {
-            FileOperationCompletion::Succeeded(outcome) => TaskEnd::Completed(outcome),
-            FileOperationCompletion::Canceled(partial_outcome) => {
-                TaskEnd::Canceled(partial_outcome)
-            }
-            FileOperationCompletion::Failed {
-                error,
-                partial_outcome,
-            } => TaskEnd::Failed {
-                partial: partial_outcome,
-                error,
-            },
-            FileOperationCompletion::RenameRejected { .. } => TaskEnd::Failed {
-                partial: &FileOperationOutcome::NoHistory,
-                error: &rejected_rename_reason,
-            },
-        };
-        tasks.push(self.accept_task_end(task_id, end));
+        tasks.push(self.accept_finished_task(task_id, &completion));
         // 原因已由 queue_finish_from_completion 写进任务行，这是文件操作错误的
         // 归属位置。撤销/重做的新名字来自历史而不是输入框，没有可以接着改的输入。
         if let FileOperationCompletion::RenameRejected {

@@ -16,6 +16,7 @@ pub struct Pictures {
     pub(crate) motives: RefCell<HashMap<FolderMotive, Option<tondo::Svg>>>,
     /// 标签圆点的圆。
     pub(crate) dot: OnceCell<Option<tondo::Svg>>,
+    pub verification: crate::VerificationIcons,
 }
 
 impl Pictures {

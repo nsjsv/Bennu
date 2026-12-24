@@ -22,7 +22,7 @@ pub(super) struct ActionNotification {
 
 impl FileBrowser {
     pub(super) fn action_notification_command(&self, run: &FinishedRun) -> Task<Message> {
-        let window_in_front = self.system_focused_window.is_some();
+        let window_in_front = self.application_has_focus();
         match action_notification(run, window_in_front) {
             Some(notification) => {
                 publish_desktop_notification_command(notification.summary, notification.body)

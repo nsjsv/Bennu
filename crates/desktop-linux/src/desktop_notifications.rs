@@ -5,8 +5,8 @@ use thiserror::Error;
 use tokio::process::Command;
 
 const NOTIFY_SEND_COMMAND: &str = "notify-send";
-const NOTIFICATION_APP_NAME: &str = "Bennu";
-const NOTIFICATION_ICON_NAME: &str = "bennu";
+pub(crate) const NOTIFICATION_APP_NAME: &str = "Bennu";
+pub(crate) const NOTIFICATION_ICON_NAME: &str = "bennu";
 
 #[derive(Debug, Error)]
 pub enum DesktopNotificationError {
@@ -54,7 +54,7 @@ fn desktop_notification_arguments(summary: &str, body: &str) -> Vec<OsString> {
     ]
 }
 
-fn escape_xdg_markup(text: &str) -> String {
+pub(crate) fn escape_xdg_markup(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         match character {

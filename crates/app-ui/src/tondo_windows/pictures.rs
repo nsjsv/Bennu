@@ -21,6 +21,7 @@ pub(super) struct Pictures {
     file_icons: Vec<(FileIcon, tondo::Svg)>,
     /// 二维码：按链接认。
     qr_codes: Vec<(String, tondo::Svg)>,
+    pub(super) verification: bennu_tondo::VerificationIcons,
 }
 
 impl Pictures {

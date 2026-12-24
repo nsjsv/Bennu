@@ -72,11 +72,15 @@ fn it_is_solid_when_nothing_blurs_behind_it_and_when_fullscreen() {
         can_blur: false,
         ..usual
     };
+    let uncomposited = WindowState {
+        composited: false,
+        ..usual
+    };
     let fullscreen = WindowState {
         fullscreen: true,
         ..usual
     };
-    for state in [sharp, fullscreen] {
+    for state in [sharp, uncomposited, fullscreen] {
         let mut harness = glass();
         harness.send(InputEvent::WindowState(state));
         harness.settle();

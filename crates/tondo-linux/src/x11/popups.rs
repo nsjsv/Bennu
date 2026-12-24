@@ -1,17 +1,17 @@
 //! 弹出面（菜单）：每块一个不归窗口管理器管的窗口（override-redirect），自己按屏幕摆：往下弹的放不下翻到
 //! 上面，往旁边弹的放不下翻到左边，再往里挪到屏幕里。
 //!
-//! - 照应用报的建、收，报的样子（锚点、大小）变了就是新的一块。
+//! - 照应用报的建、收；报的样子（锚点、大小）变了在原来那个 X 窗口上改：抓着输入的是它，销毁了抓也没了。
 //! - 开着菜单时抓住指针和键盘：别的程序那里按一下收起菜单，按键归菜单。
 //! - 有混合器时整块面（带阴影那圈）都建出来，透明的地方透出后面；没有混合器时只建菜单本身那一块，阴影
 //!   画出来会是黑的。
 
-use tondo::{Damage, InputEvent, Popup, PopupSide, Rect};
+use tondo::{Damage, InputEvent, Popup, PopupSide, Rect, WindowId};
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyOrIdError;
 use x11rb::protocol::xproto::{
-    AtomEnum, ButtonPressEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask,
-    Gcontext, GrabMode, PropMode, Window as XWindow, WindowClass,
+    AtomEnum, ButtonPressEvent, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
+    CreateWindowAux, EventMask, Gcontext, GrabMode, PropMode, Window as XWindow, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
@@ -47,13 +47,20 @@ struct PopupWindow {
     xid: XWindow,
     gc: Gcontext,
     output: Output,
+    spot: Spot,
+    exposed: bool,
+}
+
+/// 弹出面摆在屏幕上的哪。
+struct Spot {
+    /// X 窗口占的那块。
+    area: Rect,
     /// 面上哪一点对着 X 窗口的左上角：整块面建出来时是 (0, 0)，只建菜单那块时是菜单在面上的位置。
     origin: (i32, i32),
-    /// 面的左上角在屏幕上的哪（子菜单按它摆）。
-    screen: (i32, i32),
-    /// X 窗口在屏幕上占的那块。
-    area: Rect,
-    exposed: bool,
+    /// 面的左上角（子菜单按它摆）。
+    surface: (i32, i32),
+    /// 菜单本身从父面的左上角算在哪。
+    in_parent: (i32, i32),
 }
 
 impl PopupWindow {
@@ -87,7 +94,7 @@ impl Popups {
         self.open
             .iter()
             .find(|open| open.spec.id == id)
-            .map(|open| open.origin)
+            .map(|open| open.spot.origin)
     }
 
     pub(crate) fn expose(&mut self, id: u64) {
@@ -128,17 +135,20 @@ impl Client {
             .into_iter()
             .filter(|popup| !popups.dismissed.contains(&popup.id))
             .collect();
-        let same = popups
+        let kept = popups
             .open
             .iter()
             .zip(&wanted)
-            .take_while(|(open, spec)| open.same_as(spec))
+            .take_while(|(open, spec)| open.spec.id == spec.id)
             .count();
-        popups.close_from(&self.conn, same);
-        for (open, spec) in popups.open.iter_mut().zip(&wanted) {
-            open.spec = spec.clone();
+        popups.close_from(&self.conn, kept);
+        for (position, spec) in wanted[..kept].iter().enumerate() {
+            if !self.windows[index].popups.open[position].same_as(spec) {
+                self.move_popup(index, position, spec)?;
+            }
+            self.windows[index].popups.open[position].spec = spec.clone();
         }
-        for spec in &wanted[same..] {
+        for spec in &wanted[kept..] {
             let open = self.create_popup(index, spec)?;
             self.windows[index].popups.open.push(open);
         }
@@ -195,7 +205,7 @@ impl Client {
         if let Some(parent) =
             parent.and_then(|id| top.popups.open.iter().find(|open| open.spec.id == id))
         {
-            return Ok(parent.screen);
+            return Ok(parent.spot.surface);
         }
         // 弹出面的锚点按内容算，内容在外框里面。
         let margin = top.frame.margin;
@@ -209,7 +219,8 @@ impl Client {
         ))
     }
 
-    fn create_popup(&mut self, index: usize, spec: &Popup) -> Result<PopupWindow, ReplyOrIdError> {
+    /// 弹出面 `spec` 现在该摆在哪。
+    fn popup_spot(&self, index: usize, spec: &Popup) -> Result<Spot, ReplyOrIdError> {
         let parent = self.parent_on_screen(index, spec.parent)?;
         let root = &self.conn.setup().roots[self.screen];
         let screen = Rect::new(
@@ -220,26 +231,67 @@ impl Client {
         );
         let anchor = spec.anchor.translate(parent.0, parent.1);
         let body = place(spec, anchor, screen);
-        let surface_origin = (body.0 - spec.body.x, body.1 - spec.body.y);
-        let composited = self.composited();
-        let (position, size, origin) = match composited {
-            true => (surface_origin, (spec.size.width, spec.size.height), (0, 0)),
+        let surface = (body.0 - spec.body.x, body.1 - spec.body.y);
+        let (area, origin) = match self.composited {
+            true => {
+                let (width, height) = (spec.size.width as i32, spec.size.height as i32);
+                (Rect::new(surface.0, surface.1, width, height), (0, 0))
+            }
             false => (
-                body,
-                (spec.body.width as u32, spec.body.height as u32),
+                Rect::new(body.0, body.1, spec.body.width, spec.body.height),
                 (spec.body.x, spec.body.y),
             ),
         };
+        Ok(Spot {
+            area,
+            origin,
+            surface,
+            in_parent: (body.0 - parent.0, body.1 - parent.1),
+        })
+    }
+
+    /// 窗口 `index` 开着的第 `position` 块弹出面挪到 `spec` 说的地方、改成那么大，整面重画。
+    fn move_popup(
+        &mut self,
+        index: usize,
+        position: usize,
+        spec: &Popup,
+    ) -> Result<(), ReplyOrIdError> {
+        let spot = self.popup_spot(index, spec)?;
+        let area = spot.area;
+        let (window, in_parent) = (self.windows[index].id, spot.in_parent);
+        let open = &mut self.windows[index].popups.open[position];
+        self.conn.configure_window(
+            open.xid,
+            &ConfigureWindowAux::new()
+                .x(area.x)
+                .y(area.y)
+                .width(area.width.max(1) as u32)
+                .height(area.height.max(1) as u32),
+        )?;
+        open.spot = spot;
+        open.exposed = true;
+        self.popup_placed(window, spec.id, in_parent);
+        Ok(())
+    }
+
+    fn popup_placed(&mut self, window: WindowId, id: u64, (x, y): (i32, i32)) {
+        self.dispatch_input(window, InputEvent::PopupPlaced { id, x, y });
+    }
+
+    fn create_popup(&mut self, index: usize, spec: &Popup) -> Result<PopupWindow, ReplyOrIdError> {
+        let spot = self.popup_spot(index, spec)?;
+        let area = spot.area;
         let conn = &*self.conn;
         let xid = conn.generate_id()?;
         conn.create_window(
             self.visual.depth,
             xid,
             self.root,
-            position.0 as i16,
-            position.1 as i16,
-            size.0.max(1) as u16,
-            size.1.max(1) as u16,
+            area.x as i16,
+            area.y as i16,
+            area.width.max(1) as u16,
+            area.height.max(1) as u16,
             0,
             WindowClass::INPUT_OUTPUT,
             self.visual.id,
@@ -262,14 +314,7 @@ impl Client {
         conn.create_gc(gc, xid, &CreateGCAux::new().graphics_exposures(0))?;
         conn.map_window(xid)?;
         let window = self.windows[index].id;
-        self.dispatch_input(
-            window,
-            InputEvent::PopupPlaced {
-                id: spec.id,
-                x: body.0 - parent.0,
-                y: body.1 - parent.1,
-            },
-        );
+        self.popup_placed(window, spec.id, spot.in_parent);
         // 和窗口用同一种画法。
         let wanted = self.windows[index].output.context().cloned();
         let mut output = self.output_for(wanted, xid);
@@ -279,23 +324,9 @@ impl Client {
             xid,
             gc,
             output,
-            origin,
-            screen: surface_origin,
-            area: Rect::new(position.0, position.1, size.0 as i32, size.1 as i32),
+            spot,
             exposed: true,
         })
-    }
-
-    /// 屏幕上有混合器在跑（窗口能透明）。
-    pub(crate) fn composited(&self) -> bool {
-        let name = format!("_NET_WM_CM_S{}", self.screen);
-        self.conn
-            .intern_atom(false, name.as_bytes())
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-            .and_then(|atom| self.conn.get_selection_owner(atom.atom).ok())
-            .and_then(|cookie| cookie.reply().ok())
-            .is_some_and(|owner| owner.owner != x11rb::NONE)
     }
 
     /// 画窗口 `index` 的弹出面。返回要不要等服务器回信。
@@ -319,8 +350,8 @@ impl Client {
             let drawable = Drawable {
                 xid: open.xid,
                 gc: open.gc,
-                size: (open.area.width as u32, open.area.height as u32),
-                origin: open.origin,
+                size: (open.spot.area.width as u32, open.spot.area.height as u32),
+                origin: open.spot.origin,
                 // 四周画影子的那一圈是透明的。
                 translucent: true,
             };
@@ -364,7 +395,11 @@ impl Client {
         };
         let top = &self.windows[index];
         let (x, y) = (f64::from(event.root_x) + 0.5, f64::from(event.root_y) + 0.5);
-        let inside = top.popups.open.iter().any(|open| open.area.contains(x, y));
+        let inside = top
+            .popups
+            .open
+            .iter()
+            .any(|open| open.spot.area.contains(x, y));
         if inside || self.locate_on_screen(event.root_x, event.root_y) {
             return false;
         }

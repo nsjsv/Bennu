@@ -69,6 +69,8 @@ pub(crate) struct Toplevel {
     pub(crate) activated: Option<Activation>,
     /// 做过（或者开窗时就照着开）的最近一次「改成这么大」。
     resized_to: Option<Resize>,
+    /// 合成器说屏幕上能放多大的窗口；没说（老的合成器、大小由它定）是 `None`。
+    room: Option<(u32, u32)>,
     /// 最近一次进到的屏幕，和告诉过应用的那块屏幕的样子。
     pub(crate) entered: Option<WlOutput>,
     screen_told: Option<Screen>,
@@ -129,6 +131,7 @@ impl Toplevel {
             state: None,
             activated: None,
             resized_to: initial_resize,
+            room: None,
             entered: None,
             screen_told: None,
             icon_set: None,
@@ -162,7 +165,8 @@ impl Toplevel {
         configure: &WindowConfigure,
         can_blur: bool,
     ) -> Option<WindowState> {
-        let (width, height) = self.scaling.logical_size();
+        self.room = configure.suggested_bounds;
+        let (width, height) = self.own_size(self.scaling.logical_size());
         let width = configure.new_size.0.map_or(width, |value| value.get());
         let height = configure.new_size.1.map_or(height, |value| value.get());
         self.scaling.set_logical_size((width, height));
@@ -183,9 +187,21 @@ impl Toplevel {
             can_minimize: can(WindowManagerCapabilities::MINIMIZE),
             can_fullscreen: can(WindowManagerCapabilities::FULLSCREEN),
             has_menu: can(WindowManagerCapabilities::WINDOW_MENU),
+            composited: true,
             can_blur,
         };
         (self.state.replace(state) != Some(state)).then_some(state)
+    }
+
+    /// 大小由我们定时真用多大：不比屏幕上能放的大（小屏、高缩放的笔记本上，默认的大小会伸到屏幕外面），
+    /// 不比最小的小。
+    fn own_size(&self, (width, height): (u32, u32)) -> (u32, u32) {
+        let (room_width, room_height) = self.room.unwrap_or((u32::MAX, u32::MAX));
+        let (min_width, min_height) = self.spec.min_size;
+        (
+            width.min(room_width).max(min_width),
+            height.min(room_height).max(min_height),
+        )
     }
 
     /// 合成器会不会模糊变了：配置过的窗口的新状态。
@@ -309,9 +325,7 @@ impl Client {
         let Some(resize) = wanted.filter(|_| floating) else {
             return;
         };
-        let (width, height) = resize.size();
-        let (min_width, min_height) = top.spec.min_size;
-        let size = (width.max(min_width), height.max(min_height));
+        let size = top.own_size(resize.size());
         if size == top.scaling.logical_size() {
             return;
         }

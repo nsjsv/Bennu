@@ -137,6 +137,7 @@ impl KeyboardHandler for Client {
         event: KeyEvent,
     ) {
         self.transfers.serial = serial;
+        self.press_serial = serial;
         self.start_repeat(&event);
         self.key_pressed(event);
     }
@@ -374,6 +375,7 @@ impl PointerHandler for Client {
                     self.last_press = Some((data.seat().clone(), serial));
                 }
                 self.transfers.serial = serial;
+                self.press_serial = serial;
             }
             match event.kind {
                 // 指针换了面：之后的坐标按这个面算。新的进入要重新设一次指针形状。

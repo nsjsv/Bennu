@@ -51,6 +51,7 @@ impl Client {
             can_minimize: can(atoms._NET_WM_ACTION_MINIMIZE),
             can_fullscreen: can(atoms._NET_WM_ACTION_FULLSCREEN),
             has_menu: self.wm_shows_menu,
+            composited: self.composited,
             can_blur: self.can_blur,
         };
         if self.windows[index].state.replace(state) != Some(state) {
@@ -265,10 +266,8 @@ impl Client {
         let Some(resize) = wanted.filter(|_| floating) else {
             return Ok(());
         };
-        let (width, height) = resize.size();
-        let (min_width, min_height) = top.spec.min_size;
-        let (xid, margin) = (top.xid, top.frame.margin as u32);
-        let (width, height) = self.physical((width.max(min_width), height.max(min_height)));
+        let (xid, margin, least) = (top.xid, top.frame.margin as u32, top.spec.min_size);
+        let (width, height) = self.own_size(resize.size(), least)?;
         self.conn.configure_window(
             xid,
             &ConfigureWindowAux::new()

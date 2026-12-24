@@ -97,7 +97,7 @@ impl WindowFrame {
 impl Client {
     /// 新窗口的外框：全屏开的先不画。
     pub(crate) fn new_frame(&self, fullscreen: bool) -> WindowFrame {
-        let shadowed = self.visual.depth == 32 && self.wm_knows_frames && self.composited();
+        let shadowed = self.visual.depth == 32 && self.wm_knows_frames && self.composited;
         let look = match shadowed {
             true => Look::Shadowed,
             false => Look::Inset,

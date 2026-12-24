@@ -554,22 +554,30 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        let palette = &cx.theme.palette;
+        if !cx.composited {
+            // 圆角外面、淡到一半的底都会是黑的：画成方的，底从第一帧起就不透明，只有里面的字淡进淡出。没有
+            // 阴影，靠一圈细边和后面分开。
+            painter.fill_rect(cx.bounds, palette.popover);
+            painter.stroke_rounded_rect(cx.bounds, 0.0, cx.px(1.0).round(), palette.outline);
+        }
         if self.painted == Appearance::HIDDEN {
             return;
         }
-        let palette = &cx.theme.palette;
         let alpha = self.painted.opacity();
         let bounds = cx.bounds.translate(0, self.painted.offset(cx.px(SLIDE)));
-        let radius = cx.px(cx.theme.radius.popover);
-        let shadow = palette.shadow.with_alpha(palette.shadow.a * alpha);
-        painter.draw_shadow(
-            bounds,
-            cx.px(SHADOW_OFFSET).round() as i32,
-            radius,
-            cx.px(SHADOW_SIGMA),
-            shadow,
-        );
-        painter.fill_rounded_rect(bounds, radius, palette.popover.with_alpha(alpha));
+        if cx.composited {
+            let radius = cx.px(cx.theme.radius.popover);
+            let shadow = palette.shadow.with_alpha(palette.shadow.a * alpha);
+            painter.draw_shadow(
+                bounds,
+                cx.px(SHADOW_OFFSET).round() as i32,
+                radius,
+                cx.px(SHADOW_SIGMA),
+                shadow,
+            );
+            painter.fill_rounded_rect(bounds, radius, palette.popover.with_alpha(alpha));
+        }
         let Some((_, lines)) = &self.shaped else {
             return;
         };

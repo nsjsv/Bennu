@@ -426,6 +426,7 @@ impl<S: 'static> Tree<S> {
                     Overflow::Visible | Overflow::Cut(_) | Overflow::Clip => Rect::default(),
                 },
                 grounds: shared.grounds,
+                composited: shared.composited,
                 bounds: node.bounds,
                 underglow: shared.underglow,
                 keeps_glass: shared.kept_glass == Some(id),

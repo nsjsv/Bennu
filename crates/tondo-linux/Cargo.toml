@@ -34,6 +34,6 @@ wayland-protocols = { version = "0.32", features = ["client", "unstable", "stagi
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 # X11 后端：协议用 x11rb（经 libxcb：xkbcommon 的 X11 部分要拿 libxcb 的连接）；键盘布局用 xkbcommon
 # 的 X11 部分（和 Wayland 那边同一个库）；输入法走 XIM（fcitx5、ibus 都支持）。
-x11rb = { version = "0.14", features = ["allow-unsafe-code", "cursor", "randr", "resource_manager", "shape", "shm", "xkb"] }
+x11rb = { version = "0.14", features = ["allow-unsafe-code", "cursor", "randr", "resource_manager", "shape", "shm", "xfixes", "xkb"] }
 xkbcommon = { version = "0.7", features = ["x11"] }
 xim = { version = "0.6", features = ["x11rb-client", "x11rb-xcb"] }

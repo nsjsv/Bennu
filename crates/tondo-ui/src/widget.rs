@@ -656,6 +656,8 @@ pub struct Shared {
     pub labels: Rc<crate::Labels>,
     /// 垫在最底下的几种底，透明窗口的带透明度。
     pub(crate) grounds: Grounds,
+    /// 透明的地方透得出后面（[`tondo::WindowState::composited`]）。
+    pub(crate) composited: bool,
     /// 正在画的地方垫着什么底（[`Widget::ground`]）。
     pub(crate) ground: Color,
     pub(crate) pictures: crate::widgets::picture::ScaledPictures,
@@ -953,6 +955,8 @@ pub struct PaintCx<'a> {
     pub(crate) own_ground: Rect,
     /// 垫在最底下的几种底。
     pub(crate) grounds: Grounds,
+    /// 透明的地方透得出后面（[`tondo::WindowState::composited`]）。
+    pub(crate) composited: bool,
     /// 这个控件的范围（物理像素，已对齐到整像素）。
     pub bounds: Rect,
     pub(crate) underglow: Underglow,

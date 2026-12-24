@@ -151,6 +151,7 @@ impl<A: App> Runtime<A> {
                     text_scale: 1.0,
                     labels,
                     grounds: theme.palette.grounds(Backdrop::Opaque),
+                    composited: true,
                     ground: theme.palette.window,
                     pictures: Default::default(),
                     underglow: crate::widget::Underglow::Absent,
@@ -242,6 +243,7 @@ impl<A: App> Runtime<A> {
             .expect("平台只拿报过、还没收的窗口来调");
         self.common.shared.scale = pane.scale * self.common.zoom;
         self.common.shared.grounds = pane.grounds;
+        self.common.shared.composited = pane.window_state.composited;
         self.common.shared.incoming_drag = pane.dragging_in.map(|drag| drag.origin);
         (&mut self.common, pane)
     }

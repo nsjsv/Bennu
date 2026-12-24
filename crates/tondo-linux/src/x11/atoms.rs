@@ -19,6 +19,7 @@ x11rb::atom_manager! {
         _NET_WM_ACTION_MINIMIZE,
         _NET_WM_ACTION_FULLSCREEN,
         _NET_SUPPORTED,
+        _NET_WORKAREA,
         _GTK_SHOW_WINDOW_MENU,
         WM_CHANGE_STATE,
         _NET_ACTIVE_WINDOW,

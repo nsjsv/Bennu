@@ -121,6 +121,7 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         last_press: (0, 0),
         wm_shows_menu: false,
         wm_knows_frames: false,
+        composited: false,
         can_blur: false,
         startup_id: startup_id(),
         launches: Launches::default(),
@@ -146,6 +147,7 @@ pub(crate) fn run(app: Box<dyn Application>, app_id: &str) -> Result<(), RunErro
         .unwrap_or_default();
     client.wm_shows_menu = supported.contains(&client.atoms._GTK_SHOW_WINDOW_MENU);
     client.wm_knows_frames = supported.contains(&client.atoms._GTK_FRAME_EXTENTS);
+    client.composited = client.watch_compositor()?;
     client.can_blur = client.compositor_blurs();
     client.sync_windows();
     client.after_event();
@@ -199,6 +201,8 @@ pub(crate) struct Client {
     pub(crate) wm_shows_menu: bool,
     /// 窗口管理器认 `_GTK_FRAME_EXTENTS`（阴影那一圈不算窗口）：不认的不画阴影。
     pub(crate) wm_knows_frames: bool,
+    /// 屏幕上有混合器在跑：窗口、菜单透明的地方透出后面，没有时是黑的。
+    pub(crate) composited: bool,
     /// 混合器会模糊窗口后面（[`Client::compositor_blurs`]）。
     pub(crate) can_blur: bool,
     /// 程序自己启动时的启动通知编号，还没用在第一个窗口上。
@@ -237,6 +241,32 @@ impl Client {
             &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
         )?;
         Ok(())
+    }
+
+    /// 混合器占着这个选区：盯着它（开着程序时混合器也会开、关），返回现在有没有。
+    fn watch_compositor(&self) -> Result<bool, RunError> {
+        use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
+        let name = format!("_NET_WM_CM_S{}", self.screen);
+        let selection = self.conn.intern_atom(false, name.as_bytes())?.reply()?.atom;
+        // 用这个扩展以前要先对一下版本；盯选区从第一版就有。
+        self.conn.xfixes_query_version(1, 0)?.reply()?;
+        self.conn.xfixes_select_selection_input(
+            self.root,
+            selection,
+            SelectionEventMask::SET_SELECTION_OWNER
+                | SelectionEventMask::SELECTION_WINDOW_DESTROY
+                | SelectionEventMask::SELECTION_CLIENT_CLOSE,
+        )?;
+        let owner = self.conn.get_selection_owner(selection)?.reply()?.owner;
+        Ok(owner != x11rb::NONE)
+    }
+
+    /// 各窗口重新读一遍状态，变了的告诉应用。
+    fn refresh_window_states(&mut self) {
+        let windows: Vec<_> = self.windows.iter().map(|top| top.xid).collect();
+        for window in windows {
+            self.refresh_window_state(window);
+        }
     }
 
     /// 混合器会不会模糊窗口后面：会的在根窗口上挂着这个属性（里面是空的），关了特效就摘掉。
@@ -518,6 +548,10 @@ impl Client {
             Event::SelectionRequest(event) => self.selection_requested(event),
             Event::SelectionNotify(event) => self.selection_arrived(event),
             Event::SelectionClear(event) => self.selection_lost(event),
+            Event::XfixesSelectionNotify(event) => {
+                self.composited = event.owner != x11rb::NONE;
+                self.refresh_window_states();
+            }
             Event::ShmCompletion(event) => self.frame_done(event.drawable),
             Event::XkbStateNotify(event) => self.keyboard_state(event),
             Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => self.keymap_changed(),
@@ -536,10 +570,7 @@ impl Client {
         }
         if event.window == self.root && event.atom == self.atoms._KDE_NET_WM_BLUR_BEHIND_REGION {
             self.can_blur = self.compositor_blurs();
-            let windows: Vec<_> = self.windows.iter().map(|top| top.xid).collect();
-            for window in windows {
-                self.refresh_window_state(window);
-            }
+            self.refresh_window_states();
             return;
         }
         if event.window != self.root || event.atom != self.atoms.RESOURCE_MANAGER {

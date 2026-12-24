@@ -145,6 +145,7 @@ pub(crate) fn run(
         repeat_info: RepeatInfo::Disable,
         repeating: None,
         last_press: None,
+        press_serial: 0,
         text_input: TextInput::bind(&globals, &queue),
         transfers: Transfers::bind(&globals, &queue),
         access_events,
@@ -223,6 +224,9 @@ pub(crate) struct Client {
     pub(crate) repeating: Option<(KeyEvent, RegistrationToken)>,
     /// 最近一次按下的座位和序号：让窗口管理器拖窗口、改大小时要用。
     pub(crate) last_press: Option<(WlSeat, u32)>,
+    /// 最近一次真的按下（指针或键）的序号：弹出面拿它抓输入。键盘进到面上的序号不行（菜单开着时就有一次），
+    /// 有的合成器只认按下，不认的话子菜单一开就被收掉。
+    pub(crate) press_serial: u32,
     pub(crate) text_input: TextInput,
     pub(crate) transfers: Transfers,
     /// 新窗口的读屏适配器往这里交事件。

@@ -2,7 +2,9 @@
 //! 淡出时点不到；合成器收掉菜单时跟着收。每一帧照样核对窗口和每块弹出面（见
 //! [`super::harness`]）。
 
-use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Popup, PopupSide};
+use tondo::{
+    Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Popup, PopupSide, WindowState,
+};
 
 use super::harness::Harness;
 use crate::{context_menu, menu_item, separator, text, App, Element, WindowId, MAIN_WINDOW};
@@ -405,6 +407,39 @@ fn a_closing_menu_fades_out_and_takes_no_clicks() {
     harness.settle();
     assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
     assert!(!harness.wants_frame());
+}
+
+/// 没有混合器的 X 上透明的地方是黑的。
+#[test]
+fn without_a_compositor_a_menu_is_solid_to_its_corners_from_the_first_frame() {
+    let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
+    harness.send(InputEvent::WindowState(WindowState {
+        composited: false,
+        ..WindowState::default()
+    }));
+    harness.settle();
+    let (x, y, button) = (60.0, 60.0, PointerButton::Secondary);
+    harness.point_at(None, x, y);
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    harness.send(InputEvent::PointerReleased { x, y, button });
+    harness.frame();
+    let opening = harness.runtime.popups(MAIN_WINDOW)[0].clone();
+    let solid = |harness: &Harness<Desk>, popup: &Popup| {
+        let body = popup.body;
+        for (x, y) in [(body.x, body.y), (body.right() - 1, body.bottom() - 1)] {
+            assert_eq!(harness.popup_pixel(popup.id, x, y)[3], 255, "角上 {x},{y}");
+        }
+        assert_eq!(middle_alpha(harness, popup), 255);
+    };
+    solid(&harness, &opening);
+    harness.settle();
+    let (x, y) = row_center(&opening, 17.0);
+    harness.point_at(Some(opening.id), x, y);
+    harness.click(x, y);
+    harness.frame();
+    let closing = harness.runtime.popups(MAIN_WINDOW)[0].clone();
+    assert!(closing.closing);
+    solid(&harness, &closing);
 }
 
 #[test]

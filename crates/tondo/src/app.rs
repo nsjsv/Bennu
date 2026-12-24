@@ -282,7 +282,7 @@ pub enum PopupSide {
 /// 一块弹出的面（菜单）：自己一块表面，能超出窗口。坐标、尺寸都是物理像素。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Popup {
-    /// 应用给的编号；同一个编号的面在它存在期间不变，变了就是新的一块。
+    /// 应用给的编号：同一个编号一直是同一块面，锚点、大小变了平台在原地改。挂在哪个面上不会变。
     pub id: u64,
     /// 贴着哪个面弹：`None` 是窗口，`Some` 是另一个弹出面（子菜单）。
     pub parent: Option<u64>,
@@ -368,12 +368,14 @@ pub enum Backdrop {
 }
 
 impl Backdrop {
-    /// 窗口现在是 `state` 时真画成哪种。合成器不会模糊的，后面的字会清清楚楚透上来，和窗口自己的字叠在一起，
+    /// 窗口现在是 `state` 时真画成哪种。没有混合器时透明的地方是黑的，不透明。合成器不会模糊的，后面的字会清清楚楚透上来，和窗口自己的字叠在一起，
     /// 不如不透明。全屏时后面什么都没有，也不透明：全屏的视频能直接送屏。
     pub fn shown(self, state: WindowState) -> Self {
         match self {
             Self::Blurred if !state.can_blur => Self::Opaque,
-            Self::Blurred | Self::Translucent if state.fullscreen => Self::Opaque,
+            Self::Blurred | Self::Translucent if state.fullscreen || !state.composited => {
+                Self::Opaque
+            }
             Self::Opaque | Self::Translucent | Self::Blurred => self,
         }
     }
@@ -418,6 +420,8 @@ pub struct WindowState {
     pub can_fullscreen: bool,
     /// 右键标题栏能弹出窗口管理器的窗口菜单。
     pub has_menu: bool,
+    /// 窗口、弹出面上透明的地方透出后面。没有混合器的 X 上不会，透明的是黑的。
+    pub composited: bool,
     /// 合成器会把半透明的窗口后面模糊掉。
     pub can_blur: bool,
 }
@@ -434,6 +438,7 @@ impl Default for WindowState {
             can_minimize: true,
             can_fullscreen: true,
             has_menu: true,
+            composited: true,
             can_blur: true,
         }
     }

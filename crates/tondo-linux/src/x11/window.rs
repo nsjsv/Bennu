@@ -119,13 +119,46 @@ impl Client {
         (scale(logical.0), scale(logical.1))
     }
 
+    /// 大小由我们定时内容真用多大（物理像素）：不比屏幕上能放的大（小屏、高缩放的笔记本上，默认的大小会伸到
+    /// 屏幕外面），不比最小的小。
+    pub(crate) fn own_size(
+        &self,
+        wanted: (u32, u32),
+        least: (u32, u32),
+    ) -> Result<(u32, u32), ReplyOrIdError> {
+        // 每个工作区一组（左、上、宽、高），任务栏都在同一处：看第一组。没有窗口管理器时是整个屏幕。
+        let area = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atoms._NET_WORKAREA,
+                AtomEnum::CARDINAL,
+                0,
+                4,
+            )?
+            .reply()?;
+        let area: Vec<u32> = area.value32().into_iter().flatten().collect();
+        let root = &self.conn.setup().roots[self.screen];
+        let room = match area[..] {
+            [_, _, width, height] => (width, height),
+            _ => (root.width_in_pixels.into(), root.height_in_pixels.into()),
+        };
+        let (wanted, least) = (self.physical(wanted), self.physical(least));
+        Ok((
+            wanted.0.min(room.0).max(least.0),
+            wanted.1.min(room.1).max(least.1),
+        ))
+    }
+
     /// 建窗口，还不映射：父窗口设好了再映射（[`Self::map_window`]），窗口管理器映射时按它摆位置。
     pub(crate) fn create_window(&mut self, spec: tondo::Window) -> Result<XWindow, ReplyOrIdError> {
         let mut frame = self.new_frame(spec.fullscreen);
         let conn = &*self.conn;
         let xid = conn.generate_id()?;
         // 带着「改成这么大」开的窗口按它开，这一次就算做过了。
-        let (width, height) = self.physical(spec.resize.as_ref().map_or(spec.size, Resize::size));
+        let wanted = spec.resize.as_ref().map_or(spec.size, Resize::size);
+        let (width, height) = self.own_size(wanted, spec.min_size)?;
         let initial_resize = spec.resize.clone();
         let outer = |content: u32| content + 2 * frame.margin as u32;
         frame.outer = (outer(width), outer(height));

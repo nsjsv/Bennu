@@ -1,21 +1,23 @@
 //! 弹出面（菜单）：每块一个 xdg_popup，能超出窗口，合成器按锚点摆、放不下自己翻过去。
 //!
 //! - 照应用报的建、收：父面在子面前面；收的时候从后往前，子菜单总比它的菜单先收（协议要求）。
-//! - 报的样子（锚点、大小）变了就是新的一块：收掉重建，不在原来那块上改。
+//! - 报的样子（锚点、大小）变了在原来那块上改（按着 Shift 时菜单里换了一行字，宽度就变了）：收掉重建要再抓
+//!   一次输入，那时手上没有刚按下的那一下，有的合成器不给，菜单当场没了。
 //! - 菜单都抓住输入（grab）：别的程序那里点一下合成器就收掉它们，键盘也归菜单。
 //! - 合成器收掉的（`popup_done`）记下来，应用还在报的时候不再建，等应用自己收起。
 //! - 按窗口的缩放画；四周画影子的那一圈不收指针，指针穿到窗口上（菜单外面按一下就收起）。
 //! - 收起中的（还在淡出）整块都不收指针：刚点完一项接着点底下的东西，不会被它挡住。
 
-use smithay_client_toolkit::compositor::Region;
+use smithay_client_toolkit::compositor::{CompositorState, Region};
 use smithay_client_toolkit::delegate_xdg_popup;
 use smithay_client_toolkit::shell::xdg::popup::{Popup as XdgPopup, PopupConfigure, PopupHandler};
-use smithay_client_toolkit::shell::xdg::XdgPositioner;
+use smithay_client_toolkit::shell::xdg::{XdgPositioner, XdgShell};
 use tondo::{Backdrop, Damage, InputEvent, Popup, PopupSide, WindowId};
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, QueueHandle};
+use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::xdg::shell::client::xdg_popup;
 use wayland_protocols::xdg::shell::client::xdg_positioner::{
     Anchor, ConstraintAdjustment, Gravity,
 };
@@ -34,7 +36,7 @@ pub(crate) struct Popups {
 
 struct PopupSurface {
     spec: Popup,
-    /// 建它时交给合成器的样子。
+    /// 上次交给合成器的样子。
     placement: Placement,
     /// 画布和交画面的：显卡的面挂在下面的面上，要先收。
     output: Output,
@@ -90,13 +92,21 @@ impl Client {
             .filter(|popup| !popups.dismissed.contains(&popup.id))
             .collect();
         let placements = placements(&wanted, factor);
-        let same = popups
+        // 太老的合成器不会在原地改，只能收掉重建。
+        let movable = self.xdg_shell.xdg_wm_base().version() >= xdg_popup::REQ_REPOSITION_SINCE;
+        let kept = popups
             .open
             .iter()
             .zip(&placements)
-            .take_while(|(open, placement)| open.placement == **placement)
+            .take_while(|(open, placement)| {
+                open.placement == **placement || (movable && open.placement.id == placement.id)
+            })
             .count();
-        popups.close_from(same);
+        popups.close_from(kept);
+        for (position, placement) in placements[..kept].iter().enumerate() {
+            self.move_popup(index, position, *placement);
+        }
+        let popups = &mut self.windows[index].popups;
         for (open, spec) in popups.open.iter_mut().zip(&wanted) {
             if spec.closing && !open.spec.closing {
                 if let Ok(region) = Region::new(&self.compositor) {
@@ -105,13 +115,12 @@ impl Client {
                         .set_input_region(Some(region.wl_region()));
                 }
             }
-            // 换了缩放：合成器看到的逻辑大小没变，只是按新的缩放重画。
             if spec.size != open.spec.size {
                 open.output.resize(spec.size.width, spec.size.height);
             }
             open.spec = spec.clone();
         }
-        for (spec, placement) in wanted[same..].iter().zip(&placements[same..]) {
+        for (spec, placement) in wanted[kept..].iter().zip(&placements[kept..]) {
             if let Some(open) = self.create_popup(index, spec, *placement) {
                 self.windows[index].popups.open.push(open);
             }
@@ -131,6 +140,25 @@ impl Client {
         }
     }
 
+    /// 窗口 `index` 开着的第 `position` 块弹出面的样子变了的话改成 `placement`。新的样子等合成器摆好（下一次
+    /// 配置）再和画面一起交：抢先交的话，有的合成器把菜单挪偏。
+    fn move_popup(&mut self, index: usize, position: usize, placement: Placement) {
+        let open = &mut self.windows[index].popups.open[position];
+        if open.placement == placement {
+            return;
+        }
+        open.placement = placement;
+        open.configured = false;
+        // 应用只看摆好后的位置，不用分清是第几次改的。
+        const TOKEN: u32 = 0;
+        open.popup
+            .reposition(&placement.positioner(&self.xdg_shell), TOKEN);
+        placement.take_pointer(&open.popup, &self.compositor);
+        if let Some(viewport) = &open.viewport {
+            viewport.set_destination(placement.size.0, placement.size.1);
+        }
+    }
+
     fn create_popup(
         &mut self,
         index: usize,
@@ -145,46 +173,16 @@ impl Client {
                 parent.popup.xdg_surface().clone()
             }
         };
-        let positioner = XdgPositioner::new(&self.xdg_shell).ok()?;
-        let [_, _, width, height] = placement.body;
-        positioner.set_size(width.max(1), height.max(1));
-        let [x, y, width, height] = placement.anchor;
-        positioner.set_anchor_rect(x, y, width.max(1), height.max(1));
-        let (edge, adjust) = match spec.side {
-            PopupSide::Below => (
-                Anchor::BottomLeft,
-                ConstraintAdjustment::FlipY
-                    | ConstraintAdjustment::SlideX
-                    | ConstraintAdjustment::SlideY,
-            ),
-            PopupSide::Beside => (
-                Anchor::TopRight,
-                ConstraintAdjustment::FlipX
-                    | ConstraintAdjustment::SlideY
-                    | ConstraintAdjustment::SlideX,
-            ),
-        };
-        positioner.set_anchor(edge);
-        positioner.set_gravity(Gravity::BottomRight);
-        positioner.set_constraint_adjustment(adjust);
-        positioner.set_offset(placement.offset.0, placement.offset.1);
         let surface = self.compositor.create_surface(&self.queue);
         let popup = XdgPopup::from_surface(
             Some(&parent),
-            &positioner,
+            &placement.positioner(&self.xdg_shell),
             &self.queue,
             surface,
             &self.xdg_shell,
         )
         .ok()?;
-        let [x, y, width, height] = placement.body;
-        popup.xdg_surface().set_window_geometry(x, y, width, height);
-        if let Ok(region) = Region::new(&self.compositor) {
-            region.add(x, y, width, height);
-            popup
-                .wl_surface()
-                .set_input_region(Some(region.wl_region()));
-        }
+        placement.take_pointer(&popup, &self.compositor);
         let size = (placement.size.0 as u32, placement.size.1 as u32);
         let viewport = top
             .scaling
@@ -194,7 +192,7 @@ impl Client {
                 .watch_popup_scale(popup.wl_surface(), &self.queue, top.id, spec.id);
         // 抓住输入要在第一次提交以前；用刚才打开菜单的那一下（按下、按键）的序号。
         if let Some(seat) = self.seats.seats().next() {
-            popup.xdg_popup().grab(&seat, self.transfers.serial);
+            popup.xdg_popup().grab(&seat, self.press_serial);
         }
         popup.wl_surface().commit();
         // 和窗口用同一种画法。
@@ -266,8 +264,7 @@ impl Client {
     }
 }
 
-/// 合成器看到的一块弹出面（逻辑像素）：一样就还是同一块面，缩放变了也只是换缓冲区重画，不收掉
-/// 重建（重建会闪一下）。
+/// 合成器看到的一块弹出面（逻辑像素）。缩放变了它不变，只是换缓冲区重画。
 #[derive(Clone, Copy, PartialEq)]
 struct Placement {
     id: u64,
@@ -280,6 +277,47 @@ struct Placement {
     size: (i32, i32),
     /// 菜单本身在面上的那一块（窗口几何）。
     body: [i32; 4],
+}
+
+impl Placement {
+    /// 请合成器照这个样子摆：放不下的翻到另一边、往里挪。
+    fn positioner(&self, shell: &XdgShell) -> XdgPositioner {
+        let positioner = XdgPositioner::new(shell).expect("绑上了 xdg_wm_base 才有窗口");
+        let [_, _, width, height] = self.body;
+        positioner.set_size(width.max(1), height.max(1));
+        let [x, y, width, height] = self.anchor;
+        positioner.set_anchor_rect(x, y, width.max(1), height.max(1));
+        let (edge, adjust) = match self.side {
+            PopupSide::Below => (
+                Anchor::BottomLeft,
+                ConstraintAdjustment::FlipY
+                    | ConstraintAdjustment::SlideX
+                    | ConstraintAdjustment::SlideY,
+            ),
+            PopupSide::Beside => (
+                Anchor::TopRight,
+                ConstraintAdjustment::FlipX
+                    | ConstraintAdjustment::SlideY
+                    | ConstraintAdjustment::SlideX,
+            ),
+        };
+        positioner.set_anchor(edge);
+        positioner.set_gravity(Gravity::BottomRight);
+        positioner.set_constraint_adjustment(adjust);
+        positioner.set_offset(self.offset.0, self.offset.1);
+        positioner
+    }
+
+    /// 只有菜单本身那一块收指针。
+    fn take_pointer(&self, popup: &XdgPopup, compositor: &CompositorState) {
+        let [x, y, width, height] = self.body;
+        if let Ok(region) = Region::new(compositor) {
+            region.add(x, y, width, height);
+            popup
+                .wl_surface()
+                .set_input_region(Some(region.wl_region()));
+        }
+    }
 }
 
 /// 每块弹出面在合成器看来的样子：锚点、错开按父面的缩放换算，大小按自己的。
@@ -326,6 +364,13 @@ impl PopupHandler for Client {
         };
         let open = &mut self.windows[index].popups.open[position];
         open.configured = true;
+        // 只挪了地方、画面没变的也要交一次：合成器等到提交才照新位置摆。
+        open.output.invalidate();
+        // 哪一块是菜单本身要和画面一起交：在还没有画面的第一次提交里说的，有的合成器不记，菜单偏出影子那一圈。
+        let [x, y, width, height] = open.placement.body;
+        open.popup
+            .xdg_surface()
+            .set_window_geometry(x, y, width, height);
         let spec = open.spec.clone();
         let Some((parent_scale, origin)) = self.parent_frame(index, spec.parent) else {
             return;

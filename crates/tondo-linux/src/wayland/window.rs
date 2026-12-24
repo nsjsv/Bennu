@@ -371,6 +371,7 @@ impl Client {
     /// 指针形状跟上，各窗口要画的画、定时跟上（应用状态是共用的，一个窗口里的输入可能让别的窗口也要画）。
     /// 不在每件事后面做：合成器常把缩放和新尺寸放在同一批里发，逐件做会先按旧尺寸整窗多画一帧。
     pub(crate) fn after_event(&mut self) {
+        self.sync_active();
         self.sync_windows();
         crate::tray::sync(&mut self.tray, self.app.tray(), &self.bus, &self.app_id);
         self.sync_window_requests();

@@ -412,7 +412,7 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// 平铺着：大小由窗口管理器的布局定，不是用户拖出来的（X11 上不知道，总是假）。
     pub tiled: bool,
-    /// 是现在用着的窗口：不是的时候自己画的标题栏画淡一点。
+    /// 是现在用着的窗口：键盘在它（或它的弹出面）上。不是的时候自己画的标题栏画淡一点。
     pub active: bool,
     /// 窗口管理器做得了哪些（有的平铺的合成器没有最小化）：做不了的按钮不显示。
     pub can_maximize: bool,

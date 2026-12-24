@@ -70,6 +70,8 @@ impl SeatHandler for Client {
             if let Some(keyboard) = self.keyboard.take() {
                 keyboard.release();
             }
+            // 键盘拔了，合成器不再报它离开了哪个窗口。
+            self.keyboard_window = None;
         }
         if capability == Capability::Pointer {
             if let Some(pointer) = self.pointer.take() {

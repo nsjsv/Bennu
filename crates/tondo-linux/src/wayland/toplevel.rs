@@ -10,8 +10,8 @@ use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shm::CreatePoolError;
 use tondo::{
-    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, Resize, Screen, Size,
-    WindowAction, WindowId, WindowState,
+    Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, InputEvent, Resize, Screen,
+    Size, WindowAction, WindowId, WindowState,
 };
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -65,6 +65,8 @@ pub(crate) struct Toplevel {
     pub(crate) content_grab: bool,
     /// 上次告诉应用的窗口状态。
     state: Option<WindowState>,
+    /// 合成器说它是当前窗口。
+    current: bool,
     /// 做过的最近一次「提到前面」。
     pub(crate) activated: Option<Activation>,
     /// 做过（或者开窗时就照着开）的最近一次「改成这么大」。
@@ -129,6 +131,7 @@ impl Toplevel {
             pointer_in_content: false,
             content_grab: false,
             state: None,
+            current: false,
             activated: None,
             resized_to: initial_resize,
             room: None,
@@ -159,7 +162,8 @@ impl Toplevel {
         self.spec = spec;
     }
 
-    /// 合成器配置了窗口：大小、最大化平铺（不画外框）、有没有焦点。窗口状态变了的话返回新的，要告诉应用。
+    /// 合成器配置了窗口：大小、最大化平铺（不画外框）。窗口状态变了的话返回新的，要告诉应用。用没用着
+    /// 不在这里定（[`Client::sync_active`]），照上次的。
     pub(crate) fn configure(
         &mut self,
         configure: &WindowConfigure,
@@ -175,14 +179,16 @@ impl Toplevel {
             || configure.is_tiled_top()
             || configure.is_tiled_bottom();
         let bare = configure.is_maximized() || configure.is_fullscreen() || tiled;
-        self.decoration.configure(bare, configure.is_activated());
+        self.current = configure.is_activated();
+        let active = self.state.is_some_and(|state| state.active);
+        self.decoration.configure(bare, active);
         self.configured = true;
         let can = |capability| configure.capabilities.contains(capability);
         let state = WindowState {
             maximized: configure.is_maximized(),
             fullscreen: configure.is_fullscreen(),
             tiled,
-            active: configure.is_activated(),
+            active,
             can_maximize: can(WindowManagerCapabilities::MAXIMIZE),
             can_minimize: can(WindowManagerCapabilities::MINIMIZE),
             can_fullscreen: can(WindowManagerCapabilities::FULLSCREEN),
@@ -202,6 +208,15 @@ impl Toplevel {
             width.min(room_width).max(min_width),
             height.min(room_height).max(min_height),
         )
+    }
+
+    /// 用着、不用了：配置过的窗口的新状态；没变是 `None`。
+    fn active_changed(&mut self, active: bool) -> Option<WindowState> {
+        let state = self.state.as_mut().filter(|state| state.active != active)?;
+        state.active = active;
+        let bare = state.maximized || state.fullscreen || state.tiled;
+        self.decoration.configure(bare, active);
+        Some(*state)
     }
 
     /// 合成器会不会模糊变了：配置过的窗口的新状态。
@@ -246,6 +261,29 @@ impl Toplevel {
 }
 
 impl Client {
+    /// 哪个窗口用着变了的告诉应用。按键盘在哪算，不按合成器说的「当前窗口」：换到别的工作区时有的合成器
+    /// 只把键盘拿走，不收回「当前窗口」，应用会以为用户还看着它。没有键盘的机器才听合成器的。
+    ///
+    /// 一批事件处理完才算：弹出面抓输入时键盘先离开窗口、再到弹出面上，中间那一下不算不用了。
+    pub(crate) fn sync_active(&mut self) {
+        let has_keyboard = self.keyboard.is_some();
+        let keyboard_window = self.keyboard_window;
+        let changed: Vec<_> = self
+            .windows
+            .iter_mut()
+            .filter_map(|top| {
+                let active = match has_keyboard {
+                    true => keyboard_window == Some(top.id),
+                    false => top.current,
+                };
+                Some((top.id, top.active_changed(active)?))
+            })
+            .collect();
+        for (id, state) in changed {
+            self.dispatch_input(id, InputEvent::WindowState(state));
+        }
+    }
+
     /// 尺寸、缩放或外框变了。画留到这次醒来最后（[`Client::after_event`]）、不等帧回调：合成器常把缩放和
     /// 新尺寸放在同一批里发，在这里就画会先按旧尺寸整窗白画一帧。
     ///

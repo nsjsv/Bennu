@@ -1,4 +1,6 @@
 name: Nix
+# 不是标签触发的留空，GitHub 自己取拉取请求的标题。
+run-name: "${{ github.ref_type == 'tag' && format('chore(release): prepare {0}', github.ref_name) || '' }}"
 
 on:
   # 只在发版（正式版、测试版的标签）时编：编好的成品放进 Cachix（bennu.cachix.org），再把

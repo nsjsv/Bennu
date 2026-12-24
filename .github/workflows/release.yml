@@ -1,4 +1,5 @@
 name: Release
+run-name: "chore(release): prepare ${{ github.ref_name }}"
 
 on:
   push:

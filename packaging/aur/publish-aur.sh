@@ -20,6 +20,9 @@ case "${pkgname}" in
         ;;
 esac
 
+# 模板原样公开在 AUR 上，里面不写注释，要说明的写在这里：
+# - 关掉 strip 和 debug：发布的程序已经去过符号，makepkg 再处理时 gdb-add-index 每个文件都报错；
+# - 两个包都提供 file-manager 又和它冲突：装一个，pacman 就换掉另一个。
 template="$(dirname "${BASH_SOURCE[0]}")/PKGBUILD.in"
 workdir="$(mktemp -d)"
 chmod 755 "${workdir}"

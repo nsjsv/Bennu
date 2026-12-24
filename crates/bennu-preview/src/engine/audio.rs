@@ -388,7 +388,7 @@ impl super::PreviewEngine {
     pub(crate) fn clear_audio_preview(&mut self) {
         if let Some(mut playback) = self.audio_preview.take() {
             if let Some(runtime) = playback.runtime.take() {
-                runtime.stop();
+                runtime.pause();
             }
         }
     }

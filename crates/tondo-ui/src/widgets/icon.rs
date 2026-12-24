@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use tondo::{accesskit, Color, Image, Painter, PointerButton, PointerShape, Rect, Svg};
+use tondo::{
+    accesskit, Color, Image, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams, Svg,
+};
 
 use super::press::{hand, Pressable, PRESS_REACH};
 use crate::glow::Spot;
@@ -390,6 +392,10 @@ impl<S> Press<S> {
 /// 只有图标的方形按钮：平时没有底，悬停时垫上悬停底（窗口那一块，浮层里自己画），按下时浮出一层淡底。
 pub struct IconButton<S: 'static> {
     face: Face,
+    /// 刚换下来的图标，和新图标浮现了几成（0 → 1）。
+    replaced: Option<(Icon, Spring)>,
+    /// 一块里最要紧的那个按钮（播放）：强调色的圆，比别的大一圈。
+    prominent: bool,
     /// 图片缩成按钮上画的大小（排版时缩，换了图片、缩放才重缩）。
     shown_picture: Option<Image>,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
@@ -408,6 +414,9 @@ pub struct IconButton<S: 'static> {
 const SPIN: f64 = 1.0;
 /// 按钮上的图标、图片多大（逻辑像素）。
 const FACE: f32 = 20.0;
+/// 强调色的圆钮多大，上面的图标多大（逻辑像素）。
+const PROMINENT: f32 = 48.0;
+const PROMINENT_FACE: f32 = 24.0;
 /// 按不了时用户换上的图片淡成多少（线条图标换成淡的颜色，图片不能上色）。
 const PICTURE_UNAVAILABLE: f32 = 0.45;
 
@@ -432,6 +441,8 @@ pub fn picture_button<S: 'static>(picture: Image) -> IconButton<S> {
 fn button_with<S: 'static>(face: Face) -> IconButton<S> {
     IconButton {
         face,
+        replaced: None,
+        prominent: false,
         shown_picture: None,
         destructive: false,
         toggled: false,
@@ -457,6 +468,20 @@ impl<S: 'static> IconButton<S> {
     pub fn danger(mut self) -> Self {
         self.destructive = true;
         self
+    }
+
+    /// 画成强调色的圆，大一圈：一块里只有一个最要紧的按钮时用（播放）。
+    pub fn prominent(mut self) -> Self {
+        self.prominent = true;
+        self
+    }
+
+    /// 按钮上的图标多大（逻辑像素）。
+    fn face_edge(&self) -> f32 {
+        match self.prominent {
+            true => PROMINENT_FACE,
+            false => FACE,
+        }
     }
 
     /// 当切换按钮用：`on` 时垫一块强调色的淡底，读屏软件念「按下」。
@@ -497,8 +522,19 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         if self.face != incoming.face {
             self.shown_picture = None;
             change |= Change::LAYOUT;
+            // 图标换图标（播放变暂停）淡过去，不硬切。
+            if let (Face::Icon(old), Face::Icon(_)) = (&self.face, &incoming.face) {
+                let mut shown = Spring::new(0.0, SpringParams::FADE);
+                shown.set_target(1.0);
+                self.replaced = Some((old.clone(), shown));
+                change |= Change::ANIMATE;
+            }
+        }
+        if self.prominent != incoming.prominent {
+            change |= Change::LAYOUT | Change::PAINT;
         }
         self.face = incoming.face;
+        self.prominent = incoming.prominent;
         self.destructive = incoming.destructive;
         self.toggled = incoming.toggled;
         self.busy = incoming.busy;
@@ -512,20 +548,25 @@ impl<S: 'static> Widget<S> for IconButton<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         if let Face::Picture(picture) = &self.face {
-            let side = cx.px(FACE).round() as u32;
+            let side = cx.px(self.face_edge()).round() as u32;
             let fits = |shown: &Image| shown.width().max(shown.height()) == side;
             if !self.shown_picture.as_ref().is_some_and(fits) {
                 self.shown_picture = Some(contained(picture, side));
             }
         }
-        let side = cx.theme().control_height * cx.scale();
+        let side = match self.prominent {
+            true => PROMINENT,
+            false => cx.theme().control_height,
+        } * cx.scale();
         constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
     }
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
-        self.on_press
-            .as_ref()
-            .map(|_| Spot::filling(bounds, theme.radius.control, scale))
+        self.on_press.as_ref().map(|_| match self.prominent {
+            // 自己有底色的，悬停底包在外面。
+            true => Spot::wrapping(bounds, bounds.height as f32 / 2.0, scale),
+            false => Spot::filling(bounds, theme.radius.control, scale),
+        })
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -534,8 +575,18 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         // 窗口那一块悬停底垫着时不再自己画悬停的底，按下的那一层照画。
         let hover_layer = if cx.glow_covers_hover() { 0.0 } else { hover };
         let press = self.pressable.press_amount();
-        let radius = cx.px(cx.theme.radius.control);
+        let radius = match self.prominent {
+            true => bounds.height as f32 / 2.0,
+            false => cx.px(cx.theme.radius.control),
+        };
         let scale = self.pressable.scale(bounds, cx.scale);
+        if self.prominent {
+            let fill = match self.on_press {
+                Some(_) => palette.accent,
+                None => palette.accent.faded(PICTURE_UNAVAILABLE),
+            };
+            painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), fill);
+        }
         if self.toggled {
             painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), palette.accent_soft);
         }
@@ -565,7 +616,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             }
             (Face::Picture(_), None) => unreachable!("排版时缩好了图片"),
         };
-        let side = cx.px(FACE).round() as i32;
+        let side = cx.px(self.face_edge()).round() as i32;
         let frame = Rect::new(
             bounds.x + (bounds.width - side) / 2,
             bounds.y + (bounds.height - side) / 2,
@@ -573,13 +624,20 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             side,
         );
         let color = match (available, self.destructive) {
+            _ if self.prominent => palette.on_accent,
             (false, _) => palette.faint,
             (true, true) => palette.text.mix(palette.danger, hover),
             (true, false) if self.toggled => palette.on_accent_soft,
             (true, false) => palette.text,
         };
         let turn = (self.turned * std::f64::consts::TAU) as f32;
-        draw_turned_icon(painter, icon, frame, turn, color);
+        let Some((old, shown)) = &self.replaced else {
+            draw_turned_icon(painter, icon, frame, turn, color);
+            return;
+        };
+        let shown = shown.value().clamp(0.0, 1.0) as f32;
+        draw_turned_icon(painter, old, frame, turn, color.faded(1.0 - shown));
+        draw_turned_icon(painter, icon, frame, turn, color.faded(shown));
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -624,6 +682,14 @@ impl<S: 'static> Widget<S> for IconButton<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let mut animation = self.pressable.animate(seconds);
+        if let Some((_, shown)) = &mut self.replaced {
+            shown.step(seconds);
+            if shown.is_settled() {
+                self.replaced = None;
+            }
+            animation.change |= Change::PAINT;
+            animation.running |= self.replaced.is_some();
+        }
         if self.busy || self.turned > 0.0 {
             let turned = self.turned + seconds / SPIN;
             // 忙着就一圈圈接着转；忙完了转满这一圈停在正位。

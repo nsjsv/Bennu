@@ -1,445 +1,38 @@
-//! Tondo 画的音频，和音频、视频共用的零件。停靠栏里封面或画面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
+//! 音频（`tondo_audio.rs`）、视频共用的零件。停靠栏里封面或画面在上，名字、参数、进度条和一行按钮在下，控件不盖在画面上。
 //! 播到哪、在不在放在引擎里，倍速、音量、播完怎么办在媒体设置里。
 //! 下面那块先排，剩下的高再给封面按比例放（`Length::Shrink`），窄而矮的格子里也挤不掉播放键。
 
-use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
-use bennu_localization::{format_duration, tr};
+use bennu_localization::format_duration;
 use bennu_theme::icons::IconSymbol;
-use bennu_ui_types::image::Handle as ImageHandle;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{
-    button, choice_button, column, container, fill, fitted, gestures, icon, icon_button, image,
-    layers, menu_item, paragraph, progress, row, segmented, slider, space, text, tooltip, Align,
-    Corner, Edges, Element, Fit, KeyAction, Length, Progress, Slider, TextSize, Tone,
+    choice_button, column, container, fill, gestures, icon, icon_button, menu_item, paragraph,
+    progress, row, slider, space, text, tooltip, Align, Corner, Edges, Element, KeyAction, Length,
+    Progress, Slider, TextSize, Tone,
 };
 
-use crate::audio_preview::AudioLyrics;
-use crate::audio_preview_panel::{
-    audio_end_action_label, audio_is_starting_or_playing, file_summary, status_line,
-};
-use crate::audio_track_text::{track_subtitle, track_title};
 use crate::media_controls::end_action_icon;
-use crate::preview::{
-    AudioAnalysis, AudioAnalysisState, AudioPreviewDetails, AudioPreviewPlayback, AudioTimelineView,
-};
 use crate::preview_config::{MediaEndAction, PlaybackSpeed};
 use crate::preview_message::{MediaKeyCommand, PreviewMessage};
-use crate::tondo_audio_timeline::{audio_timeline, TimelineArt};
-use crate::tondo_lyrics;
 use crate::tondo_panel::PreviewHost;
 
-/// 封面最大多大（逻辑像素）。
-const COVER_MAX_EDGE: f32 = 280.0;
-/// 没有封面时那个音符多大。
-const NO_COVER_ICON_EDGE: f32 = 48.0;
 pub(crate) const INFO_GAP: f32 = 6.0;
 /// 名字、参数和进度条之间。
 pub(crate) const TRANSPORT_GAP: f32 = 14.0;
 /// 封面和下面那块之间。
 const MEDIA_GAP: f32 = 16.0;
-/// 预览窗口里的音频：四周留白、各块之间的空、多宽起改成并排、进度图和上面那行多高、切换多宽。
-const WINDOW_PADDING: f32 = 20.0;
-const SECTION_GAP: f32 = 16.0;
-const SIDE_BY_SIDE_MIN_WIDTH: f32 = 560.0;
-const TIMELINE_HEADER_HEIGHT: f32 = 28.0;
-const TIMELINE_PICTURE_HEIGHT: f32 = 88.0;
-const VIEW_SWITCH_WIDTH: f32 = 168.0;
-/// 窄窗口里有歌词时封面最大多大：给歌词留出几句。
-const STACKED_COVER_WITH_LYRICS: f32 = 160.0;
+/// 停靠栏里封面、画面占满宽，下面的字和按钮离两边留一点：按钮的悬停底、滑块不贴着边被裁掉。
+const BELOW_INSET: f32 = 12.0;
+/// 音量条带图标最宽多宽：再长就和播放键抢眼了。
+const VOLUME_MAX_WIDTH: f32 = 132.0;
 /// 快进快退一下多少：按着 Shift 走得远。
 const SHORT_SEEK: Duration = Duration::from_secs(5);
 const LONG_SEEK: Duration = Duration::from_secs(30);
 const VOLUME_STEP: f32 = 0.05;
 /// 播放条收起时底边那条多高。
 const RESTING_PROGRESS_HEIGHT: f32 = 3.0;
-
-/// 停靠栏里的一首歌。
-pub(crate) fn audio_dock<H: PreviewHost>(
-    host: &H,
-    path: &Path,
-    details: &AudioPreviewDetails,
-    cover: Option<&ImageHandle>,
-) -> Element<H> {
-    let engine = host.preview_engine();
-    let playback = engine
-        .audio_preview
-        .as_ref()
-        .filter(|playback| playback.path.as_path() == path);
-    let settings = engine.media_settings;
-    let artwork: Element<H> = match cover.and_then(|handle| host.picture(handle)) {
-        Some(picture) => {
-            let (width, height) = (picture.width() as f32, picture.height() as f32);
-            container(
-                fitted(image(picture).width(fill()).height(fill()), width, height)
-                    .height(Length::Shrink),
-            )
-            .width(fill())
-            .height(Length::Shrink)
-            .max_height(COVER_MAX_EDGE)
-            .into()
-        }
-        // 没有封面（或者还在换）：只占一个图标的地方，不空出一大块。
-        None => icon(host.symbol(IconSymbol::Music))
-            .size(NO_COVER_ICON_EDGE)
-            .tone(Tone::Muted)
-            .into(),
-    };
-    let tags = &details.probe.tags;
-    let mut info: Vec<Element<H>> = vec![paragraph(track_title(path, tags))
-        .size(TextSize::Title)
-        .align(Align::Center)
-        .into()];
-    if let Some(subtitle) = track_subtitle(tags) {
-        info.push(paragraph(subtitle).align(Align::Center).into());
-    }
-    info.push(
-        paragraph(file_summary(&details.probe.stream, details.len))
-            .tone(Tone::Muted)
-            .align(Align::Center)
-            .into(),
-    );
-    if let Some(status) = playback.and_then(status_line) {
-        info.push(
-            paragraph(status)
-                .tone(Tone::Muted)
-                .align(Align::Center)
-                .into(),
-        );
-    }
-    let position = playback.map_or(Duration::ZERO, |playback| playback.position);
-    let controls = transport(
-        host,
-        Transport {
-            position,
-            duration: details.probe.duration,
-            playing: playback.is_some_and(audio_is_starting_or_playing),
-            toggle: PreviewMessage::AudioPreviewPlaybackToggled,
-            end_action: settings.end_action,
-            end_action_label: audio_end_action_label(settings.end_action),
-            speed: settings.speed,
-            volume: settings.volume,
-        },
-        audio_progress(position, details.probe.duration),
-    );
-    let below = column![
-        column(info)
-            .gap(INFO_GAP)
-            .align(Align::Center)
-            .width(fill()),
-        controls,
-    ]
-    .gap(TRANSPORT_GAP)
-    .width(fill());
-    media_stack(artwork, below)
-}
-
-/// 预览窗口里的一首歌：宽的窗口封面、名字和歌词并排在上，进度和按钮在下；窄的
-/// 从上往下排，歌词在最下面占满剩下的高。进度条换成波形或声谱图（能点、能拖），上面一行切换两种图。
-pub(crate) fn audio_window<H: PreviewHost>(
-    host: &H,
-    path: &Path,
-    details: &AudioPreviewDetails,
-    cover: Option<&ImageHandle>,
-    lyrics: Option<&AudioLyrics>,
-) -> Element<H> {
-    let engine = host.preview_engine();
-    let playback = engine
-        .audio_preview
-        .as_ref()
-        .filter(|playback| playback.path.as_path() == path);
-    let analysis = engine
-        .audio_analysis
-        .as_ref()
-        .filter(|analysis| analysis.path.as_path() == path);
-    let settings = engine.media_settings;
-    let position = playback.map_or(Duration::ZERO, |playback| playback.position);
-    // 时长不知道时波形算出来的长度也能用来对齐跳转。
-    let duration =
-        details
-            .probe
-            .duration
-            .or_else(|| match analysis.map(|analysis| &analysis.waveform) {
-                Some(AudioAnalysisState::Ready(waveform)) => Some(waveform.duration),
-                _ => None,
-            });
-    let picture = timeline_picture(
-        host,
-        analysis,
-        position,
-        duration,
-        details.probe.stream.sample_rate,
-    );
-    let controls = column![
-        timeline_header(analysis),
-        transport(
-            host,
-            Transport {
-                position,
-                duration,
-                playing: playback.is_some_and(audio_is_starting_or_playing),
-                toggle: PreviewMessage::AudioPreviewPlaybackToggled,
-                end_action: settings.end_action,
-                end_action_label: audio_end_action_label(settings.end_action),
-                speed: settings.speed,
-                volume: settings.volume,
-            },
-            picture.unwrap_or_else(|| audio_progress(position, duration)),
-        ),
-    ]
-    .gap(4.0)
-    .width(fill());
-    let browse = playback
-        .map(|playback| playback.lyrics_browse)
-        .unwrap_or_default();
-    let side_by_side = engine.preview_size.width >= SIDE_BY_SIDE_MIN_WIDTH;
-    let body: Element<H> = if side_by_side {
-        let mut top: Vec<Element<H>> = vec![
-            container(artwork(host, cover))
-                .width(COVER_MAX_EDGE)
-                .height(fill())
-                .max_height(COVER_MAX_EDGE)
-                .center()
-                .into(),
-            container(audio_info(path, details, playback, Align::Start))
-                .width(fill())
-                .height(fill())
-                .align_y(Align::Center)
-                .into(),
-        ];
-        // 歌词在信息右边，和信息平分剩下的宽度。
-        if let Some(lyrics) = lyrics {
-            top.push(
-                container(tondo_lyrics::lyrics(
-                    lyrics,
-                    position,
-                    browse,
-                    Align::Center,
-                ))
-                .width(fill())
-                .height(fill())
-                .into(),
-            );
-        }
-        column![
-            row(top).gap(24.0).align(Align::Center).height(fill()),
-            controls,
-        ]
-        .gap(SECTION_GAP)
-        .width(fill())
-        .height(fill())
-        .into()
-    } else {
-        // 有歌词时封面让一让，给歌词留几句。
-        let cover_edge = if lyrics.is_some() {
-            STACKED_COVER_WITH_LYRICS
-        } else {
-            COVER_MAX_EDGE
-        };
-        let mut stacked: Vec<Element<H>> = vec![
-            container(artwork(host, cover))
-                .width(fill())
-                .height(Length::Shrink)
-                .max_height(cover_edge)
-                .align_x(Align::Center)
-                .into(),
-            audio_info(path, details, playback, Align::Center),
-            controls.into(),
-        ];
-        if let Some(lyrics) = lyrics {
-            stacked.push(tondo_lyrics::lyrics(
-                lyrics,
-                position,
-                browse,
-                Align::Center,
-            ));
-        }
-        column(stacked)
-            .gap(SECTION_GAP)
-            .align(Align::Center)
-            .width(fill())
-            .height(fill())
-            .into()
-    };
-    let keys = gestures(
-        container(body)
-            .padding(WINDOW_PADDING)
-            .width(fill())
-            .height(fill()),
-    )
-    .on_key(media_key_action);
-    Element::from(keys).keyboard_target()
-}
-
-/// 封面按比例放；没有封面（或者还在换）只占一个音符的地方。
-fn artwork<H: PreviewHost>(host: &H, cover: Option<&ImageHandle>) -> Element<H> {
-    match cover.and_then(|handle| host.picture(handle)) {
-        Some(picture) => {
-            let (width, height) = (picture.width() as f32, picture.height() as f32);
-            fitted(image(picture).width(fill()).height(fill()), width, height).into()
-        }
-        None => icon(host.symbol(IconSymbol::Music))
-            .size(NO_COVER_ICON_EDGE)
-            .tone(Tone::Muted)
-            .into(),
-    }
-}
-
-/// 歌名、艺人和专辑、文件参数、出错时的说明。
-fn audio_info<H: PreviewHost>(
-    path: &Path,
-    details: &AudioPreviewDetails,
-    playback: Option<&AudioPreviewPlayback>,
-    align: Align,
-) -> Element<H> {
-    let tags = &details.probe.tags;
-    let mut info: Vec<Element<H>> = vec![paragraph(track_title(path, tags))
-        .size(TextSize::Title)
-        .align(align)
-        .into()];
-    if let Some(subtitle) = track_subtitle(tags) {
-        info.push(paragraph(subtitle).align(align).into());
-    }
-    info.push(
-        paragraph(file_summary(&details.probe.stream, details.len))
-            .tone(Tone::Muted)
-            .align(align)
-            .into(),
-    );
-    if let Some(status) = playback.and_then(status_line) {
-        info.push(paragraph(status).tone(Tone::Muted).align(align).into());
-    }
-    column(info).gap(INFO_GAP).align(align).width(fill()).into()
-}
-
-/// 进度图上面一行：左边是这张图现在怎样（要点「生成波形」、正在算、算不出），右边切换波形和声谱图。
-fn timeline_header<H: PreviewHost>(analysis: Option<&AudioAnalysis>) -> Element<H> {
-    let Some(analysis) = analysis else {
-        return space(fill(), TIMELINE_HEADER_HEIGHT).into();
-    };
-    let caption = |words: String| -> Element<H> {
-        text(words).size(TextSize::Caption).tone(Tone::Muted).into()
-    };
-    let note: Element<H> = match analysis.view {
-        AudioTimelineView::Waveform => match &analysis.waveform {
-            AudioAnalysisState::NotRequested => button(tr!("Generate Waveform"))
-                .on_press(|host: &mut H| {
-                    host.dispatch_preview(PreviewMessage::AudioWaveformRequested)
-                })
-                .into(),
-            AudioAnalysisState::Computing => caption(tr!("Drawing the waveform...")),
-            AudioAnalysisState::Failed(reason) => caption(tr!("Waveform unavailable: %1", reason)),
-            AudioAnalysisState::Ready(_) => space(0.0, 0.0).into(),
-        },
-        AudioTimelineView::Spectrogram => match &analysis.spectrogram {
-            AudioAnalysisState::Computing | AudioAnalysisState::NotRequested => {
-                caption(tr!("Drawing the spectrogram..."))
-            }
-            AudioAnalysisState::Failed(reason) => {
-                caption(tr!("Spectrogram unavailable: %1", reason))
-            }
-            AudioAnalysisState::Ready(_) => space(0.0, 0.0).into(),
-        },
-    };
-    let views = [AudioTimelineView::Waveform, AudioTimelineView::Spectrogram];
-    let chosen = views
-        .iter()
-        .position(|view| *view == analysis.view)
-        .expect("两种图里总有一种是选着的");
-    let switch = segmented([tr!("Waveform"), tr!("Spectrogram")], chosen)
-        .on_select(move |host: &mut H, index| {
-            host.dispatch_preview(PreviewMessage::AudioTimelineViewSelected(views[index]))
-        })
-        .width(VIEW_SWITCH_WIDTH);
-    row![container(note).width(fill()), switch]
-        .align(Align::Center)
-        .height(TIMELINE_HEADER_HEIGHT)
-        .width(fill())
-        .into()
-}
-
-/// 波形或声谱图算好了就拿它当进度条（`Some`），没好就用普通滑杆（`None`）。
-fn timeline_picture<H: PreviewHost>(
-    host: &H,
-    analysis: Option<&AudioAnalysis>,
-    position: Duration,
-    duration: Option<Duration>,
-    sample_rate: Option<u32>,
-) -> Option<Element<H>> {
-    let analysis = analysis?;
-    let duration_seconds = duration
-        .map_or(position.as_secs_f32() + 1.0, |duration| {
-            duration.as_secs_f32()
-        })
-        .max(1.0);
-    let position_seconds = position.as_secs_f32().min(duration_seconds);
-    match (analysis.view, &analysis.waveform, &analysis.spectrogram) {
-        (AudioTimelineView::Waveform, AudioAnalysisState::Ready(waveform), _) => {
-            Some(audio_timeline(
-                TimelineArt::Waveform(Arc::clone(waveform)),
-                position_seconds,
-                duration_seconds,
-                TIMELINE_PICTURE_HEIGHT,
-            ))
-        }
-        (AudioTimelineView::Spectrogram, _, AudioAnalysisState::Ready(handle)) => {
-            // 图还没转成 Tondo 的图片：这一帧先用滑杆。
-            let picture = host.picture(handle)?;
-            // 刻度在图上右边；进度压在最上面，按下、拖动归它。
-            Some(
-                layers(vec![
-                    image(picture)
-                        .fit(Fit::Stretch)
-                        .width(fill())
-                        .height(TIMELINE_PICTURE_HEIGHT)
-                        .into(),
-                    frequency_scale(sample_rate),
-                    audio_timeline(
-                        TimelineArt::Spectrogram,
-                        position_seconds,
-                        duration_seconds,
-                        TIMELINE_PICTURE_HEIGHT,
-                    ),
-                ])
-                .width(fill())
-                .height(TIMELINE_PICTURE_HEIGHT)
-                .into(),
-            )
-        }
-        _ => None,
-    }
-}
-
-/// 声谱图是线性频率，从下往上 0 到奈奎斯特频率；标三处够看出截止线在哪。标签垫一块反色底，亮的频谱上也读得清。
-fn frequency_scale<H: PreviewHost>(sample_rate: Option<u32>) -> Element<H> {
-    let nyquist = sample_rate.unwrap_or(44_100) / 2;
-    let label = |words: String| -> Element<H> {
-        container(text(words).size(TextSize::Caption).tone(Tone::OnInverse))
-            .padding(Edges::symmetric(4.0, 0.0))
-            .background(Tone::Inverse)
-            .corner(Corner::Tip)
-            .into()
-    };
-    let kilohertz = |hertz: u32| format!("{} kHz", (hertz + 500) / 1000);
-    container(
-        column![
-            label(kilohertz(nyquist)),
-            space(0.0, fill()),
-            label(kilohertz(nyquist / 2)),
-            space(0.0, fill()),
-            label("0".to_owned()),
-        ]
-        .align(Align::End)
-        .height(fill()),
-    )
-    .padding(4.0)
-    .align_x(Align::End)
-    .width(fill())
-    .height(TIMELINE_PICTURE_HEIGHT)
-    .into()
-}
 
 const CHOICE_HEIGHT: f32 = 36.0;
 const CHOICE_INSET: f32 = 8.0;
@@ -482,7 +75,10 @@ pub(crate) fn media_stack<H: PreviewHost>(
     media: impl Into<Element<H>>,
     below: impl Into<Element<H>>,
 ) -> Element<H> {
-    let stack = column![media.into(), below.into()]
+    let below = container(below)
+        .padding(Edges::symmetric(0.0, BELOW_INSET))
+        .width(fill());
+    let stack = column![media.into(), below]
         .gap(MEDIA_GAP)
         .align(Align::Center)
         .width(fill());
@@ -546,16 +142,6 @@ pub(crate) fn resting_progress(position: Duration, duration: Option<Duration>) -
     progress(position.as_secs_f64() / total.as_secs_f64()).height(RESTING_PROGRESS_HEIGHT)
 }
 
-fn audio_progress<H: PreviewHost>(position: Duration, duration: Option<Duration>) -> Element<H> {
-    progress_slider(
-        position,
-        duration,
-        PreviewMessage::AudioPreviewSeekRequested,
-        PreviewMessage::AudioPreviewSeekCommitted,
-    )
-    .into()
-}
-
 /// 点开菜单的那几个和旁边的图标按钮一样大：只有字那么大的不好点中。
 pub(crate) fn choice_face<H: PreviewHost>(content: impl Into<Element<H>>) -> Element<H> {
     container(content)
@@ -566,7 +152,7 @@ pub(crate) fn choice_face<H: PreviewHost>(content: impl Into<Element<H>>) -> Ele
 }
 
 pub(crate) fn speed_button<H: PreviewHost>(current: PlaybackSpeed) -> Element<H> {
-    let label = text(current.label()).tone(Tone::Muted);
+    let label = text(current.label());
     choice_button(choice_face(label), move |_: &H| {
         PlaybackSpeed::STEPS
             .into_iter()
@@ -589,29 +175,40 @@ pub(crate) struct Transport {
     pub(crate) playing: bool,
     pub(crate) toggle: PreviewMessage,
     pub(crate) end_action: MediaEndAction,
-    /// 窄栏里播完按钮只有图标，全名放提示里。
+    /// 按钮只有图标，全名放提示里。
     pub(crate) end_action_label: String,
     pub(crate) speed: PlaybackSpeed,
     pub(crate) volume: f32,
 }
 
-/// `progress` 是最上面那条进度：滑杆，或者预览窗口里音频的波形、声谱图。
+/// 停靠栏里的：`progress` 是最上面那条滑杆，下面两端的时间，再下面一行按钮。
 pub(crate) fn transport<H: PreviewHost>(
     host: &H,
     transport: Transport,
     progress: Element<H>,
 ) -> Element<H> {
-    let caption = |words: String| text(words).size(TextSize::Caption).tone(Tone::Muted);
     let times = row![
-        caption(format_duration(transport.position)),
+        clock(Some(transport.position)),
         space(fill(), 0.0),
-        caption(
-            transport
-                .duration
-                .map_or_else(|| "--:--".to_owned(), format_duration)
-        ),
+        clock(transport.duration),
     ]
     .width(fill());
+    column![progress, times, transport_buttons(host, transport)]
+        .gap(4.0)
+        .width(fill())
+        .into()
+}
+
+/// 进度两端的时间；不知道时长写「--:--」。
+pub(crate) fn clock<H: PreviewHost>(time: Option<Duration>) -> Element<H> {
+    text(time.map_or_else(|| "--:--".to_owned(), format_duration))
+        .size(TextSize::Caption)
+        .tone(Tone::Muted)
+        .into()
+}
+
+/// 「播完怎么办、倍速 | 播放 | 音量」一行，播放在正中。
+pub(crate) fn transport_buttons<H: PreviewHost>(host: &H, transport: Transport) -> Element<H> {
     let end_action = tooltip(
         icon_button(host.symbol(end_action_icon(transport.end_action)))
             .on_press(|host: &mut H| host.dispatch_preview(PreviewMessage::MediaEndActionCycled)),
@@ -619,10 +216,11 @@ pub(crate) fn transport<H: PreviewHost>(
     );
     let toggle = transport.toggle;
     let play = icon_button(host.symbol(if transport.playing {
-        IconSymbol::Pause
+        IconSymbol::PauseFilled
     } else {
-        IconSymbol::Play
+        IconSymbol::PlayFilled
     }))
+    .prominent()
     .on_press(move |host: &mut H| host.dispatch_preview(toggle.clone()));
     let volume = row![
         icon(host.symbol(IconSymbol::Volume2)).tone(Tone::Muted),
@@ -634,18 +232,17 @@ pub(crate) fn transport<H: PreviewHost>(
     .align(Align::Center)
     .width(fill());
     // 左右两格一样宽，播放键才在正中。
-    let buttons = row![
+    row![
         container(row![end_action, speed_button(transport.speed)].align(Align::Center))
             .width(fill())
             .align_x(Align::Start),
         play,
-        container(volume).width(fill()),
+        container(container(volume).max_width(VOLUME_MAX_WIDTH))
+            .width(fill())
+            .align_x(Align::End),
     ]
     .gap(8.0)
     .align(Align::Center)
-    .width(fill());
-    column![progress, times, buttons]
-        .gap(4.0)
-        .width(fill())
-        .into()
+    .width(fill())
+    .into()
 }

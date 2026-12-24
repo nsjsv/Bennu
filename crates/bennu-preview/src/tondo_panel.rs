@@ -9,7 +9,6 @@ use std::sync::Arc;
 use bennu_localization::tr;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
-use bennu_ui_types::image::Handle as ImageHandle;
 use bennu_ui_types::mouse::ScrollDelta;
 use file_core::FileKind;
 use tondo_ui::keyboard::{Key, KeyInput};
@@ -18,7 +17,7 @@ use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
     awaiting, button, column, come_and_go, container, fill, fitted, gestures, hover_overlay, icon,
     icon_button, image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, swap,
-    text, toast, tooltip, unfold, zoom_image, Align, Container, Corner, Edges, Element, KeyAction,
+    text, toast, tooltip, unfold, zoom_image, Align, Container, Edges, Element, KeyAction,
     TextSize, Tone, Wheel,
 };
 
@@ -32,6 +31,7 @@ use crate::font_preview_panel::{style_facts, technical_facts};
 use crate::formatting::format_file_size;
 use crate::image_info_text::image_info_rows;
 use crate::image_preview_viewport::PreviewImageViewportMessage;
+use crate::picture::Picture;
 use crate::preview::image_preview_size;
 use crate::preview::{FileFacts, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::{ImageStep, PreviewMessage};
@@ -40,9 +40,10 @@ use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextViewerEvent};
 use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_animated::{animated_frames, animated_window};
+use crate::tondo_audio::{audio_dock, audio_window};
 use crate::tondo_document_view::document_view;
 use crate::tondo_find_bar::{document_find_bar, find_bar};
-use crate::tondo_media::{audio_dock, audio_window, info_card};
+use crate::tondo_media::info_card;
 use crate::tondo_page_bar::page_bar;
 use crate::tondo_sqlite::{sqlite_tables, sqlite_window};
 use crate::tondo_text_bar::{rendered_mode_switch, status_bar};
@@ -60,9 +61,15 @@ pub trait PreviewHost: Sized + 'static {
     /// 文件类型的图标（宿主缓存着解析好的图）。
     fn entry_icon(&self, icon: EntryIcon, side: f32) -> Element<Self>;
     fn symbol(&self, symbol: IconSymbol) -> tondo_ui::Icon;
-    /// 预览里的一张图（解码进程交回的像素、缩略图缓存里的文件）换成 Tondo 的。还没换好时没有，换好了
-    /// 宿主重画。
-    fn picture(&self, handle: &ImageHandle) -> Option<tondo_ui::Image>;
+    /// 缩略图缓存里的文件解好的样子。还没解好时没有，解好了宿主重画。
+    fn thumbnail(&self, handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image>;
+    /// 预览里的一张图。
+    fn picture(&self, picture: &Picture) -> Option<tondo_ui::Image> {
+        match picture {
+            Picture::Thumbnail(handle) => self.thumbnail(handle),
+            Picture::Decoded(image) => Some(image.clone()),
+        }
+    }
     /// 停靠栏那一格、预览窗口的内容排出来多大（逻辑像素）：缩放、拖动按它算整张放进来多大、能拖多远。
     fn preview_panel_sized(&mut self, surface: PreviewLoadSurface, size: PreviewSize);
     /// 文本的字号、换行（主程序的设置）。
@@ -83,7 +90,6 @@ const GAP: f32 = 8.0;
 const FONT_PADDING: f32 = 16.0;
 /// 预览窗口里浮在底下的条里面留多少，图片那条的百分比那格多宽。
 const FLOATING_BAR_PADDING: f32 = 6.0;
-const FLOATING_BAR_SHADOW: f32 = 10.0;
 const ZOOM_PERCENT_WIDTH: f32 = 52.0;
 /// 百分比和 100% 差这么多以内算 1:1（缩放倍率是浮点连乘出来的）。
 const ACTUAL_SIZE_TOLERANCE_PERCENT: f32 = 0.5;
@@ -378,14 +384,10 @@ fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Elem
     .into()
 }
 
-/// 预览窗口里浮在内容底下的条：缩放、页码、播放。
+/// 预览窗口里浮在内容底下的条：缩放、页码、播放。底是 [`hover_overlay`] 的毛玻璃，底下什么颜色都可能，条上的字都用
+/// 正文色（[`tondo_ui::Palette::bar_tint`]）。
 pub(crate) fn floating_bar<H: PreviewHost>(content: impl Into<Element<H>>) -> Container<H> {
-    container(content)
-        .padding(FLOATING_BAR_PADDING)
-        .background(Tone::Popover)
-        .corner(Corner::Popover)
-        // 底下的页也是白的，没有影子就看不出是一条。
-        .shadow(FLOATING_BAR_SHADOW)
+    container(content).padding(FLOATING_BAR_PADDING)
 }
 
 /// 缩小、百分比、放大，1:1 和整张来回切（在 1:1 时回到整张），信息层开关。
@@ -411,7 +413,7 @@ fn zoom_bar<H: PreviewHost>(host: &H, percent: f32, info_shown: bool) -> Element
     row![
         icon_button(host.symbol(IconSymbol::ZoomOut))
             .on_press(viewport(PreviewImageViewportMessage::ZoomedOut)),
-        container(text(format!("{percent:.0}%")).tone(Tone::Muted))
+        container(text(format!("{percent:.0}%")))
             .width(ZOOM_PERCENT_WIDTH)
             .align_x(Align::Center),
         icon_button(host.symbol(IconSymbol::ZoomIn))

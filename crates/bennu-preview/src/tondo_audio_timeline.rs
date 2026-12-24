@@ -1,15 +1,16 @@
 //! 音频预览窗口里能点、能拖的进度图（Tondo）：波形是一根根竖条，播过的是强调色；声谱图由调用方用拉满的图片垫在底下
-//! （[`tondo_ui::Fit::Stretch`]），这里只压暗没播的部分、画播放头。按下、拖动发 `AudioPreviewSeekRequested`，松开发
+//! （[`tondo_ui::Fit::Stretch`]），这里只压暗没播的部分、画播放头。波形刚出来时从左往右一根根从中线长起来；指针指着哪，
+//! 到那里的竖条亮一点（点下去就跳到这里）。按下、拖动发 `AudioPreviewSeekRequested`，松开发
 //! `AudioPreviewSeekCommitted`，和滑杆同一套消息，跳转的节流（松手才起新流）不用另写。
 
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tondo::{Color, Painter, PointerButton, PointerShape, Rect};
+use tondo::{Color, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams};
 use tondo_ui::accesskit::{Node, Role};
 use tondo_ui::{
-    fill, newer, AccessCx, Change, Constraints, Element, Event, EventCx, Extent, Frame, LayoutCx,
-    PaintCx, Status, Widget,
+    fill, newer, AccessCx, Animation, Change, Constraints, Element, Event, EventCx, Extent, Frame,
+    LayoutCx, PaintCx, Status, Widget,
 };
 
 use crate::audio_preview::AudioWaveform;
@@ -18,9 +19,13 @@ use crate::preview_message::PreviewMessage;
 use crate::tondo_panel::PreviewHost;
 
 /// 竖条多宽、隔多远、最矮多矮（逻辑像素）。
-const BAR_WIDTH: f32 = 2.0;
-const BAR_PITCH: f32 = 3.0;
-const MIN_BAR_HEIGHT: f32 = 2.0;
+const BAR_WIDTH: f32 = 3.0;
+const BAR_PITCH: f32 = 5.0;
+const MIN_BAR_HEIGHT: f32 = 3.0;
+/// 长出来时最右边那根比最左边那根晚多少（按一根长多久算）。
+const GROW_SPREAD: f32 = 1.5;
+/// 指针指着的那一段往播过的颜色靠多少。
+const AIMED: f32 = 0.35;
 const PLAYHEAD_WIDTH: f32 = 2.0;
 /// 声谱图没播的部分盖一层多深的黑。
 const UNPLAYED_SPECTROGRAM_DIM: f32 = 0.45;
@@ -52,6 +57,8 @@ pub(crate) fn audio_timeline<H: PreviewHost>(
             height: height.into(),
         },
         dragging: false,
+        aimed: None,
+        grown: None,
         host: PhantomData,
     }
     .into()
@@ -64,6 +71,10 @@ struct AudioTimeline<H> {
     duration_seconds: f32,
     frame: Frame,
     dragging: bool,
+    /// 指针在图上哪里（窗口里的横坐标）。
+    aimed: Option<f64>,
+    /// 长出来几成（0 → 1）；第一次排版时起步。
+    grown: Option<Spring>,
     host: PhantomData<fn(&mut H)>,
 }
 
@@ -75,10 +86,20 @@ impl<H> AudioTimeline<H> {
     }
 }
 
+/// 整张图长到 `grown` 时，横着在 `along` 处（0 左、1 右）的那根长了几成。
+fn grown_at(grown: f32, along: f32) -> f32 {
+    (grown * (1.0 + GROW_SPREAD) - along * GROW_SPREAD).clamp(0.0, 1.0)
+}
+
 impl<H: PreviewHost> Widget<H> for AudioTimeline<H> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<H>>) -> Change {
         let incoming: AudioTimeline<H> = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
+        // 换了一首（窗口里按方向键）：新的波形重新长出来。
+        if !same_art(&incoming.art, &self.art) {
+            self.grown = None;
+            change |= Change::LAYOUT;
+        }
         if incoming.played != self.played
             || !same_art(&incoming.art, &self.art)
             || incoming.duration_seconds != self.duration_seconds
@@ -97,11 +118,13 @@ impl<H: PreviewHost> Widget<H> for AudioTimeline<H> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, H>, constraints: Constraints) -> Extent {
-        constraints.fit(
-            self.frame,
-            Extent::new(cx.px(160.0), cx.px(88.0)),
-            cx.scale(),
-        )
+        if self.grown.is_none() {
+            let mut grown = Spring::new(0.0, SpringParams::REARRANGE);
+            grown.set_target(1.0);
+            self.grown = Some(grown);
+            cx.animate();
+        }
+        constraints.fit(self.frame, constraints.max, cx.scale())
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -114,16 +137,24 @@ impl<H: PreviewHost> Widget<H> for AudioTimeline<H> {
                 let width = cx.px(BAR_WIDTH).round().max(1.0);
                 let bars = (bounds.width as f32 / pitch).floor().max(0.0) as usize;
                 let middle = bounds.y as f32 + bounds.height as f32 / 2.0;
+                let grown = self
+                    .grown
+                    .as_ref()
+                    .map_or(0.0, |grown| grown.value().clamp(0.0, 1.0) as f32);
+                let aimed_x = self.aimed.map_or(played_x, |x| x as f32);
                 for (index, level) in bar_levels(&waveform.levels, bars).into_iter().enumerate() {
                     let x = bounds.x as f32 + index as f32 * pitch;
-                    let height = (level * bounds.height as f32)
+                    let grown = grown_at(grown, index as f32 / bars as f32);
+                    let height = (level * grown * bounds.height as f32)
                         .max(cx.px(MIN_BAR_HEIGHT))
                         .round();
-                    let color = if x < played_x {
-                        palette.accent
-                    } else {
-                        palette.outline
+                    let rest = match x < aimed_x {
+                        true => palette.outline.mix(palette.accent, AIMED),
+                        false => palette.outline,
                     };
+                    // 播到这一根的一半就是一半的颜色，往前走时不一格一格跳。
+                    let covered = ((played_x - x) / width).clamp(0.0, 1.0);
+                    let color = rest.mix(palette.accent, covered);
                     let bar = Rect::new(
                         x.round() as i32,
                         (middle - height / 2.0).round() as i32,
@@ -174,9 +205,19 @@ impl<H: PreviewHost> Widget<H> for AudioTimeline<H> {
                 cx.capture_pointer();
                 Status::Handled
             }
-            Event::PointerMoved { x, .. } if self.dragging => {
+            Event::PointerMoved { x, .. } => {
+                self.aimed = Some(x);
+                cx.invalidate(Change::PAINT);
+                if !self.dragging {
+                    return Status::Ignored;
+                }
                 seek(self.seconds_at(x, cx.bounds()), cx);
                 Status::Handled
+            }
+            Event::Hovered(false) => {
+                self.aimed = None;
+                cx.invalidate(Change::PAINT);
+                Status::Ignored
             }
             Event::PointerReleased {
                 button: PointerButton::Primary,
@@ -189,6 +230,18 @@ impl<H: PreviewHost> Widget<H> for AudioTimeline<H> {
                 Status::Handled
             }
             _ => Status::Ignored,
+        }
+    }
+
+    fn animate(&mut self, seconds: f64) -> Animation {
+        let Some(grown) = self.grown.as_mut().filter(|grown| !grown.is_settled()) else {
+            return Animation::IDLE;
+        };
+        grown.step(seconds);
+        Animation {
+            change: Change::PAINT,
+            running: !grown.is_settled(),
+            ..Animation::IDLE
         }
     }
 

@@ -1,14 +1,11 @@
 //! 音频预览的播放运行时与信息读取，音频文件和视频文件的声音共用。解码全部交给
-//! ffmpeg（能解的格式远多于纯 Rust 解码库），rodio 只负责把 PCM 送进声卡。
+//! ffmpeg（能解的格式远多于纯 Rust 解码库），`sound_card` 把 PCM 送进声卡。
 
 use std::fmt;
-use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
+use std::time::{Duration, Instant};
 
 use crate::preview_config::PlaybackSpeed;
 
@@ -17,18 +14,21 @@ mod cover;
 mod lyrics;
 mod pcm_stream;
 mod probe;
+mod sound_card;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 
 pub(crate) use analysis::{compute_audio_spectrogram, compute_audio_waveform, AudioWaveform};
 pub(crate) use cover::load_audio_cover;
 pub(crate) use lyrics::{load_audio_lyrics, AudioLyrics, LyricLine};
-use pcm_stream::{spawn_pcm_stream, FfmpegPcmSource, PcmFormat, PlaybackExchange};
+use pcm_stream::spawn_pcm_stream;
+pub(crate) use pcm_stream::{PlaybackExchange, SoundPosition};
 pub(crate) use probe::{positive_number, seconds_field};
 pub(crate) use probe::{AudioProbe, AudioProbeError, AudioStreamFacts, AudioTags};
+use sound_card::SoundCard;
 
-/// 一个文件一次预览会话的播放：声卡输出与播放器只开一次，播放、暂停、跳转、
-/// 播完重播都复用；随最后一个克隆释放（播放器停止 → 音源被丢 → ffmpeg 被杀）。
+/// 一个文件一次预览会话的播放：声卡只开一次，播放、暂停、跳转、播完重播都复用；随最后一个克隆释放
+/// （声卡关掉 → 音源被丢 → ffmpeg 被杀）。
 #[derive(Clone)]
 pub struct AudioPreviewRuntime {
     handles: Arc<AudioPreviewHandles>,
@@ -40,24 +40,17 @@ struct AudioPreviewHandles {
     track: AtomicUsize,
     /// 之后起的解码流按这个倍速（同音轨）。
     speed: Mutex<PlaybackSpeed>,
-    format: PcmFormat,
     exchange: Arc<PlaybackExchange>,
-    player: Player,
-    // rodio 需要输出设备句柄与 Player 同寿命，否则播放会被立即停止。
-    _device_sink: MixerDeviceSink,
+    card: SoundCard,
 }
 
 impl AudioPreviewRuntime {
     pub(crate) fn play(&self) {
-        self.handles.player.play();
+        self.handles.card.play();
     }
 
     pub(crate) fn pause(&self) {
-        self.handles.player.pause();
-    }
-
-    pub(crate) fn stop(&self) {
-        self.handles.player.stop();
+        self.handles.card.pause();
     }
 
     /// 从 `position` 起换一条新的解码流；不等新流出数据，界面线程不被卡住。
@@ -68,7 +61,7 @@ impl AudioPreviewRuntime {
             handles.track.load(std::sync::atomic::Ordering::Acquire),
             position,
             self.speed(),
-            handles.format,
+            handles.card.format(),
             Arc::clone(handles.exchange.failure()),
             Arc::clone(handles.exchange.repeat()),
         )
@@ -117,15 +110,23 @@ impl AudioPreviewRuntime {
     }
 
     pub(crate) fn set_volume(&self, volume: f32) {
-        self.handles.player.set_volume(volume.clamp(0.0, 1.0));
+        self.handles.card.set_volume(volume.clamp(0.0, 1.0));
     }
 
     pub(crate) fn position(&self) -> Duration {
-        self.handles.exchange.position()
+        self.handles
+            .exchange
+            .sound_position(Instant::now())
+            .position
+    }
+
+    /// 画面的时钟按它走。
+    pub(crate) fn exchange(&self) -> Arc<PlaybackExchange> {
+        Arc::clone(&self.handles.exchange)
     }
 
     pub(crate) fn is_finished(&self) -> bool {
-        self.handles.exchange.has_ended()
+        self.handles.exchange.has_ended(Instant::now())
     }
 
     /// 播放途中 ffmpeg 自己失败（文件后半段损坏、网络挂载断开等）时的说明，读一次就清掉。
@@ -171,52 +172,29 @@ fn start_audio_preview_blocking(
     position: Duration,
     speed: PlaybackSpeed,
 ) -> Result<AudioPreviewRuntime, String> {
-    let mut device_sink = DeviceSinkBuilder::open_default_sink()
-        .map_err(|error| format!("could not open audio output: {error}"))?;
-    device_sink.log_on_drop(false);
-    let format = pcm_format_for_output(&device_sink);
-    let exchange = Arc::new(PlaybackExchange::new(format.sample_rate));
+    let exchange = Arc::new(PlaybackExchange::new());
+    let card = SoundCard::open(&exchange)?;
     let mut stream = spawn_pcm_stream(
         &path,
         track,
         position,
         speed,
-        format,
+        card.format(),
         Arc::clone(exchange.failure()),
         Arc::clone(exchange.repeat()),
     )
     .map_err(|error| format!("could not start ffmpeg: {error}"))?;
     stream.wait_for_audio(exchange.failure())?;
     exchange.replace_stream(stream);
-
-    let player = Player::connect_new(device_sink.mixer());
-    player.append(FfmpegPcmSource::new(Arc::clone(&exchange), format));
-    player.play();
+    card.play();
 
     Ok(AudioPreviewRuntime {
         handles: Arc::new(AudioPreviewHandles {
             path,
             track: AtomicUsize::new(track),
             speed: Mutex::new(speed),
-            format,
             exchange,
-            player,
-            _device_sink: device_sink,
+            card,
         }),
     })
-}
-
-/// 让 ffmpeg 直接输出声卡的采样率，rodio 就不用再做一次（质量更差的）重采样；
-/// 多声道源由 ffmpeg 下混到立体声，单声道声卡给单声道。
-fn pcm_format_for_output(device_sink: &MixerDeviceSink) -> PcmFormat {
-    let config = device_sink.config();
-    let channels = if config.channel_count().get() >= 2 {
-        NonZero::new(2).expect("two channels")
-    } else {
-        NonZero::new(1).expect("one channel")
-    };
-    PcmFormat {
-        channels,
-        sample_rate: config.sample_rate(),
-    }
 }

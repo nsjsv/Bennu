@@ -25,6 +25,12 @@ pub struct Fitted<S: 'static> {
 }
 
 impl<S: 'static> Fitted<S> {
+    /// [`Length::Hug`]：画面多宽就占多宽，旁边紧接着放别的。
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.frame.width = width.into();
+        self
+    }
+
     /// [`Length::Shrink`]：画面多高就占多高，下面紧接着放别的。
     pub fn height(mut self, height: impl Into<Length>) -> Self {
         self.frame.height = height.into();

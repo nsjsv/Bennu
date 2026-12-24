@@ -50,6 +50,7 @@ pub mod text_preview_viewer;
 mod text_status_bar;
 pub mod text_view;
 mod tondo_animated;
+mod tondo_audio;
 mod tondo_audio_timeline;
 mod tondo_document_view;
 mod tondo_find_bar;

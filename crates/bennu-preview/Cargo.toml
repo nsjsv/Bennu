@@ -11,9 +11,8 @@ bennu-ui-types = { path = "../bennu-ui-types" }
 # SVG 里的字按界面字体库挑文件（字体库的类型）；和 Tondo 排版用的同一个版本。
 cosmic-text = "0.15"
 # 预览运行时依赖（版本与 app-ui 原声明一致，随模块一并下沉）：
-# rodio=音频预览输出（解码交给 ffmpeg，只开播放功能，不带 symphonia 解码器、录音、
-# 抖动噪声）；tokio=spawn_blocking 音频/动图解码线程池。
-rodio = { version = "0.22.2", default-features = false, features = ["playback"] }
+# cpal=把 PCM 送进声卡（解码交给 ffmpeg）；tokio=spawn_blocking 音频/动图解码线程池。
+cpal = "0.17.3"
 # 视频硬解只用合成器正在用的那块卡（找卡的规则和窗口渲染用的同一份），不碰断电的独显。
 display-renderer = { path = "../display-renderer" }
 chrono.workspace = true

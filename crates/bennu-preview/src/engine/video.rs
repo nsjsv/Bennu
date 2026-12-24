@@ -245,7 +245,7 @@ impl super::PreviewEngine {
         let settings = self.media_settings;
         let Some(playback) = self.video_preview_for_path_mut(path) else {
             if let Ok(runtime) = outcome {
-                runtime.stop();
+                runtime.pause();
             }
             return Task::none();
         };
@@ -268,7 +268,7 @@ impl super::PreviewEngine {
                 if playback.status != VideoPreviewPlaybackStatus::Playing {
                     runtime.pause();
                 }
-                playback.clock.follow_audio(runtime.clone());
+                playback.clock.follow_audio(runtime.exchange());
                 playback.sound = VideoSound::Running(runtime);
             }
             Err(error) => {
@@ -445,7 +445,7 @@ impl super::PreviewEngine {
     pub(crate) fn clear_video_preview(&mut self) {
         if let Some(playback) = self.video_preview.take() {
             if let Some(runtime) = playback.audio_runtime() {
-                runtime.stop();
+                runtime.pause();
             }
         }
     }
@@ -477,7 +477,7 @@ impl super::PreviewEngine {
         playback.clock.set_speed(speed);
         if let VideoSound::Running(runtime) = &playback.sound {
             // 先放完了改按墙钟的，跳回来要重新跟声音。
-            playback.clock.follow_audio(runtime.clone());
+            playback.clock.follow_audio(runtime.exchange());
             runtime.set_volume(volume);
             runtime.set_speed(speed);
             if let Err(error) = runtime.seek_to(position) {

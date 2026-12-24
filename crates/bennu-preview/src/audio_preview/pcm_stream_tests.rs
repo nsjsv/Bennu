@@ -1,11 +1,9 @@
-use std::num::NonZero;
-
 use super::*;
 use crate::audio_preview::test_fixtures::sine_fixture;
 
 const STEREO_48K: PcmFormat = PcmFormat {
-    channels: NonZero::new(2).unwrap(),
-    sample_rate: NonZero::new(48_000).unwrap(),
+    channels: 2,
+    sample_rate: 48_000,
 };
 const DOUBLE_SPEED: PlaybackSpeed = PlaybackSpeed::STEPS[6];
 
@@ -22,60 +20,87 @@ fn stream_from_chunks(start: Duration, chunks: Vec<Vec<f32>>) -> PcmStream {
     }
 }
 
-fn source_with(exchange: &Arc<PlaybackExchange>) -> FfmpegPcmSource {
-    FfmpegPcmSource::new(Arc::clone(exchange), STEREO_48K)
+/// 音源取 `frames` 帧，取到的（没有数据的那几帧是 `None`）；都算在 `heard_out_at` 放完。
+fn take(
+    source: &mut FfmpegPcmSource,
+    frames: usize,
+    heard_out_at: Instant,
+) -> Vec<Option<[f32; 2]>> {
+    source.take_replacement(heard_out_at);
+    let taken = (0..frames)
+        .map(|_| source.next_frame().map(|frame| [frame[0], frame[1]]))
+        .collect();
+    source.report(heard_out_at);
+    taken
 }
 
 #[test]
-fn position_counts_consumed_frames_from_the_stream_start() {
-    let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
+fn the_position_is_what_is_heard_not_what_was_handed_over() {
+    let exchange = Arc::new(PlaybackExchange::new());
+    let mut source = FfmpegPcmSource::new(Arc::clone(&exchange), STEREO_48K);
     // 两块各 24 000 帧（半秒）。
     let half_second = vec![0.5_f32; 48_000];
     exchange.replace_stream(stream_from_chunks(
         Duration::from_secs(10),
         vec![half_second.clone(), half_second],
     ));
-    let mut source = source_with(&exchange);
+    let start = Instant::now();
+    let heard = |after| exchange.sound_position(start + Duration::from_millis(after));
+    let at = |millis, advancing| SoundPosition {
+        position: Duration::from_millis(millis),
+        advancing,
+    };
 
-    // 交换生效前按目标位置算。
-    assert_eq!(exchange.position(), Duration::from_secs(10));
-    for _ in 0..48_000 * 2 {
-        assert_eq!(source.next(), Some(0.5));
-    }
-    // 第二块取空后再取一次才把它记进进度。
-    let _ = source.next();
-    assert_eq!(exchange.position(), Duration::from_secs(11));
-    assert!(exchange.has_ended());
+    // 还没换上：按目标位置算。
+    assert_eq!(heard(0), at(10_000, false));
+    // 一秒的声音全交出去了，前面压着 200 毫秒别的：到时候才听得到，之后跟着墙钟走，放完停在末尾。
+    let taken = take(&mut source, 48_001, start + Duration::from_millis(1200));
+    assert_eq!(taken[47_999], Some([0.5, 0.5]));
+    assert_eq!(taken[48_000], None);
+    assert_eq!(heard(100), at(10_000, false));
+    assert_eq!(heard(700), at(10_500, true));
+    assert_eq!(heard(5000), at(11_000, false));
+    // 流断了，但最后一截还在放：放出来了才算播完。
+    assert!(!exchange.has_ended(start + Duration::from_millis(1100)));
+    assert!(exchange.has_ended(start + Duration::from_millis(1200)));
 }
 
 #[test]
 fn position_advances_by_the_speed_of_the_stream_being_played() {
-    let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
+    let exchange = Arc::new(PlaybackExchange::new());
+    let mut source = FfmpegPcmSource::new(Arc::clone(&exchange), STEREO_48K);
     let mut double = stream_from_chunks(Duration::from_secs(10), vec![vec![0.5; 96_000]]);
     double.speed = DOUBLE_SPEED;
     exchange.replace_stream(double);
-    let mut source = source_with(&exchange);
-    for _ in 0..96_000 {
-        assert_eq!(source.next(), Some(0.5));
-    }
-    let _ = source.next();
-    // 放了一秒声音，两倍速走过原文件两秒。
-    assert_eq!(exchange.position(), Duration::from_secs(12));
+    let end = Instant::now() + Duration::from_secs(1);
+    take(&mut source, 48_000, end);
+    // 一秒声音两倍速走过原文件两秒，还剩半秒没放就是一秒。
+    let before_the_end = end - Duration::from_millis(500);
+    assert_eq!(
+        exchange.sound_position(before_the_end).position,
+        Duration::from_secs(11)
+    );
+    assert_eq!(
+        exchange.sound_position(end).position,
+        Duration::from_secs(12)
+    );
 
     // 换回一倍速的流：按新流的倍速数。
     exchange.replace_stream(stream_from_chunks(
         Duration::from_secs(12),
         vec![vec![0.5; 96_000]],
     ));
-    for _ in 0..96_000 * 2 {
-        let _ = source.next();
-    }
-    assert_eq!(exchange.position(), Duration::from_secs(13));
+    take(&mut source, 48_000, end);
+    assert_eq!(
+        exchange.sound_position(end).position,
+        Duration::from_secs(13)
+    );
 }
 
 #[test]
-fn underrun_outputs_whole_silent_frames_without_advancing_position() {
-    let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
+fn a_starved_stream_is_silent_and_has_not_ended() {
+    let exchange = Arc::new(PlaybackExchange::new());
+    let mut source = FfmpegPcmSource::new(Arc::clone(&exchange), STEREO_48K);
     let (_sender, receiver) = sync_channel::<PcmChunk>(1);
     exchange.replace_stream(PcmStream {
         start: Duration::ZERO,
@@ -83,32 +108,29 @@ fn underrun_outputs_whole_silent_frames_without_advancing_position() {
         first_chunk: None,
         chunks: receiver,
     });
-    let mut source = source_with(&exchange);
-
-    for _ in 0..8 {
-        assert_eq!(source.next(), Some(0.0));
-    }
-    assert_eq!(exchange.position(), Duration::ZERO);
-    // 发送端还在：是欠载，不是播完。
-    assert!(!exchange.has_ended());
+    let now = Instant::now();
+    assert_eq!(take(&mut source, 4, now), [None; 4]);
+    // 发送端还在：是没跟上，不是播完。
+    assert!(!exchange.has_ended(now));
 }
 
 #[test]
-fn replacing_the_stream_switches_on_a_frame_boundary_and_clears_the_end() {
-    let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
+fn a_replacement_takes_over_and_clears_the_end() {
+    let exchange = Arc::new(PlaybackExchange::new());
+    let mut source = FfmpegPcmSource::new(Arc::clone(&exchange), STEREO_48K);
     exchange.replace_stream(stream_from_chunks(Duration::ZERO, vec![vec![1.0, -1.0]]));
-    let mut source = source_with(&exchange);
-    assert_eq!(source.next(), Some(1.0));
+    let now = Instant::now();
+    assert_eq!(take(&mut source, 2, now), [Some([1.0, -1.0]), None]);
+    assert!(exchange.has_ended(now));
 
-    // 帧中间来了新流：先把这帧的右声道输出完再换。
     exchange.replace_stream(stream_from_chunks(
         Duration::from_secs(30),
         vec![vec![0.25, 0.75]],
     ));
-    assert_eq!(source.next(), Some(-1.0));
-    assert_eq!(source.next(), Some(0.25));
-    assert_eq!(source.next(), Some(0.75));
-    assert_eq!(exchange.position(), Duration::from_secs(30));
+    assert!(!exchange.has_ended(now));
+    assert_eq!(take(&mut source, 1, now), [Some([0.25, 0.75])]);
+    assert!(!exchange.has_ended(now));
+    assert!(exchange.sound_position(now).position >= Duration::from_secs(30));
 }
 
 #[test]
@@ -204,14 +226,14 @@ fn undecodable_file_fails_before_playback_starts() {
 
 #[test]
 fn restart_marker_resets_the_position_to_the_start() {
-    let exchange = Arc::new(PlaybackExchange::new(STEREO_48K.sample_rate));
+    let exchange = Arc::new(PlaybackExchange::new());
     let (sender, receiver) = sync_channel(4);
     sender
         .send(PcmChunk::Samples(vec![0.5; 48_000]))
         .expect("queue");
     sender.send(PcmChunk::Restart).expect("queue");
     sender
-        .send(PcmChunk::Samples(vec![0.25; 4]))
+        .send(PcmChunk::Samples(vec![0.25; 960]))
         .expect("queue");
     exchange.replace_stream(PcmStream {
         start: Duration::from_secs(100),
@@ -219,13 +241,16 @@ fn restart_marker_resets_the_position_to_the_start() {
         first_chunk: None,
         chunks: receiver,
     });
-    let mut source = source_with(&exchange);
-    for _ in 0..48_000 {
-        assert_eq!(source.next(), Some(0.5));
-    }
-    // 下一遍的第一个采样直接接上，进度归零。
-    assert_eq!(source.next(), Some(0.25));
-    assert_eq!(exchange.position(), Duration::ZERO);
+    let mut source = FfmpegPcmSource::new(Arc::clone(&exchange), STEREO_48K);
+    let now = Instant::now();
+    let taken = take(&mut source, 24_480, now);
+    // 下一遍的第一个采样直接接上，进度从头数。
+    assert_eq!(taken[23_999], Some([0.5, 0.5]));
+    assert_eq!(taken[24_000], Some([0.25, 0.25]));
+    assert_eq!(
+        exchange.sound_position(now).position,
+        Duration::from_millis(10)
+    );
 }
 
 #[test]

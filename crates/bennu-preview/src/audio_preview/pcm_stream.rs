@@ -1,5 +1,5 @@
-//! ffmpeg 解出的 PCM 怎么送进声卡：一个播放会话只往播放器里放一个音源，跳转时
-//! 换的是音源背后的 ffmpeg 流，不用会阻塞调用方的 `Player::clear`。
+//! ffmpeg 解出的 PCM 怎么送进声卡：一个播放会话声卡只开一次、只有一个音源，跳转时换的是音源背后的
+//! ffmpeg 流，调用方不用等。
 //!
 //! 线程分工：每条流一个读线程（ffmpeg stdout → 块）和一个 stderr 线程（只留尾部，
 //! 防止管道写满把 ffmpeg 卡死）；声卡回调线程只做 `try_recv`，拿不到数据就补静音，
@@ -8,13 +8,11 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
-
-use rodio::{ChannelCount, SampleRate, Source};
+use std::time::{Duration, Instant};
 
 use crate::preview_config::PlaybackSpeed;
 
@@ -27,13 +25,13 @@ const F32_BYTES: usize = std::mem::size_of::<f32>();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PcmFormat {
-    pub channels: ChannelCount,
-    pub sample_rate: SampleRate,
+    pub channels: u16,
+    pub sample_rate: u32,
 }
 
 impl PcmFormat {
     fn channel_count(self) -> usize {
-        usize::from(self.channels.get())
+        usize::from(self.channels)
     }
 }
 
@@ -52,6 +50,16 @@ pub(crate) struct PcmStream {
 }
 
 impl PcmStream {
+    #[cfg(test)]
+    pub(crate) fn of_chunks(chunks: Receiver<PcmChunk>) -> Self {
+        Self {
+            start: Duration::ZERO,
+            speed: PlaybackSpeed::NORMAL,
+            first_chunk: None,
+            chunks,
+        }
+    }
+
     /// 等到第一块数据或 ffmpeg 退出。解不了的文件（没有音轨、MIDI 之类）在这里就报错，
     /// 不会先进入「播放中」再变成错误。
     pub(crate) fn wait_for_audio(&mut self, failure: &StreamFailure) -> Result<(), String> {
@@ -73,7 +81,7 @@ impl PcmStream {
 pub(crate) struct StreamFailure(Mutex<Option<String>>);
 
 impl StreamFailure {
-    fn record(&self, message: String) {
+    pub(crate) fn record(&self, message: String) {
         *self
             .0
             .lock()
@@ -159,14 +167,14 @@ fn ffmpeg_pcm_command(
         .arg(format!("0:a:{track}"))
         .args(["-vn", "-sn", "-dn"]);
     if speed != PlaybackSpeed::NORMAL {
-        // atempo 变速不变调；rodio 的变速是重采样，声音会跟着变尖变粗。
+        // atempo 变速不变调；重采样式的变速声音会跟着变尖变粗。
         command.arg("-af").arg(format!("atempo={}", speed.factor()));
     }
     command
         .arg("-ac")
-        .arg(format.channels.get().to_string())
+        .arg(format.channels.to_string())
         .arg("-ar")
-        .arg(format.sample_rate.get().to_string())
+        .arg(format.sample_rate.to_string())
         .args(["-f", "f32le", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -283,32 +291,44 @@ fn ffmpeg_failure_message(stderr_tail: &str, status: &str) -> String {
     }
 }
 
-/// 运行时（界面线程）与声卡回调线程之间的交接处：待换上的流、播放进度、是否播完。
+/// 声音放到哪了。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SoundPosition {
+    pub position: Duration,
+    /// 正在往前放；还没放出来、断了、放完了时停在 `position`。
+    pub advancing: bool,
+}
+
+/// 运行时（界面线程）与声卡回调线程之间的交接处：待换上的流、放到哪了、是否播完。
 pub(crate) struct PlaybackExchange {
-    sample_rate: u64,
-    pending: Mutex<Option<PcmStream>>,
-    has_pending: AtomicBool,
-    pending_start_nanos: AtomicU64,
-    stream_start_nanos: AtomicU64,
-    /// 当前流的倍速（百分数）：声卡放一帧，原文件走过倍速那么多帧。
-    stream_speed_percent: AtomicU16,
-    frames_played: AtomicU64,
+    playhead: Mutex<Playhead>,
     ended: AtomicBool,
     failure: Arc<StreamFailure>,
     /// 单曲循环开关：读线程每读完一遍看一次。
     repeat: Arc<AtomicBool>,
 }
 
+struct Playhead {
+    /// 排着队、还没换上的流。
+    pending: Option<PcmStream>,
+    /// 正在放的这条流（循环时是这一遍）从原文件的哪一刻开始。
+    from: Duration,
+    /// 交给声卡的最后一帧是原文件的哪一刻，它什么时候放完。
+    until: Duration,
+    until_at: Instant,
+    speed: PlaybackSpeed,
+}
+
 impl PlaybackExchange {
-    pub(crate) fn new(sample_rate: SampleRate) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            sample_rate: u64::from(sample_rate.get()),
-            pending: Mutex::new(None),
-            has_pending: AtomicBool::new(false),
-            pending_start_nanos: AtomicU64::new(0),
-            stream_start_nanos: AtomicU64::new(0),
-            stream_speed_percent: AtomicU16::new(PlaybackSpeed::NORMAL.percent()),
-            frames_played: AtomicU64::new(0),
+            playhead: Mutex::new(Playhead {
+                pending: None,
+                from: Duration::ZERO,
+                until: Duration::ZERO,
+                until_at: Instant::now(),
+                speed: PlaybackSpeed::NORMAL,
+            }),
             ended: AtomicBool::new(false),
             failure: Arc::new(StreamFailure::default()),
             repeat: Arc::new(AtomicBool::new(false)),
@@ -323,65 +343,70 @@ impl PlaybackExchange {
         &self.repeat
     }
 
-    /// 新流排队，声卡回调线程下一帧边界换上；旧流随即被丢弃，它的 ffmpeg 被读线程杀掉。
+    /// 新流排队，声卡要下一块时换上；旧流随即被丢弃，它的 ffmpeg 被读线程杀掉。
     pub(crate) fn replace_stream(&self, stream: PcmStream) {
-        self.pending_start_nanos
-            .store(duration_nanos(stream.start), Ordering::Release);
-        *self
-            .pending
+        self.lock().pending = Some(stream);
+    }
+
+    /// 从 0 放起，交到了 `until`，在 `until_at` 放完。
+    #[cfg(test)]
+    pub(crate) fn hand_over(&self, until: Duration, until_at: Instant) {
+        let mut playhead = self.lock();
+        playhead.until = until;
+        playhead.until_at = until_at;
+    }
+
+    /// `now` 这一刻听到的是原文件的哪里。还没换上的跳转按目标位置算，进度条不会先跳回旧位置。
+    pub(crate) fn sound_position(&self, now: Instant) -> SoundPosition {
+        let playhead = self.lock();
+        let held = |position| SoundPosition {
+            position,
+            advancing: false,
+        };
+        if let Some(stream) = &playhead.pending {
+            return held(stream.start);
+        }
+        let left = playhead
+            .until_at
+            .saturating_duration_since(now)
+            .mul_f64(playhead.speed.factor());
+        if left.is_zero() {
+            return held(playhead.until);
+        }
+        // 缓冲里最前面的那一段还没轮到这条流：停在它的开头。
+        match playhead.until.checked_sub(left) {
+            Some(position) if position > playhead.from => SoundPosition {
+                position,
+                advancing: true,
+            },
+            Some(_) | None => held(playhead.from),
+        }
+    }
+
+    /// 放完了：流到头了，交出去的也都放出来了。
+    pub(crate) fn has_ended(&self, now: Instant) -> bool {
+        let playhead = self.lock();
+        self.ended.load(Ordering::Acquire) && playhead.pending.is_none() && now >= playhead.until_at
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Playhead> {
+        self.playhead
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stream);
-        self.has_pending.store(true, Ordering::Release);
-    }
-
-    /// 还没换上的跳转按目标位置算，进度条不会先跳回旧位置。
-    pub(crate) fn position(&self) -> Duration {
-        if self.has_pending.load(Ordering::Acquire) {
-            return Duration::from_nanos(self.pending_start_nanos.load(Ordering::Acquire));
-        }
-        let start = self.stream_start_nanos.load(Ordering::Acquire);
-        let frames = u128::from(self.frames_played.load(Ordering::Acquire));
-        let speed = u128::from(self.stream_speed_percent.load(Ordering::Acquire));
-        // 三倍速放上二十多分钟，帧数 × 纳秒 × 百分数就超出 u64 了。
-        let played = frames * 1_000_000_000 * speed / (u128::from(self.sample_rate.max(1)) * 100);
-        Duration::from_nanos(start.saturating_add(u64::try_from(played).unwrap_or(u64::MAX)))
-    }
-
-    pub(crate) fn has_ended(&self) -> bool {
-        self.ended.load(Ordering::Acquire) && !self.has_pending.load(Ordering::Acquire)
-    }
-
-    fn take_pending(&self) -> Option<PcmStream> {
-        if !self.has_pending.load(Ordering::Acquire) {
-            return None;
-        }
-        // 界面线程只在交换瞬间持锁；拿不到锁就下一帧再试，回调线程不等。
-        let mut pending = self.pending.try_lock().ok()?;
-        let stream = pending.take()?;
-        self.stream_start_nanos
-            .store(duration_nanos(stream.start), Ordering::Release);
-        self.stream_speed_percent
-            .store(stream.speed.percent(), Ordering::Release);
-        self.frames_played.store(0, Ordering::Release);
-        self.ended.store(false, Ordering::Release);
-        self.has_pending.store(false, Ordering::Release);
-        Some(stream)
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-fn duration_nanos(duration: Duration) -> u64 {
-    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
-}
-
-/// 播放器里唯一的音源：从当前流取块，流断了就标记播完并一直输出静音，
-/// 直到下一次跳转换上新流。
+/// 声卡背后唯一的音源：从当前流取块，流断了就标记播完、没有声音，直到下一次跳转换上新流。
 pub(crate) struct FfmpegPcmSource {
     exchange: Arc<PlaybackExchange>,
     format: PcmFormat,
     chunks: Option<Receiver<PcmChunk>>,
     chunk: Vec<f32>,
     next_sample: usize,
-    silent_samples_left: usize,
+    from: Duration,
+    speed: PlaybackSpeed,
+    /// 从 `from` 起交出去几帧。
+    frames: u64,
 }
 
 impl FfmpegPcmSource {
@@ -392,27 +417,62 @@ impl FfmpegPcmSource {
             chunks: None,
             chunk: Vec::new(),
             next_sample: 0,
-            silent_samples_left: 0,
+            from: Duration::ZERO,
+            speed: PlaybackSpeed::NORMAL,
+            frames: 0,
         }
     }
 
-    fn at_frame_boundary(&self) -> bool {
-        self.silent_samples_left == 0
-            && self.next_sample.is_multiple_of(self.format.channel_count())
+    pub(crate) fn sample_rate(&self) -> f64 {
+        f64::from(self.format.sample_rate)
     }
 
-    fn switch_to(&mut self, mut stream: PcmStream) {
+    /// 有排着队的流就换上；接下来那一帧在 `heard_at` 放出来。界面线程只在一瞬间拿着锁，拿不到就下一块再换，
+    /// 声卡线程不等。
+    pub(crate) fn take_replacement(&mut self, heard_at: Instant) {
+        let Ok(mut playhead) = self.exchange.playhead.try_lock() else {
+            return;
+        };
+        let Some(mut stream) = playhead.pending.take() else {
+            return;
+        };
+        playhead.from = stream.start;
+        playhead.until = stream.start;
+        playhead.until_at = heard_at;
+        playhead.speed = stream.speed;
+        self.exchange.ended.store(false, Ordering::Release);
         self.chunk = stream.first_chunk.take().unwrap_or_default();
         self.next_sample = 0;
         self.chunks = Some(stream.chunks);
+        self.from = stream.start;
+        self.speed = stream.speed;
+        self.frames = 0;
+    }
+
+    /// 下一帧，一个声道一个采样；数据没跟上或者放完了是 `None`。
+    pub(crate) fn next_frame(&mut self) -> Option<&[f32]> {
+        if self.next_sample >= self.chunk.len() && !self.refill() {
+            return None;
+        }
+        let first = self.next_sample;
+        self.next_sample += self.format.channel_count();
+        self.frames += 1;
+        Some(&self.chunk[first..self.next_sample])
+    }
+
+    /// 交出去的最后一帧在 `heard_out_at` 放完。锁被界面拿着就不记：下一块会记新的。
+    pub(crate) fn report(&self, heard_out_at: Instant) {
+        let Ok(mut playhead) = self.exchange.playhead.try_lock() else {
+            return;
+        };
+        let played = self.frames as f64 / self.sample_rate() * self.speed.factor();
+        playhead.from = self.from;
+        playhead.until = self.from + Duration::from_secs_f64(played);
+        playhead.until_at = heard_out_at;
     }
 
     /// 当前块用完后取下一块；成功返回 true。
     fn refill(&mut self) -> bool {
-        let frames = (self.chunk.len() / self.format.channel_count()) as u64;
-        self.exchange
-            .frames_played
-            .fetch_add(frames, Ordering::AcqRel);
         self.chunk.clear();
         self.next_sample = 0;
         let Some(chunks) = &self.chunks else {
@@ -425,8 +485,8 @@ impl FfmpegPcmSource {
             }
             // 单曲循环的下一遍：进度从 0 重新数。
             Ok(PcmChunk::Restart) => {
-                self.exchange.stream_start_nanos.store(0, Ordering::Release);
-                self.exchange.frames_played.store(0, Ordering::Release);
+                self.from = Duration::ZERO;
+                self.frames = 0;
                 self.refill()
             }
             Err(TryRecvError::Empty) => false,
@@ -436,48 +496,6 @@ impl FfmpegPcmSource {
                 false
             }
         }
-    }
-}
-
-impl Iterator for FfmpegPcmSource {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<f32> {
-        if self.at_frame_boundary() {
-            if let Some(stream) = self.exchange.take_pending() {
-                self.switch_to(stream);
-            }
-        }
-        if self.silent_samples_left > 0 {
-            self.silent_samples_left -= 1;
-            return Some(0.0);
-        }
-        if self.next_sample >= self.chunk.len() && !self.refill() {
-            // 欠载或已播完：补一整帧静音，保持声道对齐。
-            self.silent_samples_left = self.format.channel_count() - 1;
-            return Some(0.0);
-        }
-        let sample = self.chunk[self.next_sample];
-        self.next_sample += 1;
-        Some(sample)
-    }
-}
-
-impl Source for FfmpegPcmSource {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-
-    fn channels(&self) -> ChannelCount {
-        self.format.channels
-    }
-
-    fn sample_rate(&self) -> SampleRate {
-        self.format.sample_rate
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        None
     }
 }
 

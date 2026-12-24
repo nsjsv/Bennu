@@ -22,7 +22,8 @@ const STEPS: f32 = 1024.0;
 pub(super) const MORPH_BUDGET: usize = 8192;
 
 pub(super) struct Motion {
-    focus: Spring,
+    /// 光标露着几成：有焦点、窗口又正用着时露着。
+    caret_shown: Spring,
     /// 光标的横坐标、顶边，和它多宽、多高。
     caret: [Spring; 2],
     caret_size: (f32, f32),
@@ -121,7 +122,7 @@ impl Motion {
     pub(super) fn new() -> Self {
         let place = || Spring::new(0.0, SpringParams::MOTION);
         Self {
-            focus: Spring::new(0.0, SpringParams::FADE),
+            caret_shown: Spring::new(0.0, SpringParams::FADE),
             caret: [place(), place()],
             caret_size: (0.0, 0.0),
             breath: Breath::new(),
@@ -137,11 +138,11 @@ impl Motion {
         }
     }
 
-    pub(super) fn set_focus(&mut self, focused: bool, blink: CaretBlink) {
-        self.focus.set_target(f64::from(u8::from(focused)));
-        match focused {
+    pub(super) fn show_caret(&mut self, shown: bool, blink: CaretBlink) {
+        self.caret_shown.set_target(f64::from(u8::from(shown)));
+        match shown {
             true => self.wake = self.breath.restart(blink),
-            // 光标跟着焦点淡出，不再为它定时。
+            // 光标淡出，不再为它定时。
             false => {
                 self.breath.stop();
                 self.wake = None;
@@ -399,7 +400,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.focus, &mut self.progress, &mut self.height]
+        [&mut self.caret_shown, &mut self.progress, &mut self.height]
             .into_iter()
             .chain(&mut self.caret)
             .chain(self.edges.springs())
@@ -407,7 +408,7 @@ impl Motion {
 
     fn look(&self) -> Look {
         let eighths = |spring: &Spring| (spring.value() * 8.0).round() as i32;
-        let alpha = self.focus.value().clamp(0.0, 1.0) * f64::from(self.breath.alpha());
+        let alpha = self.caret_shown.value().clamp(0.0, 1.0) * f64::from(self.breath.alpha());
         let [start, end] = self.edges.places();
         Look {
             caret: (alpha * 255.0).round() as u8,
@@ -421,7 +422,7 @@ impl Motion {
         self.painted.height as f32
     }
 
-    /// 光标多亮：跟着焦点淡入淡出，再乘上呼吸到哪了。
+    /// 光标多亮：露着几成，再乘上呼吸到哪了。
     pub(super) fn caret_alpha(&self) -> f32 {
         f32::from(self.painted.caret) / 255.0
     }

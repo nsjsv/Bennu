@@ -614,9 +614,11 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         RING
     }
 
+    /// 拿着焦点时已经有一圈焦点圈，不再套一圈。
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
         self.on_change
             .as_ref()
+            .filter(|_| !self.has_focus)
             .map(|_| Spot::wrapping(bounds, theme.radius.control * scale, scale))
     }
 
@@ -814,7 +816,9 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                     self.dragging = false;
                     self.edited(cx);
                 }
-                self.motion.set_focus(*focused, cx.caret_blink());
+                self.motion.set_focus(*focused);
+                self.motion
+                    .show_caret(*focused && cx.window_state().active, cx.caret_blink());
                 // 选中的底色只在有焦点时画。
                 cx.invalidate(Change::PAINT);
                 if let (Some(action), true) =
@@ -823,6 +827,11 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                     let focused = *focused;
                     cx.update(|app| action(app, focused));
                 }
+                Status::Ignored
+            }
+            Event::WindowActive(active) => {
+                self.motion.show_caret(*active, cx.caret_blink());
+                cx.invalidate(Change::ANIMATE);
                 Status::Ignored
             }
             _ => Status::Ignored,

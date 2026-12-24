@@ -106,9 +106,15 @@ impl<S: 'static> MarkdownEditor<S> {
             }
             Event::Focused(focused) => {
                 self.has_focus = *focused;
-                self.motion.set_focus(*focused, cx.caret_blink());
+                self.motion
+                    .show_caret(*focused && cx.window_state().active, cx.caret_blink());
                 self.aim();
                 cx.invalidate(Change::PAINT | Change::ANIMATE);
+                Status::Ignored
+            }
+            Event::WindowActive(active) => {
+                self.motion.show_caret(*active, cx.caret_blink());
+                cx.invalidate(Change::ANIMATE);
                 Status::Ignored
             }
             Event::Wake => {

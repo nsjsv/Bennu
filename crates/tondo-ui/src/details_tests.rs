@@ -284,6 +284,19 @@ fn columns_wider_than_the_list_scroll_sideways_with_the_header() {
     assert_eq!(selected(&harness), [49]);
 }
 
+/// 各列放得下、不用横着滚：最后一行一直排到底边，底下不留横滚动条那一条（留着就把它盖掉半截）。
+#[test]
+fn the_last_row_reaches_the_bottom_edge_when_the_columns_fit() {
+    let mut harness = sheet([150.0, 80.0, 120.0]);
+    harness.wheel(100.0, 100.0, 40.0);
+    harness.settle();
+    let last = harness.bounds_at(100.0, f64::from(HEIGHT) - 2.0);
+    assert_eq!(last.bottom(), HEIGHT as i32);
+    harness.click(100.0, f64::from(HEIGHT) - 2.0);
+    harness.settle();
+    assert_eq!(selected(&harness), [49]);
+}
+
 /// 列头上按右键开列头自己的菜单（哪几列显示），不落到列表外面包着的菜单上；行上按右键照旧是外面那个。
 #[test]
 fn a_right_click_on_the_header_opens_the_header_menu_not_the_rows_one() {

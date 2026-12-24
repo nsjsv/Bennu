@@ -172,12 +172,14 @@ impl<A: App> Pane<A> {
             }
             InputEvent::Modifiers(_) | InputEvent::KeyboardFocus(_) => {}
             InputEvent::WindowState(state) => {
-                if state != self.window_state {
-                    self.window_state = state;
-                    self.refresh_grounds(&common.shared.theme);
-                    common.app.window_state(self.id, state);
-                    common.view_stale = true;
+                // 平台变了才说，头一次一定说：和默认值一样也要交，应用靠它知道窗口用着。
+                let was_active = std::mem::replace(&mut self.window_state, state).active;
+                self.refresh_grounds(&common.shared.theme);
+                if let Some(id) = self.focused.filter(|_| state.active != was_active) {
+                    self.send(common, id, &Event::WindowActive(state.active), now);
                 }
+                common.app.window_state(self.id, state);
+                common.view_stale = true;
             }
             InputEvent::CloseRequested => self.close(common),
             InputEvent::Exported(parent) => {

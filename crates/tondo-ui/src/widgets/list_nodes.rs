@@ -173,10 +173,15 @@ impl<S: 'static> List<S> {
         for index in range.clone() {
             let slot = match drawn.get(&index) {
                 Some(node) => Slot::Keep(*node),
-                None => match leaving.iter().position(|(_, at, _)| *at == Seat::At(index)) {
-                    Some(position) => Slot::Keep(leaving.remove(position).2),
-                    None => Slot::New(self.row(cx.app(), index)),
-                },
+                None => {
+                    let key = key_at(self.order.as_ref(), index);
+                    let back = leaving.iter().position(|(leaver, ..)| *leaver == key);
+                    match back.map(|position| leaving.remove(position)) {
+                        Some((_, Seat::At(_), node)) => Slot::Keep(node),
+                        // 收起时没了的只剩样子，又有了的重新生成。
+                        Some((_, Seat::Gone, _)) | None => Slot::New(self.row(cx.app(), index)),
+                    }
+                }
             };
             items.push(slot);
         }

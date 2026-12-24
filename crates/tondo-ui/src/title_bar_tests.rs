@@ -131,14 +131,14 @@ fn title_bar_buttons_follow_the_latest_state_and_close_through_the_app() {
     assert!(harness.runtime.app().closed, "关闭交给应用");
 }
 
+/// 头一次说的和默认值一样也交给应用：应用靠它知道窗口已经用着了。
 #[test]
-fn a_window_state_reaches_the_app_once_per_change() {
+fn the_first_window_state_reaches_the_app_even_when_it_is_the_usual_one() {
     let mut harness = harness();
+    harness.send(InputEvent::WindowState(WindowState::default()));
     harness.send(InputEvent::WindowState(maximized(true)));
-    harness.send(InputEvent::WindowState(maximized(true)));
-    harness.send(InputEvent::WindowState(maximized(false)));
     assert_eq!(
         harness.runtime.app().states,
-        [maximized(true), maximized(false)]
+        [WindowState::default(), maximized(true)]
     );
 }

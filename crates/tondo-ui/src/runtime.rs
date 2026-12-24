@@ -677,6 +677,10 @@ mod reveal_tests;
 mod delayed_tests;
 
 #[cfg(test)]
+#[path = "between_tests.rs"]
+mod between_tests;
+
+#[cfg(test)]
 #[path = "checkerboard_tests.rs"]
 mod checkerboard_tests;
 

@@ -23,6 +23,7 @@ mod units;
 mod widget;
 mod widgets {
     pub(crate) mod appear;
+    pub mod between;
     pub mod button;
     pub(crate) mod caret_breath;
     pub mod carry;
@@ -137,6 +138,7 @@ pub use widget::{
     newer, AccessCx, Anchor, Animation, Change, Children, Edge, Event, EventCx, Layer, LayoutCx,
     Overflow, PaintCx, Pressed, Shared, Slot, Status, Widget,
 };
+pub use widgets::between::{between, Between};
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::carry::{drop_row, see_through, DropRow};
 pub use widgets::checkerboard::{checkerboard, Checkerboard};

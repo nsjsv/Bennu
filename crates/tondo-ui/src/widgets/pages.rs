@@ -8,6 +8,9 @@
 //! 换走的那页应用已经不再描述了，这里留着原来那棵子树照原样滑走，期间点不到、Tab 不到（[`LayoutCx::inert`]），
 //! 走完从树里拿掉。滑到一半又回去（刚进去就按返回）：两页对调，从现在画的地方往回走。
 //!
+//! 高度跟着内容的（对话框里的几页），两页不一样高时，自己的高从旧页的渐渐变成新页的，和滑一起走完；
+//! 每页照自己的高排，多出来的裁掉。
+//!
 //! 新描述留到排版时才对上旧的（`children` 返回 [`Children::Keep`]）：页的 key 变了要留着旧的、另建新的，只有排版
 //! 时能这样给子控件（[`LayoutCx::set_children`]）；key 没变就照常更新那一页（[`LayoutCx::update_child`]）。
 
@@ -210,7 +213,13 @@ impl<S: 'static> Widget<S> for Pages<S> {
             cx.place(current, 0.0, 0.0);
             return size;
         };
-        cx.measure(leaving, constraints);
+        let leaving_size = cx.measure(leaving, constraints);
+        let leaving_height = constraints.fit(self.frame, leaving_size, cx.scale()).height;
+        let progress = moved as f32 / self.width.max(1.0);
+        let size = Extent {
+            height: (leaving_height + (size.height - leaving_height) * progress).round(),
+            ..size
+        };
         cx.inert(leaving, true);
         let shade = match self.deeper {
             // 新页从右边盖上来，旧页往左退、压暗。

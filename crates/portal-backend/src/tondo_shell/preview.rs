@@ -14,8 +14,8 @@ use bennu_theme::window_controls::WindowControlSide;
 use bennu_ui_types::image::Handle;
 use tondo::{Activation, Parent, Resize};
 use tondo_ui::{
-    column, container, drag_window, fill, icon_button, layers, space, text, tooltip, Align, Edges,
-    Element, TextSize, Window, WindowId, WindowState,
+    between, column, container, drag_window, fill, icon_button, text, tooltip, Align, Edges,
+    Element, Window, WindowId, WindowState,
 };
 
 use super::toolbar::window_controls;
@@ -124,7 +124,7 @@ pub(super) fn view(shell: &PortalShell) -> Element<PortalShell> {
     column![header(shell), container(body).width(fill()).height(fill())].into()
 }
 
-/// 顶栏：两头是窗口按钮（照设置放哪边），左边按钮后面是「固定」，文件名在正中；拖它挪窗口。
+/// 顶栏：两头是窗口按钮（照设置放哪边），左边按钮后面是「固定」，文件名在正中（长了从中间省略，不压到按钮）；拖它挪窗口。
 fn header(shell: &PortalShell) -> Element<PortalShell> {
     let state = shell.preview_window.state;
     let pinned = shell.daemon.preview.engine.preview_window_pinned;
@@ -139,21 +139,23 @@ fn header(shell: &PortalShell) -> Element<PortalShell> {
             false => tr!("Pin"),
         },
     );
-    let mut ends = window_controls(shell, WindowControlSide::Left, state);
-    ends.push(pin.into());
-    ends.push(space(fill(), 0).into());
-    ends.extend(window_controls(shell, WindowControlSide::Right, state));
-    let ends = tondo_ui::row(ends)
-        .gap(4.0)
-        .align(Align::Center)
-        .padding(Edges::symmetric(0.0, HEADER_INSET))
-        .width(fill())
-        .height(HEADER_BAR_HEIGHT);
-    let name = container(text(title(shell)).size(TextSize::Body))
-        .center()
-        .width(fill())
-        .height(HEADER_BAR_HEIGHT);
-    drag_window(layers(vec![name.into(), ends.into()]).width(fill())).into()
+    let mut left = window_controls(shell, WindowControlSide::Left, state);
+    left.push(pin.into());
+    let right = window_controls(shell, WindowControlSide::Right, state);
+    let bar = between(
+        tondo_ui::row(left).gap(4.0).align(Align::Center),
+        text(title(shell)).elide_middle(),
+        tondo_ui::row(right).gap(4.0).align(Align::Center),
+    )
+    .gap(HEADER_INSET);
+    drag_window(
+        container(bar)
+            .padding(Edges::symmetric(0.0, HEADER_INSET))
+            .align_y(Align::Center)
+            .width(fill())
+            .height(HEADER_BAR_HEIGHT),
+    )
+    .into()
 }
 
 impl PortalShell {

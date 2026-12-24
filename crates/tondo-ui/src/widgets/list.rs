@@ -78,6 +78,8 @@ mod select;
 mod shown;
 #[path = "list_stripes.rs"]
 mod stripes;
+#[path = "list_trip.rs"]
+mod trip;
 #[path = "list_weave.rs"]
 mod weave;
 
@@ -811,7 +813,8 @@ impl<S: 'static> Widget<S> for List<S> {
         self.scroller.place_thumb(cx, thumb, vertical);
         if let Rows::Table(table) = &mut self.rows {
             let thumb = *tail.next().expect("详细列表有横着的滑块");
-            let horizontal = Rect::from_edges(0, bottom - gutter, right - gutter, bottom);
+            // 横着放得下就没有这一条，最后一行一直排到底边。
+            let horizontal = Rect::from_edges(0, bottom - below as i32, right - gutter, bottom);
             table.across.place_thumb(cx, thumb, horizontal);
         }
         if self.rail.shown() {

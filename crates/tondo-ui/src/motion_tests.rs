@@ -627,3 +627,129 @@ fn a_folder_opens_and_shuts_like_a_drawer() {
         }
     }
 }
+
+/// 展开、收起到一半又点：里面的行一直躲在文件夹那一行底下，露着的一行挨着一行；下面的接在它们后面。
+#[test]
+fn a_drawer_turned_back_halfway_never_slides_over_the_rows_above_it() {
+    let row = 26;
+    for (inside, below) in [(4, 5), (19, 5), (300, 5)] {
+        let mut harness = Harness::new(Tree { inside: 0, below }, WIDTH, HEIGHT);
+        harness.settle();
+        // 展开、收起、展开、收起、展开：每次走几帧就掉头。
+        for (turn, frames) in [(true, 6), (false, 5), (true, 3), (false, 9), (true, 120)] {
+            harness.change(|app| app.inside = if turn { inside } else { 0 });
+            for frame in 0..frames {
+                if !harness.wants_frame() {
+                    break;
+                }
+                harness.frame();
+                let mut tops: Vec<i32> = harness
+                    .runtime
+                    .bounds_of::<Cell<Tree>>(MAIN_WINDOW)
+                    .into_iter()
+                    .zip(harness.runtime.opacities_of::<Cell<Tree>>(MAIN_WINDOW))
+                    .filter(|(cell, shown)| *shown > 0.0 && cell.y < HEIGHT as i32)
+                    .map(|(cell, _)| cell.y)
+                    .collect();
+                tops.sort_unstable();
+                assert_eq!(tops[..3], [0, row, 2 * row], "上面三行不动");
+                // 最上面那一行正从底下出来，淡着，最多压着半行。
+                assert!(
+                    tops[3..].iter().all(|top| *top >= 2 * row + row / 2),
+                    "{inside} 项，展开 {turn}，第 {frame} 帧：{tops:?}"
+                );
+                assert!(
+                    tops[3..]
+                        .windows(2)
+                        .all(|pair| (pair[1] - pair[0] - row).abs() <= 1),
+                    "{inside} 项，展开 {turn}，第 {frame} 帧：{tops:?}"
+                );
+            }
+        }
+    }
+}
+
+/// 两个文件夹，各自展开着几项。
+struct TwoFolders {
+    first: u32,
+    second: u32,
+}
+
+impl App for TwoFolders {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let ids: Rc<Vec<u32>> = Rc::new(
+            std::iter::once(0)
+                .chain(1000..1000 + self.first)
+                .chain([1, 2])
+                .chain(2000..2000 + self.second)
+                .chain(3..6)
+                .collect(),
+        );
+        let (keys, positions) = (Rc::clone(&ids), Rc::clone(&ids));
+        list(ids.len(), 26.0, |_: &TwoFolders, _| {
+            crate::space(10, 10).into()
+        })
+        .order(
+            move |index| keys[index],
+            move |id: &u32| positions.iter().position(|other| other == id),
+        )
+        .outline(
+            move |_: &TwoFolders, index| Branch {
+                depth: usize::from(ids[index] >= 1000),
+                fold: Fold::Leaf,
+            },
+            |_, _| {},
+        )
+        .into()
+    }
+}
+
+/// 一个还在展开，又展开、收起上面的另一个：下面那个的几行跟着它的文件夹一起挪，照样从它底下出来，不盖住别的行。
+#[test]
+fn a_drawer_still_opening_stays_under_its_folder_while_another_moves_it() {
+    let row = 26;
+    let mut harness = Harness::new(
+        TwoFolders {
+            first: 0,
+            second: 0,
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    let turns = [
+        (0, 5, 4),
+        (3, 5, 4),
+        (0, 5, 3),
+        (0, 0, 4),
+        (3, 0, 2),
+        (3, 5, 120),
+    ];
+    for (first, second, frames) in turns {
+        harness.change(|app| (app.first, app.second) = (first, second));
+        for frame in 0..frames {
+            if !harness.wants_frame() {
+                break;
+            }
+            harness.frame();
+            let mut tops: Vec<i32> = harness
+                .runtime
+                .bounds_of::<Cell<TwoFolders>>(MAIN_WINDOW)
+                .into_iter()
+                .zip(
+                    harness
+                        .runtime
+                        .opacities_of::<Cell<TwoFolders>>(MAIN_WINDOW),
+                )
+                .filter(|(cell, shown)| *shown > 0.0 && cell.y < HEIGHT as i32)
+                .map(|(cell, _)| cell.y)
+                .collect();
+            tops.sort_unstable();
+            // 从口里出来的那一行淡着，最多压着半行。
+            assert!(
+                tops.windows(2).all(|pair| pair[1] - pair[0] >= row / 2 - 1),
+                "{first}、{second} 项，第 {frame} 帧：{tops:?}"
+            );
+        }
+    }
+}

@@ -29,6 +29,10 @@ const PROGRESS_HEIGHT: f32 = 6.0;
 const KEY_STEP: f64 = 1.0 / 20.0;
 const PAGE_STEP: f64 = 1.0 / 5.0;
 
+/// 一下挪了全程的这么多才滑过去。比这小的（播放、复制时一点点往前走的）直接挪：本来就是连着的，再滑一遍要
+/// 为看不出来的零点几个像素一直画，播视频时还和视频抢着上屏，画面忽快忽慢。
+const GLIDE_FROM: f64 = 0.01;
+
 type ChangeAction<S> = Rc<dyn Fn(&mut S, f64)>;
 type ReleaseAction<S> = Rc<dyn Fn(&mut S)>;
 type Hint<S> = Rc<dyn Fn(&S, f64) -> Element<S>>;
@@ -176,9 +180,17 @@ impl<S: 'static> Widget<S> for Slider<S> {
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
         // 拖动时圆钮跟着指针，应用改回来的值和指针一致，不用再滑。
         let target = fraction(&incoming.range, incoming.value);
-        if !self.dragging && self.position.target().0 != target {
-            self.position.move_to(target, target);
-            change |= Change::ANIMATE;
+        let step = target - self.position.target().0;
+        if !self.dragging && step != 0.0 {
+            if step.abs() < GLIDE_FROM {
+                self.position.shift(step, step);
+                let look = self.position.look();
+                change |= Change::paint_if(&self.painted_position, &look);
+                self.painted_position = look;
+            } else {
+                self.position.move_to(target, target);
+                change |= Change::ANIMATE;
+            }
         }
         if self.action.is_some() != incoming.action.is_some() {
             change |= Change::PAINT;
@@ -379,7 +391,7 @@ impl<S: 'static> Widget<S> for Slider<S> {
 
 crate::into_element!(generic Slider);
 
-/// 进度条：值变了平滑走过去。
+/// 进度条：值跳了一段平滑走过去。
 pub struct Progress {
     fraction: f64,
     frame: Frame,
@@ -421,7 +433,13 @@ impl<S: 'static> Widget<S> for Progress {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Progress = newer(newer_widget);
         let mut change = Change::layout_if(&self.frame, &incoming.frame);
-        if self.fraction != incoming.fraction {
+        let step = incoming.fraction - self.shown.target();
+        if step.abs() < GLIDE_FROM {
+            self.shown.shift(step);
+            let shown = quantize(self.shown.value());
+            change |= Change::paint_if(&self.painted, &shown);
+            self.painted = shown;
+        } else {
             self.shown.set_target(incoming.fraction);
             change |= Change::ANIMATE;
         }

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tondo::{
     Application, CaretBlink, ImeInput, InputEvent, Key, KeyInput, Modifiers, Preedit, Rect, Size,
-    SystemSettings,
+    SystemSettings, WindowState,
 };
 
 use super::harness::Harness;
@@ -410,6 +410,35 @@ fn the_caret_breathes_between_lit_and_half_for_a_while_then_rests_lit() {
     harness.wait_for_wakeup();
     assert!(!harness.wants_frame());
     assert_eq!(harness.runtime.next_wakeup(MAIN_WINDOW), None);
+}
+
+/// 窗口换到后台：焦点还在框里，光标淡掉、不再定时；换回来接着亮着、呼吸。
+#[test]
+fn the_caret_hides_while_the_window_is_in_the_background() {
+    let active = |active| {
+        InputEvent::WindowState(WindowState {
+            active,
+            ..WindowState::default()
+        })
+    };
+    let mut harness = harness();
+    harness.click(SINGLE.0, SINGLE.1);
+    typed(&mut harness, "abc");
+    harness.settle();
+    harness.send(active(false));
+    harness.frames(2);
+    let fading = probe(&harness, 0).caret_alpha;
+    assert!(fading > 0.0 && fading < 1.0, "淡掉：{fading}");
+    harness.settle();
+    assert_eq!(probe(&harness, 0).caret_alpha, 0.0);
+    harness.wait_for_wakeup();
+    assert!(!harness.wants_frame());
+    assert_eq!(harness.runtime.next_wakeup(MAIN_WINDOW), None);
+
+    harness.send(active(true));
+    harness.settle();
+    assert_eq!(probe(&harness, 0).caret_alpha, 1.0);
+    assert!(harness.runtime.next_wakeup(MAIN_WINDOW).is_some());
 }
 
 #[test]

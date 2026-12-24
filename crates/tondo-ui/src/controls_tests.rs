@@ -333,6 +333,33 @@ fn progress_glides_to_new_values_and_stops() {
     assert!(!harness.wants_frame());
 }
 
+#[test]
+fn a_small_step_lands_at_once_and_does_not_stop_a_glide() {
+    let mut harness = Harness::new(
+        Prefs {
+            size: 100.0,
+            ..Prefs::default()
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    harness.change(|app| {
+        app.copied = 0.008;
+        app.size = 101.5;
+    });
+    harness.frame();
+    assert!(!harness.wants_frame(), "一小步一帧画完");
+
+    harness.change(|app| app.copied = 0.6);
+    harness.frame();
+    harness.change(|app| app.copied = 0.605);
+    harness.frame();
+    assert!(harness.wants_frame(), "还在滑");
+    harness.settle();
+    assert!(!harness.wants_frame());
+}
+
 #[derive(Default)]
 struct Rename {
     name: String,

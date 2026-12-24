@@ -60,6 +60,19 @@ fn a_faded_block_sits_between_itself_and_the_window_behind() {
     assert_ne!(half, background);
 }
 
+/// 浓淡变得屏幕上看不出时不重画。
+#[test]
+fn a_change_too_small_to_show_repaints_nothing() {
+    let mut harness = Harness::new(Block { opacity: Some(0.5) }, WIDTH, HEIGHT);
+    harness.settle();
+    let mut repainted = |opacity| {
+        harness.change(|app| app.opacity = Some(opacity));
+        harness.frame().rects().len()
+    };
+    assert_eq!(repainted(0.5005), 0);
+    assert_ne!(repainted(0.6), 0);
+}
+
 struct Red;
 
 impl App for Red {

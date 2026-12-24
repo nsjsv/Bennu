@@ -578,8 +578,10 @@ impl<S: 'static> Tree<S> {
         self.node(id).inert
     }
 
-    /// 节点和子孙整块画多浓。变了的话它们的像素都变了，整棵子树重画。
+    /// 节点和子孙整块画多浓。变了的话它们的像素都变了，整棵子树重画；屏幕上只有 255 档，变不到一档的不算变
+    /// （淡入淡出最后那一段走得很慢，每帧只差一点点）。
     pub fn fade(&mut self, id: NodeId, opacity: f32) {
+        let opacity = (opacity * 255.0).round() / 255.0;
         if self.node(id).opacity == opacity {
             return;
         }

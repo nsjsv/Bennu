@@ -271,3 +271,54 @@ fn the_page_underneath_dims_instead_of_fading() {
     assert_eq!(tree.opacity(tree.path_to(old)[1]), 1.0);
     harness.settle();
 }
+
+/// 对话框里的两页：高度跟着内容，第二页高得多。
+#[derive(Default)]
+struct Convert {
+    advanced: bool,
+}
+
+impl App for Convert {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let height = if self.advanced { 160 } else { 40 };
+        let page: Element<Self> = column![crate::space(0, height)]
+            .width(fill())
+            .height(crate::Length::Shrink)
+            .into();
+        let pages = pages(usize::from(self.advanced), page.key(self.advanced));
+        // 下面那个按钮挨着页的下沿，看它就知道页有多高。
+        column![pages, button("下面").on_press(|_: &mut Self| {})]
+            .height(crate::Length::Shrink)
+            .into()
+    }
+}
+
+#[test]
+fn pages_of_different_heights_grow_and_shrink_with_the_slide() {
+    let below = |harness: &Harness<Convert>| {
+        let buttons = harness.runtime.bounds_of::<Button<Convert>>(MAIN_WINDOW);
+        buttons.last().expect("下面的按钮").y
+    };
+    let mut harness = Harness::new(Convert::default(), 400, 300);
+    harness.settle();
+    let mut watch = |advanced: bool| {
+        let mut seen = vec![below(&harness)];
+        harness.change(|app| app.advanced = advanced);
+        while harness.wants_frame() {
+            harness.frame();
+            seen.push(below(&harness));
+        }
+        seen
+    };
+    let growing = watch(true);
+    assert_eq!((growing[0], growing[growing.len() - 1]), (40, 160));
+    let shrinking = watch(false);
+    assert_eq!((shrinking[0], shrinking[shrinking.len() - 1]), (160, 40));
+    for heights in [growing, shrinking] {
+        let largest = heights
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .max();
+        assert!(largest < Some(45), "一步步变，不跳：{heights:?}");
+    }
+}

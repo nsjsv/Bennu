@@ -16,6 +16,8 @@ use crate::widgets::selection_edges::SelectionEdges;
 pub(super) struct Motion {
     hover: Spring,
     focus: Spring,
+    /// 光标露着几成：有焦点、窗口又正用着时露着。
+    caret_shown: Spring,
     invalid: Spring,
     placeholder: Spring,
     /// 光标的横坐标、顶边。
@@ -72,6 +74,7 @@ impl Motion {
         Self {
             hover: Spring::new(0.0, SpringParams::FADE),
             focus: Spring::new(0.0, SpringParams::FADE),
+            caret_shown: Spring::new(0.0, SpringParams::FADE),
             invalid: Spring::new(0.0, SpringParams::FADE),
             placeholder: Spring::new(f64::from(u8::from(empty)), SpringParams::FADE),
             caret: [place(), place()],
@@ -101,11 +104,15 @@ impl Motion {
         self.hover.set_target(f64::from(u8::from(inside)));
     }
 
-    pub(super) fn set_focus(&mut self, focused: bool, blink: CaretBlink) {
+    pub(super) fn set_focus(&mut self, focused: bool) {
         self.focus.set_target(f64::from(u8::from(focused)));
-        match focused {
+    }
+
+    pub(super) fn show_caret(&mut self, shown: bool, blink: CaretBlink) {
+        self.caret_shown.set_target(f64::from(u8::from(shown)));
+        match shown {
             true => self.wake = self.breath.restart(blink),
-            // 光标跟着焦点淡出，不再为它定时。
+            // 光标淡出，不再为它定时。
             false => {
                 self.breath.stop();
                 self.wake = None;
@@ -260,6 +267,7 @@ impl Motion {
         [
             &mut self.hover,
             &mut self.focus,
+            &mut self.caret_shown,
             &mut self.invalid,
             &mut self.placeholder,
             &mut self.scroll,
@@ -281,7 +289,7 @@ impl Motion {
                 fade(self.focus.value()),
                 fade(self.invalid.value()),
                 fade(self.placeholder.value()),
-                fade(self.focus.value() * f64::from(self.breath.alpha())),
+                fade(self.caret_shown.value() * f64::from(self.breath.alpha())),
                 fade(self.flash.value()),
             ],
             places: [

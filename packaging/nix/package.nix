@@ -78,6 +78,8 @@ rustPlatform.buildRustPackage {
     dav1d
     glib
     libjpeg_turbo
+    libxcb
+    libxkbcommon
   ];
 
   # nixpkgs 默认让 libsqlite3-sys、onig_sys 这类 crate 链系统的库。照别的安装包的做法编 crate 自带的

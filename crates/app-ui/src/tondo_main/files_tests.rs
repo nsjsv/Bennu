@@ -203,6 +203,25 @@ fn an_empty_folder_still_has_its_menu() {
     }
 }
 
+/// 分栏里点了会在右边开一栏的都带箭头：文件夹和当文件夹用的压缩包；安装包、电子书点了不进去，没有。
+#[test]
+fn what_opens_as_a_column_has_an_arrow() {
+    let names = ["bundle.zip", "photos.tar.gz", "book.epub", "notes.txt"];
+    let mut entries = vec![entry("folder", FileKind::Directory)];
+    entries.extend(names.map(|name| entry(name, FileKind::File)));
+    let window = Window::showing(BrowserViewMode::Columns, entries.clone());
+    let column = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+    let middle = column.x + column.width / 2;
+    let arrows = window
+        .runtime
+        .bounds_of::<tondo_ui::IconView>(MAIN_WINDOW)
+        .into_iter()
+        .filter(|icon| icon.x > middle && icon.x < column.x + column.width && icon.y >= column.y)
+        .count();
+    let opening = entries.iter().filter(|entry| entry.expands_as_directory());
+    assert_eq!((arrows, opening.count()), (3, 3));
+}
+
 /// 分栏只有一栏时右边空着的那块也是这个文件夹：有它的菜单，点一下不丢选中的。
 #[test]
 fn the_space_beside_the_columns_belongs_to_the_folder() {

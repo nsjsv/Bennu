@@ -8,7 +8,6 @@ use std::rc::Rc;
 
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
-use file_core::FileKind;
 use tondo_ui::{
     container, fill, icon, list, row, space, strip, swap, text, Align, App, Edges, Element, List,
     Selection, TextSize, TextSizes, Tone,
@@ -290,7 +289,7 @@ fn column_selection(
     Selection::new(chosen.ranges, chosen.anchor, chosen.cursor)
 }
 
-/// 一行：图标、名字，文件夹后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数），名字按
+/// 一行：图标、名字，点了会在右边开一栏的（文件夹、当文件夹用的压缩包）后面一个小箭头；图标、箭头和行高一样跟着密度缩放（`density` 是倍数），名字按
 /// 跟着密度挑的那一档字号。
 fn column_row(
     shell: &MainShell,
@@ -323,7 +322,7 @@ fn column_row(
     let mark = entry_marks::git_mark(shell, entry, size);
     parts.extend(mark.map(|mark| part(EntryPart::GitMark, mark)));
     parts.extend(tag_dots(shell, entry).map(|dots| part(EntryPart::TagDots, dots)));
-    if entry.followed_kind() == FileKind::Directory {
+    if entry.expands_as_directory() {
         let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
             .size((CHEVRON * density).round())
             .tone(match selected {

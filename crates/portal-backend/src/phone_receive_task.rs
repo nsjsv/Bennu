@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use bennu_state::{StoredPath, UserSettingsStore};
-use iced::futures::{SinkExt, StreamExt};
-use iced::{window, Task};
+use bennu_ui_types::window;
+use futures::{SinkExt, StreamExt};
 use local_send::{LinkEvent, LinkReceiveConfig, LinkReceiveServer, ReceivedOutcome};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -28,7 +29,7 @@ struct TransferSettings {
 }
 
 pub(crate) fn phone_receive_task(window: window::Id, stop: CancellationToken) -> Task<Message> {
-    let stream = iced::stream::channel(32, async move |mut output| {
+    let stream = bennu_ui_types::stream::channel(32, async move |mut output| {
         let report = |update| {
             Message::Session(
                 window,

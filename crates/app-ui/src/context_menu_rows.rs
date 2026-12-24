@@ -2,9 +2,10 @@
 //! 每行带着它对应的快捷键，菜单里显示的键和实际键位是同一份。
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 
-use iced::keyboard;
+use bennu_ui_types::keyboard;
 
 use crate::actions::service_menu::Priority;
 use crate::actions::{ActionId, ServiceMenuAction};
@@ -15,9 +16,9 @@ use crate::app::convert::ConvertMessage;
 use crate::app::tags::{MenuTags, TagMessage, TagPresence};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
-    BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuExpansion,
-    FileContextMenuState, FileDeleteAction, FileEntryMenuEntry, FileGroupingMode, FileMenuPlace,
-    FilePropertiesMessage, Message,
+    BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuState,
+    FileDeleteAction, FileEntryMenuEntry, FileGroupingMode, FileMenuPlace, FilePropertiesMessage,
+    Message,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use bennu_theme::icons::IconSymbol;
@@ -46,9 +47,6 @@ pub(crate) struct MenuRow {
     pub(crate) section: MenuSection,
     pub(crate) shortcut: Option<ShortcutTarget>,
     /// 右边的勾：单选项（分组方式）的当前项、选中的都有的标签；只有一部分有的标签是横杠。
-    pub(crate) mark: RowMark,
-    /// 标签行在名字前画标签颜色的圆点（不画图标）。
-    pub(crate) dot: Option<TagColor>,
     pub(crate) kind: MenuRowKind,
 }
 
@@ -72,35 +70,33 @@ impl RowMark {
 #[derive(Debug, Clone)]
 pub(crate) enum MenuRowKind {
     Action(Message),
-    /// 有子菜单的行：悬停或键盘 → 展开 `expansion`；单点执行 `on_press`（没有自己动作的组行，
-    /// `on_press` 就是展开）。
+    /// 勾上、去掉的一项：点了菜单留着，可以接着点别的。`dot` 是标签自己的颜色。
+    Toggle {
+        mark: RowMark,
+        dot: Option<TagColor>,
+        message: Message,
+    },
+    /// 有子菜单的行：停在上面、键盘进去展开 `members`；单点执行 `on_press`，没有自己动作的单点也是展开。
     Submenu {
-        expansion: FileContextMenuExpansion,
-        on_press: Message,
+        on_press: Option<Message>,
         members: Vec<MenuRow>,
     },
 }
 
 impl MenuRow {
-    pub(crate) fn expansion(&self) -> Option<FileContextMenuExpansion> {
-        match &self.kind {
-            MenuRowKind::Submenu { expansion, .. } => Some(*expansion),
-            MenuRowKind::Action(_) => None,
-        }
-    }
-
+    #[cfg(test)]
     pub(crate) fn members(&self) -> &[MenuRow] {
         match &self.kind {
             MenuRowKind::Submenu { members, .. } => members,
-            MenuRowKind::Action(_) => &[],
+            MenuRowKind::Action(_) | MenuRowKind::Toggle { .. } => &[],
         }
     }
 
-    /// 点这一行（或键盘在这一行按 Enter）发的消息。
-    pub(crate) fn press_message(&self) -> Message {
+    /// 点这一行发的消息；只能展开的没有。
+    pub(crate) fn press_message(&self) -> Option<&Message> {
         match &self.kind {
-            MenuRowKind::Action(message) => message.clone(),
-            MenuRowKind::Submenu { on_press, .. } => on_press.clone(),
+            MenuRowKind::Action(message) | MenuRowKind::Toggle { message, .. } => Some(message),
+            MenuRowKind::Submenu { on_press, .. } => on_press.as_ref(),
         }
     }
 }
@@ -151,8 +147,6 @@ fn action_row(
         label,
         section: item_section(item),
         shortcut: shortcut.map(ShortcutTarget::Builtin),
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(message),
     }
 }
@@ -185,6 +179,14 @@ pub(crate) fn file_context_menu_rows(
         rows.push(file_grouping_row(file_grouping));
     }
     rows
+}
+
+/// 「重命名」：对着好几个时开批量改名，一个就在原地改。
+fn rename_pressed(menu: &FileContextMenuState, path: &Path) -> Message {
+    match menu.selection.can_batch_rename {
+        true => Message::BatchRename(BatchRenameMessage::OpenSelected),
+        false => Message::BeginRename(path.to_path_buf()),
+    }
 }
 
 /// 快捷操作面板的行：菜单里把选中的文件变成别的东西的那几项（解压、压缩、转换、校验、批量
@@ -375,7 +377,7 @@ fn item_row(
         (FileAreaMenuItem::Rename, Some(path)) => row(
             IconSymbol::Pencil,
             Some(A::RenameSelected),
-            Message::BeginRename(path.clone()),
+            rename_pressed(menu, path),
         ),
         (FileAreaMenuItem::OpenTerminalHere, _) => row(
             IconSymbol::Terminal,
@@ -402,15 +404,12 @@ fn item_row(
 /// 「标签」：子菜单列出标签（`MenuTags::listed`），选中的都有的打勾、部分有的打横杠，点一下全加
 /// 或全去；末尾「编辑标签…」。
 fn tags_row(tags: &MenuTags) -> MenuRow {
-    let expansion = FileContextMenuExpansion::Tags;
     let editor = Message::Tags(TagMessage::EditorRequested(tags.targets.clone()));
     let note = |label: String| MenuRow {
         icon: None,
         label,
         section: MenuSection::Properties,
         shortcut: None,
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(editor.clone()),
     };
     let mut members = match tags.shown() {
@@ -426,13 +425,15 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
                 label: tag.name.as_str().to_owned(),
                 section: MenuSection::Properties,
                 shortcut: None,
-                mark: match shown.presence(tag) {
-                    TagPresence::All => RowMark::Checked,
-                    TagPresence::Some => RowMark::Mixed,
-                    TagPresence::None => RowMark::None,
+                kind: MenuRowKind::Toggle {
+                    mark: match shown.presence(tag) {
+                        TagPresence::All => RowMark::Checked,
+                        TagPresence::Some => RowMark::Mixed,
+                        TagPresence::None => RowMark::None,
+                    },
+                    dot: Some(tag.color),
+                    message: Message::Tags(TagMessage::MenuTagToggled(tag.clone())),
                 },
-                dot: Some(tag.color),
-                kind: MenuRowKind::Action(Message::Tags(TagMessage::MenuTagToggled(tag.clone()))),
             })
             .collect(),
     };
@@ -441,8 +442,6 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
         label: tr!("Edit Tags..."),
         section: MenuSection::Properties,
         shortcut: Some(ShortcutTarget::Builtin(ShortcutAction::EditTags)),
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(editor),
     });
     MenuRow {
@@ -450,11 +449,8 @@ fn tags_row(tags: &MenuTags) -> MenuRow {
         label: FileAreaMenuItem::Tags.label(),
         section: MenuSection::Properties,
         shortcut: None,
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
-            expansion,
-            on_press: Message::FileContextMenuExpansionChanged(expansion),
+            on_press: None,
             members,
         },
     }
@@ -479,8 +475,6 @@ fn action_rows(menu: &FileContextMenuState) -> Vec<MenuRow> {
         label: name.to_owned(),
         section: MenuSection::NewAndShare,
         shortcut: Some(ShortcutTarget::Action(id.clone())),
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Action(Message::Action(ActionMessage::Invoked {
             action: id,
             subject: subject.clone(),
@@ -510,12 +504,7 @@ fn action_rows(menu: &FileContextMenuState) -> Vec<MenuRow> {
     let mut rows = if block.len() <= INLINE_ACTION_LIMIT {
         block
     } else {
-        let expansion = FileContextMenuExpansion::Group(FileAreaMenuItem::Actions);
-        vec![submenu_row(
-            FileAreaMenuItem::Actions.label(),
-            expansion,
-            block,
-        )]
+        vec![submenu_row(FileAreaMenuItem::Actions.label(), block)]
     };
 
     let mut submenus = BTreeMap::<(Priority, &str), Vec<&Arc<ServiceMenuAction>>>::new();
@@ -527,37 +516,26 @@ fn action_rows(menu: &FileContextMenuState) -> Vec<MenuRow> {
                 .push(action);
         }
     }
-    for (index, ((_, name), mut members)) in submenus.into_iter().enumerate() {
+    for ((_, name), mut members) in submenus {
         members.sort_by(|left, right| left.order_key().cmp(&right.order_key()));
         let members = members
             .into_iter()
             .map(|action| row(action.id(), &action.name))
             .collect();
-        rows.push(submenu_row(
-            name.to_owned(),
-            FileContextMenuExpansion::ServiceSubmenu(index),
-            members,
-        ));
+        rows.push(submenu_row(name.to_owned(), members));
     }
     rows.extend(loose(Priority::TopLevel));
     rows
 }
 
-fn submenu_row(
-    label: String,
-    expansion: FileContextMenuExpansion,
-    members: Vec<MenuRow>,
-) -> MenuRow {
+fn submenu_row(label: String, members: Vec<MenuRow>) -> MenuRow {
     MenuRow {
         icon: Some(FileAreaMenuItem::Actions.icon()),
         label,
         section: MenuSection::NewAndShare,
         shortcut: None,
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
-            expansion,
-            on_press: Message::FileContextMenuExpansionChanged(expansion),
+            on_press: None,
             members,
         },
     }
@@ -613,35 +591,28 @@ fn group_row(
     menu: &FileContextMenuState,
     alt_held: bool,
 ) -> MenuRow {
-    let expansion = FileContextMenuExpansion::Group(anchor);
     let (icon, label, shortcut, on_press) = match anchor {
         FileAreaMenuItem::Copy => {
             let copy = copy_row(alt_held);
-            let on_press = copy.press_message();
+            let on_press = copy.press_message().cloned();
             (copy.icon, copy.label, copy.shortcut, on_press)
         }
         FileAreaMenuItem::SmartExtractHere => (
             Some(anchor.icon()),
             anchor.label(),
             None,
-            Message::SmartExtractSelected,
+            Some(Message::SmartExtractSelected),
         ),
         FileAreaMenuItem::Rename => (
             Some(IconSymbol::Pencil),
             FileAreaMenuItem::Rename.label(),
             Some(ShortcutAction::RenameSelected.into()),
-            Message::BeginRename(
-                menu.target
-                    .clone()
-                    .unwrap_or_else(|| menu.paste_directory.clone()),
-            ),
+            Some(rename_pressed(
+                menu,
+                menu.target.as_ref().unwrap_or(&menu.paste_directory),
+            )),
         ),
-        other => (
-            Some(other.icon()),
-            other.label(),
-            None,
-            Message::FileContextMenuExpansionChanged(expansion),
-        ),
+        other => (Some(other.icon()), other.label(), None, None),
     };
     let mut member_rows = Vec::new();
     if anchor == FileAreaMenuItem::NewEntry {
@@ -671,10 +642,7 @@ fn group_row(
         label,
         section: item_section(anchor),
         shortcut,
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
-            expansion,
             on_press,
             members: member_rows,
         },
@@ -718,7 +686,6 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
 
 /// 空白菜单的「分组方式」：纯触发器，七项单选；选一项只换档，菜单留在原地便于连续切换。
 fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
-    let expansion = FileContextMenuExpansion::FileGrouping;
     let members = [
         FileGroupingMode::None,
         FileGroupingMode::NameInitial,
@@ -734,9 +701,11 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         label: mode.label(),
         section: MenuSection::View,
         shortcut: None,
-        mark: RowMark::checked_if(mode == current),
-        dot: None,
-        kind: MenuRowKind::Action(Message::FileGroupingModeSelected(mode)),
+        kind: MenuRowKind::Toggle {
+            mark: RowMark::checked_if(mode == current),
+            dot: None,
+            message: Message::FileGroupingModeSelected(mode),
+        },
     })
     .collect();
     MenuRow {
@@ -744,11 +713,8 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         label: tr!("Group By"),
         section: MenuSection::View,
         shortcut: None,
-        mark: RowMark::None,
-        dot: None,
         kind: MenuRowKind::Submenu {
-            expansion,
-            on_press: Message::FileContextMenuExpansionChanged(expansion),
+            on_press: None,
             members,
         },
     }

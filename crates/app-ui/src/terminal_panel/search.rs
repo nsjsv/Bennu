@@ -7,16 +7,11 @@ use alacritty_terminal::index::{Column, Direction, Point};
 use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::Term;
 
-use iced::widget::{container, row, text};
-use iced::{Alignment, Element, Length, Task};
+use crate::task::Task;
 
 use super::session::EventProxy;
-use super::TerminalPanelMessage;
 use crate::app::FileBrowser;
 use crate::model::Message;
-use bennu_theme::controls::{icon_button, on_escape, text_field};
-use bennu_theme::icons::IconSymbol;
-use bennu_theme::typography::CAPTION_SIZE;
 
 /// 最多记这么多个匹配：回看一万行里搜一个字母时不至于攒出几十万个。
 const MAX_MATCHES: usize = 1000;
@@ -92,15 +87,8 @@ impl TerminalSearch {
     }
 }
 
-pub(crate) fn search_input_id() -> iced::widget::Id {
-    iced::widget::Id::new("terminal-search")
-}
-
-const SEARCH_FIELD_WIDTH: f32 = 200.0;
-const SEARCH_ICON_SIZE: f32 = 14.0;
-
 impl FileBrowser {
-    /// Ctrl+Shift+F：给激活的标签打开搜索条（开着就把焦点放回输入框）。
+    /// Ctrl+Shift+F：给激活的标签打开搜索条（它开着时输入框一直拿着焦点）。
     pub(crate) fn open_terminal_search(&mut self) -> Task<Message> {
         let Some(session) = self.terminal_panel.active_session_id else {
             return Task::none();
@@ -108,7 +96,7 @@ impl FileBrowser {
         if self.terminal_panel.search.as_ref().map(|(owner, _)| *owner) != Some(session) {
             self.terminal_panel.search = Some((session, TerminalSearch::default()));
         }
-        iced::widget::operation::focus(search_input_id())
+        Task::none()
     }
 
     pub(super) fn change_terminal_search(&mut self, query: String) {
@@ -130,54 +118,6 @@ impl FileBrowser {
             search.step(step, &mut tab.session.emulator.lock());
         }
     }
-}
-
-/// 网格右上角的搜索条：输入框（回车往上、Shift+回车往下、Esc 关）、第几个/共几个、上下、关闭。
-pub(super) fn search_bar(search: &TerminalSearch) -> Element<'_, Message> {
-    let field = text_field(&tr!("Find in output"), search.query())
-        .id(search_input_id())
-        .on_input(|query| Message::TerminalPanel(TerminalPanelMessage::SearchChanged(query)))
-        .on_submit(Message::TerminalPanel(
-            TerminalPanelMessage::SearchSubmitted,
-        ))
-        .width(Length::Fixed(SEARCH_FIELD_WIDTH));
-    let count = match search.position() {
-        Some((current, total)) => tr!("%1 of %2", current, total),
-        None if search.query().is_empty() => String::new(),
-        None => tr!("No matches"),
-    };
-    let button = |icon: IconSymbol, message: TerminalPanelMessage| {
-        icon_button(
-            icon.view(SEARCH_ICON_SIZE)
-                .width(Length::Fixed(SEARCH_ICON_SIZE))
-                .height(Length::Fixed(SEARCH_ICON_SIZE))
-                .style(crate::appearance::icon_svg_style()),
-        )
-        .on_press(Message::TerminalPanel(message))
-    };
-    container(
-        row![
-            on_escape(
-                field,
-                Message::TerminalPanel(TerminalPanelMessage::SearchClosed)
-            ),
-            text(count).size(CAPTION_SIZE),
-            button(
-                IconSymbol::ArrowUp,
-                TerminalPanelMessage::SearchStepped(SearchStep::Older)
-            ),
-            button(
-                IconSymbol::ArrowDown,
-                TerminalPanelMessage::SearchStepped(SearchStep::Newer)
-            ),
-            button(IconSymbol::Close, TerminalPanelMessage::SearchClosed),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding(6)
-    .style(crate::appearance::context_menu_style)
-    .into()
 }
 
 fn find_all(query: &str, term: &Term<EventProxy>) -> Vec<Match> {
@@ -254,59 +194,4 @@ mod tests {
         assert_eq!(search.matches().len(), 1);
     }
 
-    #[test]
-    fn while_searching_the_keys_go_to_the_search_and_clicking_the_grid_gives_them_back() {
-        let folder = tempfile::tempdir().unwrap();
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        let session = crate::terminal_panel::session::spawn_terminal_session(
-            3,
-            &file_operations::CommandInvocation {
-                program: "/bin/sh".into(),
-                arguments: vec!["-c".into(), "printf 'hit here'; read x".into()],
-                working_directory: folder.path().to_path_buf(),
-            },
-            crate::terminal_panel::emulator_dimensions(40, 5),
-            browser.terminal_panel.events.sender(),
-        )
-        .unwrap();
-        browser
-            .terminal_panel
-            .tabs
-            .push(crate::terminal_panel::tabs::TerminalTab {
-                session,
-                directory: folder.path().to_path_buf(),
-                has_unread_output: false,
-                program: crate::terminal_panel::tabs::TabProgram::Command,
-            });
-        browser.terminal_panel.active_session_id = Some(3);
-        browser.terminal_panel.expand_without_shell();
-        browser.terminal_panel.focused = true;
-        for _ in 0..800 {
-            if browser.terminal_panel.tabs[0]
-                .session
-                .emulator
-                .last_lines(1)
-                == "hit here"
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(browser.terminal_has_keyboard());
-
-        drop(browser.open_terminal_search());
-        drop(
-            browser.handle_terminal_panel_message(TerminalPanelMessage::SearchChanged(
-                "hit".to_owned(),
-            )),
-        );
-
-        assert!(!browser.terminal_has_keyboard());
-        let search = &browser.terminal_panel.search.as_ref().unwrap().1;
-        assert_eq!(search.position(), Some((1, 1)));
-
-        drop(browser.handle_terminal_panel_message(TerminalPanelMessage::GridPressed));
-        assert!(browser.terminal_panel.search.is_none());
-        assert!(browser.terminal_has_keyboard());
-    }
 }

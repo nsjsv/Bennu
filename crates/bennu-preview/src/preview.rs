@@ -3,11 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::picture::Picture;
 use file_core::{ExternalTool, FileKind};
-use iced::widget::image;
 
-// 原 app-ui 内 `use super::SqliteDatabasePreview`（model.rs 门面）；下沉后
-// sqlite_preview 是本 crate 顶层模块，改为 crate 路径。
 use crate::animated_image_preview::AnimatedImagePreview;
 use crate::audio_preview::{AudioLyrics, AudioPreviewRuntime, AudioProbe, AudioWaveform};
 use crate::document_preview::PagedDocumentPreview;
@@ -45,7 +43,7 @@ impl RemotePreviewDownload {
         }
     }
 
-    pub fn accept_progress(&mut self, progress: &RemotePreviewCacheProgress) {
+    pub(crate) fn accept_progress(&mut self, progress: &RemotePreviewCacheProgress) {
         match self.bytes_total {
             Some(bytes_total) if bytes_total == progress.bytes_total => {
                 self.bytes_done = self.bytes_done.max(progress.bytes_done.min(bytes_total));
@@ -95,8 +93,6 @@ pub enum PreviewContent {
     Archive {
         entries: Vec<PreviewTreeEntry>,
         summary: ArchiveSummary,
-        /// 滚到哪了（滚动回流写进来）：几万条只排看得见的行。
-        viewport: TreeViewport,
     },
     PagedDocument(Box<PagedDocumentPreview>),
     Sqlite(SqliteDatabasePreview),
@@ -108,7 +104,7 @@ pub enum PreviewContent {
         // 装箱：标签、技术参数让它比其余内容大好几倍，整个枚举不该跟着变大。
         details: Box<AudioPreviewDetails>,
         /// 打开后在后台取；没有封面就一直是 None。
-        cover: Option<image::Handle>,
+        cover: Option<Picture>,
         /// 同上，没有歌词就一直是 None。
         lyrics: Option<Arc<AudioLyrics>>,
     },
@@ -142,15 +138,15 @@ pub struct FileFacts {
 pub enum ImagePreviewContent {
     Thumbnail {
         path: PathBuf,
-        handle: image::Handle,
+        handle: Picture,
         width: u32,
         height: u32,
         max_edge: u32,
     },
     OriginalRaster {
         path: PathBuf,
-        raster_handle: image::Handle,
-        placeholder_handle: image::Handle,
+        raster_handle: Picture,
+        placeholder_handle: Picture,
         /// 转正后的原图大小。
         width: u32,
         height: u32,
@@ -162,7 +158,7 @@ pub enum ImagePreviewContent {
     /// 部分另渲染（`ImageView::zoom_detail`）。
     OriginalSvg {
         path: PathBuf,
-        base_handle: image::Handle,
+        base_handle: Picture,
         base_pixel_width: u32,
         info: sandboxed_decoding::protocol::SvgInfo,
         session: crate::original_image_preview::SharedSvgSession,
@@ -171,7 +167,7 @@ pub enum ImagePreviewContent {
 
 /// 视图画图片要的引擎状态：缩放视口、开着的信息层、加载下一张时垫着的上一张。
 #[derive(Debug, Clone, Copy)]
-pub struct ImageView<'a> {
+pub(crate) struct ImageView<'a> {
     pub viewport: &'a crate::image_preview_viewport::ImagePreviewViewport,
     /// 逻辑像素换物理像素的倍数（比例按原始像素算）。
     pub display_scale: f32,
@@ -190,8 +186,16 @@ pub struct ImageInfo {
 }
 
 impl ImagePreviewContent {
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            ImagePreviewContent::Thumbnail { path, .. }
+            | ImagePreviewContent::OriginalRaster { path, .. }
+            | ImagePreviewContent::OriginalSvg { path, .. } => path,
+        }
+    }
+
     /// 显示的是哪个文件、按什么方式画（信息层、上一张/下一张用）。缩略图占位时还不算。
-    pub fn shown_source(&self) -> Option<(&Path, file_core::ImageKind)> {
+    pub(crate) fn shown_source(&self) -> Option<(&Path, file_core::ImageKind)> {
         match self {
             ImagePreviewContent::Thumbnail { .. } => None,
             ImagePreviewContent::OriginalRaster { path, .. } => Some((
@@ -207,7 +211,7 @@ impl ImagePreviewContent {
     }
 
     /// 原始像素尺寸；缩略图形态取缩略图尺寸，fit 计算只看纵横比时二者等价。
-    pub fn dimensions(&self) -> (u32, u32) {
+    pub(crate) fn dimensions(&self) -> (u32, u32) {
         match self {
             ImagePreviewContent::Thumbnail { width, height, .. } => (*width, *height),
             ImagePreviewContent::OriginalRaster { width, height, .. } => (*width, *height),
@@ -228,34 +232,17 @@ pub struct ArchiveSummary {
     pub archive_bytes: u64,
 }
 
-/// 目录/压缩包树滚到哪：压缩包几万条只排看得见的那些行。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TreeViewport {
-    pub offset: f32,
-    pub height: f32,
-}
-
-impl Default for TreeViewport {
-    /// 还没收到滚动回流时按一个高屏排，第一屏不缺行。
-    fn default() -> Self {
-        Self {
-            offset: 0.0,
-            height: 2_000.0,
-        }
-    }
-}
-
 /// 预览所在屏幕：物理像素大小（图片、视频按它定解多大）和缩放倍数（逻辑像素换物理像素）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DisplayMetrics {
-    pub pixels: iced::Size<u32>,
+    pub pixels: bennu_ui_types::Size<u32>,
     pub scale_factor: f32,
 }
 
 impl DisplayMetrics {
     /// 窗口尺寸按逻辑像素算。
-    pub fn logical_size(&self) -> iced::Size {
-        iced::Size::new(
+    pub(crate) fn logical_size(&self) -> bennu_ui_types::Size {
+        bennu_ui_types::Size::new(
             self.pixels.width as f32 / self.scale_factor,
             self.pixels.height as f32 / self.scale_factor,
         )
@@ -270,7 +257,12 @@ pub fn image_preview_size(size: PreviewSize, width: u32, height: u32) -> (f32, f
     scaled_media_size(max_width, max_height, width, height)
 }
 
-pub fn scaled_media_size(max_width: f32, max_height: f32, width: u32, height: u32) -> (f32, f32) {
+pub(crate) fn scaled_media_size(
+    max_width: f32,
+    max_height: f32,
+    width: u32,
+    height: u32,
+) -> (f32, f32) {
     if width == 0 || height == 0 {
         return (max_width, max_height);
     }
@@ -326,12 +318,12 @@ pub struct AudioAnalysis {
     pub len: u64,
     pub view: AudioTimelineView,
     pub waveform: AudioAnalysisState<Arc<AudioWaveform>>,
-    pub spectrogram: AudioAnalysisState<image::Handle>,
+    pub spectrogram: AudioAnalysisState<Picture>,
     cancel: AnalysisCancel,
 }
 
 impl AudioAnalysis {
-    pub fn new(path: PathBuf, len: u64) -> Self {
+    pub(crate) fn new(path: PathBuf, len: u64) -> Self {
         Self {
             path,
             len,
@@ -342,7 +334,7 @@ impl AudioAnalysis {
         }
     }
 
-    pub fn cancel_token(&self) -> CancellationToken {
+    pub(crate) fn cancel_token(&self) -> CancellationToken {
         self.cancel.0.clone()
     }
 }
@@ -368,25 +360,25 @@ struct CachedAudioAnalysis {
     path: PathBuf,
     len: u64,
     waveform: Option<Arc<AudioWaveform>>,
-    spectrogram: Option<image::Handle>,
+    spectrogram: Option<Picture>,
 }
 
 const AUDIO_ANALYSIS_CACHE_SONGS: usize = 3;
 
 impl AudioAnalysisCache {
-    pub fn waveform(&self, path: &Path, len: u64) -> Option<Arc<AudioWaveform>> {
+    pub(crate) fn waveform(&self, path: &Path, len: u64) -> Option<Arc<AudioWaveform>> {
         self.find(path, len)?.waveform.clone()
     }
 
-    pub fn spectrogram(&self, path: &Path, len: u64) -> Option<image::Handle> {
+    pub(crate) fn spectrogram(&self, path: &Path, len: u64) -> Option<Picture> {
         self.find(path, len)?.spectrogram.clone()
     }
 
-    pub fn store_waveform(&mut self, path: &Path, len: u64, waveform: Arc<AudioWaveform>) {
+    pub(crate) fn store_waveform(&mut self, path: &Path, len: u64, waveform: Arc<AudioWaveform>) {
         self.entry(path, len).waveform = Some(waveform);
     }
 
-    pub fn store_spectrogram(&mut self, path: &Path, len: u64, spectrogram: image::Handle) {
+    pub(crate) fn store_spectrogram(&mut self, path: &Path, len: u64, spectrogram: Picture) {
         self.entry(path, len).spectrogram = Some(spectrogram);
     }
 
@@ -424,7 +416,6 @@ pub struct AudioPreviewPlayback {
     /// 正在拖进度条：显示拖到的位置，tick 不拿播放进度覆盖它，松手才真正跳转。
     pub seeking: bool,
     pub lyrics_browse: LyricsBrowse,
-    pub speed_menu_open: bool,
     pub error: Option<String>,
 }
 
@@ -436,11 +427,11 @@ pub struct LyricsBrowse {
 }
 
 impl AudioPreviewPlayback {
-    pub fn loading(path: PathBuf) -> Self {
+    pub(crate) fn loading(path: PathBuf) -> Self {
         Self::with_status(path, AudioPreviewPlaybackStatus::Loading)
     }
 
-    pub fn ready(path: PathBuf) -> Self {
+    pub(crate) fn ready(path: PathBuf) -> Self {
         Self::with_status(path, AudioPreviewPlaybackStatus::Ready)
     }
 
@@ -452,7 +443,6 @@ impl AudioPreviewPlayback {
             position: Duration::ZERO,
             seeking: false,
             lyrics_browse: LyricsBrowse::default(),
-            speed_menu_open: false,
             error: None,
         }
     }
@@ -497,10 +487,6 @@ pub struct VideoPreviewPlayback {
     /// 放第几条音轨（`-map 0:a:N`）。
     pub audio_track: usize,
     pub subtitle: VideoSubtitle,
-    /// 控制条上展开着的菜单。
-    pub open_menu: Option<VideoMenu>,
-    /// 全屏时鼠标停了一会儿：画面上不显示鼠标。
-    pub cursor_hidden: bool,
     /// 画面上盖着信息层（按钮或 I 键开关，只对这次预览有效）。
     pub info_visible: bool,
     /// 量好屏幕之后怎么开始。
@@ -534,8 +520,6 @@ impl VideoPreviewPlayback {
             clicks: 0,
             audio_track: 0,
             subtitle: VideoSubtitle::Off,
-            open_menu: None,
-            cursor_hidden: false,
             info_visible: false,
             opening: VideoOpening::ShowStill,
             error: None,
@@ -543,7 +527,7 @@ impl VideoPreviewPlayback {
         }
     }
 
-    pub fn audio_runtime(&self) -> Option<&AudioPreviewRuntime> {
+    pub(crate) fn audio_runtime(&self) -> Option<&AudioPreviewRuntime> {
         match &self.sound {
             VideoSound::Running(runtime) => Some(runtime),
             _ => None,
@@ -571,7 +555,7 @@ pub enum VideoSubtitle {
     /// 选了，正在后台准备（文字字幕要先抽成小文件）；换选择或预览结束时随句柄丢掉而取消。
     Preparing {
         choice: usize,
-        work: iced::task::Handle,
+        work: tondo_ui::task::AbortOnDrop,
     },
     Showing {
         choice: usize,
@@ -580,7 +564,7 @@ pub enum VideoSubtitle {
 }
 
 impl VideoSubtitle {
-    pub fn choice(&self) -> Option<usize> {
+    pub(crate) fn choice(&self) -> Option<usize> {
         match self {
             VideoSubtitle::Off => None,
             VideoSubtitle::Preparing { choice, .. } | VideoSubtitle::Showing { choice, .. } => {
@@ -596,13 +580,6 @@ impl VideoSubtitle {
 pub enum VideoOpening {
     Play,
     ShowStill,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoMenu {
-    Subtitles,
-    Audio,
-    Speed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -645,217 +622,8 @@ pub enum PreviewWindowProfile {
 
 impl PreviewWindowProfile {
     /// 窗口比例跟着画面走的档：缩窗口要等比，不然画面四周留出空边。
-    pub fn keeps_media_aspect(self) -> bool {
+    pub(crate) fn keeps_media_aspect(self) -> bool {
         matches!(self, Self::Image | Self::Video)
-    }
-}
-const PREVIEW_WINDOW_CHROME_REVEAL_DURATION: Duration = Duration::from_millis(160);
-pub const PREVIEW_WINDOW_CHROME_HIDE_DURATION: Duration = Duration::from_millis(220);
-pub const PREVIEW_WINDOW_INITIAL_CONTROLS_DURATION: Duration = Duration::from_millis(1500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PreviewWindowChromeTarget {
-    Hidden,
-    Visible,
-}
-
-impl PreviewWindowChromeTarget {
-    fn opacity(self) -> f32 {
-        match self {
-            Self::Hidden => 0.0,
-            Self::Visible => 1.0,
-        }
-    }
-
-    fn duration(self) -> Duration {
-        match self {
-            Self::Hidden => PREVIEW_WINDOW_CHROME_HIDE_DURATION,
-            Self::Visible => PREVIEW_WINDOW_CHROME_REVEAL_DURATION,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PreviewWindowChromeAnimation {
-    started_at: Instant,
-    initial_opacity: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-/// 视频 / 动图底部播放控制条的淡入淡出：指针移到底部一带才出现，离开后淡出。
-pub struct PreviewBottomControlsState {
-    target: PreviewWindowChromeTarget,
-    opacity: f32,
-    animation: Option<PreviewWindowChromeAnimation>,
-}
-
-impl Default for PreviewBottomControlsState {
-    fn default() -> Self {
-        Self {
-            target: PreviewWindowChromeTarget::Hidden,
-            opacity: 0.0,
-            animation: None,
-        }
-    }
-}
-
-impl PreviewBottomControlsState {
-    /// 就是底部控件那一块的高度：比它矮的话，指针停在上排按钮上控件就淡掉了。
-    pub const REVEAL_HEIGHT: f32 = crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
-
-    pub fn start_reveal(&mut self) {
-        self.retarget_at(PreviewWindowChromeTarget::Visible, Instant::now());
-    }
-
-    pub fn start_hide(&mut self) {
-        self.retarget_at(PreviewWindowChromeTarget::Hidden, Instant::now());
-    }
-
-    pub fn update_for_bottom_cursor_y(&mut self, cursor_y: f32, window_height: f32) {
-        let reveal_start = (window_height - Self::REVEAL_HEIGHT).max(0.0);
-        let target = if cursor_y >= reveal_start && cursor_y <= window_height {
-            PreviewWindowChromeTarget::Visible
-        } else {
-            PreviewWindowChromeTarget::Hidden
-        };
-        self.retarget_at(target, Instant::now());
-    }
-
-    pub fn reset_hidden(&mut self) {
-        *self = Self::default();
-    }
-
-    // 原 #[cfg(test)] 门控在跨 crate 后失效（app-ui 测试编译不会打开依赖
-    // crate 的 cfg(test)），改为常驻 pub 供宿主测试断言 chrome 目标态。
-    pub fn target_is_visible(self) -> bool {
-        self.target == PreviewWindowChromeTarget::Visible
-    }
-
-    pub fn opacity(self) -> f32 {
-        self.opacity.clamp(0.0, 1.0)
-    }
-
-    pub fn is_animating(self) -> bool {
-        self.animation.is_some()
-    }
-
-    pub fn advance(&mut self) {
-        self.advance_at(Instant::now());
-    }
-
-    fn retarget_at(&mut self, target: PreviewWindowChromeTarget, now: Instant) {
-        if self.target == target {
-            return;
-        }
-
-        self.opacity = self.opacity_at(now);
-        self.target = target;
-        if (self.opacity - target.opacity()).abs() <= f32::EPSILON {
-            self.animation = None;
-        } else {
-            self.animation = Some(PreviewWindowChromeAnimation {
-                started_at: now,
-                initial_opacity: self.opacity,
-            });
-        }
-    }
-
-    fn advance_at(&mut self, now: Instant) {
-        let Some(animation) = self.animation else {
-            return;
-        };
-        let progress = crate::animation::elapsed_fraction_at(
-            animation.started_at,
-            now,
-            self.target.duration(),
-        );
-        self.opacity = animation.initial_opacity
-            + (self.target.opacity() - animation.initial_opacity)
-                * crate::animation::ease_out_cubic(progress);
-        if progress >= 1.0 {
-            self.opacity = self.target.opacity();
-            self.animation = None;
-        }
-    }
-
-    fn opacity_at(self, now: Instant) -> f32 {
-        let Some(animation) = self.animation else {
-            return self.opacity;
-        };
-        let progress = crate::animation::elapsed_fraction_at(
-            animation.started_at,
-            now,
-            self.target.duration(),
-        );
-        animation.initial_opacity
-            + (self.target.opacity() - animation.initial_opacity)
-                * crate::animation::ease_out_cubic(progress)
-    }
-}
-
-#[cfg(test)]
-mod preview_window_chrome_tests {
-    use super::*;
-
-    #[test]
-    fn bottom_cursor_y_targets_exactly_the_bottom_control_block() {
-        let mut chrome = PreviewBottomControlsState::default();
-        let block_top = 700.0 - crate::media_controls::VIDEO_PREVIEW_CONTROL_HEIGHT;
-
-        chrome.update_for_bottom_cursor_y(block_top, 700.0);
-        assert!(chrome.target_is_visible());
-
-        chrome.update_for_bottom_cursor_y(block_top - 0.1, 700.0);
-        assert!(!chrome.target_is_visible());
-
-        chrome.update_for_bottom_cursor_y(700.1, 700.0);
-        assert!(!chrome.target_is_visible());
-    }
-
-    #[test]
-    fn bottom_cursor_y_reveals_the_entire_small_window() {
-        let mut chrome = PreviewBottomControlsState::default();
-
-        chrome.update_for_bottom_cursor_y(0.0, 40.0);
-
-        assert!(chrome.target_is_visible());
-    }
-
-    #[test]
-    fn chrome_fades_in_and_out_over_the_configured_durations() {
-        let started_at = Instant::now();
-        let mut chrome = PreviewBottomControlsState::default();
-
-        chrome.retarget_at(PreviewWindowChromeTarget::Visible, started_at);
-        chrome.advance_at(started_at + Duration::from_millis(80));
-        assert!(chrome.opacity() > 0.0 && chrome.opacity() < 1.0);
-        chrome.advance_at(started_at + PREVIEW_WINDOW_CHROME_REVEAL_DURATION);
-        assert_eq!(chrome.opacity(), 1.0);
-        assert!(!chrome.is_animating());
-
-        let hiding_at = started_at + PREVIEW_WINDOW_CHROME_REVEAL_DURATION;
-        chrome.retarget_at(PreviewWindowChromeTarget::Hidden, hiding_at);
-        chrome.advance_at(hiding_at + Duration::from_millis(110));
-        assert!(chrome.opacity() > 0.0 && chrome.opacity() < 1.0);
-        chrome.advance_at(hiding_at + PREVIEW_WINDOW_CHROME_HIDE_DURATION);
-        assert_eq!(chrome.opacity(), 0.0);
-        assert!(!chrome.is_animating());
-    }
-
-    #[test]
-    fn reversing_a_fade_keeps_the_current_opacity() {
-        let started_at = Instant::now();
-        let mut chrome = PreviewBottomControlsState::default();
-        chrome.retarget_at(PreviewWindowChromeTarget::Visible, started_at);
-
-        let reversed_at = started_at + Duration::from_millis(80);
-        chrome.advance_at(reversed_at);
-        let opacity_before_reverse = chrome.opacity();
-        chrome.retarget_at(PreviewWindowChromeTarget::Hidden, reversed_at);
-
-        assert_eq!(chrome.opacity(), opacity_before_reverse);
-        chrome.advance_at(reversed_at + Duration::from_millis(20));
-        assert!(chrome.opacity() < opacity_before_reverse);
     }
 }
 
@@ -867,14 +635,13 @@ pub struct PreviewTreeEntry {
     pub depth: usize,
     pub parent: Option<usize>,
     pub is_expanded: bool,
-    pub toggle_rotation_progress: f32,
     /// 压缩包里的大小（文件夹是里面文件加起来）和修改时间。
     pub len: Option<u64>,
     pub modified: Option<std::time::SystemTime>,
 }
 
 impl PreviewTreeEntry {
-    pub fn is_directory(&self) -> bool {
+    pub(crate) fn is_directory(&self) -> bool {
         self.kind == FileKind::Directory
     }
 }

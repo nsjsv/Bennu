@@ -1,0 +1,393 @@
+//! Tondo 画的文本查看器（[`super::text_viewer`]）：画出看得见的行和行号，滚轮滚、把看得见的范围报给引擎。
+//! 不连显示服务器，画到不再动。
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use bennu_theme::file_icons::FileIconStyle;
+use bennu_theme::icons::IconSymbol;
+use tondo::{
+    Application, Canvas, Damage, FrameContext, InputEvent, KeyInput, Modifiers, PointerButton,
+    Size, Transfer, WindowRequests,
+};
+use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
+
+use super::text_viewer;
+use crate::engine::test_support::test_engine;
+use crate::engine::{PreviewEngine, PreviewLoadSurface};
+use crate::entry_icons::EntryIcon;
+use crate::preview::PreviewSize;
+use crate::preview_message::PreviewMessage;
+use crate::text_document::{document_from_bytes, TextJump, TextViewerEvent, TextViewport};
+use crate::text_view::TextViewSettings;
+use crate::tondo_panel::PreviewHost;
+
+struct Host {
+    engine: PreviewEngine,
+    sent: Vec<PreviewMessage>,
+}
+
+impl PreviewHost for Host {
+    fn preview_engine(&self) -> &PreviewEngine {
+        &self.engine
+    }
+
+    fn dispatch_preview(&mut self, message: PreviewMessage) {
+        self.sent.push(message);
+    }
+
+    fn file_icon_style(&self) -> FileIconStyle {
+        FileIconStyle::Colored
+    }
+
+    fn entry_icon(&self, _icon: EntryIcon, side: f32) -> Element<Self> {
+        space(side, side).into()
+    }
+
+    fn symbol(&self, _symbol: IconSymbol) -> tondo_ui::Icon {
+        tondo_ui::Icon::Close
+    }
+
+    fn thumbnail(&self, _handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
+        None
+    }
+
+    fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, _size: PreviewSize) {}
+
+    fn text_view(&self) -> TextViewSettings {
+        TextViewSettings::default()
+    }
+}
+
+impl App for Host {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let document = self
+            .engine
+            .text_preview_document
+            .as_ref()
+            .expect("开着文档");
+        let bar = crate::tondo_find_bar::find_bar(self, document);
+        let viewer =
+            text_viewer(PathBuf::from(PATH), TextViewSettings::default()).find_open(bar.is_some());
+        let mut parts: Vec<Element<Self>> = bar.into_iter().collect();
+        parts.push(viewer.into());
+        tondo_ui::column(parts).into()
+    }
+}
+
+/// `document_from_bytes` 打开的文件都叫这个。
+const PATH: &str = "/tmp/text-preview-test.txt";
+const WIDTH: u32 = 400;
+const HEIGHT: u32 = 300;
+
+fn lines(count: usize) -> Vec<u8> {
+    (0..count)
+        .map(|index| format!("line {index}\n"))
+        .collect::<String>()
+        .into_bytes()
+}
+
+struct Viewer {
+    runtime: Runtime<Host>,
+    canvas: Canvas,
+    now: Instant,
+}
+
+impl Viewer {
+    fn showing(bytes: Vec<u8>) -> Self {
+        Self::with(document_from_bytes(bytes, TextJump::Start))
+    }
+
+    fn with(document: crate::text_document::TextPreviewDocument) -> Self {
+        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        engine.text_preview_document = Some(document);
+        let mut runtime = Runtime::new(Host {
+            engine,
+            sent: Vec::new(),
+        });
+        runtime.configure(
+            MAIN_WINDOW,
+            Size {
+                width: WIDTH,
+                height: HEIGHT,
+            },
+            1.0,
+        );
+        let mut viewer = Self {
+            runtime,
+            canvas: Canvas::new(WIDTH, HEIGHT),
+            now: Instant::now(),
+        };
+        viewer.settle();
+        viewer
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..600 {
+            self.runtime.paint(
+                MAIN_WINDOW,
+                FrameContext {
+                    now: self.now,
+                    previous_frame: Duration::ZERO,
+                },
+                &mut self.canvas,
+                &mut Damage::default(),
+            );
+            self.now += Duration::from_micros(16_667);
+            if !self.runtime.wants_frame(MAIN_WINDOW) {
+                match self.runtime.next_wakeup(MAIN_WINDOW) {
+                    Some(at) => self.now = self.now.max(at),
+                    None => return,
+                }
+            }
+        }
+        panic!("一直在要帧");
+    }
+
+    /// 发一个输入，画到不动，交回窗口要做的事（复制、主选区）。
+    fn send(&mut self, event: InputEvent) -> WindowRequests {
+        let mut requests = WindowRequests::default();
+        self.runtime.input(MAIN_WINDOW, event, &mut requests);
+        self.settle();
+        requests
+    }
+
+    fn press(&mut self, x: f64, y: f64) -> WindowRequests {
+        self.send(InputEvent::PointerMoved { x, y });
+        self.send(InputEvent::PointerPressed {
+            x,
+            y,
+            button: PointerButton::Primary,
+        })
+    }
+
+    fn release(&mut self, x: f64, y: f64) -> WindowRequests {
+        self.send(InputEvent::PointerReleased {
+            x,
+            y,
+            button: PointerButton::Primary,
+        })
+    }
+
+    fn ctrl(&mut self, letter: &str) -> WindowRequests {
+        self.send(InputEvent::Key(KeyInput {
+            key: tondo::Key::Other,
+            text: Some(letter.to_owned()),
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+        }))
+    }
+
+    fn reports(&self) -> Vec<TextViewport> {
+        self.runtime
+            .app()
+            .sent
+            .iter()
+            .filter_map(|message| match message {
+                PreviewMessage::TextViewer(TextViewerEvent::ViewportChanged(viewport)) => {
+                    Some(*viewport)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 正文区里有字的像素行（底色是窗口色，字和底不一样）。
+    fn rows_inked(&self) -> usize {
+        let background = self.canvas.rgba_at(WIDTH - 2, HEIGHT - 2);
+        (0..HEIGHT)
+            .filter(|&y| (60..WIDTH - 10).any(|x| self.canvas.rgba_at(x, y) != background))
+            .count()
+    }
+}
+
+#[test]
+fn visible_lines_are_drawn_and_reported() {
+    let viewer = Viewer::showing(lines(100));
+    assert!(viewer.rows_inked() > 50, "画出了好几行字");
+    let reports = viewer.reports();
+    let last = reports.last().expect("报了看得见的范围");
+    assert_eq!(last.first_row, 0);
+    assert!(last.last_row > 0, "看得见不止一行");
+    assert!(!last.at_bottom);
+}
+
+#[test]
+fn the_wheel_scrolls_down_and_reports_the_new_range() {
+    let mut viewer = Viewer::showing(lines(100));
+    viewer.runtime.input(
+        MAIN_WINDOW,
+        InputEvent::Scroll {
+            x: 200.0,
+            y: 150.0,
+            axis: tondo::Axis::Vertical,
+            delta: tondo::ScrollDelta::Steps(3.0),
+        },
+        &mut WindowRequests::default(),
+    );
+    viewer.settle();
+    let last = *viewer.reports().last().expect("报了");
+    assert!(last.first_row > 0, "滚下去了：{last:?}");
+}
+
+#[test]
+fn an_empty_file_says_so() {
+    let viewer = Viewer::showing(Vec::new());
+    assert!(viewer.rows_inked() > 0, "写着空文件");
+    assert!(viewer.reports().is_empty(), "没有行，不报");
+}
+
+/// 第一行字在哪一行像素上（按画出来的找），和一行多高。
+fn first_line(viewer: &Viewer) -> (f64, f64) {
+    let background = viewer.canvas.rgba_at(WIDTH - 2, HEIGHT - 2);
+    let inked: Vec<u32> = (0..HEIGHT)
+        .filter(|&y| (60..WIDTH - 10).any(|x| viewer.canvas.rgba_at(x, y) != background))
+        .collect();
+    let top = inked[0];
+    // 第一行的字底下有一段空白：空白结束的地方是第二行。只有一行时按字的高度算。
+    let height = match inked.windows(2).find(|pair| pair[1] > pair[0] + 1) {
+        Some(gap) => f64::from(gap[1] - top),
+        None => f64::from(inked.last().expect("有字") - top + 1),
+    };
+    (f64::from(top) + height / 2.0, height)
+}
+
+#[test]
+fn dragging_selects_and_ctrl_c_copies_what_was_selected() {
+    let mut viewer = Viewer::showing(lines(100));
+    let (y, height) = first_line(&viewer);
+    // 从第一行最左拖到第三行中间：选中「line 0\nline 1\nli」这样的一段。
+    viewer.press(40.0, y);
+    viewer.send(InputEvent::PointerMoved {
+        x: 80.0,
+        y: y + 1.0,
+    });
+    viewer.send(InputEvent::PointerMoved {
+        x: 75.0,
+        y: y + 2.0 * height,
+    });
+    let released = viewer.release(75.0, y + 2.0 * height);
+    let primary = released.primary.expect("松手写主选区");
+    assert!(primary.starts_with("line 0\nline 1\n"), "{primary:?}");
+    let copied = viewer.ctrl("c").copy.expect("Ctrl+C 复制");
+    assert_eq!(copied, Transfer::Text(primary));
+    let cursor = viewer.reports().last().and_then(|viewport| viewport.cursor);
+    assert!(cursor.is_some_and(|cursor| cursor.row > 0), "光标报给引擎");
+}
+
+#[test]
+fn a_double_click_selects_a_word() {
+    let mut viewer = Viewer::showing(b"hello world\n".to_vec());
+    let (y, _) = first_line(&viewer);
+    viewer.press(65.0, y);
+    viewer.release(65.0, y);
+    viewer.press(65.0, y);
+    viewer.release(65.0, y);
+    let copied = viewer.ctrl("c").copy.expect("复制选中的词");
+    assert_eq!(copied, Transfer::Text("hello".to_owned()));
+}
+
+#[test]
+fn ctrl_a_selects_from_the_start_to_the_end_of_the_file() {
+    let mut viewer = Viewer::showing(lines(3));
+    let (y, _) = first_line(&viewer);
+    viewer.press(100.0, y);
+    viewer.release(100.0, y);
+    let selected = viewer.ctrl("a").primary.expect("全选写主选区");
+    // 最后的换行后面没有行，不带。
+    assert_eq!(selected, "line 0\nline 1\nline 2");
+}
+
+#[test]
+fn matches_are_marked_and_esc_in_the_bar_closes_it() {
+    // 偏黄的像素：红、绿都比蓝高出一截（深浅主题的底上都是）。
+    let yellow = |viewer: &Viewer| {
+        let mut count = 0;
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                let [r, g, b, _] = viewer.canvas.rgba_at(x, y);
+                let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+                if r - b > 30 && g - b > 15 {
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    let plain = yellow(&Viewer::showing(lines(30)));
+    let mut document = document_from_bytes(lines(30), TextJump::Start);
+    let reads = document.open_search(None);
+    crate::text_document::test_support::settle(&mut document, reads);
+    let reads = document.set_search_text("line 1".to_owned());
+    crate::text_document::test_support::settle(&mut document, reads);
+    let mut viewer = Viewer::with(document);
+    // 「line 1」「line 10」……都标了浅黄的底。
+    assert!(
+        yellow(&viewer) > plain + 50,
+        "标出了匹配：{} 对 {plain}",
+        yellow(&viewer)
+    );
+    // 条里的输入框一打开就拿着焦点：Esc 关条。
+    viewer.send(InputEvent::Key(KeyInput {
+        key: tondo::Key::Escape,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+    assert!(viewer.runtime.app().sent.iter().any(|message| matches!(
+        message,
+        PreviewMessage::TextViewer(TextViewerEvent::Find(
+            crate::text_document::FindEvent::Close
+        ))
+    )));
+}
+
+#[test]
+fn dragging_the_scroll_bar_to_the_bottom_shows_the_end() {
+    let mut viewer = Viewer::showing(lines(100));
+    // 滚动条贴着右边，滑块在最上面。
+    let x = f64::from(WIDTH) - 7.0;
+    viewer.press(x, 20.0);
+    viewer.send(InputEvent::PointerMoved {
+        x,
+        y: f64::from(HEIGHT) + 200.0,
+    });
+    viewer.release(x, f64::from(HEIGHT) + 200.0);
+    let last = *viewer.reports().last().expect("报了");
+    assert!(last.at_bottom, "到底了：{last:?}");
+}
+
+#[test]
+fn copying_too_much_says_so_and_selecting_it_does_not() {
+    let line = "x".repeat(1023) + "\n";
+    let mut viewer = Viewer::showing(line.repeat(16 * 1024).into_bytes());
+    let refused = |viewer: &Viewer| {
+        let refusals = viewer.runtime.app().sent.iter().filter(|message| {
+            matches!(
+                message,
+                PreviewMessage::TextViewer(TextViewerEvent::CopyRefused)
+            )
+        });
+        refusals.count()
+    };
+    viewer.press(100.0, 20.0);
+    viewer.release(100.0, 20.0);
+    viewer.ctrl("a");
+    assert_eq!(refused(&viewer), 0, "选上就写的主选区不打扰人");
+    assert!(viewer.ctrl("c").copy.is_none());
+    assert_eq!(refused(&viewer), 1);
+}
+
+#[test]
+fn a_right_click_opens_the_copy_menu() {
+    let mut viewer = Viewer::showing(lines(10));
+    let (y, _) = first_line(&viewer);
+    viewer.send(InputEvent::PointerMoved { x: 100.0, y });
+    viewer.send(InputEvent::PointerPressed {
+        x: 100.0,
+        y,
+        button: PointerButton::Secondary,
+    });
+    assert_eq!(viewer.runtime.popups(MAIN_WINDOW).len(), 1, "弹出了菜单");
+}

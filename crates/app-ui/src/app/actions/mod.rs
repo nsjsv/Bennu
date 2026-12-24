@@ -12,7 +12,7 @@ mod steps;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::Task;
+use crate::task::Task;
 
 pub(crate) use editor::EditorMessage;
 pub(crate) use library_loading::action_library_subscription;
@@ -216,7 +216,6 @@ impl FileBrowser {
     }
 
     fn invoke_action(&mut self, action: &ActionId, subject: ActionSubject) -> Task<Message> {
-        self.context_menu = None;
         self.start_if_applicable(action, &subject)
             .unwrap_or_else(Task::none)
     }

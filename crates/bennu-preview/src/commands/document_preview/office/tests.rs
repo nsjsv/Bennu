@@ -8,8 +8,8 @@ use super::super::{
 };
 use super::*;
 use crate::document_preview::{
-    document_preview_format_for_path, DocumentPageRenderOutcome, DocumentPrepareOutcome,
-    DocumentPreviewFormat, DocumentPreviewRequestKey, OfficeDocumentFormat, PagedDocumentPreview,
+    DocumentPageRenderOutcome, DocumentPrepareOutcome, DocumentPreviewFormat,
+    DocumentPreviewRequestKey, OfficeDocumentFormat, PagedDocumentPreview,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -647,7 +647,7 @@ async fn real_office_samples_convert_and_render_the_first_page() {
         "office/preview.odp",
     ] {
         let source = fixture(name);
-        let mut request = office_request(source.clone(), 4 * 1024 * 1024);
+        let request = office_request(source.clone(), 4 * 1024 * 1024);
         let started_at = std::time::Instant::now();
         let outcome = prepare_document_with_programs(request, DocumentPrograms::default()).await;
         let DocumentPrepareOutcome::Ready(prepared) = outcome else {

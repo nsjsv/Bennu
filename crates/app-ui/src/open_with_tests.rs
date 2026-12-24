@@ -225,7 +225,7 @@ fn icons_are_asked_for_once_per_program_and_kept_while_open() {
     assert!(state.icon("image.desktop").is_none());
     state.accept_icons(vec![(
         "image.desktop".to_owned(),
-        Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+        tondo::Image::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("一个像素四个字节"),
     )]);
     assert!(state.icon("image.desktop").is_some());
 }

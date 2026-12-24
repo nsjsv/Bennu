@@ -126,7 +126,7 @@ async fn home_entry_matches_disk_and_scan_and_restores() {
 }
 
 #[test]
-fn same_names_are_numbered_like_glib() {
+fn same_names_are_numbered_before_the_first_dot() {
     let fixture = fixture("ext4", "/dev/test");
     let trashed_names = |name: &str| {
         (0..3)

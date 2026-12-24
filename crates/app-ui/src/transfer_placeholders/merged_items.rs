@@ -102,6 +102,14 @@ impl PlaceholderPlacement {
     pub(crate) fn decorations(&self) -> &[(usize, TransferPlaceholder)] {
         &self.decorations
     }
+
+    /// 正在写进第 `entry` 个条目的传输。
+    pub(crate) fn transfer_onto(&self, entry: usize) -> Option<&TransferPlaceholder> {
+        self.decorations
+            .binary_search_by_key(&entry, |(decorated, _)| *decorated)
+            .ok()
+            .map(|found| &self.decorations[found].1)
+    }
 }
 
 /// 一个目录的条目合入占位以后的流：按下标取、遍历、由条目下标换算行号。
@@ -130,11 +138,7 @@ impl<'a> MergedTransferItems<'a> {
             Err(placeholders_before) => {
                 let entry_index = index - placeholders_before;
                 let entry = self.entries.get(entry_index)?;
-                let decorations = &self.placement.decorations;
-                let transfer = decorations
-                    .binary_search_by_key(&entry_index, |(decorated, _)| *decorated)
-                    .ok()
-                    .map(|position| decorations[position].1.clone());
+                let transfer = self.placement.transfer_onto(entry_index).cloned();
                 Some(MergedTransferItem::Entry {
                     entry,
                     index: entry_index,
@@ -186,19 +190,9 @@ impl<'a> MergedTransferItems<'a> {
         }
         chunks
     }
-
-    /// 第 `entry_index` 个条目合并后在第几行。
-    pub(crate) fn merged_index_of_entry(&self, entry_index: usize) -> usize {
-        entry_index
-            + self
-                .placement
-                .inserted
-                .partition_point(|inserted| inserted.before_entry <= entry_index)
-    }
 }
 
-/// 不缓存的调用方：现算一份位置。排好的行流、格子只在输入变了时重排，多栏按栏记住（见
-/// `column_merged_items`）。
+/// 不缓存的调用方：现算一份位置。排好的行流、格子只在输入变了时重排。
 pub(crate) fn merge_entries_with_placeholders<'a>(
     entries: &'a DirectoryEntrySnapshot,
     placeholders: &[TransferPlaceholder],
@@ -407,13 +401,6 @@ mod tests {
                 "case {case}: {sort:?} {placeholders:?}"
             );
             assert_eq!(merged.len(), expected.len());
-            for (entry_index, entry) in snapshot.iter().enumerate() {
-                let row = merged.merged_index_of_entry(entry_index);
-                assert!(
-                    matches!(merged.get(row), Some(MergedTransferItem::Entry { entry: found, .. }) if found.path() == entry.path()),
-                    "case {case}: entry {entry_index} not at row {row}"
-                );
-            }
         }
     }
 }

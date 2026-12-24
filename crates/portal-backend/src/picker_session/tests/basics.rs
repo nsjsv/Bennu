@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn scan_ready(location: PickerLocation, names: &[&str]) -> SessionMessage {
+pub(super) fn scan_ready(location: PickerLocation, names: &[&str]) -> SessionMessage {
     let directory = location.directory().unwrap().to_path_buf();
     let entries = names
         .iter()

@@ -111,10 +111,10 @@ impl ShortcutScope {
     }
 }
 
-/// 输入框被别的控件捕获时还执行不执行：`Application` 照样执行（导航、标签页、视图、面板），
-/// `FileBrowserContent` 让给控件，并且要先确认没有文本框焦点。编辑键另有规则，见 `routing_context`。
+/// 主窗口处在什么状态时执行：`Application`（导航、标签页、视图、面板）没有对话框开着就行；
+/// `FileBrowserContent` 作用在选中的项上，正在改名、任务面板开着时也不执行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeclaredContext {
+pub(crate) enum ShortcutReach {
     Application,
     FileBrowserContent,
 }
@@ -128,7 +128,7 @@ struct ActionSpec {
     icon: IconSymbol,
     group: ShortcutGroup,
     scope: ShortcutScope,
-    context: DeclaredContext,
+    reach: ShortcutReach,
     keys: &'static [KeyPress],
 }
 
@@ -176,8 +176,8 @@ impl ShortcutAction {
         self.spec().scope
     }
 
-    pub(crate) fn declared_context(self) -> DeclaredContext {
-        self.spec().context
+    pub(crate) fn reach(self) -> ShortcutReach {
+        self.spec().reach
     }
 
     pub(crate) fn config_key(self) -> &'static str {

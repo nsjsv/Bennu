@@ -6,4 +6,4 @@ After=graphical-session.target
 [Service]
 Type=dbus
 BusName=org.freedesktop.impl.portal.desktop.bennu
-ExecStart=/usr/bin/bennu-portal
+ExecStart=/usr/bin/bennu --file-chooser-service

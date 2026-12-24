@@ -1,16 +1,16 @@
 use std::path::Path;
 
-use super::task_driving_tests::drive;
 use super::{FileBrowser, SuperBoxMessage};
 use crate::model::{BrowserLocation, Message, NavigationMode};
 use crate::shortcuts::ShortcutAction;
 use crate::super_box::{BoxMode, BoxRow};
+use super::task_driving_tests::drive;
 
 /// 列出这个文件夹（改名要知道这里已经有哪些名字），窗口在前台。
 async fn browser_listing(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     let load = browser.navigate_to(directory.to_path_buf(), NavigationMode::RecordHistory);
     drive(&mut browser, load).await;
     browser
@@ -29,8 +29,8 @@ async fn type_in_box(browser: &mut FileBrowser, text: &str) {
 async fn enter(browser: &mut FileBrowser) {
     let pressed = browser
         .super_box_key(
-            &iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-            iced::keyboard::Modifiers::empty(),
+            &bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Enter),
+            bennu_ui_types::keyboard::Modifiers::empty(),
         )
         .expect("the box takes the key");
     drive(browser, pressed).await;

@@ -7,8 +7,7 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, FileDragPhase, PaneDragState,
-    PaneDropTarget, SplitAxis, SplitRegion, TabDragMode, TabDragState, TabSplitTarget,
+    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, PulledTab, SplitAxis, SplitRegion,
 };
 
 /// 浏览状态只存在于标签里，所以窗格/标签的任何生命周期操作之后，这些结构
@@ -55,13 +54,11 @@ fn selected_of(tab: &BrowserTab) -> Option<&PathBuf> {
     tab.selected.as_ref()
 }
 
-fn split_drag(tab_id: usize, region: SplitRegion) -> TabDragState {
-    TabDragState {
+fn split_drag(tab_id: usize, region: SplitRegion) -> PulledTab {
+    PulledTab {
         source_pane_id: BrowserPaneId::PRIMARY,
         tab_id,
-        phase: FileDragPhase::Dragging,
-        mode: TabDragMode::Split,
-        split_target: Some(TabSplitTarget { region }),
+        lands: Some(region),
     }
 }
 
@@ -119,9 +116,9 @@ fn splitting_a_tab_off_moves_its_state_to_the_new_pane() {
         tab_with_selection(0, "/a", "x.txt"),
         tab_with_selection(1, "/b", "y.txt"),
     ]);
-    browser.tab_drag = Some(split_drag(1, SplitRegion::Right));
+    browser.pulled_tab = Some(split_drag(1, SplitRegion::Right));
 
-    drop(browser.finish_tab_drag());
+    drop(browser.drop_pulled_tab());
 
     assert_eq!(browser.panes.len(), 2);
     let source = browser.pane_by_id(BrowserPaneId::PRIMARY).unwrap();
@@ -137,9 +134,9 @@ fn splitting_a_tab_off_moves_its_state_to_the_new_pane() {
 #[test]
 fn splitting_the_only_tab_clones_it_without_sharing_mutable_state() {
     let mut browser = browser_with_tabs(vec![tab_with_selection(0, "/a", "x.txt")]);
-    browser.tab_drag = Some(split_drag(0, SplitRegion::Right));
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Right));
 
-    drop(browser.finish_tab_drag());
+    drop(browser.drop_pulled_tab());
 
     assert_eq!(browser.panes.len(), 2);
     let clone_pane_id = browser.active_pane_id();
@@ -153,6 +150,83 @@ fn splitting_the_only_tab_clones_it_without_sharing_mutable_state() {
     let original = browser.pane_by_id(BrowserPaneId::PRIMARY).unwrap().tab();
     assert_eq!(original.current_directory().unwrap(), PathBuf::from("/a"));
     assert_eq!(selected_of(original), Some(&PathBuf::from("/a/x.txt")));
+    assert_ownership_invariants(&browser);
+}
+
+/// 拉出来的标签：没分屏时停在边上才分、中间不分；分着时停在另一边是挪过去（它的标签条上也是），停在自己这边不动，
+/// 停在上下两边是换个方向分。
+#[test]
+fn a_pulled_tab_lands_on_edges_and_on_the_other_pane() {
+    let mut browser = browser_with_tabs(vec![
+        tab_with_selection(0, "/a", "x.txt"),
+        tab_with_selection(1, "/b", "y.txt"),
+    ]);
+    let area = browser.panes_area();
+    let at = |x: f32, y: f32| {
+        bennu_ui_types::Point::new(area.x + area.width * x, area.y + area.height * y)
+    };
+    let home = BrowserPaneId::PRIMARY;
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.5, 0.5)), None);
+    let right = browser.pulled_tab_lands_at(home, at(0.95, 0.5));
+    assert_eq!(right, Some(SplitRegion::Right));
+
+    drop(browser.update(crate::model::Message::TabPulled(home, 1, at(0.95, 0.5))));
+    let landing = browser.pulled_tab_landing().expect("亮着右半边");
+    assert!((landing.x - (area.x + area.width / 2.0)).abs() < 1.0);
+    drop(browser.update(crate::model::Message::TabPullDropped));
+    assert_eq!(browser.panes.len(), 2);
+    assert!(browser.pulled_tab_landing().is_none());
+
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.6, 0.5)), right);
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.7, 0.01)), right);
+    assert_eq!(browser.pulled_tab_lands_at(home, at(0.4, 0.5)), None);
+    let below = browser.pulled_tab_lands_at(home, at(0.7, 0.95));
+    assert_eq!(below, Some(SplitRegion::Bottom));
+}
+
+/// 窗格里只有一个标签时拉它：挪到另一边，空了的窗格收掉；停在上下两边，整个窗格换到那一边。都不多出一份。
+#[test]
+fn pulling_the_only_tab_of_a_pane_takes_the_pane_along() {
+    let split = || {
+        let mut browser = browser_with_tabs(vec![
+            tab_with_selection(0, "/a", "x.txt"),
+            tab_with_selection(1, "/b", "y.txt"),
+        ]);
+        browser.pulled_tab = Some(split_drag(1, SplitRegion::Right));
+        drop(browser.drop_pulled_tab());
+        browser
+    };
+    let tab_ids = |browser: &FileBrowser| -> Vec<Vec<usize>> {
+        let ids = |pane: &BrowserPane| pane.tabs.iter().map(|tab| tab.id).collect();
+        browser.panes.iter().map(ids).collect()
+    };
+
+    let mut browser = split();
+    let right = browser.active_pane_id();
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Right));
+    drop(browser.drop_pulled_tab());
+    assert_eq!(tab_ids(&browser), [[1, 0]]);
+    assert_eq!(
+        browser.pane_layout,
+        BrowserPaneLayout::Single { active: right }
+    );
+    assert_eq!(selected_of(browser.tab()), Some(&PathBuf::from("/a/x.txt")));
+    assert_ownership_invariants(&browser);
+
+    let mut browser = split();
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Bottom));
+    drop(browser.drop_pulled_tab());
+    assert_eq!(tab_ids(&browser), [[0], [1]]);
+    assert_eq!(
+        browser.pane_layout,
+        BrowserPaneLayout::Split {
+            axis: SplitAxis::Vertical,
+            first: right,
+            second: BrowserPaneId::PRIMARY,
+            active: BrowserPaneId::PRIMARY,
+            first_portion: 500,
+        }
+    );
     assert_ownership_invariants(&browser);
 }
 
@@ -174,13 +248,9 @@ fn merging_panes_moves_every_tab_with_its_state_into_the_target() {
         first_portion: 500,
     };
     drop(browser.select_tab(2));
-    browser.pane_drag = Some(PaneDragState {
-        source_pane_id: BrowserPaneId::PRIMARY,
-        phase: FileDragPhase::Dragging,
-        target: Some(PaneDropTarget::Merge(BrowserPaneId(1))),
-    });
+    browser.activate_pane(BrowserPaneId(1));
 
-    drop(browser.finish_pane_drag());
+    drop(browser.toggle_split_view());
 
     assert_eq!(browser.panes.len(), 1);
     assert_eq!(browser.active_pane_id(), BrowserPaneId(1));
@@ -189,8 +259,7 @@ fn merging_panes_moves_every_tab_with_its_state_into_the_target() {
         merged.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
         vec![1, 0, 2]
     );
-    // 源窗格的活动标签随合并成为目标窗格的活动标签。
-    assert_eq!(browser.active_tab_id(), 2);
+    assert_eq!(browser.active_tab_id(), 1, "正看着的标签不变");
     for (id, selected) in [(0, "/a/x.txt"), (1, "/b/y.txt"), (2, "/c/z.txt")] {
         let tab = merged.tabs.iter().find(|tab| tab.id == id).unwrap();
         assert_eq!(selected_of(tab), Some(&PathBuf::from(selected)));

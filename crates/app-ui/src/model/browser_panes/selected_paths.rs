@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
-use std::ops::Bound;
+use std::ops::{Bound, Range};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -133,12 +133,8 @@ fn read_bits(source: &[u64], at: usize, count: usize) -> u64 {
 pub(crate) enum SelectionChange {
     Added(PathBuf),
     Removed(PathBuf),
-    /// 一份条目快照里按下标加进来、拿掉的一批。
+    /// 一份条目快照里按下标加进来的一批。
     AddedIndices {
-        entries: DirectoryEntrySnapshot,
-        indices: Vec<u32>,
-    },
-    RemovedIndices {
         entries: DirectoryEntrySnapshot,
         indices: Vec<u32>,
     },
@@ -228,6 +224,40 @@ impl SelectedPaths {
                     })
             }),
         }
+    }
+
+    /// `entries` 里选中的那几段（没排、没并）：同一份快照上一个字一个字地扫，整段选的不逐项看；
+    /// 别的快照里选的、按路径记的按路径找回来。别的目录的列表里不会有 `entries` 里的路径，不找。
+    pub(crate) fn ranges_in(&self, entries: &DirectoryEntrySnapshot) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        for listing in &self.listings {
+            if listing.entries.revision() == entries.revision() {
+                for (word_index, word) in listing.bits.iter().enumerate() {
+                    let mut word = *word;
+                    while word != 0 {
+                        let start = word.trailing_zeros();
+                        let run = (word >> start).trailing_ones();
+                        let first = word_index * 64 + start as usize;
+                        ranges.push(first..first + run as usize);
+                        word &= u64::MAX.checked_shl(start + run).unwrap_or(0);
+                    }
+                }
+            } else if listing.entries.may_share_paths_with(entries) {
+                ranges.extend(
+                    listing
+                        .selected_indices()
+                        .filter_map(|index| entries.position(listing.entries[index].path()))
+                        .map(|index| index..index + 1),
+                );
+            }
+        }
+        ranges.extend(
+            self.loose
+                .iter()
+                .filter_map(|path| entries.position(path))
+                .map(|index| index..index + 1),
+        );
+        ranges
     }
 
     pub(crate) fn items(&self) -> impl Iterator<Item = SelectedItem<'_>> + '_ {
@@ -337,37 +367,7 @@ impl SelectedPaths {
             }
         }
         self.len += changed.len();
-        self.record_indices(entries, changed, true);
-    }
-
-    /// 取消选中 `entries` 里的这些项。
-    pub(crate) fn deselect_indices(
-        &mut self,
-        entries: &DirectoryEntrySnapshot,
-        indices: impl IntoIterator<Item = usize>,
-    ) {
-        let mut changed = Vec::new();
-        for index in indices {
-            let Some(path) = entries.get(index).map(DirectoryEntry::path) else {
-                continue;
-            };
-            let mut removed = self.loose.remove(path);
-            for listing in &mut self.listings {
-                let position = if listing.entries.revision() == entries.revision() {
-                    Some(index)
-                } else {
-                    listing.position_of(path)
-                };
-                if let Some(position) = position {
-                    removed |= listing.set(position, false);
-                }
-            }
-            if removed {
-                changed.push(index as u32);
-            }
-        }
-        self.len -= changed.len();
-        self.record_indices(entries, changed, false);
+        self.record_added(entries, changed);
     }
 
     pub(crate) fn clear(&mut self) {
@@ -479,14 +479,6 @@ impl SelectedPaths {
                 .iter()
                 .map(|listing| listing.count)
                 .sum::<usize>();
-    }
-
-    /// 整体换成另一份选中（框选从开始时的选中加框住的项算出来）。
-    pub(crate) fn assign(&mut self, other: SelectedPaths) {
-        self.listings = other.listings;
-        self.loose = other.loose;
-        self.len = other.len;
-        self.open_new_ledger();
     }
 
     pub(crate) fn retain(&mut self, keep: impl FnMut(&Path) -> bool) {
@@ -628,22 +620,6 @@ impl SelectedPaths {
         }
     }
 
-    /// 选中项里不在 `shown` 这份列表里的（它里面的都看得见，不用问）。
-    pub(crate) fn outside<'s>(
-        &'s self,
-        shown: &'s DirectoryEntrySnapshot,
-    ) -> impl Iterator<Item = &'s Path> + 's {
-        self.listings
-            .iter()
-            .filter(move |listing| listing.entries.revision() != shown.revision())
-            .flat_map(|listing| {
-                listing
-                    .selected_indices()
-                    .map(|index| listing.entries[index].path())
-            })
-            .chain(self.loose.iter().map(PathBuf::as_path))
-    }
-
     /// 只筛不在 `shown` 里的选中项；`shown` 里的整份留着。
     pub(crate) fn retain_outside(
         &mut self,
@@ -652,6 +628,17 @@ impl SelectedPaths {
     ) {
         let revision = shown.revision();
         self.retain_listed(|listing| listing.entries.revision() == revision, keep);
+    }
+
+    /// 拿掉 `directory` 里面选中的，它自己选着的话照旧。
+    pub(crate) fn forget_inside(&mut self, directory: &Path) {
+        let listed_elsewhere = |listing: &ListingSelection| {
+            let listed = listing.entries.directory();
+            listed.is_some_and(|listed| !listed.starts_with(directory))
+        };
+        self.retain_listed(listed_elsewhere, |path| {
+            path == directory || !path.starts_with(directory)
+        });
     }
 
     /// 按 `keep` 筛选中项；`kept_whole` 说的那几份位图不看、整份留着。
@@ -710,18 +697,13 @@ impl SelectedPaths {
         }
     }
 
-    fn record_indices(&mut self, entries: &DirectoryEntrySnapshot, indices: Vec<u32>, added: bool) {
+    fn record_added(&mut self, entries: &DirectoryEntrySnapshot, indices: Vec<u32>) {
         if indices.is_empty() {
             return;
         }
         let items = indices.len();
         let entries = entries.clone();
-        let change = if added {
-            SelectionChange::AddedIndices { entries, indices }
-        } else {
-            SelectionChange::RemovedIndices { entries, indices }
-        };
-        self.record(change, items);
+        self.record(SelectionChange::AddedIndices { entries, indices }, items);
     }
 
     fn open_new_ledger(&mut self) {

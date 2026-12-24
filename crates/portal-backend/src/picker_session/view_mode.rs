@@ -9,9 +9,6 @@ use std::path::Path;
 use bennu_theme::icon_grid_geometry::{self, IconGridDirection};
 use file_core::entry::FileKind;
 
-use super::expansion::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT, LIST_ROW_STRIDE};
-use super::scrollbar::{ScrollbarViewport, SessionScrollRegion};
-use super::thumbnails::VISIBLE_MARGIN_ROWS;
 use super::{DirectoryListing, PickerSession, SessionEffect};
 use crate::picker_session::PickerLocation;
 
@@ -106,21 +103,16 @@ impl PickerSession {
                     .map(|state| state.listing)
                     .unwrap_or(DirectoryListing::Pending);
                 self.location = PickerLocation::Directory(focused);
-                self.scroll_viewports.remove(&SessionScrollRegion::List);
             }
         }
         self.expansions.clear();
         self.chosen_view_mode = mode;
-        self.hovered = None;
         self.keyboard_nav.reset();
         if shown_mode == PickerViewMode::Columns {
-            self.pending_view_switch_reveal = None;
             return self.begin_columns_chain();
         }
         self.refresh_rows();
-        // 此刻视口缓存仍是旧视图的几何，按它钳位会算错落点：只记下目标，等探针回信再滚动。
-        self.pending_view_switch_reveal = self.selected_paths().into_iter().next();
-        SessionEffect::VerifyScrollbarLayout
+        SessionEffect::None
     }
 
     /// 进入多栏：栏链 = [当前目录]；只选中了一个文件夹时追加它的子栏（扫描随打开效果发起）。
@@ -140,28 +132,14 @@ impl PickerSession {
                 return self.columns_open_child(0, only.clone());
             }
         }
-        SessionEffect::VerifyScrollbarLayout
-    }
-
-    /// List 探针回信后完成视图切换的主选中项揭示：只落光标并滚动跟随，
-    /// 不重选（多选集必须完整保留——click_entry 的单选语义会把它压成一项）。
-    /// 返回需要执行的绝对滚动偏移（已可见则 None）。
-    pub(crate) fn complete_view_switch_reveal(&mut self) -> Option<f32> {
-        let path = self.pending_view_switch_reveal.take()?;
-        match self.reveal_cursor_on(&path) {
-            SessionEffect::ScrollListTo { offset_y } => Some(offset_y),
-            _ => None,
-        }
+        SessionEffect::None
     }
 
     /// 翻页步长（条目数）：列表与大图按主滚动区一屏，多栏按焦点栏一屏；视口还没量到时按固定条数。
     pub(super) fn page_step_entries_or_fallback(&self) -> isize {
         match self.view_mode() {
             PickerViewMode::Columns => self.columns_page_rows(),
-            PickerViewMode::List | PickerViewMode::Icons => self
-                .scrollbar_viewport_for(&SessionScrollRegion::List)
-                .map(|viewport| self.page_step_entries(viewport.viewport_height))
-                .unwrap_or(super::keyboard_nav::PAGE_FALLBACK_ROWS),
+            PickerViewMode::List | PickerViewMode::Icons => super::keyboard_nav::PAGE_FALLBACK_ROWS,
         }
         .max(1)
     }
@@ -177,42 +155,6 @@ impl PickerSession {
             PickerViewMode::Icons => self.icon_grid_column_count(),
             PickerViewMode::List | PickerViewMode::Columns => 1,
         }
-    }
-
-    /// 当前视图的纵向步长（翻页、缩略图余量用）：列表里行高不一时取最高的一行。
-    pub(super) fn view_stride(&self) -> f32 {
-        match self.view_mode() {
-            PickerViewMode::Icons => icon_grid_geometry::row_height(ICON_GRID_EDGE),
-            PickerViewMode::List => self.tallest_list_row(),
-            PickerViewMode::Columns => LIST_ROW_STRIDE,
-        }
-    }
-
-    /// 键盘光标条目的纵向矩形（滚动揭示用）：列表 = 前面各行高之和；大图 =
-    /// 所在网格行（含内容顶 padding）×网格行高 + tile 视觉高。
-    pub(crate) fn cursor_row_span(&self, index: usize) -> (f32, f32) {
-        match self.view_mode() {
-            PickerViewMode::Icons => {
-                let columns = self.entries_per_row().max(1);
-                let row = index / columns;
-                let top = icon_grid_geometry::ICON_GRID_CONTENT_PADDING
-                    + row as f32 * icon_grid_geometry::row_height(ICON_GRID_EDGE);
-                (top, icon_grid_geometry::tile_visual_height(ICON_GRID_EDGE))
-            }
-            PickerViewMode::List => (
-                LIST_HEADER_HEIGHT + self.list_row_top(index),
-                self.list_row_height(index),
-            ),
-            PickerViewMode::Columns => (
-                LIST_HEADER_HEIGHT + index as f32 * LIST_ROW_STRIDE,
-                LIST_ROW_HEIGHT,
-            ),
-        }
-    }
-
-    /// 翻页步长（条目数）：一屏行数 × 每行条目数。
-    pub(crate) fn page_step_entries(&self, viewport_height: f32) -> isize {
-        (viewport_height / self.view_stride()).max(1.0) as isize * self.entries_per_row() as isize
     }
 
     /// 方向键的光标位移（条目数）：大图 ↑↓ = ∓列数、←→ = ±1；
@@ -237,61 +179,16 @@ impl PickerSession {
         }
     }
 
-    /// 可见条目索引区间与缩略图请求档位（缩略图调度用）：列表按各行实际高度找，上下余量按最高的
-    /// 行算；大图按网格行高×列数换算并请求大边长。
-    pub(crate) fn visible_thumbnail_window(
-        &self,
-        viewport: &ScrollbarViewport,
-    ) -> Option<(usize, usize, u32)> {
-        if self.rows.is_empty() {
-            return None;
-        }
-        if self.view_mode() == PickerViewMode::List {
-            let margin = VISIBLE_MARGIN_ROWS as f32 * self.view_stride();
-            let top = viewport.offset_y - LIST_HEADER_HEIGHT;
-            let rows =
-                self.list_rows_between(top - margin, top + viewport.viewport_height + margin);
-            return (!rows.is_empty()).then(|| (rows.start, rows.end - 1, LIST_THUMBNAIL_EDGE));
-        }
-        let columns = self.entries_per_row().max(1);
-        let stride = self.view_stride();
-        // 大图内容有顶部 padding，栏里的行从表头下面开始：换算同一口径。
-        let top_offset = match self.view_mode() {
-            PickerViewMode::Icons => icon_grid_geometry::ICON_GRID_CONTENT_PADDING,
-            PickerViewMode::List | PickerViewMode::Columns => LIST_HEADER_HEIGHT,
-        };
-        let row_count = self.rows.len().div_ceil(columns);
-        let first_row = (((viewport.offset_y - top_offset) / stride).floor() as isize)
-            .saturating_sub(VISIBLE_MARGIN_ROWS)
-            .max(0) as usize;
-        if first_row >= row_count {
-            return None;
-        }
-        // 退化视口（高度 0）时 ceil 为 0，防 usize 回绕出巨大区间。
-        let last_row = ((((viewport.offset_y + viewport.viewport_height - top_offset) / stride)
-            .ceil() as usize)
-            .saturating_sub(1)
-            .saturating_add(VISIBLE_MARGIN_ROWS as usize))
-        .min(row_count - 1);
-        if last_row < first_row {
-            return None;
-        }
-        let first = (first_row * columns).min(self.rows.len() - 1);
-        let last = ((last_row + 1) * columns)
-            .saturating_sub(1)
-            .min(self.rows.len() - 1);
-        let edge = match self.view_mode() {
+    /// 这个视图里的缩略图要多大：大图一档，列表和多栏的行内小图一档。
+    pub(crate) fn thumbnail_edge_for_view(&self) -> u32 {
+        match self.view_mode() {
             PickerViewMode::Icons => icon_grid_geometry::thumbnail_edge(ICON_GRID_EDGE),
             PickerViewMode::List | PickerViewMode::Columns => LIST_THUMBNAIL_EDGE,
-        };
-        Some((first, last, edge))
+        }
     }
 
     fn icon_grid_viewport_width(&self) -> f32 {
-        self.scrollbar_viewport_for(&SessionScrollRegion::List)
-            .map(|viewport| viewport.viewport_width)
-            .filter(|width| *width > f32::EPSILON)
-            .unwrap_or(FALLBACK_VIEWPORT_WIDTH)
+        FALLBACK_VIEWPORT_WIDTH
     }
 }
 
@@ -435,84 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn switching_view_keeps_multi_selection_and_places_cursor_on_first_selection() {
-        let mut session = session_with_entries(&[
-            ("a.txt", FileKind::File),
-            ("b.txt", FileKind::File),
-            ("c.txt", FileKind::File),
-        ]);
-        session.update(session.entry_click(0, false, false));
-        session.update(session.entry_click(2, true, false));
-
-        session.update(SessionMessage::ViewModeSelected {
-            mode: PickerViewMode::Icons,
-        });
-
-        // 多选完整保留（光标揭示不得走单选重选路径）。
-        assert_eq!(session.selected_paths().len(), 2);
-        // 揭示等探针回信（新几何）才落光标。
-        assert_eq!(session.list_cursor(), None);
-        session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-            region: SessionScrollRegion::List,
-            viewport: ScrollbarViewport {
-                offset_x: 0.0,
-                offset_y: 0.0,
-                viewport_width: 600.0,
-                viewport_height: 400.0,
-                content_width: 600.0,
-                content_height: 400.0,
-            },
-        });
-        assert_eq!(session.list_cursor(), Some(0));
-        // 切回列表同样保留。
-        session.update(SessionMessage::ViewModeSelected {
-            mode: PickerViewMode::List,
-        });
-        assert_eq!(session.selected_paths().len(), 2);
-        assert_eq!(session.view_mode(), PickerViewMode::List);
-    }
-
-    #[test]
-    fn switch_reveal_waits_for_new_geometry_then_scrolls_primary_into_view() {
-        let names: Vec<String> = (0..60).map(|index| format!("f{index:03}.txt")).collect();
-        let files: Vec<(&str, FileKind)> = names
-            .iter()
-            .map(|name| (name.as_str(), FileKind::File))
-            .collect();
-        let mut session = session_with_entries(&files);
-        session.update(session.entry_click(59, false, false));
-        session.update(SessionMessage::ViewModeSelected {
-            mode: PickerViewMode::Icons,
-        });
-        // 大图新几何（528 宽 = 3 列，20 行）的探针回信：顶部视口看不到末项。
-        let row_height = icon_grid_geometry::row_height(ICON_GRID_EDGE);
-        let content_height =
-            icon_grid_geometry::ICON_GRID_CONTENT_PADDING * 2.0 + 20.0 * row_height;
-        let tasks = session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-            region: SessionScrollRegion::List,
-            viewport: ScrollbarViewport {
-                offset_x: 0.0,
-                offset_y: 0.0,
-                viewport_width: 528.0,
-                viewport_height: 400.0,
-                content_width: 528.0,
-                content_height,
-            },
-        });
-        assert!(!tasks.is_empty());
-        assert_eq!(session.list_cursor(), Some(59));
-        // 视口缓存同步到揭示落点：末项所在网格行在视口内。
-        let viewport = session
-            .scrollbar_viewport_for(&SessionScrollRegion::List)
-            .unwrap();
-        let (top, height) = session.cursor_row_span(59);
-        assert!(top >= viewport.offset_y);
-        assert!(top + height <= viewport.offset_y + viewport.viewport_height + 0.5);
-        // 只揭示一次：后续探针回信不再滚动。
-        assert!(session.complete_view_switch_reveal().is_none());
-    }
-
-    #[test]
     fn switching_to_same_mode_is_a_no_op() {
         let mut session = session_with_entries(&[("a.txt", FileKind::File)]);
         session.update(session.entry_click(0, false, false));
@@ -523,38 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn grid_cursor_delta_follows_column_count() {
-        let mut session = session_with_entries(&[("a.txt", FileKind::File)]);
-        session.update(SessionMessage::ViewModeSelected {
-            mode: PickerViewMode::Icons,
-        });
-        // 窄视口（无缓存 → 820 估算走不到；直接按窄宽注入视口缓存）。
-        session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-            region: SessionScrollRegion::List,
-            viewport: crate::picker_session::scrollbar::ScrollbarViewport {
-                offset_x: 0.0,
-                offset_y: 0.0,
-                viewport_width: 200.0,
-                viewport_height: 400.0,
-                content_width: 200.0,
-                content_height: 2000.0,
-            },
-        });
-        let columns = session.icon_grid_column_count() as isize;
-        assert!(columns >= 1);
-        assert_eq!(
-            session.cursor_move_delta(IconGridDirection::Up),
-            Some(-columns)
-        );
-        assert_eq!(
-            session.cursor_move_delta(IconGridDirection::Down),
-            Some(columns)
-        );
-        assert_eq!(session.cursor_move_delta(IconGridDirection::Left), Some(-1));
-        assert_eq!(session.cursor_move_delta(IconGridDirection::Right), Some(1));
-    }
-
-    #[test]
     fn list_left_right_delegate_to_expansion_toggle() {
         let session = session_with_entries(&[("a.txt", FileKind::File)]);
         // 列表的 ←→ 不产生位移（键盘路由转目录行折叠开关）。
@@ -562,48 +349,6 @@ mod tests {
         assert_eq!(session.cursor_move_delta(IconGridDirection::Right), None);
         assert_eq!(session.cursor_move_delta(IconGridDirection::Up), Some(-1));
         assert_eq!(session.cursor_move_delta(IconGridDirection::Down), Some(1));
-    }
-
-    #[test]
-    fn visible_thumbnail_window_follows_grid_geometry_and_requests_large_edge() {
-        let names: Vec<String> = (0..60).map(|index| format!("img{index:03}.png")).collect();
-        let files: Vec<(&str, FileKind)> = names
-            .iter()
-            .map(|name| (name.as_str(), FileKind::File))
-            .collect();
-        let mut session = session_with_entries(&files);
-        session.update(SessionMessage::ViewModeSelected {
-            mode: PickerViewMode::Icons,
-        });
-        // 视口宽 528：内容可用 504 / slot(128+12) = 3 列。
-        session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-            region: SessionScrollRegion::List,
-            viewport: crate::picker_session::scrollbar::ScrollbarViewport {
-                offset_x: 0.0,
-                offset_y: 0.0,
-                viewport_width: 528.0,
-                viewport_height: 800.0,
-                content_width: 528.0,
-                content_height: 4000.0,
-            },
-        });
-        assert_eq!(session.icon_grid_column_count(), 3);
-
-        let (first, last, edge) = session
-            .visible_thumbnail_window(&crate::picker_session::scrollbar::ScrollbarViewport {
-                offset_x: 0.0,
-                offset_y: 0.0,
-                viewport_width: 528.0,
-                viewport_height: 400.0,
-                content_width: 528.0,
-                content_height: 4000.0,
-            })
-            .unwrap();
-        // 首屏 400px ≈ 2 行 × 3 列，±8 行余量 → 前 11 行 = 33 条。
-        assert_eq!(first, 0);
-        assert_eq!(last, 32);
-        // 大图请求大边长（thumbnail_edge(96)），与列表 128 档区分。
-        assert_eq!(edge, 192);
     }
 
     #[test]

@@ -93,11 +93,11 @@ pub struct StoredPreviewExtensionRules {
     pub document: Option<Vec<String>>,
 }
 
-pub const PREVIEW_FILE_SIZE_UNIT_BYTES: u64 = 1024 * 1024;
-pub const DEFAULT_PREVIEW_IMAGE_SIZE_BYTES: u64 = 100 * PREVIEW_FILE_SIZE_UNIT_BYTES;
-pub const DEFAULT_PREVIEW_SQLITE_SIZE_BYTES: u64 = 100 * PREVIEW_FILE_SIZE_UNIT_BYTES;
-pub const DEFAULT_PREVIEW_DOCUMENT_SIZE_BYTES: u64 = 100 * PREVIEW_FILE_SIZE_UNIT_BYTES;
-pub const MIN_PREVIEW_DIRECTORY_EXPAND_LEVELS: u8 = 0;
+pub(crate) const PREVIEW_FILE_SIZE_UNIT_BYTES: u64 = 1024 * 1024;
+pub(crate) const DEFAULT_PREVIEW_IMAGE_SIZE_BYTES: u64 = 100 * PREVIEW_FILE_SIZE_UNIT_BYTES;
+pub(crate) const DEFAULT_PREVIEW_SQLITE_SIZE_BYTES: u64 = 100 * PREVIEW_FILE_SIZE_UNIT_BYTES;
+pub(crate) const DEFAULT_PREVIEW_DOCUMENT_SIZE_BYTES: u64 = 100 * PREVIEW_FILE_SIZE_UNIT_BYTES;
+pub(crate) const MIN_PREVIEW_DIRECTORY_EXPAND_LEVELS: u8 = 0;
 pub const MAX_PREVIEW_DIRECTORY_EXPAND_LEVELS: u8 = 3;
 pub const DEFAULT_PREVIEW_DIRECTORY_EXPAND_LEVELS: u8 = 1;
 /// 旧版本的内置文本后缀表。文本改由类型库判定后它只用于迁移：几乎所有用户存的
@@ -120,8 +120,8 @@ const LEGACY_DEFAULT_PREVIEW_IMAGE_EXTENSIONS: [&str; 11] = [
 /// 空格预览其余类型的默认后缀表，镜像各预览类型的内置判定；
 /// 后缀以小写、无前导点的规范形态存储。替换式语义：用户可增删，
 /// 删除即该后缀不再按此类型预览。
-pub const DEFAULT_PREVIEW_SQLITE_EXTENSIONS: [&str; 4] = ["db", "sqlite", "sqlite3", "db3"];
-pub const DEFAULT_PREVIEW_ARCHIVE_EXTENSIONS: [&str; 13] = [
+pub(crate) const DEFAULT_PREVIEW_SQLITE_EXTENSIONS: [&str; 4] = ["db", "sqlite", "sqlite3", "db3"];
+pub(crate) const DEFAULT_PREVIEW_ARCHIVE_EXTENSIONS: [&str; 13] = [
     "zip", "tar", "tar.gz", "tgz", "tar.xz", "txz", "tar.zst", "tzst", "tar.bz2", "tbz2", "tbz",
     "7z", "rar",
 ];
@@ -129,7 +129,7 @@ pub const DEFAULT_PREVIEW_ARCHIVE_EXTENSIONS: [&str; 13] = [
 /// 存的表和它一样就是没动过，换成现在的默认表。
 const LEGACY_DEFAULT_PREVIEW_ARCHIVE_EXTENSIONS: [&str; 6] =
     ["zip", "tar", "tar.gz", "tgz", "7z", "rar"];
-pub const DEFAULT_PREVIEW_DOCUMENT_EXTENSIONS: [&str; 10] = [
+pub(crate) const DEFAULT_PREVIEW_DOCUMENT_EXTENSIONS: [&str; 10] = [
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
 ];
 
@@ -374,9 +374,9 @@ impl MediaEndAction {
 pub struct PlaybackSpeed(u16);
 
 impl PlaybackSpeed {
-    pub const NORMAL: PlaybackSpeed = PlaybackSpeed(100);
+    pub(crate) const NORMAL: PlaybackSpeed = PlaybackSpeed(100);
     /// 从慢到快。最慢 0.5 是 ffmpeg atempo 单级的下限，再慢要串几级，听感也差。
-    pub const STEPS: [PlaybackSpeed; 8] = [
+    pub(crate) const STEPS: [PlaybackSpeed; 8] = [
         PlaybackSpeed(50),
         PlaybackSpeed(75),
         PlaybackSpeed(100),
@@ -388,14 +388,14 @@ impl PlaybackSpeed {
     ];
 
     /// 快一档，已经最快就不变。
-    pub fn faster(self) -> PlaybackSpeed {
+    pub(crate) fn faster(self) -> PlaybackSpeed {
         Self::STEPS
             .into_iter()
             .find(|step| step.0 > self.0)
             .unwrap_or(self)
     }
 
-    pub fn slower(self) -> PlaybackSpeed {
+    pub(crate) fn slower(self) -> PlaybackSpeed {
         Self::STEPS
             .into_iter()
             .rev()
@@ -403,7 +403,7 @@ impl PlaybackSpeed {
             .unwrap_or(self)
     }
 
-    pub fn factor(self) -> f64 {
+    pub(crate) fn factor(self) -> f64 {
         f64::from(self.0) / 100.0
     }
 
@@ -412,7 +412,7 @@ impl PlaybackSpeed {
     }
 
     /// 「1×」「1.25×」：浮点的 Display 不带多余的零。
-    pub fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         format!("{}×", self.factor())
     }
 }

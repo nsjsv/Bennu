@@ -4,7 +4,8 @@
 
 use alacritty_terminal::term::color::{Colors, COUNT};
 use alacritty_terminal::vte::ansi::{Color as TermColor, NamedColor, Rgb};
-use iced::{Color, Theme};
+use bennu_theme::{AppearanceMode, UiColorRoles};
+use tondo::Color;
 
 /// 深色背景上的 16 色：基本色不发暗，「黑」是看得见的深灰。
 const DARK_ANSI: [u32; 16] = [
@@ -26,16 +27,15 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
-    pub(crate) fn for_theme(theme: &Theme) -> Self {
-        let palette = theme.palette();
-        let ansi = if theme.extended_palette().is_dark {
+    pub(crate) fn for_theme(theme: &UiColorRoles) -> Self {
+        let ansi = if theme.mode == AppearanceMode::Dark {
             &DARK_ANSI
         } else {
             &LIGHT_ANSI
         };
         Self {
-            foreground: rgb(palette.text),
-            background: rgb(palette.background),
+            foreground: rgb(theme.on_background),
+            background: rgb(theme.background),
             ansi: ansi.map(|hex| Rgb {
                 r: (hex >> 16) as u8,
                 g: (hex >> 8) as u8,
@@ -100,7 +100,7 @@ impl Palette {
 }
 
 /// 程序问颜色（OSC 4/10/11/12 `?`）时的回答。
-pub(crate) fn color_for_index(index: usize, overrides: &Colors, theme: &Theme) -> Rgb {
+pub(crate) fn color_for_index(index: usize, overrides: &Colors, theme: &UiColorRoles) -> Rgb {
     Palette::for_theme(theme).rgb(index, overrides)
 }
 
@@ -123,5 +123,10 @@ fn rgb(color: Color) -> Rgb {
 }
 
 fn color(rgb: Rgb) -> Color {
-    Color::from_rgb8(rgb.r, rgb.g, rgb.b)
+    Color::rgba(
+        f32::from(rgb.r) / 255.0,
+        f32::from(rgb.g) / 255.0,
+        f32::from(rgb.b) / 255.0,
+        1.0,
+    )
 }

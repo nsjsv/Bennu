@@ -27,11 +27,7 @@ fn loaded(entries: Vec<DirectoryEntry>) -> ExpandedDirectory {
         entries: entries.into(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
-        is_expanded: true,
-        is_collapsing: false,
-        animation_progress: 1.0,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,
@@ -73,10 +69,14 @@ fn summary_in(view_mode: BrowserViewMode) -> Option<PaneSelectionSummary> {
     browser.pane_selection_summary(browser.pane_view(BrowserPaneId::PRIMARY).unwrap())
 }
 
-/// 列表、多栏：直接条目加展开栏里的条目；不在任何一栏里的选中路径不计。
+/// 哪种看法都是直接条目加展开着的文件夹里的条目；都不在里面的选中路径不计。
 #[test]
-fn list_and_columns_count_selected_entries_in_expanded_directories() {
-    for view_mode in [BrowserViewMode::List, BrowserViewMode::Columns] {
+fn every_view_counts_selected_entries_in_expanded_directories() {
+    for view_mode in [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ] {
         assert_eq!(
             summary_in(view_mode),
             Some(PaneSelectionSummary {
@@ -87,19 +87,6 @@ fn list_and_columns_count_selected_entries_in_expanded_directories() {
             "{view_mode:?}"
         );
     }
-}
-
-/// 图标视图只有直接条目和图标交互展开的目录；列表的展开栏不算。
-#[test]
-fn icons_count_only_their_own_entries() {
-    assert_eq!(
-        summary_in(BrowserViewMode::Icons),
-        Some(PaneSelectionSummary {
-            directory_count: 0,
-            file_count: 1,
-            file_total_bytes: 10,
-        })
-    );
 }
 
 fn bytes(browser: &FileBrowser) -> Option<u64> {
@@ -155,9 +142,5 @@ fn the_remembered_summary_follows_every_input() {
         loaded(vec![entry("/workspace/project/a.txt", FileKind::File, 21)]),
     );
     assert_eq!(bytes(&browser), Some(32));
-    assert_matches_a_fresh_count(&browser);
-
-    browser.tab_mut().choose_view_mode(BrowserViewMode::Icons);
-    assert_eq!(bytes(&browser), Some(11));
     assert_matches_a_fresh_count(&browser);
 }

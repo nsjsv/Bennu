@@ -2,20 +2,17 @@
 
 use super::*;
 use crate::picker_session::context_menu::MenuAction;
-use crate::picker_session::marquee::AreaPoint;
-
-const AT: AreaPoint = AreaPoint { x: 40.0, y: 60.0 };
 
 fn actions(session: &PickerSession) -> Vec<MenuAction> {
     session
-        .context_menu_items()
+        .menu_items()
         .iter()
         .map(|item| item.action)
         .collect()
 }
 
 #[test]
-fn right_clicking_an_entry_selects_it_and_offers_path_rename_and_trash() {
+fn the_menu_on_entries_offers_path_rename_and_trash() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: true,
         directory: false,
@@ -24,10 +21,8 @@ fn right_clicking_an_entry_selects_it_and_offers_path_rename_and_trash() {
         &mut session,
         &[("a.txt", FileKind::File), ("b.txt", FileKind::File)],
     );
-    session.update(SessionMessage::EntryRightClicked {
-        path: session.row_path(1),
-        at: AT,
-    });
+    // 按菜单键弹出的对着选中的。
+    session.update(session.entry_click(1, false, false));
     assert_eq!(session.selection(), &[1]);
     assert_eq!(
         actions(&session),
@@ -37,24 +32,19 @@ fn right_clicking_an_entry_selects_it_and_offers_path_rename_and_trash() {
             MenuAction::MoveToTrash
         ]
     );
-    let effect = session.update(SessionMessage::ContextActionChosen(MenuAction::CopyPaths));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
     assert!(matches!(
         &effect,
         SessionEffect::CopyText(text) if *text == session.row_path(1).display().to_string()
     ));
-    assert!(session.context_menu().is_none());
 
-    // 两个都选着时右键其中一个：对着两个，不能改名。
+    // 两个都选着：对着两个，不能改名。
     session.update(SessionMessage::SelectAllPressed);
-    session.update(SessionMessage::EntryRightClicked {
-        path: session.row_path(0),
-        at: AT,
-    });
     assert_eq!(
         actions(&session),
         [MenuAction::CopyPaths, MenuAction::MoveToTrash]
     );
-    let effect = session.update(SessionMessage::ContextActionChosen(MenuAction::MoveToTrash));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::MoveToTrash));
     assert!(matches!(
         &effect,
         SessionEffect::TrashEntries(paths) if paths.len() == 2
@@ -62,9 +52,8 @@ fn right_clicking_an_entry_selects_it_and_offers_path_rename_and_trash() {
 }
 
 #[test]
-fn the_blank_menu_toggles_hidden_files_and_copies_the_folder_path() {
+fn with_nothing_chosen_the_menu_toggles_hidden_files_and_copies_the_folder_path() {
     let (mut session, _receiver) = session(PickerKind::SaveFile { default_name: None });
-    session.update(SessionMessage::BlankRightClicked { at: AT });
     assert_eq!(
         actions(&session),
         [
@@ -75,14 +64,11 @@ fn the_blank_menu_toggles_hidden_files_and_copies_the_folder_path() {
         ]
     );
     let shown = session.shows_hidden();
-    session.update(SessionMessage::ContextActionChosen(
-        MenuAction::ToggleHidden,
-    ));
+    session.update(SessionMessage::MenuActionChosen(MenuAction::ToggleHidden));
     assert_eq!(session.shows_hidden(), !shown);
 
-    session.update(SessionMessage::BlankRightClicked { at: AT });
     let folder = session.current_directory().unwrap().display().to_string();
-    let effect = session.update(SessionMessage::ContextActionChosen(MenuAction::CopyPaths));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
     assert!(matches!(&effect, SessionEffect::CopyText(text) if *text == folder));
 }
 
@@ -94,11 +80,8 @@ fn renaming_checks_the_name_and_selects_the_renamed_entry_after_rereading() {
     });
     seeded_listing(&mut session, &[("old.txt", FileKind::File)]);
     let old = session.row_path(0);
-    session.update(SessionMessage::EntryRightClicked {
-        path: old.clone(),
-        at: AT,
-    });
-    let effect = session.update(SessionMessage::ContextActionChosen(MenuAction::Rename));
+    session.update(session.entry_click(0, false, false));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::Rename));
     assert!(matches!(effect, SessionEffect::FocusRenameInput));
     assert_eq!(session.rename_draft().unwrap().name, "old.txt");
 
@@ -156,9 +139,71 @@ fn the_trash_only_offers_copying_paths() {
             ..Default::default()
         }),
     })));
-    session.update(SessionMessage::EntryRightClicked {
-        path: PathBuf::from("/trash/files/x.txt"),
-        at: AT,
-    });
+    session.update(session.entry_click(0, false, false));
     assert_eq!(actions(&session), [MenuAction::CopyPaths]);
+}
+
+/// 右键不是点：选中的、光标都不动，菜单对着按到的那一个（选不了的也行），点了菜单里的一项也不换选中的。
+#[test]
+fn a_right_click_leaves_the_choice_alone_and_the_menu_is_for_what_was_pressed() {
+    let (mut session, _receiver) = session(PickerKind::OpenFile {
+        multiple: true,
+        directory: false,
+    });
+    seeded_listing(
+        &mut session,
+        &[
+            ("docs", FileKind::Directory),
+            ("a.txt", FileKind::File),
+            ("b.txt", FileKind::File),
+        ],
+    );
+    let (folder, chosen) = (session.row_path(0), session.row_path(1));
+    session.update(session.entry_click(1, false, false));
+
+    session.update(SessionMessage::MenuTargeted {
+        lane: None,
+        paths: vec![folder.clone()],
+    });
+    assert_eq!(
+        actions(&session),
+        [
+            MenuAction::CopyPaths,
+            MenuAction::Rename,
+            MenuAction::MoveToTrash
+        ]
+    );
+    assert_eq!(session.unselected_menu_target(None), Some(folder.as_path()));
+    let effect = session.update(SessionMessage::MenuActionChosen(MenuAction::CopyPaths));
+    assert!(matches!(
+        &effect,
+        SessionEffect::CopyText(text) if *text == folder.display().to_string()
+    ));
+    session.update(SessionMessage::MenuClosed);
+    assert_eq!(session.unselected_menu_target(None), None);
+    assert_eq!(session.selected_paths(), std::slice::from_ref(&chosen));
+    assert_eq!(session.cursor_path(), Some(chosen.as_path()));
+
+    // 按在选中的一个上：不另围圈。
+    session.update(SessionMessage::MenuTargeted {
+        lane: None,
+        paths: vec![chosen.clone()],
+    });
+    assert_eq!(session.unselected_menu_target(None), None);
+
+    // 按在空白处：是文件夹本身的菜单，选着东西也一样。
+    session.update(SessionMessage::MenuTargeted {
+        lane: None,
+        paths: Vec::new(),
+    });
+    assert_eq!(
+        actions(&session),
+        [
+            MenuAction::ToggleHidden,
+            MenuAction::Refresh,
+            MenuAction::CopyPaths
+        ],
+        "选文件的窗口没有新建文件夹"
+    );
+    assert_eq!(session.selected_paths(), [chosen]);
 }

@@ -1,5 +1,4 @@
-//! 文件的类别（文档、代码、表格……），给图标用：只看名字查类型库，不读文件。规则和 GIO、Qt
-//! 给没有专门图标的类型找通用图标一样——类型库里声明的通用图标名，没声明的看大类（text/、
+//! 文件的类别（文档、代码、表格……），给图标用：只看名字查类型库，不读文件。先认类型库里声明的通用图标名，没声明的看大类（text/、
 //! image/……）；类型库没写的源代码、磁盘映像、数据库由下面三张表补上。
 
 use std::path::Path;
@@ -156,7 +155,7 @@ fn family_of_type(types: &MimeDatabase, mime: &str) -> TypeFamily {
     if DATABASE_TYPES.contains(&mime) {
         return TypeFamily::Database;
     }
-    // 和 GIO 一样先试类型自己的图标名（text/html → text-html，它本身就是一个通用图标名），
+    // 先试类型自己的图标名（text/html → text-html，它本身就是一个通用图标名），
     // 再试声明的通用图标名。
     family_of_generic_icon(&mime.replace('/', "-"))
         .or_else(|| types.generic_icon(mime).and_then(family_of_generic_icon))

@@ -15,7 +15,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use iced::futures::{SinkExt, StreamExt};
+use futures::{SinkExt, StreamExt};
 use local_send::{
     CancellationToken, DeviceInfo, FileFailure, LocalSendError, PrepareProgress, PreparedFiles,
     SendProgress, SendReport,
@@ -89,8 +89,24 @@ pub(crate) enum DirectSendPhase {
 pub(crate) enum DirectSendFailure {
     Declined,
     TooManyPinAttempts,
+    /// 对方要 PIN 时主窗口已经关了，没处输。
+    PinUnanswered,
     NothingToSend,
     Other(String),
+}
+
+impl DirectSendFailure {
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Declined => tr!("The device declined."),
+            Self::TooManyPinAttempts => tr!(
+                "Too many wrong PINs. The device no longer accepts files from this computer for now."
+            ),
+            Self::PinUnanswered => tr!("This device requires a PIN"),
+            Self::NothingToSend => tr!("Nothing to send. Empty folders cannot be sent."),
+            Self::Other(reason) => reason.clone(),
+        }
+    }
 }
 
 /// 直推结束时的结果：`LocalSendError` 不能 Clone，在命令边界映射成它进消息。
@@ -215,18 +231,18 @@ impl FileBrowser {
         &mut self,
         devices: Vec<DeviceInfo>,
         outgoing: Outgoing,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let devices: Vec<_> = devices
             .into_iter()
             .filter(|device| self.can_send_to(device))
             .collect();
         // 直推要出示的设备身份归常驻服务；设备列表本身也只在服务运行时存在。
         if devices.is_empty() || self.transfer_runtime.is_none() {
-            return iced::Task::none();
+            return crate::task::Task::none();
         }
         let (payload, command) = match &outgoing {
-            Outgoing::Files(paths) if paths.is_empty() => return iced::Task::none(),
-            Outgoing::Text(text) if text.trim().is_empty() => return iced::Task::none(),
+            Outgoing::Files(paths) if paths.is_empty() => return crate::task::Task::none(),
+            Outgoing::Text(text) if text.trim().is_empty() => return crate::task::Task::none(),
             Outgoing::Files(paths) => {
                 let batch = self.transfer_tasks.next_batch();
                 let cancel = CancellationToken::new();
@@ -243,7 +259,7 @@ impl FileBrowser {
                 let command = prepare_command(batch, paths.clone(), cancel);
                 (Payload::Preparing(batch), command)
             }
-            Outgoing::Text(text) => (Payload::Text(text.clone()), iced::Task::none()),
+            Outgoing::Text(text) => (Payload::Text(text.clone()), crate::task::Task::none()),
         };
         let panel_open = self.operation_queue.is_panel_open();
         let ids: Vec<u64> = devices
@@ -259,7 +275,7 @@ impl FileBrowser {
             .into_iter()
             .map(|id| self.launch_direct_send(id, None))
             .collect();
-        iced::Task::batch(launches.into_iter().chain([command]))
+        crate::task::Task::batch(launches.into_iter().chain([command]))
     }
 
     pub(super) fn accept_batch_progress(&mut self, batch: u64, progress: PrepareProgress) {
@@ -274,10 +290,10 @@ impl FileBrowser {
         &mut self,
         batch: u64,
         files: Option<Arc<PreparedFiles>>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         self.transfer_tasks.batches.remove(&batch);
         let Some(files) = files else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         let waiting: Vec<u64> = self
             .transfer_tasks
@@ -292,22 +308,22 @@ impl FileBrowser {
             .into_iter()
             .map(|id| self.launch_direct_send(id, None))
             .collect();
-        iced::Task::batch(launches)
+        crate::task::Task::batch(launches)
     }
 
     /// 把这次的东西发一次（文件还在准备时不发）；要 PIN 时带上。
-    fn launch_direct_send(&mut self, id: u64, pin: Option<String>) -> iced::Task<Message> {
+    fn launch_direct_send(&mut self, id: u64, pin: Option<String>) -> crate::task::Task<Message> {
         let Some(runtime) = self.transfer_runtime.as_ref() else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         let Some(state) = self.transfer_tasks.send_mut(id) else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         let (progress_tx, progress_rx) = tokio::sync::mpsc::channel::<SendProgress>(16);
         let cancel = state.cancel.clone();
         let send: Pin<Box<dyn Future<Output = Result<SendReport, LocalSendError>> + Send>> =
             match &state.payload {
-                Payload::Preparing(_) => return iced::Task::none(),
+                Payload::Preparing(_) => return crate::task::Task::none(),
                 Payload::Files(files) => Box::pin(runtime.handle.send_to_device(
                     &state.target,
                     Arc::clone(files),
@@ -372,13 +388,13 @@ impl FileBrowser {
     }
 
     /// 带着输的 PIN 把同一份东西再发一次；空的不发。
-    pub(super) fn submit_direct_send_pin(&mut self, fingerprint: &str) -> iced::Task<Message> {
+    pub(super) fn submit_direct_send_pin(&mut self, fingerprint: &str) -> crate::task::Task<Message> {
         let Some(id) = self.latest_send_id(fingerprint) else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         let pin = match self.transfer_tasks.send_mut(id).map(|state| &state.phase) {
             Some(DirectSendPhase::NeedsPin { input, .. }) if !input.is_empty() => input.clone(),
-            _ => return iced::Task::none(),
+            _ => return crate::task::Task::none(),
         };
         self.launch_direct_send(id, Some(pin))
     }
@@ -393,10 +409,10 @@ impl FileBrowser {
     }
 
     /// 设备行的"取消"与 PIN 输入框的"取消"：与面板同一个入口。
-    pub(super) fn cancel_latest_send(&mut self, fingerprint: &str) -> iced::Task<Message> {
+    pub(super) fn cancel_latest_send(&mut self, fingerprint: &str) -> crate::task::Task<Message> {
         match self.latest_send_id(fingerprint) {
             Some(id) => self.cancel_transfer_task(id),
-            None => iced::Task::none(),
+            None => crate::task::Task::none(),
         }
     }
 
@@ -433,6 +449,9 @@ impl FileBrowser {
             DirectSendOutcome::Failed(DirectSendFailure::TooManyPinAttempts) => {
                 HistoryResult::TooManyPinAttempts
             }
+            DirectSendOutcome::Failed(DirectSendFailure::PinUnanswered) => {
+                HistoryResult::Failed("the device requires a PIN".to_owned())
+            }
             DirectSendOutcome::Failed(DirectSendFailure::NothingToSend) => {
                 HistoryResult::Failed("nothing to send".to_owned())
             }
@@ -445,7 +464,7 @@ impl FileBrowser {
 
     /// 取消一次发送。校验中、等 PIN 的在这里就结束：记一条"已取消"，返回 Some（记录的
     /// 写库命令）。发送中的要等它停下，结果回来时再记，返回 None。
-    pub(super) fn cancel_send(&mut self, id: u64) -> Option<iced::Task<Message>> {
+    pub(super) fn cancel_send(&mut self, id: u64) -> Option<crate::task::Task<Message>> {
         let state = self.transfer_tasks.send(id)?;
         match state.phase {
             DirectSendPhase::Checking | DirectSendPhase::NeedsPin { .. } => {
@@ -495,7 +514,7 @@ impl FileBrowser {
         id: u64,
         alias: &str,
         outcome: DirectSendOutcome,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         // 失败进日志：设备行只显示到下一次发送，日志是长期记录。要 PIN、取消不是失败。
         if let Some(reason) = logged_failure(&outcome) {
             record_direct_send_failure(alias, &reason);
@@ -507,7 +526,7 @@ impl FileBrowser {
             .map(|state| self.send_records(state, &outcome))
             .unwrap_or_default();
         let Some(state) = self.transfer_tasks.send_mut(id) else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         state.phase = match outcome {
             DirectSendOutcome::Sent(report) if report.canceled => DirectSendPhase::Canceled,
@@ -528,7 +547,8 @@ impl FileBrowser {
             DirectSendOutcome::Failed(failure) => DirectSendPhase::Failed(failure),
         };
         self.transfer_tasks.mark_changed(id, panel_open);
-        self.record_history(records)
+        let notification = self.notify_send_finished(id);
+        crate::task::Task::batch([self.record_history(records), notification])
     }
 }
 
@@ -537,9 +557,9 @@ fn prepare_command(
     batch: u64,
     paths: Vec<PathBuf>,
     cancel: CancellationToken,
-) -> iced::Task<Message> {
-    iced::Task::stream(
-        iced::stream::channel(16, async move |mut output| {
+) -> crate::task::Task<Message> {
+    crate::task::Task::stream(
+        bennu_ui_types::stream::channel(16, async move |mut output| {
             let (progress_tx, mut progress_rx) = tokio::sync::mpsc::channel(16);
             let prepare = local_send::prepare_files(paths, progress_tx, cancel);
             tokio::pin!(prepare);
@@ -571,9 +591,9 @@ fn direct_send_command(
     alias: String,
     send: impl Future<Output = Result<SendReport, LocalSendError>> + Send + 'static,
     mut progress_rx: tokio::sync::mpsc::Receiver<SendProgress>,
-) -> iced::Task<Message> {
-    iced::Task::stream(
-        iced::stream::channel(16, async move |mut output| {
+) -> crate::task::Task<Message> {
+    crate::task::Task::stream(
+        bennu_ui_types::stream::channel(16, async move |mut output| {
             // 进度通道满时服务内部丢进度，不会阻塞传输本身。
             let mut send_task = tokio::spawn(send);
             loop {
@@ -650,6 +670,9 @@ fn logged_failure(outcome: &DirectSendOutcome) -> Option<String> {
         }
         DirectSendOutcome::Failed(DirectSendFailure::TooManyPinAttempts) => {
             Some("too many wrong PINs".to_owned())
+        }
+        DirectSendOutcome::Failed(DirectSendFailure::PinUnanswered) => {
+            Some("the device requires a PIN, and the window was closed".to_owned())
         }
         DirectSendOutcome::Failed(DirectSendFailure::NothingToSend) => {
             Some("nothing to send".to_owned())

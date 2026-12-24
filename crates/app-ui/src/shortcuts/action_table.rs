@@ -1,12 +1,12 @@
 //! 内置功能表：每个功能的配置名、显示名、分组、作用范围和默认键。变体顺序必须和这张表的行序一致
 //! （`variants_follow_the_table_order`）。
 
-use super::{ActionSpec, DeclaredContext, ShortcutAction, ShortcutGroup, ShortcutScope};
+use super::{ActionSpec, ShortcutAction, ShortcutGroup, ShortcutReach, ShortcutScope};
 use crate::shortcuts::key_press::{KeyPress, NamedKey};
 use bennu_theme::icons::IconSymbol as I;
 
-use DeclaredContext::{Application as App, FileBrowserContent as Content};
 use ShortcutGroup as G;
+use ShortcutReach::{Application as App, FileBrowserContent as Content};
 use ShortcutScope::FileBrowser as Browser;
 
 const fn ctrl_named(key: NamedKey) -> KeyPress {
@@ -46,7 +46,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ArrowLeft,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::alt_named(NamedKey::ArrowLeft)],
     },
     ActionSpec {
@@ -56,7 +56,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ArrowRight,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::alt_named(NamedKey::ArrowRight)],
     },
     ActionSpec {
@@ -66,7 +66,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ArrowUp,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[
             KeyPress::alt_named(NamedKey::ArrowUp),
             KeyPress::named(NamedKey::Backspace),
@@ -79,7 +79,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::House,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::alt_named(NamedKey::Home)],
     },
     ActionSpec {
@@ -89,7 +89,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::TextCursorInput,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('L')],
     },
     ActionSpec {
@@ -99,7 +99,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Search,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('F')],
     },
     // 没有默认键：在超级输入框、F1 里找。
@@ -110,7 +110,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FileSearch,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[],
     },
     ActionSpec {
@@ -120,7 +120,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Refresh,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::named(NamedKey::Function(5)), KeyPress::ctrl('R')],
     },
     ActionSpec {
@@ -130,7 +130,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Ghost,
         group: G::Navigation,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('H')],
     },
     ActionSpec {
@@ -140,7 +140,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FolderOpen,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::named(NamedKey::Enter)],
     },
     ActionSpec {
@@ -150,7 +150,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SquareArrowOutUpRight,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[ctrl_named(NamedKey::Enter)],
     },
     ActionSpec {
@@ -160,7 +160,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ExternalLink,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[shift_named(NamedKey::Enter)],
     },
     ActionSpec {
@@ -170,7 +170,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Pencil,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::named(NamedKey::Function(2))],
     },
     ActionSpec {
@@ -180,7 +180,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FolderPlus,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl_shift('N')],
     },
     ActionSpec {
@@ -190,7 +190,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FilePlus,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[ctrl_alt('N')],
     },
     ActionSpec {
@@ -200,7 +200,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FolderInput,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('G')],
     },
     ActionSpec {
@@ -210,7 +210,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Copy,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('C'), KeyPress::named(NamedKey::Copy)],
     },
     ActionSpec {
@@ -220,7 +220,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Scissors,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('X'), KeyPress::named(NamedKey::Cut)],
     },
     ActionSpec {
@@ -230,7 +230,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ClipboardPaste,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('V'), KeyPress::named(NamedKey::Paste)],
     },
     ActionSpec {
@@ -240,7 +240,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::CopyPlus,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('D')],
     },
     ActionSpec {
@@ -250,7 +250,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ClipboardType,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[ctrl_alt('C')],
     },
     ActionSpec {
@@ -260,7 +260,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Link,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('M')],
     },
     ActionSpec {
@@ -270,7 +270,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Trash,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::named(NamedKey::Delete)],
     },
     ActionSpec {
@@ -280,7 +280,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FileX,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[shift_named(NamedKey::Delete)],
     },
     ActionSpec {
@@ -290,7 +290,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Undo,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('Z')],
     },
     ActionSpec {
@@ -300,7 +300,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Redo,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl_shift('Z'), KeyPress::ctrl('Y')],
     },
     ActionSpec {
@@ -310,7 +310,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Info,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::alt_named(NamedKey::Enter), KeyPress::ctrl('I')],
     },
     ActionSpec {
@@ -320,7 +320,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Tag,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[],
     },
     ActionSpec {
@@ -330,7 +330,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Star,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('B')],
     },
     ActionSpec {
@@ -340,7 +340,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Ellipsis,
         group: G::Files,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[
             shift_named(NamedKey::Function(10)),
             KeyPress::named(NamedKey::ContextMenu),
@@ -353,7 +353,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::CheckCheck,
         group: G::Selection,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl('A')],
     },
     ActionSpec {
@@ -363,7 +363,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FlipHorizontal,
         group: G::Selection,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::ctrl_shift('A')],
     },
     ActionSpec {
@@ -373,7 +373,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::CopyCheck,
         group: G::Selection,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[],
     },
     ActionSpec {
@@ -383,7 +383,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SquarePlus,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('T')],
     },
     ActionSpec {
@@ -393,7 +393,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SquareX,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('W')],
     },
     ActionSpec {
@@ -403,7 +403,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::RotateCcw,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl_shift('T')],
     },
     ActionSpec {
@@ -413,7 +413,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SquareArrowRight,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[ctrl_named(NamedKey::Tab), ctrl_named(NamedKey::PageDown)],
     },
     ActionSpec {
@@ -423,7 +423,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SquareArrowLeft,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[
             ctrl_shift_named(NamedKey::Tab),
             ctrl_named(NamedKey::PageUp),
@@ -436,7 +436,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ArrowLeftToLine,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[ctrl_shift_named(NamedKey::PageUp)],
     },
     ActionSpec {
@@ -446,7 +446,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ArrowRightToLine,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[ctrl_shift_named(NamedKey::PageDown)],
     },
     ActionSpec {
@@ -456,7 +456,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::AppWindow,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('N')],
     },
     ActionSpec {
@@ -466,7 +466,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Close,
         group: G::TabsAndWindows,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('Q')],
     },
     ActionSpec {
@@ -476,7 +476,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SplitHorizontal,
         group: G::SplitView,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::named(NamedKey::Function(3))],
     },
     ActionSpec {
@@ -486,7 +486,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ArrowLeftRight,
         group: G::SplitView,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[ctrl_named(NamedKey::Function(3))],
     },
     ActionSpec {
@@ -496,7 +496,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Files,
         group: G::SplitView,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[shift_named(NamedKey::Function(5))],
     },
     ActionSpec {
@@ -506,7 +506,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::MoveRight,
         group: G::SplitView,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[shift_named(NamedKey::Function(6))],
     },
     ActionSpec {
@@ -516,7 +516,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Columns,
         group: G::View,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('1')],
     },
     ActionSpec {
@@ -526,7 +526,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::List,
         group: G::View,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('2')],
     },
     ActionSpec {
@@ -536,7 +536,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Grid,
         group: G::View,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('3')],
     },
     ActionSpec {
@@ -546,8 +546,8 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ZoomIn,
         group: G::View,
         scope: Browser,
-        context: App,
-        // 主键盘上的 + 是 Shift+=（iced 送来的是不带修饰的 =），小键盘的 + 直接是 +。
+        reach: App,
+        // 主键盘上的 + 是 Shift+=（送来的是不带修饰的 =），小键盘的 + 直接是 +。
         keys: &[
             KeyPress::ctrl('='),
             KeyPress::ctrl_shift('='),
@@ -561,7 +561,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ZoomOut,
         group: G::View,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('-')],
     },
     ActionSpec {
@@ -571,7 +571,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Scan,
         group: G::View,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('0')],
     },
     ActionSpec {
@@ -581,7 +581,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Eye,
         group: G::Panels,
         scope: Browser,
-        context: Content,
+        reach: Content,
         keys: &[KeyPress::named(NamedKey::Space)],
     },
     // 存储名还是旧的：它原来开关的就是整个右侧面板，用户改过的键照旧有效。
@@ -592,7 +592,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::PanelRight,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::alt('P')],
     },
     ActionSpec {
@@ -602,7 +602,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ScanEye,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[],
     },
     ActionSpec {
@@ -612,7 +612,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::BadgeInfo,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::named(NamedKey::Function(11))],
     },
     ActionSpec {
@@ -622,7 +622,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::ListChecks,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[],
     },
     ActionSpec {
@@ -632,7 +632,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::FolderTree,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::named(NamedKey::Function(7))],
     },
     ActionSpec {
@@ -642,7 +642,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Zap,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[],
     },
     ActionSpec {
@@ -652,7 +652,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Pin,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[],
     },
     ActionSpec {
@@ -662,7 +662,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Terminal,
         group: G::Panels,
         scope: ShortcutScope::Everywhere,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl('`'), KeyPress::named(NamedKey::Function(4))],
     },
     ActionSpec {
@@ -672,7 +672,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::SquareTerminal,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[shift_named(NamedKey::Function(4))],
     },
     ActionSpec {
@@ -682,7 +682,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::PanelLeft,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::named(NamedKey::Function(9))],
     },
     ActionSpec {
@@ -692,7 +692,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Settings,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl(',')],
     },
     ActionSpec {
@@ -702,13 +702,13 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Keyboard,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[
             KeyPress::named(NamedKey::Function(1)),
             KeyPress::ctrl_shift('/'),
         ],
     },
-    // GNOME 默认把 Alt+Space 给了窗口菜单，KDE 常给 KRunner：系统先拿走时在设置里改键。
+    // 不少桌面把 Alt+Space 给了窗口菜单或启动器：系统先拿走时在设置里改键。
     ActionSpec {
         action: ShortcutAction::OpenSuperBox,
         config_key: "open_super_box",
@@ -716,7 +716,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Command,
         group: G::Panels,
         scope: Browser,
-        context: App,
+        reach: App,
         keys: &[KeyPress::alt_named(NamedKey::Space)],
     },
     ActionSpec {
@@ -726,7 +726,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Plus,
         group: G::Terminal,
         scope: ShortcutScope::Terminal,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl_shift('T')],
     },
     ActionSpec {
@@ -736,7 +736,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::Minus,
         group: G::Terminal,
         scope: ShortcutScope::Terminal,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl_shift('W')],
     },
     ActionSpec {
@@ -746,7 +746,7 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         icon: I::TextSearch,
         group: G::Terminal,
         scope: ShortcutScope::Terminal,
-        context: App,
+        reach: App,
         keys: &[KeyPress::ctrl_shift('F')],
     },
 ];

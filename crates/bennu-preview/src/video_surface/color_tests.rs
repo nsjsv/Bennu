@@ -5,7 +5,7 @@ fn close(actual: f32, expected: f32, tolerance: f32) -> bool {
 }
 
 fn sdr(matrix: YuvMatrix) -> ColorParams {
-    ColorParams::new(
+    color_params(
         VideoColor {
             matrix,
             transfer: VideoTransfer::Sdr,
@@ -38,7 +38,7 @@ fn bt601_uses_its_own_coefficients() {
 
 #[test]
 fn ten_bit_samples_in_sixteen_bit_containers_match_eight_bit_codes() {
-    let params = ColorParams::new(
+    let params = color_params(
         VideoColor {
             matrix: YuvMatrix::Bt709,
             transfer: VideoTransfer::Sdr,
@@ -67,25 +67,31 @@ fn pq_curve_round_trips_known_points() {
 #[test]
 fn highlight_compression_keeps_shadows_and_caps_the_peak() {
     // 膝点以下原样。
-    assert!(close(compressed_nits(10.0), 10.0, 0.05));
-    assert!(close(compressed_nits(50.0), 50.0, 0.2));
-    // 母带峰值压到普通视频的白，更亮的也不超过。
+    assert!(close(compressed_nits(10.0, 1000.0), 10.0, 0.05));
+    assert!(close(compressed_nits(50.0, 1000.0), 50.0, 0.2));
+    // 片源的峰值压到普通视频的白，更亮的也不超过。
+    for peak in [400.0, 1000.0, 4000.0] {
+        assert!(close(compressed_nits(peak, peak), SDR_WHITE_NITS, 0.5));
+        assert!(compressed_nits(10_000.0, peak) <= SDR_WHITE_NITS + 0.5);
+    }
+    // 单调；峰值越高，同样亮的压得越狠（留地方给更亮的）。
+    assert!(compressed_nits(300.0, 1000.0) < compressed_nits(600.0, 1000.0));
+    assert!(compressed_nits(600.0, 4000.0) < compressed_nits(600.0, 1000.0));
+    // 比普通视频的白还暗的片源没有高光可压。
+    assert!(close(compressed_nits(100.0, 100.0), 100.0, 0.1));
     assert!(close(
-        compressed_nits(HDR_SOURCE_PEAK_NITS),
+        compressed_nits(SDR_WHITE_NITS, SDR_WHITE_NITS),
         SDR_WHITE_NITS,
-        0.5
+        0.1
     ));
-    assert!(compressed_nits(4000.0) <= SDR_WHITE_NITS + 0.5);
-    // 单调。
-    assert!(compressed_nits(300.0) < compressed_nits(600.0));
 }
 
 #[test]
 fn hdr_white_lands_on_display_white_without_clipping_midtones() {
-    let pq = ColorParams::new(
+    let pq = color_params(
         VideoColor {
             matrix: YuvMatrix::Bt2020,
-            transfer: VideoTransfer::Pq,
+            transfer: VideoTransfer::Pq { peak_nits: 1000 },
             primaries: VideoPrimaries::Bt2020,
         },
         SampleDepth::Sixteen,

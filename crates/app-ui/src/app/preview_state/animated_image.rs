@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::app::global_error::GlobalErrorSource;
@@ -29,6 +29,6 @@ impl FileBrowser {
         ) {
             self.retract_global_error(GlobalErrorSource::Preview);
         }
-        command.map(Message::Preview)
+        crate::task::Task::preview(command.map(Message::Preview))
     }
 }

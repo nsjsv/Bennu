@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
+use crate::picture::Picture;
 use file_core::{ImageKind, RasterSource};
-use iced::widget::image as iced_image;
 use sandboxed_decoding::protocol::{DecodeBound, PixelSize, SvgInfo, SvgView};
-use sandboxed_decoding::{DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession};
+use sandboxed_decoding::{
+    DecodeError, DecodedImage, DecoderPool, RgbaPixels, SourceFile, SvgSession,
+};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
@@ -31,7 +33,7 @@ pub struct ImageProbe {
 }
 
 /// 尺寸和是不是动图在解码进程里一次看完。名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
-pub async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeError> {
+pub(crate) async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeError> {
     let pool = DecoderPool::shared();
     let probe = match file_core::media_by_name(&path).image_kind() {
         Some(ImageKind::Vector) => {
@@ -63,8 +65,8 @@ pub async fn probe_image(path: PathBuf) -> Result<ImageProbe, ImageProbeError> {
 #[derive(Debug, Clone)]
 pub enum OriginalImagePreview {
     Raster {
-        raster_handle: iced_image::Handle,
-        placeholder_handle: iced_image::Handle,
+        raster_handle: Picture,
+        placeholder_handle: Picture,
         /// 转正后的原图大小；解出来的像素可能小一些（`pixel_width`）。
         width: u32,
         height: u32,
@@ -73,7 +75,7 @@ pub enum OriginalImagePreview {
     },
     Svg {
         /// 整张按屏幕大小渲染的那张；放大到超过它时再按需渲染看得见的部分（`session`）。
-        base_handle: iced_image::Handle,
+        base_handle: Picture,
         base_pixel_width: u32,
         info: SvgInfo,
         session: SharedSvgSession,
@@ -94,11 +96,11 @@ pub struct PreviewThumbnailStore {
 
 /// `bound`：按屏幕大小解（放大到超过它时再用 `DecodeBound::FULL` 解一次原图）。解码在受限的解码
 /// 进程里；取消时那个进程直接杀掉，不再把没人要的图解完。
-pub async fn load_original_image_preview(
+pub(crate) async fn load_original_image_preview(
     path: PathBuf,
     bound: DecodeBound,
     cancellation: CancellationToken,
-    placeholder_handle: Option<iced_image::Handle>,
+    placeholder_handle: Option<Picture>,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Result<OriginalImagePreview, String> {
     // 三处都先看取消：取消和别的分支同时就绪时，取消了的加载不再往下解码、不报解码错误。
@@ -149,7 +151,7 @@ pub async fn load_original_image_preview(
 fn finish_original_preview(
     path: &Path,
     decoded: DecodedImage,
-    placeholder_handle: Option<iced_image::Handle>,
+    placeholder_handle: Option<Picture>,
     thumbnail: Option<(PreviewThumbnailStore, thumbnails::ThumbnailSourceMetadata)>,
 ) -> OriginalImagePreview {
     let (width, height) = (decoded.width, decoded.height);
@@ -174,11 +176,7 @@ fn finish_original_preview(
     let placeholder_handle = placeholder_handle.unwrap_or_else(|| placeholder(&raster));
     OriginalImagePreview::Raster {
         pixel_width: raster.width(),
-        raster_handle: iced_image::Handle::from_rgba(
-            raster.width(),
-            raster.height(),
-            raster.into_bytes(),
-        ),
+        raster_handle: Picture::from_rgba(raster.width(), raster.height(), raster.into_bytes()),
         placeholder_handle,
         width,
         height,
@@ -186,7 +184,7 @@ fn finish_original_preview(
     }
 }
 
-fn placeholder(raster: &RgbaPixels) -> iced_image::Handle {
+fn placeholder(raster: &RgbaPixels) -> Picture {
     let (width, height) = DecodeBound::within(
         ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
         ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE,
@@ -199,7 +197,7 @@ fn placeholder(raster: &RgbaPixels) -> iced_image::Handle {
     )
     .expect("RgbaPixels always holds width × height × 4 bytes");
     let small = ::image::imageops::thumbnail(&view, width, height);
-    iced_image::Handle::from_rgba(small.width(), small.height(), small.into_raw())
+    Picture::from_rgba(small.width(), small.height(), small.into_raw())
 }
 
 /// SVG 在解码进程里解析一次、留着；先按屏幕大小（`bound`，小图也放大到它）渲染整张。
@@ -207,7 +205,10 @@ async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalIma
     let failed = |error: DecodeError| format!("could not render original SVG {path:?}: {error}");
     let source = SourceFile::open(path)
         .map_err(|error| format!("could not read original image {path:?}: {error}"))?;
-    let mut session = DecoderPool::shared().open_svg(&source).await.map_err(failed)?;
+    let mut session = DecoderPool::shared()
+        .open_svg(&source)
+        .await
+        .map_err(failed)?;
     let info = session.info();
     let (max_width, max_height) = (
         bound.max_width().min(SVG_BASE_MAX_EDGE),
@@ -227,7 +228,7 @@ async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalIma
     let base = session.render(whole, pixels).await.map_err(failed)?;
     Ok(OriginalImagePreview::Svg {
         base_pixel_width: base.width(),
-        base_handle: iced_image::Handle::from_rgba(base.width(), base.height(), base.into_bytes()),
+        base_handle: Picture::from_rgba(base.width(), base.height(), base.into_bytes()),
         info,
         session: SharedSvgSession(Arc::new(tokio::sync::Mutex::new(session))),
     })
@@ -238,13 +239,17 @@ fn original_image_preview_cancelled(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "测试只解自己造的、自己产出的文件"
+)]
 mod tests {
     use std::io::Cursor;
 
     use ::image::ImageDecoder;
 
     use super::*;
+    use crate::picture::pixel_size;
     use ::image::ImageEncoder;
     use tempfile::tempdir;
 
@@ -278,18 +283,8 @@ mod tests {
             panic!("PNG must load as a raster preview");
         };
         assert_eq!((width, height), (3, 2));
-        assert!(matches!(
-            raster_handle,
-            iced_image::Handle::Rgba {
-                width: 3,
-                height: 2,
-                ..
-            }
-        ));
-        assert!(matches!(
-            placeholder_handle,
-            iced_image::Handle::Rgba { .. }
-        ));
+        assert_eq!(pixel_size(&raster_handle), (3, 2));
+        assert_eq!(pixel_size(&placeholder_handle), (3, 2));
     }
 
     /// 原图解出来时顺带存预览档位缩略图：之后只读缓存就能拿到，不用再解一遍。
@@ -338,8 +333,8 @@ mod tests {
         ::image::RgbaImage::from_pixel(3, 2, ::image::Rgba([1, 2, 3, 255]))
             .save_with_format(&path, ::image::ImageFormat::Png)
             .unwrap();
-        let placeholder_handle = iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]);
-        let placeholder_id = placeholder_handle.id();
+        let placeholder_handle = Picture::from_rgba(1, 1, vec![0, 0, 0, 255]);
+        let provided = placeholder_handle.clone();
 
         let preview = load_original_image_preview(
             path,
@@ -357,7 +352,7 @@ mod tests {
             panic!("PNG must load as a raster preview");
         };
 
-        assert_eq!(placeholder_handle.id(), placeholder_id);
+        assert_eq!(placeholder_handle, provided);
     }
 
     #[tokio::test]
@@ -411,7 +406,7 @@ mod tests {
         };
         assert_eq!((info.width, info.height), (7.0, 5.0));
         assert!(info.has_intrinsic_size);
-        assert!(matches!(base_handle, iced_image::Handle::Rgba { .. }));
+        assert!(matches!(base_handle, Picture::Decoded(_)));
 
         let no_size_path = directory.path().join("viewbox-only.svg");
         std::fs::write(
@@ -511,10 +506,7 @@ mod tests {
         };
 
         assert_eq!((width, height), (2, 4));
-        let (placeholder_width, placeholder_height) = match placeholder_handle {
-            iced_image::Handle::Rgba { width, height, .. } => (width, height),
-            _ => panic!("decoded placeholder must be an RGBA handle"),
-        };
+        let (placeholder_width, placeholder_height) = pixel_size(&placeholder_handle);
         assert!(placeholder_height > placeholder_width);
         assert!(placeholder_width <= ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE);
         assert!(placeholder_height <= ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE);
@@ -631,11 +623,8 @@ mod tests {
         };
 
         assert_eq!((width, height), (WIDTH, HEIGHT));
-        assert!(matches!(raster_handle, iced_image::Handle::Rgba { .. }));
-        let (placeholder_width, placeholder_height) = match placeholder_handle {
-            iced_image::Handle::Rgba { width, height, .. } => (width, height),
-            _ => panic!("decoded placeholder must be an RGBA handle"),
-        };
+        assert!(matches!(raster_handle, Picture::Decoded(_)));
+        let (placeholder_width, placeholder_height) = pixel_size(&placeholder_handle);
         assert!(placeholder_width <= ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE);
         assert!(placeholder_height <= ORIGINAL_IMAGE_PLACEHOLDER_MAX_EDGE);
     }

@@ -6,9 +6,9 @@
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
+use crate::task::{PortalTask, Task};
+use bennu_ui_types::window;
 use file_core::{DirectoryEntry, FileKind};
-use iced::window;
-use iced::Task;
 
 use bennu_preview::commands::preview::original_image_preview_command;
 use bennu_preview::document_preview::DocumentPreviewMessage;
@@ -17,13 +17,13 @@ use bennu_preview::engine::{
 };
 use bennu_preview::original_image_preview::PreviewThumbnailStore;
 use bennu_preview::original_image_preview::{ImageProbe, ImageProbeError};
+use bennu_preview::picture::Picture;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use bennu_preview::preview_message::PreviewMessage;
 use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
 
 use crate::picker_session::thumbnails::ThumbnailLoadFailed;
 use crate::picker_session::SessionMessage;
-use crate::preview_scroll::{preview_scroll_id, PreviewScrollRegion};
 use crate::thumbnail_dispatch::spawn_thumbnail_tasks;
 use crate::{Message, PickerDaemon};
 
@@ -64,7 +64,7 @@ pub(crate) fn handle_preview_message(
         other => {
             let host = &mut daemon.preview;
             let task = match host.engine.handle(other) {
-                Ok(task) => task,
+                Ok(task) => Task::preview(task),
                 Err(host_message) => host.route_engine_fallback(*host_message),
             };
             task.map(Message::Preview)
@@ -90,17 +90,10 @@ pub(crate) fn handle_window_resized(
     }
     let preview_size = daemon.preview.engine.preview_size;
     Task::batch([
-        daemon
-            .preview
-            .engine
-            .resize_document_preview(preview_scroll_id(PreviewScrollRegion::Document))
-            .map(Message::Preview),
+        Task::preview(daemon.preview.engine.resize_document_preview()).map(Message::Preview),
         refresh_preview_thumbnail_after_resize(daemon),
         // 放大的图要的像素跟着窗口大小变：超大图补读露出来的块，其余按需解原图。
-        daemon
-            .preview
-            .engine
-            .preview_surface_resized(preview_size)
+        Task::preview(daemon.preview.engine.preview_surface_resized(preview_size))
             .map(Message::Preview),
     ])
 }
@@ -192,9 +185,7 @@ impl PreviewHost {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                return host
-                    .engine
-                    .start_animated_image_preview(path)
+                return Task::preview(host.engine.start_animated_image_preview(path))
                     .map(Message::Preview);
             }
             Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
@@ -207,9 +198,7 @@ impl PreviewHost {
                     .map(Message::Preview)
             }
             Err(ImageProbeError::FfmpegMissing) => {
-                return host
-                    .engine
-                    .show_image_tool_required(path)
+                return Task::preview(host.engine.show_image_tool_required(path))
                     .map(Message::Preview)
             }
             Err(ImageProbeError::Failed(error)) => {
@@ -218,10 +207,9 @@ impl PreviewHost {
                     .map(Message::Preview)
             }
         };
-        let window_command = host
-            .engine
-            .fit_image_preview_window(Some((width, height)))
-            .map(Message::Preview);
+        let window_command =
+            Task::preview(host.engine.fit_image_preview_window(Some((width, height))))
+                .map(Message::Preview);
         let cancellation = host
             .engine
             .original_image_preview_cancel
@@ -231,16 +219,15 @@ impl PreviewHost {
         let preview_edge =
             preview_thumbnail_edge_for_size(image_preview_size_from_dimensions(width, height));
         let original_command =
-            |placeholder: Option<iced::widget::image::Handle>,
-             thumbnail: Option<PreviewThumbnailStore>| {
-                original_image_preview_command(
+            |placeholder: Option<Picture>, thumbnail: Option<PreviewThumbnailStore>| {
+                Task::preview(original_image_preview_command(
                     path.clone(),
                     generation,
                     bound,
                     placeholder,
                     cancellation.clone(),
                     thumbnail,
-                )
+                ))
                 .map(Message::Preview)
             };
 
@@ -272,7 +259,7 @@ impl PreviewHost {
             daemon
                 .preview
                 .set_thumbnail_display(path.clone(), &ready, ready_edge);
-            let placeholder = Some(ready.image_handle());
+            let placeholder = Some(Picture::Thumbnail(ready.image_handle()));
             if preview_edge > ready_edge.saturating_add(PREVIEW_RESIZE_EXTRA_PIXELS) {
                 // 已有缩略图明显小于预览档位：缓存里有预览档位的就拿来升级展示。
                 session.enqueue_preview_thumbnail_request(request);
@@ -320,7 +307,7 @@ impl PreviewHost {
             PreviewMessage::FileSizeMeasured(measured) => {
                 match self.engine.accept_file_size(measured) {
                     None => Task::none(),
-                    Some(SizeCheck::TooLarge(task)) => task,
+                    Some(SizeCheck::TooLarge(task)) => Task::preview(task),
                     Some(SizeCheck::Fits {
                         path,
                         classification,
@@ -333,19 +320,20 @@ impl PreviewHost {
                     outcome,
                     self.preferences.directory_expand_levels,
                 );
+                let task = Task::preview(task);
                 // 预览窗一打开键盘就归预览内容（文本的全选、复制、搜索，音视频的回车、方向键
                 // 都不用先点一下）。
                 // 本地音频一打开就算波形；网络位置上的要读完整个文件，等用户点「生成波形」。
                 let waveform = if self.preview_on_network {
                     Task::none()
                 } else {
-                    self.engine.request_audio_waveform()
+                    Task::preview(self.engine.request_audio_waveform())
                 };
                 let task = Task::batch([task, waveform]);
                 if self.engine.preview_takes_keyboard() {
                     return Task::batch([
                         task,
-                        bennu_preview::text_preview_viewer::focus_preview_keyboard(),
+                        Task::preview(bennu_preview::text_preview_viewer::focus_preview_keyboard()),
                     ]);
                 }
                 task
@@ -353,29 +341,28 @@ impl PreviewHost {
             PreviewMessage::ImagePreviewDimensionsLoaded(..) => {
                 unreachable!("尺寸探测回流在 handle_preview_message 入口拦截")
             }
-            PreviewMessage::OriginalImagePreviewLoaded(path, generation, outcome) => self
-                .engine
-                .accept_original_image_preview(path, generation, outcome),
-            PreviewMessage::ZoomTiles(message) => self.engine.update_zoom_tiles(message),
-            PreviewMessage::AnimatedImagePreviewLoaded(path, generation, outcome) => {
+            PreviewMessage::OriginalImagePreviewLoaded(path, generation, outcome) => Task::preview(
+                self.engine
+                    .accept_original_image_preview(path, generation, outcome),
+            ),
+            PreviewMessage::ZoomTiles(message) => {
+                Task::preview(self.engine.update_zoom_tiles(message))
+            }
+            PreviewMessage::AnimatedImagePreviewLoaded(path, generation, outcome) => Task::preview(
                 self.engine
                     .accept_animated_image_preview_loaded(path, generation, outcome)
-                    .1
-            }
-            // SQLite 表格列宽拖拽起点：横坐标来自宿主指针簿记（主软件
-            // cursor_position.x 的预览对应物；引擎不持有宿主输入）。
-            PreviewMessage::SqliteTablesResizeStarted => {
-                match self.preview_window_pointer.get().map(|point| point.x) {
-                    Some(x) => self.engine.start_sqlite_tables_resize_drag(x),
-                    None => Task::none(),
-                }
-            }
+                    .1,
+            ),
             PreviewMessage::DocumentPreview(inner) => self.route_document_preview_message(inner),
             // 图片缩放/平移/重置：面板事件直达引擎（主软件
             // update_preview_image_viewport 的转发）。
-            PreviewMessage::PreviewImageViewport(surface, viewport_message) => self
-                .engine
-                .update_preview_image_viewport(surface, viewport_message, self.engine.preview_size),
+            PreviewMessage::PreviewImageViewport(surface, viewport_message) => {
+                Task::preview(self.engine.update_preview_image_viewport(
+                    surface,
+                    viewport_message,
+                    self.engine.preview_size,
+                ))
+            }
             // 解码失败重试：重新走分类分发（主软件 retry_image_preview）。
             PreviewMessage::RetryImagePreview(path) => {
                 self.open_preview_for_resolved_path(path, FileKind::File)
@@ -425,14 +412,13 @@ impl PreviewHost {
                 // 独立窗口会话的排版视口 = 当前预览窗尺寸（主软件
                 // preview_surface_viewport 的 StandaloneWindow 分支）。
                 let layout_size = self.engine.preview_size;
-                self.engine.accept_document_preview_prepared(
-                    outcome,
-                    layout_size,
-                    preview_scroll_id(PreviewScrollRegion::Document),
+                Task::preview(
+                    self.engine
+                        .accept_document_preview_prepared(outcome, layout_size),
                 )
             }
             DocumentPreviewMessage::PageRendered(outcome) => {
-                self.engine.accept_document_page_rendered(outcome)
+                Task::preview(self.engine.accept_document_page_rendered(outcome))
             }
             // 文档滚动偏移归档到渲染代（None = 过期/非法丢弃）。
             DocumentPreviewMessage::Scrolled {
@@ -448,24 +434,27 @@ impl PreviewHost {
                 viewport_height,
                 content_height,
             ) {
-                Some(command) => command,
+                Some(command) => Task::preview(command),
                 None => Task::none(),
             },
-            DocumentPreviewMessage::Zoomed(zoom) => self
-                .engine
-                .zoom_document_preview(zoom, preview_scroll_id(PreviewScrollRegion::Document)),
-            DocumentPreviewMessage::PageTurned(turn) => self
-                .engine
-                .turn_document_page(turn, preview_scroll_id(PreviewScrollRegion::Document)),
-            DocumentPreviewMessage::PageNumberEdited(draft) => {
-                self.engine.edit_document_page_number(draft)
+            DocumentPreviewMessage::Zoomed(zoom) => {
+                Task::preview(self.engine.zoom_document_preview(zoom))
             }
-            DocumentPreviewMessage::PageNumberSubmitted => self
-                .engine
-                .submit_document_page_number(preview_scroll_id(PreviewScrollRegion::Document)),
-            DocumentPreviewMessage::Text(message) => self
-                .engine
-                .handle_document_text(message, preview_scroll_id(PreviewScrollRegion::Document)),
+            DocumentPreviewMessage::PageTurned(turn) => {
+                Task::preview(self.engine.turn_document_page(turn))
+            }
+            DocumentPreviewMessage::PageNumberEdited(draft) => {
+                Task::preview(self.engine.edit_document_page_number(draft))
+            }
+            DocumentPreviewMessage::PageNumberSubmitted => {
+                Task::preview(self.engine.submit_document_page_number())
+            }
+            DocumentPreviewMessage::PageNumberAbandoned => {
+                Task::preview(self.engine.abandon_document_page_number())
+            }
+            DocumentPreviewMessage::Text(message) => {
+                Task::preview(self.engine.handle_document_text(message))
+            }
         }
     }
 
@@ -487,7 +476,7 @@ impl PreviewHost {
         self.engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
             ImagePreviewContent::Thumbnail {
                 path,
-                handle: ready.image_handle(),
+                handle: Picture::Thumbnail(ready.image_handle()),
                 width: ready.width,
                 height: ready.height,
                 max_edge,

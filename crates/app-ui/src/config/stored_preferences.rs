@@ -168,6 +168,9 @@ pub(crate) struct StoredUserPreferences {
     /// 带侧栏的窗口里侧栏的样子：`embedded`（贴边平铺）/ `floating`（圆角卡片）。
     #[serde(default = "default_sidebar_style")]
     pub sidebar_style: String,
+    /// 窗口底看得见后面百分之几，0 不透明。
+    #[serde(default = "default_window_transparency")]
+    pub window_transparency: u8,
     #[serde(default = "default_sidebar_visible")]
     pub sidebar_visible: bool,
     #[serde(default)]
@@ -209,6 +212,9 @@ pub(crate) struct StoredUserPreferences {
     /// 那张表,旧版本 Bennu 读回来照样是信任设备(新增字段它会忽略)。
     #[serde(default)]
     pub transfer_trusted_devices: Vec<StoredFavoriteTransferDevice>,
+    /// 用户对照过、确认是那台的设备。
+    #[serde(default)]
+    pub transfer_verified_devices: Vec<StoredVerifiedTransferDevice>,
     /// 接收文件开关;缺省 = 开,旧数据升级后行为不变。
     #[serde(default = "default_transfer_receive_enabled")]
     pub transfer_receive_enabled: bool,
@@ -224,6 +230,9 @@ pub(crate) struct StoredUserPreferences {
     /// 转换对话框记住的设置;None = 旧数据或从没转换过。
     #[serde(default)]
     pub convert_defaults: Option<super::convert_defaults::StoredConvertDefaults>,
+    /// 转换对话框里用户存的预设。
+    #[serde(default)]
+    pub convert_presets: Vec<super::convert_defaults::StoredConvertPreset>,
     /// 超级输入框执行过的输入，带模式前缀，最新的在前。
     #[serde(default)]
     pub super_box_history: Vec<String>,
@@ -236,6 +245,12 @@ pub(crate) struct StoredUserPreferences {
     /// 智能文件夹：存下的 `f:` 写法（词和筛选），侧栏里点开就是这样一次搜索。
     #[serde(default)]
     pub smart_folders: Vec<String>,
+    /// 侧栏里各组、组里各项的先后；拖着换过的才记，收藏、智能文件夹的先后就是上面那两串的。
+    #[serde(default)]
+    pub sidebar_order: bennu_sidebar::SidebarOrder,
+    /// 侧栏 LocalSend 下面的设备收着；缺省（旧版本数据）= 展开。
+    #[serde(default)]
+    pub sidebar_local_send_folded: bool,
     /// 双击文件区空白处执行什么（`none`、内置命令或动作的存储名）；None = 旧版本数据。
     #[serde(default)]
     pub blank_double_click: Option<String>,
@@ -258,6 +273,15 @@ pub(crate) struct StoredFavoriteTransferDevice {
     /// ISO 8601 字符串;仅展示用途,解析失败不参与逻辑。
     #[serde(default)]
     pub added_at: String,
+    /// 侧栏里不列它；缺省(旧数据)= 列着。
+    #[serde(default)]
+    pub hidden_in_sidebar: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredVerifiedTransferDevice {
+    pub fingerprint: String,
+    pub alias: String,
 }
 
 /// 最近一次搜索的范围；目录用 StoredPath 保留非 UTF-8 路径字节。
@@ -336,6 +360,7 @@ impl Default for StoredUserPreferences {
             file_grouping: None,
             window_controls: default_stored_window_controls(),
             sidebar_style: default_sidebar_style(),
+            window_transparency: default_window_transparency(),
             sidebar_visible: default_sidebar_visible(),
             search_history: Vec::new(),
             last_search_scope: None,
@@ -350,15 +375,19 @@ impl Default for StoredUserPreferences {
             transfer_download_dir: None,
             transfer_device_alias: None,
             transfer_trusted_devices: Vec::new(),
+            transfer_verified_devices: Vec::new(),
             transfer_receive_enabled: default_transfer_receive_enabled(),
             transfer_port: default_transfer_port(),
             transfer_accept_mode: default_transfer_accept_mode(),
             transfer_receive_pin: None,
             convert_defaults: None,
+            convert_presets: Vec::new(),
             super_box_history: Vec::new(),
             super_box_mode: None,
             super_box_found_in_columns: None,
             smart_folders: Vec::new(),
+            sidebar_order: Default::default(),
+            sidebar_local_send_folded: false,
             blank_double_click: None,
         }
     }
@@ -465,6 +494,10 @@ fn default_visible_column_count() -> u32 {
 
 fn default_sidebar_style() -> String {
     "embedded".to_owned()
+}
+
+fn default_window_transparency() -> u8 {
+    bennu_theme::window_controls::WindowTransparency::default().percent()
 }
 
 fn default_sidebar_visible() -> bool {

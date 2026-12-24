@@ -1,15 +1,11 @@
-//! 预览子系统自有消息类型：两个宿主（app-ui / portal-backend）的顶层
-//! Message 体系不同，共享状态机与命令层必须以本枚举为输出契约，宿主经
-//! `Task::map` 包进各自 Message（iced 官方组合手段，见任务 design.md
-//! 「PreviewMessage 独立枚举」）。只放两个宿主可能共有的预览消息；仅 app-ui
-//! 设置窗口/停靠面板发出的输入域消息直接定义在 app-ui 的 Message 上。
+//! 预览的消息：两个宿主各包进自己的消息里。只有一个宿主发的不放这里。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::image;
-use iced::window;
+use crate::picture::Picture;
+use bennu_ui_types::window;
 
 use crate::animated_image_preview::{AnimatedImageFrame, AnimatedImagePreview};
 use crate::audio_preview::{AudioLyrics, AudioPreviewRuntime, AudioWaveform};
@@ -58,10 +54,6 @@ pub enum PreviewMessage {
     RenderedPreviewModeSelected(RenderedPreviewMode),
     /// 用户为当前文本预览指定编码；只对这次预览有效。
     TextPreviewEncodingSelected(&'static encoding_rs::Encoding),
-    /// 状态栏的编码按钮：开或关编码菜单。
-    TextEncodingMenuToggled,
-    /// 在编码菜单外面按了鼠标：收起菜单。
-    TextEncodingMenuDismissed,
     ImagePreviewDimensionsLoaded(PathBuf, u64, Result<ImageProbe, ImageProbeError>),
     /// ←/→：换到当前列表里的上一张/下一张图片（列表归宿主）。
     ImageStepRequested(ImageStep),
@@ -85,12 +77,12 @@ pub enum PreviewMessage {
     AudioPreviewSeekCommitted,
     /// ffprobe 只能估时长时，后台量出的准确时长。
     AudioPreviewDurationMeasured(PathBuf, Duration),
-    AudioPreviewCoverLoaded(PathBuf, image::Handle),
+    AudioPreviewCoverLoaded(PathBuf, Picture),
     /// 「生成波形」按钮（网络挂载上的文件默认不算）。
     AudioWaveformRequested,
     AudioWaveformComputed(PathBuf, Result<Arc<AudioWaveform>, String>),
     AudioTimelineViewSelected(AudioTimelineView),
-    AudioSpectrogramComputed(PathBuf, Result<image::Handle, String>),
+    AudioSpectrogramComputed(PathBuf, Result<Picture, String>),
     AudioLyricsLoaded(PathBuf, Arc<AudioLyrics>),
     /// 在带时间轴的歌词上滚滚轮：正数往后翻。
     AudioLyricsBrowsed(i32),
@@ -106,13 +98,11 @@ pub enum PreviewMessage {
     VideoPreviewPlaybackToggled,
     VideoPreviewAudioStarted(PathBuf, u64, Result<AudioPreviewRuntime, String>),
     /// 屏幕多大（物理像素）；量不到是 None。量好才定出帧大小、开始解码。
-    VideoPreviewDisplayMeasured(PathBuf, Option<iced::Size<u32>>),
+    VideoPreviewDisplayMeasured(PathBuf, Option<bennu_ui_types::Size<u32>>),
     VideoPreviewSeekRequested(f32),
     VideoPreviewSeekCommitted,
     /// 音频、视频共用的音量（0.0–1.0）；交给宿主记住后再由 `set_media_volume` 生效。
     MediaVolumeChanged(f32),
-    /// 倍速按钮：开关当前音频或视频的倍速菜单。
-    MediaSpeedMenuToggled,
     /// 倍速菜单里选了一档。倍速只在这次运行里有效，引擎自己管，不交宿主。
     MediaSpeedSelected(crate::preview_config::PlaybackSpeed),
     /// 预览区聚焦时的播放快捷键，引擎分给当前的音频或视频。
@@ -125,8 +115,7 @@ pub enum PreviewMessage {
     /// 指针第一次指到视频进度条上：开始做进度条缩略图（做过的不再做）。
     VideoStoryboardWanted,
     /// 进度条缩略图做好一格：哪个视频、第几格。
-    VideoStoryboardCellLoaded(PathBuf, u32, iced::widget::image::Handle),
-    VideoPreviewMenuToggled(crate::preview::VideoMenu),
+    VideoStoryboardCellLoaded(PathBuf, u32, crate::picture::Picture),
     /// 字幕菜单里选了第几条（`VideoPreviewDetails::subtitles`），None 是关掉。
     VideoPreviewSubtitleSelected(Option<usize>),
     VideoPreviewSubtitleReady(
@@ -140,23 +129,16 @@ pub enum PreviewMessage {
     VideoFullscreenToggled,
     /// 信息按钮、I 键。
     VideoPreviewInfoToggled,
-    /// 全屏时「鼠标多久没动」的计时到了。
-    VideoFullscreenIdleElapsed,
     /// 在画面上按了一下；单击还是双击由引擎等一会儿再定。
     VideoPreviewSurfacePressed,
     VideoPreviewClickSettled(u64),
     VideoPreviewFinished(PathBuf, u64),
     VideoPreviewFailed(PathBuf, u64, String),
     PreviewTreeDirectoryToggled(usize),
-    /// 文件夹、压缩包树滚到哪了：只排看得见的行。
-    PreviewTreeScrolled(crate::preview::TreeViewport),
-    PreviewTreeAnimationTick,
-    SqliteTablesResizeStarted,
     PreviewWindowPinToggled,
     /// 引擎呈现（开启或复用）预览窗口时随任务发出：宿主的焦点簿记
     /// （focused_window）不归引擎所有，由宿主认领。
     PreviewWindowPresented(window::Id),
-    PreviewWindowInitialControlsElapsed(u64),
     /// 等尺寸才开的独立窗口（图片、视频）到点了：还在加载就先按默认大小开。
     PreviewWindowDeadlineReached(PathBuf, crate::preview::PreviewWindowProfile),
 }
@@ -180,6 +162,4 @@ pub enum MediaKeyCommand {
     NormalSpeed,
     /// F：视频进出全屏（音频没有全屏，不处理）。
     ToggleFullscreen,
-    /// I：视频信息层开关（音频不处理）。
-    ToggleInfo,
 }

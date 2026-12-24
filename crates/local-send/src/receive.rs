@@ -37,8 +37,9 @@ pub use report::{ReceiveReport, ReceivedFile, ReceivedOutcome};
 pub(crate) use sessions::{CancelQuery, ReceiveSessions, SessionEvents, UploadQuery};
 pub(crate) use tls::server_config;
 
-/// 未信任设备 prepare-upload 挂起等待用户确认的超时（design：30s 后 403）。
-pub(crate) const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
+/// 不是收藏的设备 prepare-upload 挂起等用户确认多久，过了回 403。人不在窗口前时从通知里答，还可能要拿两台设备对照
+/// 四行字：三十秒不够。
+pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// 一条收到的文字还在排队或还弹着：事件、界面的队列各拿一份，界面关掉这条就丢掉它的那份。没有别人
 /// 拿着时陌生设备的文字才收（`ReceiveState::claim_text`）；按份数算，关一条不会把后面排着的也算成关了。
@@ -63,6 +64,13 @@ async fn deliver_terminal(events: &mpsc::Sender<ServiceEvent>, event: ServiceEve
     .expect("终态交付任务不由请求取消");
 }
 
+/// 新来的请求收不收；已经放行的会话不受影响。
+enum NewRequests {
+    /// 不是收藏的设备的挂起确认：session_id → 决策回写端。
+    Taken(HashMap<String, oneshot::Sender<bool>>),
+    Refused,
+}
+
 /// receive 服务共享状态。
 pub(crate) struct ReceiveState {
     own_device: DeviceInfo,
@@ -72,8 +80,7 @@ pub(crate) struct ReceiveState {
     pin_failures: Mutex<HashMap<IpAddr, u32>>,
     /// 收藏设备算信任；app-ui 改收藏时立刻换掉快照。
     favorites: watch::Receiver<Vec<Favorite>>,
-    /// 不是收藏的设备的挂起确认：session_id → 决策回写端。
-    pending: SyncMutex<HashMap<String, oneshot::Sender<bool>>>,
+    new_requests: SyncMutex<NewRequests>,
     text_lease: SyncMutex<TextLease>,
     /// 放行之后的会话：发送方按握手证书指纹认。
     pub(crate) sessions: ReceiveSessions,
@@ -99,7 +106,7 @@ impl ReceiveState {
             pin: receiver.pin,
             pin_failures: Mutex::new(HashMap::new()),
             favorites,
-            pending: SyncMutex::default(),
+            new_requests: SyncMutex::new(NewRequests::Taken(HashMap::new())),
             text_lease: SyncMutex::default(),
             sessions: ReceiveSessions::new(
                 receiver.download_dir,
@@ -114,10 +121,24 @@ impl ReceiveState {
 
     /// UI 确认回写：accept=true 放行挂起的 prepare-upload；返回 false 表示会话已不存在。
     pub(crate) fn resolve_pending(&self, session_id: &str, accept: bool) -> bool {
-        self.pending
-            .lock()
-            .remove(session_id)
-            .is_some_and(|sender| sender.send(accept).is_ok())
+        match &mut *self.new_requests.lock() {
+            NewRequests::Taken(pending) => pending
+                .remove(session_id)
+                .is_some_and(|sender| sender.send(accept).is_ok()),
+            NewRequests::Refused => false,
+        }
+    }
+
+    /// 从现在起不收新的，还在等确认的也按拒绝答；正在传的照常传完。
+    pub(crate) fn refuse_new_requests(&self) {
+        *self.new_requests.lock() = NewRequests::Refused;
+    }
+
+    pub(crate) fn take_new_requests(&self) {
+        let mut new_requests = self.new_requests.lock();
+        if matches!(*new_requests, NewRequests::Refused) {
+            *new_requests = NewRequests::Taken(HashMap::new());
+        }
     }
 
     /// 不用确认就收：按接收确认档位。
@@ -239,6 +260,9 @@ async fn prepare_upload(
     Query(query): Query<PinQuery>,
     Json(mut request): Json<PrepareUploadRequest>,
 ) -> impl IntoResponse {
+    if matches!(*state.new_requests.lock(), NewRequests::Refused) {
+        return (StatusCode::FORBIDDEN, Json(None));
+    }
     if let Err(status) = state
         .check_pin(peer.address.ip(), query.pin.as_deref())
         .await
@@ -299,7 +323,9 @@ struct PendingRequest<'a, 'id> {
 impl Drop for PendingRequest<'_, '_> {
     fn drop(&mut self) {
         if let Some(permit) = self.decision.take() {
-            self.state.pending.lock().remove(self.session_id);
+            if let NewRequests::Taken(pending) = &mut *self.state.new_requests.lock() {
+                pending.remove(self.session_id);
+            }
             permit.send(ServiceEvent::RequestRejected {
                 session_id: self.session_id.to_owned(),
             });
@@ -326,7 +352,10 @@ async fn request_acceptance<'a>(
         .map_err(|_| StatusCode::FORBIDDEN)?
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let (answer, decision) = oneshot::channel();
-    state.pending.lock().insert(session_id.to_owned(), answer);
+    match &mut *state.new_requests.lock() {
+        NewRequests::Taken(pending) => pending.insert(session_id.to_owned(), answer),
+        NewRequests::Refused => return Err(StatusCode::FORBIDDEN),
+    };
     let mut pending = PendingRequest {
         state,
         session_id,

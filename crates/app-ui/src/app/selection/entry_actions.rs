@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::entry_name_with_suffix;
-use iced::Task;
 
 use super::super::FileBrowser;
+use super::write_clipboard_text;
 use crate::model::{BrowserLocation, Message};
 use file_operations::{QueuedFileOperation, SymbolicLinkCreation};
 
@@ -13,23 +14,21 @@ impl FileBrowser {
     /// 「复制路径」:把选中路径按可见顺序拼成多行纯文本写入桌面剪贴板,
     /// 无 file:// 前缀,终端直接可粘。
     pub(in crate::app) fn copy_selected_path_text(&mut self) -> Task<Message> {
-        self.context_menu = None;
         let paths = self.active_file_selection();
         self.copy_paths_text(&paths)
     }
 
     /// 动作里的"复制路径"也用这一条。
     pub(in crate::app) fn copy_paths_text(&mut self, paths: &[PathBuf]) -> Task<Message> {
-        if !paths.is_empty() {
-            self.write_clipboard_text(copied_paths_text(paths));
+        if paths.is_empty() {
+            return Task::none();
         }
-        Task::none()
+        write_clipboard_text(copied_paths_text(paths))
     }
 
     /// 「创建符号链接」:链接建在各自源父目录,名字按共享命名规则起名,
     /// 目标一律绝对路径;gvfs 等远程挂载路径由菜单 gating 拦下。
     pub(in crate::app) fn create_symlinks_for_selection(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }

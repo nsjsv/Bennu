@@ -21,7 +21,7 @@ const GRAPHEME_CONTEXT_BYTES: u64 = 64;
 pub(crate) const MULTI_BYTE_RESYNC_BYTES: u64 = 4 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextDecoding {
+pub(crate) struct TextDecoding {
     encoding: &'static Encoding,
     data_start: u64,
 }
@@ -82,19 +82,19 @@ impl LegacyMultiByte {
 }
 
 impl TextDecoding {
-    pub fn new(encoding: &'static Encoding, data_start: u64) -> Self {
+    pub(crate) fn new(encoding: &'static Encoding, data_start: u64) -> Self {
         Self {
             encoding,
             data_start,
         }
     }
 
-    pub fn encoding(self) -> &'static Encoding {
+    pub(crate) fn encoding(self) -> &'static Encoding {
         self.encoding
     }
 
     /// 正文第一个字节（BOM 之后）。
-    pub fn data_start(self) -> u64 {
+    pub(crate) fn data_start(self) -> u64 {
         self.data_start
     }
 

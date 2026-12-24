@@ -22,7 +22,7 @@ pub struct LyricLine {
 
 impl AudioLyrics {
     /// 播到 `position` 时该高亮的那句：开始时间不晚于它的最后一句；第一句之前没有。
-    pub fn current_line(&self, position: Duration) -> Option<usize> {
+    pub(crate) fn current_line(&self, position: Duration) -> Option<usize> {
         let AudioLyrics::Synced(lines) = self else {
             return None;
         };
@@ -32,7 +32,7 @@ impl AudioLyrics {
     }
 }
 
-pub async fn load_audio_lyrics(path: PathBuf, embedded: Option<String>) -> Option<AudioLyrics> {
+pub(crate) async fn load_audio_lyrics(path: PathBuf, embedded: Option<String>) -> Option<AudioLyrics> {
     tokio::task::spawn_blocking(move || {
         sidecar_lyrics(&path).or_else(|| embedded.as_deref().and_then(parse_lyrics))
     })
@@ -63,7 +63,7 @@ fn decode_text(bytes: &[u8]) -> Option<String> {
 
 /// LRC：行首一个或多个 `[mm:ss.xx]`（同一句出现多次就写多个），`[offset:±毫秒]` 整体挪动，
 /// `[ar:…]` 之类的信息标签忽略，句中逐字时间 `<mm:ss.xx>` 去掉。一个时间标签都没有就是纯文本歌词。
-pub fn parse_lyrics(text: &str) -> Option<AudioLyrics> {
+pub(crate) fn parse_lyrics(text: &str) -> Option<AudioLyrics> {
     let mut offset_millis: i64 = 0;
     let mut synced = Vec::new();
     let mut plain = Vec::new();

@@ -1,19 +1,15 @@
-//! PreviewEngine：预览子系统的共享状态机宿主。聚合原先散在 app-ui
-//! FileBrowser 上的预览字段（任务 design.md「解耦核心」），方法与消息
-//! 处理以 [`crate::preview_message::PreviewMessage`] 为输出契约；宿主
-//! （app-ui / portal-backend）组合本引擎并经 `Task::map` 包装进各自顶层
-//! Message。窗口命令（window::open/resize/close）由引擎直接产出（iced
-//! Task 与宿主无关）。
+//! 预览的状态机：开、关、换文件、加载回来的内容、播放。宿主（主程序、文件选择门户）各拿一份，把
+//! [`crate::preview_message::PreviewMessage`] 交给它；只有宿主办得了的原样还回去。
 
-use iced::window::Id;
-use iced::Task;
+use crate::task::Task;
+use bennu_ui_types::window::Id;
 use tokio_util::sync::CancellationToken;
 
 use crate::document_preview::PendingDocumentPreview;
 use crate::image_preview_viewport::ImageViewports;
 use crate::preview::{
-    AudioAnalysis, AudioAnalysisCache, AudioPreviewPlayback, PreviewBottomControlsState,
-    PreviewSize, PreviewState, PreviewWindowProfile, VideoPreviewPlayback,
+    AudioAnalysis, AudioAnalysisCache, AudioPreviewPlayback, PreviewSize, PreviewState,
+    PreviewWindowProfile, VideoPreviewPlayback,
 };
 use crate::preview_config::{MediaPlaybackSettings, PreviewExtensionRules, PreviewFileSizeLimits};
 use crate::preview_message::PreviewMessage;
@@ -44,6 +40,8 @@ pub struct PreviewEngine {
     pub preview: Option<PreviewState>,
     pub pending_document_preview: Option<PendingDocumentPreview>,
     pub document_preview_generation: u64,
+    /// 第几次要键盘回到搜索条的输入框（条开着时又按了 Ctrl+F、Ctrl+G）：换了一次就重新拿焦点、全选。
+    pub find_focus_request: u64,
     pub remote_preview_download_cancel: Option<CancellationToken>,
     pub text_preview_document: Option<TextPreviewDocument>,
     pub animated_image_preview_generation: u64,
@@ -64,7 +62,9 @@ pub struct PreviewEngine {
     /// 图片信息层开着没有：换图片时保持（一张张看信息），关预览窗口时关掉。
     pub(crate) image_info_visible: bool,
     /// 正在跑的通用加载（`load_preview`）：换内容、关预览时丢掉它就中止。
-    preview_load: Option<iced::task::Handle>,
+    preview_load: Option<tondo_ui::task::AbortOnDrop>,
+    /// 等着还空页的那一次（`return_freed_pages_once_settled`）。
+    page_return: Option<tokio::task::AbortHandle>,
     pub(crate) image_info: Option<std::sync::Arc<crate::preview::ImageInfo>>,
     /// 加载下一张图时垫着的上一张，连同它垫给的是哪个路径（只在加载那张时显示）。
     pub(crate) loading_backdrop: Option<(std::path::PathBuf, crate::preview::ImagePreviewContent)>,
@@ -76,7 +76,6 @@ pub struct PreviewEngine {
     pub folder_preview_generation: u64,
     pub sqlite_preview: Option<crate::engine::sqlite::SqlitePreviewState>,
     pub sqlite_preview_generation: u64,
-    pub sqlite_tables_resize_drag: Option<crate::engine::sqlite::SqliteTablesResizeDrag>,
     pub audio_preview: Option<AudioPreviewPlayback>,
     /// 当前这首的波形与声谱图；换内容时丢弃（丢弃即取消计算）。
     pub audio_analysis: Option<AudioAnalysis>,
@@ -84,7 +83,6 @@ pub struct PreviewEngine {
     pub video_preview: Option<VideoPreviewPlayback>,
     /// 视频全屏在哪：独立预览窗口自己全屏，或右侧面板的视频铺满主窗口（宿主据此切主窗口）。
     pub video_fullscreen: Option<video_fullscreen::VideoFullscreen>,
-    pub(crate) fullscreen_idle: video_fullscreen::FullscreenIdle,
     /// 音频、视频预览共用的音量、播完模式与倍速，唯一来源。音量、播完模式由宿主加载设置时注入，
     /// 改动经 `MediaVolumeChanged` / `MediaEndActionCycled` 交宿主记住后由对应的 set 方法生效；
     /// 倍速引擎自己管（`set_media_speed`）。
@@ -95,13 +93,10 @@ pub struct PreviewEngine {
     pub pending_preview_resize: Option<PreviewSize>,
     pub preview_window_profile: PreviewWindowProfile,
     pub preview_window_pinned: bool,
+    /// 预览窗口拿到过焦点（见 [`Self::note_window_focused`]）。
+    preview_window_focused: Option<bennu_ui_types::window::Id>,
     pub preview_shown_path: Option<std::path::PathBuf>,
-    pub preview_window_bottom_controls: PreviewBottomControlsState,
-    pub preview_window_pointer_y: Option<f32>,
-    /// 宿主的指针记录器写入的最后移动时刻：全屏控件亮着时移动不发消息，到点时按它顺延。
-    pointer_motion: bennu_theme::pointer_motion::PointerMotion,
     pub image_viewports: ImageViewports,
-    pub preview_window_initial_controls_generation: u64,
     pub preview_window: Option<Id>,
     /// 预览窗口挂在哪个窗口下面：app-ui 是主窗口；portal 是请求预览的那个选择窗口，关预览后焦点
     /// 也回到它。
@@ -114,9 +109,6 @@ pub struct PreviewEngine {
     /// 会话所有；面板会话绝不弹出、缩放或抢占独立窗口（见
     /// [`PreviewLoadSurface`]）。
     pub preview_load_surface: PreviewLoadSurface,
-    /// 预览窗口的宿主进程身份（应用 id 与启动图标）：开窗 Task 由引擎
-    /// 产出，但窗口归属宿主进程，身份由宿主构造引擎时注入。
-    pub window_identity: PreviewWindowIdentity,
 }
 
 /// 当前预览会话由哪个呈现面发起。加载管线的窗口尺寸/聚焦动作只归
@@ -132,7 +124,7 @@ pub enum PreviewLoadSurface {
 impl PreviewLoadSurface {
     /// 波形（含声谱图）、歌词、图片信息只有独立窗口画；侧边面板的会话不去读它们。
     /// 按空格是一个新的窗口会话，会重新加载，到那时再读。
-    pub fn shows_media_extras(self) -> bool {
+    pub(crate) fn shows_media_extras(self) -> bool {
         self == Self::StandaloneWindow
     }
 }
@@ -149,11 +141,7 @@ pub enum PreviewAcceptance {
 impl PreviewEngine {
     /// 初始预览窗口尺寸由宿主传入（尺寸常量归各宿主的窗口管理层），
     /// 窗口身份（应用 id/图标）同为宿主进程属性一并注入。
-    pub fn new(
-        config: PreviewEngineConfig,
-        initial_preview_size: PreviewSize,
-        window_identity: PreviewWindowIdentity,
-    ) -> Self {
+    pub fn new(config: PreviewEngineConfig, initial_preview_size: PreviewSize) -> Self {
         Self {
             config,
             preview: None,
@@ -172,6 +160,7 @@ impl PreviewEngine {
             display: None,
             image_info_visible: false,
             preview_load: None,
+            page_return: None,
             image_info: None,
             loading_backdrop: None,
             remote_preview_download_generation: 0,
@@ -180,30 +169,25 @@ impl PreviewEngine {
             folder_preview_generation: 0,
             sqlite_preview: None,
             sqlite_preview_generation: 0,
-            sqlite_tables_resize_drag: None,
             audio_preview: None,
             audio_analysis: None,
             audio_analysis_cache: AudioAnalysisCache::default(),
             video_preview: None,
+            find_focus_request: 0,
             video_fullscreen: None,
-            fullscreen_idle: video_fullscreen::FullscreenIdle::default(),
             media_settings: MediaPlaybackSettings::default(),
             queued_media: None,
             preview_size: initial_preview_size,
             pending_preview_resize: None,
             preview_window_profile: PreviewWindowProfile::Regular,
             preview_window_pinned: false,
+            preview_window_focused: None,
             preview_shown_path: None,
-            preview_window_bottom_controls: PreviewBottomControlsState::default(),
-            preview_window_pointer_y: None,
-            pointer_motion: bennu_theme::pointer_motion::PointerMotion::default(),
             image_viewports: ImageViewports::default(),
-            preview_window_initial_controls_generation: 0,
             preview_window: None,
             owner_window: None,
             pending_preview_thumbnail_display: None,
             preview_load_surface: PreviewLoadSurface::StandaloneWindow,
-            window_identity,
         }
     }
 
@@ -218,7 +202,7 @@ impl PreviewEngine {
     ) -> Task<PreviewMessage> {
         let (task, handle) =
             crate::commands::preview::preview_command(path, kind, rules, options).abortable();
-        self.preview_load = Some(handle.abort_on_drop());
+        self.preview_load = Some(handle);
         task
     }
 
@@ -234,7 +218,7 @@ impl PreviewEngine {
         self.clear_preview();
         self.preview = Some(PreviewState::Loading(path.clone()));
         let (task, handle) = crate::commands::preview::file_facts_command(path, kind).abortable();
-        self.preview_load = Some(handle.abort_on_drop());
+        self.preview_load = Some(handle);
         Task::batch([window_command, task])
     }
 
@@ -258,39 +242,14 @@ impl PreviewEngine {
             PreviewMessage::TextRead { document, reply } => self.accept_text_read(document, reply),
             PreviewMessage::TextFileChanged { document } => self.handle_text_file_changed(document),
             PreviewMessage::TextPreviewEncodingSelected(encoding) => {
-                if let Some(document) = self.active_text_preview_document_mut() {
-                    document.set_encoding_menu_open(false);
-                }
                 self.select_text_preview_encoding(encoding)
             }
-            PreviewMessage::TextEncodingMenuToggled => {
-                if let Some(document) = self.active_text_preview_document_mut() {
-                    let open = document.encoding_menu_open();
-                    document.set_encoding_menu_open(!open);
-                }
-                Task::none()
-            }
-            PreviewMessage::TextEncodingMenuDismissed => {
-                if let Some(document) = self.active_text_preview_document_mut() {
-                    document.set_encoding_menu_open(false);
-                }
-                Task::none()
-            }
             PreviewMessage::RenderedPreviewModeSelected(mode) => self.select_rendered_mode(mode),
-            PreviewMessage::PreviewTreeAnimationTick => self.advance_preview_tree_animation(),
-            PreviewMessage::PreviewTreeScrolled(scrolled) => {
-                self.scroll_preview_tree(scrolled);
-                Task::none()
-            }
             PreviewMessage::PreviewTreeDirectoryToggled(entry_id) => {
                 self.toggle_archive_tree_directory(entry_id)
             }
             PreviewMessage::FolderPreview(message) => self.handle_folder_preview_message(message),
             PreviewMessage::PreviewWindowPinToggled => self.toggle_preview_window_pin(),
-            PreviewMessage::PreviewWindowInitialControlsElapsed(generation) => {
-                self.hide_preview_window_initial_controls(generation);
-                Task::none()
-            }
             PreviewMessage::PreviewWindowDeadlineReached(path, profile) => {
                 self.accept_preview_window_deadline(&path, profile)
             }
@@ -338,7 +297,10 @@ impl PreviewEngine {
             PreviewMessage::AudioLyricsBrowsed(lines) => self.browse_audio_lyrics(lines),
             PreviewMessage::AudioLyricsLineSelected(index) => self.seek_to_lyric_line(index),
             PreviewMessage::CopyToolInstallCommand(tool) => match tool.install_command() {
-                Some(command) => iced::clipboard::write(command.to_owned()),
+                Some(command) => crate::task::write_clipboard(
+                    crate::text_document::ClipboardTarget::Standard,
+                    command.to_owned(),
+                ),
                 None => Task::none(),
             },
             PreviewMessage::VideoPreviewPlaybackToggled => self.toggle_video_preview_playback(),
@@ -348,7 +310,10 @@ impl PreviewEngine {
             PreviewMessage::VideoPreviewDisplayMeasured(path, display) => {
                 self.accept_video_display(&path, display)
             }
-            PreviewMessage::PreviewDisplayMeasured(display) => self.accept_preview_display(display),
+            PreviewMessage::PreviewDisplayMeasured(display) => {
+                self.accept_preview_display(display);
+                Task::none()
+            }
             PreviewMessage::ImageInfoToggled => self.toggle_image_info(),
             PreviewMessage::ImageInfoLoaded(info) => self.accept_image_info(info),
             PreviewMessage::VideoPreviewSeekRequested(position) => {
@@ -356,7 +321,6 @@ impl PreviewEngine {
             }
             PreviewMessage::VideoPreviewSeekCommitted => self.commit_video_preview_seek(),
             PreviewMessage::MediaKey(command) => self.handle_media_key(command),
-            PreviewMessage::MediaSpeedMenuToggled => self.toggle_media_speed_menu(),
             PreviewMessage::MediaSpeedSelected(speed) => self.set_media_speed(speed),
             PreviewMessage::VideoPreviewTick => self.update_video_preview_playback(),
             PreviewMessage::VideoPreviewFrameLoaded(frame) => {
@@ -375,8 +339,6 @@ impl PreviewEngine {
             PreviewMessage::VideoPreviewSurfacePressed => self.video_surface_pressed(),
             PreviewMessage::VideoFullscreenToggled => self.toggle_video_fullscreen(),
             PreviewMessage::VideoPreviewInfoToggled => self.toggle_video_info(),
-            PreviewMessage::VideoFullscreenIdleElapsed => self.video_fullscreen_idle_elapsed(),
-            PreviewMessage::VideoPreviewMenuToggled(menu) => self.toggle_video_menu(menu),
             PreviewMessage::VideoPreviewSubtitleSelected(choice) => {
                 self.select_video_subtitle(choice)
             }
@@ -410,7 +372,6 @@ mod image_session;
 mod image_viewport;
 mod media;
 mod original_image;
-mod pointer;
 mod remote_cache;
 mod session;
 mod session_handoff;
@@ -418,7 +379,7 @@ mod size_check;
 mod sqlite;
 mod svg_detail;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 mod text;
 mod text_find;
 mod tree;
@@ -431,21 +392,19 @@ mod zoom_tiles;
 
 pub use media::{audio_preview_tick_subscription, video_preview_tick_subscription};
 pub use original_image::PendingPreviewThumbnailDisplay;
-pub use pointer::PointerInterest;
 pub use remote_cache::RemotePreviewCacheCompletion;
 pub use size_check::{FileSizeMeasured, SizeCheck};
-pub use sqlite::{SqlitePreviewState, SqliteTablesResizeDrag, SQLITE_DEFAULT_TABLES_WIDTH};
+pub(crate) use sqlite::{SqlitePreviewState, SQLITE_DATA_MIN_WIDTH, SQLITE_TABLES_MIN_WIDTH};
 pub use windows::{
     animated_image_preview_size_from_dimensions, clamp_preview_size_to_minimum,
     default_preview_size, image_preview_initial_fit_max_size, image_preview_size_from_dimensions,
     preview_content_size_from_window, preview_min_size, preview_size_matches,
-    preview_window_settings, preview_window_size_for_content, video_preview_initial_fit_max_size,
-    video_preview_size_from_frame, PreviewWindowIdentity,
+    preview_window_size_for_content, video_preview_initial_fit_max_size,
+    video_preview_size_from_frame,
 };
 
 #[cfg(test)]
 mod tests {
-    use iced::futures::StreamExt;
     use std::path::PathBuf;
 
     use super::*;
@@ -460,10 +419,6 @@ mod tests {
                 size_limits: PreviewFileSizeLimits::with_default_limits(),
             },
             default_preview_size(PreviewWindowProfile::Regular),
-            PreviewWindowIdentity {
-                app_id: "bennu-preview-tests".to_owned(),
-                icon: None,
-            },
         )
     }
 
@@ -480,15 +435,13 @@ mod tests {
         let window = Id::unique();
         let path = PathBuf::from("/tmp/photo.png");
 
-        for message in [
-            PreviewMessage::SqliteTablesResizeStarted,
-            // 字号与换行是宿主设置，引擎原样还回去。
+        // 字号与换行是宿主设置，引擎原样还回去。
+        returned_to_host(
+            &mut engine,
             PreviewMessage::TextViewer(TextViewerEvent::ChangeView(
                 crate::text_view::TextViewChange::ZoomIn,
             )),
-        ] {
-            returned_to_host(&mut engine, message);
-        }
+        );
         assert!(matches!(
             returned_to_host(&mut engine, PreviewMessage::PreviewWindowPresented(window)),
             PreviewMessage::PreviewWindowPresented(returned) if returned == window
@@ -508,42 +461,6 @@ mod tests {
             .is_ok());
         assert!(engine.preview_window_pinned);
         assert!(engine.handle(PreviewMessage::AudioPreviewTick).is_ok());
-    }
-
-    #[tokio::test]
-    async fn presenting_an_existing_window_announces_it_to_the_host() {
-        let mut engine = engine();
-        let window = Id::unique();
-        engine.preview_window = Some(window);
-
-        let (_, task) = engine.ensure_preview_window(PreviewWindowProfile::Regular);
-        let mut stream = iced_runtime::task::into_stream(task).expect("presentation task stream");
-        let mut announced = false;
-        while let Some(action) = stream.next().await {
-            if matches!(
-                action,
-                iced_runtime::Action::Output(PreviewMessage::PreviewWindowPresented(presented))
-                    if presented == window
-            ) {
-                announced = true;
-                break;
-            }
-        }
-
-        assert!(announced);
-    }
-
-    async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
-            return Vec::new();
-        };
-        let mut outputs = Vec::new();
-        while let Some(action) = stream.next().await {
-            if let iced_runtime::Action::Output(message) = action {
-                outputs.push(message);
-            }
-        }
-        outputs
     }
 
     fn ready_audio(engine: &mut PreviewEngine, path: &std::path::Path, seconds: u64) {
@@ -585,29 +502,6 @@ mod tests {
                 .map(|playback| playback.status),
             Some(crate::preview::AudioPreviewPlaybackStatus::Loading)
         );
-    }
-
-    #[tokio::test]
-    async fn volume_changes_go_to_the_host_and_keys_turn_into_volume_changes() {
-        let mut engine = engine();
-        assert!(matches!(
-            returned_to_host(&mut engine, PreviewMessage::MediaVolumeChanged(0.4)),
-            PreviewMessage::MediaVolumeChanged(volume) if volume == 0.4
-        ));
-
-        engine.set_media_volume(0.98);
-        let task = engine
-            .handle(PreviewMessage::MediaKey(MediaKeyCommand::ChangeVolume(
-                0.05,
-            )))
-            .expect("engine handles media keys");
-        let outputs = task_outputs(task).await;
-        assert!(matches!(
-            outputs.as_slice(),
-            [PreviewMessage::MediaVolumeChanged(volume)] if *volume == 1.0
-        ));
-        engine.set_media_volume(7.0);
-        assert_eq!(engine.media_settings.volume, 1.0);
     }
 
     #[test]

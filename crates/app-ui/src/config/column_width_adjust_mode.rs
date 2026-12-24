@@ -5,7 +5,7 @@ use super::{COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN, COLUMN_WIDTH_ADJUST_MODE_UNIFOR
 pub(crate) enum ColumnWidthAdjustMode {
     /// 每栏有独立宽度(历史行为)。
     PerColumn,
-    /// 所有栏永远等宽,拖任何分隔条整体变宽窄(macOS Finder 式)。
+    /// 所有栏永远等宽,拖任何分隔条整体变宽窄。
     Uniform,
 }
 

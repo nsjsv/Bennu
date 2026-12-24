@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
+use crate::task::Task;
 use desktop_linux::{ApplicationLaunch, DefaultOpenings};
-use iced::Task;
 
 use super::actions::ActionSubject;
 use super::global_error::GlobalErrorSource;
@@ -87,18 +87,6 @@ impl FileBrowser {
             | ToolbarItem::Separator
             | ToolbarItem::FlexibleSpace => None,
         }
-    }
-
-    /// 拖着文件正停在这一项上。平时（没在拖）直接返回，不为每一项算落点。
-    pub(super) fn toolbar_item_is_drop_hovered(&self, item: &ToolbarItem) -> bool {
-        let Some(hovered) = self
-            .file_drop_session
-            .as_ref()
-            .and_then(|session| session.hovered_target.as_ref())
-        else {
-            return false;
-        };
-        self.toolbar_item_drop_target(item).as_ref() == Some(hovered)
     }
 
     /// 这个按钮此刻能不能接文件：复制 / 移动到另一侧要有能放进去的另一侧。

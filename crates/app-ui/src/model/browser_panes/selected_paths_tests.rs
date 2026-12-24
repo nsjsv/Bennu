@@ -112,7 +112,7 @@ fn index_selection_behaves_like_path_selection() {
     assert!(!selected.contains_entry(&entries, 3));
     assert!(selected.remove(Path::new("/d/b")));
     assert!(!selected.contains(Path::new("/d/b")));
-    selected.deselect_indices(&entries, [0, 3]);
+    assert!(selected.remove(Path::new("/d/a")));
     assert_eq!(
         paths(&selected),
         HashSet::from(["/d/c", "/elsewhere/x"].map(PathBuf::from))
@@ -334,4 +334,25 @@ fn selection_follows_a_reorder() {
         })
         .collect::<Vec<_>>();
     assert_eq!(indices, [1, 3]);
+}
+
+/// 列表要的「选中的几段」：整段选的跨字、满字都对，别的快照里选的、按路径记的也在。
+#[test]
+fn ranges_in_a_listing_cover_runs_across_words_and_paths_kept_elsewhere() {
+    let names: Vec<String> = (0..200).map(|index| format!("{index:03}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let entries = listing(&names);
+    let older = listing(&names[..10]);
+    let mut selected = SelectedPaths::default();
+    selected.select_indices(&entries, (3..140).chain([150, 199]));
+    selected.select_indices(&older, [5]);
+    selected.insert(PathBuf::from("/d/170"));
+    selected.insert(PathBuf::from("/elsewhere"));
+
+    let mut covered: Vec<usize> = selected.ranges_in(&entries).into_iter().flatten().collect();
+    covered.sort_unstable();
+    covered.dedup();
+
+    let expected: Vec<usize> = (3..140).chain([150, 170, 199]).collect();
+    assert_eq!(covered, expected);
 }

@@ -9,13 +9,11 @@ pub(crate) mod archive_member_password;
 #[cfg(test)]
 mod archive_member_password_tests;
 pub(crate) mod archive_password;
-mod auxiliary_window;
+pub(crate) mod asks;
 mod batch_rename;
 pub(crate) mod checksum;
 mod column_resize;
-mod column_scroll;
 mod config_persistence;
-mod context_menu_keys;
 mod context_menu_settings;
 pub(crate) mod convert;
 mod desktop_activation;
@@ -30,27 +28,18 @@ mod duplicate_selection;
 pub(crate) mod encrypted_unlock;
 mod entry_attributes;
 mod entry_changes;
-mod entry_hover_recalc;
-mod events;
-mod file_drag_edge_scroll;
-mod file_grouping_rail_scroll;
+mod entry_marks;
 mod file_operation_notifications;
 mod file_operation_rows;
 mod file_operations;
-#[cfg(test)]
-mod focused_control_keys_tests;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
 pub(crate) mod git_status;
 mod global_error;
-mod icon_grid_expansion;
-#[cfg(test)]
-mod icon_grid_file_operation_tests;
-#[cfg(test)]
-mod icon_grid_invariant_tests;
 pub(crate) mod info_panel;
 pub(crate) mod info_panel_rows;
+mod list_choices;
 mod list_directory_summaries;
 #[cfg(test)]
 mod list_row_cache_tests;
@@ -59,13 +48,14 @@ mod list_size_sorting_tests;
 mod list_view_settings;
 pub(crate) mod listing_order;
 mod listing_resort;
+mod menu_target;
+mod modal;
 mod navigation;
 pub(crate) mod network_address;
 mod network_connections;
 pub(crate) mod network_neighborhood;
 mod network_settings;
 pub(crate) mod open_with;
-mod pane_drag;
 #[cfg(test)]
 mod pane_lifecycle_tests;
 mod pane_reload;
@@ -73,12 +63,12 @@ pub(crate) mod panes;
 mod path_suggestions;
 mod paths;
 mod persistence_feedback;
+pub(crate) mod placed_items;
 mod pointer_interactions;
 mod preferences_sync;
 mod preview_settings;
 pub(crate) mod preview_state;
 #[cfg(test)]
-mod preview_window_keys_tests;
 mod preview_window_view;
 mod properties;
 pub(crate) mod quick_actions_panel;
@@ -106,7 +96,9 @@ mod shortcuts;
 mod sidebar_bookmarks;
 mod sidebar_devices;
 mod sidebar_resize;
-mod slow_ui_trace;
+pub(crate) mod slow_ui_trace;
+pub(crate) use modal::Modal;
+mod sidebar_order;
 mod smart_extract;
 mod smart_folders;
 pub(crate) mod smooth_scroll;
@@ -131,12 +123,12 @@ mod task_end;
 mod terminal_follow_tests;
 #[cfg(test)]
 mod terminal_keys_tests;
-mod text_input_shortcuts;
 mod thumbnailing;
 pub(crate) mod toolbar;
 pub(crate) mod toolbar_editing;
 pub(crate) mod toolbar_file_drop;
 pub(crate) mod toolbar_icons;
+pub(crate) mod toolbar_palette;
 pub(crate) mod transfer;
 pub(crate) mod transfer_service;
 mod trash;
@@ -147,82 +139,59 @@ mod update;
 mod video_fullscreen;
 mod view_modes;
 mod vim_keys;
-mod wayland_dnd;
-mod window_chrome;
 mod window_control_settings;
 mod windows;
-mod x11_dnd;
 
-use auxiliary_window::AuxiliaryWindow;
 pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
-pub(crate) use super_box::{super_box_input_id, SuperBoxMessage};
+pub(crate) use sidebar_order::SidebarArrangement;
+pub(crate) use super_box::SuperBoxMessage;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use desktop_linux::{
-    DesktopActivationEvent, DesktopActivationRuntime, NetworkConnectionId, StorageDeviceId,
-    TerminalChoice,
-};
+use crate::subscription::Subscription;
+use crate::task::Task;
+use bennu_ui_types::keyboard;
+use bennu_ui_types::window;
+use bennu_ui_types::Point;
+use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
 use file_core::ScanOptions;
-use iced::event;
-use iced::keyboard;
-use iced::window;
-use iced::{time, Element, Point, Subscription, Task, Theme};
 
 // 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
 // 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
-use bennu_preview::commands::preview::measure_preview_display_command;
-use bennu_preview::engine::video_fullscreen::VideoFullscreen;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
-use bennu_preview::preview::PreviewSize;
 use bennu_preview::video_preview::video_preview_subscription;
-use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 
-use bennu_preview::preview_message::PreviewMessage;
 use bennu_theme::{AppearanceMode, ApplicationTheme};
 
 use crate::app::application_shutdown::ApplicationShutdownPhase;
 use crate::app::archive_creation::ArchiveCreationState;
 use crate::app::archive_extraction::ArchiveExtractionState;
 use crate::app::checksum::ChecksumState;
-use crate::app::column_resize::ColumnResizeDrag;
-use crate::app::events::global_event_message;
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
     matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
-    storage_change_subscription, system_mode_subscription, x11_file_dnd_subscription,
+    storage_change_subscription, system_mode_subscription,
 };
-use crate::app::sidebar_bookmarks::SidebarBookmarkMotionState;
-use crate::app::sidebar_resize::SidebarResizeDrag;
-use crate::app::split_resize::SplitResizeDrag;
-use crate::app::tabs::{TabAnimationState, TabBarReveal};
 use crate::app::windows::{
-    default_preview_size, main_window_settings, MAIN_WINDOW_INITIAL_HEIGHT,
-    MAIN_WINDOW_INITIAL_WIDTH,
+    default_preview_size, MAIN_WINDOW_INITIAL_HEIGHT, MAIN_WINDOW_INITIAL_WIDTH,
 };
 use crate::command_line::ApplicationLaunchRequest;
-use crate::commands::{
-    startup_environment_command, wayland_dnd_window_handle_command, x11_dnd_window_handle_command,
-};
+use crate::commands::startup_environment_command;
 use crate::config;
 use crate::config::UiLanguage;
 use crate::model::ConvertState;
 use crate::model::{
-    AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BreadcrumbDropTargetBounds,
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ClipboardBatch, ColumnEntryBounds,
-    ContextMenuSettingsDragState, ContextMenuSettingsPage, ContextMenuState, CreatedEntryAfter,
-    DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDragSpringHover,
-    FileDragState, FileDropPrompt, FileDropSessionState, FilePropertiesState,
-    IconGridExpansionState, IconGridViewport, ListColumnKind, Message, PaneAddressBarTransition,
-    PaneAddressEditingSession, PaneDragPointerPress, PaneDragState, PreviewState,
-    PreviewWindowProfile, SearchServiceState, SelectionMarquee, SettingsCategory, SettingsSubpage,
-    SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarLocation,
-    StartupDirectoryValidationRequest, TabDragState, TransferConflictState, TrashRefreshState,
+    AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BrowserPane, BrowserPaneId,
+    BrowserPaneLayout, BrowserTab, ClipboardBatch, ContextMenuSettingsPage, CreatedEntryAfter,
+    DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDropPrompt,
+    FilePropertiesState, Message, PaneAddressEditingSession, PreviewWindowProfile, PulledTab,
+    SearchServiceState, SettingsCategory, SettingsSubpage, SidebarLocation,
+    StartupDirectoryValidationRequest, TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -232,16 +201,8 @@ use crate::sidebar_devices::SidebarDeviceState;
 use crate::startup_rendering::StartupRenderingEnvironment;
 use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
-use crate::view::{view_browser, view_properties_window, view_settings_window, window_shell};
 use ::file_operations::FileOperationQueue;
-use bennu_preview::preview_window_chrome::preview_pin_button;
-use bennu_preview::window_shell::{single_window, HeaderBar, WindowShell};
-const DOUBLE_CLICK_THRESHOLD: Duration = Duration::from_millis(500);
-/// 空白处没有条目可比，两下要落在差不多同一点才算双击；5 是常见桌面工具包默认的双击距离。
-const DOUBLE_CLICK_DISTANCE: f32 = 5.0;
 const POINTER_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
-const PREVIEW_TREE_ANIMATION_INTERVAL: Duration = bennu_theme::animation::FRAME_INTERVAL_60HZ;
-const OPERATION_PROGRESS_ANIMATION_INTERVAL: Duration = Duration::from_millis(80);
 const SEARCH_SERVICE_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const APPLICATION_LOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -252,11 +213,6 @@ pub(crate) struct FileBrowser {
     /// 批量任务终结时统一补刷一次,避免逐条全量重扫的平方级风暴。
     trash_batch_rescan_pending: bool,
     pub(crate) hovered_entry: Option<PathBuf>,
-    pub(crate) hovered_sidebar: Option<PathBuf>,
-    /// 侧栏的回收站行不是路径，悬停单独记。
-    pub(crate) sidebar_trash_hovered: bool,
-    pub(crate) hovered_sidebar_device: Option<StorageDeviceId>,
-    pub(crate) hovered_network_connection: Option<NetworkConnectionId>,
     cursor_paste_directory: Option<PathBuf>,
     /// 预览状态机聚合体（bennu-preview）：预览会话、窗口与媒体播放状态都在
     /// 引擎里，宿主一律经本字段显式访问。右侧停靠区的预览面板与 Space 预览共用它；
@@ -274,17 +230,14 @@ pub(crate) struct FileBrowser {
     /// 按大小、日期分组的列表行流靠它知道要重排。
     pub(crate) entry_metadata_revision: u64,
     main_window: window::Id,
-    maximized_windows: HashSet<window::Id>,
-    wayland_dnd: Option<desktop_linux::WaylandWindowDnd>,
-    x11_dnd: Option<x11_dnd::X11DndRuntime>,
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     focused_window: window::Id,
     system_focused_window: Option<window::Id>,
+    /// 拿着系统焦点的设置、属性、LocalSend 这些窗口（另一个界面线程，没有主窗口那种编号）。
+    focused_side_window: Option<crate::tondo_windows::SideWindow>,
     pub(crate) thumbnail_cache: ThumbnailCache,
-    icon_grid_viewports: HashMap<BrowserPaneId, PaneIconGridViewport>,
-    pub(crate) icon_grid_expansion: Option<IconGridExpansionState>,
-    list_expansion_follow: Option<view_modes::ListExpansionFollowPlan>,
-    pub(crate) context_menu: Option<ContextMenuState>,
+    /// 各窗格的图标网格看得见哪几项（网格报的），和报的时候在哪个位置。
+    grid_shown: HashMap<BrowserPaneId, (crate::model::LocationKey, Vec<std::ops::Range<usize>>)>,
     pub(crate) open_with: Option<OpenWithState>,
     /// 拖到「打开」上的文件会开出很多窗口：等人确认再开。
     pub(crate) many_openings: Option<desktop_linux::DefaultOpenings>,
@@ -318,6 +271,9 @@ pub(crate) struct FileBrowser {
     /// 侧栏「标签」那排颜色收着还是展开、挑了哪个颜色，树里展开了哪些。不存：下次打开照旧。
     pub(crate) sidebar_tags: tags::SidebarTags,
     /// 改标签按做的顺序一批一批写。
+    /// 最近打开的那个右键菜单里「标签」要的：选中的是哪些、各有什么标签。
+    menu_tags: tags::MenuTags,
+    incoming_placements: std::cell::RefCell<placed_items::IncomingPlacements>,
     tag_writes: tags::TagWrites,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
@@ -325,17 +281,15 @@ pub(crate) struct FileBrowser {
     pub(crate) sidebar_devices: SidebarDeviceState,
     pub(crate) network_connections: NetworkConnectionState,
     pub(crate) network_connection_editor: Option<NetworkConnectionEditorState>,
-    pub(crate) sidebar_bookmark_drop_slot: Option<SidebarBookmarkDropSlot>,
-    pub(crate) sidebar_bookmark_drag: Option<SidebarBookmarkDragState>,
-    pub(crate) sidebar_bookmark_motion: HashMap<PathBuf, SidebarBookmarkMotionState>,
     /// 侧栏显示时的宽度（用户拖出来的，存盘的也是它）。布局和命中区域一律用
     /// `sidebar_layout_width()`：侧栏隐藏时那里是 0。
     pub(crate) sidebar_width_when_shown: f32,
-    sidebar_resize_drag: Option<SidebarResizeDrag>,
     /// 本窗口在用的右侧停靠区（`user_config.right_dock` 是存盘的那份）。
     pub(crate) right_dock: crate::right_dock::RightDock,
-    right_dock_drag: Option<right_dock::RightDockDrag>,
+    /// 外壳排版时量到的预览面板内容多大（准的）；还没量到时照窗口宽和停靠区估。
+    measured_right_preview_panel: Option<bennu_preview::preview::PreviewSize>,
     pub(crate) info_panel: info_panel::InfoPanelState,
+    menu_target: Option<menu_target::ChoiceBeforeMenu>,
     dock_hover: dock_hover::DockHoverState,
     pub(crate) quick_actions: quick_actions_panel::QuickActionsPanel,
     /// 文件夹树面板显示着时才有。
@@ -345,29 +299,28 @@ pub(crate) struct FileBrowser {
     pub(crate) clipboard_batch: Option<ClipboardBatch>,
     pub(crate) transfer_conflict: Option<TransferConflictState>,
     pub(crate) destructive_action_confirmation: Option<DestructiveActionConfirmation>,
-    settings_window: Option<window::Id>,
-    properties_window: Option<window::Id>,
+    /// 设置窗口开着时它开在哪、多大（窗口本身在 `tondo_windows` 上）。
+    pub(crate) settings_window: Option<crate::tondo_windows::SettingsWindow>,
+    /// 用 Tondo 画的窗口（设置……）的界面线程：开着这样的窗口才有，一个都不开了就丢掉、线程退出。
+    tondo_windows: Option<crate::tondo_windows::TondoWindows>,
+    /// 界面线程起过几次：每次一份新的消息通道，订阅按它认。
+    tondo_windows_generation: u64,
+    /// 主窗口导出给界面线程的句柄（Wayland 的 xdg-foreign、X11 的窗口号）：设置这些窗口挂在它下面。
+    pub(crate) main_window_export: Option<tondo::Parent>,
     pub(crate) properties: Option<FilePropertiesState>,
     properties_load_generation: u64,
-    /// 发送到手机辅助窗口（bennu-transfer）。
-    pub(crate) transfer_window: Option<window::Id>,
     /// LocalSend 收发任务（进任务面板）；设备行显示每台设备最新的那次发送。
     pub(crate) transfer_tasks: transfer::TransferTasks,
     /// 两个传输窗口各自勾选的设备；关哪个窗口清哪份。
     pub(crate) checked_devices: transfer::CheckedDevices,
-    /// LocalSend 窗口（bennu-localsend）与它的待发列表、"按 IP 添加"表单；关窗即清空。
-    pub(crate) local_send_window: Option<window::Id>,
-    pub(crate) local_send_staged: Vec<transfer::StagedItem>,
-    pub(crate) favorite_address_form: Option<transfer::FavoriteAddressForm>,
+    /// 开着的 LocalSend 窗口里的待发列表、文字、"按 IP 添加"表单；没开是 None。
+    pub(crate) local_send: Option<transfer::LocalSendWindow>,
     /// LocalSend 窗口停在"设备"还是"记录"标签（关窗不重置：下次打开还在原来那页）。
     pub(crate) local_send_page: transfer::LocalSendPage,
     /// LocalSend 传输记录（新的在前，启动时从状态库读入）。
     pub(crate) transfer_history: transfer::TransferHistory,
     /// 通过链接接收（本机卡片里的二维码）。
     pub(crate) link_receiving: transfer::LinkReceiving,
-    /// 待发卡片停在"文件"还是"文字"标签，与要发的文字。
-    pub(crate) local_send_tab: transfer::StagedTab,
-    pub(crate) local_send_text: iced::widget::text_editor::Content,
     /// 设置页收藏设备改名的输入（证书指纹 → 正在输入的名字），回车提交后清掉。
     pub(crate) favorite_alias_inputs: HashMap<String, String>,
     /// 常驻 LocalSend 服务运行时；None = 未启动或启动失败。
@@ -379,7 +332,12 @@ pub(crate) struct FileBrowser {
     /// 收到的文字，排队一次弹一条（队首在显示）。
     pub(crate) incoming_messages: std::collections::VecDeque<transfer::IncomingMessage>,
     /// 接收确认 Modal 状态（不是收藏的设备发来文件）。
-    pub(crate) incoming_transfer: Option<transfer::IncomingTransferConfirmation>,
+    pub(crate) incoming_transfers:
+        std::collections::VecDeque<transfer::IncomingTransferConfirmation>,
+    /// 正在发给它的设备里，展开着对照的那一台（证书指纹）。
+    pub(crate) send_verification_shown: Option<String>,
+    /// 对照时看图标还是看字。
+    pub(crate) verification_look: transfer::VerificationLook,
     /// 设置页设备名输入缓冲。
     pub(crate) transfer_device_alias_input: String,
     /// 设置页端口输入缓冲；启动时与已保存端口同步。
@@ -394,31 +352,11 @@ pub(crate) struct FileBrowser {
     pub(crate) transfer_pin_input: Option<String>,
     /// 上一次保存的 PIN 是空的（配置未改）。
     pub(crate) transfer_pin_invalid: bool,
-    tab_bar_reveal: TabBarReveal,
-    pub(crate) tab_animations: HashMap<usize, TabAnimationState>,
     /// 全部窗格；浏览状态只存在这里（窗格→标签），活动窗格由 `pane_layout`
     /// 指向，没有第二份工作副本。
     pub(crate) panes: Vec<BrowserPane>,
     pub(crate) pane_layout: BrowserPaneLayout,
-    tab_drag: Option<TabDragState>,
-    pane_drag: Option<PaneDragState>,
-    pane_drag_pointer_press: Option<PaneDragPointerPress>,
-    split_resize_drag: Option<SplitResizeDrag>,
-    pub(crate) selection_marquee: Option<SelectionMarquee>,
-    pub(crate) file_drag: Option<FileDragState>,
-    /// 拖拽源所在的列表滚动可视区,最近一次测量快照。
-    pub(crate) file_drag_viewport: Option<iced::Rectangle>,
-    pub(crate) file_drop_session: Option<FileDropSessionState>,
-    /// 拖拽悬停目录自动打开(spring)候选:spring_open 模块收敛。
-    pub(crate) file_drag_spring_hover: Option<FileDragSpringHover>,
-    /// 拖拽会话存续期间条目内容变化(spring 导航加载完成/watcher 增量/
-    /// 元数据落地)后落点布局过期;由 spring tick 消化重测。
-    file_drop_layout_stale: bool,
-    next_file_drag_gesture_id: u64,
-    file_drop_layout_generation: u64,
-    file_entry_bounds: Vec<ColumnEntryBounds>,
-    breadcrumb_drop_target_bounds: Vec<BreadcrumbDropTargetBounds>,
-    breadcrumb_drop_target_measurement_generation: u64,
+    pulled_tab: Option<PulledTab>,
     pub(crate) options: ScanOptions,
     application_launch_request: ApplicationLaunchRequest,
     startup_location: startup::StartupLocation,
@@ -428,7 +366,6 @@ pub(crate) struct FileBrowser {
     pub(crate) preview_extension_inputs: [String; 7],
     pub(crate) preview_extension_input_errors: [Option<String>; 7],
     pub(crate) preview_extension_expanded: [bool; 7],
-    pub(crate) preview_extension_reset_confirmation: Option<usize>,
     pub(crate) preview_directory_expand_levels_input: String,
     pub(crate) preview_directory_expand_levels_error: Option<String>,
     pub(crate) startup_custom_directory_input: String,
@@ -447,7 +384,6 @@ pub(crate) struct FileBrowser {
     pub(super) pending_renderer_restart_environment:
         Option<crate::startup_rendering::StartupRenderingEnvironment>,
     pub(crate) address_editing: Option<PaneAddressEditingSession>,
-    pub(crate) address_bar_transition: Option<PaneAddressBarTransition>,
     next_address_editing_session_id: u64,
     pub(crate) column_width_overrides: HashMap<usize, f32>,
     /// 所有栏宽 override 共享的参考内容宽度:override 值语义上是"参考宽度下的宽度",
@@ -457,8 +393,8 @@ pub(crate) struct FileBrowser {
     pub(crate) terminal_panel: crate::terminal_panel::TerminalPanelState,
     pub(crate) selected_settings_category: SettingsCategory,
     pub(crate) context_menu_settings_page: ContextMenuSettingsPage,
-    pub(crate) context_menu_reset_confirmation: Option<ContextMenuSettingsPage>,
-    pub(crate) context_menu_settings_drag: Option<ContextMenuSettingsDragState>,
+    /// 设置里等着确认的恢复默认（确认框开着）。
+    pub(crate) settings_reset: Option<crate::model::SettingsReset>,
     /// 设置页文件条目预览中悬停展开的组锚点;None = 无展开。
     pub(crate) context_menu_preview_expansion: Option<FileAreaMenuItem>,
     pub(crate) settings_subpage: Option<SettingsSubpage>,
@@ -486,53 +422,19 @@ pub(crate) struct FileBrowser {
     next_global_error_notification_generation: u64,
     pub(crate) application_logs: ApplicationLogViewState,
     system_language: UiLanguage,
-    /// 最近一次指针事件给出的窗口坐标（主窗口、预览窗口根部的指针记录器静默写入）；
-    /// `None` = 还没有收到过任何指针事件。读取方需要"光标确实在某处"的事实时
-    /// （hover 重算）必须判 `None`；只在指针手势里取起点的读取方经 [`Self::cursor_or_origin`]。
-    pub(crate) cursor_position: bennu_theme::pointer_tracker::PointerPosition,
-    /// 真链接（终端里按着 Ctrl 悬停的链接）向窗口根部报到的信号，见 [`control_pointer`]。
-    ///
-    /// [`control_pointer`]: bennu_theme::control_pointer::control_pointer
-    pub(crate) link_pointer: bennu_theme::control_pointer::LinkPointer,
-    /// 按住左键的那个窗口：按住期间该窗口的指针移动才作为消息进来（拖动、改大小、框选都要按住）。
-    pointer_held_window: Option<window::Id>,
+    /// 拖着标签、工具栏的项时指针在主窗口的哪里；还没拖过时没有。
+    pub(crate) cursor_position: Option<Point>,
     pub(crate) main_window_width: f32,
     pub(crate) main_window_height: f32,
     /// 主窗口现在是不是在全屏放右侧面板的视频（宿主已切过去的状态，跟着引擎收敛）。
     main_window_video_fullscreen: bool,
-    /// 光标当前压着的浏览内容区(窗格内容不含 tab 条)。悬停不激活窗格,
-    /// 该记录只用于 Ctrl+Shift 分栏拖拽在被捕获控件上仍可判定起点。
-    cursor_over_browser_content_pane: Option<BrowserPaneId>,
-    hovered_pane_id: Option<BrowserPaneId>,
-    hovered_list_header_column: Option<(BrowserPaneId, ListColumnKind)>,
-    /// 指针压着的标签。
-    hovered_tab: Option<(BrowserPaneId, usize)>,
-    /// 标签条上滚轮还没攒够切一页的那部分（触控板一次滑动发很多小事件）。
-    tab_wheel_travel: f32,
-    /// 各窗格标签条的滚动（窗格关了就去掉）。
-    tab_strips: HashMap<BrowserPaneId, tabs::TabStripState>,
-    /// 光标最后进入的分组索引栏:栏是事件屏障(除滚轮),滚动补偿重算
-    /// 必须知道"光标正压在栏上",否则会把栏下层的行误判成 hover。
-    /// 栏不可见时由重算路径自愈清除,不逐个卸载点排查。
-    hovered_grouping_rail_pane: Option<BrowserPaneId>,
     pub(crate) keyboard_modifiers: keyboard::Modifiers,
     pub(crate) shortcut_capture: Option<ShortcutCaptureState>,
-    drag_selection_anchor: Option<PathBuf>,
-    /// 上一次 Shift 范围选完的样子（下一步只增删差，见 `range_selection`）。
-    applied_range: Option<selection::AppliedRange>,
-    /// 框选上一帧选完的样子（下一帧只增删框住的变化，见 `marquee`）。
-    marquee_applied: Option<selection::MarqueeApplied>,
     column_return_targets: HashMap<PathBuf, PathBuf>,
     pending_keyboard_column_focus: Option<PendingKeyboardColumnFocus>,
-    pending_selection_reveal: Option<(BrowserPaneId, PathBuf)>,
-    column_resize_drag: Option<ColumnResizeDrag>,
-    list_column_resize_drag: Option<crate::app::list_view_settings::ListColumnResizeDrag>,
-    list_column_reorder_drag: Option<crate::app::list_view_settings::ListColumnReorderDrag>,
-    last_pointer_press: Option<crate::model::LastPointerPress>,
     pub(crate) operation_queue: FileOperationQueue,
     /// 状态库句柄（设置、浏览会话、关机提交从它派生）；启动后台打开，打开前为 `None`。
     pub(crate) state_database: Option<bennu_state::StateDatabase>,
-    pub(crate) operation_progress_animation_frame: u8,
     operation_history: FileOperationHistory,
     /// 动作文件夹最近一次读出来的内容；第一次读完之前是空的。
     pub(crate) action_library: crate::actions::ActionLibrary,
@@ -554,7 +456,6 @@ pub(crate) struct FileBrowser {
     pending_browser_session_save: bool,
     browser_session_saves_in_flight: usize,
     last_browser_session_save: Option<std::time::Instant>,
-    file_drag_edge_scroll: Option<file_drag_edge_scroll::FileDragEdgeScroll>,
     next_tab_id: usize,
     /// 打字跳转的输入缓冲（同一时刻只有活动窗格在接收打字）。
     pub(crate) type_ahead: file_core::type_ahead::TypeAheadBuffer,
@@ -565,18 +466,10 @@ pub(crate) struct FileBrowser {
     /// 本窗口最近关掉的标签页（快照，后关的在最后），Ctrl+Shift+T 依次恢复。只在内存里。
     closed_tabs: Vec<crate::model::BrowserTabSession>,
     next_pane_id: u64,
-    next_icon_grid_expansion_session_id: u64,
-    next_list_expansion_follow_session_id: u64,
     application_theme: ApplicationTheme,
     /// 窗口图标是按哪种深浅给的。
     window_icon_appearance: AppearanceMode,
     application_shutdown_phase: ApplicationShutdownPhase,
-}
-
-#[derive(Debug, Clone)]
-struct PaneIconGridViewport {
-    location: crate::model::LocationKey,
-    viewport: IconGridViewport,
 }
 
 #[derive(Debug, Clone)]
@@ -595,7 +488,7 @@ impl FileBrowser {
     /// 记录；键盘等没有指针的入口触发时退回窗口原点，这是整个应用唯一把
     /// "未知"折成坐标的地方。
     pub(crate) fn cursor_or_origin(&self) -> Point {
-        self.cursor_position.get().unwrap_or(Point::ORIGIN)
+        self.cursor_position.unwrap_or(Point::ORIGIN)
     }
 
     pub(crate) fn active_language(&self) -> UiLanguage {
@@ -617,25 +510,6 @@ impl FileBrowser {
         self.application_theme.matugen_available()
     }
 
-    pub(crate) fn advance_window_animation_frame(&mut self) -> Task<Message> {
-        self.preview_engine.preview_window_bottom_controls.advance();
-        self.advance_terminal_panel_height_animation();
-        self.advance_terminal_tab_shift_animations();
-        self.advance_device_refresh_spin();
-        // 动画帧改变布局（终端面板高度、标签栏出现、列表折叠、图标展开），
-        // 逐帧把视口收进新内容。
-        Task::batch([
-            self.advance_file_drag_edge_scroll(),
-            self.advance_address_bar_transition(),
-            self.advance_tab_bar_reveal_animation(),
-            self.advance_tab_animations(),
-            self.advance_list_directory_animations(),
-            self.advance_icon_grid_expansion_animation(),
-            self.advance_sidebar_bookmark_motion(),
-            self.clamp_visible_pane_viewports(),
-        ])
-    }
-
     fn refresh_current_language(&self) {
         bennu_localization::set_current_language(self.active_language());
     }
@@ -648,48 +522,25 @@ impl FileBrowser {
         self.user_config.preview_directory_expand_levels
     }
 
-    fn boot(
+    /// Tondo 外壳用：主窗口由 Tondo 开，这里只给它一个编号（状态机里按编号认主窗口）。跟着来的激活直接交上。
+    pub(crate) fn boot_for_tondo(
         application_launch_request: ApplicationLaunchRequest,
         file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
         initial_desktop_activation: Option<DesktopActivationEvent>,
         startup_rendering_environment: StartupRenderingEnvironment,
     ) -> (Self, Task<Message>) {
-        let user_config = config::ui_thread_startup_config();
-        let (main_window, open_main_window) = Self::open_main_window(
-            crate::app_icon::window_icon(Self::startup_appearance(&user_config)),
-            initial_desktop_activation,
-        );
         let (browser, initial_tasks) = Self::new_with_main_window(
-            user_config,
-            main_window,
+            config::ui_thread_startup_config(),
+            window::Id::unique(),
             application_launch_request,
             file_manager_activation,
             startup_rendering_environment,
         );
-        (browser, Task::batch([open_main_window, initial_tasks]))
-    }
-
-    /// 开主窗口（启动时、后台做任务时又被叫出来）。跟着来的激活（`--box`、打开属性）等窗口建好
-    /// 再处理：弹出的框要给输入框焦点，窗口还没有时找不到它。屏幕也等窗口建好再量（量的是最近
-    /// 打开的窗口所在的屏幕）。
-    fn open_main_window(
-        icon: Option<window::Icon>,
-        activation: Option<DesktopActivationEvent>,
-    ) -> (window::Id, Task<Message>) {
-        let (main_window, open) = window::open(main_window_settings(icon));
-        let open = open.then(move |window_id| {
-            Task::batch([
-                measure_preview_display_command().map(Message::Preview),
-                wayland_dnd_window_handle_command(window_id),
-                x11_dnd_window_handle_command(window_id),
-                activation
-                    .clone()
-                    .map(Message::DesktopActivationReceived)
-                    .map(Task::done)
-                    .unwrap_or_else(Task::none),
-            ])
-        });
-        (main_window, open)
+        let activation = initial_desktop_activation
+            .map(Message::DesktopActivationReceived)
+            .map(Task::done)
+            .unwrap_or_else(Task::none);
+        (browser, Task::batch([initial_tasks, activation]))
     }
 
     #[cfg(test)]
@@ -755,17 +606,10 @@ impl FileBrowser {
             trash_refresh: TrashRefreshState::default(),
             trash_batch_rescan_pending: false,
             hovered_entry: None,
-            hovered_sidebar: None,
-            sidebar_trash_hovered: false,
-            hovered_sidebar_device: None,
-            hovered_network_connection: None,
             cursor_paste_directory: None,
             preview_engine: bennu_preview::engine::PreviewEngine::new(
                 preview_engine_config,
                 default_preview_size(PreviewWindowProfile::Regular),
-                windows::preview_window_identity(crate::app_icon::window_icon(
-                    window_icon_appearance,
-                )),
             ),
             next_directory_metadata_request_generation: 1,
             directory_metadata_in_flight: Default::default(),
@@ -774,17 +618,12 @@ impl FileBrowser {
             git_status: Default::default(),
             entry_metadata_revision: 0,
             main_window,
-            maximized_windows: HashSet::new(),
-            wayland_dnd: None,
-            x11_dnd: None,
             file_manager_activation,
             focused_window: main_window,
             system_focused_window: None,
+            focused_side_window: None,
             thumbnail_cache: ThumbnailCache::new(thumbnails::thumbnail_cache_dir()),
-            icon_grid_viewports: HashMap::new(),
-            icon_grid_expansion: None,
-            list_expansion_follow: None,
-            context_menu: None,
+            grid_shown: HashMap::new(),
             open_with: None,
             many_openings: None,
             super_box: None,
@@ -806,20 +645,19 @@ impl FileBrowser {
             tag_editor: None,
             known_tags: Vec::new(),
             sidebar_tags: tags::SidebarTags::default(),
+            menu_tags: tags::MenuTags::default(),
+            incoming_placements: std::cell::RefCell::default(),
             tag_writes: tags::TagWrites::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),
             sidebar_devices: SidebarDeviceState::loading(),
             network_connections: NetworkConnectionState::default(),
             network_connection_editor: None,
-            sidebar_bookmark_drop_slot: None,
-            sidebar_bookmark_drag: None,
-            sidebar_bookmark_motion: HashMap::new(),
             sidebar_width_when_shown: user_config.sidebar_width,
-            sidebar_resize_drag: None,
             right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
-            right_dock_drag: None,
+            measured_right_preview_panel: None,
             info_panel: info_panel::InfoPanelState::default(),
+            menu_target: None,
             dock_hover: dock_hover::DockHoverState::default(),
             quick_actions: quick_actions_panel::QuickActionsPanel::default(),
             folder_tree: None,
@@ -829,25 +667,24 @@ impl FileBrowser {
             transfer_conflict: None,
             destructive_action_confirmation: None,
             settings_window: None,
-            properties_window: None,
+            tondo_windows: None,
+            tondo_windows_generation: 0,
+            main_window_export: None,
             properties: None,
             properties_load_generation: 0,
-            transfer_window: None,
             transfer_tasks: transfer::TransferTasks::default(),
             checked_devices: transfer::CheckedDevices::default(),
-            local_send_window: None,
-            local_send_staged: Vec::new(),
-            favorite_address_form: None,
+            local_send: None,
             local_send_page: transfer::LocalSendPage::Devices,
             transfer_history: transfer::TransferHistory::default(),
             link_receiving: transfer::LinkReceiving::default(),
-            local_send_tab: transfer::StagedTab::Files,
-            local_send_text: iced::widget::text_editor::Content::new(),
             favorite_alias_inputs: HashMap::new(),
             transfer_runtime: None,
             transfer_receiver_role: transfer::ReceiverRole::Unclaimed,
             transfer_session: None,
-            incoming_transfer: None,
+            incoming_transfers: std::collections::VecDeque::new(),
+            send_verification_shown: None,
+            verification_look: transfer::VerificationLook::default(),
             incoming_messages: std::collections::VecDeque::new(),
             transfer_device_alias_input: String::new(),
             transfer_port_input: String::new(),
@@ -856,27 +693,11 @@ impl FileBrowser {
             transfer_port_invalid: false,
             transfer_download_dir_input: String::new(),
             transfer_download_dir_invalid: false,
-            tab_bar_reveal: TabBarReveal::default(),
-            tab_animations: HashMap::new(),
             panes: vec![initial_pane],
             pane_layout: BrowserPaneLayout::Single {
                 active: BrowserPaneId::PRIMARY,
             },
-            tab_drag: None,
-            pane_drag: None,
-            pane_drag_pointer_press: None,
-            split_resize_drag: None,
-            selection_marquee: None,
-            file_drag: None,
-            file_drag_viewport: None,
-            file_drop_session: None,
-            file_drag_spring_hover: None,
-            file_drop_layout_stale: false,
-            next_file_drag_gesture_id: 0,
-            file_drop_layout_generation: 0,
-            file_entry_bounds: Vec::new(),
-            breadcrumb_drop_target_bounds: Vec::new(),
-            breadcrumb_drop_target_measurement_generation: 0,
+            pulled_tab: None,
             options: options.clone(),
             application_launch_request,
             startup_location: startup::StartupLocation::Unresolved,
@@ -888,7 +709,6 @@ impl FileBrowser {
             preview_extension_inputs: [const { String::new() }; 7],
             preview_extension_input_errors: [const { None }; 7],
             preview_extension_expanded: [false; 7],
-            preview_extension_reset_confirmation: None,
             preview_directory_expand_levels_input: user_config
                 .preview_directory_expand_levels
                 .to_string(),
@@ -908,7 +728,6 @@ impl FileBrowser {
             startup_rendering_environment,
             pending_renderer_restart_environment: None,
             address_editing: None,
-            address_bar_transition: None,
             next_address_editing_session_id: 1,
             column_width_overrides: HashMap::new(),
             column_width_reference_content_width: MAIN_WINDOW_INITIAL_WIDTH,
@@ -916,8 +735,7 @@ impl FileBrowser {
             terminal_panel: crate::terminal_panel::TerminalPanelState::new(),
             selected_settings_category: SettingsCategory::General,
             context_menu_settings_page: ContextMenuSettingsPage::FileEntry,
-            context_menu_reset_confirmation: None,
-            context_menu_settings_drag: None,
+            settings_reset: None,
             context_menu_preview_expansion: None,
             settings_subpage: None,
             search_service,
@@ -938,34 +756,16 @@ impl FileBrowser {
                 crate::runtime_logging::journald_initialization_warning(),
             ),
             system_language: UiLanguage::English,
-            cursor_position: bennu_theme::pointer_tracker::PointerPosition::default(),
-            link_pointer: bennu_theme::control_pointer::LinkPointer::default(),
-            pointer_held_window: None,
+            cursor_position: None,
             main_window_video_fullscreen: false,
             main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
             main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
-            cursor_over_browser_content_pane: None,
-            hovered_pane_id: None,
-            hovered_list_header_column: None,
-            hovered_tab: None,
-            tab_wheel_travel: 0.0,
-            tab_strips: HashMap::new(),
-            hovered_grouping_rail_pane: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             shortcut_capture: None,
-            drag_selection_anchor: None,
-            applied_range: None,
-            marquee_applied: None,
             column_return_targets: HashMap::new(),
             pending_keyboard_column_focus: None,
-            pending_selection_reveal: None,
-            column_resize_drag: None,
-            list_column_resize_drag: None,
-            list_column_reorder_drag: None,
-            last_pointer_press: None,
             operation_queue: FileOperationQueue::new(),
             state_database: None,
-            operation_progress_animation_frame: 0,
             operation_history: FileOperationHistory::new(),
             action_library: crate::actions::ActionLibrary::empty(),
             action_runs: actions::ActionRuns::default(),
@@ -981,23 +781,17 @@ impl FileBrowser {
             pending_browser_session_save: false,
             browser_session_saves_in_flight: 0,
             last_browser_session_save: None,
-            file_drag_edge_scroll: None,
             next_tab_id: 1,
             type_ahead: file_core::type_ahead::TypeAheadBuffer::default(),
             vim: crate::shortcuts::VimState::default(),
             shortcut_help_open: false,
             closed_tabs: Vec::new(),
             next_pane_id: 1,
-            next_icon_grid_expansion_session_id: 1,
-            next_list_expansion_follow_session_id: 1,
             // 读到系统设置之前按浅色。
             application_theme: ApplicationTheme::new(AppearanceMode::Light),
             window_icon_appearance,
             application_shutdown_phase: ApplicationShutdownPhase::Running,
         };
-        // 全屏视频的控件亮着时，指针移动只由窗口根部的记录器记下时刻，引擎到点时读。
-        let pointer_motion = browser.cursor_position.motion();
-        browser.preview_engine.share_pointer_motion(pointer_motion);
         browser.preview_engine.owner_window = Some(main_window);
         browser.refresh_current_language();
         browser.apply_media_preferences_to_preview();
@@ -1018,36 +812,45 @@ impl FileBrowser {
         )
     }
 
-    fn title(&self, window: window::Id) -> String {
-        self.window_title(window)
-    }
-
     fn desktop_activation_subscription(&self) -> Option<Subscription<Message>> {
         let runtime = self.file_manager_activation.as_ref()?;
         self.accepts_desktop_requests()
             .then(|| desktop_activation_subscription(Arc::clone(runtime)))
     }
 
-    fn subscription(&self) -> Subscription<Message> {
-        if !self.application_shutdown_phase.is_running() {
-            if self.application_shutdown_phase.is_draining() {
-                // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
-                // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
-                // 激活订阅要留着：接收端只能取一次，扔了就再也收不到后台时的再次启动。
-                let mut subscriptions = vec![event::listen_with(global_event_message)];
-                subscriptions.extend(self.desktop_activation_subscription());
-                return Subscription::batch(subscriptions);
-            }
-            return Subscription::none();
-        }
-
-        let mut subscriptions = vec![event::listen_with(global_event_message)];
+    /// 接收端只能取一次的流：窗口关了、活还在后台做时也留着。扔了再开窗口就接不上：收不到再次启动，终端不动，
+    /// LocalSend 收不到东西。
+    fn single_use_subscriptions(&self) -> Vec<Subscription<Message>> {
+        let mut subscriptions = vec![self.terminal_events_subscription()];
+        subscriptions.extend(self.desktop_activation_subscription());
         // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
         if let Some(runtime) = &self.transfer_runtime {
             subscriptions.push(transfer_service::local_send_event_subscription(
                 runtime.generation,
                 runtime.events.share(),
             ));
+        }
+        subscriptions
+    }
+
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
+        if !self.application_shutdown_phase.is_running() {
+            if self.application_shutdown_phase.is_draining() {
+                // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
+                // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
+                return Subscription::batch(self.single_use_subscriptions());
+            }
+            return Subscription::none();
+        }
+
+        let mut subscriptions: Vec<Subscription<Message>> = self
+            .tondo_windows
+            .as_ref()
+            .map(|windows| windows.subscription())
+            .into_iter()
+            .collect();
+        subscriptions.extend(self.single_use_subscriptions());
+        if let Some(runtime) = &self.transfer_runtime {
             if self.waits_for_receiver_lock() {
                 subscriptions.push(transfer::receiver_lock_subscription());
             }
@@ -1058,26 +861,12 @@ impl FileBrowser {
                 ));
             }
         }
-        if let Some((generation, remaining)) = self.global_error_notification_countdown() {
-            subscriptions.push(
-                time::every(remaining)
-                    .with(generation)
-                    .map(|(generation, _)| Message::GlobalErrorNotificationElapsed(generation)),
-            );
-        }
         subscriptions.push(storage_change_subscription());
         subscriptions.extend(self.network_neighborhood_subscriptions());
         subscriptions.push(matugen_colors_subscription(
             config::matugen_theme_file_path(),
         ));
         subscriptions.push(system_mode_subscription());
-        subscriptions.extend(self.desktop_activation_subscription());
-        if let Some(runtime) = &self.x11_dnd {
-            subscriptions.push(x11_file_dnd_subscription(
-                runtime.window_handle,
-                runtime.controller.clone(),
-            ));
-        }
 
         let include_hidden = self.options.include_hidden;
         let revealing = self.directories_listing_revealed_entries();
@@ -1091,7 +880,7 @@ impl FileBrowser {
             && !self.search_service.is_off()
         {
             subscriptions.push(
-                time::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)
+                Subscription::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)
                     .map(|_| Message::SearchServiceStatusRefreshRequested),
             );
         }
@@ -1103,7 +892,7 @@ impl FileBrowser {
             )
         {
             subscriptions.push(
-                time::every(APPLICATION_LOG_REFRESH_INTERVAL)
+                Subscription::every(APPLICATION_LOG_REFRESH_INTERVAL)
                     .map(|_| Message::ApplicationLogsRefreshRequested),
             );
         }
@@ -1135,214 +924,59 @@ impl FileBrowser {
             subscriptions.push(known_tags_subscription());
         }
         subscriptions.extend(self.git_dir_watch_subscriptions());
-        subscriptions.push(self.terminal_events_subscription());
         subscriptions.push(actions::action_library_subscription(self.active_language()));
         subscriptions.extend(self.rule_watch_subscriptions());
 
-        let remote_preview_progress_is_indeterminate = matches!(
-            self.preview_engine.preview.as_ref(),
-            Some(PreviewState::DownloadingRemoteFile(download)) if download.fraction().is_none()
-        );
-        if self.operation_queue.has_active_indeterminate_progress()
-            || self.transfer_tasks.has_indeterminate()
-            || remote_preview_progress_is_indeterminate
-        {
-            subscriptions.push(
-                time::every(OPERATION_PROGRESS_ANIMATION_INTERVAL)
-                    .map(|_| Message::OperationProgressAnimationTick),
-            );
-        }
-
-        // spring 候选存在期间:tick 驱动进度环重绘,到点触发自动打开。
-        if self.file_drag_spring_hover.is_some() {
-            subscriptions.push(
-                time::every(
-                    crate::app::selection::spring_open::FILE_DRAG_SPRING_OPEN_TICK_INTERVAL,
-                )
-                .map(|_| Message::FileDragSpringOpenTick),
-            );
-        }
-
-        if self.preview_engine.preview_tree_animation_is_active() {
-            subscriptions.push(
-                time::every(PREVIEW_TREE_ANIMATION_INTERVAL)
-                    .map(|_| Message::Preview(PreviewMessage::PreviewTreeAnimationTick)),
-            );
-        }
-
-        if self
-            .preview_engine
-            .preview_window_bottom_controls
-            .is_animating()
-            || self.file_drag_edge_scroll_is_active()
-            || self.address_bar_transition_is_active()
-            || self.tab_bar_reveal_animation_is_active()
-            || self.tab_animation_is_active()
-            || self.list_directory_animation_is_active()
-            || self.icon_grid_expansion_animation_is_active()
-            || self.sidebar_bookmark_motion_is_active()
-            || self.terminal_panel.is_animating()
-            || self.device_refresh_is_spinning()
-            || self.toolbar_editing_animation_is_active()
-        {
-            subscriptions.push(
-                time::every(bennu_theme::animation::FRAME_INTERVAL_60HZ)
-                    .map(|_| Message::WindowChromeAnimationTick),
-            );
-        }
-
         if self.preview_engine.audio_preview_is_active() {
-            subscriptions.push(audio_preview_tick_subscription().map(Message::Preview));
+            subscriptions.push(Subscription::tondo(
+                audio_preview_tick_subscription().map(Message::Preview),
+            ));
         }
 
         // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
-        subscriptions.push(
+        subscriptions.push(Subscription::tondo(
             self.preview_engine
                 .text_file_watch_subscription()
                 .map(Message::Preview),
-        );
+        ));
         // 文件夹预览：监视根和展开的文件夹、测量在跑时的读数节拍；不是文件夹时是空订阅。
-        subscriptions.push(
+        subscriptions.push(Subscription::tondo(
             self.preview_engine
                 .folder_preview_subscription()
                 .map(Message::Preview),
-        );
+        ));
 
         if self.preview_engine.video_preview_is_active() {
-            subscriptions.push(video_preview_tick_subscription().map(Message::Preview));
+            subscriptions.push(Subscription::tondo(
+                video_preview_tick_subscription().map(Message::Preview),
+            ));
         }
 
         if let Some((path, generation, position)) =
             self.preview_engine.active_animated_image_preview_stream()
         {
-            subscriptions.push(
+            subscriptions.push(Subscription::tondo(
                 animated_image_preview_subscription(path, generation, position)
                     .map(Message::Preview),
-            );
+            ));
         }
 
         if let Some(segment) = self.preview_engine.active_video_preview_stream() {
-            subscriptions.push(video_preview_subscription(segment).map(Message::Preview));
+            subscriptions.push(Subscription::tondo(
+                video_preview_subscription(segment).map(Message::Preview),
+            ));
         }
 
         Subscription::batch(subscriptions)
     }
 
-    pub(crate) fn theme(&self, _window: window::Id) -> Theme {
+    pub(crate) fn theme(&self, _window: window::Id) -> bennu_theme::UiColorRoles {
         self.application_theme
             .active(self.user_config.theme_mode, self.user_config.color_scheme)
     }
 
-    fn window_frame<'a>(
-        &'a self,
-        window: window::Id,
-        build: impl FnOnce(WindowShell<'a, Message>) -> Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        build(window_shell(self, window))
-    }
-
-    fn single_window_view<'a>(
-        &'a self,
-        window: window::Id,
-        header: HeaderBar<'a, Message>,
-        content: Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        self.window_frame(window, |shell| single_window(header, content, &shell))
-    }
-
-    fn view(&self, window: window::Id) -> Element<'_, Message> {
-        let mut content = self.window_content(window);
-        if window == self.main_window {
-            content = crate::window_layout_size::report_window_layout_size(
-                content,
-                Message::MainWindowLaidOut,
-            );
-        }
-        let shares_position =
-            window == self.main_window || self.preview_engine.preview_window == Some(window);
-        let tracked = bennu_theme::pointer_tracker::track_pointer(
-            content,
-            shares_position.then(|| self.cursor_position.clone()),
-            self.pointer_follow(window),
-        );
-        bennu_theme::control_pointer::control_pointer(
-            tracked,
-            self.user_config.control_pointer(),
-            self.link_pointer.clone(),
-        )
-    }
-
-    fn window_content(&self, window: window::Id) -> Element<'_, Message> {
-        match self.auxiliary_window(window) {
-            Some(AuxiliaryWindow::Settings) => view_settings_window(self, window),
-            Some(AuxiliaryWindow::Properties) => self.window_frame(window, |shell| {
-                view_properties_window(
-                    self.properties.as_ref(),
-                    self.user_config.file_icon_style,
-                    shell,
-                )
-            }),
-            Some(AuxiliaryWindow::Transfer) => self.single_window_view(
-                window,
-                HeaderBar::new().title(tr!("Send to Phone")),
-                crate::view::view_transfer_window(self),
-            ),
-            Some(AuxiliaryWindow::LocalSend) => self.single_window_view(
-                window,
-                crate::view::local_send_header(self),
-                crate::view::view_local_send_window(self),
-            ),
-            Some(AuxiliaryWindow::Preview) => self.view_preview_window(window),
-            None => self.view_main_or_closing_window(window),
-        }
-    }
-
-    /// 预览窗口：顶栏常驻（标题是文件名，左边“固定”）；视频/音频底部控制条仍自动淡出。
-    fn view_preview_window(&self, window: window::Id) -> Element<'_, Message> {
-        let engine = &self.preview_engine;
-        let title = engine
-            .preview_shown_path
-            .as_deref()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| tr!("Preview"));
-        let opacity = engine.preview_window_bottom_controls.opacity();
-        // 全屏：没有顶栏和窗口边框，内容就是整个屏幕。
-        if engine.video_fullscreen == Some(VideoFullscreen::PreviewWindow) {
-            return self.preview_window_content(
-                PreviewSize {
-                    width: engine.preview_size.width,
-                    height: engine.preview_size.height + HEADER_BAR_HEIGHT,
-                },
-                opacity,
-            );
-        }
-        let header = HeaderBar::new()
-            .title(title)
-            .start(preview_pin_button(engine.preview_window_pinned));
-        let content = self.preview_window_content(engine.preview_size, opacity);
-        self.single_window_view(window, header, content)
-    }
-
-    fn view_main_or_closing_window(&self, window: window::Id) -> Element<'_, Message> {
-        if window != self.main_window {
-            // 已登记关闭、但合成器还没销毁的窗口：渲染占位避免空白。
-            return iced::widget::container(bennu_preview::panel_text::readable_text(tr!(
-                "Closing window..."
-            )))
-            .width(iced::Length::Fill)
-            .height(iced::Length::Fill)
-            .into();
-        }
-        if self.main_window_video_fullscreen {
-            return self.main_window_video_fullscreen_view();
-        }
-        startup_trace::mark_once("first_main_window_view");
-        if !self.tab().directory_collection_phase.is_discovering()
-            && self.tab().directory_order_phase.is_ready()
-        {
-            startup_trace::mark_once("first_browser_view_after_initial_load");
-        }
-        view_browser(self)
+    /// 现在是深色（跟随系统时按系统）：Tondo 画的窗口跟着它。
+    pub(crate) fn is_dark(&self) -> bool {
+        self.theme(self.main_window).mode == AppearanceMode::Dark
     }
 }

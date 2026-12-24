@@ -13,12 +13,6 @@ pub(crate) struct SidebarDeviceActionRequest {
     pub(crate) generation: u64,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct SidebarDeviceContextMenuState {
-    pub(crate) device: SidebarDeviceEntry,
-    pub(crate) position: iced::Point,
-}
-
 /// 设备列表只在有变化时重新加载，没有下一次轮询来补漏：加载途中又来的变化
 /// 不能丢，只能记下来，等这次跑完立刻再跑一次。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -114,10 +108,11 @@ impl SidebarDeviceState {
         true
     }
 
+    /// 正在挂上、卸下、解锁这个设备。
     pub(crate) fn is_action_pending(&self, id: &StorageDeviceId) -> bool {
         self.pending_action
             .as_ref()
-            .is_some_and(|request| &request.id == id)
+            .is_some_and(|request| request.id == *id)
     }
 }
 

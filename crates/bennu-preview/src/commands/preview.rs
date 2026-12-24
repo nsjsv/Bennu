@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::task::Task;
+use file_core::{CopyProgress, FileKind, ScanOptions};
+use futures::channel::mpsc::Sender as IcedSender;
+use futures::SinkExt;
 use sandboxed_decoding::protocol::{DecodeBound, ImageFacts};
 use sandboxed_decoding::DecoderPool;
-use file_core::{CopyProgress, FileKind, ScanOptions};
-use iced::futures::channel::mpsc::Sender as IcedSender;
-use iced::futures::SinkExt;
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::animated_image_preview::load_animated_image_preview;
@@ -31,7 +31,7 @@ use crate::video_preview::{load_video_still, FramePlan, SeekPrecision};
 const NETWORK_PREVIEW_CACHE_CHANNEL_SIZE: usize = 16;
 const NETWORK_PREVIEW_PROGRESS_UI_INTERVAL: Duration = file_core::PROGRESS_REPORT_INTERVAL;
 
-pub fn preview_command(
+pub(crate) fn preview_command(
     path: PathBuf,
     kind: FileKind,
     rules: PreviewExtensionRules,
@@ -44,7 +44,7 @@ pub fn preview_command(
     )
 }
 
-pub fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage> {
+pub(crate) fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage> {
     let preview_path = path.clone();
     Task::perform(load_file_facts(path, kind), move |preview_outcome| {
         PreviewMessage::PreviewLoaded(preview_path.clone(), preview_outcome)
@@ -53,14 +53,14 @@ pub fn file_facts_command(path: PathBuf, kind: FileKind) -> Task<PreviewMessage>
 
 /// 右侧面板信息区元数据:符号链接本身不展开(与属性窗口一致),
 /// 读失败(已删除/无权限)以 Err 回传,信息区降级为占位。
-pub fn remote_preview_cache_command(
+pub(crate) fn remote_preview_cache_command(
     source_path: PathBuf,
     generation: u64,
     cache_dir: PathBuf,
     cancel: CancellationToken,
 ) -> Task<PreviewMessage> {
     let request = RemotePreviewCacheRequest::new(source_path.clone(), cache_dir, cancel);
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         NETWORK_PREVIEW_CACHE_CHANNEL_SIZE,
         async move |mut output| {
             let outcome =
@@ -129,7 +129,7 @@ pub fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
     bound: DecodeBound,
-    placeholder_handle: Option<iced::widget::image::Handle>,
+    placeholder_handle: Option<crate::picture::Picture>,
     cancellation: CancellationToken,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Task<PreviewMessage> {
@@ -205,7 +205,7 @@ async fn send_remote_preview_progress(
         .await;
 }
 
-pub fn animated_image_preview_command(path: PathBuf, generation: u64) -> Task<PreviewMessage> {
+pub(crate) fn animated_image_preview_command(path: PathBuf, generation: u64) -> Task<PreviewMessage> {
     let image_path = path.clone();
     Task::perform(
         load_animated_image_preview(path, generation),
@@ -289,7 +289,7 @@ pub(crate) fn measure_audio_preview_duration_command(path: PathBuf) -> Task<Prev
     })
 }
 
-pub fn start_video_preview_audio_command(
+pub(crate) fn start_video_preview_audio_command(
     path: PathBuf,
     generation: u64,
     track: usize,
@@ -307,20 +307,7 @@ pub fn start_video_preview_audio_command(
 
 /// 量屏幕：最近打开的窗口（独立预览窗口还没开时就是主窗口）所在显示器。
 fn measure_display_command() -> Task<Option<DisplayMetrics>> {
-    iced::window::latest().then(|window| match window {
-        Some(window) => iced::window::monitor_size(window).then(move |logical| {
-            iced::window::scale_factor(window).map(move |scale_factor| {
-                logical.map(|size| DisplayMetrics {
-                    pixels: iced::Size::new(
-                        (size.width * scale_factor).round() as u32,
-                        (size.height * scale_factor).round() as u32,
-                    ),
-                    scale_factor,
-                })
-            })
-        }),
-        None => Task::done(None),
-    })
+    crate::task::measure_display()
 }
 
 /// 只量屏幕、记下来（文档按物理像素渲染页面要缩放倍数，独立预览窗口按它收住尺寸）。宿主在自己的窗口

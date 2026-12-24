@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use desktop_linux::{
     Application, ApplicationIcon, ApplicationLaunch, CommandHost, TypeApplications,
 };
-use iced::widget::image::Handle;
 
 /// 一次对话框；结果按它对上号，关掉或换了对话框之后晚到的丢掉。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,7 +90,7 @@ pub(crate) struct OpenWithState {
     query: String,
     set_as_default: bool,
     command_host: CommandHost,
-    icons: HashMap<String, Handle>,
+    icons: HashMap<String, tondo::Image>,
 }
 
 impl OpenWithState {
@@ -148,11 +147,11 @@ impl OpenWithState {
     }
 
     /// 解好的程序图标；还没解好、没有图标的为 None（显示通用图标）。
-    pub(crate) fn icon(&self, desktop_id: &str) -> Option<&Handle> {
+    pub(crate) fn icon(&self, desktop_id: &str) -> Option<&tondo::Image> {
         self.icons.get(desktop_id)
     }
 
-    pub(crate) fn accept_icons(&mut self, icons: Vec<(String, Handle)>) {
+    pub(crate) fn accept_icons(&mut self, icons: Vec<(String, tondo::Image)>) {
         self.icons.extend(icons);
     }
 

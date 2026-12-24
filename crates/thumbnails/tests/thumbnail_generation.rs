@@ -235,7 +235,7 @@ async fn decoded_preview_pixels_are_stored_as_the_requested_size() {
 }
 
 #[test]
-fn file_uri_escapes_like_glib() {
+fn file_uri_escapes_the_bytes_the_thumbnail_hash_expects() {
     assert_eq!(
         file_uri(Path::new("/home/u/My Photos (1)/#1 100%.jpg")),
         "file:///home/u/My%20Photos%20(1)/%231%20100%25.jpg"

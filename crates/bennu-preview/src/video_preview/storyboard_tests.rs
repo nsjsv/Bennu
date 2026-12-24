@@ -1,15 +1,12 @@
-use iced::futures::StreamExt;
+use futures::StreamExt;
 
 use super::*;
+use crate::picture::pixel_size;
 use crate::video_preview::probe_video_preview;
 use crate::video_preview::test_fixtures::video_fixture;
 
 fn sheet(seconds: u64) -> StoryboardSheet {
     StoryboardSheet::for_duration(Duration::from_secs(seconds)).expect("long enough")
-}
-
-fn handle(shade: u8) -> image::Handle {
-    image::Handle::from_rgba(1, 1, vec![shade, shade, shade, 255])
 }
 
 #[test]
@@ -36,48 +33,37 @@ fn each_cell_shows_its_middle_and_positions_fall_into_cells() {
 }
 
 #[test]
+fn a_missing_cell_borrows_the_nearest_finished_one() {
+    let (_, work) = crate::task::Task::<()>::none().abortable();
+    let mut board = VideoStoryboard::new(sheet(16), Size::new(160.0, 90.0), work);
+    let handle = |shade: u8| Picture::from_rgba(1, 1, vec![shade, shade, shade, 255]);
+    let at = |board: &VideoStoryboard, millis| {
+        board
+            .pictures()
+            .picture_at(Duration::from_millis(millis))
+            .cloned()
+    };
+    assert_eq!(at(&board, 0), None);
+
+    let (middle, early) = (handle(10), handle(20));
+    board.accept_cell(4, middle.clone());
+    assert_eq!(
+        at(&board, 0),
+        Some(middle.clone()),
+        "只有中间那格：哪里都用它"
+    );
+    board.accept_cell(1, early.clone());
+    assert_eq!(at(&board, 500), Some(early));
+    assert_eq!(at(&board, 7000), Some(middle));
+}
+
+#[test]
 fn the_middle_comes_first_then_halves_and_every_cell_once() {
     let order = sheet(16).subdivision_order();
     assert_eq!(order, vec![4, 2, 6, 1, 3, 5, 7, 0]);
     let mut sorted = sheet(97).subdivision_order();
     sorted.sort_unstable();
     assert_eq!(sorted, (0..48).collect::<Vec<_>>());
-}
-
-#[test]
-fn a_missing_cell_borrows_the_nearest_finished_one() {
-    let (_, work) = iced::Task::<()>::none().abortable();
-    let mut board = VideoStoryboard::new(sheet(16), Size::new(160.0, 90.0), work);
-    assert!(board.pictures().picture_at(Duration::ZERO).is_none());
-
-    let (middle, early) = (handle(10), handle(20));
-    board.accept_cell(4, middle.clone());
-    // 只有中间那格：哪里都用它。
-    assert_eq!(
-        board
-            .pictures()
-            .picture_at(Duration::ZERO)
-            .map(image::Handle::id),
-        Some(middle.id())
-    );
-    board.accept_cell(1, early.clone());
-    // 第 0 格离第 1 格近，第 3 格离第 4 格近。
-    assert_eq!(
-        board
-            .pictures()
-            .picture_at(Duration::from_millis(500))
-            .map(image::Handle::id),
-        Some(early.id())
-    );
-    assert_eq!(
-        board
-            .pictures()
-            .picture_at(Duration::from_secs(7))
-            .map(image::Handle::id),
-        Some(middle.id())
-    );
-    // 格号越界的丢掉。
-    board.accept_cell(99, handle(30));
 }
 
 #[tokio::test]
@@ -97,9 +83,6 @@ async fn cells_come_out_small_and_middle_first_from_a_real_video() {
     let indices = cells.iter().map(|(index, _)| *index).collect::<Vec<_>>();
     assert_eq!(indices, sheet.subdivision_order());
     for (_, picture) in &cells {
-        let image::Handle::Rgba { width, height, .. } = picture else {
-            panic!("RGBA cell");
-        };
-        assert_eq!((*width, *height), (80, 60));
+        assert_eq!(pixel_size(picture), (80, 60));
     }
 }

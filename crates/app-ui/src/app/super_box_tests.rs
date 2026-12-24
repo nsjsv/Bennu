@@ -5,18 +5,18 @@ use crate::actions::type_filter::TypeFilter;
 use crate::actions::{
     ActionDefinition, ActionId, ActionLibrary, ActionNotice, ActionStep, PathTemplate,
 };
-use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::super_box::{BoxMode, Exit, RunEnd, RunState};
 use crate::terminal_panel::session::SessionId;
-use iced::futures::{Stream, StreamExt};
+use futures::{Stream, StreamExt};
+use crate::app::task_driving_tests::drive;
 
 /// 窗口在前台：普通操作的完成通知不弹。
 fn browser_in(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     browser
 }
 
@@ -27,11 +27,11 @@ async fn send(browser: &mut FileBrowser, message: SuperBoxMessage) {
 
 async fn press(
     browser: &mut FileBrowser,
-    key: iced::keyboard::key::Named,
-    modifiers: iced::keyboard::Modifiers,
+    key: bennu_ui_types::keyboard::key::Named,
+    modifiers: bennu_ui_types::keyboard::Modifiers,
 ) {
     let task = browser
-        .super_box_key(&iced::keyboard::Key::Named(key), modifiers)
+        .super_box_key(&bennu_ui_types::keyboard::Key::Named(key), modifiers)
         .expect("the box takes the key");
     drive(browser, task).await;
 }
@@ -39,8 +39,8 @@ async fn press(
 async fn enter(browser: &mut FileBrowser) {
     press(
         browser,
-        iced::keyboard::key::Named::Enter,
-        iced::keyboard::Modifiers::empty(),
+        bennu_ui_types::keyboard::key::Named::Enter,
+        bennu_ui_types::keyboard::Modifiers::empty(),
     )
     .await;
 }
@@ -69,20 +69,20 @@ fn the_shortcut_opens_and_closes_the_box_in_the_default_mode() {
     );
 
     // 框开着时 Shift+Tab 换模式（Tab 留给补全），打开它的键关掉它。
-    let tab = iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab);
-    drop(browser.super_box_key(&tab, iced::keyboard::Modifiers::SHIFT));
+    let tab = bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Tab);
+    drop(browser.super_box_key(&tab, bennu_ui_types::keyboard::Modifiers::SHIFT));
     assert_eq!(
         browser.super_box.as_ref().map(SuperBox::mode),
         Some(BoxMode::New)
     );
-    drop(browser.super_box_key(&tab, iced::keyboard::Modifiers::empty()));
+    drop(browser.super_box_key(&tab, bennu_ui_types::keyboard::Modifiers::empty()));
     assert_eq!(
         browser.super_box.as_ref().map(SuperBox::mode),
         Some(BoxMode::New),
         "Tab completes instead"
     );
-    let space = iced::keyboard::Key::Named(iced::keyboard::key::Named::Space);
-    drop(browser.super_box_key(&space, iced::keyboard::Modifiers::ALT));
+    let space = bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Space);
+    drop(browser.super_box_key(&space, bennu_ui_types::keyboard::Modifiers::ALT));
     assert!(browser.super_box.is_none());
 
     drop(browser.invoke_shortcut(ShortcutAction::OpenSuperBox));
@@ -138,6 +138,11 @@ async fn a_settings_page_opens_the_settings_window_there() {
     let directory = tempfile::tempdir().unwrap();
     let mut browser = browser_in(directory.path());
     type_and_run(&mut browser, "shortcuts").await;
+    // 先量主窗口所在的屏幕、读记住的大小，都有了才开。
+    drop(browser.update(Message::SettingsWindowPlaced {
+        screen: None,
+        remembered: Vec::new(),
+    }));
     assert!(browser.settings_window.is_some());
     assert_eq!(
         browser.selected_settings_category,
@@ -166,7 +171,10 @@ async fn going_to_a_folder_opens_it_and_going_to_a_file_selects_it() {
         browser.tab().location,
         BrowserLocation::Directory(root.join("资料"))
     );
-    assert!(browser.is_path_selected(&root.join("资料/报告.pdf")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("资料/报告.pdf")));
 }
 
 #[tokio::test]
@@ -189,7 +197,7 @@ async fn new_items_are_made_with_their_names_selected_and_undoable() {
 
     type_and_run(&mut browser, "n:笔记.md").await;
     assert!(root.join("笔记.md").is_file());
-    assert!(browser.is_path_selected(&root.join("笔记.md")));
+    assert!(browser.tab().selected_paths.contains(&root.join("笔记.md")));
     assert!(browser.renaming.is_none(), "the name was already given");
 
     type_and_run(&mut browser, "n：素材/").await;
@@ -452,8 +460,9 @@ async fn a_full_screen_program_moves_to_the_terminal_panel_and_keeps_running() {
         crate::model::NavigationMode::RecordHistory,
     );
     drive(&mut browser, navigated).await;
-    let y = iced::keyboard::Key::Character("y".into());
-    let keys = browser.terminal_panel_keyboard_input(&y, &y, iced::keyboard::Modifiers::empty());
+    let y = bennu_ui_types::keyboard::Key::Character("y".into());
+    let keys =
+        browser.terminal_panel_keyboard_input(&y, &y, bennu_ui_types::keyboard::Modifiers::empty());
     drive(&mut browser, keys.expect("the terminal takes the keys")).await;
     browser
         .terminal_panel
@@ -532,9 +541,9 @@ async fn ctrl_enter_takes_the_words_and_filters_to_the_search_page() {
         SuperBoxMessage::InputChanged("f:季度报告 type:pdf".to_owned()),
     )
     .await;
-    let enter = iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter);
+    let enter = bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Enter);
     let task = browser
-        .super_box_key(&enter, iced::keyboard::Modifiers::CTRL)
+        .super_box_key(&enter, bennu_ui_types::keyboard::Modifiers::CTRL)
         .unwrap();
     drive(&mut browser, task).await;
 
@@ -569,10 +578,10 @@ async fn a_dialog_that_pops_up_over_the_box_gets_the_keys_and_closes_first() {
     )));
     assert!(browser.open_with.is_some());
 
-    let tab = iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab);
+    let tab = bennu_ui_types::keyboard::Key::Named(bennu_ui_types::keyboard::key::Named::Tab);
     assert!(
         browser
-            .super_box_key(&tab, iced::keyboard::Modifiers::empty())
+            .super_box_key(&tab, bennu_ui_types::keyboard::Modifiers::empty())
             .is_none(),
         "the hidden box does not take the keys"
     );
@@ -634,8 +643,8 @@ async fn ctrl_enter_does_not_also_run_the_selected_result() {
 
     press(
         &mut browser,
-        iced::keyboard::key::Named::Enter,
-        iced::keyboard::Modifiers::CTRL,
+        bennu_ui_types::keyboard::key::Named::Enter,
+        bennu_ui_types::keyboard::Modifiers::CTRL,
     )
     .await;
 
@@ -706,7 +715,10 @@ async fn in_columns_a_found_file_opens_column_by_column_from_the_first_one() {
             root.join("work/proj/src")
         ]
     );
-    assert!(browser.is_path_selected(&root.join("work/proj/src/main.rs")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/proj/src/main.rs")));
     assert!(browser
         .entry_for_path(&root.join("work/proj/src/main.rs"))
         .is_some());
@@ -723,7 +735,10 @@ async fn in_columns_a_file_elsewhere_opens_from_the_common_folder() {
         crate::three_column_view::column_directories(&browser),
         [root.join("work"), root.join("work/docs")]
     );
-    assert!(browser.is_path_selected(&root.join("work/docs/a.md")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/docs/a.md")));
 }
 
 #[tokio::test]
@@ -739,7 +754,10 @@ async fn the_setting_can_make_its_folder_the_first_column() {
         crate::three_column_view::column_directories(&browser),
         [root.join("work/proj/src")]
     );
-    assert!(browser.is_path_selected(&root.join("work/proj/src/main.rs")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/proj/src/main.rs")));
 }
 
 #[tokio::test]
@@ -759,7 +777,10 @@ async fn other_views_open_the_folder_and_select_the_file() {
         browser.tab().location,
         BrowserLocation::Directory(root.join("work/proj/src"))
     );
-    assert!(browser.is_path_selected(&root.join("work/proj/src/main.rs")));
+    assert!(browser
+        .tab()
+        .selected_paths
+        .contains(&root.join("work/proj/src/main.rs")));
 }
 
 #[tokio::test]

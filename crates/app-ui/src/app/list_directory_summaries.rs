@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata, FileKind};
-use iced::Task;
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
@@ -72,7 +72,6 @@ impl FileBrowser {
             effects.entry(pane.id).or_default().push(effect);
         }
         self.follow_selection_derivations(derivations, &effects);
-        self.entries_replaced();
     }
 
     pub(super) fn schedule_visible_list_directory_summaries(&mut self) -> Task<Message> {
@@ -393,7 +392,7 @@ impl FileBrowser {
         }
 
         let list_density = self.user_config.list_view_density;
-        let row_height = crate::list_view::ListGeometry::for_level(list_density).row_height;
+        let row_height = crate::list_view::list_row_height(list_density);
         let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
         let range = viewport_override
             .or(pane.list_viewport)

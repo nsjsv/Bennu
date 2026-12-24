@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::{Task, UiTask};
 
 use super::FileBrowser;
 use crate::model::{IndexedSearchOutcome, Message, NavigationMode, SettingsCategory};
@@ -14,13 +14,13 @@ use crate::super_box::{
     PipeSource, SendTarget, SuperBox,
 };
 use crate::terminal_panel::session::SessionId;
+use crate::ui_request::ClipboardTarget;
 use file_operations::QueuedFileOperation;
 
 #[derive(Debug, Clone)]
 pub(crate) enum SuperBoxMessage {
     InputChanged(String),
     RowPressed(usize),
-    RowHovered(usize),
     ListingLoaded {
         generation: u64,
         listing: Listing,
@@ -51,10 +51,6 @@ pub(crate) enum SuperBoxMessage {
     PastRunsLoaded(Result<Vec<crate::super_box::PastRun>, String>),
     /// 记命令结果没写进状态库时是原因。
     PastRunSaved(Option<String>),
-}
-
-pub(crate) fn super_box_input_id() -> iced::widget::Id {
-    iced::widget::Id::new("super-box-input")
 }
 
 impl FileBrowser {
@@ -97,12 +93,6 @@ impl FileBrowser {
                     super_box.select(index);
                 }
                 self.run_selected_super_box_row()
-            }
-            SuperBoxMessage::RowHovered(index) => {
-                if let Some(super_box) = &mut self.super_box {
-                    super_box.select(index);
-                }
-                Task::none()
             }
             SuperBoxMessage::ListingLoaded {
                 generation,
@@ -162,7 +152,7 @@ impl FileBrowser {
     /// 从外面要框（`bennu --box`）：已经开着就留着，不像快捷键那样关掉它。
     pub(super) fn open_super_box(&mut self) -> Task<Message> {
         if self.super_box.is_some() {
-            return iced::widget::operation::focus(super_box_input_id());
+            return Task::none();
         }
         self.toggle_super_box()
     }
@@ -172,9 +162,8 @@ impl FileBrowser {
         if self.super_box.take().is_some() {
             return Task::none();
         }
-        self.context_menu = None;
         let commit_rename = self.commit_rename_if_active();
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let entries = self.super_box_entries();
         let pipe_actions = self.super_box_pipe_actions();
         let history = self.user_config.super_box_history.entries().to_vec();
@@ -183,10 +172,7 @@ impl FileBrowser {
             SuperBox::open(mode, entries, pipe_actions, history, context)
         });
         self.super_box = Some(opened);
-        Task::batch([
-            commit_rename,
-            iced::widget::operation::focus(super_box_input_id()),
-        ])
+        commit_rename
     }
 
     /// 框开着时它自己的键：上下选、Shift+Tab 换模式、Tab 补全、→（End、Ctrl+F）接受淡色的建议、
@@ -197,42 +183,48 @@ impl FileBrowser {
     /// 靠“Ctrl 按着没有”去挡其中一条挡不住（虚拟机里 Ctrl+Enter 先跑了普通回车）。
     pub(super) fn super_box_key(
         &mut self,
-        key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &bennu_ui_types::keyboard::Key,
+        modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Task<Message>> {
-        use iced::keyboard::key::Named;
+        use bennu_ui_types::keyboard::key::Named;
         if self.dialog_above_super_box_is_open() {
             return None;
         }
         let super_box = self.super_box.as_mut()?;
         match key.as_ref() {
-            iced::keyboard::Key::Named(Named::ArrowDown) => super_box.select_next(),
-            iced::keyboard::Key::Named(Named::ArrowUp) => super_box.select_previous(),
-            iced::keyboard::Key::Named(Named::Tab) if modifiers.shift() => {
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowDown) => super_box.select_next(),
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowUp) => super_box.select_previous(),
+            bennu_ui_types::keyboard::Key::Named(Named::Tab) if modifiers.shift() => {
                 return Some(
                     self.update_super_box(|super_box, context| super_box.next_mode(context)),
                 );
             }
-            iced::keyboard::Key::Named(Named::Tab) => {
+            bennu_ui_types::keyboard::Key::Named(Named::Tab) => {
                 return Some(
-                    self.edit_super_box_input(|super_box, context| super_box.complete(context)),
+                    self.update_super_box(|super_box, context| super_box.complete(context)),
                 );
             }
-            iced::keyboard::Key::Named(Named::ArrowRight | Named::End) if !modifiers.shift() => {
-                return Some(self.edit_super_box_input(|super_box, context| {
-                    super_box.accept_suggestion(context)
-                }));
+            bennu_ui_types::keyboard::Key::Named(Named::ArrowRight | Named::End)
+                if !modifiers.shift() =>
+            {
+                return Some(
+                    self.update_super_box(|super_box, context| {
+                        super_box.accept_suggestion(context)
+                    }),
+                );
             }
-            iced::keyboard::Key::Character("s") if modifiers.control() => {
+            bennu_ui_types::keyboard::Key::Character("s") if modifiers.control() => {
                 return Some(self.save_from_super_box());
             }
-            iced::keyboard::Key::Character("f") if modifiers.control() => {
-                return Some(self.edit_super_box_input(|super_box, context| {
-                    super_box.accept_suggestion(context)
-                }));
+            bennu_ui_types::keyboard::Key::Character("f") if modifiers.control() => {
+                return Some(
+                    self.update_super_box(|super_box, context| {
+                        super_box.accept_suggestion(context)
+                    }),
+                );
             }
-            iced::keyboard::Key::Named(Named::Escape) => self.super_box = None,
-            iced::keyboard::Key::Named(Named::Enter) if modifiers.control() => {
+            bennu_ui_types::keyboard::Key::Named(Named::Escape) => self.super_box = None,
+            bennu_ui_types::keyboard::Key::Named(Named::Enter) if modifiers.control() => {
                 return Some(match super_box.mode() {
                     BoxMode::Files => self.continue_super_box_find_in_search_page(),
                     BoxMode::Shell => self.run_super_box_command_in_terminal(),
@@ -244,7 +236,7 @@ impl FileBrowser {
                     | BoxMode::Send => Task::none(),
                 });
             }
-            iced::keyboard::Key::Named(Named::Enter) => {
+            bennu_ui_types::keyboard::Key::Named(Named::Enter) => {
                 return Some(self.run_selected_super_box_row());
             }
             _ => {
@@ -388,26 +380,6 @@ impl FileBrowser {
         }))
     }
 
-    /// 框替用户改了字（补全、接受建议）：输入框的光标还停在原处，挪到最后。
-    fn edit_super_box_input(
-        &mut self,
-        change: impl FnOnce(&mut SuperBox, &BoxContext<'_>) -> Vec<BoxLookup>,
-    ) -> Task<Message> {
-        let before = self
-            .super_box
-            .as_ref()
-            .map(|super_box| super_box.input().to_owned());
-        let lookup = self.update_super_box(change);
-        let after = self.super_box.as_ref().map(SuperBox::input);
-        if before.as_deref() == after {
-            return lookup;
-        }
-        Task::batch([
-            lookup,
-            iced::widget::operation::move_cursor_to_end(super_box_input_id()),
-        ])
-    }
-
     fn run_selected_super_box_row(&mut self) -> Task<Message> {
         let Some(super_box) = &self.super_box else {
             return Task::none();
@@ -474,7 +446,7 @@ impl FileBrowser {
             // 算出来的复制走；式子不进历史。
             BoxRow::Answer(answer) => {
                 self.super_box = None;
-                iced::clipboard::write(answer)
+                Task::write_clipboard(ClipboardTarget::Standard, answer)
             }
             BoxRow::Rename(renamed) => {
                 self.super_box = None;

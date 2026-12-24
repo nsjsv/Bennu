@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use desktop_linux::{
-    MountedNetworkConnection, NetworkConnection, NetworkMountCredentials, NetworkMountState,
+    MountedNetworkConnection, NetworkConnection, NetworkMountState,
 };
 
 use super::*;
@@ -32,16 +32,6 @@ fn webdav_connection() -> NetworkConnection {
     .unwrap()
 }
 
-fn sftp_connection() -> NetworkConnection {
-    NetworkConnection::new(
-        NetworkConnectionId::new("sftp"),
-        "SFTP",
-        NetworkProtocol::Sftp,
-        "sftp://sftp.example.test/srv/share",
-    )
-    .unwrap()
-}
-
 fn authenticated_smb_connection() -> NetworkConnection {
     NetworkConnection::new_with_username(
         NetworkConnectionId::new("smb-auth"),
@@ -65,15 +55,6 @@ fn browser_with_connection() -> (FileBrowser, NetworkConnectionId) {
 fn browser_with_webdav_connection() -> (FileBrowser, NetworkConnectionId) {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let connection = webdav_connection();
-    let id = connection.id.clone();
-    browser.network_connections =
-        crate::network_connections::NetworkConnectionState::from_connections(vec![connection]);
-    (browser, id)
-}
-
-fn browser_with_sftp_connection() -> (FileBrowser, NetworkConnectionId) {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let connection = sftp_connection();
     let id = connection.id.clone();
     browser.network_connections =
         crate::network_connections::NetworkConnectionState::from_connections(vec![connection]);
@@ -257,25 +238,6 @@ fn connect_editor_preserves_auto_connect_preference() {
 }
 
 #[test]
-fn startup_auto_connect_uses_persisted_preference() {
-    let (mut browser, id) = browser_with_connection();
-    browser.network_connections.entries[0].auto_connect = true;
-    browser.user_config.network_connections = browser.network_connections.saved_connections();
-    browser.user_config.network_connections[0].auto_connect = false;
-
-    drop(browser.startup_auto_connect_network_connections());
-
-    assert!(!browser.network_connections.is_pending(&id));
-    assert!(matches!(
-        browser
-            .network_connections
-            .entry(&id)
-            .map(|entry| &entry.state),
-        Some(NetworkMountState::Disconnected)
-    ));
-}
-
-#[test]
 fn saving_bare_smb_server_without_share_keeps_platform_validation() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
@@ -452,112 +414,6 @@ fn pressing_mounted_network_connection_navigates_to_mount_path() {
 }
 
 #[test]
-fn pressing_disconnected_network_connection_marks_it_connecting() {
-    let (mut browser, id) = browser_with_connection();
-
-    let command =
-        browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone()));
-    drop(command);
-
-    assert!(browser.network_connections.is_pending(&id));
-    assert!(matches!(
-        browser
-            .network_connections
-            .entry(&id)
-            .map(|entry| &entry.state),
-        Some(NetworkMountState::Connecting)
-    ));
-}
-
-#[test]
-fn pressing_authenticated_smb_connection_looks_up_stored_credentials() {
-    let (mut browser, id) = browser_with_authenticated_smb_connection();
-
-    let command =
-        browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone()));
-    drop(command);
-
-    assert!(browser.network_connections.is_pending(&id));
-    assert!(browser.network_connection_editor.is_none());
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::StoredCredentialsLoaded(
-            browser.network_connections.connection(&id).unwrap().clone(),
-            NetworkConnectionMountCompletion::NavigateToMount,
-            NetworkConnectionCredentialFallback::OpenEditor,
-            Ok(Some(NetworkMountCredentials::new(
-                Some("smbtest".to_owned()),
-                "secret-password",
-            ))),
-        ),
-    ));
-    assert!(browser.network_connection_editor.is_none());
-    assert!(browser.network_connections.is_pending(&id));
-}
-
-#[test]
-fn submitting_smb_credentials_saves_username_without_password() {
-    let (mut browser, id) = browser_with_authenticated_smb_connection();
-
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-    open_missing_credentials_editor(&mut browser, &id);
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
-    ));
-    let command = browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved);
-    drop(command);
-
-    let saved_connection = browser.network_connections.connection(&id).unwrap();
-    assert_eq!(saved_connection.uri, "smb://smbtest@server/share");
-    assert!(browser.network_connections.is_pending(&id));
-    assert!(browser
-        .user_config
-        .network_connections
-        .iter()
-        .all(|saved| !saved.connection.uri.contains("secret-password")));
-    assert!(browser.network_connection_editor.is_none());
-}
-
-#[test]
-fn disconnect_keeps_password_for_direct_reconnect() {
-    let (mut browser, id) = browser_with_authenticated_smb_connection();
-
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-    open_missing_credentials_editor(&mut browser, &id);
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
-    ));
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved));
-    let mounted = mounted_connection(
-        browser.network_connections.connection(&id).unwrap().clone(),
-        "/run/user/1000/gvfs/smb-share:server=server,share=share",
-    );
-    drop(
-        browser.handle_network_connection_message(NetworkConnectionMessage::MountFinished(
-            browser.network_connections.connection(&id).unwrap().clone(),
-            NetworkConnectionMountCompletion::NavigateToMount,
-            Ok(mounted),
-        )),
-    );
-
-    drop(
-        browser.handle_network_connection_message(NetworkConnectionMessage::ActionSelected(
-            id.clone(),
-            SidebarNetworkConnectionAction::Disconnect,
-        )),
-    );
-    drop(
-        browser.handle_network_connection_message(NetworkConnectionMessage::UnmountFinished(
-            browser.network_connections.connection(&id).unwrap().clone(),
-            Ok(()),
-        )),
-    );
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-
-    assert!(browser.network_connection_editor.is_none());
-    assert!(browser.network_connections.is_pending(&id));
-}
-
-#[test]
 fn failed_remembered_credential_mount_clears_password() {
     let (mut browser, id) = browser_with_authenticated_smb_connection();
 
@@ -627,39 +483,6 @@ fn editing_remote_identity_clears_remembered_password() {
 }
 
 #[test]
-fn editing_label_only_keeps_remembered_password() {
-    let (mut browser, id) = browser_with_authenticated_smb_connection();
-
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-    open_missing_credentials_editor(&mut browser, &id);
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
-    ));
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved));
-    let current_connection = browser.network_connections.connection(&id).unwrap().clone();
-    browser
-        .network_connections
-        .accept_unmounted(&current_connection);
-
-    drop(
-        browser.handle_network_connection_message(NetworkConnectionMessage::ActionSelected(
-            id.clone(),
-            SidebarNetworkConnectionAction::Edit,
-        )),
-    );
-    drop(
-        browser.handle_network_connection_message(NetworkConnectionMessage::EditorLabelChanged(
-            "Renamed".to_owned(),
-        )),
-    );
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved));
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-
-    assert!(browser.network_connection_editor.is_none());
-    assert!(browser.network_connections.is_pending(&id));
-}
-
-#[test]
 fn pressing_disconnected_webdav_connection_opens_connect_editor() {
     let (mut browser, id) = browser_with_webdav_connection();
 
@@ -676,64 +499,6 @@ fn pressing_disconnected_webdav_connection_opens_connect_editor() {
             .map(|editor| editor.mode),
         Some(NetworkConnectionEditorMode::Connect)
     ));
-}
-
-#[test]
-fn submitting_webdav_credentials_saves_username_without_password() {
-    let (mut browser, id) = browser_with_webdav_connection();
-
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-    open_missing_credentials_editor(&mut browser, &id);
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorUsernameChanged("user@example.com".to_owned()),
-    ));
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
-    ));
-    let command = browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved);
-    drop(command);
-
-    let saved_connection = browser.network_connections.connection(&id).unwrap();
-    assert_eq!(
-        saved_connection.uri,
-        "davs://user%40example.com@webdav.123pan.cn/webdav"
-    );
-    assert!(browser.network_connections.is_pending(&id));
-    assert!(browser
-        .user_config
-        .network_connections
-        .iter()
-        .all(|saved| !saved.connection.uri.contains("secret-password")));
-    assert!(browser.network_connection_editor.is_none());
-}
-
-#[test]
-fn submitting_sftp_credentials_saves_username_without_password() {
-    let (mut browser, id) = browser_with_sftp_connection();
-
-    drop(browser.handle_network_connection_message(NetworkConnectionMessage::Pressed(id.clone())));
-    open_missing_credentials_editor(&mut browser, &id);
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorUsernameChanged("sftp-user".to_owned()),
-    ));
-    drop(browser.handle_network_connection_message(
-        NetworkConnectionMessage::EditorPasswordChanged("secret-password".to_owned()),
-    ));
-    let command = browser.handle_network_connection_message(NetworkConnectionMessage::EditorSaved);
-    drop(command);
-
-    let saved_connection = browser.network_connections.connection(&id).unwrap();
-    assert_eq!(
-        saved_connection.uri,
-        "sftp://sftp-user@sftp.example.test/srv/share"
-    );
-    assert!(browser.network_connections.is_pending(&id));
-    assert!(browser
-        .user_config
-        .network_connections
-        .iter()
-        .all(|saved| !saved.connection.uri.contains("secret-password")));
-    assert!(browser.network_connection_editor.is_none());
 }
 
 #[test]

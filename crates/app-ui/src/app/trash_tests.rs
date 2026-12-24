@@ -6,8 +6,7 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::{
     pane_session_from_live, BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout,
-    BrowserTab, BrowserViewMode, ContextMenuState, DirectoryCollectionPhase, Message,
-    NavigationMode, SplitAxis,
+    BrowserTab, BrowserViewMode, DirectoryCollectionPhase, Message, NavigationMode, SplitAxis,
 };
 
 fn pane_from_tab(pane_id: BrowserPaneId, tab: BrowserTab) -> BrowserPane {
@@ -27,14 +26,13 @@ fn file_operation_without_a_trash_tab_discards_the_cached_snapshot() {
     assert!(browser.trash_refresh.snapshot().is_none());
 }
 
-/// 回收站可能变了（F5、切到回收站标签、拖着文件切过去、文件操作做完、磁盘监视报来）时正在读的
+/// 回收站可能变了（F5、切到回收站标签、文件操作做完、磁盘监视报来）时正在读的
 /// 那次可能早于这个变化：不打断它，读完照常用上，再读一次。
 #[test]
 fn a_change_while_the_trash_is_being_read_is_read_again_after() {
-    let changes: [(&str, fn(&mut FileBrowser) -> iced::Task<Message>); 5] = [
+    let changes: [(&str, fn(&mut FileBrowser) -> crate::task::Task<Message>); 4] = [
         ("visible panes", FileBrowser::reload_visible_panes),
         ("current", FileBrowser::reload_current),
-        ("file drop", FileBrowser::reload_current_for_file_drop),
         (
             "file operation",
             FileBrowser::reload_visible_panes_after_file_operation,
@@ -376,44 +374,10 @@ fn switching_between_list_and_columns_in_the_trash_keeps_the_choice() {
 }
 
 #[test]
-fn right_clicking_in_the_trash_opens_the_trash_menu() {
-    let (mut browser, trashed) = browser_in_trash_with_entry();
-
-    drop(browser.handle_entry_right_clicked(trashed.clone()));
-    assert!(matches!(
-        &browser.context_menu,
-        Some(ContextMenuState::Trash(menu)) if menu.target.as_ref() == Some(&trashed)
-    ));
-
-    browser.context_menu = None;
-    drop(browser.update(Message::TrashBlankAreaRightClicked(BrowserPaneId::PRIMARY)));
-    assert!(matches!(
-        &browser.context_menu,
-        Some(ContextMenuState::Trash(menu)) if menu.target.is_none()
-    ));
-    assert_eq!(
-        browser.context_menu.as_ref().unwrap().paste_directory(),
-        None
-    );
-}
-
-#[test]
 fn the_trash_address_bar_cannot_be_edited() {
     let (mut browser, _) = browser_in_trash_with_entry();
 
     drop(browser.begin_address_editing(BrowserPaneId::PRIMARY));
 
     assert!(browser.address_editing.is_none());
-}
-
-#[test]
-fn hovering_the_sidebar_trash_is_not_a_path_hover() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-    drop(browser.update(Message::SidebarTrashHovered));
-    assert!(browser.sidebar_trash_hovered);
-    assert!(browser.hovered_sidebar.is_none());
-
-    drop(browser.update(Message::SidebarTrashHoverCleared));
-    assert!(!browser.sidebar_trash_hovered);
 }

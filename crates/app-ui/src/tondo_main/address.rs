@@ -1,0 +1,268 @@
+//! 地址栏：平时是一段段的路径，点哪段去哪；改字时是输入框。
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+
+use bennu_preview::entry_icons::EntryIcon;
+use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
+use bennu_theme::icons::IconSymbol;
+use desktop_linux::NetworkNeighborhood;
+use file_search::SearchScope;
+use tondo_ui::{
+    container, fill, gestures, icon, item, row, scroll_across, squeeze, suggestions, swap, text,
+    text_input, with_pointer, Align, Corner, Edges, Element, PointerShape, Tone,
+};
+
+use super::files::dropped_into;
+use super::MainShell;
+use crate::app::admin_folders::AdminFolderMessage;
+use crate::app::network_neighborhood::{neighborhood_label, NetworkNeighborhoodMessage};
+use crate::model::{
+    displayed_address_directory, BrowserLocation, BrowserPaneId, FileDropTarget, Message,
+};
+
+const HEIGHT: f32 = 32.0;
+const ICON: f32 = 16.0;
+/// 有名字的段最窄缩到多宽（逻辑像素，连左右的空）。
+const CRUMB_FLOOR: f32 = 58.0;
+
+/// 地址栏：一段段的路径，点哪段去哪；点空白处（或 Ctrl+L）改成输入框，打路径回车去。打的时候下面列出能补全的
+/// 路径：上下键挑、Tab 补上，点一条直接去。
+pub(super) fn address(shell: &MainShell) -> Element<MainShell> {
+    let browser = &shell.browser;
+    let pane = browser.active_pane_id();
+    let editing = browser
+        .pane_view(pane)
+        .expect("活动窗格一直在")
+        .address_editing;
+    if let Some(session) = editing {
+        let requests = browser
+            .address_editing
+            .as_ref()
+            .map_or(0, |editing| editing.select_all_requests);
+        let mut field = text_input(session.draft.as_str()).select_all_requests(requests);
+        if requests > 0 {
+            field = field.select_on_focus(0..session.draft.len());
+        }
+        let field = field
+            .focused(true)
+            .on_change(move |shell: &mut MainShell, draft| {
+                shell.dispatch(Message::AddressDraftChanged(pane, draft));
+            })
+            .on_submit(move |shell: &mut MainShell| {
+                shell.dispatch(Message::AddressEditingSubmitted(pane));
+            })
+            // Esc、点到别处都是不改了。
+            .on_focus(move |shell: &mut MainShell, focused| {
+                if !focused {
+                    shell.dispatch(Message::AddressInputBlurred(pane));
+                }
+            })
+            .width(fill());
+        let rows = session
+            .suggestions
+            .iter()
+            .map(|path| path.to_string_lossy());
+        // 点的是画出来的那份；建议在这之间换了的话状态机认不出它，不去。
+        let shown = session.suggestions.clone();
+        return suggestions(swap(Element::from(field).key(true)), rows)
+            .chosen(session.suggestion_selection)
+            .on_pick(move |shell: &mut MainShell, row| {
+                let path = shown[row].clone();
+                shell.dispatch(Message::AddressSuggestionSelected(pane, path));
+            })
+            .into();
+    }
+    // 改完、不改了：输入框盖在路径上淡掉。
+    let path = address_path(shell, pane);
+    suggestions(swap(path.key(false)), Vec::<String>::new()).into()
+}
+
+/// 排着的各段，段和段之间一个箭头。放不下时有名字的段按各自能缩的同比例缩，名字从中间省掉，最窄缩到 [`CRUMB_FLOOR`]；
+/// 缩到底还放不下就横着滚（滚轮上下转也是）。
+#[derive(Default)]
+struct Crumbs {
+    parts: Vec<Element<MainShell>>,
+    /// 各项最窄缩到多宽；`None` 不缩。
+    floors: Vec<Option<f32>>,
+}
+
+impl Crumbs {
+    fn push(&mut self, part: impl Into<Element<MainShell>>, floor: Option<f32>) {
+        self.parts.push(part.into());
+        self.floors.push(floor);
+    }
+
+    fn chevron(&mut self, shell: &MainShell) {
+        let chevron = icon(shell.pictures.symbol(IconSymbol::ChevronRight))
+            .size(14.0)
+            .tone(Tone::Faint);
+        self.push(chevron, None);
+    }
+
+    /// 最前面说这是哪种地方的图标；有名字的跟着名字。
+    fn lead(&mut self, shell: &MainShell, symbol: IconSymbol, tone: Tone, name: Option<String>) {
+        let mark = icon(shell.pictures.symbol(symbol)).size(ICON).tone(tone);
+        let lead = match name {
+            Some(name) => row![mark, text(name)].gap(8.0).align(Align::Center),
+            None => row![mark],
+        };
+        self.push(padded(lead), None);
+    }
+
+    /// 路径的各段。主目录画成小房子，不缩。文件拖到哪段上就放进哪个文件夹。
+    fn directory(&mut self, shell: &MainShell, pane: BrowserPaneId, directory: &Path) {
+        for (index, segment) in breadcrumb_segments(directory, &shell.browser.home_dir)
+            .into_iter()
+            .enumerate()
+        {
+            if index > 0 {
+                self.chevron(shell);
+            }
+            let floor = match segment.kind {
+                BreadcrumbSegmentKind::Home => None,
+                BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => Some(CRUMB_FLOOR),
+            };
+            let (target, opened) = (segment.target.clone(), segment.target.clone());
+            let pressed = item(padded(segment_label(shell, &segment)))
+                .on_press(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::BreadcrumbSegmentPressed(pane, target.clone()));
+                })
+                // 中键和条目上的文件夹一样：在新标签里开（按着 Ctrl、Shift 是分屏）。
+                .on_middle_press(move |shell: &mut MainShell| {
+                    shell.dispatch(Message::OpenDirectoryFromMiddleClick(pane, opened.clone()));
+                });
+            let segment = dropped_into(pressed, FileDropTarget::Directory(segment.target));
+            self.push(segment, floor);
+        }
+    }
+
+    /// 「局域网 › 电脑」：在一台电脑里时点「局域网」回到整个局域网。
+    fn network(&mut self, shell: &MainShell, place: &NetworkNeighborhood) {
+        let whole = NetworkNeighborhood::whole_network();
+        if *place == whole {
+            let name = neighborhood_label(&whole);
+            return self.lead(shell, IconSymbol::Network, Tone::Text, Some(name));
+        }
+        let mark = icon(shell.pictures.symbol(IconSymbol::Network)).size(ICON);
+        let name = row![mark, text(neighborhood_label(&whole))]
+            .gap(8.0)
+            .align(Align::Center);
+        let back = item(padded(name)).on_press(move |shell: &mut MainShell| {
+            let shown = NetworkNeighborhoodMessage::Shown(whole.clone());
+            shell.dispatch(Message::NetworkNeighborhood(shown));
+        });
+        self.push(back, None);
+        self.chevron(shell);
+        let host = text(neighborhood_label(place)).elide_middle();
+        self.push(padded(host), Some(CRUMB_FLOOR));
+    }
+
+    /// 「管理员 › / › root › …」：点哪一级就以管理员身份去哪一级。
+    fn administrator(&mut self, shell: &MainShell, directory: &Path) {
+        let name = Some(tr!("Administrator"));
+        self.lead(shell, IconSymbol::Lock, Tone::Danger, name);
+        let mut levels: Vec<&Path> = directory.ancestors().collect();
+        levels.reverse();
+        for level in levels {
+            self.chevron(shell);
+            let name = level.file_name().map_or_else(
+                || "/".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let label = padded(text(name).elide_middle());
+            if level == directory {
+                self.push(label, Some(CRUMB_FLOOR));
+                continue;
+            }
+            let opened = level.to_path_buf();
+            let pressed = item(label).on_press(move |shell: &mut MainShell| {
+                let opened = AdminFolderMessage::Opened(opened.clone());
+                shell.dispatch(Message::AdminFolder(opened));
+            });
+            self.push(pressed, Some(CRUMB_FLOOR));
+        }
+    }
+}
+
+fn padded(content: impl Into<Element<MainShell>>) -> Element<MainShell> {
+    container(content)
+        .padding(Edges::symmetric(6.0, 8.0))
+        .corner(Corner::Control)
+        .into()
+}
+
+fn segment_label(shell: &MainShell, segment: &BreadcrumbSegment) -> Element<MainShell> {
+    let browser = &shell.browser;
+    match &segment.kind {
+        BreadcrumbSegmentKind::Home => icon(shell.pictures.symbol(IconSymbol::House))
+            .size(16.0)
+            .into(),
+        BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => {
+            let name = text(segment.display_text()).elide_middle();
+            // 设了样式的文件夹前面带一个小的线条文件夹（颜色、小图标）。
+            match browser.folder_styles.get(&segment.target) {
+                Some(style) => row![
+                    shell.pictures.styled_entry_icon(
+                        EntryIcon::Monochrome(IconSymbol::Folder),
+                        Some(style),
+                        browser.is_dark(),
+                        16.0,
+                    ),
+                    name
+                ]
+                .gap(4.0)
+                .align(Align::Center)
+                .into(),
+                None => name.into(),
+            }
+        }
+    }
+}
+
+/// 地址栏平时的样子：看着的地方在哪。搜索结果是搜的那个文件夹，前面一个放大镜，点一段退出搜索去那里。点空白处改成
+/// 输入框。
+fn address_path(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
+    let tab = shell.browser.tab();
+    let mut crumbs = Crumbs::default();
+    let mut key = DefaultHasher::new();
+    match &tab.location {
+        BrowserLocation::Directory(directory) => {
+            let open_column = tab.deepest_open_column_directory.as_ref();
+            let shown = displayed_address_directory(directory, tab.view_mode(), open_column);
+            crumbs.directory(shell, pane, shown);
+            shown.hash(&mut key);
+        }
+        BrowserLocation::Search(search) => match search.root.query_scope() {
+            SearchScope::Global => {
+                let everywhere = Some(tr!("All indexed locations"));
+                crumbs.lead(shell, IconSymbol::Search, Tone::Text, everywhere);
+            }
+            SearchScope::Directory(directory) => {
+                crumbs.lead(shell, IconSymbol::Search, Tone::Text, None);
+                crumbs.directory(shell, pane, &directory);
+                directory.hash(&mut key);
+            }
+        },
+        BrowserLocation::Trash => {
+            crumbs.lead(shell, IconSymbol::Trash, Tone::Text, Some(tr!("Trash")));
+        }
+        BrowserLocation::Network(place) => crumbs.network(shell, place),
+        BrowserLocation::Administrator(directory) => {
+            crumbs.administrator(shell, directory);
+            directory.hash(&mut key);
+        }
+    }
+    // 换了地方滑到最右，露出现在在的那一段。
+    let line = scroll_across(squeeze(crumbs.parts, crumbs.floors).gap(2.0)).end_on(key.finish());
+    let line = container(line)
+        .width(fill())
+        .height(HEIGHT)
+        .align_y(Align::Center);
+    let line = gestures(line).on_press(move |shell: &mut MainShell, _, _| {
+        shell.dispatch(Message::AddressEditingRequested(pane));
+    });
+    // 点空白处是去改字，指针和输入框里一样。
+    with_pointer(PointerShape::Text, line).into()
+}

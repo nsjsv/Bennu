@@ -47,11 +47,11 @@ fn command_line_usage_errors_exit_before_desktop_activation() {
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("--unknown"));
     assert_eq!(activation_with_path.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&activation_with_path.stderr)
-        .contains("--activation-service does not accept path arguments"));
+        .contains("--activation-service takes no paths or other options"));
     assert_eq!(renderer_probe_with_path.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&renderer_probe_with_path.stderr)
-        .contains("--renderer-probe does not accept path arguments"));
+        .contains("--renderer-probe takes no paths or other options"));
     assert_eq!(combined_hidden_modes.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&combined_hidden_modes.stderr)
-        .contains("--activation-service and --renderer-probe cannot be used together"));
+        .contains("--renderer-probe takes no paths or other options"));
 }

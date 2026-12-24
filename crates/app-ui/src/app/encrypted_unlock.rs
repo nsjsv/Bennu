@@ -3,7 +3,7 @@
 
 use bennu_sidebar::Passphrase;
 use desktop_linux::{PassphraseRetention, UnlockedStorageDevice};
-use iced::Task;
+use crate::task::Task;
 
 use super::sidebar_devices::unlocked_without_filesystem_text;
 use super::FileBrowser;

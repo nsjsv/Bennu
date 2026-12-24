@@ -6,28 +6,28 @@
 //! 输出在各会话自己的读线程里解析（`session.rs`），所有会话的事件经一条通道
 //! （[`SessionEvents`]）、一个常驻订阅交给界面。
 
-pub(crate) mod emulator;
 mod dropped_paths;
+pub(crate) mod emulator;
 mod events;
 pub(crate) mod follow;
-mod grid;
+pub(crate) mod grid;
 mod hidden;
 pub(crate) mod input;
 pub(crate) mod links;
-mod palette;
+pub(crate) mod palette;
 pub(crate) mod search;
 pub(crate) mod session;
 pub(crate) mod tabs;
 pub(crate) mod view;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
-use iced::{Point, Task};
+use crate::task::{Task, UiTask};
 
 use crate::app::FileBrowser;
 use crate::model::Message;
 use crate::shortcuts::{KeyArea, KeyPress, ShortcutTarget};
+use crate::ui_request::ClipboardTarget;
 
 pub(crate) use events::SessionEvents;
 use session::{SessionEvent, SessionId};
@@ -41,32 +41,25 @@ pub(crate) const MIN_PANEL_HEIGHT: f32 = 120.0;
 pub(crate) const MAX_PANEL_HEIGHT_RATIO: f32 = 0.8;
 /// 面板内容左右留白;列数计算用。
 pub(crate) const PANEL_HORIZONTAL_PADDING: f32 = 12.0;
-/// 面板高度动画的 tick 步数(60Hz 下约 8 帧)。
-const HEIGHT_ANIMATION_STEPS: f32 = 8.0;
-/// 面板未展开时高度。
-pub(crate) const COLLAPSED_HEIGHT: f32 = 0.0;
-/// 终端标签拖拽的移动激活距离(与主区标签一致)。
-pub(crate) const TERMINAL_TAB_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
-
 #[derive(Debug, Clone)]
 pub(crate) enum TerminalPanelMessage {
     /// 底部条上的终端抽屉开关：显示 / 收起，shell 留着。
     ToggleRequested,
-    PanelResizeDragStarted,
     TabAddRequested,
-    TabPressed(SessionId),
+    TabChosen(SessionId),
     TabCloseRequested(SessionId),
-    TabDragEntered(SessionId),
-    TabDragFinished,
+    /// Tondo 画的标签条拖完松手：前一个标签落在了后一个现在的位置上。
+    TabDropped(SessionId, SessionId),
     /// 会话们攒下的一批事（同一会话的屏幕变化已合并）。
     SessionEvents(Vec<(SessionId, SessionEvent)>),
     /// 点了终端网格：键盘归终端（开着的搜索条随之关掉）。选区、鼠标上报、滚动由网格控件自己做。
     GridPressed,
+    /// Tondo 画的终端：键盘焦点被别的控件拿走了（点了文件区、地址栏），键不再归终端。
+    GridBlurred,
+    /// Tondo 画的终端：上沿拖着改高，交来的是要多高。
+    HeightDragged(f32),
     CopySelectionRequested,
-    PasteRequested,
     PasteReceived(Option<String>),
-    /// 程序没要鼠标时右键网格：复制、粘贴、全选、清屏、新标签。
-    MenuRequested,
     SelectAllRequested,
     ClearRequested,
     /// Ctrl+点击了链接。
@@ -85,30 +78,11 @@ pub(crate) enum TerminalPanelMessage {
     SearchClosed,
 }
 
-/// 高度动画:from → to 的缓动插值。
-#[derive(Debug, Clone, Copy)]
-struct HeightAnimation {
-    from: f32,
-    to: f32,
-    /// 已经走了几帧（不是进度比例：存成比例时动画永远走不完）。
-    step: f32,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PanelResizeDrag {
-    cursor_start_y: f32,
-    height_start: f32,
-}
-
 pub(crate) struct TerminalPanelState {
-    /// 用户意图:展开(true)/收起(false);height 动画跟随此值。
+    /// 展开着（怎么滑出来、收回去归界面）。
     expanded: bool,
-    /// 当前渲染高度;0 = 完全收起。
+    /// 展开时多高，收起了也记着。
     height: f32,
-    /// 展开时的目标高度(拖拽记忆值)。
-    expanded_height: f32,
-    height_animation: Option<HeightAnimation>,
-    resize_drag: Option<PanelResizeDrag>,
     pub(crate) tabs: Vec<TerminalTab>,
     /// 超级输入框执行的命令：有终端、还没显示出来的标签（见 `hidden.rs`）。
     pub(crate) hidden_tabs: Vec<TerminalTab>,
@@ -118,8 +92,6 @@ pub(crate) struct TerminalPanelState {
     pub(crate) focused: bool,
     /// 文件区跟随目标的上次快照;None 表示下次检查必须重新同步(刚展开/收起过)。
     follow_target_snapshot: Option<PathBuf>,
-    pub(crate) tab_drag: Option<tabs::TerminalTabDrag>,
-    pub(crate) tab_shift_animations: HashMap<SessionId, tabs::TabShiftAnimation>,
     pub(crate) events: SessionEvents,
     /// 开着的回看搜索属于哪个标签；切标签、点网格时关掉。
     pub(crate) search: Option<(SessionId, search::TerminalSearch)>,
@@ -129,18 +101,13 @@ impl TerminalPanelState {
     pub(crate) fn new() -> Self {
         Self {
             expanded: false,
-            height: COLLAPSED_HEIGHT,
-            expanded_height: DEFAULT_PANEL_HEIGHT,
-            height_animation: None,
-            resize_drag: None,
+            height: DEFAULT_PANEL_HEIGHT,
             tabs: Vec::new(),
             hidden_tabs: Vec::new(),
             active_session_id: None,
             next_session_id: 1,
             focused: false,
             follow_target_snapshot: None,
-            tab_drag: None,
-            tab_shift_animations: HashMap::new(),
             events: SessionEvents::new(),
             search: None,
         }
@@ -156,10 +123,6 @@ impl TerminalPanelState {
         session_id
     }
 
-    pub(crate) fn is_resizing(&self) -> bool {
-        self.resize_drag.is_some()
-    }
-
     /// 不启动 shell 就展开面板，用来测文件区转换是否更新跟随目标。
     #[cfg(test)]
     pub(crate) fn expand_without_shell(&mut self) {
@@ -169,12 +132,6 @@ impl TerminalPanelState {
     #[cfg(test)]
     pub(crate) fn followed_directory(&self) -> Option<&std::path::Path> {
         self.follow_target_snapshot.as_deref()
-    }
-
-    pub(crate) fn is_animating(&self) -> bool {
-        self.height_animation.is_some()
-            || self.resize_drag.is_some()
-            || !self.tab_shift_animations.is_empty()
     }
 
     pub(crate) fn is_expanded(&self) -> bool {
@@ -203,12 +160,10 @@ impl TerminalPanelState {
         view::tab_strip_visible_for_tab_count(self.tabs.len())
     }
 
-    fn start_height_animation(&mut self, target: f32) {
-        self.height_animation = Some(HeightAnimation {
-            from: self.height,
-            to: target,
-            step: 0.0,
-        });
+    /// 展开，窗口矮了就跟着矮一些。
+    fn expand(&mut self, window_height: f32) {
+        self.height = self.clamp_height_for_window(self.height, window_height);
+        self.expanded = true;
     }
 
     fn clamp_height_for_window(&self, height: f32, window_height: f32) -> f32 {
@@ -233,12 +188,9 @@ impl FileBrowser {
         self.terminal_panel.expanded = false;
         self.terminal_panel.focused = false;
         self.terminal_panel.follow_target_snapshot = None;
-        self.terminal_panel.tab_drag = None;
-        self.terminal_panel.tab_shift_animations.clear();
         // 丢掉会话就是挂断它（`TerminalSession` 的 Drop）。
         self.terminal_panel.tabs.clear();
         self.terminal_panel.active_session_id = None;
-        self.terminal_panel.start_height_animation(COLLAPSED_HEIGHT);
         Task::none()
     }
 
@@ -246,42 +198,21 @@ impl FileBrowser {
         if self.terminal_panel.expanded {
             self.terminal_panel.expanded = false;
             self.terminal_panel.focused = false;
-            self.terminal_panel.start_height_animation(COLLAPSED_HEIGHT);
         } else {
-            let target = self.terminal_panel.clamp_height_for_window(
-                self.terminal_panel.expanded_height,
-                self.main_window_height,
-            );
-            self.terminal_panel.expanded_height = target;
+            self.terminal_panel.expand(self.main_window_height);
             self.terminal_panel.focused = true;
             if self.terminal_panel.tabs.is_empty() {
                 let directory = self.terminal_panel_spawn_directory();
-                if !self.spawn_terminal_tab_in_directory(directory, target) {
+                let height = self.terminal_panel.height;
+                if !self.spawn_terminal_tab_in_directory(directory, height) {
                     self.terminal_panel.expanded = false;
                     return Task::none();
                 }
             }
-            self.terminal_panel.expanded = true;
-            self.terminal_panel.start_height_animation(target);
+            self.sync_terminal_panel_size();
             self.follow_terminal_panel_directory();
         }
         Task::none()
-    }
-
-    /// 点击终端抽屉以外的区域时把键盘焦点还给文件区;
-    /// 否则面板一旦聚焦就永久吞掉文件列表快捷键。
-    pub(crate) fn release_terminal_panel_focus_if_outside(&mut self) {
-        if !self.terminal_panel.focused {
-            return;
-        }
-        // 底部条在终端上面：点它也算点了终端以外。
-        let terminal_top = self.main_window_height - view::terminal_panel_height(self);
-        if self.cursor_or_origin().y < terminal_top {
-            self.terminal_panel.focused = false;
-            if let Some(active_tab) = self.terminal_panel.active_tab_mut() {
-                active_tab.session.emulator.clear_selection();
-            }
-        }
     }
 
     /// 用户在设置里选的 shell;未选(空)时跟随系统登录 shell。
@@ -310,14 +241,13 @@ impl FileBrowser {
         ((self.terminal_panel_inner_width() / view::cell_width()).floor() as usize).max(2)
     }
 
-    /// 面板高度稳定后把新尺寸同步给所有 PTY;动画期间跳过,结束时再收敛。
-    /// 后台标签保持同尺寸,避免切回时内容按旧宽度折行。
+    /// 把面板的尺寸同步给所有 PTY。后台标签保持同尺寸,避免切回时内容按旧宽度折行。
     pub(crate) fn sync_terminal_panel_size(&mut self) {
         if !self.terminal_panel.expanded {
             return;
         }
         let rows = terminal_panel_canvas_rows(
-            self.terminal_panel.height.max(MIN_PANEL_HEIGHT),
+            self.terminal_panel.height,
             self.terminal_panel.tab_strip_visible(),
         );
         let columns = self.terminal_panel_grid_columns();
@@ -326,57 +256,13 @@ impl FileBrowser {
         }
     }
 
-    /// 高度动画推进;由 [`FileBrowser::advance_window_animation_frame`] 驱动。
-    pub(crate) fn advance_terminal_panel_height_animation(&mut self) {
-        let Some(animation) = self.terminal_panel.height_animation else {
-            return;
-        };
-        let step = animation.step + 1.0;
-        let progress = (step / HEIGHT_ANIMATION_STEPS).min(1.0);
-        self.terminal_panel.height =
-            animation.from + (animation.to - animation.from) * ease_out_cubic(progress);
-        if progress >= 1.0 {
-            self.terminal_panel.height = animation.to;
-            self.terminal_panel.height_animation = None;
-        } else {
-            self.terminal_panel.height_animation = Some(HeightAnimation {
-                from: animation.from,
-                to: animation.to,
-                step,
-            });
-        }
-        self.sync_terminal_panel_size();
-    }
-
-    /// 拖拽面板上边缘调高;鼠标位置由全局 CursorMoved 提供。
-    pub(crate) fn update_terminal_panel_resize_drag(&mut self, position: Point) {
-        let Some(drag) = self.terminal_panel.resize_drag else {
-            return;
-        };
-        let dragged = drag.height_start + (drag.cursor_start_y - position.y);
+    /// 拖着上沿改高：夹在最矮、窗口的几成之间，马上到，终端跟着换行数。
+    fn set_terminal_panel_height(&mut self, height: f32) {
         let clamped = self
             .terminal_panel
-            .clamp_height_for_window(dragged, self.main_window_height);
-        self.terminal_panel.expanded_height = clamped;
+            .clamp_height_for_window(height, self.main_window_height);
         self.terminal_panel.height = clamped;
-        self.terminal_panel.height_animation = None;
         self.sync_terminal_panel_size();
-    }
-
-    pub(crate) fn start_terminal_panel_resize_drag(&mut self) {
-        if !self.terminal_panel.expanded {
-            return;
-        }
-        self.terminal_panel.resize_drag = Some(PanelResizeDrag {
-            cursor_start_y: self.cursor_or_origin().y,
-            height_start: self.terminal_panel.height,
-        });
-    }
-
-    /// 全局左键释放:结束拖拽调高、选区拖动与标签拖拽。
-    pub(crate) fn finish_terminal_panel_pointer_interaction(&mut self) {
-        self.terminal_panel.resize_drag = None;
-        self.finish_terminal_tab_drag();
     }
 
     pub(crate) fn handle_terminal_panel_message(
@@ -385,21 +271,13 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             TerminalPanelMessage::ToggleRequested => return self.toggle_terminal_panel(),
-            TerminalPanelMessage::PanelResizeDragStarted => {
-                self.start_terminal_panel_resize_drag();
-            }
             TerminalPanelMessage::TabAddRequested => return self.add_terminal_tab(),
-            TerminalPanelMessage::TabPressed(session_id) => {
-                self.start_terminal_tab_drag(session_id);
-            }
+            TerminalPanelMessage::TabChosen(session_id) => self.select_terminal_tab(session_id),
             TerminalPanelMessage::TabCloseRequested(session_id) => {
                 return self.close_terminal_tab(session_id);
             }
-            TerminalPanelMessage::TabDragEntered(session_id) => {
-                self.reorder_terminal_tab_dragged(session_id);
-            }
-            TerminalPanelMessage::TabDragFinished => {
-                self.finish_terminal_tab_drag();
+            TerminalPanelMessage::TabDropped(dragged, onto) => {
+                self.move_terminal_tab_onto(dragged, onto);
             }
             TerminalPanelMessage::SessionEvents(events) => {
                 return Task::batch(
@@ -409,35 +287,27 @@ impl FileBrowser {
                 );
             }
             TerminalPanelMessage::GridPressed => self.give_keyboard_to_terminal(),
-            TerminalPanelMessage::PasteRequested => {
-                self.context_menu = None;
-                return iced::clipboard::read()
-                    .map(|text| Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text)));
+            TerminalPanelMessage::GridBlurred => {
+                self.terminal_panel.focused = false;
+                if let Some(active_tab) = self.terminal_panel.active_tab_mut() {
+                    active_tab.session.emulator.clear_selection();
+                }
             }
-            TerminalPanelMessage::MenuRequested => {
-                let has_selection = self
-                    .terminal_panel
-                    .active_tab()
-                    .is_some_and(|tab| tab.session.emulator.selection_string().is_some());
-                self.context_menu = Some(crate::model::ContextMenuState::Terminal(
-                    crate::model::TerminalMenuState {
-                        position: self.cursor_or_origin(),
-                        has_selection,
-                    },
-                ));
+            TerminalPanelMessage::HeightDragged(height) => {
+                if self.terminal_panel.expanded {
+                    self.set_terminal_panel_height(height);
+                }
             }
             TerminalPanelMessage::SelectAllRequested => {
-                self.context_menu = None;
                 if let Some(text) = self
                     .terminal_panel
                     .active_tab()
                     .and_then(|tab| tab.session.emulator.select_all())
                 {
-                    return iced::clipboard::write_primary(text);
+                    return Task::write_clipboard(ClipboardTarget::Primary, text);
                 }
             }
             TerminalPanelMessage::ClearRequested => {
-                self.context_menu = None;
                 if let Some(tab) = self.terminal_panel.active_tab() {
                     tab.session.emulator.clear_history();
                     // shell 清屏重画提示符，全屏程序重画自己；不打断正在跑的程序。
@@ -469,10 +339,9 @@ impl FileBrowser {
                 self.terminal_panel.search = None;
             }
             TerminalPanelMessage::CopySelectionRequested => {
-                self.context_menu = None;
                 if let Some(active_tab) = self.terminal_panel.active_tab() {
                     if let Some(text) = active_tab.session.emulator.selection_string() {
-                        return iced::clipboard::write::<Message>(text);
+                        return Task::write_clipboard(ClipboardTarget::Standard, text);
                     }
                 }
             }
@@ -489,9 +358,9 @@ impl FileBrowser {
     /// 宿主保留键按 `key` 认,打进终端的是 `modified_key`(按出来的字:Shift+; 是 `:`)。
     pub(crate) fn terminal_panel_keyboard_input(
         &mut self,
-        key: &iced::keyboard::Key,
-        modified_key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &bennu_ui_types::keyboard::Key,
+        modified_key: &bennu_ui_types::keyboard::Key,
+        modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Task<Message>> {
         if !self.terminal_has_keyboard() {
             return None;
@@ -506,13 +375,13 @@ impl FileBrowser {
         }
         if modifiers.control() && modifiers.shift() {
             match key.as_ref() {
-                iced::keyboard::Key::Character("c") => {
+                bennu_ui_types::keyboard::Key::Character("c") => {
                     return Some(self.handle_terminal_panel_message(
                         TerminalPanelMessage::CopySelectionRequested,
                     ));
                 }
-                iced::keyboard::Key::Character("v") => {
-                    return Some(iced::clipboard::read().map(|text| {
+                bennu_ui_types::keyboard::Key::Character("v") => {
+                    return Some(Task::read_clipboard(ClipboardTarget::Standard, |text| {
                         Message::TerminalPanel(TerminalPanelMessage::PasteReceived(text))
                     }));
                 }
@@ -522,7 +391,7 @@ impl FileBrowser {
 
         let active_tab = self.terminal_panel.active_tab()?;
         // Shift+翻页、Shift+Home/End 滚回看（终端通行键位）；不带 Shift 的翻页给程序。
-        if modifiers == iced::keyboard::Modifiers::SHIFT {
+        if modifiers == bennu_ui_types::keyboard::Modifiers::SHIFT {
             if let Some(scroll) = input::scrollback_for_key(key) {
                 active_tab.session.emulator.scroll(scroll);
                 return Some(Task::none());
@@ -567,11 +436,6 @@ pub(crate) fn emulator_dimensions(columns: usize, rows: usize) -> emulator::Term
     }
 }
 
-fn ease_out_cubic(t: f32) -> f32 {
-    let clamped = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - clamped).powi(3)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,7 +447,7 @@ mod tests {
     #[test]
     fn new_panel_starts_collapsed() {
         let panel = state();
-        assert_eq!(panel.height(), 0.0);
+        assert!(!panel.is_expanded());
         assert!(!panel.is_focused());
         assert!(panel.tabs.is_empty());
         assert!(panel.active_tab().is_none());
@@ -621,23 +485,6 @@ mod tests {
             browser.terminal_panel_grid_columns(),
             (inner_width / view::cell_width()).floor() as usize
         );
-    }
-
-    #[test]
-    fn opening_the_panel_reaches_its_height_and_stops_animating() {
-        // 2026-11-21 虚拟机里：终端开着空闲时一直每秒 60 次重画，面板停在目标高度的三分之一多。
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.terminal_panel.expanded = true;
-        browser
-            .terminal_panel
-            .start_height_animation(DEFAULT_PANEL_HEIGHT);
-
-        for _ in 0..HEIGHT_ANIMATION_STEPS as usize {
-            browser.advance_terminal_panel_height_animation();
-        }
-
-        assert_eq!(browser.terminal_panel.height(), DEFAULT_PANEL_HEIGHT);
-        assert!(!browser.terminal_panel.is_animating());
     }
 
     #[test]

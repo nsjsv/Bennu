@@ -132,29 +132,3 @@ fn retrying_a_partly_failed_copy_copies_only_what_was_left() {
     );
 }
 
-#[test]
-fn retrying_a_failed_rename_does_the_rename_again() {
-    let mut browser = browser_in("/workspace");
-    let rename = QueuedFileOperation::Rename {
-        path: PathBuf::from("/workspace/old"),
-        new_name: "new".into(),
-    };
-    let task_id = browser.operation_queue.enqueue(rename.clone());
-    drop(browser.update(Message::FileOperationFinished(
-        task_id,
-        FileOperationCompletion::Failed {
-            error: "permission denied".to_owned(),
-            partial_outcome: FileOperationOutcome::NoHistory,
-        },
-    )));
-    drop(browser.update(Message::FileOperationMenuRequested(task_id)));
-    assert!(matches!(
-        &browser.context_menu,
-        Some(ContextMenuState::FileOperation(menu)) if menu.retries && !menu.opens_landing
-    ));
-
-    drop(browser.update(Message::FileOperationRetryRequested(task_id)));
-
-    assert!(browser.context_menu.is_none());
-    assert_eq!(browser.operation_queue.tasks()[0].operation, rename);
-}

@@ -6,17 +6,17 @@ use std::fmt;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use iced::{window, Element, Task};
-
 use super::FileBrowser;
 use crate::model::Message;
+use crate::task::Task;
 
 const TRACE_ENV: &str = "FILE_MANAGER_SLOW_UI_TRACE";
 const FRAME_BUDGET: Duration = Duration::from_millis(4);
 
 static ENABLED: LazyLock<bool> = LazyLock::new(|| std::env::var_os(TRACE_ENV).is_some());
 
-pub(super) fn update(browser: &mut FileBrowser, message: Message) -> Task<Message> {
+/// 处理一条消息。
+pub(crate) fn update(browser: &mut FileBrowser, message: Message) -> Task<Message> {
     if !*ENABLED {
         return browser.update(message);
     }
@@ -28,14 +28,15 @@ pub(super) fn update(browser: &mut FileBrowser, message: Message) -> Task<Messag
     task
 }
 
-pub(super) fn view(browser: &FileBrowser, window: window::Id) -> Element<'_, Message> {
+/// 重建一次界面。
+pub(crate) fn view<T>(build: impl FnOnce() -> T) -> T {
     if !*ENABLED {
-        return browser.view(window);
+        return build();
     }
     let started = Instant::now();
-    let element = browser.view(window);
+    let built = build();
     report("view", started.elapsed(), "");
-    element
+    built
 }
 
 fn report(kind: &str, took: Duration, label: &str) {

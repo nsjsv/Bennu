@@ -197,46 +197,8 @@ impl PickerSession {
         self.begin_navigation(PickerLocation::Directory(target))
     }
 
-    /// 帧推进的过渡收尾：退出方向（target≤ε）播完即摘除，快照随过渡
-    /// 消失；进入方向停在 1.0 保留，让下次退出从中点连续起步（主软件
-    /// advance_address_bar_transition 同构）。
-    pub(crate) fn advance_address_bar_transition(&mut self) {
-        let expired = self
-            .address_bar_transition
-            .as_ref()
-            .is_some_and(|transition| {
-                transition.is_complete() && transition.target_fraction() <= f32::EPSILON
-            });
-        if expired {
-            self.address_bar_transition = None;
-        }
-    }
-
     pub(crate) fn address_editing(&self) -> Option<&AddressEditingSession> {
         self.address_editing.as_ref()
-    }
-
-    /// 编辑态不透明度：无过渡时按「是否编辑」取 0/1，过渡期间取当帧
-    /// 分数（主软件 address_bar_presentation 同构）。
-    pub(crate) fn address_transition_fraction(&self) -> f32 {
-        self.address_bar_transition
-            .as_ref()
-            .map(|transition| transition.fraction())
-            .unwrap_or(if self.address_editing.is_some() {
-                1.0
-            } else {
-                0.0
-            })
-    }
-
-    /// 退出过渡期间的草稿快照：会话已摘除，视图只能从过渡里读草稿。
-    pub(crate) fn address_exit_snapshot(&self) -> Option<&str> {
-        if self.address_editing.is_some() {
-            return None;
-        }
-        self.address_bar_transition
-            .as_ref()
-            .and_then(|transition| transition.exit_snapshot.as_deref())
     }
 
     /// 键盘补全路由的挂载条件：编辑中且有建议（主软件

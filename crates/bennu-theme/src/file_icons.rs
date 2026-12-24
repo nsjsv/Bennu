@@ -10,14 +10,8 @@
 //! 界面上的按钮、菜单图标仍是 lucide（`icons`），这里只管代表文件、文件夹的图标。
 
 use std::ffi::OsStr;
-use std::sync::OnceLock;
 
-use iced::advanced::layout::{self, Layout};
-use iced::advanced::renderer;
-use iced::advanced::svg as core_svg;
-use iced::advanced::widget::{Tree, Widget};
-use iced::widget::{svg, Svg};
-use iced::{mouse, Color, Element, Length, Radians, Rectangle, Size, Theme};
+use tondo::Color;
 
 mod generated;
 
@@ -81,13 +75,6 @@ const NO_ICON: u16 = u16::MAX;
 /// 一个 Material 图标。常量（`FileIcon::FOLDER`、`FileIcon::RUST`……）由生成的表给出。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileIcon(u16);
-
-/// 每个图标的 SVG 句柄只建一次：`Handle::from_memory` 每次都要把整个文件哈希一遍算 id，
-/// 视图每次重建都调用的话，一屏几十行就是几十次。
-static HANDLES: [OnceLock<svg::Handle>; generated::ICON_COUNT] =
-    [const { OnceLock::new() }; generated::ICON_COUNT];
-static MOTIVE_HANDLES: [OnceLock<svg::Handle>; generated::MOTIVE_COUNT] =
-    [const { OnceLock::new() }; generated::MOTIVE_COUNT];
 
 /// Linux 上文件名最长 255 字节；更长的名字（别的系统挂进来的）只看末尾，扩展名照样认得出。
 const MAX_NAME: usize = 255;
@@ -156,31 +143,6 @@ impl FileIcon {
         self.data().svg
     }
 
-    pub fn handle(self) -> svg::Handle {
-        HANDLES[usize::from(self.0)]
-            .get_or_init(|| {
-                #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-                svg::Handle::from_memory(self.data().svg)
-            })
-            .clone()
-    }
-
-    /// 彩色图标部件：边长 `size` 的正方形，不随主题色染色。
-    pub fn view(self, size: f32) -> FileIconView {
-        FileIconView {
-            icon: self,
-            size,
-            opacity: 1.0,
-        }
-    }
-
-    /// 普通的 svg 部件，要整个染成一种颜色时用（上了色的文件夹）。
-    pub fn tinted_view(self, size: f32) -> Svg<'static, Theme> {
-        Svg::new(self.handle())
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-    }
-
     fn data(self) -> &'static IconData {
         &generated::ICONS[usize::from(self.0)]
     }
@@ -207,17 +169,9 @@ impl FolderMotive {
         self.data().color.map(rgb)
     }
 
-    /// 和文件夹图标一样大的 svg 部件，叠在文件夹上画（图案在格子里本来就放好了位置）。
-    pub fn view(self, size: f32) -> Svg<'static, Theme> {
-        let handle = MOTIVE_HANDLES[usize::from(self.0)]
-            .get_or_init(|| {
-                #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-                svg::Handle::from_memory(self.data().svg.as_bytes())
-            })
-            .clone();
-        Svg::new(handle)
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
+    /// 图案的 SVG 原文（Tondo 窗口自己解析、上色）。
+    pub fn svg_bytes(self) -> &'static [u8] {
+        self.data().svg.as_bytes()
     }
 
     fn data(self) -> &'static MotiveData {
@@ -226,7 +180,7 @@ impl FolderMotive {
 }
 
 const fn rgb(color: u32) -> Color {
-    Color::from_rgb8((color >> 16) as u8, (color >> 8) as u8, color as u8)
+    Color::hex(color)
 }
 
 /// 名字转成小写 ASCII（只有 ASCII 字母变，别的字节原样）；第二个值说明是不是整个名字。
@@ -248,78 +202,6 @@ fn lookup(table: &[(&str, FileIcon)], key: &[u8]) -> Option<FileIcon> {
         .binary_search_by(|(name, _)| name.as_bytes().cmp(key))
         .ok()
         .map(|index| table[index].1)
-}
-
-/// 画彩色文件图标的部件。比 `Svg` 省事：尺寸固定，不量 SVG 的原始大小；不跟踪鼠标悬停
-/// （`Svg` 每次指针进出都要求重画）；按主题明暗挑浅色版在画的时候做，视图不用知道主题。
-#[derive(Debug, Clone, Copy)]
-pub struct FileIconView {
-    icon: FileIcon,
-    size: f32,
-    opacity: f32,
-}
-
-impl FileIconView {
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
-        self
-    }
-}
-
-impl<Message, Renderer> Widget<Message, Theme, Renderer> for FileIconView
-where
-    Renderer: core_svg::Renderer,
-{
-    fn size(&self) -> Size<Length> {
-        Size::new(Length::Fixed(self.size), Length::Fixed(self.size))
-    }
-
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        let size = Size::new(self.size, self.size);
-        layout::Node::new(limits.resolve(Length::Fixed(self.size), Length::Fixed(self.size), size))
-    }
-
-    fn draw(
-        &self,
-        _tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-    ) {
-        if self.opacity <= 0.0 {
-            return;
-        }
-        let bounds = layout.bounds();
-        let icon = self.icon.for_dark_theme(theme.extended_palette().is_dark);
-        renderer.draw_svg(
-            core_svg::Svg {
-                handle: icon.handle(),
-                color: None,
-                rotation: Radians(0.0),
-                opacity: self.opacity,
-            },
-            bounds,
-            bounds,
-        );
-    }
-}
-
-impl<'a, Message, Renderer> From<FileIconView> for Element<'a, Message, Theme, Renderer>
-where
-    Message: 'a,
-    Renderer: core_svg::Renderer + 'a,
-{
-    fn from(view: FileIconView) -> Self {
-        Element::new(view)
-    }
 }
 
 #[cfg(test)]
@@ -457,11 +339,10 @@ mod tests {
     }
 
     #[test]
-    fn every_icon_is_an_svg_and_has_one_handle() {
+    fn every_icon_is_an_svg() {
         for index in 0..generated::ICON_COUNT {
             let icon = FileIcon(index as u16);
             assert!(icon.svg_bytes().starts_with(b"<svg"), "{}", icon.name());
-            assert_eq!(icon.handle().id(), icon.handle().id());
         }
     }
 }

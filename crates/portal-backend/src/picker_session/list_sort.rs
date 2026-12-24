@@ -199,7 +199,7 @@ impl PickerSession {
             }
             self.listing = listing;
             self.refresh_rows();
-            return SessionEffect::VerifyScrollbarLayout;
+            return SessionEffect::None;
         }
         self.list_sort.select_column(column);
         let sort = self.list_sort;
@@ -212,14 +212,14 @@ impl PickerSession {
             }
         }
         self.refresh_rows();
-        SessionEffect::VerifyScrollbarLayout
+        SessionEffect::None
     }
 
     /// Ctrl+H：隐藏文件一直在读到的内容里，开关只改显示，立刻生效。
     pub(super) fn hidden_files_toggled(&mut self) -> SessionEffect {
         self.show_hidden = !self.show_hidden;
         self.refresh_rows();
-        SessionEffect::VerifyScrollbarLayout
+        SessionEffect::None
     }
 }
 

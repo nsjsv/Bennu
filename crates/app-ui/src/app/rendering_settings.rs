@@ -1,11 +1,21 @@
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::config::RenderingGpuPreference;
 use crate::model::Message;
-use crate::startup_rendering::{self, StartupRenderingEnvironment};
+use crate::startup_rendering::{self, StartupRenderingBackend, StartupRenderingEnvironment};
 
 impl FileBrowser {
+    /// 启动时试出来能用什么画。
+    pub(crate) fn startup_rendering_backend(&self) -> StartupRenderingBackend {
+        self.startup_rendering_environment.backend()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_rendering_with(&mut self, environment: StartupRenderingEnvironment) {
+        self.startup_rendering_environment = environment;
+    }
+
     pub(super) fn select_rendering_gpu_preference(
         &mut self,
         preference: RenderingGpuPreference,

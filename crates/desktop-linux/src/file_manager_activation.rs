@@ -49,6 +49,11 @@ impl DesktopStartupId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// 叫它的那一边给的激活令牌；没有启动通知时没有。
+    pub fn activation_token(&self) -> Option<&str> {
+        (!self.0.is_empty()).then_some(self.0.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -648,9 +653,9 @@ fn spawn_new_window_process(
     launcher.set_stderr_file_path(Some("/dev/null"));
     launcher.unsetenv("DESKTOP_STARTUP_ID");
     launcher.unsetenv("XDG_ACTIVATION_TOKEN");
-    if !startup_id.as_str().is_empty() {
-        launcher.setenv("DESKTOP_STARTUP_ID", startup_id.as_str(), true);
-        launcher.setenv("XDG_ACTIVATION_TOKEN", startup_id.as_str(), true);
+    if let Some(token) = startup_id.activation_token() {
+        launcher.setenv("DESKTOP_STARTUP_ID", token, true);
+        launcher.setenv("XDG_ACTIVATION_TOKEN", token, true);
     }
     launcher
         .spawn(&arguments)

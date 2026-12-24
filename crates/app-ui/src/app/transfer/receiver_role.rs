@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::futures::SinkExt;
-use iced::{Subscription, Task};
+use crate::subscription::Subscription;
+use crate::task::Task;
+use futures::SinkExt;
 
 use super::super::FileBrowser;
 use super::TransferMessage;
@@ -134,8 +135,8 @@ pub(crate) fn receiver_lock_subscription() -> Subscription<Message> {
 
 /// 阻塞等锁放在单独的线程：tokio 的阻塞线程池在运行时关闭时要等它跑完，那样等着锁的
 /// 窗口就关不掉了。订阅没了线程还在等，等到时没人收，锁随文件关掉立刻放回去。
-fn wait_for_receiver_lock() -> impl iced::futures::Stream<Item = Message> {
-    iced::stream::channel(1, async |mut output| {
+fn wait_for_receiver_lock() -> impl futures::Stream<Item = Message> {
+    bennu_ui_types::stream::channel(1, async |mut output| {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new()
             .name("localsend-receiver-lock".to_owned())

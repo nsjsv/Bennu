@@ -6,10 +6,10 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use tokio::process::Child;
-use tool_confinement::ToolAccess;
 use tokio::task::JoinHandle;
 use tokio::time;
 use tokio_util::sync::CancellationToken;
+use tool_confinement::ToolAccess;
 
 // 受限子进程输出读取来自共享 crate bennu-subprocess（实现由其拥有，
 // spec：.trellis/spec/app-ui/bounded-child-output.md）。

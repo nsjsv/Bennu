@@ -1,5 +1,4 @@
-//! 搜索的唯一文本规则（参照 GNOME：LocalSearch 大小写折叠 + 去变音，Nautilus 无索引
-//! 引擎规范化后按子串匹配）。名称、内容、查询词、过滤与本地回退都经这里规范化和切词，
+//! 搜索的唯一文本规则。名称、内容、查询词、过滤与本地回退都经这里规范化和切词，
 //! 索引与回退因此对同一批文件给出同一组结果。
 
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
@@ -34,7 +33,7 @@ fn normalize_unicode_text(text: &str) -> String {
         .into_owned()
 }
 
-/// 只去组合变音符号各区块（与 LocalSearch 的 unaccent 同范围）。不按"组合类非零"一刀切：
+/// 只去组合变音符号各区块。不按"组合类非零"一刀切：
 /// 那会连日文浊点、希伯来/阿拉伯元音符号一起去掉，改变字义。
 fn is_combining_diacritic(character: char) -> bool {
     matches!(

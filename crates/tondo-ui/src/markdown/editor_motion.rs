@@ -1,0 +1,569 @@
+//! 编辑器里会动的：光标滑到新地方、呼吸，选中底色两头跟着滑；原文改了、光标换了一块，每个字从原来画着的地方滑到
+//! 新地方——字跟着它在原文里的位置走：打的字淡入、后面的字让开、删掉的往下掉着淡出，块换成原文样子时符号淡入、
+//! 收回渲染样子时符号淡出，回车分开的后半截飞到新的一段里；下面的块跟着挪，编辑器的高跟着变。和输入框同一档弹簧、
+//! 同一套呼吸（2026-12-15 用户要的「一动就全速、越走越慢」）。位置都相对整篇的左上角（物理像素）。
+
+use std::ops::Range;
+use std::time::Duration;
+
+use tondo::{
+    CaretBlink, Color, GlyphLook, Glyphs, Painter, Rect, Spring, SpringParams, TextSystem,
+};
+
+use super::sheet::{Piece, Sheet, Stage};
+use crate::theme::{Palette, Tone};
+use crate::widget::{Animation, Change};
+use crate::widgets::caret_breath::Breath;
+use crate::widgets::selection_edges::SelectionEdges;
+
+/// 过渡走了几成按多少档量：看得出的变化才重画。
+const STEPS: f32 = 1024.0;
+/// 一趟过渡里一个个滑的字（换上的、换下的各算）最多多少字节：大约一整屏。粘贴、删掉一大篇时远处的直接到位。
+pub(super) const MORPH_BUDGET: usize = 8192;
+
+pub(super) struct Motion {
+    /// 光标露着几成：有焦点、窗口又正用着时露着。
+    caret_shown: Spring,
+    /// 光标的横坐标、顶边，和它多宽、多高。
+    caret: [Spring; 2],
+    caret_size: (f32, f32),
+    breath: Breath,
+    /// 呼吸要的下一次定时：推下一帧时交出去，只交一次。
+    wake: Option<Duration>,
+    edges: SelectionEdges,
+    /// 这一趟过渡走到哪了：0 → 1。
+    progress: Spring,
+    /// 每块出发时离新地方多远（竖着，往下为正）；都在原地时空着。
+    drift: Vec<f32>,
+    reach: f32,
+    /// 新换上的块，按块的先后。
+    arrivals: Vec<Arrival>,
+    ghosts: Vec<Ghost>,
+    height: Spring,
+    /// 画的、排的都照它，不直接读弹簧：挪了不到一档不重画。
+    painted: Look,
+}
+
+/// 新换上的一块：符号从多浓开始，动着的字从什么样子出发（按字节排好序）。
+struct Arrival {
+    piece: usize,
+    deco: f32,
+    from: Vec<(usize, Start)>,
+    moving: Range<usize>,
+}
+
+/// 一个字出发时离新地方多远、多浓。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Start {
+    offset: (f32, f32),
+    alpha: f32,
+}
+
+impl Start {
+    fn at(self, progress: f32) -> GlyphLook {
+        let left = 1.0 - progress;
+        GlyphLook {
+            offset: (
+                (self.offset.0 * left).round() as i32,
+                (self.offset.1 * left).round() as i32,
+            ),
+            alpha: self.alpha + (1.0 - self.alpha) * progress,
+        }
+    }
+}
+
+/// 换下去的字：照原来的样子画在原来的地方，淡出；删掉的还往下掉。
+struct Ghost {
+    glyphs: Glyphs,
+    tones: Vec<Tone>,
+    origin: (f32, f32),
+    /// 往下掉多深（照原地淡出的是 0）。
+    depth: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Look {
+    /// 光标多亮（焦点乘呼吸），按 1/255。
+    caret: u8,
+    /// 光标的横坐标、顶边，选中的两头，按 1/8 像素。
+    places: [i32; 4],
+    progress: i32,
+    height: i32,
+}
+
+/// 重排了一回以后算过渡用的。
+pub(super) struct Moved {
+    /// 新的每一块原来画着的上沿（已算上正挪着的）；新换上的是 `None`。
+    pub(super) was: Vec<Option<f32>>,
+    /// 新换上的块：第几块、每个字（按 [`Piece::glyphs`] 的先后）在原文里的下落。
+    pub(super) arrived: Vec<(usize, Vec<Fate>)>,
+    pub(super) left: Vec<Left>,
+}
+
+/// 换下去的一块：排好的样子、原来画着的上沿、每个字在原文里的下落。
+pub(super) struct Left {
+    pub(super) piece: Box<Piece>,
+    pub(super) top: f32,
+    pub(super) fates: Vec<Fate>,
+}
+
+/// 一个字在原文里的下落。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fate {
+    /// 在原文这里（改完以后的位置）。
+    At(usize),
+    /// 改的时候删掉了。
+    Deleted,
+    /// 正在拼的字、表格里的字：不一个个跟。
+    Loose,
+}
+
+impl Motion {
+    pub(super) fn new() -> Self {
+        let place = || Spring::new(0.0, SpringParams::MOTION);
+        Self {
+            caret_shown: Spring::new(0.0, SpringParams::FADE),
+            caret: [place(), place()],
+            caret_size: (0.0, 0.0),
+            breath: Breath::new(),
+            wake: None,
+            edges: SelectionEdges::default(),
+            progress: Spring::new(1.0, SpringParams::MOTION),
+            drift: Vec::new(),
+            reach: 0.0,
+            arrivals: Vec::new(),
+            ghosts: Vec::new(),
+            height: place(),
+            painted: Look::default(),
+        }
+    }
+
+    pub(super) fn show_caret(&mut self, shown: bool, blink: CaretBlink) {
+        self.caret_shown.set_target(f64::from(u8::from(shown)));
+        match shown {
+            true => self.wake = self.breath.restart(blink),
+            // 光标淡出，不再为它定时。
+            false => {
+                self.breath.stop();
+                self.wake = None;
+            }
+        }
+    }
+
+    /// 打了字、挪了光标：光标先亮着，过一会儿再呼吸。
+    pub(super) fn wake_caret(&mut self, blink: CaretBlink) {
+        self.wake = self.breath.restart(blink);
+    }
+
+    /// 拖着自动滚：每帧要的定时归自动滚，呼吸先不定时（一个控件只有一个定时，后定的会把先定的挤掉）。松开以后
+    /// [`Self::wake_caret`] 重新开始。
+    pub(super) fn hold_breath(&mut self) {
+        self.wake = None;
+    }
+
+    /// 定时到了：开始呼吸、呼吸走一步。
+    pub(super) fn breathe(&mut self) {
+        self.wake = self.breath.wake();
+    }
+
+    /// 光标（最后停的那一道）、选中两头、整篇的高换目标，从下一帧起滑过去。
+    pub(super) fn aim(&mut self, caret: Rect, ends: Option<[f32; 2]>, height: f32) {
+        let (x, top) = (caret.x as f32, caret.y as f32);
+        self.caret_size = (caret.width as f32, caret.height as f32);
+        self.edges.aim(ends, self.caret[0].value() as f32);
+        self.caret[0].set_target(f64::from(x));
+        self.caret[1].set_target(f64::from(top));
+        self.height.set_target(f64::from(height));
+        self.painted = self.look();
+    }
+
+    /// 换了排法整篇重排：都直接到位，不从旧排法里的地方飞过来。
+    pub(super) fn land(&mut self) {
+        for spring in self
+            .caret
+            .iter_mut()
+            .chain([&mut self.height, &mut self.progress])
+        {
+            spring.jump_to(spring.target());
+        }
+        self.edges.land();
+        self.drift.clear();
+        self.arrivals.clear();
+        self.ghosts.clear();
+        self.painted = self.look();
+    }
+
+    /// 光标、选中看不见（没焦点）：直接到位，别的照常滑。
+    pub(super) fn land_caret(&mut self) {
+        for spring in &mut self.caret {
+            spring.jump_to(spring.target());
+        }
+        self.edges.land();
+        self.painted = self.look();
+    }
+
+    /// 第 `piece` 块现在画在离排好的地方多远（下一趟过渡从这里出发）。
+    pub(super) fn drift_now(&self, piece: usize) -> f32 {
+        self.drift.get(piece).copied().unwrap_or(0.0) * (1.0 - self.progress_now())
+    }
+
+    /// 光标现在画在多高（相对整篇的上沿）：过渡只让它附近的字一个个滑。
+    pub(super) fn caret_top(&self) -> f32 {
+        self.painted.places[1] as f32 / 8.0
+    }
+
+    fn progress_now(&self) -> f32 {
+        self.painted.progress as f32 / STEPS
+    }
+
+    /// 重排了一回：每块从原来画着的地方出发，每个字从它在原文里那个位置原来画着的地方出发。
+    pub(super) fn start(&mut self, sheet: &Sheet, moved: Moved) {
+        let mut drift = vec![0.0; moved.was.len()];
+        for (index, was) in moved.was.iter().enumerate() {
+            if let Some(was) = was {
+                drift[index] = was - sheet.piece(index).top();
+            }
+        }
+        // 换下去的字原来画在哪，按原文位置排好序。
+        let mut olds: Vec<(usize, f32, f32)> = Vec::new();
+        for left in &moved.left {
+            let Some(((x, y), places)) = left.piece.glyphs() else {
+                continue;
+            };
+            for (place, fate) in places.iter().zip(&left.fates) {
+                if let Fate::At(source) = fate {
+                    olds.push((*source, x + place.x, left.top + y + place.top));
+                }
+            }
+        }
+        olds.sort_by_key(|(source, ..)| *source);
+        olds.dedup_by_key(|(source, ..)| *source);
+        let mut claimed = vec![false; olds.len()];
+        let mut arrivals = Vec::with_capacity(moved.arrived.len());
+        for (index, fates) in &moved.arrived {
+            let piece = sheet.piece(*index);
+            let Some(((x, y), places)) = piece.glyphs() else {
+                // 表格、分隔线整块淡入。
+                arrivals.push(Arrival {
+                    piece: *index,
+                    deco: 0.0,
+                    from: Vec::new(),
+                    moving: 0..0,
+                });
+                continue;
+            };
+            let mut from = Vec::new();
+            let mut matched = false;
+            for (place, fate) in places.iter().zip(fates) {
+                let Fate::At(source) = fate else {
+                    continue;
+                };
+                let start = match olds.binary_search_by_key(source, |(source, ..)| *source) {
+                    Ok(old) => {
+                        claimed[old] = true;
+                        matched = true;
+                        let (_, old_x, old_y) = olds[old];
+                        Start {
+                            offset: (old_x - (x + place.x), old_y - (piece.top() + y + place.top)),
+                            alpha: 1.0,
+                        }
+                    }
+                    Err(_) => Start {
+                        offset: (0.0, 0.0),
+                        alpha: 0.0,
+                    },
+                };
+                if start.alpha < 1.0 || start.offset.0.abs() >= 0.5 || start.offset.1.abs() >= 0.5 {
+                    from.push((place.byte, start));
+                }
+            }
+            from.sort_by_key(|(byte, _)| *byte);
+            from.dedup_by_key(|(byte, _)| *byte);
+            let moving = match (from.first(), from.last()) {
+                (Some((first, _)), Some((last, _))) => *first..*last + 1,
+                _ => 0..0,
+            };
+            // 列表的点、引用的竖条只在渲染好的块上有：收回渲染样子时淡入。代码的底、行内代码的底换样子前后都有，
+            // 是同一块换了样子（有字对得上）就一直在；整块新出来的才淡入。
+            let deco = match (piece.marked(), matched) {
+                (false, true) => 1.0,
+                _ => 0.0,
+            };
+            arrivals.push(Arrival {
+                piece: *index,
+                deco,
+                from,
+                moving,
+            });
+        }
+        let mut ghosts = Vec::new();
+        for left in &moved.left {
+            let Some((_, places)) = left.piece.glyphs() else {
+                continue;
+            };
+            let (mut fallen, mut faded) = (Vec::new(), Vec::new());
+            for (place, fate) in places.iter().zip(&left.fates) {
+                match fate {
+                    Fate::Deleted => fallen.push(place.byte),
+                    Fate::At(source) => {
+                        let found = olds.binary_search_by_key(source, |(source, ..)| *source);
+                        if found.is_ok_and(|old| !claimed[old]) {
+                            faded.push(place.byte);
+                        }
+                    }
+                    Fate::Loose => {}
+                }
+            }
+            let depth = places.first().map_or(0.0, |place| place.height);
+            for (bytes, depth) in [(fallen, depth), (faded, 0.0)] {
+                if bytes.is_empty() {
+                    continue;
+                }
+                let Some((glyphs, tones)) =
+                    left.piece.keep(|byte| bytes.binary_search(&byte).is_ok())
+                else {
+                    continue;
+                };
+                let ((x, y), _) = left.piece.glyphs().expect("刚看过是一段字");
+                ghosts.push(Ghost {
+                    glyphs,
+                    tones,
+                    origin: (x, left.top + y),
+                    depth,
+                });
+            }
+        }
+        let still = drift.iter().all(|drift| drift.abs() < 0.5)
+            && arrivals
+                .iter()
+                .all(|arrival| arrival.from.is_empty() && arrival.deco >= 1.0)
+            && ghosts.is_empty();
+        self.reach = drift
+            .iter()
+            .fold(0.0_f32, |reach, drift| reach.max(drift.abs()));
+        self.drift = drift;
+        self.arrivals = arrivals;
+        self.ghosts = ghosts;
+        self.progress = Spring::new(if still { 1.0 } else { 0.0 }, SpringParams::MOTION);
+        self.progress.set_target(1.0);
+        self.painted = self.look();
+    }
+
+    /// 推一帧。只有光标闪了、滑了时只重画光标走过的那一小条。
+    pub(super) fn step(&mut self, seconds: f64) -> Animation {
+        let mut running = false;
+        for spring in self.springs() {
+            spring.step(seconds);
+            running |= !spring.is_settled();
+        }
+        let wake = self.wake.take();
+        let (before, look) = (self.painted, self.look());
+        self.painted = look;
+        if self.progress.is_settled() {
+            // 过渡走完了：都在排好的地方，不再一块块问。
+            self.drift.clear();
+            self.arrivals.clear();
+            self.ghosts.clear();
+            self.reach = 0.0;
+        }
+        let mut animation = Animation {
+            running,
+            wake,
+            ..Animation::IDLE
+        };
+        let caret_only = Look {
+            caret: 0,
+            places: [0, 0, look.places[2], look.places[3]],
+            ..look
+        } == Look {
+            caret: 0,
+            places: [0, 0, before.places[2], before.places[3]],
+            ..before
+        };
+        match (look == before, caret_only) {
+            (true, _) => {}
+            (false, true) => {
+                let [then, now] = [before, look].map(|look| self.caret_edges_in(look));
+                animation.repaint = Some(Rect::from_edges(
+                    then[0].min(now[0]).floor() as i32,
+                    then[1].min(now[1]).floor() as i32,
+                    then[2].max(now[2]).ceil() as i32,
+                    then[3].max(now[3]).ceil() as i32,
+                ));
+            }
+            (false, false) => animation.change = Change::PAINT,
+        }
+        if look.height != before.height {
+            animation.change |= Change::LAYOUT;
+        }
+        animation
+    }
+
+    fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
+        [&mut self.caret_shown, &mut self.progress, &mut self.height]
+            .into_iter()
+            .chain(&mut self.caret)
+            .chain(self.edges.springs())
+    }
+
+    fn look(&self) -> Look {
+        let eighths = |spring: &Spring| (spring.value() * 8.0).round() as i32;
+        let alpha = self.caret_shown.value().clamp(0.0, 1.0) * f64::from(self.breath.alpha());
+        let [start, end] = self.edges.places();
+        Look {
+            caret: (alpha * 255.0).round() as u8,
+            places: [eighths(&self.caret[0]), eighths(&self.caret[1]), start, end],
+            progress: (self.progress.value().clamp(0.0, 1.0) as f32 * STEPS).round() as i32,
+            height: self.height.value().round() as i32,
+        }
+    }
+
+    pub(super) fn height(&self) -> f32 {
+        self.painted.height as f32
+    }
+
+    /// 光标多亮：露着几成，再乘上呼吸到哪了。
+    pub(super) fn caret_alpha(&self) -> f32 {
+        f32::from(self.painted.caret) / 255.0
+    }
+
+    /// 光标这一帧画成的那一道：左、上、右、下（相对整篇的左上角，落在小数像素上）。
+    pub(super) fn caret_edges(&self) -> [f32; 4] {
+        self.caret_edges_in(self.painted)
+    }
+
+    fn caret_edges_in(&self, look: Look) -> [f32; 4] {
+        let (left, top) = (look.places[0] as f32 / 8.0, look.places[1] as f32 / 8.0);
+        let (width, height) = self.caret_size;
+        [left, top, left + width, top + height]
+    }
+
+    /// 选中底色每一行的左、上、右、下，两头换成正滑到的地方。
+    pub(super) fn selection_rows(&self, spans: &[Rect]) -> Vec<[f32; 4]> {
+        self.edges.rows(spans)
+    }
+
+    /// 画换下去的字（`origin` 是整篇的左上角在画布上的位置）。
+    pub(super) fn paint_ghosts(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        palette: &Palette,
+        origin: (i32, i32),
+    ) {
+        let progress = self.progress_now();
+        for ghost in &self.ghosts {
+            let colors: Vec<Color> = ghost
+                .tones
+                .iter()
+                .map(|tone| {
+                    let color = palette.tone(*tone);
+                    color.with_alpha(color.a * (1.0 - progress))
+                })
+                .collect();
+            let fall = ghost.depth * progress * progress;
+            let at = (
+                origin.0 + ghost.origin.0.round() as i32,
+                origin.1 + (ghost.origin.1 + fall).round() as i32,
+            );
+            ghost.glyphs.draw(painter, text, at, &colors);
+        }
+    }
+
+    fn arrival(&self, piece: usize) -> Option<&Arrival> {
+        self.arrivals
+            .binary_search_by_key(&piece, |arrival| arrival.piece)
+            .ok()
+            .map(|index| &self.arrivals[index])
+    }
+}
+
+impl Stage for Motion {
+    fn drift(&self, piece: usize) -> i32 {
+        self.drift_now(piece).round() as i32
+    }
+
+    fn reach(&self) -> i32 {
+        (self.reach * (1.0 - self.progress_now())).ceil() as i32
+    }
+
+    fn deco(&self, piece: usize) -> f32 {
+        let progress = self.progress_now();
+        self.arrival(piece).map_or(1.0, |arrival| {
+            arrival.deco + (1.0 - arrival.deco) * progress
+        })
+    }
+
+    fn moving(&self, piece: usize) -> Range<usize> {
+        self.arrival(piece)
+            .map_or(0..0, |arrival| arrival.moving.clone())
+    }
+
+    fn glyph(&self, piece: usize, byte: usize) -> GlyphLook {
+        let still = GlyphLook {
+            offset: (0, 0),
+            alpha: 1.0,
+        };
+        let Some(arrival) = self.arrival(piece) else {
+            return still;
+        };
+        match arrival.from.binary_search_by_key(&byte, |(byte, _)| *byte) {
+            Ok(index) => arrival.from[index].1.at(self.progress_now()),
+            Err(_) => still,
+        }
+    }
+}
+
+/// 测试看过渡这一帧到哪了。
+#[cfg(test)]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MotionProbe {
+    pub(crate) progress: f32,
+    /// 光标的横坐标、顶边：（画在哪，要到哪）。
+    pub(crate) caret: [(f32, f32); 2],
+    /// 离排好的地方最远的那一块现在挪了多少。
+    pub(crate) drift: f32,
+    /// 新换上的块：第几块、动着的字有几个、其中多少个是淡入的（出发时看不见）、多少个是滑过来的。
+    pub(crate) arrivals: Vec<(usize, usize, usize, usize)>,
+    /// 换下去的字：几批往下掉的、几批原地淡出的。
+    pub(crate) ghosts: (usize, usize),
+    /// 选中的开头、结尾那两道边：（画在哪，要到哪）。
+    pub(crate) selection: Option<[(f32, f32); 2]>,
+}
+
+#[cfg(test)]
+impl Motion {
+    pub(crate) fn probe(&self) -> MotionProbe {
+        let progress = self.progress_now();
+        let drift = (0..self.drift.len())
+            .map(|piece| self.drift_now(piece).abs())
+            .fold(0.0, f32::max);
+        let arrivals = self
+            .arrivals
+            .iter()
+            .map(|arrival| {
+                let fading = arrival
+                    .from
+                    .iter()
+                    .filter(|(_, start)| start.alpha < 1.0)
+                    .count();
+                let sliding = arrival.from.len() - fading;
+                (arrival.piece, arrival.from.len(), fading, sliding)
+            })
+            .collect();
+        let falling = self.ghosts.iter().filter(|ghost| ghost.depth > 0.0).count();
+        MotionProbe {
+            progress,
+            caret: [0, 1].map(|axis| {
+                (
+                    self.painted.places[axis] as f32 / 8.0,
+                    self.caret[axis].target() as f32,
+                )
+            }),
+            drift,
+            arrivals,
+            ghosts: (falling, self.ghosts.len() - falling),
+            selection: self.edges.probe(),
+        }
+    }
+}

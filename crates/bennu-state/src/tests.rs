@@ -135,6 +135,9 @@ fn a_read_only_old_database_still_opens() {
     let database = StateDatabase::open(&path).unwrap();
 
     assert!(settings(&database).read_column_widths().unwrap().is_empty());
+    // 后来加的表在只读的旧库里建不了：当没记过。
+    let window_sizes = crate::WindowSizeStore::from(database.clone());
+    assert!(window_sizes.read("settings").unwrap().is_empty());
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
 

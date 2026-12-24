@@ -1,0 +1,277 @@
+//! 一行字：分段排的各段按自己的颜色画在自己的位置上；只有一段的和普通的一行一模一样。
+
+use crate::{Canvas, Color, FontWeight, Rect, TextSystem};
+
+const WIDTH: u32 = 400;
+const HEIGHT: u32 = 40;
+
+/// `x` 从 `from` 到 `to` 这几列里，有没有偏红、偏蓝的像素。
+fn tints(canvas: &Canvas, from: i32, to: i32) -> (bool, bool) {
+    let (mut red, mut blue) = (false, false);
+    for y in 0..HEIGHT {
+        for x in from.max(0) as u32..(to as u32).min(WIDTH) {
+            let [r, _, b, _] = canvas.rgba_at(x, y);
+            red |= r > 60 && b < 20;
+            blue |= b > 60 && r < 20;
+        }
+    }
+    (red, blue)
+}
+
+/// `x` 从 `from` 到 `to` 这几列里通道 `channel`（R、G、B、A 的第几个）加起来有多少：同样的字，笔画
+/// 越粗越多。
+fn ink(canvas: &Canvas, from: i32, to: i32, channel: usize) -> u32 {
+    let mut sum = 0;
+    for y in 0..HEIGHT {
+        for x in from.max(0) as u32..(to as u32).min(WIDTH) {
+            sum += u32::from(canvas.rgba_at(x, y)[channel]);
+        }
+    }
+    sum
+}
+
+#[test]
+fn each_span_is_painted_in_its_own_color_where_it_sits() {
+    let mut text = TextSystem::new();
+    let line = text.rich_line(
+        &[
+            ("MMMM", FontWeight::Regular.into()),
+            ("MMMM", FontWeight::Bold.into()),
+        ],
+        24.0,
+    );
+    let mut canvas = Canvas::new(WIDTH, HEIGHT);
+    let colors = [Color::hex(0xff0000), Color::hex(0x0000ff)];
+    line.draw_spans(
+        &mut canvas.painter(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32)),
+        &mut text,
+        (0, 0),
+        WIDTH as i32,
+        &colors,
+    );
+    let split = line.x_at(4).round() as i32;
+    assert_eq!(tints(&canvas, 0, split - 1), (true, false), "前一段红");
+    assert_eq!(
+        tints(&canvas, split + 1, WIDTH as i32),
+        (false, true),
+        "后一段蓝"
+    );
+    // 粗体不一定更宽（有的字体粗细两款字宽一样），笔画一定更粗。
+    let (regular, bold) = (
+        ink(&canvas, 0, split, 0),
+        ink(&canvas, split, WIDTH as i32, 2),
+    );
+    assert!(
+        bold > regular * 11 / 10,
+        "后一段是粗的：{bold} 对 {regular}"
+    );
+}
+
+#[test]
+fn a_single_span_draws_exactly_like_a_plain_line() {
+    let mut text = TextSystem::new();
+    let content = "季度报告 report_2026.pdf";
+    let plain = text.line(content, 20.0, FontWeight::Medium);
+    let rich = text.rich_line(&[(content, FontWeight::Medium.into())], 20.0);
+    assert_eq!(plain.width(), rich.width());
+    let color = Color::hex(0x336699);
+    // 放得下和要截断的都一样。
+    for max_width in [WIDTH as i32, 120] {
+        let mut canvases = [Canvas::new(WIDTH, HEIGHT), Canvas::new(WIDTH, HEIGHT)];
+        let clip = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+        plain.draw_fitted(
+            &mut canvases[0].painter(clip),
+            &mut text,
+            4,
+            2,
+            max_width,
+            color,
+        );
+        rich.draw_spans(
+            &mut canvases[1].painter(clip),
+            &mut text,
+            (4, 2),
+            max_width,
+            &[color],
+        );
+        assert!(
+            canvases[0].pixels() == canvases[1].pixels(),
+            "{max_width} 宽"
+        );
+    }
+}
+
+/// 汉字一个个往后排，不会两个叠在一起：排字库的缓存曾把一段字形号（思源黑体里的「背」「胃」）当成附加符号、
+/// 宽度清零。系统里没有这款字体时退到别的字体，照样该一个个往后排。
+#[test]
+fn ideographs_never_lose_their_width() {
+    let mut text = TextSystem::new();
+    let sample = "窗口透明（背后模糊）胃肯脊";
+    let line = text.line(sample, 17.0, FontWeight::Regular);
+    let glyphs: Vec<_> = line
+        .buffer
+        .layout_runs()
+        .flat_map(|run| run.glyphs.iter())
+        .collect();
+    assert_eq!(glyphs.len(), sample.chars().count());
+    for pair in glyphs.windows(2) {
+        assert!(
+            pair[1].x > pair[0].x,
+            "「{}」和「{}」叠在一起",
+            &sample[pair[0].start..pair[0].end],
+            &sample[pair[1].start..pair[1].end]
+        );
+    }
+}
+
+/// 回退的最后一步（界面字体、各文字的回退、常用回退都没有的字挨个字体找）只加载有缺的字的字体，找到的记下来；
+/// 哪款都没有的字也不把字体都加载一遍（vendor cosmic-text 的补丁：原来每款都整个加载、留着）。
+#[test]
+fn the_last_fallback_loads_only_faces_with_the_missing_char() {
+    use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
+
+    const LATIN: &[u8] = include_bytes!("../test-data/fonts/FiraSans-Regular.ttf");
+    const ICONS: &[u8] = include_bytes!("../test-data/fonts/Iced-Icons.ttf");
+    let mut db = fontdb::Database::new();
+    // 一堆没有这个字的字体排在前面，有它的排在最后。
+    for _ in 0..20 {
+        db.load_font_data(LATIN.to_vec());
+    }
+    db.load_font_data(ICONS.to_vec());
+    db.set_sans_serif_family("Fira Sans");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut faces_of = |text: &str| {
+        let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+        buffer.set_text(&mut fonts, text, &Attrs::new(), Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut fonts, false);
+        let ids: Vec<_> = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.font_id))
+            .collect();
+        let names: Vec<String> = ids
+            .iter()
+            .filter_map(|id| fonts.db().face(*id))
+            .map(|face| face.families[0].0.clone())
+            .collect();
+        (names, fonts.loaded_font_count())
+    };
+    let (names, loaded) = faces_of("a\u{e800}b");
+    assert_eq!(names, ["Fira Sans", "Iced-Icons", "Fira Sans"]);
+    assert_eq!(loaded, 2, "只加载了界面字体和有这个字的那款");
+    let (_, loaded) = faces_of("\u{e801}\u{f8ff}");
+    assert_eq!(
+        loaded, 2,
+        "记下的直接用；哪款都没有的字也不把别的字体加载进来"
+    );
+}
+
+/// 界面字体没装、各回退也没有时，头一款照样随便挑一款没禁掉的（不能因为还不知道缺什么就一款都不给）。
+#[test]
+fn without_the_interface_font_the_first_installed_face_is_used() {
+    use cosmic_text::{fontdb, Attrs, Buffer, FontSystem, Metrics, PlatformFallback, Shaping};
+
+    const LATIN: &[u8] = include_bytes!("../test-data/fonts/FiraSans-Regular.ttf");
+    let mut db = fontdb::Database::new();
+    db.load_font_data(LATIN.to_vec());
+    db.set_sans_serif_family("Not Installed Sans");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+    buffer.set_text(&mut fonts, "abc", &Attrs::new(), Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+    let glyphs = buffer
+        .layout_runs()
+        .map(|run| run.glyphs.len())
+        .sum::<usize>();
+    assert_eq!(glyphs, 3);
+}
+
+/// 放不下的一行从中间省略：开头照原样，结尾照原样靠右放，中间是省略号，不画出给的宽度。
+#[test]
+fn a_line_too_long_keeps_both_ends_and_drops_the_middle() {
+    let mut text = TextSystem::new();
+    let line = text.line(
+        "/home/me/projects/alpha/beta/gamma/final-folder",
+        20.0,
+        FontWeight::Regular,
+    );
+    let max_width = 160;
+    assert!(line.width() > max_width as f32 * 1.5);
+    let color = Color::hex(0x336699);
+    let clip = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+    let mut fitted = Canvas::new(WIDTH, HEIGHT);
+    line.draw_middle_fitted(&mut fitted.painter(clip), &mut text, 0, 0, max_width, color);
+    let mut whole = Canvas::new(WIDTH, HEIGHT);
+    line.draw_fitted(&mut whole.painter(clip), &mut text, 0, 0, i32::MAX, color);
+    let shift = (max_width as f32 - line.width()).floor() as i32;
+    let mut shifted = Canvas::new(WIDTH, HEIGHT);
+    line.draw_fitted(
+        &mut shifted.painter(clip),
+        &mut text,
+        shift,
+        0,
+        i32::MAX,
+        color,
+    );
+    let columns = |canvas: &Canvas, from: i32, to: i32| -> Vec<[u8; 4]> {
+        (from..to)
+            .flat_map(|x| (0..HEIGHT).map(move |y| (x, y)))
+            .map(|(x, y)| canvas.rgba_at(x as u32, y))
+            .collect()
+    };
+    assert!(
+        columns(&fitted, 0, 24) == columns(&whole, 0, 24),
+        "开头照原样"
+    );
+    assert!(
+        columns(&fitted, max_width - 24, max_width) == columns(&shifted, max_width - 24, max_width),
+        "结尾照原样靠右"
+    );
+    assert_eq!(
+        ink(&fitted, max_width, WIDTH as i32, 3),
+        0,
+        "不画出给的宽度"
+    );
+}
+
+/// 终端的一段字按格子画：格子比字宽、比字窄时，第 n 个字都画在第 n 格里，不跟着字宽越走越偏。
+#[test]
+fn text_drawn_in_cells_keeps_each_letter_in_its_own_cell() {
+    let mut text = TextSystem::new();
+    let style = crate::FontStyle {
+        monospace: true,
+        ..crate::FontStyle::default()
+    };
+    let line = text.rich_line(&[("IIIIIIIIIIIIIIIIIIII", style)], 16.0);
+    let advance = line.width() / 20.0;
+    for cell in [advance * 1.3, advance * 0.8] {
+        let mut canvas = Canvas::new(WIDTH, HEIGHT);
+        line.draw_in_cells(
+            &mut canvas.painter(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32)),
+            &mut text,
+            (0.0, 0),
+            cell,
+            Color::hex(0xff0000),
+        );
+        // 最后一格的中间有字，再往右一格没有。
+        let last = (19.0 * cell) as i32;
+        let after = (20.0 * cell).ceil() as i32 + 1;
+        assert!(
+            tints(&canvas, last, (20.0 * cell) as i32).0,
+            "第 20 个字在第 20 格里（格宽 {cell}）"
+        );
+        assert!(
+            !tints(&canvas, after, WIDTH as i32).0,
+            "第 20 格右边没有字（格宽 {cell}）"
+        );
+    }
+}
+
+#[test]
+fn a_tab_is_four_spaces_wide() {
+    let mut text = TextSystem::new();
+    let mut width = |words: &str| text.line(words, 14.0, FontWeight::Regular).width();
+    let (tab, spaces) = (width("\ta"), width("    a"));
+    assert!((tab - spaces).abs() < 0.5, "{tab} 和 {spaces}");
+}

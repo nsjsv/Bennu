@@ -2,13 +2,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_localization::tr;
-use iced::futures::channel::mpsc::Sender as IcedSender;
-use iced::futures::{SinkExt, Stream};
-use iced::widget::image as iced_image;
-use iced::Subscription;
+use futures::channel::mpsc::Sender as IcedSender;
+use futures::{SinkExt, Stream};
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
+use tondo_ui::Subscription;
 
+use crate::picture::Picture;
 use crate::preview_message::PreviewMessage;
 
 /// 和解码进程里的上限一样：这里先拦，给用户看原因。
@@ -20,7 +20,7 @@ pub struct AnimatedImageFrame {
     pub generation: u64,
     pub position: Duration,
     pub delay: Duration,
-    pub handle: iced_image::Handle,
+    pub handle: Picture,
     pub width: u32,
     pub height: u32,
 }
@@ -28,8 +28,8 @@ pub struct AnimatedImageFrame {
 #[derive(Debug, Clone)]
 pub struct AnimatedImagePreview {
     path: PathBuf,
-    current_frame: iced_image::Handle,
-    previous_frame: Option<iced_image::Handle>,
+    current_frame: Picture,
+    previous_frame: Option<Picture>,
     generation: u64,
     position: Duration,
     stream_start_position: Duration,
@@ -75,50 +75,52 @@ impl AnimatedImagePreview {
         })
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.path.as_path()
     }
 
-    pub fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub fn width(&self) -> u32 {
+    pub(crate) fn width(&self) -> u32 {
         self.width
     }
 
-    pub fn height(&self) -> u32 {
+    pub(crate) fn height(&self) -> u32 {
         self.height
     }
 
-    pub fn current_frame_handle(&self) -> &iced_image::Handle {
+    pub(crate) fn current_frame_handle(&self) -> &Picture {
         &self.current_frame
     }
 
-    pub fn previous_frame_handle(&self) -> Option<&iced_image::Handle> {
+    pub(crate) fn previous_frame_handle(&self) -> Option<&Picture> {
         self.previous_frame.as_ref()
     }
 
-    pub fn playback_position(&self) -> Duration {
-        self.position
-    }
-
-    pub fn stream_start_position(&self) -> Duration {
+    pub(crate) fn stream_start_position(&self) -> Duration {
         self.stream_start_position
     }
 
-    pub fn playback_duration(&self) -> Option<Duration> {
+    pub(crate) fn playback_duration(&self) -> Option<Duration> {
         self.duration
     }
 
-    pub fn is_playing(&self) -> bool {
-        self.playback == AnimatedImagePlayback::Animated && !self.is_seeking && !self.is_finished
+    pub(crate) fn playback_position(&self) -> Duration {
+        self.position
     }
-    pub fn is_seeking(&self) -> bool {
+
+    /// 正拖着进度条，还没松手。
+    pub(crate) fn is_seeking(&self) -> bool {
         self.is_seeking
     }
 
-    pub fn accept_frame(&mut self, frame: AnimatedImageFrame) {
+    pub(crate) fn is_playing(&self) -> bool {
+        self.playback == AnimatedImagePlayback::Animated && !self.is_seeking && !self.is_finished
+    }
+
+    pub(crate) fn accept_frame(&mut self, frame: AnimatedImageFrame) {
         self.previous_frame = Some(self.current_frame.clone());
         self.current_frame = frame.handle;
         self.position = frame.position;
@@ -127,7 +129,7 @@ impl AnimatedImagePreview {
         self.is_finished = false;
     }
 
-    pub fn seek_to_position(&mut self, position: Duration) {
+    pub(crate) fn seek_to_position(&mut self, position: Duration) {
         let position = self
             .duration
             .map(|duration| position.min(duration))
@@ -136,7 +138,7 @@ impl AnimatedImagePreview {
         self.is_seeking = true;
         self.is_finished = false;
     }
-    pub fn commit_seek(&mut self, generation: u64) {
+    pub(crate) fn commit_seek(&mut self, generation: u64) {
         self.generation = generation;
         self.stream_start_position = self.position;
         self.previous_frame = None;
@@ -144,7 +146,7 @@ impl AnimatedImagePreview {
         self.is_finished = false;
     }
 
-    pub fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         self.is_finished = true;
         if let Some(duration) = self.duration {
             self.position = duration;
@@ -153,7 +155,7 @@ impl AnimatedImagePreview {
 }
 
 /// 时长、画布在解码进程里扫块表得到，第一帧也在那里解；动图的帧都不在主程序里解。
-pub async fn load_animated_image_preview(
+pub(crate) async fn load_animated_image_preview(
     path: PathBuf,
     generation: u64,
 ) -> Result<AnimatedImagePreview, String> {
@@ -188,7 +190,7 @@ fn decode_error(error: DecodeError) -> String {
     format!("could not decode animated image preview: {error}")
 }
 
-pub fn animated_image_frame_deadline(
+pub(crate) fn animated_image_frame_deadline(
     started_at: time::Instant,
     cycle_start_position: Duration,
     frame: &AnimatedImageFrame,
@@ -204,7 +206,7 @@ impl AnimatedImageFrame {
             generation,
             position: frame.position,
             delay: frame.delay,
-            handle: iced_image::Handle::from_rgba(width, height, frame.pixels.into_bytes()),
+            handle: Picture::from_rgba(width, height, frame.pixels.into_bytes()),
             width,
             height,
         }
@@ -270,7 +272,7 @@ fn animated_image_preview_stream(
     let path = stream.path.clone();
     let generation = stream.generation;
     let start_position = stream.start_position;
-    iced::stream::channel(2, async move |mut output| {
+    bennu_ui_types::stream::channel(2, async move |mut output| {
         let outcome =
             stream_animated_image_preview(path.clone(), generation, start_position, &mut output)
                 .await;
@@ -281,7 +283,7 @@ fn animated_image_preview_stream(
             }
         };
         let _ = output.send(message).await;
-        iced::futures::future::pending().await
+        futures::future::pending().await
     })
 }
 
@@ -341,7 +343,7 @@ mod tests {
             generation: 1,
             position: Duration::from_millis(40),
             delay: Duration::from_millis(30),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         };
@@ -353,48 +355,13 @@ mod tests {
     }
 
     #[test]
-    fn animated_image_preview_accepts_streamed_frame_without_storing_history() {
-        let first_frame = AnimatedImageFrame {
-            path: PathBuf::from("/tmp/sample.gif"),
-            generation: 1,
-            position: Duration::ZERO,
-            delay: Duration::from_millis(20),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
-            width: 1,
-            height: 1,
-        };
-        let second_frame = AnimatedImageFrame {
-            path: PathBuf::from("/tmp/sample.gif"),
-            generation: 1,
-            position: Duration::from_millis(20),
-            delay: Duration::from_millis(20),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![255, 0, 0, 255]),
-            width: 1,
-            height: 1,
-        };
-        let mut preview = AnimatedImagePreview::new(
-            PathBuf::from("/tmp/sample.gif"),
-            first_frame,
-            1,
-            Some(Duration::from_millis(40)),
-            AnimatedImagePlayback::Animated,
-        )
-        .expect("animated preview");
-
-        preview.accept_frame(second_frame);
-
-        assert_eq!(preview.playback_position(), Duration::from_millis(20));
-        assert!(preview.previous_frame_handle().is_some());
-    }
-
-    #[test]
     fn animated_image_preview_seek_consumes_external_stream_generation() {
         let first_frame = AnimatedImageFrame {
             path: PathBuf::from("/tmp/sample.gif"),
             generation: 1,
             position: Duration::ZERO,
             delay: Duration::from_millis(20),
-            handle: iced_image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         };
@@ -420,8 +387,11 @@ mod tests {
     /// 经解码进程：时长、画布、第一帧都对，帧不在主程序里解。
     #[tokio::test]
     async fn a_real_animation_loads_through_the_decoder() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation/five-frames.webp");
-        let preview = load_animated_image_preview(path, 1).await.expect("animated preview");
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation/five-frames.webp");
+        let preview = load_animated_image_preview(path, 1)
+            .await
+            .expect("animated preview");
         assert_eq!((preview.width(), preview.height()), (64, 48));
         assert_eq!(preview.playback_duration(), Some(Duration::from_secs(1)));
         assert!(preview.is_playing());

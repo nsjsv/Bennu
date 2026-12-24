@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 use thumbnails::{ThumbnailKey, ThumbnailRequest};
 use tokio_util::sync::CancellationToken;
 
@@ -134,12 +134,11 @@ impl super::PreviewEngine {
                 info,
                 session,
             }) => {
-                let window_command = self.fit_image_preview_window(
-                    info.has_intrinsic_size.then(|| {
+                let window_command =
+                    self.fit_image_preview_window(info.has_intrinsic_size.then(|| {
                         let size = info.rounded_size();
                         (size.width, size.height)
-                    }),
-                );
+                    }));
                 self.preview = Some(PreviewState::Ready(PreviewContent::Image(
                     ImagePreviewContent::OriginalSvg {
                         path,

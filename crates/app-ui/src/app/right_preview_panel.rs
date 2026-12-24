@@ -1,7 +1,7 @@
 use std::path::Path;
 
+use crate::task::{Task, UiTask};
 use file_core::FileKind;
-use iced::{Element, Task};
 
 use super::FileBrowser;
 use crate::model::{Message, PreviewSize, PreviewWindowProfile};
@@ -110,7 +110,7 @@ impl FileBrowser {
         let handed_over = self.preview_engine.hand_session_to_window()?;
         let on_network_mount = self.path_is_remote_mount(&path);
         Some(Task::batch([
-            handed_over.map(Message::Preview),
+            crate::task::Task::preview(handed_over.map(Message::Preview)),
             self.preview_content_presented(on_network_mount),
         ]))
     }
@@ -133,9 +133,17 @@ impl FileBrowser {
         self.preview_engine.preview_window.is_some()
     }
 
-    /// 预览面板内容视口的估算尺寸:宽度精确(决定媒体适配与分页文档页宽),
+    /// Tondo 外壳量到了预览面板内容多大（看图缩放、拖动按它算能拖多远）。
+    pub(super) fn measure_right_preview_panel(&mut self, size: PreviewSize) {
+        self.measured_right_preview_panel = Some(size);
+    }
+
+    /// 预览面板内容视口的尺寸：Tondo 外壳量到了用量到的；否则估算，宽度精确(决定媒体适配与分页文档页宽),
     /// 高度允许 ±数 px 误差(只影响垂直居中留白与滚动高度估算)。
     pub(crate) fn right_preview_panel_viewport(&self) -> PreviewSize {
+        if let Some(measured) = self.measured_right_preview_panel {
+            return measured;
+        }
         let width = (self.right_dock_effective_width()
             - super::right_dock::RESIZE_HANDLE_WIDTH
             - PANEL_CONTENT_PADDING * 2.0)
@@ -147,45 +155,17 @@ impl FileBrowser {
         PreviewSize { width, height }
     }
 
-    /// 面板内容：没有可画的内容时是空态，有就按侧边自己的版式画（和空格窗口看同一份内容）。
-    pub(crate) fn right_preview_panel_content(&self) -> Element<'_, Message> {
-        let preview_engine = &self.preview_engine;
-        let Some(preview) = preview_engine
-            .preview
-            .as_ref()
-            .filter(|_| self.right_preview_panel_shows_preview())
-        else {
-            return container_centered(bennu_preview::panel_text::readable_text(tr!(
-                "Select an item to preview"
-            )));
-        };
-        crate::view::view_docked_preview(
-            preview,
-            preview_engine.text_preview_document.as_ref(),
-            preview_engine.sqlite_preview.as_ref(),
-            self.right_preview_panel_viewport(),
-            preview_engine.image_view(PreviewLoadSurface::RightDockedPanel),
-            preview_engine.audio_preview.as_ref(),
-            preview_engine.video_preview.as_ref(),
-            preview_engine.media_settings,
-            self.user_config.file_icon_style,
-            self.operation_progress_animation_frame,
-            self.user_config.text_preview_view,
-            bennu_preview::text_highlight::HighlightPalette::for_theme(
-                &self.theme(self.main_window),
-            ),
-        )
-    }
-
     /// 加载管线中的窗口呈现步骤:独立窗口会话照常确保/聚焦窗口,
     /// 面板会话原样跳过,窗口保持关闭、不缩放、不抢焦点。
     pub(super) fn preview_window_presentation_command(
         &mut self,
         profile: PreviewWindowProfile,
     ) -> Task<Message> {
-        self.preview_engine
-            .preview_window_presentation_command(profile)
-            .map(Message::Preview)
+        crate::task::Task::preview(
+            self.preview_engine
+                .preview_window_presentation_command(profile)
+                .map(Message::Preview),
+        )
     }
 
     /// 当前预览表面的媒体区视口尺寸:独立窗口会话沿用窗口尺寸,
@@ -202,17 +182,6 @@ impl FileBrowser {
             PreviewLoadSurface::RightDockedPanel => self.right_preview_panel_viewport(),
         }
     }
-}
-
-fn container_centered<'a>(
-    content: iced::widget::Text<'a, iced::Theme, iced::Renderer>,
-) -> Element<'a, Message> {
-    iced::widget::container(content)
-        .width(iced::Length::Fill)
-        .height(iced::Length::Fill)
-        .center_x(iced::Length::Fill)
-        .center_y(iced::Length::Fill)
-        .into()
 }
 
 #[cfg(test)]
@@ -365,7 +334,7 @@ mod tests {
         browser.preview_engine.preview_shown_path = Some(shown.clone());
         browser.preview_engine.preview = Some(PreviewState::Loading(shown.clone()));
         browser.preview_engine.preview_load_surface = PreviewLoadSurface::StandaloneWindow;
-        browser.preview_engine.preview_window = Some(iced::window::Id::unique());
+        browser.preview_engine.preview_window = Some(bennu_ui_types::window::Id::unique());
         browser.preview_engine.preview_window_pinned = true;
 
         browser.tab_mut().selected = Some(next.clone());
@@ -537,7 +506,7 @@ mod tests {
         browser.hovered_entry = Some(path.clone());
         browser.preview_engine.preview_shown_path = Some(path.clone());
         browser.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
-        browser.preview_engine.preview_window = Some(iced::window::Id::unique());
+        browser.preview_engine.preview_window = Some(bennu_ui_types::window::Id::unique());
 
         drop(browser.request_preview());
 

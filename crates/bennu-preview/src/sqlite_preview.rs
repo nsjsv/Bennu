@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sandboxed_decoding::{DecoderPool, SourceFile};
 
-pub use sandboxed_decoding::protocol::{SqliteCell, SqliteRows, SqliteTableSummary};
+pub(crate) use sandboxed_decoding::protocol::{SqliteCell, SqliteRows, SqliteTableSummary};
 
 #[derive(Debug, Clone)]
 pub struct SqliteDatabasePreview {
@@ -34,9 +34,11 @@ pub enum SqlitePreviewMessage {
     SqlTextChanged(String),
     SqlSubmitted,
     SqlFinished(u64, Result<SqliteRows, String>),
+    /// Tondo 的分栏拖着报的表列表宽（逻辑像素）：分栏自己守着两边的最小宽。
+    TablesResized(f32),
 }
 
-pub async fn load_sqlite_preview(path: PathBuf) -> Result<SqliteDatabasePreview, String> {
+pub(crate) async fn load_sqlite_preview(path: PathBuf) -> Result<SqliteDatabasePreview, String> {
     let tables = DecoderPool::shared()
         .sqlite_tables(&open(&path)?)
         .await
@@ -44,7 +46,7 @@ pub async fn load_sqlite_preview(path: PathBuf) -> Result<SqliteDatabasePreview,
     Ok(SqliteDatabasePreview { tables })
 }
 
-pub async fn load_sqlite_table_data(
+pub(crate) async fn load_sqlite_table_data(
     path: PathBuf,
     table: String,
 ) -> Result<SqliteTableData, String> {
@@ -64,7 +66,7 @@ pub async fn load_sqlite_table_data(
     })
 }
 
-pub async fn run_sqlite_sql(path: PathBuf, sql: String) -> Result<SqliteRows, String> {
+pub(crate) async fn run_sqlite_sql(path: PathBuf, sql: String) -> Result<SqliteRows, String> {
     DecoderPool::shared()
         .sqlite_sql(&open(&path)?, sql)
         .await

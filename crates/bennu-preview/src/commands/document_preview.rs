@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::Task;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tool_confinement::ToolAccess;
@@ -35,7 +35,7 @@ mod page_ppm;
 mod process;
 mod text;
 
-pub use text::{extract_document_text_command, DocumentTextRequest};
+pub(crate) use text::{extract_document_text_command, DocumentTextRequest};
 
 #[derive(Debug, Clone)]
 struct PopplerPrograms {
@@ -77,13 +77,13 @@ pub async fn pdf_page_count(path: PathBuf, cancellation: CancellationToken) -> O
     parse_pdfinfo_page_count(&output.stdout.bytes).ok()
 }
 
-pub fn prepare_document_command(request: DocumentPrepareRequest) -> Task<PreviewMessage> {
+pub(crate) fn prepare_document_command(request: DocumentPrepareRequest) -> Task<PreviewMessage> {
     Task::perform(prepare_document(request), |outcome| {
         PreviewMessage::DocumentPreview(DocumentPreviewMessage::Prepared(outcome))
     })
 }
 
-pub fn render_document_page_command(request: DocumentPageRenderRequest) -> Task<PreviewMessage> {
+pub(crate) fn render_document_page_command(request: DocumentPageRenderRequest) -> Task<PreviewMessage> {
     Task::perform(render_document_page(request), |outcome| {
         PreviewMessage::DocumentPreview(DocumentPreviewMessage::PageRendered(outcome))
     })
@@ -340,7 +340,7 @@ fn rendered_page(
     let rgba_bytes = page.rgba.len() as u64;
     Ok(DocumentPageRenderResult {
         key: request.key.clone(),
-        handle: iced::widget::image::Handle::from_rgba(page.width, page.height, page.rgba),
+        handle: crate::picture::Picture::from_rgba(page.width, page.height, page.rgba),
         width: page.width,
         height: page.height,
         rgba_bytes,

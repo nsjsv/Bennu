@@ -1,9 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use bennu_ui_types::keyboard::{key, Key, Modifiers};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use iced::event;
-use iced::keyboard::{key, Key, Modifiers};
 
 use super::FileBrowser;
 use crate::config::{self, ViewDensityLevel};
@@ -30,7 +29,7 @@ fn browser_in_workspace() -> FileBrowser {
 }
 
 fn press(browser: &mut FileBrowser, key: Key, modifiers: Modifiers) {
-    drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers, event::Status::Ignored));
+    drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers));
 }
 
 fn character(value: &str) -> Key {
@@ -39,7 +38,7 @@ fn character(value: &str) -> Key {
 
 /// 文件区的键要先探测文本焦点（任务里的控件操作），测试里直接走探测之后的那一步。
 fn routed(browser: &mut FileBrowser, action: ShortcutAction) {
-    drop(browser.invoke_routed_file_content_key(FileContentKey::Action(action)));
+    drop(browser.run_file_content_key(FileContentKey::Action(action)));
 }
 
 fn open_tab_locations(browser: &FileBrowser) -> Vec<BrowserLocation> {
@@ -102,9 +101,9 @@ fn tab_keys_open_cycle_jump_and_move_tabs() {
 #[test]
 fn application_keys_do_nothing_while_another_window_has_focus() {
     let mut browser = browser_in_workspace();
-    let settings = iced::window::Id::unique();
-    browser.settings_window = Some(settings);
-    browser.focused_window = settings;
+    let preview = bennu_ui_types::window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview);
+    browser.focused_window = preview;
 
     press(&mut browser, character("t"), Modifiers::CTRL);
     press(&mut browser, character("2"), Modifiers::ALT);

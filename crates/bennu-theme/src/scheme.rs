@@ -4,13 +4,16 @@
 //! 层次靠“把文字色按比例混进底色”得到，结果是实色，叠在哪个容器上都一样。混色在 OKLab 里做：在 sRGB 里混，深色主题的
 //! 层次会挤在一起、浅色主题又拉得太开；OKLab 里等比例混出来的台阶看起来一样大。
 
-use iced::Color;
+use tondo::Color;
+
+const BLACK: Color = Color::hex(0x000000);
+const WHITE: Color = Color::hex(0xffffff);
 
 use super::{AppearanceMode, UiColorRoles};
 
 /// 一套配色在一种深浅下的全部输入。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SchemeColors {
+pub(crate) struct SchemeColors {
     pub background: Color,
     pub text: Color,
     pub accent: Color,
@@ -111,7 +114,7 @@ impl UiColorRoles {
         } = colors;
         // 所有面都按配色自己的文字色混出来，层次比例对每套配色一样。
         let layer = |amount| mix(background, scheme_text, amount);
-        let sidebar = mix(background, Color::BLACK, layers.recessed);
+        let sidebar = mix(background, BLACK, layers.recessed);
         let low = layer(layers.low);
         let card = layer(layers.card);
         let hover = layer(layers.hover);
@@ -178,10 +181,10 @@ impl UiColorRoles {
 /// 把 `color` 一点点往 `toward` 靠（保持色相），直到在每个 `surfaces` 上都有 `min_contrast`。
 /// 强调色对底色不够 3:1 时（例如 Everforest 浅色的绿）也靠它往文字色调。
 fn readable_on(color: Color, toward: Color, surfaces: &[Color], min_contrast: f32) -> Color {
-    let readable = |candidate| {
+    let readable = |candidate: Color| {
         surfaces
             .iter()
-            .all(|surface| contrast_ratio(candidate, *surface) >= min_contrast)
+            .all(|surface| candidate.contrast(*surface) >= min_contrast)
     };
     let mut adjusted = color;
     let mut amount = 0.0;
@@ -195,23 +198,23 @@ fn readable_on(color: Color, toward: Color, surfaces: &[Color], min_contrast: f3
 /// 文字再往外推就只剩纯黑（浅色）或纯白（深色）。
 fn extreme_text(mode: AppearanceMode) -> Color {
     match mode {
-        AppearanceMode::Light => Color::BLACK,
-        AppearanceMode::Dark => Color::WHITE,
+        AppearanceMode::Light => BLACK,
+        AppearanceMode::Dark => WHITE,
     }
 }
 
 /// 放在实色（强调色按钮、开关圆点、状态色徽标）上的字：优先白色，饱和的强调色上白字
 /// 最干净；白色不到 3:1 时（浅黄、浅绿、默认配色深色下的白色强调）才用黑色。
-fn label_on(fill: Color) -> Color {
-    if contrast_ratio(Color::WHITE, fill) >= MIN_LABEL_CONTRAST {
-        Color::WHITE
+pub fn label_on(fill: Color) -> Color {
+    if WHITE.contrast(fill) >= MIN_LABEL_CONTRAST {
+        WHITE
     } else {
-        Color::BLACK
+        BLACK
     }
 }
 
 pub(super) const fn rgb(value: u32) -> Color {
-    Color::from_rgb8((value >> 16) as u8, (value >> 8) as u8, value as u8)
+    Color::hex(value)
 }
 
 /// OKLab 里从 `from` 走向 `to` 的 `amount`（0..=1）。
@@ -224,20 +227,6 @@ pub(super) fn mix(from: Color, to: Color, amount: f32) -> Color {
         b: from.b + (to.b - from.b) * amount,
     }
     .to_color()
-}
-
-/// WCAG 2 对比度（1..=21）。
-pub fn contrast_ratio(first: Color, second: Color) -> f32 {
-    let (lighter, darker) = {
-        let first = relative_luminance(first);
-        let second = relative_luminance(second);
-        (first.max(second), first.min(second))
-    };
-    (lighter + 0.05) / (darker + 0.05)
-}
-
-fn relative_luminance(color: Color) -> f32 {
-    0.2126 * to_linear(color.r) + 0.7152 * to_linear(color.g) + 0.0722 * to_linear(color.b)
 }
 
 fn to_linear(channel: f32) -> f32 {
@@ -281,10 +270,11 @@ impl Oklab {
         let l = (self.l + 0.396_337_78 * self.a + 0.215_803_76 * self.b).powi(3);
         let m = (self.l - 0.105_561_346 * self.a - 0.063_854_17 * self.b).powi(3);
         let s = (self.l - 0.089_484_18 * self.a - 1.291_485_5 * self.b).powi(3);
-        Color::from_rgb(
+        Color::rgba(
             from_linear(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
             from_linear(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
             from_linear(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+            1.0,
         )
     }
 }
@@ -312,18 +302,12 @@ mod tests {
     }
 
     #[test]
-    fn contrast_matches_the_wcag_reference_values() {
-        assert!((contrast_ratio(Color::WHITE, Color::BLACK) - 21.0).abs() < 0.01);
-        assert!((contrast_ratio(rgb(0x777777), Color::WHITE) - 4.48).abs() < 0.02);
-    }
-
-    #[test]
     fn a_faint_accent_is_pulled_toward_the_text_until_it_reads_on_the_background() {
         let background = rgb(0xfdf6e3);
         let faint = rgb(0xd5e0a0);
         let text = rgb(0x5c6a72);
         let readable = readable_on(faint, text, &[background], MIN_ACCENT_CONTRAST);
-        assert!(contrast_ratio(readable, background) >= MIN_ACCENT_CONTRAST);
+        assert!(readable.contrast(background) >= MIN_ACCENT_CONTRAST);
         let already_fine = rgb(0x3584e4);
         assert_eq!(
             readable_on(already_fine, text, &[rgb(0xfafafb)], MIN_ACCENT_CONTRAST),

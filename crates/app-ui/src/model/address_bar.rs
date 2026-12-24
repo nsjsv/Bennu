@@ -1,14 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use super::{BrowserPaneId, BrowserViewMode};
 
-// 地址栏纯算法与共享状态（面包屑分段、宽度分配、编辑会话、过渡状态机）
+// 地址栏纯算法与共享状态（面包屑分段、编辑会话）
 // 已下沉 bennu-theme 共享；这里 re-export 保持 crate 内引用路径不变。
 // 共享层不带窗格概念（portal 永远单窗格），主程序的窗格归属走下方旁路。
 pub(crate) use bennu_theme::address_bar::model::{
-    breadcrumb_segments, AddressBarTransition, AddressEditingSession, AddressEditingSessionId,
-    AddressSuggestionRequest, BreadcrumbSegment, BreadcrumbSegmentKind,
+    AddressEditingSession, AddressEditingSessionId, AddressSuggestionRequest,
 };
 
 pub(crate) fn displayed_address_directory<'a>(
@@ -30,36 +28,9 @@ pub(crate) fn displayed_address_directory<'a>(
 pub(crate) struct PaneAddressEditingSession {
     pub(crate) pane_id: BrowserPaneId,
     pub(crate) session: AddressEditingSession,
-}
-
-/// 地址栏过渡的窗格归属旁路，理由同上。
-pub(crate) struct PaneAddressBarTransition {
-    pub(crate) pane_id: BrowserPaneId,
-    pub(crate) transition: AddressBarTransition,
-}
-
-impl PaneAddressBarTransition {
-    /// 共享 retarget 只看连续性；跨窗格的旧过渡与本窗格无关，必须先按
-    /// 窗格过滤再传入（与下沉前共享实现内部的过滤语义一致）。
-    pub(crate) fn retarget(
-        previous: Option<&Self>,
-        pane_id: BrowserPaneId,
-        target_fraction: f32,
-        exit_snapshot: Option<String>,
-        now: Instant,
-    ) -> Self {
-        Self {
-            pane_id,
-            transition: AddressBarTransition::retarget(
-                previous
-                    .filter(|owned| owned.pane_id == pane_id)
-                    .map(|owned| &owned.transition),
-                target_fraction,
-                exit_snapshot,
-                now,
-            ),
-        }
-    }
+    /// 要过几次整条路径选上、打字直接换掉：点空白处、按快捷键进来算一次，开着时再按又一次。打 `/`、`~` 跳进来
+    /// 的是 0：那个字已经在框里，接着它往后打。
+    pub(crate) select_all_requests: u64,
 }
 
 #[cfg(test)]

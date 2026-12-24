@@ -1,0 +1,166 @@
+//! 分组时列表右边一列各组的短名（索引栏）：看得见的最上面那组亮着；在上面按下跳到那一组（组名顶到
+//! 最上面），按住上下扫逐组跳，在栏外松开也算完。栏上的指针不落到下面的条目上（不悬停、不选、不拉框），滚轮照常滚
+//! 列表。栏上不一定每组都有（最前面没有组名的那段文件夹没有），列了两组以上才有栏。
+
+use std::rc::Rc;
+
+use tondo::{PointerButton, Rect};
+
+use super::super::text::text;
+use super::List;
+use crate::element::Element;
+use crate::theme::{Corner, TextSize, Tone};
+use crate::tree::NodeId;
+use crate::units::{Constraints, Extent};
+use crate::widget::{Change, Event, EventCx, LayoutCx, Status};
+use crate::widgets::layout::{column, container};
+
+/// 一个短名那一行多高、左右空多少，栏离滚动条多远（逻辑像素）。
+const ITEM_HEIGHT: f32 = 20.0;
+const ITEM_PADDING: f32 = 5.0;
+const TRAILING: f32 = 6.0;
+
+#[derive(Default)]
+pub(super) struct Rail {
+    /// 栏上各格：第几组、短名，按组的顺序；空的是没有栏。
+    pub(super) labels: Rc<[(usize, String)]>,
+    /// 上次排版栏在哪（物理像素，相对列表左上角）。
+    area: Rect,
+    /// 按住了在扫。
+    scrubbing: bool,
+}
+
+impl Rail {
+    pub(super) fn shown(&self) -> bool {
+        self.labels.len() >= 2
+    }
+}
+
+impl<S: 'static> List<S> {
+    /// 分组时右边列一列组的短名：`labels` 是（第几组、短名），按组的顺序，先给 [`List::groups`]。点、按住扫跳到
+    /// 那一组。
+    pub fn group_rail(
+        mut self,
+        labels: impl IntoIterator<Item = (usize, impl Into<String>)>,
+    ) -> Self {
+        let labels: Rc<[(usize, String)]> = labels
+            .into_iter()
+            .map(|(group, label)| (group, label.into()))
+            .collect();
+        assert!(
+            labels.iter().all(|(group, _)| *group < self.groups.len()),
+            "栏上的组都在组里"
+        );
+        self.rail.labels = labels;
+        self
+    }
+
+    /// 栏：亮着的是 `active` 那一组。
+    pub(super) fn rail_element(&self, active: Option<usize>) -> Element<S> {
+        let rows = self
+            .rail
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(row, (_, label))| {
+                let lit = active == Some(row);
+                let tone = match lit {
+                    true => Tone::AccentInk,
+                    false => Tone::Muted,
+                };
+                let row = container(text(label.as_str()).size(TextSize::Caption).tone(tone))
+                    .padding(crate::units::Edges::symmetric(0.0, ITEM_PADDING))
+                    .height(ITEM_HEIGHT)
+                    .align_y(crate::units::Align::Center)
+                    .corner(Corner::Control);
+                match lit {
+                    true => row.background(Tone::AccentSoft).into(),
+                    false => row.into(),
+                }
+            })
+            .collect();
+        column(rows).into()
+    }
+
+    /// 栏上亮哪一格：组名的上边在滚到的地方（逻辑像素）或更上面的最后一组；还在栏上头一组前面（最前面那段文件夹）
+    /// 时都不亮。
+    fn rail_active(&self, offset: f64) -> Option<usize> {
+        self.rail
+            .labels
+            .iter()
+            .take_while(|(group, _)| self.lines.title_top(*group) <= offset + 0.5)
+            .count()
+            .checked_sub(1)
+    }
+
+    /// 排版时：按滚到的地方换亮着的组，贴着右边（让开滚动条）、在条目那一块竖着居中。`offset` 是滚到的地方（物理
+    /// 像素），`own` 是列表多大，`top` 是钉着的列头多高，`gutter` 是滚动条那一条多宽。
+    pub(super) fn place_rail(
+        &mut self,
+        cx: &mut LayoutCx<'_, S>,
+        node: NodeId,
+        offset: f64,
+        own: Extent,
+        top: f32,
+        gutter: f32,
+    ) {
+        let scale = cx.scale();
+        let active = self.rail_active(offset / f64::from(scale));
+        let node = cx.update_child(node, self.rail_element(active));
+        let size = cx.measure(node, Constraints::new(own.width, own.height));
+        let x = own.width - gutter - (TRAILING * scale).round() - size.width;
+        let y = top + ((own.height - top - size.height) / 2.0).max(0.0);
+        cx.place(node, x.round(), y.round());
+        self.rail.area = Rect::new(
+            x.round() as i32,
+            y.round() as i32,
+            size.width.round() as i32,
+            size.height.round() as i32,
+        );
+    }
+
+    /// 栏上的指针：按下、按住扫跳组，松开收手；栏上挪动接住，不让下面的条目悬停。别的不管。
+    pub(super) fn rail_event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if !self.rail.shown() {
+            return Status::Ignored;
+        }
+        let bounds = cx.bounds();
+        let inside = |x: f64, y: f64| {
+            self.rail
+                .area
+                .contains(x - f64::from(bounds.x), y - f64::from(bounds.y))
+        };
+        match *event {
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } if inside(x, y) => {
+                self.rail.scrubbing = true;
+                cx.capture_pointer();
+                self.rail_jump(y - f64::from(bounds.y), cx);
+                Status::Handled
+            }
+            Event::PointerMoved { y, .. } if self.rail.scrubbing => {
+                self.rail_jump(y - f64::from(bounds.y), cx);
+                Status::Handled
+            }
+            Event::PointerMoved { x, y } if inside(x, y) => Status::Handled,
+            Event::PointerReleased { .. } if self.rail.scrubbing => {
+                self.rail.scrubbing = false;
+                Status::Handled
+            }
+            _ => Status::Ignored,
+        }
+    }
+
+    /// 跳到栏上 `y`（物理像素，相对列表上边）那一格的组：组名顶到最上面。
+    fn rail_jump(&mut self, y: f64, cx: &mut EventCx<'_, S>) {
+        let item = f64::from(ITEM_HEIGHT * cx.scale());
+        let last = self.rail.labels.len() - 1;
+        let row = (((y - f64::from(self.rail.area.y)) / item).floor().max(0.0) as usize).min(last);
+        let top = self.lines.title_top(self.rail.labels[row].0);
+        self.scroller.reveal(top, top + self.scroller.viewport());
+        cx.invalidate(Change::ANIMATE | Change::LAYOUT);
+    }
+}

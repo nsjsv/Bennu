@@ -458,62 +458,10 @@ pub(crate) fn size_group_bucket_index(buckets: &[(u64, u64)], size_bytes: u64) -
         .unwrap_or(0)
 }
 
-/// 分组索引栏的一个条目：组短标签 + 组头顶点在内容流中的纵向偏移。
-/// 偏移由列表行流/网格流段的渲染同源数据派生，与渲染高度累计天然
-/// 同口径——不存在第二份分组划分或高度计算。
+/// 分组索引栏的一个条目：组的短标签。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FileGroupRailEntry {
     pub(crate) index_label: String,
-    pub(crate) top_offset: f32,
-}
-
-/// 索引栏可见门控：分组开启（行流/流段里有组头即开启）且组数 ≥2。
-/// 单组时索引栏没有导航价值，None 模式时根本没有组头条目。
-pub(crate) fn file_group_rail_visible(entries: &[FileGroupRailEntry]) -> bool {
-    entries.len() >= 2
-}
-
-/// 当前可视区顶部所在组：`viewport_position` 是视口顶点在内容流里的
-/// 纵向位置（列表为行流空间、网格为面板内容空间），取"顶点上方或
-/// 顶点处"的最后一个组。顶点还落在分组区之前（目录置顶段）时无高亮。
-pub(crate) fn active_file_group_index(
-    entries: &[FileGroupRailEntry],
-    viewport_position: f32,
-) -> Option<usize> {
-    let position = viewport_position.max(0.0);
-    entries
-        .iter()
-        .rposition(|entry| entry.top_offset <= position + f32::EPSILON)
-}
-
-/// 视口顶点在内容流里落在这个范围时 [`active_file_group_index`] 的结果不变：滚动时索引栏的高亮
-/// 只在越过组边界时才要重画。顶点被夹到 0 以上，所以从头开始的那一组下边不设限。
-pub(crate) fn active_file_group_span(
-    entries: &[FileGroupRailEntry],
-    viewport_position: f32,
-) -> std::ops::Range<f32> {
-    let active = active_file_group_index(entries, viewport_position);
-    let start = active
-        .map(|index| entries[index].top_offset)
-        .filter(|top| *top > 0.0)
-        .unwrap_or(f32::NEG_INFINITY);
-    let end = entries
-        .get(active.map_or(0, |index| index + 1))
-        .map_or(f32::INFINITY, |next| next.top_offset);
-    start..end
-}
-
-/// 索引栏点击/扫动的滚动目标：组头顶点对齐视口顶部，`header_allowance`
-/// 是内容流里组头顶点之前的固定留量（列表为表头高，与 reveal/虚拟范围
-/// 同一口径），并夹到内容可支撑的最大偏移内，视口越界自愈不被击穿。
-pub(crate) fn file_group_scroll_target_offset(
-    top_offset: f32,
-    header_allowance: f32,
-    content_height: f32,
-    viewport_height: f32,
-) -> f32 {
-    let max_offset = (content_height - viewport_height).max(0.0);
-    (top_offset + header_allowance).clamp(0.0, max_offset)
 }
 
 #[cfg(test)]

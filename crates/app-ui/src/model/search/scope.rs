@@ -72,18 +72,6 @@ impl SearchRootSnapshot {
         }
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        match self.selected_scope {
-            SearchDirectoryScope::CurrentFolder => &self.current_folder,
-            SearchDirectoryScope::Home | SearchDirectoryScope::AllIndexedLocations => &self.home,
-            // 不变量：selected_scope == LastLocation 当且仅当 last_location 是
-            // 一个不等于 current_folder/home 的目录记录。
-            SearchDirectoryScope::LastLocation => {
-                self.last_location_directory().unwrap_or(&self.home)
-            }
-        }
-    }
-
     pub(crate) fn query_scope(&self) -> SearchScope {
         match self.selected_scope {
             SearchDirectoryScope::CurrentFolder => {
@@ -155,6 +143,11 @@ impl SearchRootSnapshot {
             }
         }
         scopes
+    }
+
+    /// 筛选条开着的时候又点了别的一栏：从那一栏的文件夹搜起，选好的范围不变。
+    pub(crate) fn start_from(&mut self, current_folder: PathBuf) {
+        self.current_folder = current_folder;
     }
 
     /// 起点文件夹被改名或移动后跟着走：关闭搜索回到它，按“当前文件夹”范围重搜也搜它。

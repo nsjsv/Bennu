@@ -8,8 +8,8 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::Path;
 
+use crate::task::Task;
 use file_core::{ArchiveCheckRequest, ArchiveExtractionRequest, ArchivePassword};
-use iced::Task;
 
 use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;
@@ -255,18 +255,13 @@ impl FileBrowser {
     }
 
     pub(super) fn clear_state_for_archive_extraction(&mut self) {
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.destructive_action_confirmation = None;
         self.transfer_conflict = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.renaming = None;
         self.dismiss_global_error();
         // 成员密码弹窗与整包解压弹窗同为模态,二者互斥:任何一个打开时

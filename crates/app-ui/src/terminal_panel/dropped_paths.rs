@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::follow::ShellQuoting;
 use super::session::SessionId;

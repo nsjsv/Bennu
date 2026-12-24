@@ -4,7 +4,7 @@
 用法：generate.py OUTPUT --binary PROBE_BINARY LABEL=PAGES [LABEL=PAGES ...]
 
 探针版（BENNU_LINK_ORDER_PROBE=1、不去符号的发布构建）里每个函数单独占一页，哪页在内存里
-就是哪个函数执行过。每个 PAGES 来自一种渲染路径（vulkan、gl、software），是 train.sh
+就是哪个函数执行过。每个 PAGES 来自一种渲染路径（vulkan、software），是 train.sh
 用 touched-pages.py 记下的页号，按重要程度排（用户最多的路径在前）。用户只走一种路径：
 先排第一种路径用到的全部函数，让它连成一片，其中别的路径也用到的靠前；后面的路径依次类推。
 组内按名字排序，重新生成后 diff 只显示真正变了的函数。

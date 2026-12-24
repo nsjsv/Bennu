@@ -103,7 +103,10 @@ fn fallback_names(query: &SearchQuery) -> BTreeSet<String> {
         query,
         &SearchExcludeRules::new(Vec::new()),
         &CancellationToken::new(),
-        |batch| names.extend(batch.into_iter().map(|hit| hit.display_name)),
+        |batch| {
+            names.extend(batch.into_iter().map(|hit| hit.display_name));
+            std::ops::ControlFlow::Continue(())
+        },
     )
     .unwrap();
     names

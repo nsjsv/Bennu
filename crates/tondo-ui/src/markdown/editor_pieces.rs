@@ -1,0 +1,414 @@
+//! 编辑器排好的样子跟上文章和光标：每一段排成一块（一段字照原文排、只露出光标碰着的符号；代码块、表格、分隔线渲染好
+//! 或光标在里面时照原文；单独显示的行），改了一处、光标挪了以后
+//! 对着新的分段一块块看，没变的留着（只挪位置），变了的重排；留下的、换上的、换下去的交给过渡（`editor_motion.rs`）。
+
+use std::ops::Range;
+
+use tondo::{TextChange, TextSystem};
+
+use super::document::{Block, Splice};
+use super::draft::DraftState;
+use super::editor::MarkdownEditor;
+use super::editor_motion::{Fate, Left, Moved, MORPH_BUDGET};
+use super::segments::{find, Found, Segment};
+use super::sheet::{Form, Piece, Shaper, Sheet};
+use super::styles::{live_look, source_look, LiveMap, Reveal};
+
+/// 原文改了以后，原来第几个字节的字现在在哪：普通的改动照改的那一处挪（改掉的没了）；拖着挪了一段字的，那段字整段
+/// 搬过去、中间的让开（改原文时是一整截换掉，字却该飞过去，不是删了再淡入）。
+pub(super) enum Shift {
+    Change(TextChange),
+    /// 原来 `from` 那段字挪到了原来的第 `to` 个字节那里。
+    Move {
+        from: Range<usize>,
+        to: usize,
+    },
+}
+
+impl Shift {
+    fn map(&self, at: usize) -> Option<usize> {
+        match self {
+            Shift::Change(change) if at < change.start => Some(at),
+            Shift::Change(change) if at >= change.start + change.removed => {
+                Some(at - change.removed + change.inserted)
+            }
+            Shift::Change(_) => None,
+            Shift::Move { from, to } => {
+                let len = from.len();
+                Some(match at {
+                    at if from.contains(&at) && *to > from.end => at - from.start + to - len,
+                    at if from.contains(&at) => at - from.start + to,
+                    at if (from.end..*to).contains(&at) => at - len,
+                    at if (*to..from.start).contains(&at) => at + len,
+                    at => at,
+                })
+            }
+        }
+    }
+}
+
+/// 排好的样子：排法、整篇、每一块排的是什么。
+pub(super) struct Laid {
+    pub(super) form: Form,
+    pub(super) sheet: Sheet,
+    entries: Vec<Entry>,
+}
+
+/// 排好的一块是什么。
+#[derive(Clone, Debug)]
+struct Entry {
+    shows: Shows,
+    /// 文章改了、它排的已经不对了：`shows` 还是改之前的（旧的下标、旧的原文位置）。
+    stale: bool,
+    /// 排它时正在拼的字插在这一块原文的第几个字节（光标处）、多长。
+    preedit: Option<(usize, usize)>,
+    /// 藏了符号的一段字：显示的字和原文怎么对上。
+    map: Option<LiveMap>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Shows {
+    /// 一段字照原文排、藏了符号；光标在里面时记着它碰着哪些符号。
+    Live(usize, Option<Reveal>),
+    Rendered(usize),
+    Source(usize),
+    Line(Range<usize>),
+}
+
+impl Laid {
+    pub(super) fn new(form: Form) -> Self {
+        Self {
+            form,
+            sheet: Sheet::new(form),
+            entries: Vec::new(),
+        }
+    }
+
+    /// 原文改了一处（`change`），文章里的块换了几块（`splice`）：排过的跟着挪下标、挪位置，改到的作废。
+    /// 第 `index` 块藏了符号的话，显示的字和原文怎么对上。
+    pub(super) fn map(&self, index: usize) -> Option<&LiveMap> {
+        self.entries.get(index)?.map.as_ref()
+    }
+
+    pub(super) fn forget(&mut self, change: &TextChange, splice: &Splice) {
+        let replaced = change.replaced();
+        let moved = |at: usize| at - change.removed + change.inserted;
+        for entry in self.entries.iter_mut().filter(|entry| !entry.stale) {
+            match &mut entry.shows {
+                Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
+                    match *block {
+                        index if index < splice.removed.start => {}
+                        index if index >= splice.removed.end => {
+                            *block = index - splice.removed.len() + splice.added;
+                        }
+                        _ => entry.stale = true,
+                    }
+                }
+                Shows::Line(range) if range.end < replaced.start => {}
+                Shows::Line(range) if range.start > replaced.end => {
+                    *range = moved(range.start)..moved(range.end);
+                }
+                Shows::Line(_) => entry.stale = true,
+            }
+        }
+    }
+}
+
+impl<S: 'static> MarkdownEditor<S> {
+    /// 对着现在的分段一块块看：没变的留着，变了的重排，有过渡就交给它（整篇头一回排的不动）。`synced` 是刚才原文里的
+    /// 字怎么挪的和文章换掉的块。返回重排了没有。
+    pub(super) fn relay(
+        &mut self,
+        text: &mut TextSystem,
+        synced: Option<(&Shift, &Splice)>,
+    ) -> bool {
+        let Some(laid) = &mut self.laid else {
+            return false;
+        };
+        let state = self.draft.state();
+        let document = &state.document;
+        let reveal_at = self.reveal_at;
+        let want = |index: usize| match &self.segments[index] {
+            Segment::Block(block) => match &document.blocks()[*block] {
+                Block::Text { kind, content, .. } => {
+                    let lines = document.lines(*block);
+                    let reveal = (lines.start <= reveal_at && reveal_at <= lines.end).then(|| {
+                        let source = &state.edit.text()[lines.clone()];
+                        Reveal::of(*kind, &content.inline, source, reveal_at - lines.start)
+                    });
+                    Shows::Live(*block, reveal)
+                }
+                _ if self.shown == Some(index) => Shows::Source(*block),
+                _ => Shows::Rendered(*block),
+            },
+            Segment::Line(range) => Shows::Line(range.clone()),
+        };
+        let start = |shows: &Shows| match shows {
+            Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
+                document.lines(*block).start
+            }
+            Shows::Line(range) => range.start,
+        };
+        // 正在拼的字只插在光标所在那一段里：它变了那一块也要重排。
+        let caret = state.edit.cursor();
+        let composing = match find(document, &self.segments, caret) {
+            Found::In(index) => Some(index),
+            Found::Between(..) => None,
+        };
+        let preedit = |index: usize, wanted: &Shows| match Some(index) == composing {
+            true => preedit_in(&state, &segment_range(wanted, &state)),
+            false => None,
+        };
+        let same = |entry: &Entry, index: usize| {
+            let wanted = want(index);
+            !entry.stale && entry.shows == wanted && entry.preedit == preedit(index, &wanted)
+        };
+        // 两头没变的一长串原样留着（长文章里打一个字只动中间一两块），只对中间那一截。
+        let (old_count, count) = (laid.entries.len(), self.segments.len());
+        let head = (0..old_count.min(count))
+            .take_while(|&index| same(&laid.entries[index], index))
+            .count();
+        if head == old_count && head == count {
+            return false;
+        }
+        let tail = (1..=old_count.min(count) - head)
+            .take_while(|&back| same(&laid.entries[old_count - back], count - back))
+            .count();
+        let first_time = laid.entries.is_empty();
+        let drift = |at: usize, piece: &Piece| piece.top() + self.motion.drift_now(at);
+        let mut was: Vec<Option<f32>> = Vec::with_capacity(count);
+        was.extend((0..head).map(|at| Some(drift(at, laid.sheet.piece(at)))));
+        let tail_was: Vec<Option<f32>> = (old_count - tail..old_count)
+            .map(|at| Some(drift(at, laid.sheet.piece(at))))
+            .collect();
+        let old_pieces = laid.sheet.take(head..old_count - tail);
+        let old_entries: Vec<Entry> = laid.entries.drain(head..old_count - tail).collect();
+        let mut pieces = Vec::with_capacity(count - head - tail);
+        let mut entries = Vec::with_capacity(count - head - tail);
+        let (mut arrived, mut left) = (Vec::new(), Vec::new());
+        let mut shaper = Shaper::new(text, laid.form);
+        let mut old = (head..)
+            .zip(old_pieces.into_iter().zip(old_entries))
+            .peekable();
+        for index in head..count - tail {
+            let wanted = want(index);
+            let place = start(&wanted);
+            while let Some((_, (_, entry))) = old.peek() {
+                if same(entry, index) {
+                    let (at, (piece, entry)) = old.next().expect("刚看过有");
+                    was.push(Some(drift(at, &piece)));
+                    pieces.push(piece);
+                    entries.push(entry);
+                    break;
+                }
+                // 作废的、排在这一段前面的、和这一段同一处起头（换了样子）的都换下去。
+                if !(entry.stale || start(&entry.shows) <= place) {
+                    break;
+                }
+                let (at, (piece, entry)) = old.next().expect("刚看过有");
+                let top = drift(at, &piece);
+                left.push((piece, entry, top));
+            }
+            if head + entries.len() == index + 1 {
+                continue;
+            }
+            let mut entry = Entry {
+                preedit: preedit(index, &wanted),
+                shows: wanted,
+                stale: false,
+                map: None,
+            };
+            let piece = Box::new(lay(&mut shaper, &state, &mut entry));
+            arrived.push(index);
+            was.push(None);
+            pieces.push(piece);
+            entries.push(entry);
+        }
+        for (at, (piece, entry)) in old {
+            let top = drift(at, &piece);
+            left.push((piece, entry, top));
+        }
+        was.extend(tail_was);
+        laid.entries.splice(head..head, entries);
+        laid.sheet.put(head, pieces);
+        if first_time {
+            return true;
+        }
+        // 一个个滑的字只要离光标最近的一屏左右：粘贴、删掉一大篇时远处的直接到位（反正看不见），不为几百万个字算。
+        let near = self.motion.caret_top();
+        let sheet = &laid.sheet;
+        let arrived = nearest(arrived, near, |index| {
+            let piece = sheet.piece(*index);
+            (piece.top(), piece.height(), piece.len())
+        })
+        .into_iter()
+        .map(|index| {
+            let fates = fates(sheet.piece(index), &laid.entries[index], &state, None);
+            (index, fates)
+        })
+        .collect();
+        let left = nearest(left, near, |(piece, _, top)| {
+            (*top, piece.height(), piece.len())
+        })
+        .into_iter()
+        .map(|(piece, entry, top)| {
+            let fates = fates(&piece, &entry, &state, synced);
+            Left { piece, top, fates }
+        })
+        .collect();
+        self.motion.start(&laid.sheet, Moved { was, arrived, left });
+        true
+    }
+}
+
+/// 离 `near`（相对整篇的上下位置）最近的那些块，字加起来不超过 [`MORPH_BUDGET`] 个字节，按原来的先后。`place` 给出
+/// 一块画在哪（上沿）、多高、有多少字节。最近的那一块总在里面，再长也一样。
+fn nearest<T>(items: Vec<T>, near: f32, place: impl Fn(&T) -> (f32, f32, usize)) -> Vec<T> {
+    let mut order: Vec<(f32, usize, usize)> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let (top, height, len) = place(item);
+            let distance = (top - near).max(near - (top + height)).max(0.0);
+            (distance, len, index)
+        })
+        .collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut keep = vec![false; items.len()];
+    let mut spent = 0;
+    for (_, len, index) in order {
+        if spent > 0 && spent + len > MORPH_BUDGET {
+            break;
+        }
+        keep[index] = true;
+        spent += len;
+    }
+    items
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(item, keep)| keep.then_some(item))
+        .collect()
+}
+
+/// 这一段占原文的哪里。
+fn segment_range(shows: &Shows, state: &DraftState) -> Range<usize> {
+    match shows {
+        Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
+            state.document.lines(*block)
+        }
+        Shows::Line(range) => range.clone(),
+    }
+}
+
+/// 光标在 `range` 里的话，正在拼的字插在这一块的第几个字节、多长。
+fn preedit_in(state: &DraftState, range: &Range<usize>) -> Option<(usize, usize)> {
+    let caret = state.edit.cursor();
+    state
+        .edit
+        .preedit()
+        .filter(|_| range.start <= caret && caret <= range.end)
+        .map(|preedit| (caret - range.start, preedit.text.len()))
+}
+
+/// 排一块；一段字藏了符号的，显示的字和原文怎么对上记在 `entry` 上。
+fn lay(shaper: &mut Shaper<'_>, state: &DraftState, entry: &mut Entry) -> Piece {
+    let (document, source) = (&state.document, state.edit.text());
+    let composing = state
+        .edit
+        .preedit()
+        .and_then(|preedit| entry.preedit.map(|(at, _)| (at, preedit.text.as_str())));
+    match &entry.shows {
+        Shows::Live(index, reveal) => {
+            let (block, range) = (&document.blocks()[*index], document.lines(*index));
+            let Block::Text { kind, content, .. } = block else {
+                return Piece::rendered(shaper, block);
+            };
+            let caret = reveal.as_ref().map(|_| state.edit.cursor() - range.start);
+            let preedit = composing.map(|(_, text)| text);
+            let look = live_look(*kind, &content.inline, &source[range], caret, preedit);
+            let piece = Piece::live(shaper, block, &look);
+            entry.map = Some(look.map);
+            piece
+        }
+        Shows::Rendered(block) => Piece::rendered(shaper, &document.blocks()[*block]),
+        Shows::Source(index) => {
+            let (block, range) = (&document.blocks()[*index], document.lines(*index));
+            let look = source_look(Some(block), &source[range], composing);
+            Piece::source(shaper, &look)
+        }
+        Shows::Line(range) => {
+            let look = source_look(None, &source[range.clone()], composing);
+            Piece::source(shaper, &look)
+        }
+    }
+}
+
+/// 排好的一块里每个字（按 [`Piece::glyphs`] 的先后）在原文里的下落。作废的那块按改之前的文章看（它的块在
+/// `synced` 换掉的那几块里），再照改的那一处换到改完的位置。
+fn fates(
+    piece: &Piece,
+    entry: &Entry,
+    state: &DraftState,
+    synced: Option<(&Shift, &Splice)>,
+) -> Vec<Fate> {
+    let Some((_, places)) = piece.glyphs() else {
+        return Vec::new();
+    };
+    let (block, origin): (Option<&Block>, usize) = match (&entry.shows, entry.stale, synced) {
+        (
+            Shows::Live(index, _) | Shows::Rendered(index) | Shows::Source(index),
+            true,
+            Some((_, splice)),
+        ) => match splice.gone.get(index.wrapping_sub(splice.removed.start)) {
+            Some((block, lines)) => (Some(block), lines.start),
+            None => return vec![Fate::Loose; places.len()],
+        },
+        (Shows::Live(index, _) | Shows::Rendered(index) | Shows::Source(index), _, _) => (
+            Some(&state.document.blocks()[*index]),
+            state.document.lines(*index).start,
+        ),
+        (Shows::Line(range), _, _) => (None, range.start),
+    };
+    let shift = synced.filter(|_| entry.stale).map(|(shift, _)| shift);
+    places
+        .iter()
+        .map(|place| {
+            let local = match (&entry.shows, block) {
+                // 藏了符号的一段：拼着的字不跟，后面的往前挪回来，再照显示的字对回原文。
+                (Shows::Live(..), _) => {
+                    let Some(map) = &entry.map else {
+                        return Fate::Loose;
+                    };
+                    let byte = match entry.preedit {
+                        Some((at, len)) => {
+                            let start = map.shown(at);
+                            match place.byte {
+                                byte if (start..start + len).contains(&byte) => return Fate::Loose,
+                                byte if byte >= start + len => byte - len,
+                                byte => byte,
+                            }
+                        }
+                        None => place.byte,
+                    };
+                    map.source(byte)
+                }
+                (
+                    Shows::Rendered(_),
+                    Some(Block::Text { content, .. } | Block::Code { content, .. }),
+                ) => content.inline.source_at(place.byte),
+                (Shows::Rendered(_), _) => return Fate::Loose,
+                _ => match entry.preedit {
+                    Some((at, len)) if (at..at + len).contains(&place.byte) => return Fate::Loose,
+                    Some((at, len)) if place.byte >= at + len => place.byte - len,
+                    _ => place.byte,
+                },
+            };
+            let at = origin + local;
+            match shift.map(|shift| shift.map(at)) {
+                None => Fate::At(at),
+                Some(Some(at)) => Fate::At(at),
+                Some(None) => Fate::Deleted,
+            }
+        })
+        .collect()
+}

@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_state::{CommandOutputStore, StoredCommandOutput, StoredCommandResult, StoredExit};
-use iced::Task;
 
 use super::super_box::SuperBoxMessage;
 use super::FileBrowser;
@@ -20,6 +20,19 @@ use crate::super_box::{
     SHOWN_OUTPUT_LINES,
 };
 use crate::terminal_panel::session::{SessionId, TerminalSession};
+use bennu_theme::typography::CAPTION_SIZE;
+
+/// 超级输入框的宽、框的留白、结果面板的左右留白：和画出来的框一致。
+const SUPER_BOX_WIDTH: f32 = 560.0;
+const BOX_PADDING: f32 = 8.0;
+const PANEL_SIDE_PADDING: f32 = 8.0;
+
+/// 框里输出那一栏放得下几个等宽字：命令的终端就这么宽，输出在框里不再折行。
+fn super_box_output_columns() -> usize {
+    let width = SUPER_BOX_WIDTH - 2.0 * (BOX_PADDING + PANEL_SIDE_PADDING);
+    let advance = CAPTION_SIZE * bennu_theme::font_families::monospace_advance_em();
+    (width / advance).floor() as usize
+}
 
 /// 存进状态库的输出最多这么多（末尾）。
 const STORED_OUTPUT_BYTES: usize = 16 * 1024;
@@ -121,10 +134,8 @@ impl FileBrowser {
             &self.selected_paths_for_operation(),
             &folder,
         );
-        let size = crate::terminal_panel::emulator_dimensions(
-            crate::view::super_box_output_columns(),
-            COMMAND_ROWS,
-        );
+        let size =
+            crate::terminal_panel::emulator_dimensions(super_box_output_columns(), COMMAND_ROWS);
         let started = self.spawn_hidden_terminal_tab(&invocation, size);
         let Some(super_box) = self.super_box.as_mut() else {
             return Task::none();

@@ -1,9 +1,9 @@
+use crate::task::Task;
 use file_core::{
     discover_directory_with_progress, DirectoryDiscovery, DirectoryDiscoveryBatch, FileError,
     ScanOptions,
 };
-use iced::futures::SinkExt;
-use iced::Task;
+use futures::SinkExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -63,7 +63,7 @@ fn directory_command(
     shown: Option<DirectoryEntrySnapshot>,
     root_groups: Option<RootGroupsRequest>,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         DIRECTORY_LOAD_CHANNEL_SIZE,
         async move |mut output| {
             let collected = collect_directory_with_hints(
@@ -110,7 +110,7 @@ fn expanded_directory_command(
     cancellation: CancellationToken,
     shown: Option<DirectoryEntrySnapshot>,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         DIRECTORY_LOAD_CHANNEL_SIZE,
         async move |mut output| {
             let collected = collect_directory_with_hints(

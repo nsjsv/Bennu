@@ -1,36 +1,15 @@
 //! 会话效果的 Task 构造助手。从 main.rs 拆出以守住其行数上限；
-//! 每个函数把一种会话请求翻译成 iced Task（扫描/防抖/建议读取/
-//! 程序化滚动），消息统一按窗口路由回 `Message::Session`。
+//! 每个函数把一种会话请求翻译成 Task（扫描、防抖、建议读取），消息统一按窗口路由回 `Message::Session`。
 
-use iced::{window, Task};
+use crate::task::Task;
+use bennu_ui_types::window;
 
 use bennu_theme::address_bar::{
     load_path_suggestions, AddressSuggestionRequest, PATH_SUGGESTION_INPUT_STABILIZATION_DELAY,
 };
 
 use super::Message;
-use crate::picker_session::{PickerSession, SessionMessage, SessionScrollRegion};
-
-/// 会话产出的 Task 按所属窗口路由成全局消息。
-pub(crate) fn route_session_tasks(
-    window_id: window::Id,
-    tasks: impl IntoIterator<Item = Task<SessionMessage>>,
-) -> impl Iterator<Item = Task<Message>> {
-    tasks
-        .into_iter()
-        .map(move |task| task.map(move |message| Message::Session(window_id, message)))
-}
-
-/// 布局探针 Task：核实各滚动区域的溢出并按窗口路由回信。
-pub(crate) fn scrollbar_layout_probe_task(
-    window_id: window::Id,
-    session: &PickerSession,
-) -> Task<Message> {
-    Task::batch(route_session_tasks(
-        window_id,
-        session.scrollbar_layout_probe_tasks(),
-    ))
-}
+use crate::picker_session::SessionMessage;
 
 /// 结果携带扫描的位置：会话据此路由回根列表或展开节点。被取消的（换了位置）不回信：
 /// 半截的结果不能当成“读不了”显示出来。
@@ -108,26 +87,6 @@ pub(crate) fn load_path_suggestions_task(
                     suggestions,
                 },
             )
-        },
-    )
-}
-
-/// 面包屑滚尾（导航后揭示当前目录段；x 取 MAX 由 scrollable 钳位）。
-pub(crate) fn breadcrumb_scroll_to_end_task(session: &PickerSession) -> Task<Message> {
-    scroll_region_to_end(session, SessionScrollRegion::Breadcrumb)
-}
-
-/// 多栏横向栏容器滚到最右（打开新栏后新栏自动可见，prd）。
-pub(crate) fn columns_rail_scroll_to_end_task(session: &PickerSession) -> Task<Message> {
-    scroll_region_to_end(session, SessionScrollRegion::ColumnsRail)
-}
-
-fn scroll_region_to_end(session: &PickerSession, region: SessionScrollRegion) -> Task<Message> {
-    iced::widget::operation::scroll_to(
-        crate::picker_session::scrollbar::scroll_id(session.request_path(), region),
-        iced::widget::scrollable::AbsoluteOffset {
-            x: f32::MAX,
-            y: 0.0,
         },
     )
 }

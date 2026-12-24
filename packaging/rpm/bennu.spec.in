@@ -1,9 +1,9 @@
 Name:           bennu
 Version:        @RPM_VERSION@
 Release:        1%{?dist}
-Summary:        Linux desktop file manager written in Rust and Iced
+Summary:        Linux desktop file manager written in Rust
 
-License:        GPL-3.0-or-later AND MIT AND ISC
+License:        GPL-3.0-or-later AND MIT AND ISC AND Apache-2.0
 URL:            https://github.com/nsjsv/Bennu
 BuildArch:      x86_64
 
@@ -18,12 +18,13 @@ optional indexed search service (bennu-search.service, enabled by the
 user via systemctl --user).
 
 %install
-bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@PORTAL_BINARY@" "@DECODER_BINARY@" "@CONFINE_BINARY@"
+bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@DECODER_BINARY@" "@CONFINE_BINARY@"
 
 %files
 %license /usr/share/licenses/bennu/LICENSE
 %license /usr/share/licenses/bennu/LICENSE-material-icon-theme.md
 %license /usr/share/licenses/bennu/LICENSE-lucide.md
+%license /usr/share/licenses/bennu/LICENSE-material-icons.md
 %doc /usr/share/doc/bennu/matugen.md
 /usr/bin/bennu
 /usr/lib/bennu/bennu-searchd
@@ -35,7 +36,6 @@ bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@PORTAL
 /usr/share/icons/hicolor/512x512/apps/bennu.png
 /usr/share/bennu/matugen/bennu-colors.toml
 /usr/share/dbus-1/services/io.github.nsjsv.Bennu.service
-/usr/bin/bennu-portal
 /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bennu.service
 /usr/share/xdg-desktop-portal/portals/bennu.portal
 

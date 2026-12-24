@@ -1,7 +1,7 @@
 //! F1 快捷键一览的开关。
 
-use iced::keyboard;
-use iced::Task;
+use crate::task::Task;
+use bennu_ui_types::keyboard;
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -10,7 +10,6 @@ use crate::shortcuts::{fixed_key, FixedKey, KeyArea, KeyPress, ShortcutAction};
 impl FileBrowser {
     pub(super) fn toggle_shortcut_help(&mut self) -> Task<Message> {
         self.shortcut_help_open = !self.shortcut_help_open;
-        self.context_menu = None;
         Task::none()
     }
 
@@ -35,19 +34,13 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use iced::event;
-    use iced::keyboard::{key, Key, Modifiers};
+    use bennu_ui_types::keyboard::{key, Key, Modifiers};
 
     use super::*;
     use crate::config;
 
     fn press(browser: &mut FileBrowser, key: Key, modifiers: Modifiers) {
-        drop(browser.handle_keyboard_key_pressed(
-            key.clone(),
-            key,
-            modifiers,
-            event::Status::Ignored,
-        ));
+        drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers));
     }
 
     #[test]

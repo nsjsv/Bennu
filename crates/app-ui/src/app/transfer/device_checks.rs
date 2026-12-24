@@ -38,6 +38,14 @@ impl CheckedDevices {
         self.of_mut(owner).clear();
     }
 
+    /// 勾上 / 取消一台：按着 Ctrl 点它。勾好几台再一起发。
+    pub(super) fn toggle(&mut self, owner: DeviceListOwner, fingerprint: String) {
+        let set = self.of_mut(owner);
+        if !set.remove(&fingerprint) {
+            set.insert(fingerprint);
+        }
+    }
+
     fn of_mut(&mut self, owner: DeviceListOwner) -> &mut HashSet<String> {
         match owner {
             DeviceListOwner::LocalSendWindow => &mut self.local_send,
@@ -47,20 +55,12 @@ impl CheckedDevices {
 }
 
 impl FileBrowser {
-    /// 点设备就发（正在发给它时不重复发）；没东西可发时只检测这一台。按住 Ctrl 点是
-    /// 勾上 / 取消，勾好几台再一起发。
+    /// 点设备就发（正在发给它时不重复发）；没东西可发时只检测这一台。
     pub(super) fn press_device(
         &mut self,
         owner: DeviceListOwner,
         device: DeviceInfo,
-    ) -> iced::Task<Message> {
-        if self.keyboard_modifiers.control() {
-            let set = self.checked_devices.of_mut(owner);
-            if !set.remove(&device.fingerprint) {
-                set.insert(device.fingerprint);
-            }
-            return iced::Task::none();
-        }
+    ) -> crate::task::Task<Message> {
         if !self.has_outgoing(owner) {
             return self.check_device(device);
         }
@@ -117,13 +117,13 @@ impl FileBrowser {
         &mut self,
         fingerprint: &str,
         paths: Vec<std::path::PathBuf>,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let Some(device) = self
             .send_targets()
             .into_iter()
             .find(|device| device.fingerprint == fingerprint)
         else {
-            return iced::Task::none();
+            return crate::task::Task::none();
         };
         self.begin_direct_sends(vec![device], Outgoing::Files(paths))
     }
@@ -132,7 +132,7 @@ impl FileBrowser {
     pub(super) fn send_to_checked_devices(
         &mut self,
         owner: DeviceListOwner,
-    ) -> iced::Task<Message> {
+    ) -> crate::task::Task<Message> {
         let devices = self.checked_targets(owner);
         let outgoing = self.outgoing_of(owner);
         self.begin_direct_sends(devices, outgoing)

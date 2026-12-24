@@ -1,0 +1,243 @@
+//! 只问一句、几个按钮的框写什么、按了发什么（删掉回不来的确认、一次开很多个、以管理员身份打开、
+//! 放不下、拖进来是移动还是复制）：界面照它画。
+
+use std::path::Path;
+
+use crate::formatting::format_middle_ellipsized_text;
+use desktop_linux::FileClipboardOperation;
+
+use super::admin_folders::{AdminFolderMessage, AdminOpenPrompt};
+use super::space_shortage::{SpaceShortageAnswer, SpaceShortagePrompt};
+use super::toolbar::ToolbarMessage;
+use crate::formatting::item_count_label;
+use crate::model::{DestructiveActionConfirmation, FileDropPrompt, Message, ReadFailureReason};
+
+/// 副标题里的名字最多这么多字。
+const SUBTITLE_NAME_MAX_CHARS: usize = 32;
+
+pub(crate) struct Ask {
+    pub(crate) title: String,
+    pub(crate) subtitle: Option<String>,
+    pub(crate) body: AskBody,
+    /// 从左往右；最后一个是默认的（回车按它），删掉回不来的除外。
+    pub(crate) answers: Vec<Answer>,
+    /// Esc、点了取消。
+    pub(crate) dismiss: Message,
+}
+
+pub(crate) enum AskBody {
+    /// 一句正文。
+    Text(String),
+    /// 几行小字说明。
+    Hints(Vec<String>),
+    /// 几个选项，各带一行说明（拖进来是移动还是复制）。
+    Choices(Vec<(String, String, Message)>),
+}
+
+pub(crate) struct Answer {
+    pub(crate) label: String,
+    pub(crate) look: AnswerLook,
+    pub(crate) message: Message,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnswerLook {
+    Plain,
+    Suggested,
+    /// 删了回不来：红色，回车不按它。
+    Destructive,
+}
+
+fn answer(label: String, look: AnswerLook, message: Message) -> Answer {
+    Answer {
+        label,
+        look,
+        message,
+    }
+}
+
+fn cancel(message: Message) -> Answer {
+    answer(tr!("Cancel"), AnswerLook::Plain, message)
+}
+
+pub(crate) fn destructive(confirmation: &DestructiveActionConfirmation) -> Ask {
+    let (title, body, confirm) = match confirmation {
+        DestructiveActionConfirmation::DeleteTrashEntries { entries } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 from Trash permanently? This cannot be undone.",
+                item_count_label(entries.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::DeletePermanently { paths } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 permanently? This cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::DeleteAsAdministrator { paths } => (
+            tr!("Delete Permanently?"),
+            tr!(
+                "Delete %1 as administrator? There is no Trash here, so this cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::DeleteUntrashable { paths } => (
+            tr!("Can't Move to Trash"),
+            tr!(
+                "%1 can't be moved to Trash here. Delete permanently? This cannot be undone.",
+                item_count_label(paths.len())
+            ),
+            tr!("Delete Permanently"),
+        ),
+        DestructiveActionConfirmation::EmptyTrash => (
+            tr!("Empty Trash?"),
+            tr!("Delete all items in Trash permanently? This cannot be undone."),
+            tr!("Empty Trash"),
+        ),
+    };
+    Ask {
+        title,
+        subtitle: None,
+        body: AskBody::Text(body),
+        answers: vec![
+            cancel(Message::DestructiveActionCanceled),
+            answer(
+                confirm,
+                AnswerLook::Destructive,
+                Message::DestructiveActionConfirmed,
+            ),
+        ],
+        dismiss: Message::DestructiveActionCanceled,
+    }
+}
+
+pub(crate) fn many_openings(openings: &desktop_linux::DefaultOpenings) -> Ask {
+    let canceled = Message::Toolbar(ToolbarMessage::ManyOpeningsCanceled);
+    Ask {
+        title: tr!("Open All Files?"),
+        subtitle: None,
+        body: AskBody::Text(tr!(
+            "This will open %1 separate windows.",
+            openings.windows()
+        )),
+        answers: vec![
+            cancel(canceled.clone()),
+            answer(
+                tr!("Open All"),
+                AnswerLook::Suggested,
+                Message::Toolbar(ToolbarMessage::ManyOpeningsConfirmed),
+            ),
+        ],
+        dismiss: canceled,
+    }
+}
+
+/// 进不去：为什么，要不要以管理员身份打开（授权没给、打不开时是「重试」）。
+pub(crate) fn admin_open(prompt: &AdminOpenPrompt) -> Ask {
+    let mut lines = read_failure_lines(&prompt.reason);
+    let confirm = if prompt.reason == ReadFailureReason::PermissionDenied {
+        lines.push(tr!(
+            "Opening it as administrator asks for your password. Changes there affect the system."
+        ));
+        tr!("Open as Administrator")
+    } else {
+        tr!("Retry")
+    };
+    let dismissed = Message::AdminFolder(AdminFolderMessage::PromptDismissed);
+    Ask {
+        title: tr!("Open as Administrator"),
+        subtitle: Some(path_name(&prompt.directory)),
+        body: AskBody::Hints(lines),
+        answers: vec![
+            cancel(dismissed.clone()),
+            answer(
+                confirm,
+                AnswerLook::Suggested,
+                Message::AdminFolder(AdminFolderMessage::Opened(prompt.directory.clone())),
+            ),
+        ],
+        dismiss: dismissed,
+    }
+}
+
+/// 文件夹进不去时说的话：文件区里、问要不要以管理员身份打开的框里都是它。
+pub(crate) fn read_failure_lines(reason: &ReadFailureReason) -> Vec<String> {
+    match reason {
+        ReadFailureReason::PermissionDenied => vec![tr!("No permission to view this folder")],
+        ReadFailureReason::NotAuthorized => vec![
+            tr!("Administrator access was not granted."),
+            tr!("The password prompt comes from your desktop's polkit agent."),
+        ],
+        ReadFailureReason::AdministratorFailed(reason) => {
+            vec![tr!("Could not open as administrator: %1", reason)]
+        }
+    }
+}
+
+/// 目标盘放不下：往哪儿写、要多少、剩多少；还一个字节都没写。
+pub(crate) fn space_shortage(prompt: &SpaceShortagePrompt) -> Ask {
+    let canceled = Message::SpaceShortageAnswered(SpaceShortageAnswer::Cancel);
+    Ask {
+        title: tr!("Not Enough Space"),
+        subtitle: None,
+        body: AskBody::Hints(vec![
+            file_operations::space_shortage_reason(&prompt.shortage),
+            tr!("Nothing has been written yet. Make some room, then press Retry."),
+        ]),
+        answers: vec![
+            cancel(canceled.clone()),
+            answer(
+                tr!("Retry"),
+                AnswerLook::Suggested,
+                Message::SpaceShortageAnswered(SpaceShortageAnswer::Retry),
+            ),
+        ],
+        dismiss: canceled,
+    }
+}
+
+/// 拖进来的文件：移动还是复制。
+pub(crate) fn file_drop(prompt: &FileDropPrompt) -> Ask {
+    Ask {
+        title: tr!("Drop Files"),
+        subtitle: Some(into_subtitle(
+            &item_count_label(prompt.paths.len()),
+            &prompt.paste_directory,
+        )),
+        body: AskBody::Choices(vec![
+            (
+                tr!("Move"),
+                tr!("Move files into the current folder."),
+                Message::FileDropOperationSelected(FileClipboardOperation::Move),
+            ),
+            (
+                tr!("Copy"),
+                tr!("Copy files into the current folder."),
+                Message::FileDropOperationSelected(FileClipboardOperation::Copy),
+            ),
+        ]),
+        answers: vec![cancel(Message::FileDropCancelled)],
+        dismiss: Message::FileDropCancelled,
+    }
+}
+
+/// 标题下面那行「X，放到 Y」：完整路径太长，名字就够认出来。
+pub(crate) fn into_subtitle(subject: &str, directory: &Path) -> String {
+    tr!(
+        "%1, into %2",
+        format_middle_ellipsized_text(subject, SUBTITLE_NAME_MAX_CHARS),
+        format_middle_ellipsized_text(&path_name(directory), SUBTITLE_NAME_MAX_CHARS)
+    )
+}
+
+/// 路径最后一段；根目录这类没有名字的用整个路径。
+pub(crate) fn path_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}

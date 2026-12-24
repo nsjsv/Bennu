@@ -3,16 +3,14 @@
 //!
 //! 服务入队后回 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
 
-use iced::Task;
+use crate::task::{Task, UiTask};
 use local_send::{DeviceInfo, TextLease};
 
 use super::super::FileBrowser;
 use super::history::{Direction, HistoryItem, HistoryResult, NewRecord};
-use super::TransferMessage;
+use super::{NotificationOnScreen, TransferMessage};
 use crate::model::Message;
-
-/// 通知里放多少字：够认出是哪段，不把长文整段塞进通知。
-const NOTIFICATION_PREVIEW_CHARS: usize = 100;
+use crate::ui_request::ClipboardTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IncomingMessage {
@@ -21,6 +19,8 @@ pub(crate) struct IncomingMessage {
     pub(super) lease: Option<TextLease>,
     /// 复制过：按钮变"已复制"。
     pub(crate) copied: bool,
+    /// 在后台收到时发的通知：这条看完关掉时跟着收掉。
+    pub(in crate::app) notification: Option<NotificationOnScreen>,
 }
 
 /// 弹窗标题：对方的名字（收藏里起过名的用收藏名）与收发方向。
@@ -55,21 +55,13 @@ impl FileBrowser {
             item: HistoryItem::Text(text.clone()),
             result: HistoryResult::Done,
         }]);
-        // 前台不通知（与接收完成通知同一门控）：弹窗本身就看得到。
-        let notification = if self.system_focused_window.is_none() {
-            let preview: String = text.chars().take(NOTIFICATION_PREVIEW_CHARS).collect();
-            crate::commands::publish_desktop_notification_command(
-                tr!("%1 sent a message", alias),
-                preview,
-            )
-        } else {
-            Task::none()
-        };
+        let (on_screen, notification) = self.notify_incoming_message(&alias, &text);
         let modal = self.show_message(IncomingMessage {
             title: MessageTitle::Received(alias),
             text,
             lease: Some(lease),
             copied: false,
+            notification: on_screen,
         });
         Task::batch([modal, notification, history])
     }
@@ -79,7 +71,7 @@ impl FileBrowser {
             return Task::none();
         };
         message.copied = true;
-        iced::clipboard::write(message.text.clone())
+        Task::write_clipboard(ClipboardTarget::Standard, message.text.clone())
     }
 
     pub(super) fn open_incoming_message_link(&mut self) -> Task<Message> {

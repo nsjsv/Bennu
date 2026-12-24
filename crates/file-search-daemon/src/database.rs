@@ -42,14 +42,14 @@ pub(crate) use known_entry::{
     KnownFileEntry,
 };
 pub use known_entry::{FileSignature, KnownEntryState};
-pub(crate) use path_configuration::SearchRootMount;
+pub(crate) use path_configuration::{SearchPathTransition, SearchRootMount};
 pub(crate) use scan::{
     validate_classification_batch, FileClassification, ObservedFile,
     MAX_CLASSIFICATION_BATCH_BYTES, MAX_CLASSIFICATION_BATCH_ENTRIES, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
 };
 
 /// Bumped whenever the on-disk schema changes in a way that requires a migration.
-pub(crate) const SCHEMA_VERSION: i64 = 20;
+pub(crate) const SCHEMA_VERSION: i64 = 21;
 pub(super) const SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT: usize = 1_024;
 
 const WRITER_PAGE_CACHE_KIB: i64 = 2_048;
@@ -533,10 +533,11 @@ impl SearchDatabase {
     /// 留按字节最小的那种写法（不随扫描顺序变，集合没变就不会误报变化）。只扫带标签的行（部分
     /// 索引），每次提交后都要跑，不能随索引大小变慢。
     pub(crate) fn known_tags(&self) -> SearchResult<Vec<Tag>> {
-        let mut statement = self.connection.prepare_cached(
-            "SELECT tags FROM files INDEXED BY files_tagged
-             WHERE tags <> '' AND tombstoned = 0 AND observation_state = 'observable'",
-        )?;
+        let mut statement = self.connection.prepare_cached(&format!(
+            "SELECT tags FROM files f INDEXED BY files_tagged
+             WHERE tags <> '' AND {}",
+            search::QUERY_VISIBLE_PREDICATE
+        ))?;
         let mut by_key = BTreeMap::new();
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {

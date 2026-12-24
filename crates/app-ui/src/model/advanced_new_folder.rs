@@ -7,7 +7,6 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use file_core::{entry_name_candidates, validate_entry_name, EntryNameKind, InvalidEntryName};
-use iced::widget::text_editor;
 
 /// 预览里一行的状态。后两种会让创建失败或无法判断会不会建错，确认因此禁用。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +47,7 @@ pub(crate) enum NestedParentListing {
 /// 整理场景,同时防误输入 100000 之类的值拖垮队列。
 pub(crate) const ADVANCED_NEW_FOLDER_MAX_COUNT: u32 = 500;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum AdvancedNewFolderMode {
     /// 每行一个名字。
     NameList,
@@ -69,8 +68,6 @@ pub(crate) enum CreatedEntryAfter {
 pub(crate) struct AdvancedNewFolderState {
     pub(crate) directory: PathBuf,
     pub(crate) mode: AdvancedNewFolderMode,
-    /// NameList 模式:text_editor 的内容,每次编辑同步为纯文本。
-    pub(crate) editor_content: text_editor::Content,
     /// NameList 模式:每行一个名字,plan() 消费。
     pub(crate) draft: String,
     /// Numbered 模式:前缀(可为空)。
@@ -85,8 +82,6 @@ pub(crate) struct AdvancedNewFolderState {
     pub(crate) gather_sources: Vec<PathBuf>,
     /// 创建按钮旁的下拉菜单是否展开(点箭头打开,点菜单外/选完/Esc 关闭)。
     pub(crate) after_menu_open: bool,
-    /// 鼠标悬停在分裂按钮上(整个按钮统一提亮)。
-    pub(crate) split_button_hover: bool,
     /// 打开弹窗时 directory 已有的条目名,plan() 用它错开磁盘重名。
     taken_names: HashSet<String>,
     /// 嵌套链父目录的内容快照(key = 相对前缀,如 "test" 或 "a/b"),
@@ -103,7 +98,6 @@ impl AdvancedNewFolderState {
         Self {
             directory,
             mode: AdvancedNewFolderMode::NameList,
-            editor_content: text_editor::Content::new(),
             draft: String::new(),
             prefix: String::new(),
             start_number: "1".to_owned(),
@@ -111,7 +105,6 @@ impl AdvancedNewFolderState {
             gather: !gather_sources.is_empty(),
             gather_sources,
             after_menu_open: false,
-            split_button_hover: false,
             taken_names: existing_names,
             taken_deep: HashMap::new(),
         }
@@ -294,16 +287,12 @@ impl AdvancedNewFolderState {
 #[derive(Debug, Clone)]
 pub(crate) enum AdvancedNewFolderMessage {
     ModeSelected(AdvancedNewFolderMode),
-    /// text_editor 的编辑动作:先落到 editor_content,再同步纯文本 draft。
-    DraftEdited(text_editor::Action),
+    /// 名字列表整段换成这些（Tondo 画的框交回的是全文）。
+    DraftChanged(String),
     PrefixChanged(String),
     StartNumberChanged(String),
     CountChanged(String),
     GatherToggled(bool),
-    /// 点箭头打开菜单;点菜单外关闭。
-    AfterMenuOpenChanged(bool),
-    /// 鼠标进入/离开分裂按钮:只管整体提亮。
-    SplitButtonHoverChanged(bool),
     /// 带收尾动作的确认(创建后进入 / 新标签进入)。
     ConfirmedWithAfter(CreatedEntryAfter),
     /// 嵌套链父目录的内容探测回执:预览据此提前标注叶子段磁盘重名或读不了。
@@ -327,7 +316,6 @@ mod tests {
         AdvancedNewFolderState {
             directory: PathBuf::from(directory),
             mode,
-            editor_content: iced::widget::text_editor::Content::new(),
             draft: String::new(),
             prefix: String::new(),
             start_number: "1".to_owned(),
@@ -335,7 +323,6 @@ mod tests {
             gather: false,
             gather_sources: Vec::new(),
             after_menu_open: false,
-            split_button_hover: false,
             taken_names: taken.iter().map(|name| name.to_string()).collect(),
             taken_deep: HashMap::new(),
         }
@@ -358,14 +345,6 @@ mod tests {
     fn listed_names_drop_blank_lines_and_trim() {
         let mut advanced = state("/tmp", AdvancedNewFolderMode::NameList, &[]);
         advanced.draft = "照片\n\n  影像  \r\n".to_owned();
-        assert_eq!(planned_names(&advanced), vec!["照片", "影像"]);
-    }
-
-    #[test]
-    fn draft_edits_flow_into_plan_source() {
-        let mut advanced = state("/tmp", AdvancedNewFolderMode::NameList, &[]);
-        advanced.editor_content = text_editor::Content::with_text("照片\n影像");
-        advanced.draft = advanced.editor_content.text();
         assert_eq!(planned_names(&advanced), vec!["照片", "影像"]);
     }
 

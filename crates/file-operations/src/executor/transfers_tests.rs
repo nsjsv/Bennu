@@ -182,69 +182,125 @@ fn oversized_sparse_source(source_directory: &Path, target_directory: &Path) -> 
     Some(source)
 }
 
+/// 往一块放不下的盘上复制的任务，正在跑。目标放在 tmpfs（/dev/shm）上、源是真实盘上的稀疏文件：万一没拦住，
+/// 最多写满那块内存盘。
+struct OversizedCopy {
+    _source: tempfile::TempDir,
+    small_disk: tempfile::TempDir,
+    queue: FileOperationQueue,
+    task_id: u64,
+    events: tokio::sync::mpsc::Receiver<FileOperationEvent>,
+    run: tokio::task::JoinHandle<FileOperationCompletion>,
+}
+
+impl OversizedCopy {
+    /// 这台机器上造不出来时是 `None`。
+    fn start() -> Option<Self> {
+        let directory = tempfile::tempdir().unwrap();
+        let small_disk = tempfile::tempdir_in("/dev/shm").ok()?;
+        let source = oversized_sparse_source(directory.path(), small_disk.path())?;
+        let transfers = vec![QueuedTransfer::new(
+            source,
+            small_disk.path().join("huge.bin"),
+        )];
+        let mut queue = FileOperationQueue::new();
+        let task_id = queue.enqueue(QueuedFileOperation::Copy {
+            transfers: transfers.clone(),
+        });
+        let running = queue.poll_driver_launch().unwrap();
+        let (output, events) = tokio::sync::mpsc::channel(32);
+        let run = tokio::spawn(async move {
+            run_queued_transfers(
+                transfers,
+                running.controls,
+                task_id,
+                &output,
+                QueuedTransferMode::Copy,
+            )
+            .await
+        });
+        Some(Self {
+            _source: directory,
+            small_disk,
+            queue,
+            task_id,
+            events,
+            run,
+        })
+    }
+
+    async fn shortage(&mut self) -> file_core::SpaceShortage {
+        match next_shortage(&mut self.events, self.task_id).await {
+            Some(shortage) => shortage,
+            None => {
+                self.queue.cancel(self.task_id);
+                panic!("no shortage reported: {:?}", (&mut self.run).await.unwrap());
+            }
+        }
+    }
+
+    /// 任务结束，盘上什么都没写。
+    async fn completion(self) -> FileOperationCompletion {
+        let completion = tokio::time::timeout(EVENT_TIMEOUT, self.run)
+            .await
+            .expect("the answer ends the task")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_dir(self.small_disk.path()).unwrap().count(),
+            0,
+            "nothing was written"
+        );
+        completion
+    }
+}
+
 /// 目标盘放不下：任务停住、一个字节都不写；恢复运行就重新算；取消按取消收尾。
-/// 目标放在 tmpfs（/dev/shm）上、源是真实盘上的稀疏文件：万一没拦住，最多写满那块内存盘。
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_that_does_not_fit_waits_and_writes_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let Ok(small_disk) = tempfile::tempdir_in("/dev/shm") else {
-        eprintln!("no /dev/shm here; skipped");
+    let Some(mut copy) = OversizedCopy::start() else {
+        eprintln!("no small disk here; skipped");
         return;
     };
-    let Some(source) = oversized_sparse_source(directory.path(), small_disk.path()) else {
-        eprintln!("could not make a sparse source; skipped");
-        return;
-    };
-    let target = small_disk.path().join("huge.bin");
-    let transfers = vec![QueuedTransfer::new(source, target.clone())];
-    let mut queue = FileOperationQueue::new();
-    let task_id = queue.enqueue(QueuedFileOperation::Copy {
-        transfers: transfers.clone(),
-    });
-    let running = queue.poll_driver_launch().unwrap();
-    let (output, mut events) = tokio::sync::mpsc::channel(32);
-    let run = tokio::spawn(async move {
-        run_queued_transfers(
-            transfers,
-            running.controls,
-            task_id,
-            &output,
-            QueuedTransferMode::Copy,
-        )
-        .await
-    });
 
-    let Some(shortage) = next_shortage(&mut events, task_id).await else {
-        queue.cancel(task_id);
-        panic!("no shortage reported: {:?}", run.await.unwrap());
-    };
-    assert_eq!(shortage.destination, small_disk.path());
+    let shortage = copy.shortage().await;
+    assert_eq!(shortage.destination, copy.small_disk.path());
     assert!(shortage.required_bytes > shortage.available_bytes);
-    assert!(!target.exists(), "nothing is written while it waits");
+    assert!(
+        !copy.small_disk.path().join("huge.bin").exists(),
+        "nothing is written while it waits"
+    );
 
     // 界面：停下问用户；用户点重试 → 恢复运行，任务重新算，还是放不下就再问一次。
-    queue.pause(task_id);
-    queue.resume(task_id);
-    assert!(
-        next_shortage(&mut events, task_id).await.is_some(),
-        "retry checks again"
-    );
-    assert!(!run.is_finished(), "still waiting for an answer");
+    copy.queue.pause(copy.task_id);
+    copy.queue.resume(copy.task_id);
+    copy.shortage().await;
+    assert!(!copy.run.is_finished(), "still waiting for an answer");
 
-    queue.pause(task_id);
-    queue.cancel(task_id);
-    let completion = tokio::time::timeout(EVENT_TIMEOUT, run)
-        .await
-        .expect("cancel ends the task")
-        .unwrap();
+    copy.queue.pause(copy.task_id);
+    copy.queue.cancel(copy.task_id);
+    let completion = copy.completion().await;
     assert!(
         matches!(completion, FileOperationCompletion::Canceled(_)),
         "{completion:?}"
     );
-    assert_eq!(
-        std::fs::read_dir(small_disk.path()).unwrap().count(),
-        0,
-        "nothing was written"
+}
+
+/// 窗口关了、没人能答：放不下就是失败，原因说清往哪儿写、差多少，不悄悄算成取消。
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shortage_nobody_can_answer_is_why_the_copy_failed() {
+    let Some(mut copy) = OversizedCopy::start() else {
+        eprintln!("no small disk here; skipped");
+        return;
+    };
+
+    let shortage = copy.shortage().await;
+    copy.queue.fail_unanswered(copy.task_id);
+
+    let completion = copy.completion().await;
+    assert!(
+        matches!(&completion, FileOperationCompletion::Failed { error, .. }
+            if *error == space_shortage_reason(&shortage)),
+        "{completion:?}"
     );
 }
 

@@ -5,6 +5,10 @@ use file_core::{
     ConversionTarget, ImageTargetFormat, MediaEdits, PhotoMetadata, ResizeSpec,
 };
 
+use super::advanced::{
+    audio_groups, image_groups, read_tuning, AdvancedChoices, AudioGroupTitle, Knob, KnobGroup,
+};
+use super::video_options::clip_trim;
 use super::{
     audio_quality_control, first_available, image_quality_control, ConversionSettings,
     ConvertInputError, ConvertScene, QualityChoice, QualityControl, QualitySelection, ResizeChoice,
@@ -31,18 +35,26 @@ pub(crate) trait MediaOptions: Clone + PartialEq {
         encoders: &ConversionEncoderAvailability,
     ) -> Result<ConversionSettings, ConvertInputError>;
     /// 提交时存进用户配置的那部分；一次性的剪辑（视频的旋转、截取……）不记。
-    fn remembered(&self) -> Self {
-        self.clone()
+    fn remembered(&self) -> Self;
+    /// 存进预设的部分。
+    fn for_preset(&self) -> Self;
+    /// 现在按目标大小编：码率、质量由大小反推，对应的高级项不显示。
+    fn sized(&self) -> bool {
+        self.quality().sized_under(self.quality_control())
     }
+    fn advanced(&self) -> &AdvancedChoices;
+    fn advanced_mut(&mut self) -> &mut AdvancedChoices;
+    /// 高级页上现在显示哪些项。
+    fn knob_groups(&self, encoders: &ConversionEncoderAvailability) -> Vec<KnobGroup>;
 }
 
-/// 图片、音频的选项全都要记住。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ImageConvertOptions {
     pub(crate) target_format: ImageTargetFormat,
     pub(crate) quality: QualitySelection,
     pub(crate) resize: ResizeSelection,
     pub(crate) metadata: PhotoMetadata,
+    pub(crate) advanced: AdvancedChoices,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +62,7 @@ pub(crate) struct AudioConvertOptions {
     pub(crate) target_format: AudioTargetFormat,
     pub(crate) quality: QualitySelection,
     pub(crate) channels: AudioChannelSpec,
+    pub(crate) advanced: AdvancedChoices,
 }
 
 impl Default for ImageConvertOptions {
@@ -59,6 +72,7 @@ impl Default for ImageConvertOptions {
             quality: QualitySelection::default(),
             resize: ResizeSelection::default(),
             metadata: PhotoMetadata::Keep,
+            advanced: AdvancedChoices::default(),
         }
     }
 }
@@ -69,6 +83,7 @@ impl Default for AudioConvertOptions {
             target_format: AudioTargetFormat::Mp3,
             quality: QualitySelection::default(),
             channels: AudioChannelSpec::Keep,
+            advanced: AdvancedChoices::default(),
         }
     }
 }
@@ -141,6 +156,7 @@ impl MediaOptions for ImageConvertOptions {
         options.target_format = format;
         options.quality.select(QualityChoice::Preset(preset));
         options.resize.set_spec(resize);
+        options.advanced = AdvancedChoices::default();
         Some(options)
     }
 
@@ -159,7 +175,34 @@ impl MediaOptions for ImageConvertOptions {
             audio_channels: AudioChannelSpec::Keep,
             edits: MediaEdits::default(),
             photo_metadata: self.metadata,
+            tuning: read_tuning(&self.knob_groups(encoders), &self.advanced)?,
         })
+    }
+
+    fn remembered(&self) -> Self {
+        Self {
+            advanced: self.advanced.remembered(),
+            ..self.clone()
+        }
+    }
+
+    fn for_preset(&self) -> Self {
+        Self {
+            advanced: self.advanced.for_preset(),
+            ..self.clone()
+        }
+    }
+
+    fn advanced(&self) -> &AdvancedChoices {
+        &self.advanced
+    }
+
+    fn advanced_mut(&mut self) -> &mut AdvancedChoices {
+        &mut self.advanced
+    }
+
+    fn knob_groups(&self, encoders: &ConversionEncoderAvailability) -> Vec<KnobGroup> {
+        image_groups(self.target_format, self.sized(), &self.advanced, encoders)
     }
 }
 
@@ -209,6 +252,7 @@ impl MediaOptions for AudioConvertOptions {
         let mut options = self.clone();
         options.target_format = format;
         options.quality.select(QualityChoice::Preset(preset));
+        options.advanced = AdvancedChoices::default();
         Some(options)
     }
 
@@ -225,8 +269,59 @@ impl MediaOptions for AudioConvertOptions {
             resize: ResizeSpec::Keep,
             fps_override: None,
             audio_channels: self.channels,
-            edits: MediaEdits::default(),
+            edits: MediaEdits {
+                trim: clip_trim(
+                    self.advanced.get(Knob::TrimStart),
+                    self.advanced.get(Knob::TrimEnd),
+                )?,
+                ..MediaEdits::default()
+            },
             photo_metadata: PhotoMetadata::Keep,
+            tuning: read_tuning(&self.knob_groups(encoders), &self.advanced)?,
         })
+    }
+
+    fn remembered(&self) -> Self {
+        Self {
+            advanced: self.advanced.remembered(),
+            ..self.clone()
+        }
+    }
+
+    fn for_preset(&self) -> Self {
+        Self {
+            advanced: self.advanced.for_preset(),
+            ..self.clone()
+        }
+    }
+
+    fn advanced(&self) -> &AdvancedChoices {
+        &self.advanced
+    }
+
+    fn advanced_mut(&mut self) -> &mut AdvancedChoices {
+        &mut self.advanced
+    }
+
+    fn knob_groups(&self, encoders: &ConversionEncoderAvailability) -> Vec<KnobGroup> {
+        audio_groups(
+            AudioGroupTitle::Audio,
+            self.target_format,
+            self.sized(),
+            &self.advanced,
+            encoders,
+        )
+    }
+}
+
+impl AudioConvertOptions {
+    /// 换成预设里的选项，截取时间留眼前这次填的。
+    pub(super) fn keep_trim_while_taking(&mut self, preset: Self) {
+        let trim =
+            [Knob::TrimStart, Knob::TrimEnd].map(|knob| (knob, self.advanced.get(knob).to_owned()));
+        *self = preset;
+        for (knob, value) in trim {
+            self.advanced.set(knob, value);
+        }
     }
 }

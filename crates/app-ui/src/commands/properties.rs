@@ -5,9 +5,9 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use file_core::mime::MimeDatabase;
 use file_core::{FileKind, MediaByName};
-use iced::futures::channel::mpsc::Sender as IcedSender;
-use iced::futures::SinkExt;
-use iced::Task;
+use futures::channel::mpsc::Sender as IcedSender;
+use futures::SinkExt;
+use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::directory_summary::{measure_directories, metadata_disk_size, MeasureFailure};
@@ -39,7 +39,7 @@ pub(crate) fn info_panel_command(
     cancellation: CancellationToken,
 ) -> Task<Message> {
     use crate::app::info_panel::InfoPanelMessage;
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         FILE_PROPERTIES_CHANNEL_SIZE,
         async move |mut output| {
             let loaded = load_file_properties(path.clone()).await;
@@ -107,7 +107,7 @@ fn single_file_properties_command(
     reread: FilePropertiesReread,
     previous: Option<FilePropertiesSnapshot>,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         FILE_PROPERTIES_CHANNEL_SIZE,
         async move |mut output| {
             let (outcome, lookups) = match load_file_properties(path.clone()).await {
@@ -212,7 +212,7 @@ fn aggregate_file_properties_command(
     request: FilePropertiesRequest,
     cancellation: CancellationToken,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(
+    Task::stream(bennu_ui_types::stream::channel(
         FILE_PROPERTIES_CHANNEL_SIZE,
         async move |mut output| {
             let targets = request.targets.clone();

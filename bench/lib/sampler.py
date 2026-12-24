@@ -15,6 +15,8 @@ with open(out, "w") as sink:
         if root not in rows:
             break
         own, helpers = proctree.owned(extra, rows)
+        counted = set(proctree.distinct_address_spaces(own | helpers))
+        own, helpers = own & counted, helpers & counted
         own_memory = [proctree.memory_kb(pid) for pid in own]
         helper_memory = [proctree.memory_kb(pid) for pid in helpers]
         by_name = {}

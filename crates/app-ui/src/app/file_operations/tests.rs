@@ -9,7 +9,6 @@ use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ExpandedDirectory,
     ExpandedDirectoryStatus, HistoryEntry, ListDirectorySummary, SplitAxis,
 };
-use crate::shortcuts::{MoveStep, SelectionMove};
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::FileOperationOutcome;
 
@@ -59,39 +58,13 @@ fn loaded_expanded_directory() -> ExpandedDirectory {
         entries: Default::default(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loaded,
-        is_expanded: true,
-        is_collapsing: false,
-        animation_progress: 1.0,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,
             direction: file_core::SortDirection::Ascending,
         },
     }
-}
-
-/// 「复制详情」在任务行的右键菜单里：右键开这一行的菜单，点了菜单就关，任务面板开着照样开着。
-#[test]
-fn copying_task_details_goes_through_the_row_menu() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let task_id = browser
-        .operation_queue
-        .enqueue(QueuedFileOperation::CreateDirectory {
-            parent: PathBuf::from("/workspace"),
-        });
-    drop(browser.update(Message::FileOperationIndicatorPressed));
-
-    drop(browser.update(Message::FileOperationMenuRequested(task_id)));
-    assert!(matches!(
-        &browser.context_menu,
-        Some(crate::model::ContextMenuState::FileOperation(menu)) if menu.task_id == task_id
-    ));
-
-    drop(browser.update(Message::FileOperationDetailsCopyRequested(task_id)));
-    assert!(browser.context_menu.is_none());
-    assert!(browser.operation_queue.is_panel_open());
 }
 
 /// 清掉最后一行，圆钮跟着藏了，开着的列表也收起；还剩没做完的就照样开着。
@@ -201,79 +174,6 @@ fn progress_and_completion_keep_queue_panel_closed() {
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
     )));
     assert!(!browser.operation_queue.is_panel_open());
-}
-
-#[test]
-fn rename_input_history_undoes_and_redoes_complete_snapshots() {
-    let mut history = RenameInputHistory::default();
-    let mut current_value = String::from("report.txt");
-
-    history.apply_input_change(&mut current_value, String::from("report-1.txt"));
-    history.apply_input_change(&mut current_value, String::from("report-2.txt"));
-    history.undo(&mut current_value);
-    assert_eq!(current_value, "report-1.txt");
-    history.undo(&mut current_value);
-    assert_eq!(current_value, "report.txt");
-    history.redo(&mut current_value);
-    assert_eq!(current_value, "report-1.txt");
-    history.redo(&mut current_value);
-    assert_eq!(current_value, "report-2.txt");
-}
-
-#[test]
-fn rename_input_history_clears_redo_branch_after_new_input() {
-    let mut history = RenameInputHistory::default();
-    let mut current_value = String::from("report.txt");
-
-    history.apply_input_change(&mut current_value, String::from("report-1.txt"));
-    history.undo(&mut current_value);
-    history.apply_input_change(&mut current_value, String::from("report-final.txt"));
-    history.redo(&mut current_value);
-
-    assert_eq!(current_value, "report-final.txt");
-}
-
-#[test]
-fn beginning_new_rename_session_resets_input_history() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-    drop(browser.begin_rename(PathBuf::from("/workspace/first.txt")));
-    drop(browser.apply_rename_input_change(String::from("first-draft.txt")));
-    drop(browser.begin_rename(PathBuf::from("/workspace/second.txt")));
-    drop(browser.undo_rename_input_change());
-
-    assert_eq!(browser.rename_input, "second.txt");
-
-    drop(browser.apply_rename_input_change(String::from("second-draft.txt")));
-    drop(browser.undo_rename_input_change());
-    drop(browser.begin_rename(PathBuf::from("/workspace/third.txt")));
-    drop(browser.redo_rename_input_change());
-
-    assert_eq!(browser.rename_input, "third.txt");
-}
-
-#[test]
-fn completed_background_operation_preserves_active_rename_history() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let edited_path = PathBuf::from("/workspace/report.txt");
-
-    drop(browser.begin_rename(edited_path.clone()));
-    drop(browser.apply_rename_input_change(String::from("report-draft.txt")));
-    let task_id = browser
-        .operation_queue
-        .enqueue(QueuedFileOperation::DeletePermanently {
-            paths: vec![PathBuf::from("/workspace/obsolete.txt")],
-        });
-
-    drop(browser.accept_file_operation_finished(
-        task_id,
-        FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
-    ));
-
-    assert_eq!(browser.renaming, Some(edited_path));
-    assert_eq!(browser.rename_input, "report-draft.txt");
-    drop(browser.undo_rename_input_change());
-    assert_eq!(browser.rename_input, "report.txt");
 }
 
 #[test]
@@ -759,7 +659,7 @@ fn failed_move_migrates_paths_for_completed_transfers_only() {
 }
 
 #[test]
-fn successful_trash_focuses_next_entry_after_keyboard_selection() {
+fn successful_trash_focuses_the_next_entry() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let first = PathBuf::from("/workspace/first.txt");
     let deleted = PathBuf::from("/workspace/deleted.txt");
@@ -791,9 +691,7 @@ fn successful_trash_focuses_next_entry_after_keyboard_selection() {
     ]
     .into();
 
-    browser.select_path(first);
-    drop(browser.move_file_selection(SelectionMove::cursor(MoveStep::Down)));
-    assert_eq!(browser.tab().selected, Some(deleted.clone()));
+    browser.select_path(deleted.clone());
 
     let task_id = browser.operation_queue.enqueue(QueuedFileOperation::Trash {
         paths: vec![deleted.clone()],

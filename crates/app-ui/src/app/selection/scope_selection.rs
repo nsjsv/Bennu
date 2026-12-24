@@ -3,11 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use super::RangeSource;
-use crate::model::{BrowserLocation, BrowserViewMode, DirectoryEntrySnapshot, Message};
+use crate::model::{BrowserViewMode, DirectoryEntrySnapshot, Message};
 
 impl FileBrowser {
     pub(in crate::app) fn select_all_in_file_selection_scope(&mut self) -> Task<Message> {
@@ -49,7 +49,6 @@ impl FileBrowser {
         &mut self,
         scope: Option<(Vec<(DirectoryEntrySnapshot, Vec<usize>)>, Option<PathBuf>)>,
     ) -> Task<Message> {
-        self.cancel_expansion_follow_plans();
         let (batches, first) = scope.unwrap_or_default();
         let tab = self.tab_mut();
         tab.selected_paths.clear();
@@ -64,27 +63,18 @@ impl FileBrowser {
             self.rename_input.clear();
         }
         self.preview_engine.clear_preview();
-        self.context_menu = None;
         self.schedule_selected_metadata_for_all_panes()
     }
 
-    /// 全选的范围：回收站和列表是整串可见项，图标是交互面板（展开树里当前那个目录），多栏是
-    /// 当前那一栏。
+    /// 全选的范围：列表和图标是整串可见项，多栏是当前那一栏。
     fn selection_scope(&self) -> Option<RangeSource<'_>> {
-        let tab = self.tab();
-        let directory = match tab.view_mode() {
-            _ if tab.location == BrowserLocation::Trash => {
-                return self.item_sequence().map(RangeSource::Sequence)
+        match self.tab().view_mode() {
+            BrowserViewMode::List | BrowserViewMode::Icons => {
+                self.item_sequence().map(RangeSource::Sequence)
             }
-            BrowserViewMode::List => return self.item_sequence().map(RangeSource::Sequence),
-            BrowserViewMode::Icons => self
-                .icon_grid_expansion
-                .as_ref()
-                .map(|state| state.selection_directory().to_path_buf())
-                .or(tab.current_directory().map(Path::to_path_buf)),
-            BrowserViewMode::Columns => self.column_select_all_directory(),
-        };
-        self.directory_listing(&directory?)
-            .map(RangeSource::Listing)
+            BrowserViewMode::Columns => self
+                .directory_listing(&self.column_select_all_directory()?)
+                .map(RangeSource::Listing),
+        }
     }
 }

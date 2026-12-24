@@ -1,4 +1,4 @@
-use iced::futures::SinkExt;
+use futures::SinkExt;
 
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::model::Message;
@@ -9,8 +9,8 @@ use file_operations::{
 /// 驱动者是 `Task::stream`:一次性托付给执行器跑到流结束,不进订阅 hash 名册,
 /// 不会被 subscription() 重评估静默回收。它要么发出 `FileOperationFinished`,要么整个进程
 /// 没了(release 是 panic = "abort"),所以不需要另外检测它死没死。
-pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> iced::Task<Message> {
-    iced::Task::stream(iced::stream::channel(
+pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> crate::task::Task<Message> {
+    crate::task::Task::stream(bennu_ui_types::stream::channel(
         FILE_OPERATION_EVENT_CAPACITY,
         async move |mut output| {
             let task_id = task.id;
@@ -62,41 +62,5 @@ fn file_operation_event_message(event: FileOperationEvent) -> Message {
             },
             invalid_retry,
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use iced::futures::StreamExt;
-
-    use super::*;
-    use file_operations::{FileOperationCompletion, FileOperationQueue, QueuedFileOperation};
-
-    #[tokio::test]
-    async fn completion_is_the_last_message_after_every_event() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut queue = FileOperationQueue::new();
-        queue.enqueue(QueuedFileOperation::CreateDirectory {
-            parent: directory.path().to_path_buf(),
-        });
-        let running = queue.active_subscription().unwrap();
-        let task_id = running.id;
-
-        let mut stream =
-            iced_runtime::task::into_stream(file_operation_driver_task(running)).unwrap();
-        let mut messages = Vec::new();
-        while let Some(action) = stream.next().await {
-            if let iced_runtime::Action::Output(message) = action {
-                messages.push(message);
-            }
-        }
-
-        assert!(matches!(
-            messages.as_slice(),
-            [
-                Message::FileOperationProgressed(progressed_id, _),
-                Message::FileOperationFinished(finished_id, FileOperationCompletion::Succeeded(_)),
-            ] if *progressed_id == task_id && *finished_id == task_id
-        ));
     }
 }

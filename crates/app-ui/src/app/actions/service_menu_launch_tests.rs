@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::actions::{ActionId, ActionLibrary};
 use crate::app::actions::ActionSubject;
-use crate::app::task_driving_tests::drive;
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn service_menu(action: &str, exec: &str) -> ServiceMenuAction {
     ServiceMenuAction::for_tests(action, action, exec)
@@ -16,7 +16,7 @@ fn service_menu(action: &str, exec: &str) -> ServiceMenuAction {
 fn browser_in(directory: &Path, menus: Vec<ServiceMenuAction>) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(
         ActionLibrary::from_definitions(Vec::new()).with_service_menus(menus),
     )));

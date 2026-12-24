@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
+use crate::task::Task;
 use file_core::FileKind;
-use iced::Task;
 
 use crate::preview::PreviewState;
 use crate::preview_loading::PreviewPathKind;
@@ -66,7 +66,7 @@ impl super::PreviewEngine {
             },
         )
         .abortable();
-        self.preview_load = Some(handle.abort_on_drop());
+        self.preview_load = Some(handle);
         task
     }
 

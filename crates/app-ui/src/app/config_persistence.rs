@@ -1,5 +1,5 @@
+use crate::task::Task;
 use bennu_state::{PreferencesChange, UserSettingsStore};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::{save_app_config_command, save_user_preferences_command};
@@ -143,22 +143,10 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod hand_pointer_tests {
-    use bennu_theme::control_pointer::ControlPointer;
+    
 
-    use super::*;
+    
 
-    #[test]
-    fn the_hand_pointer_message_flips_what_the_window_roots_show() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        assert_eq!(browser.user_config.control_pointer(), ControlPointer::Arrow);
-
-        drop(browser.update(Message::HandPointerOnControlsToggled));
-        assert!(browser.user_config.hand_pointer_on_controls);
-        assert_eq!(browser.user_config.control_pointer(), ControlPointer::Hand);
-
-        drop(browser.update(Message::HandPointerOnControlsToggled));
-        assert_eq!(browser.user_config.control_pointer(), ControlPointer::Arrow);
-    }
 }
 
 #[cfg(test)]

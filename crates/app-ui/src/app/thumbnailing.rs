@@ -1,15 +1,16 @@
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use bennu_theme::scroll_report::ScrollMotion;
+use crate::task::Task;
 use file_core::DirectoryEntry;
-use iced::Task;
 use thumbnails::ThumbnailRequest;
+use tondo_ui::ScrollMotion;
 
-use super::{FileBrowser, PaneIconGridViewport};
+use super::FileBrowser;
 use crate::commands::thumbnail_commands;
 use crate::model::{
-    sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode,
-    IconGridViewport, LocationKey, Message, ScrollbarRegion,
+    pane_entry, sanitized_application_log_detail, BrowserPane, BrowserPaneId, BrowserViewMode,
+    LocationKey, Message,
 };
 use crate::thumbnail_cache::{
     request_for_transfer_conflict_path, ColumnViewport, ThumbnailLoadOutcome, ThumbnailLoadPolicy,
@@ -78,13 +79,7 @@ impl FileBrowser {
             &directory,
             ThumbnailPriority::Focused,
         );
-        Task::batch([
-            self.sync_selection_marquee_scroll(
-                ScrollbarRegion::Column { pane_id, directory },
-                offset_y,
-            ),
-            self.pump_thumbnail_queue(),
-        ])
+        Task::batch([self.pump_thumbnail_queue()])
     }
 
     pub(super) fn handle_list_scrolled(
@@ -102,40 +97,36 @@ impl FileBrowser {
         }
         self.schedule_visible_list_thumbnail_range_for_pane(pane_id, Some(viewport));
         Task::batch([
-            self.sync_selection_marquee_scroll(ScrollbarRegion::PaneList(pane_id), offset_y),
             self.schedule_visible_list_directory_summary_range_for_pane(pane_id, Some(viewport)),
             self.pump_thumbnail_queue(),
             self.load_more_search_results_near_end(pane_id),
         ])
     }
 
-    pub(super) fn handle_icon_grid_scrolled(
+    /// 图标网格看得见的换了（滚动、换大小、条目变了）：只为这几项读缩略图、标签，搜索结果快到头了接着取。
+    pub(super) fn show_grid_items(
         &mut self,
         pane_id: BrowserPaneId,
-        offset_y: f32,
-        width: f32,
-        height: f32,
+        items: Vec<Range<usize>>,
     ) -> Task<Message> {
-        let Some(location) = self.pane_view(pane_id).map(|pane| pane.location.key()) else {
-            return Task::none();
-        };
-        self.icon_grid_viewports.insert(
-            pane_id,
-            PaneIconGridViewport {
-                location,
-                viewport: IconGridViewport {
-                    offset_y: offset_y.max(0.0),
-                    width: width.max(1.0),
-                    height: height.max(1.0),
-                },
-            },
-        );
+        let location = self
+            .pane_view(pane_id)
+            .expect("报的窗格是画着的")
+            .location
+            .key();
+        self.grid_shown.insert(pane_id, (location, items));
         self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
         Task::batch([
-            self.sync_selection_marquee_scroll(ScrollbarRegion::PaneIcons(pane_id), offset_y),
             self.pump_thumbnail_queue(),
             self.load_more_search_results_near_end(pane_id),
         ])
+    }
+
+    /// 网格报过的看得见的那几段；换了位置、还没报时没有。
+    pub(crate) fn grid_items_shown(&self, pane_id: BrowserPaneId) -> Option<&[Range<usize>]> {
+        let pane = self.pane_view(pane_id)?;
+        let (location, items) = self.grid_shown.get(&pane_id)?;
+        (*location == pane.location.key()).then_some(items.as_slice())
     }
 
     pub(super) fn schedule_transfer_conflict_thumbnails(&mut self) -> Task<Message> {
@@ -318,22 +309,24 @@ impl FileBrowser {
 
     fn schedule_visible_icon_grid_thumbnails_for_pane(&mut self, pane_id: BrowserPaneId) {
         let icon_edge = self.user_config.icons_icon_edge();
-        let thumbnail_edge = crate::icon_grid_geometry::thumbnail_edge(icon_edge);
-        let Some((location, requests, shown)) = self.pane_view(pane_id).map(|pane| {
-            let layout = self.icon_grid_layout_for_pane(pane);
-            let visible = layout.visible_entries(pane.icon_grid_viewport);
-            let requests = visible
-                .iter()
-                .filter_map(|visible| ThumbnailRequest::for_entry(visible.entry, thumbnail_edge))
-                .collect::<Vec<_>>();
-            let shown = visible
-                .iter()
-                .map(|visible| visible.entry.clone())
-                .collect::<Vec<_>>();
-            (pane.location.key(), requests, shown)
-        }) else {
+        let thumbnail_edge = bennu_theme::icon_grid_geometry::thumbnail_edge(icon_edge);
+        let (Some(pane), Some(items)) = (self.pane_view(pane_id), self.grid_items_shown(pane_id))
+        else {
             return;
         };
+        let location = pane.location.key();
+        let placed = self.list_items(pane_id);
+        // 报了以后条目可能少了，新的还没排、还没报：不在了的那几项没有条目。
+        let shown = items
+            .iter()
+            .cloned()
+            .flatten()
+            .filter_map(|item| placed.entry_shown_at(pane, item).cloned())
+            .collect::<Vec<_>>();
+        let requests = shown
+            .iter()
+            .filter_map(|entry| ThumbnailRequest::for_entry(entry, thumbnail_edge))
+            .collect::<Vec<_>>();
         let scope = thumbnail_scope_for_pane_location(pane_id, location);
         self.entry_attribute_reads.want(scope.clone(), &shown);
         let keep = requests
@@ -362,8 +355,7 @@ impl FileBrowser {
         let Some(pane) = self.pane_view(pane_id) else {
             return;
         };
-        let geometry =
-            crate::list_view::ListGeometry::for_level(self.user_config.list_view_density);
+        let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
         let location = pane.location.key();
         // 初始预热行数必须由真实视口高度推导；固定行数在窗口较高时会让
         // 折叠线以下的可见条目永远等不到调度，只能靠 hover/滚动补救。
@@ -371,8 +363,7 @@ impl FileBrowser {
             self.main_window_height,
             self.user_config.list_view_density,
         );
-        let layout =
-            crate::transfer_placeholder_view::list_row_layout(self, pane, geometry.row_height);
+        let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
         let range = viewport
             .map(|viewport| {
                 layout.range_for_viewport(
@@ -690,7 +681,7 @@ impl FileBrowser {
         {
             Some(BrowserViewMode::Columns) => COLUMN_THUMBNAIL_EDGE,
             Some(BrowserViewMode::Icons) => {
-                crate::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
+                bennu_theme::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
             }
             Some(BrowserViewMode::List) | None => LIST_THUMBNAIL_EDGE,
         }
@@ -714,22 +705,8 @@ fn thumbnail_request_matches_entry(entry: &DirectoryEntry, request: &ThumbnailRe
 
 fn thumbnail_request_matches_pane(pane: &BrowserPane, request: &ThumbnailRequest) -> bool {
     let tab = pane.tab();
-    let entry = match tab.view_mode() {
-        BrowserViewMode::Icons => tab
-            .entries
-            .iter()
-            .find(|entry| entry.path() == request.shown_for()),
-        BrowserViewMode::Columns | BrowserViewMode::List => tab
-            .entries
-            .iter()
-            .chain(
-                tab.expanded_directories
-                    .values()
-                    .flat_map(|expanded| expanded.entries.iter()),
-            )
-            .find(|entry| entry.path() == request.shown_for()),
-    };
-    entry.is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
+    pane_entry(&tab.entries, &tab.expanded_directories, request.shown_for())
+        .is_some_and(|entry| thumbnail_request_matches_entry(entry, request))
 }
 
 fn thumbnail_request_matches_transfer_conflict(

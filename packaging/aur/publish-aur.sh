@@ -12,14 +12,17 @@ sha256="$3"
 # pacman 的版本号里不能有横线：0.6.2-rc.1 写成 0.6.2rc1，它排在 0.6.2 前面。
 pkgver="${tag/-rc./rc}"
 case "${pkgname}" in
-    bennu-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust and Iced' ;;
-    bennu-preview-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust and Iced (preview releases)' ;;
+    bennu-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust' ;;
+    bennu-preview-bin) pkgdesc='Bennu — Linux desktop file manager written in Rust (preview releases)' ;;
     *)
         echo "::error::unknown AUR package ${pkgname}" >&2
         exit 2
         ;;
 esac
 
+# 模板原样公开在 AUR 上，里面不写注释，要说明的写在这里：
+# - 关掉 strip 和 debug：发布的程序已经去过符号，makepkg 再处理时 gdb-add-index 每个文件都报错；
+# - 两个包都提供 file-manager 又和它冲突：装一个，pacman 就换掉另一个。
 template="$(dirname "${BASH_SOURCE[0]}")/PKGBUILD.in"
 workdir="$(mktemp -d)"
 chmod 755 "${workdir}"

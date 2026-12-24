@@ -51,7 +51,7 @@ impl ByteSource for Vec<u8> {
 
 /// 一个显示行：普通行就是一行，超长行的每一段各是一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextRow {
+pub(crate) struct TextRow {
     /// 本行第一个字节在文件里的偏移，也是行的身份。
     pub start: u64,
     /// 下一行的起点（含换行单元）。
@@ -67,7 +67,7 @@ pub struct TextRow {
 }
 
 impl TextRow {
-    pub fn is_line_start(&self) -> bool {
+    pub(crate) fn is_line_start(&self) -> bool {
         self.start == self.line_start
     }
 

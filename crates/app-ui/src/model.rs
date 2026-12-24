@@ -2,24 +2,22 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bennu_state::StateDatabase;
-use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
+use bennu_ui_types::keyboard;
+use bennu_ui_types::{mouse, window, Point};
 use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
-    StorageDeviceSnapshot, TerminalChoice, WaylandDndFileDrop, WaylandFileDragIcon,
-    WaylandFileDragSourceEvent, WaylandFileDropTargetEvent, WaylandFileDropTargetSessionId,
-    WaylandWindowHandle,
+    StorageDeviceSnapshot, TerminalChoice,
 };
 use file_core::{
     DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
     TrashRestoreEntry, TrashScan,
 };
 use file_search::{
-    SearchHit, SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
+    SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
 };
-use iced::keyboard;
-use iced::{event, mouse, window, Point};
+use tondo_ui::ScrollMotion;
 
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::archive_extraction::ArchiveExtractionMessage;
@@ -29,26 +27,20 @@ use crate::app::archive_member_password::{
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::config::{RenderingGpuPreference, UiLanguage, UiLanguageSetting, UserConfig};
-use crate::network_connections::{
-    NetworkConnectionMessage, SidebarNetworkConnectionContextMenuState,
-};
-use crate::shortcuts::{CaptureSlot, FileContentKey};
-use crate::sidebar_devices::{
-    SidebarDeviceAction, SidebarDeviceActionRequest, SidebarDeviceContextMenuState,
-};
+use crate::network_connections::NetworkConnectionMessage;
+use crate::shortcuts::CaptureSlot;
+use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
 use crate::startup_rendering::StartupRenderingEnvironmentStatus;
 use crate::thumbnail_cache::ThumbnailLoadOutcome;
 use file_operations::FileOperationCompletion;
 use file_operations::QueuedTransfer;
 
-pub(crate) use crate::text_preview::TextPreviewDocument;
 pub(crate) use file_core::{TransferConflictItem, TransferConflictMetadata};
 
 mod address_bar;
 pub(crate) use address_bar::{
-    breadcrumb_segments, displayed_address_directory, AddressEditingSession,
-    AddressEditingSessionId, AddressSuggestionRequest, BreadcrumbSegment, BreadcrumbSegmentKind,
-    PaneAddressBarTransition, PaneAddressEditingSession,
+    displayed_address_directory, AddressEditingSession, AddressEditingSessionId,
+    AddressSuggestionRequest, PaneAddressEditingSession,
 };
 pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
@@ -57,37 +49,22 @@ pub(crate) use browser_panes::next_content_revision;
 pub(crate) use browser_panes::{
     empty_directory_entry_snapshot, pane_entry, BrowserPane, BrowserPaneId, BrowserPaneLayout,
     BrowserTab, BrowserViewMode, ColumnBrowserViewport, DirectoryCollectionPhase,
-    DirectoryEntrySnapshot, DirectoryExpansionLoadContext, DirectoryLoadFailure,
-    DirectoryLoadRequest, DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry,
-    DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest,
-    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest,
-    ExpandedDirectoryStatus, IconGridExpansionSessionId, IconGridViewport,
-    ListExpansionFollowSessionId, SelectedItem, SelectedPaths, SelectionChange,
-    SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
+    DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
+    DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryMetadataLoadContext,
+    DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, DirectoryOrderPhase, EntryEdit,
+    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, SelectedItem,
+    SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
 };
 pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
 };
 mod path_migration;
-mod tab_strip;
-pub(crate) use tab_strip::TabStripScroll;
 mod split_layout;
-pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_PORTION_TOTAL};
+pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL};
 mod trash;
 pub(crate) use trash::{TrashRefreshCompletionDecision, TrashRefreshRequest, TrashRefreshState};
 mod selection;
-pub(crate) use selection::{
-    ColumnEntryBounds, SelectionMarquee, SelectionMarqueePhase, SelectionMarqueeScrollAnchor,
-    SelectionMarqueeSource,
-};
-mod icon_grid_expansion;
-#[cfg(test)]
-mod icon_grid_expansion_tests;
-pub(crate) use icon_grid_expansion::{
-    IconGridAnchorReconciliation, IconGridChildSwitch, IconGridExpandedDirectory,
-    IconGridExpansionAnchor, IconGridExpansionContext, IconGridExpansionFollowAdvance,
-    IconGridExpansionMigration, IconGridExpansionState, IconGridRemovedPathReconciliation,
-};
+pub(crate) use selection::ListSelection;
 mod list_view_preferences;
 pub(crate) use list_view_preferences::{
     list_column_kind_config_value, list_column_kind_from_config_value, ListColumnConfig,
@@ -95,10 +72,9 @@ pub(crate) use list_view_preferences::{
 };
 mod file_grouping;
 pub(crate) use file_grouping::{
-    active_file_group_index, active_file_group_span, date_group_key, dynamic_size_buckets,
-    file_group_rail_visible, file_group_scroll_target_offset, file_grouping_entry_visible,
-    kind_category_group_key, name_initial_group_key, size_group_bucket_index, FileGroupDescriptor,
-    FileGroupKey, FileGroupRailEntry, FileGroupingMode,
+    date_group_key, dynamic_size_buckets, file_grouping_entry_visible, kind_category_group_key,
+    name_initial_group_key, size_group_bucket_index, FileGroupDescriptor, FileGroupKey,
+    FileGroupRailEntry, FileGroupingMode,
 };
 mod list_directory_summary;
 pub(crate) use list_directory_summary::{
@@ -112,14 +88,16 @@ pub(crate) use file_entry_content_modifier::FileEntryContentModifier;
 mod advanced_new_folder;
 pub(crate) use advanced_new_folder::{
     AdvancedNewFolderMessage, AdvancedNewFolderMode, AdvancedNewFolderState, CreatedEntryAfter,
-    NestedParentListing, PlannedFolder, PlannedFolderStatus,
+    NestedParentListing, PlannedFolderStatus,
 };
 mod convert;
 pub(crate) use convert::{
-    AudioConvertOptions, AudioEdit, ConversionSettings, ConvertDefaults, ConvertEdit,
-    ConvertInputError, ConvertScene, ConvertSource, ConvertState, ConvertibleMediaKind,
-    ImageConvertOptions, ImageEdit, MediaOptions, MediaSection, QualityChoice, QualityControl,
-    QualitySelection, ResizeChoice, ResizeSelection, SectionEdit, SizeUnit, VideoClip,
+    extra_args_message, AdvancedChoices, AudioConvertOptions, AudioEdit, ConversionSettings,
+    ConvertDefaults, ConvertEdit, ConvertInputError, ConvertPage, ConvertPreset, ConvertScene,
+    ConvertSource, ConvertState, ConvertibleMediaKind, ImageConvertOptions, ImageEdit, Knob,
+    KnobControl, KnobGroup, KnobGroupKind, KnobRow, MediaOptions, MediaSection, PresetEdit,
+    PresetNameProblem, PresetNaming, PresetPanel, QualityChoice, QualityControl, QualitySelection,
+    ResizeChoice, ResizeSelection, SectionEdit, SizeUnit, SourceGroup, VideoClip,
     VideoConvertOptions, VideoEdit, VideoTarget, AUDIO_TARGET_FORMATS, CONVERT_SCENES, FPS_CHOICES,
     IMAGE_TARGET_FORMATS, QUALITY_PRESETS, RESIZE_PERCENT_CHOICES, SIZE_UNITS,
 };
@@ -131,7 +109,7 @@ pub(crate) use batch_rename::{
     BatchRenameReplaceRule, BatchRenameReplaceScope, BatchRenameRule, BatchRenameRuleKind,
     BatchRenameRuleParams, BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSliceRule,
     BatchRenameSortMode, BatchRenameSource, BatchRenameSourceNameError, BatchRenameState,
-    BatchRenameTemplateRule, BatchRenameTemplateToken,
+    BatchRenameTemplateToken,
 };
 mod properties;
 pub(crate) use properties::{
@@ -147,13 +125,11 @@ pub(crate) use properties::{
 };
 // 纯搬移：SQLite 预览模型类型已下沉 bennu-preview，此处 re-export 维持
 // crate::model::SqlitePreviewMessage 等既有调用路径不变。
-pub(crate) use bennu_preview::sqlite_preview::{SqlitePreviewMessage, SqlitePreviewTab};
 // 纯搬移：预览聚合模型已下沉 bennu-preview，此处 re-export 维持
 // crate::model::PreviewState 等既有调用路径不变。
 pub(crate) use bennu_preview::preview::{
-    AudioPreviewPlayback, ImagePreviewContent, PreviewContent, PreviewSize, PreviewState,
-    PreviewWindowProfile, RemotePreviewCacheFinished, RemotePreviewCacheMessage,
-    VideoPreviewPlayback,
+    ImagePreviewContent, PreviewContent, PreviewSize, PreviewState, PreviewWindowProfile,
+    RemotePreviewCacheFinished, RemotePreviewCacheMessage,
 };
 // 纯搬移：视口模型已下沉 bennu-preview，此处 re-export 维持 crate::model:: 调用路径。
 pub(crate) use bennu_preview::image_preview_viewport::{
@@ -163,21 +139,20 @@ pub(crate) use bennu_preview::image_preview_viewport::{
 // 宿主经 Message::Preview 单一包裹变体路由。
 pub(crate) use bennu_preview::preview_message::PreviewMessage;
 mod settings;
-pub(crate) use settings::{SettingsCategory, SettingsSubpage};
+pub(crate) use settings::{SettingsCategory, SettingsReset, SettingsSubpage};
 mod context_menu_items;
 mod context_menu_layout;
 #[cfg(test)]
 mod context_menu_layout_tests;
 pub(crate) use bennu_theme::window_controls::{
-    WindowControlKind, WindowControlMoveDirection, WindowControlPlacement, WindowControlSide,
-    WindowControlVisibility, WindowControlsConfig, WindowFrameState,
+    WindowControlKind, WindowControlPlacement, WindowControlSide, WindowControlVisibility,
+    WindowControlsConfig,
 };
 pub(crate) use context_menu_items::{FileAreaMenuItem, TrashMenuItem};
 pub(crate) use context_menu_layout::{
-    ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsDragState,
-    ContextMenuSettingsPage, ContextMenuSettingsPageStep, ContextMenuSettingsRow,
-    FileEntryMenuEntry, SelectionMenuAvailability, CONTEXT_MENU_SETTINGS_PAGES,
-    CONTEXT_MENU_SETTINGS_ROW_PITCH,
+    ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsPage,
+    ContextMenuSettingsRow, FileEntryMenuEntry, SelectionMenuAvailability,
+    CONTEXT_MENU_SETTINGS_PAGES,
 };
 mod application_logs;
 pub(crate) use application_logs::{
@@ -191,13 +166,13 @@ pub(crate) use file_core::log_detail::{
 };
 pub(crate) mod search;
 pub(crate) use search::{
-    DirectoryFallbackOutcome, IndexedSearchOutcome, IndexedSearchRequest, InputHistory,
-    LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
+    DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome, IndexedSearchRequest,
+    InputHistory, LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
     SearchEntryTypePreset, SearchFilterMenu, SearchFilterPick, SearchFilterPresetState,
-    SearchHistory, SearchHistoryInteraction, SearchHitDetail, SearchInputFocus,
-    SearchInputFocusCheckOrigin, SearchInputFocusCheckRequest, SearchInputStabilizationRequest,
-    SearchInputStabilizationSubject, SearchResultCompletion, SearchRunId, SearchSizePreset,
-    SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
+    SearchHighlighter, SearchHistory, SearchHistoryInteraction, SearchHitDetail,
+    SearchInputStabilizationRequest, SearchInputStabilizationSubject, SearchResultCompletion,
+    SearchRunId, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
+    SEARCH_RESULT_TOTAL_LIMIT,
 };
 mod search_service;
 pub(crate) use search_service::{
@@ -213,51 +188,16 @@ pub(crate) use session::{
 };
 mod file_drop;
 pub(crate) use file_drop::{
-    FileDragGestureId, FileDropLayoutRequest, FileDropLayoutState, FileDropOrigin,
-    FileDropSessionIdentity, FileDropSessionPhase, FileDropSessionState, FileDropTarget,
-    FrozenFileDropTarget, InternalFileDragSnapshot, TabDropDestination, TabDropHover,
-    TabFileDropTarget, TabFileDropTargetBounds,
+    FileDropOrigin, FileDropTarget, InternalFileDragSnapshot, TabDropDestination, TabFileDropTarget,
 };
-mod x11_dnd;
-pub(crate) use x11_dnd::X11DndMessage;
 mod drag;
-pub(crate) use drag::{
-    BlankArea, BreadcrumbDropTargetBounds, DirectoryFileDragTargetBounds,
-    FileDragBlockedDirectoryBounds, FileDragDropIntent, FileDragHitTestBounds,
-    FileDragNativeDndState, FileDragPhase, FileDragPreviewEntry, FileDragSpringHover,
-    FileDragSpringSource, FileDragState, FileDragStationaryAction, FileDropEntryTargetBounds,
-    FileDropHitTestBounds, LastPointerPress, PaneDragPointerPress, PaneDragState, PaneDropTarget,
-    PressSpot, SidebarBookmarkDragState, SidebarBookmarkDropSlot, SidebarFileDragTargetBounds,
-    TabDragMode, TabDragState, TabSplitTarget,
-};
-pub(crate) use drag::{DraggedPaths, FileDragSources};
+pub(crate) use drag::{FileDragDropIntent, PulledTab, SidebarBookmarkDropSlot};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollbarRegion {
-    Sidebar,
-    AddressBar(BrowserPaneId),
-    TabStrip(BrowserPaneId),
     PaneList(BrowserPaneId),
     PaneIcons(BrowserPaneId),
     ColumnBrowser(BrowserPaneId),
-    Column {
-        pane_id: BrowserPaneId,
-        directory: PathBuf,
-    },
-    Settings,
-    Properties,
-    OpenWithApplications,
-    ToolbarPalette,
-    OperationQueue,
-    BatchRenamePreview,
-    SearchHistory,
-    PreviewDirectory,
-    PreviewArchive,
-    PreviewDocument,
-    TextPreview,
-    MarkdownPreview,
-    PreviewSqliteTables,
-    PreviewSqliteData,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,11 +261,8 @@ pub(crate) enum Message {
     SidebarDevicesLoaded(StorageDeviceSnapshot),
     /// 设备、挂载或网络位置变了：重新加载侧栏设备和网络位置状态。
     StorageChanged,
-    SidebarDeviceHovered(StorageDeviceId),
-    SidebarDeviceHoverCleared(StorageDeviceId),
     SidebarDevicePressed(StorageDeviceId),
     SidebarDeviceMiddlePressed(BrowserPaneId, StorageDeviceId),
-    SidebarDeviceRightClicked(StorageDeviceId),
     SidebarDeviceActionSelected(StorageDeviceId, SidebarDeviceAction),
     SidebarDeviceActionFinished(
         SidebarDeviceActionRequest,
@@ -383,21 +320,17 @@ pub(crate) enum Message {
         moves: Vec<file_operations::CompletedTransfer>,
     },
     FileOperationFinished(u64, FileOperationCompletion),
-    OperationProgressAnimationTick,
     /// 状态库有写入（或刚开始监视）：看看别的进程是否改了设置。
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
     StoredUserPreferencesRead(Result<crate::config::UserPreferences, String>),
-    FileDragSpringOpenTick,
-    BreadcrumbDropTargetHovered(BrowserPaneId, PathBuf),
-    BreadcrumbDropTargetHoverCleared(BrowserPaneId, PathBuf),
     DesktopNotificationPublished(Result<(), String>),
     FileOperationIndicatorPressed,
+    /// 在弹出的任务列表外面按了（Tondo 画的窗口）：收起。按在圆钮上时圆钮自己先开关了一次，这里只收不开。
+    FileOperationListDismissed,
     FileOperationPauseToggled(u64),
     FileOperationCancelRequested(u64),
     FileOperationDetailsCopyRequested(u64),
-    /// 任务行上右键。
-    FileOperationMenuRequested(u64),
     /// 点做完的任务行：去结果所在的地方看。
     FileOperationLandingOpened(u64),
     /// 失败的任务再试一次（只做没做成的部分）。
@@ -405,67 +338,65 @@ pub(crate) enum Message {
     FileOperationClearRequested(u64),
     FileOperationClearFinishedRequested,
     ThumbnailLoaded(ThumbnailLoadOutcome),
+    /// 文件区的右键菜单打开了：读选中的有哪些标签，菜单里「标签」要勾。
+    FileMenuOpened,
+    /// 在列表上按了右键，菜单对着这几项（空的是空白处）；分栏里带着是哪一栏。
+    MenuTargeted(BrowserPaneId, Option<PathBuf>, ListSelection),
+    /// 点了文件菜单里的一项（跟着就是那一项的事）、文件菜单收起了。
+    FileMenuActed,
+    FileMenuClosed,
     Tags(crate::app::tags::TagMessage),
     /// 刚读完的一批显示着的条目里有带标签、文件夹样式的（已写进条目里）：界面要重画。
     EntryAttributesFound,
     /// 侧栏收藏、路径栏上的文件夹读到的样式（没有样式的也在里面）。
     FolderStylesRead(Vec<(std::path::PathBuf, file_core::FolderStyle)>),
     GitStatus(crate::app::git_status::GitStatusMessage),
-    IconGridDirectoryToggled(BrowserPaneId, IconGridExpansionAnchor),
     ListDirectoryToggled(BrowserPaneId, PathBuf),
-    FlatEntryClicked(BrowserPaneId, PathBuf),
-    ListHeaderRightClicked(BrowserPaneId),
+    /// 详细列表、图标网格自己认完点、Ctrl 点、Shift 点、框选、方向键以后选中的那几项（Tondo 画的列表，项见
+    /// `FileBrowser::list_items`）。
+    ListSelectionChosen(BrowserPaneId, ListSelection),
+    /// 点了列头（Tondo 画的列表）：按这一列排，已经按它排着就换方向。
+    ListSortColumnChosen(BrowserPaneId, ListColumnKind),
+    /// 拖着列头之间的缝（Tondo 画的列表）：各列要多宽，先不存。
+    ListColumnsResized(Vec<(ListColumnKind, f32)>),
+    /// 拖完松开：各列最后多宽，存下来。
+    ListColumnsResizeChosen(Vec<(ListColumnKind, f32)>),
+    /// 分栏里一栏选中的换成了哪些（空白处是空的），或者右键菜单对着哪些：哪一栏（它列的是哪个文件夹），它里面的哪些。只标
+    /// 出来，不开也不收右边的栏。
+    ColumnMarked(BrowserPaneId, PathBuf, ListSelection),
+    /// 分栏里那一栏选中的定下来了（点了松开、方向键挪过去的）：右边的栏照它开、收。
+    ColumnChoiceSettled(BrowserPaneId, PathBuf),
+    /// 文件区空白处双击了：做设置里选的那件事。
+    BlankDoubleClicked(BrowserPaneId),
+    /// 图标网格看得见的是哪几项（有就地展开的文件夹时好几段）。
+    GridShown(BrowserPaneId, Vec<std::ops::Range<usize>>, ScrollMotion),
+    /// 拖着的东西放到了这里：读出来的内容（文件是 `file://` 地址原样）或者没收成的原因，和是不是自己窗口里拖出来的。
+    Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
+    /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
+    PaneFocused(BrowserPaneId),
+    /// 拖着文件在窗格里的这个文件夹上停了半秒（Tondo 画的窗口）：打开它接着往里拖。
+    DragRestedOnFolder(BrowserPaneId, PathBuf),
     ListColumnVisibilityToggled(ListColumnKind),
+    /// 拖列头换了先后：前一个挪到后一个前面，没有后一个是挪到最后。
+    ListColumnMoved(ListColumnKind, Option<ListColumnKind>),
     FileGroupingModeSelected(FileGroupingMode),
-    /// 分组索引栏的点击/扫动落点:按下与按住换档都发同一条消息,目标
-    /// 组序在更新层换算成滚动偏移并主动回写视口状态(scroll_to 不回发
-    /// on_scroll)。扫动的按住状态由索引栏组件局部持有,不进全局状态。
-    FileGroupingRailTargetSelected {
-        pane: BrowserPaneId,
-        group_index: usize,
-    },
-    ListColumnResizeStarted(BrowserPaneId, ListColumnKind),
-    ListColumnReorderStarted(BrowserPaneId, ListColumnKind),
-    ListHeaderColumnEntered(BrowserPaneId, ListColumnKind),
-    ListHeaderColumnExited(BrowserPaneId, ListColumnKind),
     ListDirectorySummaryLoaded(
         ListDirectorySummaryLoadRequest,
         Result<ListDirectorySummary, String>,
     ),
-    ColumnEntryClicked(BrowserPaneId, PathBuf),
-    ColumnBlankRightClicked(BrowserPaneId, PathBuf),
-    EntryReleased(BrowserPaneId, PathBuf),
-    EntryRightClicked(BrowserPaneId, PathBuf),
     EntryHovered(BrowserPaneId, PathBuf),
     EntryHoverCleared(BrowserPaneId, PathBuf),
-    /// 分组索引栏进入/离开:栏是事件屏障,光标在栏内时下层行收不到
-    /// exit、栏外滚动重算也不得命中,两个方向都要显式入账。
-    FileGroupingRailCursorEntered(BrowserPaneId),
-    FileGroupingRailCursorExited(BrowserPaneId),
-    DropTargetHovered(BrowserPaneId, PathBuf),
-    DropTargetHoverCleared(BrowserPaneId, PathBuf),
-    DropTargetReleased(BrowserPaneId, PathBuf),
-    BlankPressed(BrowserPaneId, BlankArea),
-    BlankAreaRightClicked(BrowserPaneId, PathBuf),
-    TrashBlankAreaRightClicked(BrowserPaneId),
-    SidebarHovered(PathBuf),
-    SidebarHoverCleared(PathBuf),
-    SidebarTrashHovered,
-    SidebarTrashHoverCleared,
-    /// 应用内拖放时指针在侧栏上移动；位置取窗口坐标 `cursor_position`。
-    SidebarPointerMoved,
-    SidebarPointerExited,
-    SidebarBookmarkPressed(PathBuf),
-    SidebarBookmarkRightClicked(PathBuf),
-    SidebarBookmarkEntered(PathBuf),
-    SidebarBookmarkReleased,
     SidebarBookmarkAddRequested(PathBuf),
     SidebarBookmarkDeleteRequested(PathBuf),
+    /// 侧栏里拖着换了先后。
+    SidebarArranged(crate::app::SidebarArrangement),
     /// 侧栏里点了一个智能文件夹（它存的 `f:` 写法）。
     SmartFolderOpened(String),
-    SmartFolderRightClicked(String),
     SmartFolderRemoved(String),
-    SidebarResizeStarted,
+    /// 拖着侧栏的边（Tondo 画的窗口）：侧栏要多宽，先不存。
+    SidebarWidthDragged(f32),
+    /// 拖完松开：侧栏最后多宽，存下来。
+    SidebarWidthChosen(f32),
     RightDock(crate::app::right_dock::RightDockMessage),
     Toolbar(crate::app::toolbar::ToolbarMessage),
     /// 任务面板里点了「撤销」「撤回到这里」：按顺序撤这么多条。
@@ -473,22 +404,10 @@ pub(crate) enum Message {
     InfoPanel(crate::app::info_panel::InfoPanelMessage),
     DockHover(crate::app::dock_hover::DockHoverMessage),
     FolderTree(crate::app::folder_tree::FolderTreeMessage),
-    SplitResizeStarted,
-    CursorMoved {
-        window: window::Id,
-        position: Point,
-    },
-    CursorLeft {
-        window: window::Id,
-    },
-    ColumnBrowserCursorEntered(BrowserPaneId),
-    ColumnBrowserCursorExited(BrowserPaneId),
-    ColumnEntryBoundsMeasured(Vec<ColumnEntryBounds>, Vec<iced::Rectangle>),
-    KeyboardContextMenuAnchorMeasured(Vec<ColumnEntryBounds>),
-    BreadcrumbDropTargetBoundsMeasured(u64, Vec<BreadcrumbDropTargetBounds>),
-    FileDropLayoutMeasured(FileDropLayoutRequest, FileDragHitTestBounds),
-    PaneCursorEntered(BrowserPaneId),
-    PaneCursorExited(BrowserPaneId),
+    /// 拖着标签分屏、拖着工具栏的项：指针到了主窗口里的哪儿。
+    PointerDragged(Point),
+    /// 上面拖着的放下了。
+    PointerDropped,
     KeyboardModifiersChanged(keyboard::Modifiers),
     KeyboardKeyPressed {
         /// 按的是哪个键，不算 Shift 这些修饰：快捷键按它认。
@@ -496,9 +415,7 @@ pub(crate) enum Message {
         /// 这个键按出来的是什么：Shift、AltGr、键盘布局都算进去，只有 Ctrl 不算。终端按它打字。
         modified_key: keyboard::Key,
         modifiers: keyboard::Modifiers,
-        status: event::Status,
     },
-    FileContentKeyRouted(FileContentKey),
     /// 找到的重复文件（多出来的副本）：还在这个文件夹里就选中。
     DuplicatesFound {
         folder: PathBuf,
@@ -512,12 +429,10 @@ pub(crate) enum Message {
     SuperBoxFoundInColumnsSelected(crate::super_box::FoundInColumns),
     ShortcutCaptureStarted(crate::shortcuts::ShortcutTarget, CaptureSlot),
     ShortcutCaptureCanceled,
+    /// 设置窗口录到的键；`None` 是不能绑的键。
+    ShortcutKeyRecorded(Option<crate::shortcuts::KeyPress>),
     ShortcutCapturedKeyRemoved,
     ShortcutBindingReset(crate::shortcuts::ShortcutTarget),
-    DragSelectionFinished,
-    GlobalErrorNotificationElapsed(u64),
-    GlobalErrorNotificationPointerEntered(u64),
-    GlobalErrorNotificationPointerExited(u64),
     GlobalErrorNotificationDismissed(u64),
     DismissFloating,
     ArchiveCreation(ArchiveCreationMessage),
@@ -537,7 +452,6 @@ pub(crate) enum Message {
     AdvancedNewFolder(AdvancedNewFolderMessage),
     /// 本地文件传输:二维码下载会话、LocalSend 直推、接收确认与设置。
     Transfer(crate::app::transfer::TransferMessage),
-    FileContextMenuExpansionChanged(FileContextMenuExpansion),
     DeleteSelectedPermanently,
     ContextMenuPreviewExpansionChanged(Option<FileAreaMenuItem>),
     DestructiveActionConfirmed,
@@ -545,22 +459,14 @@ pub(crate) enum Message {
     AuxiliaryWindowCloseRequested(window::Id),
     AuxiliaryWindowResized(window::Id, f32, f32),
     /// 主窗口排出来的大小变了（按此刻的界面缩放）。
-    MainWindowLaidOut(iced::Size),
-    X11Dnd(X11DndMessage),
-    WindowMinimizeRequested(window::Id),
-    WindowMaximizeToggled(window::Id),
-    WindowMaximizedObserved(window::Id, WindowFrameState),
-    WindowDragRequested(window::Id),
-    WindowResizeRequested(window::Id, window::Direction),
+    MainWindowLaidOut(bennu_ui_types::Size),
     WindowFocused(window::Id),
     WindowUnfocused(window::Id),
-    WindowPointerPressed {
-        window: window::Id,
-        button: mouse::Button,
-        status: event::Status,
-    },
+    SideWindowFocused(crate::tondo_windows::SideWindow),
+    SideWindowUnfocused(crate::tondo_windows::SideWindow),
+    /// 在主窗口任何地方按下了左键（哪个控件接了都算）：收起提示条，关掉没固定的预览窗口。
+    MainWindowPressed,
     /// 任一窗口里松开左键：结束进行中的拖拽（被控件捕获时只结束标签拖拽）。
-    WindowPointerReleased(event::Status),
     AddressEditingRequested(BrowserPaneId),
     BreadcrumbSegmentPressed(BrowserPaneId, PathBuf),
     AddressDraftChanged(BrowserPaneId, String),
@@ -568,18 +474,13 @@ pub(crate) enum Message {
     AddressSuggestionSelected(BrowserPaneId, PathBuf),
     AddressSuggestionInputStabilized(AddressSuggestionRequest),
     AddressSuggestionsLoaded(AddressSuggestionRequest, Vec<PathBuf>),
-    AddressBarScrolled,
     SearchInputChanged(String),
     SearchInputStabilized(SearchInputStabilizationRequest),
     SearchSubmitted,
+    SearchInputFocusChanged(bool),
     SearchHistoryKeywordSelected(String),
     SearchHistoryKeywordRemoved(String),
     SearchHistoryCleared,
-    SearchInputFocusChecked(SearchInputFocusCheckRequest, SearchInputFocus),
-    SearchHistoryPopupPointerEntered,
-    SearchHistoryPopupPointerExited,
-    SearchFilterMenuOpened(SearchFilterMenu),
-    SearchFilterMenuClosed,
     SearchFilterPicked(SearchFilterPick),
     SearchEntryTypeToggled(SearchEntryTypePreset),
     /// 筛选栏「标签」里勾或取消一个标签（都要有）。
@@ -590,7 +491,6 @@ pub(crate) enum Message {
     SearchCustomSizeMinChanged(String),
     SearchCustomSizeMaxChanged(String),
     SearchFiltersReset,
-    SearchKeywordCleared,
     SearchWorkspaceClosed,
     SearchResultsLoaded(IndexedSearchRequest, IndexedSearchOutcome),
     SearchScopeRootValidated(
@@ -599,7 +499,7 @@ pub(crate) enum Message {
         tokio_util::sync::CancellationToken,
         bool,
     ),
-    SearchDirectoryBatchLoaded(SearchRunId, Vec<SearchHit>),
+    SearchDirectoryBatchLoaded(SearchRunId, FoundEntries),
     SearchDirectoryFinished(SearchRunId, DirectoryFallbackOutcome),
     SearchOpenContainingDirectory(PathBuf),
     SearchServiceEnsured(
@@ -651,6 +551,8 @@ pub(crate) enum Message {
     SearchPathConfigurationRetryPressed,
     SearchServiceRestartRequested,
     SearchServiceForceRestartPressed,
+    /// 强制重启的确认框里点了取消、按了 Esc。
+    SearchServiceForceRestartCanceled,
     SearchServiceRecoveryFinished(
         SearchServiceRecoveryAction,
         Result<SearchServiceStatus, SearchServiceDiagnostic>,
@@ -671,30 +573,55 @@ pub(crate) enum Message {
     ObservedDirectoryChanges(file_core::DirectoryEntryChanges),
     SettingsOpened,
     SettingsCategorySelected(SettingsCategory),
+    /// 用 Tondo 画的窗口被关掉了：窗口管理器的关闭、它自己的关闭按钮。
+    SideWindowClosed(crate::tondo_windows::SideWindow),
+    /// 用 Tondo 画的窗口里控件没用掉的键（Esc、快捷键）。
+    SideWindowKey(crate::tondo_windows::SideWindow, crate::shortcuts::KeyPress),
+    /// 要开设置窗口时量到的：主窗口所在屏幕多大（主窗口的逻辑像素，已含界面字号的放大；量不到是 `None`），
+    /// 设置窗口在各块屏幕上记住的大小。
+    SettingsWindowPlaced {
+        screen: Option<(f32, f32)>,
+        remembered: Vec<bennu_state::StoredWindowSize>,
+    },
+    /// 用户拖了设置窗口的大小（放大前的逻辑像素）：关的时候记下来。
+    SettingsWindowResized((u32, u32)),
+    SettingsWindowSizeSaved(Result<(), String>),
     SettingsSubpageOpened(SettingsSubpage),
     SettingsSubpageClosed,
     AboutRepositoryLinkPressed,
     TroubleshootingInfoCopyRequested,
     TroubleshootingInfoGathered(String),
     AboutRepositoryLinkOpened(Result<(), String>),
-    ContextMenuSettingsPageShifted(ContextMenuSettingsPageStep),
+    ContextMenuSettingsPageSelected(ContextMenuSettingsPage),
     ContextMenuSettingsItemToggled {
         page: ContextMenuSettingsPage,
         index: usize,
     },
-    ContextMenuSettingsDragStarted {
+    /// 设置里把第 `from` 行拖到了第 `to` 个位置。
+    ContextMenuSettingsItemMoved {
         page: ContextMenuSettingsPage,
-        index: usize,
+        from: usize,
+        to: usize,
     },
-    ContextMenuSettingsResetRequested(ContextMenuSettingsPage),
-    ContextMenuSettingsResetConfirmed(ContextMenuSettingsPage),
+    /// 设置里点了恢复默认：先开确认框。
+    SettingsResetRequested(SettingsReset),
+    /// 确认框里确认、取消（确认的是开着的那一个）。
+    SettingsResetConfirmed,
+    SettingsResetCanceled,
     ThemeModeSelected(ThemeMode),
     ColorSchemePresetSelected(ColorSchemePreset),
     WindowControlVisibilityToggled(WindowControlKind),
-    WindowControlSideSelected(WindowControlKind, WindowControlSide),
-    WindowControlMoveRequested(WindowControlKind, WindowControlMoveDirection),
+    /// 设置里的标题栏预览上拖完一个按钮：放到 `side`，排在 `before` 前面（`None` 排在这一边最后）。
+    WindowControlPlaced {
+        kind: WindowControlKind,
+        side: WindowControlSide,
+        before: Option<WindowControlKind>,
+    },
     WindowControlsReset,
     SidebarStyleSelected(bennu_theme::window_controls::SidebarStyle),
+    /// 拖着「窗口透明度」的滑杆：窗口马上跟着变，松手才存。
+    WindowTransparencyChanged(bennu_theme::window_controls::WindowTransparency),
+    WindowTransparencySettled,
     FileIconStyleSelected(bennu_theme::file_icons::FileIconStyle),
     ApplicationLogsRefreshRequested,
     ApplicationLogsLoaded(
@@ -718,8 +645,6 @@ pub(crate) enum Message {
     PreviewExtensionInputCommitted(usize),
     PreviewExtensionExpandToggled(usize),
     PreviewExtensionRemoved(usize, String),
-    PreviewExtensionResetRequested(usize),
-    PreviewExtensionResetConfirmed(usize),
     LanguageSettingSelected(UiLanguageSetting),
     StartupLocationPolicySelected(crate::config::StartupLocationPolicy),
     LaunchWindowPolicySelected(crate::config::LaunchWindowPolicy),
@@ -733,7 +658,6 @@ pub(crate) enum Message {
     BrowserSessionSaved(Result<(), String>),
     BrowserSessionSaveDelayElapsed,
     ApplicationWindowClosed(window::Id),
-    ApplicationWindowCloseCommandsFinished,
     ApplicationShutdownPersisted(Result<(), String>),
     TerminalEmulatorSelected(TerminalChoice),
     TerminalShellSelected(String),
@@ -747,18 +671,21 @@ pub(crate) enum Message {
     TextSizeSelected(u16),
     /// 浏览内容区上的 Ctrl+滚轮：调密度档（普通滚轮在滚动控件里自己滚，不经过应用）。
     ViewDensityWheel(ScrollbarRegion, mouse::ScrollDelta),
-    WindowChromeAnimationTick,
-    ColumnBrowserScrolled(BrowserPaneId, f32, f32),
     ColumnScrolled(BrowserPaneId, PathBuf, f32, f32, ScrollMotion),
     /// 列表滚动位置(`report_scroll` 只在应用需要时报告:越过已排行的余量、
     /// 有输入、停下):offset_y 为内容偏移,viewport 是滚动区的可视区
     /// 窗口坐标矩形——hover 滚动补偿用它把存量光标位置换算成行流内
     /// 落点,与渲染同源,不另推布局。
     /// 最后一项说此刻在动还是停下了:滚动中先不开始做缩略图。
-    ListScrolled(BrowserPaneId, f32, iced::Rectangle, ScrollMotion),
-    /// 大图滚动位置:语义同 ListScrolled,网格无表头,flow 顶点即内容偏移。
-    IconGridScrolled(BrowserPaneId, f32, iced::Rectangle, ScrollMotion),
-    ColumnResizeStarted(BrowserPaneId, usize),
+    ListScrolled(BrowserPaneId, f32, bennu_ui_types::Rectangle, ScrollMotion),
+    /// 拖着分屏中间的线：前一个窗格要占几成（0–1），先不存。
+    SplitShareDragged(f32),
+    /// 拖完松开：存下来。
+    SplitShareChosen(f32),
+    /// 拖着分栏里第几栏右边的线（Tondo 画的窗口）：它要占一页的几成，先不存。
+    ColumnShareDragged(usize, f32),
+    /// 拖完松开：那一栏最后占一页的几成，存下来。
+    ColumnShareChosen(usize, f32),
     OpenDirectoryFromMiddleClick(BrowserPaneId, PathBuf),
     /// 中键点击压缩包条目：直接按右键「智能解压」规则解压，替代旧的开
     /// 新标签页浏览——压缩包对中键而言是待解压的文件而不是可下钻目录。
@@ -767,20 +694,15 @@ pub(crate) enum Message {
     /// 守卫才能按真实点击上下文判定，与右键 EntryRightClicked 同一契约。
     ArchiveMiddlePressed(BrowserPaneId, PathBuf),
     OpenTrashInNewTab(BrowserPaneId),
-    TabPressed(BrowserPaneId, usize),
+    /// 标签拉出了标签条，指针在主窗口里的哪；拉回去、松手了。
+    TabPulled(BrowserPaneId, usize, Point),
+    TabPulledBack,
+    TabPullDropped,
     TabCloseRequested(BrowserPaneId, usize),
-    /// 指针进了标签：拖着标签时换位置，平时记下悬停（没选中的标签悬停才出 ×）。
-    TabPointerEntered(BrowserPaneId, usize),
-    TabPointerLeft(BrowserPaneId, usize),
-    /// 在标签条上竖着滚滚轮：切到左边 / 右边的标签页（横着滑是滚动标签条）。
-    TabStripWheeled(BrowserPaneId, iced::mouse::ScrollDelta),
-    /// 标签条滚动区报上来的位置（标签放不下、能滚的时候）。
-    TabStripScrolled(BrowserPaneId, TabStripScroll),
-    TabDragFinished,
-    TabFileDropEntered(FileDragGestureId, TabFileDropTarget),
-    TabFileDropExited(FileDragGestureId, TabFileDropTarget),
-    TabFileDropReleased(FileDragGestureId, TabFileDropTarget),
-    TabFileDropHoverElapsed(TabDropHover),
+    /// 点了一个标签（Tondo 的标签条：拖着排序由它自己认，这里只是换到它）。
+    TabChosen(BrowserPaneId, usize),
+    /// Tondo 的标签条拖着排好了：窗格里标签（id）放到另一个标签（id）原来的位置，中间的让开。
+    TabMoved(BrowserPaneId, usize, usize),
     NavigateTo(PathBuf),
     OpenPath(PathBuf),
     /// 右键「智能解压到当前文件夹」。
@@ -796,15 +718,12 @@ pub(crate) enum Message {
     /// 右键「查看归档内容」：安装包、电子书这类外壳双击交给默认程序，从这里进去看。
     BrowseArchive(PathBuf),
     TrashOpened,
-    Back,
-    Forward,
-    AddressInputFocusChecked(BrowserPaneId, bool),
-    RenameInputFocusChecked(bool),
+    /// 地址框丢了键盘焦点：不编辑了。
+    AddressInputBlurred(BrowserPaneId),
     /// 预览窗里的预览键不是在搜索条里打字：关预览。
-    PreviewWindowCloseKeyConfirmed,
     RenameInputChanged(String),
-    RenameInputUndoRequested,
-    RenameInputRedoRequested,
+    /// 改名框里按了 Esc（Tondo 的输入框自己收着 Esc，交回这一条）：放弃，不提交。
+    RenameCanceled,
     BeginRename(PathBuf),
     OpenTerminalHere(PathBuf),
     RenameSelected,
@@ -828,18 +747,6 @@ pub(crate) enum Message {
     ClipboardFileCreated(Result<PathBuf, String>),
     DesktopActivationReceived(DesktopActivationEvent),
     DesktopActivationRuntimeFailed(String),
-    WaylandWindowHandleLoaded(Result<Option<WaylandWindowHandle>, String>),
-    WaylandFilesDropped(WaylandDndFileDrop),
-    WaylandFileDropFailed(WaylandFileDropTargetSessionId, String),
-    WaylandFileDragSourceEvent(WaylandFileDragSourceEvent),
-    WaylandFileDropTargetEvent(WaylandFileDropTargetEvent),
-    WaylandDndRuntimeFailed(String),
-    /// 拖出位图的后台预渲染完成;gesture_id 用于校验结果归属,拖拽已
-    /// 取消或手势更替时迟到结果直接丢弃。
-    WaylandDragIconReady {
-        gesture_id: FileDragGestureId,
-        icon: Result<WaylandFileDragIcon, String>,
-    },
     FileDropOperationSelected(FileClipboardOperation),
     FileDropCancelled,
     /// 冲突检查读不到某项源或目标的信息时 `conflicts` 是错误：无从判断就不能放行入队。
@@ -989,155 +896,6 @@ pub(crate) struct StartupEnvironment {
     pub(crate) rendering_environment_status: StartupRenderingEnvironmentStatus,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) enum ContextMenuState {
-    FileArea(FileContextMenuState),
-    Trash(TrashContextMenuState),
-    ListColumns(ListColumnMenuState),
-    SidebarBookmark(SidebarBookmarkContextMenuState),
-    SidebarDevice(SidebarDeviceContextMenuState),
-    NetworkConnection(SidebarNetworkConnectionContextMenuState),
-    UnsavedNetworkLocation(UnsavedNetworkLocationMenuState),
-    SmartFolder(SmartFolderContextMenuState),
-    RightDock(RightDockMenuState),
-    Terminal(TerminalMenuState),
-    FileOperation(FileOperationMenuState),
-    ToolbarOverflow(ToolbarOverflowMenuState),
-    Toolbar(ToolbarMenuState),
-}
-
-/// 右键工具栏：只有「自定义工具栏…」。不在编辑时不给移除，免得误删（用户 2026-12-07）。
-#[derive(Debug, Clone)]
-pub(crate) struct ToolbarMenuState {
-    pub(crate) position: Point,
-}
-
-/// 工具栏「»」打开的菜单：这条栏那一刻收起的项。窗口一变大小就关（收起的项跟着变了）。
-#[derive(Debug, Clone)]
-pub(crate) struct ToolbarOverflowMenuState {
-    pub(crate) bar: crate::toolbar::ToolbarBar,
-    /// 布局里的下标。
-    pub(crate) items: Vec<usize>,
-    /// 「»」按钮在窗口里的位置：顶部的菜单在它下面展开，底部的在它上面。
-    pub(crate) anchor: iced::Rectangle,
-}
-
-/// 「»」和它的菜单之间的空。
-const TOOLBAR_OVERFLOW_MENU_GAP: f32 = 4.0;
-
-impl ToolbarOverflowMenuState {
-    fn placement(&self) -> crate::floating_surface::FloatingPlacement {
-        use crate::floating_surface::FloatingPlacement;
-        match self.bar {
-            crate::toolbar::ToolbarBar::Top => FloatingPlacement::At(Point::new(
-                self.anchor.x,
-                self.anchor.y + self.anchor.height + TOOLBAR_OVERFLOW_MENU_GAP,
-            )),
-            // 底部条下面没地方了：右下角贴着「»」右上方往上长。
-            crate::toolbar::ToolbarBar::Bottom => FloatingPlacement::AnchorBottomRight {
-                anchor: Point::new(
-                    self.anchor.x + self.anchor.width,
-                    self.anchor.y - TOOLBAR_OVERFLOW_MENU_GAP,
-                ),
-            },
-        }
-    }
-}
-
-/// 任务行的右键菜单。`opens_landing`、`retries` 是打开菜单那一刻这个任务能不能去看结果、能不能重试。
-#[derive(Debug, Clone)]
-pub(crate) struct FileOperationMenuState {
-    pub(crate) position: Point,
-    pub(crate) task_id: u64,
-    pub(crate) opens_landing: bool,
-    pub(crate) retries: bool,
-}
-
-/// 终端网格里右键（程序没要鼠标时）：复制、粘贴、全选、清屏、新标签。
-#[derive(Debug, Clone)]
-pub(crate) struct TerminalMenuState {
-    pub(crate) position: Point,
-    /// 打开菜单那一刻有没有选区（没有时「复制」点不了）。
-    pub(crate) has_selection: bool,
-}
-
-/// 右键停靠区（标题栏、标签条、面板里没有自己右键菜单的地方）弹出的菜单：开关各面板、锁定。
-#[derive(Debug, Clone)]
-pub(crate) struct RightDockMenuState {
-    pub(crate) position: Point,
-    /// 打开菜单那一刻在栏里的面板和锁定状态（菜单点一下就关，不会过时）。
-    pub(crate) open_panels: Vec<crate::right_dock::DockPanel>,
-    pub(crate) locked: bool,
-    /// 「显示鼠标悬停的项目」现在开没开。
-    pub(crate) shows_hovered_item: bool,
-    /// 从某个面板里右键时下面多出的那一段。
-    pub(crate) panel_section: Option<DockMenuPanelSection>,
-}
-
-/// 停靠区菜单里属于某个面板的那一段，带着打开菜单那一刻的设置。
-#[derive(Debug, Clone)]
-pub(crate) enum DockMenuPanelSection {
-    /// 信息面板：显示哪些信息。
-    InfoFields(crate::info_panel::InfoPanelPreferences),
-    /// 文件夹树：只限主目录（当前目录在主目录外时照样从 `/` 开始）。
-    FolderTree { limit_to_home: bool },
-}
-
-impl ContextMenuState {
-    /// 菜单放在哪：右键菜单钉在按下的地方，工具栏「»」的菜单贴着「»」往栏外展开。
-    pub(crate) fn placement(&self) -> crate::floating_surface::FloatingPlacement {
-        use crate::floating_surface::FloatingPlacement;
-        let position = match self {
-            Self::FileArea(menu) => menu.position,
-            Self::Trash(menu) => menu.position,
-            Self::ListColumns(menu) => menu.position,
-            Self::SidebarBookmark(menu) => menu.position,
-            Self::SidebarDevice(menu) => menu.position,
-            Self::NetworkConnection(menu) => menu.position,
-            Self::UnsavedNetworkLocation(menu) => menu.position,
-            Self::SmartFolder(menu) => menu.position,
-            Self::RightDock(menu) => menu.position,
-            Self::Terminal(menu) => menu.position,
-            Self::FileOperation(menu) => menu.position,
-            Self::Toolbar(menu) => menu.position,
-            Self::ToolbarOverflow(menu) => return menu.placement(),
-        };
-        FloatingPlacement::At(position)
-    }
-
-    pub(crate) fn paste_directory(&self) -> Option<&PathBuf> {
-        match self {
-            Self::FileArea(menu) => Some(&menu.paste_directory),
-            Self::Trash(_) => None,
-            Self::ListColumns(_) => None,
-            Self::SidebarBookmark(_) => None,
-            Self::SidebarDevice(_) => None,
-            Self::NetworkConnection(_) | Self::UnsavedNetworkLocation(_) => None,
-            Self::SmartFolder(_)
-            | Self::RightDock(_)
-            | Self::Terminal(_)
-            | Self::FileOperation(_)
-            | Self::Toolbar(_)
-            | Self::ToolbarOverflow(_) => None,
-        }
-    }
-}
-
-/// 回收站里的右键菜单。回收站不是目录，没有粘贴、新建的落点，只有恢复、彻底删除、
-/// 清空和属性。
-#[derive(Debug, Clone)]
-pub(crate) struct TrashContextMenuState {
-    pub(crate) target: Option<PathBuf>,
-    pub(crate) position: Point,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ListColumnMenuState {
-    pub(crate) position: Point,
-    /// 菜单里列出的列：用户配置的列项里、在打开菜单的位置上有内容的那些。
-    pub(crate) columns: Vec<ListColumnKind>,
-}
-
 /// 文件区菜单在哪儿打开：文件夹里能粘贴、新建；搜索结果里没有落点，多一项「打开所在
 /// 文件夹」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1171,8 +929,6 @@ pub(crate) struct FileContextMenuState {
     pub(crate) paste_directory: PathBuf,
     pub(crate) selection: SelectionMenuAvailability,
     pub(crate) delete_action: FileDeleteAction,
-    pub(crate) position: Point,
-    pub(crate) expansion: FileContextMenuExpansion,
     /// 打开菜单时按 pane 视图模式求值的分组方式入口门控
     /// （仅空白菜单为真）；渲染层只读该结果，不再感知视图模式。
     pub(crate) grouping_entry_visible: bool,
@@ -1180,19 +936,10 @@ pub(crate) struct FileContextMenuState {
     pub(crate) selection_archives: Vec<PathBuf>,
     /// 菜单发起位置在压缩包内部（含包根）：条目菜单切换为只读子集。
     pub(crate) inside_archive: bool,
-    /// 键盘在菜单里停在哪；鼠标移进菜单行就清掉，两种高亮不同时出现。
-    pub(crate) keyboard_highlight: Option<MenuHighlight>,
     /// 打开菜单那一刻适用于这一批的自定义动作和服务菜单。
     pub(crate) actions: crate::actions::ApplicableActions,
     /// 「标签」子菜单要的：这一批是哪些、各有什么标签、已知标签和颜色。
     pub(crate) tags: crate::app::tags::MenuTags,
-}
-
-/// 键盘在菜单里的位置：第几行，展开了子菜单时还有子菜单里的第几项。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MenuHighlight {
-    pub(crate) row: usize,
-    pub(crate) member: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1210,39 +957,6 @@ impl FileDeleteAction {
             Self::MixedSelection => tr!("Delete"),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileContextMenuExpansion {
-    None,
-    /// 展开锚点组的子菜单;锚点是组内一级行对应的菜单项。
-    Group(FileAreaMenuItem),
-    /// 空白菜单末尾固定的「分组方式」子菜单;不进可配置菜单体系,
-    /// 与组锚点共用悬停展开状态。
-    FileGrouping,
-    /// 服务菜单自己的子菜单（`X-KDE-Submenu`），序号是它在菜单里的第几个。
-    ServiceSubmenu(usize),
-    /// 「标签」子菜单：列出标签，勾上的是选中的都有的。
-    Tags,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct SidebarBookmarkContextMenuState {
-    pub(crate) path: PathBuf,
-    pub(crate) position: Point,
-}
-
-/// 侧栏智能文件夹的右键菜单：只有移除。
-#[derive(Debug, Clone)]
-pub(crate) struct UnsavedNetworkLocationMenuState {
-    pub(crate) mounted: desktop_linux::MountedNetworkLocation,
-    pub(crate) position: Point,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct SmartFolderContextMenuState {
-    pub(crate) query: String,
-    pub(crate) position: Point,
 }
 
 // 纯搬移：SidebarLocation/SidebarLocationKind 已下沉 bennu-sidebar

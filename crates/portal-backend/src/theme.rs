@@ -7,37 +7,41 @@
 use std::path::Path;
 
 use bennu_state::UserSettingsStore;
-use bennu_theme::control_pointer::ControlPointer;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{
     SidebarStyle, WindowControlKind, WindowControlPlacement, WindowControlSide,
-    WindowControlsConfig,
+    WindowControlsConfig, WindowTransparency,
 };
 use bennu_theme::{
     parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, MatugenColors,
-    ThemeMode,
+    ThemeMode, UiColorRoles,
 };
-use iced::Theme;
+use bennu_tondo::theme::clickable_pointer;
 use serde::{Deserialize, Serialize};
+use tondo_ui::PointerShape;
 
 /// 从主程序状态库读出的外观偏好（解析失败视为未设置）。
 pub(crate) struct StoredAppearance {
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
+    pub(crate) window_transparency: WindowTransparency,
     pub(crate) window_controls: WindowControlsConfig,
-    pub(crate) control_pointer: ControlPointer,
     pub(crate) file_icon_style: FileIconStyle,
+    pub(crate) hand_pointer_on_controls: bool,
 }
 
 /// 选择窗、预览窗画出来的样子：一次读设置得到的配色、侧栏样式、窗口按钮（放哪边、
 /// 藏哪个）、可点控件的指针形状和文件图标（彩色还是单色），和主程序的窗口一样。
 pub(crate) struct PickerLook {
-    pub(crate) theme: Theme,
+    pub(crate) theme: UiColorRoles,
+    /// 选的哪套配色：Tondo 外壳照它把配色铺成 Tondo 的明暗层次。
+    pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
+    pub(crate) window_transparency: WindowTransparency,
     pub(crate) window_controls: WindowControlsConfig,
-    pub(crate) control_pointer: ControlPointer,
     pub(crate) file_icon_style: FileIconStyle,
+    pub(crate) clickable_pointer: PointerShape,
 }
 
 pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
@@ -51,17 +55,21 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
     match appearance {
         Some(appearance) => PickerLook {
             theme,
+            color_scheme: appearance.color_scheme,
             sidebar_style: appearance.sidebar_style,
+            window_transparency: appearance.window_transparency,
             window_controls: appearance.window_controls,
-            control_pointer: appearance.control_pointer,
             file_icon_style: appearance.file_icon_style,
+            clickable_pointer: clickable_pointer(appearance.hand_pointer_on_controls),
         },
         None => PickerLook {
             theme,
+            color_scheme: ColorSchemePreset::Default,
             sidebar_style: SidebarStyle::default(),
+            window_transparency: WindowTransparency::default(),
             window_controls: WindowControlsConfig::default(),
-            control_pointer: ControlPointer::default(),
             file_icon_style: FileIconStyle::default(),
+            clickable_pointer: clickable_pointer(false),
         },
     }
 }
@@ -71,7 +79,7 @@ fn compose(
     system_mode: AppearanceMode,
     appearance: Option<&StoredAppearance>,
     matugen: Option<MatugenColors>,
-) -> Theme {
+) -> UiColorRoles {
     let mut theme = ApplicationTheme::new(system_mode);
     theme.replace_matugen(matugen);
     match appearance {
@@ -94,6 +102,8 @@ struct AppearanceSettings {
     color_scheme: String,
     #[serde(default = "default_sidebar_style")]
     sidebar_style: String,
+    #[serde(default = "default_window_transparency")]
+    window_transparency: u8,
     #[serde(default = "default_window_controls")]
     window_controls: Vec<StoredWindowControl>,
     /// 主程序存的是 `Option<bool>`：没改过是 null，旧数据没有这个键。
@@ -118,6 +128,7 @@ impl Default for AppearanceSettings {
             theme_mode: default_theme_mode(),
             color_scheme: default_color_scheme(),
             sidebar_style: default_sidebar_style(),
+            window_transparency: default_window_transparency(),
             window_controls: default_window_controls(),
             hand_pointer_on_controls: None,
             file_icon_style: None,
@@ -162,6 +173,10 @@ fn default_sidebar_style() -> String {
     SidebarStyle::default().config_value().to_owned()
 }
 
+fn default_window_transparency() -> u8 {
+    WindowTransparency::default().percent()
+}
+
 fn default_theme_mode() -> String {
     "automatic".to_owned()
 }
@@ -188,18 +203,18 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
     Some(StoredAppearance {
         theme_mode,
         color_scheme,
-        // 侧栏样式读不懂不连累配色：主程序那边会提示并改回默认。
+        // 侧栏样式、透明度读不懂不连累配色：主程序那边会提示并改回默认。
         sidebar_style: SidebarStyle::from_config_value(&stored.sidebar_style).unwrap_or_default(),
+        window_transparency: WindowTransparency::from_percent(stored.window_transparency)
+            .unwrap_or_default(),
         window_controls: window_controls_from_stored(&stored.window_controls),
-        control_pointer: ControlPointer::from_hand_setting(
-            stored.hand_pointer_on_controls.unwrap_or_default(),
-        ),
         // 读不懂的和没设过的一样用默认（彩色）：主程序那边会提示并改回默认。
         file_icon_style: stored
             .file_icon_style
             .as_deref()
             .and_then(FileIconStyle::from_config_value)
             .unwrap_or_default(),
+        hand_pointer_on_controls: stored.hand_pointer_on_controls.unwrap_or_default(),
     })
 }
 
@@ -276,7 +291,6 @@ fn load_matugen_colors() -> Option<MatugenColors> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bennu_theme::ui_colors;
 
     /// 字体键与主程序设置文档同名；旧文档没有这两个键时跟随系统。
     #[test]
@@ -324,20 +338,20 @@ mod tests {
             theme_mode,
             color_scheme,
             sidebar_style: SidebarStyle::Embedded,
+            window_transparency: WindowTransparency::default(),
             window_controls: WindowControlsConfig::default(),
-            control_pointer: ControlPointer::default(),
             file_icon_style: FileIconStyle::default(),
+            hand_pointer_on_controls: false,
         }
     }
 
     #[test]
     fn missing_preferences_follow_the_system_mode() {
         let dark = compose(AppearanceMode::Dark, None, None);
-        assert!(dark.extended_palette().is_dark);
-        assert!(
-            !compose(AppearanceMode::Light, None, None)
-                .extended_palette()
-                .is_dark
+        assert_eq!(dark.mode, AppearanceMode::Dark);
+        assert_eq!(
+            compose(AppearanceMode::Light, None, None).mode,
+            AppearanceMode::Light
         );
     }
 
@@ -347,7 +361,7 @@ mod tests {
         let chooser = compose(AppearanceMode::Light, Some(&preferences), None);
         let main_window = ApplicationTheme::new(AppearanceMode::Light)
             .active(ThemeMode::Dark, ColorSchemePreset::Nord);
-        assert_eq!(ui_colors(&chooser), ui_colors(&main_window));
+        assert_eq!(chooser, main_window);
     }
 
     #[test]
@@ -355,15 +369,12 @@ mod tests {
         let generated = parse_matugen_colors(GENERATED).expect("fixture must be valid");
         let selected = stored(ThemeMode::Light, ColorSchemePreset::Matugen);
         let with_file = compose(AppearanceMode::Light, Some(&selected), Some(generated));
-        assert_eq!(
-            with_file.palette().background,
-            iced::Color::from_rgb8(0xfd, 0xf7, 0xff)
-        );
+        assert_eq!(with_file.background, tondo::Color::hex(0xfdf7ff));
 
         let default = stored(ThemeMode::Light, ColorSchemePreset::Default);
         assert_eq!(
-            ui_colors(&compose(AppearanceMode::Light, Some(&selected), None)),
-            ui_colors(&compose(AppearanceMode::Light, Some(&default), None))
+            compose(AppearanceMode::Light, Some(&selected), None),
+            compose(AppearanceMode::Light, Some(&default), None)
         );
     }
 
@@ -391,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn the_chooser_reads_the_sidebar_style_and_ignores_an_unknown_one() {
+    fn the_chooser_reads_the_window_style_and_ignores_an_unknown_one() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let database = directory.path().join("state.sqlite");
         UserSettingsStore::new(&database).expect("create store");
@@ -406,13 +417,22 @@ mod tests {
                 .unwrap();
         };
 
-        write(r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"floating"}"#);
+        write(
+            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"floating","window_transparency":7}"#,
+        );
         let appearance = read_stored_appearance(&database).expect("stored appearance");
         assert_eq!(appearance.sidebar_style, SidebarStyle::Floating);
+        assert_eq!(appearance.window_transparency.percent(), 7);
 
-        write(r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"glass"}"#);
+        write(
+            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"glass","window_transparency":90}"#,
+        );
         let appearance = read_stored_appearance(&database).expect("stored appearance");
         assert_eq!(appearance.sidebar_style, SidebarStyle::Embedded);
+        assert_eq!(
+            appearance.window_transparency,
+            WindowTransparency::default()
+        );
         assert_eq!(appearance.color_scheme, ColorSchemePreset::Nord);
     }
 
@@ -504,44 +524,6 @@ mod tests {
         // 旧设置没有这个键：和主程序默认一样。
         write(r#"{"theme_mode":"dark","color_scheme":"nord"}"#);
         assert_eq!(read().window_controls, WindowControlsConfig::default());
-    }
-
-    #[test]
-    fn the_chooser_follows_the_hand_pointer_setting_and_defaults_to_the_arrow() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let database = directory.path().join("state.sqlite");
-        UserSettingsStore::new(&database).expect("create store");
-        let pointer_for = |payload: &str| {
-            rusqlite::Connection::open(&database)
-                .unwrap()
-                .execute(
-                    "INSERT OR REPLACE INTO user_preferences (preference_key, payload_json, updated_at_ms)
-                     VALUES (?1, ?2, 1)",
-                    [bennu_state::USER_PREFERENCES_KEY, payload],
-                )
-                .unwrap();
-            read_stored_appearance(&database)
-                .expect("stored appearance")
-                .control_pointer
-        };
-
-        assert_eq!(
-            pointer_for(r#"{"hand_pointer_on_controls":true}"#),
-            ControlPointer::Hand
-        );
-        assert_eq!(
-            pointer_for(r#"{"hand_pointer_on_controls":false}"#),
-            ControlPointer::Arrow
-        );
-        // 主程序没改过时写 null；旧数据干脆没有这个键。
-        assert_eq!(
-            pointer_for(r#"{"hand_pointer_on_controls":null}"#),
-            ControlPointer::Arrow
-        );
-        assert_eq!(
-            pointer_for(r#"{"theme_mode":"dark"}"#),
-            ControlPointer::Arrow
-        );
     }
 
     #[test]

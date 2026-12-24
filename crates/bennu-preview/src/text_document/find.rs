@@ -5,6 +5,7 @@
 //! Markdown 渲染模式下搜的是渲染后的文字（`rendered_find`），原文模式搜文件。
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
@@ -19,14 +20,14 @@ use super::{LineCountStatus, TextPreviewDocument, TextRead, ViewerJump};
 
 /// 文字上方的条：搜索或跳行，同一时间只有一个。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FindBar {
+pub(crate) enum FindBar {
     Search,
     GotoLine { input: String },
 }
 
 /// 搜索条上的计数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SearchSummary {
+pub(crate) struct SearchSummary {
     /// 当前匹配是第几个；没有当前匹配或还没数到它时为 None。
     pub ordinal: Option<u64>,
     /// 到目前为止数到的匹配数。
@@ -113,41 +114,34 @@ impl TextFind {
 }
 
 impl TextPreviewDocument {
-    pub fn find_bar(&self) -> Option<&FindBar> {
+    pub(crate) fn find_bar(&self) -> Option<&FindBar> {
         self.find.bar.as_ref()
     }
 
-    pub fn search_query(&self) -> &SearchQuery {
+    pub(crate) fn search_query(&self) -> &SearchQuery {
         &self.find.query
     }
 
     /// 窗口里的匹配，按位置排好。
-    pub fn search_matches(&self) -> &[TextMatch] {
+    pub(crate) fn search_matches(&self) -> &[TextMatch] {
         self.find
             .run
             .as_ref()
             .map_or(&[], |run| run.window_matches.as_slice())
     }
 
-    pub fn current_match(&self) -> Option<TextMatch> {
+    pub(crate) fn current_match(&self) -> Option<TextMatch> {
         self.find.run.as_ref().and_then(|run| run.current)
     }
 
     /// 渲染模式的匹配与当前匹配的下标。
-    pub fn rendered_search(&self) -> Option<(&[RenderedMatch], Option<usize>)> {
+    pub(crate) fn rendered_search(&self) -> Option<(&Arc<[RenderedMatch]>, Option<usize>)> {
         let rendered = self.find.rendered.as_ref()?;
         Some((rendered.matches(), rendered.current()))
     }
 
-    /// 渲染模式当前匹配所在的块（引擎据此把那一块滚进视口）。
-    pub(crate) fn rendered_current_block(&self) -> Option<usize> {
-        let rendered = self.find.rendered.as_ref()?;
-        let found = &rendered.matches()[rendered.current()?];
-        self.markdown()?.block_of_unit(found.unit)
-    }
-
     /// 搜索条上的计数；没有在搜时 None。渲染模式一次就数完。
-    pub fn search_summary(&self) -> Option<SearchSummary> {
+    pub(crate) fn search_summary(&self) -> Option<SearchSummary> {
         if let Some(rendered) = &self.find.rendered {
             return Some(SearchSummary {
                 ordinal: rendered.current().map(|index| index as u64 + 1),
@@ -166,7 +160,7 @@ impl TextPreviewDocument {
         })
     }
 
-    pub fn goto_in_flight(&self) -> bool {
+    pub(crate) fn goto_in_flight(&self) -> bool {
         self.find.goto_in_flight.is_some()
     }
 

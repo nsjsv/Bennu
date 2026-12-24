@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::app::FileBrowser;
 use crate::model::{BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, Message, SplitAxis};
@@ -32,7 +32,6 @@ impl FileBrowser {
         directory: PathBuf,
         axis: SplitAxis,
     ) -> Task<Message> {
-        self.context_menu = None;
         self.preview_engine.clear_preview();
 
         let source_id = self.active_pane_id();
@@ -57,10 +56,8 @@ impl FileBrowser {
         };
 
         self.reset_active_pane_context();
-        self.sync_tab_bar_visibility();
         Task::batch([
             self.reload_current(),
-            self.request_breadcrumb_drop_target_bounds_measurement(),
             // 中键分屏同样改变 panes 与 pane_layout，归属会话保存不变量。
             self.request_browser_session_save(),
         ])
@@ -104,7 +101,7 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard;
+    use bennu_ui_types::keyboard;
 
     use super::*;
     use crate::config;

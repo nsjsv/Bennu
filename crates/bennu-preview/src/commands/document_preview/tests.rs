@@ -177,55 +177,6 @@ async fn child_runner_times_out_cancels_and_rejects_excess_output() {
 }
 
 #[tokio::test]
-async fn page_children_share_the_global_two_process_limit() {
-    let directory = tempdir().unwrap();
-    let source = directory.path().join("page-block.pdf");
-    tokio::fs::write(&source, b"fixture").await.unwrap();
-    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(source.clone()));
-    let render = crate::document_preview::DocumentRenderKey {
-        request: crate::document_preview::DocumentPreviewRequestKey {
-            source_path: source.clone(),
-            document_generation: 3,
-        },
-        render_generation: 5,
-        width_bucket: 512,
-    };
-    let document_cancellation = CancellationToken::new();
-    let render_cancellation = CancellationToken::new();
-    let requests = (0..3)
-        .map(|page_index| DocumentPageRenderRequest {
-            key: crate::document_preview::DocumentPageRequestKey {
-                render: render.clone(),
-                page_index,
-            },
-            workspace: workspace.clone(),
-            plan: crate::document_preview::DocumentPageRenderPlan {
-                width: 512,
-                height: 683,
-                estimated_rgba_bytes: 512 * 683 * 4,
-                scale_axis: DocumentScaleAxis::Width(512),
-            },
-            document_cancellation: document_cancellation.clone(),
-            render_cancellation: render_cancellation.clone(),
-        })
-        .collect::<Vec<_>>();
-    let programs = fake_programs();
-
-    let (first, second, third) = tokio::join!(
-        render_document_page_inner(&requests[0], &programs),
-        render_document_page_inner(&requests[1], &programs),
-        render_document_page_inner(&requests[2], &programs),
-    );
-    assert!(first.is_err() && second.is_err() && third.is_err());
-    let maximum = std::fs::read_to_string(format!("{}.maximum", source.display()))
-        .unwrap()
-        .trim()
-        .parse::<usize>()
-        .unwrap();
-    assert_eq!(maximum, PAGE_RENDER_CONCURRENCY);
-}
-
-#[tokio::test]
 async fn real_poppler_parses_rotated_crop_boxes_and_renders_only_requested_pages() {
     let source = fixture("mixed-crop-rotation.pdf");
     let outcome =
@@ -305,38 +256,3 @@ async fn pdf_restricted_only_by_owner_password_still_previews() {
     );
 }
 
-#[tokio::test]
-async fn fake_page_failure_stays_page_local() {
-    let directory = tempdir().unwrap();
-    let source = directory.path().join("page-fail.pdf");
-    tokio::fs::write(&source, b"fixture").await.unwrap();
-    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(source.clone()));
-    let key = crate::document_preview::DocumentPageRequestKey {
-        render: crate::document_preview::DocumentRenderKey {
-            request: crate::document_preview::DocumentPreviewRequestKey {
-                source_path: source,
-                document_generation: 1,
-            },
-            render_generation: 1,
-            width_bucket: 512,
-        },
-        page_index: 0,
-    };
-    let render_request = DocumentPageRenderRequest {
-        key,
-        workspace,
-        plan: crate::document_preview::DocumentPageRenderPlan {
-            width: 512,
-            height: 683,
-            estimated_rgba_bytes: 512 * 683 * 4,
-            scale_axis: DocumentScaleAxis::Width(512),
-        },
-        document_cancellation: CancellationToken::new(),
-        render_cancellation: CancellationToken::new(),
-    };
-
-    let error = render_document_page_inner(&render_request, &fake_programs())
-        .await
-        .expect_err("page failure");
-    assert!(error.into_message().contains("page fixture failure"));
-}

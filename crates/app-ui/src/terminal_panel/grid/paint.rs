@@ -3,7 +3,8 @@
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::RenderableContent;
 use alacritty_terminal::vte::ansi::{Color as TermColor, CursorShape, NamedColor};
-use iced::{Color, Theme};
+use bennu_theme::UiColorRoles;
+use tondo::Color;
 
 use alacritty_terminal::term::search::Match;
 
@@ -15,98 +16,97 @@ const DIM_ALPHA: f32 = 0.66;
 
 /// 一帧要画的东西，坐标都是格子（行、列从 0 数）。
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct GridPaint {
+pub(crate) struct GridPaint {
     /// 和默认背景不同的背景段（含选区、实心光标）。
-    pub(super) backgrounds: Vec<CellSpan>,
-    pub(super) texts: Vec<TextRun>,
+    pub(crate) backgrounds: Vec<CellSpan>,
+    pub(crate) texts: Vec<TextRun>,
     /// 下划线、删除线。
-    pub(super) strokes: Vec<Stroke>,
+    pub(crate) strokes: Vec<Stroke>,
     /// 没被并进格子颜色的光标：空心框、下划线、竖线。
-    pub(super) cursor: Option<CursorMark>,
+    pub(crate) cursor: Option<CursorMark>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct CellSpan {
-    pub(super) line: usize,
-    pub(super) column: usize,
-    pub(super) width: usize,
-    pub(super) color: Color,
+pub(crate) struct CellSpan {
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) width: usize,
+    pub(crate) color: Color,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct TextRun {
-    pub(super) line: usize,
-    pub(super) column: usize,
-    pub(super) content: String,
-    pub(super) color: Color,
-    pub(super) bold: bool,
-    pub(super) italic: bool,
+pub(crate) struct TextRun {
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) content: String,
+    pub(crate) color: Color,
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
     /// 只有 ASCII：等宽字体一定有，宽度就是格宽，可以不做复杂排版。
-    pub(super) ascii: bool,
+    pub(crate) ascii: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Stroke {
-    pub(super) line: usize,
-    pub(super) column: usize,
-    pub(super) width: usize,
-    pub(super) kind: StrokeKind,
-    pub(super) color: Color,
+pub(crate) struct Stroke {
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) width: usize,
+    pub(crate) kind: StrokeKind,
+    pub(crate) color: Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StrokeKind {
+pub(crate) enum StrokeKind {
     Underline,
     DoubleUnderline,
     Strikeout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct CursorMark {
-    pub(super) line: usize,
-    pub(super) column: usize,
-    pub(super) width: usize,
-    pub(super) shape: CursorShape,
-    pub(super) color: Color,
+pub(crate) struct CursorMark {
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) width: usize,
+    pub(crate) shape: CursorShape,
+    pub(crate) color: Color,
 }
 
 /// 选区、搜索匹配用的颜色（从主题来）。
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Highlight {
-    pub(super) selection_background: Color,
-    pub(super) selection_text: Color,
-    pub(super) match_background: Color,
-    pub(super) match_text: Color,
-    pub(super) current_match_background: Color,
-    pub(super) current_match_text: Color,
+pub(crate) struct Highlight {
+    pub(crate) selection_background: Color,
+    pub(crate) selection_text: Color,
+    pub(crate) match_background: Color,
+    pub(crate) match_text: Color,
+    pub(crate) current_match_background: Color,
+    pub(crate) current_match_text: Color,
 }
 
 impl Highlight {
-    pub(super) fn for_theme(theme: &Theme) -> Self {
-        let palette = theme.extended_palette();
+    pub(crate) fn for_theme(theme: &UiColorRoles) -> Self {
         Self {
-            selection_background: palette.primary.weak.color,
-            selection_text: palette.primary.weak.text,
-            match_background: palette.warning.weak.color,
-            match_text: palette.warning.weak.text,
-            current_match_background: palette.warning.strong.color,
-            current_match_text: palette.warning.strong.text,
+            selection_background: theme.primary_container,
+            selection_text: theme.on_primary_container,
+            match_background: theme.tertiary_container,
+            match_text: theme.on_tertiary_container,
+            current_match_background: theme.tertiary,
+            current_match_text: theme.on_tertiary,
         }
     }
 }
 
 /// 叠在屏幕内容上的标记：Ctrl 悬停的链接（画下划线）、回看搜索的匹配。
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct GridMarks<'a> {
-    pub(super) link: Option<ScreenSpan>,
-    pub(super) matches: &'a [Match],
-    pub(super) current_match: Option<&'a Match>,
+pub(crate) struct GridMarks<'a> {
+    pub(crate) link: Option<ScreenSpan>,
+    pub(crate) matches: &'a [Match],
+    pub(crate) current_match: Option<&'a Match>,
 }
 
 /// 把屏幕内容按格子算成要画的东西。字按列号放，不按顺序数：宽字符后面的 spacer 不画，但也
 /// 不让后面的字往前挪。同一行里连续的 ASCII、同色同字形的格子并成一段；别的字符一格一放，
 /// 字体回退后宽度不定，成段排会把后面挤歪。
-pub(super) fn paint(
+pub(crate) fn paint(
     content: RenderableContent<'_>,
     palette: &Palette,
     highlight: Highlight,
@@ -362,6 +362,13 @@ impl PaintBuilder {
 
 #[cfg(test)]
 mod tests {
+    fn dark() -> bennu_theme::UiColorRoles {
+        bennu_theme::ApplicationTheme::new(bennu_theme::AppearanceMode::Dark).active(
+            bennu_theme::ThemeMode::Dark,
+            bennu_theme::ColorSchemePreset::Default,
+        )
+    }
+
     use alacritty_terminal::index::Side;
     use alacritty_terminal::selection::{Selection, SelectionType};
 
@@ -375,8 +382,8 @@ mod tests {
         let term = emulator.lock();
         paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
-            Highlight::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
+            Highlight::for_theme(&dark()),
             focused,
             GridMarks::default(),
         )
@@ -422,7 +429,7 @@ mod tests {
             .collect();
         // 蓝底两格一段；反色的两格用前景色当底，又是一段。
         assert_eq!(spans, vec![(0, 0, 2), (0, 3, 2)]);
-        let palette = Palette::for_theme(&Theme::Dark);
+        let palette = Palette::for_theme(&dark());
         assert_eq!(
             paint.backgrounds[1].color,
             palette.color(
@@ -441,10 +448,10 @@ mod tests {
             Selection::new(SelectionType::Simple, grid_point(&term, 0, 0), Side::Left);
         selection.update(grid_point(&term, 0, 5), Side::Right);
         term.selection = Some(selection);
-        let highlight = Highlight::for_theme(&Theme::Dark);
+        let highlight = Highlight::for_theme(&dark());
         let paint = paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
             highlight,
             false,
             GridMarks::default(),
@@ -505,10 +512,10 @@ mod tests {
         let first = grid_point(&term, 0, 0)..=grid_point(&term, 0, 1);
         let second = grid_point(&term, 0, 3)..=grid_point(&term, 0, 4);
         let matches = [first, second.clone()];
-        let highlight = Highlight::for_theme(&Theme::Dark);
+        let highlight = Highlight::for_theme(&dark());
         let paint = paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
             highlight,
             false,
             GridMarks {
@@ -538,8 +545,8 @@ mod tests {
         let term = emulator.lock();
         let paint = paint(
             term.renderable_content(),
-            &Palette::for_theme(&Theme::Dark),
-            Highlight::for_theme(&Theme::Dark),
+            &Palette::for_theme(&dark()),
+            Highlight::for_theme(&dark()),
             false,
             GridMarks {
                 link: Some(ScreenSpan {

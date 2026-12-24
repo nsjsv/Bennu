@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::commands::preview::image_info_command;
 use crate::preview::{ImageInfo, PreviewContent, PreviewState};
@@ -44,7 +44,7 @@ impl super::PreviewEngine {
     }
 
     /// 视图用：信息层开着并且读到的是显示的这张。
-    pub fn visible_image_info(&self) -> Option<&ImageInfo> {
+    pub(crate) fn visible_image_info(&self) -> Option<&ImageInfo> {
         let info = self.image_info.as_deref()?;
         (self.image_info_visible && self.shown_image_path() == Some(info.path.as_path()))
             .then_some(info)
@@ -74,8 +74,8 @@ mod tests {
         engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
             ImagePreviewContent::OriginalRaster {
                 path: PathBuf::from(path),
-                raster_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
-                placeholder_handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0; 4]),
+                raster_handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
+                placeholder_handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
                 width: 10,
                 height: 10,
                 pixel_width: 10,

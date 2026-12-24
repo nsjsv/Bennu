@@ -59,7 +59,9 @@ install_build_dependencies() {
         libjpeg-turbo8-dev \
         libnotify-dev \
         libwayland-dev \
+        libxcb1-dev \
         libxkbcommon-dev \
+        libxkbcommon-x11-dev \
         pkg-config
 }
 
@@ -79,6 +81,7 @@ DEB_DEPENDS=(
     libglib2.0-0t64
     libnotify-bin
     "libwayland-client0 (>= 1.20)"
+    libxcb1
     libxkbcommon-x11-0
     libxkbcommon0
     xdg-utils
@@ -113,7 +116,7 @@ Architecture: ${DEB_ARCH}
 Maintainer: nsjsv <bugmojang@gmail.com>
 Depends: ${depends}
 Suggests: ${suggests}
-Description: Linux desktop file manager written in Rust and Iced
+Description: Linux desktop file manager written in Rust
  Multi-column file manager with previews (text, Markdown, archives, PDF,
  Office, images, audio and video), virtualized large-directory views and an
  optional indexed search service.
@@ -126,7 +129,7 @@ require_matching_cargo_version app-ui
 require_matching_cargo_version file-search-daemon
 
 target_dir="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
-CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p portal-backend -p bennu-confine
+CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p app-ui -p file-search-daemon -p bennu-confine
 # 解码进程单独构建：和主程序同一条命令会合并 image 的特性，主程序又链上 dav1d 等解码器。
 # libjpeg 静态链进去：Ubuntu 的是 libjpeg.so.8，Debian 的是 libjpeg.so.62，ABI 不兼容，Depends 里也就没有它。
 CARGO_TARGET_DIR="${target_dir}" cargo build --release --locked -p bennu-decoder --features static-libjpeg
@@ -140,7 +143,6 @@ bash "${REPO_ROOT}/packaging/common/install-payload.sh" \
     "${deb_dir}" \
     "${target_dir}/release/app-ui" \
     "${target_dir}/release/bennu-searchd" \
-    "${target_dir}/release/bennu-portal" \
     "${target_dir}/release/bennu-decoder" \
     "${target_dir}/release/bennu-confine"
 build_control_file "${deb_dir}/DEBIAN"

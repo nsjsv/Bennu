@@ -3,16 +3,17 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
+use crate::task::{Task, UiTask};
 use file_core::{
     validate_entry_name, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveFormat,
     ArchivePassword, ExternalTool, FileKind, InvalidEntryName,
 };
-use iced::Task;
 
 use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;
 use crate::commands::check_archive_target_command;
 use crate::model::Message;
+use crate::ui_request::ClipboardTarget;
 use file_operations::QueuedFileOperation;
 
 pub(crate) const ARCHIVE_FORMATS: [ArchiveFormat; 5] = [
@@ -340,7 +341,9 @@ impl FileBrowser {
             }
             ArchiveCreationMessage::CopySevenZipInstallCommand => {
                 match ExternalTool::SevenZip.install_command() {
-                    Some(command) => iced::clipboard::write(command.to_owned()),
+                    Some(command) => {
+                        Task::write_clipboard(ClipboardTarget::Standard, command.to_owned())
+                    }
                     None => Task::none(),
                 }
             }
@@ -366,16 +369,11 @@ impl FileBrowser {
             [source] => self.followed_entry_kind(source),
             _ => None,
         };
-        self.context_menu = None;
         self.open_with = None;
         self.archive_extraction = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.archive_creation = Some(ArchiveCreationState::new(
             sources,
             target_directory,

@@ -1,11 +1,11 @@
-//! 启动服务菜单。同 Dolphin：启动之后不管，不进任务队列，不记撤销，不发桌面通知；
+//! 启动服务菜单：启动之后不管，不进任务队列，不记撤销，不发桌面通知；
 //! 启动不了时在窗口里报错。
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::{ActionMessage, FileBrowser};
 use crate::actions::service_menu::exec::{ExecValues, ShellLaunch};

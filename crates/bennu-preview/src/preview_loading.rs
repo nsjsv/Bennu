@@ -15,7 +15,7 @@ use crate::folder_preview::FolderPreview;
 use crate::font_preview::load_font_preview;
 use crate::formatting::file_kind_label;
 use crate::preview::{
-    ArchiveSummary, AudioPreviewDetails, FileFacts, PreviewContent, PreviewTreeEntry, TreeViewport,
+    ArchiveSummary, AudioPreviewDetails, FileFacts, PreviewContent, PreviewTreeEntry,
     VideoPreviewDetails,
 };
 use crate::preview_config::{
@@ -27,7 +27,7 @@ use crate::video_preview::{
     find_external_subtitles, probe_video_preview, subtitle_choices, VideoProbeError,
 };
 
-pub async fn load_preview(
+pub(crate) async fn load_preview(
     path: PathBuf,
     kind: FileKind,
     rules: &PreviewExtensionRules,
@@ -65,7 +65,7 @@ pub async fn load_preview(
 
 /// 没有内容可预览时的卡片。种类由调用方给（列表里早就知道），大小和类型名各读一次；
 /// 读不到的留空，卡片至少有图标和名字，不报错。
-pub async fn load_file_facts(path: PathBuf, kind: FileKind) -> Result<PreviewContent, String> {
+pub(crate) async fn load_file_facts(path: PathBuf, kind: FileKind) -> Result<PreviewContent, String> {
     tokio::task::spawn_blocking(move || PreviewContent::FileFacts(read_file_facts(path, kind)))
         .await
         .map_err(|error| error.to_string())
@@ -115,7 +115,7 @@ pub enum PreviewPathKind {
 
 impl PreviewPathKind {
     /// 适用哪一类大小上限；文本按需读取、音频视频边读边放、压缩包只列目录，没有上限。
-    pub fn size_limit_kind(self) -> Option<PreviewSizeLimitKind> {
+    pub(crate) fn size_limit_kind(self) -> Option<PreviewSizeLimitKind> {
         match self {
             PreviewPathKind::Document => Some(PreviewSizeLimitKind::Document),
             PreviewPathKind::Sqlite => Some(PreviewSizeLimitKind::Sqlite),
@@ -232,7 +232,7 @@ async fn load_directory_preview(
     ))))
 }
 
-pub async fn load_directory_preview_children(
+pub(crate) async fn load_directory_preview_children(
     path: PathBuf,
     options: ScanOptions,
 ) -> Result<Vec<DirectoryEntry>, String> {
@@ -262,11 +262,7 @@ async fn load_archive_preview(path: PathBuf) -> Result<PreviewContent, String> {
     }
     let (entries, mut summary) = tree_builder.finish();
     summary.archive_bytes = archive_bytes;
-    Ok(PreviewContent::Archive {
-        entries,
-        summary,
-        viewport: TreeViewport::default(),
-    })
+    Ok(PreviewContent::Archive { entries, summary })
 }
 
 async fn load_audio_preview(path: PathBuf) -> Result<PreviewContent, String> {
@@ -440,11 +436,6 @@ impl ArchiveTreeBuilder {
             depth,
             parent,
             is_expanded: true,
-            toggle_rotation_progress: if node.kind == FileKind::Directory {
-                1.0
-            } else {
-                0.0
-            },
             len: Some(node.len),
             modified: node.modified,
         });

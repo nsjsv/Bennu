@@ -6,25 +6,30 @@
 
 use std::io::Write;
 
-use desktop_linux::display_renderer::HardwareRenderingBackend;
-use iced::{theme, window, Color, Element, Size, Task};
+use bennu_ui_types::Size;
+use tondo::{Color, PaintTarget};
+use tondo_gpu::{
+    wgpu::{self, AdapterInfo, DeviceType},
+    GpuCanvas, GpuContext,
+};
 
 use super::*;
 
 /// 底色：三个通道各不相同，读回的像素错位、通道顺序不对都看得出来。
-const PROBE_BACKGROUND: Color = Color::from_rgb8(0x24, 0x8a, 0x5c);
+const PROBE_BACKGROUND: Color = Color::hex(0x248a5c);
 /// 每通道允许的误差：sRGB 与线性来回换算的舍入。
 const PIXEL_TOLERANCE: u8 = 2;
 /// 读回的不是底色：驱动报告画了，其实没画出来。
 const RENDER_MISMATCH_EXIT_CODE: i32 = 3;
+/// 探针画布的边长（物理像素）。
+const PROBE_SIDE: u32 = 16;
 
-pub(crate) fn run_renderer_probe_process() -> iced::Result {
-    std::env::set_var(ICED_BACKEND_ENV, "wgpu");
-
+/// 探针走界面画图用的那一路显卡（`tondo_gpu`，只有 Vulkan）：建设备、在显卡的画布上铺满底色、读回来逐像素核对。
+pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
     let display_gpu = (std::env::var(WGPU_POWER_PREF_ENV).ok().as_deref() == Some("none"))
         .then(desktop_linux::detect_display_renderer_gpu)
         .flatten();
-    if let Some(display_gpu) = display_gpu {
+    if let Some(display_gpu) = &display_gpu {
         std::env::set_var(
             MESA_VK_DEVICE_SELECT_ENV,
             display_gpu.mesa_vulkan_device_select(),
@@ -35,97 +40,95 @@ pub(crate) fn run_renderer_probe_process() -> iced::Result {
             }
             None => std::env::remove_var(VK_LOADER_DRIVERS_SELECT_ENV),
         }
-        // 设好设备选择和驱动过滤之后再问类型：Vulkan 只加载这块卡的驱动。
-        let class = display_gpu.vulkan_class();
+    }
+    // 设好设备选择和驱动过滤之后再问：Vulkan 只加载这块卡的驱动，不会唤醒别的卡。
+    let adapters = vulkan_adapters();
+    if let Some(display_gpu) = &display_gpu {
+        let device_type = type_of_the_display_card(display_gpu, &adapters);
         emit_renderer_probe_line(
-            &RendererProbeGpuSelection::from_display_gpu(&display_gpu, class).encode(),
+            &RendererProbeGpuSelection::from_display_gpu(display_gpu, device_type).encode(),
         );
     }
-    // 没有真显卡就不画：lavapipe、llvmpipe 上照样画得出来，主程序就会跑在 CPU 光栅器上。
-    let (backend, wgpu_backend) =
-        match desktop_linux::display_renderer::hardware_rendering_backend() {
-            Some(HardwareRenderingBackend::Vulkan) => {
-                (StartupRenderingBackend::Vulkan, VULKAN_BACKEND_VALUE)
-            }
-            Some(HardwareRenderingBackend::Gl) => (StartupRenderingBackend::Gl, GL_BACKEND_VALUE),
-            None => {
-                emit_renderer_probe_line(&encode_backend_line(StartupRenderingBackend::Software));
-                return Ok(());
-            }
-        };
-    std::env::set_var(WGPU_BACKEND_ENV, wgpu_backend);
+    if !any_hardware(&adapters) {
+        emit_renderer_probe_line(&encode_backend_line(StartupRenderingBackend::Software));
+        return Ok(());
+    }
+    std::env::set_var(WGPU_BACKEND_ENV, VULKAN_BACKEND_VALUE);
+    let context = GpuContext::new(wgpu::PowerPreference::HighPerformance)
+        .map_err(|error| error.to_string())?;
+    let mut canvas = GpuCanvas::new(context, PROBE_SIDE, PROBE_SIDE);
+    let bounds = canvas.bounds();
+    canvas
+        .painting()
+        .region(bounds)
+        .fill_rect(bounds, PROBE_BACKGROUND);
+    let pixels = canvas.read_pixels();
+    if !renders_background(&pixels, Size::new(PROBE_SIDE, PROBE_SIDE)) {
+        std::process::exit(RENDER_MISMATCH_EXIT_CODE);
+    }
+    // 没有后端行就是 Vulkan（见 `RendererProbeReport`）。
+    Ok(())
+}
 
-    // 探针窗口不读写剪贴板：不建剪贴板设备，也省一条线程。
-    iced_winit::clipboard::use_system_clipboard(|_| None);
-    iced::daemon(move || probe_boot(backend), probe_update, probe_view)
-        .style(|_, _| theme::Style {
-            background_color: PROBE_BACKGROUND,
-            text_color: Color::BLACK,
-        })
-        .run()
+fn vulkan_adapters() -> Vec<AdapterInfo> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
+    instance
+        .enumerate_adapters(wgpu::Backends::VULKAN)
+        .iter()
+        .map(wgpu::Adapter::get_info)
+        .collect()
+}
+
+/// 驱动说画屏幕的那块卡是哪一类；驱动没列出它时为 `None`。
+fn type_of_the_display_card(
+    display_gpu: &DisplayRendererGpu,
+    adapters: &[AdapterInfo],
+) -> Option<DeviceType> {
+    let display_ids = display_gpu.pci_ids()?;
+    adapters
+        .iter()
+        .find(|adapter| (adapter.vendor, adapter.device) == display_ids)
+        .map(|adapter| adapter.device_type)
+}
+
+/// 有不靠 CPU 光栅的卡。lavapipe、SwiftShader 都是 `Cpu`，在它们上面照样画得出来，主程序就会每帧
+/// 整窗光栅，比只画变化区域的软件画法费几倍 CPU 和内存。virgl 这类把绘制转给宿主显卡的虚拟卡
+/// 不是 `Cpu`，算真显卡。
+fn any_hardware(adapters: &[AdapterInfo]) -> bool {
+    adapters
+        .iter()
+        .any(|adapter| adapter.device_type != DeviceType::Cpu)
 }
 
 fn emit_renderer_probe_line(line: &str) {
     let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{line}");
-    let _ = stdout.flush();
-}
-
-fn probe_boot(
-    backend: StartupRenderingBackend,
-) -> (StartupRenderingBackend, Task<window::Screenshot>) {
-    let settings = window::Settings {
-        // 不能改大小的窗口最小、最大都是这个尺寸；winit 在 Wayland 上把最小尺寸抬到 2×1，比它小的
-        // 尺寸会让最大小于最小，wlroots 系合成器直接以协议错误断开连接。
-        size: Size::new(16.0, 16.0),
-        visible: false,
-        resizable: false,
-        closeable: false,
-        minimizable: false,
-        decorations: false,
-        exit_on_close_request: false,
-        ..window::Settings::default()
-    };
-    let (_, open_window) = window::open(settings);
-    // window::open 的回执晚于 compositor、surface、adapter/device 和 renderer 创建；截图在这个
-    // renderer 上清屏成底色、拷进可读缓冲区再映射读回。
-    (backend, open_window.then(window::screenshot))
-}
-
-fn probe_update(
-    backend: &mut StartupRenderingBackend,
-    screenshot: window::Screenshot,
-) -> Task<window::Screenshot> {
-    if !renders_background(&screenshot.rgba, screenshot.size) {
-        std::process::exit(RENDER_MISMATCH_EXIT_CODE);
+    if let Err(error) = writeln!(stdout, "{line}").and_then(|()| stdout.flush()) {
+        // 父进程读不到这一行就当这条路不能用，照样能启动；记下来好排查。
+        eprintln!("bennu: renderer probe could not report: {error}");
     }
-    // 没有后端行就是 Vulkan（见 `RendererProbeReport`）。
-    if *backend == StartupRenderingBackend::Gl {
-        emit_renderer_probe_line(&encode_backend_line(StartupRenderingBackend::Gl));
-    }
-    iced::exit()
-}
-
-fn probe_view(
-    _backend: &StartupRenderingBackend,
-    _window: window::Id,
-) -> Element<'_, window::Screenshot> {
-    iced::widget::Space::new().into()
 }
 
 /// 读回的整帧都是底色。
-fn renders_background(rgba: &[u8], size: Size<u32>) -> bool {
-    let expected = PROBE_BACKGROUND.into_rgba8();
+fn renders_background(bytes: &[u8], size: Size<u32>) -> bool {
+    let expected = canvas_bytes(PROBE_BACKGROUND);
     let pixel_count = size.width as usize * size.height as usize;
-    let (pixels, _) = rgba.as_chunks::<4>();
+    let (pixels, _) = bytes.as_chunks::<4>();
     pixel_count > 0
-        && rgba.len() == pixel_count * 4
+        && bytes.len() == pixel_count * 4
         && pixels.iter().all(|pixel| {
             pixel
                 .iter()
                 .zip(expected)
                 .all(|(&actual, expected)| actual.abs_diff(expected) <= PIXEL_TOLERANCE)
         })
+}
+
+/// 不透明的 `color` 在画布里的四个字节：蓝在最前面。
+fn canvas_bytes(color: Color) -> [u8; 4] {
+    [color.b, color.g, color.r, color.a].map(|channel| (channel * 255.0).round() as u8)
 }
 
 #[cfg(test)]

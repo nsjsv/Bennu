@@ -254,7 +254,7 @@ impl MimeDatabase {
     }
 
     /// 文件的类型：名字能定就不读文件，否则看开头内容（读不了按名字猜）；都定不了算
-    /// application/octet-stream，同 GIO 对认不出的文件的叫法。
+    /// application/octet-stream。
     pub fn type_of_file(&self, path: &Path) -> String {
         let name = path
             .file_name()
@@ -269,7 +269,7 @@ impl MimeDatabase {
         mime.unwrap_or_else(|| OCTET_STREAM.to_owned())
     }
 
-    /// 类型名（「PNG 图像」），取自库目录里的 `<类型>.xml`，GIO 也读它。`languages` 是
+    /// 类型名（「PNG 图像」），取自库目录里的 `<类型>.xml`。`languages` 是
     /// `xml:lang` 标签，先具体后笼统；都没有用不带标签的那条（英文）。库里没有这个类型是 None。
     pub fn description(&self, mime: &str, languages: &[&str]) -> Option<String> {
         let file_name = format!("{}.xml", self.canonical(mime));
@@ -279,7 +279,7 @@ impl MimeDatabase {
         })
     }
 
-    /// 类型声明的通用图标名（GIO、Qt 给图标找不到专门图标时用的那个），先去掉别名。
+    /// 类型声明的通用图标名（找不到专门图标时用），先去掉别名。
     pub fn generic_icon(&self, mime: &str) -> Option<&str> {
         let mime = self.canonical(mime);
         self.caches

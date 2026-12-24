@@ -1,15 +1,12 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::engine::{
-    default_preview_size, PreviewEngine, PreviewEngineConfig, PreviewWindowIdentity,
-};
-use crate::preview::{VideoMenu, VideoSubtitle};
+use crate::engine::{default_preview_size, PreviewEngine, PreviewEngineConfig};
 use crate::preview_config::PreviewFileSizeLimits;
 use crate::video_preview::{
     AudioTrack, VideoColor, VideoPrimaries, VideoProbe, VideoStreamFacts, VideoTransfer, YuvMatrix,
 };
-use crate::video_surface::{picture_bytes, SampleDepth, VideoPicture};
+use crate::video_surface::{SampleDepth, VideoPicture};
 
 fn engine(surface: PreviewLoadSurface) -> PreviewEngine {
     let mut engine = PreviewEngine::new(
@@ -19,10 +16,6 @@ fn engine(surface: PreviewLoadSurface) -> PreviewEngine {
             size_limits: PreviewFileSizeLimits::with_default_limits(),
         },
         default_preview_size(PreviewWindowProfile::Regular),
-        PreviewWindowIdentity {
-            app_id: "bennu-preview-tests".to_owned(),
-            icon: None,
-        },
     );
     engine.preview_load_surface = surface;
     engine
@@ -93,7 +86,7 @@ fn frame(path: &Path, generation: u64) -> VideoPreviewFrame {
         path: path.to_path_buf(),
         generation,
         position: Duration::ZERO,
-        picture: Arc::new(VideoPicture::new(
+        picture: Arc::new(VideoPicture::of_bytes(
             2,
             2,
             SampleDepth::Eight,
@@ -102,7 +95,7 @@ fn frame(path: &Path, generation: u64) -> VideoPreviewFrame {
                 transfer: VideoTransfer::Sdr,
                 primaries: VideoPrimaries::Bt709,
             },
-            vec![16; picture_bytes(2, 2, SampleDepth::Eight)],
+            vec![16; 6],
         )),
     }
 }
@@ -234,6 +227,32 @@ fn frames_from_an_earlier_segment_are_dropped() {
     ));
 }
 
+#[test]
+fn progress_moves_with_the_picture_while_playing() {
+    let (mut engine, path) = opened(PreviewLoadSurface::StandaloneWindow, 0);
+    let generation = playback(&engine).generation;
+    let at = |millis| VideoPreviewFrame {
+        position: Duration::from_millis(millis),
+        ..frame(&path, generation)
+    };
+    drop(engine.accept_video_preview_frame(at(900)));
+    assert_eq!(playback(&engine).position, Duration::from_millis(900));
+    // 画面还在一帧帧换：节拍不另外动进度。
+    playback(&engine).clock.pause();
+    playback(&engine).clock.seek(Duration::from_millis(930));
+    drop(engine.update_video_preview_playback());
+    assert_eq!(playback(&engine).position, Duration::from_millis(900));
+    // 一张停好几秒的：节拍推着走。
+    playback(&engine).clock.seek(Duration::from_secs(3));
+    drop(engine.update_video_preview_playback());
+    assert_eq!(playback(&engine).position, Duration::from_secs(3));
+
+    // 按了暂停才到的那一帧不把进度拉回去。
+    drop(engine.toggle_video_preview_playback());
+    drop(engine.accept_video_preview_frame(at(960)));
+    assert_eq!(playback(&engine).position, Duration::from_secs(3));
+}
+
 #[tokio::test]
 async fn a_single_click_toggles_after_the_double_click_window_and_a_double_click_does_not() {
     let (mut engine, _) = opened(PreviewLoadSurface::StandaloneWindow, 0);
@@ -333,91 +352,14 @@ fn audio_content_opens_its_own_playback_and_window() {
     );
 }
 
-fn with_subtitles(engine: &mut PreviewEngine, path: &Path) {
-    let Some(PreviewState::Ready(PreviewContent::Video { details, .. })) = &mut engine.preview
-    else {
-        panic!("video content");
-    };
-    let details = Arc::make_mut(details);
-    details.subtitles = vec![crate::video_preview::SubtitleChoice::External(
-        crate::video_preview::ExternalSubtitle {
-            path: path.with_extension("srt"),
-            language: None,
-        },
-    )];
-}
-
-#[tokio::test]
-async fn changing_subtitles_waits_for_preparation_then_restarts_where_it_was() {
-    let (mut engine, path) = opened(PreviewLoadSurface::StandaloneWindow, 0);
-    with_subtitles(&mut engine, &path);
-    let before = engine.active_video_preview_stream().expect("decoding");
-    assert!(before.subtitle.is_none());
-
-    drop(engine.select_video_subtitle(Some(0)));
-    assert!(matches!(
-        playback(&engine).subtitle,
-        VideoSubtitle::Preparing { choice: 0, .. }
-    ));
-    // 准备好之前照常放，不重开。
-    assert_eq!(
-        engine
-            .active_video_preview_stream()
-            .expect("decoding")
-            .generation,
-        before.generation
-    );
-
-    let burn = Arc::new(crate::video_preview::SubtitleBurn::Image { ordinal: 0 });
-    drop(engine.accept_video_subtitle(&path, 0, Ok(burn)));
-    let with_subtitle = engine.active_video_preview_stream().expect("decoding");
-    assert!(with_subtitle.subtitle.is_some());
-    assert!(with_subtitle.generation > before.generation);
-    assert_eq!(
-        playback(&engine).status,
-        VideoPreviewPlaybackStatus::Playing
-    );
-
-    // 关掉：再从当前位置重开一段，没有字幕。
-    drop(engine.select_video_subtitle(None));
-    let off = engine.active_video_preview_stream().expect("decoding");
-    assert!(off.subtitle.is_none());
-    assert!(off.generation > with_subtitle.generation);
-
-    // 迟到的准备结果（已经换过选择）不理。
-    drop(engine.accept_video_subtitle(
-        &path,
-        0,
-        Ok(Arc::new(crate::video_preview::SubtitleBurn::Image {
-            ordinal: 0,
-        })),
-    ));
-    assert!(matches!(playback(&engine).subtitle, VideoSubtitle::Off));
-}
-
 #[test]
-fn the_default_audio_track_is_chosen_and_menus_toggle_and_close() {
+fn the_default_audio_track_plays_until_another_is_chosen() {
     let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 3);
     // details() 把第 0 条标成默认。
     assert_eq!(playback(&engine).audio_track, 0);
 
-    drop(engine.toggle_video_menu(VideoMenu::Audio));
-    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Audio));
-    drop(engine.toggle_video_menu(VideoMenu::Subtitles));
-    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Subtitles));
-    drop(engine.toggle_video_menu(VideoMenu::Subtitles));
-    assert_eq!(playback(&engine).open_menu, None);
-
-    drop(engine.toggle_video_menu(VideoMenu::Audio));
     drop(engine.select_video_audio_track(2));
     assert_eq!(playback(&engine).audio_track, 2);
-    assert_eq!(playback(&engine).open_menu, None);
-
-    // 菜单开着时点画面只关菜单，不算一次单击。
-    drop(engine.toggle_video_menu(VideoMenu::Audio));
-    drop(engine.video_surface_pressed());
-    assert_eq!(playback(&engine).open_menu, None);
-    assert_eq!(playback(&engine).pending_click, None);
 }
 
 #[test]
@@ -426,7 +368,7 @@ fn info_layer_toggles_for_this_preview_only() {
     assert!(!playback(&engine).info_visible);
     drop(engine.toggle_video_info());
     assert!(playback(&engine).info_visible);
-    drop(engine.handle_media_key(crate::preview_message::MediaKeyCommand::ToggleInfo));
+    drop(engine.toggle_video_info());
     assert!(!playback(&engine).info_visible);
 }
 
@@ -465,13 +407,13 @@ async fn finishing_follows_the_shared_end_action() {
 }
 
 async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
-    use iced::futures::StreamExt;
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+    use futures::StreamExt;
+    let Some(mut stream) = task.into_stream() else {
         return Vec::new();
     };
     let mut outputs = Vec::new();
     while let Some(action) = stream.next().await {
-        if let iced_runtime::Action::Output(message) = action {
+        if let tondo_ui::task::Action::Output(message) = action {
             outputs.push(message);
         }
     }
@@ -559,13 +501,10 @@ fn speed_menu_and_keys_share_one_speed() {
     use crate::preview_message::MediaKeyCommand;
 
     let (mut engine, _) = opened(PreviewLoadSurface::StandaloneWindow, 1);
-    assert!(engine.handle(PreviewMessage::MediaSpeedMenuToggled).is_ok());
-    assert_eq!(playback(&engine).open_menu, Some(VideoMenu::Speed));
     let quicker = PlaybackSpeed::STEPS[4];
     assert!(engine
         .handle(PreviewMessage::MediaSpeedSelected(quicker))
         .is_ok());
-    assert_eq!(playback(&engine).open_menu, None);
     assert_eq!(engine.media_settings.speed, quicker);
 
     drop(engine.handle_media_key(MediaKeyCommand::SpeedUp));

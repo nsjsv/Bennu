@@ -17,8 +17,6 @@ use crate::picker_session::PickerLocation;
 pub(crate) enum SelectionGesture {
     /// 只选它。
     Replace,
-    /// Ctrl：加上或去掉它。
-    Toggle,
     /// Shift：从锚点到它这一段。
     Extend,
 }
@@ -47,10 +45,6 @@ impl EntrySelection {
     pub(crate) fn clear(&mut self) {
         self.paths.clear();
         self.anchor = None;
-    }
-
-    pub(super) fn paths(&self) -> &HashSet<PathBuf> {
-        &self.paths
     }
 
     /// 整个换掉（框选）。
@@ -121,7 +115,7 @@ impl PickerSession {
                 .filter(|candidate| self.entry_selectable(candidate))
                 .map(|candidate| candidate.path().to_path_buf())
                 .collect(),
-            SelectionGesture::Replace | SelectionGesture::Toggle => Vec::new(),
+            SelectionGesture::Replace => Vec::new(),
         };
         self.keyboard_nav.place_cursor(path);
         if matches!(self.kind, PickerKind::SaveFile { .. })
@@ -136,12 +130,6 @@ impl PickerSession {
             return;
         }
         match (gesture, self.selects_many()) {
-            (SelectionGesture::Toggle, true) => {
-                if !self.selection.paths.remove(path) {
-                    self.selection.paths.insert(path.to_path_buf());
-                }
-                self.selection.anchor = Some(path.to_path_buf());
-            }
             (SelectionGesture::Extend, true) => {
                 let anchor = self.selection.anchor.clone();
                 let span = anchor.as_deref().and_then(|anchor| {
@@ -156,6 +144,55 @@ impl PickerSession {
             }
             _ => self.selection.replace(path),
         }
+    }
+
+    /// 列表自己认完的选中：和点一样，只留选得了的；只能选一个时只留刚点的那一项；保存窗里点的是文件就拿它的名字。
+    pub(super) fn choose_entries(&mut self, paths: Vec<PathBuf>, cursor: Option<PathBuf>) {
+        self.mark_entries(paths, cursor.as_deref());
+        if !matches!(self.kind, PickerKind::SaveFile { .. }) {
+            return;
+        }
+        let picked = self
+            .scope_entries()
+            .into_iter()
+            .find(|entry| Some(entry.path()) == cursor.as_deref())
+            .filter(|entry| entry.followed_kind() == FileKind::File)
+            .map(|entry| entry.name().to_string_lossy().into_owned());
+        if let Some(name) = picked {
+            self.name_input = name;
+            self.overwrite_targets.clear();
+        }
+    }
+
+    /// 选中这些、光标落在 `cursor`：只留选得了的；只能选一个时只留光标那一项。
+    pub(super) fn mark_entries(&mut self, paths: Vec<PathBuf>, cursor: Option<&Path>) {
+        let scope = self.scope_entries();
+        let selectable: HashSet<PathBuf> = scope
+            .iter()
+            .filter(|entry| self.entry_selectable(entry))
+            .map(|entry| entry.path().to_path_buf())
+            .collect();
+        let pointed = cursor.filter(|cursor| scope.iter().any(|entry| entry.path() == *cursor));
+        match pointed {
+            Some(path) => self.keyboard_nav.place_cursor(path),
+            // 列表说没有光标（点了空白）：旧的光标不留着。
+            None => self.keyboard_nav.clear_cursor(),
+        }
+        let chosen: HashSet<PathBuf> = match self.selects_many() {
+            true => paths
+                .into_iter()
+                .filter(|path| selectable.contains(path))
+                .collect(),
+            false => cursor
+                .into_iter()
+                .map(Path::to_path_buf)
+                .filter(|path| selectable.contains(path))
+                .collect(),
+        };
+        let anchor = pointed
+            .map(Path::to_path_buf)
+            .filter(|path| chosen.contains(path));
+        self.selection.set(chosen, anchor);
     }
 
     /// 行集或焦点栏变了以后：选中、光标只留作用域里还在的。
@@ -180,8 +217,14 @@ impl PickerSession {
         self.selection.contains(path) || self.keyboard_nav.cursor() == Some(path)
     }
 
-    pub(crate) fn entry_hovered(&self, path: &Path) -> bool {
-        self.hovered.as_deref() == Some(path)
+    /// 选中了它（不算键盘光标）。
+    pub(crate) fn entry_selected(&self, path: &Path) -> bool {
+        self.selection.contains(path)
+    }
+
+    /// 键盘光标在哪一项上。
+    pub(crate) fn cursor_path(&self) -> Option<&Path> {
+        self.keyboard_nav.cursor()
     }
 
     /// 确认集：作用域里选中的条目，按显示顺序。
@@ -260,16 +303,5 @@ impl PickerSession {
             .collect();
         self.selection.anchor = selectable.first().cloned();
         self.selection.paths = selectable.into_iter().collect();
-    }
-
-    pub(super) fn set_hovered(&mut self, path: PathBuf) {
-        self.hovered = Some(path);
-    }
-
-    /// 离开一行：只在悬停的还是它时清掉（进入下一行可能先于离开上一行到达）。
-    pub(super) fn clear_hovered(&mut self, path: &Path) {
-        if self.hovered.as_deref() == Some(path) {
-            self.hovered = None;
-        }
     }
 }

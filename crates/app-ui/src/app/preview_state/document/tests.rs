@@ -2,11 +2,6 @@
 use std::sync::Arc;
 
 use file_core::FileKind;
-use iced::advanced::widget::operation::Scrollable as ScrollableOperation;
-use iced::futures::StreamExt;
-use iced::widget::scrollable;
-use iced::{Rectangle, Vector};
-use iced_runtime::Action;
 use tempfile::tempdir;
 
 use super::*;
@@ -16,27 +11,6 @@ use bennu_preview::document_preview::{
     DocumentPageRenderResult, DocumentPageRequestKey, DocumentPageSize, DocumentPageView,
     DocumentPrepareOutcome, DocumentPreviewWorkspace, PreparedDocumentPreview,
 };
-
-#[derive(Default)]
-struct RecordedScrollOffset {
-    y: Option<f32>,
-}
-
-impl ScrollableOperation for RecordedScrollOffset {
-    fn snap_to(&mut self, _offset: scrollable::RelativeOffset<Option<f32>>) {}
-
-    fn scroll_to(&mut self, offset: scrollable::AbsoluteOffset<Option<f32>>) {
-        self.y = offset.y;
-    }
-
-    fn scroll_by(
-        &mut self,
-        _offset: scrollable::AbsoluteOffset,
-        _bounds: Rectangle,
-        _content_bounds: Rectangle,
-    ) {
-    }
-}
 
 fn prepare_current_document(browser: &mut FileBrowser, source: PathBuf, page_count: usize) {
     drop(browser.start_document_preview(source.clone()));
@@ -54,55 +28,6 @@ fn prepare_current_document(browser: &mut FileBrowser, source: PathBuf, page_cou
         pages: vec![DocumentPageSize::from_crop_box(600.0, 800.0, 0).unwrap(); page_count],
     };
     drop(browser.accept_document_preview_prepared(DocumentPrepareOutcome::Ready(prepared)));
-}
-
-#[tokio::test]
-async fn prepared_document_resets_stable_scrollable_before_page_commands() {
-    let directory = tempdir().unwrap();
-    let source = directory.path().join("reset.pdf");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.start_document_preview(source.clone()));
-    let key = browser
-        .preview_engine
-        .pending_document_preview
-        .as_ref()
-        .unwrap()
-        .key
-        .clone();
-    let prepared = PreparedDocumentPreview {
-        key,
-        workspace: Arc::new(DocumentPreviewWorkspace::for_pdf(source)),
-        pages: vec![DocumentPageSize::from_crop_box(600.0, 800.0, 0).unwrap(); 4],
-    };
-
-    let task = browser.accept_document_preview_prepared(DocumentPrepareOutcome::Ready(prepared));
-    let mut stream = iced_runtime::task::into_stream(task).expect("prepared document task");
-    let action = stream
-        .next()
-        .await
-        .expect("scroll action before page commands");
-    let Action::Widget(mut operation) = action else {
-        panic!("first prepared-document action must reset the scrollable");
-    };
-    let mut recorded = RecordedScrollOffset::default();
-    let id = smooth_scroll_id(&ScrollbarRegion::PreviewDocument);
-    operation.scrollable(
-        Some(&id.into()),
-        Rectangle::default(),
-        Rectangle::default(),
-        Vector::default(),
-        &mut recorded,
-    );
-
-    assert_eq!(recorded.y, Some(0.0));
-    assert_eq!(
-        browser
-            .preview_engine
-            .active_document_preview_mut()
-            .unwrap()
-            .viewport_offset(),
-        0.0
-    );
 }
 
 #[test]
@@ -268,7 +193,7 @@ fn stale_page_and_scroll_are_rejected_after_width_bucket_resize() {
         browser.accept_document_page_rendered(DocumentPageRenderOutcome::Ready(
             DocumentPageRenderResult {
                 key: old_page_key,
-                handle: iced::widget::image::Handle::from_bytes(vec![1]),
+                handle: bennu_preview::picture::Picture::from_rgba(1, 1, vec![0; 4]),
                 width: 1,
                 height: 1,
                 rgba_bytes: 4,

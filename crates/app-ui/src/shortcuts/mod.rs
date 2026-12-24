@@ -7,17 +7,18 @@ mod letter_layer;
 mod overrides;
 
 pub(crate) use action::ShortcutGroup;
-pub(crate) use action::{DeclaredContext, ShortcutAction, ShortcutScope};
+pub(crate) use action::{ShortcutAction, ShortcutReach, ShortcutScope};
 pub(crate) use fixed_keys::{
     fixed_key, is_reserved, FixedKey, MoveExtent, MoveStep, SelectionMove,
 };
 pub(crate) use help_sheet::{shortcut_help_sections, HelpSection};
-pub(crate) use key_press::{KeyPress, NamedKey, ShortcutKey};
+#[cfg(test)]
+pub(crate) use key_press::ShortcutKey;
+pub(crate) use key_press::{KeyPress, NamedKey};
 pub(crate) use keymap::{KeyArea, LiveKeymap, ShortcutConfig, ShortcutTarget};
 pub(crate) use letter_layer::{LetterMode, VimCommand, VimFeed, VimState};
 
 /// 一次落到文件区的按键：可改键的命令、绑了键的动作、固定的移动键，或字母层的一个字符。
-/// 经文本焦点探测后以 `Message::FileContentKeyRouted` 回到 update。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileContentKey {
     Action(ShortcutAction),
@@ -36,13 +37,13 @@ pub(crate) struct TypedLetter {
 
 impl TypedLetter {
     pub(crate) fn from_iced(
-        key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
+        key: &bennu_ui_types::keyboard::Key,
+        modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Self> {
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
-        let iced::keyboard::Key::Character(value) = key.as_ref() else {
+        let bennu_ui_types::keyboard::Key::Character(value) = key.as_ref() else {
             return None;
         };
         let character = value
@@ -53,41 +54,6 @@ impl TypedLetter {
             character,
             shift: modifiers.shift(),
         })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileBrowserShortcutOwnership {
-    CapturedDeleteEvent,
-    FocusedTextInputProbe,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShortcutRoutingContext {
-    Application,
-    FileBrowserContent(FileBrowserShortcutOwnership),
-}
-
-/// 按键归文本框还是归文件区，看键不看动作：文本框自己会用的编辑键一律先让给文本框；
-/// 其余组合键按动作声明。实际的 Delete 被可编辑输入框原生捕获，ignored 本身就证明没有
-/// 输入框在用它，不必再探测。
-pub(crate) fn routing_context(
-    press: &KeyPress,
-    declared: DeclaredContext,
-) -> ShortcutRoutingContext {
-    if press.is_editing_key() {
-        let ownership = if press.key == ShortcutKey::Named(NamedKey::Delete) {
-            FileBrowserShortcutOwnership::CapturedDeleteEvent
-        } else {
-            FileBrowserShortcutOwnership::FocusedTextInputProbe
-        };
-        return ShortcutRoutingContext::FileBrowserContent(ownership);
-    }
-    match declared {
-        DeclaredContext::Application => ShortcutRoutingContext::Application,
-        DeclaredContext::FileBrowserContent => ShortcutRoutingContext::FileBrowserContent(
-            FileBrowserShortcutOwnership::FocusedTextInputProbe,
-        ),
     }
 }
 
@@ -170,81 +136,6 @@ impl<P: Fn(&crate::actions::ActionId) -> bool> LiveKeymap<'_, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn editing_keys_yield_to_text_input_whatever_the_action() {
-        let backspace = KeyPress::named(NamedKey::Backspace);
-        assert_eq!(
-            routing_context(&backspace, ShortcutAction::NavigateUp.declared_context()),
-            ShortcutRoutingContext::FileBrowserContent(
-                FileBrowserShortcutOwnership::FocusedTextInputProbe
-            )
-        );
-        let alt_up = KeyPress::alt_named(NamedKey::ArrowUp);
-        assert_eq!(
-            routing_context(&alt_up, ShortcutAction::NavigateUp.declared_context()),
-            ShortcutRoutingContext::Application
-        );
-    }
-
-    #[test]
-    fn native_delete_relies_on_widget_capture() {
-        assert_eq!(
-            routing_context(
-                &KeyPress::named(NamedKey::Delete),
-                ShortcutAction::Delete.declared_context()
-            ),
-            ShortcutRoutingContext::FileBrowserContent(
-                FileBrowserShortcutOwnership::CapturedDeleteEvent
-            )
-        );
-        // 删除改绑到别的键时不能沿用 Delete 的捕获证明。
-        assert_eq!(
-            routing_context(
-                &KeyPress::ctrl('K'),
-                ShortcutAction::Delete.declared_context()
-            ),
-            ShortcutRoutingContext::FileBrowserContent(
-                FileBrowserShortcutOwnership::FocusedTextInputProbe
-            )
-        );
-    }
-
-    #[test]
-    fn file_editing_combinations_probe_focused_text_input() {
-        for action in [
-            ShortcutAction::SelectAll,
-            ShortcutAction::Copy,
-            ShortcutAction::Paste,
-            ShortcutAction::Cut,
-            ShortcutAction::Undo,
-            ShortcutAction::Redo,
-        ] {
-            assert_eq!(
-                routing_context(&action.default_keys()[0], action.declared_context()),
-                ShortcutRoutingContext::FileBrowserContent(
-                    FileBrowserShortcutOwnership::FocusedTextInputProbe
-                ),
-                "{action:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn navigation_combinations_stay_application_level() {
-        for action in [
-            ShortcutAction::Refresh,
-            ShortcutAction::FocusPathInput,
-            ShortcutAction::NavigateBack,
-            ShortcutAction::NavigateForward,
-        ] {
-            assert_eq!(
-                routing_context(&action.default_keys()[0], action.declared_context()),
-                ShortcutRoutingContext::Application,
-                "{action:?}"
-            );
-        }
-    }
 
     #[test]
     fn capture_rejects_letter_layer_reserved_and_conflicting_keys() {

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use iced::widget::image;
+use crate::picture::Picture;
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 use tokio::io::AsyncReadExt;
@@ -18,10 +18,10 @@ const MAX_EMBEDDED_COVER_BYTES: u64 = 64 << 20;
 const FOLDER_COVER_STEMS: [&str; 5] = ["cover", "folder", "front", "album", "albumart"];
 const FOLDER_COVER_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
-pub async fn load_audio_cover(
+pub(crate) async fn load_audio_cover(
     path: PathBuf,
     embedded_stream: Option<usize>,
-) -> Option<image::Handle> {
+) -> Option<Picture> {
     let embedded = match embedded_stream {
         Some(stream) => embedded_cover_bytes(&path, stream).await,
         None => None,
@@ -90,13 +90,13 @@ fn folder_cover_rank(path: &Path) -> Option<usize> {
         .position(|candidate| *candidate == stem)
 }
 
-async fn cover_handle(source: &SourceFile) -> Option<image::Handle> {
+async fn cover_handle(source: &SourceFile) -> Option<Picture> {
     let bound = DecodeBound::within(COVER_MAX_EDGE, COVER_MAX_EDGE);
     match DecoderPool::shared()
         .decode_image(source, RasterSource::Picture, bound)
         .await
     {
-        Ok(BuiltinOutcome::Done(decoded)) => Some(image::Handle::from_rgba(
+        Ok(BuiltinOutcome::Done(decoded)) => Some(Picture::from_rgba(
             decoded.pixels.width(),
             decoded.pixels.height(),
             decoded.pixels.into_bytes(),
@@ -112,6 +112,7 @@ async fn cover_handle(source: &SourceFile) -> Option<image::Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::picture::pixel_size;
 
     #[test]
     fn folder_covers_are_ranked_by_convention() {
@@ -145,10 +146,7 @@ mod tests {
             .expect("encode png");
         let source = SourceFile::from_bytes(&encoded).expect("memfd");
         let handle = cover_handle(&source).await.expect("decode cover");
-        let image::Handle::Rgba { width, height, .. } = handle else {
-            panic!("rgba handle");
-        };
-        assert_eq!((width, height), (512, 256));
+        assert_eq!(pixel_size(&handle), (512, 256));
     }
 
     #[tokio::test]
@@ -187,12 +185,11 @@ mod tests {
             .expect("run ffmpeg");
         assert!(status.success());
 
-        let bytes = embedded_cover_bytes(&song, 1).await.expect("embedded cover");
+        let bytes = embedded_cover_bytes(&song, 1)
+            .await
+            .expect("embedded cover");
         let source = SourceFile::from_bytes(&bytes).expect("memfd");
-        let image::Handle::Rgba { width, height, .. } = cover_handle(&source).await.expect("decode")
-        else {
-            panic!("rgba handle");
-        };
-        assert_eq!((width, height), (64, 48));
+        let cover = cover_handle(&source).await.expect("decode");
+        assert_eq!(pixel_size(&cover), (64, 48));
     }
 }

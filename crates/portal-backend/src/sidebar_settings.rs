@@ -1,10 +1,10 @@
-//! 文件选择器的侧边栏设置：只读主程序状态库里收藏、网络连接、智能文件夹三个键，两边侧边栏显示
+//! 文件选择器的侧边栏设置：只读主程序状态库里收藏、网络连接、智能文件夹、拖成的先后这几个键，两边侧边栏显示
 //! 同一份。设置文档的其余键与这里无关；备份与提示归主程序启动加载。
 
 use std::path::Path;
 
 use bennu_sidebar::{
-    network_connections_from_stored, sidebar_favorites_from_stored, SidebarConfig,
+    network_connections_from_stored, sidebar_favorites_from_stored, SidebarConfig, SidebarOrder,
     StoredNetworkConnection, StoredSidebarFavorite,
 };
 use bennu_state::{StoreResult, UserSettingsStore};
@@ -18,6 +18,8 @@ struct SidebarSettings {
     /// 存下的搜索写法；主程序有这个键以前存的设置里没有。
     #[serde(default)]
     smart_folders: Vec<String>,
+    #[serde(default)]
+    sidebar_order: SidebarOrder,
 }
 
 /// 侧栏要的主程序设置：位置（收藏、网络连接）和智能文件夹。
@@ -25,6 +27,8 @@ struct SidebarSettings {
 pub(crate) struct PickerSidebarSettings {
     pub(crate) places: SidebarConfig,
     pub(crate) smart_folders: Vec<String>,
+    /// 用户在主程序的侧栏里拖成的先后。
+    pub(crate) order: SidebarOrder,
 }
 
 /// 文件选择器每次打开窗口读一次：只读，不备份、不写。还没有设置行时为默认——没设收藏，
@@ -47,6 +51,7 @@ pub(crate) fn read_sidebar_settings(
             network_connections: network_connections_from_stored(&preferences.network_connections),
         },
         smart_folders: preferences.smart_folders,
+        order: preferences.sidebar_order,
     })
 }
 
@@ -54,7 +59,7 @@ pub(crate) fn read_sidebar_settings(
 mod tests {
     use std::path::PathBuf;
 
-    use bennu_sidebar::SidebarFavoriteConfig;
+    use bennu_sidebar::{SidebarFavoriteConfig, SidebarSection};
     use bennu_state::StoredPath;
 
     use super::*;
@@ -73,6 +78,8 @@ mod tests {
     fn the_sidebar_shows_the_places_and_smart_folders_saved_by_the_main_program() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("state.sqlite");
+        let mut sidebar_order = SidebarOrder::default();
+        sidebar_order.arrange_sections(&[SidebarSection::Devices, SidebarSection::Places]);
         let saved = SidebarSettings {
             sidebar_favorites: Some(vec![StoredSidebarFavorite {
                 label: "Projects".to_owned(),
@@ -83,6 +90,7 @@ mod tests {
                 stored_connection("bad", "afp", "afp://server"),
             ],
             smart_folders: vec!["会议 类型:文档".to_owned()],
+            sidebar_order,
         };
         UserSettingsStore::new(&database)
             .unwrap()
@@ -96,6 +104,7 @@ mod tests {
         let config = settings.places;
 
         assert_eq!(settings.smart_folders, ["会议 类型:文档"]);
+        assert_eq!(settings.order.sections()[0], SidebarSection::Devices);
         assert_eq!(
             config.favorites,
             Some(vec![SidebarFavoriteConfig {

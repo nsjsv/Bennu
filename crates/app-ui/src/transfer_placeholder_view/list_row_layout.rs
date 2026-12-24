@@ -5,20 +5,24 @@
 //! 时只有一段，重排（切视图、读完目录、目录里有变化）和条目数无关。占位、展开状态、组头、行高不同的
 //! 行（搜索结果的摘要）单独成段。行号、纵坐标、条目到行都在段上二分，再在段内算出来。
 
+use std::cell::{OnceCell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
-use iced::Point;
+use tondo_ui::Unfolded;
 
 use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
 use crate::model::{DirectoryEntrySnapshot, FileGroupRailEntry};
 use crate::transfer_placeholders::TransferPlaceholder;
-use crate::visible_entries::{ListEntryHeights, VisibleEntry, VisibleEntryStatusRow};
-use bennu_theme::list_rows::SelectionRunPosition;
+use crate::visible_entries::{VisibleEntry, VisibleEntryStatusRow};
 use bennu_theme::virtual_range::VirtualRange;
+
+#[path = "list_row_items.rs"]
+mod items;
+pub(crate) use items::{ItemKey, ItemKeys};
 
 /// 列表的一行：真实条目行、展开状态行、传输占位行与组头行交错。
 ///
@@ -32,26 +36,16 @@ pub(crate) enum ListTransferRow<'a> {
         visible: VisibleEntry<'a>,
         /// 同名传输占位改为装饰挂在真实行上(图标叠加进度环),不再单独成行。
         transfer: Option<&'a TransferPlaceholder>,
-        stripe_index: usize,
-        /// 搜索结果里正文摘要那一行的高度；没有摘要为 0。
-        snippet_height: f32,
     },
     DirectoryStatusRow {
         status: VisibleEntryStatusRow,
         depth: usize,
-        height: f32,
-        stripe_index: usize,
     },
     Placeholder {
         placeholder: &'a TransferPlaceholder,
-        stripe_index: usize,
     },
     /// 根目录分组标题行:仅分组开启时插入文件段之前,标题是构造时本地化的成品文案。
-    GroupHeader {
-        title: &'a str,
-        count: usize,
-        height: f32,
-    },
+    GroupHeader {},
 }
 
 /// 不是条目的一行：占位和组头放旁表。
@@ -120,9 +114,6 @@ impl ListRowPiece {
 struct ListRowSegment {
     directory: Option<PathBuf>,
     depth: usize,
-    animation_progress: f32,
-    /// 移动键、Shift 范围走得到这段的行：正在收起（及其里面）的段只是动画，不能选。
-    selectable: bool,
     /// （起始下标, 行段）按下标排好：按条目下标找行只在这里二分。分组的根层按分好的顺序记（见
     /// `order`），这里的"下标"是在那个顺序里的位置。
     pieces_by_index: Vec<(u32, u32)>,
@@ -133,15 +124,15 @@ struct ListRowSegment {
 #[derive(Debug)]
 struct ListGroupHeader {
     row: usize,
+    /// 这一组从第几项起（Tondo 的列表里组头不算一项）。
+    first_item: usize,
     title: String,
-    count: usize,
 }
 
 #[derive(Debug)]
 pub(crate) struct ListRowLayout {
     fingerprint: u64,
     row_height: f32,
-    snippet_line_height: f32,
     pieces: Vec<ListRowPiece>,
     segments: Vec<ListRowSegment>,
     /// 能选的条目行段（行段号, 它之前有几个能选的条目），从上到下：移动键、Shift 范围、打字跳转、
@@ -153,14 +144,19 @@ pub(crate) struct ListRowLayout {
     decorations: Vec<(usize, TransferPlaceholder)>,
     headers: Vec<ListGroupHeader>,
     rail: Vec<FileGroupRailEntry>,
+    /// 上次换成项的选中（选中的版本号、哪几项）：[`Self::selected_items`]。
+    selected_items: RefCell<Option<(u64, Rc<[Range<usize>]>)>>,
+    /// 展开着、下面排着东西的文件夹（项和它里面的几项，连更深的），按项的先后。
+    unfolded: Vec<Unfolded>,
+    /// [`Self::inert_items`]，第一次要时算。
+    inert_items: OnceCell<Rc<[usize]>>,
 }
 
 impl ListRowLayout {
-    pub(super) fn new(fingerprint: u64, row_height: f32, snippet_line_height: f32) -> Self {
+    pub(super) fn new(fingerprint: u64, row_height: f32) -> Self {
         Self {
             fingerprint,
             row_height,
-            snippet_line_height,
             pieces: Vec::new(),
             segments: Vec::new(),
             selectable_pieces: Vec::new(),
@@ -169,6 +165,9 @@ impl ListRowLayout {
             decorations: Vec::new(),
             headers: Vec::new(),
             rail: Vec::new(),
+            selected_items: RefCell::new(None),
+            unfolded: Vec::new(),
+            inert_items: OnceCell::new(),
         }
     }
 
@@ -180,23 +179,14 @@ impl ListRowLayout {
         self.row_height
     }
 
-    pub(super) fn add_segment(
-        &mut self,
-        directory: Option<PathBuf>,
-        depth: usize,
-        animation_progress: f32,
-    ) -> u32 {
-        self.push_segment(directory, depth, animation_progress, true)
-    }
-
-    /// 正在收起的展开目录：行照常画（收起动画），但不在移动键走的那一串里。
-    pub(super) fn add_closing_segment(
-        &mut self,
-        directory: PathBuf,
-        depth: usize,
-        animation_progress: f32,
-    ) -> u32 {
-        self.push_segment(Some(directory), depth, animation_progress, false)
+    pub(super) fn add_segment(&mut self, directory: Option<PathBuf>, depth: usize) -> u32 {
+        self.segments.push(ListRowSegment {
+            directory,
+            depth,
+            pieces_by_index: Vec::new(),
+            order: None,
+        });
+        (self.segments.len() - 1) as u32
     }
 
     /// 分组的根层：条目行按 `order` 里的位置放（`push_entries` 给的是位置）。
@@ -205,41 +195,16 @@ impl ListRowLayout {
         order: Rc<[u32]>,
         positions: Rc<[u32]>,
     ) -> u32 {
-        let segment = self.push_segment(None, 0, 1.0, true);
+        let segment = self.add_segment(None, 0);
         self.segments[segment as usize].order = Some((order, positions));
         segment
     }
 
-    fn push_segment(
-        &mut self,
-        directory: Option<PathBuf>,
-        depth: usize,
-        animation_progress: f32,
-        selectable: bool,
-    ) -> u32 {
-        self.segments.push(ListRowSegment {
-            directory,
-            depth,
-            animation_progress,
-            selectable,
-            pieces_by_index: Vec::new(),
-            order: None,
-        });
-        (self.segments.len() - 1) as u32
+    pub(super) fn segment_depth(&self, segment: u32) -> usize {
+        self.segments[segment as usize].depth
     }
 
-    /// 段里的行能不能选（收起中的段里再展开的子段也不能）。
-    pub(super) fn segment_is_selectable(&self, segment: u32) -> bool {
-        self.segments[segment as usize].selectable
-    }
-
-    /// 段的（深度, 展开动画进度）。
-    pub(super) fn segment_depth_progress(&self, segment: u32) -> (usize, f32) {
-        let segment = &self.segments[segment as usize];
-        (segment.depth, segment.animation_progress)
-    }
-
-    /// 一个条目行，按所在段的展开动画进度收缩（与 list_entry_row 的容器高度一致）。
+    /// 一个条目行，有摘要的高出 `snippet_height`。
     pub(super) fn push_entry(
         &mut self,
         segment: u32,
@@ -263,8 +228,7 @@ impl ListRowLayout {
         if indices.is_empty() {
             return;
         }
-        let progress = self.segments[segment as usize].animation_progress;
-        let row_height = (self.row_height + snippet_height) * progress.clamp(0.0, 1.0);
+        let row_height = self.row_height + snippet_height;
         let count = indices.len() as u32;
         if let Some(ListRowPiece {
             rows:
@@ -282,9 +246,7 @@ impl ListRowLayout {
                 && last_height.to_bits() == row_height.to_bits()
             {
                 *last_count += count;
-                if self.segments[segment as usize].selectable {
-                    self.selectable_count += count as usize;
-                }
+                self.selectable_count += count as usize;
                 return;
             }
         }
@@ -292,11 +254,9 @@ impl ListRowLayout {
         self.segments[segment as usize]
             .pieces_by_index
             .push((indices.start as u32, piece));
-        if self.segments[segment as usize].selectable {
-            self.selectable_pieces
-                .push((piece, self.selectable_count as u32));
-            self.selectable_count += count as usize;
-        }
+        self.selectable_pieces
+            .push((piece, self.selectable_count as u32));
+        self.selectable_count += count as usize;
         self.push_piece(PieceRows::Entries {
             segment,
             first_index: indices.start as u32,
@@ -324,14 +284,15 @@ impl ListRowLayout {
         });
     }
 
-    /// 组头行：索引栏条目（短标签 → 组头顶）同时记下，与渲染同一份高度。
-    pub(super) fn push_group_header(&mut self, title: String, index_label: String, count: usize) {
+    /// 组头行：索引栏的短标签同时记下。
+    pub(super) fn push_group_header(&mut self, title: String, index_label: String) {
         let row = self.len();
-        self.rail.push(FileGroupRailEntry {
-            index_label,
-            top_offset: self.content_height(),
+        self.rail.push(FileGroupRailEntry { index_label });
+        self.headers.push(ListGroupHeader {
+            row,
+            first_item: row - self.headers.len(),
+            title,
         });
-        self.headers.push(ListGroupHeader { row, title, count });
         let header = (self.headers.len() - 1) as u32;
         self.push_piece(PieceRows::Single {
             slot: ListRowSlot::GroupHeader { header },
@@ -350,11 +311,20 @@ impl ListRowLayout {
         });
     }
 
-    /// 排完：各段按下标找行的表排好（分组会打乱段里的下标顺序）。
+    /// 第 `folder` 项是展开着的文件夹，它里面的刚排完，都在它后面。
+    pub(super) fn close_unfolded(&mut self, folder: usize) {
+        let len = self.item_count() - folder - 1;
+        if len > 0 {
+            self.unfolded.push(Unfolded { item: folder, len });
+        }
+    }
+
+    /// 排完：各段按下标找行的表排好（分组会打乱段里的下标顺序），展开着的按先后排（里面的先排完）。
     pub(super) fn finish(mut self) -> Self {
         for segment in &mut self.segments {
             segment.pieces_by_index.sort_unstable();
         }
+        self.unfolded.sort_unstable_by_key(|folder| folder.item);
         self
     }
 
@@ -411,17 +381,12 @@ impl ListRowLayout {
         &self.rail
     }
 
-    pub(crate) fn has_placeholder_rows(&self) -> bool {
-        !self.placeholder_rows.is_empty()
-    }
-
     /// 第 `row` 行，条目现从 `pane` 取。
     pub(crate) fn row<'r>(
         &'r self,
         pane: BrowserPaneView<'r>,
         row: usize,
     ) -> Option<ListTransferRow<'r>> {
-        let stripe_index = row - self.headers.partition_point(|header| header.row < row);
         let piece = self.piece_of(row)?;
         Some(match piece.rows {
             PieceRows::Entries { .. } => {
@@ -430,42 +395,27 @@ impl ListRowLayout {
                     visible: VisibleEntry {
                         entry,
                         depth: segment.depth,
-                        animation_progress: segment.animation_progress,
                     },
                     transfer: self
                         .decorations
                         .binary_search_by_key(&row, |(decorated, _)| *decorated)
                         .ok()
                         .map(|found| &self.decorations[found].1),
-                    stripe_index,
-                    snippet_height: ListEntryHeights::at(
-                        pane.location,
-                        self.row_height,
-                        self.snippet_line_height,
-                    )
-                    .snippet_height(entry),
                 }
             }
-            PieceRows::Single { slot, height } => match slot {
+            PieceRows::Single { slot, height: _ } => match slot {
                 ListRowSlot::Placeholder { placeholder } => ListTransferRow::Placeholder {
                     placeholder: &self.placeholder_rows[placeholder as usize],
-                    stripe_index,
                 },
                 ListRowSlot::DirectoryStatus { status, depth } => {
                     ListTransferRow::DirectoryStatusRow {
                         status,
                         depth: depth as usize,
-                        height,
-                        stripe_index,
                     }
                 }
                 ListRowSlot::GroupHeader { header } => {
-                    let header = &self.headers[header as usize];
-                    ListTransferRow::GroupHeader {
-                        title: &header.title,
-                        count: header.count,
-                        height: LIST_GROUP_HEADER_HEIGHT,
-                    }
+                    let _header = &self.headers[header as usize];
+                    ListTransferRow::GroupHeader {}
                 }
             },
         })
@@ -487,6 +437,12 @@ impl ListRowLayout {
 
     /// 第 `row` 行是条目行时：（所在段, 段里第几个条目）。
     fn entry_slot(&self, row: usize) -> Option<(&ListRowSegment, usize)> {
+        let (segment, index) = self.entry_slot_number(row)?;
+        Some((&self.segments[segment], index))
+    }
+
+    /// 第 `row` 行是条目行时：（第几段, 段里第几个条目）。
+    fn entry_slot_number(&self, row: usize) -> Option<(usize, usize)> {
         let piece = self.piece_of(row)?;
         let PieceRows::Entries {
             segment,
@@ -496,13 +452,12 @@ impl ListRowLayout {
         else {
             return None;
         };
-        let segment = &self.segments[segment as usize];
         let position = first_index as usize + row - piece.first_row as usize;
-        let index = match &segment.order {
+        let index = match &self.segments[segment as usize].order {
             Some((order, _)) => *order.get(position)? as usize,
             None => position,
         };
-        Some((segment, index))
+        Some((segment as usize, index))
     }
 
     fn entry_at<'p>(
@@ -529,7 +484,6 @@ impl ListRowLayout {
                 VisibleEntry {
                     entry,
                     depth: segment.depth,
-                    animation_progress: segment.animation_progress,
                 },
             ))
         })
@@ -644,7 +598,17 @@ impl ListRowLayout {
         segment: &ListRowSegment,
         path: &Path,
     ) -> Option<usize> {
-        let index = self.segment_entries(pane, segment)?.position(path)?;
+        self.row_in_listing(segment, self.segment_entries(pane, segment)?, path)
+    }
+
+    /// `path` 在这一段（条目是 `entries`）里的行。
+    fn row_in_listing(
+        &self,
+        segment: &ListRowSegment,
+        entries: &DirectoryEntrySnapshot,
+        path: &Path,
+    ) -> Option<usize> {
+        let index = entries.position(path)?;
         let index = match &segment.order {
             Some((_, positions)) => *positions.get(index)?,
             None => index as u32,
@@ -703,7 +667,6 @@ impl ListRowLayout {
     ) -> Option<usize> {
         self.segments
             .iter()
-            .filter(|segment| segment.selectable)
             .filter_map(|segment| self.row_in_segment(pane, segment, path))
             .filter_map(|row| {
                 let found = self.selectable_pieces.partition_point(|(piece, _)| {
@@ -715,44 +678,5 @@ impl ListRowLayout {
                 (offset < piece.len() as usize).then_some(before as usize + offset)
             })
             .min()
-    }
-
-    /// 光标落点 → 条目路径:与虚拟范围/reveal 用同一份高度。组头/状态行/占位行不是条目,
-    /// 落在表尾空白同样为 None。
-    pub(crate) fn entry_path_at<'p>(
-        &self,
-        pane: BrowserPaneView<'p>,
-        header_height: f32,
-        point: Point,
-    ) -> Option<&'p Path> {
-        if self.row_height <= f32::EPSILON {
-            return None;
-        }
-        let y = point.y - header_height;
-        let row = self.rows_with_bottom_at_or_above(y);
-        if row >= self.len() || y < self.top(row) {
-            return None;
-        }
-        self.entry_at(pane, row).map(|(_, entry)| entry.path())
-    }
-
-    /// 选中连排位置:邻居行只在相邻真实条目同被选中时延续连排;占位与状态行天然断开。
-    pub(crate) fn selection_run_position(
-        &self,
-        pane: BrowserPaneView<'_>,
-        row: usize,
-        selected_paths: &crate::model::SelectedPaths,
-    ) -> Option<SelectionRunPosition> {
-        let selected = |row: usize| {
-            self.entry_at(pane, row)
-                .is_some_and(|(_, entry)| selected_paths.contains(entry.path()))
-        };
-        if !selected(row) {
-            return None;
-        }
-        Some(SelectionRunPosition::from_neighbors(
-            row.checked_sub(1).is_some_and(selected),
-            selected(row + 1),
-        ))
     }
 }

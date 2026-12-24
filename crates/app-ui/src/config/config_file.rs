@@ -1,4 +1,4 @@
-//! config.toml 这一个文件的读写规则（参照 KDE KConfig）：两个写入方——用户设置
+//! config.toml 这一个文件的读写规则：两个写入方——用户设置
 //! （`app_config`）与渲染探针缓存（`renderer_probe_cache`）——各写各的键，文件里
 //! 其余的键原样保留；语法坏的文件不经备份不会被覆盖。
 

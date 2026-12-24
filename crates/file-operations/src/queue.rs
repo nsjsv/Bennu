@@ -21,7 +21,7 @@ mod retry;
 use incoming::IncomingEntries;
 pub use incoming::{IncomingDirectory, IncomingEntry};
 
-/// 新建、收纳时的首选名，跟界面语言（同 GNOME、KDE）；被占用时 file-core 续编号。
+/// 新建、收纳时的首选名，跟界面语言；被占用时 file-core 续编号。
 pub fn new_directory_name() -> String {
     tr!("New Folder")
 }
@@ -711,6 +711,19 @@ impl FileOperationQueue {
             task.status = FileOperationStatus::Running;
             // 停着的那段不算进速度。
             task.rate.restart();
+        }
+    }
+
+    /// 任务停着等用户拿主意（目标盘放不下），可窗口关了、没人能答：它就按「没人答」那条失败收尾。
+    pub fn fail_unanswered(&self, id: u64) {
+        if let Some(task) = self
+            .tasks
+            .iter()
+            .find(|task| task.id == id && task.is_active())
+        {
+            let _ = task
+                .run_state_sender
+                .send(FileOperationRunState::ApplicationStopping);
         }
     }
 

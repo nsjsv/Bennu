@@ -8,8 +8,9 @@ use crate::model::{FileDropOrigin, FileDropTarget, InternalFileDragSnapshot};
 
 fn staged(browser: &FileBrowser) -> Vec<PathBuf> {
     browser
-        .local_send_staged
+        .local_send
         .iter()
+        .flat_map(|window| window.staged.iter())
         .map(|item| item.path.clone())
         .collect()
 }
@@ -21,7 +22,6 @@ fn dragging_from_bennu_onto_local_send_stages_the_sources() {
 
     drop(browser.dispatch_file_drop(
         FileDropOrigin::Internal(InternalFileDragSnapshot {
-            source_session_id: None,
             access: desktop_linux::FileAccess::Own,
             sources: vec![source.clone()],
             bookmark_source: None,
@@ -31,7 +31,6 @@ fn dragging_from_bennu_onto_local_send_stages_the_sources() {
     ));
 
     assert_eq!(staged(&browser), vec![source]);
-    assert!(browser.local_send_window.is_some());
     assert!(browser.operation_queue.tasks().is_empty());
     assert!(browser.file_drop_prompt.is_none());
 }

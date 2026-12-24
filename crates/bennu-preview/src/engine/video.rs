@@ -6,9 +6,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::{Size, Task};
+use bennu_ui_types::Size;
 
+use super::media::MEDIA_PLAYBACK_TICK_INTERVAL;
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;
 use crate::commands::preview::{
@@ -51,11 +53,11 @@ impl super::PreviewEngine {
             _ => VideoOpening::Play,
         };
         self.video_preview = Some(playback);
-        // 先接上全屏：独立窗口还没开时新窗口直接以全屏打开。
-        let fullscreen = match queued.and_then(|queued| queued.fullscreen) {
-            Some(fullscreen) => self.continue_video_fullscreen(fullscreen),
-            None => Task::none(),
-        };
+        // 「播下一个」接着全屏：独立窗口还没开时直接以全屏打开；铺满主窗口的本来就还在全屏（宿主看
+        // `keeps_video_fullscreen`，加载下一个的空当不退回去）。
+        if let Some(fullscreen) = queued.and_then(|queued| queued.fullscreen) {
+            self.video_fullscreen = Some(fullscreen);
+        }
         // 独立窗口按画面比例开好，第一帧到了不再跳一下。
         let window = match &details.probe.video {
             Some(video) if self.preview_load_surface == PreviewLoadSurface::StandaloneWindow => {
@@ -66,7 +68,6 @@ impl super::PreviewEngine {
         };
         Task::batch([
             window,
-            fullscreen,
             measure_video_display_command(path.to_path_buf()),
             self.choose_default_video_tracks(details),
         ])
@@ -74,7 +75,7 @@ impl super::PreviewEngine {
 
     /// 屏幕量好了：独立窗口（含文件选择对话框）一打开就播；右侧面板只显示静止画面，点了才播
     /// （「播下一个」接上的例外，见 `VideoOpening`）。
-    pub fn accept_video_display(
+    pub(crate) fn accept_video_display(
         &mut self,
         path: &Path,
         display: Option<Size<u32>>,
@@ -110,7 +111,7 @@ impl super::PreviewEngine {
     }
 
     /// 播放键、回车、单击画面。
-    pub fn toggle_video_preview_playback(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_video_preview_playback(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
@@ -135,12 +136,14 @@ impl super::PreviewEngine {
     }
 
     /// 拖进度条：第一下停掉解码和声音，之后每个位置解一张关键帧（同时只解一张）。
-    pub fn seek_video_preview_playback(&mut self, position_seconds: f32) -> Task<PreviewMessage> {
+    pub(crate) fn seek_video_preview_playback(
+        &mut self,
+        position_seconds: f32,
+    ) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
         if playback.seek_drag.is_none() {
-            playback.open_menu = None;
             playback.seek_drag = Some(VideoSeekDrag {
                 resume_after: playback.status == VideoPreviewPlaybackStatus::Playing,
             });
@@ -163,7 +166,7 @@ impl super::PreviewEngine {
     }
 
     /// 松手：从精确位置开一段；按下时在播就接着播，否则停在那一帧。
-    pub fn commit_video_preview_seek(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn commit_video_preview_seek(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
@@ -193,14 +196,24 @@ impl super::PreviewEngine {
         self.start_video_segment(target, status)
     }
 
-    pub fn accept_video_preview_frame(&mut self, frame: VideoPreviewFrame) -> Task<PreviewMessage> {
-        if !self.video_preview_matches(&frame.path, frame.generation) {
+    pub(crate) fn accept_video_preview_frame(
+        &mut self,
+        frame: VideoPreviewFrame,
+    ) -> Task<PreviewMessage> {
+        let Some(playback) = self.active_video_preview_mut(&frame.path, frame.generation) else {
             return Task::none();
+        };
+        // 进度和画面一起换，一次画完：分开的话进度自己的那次重画会把下一帧挤晚。
+        if playback.status == VideoPreviewPlaybackStatus::Playing {
+            playback.position = clamp_position(frame.position, playback.duration);
         }
         self.show_video_picture(frame)
     }
 
-    pub fn accept_video_preview_still(&mut self, frame: VideoPreviewFrame) -> Task<PreviewMessage> {
+    pub(crate) fn accept_video_preview_still(
+        &mut self,
+        frame: VideoPreviewFrame,
+    ) -> Task<PreviewMessage> {
         let Some(playback) = self.active_video_preview_mut(&frame.path, frame.generation) else {
             return Task::none();
         };
@@ -208,7 +221,7 @@ impl super::PreviewEngine {
         Task::batch([self.show_video_picture(frame), next])
     }
 
-    pub fn accept_video_preview_still_error(
+    pub(crate) fn accept_video_preview_still_error(
         &mut self,
         path: &Path,
         generation: u64,
@@ -223,7 +236,7 @@ impl super::PreviewEngine {
         next
     }
 
-    pub fn accept_video_preview_audio_started(
+    pub(crate) fn accept_video_preview_audio_started(
         &mut self,
         path: &Path,
         generation: u64,
@@ -232,7 +245,7 @@ impl super::PreviewEngine {
         let settings = self.media_settings;
         let Some(playback) = self.video_preview_for_path_mut(path) else {
             if let Ok(runtime) = outcome {
-                runtime.stop();
+                runtime.pause();
             }
             return Task::none();
         };
@@ -255,7 +268,7 @@ impl super::PreviewEngine {
                 if playback.status != VideoPreviewPlaybackStatus::Playing {
                     runtime.pause();
                 }
-                playback.clock.follow_audio(runtime.clone());
+                playback.clock.follow_audio(runtime.exchange());
                 playback.sound = VideoSound::Running(runtime);
             }
             Err(error) => {
@@ -267,15 +280,19 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    /// 播放中的刷新节拍：进度从时钟取；声音坏了或先放完了，时钟改按墙钟，画面接着走。
-    pub fn update_video_preview_playback(&mut self) -> Task<PreviewMessage> {
+    /// 播放中的刷新节拍：一帧停得比一拍还久的（幻灯片那样的）进度从时钟取，别的跟着画面走；声音坏了或先
+    /// 放完了，时钟改按墙钟，画面接着走。
+    pub(crate) fn update_video_preview_playback(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
         if playback.status != VideoPreviewPlaybackStatus::Playing {
             return Task::none();
         }
-        playback.position = clamp_position(playback.clock.position(), playback.duration);
+        let now = clamp_position(playback.clock.position(), playback.duration);
+        if now > playback.position + MEDIA_PLAYBACK_TICK_INTERVAL {
+            playback.position = now;
+        }
         if let VideoSound::Running(runtime) = &playback.sound {
             if let Some(failure) = runtime.take_failure() {
                 playback.error = Some(tr!("Audio unavailable: %1", failure));
@@ -289,7 +306,7 @@ impl super::PreviewEngine {
     }
 
     /// 放完：按「播完怎么办」（和音频共用）停下、从头再放，或交宿主找下一个视频。
-    pub fn accept_video_preview_finished(
+    pub(crate) fn accept_video_preview_finished(
         &mut self,
         path: &Path,
         generation: u64,
@@ -314,7 +331,7 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn accept_video_preview_error(
+    pub(crate) fn accept_video_preview_error(
         &mut self,
         path: &Path,
         generation: u64,
@@ -336,15 +353,11 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    /// 在画面上按了一下：菜单开着就只是关菜单；已经有一下在等判定就是双击（不切播放），
-    /// 否则等一会儿再算单击。
-    pub fn video_surface_pressed(&mut self) -> Task<PreviewMessage> {
+    /// 在画面上按了一下：已经有一下在等判定就是双击（不切播放），否则等一会儿再算单击。
+    pub(crate) fn video_surface_pressed(&mut self) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        if playback.open_menu.take().is_some() {
-            return Task::none();
-        }
         if playback.pending_click.take().is_some() {
             return self.toggle_video_fullscreen();
         }
@@ -356,7 +369,7 @@ impl super::PreviewEngine {
         })
     }
 
-    pub fn video_click_settled(&mut self, click: u64) -> Task<PreviewMessage> {
+    pub(crate) fn video_click_settled(&mut self, click: u64) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
@@ -432,7 +445,7 @@ impl super::PreviewEngine {
     pub(crate) fn clear_video_preview(&mut self) {
         if let Some(playback) = self.video_preview.take() {
             if let Some(runtime) = playback.audio_runtime() {
-                runtime.stop();
+                runtime.pause();
             }
         }
     }
@@ -464,7 +477,7 @@ impl super::PreviewEngine {
         playback.clock.set_speed(speed);
         if let VideoSound::Running(runtime) = &playback.sound {
             // 先放完了改按墙钟的，跳回来要重新跟声音。
-            playback.clock.follow_audio(runtime.clone());
+            playback.clock.follow_audio(runtime.exchange());
             runtime.set_volume(volume);
             runtime.set_speed(speed);
             if let Err(error) = runtime.seek_to(position) {
@@ -529,12 +542,6 @@ impl super::PreviewEngine {
             })) if preview_path == path => Some(details),
             _ => None,
         }
-    }
-
-    fn video_preview_matches(&self, path: &Path, generation: u64) -> bool {
-        self.video_preview
-            .as_ref()
-            .is_some_and(|playback| playback.path == path && playback.generation == generation)
     }
 
     fn active_video_preview_mut(

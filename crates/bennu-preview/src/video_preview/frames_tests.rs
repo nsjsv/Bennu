@@ -1,3 +1,5 @@
+use display_renderer::VideoCard;
+
 use super::*;
 use crate::video_preview::test_fixtures::video_fixture;
 use crate::video_preview::{VideoColor, VideoPrimaries, VideoTransfer, YuvMatrix};
@@ -29,9 +31,9 @@ const FULL_HD_SCREEN: Size<u32> = Size::new(1920, 1080);
 #[test]
 fn picture_is_capped_at_the_screen_and_never_enlarged() {
     let uhd = FramePlan::new(&facts(3840, 2160), FULL_HD_SCREEN);
-    assert_eq!((uhd.width, uhd.height), (1920, 1080));
+    assert_eq!((uhd.width(), uhd.height()), (1920, 1080));
     let small = FramePlan::new(&facts(640, 360), FULL_HD_SCREEN);
-    assert_eq!((small.width, small.height), (640, 360));
+    assert_eq!((small.width(), small.height()), (640, 360));
     // 竖拍：先转正再按屏幕高度封顶。
     let portrait = FramePlan::new(
         &VideoStreamFacts {
@@ -40,7 +42,7 @@ fn picture_is_capped_at_the_screen_and_never_enlarged() {
         },
         FULL_HD_SCREEN,
     );
-    assert_eq!((portrait.width, portrait.height), (608, 1080));
+    assert_eq!((portrait.width(), portrait.height()), (608, 1080));
     // DVD 的非方形像素拉成方形；奇数取偶。
     let dvd = FramePlan::new(
         &VideoStreamFacts {
@@ -49,11 +51,11 @@ fn picture_is_capped_at_the_screen_and_never_enlarged() {
         },
         FULL_HD_SCREEN,
     );
-    assert_eq!((dvd.width, dvd.height), (854, 480));
+    assert_eq!((dvd.width(), dvd.height()), (854, 480));
 }
 
 #[test]
-fn frame_rate_is_capped_at_sixty_and_drives_frame_times() {
+fn frame_rate_is_capped_at_sixty() {
     let fast = FramePlan::new(
         &VideoStreamFacts {
             frame_rate: Some((120, 1)),
@@ -62,7 +64,6 @@ fn frame_rate_is_capped_at_sixty_and_drives_frame_times() {
         FULL_HD_SCREEN,
     );
     assert_eq!(fast.frame_rate, (60, 1));
-    assert_eq!(fast.frame_offset(60), Duration::from_secs(1));
     let film = FramePlan::new(
         &VideoStreamFacts {
             frame_rate: Some((24000, 1001)),
@@ -106,36 +107,61 @@ fn faster_playback_puts_out_fewer_frames_to_stay_at_sixty_on_screen() {
     assert_eq!(rate((120, 1), half), (120, 1));
 }
 
+/// 隔行的每场一帧（25 帧的 50i 出 50 帧）；没超过每秒 60 张的不动它的时间；时间从片子开头数。
 #[test]
-fn filters_deinterlace_only_marked_frames_and_keep_hdr_in_ten_bits() {
+fn filters_keep_source_times_and_thin_out_only_what_is_too_fast() {
     let interlaced = FramePlan::new(
         &VideoStreamFacts {
             interlaced: true,
+            frame_rate: Some((25, 1)),
             ..facts(720, 576)
         },
         FULL_HD_SCREEN,
     );
+    let times = "settb=AVTB,metadata=mode=add:key=bennu:value=1,\
+                 metadata=mode=print:key=bennu:file='pipe\\:2':direct=1";
+    let scale = "scale=720:576:out_range=tv:flags=bicubic+accurate_rnd";
     assert_eq!(
-        interlaced.stream_filter(None),
-        "bwdif=deint=interlaced,fps=30/1,scale=720:576:out_range=tv:flags=area,format=nv12"
+        interlaced.stream_filter(Duration::from_millis(1500), None, interlaced.scale_filter()),
+        format!(
+            "bwdif=deint=interlaced,setpts=PTS+1.500/TB,{scale},{times},format=nv12,\
+             settb=1000,setpts=N"
+        )
     );
+    assert_eq!(interlaced.frame_length(), Duration::from_millis(20));
+    let double = interlaced.at_speed(PlaybackSpeed::STEPS[6]);
+    assert!(double
+        .stream_filter(Duration::ZERO, None, double.scale_filter())
+        .contains(",fps=30/1,scale="));
     assert_eq!(
         interlaced.still_filter(),
-        "bwdif=deint=interlaced,scale=720:576:out_range=tv:flags=area,format=nv12"
+        format!("bwdif=deint=interlaced,{scale},format=nv12")
     );
+}
+
+#[test]
+fn sources_deeper_than_eight_bits_stay_in_ten() {
     let hdr = FramePlan::new(
         &VideoStreamFacts {
             color: VideoColor {
                 matrix: YuvMatrix::Bt2020,
-                transfer: VideoTransfer::Pq,
+                transfer: VideoTransfer::Pq { peak_nits: 1000 },
                 primaries: VideoPrimaries::Bt2020,
             },
             ..facts(3840, 2160)
         },
         FULL_HD_SCREEN,
     );
-    assert!(hdr.stream_filter(None).ends_with("format=p010le"));
-    assert_eq!(hdr.frame_bytes(), 1920 * 1080 * 3 / 2 * 2);
+    assert!(hdr.still_filter().ends_with("format=p010le"));
+    assert_eq!(hdr.source.frame_bytes(), 1920 * 1080 * 3 / 2 * 2);
+    let anime = FramePlan::new(
+        &VideoStreamFacts {
+            pixel_format: Some("yuv420p10le".to_owned()),
+            ..facts(1920, 1080)
+        },
+        FULL_HD_SCREEN,
+    );
+    assert!(anime.still_filter().ends_with("format=p010le"));
 }
 
 #[tokio::test]
@@ -192,12 +218,9 @@ async fn exact_still_is_the_same_frame_continuous_decoding_shows_there() {
         .expect("spawn ffmpeg");
     let mut stdout = child.stdout.take().expect("stdout");
     let mut continuous = None;
-    for index in 0..=45 {
-        let picture = read_picture(&mut stdout, &plan).await.expect("read");
-        if plan.frame_offset(index) == target {
-            continuous = picture;
-            break;
-        }
+    // 30 帧每秒，1.5 秒是第 45 帧。
+    for _ in 0..=45 {
+        continuous = read_picture(&mut stdout, &plan).await.expect("read");
     }
     let continuous = continuous.expect("frame at 1.5 s");
 
@@ -212,6 +235,15 @@ async fn exact_still_is_the_same_frame_continuous_decoding_shows_there() {
     assert!(still.same_pixels(&continuous));
 }
 
+fn decoder_on_the_card(scales: bool) -> HardwareDecoder {
+    HardwareDecoder {
+        card: VideoCard::Vaapi {
+            render_node: std::path::PathBuf::from("/dev/dri/renderD129"),
+        },
+        scales,
+    }
+}
+
 #[test]
 fn hardware_decoding_names_the_display_gpu_before_the_input() {
     let plan = FramePlan::new(&facts(1920, 1080), FULL_HD_SCREEN);
@@ -219,9 +251,7 @@ fn hardware_decoding_names_the_display_gpu_before_the_input() {
         Path::new("/videos/clip.mkv"),
         &plan,
         Duration::ZERO,
-        Some(&crate::video_preview::hwaccel::HardwareDecoder::Vaapi {
-            render_node: std::path::PathBuf::from("/dev/dri/renderD129"),
-        }),
+        Some(&decoder_on_the_card(true)),
         None,
     );
     let arguments = command
@@ -241,4 +271,39 @@ fn hardware_decoding_names_the_display_gpu_before_the_input() {
     assert!(arguments
         .windows(4)
         .any(|four| four == ["-hwaccel", "vaapi", "-hwaccel_device", "hw"]));
+}
+
+/// 比屏幕大的在显卡上缩好再取回来；试过缩不对的卡、本来就不用缩的、要先在内存里转正或叠图片字幕的，照旧在 CPU 上缩。
+#[test]
+fn oversized_videos_are_scaled_on_a_card_that_does_it_right() {
+    let card = decoder_on_the_card;
+    let on_the_card = |facts: &VideoStreamFacts, card: &HardwareDecoder, subtitle| {
+        let plan = FramePlan::new(facts, FULL_HD_SCREEN);
+        let path = Path::new("/videos/clip.mkv");
+        let command = stream_command(path, &plan, Duration::ZERO, Some(card), subtitle);
+        let arguments = command
+            .as_std()
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let kept = arguments
+            .iter()
+            .any(|argument| argument == "-hwaccel_output_format");
+        let scaled = arguments
+            .iter()
+            .any(|argument| argument.contains("hwupload,scale_vaapi=w=1920:h=1080:format=nv12:"));
+        assert_eq!(kept, scaled);
+        scaled
+    };
+    let uhd = facts(3840, 2160);
+    assert!(on_the_card(&uhd, &card(true), None));
+    assert!(!on_the_card(&uhd, &card(false), None));
+    assert!(!on_the_card(&facts(1920, 1080), &card(true), None));
+    let turned = VideoStreamFacts {
+        rotation: 180,
+        ..facts(3840, 2160)
+    };
+    assert!(!on_the_card(&turned, &card(true), None));
+    let picture_subtitle = SubtitleBurn::Image { ordinal: 0 };
+    assert!(!on_the_card(&uhd, &card(true), Some(&picture_subtitle)));
 }

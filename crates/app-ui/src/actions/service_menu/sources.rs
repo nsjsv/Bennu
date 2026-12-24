@@ -129,8 +129,8 @@ fn authorization_problem(metadata: &Metadata, folder: MenuFolder, file: &Path) -
     })
 }
 
-/// `kservicemenurc` 的 `[Show]` 组里值为假的键：在 Dolphin 设置里关掉的动作。按行读，
-/// 不交给 KeyFile：KConfig 的 `[$i]` 这类写法会让它整份读不出来。真假值的写法同 KConfig。
+/// `kservicemenurc` 的 `[Show]` 组里值为假的键：用户在文件管理器设置里关掉的动作。按行读，
+/// 不交给 KeyFile：这种配置格式的 `[$i]` 这类写法会让它整份读不出来。真假值按这种配置格式的写法认。
 fn hidden_actions(text: &str) -> HashSet<String> {
     let mut hidden = HashSet::new();
     let mut in_show = false;

@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{DiscoveredDirectoryEntry, ResolvedEntryChange};
-use iced::Task;
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserTab, ContextMenuState, DirectoryEntrySnapshot, EntryEdit,
+    BrowserPane, BrowserPaneId, BrowserTab, DirectoryEntrySnapshot, EntryEdit,
     ExpandedDirectoryStatus, ListingSource, Message, SelectionEditEffect,
 };
 
@@ -135,7 +135,6 @@ impl FileBrowser {
         }
         self.follow_selection_derivations(derivations, &selection_effects);
         self.release_interactions_targeting(|path| removed_paths.iter().any(|gone| gone == path));
-        self.entries_replaced();
 
         // summaries：递归量失效重算（异步），直接子条目数用精确新值立即回填。
         self.invalidate_list_directory_summary(directory);
@@ -154,10 +153,8 @@ impl FileBrowser {
             "entry changes applied; rescheduling visible thumbnails"
         );
         let visible_pane_ids = self.pane_layout.visible_pane_ids();
-        let mut tasks = vec![
-            self.clamp_pane_viewports(&visible_pane_ids),
-            self.schedule_visible_list_directory_summaries(),
-        ];
+        self.clamp_pane_viewports(&visible_pane_ids);
+        let mut tasks = vec![self.schedule_visible_list_directory_summaries()];
         tasks.extend(
             thumbnail_pane_ids
                 .drain(..)
@@ -174,7 +171,7 @@ impl FileBrowser {
             .collect()
     }
 
-    /// 窗格里显示着的目录：每个可见窗格活动标签的当前目录与展开目录，加上图标展开的目录。
+    /// 窗格里显示着的目录：每个可见窗格活动标签的当前目录与展开目录。
     pub(super) fn displayed_directories(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let visible_tabs = self
             .pane_layout
@@ -182,14 +179,12 @@ impl FileBrowser {
             .into_iter()
             .filter_map(|pane_id| self.pane_by_id(pane_id))
             .map(BrowserPane::tab);
-        visible_tabs
-            .flat_map(|tab| {
-                tab.current_directory()
-                    .map(Path::to_path_buf)
-                    .into_iter()
-                    .chain(tab.expanded_directories.keys().cloned())
-            })
-            .chain(self.icon_grid_expansion_watch_directories())
+        visible_tabs.flat_map(|tab| {
+            tab.current_directory()
+                .map(Path::to_path_buf)
+                .into_iter()
+                .chain(tab.expanded_directories.keys().cloned())
+        })
     }
 
     /// 操作完成时的对账：对每个可见面板，凡显示某转移父目录的面板都必须
@@ -301,34 +296,24 @@ fn removed_paths(changes: &[ResolvedEntryChange]) -> Vec<PathBuf> {
 
 /// 一份变化在某个标签里的去向。
 impl FileBrowser {
-    /// 右键菜单、重命名所指的条目没了就收起它们，别的交互不动。磁盘上的变化
-    /// 不是用户操作，不能像手动刷新那样把手上的东西全清掉。
+    /// 重命名所指的条目没了就收起它，别的交互不动。磁盘上的变化不是用户操作，不能像手动刷新那样把手上的东西
+    /// 全清掉。
     pub(super) fn release_interactions_targeting(&mut self, vanished: impl Fn(&Path) -> bool) {
-        if matches!(
-            &self.context_menu,
-            Some(ContextMenuState::FileArea(menu)) if menu.target.as_deref().is_some_and(&vanished)
-        ) {
-            self.context_menu = None;
-        }
         if self.renaming.as_deref().is_some_and(&vanished) {
             self.renaming = None;
         }
     }
 
-    /// 一次扫描结果整体替换了 `directory` 的列表：右键菜单、重命名所指的条目里，
-    /// 位于该目录却不在新列表里的就是没了；其它目录里的目标与这次结果无关。
+    /// 一次扫描结果整体替换了 `directory` 的列表：重命名所指的条目位于该目录却不在新列表里就是没了；其它目录里的
+    /// 与这次结果无关。
     pub(super) fn interaction_targets_missing_from(
         &self,
         directory: &Path,
         listed: &DirectoryEntrySnapshot,
     ) -> Vec<PathBuf> {
-        let menu_target = match &self.context_menu {
-            Some(ContextMenuState::FileArea(menu)) => menu.target.as_deref(),
-            _ => None,
-        };
-        [menu_target, self.renaming.as_deref()]
+        self.renaming
+            .as_deref()
             .into_iter()
-            .flatten()
             .filter(|target| {
                 target.parent() == Some(directory) && listed.position(target).is_none()
             })

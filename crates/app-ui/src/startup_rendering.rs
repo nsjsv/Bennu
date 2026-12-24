@@ -2,14 +2,14 @@ use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use desktop_linux::{DisplayRendererGpu, DisplayRendererGpuClass};
+use desktop_linux::DisplayRendererGpu;
+use tondo_gpu::wgpu::DeviceType;
 
 #[cfg(test)]
 use crate::config::DEFAULT_RENDERING_GPU_PREFERENCE;
 use crate::config::{self, RenderingGpuPreference};
 use crate::startup_trace;
 
-pub(crate) const ICED_BACKEND_ENV: &str = "ICED_BACKEND";
 pub(crate) const MESA_VK_DEVICE_SELECT_ENV: &str = "MESA_VK_DEVICE_SELECT";
 pub(crate) const WGPU_BACKEND_ENV: &str = "WGPU_BACKEND";
 pub(crate) const WGPU_POWER_PREF_ENV: &str = "WGPU_POWER_PREF";
@@ -17,7 +17,6 @@ pub(crate) const VK_LOADER_DRIVERS_SELECT_ENV: &str = "VK_LOADER_DRIVERS_SELECT"
 const VULKAN_BACKEND_VALUE: &str = "vulkan";
 const GL_BACKEND_VALUE: &str = "gl";
 const SOFTWARE_BACKEND_NAME: &str = "software";
-const SOFTWARE_ICED_BACKEND: &str = "tiny-skia";
 const RENDERER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 mod probe_process;
@@ -27,7 +26,7 @@ pub(crate) use probe_process::run_renderer_probe_process;
 pub(crate) enum StartupRenderingBackend {
     Vulkan,
     Gl,
-    /// 没有真显卡（只有 llvmpipe/lavapipe 这类 CPU 光栅器）：不走 wgpu，用只画变化区域的 tiny-skia。
+    /// 没有真显卡（只有 llvmpipe/lavapipe 这类 CPU 光栅器）：不走 wgpu。
     Software,
 }
 
@@ -50,19 +49,20 @@ impl StartupRenderingBackend {
         }
     }
 
+    /// 放视频的窗口用什么画：转颜色、缩放一秒几十遍，CPU 画要多花一个核。启动时没在画屏幕的那块显卡上试通的一直用
+    /// CPU。
+    pub(crate) fn video_rendering(self) -> tondo_ui::Rendering {
+        match self {
+            Self::Vulkan => tondo_ui::Rendering::Gpu,
+            Self::Gl | Self::Software => tondo_ui::Rendering::Cpu,
+        }
+    }
+
     pub(crate) fn wgpu_backend(self) -> Option<&'static str> {
         match self {
             Self::Vulkan => Some(VULKAN_BACKEND_VALUE),
             Self::Gl => Some(GL_BACKEND_VALUE),
             Self::Software => None,
-        }
-    }
-
-    /// 软件渲染只给 tiny-skia：先让 iced 去试 wgpu 会成功地跑在 CPU 光栅器上。
-    fn iced_backend_candidates(self, preference: RenderingGpuPreference) -> &'static str {
-        match self {
-            Self::Vulkan | Self::Gl => preference.iced_backend_candidates(),
-            Self::Software => SOFTWARE_ICED_BACKEND,
         }
     }
 }
@@ -116,10 +116,6 @@ impl StartupRenderingEnvironment {
             backend,
             variables: vec![
                 StartupRenderingVariable {
-                    key: ICED_BACKEND_ENV,
-                    value: Some(backend.iced_backend_candidates(preference).to_owned()),
-                },
-                StartupRenderingVariable {
                     key: MESA_VK_DEVICE_SELECT_ENV,
                     value: preference.mesa_vulkan_device_select(display_renderer_gpu),
                 },
@@ -162,10 +158,6 @@ impl StartupRenderingEnvironment {
             preference,
             backend,
             variables: vec![
-                StartupRenderingVariable {
-                    key: ICED_BACKEND_ENV,
-                    value: Some(backend.iced_backend_candidates(preference).to_owned()),
-                },
                 StartupRenderingVariable {
                     key: MESA_VK_DEVICE_SELECT_ENV,
                     value: mesa_vulkan_device_select,
@@ -317,15 +309,18 @@ fn decode_backend_line(line: &str) -> Option<StartupRenderingBackend> {
 }
 
 impl RendererProbeGpuSelection {
-    /// `class` 是 Vulkan 驱动报告的类型；问不到时偏好 `none`：设备已钉住，
-    /// wgpu 取第一块就是它。
+    /// `device_type` 是 Vulkan 驱动报告的类型（驱动用的是内核事实：APU 标志、有没有独立
+    /// 显存），不按厂商猜。问不到时偏好 `none`：设备已钉住，wgpu 取第一块就是它。
     fn from_display_gpu(
         display_renderer_gpu: &DisplayRendererGpu,
-        class: Option<DisplayRendererGpuClass>,
+        device_type: Option<DeviceType>,
     ) -> Self {
         Self {
-            wgpu_power_preference: class
-                .map_or("none", DisplayRendererGpuClass::wgpu_power_preference),
+            wgpu_power_preference: match device_type {
+                Some(DeviceType::IntegratedGpu) => "low",
+                Some(DeviceType::DiscreteGpu) => "high",
+                Some(DeviceType::Other | DeviceType::VirtualGpu | DeviceType::Cpu) | None => "none",
+            },
             mesa_vulkan_device_select: display_renderer_gpu.mesa_vulkan_device_select(),
             vulkan_loader_driver_select: display_renderer_gpu.vulkan_loader_driver_select(),
         }
@@ -402,7 +397,7 @@ struct RendererProbeCompletion {
 }
 
 impl RendererProbeCompletion {
-    /// 显卡这条路走不通或没得出结论：tiny-skia 不碰显卡驱动，哪里都画得出来。
+    /// 显卡这条路走不通或没得出结论：按软件画不碰显卡驱动，哪里都画得出来。
     fn software() -> Self {
         Self {
             backend: StartupRenderingBackend::Software,
@@ -688,10 +683,6 @@ mod tests {
         assert_eq!(
             environment,
             HashMap::from([
-                (
-                    ICED_BACKEND_ENV.to_owned(),
-                    Some("wgpu,tiny-skia".to_owned())
-                ),
                 (MESA_VK_DEVICE_SELECT_ENV.to_owned(), None),
                 (
                     WGPU_BACKEND_ENV.to_owned(),
@@ -708,10 +699,6 @@ mod tests {
         for backend in [StartupRenderingBackend::Vulkan, StartupRenderingBackend::Gl] {
             let environment = StartupRenderingEnvironment::fast_default(backend);
 
-            assert_eq!(
-                environment.variable_value(ICED_BACKEND_ENV),
-                Some("wgpu,tiny-skia")
-            );
             assert_eq!(
                 environment.variable_value(WGPU_BACKEND_ENV),
                 backend.wgpu_backend()
@@ -738,10 +725,6 @@ mod tests {
             StartupRenderingBackend::Vulkan,
         );
 
-        assert_eq!(
-            environment.variable_value(ICED_BACKEND_ENV),
-            Some("wgpu,tiny-skia")
-        );
         assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), Some("vulkan"));
         // 没经探针问 Vulkan 就不猜集显/独显：卡已钉住，偏好 none。
         assert_eq!(
@@ -812,17 +795,13 @@ mod tests {
     }
 
     #[test]
-    fn software_rendering_uses_only_tiny_skia_and_leaves_wgpu_unset() {
+    fn software_rendering_leaves_wgpu_unset() {
         let environment = StartupRenderingEnvironment::from_probe_selection(
             RenderingGpuPreference::DisplayGpu,
             None,
             StartupRenderingBackend::Software,
         );
 
-        assert_eq!(
-            environment.variable_value(ICED_BACKEND_ENV),
-            Some("tiny-skia")
-        );
         assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), None);
         assert_eq!(
             StartupRenderingBackend::from_name(StartupRenderingBackend::Software.name()),
@@ -831,22 +810,23 @@ mod tests {
     }
 
     #[test]
-    fn probe_selection_takes_power_from_the_vulkan_class() {
+    fn probe_selection_takes_power_from_what_the_driver_says_the_card_is() {
+        // 同一个厂商既有核显也有独显（Intel Arc），按厂商分会错。
         let gpu = DisplayRendererGpu::from_drm_ids("0x8086", "0x56a0");
-        let discrete = RendererProbeGpuSelection::from_display_gpu(
-            &gpu,
-            Some(DisplayRendererGpuClass::Discrete),
-        );
-        let unknown = RendererProbeGpuSelection::from_display_gpu(&gpu, None);
-
-        // Intel Arc 独显:以前按厂商一律当集显。
-        assert_eq!(discrete.wgpu_power_preference, "high");
-        assert_eq!(unknown.wgpu_power_preference, "none");
-        assert_eq!(
-            RendererProbeReport::decode(unknown.encode().as_bytes())
-                .and_then(|report| report.gpu_selection),
-            Some(unknown)
-        );
+        for (device_type, power) in [
+            (Some(DeviceType::DiscreteGpu), "high"),
+            (Some(DeviceType::IntegratedGpu), "low"),
+            (Some(DeviceType::Cpu), "none"),
+            (None, "none"),
+        ] {
+            let selection = RendererProbeGpuSelection::from_display_gpu(&gpu, device_type);
+            assert_eq!(selection.wgpu_power_preference, power, "{device_type:?}");
+            assert_eq!(
+                RendererProbeReport::decode(selection.encode().as_bytes())
+                    .and_then(|report| report.gpu_selection),
+                Some(selection)
+            );
+        }
     }
 
     #[test]
@@ -902,10 +882,6 @@ mod tests {
             StartupRenderingBackend::Gl,
         );
 
-        assert_eq!(
-            environment.variable_value(ICED_BACKEND_ENV),
-            Some("wgpu,tiny-skia")
-        );
         assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), Some("gl"));
         assert_eq!(
             environment.variable_value(WGPU_POWER_PREF_ENV),
@@ -921,10 +897,6 @@ mod tests {
             StartupRenderingBackend::Gl,
         );
 
-        assert_eq!(
-            environment.variable_value(ICED_BACKEND_ENV),
-            Some("wgpu,tiny-skia")
-        );
         assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), Some("gl"));
         assert_eq!(
             environment.variable_value(WGPU_POWER_PREF_ENV),
@@ -985,7 +957,6 @@ mod tests {
         let environment =
             StartupRenderingEnvironment::fast_default(StartupRenderingBackend::Vulkan);
         let mut current_environment = HashMap::new();
-        current_environment.insert(ICED_BACKEND_ENV, Some("wgpu,tiny-skia"));
         current_environment.insert(WGPU_BACKEND_ENV, Some("vulkan"));
         current_environment.insert(WGPU_POWER_PREF_ENV, Some("none"));
         current_environment.insert(MESA_VK_DEVICE_SELECT_ENV, None);

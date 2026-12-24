@@ -48,7 +48,22 @@ pub(super) fn build_batch_rename_preview(state: &BatchRenameState) -> BatchRenam
     }
 
     mark_batch_rename_preview_statuses(&mut rows, &state.existing_paths);
-    BatchRenamePreview { rows }
+    let has_problem = rows.iter().any(|row| {
+        matches!(
+            row.status,
+            BatchRenamePreviewStatus::InvalidName(_)
+                | BatchRenamePreviewStatus::DuplicateTarget
+                | BatchRenamePreviewStatus::ExistingTarget
+                | BatchRenamePreviewStatus::RuleError
+        )
+    });
+    let has_change = rows
+        .iter()
+        .any(|row| row.status == BatchRenamePreviewStatus::Ready);
+    BatchRenamePreview {
+        applicable: !has_problem && has_change,
+        rows,
+    }
 }
 
 fn mark_batch_rename_preview_statuses(
@@ -84,7 +99,7 @@ fn mark_batch_rename_preview_statuses(
     }
 }
 
-fn sorted_batch_rename_items<'a>(
+pub(super) fn sorted_batch_rename_items<'a>(
     items: &'a [BatchRenameSource],
     sort: &BatchRenameSortRule,
 ) -> Vec<&'a BatchRenameSource> {

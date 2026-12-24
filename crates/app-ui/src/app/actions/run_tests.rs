@@ -2,9 +2,9 @@ use std::path::Path;
 
 use super::*;
 use crate::actions::{ActionNotice, PathTemplate};
-use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn action(steps: Vec<ActionStep>) -> RunPlan {
     RunPlan {
@@ -24,7 +24,7 @@ fn move_to(template: &str) -> ActionStep {
 fn browser_in(directory: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     browser
 }
 

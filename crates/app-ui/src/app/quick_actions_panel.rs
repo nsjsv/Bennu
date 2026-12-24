@@ -68,10 +68,10 @@ impl FileBrowser {
             return None;
         }
         match tab.selected.clone() {
-            Some(path) => Some(self.entry_menu_state(path, iced::Point::ORIGIN)),
-            None => tab.current_directory().map(|directory| {
-                self.blank_menu_state(directory.to_path_buf(), iced::Point::ORIGIN)
-            }),
+            Some(path) => Some(self.entry_menu_state(path)),
+            None => tab
+                .current_directory()
+                .map(|directory| self.blank_menu_state(directory.to_path_buf())),
         }
     }
 }

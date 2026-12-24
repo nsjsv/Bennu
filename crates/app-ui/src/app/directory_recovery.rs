@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
@@ -143,7 +143,6 @@ impl FileBrowser {
         if let Some(pane) = self.pane_by_id_mut(pane_id) {
             pane.discard_unavailable_directory_subtree(unavailable_directory);
         }
-        self.entries_replaced();
     }
 }
 
@@ -157,10 +156,7 @@ mod tests {
     use crate::app::global_error::{recorded_global_error_count, reset_recorded_global_errors};
     use crate::config;
     use crate::model::{BrowserLocation, HistoryEntry};
-    use crate::model::{
-        BrowserPane, BrowserTab, DirectoryExpansionLoadContext, ExpandedDirectory,
-        ExpandedDirectoryStatus,
-    };
+    use crate::model::{BrowserPane, BrowserTab, ExpandedDirectory, ExpandedDirectoryStatus};
     use crate::thumbnail_cache::ColumnViewport;
 
     #[test]
@@ -329,21 +325,19 @@ mod tests {
             test_entry(remaining_entry.clone(), FileKind::File),
         ]
         .into();
-        browser.tab_mut().expanded_directories.insert(
-            unavailable_directory.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 4),
-        );
-        browser.tab_mut().expanded_directories.insert(
-            unavailable_child.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 2),
-        );
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(unavailable_directory.clone(), loading_expanded_directory(4));
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(unavailable_child.clone(), loading_expanded_directory(2));
         reset_recorded_global_errors();
 
         drop(browser.accept_complete_expanded_directory_fixture(
             crate::model::ExpandedDirectoryLoadRequest {
-                context: DirectoryExpansionLoadContext::BrowserTree {
-                    pane_id: BrowserPaneId::PRIMARY,
-                },
+                pane_id: BrowserPaneId::PRIMARY,
                 path: unavailable_directory.clone(),
                 generation: 4,
             },
@@ -389,18 +383,18 @@ mod tests {
             .selected_paths
             .extend([unavailable_child.clone(), remaining_selection.clone()]);
         browser.tab_mut().selection_anchor = Some(unavailable_directory.clone());
-        browser.tab_mut().expanded_directories.insert(
-            ancestor_directory.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 1),
-        );
-        browser.tab_mut().expanded_directories.insert(
-            unavailable_directory.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 4),
-        );
-        browser.tab_mut().expanded_directories.insert(
-            unavailable_child.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 2),
-        );
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(ancestor_directory.clone(), loading_expanded_directory(1));
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(unavailable_directory.clone(), loading_expanded_directory(4));
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(unavailable_child.clone(), loading_expanded_directory(2));
         browser
             .pane_mut()
             .column_viewports
@@ -423,9 +417,7 @@ mod tests {
 
         drop(browser.accept_complete_expanded_directory_fixture(
             crate::model::ExpandedDirectoryLoadRequest {
-                context: DirectoryExpansionLoadContext::BrowserTree {
-                    pane_id: BrowserPaneId::PRIMARY,
-                },
+                pane_id: BrowserPaneId::PRIMARY,
                 path: unavailable_directory.clone(),
                 generation: 4,
             },
@@ -468,24 +460,22 @@ mod tests {
         let unavailable_directory = second_directory.join("C");
         browser.tab_mut().location = BrowserLocation::Directory(root_directory.clone());
         browser.tab_mut().deepest_open_column_directory = Some(unavailable_directory.clone());
-        browser.tab_mut().expanded_directories.insert(
-            first_directory.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 1),
-        );
-        browser.tab_mut().expanded_directories.insert(
-            second_directory.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 2),
-        );
-        browser.tab_mut().expanded_directories.insert(
-            unavailable_directory.clone(),
-            loading_expanded_directory(BrowserPaneId::PRIMARY, 5),
-        );
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(first_directory.clone(), loading_expanded_directory(1));
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(second_directory.clone(), loading_expanded_directory(2));
+        browser
+            .tab_mut()
+            .expanded_directories
+            .insert(unavailable_directory.clone(), loading_expanded_directory(5));
 
         drop(browser.accept_complete_expanded_directory_fixture(
             crate::model::ExpandedDirectoryLoadRequest {
-                context: DirectoryExpansionLoadContext::BrowserTree {
-                    pane_id: BrowserPaneId::PRIMARY,
-                },
+                pane_id: BrowserPaneId::PRIMARY,
                 path: unavailable_directory.clone(),
                 generation: 5,
             },
@@ -516,18 +506,15 @@ mod tests {
         let unavailable_child = unavailable_directory.join("C");
         let mut inactive_tab = BrowserTab::directory(0, root_directory.clone());
         inactive_tab.deepest_open_column_directory = Some(unavailable_child.clone());
-        inactive_tab.expanded_directories.insert(
-            ancestor_directory.clone(),
-            loading_expanded_directory(inactive_pane_id, 1),
-        );
-        inactive_tab.expanded_directories.insert(
-            unavailable_directory.clone(),
-            loading_expanded_directory(inactive_pane_id, 4),
-        );
-        inactive_tab.expanded_directories.insert(
-            unavailable_child,
-            loading_expanded_directory(inactive_pane_id, 2),
-        );
+        inactive_tab
+            .expanded_directories
+            .insert(ancestor_directory.clone(), loading_expanded_directory(1));
+        inactive_tab
+            .expanded_directories
+            .insert(unavailable_directory.clone(), loading_expanded_directory(4));
+        inactive_tab
+            .expanded_directories
+            .insert(unavailable_child, loading_expanded_directory(2));
         browser
             .panes
             .push(BrowserPane::new(inactive_pane_id, inactive_tab));
@@ -535,9 +522,7 @@ mod tests {
 
         drop(browser.accept_complete_expanded_directory_fixture(
             crate::model::ExpandedDirectoryLoadRequest {
-                context: DirectoryExpansionLoadContext::BrowserTree {
-                    pane_id: inactive_pane_id,
-                },
+                pane_id: inactive_pane_id,
                 path: unavailable_directory.clone(),
                 generation: 4,
             },
@@ -601,16 +586,12 @@ mod tests {
         DirectoryEntry::new(path, kind, EntryMetadata::default(), false)
     }
 
-    fn loading_expanded_directory(pane_id: BrowserPaneId, generation: u64) -> ExpandedDirectory {
+    fn loading_expanded_directory(generation: u64) -> ExpandedDirectory {
         ExpandedDirectory {
             entries: Default::default(),
             listing_source: None,
             status: ExpandedDirectoryStatus::Loading,
-            is_expanded: true,
-            is_collapsing: false,
-            animation_progress: 1.0,
             load_generation: generation,
-            load_context: Some(DirectoryExpansionLoadContext::BrowserTree { pane_id }),
             load_cancel: Some(tokio_util::sync::CancellationToken::new()),
             directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                 field: file_core::SortField::Name,

@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
-use iced::widget::image::Handle;
 
 use super::navigation::PendingLanding;
 use super::{PickerSession, SessionEffect};
@@ -22,7 +21,7 @@ pub(crate) enum PhoneReceive {
     Waiting {
         urls: Vec<String>,
         shown: usize,
-        qr: Handle,
+        qr: tondo::Image,
         local_send_name: Option<String>,
     },
     /// 手机在发：各文件的大小和收到了多少（键是文件编号）。
@@ -78,9 +77,9 @@ pub(crate) enum PhoneReceiveUpdate {
     TimedOut,
 }
 
-fn qr_handle(url: &str) -> Handle {
+fn qr_picture(url: &str) -> tondo::Image {
     let image = local_send::qr_image(url);
-    Handle::from_rgba(image.edge, image.edge, image.rgba)
+    tondo::Image::from_rgba(image.edge, image.edge, image.rgba).expect("二维码的像素按边长给")
 }
 
 impl PickerSession {
@@ -140,7 +139,7 @@ impl PickerSession {
         }) = &mut self.phone_receive
         {
             *shown = (*shown + 1) % urls.len();
-            *qr = qr_handle(&urls[*shown]);
+            *qr = qr_picture(&urls[*shown]);
         }
     }
 
@@ -155,7 +154,7 @@ impl PickerSession {
                 local_send_name,
             } => match urls.first() {
                 Some(url) => {
-                    let qr = qr_handle(url);
+                    let qr = qr_picture(url);
                     *phase = PhoneReceive::Waiting {
                         urls,
                         shown: 0,

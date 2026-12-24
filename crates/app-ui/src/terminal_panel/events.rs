@@ -6,9 +6,10 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::subscription::Subscription;
+use crate::task::{Task, UiTask};
 use alacritty_terminal::event::{Event, WindowSize};
 use alacritty_terminal::term::ClipboardType;
-use iced::Task;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::session::{SessionEvent, SessionEventSender, SessionId};
@@ -16,6 +17,7 @@ use super::tabs::TabProgram;
 use super::{palette, view, TerminalPanelMessage};
 use crate::app::FileBrowser;
 use crate::model::Message;
+use crate::ui_request::ClipboardTarget;
 
 /// 屏幕变化通知之间至少隔这么久：界面最多每秒重建约 120 次。
 const SCREEN_UPDATE_INTERVAL: Duration = Duration::from_millis(8);
@@ -42,12 +44,12 @@ impl SessionEvents {
 
     /// 测试里没有订阅：直接拿这条流把事件交给浏览器。
     #[cfg(test)]
-    pub(crate) fn stream(&self) -> impl iced::futures::Stream<Item = Message> + 'static {
+    pub(crate) fn stream(&self) -> impl futures::Stream<Item = Message> + 'static {
         self.receiver.stream()
     }
 }
 
-/// 订阅第一次启动时取走接收端。整个应用只有这一个订阅，哈希不随内容变，iced 不会重建它。
+/// 订阅第一次启动时取走接收端。整个应用只有这一个订阅，哈希不随内容变，外壳不会重建它。
 #[derive(Clone)]
 struct EventsReceiver(Arc<Mutex<Option<UnboundedReceiver<(SessionId, SessionEvent)>>>>);
 
@@ -56,9 +58,9 @@ impl Hash for EventsReceiver {
 }
 
 impl EventsReceiver {
-    fn stream(&self) -> impl iced::futures::Stream<Item = Message> + 'static {
+    fn stream(&self) -> impl futures::Stream<Item = Message> + 'static {
         let receiver = self.0.lock().ok().and_then(|mut slot| slot.take());
-        iced::futures::stream::unfold((receiver, false), |(receiver, screen_changed)| async move {
+        futures::stream::unfold((receiver, false), |(receiver, screen_changed)| async move {
             let mut receiver = receiver?;
             if screen_changed {
                 tokio::time::sleep(SCREEN_UPDATE_INTERVAL).await;
@@ -91,8 +93,8 @@ fn keep_last_wakeup_per_session(batch: &mut Vec<(SessionId, SessionEvent)>) {
 
 impl FileBrowser {
     /// 所有终端会话的事件：一个常驻订阅（见 [`SessionEvents`]）。
-    pub(crate) fn terminal_events_subscription(&self) -> iced::Subscription<Message> {
-        iced::Subscription::run_with(
+    pub(crate) fn terminal_events_subscription(&self) -> Subscription<Message> {
+        Subscription::run_with(
             self.terminal_panel.events.receiver.clone(),
             EventsReceiver::stream,
         )
@@ -193,10 +195,10 @@ impl FileBrowser {
                 terminal.write_input(format(size).as_bytes());
             }
             Event::ClipboardStore(ClipboardType::Clipboard, text) => {
-                return iced::clipboard::write(text);
+                return Task::write_clipboard(ClipboardTarget::Standard, text);
             }
             Event::ClipboardStore(ClipboardType::Selection, text) => {
-                return iced::clipboard::write_primary(text);
+                return Task::write_clipboard(ClipboardTarget::Primary, text);
             }
             _ => {}
         }
@@ -241,7 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_exited_tab_closes_but_a_disconnected_one_stays_with_its_output() {
-        use iced::futures::StreamExt;
+        use futures::StreamExt;
 
         let folder = tempfile::tempdir().unwrap();
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());

@@ -7,21 +7,32 @@ use tokio::fs;
 use super::FileOperationControls;
 use crate::FileError;
 
+mod card;
 mod command_plan;
 mod edits;
 mod ffmpeg;
 mod image_engine;
 mod image_size;
+mod media_facts;
 mod media_tools;
 mod photo_location;
 mod photo_metadata;
+mod tuning;
 
+pub use command_plan::{preview_conversion, ConversionPreview};
 pub use edits::{MediaEdits, TrimRange, VideoRotation, VideoSound};
 pub use image_size::image_long_edge;
 pub use photo_location::{copy_without_photo_location, PhotoLocationCopy};
+pub use tuning::{
+    AudioEncoder, Carry, ChromaSampling, ColorRange, ColorSpace, Crop, Deinterlace, Dimensions,
+    EncodeTuning, ExtraArgs, ExtraArgsError, FastStart, FilterStrength, Flip, FrameHandling,
+    ImageCompression, JpegScan, Loudness, Passes, RateControl, Scaler, ToneMap, TrackChoice,
+    VideoEncoder, VideoEncoderTraits,
+};
 
+pub use media_facts::{media_facts, MediaFacts};
 pub use media_tools::{
-    available_conversion_encoders, locate_media_tool, media_duration, ConversionEncoderAvailability,
+    available_conversion_encoders, locate_media_tool, ConversionEncoderAvailability,
 };
 
 /// 转换目标格式。视频源可以转成音频(抽出声音);其余跨类型不受支持。
@@ -144,6 +155,9 @@ pub struct ConversionRequest {
     pub edits: MediaEdits,
     pub photo_metadata: PhotoMetadata,
     pub output: OutputLocation,
+    /// 高级参数；默认值 = 一项都没设。
+    pub tuning: EncodeTuning,
+    pub encoders: ConversionEncoderAvailability,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

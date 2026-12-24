@@ -90,7 +90,7 @@ fn a_menu_in_the_new_folder_needs_the_executable_bit_and_others_must_not_change_
     put(&menus, "allowed.desktop", &menu("allowed", ""), 0o700);
     let plain = put(&menus, "plain.desktop", &menu("plain", ""), 0o600);
     put(&menus, "shared.desktop", &menu("shared", ""), 0o777);
-    // kservices5 里的不要求执行权限（同 KDE）。
+    // kservices5 里的不要求执行权限。
     put(
         &data.join("kservices5"),
         "legacy.desktop",

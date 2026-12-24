@@ -450,6 +450,8 @@ mod tests {
             edits: file_core::MediaEdits::default(),
             photo_metadata: file_core::PhotoMetadata::Keep,
             output,
+            tuning: file_core::EncodeTuning::default(),
+            encoders: file_core::ConversionEncoderAvailability::unavailable(),
         };
 
         let beside = QueuedFileOperation::Convert {

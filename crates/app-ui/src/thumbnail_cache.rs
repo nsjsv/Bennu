@@ -2,18 +2,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bennu_theme::scroll_report::ScrollMotion;
+use bennu_ui_types::image;
 use file_core::{DirectoryEntry, TransferConflictMetadata};
-use iced::widget::image;
 use thumbnails::{CachedThumbnail, ThumbnailKey, ThumbnailRequest, ThumbnailSourceMetadata};
+use tondo_ui::ScrollMotion;
 
 use crate::model::LocationKey;
 
 pub(crate) const LIST_THUMBNAIL_EDGE: u32 = 96;
-/// 列表缩略图显示槽（不是解码边长）；列表行高由它推出，改它就是改行高。
-pub(crate) use bennu_theme::list_rows::LIST_THUMBNAIL_SIZE;
 pub(crate) const COLUMN_THUMBNAIL_EDGE: u32 = 48;
-pub(crate) use bennu_theme::column_geometry::COLUMN_THUMBNAIL_SIZE;
 pub(crate) const TRANSFER_CONFLICT_THUMBNAIL_EDGE: u32 = 96;
 /// 规范最大一档；预览更大时先用它，再载原图。
 pub(crate) const PREVIEW_THUMBNAIL_MAX_EDGE: u32 = thumbnails::LARGEST_THUMBNAIL_EDGE;
@@ -375,6 +372,22 @@ impl ThumbnailCache {
         self.ready.get(&request.key())
     }
 
+    /// 条目现在这一版已经做好的各档，不管要的是多大。
+    pub(crate) fn ready_sizes_for_entry<'c>(
+        &'c self,
+        entry: &DirectoryEntry,
+    ) -> impl Iterator<Item = &'c ThumbnailHandleEntry> {
+        // 档位只进键，认是不是同一版用不着它。
+        ThumbnailRequest::for_entry(entry, LIST_THUMBNAIL_EDGE)
+            .and_then(|request| {
+                let source = self.ready_sources.get(&request.source)?;
+                (source.version == request.metadata).then_some(&source.keys)
+            })
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.ready.get(key))
+    }
+
     pub(crate) fn ready_for_request(
         &self,
         request: &ThumbnailRequest,
@@ -732,6 +745,41 @@ mod tests {
             .map(|work| work.request.source)
             .collect::<Vec<_>>();
         assert_eq!(started, [hovered.source, flying_past.source]);
+    }
+
+    /// 换了看法要的是另一档：同一版做好的各档都拿得出来先画着；文件换了内容，旧版的一张也不拿。
+    #[test]
+    fn every_ready_size_of_the_current_version_is_at_hand() {
+        let photo = |len| {
+            DirectoryEntry::new(
+                PathBuf::from("/w/photo.png"),
+                file_core::FileKind::File,
+                file_core::EntryMetadata {
+                    len,
+                    ..Default::default()
+                },
+                false,
+            )
+        };
+        let mut cache = ThumbnailCache::new(PathBuf::from("/cache"));
+        for edge in [48, LIST_THUMBNAIL_EDGE * 4] {
+            let request = ThumbnailRequest::for_entry(&photo(1), edge).unwrap();
+            cache.insert_ready(
+                CachedThumbnail {
+                    key: request.key(),
+                    source: request.source.clone(),
+                    output: PathBuf::from("/cache/photo.png"),
+                    width: edge,
+                    height: edge,
+                    cache_hit: false,
+                    source_version: request.metadata,
+                },
+                edge,
+            );
+        }
+
+        assert_eq!(cache.ready_sizes_for_entry(&photo(1)).count(), 2);
+        assert_eq!(cache.ready_sizes_for_entry(&photo(2)).count(), 0);
     }
 
     #[test]

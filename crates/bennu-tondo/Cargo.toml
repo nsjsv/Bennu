@@ -1,0 +1,18 @@
+[package]
+name = "bennu-tondo"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bennu 用 Tondo 画的窗口共用的零件：图标、配色、缩略图像素（主窗口和文件选择门户都用）"
+
+[dependencies]
+# 状态机说话用的界面数据（坐标、按键、窗口号、图片……）。
+bennu-ui-types = { path = "../bennu-ui-types" }
+bennu-preview = { path = "../bennu-preview" }
+bennu-theme = { path = "../bennu-theme" }
+file-core = { path = "../file-core" }
+image.workspace = true
+tondo = { path = "../tondo" }
+tondo-ui = { path = "../tondo-ui" }
+tracing = "0.1"

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::process::DocumentToolError;
@@ -25,7 +25,7 @@ const PDFTOTEXT_STDOUT_LIMIT: usize = 128 * 1024 * 1024;
 const PDFTOTEXT_STDERR_LIMIT: usize = 16 * 1024;
 
 #[derive(Debug, Clone)]
-pub struct DocumentTextRequest {
+pub(crate) struct DocumentTextRequest {
     pub key: DocumentPreviewRequestKey,
     pub workspace: Arc<DocumentPreviewWorkspace>,
     /// 每页显示出来的宽高（点），坐标按它换成比例。
@@ -33,7 +33,7 @@ pub struct DocumentTextRequest {
     pub cancellation: CancellationToken,
 }
 
-pub fn extract_document_text_command(request: DocumentTextRequest) -> Task<PreviewMessage> {
+pub(crate) fn extract_document_text_command(request: DocumentTextRequest) -> Task<PreviewMessage> {
     let key = request.key.clone();
     Task::future(extract_document_text(request, PathBuf::from("pdftotext"))).and_then(
         move |outcome| {

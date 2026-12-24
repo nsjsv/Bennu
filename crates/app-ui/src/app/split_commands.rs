@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
@@ -22,14 +22,23 @@ impl FileBrowser {
                 .unwrap_or_else(file_core::app_dirs::home_dir);
             return self.open_directory_in_split(directory, SplitAxis::Horizontal);
         };
-        let cancel_address_editing = self.cancel_address_editing();
-        self.clear_icon_grid_expansion_for_context_change();
-        if self.merge_pane_into(other, self.active_pane_id()).is_none() {
-            return cancel_address_editing;
-        }
+        self.cancel_address_editing();
+        self.merge_into_active_pane(other);
         self.reset_active_pane_context();
-        self.sync_tab_bar_visibility();
-        Task::batch([cancel_address_editing, self.request_browser_session_save()])
+        self.request_browser_session_save()
+    }
+
+    /// 把另一个窗格 `other` 的标签页接到活动窗格后面，回到单窗格，活动窗格的当前标签页不变。
+    pub(super) fn merge_into_active_pane(&mut self, other: BrowserPaneId) {
+        let active = self.active_pane_id();
+        let index = self
+            .panes
+            .iter()
+            .position(|pane| pane.id == other)
+            .expect("a split layout names panes that exist");
+        let merged = self.panes.remove(index);
+        self.pane_mut().tabs.extend(merged.tabs);
+        self.pane_layout = BrowserPaneLayout::Single { active };
     }
 
     /// Ctrl+F3：键盘焦点换到另一侧的窗格。
@@ -68,7 +77,7 @@ impl FileBrowser {
             .and_then(|pane| landing_folder_of(&pane.tab().location))
     }
 
-    pub(super) fn other_pane_id(&self) -> Option<BrowserPaneId> {
+    pub(crate) fn other_pane_id(&self) -> Option<BrowserPaneId> {
         match self.pane_layout {
             BrowserPaneLayout::Single { .. } => None,
             BrowserPaneLayout::Split {

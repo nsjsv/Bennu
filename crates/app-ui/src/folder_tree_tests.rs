@@ -88,25 +88,11 @@ fn the_root_is_home_inside_home_and_slash_outside_it() {
 }
 
 #[test]
-fn following_a_folder_opens_the_levels_above_it_and_reveals_it_once() {
-    let mut tree = followed_tree();
+fn following_a_folder_opens_the_levels_above_it() {
+    let tree = followed_tree();
 
     assert_eq!(row_names(&tree), ["music", "work", "  code", "  notes"]);
     assert_eq!(tree.current(), Some(Path::new("/home/me/work/code")));
-    assert_eq!(tree.take_reveal(), Some(2));
-    assert_eq!(tree.take_reveal(), None);
-}
-
-#[test]
-fn the_reveal_waits_for_the_levels_above_and_gives_up_when_they_are_read() {
-    let mut tree = FolderTree::new(PathBuf::from("/home/me"), false);
-    let requests = tree.follow(Path::new("/home/me/work/code"));
-    answer(&mut tree, &requests[0], &["/home/me/work"]);
-    assert_eq!(tree.take_reveal(), None, "work is still being read");
-    // 读完了却没有它（比如是隐藏文件夹）：不再等。
-    answer(&mut tree, &requests[1], &[]);
-    assert_eq!(tree.take_reveal(), None);
-    assert!(!tree.reveal_pending);
 }
 
 #[test]
@@ -181,13 +167,4 @@ fn a_removed_folder_takes_what_was_open_inside_it_along() {
     assert!(!tree
         .watched_directories()
         .any(|path| path.starts_with("/home/me/work")));
-}
-
-#[test]
-fn a_row_outside_the_viewport_is_scrolled_to_the_middle() {
-    let mut tree = FolderTree::new(PathBuf::from("/"), false);
-    tree.viewport_height = FOLDER_ROW_HEIGHT * 10.0;
-    assert_eq!(tree.scroll_target_for_row(3), None);
-    let target = tree.scroll_target_for_row(40).unwrap();
-    assert_eq!(target, FOLDER_ROW_HEIGHT * 40.0 - FOLDER_ROW_HEIGHT * 4.5);
 }

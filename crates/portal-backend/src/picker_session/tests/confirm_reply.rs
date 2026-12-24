@@ -258,7 +258,7 @@ fn savefiles_confirm_returns_all_targets_and_conflict_gates_overwrite() {
 
 #[test]
 fn confirmed_reply_carries_active_filter_rule() {
-    let (mut session, mut receiver) = session_full(
+    let (mut session, receiver) = session_full(
         PickerKind::OpenFile {
             multiple: false,
             directory: false,

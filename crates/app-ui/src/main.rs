@@ -27,12 +27,9 @@
 extern crate bennu_localization;
 
 mod actions;
-mod animation;
 mod app;
 mod app_icon;
-mod appearance;
-mod breadcrumb_drop_target_bounds;
-mod column_entry_bounds;
+mod batch_rename_labels;
 mod command_line;
 mod commands;
 mod config;
@@ -40,19 +37,10 @@ mod context_menu_rows;
 mod directory_summary;
 mod directory_totals;
 mod duplicates;
-mod file_drag_hit_test_bounds;
-mod file_drag_hit_test_marker;
-mod file_entry_view;
-mod file_grouping_rail;
-mod floating_surface;
 mod folder_tree;
 mod formatting;
-mod git_marks;
-mod icon_grid_geometry;
-mod icon_grid_layout;
-mod icon_grid_view;
 mod info_panel;
-mod input_blocking_space;
+mod list_cell_text;
 mod list_view;
 mod model;
 mod network_connections;
@@ -60,36 +48,38 @@ mod open_with;
 mod operation_history;
 mod operation_queue_display;
 mod operation_queue_view;
-mod progress_ring;
 mod right_dock;
 mod root_groups;
 mod runtime_logging;
+mod search_filter_labels;
 mod search_result_text;
-mod selection_marquee;
 mod selection_summary;
 mod shortcuts;
 mod sidebar_devices;
 mod startup_probe_cache;
 mod startup_rendering;
 mod startup_trace;
+mod subscription;
 mod super_box;
-mod system_clipboard;
 mod tags;
+mod task;
 mod terminal_detach;
 mod terminal_panel;
+mod tondo_main;
+mod tondo_theme;
+mod tondo_windows;
+mod ui_request;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、
 // commands/preview.rs 的命令适配层经由本路径消费）。
-pub(crate) use bennu_preview::text_preview;
 mod three_column_view;
 mod thumbnail_cache;
 mod toolbar;
 mod transfer_placeholder_view;
 mod transfer_placeholders;
+mod verification_view;
 mod view;
 mod visible_entries;
-mod wayland_drag_icon;
-mod window_layout_size;
 
 fn main() -> std::process::ExitCode {
     // 限制 glibc 的线程 arena 数量，避免预览关闭后的分配页长期滞留。
@@ -151,10 +141,26 @@ fn main() -> std::process::ExitCode {
             None,
         ),
         command_line::CommandLineAction::ActivationService => (None, true, None),
+        command_line::CommandLineAction::FileChooserService => {
+            // 进程里所有读写状态库的地方共用这一份连接，挑渲染方式时就要读。
+            let _state_database =
+                bennu_state::StateDatabase::open(config::default_state_database_path());
+            let environment = startup_rendering::apply_fast_startup_environment();
+            return match portal_backend::run(environment.backend().video_rendering()) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bennu: file chooser service failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
         command_line::CommandLineAction::RendererProbe => {
             return match startup_rendering::run_renderer_probe_process() {
                 Ok(()) => std::process::ExitCode::SUCCESS,
-                Err(_) => std::process::ExitCode::FAILURE,
+                Err(error) => {
+                    eprintln!("bennu: renderer probe failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
             };
         }
         command_line::CommandLineAction::PrintHelp => {

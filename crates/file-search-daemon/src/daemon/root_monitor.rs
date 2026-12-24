@@ -155,7 +155,7 @@ fn wait_once(
     if wake.stop.load(Ordering::Acquire) {
         return Ok(Some(None));
     }
-    // 挂载表变化后内核对 mountinfo 报 POLLPRI|POLLERR，poll 本身会记下已看过这次变化（同 GLib GUnixMountMonitor）。
+    // 挂载表变化后内核对 mountinfo 报 POLLPRI|POLLERR，poll 本身会记下已看过这次变化。
     if descriptors[0].revents & (libc::POLLPRI | libc::POLLERR) != 0 {
         return Ok(Some(Some(RootChange::MountTable)));
     }
@@ -208,7 +208,7 @@ impl MonitorWake {
     }
 }
 
-/// 每个位置盯它最近一层存在的上级目录（同 KDE `KDirWatch` 对不存在路径的做法）：
+/// 每个位置盯它最近一层存在的上级目录：
 /// 位置存在时就是父目录，能看到它被建、被删、被换成链接。只有几项，用自己的小 inotify，
 /// 和挂载表一起在监视线程的 poll 里等。
 struct AncestorWatch {

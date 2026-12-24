@@ -1,16 +1,19 @@
-//! 测试用：像正式版一样把任务跑完——任务产生的消息交回 `update`，直到没有新的事可做。
+//! 测试用：把任务跑完——任务产生的消息交回 `update`，直到没有新的事可做。
 //! 队列驱动者真的执行文件操作。
 
-use iced::futures::StreamExt;
-use iced::Task;
+use futures::StreamExt;
+
+use crate::task::{Action, Task};
 
 use super::FileBrowser;
 use crate::model::Message;
 
+/// 外壳要做的事（[`Action::Request`]）这里不做，回话丢掉：等回话的那一步什么都不交，和 Tondo 外壳还没接上的
+/// 请求一样。
 pub(crate) async fn drive(browser: &mut FileBrowser, task: Task<Message>) {
     let mut pending = vec![task];
     while let Some(task) = pending.pop() {
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+        let Some(mut stream) = task.into_stream() else {
             continue;
         };
         while let Some(action) =
@@ -18,7 +21,7 @@ pub(crate) async fn drive(browser: &mut FileBrowser, task: Task<Message>) {
                 .await
                 .expect("a task hung")
         {
-            if let iced_runtime::Action::Output(message) = action {
+            if let Action::Output(message) = action {
                 pending.push(browser.update(message));
             }
         }
@@ -35,7 +38,7 @@ async fn an_undone_persisted_move_can_be_redone() {
     std::fs::write(&source, b"hello").unwrap();
     std::fs::create_dir(&target_folder).unwrap();
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
 
     let move_task = browser.enqueue_file_operation(file_operations::QueuedFileOperation::Move {
         transfers: vec![file_operations::QueuedTransfer::new(

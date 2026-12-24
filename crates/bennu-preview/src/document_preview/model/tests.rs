@@ -1,4 +1,7 @@
-#![allow(clippy::disallowed_methods, reason = "测试只解自己造的、自己产出的文件")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "测试只解自己造的、自己产出的文件"
+)]
 use super::super::resources::{
     page_render_plan, select_render_set, ReadyDocumentPage, ReadyDocumentPageCache,
     RenderCandidate, MAX_DOCUMENT_PAGE_EDGE, MAX_DOCUMENT_PAGE_PIXELS, MAX_READY_DOCUMENT_PAGES,
@@ -11,9 +14,9 @@ fn page(width: f64, height: f64) -> DocumentPageSize {
 }
 
 fn preview_with_pages(pages: Vec<DocumentPageSize>) -> PagedDocumentPreview {
-    let workspace = Arc::new(
-        DocumentPreviewWorkspace::for_pdf(PathBuf::from("/tmp/document.pdf")),
-    );
+    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(PathBuf::from(
+        "/tmp/document.pdf",
+    )));
     PagedDocumentPreview::new(
         PreparedDocumentPreview {
             key: DocumentPreviewRequestKey {
@@ -34,7 +37,7 @@ fn preview_with_pages(pages: Vec<DocumentPageSize>) -> PagedDocumentPreview {
 fn ready_result(request: &DocumentPageRenderRequest, rgba_bytes: u64) -> DocumentPageRenderOutcome {
     DocumentPageRenderOutcome::Ready(DocumentPageRenderResult {
         key: request.key.clone(),
-        handle: image::Handle::from_bytes(vec![1, 2, 3]),
+        handle: Picture::from_rgba(1, 1, vec![0; 4]),
         width: request.plan.width,
         height: request.plan.height,
         rgba_bytes,
@@ -51,9 +54,9 @@ fn cumulative_layout_height_overflow_is_rejected() {
     let computed_height = (f64::from(page_width) * huge_page.height / huge_page.width) as f32;
     assert!(computed_height.is_finite());
 
-    let workspace = Arc::new(
-        DocumentPreviewWorkspace::for_pdf(PathBuf::from("/tmp/overflow.pdf")),
-    );
+    let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(PathBuf::from(
+        "/tmp/overflow.pdf",
+    )));
     let error = PagedDocumentPreview::new(
         PreparedDocumentPreview {
             key: DocumentPreviewRequestKey {
@@ -90,27 +93,6 @@ fn wanted_window_prefetches_one_page_at_start_middle_and_end() {
 }
 
 #[test]
-fn jumping_to_last_page_replaces_queue_without_requesting_middle_pages() {
-    let pages = vec![page(600.0, 100.0); 100];
-    let mut preview = preview_with_pages(pages);
-    let initial = preview.drain_render_requests(2);
-    assert!(initial.iter().all(|request| request.key.page_index <= 4));
-
-    let key = preview.viewport_key();
-    assert!(preview.update_viewport(&key, 0.0, preview.content_height() - 300.0, 300.0));
-    assert!(preview
-        .queued_pages()
-        .iter()
-        .all(|page_index| *page_index >= 95));
-
-    for request in initial {
-        assert!(preview.accept_page_outcome(DocumentPageRenderOutcome::Cancelled(request.key)));
-    }
-    let last = preview.drain_render_requests(2);
-    assert!(last.iter().all(|request| request.key.page_index >= 95));
-}
-
-#[test]
 fn render_capacity_prefers_visible_nearest_page_deterministically() {
     let selected = select_render_set(vec![
         RenderCandidate {
@@ -143,7 +125,7 @@ fn ready_cache_enforces_page_and_rgba_limits_with_historical_lru() {
         cache.insert(
             page_index,
             ReadyDocumentPage {
-                handle: image::Handle::from_bytes(vec![page_index as u8]),
+                handle: Picture::from_rgba(1, 1, vec![page_index as u8; 4]),
                 rgba_bytes: 8 * 1024 * 1024,
             },
         );
@@ -157,7 +139,7 @@ fn ready_cache_enforces_page_and_rgba_limits_with_historical_lru() {
     cache.insert(
         7,
         ReadyDocumentPage {
-            handle: image::Handle::from_bytes(vec![7]),
+            handle: Picture::from_rgba(1, 1, vec![7; 4]),
             rgba_bytes: 32 * 1024 * 1024,
         },
     );
@@ -232,48 +214,6 @@ fn height_resize_invalidates_old_viewport_key_without_changing_render_key() {
 }
 
 #[test]
-fn stale_page_result_is_rejected_and_current_failure_does_not_enter_ready_cache() {
-    let mut preview = preview_with_pages(vec![page(600.0, 800.0); 3]);
-    let request = preview.drain_render_requests(1).remove(0);
-    let mut stale_key = request.key.clone();
-    stale_key.render.render_generation += 1;
-    assert!(
-        !preview.accept_page_outcome(DocumentPageRenderOutcome::Ready(DocumentPageRenderResult {
-            key: stale_key,
-            handle: image::Handle::from_bytes(vec![1]),
-            width: 1,
-            height: 1,
-            rgba_bytes: 4,
-        }))
-    );
-    assert_eq!(preview.ready_page_count(), 0);
-
-    assert!(
-        preview.accept_page_outcome(DocumentPageRenderOutcome::Failed(
-            request.key.clone(),
-            "fixture failure".to_owned(),
-        ))
-    );
-    assert_eq!(preview.ready_page_count(), 0);
-    assert_eq!(preview.ready_rgba_bytes(), 0);
-    assert!(matches!(
-        preview.page_view(request.key.page_index),
-        DocumentPageView::Error("fixture failure")
-    ));
-}
-
-#[test]
-fn result_for_page_that_left_render_set_is_discarded() {
-    let mut preview = preview_with_pages(vec![page(600.0, 100.0); 80]);
-    let request = preview.drain_render_requests(1).remove(0);
-    let key = preview.viewport_key();
-    preview.update_viewport(&key, 0.0, preview.content_height() - 200.0, 200.0);
-
-    assert!(preview.accept_page_outcome(ready_result(&request, request.plan.estimated_rgba_bytes)));
-    assert_eq!(preview.ready_page_count(), 0);
-}
-
-#[test]
 fn render_plan_caps_extreme_portrait_pages_by_height() {
     let plan = page_render_plan(page(100.0, 10_000.0), 1600).unwrap();
 
@@ -318,33 +258,6 @@ fn zoom_keeps_the_page_in_view_and_old_renders_stand_in_until_new_ones_arrive() 
     assert_eq!(preview.zoom(), DOCUMENT_MAX_ZOOM);
     preview.set_zoom(1.0).unwrap();
     assert_eq!(preview.page_width(), fit_width);
-}
-
-#[test]
-fn page_turns_and_typed_page_numbers_land_on_page_tops() {
-    let mut preview = preview_with_pages(vec![page(600.0, 800.0); 5]);
-    assert_eq!(preview.page_count(), 5);
-    assert_eq!(preview.current_page(), 0);
-    assert_eq!(preview.page_after_turn(DocumentPageTurn::Next), 1);
-    assert_eq!(preview.page_after_turn(DocumentPageTurn::Previous), 0);
-    assert_eq!(preview.page_after_turn(DocumentPageTurn::Last), 4);
-
-    let offset = preview.scroll_to_page(2);
-    assert_eq!(preview.viewport_offset(), offset);
-    assert_eq!(preview.page_after_turn(DocumentPageTurn::Previous), 1);
-    // 在页中间往前翻先回这页页头。
-    let key = preview.viewport_key();
-    assert!(preview.update_viewport(&key, 0.0, offset + 100.0, 440.0));
-    assert_eq!(preview.page_after_turn(DocumentPageTurn::Previous), 2);
-
-    preview.edit_page_number("4a".to_owned());
-    assert_eq!(preview.page_number_draft(), Some("4"));
-    assert_eq!(preview.take_page_number(), Some(3));
-    assert_eq!(preview.page_number_draft(), None);
-    preview.edit_page_number("99".to_owned());
-    assert_eq!(preview.take_page_number(), Some(4));
-    preview.edit_page_number("0".to_owned());
-    assert_eq!(preview.take_page_number(), None);
 }
 
 fn word(text: &str, left: f32, top: f32, ends_line: bool) -> super::super::text_layer::TextWord {

@@ -7,8 +7,8 @@
 //! 视图方式、排序、显示隐藏文件）只记进设置，给以后新开的窗口用，不去改这个窗口正在用的：
 //! 拖宽一个窗口的侧栏，不该让另一个窗口跟着变。
 
+use crate::task::Task;
 use bennu_state::{merge_stored_preferences, PreferencesChange};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::sidebar_locations_command;
@@ -121,9 +121,6 @@ impl FileBrowser {
             self.forget_column_widths();
         }
         let mut tasks = Vec::new();
-        if before.interface_text_size != after.interface_text_size {
-            tasks.push(self.reread_preview_window_size());
-        }
         if before.network_connections != after.network_connections {
             self.network_connections
                 .adopt_saved_connections(after.network_connections.clone());

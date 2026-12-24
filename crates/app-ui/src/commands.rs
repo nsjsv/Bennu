@@ -2,25 +2,24 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
-use desktop_linux::{
-    installed_terminals, open_terminal_at_directory, open_url, read_desktop_clipboard,
-    FileClipboardError, TerminalChoice, WaylandDataDevice,
+use bennu_state::{
+    BrowserSessionStore, StateDatabase, StoredWindowSize, UserSettingsStore, WindowSizeStore,
 };
+use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
     create_file_with_contents_at_available_name, scan_trash_with_cancellation, ScanOptions,
     TransferConflictCheck, TransferConflictItem, TransferConflictStrategy, TrashScan,
 };
-use iced::Task;
+use crate::task::Task;
 
 use tokio_util::sync::CancellationToken;
 
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::config;
 use crate::model::{
-    AddressSuggestionRequest, LandingFolder, LoadedStateDatabase, Message, PendingOperation,
-    SidebarLocation, StartupEnvironment, StartupSessionPlanRequest, TransferConflictMode,
+    AddressSuggestionRequest, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
+    StartupSessionPlanRequest, TransferConflictMode,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use crate::startup_trace;
@@ -112,10 +111,6 @@ pub(crate) use startup_paths::classify_startup_session;
 pub(crate) use startup_paths::{
     startup_directory_validation_command, startup_session_plan_command,
 };
-mod wayland_dnd;
-pub(crate) use wayland_dnd::wayland_dnd_window_handle_command;
-mod x11_dnd;
-pub(crate) use x11_dnd::x11_dnd_window_handle_command;
 
 pub(crate) fn startup_environment_command(
     startup_rendering_environment: StartupRenderingEnvironment,
@@ -158,6 +153,45 @@ pub(crate) fn save_column_width_overrides_command(
             reference_content_width,
         ),
         Message::ColumnWidthOverrideSaved,
+    )
+}
+
+/// 窗口 `window_key` 记住的大小，在后台读库。读不了（没有库、库坏了）当没记过：开窗口照默认大小，不报错。
+pub(crate) async fn read_window_sizes(
+    store: Option<WindowSizeStore>,
+    window_key: &'static str,
+) -> Vec<StoredWindowSize> {
+    let Some(store) = store else {
+        return Vec::new();
+    };
+    let read = tokio::task::spawn_blocking(move || store.read(window_key)).await;
+    match read {
+        Ok(Ok(remembered)) => remembered,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, window_key, "could not read remembered window sizes");
+            Vec::new()
+        }
+        Err(error) => {
+            tracing::warn!(%error, window_key, "could not read remembered window sizes");
+            Vec::new()
+        }
+    }
+}
+
+/// 记下窗口 `window_key` 在一块屏幕上的大小（后台写库）。
+pub(crate) fn save_window_size_command(
+    store: WindowSizeStore,
+    window_key: &'static str,
+    remembered: StoredWindowSize,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || store.write(window_key, remembered))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())
+        },
+        Message::SettingsWindowSizeSaved,
     )
 }
 
@@ -340,27 +374,6 @@ pub(crate) fn open_new_window_command(directory: PathBuf) -> Task<Message> {
                 .map_err(|error| tr!("Could not open a new window: %1", error.to_string()))
         },
         Message::NewWindowOpenFinished,
-    )
-}
-
-/// `clipboard` 是 `None` 时（X11、主窗口还没挂上数据设备）读不了，粘贴退回本程序记着的那一批。
-pub(crate) fn read_desktop_clipboard_command(
-    clipboard: Option<WaylandDataDevice>,
-    paste_target: LandingFolder,
-    fallback_operation: Option<PendingOperation>,
-) -> Task<Message> {
-    let issued_target = paste_target;
-    let issued_fallback = fallback_operation.clone();
-    Task::perform(
-        async move {
-            let clipboard = clipboard.ok_or(FileClipboardError::Unavailable)?;
-            read_desktop_clipboard(&clipboard).await
-        },
-        move |content| Message::DesktopClipboardReadFinished {
-            paste_target: issued_target.clone(),
-            fallback_operation: issued_fallback.clone(),
-            content: content.map_err(|error| error.to_string()),
-        },
     )
 }
 

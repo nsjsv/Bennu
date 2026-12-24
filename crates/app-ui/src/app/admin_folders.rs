@@ -6,12 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::{
     is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
     FileKind, LinkTarget, ScanOptions,
 };
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::{
@@ -52,7 +52,6 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             AdminFolderMessage::Opened(directory) => {
-                self.context_menu = None;
                 self.admin_open_prompt = None;
                 self.open_as_administrator(directory, NavigationMode::RecordHistory)
             }
@@ -98,7 +97,6 @@ impl FileBrowser {
         directory: PathBuf,
         reason: ReadFailureReason,
     ) {
-        self.context_menu = None;
         self.admin_open_prompt = Some(AdminOpenPrompt { directory, reason });
     }
 
@@ -177,14 +175,12 @@ impl FileBrowser {
             }
         }
         if !is_active {
-            return self.clamp_pane_viewports(&[request.pane_id]);
+            self.clamp_pane_viewports(&[request.pane_id]);
+            return Task::none();
         }
-        self.entries_replaced();
         // 刚以管理员身份新建的：列出来了就进改名态，同读完普通文件夹。
-        Task::batch([
-            self.clamp_pane_viewports(&[request.pane_id]),
-            self.focus_created_entry_for_rename(),
-        ])
+        self.clamp_pane_viewports(&[request.pane_id]);
+        Task::batch([self.focus_created_entry_for_rename()])
     }
 
     /// `path` 是不是以管理员身份看着的文件夹本身或里面的条目（哪个窗格都算）。我们按路径读不了

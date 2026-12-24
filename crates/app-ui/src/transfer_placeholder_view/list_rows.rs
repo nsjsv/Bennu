@@ -77,11 +77,7 @@ struct ListRowSources<'a> {
 impl<'a> ListRowSources<'a> {
     fn of(browser: &'a FileBrowser, pane: BrowserPaneView<'a>, row_height: f32) -> Self {
         // 传输只会落进真实目录，回收站、搜索的根层没有占位。
-        let shown_expanded = pane
-            .expanded_directories
-            .iter()
-            .filter(|(_, expanded)| expanded.is_expanded || expanded.is_collapsing)
-            .map(|(path, _)| path.as_path());
+        let shown_expanded = pane.expanded_directories.keys().map(PathBuf::as_path);
         let incoming = pane
             .current_directory()
             .into_iter()
@@ -156,9 +152,6 @@ impl<'a> ListRowSources<'a> {
                 path,
                 directory.entries.revision(),
                 std::mem::discriminant(&directory.status),
-                directory.is_expanded,
-                directory.is_collapsing,
-                directory.animation_progress.to_bits(),
                 transfer_sort_for_expanded(*root_sort, directory),
             )
                 .hash(&mut hasher);
@@ -181,11 +174,7 @@ impl<'a> ListRowSources<'a> {
         fingerprint: u64,
         placeholders: &PlaceholdersByDirectory<'_>,
     ) -> ListRowLayout {
-        let mut layout = ListRowLayout::new(
-            fingerprint,
-            self.heights.row_height(),
-            self.heights.snippet_line_height(),
-        );
+        let mut layout = ListRowLayout::new(fingerprint, self.heights.row_height());
         let root_placeholders = placeholders_in(placeholders, self.root_directory);
         let grouped = self.grouping.as_ref().and_then(|grouping| {
             let keys = self.root_groups.keys_for(self.root)?;
@@ -194,7 +183,7 @@ impl<'a> ListRowSources<'a> {
             Some((grouped, placement))
         });
         let Some((grouped, placement)) = grouped else {
-            let root = layout.add_segment(None, 0, 1.0);
+            let root = layout.add_segment(None, 0);
             let merged =
                 merge_entries_with_placeholders(self.root, root_placeholders, self.root_sort);
             self.push_merged(&mut layout, placeholders, root, self.root, &merged);
@@ -225,11 +214,7 @@ impl<'a> ListRowSources<'a> {
         };
         for section in &grouped.sections {
             if let Some(descriptor) = &section.descriptor {
-                layout.push_group_header(
-                    descriptor.title.clone(),
-                    descriptor.index_label.clone(),
-                    section.len(),
-                );
+                layout.push_group_header(descriptor.title.clone(), descriptor.index_label.clone());
             }
             let mut start = section.members.start;
             for (before, placeholder) in &section.placeholders {
@@ -336,13 +321,12 @@ impl<'a> ListRowSources<'a> {
         }
     }
 
-    /// 这份条目里展开着（含正在收起）的目录在第几项，从小到大。
+    /// 这份条目里展开着的目录在第几项，从小到大。
     fn expanded_positions(&self, entries: &DirectoryEntrySnapshot) -> Vec<usize> {
         let mut positions = self
             .expanded
-            .iter()
-            .filter(|(_, expanded)| expanded.is_expanded || expanded.is_collapsing)
-            .filter_map(|(path, _)| entries.position(path))
+            .keys()
+            .filter_map(|path| entries.position(path))
             .collect::<Vec<_>>();
         positions.sort_unstable();
         positions
@@ -378,7 +362,7 @@ impl<'a> ListRowSources<'a> {
         }
     }
 
-    /// 展开目录的状态行与子行:折叠中仍显示,Loading 不暴露子条目,Error/空目录显示状态行;
+    /// 展开目录的状态行与子行:Loading 不暴露子条目,Error/空目录显示状态行;
     /// 刷新中照常显示旧条目,结果落地整体替换(磁盘变化触发的重扫不闪)。
     fn push_expansion(
         &self,
@@ -387,39 +371,24 @@ impl<'a> ListRowSources<'a> {
         parent: u32,
         path: &Path,
     ) {
-        let Some(expanded) = self
-            .expanded
-            .get(path)
-            .filter(|expanded| expanded.is_expanded || expanded.is_collapsing)
-        else {
+        let Some(expanded) = self.expanded.get(path) else {
             return;
         };
-        let (depth, progress) = layout.segment_depth_progress(parent);
-        let expansion_progress = expanded.animation_progress.clamp(0.0, 1.0);
+        let folder = layout.item_count() - 1;
+        let depth = layout.segment_depth(parent) + 1;
         if let Some(status) = visible_entry_status_row(expanded) {
-            layout.push_status(status, depth + 1, layout.row_height() * expansion_progress);
+            layout.push_status(status, depth, layout.row_height());
         }
-        if !expanded.status.has_listing() {
-            return;
+        if expanded.status.has_listing() {
+            let children = layout.add_segment(Some(path.to_path_buf()), depth);
+            let merged = merge_entries_with_placeholders(
+                &expanded.entries,
+                placeholders_in(placeholders, Some(path)),
+                transfer_sort_for_expanded(self.root_sort, expanded),
+            );
+            self.push_merged(layout, placeholders, children, &expanded.entries, &merged);
         }
-        let children = if expanded.is_expanded
-            && !expanded.is_collapsing
-            && layout.segment_is_selectable(parent)
-        {
-            layout.add_segment(
-                Some(path.to_path_buf()),
-                depth + 1,
-                progress * expansion_progress,
-            )
-        } else {
-            layout.add_closing_segment(path.to_path_buf(), depth + 1, progress * expansion_progress)
-        };
-        let merged = merge_entries_with_placeholders(
-            &expanded.entries,
-            placeholders_in(placeholders, Some(path)),
-            transfer_sort_for_expanded(self.root_sort, expanded),
-        );
-        self.push_merged(layout, placeholders, children, &expanded.entries, &merged);
+        layout.close_unfolded(folder);
     }
 }
 

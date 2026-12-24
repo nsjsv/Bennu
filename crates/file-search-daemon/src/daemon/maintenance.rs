@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::background_priority::enter_background_priority;
+use crate::crawler::RootIdentity;
 use crate::database::wall_clock_ms;
 use crate::error::{SearchError, SearchResult};
 use crate::logging::bounded_search_log_detail;
@@ -45,6 +46,7 @@ impl ActiveMaintenance {
 pub(super) fn spawn_active_maintenance(
     writer: Arc<IndexWriter>,
     config: SearchIndexConfig,
+    root_identities: Vec<(PathBuf, RootIdentity)>,
     newly_included_frontiers: Vec<PathBuf>,
     database_path: PathBuf,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
@@ -57,9 +59,10 @@ pub(super) fn spawn_active_maintenance(
     ));
     let crawl_cancellation = CancellationToken::new();
     let ingress_channel = IngressChannel::new();
+    // 一份维护的配置和根身份到它被换掉都不变，索引器建一次给它的每件工作用。
+    let indexer = SearchIndexer::new_with_root_identities(writer, config.clone(), root_identities);
     let worker_join = spawn_daemon_worker(
-        writer,
-        config.clone(),
+        indexer,
         Arc::clone(&lifecycle_snapshot),
         Arc::clone(&work_queue),
         ingress_channel.snapshot_restore_request(),
@@ -101,8 +104,7 @@ pub(super) fn stop_active_maintenance(maintenance: ActiveMaintenance) -> SearchR
 }
 
 fn spawn_daemon_worker(
-    writer: Arc<IndexWriter>,
-    config: SearchIndexConfig,
+    indexer: SearchIndexer,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
     work_queue: Arc<DaemonWorkQueue>,
     snapshot_restore: SnapshotRestoreRequest,
@@ -127,8 +129,7 @@ fn spawn_daemon_worker(
                 }
                 let outcome = run_index_maintenance(
                     &runtime,
-                    Arc::clone(&writer),
-                    &config,
+                    &indexer,
                     Arc::clone(&lifecycle_snapshot),
                     &snapshot_restore,
                     work_request,
@@ -154,8 +155,7 @@ fn spawn_daemon_worker(
 
 fn run_index_maintenance(
     runtime: &tokio::runtime::Runtime,
-    writer: Arc<IndexWriter>,
-    config: &SearchIndexConfig,
+    indexer: &SearchIndexer,
     lifecycle_snapshot: Arc<Mutex<DaemonLifecycleSnapshot>>,
     snapshot_restore: &SnapshotRestoreRequest,
     work_request: DaemonWorkRequest,
@@ -175,7 +175,6 @@ fn run_index_maintenance(
         .begin_work(Instant::now());
 
     let maintenance_outcome = runtime.block_on(async {
-        let indexer = SearchIndexer::new(Arc::clone(&writer), config.clone());
         let progress_snapshot = Arc::clone(&lifecycle_snapshot);
         let on_progress = move |progress| {
             progress_snapshot
@@ -231,7 +230,8 @@ fn run_index_maintenance(
         };
         // 这件工作可能新添或还清了补建欠账，闹钟按库里的最新状态重排。
         let now_ms = wall_clock_ms();
-        let next_content_refresh = writer
+        let next_content_refresh = indexer
+            .writer()
             .next_content_refresh_due_ms(now_ms)?
             .map(|due_ms| content_refresh_instant(due_ms, now_ms));
         Ok::<_, SearchError>((stats, next_content_refresh))
@@ -239,7 +239,7 @@ fn run_index_maintenance(
     release_allocator_idle_pages();
     match maintenance_outcome {
         Ok((stats, next_content_refresh)) => {
-            let total = *writer.visible_files().borrow();
+            let total = *indexer.writer().visible_files().borrow();
             if finds_directories_without_events && stats.directory_snapshots_changed > 0 {
                 snapshot_restore.request();
             }

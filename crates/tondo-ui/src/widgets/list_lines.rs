@@ -1,0 +1,448 @@
+//! 列表、网格一行行排在哪：分了组时每组前面一行组名，组里的格子另起一行，行不再都一样高；没分组
+//! 就是一组、没有组名那一行。网格里展开着的文件夹（[`super::weave`]）里面的也另起一行，上下空出一点垫底。按段记好从
+//! 第几个条目、第几行、多高起，查第几个条目、第几行、哪一段看得见都是在段里二分，O(log 段数)，和条目数无关。长度都是
+//! 逻辑像素。
+
+use std::ops::Range;
+
+use super::weave::Strand;
+
+/// 展开的那一段上面空多少（垫的底、指着文件夹的小尖都在里面）、下面空多少。
+pub(super) const LEAD: f64 = 14.0;
+pub(super) const TRAIL: f64 = 12.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Lines {
+    columns: usize,
+    /// 格子那一行多高、组名那一行多高。
+    row: f64,
+    title: f64,
+    spans: Vec<Span>,
+    /// 各组从第几段起；没分组是空的。
+    groups: Vec<usize>,
+    bands: Vec<Band>,
+    height: f64,
+}
+
+/// 连着的几行，中间没隔着别的：第一个条目、几个，第一行（有组名的是组名那一行）是第几行、上边在哪。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Span {
+    first: usize,
+    count: usize,
+    line: usize,
+    top: f64,
+    titled: bool,
+}
+
+/// 展开着的文件夹里面占的那一段（连上下空的）：在哪一段里面、从多高到多高。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Band {
+    pub(super) strand: Strand,
+    pub(super) within: Option<usize>,
+    pub(super) top: f64,
+    pub(super) bottom: f64,
+}
+
+impl Lines {
+    /// `sizes` 是各组几个条目（空的是没分组，`count` 个条目一组），`strands` 是展开着的，按先后。
+    pub(super) fn new(
+        sizes: &[usize],
+        count: usize,
+        columns: usize,
+        row: f64,
+        title: f64,
+        strands: &[Strand],
+    ) -> Self {
+        let titled = !sizes.is_empty();
+        let whole = [count];
+        let sizes = if titled { sizes } else { &whole };
+        let mut lines = Self {
+            columns,
+            row,
+            title,
+            spans: Vec::with_capacity(sizes.len() + 2 * strands.len()),
+            groups: Vec::new(),
+            bands: Vec::with_capacity(strands.len()),
+            height: 0.0,
+        };
+        // 还没排完的那几段，外面的在前面。
+        let mut open: Vec<usize> = Vec::new();
+        let (mut at, mut line) = (0, 0);
+        for count in sizes {
+            let end = at + count;
+            let mut titled = titled;
+            if titled {
+                lines.groups.push(lines.spans.len());
+            }
+            loop {
+                if let Some(strand) = strands.get(lines.bands.len()) {
+                    if strand.slots.start == at {
+                        lines.bands.push(Band {
+                            strand: strand.clone(),
+                            within: open.last().copied(),
+                            top: lines.height,
+                            bottom: lines.height,
+                        });
+                        open.push(lines.bands.len() - 1);
+                        lines.height += LEAD;
+                    }
+                }
+                let next = strands
+                    .get(lines.bands.len())
+                    .map_or(end, |strand| strand.slots.start);
+                let last = open
+                    .last()
+                    .map_or(end, |band| lines.bands[*band].strand.slots.end);
+                let stop = end.min(next).min(last);
+                let span = Span {
+                    first: at,
+                    count: stop - at,
+                    line,
+                    top: lines.height,
+                    titled,
+                };
+                lines.spans.push(span);
+                line += lines.line_count_of(&span);
+                lines.height = lines.end(&span);
+                (at, titled) = (stop, false);
+                while let Some(band) = open
+                    .last()
+                    .copied()
+                    .filter(|band| lines.bands[*band].strand.slots.end == at)
+                {
+                    lines.height += TRAIL;
+                    lines.bands[band].bottom = lines.height;
+                    open.pop();
+                }
+                if at == end {
+                    break;
+                }
+            }
+        }
+        lines
+    }
+
+    pub(super) fn bands(&self) -> &[Band] {
+        &self.bands
+    }
+
+    /// 第 `item` 格在里面的是第几段，从最里面的往外。
+    pub(super) fn bands_around(&self, item: usize) -> impl Iterator<Item = usize> + '_ {
+        let innermost = self
+            .bands
+            .iter()
+            .rposition(|band| band.strand.slots.contains(&item));
+        std::iter::successors(innermost, |band| self.bands[*band].within)
+    }
+
+    /// 高度 `y` 在哪一段展开的里（最里面的那一段，上下空的也算）。
+    pub(super) fn band_at(&self, y: f64) -> Option<&Band> {
+        self.bands
+            .iter()
+            .rfind(|band| (band.top..band.bottom).contains(&y))
+    }
+
+    pub(super) fn columns(&self) -> usize {
+        self.columns
+    }
+
+    fn rows(&self, span: &Span) -> usize {
+        span.count.div_ceil(self.columns)
+    }
+
+    fn line_count_of(&self, span: &Span) -> usize {
+        usize::from(span.titled) + self.rows(span)
+    }
+
+    /// 段里格子从哪儿起。
+    fn items_top(&self, span: &Span) -> f64 {
+        span.top + if span.titled { self.title } else { 0.0 }
+    }
+
+    /// 段里第一行格子是第几行。
+    fn items_line(&self, span: &Span) -> usize {
+        span.line + usize::from(span.titled)
+    }
+
+    fn end(&self, span: &Span) -> f64 {
+        self.items_top(span) + self.rows(span) as f64 * self.row
+    }
+
+    pub(super) fn height(&self) -> f64 {
+        self.height
+    }
+
+    pub(super) fn line_count(&self) -> usize {
+        self.spans
+            .last()
+            .map_or(0, |span| span.line + self.line_count_of(span))
+    }
+
+    fn span_of_item(&self, item: usize) -> usize {
+        self.spans
+            .partition_point(|span| span.first <= item)
+            .saturating_sub(1)
+    }
+
+    fn span_of_line(&self, line: usize) -> usize {
+        self.spans
+            .partition_point(|span| span.line <= line)
+            .saturating_sub(1)
+    }
+
+    /// 两个条目在不在一段里（选中的底色只在一段里连起来）。
+    pub(super) fn same_span(&self, a: usize, b: usize) -> bool {
+        self.span_of_item(a) == self.span_of_item(b)
+    }
+
+    /// 第 `item` 个条目：所在那一行的上边、第几行（整个列表里数）、第几列。
+    pub(super) fn place(&self, item: usize) -> (f64, usize, usize) {
+        let span = &self.spans[self.span_of_item(item)];
+        let local = item - span.first;
+        let (row, column) = (local / self.columns, local % self.columns);
+        (
+            self.items_top(span) + row as f64 * self.row,
+            self.items_line(span) + row,
+            column,
+        )
+    }
+
+    /// 第 `line` 行的上下边。
+    pub(super) fn line_span(&self, line: usize) -> (f64, f64) {
+        let span = &self.spans[self.span_of_line(line)];
+        if line < self.items_line(span) {
+            return (span.top, span.top + self.title);
+        }
+        let top = self.items_top(span) + (line - self.items_line(span)) as f64 * self.row;
+        (top, top + self.row)
+    }
+
+    /// 第 `line` 行里的条目（组名那一行没有，给一个落在那组开头的空区间）。
+    pub(super) fn line_items(&self, line: usize) -> Range<usize> {
+        let span = &self.spans[self.span_of_line(line)];
+        if line < self.items_line(span) {
+            return span.first..span.first;
+        }
+        let start = span.first + (line - self.items_line(span)) * self.columns;
+        start..(start + self.columns).min(span.first + span.count)
+    }
+
+    /// 高度 `y` 落在第几行（在两段中间空着的、最后一行下面的算上面那一行）。
+    fn line_at(&self, y: f64) -> usize {
+        let span = self
+            .spans
+            .partition_point(|span| span.top <= y)
+            .saturating_sub(1);
+        let span = &self.spans[span];
+        let below_title = y - self.items_top(span);
+        if below_title < 0.0 {
+            return span.line;
+        }
+        let row =
+            ((below_title / self.row).floor() as usize).min(self.rows(span).saturating_sub(1));
+        self.items_line(span) + row
+    }
+
+    /// 从 `y` 往下数，头一个行的下边。
+    pub(super) fn row_end_below(&self, y: f64) -> f64 {
+        self.line_span(self.line_at(y)).1
+    }
+
+    /// 和 `top..bottom` 有重叠的那几行。
+    pub(super) fn lines_between(&self, top: f64, bottom: f64) -> Range<usize> {
+        let count = self.line_count();
+        if count == 0 || bottom <= top || top >= self.height() {
+            return 0..0;
+        }
+        self.line_at(top.max(0.0))..(self.line_at(bottom - 1e-6) + 1).min(count)
+    }
+
+    /// 这几行里的条目。
+    pub(super) fn items_in(&self, lines: &Range<usize>) -> Range<usize> {
+        if lines.is_empty() {
+            return 0..0;
+        }
+        self.line_items(lines.start).start..self.line_items(lines.end - 1).end
+    }
+
+    /// 这几行里有组名那一行的组。
+    pub(super) fn titles_in(&self, lines: &Range<usize>) -> Range<usize> {
+        let before = |line: usize| {
+            self.groups
+                .partition_point(|span| self.spans[*span].line < line)
+        };
+        before(lines.start)..before(lines.end)
+    }
+
+    /// 第 `group` 组组名那一行的上边。
+    pub(super) fn title_top(&self, group: usize) -> f64 {
+        self.spans[self.groups[group]].top
+    }
+
+    /// 和 `top..bottom` 有重叠的每一段：段里格子的上边、第一个条目、几个。拉框按它算框住的格子。
+    pub(super) fn spans_between(&self, top: f64, bottom: f64) -> Vec<(f64, usize, usize)> {
+        self.spans
+            .iter()
+            .filter(|span| span.count > 0 && self.items_top(span) < bottom && self.end(span) > top)
+            .map(|span| (self.items_top(span), span.first, span.count))
+            .collect()
+    }
+
+    /// 和 `shown` 有重叠的第二、第四……行格子的上下边，每组从头数；最后一组数到 `until`。
+    pub(super) fn every_other_row(&self, shown: Range<f64>, until: f64) -> Vec<(f64, f64)> {
+        let last = self.spans.len() - 1;
+        let mut rows = Vec::new();
+        for (index, span) in self.spans.iter().enumerate() {
+            let top = self.items_top(span);
+            let end = match index == last {
+                true => until,
+                false => self.end(span),
+            };
+            let end = end.min(shown.end);
+            // 从露出来的第一条起，不从头数过来。
+            let hidden = ((shown.start - top) / (2.0 * self.row) - 1.0)
+                .ceil()
+                .max(0.0);
+            let mut stripe = top + (2.0 * hidden + 1.0) * self.row;
+            while stripe < end {
+                rows.push((stripe, stripe + self.row));
+                stripe += 2.0 * self.row;
+            }
+        }
+        rows
+    }
+
+    /// 从 `item` 往上（`down` 为假）或往下走一行：同一列，那一行没这么多格就到最后一格；到了组的
+    /// 头、尾接着走到上一组的最后一行、下一组的第一行（空的组跳过）。走不动是 `None`。
+    pub(super) fn step_line(&self, item: usize, down: bool) -> Option<usize> {
+        let (_, line, column) = self.place(item);
+        let mut next = line;
+        loop {
+            next = match down {
+                true => next + 1,
+                false => next.checked_sub(1)?,
+            };
+            if next >= self.line_count() {
+                return None;
+            }
+            let items = self.line_items(next);
+            if !items.is_empty() {
+                return Some((items.start + column).min(items.end - 1));
+            }
+        }
+    }
+
+    /// 高度 `y` 附近那一行里第 `column` 列的条目（那一行是组名、或者格子不够时找最近的）：翻页用。
+    pub(super) fn item_near(&self, y: f64, column: usize, count: usize) -> Option<usize> {
+        let line = self.line_at(y.clamp(0.0, self.height()));
+        let items = self.line_items(line);
+        if !items.is_empty() {
+            return Some((items.start + column).min(items.end - 1));
+        }
+        // 组名那一行：落到这组第一行，空组再往下找，到底了往上找。
+        (items.start < count)
+            .then_some(items.start)
+            .or(count.checked_sub(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lines, LEAD, TRAIL};
+    use crate::widgets::list::weave::{Unfolded, Weave};
+
+    /// 三列：一组 5 个（两行）、一组 0 个、一组 3 个（一行）；组名 10 高、格子 20 高。
+    fn grouped() -> Lines {
+        Lines::new(&[5, 0, 3], 8, 3, 20.0, 10.0, &[])
+    }
+
+    #[test]
+    fn groups_start_on_new_lines_after_their_titles() {
+        let lines = grouped();
+        // 行：0 组名、1 格（0..3）、2 格（3..5）、3 空组的组名、4 组名、5 格（5..8）。
+        assert_eq!(lines.line_count(), 6);
+        assert_eq!(lines.height(), 10.0 + 40.0 + 10.0 + 10.0 + 20.0);
+        assert_eq!(lines.place(4), (30.0, 2, 1));
+        assert_eq!(
+            lines.place(5),
+            (70.0, 5, 0),
+            "下一组另起一行，前面隔两行组名"
+        );
+        assert_eq!(lines.line_items(3), 5..5, "组名那一行没有条目");
+        assert_eq!(lines.lines_between(25.0, 65.0), 1..5);
+        assert_eq!(lines.items_in(&(1..5)), 0..5);
+        assert_eq!(lines.titles_in(&(1..5)), 1..3);
+        assert_eq!(lines.titles_in(&(0..2)), 0..1);
+    }
+
+    #[test]
+    fn plain_lists_are_one_group_without_a_title_line() {
+        let lines = Lines::new(&[], 7, 3, 20.0, 10.0, &[]);
+        assert_eq!(lines.line_count(), 3);
+        assert_eq!(lines.height(), 60.0);
+        assert_eq!(lines.place(4), (20.0, 1, 1));
+        assert_eq!(lines.lines_between(10.0, 45.0), 0..3);
+        assert_eq!(lines.items_in(&(1..3)), 3..7);
+        assert_eq!(lines.titles_in(&(0..3)), 0..0);
+    }
+
+    #[test]
+    fn stepping_up_and_down_keeps_the_column_across_groups() {
+        let lines = grouped();
+        assert_eq!(lines.step_line(1, true), Some(4));
+        assert_eq!(
+            lines.step_line(2, true),
+            Some(4),
+            "下一行不够三格，落到最后一格"
+        );
+        assert_eq!(lines.step_line(4, true), Some(6), "跳过空组到下一组同一列");
+        assert_eq!(lines.step_line(7, false), Some(4), "上一组最后一行只有两格");
+        assert_eq!(lines.step_line(6, true), None);
+        assert_eq!(lines.step_line(0, false), None);
+        assert_eq!(
+            lines.item_near(65.0, 2, 8),
+            Some(5),
+            "落在组名上的到这组第一个"
+        );
+        assert_eq!(lines.item_near(500.0, 1, 8), Some(6));
+    }
+
+    #[test]
+    fn stripes_restart_in_each_group_and_end_with_the_last_row() {
+        // 一组三行、一组五行：组名 10 高、行 20 高。
+        let lines = Lines::new(&[3, 5], 8, 1, 20.0, 10.0, &[]);
+        let tops = |shown| -> Vec<f64> {
+            let rows = lines.every_other_row(shown, lines.height());
+            rows.into_iter().map(|(top, _)| top).collect()
+        };
+        assert_eq!(tops(0.0..200.0), [30.0, 100.0, 140.0]);
+        assert_eq!(tops(110.0..150.0), [100.0, 140.0], "只要露出来的");
+        assert_eq!(tops(31.0..70.0), [30.0]);
+    }
+    /// 三列、行 20 高：第一行中间那个展开着（里面 4 个，第一个又展开着，里面 1 个）。
+    #[test]
+    fn unfolded_folders_take_rows_of_their_own_with_room_around_them() {
+        let open = |item, len| Unfolded { item, len };
+        let weave = Weave::new(&[], 10, &[open(1, 5), open(2, 1)], 3);
+        let lines = Lines::new(&[], 10, 3, 20.0, 0.0, weave.strands());
+        // 行：0 根层（0..3）、1 外面那段（3..6）、2 里面那段（6..7）、3 外面那段剩下的（7..8）、4 根层（8..10）。
+        let inner = 20.0 + LEAD + 20.0;
+        assert_eq!(lines.place(3), (20.0 + LEAD, 1, 0));
+        assert_eq!(lines.place(6), (inner + LEAD, 2, 0));
+        assert_eq!(lines.place(7), (inner + LEAD + 20.0 + TRAIL, 3, 0));
+        let after = inner + LEAD + 20.0 + TRAIL + 20.0 + TRAIL;
+        assert_eq!(lines.place(9), (after, 4, 1));
+        assert_eq!(lines.height(), after + 20.0);
+        let [outer, deeper] = lines.bands() else {
+            panic!("两段：{:?}", lines.bands());
+        };
+        assert_eq!((outer.top, outer.bottom), (20.0, after));
+        assert_eq!(deeper.within, Some(0));
+        assert_eq!(lines.bands_around(6).count(), 2);
+        assert_eq!(lines.bands_around(8).count(), 0);
+        assert_eq!(lines.band_at(inner + 1.0), Some(deeper));
+        assert_eq!(lines.step_line(1, true), Some(4), "往下走进展开的里面");
+        assert_eq!(lines.step_line(8, false), Some(7), "往上走回来");
+        assert_eq!(lines.row_end_below(25.0), 20.0, "空着的地方算上面那一行");
+    }
+}

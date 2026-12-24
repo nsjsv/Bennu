@@ -4,7 +4,7 @@
 //! 列表里名字中搜到的字加粗，内容命中的在名字下面多一行正文摘要，不然看不出它为什么在这儿。
 
 use std::collections::HashMap;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 
 use file_search::find_query::read_find_query;
@@ -78,7 +78,7 @@ impl PickerSession {
     }
 
     /// 有没有哪条结果带正文摘要（那些行高一行）。
-    pub(super) fn shows_search_snippets(&self) -> bool {
+    pub(crate) fn shows_search_snippets(&self) -> bool {
         self.search
             .matches
             .values()
@@ -276,8 +276,6 @@ async fn directory_walk(
     query: SearchQuery,
     cancellation: CancellationToken,
 ) -> Result<Vec<SearchHit>, String> {
-    // 找够了自己停：用子令牌，不去动换位置用的那个。
-    let walk = cancellation.child_token();
     tokio::task::spawn_blocking(move || {
         let home: PathBuf = file_core::app_dirs::home_dir();
         // 用户在主程序里排除的文件夹照样不进；设置读不了就不排除。
@@ -289,22 +287,16 @@ async fn directory_walk(
                 })
                 .unwrap_or_else(|| SearchExcludeRules::new(Vec::new()));
         let mut hits = Vec::new();
-        search_directory_fallback(&query, &rules, &walk, |batch| {
+        search_directory_fallback(&query, &rules, &cancellation, |batch| {
             hits.extend(batch);
-            if hits.len() >= SEARCH_RESULT_LIMIT {
-                walk.cancel();
+            match hits.len() >= SEARCH_RESULT_LIMIT {
+                true => ControlFlow::Break(()),
+                false => ControlFlow::Continue(()),
             }
         })
-        .map(|_| hits.clone())
-        .or_else(|error| match error {
-            // 够数了自己停的：已经找到的照样交出去。
-            SearchError::Cancelled if hits.len() >= SEARCH_RESULT_LIMIT => Ok(hits.clone()),
-            error => Err(error.to_string()),
-        })
-        .map(|mut hits| {
-            hits.truncate(SEARCH_RESULT_LIMIT);
-            hits
-        })
+        .map_err(|error| error.to_string())?;
+        hits.truncate(SEARCH_RESULT_LIMIT);
+        Ok(hits)
     })
     .await
     .map_err(|error| error.to_string())?

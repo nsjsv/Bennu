@@ -6,10 +6,17 @@ use std::path::{Path, PathBuf};
 
 use file_core::{
     AudioChannelSpec, AudioTargetFormat, ConversionEncoderAvailability, ConversionQualityPreset,
-    ConversionRequest, ConversionTarget, ImageTargetFormat, MediaEdits, OutputLocation,
-    PhotoMetadata, QualitySpec, ResizeSpec, VideoTargetFormat,
+    ConversionRequest, ConversionTarget, EncodeTuning, ExtraArgsError, ImageTargetFormat,
+    MediaEdits, MediaFacts, OutputLocation, PhotoMetadata, QualitySpec, ResizeSpec,
+    VideoTargetFormat,
 };
 
+mod advanced;
+pub(crate) use advanced::{
+    extra_args_message, AdvancedChoices, Knob, KnobControl, KnobGroup, KnobGroupKind, KnobRow,
+};
+mod presets;
+pub(crate) use presets::{ConvertPreset, PresetEdit, PresetNameProblem, PresetNaming, PresetPanel};
 mod media_options;
 pub(crate) use media_options::{
     AudioConvertOptions, AudioEdit, ImageConvertOptions, ImageEdit, MediaOptions,
@@ -139,6 +146,11 @@ impl Default for QualitySelection {
 }
 
 impl QualitySelection {
+    /// 现在是按目标大小编。无损格式没有质量这一行，记着的“按大小”不算。
+    fn sized_under(&self, control: QualityControl) -> bool {
+        control == QualityControl::PresetOrSize && self.by_target_size
+    }
+
     pub(crate) fn choice(&self) -> QualityChoice {
         if self.by_target_size {
             QualityChoice::TargetSize
@@ -258,7 +270,7 @@ pub(crate) enum ConvertScene {
 }
 
 /// 输入写错或还不能提交的原因。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConvertInputError {
     /// 编码器还没探测完，或目标格式的编码器缺失；顶部的 ffmpeg 提示负责说明。
     MissingEncoder,
@@ -267,10 +279,13 @@ pub(crate) enum ConvertInputError {
     /// 截取时间写错，或结束不晚于开始。
     Trim,
     OutputDirectory,
+    /// 高级页上这一项填得不对。
+    Advanced(Knob),
+    ExtraArgs(ExtraArgsError),
 }
 
 /// 一类媒体交给引擎的设置；对这一类的每个源文件都一样。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConversionSettings {
     target: ConversionTarget,
     quality: QualitySpec,
@@ -280,6 +295,7 @@ pub(crate) struct ConversionSettings {
     edits: MediaEdits,
     /// 只对图片有意义；视频、音频填 Keep，引擎不看。
     photo_metadata: PhotoMetadata,
+    tuning: EncodeTuning,
 }
 
 impl ConversionSettings {
@@ -308,7 +324,12 @@ impl ConversionSettings {
         }
     }
 
-    pub(crate) fn request(&self, source: &Path, output: &OutputLocation) -> ConversionRequest {
+    pub(crate) fn request(
+        &self,
+        source: &Path,
+        output: &OutputLocation,
+        encoders: &ConversionEncoderAvailability,
+    ) -> ConversionRequest {
         ConversionRequest {
             source: source.to_path_buf(),
             target: self.target,
@@ -319,6 +340,8 @@ impl ConversionSettings {
             edits: self.edits,
             photo_metadata: self.photo_metadata,
             output: output.clone(),
+            tuning: self.tuning.clone(),
+            encoders: encoders.clone(),
         }
     }
 }
@@ -326,6 +349,7 @@ impl ConversionSettings {
 /// 校验通过后的整次转换：每类的源文件配上它的设置。只借用路径，视图每帧算也不复制。
 struct ConversionPlan<'a> {
     output: OutputLocation,
+    encoders: &'a ConversionEncoderAvailability,
     groups: Vec<(&'a [PathBuf], ConversionSettings)>,
 }
 
@@ -394,6 +418,7 @@ pub(crate) struct MediaSection<O> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SectionEdit<E> {
     MoreToggled,
+    Advanced(Knob, String),
     Quality(QualityChoice),
     TargetSize(String),
     TargetSizeUnit(SizeUnit),
@@ -412,6 +437,7 @@ impl<O: MediaOptions> MediaSection<O> {
     fn apply(&mut self, edit: SectionEdit<O::Edit>) {
         match edit {
             SectionEdit::MoreToggled => self.more_expanded = !self.more_expanded,
+            SectionEdit::Advanced(knob, value) => self.options.advanced_mut().set(knob, value),
             SectionEdit::Quality(choice) => self.options.quality_mut().select(choice),
             SectionEdit::TargetSize(text) => self.options.quality_mut().target_size_text = text,
             SectionEdit::TargetSizeUnit(unit) => self.options.quality_mut().target_size_unit = unit,
@@ -443,9 +469,19 @@ pub(crate) enum EncoderProbe {
     Probed(ConversionEncoderAvailability),
 }
 
+/// 对话框现在是哪一页。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConvertPage {
+    Main,
+    Advanced,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConvertEdit {
     Scene(ConvertScene),
+    Preset(PresetEdit),
+    Page(ConvertPage),
+    AdvancedReset,
     OutputDirectory(String),
     Image(SectionEdit<ImageEdit>),
     Video(SectionEdit<VideoEdit>),
@@ -460,11 +496,22 @@ pub(crate) struct ConvertState {
     /// 空 = 放在原文件旁边。
     pub(crate) output_directory_text: String,
     pub(crate) encoders: EncoderProbe,
+    pub(crate) page: ConvertPage,
+    /// 用户存的预设；改动由应用写回用户配置。
+    pub(crate) presets: Vec<ConvertPreset>,
+    pub(crate) preset_panel: PresetPanel,
+    /// 从第一个视频、第一个声音文件里读出来的：预览拼命令要用，进高级页才读。
+    pub(crate) video_facts: Option<MediaFacts>,
+    pub(crate) audio_facts: Option<MediaFacts>,
 }
 
 impl ConvertState {
     /// 一个能转的文件都没有时为 None。
-    pub(crate) fn new(sources: Vec<ConvertSource>, defaults: &ConvertDefaults) -> Option<Self> {
+    pub(crate) fn new(
+        sources: Vec<ConvertSource>,
+        defaults: &ConvertDefaults,
+        presets: &[ConvertPreset],
+    ) -> Option<Self> {
         let (mut images, mut videos, mut audios) = (Vec::new(), Vec::new(), Vec::new());
         for source in sources {
             let group = match source.kind {
@@ -480,6 +527,11 @@ impl ConvertState {
             audio: MediaSection::new(audios, &defaults.audio),
             output_directory_text: String::new(),
             encoders: EncoderProbe::Pending,
+            page: ConvertPage::Main,
+            presets: presets.to_vec(),
+            preset_panel: PresetPanel::Idle,
+            video_facts: None,
+            audio_facts: None,
         };
         (state.image.is_some() || state.video.is_some() || state.audio.is_some()).then_some(state)
     }
@@ -521,7 +573,13 @@ impl ConvertState {
 
     pub(crate) fn apply(&mut self, edit: ConvertEdit) {
         match edit {
-            ConvertEdit::Scene(scene) => self.apply_scene(scene),
+            ConvertEdit::Scene(scene) => {
+                self.preset_panel = PresetPanel::Idle;
+                self.apply_scene(scene);
+            }
+            ConvertEdit::Preset(edit) => self.apply_preset_edit(edit),
+            ConvertEdit::Page(page) => self.page = page,
+            ConvertEdit::AdvancedReset => self.reset_advanced(),
             ConvertEdit::OutputDirectory(text) => self.output_directory_text = text,
             ConvertEdit::Image(edit) => {
                 if let Some(section) = &mut self.image {
@@ -594,7 +652,11 @@ impl ConvertState {
         if let Some(section) = &self.audio {
             groups.push(section.plan(encoders)?);
         }
-        Ok(ConversionPlan { output, groups })
+        Ok(ConversionPlan {
+            output,
+            encoders,
+            groups,
+        })
     }
 
     /// 还不能提交的原因；能提交时为 None。
@@ -609,7 +671,7 @@ impl ConvertState {
             requests.extend(
                 sources
                     .iter()
-                    .map(|source| settings.request(source, &plan.output)),
+                    .map(|source| settings.request(source, &plan.output, plan.encoders)),
             );
         }
         Ok(requests)
@@ -663,5 +725,7 @@ fn target_size_bytes(text: &str, unit: SizeUnit) -> Result<u64, ConvertInputErro
         .ok_or(ConvertInputError::TargetSize)
 }
 
+#[cfg(test)]
+mod advanced_tests;
 #[cfg(test)]
 mod tests;

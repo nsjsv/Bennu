@@ -18,7 +18,6 @@ use crate::root_groups::RootGroupKeys;
 use crate::transfer_placeholders::{
     PlaceholderPlacement, TransferPlaceholder, TransferSortOptions,
 };
-use bennu_theme::list_rows::SelectionRunPosition;
 
 fn file_entry(path: &str, len: u64) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -77,13 +76,13 @@ fn browser_with_a_and_z() -> crate::app::FileBrowser {
 }
 
 fn layout() -> ListRowLayout {
-    let mut layout = ListRowLayout::new(0, 40.0, 0.0);
-    layout.add_segment(None, 0, 1.0);
+    let mut layout = ListRowLayout::new(0, 40.0);
+    layout.add_segment(None, 0);
     layout
 }
 
 fn header(rows: &mut ListRowLayout, title: &str) {
-    rows.push_group_header(title.to_owned(), title.to_owned(), 1);
+    rows.push_group_header(title.to_owned(), title.to_owned());
 }
 
 #[test]
@@ -118,31 +117,6 @@ fn group_header_height_enters_virtual_content_and_reveal_math() {
     );
 }
 
-#[test]
-fn selection_run_breaks_at_group_header_rows() {
-    let browser = browser_with_a_and_z();
-    let pane = browser.pane_view(BrowserPaneId::PRIMARY).unwrap();
-    let mut rows = layout();
-    rows.push_entry(0, 0, 0.0, None);
-    header(&mut rows, "A");
-    rows.push_entry(0, 1, 0.0, None);
-    let selected: crate::model::SelectedPaths = ["/d/a.txt", "/d/z.txt"]
-        .map(PathBuf::from)
-        .into_iter()
-        .collect();
-
-    // 组头行自身不是条目,不参与连排;两侧条目被它断开成独立单选连排。
-    assert_eq!(rows.selection_run_position(pane, 1, &selected), None);
-    assert_eq!(
-        rows.selection_run_position(pane, 0, &selected),
-        Some(SelectionRunPosition::Single)
-    );
-    assert_eq!(
-        rows.selection_run_position(pane, 2, &selected),
-        Some(SelectionRunPosition::Single)
-    );
-}
-
 /// 分组开关来自用户设置：按给定模式建一个浏览器。
 fn browser_with_grouping(mode: FileGroupingMode) -> crate::app::FileBrowser {
     let mut config = config::default_user_config();
@@ -163,39 +137,28 @@ fn grouping_applies_only_when_enabled() {
 }
 
 #[test]
-fn rail_entries_derive_from_row_stream_with_render_height_accumulation() {
-    // 索引定位与渲染高度累计同口径:组头顶点偏移 = 之前所有行高之和,
-    // 末组顶点 + 组头自身高 + 末行 = 内容总高。
+fn rail_entries_follow_the_group_headers() {
     let mut rows = layout();
     header(&mut rows, "A");
     rows.push_entry(0, 0, 0.0, None);
     header(&mut rows, "Z");
     rows.push_entry(0, 1, 0.0, None);
 
-    let rail = rows.rail_entries();
-    assert_eq!(rail.len(), 2);
-    assert_eq!(rail[0].index_label, "A");
-    assert_eq!(rail[0].top_offset, 0.0);
-    assert_eq!(rail[1].index_label, "Z");
-    assert_eq!(rail[1].top_offset, 32.0 + 40.0);
-    assert_eq!(
-        rail.last().unwrap().top_offset + 32.0 + 40.0,
-        rows.content_height()
-    );
-
-    // 门控:两组才显示索引栏。
-    assert!(crate::model::file_group_rail_visible(rail));
+    let labels: Vec<&str> = rows
+        .rail_entries()
+        .iter()
+        .map(|entry| entry.index_label.as_str())
+        .collect();
+    assert_eq!(labels, ["A", "Z"]);
 }
 
 #[test]
 fn rail_entries_stay_empty_without_group_header_rows() {
-    // 分组关闭(None)/展开子目录平铺时行流没有组头行,索引栏无数据,
-    // 渲染层按可见门控直接不挂叠层。
+    // 分组关闭、展开子目录平铺时行流没有组头行，索引栏没有内容。
     let mut rows = layout();
     rows.push_entry(0, 0, 0.0, None);
     rows.push_entry(0, 1, 0.0, None);
     assert!(rows.rail_entries().is_empty());
-    assert!(!crate::model::file_group_rail_visible(rows.rail_entries()));
 }
 
 const BY_NAME: TransferSortOptions = TransferSortOptions {

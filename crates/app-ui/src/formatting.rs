@@ -47,7 +47,7 @@ pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
         BrowserLocation::Search(search) => {
             if let Some(failure) = &search.window.failure {
                 failure.clone()
-            } else if search.window.is_loading {
+            } else if search.awaits_results() {
                 return EmptyLocation::Waiting(tr!("Searching..."));
             } else if search.run.active_query.is_none() {
                 tr!("Type to search")
@@ -70,8 +70,6 @@ pub(crate) fn date_in<Zone: TimeZone>(time: SystemTime, zone: &Zone) -> chrono::
     DateTime::<Utc>::from(time).with_timezone(zone).date_naive()
 }
 
-// 中间省略纯字符串算法已随测量文本 widget 一并下沉 bennu-theme 共享；
-// re-export 保持 crate 内引用路径不变。
 pub(crate) use bennu_theme::measured_text::format_middle_ellipsized_text;
 
 #[cfg(test)]

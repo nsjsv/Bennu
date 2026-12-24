@@ -14,8 +14,13 @@ use crate::picker_request::PickerKind;
 #[derive(Debug, Clone)]
 pub(crate) enum ClipboardOffer {
     Files(Vec<(PathBuf, FileKind)>),
-    Image { extension: String, bytes: Arc<[u8]> },
+    Image {
+        extension: String,
+        bytes: Arc<[u8]>,
+    },
     Nothing,
+    /// 读不了：为什么。
+    Unreadable(String),
 }
 
 impl PickerSession {
@@ -37,6 +42,10 @@ impl PickerSession {
             },
             ClipboardOffer::Nothing => {
                 self.sidebar.notice = Some(tr!("The clipboard has no image or files"));
+                SessionEffect::None
+            }
+            ClipboardOffer::Unreadable(problem) => {
+                self.sidebar.notice = Some(tr!("Could not read the clipboard: %1", problem));
                 SessionEffect::None
             }
         }

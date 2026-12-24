@@ -1,7 +1,7 @@
 //! 上下两条工具栏：按钮按下、「»」打开，以及画栏要问的状态（按钮能不能点、亮不亮，顶部此刻
 //! 排一行还是两行）。
 
-use iced::{Point, Rectangle, Task};
+use crate::task::Task;
 
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::segmented_buttons::SEGMENT_WIDTH;
@@ -11,13 +11,10 @@ use super::toolbar_file_drop::DroppedFilesCommand;
 use super::toolbar_icons::ToolbarGlyph;
 use super::transfer::TransferMessage;
 use super::FileBrowser;
-use crate::model::{
-    BrowserLocation, BrowserPaneLayout, BrowserViewMode, ContextMenuState, Message,
-    ToolbarMenuState, ToolbarOverflowMenuState,
-};
+use crate::model::{BrowserLocation, BrowserPaneLayout, BrowserViewMode, Message};
 use crate::operation_history::HistoryDirection;
 use crate::right_dock::DockPanel;
-use crate::shortcuts::{KeyPress, ShortcutAction, ShortcutTarget};
+use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::terminal_panel::TerminalPanelMessage;
 use crate::toolbar::{user_rows, RowItems, ToolbarBar, ToolbarItem};
 
@@ -26,33 +23,33 @@ pub(crate) const ACTION_ICON: IconSymbol = IconSymbol::Play;
 pub(crate) const TOOLBAR_ICON_SIZE: f32 = 16.0;
 /// 拖着选中统计、键盘状态进栏时留的空位：它们的宽度随内容变，取个看得出的宽度。
 const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
+/// 拖着搜索框进栏时的空位：搜索中更宽。
+/// 搜索框平时多宽；拿着焦点、筛选条开着时多宽。
+pub(crate) const SEARCH_INPUT_WIDTH: f32 = 140.0;
+pub(crate) const SEARCHING_INPUT_WIDTH: f32 = 320.0;
+/// 顶栏第一行、后面每一行，底部条每一行多高：窗格区从哪起、到哪止按它们算，画的也是它们。
+/// 第一行上下要给地址栏、搜索框的悬停圈留地方（各 7），后面的行只留焦点圈的（各 2）。
+pub(crate) const HEADER_HEIGHT: f32 = 54.0;
+pub(crate) const SECOND_ROW_HEIGHT: f32 = 44.0;
+pub(crate) const BOTTOM_ROW_HEIGHT: f32 = 30.0;
+const DIVIDER_LINE_HEIGHT: f32 = 1.0;
 
 #[derive(Debug, Clone)]
 pub(crate) enum ToolbarMessage {
     /// 工具栏上的按钮、「»」菜单里的一行按下：和按它的快捷键一样。
     Pressed(ShortcutTarget),
-    /// 「»」按下。`items` 是这条栏里这次收起的项（布局里的下标），`anchor` 是「»」的位置。
-    OverflowOpened {
-        bar: ToolbarBar,
-        items: Vec<usize>,
-        anchor: Rectangle,
-    },
-    /// 右键一条栏。
-    ContextMenuRequested {
-        position: Point,
-    },
     /// 右键菜单「自定义工具栏…」、设置里的入口。
     CustomizeRequested,
     /// 设置里换上的图片读完了；读不了是 `None`。
     PictureRead {
         path: std::path::PathBuf,
-        handle: Option<iced::widget::image::Handle>,
+        handle: Option<bennu_ui_types::image::Handle>,
     },
     /// 「选择图片…」选的图读完了：读得了才给这一项换上。
     ChosenPictureRead {
         item: ToolbarItem,
         path: std::path::PathBuf,
-        read: Result<iced::widget::image::Handle, String>,
+        read: Result<bennu_ui_types::image::Handle, String>,
     },
     /// 拖到按钮上的文件在后台查完了：查得到的路径和它是不是文件夹。
     DroppedFilesInspected {
@@ -82,12 +79,11 @@ pub(crate) struct ToolbarPress {
     pub(crate) icon: ToolbarGlyph,
     /// 悬停提示、「»」菜单里的名字。按钮上只画图标（用户 2026-12-07：名字太占地方）。
     pub(crate) name: String,
-    pub(crate) key: Option<KeyPress>,
     pub(crate) state: ToolbarButtonState,
     pub(crate) message: Message,
 }
 
-/// 顶部此刻的各项（布局里的带下标；临时展开的输入框不在布局里，下标是 `None`）和画成的行。
+/// 顶部此刻的各项（布局里的带下标；不在布局里的输入框下标是 `None`）和画成的行。
 pub(crate) struct TopToolbar {
     pub(crate) slots: Vec<(Option<usize>, ToolbarItem)>,
     pub(crate) rows: Vec<RowItems>,
@@ -96,23 +92,7 @@ pub(crate) struct TopToolbar {
 impl FileBrowser {
     pub(super) fn handle_toolbar_message(&mut self, message: ToolbarMessage) -> Task<Message> {
         match message {
-            ToolbarMessage::Pressed(target) => {
-                self.context_menu = None;
-                self.invoke_shortcut_target(target)
-            }
-            ToolbarMessage::OverflowOpened { bar, items, anchor } => {
-                self.context_menu = Some(ContextMenuState::ToolbarOverflow(
-                    ToolbarOverflowMenuState { bar, items, anchor },
-                ));
-                Task::none()
-            }
-            ToolbarMessage::ContextMenuRequested { position } => {
-                if self.toolbar_editing.is_none() {
-                    self.context_menu =
-                        Some(ContextMenuState::Toolbar(ToolbarMenuState { position }));
-                }
-                Task::none()
-            }
+            ToolbarMessage::Pressed(target) => self.invoke_shortcut_target(target),
             ToolbarMessage::CustomizeRequested => self.begin_toolbar_editing(),
             ToolbarMessage::PictureRead { path, handle } => {
                 self.accept_toolbar_picture(path, handle);
@@ -143,17 +123,23 @@ impl FileBrowser {
             .enumerate()
             .map(|(index, item)| (Some(index), item))
             .collect();
-        // 地址栏、搜索框不在任何一条栏里时，用到的那一刻接在顶部末尾。
+        // 地址栏、搜索框不在任何一条栏里时接在顶部末尾：地址栏用到的那一刻才有；搜索框的位置一直留着，没叫出来时不占
+        // 地方，拉开、收回才有得动。
         if !layout.contains(&ToolbarItem::AddressBar) && self.address_editing.is_some() {
             slots.push((None, ToolbarItem::AddressBar));
         }
-        if !layout.contains(&ToolbarItem::SearchBox)
-            && (self.active_search().is_some() || self.summoned_search_box)
-        {
+        if !layout.contains(&ToolbarItem::SearchBox) {
             slots.push((None, ToolbarItem::SearchBox));
         }
         let rows = self.toolbar_rows(ToolbarBar::Top);
         TopToolbar { slots, rows }
+    }
+
+    /// 搜索框露着：摆在栏里，或者临时叫出来、还没收。
+    pub(crate) fn search_box_is_out(&self) -> bool {
+        self.user_config.toolbars.contains(&ToolbarItem::SearchBox)
+            || self.summoned_search_box
+            || self.open_search().is_some()
     }
 
     /// 底部条此刻画成的行。
@@ -180,23 +166,25 @@ impl FileBrowser {
 
     /// 内容顶栏（工具栏）此刻的高度：窗格区起点、悬浮安全区、右侧停靠区都按它让出顶部。
     pub(crate) fn main_toolbar_height(&self) -> f32 {
-        crate::view::main_toolbar_height(self.top_toolbar().rows.len())
+        let second_rows = self.top_toolbar().rows.len().saturating_sub(1);
+        HEADER_HEIGHT + second_rows as f32 * SECOND_ROW_HEIGHT
     }
 
-    /// 排版之前就知道的宽度：按钮、搜索框。其余按种类处理，填 0。
-    fn toolbar_item_known_width(&self, item: &ToolbarItem) -> f32 {
-        match item {
-            ToolbarItem::Button(_)
-            | ToolbarItem::TerminalDrawer
-            | ToolbarItem::LocalSend
-            | ToolbarItem::LocalSendDevice(_) => SEGMENT_WIDTH,
-            ToolbarItem::SearchBox => crate::view::search_box_width(self),
-            ToolbarItem::AddressBar
-            | ToolbarItem::SelectionSummary
-            | ToolbarItem::KeyboardStatus
-            | ToolbarItem::Separator
-            | ToolbarItem::FlexibleSpace => 0.0,
-        }
+    /// 底部抽屉（底部条加终端）此刻的高度：右侧停靠区按它让出底部。
+    pub(crate) fn bottom_drawer_height(&self) -> f32 {
+        // 底部条一项都没有时不显示，编辑时空着也留出来好往里放。
+        let present = self
+            .user_config
+            .toolbars
+            .items(ToolbarBar::Bottom)
+            .iter()
+            .any(|item| self.toolbar_item_present(item));
+        let bar = if !present && self.toolbar_editing.is_none() {
+            0.0
+        } else {
+            DIVIDER_LINE_HEIGHT + self.bottom_toolbar_rows().len() as f32 * BOTTOM_ROW_HEIGHT
+        };
+        bar + crate::terminal_panel::view::terminal_panel_height(self)
     }
 
     /// 拖着一项进栏时给它留多宽的空位：按钮、输入框按它们的宽度，看不见的项按编辑时画的那一格。
@@ -205,8 +193,9 @@ impl FileBrowser {
             ToolbarItem::Button(_)
             | ToolbarItem::TerminalDrawer
             | ToolbarItem::LocalSend
-            | ToolbarItem::LocalSendDevice(_)
-            | ToolbarItem::SearchBox => self.toolbar_item_known_width(item),
+            | ToolbarItem::LocalSendDevice(_) => SEGMENT_WIDTH,
+            ToolbarItem::SearchBox if self.open_search().is_some() => SEARCHING_INPUT_WIDTH,
+            ToolbarItem::SearchBox => SEARCH_INPUT_WIDTH,
             ToolbarItem::AddressBar => crate::toolbar::ADDRESS_BAR_MIN_WIDTH,
             ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => TEXT_ITEM_DRAG_WIDTH,
             ToolbarItem::Separator => crate::toolbar::EDITING_SEPARATOR_WIDTH,
@@ -224,24 +213,15 @@ impl FileBrowser {
                 || (IconSymbol::Monitor, tr!("LocalSend")),
                 |favorite| {
                     (
-                        crate::view::device_icon(favorite.device_type.as_deref()),
+                        crate::app::transfer::device_icon(favorite.device_type.as_deref()),
                         favorite.alias.clone(),
                     )
                 },
             )
     }
 
-    /// 能按的项此刻的样子；别的项是 `None`。拖着文件停在上面时亮起：松手就对这些文件做它的
-    /// 事——不管平时这会儿能不能按。
+    /// 能按的项此刻的样子；别的项是 `None`。
     pub(crate) fn toolbar_press(&self, item: &ToolbarItem) -> Option<ToolbarPress> {
-        let mut press = self.toolbar_press_at_rest(item)?;
-        if self.toolbar_item_is_drop_hovered(item) {
-            press.state = ToolbarButtonState::Lit;
-        }
-        Some(press)
-    }
-
-    fn toolbar_press_at_rest(&self, item: &ToolbarItem) -> Option<ToolbarPress> {
         match item {
             ToolbarItem::Button(target) => Some(ToolbarPress {
                 icon: self.toolbar_glyph(
@@ -252,7 +232,6 @@ impl FileBrowser {
                     },
                 ),
                 name: self.shortcut_target_label(target),
-                key: self.keymap().keys(target.clone()).first().copied(),
                 state: self.toolbar_button_state(target),
                 message: Message::Toolbar(ToolbarMessage::Pressed(target.clone())),
             }),
@@ -260,7 +239,6 @@ impl FileBrowser {
             ToolbarItem::TerminalDrawer => Some(ToolbarPress {
                 icon: ToolbarGlyph::Symbol(IconSymbol::Terminal),
                 name: tr!("Show or Hide Terminal"),
-                key: None,
                 state: if self.terminal_panel.is_expanded() {
                     ToolbarButtonState::Lit
                 } else {
@@ -271,7 +249,6 @@ impl FileBrowser {
             ToolbarItem::LocalSend => Some(ToolbarPress {
                 icon: ToolbarGlyph::Symbol(IconSymbol::Send),
                 name: tr!("LocalSend"),
-                key: None,
                 state: ToolbarButtonState::Ready,
                 message: Message::Transfer(TransferMessage::LocalSendWindowRequested),
             }),
@@ -281,7 +258,6 @@ impl FileBrowser {
                 Some(ToolbarPress {
                     icon: self.toolbar_glyph(item, icon),
                     name,
-                    key: None,
                     state: ToolbarButtonState::Ready,
                     message: Message::Transfer(TransferMessage::LocalSendWindowRequested),
                 })
@@ -371,7 +347,7 @@ impl FileBrowser {
             A::Redo => self.operation_history.has_entries(HistoryDirection::Redo),
             A::RestoreClosedTab => !self.closed_tabs.is_empty(),
             A::NextTab | A::PreviousTab | A::MoveTabLeft | A::MoveTabRight => {
-                self.open_tab_count() > 1
+                self.pane().tabs.len() > 1
             }
             A::FocusOtherPane => self.other_pane_id().is_some(),
             A::CopyToOtherPane | A::MoveToOtherPane => {

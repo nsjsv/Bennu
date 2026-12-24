@@ -1,11 +1,8 @@
 //! 搜索：输入停下才搜、旧的不算，清空 / 后退回到原文件夹，结果里能确认。
 
 use super::*;
-use bennu_theme::list_rows::LIST_SNIPPET_LINE_HEIGHT;
 
-use crate::picker_session::expansion::{LIST_HEADER_HEIGHT, LIST_ROW_HEIGHT};
 use crate::picker_session::picker_location::SearchSpec;
-use crate::picker_session::search::SearchMatch;
 
 fn searching(session: &mut PickerSession, text: &str) -> SessionEffect {
     let SessionEffect::StabilizeSearchInput { generation } =
@@ -116,63 +113,6 @@ fn a_search_result_confirms_with_its_real_path_and_sorts_back_to_relevance() {
         panic!("the result is returned");
     };
     assert_eq!(payload.paths, vec![found[0].clone()]);
-}
-
-#[test]
-#[allow(clippy::single_range_in_vec_init)]
-fn a_content_match_shows_its_snippet_under_the_name_in_a_taller_row() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    let root = session.current_directory().unwrap().to_path_buf();
-    searching(&mut session, "invoice");
-    let searched = session.location().clone();
-    let notes = root.join("notes.txt");
-    let invoice = root.join("invoice.pdf");
-    let SessionMessage::ScanReady(mut result) =
-        results(searched, &[notes.clone(), invoice.clone()])
-    else {
-        unreachable!();
-    };
-    let Ok(scan) = &mut result.outcome else {
-        unreachable!();
-    };
-    let in_content = SearchMatch {
-        snippet: Some("pay the invoice by Friday".to_owned()),
-        snippet_highlights: vec![8..15],
-        ..SearchMatch::default()
-    };
-    let in_name = SearchMatch {
-        name_highlights: vec![0..7],
-        ..SearchMatch::default()
-    };
-    scan.search_matches
-        .insert(notes.clone(), in_content.clone());
-    scan.search_matches.insert(invoice.clone(), in_name);
-    session.update(SessionMessage::ScanReady(result));
-    assert_eq!(session.view_mode(), PickerViewMode::List);
-    assert_eq!(session.search_match(&notes), Some(&in_content));
-
-    // 有摘要的那行多一行摘要，后面的行跟着往下挪：键盘揭示、框选、只排看得见的行都按它算。
-    let snippet_row = LIST_ROW_HEIGHT + LIST_SNIPPET_LINE_HEIGHT;
-    assert_eq!(session.row_path(0), notes);
-    assert_eq!(session.list_row_height(0), snippet_row);
-    assert_eq!(session.list_row_height(1), LIST_ROW_HEIGHT);
-    assert_eq!(
-        session.cursor_row_span(1),
-        (LIST_HEADER_HEIGHT + snippet_row, LIST_ROW_HEIGHT)
-    );
-    assert_eq!(
-        session.list_rows_between(snippet_row, snippet_row + 1.0),
-        1..2
-    );
-
-    // 离开搜索：没有要标的字，行高回到一样。
-    session.update(SessionMessage::NavigateBack);
-    assert_eq!(session.search_match(&notes), None);
-    session.update(results(PickerLocation::Directory(root), &[notes]));
-    assert_eq!(session.list_row_height(0), LIST_ROW_HEIGHT);
 }
 
 /// 侧栏标签树：有下层的收着，箭头展开、收起；下层的一行点开是它这一支、哪种颜色都算。

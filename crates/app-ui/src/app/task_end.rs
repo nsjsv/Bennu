@@ -2,11 +2,14 @@
 //! 交给任务的主人：撤销重放的交给重放（它可能接着放下一项），动作里的交给那次运行
 //! （它可能接着做下一步），其余的是用户直接做的，记成普通历史。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::Message;
 use crate::operation_history::{HistoryDirection, TaskEnd};
+use file_operations::{
+    FileOperationCompletion, FileOperationOutcome, FileOperationTerminalStatus, QueuedFileOperation,
+};
 
 /// 一个队列任务是谁放进来的。只有用户直接做的才有完成后的界面收尾（进入重命名、选中副本、
 /// 弹各自的完成通知）；重放和动作的任务由它们自己收尾。
@@ -28,7 +31,47 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn accept_task_end(&mut self, task_id: u64, end: TaskEnd<'_>) -> Task<Message> {
+    /// 动作里的各步不发自己的通知，整个动作结束时由动作发。要在 [`Self::accept_finished_task`] 之前问：之后动作
+    /// 就不再等这个任务了，认不出是它的。
+    pub(super) fn finished_task_notification(
+        &self,
+        task_id: u64,
+        operation: &QueuedFileOperation,
+        terminal_status: FileOperationTerminalStatus,
+        completion: &FileOperationCompletion,
+    ) -> Task<Message> {
+        match self.task_owner(task_id) {
+            TaskOwner::Action => Task::none(),
+            TaskOwner::User | TaskOwner::HistoryReplay => {
+                self.file_operation_notification_command(operation, terminal_status, completion)
+            }
+        }
+    }
+
+    pub(super) fn accept_finished_task(
+        &mut self,
+        task_id: u64,
+        completion: &FileOperationCompletion,
+    ) -> Task<Message> {
+        let rejection;
+        let end = match completion {
+            FileOperationCompletion::Succeeded(outcome) => TaskEnd::Completed(outcome),
+            FileOperationCompletion::Canceled(partial) => TaskEnd::Canceled(partial),
+            FileOperationCompletion::Failed {
+                error,
+                partial_outcome,
+            } => TaskEnd::Failed {
+                partial: partial_outcome,
+                error,
+            },
+            FileOperationCompletion::RenameRejected { reason, .. } => {
+                rejection = reason.message(self.active_language());
+                TaskEnd::Failed {
+                    partial: &FileOperationOutcome::NoHistory,
+                    error: &rejection,
+                }
+            }
+        };
         match self.task_owner(task_id) {
             TaskOwner::User => {
                 self.operation_history.record(end);
@@ -64,7 +107,6 @@ impl FileBrowser {
     }
 
     fn replay_history(&mut self, direction: HistoryDirection) -> Task<Message> {
-        self.context_menu = None;
         let queue = &mut self.operation_queue;
         self.operation_history
             .request(direction, &mut |operation| queue.enqueue(operation));

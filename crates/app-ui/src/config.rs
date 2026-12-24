@@ -47,9 +47,10 @@ pub(crate) use stored_preferences::{
     StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts, StoredDockGroup,
     StoredFavoriteTransferDevice, StoredInfoPanel, StoredLastSearchScope, StoredListViewColumn,
     StoredRightDock, StoredShortcutOverride, StoredToolbarIcon, StoredToolbarIconSource,
-    StoredToolbars, StoredUserPreferences, StoredWindowControlPlacement,
-    COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN, COLUMN_WIDTH_ADJUST_MODE_UNIFORM,
-    LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING, LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
+    StoredToolbars, StoredUserPreferences, StoredVerifiedTransferDevice,
+    StoredWindowControlPlacement, COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN,
+    COLUMN_WIDTH_ADJUST_MODE_UNIFORM, LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING,
+    LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
 };
 mod user_config_loading;
 pub(crate) use user_config_loading::{
@@ -142,13 +143,6 @@ impl UserConfig {
     pub(crate) fn icons_icon_edge(&self) -> u32 {
         self.icons_view_density.icon_grid_size()
     }
-
-    /// 窗口根部的指针政策只从这里读设置。
-    pub(crate) fn control_pointer(&self) -> bennu_theme::control_pointer::ControlPointer {
-        bennu_theme::control_pointer::ControlPointer::from_hand_setting(
-            self.hand_pointer_on_controls,
-        )
-    }
 }
 
 // 纯搬移：UiLanguage 枚举本体已下沉 bennu-localization（翻译表按它
@@ -210,12 +204,6 @@ impl RenderingGpuPreference {
         match self {
             Self::DisplayGpu => "display",
             Self::HighPerformanceGpu => "gpu",
-        }
-    }
-
-    pub(crate) fn iced_backend_candidates(self) -> &'static str {
-        match self {
-            Self::DisplayGpu | Self::HighPerformanceGpu => "wgpu,tiny-skia",
         }
     }
 
@@ -333,7 +321,7 @@ pub(crate) struct UserConfig {
     pub(crate) sidebar_width: f32,
     pub(crate) right_dock: crate::right_dock::RightDockLayout,
     pub(crate) info_panel: crate::info_panel::InfoPanelPreferences,
-    /// 文件夹树在主目录里时从主目录开始（照 Dolphin）；关掉总从 `/` 开始。
+    /// 文件夹树在主目录里时从主目录开始；关掉总从 `/` 开始。
     pub(crate) folder_tree_limit_to_home: bool,
     /// 停靠区的信息、预览面板跟着指针停稳的条目；关掉（默认）时只跟选中项。
     pub(crate) dock_shows_hovered_item: bool,
@@ -359,6 +347,10 @@ pub(crate) struct UserConfig {
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     /// 智能文件夹：存下的 `f:` 写法，侧栏里点开就是这样一次搜索。
     pub(crate) smart_folders: Vec<String>,
+    /// 侧栏里各组、组里各项的先后：拖着换过的才记。
+    pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
+    /// 侧栏 LocalSend 下面的设备收起来了。
+    pub(crate) sidebar_local_send_folded: bool,
     /// 最近一次搜索的范围记忆；打开下一个搜索工作区时恢复为默认档。
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
@@ -371,6 +363,7 @@ pub(crate) struct UserConfig {
     pub(crate) visible_column_count: usize,
     pub(crate) window_controls: crate::model::WindowControlsConfig,
     pub(crate) sidebar_style: bennu_theme::window_controls::SidebarStyle,
+    pub(crate) window_transparency: bennu_theme::window_controls::WindowTransparency,
     /// F9 隐藏后为 false；隐藏不改 `sidebar_width`，再显示时还是原来的宽度。
     pub(crate) sidebar_visible: bool,
     pub(crate) columns_view_density: ViewDensityLevel,
@@ -398,6 +391,7 @@ pub(crate) struct UserConfig {
     pub(crate) transfer_device_alias: Option<String>,
     /// 收藏的 LocalSend 设备:发来的文件自动接收,发送时一直在列表里。
     pub(crate) transfer_favorite_devices: Vec<FavoriteTransferDevice>,
+    pub(crate) transfer_verified_devices: Vec<crate::app::transfer::VerifiedTransferDevice>,
     /// 接收文件开关;关掉后不监听接收端口、不在网络上露面,发现与直推照常。
     pub(crate) transfer_receive_enabled: bool,
     /// 发现与接收共用的 LocalSend 端口;只存 `transfer_port_from` 认可的值。
@@ -407,6 +401,8 @@ pub(crate) struct UserConfig {
     pub(crate) transfer_receive_pin: Option<String>,
     /// 转换对话框每类媒体上次提交的选项。
     pub(crate) convert_defaults: crate::model::ConvertDefaults,
+    /// 转换对话框里用户存的预设。
+    pub(crate) convert_presets: Vec<crate::model::ConvertPreset>,
 }
 
 /// 谁发来的文件不用确认就收;默认收藏自动收(合并收藏前"信任设备自动收"的行为)。
@@ -466,6 +462,8 @@ pub(crate) struct FavoriteTransferDevice {
     /// 对方自报的设备类型(mobile/desktop/…):不在线时也要按它选图标;还没见过时 None。
     pub(crate) device_type: Option<String>,
     pub(crate) added_at: String,
+    /// 侧栏 LocalSend 下面不列它；LocalSend 窗口、工具栏里照样有。
+    pub(crate) hidden_in_sidebar: bool,
 }
 
 pub(crate) fn default_state_database_path() -> PathBuf {
@@ -502,6 +500,8 @@ pub(crate) fn default_user_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
+        sidebar_order: Default::default(),
+        sidebar_local_send_folded: false,
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -511,6 +511,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
         window_controls: crate::model::WindowControlsConfig::default(),
         sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
+        window_transparency: bennu_theme::window_controls::WindowTransparency::default(),
         sidebar_visible: true,
         columns_view_density: ViewDensityLevel::DEFAULT,
         list_view_density: ViewDensityLevel::DEFAULT,
@@ -532,11 +533,13 @@ pub(crate) fn default_user_config() -> UserConfig {
         transfer_download_dir: None,
         transfer_device_alias: None,
         transfer_favorite_devices: Vec::new(),
+        transfer_verified_devices: Vec::new(),
         transfer_receive_enabled: true,
         transfer_port: local_send::DEFAULT_PORT,
         transfer_accept_mode: TransferAcceptMode::AcceptFavorites,
         transfer_receive_pin: None,
         convert_defaults: crate::model::ConvertDefaults::default(),
+        convert_presets: Vec::new(),
     }
 }
 
@@ -571,6 +574,8 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
+        sidebar_order: Default::default(),
+        sidebar_local_send_folded: false,
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -580,6 +585,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
         window_controls: crate::model::WindowControlsConfig::default(),
         sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
+        window_transparency: bennu_theme::window_controls::WindowTransparency::default(),
         sidebar_visible: true,
         columns_view_density: ViewDensityLevel::DEFAULT,
         list_view_density: ViewDensityLevel::DEFAULT,
@@ -601,11 +607,13 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         transfer_download_dir: None,
         transfer_device_alias: None,
         transfer_favorite_devices: Vec::new(),
+        transfer_verified_devices: Vec::new(),
         transfer_receive_enabled: true,
         transfer_port: local_send::DEFAULT_PORT,
         transfer_accept_mode: TransferAcceptMode::AcceptFavorites,
         transfer_receive_pin: None,
         convert_defaults: crate::model::ConvertDefaults::default(),
+        convert_presets: Vec::new(),
     }
 }
 

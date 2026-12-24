@@ -19,8 +19,8 @@ pub(crate) struct BrowserSessionSnapshot {
     pub(crate) layout: BrowserPaneLayout,
 }
 
-/// 启动时读到的上次会话。没存过与存了读不懂要分开：前者提示一句，后者照
-/// GNOME 的做法只记日志、安静地打开主目录，下次保存会话时覆盖。
+/// 启动时读到的上次会话。没存过与存了读不懂要分开：前者提示一句，后者
+/// 只记日志、安静地打开主目录，下次保存会话时覆盖。
 #[derive(Debug, Clone)]
 pub(crate) enum SavedBrowserSession {
     Missing,
@@ -439,11 +439,7 @@ fn restored_expanded_directory() -> ExpandedDirectory {
         entries: Default::default(),
         listing_source: None,
         status: ExpandedDirectoryStatus::Loading,
-        is_expanded: true,
-        is_collapsing: false,
-        animation_progress: 1.0,
         load_generation: 0,
-        load_context: None,
         load_cancel: None,
         directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
             field: file_core::SortField::Name,

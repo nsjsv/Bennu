@@ -190,7 +190,6 @@ fn unread_clear_and_the_indicator_cover_localsend_rows() {
     ));
     assert_eq!(browser.transfer_tasks.unread_count(), 2);
     assert_eq!(browser.transfer_tasks.active_fraction(), Some(0.25));
-    assert!(!browser.transfer_tasks.has_indeterminate());
 
     // 打开面板 = 都看过了。
     drop(browser.update(crate::model::Message::FileOperationIndicatorPressed));
@@ -204,24 +203,25 @@ fn unread_clear_and_the_indicator_cover_localsend_rows() {
 }
 
 #[test]
-fn waiting_for_acceptance_animates_the_indicator() {
+fn waiting_for_acceptance_reports_no_fraction() {
     let mut browser = browser();
     start_sending(&mut browser, "phone");
 
     assert!(browser.transfer_tasks.has_active());
     assert_eq!(browser.transfer_tasks.active_fraction(), None);
-    assert!(browser.transfer_tasks.has_indeterminate());
 }
 
 #[test]
 fn a_withdrawn_request_closes_its_confirmation() {
     let mut browser = browser();
-    browser.incoming_transfer = Some(IncomingTransferConfirmation {
-        device: sample_device("phone"),
-        session_id: "s".to_owned(),
-        files: Vec::new(),
-        add_to_favorites: false,
-    });
+    browser
+        .incoming_transfers
+        .push_back(IncomingTransferConfirmation::new(
+            sample_device("phone"),
+            "s".to_owned(),
+            Vec::new(),
+            None,
+        ));
 
     event(
         &mut browser,
@@ -229,14 +229,14 @@ fn a_withdrawn_request_closes_its_confirmation() {
             session_id: "other".to_owned(),
         },
     );
-    assert!(browser.incoming_transfer.is_some());
+    assert_eq!(browser.incoming_transfers.len(), 1);
     event(
         &mut browser,
         ServiceEvent::RequestRejected {
             session_id: "s".to_owned(),
         },
     );
-    assert!(browser.incoming_transfer.is_none());
+    assert!(browser.incoming_transfers.is_empty());
 }
 
 #[test]

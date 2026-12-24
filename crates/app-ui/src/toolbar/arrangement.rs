@@ -3,19 +3,10 @@
 //! 2026-12-07：「如果是两排的话就不要换行了」；工具栏窄了缩输入框、收「»」，不折行）。
 //! 高度要给窗格区起点、悬浮安全区、右侧停靠区共用，所以由状态推出来，不等排版。
 
-use bennu_theme::segmented_buttons::{SEGMENT_TRACK_INSET, SEGMENT_WIDTH};
 
 use std::ops::Range;
 
-use super::strip_arrange::{SlotKind, StripMetrics};
-use super::{ToolbarItem, ToolbarRow};
-
-/// 顶部的尺寸约定：分段按钮组之间、和别的控件之间都空 8（和自定义之前的那一行一样）。
-pub(crate) const TOP_METRICS: StripMetrics = StripMetrics {
-    cluster_spacing: 8.0,
-    run_inset: SEGMENT_TRACK_INSET,
-    overflow_width: SEGMENT_WIDTH,
-};
+use super::ToolbarRow;
 
 /// 地址栏最窄多宽：再窄路径就只剩一两段。
 pub(crate) const ADDRESS_BAR_MIN_WIDTH: f32 = 200.0;
@@ -69,33 +60,6 @@ pub(crate) fn user_rows(second_row: Option<usize>) -> Vec<RowItems> {
             },
         ],
         None => vec![RowItems::All],
-    }
-}
-
-pub(crate) fn slot_kind(item: &ToolbarItem) -> SlotKind {
-    match item {
-        ToolbarItem::Button(_)
-        | ToolbarItem::TerminalDrawer
-        | ToolbarItem::LocalSend
-        | ToolbarItem::LocalSendDevice(_) => SlotKind::Button,
-        ToolbarItem::AddressBar => SlotKind::Field {
-            min: ADDRESS_BAR_MIN_WIDTH,
-        },
-        ToolbarItem::SearchBox => SlotKind::Fixed,
-        ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => SlotKind::Text,
-        ToolbarItem::Separator => SlotKind::Break,
-        ToolbarItem::FlexibleSpace => SlotKind::Flex { min: 0.0 },
-    }
-}
-
-/// 编辑时分隔和弹性空白平时看不见，要画成看得见、抓得住的一格；其余和平时一样。
-pub(crate) fn editing_slot_kind(item: &ToolbarItem) -> SlotKind {
-    match item {
-        ToolbarItem::Separator => SlotKind::Fixed,
-        ToolbarItem::FlexibleSpace => SlotKind::Flex {
-            min: EDITING_FLEXIBLE_SPACE_MIN_WIDTH,
-        },
-        other => slot_kind(other),
     }
 }
 

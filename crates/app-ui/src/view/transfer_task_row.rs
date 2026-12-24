@@ -1,72 +1,42 @@
 //! 任务面板里 LocalSend 收发的一行：与文件任务同一种卡片，标题和小图标按钮（取消、清除）一行、
 //! 进度条、「状态 · 已传 / 总量 · 速度 · 第几个」，结束后列出没成的文件。
 
-use iced::widget::{column, container, row, Svg};
-use iced::{Alignment, Element, Length};
 
 use crate::app::transfer::{
-    DirectSendFailure, DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind,
-    TransferMessage, TransferTask, TransferTasks,
+    DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind, TransferMessage,
+    TransferTask,
 };
-use crate::appearance::{error_notification_style, path_suggestion_item_style};
 use crate::formatting::{format_file_size, format_middle_ellipsized_text};
 use crate::model::Message;
-use crate::operation_queue_view::task_icon_button;
-use bennu_preview::operation_progress::active_indeterminate_track_handle;
-use bennu_preview::panel_text::readable_text;
-use bennu_theme::controls::progress_bar;
+use crate::operation_queue_view::{TaskControl};
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::typography::CAPTION_SIZE;
 
 const TITLE_ITEM_MAX_CHARS: usize = 24;
 const FAILURE_MAX_CHARS: usize = 80;
 /// 失败的文件最多列几行：多了只说还有几个。
 const FAILURES_SHOWN: usize = 5;
 
-pub(crate) fn transfer_task_row<'a>(
-    tasks: &TransferTasks,
-    task: &'a TransferTask,
-    animation_frame: u8,
-) -> Element<'a, Message> {
-    let fraction = tasks.fraction(task);
+/// 一行里的字：标题、进度条下面那一行（状态和进度）、没成的文件。
+pub(crate) struct TransferLines {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) failures: Vec<String>,
+}
+
+pub(crate) fn transfer_lines(task: &TransferTask, fraction: Option<f32>) -> TransferLines {
     let (title, status, detail, failures) = match &task.kind {
         TransferKind::Send(send) => send_lines(send, fraction),
         TransferKind::Receive(receive) => receive_lines(receive),
     };
-    let header = row![readable_text(title).width(Length::Fill), controls(task)]
-        .spacing(4)
-        .align_y(Alignment::Center);
-    let mut body = column![header].spacing(4).width(Length::Fill);
-    if !task.is_terminal() {
-        let progress: Element<'_, Message> = match fraction {
-            Some(fraction) => progress_bar(0.0..=1.0, fraction)
-                .girth(Length::Fixed(3.0))
-                .into(),
-            None => Svg::new(active_indeterminate_track_handle(animation_frame))
-                .width(Length::Fill)
-                .height(Length::Fixed(4.0))
-                .into(),
-        };
-        body = body.push(progress);
-    }
     // 和文件任务一样，状态和进度在进度条下面同一行。
     let detail = match detail {
         Some(detail) => format!("{status} · {detail}"),
         None => status,
     };
-    body = body.push(readable_text(detail).size(CAPTION_SIZE).width(Length::Fill));
-    for failure in failures {
-        body = body.push(
-            readable_text(failure)
-                .size(CAPTION_SIZE)
-                .width(Length::Fill),
-        );
-    }
-    let item = container(body).padding([6, 8]).width(Length::Fill);
-    if task.is_failed() {
-        item.style(error_notification_style).into()
-    } else {
-        item.style(path_suggestion_item_style).into()
+    TransferLines {
+        title,
+        detail,
+        failures,
     }
 }
 
@@ -118,12 +88,11 @@ fn send_lines(send: &DirectSendState, fraction: Option<f32>) -> Lines {
         ),
         DirectSendPhase::Canceling => (tr!("Canceling"), None, Vec::new()),
         DirectSendPhase::Canceled => (tr!("Canceled"), None, Vec::new()),
+        DirectSendPhase::Finished { sent, failed, .. } if failed.is_empty() => {
+            (tr!("Completed"), Some(tr!("%1 sent", sent)), Vec::new())
+        }
         DirectSendPhase::Finished { sent, failed, .. } => (
-            if failed.is_empty() {
-                tr!("Completed")
-            } else {
-                tr!("Failed")
-            },
+            tr!("Failed"),
             Some(tr!("%1 sent, %2 failed", sent, failed.len())),
             failure_lines(
                 failed
@@ -131,20 +100,7 @@ fn send_lines(send: &DirectSendState, fraction: Option<f32>) -> Lines {
                     .map(|failure| (failure.file_name.as_str(), failure.reason.as_str())),
             ),
         ),
-        DirectSendPhase::Failed(failure) => (
-            tr!("Failed"),
-            Some(match failure {
-                DirectSendFailure::Declined => tr!("The device declined."),
-                DirectSendFailure::TooManyPinAttempts => tr!(
-                    "Too many wrong PINs. The device no longer accepts files from this computer for now."
-                ),
-                DirectSendFailure::NothingToSend => {
-                    tr!("Nothing to send. Empty folders cannot be sent.")
-                }
-                DirectSendFailure::Other(reason) => reason.clone(),
-            }),
-            Vec::new(),
-        ),
+        DirectSendPhase::Failed(failure) => (tr!("Failed"), Some(failure.message()), Vec::new()),
     };
     (title, status, detail, failures)
 }
@@ -186,12 +142,11 @@ fn receive_lines(receive: &ReceiveTask) -> Lines {
             Some(tr!("%1 file(s) kept", saved)),
             Vec::new(),
         ),
+        ReceivePhase::Finished { saved, failed } if failed.is_empty() => {
+            (tr!("Completed"), Some(tr!("%1 received", saved)), Vec::new())
+        }
         ReceivePhase::Finished { saved, failed } => (
-            if failed.is_empty() {
-                tr!("Completed")
-            } else {
-                tr!("Failed")
-            },
+            tr!("Failed"),
             Some(tr!("%1 received, %2 failed", saved, failed.len())),
             failure_lines(
                 failed
@@ -230,8 +185,9 @@ fn failure_lines<'a>(failures: impl ExactSizeIterator<Item = (&'a str, &'a str)>
     lines
 }
 
-fn controls(task: &TransferTask) -> Element<'static, Message> {
-    let mut controls = row![].spacing(2).align_y(Alignment::Center);
+/// 取消（在收发时）、清除（结束后）。
+pub(crate) fn transfer_controls(task: &TransferTask) -> Vec<TaskControl> {
+    let mut controls = Vec::new();
     let can_cancel = match &task.kind {
         TransferKind::Send(send) => matches!(
             send.phase,
@@ -240,18 +196,18 @@ fn controls(task: &TransferTask) -> Element<'static, Message> {
         TransferKind::Receive(receive) => receive.phase == ReceivePhase::Receiving,
     };
     if can_cancel {
-        controls = controls.push(task_icon_button(
-            IconSymbol::Close,
-            tr!("Cancel"),
-            Message::Transfer(TransferMessage::TaskCancelRequested(task.id)),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::Close,
+            label: tr!("Cancel"),
+            message: Message::Transfer(TransferMessage::TaskCancelRequested(task.id)),
+        });
     }
     if task.is_terminal() {
-        controls = controls.push(task_icon_button(
-            IconSymbol::Close,
-            tr!("Clear"),
-            Message::Transfer(TransferMessage::TaskClearRequested(task.id)),
-        ));
+        controls.push(TaskControl {
+            icon: IconSymbol::Close,
+            label: tr!("Clear"),
+            message: Message::Transfer(TransferMessage::TaskClearRequested(task.id)),
+        });
     }
-    controls.into()
+    controls
 }

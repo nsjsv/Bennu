@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::PreviewAcceptance;
 use super::PreviewLoadSurface;
@@ -20,7 +20,7 @@ impl super::PreviewEngine {
             self.animated_image_preview_generation.wrapping_add(1);
     }
 
-    pub fn next_animated_image_preview_generation(&mut self) -> u64 {
+    pub(crate) fn next_animated_image_preview_generation(&mut self) -> u64 {
         self.invalidate_animated_image_preview();
         self.animated_image_preview_generation
     }
@@ -105,7 +105,7 @@ impl super::PreviewEngine {
         })
     }
 
-    pub fn accept_animated_image_frame(
+    pub(crate) fn accept_animated_image_frame(
         &mut self,
         frame: AnimatedImageFrame,
     ) -> Task<PreviewMessage> {
@@ -122,7 +122,7 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn accept_animated_image_preview_finished(
+    pub(crate) fn accept_animated_image_preview_finished(
         &mut self,
         path: PathBuf,
         generation: u64,
@@ -140,7 +140,7 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn accept_animated_image_preview_error(
+    pub(crate) fn accept_animated_image_preview_error(
         &mut self,
         path: PathBuf,
         generation: u64,
@@ -162,7 +162,7 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn seek_animated_image_preview(&mut self, position_seconds: f32) -> Task<PreviewMessage> {
+    pub(crate) fn seek_animated_image_preview(&mut self, position_seconds: f32) -> Task<PreviewMessage> {
         let Some(PreviewState::Ready(PreviewContent::AnimatedImage(preview))) =
             self.preview.as_mut()
         else {
@@ -177,7 +177,7 @@ impl super::PreviewEngine {
         Task::none()
     }
 
-    pub fn commit_animated_image_preview_seek(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn commit_animated_image_preview_seek(&mut self) -> Task<PreviewMessage> {
         if !matches!(
             self.preview,
             Some(PreviewState::Ready(PreviewContent::AnimatedImage(_)))

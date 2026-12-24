@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::os::unix::ffi::OsStrExt;
 
 /// 补全建议最多几条：浮层不超出屏幕。
-pub const PATH_SUGGESTION_LIMIT: usize = 6;
+pub(crate) const PATH_SUGGESTION_LIMIT: usize = 6;
 
 /// 停笔这么久才去读目录给建议，边打边读白费。
 pub const PATH_SUGGESTION_INPUT_STABILIZATION_DELAY: Duration = Duration::from_millis(120);

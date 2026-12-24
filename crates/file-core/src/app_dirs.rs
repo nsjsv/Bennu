@@ -1,5 +1,4 @@
-//! 主目录、用户数据/配置/缓存目录和本应用目录的唯一取法，照 GLib 的
-//! `g_get_home_dir`、`g_get_user_data_dir` 等。主程序、文件选择器、搜索服务、预览缓存、
+//! 主目录、用户数据/配置/缓存目录和本应用目录的唯一取法。主程序、文件选择器、搜索服务、预览缓存、
 //! 缩略图和回收站都从这里取。目录总有值：写不进去时由各功能照常报错，
 //! 不退到当前目录或空路径。
 
@@ -8,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::data_dir_migration::DATA_DIR_NAME;
 
-/// 同 GLib：`$HOME`，否则系统账户里的主目录；都没有时用 `/` 并记警告。
+/// `$HOME`，否则系统账户里的主目录；都没有时用 `/` 并记警告。
 pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| {
         tracing::warn!(

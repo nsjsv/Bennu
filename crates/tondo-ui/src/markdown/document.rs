@@ -1,0 +1,412 @@
+//! 解析好的 Markdown：应用在后台解析一次，留着给 [`super::markdown`] 画，不再每帧重新解析。编辑器改一处以后只重新
+//! 解析改到的那一小段（[`Document::edit`]）。
+//!
+//! 行内格式（粗体、斜体、代码、删除线、链接）按样式段记下，每一截渲染出来的字记着它在原文里的位置；表格保留列对齐
+//! 与每个单元格；围栏代码块按标注的语言高亮。每一块记着它占原文的哪几行。能搜的文字按「单元」排好：一段正文、一个
+//! 代码块、一个表格单元格各是一个单元，搜索只在单元内匹配，不匹配 Markdown 标记符号。
+
+use std::ops::Range;
+
+use super::collect::{parse, Parsed};
+use crate::highlight::TextToken;
+use crate::units::Align;
+
+/// 行内样式。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InlineStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub code: bool,
+    pub strike: bool,
+    pub link: bool,
+}
+
+/// 渲染出来的一截字对应原文的哪一截（原文位置从这一块第一行的行首数起：改了前面的字，后面的块只挪
+/// [`Document::lines`]，不用改每一截）。照原文显示的两边一样长；转义、实体、软换行、图片的占位这些不一样长（占位在
+/// 原文里是空的一截）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSpan {
+    pub shown: Range<usize>,
+    pub source: Range<usize>,
+}
+
+/// 带样式的一段文字：`runs` 首尾相接盖住整个 `text`（每段记终点），`sources` 按先后记着每一截在原文里的位置，
+/// `elements` 是行内的格式（粗体、斜体、行内代码、删除线、链接、图片）各自连符号在原文里占的范围：编辑器里光标进了
+/// 哪个才露出它的符号。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inline {
+    pub text: String,
+    pub runs: Vec<(usize, InlineStyle)>,
+    pub sources: Vec<SourceSpan>,
+    pub elements: Vec<Range<usize>>,
+}
+
+impl Inline {
+    pub(super) fn push(&mut self, text: &str, style: InlineStyle, source: Range<usize>) {
+        if text.is_empty() {
+            return;
+        }
+        let start = self.text.len();
+        self.text.push_str(text);
+        let end = self.text.len();
+        self.sources.push(SourceSpan {
+            shown: start..end,
+            source,
+        });
+        match self.runs.last_mut() {
+            Some((last_end, last_style)) if *last_style == style => *last_end = end,
+            _ => self.runs.push((end, style)),
+        }
+    }
+
+    /// 没有字、只记着原文里放字的地方（`at`，整篇原文里的位置）：刚打了 `- ` 的列表项、空着的表格格子，点上去
+    /// 光标落在这里。
+    pub(super) fn placeholder(at: usize) -> Self {
+        Self {
+            sources: vec![SourceSpan {
+                shown: 0..0,
+                source: at..at,
+            }],
+            ..Self::default()
+        }
+    }
+
+    /// 去掉首尾空白（样式段、原文位置跟着移）；全是空白时 None。
+    pub(super) fn trimmed(self) -> Option<Self> {
+        let start = self.text.len() - self.text.trim_start().len();
+        let end = self.text.trim_end().len();
+        (start < end).then(|| self.cut(start..end))
+    }
+
+    /// 只去掉末尾的空白（代码块：开头的缩进是代码的一部分）。
+    pub(super) fn trimmed_end(self) -> Self {
+        let end = self.text.trim_end().len();
+        self.cut(0..end)
+    }
+
+    /// 原文位置都减去 `origin`（这一块的行首）。
+    pub(super) fn relative_to(mut self, origin: usize) -> Self {
+        for span in &mut self.sources {
+            span.source = span.source.start - origin..span.source.end - origin;
+        }
+        for element in &mut self.elements {
+            *element = element.start - origin..element.end - origin;
+        }
+        self
+    }
+
+    fn cut(self, keep: Range<usize>) -> Self {
+        let runs = self
+            .runs
+            .into_iter()
+            .filter(|(run_end, _)| *run_end > keep.start)
+            .map(|(run_end, style)| (run_end.min(keep.end) - keep.start, style))
+            .fold(Vec::new(), |mut runs: Vec<(usize, InlineStyle)>, run| {
+                if runs.last().is_none_or(|last| last.0 < run.0) {
+                    runs.push(run);
+                }
+                runs
+            });
+        let sources = self
+            .sources
+            .into_iter()
+            .filter(|span| span.shown.end > keep.start && span.shown.start < keep.end)
+            .map(|span| {
+                let shown = span.shown.start.max(keep.start)..span.shown.end.min(keep.end);
+                // 照原文显示的那截跟着一起剪；不一样长的整截留着原文位置。
+                let source = match span.shown.len() == span.source.len() {
+                    true => {
+                        span.source.start + (shown.start - span.shown.start)
+                            ..span.source.end - (span.shown.end - shown.end)
+                    }
+                    false => span.source,
+                };
+                SourceSpan {
+                    shown: shown.start - keep.start..shown.end - keep.start,
+                    source,
+                }
+            })
+            .collect();
+        Self {
+            text: self.text[keep].to_owned(),
+            runs,
+            sources,
+            elements: self.elements,
+        }
+    }
+
+    /// 按样式切开：（字节范围，样式）。
+    pub fn styled_ranges(&self) -> impl Iterator<Item = (Range<usize>, InlineStyle)> + '_ {
+        let mut start = 0;
+        self.runs.iter().map(move |(end, style)| {
+            let range = start..*end;
+            start = *end;
+            (range, *style)
+        })
+    }
+
+    /// 渲染出来的第 `shown` 个字节（字和字之间的位置）在原文里的位置（从这一块的行首数）。照原文显示的一截里一一
+    /// 对应，两截交界处算后一截的开头（跳过中间的符号）；不一样长的一截只认两头。没有字的是 0。
+    pub fn source_at(&self, shown: usize) -> usize {
+        let index = self.sources.partition_point(|span| span.shown.end <= shown);
+        match self.sources.get(index) {
+            Some(span) if shown <= span.shown.start => span.source.start,
+            Some(span) if span.shown.len() == span.source.len() => {
+                span.source.start + (shown - span.shown.start)
+            }
+            Some(span) => span.source.end,
+            None => self.sources.last().map_or(0, |span| span.source.end),
+        }
+    }
+
+    /// 原文第 `source` 个字节（从这一块的行首数，字和字之间的位置）在渲染出来的字里的位置：落在符号里（`**`、
+    /// 反引号）的算到后面最近的字前面。
+    pub fn shown_at(&self, source: usize) -> usize {
+        for span in &self.sources {
+            if source <= span.source.start {
+                return span.shown.start;
+            }
+            if source <= span.source.end {
+                return match span.shown.len() == span.source.len() {
+                    true => span.shown.start + (source - span.source.start),
+                    false => span.shown.end,
+                };
+            }
+        }
+        self.text.len()
+    }
+}
+
+/// 列表项前面的符号；待办项画成勾选框。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListMarker {
+    Bullet,
+    Ordered(u64),
+    Task { done: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    Paragraph,
+    /// 第几级标题（1 到 6）。
+    Heading(u8),
+    ListItem {
+        depth: usize,
+    },
+    Quote {
+        depth: usize,
+    },
+}
+
+/// 一个能搜的单元：正文段、代码块或表格单元格。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unit {
+    pub unit: usize,
+    pub inline: Inline,
+}
+
+/// 代码块的一行：在代码块文字里的范围与高亮记号（行内下标）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeLine {
+    pub range: Range<usize>,
+    pub tokens: Vec<TextToken>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Block {
+    Text {
+        kind: TextKind,
+        /// 列表项的符号，不算能搜的文字。
+        marker: Option<ListMarker>,
+        content: Unit,
+    },
+    Code {
+        language: Option<String>,
+        /// 文字在单元里；`lines` 是逐行的高亮（认不出语言时没有记号）。
+        content: Unit,
+        lines: Vec<CodeLine>,
+    },
+    Table {
+        /// 每一列怎么对齐（没标的靠左）。
+        alignments: Vec<Align>,
+        header: Vec<Unit>,
+        rows: Vec<Vec<Unit>>,
+    },
+    Rule,
+}
+
+impl Block {
+    /// 里面的单元，按先后。
+    fn units_mut(&mut self) -> Box<dyn Iterator<Item = &mut Unit> + '_> {
+        match self {
+            Block::Text { content, .. } | Block::Code { content, .. } => {
+                Box::new(std::iter::once(content))
+            }
+            Block::Table { header, rows, .. } => {
+                Box::new(header.iter_mut().chain(rows.iter_mut().flatten()))
+            }
+            Block::Rule => Box::new(std::iter::empty()),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Document {
+    blocks: Vec<Block>,
+    /// 每一块占原文的哪几行：第一行行首到最后一行行尾（不含换行符）。
+    lines: Vec<Range<usize>>,
+    /// 最外层每个结构（段落、标题、列表、引用、代码块、表格……）从原文哪一行开始：改一处以后从这里接着解析。
+    tops: Vec<usize>,
+    /// 单元 → 所在块的下标（搜索跳过去时滚到那一块）。
+    unit_blocks: Vec<usize>,
+    /// 有链接定义、脚注定义：别处的字跟着它们变，改一处要整篇重新解析。
+    global: bool,
+}
+
+/// 改一处以后哪几块换了：原来第 `removed` 那几块换成了从 `removed.start` 起的 `added` 块，后面的块挪了位置。
+/// `gone` 是换掉的那几块和它们原来占的行（改之前的原文位置）：编辑器让那几块里的字从原来画着的地方滑到新地方。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Splice {
+    pub removed: Range<usize>,
+    pub added: usize,
+    pub gone: Vec<(Block, Range<usize>)>,
+}
+
+impl Document {
+    pub fn parse(markdown: &str) -> Self {
+        let mut document = Self::from(parse(markdown, 0..markdown.len()));
+        document.number_units();
+        document
+    }
+
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+
+    /// 第 `block` 块占原文的哪几行。
+    pub fn lines(&self, block: usize) -> Range<usize> {
+        self.lines[block].clone()
+    }
+
+    pub fn block_of_unit(&self, unit: usize) -> Option<usize> {
+        self.unit_blocks.get(unit).copied()
+    }
+
+    /// 所有能搜的单元，按出现顺序（单元号递增）。
+    pub fn units(&self) -> impl Iterator<Item = &Unit> {
+        self.blocks
+            .iter()
+            .flat_map(|block| -> Box<dyn Iterator<Item = &Unit>> {
+                match block {
+                    Block::Text { content, .. } | Block::Code { content, .. } => {
+                        Box::new(std::iter::once(content))
+                    }
+                    Block::Table { header, rows, .. } => {
+                        Box::new(header.iter().chain(rows.iter().flatten()))
+                    }
+                    Block::Rule => Box::new(std::iter::empty()),
+                }
+            })
+    }
+
+    /// 原文改了一处（原来 `replaced` 那一段换成了 `inserted` 个字节，`source` 是改好的整篇）：从改到的那个结构前面一个
+    /// 最外层结构起重新解析，直到新的结构起点和原来的（挪过位置以后）对上，只换掉中间那几块。
+    ///
+    /// 对上了还要再多解析一个结构核对：后面那个结构没被前面吞进去（改出一个列表，下面缩进的几行就成了它的），前面的
+    /// 最后一个也没因为后面的字变样（没关上的代码块一路吞到底）。对不上就再往后一个结构，最坏整篇。
+    pub fn edit(&mut self, source: &str, replaced: Range<usize>, inserted: usize) -> Splice {
+        if self.global {
+            return self.reparse(source);
+        }
+        let shift = |at: usize| at + inserted - replaced.len();
+        let containing = self.tops.partition_point(|&top| top <= replaced.start);
+        let restart = containing
+            .checked_sub(2)
+            .map_or(0, |index| self.tops[index]);
+        let mut after = self.tops.partition_point(|&top| top <= replaced.end);
+        let parsed = loop {
+            let Some(&next) = self.tops.get(after) else {
+                break parse(source, restart..source.len());
+            };
+            let bound = shift(next);
+            let beyond = self
+                .tops
+                .get(after + 1)
+                .map_or(source.len(), |&top| shift(top));
+            let window = parse(source, restart..bound);
+            let check = parse(source, restart..beyond);
+            let kept = check.lines.partition_point(|lines| lines.start < bound);
+            if check.tops.contains(&bound)
+                && check.blocks[..kept] == window.blocks[..]
+                && check.lines[..kept] == window.lines[..]
+            {
+                break window;
+            }
+            after += 1;
+        };
+        if parsed.global {
+            return self.reparse(source);
+        }
+        let old_bound = self.tops.get(after).copied().unwrap_or(usize::MAX);
+        let first = self.lines.partition_point(|lines| lines.start < restart);
+        let last = self.lines.partition_point(|lines| lines.start < old_bound);
+        let added = parsed.blocks.len();
+        let gone_blocks: Vec<Block> = self.blocks.splice(first..last, parsed.blocks).collect();
+        let moved = self.lines.split_off(last);
+        let gone_lines = self.lines.split_off(first);
+        self.lines.extend(parsed.lines);
+        self.lines.extend(
+            moved
+                .into_iter()
+                .map(|lines| shift(lines.start)..shift(lines.end)),
+        );
+        let moved_tops = self.tops.split_off(after);
+        self.tops
+            .truncate(self.tops.partition_point(|&top| top < restart));
+        self.tops.extend(parsed.tops);
+        self.tops.extend(moved_tops.into_iter().map(shift));
+        self.number_units();
+        Splice {
+            removed: first..last,
+            added,
+            gone: gone_blocks.into_iter().zip(gone_lines).collect(),
+        }
+    }
+
+    /// 整篇重新解析（有链接定义、脚注定义时）：所有块都换了。
+    fn reparse(&mut self, source: &str) -> Splice {
+        let old = std::mem::replace(self, Self::parse(source));
+        Splice {
+            removed: 0..old.blocks.len(),
+            added: self.blocks.len(),
+            gone: old.blocks.into_iter().zip(old.lines).collect(),
+        }
+    }
+
+    /// 单元号按先后从 0 数，记下每个单元在哪一块。
+    fn number_units(&mut self) {
+        self.unit_blocks.clear();
+        for (index, block) in self.blocks.iter_mut().enumerate() {
+            for unit in block.units_mut() {
+                unit.unit = self.unit_blocks.len();
+                self.unit_blocks.push(index);
+            }
+        }
+    }
+}
+
+impl From<Parsed> for Document {
+    fn from(parsed: Parsed) -> Self {
+        Self {
+            blocks: parsed.blocks,
+            lines: parsed.lines,
+            tops: parsed.tops,
+            unit_blocks: Vec::new(),
+            global: parsed.global,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "document_tests.rs"]
+mod tests;

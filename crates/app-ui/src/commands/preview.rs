@@ -3,32 +3,36 @@
 //! 宿主消息，维持既有函数名与签名、调用点零改动（状态机组迁移后由
 //! PreviewEngine 直接消费 crate 命令，本层随之收拢）。
 
-use iced::Task;
+use crate::task::{Task, UiTask};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::Message;
 
 pub(crate) fn image_preview_dimensions_command(path: PathBuf, generation: u64) -> Task<Message> {
-    bennu_preview::commands::preview::image_preview_dimensions_command(path, generation)
-        .map(Message::Preview)
+    crate::task::Task::preview(
+        bennu_preview::commands::preview::image_preview_dimensions_command(path, generation)
+            .map(Message::Preview),
+    )
 }
 
 pub(crate) fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
     bound: sandboxed_decoding::protocol::DecodeBound,
-    placeholder_handle: Option<iced::widget::image::Handle>,
+    placeholder_handle: Option<bennu_preview::picture::Picture>,
     cancellation: CancellationToken,
     thumbnail: Option<bennu_preview::original_image_preview::PreviewThumbnailStore>,
 ) -> Task<Message> {
-    bennu_preview::commands::preview::original_image_preview_command(
-        path,
-        generation,
-        bound,
-        placeholder_handle,
-        cancellation,
-        thumbnail,
+    crate::task::Task::preview(
+        bennu_preview::commands::preview::original_image_preview_command(
+            path,
+            generation,
+            bound,
+            placeholder_handle,
+            cancellation,
+            thumbnail,
+        )
+        .map(Message::Preview),
     )
-    .map(Message::Preview)
 }

@@ -143,7 +143,7 @@ impl SearchDatePreset {
     }
 }
 
-/// 大小档位：与资源管理器档位一致，边界语义统一为 `[min, max)`。
+/// 大小档位：边界语义统一为 `[min, max)`。
 /// 档位 → 区间映射只存在于 `range()`，单位 1024 进制。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchSizePreset {

@@ -1,7 +1,7 @@
 //! 终端聚焦时，键按出来的字原样进程序。2026-11-20：终端拿的是不算 Shift 的键，vim 里打不出 `:`，
 //! 大写字母和 `|` 也一样。
 
-use iced::keyboard::{key::Named, Key, Modifiers};
+use bennu_ui_types::keyboard::{key::Named, Key, Modifiers};
 
 use super::FileBrowser;
 use crate::config;
@@ -65,7 +65,6 @@ fn a_focused_terminal_gets_what_the_keys_type() {
             key: pressed,
             modified_key: typed,
             modifiers,
-            status: iced::event::Status::Ignored,
         }));
     }
 

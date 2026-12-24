@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 
 use crate::preview::{
     ImagePreviewContent, ImageView, PreviewContent, PreviewState, PreviewWindowProfile,
@@ -35,7 +35,7 @@ impl super::PreviewEngine {
         self.preview = Some(PreviewState::Loading(path));
     }
 
-    pub fn image_view(&self, surface: super::PreviewLoadSurface) -> ImageView<'_> {
+    pub(crate) fn image_view(&self, surface: super::PreviewLoadSurface) -> ImageView<'_> {
         ImageView {
             viewport: self.image_viewports.of(surface),
             display_scale: self.display_scale(),
@@ -78,17 +78,16 @@ impl super::PreviewEngine {
 mod tests {
     use std::path::PathBuf;
 
-    use iced::widget::image;
+    use crate::picture::Picture;
 
     use crate::engine::test_support::test_engine;
     use crate::engine::PreviewLoadSurface;
     use crate::preview::{ImagePreviewContent, PreviewContent, PreviewState, PreviewWindowProfile};
-    use crate::preview_reveal::RevealPhase;
 
     fn photo(path: &str) -> PreviewState {
         PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::Thumbnail {
             path: PathBuf::from(path),
-            handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+            handle: Picture::from_rgba(1, 1, vec![0; 4]),
             width: 1,
             height: 1,
             max_edge: 1,
@@ -121,31 +120,9 @@ mod tests {
     }
 
     #[test]
-    fn the_next_image_swaps_in_over_the_last_one_without_a_blank() {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
-        let phase = |engine: &crate::engine::PreviewEngine| {
-            RevealPhase::of(
-                engine.preview.as_ref().unwrap(),
-                &engine.image_view(PreviewLoadSurface::RightDockedPanel),
-            )
-        };
-        engine.preview = Some(photo("/p/a.jpg"));
-        engine.show_image_loading(PathBuf::from("/p/b.jpg"));
-        assert_eq!(phase(&engine), RevealPhase::Content);
-        // 别的类型直接进加载中：空着等。
-        engine.preview = Some(PreviewState::Loading(PathBuf::from("/p/notes.txt")));
-        assert_eq!(phase(&engine), RevealPhase::Waiting);
-        // 前面显示的不是图（文本换到图）：没东西垫，也空着等。
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
-        engine.preview = Some(PreviewState::Error("binary".to_owned()));
-        engine.show_image_loading(PathBuf::from("/p/c.jpg"));
-        assert_eq!(phase(&engine), RevealPhase::Waiting);
-    }
-
-    #[test]
     fn an_image_window_keeps_its_size_for_the_next_image() {
         let mut engine = test_engine(PreviewLoadSurface::StandaloneWindow);
-        engine.preview_window = Some(iced::window::Id::unique());
+        engine.preview_window = Some(bennu_ui_types::window::Id::unique());
         engine.preview_window_profile = PreviewWindowProfile::Regular;
         assert!(engine.fit_image_preview_window(Some((400, 300))).units() > 0);
         assert_eq!(engine.preview_window_profile, PreviewWindowProfile::Image);

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bennu_theme::icons::IconSymbol;
-use iced::widget::image::Handle;
-use iced::Task;
+use bennu_ui_types::image::Handle;
+use crate::task::Task;
 
 use super::toolbar::ToolbarMessage;
 use super::FileBrowser;

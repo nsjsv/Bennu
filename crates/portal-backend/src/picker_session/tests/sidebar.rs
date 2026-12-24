@@ -4,12 +4,12 @@
 use super::*;
 use crate::picker_session::sidebar::{SidebarPart, SidebarPlaces};
 use bennu_sidebar::{
-    Passphrase, SavedNetworkConnection, SidebarDeviceAction, SidebarDeviceActionOutcome,
-    SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
+    Passphrase, SavedNetworkConnection, SidebarDeviceActionOutcome, SidebarDeviceEntry,
+    SidebarLocation, SidebarLocationKind, SidebarNetworkConnectionEntry,
 };
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkMounts, NetworkProtocol,
-    PassphraseRetention, StorageDeviceAccess, StorageDeviceId, UnlockedStorageDevice,
+    StorageDeviceAccess, StorageDeviceId,
 };
 use file_core::entry::{EntryMetadata, FileKind};
 
@@ -54,6 +54,7 @@ fn places() -> SidebarPart {
         locations: vec![home_location()],
         connections: vec![saved_connection("nas")],
         smart_folders: vec!["会议 类型:文档".to_owned()],
+        order: bennu_sidebar::SidebarOrder::default(),
     })
 }
 
@@ -88,7 +89,7 @@ fn sidebar_parts_fill_in_independently_and_verify_scrollbar() {
     assert!(session.sidebar().locations.is_empty());
 
     let effect = load(&mut session, places());
-    assert!(matches!(effect, SessionEffect::VerifyScrollbarLayout));
+    assert!(matches!(effect, SessionEffect::None));
     assert_eq!(session.sidebar().locations.len(), 1);
     assert_eq!(session.sidebar().smart_folders, ["会议 类型:文档"]);
     assert!(matches!(
@@ -101,7 +102,7 @@ fn sidebar_parts_fill_in_independently_and_verify_scrollbar() {
         &mut session,
         SidebarPart::BennuFolders(vec![PathBuf::from("/srv/projects")]),
     );
-    assert!(matches!(effect, SessionEffect::VerifyScrollbarLayout));
+    assert!(matches!(effect, SessionEffect::None));
     load(&mut session, devices(false));
     load(
         &mut session,
@@ -182,80 +183,6 @@ fn savefile_cannot_confirm_in_trash_view() {
     assert!(receiver.try_recv().is_err());
 }
 
-#[test]
-fn unmounted_device_press_mounts_once_and_navigates_on_success() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    load(&mut session, places());
-    load(&mut session, devices(false));
-
-    let effect = session.update(SessionMessage::SidebarDevicePressed {
-        id: StorageDeviceId::new("udisk"),
-    });
-    assert!(matches!(
-        effect,
-        SessionEffect::DeviceAction(_, SidebarDeviceAction::Mount)
-    ));
-    assert!(session.sidebar_device_is_mounting(&StorageDeviceId::new("udisk")));
-
-    // busy 防重入：挂载期间重复点击忽略。
-    let effect = session.update(SessionMessage::SidebarDevicePressed {
-        id: StorageDeviceId::new("udisk"),
-    });
-    assert!(matches!(effect, SessionEffect::None));
-
-    let effect = session.update(SessionMessage::SidebarDeviceActionFinished {
-        id: StorageDeviceId::new("udisk"),
-        outcome: Ok(SidebarDeviceActionOutcome::Opened(PathBuf::from(
-            "/run/media/user/udisk",
-        ))),
-    });
-    assert!(matches!(
-        effect,
-        SessionEffect::NavigateLocation(ref path) if *path == PickerLocation::Directory(PathBuf::from("/run/media/user/udisk"))
-    ));
-    assert!(!session.sidebar_device_is_mounting(&StorageDeviceId::new("udisk")));
-    assert_eq!(
-        session.sidebar().devices[0].mount_points,
-        vec![PathBuf::from("/run/media/user/udisk")]
-    );
-}
-
-#[test]
-fn device_mount_failure_shows_notice_and_clears_on_next_success() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    load(&mut session, places());
-    load(&mut session, devices(false));
-
-    session.update(SessionMessage::SidebarDevicePressed {
-        id: StorageDeviceId::new("udisk"),
-    });
-    session.update(SessionMessage::SidebarDeviceActionFinished {
-        id: StorageDeviceId::new("udisk"),
-        outcome: Err("mount failed".to_string()),
-    });
-
-    assert_eq!(session.sidebar().notice.as_deref(), Some("mount failed"));
-    assert!(!session.sidebar_device_is_mounting(&StorageDeviceId::new("udisk")));
-
-    // 下次成功操作清除提示。
-    session.update(SessionMessage::SidebarDevicePressed {
-        id: StorageDeviceId::new("udisk"),
-    });
-    session.update(SessionMessage::SidebarDeviceActionFinished {
-        id: StorageDeviceId::new("udisk"),
-        outcome: Ok(SidebarDeviceActionOutcome::Opened(PathBuf::from(
-            "/media/udisk",
-        ))),
-    });
-    assert!(session.sidebar().notice.is_none());
-}
-
 fn locked_session() -> PickerSession {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: false,
@@ -264,53 +191,6 @@ fn locked_session() -> PickerSession {
     load(&mut session, places());
     load(&mut session, devices(true));
     session
-}
-
-#[test]
-fn a_locked_device_tries_the_saved_password_then_asks_for_one() {
-    let mut session = locked_session();
-    let udisk = StorageDeviceId::new("udisk");
-
-    let effect = session.update(SessionMessage::SidebarDevicePressed { id: udisk.clone() });
-    assert!(matches!(
-        effect,
-        SessionEffect::DeviceAction(_, SidebarDeviceAction::Unlock)
-    ));
-    session.update(SessionMessage::SidebarDeviceActionFinished {
-        id: udisk.clone(),
-        outcome: Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
-            saved_passphrase_problem: None,
-        }),
-    });
-    assert!(session.sidebar().unlock.is_some());
-    assert!(!session.sidebar_device_is_mounting(&udisk));
-
-    session.update(SessionMessage::UnlockPassphraseChanged(Passphrase::new(
-        "secret".to_owned(),
-    )));
-    session.update(SessionMessage::UnlockRememberToggled(true));
-    let SessionEffect::UnlockDevice(attempt) = session.update(SessionMessage::UnlockSubmitted)
-    else {
-        panic!("submitting starts the unlock");
-    };
-    assert_eq!(attempt.passphrase.as_str(), "secret");
-    assert_eq!(attempt.retention, PassphraseRetention::Remember);
-    assert!(session.sidebar_device_is_mounting(&udisk));
-
-    let effect = session.update(SessionMessage::UnlockFinished {
-        id: udisk.clone(),
-        outcome: Ok(UnlockedStorageDevice {
-            mount_path: Some(PathBuf::from("/run/media/user/udisk")),
-            retention_failure: None,
-        }),
-    });
-    assert!(session.sidebar().unlock.is_none());
-    assert!(matches!(
-        effect,
-        SessionEffect::NavigateLocation(PickerLocation::Directory(ref path))
-            if *path == std::path::Path::new("/run/media/user/udisk")
-    ));
-    assert!(!session.sidebar().devices[0].locked);
 }
 
 #[test]

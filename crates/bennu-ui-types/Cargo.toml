@@ -1,0 +1,15 @@
+[package]
+name = "bennu-ui-types"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "状态机说话用的界面数据：坐标、大小、按键、窗口号、图片、后台流；不画东西，不依赖界面框架"
+
+[dependencies]
+# 修饰键是一组位。
+bitflags = "2"
+# 后台流（`stream::channel`）。
+futures = "0.3"
+# 按出来的字：多数一两个字节，放得下就不分配。
+smol_str = "0.2"

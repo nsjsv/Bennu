@@ -1,151 +1,15 @@
-use bennu_state::{BrowserSessionStore, StateDatabase, UserSettingsStore};
-use iced::futures::StreamExt;
-use iced::Task;
-use iced_runtime::Action;
-use std::collections::HashMap;
-use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use super::*;
 use crate::config;
-use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, LoadedStateDatabase, Message, PreviewContent, PreviewMessage, PreviewSize,
-    PreviewState, PreviewWindowProfile, SettingsCategory, SettingsSubpage, WindowFrameState,
+    Message, PreviewMessage, PreviewSize, PreviewState, PreviewWindowProfile, SettingsCategory,
+    SettingsSubpage,
 };
-use bennu_preview::animated_image_preview::{
-    AnimatedImageFrame, AnimatedImagePlayback, AnimatedImagePreview,
-};
-use bennu_preview::engine::preview_window_settings;
-use bennu_preview::preview::PreviewBottomControlsState;
+use bennu_preview::engine::preview_window_size_for_content;
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
-use file_operations::FileOperationCompletion;
-use file_operations::{QueuedFileOperation, QueuedTransfer};
 
 const FLOAT_TOLERANCE: f32 = 0.01;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ShutdownAction {
-    WindowClosed(window::Id),
-    PersistenceFinished,
-    Exit,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ObservedResizeDirection {
-    North,
-    South,
-    East,
-    West,
-    NorthEast,
-    NorthWest,
-    SouthEast,
-    SouthWest,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ObservedWindowAction {
-    Open(window::Id),
-    Close(window::Id),
-    Minimize(window::Id),
-    ToggleMaximize(window::Id),
-    QueryMaximized(window::Id),
-    Drag(window::Id),
-    Resize(window::Id, ObservedResizeDirection),
-    FrameObserved(window::Id, WindowFrameState),
-}
-
-async fn observed_window_actions(task: Task<Message>) -> Vec<ObservedWindowAction> {
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
-        return Vec::new();
-    };
-    let mut actions = Vec::new();
-    while let Some(action) = stream.next().await {
-        match action {
-            Action::Window(iced_runtime::window::Action::Open(window, _, sender)) => {
-                sender.send(window).expect("send opened window id");
-                actions.push(ObservedWindowAction::Open(window));
-            }
-            Action::Window(iced_runtime::window::Action::Close(window)) => {
-                actions.push(ObservedWindowAction::Close(window));
-            }
-            Action::Window(iced_runtime::window::Action::Minimize(window, true)) => {
-                actions.push(ObservedWindowAction::Minimize(window));
-            }
-            Action::Window(iced_runtime::window::Action::ToggleMaximize(window)) => {
-                actions.push(ObservedWindowAction::ToggleMaximize(window));
-            }
-            Action::Window(iced_runtime::window::Action::GetMaximized(window, sender)) => {
-                actions.push(ObservedWindowAction::QueryMaximized(window));
-                sender.send(false).expect("send maximized state");
-            }
-            Action::Window(iced_runtime::window::Action::Drag(window)) => {
-                actions.push(ObservedWindowAction::Drag(window));
-            }
-            Action::Window(iced_runtime::window::Action::DragResize(window, direction)) => {
-                let direction = match direction {
-                    window::Direction::North => ObservedResizeDirection::North,
-                    window::Direction::South => ObservedResizeDirection::South,
-                    window::Direction::East => ObservedResizeDirection::East,
-                    window::Direction::West => ObservedResizeDirection::West,
-                    window::Direction::NorthEast => ObservedResizeDirection::NorthEast,
-                    window::Direction::NorthWest => ObservedResizeDirection::NorthWest,
-                    window::Direction::SouthEast => ObservedResizeDirection::SouthEast,
-                    window::Direction::SouthWest => ObservedResizeDirection::SouthWest,
-                };
-                actions.push(ObservedWindowAction::Resize(window, direction));
-            }
-            Action::Output(Message::WindowMaximizedObserved(window, frame_state)) => {
-                actions.push(ObservedWindowAction::FrameObserved(window, frame_state));
-            }
-            _ => {}
-        }
-    }
-    actions
-}
-
-/// 与运行时一致：开窗任务发出的 PreviewWindowPresented 回到 update 之后，
-/// 宿主的焦点簿记才跟上引擎状态。收到它就停止，不等待后面的计时任务。
-async fn deliver_window_presented(
-    browser: &mut FileBrowser,
-    task: Task<Message>,
-) -> Vec<ObservedWindowAction> {
-    let mut stream = iced_runtime::task::into_stream(task).expect("window task stream");
-    let mut actions = Vec::new();
-    while let Some(action) = stream.next().await {
-        match action {
-            Action::Window(iced_runtime::window::Action::Open(window, _, sender)) => {
-                sender.send(window).expect("send opened window id");
-                actions.push(ObservedWindowAction::Open(window));
-            }
-            Action::Window(iced_runtime::window::Action::Close(window)) => {
-                actions.push(ObservedWindowAction::Close(window));
-            }
-            Action::Output(
-                message @ Message::Preview(PreviewMessage::PreviewWindowPresented(_)),
-            ) => {
-                drop(browser.update(message));
-                break;
-            }
-            _ => {}
-        }
-    }
-    actions
-}
-
-async fn widget_action_count(task: Task<Message>) -> usize {
-    let Some(mut stream) = iced_runtime::task::into_stream(task) else {
-        return 0;
-    };
-    let mut count = 0;
-    while let Some(action) = stream.next().await {
-        if matches!(action, Action::Widget(_)) {
-            count += 1;
-        }
-    }
-    count
-}
 
 fn clamped_image_size(width: u32, height: u32) -> PreviewSize {
     clamp_preview_size_to_minimum(
@@ -168,98 +32,13 @@ fn assert_close(actual: f32, expected: f32) {
     );
 }
 
-/// 关机各步的输出只记录，由测试逐条发送，以便断言每一步。
-async fn shutdown_actions(
-    browser: &mut FileBrowser,
-    start: impl FnOnce(&mut FileBrowser) -> Task<Message>,
-) -> Vec<ShutdownAction> {
-    let mut actions = Vec::new();
-    let Some(mut stream) = iced_runtime::task::into_stream(start(browser)) else {
-        return actions;
-    };
-    while let Some(action) = stream.next().await {
-        match action {
-            Action::Window(iced_runtime::window::Action::Close(window)) => {
-                actions.push(ShutdownAction::WindowClosed(window));
-            }
-            Action::Output(Message::ApplicationShutdownPersisted(result)) => {
-                assert_eq!(result, Ok(()));
-                actions.push(ShutdownAction::PersistenceFinished);
-            }
-            Action::Exit => actions.push(ShutdownAction::Exit),
-            _ => {}
-        }
-    }
-    actions
-}
-
-#[test]
-fn every_application_window_disables_native_decorations() {
-    let main = main_window_settings(None);
-    let settings = settings_window_settings(None);
-    let properties = properties_window_settings(None);
-    let preview = preview_window_settings(
-        PreviewWindowProfile::Regular,
-        default_preview_size(PreviewWindowProfile::Regular),
-        &preview_window_identity(None),
-    );
-
-    assert!(!main.decorations);
-    assert!(!settings.decorations);
-    assert!(!properties.decorations);
-    assert!(!preview.decorations);
-    assert!(settings.exit_on_close_request);
-    assert!(properties.exit_on_close_request);
-    assert!(preview.exit_on_close_request);
-}
-
-#[test]
-fn main_window_routes_close_request_through_shutdown() {
-    let main = main_window_settings(None);
-
-    assert!(!main.decorations);
-    // 拖放线程借着主窗口：关闭请求进退出流程，先停线程再关窗，不交给 winit。
-    assert!(!main.exit_on_close_request);
-}
-
-#[test]
-fn transfer_window_routes_close_request_through_state_machine() {
-    let transfer = transfer_window_settings(None);
-
-    assert!(!transfer.decorations);
-    // 关窗要同时收尾二维码服务：close request 必须进状态机，不交给 winit。
-    assert!(!transfer.exit_on_close_request);
-    assert_eq!(transfer.platform_specific.application_id, "bennu-transfer");
-}
-
 #[test]
 fn every_window_adds_its_header_bar_on_top_of_the_content_size() {
-    let settings = settings_window_settings(None);
-    assert!(!settings.decorations);
-    assert_close(
-        settings.size.height,
-        DEFAULT_SETTINGS_HEIGHT + HEADER_BAR_HEIGHT,
-    );
-    let properties = properties_window_settings(None);
-    assert!(!properties.decorations);
-    assert_close(
-        properties.size.height,
-        DEFAULT_PROPERTIES_HEIGHT + HEADER_BAR_HEIGHT,
-    );
-
     // 预览窗的 PreviewSize 只指内容区：按图片比例算出的尺寸不被常驻顶栏挤歪。
     let content_size = default_preview_size(PreviewWindowProfile::Regular);
-    let preview = preview_window_settings(
-        PreviewWindowProfile::Regular,
-        content_size,
-        &preview_window_identity(None),
-    );
-    assert!(!preview.decorations);
-    assert_close(preview.size.width, content_size.width);
-    assert_close(preview.size.height, content_size.height + HEADER_BAR_HEIGHT);
-    let min_content = preview_min_size(PreviewWindowProfile::Regular);
-    let min_window = preview.min_size.expect("preview window has a minimum size");
-    assert_close(min_window.height, min_content.height + HEADER_BAR_HEIGHT);
+    let preview = preview_window_size_for_content(content_size);
+    assert_close(preview.width, content_size.width);
+    assert_close(preview.height, content_size.height + HEADER_BAR_HEIGHT);
 }
 
 #[test]
@@ -268,337 +47,6 @@ fn preview_resize_takes_the_header_bar_off_the_client_area() {
 
     assert_close(actual.width, 900.0);
     assert_close(actual.height, 700.0 - HEADER_BAR_HEIGHT);
-}
-
-/// 视频预览窗：内容区 640×700，底部控制条在内容区最下面 REVEAL_HEIGHT 内淡入。
-fn browser_with_video_preview() -> (FileBrowser, window::Id) {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let preview_window = window::Id::unique();
-    browser.preview_engine.preview_window = Some(preview_window);
-    browser.preview_engine.preview_window_profile = PreviewWindowProfile::Video;
-    browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Video {
-        path: PathBuf::from("clip.mp4"),
-        details: std::sync::Arc::new(bennu_preview::preview::VideoPreviewDetails {
-            len: 1,
-            probe: bennu_preview::video_preview::VideoProbe {
-                duration: Some(Duration::from_secs(10)),
-                ..Default::default()
-            },
-            subtitles: Vec::new(),
-        }),
-        frame: None,
-    }));
-    browser.preview_engine.preview_size = PreviewSize {
-        width: 640.0,
-        height: 700.0,
-    };
-    (browser, preview_window)
-}
-
-/// 指针的窗口 y 坐标：内容区在常驻顶栏下面。
-const BOTTOM_CONTROLS_TOP: f32 =
-    HEADER_BAR_HEIGHT + 700.0 - PreviewBottomControlsState::REVEAL_HEIGHT;
-
-fn bottom_controls_visible(browser: &FileBrowser) -> bool {
-    browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible()
-}
-
-#[test]
-fn preview_bottom_controls_follow_the_pointer_in_the_content_area_below_the_header() {
-    let (mut browser, preview_window) = browser_with_video_preview();
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, 64.0),
-    }));
-    assert!(!bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    assert!(bottom_controls_visible(&browser));
-
-    // 主窗口的指针不影响预览窗。
-    drop(browser.update(Message::CursorMoved {
-        window: browser.main_window,
-        position: iced::Point::new(8.0, 8.0),
-    }));
-    assert!(bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
-    }));
-    assert!(!bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    drop(browser.update(Message::CursorLeft {
-        window: preview_window,
-    }));
-    assert!(!bottom_controls_visible(&browser));
-}
-
-#[test]
-fn preview_bottom_controls_reset_when_preview_closes() {
-    let (mut browser, preview_window) = browser_with_video_preview();
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    assert!(bottom_controls_visible(&browser));
-
-    drop(browser.close_preview_window());
-    assert!(!bottom_controls_visible(&browser));
-}
-
-#[test]
-fn preview_bottom_controls_retarget_after_client_height_changes() {
-    let (mut browser, preview_window) = browser_with_video_preview();
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    assert!(bottom_controls_visible(&browser));
-
-    browser.preview_engine.pending_preview_resize = None;
-    drop(browser.handle_auxiliary_window_resized(preview_window, 640.0, 500.0));
-    assert!(!bottom_controls_visible(&browser));
-}
-
-#[test]
-fn initial_preview_bottom_controls_hide_only_without_pointer_interaction() {
-    let (mut browser, preview_window) = browser_with_video_preview();
-
-    drop(
-        browser
-            .preview_engine
-            .start_preview_window_initial_controls(),
-    );
-    assert!(bottom_controls_visible(&browser));
-    let initial_generation = browser
-        .preview_engine
-        .preview_window_initial_controls_generation;
-    browser
-        .preview_engine
-        .hide_preview_window_initial_controls(initial_generation);
-    assert!(!bottom_controls_visible(&browser));
-
-    drop(
-        browser
-            .preview_engine
-            .start_preview_window_initial_controls(),
-    );
-    let stale_generation = browser
-        .preview_engine
-        .preview_window_initial_controls_generation;
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    assert!(bottom_controls_visible(&browser));
-    browser
-        .preview_engine
-        .hide_preview_window_initial_controls(stale_generation);
-    assert!(bottom_controls_visible(&browser));
-
-    let current_generation = browser
-        .preview_engine
-        .preview_window_initial_controls_generation;
-    browser
-        .preview_engine
-        .hide_preview_window_initial_controls(current_generation);
-    assert!(bottom_controls_visible(&browser));
-
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
-    }));
-    assert!(!bottom_controls_visible(&browser));
-}
-
-fn animated_preview_for_window(duration: Option<Duration>) -> AnimatedImagePreview {
-    let path = PathBuf::from("animation.gif");
-    AnimatedImagePreview::new(
-        path.clone(),
-        AnimatedImageFrame {
-            path,
-            generation: 1,
-            position: Duration::ZERO,
-            delay: Duration::from_millis(20),
-            handle: iced::widget::image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
-            width: 1,
-            height: 1,
-        },
-        1,
-        duration,
-        AnimatedImagePlayback::Animated,
-    )
-    .expect("animated image preview")
-}
-
-#[test]
-fn animated_image_bottom_controls_follow_video_visibility_rules() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let preview_window = window::Id::unique();
-
-    browser.preview_engine.preview_window = Some(preview_window);
-    browser.preview_engine.preview_window_profile = PreviewWindowProfile::Image;
-    browser.preview_engine.preview_size = PreviewSize {
-        width: 640.0,
-        height: 700.0,
-    };
-    browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::AnimatedImage(
-        animated_preview_for_window(Some(Duration::from_secs(10))),
-    )));
-
-    drop(
-        browser
-            .preview_engine
-            .start_preview_window_initial_controls(),
-    );
-    assert!(browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-    let initial_generation = browser
-        .preview_engine
-        .preview_window_initial_controls_generation;
-    browser
-        .preview_engine
-        .hide_preview_window_initial_controls(initial_generation);
-    assert!(!browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-
-    drop(
-        browser
-            .preview_engine
-            .start_preview_window_initial_controls(),
-    );
-    let stale_generation = browser
-        .preview_engine
-        .preview_window_initial_controls_generation;
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP),
-    }));
-    browser
-        .preview_engine
-        .hide_preview_window_initial_controls(stale_generation);
-    assert!(browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-
-    let current_generation = browser
-        .preview_engine
-        .preview_window_initial_controls_generation;
-    browser
-        .preview_engine
-        .hide_preview_window_initial_controls(current_generation);
-    assert!(browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-    drop(browser.update(Message::CursorMoved {
-        window: preview_window,
-        position: iced::Point::new(8.0, BOTTOM_CONTROLS_TOP - 0.1),
-    }));
-    assert!(!browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-
-    browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::AnimatedImage(
-        animated_preview_for_window(None),
-    )));
-    drop(
-        browser
-            .preview_engine
-            .start_preview_window_initial_controls(),
-    );
-    assert!(!browser
-        .preview_engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-}
-
-#[test]
-fn main_window_left_click_clears_global_error_for_captured_and_ignored_events() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let main_window = browser.main_window;
-
-    browser.show_global_error("captured failure");
-    drop(browser.update(Message::WindowPointerPressed {
-        window: main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Captured,
-    }));
-    assert_eq!(browser.current_error(), None);
-
-    browser.show_global_error("ignored failure");
-    drop(browser.update(Message::WindowPointerPressed {
-        window: main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Ignored,
-    }));
-    assert_eq!(browser.current_error(), None);
-}
-
-#[tokio::test]
-async fn image_dimension_update_reuses_existing_preview_window() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let preview_window = window::Id::unique();
-    browser.preview_engine.preview_window = Some(preview_window);
-
-    let task = browser
-        .preview_engine
-        .open_image_preview_window_for_dimensions(1600, 900)
-        .map(Message::Preview);
-    let actions = deliver_window_presented(&mut browser, task).await;
-
-    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
-    assert_eq!(browser.focused_window, preview_window);
-    assert_eq!(
-        browser.preview_engine.preview_window_profile,
-        PreviewWindowProfile::Image
-    );
-    assert!(actions.iter().all(|action| {
-        !matches!(
-            action,
-            ObservedWindowAction::Open(_) | ObservedWindowAction::Close(_)
-        )
-    }));
-}
-
-#[tokio::test]
-async fn a_message_that_opens_the_preview_window_moves_host_focus_to_it() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let path = PathBuf::from("/workspace/broken.bin");
-    browser.preview_engine.preview = Some(PreviewState::Loading(path.clone()));
-
-    let task = browser.update(Message::Preview(PreviewMessage::PreviewLoaded(
-        path,
-        Err("unreadable".to_owned()),
-    )));
-    let actions = deliver_window_presented(&mut browser, task).await;
-
-    let opened = actions.iter().find_map(|action| match action {
-        ObservedWindowAction::Open(window) => Some(*window),
-        _ => None,
-    });
-    assert_eq!(browser.preview_engine.preview_window, opened);
-    assert_eq!(Some(browser.focused_window), opened);
 }
 
 #[test]
@@ -631,421 +79,6 @@ fn image_preview_content_area_matches_the_image_size() {
 }
 
 #[test]
-fn maximized_observation_is_isolated_and_removed_when_window_closes() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
-
-    drop(browser.accept_window_maximized_observation(settings_window, WindowFrameState::Maximized));
-    assert!(browser.maximized_windows.contains(&settings_window));
-    assert!(!browser.maximized_windows.contains(&browser.main_window));
-
-    drop(browser.close_settings_window());
-    assert!(!browser.maximized_windows.contains(&settings_window));
-
-    drop(browser.accept_window_maximized_observation(settings_window, WindowFrameState::Maximized));
-    assert!(!browser.maximized_windows.contains(&settings_window));
-}
-
-#[tokio::test]
-async fn window_control_messages_target_the_source_window() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let source_window = browser.main_window;
-
-    let minimize =
-        observed_window_actions(browser.update(Message::WindowMinimizeRequested(source_window)))
-            .await;
-    assert_eq!(
-        minimize,
-        vec![ObservedWindowAction::Minimize(source_window)]
-    );
-
-    let maximize =
-        observed_window_actions(browser.update(Message::WindowMaximizeToggled(source_window)))
-            .await;
-    assert_eq!(
-        maximize,
-        vec![
-            ObservedWindowAction::ToggleMaximize(source_window),
-            ObservedWindowAction::QueryMaximized(source_window),
-            ObservedWindowAction::FrameObserved(source_window, WindowFrameState::Restored),
-        ]
-    );
-
-    let drag =
-        observed_window_actions(browser.update(Message::WindowDragRequested(source_window))).await;
-    assert_eq!(drag, vec![ObservedWindowAction::Drag(source_window)]);
-
-    let resize_directions = [
-        (window::Direction::North, ObservedResizeDirection::North),
-        (window::Direction::South, ObservedResizeDirection::South),
-        (window::Direction::East, ObservedResizeDirection::East),
-        (window::Direction::West, ObservedResizeDirection::West),
-        (
-            window::Direction::NorthEast,
-            ObservedResizeDirection::NorthEast,
-        ),
-        (
-            window::Direction::NorthWest,
-            ObservedResizeDirection::NorthWest,
-        ),
-        (
-            window::Direction::SouthEast,
-            ObservedResizeDirection::SouthEast,
-        ),
-        (
-            window::Direction::SouthWest,
-            ObservedResizeDirection::SouthWest,
-        ),
-    ];
-    for (direction, observed_direction) in resize_directions {
-        let resize = observed_window_actions(
-            browser.update(Message::WindowResizeRequested(source_window, direction)),
-        )
-        .await;
-        assert_eq!(
-            resize,
-            vec![ObservedWindowAction::Resize(
-                source_window,
-                observed_direction,
-            )]
-        );
-    }
-}
-
-#[tokio::test]
-async fn maximized_window_does_not_start_edge_resize() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let source_window = browser.main_window;
-    drop(browser.accept_window_maximized_observation(source_window, WindowFrameState::Maximized));
-
-    let actions = observed_window_actions(browser.update(Message::WindowResizeRequested(
-        source_window,
-        window::Direction::North,
-    )))
-    .await;
-
-    assert!(actions.is_empty());
-}
-
-#[tokio::test]
-async fn idle_shutdown_closes_every_window_and_exits_after_one_outcome() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    let properties_window = window::Id::unique();
-    let preview_window = window::Id::unique();
-    let transfer_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
-    browser.properties_window = Some(properties_window);
-    browser.preview_engine.preview_window = Some(preview_window);
-    browser.transfer_window = Some(transfer_window);
-
-    let shutdown = shutdown_actions(&mut browser, |browser| {
-        browser.close_auxiliary_window(browser.main_window)
-    })
-    .await;
-    let closed = shutdown
-        .iter()
-        .filter_map(|action| match action {
-            ShutdownAction::WindowClosed(window) => Some(*window),
-            _ => None,
-        })
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(
-        closed,
-        std::collections::HashSet::from([
-            browser.main_window,
-            settings_window,
-            properties_window,
-            preview_window,
-            transfer_window,
-        ])
-    );
-    assert!(!shutdown.contains(&ShutdownAction::PersistenceFinished));
-    assert!(!shutdown.contains(&ShutdownAction::Exit));
-    for window in [
-        settings_window,
-        properties_window,
-        preview_window,
-        transfer_window,
-    ] {
-        assert!(shutdown_actions(&mut browser, |browser| browser
-            .update(Message::ApplicationWindowClosed(window)))
-        .await
-        .is_empty());
-    }
-    let persisted = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::ApplicationWindowClosed(browser.main_window))
-    })
-    .await;
-    assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-    assert!(shutdown_actions(&mut browser, |browser| browser
-        .close_auxiliary_window(browser.main_window))
-    .await
-    .is_empty());
-    assert!(
-        observed_window_actions(browser.update(Message::AuxiliaryWindowResized(
-            browser.main_window,
-            900.0,
-            600.0,
-        )))
-        .await
-        .is_empty()
-    );
-
-    assert_eq!(
-        shutdown_actions(&mut browser, |browser| browser
-            .update(Message::ApplicationShutdownPersisted(Ok(()))))
-        .await,
-        vec![ShutdownAction::Exit]
-    );
-    assert!(shutdown_actions(&mut browser, |browser| browser
-        .update(Message::ApplicationShutdownPersisted(Ok(()))))
-    .await
-    .is_empty());
-}
-
-#[tokio::test]
-async fn observed_main_window_close_starts_persistence_without_a_second_close_action() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-    let shutdown = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::ApplicationWindowClosed(browser.main_window))
-    })
-    .await;
-
-    assert_eq!(shutdown, vec![ShutdownAction::PersistenceFinished]);
-    assert_eq!(
-        shutdown_actions(&mut browser, |browser| browser
-            .update(Message::ApplicationShutdownPersisted(Ok(()))))
-        .await,
-        vec![ShutdownAction::Exit]
-    );
-}
-
-#[tokio::test]
-async fn close_command_completion_is_a_bounded_missing_event_fallback() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.close_auxiliary_window(browser.main_window));
-
-    let persisted = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::ApplicationWindowCloseCommandsFinished)
-    })
-    .await;
-
-    assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn shutdown_waits_for_old_preferences_save_then_commits_latest_search_history() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let store =
-        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
-    let mut old_preferences = config::default_user_config().user_preferences().to_stored();
-    old_preferences.search_history = vec!["old".to_owned()];
-    UserSettingsStore::from(store.clone())
-        .save_user_preferences(&bennu_state::PreferencesChange {
-            seen: config::default_user_config().user_preferences().to_stored(),
-            current: old_preferences,
-        })
-        .expect("store old preferences");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
-        database: store.clone(),
-        column_width_overrides: HashMap::new(),
-        column_width_reference_content_width: None,
-        classified_startup_session: None,
-    })));
-    browser.user_preferences_save_in_flight = true;
-    browser
-        .user_config
-        .search_history
-        .record_submission("latest");
-
-    drop(browser.close_auxiliary_window(browser.main_window));
-    assert!(shutdown_actions(&mut browser, |browser| browser
-        .update(Message::ApplicationWindowClosed(browser.main_window)))
-    .await
-    .is_empty());
-
-    assert_eq!(
-        shutdown_actions(&mut browser, |browser| browser.update(
-            Message::UserPreferencesSaved(Ok(browser.user_config.user_preferences()))
-        ))
-        .await,
-        vec![ShutdownAction::PersistenceFinished]
-    );
-    assert_eq!(
-        UserSettingsStore::from(store.clone())
-            .read_user_preferences(&config::StoredUserPreferences::default())
-            .unwrap()
-            .unwrap()
-            .preferences
-            .search_history,
-        ["latest"]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn final_shutdown_session_waits_for_an_older_save_outcome() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let store =
-        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
-    let mut user_config = config::default_user_config();
-    user_config.startup_location_policy = config::StartupLocationPolicy::PreviousSession;
-    user_config.save_view_state = true;
-    let (mut browser, _) = FileBrowser::new(user_config);
-    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
-        database: store.clone(),
-        column_width_overrides: HashMap::new(),
-        column_width_reference_content_width: None,
-        classified_startup_session: None,
-    })));
-    let final_directory = temp_dir.path().join("final-directory");
-    fs::create_dir_all(&final_directory).unwrap();
-    browser.tab_mut().location = BrowserLocation::Directory(final_directory.clone());
-    browser.browser_session_saves_in_flight = 1;
-
-    let initial = shutdown_actions(&mut browser, |browser| {
-        browser.close_auxiliary_window(browser.main_window)
-    })
-    .await;
-    assert!(initial.contains(&ShutdownAction::WindowClosed(browser.main_window)));
-    assert!(!initial.contains(&ShutdownAction::PersistenceFinished));
-    assert!(shutdown_actions(&mut browser, |browser| browser
-        .update(Message::ApplicationWindowClosed(browser.main_window)))
-    .await
-    .is_empty());
-
-    let persisted = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::BrowserSessionSaved(Ok(())))
-    })
-    .await;
-    assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-    let stored = BrowserSessionStore::from(store.clone())
-        .read_browser_session()
-        .unwrap()
-        .unwrap();
-    let bennu_state::StoredBrowserLocation::Directory { path } = &stored.panes[0].tabs[0].location
-    else {
-        panic!("the saved tab should be a directory");
-    };
-    assert_eq!(path.to_path_buf(), final_directory);
-}
-
-/// 关窗口时还在跑的任务在后台做完：窗口立刻关，等所有任务都结束才提交一次、退出。
-#[tokio::test(flavor = "multi_thread")]
-async fn closing_the_window_lets_running_tasks_finish_before_the_shutdown_commit() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let store =
-        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
-        database: store.clone(),
-        column_width_overrides: HashMap::new(),
-        column_width_reference_content_width: None,
-        classified_startup_session: None,
-    })));
-    let copy = |name: &str| QueuedFileOperation::Copy {
-        transfers: vec![QueuedTransfer::new(
-            temp_dir.path().join(name),
-            temp_dir.path().join("target").join(name),
-        )],
-    };
-    let first = browser.operation_queue.enqueue(copy("first"));
-    let second = browser.operation_queue.enqueue(copy("second"));
-
-    let initial = shutdown_actions(&mut browser, |browser| {
-        browser.close_auxiliary_window(browser.main_window)
-    })
-    .await;
-    assert!(initial.contains(&ShutdownAction::WindowClosed(browser.main_window)));
-    assert!(shutdown_actions(&mut browser, |browser| browser
-        .update(Message::ApplicationWindowClosed(browser.main_window)))
-    .await
-    .is_empty());
-
-    // 取消的任务不发通知，测试不碰桌面通知服务；等待只看任务有没有结束。
-    let finish = |task_id| {
-        Message::FileOperationFinished(
-            task_id,
-            FileOperationCompletion::Canceled(file_operations::FileOperationOutcome::NoHistory),
-        )
-    };
-    assert!(
-        shutdown_actions(&mut browser, |browser| browser.update(finish(first)))
-            .await
-            .is_empty()
-    );
-    assert_eq!(
-        shutdown_actions(&mut browser, |browser| browser.update(finish(second))).await,
-        vec![ShutdownAction::PersistenceFinished]
-    );
-    assert_eq!(
-        shutdown_actions(&mut browser, |browser| browser
-            .update(Message::ApplicationShutdownPersisted(Ok(()))))
-        .await,
-        vec![ShutdownAction::Exit]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn close_all_windows_saves_browser_session_before_exit() {
-    let temp_dir = tempfile::tempdir().expect("create temp dir");
-    let root = temp_dir.path().join("home");
-    let deepest = root.join("project").join("src");
-    fs::create_dir_all(&deepest).expect("create column directory chain");
-    let store =
-        StateDatabase::open(temp_dir.path().join("state.sqlite")).expect("create state store");
-
-    let mut user_config = config::default_user_config();
-    user_config.startup_location_policy = config::StartupLocationPolicy::PreviousSession;
-    user_config.save_view_state = user_config.startup_location_policy.saves_view_state();
-    user_config.browser_view_mode = BrowserViewMode::Columns;
-    let (mut browser, _) = FileBrowser::new(user_config);
-    drop(browser.accept_state_database(Ok(LoadedStateDatabase {
-        database: store.clone(),
-        column_width_overrides: HashMap::new(),
-        column_width_reference_content_width: None,
-        classified_startup_session: None,
-    })));
-
-    browser.tab_mut().location = BrowserLocation::Directory(root.clone());
-    browser.tab_mut().choose_view_mode(BrowserViewMode::Columns);
-    browser.tab_mut().deepest_open_column_directory = Some(deepest.clone());
-
-    let shutdown = shutdown_actions(&mut browser, |browser| {
-        browser.close_auxiliary_window(browser.main_window)
-    })
-    .await;
-    assert!(shutdown.contains(&ShutdownAction::WindowClosed(browser.main_window)));
-    assert!(!shutdown.contains(&ShutdownAction::PersistenceFinished));
-    assert!(!shutdown.contains(&ShutdownAction::Exit));
-
-    let persisted = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::ApplicationWindowClosed(browser.main_window))
-    })
-    .await;
-    assert_eq!(persisted, vec![ShutdownAction::PersistenceFinished]);
-
-    let exit = shutdown_actions(&mut browser, |browser| {
-        browser.update(Message::ApplicationShutdownPersisted(Ok(())))
-    })
-    .await;
-    assert_eq!(exit, vec![ShutdownAction::Exit]);
-
-    let stored_session = BrowserSessionStore::from(store.clone())
-        .read_browser_session()
-        .expect("read browser session")
-        .expect("browser session should be stored");
-    let stored_deepest_directory = stored_session.panes[0].tabs[0]
-        .deepest_open_column_directory
-        .as_ref()
-        .map(|path| path.to_path_buf());
-    assert_eq!(stored_deepest_directory.as_deref(), Some(deepest.as_path()));
-}
-
-#[test]
 fn system_window_focus_ignores_late_unfocus_from_an_older_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let main_window = browser.main_window;
@@ -1064,58 +97,15 @@ fn system_window_focus_ignores_late_unfocus_from_an_older_window() {
     assert_eq!(browser.system_focused_window, None);
 }
 
-#[tokio::test]
-async fn main_window_refocus_rechecks_search_input_focus() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let main_window = browser.main_window;
-
-    assert_eq!(
-        widget_action_count(browser.handle_window_focused(main_window)).await,
-        1
-    );
-    assert_eq!(
-        widget_action_count(browser.handle_window_focused(window::Id::unique())).await,
-        0
-    );
-}
-
-#[tokio::test]
-async fn only_tab_key_rechecks_search_input_focus() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-
-    let enter = browser.update(Message::KeyboardKeyPressed {
-        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
-        modifiers: iced::keyboard::Modifiers::default(),
-        status: iced::event::Status::Captured,
-    });
-    assert_eq!(widget_action_count(enter).await, 0);
-
-    for (modifiers, expected_actions) in [
-        (iced::keyboard::Modifiers::default(), 1),
-        (iced::keyboard::Modifiers::SHIFT, 1),
-        (iced::keyboard::Modifiers::CTRL, 0),
-        (iced::keyboard::Modifiers::ALT, 0),
-    ] {
-        let tab = browser.update(Message::KeyboardKeyPressed {
-            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
-            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
-            modifiers,
-            status: iced::event::Status::Captured,
-        });
-        assert_eq!(widget_action_count(tab).await, expected_actions);
-    }
-}
-
 #[test]
 fn closing_focused_auxiliary_window_clears_system_focus() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
-    browser.focused_window = settings_window;
-    browser.system_focused_window = Some(settings_window);
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
+    browser.focused_window = preview_window;
+    browser.system_focused_window = Some(preview_window);
 
-    drop(browser.close_settings_window());
+    drop(browser.close_preview_window());
 
     assert_eq!(browser.system_focused_window, None);
     assert_eq!(browser.focused_window, browser.main_window);
@@ -1201,37 +191,6 @@ fn video_preview_size_fits_large_portrait_frame_to_max_height() {
     assert!(size.width < max_size.width);
     assert_close(size.height, max_size.height);
     assert_close(size.height / size.width, 1280.0 / 720.0);
-}
-
-#[test]
-fn pinned_preview_survives_main_window_pointer_press() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let preview_window = window::Id::unique();
-    browser.preview_engine.preview_window = Some(preview_window);
-    browser.preview_engine.preview_window_pinned = true;
-
-    drop(browser.update(Message::WindowPointerPressed {
-        window: browser.main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Ignored,
-    }));
-
-    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
-    assert!(browser.preview_engine.preview_window_pinned);
-}
-
-#[test]
-fn unpinned_preview_closes_on_main_window_pointer_press() {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(window::Id::unique());
-
-    drop(browser.update(Message::WindowPointerPressed {
-        window: browser.main_window,
-        button: iced::mouse::Button::Left,
-        status: iced::event::Status::Ignored,
-    }));
-
-    assert!(browser.preview_engine.preview_window.is_none());
 }
 
 #[test]
@@ -1344,11 +303,15 @@ fn pinned_preview_survives_preview_window_unfocus() {
 #[test]
 fn unpinned_preview_closes_when_preview_window_unfocuses() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(window::Id::unique());
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
 
-    drop(browser.update(Message::WindowUnfocused(
-        browser.preview_engine.preview_window.unwrap(),
-    )));
+    // X11 上新开的窗口拿到焦点之前先收到一次失焦：那一次不关。
+    drop(browser.update(Message::WindowUnfocused(preview_window)));
+    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
+
+    drop(browser.update(Message::WindowFocused(preview_window)));
+    drop(browser.update(Message::WindowUnfocused(preview_window)));
 
     assert!(browser.preview_engine.preview_window.is_none());
 }
@@ -1376,7 +339,7 @@ fn selecting_settings_category_clears_open_subpage() {
 #[test]
 fn logs_load_when_their_subpage_opens_not_when_about_opens() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.settings_window = Some(window::Id::unique());
+    browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
 
     drop(browser.select_settings_category(SettingsCategory::About));
     assert!(!browser.application_logs.is_loading());
@@ -1388,8 +351,7 @@ fn logs_load_when_their_subpage_opens_not_when_about_opens() {
 #[test]
 fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
+    browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
     browser.selected_settings_category = SettingsCategory::About;
     drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
@@ -1397,24 +359,28 @@ fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
 
     assert!(browser.settings_subpage.is_none());
     assert_eq!(browser.selected_settings_category, SettingsCategory::About);
-    assert_eq!(browser.settings_window, Some(settings_window));
+    assert!(browser.settings_window.is_some());
 }
 
 #[test]
 fn escape_returns_from_settings_subpage_before_closing_settings_window() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let settings_window = window::Id::unique();
-    browser.settings_window = Some(settings_window);
-    browser.focused_window = settings_window;
+    browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
     browser.selected_settings_category = SettingsCategory::About;
     drop(browser.select_settings_subpage(SettingsSubpage::Logs));
 
-    drop(browser.handle_focused_window_escape_pressed());
+    let escape = || {
+        Message::SideWindowKey(
+            crate::tondo_windows::SideWindow::Settings,
+            crate::shortcuts::KeyPress::named(crate::shortcuts::NamedKey::Escape),
+        )
+    };
+    drop(browser.update(escape()));
     assert!(browser.settings_subpage.is_none());
-    assert_eq!(browser.settings_window, Some(settings_window));
+    assert!(browser.settings_window.is_some());
 
-    drop(browser.handle_focused_window_escape_pressed());
-    assert_eq!(browser.settings_window, None);
+    drop(browser.update(escape()));
+    assert!(browser.settings_window.is_none());
 }
 
 /// 窗口图标跟着界面的深浅走：启动时按浅色（系统深浅还没读到），系统换了深浅跟着换，预览以后开的
@@ -1424,13 +390,43 @@ fn window_icons_follow_the_appearance_of_the_interface() {
     use bennu_theme::{AppearanceMode, ThemeMode};
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
-    assert!(browser.window_icon().is_some());
+    assert!(crate::app_icon::window_icon(browser.window_icon_appearance).is_some());
 
     drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Dark);
-    assert!(browser.preview_engine.window_identity.icon.is_some());
 
     browser.user_config.theme_mode = ThemeMode::Light;
     drop(browser.update(Message::SystemModeChanged(AppearanceMode::Dark)));
     assert_eq!(browser.window_icon_appearance, AppearanceMode::Light);
+}
+
+#[test]
+fn a_click_in_the_main_window_clears_the_global_error() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.show_global_error("failure");
+    drop(browser.update(Message::MainWindowPressed));
+    assert_eq!(browser.current_error(), None);
+}
+
+#[test]
+fn pinned_preview_survives_a_click_in_the_main_window() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let preview_window = window::Id::unique();
+    browser.preview_engine.preview_window = Some(preview_window);
+    browser.preview_engine.preview_window_pinned = true;
+
+    drop(browser.update(Message::MainWindowPressed));
+
+    assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
+    assert!(browser.preview_engine.preview_window_pinned);
+}
+
+#[test]
+fn unpinned_preview_closes_on_a_click_in_the_main_window() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.preview_engine.preview_window = Some(window::Id::unique());
+
+    drop(browser.update(Message::MainWindowPressed));
+
+    assert!(browser.preview_engine.preview_window.is_none());
 }

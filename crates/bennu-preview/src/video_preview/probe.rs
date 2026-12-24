@@ -65,8 +65,22 @@ pub struct SubtitleTrack {
 }
 
 impl VideoStreamFacts {
+    /// 像素格式里的位深（yuv420p10le → 10，p010le → 10）；看不出来是 None。nv12 这类名字里的数字不是位深。
+    pub(crate) fn bit_depth(&self) -> Option<u32> {
+        let format = self.pixel_format.as_deref()?;
+        let name = format
+            .strip_suffix("le")
+            .or_else(|| format.strip_suffix("be"))
+            .unwrap_or(format);
+        let digits_start = name.rfind(|character: char| !character.is_ascii_digit())? + 1;
+        if !name[..digits_start].ends_with('p') {
+            return None;
+        }
+        name[digits_start..].parse().ok()
+    }
+
     /// 显示出来的宽高：转正、把非方形像素（DVD 等）拉成方形之后。
-    pub fn display_size(&self) -> (f64, f64) {
+    pub(crate) fn display_size(&self) -> (f64, f64) {
         let quarter_turn = self.rotation % 180 == 90;
         let (width, height, (aspect_x, aspect_y)) = if quarter_turn {
             (
@@ -96,7 +110,10 @@ pub enum YuvMatrix {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoTransfer {
     Sdr,
-    Pq,
+    /// 片源最亮多少尼特：压高光照它压。
+    Pq {
+        peak_nits: u32,
+    },
     Hlg,
 }
 
@@ -115,7 +132,7 @@ pub struct VideoColor {
 }
 
 impl VideoColor {
-    pub fn is_hdr(self) -> bool {
+    pub(crate) fn is_hdr(self) -> bool {
         self.transfer != VideoTransfer::Sdr
     }
 }
@@ -125,13 +142,13 @@ const IMAGE_SUBTITLE_CODECS: [&str; 4] =
     ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
 
 #[derive(Debug)]
-pub enum VideoProbeError {
+pub(crate) enum VideoProbeError {
     /// 没装 ffmpeg（ffprobe 启动报 NotFound）。
     FfmpegMissing,
     Failed(String),
 }
 
-pub fn probe_video_blocking(path: &Path) -> Result<VideoProbe, VideoProbeError> {
+pub(crate) fn probe_video_blocking(path: &Path) -> Result<VideoProbe, VideoProbeError> {
     let output = tool_confinement::std_command("ffprobe", &ToolAccess::reading(path))
         .args(["-v", "error", "-print_format", "json"])
         .args(["-show_format", "-show_streams"])
@@ -249,7 +266,9 @@ fn color(stream: &Value, height: u32) -> VideoColor {
         _ => YuvMatrix::Bt601,
     };
     let transfer = match stream["color_transfer"].as_str() {
-        Some("smpte2084") => VideoTransfer::Pq,
+        Some("smpte2084") => VideoTransfer::Pq {
+            peak_nits: peak_nits(stream).unwrap_or(UNKNOWN_PEAK_NITS),
+        },
         Some("arib-std-b67") => VideoTransfer::Hlg,
         _ => VideoTransfer::Sdr,
     };
@@ -262,6 +281,27 @@ fn color(stream: &Value, height: u32) -> VideoColor {
         transfer,
         primaries,
     }
+}
+
+/// 没标最亮多少的按这个算：HDR10 的母带大多是 1000 尼特的屏幕上调的。
+const UNKNOWN_PEAK_NITS: u32 = 1000;
+
+/// 整片实际的最高亮度和母带屏幕的峰值里小的那个；标 0 是「不知道」。
+fn peak_nits(stream: &Value) -> Option<u32> {
+    let side_data = stream["side_data_list"].as_array()?;
+    let content = side_data
+        .iter()
+        .find_map(|entry| positive_number(&entry["max_content"]))
+        .and_then(|nits| u32::try_from(nits).ok());
+    let mastering = side_data
+        .iter()
+        .find_map(|entry| rational(&entry["max_luminance"]))
+        .map(|(numerator, denominator)| numerator / denominator);
+    [content, mastering]
+        .into_iter()
+        .flatten()
+        .filter(|nits| *nits > 0)
+        .min()
 }
 
 /// 显示矩阵里的 rotation 是逆时针角度（-90 = 顺时针转 90 度显示）；老文件写在 rotate 标签里（顺时针）。

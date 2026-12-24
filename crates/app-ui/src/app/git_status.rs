@@ -12,7 +12,8 @@ use file_core::git_status::{
     GitStatusSnapshot, GitTone, GitWorkTree,
 };
 use file_core::{DirectoryEntry, DirectoryEntryChanges, FileKind, ResolvedEntryChange};
-use iced::{Subscription, Task};
+use crate::subscription::Subscription;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::Message;

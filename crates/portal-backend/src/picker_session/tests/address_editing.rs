@@ -175,43 +175,6 @@ fn matched_replies_fill_suggestions_and_enable_keyboard_routing() {
 }
 
 #[test]
-fn cancelling_keeps_draft_snapshot_for_exit_transition() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    session.update(SessionMessage::AddressEditingStarted);
-    session.update(SessionMessage::AddressEditChanged("/tmp/draft".to_string()));
-
-    session.update(SessionMessage::AddressEditingCancelled);
-
-    assert!(session.address_editing.is_none());
-    // 渐出期间视图从过渡快照里渲染草稿。
-    assert_eq!(session.address_exit_snapshot(), Some("/tmp/draft"));
-    assert!(session.address_transition_fraction() > 0.0);
-    assert!(session.is_animating());
-}
-
-#[test]
-fn completed_exit_transition_is_collected_after_duration() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    session.update(SessionMessage::AddressEditingStarted);
-    session.update(SessionMessage::AddressEditingCancelled);
-    assert!(session.address_bar_transition.is_some());
-
-    // 真实时间过渡（160ms 级）：等播完再推帧，退出过渡必须被摘除。
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    session.advance_address_bar_transition();
-
-    assert!(session.address_bar_transition.is_none());
-    assert!(!session.is_animating());
-    assert_eq!(session.address_exit_snapshot(), None);
-}
-
-#[test]
 fn navigate_back_forward_bounds_follow_history_position() {
     let (mut session, _receiver) = session(PickerKind::OpenFile {
         multiple: false,
@@ -326,28 +289,6 @@ fn repeated_address_editing_start_keeps_existing_draft() {
             .map(|editing| editing.draft.as_str()),
         Some("/tmp/edited")
     );
-}
-
-#[test]
-fn completed_enter_transition_holds_at_full_and_is_not_collected() {
-    let (mut session, _receiver) = session(PickerKind::OpenFile {
-        multiple: false,
-        directory: false,
-    });
-    session.update(SessionMessage::AddressEditingStarted);
-
-    // 进入方向播完停在 1.0：advance 只回收 exit 侧，保留它是为了下次
-    // 退出能从中点连续起步（锁住 C1 修复依赖的不变量）。
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    session.advance_address_bar_transition();
-
-    let transition = session
-        .address_bar_transition
-        .as_ref()
-        .expect("enter transition is kept after completion");
-    assert_eq!(transition.target_fraction(), 1.0);
-    assert!(transition.is_complete());
-    assert!(!session.is_animating());
 }
 
 #[test]

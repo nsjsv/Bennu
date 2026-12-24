@@ -21,6 +21,8 @@ pub(crate) enum CommandLineAction {
     /// `--new-window`：不管“启动行为”设置，自己开一个窗口，不交给已经开着的窗口。
     LaunchInNewWindow(ApplicationLaunchRequest),
     ActivationService,
+    /// `--file-chooser-service`：别的程序要选文件时弹窗口的后台服务，和主窗口不是一个进程。
+    FileChooserService,
     /// `--box`、`--show`、`--hide`、`--toggle`：对开着的 Bennu 说一句话。
     Instance(InstanceCommand),
     RendererProbe,
@@ -187,11 +189,10 @@ pub(crate) fn parse_arguments(
 
     let mut parser = lexopt::Parser::from_args(arguments);
     let mut path_arguments = Vec::new();
-    let mut activation_service = false;
-    let mut renderer_probe = false;
     let mut new_window = false;
     let mut select = false;
-    let mut instance_commands = Vec::new();
+    // 只能单独用的那些：不带路径，也不和别的选项一起。
+    let mut alone = Vec::new();
     while let Some(argument) = parser
         .next()
         .map_err(|error| CommandLineError::Arguments(error.to_string()))?
@@ -199,14 +200,34 @@ pub(crate) fn parse_arguments(
         match argument {
             Short('h') | Long("help") => return Ok(CommandLineAction::PrintHelp),
             Short('V') | Long("version") => return Ok(CommandLineAction::PrintVersion),
-            Long("activation-service") => activation_service = true,
-            Long("renderer-probe") => renderer_probe = true,
             Long("new-window") => new_window = true,
             Long("select") => select = true,
-            Long("box") => instance_commands.push(InstanceCommand::OpenSuperBox),
-            Long("show") => instance_commands.push(InstanceCommand::Show),
-            Long("hide") => instance_commands.push(InstanceCommand::Hide),
-            Long("toggle") => instance_commands.push(InstanceCommand::Toggle),
+            Long("activation-service") => {
+                alone.push(("--activation-service", CommandLineAction::ActivationService));
+            }
+            Long("file-chooser-service") => {
+                alone.push((
+                    "--file-chooser-service",
+                    CommandLineAction::FileChooserService,
+                ));
+            }
+            Long("renderer-probe") => {
+                alone.push((RENDERER_PROBE_ARGUMENT, CommandLineAction::RendererProbe));
+            }
+            Long("box") => alone.push((
+                "--box",
+                CommandLineAction::Instance(InstanceCommand::OpenSuperBox),
+            )),
+            Long("show") => {
+                alone.push(("--show", CommandLineAction::Instance(InstanceCommand::Show)))
+            }
+            Long("hide") => {
+                alone.push(("--hide", CommandLineAction::Instance(InstanceCommand::Hide)))
+            }
+            Long("toggle") => alone.push((
+                "--toggle",
+                CommandLineAction::Instance(InstanceCommand::Toggle),
+            )),
             Value(path) => path_arguments.push(path),
             unexpected => {
                 return Err(CommandLineError::Arguments(
@@ -216,52 +237,18 @@ pub(crate) fn parse_arguments(
         }
     }
 
-    if activation_service && renderer_probe {
-        return Err(CommandLineError::Arguments(
-            "--activation-service and --renderer-probe cannot be used together".to_owned(),
-        ));
-    }
-    if new_window && (activation_service || renderer_probe) {
-        return Err(CommandLineError::Arguments(
-            "--new-window only applies to opening a window".to_owned(),
-        ));
+    let others = alone.len() > 1 || new_window || select || !path_arguments.is_empty();
+    if let Some((option, action)) = alone.into_iter().next() {
+        return match others {
+            true => Err(CommandLineError::Arguments(format!(
+                "{option} takes no paths or other options"
+            ))),
+            false => Ok(action),
+        };
     }
     if select && path_arguments.is_empty() {
         return Err(CommandLineError::Arguments(
             "--select needs the paths to select".to_owned(),
-        ));
-    }
-
-    if let Some(&command) = instance_commands.first() {
-        if instance_commands.len() > 1
-            || activation_service
-            || renderer_probe
-            || new_window
-            || select
-            || !path_arguments.is_empty()
-        {
-            return Err(CommandLineError::Arguments(
-                "--box, --show, --hide and --toggle take no paths or other options".to_owned(),
-            ));
-        }
-        return Ok(CommandLineAction::Instance(command));
-    }
-
-    if renderer_probe {
-        if path_arguments.is_empty() {
-            return Ok(CommandLineAction::RendererProbe);
-        }
-        return Err(CommandLineError::Arguments(
-            "--renderer-probe does not accept path arguments".to_owned(),
-        ));
-    }
-
-    if activation_service {
-        if path_arguments.is_empty() {
-            return Ok(CommandLineAction::ActivationService);
-        }
-        return Err(CommandLineError::Arguments(
-            "--activation-service does not accept path arguments".to_owned(),
         ));
     }
 
@@ -426,57 +413,6 @@ mod tests {
             action,
             CommandLineAction::Launch(ApplicationLaunchRequest::ConfiguredStartup)
         );
-    }
-
-    #[test]
-    fn hidden_activation_service_rejects_path_operands() {
-        let root = TempDir::new().expect("create temp directory");
-
-        assert_eq!(
-            parse([OsString::from("--activation-service")], root.path())
-                .expect("parse activation service"),
-            CommandLineAction::ActivationService
-        );
-        let error = parse(
-            [
-                OsString::from("--activation-service"),
-                root.path().as_os_str().to_owned(),
-            ],
-            root.path(),
-        )
-        .expect_err("activation service must reject paths");
-        assert!(matches!(error, CommandLineError::Arguments(_)));
-    }
-
-    #[test]
-    fn hidden_renderer_probe_rejects_extra_operands_and_other_hidden_modes() {
-        let root = TempDir::new().expect("create temp directory");
-
-        assert_eq!(
-            parse([OsString::from("--renderer-probe")], root.path()).expect("parse renderer probe"),
-            CommandLineAction::RendererProbe
-        );
-        let path_error = parse(
-            [
-                OsString::from("--renderer-probe"),
-                root.path().as_os_str().to_owned(),
-            ],
-            root.path(),
-        )
-        .expect_err("renderer probe must reject paths");
-        assert!(matches!(path_error, CommandLineError::Arguments(_)));
-
-        let mixed_mode_error = parse(
-            [
-                OsString::from("--renderer-probe"),
-                OsString::from("--activation-service"),
-            ],
-            root.path(),
-        )
-        .expect_err("renderer probe must reject the activation service mode");
-        assert!(matches!(mixed_mode_error, CommandLineError::Arguments(_)));
-        assert!(!HELP_TEXT.contains("renderer-probe"));
-        assert!(HELP_TEXT.contains("--box"));
     }
 
     #[test]
@@ -707,27 +643,35 @@ mod tests {
         assert_eq!(workspace.workspace.tabs()[0].selected_paths(), &[file]);
     }
 
+    /// 给后台、给开着的窗口的那些选项：单独用才认，带了路径、别的选项都报错，不挑一个来做。
     #[test]
-    fn instance_commands_take_nothing_else() {
+    fn options_that_stand_alone_take_nothing_else() {
         let here = std::path::Path::new("/");
-        for (flag, command) in [
-            ("--box", InstanceCommand::OpenSuperBox),
-            ("--show", InstanceCommand::Show),
-            ("--hide", InstanceCommand::Hide),
-            ("--toggle", InstanceCommand::Toggle),
-        ] {
-            assert_eq!(
-                parse_arguments([OsString::from(flag)], here).unwrap(),
-                CommandLineAction::Instance(command)
-            );
-            for extra in [
-                "--new-window",
+        let alone = [
+            (
                 "--box",
-                "--show",
-                "--hide",
+                CommandLineAction::Instance(InstanceCommand::OpenSuperBox),
+            ),
+            ("--show", CommandLineAction::Instance(InstanceCommand::Show)),
+            ("--hide", CommandLineAction::Instance(InstanceCommand::Hide)),
+            (
                 "--toggle",
-                "/tmp",
-            ] {
+                CommandLineAction::Instance(InstanceCommand::Toggle),
+            ),
+            ("--activation-service", CommandLineAction::ActivationService),
+            (
+                "--file-chooser-service",
+                CommandLineAction::FileChooserService,
+            ),
+            ("--renderer-probe", CommandLineAction::RendererProbe),
+        ];
+        for (flag, action) in &alone {
+            assert_eq!(
+                &parse_arguments([OsString::from(flag)], here).unwrap(),
+                action
+            );
+            let others = alone.iter().map(|(other, _)| *other);
+            for extra in others.chain(["--new-window", "--select", "/tmp"]) {
                 assert!(
                     parse_arguments([OsString::from(flag), OsString::from(extra)], here).is_err(),
                     "{flag} {extra}"
@@ -737,9 +681,16 @@ mod tests {
     }
 
     #[test]
-    fn help_lists_every_instance_command() {
+    fn help_lists_what_people_type_and_not_what_services_pass() {
         for flag in ["--box", "--show", "--hide", "--toggle"] {
             assert!(HELP_TEXT.contains(flag), "{flag}");
+        }
+        for flag in [
+            "--activation-service",
+            "--file-chooser-service",
+            "--renderer-probe",
+        ] {
+            assert!(!HELP_TEXT.contains(flag), "{flag}");
         }
     }
 }

@@ -369,3 +369,50 @@ async fn an_accepted_session_tells_who_sent_what_and_reports_progress_per_file()
     };
     assert_eq!((file_id.as_str(), received), ("7", 5));
 }
+
+/// 不收新的以后：正在传的照常传完，还在等确认的、新来的都当场被拒；再收时和原来一样。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refusing_new_requests_lets_the_running_transfer_finish() {
+    let (mut server, session) = run_trusted_session(vec![("0", meta("0", "a.txt", 5))]).await;
+    server.favorites.send_replace(Vec::new());
+    let waiting = tokio::spawn(super::prepare_with(
+        server.sender.client.clone(),
+        server.base.clone(),
+        files_map(vec![("1", meta("1", "b.txt", 5))]),
+    ));
+    wait_for(&mut server.events, |event| {
+        matches!(event, ServiceEvent::IncomingRequest { .. })
+    })
+    .await;
+
+    server.state.refuse_new_requests();
+
+    assert_eq!(waiting.await.unwrap().status(), 403);
+    let fresh = super::prepare(&server, files_map(vec![("2", meta("2", "c.txt", 5))])).await;
+    assert_eq!(fresh.status(), 403);
+    let upload = post(
+        &server,
+        &format!(
+            "/api/localsend/v2/upload?sessionId={}&fileId=0&token={}",
+            session.session_id, session.files["0"],
+        ),
+    )
+    .body("hello")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(upload.status(), 200);
+    let finished = wait_for(&mut server.events, |event| {
+        matches!(event, ServiceEvent::ReceiveFinished { .. })
+    })
+    .await;
+    let ServiceEvent::ReceiveFinished { report, .. } = finished else {
+        unreachable!()
+    };
+    assert_eq!(report.saved_paths().len(), 1);
+
+    server.state.take_new_requests();
+    server.favor(&server.sender.fingerprint.clone());
+    let again = super::prepare(&server, files_map(vec![("3", meta("3", "d.txt", 5))])).await;
+    assert_eq!(again.status(), 201);
+}

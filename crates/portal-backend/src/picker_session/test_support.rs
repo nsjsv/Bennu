@@ -2,17 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{PickerSession, SelectionGesture, SessionMessage};
-
-fn gesture(ctrl: bool, shift: bool) -> SelectionGesture {
-    if shift {
-        SelectionGesture::Extend
-    } else if ctrl {
-        SelectionGesture::Toggle
-    } else {
-        SelectionGesture::Replace
-    }
-}
+use super::{PickerSession, SessionMessage};
 
 impl PickerSession {
     /// 第 index 行的路径；越界给一个不存在的路径（测试“点到已经没了的行”）。
@@ -30,11 +20,48 @@ impl PickerSession {
             .unwrap_or_else(|| PathBuf::from("/nonexistent-row"))
     }
 
+    /// 列表点了第 index 行（按着 Ctrl、Shift 照列表自己认选中的规则）：交来的是列表认完的选中。
     pub(crate) fn entry_click(&self, index: usize, ctrl: bool, shift: bool) -> SessionMessage {
-        SessionMessage::EntryClicked {
-            path: self.row_path(index),
-            gesture: gesture(ctrl, shift),
+        let paths: Vec<PathBuf> = self
+            .rows
+            .iter()
+            .map(|row| row.entry.path().to_path_buf())
+            .collect();
+        let (paths, cursor) = self.clicked(&paths, self.row_path(index), ctrl, shift);
+        SessionMessage::EntriesChosen { paths, cursor }
+    }
+
+    /// 列表照修饰键认出的选中：Shift 从锚点到点的那一项，Ctrl 加上或去掉它，都不按只选它。
+    fn clicked(
+        &self,
+        order: &[PathBuf],
+        path: PathBuf,
+        ctrl: bool,
+        shift: bool,
+    ) -> (Vec<PathBuf>, Option<PathBuf>) {
+        let mut chosen = self.selected_paths();
+        if shift {
+            let anchor = self
+                .selection
+                .anchor()
+                .and_then(|anchor| order.iter().position(|candidate| candidate == anchor))
+                .unwrap_or(0);
+            let Some(at) = order.iter().position(|candidate| *candidate == path) else {
+                return (chosen, Some(path));
+            };
+            let (low, high) = (anchor.min(at), anchor.max(at));
+            chosen = order[low..=high].to_vec();
+        } else if ctrl {
+            match chosen.iter().position(|candidate| *candidate == path) {
+                Some(at) => {
+                    chosen.remove(at);
+                }
+                None => chosen.push(path.clone()),
+            }
+        } else {
+            chosen = vec![path.clone()];
         }
+        (chosen, Some(path))
     }
 
     pub(crate) fn entry_double_click(&self, index: usize) -> SessionMessage {
@@ -49,12 +76,6 @@ impl PickerSession {
         }
     }
 
-    pub(crate) fn hover_row(&self, index: usize) -> SessionMessage {
-        SessionMessage::EntryHovered {
-            path: self.row_path(index),
-        }
-    }
-
     pub(crate) fn column_click(
         &self,
         lane: usize,
@@ -62,10 +83,15 @@ impl PickerSession {
         ctrl: bool,
         shift: bool,
     ) -> SessionMessage {
-        SessionMessage::ColumnEntryClicked {
+        let order: Vec<PathBuf> = self
+            .column_entries_iter(lane)
+            .map(|entry| entry.path().to_path_buf())
+            .collect();
+        let (paths, cursor) = self.clicked(&order, self.lane_path(lane, index), ctrl, shift);
+        SessionMessage::ColumnEntriesChosen {
             lane,
-            path: self.lane_path(lane, index),
-            gesture: gesture(ctrl, shift),
+            paths,
+            cursor,
         }
     }
 
@@ -81,11 +107,6 @@ impl PickerSession {
     pub(crate) fn primary_selected_row(&self) -> Option<usize> {
         let target = self.preview_target_entry()?.path().to_path_buf();
         self.rows.iter().position(|row| row.entry.path() == target)
-    }
-
-    pub(crate) fn hovered_index(&self) -> Option<usize> {
-        let hovered = self.hovered.as_deref()?;
-        self.rows.iter().position(|row| row.entry.path() == hovered)
     }
 
     /// 第 lane 栏的光标位置（光标只在焦点栏）。

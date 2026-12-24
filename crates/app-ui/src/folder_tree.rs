@@ -1,5 +1,5 @@
 //! 文件夹树：从根开始只列文件夹，展开到哪列到哪。只记列过的那几层，列表在后台读；跟着活动
-//! 窗格的当前目录展开它的上级。根照 Dolphin：当前目录在主目录里时是主目录，出了主目录是 `/`
+//! 窗格的当前目录展开它的上级。根：当前目录在主目录里时是主目录，出了主目录是 `/`
 //! （「只限主目录」关掉后总是 `/`）。根自己不占一行，第一层是根下面的文件夹。
 
 use std::collections::{HashMap, HashSet};
@@ -61,16 +61,8 @@ pub(crate) struct FolderTree {
     expanded: HashSet<PathBuf>,
     /// 活动窗格的当前目录：高亮它。
     current: Option<PathBuf>,
-    /// 跟随之后还没把当前目录滚出来：等它那一行出现（上级都列完）再滚。
-    reveal_pending: bool,
     next_request: u64,
-    /// 视口：滚动位置和高度，画哪几行、要不要滚都按它。
-    pub(crate) scroll_offset: f32,
-    pub(crate) viewport_height: f32,
 }
-
-/// 还没量到视口时当它这么高：先画这么多行，量到了再按真的来。
-const UNMEASURED_VIEWPORT_HEIGHT: f32 = 1200.0;
 
 /// 树的根：当前目录在主目录里（且只限主目录）时是主目录，否则是 `/`。
 pub(crate) fn tree_root(directory: &Path, home: &Path, limit_to_home: bool) -> PathBuf {
@@ -89,10 +81,7 @@ impl FolderTree {
             listings: HashMap::new(),
             expanded: HashSet::new(),
             current: None,
-            reveal_pending: false,
             next_request: 0,
-            scroll_offset: 0.0,
-            viewport_height: UNMEASURED_VIEWPORT_HEIGHT,
         }
     }
 
@@ -114,10 +103,9 @@ impl FolderTree {
         (!self.listings.contains_key(&root)).then(|| self.start_listing(root))
     }
 
-    /// 当前目录换了：展开根和它之间的每一级，高亮它，等它那一行出来后滚过去。
+    /// 当前目录换了：展开根和它之间的每一级，高亮它，高亮着的那一行由树的列表自己滚到看得见。
     pub(crate) fn follow(&mut self, directory: &Path) -> Vec<ListingRequest> {
         self.current = Some(directory.to_path_buf());
-        self.reveal_pending = true;
         let mut requests = Vec::from_iter(self.list_root());
         let ancestors = directory
             .ancestors()
@@ -252,38 +240,6 @@ impl FolderTree {
                 self.push_rows(&folder.path, depth + 1, rows);
             }
         }
-    }
-
-    /// 跟随后当前目录那一行出来了：返回它是第几行（只返回一次）。上级有读不了的、当前目录
-    /// 就是根时不再等。
-    pub(crate) fn take_reveal(&mut self) -> Option<usize> {
-        if !self.reveal_pending {
-            return None;
-        }
-        let current = self.current.as_deref()?;
-        if let Some(index) = self.rows().iter().position(|row| row.path == current) {
-            self.reveal_pending = false;
-            return Some(index);
-        }
-        let still_listing = current
-            .ancestors()
-            .skip(1)
-            .take_while(|ancestor| ancestor.starts_with(&self.root))
-            .any(|ancestor| matches!(self.listings.get(ancestor), Some(Listing::Loading { .. })));
-        if !still_listing {
-            self.reveal_pending = false;
-        }
-        None
-    }
-
-    /// 把第 `index` 行滚进视口要滚到哪（已经在里面时 None）：滚到视口中间。
-    pub(crate) fn scroll_target_for_row(&self, index: usize) -> Option<f32> {
-        let top = index as f32 * FOLDER_ROW_HEIGHT;
-        let visible = self.scroll_offset..self.scroll_offset + self.viewport_height;
-        if visible.contains(&top) && visible.contains(&(top + FOLDER_ROW_HEIGHT)) {
-            return None;
-        }
-        Some((top - (self.viewport_height - FOLDER_ROW_HEIGHT) / 2.0).max(0.0))
     }
 
     fn start_listing(&mut self, directory: PathBuf) -> ListingRequest {

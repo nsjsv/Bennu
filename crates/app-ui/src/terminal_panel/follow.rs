@@ -1,4 +1,4 @@
-//! 终端和文件区互相跟着换目录（Dolphin 做法）。
+//! 终端和文件区互相跟着换目录。
 //!
 //! - 文件区的目标变了 → 激活的 shell 标签 cd 过去：只在 shell 空闲（前台没有程序）时，先用
 //!   SIGINT 清掉敲了一半的命令——不然 `rm -rf *` 后面接上 cd 就成了另一条命令。
@@ -9,7 +9,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::session::SessionId;
 use super::tabs::TabProgram;
@@ -264,7 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cd_in_the_focused_terminal_moves_the_file_area_once_the_prompt_shows() {
-        use iced::futures::StreamExt;
+        use futures::StreamExt;
 
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().canonicalize().unwrap();

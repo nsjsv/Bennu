@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::futures::stream::{self, Stream, StreamExt};
-use iced::widget::image;
-use iced::Size;
+use crate::picture::Picture;
+use bennu_ui_types::Size;
+use futures::stream::{self, Stream, StreamExt};
 
 use super::{load_video_still, FramePlan, SeekPrecision};
 
@@ -68,23 +68,23 @@ impl StoryboardSheet {
 
 /// 缩略图画多大（逻辑像素）：长边 `CELL_LONG_EDGE`，比例跟画面一样（小视频也放到这么大）。
 pub(crate) fn storyboard_cell_size(plan: &FramePlan) -> Size {
-    let (width, height) = (plan.width as f32, plan.height as f32);
+    let (width, height) = (plan.width() as f32, plan.height() as f32);
     let scale = CELL_LONG_EDGE / width.max(height);
     Size::new(width * scale, height * scale)
 }
 
 /// 做好的缩略图：视图拿去画，克隆只是加引用计数。
 #[derive(Debug, Clone)]
-pub struct StoryboardPictures {
+pub(crate) struct StoryboardPictures {
     sheet: StoryboardSheet,
     /// 画出来多大（逻辑像素），比例跟画面一样。
     pub(crate) cell_size: Size,
-    cells: Arc<Vec<Option<image::Handle>>>,
+    cells: Arc<Vec<Option<Picture>>>,
 }
 
 impl StoryboardPictures {
     /// `position` 那一刻用哪张：那一格做好了就用它，没有就用离得最近的做好的那格。
-    pub(crate) fn picture_at(&self, position: Duration) -> Option<&image::Handle> {
+    pub(crate) fn picture_at(&self, position: Duration) -> Option<&Picture> {
         let wanted = self.sheet.cell_at(position) as usize;
         let nearest = (0..self.cells.len())
             .filter(|index| self.cells[*index].is_some())
@@ -98,11 +98,15 @@ impl StoryboardPictures {
 pub struct VideoStoryboard {
     pictures: StoryboardPictures,
     /// 换文件、预览结束时随播放状态丢掉，后台任务跟着停（正在跑的 ffmpeg 被杀掉）。
-    _work: iced::task::Handle,
+    _work: tondo_ui::task::AbortOnDrop,
 }
 
 impl VideoStoryboard {
-    pub(crate) fn new(sheet: StoryboardSheet, cell_size: Size, work: iced::task::Handle) -> Self {
+    pub(crate) fn new(
+        sheet: StoryboardSheet,
+        cell_size: Size,
+        work: tondo_ui::task::AbortOnDrop,
+    ) -> Self {
         Self {
             pictures: StoryboardPictures {
                 sheet,
@@ -117,7 +121,7 @@ impl VideoStoryboard {
         &self.pictures
     }
 
-    pub(crate) fn accept_cell(&mut self, index: u32, picture: image::Handle) {
+    pub(crate) fn accept_cell(&mut self, index: u32, picture: Picture) {
         if let Some(cell) = Arc::make_mut(&mut self.pictures.cells).get_mut(index as usize) {
             *cell = Some(picture);
         }
@@ -130,7 +134,7 @@ pub(crate) fn storyboard_cells(
     path: PathBuf,
     plan: Arc<FramePlan>,
     sheet: StoryboardSheet,
-) -> impl Stream<Item = (u32, image::Handle)> {
+) -> impl Stream<Item = (u32, Picture)> {
     stream::iter(sheet.subdivision_order()).filter_map(move |index| {
         let path = path.clone();
         let plan = Arc::clone(&plan);

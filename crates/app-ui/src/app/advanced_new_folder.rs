@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
@@ -34,11 +34,10 @@ impl FileBrowser {
                 self.update_advanced_new_folder(|state| state.mode = mode);
                 Task::none()
             }
-            AdvancedNewFolderMessage::DraftEdited(action) => {
-                self.update_advanced_new_folder(|state| {
-                    state.editor_content.perform(action);
-                    state.draft = state.editor_content.text();
-                });
+            AdvancedNewFolderMessage::DraftChanged(draft) => {
+                if let Some(state) = &mut self.advanced_new_folder {
+                    state.draft = draft;
+                }
                 Task::none()
             }
             AdvancedNewFolderMessage::PrefixChanged(prefix) => {
@@ -55,14 +54,6 @@ impl FileBrowser {
             }
             AdvancedNewFolderMessage::GatherToggled(gather) => {
                 self.update_advanced_new_folder(|state| state.gather = gather);
-                Task::none()
-            }
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(open) => {
-                self.update_advanced_new_folder(|state| state.after_menu_open = open);
-                Task::none()
-            }
-            AdvancedNewFolderMessage::SplitButtonHoverChanged(hover) => {
-                self.update_advanced_new_folder(|state| state.split_button_hover = hover);
                 Task::none()
             }
             AdvancedNewFolderMessage::NestedNamesProbed { prefix, listing } => {
@@ -105,7 +96,6 @@ impl FileBrowser {
     /// Shift+新建文件夹入口：打开弹窗。目标目录下的选中项作为
     /// 「建完移入」候选（与「用选中项新建文件夹」同一收纳语义）。
     pub(super) fn open_advanced_new_folder(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         // 新建要落在当前文件夹里：回收站和搜索结果都不是文件夹。
         if self.tab().current_directory().is_none() {
             return Task::none();
@@ -155,7 +145,6 @@ impl FileBrowser {
         };
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.cancel_file_drag_interaction();
         self.enqueue_file_operation(QueuedFileOperation::CreateDirectories {
             parent: state.directory,
             names,
@@ -192,7 +181,6 @@ async fn directory_names(path: &Path) -> std::io::Result<HashSet<String>> {
 mod tests {
     use super::*;
     use crate::config;
-    use crate::model::CreatedEntryAfter;
 
     #[tokio::test]
     async fn a_missing_parent_is_empty_and_an_unreadable_one_is_reported() {
@@ -231,68 +219,25 @@ mod tests {
         assert!(browser.operation_queue.tasks().is_empty());
     }
 
-    fn menu_open(browser: &FileBrowser) -> bool {
-        browser
-            .advanced_new_folder
-            .as_ref()
-            .is_some_and(|state| state.after_menu_open)
-    }
-
+    /// 名字列表整段换掉（框交回全文）：草稿和编辑内容一起换，两边说的是同一份。
     #[test]
-    fn hovering_the_split_button_does_not_open_the_menu() {
+    fn replacing_the_name_list_keeps_the_editor_and_the_draft_in_step() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
         drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
 
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::SplitButtonHoverChanged(true),
-        ));
-        assert!(!menu_open(&browser));
+        drop(
+            browser.handle_advanced_new_folder_message(AdvancedNewFolderMessage::DraftChanged(
+                "照片\n影像".to_owned(),
+            )),
+        );
 
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(true),
-        ));
-        assert!(menu_open(&browser));
-        // 离开按钮不再定时收起，菜单留到点外面、选完或 Esc。
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::SplitButtonHoverChanged(false),
-        ));
-        assert!(menu_open(&browser));
-    }
-
-    #[test]
-    fn escape_closes_the_open_menu_before_the_dialog() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(true),
-        ));
-
-        drop(browser.dismiss_floating());
-        assert!(browser.advanced_new_folder.is_some());
-        assert!(!menu_open(&browser));
-
-        drop(browser.dismiss_floating());
-        assert!(browser.advanced_new_folder.is_none());
-    }
-
-    #[test]
-    fn choosing_an_after_action_closes_the_menu_even_if_the_dialog_stays() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
-        browser
-            .advanced_new_folder
-            .as_mut()
-            .expect("dialog opened")
-            .draft = "ok\n..".to_owned();
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::AfterMenuOpenChanged(true),
-        ));
-
-        drop(browser.handle_advanced_new_folder_message(
-            AdvancedNewFolderMessage::ConfirmedWithAfter(CreatedEntryAfter::Enter),
-        ));
-
-        assert!(browser.advanced_new_folder.is_some());
-        assert!(!menu_open(&browser));
+        let state = browser.advanced_new_folder.as_ref().expect("dialog opened");
+        assert_eq!(state.draft, "照片\n影像");
+        let planned: Vec<String> = state
+            .plan_detailed()
+            .into_iter()
+            .map(|folder| folder.path)
+            .collect();
+        assert_eq!(planned, ["照片", "影像"]);
     }
 }

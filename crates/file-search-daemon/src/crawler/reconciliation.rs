@@ -19,7 +19,7 @@ use crate::writer::{scan_file_mutation_bytes, MAX_WRITER_FILE_PAYLOAD_BYTES};
 use super::{
     containing_directory, directory_listing_row, directory_signature, name_type_for,
     observed_file_signature, report_progress_if_due, IndexMaintenanceProgress,
-    PendingClassificationBatch, RebuildStats, SearchIndexer,
+    PendingClassificationBatch, RebuildStats, RootIdentity, SearchIndexer,
 };
 
 impl SearchIndexer {
@@ -330,13 +330,15 @@ impl SearchIndexer {
                     on_progress(stats.progress(&directory));
                 }
                 TraversalEvent::Observation(FilesystemObservation::Inaccessible { scope }) => {
-                    self.persist_directory_snapshot(
-                        &scope,
-                        root,
-                        EntryObservationState::Inaccessible,
-                        stats,
-                    )?;
-                    self.mark_scope_inaccessible(&scope, true, stats)?;
+                    if scope != root {
+                        self.persist_directory_snapshot(
+                            &scope,
+                            root,
+                            EntryObservationState::Inaccessible,
+                            stats,
+                        )?;
+                        self.mark_scope_inaccessible(&scope, true, stats)?;
+                    }
                 }
                 TraversalEvent::Observation(FilesystemObservation::Missing { scope })
                 | TraversalEvent::Observation(FilesystemObservation::PolicyExcluded { scope }) => {
@@ -666,6 +668,13 @@ impl SearchIndexer {
         directory_changed: bool,
         stats: &mut RebuildStats,
     ) -> SearchResult<()> {
+        if self
+            .config
+            .owning_root(scope)
+            .is_some_and(|root| root == scope)
+        {
+            return Ok(());
+        }
         if !self.writer.mark_scope_inaccessible(scope.to_path_buf())? {
             return Ok(());
         }
@@ -718,27 +727,14 @@ impl SearchIndexer {
                 scope: root.to_path_buf(),
             });
         }
-        let Some(root_device) = self
-            .root_devices
-            .iter()
-            .find_map(|(candidate, device)| (candidate == root).then_some(*device))
-        else {
+        let Some(root_identity) = self.unchanged_root_identity(root) else {
             return Ok(FilesystemObservation::Inaccessible {
                 scope: root.to_path_buf(),
             });
         };
-        let root_matches_device = std::fs::symlink_metadata(root)
-            .ok()
-            .filter(|metadata| metadata.is_dir())
-            .is_some_and(|metadata| metadata.dev() == root_device);
-        if !root_matches_device {
-            return Ok(FilesystemObservation::Inaccessible {
-                scope: root.to_path_buf(),
-            });
-        }
         match observe_path(path) {
             FilesystemObservation::Complete(entry) => {
-                let policy_excluded = entry.metadata().dev() != root_device
+                let policy_excluded = entry.metadata().dev() != root_identity.device
                     || (path != root
                         && match entry.kind() {
                             SearchFileKind::Directory => self.rules.should_skip_directory(path),
@@ -765,29 +761,14 @@ impl SearchIndexer {
             return Ok(None);
         };
         if !self.config.path_is_available(path) {
-            self.writer.mark_scope_inaccessible(root)?;
             return Ok(None);
         }
-        let expected_device = self
-            .root_devices
-            .iter()
-            .find_map(|(candidate, device)| (candidate == &root).then_some(*device));
-        let root_matches_device = expected_device.is_some_and(|expected| {
-            std::fs::symlink_metadata(&root)
-                .ok()
-                .filter(|metadata| metadata.is_dir())
-                .is_some_and(|metadata| metadata.dev() == expected)
-        });
-        if !root_matches_device {
-            self.writer.mark_scope_inaccessible(root)?;
+        if self.unchanged_root_identity(&root).is_none() {
             return Ok(None);
         }
         match LocalFilesystemBoundary::observe(&root, &self.rules)? {
             FilesystemObservation::Complete(boundary) => Ok(Some((root, boundary))),
-            FilesystemObservation::Inaccessible { scope } => {
-                self.writer.mark_scope_inaccessible(scope)?;
-                Ok(None)
-            }
+            FilesystemObservation::Inaccessible { .. } => Ok(None),
             FilesystemObservation::Missing { scope }
             | FilesystemObservation::PolicyExcluded { scope } => {
                 self.delete_owned_scope(&scope)?;
@@ -795,5 +776,15 @@ impl SearchIndexer {
             }
             FilesystemObservation::DelegatedToNestedRoot { .. } => Ok(None),
         }
+    }
+
+    /// 根还是这次维护开始时的那个目录才有：卸掉挂载露出来的底层目录、换成的别的目录都不算，
+    /// 那时根「暂时读不了」，已有的索引不动。
+    fn unchanged_root_identity(&self, root: &Path) -> Option<RootIdentity> {
+        let expected = self
+            .root_identities
+            .iter()
+            .find_map(|(candidate, identity)| (candidate == root).then_some(*identity))?;
+        (RootIdentity::of_directory(root)? == expected).then_some(expected)
     }
 }

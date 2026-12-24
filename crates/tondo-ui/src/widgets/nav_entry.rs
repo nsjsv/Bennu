@@ -1,0 +1,98 @@
+//! 侧栏的一项是什么：名字、图标（或一簇颜色点）、现在怎么样。
+
+use super::super::choice::Dot;
+use super::super::icon::Icon;
+use crate::element::Element;
+
+/// 侧栏的一项（[`super::Nav::section`]）；没别的要说时直接写 `(名字, 图标, 值)`。
+pub struct NavEntry<S: 'static, T> {
+    pub(super) label: String,
+    pub(super) mark: NavMark,
+    pub(super) value: T,
+    pub(super) depth: usize,
+    pub(super) presence: Presence,
+    pub(super) hint: Option<String>,
+    pub(super) picked: bool,
+    /// 名字右边的控件；交给树以后就空了。
+    pub(super) trailing: Option<Element<S>>,
+}
+
+/// 名字前面画什么。
+#[derive(Clone, PartialEq)]
+pub enum NavMark {
+    Icon(Icon),
+    /// 交叠成一簇的颜色点（标签）。
+    Dots(Vec<Dot>),
+}
+
+impl From<Icon> for NavMark {
+    fn from(icon: Icon) -> Self {
+        Self::Icon(icon)
+    }
+}
+
+/// 这一项现在在不在：设备、网络连接有没有挂上。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Presence {
+    #[default]
+    Here,
+    /// 没挂上：整项画淡，点了才去挂。
+    Away,
+    /// 正在挂上、卸下：图标换成转圈。
+    Busy,
+}
+
+/// `nav_entry("U 盘", Icon::Usb, id).presence(Presence::Away).hint("未挂载 · 64 GB")`。
+pub fn nav_entry<S: 'static, T>(
+    label: impl Into<String>,
+    mark: impl Into<NavMark>,
+    value: T,
+) -> NavEntry<S, T> {
+    NavEntry {
+        label: label.into(),
+        mark: mark.into(),
+        value,
+        depth: 0,
+        presence: Presence::Here,
+        hint: None,
+        picked: false,
+        trailing: None,
+    }
+}
+
+impl<S: 'static, T> NavEntry<S, T> {
+    /// 在第几层（标签下面的标签）：往里缩几格，拖着时跟着它上面那一层走。
+    pub fn depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    pub fn presence(mut self, presence: Presence) -> Self {
+        self.presence = presence;
+        self
+    }
+
+    /// 指针停在上面时浮出来的说明。
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// 选中的那一项之外也算选着的（搜索同时用着几个标签）：垫着一样的底。
+    pub fn picked(mut self, picked: bool) -> Self {
+        self.picked = picked;
+        self
+    }
+
+    /// 名字右边放一个控件（展开、收起下层的箭头）。
+    pub fn trailing(mut self, control: impl Into<Element<S>>) -> Self {
+        self.trailing = Some(control.into());
+        self
+    }
+}
+
+impl<S: 'static, T, L: Into<String>> From<(L, Icon, T)> for NavEntry<S, T> {
+    fn from((label, icon, value): (L, Icon, T)) -> Self {
+        nav_entry(label, icon, value)
+    }
+}

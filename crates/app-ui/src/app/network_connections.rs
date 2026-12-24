@@ -1,7 +1,7 @@
+use crate::task::Task;
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkProtocol,
 };
-use iced::Task;
 
 use super::FileBrowser;
 use crate::commands::{
@@ -10,11 +10,11 @@ use crate::commands::{
     network_connection_unmount_command, network_location_unmount_command,
     network_mount_states_command,
 };
-use crate::model::{ContextMenuState, Message, NavigationMode, UnsavedNetworkLocationMenuState};
+use crate::model::{Message, NavigationMode};
 use crate::network_connections::{
     NetworkConnectionCredentialFallback, NetworkConnectionEditorMode, NetworkConnectionEditorState,
     NetworkConnectionMessage, NetworkConnectionMountCompletion, SavedNetworkConnection,
-    SidebarNetworkConnectionAction, SidebarNetworkConnectionContextMenuState,
+    SidebarNetworkConnectionAction,
 };
 
 impl FileBrowser {
@@ -63,8 +63,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         match message {
             NetworkConnectionMessage::AddRequested => self.open_network_connection_editor(),
-            message @ (NetworkConnectionMessage::UnsavedRightClicked(_)
-            | NetworkConnectionMessage::UnsavedDisconnectRequested(_)
+            message @ (NetworkConnectionMessage::UnsavedDisconnectRequested(_)
             | NetworkConnectionMessage::UnsavedDisconnected(_)
             | NetworkConnectionMessage::UnsavedSaveRequested(_)) => {
                 self.handle_unsaved_network_location_message(message)
@@ -78,16 +77,6 @@ impl FileBrowser {
                 self.network_connections.accept_unavailable(error);
                 Task::none()
             }
-            NetworkConnectionMessage::Hovered(id) => {
-                self.hovered_network_connection = Some(id);
-                Task::none()
-            }
-            NetworkConnectionMessage::HoverCleared(id) => {
-                if self.hovered_network_connection.as_ref() == Some(&id) {
-                    self.hovered_network_connection = None;
-                }
-                Task::none()
-            }
             NetworkConnectionMessage::Pressed(id) => self.press_network_connection(id),
             NetworkConnectionMessage::MiddlePressed(pane_id, id) => {
                 self.activate_pane(pane_id);
@@ -97,7 +86,6 @@ impl FileBrowser {
                 };
                 Task::batch([rename_command, self.open_directory_from_middle_click(path)])
             }
-            NetworkConnectionMessage::RightClicked(id) => self.right_click_network_connection(id),
             NetworkConnectionMessage::ActionSelected(id, action) => {
                 self.perform_network_connection_action(id, action)
             }
@@ -169,7 +157,6 @@ impl FileBrowser {
 
     fn press_network_connection(&mut self, id: NetworkConnectionId) -> Task<Message> {
         let rename_command = self.commit_rename_if_active();
-        self.context_menu = None;
         if let Some(path) = self.network_connections.mounted_path_for(&id) {
             return Task::batch([
                 rename_command,
@@ -200,57 +187,12 @@ impl FileBrowser {
         ])
     }
 
-    fn right_click_network_connection(&mut self, id: NetworkConnectionId) -> Task<Message> {
-        let rename_command = self.commit_rename_if_active();
-        let Some(connection) = self.network_connections.entry(&id).cloned() else {
-            return rename_command;
-        };
-        if self
-            .user_config
-            .context_menus
-            .network_connection_items(connection.available_actions())
-            .is_empty()
-        {
-            return rename_command;
-        }
-
-        let position = self.cursor_or_origin();
-        self.open_sidebar_context_menu(ContextMenuState::NetworkConnection(
-            SidebarNetworkConnectionContextMenuState {
-                connection,
-                position,
-            },
-        ));
-        rename_command
-    }
-
-    /// 侧栏行上弹菜单：先收起预览、任务面板、拖拽、框选、地址栏编辑，免得和菜单叠在一起。
-    fn open_sidebar_context_menu(&mut self, menu: ContextMenuState) {
-        self.preview_engine.clear_preview();
-        self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.selection_marquee = None;
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        let _ = self.cancel_address_editing();
-        self.context_menu = Some(menu);
-    }
-
     fn handle_unsaved_network_location_message(
         &mut self,
         message: NetworkConnectionMessage,
     ) -> Task<Message> {
         match message {
-            NetworkConnectionMessage::UnsavedRightClicked(mounted) => {
-                let rename_command = self.commit_rename_if_active();
-                let position = self.cursor_or_origin();
-                self.open_sidebar_context_menu(ContextMenuState::UnsavedNetworkLocation(
-                    UnsavedNetworkLocationMenuState { mounted, position },
-                ));
-                rename_command
-            }
             NetworkConnectionMessage::UnsavedDisconnectRequested(location) => {
-                self.context_menu = None;
                 network_location_unmount_command(location)
             }
             NetworkConnectionMessage::UnsavedDisconnected(result) => {
@@ -260,7 +202,6 @@ impl FileBrowser {
                 self.refresh_network_mount_states()
             }
             NetworkConnectionMessage::UnsavedSaveRequested(mounted) => {
-                self.context_menu = None;
                 self.save_unsaved_network_location(mounted)
             }
             _ => Task::none(),
@@ -299,7 +240,6 @@ impl FileBrowser {
         id: NetworkConnectionId,
         action: SidebarNetworkConnectionAction,
     ) -> Task<Message> {
-        self.context_menu = None;
         match action {
             SidebarNetworkConnectionAction::Connect => {
                 let Some(connection) = self.network_connections.connection(&id).cloned() else {
@@ -544,14 +484,12 @@ impl FileBrowser {
     }
 
     fn prepare_network_connection_editor_surface(&mut self) {
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
         self.operation_queue.close_panel();
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.shortcut_capture = None;
-        self.clear_pointer_driven_interaction_state();
     }
 
     fn select_network_connection_editor_protocol(

@@ -40,14 +40,22 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Automatic", "自动"),
     ("Color scheme", "配色"),
     // Matugen 壁纸取色还没有生成配色文件。
-    ("Not generated yet", "还没有生成"),
+    ("Not generated", "还没有生成"),
+    // 外观 → 主题：窗口底透出后面多少。合成器不会模糊时窗口总是不透明的。
+    ("Window transparency", "窗口透明度"),
+    (
+        "Shows only when the desktop blurs what is behind windows",
+        "桌面会模糊窗口后面时才看得出来",
+    ),
     // 外观 → 主题：文件、文件夹图标用彩色的还是跟文字同色的线条图标。
     ("File icons", "文件图标"),
     ("Colored", "彩色"),
     ("Monochrome", "单色"),
     ("Window controls", "窗口控制"),
-    ("Left", "左侧"),
-    ("Right", "右侧"),
+    (
+        "Drag a button to reorder it, or past the middle to move it to the other side",
+        "拖着按钮换顺序，拖过中间换到另一边",
+    ),
     // 外观 → 窗口控制：侧栏样式。
     ("Sidebar", "侧栏"),
     ("Embedded", "嵌入"),
@@ -80,6 +88,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Show Hidden Files", "显示隐藏文件"),
     ("Show Recursive Folder Size In List View", "在列表视图中显示文件夹递归大小"),
     ("Context menus", "右键菜单"),
+    ("Menu", "菜单"),
     ("Network", "网络"),
     ("Remote List Thumbnails", "远程位置列表缩略图"),
     ("When enabled, images and videos on remote locations may use more data.", "启用后，远程位置中的图片和视频可能会使用更多流量。"),
@@ -152,6 +161,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Home Folder", "Home"),
     ("Show or Hide Hidden Files", "显示 / 隐藏隐藏文件"),
     ("Show or Hide Sidebar", "显示 / 隐藏侧栏"),
+    ("Show in Sidebar", "在侧栏显示"),
+    ("Hide from Sidebar", "从侧栏隐藏"),
     ("Jump to: %1", "跳转：%1"),
     ("Letter Keys", "字母键"),
     ("What plain letters do in the file list. With Vim commands, h j k l move, y x p copy, cut and paste, d moves to the trash and / jumps to a name; F1 lists them all.", "在文件列表里直接按字母时做什么。选 vim 命令时，h j k l 移动，y x p 复制、剪切、粘贴，d 移到回收站，/ 跳到名字；按 F1 看全部。"),
@@ -259,6 +270,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("New Terminal Tab", "新建终端标签页"),
     ("Find in Terminal Output", "在终端输出里查找"),
     ("Find in output", "在输出里查找"),
+    ("Previous Match", "上一个匹配"),
+    ("Next Match", "下一个匹配"),
     ("%1 of %2", "第 %1 个，共 %2 个"),
     ("No matches", "没有找到"),
     ("Close Terminal Tab", "关闭终端标签页"),
@@ -294,4 +307,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Copy Troubleshooting Info", "复制诊断信息"),
     ("Version, system and how the window is drawn, for bug reports. No file names or paths.", "版本、系统和画面的渲染方式，报问题时贴上。不含文件名和路径。"),
     ("Copied. Paste it into your bug report.", "已复制，贴到问题反馈里就行。"),
+    // 确认框
+    ("Restore Defaults?", "恢复默认？"),
+    ("%1 goes back to the default list. Extensions you added are removed.", "「%1」恢复成默认列表，你添加的后缀会删掉。"),
+    ("%1 goes back to its default order, and hidden items show again.", "「%1」恢复默认的顺序，藏起来的项重新显示。"),
 ];

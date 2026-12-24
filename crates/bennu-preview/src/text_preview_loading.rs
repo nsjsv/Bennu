@@ -32,19 +32,19 @@ enum ContentVerdict {
 }
 
 /// 打开的结果：文字已经打开；或者内容其实是视频，该按视频预览打开。
-pub enum TextOpening {
+pub(crate) enum TextOpening {
     Text(Arc<TextOpened>),
     Video,
 }
 
 /// 编码怎么定：打开时识别，或用户手选（只对这次预览有效，文件改写重新打开时保留）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextEncodingChoice {
+pub(crate) enum TextEncodingChoice {
     Detect,
     Chosen(&'static Encoding),
 }
 
-pub async fn load_initial_text_preview(
+pub(crate) async fn load_initial_text_preview(
     path: PathBuf,
     rules: &PreviewExtensionRules,
 ) -> Result<TextOpening, String> {
@@ -68,7 +68,7 @@ pub async fn load_initial_text_preview(
 
 /// 重新打开同一路径（文件被改写、用户改了编码）：已经当文本打开过，不再判类型；
 /// 编码按 `choice` 定，窗口读在 `jump` 处。
-pub async fn reopen_text_preview(
+pub(crate) async fn reopen_text_preview(
     path: PathBuf,
     choice: TextEncodingChoice,
     format: TextPreviewFormat,

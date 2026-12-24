@@ -13,10 +13,7 @@ pub(crate) enum PendingLanding {
     Select(Vec<PathBuf>),
 }
 
-use super::{
-    DirectoryListing, PickerLocation, PickerSession, PickerViewMode, SessionEffect,
-    SessionScrollRegion,
-};
+use super::{DirectoryListing, PickerLocation, PickerSession, PickerViewMode, SessionEffect};
 
 impl PickerSession {
     /// 进入位置：派生状态（选中、锚点、悬停、展开、地址编辑）的统一
@@ -26,14 +23,7 @@ impl PickerSession {
         self.listing = DirectoryListing::Pending;
         self.expansions.clear();
         self.rows.clear();
-        // 列表内容整体更换：旧视口缓存对新目录是错误几何，不清会让
-        // ScanReady 按旧 offset 对新目录错误区间入队；清掉等探针回信
-        // （NavigateDirectory 附带布局探针）重填。
-        self.scroll_viewports.remove(&SessionScrollRegion::List);
         self.selection.clear();
-        self.hovered = None;
-        self.marquee = None;
-        self.context_menu = None;
         self.rename_draft = None;
         // 键盘光标与 type-ahead 缓冲随目录作废。
         self.keyboard_nav.reset();
@@ -43,6 +33,7 @@ impl PickerSession {
         // 在途/排队请求作废：迟到回信按 key 找不到在途记录即丢弃；就绪
         // 表保留（返回原目录即时显示）。
         self.thumbnails.clear_pending();
+        self.shown.clear();
         // 编辑中导航（双击目录/侧键/↑←→）必须走 cancel 而不是裸清空
         // 会话：裸清空会让进行中的过渡停在 target=1.0 永不被回收，
         // 面包屑层 opacity=0 地址栏永久空白，且该态下 Esc 会直接关窗。

@@ -5,9 +5,9 @@
 //! 块和 SVG 细节只跟一份视口几何。窗口开着时侧边自己放大，用屏幕大小那张——侧边那么窄，
 //! 放大好几倍也够清楚。
 
+use crate::task::Task;
+use bennu_ui_types::Size;
 use sandboxed_decoding::protocol::DecodeBound;
-use iced::Size;
-use iced::Task;
 
 use crate::commands::preview::original_image_preview_command;
 use crate::image_preview_viewport::{
@@ -129,16 +129,16 @@ impl super::PreviewEngine {
     pub(crate) fn accept_preview_display(
         &mut self,
         display: Option<crate::preview::DisplayMetrics>,
-    ) -> Task<PreviewMessage> {
+    ) {
         let Some(display) = display else {
-            return Task::none();
+            return;
         };
         self.display = Some(display);
-        self.refit_preview_window_to_screen()
+        self.refit_preview_window_to_screen();
     }
 
     /// 逻辑像素换物理像素的倍数；还没量到按 1。
-    pub fn display_scale(&self) -> f32 {
+    pub(crate) fn display_scale(&self) -> f32 {
         self.display.map_or(1.0, |display| display.scale_factor)
     }
 

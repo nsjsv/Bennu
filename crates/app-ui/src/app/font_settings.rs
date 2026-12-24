@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use crate::task::Task;
 use bennu_theme::font_families::{installed_fonts, InstalledFonts};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::Message;
@@ -57,7 +57,7 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    /// 正文字号换算出的界面缩放，所有窗口一样；iced 每帧按它排版，所以选了马上生效。
+    /// 正文字号换算出的界面缩放，所有窗口一样；每帧按它排版，所以选了马上生效。
     pub(crate) fn interface_scale(&self) -> f32 {
         bennu_theme::typography::interface_scale(self.user_config.interface_text_size)
     }
@@ -67,20 +67,7 @@ impl FileBrowser {
             return Task::none();
         }
         self.user_config.interface_text_size = text_size;
-        Task::batch([
-            self.persist_user_preferences_command(),
-            self.reread_preview_window_size(),
-        ])
-    }
-
-    /// 界面一放大缩小，预览窗口的布局尺寸就变了，可窗口实际没变大小，系统不会发 Resized：按新
-    /// 比例取回它的大小，走窗口变大小的同一处理。主窗口的大小由排版报出来，不用取。
-    pub(super) fn reread_preview_window_size(&self) -> Task<Message> {
-        let Some(window) = self.preview_engine.preview_window else {
-            return Task::none();
-        };
-        iced::window::size(window)
-            .map(move |size| Message::AuxiliaryWindowResized(window, size.width, size.height))
+        self.persist_user_preferences_command()
     }
 }
 

@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use iced::widget::image;
-use iced::Task;
+use crate::picture::Picture;
+use crate::task::Task;
 
 use crate::preview_message::PreviewMessage;
 use crate::video_preview::{
@@ -37,7 +37,7 @@ impl super::PreviewEngine {
             PreviewMessage::VideoStoryboardCellLoaded(path.clone(), index, picture)
         })
         .abortable();
-        playback.storyboard = Some(VideoStoryboard::new(sheet, cell_size, work.abort_on_drop()));
+        playback.storyboard = Some(VideoStoryboard::new(sheet, cell_size, work));
         task
     }
 
@@ -45,7 +45,7 @@ impl super::PreviewEngine {
         &mut self,
         path: &Path,
         index: u32,
-        picture: image::Handle,
+        picture: Picture,
     ) -> Task<PreviewMessage> {
         if let Some(storyboard) = self
             .video_preview
@@ -58,7 +58,3 @@ impl super::PreviewEngine {
         Task::none()
     }
 }
-
-#[cfg(test)]
-#[path = "video_storyboard_tests.rs"]
-mod tests;

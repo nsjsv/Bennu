@@ -5,16 +5,20 @@
 //! 错误通知的清除归宿主通知域，经验收结论回传。
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use iced::widget::image;
-use iced::Task;
+use crate::task::Task;
 
 use super::PreviewAcceptance;
 use crate::commands::preview::{
     load_audio_cover_command, load_audio_lyrics_command, measure_audio_preview_duration_command,
 };
+use crate::picture::Picture;
 use crate::preview::{ImagePreviewContent, PreviewContent, PreviewState, PreviewWindowProfile};
 use crate::preview_message::PreviewMessage;
+
+/// 预览换下来多久以后还空页：界面到下一帧、关窗口的动画走完才放手；一张张连着翻时等停下来只还一次。
+const PAGE_RETURN_DELAY: Duration = Duration::from_secs(1);
 
 impl super::PreviewEngine {
     pub fn accept_preview(
@@ -141,35 +145,50 @@ impl super::PreviewEngine {
         self.clear_audio_preview();
         self.audio_analysis = None;
         self.clear_video_preview();
-        let preview = self.preview.take();
-        if let Some(PreviewState::Ready(PreviewContent::Image(
-            ImagePreviewContent::OriginalRaster {
-                raster_handle,
-                placeholder_handle,
-                ..
-            },
-        ))) = preview
+        let Some(preview) = self.preview.take() else {
+            return;
+        };
+        if let PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::OriginalRaster {
+            raster_handle,
+            placeholder_handle,
+            ..
+        })) = preview
         {
             Self::release_original_raster_handles(raster_handle, placeholder_handle);
         }
+        self.return_freed_pages_once_settled();
     }
 
-    fn release_original_raster_handles(
-        raster_handle: image::Handle,
-        placeholder_handle: image::Handle,
-    ) {
-        let release = move || {
-            drop((raster_handle, placeholder_handle));
-            // glibc 默认可能保留大块已释放堆页，连续预览会把这些保留页表现为 RSS 泄漏。
-            #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            let _ = unsafe { libc::malloc_trim(0) };
-        };
+    fn release_original_raster_handles(raster_handle: Picture, placeholder_handle: Picture) {
+        let release = move || drop((raster_handle, placeholder_handle));
         // 原图 RGBA 缓冲区可能很大，不能让释放最后一个句柄阻塞 UI 更新线程。
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             // 释放属即发即弃：join 句柄仅命名以防 must_use，不等待完成
             let _release_join = runtime.spawn_blocking(release);
         } else {
             release();
+        }
+    }
+
+    /// 预览关掉、换掉以后把空出来的堆页还给系统。glibc 自己只还堆顶那一段，翻过视频、小图、文档以后夹在中间的十几 MB 空页
+    /// 一直算在程序头上。
+    fn return_freed_pages_once_settled(&mut self) {
+        if let Some(earlier) = self.page_return.take() {
+            earlier.abort();
+        }
+        // 没有运行时的只有测试，进程跑完就没了。
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let page_return = runtime.spawn(async {
+                tokio::time::sleep(PAGE_RETURN_DELAY).await;
+                // 整理时占着堆的锁，不占运行时的线程。
+                tokio::task::spawn_blocking(|| {
+                    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                    let _ = unsafe { libc::malloc_trim(0) };
+                })
+                .await
+                .expect("还空页不会崩");
+            });
+            self.page_return = Some(page_return.abort_handle());
         }
     }
 }

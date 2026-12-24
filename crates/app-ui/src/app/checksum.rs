@@ -6,14 +6,16 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::task::Task;
+use bennu_ui_types::stream;
 use file_core::{
     algorithms_matching_digest, compute_file_checksums, find_checksum_entry, is_plausible_digest,
     parse_checksum_file, ChecksumAlgorithm, ChecksumFileContent, FileChecksums, FileKind,
 };
-use iced::futures::SinkExt;
-use iced::{stream, Task};
+use futures::SinkExt;
 use tokio_util::sync::CancellationToken;
 
+use super::selection::write_clipboard_text;
 use super::FileBrowser;
 use crate::model::{BrowserLocation, Message};
 
@@ -277,17 +279,12 @@ impl FileBrowser {
             return Task::none();
         }
 
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
 
         // 面板重开时停掉旧面板仍在跑的计算,避免浪费 I/O。
         if let Some(previous) = self.checksum.take() {
@@ -357,8 +354,7 @@ impl FileBrowser {
         };
         let digest = digests.digest(algorithm).to_owned();
         state.last_copied = Some(algorithm);
-        self.write_clipboard_text(digest);
-        Task::none()
+        write_clipboard_text(digest)
     }
 
     fn accept_checksum_file_load(&mut self, load: ChecksumFileLoad) {

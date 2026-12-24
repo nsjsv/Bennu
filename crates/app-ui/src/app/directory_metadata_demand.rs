@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::task::Task;
 use file_core::{DirectoryEntry, DirectoryMetadataRequirement, DirectoryMetadataResolution};
-use iced::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
@@ -78,7 +78,7 @@ impl FileBrowser {
                         SelectionChange::AddedIndices { entries, indices } => {
                             batches.push((entries, indices.clone()));
                         }
-                        SelectionChange::Removed(_) | SelectionChange::RemovedIndices { .. } => {}
+                        SelectionChange::Removed(_) => {}
                     }
                 }
             }
@@ -102,21 +102,15 @@ impl FileBrowser {
             source: source.clone(),
             cancellation: self.directory_load_cancel_for_pane(pane_id),
         });
-        let icon_expansion = self.pane_icon_expansion(pane_id, Some(current_directory));
-        // 一份列表归谁补：根层的走 Root；列表/多栏展开的、图标交互展开的走 Expanded。
+        // 一份列表归谁补：根层的走 Root；列表、多栏展开的走 Expanded。
         let owner_of = |entries: &DirectoryEntrySnapshot| -> Option<MetadataOwner> {
             if entries.revision() == pane.entries.revision() {
                 return root_owner.clone();
             }
             let directory = entries.directory()?;
-            let listed = pane.expanded_directories.get(directory);
-            let icon_listed = icon_expansion
-                .and_then(|expansion| expansion.directory(directory))
-                .map(|expanded| &expanded.contents);
-            listed
-                .into_iter()
-                .chain(icon_listed)
-                .find(|expanded| {
+            pane.expanded_directories
+                .get(directory)
+                .filter(|expanded| {
                     expanded.entries.revision() == entries.revision()
                         && matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
                 })
@@ -147,17 +141,14 @@ impl FileBrowser {
                 .find(path)
                 .and_then(|entry| Some((root_owner.clone()?, entry.clone())))
                 .or_else(|| {
-                    let listed = pane.expanded_directories.get(directory);
-                    let icon_listed = icon_expansion
-                        .and_then(|expansion| expansion.directory(directory))
-                        .map(|expanded| &expanded.contents);
-                    listed.into_iter().chain(icon_listed).find_map(|expanded| {
-                        if !matches!(expanded.status, ExpandedDirectoryStatus::Loaded) {
-                            return None;
-                        }
-                        let entry = expanded.entries.find(path)?.clone();
-                        Some((expanded_owner(pane_id, directory, expanded)?, entry))
-                    })
+                    let expanded = pane
+                        .expanded_directories
+                        .get(directory)
+                        .filter(|expanded| {
+                            matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
+                        })?;
+                    let entry = expanded.entries.find(path)?.clone();
+                    Some((expanded_owner(pane_id, directory, expanded)?, entry))
                 });
             let Some((owner, entry)) = found else {
                 continue;
@@ -277,7 +268,7 @@ impl FileBrowser {
                 },
             )]);
             let list_density = self.user_config.list_view_density;
-            let row_height = crate::list_view::ListGeometry::for_level(list_density).row_height;
+            let row_height = crate::list_view::list_row_height(list_density);
             let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
             let range = viewport_override
                 .or(pane.list_viewport)
@@ -1144,11 +1135,7 @@ mod tests {
                 entries: expanded_listing.display_entries,
                 listing_source: Some(expanded_listing.source),
                 status: ExpandedDirectoryStatus::Loaded,
-                is_expanded: true,
-                is_collapsing: false,
-                animation_progress: 1.0,
                 load_generation: 7,
-                load_context: None,
                 load_cancel: Some(CancellationToken::new()),
                 directory_order_phase: crate::model::DirectoryOrderPhase::Ready {
                     field: SortField::Name,
@@ -1411,15 +1398,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clicking_an_entry_demands_its_metadata() {
-        let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
-
-        drop(browser.handle_column_entry_clicked(target));
-
-        assert!(filesystem_demand_exists(&browser, index));
-    }
-
-    #[tokio::test]
     async fn keyboard_selection_demands_its_metadata() {
         let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
 
@@ -1429,29 +1407,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn right_click_selection_demands_its_metadata() {
-        let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
-
-        drop(browser.handle_entry_right_clicked(target));
-
-        assert!(filesystem_demand_exists(&browser, index));
-    }
-
-    #[tokio::test]
     async fn select_all_demands_every_selected_entry() {
         let (_directory, mut browser, _target, index) = browser_with_loaded_columns().await;
 
         drop(browser.select_all_in_file_selection_scope());
-
-        assert!(filesystem_demand_exists(&browser, index));
-    }
-
-    #[tokio::test]
-    async fn drag_selecting_over_an_entry_demands_its_metadata() {
-        let (_directory, mut browser, target, index) = browser_with_loaded_columns().await;
-        browser.drag_selection_anchor = Some(target.clone());
-
-        drop(browser.handle_entry_hovered(target));
 
         assert!(filesystem_demand_exists(&browser, index));
     }

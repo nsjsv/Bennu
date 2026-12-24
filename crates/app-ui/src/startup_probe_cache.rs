@@ -21,7 +21,8 @@ use crate::startup_rendering::{
 // 3:探针会判断有没有真显卡并记录 software;旧缓存可能把 lavapipe 记成 vulkan。
 // 4:探针真画一帧读回核对,画不出来记 software;旧缓存的 vulkan/gl 没验证过能画(wlroots 系
 //   合成器上旧探针的窗口尺寸还会触发协议错误,一律退到 GL)。
-const RENDERER_PROBE_CACHE_VERSION: i64 = 4;
+// 5:4 核对颜色时红蓝弄反过,好好的显卡也记成了 software。
+const RENDERER_PROBE_CACHE_VERSION: i64 = 5;
 pub(crate) const RENDERER_FALLBACK_GUARD_ENV: &str = "FILE_MANAGER_RENDERER_FALLBACK";
 
 /// 缓存命中的完整判定。`display_gpu` 由调用方在 DisplayGpu 偏好下预先检测;
@@ -160,8 +161,8 @@ mod tests {
 
     use super::*;
     use crate::startup_rendering::{
-        environment_matches, ICED_BACKEND_ENV, MESA_VK_DEVICE_SELECT_ENV,
-        VK_LOADER_DRIVERS_SELECT_ENV, WGPU_BACKEND_ENV, WGPU_POWER_PREF_ENV,
+        environment_matches, MESA_VK_DEVICE_SELECT_ENV, VK_LOADER_DRIVERS_SELECT_ENV,
+        WGPU_BACKEND_ENV, WGPU_POWER_PREF_ENV,
     };
 
     fn display_gpu(vendor: &str, device: &str) -> desktop_linux::DisplayRendererGpu {
@@ -185,7 +186,6 @@ mod tests {
         power: &str,
     ) -> HashMap<&'static str, Option<&str>> {
         HashMap::from([
-            (ICED_BACKEND_ENV, Some("wgpu,tiny-skia")),
             (WGPU_BACKEND_ENV, backend.wgpu_backend()),
             (WGPU_POWER_PREF_ENV, Some(power)),
             (MESA_VK_DEVICE_SELECT_ENV, Some("1002:15bf!")),
@@ -246,7 +246,7 @@ mod tests {
         ));
     }
 
-    /// 没有真显卡的机器记成 software，下次启动直接用 tiny-skia，不再探测。
+    /// 没有真显卡的机器记成 software，下次启动直接按软件画，不再探测。
     #[test]
     fn cached_software_environment_round_trips() {
         let preference = RenderingGpuPreference::DisplayGpu;
@@ -298,7 +298,6 @@ mod tests {
         assert!(environment_matches(
             &cached,
             &HashMap::from([
-                (ICED_BACKEND_ENV, Some("wgpu,tiny-skia")),
                 (WGPU_BACKEND_ENV, Some("vulkan")),
                 (WGPU_POWER_PREF_ENV, Some("none")),
                 (MESA_VK_DEVICE_SELECT_ENV, None),

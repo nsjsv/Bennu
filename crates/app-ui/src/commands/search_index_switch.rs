@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use file_search::{remove_search_index, search_index_database_in, SearchRuntimeIdentity};
-use iced::Task;
+use crate::task::Task;
 
 use super::search_service_systemd::{SearchUnitAction, SearchUnitController};
 use crate::model::Message;

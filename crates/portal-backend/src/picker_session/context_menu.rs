@@ -1,6 +1,9 @@
-//! 右键菜单（GTK、KDE 文件对话框都有）：条目上 = 复制路径、重命名、移到回收站（搜索结果还有打开所在
+//! 右键菜单：条目上 = 复制路径、重命名、移到回收站（搜索结果还有打开所在
 //! 文件夹）；空白处 = 新建文件夹、显示隐藏文件、刷新、复制当前位置的路径。回收站里只能复制路径、刷新。
-//! 菜单开在指针处；重命名的小框开在同一个地方。
+//! 按右键的菜单对着按到的那一个（按在选中的一个上是选中的全部），按菜单键的对着选中的。重命名的框画在那一行里。
+//!
+//! 右键不是点（2026-12-23 用户：「右键 不等于 点击」）：选中的、键盘光标、分栏停在哪一栏都不动，点了菜单里的一项也不动——
+//! 选中的是要交给别的程序的，复制一下别的文件的路径不该把它换掉。
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,9 +13,8 @@ use bennu_preview::formatting::invalid_entry_name_label;
 use bennu_theme::icons::IconSymbol;
 use file_core::validate_entry_name;
 
-use super::marquee::AreaPoint;
 use super::navigation::PendingLanding;
-use super::{PickerLocation, PickerSession, PickerViewMode, SelectionGesture, SessionEffect};
+use super::{PickerLocation, PickerSession, SessionEffect};
 
 /// 菜单里的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,24 +37,18 @@ pub(crate) struct MenuItem {
     pub(crate) section: u8,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum MenuTarget {
-    /// 右键时选中的条目（右键点的那个一定在里面）。
-    Entries(Vec<PathBuf>),
-    Blank,
-}
-
-#[derive(Debug)]
-pub(crate) struct ContextMenu {
-    /// 指针在窗口里的位置：菜单的左上角。
-    pub(crate) at: AreaPoint,
-    target: MenuTarget,
+/// 按右键弹出的菜单对着谁；菜单收起就没有了。
+#[derive(Debug, Clone)]
+pub(super) struct PointedMenu {
+    /// 分栏里的哪一栏；列表和大图没有。
+    pub(super) lane: Option<usize>,
+    /// 空的是按在空白处。
+    pub(super) paths: Vec<PathBuf>,
 }
 
 /// 正在改名的条目。
 #[derive(Debug, Clone)]
 pub(crate) struct RenameDraft {
-    pub(crate) at: AreaPoint,
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     /// 改不成的原因（名字不合法、重名、没权限）；改名字时清掉。
@@ -62,58 +58,51 @@ pub(crate) struct RenameDraft {
 }
 
 impl PickerSession {
-    pub(crate) fn context_menu(&self) -> Option<&ContextMenu> {
-        self.context_menu.as_ref()
-    }
-
     pub(crate) fn rename_draft(&self) -> Option<&RenameDraft> {
         self.rename_draft.as_ref()
     }
 
-    /// 右键一个条目：它没选中就先只选它（与文件管理器同），菜单对着选中的条目。
-    pub(super) fn entry_right_clicked(&mut self, path: PathBuf, at: AreaPoint) {
-        if self.view_mode() == PickerViewMode::Columns {
-            if let Some(lane) = self
-                .columns_chain()
-                .iter()
-                .position(|directory| Some(directory.as_path()) == path.parent())
-            {
-                self.focus_lane(lane);
-            }
-        }
-        if !self.selection.contains(&path) {
-            self.land_on_entry(&path, SelectionGesture::Replace);
+    /// 菜单此刻对着的条目；空的是对着文件夹本身。按菜单键弹出的没有按到谁：对着选中的，一个都没选时对着光标在的
+    /// 那一项（选不了的也有光标）。
+    fn menu_paths(&self) -> Vec<PathBuf> {
+        if let Some(pointed) = &self.pointed_menu {
+            return pointed.paths.clone();
         }
         let selected = self.selected_paths();
-        let target = if selected.contains(&path) {
-            selected
-        } else {
-            vec![path]
-        };
+        if !selected.is_empty() {
+            return selected;
+        }
+        self.cursor_path()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect()
+    }
+
+    /// 空白处的菜单对着哪个文件夹：分栏里是按到的那一栏。
+    fn menu_directory(&self) -> Option<&Path> {
+        match self.pointed_menu.as_ref().and_then(|pointed| pointed.lane) {
+            Some(lane) => self.columns_chain().get(lane).map(PathBuf::as_path),
+            None => self.breadcrumb_directory(),
+        }
+    }
+
+    /// 菜单对着的那一个，它没有选中：画的时候围一圈边。
+    pub(crate) fn unselected_menu_target(&self, lane: Option<usize>) -> Option<&Path> {
+        let pointed = self.pointed_menu.as_ref()?;
+        match &pointed.paths[..] {
+            [path] if pointed.lane == lane && !self.selection.contains(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// 改名框画在那一行里。
+    pub(super) fn menu_action_chosen(&mut self, action: MenuAction) -> SessionEffect {
         self.rename_draft = None;
-        self.context_menu = Some(ContextMenu {
-            at,
-            target: MenuTarget::Entries(target),
-        });
+        self.menu_action(action, self.menu_paths())
     }
 
-    pub(super) fn blank_right_clicked(&mut self, at: AreaPoint) {
-        self.rename_draft = None;
-        self.context_menu = Some(ContextMenu {
-            at,
-            target: MenuTarget::Blank,
-        });
-    }
-
-    pub(super) fn context_menu_dismissed(&mut self) {
-        self.context_menu = None;
-    }
-
-    /// 菜单里有哪些项（按段排好）。
-    pub(crate) fn context_menu_items(&self) -> Vec<MenuItem> {
-        let Some(menu) = &self.context_menu else {
-            return Vec::new();
-        };
+    pub(crate) fn menu_items(&self) -> Vec<MenuItem> {
+        let paths = self.menu_paths();
         let item = |action, label, icon, section| MenuItem {
             action,
             label,
@@ -123,89 +112,79 @@ impl PickerSession {
         };
         let in_trash = *self.location() == PickerLocation::Trash;
         let mut items = Vec::new();
-        match &menu.target {
-            MenuTarget::Entries(paths) => {
-                if self.location().search().is_some() && paths.len() == 1 {
-                    items.push(item(
-                        MenuAction::OpenContainingFolder,
-                        tr!("Open Containing Folder"),
-                        IconSymbol::FolderOpen,
-                        0,
-                    ));
-                }
+        if paths.is_empty() {
+            if self.can_create_folder() {
+                items.push(item(
+                    MenuAction::NewFolder,
+                    tr!("New Folder"),
+                    IconSymbol::FolderPlus,
+                    0,
+                ));
+            }
+            items.push(MenuItem {
+                checked: self.shows_hidden(),
+                ..item(
+                    MenuAction::ToggleHidden,
+                    tr!("Show Hidden Files"),
+                    IconSymbol::Eye,
+                    1,
+                )
+            });
+            items.push(item(
+                MenuAction::Refresh,
+                tr!("Refresh"),
+                IconSymbol::Refresh,
+                1,
+            ));
+            if self.menu_directory().is_some() {
                 items.push(item(
                     MenuAction::CopyPaths,
                     tr!("Copy Path"),
                     IconSymbol::Copy,
-                    1,
+                    2,
                 ));
-                if !in_trash {
-                    if paths.len() == 1 {
-                        items.push(item(
-                            MenuAction::Rename,
-                            tr!("Rename"),
-                            IconSymbol::Pencil,
-                            1,
-                        ));
-                    }
-                    items.push(item(
-                        MenuAction::MoveToTrash,
-                        tr!("Move to Trash"),
-                        IconSymbol::Trash,
-                        2,
-                    ));
-                }
             }
-            MenuTarget::Blank => {
-                if self.can_create_folder() {
-                    items.push(item(
-                        MenuAction::NewFolder,
-                        tr!("New Folder"),
-                        IconSymbol::FolderPlus,
-                        0,
-                    ));
-                }
-                items.push(MenuItem {
-                    checked: self.shows_hidden(),
-                    ..item(
-                        MenuAction::ToggleHidden,
-                        tr!("Show Hidden Files"),
-                        IconSymbol::Eye,
-                        1,
-                    )
-                });
+        } else {
+            if self.location().search().is_some() && paths.len() == 1 {
                 items.push(item(
-                    MenuAction::Refresh,
-                    tr!("Refresh"),
-                    IconSymbol::Refresh,
-                    1,
+                    MenuAction::OpenContainingFolder,
+                    tr!("Open Containing Folder"),
+                    IconSymbol::FolderOpen,
+                    0,
                 ));
-                if self.breadcrumb_directory().is_some() {
+            }
+            items.push(item(
+                MenuAction::CopyPaths,
+                tr!("Copy Path"),
+                IconSymbol::Copy,
+                1,
+            ));
+            if !in_trash {
+                if paths.len() == 1 {
                     items.push(item(
-                        MenuAction::CopyPaths,
-                        tr!("Copy Path"),
-                        IconSymbol::Copy,
-                        2,
+                        MenuAction::Rename,
+                        tr!("Rename"),
+                        IconSymbol::Pencil,
+                        1,
                     ));
                 }
+                items.push(item(
+                    MenuAction::MoveToTrash,
+                    tr!("Move to Trash"),
+                    IconSymbol::Trash,
+                    2,
+                ));
             }
         }
         items
     }
 
-    pub(super) fn context_action_chosen(&mut self, action: MenuAction) -> SessionEffect {
-        let Some(menu) = self.context_menu.take() else {
-            return SessionEffect::None;
-        };
-        let paths = match menu.target {
-            MenuTarget::Entries(paths) => paths,
-            MenuTarget::Blank => Vec::new(),
-        };
+    fn menu_action(&mut self, action: MenuAction, paths: Vec<PathBuf>) -> SessionEffect {
         match action {
             MenuAction::CopyPaths => {
-                // 空白处的菜单复制正在看的文件夹的路径。
+                // 空白处的菜单复制那个文件夹的路径。
                 let text = if paths.is_empty() {
-                    self.breadcrumb_directory()
+                    self.menu_directory()
                         .map(|directory| directory.display().to_string())
                         .unwrap_or_default()
                 } else {
@@ -226,7 +205,6 @@ impl PickerSession {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.rename_draft = Some(RenameDraft {
-                    at: menu.at,
                     path,
                     name,
                     problem: None,
@@ -244,7 +222,13 @@ impl PickerSession {
                 };
                 self.land_in(folder, PendingLanding::Select(vec![path]))
             }
-            MenuAction::NewFolder => self.new_folder_started(),
+            MenuAction::NewFolder => {
+                // 建在按到的那一栏里：建好要选中它，这一下就得停过去。
+                if let Some(lane) = self.pointed_menu.as_ref().and_then(|pointed| pointed.lane) {
+                    self.focus_lane(lane);
+                }
+                self.new_folder_started()
+            }
             MenuAction::ToggleHidden => self.hidden_files_toggled(),
             MenuAction::Refresh => self.refresh_pressed(),
         }

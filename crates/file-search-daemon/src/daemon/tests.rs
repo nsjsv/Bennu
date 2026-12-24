@@ -16,7 +16,7 @@ use crate::query_state::QueryState;
 use crate::SearchIndexConfig;
 
 use super::lifecycle::UPDATING_REPORT_DELAY;
-use super::path_configuration::root_statuses_from_mount_observation;
+use super::path_configuration::root_statuses_from_mount_observation_with_identities;
 use super::root_mount::MOUNT_OBSERVATIONS;
 use super::watch_coverage::WatchCoverageHealth;
 use super::*;
@@ -387,8 +387,12 @@ fn symlink_root_is_reported_unavailable_at_the_status_boundary() {
     fs::create_dir(&target).unwrap();
     symlink(&target, &root).unwrap();
 
-    let statuses =
-        root_statuses_from_mount_observation(std::slice::from_ref(&root), &[], &Ok(Vec::new()));
+    let statuses = root_statuses_from_mount_observation_with_identities(
+        std::slice::from_ref(&root),
+        &[],
+        &Ok(Vec::new()),
+        &[],
+    );
 
     assert!(matches!(
         statuses.as_slice(),
@@ -497,17 +501,87 @@ fn a_deleted_root_turns_unavailable_and_comes_back_when_recreated() {
 }
 
 #[test]
+fn an_empty_root_replacement_hides_but_keeps_the_previous_index() {
+    let directory = tempdir().unwrap();
+    let home = directory.path().join("home");
+    let root = directory.path().join("archive");
+    let saved = directory.path().join("archive-saved");
+    let empty = directory.path().join("archive-empty");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("first-archive-note.txt"), "old-archive-content").unwrap();
+    let database_path = directory.path().join("search.sqlite");
+    let core = SearchDaemonCore::new(
+        database_path.clone(),
+        search_path_file_beside(&database_path),
+        SearchIndexConfig {
+            roots: vec![home],
+            ..SearchIndexConfig::default()
+        },
+    )
+    .unwrap();
+    core.configure_search_paths(
+        0,
+        SearchPathPreferences {
+            custom_roots: vec![root.clone()],
+            exclusions: Vec::new(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    core.state.start_requested_maintenance().unwrap();
+    wait_for_global_hit_count(&database_path, "first-archive-note", 1);
+
+    fs::create_dir(&empty).unwrap();
+    fs::rename(&root, &saved).unwrap();
+    fs::rename(&empty, &root).unwrap();
+    core.state
+        .reconcile_root_availability(RootChange::RootEntries)
+        .unwrap();
+    wait_for_status(
+        &core,
+        "the replacement root is temporarily unavailable",
+        |status| {
+            matches!(
+                status.path_configuration.roots[0].availability,
+                SearchRootAvailability::Unavailable { .. }
+            )
+        },
+    );
+    wait_for_global_hit_count(&database_path, "first-archive-note", 0);
+    assert_eq!(
+        stored_path_count(&database_path, &root.join("first-archive-note.txt")),
+        1
+    );
+
+    fs::rename(
+        saved.join("first-archive-note.txt"),
+        saved.join("changed-archive-note.txt"),
+    )
+    .unwrap();
+    fs::rename(&root, &empty).unwrap();
+    fs::rename(&saved, &root).unwrap();
+    core.state
+        .reconcile_root_availability(RootChange::RootEntries)
+        .unwrap();
+    wait_for_global_hit_count(&database_path, "first-archive-note", 0);
+    wait_for_global_hit_count(&database_path, "changed-archive-note", 1);
+    core.shutdown().unwrap();
+}
+
+#[test]
 fn mount_observation_failure_reports_all_roots_unavailable() {
     let directory = tempdir().unwrap();
     let root = directory.path().join("root");
     fs::create_dir(&root).unwrap();
 
-    let statuses = root_statuses_from_mount_observation(
+    let statuses = root_statuses_from_mount_observation_with_identities(
         std::slice::from_ref(&root),
         &[],
         &Err(SearchError::InvalidConfiguration(
             "mountinfo unreadable".to_owned(),
         )),
+        &[],
     );
 
     assert!(matches!(

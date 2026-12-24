@@ -1,8 +1,8 @@
-use iced::keyboard::{self, key};
-use iced::{event, Task};
+use crate::task::{Task, UiTask};
+use crate::ui_request::UiRequest;
+use bennu_ui_types::keyboard::{self, key};
 
 use super::tabs::TabDirection;
-use super::text_input_shortcuts;
 use super::FileBrowser;
 use crate::actions::ActionId;
 use crate::config::{ViewDensityLevel, ViewDensityStep};
@@ -10,9 +10,9 @@ use crate::model::{
     AdvancedNewFolderMessage, BrowserViewMode, Message, PathSuggestionDirection, PendingOperation,
 };
 use crate::shortcuts::{
-    fixed_key, routing_context, CaptureRejection, CaptureSlot, FileBrowserShortcutOwnership,
-    FileContentKey, FixedKey, KeyArea, KeyPress, LetterMode, LiveKeymap, NamedKey, ShortcutAction,
-    ShortcutCaptureState, ShortcutRoutingContext, ShortcutTarget, TypedLetter,
+    fixed_key, CaptureRejection, CaptureSlot, FileContentKey, FixedKey, KeyArea, KeyPress,
+    LetterMode, LiveKeymap, NamedKey, ShortcutAction, ShortcutCaptureState, ShortcutReach,
+    ShortcutTarget, TypedLetter,
 };
 
 impl FileBrowser {
@@ -29,12 +29,7 @@ impl FileBrowser {
         key: keyboard::Key,
         modified_key: keyboard::Key,
         modifiers: keyboard::Modifiers,
-        status: event::Status,
     ) -> Task<Message> {
-        if self.shortcut_capture.is_some() {
-            return self.capture_shortcut_key(&key, modifiers);
-        }
-
         if let Some(task) = self.video_fullscreen_key(&key) {
             return task;
         }
@@ -50,10 +45,6 @@ impl FileBrowser {
         if let Some(task) = self.super_box_key(&key, modifiers) {
             return task;
         }
-        if let Some(task) = self.file_context_menu_key(&key, modifiers) {
-            return task;
-        }
-
         // 高级新建文件夹弹窗:Ctrl+Enter 快捷创建,优先于内容快捷键路由;
         // 编辑器把 Ctrl+Enter 当换行捕获,但事件仍会到达全局路由层。
         if self.advanced_new_folder.is_some()
@@ -69,39 +60,25 @@ impl FileBrowser {
 
         // 字母层：不带 Ctrl/Alt 的字符键（含别的布局的字母，它们进不了快捷键表）。
         if let Some(letter) = TypedLetter::from_iced(&key, modifiers) {
-            return self.route_file_content_key(
-                FileContentKey::Letter(letter),
-                ShortcutRoutingContext::FileBrowserContent(
-                    FileBrowserShortcutOwnership::FocusedTextInputProbe,
-                ),
-                status,
-            );
+            return self.run_file_content_key(FileContentKey::Letter(letter));
         }
         let Some(press) = KeyPress::from_iced(&key, modifiers) else {
             return Task::none();
         };
         // vim 的 `/` 跳转用 Enter 收尾：光标已经在匹配项上，这一下不再打开它。
         if press == KeyPress::named(NamedKey::Enter)
-            && status == event::Status::Ignored
             && self.vim.finish_jump(std::time::Instant::now())
         {
             return Task::none();
         }
         match fixed_key(&press) {
-            Some(FixedKey::Escape) => return self.handle_escape_key(status),
+            Some(FixedKey::Escape) => return self.handle_escape_key(),
             Some(FixedKey::TabNumber(number)) if self.application_shortcuts_enabled() => {
                 return self.select_tab_by_number(number);
             }
             Some(FixedKey::TabNumber(_)) => return Task::none(),
             Some(FixedKey::Move(movement)) => {
-                return self.route_file_content_key(
-                    FileContentKey::Move(movement),
-                    routing_context(
-                        &press,
-                        crate::shortcuts::DeclaredContext::FileBrowserContent,
-                    ),
-                    status,
-                );
+                return self.run_file_content_key(FileContentKey::Move(movement));
             }
             None => {}
         }
@@ -110,16 +87,9 @@ impl FileBrowser {
         let action = match target {
             None => return Task::none(),
             Some(ShortcutTarget::Builtin(action)) => action,
-            // 动作作用在选中的项上，和删除、复制这些文件区的键一样先让给文本框。
+            // 动作作用在选中的项上，和删除、复制这些文件区的键一样。
             Some(ShortcutTarget::Action(id)) => {
-                return self.route_file_content_key(
-                    FileContentKey::UserAction(id),
-                    routing_context(
-                        &press,
-                        crate::shortcuts::DeclaredContext::FileBrowserContent,
-                    ),
-                    status,
-                )
+                return self.run_file_content_key(FileContentKey::UserAction(id));
             }
         };
         // 预览窗自己的生命周期,不是文件内容快捷键:内容键在辅助窗口里被启用门挡掉,
@@ -127,26 +97,21 @@ impl FileBrowser {
         if action == ShortcutAction::Preview
             && self.preview_engine.preview_window == Some(self.focused_window)
         {
-            return self.close_preview_window_from_its_keyboard();
+            return self.close_preview_window();
         }
-        // 文件区的键在辅助窗口里不起作用；属性窗口里的刷新键刷新的是属性。
-        if action == ShortcutAction::Refresh && self.properties_window == Some(self.focused_window)
-        {
-            return self.refresh_file_properties();
+        match action.reach() {
+            ShortcutReach::Application if self.application_shortcuts_enabled() => {
+                self.invoke_shortcut(action)
+            }
+            ShortcutReach::Application => Task::none(),
+            ShortcutReach::FileBrowserContent => {
+                self.run_file_content_key(FileContentKey::Action(action))
+            }
         }
-        self.route_file_content_key(
-            FileContentKey::Action(action),
-            routing_context(&press, action.declared_context()),
-            status,
-        )
     }
 
-    /// 被捕获的 Escape 是聚焦的文字控件吃掉的（单行、多行文字控件都在失焦时捕获它，见
-    /// `PrimarySelection`），这一下只是离开控件：辅助窗口里第二下才关窗口；主窗口里应用中
-    /// 跟着文字控件走的东西（搜索、地址栏编辑、改名、弹窗）照样收尾，但文件区的几层（收起
-    /// 展开树、退 vim、清打字缓冲、清选择）不动，不然离开信息面板的值也会清掉文件选择。
-    fn handle_escape_key(&mut self, status: event::Status) -> Task<Message> {
-        // 摆工具栏时 Esc 只管它（筛选框吃掉 Esc 也一样）；点空白处不算，那不是要结束编辑。
+    /// 摆工具栏、改名时 Esc 只管它们；别的照 [`Self::handle_escape_shortcut`] 一层层退。
+    fn handle_escape_key(&mut self) -> Task<Message> {
         if self.focused_window == self.main_window {
             if let Some(task) = self.escape_toolbar_editing() {
                 return task;
@@ -157,57 +122,11 @@ impl FileBrowser {
                 return self.cancel_rename();
             }
         }
-        match status {
-            event::Status::Ignored => self.handle_escape_shortcut(),
-            event::Status::Captured if self.auxiliary_window(self.focused_window).is_some() => {
-                Task::none()
-            }
-            event::Status::Captured => self
-                .dismiss_search_layers()
-                .or_else(|| {
-                    self.address_editing
-                        .is_some()
-                        .then(|| self.cancel_address_editing())
-                })
-                .or_else(|| self.dismiss_overlay_layer())
-                .unwrap_or_else(Task::none),
-        }
+        self.handle_escape_shortcut()
     }
 
-    fn route_file_content_key(
-        &mut self,
-        content_key: FileContentKey,
-        context: ShortcutRoutingContext,
-        status: event::Status,
-    ) -> Task<Message> {
-        match (context, status) {
-            (ShortcutRoutingContext::Application, _) if self.application_shortcuts_enabled() => {
-                self.invoke_file_content_key(content_key)
-            }
-            (ShortcutRoutingContext::Application, _) => Task::none(),
-            (ShortcutRoutingContext::FileBrowserContent(_), event::Status::Captured) => {
-                Task::none()
-            }
-            (
-                ShortcutRoutingContext::FileBrowserContent(
-                    FileBrowserShortcutOwnership::CapturedDeleteEvent,
-                ),
-                event::Status::Ignored,
-            ) => self.invoke_routed_file_content_key(content_key),
-            (
-                ShortcutRoutingContext::FileBrowserContent(
-                    FileBrowserShortcutOwnership::FocusedTextInputProbe,
-                ),
-                event::Status::Ignored,
-            ) => text_input_shortcuts::route_ignored_file_content_key(content_key),
-        }
-    }
-
-    /// 已确认没有文本框在用这个键的文件区按键：弹窗、菜单、辅助窗口在前台时仍不执行。
-    pub(super) fn invoke_routed_file_content_key(
-        &mut self,
-        content_key: FileContentKey,
-    ) -> Task<Message> {
+    /// 文件区的按键（文字框自己要的键已经被它用掉，到不了这里）：弹窗、菜单、辅助窗口在前台时不执行。
+    pub(super) fn run_file_content_key(&mut self, content_key: FileContentKey) -> Task<Message> {
         if self.file_browser_content_shortcuts_enabled() {
             self.invoke_file_content_key(content_key)
         } else {
@@ -273,7 +192,7 @@ impl FileBrowser {
     pub(crate) fn dialog_above_super_box_is_open(&self) -> bool {
         self.destructive_action_confirmation.is_some()
             || self.toolbar_editing.is_some()
-            || self.incoming_transfer.is_some()
+            || !self.incoming_transfers.is_empty()
             || !self.incoming_messages.is_empty()
             || self.file_drop_prompt.is_some()
             || self.admin_open_prompt.is_some()
@@ -302,21 +221,15 @@ impl FileBrowser {
 
     pub(super) fn file_browser_content_shortcuts_enabled(&self) -> bool {
         !self.main_window_dialog_is_open()
-            && self.context_menu.is_none()
-            && self.settings_window != Some(self.focused_window)
-            && self.properties_window != Some(self.focused_window)
             && self.preview_engine.preview_window != Some(self.focused_window)
             && self.renaming.is_none()
-            && self.shortcut_capture.is_none()
             && !self.operation_queue.is_panel_open()
     }
 
-    /// 键盘正被某个输入会话占用(地址栏编辑、快捷键捕获、各类模态面板);
+    /// 键盘正被某个输入会话占用(地址栏编辑、各类模态面板);
     /// 终端面板据此让出键盘。
     pub(crate) fn keyboard_input_session_is_active(&self) -> bool {
-        self.address_editing.is_some()
-            || self.shortcut_capture.is_some()
-            || !self.file_browser_content_shortcuts_enabled()
+        self.address_editing.is_some() || !self.file_browser_content_shortcuts_enabled()
     }
 
     /// 按工具栏按钮、双击空白处：内置命令照它的快捷键执行，动作照动作的快捷键执行。
@@ -434,7 +347,8 @@ impl FileBrowser {
             ShortcutAction::OpenSettings => self.open_settings(),
             ShortcutAction::ShowShortcuts => self.toggle_shortcut_help(),
             ShortcutAction::OpenSuperBox => self.toggle_super_box(),
-            ShortcutAction::OpenContextMenu => self.open_context_menu_from_keyboard(),
+            // 弹在哪、菜单里怎么走归窗口。
+            ShortcutAction::OpenContextMenu => Task::ui(UiRequest::OpenContextMenu),
         }
     }
 
@@ -445,7 +359,7 @@ impl FileBrowser {
     }
 
     fn dismiss_search_layers(&mut self) -> Option<Task<Message>> {
-        if self.summoned_search_box && self.active_search().is_none() {
+        if self.summoned_search_box && self.open_search().is_none() {
             self.summoned_search_box = false;
             return Some(Task::none());
         }
@@ -459,7 +373,7 @@ impl FileBrowser {
         if self.search_filter_menu.is_some() {
             return Some(self.close_search_filter_menu());
         }
-        if self.active_search().is_some() && self.file_browser_content_shortcuts_enabled() {
+        if self.open_search().is_some() && self.file_browser_content_shortcuts_enabled() {
             return Some(self.close_search_workspace());
         }
         None
@@ -479,28 +393,12 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 录键：单独按下的修饰键是组合键的开头，不算；Esc 是固定键，按它就是取消。
-    fn capture_shortcut_key(
-        &mut self,
-        key: &keyboard::Key,
-        modifiers: keyboard::Modifiers,
-    ) -> Task<Message> {
+    /// 设置窗口录到的键（`None` 是不能绑的键）。单按的修饰键、取消用的 Esc 那边已经挑掉了。
+    pub(super) fn record_shortcut_key(&mut self, press: Option<KeyPress>) -> Task<Message> {
         let Some(capture) = self.shortcut_capture.clone() else {
             return Task::none();
         };
-        match key.as_ref() {
-            keyboard::Key::Named(key::Named::Escape) => return self.cancel_shortcut_capture(),
-            keyboard::Key::Named(
-                key::Named::Control
-                | key::Named::Shift
-                | key::Named::Alt
-                | key::Named::AltGraph
-                | key::Named::Super
-                | key::Named::Meta,
-            ) => return Task::none(),
-            _ => {}
-        }
-        let captured = KeyPress::from_iced(key, modifiers)
+        let captured = press
             .ok_or(CaptureRejection::Unsupported)
             .and_then(|press| {
                 self.keymap()
@@ -622,77 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn ignored_delete_enqueues_immediately_while_captured_delete_stops() {
-        let selected_path = PathBuf::from("/workspace/report.txt");
-        let mut ignored_browser = FileBrowser::new(config::default_user_config()).0;
-        ignored_browser.tab_mut().location =
-            BrowserLocation::Directory(PathBuf::from("/workspace"));
-        ignored_browser.tab_mut().entries = vec![test_entry(&selected_path)].into();
-        ignored_browser.tab_mut().selected = Some(selected_path.clone());
-        ignored_browser
-            .tab_mut()
-            .selected_paths
-            .replace(HashSet::from([selected_path.clone()]));
-
-        drop(ignored_browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Modifiers::default(),
-            event::Status::Ignored,
-        ));
-
-        assert_eq!(ignored_browser.operation_queue.tasks().len(), 1);
-        assert!(matches!(
-            &ignored_browser.operation_queue.tasks()[0].operation,
-            QueuedFileOperation::Trash { paths } if paths == &vec![selected_path.clone()]
-        ));
-
-        let mut captured_browser = FileBrowser::new(config::default_user_config()).0;
-        captured_browser.tab_mut().location =
-            BrowserLocation::Directory(PathBuf::from("/workspace"));
-        captured_browser.tab_mut().entries = vec![test_entry(&selected_path)].into();
-        captured_browser.tab_mut().selected = Some(selected_path.clone());
-        captured_browser
-            .tab_mut()
-            .selected_paths
-            .replace(HashSet::from([selected_path]));
-
-        drop(captured_browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Modifiers::default(),
-            event::Status::Captured,
-        ));
-
-        assert!(captured_browser.operation_queue.tasks().is_empty());
-    }
-
-    fn escape(browser: &mut FileBrowser, status: event::Status) {
-        drop(browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Escape),
-            keyboard::Key::Named(key::Named::Escape),
-            keyboard::Modifiers::default(),
-            status,
-        ));
-    }
-
-    #[test]
-    fn escape_taken_by_a_text_field_leaves_auxiliary_windows_open() {
-        let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let settings_window = iced::window::Id::unique();
-        browser.settings_window = Some(settings_window);
-        browser.focused_window = settings_window;
-
-        escape(&mut browser, event::Status::Captured);
-        assert_eq!(browser.settings_window, Some(settings_window));
-
-        escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.settings_window, None);
-    }
-
-    /// 文字控件吃掉的 Esc 只是离开控件，不能顺带动文件区；没人吃的 Esc 才清选择。
-    #[test]
-    fn captured_escape_in_the_main_window_leaves_the_file_selection() {
+    fn delete_moves_the_selection_to_the_trash() {
         let selected_path = PathBuf::from("/workspace/report.txt");
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -703,109 +531,55 @@ mod tests {
             .selected_paths
             .replace(HashSet::from([selected_path.clone()]));
 
-        escape(&mut browser, event::Status::Captured);
-        assert_eq!(browser.tab().selected, Some(selected_path));
-
-        escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.tab().selected, None);
-    }
-
-    /// 真实的多行文字控件（本地发送窗口里的 `text_area`）聚焦时按 Esc：第一下只离开控件、
-    /// 窗口不关，第二下才关。多行控件原先不捕获 Esc，第一下就把窗口关了。
-    #[test]
-    fn escape_in_a_focused_text_area_leaves_the_auxiliary_window_open_once() {
-        use super::super::focused_control_keys_tests::press_key_in_focused_control;
-        use bennu_theme::controls::text_area;
-
-        let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let local_send_window = iced::window::Id::unique();
-        browser.local_send_window = Some(local_send_window);
-        browser.focused_window = local_send_window;
-        let escape_key = keyboard::Key::Named(key::Named::Escape);
-
-        let content = iced::widget::text_editor::Content::<()>::new();
-        let area = text_area(&content).on_action(|_| Message::LetterInputDeadlinePassed);
-        let (status, _) = press_key_in_focused_control(
-            area.into(),
-            escape_key.clone(),
-            keyboard::Modifiers::default(),
-            None,
-        );
-        assert_eq!(status, event::Status::Captured);
         drop(browser.handle_keyboard_key_pressed(
-            escape_key.clone(),
-            escape_key.clone(),
+            keyboard::Key::Named(key::Named::Delete),
+            keyboard::Key::Named(key::Named::Delete),
             keyboard::Modifiers::default(),
-            status,
         ));
-        assert_eq!(browser.local_send_window, Some(local_send_window));
 
-        // 控件已经失焦，第二下没人捕获，窗口关闭。
-        escape(&mut browser, event::Status::Ignored);
-        assert_eq!(browser.local_send_window, None);
+        assert_eq!(browser.operation_queue.tasks().len(), 1);
+        assert!(matches!(
+            &browser.operation_queue.tasks()[0].operation,
+            QueuedFileOperation::Trash { paths } if paths == &vec![selected_path.clone()]
+        ));
     }
 
-    /// 主窗口里的对话框（高级新建文件夹）：聚焦的多行输入区吃掉 Esc，对话框照旧一下就关。
-    #[test]
-    fn escape_in_a_focused_text_area_still_closes_a_main_window_dialog() {
-        use super::super::focused_control_keys_tests::press_key_in_focused_control;
-        use bennu_theme::controls::text_area;
-
-        let mut browser = FileBrowser::new(config::default_user_config()).0;
-        drop(browser.open_advanced_new_folder(PathBuf::from("/workspace")));
-        let escape_key = keyboard::Key::Named(key::Named::Escape);
-
-        let content = iced::widget::text_editor::Content::<()>::new();
-        let area = text_area(&content).on_action(|_| Message::LetterInputDeadlinePassed);
-        let (status, _) = press_key_in_focused_control(
-            area.into(),
-            escape_key.clone(),
-            keyboard::Modifiers::default(),
-            None,
-        );
-        assert_eq!(status, event::Status::Captured);
+    fn escape(browser: &mut FileBrowser) {
         drop(browser.handle_keyboard_key_pressed(
-            escape_key.clone(),
-            escape_key,
+            keyboard::Key::Named(key::Named::Escape),
+            keyboard::Key::Named(key::Named::Escape),
             keyboard::Modifiers::default(),
-            status,
         ));
-        assert!(browser.advanced_new_folder.is_none());
     }
 
-    /// Esc 放弃改名、不提交，文字控件吃没吃掉都一样。
+    /// Esc 放弃改名、不提交。
     #[test]
     fn escape_abandons_a_rename_instead_of_committing_it() {
         let path = PathBuf::from("/workspace/report.txt");
-        for status in [event::Status::Captured, event::Status::Ignored] {
-            let mut browser = FileBrowser::new(config::default_user_config()).0;
-            browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
-            browser.tab_mut().entries = vec![test_entry(&path)].into();
-            drop(browser.begin_rename(path.clone()));
-            drop(browser.apply_rename_input_change("notes.txt".to_owned()));
+        let mut browser = FileBrowser::new(config::default_user_config()).0;
+        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+        browser.tab_mut().entries = vec![test_entry(&path)].into();
+        drop(browser.begin_rename(path));
+        drop(browser.apply_rename_input_change("notes.txt".to_owned()));
 
-            escape(&mut browser, status);
+        escape(&mut browser);
 
-            assert!(browser.renaming.is_none(), "{status:?}");
-            assert!(
-                browser.operation_queue.tasks().is_empty(),
-                "{status:?}：不入队改名"
-            );
-        }
+        assert!(browser.renaming.is_none());
+        assert!(browser.operation_queue.tasks().is_empty(), "不入队改名");
     }
 
     #[test]
-    fn captured_escape_still_cancels_main_window_address_editing() {
+    fn escape_cancels_address_editing() {
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         drop(browser.begin_address_editing(browser.active_pane_id()));
         assert!(browser.address_editing.is_some());
 
-        escape(&mut browser, event::Status::Captured);
+        escape(&mut browser);
         assert!(browser.address_editing.is_none());
     }
 
     #[test]
-    fn ignored_delete_does_not_cross_destructive_confirmation() {
+    fn delete_does_not_cross_destructive_confirmation() {
         let selected_path = PathBuf::from("/workspace/report.txt");
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -825,7 +599,6 @@ mod tests {
             keyboard::Key::Named(key::Named::Delete),
             keyboard::Key::Named(key::Named::Delete),
             keyboard::Modifiers::default(),
-            event::Status::Ignored,
         ));
 
         assert!(browser.operation_queue.tasks().is_empty());
@@ -833,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn ignored_delete_does_not_cross_file_drop_prompt() {
+    fn delete_does_not_cross_file_drop_prompt() {
         let selected_path = PathBuf::from("/workspace/report.txt");
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -853,7 +626,6 @@ mod tests {
             keyboard::Key::Named(key::Named::Delete),
             keyboard::Key::Named(key::Named::Delete),
             keyboard::Modifiers::default(),
-            event::Status::Ignored,
         ));
 
         assert!(browser.operation_queue.tasks().is_empty());
@@ -861,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn ignored_delete_does_not_cross_network_connection_editor() {
+    fn delete_does_not_cross_network_connection_editor() {
         let selected_path = PathBuf::from("/workspace/report.txt");
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -878,7 +650,6 @@ mod tests {
             keyboard::Key::Named(key::Named::Delete),
             keyboard::Key::Named(key::Named::Delete),
             keyboard::Modifiers::default(),
-            event::Status::Ignored,
         ));
 
         assert!(browser.operation_queue.tasks().is_empty());
@@ -886,26 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn captured_backspace_stays_with_the_text_field() {
-        let mut browser = FileBrowser::new(config::default_user_config()).0;
-        let directory = PathBuf::from("/workspace/project");
-        browser.tab_mut().location = BrowserLocation::Directory(directory.clone());
-
-        drop(browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Backspace),
-            keyboard::Key::Named(key::Named::Backspace),
-            keyboard::Modifiers::default(),
-            event::Status::Captured,
-        ));
-
-        assert_eq!(
-            browser.tab().location,
-            BrowserLocation::Directory(directory)
-        );
-    }
-
-    #[test]
-    fn routed_file_content_keys_wait_for_an_open_prompt_to_close() {
+    fn file_content_keys_wait_for_an_open_prompt_to_close() {
         let selected_path = PathBuf::from("/workspace/report.txt");
         let mut browser = FileBrowser::new(config::default_user_config()).0;
         browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
@@ -921,9 +673,7 @@ mod tests {
             paths: vec![PathBuf::from("/incoming/report.txt")],
         });
 
-        drop(
-            browser.invoke_routed_file_content_key(FileContentKey::Action(ShortcutAction::Delete)),
-        );
+        drop(browser.run_file_content_key(FileContentKey::Action(ShortcutAction::Delete)));
 
         assert!(browser.operation_queue.tasks().is_empty());
     }

@@ -6,18 +6,18 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use iced::widget::image;
+use crate::picture::Picture;
 use tokio::io::AsyncReadExt;
-use tool_confinement::ToolAccess;
 use tokio_util::sync::CancellationToken;
+use tool_confinement::ToolAccess;
 
 /// 只看轮廓，8 kHz 单声道足够，也让一小时的文件很快解完。
 const WAVEFORM_SAMPLE_RATE: u32 = 8_000;
 /// 每 400 个采样一段：每秒 20 段，放大到整个窗口宽也不糊。
 const SAMPLES_PER_SLICE: usize = 400;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
-pub const SPECTROGRAM_WIDTH: u32 = 1024;
-pub const SPECTROGRAM_HEIGHT: u32 = 256;
+pub(crate) const SPECTROGRAM_WIDTH: u32 = 1024;
+pub(crate) const SPECTROGRAM_HEIGHT: u32 = 256;
 
 #[derive(Debug, PartialEq)]
 pub struct AudioWaveform {
@@ -27,7 +27,7 @@ pub struct AudioWaveform {
     pub duration: Duration,
 }
 
-pub async fn compute_audio_waveform(
+pub(crate) async fn compute_audio_waveform(
     path: PathBuf,
     cancel: CancellationToken,
 ) -> Result<Arc<AudioWaveform>, String> {
@@ -132,17 +132,17 @@ impl LoudnessCollector {
 
 /// 用 ffmpeg 的声谱图滤镜出一张图：不带它自己的刻度（面板自己标频率，跳转要整张图
 /// 对齐时长），配色是滤镜默认的 intensity。
-pub async fn compute_audio_spectrogram(
+pub(crate) async fn compute_audio_spectrogram(
     path: PathBuf,
     cancel: CancellationToken,
-) -> Result<image::Handle, String> {
+) -> Result<Picture, String> {
     tokio::select! {
         () = cancel.cancelled() => Err("canceled".to_owned()),
         spectrogram = render_spectrogram(&path) => spectrogram,
     }
 }
 
-async fn render_spectrogram(path: &Path) -> Result<image::Handle, String> {
+async fn render_spectrogram(path: &Path) -> Result<Picture, String> {
     // 直接要原始 RGBA：尺寸是自己定的，不用再编成 PNG 又解回来，也不依赖 PNG 编码器。
     let output = tool_confinement::command("ffmpeg", &ToolAccess::reading(path))
         .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
@@ -165,7 +165,7 @@ async fn render_spectrogram(path: &Path) -> Result<image::Handle, String> {
         let reason = reason.lines().last().unwrap_or("ffmpeg failed").trim();
         return Err(reason.to_owned());
     }
-    Ok(image::Handle::from_rgba(
+    Ok(Picture::from_rgba(
         SPECTROGRAM_WIDTH,
         SPECTROGRAM_HEIGHT,
         output.stdout,
@@ -175,6 +175,7 @@ async fn render_spectrogram(path: &Path) -> Result<image::Handle, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::picture::pixel_size;
 
     fn samples(levels: &[f32]) -> Vec<u8> {
         levels
@@ -227,14 +228,13 @@ mod tests {
             .iter()
             .all(|level| (0.9..=1.0).contains(level)));
 
-        let image::Handle::Rgba { width, height, .. } =
-            compute_audio_spectrogram(path, CancellationToken::new())
-                .await
-                .expect("spectrogram")
-        else {
-            panic!("rgba spectrogram");
-        };
-        assert_eq!((width, height), (SPECTROGRAM_WIDTH, SPECTROGRAM_HEIGHT));
+        let spectrogram = compute_audio_spectrogram(path, CancellationToken::new())
+            .await
+            .expect("spectrogram");
+        assert_eq!(
+            pixel_size(&spectrogram),
+            (SPECTROGRAM_WIDTH, SPECTROGRAM_HEIGHT)
+        );
     }
 
     #[tokio::test]

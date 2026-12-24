@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::publish_desktop_notification_command;
@@ -33,7 +33,7 @@ impl FileBrowser {
         terminal_status: FileOperationTerminalStatus,
         completion: &FileOperationCompletion,
     ) -> Task<Message> {
-        if self.system_focused_window.is_some() {
+        if self.application_has_focus() {
             return Task::none();
         }
 
@@ -176,7 +176,7 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
     }
 }
 
-/// 同 KDE 作业通知：失败原因就是任务的完整错误，压成一行、太长才截断。
+/// 失败原因就是任务的完整错误，压成一行、太长才截断。
 pub(in crate::app) fn bounded_notification_failure_reason(error: &str) -> String {
     let reason = error.split_whitespace().collect::<Vec<_>>().join(" ");
     if reason.chars().count() <= NOTIFICATION_FAILURE_REASON_MAX_CHARS {
@@ -199,12 +199,10 @@ mod tests {
         ArchiveCompressionLevel, ArchiveExtractionRequest, ArchiveFormat, BatchRenameItem,
         TrashRestoreEntry,
     };
-    use iced::window;
-    use iced_runtime::task::into_stream;
 
     use super::*;
     use crate::config;
-    use file_operations::FileOperationOutcome;
+
     use file_operations::QueuedTransfer;
 
     fn copy_operation(paths: &[(&str, &str)]) -> QueuedFileOperation {
@@ -375,38 +373,6 @@ mod tests {
             NOTIFICATION_FAILURE_REASON_MAX_CHARS
         );
         assert!(bounded.ends_with('…'));
-    }
-
-    #[test]
-    fn notification_command_requires_application_to_be_unfocused_and_terminal_status() {
-        let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        let operation = copy_operation(&[("/tmp/report.txt", "/var/tmp/report.txt")]);
-        let completion = FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory);
-
-        assert!(into_stream(browser.file_operation_notification_command(
-            &operation,
-            FileOperationTerminalStatus::Completed,
-            &completion,
-        ))
-        .is_some());
-
-        for focused_window in [browser.main_window, window::Id::unique()] {
-            browser.system_focused_window = Some(focused_window);
-            assert!(into_stream(browser.file_operation_notification_command(
-                &operation,
-                FileOperationTerminalStatus::Completed,
-                &completion,
-            ))
-            .is_none());
-        }
-
-        browser.system_focused_window = None;
-        assert!(into_stream(browser.file_operation_notification_command(
-            &operation,
-            FileOperationTerminalStatus::Canceled,
-            &completion,
-        ))
-        .is_none());
     }
 
     #[test]

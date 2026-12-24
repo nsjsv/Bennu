@@ -7,23 +7,20 @@
 
 use std::path::{Path, PathBuf};
 
+use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, EntryMetadata};
 use file_core::FileKind;
-use iced::window;
 
-use bennu_preview::engine::SqlitePreviewState;
 use bennu_preview::preview::PreviewWindowProfile;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewState};
 use bennu_preview::preview_loading::classify_preview_path;
 use bennu_preview::preview_message::PreviewMessage;
-use bennu_preview::sqlite_preview::{SqliteDatabasePreview, SqlitePreviewTab};
-use bennu_theme::scrollbar::ScrollbarViewport;
 use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
 
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
 use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
-use crate::picker_session::{PickerSession, SessionMessage, SessionScrollRegion};
+use crate::picker_session::{PickerSession, SessionMessage};
 use crate::PickerDaemon;
 
 use super::content::preview_thumbnail_edge_for_size;
@@ -295,11 +292,17 @@ fn unfocused_close_honors_pinned_exception() {
     let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
 
+    // X11 上新开的窗口拿到焦点之前先收到一次失焦：那一次不关。
+    let _ = host.handle_window_unfocused(preview_window);
+    assert_eq!(host.engine.preview_window, Some(preview_window));
+
+    host.engine.note_window_focused(preview_window);
     let _ = host.handle_window_unfocused(preview_window);
     assert!(host.engine.preview_window.is_none());
 
     let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/b.txt"))));
     let preview_window = host.engine.preview_window.unwrap();
+    host.engine.note_window_focused(preview_window);
     host.engine.preview_window_pinned = true;
     let _ = host.handle_window_unfocused(preview_window);
     assert_eq!(host.engine.preview_window, Some(preview_window));
@@ -338,32 +341,6 @@ fn resize_follows_pending_target_before_accepting_user_size() {
     // 无 pending 时：用户手动 resize 直接采纳。
     let _ = host.handle_window_resized_engine(preview_window, 512.0, 640.0);
     assert_eq!(host.engine.preview_size.width, 512.0);
-}
-
-#[test]
-fn pointer_tracking_is_scoped_to_the_preview_window() {
-    let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
-    let preview_window = host.engine.preview_window.unwrap();
-    let picker_window = window::Id::unique();
-
-    // 非预览窗指针事件：零动作。
-    let _ = host.handle_pointer_moved(picker_window, iced::Point::new(10.0, 10.0));
-    assert_eq!(host.engine.preview_window_pointer_y, None);
-
-    let _ = host.handle_pointer_moved(preview_window, iced::Point::new(10.0, 8.0));
-    assert_eq!(host.engine.preview_window_pointer_y, Some(8.0));
-    // 文本预览没有底部播放控制条：指针移动不会让它出现。
-    assert!(!host
-        .engine
-        .preview_window_bottom_controls
-        .target_is_visible());
-
-    // 指针离开：清指针位置、结束平移。
-    host.engine.image_viewports.window.panning = true;
-    let _ = host.handle_pointer_left(preview_window);
-    assert_eq!(host.engine.preview_window_pointer_y, None);
-    assert!(!host.engine.image_viewports.window.panning);
 }
 
 // ---------------------------------------------------------------------------
@@ -413,22 +390,15 @@ fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf)
     (daemon, window, path)
 }
 
-/// 走真实行内管线种入一张 128 档就绪缩略图：装视口 → 可见区入队 →
+/// 走真实行内管线种入一张 128 档就绪缩略图：列表说生成了这几行 → 入队 →
 /// drain → 回信（与 picker_session::thumbnails 测试同手法）。
 fn seed_row_thumbnail(daemon: &mut PickerDaemon, window: window::Id) {
     let session = daemon.windows.get_mut(&window).unwrap();
-    session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-        region: SessionScrollRegion::List,
-        viewport: ScrollbarViewport {
-            offset_x: 0.0,
-            offset_y: 0.0,
-            viewport_width: 600.0,
-            viewport_height: 300.0,
-            content_width: 600.0,
-            content_height: 60.0,
-        },
+    session.update(SessionMessage::EntriesShown {
+        lane: None,
+        shown: 0..2,
+        motion: tondo_ui::ScrollMotion::Resting,
     });
-    session.schedule_visible_thumbnails();
     for request in session
         .drain_pending_thumbnail_requests()
         .into_iter()
@@ -667,51 +637,4 @@ fn image_dimensions_without_session_falls_back_to_original_only() {
         Some(PreviewState::Loading(_))
     ));
     assert!(host.engine.pending_preview_thumbnail_display.is_none());
-}
-
-#[test]
-fn sqlite_drag_start_uses_tracked_pointer_x() {
-    // SQLite 表格列宽拖拽：起点横坐标来自宿主指针簿记（标准窗口
-    // chrome 分支同样追踪）。
-    let mut host = host();
-    let _ = host.request_preview(None, Some(&file_selection(Path::new("/tmp/a.txt"))));
-    let preview_window = host.engine.preview_window.unwrap();
-    // 窗口根部的指针记录器静默记下的位置。
-    host.preview_window_pointer
-        .set(Some(iced::Point::new(240.0, 10.0)));
-
-    host.engine.sqlite_preview = Some(SqlitePreviewState {
-        path: PathBuf::from("/tmp/a.txt"),
-        generation: 1,
-        active_tab: SqlitePreviewTab::Tables,
-        selected_table: None,
-        table_loading: false,
-        table_data: None,
-        sql_text: String::new(),
-        sql_running: false,
-        sql_result: None,
-        table_filter: String::new(),
-        tables_width: 240.0,
-    });
-    // active_sqlite_preview_mut 还要求展示态为 Sqlite 内容。
-    host.engine.preview = Some(PreviewState::Ready(PreviewContent::Sqlite(
-        SqliteDatabasePreview { tables: Vec::new() },
-    )));
-    let _ = host.route_engine_fallback(PreviewMessage::SqliteTablesResizeStarted);
-    assert!(host.engine.sqlite_tables_resize_drag.is_some());
-    // 拖拽跟随：指针移到 x=300 → 宽度 = 240 + (300-240) = 300（未触
-    // 上下限，直接验证起点坐标被正确采样）。
-    let _ = host.handle_pointer_moved(preview_window, iced::Point::new(300.0, 10.0));
-    let width = host
-        .engine
-        .sqlite_preview
-        .as_ref()
-        .expect("sqlite preview")
-        .tables_width;
-    assert_eq!(width, 300.0);
-    // 无指针簿记（未移动过即按下，或指针已离开）：拖拽不启动。
-    let _ = host.finish_window_drags();
-    host.preview_window_pointer.set(None);
-    let _ = host.route_engine_fallback(PreviewMessage::SqliteTablesResizeStarted);
-    assert!(host.engine.sqlite_tables_resize_drag.is_none());
 }

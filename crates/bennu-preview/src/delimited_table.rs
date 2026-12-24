@@ -6,16 +6,16 @@ use std::cmp::Reverse;
 use csv::ReaderBuilder;
 
 /// 表格只读文件开头这么多字节。
-pub const TABLE_HEAD_BYTES: u64 = 1024 * 1024;
+pub(crate) const TABLE_HEAD_BYTES: u64 = 1024 * 1024;
 /// 表头之外最多显示的行数：每个格子是一个部件，行数直接决定每帧的排版量。
-pub const TABLE_ROW_LIMIT: usize = 500;
+pub(crate) const TABLE_ROW_LIMIT: usize = 500;
 /// 猜分隔符时看开头多少条记录。
 const DELIMITER_SAMPLE_RECORDS: usize = 20;
 /// 文件名和类型库只告诉我们“是 CSV”，实际用哪个分隔符要看内容（欧洲的导出常用分号）。
 const CANDIDATE_DELIMITERS: &[u8; 4] = b",;\t|";
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct DelimitedTable {
+pub(crate) struct DelimitedTable {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
     /// 文件比读到的多，或者行数到了上限。
@@ -24,7 +24,7 @@ pub struct DelimitedTable {
 
 impl DelimitedTable {
     /// `head` 是文件开头解码出的文字；`head_is_whole_file` 为假时它的最后一条记录可能被截断。
-    pub fn parse(head: &str, head_is_whole_file: bool) -> Self {
+    pub(crate) fn parse(head: &str, head_is_whole_file: bool) -> Self {
         let delimiter = sniff_delimiter(head);
         let mut records: Vec<Vec<String>> = reader(head, delimiter)
             .records()

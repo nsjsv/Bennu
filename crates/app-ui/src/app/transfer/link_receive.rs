@@ -4,8 +4,8 @@
 //! 一次只有一个当前链接。停止（按钮或关窗口）= 当前链接没了、不再接新的；那次服务在
 //! 后台流里把开着的接收收完才关，期间的事件照常进任务面板。
 
-use iced::futures::SinkExt;
-use iced::Task;
+use crate::task::Task;
+use futures::SinkExt;
 use local_send::{CancellationToken, LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveServer};
 use tokio::sync::broadcast;
 
@@ -31,7 +31,7 @@ pub(crate) struct LinkReceive {
     stop: CancellationToken,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum LinkReceivePhase {
     Starting,
     Ready(QrLinks),
@@ -180,58 +180,61 @@ fn link_receive_command(
     config: LinkReceiveConfig,
     stop: CancellationToken,
 ) -> Task<Message> {
-    Task::stream(iced::stream::channel(32, async move |mut output| {
-        let started = tokio::select! {
-            () = stop.cancelled() => return,
-            started = LinkReceiveServer::start(config) => started,
-        };
-        let handle = match started {
-            Ok(handle) => handle,
-            Err(error) => {
-                let _ = output
-                    .send(LinkReceiveMessage::Failed {
-                        link,
-                        error: error.to_string(),
-                    })
-                    .await;
-                return;
-            }
-        };
-        let control = handle.control();
-        let mut events = handle.events();
-        let _ = output
-            .send(LinkReceiveMessage::Started {
-                link,
-                urls: handle.urls().to_vec(),
-            })
-            .await;
-        let mut stopping = false;
-        loop {
-            tokio::select! {
-                () = stop.cancelled(), if !stopping => {
-                    stopping = true;
-                    control.stop();
+    Task::stream(bennu_ui_types::stream::channel(
+        32,
+        async move |mut output| {
+            let started = tokio::select! {
+                () = stop.cancelled() => return,
+                started = LinkReceiveServer::start(config) => started,
+            };
+            let handle = match started {
+                Ok(handle) => handle,
+                Err(error) => {
+                    let _ = output
+                        .send(LinkReceiveMessage::Failed {
+                            link,
+                            error: error.to_string(),
+                        })
+                        .await;
+                    return;
                 }
-                event = events.recv() => match event {
-                    Ok(event) => {
-                        let ended = matches!(event, LinkEvent::TimedOut | LinkEvent::Closed);
-                        let _ = output
-                            .send(LinkReceiveMessage::Event {
-                                link,
-                                control: control.clone(),
-                                event,
-                            })
-                            .await;
-                        if ended {
-                            return;
-                        }
+            };
+            let control = handle.control();
+            let mut events = handle.events();
+            let _ = output
+                .send(LinkReceiveMessage::Started {
+                    link,
+                    urls: handle.urls().to_vec(),
+                })
+                .await;
+            let mut stopping = false;
+            loop {
+                tokio::select! {
+                    () = stop.cancelled(), if !stopping => {
+                        stopping = true;
+                        control.stop();
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => return,
-                },
+                    event = events.recv() => match event {
+                        Ok(event) => {
+                            let ended = matches!(event, LinkEvent::TimedOut | LinkEvent::Closed);
+                            let _ = output
+                                .send(LinkReceiveMessage::Event {
+                                    link,
+                                    control: control.clone(),
+                                    event,
+                                })
+                                .await;
+                            if ended {
+                                return;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    },
+                }
             }
-        }
-    }))
+        },
+    ))
     .map(|message| Message::Transfer(TransferMessage::LinkReceive(message)))
 }
 

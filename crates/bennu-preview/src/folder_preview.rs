@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::task::Task;
 use file_core::{
     DirectoryEntry, DirectoryUsage, FileKind, HiddenEntries, ScanOptions, UsageMeasurement,
     UsageProgress, UsageSnapshot,
 };
-use iced::Task;
 
-use crate::preview::TreeViewport;
 use crate::preview_loading::load_directory_preview_children;
 use crate::preview_message::PreviewMessage;
 
@@ -26,8 +25,6 @@ pub enum FolderPreviewMessage {
     Toggled(PathBuf),
     /// 点了一行。
     Selected(PathBuf),
-    /// 独立预览窗口里的方向键、回车；滚动区 id 用来把选中行滚进视口。
-    Key(FolderKey, iced::widget::Id),
     /// 读完一个文件夹（`generation` 不是当前会话就丢掉）。
     Listed {
         generation: u64,
@@ -38,15 +35,6 @@ pub enum FolderPreviewMessage {
     Changed { generation: u64, directory: PathBuf },
     /// 有测量在跑时的节拍：读一遍各测量的数。
     MeasurementTick,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FolderKey {
-    Up,
-    Down,
-    Expand,
-    Collapse,
-    Open,
 }
 
 /// 一个文件夹（或根）里面的用量；`settled` 是里面都算完了（读不了的也算完，记在
@@ -71,8 +59,6 @@ pub struct FolderNode {
 #[derive(Debug, Clone, Default)]
 pub struct FolderState {
     pub expanded: bool,
-    /// 箭头转到哪了（0 收起，1 展开），动画用。
-    pub rotation: f32,
     pub listing: FolderListing,
     /// 没列出过内容时它自己的测量；算完就收起来放进 `measured`。
     measurement: Option<Arc<UsageMeasurement>>,
@@ -90,22 +76,6 @@ pub enum FolderListing {
     Failed(String),
 }
 
-/// 看得见的一行：条目，或展开的文件夹下面的一行状态（在读、读不了）。
-#[derive(Debug, Clone, Copy)]
-pub enum FolderRow<'a> {
-    Entry { node: &'a FolderNode, depth: usize },
-    Reading { depth: usize },
-    Failed { depth: usize, error: &'a str },
-}
-
-/// 键盘处理的结果：要不要打开某项、选中的是第几行（好滚进视口）。
-#[derive(Debug, Default)]
-pub struct FolderKeyOutcome {
-    pub task: Task<PreviewMessage>,
-    pub open: Option<(PathBuf, FileKind)>,
-    pub selected_row: Option<usize>,
-}
-
 #[derive(Debug, Clone)]
 pub struct FolderPreview {
     root: PathBuf,
@@ -114,12 +84,11 @@ pub struct FolderPreview {
     expand_levels: u8,
     entries: Vec<FolderNode>,
     selected: Option<PathBuf>,
-    pub viewport: TreeViewport,
     summary: FolderUsage,
     measuring: bool,
     waiting: VecDeque<PathBuf>,
     /// 正在读的；句柄丢掉即中止（切走预览时）。
-    reading: Vec<(PathBuf, iced::task::Handle)>,
+    reading: Vec<(PathBuf, tondo_ui::task::AbortOnDrop)>,
 }
 
 impl FolderPreview {
@@ -132,7 +101,6 @@ impl FolderPreview {
             expand_levels: 0,
             entries: listing.into_iter().map(node_from).collect(),
             selected: None,
-            viewport: TreeViewport::default(),
             summary: FolderUsage::default(),
             measuring: false,
             waiting: VecDeque::new(),
@@ -141,7 +109,7 @@ impl FolderPreview {
     }
 
     /// 定下会话身份和自动展开层数，按层数展开或开始测量根下的文件夹。
-    pub fn begin(&mut self, generation: u64, expand_levels: u8) -> Task<PreviewMessage> {
+    pub(crate) fn begin(&mut self, generation: u64, expand_levels: u8) -> Task<PreviewMessage> {
         self.generation = generation;
         self.expand_levels = expand_levels;
         let plan = self.new_folder_plan();
@@ -152,11 +120,7 @@ impl FolderPreview {
         self.start_listings()
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    pub fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
@@ -164,33 +128,27 @@ impl FolderPreview {
         &self.entries
     }
 
-    pub fn selected(&self) -> Option<&Path> {
+    pub(crate) fn selected(&self) -> Option<&Path> {
         self.selected.as_deref()
     }
 
-    pub fn summary(&self) -> FolderUsage {
+    pub(crate) fn summary(&self) -> FolderUsage {
         self.summary
     }
 
     /// 有测量在跑：宿主据此挂测量节拍。
-    pub fn is_measuring(&self) -> bool {
+    pub(crate) fn is_measuring(&self) -> bool {
         self.measuring
     }
 
     /// 要监视的文件夹：根，加上展开且列出过内容的。
-    pub fn watched_directories(&self) -> Vec<PathBuf> {
+    pub(crate) fn watched_directories(&self) -> Vec<PathBuf> {
         let mut directories = vec![self.root.clone()];
         collect_watched(&self.entries, &mut directories);
         directories
     }
 
-    pub fn visible_rows(&self) -> Vec<FolderRow<'_>> {
-        let mut rows = Vec::new();
-        push_visible_rows(&self.entries, 0, &mut rows);
-        rows
-    }
-
-    pub fn toggle(&mut self, path: &Path) -> Task<PreviewMessage> {
+    pub(crate) fn toggle(&mut self, path: &Path) -> Task<PreviewMessage> {
         let Some(state) = self.folder_state_mut(path) else {
             return Task::none();
         };
@@ -206,12 +164,12 @@ impl FolderPreview {
         self.start_listings()
     }
 
-    pub fn select(&mut self, path: PathBuf) {
+    pub(crate) fn select(&mut self, path: PathBuf) {
         self.selected = Some(path);
     }
 
     /// 监视到变化：把这个文件夹排进去重读。
-    pub fn directory_changed(
+    pub(crate) fn directory_changed(
         &mut self,
         generation: u64,
         directory: PathBuf,
@@ -223,7 +181,7 @@ impl FolderPreview {
         self.start_listings()
     }
 
-    pub fn accept_listing(
+    pub(crate) fn accept_listing(
         &mut self,
         generation: u64,
         directory: PathBuf,
@@ -273,92 +231,9 @@ impl FolderPreview {
     }
 
     /// 测量节拍：读各测量的数，算完的收起来。
-    pub fn poll_measurements(&mut self) {
+    pub(crate) fn poll_measurements(&mut self) {
         poll_nodes(&mut self.entries);
         self.refresh_usage();
-    }
-
-    pub fn press_key(&mut self, key: FolderKey) -> FolderKeyOutcome {
-        let entries = self.visible_entry_paths();
-        let current = self
-            .selected
-            .as_ref()
-            .and_then(|selected| entries.iter().position(|(path, _, _)| path == selected));
-        let mut outcome = FolderKeyOutcome::default();
-        match (key, current) {
-            (FolderKey::Up | FolderKey::Down, None) => {
-                if let Some((path, _, _)) = entries.first() {
-                    self.selected = Some(path.clone());
-                }
-            }
-            (FolderKey::Up, Some(index)) => {
-                self.selected = Some(entries[index.saturating_sub(1)].0.clone());
-            }
-            (FolderKey::Down, Some(index)) => {
-                self.selected = Some(entries[(index + 1).min(entries.len() - 1)].0.clone());
-            }
-            (FolderKey::Expand, Some(index)) => {
-                let (path, kind, expanded) = entries[index].clone();
-                match (kind, expanded) {
-                    (FileKind::Directory, false) => outcome.task = self.toggle(&path),
-                    (FileKind::Directory, true) => {
-                        if let Some((child, _, _)) = entries
-                            .get(index + 1)
-                            .filter(|(child, _, _)| child.parent() == Some(path.as_path()))
-                        {
-                            self.selected = Some(child.clone());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            (FolderKey::Collapse, Some(index)) => {
-                let (path, kind, expanded) = entries[index].clone();
-                if kind == FileKind::Directory && expanded {
-                    outcome.task = self.toggle(&path);
-                } else if let Some(parent) = path.parent().filter(|parent| *parent != self.root) {
-                    self.selected = Some(parent.to_path_buf());
-                }
-            }
-            (FolderKey::Open, Some(index)) => {
-                let (path, kind, _) = entries[index].clone();
-                outcome.open = Some((path, kind));
-            }
-            (FolderKey::Expand | FolderKey::Collapse | FolderKey::Open, None) => {}
-        }
-        outcome.selected_row = self.selected_row();
-        outcome
-    }
-
-    /// 选中行在所有看得见的行（含状态行）里排第几。
-    pub fn selected_row(&self) -> Option<usize> {
-        let selected = self.selected.as_deref()?;
-        self.visible_rows()
-            .iter()
-            .position(|row| matches!(row, FolderRow::Entry { node, .. } if node.path == selected))
-    }
-
-    /// 箭头动画：每个文件夹往展开/收起转一步；还有在转的返回 true。
-    pub fn advance_rotation(&mut self, step: f32) -> bool {
-        advance_rotation(&mut self.entries, step)
-    }
-
-    pub fn rotation_is_active(&self) -> bool {
-        rotation_is_active(&self.entries)
-    }
-
-    fn visible_entry_paths(&self) -> Vec<(PathBuf, FileKind, bool)> {
-        self.visible_rows()
-            .into_iter()
-            .filter_map(|row| match row {
-                FolderRow::Entry { node, .. } => Some((
-                    node.path.clone(),
-                    node.kind,
-                    node.folder.as_ref().is_some_and(|state| state.expanded),
-                )),
-                FolderRow::Reading { .. } | FolderRow::Failed { .. } => None,
-            })
-            .collect()
     }
 
     fn new_folder_plan(&self) -> NewFolderPlan {
@@ -417,7 +292,7 @@ impl FolderPreview {
             let (task, handle) =
                 listing_command(self.generation, directory.clone(), self.options.clone())
                     .abortable();
-            self.reading.push((directory, handle.abort_on_drop()));
+            self.reading.push((directory, handle));
             tasks.push(task);
         }
         Task::batch(tasks)
@@ -617,56 +492,6 @@ fn collect_watched(nodes: &[FolderNode], directories: &mut Vec<PathBuf>) {
             collect_watched(children, directories);
         }
     }
-}
-
-fn push_visible_rows<'a>(nodes: &'a [FolderNode], depth: usize, rows: &mut Vec<FolderRow<'a>>) {
-    for node in nodes {
-        rows.push(FolderRow::Entry { node, depth });
-        let Some(state) = node.folder.as_deref().filter(|state| state.expanded) else {
-            continue;
-        };
-        match &state.listing {
-            FolderListing::Loaded(children) => push_visible_rows(children, depth + 1, rows),
-            FolderListing::NotLoaded | FolderListing::Waiting => {
-                rows.push(FolderRow::Reading { depth: depth + 1 });
-            }
-            FolderListing::Failed(error) => rows.push(FolderRow::Failed {
-                depth: depth + 1,
-                error,
-            }),
-        }
-    }
-}
-
-fn advance_rotation(nodes: &mut [FolderNode], step: f32) -> bool {
-    let mut active = false;
-    for state in nodes
-        .iter_mut()
-        .filter_map(|node| node.folder.as_deref_mut())
-    {
-        let target = if state.expanded { 1.0 } else { 0.0 };
-        state.rotation = if state.rotation < target {
-            (state.rotation + step).min(target)
-        } else {
-            (state.rotation - step).max(target)
-        };
-        active |= state.rotation != target;
-        if let FolderListing::Loaded(children) = &mut state.listing {
-            active |= advance_rotation(children, step);
-        }
-    }
-    active
-}
-
-fn rotation_is_active(nodes: &[FolderNode]) -> bool {
-    nodes
-        .iter()
-        .filter_map(|node| node.folder.as_deref())
-        .any(|state| {
-            let target = if state.expanded { 1.0 } else { 0.0 };
-            state.rotation != target
-                || matches!(&state.listing, FolderListing::Loaded(children) if rotation_is_active(children))
-        })
 }
 
 #[cfg(test)]

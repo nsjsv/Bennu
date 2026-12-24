@@ -1,14 +1,11 @@
-# 由 packaging/aur/publish-aur.sh 填好推到 AUR：bennu-bin（正式版）和 bennu-preview-bin（测试版，
-# 出了正式版也跟上）用同一份。
 pkgname=@PKGNAME@
 pkgver=@PKGVER@
-# GitHub 上的版本号：测试版是 0.6.2-rc.1，pkgver 里不能有横线，写成 0.6.2rc1。
 _tag=@TAG@
 pkgrel=1
 pkgdesc='@PKGDESC@'
 arch=('x86_64')
 url='https://github.com/nsjsv/Bennu'
-license=('GPL-3.0-or-later' 'MIT' 'ISC')
+license=('GPL-3.0-or-later' 'MIT' 'ISC' 'Apache-2.0')
 depends=(
     'acl'
     'alsa-lib'
@@ -17,7 +14,9 @@ depends=(
     'glib2'
     'libjpeg-turbo'
     'libnotify'
+    'libxcb'
     'libxkbcommon'
+    'libxkbcommon-x11'
     'wayland'
     'xdg-utils'
 )
@@ -39,11 +38,8 @@ optdepends=(
     'poppler: PDF and Office document preview'
     'udisks2: storage device discovery and management'
 )
-# 两个包都提供 file-manager 又和它冲突：bennu-bin、bennu-preview-bin 装一个就会让 pacman 换掉另一个。
 provides=('file-manager')
 conflicts=('file-manager')
-# The release build already strips symbols, so makepkg's strip/debug pass has
-# nothing to work on and gdb-add-index fails on every binary.
 options=('!strip' '!debug')
 source_x86_64=("https://github.com/nsjsv/Bennu/releases/download/v${_tag}/bennu-${_tag}-x86_64.tar.xz")
 sha256sums_x86_64=('@SHA256_X86_64@')

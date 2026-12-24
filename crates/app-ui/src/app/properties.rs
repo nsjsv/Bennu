@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::task::Task;
 use file_core::ResolvedEntryChange;
-use iced::Task;
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;
@@ -67,7 +67,9 @@ impl FileBrowser {
                 self.accept_file_properties_enclosed_permissions(request, outcome)
             }
             FilePropertiesMessage::Requested(path) => self.open_file_properties(path),
-            FilePropertiesMessage::FolderStyleEdited(edit) => self.edit_properties_folder_style(edit),
+            FilePropertiesMessage::FolderStyleEdited(edit) => {
+                self.edit_properties_folder_style(edit)
+            }
             FilePropertiesMessage::FolderCoverRequested => self.request_properties_folder_cover(),
             FilePropertiesMessage::FolderStyleWritten(request, report) => {
                 self.accept_properties_folder_style(request, report)
@@ -146,7 +148,10 @@ impl FileBrowser {
         };
         match FilePropertiesTargetSet::new(targets) {
             Ok(targets) => properties.targets = targets,
-            Err(_) => return self.close_properties_window(),
+            Err(_) => {
+                self.close_properties_window();
+                return Task::none();
+            }
         }
         let timer_running = properties.unsettled_changes.is_some();
         properties.unsettled_changes = Some(
@@ -200,27 +205,23 @@ impl FileBrowser {
             .as_ref()
             .is_some_and(|properties| properties.targets == targets)
         {
-            return self.ensure_properties_window();
+            self.ensure_properties_window();
+            return Task::none();
         }
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
         self.operation_queue.close_panel();
-        self.cancel_file_drag_interaction();
-        self.sidebar_bookmark_drag = None;
-        self.sidebar_bookmark_drop_slot = None;
-        self.selection_marquee = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let (request, cancellation) = self.next_file_properties_request(targets);
         self.properties = Some(FilePropertiesState::loading(
             request.clone(),
             cancellation.clone(),
         ));
 
+        self.ensure_properties_window();
         Task::batch([
             self.commit_rename_if_active(),
-            self.ensure_properties_window(),
             file_properties_command(request, cancellation, FilePropertiesReread::All, None),
         ])
     }

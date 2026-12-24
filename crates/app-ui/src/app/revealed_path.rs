@@ -5,8 +5,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use file_core::{revealed_hidden_entries, ScanOptions};
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::{BrowserPaneId, Message};

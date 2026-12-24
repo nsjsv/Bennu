@@ -4,9 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::task::Task;
 use encoding_rs::Encoding;
-use iced::futures::{future, stream, StreamExt};
-use iced::{Subscription, Task};
+use futures::{future, stream, StreamExt};
+use tondo_ui::Subscription;
 
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
@@ -33,7 +34,10 @@ impl super::PreviewEngine {
         task
     }
 
-    pub fn handle_text_viewer_event(&mut self, event: TextViewerEvent) -> Task<PreviewMessage> {
+    pub(crate) fn handle_text_viewer_event(
+        &mut self,
+        event: TextViewerEvent,
+    ) -> Task<PreviewMessage> {
         let Some(document) = self.active_text_preview_document_mut() else {
             return Task::none();
         };
@@ -49,11 +53,15 @@ impl super::PreviewEngine {
             // 视图设置归宿主，引擎的 handle 已经把它还给宿主。
             TextViewerEvent::ChangeView(_) => Task::none(),
             TextViewerEvent::Find(event) => self.handle_find_event(event),
+            TextViewerEvent::CopyRefused => {
+                document.refuse_copy();
+                Task::none()
+            }
+            TextViewerEvent::CopyRefusalSeen => {
+                document.hide_copy_refusal();
+                Task::none()
+            }
             TextViewerEvent::CopyRequested { from, to, target } => {
-                // 超过 15 MB 不复制（子任务 4 补提示）。
-                if !TextPreviewDocument::copy_fits(from, to) {
-                    return Task::none();
-                }
                 let source = document.source();
                 let decoding = document.decoding();
                 let len = document.len();
@@ -74,7 +82,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn accept_text_read(
+    pub(crate) fn accept_text_read(
         &mut self,
         document_id: u64,
         reply: TextReadReply,
@@ -141,17 +149,14 @@ impl super::PreviewEngine {
             TextReadReplyKind::Selection {
                 target,
                 outcome: Ok(text),
-            } if !text.is_empty() => match target {
-                ClipboardTarget::Standard => iced::clipboard::write(text),
-                ClipboardTarget::Primary => iced::clipboard::write_primary(text),
-            },
+            } if !text.is_empty() => crate::task::write_clipboard(target, text),
             TextReadReplyKind::Selection { .. } => Task::none(),
             TextReadReplyKind::Reopened(outcome) => self.accept_reopened_text(outcome),
         }
     }
 
     /// 文件监视说可能变了：后台比对文件戳。
-    pub fn handle_text_file_changed(&mut self, document_id: u64) -> Task<PreviewMessage> {
+    pub(crate) fn handle_text_file_changed(&mut self, document_id: u64) -> Task<PreviewMessage> {
         let Some(document) = self
             .active_text_preview_document_mut()
             .filter(|document| document.id() == document_id)
@@ -168,7 +173,7 @@ impl super::PreviewEngine {
     }
 
     /// 用户指定编码：按新编码重新打开，停在原来的位置。
-    pub fn select_text_preview_encoding(
+    pub(crate) fn select_text_preview_encoding(
         &mut self,
         encoding: &'static Encoding,
     ) -> Task<PreviewMessage> {
@@ -262,14 +267,14 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn active_text_preview_document_mut(&mut self) -> Option<&mut TextPreviewDocument> {
+    pub(crate) fn active_text_preview_document_mut(&mut self) -> Option<&mut TextPreviewDocument> {
         let path = active_text_preview_path(self.preview.as_ref())?.to_path_buf();
         self.text_preview_document
             .as_mut()
             .filter(|document| document.path() == path)
     }
 
-    pub fn active_text_preview_document(&self) -> Option<&TextPreviewDocument> {
+    pub(crate) fn active_text_preview_document(&self) -> Option<&TextPreviewDocument> {
         let path = active_text_preview_path(self.preview.as_ref())?;
         self.text_preview_document
             .as_ref()

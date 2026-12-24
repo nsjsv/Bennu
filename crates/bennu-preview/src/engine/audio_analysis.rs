@@ -6,11 +6,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use iced::widget::image;
-use iced::Task;
+use crate::task::Task;
 
 use crate::audio_preview::AudioWaveform;
 use crate::commands::preview::{compute_audio_spectrogram_command, compute_audio_waveform_command};
+use crate::picture::Picture;
 use crate::preview::{
     AudioAnalysis, AudioAnalysisState, AudioTimelineView, PreviewContent, PreviewState,
 };
@@ -103,7 +103,7 @@ impl super::PreviewEngine {
     pub(super) fn accept_audio_spectrogram(
         &mut self,
         path: &Path,
-        outcome: Result<image::Handle, String>,
+        outcome: Result<Picture, String>,
     ) -> Task<PreviewMessage> {
         let Some(analysis) = self
             .audio_analysis
@@ -163,7 +163,7 @@ mod tests {
         cache.store_spectrogram(
             Path::new("/m/1.flac"),
             10,
-            image::Handle::from_rgba(1, 1, vec![0; 4]),
+            Picture::from_rgba(1, 1, vec![0; 4]),
         );
         cache.store_waveform(Path::new("/m/9.flac"), 10, waveform(9));
         assert!(cache.waveform(Path::new("/m/1.flac"), 10).is_some());
@@ -179,52 +179,4 @@ mod tests {
         assert!(token.is_cancelled());
     }
 
-    /// 侧边面板不画波形和歌词：它的会话里内容到了不读歌词，宿主照常要波形也不算。
-    #[tokio::test]
-    async fn the_side_panel_neither_computes_a_waveform_nor_reads_lyrics() {
-        use iced::futures::StreamExt;
-
-        let path = PathBuf::from("/music/song.flac");
-        let mut engine = crate::engine::test_support::test_engine(
-            crate::engine::PreviewLoadSurface::RightDockedPanel,
-        );
-        engine.preview = Some(PreviewState::Loading(path.clone()));
-        let content = PreviewContent::Audio {
-            path: path.clone(),
-            details: Box::new(crate::preview::AudioPreviewDetails {
-                len: 1,
-                probe: crate::audio_preview::AudioProbe {
-                    duration: Some(Duration::from_secs(60)),
-                    duration_is_estimate: false,
-                    tags: Default::default(),
-                    stream: Default::default(),
-                    embedded_cover_stream: None,
-                    embedded_lyrics: Some("[00:01.00]a".to_owned()),
-                },
-            }),
-            cover: None,
-            lyrics: None,
-        };
-        let (_, command) = engine.accept_preview(path, Ok(content), 1);
-        drop(engine.request_audio_waveform());
-
-        assert!(matches!(
-            engine
-                .audio_analysis
-                .as_ref()
-                .map(|analysis| &analysis.waveform),
-            Some(AudioAnalysisState::NotRequested)
-        ));
-        let mut outputs = Vec::new();
-        if let Some(mut stream) = iced_runtime::task::into_stream(command) {
-            while let Some(action) = stream.next().await {
-                if let iced_runtime::Action::Output(message) = action {
-                    outputs.push(message);
-                }
-            }
-        }
-        assert!(!outputs
-            .iter()
-            .any(|message| matches!(message, PreviewMessage::AudioLyricsLoaded(..))));
-    }
 }

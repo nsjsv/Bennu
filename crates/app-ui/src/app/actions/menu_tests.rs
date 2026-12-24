@@ -6,8 +6,7 @@ use super::*;
 use crate::actions::type_filter::{TypeFilter, TypePattern};
 use crate::actions::{ActionNotice, ActionStep};
 use crate::config;
-use crate::context_menu_rows::{file_context_menu_rows, MenuRow, MenuRowKind};
-use crate::model::ContextMenuState;
+use crate::context_menu_rows::{MenuRow, MenuRowKind};
 use crate::shortcuts::{FileContentKey, KeyArea, KeyPress, ShortcutTarget};
 
 fn definition(stem: &str, types: TypeFilter) -> crate::actions::ActionDefinition {
@@ -36,23 +35,16 @@ fn browser_with(
 ) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(
         ActionLibrary::from_definitions(definitions),
     )));
     browser
 }
 
+/// 在空白处右键（有选中项时是在它上面）看到的行。
 fn menu_rows(browser: &FileBrowser) -> Vec<MenuRow> {
-    let Some(ContextMenuState::FileArea(menu)) = &browser.context_menu else {
-        panic!("the file menu is not open");
-    };
-    file_context_menu_rows(
-        menu,
-        &browser.user_config.context_menus,
-        browser.keyboard_modifiers,
-        browser.user_config.file_grouping,
-    )
+    browser.list_menu_rows(browser.tab().current_directory())
 }
 
 fn action_labels(rows: &[MenuRow]) -> Vec<String> {
@@ -68,8 +60,7 @@ fn up_to_four_actions_sit_in_the_menu_and_more_go_into_a_submenu() {
     let few = (1..=4)
         .map(|index| definition(&format!("a{index}"), TypeFilter::Anything))
         .collect();
-    let mut browser = browser_with(directory.path(), few);
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    let browser = browser_with(directory.path(), few);
     assert_eq!(
         action_labels(&menu_rows(&browser)),
         ["a1", "a2", "a3", "a4"]
@@ -78,8 +69,7 @@ fn up_to_four_actions_sit_in_the_menu_and_more_go_into_a_submenu() {
     let many = (1..=5)
         .map(|index| definition(&format!("a{index}"), TypeFilter::Anything))
         .collect();
-    let mut browser = browser_with(directory.path(), many);
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
+    let browser = browser_with(directory.path(), many);
     let rows = menu_rows(&browser);
     assert!(action_labels(&rows).is_empty());
     let submenu = rows
@@ -101,8 +91,7 @@ fn only_actions_for_the_selected_types_are_offered() {
             definition("for-anything", TypeFilter::Anything),
         ],
     );
-    browser.select_path(notes.clone());
-    drop(browser.open_entry_context_menu(notes, iced::Point::ORIGIN));
+    browser.select_path(notes);
     assert_eq!(action_labels(&menu_rows(&browser)), ["for-anything"]);
 }
 
@@ -113,7 +102,6 @@ fn picking_an_action_in_the_menu_starts_it_on_the_folder() {
         directory.path(),
         vec![definition("copy-paths", TypeFilter::Anything)],
     );
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
     let row = menu_rows(&browser)
         .into_iter()
         .find(|row| row.label == "copy-paths")
@@ -125,12 +113,11 @@ fn picking_an_action_in_the_menu_starts_it_on_the_folder() {
         )))
     );
 
-    let Message::Action(message) = row.press_message() else {
+    let Some(Message::Action(message)) = row.press_message().cloned() else {
         panic!("the row does not run an action");
     };
     drop(browser.handle_action_message(message));
 
-    assert!(browser.context_menu.is_none());
     assert_eq!(browser.action_runs.runs_started(), 1);
 }
 
@@ -226,22 +213,19 @@ fn action_area(rows: &[MenuRow]) -> Vec<(String, Vec<String>)> {
     rows.iter()
         .filter_map(|row| match &row.kind {
             MenuRowKind::Action(Message::Action(_)) => Some((row.label.clone(), Vec::new())),
-            MenuRowKind::Submenu {
-                expansion, members, ..
-            } if matches!(
-                expansion,
-                crate::model::FileContextMenuExpansion::ServiceSubmenu(_)
-            ) || *expansion
-                == crate::model::FileContextMenuExpansion::Group(
-                    crate::model::FileAreaMenuItem::Actions,
-                ) =>
+            MenuRowKind::Submenu { members, .. }
+                if members
+                    .iter()
+                    .all(|member| matches!(member.press_message(), Some(Message::Action(_)))) =>
             {
                 Some((
                     row.label.clone(),
                     members.iter().map(|member| member.label.clone()).collect(),
                 ))
             }
-            MenuRowKind::Action(_) | MenuRowKind::Submenu { .. } => None,
+            MenuRowKind::Action(_) | MenuRowKind::Toggle { .. } | MenuRowKind::Submenu { .. } => {
+                None
+            }
         })
         .collect()
 }
@@ -272,7 +256,6 @@ fn service_menus_sit_with_the_actions_in_the_order_dolphin_uses() {
     ])
     .with_service_menus(menus);
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(library)));
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
 
     let owned = |items: &[&str]| {
         items
@@ -308,7 +291,6 @@ fn a_few_service_menus_sit_inline_and_their_rows_carry_their_shortcut() {
             None,
         )]);
     drop(browser.handle_action_message(ActionMessage::LibraryLoaded(library)));
-    drop(browser.open_blank_context_menu(directory.path().to_path_buf(), iced::Point::ORIGIN));
 
     let rows = menu_rows(&browser);
     let row = rows.iter().find(|row| row.label == "one").expect("inline");

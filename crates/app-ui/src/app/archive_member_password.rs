@@ -6,8 +6,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::task::Task;
 use file_core::ArchivePassword;
-use iced::Task;
 
 use super::archive_password::ArchivePasswordDraft;
 use super::global_error::GlobalErrorSource;

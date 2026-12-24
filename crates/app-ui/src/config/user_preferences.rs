@@ -6,7 +6,7 @@ use bennu_state::{PreferencesChange, StoreResult, StoredPath, UserSettingsStore}
 use desktop_linux::TerminalChoice;
 
 use super::app_config::AppConfig;
-use super::convert_defaults::StoredConvertDefaults;
+use super::convert_defaults::{StoredConvertDefaults, StoredConvertPreset};
 use super::startup::StartupLocationPolicy;
 use super::unrecognized_settings::UnrecognizedSettings;
 use super::{
@@ -21,6 +21,7 @@ use super::{
     StoredUserPreferences, StoredWindowControlPlacement, TransferAcceptMode, UiLanguageSetting,
     UserConfig, ViewDensityLevel,
 };
+use crate::app::transfer::VerifiedTransferDevice;
 use crate::model::{
     list_column_kind_config_value, list_column_kind_from_config_value, BrowserViewMode,
     ContextMenuPreferences, FileGroupingMode, LastSearchScope, ListColumnConfig,
@@ -38,7 +39,7 @@ use bennu_preview::preview_config::{
 };
 use bennu_preview::text_view::TextViewSettings;
 use bennu_theme::file_icons::FileIconStyle;
-use bennu_theme::window_controls::SidebarStyle;
+use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +69,7 @@ pub(crate) struct UserPreferences {
     pub(crate) visible_column_count: usize,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) sidebar_style: SidebarStyle,
+    pub(crate) window_transparency: WindowTransparency,
     pub(crate) sidebar_visible: bool,
     pub(crate) columns_view_density: ViewDensityLevel,
     pub(crate) list_view_density: ViewDensityLevel,
@@ -88,6 +90,8 @@ pub(crate) struct UserPreferences {
     pub(crate) super_box_mode: crate::super_box::BoxMode,
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     pub(crate) smart_folders: Vec<String>,
+    pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
+    pub(crate) sidebar_local_send_folded: bool,
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
@@ -99,11 +103,13 @@ pub(crate) struct UserPreferences {
     pub(crate) transfer_download_dir: Option<PathBuf>,
     pub(crate) transfer_device_alias: Option<String>,
     pub(crate) transfer_favorite_devices: Vec<FavoriteTransferDevice>,
+    pub(crate) transfer_verified_devices: Vec<VerifiedTransferDevice>,
     pub(crate) transfer_receive_enabled: bool,
     pub(crate) transfer_port: u16,
     pub(crate) transfer_accept_mode: TransferAcceptMode,
     pub(crate) transfer_receive_pin: Option<String>,
     pub(crate) convert_defaults: crate::model::ConvertDefaults,
+    pub(crate) convert_presets: Vec<crate::model::ConvertPreset>,
 }
 
 impl UserPreferences {
@@ -135,6 +141,7 @@ impl UserPreferences {
             visible_column_count: normalize_visible_column_count(config.visible_column_count),
             window_controls: config.window_controls.clone(),
             sidebar_style: config.sidebar_style,
+            window_transparency: config.window_transparency,
             sidebar_visible: config.sidebar_visible,
             columns_view_density: config.columns_view_density,
             list_view_density: config.list_view_density,
@@ -155,6 +162,8 @@ impl UserPreferences {
             super_box_mode: config.super_box_mode,
             super_box_found_in_columns: config.super_box_found_in_columns,
             smart_folders: config.smart_folders.clone(),
+            sidebar_order: config.sidebar_order.clone(),
+            sidebar_local_send_folded: config.sidebar_local_send_folded,
             last_search_scope: config.last_search_scope.clone(),
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
@@ -166,11 +175,13 @@ impl UserPreferences {
             transfer_download_dir: config.transfer_download_dir.clone(),
             transfer_device_alias: config.transfer_device_alias.clone(),
             transfer_favorite_devices: config.transfer_favorite_devices.clone(),
+            transfer_verified_devices: config.transfer_verified_devices.clone(),
             transfer_receive_enabled: config.transfer_receive_enabled,
             transfer_port: config.transfer_port,
             transfer_accept_mode: config.transfer_accept_mode,
             transfer_receive_pin: config.transfer_receive_pin.clone(),
             convert_defaults: config.convert_defaults.clone(),
+            convert_presets: config.convert_presets.clone(),
         }
     }
 
@@ -201,6 +212,7 @@ impl UserPreferences {
         config.visible_column_count = normalize_visible_column_count(self.visible_column_count);
         config.window_controls = self.window_controls.clone();
         config.sidebar_style = self.sidebar_style;
+        config.window_transparency = self.window_transparency;
         config.sidebar_visible = self.sidebar_visible;
         config.columns_view_density = self.columns_view_density;
         config.list_view_density = self.list_view_density;
@@ -221,6 +233,8 @@ impl UserPreferences {
         config.super_box_mode = self.super_box_mode;
         config.super_box_found_in_columns = self.super_box_found_in_columns;
         config.smart_folders = self.smart_folders.clone();
+        config.sidebar_order = self.sidebar_order.clone();
+        config.sidebar_local_send_folded = self.sidebar_local_send_folded;
         config.last_search_scope = self.last_search_scope.clone();
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
@@ -232,11 +246,13 @@ impl UserPreferences {
         config.transfer_download_dir = self.transfer_download_dir.clone();
         config.transfer_device_alias = self.transfer_device_alias.clone();
         config.transfer_favorite_devices = self.transfer_favorite_devices.clone();
+        config.transfer_verified_devices = self.transfer_verified_devices.clone();
         config.transfer_receive_enabled = self.transfer_receive_enabled;
         config.transfer_port = self.transfer_port;
         config.transfer_accept_mode = self.transfer_accept_mode;
         config.transfer_receive_pin = self.transfer_receive_pin.clone();
         config.convert_defaults = self.convert_defaults.clone();
+        config.convert_presets = self.convert_presets.clone();
     }
 
     pub(crate) fn to_stored(&self) -> StoredUserPreferences {
@@ -298,6 +314,7 @@ impl UserPreferences {
             normalize_visible_column_count(self.visible_column_count) as u32;
         stored.window_controls = stored_window_controls(&self.window_controls);
         stored.sidebar_style = self.sidebar_style.config_value().to_owned();
+        stored.window_transparency = self.window_transparency.percent();
         stored.sidebar_visible = self.sidebar_visible;
         stored.columns_view_density = Some(self.columns_view_density.index());
         stored.list_view_density = Some(self.list_view_density.index());
@@ -325,6 +342,8 @@ impl UserPreferences {
         stored.super_box_found_in_columns =
             Some(self.super_box_found_in_columns.config_value().to_owned());
         stored.smart_folders = self.smart_folders.clone();
+        stored.sidebar_order = self.sidebar_order.clone();
+        stored.sidebar_local_send_folded = self.sidebar_local_send_folded;
         stored.last_search_scope = self.last_search_scope.as_ref().map(|scope| match scope {
             LastSearchScope::Global => StoredLastSearchScope::Global,
             LastSearchScope::Directory(path) => StoredLastSearchScope::Directory {
@@ -344,12 +363,19 @@ impl UserPreferences {
         stored.transfer_device_alias = self.transfer_device_alias.clone();
         stored.transfer_trusted_devices =
             stored_favorite_transfer_devices(&self.transfer_favorite_devices);
+        stored.transfer_verified_devices =
+            stored_verified_transfer_devices(&self.transfer_verified_devices);
         stored.transfer_receive_enabled = self.transfer_receive_enabled;
         stored.transfer_port = self.transfer_port;
         stored.transfer_accept_mode = self.transfer_accept_mode.config_value().to_owned();
         stored.transfer_receive_pin = self.transfer_receive_pin.clone();
         stored.convert_defaults =
             Some(StoredConvertDefaults::from_defaults(&self.convert_defaults));
+        stored.convert_presets = self
+            .convert_presets
+            .iter()
+            .map(StoredConvertPreset::from_preset)
+            .collect();
         stored
     }
 
@@ -389,6 +415,11 @@ impl UserPreferences {
             "sidebar_style",
             SidebarStyle::from_config_value(&stored.sidebar_style),
             default_preferences.sidebar_style,
+        );
+        let window_transparency = unrecognized.value_or_default(
+            "window_transparency",
+            WindowTransparency::from_percent(stored.window_transparency),
+            default_preferences.window_transparency,
         );
         let context_menus =
             context_menu_preferences_from_stored(&stored, &default_preferences, &mut unrecognized);
@@ -499,6 +530,7 @@ impl UserPreferences {
             ),
             window_controls,
             sidebar_style,
+            window_transparency,
             sidebar_visible: stored.sidebar_visible,
             columns_view_density,
             list_view_density,
@@ -547,6 +579,8 @@ impl UserPreferences {
                 stored.super_box_history.clone(),
             ),
             smart_folders: stored.smart_folders.clone(),
+            sidebar_order: stored.sidebar_order.clone(),
+            sidebar_local_send_folded: stored.sidebar_local_send_folded,
             // None = 旧版本数据，用默认值。
             super_box_found_in_columns: match stored.super_box_found_in_columns.as_deref() {
                 None => default_preferences.super_box_found_in_columns,
@@ -597,6 +631,10 @@ impl UserPreferences {
                 &stored.transfer_trusted_devices,
                 &mut unrecognized,
             ),
+            transfer_verified_devices: verified_transfer_devices_from_stored(
+                &stored.transfer_verified_devices,
+                &mut unrecognized,
+            ),
             transfer_receive_enabled: stored.transfer_receive_enabled,
             transfer_port: unrecognized.value_or_default(
                 "transfer_port",
@@ -619,6 +657,11 @@ impl UserPreferences {
                 || default_preferences.convert_defaults.clone(),
                 |stored| stored.to_defaults(&mut unrecognized),
             ),
+            convert_presets: stored
+                .convert_presets
+                .iter()
+                .map(|preset| preset.to_preset(&mut unrecognized))
+                .collect(),
         };
         InterpretedPreferences {
             preferences,
@@ -808,7 +851,10 @@ use right_dock_storage::{
     info_panel_from_stored, info_panel_to_stored, right_dock_from_stored, right_dock_to_stored,
 };
 mod transfer_favorites;
-use transfer_favorites::{favorite_transfer_devices_from_stored, stored_favorite_transfer_devices};
+use transfer_favorites::{
+    favorite_transfer_devices_from_stored, stored_favorite_transfer_devices,
+    stored_verified_transfer_devices, verified_transfer_devices_from_stored,
+};
 
 #[cfg(test)]
 mod tests;

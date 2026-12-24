@@ -263,6 +263,8 @@ mod tests {
                 edits: MediaEdits::default(),
                 photo_metadata,
                 output: OutputLocation::BesideSource,
+                tuning: Default::default(),
+                encoders: crate::ops::convert::available_conversion_encoders().await,
             };
             let controls = crate::ops::FileOperationControls::running(
                 tokio_util::sync::CancellationToken::new(),

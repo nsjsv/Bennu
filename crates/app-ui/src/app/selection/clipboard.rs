@@ -1,29 +1,38 @@
 use std::path::{Path, PathBuf};
 
+use crate::task::{ask, Task, UiTask};
+use crate::ui_request::{ClipboardTarget, UiRequest};
 use desktop_linux::{
-    write_desktop_clipboard_text, write_file_clipboard, ClipboardImage, DesktopClipboardContent,
-    FileClipboardError, FileClipboardOperation, FileClipboardSelection,
+    file_clipboard_formats, parse_desktop_clipboard, ClipboardImage, DesktopClipboardContent,
+    FileClipboardOperation, FileClipboardSelection,
 };
 use file_core::{entry_name_with_suffix, TransferConflictStrategy};
-use iced::Task;
 
-use crate::app::global_error::GlobalErrorSource;
 use crate::app::paths::{self, PasteTargetMode};
 use crate::app::FileBrowser;
-use crate::commands::{create_clipboard_file_command, read_desktop_clipboard_command};
+use crate::commands::create_clipboard_file_command;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, ClipboardBatch, ContextMenuState,
-    DestructiveActionConfirmation, FileDropPrompt, LandingFolder, Message, PendingOperation,
-    TransferConflictMode, TransferSources,
+    BrowserLocation, BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation,
+    FileDropPrompt, LandingFolder, Message, PendingOperation, TransferConflictMode,
+    TransferSources,
 };
 use desktop_linux::FileAccess;
 use file_operations::{
     new_directory_name, AdministratorChange, QueuedFileOperation, QueuedTransfer, TransferAccess,
 };
 
+/// 复制、剪切的这批文件放进剪贴板。
+fn write_clipboard_files(selection: &FileClipboardSelection) -> Task<Message> {
+    Task::ui(UiRequest::CopyFiles(file_clipboard_formats(selection)))
+}
+
+/// 复制路径、校验值这类纯文字。
+pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
+    Task::write_clipboard(ClipboardTarget::Standard, text)
+}
+
 impl FileBrowser {
     pub(in crate::app) fn copy_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -38,16 +47,14 @@ impl FileBrowser {
                 access,
             },
         )));
-        self.write_clipboard_files(&FileClipboardSelection::new(
+        write_clipboard_files(&FileClipboardSelection::new(
             FileClipboardOperation::Copy,
             paths,
             access,
-        ));
-        Task::none()
+        ))
     }
 
     pub(in crate::app) fn move_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -62,12 +69,11 @@ impl FileBrowser {
                 access,
             },
         )));
-        self.write_clipboard_files(&FileClipboardSelection::new(
+        write_clipboard_files(&FileClipboardSelection::new(
             FileClipboardOperation::Move,
             paths,
             access,
-        ));
-        Task::none()
+        ))
     }
 
     /// 活动标签里的东西以什么身份读写：以管理员身份看着的文件夹里的经 admin 后端。
@@ -79,10 +85,9 @@ impl FileBrowser {
         }
     }
 
-    /// 「复制副本」(Finder Duplicate):每个选中项在所在父目录原位复制,
+    /// 「复制副本」:每个选中项在所在父目录原位复制,
     /// 目标名按共享命名规则起名;完成后由 accept_file_operation_finished 选中副本。
     pub(in crate::app) fn duplicate_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
@@ -114,7 +119,6 @@ impl FileBrowser {
     /// 「用选中项新建文件夹」:在活动栏目录下创建「新建文件夹( 2/3…)」,
     /// 把 parent 等于该目录的选中项整批移入;跨栏选中项留在原地。
     pub(in crate::app) fn new_folder_from_selection(&mut self) -> Task<Message> {
-        self.context_menu = None;
         let Some(directory) = self.keyboard_target_directory() else {
             return Task::none();
         };
@@ -124,8 +128,6 @@ impl FileBrowser {
         }
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.drag_selection_anchor = None;
-        self.cancel_file_drag_interaction();
         // 首选名被占用时执行端原子创建并续编号（新建文件夹 2、3…），这里不查磁盘。
         self.enqueue_file_operation(QueuedFileOperation::GatherSelectionIntoNewFolder {
             directory: directory.join(new_directory_name()),
@@ -165,7 +167,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn trash_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return self.delete_selected_trash_entries();
         }
@@ -178,7 +179,6 @@ impl FileBrowser {
     /// Shift+删除:跳过回收站直接永久删除,仍走破坏性操作确认框。以管理员身份看着的文件夹里
     /// 没有回收站，删除都走这里。
     pub(in crate::app) fn delete_selected_permanently(&mut self) -> Task<Message> {
-        self.context_menu = None;
         let paths = self.active_file_selection();
         if paths.is_empty() {
             return Task::none();
@@ -194,7 +194,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn trash_explicit_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
-        self.context_menu = None;
         if paths.is_empty() {
             return Task::none();
         }
@@ -224,7 +223,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn restore_selected(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location != BrowserLocation::Trash {
             return Task::none();
         }
@@ -250,7 +248,6 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn empty_trash_requested(&mut self) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location != BrowserLocation::Trash || self.tab().trash_entries.is_empty() {
             return Task::none();
         }
@@ -305,19 +302,15 @@ impl FileBrowser {
     ) {
         self.destructive_action_confirmation = Some(confirmation);
         self.transfer_conflict = None;
-        self.context_menu = None;
         self.operation_queue.close_panel();
     }
 
     pub(in crate::app) fn create_directory_in(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.drag_selection_anchor = None;
-        self.cancel_file_drag_interaction();
         self.enqueue_file_operation(match self.access_in_tab(&directory) {
             FileAccess::Own => QueuedFileOperation::CreateDirectory { parent: directory },
             FileAccess::Administrator => {
@@ -348,14 +341,11 @@ impl FileBrowser {
     }
 
     pub(in crate::app) fn create_empty_file_in(&mut self, directory: PathBuf) -> Task<Message> {
-        self.context_menu = None;
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.drag_selection_anchor = None;
-        self.cancel_file_drag_interaction();
         let name = file_operations::new_file_name();
         self.enqueue_file_operation(match self.access_in_tab(&directory) {
             FileAccess::Own => QueuedFileOperation::CreateEmptyFile {
@@ -373,7 +363,6 @@ impl FileBrowser {
 
     pub(in crate::app) fn paste_pending(&mut self) -> Task<Message> {
         let paste_target = self.paste_target();
-        self.context_menu = None;
         let Some(paste_target) = paste_target else {
             return Task::none();
         };
@@ -381,34 +370,19 @@ impl FileBrowser {
             .clipboard_batch
             .as_ref()
             .map(|batch| batch.operation().clone());
-        read_desktop_clipboard_command(self.desktop_clipboard().cloned(), paste_target, batch)
-    }
-
-    fn write_clipboard_files(&mut self, selection: &FileClipboardSelection) {
-        let written = match self.desktop_clipboard() {
-            Some(clipboard) => write_file_clipboard(clipboard, selection),
-            None => Err(FileClipboardError::Unavailable),
-        };
-        self.report_clipboard_write(written);
-    }
-
-    /// 复制路径、校验值这类纯文字。
-    pub(in crate::app) fn write_clipboard_text(&mut self, text: String) {
-        let written = match self.desktop_clipboard() {
-            Some(clipboard) => write_desktop_clipboard_text(clipboard, text),
-            None => Err(FileClipboardError::Unavailable),
-        };
-        self.report_clipboard_write(written);
-    }
-
-    /// 放成了撤掉上次没放成的提示，没放成显示出来。
-    fn report_clipboard_write(&mut self, written: Result<(), FileClipboardError>) {
-        match written {
-            Ok(()) => self.retract_global_error(GlobalErrorSource::ClipboardWrite),
-            Err(error) => {
-                self.show_global_error_from(GlobalErrorSource::ClipboardWrite, error.to_string())
+        ask(UiRequest::ReadDesktopClipboard).map(move |read| {
+            let content = read.and_then(|found| match found {
+                Some((mime, bytes)) => {
+                    parse_desktop_clipboard(&mime, bytes).map_err(|error| error.to_string())
+                }
+                None => Ok(None),
+            });
+            Message::DesktopClipboardReadFinished {
+                paste_target: paste_target.clone(),
+                fallback_operation: batch.clone(),
+                content,
             }
-        }
+        })
     }
 
     pub(in crate::app) fn accept_desktop_clipboard_paste(
@@ -465,10 +439,9 @@ impl FileBrowser {
             ));
             return Task::none();
         }
-        self.context_menu = None;
         self.open_with = None;
         self.operation_queue.close_panel();
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         self.file_drop_prompt = Some(FileDropPrompt {
             paste_directory: paste_target.directory,
             access: paste_target.access,
@@ -537,7 +510,6 @@ impl FileBrowser {
         paste_directory: PathBuf,
         text: String,
     ) -> Task<Message> {
-        self.context_menu = None;
         let target = paste_directory.join("Pasted Text.txt");
         create_clipboard_file_command(target, text.into_bytes())
     }
@@ -547,7 +519,6 @@ impl FileBrowser {
         paste_directory: PathBuf,
         image: ClipboardImage,
     ) -> Task<Message> {
-        self.context_menu = None;
         let target = paste_directory.join(format!("Screenshot.{}", image.extension));
         create_clipboard_file_command(target, image.bytes)
     }
@@ -678,11 +649,7 @@ impl FileBrowser {
         }
         let current_directory = self.tab().current_directory()?;
         Some(LandingFolder::own(
-            self.context_menu
-                .as_ref()
-                .and_then(ContextMenuState::paste_directory)
-                .cloned()
-                .unwrap_or_else(|| self.keyboard_paste_directory(current_directory)),
+            self.keyboard_paste_directory(current_directory),
         ))
     }
 

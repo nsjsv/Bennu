@@ -5,12 +5,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use iced::widget::image;
-use iced::Task;
+use crate::task::Task;
 
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;
 use crate::commands::preview::start_audio_preview_at_command;
+use crate::picture::Picture;
 use crate::preview::{
     AudioPreviewPlayback, AudioPreviewPlaybackStatus, PreviewContent, PreviewState,
 };
@@ -18,7 +18,7 @@ use crate::preview_config::MediaEndAction;
 use crate::preview_message::PreviewMessage;
 
 impl super::PreviewEngine {
-    pub fn toggle_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
         let Some(path) = active_audio_preview_path(self.preview.as_ref()).map(Path::to_path_buf)
         else {
             return Task::none();
@@ -119,7 +119,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn accept_audio_preview_started(
+    pub(crate) fn accept_audio_preview_started(
         &mut self,
         path: PathBuf,
         playback_outcome: Result<AudioPreviewRuntime, String>,
@@ -190,7 +190,7 @@ impl super::PreviewEngine {
     pub(super) fn accept_audio_preview_cover(
         &mut self,
         path: &Path,
-        handle: image::Handle,
+        handle: Picture,
     ) -> Task<PreviewMessage> {
         if let Some(PreviewState::Ready(PreviewContent::Audio {
             path: preview_path,
@@ -261,7 +261,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn update_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn update_audio_preview_playback(&mut self) -> Task<PreviewMessage> {
         let end_action = self.media_settings.end_action;
         let Some(playback) = self.audio_preview.as_mut() else {
             return Task::none();
@@ -388,7 +388,7 @@ impl super::PreviewEngine {
     pub(crate) fn clear_audio_preview(&mut self) {
         if let Some(mut playback) = self.audio_preview.take() {
             if let Some(runtime) = playback.runtime.take() {
-                runtime.stop();
+                runtime.pause();
             }
         }
     }

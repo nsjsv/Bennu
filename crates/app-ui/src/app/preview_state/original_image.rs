@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use file_core::DirectoryEntry;
-use iced::Task;
+use crate::task::{Task, UiTask};
 use thumbnails::ThumbnailRequest;
 use tokio_util::sync::CancellationToken;
 
@@ -22,6 +22,7 @@ use bennu_preview::engine::PendingPreviewThumbnailDisplay;
 use bennu_preview::original_image_preview::{
     ImageProbe, ImageProbeError, OriginalImagePreview, PreviewThumbnailStore,
 };
+use bennu_preview::picture::Picture;
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +35,7 @@ struct OriginalImagePreviewRequest {
     generation: u64,
     bound: sandboxed_decoding::protocol::DecodeBound,
     cancellation: CancellationToken,
-    placeholder_handle: Option<iced::widget::image::Handle>,
+    placeholder_handle: Option<Picture>,
     /// 预览档位那一档缩略图由这次解码顺带存（缓存里没有时）。
     thumbnail: Option<PreviewThumbnailStore>,
 }
@@ -59,9 +60,9 @@ impl FileBrowser {
         generation: u64,
         outcome: Result<OriginalImagePreview, String>,
     ) -> Task<Message> {
-        self.preview_engine
+        crate::task::Task::preview(self.preview_engine
             .accept_original_image_preview(path, generation, outcome)
-            .map(Message::Preview)
+            .map(Message::Preview))
     }
 
     pub(in crate::app) fn retry_image_preview(&mut self, path: PathBuf) -> Task<Message> {
@@ -104,7 +105,7 @@ impl FileBrowser {
                 "preview opens with cached thumbnail"
             );
             let ready_max_edge = ready.max_edge;
-            original.placeholder_handle = Some(ready.handle.clone());
+            original.placeholder_handle = Some(Picture::Thumbnail(ready.handle.clone()));
             self.preview_engine.preview = Some(PreviewState::Ready(thumbnail_preview_content(
                 entry.path().to_path_buf(),
                 ready,
@@ -262,10 +263,10 @@ impl FileBrowser {
         let (width, height) = match dimensions {
             // 两帧以上的 GIF/WebP/APNG：改走动图播放。
             Ok(probe) if probe.animated => {
-                return self
+                return crate::task::Task::preview(self
                     .preview_engine
                     .start_animated_image_preview(path)
-                    .map(Message::Preview);
+                    .map(Message::Preview));
             }
             Ok(ImageProbe { width, height, .. }) if width > 0 && height > 0 => (width, height),
             Ok(_) => {
@@ -280,10 +281,10 @@ impl FileBrowser {
                 );
             }
             Err(ImageProbeError::FfmpegMissing) => {
-                return self
+                return crate::task::Task::preview(self
                     .preview_engine
                     .show_image_tool_required(path)
-                    .map(Message::Preview);
+                    .map(Message::Preview));
             }
             Err(ImageProbeError::Failed(error)) => {
                 tracing::warn!(
@@ -317,10 +318,11 @@ impl FileBrowser {
                 .expect("image preview generation must own cancellation"),
         };
         // 在图片窗口里换图不改窗口大小（用户调过的留着）。
-        let window_command = self
-            .preview_engine
-            .fit_image_preview_window(Some((width, height)))
-            .map(Message::Preview);
+        let window_command = crate::task::Task::preview(
+            self.preview_engine
+                .fit_image_preview_window(Some((width, height)))
+                .map(Message::Preview),
+        );
         let Some(entry) = self.entry_for_path(&path).cloned() else {
             return Task::batch([window_command, original.load_command()]);
         };
@@ -363,7 +365,7 @@ fn preview_thumbnail_edge_for_size(size: PreviewSize) -> u32 {
 fn thumbnail_preview_content(path: PathBuf, ready: ThumbnailHandleEntry) -> PreviewContent {
     PreviewContent::Image(ImagePreviewContent::Thumbnail {
         path,
-        handle: ready.handle,
+        handle: Picture::Thumbnail(ready.handle),
         width: ready.width,
         height: ready.height,
         max_edge: ready.max_edge,

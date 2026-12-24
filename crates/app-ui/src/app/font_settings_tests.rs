@@ -76,35 +76,6 @@ fn choosing_a_text_size_scales_the_interface_at_once_and_is_saved() {
     );
 }
 
-/// 合成器报的拖放位置是窗口表面坐标；界面放大后要换成布局坐标，落点才对得上量出来的位置。
-#[test]
-fn native_drop_positions_follow_the_interface_scale() {
-    use desktop_linux::{
-        WaylandDndDropOrigin, WaylandDndDropPosition, WaylandFileDropTargetEvent,
-        WaylandFileDropTargetSessionId,
-    };
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    drop(browser.select_text_size(18));
-
-    drop(
-        browser.accept_wayland_target_event(WaylandFileDropTargetEvent::Entered {
-            target_session_id: WaylandFileDropTargetSessionId::unique(),
-            origin: WaylandDndDropOrigin::External,
-            position: WaylandDndDropPosition { x: 180.0, y: 90.0 },
-        }),
-    );
-
-    let position = browser
-        .file_drop_session
-        .as_ref()
-        .and_then(|session| session.position)
-        .expect("drop position");
-    let scale = 18.0 / 13.0;
-    assert!((position.x - 180.0 / scale).abs() < 0.001, "{position:?}");
-    assert!((position.y - 90.0 / scale).abs() < 0.001, "{position:?}");
-}
-
 /// 主窗口的大小只认排版报出来的（按此刻的界面缩放）：启动时窗口先按默认字号开，读到设置
 /// 换成大字号后，晚到的 Resized 事件还是按默认字号折算的，用它会让栏宽一直偏大、一页摆不下。
 #[test]
@@ -112,11 +83,9 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let main_window = browser.main_window;
 
-    drop(
-        browser.update(crate::model::Message::MainWindowLaidOut(iced::Size::new(
-            943.4, 1028.9,
-        ))),
-    );
+    drop(browser.update(crate::model::Message::MainWindowLaidOut(
+        bennu_ui_types::Size::new(943.4, 1028.9),
+    )));
     assert_eq!(browser.main_window_width, 943.4);
     assert_eq!(browser.main_window_height, 1028.9);
 
@@ -130,36 +99,3 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
     assert_eq!(browser.main_window_width, 943.4);
 }
 
-/// 预览窗口记的是布局大小：字号一换（这里选的或别的窗口改的）按新比例取回它的大小。
-#[tokio::test]
-async fn a_new_text_size_rereads_the_preview_window_size() {
-    async fn asks_size_of(window: iced::window::Id, task: Task<crate::model::Message>) -> bool {
-        use iced::futures::StreamExt;
-        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
-            return false;
-        };
-        while let Some(action) = stream.next().await {
-            if matches!(
-                action,
-                iced_runtime::Action::Window(iced_runtime::window::Action::GetSize(asked, _))
-                    if asked == window
-            ) {
-                return true;
-            }
-        }
-        false
-    }
-    let preview = iced::window::Id::unique();
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(preview);
-    assert!(asks_size_of(preview, browser.select_text_size(16)).await);
-
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.preview_engine.preview_window = Some(preview);
-    let mut saved_elsewhere = browser.user_config.user_preferences();
-    saved_elsewhere.interface_text_size = 14;
-    let adopted = browser.accept_stored_user_preferences(Ok(saved_elsewhere));
-    assert_eq!(browser.user_config.interface_text_size, 14);
-    assert!(asks_size_of(preview, adopted).await);
-}

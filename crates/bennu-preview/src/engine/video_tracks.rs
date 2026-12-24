@@ -4,11 +4,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::task::Task;
 use bennu_localization::tr;
-use iced::Task;
 
 use crate::preview::{
-    VideoMenu, VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
+    VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlaybackStatus, VideoSound,
     VideoSubtitle,
 };
 use crate::preview_message::PreviewMessage;
@@ -34,22 +34,15 @@ impl super::PreviewEngine {
         self.select_video_subtitle(choice)
     }
 
-    pub fn toggle_video_info(&mut self) -> Task<PreviewMessage> {
+    pub(crate) fn toggle_video_info(&mut self) -> Task<PreviewMessage> {
         if let Some(playback) = self.video_preview.as_mut() {
             playback.info_visible = !playback.info_visible;
         }
         Task::none()
     }
 
-    pub fn toggle_video_menu(&mut self, menu: VideoMenu) -> Task<PreviewMessage> {
-        if let Some(playback) = self.video_preview.as_mut() {
-            playback.open_menu = (playback.open_menu != Some(menu)).then_some(menu);
-        }
-        Task::none()
-    }
-
     /// 选字幕（None 是关掉）。只对这次预览有效。
-    pub fn select_video_subtitle(&mut self, choice: Option<usize>) -> Task<PreviewMessage> {
+    pub(crate) fn select_video_subtitle(&mut self, choice: Option<usize>) -> Task<PreviewMessage> {
         let Some(path) = self
             .video_preview
             .as_ref()
@@ -64,7 +57,6 @@ impl super::PreviewEngine {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        playback.open_menu = None;
         match (choice, source) {
             (Some(index), Some(source)) => {
                 if playback.subtitle.choice() == Some(index) {
@@ -81,7 +73,7 @@ impl super::PreviewEngine {
                 .abortable();
                 playback.subtitle = VideoSubtitle::Preparing {
                     choice: index,
-                    work: work.abort_on_drop(),
+                    work,
                 };
                 task
             }
@@ -97,7 +89,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn accept_video_subtitle(
+    pub(crate) fn accept_video_subtitle(
         &mut self,
         path: &Path,
         choice: usize,
@@ -128,17 +120,16 @@ impl super::PreviewEngine {
     }
 
     /// 换音轨：声卡在放就让它换流接着放（不重开声卡），还没起来就等起来时再换。
-    pub fn select_video_audio_track(&mut self, track: usize) -> Task<PreviewMessage> {
+    pub(crate) fn select_video_audio_track(&mut self, track: usize) -> Task<PreviewMessage> {
         let Some(playback) = self.video_preview.as_mut() else {
             return Task::none();
         };
-        playback.open_menu = None;
         playback.audio_track = track;
         if let VideoSound::Running(runtime) = &playback.sound {
             if let Err(error) = runtime.switch_track(track, playback.clock.position()) {
                 playback.error = Some(tr!("Audio unavailable: %1", error));
             }
-            playback.clock.follow_audio(runtime.clone());
+            playback.clock.follow_audio(runtime.exchange());
         }
         Task::none()
     }

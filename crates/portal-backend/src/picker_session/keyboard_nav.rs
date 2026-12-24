@@ -133,7 +133,7 @@ impl PickerSession {
         };
         let path = scope[index].path().to_path_buf();
         self.land_on_entry(&path, gesture);
-        self.reveal_cursor()
+        SessionEffect::None
     }
 
     /// type-ahead：从光标处往下找名字以所打内容开头的（同一个字母连按轮流跳）；找不到原地不动，
@@ -155,7 +155,7 @@ impl PickerSession {
         };
         let path = scope[index].path().to_path_buf();
         self.land_on_entry(&path, SelectionGesture::Replace);
-        self.reveal_cursor()
+        SessionEffect::None
     }
 
     pub(crate) fn reset_type_ahead(&mut self) {
@@ -224,43 +224,6 @@ impl PickerSession {
     /// 视图切换后揭示主选中项：只落光标并滚动跟随，不改选中集（多选集要完整保留）。
     pub(super) fn reveal_cursor_on(&mut self, path: &Path) -> SessionEffect {
         self.keyboard_nav.place_cursor(path);
-        self.reveal_cursor()
-    }
-
-    /// 光标滚进视野：列表、大图在主滚动区；多栏在焦点栏。
-    fn reveal_cursor(&mut self) -> SessionEffect {
-        match self.view_mode() {
-            PickerViewMode::Columns => self.columns_reveal_cursor(),
-            PickerViewMode::List | PickerViewMode::Icons => self.scroll_list_to_cursor(),
-        }
-    }
-
-    /// 光标条目不在视口里时把偏移贴到对应边（上方贴顶、下方贴底），交给 main 执行 scroll_to（即时到位，
-    /// 不触发惯性）。视口还没量到时跳过，量到后下一次移动就能跟上。
-    fn scroll_list_to_cursor(&mut self) -> SessionEffect {
-        let Some(cursor) = self.keyboard_nav.cursor() else {
-            return SessionEffect::None;
-        };
-        let Some(index) = self.rows.iter().position(|row| row.entry.path() == cursor) else {
-            return SessionEffect::None;
-        };
-        let Some(viewport) = self.scrollbar_viewport_for(&super::SessionScrollRegion::List) else {
-            return SessionEffect::None;
-        };
-        let (row_top, row_height) = self.cursor_row_span(index);
-        let row_bottom = row_top + row_height;
-        let target = if row_top < viewport.offset_y {
-            row_top
-        } else if row_bottom > viewport.offset_y + viewport.viewport_height {
-            row_bottom - viewport.viewport_height
-        } else {
-            return SessionEffect::None;
-        };
-        let max_offset = (viewport.content_height - viewport.viewport_height).max(0.0);
-        let clamped = target.clamp(0.0, max_offset);
-        self.record_keyboard_list_scroll(clamped);
-        // 偏移突变让新行进入可见区间：与滚动路径同源补排缩略图。
-        self.schedule_visible_thumbnails();
-        SessionEffect::ScrollListTo { offset_y: clamped }
+        SessionEffect::None
     }
 }

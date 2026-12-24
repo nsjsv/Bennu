@@ -65,19 +65,20 @@ fn cover_art_only_means_no_picture() {
     assert_eq!(video_probe_from_document(&document).video, None);
 }
 
+/// 标清的一条画面流，加上 `extra` 里的几项。
+fn stream(extra: serde_json::Value) -> VideoStreamFacts {
+    let mut stream = json!({"codec_type": "video", "codec_name": "h264",
+                            "width": 720, "height": 576});
+    for (key, value) in extra.as_object().expect("object") {
+        stream[key] = value.clone();
+    }
+    video_probe_from_document(&json!({"streams": [stream], "format": {}}))
+        .video
+        .expect("picture stream")
+}
+
 #[test]
 fn rotation_interlacing_and_untagged_color_are_read() {
-    let stream = |extra: serde_json::Value| {
-        let mut stream = json!({"codec_type": "video", "codec_name": "h264",
-                                "width": 720, "height": 576});
-        for (key, value) in extra.as_object().expect("object") {
-            stream[key] = value.clone();
-        }
-        video_probe_from_document(&json!({"streams": [stream], "format": {}}))
-            .video
-            .expect("picture stream")
-    };
-
     // 显示矩阵 -90 = 顺时针转 90 度；旧的 rotate 标签直接是顺时针角度。
     assert_eq!(
         stream(json!({"side_data_list": [{"rotation": -90}]})).rotation,
@@ -101,4 +102,42 @@ fn rotation_interlacing_and_untagged_color_are_read() {
     assert_eq!(untagged.frame_rate, None);
     let hlg = stream(json!({"color_transfer": "arib-std-b67", "height": 2160}));
     assert_eq!(hlg.color.transfer, VideoTransfer::Hlg);
+}
+
+/// 超过 8 位的看像素格式的名字；名字里别的数字不是位深。
+#[test]
+fn bit_depth_comes_from_the_pixel_format_name() {
+    for (format, bits) in [
+        ("yuv420p10le", Some(10)),
+        ("p010le", Some(10)),
+        ("yuv444p12be", Some(12)),
+        ("yuv420p", None),
+        ("nv12", None),
+    ] {
+        assert_eq!(
+            stream(json!({"pix_fmt": format})).bit_depth(),
+            bits,
+            "{format}"
+        );
+    }
+}
+
+/// 压高光照片源自己标的最亮：整片最亮的和母带屏幕的取小的；没标或者标 0 按 1000 尼特。
+#[test]
+fn hdr_peak_comes_from_the_files_own_metadata() {
+    let peak = |side_data| {
+        let video = stream(json!({"color_transfer": "smpte2084", "side_data_list": side_data}));
+        match video.color.transfer {
+            VideoTransfer::Pq { peak_nits } => peak_nits,
+            other => panic!("{other:?}"),
+        }
+    };
+    let mastering = json!({"max_luminance": "40000000/10000"});
+    assert_eq!(peak(json!([mastering])), 4000);
+    assert_eq!(
+        peak(json!([mastering, {"max_content": 1200, "max_average": 90}])),
+        1200
+    );
+    assert_eq!(peak(json!([mastering, {"max_content": 0}])), 4000);
+    assert_eq!(peak(json!([])), 1000);
 }

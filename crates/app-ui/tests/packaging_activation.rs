@@ -75,6 +75,25 @@ fn packaged_matugen_template_renders_to_a_file_the_app_reads() {
     }
 }
 
+/// 文件选择窗口是主程序带参数起的另一个进程：D-Bus 和 systemd 两处都要这样起，漏一处就起不来。
+#[test]
+fn file_chooser_service_files_start_the_main_program() {
+    let packaging = repository_root().join("packaging/linux");
+    for (file, line) in [
+        (
+            "bennu-portal.service",
+            "ExecStart=/usr/bin/bennu --file-chooser-service",
+        ),
+        (
+            "org.freedesktop.impl.portal.desktop.bennu.service",
+            "Exec=/usr/bin/bennu --file-chooser-service",
+        ),
+    ] {
+        let service = fs::read_to_string(packaging.join(file)).expect("read service file");
+        assert!(service.lines().any(|found| found == line), "{file}");
+    }
+}
+
 #[test]
 fn packaged_dbus_services_do_not_claim_the_standard_file_manager_name() {
     let service_directory = repository_root().join("packaging/linux");

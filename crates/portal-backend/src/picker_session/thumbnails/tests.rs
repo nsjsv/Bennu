@@ -1,7 +1,6 @@
 use super::*;
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
-use crate::picker_session::expansion::LIST_HEADER_HEIGHT;
 use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
 use crate::picker_session::PickerLocation;
 use crate::picker_session::SessionMessage;
@@ -50,21 +49,16 @@ fn image_session(files: &[&str]) -> PickerSession {
     session
 }
 
-fn viewport_at(offset_y: f32, height: f32) -> ScrollbarViewport {
-    ScrollbarViewport {
-        offset_x: 0.0,
-        offset_y,
-        viewport_width: 600.0,
-        viewport_height: height,
-        content_width: 600.0,
-        content_height: 100.0 * LIST_ROW_STRIDE,
-    }
+/// 列表说它生成了这几行（Tondo 的列表照看得见的多生成几行）。
+fn show_rows(session: &mut PickerSession, rows: std::ops::Range<usize>) {
+    report_rows(session, rows, ScrollMotion::Resting);
 }
 
-fn install_viewport(session: &mut PickerSession, viewport: ScrollbarViewport) {
-    session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-        region: SessionScrollRegion::List,
-        viewport,
+fn report_rows(session: &mut PickerSession, rows: std::ops::Range<usize>, motion: ScrollMotion) {
+    session.update(SessionMessage::EntriesShown {
+        lane: None,
+        shown: rows,
+        motion,
     });
 }
 
@@ -94,22 +88,6 @@ fn failure() -> ThumbnailLoadFailed {
     ThumbnailLoadFailed
 }
 
-/// 排空队列并全部标记成功，返回按出队顺序的请求列表。
-fn drain_and_complete(session: &mut PickerSession) -> Vec<ThumbnailRequest> {
-    let mut all = Vec::new();
-    loop {
-        let drained = session.drained_requests();
-        if drained.is_empty() {
-            break;
-        }
-        for request in drained {
-            session.accept_thumbnail_ready(request.clone(), Ok(Some(cached_png(&request))));
-            all.push(request);
-        }
-    }
-    all
-}
-
 fn queued_sources(session: &PickerSession) -> Vec<PathBuf> {
     session
         .thumbnails
@@ -124,7 +102,7 @@ fn drain_limits_concurrency_to_four_and_pumps_on_completion() {
     let files: Vec<String> = (0..10).map(|index| format!("img{index}.png")).collect();
     let names: Vec<&str> = files.iter().map(String::as_str).collect();
     let mut session = image_session(&names);
-    install_viewport(&mut session, viewport_at(0.0, 30.0 * 10.0));
+    show_rows(&mut session, 0..10);
 
     session.schedule_visible_thumbnails();
     // 并发上限 4：一次 drain 最多给出 4 个请求。
@@ -141,22 +119,13 @@ fn drain_limits_concurrency_to_four_and_pumps_on_completion() {
     assert_eq!(session.thumbnails.in_flight.len(), 4);
 }
 
-/// 滚动中：排着的行内请求清掉、先不做，预览要的照做；停下后按眼前的可见区间重新排。
+/// 滚着：排着的行内请求清掉、先不做，扩展属性也不读，预览要的照做；停下后按眼前的那几项重新排。
 #[test]
 fn rows_wait_while_scrolling_and_restart_from_what_is_visible() {
     let files: Vec<String> = (0..40).map(|index| format!("img{index:02}.png")).collect();
     let names: Vec<&str> = files.iter().map(String::as_str).collect();
     let mut session = image_session(&names);
-    install_viewport(&mut session, viewport_at(0.0, LIST_ROW_STRIDE * 4.0));
-    session.schedule_visible_thumbnails();
-    assert!(!queued_sources(&session).is_empty());
-
-    session.handle_scroll_message(SessionMessage::ScrollReported {
-        region: SessionScrollRegion::List,
-        viewport: viewport_at(LIST_ROW_STRIDE * 30.0, LIST_ROW_STRIDE * 4.0),
-        motion: ScrollMotion::Moving,
-    });
-    assert!(queued_sources(&session).is_empty());
+    report_rows(&mut session, 30..34, ScrollMotion::Moving);
     let preview = ThumbnailRequest::new(
         "/pictures/img00.png",
         thumbnails::ThumbnailSourceMetadata {
@@ -174,22 +143,19 @@ fn rows_wait_while_scrolling_and_restart_from_what_is_visible() {
             .collect::<Vec<_>>(),
         [&preview.source]
     );
+    assert!(session.take_attribute_reads().is_empty());
 
-    session.handle_scroll_message(SessionMessage::ScrollReported {
-        region: SessionScrollRegion::List,
-        viewport: viewport_at(LIST_ROW_STRIDE * 30.0, LIST_ROW_STRIDE * 4.0),
-        motion: ScrollMotion::Resting,
-    });
-    // 只排眼前这一屏附近的，开头那几张（滚动前排着、已清掉）不再做。
+    report_rows(&mut session, 34..38, ScrollMotion::Resting);
     let sources = queued_sources(&session);
-    assert!(sources.iter().any(|source| source.ends_with("img30.png")));
-    assert!(!sources.iter().any(|source| source.ends_with("img00.png")));
+    assert!(sources.iter().any(|source| source.ends_with("img34.png")));
+    assert!(!sources.iter().any(|source| source.ends_with("img30.png")));
+    assert!(!session.take_attribute_reads().is_empty());
 }
 
 #[test]
 fn failure_backoff_blocks_rescheduling_until_expiry() {
     let mut session = image_session(&["broken.png"]);
-    install_viewport(&mut session, viewport_at(0.0, 300.0));
+    show_rows(&mut session, 0..10);
 
     session.schedule_visible_thumbnails();
     let request = session.drained_requests().pop().unwrap();
@@ -237,7 +203,7 @@ fn preview_requests_only_read_the_cache_and_a_miss_is_not_a_failure() {
 #[test]
 fn late_reply_after_directory_change_is_discarded() {
     let mut session = image_session(&["old.png"]);
-    install_viewport(&mut session, viewport_at(0.0, 300.0));
+    show_rows(&mut session, 0..10);
     session.schedule_visible_thumbnails();
     let request = session.drained_requests().pop().unwrap();
 
@@ -280,25 +246,18 @@ fn ready_lru_is_capped_and_keeps_newest_entries() {
 }
 
 #[test]
-fn visible_interval_requests_only_rows_near_viewport() {
+fn only_rows_the_list_built_are_requested() {
     let files: Vec<String> = (0..100).map(|index| format!("img{index:03}.png")).collect();
     let names: Vec<&str> = files.iter().map(String::as_str).collect();
     let mut session = image_session(&names);
     let base = session.current_directory().unwrap().to_path_buf();
 
-    // 无视口缓存（首帧探针未回）：不发任何请求。
+    // 列表还没说生成了哪几行：不发任何请求。
     session.schedule_visible_thumbnails();
     assert!(queued_sources(&session).is_empty());
 
-    // 视口盖住第 40-49 行（行从表头下面开始）：±8 行余量 → 32..=57。
-    install_viewport(
-        &mut session,
-        viewport_at(
-            LIST_HEADER_HEIGHT + LIST_ROW_STRIDE * 40.0,
-            LIST_ROW_STRIDE * 10.0,
-        ),
-    );
-    session.schedule_visible_thumbnails();
+    // 列表生成了第 32-57 行（看得见的 40-49 加上下多生成的）：只排这几行。
+    show_rows(&mut session, 32..58);
     let sources = queued_sources(&session);
     assert_eq!(sources.len(), 26);
     assert_eq!(sources.first(), Some(&base.join("img032.png")));
@@ -343,57 +302,17 @@ fn non_image_rows_and_cache_dir_sources_are_not_enqueued() {
     // 把缓存目录指到当前目录：其中的"图片"必须被拒（spec 合同），
     // 非图片与目录行同样不入队。
     session.thumbnails.cache_dir = session.current_directory().unwrap().to_path_buf();
-    install_viewport(&mut session, viewport_at(0.0, 300.0));
+    show_rows(&mut session, 0..10);
 
     session.schedule_visible_thumbnails();
     assert!(queued_sources(&session).is_empty());
 }
 
 #[test]
-fn scrolling_into_new_range_requests_newly_visible_rows() {
-    let files: Vec<String> = (0..100).map(|index| format!("img{index:03}.png")).collect();
-    let names: Vec<&str> = files.iter().map(String::as_str).collect();
-    let mut session = image_session(&names);
-
-    // 首屏（第 0-1 行可见 ±8）全部完成后就绪。
-    install_viewport(&mut session, viewport_at(0.0, LIST_ROW_STRIDE * 2.0));
-    session.schedule_visible_thumbnails();
-    let first_batch = drain_and_complete(&mut session);
-    assert!(!first_batch.is_empty());
-    assert!(first_batch.iter().all(|request| request
-        .source
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .starts_with("img0")));
-
-    // 滚动到第 50 行附近：视口回传走滚动消息路径写缓存并触发调度，
-    // 新进入区间的行（42..=59）必须发起请求。
-    session.handle_scroll_message(SessionMessage::ScrollbarLayoutVerified {
-        region: SessionScrollRegion::List,
-        viewport: viewport_at(
-            LIST_HEADER_HEIGHT + LIST_ROW_STRIDE * 50.0,
-            LIST_ROW_STRIDE * 2.0,
-        ),
-    });
-    let second_batch = drain_and_complete(&mut session);
-    assert!(!second_batch.is_empty());
-    assert!(second_batch.iter().all(|request| {
-        let name = request.source.file_name().unwrap().to_string_lossy();
-        let index: u32 = name
-            .trim_start_matches("img")
-            .trim_end_matches(".png")
-            .parse()
-            .unwrap();
-        (42..=59).contains(&index)
-    }));
-}
-
-#[test]
 fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrades() {
     let mut session = image_session(&["photo.png"]);
     let source = session.current_directory().unwrap().join("photo.png");
-    install_viewport(&mut session, viewport_at(0.0, 300.0));
+    show_rows(&mut session, 0..10);
 
     // 列表档就绪后切大图：就绪档位不足，必须补请求大档。
     session.schedule_visible_thumbnails();
@@ -407,7 +326,10 @@ fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrade
     let large = session.drained_requests().pop().unwrap();
     assert_eq!(large.max_edge, 192);
     session.accept_thumbnail_ready(large.clone(), Ok(Some(cached_png(&large))));
-    assert_eq!(session.thumbnails.ready[&source].0, 192);
+    let ready = &session.thumbnails.ready[&source];
+    assert_eq!(ready.edge, 192);
+    // 大的还没解成像素时接着画小的。
+    assert_eq!(ready.smaller, Some(cached_png(&small)));
 
     // 切回列表：大档覆盖小档需求，不再请求。
     session.update(SessionMessage::ViewModeSelected {
@@ -419,5 +341,39 @@ fn icon_view_upgrades_small_ready_thumbnail_and_late_small_reply_never_downgrade
     // 迟到的小档回信不降档。
     session.thumbnails.in_flight.insert(small.key());
     session.accept_thumbnail_ready(small.clone(), Ok(Some(cached_png(&small))));
-    assert_eq!(session.thumbnails.ready[&source].0, 192);
+    assert_eq!(session.thumbnails.ready[&source].edge, 192);
+}
+
+/// Tondo 版不报滚动位置，列表说生成了哪几项：只给这几项排缩略图。
+#[test]
+fn rows_the_list_says_it_shows_get_thumbnails_without_a_scroll_position() {
+    let names: Vec<String> = (0..40).map(|index| format!("img{index:02}.png")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut session = image_session(&names);
+    assert!(
+        session.drain_pending_thumbnail_requests().is_empty(),
+        "还没说生成了哪几项"
+    );
+    session.update(SessionMessage::EntriesShown {
+        lane: None,
+        shown: 30..45,
+        motion: ScrollMotion::Resting,
+    });
+    let due: Vec<String> = session
+        .drain_pending_thumbnail_requests()
+        .iter()
+        .map(|due| {
+            due.request()
+                .source
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        due,
+        ["img30.png", "img31.png", "img32.png", "img33.png"],
+        "并发上限内，从第 30 项起"
+    );
 }

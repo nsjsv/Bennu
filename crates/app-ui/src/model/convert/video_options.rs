@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use file_core::{
     AudioChannelSpec, AudioTargetFormat, ConversionEncoderAvailability, ConversionQualityPreset,
-    ConversionTarget, MediaEdits, PhotoMetadata, ResizeSpec, TrimRange, VideoRotation, VideoSound,
-    VideoTargetFormat,
+    ConversionTarget, FrameHandling, MediaEdits, PhotoMetadata, ResizeSpec, TrimRange,
+    VideoRotation, VideoSound, VideoTargetFormat,
 };
 
+use super::advanced::{
+    audio_groups, read_tuning, video_groups, AdvancedChoices, AudioGroupTitle, Knob, KnobGroup,
+};
 use super::media_options::MediaOptions;
 use super::{
     audio_quality_control, first_available, video_quality_control, ConversionSettings,
@@ -58,14 +61,19 @@ pub(crate) struct VideoClip {
 
 impl VideoClip {
     fn trim(&self) -> Result<TrimRange, ConvertInputError> {
-        let trim = TrimRange {
-            start: parse_clip_time(&self.trim_start_text)?,
-            end: parse_clip_time(&self.trim_end_text)?,
-        };
-        match (trim.start, trim.end) {
-            (Some(start), Some(end)) if end <= start => Err(ConvertInputError::Trim),
-            _ => Ok(trim),
-        }
+        clip_trim(&self.trim_start_text, &self.trim_end_text)
+    }
+}
+
+/// 两个时间框读成截取范围。
+pub(super) fn clip_trim(start: &str, end: &str) -> Result<TrimRange, ConvertInputError> {
+    let trim = TrimRange {
+        start: parse_clip_time(start)?,
+        end: parse_clip_time(end)?,
+    };
+    match (trim.start, trim.end) {
+        (Some(start), Some(end)) if end <= start => Err(ConvertInputError::Trim),
+        _ => Ok(trim),
     }
 }
 
@@ -110,6 +118,7 @@ pub(crate) struct VideoConvertOptions {
     /// 只要声音时用。
     pub(crate) channels: AudioChannelSpec,
     pub(crate) clip: VideoClip,
+    pub(crate) advanced: AdvancedChoices,
 }
 
 impl Default for VideoConvertOptions {
@@ -121,6 +130,7 @@ impl Default for VideoConvertOptions {
             fps_override: None,
             channels: AudioChannelSpec::Keep,
             clip: VideoClip::default(),
+            advanced: AdvancedChoices::default(),
         }
     }
 }
@@ -201,6 +211,7 @@ impl MediaOptions for VideoConvertOptions {
         options.target = VideoTarget::Video(format);
         options.quality.select(QualityChoice::Preset(preset));
         options.resize.set_spec(resize);
+        options.advanced = AdvancedChoices::default();
         Some(options)
     }
 
@@ -213,6 +224,15 @@ impl MediaOptions for VideoConvertOptions {
         }
         let quality = self.quality.spec(self.quality_control())?;
         let trim = self.clip.trim()?;
+        let tuning = read_tuning(&self.knob_groups(encoders), &self.advanced)?;
+        // 混合、插帧要知道插到多少帧。
+        let blends = matches!(
+            tuning.frame_handling,
+            Some(FrameHandling::Blend | FrameHandling::Interpolate)
+        );
+        if blends && tuning.frame_rate.is_none() && self.fps_override.is_none() {
+            return Err(ConvertInputError::Advanced(Knob::FrameRate));
+        }
         Ok(match self.target {
             VideoTarget::Video(format) => ConversionSettings {
                 target: ConversionTarget::Video(format),
@@ -226,6 +246,7 @@ impl MediaOptions for VideoConvertOptions {
                     sound: self.clip.sound,
                 },
                 photo_metadata: PhotoMetadata::Keep,
+                tuning,
             },
             // 只要声音：画面上的缩放、帧率、旋转都用不上。
             VideoTarget::Audio(format) => ConversionSettings {
@@ -239,6 +260,7 @@ impl MediaOptions for VideoConvertOptions {
                     ..MediaEdits::default()
                 },
                 photo_metadata: PhotoMetadata::Keep,
+                tuning,
             },
         })
     }
@@ -246,7 +268,47 @@ impl MediaOptions for VideoConvertOptions {
     fn remembered(&self) -> Self {
         Self {
             clip: VideoClip::default(),
+            advanced: self.advanced.remembered(),
             ..self.clone()
+        }
+    }
+
+    fn for_preset(&self) -> Self {
+        Self {
+            clip: VideoClip {
+                rotation: self.clip.rotation,
+                sound: self.clip.sound,
+                ..VideoClip::default()
+            },
+            advanced: self.advanced.for_preset(),
+            ..self.clone()
+        }
+    }
+
+    fn advanced(&self) -> &AdvancedChoices {
+        &self.advanced
+    }
+
+    fn advanced_mut(&mut self) -> &mut AdvancedChoices {
+        &mut self.advanced
+    }
+
+    fn knob_groups(&self, encoders: &ConversionEncoderAvailability) -> Vec<KnobGroup> {
+        match self.target {
+            VideoTarget::Video(format) => video_groups(
+                format,
+                self.sized(),
+                self.clip.sound == VideoSound::Keep,
+                &self.advanced,
+                encoders,
+            ),
+            VideoTarget::Audio(format) => audio_groups(
+                AudioGroupTitle::VideoSoundOnly,
+                format,
+                self.sized(),
+                &self.advanced,
+                encoders,
+            ),
         }
     }
 }

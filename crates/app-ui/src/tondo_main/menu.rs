@@ -1,0 +1,147 @@
+//! 文件区的右键菜单：有哪些行由 `context_menu_rows` 定，这里只画。回收站里是另一套（恢复、永久删除、属性、清空
+//! 回收站），项和顺序照设置里摆的。
+
+use std::path::Path;
+
+use bennu_theme::icons::IconSymbol;
+use tondo::{Key, KeyInput};
+use tondo_ui::{context_menu, menu_item, separator, Element, MenuItem};
+
+use super::MainShell;
+use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
+use crate::model::{BrowserLocation, FilePropertiesMessage, Message, TrashMenuItem};
+use crate::shortcuts::LetterMode;
+use crate::tondo_theme::tag_dot;
+
+/// 在 `content` 上按右键（或者按菜单键）弹出对着选中的那几个的菜单；没有选中的是 `blank` 这个文件夹本身的。
+pub(super) fn with_file_menu(
+    content: impl Into<Element<MainShell>>,
+    blank: Option<&Path>,
+) -> Element<MainShell> {
+    let blank = blank.map(Path::to_path_buf);
+    context_menu(content, move |shell: &MainShell| {
+        if shell.browser.tab().location == BrowserLocation::Trash {
+            return trash_menu(shell);
+        }
+        let mut items = Vec::new();
+        let mut section = None;
+        for row in shell.browser.list_menu_rows(blank.as_deref()) {
+            // 同一段的挨在一起，段和段之间一道线。
+            if section.is_some_and(|section| section != row.section) {
+                items.push(separator());
+            }
+            section = Some(row.section);
+            items.push(item(shell, row));
+        }
+        items
+    })
+    .on_open(|shell: &mut MainShell| {
+        if shell.browser.tab().location != BrowserLocation::Trash {
+            shell.dispatch(Message::FileMenuOpened);
+        }
+    })
+    .on_close(|shell: &mut MainShell| shell.dispatch(Message::FileMenuClosed))
+    .keys(letter_arrows)
+    .into()
+}
+
+/// vim 方式下 h j k l 在菜单里是方向键；别的方式里打字跳到以它开头的那一项。
+fn letter_arrows(shell: &MainShell, input: &KeyInput) -> Option<Key> {
+    if shell.browser.user_config().letter_mode != LetterMode::Vim {
+        return None;
+    }
+    match input.text.as_deref()? {
+        "h" => Some(Key::Left),
+        "j" => Some(Key::Down),
+        "k" => Some(Key::Up),
+        "l" => Some(Key::Right),
+        _ => None,
+    }
+}
+
+fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
+    let mut item = menu_item(row.label);
+    if let Some(symbol) = row.icon {
+        item = item.icon(shell.pictures.symbol(symbol));
+    }
+    let keys = row
+        .shortcut
+        .and_then(|target| shell.browser.keymap().keys(target).first().copied());
+    if let Some(keys) = keys {
+        item = item.shortcut(keys.display_label());
+    }
+    match row.kind {
+        MenuRowKind::Action(message) => item.on_press(acts(message)),
+        MenuRowKind::Toggle { mark, dot, message } => {
+            let item = match dot {
+                Some(color) => item.dot(tag_dot(color)),
+                None => item,
+            };
+            let item = match mark {
+                RowMark::None => item,
+                RowMark::Checked => item.checked(true),
+                RowMark::Mixed => item.mixed(),
+            };
+            item.on_toggle(sends(message))
+        }
+        MenuRowKind::Submenu { on_press, members } => {
+            let members = members.into_iter().map(|member| self::item(shell, member));
+            let item = item.submenu(members.collect());
+            match on_press {
+                Some(message) => item.on_press(acts(message)),
+                None => item,
+            }
+        }
+    }
+}
+
+/// 点了菜单里的一项：菜单对着的那几个这才成了选中的，再做这件事。
+fn acts(message: Message) -> impl Fn(&mut MainShell) + 'static {
+    move |shell: &mut MainShell| {
+        shell.dispatch(Message::FileMenuActed);
+        shell.dispatch(message.clone());
+    }
+}
+
+fn sends(message: Message) -> impl Fn(&mut MainShell) + 'static {
+    move |shell: &mut MainShell| shell.dispatch(message.clone())
+}
+
+/// 回收站里按右键：选中的就是菜单对着的（菜单开着时借用选中，见 `app::menu_target`）；对着东西时才有恢复、
+/// 永久删除、属性。
+fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+    let tab = shell.browser.tab();
+    let target = tab
+        .selected
+        .as_deref()
+        .or_else(|| tab.selected_paths.iter().next());
+    let action = |item: TrashMenuItem, symbol: IconSymbol, message: Message| {
+        menu_item(item.label())
+            .icon(shell.pictures.symbol(symbol))
+            .on_press(acts(message))
+    };
+    shell
+        .browser
+        .user_config()
+        .context_menus
+        .trash_items(target.is_some())
+        .into_iter()
+        .map(|item| match item {
+            TrashMenuItem::Restore => action(item, IconSymbol::ArrowLeft, Message::RestoreSelected),
+            TrashMenuItem::DeletePermanently => {
+                action(item, IconSymbol::Trash, Message::TrashSelected)
+            }
+            TrashMenuItem::Properties => {
+                let path = target.map(Path::to_path_buf).expect("对着东西时才有属性");
+                action(
+                    item,
+                    IconSymbol::FileText,
+                    Message::FileProperties(FilePropertiesMessage::Requested(path)),
+                )
+            }
+            TrashMenuItem::EmptyTrash => {
+                action(item, IconSymbol::Trash, Message::EmptyTrashRequested)
+            }
+        })
+        .collect()
+}

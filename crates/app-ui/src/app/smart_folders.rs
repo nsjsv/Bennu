@@ -2,10 +2,10 @@
 //! 侧栏里点开就是这样一次搜索（范围是全部索引，同 `f:`）；右键移除。在框的文件模式里按 Ctrl+S
 //! 存下。存的是字：人看得懂，筛选的读法以后变了也照样能打开。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
-use crate::model::{ContextMenuState, Message, SmartFolderContextMenuState};
+use crate::model::Message;
 
 impl FileBrowser {
     /// 存下这个 `f:` 写法；已经有了就不重复。
@@ -22,7 +22,6 @@ impl FileBrowser {
     }
 
     pub(super) fn open_smart_folder(&mut self, query: &str) -> Task<Message> {
-        self.context_menu = None;
         match crate::super_box::read_find_query(query) {
             Ok(found) => self.open_search_with(found.terms, found.filters),
             // 存下以后筛选的写法变了：说明，不打开。
@@ -33,16 +32,7 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn open_smart_folder_menu(&mut self, query: String) -> Task<Message> {
-        self.context_menu = Some(ContextMenuState::SmartFolder(SmartFolderContextMenuState {
-            query,
-            position: self.cursor_or_origin(),
-        }));
-        Task::none()
-    }
-
     pub(super) fn remove_smart_folder(&mut self, query: &str) -> Task<Message> {
-        self.context_menu = None;
         self.user_config
             .smart_folders
             .retain(|saved| saved != query);
@@ -52,8 +42,8 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::app::task_driving_tests::drive;
+    use super::*;
     use crate::app::SuperBoxMessage;
     use crate::model::BrowserLocation;
     use crate::shortcuts::ShortcutAction;
@@ -72,8 +62,8 @@ mod tests {
         drive(browser, typed).await;
         let saved = browser
             .super_box_key(
-                &iced::keyboard::Key::Character("s".into()),
-                iced::keyboard::Modifiers::CTRL,
+                &bennu_ui_types::keyboard::Key::Character("s".into()),
+                bennu_ui_types::keyboard::Modifiers::CTRL,
             )
             .expect("the box takes the key");
         drop(saved);
@@ -90,27 +80,6 @@ mod tests {
         // 筛选写错的、只有筛选没有词的不存。
         ctrl_s_in_box(&mut browser, "f:类型:文档").await;
         assert_eq!(browser.user_config.smart_folders.len(), 1);
-    }
-
-    #[test]
-    fn a_smart_folder_opens_its_search_and_can_be_removed() {
-        let mut browser = browser();
-        browser.user_config.smart_folders = vec!["会议 类型:文档".to_owned()];
-        drop(browser.update(Message::SmartFolderOpened("会议 类型:文档".to_owned())));
-        let search = browser.active_search().expect("the search page is open");
-        assert_eq!(search.input, "会议");
-        assert_eq!(search.filters.selected_entry_types.len(), 1);
-
-        drop(browser.update(Message::SmartFolderRightClicked(
-            "会议 类型:文档".to_owned(),
-        )));
-        assert!(matches!(
-            browser.context_menu,
-            Some(ContextMenuState::SmartFolder(_))
-        ));
-        drop(browser.update(Message::SmartFolderRemoved("会议 类型:文档".to_owned())));
-        assert!(browser.user_config.smart_folders.is_empty());
-        assert!(browser.context_menu.is_none());
     }
 
     #[tokio::test]

@@ -71,8 +71,8 @@ impl ColorSchemePreset {
         }
     }
 
-    /// 主题的固定名，不随语言变（也用作 iced 主题名）。
-    pub const fn label(self) -> &'static str {
+    /// 主题的固定名，不随语言变。
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Default => "Default",
             Self::Claude => "Claude",

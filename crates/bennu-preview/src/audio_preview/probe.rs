@@ -43,13 +43,13 @@ pub struct AudioStreamFacts {
 }
 
 #[derive(Debug)]
-pub enum AudioProbeError {
+pub(crate) enum AudioProbeError {
     /// 没装 ffmpeg（ffprobe 启动报 NotFound）。
     FfmpegMissing,
     Failed(String),
 }
 
-pub fn probe_audio_blocking(path: &Path) -> Result<AudioProbe, AudioProbeError> {
+pub(crate) fn probe_audio_blocking(path: &Path) -> Result<AudioProbe, AudioProbeError> {
     let output = tool_confinement::std_command("ffprobe", &ToolAccess::reading(path))
         .args(["-v", "warning", "-print_format", "json"])
         .args(["-show_format", "-show_streams"])
@@ -238,7 +238,7 @@ pub(crate) fn seconds_field(value: &Value) -> Option<Duration> {
 }
 
 /// 只拆包不解码地过一遍音轨，取最后的时间戳；比解码快一个数量级，但要读完整个文件。
-pub fn measure_audio_duration_blocking(path: &Path) -> Option<Duration> {
+pub(crate) fn measure_audio_duration_blocking(path: &Path) -> Option<Duration> {
     let output = tool_confinement::std_command("ffmpeg", &ToolAccess::reading(path))
         .args(["-nostdin", "-hide_banner", "-v", "error", "-i"])
         .arg(path)

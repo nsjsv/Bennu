@@ -22,7 +22,7 @@ use crate::mount_table::MountTableEntry;
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::{FileError, ScanWarning};
 
-/// 放入回收站并返回确切的条目，照 GLib `g_local_file_trash`：选好位置，先独占
+/// 放入回收站并返回确切的条目：选好位置，先独占
 /// `.trashinfo` 名字，再把文件移进 `files/`。位置用的是扫描同一套检查，所以放进去
 /// 的东西回收站页面一定看得到。
 pub async fn trash_path(
@@ -41,7 +41,7 @@ pub async fn trash_path(
     })?
 }
 
-/// 每次放入各读一次 mountinfo，同 GLib 每个文件各自查挂载点。
+/// 每次放入各读一次 mountinfo。
 struct TrashCommitContext {
     data_home: PathBuf,
     uid: u32,
@@ -78,7 +78,7 @@ impl TrashCommitContext {
     }
 
     /// 与 Home Trash 同一挂载用 Home Trash；否则只用源挂载顶层的卷回收站，不退回
-    /// Home Trash 跨盘复制（同 GLib）。按挂载点而不是 `st_dev` 判断，同设备的 bind
+    /// Home Trash 跨盘复制。按挂载点而不是 `st_dev` 判断，同设备的 bind
     /// mount 之间 rename 也会失败。
     fn prepare_location(&self, path: &Path) -> Result<TrashLocationGuard, FileError> {
         let unavailable = |reason: String| FileError::TrashUnavailable {
@@ -246,8 +246,7 @@ fn move_into_location(
             }
         };
         let trash_path = location.files.path.join(&item_name);
-        // 名字已由 `.trashinfo` 独占（规范里名字归属以它为准），这里只防 `files/` 里的孤儿，
-        // 同 GLib/KDE。
+        // 名字已由 `.trashinfo` 独占（规范里名字归属以它为准），这里只防 `files/` 里的孤儿。
         if let Err(error) = move_without_replacing(&mut filesystem, path, &trash_path) {
             remove_unused_trash_info(&info_path);
             match error {
@@ -287,7 +286,7 @@ fn move_into_location(
     unreachable!("Trash item name candidates are unbounded")
 }
 
-/// 同名时照 GLib `get_unique_filename`：编号插在第一个点前（`a.2.tar.gz`、`.2.env`），
+/// 同名时编号插在第一个点前（`a.2.tar.gz`、`.2.env`），
 /// 没有点就接在末尾。
 fn candidate_item_name(name: &OsStr, sequence: u64) -> OsString {
     if sequence == 1 {

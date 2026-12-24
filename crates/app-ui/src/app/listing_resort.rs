@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use iced::Task;
+use crate::task::Task;
 
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
@@ -212,7 +212,6 @@ impl FileBrowser {
             }
         }
         self.follow_selection_derivations(derivations, &HashMap::new());
-        self.entries_replaced();
         if ready.is_some()
             && matches!(request.context, DirectoryMetadataLoadContext::Root { .. })
             && pane_id == self.active_pane_id()

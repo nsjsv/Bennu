@@ -3,8 +3,8 @@ use crate::actions::type_filter::TypeFilter;
 use crate::actions::{
     ActionDefinition, ActionLibrary, ActionNotice, ActionStep, ActionWatch, PathTemplate,
 };
-use crate::app::task_driving_tests::drive;
 use crate::model::BrowserLocation;
+use crate::app::task_driving_tests::drive;
 
 fn rule(folder: &Path) -> ActionDefinition {
     ActionDefinition {
@@ -26,7 +26,7 @@ fn rule(folder: &Path) -> ActionDefinition {
 fn browser_with_rule(folder: &Path) -> FileBrowser {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.tab_mut().location = BrowserLocation::Directory(std::env::temp_dir());
-    browser.system_focused_window = Some(iced::window::Id::unique());
+    browser.system_focused_window = Some(bennu_ui_types::window::Id::unique());
     browser.action_library = ActionLibrary::from_definitions(vec![rule(folder)]);
     browser
 }

@@ -1,5 +1,5 @@
 //! 侧边栏状态机与数据加载（design.md 第 3 节）。纯逻辑 + 桌面平台层
-//! 调用，不 import iced/zbus 运行时类型；挂载/数据加载效果以
+//! 调用，不 import zbus 运行时类型；挂载/数据加载效果以
 //! `SessionEffect` 输出由 main 层翻译执行。
 //!
 //! 数据时机与主程序一致：每次窗口打开读一次（`LoadSidebarData`，各来源分开回填），
@@ -15,7 +15,7 @@ use bennu_localization::tr;
 use bennu_sidebar::{
     normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarDeviceAction,
     SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation, SidebarNetworkConnectionEntry,
-    DEFAULT_SIDEBAR_WIDTH,
+    SidebarOrder, DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
     load_network_mounts, load_storage_devices, MountedNetworkLocation, NetworkConnection,
@@ -25,19 +25,6 @@ use desktop_linux::{
 
 use super::{PickerLocation, PickerSession, SessionEffect};
 use crate::sidebar_settings::{read_sidebar_settings, PickerSidebarSettings};
-
-/// 侧边栏行悬停身份（驱动 hovered 行样式，对齐主程序悬停反馈）。
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SidebarEntryId {
-    Location(PathBuf),
-    Trash,
-    Device(desktop_linux::StorageDeviceId),
-    Connection(desktop_linux::NetworkConnectionId),
-    SmartFolder(String),
-    /// 标签树的一行（`TagTreeRow::key`）。
-    Tag(String),
-    PhoneReceive,
-}
 
 /// PickerSession 的侧边栏子状态。
 pub(crate) struct PickerSidebarState {
@@ -50,8 +37,6 @@ pub(crate) struct PickerSidebarState {
     /// 挂载进行中的设备（防重入：busy 期间同条目点击忽略）。
     mounting_devices: HashSet<StorageDeviceId>,
     pub(crate) width: f32,
-    /// 悬停行（None = 无悬停）。
-    pub(crate) hovered: Option<SidebarEntryId>,
     /// 最近一次失败提示（挂载失败等）；下次成功操作清除。
     pub(crate) notice: Option<String>,
     /// 解锁加密分区的表单（显示在确认栏上方）。
@@ -60,6 +45,8 @@ pub(crate) struct PickerSidebarState {
     pub(crate) folder_styles: HashMap<PathBuf, FolderStyle>,
     /// 主程序存下的智能文件夹（搜索写法）。
     pub(crate) smart_folders: Vec<String>,
+    /// 用户在主程序的侧栏里拖成的先后。
+    pub(crate) order: SidebarOrder,
     /// 搜索服务索引到的全部标签。
     pub(crate) tags: Vec<Tag>,
     /// 标签树里展开着的行（`TagTreeRow::key`）；有下层的默认收着，不记下来。
@@ -78,11 +65,11 @@ impl Default for PickerSidebarState {
             provider_failures: Vec::new(),
             mounting_devices: HashSet::new(),
             width: DEFAULT_SIDEBAR_WIDTH,
-            hovered: None,
             notice: None,
             unlock: None,
             folder_styles: HashMap::new(),
             smart_folders: Vec::new(),
+            order: SidebarOrder::default(),
             tags: Vec::new(),
             unfolded_tags: BTreeSet::new(),
             bennu_folders: Vec::new(),
@@ -123,6 +110,7 @@ pub(crate) struct SidebarPlaces {
     pub(crate) locations: Vec<SidebarLocation>,
     pub(crate) connections: Vec<SidebarNetworkConnectionEntry>,
     pub(crate) smart_folders: Vec<String>,
+    pub(crate) order: SidebarOrder,
 }
 
 impl SidebarPlaces {
@@ -163,6 +151,7 @@ pub(crate) async fn load_sidebar_places() -> SidebarPlaces {
             .map(SidebarNetworkConnectionEntry::new)
             .collect(),
         smart_folders: settings.smart_folders,
+        order: settings.order,
     }
 }
 
@@ -220,11 +209,6 @@ impl PickerSession {
         self.sidebar.width = normalize_sidebar_width(width);
     }
 
-    /// 设备挂载 busy 态（视图行内「处理中...」与防重入同一来源）。
-    pub(crate) fn sidebar_device_is_mounting(&self, id: &StorageDeviceId) -> bool {
-        self.sidebar.mounting_devices.contains(id)
-    }
-
     /// 挂载中的连接凭证：main 层翻译 `MountConnection` 时取完整连接
     /// 身份做密钥环查找与挂载（先查主程序已存凭证，查不到按无 app
     /// 凭证挂载——选择器没有凭据表单，失败只提示）。
@@ -243,6 +227,7 @@ impl PickerSession {
                 sidebar.locations = places.locations;
                 sidebar.connections = places.connections;
                 sidebar.smart_folders = places.smart_folders;
+                sidebar.order = places.order;
             }
             SidebarPart::NetworkMounts(mounts) => {
                 for entry in &mut sidebar.connections {
@@ -265,7 +250,7 @@ impl PickerSession {
             SidebarPart::BennuFolders(folders) => sidebar.bennu_folders = folders,
         }
         // 侧栏内容高度变了：核实滚动条溢出。
-        SessionEffect::VerifyScrollbarLayout
+        SessionEffect::None
     }
 
     pub(crate) fn sidebar_location_pressed(&mut self, path: PathBuf) -> SessionEffect {
@@ -478,10 +463,6 @@ impl PickerSession {
                 SessionEffect::None
             }
         }
-    }
-
-    pub(crate) fn sidebar_hover_changed(&mut self, entry: Option<SidebarEntryId>) {
-        self.sidebar.hovered = entry;
     }
 }
 

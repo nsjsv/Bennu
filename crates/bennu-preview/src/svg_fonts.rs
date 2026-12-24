@@ -4,10 +4,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use bennu_theme::font_families::fallback_families;
-use iced::advanced::graphics::text::cosmic_text::fontdb;
-use iced::advanced::graphics::text::cosmic_text::skrifa::{self, MetadataProvider};
-use iced::advanced::graphics::text::svg_font_database;
+use bennu_theme::font_families::{fallback_families, interface_font_database};
+use cosmic_text::fontdb;
+use cosmic_text::skrifa::{self, MetadataProvider};
 use sandboxed_decoding::protocol::{FontFamily, FontQuery};
 use sandboxed_decoding::{DecoderPool, FontFiles};
 
@@ -20,7 +19,7 @@ struct InterfaceFonts;
 
 impl FontFiles for InterfaceFonts {
     fn matching(&self, query: &FontQuery) -> Option<(PathBuf, u32)> {
-        let database = svg_font_database();
+        let database = interface_font_database();
         // 写的字体都没装时还是要画出来：先衬线（没写字体时 SVG 默认衬线，之前的渲染也这样补），
         // 再界面字体（启动时定下的，一定装着）。
         let families: Vec<fontdb::Family<'_>> = query
@@ -39,7 +38,7 @@ impl FontFiles for InterfaceFonts {
     }
 
     fn covering(&self, ch: char) -> Option<(PathBuf, u32)> {
-        let database = svg_font_database();
+        let database = interface_font_database();
         let interface = database.family_name(&fontdb::Family::SansSerif).to_owned();
         std::iter::once(interface.as_str())
             .chain(fallback_families(ch))

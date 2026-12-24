@@ -9,7 +9,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use iced::Task;
+use crate::task::Task;
 use local_send::{DeviceInfo, FindDeviceError};
 
 use super::super::FileBrowser;
@@ -136,6 +136,19 @@ impl FileBrowser {
         })
     }
 
+    /// 侧栏 LocalSend 下面列不列这台。
+    pub(super) fn toggle_favorite_in_sidebar(&mut self, fingerprint: &str) -> Task<Message> {
+        self.change_favorites(|favorites| {
+            let mut favorites = favorites.iter_mut();
+            // 菜单开着时设置里可能刚把它删了。
+            let Some(favorite) = favorites.find(|each| each.fingerprint == fingerprint) else {
+                return false;
+            };
+            favorite.hidden_in_sidebar = !favorite.hidden_in_sidebar;
+            true
+        })
+    }
+
     /// 侧栏收藏设备上松手：不先检测，直接发（在线连它，不在线按记住的地址连）。发送本身
     /// 就是检测，连不上在任务面板里显示失败。还没见过它的地址时没地方可连，提示一下。
     pub(in crate::app) fn send_paths_to_favorite(
@@ -207,14 +220,17 @@ impl FileBrowser {
         match message {
             AddressFormMessage::Opened => {
                 let port = self.user_config.transfer_port.to_string();
-                self.favorite_address_form
-                    .get_or_insert_with(|| FavoriteAddressForm {
-                        name: String::new(),
-                        ip: String::new(),
-                        port,
-                        connecting: None,
-                        error: None,
-                    });
+                if let Some(window) = &mut self.local_send {
+                    window
+                        .address_form
+                        .get_or_insert_with(|| FavoriteAddressForm {
+                            name: String::new(),
+                            ip: String::new(),
+                            port,
+                            connecting: None,
+                            error: None,
+                        });
+                }
                 Task::none()
             }
             AddressFormMessage::NameChanged(value) => {
@@ -231,7 +247,9 @@ impl FileBrowser {
             }
             AddressFormMessage::Submitted => self.submit_address_form(),
             AddressFormMessage::Canceled => {
-                self.favorite_address_form = None;
+                if let Some(window) = &mut self.local_send {
+                    window.address_form = None;
+                }
                 Task::none()
             }
             AddressFormMessage::Found { address, outcome } => {
@@ -243,8 +261,9 @@ impl FileBrowser {
     /// 连接中的表单不能改：结果要对上用户看到的那个地址。
     fn edit_address_form(&mut self, edit: impl FnOnce(&mut FavoriteAddressForm)) {
         if let Some(form) = self
-            .favorite_address_form
+            .local_send
             .as_mut()
+            .and_then(|window| window.address_form.as_mut())
             .filter(|form| form.connecting.is_none())
         {
             edit(form);
@@ -254,8 +273,9 @@ impl FileBrowser {
 
     fn submit_address_form(&mut self) -> Task<Message> {
         let Some(form) = self
-            .favorite_address_form
+            .local_send
             .as_mut()
+            .and_then(|window| window.address_form.as_mut())
             .filter(|form| form.connecting.is_none())
         else {
             return Task::none();
@@ -294,23 +314,28 @@ impl FileBrowser {
         address: SocketAddr,
         outcome: Result<DeviceInfo, FindDeviceError>,
     ) -> Task<Message> {
-        let Some(form) = self
-            .favorite_address_form
-            .as_mut()
-            .filter(|form| form.connecting == Some(address))
-        else {
+        let Some(window) = self.local_send.as_mut().filter(|window| {
+            window
+                .address_form
+                .as_ref()
+                .is_some_and(|form| form.connecting == Some(address))
+        }) else {
             return Task::none();
         };
         match outcome {
             Ok(device) => {
-                let name = form.name.trim();
-                let custom_name = (!name.is_empty()).then(|| name.to_owned());
-                self.favorite_address_form = None;
+                let custom_name = window
+                    .address_form
+                    .take()
+                    .map(|form| form.name.trim().to_owned())
+                    .filter(|name| !name.is_empty());
                 self.favor_device(&device, custom_name)
             }
             Err(error) => {
-                form.connecting = None;
-                form.error = Some(find_device_error_message(&error));
+                if let Some(form) = &mut window.address_form {
+                    form.connecting = None;
+                    form.error = Some(find_device_error_message(&error));
+                }
                 Task::none()
             }
         }
@@ -376,6 +401,7 @@ fn merge_favorite(
         address: device_address(device),
         device_type: device.device_type.clone(),
         added_at: chrono::Utc::now().to_rfc3339(),
+        hidden_in_sidebar: false,
     });
     true
 }
@@ -435,3 +461,13 @@ fn find_device_error_message(error: &FindDeviceError) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// 按设备类型取图标；不认识的类型按桌面电脑处理。
+pub(crate) fn device_icon(device_type: Option<&str>) -> bennu_theme::icons::IconSymbol {
+    use bennu_theme::icons::IconSymbol;
+    match device_type {
+        Some("mobile") => IconSymbol::Smartphone,
+        Some("headless" | "server") => IconSymbol::HardDrive,
+        _ => IconSymbol::Monitor,
+    }
+}

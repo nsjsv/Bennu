@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self as std_mpsc, TryRecvError};
 use std::sync::Arc;
 
-use iced::futures::channel::oneshot;
-use iced::futures::Future;
+use futures::channel::oneshot;
+use futures::Future;
 
 use super::rows::{read_full, ByteSource, TextRow};
 use super::TextDecoding;
-use crate::text_highlight::{
+use tondo_ui::highlight::{
     detect_language, HighlightCheckpoint, HighlightLanguage, LineHighlighter, TextToken,
     CHECKPOINT_LINES, HIGHLIGHT_LIMIT_BYTES,
 };
@@ -28,7 +28,7 @@ const ROWS_PER_REQUEST: usize = 1_500;
 
 /// 高亮的对外状态（状态栏据此注明「文件太大，未高亮」）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HighlightStatus {
+pub(crate) enum HighlightStatus {
     /// 还在加载语法包、认语言。
     Detecting,
     /// 认不出语言（纯文本）：不高亮。
@@ -81,6 +81,11 @@ impl HighlightState {
         )
     }
 
+    /// 太大了，不上颜色（状态栏说一声）。
+    pub(crate) fn too_large(&self) -> bool {
+        matches!(self.status, HighlightStatus::TooLarge)
+    }
+
     fn stopped(status: HighlightStatus) -> Self {
         Self {
             status,
@@ -88,10 +93,6 @@ impl HighlightState {
             requested: Vec::new(),
             tokens: HashMap::new(),
         }
-    }
-
-    pub(crate) fn status(&self) -> &HighlightStatus {
-        &self.status
     }
 
     pub(crate) fn tokens(&self, row_start: u64) -> Option<&Arc<[TextToken]>> {

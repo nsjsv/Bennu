@@ -53,14 +53,14 @@ pub enum DocumentTextLayer {
 
 /// 一处匹配：某页从第几个词到第几个词（含）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextMatch {
+pub(crate) struct TextMatch {
     pub page: usize,
     pub first_word: usize,
     pub last_word: usize,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct DocumentSearch {
+pub(crate) struct DocumentSearch {
     pub query: String,
     pub case_sensitive: bool,
     pub matches: Vec<TextMatch>,
@@ -68,7 +68,7 @@ pub struct DocumentSearch {
 }
 
 impl DocumentSearch {
-    pub fn summary(&self, layer: &DocumentTextLayer) -> Option<SearchSummary> {
+    pub(crate) fn summary(&self, layer: &DocumentTextLayer) -> Option<SearchSummary> {
         if self.query.trim().is_empty() {
             return None;
         }
@@ -83,7 +83,7 @@ impl DocumentSearch {
     }
 
     /// 重新找全部匹配；当前那处挑 `from_page` 起的第一处。
-    pub fn refresh(&mut self, text: &DocumentText, from_page: usize) {
+    pub(crate) fn refresh(&mut self, text: &DocumentText, from_page: usize) {
         self.matches = find_matches(text, &self.query, self.case_sensitive);
         self.current = self
             .matches
@@ -93,7 +93,7 @@ impl DocumentSearch {
     }
 
     /// 下一处/上一处，到头绕回。
-    pub fn step(&mut self, direction: SearchDirection) {
+    pub(crate) fn step(&mut self, direction: SearchDirection) {
         let count = self.matches.len();
         if count == 0 {
             self.current = None;
@@ -106,7 +106,7 @@ impl DocumentSearch {
         });
     }
 
-    pub fn current_match(&self) -> Option<TextMatch> {
+    pub(crate) fn current_match(&self) -> Option<TextMatch> {
         self.matches.get(self.current?).copied()
     }
 }
@@ -121,14 +121,14 @@ pub struct TextPosition {
 
 /// 拖选：按下的地方和现在指着的地方，中间的字都选中；两端在同一处时什么都没选。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DocumentSelection {
+pub(crate) struct DocumentSelection {
     pub anchor: TextPosition,
     pub focus: TextPosition,
 }
 
 impl DocumentSelection {
     /// 整个词：双击。
-    pub fn word(page: usize, word: usize, text: &DocumentText) -> Option<Self> {
+    pub(crate) fn word(page: usize, word: usize, text: &DocumentText) -> Option<Self> {
         let graphemes = grapheme_count(&text.pages.get(page)?.words.get(word)?.text);
         Some(Self {
             anchor: TextPosition {
@@ -153,7 +153,7 @@ impl DocumentSelection {
     }
 
     /// 这一页每个被选中的词，和词里选中的字（字素下标，左闭右开，不空）。
-    pub fn graphemes_on_page(
+    pub(crate) fn graphemes_on_page(
         &self,
         page: usize,
         text: &DocumentText,
@@ -190,7 +190,7 @@ impl DocumentSelection {
     }
 
     /// 复制出来的文字：词之间空格，行末换行，页之间空一行；词选了一半就只取那一半。
-    pub fn text(&self, text: &DocumentText) -> String {
+    pub(crate) fn text(&self, text: &DocumentText) -> String {
         let (start, end) = self.ordered();
         let mut copied = String::new();
         for page in start.page..=end.page {
@@ -216,7 +216,7 @@ impl DocumentSelection {
     }
 }
 
-pub fn grapheme_count(text: &str) -> usize {
+pub(crate) fn grapheme_count(text: &str) -> usize {
     text.graphemes(true).count()
 }
 
@@ -237,7 +237,7 @@ fn grapheme_slice(text: &str, range: Range<usize>) -> &str {
 }
 
 /// 指着的地方离哪个词最近（在词里就是那个词）。
-pub fn word_near(page: &PageText, x: f32, y: f32) -> Option<usize> {
+pub(crate) fn word_near(page: &PageText, x: f32, y: f32) -> Option<usize> {
     page.words
         .iter()
         .enumerate()
@@ -250,7 +250,7 @@ pub fn word_near(page: &PageText, x: f32, y: f32) -> Option<usize> {
 }
 
 /// 每页把词按顺序用空格连起来找；跨行、跨词的短语也能找到，命中的词整个高亮。
-pub fn find_matches(text: &DocumentText, query: &str, case_sensitive: bool) -> Vec<TextMatch> {
+pub(crate) fn find_matches(text: &DocumentText, query: &str, case_sensitive: bool) -> Vec<TextMatch> {
     let fold = |value: &str| {
         if case_sensitive {
             value.to_owned()

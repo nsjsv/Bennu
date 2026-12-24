@@ -1,4 +1,4 @@
-use iced::Task;
+use crate::task::Task;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -7,7 +7,6 @@ use crate::model::{
     same_parent, BatchRenameMessage, BatchRenameSource, BatchRenameSourceNameError,
     BatchRenameState, BrowserLocation, Message,
 };
-use crate::view::batch_rename_preview_name_input_id;
 use file_operations::QueuedFileOperation;
 
 impl FileBrowser {
@@ -30,8 +29,12 @@ impl FileBrowser {
     }
 
     pub(super) fn batch_rename_available_for_selection(&self) -> bool {
+        let location = &self.tab().location;
+        if *location == BrowserLocation::Trash || location.administrator_directory().is_some() {
+            return false;
+        }
         let paths = self.selected_paths_for_operation();
-        self.tab().location != BrowserLocation::Trash && paths.len() > 1 && same_parent(&paths)
+        paths.len() > 1 && same_parent(&paths)
     }
 
     fn open_batch_rename_selected(&mut self) -> Task<Message> {
@@ -39,12 +42,11 @@ impl FileBrowser {
             return Task::none();
         }
         let paths = self.selected_paths_for_operation();
-        self.context_menu = None;
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
         self.renaming = None;
-        let _ = self.cancel_address_editing();
+        self.cancel_address_editing();
         let sources = match self.batch_rename_sources_for_paths(&paths) {
             Ok(sources) => sources,
             Err(error) => {
@@ -66,12 +68,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    pub(super) fn finish_batch_rename_preview_drag(&mut self) {
-        if let Some(state) = &mut self.batch_rename {
-            state.finish_preview_drag();
-        }
-    }
-
     fn apply_batch_rename(&mut self) -> Task<Message> {
         let Some(items) = self.batch_rename.as_ref().and_then(BatchRenameState::plan) else {
             return Task::none();
@@ -81,24 +77,9 @@ impl FileBrowser {
     }
 
     fn start_batch_rename_preview_name_edit(&mut self, source: PathBuf) -> Task<Message> {
-        let has_row = self
-            .batch_rename
-            .as_ref()
-            .and_then(|state| state.preview_target_name_for_source(&source))
-            .is_some();
-        let update = self.update_batch_rename(|state| {
-            state.apply_update(BatchRenameMessage::PreviewNameEditStarted(source.clone()))
-        });
-        if !has_row {
-            return update;
-        }
-
-        let input_id = batch_rename_preview_name_input_id(&source);
-        Task::batch([
-            update,
-            iced::widget::operation::focus(input_id.clone()),
-            iced::widget::operation::select_all(input_id),
-        ])
+        self.update_batch_rename(|state| {
+            state.apply_update(BatchRenameMessage::PreviewNameEditStarted(source))
+        })
     }
 
     fn batch_rename_existing_paths(&self, selected_paths: &[PathBuf]) -> HashSet<PathBuf> {
@@ -202,5 +183,18 @@ mod tests {
         assert_eq!(browser.operation_queue.task_count(), 0);
         assert_eq!(fs::read(first_path).unwrap(), b"first");
         assert_eq!(fs::read(second_path).unwrap(), b"second");
+    }
+
+    #[test]
+    fn renaming_several_files_opens_the_batch_dialog() {
+        let paths = ["/files/a.txt", "/files/b.txt"].map(PathBuf::from);
+        let (mut browser, _) = FileBrowser::new(config::ui_thread_startup_config());
+        browser.tab_mut().entries = paths.clone().map(file_entry).to_vec().into();
+        browser.tab_mut().selected = Some(paths[0].clone());
+        browser.tab_mut().selected_paths = paths.into_iter().collect();
+
+        drop(browser.begin_rename_selected());
+        assert!(browser.batch_rename.is_some());
+        assert!(browser.renaming.is_none());
     }
 }

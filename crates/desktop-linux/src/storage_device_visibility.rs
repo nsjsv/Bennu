@@ -150,8 +150,8 @@ pub(super) fn mount_point_is_user_visible(path: &Path, user: &DesktopUserContext
     false
 }
 
-/// GLib `g_unix_is_mount_path_system_internal()`: exact FHS matches plus
-/// pseudo-filesystem parents and the legacy GVfs FUSE suffix.
+/// Exact FHS matches plus pseudo-filesystem parents and the legacy GVfs FUSE
+/// suffix.
 fn mount_path_is_system_internal(path: &[u8]) -> bool {
     if SYSTEM_MOUNT_PATHS.binary_search(&path).is_ok() {
         return true;
@@ -167,8 +167,7 @@ fn mount_path_is_system_internal(path: &[u8]) -> bool {
     false
 }
 
-/// GLib `system_mount_paths` (gio/gunixmounts-private.h) with `/run` for
-/// GLIB_RUNSTATEDIR; kept sorted for `binary_search`.
+/// Fixed system mount points; kept sorted for `binary_search`.
 const SYSTEM_MOUNT_PATHS: &[&[u8]] = &[
     b"/",
     b"/bin",

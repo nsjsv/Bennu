@@ -3,12 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::widget::scrollable::AbsoluteOffset;
-use iced::Task;
+use crate::task::Task;
 
 use super::FileBrowser;
 use crate::folder_tree::{tree_root, FolderNode, FolderTree, ListingRequest};
-use crate::model::{DockMenuPanelSection, FileDropLayoutState, FileDropTarget, Message};
+use crate::model::Message;
 use crate::right_dock::DockPanel;
 
 #[derive(Debug, Clone)]
@@ -20,16 +19,7 @@ pub(crate) enum FolderTreeMessage {
         folders: Option<Vec<FolderNode>>,
     },
     ExpanderPressed(PathBuf),
-    Scrolled {
-        offset: f32,
-        height: f32,
-    },
-    MenuRequested,
     LimitToHomeToggled,
-}
-
-pub(crate) fn folder_tree_scroll_id() -> iced::widget::Id {
-    iced::widget::Id::new("folder-tree")
 }
 
 impl FileBrowser {
@@ -56,21 +46,7 @@ impl FileBrowser {
                     return list_folders(request);
                 }
             }
-            FolderTreeMessage::Scrolled { offset, height } => {
-                if let Some(tree) = self.folder_tree.as_mut() {
-                    tree.scroll_offset = offset;
-                    tree.viewport_height = height;
-                }
-            }
-            FolderTreeMessage::MenuRequested => {
-                self.context_menu = Some(self.right_dock_context_menu(Some(
-                    DockMenuPanelSection::FolderTree {
-                        limit_to_home: self.user_config.folder_tree_limit_to_home,
-                    },
-                )));
-            }
             FolderTreeMessage::LimitToHomeToggled => {
-                self.context_menu = None;
                 self.user_config.folder_tree_limit_to_home =
                     !self.user_config.folder_tree_limit_to_home;
                 return self.persist_user_preferences_command();
@@ -80,7 +56,7 @@ impl FileBrowser {
     }
 
     /// `update` 出口：面板没显示就丢掉整棵树；显示着就按当前目录定根、展开到它、隐藏文件开关
-    /// 换了重列，当前目录那一行出来后滚到它。
+    /// 换了重列。
     pub(super) fn sync_folder_tree(&mut self) -> Task<Message> {
         if !self.right_dock.layout().shows(DockPanel::FolderTree) {
             self.folder_tree = None;
@@ -113,16 +89,7 @@ impl FileBrowser {
         if let Some(directory) = followed.filter(|directory| tree.current() != Some(directory)) {
             requests.extend(tree.follow(&directory));
         }
-        let scroll = tree
-            .take_reveal()
-            .and_then(|row| tree.scroll_target_for_row(row))
-            .map(|y| {
-                iced::widget::operation::scroll_to(
-                    folder_tree_scroll_id(),
-                    AbsoluteOffset { x: 0.0, y },
-                )
-            });
-        Task::batch(requests.into_iter().map(list_folders).chain(scroll))
+        Task::batch(requests.into_iter().map(list_folders))
     }
 
     /// 窗格同一套目录监视报来的变化：树看着这个文件夹时按它重列这一层。
@@ -134,26 +101,6 @@ impl FileBrowser {
             .as_mut()
             .and_then(|tree| tree.accept_changes(changes))
             .map_or_else(Task::none, list_folders)
-    }
-
-    /// 拖文件时指针停在树里的哪个文件夹上（画落点高亮）：从拖放会话现算，不另存一份状态。
-    pub(crate) fn folder_tree_drop_target(&self) -> Option<&Path> {
-        let session = self.file_drop_session.as_ref()?;
-        let position = session.position?;
-        let FileDropLayoutState::Ready {
-            hit_test_bounds, ..
-        } = &session.layout
-        else {
-            return None;
-        };
-        let Some(FileDropTarget::Directory(target)) = &session.hovered_target else {
-            return None;
-        };
-        hit_test_bounds
-            .folder_tree_directories
-            .iter()
-            .find(|(directory, row)| directory == target && row.contains(position))
-            .map(|(directory, _)| directory.as_path())
     }
 
     /// 树要看着的文件夹（面板没显示时没有）。

@@ -14,14 +14,14 @@ const NETWORK_PREVIEW_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const NETWORK_PREVIEW_CACHE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
-pub struct RemotePreviewCacheRequest {
+pub(crate) struct RemotePreviewCacheRequest {
     pub source_path: PathBuf,
     pub cache_dir: PathBuf,
     pub cancel: CancellationToken,
 }
 
 impl RemotePreviewCacheRequest {
-    pub fn new(source_path: PathBuf, cache_dir: PathBuf, cancel: CancellationToken) -> Self {
+    pub(crate) fn new(source_path: PathBuf, cache_dir: PathBuf, cancel: CancellationToken) -> Self {
         Self {
             source_path,
             cache_dir,
@@ -30,11 +30,11 @@ impl RemotePreviewCacheRequest {
     }
 }
 
-pub fn default_remote_preview_cache_dir() -> PathBuf {
+pub(crate) fn default_remote_preview_cache_dir() -> PathBuf {
     file_core::app_dirs::app_cache_dir().join("network-preview")
 }
 
-pub async fn cache_remote_preview_file(
+pub(crate) async fn cache_remote_preview_file(
     request: RemotePreviewCacheRequest,
     progress: ProgressSender,
 ) -> Result<PathBuf, String> {

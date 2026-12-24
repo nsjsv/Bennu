@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -5,18 +6,18 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
 use super::super::FileOperationControls;
+use display_renderer::CUDA_IN_PCI_ORDER;
+
 use super::command_plan::{
-    audio_encoder_name, avif_preset_crf, frame_filter_args, gif_stream_args, input_args,
-    lossy_image_preset_quality, quality_mode_audio_args, resolve_targeted_rate, trim_length_args,
-    video_stream_args, ImageEncodingParameter, ResolvedRate,
+    audio_command, gif_command, image_command, image_parameter, needs_two_passes, picture_routes,
+    resolve_targeted_rate, video_commands, ImageEncode, ImageEncodingParameter, PictureRoute,
+    VideoEncode,
 };
-use super::media_tools::{
-    has_audio_stream, locate_media_tool, media_duration, probe_encoder_names,
-    ConversionEncoderAvailability, FFMPEG_TOOL_CANDIDATES,
-};
+use super::media_facts::media_facts;
+use super::media_tools::{has_audio_stream, locate_media_tool, FFMPEG_TOOL_CANDIDATES};
 use super::{
-    output_satisfies_target, AudioChannelSpec, AudioTargetFormat, ConversionRequest,
-    ConversionTarget, ImageTargetFormat, QualitySpec, VideoTargetFormat,
+    output_reaches_target, output_satisfies_target, AudioTargetFormat, ConversionRequest,
+    ConversionTarget, ImageTargetFormat, MediaFacts, QualitySpec, VideoTargetFormat,
 };
 use crate::FileError;
 
@@ -38,75 +39,17 @@ pub(super) async fn convert_losing_source(
             message: "ffmpeg is required for this conversion but was not found".to_owned(),
         });
     };
-    let encoders =
-        probe_encoder_names(&ffmpeg_command)
-            .await
-            .ok_or_else(|| FileError::Convert {
-                path: request.source.clone(),
-                message: "could not query ffmpeg encoders".to_owned(),
-            })?;
-
     match request.target {
         ConversionTarget::Image(format) => {
-            convert_image_format(
-                request,
-                output,
-                format,
-                &ffmpeg_command,
-                &encoders,
-                controls,
-            )
-            .await
+            convert_image_format(request, output, format, &ffmpeg_command, controls).await
         }
         ConversionTarget::Video(format) => {
-            convert_video_format(
-                request,
-                output,
-                format,
-                &ffmpeg_command,
-                &encoders,
-                controls,
-            )
-            .await
+            convert_video_format(request, output, format, &ffmpeg_command, controls).await
         }
         ConversionTarget::Audio(format) => {
-            convert_audio_format(
-                request,
-                output,
-                format,
-                &ffmpeg_command,
-                &encoders,
-                controls,
-            )
-            .await
+            convert_audio_format(request, output, format, &ffmpeg_command, controls).await
         }
     }
-}
-
-/// 图片源 → GIF:用视频的调色板滤镜链;动图源(gif/webp)保留动画,静态源输出单帧。
-async fn convert_gif_image(
-    request: &ConversionRequest,
-    output: &Path,
-    ffmpeg_command: &str,
-    controls: &FileOperationControls,
-) -> Result<u64, FileError> {
-    let QualitySpec::Preset(preset) = request.quality else {
-        return Err(FileError::InvalidInput {
-            path: request.source.clone(),
-            message: "gif output requires a quality preset".to_owned(),
-        });
-    };
-    let mut args = input_args(request);
-    args.extend(gif_stream_args(
-        preset,
-        request.edits.rotation,
-        request.resize,
-        request.fps_override,
-    ));
-    args.push(output.to_string_lossy().into_owned());
-
-    run_ffmpeg(ffmpeg_command, &args, &request.source, controls).await?;
-    output_file_byte_count(output).await
 }
 
 async fn convert_image_format(
@@ -114,7 +57,6 @@ async fn convert_image_format(
     output: &Path,
     format: ImageTargetFormat,
     ffmpeg_command: &str,
-    encoders: &ConversionEncoderAvailability,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
     let parameter = match (format, &request.quality) {
@@ -127,9 +69,6 @@ async fn convert_image_format(
                 message: "lossy image output does not accept lossless quality".to_owned(),
             })
         }
-        (ImageTargetFormat::Webp | ImageTargetFormat::Jxl, QualitySpec::Preset(preset)) => {
-            ImageEncodingParameter::EncoderQuality(lossy_image_preset_quality(*preset))
-        }
         (ImageTargetFormat::Webp | ImageTargetFormat::Jxl, QualitySpec::TargetBytes(_)) => {
             return encode_image_towards_target(
                 request,
@@ -137,13 +76,9 @@ async fn convert_image_format(
                 format,
                 ImageEncodingParameter::EncoderQuality(100),
                 ffmpeg_command,
-                encoders,
                 controls,
             )
             .await;
-        }
-        (ImageTargetFormat::Avif, QualitySpec::Preset(preset)) => {
-            ImageEncodingParameter::AvifCrf(avif_preset_crf(*preset))
         }
         (ImageTargetFormat::Avif, QualitySpec::TargetBytes(_)) => {
             return encode_image_towards_target(
@@ -152,14 +87,17 @@ async fn convert_image_format(
                 format,
                 ImageEncodingParameter::AvifCrf(0),
                 ffmpeg_command,
-                encoders,
                 controls,
             )
             .await;
         }
-        // GIF 只有调色板档位,单独走动画编码流程。
+        (
+            ImageTargetFormat::Webp | ImageTargetFormat::Avif | ImageTargetFormat::Jxl,
+            QualitySpec::Preset(preset),
+        ) => image_parameter(request, format, *preset),
+        // GIF 只有调色板档位，参数不从质量值来。
         (ImageTargetFormat::Gif, QualitySpec::Preset(_)) => {
-            return convert_gif_image(request, output, ffmpeg_command, controls).await;
+            ImageEncodingParameter::EncoderQuality(100)
         }
         (ImageTargetFormat::Gif, _) => {
             return Err(FileError::InvalidInput {
@@ -183,16 +121,7 @@ async fn convert_image_format(
         }
     };
 
-    run_image_encode(
-        request,
-        output,
-        format,
-        parameter,
-        ffmpeg_command,
-        encoders,
-        controls,
-    )
-    .await
+    run_image_encode(request, output, format, parameter, ffmpeg_command, controls).await
 }
 
 /// 体积模式:在编码参数域内二分,寻找不超目标的最大质量;压不到时以极限参数交付。
@@ -203,7 +132,6 @@ async fn encode_image_towards_target(
     format: ImageTargetFormat,
     upper_bound_parameter: ImageEncodingParameter,
     ffmpeg_command: &str,
-    encoders: &ConversionEncoderAvailability,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
     let QualitySpec::TargetBytes(target_bytes) = request.quality else {
@@ -221,7 +149,6 @@ async fn encode_image_towards_target(
         format,
         upper_bound_parameter,
         ffmpeg_command,
-        encoders,
         controls,
     )
     .await?;
@@ -241,16 +168,9 @@ async fn encode_image_towards_target(
         }
         let mid = low + (high - low) / 2;
         let parameter = upper_bound_parameter.with_scalar(mid);
-        let bytes = run_image_encode_to_probe(
-            request,
-            output,
-            format,
-            parameter,
-            ffmpeg_command,
-            encoders,
-            controls,
-        )
-        .await?;
+        let bytes =
+            run_image_encode_to_probe(request, output, format, parameter, ffmpeg_command, controls)
+                .await?;
         let satisfies = output_satisfies_target(bytes, target_bytes);
         // quality 型参数体积越大:满足后向上找;crf 型相反,满足后向下找。
         let quality_direction = parameter.is_quality_direction();
@@ -282,7 +202,6 @@ async fn encode_image_towards_target(
         format,
         final_parameter,
         ffmpeg_command,
-        encoders,
         controls,
     )
     .await
@@ -296,7 +215,6 @@ async fn run_image_encode_to_probe(
     format: ImageTargetFormat,
     parameter: ImageEncodingParameter,
     ffmpeg_command: &str,
-    encoders: &ConversionEncoderAvailability,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
     let probe_output = probe_output_path(output);
@@ -307,7 +225,6 @@ async fn run_image_encode_to_probe(
         format,
         parameter,
         ffmpeg_command,
-        encoders,
         controls,
     )
     .await;
@@ -345,84 +262,10 @@ async fn run_image_encode(
     format: ImageTargetFormat,
     parameter: ImageEncodingParameter,
     ffmpeg_command: &str,
-    encoders: &ConversionEncoderAvailability,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
-    let mut args = input_args(request);
-    args.extend(frame_filter_args(request.edits.rotation, request.resize));
-    match format {
-        ImageTargetFormat::Webp => {
-            let encoder = if encoders.contains("libwebp_anim") {
-                "libwebp_anim"
-            } else {
-                "libwebp"
-            };
-            let ImageEncodingParameter::EncoderQuality(quality) = parameter else {
-                return Err(FileError::InvalidInput {
-                    path: request.source.clone(),
-                    message: "webp encoding requires a quality value".to_owned(),
-                });
-            };
-            args.push("-c:v".to_owned());
-            args.push(encoder.to_owned());
-            args.push("-lossless".to_owned());
-            args.push("0".to_owned());
-            args.push("-quality".to_owned());
-            args.push(quality.to_string());
-        }
-        ImageTargetFormat::Jxl => {
-            let ImageEncodingParameter::EncoderQuality(quality) = parameter else {
-                return Err(FileError::InvalidInput {
-                    path: request.source.clone(),
-                    message: "jxl encoding requires a quality value".to_owned(),
-                });
-            };
-            args.push("-c:v".to_owned());
-            args.push("libjxl".to_owned());
-            args.push("-q:v".to_owned());
-            args.push(quality.to_string());
-        }
-        ImageTargetFormat::Avif => {
-            let encoder_name = if encoders.contains("libsvtav1") {
-                "libsvtav1"
-            } else {
-                "libaom-av1"
-            };
-            if !encoders.any(&[encoder_name]) {
-                return Err(FileError::Convert {
-                    path: request.source.clone(),
-                    message: "ffmpeg has no AV1 encoder for avif output".to_owned(),
-                });
-            }
-            let ImageEncodingParameter::AvifCrf(crf) = parameter else {
-                return Err(FileError::InvalidInput {
-                    path: request.source.clone(),
-                    message: "avif encoding requires a crf value".to_owned(),
-                });
-            };
-            args.push("-frames:v".to_owned());
-            args.push("1".to_owned());
-            args.push("-c:v".to_owned());
-            args.push(encoder_name.to_owned());
-            args.push("-crf".to_owned());
-            args.push(crf.to_string());
-            args.push("-pix_fmt".to_owned());
-            args.push("yuv420p".to_owned());
-        }
-        ImageTargetFormat::Gif
-        | ImageTargetFormat::Jpeg
-        | ImageTargetFormat::Png
-        | ImageTargetFormat::Tiff
-        | ImageTargetFormat::Bmp
-        | ImageTargetFormat::Ico => {
-            return Err(FileError::InvalidInput {
-                path: request.source.clone(),
-                message: "this target is not a tunable ffmpeg image encode".to_owned(),
-            });
-        }
-    }
-    args.push(output.to_string_lossy().into_owned());
-
+    let encode = ImageEncode { format, parameter };
+    let args = image_command(request, encode, output)?;
     run_ffmpeg(ffmpeg_command, &args, &request.source, controls).await?;
     output_file_byte_count(output).await
 }
@@ -432,48 +275,77 @@ async fn convert_video_format(
     output: &Path,
     format: VideoTargetFormat,
     ffmpeg_command: &str,
-    encoders: &ConversionEncoderAvailability,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
-    if !encoders.supports_video(format) {
-        return Err(FileError::Convert {
-            path: request.source.clone(),
-            message: format!("ffmpeg lacks the encoder required for {format:?} output"),
-        });
-    }
-    let rate = resolve_targeted_rate(request, targeted_duration(request).await?)?;
-
-    let mut args = input_args(request);
     if format == VideoTargetFormat::Gif {
-        let QualitySpec::Preset(preset) = request.quality else {
-            return Err(FileError::InvalidInput {
-                path: request.source.clone(),
-                message: "gif output requires a quality preset".to_owned(),
-            });
-        };
-        args.extend(gif_stream_args(
-            preset,
-            request.edits.rotation,
-            request.resize,
-            request.fps_override,
-        ));
-    } else {
-        args.extend(video_stream_args(
-            format,
-            &request.quality,
-            rate,
-            request.edits.sound,
-        ));
-        args.extend(frame_filter_args(request.edits.rotation, request.resize));
-        if let Some(fps) = request.fps_override {
-            args.push("-r".to_owned());
-            args.push(fps.to_string());
+        let args = gif_command(request, output)?;
+        run_ffmpeg(ffmpeg_command, &args, &request.source, controls).await?;
+        return output_file_byte_count(output).await;
+    }
+    let facts = media_facts(&request.source).await;
+    let picture = facts.as_ref().and_then(|facts| facts.picture.as_ref());
+    let encode = VideoEncode {
+        request,
+        format,
+        rate: resolve_targeted_rate(request, targeted_duration(request, facts.as_ref())?)?,
+        picture,
+    };
+    let mut routes = VecDeque::from(picture_routes(request, format, picture)?);
+    loop {
+        let route = routes.pop_front().expect("最后一条路的结果直接返回了");
+        controls.checkpoint_now()?;
+        let encoded = encode_video_along(route, encode, output, ffmpeg_command, controls).await;
+        match encoded {
+            Ok(byte_count) => {
+                let QualitySpec::TargetBytes(target_bytes) = request.quality else {
+                    return Ok(byte_count);
+                };
+                if output_reaches_target(byte_count, target_bytes) {
+                    return Ok(byte_count);
+                }
+                // 显卡控制码率没有 CPU 准，难编的片子会超出一截。
+                routes.retain(|route| matches!(route, PictureRoute::Cpu(_)));
+                if routes.is_empty() {
+                    return Ok(byte_count);
+                }
+                tracing::info!(source = %request.source.display(), byte_count, target_bytes, "graphics card encode missed the target size, encoding on the CPU");
+            }
+            Err(error @ FileError::Convert { .. }) if !routes.is_empty() => {
+                tracing::warn!(source = %request.source.display(), %error, ?route, "video encode failed, trying the next way");
+            }
+            Err(error) => return Err(error),
         }
     }
-    args.extend(trim_length_args(request.edits.trim));
-    args.push(output.to_string_lossy().into_owned());
+}
 
-    run_ffmpeg(ffmpeg_command, &args, &request.source, controls).await?;
+async fn encode_video_along(
+    route: PictureRoute<'_>,
+    encode: VideoEncode<'_>,
+    output: &Path,
+    ffmpeg_command: &str,
+    controls: &FileOperationControls,
+) -> Result<u64, FileError> {
+    // 两遍之间的统计文件放在输出旁边一个独占的临时目录里，用完连目录一起删。
+    let pass_directory = if needs_two_passes(encode.request, encode.rate) {
+        let parent = output.parent().expect("占位的输出文件总在某个目录里");
+        let directory = tempfile::Builder::new()
+            .prefix(".bennu-pass-")
+            .tempdir_in(parent)
+            .map_err(|error| FileError::Convert {
+                path: parent.to_path_buf(),
+                message: format!("could not create a directory for the two-pass log: {error}"),
+            })?;
+        Some(directory)
+    } else {
+        None
+    };
+    let pass_log = pass_directory
+        .as_ref()
+        .map(|directory| directory.path().join("pass"));
+    for args in video_commands(encode, route, pass_log.as_deref(), output) {
+        controls.checkpoint_now()?;
+        run_ffmpeg(ffmpeg_command, &args, &encode.request.source, controls).await?;
+    }
     output_file_byte_count(output).await
 }
 
@@ -482,68 +354,21 @@ async fn convert_audio_format(
     output: &Path,
     format: AudioTargetFormat,
     ffmpeg_command: &str,
-    encoders: &ConversionEncoderAvailability,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
-    if !encoders.supports_audio(format) {
+    if !request.encoders.supports_audio(format) {
         return Err(FileError::Convert {
             path: request.source.clone(),
             message: format!("ffmpeg lacks the encoder required for {format:?} output"),
         });
     }
-    let rate = resolve_targeted_rate(request, targeted_duration(request).await?)?;
+    let facts = match request.quality {
+        QualitySpec::TargetBytes(_) => media_facts(&request.source).await,
+        QualitySpec::Preset(_) | QualitySpec::Lossless => None,
+    };
+    let rate = resolve_targeted_rate(request, targeted_duration(request, facts.as_ref())?)?;
 
-    let mut args = input_args(request);
-    args.push("-vn".to_owned());
-    match (format, rate) {
-        (
-            AudioTargetFormat::Mp3
-            | AudioTargetFormat::M4a
-            | AudioTargetFormat::Opus
-            | AudioTargetFormat::Ogg,
-            Some(ResolvedRate::Audio { bps }),
-        ) => {
-            args.push("-c:a".to_owned());
-            args.push(audio_encoder_name(format).to_owned());
-            args.push("-b:a".to_owned());
-            args.push(format!("{}k", bps / 1000));
-        }
-        (AudioTargetFormat::Flac | AudioTargetFormat::Wav, _) => {
-            args.push("-c:a".to_owned());
-            args.push(audio_encoder_name(format).to_owned());
-        }
-        (format, None) => {
-            let QualitySpec::Preset(preset) = request.quality else {
-                return Err(FileError::InvalidInput {
-                    path: request.source.clone(),
-                    message: "lossy audio output requires a quality preset or target size"
-                        .to_owned(),
-                });
-            };
-            args.push("-c:a".to_owned());
-            args.push(audio_encoder_name(format).to_owned());
-            args.extend(quality_mode_audio_args(format, preset));
-        }
-        (
-            AudioTargetFormat::Mp3
-            | AudioTargetFormat::M4a
-            | AudioTargetFormat::Opus
-            | AudioTargetFormat::Ogg,
-            Some(ResolvedRate::Video { .. }),
-        ) => {
-            return Err(FileError::InvalidInput {
-                path: request.source.clone(),
-                message: "audio output cannot resolve a video rate".to_owned(),
-            })
-        }
-    }
-    if request.audio_channels == AudioChannelSpec::Mono {
-        args.push("-ac".to_owned());
-        args.push("1".to_owned());
-    }
-    args.extend(trim_length_args(request.edits.trim));
-    args.push(output.to_string_lossy().into_owned());
-
+    let args = audio_command(request, format, rate, output)?;
     if let Err(error) = run_ffmpeg(ffmpeg_command, &args, &request.source, controls).await {
         return Err(explain_audio_failure(request, error).await);
     }
@@ -565,12 +390,15 @@ async fn explain_audio_failure(request: &ConversionRequest, error: FileError) ->
 }
 
 /// 体积模式按截取后的那段时长估码率;其它模式不用时长。
-async fn targeted_duration(request: &ConversionRequest) -> Result<Option<Duration>, FileError> {
+fn targeted_duration(
+    request: &ConversionRequest,
+    facts: Option<&MediaFacts>,
+) -> Result<Option<Duration>, FileError> {
     if !matches!(request.quality, QualitySpec::TargetBytes(_)) {
         return Ok(None);
     }
-    let total = media_duration(&request.source)
-        .await
+    let total = facts
+        .and_then(|facts| facts.duration)
         .ok_or_else(|| FileError::Convert {
             path: request.source.clone(),
             message: "could not read media duration for target size mode".to_owned(),
@@ -594,6 +422,7 @@ async fn run_ffmpeg(
 ) -> Result<(), FileError> {
     let mut child = tool_confinement::file_operation_command(ffmpeg_command)
         .args(args)
+        .env(CUDA_IN_PCI_ORDER.0, CUDA_IN_PCI_ORDER.1)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

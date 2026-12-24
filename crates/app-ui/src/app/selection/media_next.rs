@@ -8,11 +8,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::task::Task;
 use bennu_preview::engine::PreviewLoadSurface;
 use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use bennu_preview::preview_message::ImageStep;
 use file_core::FileKind;
-use iced::Task;
 
 use super::RangeSource;
 use crate::app::FileBrowser;

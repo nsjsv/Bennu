@@ -6,11 +6,14 @@
 # 内存、线程、唤醒按进程算：被测程序 = program 组里的进程；后台 = 名字匹配 EXTRA 正则的进程（gvfsd、
 # kioworker、tumblerd，Bennu 的 bennu-searchd）和它们各自的子进程。门户、总线这些真桌面上本来就开着、
 # 各程序共用的不算进内存。
+import ctypes
 import os
 import re
 import time
 
 CGROUP = "/sys/fs/cgroup"
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_SYS_KCMP, _KCMP_VM = 312, 1  # x86_64
 # 「忙完」：一段时间里两组一共用的 CPU 不超过这么多（1.5 秒里约 2%）。
 QUIET_MS = 30
 
@@ -73,6 +76,18 @@ def kill_program_leftovers():
         kill.write("1")
     while "populated 1" in open(f"{CGROUP}/program/cgroup.events").read():
         time.sleep(0.01)
+
+
+def distinct_address_spaces(pids):
+    """pids 里每个地址空间只留一个进程（pid 最小的）。vfork、posix_spawn 起的子进程在换成新程序之前和父进程共用
+    地址空间，读它的 smaps_rollup 读到的是父进程的内存，按进程相加就把父进程整个算了两遍：2026-12-09 COSMIC Files
+    的一个样本把 8 GB 算成 16 GB，各家起缩略图、解码进程时也都有一两个样本翻倍。比不了的（进程已经退出、
+    没有权限）当作不同的地址空间。"""
+    kept = []
+    for pid in sorted(pids):
+        if not any(_LIBC.syscall(_SYS_KCMP, pid, other, _KCMP_VM, 0, 0) == 0 for other in kept):
+            kept.append(pid)
+    return kept
 
 
 def memory_kb(pid):

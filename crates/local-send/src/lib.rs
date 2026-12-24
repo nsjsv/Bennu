@@ -1,6 +1,6 @@
 //! local-send：LocalSend v2 协议层 + 二维码下载服务。
 //!
-//! 纯协议/服务层，只依赖 tokio 生态，不依赖 iced；app-ui 通过本文件暴露的
+//! 纯协议/服务层，只依赖 tokio 生态，不依赖界面框架；app-ui 通过本文件暴露的
 //! 窄接口消费。公共 API 原则上只增不改形；例外是设备身份（2026-10）：本机
 //! fingerprint 必须等于出示的客户端证书哈希，旧接口让调用方自填 fingerprint、
 //! 直推每次另造身份，表达不了这条约束，所以 `ServiceConfig` 与直推入口改了形。
@@ -10,8 +10,7 @@
 //! （2026-11）：信任回调只能回答"信不信"，扫描还要知道收藏设备记住的地址，所以
 //! 换成服务持有的收藏快照（`ServiceConfig.favorites` + `ServiceHandle::set_favorites`）。
 //!
-//! 全部服务任务要求在 tokio 运行时上下文中使用（app-ui 的 iced tokio executor
-//! 已在 update/命令上下文进入 tokio runtime，见 design.md 阶段 A 结论）。
+//! 全部服务任务要求在 tokio 运行时上下文中使用。
 
 mod device;
 mod discovery;
@@ -22,6 +21,7 @@ mod outbound_tls;
 mod qr;
 mod receive;
 mod send;
+mod verification;
 
 #[cfg(test)]
 mod integration;
@@ -39,9 +39,10 @@ pub use device::{Announce, DeviceInfo, FileMetadata, PrepareUploadRequest, Prepa
 pub use error::LocalSendError;
 pub use link::{LinkControl, LinkEvent, LinkReceiveConfig, LinkReceiveHandle, LinkReceiveServer};
 pub use qr::{QrDownloadHandle, QrItem, QrSource};
-pub use receive::{ReceiveReport, ReceivedFile, ReceivedOutcome, TextLease};
+pub use receive::{ReceiveReport, ReceivedFile, ReceivedOutcome, TextLease, CONFIRM_TIMEOUT};
 pub use send::prepare::{prepare_files, FileFailure, PrepareProgress, PreparedFiles};
 pub use send::{FileOutcome, FileReport, SendProgress, SendReport};
+pub use verification::{Verification, ICON_ALPHABET_LEN};
 
 use identity::DeviceIdentity;
 use send::DirectSender;
@@ -284,11 +285,18 @@ pub struct ServiceHandle {
 /// UI → 常驻服务的命令（经无界通道路由到各服务任务）。
 enum ServiceCommand {
     /// 接收确认 Modal 的回写。
-    ResolveSession { session_id: String, accept: bool },
+    ResolveSession {
+        session_id: String,
+        accept: bool,
+    },
     /// 手动刷新：清空设备表（逐个广播 DeviceLost）并立即找一轮整的，找完回这个 oneshot。
     RefreshDevices(oneshot::Sender<()>),
     /// 本机取消一次接收。
-    CancelReceive { session_id: String },
+    CancelReceive {
+        session_id: String,
+    },
+    RefuseNewRequests,
+    TakeNewRequests,
 }
 
 impl ServiceHandle {
@@ -334,6 +342,13 @@ impl ServiceHandle {
         }
     }
 
+    /// 本机和 `peer` 两边对照的图标和字（见 `verification`）；`peer` 没开加密时指纹只是它
+    /// 自报的，对了也证明不了什么，是 `None`。
+    pub fn verification(&self, peer: &DeviceInfo) -> Option<Verification> {
+        peer.is_certified()
+            .then(|| Verification::between(self.sender.fingerprint(), &peer.fingerprint))
+    }
+
     /// 确认 Modal 回写：接受不是收藏的设备的请求。要"加入收藏"时先 `set_favorites`。
     pub fn accept_session(&self, session_id: &str) {
         let _ = self.commands.send(ServiceCommand::ResolveSession {
@@ -348,6 +363,16 @@ impl ServiceHandle {
             session_id: session_id.to_string(),
             accept: false,
         });
+    }
+
+    /// 从现在起不收新的（文件、文字都回拒绝，还在等确认的也是），正在传的照常传完；
+    /// `take_new_requests` 再收。
+    pub fn refuse_new_requests(&self) {
+        let _ = self.commands.send(ServiceCommand::RefuseNewRequests);
+    }
+
+    pub fn take_new_requests(&self) {
+        let _ = self.commands.send(ServiceCommand::TakeNewRequests);
     }
 
     /// 换收藏快照：立刻生效，下一个接收请求、下一轮扫描就按它来。持久化归 app-ui。
@@ -513,6 +538,16 @@ impl LocalSendService {
                                 state.sessions.end_session(&session_id).await;
                             }
                         }
+                        Some(ServiceCommand::RefuseNewRequests) => {
+                            if let Some(state) = &receive_state {
+                                state.refuse_new_requests();
+                            }
+                        }
+                        Some(ServiceCommand::TakeNewRequests) => {
+                            if let Some(state) = &receive_state {
+                                state.take_new_requests();
+                            }
+                        }
                         Some(ServiceCommand::RefreshDevices(done)) => {
                             let cleared = devices_for_refresh.lock().await.clear();
                             for device in cleared {
@@ -645,6 +680,26 @@ pub fn qr_image(url: &str) -> QrImage {
     QrImage { edge, rgba }
 }
 
+/// 链接的二维码（扫码下载、通过链接接收共用）的 SVG：白底黑模块加 4 模块静区，一个模块一个单位，画多大都
+/// 不糊（按像素放大的图在分数缩放下模块宽窄不一）。
+pub fn qr_svg(url: &str) -> String {
+    const QUIET_ZONE: usize = 4;
+    let code = qr_matrix(url);
+    let size = code.size;
+    let edge = size + QUIET_ZONE * 2;
+    let mut modules = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if code[y][x].value() {
+                modules.push_str(&format!("M{} {}h1v1h-1z", x + QUIET_ZONE, y + QUIET_ZONE));
+            }
+        }
+    }
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {edge} {edge}" shape-rendering="crispEdges"><rect width="{edge}" height="{edge}" fill="#fff"/><path d="{modules}" fill="#000"/></svg>"##
+    )
+}
+
 /// 没设名字时本机在 LocalSend 里叫什么：主机名，取不到时叫 Bennu。
 pub fn default_device_alias() -> String {
     let mut buffer = [0u8; 256];
@@ -677,6 +732,8 @@ mod tests {
         let image = qr_image("http://192.168.1.5:49152/abcdef");
         assert_eq!(image.edge, (code.size as u32 + 8) * 4);
         assert_eq!(image.rgba.len(), (image.edge * image.edge * 4) as usize);
+        let svg = qr_svg("http://192.168.1.5:49152/abcdef");
+        assert!(svg.contains(&format!("viewBox=\"0 0 {0} {0}\"", code.size + 8)));
     }
 
     // 普通 #[test] 没有 tokio 运行时：若身份检查晚于 spawn 任务，这里会直接 panic。

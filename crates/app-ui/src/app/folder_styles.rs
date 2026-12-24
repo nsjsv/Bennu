@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use file_core::FolderStyle;
-use iced::Task;
 
 use super::FileBrowser;
 use crate::model::{displayed_address_directory, BrowserLocation, Message};
+use crate::task::Task;
 
 #[derive(Debug, Default)]
 pub(crate) struct FolderStyles {

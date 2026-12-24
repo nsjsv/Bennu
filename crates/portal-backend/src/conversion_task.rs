@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+use crate::task::Task;
 use bennu_localization::tr;
+use bennu_ui_types::window;
 use file_core::{
-    convert_file_with_controls, copy_without_photo_location, image_long_edge, FileError,
-    FileOperationControls, PhotoLocationCopy, ResizeSpec,
+    convert_file_with_controls, copy_without_photo_location, image_long_edge,
+    ConversionEncoderAvailability, FileError, FileOperationControls, PhotoLocationCopy, ResizeSpec,
 };
-use iced::futures::SinkExt;
-use iced::{window, Task};
+use futures::SinkExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::picker_session::conversion::{
@@ -28,14 +29,21 @@ const KEEP_CONVERTED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) fn conversion_task(
     window: window::Id,
     pending: Vec<PendingPreparation>,
+    encoders: ConversionEncoderAvailability,
     cancel: CancellationToken,
 ) -> Task<Message> {
-    let stream = iced::stream::channel(4, async move |mut output| {
+    let stream = bennu_ui_types::stream::channel(4, async move |mut output| {
         let report = |message| Message::Session(window, message);
-        let outcome = convert_all(&conversion_cache_root(), pending, cancel, |finished| {
-            // 进度丢一条无所谓，结果那条用 await 送到。
-            let _ = output.try_send(report(SessionMessage::ConversionProgressed { finished }));
-        })
+        let outcome = convert_all(
+            &conversion_cache_root(),
+            pending,
+            &encoders,
+            cancel,
+            |finished| {
+                // 进度丢一条无所谓，结果那条用 await 送到。
+                let _ = output.try_send(report(SessionMessage::ConversionProgressed { finished }));
+            },
+        )
         .await;
         let _ = output
             .send(report(SessionMessage::ConversionFinished { outcome }))
@@ -47,6 +55,7 @@ pub(crate) fn conversion_task(
 async fn convert_all(
     root: &Path,
     pending: Vec<PendingPreparation>,
+    encoders: &ConversionEncoderAvailability,
     cancel: CancellationToken,
     mut progressed: impl FnMut(usize),
 ) -> ConversionOutcome {
@@ -71,8 +80,14 @@ async fn convert_all(
                 photo_metadata,
                 resize,
             } => {
-                let request =
-                    conversion_request(source.clone(), target, photo_metadata, resize, &output);
+                let request = conversion_request(
+                    source.clone(),
+                    target,
+                    photo_metadata,
+                    resize,
+                    &output,
+                    encoders,
+                );
                 match convert_file_with_controls(request, &controls).await {
                     Ok(file) => converted.push((source, file.output)),
                     Err(FileError::Cancelled) => return ConversionOutcome::Cancelled,
@@ -112,6 +127,7 @@ async fn convert_all(
                             location.photo_metadata(),
                             ResizeSpec::LongEdge(SHRUNK_LONG_EDGE),
                             &output,
+                            encoders,
                         );
                         match convert_file_with_controls(request, &controls).await {
                             Ok(file) => converted.push((source, file.output)),
@@ -200,6 +216,7 @@ mod tests {
                     resize: ResizeSpec::Keep,
                 },
             )],
+            &ConversionEncoderAvailability::unavailable(),
             cancel,
             |_| {},
         )
@@ -234,6 +251,7 @@ mod tests {
         let outcome = convert_all(
             cache.path(),
             vec![(large.clone(), shrink), (small, shrink)],
+            &ConversionEncoderAvailability::unavailable(),
             CancellationToken::new(),
             |_| {},
         )
@@ -267,6 +285,7 @@ mod tests {
                     resize: ResizeSpec::Keep,
                 },
             )],
+            &ConversionEncoderAvailability::unavailable(),
             cancel,
             |_| {},
         )

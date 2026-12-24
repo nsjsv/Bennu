@@ -29,6 +29,7 @@ fn editing_browser() -> FileBrowser {
             address: None,
             device_type: Some("mobile".to_owned()),
             added_at: String::new(),
+            hidden_in_sidebar: false,
         });
     let (mut browser, _) = FileBrowser::new(user_config);
     drop(browser.update(Message::Toolbar(ToolbarMessage::CustomizeRequested)));
@@ -138,7 +139,7 @@ fn a_chosen_picture_replaces_the_icon_only_once_it_is_read() {
         browser.update(Message::Toolbar(ToolbarMessage::ChosenPictureRead {
             item: phone(),
             path: picture.clone(),
-            read: Ok(Handle::from_rgba(1, 1, vec![0, 0, 0, 255])),
+            read: Ok(Handle::new(0, "/nowhere/icon.png".into())),
         })),
     );
     assert_eq!(
@@ -195,61 +196,3 @@ fn builtin_buttons_draw_their_own_icon_and_every_button_is_one_segment_wide() {
     );
 }
 
-/// 更改图标页按真实控件排、画一遍（换过图片时多一格那张图）。
-#[test]
-fn the_icon_choice_page_lays_out_and_draws() {
-    use iced::advanced::clipboard;
-    use iced::advanced::renderer::Style;
-    use iced::{mouse, Color, Font, Pixels, Point, Size};
-    use iced_runtime::user_interface::{Cache, UserInterface};
-
-    let mut browser = editing_browser();
-    browser.main_window_width = 1200.0;
-    browser.main_window_height = 700.0;
-    drop(
-        browser.update(editing(ToolbarEditingMessage::IconChoiceRequested {
-            bar: ToolbarBar::Top,
-            index: 1,
-        })),
-    );
-    drop(
-        browser.update(Message::Toolbar(ToolbarMessage::ChosenPictureRead {
-            item: phone(),
-            path: PathBuf::from("/pictures/cat.png"),
-            read: Ok(Handle::from_rgba(1, 1, vec![0, 0, 0, 255])),
-        })),
-    );
-    drop(
-        browser.update(editing(ToolbarEditingMessage::IconChoiceRequested {
-            bar: ToolbarBar::Top,
-            index: 1,
-        })),
-    );
-    assert_eq!(icon_choice(&browser), Some(phone()));
-
-    let mut renderer =
-        iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(13.0)));
-    let mut ui = UserInterface::build(
-        crate::view::view_browser(&browser),
-        Size::new(1200.0, 700.0),
-        Cache::default(),
-        &mut renderer,
-    );
-    let cursor = mouse::Cursor::Available(Point::new(600.0, 350.0));
-    let mut messages = Vec::new();
-    let _ = ui.update(
-        &[],
-        cursor,
-        &mut renderer,
-        &mut clipboard::Null,
-        &mut messages,
-    );
-    ui.draw(
-        &mut renderer,
-        &iced::Theme::Light,
-        &Style {
-            text_color: Color::BLACK,
-        },
-        cursor,
-    );
-}

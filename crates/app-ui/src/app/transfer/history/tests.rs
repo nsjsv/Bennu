@@ -266,7 +266,7 @@ fn loading_merges_with_records_made_before_it_without_duplicates() {
 
     browser.accept_history_loaded(Ok(vec![made_before_load.clone(), older.clone()]));
 
-    assert_eq!(browser.transfer_history.records, [made_before_load, older]);
+    assert_eq!(*browser.transfer_history.records, [made_before_load, older]);
 }
 
 #[test]

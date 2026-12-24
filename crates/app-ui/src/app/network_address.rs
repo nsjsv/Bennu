@@ -12,7 +12,7 @@ use desktop_linux::{
     LoginPrompt, MountAnswers, MountLogin, MountQuestion, NetworkNeighborhood, NetworkTarget,
     PassphraseRetention, QuestionAnswer,
 };
-use iced::Task;
+use crate::task::Task;
 
 use super::network_neighborhood::neighborhood_label;
 use super::FileBrowser;

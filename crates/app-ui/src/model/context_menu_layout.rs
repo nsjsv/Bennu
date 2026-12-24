@@ -8,7 +8,6 @@ use crate::model::{FileMenuPlace, FileMenuTargetKind, ListColumnKind, SearchEntr
 use crate::network_connections::SidebarNetworkConnectionAction;
 use crate::sidebar_devices::SidebarDeviceAction;
 use bennu_theme::icons::IconSymbol;
-use iced::Point;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ContextMenuEntry<I> {
     pub(crate) item: I,
@@ -361,7 +360,7 @@ impl ContextMenuPreferences {
 }
 
 /// 设置页翻页器的页序(与翻页展示顺序一致)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ContextMenuSettingsPage {
     FileEntry,
     FileBlank,
@@ -384,46 +383,9 @@ pub(crate) const CONTEXT_MENU_SETTINGS_PAGES: [ContextMenuSettingsPage; 8] = [
     ContextMenuSettingsPage::NetworkConnection,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ContextMenuSettingsPageStep {
-    Previous,
-    Next,
-}
-
-/// 设置列表的相邻行中心距:行内容高 24 + 行间距 4×2 + 分隔线 1,
-/// 与菜单预览面板的实际渲染保持一致,拖拽换位与被拖行位移都按它折算。
-pub(crate) const CONTEXT_MENU_SETTINGS_ROW_PITCH: f32 = 33.0;
-
-/// 「右键菜单」设置列表的拖拽状态。origin 在首次移动时记录
-/// (设置窗口的指针位置不写共享 cursor_position)。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ContextMenuSettingsDragState {
-    pub(crate) page: ContextMenuSettingsPage,
-    /// 拖拽起始行号,换位目标由它 + 光标纵向偏移折算。
-    pub(crate) source_index: usize,
-    /// 被拖行当前所在行号,随每次换位更新。
-    pub(crate) current_index: usize,
-    pub(crate) origin: Option<Point>,
-    pub(crate) latest: Option<Point>,
-    pub(crate) order_changed: bool,
-}
-
-impl ContextMenuSettingsDragState {
-    pub(crate) fn new(page: ContextMenuSettingsPage, source_index: usize) -> Self {
-        Self {
-            page,
-            source_index,
-            current_index: source_index,
-            origin: None,
-            latest: None,
-            order_changed: false,
-        }
-    }
-}
-
 /// 设置页列表的页无关行模型:异构布局类型被封装在 ContextMenuPreferences 内部。
-/// entry_index 是该行在所属布局 entries 里的真实下标(眼睛开关与拖拽换位的落点,
-/// 对文件条目页与行号不同,其余页恒等);group_anchor 标记组行(带 ▸ 与悬停成员面板)。
+/// entry_index 是该行在所属布局 entries 里的真实下标(眼睛开关的落点,
+/// 对文件条目页与行号不同,其余页恒等);group_anchor 标记组行(带 ▸,点开成员面板)。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextMenuSettingsRow {
     pub(crate) label: String,
@@ -446,19 +408,6 @@ impl ContextMenuSettingsPage {
             Self::SidebarDevice => tr!("Devices menu"),
             Self::NetworkConnection => tr!("Network menu"),
         }
-    }
-
-    pub(crate) fn stepped(self, step: ContextMenuSettingsPageStep) -> Self {
-        let position = CONTEXT_MENU_SETTINGS_PAGES
-            .iter()
-            .position(|page| *page == self)
-            .unwrap_or(0);
-        let count = CONTEXT_MENU_SETTINGS_PAGES.len();
-        let next = match step {
-            ContextMenuSettingsPageStep::Previous => (position + count - 1) % count,
-            ContextMenuSettingsPageStep::Next => (position + 1) % count,
-        };
-        CONTEXT_MENU_SETTINGS_PAGES[next]
     }
 }
 

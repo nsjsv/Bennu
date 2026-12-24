@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use iced::{Point, Task};
+use crate::task::Task;
 
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::sqlite_preview::{
-    SqliteRows, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteTableData,
+    SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteRows, SqliteTableData,
 };
 
 /// SQLite 预览的交互状态：随预览会话在 `start_sqlite_preview` 重建。
@@ -28,16 +28,9 @@ pub struct SqlitePreviewState {
 }
 
 /// 表列表默认宽度；拖动分隔条后随会话保持。
-pub const SQLITE_DEFAULT_TABLES_WIDTH: f32 = 240.0;
-const SQLITE_TABLES_MIN_WIDTH: f32 = 140.0;
-const SQLITE_DATA_MIN_WIDTH: f32 = 320.0;
-
-/// 表列表宽度拖动：记录起点，移动时按指针位移调整宽度。
-#[derive(Debug, Clone, Copy)]
-pub struct SqliteTablesResizeDrag {
-    cursor_start_x: f32,
-    width_start: f32,
-}
+pub(crate) const SQLITE_DEFAULT_TABLES_WIDTH: f32 = 240.0;
+pub(crate) const SQLITE_TABLES_MIN_WIDTH: f32 = 140.0;
+pub(crate) const SQLITE_DATA_MIN_WIDTH: f32 = 320.0;
 
 fn sqlite_table_data_command(
     path: PathBuf,
@@ -64,7 +57,7 @@ fn sqlite_sql_command(path: PathBuf, sql: String, generation: u64) -> Task<Previ
 }
 
 impl super::PreviewEngine {
-    pub fn start_sqlite_preview(
+    pub(crate) fn start_sqlite_preview(
         &mut self,
         path: PathBuf,
         preview: &SqliteDatabasePreview,
@@ -97,7 +90,7 @@ impl super::PreviewEngine {
         command
     }
 
-    pub fn handle_sqlite_preview_message(
+    pub(crate) fn handle_sqlite_preview_message(
         &mut self,
         message: SqlitePreviewMessage,
     ) -> Task<PreviewMessage> {
@@ -105,6 +98,12 @@ impl super::PreviewEngine {
             SqlitePreviewMessage::TabSelected(tab) => {
                 if let Some(state) = self.active_sqlite_preview_mut() {
                     state.active_tab = tab;
+                }
+                Task::none()
+            }
+            SqlitePreviewMessage::TablesResized(width) => {
+                if let Some(state) = self.active_sqlite_preview_mut() {
+                    state.tables_width = width;
                 }
                 Task::none()
             }
@@ -182,7 +181,7 @@ impl super::PreviewEngine {
     }
 
     /// 只有当前预览确实是 SQLite 文件时才返回状态，防止过期消息写进其他预览。
-    pub fn active_sqlite_preview_mut(&mut self) -> Option<&mut SqlitePreviewState> {
+    pub(crate) fn active_sqlite_preview_mut(&mut self) -> Option<&mut SqlitePreviewState> {
         if matches!(
             self.preview,
             Some(PreviewState::Ready(PreviewContent::Sqlite(_)))
@@ -193,39 +192,7 @@ impl super::PreviewEngine {
         }
     }
 
-    pub fn clear_sqlite_preview(&mut self) {
+    pub(crate) fn clear_sqlite_preview(&mut self) {
         self.sqlite_preview = None;
-    }
-
-    /// 拖动起点的横坐标由宿主传入（指针位置归宿主输入状态所有）。
-    pub fn start_sqlite_tables_resize_drag(&mut self, cursor_start_x: f32) -> Task<PreviewMessage> {
-        let width_start = self
-            .active_sqlite_preview_mut()
-            .map(|state| state.tables_width);
-        let Some(width_start) = width_start else {
-            return Task::none();
-        };
-        self.sqlite_tables_resize_drag = Some(SqliteTablesResizeDrag {
-            cursor_start_x,
-            width_start,
-        });
-        Task::none()
-    }
-
-    pub fn update_sqlite_tables_resize_drag(&mut self, position: Point) {
-        let Some(drag) = self.sqlite_tables_resize_drag else {
-            return;
-        };
-        let max_width =
-            (self.preview_size.width - SQLITE_DATA_MIN_WIDTH).max(SQLITE_TABLES_MIN_WIDTH);
-        let width = drag.width_start + position.x - drag.cursor_start_x;
-        if let Some(state) = self.active_sqlite_preview_mut() {
-            state.tables_width = width.clamp(SQLITE_TABLES_MIN_WIDTH, max_width);
-        }
-    }
-
-    pub fn finish_sqlite_tables_resize_drag(&mut self) -> Task<PreviewMessage> {
-        self.sqlite_tables_resize_drag = None;
-        Task::none()
     }
 }

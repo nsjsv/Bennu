@@ -1,10 +1,3 @@
-use iced::widget::{svg, Svg};
-use iced::{Length, Theme};
-
-use crate::styles::{
-    icon_svg_style, muted_icon_svg_style, on_accent_icon_svg_style, selected_icon_svg_style,
-    warning_icon_svg_style,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconSymbol {
@@ -67,6 +60,9 @@ pub enum IconSymbol {
     Pencil,
     Pin,
     Play,
+    /// 实心的播放、暂停：强调色圆钮上的大图标用，描边的在大块底上显得空。
+    PlayFilled,
+    PauseFilled,
     Plus,
     /// 二维码：让手机扫码传文件过来。
     QrCode,
@@ -147,40 +143,7 @@ pub enum IconSymbol {
     MoveHorizontal,
 }
 
-#[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-pub fn rotated_chevron_right_view(rotation_degrees: f32, size: f32) -> Svg<'static, Theme> {
-    Svg::new(svg::Handle::from_memory(rotated_chevron_right_bytes(
-        rotation_degrees,
-    )))
-    .width(Length::Fixed(size))
-    .height(Length::Fixed(size))
-}
-
-fn rotated_chevron_right_bytes(rotation_degrees: f32) -> Vec<u8> {
-    let rotation_degrees = rotation_degrees.clamp(-90.0, 90.0);
-    let Some(path_start) = CHEVRON_RIGHT_SVG.find("<path") else {
-        return CHEVRON_RIGHT_SVG.as_bytes().to_vec();
-    };
-    let Some(svg_end) = CHEVRON_RIGHT_SVG.rfind("</svg>") else {
-        return CHEVRON_RIGHT_SVG.as_bytes().to_vec();
-    };
-
-    format!(
-        "{}<g transform=\"rotate({rotation_degrees:.2} 12 12)\">{}</g>{}",
-        &CHEVRON_RIGHT_SVG[..path_start],
-        &CHEVRON_RIGHT_SVG[path_start..svg_end],
-        &CHEVRON_RIGHT_SVG[svg_end..]
-    )
-    .into_bytes()
-}
-
 impl IconSymbol {
-    #[allow(clippy::disallowed_methods, reason = "程序自带的图标 SVG")]
-    pub fn view(self, size: f32) -> Svg<'static, Theme> {
-        Svg::new(svg::Handle::from_memory(self.bytes()))
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-    }
 
     pub fn bytes(self) -> &'static [u8] {
         match self {
@@ -238,6 +201,8 @@ impl IconSymbol {
             Self::Pencil => include_bytes!("../assets/icons/lucide/pencil.svg"),
             Self::Pin => include_bytes!("../assets/icons/lucide/pin.svg"),
             Self::Play => PLAY_ICON,
+            Self::PlayFilled => PLAY_FILLED_ICON,
+            Self::PauseFilled => PAUSE_FILLED_ICON,
             Self::Plus => include_bytes!("../assets/icons/lucide/plus.svg"),
             Self::QrCode => include_bytes!("../assets/icons/lucide/qr-code.svg"),
             Self::Refresh => REFRESH_ICON,
@@ -324,37 +289,7 @@ impl IconSymbol {
     }
 }
 
-/// 图标语义色调，主程序视图与 portal 同源消费。
-#[derive(Debug, Clone, Copy)]
-pub enum IconTone {
-    Normal,
-    /// 用不了、没接上的东西：没挂载的盘、没连接的网络位置。
-    Muted,
-    /// 选中的文件行这类强调色淡底上。
-    Selected,
-    Warning,
-    /// 强调色实底上：开着的开关按钮。
-    OnAccent,
-}
-
-/// 色调 → svg 着色样式函数（自主程序 app-ui view.rs 原样搬移）。
-pub fn icon_tone_style(tone: IconTone) -> fn(&Theme, svg::Status) -> svg::Style {
-    match tone {
-        IconTone::Normal => icon_svg_style(),
-        IconTone::Muted => muted_icon_svg_style(),
-        IconTone::Selected => selected_icon_svg_style(),
-        IconTone::Warning => warning_icon_svg_style(),
-        IconTone::OnAccent => on_accent_icon_svg_style(),
-    }
-}
-
-/// 按语义色调渲染的图标（自主程序 app-ui view.rs 原样搬移）。
-pub fn themed_icon(symbol: IconSymbol, tone: IconTone, size: f32) -> Svg<'static, Theme> {
-    symbol.view(size).style(icon_tone_style(tone))
-}
-
 const CHEVRON_RIGHT_ICON: &[u8] = include_bytes!("../assets/icons/lucide/chevron-right.svg");
-const CHEVRON_RIGHT_SVG: &str = include_str!("../assets/icons/lucide/chevron-right.svg");
 const CLOSE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>"#;
 const COLUMNS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>"#;
 const DATABASE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>"#;
@@ -366,6 +301,8 @@ const REFRESH_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2
 const MINUS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>"#;
 const PAUSE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>"#;
 const PLAY_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>"#;
+const PLAY_FILLED_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7 4 20 12 7 20 7 4"/></svg>"#;
+const PAUSE_FILLED_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="13.5" y="4" width="5" height="16" rx="1.5"/><rect x="5.5" y="4" width="5" height="16" rx="1.5"/></svg>"#;
 const SETTINGS_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.32-1.915"/><circle cx="12" cy="12" r="3"/></svg>"#;
 const SQUARE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>"#;
 const TERMINAL_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>"#;

@@ -9,10 +9,9 @@
 #   CARGO_PROFILE_RELEASE_STRIP=none BENNU_LINK_ORDER_PROBE=1 \
 #       cargo build --release -p app-ui --target-dir target/link-order-probe
 #   crates/app-ui/link-order/train.sh target/link-order-probe/release/app-ui vulkan.pages icons:DIR1 list:DIR2 columns:DIR2 ...
-#   （每种渲染路径各跑一遍：有 Vulkan 的显卡、只有 OpenGL 的显卡、没有显卡——后者设
-#    LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/dev/null 再跑）
+#   （有 Vulkan 的显卡、没有显卡各跑一遍，后者设 LIBGL_ALWAYS_SOFTWARE=1 VK_DRIVER_FILES=/dev/null）
 #   crates/app-ui/link-order/generate.py crates/app-ui/link-order/functions.txt \
-#       --binary target/link-order-probe/release/app-ui vulkan=vulkan.pages gl=gl.pages software=software.pages
+#       --binary target/link-order-probe/release/app-ui vulkan=vulkan.pages software=software.pages
 #
 # 目录里要有各种图片、文档、压缩包、视频，和一个上万个文件的目录：清单只收这些场景里执行过的函数。
 set -euo pipefail

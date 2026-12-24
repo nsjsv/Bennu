@@ -1,10 +1,10 @@
+use crate::task::Task;
 use desktop_linux::{
     clear_network_connection_credentials, load_network_mounts,
     lookup_network_connection_credentials, mount_network_connection_with_credentials,
     store_network_connection_credentials, unmount_network_connection, NetworkConnection,
     NetworkMountCredentials,
 };
-use iced::Task;
 
 use crate::model::Message;
 use crate::network_connections::{

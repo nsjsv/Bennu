@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bennu_localization::tr;
-use iced::widget::image;
 use tokio_util::sync::CancellationToken;
 
 use super::resources::{
@@ -12,12 +11,13 @@ use super::resources::{
 };
 use super::text_layer::DocumentText;
 use super::DocumentPreviewWorkspace;
+use crate::picture::Picture;
 use crate::text_document::SearchDirection;
 
-pub const MAX_DOCUMENT_PAGES: usize = 10_000;
+pub(crate) const MAX_DOCUMENT_PAGES: usize = 10_000;
 /// 缩放相对「铺满宽度」：最小一半，最大四倍，按钮和按键一档 1.25 倍。
-pub const DOCUMENT_MIN_ZOOM: f32 = 0.5;
-pub const DOCUMENT_MAX_ZOOM: f32 = 4.0;
+pub(crate) const DOCUMENT_MIN_ZOOM: f32 = 0.5;
+pub(crate) const DOCUMENT_MAX_ZOOM: f32 = 4.0;
 pub const DOCUMENT_ZOOM_STEP: f32 = 1.25;
 const DOCUMENT_PAGE_SIDE_MARGIN: f32 = 12.0;
 const DOCUMENT_PAGE_GAP: f32 = 12.0;
@@ -108,7 +108,7 @@ pub enum DocumentPrepareOutcome {
 }
 
 impl DocumentPrepareOutcome {
-    pub fn key(&self) -> &DocumentPreviewRequestKey {
+    pub(crate) fn key(&self) -> &DocumentPreviewRequestKey {
         match self {
             Self::Ready(prepared) => &prepared.key,
             Self::Cancelled(key) | Self::Failed(key, _) => key,
@@ -142,7 +142,7 @@ pub struct DocumentPageRenderRequest {
 #[derive(Debug, Clone)]
 pub struct DocumentPageRenderResult {
     pub key: DocumentPageRequestKey,
-    pub handle: image::Handle,
+    pub handle: Picture,
     pub width: u32,
     pub height: u32,
     pub rgba_bytes: u64,
@@ -156,7 +156,7 @@ pub enum DocumentPageRenderOutcome {
 }
 
 impl DocumentPageRenderOutcome {
-    pub fn key(&self) -> &DocumentPageRequestKey {
+    pub(crate) fn key(&self) -> &DocumentPageRequestKey {
         match self {
             Self::Ready(result) => &result.key,
             Self::Cancelled(key) | Self::Failed(key, _) => key,
@@ -183,6 +183,8 @@ pub enum DocumentPreviewMessage {
     PageNumberEdited(String),
     /// 页码框里按了回车：跳到那一页。
     PageNumberSubmitted,
+    /// 页码框没回车就不打了（按了 Esc、点了别处）：回到当前页的页码。
+    PageNumberAbandoned,
     /// 文字层：搜索、拖选、复制。
     Text(DocumentTextMessage),
 }
@@ -239,13 +241,13 @@ pub enum DocumentPageTurn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DocumentPageLayout {
+pub(crate) struct DocumentPageLayout {
     pub top: f32,
     pub height: f32,
 }
 
 pub enum DocumentPageView<'a> {
-    Ready(&'a image::Handle),
+    Ready(&'a Picture),
     Error(&'a str),
     Loading,
     Deferred,
@@ -284,12 +286,12 @@ pub struct PagedDocumentPreview {
     in_flight: BTreeSet<usize>,
     ready: ReadyDocumentPageCache,
     /// 缩放/改窗口换了渲染宽度后，上一档渲染好的页先拉伸着顶上，新的到了再换，不闪「正在渲染」。
-    previous_renders: BTreeMap<usize, image::Handle>,
+    previous_renders: BTreeMap<usize, Picture>,
     failures: BTreeMap<usize, String>,
 }
 
 impl PagedDocumentPreview {
-    pub fn new(
+    pub(crate) fn new(
         prepared: PreparedDocumentPreview,
         document_cancellation: CancellationToken,
         preview_width: f32,
@@ -353,7 +355,7 @@ impl PagedDocumentPreview {
         }
     }
 
-    pub fn page_width(&self) -> f32 {
+    pub(crate) fn page_width(&self) -> f32 {
         self.page_width
     }
 
@@ -361,31 +363,15 @@ impl PagedDocumentPreview {
         self.content_height
     }
 
-    pub fn wanted_pages(&self) -> &[usize] {
+    pub(crate) fn wanted_pages(&self) -> &[usize] {
         &self.wanted_pages
     }
 
-    pub fn page_layout(&self, page_index: usize) -> Option<DocumentPageLayout> {
+    pub(crate) fn page_layout(&self, page_index: usize) -> Option<DocumentPageLayout> {
         Some(DocumentPageLayout {
             top: *self.page_tops.get(page_index)?,
             height: *self.display_heights.get(page_index)?,
         })
-    }
-
-    pub fn top_spacer_height(&self) -> f32 {
-        self.wanted_pages
-            .first()
-            .and_then(|page_index| self.page_tops.get(*page_index))
-            .copied()
-            .unwrap_or(0.0)
-    }
-
-    pub fn bottom_spacer_height(&self) -> f32 {
-        let Some(page_index) = self.wanted_pages.last().copied() else {
-            return self.content_height;
-        };
-        let end = self.page_tops[page_index] + self.display_heights[page_index];
-        (self.content_height - end).max(0.0)
     }
 
     pub fn page_view(&self, page_index: usize) -> DocumentPageView<'_> {
@@ -402,12 +388,12 @@ impl PagedDocumentPreview {
         }
     }
 
-    pub fn cancel(&self) {
+    pub(crate) fn cancel(&self) {
         self.document_cancellation.cancel();
         self.render_cancellation.cancel();
     }
 
-    pub fn update_viewport(
+    pub(crate) fn update_viewport(
         &mut self,
         key: &DocumentViewportKey,
         horizontal_offset: f32,
@@ -429,24 +415,33 @@ impl PagedDocumentPreview {
         true
     }
 
-    pub fn resize(&mut self, preview_width: f32, preview_height: f32) -> Result<f32, String> {
+    pub(crate) fn resize(
+        &mut self,
+        preview_width: f32,
+        preview_height: f32,
+    ) -> Result<f32, String> {
         if self.preview_width == preview_width && self.preview_height == preview_height {
             return Ok(self.viewport_offset);
         }
+        // 换了视口宽度，原来横向看到哪已经对不上。
+        self.horizontal_offset = 0.0;
         self.relayout(preview_width, preview_height, self.zoom)
     }
 
-    pub fn zoom(&self) -> f32 {
+    pub(crate) fn zoom(&self) -> f32 {
         self.zoom
     }
 
     /// 改缩放：看着的那页那一处不跑（按顶部页和页内比例还原）；返回新的纵向位置。
-    pub fn set_zoom(&mut self, zoom: f32) -> Result<f32, String> {
+    pub(crate) fn set_zoom(&mut self, zoom: f32) -> Result<f32, String> {
         let zoom = zoom.clamp(DOCUMENT_MIN_ZOOM, DOCUMENT_MAX_ZOOM);
         if (zoom - self.zoom).abs() <= f32::EPSILON {
             return Ok(self.viewport_offset);
         }
-        self.relayout(self.preview_width, self.preview_height, zoom)
+        let offset = self.relayout(self.preview_width, self.preview_height, zoom)?;
+        // 页面比视口宽了停在正中，两边一样多。
+        self.horizontal_offset = self.centered_horizontal_offset();
+        Ok(offset)
     }
 
     fn relayout(
@@ -485,7 +480,7 @@ impl PagedDocumentPreview {
         Ok(self.viewport_offset)
     }
 
-    pub fn drain_render_requests(
+    pub(crate) fn drain_render_requests(
         &mut self,
         maximum_requests: usize,
     ) -> Vec<DocumentPageRenderRequest> {
@@ -523,7 +518,7 @@ impl PagedDocumentPreview {
         requests
     }
 
-    pub fn accept_page_outcome(&mut self, outcome: DocumentPageRenderOutcome) -> bool {
+    pub(crate) fn accept_page_outcome(&mut self, outcome: DocumentPageRenderOutcome) -> bool {
         let key = outcome.key().clone();
         if key.render != self.render_key() || key.page_index >= self.pages.len() {
             return false;
@@ -672,20 +667,8 @@ impl PagedDocumentPreview {
         self.viewport_offset
     }
 
-    pub fn queued_pages(&self) -> Vec<usize> {
-        self.queued.iter().copied().collect()
-    }
-
     pub fn current_render_pages(&self) -> &[usize] {
         &self.current_render_set
-    }
-
-    pub fn ready_page_count(&self) -> usize {
-        self.ready.pages.len()
-    }
-
-    pub fn ready_rgba_bytes(&self) -> u64 {
-        self.ready.rgba_bytes
     }
 }
 
@@ -695,11 +678,11 @@ struct ScrollAnchor {
     page_fraction: f32,
 }
 
-pub fn document_page_width(preview_width: f32) -> f32 {
+pub(crate) fn document_page_width(preview_width: f32) -> f32 {
     (preview_width - 2.0 * DOCUMENT_PAGE_SIDE_MARGIN).max(1.0)
 }
 
-pub fn document_viewport_height(preview_height: f32) -> f32 {
+pub(crate) fn document_viewport_height(preview_height: f32) -> f32 {
     preview_height.max(1.0)
 }
 

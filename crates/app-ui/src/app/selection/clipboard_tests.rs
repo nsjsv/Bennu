@@ -10,9 +10,11 @@ use crate::app::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation, FileDragStationaryAction,
-    FileDropTarget, FileEntryContentModifier, LandingFolder, PendingOperation,
+    BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation, FileEntryContentModifier,
+    LandingFolder, PendingOperation,
 };
+use crate::task::Action;
+use crate::ui_request::UiRequest;
 use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use file_operations::{
@@ -71,55 +73,6 @@ fn mount_network_connection(browser: &mut FileBrowser, mount_path: PathBuf) {
 }
 
 #[test]
-fn entry_hover_uses_current_level_for_paste_and_directory_for_drop() {
-    let current_dir = PathBuf::from("/workspace");
-    let source = current_dir.join("report.txt");
-    let directory = current_dir.join("project");
-    let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-    browser.tab_mut().entries = vec![
-        test_entry(&source),
-        test_entry_with_kind(&directory, FileKind::Directory),
-    ]
-    .into();
-
-    drop(browser.handle_entry_hovered(directory.clone()));
-    assert_eq!(
-        browser.paste_target().map(|target| target.directory),
-        Some(current_dir.clone())
-    );
-    drop(browser.handle_entry_hovered(source.clone()));
-    assert_eq!(
-        browser.paste_target().map(|target| target.directory),
-        Some(current_dir.clone())
-    );
-
-    browser
-        .cursor_position
-        .set(Some(iced::Point::new(0.0, 0.0)));
-    drop(browser.start_file_drag(source, FileDragStationaryAction::SelectionOnly, Vec::new()));
-    drop(browser.update_file_drag(iced::Point::new(10.0, 0.0)));
-    drop(browser.handle_entry_hovered(directory.clone()));
-
-    assert_eq!(
-        browser.paste_target().map(|target| target.directory),
-        Some(current_dir.clone())
-    );
-    drop(browser.handle_drop_target_hovered(directory.clone()));
-    assert_eq!(
-        browser.paste_target().map(|target| target.directory),
-        Some(current_dir.clone())
-    );
-    assert!(matches!(
-        browser
-            .file_drop_session
-            .as_ref()
-            .and_then(|session| session.hovered_target.as_ref()),
-        Some(FileDropTarget::Directory(target)) if target == &directory
-    ));
-}
-
-#[test]
 fn cut_visual_modifier_requires_exact_move_source_membership() {
     let source = PathBuf::from("/workspace/report.txt");
     let move_operation =
@@ -146,6 +99,56 @@ fn cut_visual_modifier_requires_exact_move_source_membership() {
     assert_eq!(
         copy_operation.content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
         FileEntryContentModifier::None
+    );
+}
+
+/// 复制出去的和粘贴读回来的都走窗口：放进剪贴板的几种格式，读回来还是同一批文件。
+#[test]
+fn copied_files_go_to_the_window_clipboard_and_paste_reads_them_back() {
+    use futures::StreamExt;
+
+    let file = PathBuf::from("/workspace/first.txt");
+    let mut browser = browser_with_entries(std::slice::from_ref(&file));
+    browser
+        .tab_mut()
+        .selected_paths
+        .replace(HashSet::from([file.clone()]));
+
+    let copied = browser.move_selected().into_stream().expect("要放进剪贴板");
+    let formats = match futures::executor::block_on(copied.collect::<Vec<_>>()).pop() {
+        Some(Action::Request(UiRequest::CopyFiles(formats))) => formats,
+        _ => panic!("没有交给窗口"),
+    };
+
+    let mut pasting = browser.paste_pending().into_stream().expect("要读剪贴板");
+    let content = futures::executor::block_on(async {
+        let Some(Action::Request(UiRequest::ReadDesktopClipboard(reply))) = pasting.next().await
+        else {
+            panic!("没有向窗口读");
+        };
+        let mime = desktop_linux::DESKTOP_CLIPBOARD_MIMES[0];
+        let (_, bytes) = formats.iter().find(|(offered, _)| offered == mime).unwrap();
+        reply
+            .send(Ok(Some((mime.to_owned(), bytes.to_vec()))))
+            .expect("还在等");
+        match pasting.next().await {
+            Some(Action::Output(crate::model::Message::DesktopClipboardReadFinished {
+                content,
+                ..
+            })) => content,
+            _ => panic!("读到了没有交回状态机"),
+        }
+    });
+
+    assert_eq!(
+        content,
+        Ok(Some(desktop_linux::DesktopClipboardContent::Files(
+            desktop_linux::FileClipboardSelection::new(
+                desktop_linux::FileClipboardOperation::Move,
+                vec![file],
+                desktop_linux::FileAccess::Own,
+            )
+        )))
     );
 }
 

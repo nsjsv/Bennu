@@ -1,0 +1,213 @@
+//! 同一个地方换成另一样东西（[`crate::swap`]）：旧的淡掉期间不接输入、淡完拿掉；没换的不动。新的还没读好时旧的留着。
+//! 每一帧照样核对两条不变量（见 [`super::harness`]）。
+
+use std::time::Duration;
+
+use tondo::{InputEvent, Key, KeyInput, Modifiers};
+
+use super::harness::Harness;
+use crate::{
+    awaiting, button, column, fill, space, swap, text, text_input, unfold, App, Button, Element,
+    Text, TextInput, WindowId, MAIN_WINDOW,
+};
+
+/// 一条地址栏：平时是一个按钮，点了改成输入框。
+#[derive(Default)]
+struct Address {
+    editing: bool,
+    draft: String,
+}
+
+impl App for Address {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let content: Element<Self> = match self.editing {
+            true => text_input(self.draft.as_str())
+                .focused(true)
+                .on_change(|app: &mut Address, draft| app.draft = draft)
+                .into(),
+            false => button("主目录")
+                .on_press(|app: &mut Address| app.editing = true)
+                .into(),
+        };
+        swap(content.key(self.editing)).into()
+    }
+}
+
+fn typed(harness: &mut Harness<Address>, letter: &str) {
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Other,
+        text: Some(letter.to_owned()),
+        modifiers: Modifiers::default(),
+    }));
+}
+
+#[test]
+fn the_old_content_fades_away_without_taking_input() {
+    let mut harness = Harness::new(Address::default(), 300, 60);
+    harness.settle();
+    let fields = |harness: &Harness<Address>| {
+        let runtime = &harness.runtime;
+        (
+            runtime.bounds_of::<Button<Address>>(MAIN_WINDOW).len(),
+            runtime.bounds_of::<TextInput<Address>>(MAIN_WINDOW).len(),
+        )
+    };
+    harness.click(20.0, 20.0);
+    harness.settle();
+    assert_eq!(fields(&harness), (0, 1));
+    typed(&mut harness, "a");
+    assert_eq!(harness.runtime.app().draft, "a");
+
+    harness.change(|app| app.editing = false);
+    harness.frame();
+    assert_eq!(fields(&harness), (1, 1), "输入框还在淡掉");
+    typed(&mut harness, "b");
+    assert_eq!(harness.runtime.app().draft, "a");
+    harness.settle();
+    assert_eq!(fields(&harness), (1, 0));
+}
+
+const PATIENCE: Duration = Duration::from_millis(500);
+
+/// 看文件的地方：读着时是 `None`，读好了是它的名字。读着时上面滑出一条工具条。
+struct Reader {
+    ready: Option<&'static str>,
+}
+
+const TOOLS: i32 = 20;
+
+impl App for Reader {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let (tools, shown) = match self.ready {
+            Some(name) => (None, swap(Element::from(text(name)).key(name)).fading_in()),
+            None => (
+                Some(space(fill(), TOOLS).into()),
+                awaiting(text("Loading"), PATIENCE),
+            ),
+        };
+        column![unfold(tools), shown].width(fill()).into()
+    }
+}
+
+/// 画着的字各多浓。
+fn shown(harness: &Harness<Reader>) -> Vec<f32> {
+    harness.runtime.opacities_of::<Text>(MAIN_WINDOW)
+}
+
+fn reader() -> Harness<Reader> {
+    let mut harness = Harness::new(Reader { ready: Some("甲") }, 200, 60);
+    harness.settle();
+    assert_eq!(shown(&harness), vec![1.0]);
+    harness
+}
+
+#[test]
+fn a_quick_wait_keeps_the_old_content_until_the_new_fades_in() {
+    let mut harness = reader();
+    harness.change(|app| app.ready = None);
+    harness.settle();
+    assert_eq!(shown(&harness), vec![0.0, 1.0], "提示没露面，旧的还在");
+
+    harness.change(|app| app.ready = Some("乙"));
+    let mut frames = Vec::new();
+    while harness.wants_frame() {
+        harness.frame();
+        frames.push(shown(&harness));
+    }
+    let crossing = frames
+        .iter()
+        .filter(|frame| matches!(frame[..], [new, old] if new > 0.0 && old > 0.0 && old < 1.0))
+        .count();
+    assert!(crossing > 0, "有几帧两样都看得见：{frames:?}");
+    assert_eq!(shown(&harness), vec![1.0]);
+}
+
+#[test]
+fn a_long_wait_lets_the_old_content_go_and_shows_the_hint() {
+    let mut harness = reader();
+    harness.change(|app| app.ready = None);
+    harness.settle();
+    // 又换了一个还在读的：接着等，不从头计时。
+    harness.change(|app| app.ready = None);
+    harness.settle();
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(shown(&harness), vec![1.0], "只剩提示");
+}
+
+/// 旧的可能自己铺着底色（列表）：停在原处就把滑出来的那一条盖住了。
+#[test]
+fn what_is_kept_while_waiting_makes_room_for_what_slides_in_above() {
+    let mut harness = reader();
+    let tops = |harness: &Harness<Reader>| -> Vec<i32> {
+        let bounds = harness.runtime.bounds_of::<Text>(MAIN_WINDOW);
+        bounds.iter().map(|text| text.y).collect()
+    };
+    assert_eq!(tops(&harness), vec![0]);
+    harness.change(|app| app.ready = None);
+    harness.settle();
+    assert_eq!(tops(&harness), vec![TOOLS, TOOLS]);
+
+    harness.change(|app| app.ready = Some("乙"));
+    harness.frame();
+    harness.frame();
+    let [new, old] = tops(&harness)[..] else {
+        panic!("旧的还没淡完");
+    };
+    assert!(new < TOOLS);
+    assert_eq!(old, TOOLS, "淡掉时停住");
+}
+
+/// 三个标签，每个看着一个文件夹（一层层的路径）；读着的是 `tab` 那个。
+struct Folders {
+    tab: usize,
+    path: Vec<&'static str>,
+}
+
+impl App for Folders {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let outer = (0..self.path.len()).map(|depth| self.path[..depth].to_vec());
+        let shown = Element::from(text(self.path.concat())).key(&self.path);
+        let folder = swap(shown).nested(outer);
+        swap(Element::from(folder).key(self.tab))
+            .in_row(self.tab)
+            .into()
+    }
+}
+
+/// 走进去、换到右边的标签从右边来，出来、换到左边的从左边来，不分先后的原地换；挪的时候一直往自己的地方走，不来回。
+#[test]
+fn what_lies_ahead_comes_from_the_right_and_what_lies_behind_from_the_left() {
+    let start = Folders {
+        tab: 1,
+        path: vec!["a", "b"],
+    };
+    let mut harness = Harness::new(start, 300, 60);
+    harness.settle();
+    let mut turns = |change: fn(&mut Folders)| {
+        harness.change(change);
+        harness.frame();
+        let at = |harness: &Harness<Folders>| harness.runtime.bounds_of::<Text>(MAIN_WINDOW)[0].x;
+        let mut steps = vec![at(&harness)];
+        while harness.wants_frame() {
+            harness.frame();
+            steps.push(at(&harness));
+        }
+        assert!(
+            steps.windows(2).all(|pair| pair[1].abs() <= pair[0].abs()),
+            "{steps:?}"
+        );
+        assert_eq!(*steps.last().expect("画了几帧"), 0);
+        assert_eq!(harness.runtime.bounds_of::<Text>(MAIN_WINDOW).len(), 1);
+        steps[0].signum()
+    };
+    assert_eq!(
+        turns(|app| app.path = vec!["a", "b", "c", "d"]),
+        1,
+        "走进去"
+    );
+    assert_eq!(turns(|app| app.path = vec!["a", "b"]), -1, "走出来");
+    assert_eq!(turns(|app| app.path = vec!["a", "z"]), 0, "旁边的");
+    assert_eq!(turns(|app| app.tab = 2), 1, "右边的标签");
+    assert_eq!(turns(|app| app.tab = 0), -1, "左边的标签");
+}

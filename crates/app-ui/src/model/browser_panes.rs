@@ -18,20 +18,19 @@ use super::path_migration::{
     migrate_optional_path, migrate_path_map_keys, retain_optional_path_outside_subtree,
 };
 use super::{
-    displayed_address_directory, BrowserLocation, HistoryEntry, IconGridExpansionState,
-    LocationReadFailure, ReadFailureReason, TabDropDestination,
+    displayed_address_directory, BrowserLocation, HistoryEntry, LocationReadFailure,
+    ReadFailureReason, SearchWorkspaceState, TabDropDestination,
 };
 
 mod load_requests;
 pub(crate) use load_requests::{
-    DirectoryExpansionLoadContext, DirectoryLoadFailure, DirectoryLoadRequest,
-    DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest,
-    ExpandedDirectoryLoadRequest,
+    DirectoryLoadFailure, DirectoryLoadRequest, DirectoryMetadataLoadContext,
+    DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, ExpandedDirectoryLoadRequest,
 };
 
 mod entry_snapshot;
 pub(crate) use entry_snapshot::{
-    next_content_revision, path_hash, DirectoryEntrySnapshot, EditRuns, EntryEdit,
+    next_content_revision, DirectoryEntrySnapshot, EditRuns, EntryEdit,
 };
 mod selected_paths;
 pub(crate) use selected_paths::{
@@ -50,24 +49,6 @@ impl BrowserPaneId {
 
     pub(crate) fn key(self) -> u64 {
         self.0
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct IconGridExpansionSessionId(u64);
-
-impl IconGridExpansionSessionId {
-    pub(crate) fn new(value: u64) -> Self {
-        Self(value)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ListExpansionFollowSessionId(u64);
-
-impl ListExpansionFollowSessionId {
-    pub(crate) fn new(value: u64) -> Self {
-        Self(value)
     }
 }
 
@@ -201,28 +182,14 @@ pub(crate) struct ColumnBrowserViewport {
     pub(crate) width: f32,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct IconGridViewport {
-    pub(crate) offset_y: f32,
-    pub(crate) width: f32,
-    pub(crate) height: f32,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct DirectoryLoadingPlaceholder {
-    pub(crate) before_height: f32,
     pub(crate) entries: Vec<DirectoryLoadingPlaceholderEntry>,
-    pub(crate) after_height: f32,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct DirectoryLoadingPlaceholderEntry {
     pub(crate) entry: DirectoryEntry,
-    pub(crate) depth: usize,
-    pub(crate) animation_progress: f32,
-    /// 正常列表里这一行的条纹序号（行流的条纹规则见 `ListTransferRow`）。
-    pub(crate) stripe_index: usize,
-    pub(crate) trailing_status_height: f32,
 }
 
 /// 窗格：一组标签，加上只属于窗格自己的加载与滚动状态。浏览状态（目录、
@@ -243,12 +210,8 @@ pub(crate) struct BrowserPane {
     pub(crate) list_viewport: Option<ColumnViewport>,
     /// 列表视图上次排好的行流（派生数据，输入变了自己重排，见 `list_row_layout`）。
     pub(crate) list_rows: crate::transfer_placeholder_view::ListRowCache,
-    /// 图标视图上次排好的格子（同上，见 `icon_grid_cell_plan`）。
-    pub(crate) icon_cells: crate::icon_grid_layout::IconGridCellCache,
     /// 状态栏上次算的当前目录统计（同上，见 `directory_file_totals`）。
     pub(crate) directory_totals: crate::directory_totals::DirectoryTotalsCache,
-    /// 多栏各栏上次算的传输占位位置（同上，见 `column_merged_items`）。
-    pub(crate) column_placements: crate::transfer_placeholder_view::ColumnPlacementCache,
     /// 底栏、信息面板上次算的选中统计（同上，见 `selection_summary`）。
     pub(crate) selection_summary: crate::selection_summary::SelectionSummaryCache,
     pub(crate) directory_load_generation: u64,
@@ -293,9 +256,7 @@ impl BrowserPane {
             column_viewports: HashMap::new(),
             list_viewport: None,
             list_rows: Default::default(),
-            icon_cells: Default::default(),
             directory_totals: Default::default(),
-            column_placements: Default::default(),
             selection_summary: Default::default(),
             directory_load_generation: 0,
             directory_load_cancel: None,
@@ -430,6 +391,9 @@ impl BrowserPane {
 pub(crate) struct BrowserTab {
     pub(crate) id: usize,
     pub(crate) location: BrowserLocation,
+    /// 筛选条开着、还没有东西可搜的那次搜索：先选着条件，看着的还是 `location` 里的文件；打了字、选了筛选就成了
+    /// `location`。去了别处就没了。
+    pub(crate) prepared_search: Option<Box<SearchWorkspaceState>>,
     pub(crate) entries: DirectoryEntrySnapshot,
     pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) trash_entries: Vec<TrashEntry>,
@@ -441,6 +405,7 @@ pub(crate) struct BrowserTab {
     /// 用户点名要去的路径（地址栏、定位找到的文件），见 `ScanOptions::revealed_path`。
     /// 一直留到离开这棵目录树：在栏里点到别处时，上一级栏里那个隐藏条目还在，点得回去。
     pub(crate) revealed_path: Option<PathBuf>,
+    /// 就地展开着的文件夹、多栏开着的栏：在里面就是展开着，收起就拿掉。
     pub(crate) expanded_directories: HashMap<PathBuf, ExpandedDirectory>,
     /// 用户给这个标签选的视图，会话保存的也是它；实际显示方式见 `view_mode()`。
     chosen_view_mode: BrowserViewMode,
@@ -466,17 +431,14 @@ pub(crate) struct PendingDirectoryChanges {
 }
 
 impl BrowserTab {
+    /// 筛选条说的那次搜索：正在搜的，或者还没搜、先选着条件的。
+    pub(crate) fn open_search(&self) -> Option<&SearchWorkspaceState> {
+        self.location.search().or(self.prepared_search.as_deref())
+    }
+
     /// 正在看的真实目录；回收站没有。
     pub(crate) fn current_directory(&self) -> Option<&Path> {
         self.location.directory()
-    }
-
-    /// 正在看的位置读不出来的原因。
-    pub(crate) fn read_failure_here(&self) -> Option<&ReadFailureReason> {
-        self.read_failure
-            .as_ref()
-            .filter(|failure| failure.location == self.location.key())
-            .map(|failure| &failure.reason)
     }
 
     pub(crate) fn fail_to_read_here(&mut self, reason: ReadFailureReason) {
@@ -552,6 +514,7 @@ impl BrowserTab {
         Self {
             id,
             location,
+            prepared_search: None,
             entries: empty_directory_entry_snapshot(),
             listing_source: None,
             trash_entries: Vec::new(),
@@ -656,6 +619,24 @@ impl BrowserTab {
         cancel_and_clear_expanded_directories(&mut self.expanded_directories);
     }
 
+    /// 收起一个就地展开的文件夹：它的条目不留着，再展开重读。里面选中的不再选着，看不见的不能还被删掉、复制走。
+    /// 它下面展开着的那几层照旧，再展开时还是原样。
+    pub(crate) fn close_expanded_directory(&mut self, directory: &Path) {
+        if let Some(cancellation) = self
+            .expanded_directories
+            .remove(directory)
+            .and_then(|closed| closed.load_cancel)
+        {
+            cancellation.cancel();
+        }
+        self.selected_paths.forget_inside(directory);
+        for focused in [&mut self.selected, &mut self.selection_anchor] {
+            if focused.as_deref() != Some(directory) {
+                retain_optional_path_outside_subtree(focused, directory);
+            }
+        }
+    }
+
     pub(crate) fn clear_selection(&mut self) {
         self.selected = None;
         self.selected_paths.clear();
@@ -684,7 +665,7 @@ impl BrowserTab {
         }
     }
 
-    /// 只保留仍是主列表直接条目的选择（切换到/离开图标视图时展开内容不再可见）。
+    /// 只保留仍是主列表直接条目的选择。
     pub(crate) fn retain_direct_entry_selection(&mut self) {
         retain_direct_entry_selection(
             &self.entries,
@@ -857,21 +838,15 @@ fn drop_subtree_from(entries: &mut DirectoryEntrySnapshot, root: &Path) -> Optio
     }
 }
 
-/// 窗格里路径对应的条目：先找直接条目；不在其中时找它父目录展开的那一份——列表、多栏是
-/// `expanded_directories`，图标视图是交互展开的目录。都按路径直接找，与条目总数无关。
+/// 窗格里路径对应的条目：先找直接条目，不在其中时找它父目录展开的那一份。都按路径直接找，与条目总数无关。
 pub(crate) fn pane_entry<'a>(
     entries: &'a DirectoryEntrySnapshot,
-    view_mode: BrowserViewMode,
     expanded_directories: &'a HashMap<PathBuf, ExpandedDirectory>,
-    icon_expansion: Option<&'a IconGridExpansionState>,
     path: &Path,
 ) -> Option<&'a DirectoryEntry> {
-    entries.find(path).or_else(|| match view_mode {
-        BrowserViewMode::Icons => icon_expansion?.entry(path),
-        BrowserViewMode::List | BrowserViewMode::Columns => {
-            expanded_directories.get(path.parent()?)?.entries.find(path)
-        }
-    })
+    entries
+        .find(path)
+        .or_else(|| expanded_directories.get(path.parent()?)?.entries.find(path))
 }
 
 #[derive(Debug, Clone)]
@@ -879,11 +854,7 @@ pub(crate) struct ExpandedDirectory {
     pub(crate) entries: DirectoryEntrySnapshot,
     pub(crate) listing_source: Option<crate::model::ListingSource>,
     pub(crate) status: ExpandedDirectoryStatus,
-    pub(crate) is_expanded: bool,
-    pub(crate) is_collapsing: bool,
-    pub(crate) animation_progress: f32,
     pub(crate) load_generation: u64,
-    pub(crate) load_context: Option<DirectoryExpansionLoadContext>,
     pub(crate) load_cancel: Option<CancellationToken>,
     pub(crate) directory_order_phase: DirectoryOrderPhase,
 }
@@ -940,7 +911,7 @@ pub(crate) fn retain_direct_entry_selection(
     }
 
     let is_direct = |path: &Path| entries.position(path).is_some();
-    selected_paths.retain(|path| is_direct(path));
+    selected_paths.retain_outside(entries, is_direct);
     if !selected.as_deref().is_some_and(is_direct) {
         *selected = entries
             .iter()

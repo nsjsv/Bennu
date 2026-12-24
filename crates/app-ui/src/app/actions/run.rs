@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use file_operations::FileOperationOutcome;
-use iced::Task;
+use crate::task::Task;
 
 use super::steps::{prepare_step, FollowUp, PreparedStep, StepContext, StepPlan};
 use super::ActionMessage;
@@ -84,6 +84,10 @@ pub(super) struct FinishedRun {
 impl ActionRuns {
     pub(crate) fn owns(&self, task_id: u64) -> bool {
         self.run_waiting_for(task_id).is_some()
+    }
+
+    pub(crate) fn has_active(&self) -> bool {
+        !self.runs.is_empty()
     }
 
     #[cfg(test)]
@@ -188,7 +192,7 @@ impl FileBrowser {
         })
     }
 
-    pub(super) fn accept_action_step(
+    pub(in crate::app) fn accept_action_step(
         &mut self,
         run_id: u64,
         prepared: PreparedStep,

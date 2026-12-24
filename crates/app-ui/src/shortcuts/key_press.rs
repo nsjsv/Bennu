@@ -1,6 +1,6 @@
-use iced::keyboard::{self, key, Key};
+use bennu_ui_types::keyboard::{self, key, Key};
 
-/// 一次按键：修饰键 + 键。字符键存基础层字符（iced 给的是不带修饰的逻辑键，
+/// 一次按键：修饰键 + 键。字符键存基础层字符（收到的是不带修饰的逻辑键，
 /// Shift+/ 送来的是 `/` 加 Shift），字母统一大写。Super 组合归窗口管理器，不在这里表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct KeyPress {
@@ -99,6 +99,26 @@ impl KeyPress {
         })
     }
 
+    /// 设置窗口里按的键。打字的键按打出的字认（和 [`Self::from_iced`] 一样按布局）。
+    pub(crate) fn from_tondo(input: &tondo::KeyInput) -> Option<Self> {
+        if input.modifiers.logo {
+            return None;
+        }
+        let key = match input.key {
+            tondo::Key::Other => match input.text.as_deref()? {
+                " " => ShortcutKey::Named(NamedKey::Space),
+                text => ShortcutKey::Character(bindable_character(text)?),
+            },
+            named => ShortcutKey::Named(NamedKey::from_tondo(named)?),
+        };
+        Some(Self {
+            control: input.modifiers.ctrl,
+            alt: input.modifiers.alt,
+            shift: input.modifiers.shift,
+            key,
+        })
+    }
+
     /// 配置写法 `Ctrl+Shift+N`。旧版本写的 `Primary`（Ctrl 或 Cmd）在 Linux 上就是 Ctrl。
     pub(crate) fn from_config_value(value: &str) -> Option<Self> {
         let mut parts = value.split('+').map(str::trim);
@@ -149,33 +169,6 @@ impl KeyPress {
     /// 常规快捷键不能占。
     pub(crate) fn is_letter_layer_key(&self) -> bool {
         !self.control && !self.alt && matches!(self.key, ShortcutKey::Character(_))
-    }
-
-    /// 文本框自己会用的键：聚焦的输入框在场时这些键归输入框，文件区只在确认没有
-    /// 文本焦点后才用。
-    pub(crate) fn is_editing_key(&self) -> bool {
-        if self.control || self.alt {
-            return false;
-        }
-        match self.key {
-            ShortcutKey::Character(_) => true,
-            ShortcutKey::Named(named) => matches!(
-                named,
-                NamedKey::Enter
-                    | NamedKey::Space
-                    | NamedKey::Tab
-                    | NamedKey::Backspace
-                    | NamedKey::Delete
-                    | NamedKey::Home
-                    | NamedKey::End
-                    | NamedKey::PageUp
-                    | NamedKey::PageDown
-                    | NamedKey::ArrowLeft
-                    | NamedKey::ArrowRight
-                    | NamedKey::ArrowUp
-                    | NamedKey::ArrowDown
-            ),
-        }
     }
 }
 
@@ -238,6 +231,31 @@ const NAMED_KEY_NAMES: [(NamedKey, &str); 18] = [
 ];
 
 impl NamedKey {
+    fn from_tondo(key: tondo::Key) -> Option<Self> {
+        Some(match key {
+            tondo::Key::Enter => Self::Enter,
+            tondo::Key::Escape => Self::Escape,
+            tondo::Key::Tab => Self::Tab,
+            tondo::Key::Backspace => Self::Backspace,
+            tondo::Key::Delete => Self::Delete,
+            tondo::Key::Home => Self::Home,
+            tondo::Key::End => Self::End,
+            tondo::Key::PageUp => Self::PageUp,
+            tondo::Key::PageDown => Self::PageDown,
+            tondo::Key::Left => Self::ArrowLeft,
+            tondo::Key::Right => Self::ArrowRight,
+            tondo::Key::Up => Self::ArrowUp,
+            tondo::Key::Down => Self::ArrowDown,
+            tondo::Key::Copy => Self::Copy,
+            tondo::Key::Paste => Self::Paste,
+            tondo::Key::Cut => Self::Cut,
+            tondo::Key::Menu => Self::ContextMenu,
+            // 和主窗口认的一样只到 F12。
+            tondo::Key::Function(number @ 1..=12) => Self::Function(number),
+            tondo::Key::Function(_) | tondo::Key::Modifier | tondo::Key::Other => return None,
+        })
+    }
+
     fn from_iced(named: key::Named) -> Option<Self> {
         Some(match named {
             key::Named::Enter => Self::Enter,
@@ -399,7 +417,51 @@ mod tests {
     }
 
     #[test]
-    fn letter_layer_and_editing_keys() {
+    fn settings_window_keys_read_the_same_as_main_window_keys() {
+        let input = |key, text: Option<&str>, modifiers| tondo::KeyInput {
+            key,
+            text: text.map(str::to_owned),
+            modifiers,
+        };
+        let ctrl = tondo::Modifiers {
+            ctrl: true,
+            ..tondo::Modifiers::default()
+        };
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Other, Some("t"), ctrl)),
+            Some(KeyPress::ctrl('T'))
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Other, Some(" "), ctrl)),
+            Some(KeyPress {
+                control: true,
+                ..KeyPress::named(NamedKey::Space)
+            })
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Function(2), None, Default::default())),
+            Some(KeyPress::named(NamedKey::Function(2)))
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Menu, None, Default::default())),
+            Some(KeyPress::named(NamedKey::ContextMenu))
+        );
+        let logo = tondo::Modifiers {
+            logo: true,
+            ..tondo::Modifiers::default()
+        };
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Other, Some("t"), logo)),
+            None
+        );
+        assert_eq!(
+            KeyPress::from_tondo(&input(tondo::Key::Modifier, None, ctrl)),
+            None
+        );
+    }
+
+    #[test]
+    fn letter_layer_keys() {
         assert!(KeyPress::plain(ShortcutKey::Character('J')).is_letter_layer_key());
         assert!(KeyPress {
             shift: true,
@@ -408,11 +470,6 @@ mod tests {
         .is_letter_layer_key());
         assert!(!KeyPress::ctrl('J').is_letter_layer_key());
         assert!(!KeyPress::named(NamedKey::Backspace).is_letter_layer_key());
-
-        assert!(KeyPress::named(NamedKey::Backspace).is_editing_key());
-        assert!(KeyPress::named(NamedKey::Delete).is_editing_key());
-        assert!(!KeyPress::alt_named(NamedKey::ArrowUp).is_editing_key());
-        assert!(!KeyPress::named(NamedKey::Function(2)).is_editing_key());
     }
 
     #[test]

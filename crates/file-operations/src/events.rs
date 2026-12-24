@@ -3,6 +3,9 @@
 
 use std::path::PathBuf;
 
+use bennu_localization::format_file_size;
+use file_core::SpaceShortage;
+
 use crate::outcome::CompletedTransfer;
 use crate::progress::{FileOperationProgressUpdate, TransferEntryChange};
 
@@ -34,7 +37,7 @@ pub enum FileOperationEvent {
     /// 恢复运行就重新算,取消就按取消收尾。
     SpaceShortage {
         task_id: u64,
-        shortage: file_core::SpaceShortage,
+        shortage: SpaceShortage,
     },
     /// 包内成员提取缺密码或密码错误:执行器按失败收尾,界面询问密码后让用户重新入队。
     ArchiveMemberPasswordRequested {
@@ -42,4 +45,14 @@ pub enum FileOperationEvent {
         destination: PathBuf,
         invalid_retry: bool,
     },
+}
+
+/// 往哪儿写、要多少、剩多少：问用户的框里和失败的原因里都是这一句。
+pub fn space_shortage_reason(shortage: &SpaceShortage) -> String {
+    tr!(
+        "%1 needs %2, but only %3 is free there.",
+        shortage.destination.to_string_lossy(),
+        format_file_size(shortage.required_bytes),
+        format_file_size(shortage.available_bytes)
+    )
 }

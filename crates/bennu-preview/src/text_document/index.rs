@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::futures::channel::mpsc;
-use iced::futures::Stream;
+use futures::channel::mpsc;
+use futures::Stream;
 use tokio_util::sync::CancellationToken;
 
 use super::rows::{read_full, ByteSource, LineCountAt, RowReader, RowStart};
@@ -36,7 +36,7 @@ pub(crate) struct IndexCursor {
 
 /// 一次进度：新增的检查点与最新的游标。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IndexProgress {
+pub(crate) struct IndexProgress {
     pub(crate) first_checkpoint: usize,
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub(crate) cursor: IndexCursor,
@@ -46,7 +46,7 @@ pub struct IndexProgress {
 
 /// 行数统计的对外状态（状态栏在子任务 3 显示）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LineCountStatus {
+pub(crate) enum LineCountStatus {
     /// 还在数，已经数到这么多行。
     Counting {
         lines_so_far: u64,

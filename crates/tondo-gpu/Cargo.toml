@@ -1,0 +1,19 @@
+[package]
+name = "tondo-gpu"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# 许可证还没定（任务 12-11-tondo），定之前跟着工作区。
+license.workspace = true
+description = "Tondo 用显卡画的那一路：把记下的画法交给显卡（wgpu、Vulkan）画，默认不用"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+# 图集里给各个字形、图标分块（文字渲染库常用的那个）。
+etagere = "0.2"
+# wgpu 的建设备、取像素是异步的，本地后端马上就好，阻塞着等就行。
+futures-lite = "2"
+tondo = { path = "../tondo" }
+tracing.workspace = true
+# 只要 Vulkan：GL 那半套建实例时要多映射一堆库、多开线程。
+wgpu = { version = "27", default-features = false, features = ["std", "vulkan", "wgsl"] }

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
+use crate::task::Task;
 use file_core::is_transfer_target_available;
-use iced::Task;
 
 use crate::app::archive_creation::{ArchiveCreationMessage, ArchiveCreationState};
 use crate::model::Message;

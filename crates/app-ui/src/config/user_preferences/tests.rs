@@ -51,6 +51,30 @@ fn sidebar_style_round_trips_and_an_unknown_value_falls_back_to_embedded() {
 }
 
 #[test]
+fn window_transparency_round_trips_and_one_out_of_range_falls_back_to_the_default() {
+    let mut config = default_user_config();
+    config.window_transparency = WindowTransparency::from_percent(7).expect("在范围里");
+    let mut stored = UserPreferences::from_user_config(&config).to_stored();
+    let interpreted = UserPreferences::from_stored(stored.clone(), &default_user_config());
+    assert_eq!(
+        interpreted.preferences.window_transparency,
+        config.window_transparency
+    );
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+
+    stored.window_transparency = WindowTransparency::MAX_PERCENT + 1;
+    let interpreted = UserPreferences::from_stored(stored, &default_user_config());
+    assert_eq!(
+        interpreted.preferences.window_transparency,
+        WindowTransparency::default()
+    );
+    assert_eq!(
+        interpreted.unrecognized.into_keys(),
+        vec!["window_transparency"]
+    );
+}
+
+#[test]
 fn file_icon_style_round_trips_and_old_records_get_the_colored_icons() {
     let mut config = default_user_config();
     assert_eq!(config.file_icon_style, FileIconStyle::Colored);
@@ -392,13 +416,14 @@ fn trusted_devices_saved_before_favorites_existed_become_favorites() {
             address: None,
             device_type: None,
             added_at: "2026-10-01T00:00:00Z".to_owned(),
+            hidden_in_sidebar: false,
         }]
     );
     assert!(interpreted.unrecognized.into_keys().is_empty());
 }
 
 #[test]
-fn favorites_keep_their_address_custom_name_and_type_across_saves() {
+fn favorites_keep_what_was_set_about_them_across_saves() {
     let mut config = default_user_config();
     config.transfer_favorite_devices = vec![FavoriteTransferDevice {
         fingerprint: "AB12CD".to_owned(),
@@ -407,7 +432,9 @@ fn favorites_keep_their_address_custom_name_and_type_across_saves() {
         address: Some("192.168.1.9:53318".parse().unwrap()),
         device_type: Some("mobile".to_owned()),
         added_at: String::new(),
+        hidden_in_sidebar: true,
     }];
+    config.sidebar_local_send_folded = true;
 
     let stored = UserPreferences::from_user_config(&config).to_stored();
     let interpreted = UserPreferences::from_stored(stored, &default_user_config());
@@ -415,6 +442,25 @@ fn favorites_keep_their_address_custom_name_and_type_across_saves() {
     assert_eq!(
         interpreted.preferences.transfer_favorite_devices,
         config.transfer_favorite_devices
+    );
+    assert!(interpreted.preferences.sidebar_local_send_folded);
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+}
+
+#[test]
+fn verified_devices_are_remembered_across_saves() {
+    let mut config = default_user_config();
+    config.transfer_verified_devices = vec![crate::app::transfer::VerifiedTransferDevice {
+        fingerprint: "AB12CD".to_owned(),
+        alias: "Phone".to_owned(),
+    }];
+
+    let stored = UserPreferences::from_user_config(&config).to_stored();
+    let interpreted = UserPreferences::from_stored(stored, &default_user_config());
+
+    assert_eq!(
+        interpreted.preferences.transfer_verified_devices,
+        config.transfer_verified_devices
     );
     assert!(interpreted.unrecognized.into_keys().is_empty());
 }
@@ -430,6 +476,7 @@ fn an_unreadable_favorite_address_is_dropped_but_the_favorite_stays() {
             address: Some("not an address".to_owned()),
             device_type: None,
             added_at: String::new(),
+            hidden_in_sidebar: false,
         },
         // 空 fingerprint 不能匹配上任何设备：丢掉。
         StoredFavoriteTransferDevice {
@@ -439,6 +486,7 @@ fn an_unreadable_favorite_address_is_dropped_but_the_favorite_stays() {
             address: None,
             device_type: None,
             added_at: String::new(),
+            hidden_in_sidebar: false,
         },
     ];
 

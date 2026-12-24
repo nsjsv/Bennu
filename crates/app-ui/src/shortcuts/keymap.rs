@@ -201,7 +201,7 @@ impl<P: Fn(&ActionId) -> bool> LiveKeymap<'_, P> {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard::{self, key, Key};
+    use bennu_ui_types::keyboard::{self, key, Key};
 
     use super::*;
     use crate::shortcuts::key_press::NamedKey;

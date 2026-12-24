@@ -1,14 +1,14 @@
 //! 预览中的文本文件有没有变：本地文件用 inotify 监视父目录（编辑器「写临时文件再改名」
-//! 替换文件也收得到），网络文件系统上 inotify 收不到别的机器的改动，改为每秒看一次
-//! （与 KDE KDirWatch 对网络挂载的做法相同）。这里只报「可能变了」，变成了什么由引擎
+//! 替换文件也收得到），网络文件系统上 inotify 收不到别的机器的改动，改为每秒看一次。
+//! 这里只报「可能变了」，变成了什么由引擎
 //! 拿文件戳比对决定。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use iced::futures::{SinkExt, Stream};
-use iced::Subscription;
+use futures::{SinkExt, Stream};
 use notify::{RecursiveMode, Watcher};
+use tondo_ui::Subscription;
 
 use crate::preview_message::PreviewMessage;
 
@@ -31,13 +31,16 @@ const NETWORK_FILESYSTEM_MAGICS: [i64; 10] = [
 ];
 
 /// 文档 `document` 的文件变化订阅；文档换了，订阅随键一起换掉。
-pub fn text_file_watch_subscription(document: u64, path: &Path) -> Subscription<PreviewMessage> {
+pub(crate) fn text_file_watch_subscription(
+    document: u64,
+    path: &Path,
+) -> Subscription<PreviewMessage> {
     Subscription::run_with((document, path.to_path_buf()), watch_text_file)
 }
 
 fn watch_text_file(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + use<> {
     let (document, path) = key.clone();
-    iced::stream::channel(1, async move |mut output| {
+    bennu_ui_types::stream::channel(1, async move |mut output| {
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel::<()>();
         let watcher = (!is_network_filesystem(&path))
             .then(|| start_watcher(&path, sender))

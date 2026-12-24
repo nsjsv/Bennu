@@ -1,6 +1,6 @@
 //! 关闭标签页（键盘：关掉窗格或窗口的最后一个）与恢复刚关掉的标签页。
 
-use iced::Task;
+use crate::task::Task;
 
 use super::super::FileBrowser;
 use crate::model::{
@@ -19,19 +19,20 @@ impl FileBrowser {
         self.closed_tabs.push(snapshot);
     }
 
-    /// Ctrl+W：窗格里还有别的标签页就只关这一个；窗格只剩它时收掉这个窗格；整个窗口只剩它时
-    /// 关窗口（标签栏只有一个标签页时不显示，这两种情况只有键盘走得到）。
+    /// Ctrl+W：和按标签上的 × 一样（[`Self::close_tab`]）；整个窗口只剩这一个标签页时没有 ×，关窗口。
     pub(in crate::app) fn close_active_tab_from_keyboard(&mut self) -> Task<Message> {
-        if self.open_tab_count() > 1 {
-            return self.close_tab(self.pane().active_tab_id);
-        }
         match self.pane_layout {
-            BrowserPaneLayout::Split { .. } => self.close_active_pane(),
-            BrowserPaneLayout::Single { .. } => self.close_auxiliary_window(self.main_window),
+            BrowserPaneLayout::Single { .. } if self.pane().tabs.len() == 1 => {
+                self.close_auxiliary_window(self.main_window)
+            }
+            BrowserPaneLayout::Single { .. } | BrowserPaneLayout::Split { .. } => {
+                self.close_tab(self.pane().active_tab_id)
+            }
         }
     }
 
-    fn close_active_pane(&mut self) -> Task<Message> {
+    /// 收掉活动窗格，剩下的那个占满；没分屏时没有可收的。
+    pub(super) fn close_active_pane(&mut self) -> Task<Message> {
         let BrowserPaneLayout::Split {
             first,
             second,
@@ -44,15 +45,12 @@ impl FileBrowser {
         let remaining = if active == first { second } else { first };
         let snapshot = tab_session_from_live(self.tab());
         self.remember_closed_tab(snapshot);
-        self.invalidate_file_drop_for_tab_close();
-        let cancel_address_editing = self.cancel_address_editing();
-        self.clear_icon_grid_expansion_for_context_change();
+        self.cancel_address_editing();
         self.panes.retain(|pane| pane.id != active);
-        self.icon_grid_viewports.remove(&active);
         self.pane_layout = BrowserPaneLayout::Single { active: remaining };
         self.reset_active_pane_context();
         self.follow_terminal_panel_directory();
-        Task::batch([cancel_address_editing, self.request_browser_session_save()])
+        self.request_browser_session_save()
     }
 
     /// Ctrl+Shift+T：在当前窗格末尾重新打开最近关掉的标签页，先关的后开。
@@ -61,7 +59,7 @@ impl FileBrowser {
             return Task::none();
         };
         let location = snapshot.location.clone();
-        let cancel_address_editing = self.add_tab_and_activate(|id, _| {
+        self.add_tab_and_activate(|id, _| {
             snapshot.id = id;
             snapshot.to_browser_tab()
         });
@@ -79,11 +77,7 @@ impl FileBrowser {
             // 快照里的搜索标签已经换成了发起搜索的文件夹。
             BrowserLocation::Search(_) => Task::none(),
         };
-        Task::batch([
-            cancel_address_editing,
-            load,
-            self.request_browser_session_save(),
-        ])
+        Task::batch([load, self.request_browser_session_save()])
     }
 }
 
@@ -91,9 +85,8 @@ impl FileBrowser {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use bennu_ui_types::keyboard::{Key, Modifiers};
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-    use iced::event;
-    use iced::keyboard::{Key, Modifiers};
 
     use super::super::super::FileBrowser;
     use crate::config;
@@ -116,12 +109,7 @@ mod tests {
     }
 
     fn press(browser: &mut FileBrowser, key: Key, modifiers: Modifiers) {
-        drop(browser.handle_keyboard_key_pressed(
-            key.clone(),
-            key,
-            modifiers,
-            event::Status::Ignored,
-        ));
+        drop(browser.handle_keyboard_key_pressed(key.clone(), key, modifiers));
     }
 
     fn character(value: &str) -> Key {
@@ -129,11 +117,11 @@ mod tests {
     }
 
     fn routed(browser: &mut FileBrowser, action: ShortcutAction) {
-        drop(browser.invoke_routed_file_content_key(FileContentKey::Action(action)));
+        drop(browser.run_file_content_key(FileContentKey::Action(action)));
     }
 
     fn open_tab_count(browser: &FileBrowser) -> usize {
-        browser.open_tab_count()
+        browser.pane().tabs.len()
     }
 
     #[test]

@@ -76,6 +76,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "剪贴板里没有图片或文件",
     ),
     (
+        "Could not read the clipboard: %1",
+        "没能读剪贴板：%1",
+    ),
+    (
         "Could not save the pasted image: %1",
         "没能存下粘贴的图片：%1",
     ),

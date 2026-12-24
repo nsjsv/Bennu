@@ -7,20 +7,17 @@
 //! 焦点跟踪、请求窗登记、会话级偏好重读与引擎不处理消息的回退路由
 //! （内容回流在 [`content`] 子模块）。
 
-use bennu_theme::pointer_tracker::PointerPosition;
 use std::path::PathBuf;
 
+use crate::task::{PortalTask, Task};
+use bennu_ui_types::window;
 use file_core::archive_path_identity;
 use file_core::{ArchivePathIdentity, FileKind, ScanOptions};
-use iced::window;
-use iced::Point;
-use iced::Task;
 
 use bennu_preview::commands::preview::image_preview_dimensions_command;
 use bennu_preview::engine::{
-    default_preview_size, preview_content_size_from_window, preview_size_matches,
-    preview_window_size_for_content, PreviewEngine, PreviewEngineConfig, PreviewLoadSurface,
-    PreviewWindowIdentity,
+    default_preview_size, preview_content_size_from_window, preview_size_matches, PreviewEngine,
+    PreviewEngineConfig, PreviewLoadSurface,
 };
 use bennu_preview::image_preview_viewport::ImageViewports;
 use bennu_preview::preview::{PreviewState, PreviewWindowProfile};
@@ -37,9 +34,6 @@ mod settings;
 pub(crate) use content::{handle_preview_message, handle_window_resized};
 use settings::load_preview_preferences;
 
-/// 预览窗的 WM 身份：沿用 portal 窗口家族的 bennu-filechooser 前缀
-/// （app-ui 侧对应物是 bennu-preview）。
-const PORTAL_PREVIEW_WINDOW_APP_ID: &str = "bennu-filechooser-preview";
 /// 对话框只提供这两种播完模式：它是拿来选文件的，连播用处不大（用户定的）。
 pub(crate) const DIALOG_AUDIO_END_ACTIONS: [MediaEndAction; 2] =
     [MediaEndAction::Stop, MediaEndAction::Repeat];
@@ -62,10 +56,6 @@ pub(crate) struct PreviewHost {
     pub(crate) preferences: PreviewPreferences,
     /// 偏好来源库路径：构造注入，测试指向临时目录（缺失 → 默认回落）。
     preferences_database: PathBuf,
-    /// 预览窗指针位置：窗口根部的指针记录器静默写入，SQLite 列宽拖拽起点读横坐标
-    /// （主软件 cursor_position.x 的预览对应物；纵坐标的引擎消费走
-    /// engine.preview_window_pointer_y）；记下的移动时刻交给引擎，全屏控件到点时按它顺延。
-    pub(crate) preview_window_pointer: PointerPosition,
     /// 当前预览的文件在网络位置上：音频波形要读完整个文件，这种情况等用户点「生成波形」。
     pub(crate) preview_on_network: bool,
 }
@@ -73,23 +63,15 @@ pub(crate) struct PreviewHost {
 impl PreviewHost {
     pub(crate) fn new(preferences_database: PathBuf) -> Self {
         let preferences = PreviewPreferences::default_preferences();
-        let mut engine = PreviewEngine::new(
+        let engine = PreviewEngine::new(
             Self::engine_config(&preferences),
             default_preview_size(PreviewWindowProfile::Regular),
-            PreviewWindowIdentity {
-                app_id: PORTAL_PREVIEW_WINDOW_APP_ID.to_owned(),
-                // portal 不加载窗口图标（选择窗同例），拿不到就 None。
-                icon: None,
-            },
         );
-        let preview_window_pointer = PointerPosition::default();
-        engine.share_pointer_motion(preview_window_pointer.motion());
         Self {
             engine,
             focused_window: None,
             preferences,
             preferences_database,
-            preview_window_pointer,
             preview_on_network: false,
         }
     }
@@ -182,18 +164,18 @@ impl PreviewHost {
     /// 窗已亡时 gain_focus 是 no-op）。域内主动关闭与外部关窗（X）共用
     /// 此路径。
     pub(crate) fn close_preview_session(&mut self) -> Task<PreviewMessage> {
-        let (closed_window, command) = self.engine.close_preview_window();
+        let closed_window = self.engine.close_preview_window();
         let request_window = self.engine.owner_window.take();
         let Some(closed) = closed_window else {
-            return command;
+            return Task::none();
         };
         if self.focused_window == Some(closed) {
             self.focused_window = None;
         }
         // 关闭后焦点回请求窗（design：预览窗关闭后焦点回到选择窗）。
         match request_window {
-            Some(request) => command.chain(window::gain_focus(request)),
-            None => command,
+            Some(request) => crate::task::window(request, crate::task::WindowAction::GainFocus),
+            None => Task::none(),
         }
     }
 
@@ -219,31 +201,34 @@ impl PreviewHost {
         self.engine.image_viewports = ImageViewports::default();
         if kind != FileKind::File {
             // 目录由 load_preview 展开成文件夹预览，Symlink/Other 是文件卡片。
-            let window_command = self
-                .engine
-                .preview_window_presentation_command(PreviewWindowProfile::Regular);
+            let window_command = Task::preview(
+                self.engine
+                    .preview_window_presentation_command(PreviewWindowProfile::Regular),
+            );
             self.engine.clear_preview();
             self.engine.preview = Some(PreviewState::Loading(path.clone()));
             return Task::batch([
                 window_command,
-                self.engine.load_preview(
+                Task::preview(self.engine.load_preview(
                     path,
                     kind,
                     self.preferences.extension_rules.clone(),
                     ScanOptions::default(),
-                ),
+                )),
             ]);
         }
         let Some(classification) = classify_preview_path(&path, &self.preferences.extension_rules)
         else {
-            return self.engine.show_file_facts(path, kind);
+            return Task::preview(self.engine.show_file_facts(path, kind));
         };
         let limit = classification.size_limit(self.preferences.size_limits);
         if limit == 0 {
             return self.start_classified_preview(path, classification);
         }
-        self.engine
-            .check_size_before_preview(path, classification, limit)
+        Task::preview(
+            self.engine
+                .check_size_before_preview(path, classification, limit),
+        )
     }
 
     /// 分类分发（主软件 start_classified_preview 的对齐物）：窗口档位与
@@ -256,54 +241,73 @@ impl PreviewHost {
         let rules = self.preferences.extension_rules.clone();
         match classification {
             // 引擎内部完成 Regular 开窗 + Loading 态 + prepare 命令；上限只用来查 Office 转换产物。
-            PreviewPathKind::Document => self
-                .engine
-                .start_document_preview(path, self.preferences.size_limits.document_bytes),
+            PreviewPathKind::Document => Task::preview(
+                self.engine
+                    .start_document_preview(path, self.preferences.size_limits.document_bytes),
+            ),
             PreviewPathKind::Image => {
                 // 图片先完成尺寸探测（是不是动图也在这时看内容），窗口按内容尺寸在
                 // 探测回流时开启（accept_image_preview_dimensions），探测慢时到点先开。
                 self.engine.show_image_loading(path.clone());
                 let generation = self.engine.next_original_image_preview_generation();
                 Task::batch([
-                    self.engine
-                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Image),
-                    image_preview_dimensions_command(path, generation),
+                    Task::preview(self.engine.preview_window_deadline_command(
+                        path.clone(),
+                        PreviewWindowProfile::Image,
+                    )),
+                    Task::preview(image_preview_dimensions_command(path, generation)),
                 ])
             }
             PreviewPathKind::Video => {
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 Task::batch([
-                    self.engine
-                        .preview_window_deadline_command(path.clone(), PreviewWindowProfile::Video),
-                    self.engine
-                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
+                    Task::preview(self.engine.preview_window_deadline_command(
+                        path.clone(),
+                        PreviewWindowProfile::Video,
+                    )),
+                    Task::preview(self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                    )),
                 ])
             }
             PreviewPathKind::Audio => {
-                let window_command = self
-                    .engine
-                    .preview_window_presentation_command(PreviewWindowProfile::Audio);
+                let window_command = Task::preview(
+                    self.engine
+                        .preview_window_presentation_command(PreviewWindowProfile::Audio),
+                );
                 self.engine.clear_preview();
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 Task::batch([
                     window_command,
-                    self.engine
-                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
+                    Task::preview(self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                    )),
                 ])
             }
             PreviewPathKind::Archive
             | PreviewPathKind::Sqlite
             | PreviewPathKind::Font
             | PreviewPathKind::Text => {
-                let window_command = self
-                    .engine
-                    .preview_window_presentation_command(PreviewWindowProfile::Regular);
+                let window_command = Task::preview(
+                    self.engine
+                        .preview_window_presentation_command(PreviewWindowProfile::Regular),
+                );
                 self.engine.clear_preview();
                 self.engine.preview = Some(PreviewState::Loading(path.clone()));
                 Task::batch([
                     window_command,
-                    self.engine
-                        .load_preview(path, FileKind::File, rules, ScanOptions::default()),
+                    Task::preview(self.engine.load_preview(
+                        path,
+                        FileKind::File,
+                        rules,
+                        ScanOptions::default(),
+                    )),
                 ])
             }
         }
@@ -366,13 +370,12 @@ pub(crate) fn handle_space_pressed(
 /// pointer_interactions.rs 预览分支的对齐物）。非预览窗一律 no-op，
 /// main 层无需预过滤。
 impl PreviewHost {
-    /// Esc（预览窗聚焦，无视 captured）与 chrome 关闭按钮共用：只关
+    /// Esc（预览窗聚焦）与 chrome 关闭按钮共用：只关
     /// 预览（主软件 handle_focused_window_escape_pressed 的 Preview 分支）。
     pub(crate) fn close_focused_preview(&mut self) -> Task<Message> {
         self.close_preview_session().map(Message::Preview)
     }
 
-    /// chrome 控制按钮：最小化 / 最大化切换（带最大化观测）/ 关闭。
     /// 预览窗失焦自动关闭的门禁（引擎判定：预览窗且未钉住）。
     pub(crate) fn handle_window_unfocused(&mut self, window: window::Id) -> Task<Message> {
         if self.engine.should_close_unfocused_window(window) {
@@ -382,7 +385,7 @@ impl PreviewHost {
     }
 
     /// 预览窗尺寸变化（主软件 handle_auxiliary_window_resized 的预览
-    /// 分支）：pending resize 匹配语义（未到目标重发 resize）+ 底部控件
+    /// 分支）：pending resize 匹配语义（未到目标先等着，Tondo 外壳照要的大小改）+ 底部控件
     /// 刷新 + 文档重排 + 缩略图档位刷新；档位刷新需会话缩略图体系，
     /// 以自由函数收 daemon（同 handle_space_pressed 模式）。
     pub(crate) fn handle_window_resized_engine(
@@ -410,70 +413,12 @@ impl PreviewHost {
                     pending_height = pending_size.height,
                     "preview resize still pending"
                 );
-                return Some(window::resize(
-                    window,
-                    preview_window_size_for_content(pending_size),
-                ));
+                return None;
             }
         } else {
             self.engine.preview_size = resized_size;
         }
-        self.engine.refresh_preview_window_bottom_controls();
         None
-    }
-
-    /// 预览窗指针移动：推进 SQLite 列宽拖拽，驱动底部播放控制条的淡入淡出。
-    pub(crate) fn handle_pointer_moved(
-        &mut self,
-        window: window::Id,
-        position: Point,
-    ) -> Task<Message> {
-        if !self.is_preview_window(window) {
-            return Task::none();
-        }
-        self.engine.update_sqlite_tables_resize_drag(position);
-        self.engine
-            .preview_pointer_moved(position.y)
-            .map(Message::Preview)
-    }
-
-    /// 指针离开预览窗：隐藏底部控制条；按着左键离开时就地结束图片平移
-    /// （窗口外收不到 release，主软件 CursorLeft 同款）。
-    pub(crate) fn handle_pointer_left(&mut self, window: window::Id) -> Task<Message> {
-        if !self.is_preview_window(window) {
-            return Task::none();
-        }
-        self.engine.cancel_preview_window_initial_controls_hide();
-        self.engine.preview_window_pointer_y = None;
-        self.preview_window_pointer.set(None);
-        self.engine.image_viewports.window.panning = false;
-        self.engine.preview_window_bottom_controls.start_hide();
-        Task::none()
-    }
-
-    /// 预览窗内左键释放 / SQLite 列宽拖拽收尾。
-    pub(crate) fn finish_window_drags(&mut self) -> Task<Message> {
-        self.engine.image_viewports.window.panning = false;
-        self.engine
-            .finish_sqlite_tables_resize_drag()
-            .map(Message::Preview)
-    }
-
-    /// 帧时钟是否需要挂载（chrome 淡入淡出 ∪ 底部控件 ∪ 预览树动画；与选择窗
-    /// is_animating 联合后驱动 AnimationTick）。
-    pub(crate) fn is_animating(&self) -> bool {
-        self.engine.preview_window_bottom_controls.is_animating()
-            || self.engine.preview_tree_animation_is_active()
-    }
-
-    /// 帧推进：chrome/底部控件透明度与预览树展开动画（app-ui
-    /// advance_window_animation_frame + WindowChromeAnimationTick/
-    /// PreviewTreeAnimationTick 两条订阅的合并驱动）。
-    pub(crate) fn advance_frame(&mut self) -> Task<Message> {
-        self.engine.preview_window_bottom_controls.advance();
-        self.engine
-            .advance_preview_tree_animation()
-            .map(Message::Preview)
     }
 }
 

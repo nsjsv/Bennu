@@ -8,11 +8,11 @@ use bennu_tondo::rail::{rail_margin, RAIL_CORNER};
 use tondo_ui::{
     button, column, come_and_go, container, drop_row, fill, gestures, icon, icon_button, image,
     item, layers, pages, paragraph, row, scroll, see_through, space, text, text_input, tooltip,
-    wrap, Align, ButtonStyle, Corner, Edges, Element, TextSize, Tone,
+    wrap, Align, ButtonStyle, Corner, Edges, Element, TextSize, Tone, Yields,
 };
 
 use super::tabs::pointer_at;
-use super::toolbar::item_element;
+use super::toolbar::{is_button, item_element, spaced, yields};
 use super::MainShell;
 use crate::app::toolbar::{ToolbarMessage, ACTION_ICON, TOOLBAR_ICON_SIZE};
 use crate::app::toolbar_editing::{
@@ -66,9 +66,12 @@ pub(super) fn editing_strip(
             .filter(|target| target.bar == bar && target.row == lands_in)?;
         Some((target.index, browser.toolbar_item_drag_width(&drag.item)))
     });
-    let mut children: Vec<Element<MainShell>> = Vec::new();
+    let mut children: Vec<(Element<MainShell>, Yields)> = Vec::new();
     // 每个子控件是布局里的第几项（让出的空位、提示不是）：拖着经过时按它换算落点。
     let mut shown: Vec<Option<usize>> = Vec::new();
+    // 哪些连成一组：让出的空位跟拖着的那一项，拖起来的不占地方，算按钮才不把两边断开。
+    let mut buttons: Vec<bool> = Vec::new();
+    let gap_joins = drag.is_some_and(|drag| is_button(&drag.item));
     // 各项按布局下标认（让出的空位插进来、拖起的那项变没，别的项还是原来那个节点）。
     for (position, (index, item)) in slots.iter().enumerate() {
         if !row_items.holds(position) || !browser.toolbar_item_present(item) {
@@ -81,26 +84,33 @@ pub(super) fn editing_strip(
                     see_through(space(0, 0)),
                     ToolbarDragOrigin::Bar { bar, index },
                 );
-                children.push(Element::from(held).key((false, index)));
+                children.push((Element::from(held).key((false, index)), Yields::Never));
                 shown.push(None);
+                buttons.push(true);
                 continue;
             }
         }
         if let Some((at, width)) = gap {
             if index.is_some_and(|index| position_without_lifted(index) >= at) {
-                children.push(Element::from(space(width, SLOT_HEIGHT)).key("gap"));
+                children.push((landing_slot(width), Yields::Never));
                 shown.push(None);
+                buttons.push(gap_joins);
                 gap = None;
             }
         }
         // 临时叫出来的（不在布局里）按位置认。
         let key = index.map_or((true, position), |index| (false, index));
-        children.push(placed_item(shell, bar, *index, item).key(key));
+        children.push((
+            placed_item(shell, bar, *index, item).key(key),
+            editing_yields(item),
+        ));
         shown.push(*index);
+        buttons.push(is_button(item));
     }
     if let Some((_, width)) = gap {
-        children.push(Element::from(space(width, SLOT_HEIGHT)).key("gap"));
+        children.push((landing_slot(width), Yields::Never));
         shown.push(None);
+        buttons.push(gap_joins);
     } else if shown.iter().all(Option::is_none) {
         let hint = match row_items {
             RowItems::NewRow => Some(tr!("Drop items here to add a second row")),
@@ -110,23 +120,17 @@ pub(super) fn editing_strip(
             RowItems::All | RowItems::Span { .. } => None,
         };
         if let Some(hint) = hint {
-            children.push(
-                text(hint)
-                    .size(TextSize::Caption)
-                    .tone(Tone::Muted)
-                    .align(Align::Center)
-                    .width(fill())
-                    .into(),
-            );
+            let hint = text(hint)
+                .size(TextSize::Caption)
+                .tone(Tone::Muted)
+                .align(Align::Center)
+                .width(fill());
+            children.push((hint.into(), Yields::Rest(0.0)));
             shown.push(None);
+            buttons.push(false);
         }
     }
-    let slots = row(children)
-        .gap(4.0)
-        .align(Align::Center)
-        .width(fill())
-        .height(fill());
-    let strip = drop_row(slots, move |shell: &mut MainShell, before| {
+    let strip = drop_row(children, move |shell: &mut MainShell, before| {
         // 落点按第几个子控件比：中线在指针左边的有 `before` 个。
         let laid = shown
             .iter()
@@ -147,7 +151,7 @@ pub(super) fn editing_strip(
         editing_message(shell, ToolbarEditingMessage::DropTargetLeft { bar, strip });
     });
     // 描一圈强调色：一眼看出这条现在能摆。
-    container(strip)
+    container(spaced(strip.height(fill()), bar, buttons))
         .padding(Edges::symmetric(0.0, 4.0))
         .border(Tone::Accent, 1.5)
         .corner(Corner::Control)
@@ -156,7 +160,21 @@ pub(super) fn editing_strip(
         .into()
 }
 
-/// 栏上的一项：平时看不见的分隔、弹性空白、空着的键盘状态画出来，其余照常画但按不到，按住拖的是它这一格。
+/// 拖着的项要落进来的地方让出的一格。
+fn landing_slot(width: f32) -> Element<MainShell> {
+    Element::from(space(width, SLOT_HEIGHT)).key("gap")
+}
+
+/// 摆的时候一项都不收；弹性空白画了出来，和地址栏平分剩下的。
+fn editing_yields(item: &ToolbarItem) -> Yields {
+    match item {
+        ToolbarItem::FlexibleSpace => Yields::Rest(EDITING_FLEXIBLE_SPACE_MIN_WIDTH),
+        item if is_button(item) => Yields::Never,
+        item => yields(item, true),
+    }
+}
+
+/// 栏上的一项：平时太细的分隔、看不见的弹性空白、空着的键盘状态画出来，其余照常画但按不到，按住拖的是它这一格。
 /// 临时叫出来的地址栏、搜索框（不在布局里）拖不了。
 fn placed_item(
     shell: &MainShell,
@@ -378,7 +396,9 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
         .tone(Tone::Muted)
         .width(fill()),
         filter,
-        scroll(column(groups).gap(14.0).width(fill())).height(fill()),
+        scroll(column(groups).gap(14.0).width(fill()))
+            .height(fill())
+            .flush(),
         row![reset, space(fill(), 0), done].align(Align::Center),
     ]
     .gap(12.0)
@@ -482,7 +502,9 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     column![
         text(tr!("Change Icon")).size(TextSize::Title),
         text(name).size(TextSize::Caption).tone(Tone::Muted),
-        scroll(wrap(choices).gap(6.0).line_gap(6.0)).height(fill()),
+        scroll(wrap(choices).gap(6.0).line_gap(6.0))
+            .height(fill())
+            .flush(),
         row![
             button(tr!("Choose Picture…")).on_press(move |shell: &mut MainShell| {
                 editing_message(

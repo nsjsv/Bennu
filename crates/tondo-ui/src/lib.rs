@@ -140,7 +140,7 @@ pub use widget::{
 };
 pub use widgets::between::{between, Between};
 pub use widgets::button::{button, Button, ButtonStyle};
-pub use widgets::carry::{drop_row, see_through, DropRow};
+pub use widgets::carry::see_through;
 pub use widgets::checkerboard::{checkerboard, Checkerboard};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
@@ -171,7 +171,7 @@ pub use widgets::menu_item::{menu_item, separator, MenuItem};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, nav_entry, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
-pub use widgets::overflow_row::{overflow_row, OverflowRow, Yields};
+pub use widgets::overflow_row::{drop_row, overflow_row, OverflowRow, Yields};
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
 

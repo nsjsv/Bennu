@@ -4,7 +4,9 @@
 use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
-use crate::{column, drop_row, gestures, layers, row, see_through, space, App, Element, WindowId};
+use crate::{
+    column, drop_row, gestures, layers, see_through, space, App, Element, WindowId, Yields,
+};
 
 #[derive(Default)]
 struct Board {
@@ -16,11 +18,8 @@ struct Board {
 impl App for Board {
     fn view(&self, _window: WindowId) -> Element<Self> {
         // 上面一排三块，每块 40 宽；下面是拖起来的那块。
-        let slots = row(vec![
-            space(40.0, 30.0).into(),
-            space(40.0, 30.0).into(),
-            space(40.0, 30.0).into(),
-        ]);
+        let slot = || (space(40.0, 30.0).into(), Yields::Never);
+        let slots = vec![slot(), slot(), slot()];
         let bar = drop_row(slots, |app: &mut Board, before| {
             app.seen.push(format!("over {before}"));
         })

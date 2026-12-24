@@ -51,7 +51,7 @@ fn the_address_bar_only_takes_the_room_the_others_leave() {
     };
     assert_eq!(beside, search, "搜索框没动");
     assert_eq!(
-        address.right() + 4,
+        address.right() + TOP_GAP as i32,
         search.x,
         "一直到搜索框边上：{address:?}"
     );

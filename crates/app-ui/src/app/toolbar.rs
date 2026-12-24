@@ -28,8 +28,9 @@ const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
 pub(crate) const SEARCH_INPUT_WIDTH: f32 = 140.0;
 pub(crate) const SEARCHING_INPUT_WIDTH: f32 = 320.0;
 /// 顶栏第一行、后面每一行，底部条每一行多高：窗格区从哪起、到哪止按它们算，画的也是它们。
-pub(crate) const HEADER_HEIGHT: f32 = 52.0;
-pub(crate) const SECOND_ROW_HEIGHT: f32 = 40.0;
+/// 第一行上下要给地址栏、搜索框的悬停圈留地方（各 7），后面的行只留焦点圈的（各 2）。
+pub(crate) const HEADER_HEIGHT: f32 = 54.0;
+pub(crate) const SECOND_ROW_HEIGHT: f32 = 44.0;
 pub(crate) const BOTTOM_ROW_HEIGHT: f32 = 30.0;
 const DIVIDER_LINE_HEIGHT: f32 = 1.0;
 

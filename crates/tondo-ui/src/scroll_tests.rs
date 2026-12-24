@@ -490,3 +490,44 @@ fn a_hugging_scroll_area_leaves_room_for_a_scrollbar_only_when_it_scrolls() {
         );
     }
 }
+
+/// 贴着滚动区四边的输入框。
+struct Form {
+    rows: usize,
+}
+
+impl App for Form {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let fields = (0..self.rows).map(|_| {
+            crate::text_input("")
+                .on_change(|_: &mut Self, _| {})
+                .width(fill())
+                .into()
+        });
+        let body = scroll(column(fields.collect()).gap(20.0)).height(Length::Shrink);
+        container(column![text("标题"), body.flush()].gap(12.0))
+            .padding(20)
+            .into()
+    }
+}
+
+#[test]
+fn a_flush_scroll_area_lines_up_with_its_surroundings_and_cuts_no_outline() {
+    let mut harness = Harness::new(Form { rows: 2 }, WIDTH, HEIGHT);
+    harness.settle();
+    assert_eq!(harness.runtime.cut_outlines(MAIN_WINDOW), []);
+    let title = harness.runtime.bounds_of::<crate::Text>(MAIN_WINDOW)[0];
+    let field = harness
+        .runtime
+        .bounds_of::<crate::TextInput<Form>>(MAIN_WINDOW)[0];
+    assert_eq!((title.x, field.x, field.y), (20, 20, title.bottom() + 12));
+    assert_eq!(field.right(), WIDTH as i32 - 20, "放得下时和外面的右边对齐");
+
+    // 放不下就滚，不撑出窗口。
+    let mut harness = Harness::new(Form { rows: 20 }, WIDTH, HEIGHT);
+    harness.settle();
+    let area = harness
+        .runtime
+        .bounds_of::<crate::Scroll<Form>>(MAIN_WINDOW)[0];
+    assert!(area.bottom() <= HEIGHT as i32 - 20 + 8, "{area:?}");
+}

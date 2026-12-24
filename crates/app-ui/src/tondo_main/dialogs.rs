@@ -411,7 +411,7 @@ pub(super) fn framed_scrolling(
 ) -> Element<MainShell> {
     let body = scroll(gathering(body).gap(10.0))
         .height(Length::Shrink)
-        .into();
+        .flush();
     sheet(title, subtitle, body, buttons)
 }
 

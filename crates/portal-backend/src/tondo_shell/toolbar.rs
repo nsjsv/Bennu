@@ -21,7 +21,7 @@ use crate::picker_session::{
 };
 use crate::task::PortalField;
 
-pub(super) const HEADER_HEIGHT: f32 = 52.0;
+pub(super) const HEADER_HEIGHT: f32 = 54.0;
 const ADDRESS_HEIGHT: f32 = 32.0;
 const SEARCH_WIDTH: f32 = 180.0;
 /// 搜着的时候搜索框宽一点，看得见打了什么。

@@ -191,6 +191,14 @@ impl<A: App> Runtime<A> {
         found.into_iter().map(|id| tree.bounds(id)).collect()
     }
 
+    /// 窗口 `window` 里自己全看得见、画到自己外面的那一圈（焦点圈、悬停圈、按下时冒出去的边）却被裁掉一截的
+    /// 控件（测试核对用）：各自的范围和它裁剩的范围。滚动区里排得贴着边就会这样，见 [`crate::Scroll::flush`]。
+    pub fn cut_outlines(&self, window: WindowId) -> Vec<(Rect, Rect)> {
+        self.pane(window)
+            .tree
+            .cut_outlines(self.common.shared.scale, &self.common.shared.theme)
+    }
+
     /// 窗口 `window` 里某种控件各自整块画多浓（测试看淡入淡出），顺序和 [`Self::bounds_of`] 一样。
     #[cfg(test)]
     pub(crate) fn opacities_of<W: 'static>(&self, window: WindowId) -> Vec<f32> {

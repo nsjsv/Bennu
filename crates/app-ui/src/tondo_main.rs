@@ -29,7 +29,8 @@ mod network;
 mod new_folders;
 mod open_with;
 mod pictures;
-mod preview_pictures;
+#[cfg(test)]
+mod outline_tests;
 mod preview_window;
 mod search_bar;
 mod search_rows;

@@ -801,7 +801,8 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
                 .any(|child| self.holds_menu(*child))
     }
 
-    fn float(&self) -> Option<NodeId> {
+    /// 挂着的浮层（[`Self::set_float`]）。
+    pub(crate) fn float(&self) -> Option<NodeId> {
         self.tree
             .children(self.node)
             .iter()

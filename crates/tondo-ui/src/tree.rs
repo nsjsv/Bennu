@@ -722,6 +722,30 @@ impl<S: 'static> Tree<S> {
         found
     }
 
+    /// 见 [`crate::Runtime::cut_outlines`]。
+    pub(crate) fn cut_outlines(&self, scale: f32, theme: &crate::Theme) -> Vec<(Rect, Rect)> {
+        let outlined = |id: &NodeId| {
+            let bounds = self.bounds(*id);
+            let widget = self.widget(*id);
+            let ring = widget
+                .hover_spot(bounds, scale, theme)
+                .map_or(bounds, |spot| spot.rect);
+            bounds
+                .inset(-((widget.reach() * scale).ceil() as i32))
+                .union(ring)
+        };
+        self.collect(|widget| widget.focusable())
+            .into_iter()
+            .filter_map(|id| {
+                let (bounds, clip) = (self.bounds(id), self.node(id).clip);
+                let cut = !bounds.is_empty()
+                    && clip.contains_rect(bounds)
+                    && !clip.contains_rect(outlined(&id));
+                cut.then_some((bounds, clip))
+            })
+            .collect()
+    }
+
     fn collect_into(
         &self,
         id: NodeId,

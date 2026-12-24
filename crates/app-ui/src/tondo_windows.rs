@@ -9,6 +9,8 @@
 mod app;
 mod devices;
 mod local_send;
+#[cfg(test)]
+mod outline_tests;
 mod page;
 mod pictures;
 mod properties;

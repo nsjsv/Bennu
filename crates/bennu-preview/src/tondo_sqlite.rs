@@ -20,6 +20,8 @@ use crate::tondo_panel::PreviewHost;
 /// 表列表一行多高：名字一行、行数一行小字。
 const TABLE_ROW_HEIGHT: f32 = 44.0;
 const GAP: f32 = 6.0;
+/// 输入框离四边多远：它的焦点圈、悬停圈画在框外面，贴着边会被裁掉。
+const FIELD_INSET: f32 = 8.0;
 
 fn send(message: SqlitePreviewMessage) -> PreviewMessage {
     PreviewMessage::SqlitePreview(message)
@@ -41,10 +43,11 @@ pub(crate) fn sqlite_window<H: PreviewHost>(
             host.dispatch_preview(send(SqlitePreviewMessage::TabSelected(tab)))
         },
     );
-    column![container(tabs).padding(Edges::all(GAP)), page]
-        .width(fill())
-        .height(fill())
-        .into()
+    let tabs = container(tabs).padding(Edges {
+        bottom: 0.0,
+        ..Edges::all(FIELD_INSET)
+    });
+    column![tabs, page].width(fill()).height(fill()).into()
 }
 
 fn session<H: PreviewHost>(host: &H) -> &SqlitePreviewState {
@@ -72,14 +75,10 @@ fn sql_page<H: PreviewHost>(state: &SqlitePreviewState) -> Element<H> {
         Some(Err(error)) => note(error.clone(), Tone::Danger),
         None => space(fill(), fill()).into(),
     };
-    column![
-        container(input).padding(Edges::symmetric(0.0, GAP)),
-        outcome
-    ]
-    .gap(GAP)
-    .width(fill())
-    .height(fill())
-    .into()
+    column![container(input).padding(Edges::all(FIELD_INSET)), outcome]
+        .width(fill())
+        .height(fill())
+        .into()
 }
 
 fn note<H: PreviewHost>(words: String, tone: Tone) -> Element<H> {
@@ -200,8 +199,7 @@ fn table_list<H: PreviewHost>(
         })
         .into()
     };
-    column![container(input).padding(Edges::symmetric(0.0, GAP)), body,]
-        .gap(GAP)
+    column![container(input).padding(Edges::all(FIELD_INSET)), body]
         .width(fill())
         .height(fill())
         .into()

@@ -179,8 +179,12 @@ impl<S: 'static> Widget<S> for Pages<S> {
         self.frame
     }
 
+    /// 停着时不裁：贴着边的控件的焦点圈画在这外面。
     fn overflow(&self) -> Overflow {
-        Overflow::Clip
+        match self.leaving {
+            Some(_) => Overflow::Clip,
+            None => Overflow::Visible,
+        }
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {

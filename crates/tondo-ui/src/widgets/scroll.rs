@@ -3,12 +3,16 @@
 use tondo::{Axis, Painter, Rect};
 
 use super::glass::glass;
+use super::layout::container;
 use super::scroller::{Scroller, GUTTER};
 use crate::element::Element;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, Animation, Change, Children, Event, EventCx, LayoutCx, Overflow, PaintCx, Status, Widget,
 };
+
+/// 控件画到自己外面的那一圈最远到哪，再宽一个像素（取整）。
+const OUTLINE_ROOM: f32 = crate::glow::WRAP + 1.0;
 
 /// 滚轮一格滚多远（逻辑像素）。
 pub(super) const WHEEL_STEP: f64 = 60.0;
@@ -43,6 +47,31 @@ impl<S: 'static> Scroll<S> {
     pub fn header(mut self, header: impl Into<Element<S>>) -> Self {
         self.header = Some(header.into());
         self
+    }
+
+    /// 内容要和外面的左右、上下对齐、自己又没留边的（对话框里的）：滚动区四边往外多占一圈，内容还排在原来的
+    /// 地方。滚动区里的东西画不到它外面，控件贴着边时焦点圈、悬停圈、按下时冒出去的边会被裁掉一截；多占的
+    /// 这一圈就是给它们画的。外面要留得出八个像素的空。
+    pub fn flush(mut self) -> Element<S> {
+        let frame = self.frame;
+        let content = self.content.take().expect("还没交给树，内容还在");
+        self.content = Some(
+            container(content)
+                .padding(OUTLINE_ROOM)
+                .width(fill())
+                .into(),
+        );
+        if let Length::Fixed(_) = frame.height {
+            self.frame.height = fill();
+        }
+        if let Length::Fixed(_) = frame.width {
+            self.frame.width = fill();
+        }
+        container(self)
+            .padding(-OUTLINE_ROOM)
+            .width(frame.width)
+            .height(frame.height)
+            .into()
     }
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {

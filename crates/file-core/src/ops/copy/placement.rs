@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use tokio::fs;
 
 use crate::ops::transfer_strategy::{
-    copy_regular_file_payload, RegularFilePayloadCopy, TransferStrategyEngine,
+    copy_regular_file_payload, remove_unfinished_target, RegularFilePayloadCopy,
+    TransferStrategyEngine,
 };
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
@@ -635,15 +636,15 @@ pub(super) async fn rename_without_replacing(
     .unwrap_or_else(|error| Err(NoReplaceRenameError::Failed(io::Error::other(error))))
 }
 
-/// 这次自己建的 `.part` 没换成正式名就失败、取消了：删掉，不留着占盘。删不掉时报原来的错：用户要知道的是
-/// 复制为什么没成，留下的那个显示隐藏文件时看得见。
+/// 这次自己建的 `.part` 没换成正式名就失败、取消了：删掉，不留着占盘。返回原来的错：用户要知道的是复制为什么
+/// 没成；删不掉时另记警告。
 async fn discarding_part_on_failure<T>(
     part: &Path,
     step: impl std::future::Future<Output = Result<T, FileError>>,
 ) -> Result<T, FileError> {
     let result = step.await;
     if result.is_err() {
-        let _ = fs::remove_file(part).await;
+        remove_unfinished_target(part).await;
     }
     result
 }

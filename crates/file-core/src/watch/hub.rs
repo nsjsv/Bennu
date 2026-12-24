@@ -128,10 +128,30 @@ impl Drop for Registration {
             }
             unheard
         };
-        if unheard {
-            // 目录已经删了、改名了时 inotify 自己撤了监听，这里报找不到，不用管。
-            let _ = watcher.unwatch(&self.watched);
+        if !unheard {
+            return;
         }
+        match watcher.unwatch(&self.watched) {
+            Ok(()) => {}
+            // 目录删了 notify 自己撤了（找不到）；挪走、卸载了内核撤了（EINVAL）。都已经不在听了。
+            Err(error) if is_already_unwatched(&error) => {}
+            // 丢弃时没有调用方可报：记下来，这个监听一直占着 inotify 的名额。
+            Err(error) => tracing::warn!(
+                target: "file_core::watch",
+                event = "directory_watch_not_removed",
+                path = %self.watched.display(),
+                %error,
+                "directory watch could not be removed after its last listener left"
+            ),
+        }
+    }
+}
+
+fn is_already_unwatched(error: &notify::Error) -> bool {
+    match &error.kind {
+        notify::ErrorKind::WatchNotFound => true,
+        notify::ErrorKind::Io(io) => io.raw_os_error() == Some(libc::EINVAL),
+        _ => false,
     }
 }
 

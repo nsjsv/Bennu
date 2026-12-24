@@ -66,11 +66,26 @@ pub async fn copy_regular_file_payload(
     )
     .await;
     if copied.is_err() {
-        // 目标是上面刚新建的，没写完就失败、取消了是自己的半成品，删掉不占盘（2026-12-19 用户定）。删不掉时
-        // 报原来的错：用户要知道的是复制为什么没成，留下的那个显示隐藏文件时看得见。
-        let _ = tokio::fs::remove_file(target).await;
+        // 目标是上面刚新建的，没写完就失败、取消了是自己的半成品，删掉不占盘（2026-12-19 用户定）。
+        remove_unfinished_target(target).await;
     }
     copied
+}
+
+/// 删掉没做完的目标。调用方返回的是复制为什么没成；删不掉是善后没做成，返回值装不下两个错，记警告
+/// （同 `trash_info_not_removed`）。已经没了（外层也删一遍）不算错。
+pub(crate) async fn remove_unfinished_target(target: &Path) {
+    match tokio::fs::remove_file(target).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(
+            target: "file_core::copy",
+            event = "unfinished_target_not_removed",
+            path = %target.display(),
+            %error,
+            "unfinished copy target could not be removed after the copy failed"
+        ),
+    }
 }
 
 /// 刚打开的源和刚新建的目标。

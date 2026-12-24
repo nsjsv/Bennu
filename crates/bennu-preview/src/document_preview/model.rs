@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bennu_localization::tr;
-use bennu_ui_types::image;
 use tokio_util::sync::CancellationToken;
 
 use super::resources::{
@@ -12,6 +11,7 @@ use super::resources::{
 };
 use super::text_layer::DocumentText;
 use super::DocumentPreviewWorkspace;
+use crate::picture::Picture;
 use crate::text_document::SearchDirection;
 
 pub(crate) const MAX_DOCUMENT_PAGES: usize = 10_000;
@@ -142,7 +142,7 @@ pub struct DocumentPageRenderRequest {
 #[derive(Debug, Clone)]
 pub struct DocumentPageRenderResult {
     pub key: DocumentPageRequestKey,
-    pub handle: image::Handle,
+    pub handle: Picture,
     pub width: u32,
     pub height: u32,
     pub rgba_bytes: u64,
@@ -247,7 +247,7 @@ pub(crate) struct DocumentPageLayout {
 }
 
 pub enum DocumentPageView<'a> {
-    Ready(&'a image::Handle),
+    Ready(&'a Picture),
     Error(&'a str),
     Loading,
     Deferred,
@@ -286,7 +286,7 @@ pub struct PagedDocumentPreview {
     in_flight: BTreeSet<usize>,
     ready: ReadyDocumentPageCache,
     /// 缩放/改窗口换了渲染宽度后，上一档渲染好的页先拉伸着顶上，新的到了再换，不闪「正在渲染」。
-    previous_renders: BTreeMap<usize, image::Handle>,
+    previous_renders: BTreeMap<usize, Picture>,
     failures: BTreeMap<usize, String>,
 }
 

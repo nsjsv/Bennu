@@ -278,7 +278,10 @@ impl FileBrowser {
                 self.open_settled_column(pane_id, directory)
             }
             Message::BlankDoubleClicked(pane_id) => self.run_blank_double_click(pane_id),
-            Message::GridShown(pane_id, items) => self.show_grid_items(pane_id, items),
+            Message::GridShown(pane_id, items, motion) => {
+                self.note_pane_scroll_motion(pane_id, motion);
+                self.show_grid_items(pane_id, items)
+            }
             Message::ListSortColumnChosen(pane_id, column) => {
                 self.activate_pane(pane_id);
                 self.select_list_sort_column(pane_id, column)

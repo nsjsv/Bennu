@@ -33,7 +33,7 @@ pub(super) fn picker_window(
     // 横着滚的内容能从悬浮的侧栏底下滑过去多宽：一直到窗口的边。
     let under = session.sidebar_width() + 2.0 * rail_margin(style);
     // 「从手机接收」盖住文件区，收完淡掉。
-    let phone = super::phone_receive::panel(shell, portal, session);
+    let phone = super::phone_receive::panel(portal, session);
     let receiving = phone.is_some();
     let area = phone.unwrap_or_else(|| files::files(portal, session, under));
     let sheet = column![

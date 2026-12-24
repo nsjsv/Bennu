@@ -742,7 +742,6 @@ name = "bennu-ui-types"
 version = "0.6.2-rc.6"
 dependencies = [
  "bitflags 2.11.1",
- "bytes",
  "futures",
  "smol_str",
 ]

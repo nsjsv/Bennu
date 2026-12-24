@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bennu_ui_types::image;
+use crate::picture::Picture;
 use file_core::{ExternalTool, FileKind};
 
 use crate::animated_image_preview::AnimatedImagePreview;
@@ -104,7 +104,7 @@ pub enum PreviewContent {
         // 装箱：标签、技术参数让它比其余内容大好几倍，整个枚举不该跟着变大。
         details: Box<AudioPreviewDetails>,
         /// 打开后在后台取；没有封面就一直是 None。
-        cover: Option<image::Handle>,
+        cover: Option<Picture>,
         /// 同上，没有歌词就一直是 None。
         lyrics: Option<Arc<AudioLyrics>>,
     },
@@ -138,15 +138,15 @@ pub struct FileFacts {
 pub enum ImagePreviewContent {
     Thumbnail {
         path: PathBuf,
-        handle: image::Handle,
+        handle: Picture,
         width: u32,
         height: u32,
         max_edge: u32,
     },
     OriginalRaster {
         path: PathBuf,
-        raster_handle: image::Handle,
-        placeholder_handle: image::Handle,
+        raster_handle: Picture,
+        placeholder_handle: Picture,
         /// 转正后的原图大小。
         width: u32,
         height: u32,
@@ -158,7 +158,7 @@ pub enum ImagePreviewContent {
     /// 部分另渲染（`ImageView::zoom_detail`）。
     OriginalSvg {
         path: PathBuf,
-        base_handle: image::Handle,
+        base_handle: Picture,
         base_pixel_width: u32,
         info: sandboxed_decoding::protocol::SvgInfo,
         session: crate::original_image_preview::SharedSvgSession,
@@ -318,7 +318,7 @@ pub struct AudioAnalysis {
     pub len: u64,
     pub view: AudioTimelineView,
     pub waveform: AudioAnalysisState<Arc<AudioWaveform>>,
-    pub spectrogram: AudioAnalysisState<image::Handle>,
+    pub spectrogram: AudioAnalysisState<Picture>,
     cancel: AnalysisCancel,
 }
 
@@ -360,7 +360,7 @@ struct CachedAudioAnalysis {
     path: PathBuf,
     len: u64,
     waveform: Option<Arc<AudioWaveform>>,
-    spectrogram: Option<image::Handle>,
+    spectrogram: Option<Picture>,
 }
 
 const AUDIO_ANALYSIS_CACHE_SONGS: usize = 3;
@@ -370,7 +370,7 @@ impl AudioAnalysisCache {
         self.find(path, len)?.waveform.clone()
     }
 
-    pub(crate) fn spectrogram(&self, path: &Path, len: u64) -> Option<image::Handle> {
+    pub(crate) fn spectrogram(&self, path: &Path, len: u64) -> Option<Picture> {
         self.find(path, len)?.spectrogram.clone()
     }
 
@@ -378,7 +378,7 @@ impl AudioAnalysisCache {
         self.entry(path, len).waveform = Some(waveform);
     }
 
-    pub(crate) fn store_spectrogram(&mut self, path: &Path, len: u64, spectrogram: image::Handle) {
+    pub(crate) fn store_spectrogram(&mut self, path: &Path, len: u64, spectrogram: Picture) {
         self.entry(path, len).spectrogram = Some(spectrogram);
     }
 

@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use bennu_ui_types::image;
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
 use bennu_ui_types::mouse;
@@ -52,8 +51,8 @@ pub(super) fn size_measured(browser: &FileBrowser, size: u64) -> Message {
 
 fn raster_result() -> bennu_preview::original_image_preview::OriginalImagePreview {
     bennu_preview::original_image_preview::OriginalImagePreview::Raster {
-        raster_handle: image::Handle::from_rgba(4, 3, vec![0; 48]),
-        placeholder_handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+        raster_handle: bennu_preview::picture::Picture::from_rgba(4, 3, vec![0; 48]),
+        placeholder_handle: bennu_preview::picture::Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
         width: 4,
         height: 3,
         pixel_width: 4,
@@ -61,7 +60,7 @@ fn raster_result() -> bennu_preview::original_image_preview::OriginalImagePrevie
     }
 }
 
-fn thumbnail_content(path: PathBuf, handle: image::Handle) -> PreviewContent {
+fn thumbnail_content(path: PathBuf, handle: bennu_preview::picture::Picture) -> PreviewContent {
     PreviewContent::Image(ImagePreviewContent::Thumbnail {
         path,
         handle,
@@ -101,8 +100,8 @@ fn original_result_replaces_loading_preview_with_raster_content() {
 fn original_result_replaces_thumbnail_placeholder() {
     let path = PathBuf::from("/workspace/photo.png");
     let mut browser = browser_with_image(&path);
-    let thumbnail_handle = image::Handle::from_rgba(1, 1, vec![1, 2, 3, 255]);
-    let thumbnail_id = thumbnail_handle.id();
+    let thumbnail_handle = bennu_preview::picture::Picture::from_rgba(1, 1, vec![1, 2, 3, 255]);
+    let thumbnail = thumbnail_handle.clone();
     browser.preview_engine.preview = Some(PreviewState::Ready(thumbnail_content(
         path.clone(),
         thumbnail_handle,
@@ -123,7 +122,7 @@ fn original_result_replaces_thumbnail_placeholder() {
                 placeholder_handle,
                 ..
             }
-        ))) if placeholder_handle.id() == thumbnail_id
+        ))) if *placeholder_handle == thumbnail
     ));
     assert_eq!(browser.preview_engine.preview_window, Some(preview_window));
     // 窗口已开，不再开窗；只有把键盘交给图片（缩放键）的那一下。
@@ -188,8 +187,12 @@ fn original_result_cannot_replace_existing_original_content() {
     browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: path.clone(),
-            raster_handle: image::Handle::from_rgba(2, 2, vec![255; 16]),
-            placeholder_handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            raster_handle: bennu_preview::picture::Picture::from_rgba(2, 2, vec![255; 16]),
+            placeholder_handle: bennu_preview::picture::Picture::from_rgba(
+                1,
+                1,
+                vec![0, 0, 0, 255],
+            ),
             width: 2,
             height: 2,
             pixel_width: 2,
@@ -221,8 +224,12 @@ fn clear_preview_drops_original_image_state() {
     browser.preview_engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: path.clone(),
-            raster_handle: image::Handle::from_rgba(16, 16, vec![7; 1024]),
-            placeholder_handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            raster_handle: bennu_preview::picture::Picture::from_rgba(16, 16, vec![7; 1024]),
+            placeholder_handle: bennu_preview::picture::Picture::from_rgba(
+                1,
+                1,
+                vec![0, 0, 0, 255],
+            ),
             width: 16,
             height: 16,
             pixel_width: 16,
@@ -501,7 +508,7 @@ fn zoom_and_reset_update_the_viewport_for_ready_image_previews() {
     let mut browser = browser_with_image(&path);
     browser.preview_engine.preview = Some(PreviewState::Ready(thumbnail_content(
         path,
-        image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+        bennu_preview::picture::Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
     )));
 
     drop(
@@ -542,7 +549,7 @@ fn the_side_panel_pans_within_its_own_size_while_the_window_holds_the_session() 
     };
     browser.preview_engine.preview = Some(PreviewState::Ready(thumbnail_content(
         path,
-        image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+        bennu_preview::picture::Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
     )));
     let panel = |message| {
         Message::Preview(PreviewMessage::PreviewImageViewport(

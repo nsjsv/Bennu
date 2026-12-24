@@ -103,7 +103,7 @@ fn content_still_loading_is_reloaded_instead() {
     placeholder.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::Thumbnail {
             path,
-            handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0; 4]),
+            handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
             width: 1,
             height: 1,
             max_edge: 256,
@@ -177,8 +177,8 @@ fn each_surface_keeps_its_own_zoom_across_the_handoff() {
     engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: PathBuf::from("/photos/lake.jpg"),
-            raster_handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0; 4]),
-            placeholder_handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0; 4]),
+            raster_handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
+            placeholder_handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
             width: 4000,
             height: 3000,
             pixel_width: 2560,

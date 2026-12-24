@@ -109,8 +109,6 @@ pub(crate) fn run(
         rename_focus: None,
         filter_panel: None,
         thumbnails: RefCell::default(),
-        preview_pictures: preview_pictures::PreviewPictures::default(),
-        application_icons: open_with::ApplicationIcons::default(),
         preview_window: preview_window::PreviewWindowShell::default(),
         screen: None,
         last_error: RefCell::default(),
@@ -150,9 +148,7 @@ pub(crate) struct MainShell {
     /// 解好的缩略图：画界面时（只借用）发现缺了才去解，所以在 `RefCell` 里。
     thumbnails: RefCell<bennu_tondo::thumbnails::Thumbnails>,
     /// 预览里正在看的图换成的 Tondo 的图。
-    preview_pictures: preview_pictures::PreviewPictures,
     /// 打开方式里的程序图标换成的 Tondo 的图。
-    application_icons: open_with::ApplicationIcons,
     /// 空格开的预览窗口：要它改成多大、窗口管理器给的状态。
     preview_window: preview_window::PreviewWindowShell,
     /// 主窗口所在的屏幕（平台说过以后才有）：预览按它定窗口多大、原图解多大。
@@ -356,8 +352,10 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
         self.pictures.symbol(symbol)
     }
 
-    fn picture(&self, handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
-        self.preview_picture(handle)
+    fn thumbnail(&self, handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
+        let placeholder = self.picture(handle);
+        self.thumbnails.borrow_mut().let_go(handle);
+        placeholder
     }
 
     fn text_view(&self) -> bennu_preview::text_view::TextViewSettings {

@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::task::Task;
-use bennu_ui_types::image;
 use sandboxed_decoding::protocol::PixelSize;
 use sandboxed_decoding::{DecoderPool, TiledImage};
 use tokio_util::sync::CancellationToken;
 
 use crate::original_image_preview::ORIGINAL_IMAGE_DECODE_SEMAPHORE;
+use crate::picture::Picture;
 use crate::preview_message::PreviewMessage;
 use crate::zoom_tiles::{SharedTiledImage, TileKey, TileView, ZoomTiles, ZoomTilesMessage};
 
@@ -168,13 +168,13 @@ fn build_command(
 async fn read_tiles(
     image: SharedTiledImage,
     keys: Vec<TileKey>,
-) -> Vec<(TileKey, Option<image::Handle>)> {
+) -> Vec<(TileKey, Option<Picture>)> {
     let fallback = keys.iter().map(|key| (*key, None)).collect();
     tokio::task::spawn_blocking(move || {
         keys.into_iter()
             .map(|key| {
                 let handle = match image.0.tile(key.level, key.column, key.row) {
-                    Ok(tile) => Some(image::Handle::from_rgba(
+                    Ok(tile) => Some(Picture::from_rgba(
                         tile.width(),
                         tile.height(),
                         tile.into_raw(),

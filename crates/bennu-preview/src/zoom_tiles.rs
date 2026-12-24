@@ -8,7 +8,7 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use bennu_ui_types::image::{self};
+use crate::picture::Picture;
 use bennu_ui_types::{Point, Size};
 use sandboxed_decoding::protocol::SvgView;
 use sandboxed_decoding::tile_layout::TILE_SIZE;
@@ -29,7 +29,7 @@ pub(crate) enum ZoomDetail<'a> {
 pub struct SvgDetail {
     /// 渲染的是哪一块（SVG 坐标）。
     pub(crate) region: SvgView,
-    pub(crate) handle: image::Handle,
+    pub(crate) handle: Picture,
     /// 每个 SVG 单位渲染了多少像素。
     pub(crate) density: f32,
 }
@@ -69,7 +69,7 @@ pub enum ZoomTilesMessage {
     /// 读回来的块；读坏的是 `None`（记过日志，不再等它）。
     Loaded {
         generation: u64,
-        tiles: Vec<(TileKey, Option<image::Handle>)>,
+        tiles: Vec<(TileKey, Option<Picture>)>,
     },
     /// SVG 看得见那块渲染好了。
     SvgRendered {
@@ -83,7 +83,7 @@ pub enum ZoomTilesMessage {
 pub(crate) struct ZoomTiles {
     pub(crate) image: SharedTiledImage,
     levels: TileLevels,
-    pub(crate) loaded: HashMap<TileKey, image::Handle>,
+    pub(crate) loaded: HashMap<TileKey, Picture>,
     pub(crate) in_flight: HashSet<TileKey>,
 }
 
@@ -125,7 +125,7 @@ impl ZoomTiles {
 impl ZoomTiles {
     /// 读进来的块，按行、列排好，各占整张图的哪一部分（左、上、右、下，0 到 1）：Tondo 的面板把它们盖在放大的
     /// 图上。
-    pub(crate) fn pieces(&self) -> Vec<(&image::Handle, [f32; 4])> {
+    pub(crate) fn pieces(&self) -> Vec<(&Picture, [f32; 4])> {
         let mut keys: Vec<&TileKey> = self.loaded.keys().collect();
         keys.sort_by_key(|key| (key.level, key.row, key.column));
         keys.into_iter()
@@ -156,7 +156,7 @@ impl SvgDetail {
         ]
     }
 
-    pub(crate) fn handle(&self) -> &image::Handle {
+    pub(crate) fn handle(&self) -> &Picture {
         &self.handle
     }
 }

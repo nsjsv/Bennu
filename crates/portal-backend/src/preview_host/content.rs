@@ -17,6 +17,7 @@ use bennu_preview::engine::{
 };
 use bennu_preview::original_image_preview::PreviewThumbnailStore;
 use bennu_preview::original_image_preview::{ImageProbe, ImageProbeError};
+use bennu_preview::picture::Picture;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use bennu_preview::preview_message::PreviewMessage;
 use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
@@ -218,8 +219,7 @@ impl PreviewHost {
         let preview_edge =
             preview_thumbnail_edge_for_size(image_preview_size_from_dimensions(width, height));
         let original_command =
-            |placeholder: Option<bennu_ui_types::image::Handle>,
-             thumbnail: Option<PreviewThumbnailStore>| {
+            |placeholder: Option<Picture>, thumbnail: Option<PreviewThumbnailStore>| {
                 Task::preview(original_image_preview_command(
                     path.clone(),
                     generation,
@@ -259,7 +259,7 @@ impl PreviewHost {
             daemon
                 .preview
                 .set_thumbnail_display(path.clone(), &ready, ready_edge);
-            let placeholder = Some(ready.image_handle());
+            let placeholder = Some(Picture::Thumbnail(ready.image_handle()));
             if preview_edge > ready_edge.saturating_add(PREVIEW_RESIZE_EXTRA_PIXELS) {
                 // 已有缩略图明显小于预览档位：缓存里有预览档位的就拿来升级展示。
                 session.enqueue_preview_thumbnail_request(request);
@@ -476,7 +476,7 @@ impl PreviewHost {
         self.engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
             ImagePreviewContent::Thumbnail {
                 path,
-                handle: ready.image_handle(),
+                handle: Picture::Thumbnail(ready.image_handle()),
                 width: ready.width,
                 height: ready.height,
                 max_edge,

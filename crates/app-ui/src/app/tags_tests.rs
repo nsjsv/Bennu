@@ -455,7 +455,7 @@ async fn tags_are_read_once_the_view_stops_scrolling() {
         pane,
         0.0,
         bennu_ui_types::Rectangle::with_size(bennu_ui_types::Size::new(800.0, 600.0)),
-        bennu_theme::scroll_report::ScrollMotion::Moving,
+        tondo_ui::ScrollMotion::Moving,
     ));
     drive(&mut browser, moving).await;
     let load = browser.navigate_to(root.clone(), crate::model::NavigationMode::RecordHistory);
@@ -474,7 +474,7 @@ async fn tags_are_read_once_the_view_stops_scrolling() {
         pane,
         0.0,
         bennu_ui_types::Rectangle::with_size(bennu_ui_types::Size::new(800.0, 600.0)),
-        bennu_theme::scroll_report::ScrollMotion::Resting,
+        tondo_ui::ScrollMotion::Resting,
     ));
     drive(&mut browser, resting).await;
 

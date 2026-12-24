@@ -8,14 +8,13 @@ use std::time::Duration;
 
 use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::scroll_report::ScrollMotion;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, layers, list, menu_item,
     progress_ring, row, see_through, space, swap, text, text_input, unfold, Align, Column, Corner,
-    DropArea, Element, List, MenuItem, Selection, SortOrder, TextSize, Tone,
+    DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::entry_items::{of_entries, pane_shown};
@@ -417,8 +416,8 @@ pub(super) fn dropped_into(
 fn items_shown(
     items: Rc<ListRowLayout>,
     pane: BrowserPaneId,
-) -> impl Fn(&mut MainShell, Range<usize>) {
-    move |shell: &mut MainShell, shown: Range<usize>| {
+) -> impl Fn(&mut MainShell, Range<usize>, ScrollMotion) {
+    move |shell: &mut MainShell, shown: Range<usize>, motion| {
         let (top, height) = items.items_span(shown);
         let viewport = bennu_ui_types::Rectangle {
             x: 0.0,
@@ -430,7 +429,7 @@ fn items_shown(
             pane,
             LIST_HEADER_HEIGHT + top,
             viewport,
-            ScrollMotion::Resting,
+            motion,
         ));
     }
 }

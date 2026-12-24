@@ -22,10 +22,7 @@ pub(crate) enum OpenWithMessage {
     ),
     ShowAllRequested,
     OthersLoaded(OpenWithRequestId, Result<Vec<Application>, String>),
-    IconsLoaded(
-        OpenWithRequestId,
-        Vec<(String, bennu_ui_types::image::Handle)>,
-    ),
+    IconsLoaded(OpenWithRequestId, Vec<(String, tondo::Image)>),
     QueryChanged(String),
     /// 输入框里按回车。
     QuerySubmitted,

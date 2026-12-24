@@ -37,7 +37,7 @@ fn preview_with_pages(pages: Vec<DocumentPageSize>) -> PagedDocumentPreview {
 fn ready_result(request: &DocumentPageRenderRequest, rgba_bytes: u64) -> DocumentPageRenderOutcome {
     DocumentPageRenderOutcome::Ready(DocumentPageRenderResult {
         key: request.key.clone(),
-        handle: image::Handle::from_bytes(vec![1, 2, 3]),
+        handle: Picture::from_rgba(1, 1, vec![0; 4]),
         width: request.plan.width,
         height: request.plan.height,
         rgba_bytes,
@@ -125,7 +125,7 @@ fn ready_cache_enforces_page_and_rgba_limits_with_historical_lru() {
         cache.insert(
             page_index,
             ReadyDocumentPage {
-                handle: image::Handle::from_bytes(vec![page_index as u8]),
+                handle: Picture::from_rgba(1, 1, vec![page_index as u8; 4]),
                 rgba_bytes: 8 * 1024 * 1024,
             },
         );
@@ -139,7 +139,7 @@ fn ready_cache_enforces_page_and_rgba_limits_with_historical_lru() {
     cache.insert(
         7,
         ReadyDocumentPage {
-            handle: image::Handle::from_bytes(vec![7]),
+            handle: Picture::from_rgba(1, 1, vec![7; 4]),
             rgba_bytes: 32 * 1024 * 1024,
         },
     );

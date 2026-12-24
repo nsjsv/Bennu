@@ -2,6 +2,7 @@
 //! 分布在各子模块，本文件只定义消息形状。
 
 use bennu_theme::address_bar::AddressSuggestionRequest;
+use tondo_ui::ScrollMotion;
 
 use super::thumbnails::{CachedThumbnail, ThumbnailLoadFailed, ThumbnailRequest};
 use super::{
@@ -179,10 +180,11 @@ pub(crate) enum SessionMessage {
         id: String,
         value: String,
     },
-    /// Tondo 版的列表、大图（`lane` 为 `None`）或第几栏这会儿生成了哪几项：照它排缩略图、读扩展属性。
+    /// Tondo 版的列表、大图（`lane` 为 `None`）或第几栏这会儿生成了哪几项：照它排缩略图、读扩展属性，滚着时先不做。
     EntriesShown {
         lane: Option<usize>,
         shown: std::ops::Range<usize>,
+        motion: ScrollMotion,
     },
     /// 这些条目的扩展属性读完了（读到了标签、文件夹样式或封面才发）。
     EntryAttributesRead {

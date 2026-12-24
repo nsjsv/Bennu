@@ -135,12 +135,13 @@ fn lane_view(portal: window::Id, session: &PickerSession, lane: usize) -> Elemen
             SessionMessage::ColumnEntryDoubleClicked { lane, path },
         );
     })
-    .on_shown(move |shell: &mut PortalShell, shown| {
+    .on_shown(move |shell: &mut PortalShell, shown, motion| {
         shell.session_message(
             portal,
             SessionMessage::EntriesShown {
                 lane: Some(lane),
                 shown,
+                motion,
             },
         );
     });

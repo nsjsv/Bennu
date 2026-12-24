@@ -138,22 +138,12 @@ pub struct CachedThumbnail {
 }
 
 impl CachedThumbnail {
-    /// 显示用的图片句柄。缩略图文件按源文件地址命名，源文件换了内容就原地重写；渲染器按句柄编号
-    /// 留着解码好的像素，`Handle::from_path` 的编号只由路径算，换了内容也照画旧的。这里的编号由
-    /// 路径和这一版源文件一起算：同一版（界面先用空的、再用补全的大小和修改时间来要）不重复解码，
-    /// 换了一版就重读文件。
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "只借它算编号；画的是自己写的缩略图缓存（可信，见解码沙箱规范）"
-    )]
+    /// 显示用的图片句柄。缩略图文件按源文件地址命名，源文件换了内容就原地重写，界面却按编号留着解好的像素：编号由路径和
+    /// 这一版源文件一起算。同一版（界面先用空的、再用补全的大小和修改时间来要）不重复解码，换了一版就重读文件。
     pub fn image_handle(&self) -> Handle {
-        let mut identity = self.output.clone().into_os_string();
-        identity.push(format!(
-            "\0{:?}\0{}",
-            self.source_version.modified, self.source_version.len
-        ));
-        // 只借它由路径算编号的办法，算的是上面这串；读图仍读缩略图文件。
-        Handle::Path(Handle::from_path(identity).id(), self.output.clone())
+        let version = &self.source_version;
+        let identity = (&self.output, version.modified, version.len);
+        Handle::new(identity, self.output.clone())
     }
 }
 

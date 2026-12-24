@@ -40,9 +40,13 @@ pub struct ImageWatch(Weak<Pixels>);
 impl ImageWatch {
     /// `image` 还是盯着的那一份像素（盯着的没了的话不是）。
     pub fn sees(&self, image: &Image) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|pixels| Arc::ptr_eq(&pixels, &image.pixels))
+        self.image()
+            .is_some_and(|watched| Arc::ptr_eq(&watched.pixels, &image.pixels))
+    }
+
+    /// 盯着的那张，还有人拿着的话。
+    pub fn image(&self) -> Option<Image> {
+        self.0.upgrade().map(|pixels| Image { pixels })
     }
 
     /// 盯着的像素还在。
@@ -253,6 +257,8 @@ impl PartialEq for Image {
         Arc::ptr_eq(&self.pixels, &other.pixels)
     }
 }
+
+impl Eq for Image {}
 
 impl fmt::Debug for Image {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

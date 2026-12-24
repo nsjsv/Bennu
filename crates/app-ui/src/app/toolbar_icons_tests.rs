@@ -139,7 +139,7 @@ fn a_chosen_picture_replaces_the_icon_only_once_it_is_read() {
         browser.update(Message::Toolbar(ToolbarMessage::ChosenPictureRead {
             item: phone(),
             path: picture.clone(),
-            read: Ok(Handle::from_rgba(1, 1, vec![0, 0, 0, 255])),
+            read: Ok(Handle::new(0, "/nowhere/icon.png".into())),
         })),
     );
     assert_eq!(

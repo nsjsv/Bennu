@@ -1,9 +1,9 @@
 //! 图片和 SVG 图标：按显示的物理尺寸缩好存在控件里，尺寸、缩放变了才重缩。同一张图缩到同样
-//! 大小的结果所有控件共用（网格里几十格轮着用几张缩略图，只缩那几张）。
+//! 大小的结果同时显示着的控件共用（网格里几十格轮着用几张缩略图，只缩那几张）。
 
 use std::collections::HashMap;
 
-use tondo::{Image, Painter, Svg};
+use tondo::{Image, ImageWatch, Painter, Svg};
 
 use crate::theme::Corner;
 use crate::units::{Constraints, Extent, Frame, Length};
@@ -35,44 +35,84 @@ impl Source {
             Source::Svg(svg) => svg.size(),
         }
     }
-
-    fn at(&self, width: u32, height: u32) -> Image {
-        match self {
-            Source::Image(image) => image.scaled(width, height),
-            Source::Svg(svg) => svg.render(width, height),
-        }
-    }
-
-    /// 认图用的：同一份像素（或同一棵 SVG）。
-    fn identity(&self) -> usize {
-        match self {
-            Source::Image(image) => image.identity(),
-            Source::Svg(svg) => svg.identity(),
-        }
-    }
 }
 
-/// 缩好的图，所有控件共用。键里的地址只在原图还活着时有意义：值里留着原图，它就不会被释放、
-/// 地址也不会被别的图拿去。
+/// 缩好的图，所有控件共用。认图按地址：同一份像素、同一棵 SVG。
+///
+/// 图片只在还有控件显示着时算数，这里不留着：动图、换着看的照片每张都是新的，留着就越攒越多。图标就那么些、画一次又比缩一张图贵，
+/// 滚出去再滚回来还用得上，留着。
 #[derive(Default)]
 pub(crate) struct ScaledPictures {
-    shown: HashMap<(usize, u32, u32), (Source, Image)>,
+    images: HashMap<Key, ScaledImage>,
+    /// 图片满这么多张时扫掉没人显示的。
+    sweep_at: usize,
+    icons: HashMap<Key, (Svg, Image)>,
+    icon_bytes: usize,
 }
 
-/// 存的缩好的图超过这么多张就清空重来。
-const MAX_SCALED: usize = 512;
+/// 哪一份、多宽、多高（物理像素）。
+type Key = (usize, u32, u32);
+
+/// 盯着原图是因为地址只在它活着时才认得准：没了以后会被别的图拿去。
+struct ScaledImage {
+    source: ImageWatch,
+    scaled: ImageWatch,
+}
+
+impl ScaledImage {
+    fn of(&self, source: &Image) -> Option<Image> {
+        self.scaled.image().filter(|_| self.source.sees(source))
+    }
+
+    fn is_shown(&self) -> bool {
+        self.source.is_alive() && self.scaled.is_alive()
+    }
+}
+
+/// 留着的图标一共超过这么多就清空重来：一屏几十种图标、几种大小用不到一半。
+const MAX_ICON_BYTES: usize = 8 << 20;
+/// 图片至少满这么多张才扫一遍。
+const FEWEST_SWEPT: usize = 64;
 
 impl ScaledPictures {
     fn get(&mut self, source: &Source, width: u32, height: u32) -> Image {
-        let key = (source.identity(), width, height);
-        if self.shown.len() >= MAX_SCALED && !self.shown.contains_key(&key) {
-            self.shown.clear();
+        match source {
+            Source::Image(image) => self.image(image, width, height),
+            Source::Svg(svg) => self.icon(svg, width, height),
         }
-        let (_, image) = self
-            .shown
-            .entry(key)
-            .or_insert_with(|| (source.clone(), source.at(width, height)));
-        image.clone()
+    }
+
+    fn image(&mut self, source: &Image, width: u32, height: u32) -> Image {
+        let key = (source.identity(), width, height);
+        if let Some(shown) = self.images.get(&key).and_then(|entry| entry.of(source)) {
+            return shown;
+        }
+        if self.images.len() >= self.sweep_at.max(FEWEST_SWEPT) {
+            self.images.retain(|_, entry| entry.is_shown());
+            self.sweep_at = self.images.len() * 2;
+        }
+        let scaled = source.scaled(width, height);
+        let entry = ScaledImage {
+            source: source.watch(),
+            scaled: scaled.watch(),
+        };
+        self.images.insert(key, entry);
+        scaled
+    }
+
+    fn icon(&mut self, svg: &Svg, width: u32, height: u32) -> Image {
+        let key = (svg.identity(), width, height);
+        if let Some((_, image)) = self.icons.get(&key) {
+            return image.clone();
+        }
+        let image = svg.render(width, height);
+        self.icon_bytes += image.premultiplied_pixels().len();
+        if self.icon_bytes > MAX_ICON_BYTES {
+            self.icons.clear();
+            self.icon_bytes = image.premultiplied_pixels().len();
+        }
+        self.icons.insert(key, (svg.clone(), image.clone()));
+        image
     }
 }
 
@@ -204,3 +244,56 @@ impl<S: 'static> Widget<S> for Picture {
 }
 
 crate::into_element!(Picture);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo() -> Image {
+        Image::from_rgba(64, 64, vec![200; 64 * 64 * 4]).expect("每像素四个字节")
+    }
+
+    /// 动图一帧接一帧、照片一张接一张：换下来的原图和缩好的都放掉，不攒着。
+    #[test]
+    fn a_picture_no_longer_shown_is_let_go() {
+        let mut pictures = ScaledPictures::default();
+        let mut shown = None;
+        let mut gone = Vec::new();
+        for _ in 0..300 {
+            let photo = photo();
+            let scaled = pictures.get(&Source::Image(photo.clone()), 32, 32);
+            gone.extend([photo.watch(), scaled.watch()]);
+            shown = Some((photo, scaled));
+        }
+        drop(shown);
+        assert!(gone.iter().all(|watch| !watch.is_alive()));
+        assert!(pictures.images.len() <= FEWEST_SWEPT, "没了的也不占着表");
+    }
+
+    #[test]
+    fn a_picture_shown_in_many_places_is_scaled_once() {
+        let mut pictures = ScaledPictures::default();
+        let source = Source::Image(photo());
+        let first = pictures.get(&source, 32, 32);
+        let second = pictures.get(&source, 32, 32);
+        assert_eq!(first.identity(), second.identity());
+        assert_ne!(pictures.get(&source, 16, 16).identity(), first.identity());
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods, reason = "测试自己写的 SVG")]
+    fn icons_stay_until_they_take_too_much() {
+        let svg = Svg::parse(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>"#,
+        )
+        .expect("画得出");
+        let mut pictures = ScaledPictures::default();
+        let drawn = pictures.get(&Source::Svg(svg.clone()), 48, 48).identity();
+        let again = pictures.get(&Source::Svg(svg.clone()), 48, 48).identity();
+        assert_eq!(drawn, again);
+        for side in 500..600 {
+            pictures.get(&Source::Svg(svg.clone()), side, side);
+        }
+        assert!(pictures.icon_bytes <= MAX_ICON_BYTES);
+    }
+}

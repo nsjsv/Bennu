@@ -129,7 +129,7 @@ pub fn original_image_preview_command(
     path: PathBuf,
     generation: u64,
     bound: DecodeBound,
-    placeholder_handle: Option<bennu_ui_types::image::Handle>,
+    placeholder_handle: Option<crate::picture::Picture>,
     cancellation: CancellationToken,
     thumbnail: Option<PreviewThumbnailStore>,
 ) -> Task<PreviewMessage> {

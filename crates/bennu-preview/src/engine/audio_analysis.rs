@@ -7,10 +7,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::task::Task;
-use bennu_ui_types::image;
 
 use crate::audio_preview::AudioWaveform;
 use crate::commands::preview::{compute_audio_spectrogram_command, compute_audio_waveform_command};
+use crate::picture::Picture;
 use crate::preview::{
     AudioAnalysis, AudioAnalysisState, AudioTimelineView, PreviewContent, PreviewState,
 };
@@ -103,7 +103,7 @@ impl super::PreviewEngine {
     pub(super) fn accept_audio_spectrogram(
         &mut self,
         path: &Path,
-        outcome: Result<image::Handle, String>,
+        outcome: Result<Picture, String>,
     ) -> Task<PreviewMessage> {
         let Some(analysis) = self
             .audio_analysis
@@ -163,7 +163,7 @@ mod tests {
         cache.store_spectrogram(
             Path::new("/m/1.flac"),
             10,
-            image::Handle::from_rgba(1, 1, vec![0; 4]),
+            Picture::from_rgba(1, 1, vec![0; 4]),
         );
         cache.store_waveform(Path::new("/m/9.flac"), 10, waveform(9));
         assert!(cache.waveform(Path::new("/m/1.flac"), 10).is_some());

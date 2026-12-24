@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bennu_localization::tr;
-use bennu_ui_types::image;
 
 use super::model::{DocumentPageRenderPlan, DocumentPageSize, DocumentScaleAxis};
+use crate::picture::Picture;
 
 pub(crate) const MAX_READY_DOCUMENT_PAGES: usize = 6;
 pub(crate) const MAX_READY_DOCUMENT_RGBA_BYTES: u64 = 64 * 1024 * 1024;
@@ -14,7 +14,7 @@ const RENDER_WIDTH_BUCKETS: [u32; 9] = [512, 768, 1024, 1280, 1600, 2048, 2560, 
 
 #[derive(Debug, Clone)]
 pub(super) struct ReadyDocumentPage {
-    pub(super) handle: image::Handle,
+    pub(super) handle: Picture,
     pub(super) rgba_bytes: u64,
 }
 

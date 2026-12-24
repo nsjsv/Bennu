@@ -22,6 +22,7 @@ use bennu_preview::engine::PendingPreviewThumbnailDisplay;
 use bennu_preview::original_image_preview::{
     ImageProbe, ImageProbeError, OriginalImagePreview, PreviewThumbnailStore,
 };
+use bennu_preview::picture::Picture;
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +35,7 @@ struct OriginalImagePreviewRequest {
     generation: u64,
     bound: sandboxed_decoding::protocol::DecodeBound,
     cancellation: CancellationToken,
-    placeholder_handle: Option<bennu_ui_types::image::Handle>,
+    placeholder_handle: Option<Picture>,
     /// 预览档位那一档缩略图由这次解码顺带存（缓存里没有时）。
     thumbnail: Option<PreviewThumbnailStore>,
 }
@@ -104,7 +105,7 @@ impl FileBrowser {
                 "preview opens with cached thumbnail"
             );
             let ready_max_edge = ready.max_edge;
-            original.placeholder_handle = Some(ready.handle.clone());
+            original.placeholder_handle = Some(Picture::Thumbnail(ready.handle.clone()));
             self.preview_engine.preview = Some(PreviewState::Ready(thumbnail_preview_content(
                 entry.path().to_path_buf(),
                 ready,
@@ -364,7 +365,7 @@ fn preview_thumbnail_edge_for_size(size: PreviewSize) -> u32 {
 fn thumbnail_preview_content(path: PathBuf, ready: ThumbnailHandleEntry) -> PreviewContent {
     PreviewContent::Image(ImagePreviewContent::Thumbnail {
         path,
-        handle: ready.handle,
+        handle: Picture::Thumbnail(ready.handle),
         width: ready.width,
         height: ready.height,
         max_edge: ready.max_edge,

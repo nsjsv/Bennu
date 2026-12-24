@@ -44,9 +44,6 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
         )),
         None => working(shell),
     };
-    if browser.open_with.is_none() {
-        shell.application_icons.forget();
-    }
     let Some((content, width, dismiss)) = asking else {
         return dialog(None).into();
     };

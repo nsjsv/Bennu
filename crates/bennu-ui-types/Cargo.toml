@@ -9,8 +9,6 @@ description = "状态机说话用的界面数据：坐标、大小、按键、�
 [dependencies]
 # 修饰键是一组位。
 bitflags = "2"
-# 图片的像素、文件字节：复制时只加引用计数。
-bytes = "1"
 # 后台流（`stream::channel`）。
 futures = "0.3"
 # 按出来的字：多数一两个字节，放得下就不分配。

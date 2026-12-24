@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::picture::Picture;
 use crate::task::Task;
-use bennu_ui_types::image;
 
 use crate::preview_message::PreviewMessage;
 use crate::video_preview::{
@@ -45,7 +45,7 @@ impl super::PreviewEngine {
         &mut self,
         path: &Path,
         index: u32,
-        picture: image::Handle,
+        picture: Picture,
     ) -> Task<PreviewMessage> {
         if let Some(storyboard) = self
             .video_preview

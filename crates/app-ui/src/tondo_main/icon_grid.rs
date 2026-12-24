@@ -60,9 +60,11 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
         icon_side * FOLDER_CORNER / 2.0,
         PADDING + icon_side * FOLDER_CORNER,
     )
-    .on_shown_runs(move |shell: &mut MainShell, shown: &[Range<usize>]| {
-        shell.dispatch(Message::GridShown(pane, shown.to_vec()));
-    });
+    .on_shown_runs(
+        move |shell: &mut MainShell, shown: &[Range<usize>], motion| {
+            shell.dispatch(Message::GridShown(pane, shown.to_vec(), motion));
+        },
+    );
     of_entries(grid, browser, pane, &items)
 }
 

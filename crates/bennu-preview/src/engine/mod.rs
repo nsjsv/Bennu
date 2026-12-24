@@ -63,6 +63,8 @@ pub struct PreviewEngine {
     pub(crate) image_info_visible: bool,
     /// 正在跑的通用加载（`load_preview`）：换内容、关预览时丢掉它就中止。
     preview_load: Option<tondo_ui::task::AbortOnDrop>,
+    /// 等着还空页的那一次（`return_freed_pages_once_settled`）。
+    page_return: Option<tokio::task::AbortHandle>,
     pub(crate) image_info: Option<std::sync::Arc<crate::preview::ImageInfo>>,
     /// 加载下一张图时垫着的上一张，连同它垫给的是哪个路径（只在加载那张时显示）。
     pub(crate) loading_backdrop: Option<(std::path::PathBuf, crate::preview::ImagePreviewContent)>,
@@ -158,6 +160,7 @@ impl PreviewEngine {
             display: None,
             image_info_visible: false,
             preview_load: None,
+            page_return: None,
             image_info: None,
             loading_backdrop: None,
             remote_preview_download_generation: 0,

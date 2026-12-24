@@ -4,7 +4,7 @@
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer};
 
 use super::harness::Harness;
-use crate::{list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
+use crate::{list, text, App, Element, ScrollMotion, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -511,19 +511,20 @@ fn neighbouring_selected_rows_join_into_one_block_and_a_moved_focus_gets_a_ring(
     assert_eq!(at(&harness, ROW * 5.5), plain, "边里面不填");
 }
 
-/// 看得见的条目换了就告诉应用（应用只为这几行读缩略图）：开头报一次，滚了再报，没动不报。
+/// 看得见的条目换了就告诉应用（应用只为这几行读缩略图）：开头报一次，没动不报；滚的一路上说在滚（应用先不解图），停稳了
+/// 说一声停了。
 #[test]
 fn the_list_tells_the_app_which_rows_it_shows() {
     #[derive(Default)]
     struct Shown {
-        reports: Vec<std::ops::Range<usize>>,
+        reports: Vec<(std::ops::Range<usize>, ScrollMotion)>,
     }
     impl App for Shown {
         fn view(&self, _window: WindowId) -> Element<Self> {
             list(10_000, ROW as f32, |_: &Shown, index| {
                 text(format!("文件 {index}")).into()
             })
-            .on_shown(|app: &mut Shown, rows| app.reports.push(rows))
+            .on_shown(|app: &mut Shown, rows, motion| app.reports.push((rows, motion)))
             .into()
         }
     }
@@ -537,8 +538,9 @@ fn the_list_tells_the_app_which_rows_it_shows() {
     wake(&mut harness);
     let first = harness.runtime.app().reports.clone();
     assert_eq!(first.len(), 1, "{first:?}");
-    assert_eq!(first[0].start, 0);
-    assert!(first[0].end * ROW as usize >= HEIGHT as usize, "{first:?}");
+    let (rows, motion) = first[0].clone();
+    assert_eq!((rows.start, motion), (0, ScrollMotion::Resting));
+    assert!(rows.end * ROW as usize >= HEIGHT as usize, "{first:?}");
     harness.frames(3);
     assert_eq!(harness.runtime.app().reports.len(), 1, "没动不报");
 
@@ -549,14 +551,12 @@ fn the_list_tells_the_app_which_rows_it_shows() {
         delta: tondo::ScrollDelta::Steps(10.0),
     });
     wake(&mut harness);
-    let last = harness
-        .runtime
-        .app()
-        .reports
-        .last()
-        .cloned()
-        .expect("滚了要报");
+    let reports = harness.runtime.app().reports[1..].to_vec();
+    let ((last, stopped), on_the_way) = reports.split_last().expect("滚了要报");
+    assert_eq!(*stopped, ScrollMotion::Resting, "停稳了报一次停了");
+    assert!(on_the_way.len() > 1, "{reports:?}");
+    let moving = |(_, motion): &(_, ScrollMotion)| *motion == ScrollMotion::Moving;
+    assert!(on_the_way.iter().all(moving), "{reports:?}");
     // 一格滚三行。
-    assert_eq!(last.start, 30, "{last:?}");
-    assert_eq!(last.len(), first[0].len());
+    assert_eq!(*last, 30..30 + rows.end);
 }

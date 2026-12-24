@@ -12,7 +12,7 @@ use tondo_ui::WindowState;
 
 use super::{window, PreviewWindowShell, PREVIEW_WINDOW};
 use crate::app::FileBrowser;
-use crate::tondo_main::{preview_pictures, MainShell, Pictures};
+use crate::tondo_main::{MainShell, Pictures};
 
 pub(in crate::tondo_main) fn shell() -> MainShell {
     shell_with(crate::config::default_user_config())
@@ -30,14 +30,12 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         boot: None,
         listening: HashMap::new(),
         pictures: Pictures::default(),
-        application_icons: crate::tondo_main::open_with::ApplicationIcons::default(),
         window_state: WindowState::default(),
         search_focused: false,
         search_requests: 0,
         rename_focus: None,
         filter_panel: None,
         thumbnails: RefCell::default(),
-        preview_pictures: preview_pictures::PreviewPictures::default(),
         preview_window: PreviewWindowShell::default(),
         screen: None,
         last_error: RefCell::default(),

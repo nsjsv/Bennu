@@ -1,11 +1,7 @@
 //! 打开方式：搜程序或者打一条命令，列出默认的、推荐的、相关的、别的程序，点一个就用它打开；打了命令时能选在终端里
 //! 跑，单选一个文件时能设成默认。
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-
 use bennu_theme::icons::IconSymbol;
-use bennu_ui_types::image::{Handle, Id};
 use desktop_linux::CommandHost;
 use tondo_ui::{
     button, checkbox, column, container, fill, gathering, icon, image, item, row, scroll, text,
@@ -27,37 +23,6 @@ const SYMBOL_ICON: f32 = 18.0;
 const LIST_HEIGHT: f32 = 280.0;
 const PATH_MAX_CHARS: usize = 62;
 const ERROR_MAX_CHARS: usize = 96;
-
-/// 程序图标换成的 Tondo 的图。图标是解码进程交回的 48 像素小图，换一次几微秒；框开着时打字每次都重新描述，
-/// 留着不用每回把几十上百个都换一遍。框关了就清掉。
-#[derive(Default)]
-pub(super) struct ApplicationIcons(RefCell<HashMap<Id, tondo::Image>>);
-
-impl ApplicationIcons {
-    fn image(&self, handle: &Handle) -> tondo::Image {
-        let Handle::Rgba {
-            id,
-            width,
-            height,
-            pixels,
-        } = handle
-        else {
-            unreachable!("程序图标都是解码进程交回的像素")
-        };
-        self.0
-            .borrow_mut()
-            .entry(*id)
-            .or_insert_with(|| {
-                tondo::Image::from_rgba(*width, *height, pixels.to_vec())
-                    .expect("解出来的像素是按宽高给的")
-            })
-            .clone()
-    }
-
-    pub(super) fn forget(&self) {
-        self.0.borrow_mut().clear();
-    }
-}
 
 pub(super) fn open_with<'a>(shell: &'a MainShell, state: &'a OpenWithState) -> Element<MainShell> {
     let paths = state.paths();
@@ -177,7 +142,7 @@ fn applications<'a>(shell: &'a MainShell, state: &'a OpenWithState) -> Element<M
                 .into(),
             OpenWithRow::Application(application) => {
                 let icon = match state.icon(&application.desktop_id) {
-                    Some(handle) => image(shell.application_icons.image(handle))
+                    Some(icon) => image(icon.clone())
                         .width(APPLICATION_ICON)
                         .height(APPLICATION_ICON)
                         .into(),

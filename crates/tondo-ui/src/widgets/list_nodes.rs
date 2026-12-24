@@ -207,7 +207,7 @@ impl<S: 'static> List<S> {
             .into_iter()
             .map(|(key, seat, _)| (key, seat))
             .collect();
-        if self.on_shown.is_some() && self.shown != range {
+        if self.on_shown.is_some() && self.items != range {
             // 下一帧推动画时要一个 Wake，在那里交给应用。
             cx.tree.start_animating(cx.node);
         }

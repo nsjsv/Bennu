@@ -13,8 +13,8 @@ use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo_ui::{
-    awaiting, column, container, context_menu, details, fill, grid, icon, row, swap, text, Align,
-    Branch, Column, Element, Fold, List, Selection, SortOrder, TextSize, Tone,
+    awaiting, column, container, details, fill, grid, icon, row, swap, text, Align, Branch, Column,
+    Element, Fold, List, ScrollMotion, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -406,9 +406,16 @@ fn grid_icon(
 }
 
 /// 列表或大图生成了哪几项：会话照它排缩略图、读扩展属性。
-fn shown(portal: window::Id) -> impl Fn(&mut PortalShell, std::ops::Range<usize>) + 'static {
-    move |shell: &mut PortalShell, shown| {
-        shell.session_message(portal, SessionMessage::EntriesShown { lane: None, shown });
+fn shown(
+    portal: window::Id,
+) -> impl Fn(&mut PortalShell, std::ops::Range<usize>, ScrollMotion) + 'static {
+    move |shell: &mut PortalShell, shown, motion| {
+        let shown = SessionMessage::EntriesShown {
+            lane: None,
+            shown,
+            motion,
+        };
+        shell.session_message(portal, shown);
     }
 }
 

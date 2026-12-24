@@ -78,7 +78,7 @@ impl super::PreviewEngine {
 mod tests {
     use std::path::PathBuf;
 
-    use bennu_ui_types::image;
+    use crate::picture::Picture;
 
     use crate::engine::test_support::test_engine;
     use crate::engine::PreviewLoadSurface;
@@ -87,7 +87,7 @@ mod tests {
     fn photo(path: &str) -> PreviewState {
         PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::Thumbnail {
             path: PathBuf::from(path),
-            handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+            handle: Picture::from_rgba(1, 1, vec![0; 4]),
             width: 1,
             height: 1,
             max_edge: 1,

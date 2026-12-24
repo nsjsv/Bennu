@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bennu_theme::scroll_report::ScrollMotion;
 use bennu_ui_types::image;
 use file_core::{DirectoryEntry, TransferConflictMetadata};
 use thumbnails::{CachedThumbnail, ThumbnailKey, ThumbnailRequest, ThumbnailSourceMetadata};
+use tondo_ui::ScrollMotion;
 
 use crate::model::LocationKey;
 

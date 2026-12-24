@@ -51,9 +51,14 @@ fn image_session(files: &[&str]) -> PickerSession {
 
 /// 列表说它生成了这几行（Tondo 的列表照看得见的多生成几行）。
 fn show_rows(session: &mut PickerSession, rows: std::ops::Range<usize>) {
+    report_rows(session, rows, ScrollMotion::Resting);
+}
+
+fn report_rows(session: &mut PickerSession, rows: std::ops::Range<usize>, motion: ScrollMotion) {
     session.update(SessionMessage::EntriesShown {
         lane: None,
         shown: rows,
+        motion,
     });
 }
 
@@ -112,6 +117,39 @@ fn drain_limits_concurrency_to_four_and_pumps_on_completion() {
     assert_eq!(session.thumbnails.in_flight.len(), 3);
     assert_eq!(session.drained_requests().len(), 1);
     assert_eq!(session.thumbnails.in_flight.len(), 4);
+}
+
+/// 滚着：排着的行内请求清掉、先不做，扩展属性也不读，预览要的照做；停下后按眼前的那几项重新排。
+#[test]
+fn rows_wait_while_scrolling_and_restart_from_what_is_visible() {
+    let files: Vec<String> = (0..40).map(|index| format!("img{index:02}.png")).collect();
+    let names: Vec<&str> = files.iter().map(String::as_str).collect();
+    let mut session = image_session(&names);
+    report_rows(&mut session, 30..34, ScrollMotion::Moving);
+    let preview = ThumbnailRequest::new(
+        "/pictures/img00.png",
+        thumbnails::ThumbnailSourceMetadata {
+            len: 1,
+            modified: None,
+        },
+        THUMBNAIL_MAX_EDGE,
+    );
+    assert!(session.enqueue_preview_thumbnail_request(preview.clone()));
+    let drained = session.drained_requests();
+    assert_eq!(
+        drained
+            .iter()
+            .map(|request| &request.source)
+            .collect::<Vec<_>>(),
+        [&preview.source]
+    );
+    assert!(session.take_attribute_reads().is_empty());
+
+    report_rows(&mut session, 34..38, ScrollMotion::Resting);
+    let sources = queued_sources(&session);
+    assert!(sources.iter().any(|source| source.ends_with("img34.png")));
+    assert!(!sources.iter().any(|source| source.ends_with("img30.png")));
+    assert!(!session.take_attribute_reads().is_empty());
 }
 
 #[test]
@@ -319,6 +357,7 @@ fn rows_the_list_says_it_shows_get_thumbnails_without_a_scroll_position() {
     session.update(SessionMessage::EntriesShown {
         lane: None,
         shown: 30..45,
+        motion: ScrollMotion::Resting,
     });
     let due: Vec<String> = session
         .drain_pending_thumbnail_requests()

@@ -2,13 +2,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_localization::tr;
-use bennu_ui_types::image;
 use futures::channel::mpsc::Sender as IcedSender;
 use futures::{SinkExt, Stream};
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
 use tondo_ui::Subscription;
 
+use crate::picture::Picture;
 use crate::preview_message::PreviewMessage;
 
 /// 和解码进程里的上限一样：这里先拦，给用户看原因。
@@ -20,7 +20,7 @@ pub struct AnimatedImageFrame {
     pub generation: u64,
     pub position: Duration,
     pub delay: Duration,
-    pub handle: image::Handle,
+    pub handle: Picture,
     pub width: u32,
     pub height: u32,
 }
@@ -28,8 +28,8 @@ pub struct AnimatedImageFrame {
 #[derive(Debug, Clone)]
 pub struct AnimatedImagePreview {
     path: PathBuf,
-    current_frame: image::Handle,
-    previous_frame: Option<image::Handle>,
+    current_frame: Picture,
+    previous_frame: Option<Picture>,
     generation: u64,
     position: Duration,
     stream_start_position: Duration,
@@ -91,11 +91,11 @@ impl AnimatedImagePreview {
         self.height
     }
 
-    pub(crate) fn current_frame_handle(&self) -> &image::Handle {
+    pub(crate) fn current_frame_handle(&self) -> &Picture {
         &self.current_frame
     }
 
-    pub(crate) fn previous_frame_handle(&self) -> Option<&image::Handle> {
+    pub(crate) fn previous_frame_handle(&self) -> Option<&Picture> {
         self.previous_frame.as_ref()
     }
 
@@ -206,7 +206,7 @@ impl AnimatedImageFrame {
             generation,
             position: frame.position,
             delay: frame.delay,
-            handle: image::Handle::from_rgba(width, height, frame.pixels.into_bytes()),
+            handle: Picture::from_rgba(width, height, frame.pixels.into_bytes()),
             width,
             height,
         }
@@ -343,7 +343,7 @@ mod tests {
             generation: 1,
             position: Duration::from_millis(40),
             delay: Duration::from_millis(30),
-            handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         };
@@ -361,7 +361,7 @@ mod tests {
             generation: 1,
             position: Duration::ZERO,
             delay: Duration::from_millis(20),
-            handle: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            handle: Picture::from_rgba(1, 1, vec![0, 0, 0, 255]),
             width: 1,
             height: 1,
         };

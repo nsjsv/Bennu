@@ -86,6 +86,8 @@ pub(crate) struct Scroller {
     gutter: Rect,
     /// 上次排版用的偏移（物理像素，取整）和滑块的样子（悬停、按住，按 [`quantize`]）：动画只在它们变了时才要重排。
     placed: (i64, i32, i32),
+    /// 人挪的（滚轮、触控板、拖滑块、按键、拖到边上自动滚），不是直接设到哪（[`Self::hold`]）；看过就清掉。
+    moved: bool,
 }
 
 impl Scroller {
@@ -104,11 +106,23 @@ impl Scroller {
             scale: 1.0,
             gutter: Rect::default(),
             placed: (0, 0, 0),
+            moved: false,
         }
     }
 
     pub(crate) fn scale(&self) -> f32 {
         self.scale
+    }
+
+    /// 上次问以后人挪过没有。
+    pub(crate) fn take_moved(&mut self) -> bool {
+        std::mem::take(&mut self.moved)
+    }
+
+    /// 人挪到了 `offset`。
+    fn move_to(&mut self, offset: f64) {
+        self.moved |= offset != self.offset.value();
+        self.offset.jump_to(offset);
     }
 
     fn look(&self) -> (i64, i32, i32) {
@@ -283,8 +297,7 @@ impl Scroller {
     /// 拉框拉到边上时自动滚：直接挪 `distance`（逻辑像素），夹在内容范围里。
     pub(crate) fn shift(&mut self, distance: f64) {
         self.inertia = None;
-        let next = (self.offset.value() + distance).clamp(0.0, self.max_offset);
-        self.offset.jump_to(next);
+        self.move_to((self.offset.value() + distance).clamp(0.0, self.max_offset));
     }
 
     /// 往 `toward` 那边（往下是正的）还有没露出来的内容：滚到头了，停在边上拖着的文件不再每帧醒来滚。
@@ -475,8 +488,7 @@ impl Scroller {
                     _ => 0.0,
                 };
                 self.last_touch = Some(now);
-                self.offset
-                    .jump_to((self.offset.value() + distance).clamp(0.0, max));
+                self.move_to((self.offset.value() + distance).clamp(0.0, max));
             }
             ScrollDelta::Released => {
                 self.inertia = Inertia::new(self.touch_velocity);
@@ -499,7 +511,7 @@ impl Scroller {
         let travel = (f64::from(length) - 2.0 * inset - f64::from(self.span(thumb).1)).max(1.0);
         let progress = ((at - grab - f64::from(start) - inset) / travel).clamp(0.0, 1.0);
         self.inertia = None;
-        self.offset.jump_to(progress * self.max_offset);
+        self.move_to(progress * self.max_offset);
     }
 
     pub(crate) fn animate(&mut self, seconds: f64) -> Animation {
@@ -508,14 +520,17 @@ impl Scroller {
                 Some(distance) => {
                     let wanted = self.offset.value() + distance;
                     let offset = wanted.clamp(0.0, self.max_offset);
-                    self.offset.jump_to(offset);
+                    self.move_to(offset);
                     if offset != wanted {
                         self.inertia = None;
                     }
                 }
                 None => self.inertia = None,
             },
-            None => self.offset.step(seconds),
+            None => {
+                self.moved |= !self.offset.is_settled();
+                self.offset.step(seconds);
+            }
         }
         self.gutter_hover.step(seconds);
         self.held.step(seconds);

@@ -14,6 +14,7 @@ use file_core::DirectoryEntry;
 // 这两类需要出现在 SessionMessage 定义里，经本模块再导出。
 use thumbnails::ThumbnailKey;
 pub(crate) use thumbnails::{CachedThumbnail, ThumbnailRequest};
+use tondo_ui::ScrollMotion;
 
 use super::view_mode::LIST_THUMBNAIL_EDGE;
 use super::{PickerRow, PickerSession, PickerViewMode};
@@ -98,6 +99,14 @@ impl SessionThumbnailState {
             queued_keys: HashSet::new(),
             failed_until: HashMap::new(),
             scrolling: false,
+        }
+    }
+
+    /// 看得见的换了：排着的行内请求全清掉（预览的留着），随后按这会儿看得见的那几项重排；滚着时先不做。
+    pub(super) fn visible_entries_changed(&mut self, motion: ScrollMotion) {
+        self.scrolling = motion == ScrollMotion::Moving;
+        for request in self.queued.drain(..) {
+            self.queued_keys.remove(&request.key());
         }
     }
 

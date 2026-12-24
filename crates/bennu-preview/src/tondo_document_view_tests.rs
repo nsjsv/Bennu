@@ -109,9 +109,8 @@ impl PreviewHost for Host {
         tondo_ui::Icon::Close
     }
 
-    /// 页图都换成这张红的（1×1，画的时候缩到页的大小）。
-    fn picture(&self, _handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
-        Some(tondo_ui::Image::from_rgba(1, 1, RED.to_vec()).expect("一个像素四个字节"))
+    fn thumbnail(&self, _handle: &bennu_ui_types::image::Handle) -> Option<tondo_ui::Image> {
+        unreachable!("页图都是解好的")
     }
 
     fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, size: PreviewSize) {
@@ -169,7 +168,7 @@ fn render_wanted(document: &mut PagedDocumentPreview) {
     for request in document.drain_render_requests(16) {
         let result = DocumentPageRenderResult {
             key: request.key.clone(),
-            handle: bennu_ui_types::image::Handle::from_rgba(1, 1, RED.to_vec()),
+            handle: crate::picture::Picture::from_rgba(1, 1, RED.to_vec()),
             width: request.plan.width,
             height: request.plan.height,
             rgba_bytes: 4,

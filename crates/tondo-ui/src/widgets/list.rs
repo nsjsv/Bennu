@@ -5,12 +5,13 @@
 use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use tondo::{accesskit, Painter, PointerShape, Rect, Transfer};
 
 pub use columns::{Column, SortOrder};
 pub use outline::{Branch, Fold};
+pub use shown::ScrollMotion;
 pub use weave::Unfolded;
 
 use super::menu_item::MenuItem;
@@ -36,6 +37,7 @@ use motion::{key_at, Arrangement, Motion, Order, Rearrangement, Seat};
 use moves::{MoveAction, Moving};
 use outline::{Outline, ShapeFn, ToggleAction};
 use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction, SettledAction};
+use shown::{Report, ShownAction};
 use weave::Weave;
 
 #[path = "list_band.rs"]
@@ -72,6 +74,8 @@ mod outline;
 mod rail;
 #[path = "list_select.rs"]
 mod select;
+#[path = "list_shown.rs"]
+mod shown;
 #[path = "list_stripes.rs"]
 mod stripes;
 #[path = "list_weave.rs"]
@@ -85,7 +89,6 @@ const TITLE_BOTTOM: f32 = 8.0;
 const TITLE_INSET: f32 = 12.0;
 
 type RowBuilder<S> = Rc<dyn Fn(&S, usize) -> Element<S>>;
-type ShownAction<S> = Rc<dyn Fn(&mut S, &[Range<usize>])>;
 
 /// 条目怎么生成：列表、网格一个条目一块内容；详细列表一个条目一行、每列一格，还有列头和横着滚。
 enum Rows<S: 'static> {
@@ -148,9 +151,7 @@ pub struct List<S: 'static> {
     on_menu_target: Option<SelectAction<S>>,
     on_activate: Option<ActivateAction<S>>,
     on_shown: Option<ShownAction<S>>,
-    /// 上次交给 `on_shown` 的条目；排版时生成的换了先记着（排版时改不了应用状态），下一个
-    /// [`Event::Wake`] 交。
-    shown: Range<usize>,
+    report: Report,
     payload: Option<DragPayload<S>>,
     /// 按下以后、松开之前这一下在干什么。
     gesture: Option<Gesture>,
@@ -271,7 +272,7 @@ fn collection<S: 'static>(
         on_menu_target: None,
         on_activate: None,
         on_shown: None,
-        shown: 0..0,
+        report: Report::default(),
         payload: None,
         gesture: None,
         on_move: None,
@@ -333,23 +334,6 @@ impl<S: 'static> List<S> {
     /// 双击、回车打开第几个。
     pub fn on_activate(mut self, action: impl Fn(&mut S, usize) + 'static) -> Self {
         self.on_activate = Some(Rc::new(action));
-        self
-    }
-
-    /// 生成的条目换了时做什么（看得见的那些，加上下多生成的几行；滚动、换大小、条目变了都算）：应用照它
-    /// 只为这几行读缩略图、补文件信息。
-    pub fn on_shown(self, action: impl Fn(&mut S, Range<usize>) + 'static) -> Self {
-        self.on_shown_runs(move |app, runs| {
-            let [shown] = runs else {
-                panic!("有就地展开的网格看得见的不连着：用 on_shown_runs");
-            };
-            action(app, shown.clone());
-        })
-    }
-
-    /// 同 [`List::on_shown`]，给有就地展开的文件夹（[`List::unfolded`]）的网格：看得见的是好几段。
-    pub fn on_shown_runs(mut self, action: impl Fn(&mut S, &[Range<usize>]) + 'static) -> Self {
-        self.on_shown = Some(Rc::new(action));
         self
     }
 
@@ -914,12 +898,8 @@ impl<S: 'static> Widget<S> for List<S> {
                 _ => Status::Ignored,
             };
         }
-        if let (Event::Wake, Some(shown)) = (event, self.on_shown.clone()) {
-            if self.shown != self.items {
-                self.shown = self.items.clone();
-                let items = self.weave.items(&self.items);
-                cx.update(|app| shown(app, &items));
-            }
+        if *event == Event::Wake {
+            self.report_shown(cx);
         }
         if self.rail_event(event, cx) == Status::Handled {
             return Status::Handled;
@@ -971,7 +951,7 @@ impl<S: 'static> Widget<S> for List<S> {
         if moved {
             change |= Change::LAYOUT;
         }
-        let unreported = self.on_shown.is_some() && self.shown != self.items;
+        let report = self.step_report(seconds);
         Animation {
             change,
             running: scrolled.running
@@ -979,8 +959,9 @@ impl<S: 'static> Widget<S> for List<S> {
                 || !self.motion.is_settled()
                 || !self.dress.is_settled()
                 || !self.bands.is_settled()
-                || self.reach.is_some(),
-            wake: unreported.then_some(Duration::ZERO),
+                || self.reach.is_some()
+                || report.running,
+            wake: report.wake,
             ..Animation::IDLE
         }
     }

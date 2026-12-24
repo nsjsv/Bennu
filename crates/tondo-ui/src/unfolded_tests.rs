@@ -145,7 +145,7 @@ impl App for Icons {
             .unfold_corner(CORNER.0, CORNER.1)
             .selection(self.selection.clone())
             .on_select(|app: &mut Icons, selection| app.selection = selection)
-            .on_shown_runs(|app: &mut Icons, shown| app.shown = shown.to_vec())
+            .on_shown_runs(|app: &mut Icons, shown, _| app.shown = shown.to_vec())
             .into()
     }
 }

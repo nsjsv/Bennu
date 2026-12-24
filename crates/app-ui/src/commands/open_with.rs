@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use bennu_ui_types::image::Handle;
 use desktop_linux::{ApplicationIcon, ApplicationLaunch, DefaultOpenings, TerminalChoice};
 use file_core::mime::MimeDatabase;
 use futures::stream::{self, StreamExt};
@@ -151,7 +150,7 @@ pub(crate) fn application_icons_command(
     )
 }
 
-async fn icon_image(file: &Path) -> Option<Handle> {
+async fn icon_image(file: &Path) -> Option<tondo::Image> {
     let pool = DecoderPool::shared();
     let source = SourceFile::open(file).ok()?;
     let is_svg = file
@@ -170,11 +169,9 @@ async fn icon_image(file: &Path) -> Option<Handle> {
             BuiltinOutcome::NeedsFfmpeg { .. } => return None,
         }
     };
-    Some(Handle::from_rgba(
-        pixels.width(),
-        pixels.height(),
-        pixels.into_bytes(),
-    ))
+    let (width, height) = (pixels.width(), pixels.height());
+    let icon = tondo::Image::from_rgba(width, height, pixels.into_bytes().into());
+    Some(icon.expect("像素是照这个宽高解出来的"))
 }
 
 /// 「选择…」：用系统的文件选择窗口挑一个程序。

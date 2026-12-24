@@ -2,9 +2,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use bennu_theme::scroll_report::ScrollMotion;
 use file_core::DirectoryEntry;
 use thumbnails::ThumbnailRequest;
+use tondo_ui::ScrollMotion;
 
 use super::FileBrowser;
 use crate::commands::thumbnail_commands;

@@ -11,7 +11,6 @@ use bennu_preview::tondo_panel::{window_preview, PreviewHost};
 use bennu_preview::window_shell::HEADER_BAR_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
-use bennu_tondo::preview_pictures::{convert, PreviewLookup};
 use bennu_ui_types::image::Handle;
 use tondo::{Activation, Parent, Resize};
 use tondo_ui::{
@@ -185,30 +184,6 @@ impl PortalShell {
             }
         }
     }
-
-    /// 预览要画的这张图（也画从手机接收的二维码）；还没换好时先没有，换好了界面会重画。
-    pub(super) fn preview_picture(&self, handle: &Handle) -> Option<tondo::Image> {
-        let lookup = self.preview_pictures.borrow_mut().lookup(handle);
-        match lookup {
-            PreviewLookup::Ready(image) => Some(image),
-            PreviewLookup::NotYet => None,
-            PreviewLookup::Thumbnail => self.thumbnail(handle),
-            PreviewLookup::Convert {
-                id,
-                width,
-                height,
-                pixels,
-            } => {
-                let handle = self.handle.clone().expect("画界面时框架已经开始跑了");
-                self.executor.spawn_blocking(move || {
-                    let image = convert(width, height, &pixels);
-                    handle
-                        .update(move |shell| shell.preview_pictures.get_mut().converted(id, image));
-                });
-                None
-            }
-        }
-    }
 }
 
 /// 预览窗口里的内容读的、交回的。
@@ -233,8 +208,10 @@ impl PreviewHost for PortalShell {
         self.pictures.symbol(symbol)
     }
 
-    fn picture(&self, handle: &Handle) -> Option<tondo_ui::Image> {
-        self.preview_picture(handle)
+    fn thumbnail(&self, handle: &Handle) -> Option<tondo_ui::Image> {
+        let placeholder = PortalShell::thumbnail(self, handle);
+        self.thumbnails.borrow_mut().let_go(handle);
+        placeholder
     }
 
     /// 字号、换行读主程序记住的值，本次会话里改了只当次有效。

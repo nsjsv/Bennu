@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bennu_state::StateDatabase;
-use bennu_theme::scroll_report::ScrollMotion;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use bennu_ui_types::keyboard;
 use bennu_ui_types::{mouse, window, Point};
@@ -18,6 +17,7 @@ use file_search::{
     SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
 };
+use tondo_ui::ScrollMotion;
 
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::archive_extraction::ArchiveExtractionMessage;
@@ -362,7 +362,7 @@ pub(crate) enum Message {
     /// 文件区空白处双击了：做设置里选的那件事。
     BlankDoubleClicked(BrowserPaneId),
     /// 图标网格看得见的是哪几项（有就地展开的文件夹时好几段）。
-    GridShown(BrowserPaneId, Vec<std::ops::Range<usize>>),
+    GridShown(BrowserPaneId, Vec<std::ops::Range<usize>>, ScrollMotion),
     /// 拖着的东西放到了这里：读出来的内容（文件是 `file://` 地址原样）或者没收成的原因，和是不是自己窗口里拖出来的。
     Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。

@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
+use crate::picture::Picture;
 use bennu_localization::tr;
-use bennu_ui_types::image;
 use sandboxed_decoding::{DecoderPool, SourceFile};
 
 pub(crate) use sandboxed_decoding::protocol::{FontFacts, FontOutlines};
@@ -18,8 +18,8 @@ const INK_ON_DARK: [u8; 3] = [0xE6, 0xE1, 0xE5];
 pub struct FontPreview {
     pub facts: FontFacts,
     /// 同一张样张两种字色，界面明暗不同挑一张：浅色界面用黑字，深色界面用浅字。
-    pub for_light_theme: image::Handle,
-    pub for_dark_theme: image::Handle,
+    pub for_light_theme: Picture,
+    pub for_dark_theme: Picture,
 }
 
 pub(crate) async fn load_font_preview(path: PathBuf) -> Result<FontPreview, String> {
@@ -37,7 +37,7 @@ pub(crate) async fn load_font_preview(path: PathBuf) -> Result<FontPreview, Stri
     Ok(FontPreview {
         facts: specimen.facts,
         // 解码进程交回的字迹是黑色，直接当浅色界面用的那张，不拷贝。
-        for_light_theme: image::Handle::from_rgba(width, height, specimen.ink.into_bytes()),
-        for_dark_theme: image::Handle::from_rgba(width, height, light_ink),
+        for_light_theme: Picture::from_rgba(width, height, specimen.ink.into_bytes()),
+        for_dark_theme: Picture::from_rgba(width, height, light_ink),
     })
 }

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::scroll_report::ScrollMotion;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::FileKind;
 use tondo_ui::{
@@ -199,13 +198,13 @@ fn entry_list(
         shell.dispatch(Message::OpenPath(entry.path().to_path_buf()));
     })
     // 状态机按滚动位置算看得见哪几行，读缩略图、补文件信息都按它。
-    .on_shown(move |shell: &mut MainShell, shown: Range<usize>| {
+    .on_shown(move |shell: &mut MainShell, shown: Range<usize>, motion| {
         shell.dispatch(Message::ColumnScrolled(
             pane,
             shown_at.clone(),
             shown.start as f32 * row_height,
             shown.len() as f32 * row_height,
-            ScrollMotion::Resting,
+            motion,
         ));
     })
     .drag(move |shell: &MainShell, selection: &Selection| {

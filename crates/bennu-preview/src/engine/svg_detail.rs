@@ -3,10 +3,10 @@
 //! 视口又变了就按新的再要一次。内存只跟窗口大小有关，不像整张按放大后的尺寸光栅化那样能到几百 MB。
 
 use crate::task::Task;
-use bennu_ui_types::image;
 use sandboxed_decoding::protocol::{PixelSize, SvgInfo, SvgView};
 
 use crate::original_image_preview::SharedSvgSession;
+use crate::picture::Picture;
 use crate::preview::{ImagePreviewContent, PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::zoom_tiles::{SvgDetail, TileView, ZoomTilesMessage};
@@ -161,7 +161,7 @@ fn render_command(
             rendered
                 .map(|pixels| SvgDetail {
                     region,
-                    handle: image::Handle::from_rgba(
+                    handle: Picture::from_rgba(
                         pixels.width(),
                         pixels.height(),
                         pixels.into_bytes(),
@@ -205,7 +205,7 @@ mod tests {
     fn rendered(wanted: &WantedRegion) -> SvgDetail {
         SvgDetail {
             region: wanted.region,
-            handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+            handle: Picture::from_rgba(1, 1, vec![0; 4]),
             density: wanted.density,
         }
     }

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use bennu_ui_types::image;
+use crate::picture::Picture;
 
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
@@ -29,8 +29,8 @@ fn screen_sized_photo(engine: &mut PreviewEngine) -> (PathBuf, u64) {
     engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: path.clone(),
-            raster_handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
-            placeholder_handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+            raster_handle: Picture::from_rgba(1, 1, vec![0; 4]),
+            placeholder_handle: Picture::from_rgba(1, 1, vec![0; 4]),
             width: 3200,
             height: 2400,
             pixel_width: 1600,
@@ -42,8 +42,8 @@ fn screen_sized_photo(engine: &mut PreviewEngine) -> (PathBuf, u64) {
 
 fn full_photo() -> OriginalImagePreview {
     OriginalImagePreview::Raster {
-        raster_handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
-        placeholder_handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+        raster_handle: Picture::from_rgba(1, 1, vec![0; 4]),
+        placeholder_handle: Picture::from_rgba(1, 1, vec![0; 4]),
         width: 3200,
         height: 2400,
         pixel_width: 3200,
@@ -159,8 +159,8 @@ fn a_huge_picture_starts_tiling_when_the_surface_grows() {
     engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: PathBuf::from("/workspace/huge.jpg"),
-            raster_handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
-            placeholder_handle: image::Handle::from_rgba(1, 1, vec![0; 4]),
+            raster_handle: Picture::from_rgba(1, 1, vec![0; 4]),
+            placeholder_handle: Picture::from_rgba(1, 1, vec![0; 4]),
             width: 12000,
             height: 9000,
             pixel_width: 3840,

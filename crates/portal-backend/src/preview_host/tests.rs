@@ -397,6 +397,7 @@ fn seed_row_thumbnail(daemon: &mut PickerDaemon, window: window::Id) {
     session.update(SessionMessage::EntriesShown {
         lane: None,
         shown: 0..2,
+        motion: tondo_ui::ScrollMotion::Resting,
     });
     for request in session
         .drain_pending_thumbnail_requests()

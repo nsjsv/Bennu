@@ -27,6 +27,7 @@ pub(crate) mod media_controls;
 pub mod media_details;
 pub mod original_image_preview;
 pub(crate) mod panel_text;
+pub mod picture;
 pub mod preview;
 pub mod preview_config;
 pub mod preview_loading;

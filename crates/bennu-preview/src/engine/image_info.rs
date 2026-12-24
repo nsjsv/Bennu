@@ -74,8 +74,8 @@ mod tests {
         engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
             ImagePreviewContent::OriginalRaster {
                 path: PathBuf::from(path),
-                raster_handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0; 4]),
-                placeholder_handle: bennu_ui_types::image::Handle::from_rgba(1, 1, vec![0; 4]),
+                raster_handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
+                placeholder_handle: crate::picture::Picture::from_rgba(1, 1, vec![0; 4]),
                 width: 10,
                 height: 10,
                 pixel_width: 10,

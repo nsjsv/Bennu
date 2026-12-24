@@ -556,7 +556,12 @@ impl PickerSession {
             SessionMessage::SidebarConnectionMountFinished { id, mount_path } => {
                 self.sidebar_connection_mount_finished(id, mount_path)
             }
-            SessionMessage::EntriesShown { lane, shown } => {
+            SessionMessage::EntriesShown {
+                lane,
+                shown,
+                motion,
+            } => {
+                self.thumbnails.visible_entries_changed(motion);
                 self.entries_shown(lane, shown);
                 SessionEffect::None
             }

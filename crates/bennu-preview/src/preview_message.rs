@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bennu_ui_types::image;
+use crate::picture::Picture;
 use bennu_ui_types::window;
 
 use crate::animated_image_preview::{AnimatedImageFrame, AnimatedImagePreview};
@@ -77,12 +77,12 @@ pub enum PreviewMessage {
     AudioPreviewSeekCommitted,
     /// ffprobe 只能估时长时，后台量出的准确时长。
     AudioPreviewDurationMeasured(PathBuf, Duration),
-    AudioPreviewCoverLoaded(PathBuf, image::Handle),
+    AudioPreviewCoverLoaded(PathBuf, Picture),
     /// 「生成波形」按钮（网络挂载上的文件默认不算）。
     AudioWaveformRequested,
     AudioWaveformComputed(PathBuf, Result<Arc<AudioWaveform>, String>),
     AudioTimelineViewSelected(AudioTimelineView),
-    AudioSpectrogramComputed(PathBuf, Result<image::Handle, String>),
+    AudioSpectrogramComputed(PathBuf, Result<Picture, String>),
     AudioLyricsLoaded(PathBuf, Arc<AudioLyrics>),
     /// 在带时间轴的歌词上滚滚轮：正数往后翻。
     AudioLyricsBrowsed(i32),
@@ -115,7 +115,7 @@ pub enum PreviewMessage {
     /// 指针第一次指到视频进度条上：开始做进度条缩略图（做过的不再做）。
     VideoStoryboardWanted,
     /// 进度条缩略图做好一格：哪个视频、第几格。
-    VideoStoryboardCellLoaded(PathBuf, u32, bennu_ui_types::image::Handle),
+    VideoStoryboardCellLoaded(PathBuf, u32, crate::picture::Picture),
     /// 字幕菜单里选了第几条（`VideoPreviewDetails::subtitles`），None 是关掉。
     VideoPreviewSubtitleSelected(Option<usize>),
     VideoPreviewSubtitleReady(

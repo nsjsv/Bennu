@@ -17,11 +17,7 @@ const MAX_WIDTH: f32 = 420.0;
 /// 二维码至少画这么大（和主程序的一样）；生成的图小于它时按整数倍放大，格子边还是齐的。
 const QR_DISPLAY_SIZE: f32 = 220.0;
 
-pub(super) fn panel(
-    shell: &PortalShell,
-    portal: window::Id,
-    session: &PickerSession,
-) -> Option<Element<PortalShell>> {
+pub(super) fn panel(portal: window::Id, session: &PickerSession) -> Option<Element<PortalShell>> {
     let phase = session.phone_receive()?;
     let send = move |message: PhoneReceiveMessage| {
         move |shell: &mut PortalShell| {
@@ -51,11 +47,9 @@ pub(super) fn panel(
             let mut parts = vec![line(tr!(
                 "Scan with the phone, then pick the files to send on the page that opens"
             ))];
-            if let Some(picture) = shell.preview_picture(qr) {
-                let own = picture.width() as f32;
-                let edge = own * (QR_DISPLAY_SIZE / own).ceil();
-                parts.push(image(picture).width(edge).height(edge).into());
-            }
+            let own = qr.width() as f32;
+            let edge = own * (QR_DISPLAY_SIZE / own).ceil();
+            parts.push(image(qr.clone()).width(edge).height(edge).into());
             parts.push(text(urls[*shown].clone()).size(TextSize::Caption).into());
             parts.push(muted(tr!(
                 "The phone has to be on the same network as this computer"

@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::task::Task;
-use bennu_ui_types::image;
 
 use super::PreviewLoadSurface;
 use crate::audio_preview::AudioPreviewRuntime;
 use crate::commands::preview::start_audio_preview_at_command;
+use crate::picture::Picture;
 use crate::preview::{
     AudioPreviewPlayback, AudioPreviewPlaybackStatus, PreviewContent, PreviewState,
 };
@@ -190,7 +190,7 @@ impl super::PreviewEngine {
     pub(super) fn accept_audio_preview_cover(
         &mut self,
         path: &Path,
-        handle: image::Handle,
+        handle: Picture,
     ) -> Task<PreviewMessage> {
         if let Some(PreviewState::Ready(PreviewContent::Audio {
             path: preview_path,

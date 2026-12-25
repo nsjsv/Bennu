@@ -406,7 +406,6 @@ impl DaemonState {
                     policy: policy.clone(),
                     mounts: mounts.clone(),
                     unavailable_roots: unavailable_roots.clone(),
-                    invalidated_roots: transition.invalidated_roots,
                     removed_roots: transition.removed_roots,
                     affected_scopes: policy_change.affected_scopes.clone(),
                 })?;
@@ -471,11 +470,11 @@ impl DaemonState {
             &previous_identities,
         );
         let current_unavailable = transition.unavailable_roots.clone();
-        let availability_changed = current_unavailable != previous_unavailable;
         let observation = Ok(observed_mounts);
-        if transition.invalidated_roots.is_empty()
-            && transition.removed_roots.is_empty()
-            && !availability_changed
+        // 根没了的那一次就清掉了索引、忘了身份，之后一直缺着不算变化：挂载表一动就从头核对一遍别的位置太贵。
+        if current_unavailable == previous_unavailable
+            && transition.root_identities == previous_identities
+            && mounts == previous_mounts
         {
             self.refresh_root_statuses(&observation);
             if change == RootChange::MountTable {
@@ -493,7 +492,6 @@ impl DaemonState {
                     policy: policy.clone(),
                     mounts: mounts.clone(),
                     unavailable_roots: current_unavailable.clone(),
-                    invalidated_roots: transition.invalidated_roots,
                     removed_roots: transition.removed_roots,
                     affected_scopes: Vec::new(),
                 })?;

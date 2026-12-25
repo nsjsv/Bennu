@@ -103,21 +103,22 @@ impl KnownEntryState {
     /// 文件没变、类型判断也不会变时可以跳过。名字能定类型时，存的类型要和名字现在给的
     /// 一样（类型库更新后按新规则重做）；类型来自内容时，签名没变内容就没变。
     pub fn allows_signature_skip(&self, observed: FileSignature, name_type: &NameType) -> bool {
-        self.content_unchanged(observed, name_type)
+        self.observation_state == EntryObservationState::Observable
+            && self.content_unchanged(observed, name_type)
             && self.tags_read
             && self.signature.matches(observed)
     }
 
     /// 内容和类型判断都没变：大小、mtime 都和入库时一样，正文已入库（不是待补），
-    /// 名字给的类型也和存的一样。只差 ctime（改了标签或权限）或只差标签没读时，正文不用重读。
+    /// 名字给的类型也和存的一样。只差 ctime（改了标签或权限）或只差标签没读时，正文不用重读；藏着的行也一样：
+    /// 它是所在目录那阵子看不到，自己读不了的文件正文阶段是待补。
     pub(crate) fn content_unchanged(&self, observed: FileSignature, name_type: &NameType) -> bool {
         let type_unchanged = match name_type {
             NameType::Known(mime) => self.mime_type.as_deref() == Some(mime.as_str()),
             NameType::Candidates(_) | NameType::Unknown => true,
         };
         let known = self.signature;
-        self.observation_state == EntryObservationState::Observable
-            && self.stage_state.allows_signature_skip()
+        self.stage_state.allows_signature_skip()
             && type_unchanged
             && known.mtime_ns.is_some()
             && known.mtime_ns == observed.mtime_ns

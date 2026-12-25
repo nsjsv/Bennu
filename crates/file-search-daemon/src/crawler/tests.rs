@@ -583,7 +583,7 @@ async fn bulk_recovery_leaves_full_text_compaction_to_automerge() {
             .query_row(
                 "SELECT COUNT(DISTINCT segid) FROM file_search_fts_idx",
                 [],
-                |row| row.get::<_, u64>(0),
+                |row| row.get::<_, i64>(0),
             )
             .unwrap()
     };
@@ -776,6 +776,45 @@ async fn permission_ctime_change_hides_and_recovers_an_unchanged_file() {
         .hits;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, path);
+}
+
+/// 文件夹有一阵子进不去（没权限、网盘断了）：里面的先藏着，进得去了逐个核对，没动过的直接露出来，不重读正文。
+#[tokio::test]
+async fn files_of_a_folder_that_opens_again_come_back_without_being_read() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let folder = content.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("kept.txt"), "folder needle").unwrap();
+    fs::write(folder.join("edited.txt"), "folder needle").unwrap();
+
+    let writer = writer_in(&db_dir);
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+    expire_content_cooldowns(&db_dir);
+    let reader = SearchDatabase::open_read_only(&db_dir.path().join("search.sqlite")).unwrap();
+    let hits = |terms: &str| {
+        reader
+            .search(&SearchQuery::global(1, terms), &QueryState::default())
+            .unwrap()
+            .hits
+            .len()
+    };
+    assert_eq!(hits("needle"), 2);
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o0)).unwrap();
+    indexer.rebuild_paths(vec![folder.clone()]).await.unwrap();
+    assert_eq!(hits("needle"), 0);
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(folder.join("edited.txt"), "another sentence").unwrap();
+    let recovered = indexer.rebuild_paths(vec![folder]).await.unwrap();
+
+    assert_eq!(recovered.content_reads, 1);
+    assert_eq!(hits("needle"), 1);
+    assert_eq!(hits("sentence"), 1);
+    let settled = indexer.rebuild().await.unwrap();
+    assert_eq!(settled.database_mutations, 0);
 }
 
 #[tokio::test]

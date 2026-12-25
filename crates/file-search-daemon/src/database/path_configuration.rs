@@ -20,15 +20,14 @@ pub(crate) struct SearchRootMount {
     pub(crate) device: Option<u64>,
 }
 
-/// 搜索位置的一次变化：写进库的新配置和挂载记录，加上这次各个根怎么样了。三种根处置不同：
-/// 暂时读不了的只记下、索引照留；换了盘或目录的旧行藏起来等重爬；真没了的清掉它自己的索引。
+/// 搜索位置的一次变化：写进库的新配置和挂载记录，加上这次各个根怎么样了。暂时读不了的只记下、索引照留；
+/// 真没了的清掉它自己的索引。盘拔了又插上（设备号可能变）的不在这里动：重启维护时逐个核对，没动过的一行不写。
 #[derive(Debug, Clone)]
 pub(crate) struct SearchPathTransition {
     pub(crate) effective: VersionedSearchPathPreferences,
     pub(crate) policy: SearchPathPolicy,
     pub(crate) mounts: Vec<SearchRootMount>,
     pub(crate) unavailable_roots: Vec<PathBuf>,
-    pub(crate) invalidated_roots: Vec<PathBuf>,
     pub(crate) removed_roots: Vec<PathBuf>,
     pub(crate) affected_scopes: Vec<PathBuf>,
 }
@@ -118,7 +117,6 @@ impl SearchDatabase {
             policy,
             mounts,
             unavailable_roots,
-            invalidated_roots,
             removed_roots,
             affected_scopes,
         } = transition;
@@ -129,13 +127,7 @@ impl SearchDatabase {
             .unwrap_or_default()
             .content_indexing_enabled;
         let transaction = self.connection.unchecked_transaction()?;
-        collect_path_transition_rows(
-            &transaction,
-            policy,
-            invalidated_roots,
-            removed_roots,
-            affected_scopes,
-        )?;
+        collect_path_transition_rows(&transaction, policy, removed_roots, affected_scopes)?;
         if previous_content_indexing != effective.preferences.content_indexing_enabled {
             requeue_content_after_switch(
                 &transaction,
@@ -146,13 +138,7 @@ impl SearchDatabase {
         replace_search_root_mounts(&transaction, mounts)?;
         replace_search_root_states(&transaction, policy.roots(), unavailable_roots)?;
         transaction.execute_batch(
-            "UPDATE files
-                SET observation_state = 'inaccessible'
-                WHERE rowid IN (SELECT rowid FROM search_path_inaccessible_files);
-             UPDATE directory_snapshots
-                SET observation_state = 'inaccessible'
-                WHERE path IN (SELECT path FROM search_path_inaccessible_directories);
-             DELETE FROM file_search_snippets
+            "DELETE FROM file_search_snippets
                 WHERE file_rowid IN (SELECT rowid FROM search_path_purge_files);
              DELETE FROM file_search_fts
                 WHERE rowid IN (SELECT rowid FROM search_path_purge_files);
@@ -166,9 +152,7 @@ impl SearchDatabase {
              DELETE FROM directory_snapshots
                 WHERE path IN (SELECT path FROM search_path_purge_directories);
              DROP TABLE search_path_purge_files;
-             DROP TABLE search_path_purge_directories;
-             DROP TABLE search_path_inaccessible_files;
-             DROP TABLE search_path_inaccessible_directories;",
+             DROP TABLE search_path_purge_directories;",
         )?;
         transaction.commit()?;
         Ok(())
@@ -258,36 +242,19 @@ fn replace_search_root_states(
 fn collect_path_transition_rows(
     transaction: &Transaction<'_>,
     policy: &SearchPathPolicy,
-    invalidated_roots: &[PathBuf],
     removed_roots: &[PathBuf],
     affected_scopes: &[PathBuf],
 ) -> SearchResult<()> {
     transaction.execute_batch(
         "DROP TABLE IF EXISTS temp.search_path_purge_files;
          DROP TABLE IF EXISTS temp.search_path_purge_directories;
-         DROP TABLE IF EXISTS temp.search_path_inaccessible_files;
-         DROP TABLE IF EXISTS temp.search_path_inaccessible_directories;
          CREATE TEMP TABLE search_path_purge_files(rowid INTEGER PRIMARY KEY);
-         CREATE TEMP TABLE search_path_purge_directories(path BLOB PRIMARY KEY) WITHOUT ROWID;
-         CREATE TEMP TABLE search_path_inaccessible_files(rowid INTEGER PRIMARY KEY);
-         CREATE TEMP TABLE search_path_inaccessible_directories(path BLOB PRIMARY KEY) WITHOUT ROWID;",
+         CREATE TEMP TABLE search_path_purge_directories(path BLOB PRIMARY KEY) WITHOUT ROWID;",
     )?;
 
-    for scope in transition_scan_scopes(affected_scopes, invalidated_roots, removed_roots) {
-        collect_file_transition_rows(
-            transaction,
-            policy,
-            invalidated_roots,
-            removed_roots,
-            &scope,
-        )?;
-        collect_directory_transition_rows(
-            transaction,
-            policy,
-            invalidated_roots,
-            removed_roots,
-            &scope,
-        )?;
+    for scope in transition_scan_scopes(affected_scopes, removed_roots) {
+        collect_file_transition_rows(transaction, policy, removed_roots, &scope)?;
+        collect_directory_transition_rows(transaction, policy, removed_roots, &scope)?;
     }
     Ok(())
 }
@@ -295,7 +262,6 @@ fn collect_path_transition_rows(
 fn collect_file_transition_rows(
     transaction: &Transaction<'_>,
     policy: &SearchPathPolicy,
-    invalidated_roots: &[PathBuf],
     removed_roots: &[PathBuf],
     scope: &Path,
 ) -> SearchResult<()> {
@@ -337,14 +303,6 @@ fn collect_file_transition_rows(
                         [rowid],
                     )?;
                 }
-                SearchPathDecision::Included { owning_root }
-                    if invalidated_roots.iter().any(|root| root == owning_root) =>
-                {
-                    transaction.execute(
-                        "INSERT OR IGNORE INTO search_path_inaccessible_files(rowid) VALUES (?1)",
-                        [rowid],
-                    )?;
-                }
                 SearchPathDecision::Included { .. } => {}
                 SearchPathDecision::Excluded { .. } | SearchPathDecision::OutsideIndex => {
                     transaction.execute(
@@ -361,7 +319,6 @@ fn collect_file_transition_rows(
 fn collect_directory_transition_rows(
     transaction: &Transaction<'_>,
     policy: &SearchPathPolicy,
-    invalidated_roots: &[PathBuf],
     removed_roots: &[PathBuf],
     scope: &Path,
 ) -> SearchResult<()> {
@@ -408,12 +365,6 @@ fn collect_directory_transition_rows(
                         "UPDATE directory_snapshots SET root_path = ?1 WHERE path = ?2",
                         params![storage_bytes(owning_root), path],
                     )?;
-                    if invalidated_roots.iter().any(|root| root == owning_root) {
-                        transaction.execute(
-                            "INSERT OR IGNORE INTO search_path_inaccessible_directories(path) VALUES (?1)",
-                            [path],
-                        )?;
-                    }
                 }
                 SearchPathDecision::Excluded { .. } | SearchPathDecision::OutsideIndex => {
                     transaction.execute(
@@ -427,14 +378,9 @@ fn collect_directory_transition_rows(
     Ok(())
 }
 
-fn transition_scan_scopes(
-    affected_scopes: &[PathBuf],
-    invalidated_roots: &[PathBuf],
-    removed_roots: &[PathBuf],
-) -> Vec<PathBuf> {
+fn transition_scan_scopes(affected_scopes: &[PathBuf], removed_roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut scopes = affected_scopes
         .iter()
-        .chain(invalidated_roots)
         .chain(removed_roots)
         .cloned()
         .collect::<Vec<_>>();
@@ -605,7 +551,6 @@ mod tests {
                         device: None,
                     }],
                     unavailable_roots: Vec::new(),
-                    invalidated_roots: Vec::new(),
                     removed_roots: Vec::new(),
                     affected_scopes: Vec::new(),
                 })
@@ -690,7 +635,6 @@ mod tests {
                     device: None,
                 }],
                 unavailable_roots: Vec::new(),
-                invalidated_roots: Vec::new(),
                 removed_roots: Vec::new(),
                 affected_scopes: vec![PathBuf::from("/home/private")],
             })
@@ -807,7 +751,6 @@ mod tests {
                     device: None,
                 }],
                 unavailable_roots: Vec::new(),
-                invalidated_roots: Vec::new(),
                 removed_roots: Vec::new(),
                 affected_scopes: vec![PathBuf::from("/home/private")],
             })
@@ -889,7 +832,6 @@ mod tests {
                 .unwrap(),
                 mounts: duplicate_mounts.clone(),
                 unavailable_roots: Vec::new(),
-                invalidated_roots: Vec::new(),
                 removed_roots: Vec::new(),
                 affected_scopes: Vec::new(),
             })

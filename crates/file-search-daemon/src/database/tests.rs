@@ -1371,7 +1371,7 @@ fn legacy_tombstones_are_recovered_once_without_changing_schema_version() {
                 "SELECT COUNT(*) FROM search_data_migrations
                  WHERE name = 'legacy_tombstone_recovery_v1'",
                 [],
-                |row| row.get::<_, u64>(0),
+                |row| row.get::<_, i64>(0),
             )
             .unwrap(),
         1
@@ -1379,7 +1379,7 @@ fn legacy_tombstones_are_recovered_once_without_changing_schema_version() {
     assert_eq!(
         migrated
             .connection
-            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, u64>(0))
+            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))
             .unwrap(),
         0
     );
@@ -1387,7 +1387,7 @@ fn legacy_tombstones_are_recovered_once_without_changing_schema_version() {
         migrated
             .connection
             .query_row("SELECT COUNT(*) FROM file_stage_state", [], |row| {
-                row.get::<_, u64>(0)
+                row.get::<_, i64>(0)
             })
             .unwrap(),
         0
@@ -1396,7 +1396,7 @@ fn legacy_tombstones_are_recovered_once_without_changing_schema_version() {
         migrated
             .connection
             .query_row("SELECT COUNT(*) FROM file_search_fts", [], |row| {
-                row.get::<_, u64>(0)
+                row.get::<_, i64>(0)
             })
             .unwrap(),
         0

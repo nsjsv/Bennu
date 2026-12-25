@@ -146,7 +146,7 @@ pub(crate) enum ScanFileMutation {
     /// 正文还在冷却：只记这次的元数据，正文等冷却到期再补建。
     ContentCooling(ObservedFileMetadata),
     /// 内容没变（大小、mtime 都和入库时一样），只是标签、权限这类 ctime 才记的东西变了，
-    /// 或者升级前入库的文件还没读过标签：只记元数据，正文和全文索引原样保留。
+    /// 升级前入库的文件还没读过标签，或者前阵子看不到、现在又看到了：只记元数据，正文和全文索引原样保留。
     MetadataChanged(ObservedFileMetadata),
 }
 
@@ -566,11 +566,13 @@ pub(super) fn update_observed_metadata(
         .prepare_cached(
             "UPDATE files
              SET size = ?2, modified_ms = ?3, accessed_ms = ?4, created_ms = ?5, mime_type = ?6,
-                 mtime_ns = ?7, ctime_ns = ?8, tags = ?9, tag_keys = ?10
+                 mtime_ns = ?7, ctime_ns = ?8, tags = ?9, tag_keys = ?10,
+                 observation_state = 'observable'
              WHERE path = ?1
                AND (size IS NOT ?2 OR modified_ms IS NOT ?3 OR accessed_ms IS NOT ?4
                     OR created_ms IS NOT ?5 OR mime_type IS NOT ?6 OR mtime_ns IS NOT ?7
-                    OR ctime_ns IS NOT ?8 OR tags IS NOT ?9)",
+                    OR ctime_ns IS NOT ?8 OR tags IS NOT ?9
+                    OR observation_state <> 'observable')",
         )?
         .execute(params![
             path_to_storage(&file.path),

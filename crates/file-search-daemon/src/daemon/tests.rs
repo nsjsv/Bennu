@@ -500,6 +500,46 @@ fn a_deleted_root_turns_unavailable_and_comes_back_when_recreated() {
     core.shutdown().unwrap();
 }
 
+/// 配置里留着一个没了的位置：每次挂载、卸载别的盘都不该把维护停掉重来（那要把别的位置从头核对一遍）。
+#[test]
+fn a_root_that_stays_missing_is_not_a_change_every_time_the_mount_table_moves() {
+    let directory = tempdir().unwrap();
+    let home = directory.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let database_path = directory.path().join("search.sqlite");
+    let core = SearchDaemonCore::new(
+        database_path.clone(),
+        search_path_file_beside(&database_path),
+        SearchIndexConfig {
+            roots: vec![home],
+            ..SearchIndexConfig::default()
+        },
+    )
+    .unwrap();
+    core.configure_search_paths(
+        0,
+        SearchPathPreferences {
+            custom_roots: vec![directory.path().join("gone")],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let observer = Connection::open(&database_path).unwrap();
+    let commits = || {
+        observer
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+
+    let before = commits();
+    core.state
+        .reconcile_root_availability(super::root_monitor::RootChange::MountTable)
+        .unwrap();
+
+    assert_eq!(commits(), before);
+    core.shutdown().unwrap();
+}
+
 #[test]
 fn an_empty_root_replacement_hides_but_keeps_the_previous_index() {
     let directory = tempdir().unwrap();
@@ -1221,7 +1261,7 @@ fn startup_maintenance_leaves_full_text_compaction_to_automerge() {
             .query_row(
                 "SELECT COUNT(DISTINCT segid) FROM file_search_fts_idx",
                 [],
-                |row| row.get::<_, u64>(0),
+                |row| row.get::<_, i64>(0),
             )
             .unwrap()
     };

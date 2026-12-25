@@ -63,7 +63,6 @@ enum RootObservation {
 #[derive(Debug, Default)]
 pub(super) struct RootAvailabilityTransition {
     pub(super) unavailable_roots: Vec<PathBuf>,
-    pub(super) invalidated_roots: Vec<PathBuf>,
     pub(super) removed_roots: Vec<PathBuf>,
     pub(super) root_identities: Vec<(PathBuf, RootIdentity)>,
 }
@@ -177,14 +176,12 @@ pub(super) fn initialize_path_configuration(
     let changed = existing.as_ref() != Some(&desired)
         || recorded(&previous_mounts) != recorded(&mounts)
         || !transition.unavailable_roots.is_empty()
-        || !transition.invalidated_roots.is_empty()
         || !transition.removed_roots.is_empty();
     let record = SearchPathTransition {
         effective: desired,
         policy,
         mounts,
         unavailable_roots: transition.unavailable_roots,
-        invalidated_roots: transition.invalidated_roots,
         removed_roots: transition.removed_roots,
         affected_scopes: policy_change.affected_scopes,
     };
@@ -371,11 +368,6 @@ pub(super) fn root_availability_transition(
                 }
             }
             RootObservation::Available { identity, .. } => {
-                if root_mount_changed
-                    || previous_identity.is_some_and(|previous| previous != identity)
-                {
-                    transition.invalidated_roots.push(root.clone());
-                }
                 transition.root_identities.push((root.clone(), identity));
             }
             RootObservation::Missing { .. } if root_mount_is_shallower || root_mount_changed => {
@@ -518,7 +510,7 @@ mod tests {
     }
 
     /// 库里的记录不带设备号：开机后同一挂载点的设备号变了（btrfs 子卷每次开机重新分配），
-    /// 不算换盘，位置不被藏起来重查。
+    /// 不算换盘。
     #[test]
     fn a_recorded_mount_accepts_whatever_device_this_boot_assigned() {
         let root = tempfile::tempdir().unwrap();
@@ -527,35 +519,33 @@ mod tests {
         let observed = [mount_at(root.path(), Some(40))];
 
         let transition = root_availability_transition(&roots, &recorded, &observed, &[]);
-        assert!(transition.invalidated_roots.is_empty());
         assert!(transition.unavailable_roots.is_empty());
     }
 
-    /// 同一次运行里同一挂载点换了设备号：中间的卸载没被看到，照样认作换了盘。
+    /// 盘拔了又插上，同一挂载点换了设备号：记下新的身份，位置照样可用，索引不藏也不清。
     #[test]
-    fn a_device_change_seen_within_one_run_is_a_different_filesystem() {
+    fn a_disk_back_under_another_device_number_only_gets_a_new_identity() {
         let root = tempfile::tempdir().unwrap();
         let roots = [root.path().to_path_buf()];
-
-        let identity = match observe_root(root.path()) {
-            RootObservation::Available { identity, .. } => identity,
-            observation => panic!("unexpected root observation: {observation:?}"),
+        let identity = RootIdentity::of_directory(root.path()).unwrap();
+        let before = RootIdentity {
+            device: identity.device + 1,
+            ..identity
         };
-        let changed = root_availability_transition(
-            &roots,
-            &[mount_at(root.path(), Some(39))],
-            &[mount_at(root.path(), Some(40))],
-            &[(root.path().to_path_buf(), identity)],
-        );
-        assert_eq!(changed.invalidated_roots, roots);
 
-        let unchanged = root_availability_transition(
+        let transition = root_availability_transition(
             &roots,
-            &[mount_at(root.path(), Some(40))],
-            &[mount_at(root.path(), Some(40))],
-            &[(root.path().to_path_buf(), identity)],
+            &[mount_at(root.path(), Some(before.device))],
+            &[mount_at(root.path(), Some(identity.device))],
+            &[(root.path().to_path_buf(), before)],
         );
-        assert!(unchanged.invalidated_roots.is_empty());
+
+        assert!(transition.unavailable_roots.is_empty());
+        assert!(transition.removed_roots.is_empty());
+        assert_eq!(
+            transition.root_identities,
+            [(root.path().to_path_buf(), identity)]
+        );
     }
 
     #[test]
@@ -580,7 +570,6 @@ mod tests {
         let unavailable =
             root_availability_transition(&roots, &mounts, &mounts, &[(root.clone(), identity)]);
         assert_eq!(unavailable.unavailable_roots, roots);
-        assert!(unavailable.invalidated_roots.is_empty());
         assert!(unavailable.removed_roots.is_empty());
         assert_eq!(unavailable.root_identities, vec![(root.clone(), identity)]);
 
@@ -589,7 +578,6 @@ mod tests {
         let restored =
             root_availability_transition(&roots, &mounts, &mounts, &[(root.clone(), identity)]);
         assert!(restored.unavailable_roots.is_empty());
-        assert!(restored.invalidated_roots.is_empty());
         assert!(restored.removed_roots.is_empty());
         assert_eq!(restored.root_identities, vec![(root, identity)]);
     }

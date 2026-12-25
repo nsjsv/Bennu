@@ -22,6 +22,7 @@ mod x11;
 
 use smithay_client_toolkit::shm::CreatePoolError;
 use tondo::Application;
+use wayland_client::backend::protocol::ProtocolError;
 use wayland_client::globals::{BindError, GlobalError};
 use wayland_client::ConnectError;
 
@@ -50,6 +51,8 @@ pub enum RunError {
     Globals(#[from] GlobalError),
     #[error("合成器缺少必需的接口：{0}")]
     MissingGlobal(#[from] BindError),
+    #[error("合成器断开了连接：{0}")]
+    Protocol(#[from] ProtocolError),
     #[error("事件循环出错：{0}")]
     EventLoop(#[from] calloop::Error),
     #[error("建共享内存失败：{0}")]

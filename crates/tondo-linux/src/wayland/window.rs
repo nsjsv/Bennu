@@ -168,6 +168,10 @@ pub(crate) fn run(
     client.sync_windows();
     while !client.exit {
         event_loop.dispatch(None, &mut client)?;
+        // 合成器说我们用错了协议就断开连接，再也不来事件；事件源不报这一种，不看的话一直占满一个核空转。
+        if let Some(broken) = client.connection.protocol_error() {
+            return Err(broken.into());
+        }
         client.after_event();
     }
     client.failure.map_or(Ok(()), Err)

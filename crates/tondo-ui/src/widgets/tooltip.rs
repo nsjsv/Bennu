@@ -1,4 +1,4 @@
-//! 悬停提示：指针在控件上停半秒，下面浮出一句说明。每个控件都要停够半秒，挨着划过去的不出。
+//! 悬停提示：指针在控件上停半秒，下面浮出一句说明。每个控件都要停够半秒，挨着划过去的不出；按了键、按下了指针就收。
 
 use std::time::Duration;
 
@@ -113,6 +113,8 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
             // 指针停在上面、键盘焦点显在里面的控件上（图标按钮没有字，用键盘的人也要看得到说明）都出提示。
             Event::Hovered(inside) => self.want(inside, self.focus_shown, cx),
             Event::ShowFocus(shown) => self.want(self.hovered, shown, cx),
+            // 动手了就不再盖着下面的东西，指针出去再进来才又出；焦点引出来的留着。
+            Event::HoverSpent => self.want(false, self.focus_shown, cx),
             Event::Wake if self.hovered || self.focus_shown => self.appear.come(),
             _ => {}
         }

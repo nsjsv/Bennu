@@ -43,8 +43,14 @@ impl<A: App> Pane<A> {
             return;
         }
         match event {
-            InputEvent::Key(_) => self.keys_drive(),
-            InputEvent::PointerPressed { .. } => self.pointer_drives(common, now),
+            InputEvent::Key(_) => {
+                self.keys_drive();
+                self.spend_hover(common, now);
+            }
+            InputEvent::PointerPressed { .. } => {
+                self.pointer_drives(common, now);
+                self.spend_hover(common, now);
+            }
             _ => {}
         }
         match event {

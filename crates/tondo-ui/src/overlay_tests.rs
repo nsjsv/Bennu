@@ -150,6 +150,39 @@ fn a_tooltip_waits_half_a_second_and_leaves_with_the_pointer() {
     assert!(harness.runtime.next_wakeup(MAIN_WINDOW).is_none());
 }
 
+/// 指针停着没动，人改用键盘了、按下了：停着引出来的提示收起来，不一直盖着下面的东西；指针出去再进来才又出。
+#[test]
+fn a_tooltip_leaves_once_a_key_or_the_pointer_is_pressed() {
+    let letter = InputEvent::Key(KeyInput {
+        key: Key::Other,
+        text: Some("a".into()),
+        modifiers: Modifiers::default(),
+    });
+    let mut harness = Harness::new(Toolbar::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let (x, y) = center(bounds_of(&harness, 2));
+    let press = InputEvent::PointerPressed {
+        x,
+        y,
+        button: tondo::PointerButton::Primary,
+    };
+    for spent in [letter, press] {
+        harness.send(InputEvent::PointerMoved { x, y });
+        harness.settle();
+        harness.wait_for_wakeup();
+        harness.settle();
+        assert_eq!(bubbles(&harness), 1);
+        harness.send(spent);
+        harness.settle();
+        assert_eq!(bubbles(&harness), 0);
+        harness.send(InputEvent::PointerMoved { x: x + 1.0, y });
+        harness.settle();
+        assert!(harness.runtime.next_wakeup(MAIN_WINDOW).is_none());
+        harness.send(InputEvent::PointerMoved { x: 1.0, y: 1.0 });
+        harness.settle();
+    }
+}
+
 /// 提示控件下面挂着几个浮层。
 fn bubbles(harness: &Harness<Toolbar>) -> usize {
     bubbles_of(harness, 2)

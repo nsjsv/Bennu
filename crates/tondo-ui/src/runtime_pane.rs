@@ -370,6 +370,13 @@ impl<A: App> Pane<A> {
         }
     }
 
+    /// 按了键、按下了指针：告诉指针底下的各层（[`Event::HoverSpent`]）。
+    pub(super) fn spend_hover(&mut self, common: &mut Common<A>, now: Instant) {
+        for id in self.hovered.clone() {
+            self.send(common, id, &Event::HoverSpent, now);
+        }
+    }
+
     /// 推动画到 `now`；停下来要定时的（悬停提示该出来）记下来。
     pub(super) fn animate(&mut self, now: Instant) {
         let seconds = self.last_tick.map_or(FIRST_FRAME_SECONDS, |last| {

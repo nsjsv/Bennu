@@ -30,7 +30,6 @@ use wayland_client::protocol::wl_output::{Transform, WlOutput};
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, EventQueue, QueueHandle};
-use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1;
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
 use wayland_protocols::xdg::dialog::v1::client::xdg_wm_dialog_v1::XdgWmDialogV1;
 use wayland_protocols::xdg::foreign::zv2::client::zxdg_exporter_v2::ZxdgExporterV2;
@@ -42,7 +41,7 @@ use super::export::bind_exporter;
 use super::icon::{bind_icons, Icons};
 use super::input::WaylandKeymap;
 use super::parent::{bind_dialogs, bind_importer};
-use super::regions::bind_effects;
+use super::regions::{bind_effects, BackgroundEffects};
 use super::scale::ScaleManagers;
 use super::text_input::TextInput;
 use super::toplevel::Toplevel;
@@ -189,7 +188,7 @@ pub(crate) struct Client {
     pub(crate) compositor: CompositorState,
     pub(crate) xdg_shell: XdgShell,
     pub(crate) scales: ScaleManagers,
-    pub(crate) effects: Option<ExtBackgroundEffectManagerV1>,
+    pub(crate) effects: Option<BackgroundEffects>,
     /// 合成器说它会模糊窗口后面（绑上 `effects` 以后、配置窗口以前就说了，之后变了再说）。
     can_blur: bool,
     /// 导入别的程序导出的窗口（挂到它下面）；合成器不支持时没有。

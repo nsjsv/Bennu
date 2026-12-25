@@ -399,6 +399,9 @@ async fn run_queued_create_symbolic_links(
     Ok(FileOperationOutcome::NoHistory)
 }
 
+/// 一起放回收站的个数：再多也快不了多少，取消、暂停却要等这一批放完。
+const TRASHED_TOGETHER: usize = 64;
+
 async fn run_queued_trash(
     paths: Vec<PathBuf>,
     mut controls: FileOperationControls,
@@ -409,35 +412,43 @@ async fn run_queued_trash(
     let mut entries = Vec::new();
     let mut progress = ItemCountReporter::new(output, task_id);
     let mut untrashable = Vec::new();
-    for (index, path) in paths.into_iter().enumerate() {
+    let mut stopped = None;
+    for together in paths.chunks(TRASHED_TOGETHER) {
         let trashed = match controls.wait_until_running().await {
-            Ok(()) => file_core::trash_path(&path, controls.cancellation_token()).await,
-            Err(error) => Err(error),
+            Ok(()) => file_core::trash_paths(together, &controls.cancellation_token()).await,
+            Err(error) => vec![Err(error)],
         };
-        match trashed {
-            Ok(entry) => entries.push(entry),
-            Err(FileError::TrashUnavailable { reason, .. }) => {
-                tracing::warn!(
-                    target: "app_ui::file_operations",
-                    event = "trash_unavailable",
-                    path = %path.display(),
-                    %reason,
-                    "item cannot be moved to Trash; asking to delete it permanently"
-                );
-                untrashable.push(path);
-            }
-            // 取消也走这里：队列按"正在取消"把它记成已取消。已放入的照样能撤销。
-            Err(error) => {
-                return FileOperationCompletion::Failed {
-                    error: error.to_string(),
-                    partial_outcome: FileOperationOutcome::Trash {
-                        entries,
-                        untrashable,
-                    },
+        for (path, trashed) in together.iter().zip(trashed) {
+            match trashed {
+                Ok(entry) => entries.push(entry),
+                Err(FileError::TrashUnavailable { reason, .. }) => {
+                    tracing::warn!(
+                        target: "app_ui::file_operations",
+                        event = "trash_unavailable",
+                        path = %path.display(),
+                        %reason,
+                        "item cannot be moved to Trash; asking to delete it permanently"
+                    );
+                    untrashable.push(path.clone());
+                }
+                Err(error) => {
+                    stopped.get_or_insert(error);
                 }
             }
         }
-        progress.finished(index + 1, total).await;
+        // 取消也走这里：队列按"正在取消"把它记成已取消。已放入的照样能撤销。
+        if let Some(error) = stopped {
+            return FileOperationCompletion::Failed {
+                error: error.to_string(),
+                partial_outcome: FileOperationOutcome::Trash {
+                    entries,
+                    untrashable,
+                },
+            };
+        }
+        progress
+            .finished(entries.len() + untrashable.len(), total)
+            .await;
     }
 
     FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {

@@ -150,8 +150,8 @@ pub use transfer_conflict::{
 };
 pub use trash_bin::{
     delete_trash_entry, empty_trash, empty_trash_with_cancellation, restore_trash_entry,
-    scan_trash, scan_trash_with_cancellation, trash_path, TrashEntry, TrashRestoreEntry, TrashScan,
-    TrashVerificationBatch,
+    scan_trash, scan_trash_with_cancellation, trash_path, trash_paths, TrashEntry,
+    TrashRestoreEntry, TrashScan, TrashVerificationBatch,
 };
 pub use type_family::{type_family_by_name, TypeFamily};
 pub use volume::{volume_usage, VolumeUsage};

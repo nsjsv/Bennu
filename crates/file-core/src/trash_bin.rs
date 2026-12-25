@@ -9,7 +9,7 @@ mod trash_info;
 
 pub use batch::TrashVerificationBatch;
 pub use catalog::trash_watch_directories;
-pub use commit::trash_path;
+pub use commit::{trash_path, trash_paths};
 pub use model::{TrashEntry, TrashRestoreEntry, TrashScan};
 pub use operations::{
     delete_trash_entry, empty_trash, empty_trash_with_cancellation, restore_trash_entry,

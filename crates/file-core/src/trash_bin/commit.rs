@@ -5,6 +5,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
+use futures_util::future::join_all;
 use tokio_util::sync::CancellationToken;
 
 use super::catalog::{
@@ -40,6 +41,20 @@ pub async fn trash_path(
         path,
         message: format!("Trash worker failed: {join_error}"),
     })?
+}
+
+/// 几个一起放，结果先后照 `paths`；一个放不进不拦别的。每个 `.trashinfo` 都要等它写到盘上才能动文件，一起等时
+/// 文件系统一次就全写下去了，不用一个个排着。
+pub async fn trash_paths(
+    paths: &[PathBuf],
+    cancellation: &CancellationToken,
+) -> Vec<Result<TrashRestoreEntry, FileError>> {
+    join_all(
+        paths
+            .iter()
+            .map(|path| trash_path(path, cancellation.clone())),
+    )
+    .await
 }
 
 /// 每次放入各读一次 mountinfo。

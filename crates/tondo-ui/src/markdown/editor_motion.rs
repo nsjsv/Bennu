@@ -102,7 +102,7 @@ pub(super) struct Moved {
 
 /// 换下去的一块：排好的样子、原来画着的上沿、每个字在原文里的下落。
 pub(super) struct Left {
-    pub(super) piece: Box<Piece>,
+    pub(super) piece: Piece,
     pub(super) top: f32,
     pub(super) fates: Vec<Fate>,
 }
@@ -173,7 +173,12 @@ impl Motion {
         self.edges.aim(ends, self.caret[0].value() as f32);
         self.caret[0].set_target(f64::from(x));
         self.caret[1].set_target(f64::from(top));
-        self.height.set_target(f64::from(height));
+        // 变高当场到位：光标到了新的末尾，外面的滚动区这就要滚过去，量出来的得是真的高。变矮了慢慢收。
+        let height = f64::from(height);
+        match height > self.height.value() {
+            true => self.height.jump_to(height),
+            false => self.height.set_target(height),
+        }
         self.painted = self.look();
     }
 
@@ -198,6 +203,23 @@ impl Motion {
         for spring in &mut self.caret {
             spring.jump_to(spring.target());
         }
+        self.edges.land();
+        self.painted = self.look();
+    }
+
+    /// 光标上面没排过的块排了出来，整篇跟着往下挪了 `distance`，高成了 `height`：外面的滚动区也跟着挪，看着的不动，
+    /// 光标、换下去的字、正变着的高原样接着动。
+    pub(super) fn follow(&mut self, distance: f32, height: f32) {
+        self.caret[1].shift(f64::from(distance));
+        for ghost in &mut self.ghosts {
+            ghost.origin.1 += distance;
+        }
+        self.height.shift(f64::from(height) - self.height.target());
+        self.painted = self.look();
+    }
+
+    /// 选中的那头刚排出来：底色直接铺到那里，不从别处滑过来。
+    pub(super) fn land_edges(&mut self) {
         self.edges.land();
         self.painted = self.look();
     }
@@ -438,9 +460,9 @@ impl Motion {
         [left, top, left + width, top + height]
     }
 
-    /// 选中底色每一行的左、上、右、下，两头换成正滑到的地方。
-    pub(super) fn selection_rows(&self, spans: &[Rect]) -> Vec<[f32; 4]> {
-        self.edges.rows(spans)
+    /// 选中底色看得见的每一行的左、上、右、下，在里面的那头（`ends`）换成正滑到的地方。
+    pub(super) fn selection_rows(&self, spans: &[Rect], ends: [bool; 2]) -> Vec<[f32; 4]> {
+        self.edges.rows_in_sight(spans, ends)
     }
 
     /// 画换下去的字（`origin` 是整篇的左上角在画布上的位置）。

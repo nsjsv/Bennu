@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use tondo::{TextChange, TextSystem};
 
-use super::document::{Block, Splice};
+use super::document::{Block, Document, Splice};
 use super::draft::DraftState;
 use super::editor::MarkdownEditor;
 use super::editor_motion::{Fate, Left, Moved, MORPH_BUDGET};
@@ -47,7 +47,10 @@ impl Shift {
     }
 }
 
-/// 排好的样子：排法、整篇、每一块排的是什么。
+/// 改了一处换掉的块不超过两倍这么多就都当场排好，再多只排光标前后各这么多块，别的等露出来再排。
+const AT_ONCE: usize = 32;
+
+/// 排好的样子：排法、整篇、每一块排的是什么（没排的块该排什么）。
 pub(super) struct Laid {
     pub(super) form: Form,
     pub(super) sheet: Sheet,
@@ -84,12 +87,42 @@ impl Laid {
         }
     }
 
-    /// 原文改了一处（`change`），文章里的块换了几块（`splice`）：排过的跟着挪下标、挪位置，改到的作废。
-    /// 第 `index` 块藏了符号的话，显示的字和原文怎么对上。
+    /// 第 `index` 块藏了符号的话，显示的字和原文怎么对上（没排过的没有）。
     pub(super) fn map(&self, index: usize) -> Option<&LiveMap> {
         self.entries.get(index)?.map.as_ref()
     }
 
+    /// 露着的那一截到了 `shown`，马上要滚到的是第 `goal` 块：没排的排好（[`Sheet::unfold`]）。
+    pub(super) fn unfold(
+        &mut self,
+        shown: Range<f32>,
+        goal: usize,
+        text: &mut TextSystem,
+        from: &Script<'_>,
+    ) -> Option<f32> {
+        let mut shaper = Shaper::new(text, self.form);
+        let entries = &mut self.entries;
+        self.sheet.unfold(shown, Some(goal), &mut |block| {
+            lay(&mut shaper, from, &mut entries[block])
+        })
+    }
+
+    /// 第 `block` 块上下各 `reach` 远没排的排好（[`Sheet::unfold_around`]）。
+    pub(super) fn unfold_around(
+        &mut self,
+        block: usize,
+        reach: f32,
+        text: &mut TextSystem,
+        from: &Script<'_>,
+    ) -> bool {
+        let mut shaper = Shaper::new(text, self.form);
+        let entries = &mut self.entries;
+        self.sheet.unfold_around(block, reach, &mut |block| {
+            lay(&mut shaper, from, &mut entries[block])
+        })
+    }
+
+    /// 原文改了一处（`change`），文章里的块换了几块（`splice`）：排过的跟着挪下标、挪位置，改到的作废。
     pub(super) fn forget(&mut self, change: &TextChange, splice: &Splice) {
         let replaced = change.replaced();
         let moved = |at: usize| at - change.removed + change.inserted;
@@ -128,6 +161,10 @@ impl<S: 'static> MarkdownEditor<S> {
         let state = self.draft.state();
         let document = &state.document;
         let reveal_at = self.reveal_at;
+        let from = Script {
+            state: &state,
+            reveal_at,
+        };
         let want = |index: usize| match &self.segments[index] {
             Segment::Block(block) => match &document.blocks()[*block] {
                 Block::Text { kind, content, .. } => {
@@ -151,9 +188,9 @@ impl<S: 'static> MarkdownEditor<S> {
         };
         // 正在拼的字只插在光标所在那一段里：它变了那一块也要重排。
         let caret = state.edit.cursor();
-        let composing = match find(document, &self.segments, caret) {
-            Found::In(index) => Some(index),
-            Found::Between(..) => None,
+        let (composing, near_caret) = match find(document, &self.segments, caret) {
+            Found::In(index) => (Some(index), index),
+            Found::Between(before, after) => (None, before.or(after).unwrap_or(0)),
         };
         let preedit = |index: usize, wanted: &Shows| match Some(index) == composing {
             true => preedit_in(&state, &segment_range(wanted, &state)),
@@ -186,7 +223,6 @@ impl<S: 'static> MarkdownEditor<S> {
         let mut pieces = Vec::with_capacity(count - head - tail);
         let mut entries = Vec::with_capacity(count - head - tail);
         let (mut arrived, mut left) = (Vec::new(), Vec::new());
-        let mut shaper = Shaper::new(text, laid.form);
         let mut old = (head..)
             .zip(old_pieces.into_iter().zip(old_entries))
             .peekable();
@@ -212,17 +248,26 @@ impl<S: 'static> MarkdownEditor<S> {
             if head + entries.len() == index + 1 {
                 continue;
             }
-            let mut entry = Entry {
+            pieces.push(blank(&laid.form, document, &wanted));
+            entries.push(Entry {
                 preedit: preedit(index, &wanted),
                 shows: wanted,
                 stale: false,
                 map: None,
-            };
-            let piece = Box::new(lay(&mut shaper, &state, &mut entry));
+            });
             arrived.push(index);
             was.push(None);
-            pieces.push(piece);
-            entries.push(entry);
+        }
+        // 光标那块总是当场排好（光标画在哪要问它）；头一回、粘贴一大篇时别的等露出来再排。
+        let at_once = match (first_time, arrived.len() <= 2 * AT_ONCE) {
+            (true, _) => 0,
+            (false, true) => usize::MAX,
+            (false, false) => AT_ONCE,
+        };
+        arrived.retain(|index| index.abs_diff(near_caret) <= at_once);
+        let mut shaper = Shaper::new(text, laid.form);
+        for index in &arrived {
+            pieces[index - head] = lay(&mut shaper, &from, &mut entries[index - head]);
         }
         for (at, (piece, entry)) in old {
             let top = drift(at, &piece);
@@ -247,6 +292,7 @@ impl<S: 'static> MarkdownEditor<S> {
             (index, fates)
         })
         .collect();
+        left.retain(|(piece, _, _)| piece.is_laid());
         let left = nearest(left, near, |(piece, _, top)| {
             (*top, piece.height(), piece.len())
         })
@@ -310,8 +356,25 @@ fn preedit_in(state: &DraftState, range: &Range<usize>) -> Option<(usize, usize)
         .map(|preedit| (caret - range.start, preedit.text.len()))
 }
 
+/// 照什么排：文章，和按原文哪个位置露出符号。
+pub(super) struct Script<'a> {
+    pub(super) state: &'a DraftState,
+    pub(super) reveal_at: usize,
+}
+
+/// 还没排的一块，按估的高占着地方。
+fn blank(form: &Form, document: &Document, shows: &Shows) -> Piece {
+    match shows {
+        Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
+            Piece::guess(form, &document.blocks()[*block])
+        }
+        Shows::Line(range) => Piece::guess_line(form, range.len()),
+    }
+}
+
 /// 排一块；一段字藏了符号的，显示的字和原文怎么对上记在 `entry` 上。
-fn lay(shaper: &mut Shaper<'_>, state: &DraftState, entry: &mut Entry) -> Piece {
+fn lay(shaper: &mut Shaper<'_>, from: &Script<'_>, entry: &mut Entry) -> Piece {
+    let state = from.state;
     let (document, source) = (&state.document, state.edit.text());
     let composing = state
         .edit
@@ -323,7 +386,7 @@ fn lay(shaper: &mut Shaper<'_>, state: &DraftState, entry: &mut Entry) -> Piece 
             let Block::Text { kind, content, .. } = block else {
                 return Piece::rendered(shaper, block);
             };
-            let caret = reveal.as_ref().map(|_| state.edit.cursor() - range.start);
+            let caret = reveal.as_ref().map(|_| from.reveal_at - range.start);
             let preedit = composing.map(|(_, text)| text);
             let look = live_look(*kind, &content.inline, &source[range], caret, preedit);
             let piece = Piece::live(shaper, block, &look);

@@ -88,6 +88,8 @@ pub(crate) struct Scroller {
     placed: (i64, i32, i32),
     /// 人挪的（滚轮、触控板、拖滑块、按键、拖到边上自动滚），不是直接设到哪（[`Self::hold`]）；看过就清掉。
     moved: bool,
+    /// 正滚去、停在末尾的时候内容变高了（[`Self::follow`]）：下次排版量出新的末尾，接着滚到那里。
+    to_end: bool,
 }
 
 impl Scroller {
@@ -107,6 +109,7 @@ impl Scroller {
             gutter: Rect::default(),
             placed: (0, 0, 0),
             moved: false,
+            to_end: false,
         }
     }
 
@@ -166,6 +169,9 @@ impl Scroller {
         self.max_offset = max;
         self.viewport = viewport;
         self.scale = scale;
+        if std::mem::take(&mut self.to_end) {
+            self.offset.set_target(max);
+        }
         if self.offset.target() > max || self.offset.value() > max {
             self.inertia = None;
             self.offset.jump_to(self.offset.value().min(max));
@@ -313,6 +319,14 @@ impl Scroller {
     pub(crate) fn resting_at_end(&self) -> bool {
         let end = self.max_offset - 0.5;
         self.offset.target() >= end && self.offset.value() >= end
+    }
+
+    /// 看着的内容自己往下挪了 `distance`（逻辑像素，上面没排过的排出来比估的高）：偏移和要滚去的地方一起挪，看着的
+    /// 不动，正滚着的接着滚；要滚到末尾的滚到新的末尾。
+    pub(crate) fn follow(&mut self, distance: f64) {
+        let heading = self.offset.target();
+        self.to_end = heading > 0.0 && heading >= self.max_offset - 0.5;
+        self.offset.shift(distance);
     }
 
     /// 换显示方式时让某一项留在原来的高度：偏移直接设到 `offset`（逻辑像素），排版时夹进内容范围。

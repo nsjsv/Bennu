@@ -81,6 +81,15 @@ impl SelectionEdges {
     /// 选中底色每一行的左、上、右、下（和 `spans` 同一套坐标）：头一行开头那道边、末一行结尾那道边换成正滑到的地方。
     /// 哪道是开头、结尾按离目标近的认，从右往左排的字也对。
     pub(crate) fn rows(&self, spans: &[Rect]) -> Vec<[f32; 4]> {
+        self.rows_in_sight(spans, [true, true])
+    }
+
+    /// 同 [`Self::rows`]，`spans` 只是看得见的那几行：`ends` 说选中的开头、结尾在不在里面，不在的那头照排好的。
+    pub(crate) fn rows_in_sight(
+        &self,
+        spans: &[Rect],
+        [starts, stops]: [bool; 2],
+    ) -> Vec<[f32; 4]> {
         let mut rows: Vec<[f32; 4]> = spans
             .iter()
             .map(|span| {
@@ -93,10 +102,10 @@ impl SelectionEdges {
             })
             .collect();
         if let Some([start, end]) = &self.ends {
-            if let Some(first) = rows.first_mut() {
+            if let Some(first) = rows.first_mut().filter(|_| starts) {
                 slide(first, start.target() as f32, start.value() as f32);
             }
-            if let Some(last) = rows.last_mut() {
+            if let Some(last) = rows.last_mut().filter(|_| stops) {
                 slide(last, end.target() as f32, end.value() as f32);
             }
         }

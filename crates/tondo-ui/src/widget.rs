@@ -1,6 +1,7 @@
 //! 控件接口，以及排版、绘制时控件拿到的上下文（处理事件时的在 `event_cx`）。
 
 use std::any::Any;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -545,6 +546,19 @@ pub trait Widget<S: 'static>: AsAny {
         None
     }
 
+    /// 自己露在外面的是哪一截（上沿、下沿，物理像素，相对自己的上沿）：长文章没排的块先按估的高占着地方，露出来了
+    /// 在这里排好。高变了就返回看着的内容往下挪了多少（没挪是 0）：框架重新排一遍，外面的滚动区跟着挪这么多，看着的
+    /// 不动。排版时叫过 [`LayoutCx::unfold_in_sight`] 的才会来问，每次排完版、定范围之前问，直到 `None`。
+    fn unfold(&mut self, _sight: Range<f32>, _text: &mut TextSystem) -> Option<f32> {
+        None
+    }
+
+    /// 里面看着的内容自己往下挪了 `distance` 逻辑像素（[`Self::unfold`]）：滚的控件跟着挪、交回要怎么更新，看着的
+    /// 不动、正滚着的接着滚；不会滚的是 `None`，接着问再外面一层。
+    fn follow(&mut self, _distance: f64) -> Option<Change> {
+        None
+    }
+
     /// 描述里说一出现就该有键盘焦点（`.focused(true)`）：新建这个控件时框架替它要。已经在树上的
     /// 换描述时自己在 [`Widget::merge`] 里给 [`Change::FOCUS`]。
     fn wants_focus(&self) -> bool {
@@ -821,6 +835,11 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
     pub fn measure(&mut self, child: NodeId, constraints: Constraints) -> Extent {
         self.tree
             .layout_node(child, constraints, self.shared, self.app)
+    }
+
+    /// 只排了露出来的那些：排完以后每次都来问露着的是哪一截（[`Widget::unfold`]）。
+    pub(crate) fn unfold_in_sight(&mut self) {
+        self.tree.unfold_in_sight(self.node);
     }
 
     /// 把子控件放在离自己左上角 `(x, y)` 的地方（物理像素）。

@@ -5,10 +5,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Color, Painter, PointerButton, PointerShape, Rect, Transfer};
+use tondo::{Color, Painter, PointerButton, PointerShape, Rect, TextSystem, Transfer};
 
 use super::document::Document;
-use super::sheet::{Form, Shaper, Sheet, Spot, Still};
+use super::sheet::{Form, Piece, Shaper, Sheet, Spot, Still};
 use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -102,14 +102,45 @@ impl MarkdownView {
     }
 
     #[cfg(test)]
+    pub(super) fn laid_blocks(&self) -> usize {
+        self.sheet.as_ref().map_or(0, |(_, sheet)| sheet.laid())
+    }
+
+    #[cfg(test)]
     pub(super) fn selection_edges(&self) -> Option<[(f32, f32); 2]> {
         self.edges.probe()
     }
 
     pub(super) fn selected_text(&self) -> String {
         match (self.selected(), &self.sheet) {
-            (Some((from, to)), Some((_, sheet))) => sheet.copy(from, to),
+            (Some((from, to)), Some(_)) => self.text_between(from, to),
             _ => String::new(),
+        }
+    }
+
+    /// `from..to` 选中的字：块和块之间一个换行。
+    fn text_between(&self, from: Spot, to: Spot) -> String {
+        let blocks = &self.document.blocks()[from.block..=to.block];
+        let last = blocks.len() - 1;
+        let mut copied = String::new();
+        for (index, block) in blocks.iter().enumerate() {
+            let text = block.shown_text();
+            let start = if index == 0 { from.at } else { 0 };
+            let end = if index == last { to.at } else { text.len() };
+            if index > 0 {
+                copied.push('\n');
+            }
+            copied.push_str(&text[start..end]);
+        }
+        copied
+    }
+
+    /// 整篇最后一个位置。
+    fn end(&self) -> Spot {
+        let blocks = self.document.blocks();
+        Spot {
+            block: blocks.len().saturating_sub(1),
+            at: blocks.last().map_or(0, |last| last.shown_text().len()),
         }
     }
 
@@ -120,12 +151,9 @@ impl MarkdownView {
     }
 
     fn select_all<S>(&mut self, cx: &mut EventCx<'_, S>) {
-        let Some((_, sheet)) = &self.sheet else {
-            return;
-        };
         // 从光标那头（没选过是按下的地方）往两边展开。
         let from = self.selection.map_or(self.pressed, |(_, focus)| focus);
-        self.selection = Some((Spot::default(), sheet.end()));
+        self.selection = Some((Spot::default(), self.end()));
         self.aim_edges(from);
         cx.select_primary(&self.selected_text());
         cx.invalidate(Change::ANIMATE);
@@ -134,6 +162,14 @@ impl MarkdownView {
     fn current_mark(&self) -> Option<&Mark> {
         let marks = self.marks.as_ref()?;
         marks.all.get(marks.current?)
+    }
+
+    /// `mark` 那几个字在每一排上占的地方。
+    fn mark_rows(&self, sheet: &Sheet, mark: &Mark) -> Vec<Rect> {
+        sheet
+            .unit_span(&self.document, mark.unit, mark.range.clone())
+            .map(|(from, to)| sheet.rows(from, to, from.block..to.block + 1, &Still))
+            .unwrap_or_default()
     }
 
     /// `visible` 这几块里要垫的底色（相对整篇的左上角）。
@@ -151,21 +187,28 @@ impl MarkdownView {
             .take_while(|(_, mark)| block_of(mark).is_some_and(|block| block < visible.end))
             .flat_map(|(offset, mark)| {
                 let color = (marks.tint)(palette, marks.current == Some(first + offset));
-                sheet
-                    .unit_span(&self.document, mark.unit, mark.range.clone())
-                    .map(|(from, to)| sheet.rows(from, to, &Still))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(move |rect| (rect, color))
+                let rows = self.mark_rows(sheet, mark).into_iter();
+                rows.map(move |rect| (rect, color))
             })
             .collect()
+    }
+
+    /// 选中底色每一行的左、上、右、下，`shown` 是看得见的那几块。
+    fn selection_rows(&self, sheet: &Sheet, shown: Range<usize>) -> Vec<[f32; 4]> {
+        let Some((from, to)) = self.selected().filter(|_| self.has_focus) else {
+            return Vec::new();
+        };
+        let ends = [from, to].map(|spot| shown.contains(&spot.block));
+        let rows = sheet.rows(from, to, shown, &Still);
+        self.edges.rows_in_sight(&rows, ends)
     }
 
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的位置。
     fn hit<S>(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<Spot> {
         let (_, sheet) = self.sheet.as_ref()?;
         let bounds = cx.bounds();
-        Some(sheet.hit(x as f32 - bounds.x as f32, y as f32 - bounds.y as f32))
+        let y = sheet.in_sight(y as f32 - bounds.y as f32);
+        Some(sheet.hit(x as f32 - bounds.x as f32, y))
     }
 }
 
@@ -192,7 +235,8 @@ impl<S: 'static> Widget<S> for MarkdownView {
             change |= Change::LAYOUT | Change::PAINT;
         }
         if self.current_mark().is_some() && self.current_mark() != current.as_ref() {
-            change |= Change::REVEAL;
+            // 重新排版时先把那一处附近排好（[`Widget::unfold`]），滚到哪才算得准。
+            change |= Change::REVEAL | Change::LAYOUT;
         }
         change
     }
@@ -202,10 +246,8 @@ impl<S: 'static> Widget<S> for MarkdownView {
     }
 
     fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
-        let mark = self.current_mark()?;
         let (_, sheet) = self.sheet.as_ref()?;
-        let (from, to) = sheet.unit_span(&self.document, mark.unit, mark.range.clone())?;
-        let first = *sheet.rows(from, to, &Still).first()?;
+        let first = *self.mark_rows(sheet, self.current_mark()?).first()?;
         Some(first.translate(bounds.x, bounds.y))
     }
 
@@ -228,14 +270,16 @@ impl<S: 'static> Widget<S> for MarkdownView {
         let width = constraints.max.width;
         let form = Form::of(cx, width).zoomed(self.zoom);
         if self.sheet.as_ref().is_none_or(|(was, _)| *was != form) {
-            // 换了排法：选中的位置还按块、字节记着，照样对。
-            let sheet = Sheet::lay(&mut Shaper::new(cx.text(), form), &self.document);
+            // 换了排法：露出来的重排（[`Widget::unfold`]），正看着的停在原处；选中的位置还按块、字节记着，照样对。
+            let mut sheet = Sheet::new(form);
+            let blocks = self.document.blocks().iter();
+            sheet.put(0, blocks.map(|block| Piece::guess(&form, block)).collect());
+            if let Some((_, old)) = &self.sheet {
+                sheet.stay_as(old);
+            }
             self.sheet = Some((form, sheet));
-            // 换了排法：选中的两头直接到新地方，不从旧排法里飞过来。
-            self.aim_edges(self.pressed);
-            self.edges.land();
-            self.painted = self.edges.places();
         }
+        cx.unfold_in_sight();
         let height = self.sheet.as_ref().map_or(0.0, |(_, sheet)| sheet.height());
         cx.set_float(
             self.menu
@@ -248,13 +292,37 @@ impl<S: 'static> Widget<S> for MarkdownView {
         )
     }
 
+    fn unfold(&mut self, sight: Range<f32>, text: &mut TextSystem) -> Option<f32> {
+        let goal = self
+            .current_mark()
+            .and_then(|mark| self.document.block_of_unit(mark.unit));
+        let selected = self.selected();
+        let (form, sheet) = self.sheet.as_mut()?;
+        let unseen = |sheet: &Sheet| {
+            selected.is_some_and(|(from, to)| {
+                [from, to]
+                    .iter()
+                    .any(|spot| !sheet.piece(spot.block).is_laid())
+            })
+        };
+        let was_unseen = unseen(sheet);
+        let blocks = self.document.blocks();
+        let mut shaper = Shaper::new(text, *form);
+        let moved = sheet.unfold(sight, goal, &mut |block| {
+            Piece::rendered(&mut shaper, &blocks[block])
+        });
+        if moved.is_some() && was_unseen {
+            // 选中的那头这才排出来：底色直接铺到那里，不从别处滑过来。
+            self.aim_edges(self.pressed);
+            self.edges.land();
+            self.painted = self.edges.places();
+        }
+        moved
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let Some((_, sheet)) = &self.sheet else {
             return;
-        };
-        let rows = match self.selected().filter(|_| self.has_focus) {
-            Some((from, to)) => self.edges.rows(&sheet.rows(from, to, &Still)),
-            None => Vec::new(),
         };
         let bounds = cx.bounds;
         let cx_palette = cx.theme.palette;
@@ -263,7 +331,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             cx,
             bounds,
             |visible| self.tinted(&cx_palette, visible),
-            &rows,
+            |shown| self.selection_rows(sheet, shown),
             &Still,
         );
     }
@@ -372,7 +440,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
         };
         let bounds = cx.bounds();
         sheet
-            .parts(self.document.blocks().iter().map(Some))
+            .parts((self.document.blocks().iter()).map(|block| (Some(block), block.shown_text())))
             .into_iter()
             .map(|(role, text, rect, level)| {
                 let mut node = Node::new(role);

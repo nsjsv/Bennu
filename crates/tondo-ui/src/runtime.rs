@@ -668,6 +668,15 @@ mod faded_tests;
 #[cfg(test)]
 #[path = "markdown_editor_tests.rs"]
 mod markdown_editor_tests;
+
+#[cfg(test)]
+#[path = "long_markdown_tests.rs"]
+mod long_markdown_tests;
+
+#[cfg(test)]
+#[path = "markdown_costs_tests.rs"]
+mod markdown_costs_tests;
+
 #[cfg(test)]
 #[path = "markdown_view_tests.rs"]
 mod markdown_view_tests;

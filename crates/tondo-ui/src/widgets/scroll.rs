@@ -210,6 +210,11 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         Some(Change::ANIMATE)
     }
 
+    fn follow(&mut self, distance: f64) -> Option<Change> {
+        self.scroller.follow(distance);
+        Some(Change::LAYOUT)
+    }
+
     fn reveal(&mut self, area: Rect, bounds: Rect) -> Change {
         let scale = f64::from(self.scroller.scale());
         let offset = self.scroller.pixel_offset() as f64;

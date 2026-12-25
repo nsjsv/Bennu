@@ -7,7 +7,7 @@ use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Cursor, LayoutGlyph, LayoutRun, 
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{
-    draw_runs, record_glyph, shaping_for, FontStyle, FontWeight, LineBox, TextSystem, LINE_HEIGHT,
+    draw_runs, line_height, record_glyph, shaping_for, FontStyle, FontWeight, LineBox, TextSystem,
     TAB_WIDTH,
 };
 use crate::{Color, Painter, Rect};
@@ -89,7 +89,7 @@ impl TextSystem {
         size: f32,
         width: Option<f32>,
     ) -> Paragraph {
-        let metrics = Metrics::new(size, (size * LINE_HEIGHT).ceil());
+        let metrics = Metrics::new(size, line_height(size));
         let text: String = spans.iter().map(|(text, _)| *text).collect();
         let starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))

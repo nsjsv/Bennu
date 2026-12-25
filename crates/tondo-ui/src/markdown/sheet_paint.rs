@@ -66,15 +66,16 @@ impl Sheet {
         first..last.max(first)
     }
 
-    /// 画整篇（只画看得见的块）：先画底、符号，再垫选中的底色（`selection` 每行左、上、右、下，相对整篇的左上角，
-    /// 两头可以落在像素中间），最后画字。整篇从 `area` 的左上角画起，符号、横线和 `area` 一样宽。
+    /// 画整篇（只画看得见的块）：先画底、符号，再垫 `marks` 那几处和选中的底色，最后画字。`marks`、`selection` 按看得见
+    /// 的是哪几块给（相对整篇的左上角，选中的每行左、上、右、下，两头可以落在像素中间）。整篇从 `area` 的左上角画起，
+    /// 符号、横线和 `area` 一样宽。
     pub(crate) fn paint(
         &self,
         painter: &mut Painter,
         cx: &mut PaintCx<'_>,
         area: Rect,
         marks: impl FnOnce(Range<usize>) -> Vec<(Rect, Color)>,
-        selection: &[[f32; 4]],
+        selection: impl FnOnce(Range<usize>) -> Vec<[f32; 4]>,
         stage: &impl Stage,
     ) {
         let (origin, width) = ((area.x, area.y), area.width);
@@ -85,7 +86,10 @@ impl Sheet {
         };
         for index in visible.clone() {
             let (piece, alpha) = (&self.pieces[index], stage.deco(index));
-            match &piece.body {
+            let Some(body) = piece.body() else {
+                continue;
+            };
+            match body {
                 Body::Run(run) => run.paint_under(
                     painter,
                     cx,
@@ -111,7 +115,7 @@ impl Sheet {
             painter.fill_rect(rect.translate(origin.0, origin.1), color);
         }
         let (x, y) = (origin.0 as f32, origin.1 as f32);
-        for [left, top, right, bottom] in selection {
+        for [left, top, right, bottom] in selection(visible.clone()) {
             painter.fill_rounded_edges(
                 [x + left, y + top, x + right, y + bottom],
                 0.0,
@@ -120,7 +124,10 @@ impl Sheet {
         }
         for index in visible {
             let alpha = stage.deco(index);
-            match &self.pieces[index].body {
+            let Some(body) = self.pieces[index].body() else {
+                continue;
+            };
+            match body {
                 Body::Run(run) => {
                     let moving = stage.moving(index);
                     run.paint_text(painter, cx, at(index), alpha, moving, |byte| {

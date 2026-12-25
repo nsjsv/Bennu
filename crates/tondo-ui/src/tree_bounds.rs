@@ -172,6 +172,9 @@ impl<S: 'static> Tree<S> {
         morphs.flown.clear();
         self.layout_node(root, constraints, shared, app);
         self.place(root, 0.0, 0.0);
+        while self.unfold(shared) {
+            self.layout_node(root, constraints, shared, app);
+        }
         self.floating.clear();
         let previous = std::mem::take(&mut self.popups);
         self.readers.clear();

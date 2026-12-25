@@ -5,6 +5,7 @@
 //! 与每个单元格；围栏代码块按标注的语言高亮。每一块记着它占原文的哪几行。能搜的文字按「单元」排好：一段正文、一个
 //! 代码块、一个表格单元格各是一个单元，搜索只在单元内匹配，不匹配 Markdown 标记符号。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use super::collect::{parse, Parsed};
@@ -236,6 +237,26 @@ pub enum Block {
 }
 
 impl Block {
+    /// 排出来的字：表格是各格连起来的，格和格之间一个制表符，行和行之间一个换行，短了的行补上空格子。
+    pub(super) fn shown_text(&self) -> Cow<'_, str> {
+        match self {
+            Block::Text { content, .. } | Block::Code { content, .. } => {
+                Cow::Borrowed(&content.inline.text)
+            }
+            Block::Table { header, rows, .. } => {
+                let columns = table_columns(header, rows);
+                let row = |cells: &Vec<Unit>| {
+                    let texts = (0..columns)
+                        .map(|column| cells.get(column).map_or("", |unit| &unit.inline.text));
+                    texts.collect::<Vec<_>>().join("\t")
+                };
+                let rows: Vec<String> = std::iter::once(header).chain(rows).map(row).collect();
+                Cow::Owned(rows.join("\n"))
+            }
+            Block::Rule => Cow::Borrowed(""),
+        }
+    }
+
     /// 里面的单元，按先后。
     fn units_mut(&mut self) -> Box<dyn Iterator<Item = &mut Unit> + '_> {
         match self {
@@ -248,6 +269,14 @@ impl Block {
             Block::Rule => Box::new(std::iter::empty()),
         }
     }
+}
+
+/// 表格有几列：最长的那一行有几格。
+pub(super) fn table_columns(header: &[Unit], rows: &[Vec<Unit>]) -> usize {
+    rows.iter()
+        .map(Vec::len)
+        .fold(header.len(), usize::max)
+        .max(1)
 }
 
 #[derive(Debug, Default, PartialEq)]

@@ -1,11 +1,12 @@
 //! 排好的表格：各列先按最宽的那格量，放得下就照这个宽，放不下每列至少留几个字宽、剩下的按各列原来多宽分，格子里的
-//! 字折行。表格这一块的字是各格连起来的（格和格之间一个制表符，行和行之间一个换行），选、复制按它。
+//! 字折行。表格这一块的字是各格连起来的（[`super::document::Block::shown_text`]），
+//! 选、复制按它。
 
 use std::ops::Range;
 
 use tondo::{Color, FontWeight, Painter, Paragraph, Rect};
 
-use super::document::Unit;
+use super::document::{table_columns, Unit};
 use super::sheet::{shape, Shaper};
 use super::styles::inline_styles;
 use crate::theme::{Corner, TextSize, Tone};
@@ -15,7 +16,7 @@ use crate::widgets::layout::RULE_ALPHA;
 use crate::widgets::text::{paint_backgrounds, paint_strikes, SpanStyle};
 
 /// 表格格子里的字离格子边多远（左右、上下）。
-const CELL_PADDING: (f32, f32) = (10.0, 6.0);
+pub(super) const CELL_PADDING: (f32, f32) = (10.0, 6.0);
 /// 表格放不下时每列至少留几个字宽（正文字号的几倍），剩下的按各列原来的宽分。
 const CELL_MIN_EMS: f32 = 4.0;
 
@@ -27,8 +28,7 @@ pub(super) struct Grid {
     rows: Vec<(f32, f32)>,
     /// 每一列的左边，最后多一个：右边（相对块的左边）。
     edges: Vec<f32>,
-    /// 各格连起来的字（选、复制用）和每格从第几个字节开始。
-    text: String,
+    /// 每格在各格连起来的字里从第几个字节开始。
     starts: Vec<usize>,
 }
 
@@ -50,11 +50,7 @@ impl Grid {
             shaper.px(CELL_PADDING.0).round(),
             shaper.px(CELL_PADDING.1).round(),
         );
-        let columns = rows
-            .iter()
-            .map(Vec::len)
-            .fold(header.len(), usize::max)
-            .max(1);
+        let columns = table_columns(header, rows);
         let styled: Vec<(&str, Vec<SpanStyle>, Option<FontWeight>)> = std::iter::once(header)
             .chain(rows.iter().map(Vec::as_slice))
             .enumerate()
@@ -107,22 +103,18 @@ impl Grid {
         }
         let mut cells = Vec::with_capacity(styled.len());
         let mut row_tops = Vec::new();
-        let (mut text, mut starts) = (String::new(), Vec::with_capacity(styled.len()));
+        let (mut starts, mut start) = (Vec::with_capacity(styled.len()), 0);
         let mut top = 0.0;
-        for (row, row_cells) in styled.chunks(columns).enumerate() {
+        for row_cells in styled.chunks(columns) {
             let mut laid = Vec::with_capacity(columns);
             for (column, (cell_text, spans, weight)) in row_cells.iter().enumerate() {
                 let inner = widths[column] - 2.0 * pad_x;
                 let paragraph = shape(shaper, cell_text, spans, TextSize::Body, *weight, inner);
                 let align = alignments.get(column).copied().unwrap_or_default();
                 let x = edges[column] + pad_x + align.offset(inner, paragraph.width()).round();
-                match column {
-                    0 if row > 0 => text.push('\n'),
-                    0 => {}
-                    _ => text.push('\t'),
-                }
-                starts.push(text.len());
-                text.push_str(cell_text);
+                starts.push(start);
+                // 后面隔着一个制表符或换行。
+                start += cell_text.len() + 1;
                 laid.push(Cell {
                     at: (x, top + pad_y),
                     paragraph,
@@ -142,13 +134,14 @@ impl Grid {
             columns,
             rows: row_tops,
             edges,
-            text,
             starts,
         }
     }
 
-    pub(super) fn text(&self) -> &str {
-        &self.text
+    /// 各格连起来的字有多少字节。
+    pub(super) fn len(&self) -> usize {
+        let last = self.cells.len() - 1;
+        self.starts[last] + self.cells[last].paragraph.text().len()
     }
 
     pub(super) fn height(&self) -> f32 {

@@ -2,8 +2,11 @@
 //! 块的底——或者一个表格），会按位置找字、按字找位置、给出选中的那几块、画。只读的 [`super::markdown`] 整篇都是渲染
 //! 好的块；编辑器里光标所在那块换成照原文排的，块和块之间还有单独显示的行，改了哪几块只换哪几块（[`Sheet::splice`]）。
 //!
+//! 只排露出来的那些（见 `sheet_sight.rs`）：长文章也只花一屏的工夫、一屏的内存。
+//!
 //! 位置用 [`Spot`]：第几块、这一块排出来的字里第几个字节。表格这一块的字是各格连起来的（见 [`Grid`]）。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use tondo::{FontStyle, FontWeight, GlyphPlace, Glyphs, Paragraph, Rect, TextLine, TextSystem};
@@ -94,24 +97,23 @@ impl<'a> Shaper<'a> {
 }
 
 pub(crate) struct Sheet {
-    /// 一块一个盒子：编辑器每改一次都把整篇的块拿出来、对着新分段一块块放回去，挪的只是指针，长文章里打字不搬整篇。
-    #[allow(clippy::vec_box, reason = "块很大，打字时整列挪的只该是指针")]
-    pieces: Vec<Box<Piece>>,
+    pieces: Vec<Piece>,
     /// 块和块之间隔多远（物理像素）。
     gap: f32,
     /// 按多大的缩放排的：勾、竖条、代码块的边画的时候照它。
     scale: f32,
     width: f32,
     height: f32,
+    sight: Sight,
 }
 
-/// 排好的一块：上沿（由 [`Sheet`] 一块接一块排）、多高（物理像素，相对整篇的左上角）、不是第一块时上面多空出的、
-/// 里面是什么。
+/// 一块：上沿（由 [`Sheet`] 一块接一块排）、多高（物理像素，相对整篇的左上角）、不是第一块时上面多空出的、里面是
+/// 什么。还没排、离得远又丢掉了的里面是空的，高是估的、上次量的（见 `sheet_sight.rs`）。
 pub(crate) struct Piece {
     top: f32,
     height: f32,
     space: f32,
-    body: Body,
+    body: Option<Box<Body>>,
 }
 
 enum Body {
@@ -162,37 +164,17 @@ impl Sheet {
             scale: form.scale,
             width: form.width,
             height: 0.0,
+            sight: Sight::default(),
         }
     }
 
-    /// 整篇都排成渲染好的块。
-    pub(crate) fn lay(shaper: &mut Shaper<'_>, document: &Document) -> Self {
-        let mut sheet = Self::new(shaper.form);
-        let pieces = document
-            .blocks()
-            .iter()
-            .map(|block| Piece::rendered(shaper, block))
-            .collect();
-        sheet.splice(0..0, pieces);
-        sheet
-    }
-
-    /// 第 `range` 那几块换成 `pieces`，后面的块跟着挪。
-    pub(crate) fn splice(&mut self, range: Range<usize>, pieces: Vec<Piece>) {
-        let from = range.start;
-        self.pieces.splice(range, pieces.into_iter().map(Box::new));
-        self.stack(from);
-    }
-
     /// 把第 `range` 那几块拿出来，后面的先不挪（编辑器对着新的分段一块块留下、换掉，再 [`Self::put`] 回来）。
-    #[allow(clippy::vec_box, reason = "块很大，打字时整列挪的只该是指针")]
-    pub(crate) fn take(&mut self, range: Range<usize>) -> Vec<Box<Piece>> {
+    pub(crate) fn take(&mut self, range: Range<usize>) -> Vec<Piece> {
         self.pieces.drain(range).collect()
     }
 
     /// 在第 `at` 块那里放回 `pieces`，从它起重新定上沿。
-    #[allow(clippy::vec_box, reason = "块很大，打字时整列挪的只该是指针")]
-    pub(crate) fn put(&mut self, at: usize, pieces: Vec<Box<Piece>>) {
+    pub(crate) fn put(&mut self, at: usize, pieces: Vec<Piece>) {
         self.pieces.splice(at..at, pieces);
         self.stack(at);
     }
@@ -227,15 +209,6 @@ impl Sheet {
         &self.pieces[block]
     }
 
-    /// 第 `block` 块排出来的字。
-    pub(crate) fn text(&self, block: usize) -> &str {
-        match &self.pieces[block].body {
-            Body::Run(run) => run.paragraph.text(),
-            Body::Table(grid) => grid.text(),
-            Body::Rule => "",
-        }
-    }
-
     /// 第 `unit` 个单元（`document` 是排这篇的那份）文字里 `range` 这一段在排好的里面从哪到哪。
     pub(crate) fn unit_span(
         &self,
@@ -244,8 +217,8 @@ impl Sheet {
         range: Range<usize>,
     ) -> Option<(Spot, Spot)> {
         let block = document.block_of_unit(unit)?;
-        let start = match (&document.blocks()[block], &self.pieces[block].body) {
-            (Block::Table { header, .. }, Body::Table(grid)) => {
+        let start = match (&document.blocks()[block], self.pieces[block].body()) {
+            (Block::Table { header, .. }, Some(Body::Table(grid))) => {
                 let cell = unit - header.first()?.unit;
                 grid.at_of(cell / header.len(), cell % header.len(), 0)
             }
@@ -258,29 +231,21 @@ impl Sheet {
         Some((spot(range.start), spot(range.end)))
     }
 
-    /// 整篇最后一个位置。
-    pub(crate) fn end(&self) -> Spot {
-        let block = self.pieces.len().saturating_sub(1);
-        Spot {
-            block,
-            at: self.pieces.get(block).map_or(0, |_| self.text(block).len()),
-        }
-    }
-
-    /// 离 `(x, y)`（物理像素，相对整篇的左上角）最近的位置：块和块之间的空白算离得近的那一块。
+    /// 离 `(x, y)`（物理像素，相对整篇的左上角）最近的位置：块和块之间的空白算离得近的那一块。那一块要排好了的
+    /// （露着的、[`Self::unfold_around`] 过的都是），没排的只说得出是它的开头。
     pub(crate) fn hit(&self, x: f32, y: f32) -> Spot {
         let Some(block) = self.nearest(y) else {
             return Spot::default();
         };
         let piece = &self.pieces[block];
         let y = y - piece.top;
-        let at = match &piece.body {
-            Body::Run(run) => {
+        let at = match piece.body() {
+            Some(Body::Run(run)) => {
                 let inside = (y - run.at.1).clamp(0.0, (run.paragraph.height() - 1.0).max(0.0));
                 run.paragraph.hit(x - run.at.0, inside)
             }
-            Body::Table(grid) => grid.hit(x, y),
-            Body::Rule => 0,
+            Some(Body::Table(grid)) => grid.hit(x, y),
+            Some(Body::Rule) | None => 0,
         };
         Spot { block, at }
     }
@@ -308,8 +273,8 @@ impl Sheet {
         let Some(piece) = self.pieces.get(spot.block) else {
             return (0.0, 0.0, 0.0);
         };
-        match &piece.body {
-            Body::Run(run) => {
+        match piece.body() {
+            Some(Body::Run(run)) => {
                 let caret = run.paragraph.caret(spot.at);
                 (
                     run.at.0 + caret.x,
@@ -317,11 +282,11 @@ impl Sheet {
                     caret.height,
                 )
             }
-            Body::Table(grid) => {
+            Some(Body::Table(grid)) => {
                 let (x, top, height) = grid.caret(spot.at);
                 (x, piece.top + top, height)
             }
-            Body::Rule => (0.0, piece.top, piece.height),
+            Some(Body::Rule) | None => (0.0, piece.top, piece.height),
         }
     }
 
@@ -352,7 +317,7 @@ impl Sheet {
 
     /// 表格那一块里 `spot` 在第几行、第几列、格里第几个字节（表头是第 0 行）；不是表格是 `None`。
     pub(crate) fn table_cell(&self, spot: Spot) -> Option<(usize, usize, usize)> {
-        match &self.pieces.get(spot.block)?.body {
+        match self.pieces.get(spot.block)?.body()? {
             Body::Table(grid) => Some(grid.cell_of(spot.at)),
             _ => None,
         }
@@ -364,27 +329,39 @@ impl Sheet {
         block: usize,
         (row, column, at): (usize, usize, usize),
     ) -> Spot {
-        let at = match &self.pieces[block].body {
-            Body::Table(grid) => grid.at_of(row, column, at),
+        let at = match self.pieces[block].body() {
+            Some(Body::Table(grid)) => grid.at_of(row, column, at),
             _ => at,
         };
         Spot { block, at }
     }
 
     /// `from..to` 选中的那些字在每一排上占的地方（物理像素，相对整篇的左上角）：每块一排排地给，按从上到下，过渡时跟着
-    /// 块挪（`stage`）。
-    pub(crate) fn rows(&self, from: Spot, to: Spot, stage: &impl Stage) -> Vec<Rect> {
+    /// 块挪（`stage`）。只给 `shown` 那几块里的：选了整篇也只算看得见的。
+    pub(crate) fn rows(
+        &self,
+        from: Spot,
+        to: Spot,
+        shown: Range<usize>,
+        stage: &impl Stage,
+    ) -> Vec<Rect> {
         let mut rows = Vec::new();
         if from >= to {
             return rows;
         }
-        for block in from.block..=to.block.min(self.pieces.len().saturating_sub(1)) {
+        for block in from.block.max(shown.start)..(to.block + 1).min(shown.end) {
             let piece = &self.pieces[block];
-            let len = self.text(block).len();
             let start = if block == from.block { from.at } else { 0 };
-            let end = if block == to.block { to.at } else { len };
+            let end = if block == to.block {
+                to.at
+            } else {
+                piece.len()
+            };
             let top = piece.top.round() as i32 + stage.drift(block);
-            match &piece.body {
+            let Some(body) = piece.body() else {
+                continue;
+            };
+            match body {
                 Body::Run(run) => {
                     let at = (run.at.0.round() as i32, top + run.at.1.round() as i32);
                     rows.extend(
@@ -409,60 +386,43 @@ impl Sheet {
     }
 
     fn width_of(&self, block: usize) -> i32 {
-        match &self.pieces[block].body {
-            Body::Run(run) => (run.at.0 + run.paragraph.width()).ceil() as i32,
-            Body::Table(grid) => grid.width().ceil() as i32,
-            Body::Rule => self.width.ceil() as i32,
+        match self.pieces[block].body() {
+            Some(Body::Run(run)) => (run.at.0 + run.paragraph.width()).ceil() as i32,
+            Some(Body::Table(grid)) => grid.width().ceil() as i32,
+            Some(Body::Rule) | None => self.width.ceil() as i32,
         }
-    }
-
-    /// `from..to` 选中的字（复制用）：块和块之间一个换行。
-    pub(crate) fn copy(&self, from: Spot, to: Spot) -> String {
-        let mut copied = String::new();
-        if from >= to {
-            return copied;
-        }
-        for block in from.block..=to.block.min(self.pieces.len().saturating_sub(1)) {
-            let text = self.text(block);
-            let start = if block == from.block { from.at } else { 0 };
-            let end = if block == to.block { to.at } else { text.len() };
-            if block != from.block {
-                copied.push('\n');
-            }
-            copied.push_str(&text[start.min(end)..end]);
-        }
-        copied
     }
 
     /// `spot` 所在的词（双击选词）。
     pub(crate) fn word_at(&self, spot: Spot) -> Range<usize> {
-        match &self.pieces[spot.block].body {
-            Body::Run(run) => run.paragraph.word_at(spot.at),
-            Body::Table(grid) => grid.word_at(spot.at),
-            Body::Rule => 0..0,
+        match self.pieces[spot.block].body() {
+            Some(Body::Run(run)) => run.paragraph.word_at(spot.at),
+            Some(Body::Table(grid)) => grid.word_at(spot.at),
+            Some(Body::Rule) | None => 0..0,
         }
     }
 
     /// `spot` 所在的那一块（三击选一整块：一段、一个代码块、表格的一格）。
     pub(crate) fn line_at(&self, spot: Spot) -> Range<usize> {
-        match &self.pieces[spot.block].body {
-            Body::Table(grid) => grid.cell_range(spot.at),
-            _ => 0..self.text(spot.block).len(),
+        let piece = &self.pieces[spot.block];
+        match piece.body() {
+            Some(Body::Table(grid)) => grid.cell_range(spot.at),
+            _ => 0..piece.len(),
         }
     }
 
     /// 读屏软件念的：每块一个节点（标题、段落、代码、表格），位置相对整篇的左上角。`blocks` 按先后给每一块是文章里
-    /// 的哪一块（`None` 是编辑器里块和块之间单独显示的一行）。
+    /// 的哪一块（`None` 是编辑器里块和块之间单独显示的一行）和它的字。
     pub(crate) fn parts<'a>(
         &self,
-        blocks: impl IntoIterator<Item = Option<&'a Block>>,
+        blocks: impl IntoIterator<Item = (Option<&'a Block>, Cow<'a, str>)>,
     ) -> Vec<(tondo::accesskit::Role, String, Rect, Option<usize>)> {
         use tondo::accesskit::Role;
         self.pieces
             .iter()
             .zip(blocks)
             .enumerate()
-            .map(|(index, (piece, block))| {
+            .map(|(index, (piece, (block, text)))| {
                 let (role, level) = match block {
                     Some(Block::Text {
                         kind: TextKind::Heading(level),
@@ -479,7 +439,7 @@ impl Sheet {
                     self.width_of(index).max(1),
                     piece.height.round() as i32,
                 );
-                (role, self.text(index).to_owned(), rect, level)
+                (role, text.into_owned(), rect, level)
             })
             .collect()
     }
@@ -495,18 +455,43 @@ impl Piece {
         self.height
     }
 
-    /// 排出来的字有多少字节。
+    fn new(height: f32, space: f32, body: Body) -> Self {
+        Self {
+            top: 0.0,
+            height,
+            space,
+            body: Some(Box::new(body)),
+        }
+    }
+
+    fn body(&self) -> Option<&Body> {
+        self.body.as_deref()
+    }
+
+    pub(crate) fn is_laid(&self) -> bool {
+        self.body.is_some()
+    }
+
+    /// 排好的一段字（不是表格、分隔线）。
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self.body()? {
+            Body::Run(run) => Some(run.paragraph.text()),
+            Body::Table(_) | Body::Rule => None,
+        }
+    }
+
+    /// 排出来的字有多少字节（没排的是 0）。
     pub(crate) fn len(&self) -> usize {
-        match &self.body {
-            Body::Run(run) => run.paragraph.text().len(),
-            Body::Table(grid) => grid.text().len(),
-            Body::Rule => 0,
+        match self.body() {
+            Some(Body::Run(run)) => run.paragraph.text().len(),
+            Some(Body::Table(grid)) => grid.len(),
+            Some(Body::Rule) | None => 0,
         }
     }
 
     /// 段落的左上角（相对这一块的左上角）和每个字占的地方（相对段落）；表格、分隔线不一个字一个字地动，没有。
     pub(crate) fn glyphs(&self) -> Option<((f32, f32), Vec<GlyphPlace>)> {
-        match &self.body {
+        match self.body()? {
             Body::Run(run) => Some((run.at, run.paragraph.places())),
             Body::Table(_) | Body::Rule => None,
         }
@@ -515,17 +500,17 @@ impl Piece {
     /// 旁边有列表的点、待办框、引用的竖条（只有渲染好的块有）。
     pub(crate) fn marked(&self) -> bool {
         matches!(
-            &self.body,
-            Body::Run(Run {
+            self.body(),
+            Some(Body::Run(Run {
                 deco: Deco::Marker { .. } | Deco::Check { .. } | Deco::Quote { .. },
                 ..
-            })
+            }))
         )
     }
 
     /// `keep` 的那些字节开头的字照现在排的样子另存一份，和每一截的颜色（换下去的字照原样淡出）。
     pub(crate) fn keep(&self, keep: impl Fn(usize) -> bool) -> Option<(Glyphs, Vec<Tone>)> {
-        let Body::Run(run) = &self.body else {
+        let Some(Body::Run(run)) = self.body() else {
             return None;
         };
         let tones = match run.spans.is_empty() {
@@ -541,12 +526,12 @@ impl Piece {
 
     /// 字占的那一截的上沿、下沿（相对整篇的上沿；代码块不算垫底多出的边）。
     fn content(&self) -> (f32, f32) {
-        match &self.body {
-            Body::Run(run) => {
+        match self.body() {
+            Some(Body::Run(run)) => {
                 let top = self.top + run.at.1;
                 (top, top + run.paragraph.height())
             }
-            Body::Table(_) | Body::Rule => (self.top, self.top + self.height),
+            Some(Body::Table(_) | Body::Rule) | None => (self.top, self.top + self.height),
         }
     }
 
@@ -554,13 +539,6 @@ impl Piece {
     pub(crate) fn rendered(shaper: &mut Shaper<'_>, block: &Block) -> Self {
         let width = shaper.form.width;
         let px = shaper.form.scale;
-        let space = match block {
-            Block::Text {
-                kind: TextKind::Heading(_),
-                ..
-            } => (HEADING_SPACE * px).round(),
-            _ => 0.0,
-        };
         let (height, body) = match block {
             Block::Text {
                 kind,
@@ -620,12 +598,7 @@ impl Piece {
             }
             Block::Rule => (px.round().max(1.0), Body::Rule),
         };
-        Self {
-            top: 0.0,
-            height,
-            space,
-            body,
-        }
+        Self::new(height, space_above(&shaper.form, block), body)
     }
 
     /// 编辑器里的一段字（段落、标题、列表项、引用）照原文排、藏了符号的样子（`look`）：缩进、列表的点、引用的竖条
@@ -638,16 +611,11 @@ impl Piece {
             .marker_hidden
             .then(|| marker.unwrap_or(ListMarker::Bullet));
         let run = lay_text(shaper, *kind, marker, &look.text, look.styles.clone());
-        let space = match kind {
-            TextKind::Heading(_) => (HEADING_SPACE * shaper.form.scale).round(),
-            _ => 0.0,
-        };
-        Self {
-            top: 0.0,
-            height: run.paragraph.height().ceil(),
-            space,
-            body: Body::Run(run),
-        }
+        Self::new(
+            run.paragraph.height().ceil(),
+            space_above(&shaper.form, block),
+            Body::Run(run),
+        )
     }
 
     /// 照原文排的一块（光标在里面的代码块、表格、分隔线），或块和块之间单独显示的一行。
@@ -677,12 +645,18 @@ impl Piece {
                 false => Deco::Plain,
             },
         };
-        Self {
-            top: 0.0,
-            height,
-            space: 0.0,
-            body: Body::Run(run),
-        }
+        Self::new(height, 0.0, Body::Run(run))
+    }
+}
+
+/// 这一块不是第一块时上面多空出多少：标题前面多一截。
+fn space_above(form: &Form, block: &Block) -> f32 {
+    match block {
+        Block::Text {
+            kind: TextKind::Heading(_),
+            ..
+        } => (HEADING_SPACE * form.scale).round(),
+        _ => 0.0,
     }
 }
 
@@ -779,5 +753,8 @@ pub(super) fn shape(
 
 #[path = "sheet_paint.rs"]
 mod paint;
+#[path = "sheet_sight.rs"]
+mod sight;
 
 pub(crate) use paint::{Stage, Still};
+use sight::Sight;

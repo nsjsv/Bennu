@@ -150,6 +150,8 @@ pub struct Tree<S: 'static> {
     slid_out: Vec<(NodeId, Rect)>,
     /// 控件要焦点、交焦点的请求，按先后。
     focus_requests: Vec<(NodeId, bool)>,
+    /// 只排了露出来的那些的控件（[`Widget::unfold`]）。
+    unfolding: Vec<NodeId>,
     /// 要露出自己里面一块的控件，排完版以后处理。
     reveal_requests: Vec<NodeId>,
     /// 有控件说读屏软件看得见的变了（[`Change::ACCESS`]），还没给读屏软件新树。
@@ -180,6 +182,7 @@ impl<S: 'static> Default for Tree<S> {
             scrolls: Vec::new(),
             slid_out: Vec::new(),
             focus_requests: Vec::new(),
+            unfolding: Vec::new(),
             reveal_requests: Vec::new(),
             access_changed: false,
             closing: Vec::new(),
@@ -774,5 +777,8 @@ mod popups;
 
 #[path = "tree_reconcile.rs"]
 mod reconcile;
+
+#[path = "tree_unfold.rs"]
+mod unfold;
 
 use bounds::Blit;

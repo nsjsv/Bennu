@@ -229,15 +229,24 @@ impl<S: 'static> MarkdownEditor<S> {
     }
 
     /// 上下键、翻页、Home、End：按排好的样子挪（按着 Ctrl 的 Home、End 到整篇头尾，交给 [`tondo::TextEdit`]）。
-    fn line_key(&mut self, input: &KeyInput, cx: &EventCx<'_, S>) -> bool {
+    fn line_key(&mut self, input: &KeyInput, cx: &mut EventCx<'_, S>) -> bool {
         let (key, modifiers) = (input.key, input.modifiers);
         let vertical = matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown);
         let edge = matches!(key, Key::Home | Key::End) && !modifiers.ctrl;
-        let Some(laid) = self
-            .laid
-            .as_ref()
-            .filter(|_| (vertical || edge) && !modifiers.alt)
-        else {
+        if !(vertical || edge) || modifiers.alt {
+            return false;
+        }
+        let page = cx.visible().height as f32;
+        if vertical {
+            // 要挪到的那一排先排好。
+            let laid = self.unfold_with(|laid, script, caret| {
+                laid.unfold_around(caret, page, cx.text(), script)
+            });
+            if laid == Some(true) {
+                cx.invalidate(Change::LAYOUT);
+            }
+        }
+        let Some(laid) = &self.laid else {
             return false;
         };
         let target = {
@@ -250,7 +259,6 @@ impl<S: 'static> MarkdownEditor<S> {
                 false => x,
             };
             let down = matches!(key, Key::Down | Key::PageDown | Key::End);
-            let page = cx.visible().height as f32;
             let reached = match key {
                 Key::Up | Key::Down => laid.sheet.vertical(spot, down, column),
                 Key::PageUp | Key::PageDown => {

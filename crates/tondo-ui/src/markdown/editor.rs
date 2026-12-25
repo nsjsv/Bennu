@@ -3,6 +3,7 @@
 //! 原文上做（[`tondo::TextEdit`]）；每改一次只重新解析、当场重排改到的那几块，存回去的原文只动了改到的字节。
 //! 事件见 `editor_input.rs`，几个键在原文上做什么见 `editor_rules.rs`。
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Instant;
@@ -14,7 +15,7 @@ use super::collect::line_start;
 use super::draft::{Draft, DraftState};
 use super::editor_drag::{Held, FLOATING};
 use super::editor_motion::Motion;
-use super::editor_pieces::{Laid, Shift};
+use super::editor_pieces::{Laid, Script, Shift};
 use super::segments::{find, segments, Found, Places, Segment};
 use super::sheet::{Form, Spot};
 use crate::units::{fill, Constraints, Extent, Frame, Length};
@@ -172,13 +173,53 @@ impl<S: 'static> MarkdownEditor<S> {
         ))
     }
 
+    /// 没排的排好一些（`unfold`）：光标、高跟着挪，选中的那头这才排出来的直接铺到那里。
+    pub(super) fn unfold_with<T>(
+        &mut self,
+        unfold: impl FnOnce(&mut Laid, &Script<'_>, usize) -> T,
+    ) -> Option<T> {
+        let caret = self.caret_rect()?;
+        let unseen = self.selection_unseen();
+        let laid = self.laid.as_mut()?;
+        let state = self.draft.state();
+        let near_caret = match find(&state.document, &self.segments, state.edit.cursor()) {
+            Found::In(index) => index,
+            Found::Between(before, after) => before.or(after)?,
+        };
+        let script = Script {
+            state: &state,
+            reveal_at: self.reveal_at,
+        };
+        let unfolded = unfold(laid, &script, near_caret);
+        drop(state);
+        let height = laid.sheet.height();
+        let moved = self.caret_rect()?.y - caret.y;
+        self.motion.follow(moved as f32, height);
+        if unseen {
+            self.aim();
+            self.motion.land_edges();
+        }
+        Some(unfolded)
+    }
+
+    /// 选中的开头或结尾那一块还没排。
+    fn selection_unseen(&self) -> bool {
+        let state = self.draft.state();
+        let (Some(laid), Some(range)) = (&self.laid, state.edit.selection()) else {
+            return false;
+        };
+        let places = places(&self.segments, self.shown, &state, laid);
+        [range.start, range.end]
+            .iter()
+            .any(|at| !laid.sheet.piece(places.spot(*at).block).is_laid())
+    }
+
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的原文位置。
     pub(super) fn hit(&self, bounds: Rect, x: f64, y: f64) -> Option<usize> {
         let laid = self.laid.as_ref()?;
         let state = self.draft.state();
-        let spot = laid
-            .sheet
-            .hit(x as f32 - bounds.x as f32, y as f32 - bounds.y as f32);
+        let y = laid.sheet.in_sight(y as f32 - bounds.y as f32);
+        let spot = laid.sheet.hit(x as f32 - bounds.x as f32, y);
         Some(places(&self.segments, self.shown, &state, laid).source(spot))
     }
 
@@ -252,11 +293,16 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         let width = constraints.max.width;
         let form = Form::of(cx, width);
         if self.laid.as_ref().is_none_or(|laid| laid.form != form) {
-            // 换了排法整篇重排：光标、选中、高直接到新地方，不从旧排法里飞过来。
-            self.laid = Some(Laid::new(form));
+            // 换了排法：露出来的重排（[`Widget::unfold`]），正看着的停在原处；光标、选中、高直接到新地方，不从旧排法里
+            // 飞过来。
+            let old = self.laid.replace(Laid::new(form));
             self.refresh(cx.text());
+            if let (Some(old), Some(laid)) = (old, &mut self.laid) {
+                laid.sheet.stay_as(&old.sheet);
+            }
             self.motion.land();
         }
+        cx.unfold_in_sight();
         cx.set_float(self.menu.panel(Editing::Editable, self.has_selection()));
         let height = self.motion.height();
         constraints.fit(
@@ -264,6 +310,10 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             Extent::new(width, height.ceil()),
             cx.scale(),
         )
+    }
+
+    fn unfold(&mut self, sight: Range<f32>, text: &mut TextSystem) -> Option<f32> {
+        self.unfold_with(|laid, script, goal| laid.unfold(sight, goal, text, script))?
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -274,13 +324,14 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         let places = places(&self.segments, self.shown, &state, laid);
         let bounds = cx.bounds;
         let selection = state.edit.selection().filter(|_| self.has_focus);
-        let rows = match &selection {
-            Some(range) => self.motion.selection_rows(&laid.sheet.rows(
-                places.spot(range.start),
-                places.spot(range.end),
-                &self.motion,
-            )),
-            None => Vec::new(),
+        let rows = |shown: Range<usize>| {
+            let Some(range) = &selection else {
+                return Vec::new();
+            };
+            let (from, to) = (places.spot(range.start), places.spot(range.end));
+            let ends = [from, to].map(|spot| shown.contains(&spot.block));
+            let rows = laid.sheet.rows(from, to, shown, &self.motion);
+            self.motion.selection_rows(&rows, ends)
         };
         let origin = (bounds.x, bounds.y);
         laid.sheet.paint(
@@ -288,7 +339,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             cx,
             Rect::new(origin.0, origin.1, bounds.width, bounds.height),
             |_| Vec::new(),
-            &rows,
+            rows,
             &self.motion,
         );
         self.motion
@@ -301,7 +352,8 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                 ..start
             };
             let thickness = cx.px(1.5).round().max(1.0) as i32;
-            for line in laid.sheet.rows(start, end, &self.motion) {
+            let block = start.block..start.block + 1;
+            for line in laid.sheet.rows(start, end, block, &self.motion) {
                 let line = line.translate(bounds.x, bounds.y);
                 let baseline = line.bottom() - cx.px(4.0).round() as i32;
                 painter.fill_rect(
@@ -371,9 +423,19 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             return Vec::new();
         };
         let state = self.draft.state();
-        let blocks = self.segments.iter().map(|segment| match segment {
-            Segment::Block(block) => Some(&state.document.blocks()[*block]),
-            Segment::Line(_) => None,
+        let blocks = self.segments.iter().enumerate().map(|(index, segment)| {
+            // 排好的照排的念（光标那块露着符号），没排的照文章。
+            let laid = laid.sheet.piece(index).text().map(Cow::Borrowed);
+            match segment {
+                Segment::Block(block) => {
+                    let block = &state.document.blocks()[*block];
+                    (Some(block), laid.unwrap_or_else(|| block.shown_text()))
+                }
+                Segment::Line(range) => {
+                    let source = &state.edit.text()[range.clone()];
+                    (None, laid.unwrap_or(Cow::Borrowed(source)))
+                }
+            }
         });
         let bounds = cx.bounds();
         laid.sheet
@@ -396,6 +458,10 @@ crate::into_element!(generic MarkdownEditor);
 
 #[cfg(test)]
 impl<S: 'static> MarkdownEditor<S> {
+    pub(super) fn laid_blocks(&self) -> usize {
+        self.laid.as_ref().map_or(0, |laid| laid.sheet.laid())
+    }
+
     pub(crate) fn probe(&self) -> super::MotionProbe {
         self.motion.probe()
     }

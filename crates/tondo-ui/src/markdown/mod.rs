@@ -67,3 +67,16 @@ pub(crate) fn selection_edges<S: 'static>(
         .downcast_ref::<MarkdownView>()
         .map(MarkdownView::selection_edges)
 }
+
+/// 测试用：`widget` 是 Markdown、Markdown 编辑器的话，排好的有几块。
+#[cfg(test)]
+pub(crate) fn laid_blocks<S: 'static>(widget: &dyn crate::Widget<S>) -> Option<usize> {
+    let any = widget.as_any();
+    let view = any
+        .downcast_ref::<MarkdownView>()
+        .map(MarkdownView::laid_blocks);
+    view.or_else(|| {
+        any.downcast_ref::<MarkdownEditor<S>>()
+            .map(MarkdownEditor::laid_blocks)
+    })
+}

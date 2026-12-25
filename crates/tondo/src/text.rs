@@ -24,8 +24,10 @@ pub(crate) fn shaping_for(text: &str) -> Shaping {
     }
 }
 
-/// 行高是字号的这么多倍。
-pub(crate) const LINE_HEIGHT: f32 = 1.35;
+/// 字号 `size`（物理像素）的字一行多高。
+pub fn line_height(size: f32) -> f32 {
+    (size * 1.35).ceil()
+}
 
 /// 一个 Tab 几个空格宽：代码里缩进看得出层次，又不把一行推出老远。
 pub(crate) const TAB_WIDTH: u16 = 4;
@@ -124,7 +126,7 @@ impl TextSystem {
 
     /// 排好一行字。`size` 是物理像素下的字号：按真实像素排、按真实像素光栅化，缩放时才不发虚。
     pub fn line(&mut self, text: &str, size: f32, weight: FontWeight) -> TextLine {
-        let metrics = Metrics::new(size, (size * LINE_HEIGHT).ceil());
+        let metrics = Metrics::new(size, line_height(size));
         let attrs = Attrs::new()
             .family(Family::SansSerif)
             .weight(weight.to_cosmic());
@@ -149,7 +151,7 @@ impl TextSystem {
     /// 排好一行分几段的字（搜索结果里标出匹配的那几个字）：各段自己的字体，画的时候各段自己的
     /// 颜色（[`TextLine::draw_spans`]，按段的先后给）。
     pub fn rich_line(&mut self, spans: &[(&str, FontStyle)], size: f32) -> TextLine {
-        let metrics = Metrics::new(size, (size * LINE_HEIGHT).ceil());
+        let metrics = Metrics::new(size, line_height(size));
         let weight = spans
             .first()
             .map_or(FontWeight::Regular, |(_, style)| style.weight);

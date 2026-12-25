@@ -5,8 +5,8 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::{
-    button, column, text, text_input, unfold, App, Button, Element, Text, Unfold, WindowId,
-    MAIN_WINDOW,
+    button, column, menu_button, menu_item, text, text_input, unfold, App, Button, Element, Text,
+    Unfold, WindowId, MAIN_WINDOW,
 };
 
 /// 一行「编辑」，点开下面多一个输入框和「添加」，再下面一行字。
@@ -208,4 +208,40 @@ fn with_reduced_motion_it_unfolds_and_folds_in_one_frame() {
     assert_eq!(below(&harness), closed);
     assert!(add_button(&harness).is_none());
     tondo::set_reduced_motion(false);
+}
+
+/// 上面一条里有个菜单，菜单里有什么现问应用；这一条收起时应用已经没有它要的东西了。
+struct Filters {
+    choices: Option<Vec<&'static str>>,
+}
+
+impl App for Filters {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let bar = self.choices.is_some().then(|| {
+            menu_button(text("类型"), |app: &Filters| {
+                let choices = app.choices.as_ref().expect("只有画着这一条时才问");
+                choices.iter().map(|choice| menu_item(*choice)).collect()
+            })
+            .into()
+        });
+        column![unfold(bar)].into()
+    }
+}
+
+#[test]
+fn an_open_menu_closes_with_the_content_it_hangs_on() {
+    let filters = Filters {
+        choices: Some(vec!["图片", "文档"]),
+    };
+    let mut harness = Harness::new(filters, 300, 200);
+    harness.settle();
+    let menus = |harness: &Harness<Filters>| harness.tree().popups().len();
+    harness.click(10.0, 8.0);
+    harness.frames(2);
+    assert_eq!(menus(&harness), 1);
+
+    harness.change(|app| app.choices = None);
+    harness.settle();
+
+    assert_eq!(menus(&harness), 0);
 }

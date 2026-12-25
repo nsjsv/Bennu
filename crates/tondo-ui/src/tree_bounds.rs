@@ -166,6 +166,7 @@ impl<S: 'static> Tree<S> {
             constraints.max.height.round() as i32,
         );
         self.window_scale = shared.scale;
+        self.awaits_swap = false;
         let morphs = &mut self.morphs;
         std::mem::swap(&mut morphs.before, &mut morphs.now);
         morphs.now.clear();

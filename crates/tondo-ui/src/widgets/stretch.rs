@@ -106,14 +106,16 @@ impl<S: 'static> Widget<S> for Stretch<S> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         self.scale = cx.scale();
         self.painted = self.look();
-        let children = cx.children();
-        if !self.present() {
-            if !children.is_empty() {
+        let content = cx.children().first().copied();
+        // 收到零就拿掉；弹簧带着劲又冒出来一点时里面已经没有东西了，还是零。
+        let (Some(content), true) = (content, self.present()) else {
+            if content.is_some() {
                 cx.set_children(Vec::new());
             }
             return Extent::new(0.0, constraints.min.height);
-        }
-        let content = children[0];
+        };
+        // 先说它在退场再排，见 `unfold`。
+        cx.inert(content, !self.shown);
         let width = (self.painted.width as f32).min(constraints.max.width);
         let extent = cx.measure(
             content,
@@ -124,7 +126,6 @@ impl<S: 'static> Widget<S> for Stretch<S> {
         );
         cx.place(content, 0.0, 0.0);
         cx.fade(content, f32::from(self.painted.alpha) / 255.0);
-        cx.inert(content, !self.shown);
         extent
     }
 

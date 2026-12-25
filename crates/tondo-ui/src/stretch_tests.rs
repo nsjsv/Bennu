@@ -1,6 +1,8 @@
 //! 横着变宽变窄的东西（[`crate::stretch`]）：顺着变宽、变窄，旁边占剩下的跟着让，地方不够时不超出去；收起的收到零
 //! 才拿掉。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
+use tondo::InputEvent;
+
 use super::harness::Harness;
 use crate::{fill, row, stretch, text_input, App, Element, Stretch, TextInput, WindowId};
 use crate::{Space, MAIN_WINDOW};
@@ -81,4 +83,19 @@ fn what_is_called_out_is_drawn_from_nothing_and_put_away_the_same_way() {
     assert!(away.is_sorted_by(|a, b| a.0 >= b.0), "一路收窄：{away:?}");
     assert!(on_the_way(&away, 10..190) > 3);
     assert_eq!((widths(&harness), inputs(&harness)), ((0, 300), 0));
+}
+
+/// 刚要拉开、一帧都没画就又收起：一直收着，不冒出来一下再缩回去。
+#[test]
+fn putting_it_away_before_it_was_ever_drawn_shows_nothing() {
+    let mut harness = bar(None);
+    for field in [Some(80.0), None] {
+        harness.change(|app| app.field = field);
+        // 来了输入就重新描述一遍，不等下一帧。
+        harness.send(InputEvent::PointerMoved { x: 5.0, y: 5.0 });
+    }
+
+    let seen = frames_to(&mut harness, None);
+
+    assert!(seen.iter().all(|widths| *widths == (0, 300)), "{seen:?}");
 }

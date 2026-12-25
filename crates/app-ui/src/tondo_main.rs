@@ -4,6 +4,8 @@
 //! `.trellis/tasks/12-17-tondo-main-window/design.md`。
 
 mod address;
+#[cfg(test)]
+mod any_size_tests;
 mod archive_creation;
 mod article_window;
 mod batch_rename;

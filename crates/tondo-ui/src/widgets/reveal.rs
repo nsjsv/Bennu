@@ -89,7 +89,7 @@ impl<S: 'static> Widget<S> for Reveal<S> {
                 false => GLIDE,
             });
             self.open.set_target(f64::from(u8::from(incoming.shown)));
-            change |= Change::ANIMATE;
+            change |= Change::ANIMATE | Change::LAYOUT;
         }
         self.shown = incoming.shown;
         self.gap = incoming.gap;
@@ -116,6 +116,10 @@ impl<S: 'static> Widget<S> for Reveal<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let children = cx.children();
+        // 先说它在退场再排，见 `unfold`。
+        if let Some(content) = children.first() {
+            cx.inert(*content, !self.shown);
+        }
         let natural = children
             .first()
             .map(|content| cx.measure(*content, constraints));
@@ -133,7 +137,6 @@ impl<S: 'static> Widget<S> for Reveal<S> {
         let content = children[0];
         cx.place(content, self.painted.offset as f32, 0.0);
         cx.fade(content, f32::from(self.painted.alpha) / 255.0);
-        cx.inert(content, !self.shown);
         Extent::new(self.painted.width as f32, natural.height)
     }
 

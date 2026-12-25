@@ -413,6 +413,13 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.frame
     }
 
+    fn leave(&mut self) -> Change {
+        match self.menu_open.take() {
+            Some(_) => Change::LAYOUT,
+            None => Change::NONE,
+        }
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let scale = cx.scale();
         self.scale = scale;

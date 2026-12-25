@@ -131,9 +131,13 @@ impl Spring {
 
     /// 换目标。朝新目标的速度至少是 ω·距离：不冲过头的弹簧这样正好走一条指数曲线，第一帧（60 Hz）走完三成
     /// 左右，越近越慢；原来就朝这边走得更快的（追着指针跑的）接着走。目标没变不碰速度：回弹到一半时每帧
-    /// 都设一样的目标，不能每帧重新起步。
+    /// 都设一样的目标，不能每帧重新起步。刚要走、一步都没走又要它留在原处的，停着：带着那股劲会冒出去一下再回来。
     pub fn set_target(&mut self, target: f64) {
         if target == self.target {
+            return;
+        }
+        if target == self.value {
+            self.jump_to(target);
             return;
         }
         self.target = target;
@@ -285,6 +289,14 @@ mod tests {
         let velocity = spring.velocity();
         spring.set_target(spring.target());
         assert_eq!(spring.velocity(), velocity);
+    }
+
+    #[test]
+    fn called_back_before_the_first_step_it_never_leaves() {
+        let mut spring = Spring::new(0.0, SpringParams::REARRANGE);
+        spring.set_target(1.0);
+        spring.set_target(0.0);
+        assert!(spring.is_settled());
     }
 
     #[test]

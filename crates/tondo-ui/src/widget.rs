@@ -401,6 +401,12 @@ pub trait Widget<S: 'static>: AsAny {
         Children::Given
     }
 
+    /// 它所在的内容开始退场（[`LayoutCx::inert`]）：开着的菜单收起。退场的内容应用已经不描述了，菜单里有什么却是现问
+    /// 应用的，问不到就没法排。
+    fn leave(&mut self) -> Change {
+        Change::NONE
+    }
+
     fn frame(&self) -> Frame {
         Frame::default()
     }

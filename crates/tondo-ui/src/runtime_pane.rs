@@ -390,6 +390,40 @@ impl<A: App> Pane<A> {
         self.last_tick = (self.tree.is_animating() || self.glow.is_running()).then_some(now);
     }
 
+    /// 树上的旧内容（换掉了、还没排版）先换下来，再接输入。
+    pub(super) fn catch_up(&mut self, common: &mut Common<A>, now: Instant) {
+        if self.tree.awaits_swap() {
+            self.arrange(common, now);
+        }
+    }
+
+    /// 排版，再把悬停、焦点、拖着的东西跟到排完的样子上。
+    fn arrange(&mut self, common: &mut Common<A>, now: Instant) {
+        let constraints = Constraints::tight(self.size.width as f32, self.size.height as f32);
+        let shown = self.shown_path();
+        self.tree
+            .layout_root(constraints, &mut common.shared, &common.app);
+        self.release_inert_focus(common, now);
+        self.forget_removed();
+        // 排版时才建出来的控件（换页时的新页、列表滚到的行）要的焦点这就给，不等下一次重新描述。
+        self.settle_focus(common, now);
+        self.reshow(common, shown, now);
+        self.access_stale = true;
+        // 内容在不动的指针底下挪了（滚动、展开），悬停跟着换到现在指针下面的那个。
+        if let (Some((x, y)), None) = (self.pointer, self.captured) {
+            let path = self.hit(x, y);
+            if path != self.hovered {
+                self.update_hover(common, path, now);
+                self.glow.content_moved();
+            }
+        }
+        // 拖进来的东西也一样：停着不动、底下的内容挪了（拖到边上自己滚、停久了打开的文件夹），按停着的地方
+        // 重新问谁接，亮的那块跟着换。
+        if let Some(drag) = self.dragging_in {
+            self.drag_over(common, drag.at, (drag.offered, drag.origin), now);
+        }
+    }
+
     /// 排版（要的话），再按变化区域画窗口。弹出面由平台另外逐个画。
     pub(super) fn paint(
         &mut self,
@@ -399,29 +433,7 @@ impl<A: App> Pane<A> {
         damage: &mut Damage,
     ) {
         if self.tree.needs_layout() {
-            let constraints = Constraints::tight(self.size.width as f32, self.size.height as f32);
-            let shown = self.shown_path();
-            self.tree
-                .layout_root(constraints, &mut common.shared, &common.app);
-            self.release_inert_focus(common, now);
-            self.forget_removed();
-            // 排版时才建出来的控件（换页时的新页、列表滚到的行）要的焦点这就给，不等下一次重新描述。
-            self.settle_focus(common, now);
-            self.reshow(common, shown, now);
-            self.access_stale = true;
-            // 内容在不动的指针底下挪了（滚动、展开），悬停跟着换到现在指针下面的那个。
-            if let (Some((x, y)), None) = (self.pointer, self.captured) {
-                let path = self.hit(x, y);
-                if path != self.hovered {
-                    self.update_hover(common, path, now);
-                    self.glow.content_moved();
-                }
-            }
-            // 拖进来的东西也一样：停着不动、底下的内容挪了（拖到边上自己滚、停久了打开的文件夹），按停着的地方
-            // 重新问谁接，亮的那块跟着换。
-            if let Some(drag) = self.dragging_in {
-                self.drag_over(common, drag.at, (drag.offered, drag.origin), now);
-            }
+            self.arrange(common, now);
         }
         self.reveal_shown_focus();
         self.reveal_caret();

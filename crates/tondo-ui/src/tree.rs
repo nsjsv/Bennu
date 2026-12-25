@@ -148,6 +148,8 @@ pub struct Tree<S: 'static> {
     scrolls: Vec<NodeId>,
     /// 内容正滑出自己的范围的（[`Widget::clip_area`]），连同滑出去以后的那一块。
     slid_out: Vec<(NodeId, Rect)>,
+    /// 有控件把新内容留到排版时才换上（[`Children::Keep`]）：在那之前树上还是照应用以前的状态生成的旧内容。
+    awaits_swap: bool,
     /// 控件要焦点、交焦点的请求，按先后。
     focus_requests: Vec<(NodeId, bool)>,
     /// 只排了露出来的那些的控件（[`Widget::unfold`]）。
@@ -181,6 +183,7 @@ impl<S: 'static> Default for Tree<S> {
             readers: Vec::new(),
             scrolls: Vec::new(),
             slid_out: Vec::new(),
+            awaits_swap: false,
             focus_requests: Vec::new(),
             unfolding: Vec::new(),
             reveal_requests: Vec::new(),
@@ -354,6 +357,11 @@ impl<S: 'static> Tree<S> {
 
     pub fn needs_layout(&self) -> bool {
         self.root.is_some_and(|root| self.node(root).needs_layout)
+    }
+
+    /// 树上还有没换下来的旧内容：输入落在它上面，会拿旧的回调问应用现在的状态，要先排一遍版。
+    pub fn awaits_swap(&self) -> bool {
+        self.awaits_swap
     }
 
     /// 这个节点有动画要推。
@@ -530,6 +538,12 @@ impl<S: 'static> Tree<S> {
         while let Some(next) = pending.pop() {
             self.node_mut(next).inert = inert;
             pending.extend_from_slice(&self.node(next).children);
+            if inert {
+                let mut widget = self.take_widget(next);
+                let change = widget.leave();
+                self.put_widget(next, widget);
+                self.apply(next, change);
+            }
         }
         self.access_changed = true;
     }

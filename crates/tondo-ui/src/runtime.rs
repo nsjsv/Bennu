@@ -492,6 +492,7 @@ impl<A: App> Application for Runtime<A> {
             self.rebuild(now);
         }
         let (common, pane) = self.enter(window);
+        pane.catch_up(common, now);
         pane.input(common, event, now);
         pane.serve_app(common, now);
         *requests = std::mem::take(&mut pane.requests);
@@ -574,6 +575,7 @@ impl<A: App> Application for Runtime<A> {
             self.rebuild(now);
         }
         let (common, pane) = self.enter(window);
+        pane.catch_up(common, now);
         pane.accessibility_action(common, &request, now);
     }
 

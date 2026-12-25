@@ -106,6 +106,13 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
         )
     }
 
+    fn leave(&mut self) -> Change {
+        match self.open.take() {
+            Some(_) => Change::LAYOUT,
+            None => Change::NONE,
+        }
+    }
+
     fn frame(&self) -> Frame {
         self.content.frame()
     }

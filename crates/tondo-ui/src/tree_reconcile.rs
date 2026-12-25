@@ -48,7 +48,8 @@ impl<S: 'static> Tree<S> {
             Children::Given => self.reconcile_children(id, element.children, &[], app),
             Children::New(children) => self.reconcile_children(id, children, &[], app),
             Children::Lingering { now, gone } => self.reconcile_children(id, now, &gone, app),
-            Children::Keep => {}
+            // `lazy` 的依赖没变也是原样留着，那时控件不要求重新排版。
+            Children::Keep => self.awaits_swap |= change.relayouts(),
         }
         id
     }

@@ -124,6 +124,10 @@ impl<S: 'static> Widget<S> for Unfold<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let children = cx.children();
+        // 先说它在退场再排：里面开着的菜单这就收起，不拿现在的状态去问。
+        if let Some(content) = children.first() {
+            cx.inert(*content, !self.shown);
+        }
         let natural = children.first().map(|content| {
             cx.measure(
                 *content,
@@ -147,7 +151,6 @@ impl<S: 'static> Widget<S> for Unfold<S> {
         let content = children[0];
         cx.place(content, 0.0, self.painted.offset as f32);
         cx.fade(content, f32::from(self.painted.alpha) / 255.0);
-        cx.inert(content, !self.shown);
         Extent::new(natural.width, self.painted.height as f32)
     }
 

@@ -211,3 +211,50 @@ fn what_lies_ahead_comes_from_the_right_and_what_lies_behind_from_the_left() {
     assert_eq!(turns(|app| app.tab = 2), 1, "右边的标签");
     assert_eq!(turns(|app| app.tab = 0), -1, "左边的标签");
 }
+
+/// 几栏一样的列表里现在看的是哪一栏，每一栏有几项；选中时照着这一栏的项数查。
+struct Columns {
+    shown: usize,
+    rows: [usize; 2],
+    chosen: Option<(usize, usize)>,
+}
+
+impl App for Columns {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let shown = self.shown;
+        let rows = crate::list(self.rows[shown], 20.0, |_: &Columns, index| {
+            text(format!("{index}")).into()
+        });
+        let rows = rows.focused(true);
+        let rows = rows.on_select(move |app: &mut Columns, selection| {
+            let row = selection.cursor().expect("方向键选中的有一个");
+            assert!(row < app.rows[shown], "第 {shown} 栏已经没有第 {row} 项");
+            app.chosen = Some((shown, row));
+        });
+        swap(Element::from(rows).key(shown)).into()
+    }
+}
+
+/// 换走了的那一份是照换之前的状态生成的：换完还没画下一帧就来了按键，要交给新的，不能让旧的拿着旧回调去问新状态。
+#[test]
+fn a_key_before_the_next_frame_goes_to_what_was_swapped_in() {
+    let columns = Columns {
+        shown: 0,
+        rows: [3, 2],
+        chosen: None,
+    };
+    let mut harness = Harness::new(columns, 200, 100);
+    harness.settle();
+    harness.change(|app| {
+        app.shown = 1;
+        app.rows[0] = 0;
+    });
+
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Down,
+        text: None,
+        modifiers: Modifiers::default(),
+    }));
+
+    assert_eq!(harness.runtime.app().chosen, Some((1, 0)));
+}

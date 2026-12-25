@@ -1,7 +1,7 @@
 //! 一排栏：一页均分、照几成排宽，要看得见的栏滑过去（第一次直接跳过去）、滚得最少，拖线报几成、松开报一次，
 //! 横着滚到最后一栏贴着左边。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{InputEvent, PointerButton, ScrollDelta};
+use tondo::{Application, InputEvent, PointerButton, ScrollDelta, Size};
 
 use super::harness::Harness;
 use crate::{button, strip, text, App, Element, Text, WindowId, MAIN_WINDOW};
@@ -292,4 +292,23 @@ fn a_column_pushed_halfway_back_is_pulled_out_again_from_there() {
     assert!((10..90).contains(&halfway) && (next - halfway).abs() < 15);
     harness.settle();
     assert_eq!(columns(&harness)[1], (100, 100));
+}
+
+/// 窄到连分隔线都放不下也照样排：窗口被平铺着挤成一条时有过。
+#[test]
+fn a_strip_narrower_than_its_lines_still_lays_out() {
+    let mut harness = shelf(2, 2, 0..1);
+    harness.change(|app| app.shares = vec![2.0, 0.5]);
+    for width in [0, 1, 2, 3] {
+        let size = Size {
+            width,
+            height: HEIGHT,
+        };
+        harness.runtime.configure(MAIN_WINDOW, size, 1.0);
+        harness.resize(width, HEIGHT);
+        for reveal in [0..2, 1..2, 0..1] {
+            harness.change(|app| app.reveal = reveal);
+            harness.settle();
+        }
+    }
 }

@@ -226,7 +226,8 @@ impl<S: 'static> Widget<S> for Strip<S> {
         let own = constraints.max;
         let line = (LINE * scale).round();
         let count = self.props.shares.len();
-        self.page_px = own.width - (self.props.page - 1) as f32 * line;
+        // 窄到连分隔线都放不下时，各栏没有地方。
+        self.page_px = (own.width - (self.props.page - 1) as f32 * line).max(0.0);
         self.drop_shut_drawers(cx);
         if cx.is_restyling() {
             self.lines_shown = Spring::new(0.0, SpringParams::FADE);

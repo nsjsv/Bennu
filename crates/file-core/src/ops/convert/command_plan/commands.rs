@@ -8,7 +8,8 @@ use super::super::tuning::{
     TrackChoice,
 };
 use super::super::{
-    AudioTargetFormat, ConversionRequest, ImageTargetFormat, QualitySpec, VideoTargetFormat,
+    AudioTargetFormat, ConversionRequest, ConversionTarget, ImageTargetFormat, QualitySpec,
+    VideoTargetFormat,
 };
 use super::audio::{audio_target_args, audio_track_args};
 use super::video::{
@@ -307,7 +308,31 @@ fn tail_args(request: &ConversionRequest, output: &Path) -> Vec<String> {
     if let Some(threads) = request.tuning.threads {
         args.extend(["-threads".to_owned(), threads.to_string()]);
     }
+    args.extend(picture_muxer_args(request.target).map(str::to_owned));
     args.extend_from_slice(request.tuning.extra_args.as_slice());
     args.push(output.to_string_lossy().into_owned());
     args
+}
+
+/// 写图片时点明封装：不点明的话，路径里（文件夹名也算）带 `%d` 就被当成一串图片的编号模板，写到别的名字上去，
+/// 盖掉别人的文件。
+fn picture_muxer_args(target: ConversionTarget) -> impl Iterator<Item = &'static str> {
+    let args: &[_] = match target {
+        ConversionTarget::Image(ImageTargetFormat::Webp) => &["-f", "webp"],
+        ConversionTarget::Image(ImageTargetFormat::Avif) => &["-f", "avif"],
+        ConversionTarget::Image(ImageTargetFormat::Jxl) => &["-f", "image2", "-update", "1"],
+        ConversionTarget::Image(ImageTargetFormat::Gif)
+        | ConversionTarget::Video(VideoTargetFormat::Gif) => &["-f", "gif"],
+        // 这几种图片不经 ffmpeg；音视频的封装没有编号模板。
+        ConversionTarget::Image(
+            ImageTargetFormat::Jpeg
+            | ImageTargetFormat::Png
+            | ImageTargetFormat::Tiff
+            | ImageTargetFormat::Bmp
+            | ImageTargetFormat::Ico,
+        )
+        | ConversionTarget::Video(_)
+        | ConversionTarget::Audio(_) => &[],
+    };
+    args.iter().copied()
 }

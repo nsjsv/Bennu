@@ -271,6 +271,57 @@ async fn ffmpeg_long_edge_caps_images_and_videos_without_upscaling() {
     }
 }
 
+/// ffmpeg 把图片路径里的 `%d` 当编号模板：读成别的文件、写到别的名字上。
+#[tokio::test]
+async fn a_percent_sign_in_a_path_is_only_a_character() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("tempdir");
+    let folder = directory.path().join("100%done");
+    std::fs::create_dir(&folder).unwrap();
+    let source = write_test_png(&folder, "photo%d.png", 64);
+    write_test_png(&folder, "photo1.png", 32);
+    let encoders = available_conversion_encoders().await;
+    for format in [
+        ImageTargetFormat::Webp,
+        ImageTargetFormat::Avif,
+        ImageTargetFormat::Jxl,
+        ImageTargetFormat::Gif,
+    ] {
+        if !encoders.supports_lossy_image(format) {
+            continue;
+        }
+        let taken = folder.join(format!("photo1.{}", format.extension()));
+        std::fs::write(&taken, "someone else's").unwrap();
+        let mut qualities = vec![QualitySpec::Preset(file_core::ConversionQualityPreset::Low)];
+        if format != ImageTargetFormat::Gif {
+            qualities.push(QualitySpec::TargetBytes(100 * 1024));
+        }
+        for quality in qualities {
+            let mut request = clip_request(
+                source.clone(),
+                ConversionTarget::Image(format),
+                MediaEdits::default(),
+            )
+            .await;
+            request.quality = quality;
+            let converted = convert_file_with_controls(request, &controls())
+                .await
+                .unwrap_or_else(|error| panic!("{format:?}: {error}"));
+            assert_eq!(converted.output.parent(), Some(folder.as_path()));
+            assert_eq!(video_dimensions(&converted.output), (64, 64), "{format:?}");
+        }
+        assert_eq!(std::fs::read_to_string(&taken).unwrap(), "someone else's");
+    }
+    let leftovers = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.as_encoded_bytes().starts_with(b"."))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
 #[tokio::test]
 async fn png_to_webp_target_size_converges() {
     if !ffmpeg_available() {

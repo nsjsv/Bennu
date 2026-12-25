@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -28,6 +28,53 @@ const IMAGE_TARGET_SEARCH_ROUNDS: u8 = 5;
 
 /// ffmpeg 引擎统一入口:图片(WebP/AVIF)与视频、音频转换。
 pub(super) async fn convert_losing_source(
+    request: &ConversionRequest,
+    output: &Path,
+    controls: &FileOperationControls,
+) -> Result<u64, FileError> {
+    if !reads_as_a_template(&request.source) {
+        return convert_readable_source(request, output, controls).await;
+    }
+    let original = &request.source;
+    let failed = |error: std::io::Error| FileError::Convert {
+        path: original.clone(),
+        message: format!("could not link the source for ffmpeg: {error}"),
+    };
+    let directory = tempfile::tempdir().map_err(failed)?;
+    let mut source = directory.path().join("source");
+    if let Some(extension) = original.extension() {
+        source.set_extension(extension);
+    }
+    std::os::unix::fs::symlink(original, &source).map_err(failed)?;
+    let request = ConversionRequest {
+        source,
+        ..request.clone()
+    };
+    convert_readable_source(&request, output, controls)
+        .await
+        .map_err(|error| match error {
+            FileError::Convert { message, .. } => FileError::Convert {
+                path: original.clone(),
+                message,
+            },
+            FileError::InvalidInput { message, .. } => FileError::InvalidInput {
+                path: original.clone(),
+                message,
+            },
+            FileError::NoAudioTrack { .. } => FileError::NoAudioTrack {
+                path: original.clone(),
+            },
+            other => other,
+        })
+}
+
+/// 源路径里（文件夹名也算）有 `%`：ffmpeg 读图片时会把 `%d` 当成一串图片的编号，去读别的文件，也没有写法能
+/// 关掉。这时经一个名字干净的链接读。
+fn reads_as_a_template(source: &Path) -> bool {
+    source.as_os_str().as_encoded_bytes().contains(&b'%')
+}
+
+async fn convert_readable_source(
     request: &ConversionRequest,
     output: &Path,
     controls: &FileOperationControls,
@@ -141,11 +188,23 @@ async fn encode_image_towards_target(
         });
     };
 
+    // 试编的写在旁边自己的目录里，达标的才换成输出，输出任何时候都是完整的一次编码。
+    let probes = directory_beside(output, ".bennu-probe-")?;
+    let probe = probes
+        .path()
+        .join(output.file_name().expect("占位的输出文件都有名字"));
+    let promote = || {
+        std::fs::rename(&probe, output).map_err(|error| FileError::Convert {
+            path: output.to_path_buf(),
+            message: format!("could not keep the encoded image: {error}"),
+        })
+    };
+
     // 快路径:最优参数已达标则无需二分。
     controls.checkpoint_now()?;
-    let top_bytes = run_image_encode_to_probe(
+    let top_bytes = run_image_encode(
         request,
-        output,
+        &probe,
         format,
         upper_bound_parameter,
         ffmpeg_command,
@@ -153,14 +212,14 @@ async fn encode_image_towards_target(
     )
     .await?;
     if output_satisfies_target(top_bytes, target_bytes) {
-        promote_probe_output(output);
+        promote()?;
         return Ok(top_bytes);
     }
 
     let (mut low, mut high) = upper_bound_parameter.search_bounds();
     // 上界已验证不满足,域收缩到上界以下。
     high = high.saturating_sub(1);
-    let mut best_parameter: Option<ImageEncodingParameter> = None;
+    let mut best_bytes = None;
     for _ in 0..IMAGE_TARGET_SEARCH_ROUNDS {
         controls.checkpoint_now()?;
         if low > high {
@@ -169,14 +228,13 @@ async fn encode_image_towards_target(
         let mid = low + (high - low) / 2;
         let parameter = upper_bound_parameter.with_scalar(mid);
         let bytes =
-            run_image_encode_to_probe(request, output, format, parameter, ffmpeg_command, controls)
-                .await?;
+            run_image_encode(request, &probe, format, parameter, ffmpeg_command, controls).await?;
         let satisfies = output_satisfies_target(bytes, target_bytes);
         // quality 型参数体积越大:满足后向上找;crf 型相反,满足后向下找。
         let quality_direction = parameter.is_quality_direction();
         if satisfies {
-            promote_probe_output(output);
-            best_parameter = Some(parameter);
+            promote()?;
+            best_bytes = Some(bytes);
         }
         if quality_direction {
             if satisfies {
@@ -191,69 +249,27 @@ async fn encode_image_towards_target(
         }
     }
 
-    let final_parameter = best_parameter.unwrap_or(match upper_bound_parameter {
-        // 全域不满足:交付极限质量(quality 型最低 0,crf 型最高 63)。
+    if let Some(best_bytes) = best_bytes {
+        return Ok(best_bytes);
+    }
+    // 全域不满足:交付极限质量(quality 型最低 0,crf 型最高 63)。
+    let smallest = match upper_bound_parameter {
         ImageEncodingParameter::EncoderQuality(_) => ImageEncodingParameter::EncoderQuality(0),
         ImageEncodingParameter::AvifCrf(_) => ImageEncodingParameter::AvifCrf(63),
-    });
-    run_image_encode(
-        request,
-        output,
-        format,
-        final_parameter,
-        ffmpeg_command,
-        controls,
-    )
-    .await
+    };
+    run_image_encode(request, output, format, smallest, ffmpeg_command, controls).await
 }
 
-/// 探测编码写到同目录 probe 临时文件;满足目标后由 promote 覆盖最终输出,
-/// 保证 output 任意时刻都是完整可用的编码结果。
-async fn run_image_encode_to_probe(
-    request: &ConversionRequest,
-    output: &Path,
-    format: ImageTargetFormat,
-    parameter: ImageEncodingParameter,
-    ffmpeg_command: &str,
-    controls: &FileOperationControls,
-) -> Result<u64, FileError> {
-    let probe_output = probe_output_path(output);
-    let _ = tokio::fs::remove_file(&probe_output).await;
-    let byte_count = run_image_encode(
-        request,
-        &probe_output,
-        format,
-        parameter,
-        ffmpeg_command,
-        controls,
-    )
-    .await;
-    if byte_count.is_err() {
-        let _ = tokio::fs::remove_file(&probe_output).await;
-    }
-    byte_count
-}
-
-fn probe_output_path(output: &Path) -> PathBuf {
-    // probe 标记插在扩展名之前,保留 ffmpeg 依赖的格式后缀。
-    let mut name = output
-        .file_stem()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_default();
-    name.push(".convert-probe");
-    if let Some(extension) = output.extension() {
-        name.push(".");
-        name.push(extension);
-    }
-    output.with_file_name(name)
-}
-
-fn promote_probe_output(output: &Path) {
-    let probe_output = probe_output_path(output);
-    if std::fs::rename(&probe_output, output).is_err() {
-        // 提升失败时由最终一次编码兜底,清理探测文件即可。
-        let _ = std::fs::remove_file(&probe_output);
-    }
+/// 输出旁边一个独占的隐藏目录，用完连里面的一起删。
+fn directory_beside(output: &Path, prefix: &str) -> Result<tempfile::TempDir, FileError> {
+    let parent = output.parent().expect("占位的输出文件总在某个目录里");
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(parent)
+        .map_err(|error| FileError::Convert {
+            path: parent.to_path_buf(),
+            message: format!("could not create a temporary directory: {error}"),
+        })
 }
 
 async fn run_image_encode(
@@ -325,20 +341,9 @@ async fn encode_video_along(
     ffmpeg_command: &str,
     controls: &FileOperationControls,
 ) -> Result<u64, FileError> {
-    // 两遍之间的统计文件放在输出旁边一个独占的临时目录里，用完连目录一起删。
-    let pass_directory = if needs_two_passes(encode.request, encode.rate) {
-        let parent = output.parent().expect("占位的输出文件总在某个目录里");
-        let directory = tempfile::Builder::new()
-            .prefix(".bennu-pass-")
-            .tempdir_in(parent)
-            .map_err(|error| FileError::Convert {
-                path: parent.to_path_buf(),
-                message: format!("could not create a directory for the two-pass log: {error}"),
-            })?;
-        Some(directory)
-    } else {
-        None
-    };
+    let pass_directory = needs_two_passes(encode.request, encode.rate)
+        .then(|| directory_beside(output, ".bennu-pass-"))
+        .transpose()?;
     let pass_log = pass_directory
         .as_ref()
         .map(|directory| directory.path().join("pass"));

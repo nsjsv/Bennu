@@ -224,6 +224,30 @@ fn move_paste_into_own_subtree_enqueues_nothing() {
     assert!(browser.operation_queue.tasks().is_empty());
 }
 
+/// 复制了再粘贴回原来的文件夹：多一份副本，不问「替换吗」（要替换的就是它自己）。
+#[tokio::test]
+async fn pasting_into_the_folder_it_was_copied_from_makes_a_copy_without_asking() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().canonicalize().unwrap();
+    let report = folder.join("report.txt");
+    std::fs::write(&report, "report").unwrap();
+    let mut browser = browser_with_entries(std::slice::from_ref(&report));
+
+    for _ in 0..2 {
+        let pasted = browser.paste_operation(
+            LandingFolder::own(folder.clone()),
+            PendingOperation::Copy(own_sources(vec![report.clone()])),
+        );
+        crate::app::task_driving_tests::drive(&mut browser, pasted).await;
+        assert!(browser.transfer_conflict.is_none());
+    }
+
+    for name in ["report.txt", "report copy.txt", "report copy 2.txt"] {
+        let content = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(content, "report", "{name}");
+    }
+}
+
 #[test]
 fn move_paste_transfers_skips_no_op_sources_and_keeps_the_rest() {
     let already_there = PathBuf::from("/workspace/project");

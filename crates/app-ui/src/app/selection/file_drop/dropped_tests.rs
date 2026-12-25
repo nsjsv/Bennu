@@ -142,6 +142,45 @@ async fn resting_on_a_folder_goes_in_and_columns_open_it_beside() {
     }
 }
 
+/// 停住打开了文件夹再放进去：这时看着的是那个文件夹里面，选中的也得是里面的东西，不能还是文件夹自己（按回车会
+/// 拿默认程序把它另开一个窗口）。
+#[tokio::test]
+async fn a_drop_into_the_folder_opened_by_resting_leaves_nothing_outside_it_selected() {
+    let root = tempfile::tempdir().expect("临时目录");
+    let root = root.path().canonicalize().expect("临时目录的真实路径");
+    let inner = root.join("inner");
+    std::fs::create_dir(&inner).expect("建文件夹");
+    std::fs::write(root.join("a.txt"), "a").expect("写源文件");
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let opened = browser.navigate_to(root.clone(), crate::model::NavigationMode::RecordHistory);
+    drive(&mut browser, opened).await;
+    browser
+        .tab_mut()
+        .choose_view_mode(crate::model::BrowserViewMode::List);
+    browser.select_path(root.join("a.txt"));
+
+    let rested = browser.update(Message::DragRestedOnFolder(
+        crate::model::BrowserPaneId::PRIMARY,
+        inner.clone(),
+    ));
+    drive(&mut browser, rested).await;
+    let uris = desktop_linux::serialize_file_uri_list(&[root.join("a.txt")]);
+    let dropped = browser.update(Message::Dropped(
+        FileDropTarget::Directory(inner.clone()),
+        Ok(Transfer::Files(uris.lines().map(str::to_owned).collect())),
+        DragOrigin::ThisApp,
+    ));
+    drive(&mut browser, dropped).await;
+
+    let tab = browser.tab();
+    assert!(inner.join("a.txt").exists());
+    let selected = tab.selected.as_deref();
+    assert!(
+        selected.is_none_or(|path| path.starts_with(&inner) && path != inner),
+        "{selected:?}"
+    );
+}
+
 /// 自己拖着一个还没收藏的文件夹放在收藏的缝里：插成那个位置上的新收藏。拖着的是文件、拖了两个、已经收藏了的
 /// 都插不进。
 #[test]

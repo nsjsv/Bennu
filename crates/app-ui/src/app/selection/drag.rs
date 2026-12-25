@@ -153,7 +153,7 @@ impl FileBrowser {
         let transfers = if real_sources.is_empty() {
             Task::none()
         } else if mode == TransferConflictMode::Copy {
-            self.copy_dragged_files(planned_transfers, target_directory.clone())
+            self.copy_dragged_files(planned_transfers)
         } else {
             // 空操作源(落点目录自身/自身子树/已在落点目录)逐个跳过而非整
             // 批拒绝:多选里混着落点目录自身时其余条目照常移动,全部空操作
@@ -165,18 +165,21 @@ impl FileBrowser {
             if transfers.is_empty() {
                 Task::none()
             } else {
-                let open_drop_target = if real_sources
+                // 拖着停住走进了那个文件夹时，它自己不在列表里了：选不得。
+                let went_deeper = real_sources
                     .first()
                     .and_then(|source| source.parent())
                     .is_some_and(|source_parent| {
                         target_directory != source_parent
                             && target_directory.starts_with(source_parent)
-                    }) {
-                    self.select_path(target_directory.clone());
-                    self.open_column_for_directory(target_directory)
-                } else {
-                    Task::none()
-                };
+                    });
+                let open_drop_target =
+                    if went_deeper && self.followed_entry_kind(&target_directory).is_some() {
+                        self.select_path(target_directory.clone());
+                        self.open_column_for_directory(target_directory)
+                    } else {
+                        Task::none()
+                    };
                 Task::batch([
                     open_drop_target,
                     self.enqueue_or_confirm_transfers(mode, TransferAccess::OWN, transfers),
@@ -190,32 +193,15 @@ impl FileBrowser {
         }
     }
 
-    /// Ctrl 拖拽的复制分支:同目录拖放视为原位副本(与「复制副本」同一套首选名
-    /// 与 KeepBoth),其余目标沿用源名;把条目拖进自身子树仍然拒绝。
-    fn copy_dragged_files(
-        &mut self,
-        planned_transfers: Vec<QueuedTransfer>,
-        target_directory: PathBuf,
-    ) -> Task<Message> {
+    /// Ctrl 拖拽的复制分支:同目录拖放是原位副本,其余目标沿用源名;把条目拖进自身子树仍然拒绝。
+    fn copy_dragged_files(&mut self, planned_transfers: Vec<QueuedTransfer>) -> Task<Message> {
         // 落点就是源本身(同目录拖放)时是原位副本;落进源的子树仍然拒绝。
         if planned_transfers.iter().any(|transfer| {
             transfer.source != transfer.target && transfer.target.starts_with(&transfer.source)
         }) {
             return Task::none();
         }
-        let transfers = planned_transfers
-            .into_iter()
-            .map(|transfer| {
-                if transfer.source != transfer.target {
-                    return transfer;
-                }
-                let parent = transfer
-                    .source
-                    .parent()
-                    .map_or_else(|| target_directory.clone(), Path::to_path_buf);
-                self.duplicate_transfer(&transfer.source, &parent)
-            })
-            .collect::<Vec<_>>();
+        let transfers = self.in_place_copies_as_duplicates(planned_transfers);
         self.enqueue_or_confirm_transfers(
             TransferConflictMode::Copy,
             TransferAccess::OWN,

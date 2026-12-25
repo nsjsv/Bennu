@@ -137,7 +137,7 @@ impl FileBrowser {
 
     /// 副本传输：首选名 `名字副本(.扩展名)`（英文界面 `名字 copy`，同访达），策略
     /// `KeepBoth`——首选名被占用时由复制引擎续编号（`名字副本 2`），界面不查磁盘。
-    /// 复制副本与同目录拖放副本共用。
+    /// 复制副本、同目录粘贴和拖放共用。
     pub(in crate::app) fn duplicate_transfer(
         &self,
         source: &Path,
@@ -151,6 +151,24 @@ impl FileBrowser {
             conflict_strategy: TransferConflictStrategy::KeepBoth,
             ..QueuedTransfer::new(source.to_path_buf(), parent.join(preferred))
         }
+    }
+
+    /// 复制到原来就在的那个文件夹（同目录粘贴、Ctrl 拖放）是再来一份副本，不和自己撞名。
+    pub(super) fn in_place_copies_as_duplicates(
+        &self,
+        transfers: Vec<QueuedTransfer>,
+    ) -> Vec<QueuedTransfer> {
+        transfers
+            .into_iter()
+            .map(|transfer| {
+                if transfer.source != transfer.target {
+                    return transfer;
+                }
+                let folder = transfer.source.parent();
+                let folder = folder.expect("放进文件夹里的一项有上级");
+                self.duplicate_transfer(&transfer.source, folder)
+            })
+            .collect()
     }
 
     /// 键盘命令（用选中项新建、新建文件夹 / 文件、在此处打开终端）作用的目录:与
@@ -569,11 +587,13 @@ impl FileBrowser {
         };
         if !access.is_own() {
             let transfers = match mode {
-                TransferConflictMode::Copy => paths::transfers_into_directory(
-                    &paste_target.directory,
-                    &sources.paths,
-                    PasteTargetMode::Copy,
-                ),
+                TransferConflictMode::Copy => {
+                    self.in_place_copies_as_duplicates(paths::transfers_into_directory(
+                        &paste_target.directory,
+                        &sources.paths,
+                        PasteTargetMode::Copy,
+                    ))
+                }
                 TransferConflictMode::Move => {
                     move_paste_transfers(&paste_target.directory, &sources.paths)
                 }
@@ -611,6 +631,7 @@ impl FileBrowser {
                     &real_sources,
                     PasteTargetMode::Copy,
                 );
+                let transfers = self.in_place_copies_as_duplicates(transfers);
                 (TransferConflictMode::Copy, transfers, members)
             }
             PendingOperation::Move(sources) => {

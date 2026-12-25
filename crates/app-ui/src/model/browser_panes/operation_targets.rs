@@ -1,5 +1,6 @@
+use std::collections::HashSet;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use file_core::DirectoryEntry;
 
@@ -53,5 +54,56 @@ impl OperationTargets {
         let mut paths = Vec::with_capacity(self.len());
         paths.extend(self.entries().map(|entry| entry.path().to_path_buf()));
         paths
+    }
+}
+
+/// 装着它的文件夹也在里面的去掉：文件夹整个搬走、删掉、压缩时，里面的已经跟着了，再单独做一遍不是找不到就是多一份。
+/// 展开着的文件夹连同里面的一起选中、搜索结果里文件夹和里面的都中了，就会这样。
+pub(crate) fn outermost_paths(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut folders: Vec<&Path> = paths.iter().filter_map(|path| path.parent()).collect();
+    folders.dedup_by_key(|folder| folder.as_os_str());
+    // 都在同一个文件夹里的，谁也不装着谁。
+    if folders.len() < 2 {
+        return paths;
+    }
+    let around: HashSet<&Path> = folders
+        .iter()
+        .flat_map(|folder| folder.ancestors())
+        .collect();
+    let chosen: HashSet<PathBuf> = paths
+        .iter()
+        .filter(|path| around.contains(path.as_path()))
+        .cloned()
+        .collect();
+    paths.retain(|path| {
+        !path
+            .ancestors()
+            .skip(1)
+            .any(|around| chosen.contains(around))
+    });
+    paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_inside_a_chosen_folder_goes_with_it() {
+        let outermost = |paths: &[&str]| {
+            let paths = paths.iter().map(PathBuf::from).collect();
+            outermost_paths(paths)
+                .iter()
+                .map(|path| path.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            outermost(&["/a/x", "/a/x/1", "/a/x/y/2", "/a/xy", "/b/z/3"]),
+            ["/a/x", "/a/xy", "/b/z/3"]
+        );
+        // 搜索结果里谁先谁后不一定。
+        assert_eq!(outermost(&["/a/x/1", "/a/x"]), ["/a/x"]);
+        assert_eq!(outermost(&["/a/1", "/a/2"]), ["/a/1", "/a/2"]);
     }
 }

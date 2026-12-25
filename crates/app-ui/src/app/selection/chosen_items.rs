@@ -13,8 +13,8 @@ use crate::app::convert::may_be_convertible;
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, Message, OperationTargets,
-    SelectedPaths,
+    outermost_paths, BrowserPaneId, BrowserViewMode, DirectoryEntrySnapshot, Message,
+    OperationTargets, SelectedPaths,
 };
 use crate::task::Task;
 
@@ -194,6 +194,11 @@ impl FileBrowser {
 
     pub(crate) fn selected_paths_for_operation(&self) -> Vec<PathBuf> {
         self.operation_targets().paths()
+    }
+
+    /// 整个搬走、删掉、压缩、发出去用的：选中的文件夹里又选中的不单独算。
+    pub(in crate::app) fn outermost_selected_paths(&self) -> Vec<PathBuf> {
+        outermost_paths(self.selected_paths_for_operation())
     }
 
     fn targets_chosen_in_view(&self) -> OperationTargets {

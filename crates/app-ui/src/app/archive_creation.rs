@@ -359,7 +359,7 @@ impl FileBrowser {
             return Task::none();
         };
 
-        let sources = self.selected_paths_for_operation();
+        let sources = self.outermost_selected_paths();
         if sources.is_empty() {
             return Task::none();
         }

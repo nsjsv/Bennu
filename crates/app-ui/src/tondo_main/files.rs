@@ -30,9 +30,9 @@ use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
-    FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message, SearchDirectoryScope,
-    SearchFilterPick, SearchWorkspaceState,
+    entry_middle_press_message, outermost_paths, BrowserLocation, BrowserPaneId, BrowserTab,
+    BrowserViewMode, FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message,
+    SearchDirectoryScope, SearchFilterPick, SearchWorkspaceState,
 };
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
@@ -263,7 +263,7 @@ pub(super) fn carried<'p>(
     paths: impl Iterator<Item = &'p Path>,
 ) -> Transfer {
     let mut membership = file_core::ArchiveMembership::default();
-    let paths: Vec<PathBuf> = paths.map(Path::to_path_buf).collect();
+    let paths = outermost_paths(paths.map(Path::to_path_buf).collect());
     let location = &browser.pane_tab(pane).location;
     let only_here = location.administrator_directory().is_some()
         || paths.iter().any(|path| membership.is_inside(path));

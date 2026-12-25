@@ -4,7 +4,9 @@ use std::sync::{Arc, LazyLock};
 use desktop_linux::{FileAccess, FileClipboardOperation, FileClipboardSelection};
 use hashbrown::HashTable;
 
-use super::{index_by_path, path_hash, FileEntryContentModifier, OperationTargets};
+use super::{
+    index_by_path, outermost_paths, path_hash, FileEntryContentModifier, OperationTargets,
+};
 
 /// Bennu 自己放到剪贴板上的那一批（复制或剪切）：别的程序来要时从它写，粘贴时读不到剪贴板就拿它当操作，界面按它
 /// 给行挂「已复制」角标、把「已剪切」的变淡。
@@ -29,7 +31,8 @@ impl ClipboardBatch {
         access: FileAccess,
     ) -> Self {
         let prepare: PrepareBatch = Box::new(move || {
-            let selection = FileClipboardSelection::new(operation, targets.paths(), access);
+            let paths = outermost_paths(targets.paths());
+            let selection = FileClipboardSelection::new(operation, paths, access);
             BatchFiles {
                 positions: index_by_path(&selection.paths, |path| path),
                 selection,

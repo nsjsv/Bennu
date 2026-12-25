@@ -170,13 +170,13 @@ impl FileBrowser {
         if self.tab_access() == FileAccess::Administrator {
             return self.delete_selected_permanently();
         }
-        self.trash_explicit_paths(self.active_file_selection())
+        self.trash_explicit_paths(self.outermost_selected_paths())
     }
 
     /// Shift+删除:跳过回收站直接永久删除,仍走破坏性操作确认框。以管理员身份看着的文件夹里
     /// 没有回收站，删除都走这里。
     pub(in crate::app) fn delete_selected_permanently(&mut self) -> Task<Message> {
-        let paths = self.active_file_selection();
+        let paths = self.outermost_selected_paths();
         if paths.is_empty() {
             return Task::none();
         }

@@ -46,9 +46,9 @@ pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
 mod directory_listing;
 pub(crate) use browser_panes::{
-    empty_directory_entry_snapshot, pane_entry, BrowserPane, BrowserPaneId, BrowserPaneLayout,
-    BrowserTab, BrowserViewMode, ColumnBrowserViewport, DirectoryCollectionPhase,
-    DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
+    empty_directory_entry_snapshot, outermost_paths, pane_entry, BrowserPane, BrowserPaneId,
+    BrowserPaneLayout, BrowserTab, BrowserViewMode, ColumnBrowserViewport,
+    DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
     DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryMetadataLoadContext,
     DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, DirectoryOrderPhase, EntryEdit,
     ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, OperationTargets,

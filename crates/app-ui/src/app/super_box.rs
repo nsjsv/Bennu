@@ -470,7 +470,7 @@ impl FileBrowser {
             }
             BoxRow::SendTo(target) => {
                 self.super_box = None;
-                let paths = self.selected_paths_for_operation();
+                let paths = self.outermost_selected_paths();
                 let remember = self.remember_super_box_input(history);
                 Task::batch([
                     remember,

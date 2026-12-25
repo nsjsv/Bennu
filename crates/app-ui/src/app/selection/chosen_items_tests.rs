@@ -134,3 +134,29 @@ fn the_traits_say_what_the_chosen_entries_are_together() {
     assert!(!traits.same_folder && traits.some_archives && traits.some_convertible);
     assert_eq!(traits.types.len(), 4, "同一种类型只算一次");
 }
+
+/// 展开着的文件夹连同里面的一起选中：文件夹整个搬走以后里面的路径就没了，不能再单独做一遍。
+#[test]
+fn a_folder_chosen_with_what_is_inside_goes_once() {
+    let mut browser = browser_in(BrowserViewMode::List);
+    choose(
+        &mut browser,
+        &[
+            "/work/a",
+            "/work/a/1.txt",
+            "/work/a/2.tar.gz",
+            "/work/c.txt",
+        ],
+    );
+    let once = ["/work/a", "/work/c.txt"].map(PathBuf::from);
+
+    let _ = browser.trash_selected();
+    assert!(matches!(
+        &*browser.operation_queue.tasks()[0].operation,
+        file_operations::QueuedFileOperation::Trash { paths } if *paths == once
+    ));
+
+    let _ = browser.move_selected();
+    let batch = browser.clipboard_batch.as_ref().unwrap();
+    assert_eq!(batch.selection().paths, once);
+}

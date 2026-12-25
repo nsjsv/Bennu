@@ -263,7 +263,7 @@ impl FileBrowser {
 
     /// 右键「发送到手机」入口：以选中集合开启二维码下载会话并打开窗口。
     pub(super) fn begin_qr_transfer_session(&mut self) -> crate::task::Task<Message> {
-        let paths = self.selected_paths_for_operation();
+        let paths = self.outermost_selected_paths();
         if paths.is_empty() {
             // 无操作路径：静默返回（error-handling 规范）。
             return crate::task::Task::none();

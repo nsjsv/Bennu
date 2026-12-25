@@ -58,7 +58,7 @@ impl FileBrowser {
         let Some(destination) = self.other_pane_landing() else {
             return Task::none();
         };
-        let paths = self.selected_paths_for_operation();
+        let paths = self.outermost_selected_paths();
         if paths.is_empty() {
             return Task::none();
         }

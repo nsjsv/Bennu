@@ -34,7 +34,7 @@ pub(crate) use entry_snapshot::{
     EntryEdit,
 };
 mod operation_targets;
-pub(crate) use operation_targets::OperationTargets;
+pub(crate) use operation_targets::{outermost_paths, OperationTargets};
 
 mod selected_paths;
 pub(crate) use selected_paths::{

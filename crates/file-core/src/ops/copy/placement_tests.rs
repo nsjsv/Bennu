@@ -1,13 +1,32 @@
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::sync::Arc;
 
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::ops::copy::{copy_path_with_options, move_path_with_options, FileTransferOptions};
+use crate::ops::copy::{
+    copy_path_with_options, move_path_with_options, FileTransferOptions, MovedSources,
+    WrittenFilesystems,
+};
 
 fn options(conflict_strategy: TransferConflictStrategy) -> FileTransferOptions {
     FileTransferOptions::running(CancellationToken::new()).with_conflict_strategy(conflict_strategy)
+}
+
+/// 移动一项，等写到盘上，再删源。
+async fn move_whole(
+    from: &Path,
+    to: &Path,
+    conflict_strategy: TransferConflictStrategy,
+) -> Result<CopiedTarget, FileError> {
+    let mut controls = FileOperationControls::running(CancellationToken::new());
+    let written = Arc::new(WrittenFilesystems::default());
+    let moved = MovedSources::new(written.clone());
+    let placed = move_path_with_options(from, to, options(conflict_strategy), &moved).await;
+    written.flush(&mut controls).await?;
+    moved.remove(&controls).await?;
+    placed
 }
 
 fn names(directory: &Path) -> Vec<String> {
@@ -262,7 +281,7 @@ async fn moving_on_one_filesystem_renames_and_never_replaces() {
     std::fs::write(source.join("a"), b"a").unwrap();
     let target = directory.path().join("moved");
 
-    move_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
+    move_whole(&source, &target, TransferConflictStrategy::Fail)
         .await
         .unwrap();
     assert!(!source.exists());
@@ -270,12 +289,10 @@ async fn moving_on_one_filesystem_renames_and_never_replaces() {
 
     let other = directory.path().join("other");
     std::fs::write(&other, b"other").unwrap();
-    assert!(
-        move_path_with_options(&other, &target, options(TransferConflictStrategy::Fail))
-            .await
-            .is_err()
-    );
-    let kept = move_path_with_options(&other, &target, options(TransferConflictStrategy::KeepBoth))
+    assert!(move_whole(&other, &target, TransferConflictStrategy::Fail)
+        .await
+        .is_err());
+    let kept = move_whole(&other, &target, TransferConflictStrategy::KeepBoth)
         .await
         .unwrap();
     assert_eq!(kept.target, Some(directory.path().join("moved 2")));
@@ -294,7 +311,7 @@ async fn a_merging_move_keeps_conflicting_files_in_the_source() {
     std::fs::write(source.join("sub/clash"), b"mine").unwrap();
     std::fs::write(target.join("sub/clash"), b"theirs").unwrap();
 
-    move_path_with_options(&source, &target, options(TransferConflictStrategy::Merge))
+    move_whole(&source, &target, TransferConflictStrategy::Merge)
         .await
         .unwrap();
 
@@ -311,15 +328,16 @@ async fn a_source_changed_while_moving_is_kept() {
     let source = directory.path().join("source");
     std::fs::write(&source, b"before").unwrap();
     let source_object = inspect_transfer_source(&source).await.unwrap();
-    std::fs::write(&source, b"after, longer").unwrap();
-
-    let removed = remove_placed_source(
+    let moved = MovedSources::new(Arc::default());
+    SourceAfterPlacement::RemoveLater(&moved).item_placed(
         &source,
         &directory.path().join("target"),
         &source_object,
-        SourceAfterPlacement::Remove,
-    )
-    .await;
+    );
+    std::fs::write(&source, b"after, longer").unwrap();
+
+    let controls = FileOperationControls::running(CancellationToken::new());
+    let removed = moved.remove(&controls).await;
 
     assert!(matches!(removed, Err(FileError::Move { .. })));
     assert_eq!(std::fs::read(&source).unwrap(), b"after, longer");
@@ -345,7 +363,7 @@ async fn moving_across_filesystems_copies_then_removes_the_source() {
     std::fs::write(source.join("sub/file"), b"data").unwrap();
     let target = elsewhere.path().join("folder");
 
-    move_path_with_options(&source, &target, options(TransferConflictStrategy::Fail))
+    move_whole(&source, &target, TransferConflictStrategy::Fail)
         .await
         .unwrap();
 
@@ -369,7 +387,7 @@ async fn a_replacing_move_across_filesystems_removes_the_source_after_the_swap()
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("old"), b"old").unwrap();
 
-    move_path_with_options(&source, &target, options(TransferConflictStrategy::Replace))
+    move_whole(&source, &target, TransferConflictStrategy::Replace)
         .await
         .unwrap();
 
@@ -399,8 +417,7 @@ async fn a_replacing_move_that_fails_before_the_swap_keeps_the_whole_source() {
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("old"), b"old").unwrap();
 
-    let moved =
-        move_path_with_options(&source, &target, options(TransferConflictStrategy::Replace)).await;
+    let moved = move_whole(&source, &target, TransferConflictStrategy::Replace).await;
     std::fs::set_permissions(
         source.join("sub/locked"),
         std::fs::Permissions::from_mode(0o755),
@@ -494,4 +511,100 @@ async fn a_leftover_part_file_is_left_alone() {
         names(directory.path()),
         [".copy.txt.part", "copy.txt", "file.txt"]
     );
+}
+
+/// 链接替换掉它自己指着的东西，内容就没了：拒绝，两边都不动。经另一个链接绕过去的、指到要替换的文件夹里面的也一样。
+#[tokio::test]
+async fn a_link_never_replaces_what_it_points_to() {
+    let directory = tempdir().unwrap();
+    let photos = directory.path().join("pictures/photos");
+    let desk = directory.path().join("desk");
+    std::fs::create_dir_all(photos.join("2024")).unwrap();
+    std::fs::create_dir(&desk).unwrap();
+    std::fs::write(photos.join("2024/a.jpg"), b"a").unwrap();
+    let report = directory.path().join("pictures/report.txt");
+    std::fs::write(&report, b"important").unwrap();
+
+    symlink(&photos, desk.join("photos")).unwrap();
+    symlink(desk.join("photos/2024"), desk.join("nested")).unwrap();
+    symlink("../pictures/report.txt", desk.join("report.txt")).unwrap();
+    symlink(desk.join("report.txt"), desk.join("again")).unwrap();
+    for (link, target) in [
+        ("photos", &photos),
+        ("nested", &photos),
+        ("report.txt", &report),
+        ("again", &report),
+    ] {
+        let link = desk.join(link);
+        let copied =
+            copy_path_with_options(&link, target, options(TransferConflictStrategy::Replace)).await;
+        let moved = move_whole(&link, target, TransferConflictStrategy::Replace).await;
+        for refused in [copied, moved] {
+            assert!(
+                matches!(refused, Err(FileError::InvalidInput { .. })),
+                "{link:?}: {refused:?}"
+            );
+        }
+        assert!(link.is_symlink());
+    }
+    assert_eq!(std::fs::read(photos.join("2024/a.jpg")).unwrap(), b"a");
+    assert_eq!(std::fs::read(&report).unwrap(), b"important");
+
+    // 指着别处的、断了的照常替换。
+    symlink("nowhere", desk.join("broken")).unwrap();
+    for (link, target) in [("photos", &report), ("broken", &photos)] {
+        move_whole(&desk.join(link), target, TransferConflictStrategy::Replace)
+            .await
+            .unwrap();
+        assert!(target.is_symlink());
+    }
+}
+
+/// 源里同一个文件的两个名字（硬链接）：删了一个，另一个的变更时间跟着变，不能当成被人改过。
+#[tokio::test]
+async fn hard_linked_files_are_all_moved_across_filesystems() {
+    let here = tempdir().unwrap();
+    let Some(elsewhere) = other_filesystem(here.path()) else {
+        return;
+    };
+    let source = here.path().join("folder");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("a"), b"same").unwrap();
+    std::fs::hard_link(source.join("a"), source.join("b")).unwrap();
+    let target = elsewhere.path().join("folder");
+
+    move_whole(&source, &target, TransferConflictStrategy::Fail)
+        .await
+        .unwrap();
+
+    assert!(!source.exists());
+    assert_eq!(names(&target), ["a", "b"]);
+}
+
+/// 源里有一个删不掉：别的照样删，报那一个；已经换上去的一样不少。
+#[tokio::test]
+async fn one_source_that_cannot_be_removed_does_not_keep_the_others() {
+    let here = tempdir().unwrap();
+    let Some(elsewhere) = other_filesystem(here.path()) else {
+        return;
+    };
+    let source = here.path().join("folder");
+    std::fs::create_dir_all(source.join("locked")).unwrap();
+    std::fs::write(source.join("a"), b"a").unwrap();
+    std::fs::write(source.join("locked/b"), b"b").unwrap();
+    let read_only = std::fs::Permissions::from_mode(0o555);
+    std::fs::set_permissions(source.join("locked"), read_only).unwrap();
+    let target = elsewhere.path().join("folder");
+    std::fs::create_dir(&target).unwrap();
+
+    let moved = move_whole(&source, &target, TransferConflictStrategy::Replace).await;
+    for folder in [&source, &target] {
+        let writable = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(folder.join("locked"), writable).unwrap();
+    }
+
+    assert!(matches!(moved, Err(FileError::Delete { path, .. }) if path.ends_with("locked/b")));
+    assert_eq!(names(&source), ["locked"]);
+    assert_eq!(names(&target), ["a", "locked"]);
+    assert_eq!(std::fs::read(target.join("locked/b")).unwrap(), b"b");
 }

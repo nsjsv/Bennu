@@ -121,8 +121,8 @@ pub use ops::{
     LeftoverEntry, RestoredGatheredEntries, SymbolicLinkRequest,
 };
 pub use ops::{
-    move_path_with_options, SpaceShortage, TransferOperation, TransferRequest,
-    TransferStrategyEngine, TransferSurvey, TransferTally,
+    move_path_with_options, MovedSources, SpaceShortage, TransferOperation, TransferRequest,
+    TransferStrategyEngine, TransferSurvey, TransferTally, WrittenFilesystems,
 };
 pub use ops::{
     CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,

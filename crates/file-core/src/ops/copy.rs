@@ -20,13 +20,16 @@ use moving::move_item;
 use nesting::ensure_directory_is_not_placed_inside_itself;
 use placement::{place, resolve_destination, Placement};
 use source_removal::SourceAfterPlacement;
+pub use source_removal::{MovedSources, WrittenFilesystems};
 
 /// 一次复制的结果:`target` 为 `None` 表示冲突策略跳过了本次复制;
 /// `metadata_loss` 是内容已复制成功、但没能保留下来的元数据。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct CopiedTarget {
     pub target: Option<PathBuf>,
     pub metadata_loss: MetadataLossSummary,
+    /// 替换已经成了，只是换下来的旧文件夹没删干净，还占着盘。
+    pub leftover_backup: Option<FileError>,
 }
 
 impl CopiedTarget {
@@ -34,6 +37,7 @@ impl CopiedTarget {
         Self {
             target: None,
             metadata_loss: MetadataLossSummary::default(),
+            leftover_backup: None,
         }
     }
 }
@@ -104,6 +108,23 @@ impl FileOperationControls {
                 Err(FileError::Cancelled)
             }
             FileOperationRunState::Running | FileOperationRunState::Paused => Ok(()),
+        }
+    }
+
+    /// 等到被取消或程序要退出。给停不下来的一步用：不等它了，让它自己在后台做完。
+    async fn interrupted(&mut self) -> FileError {
+        loop {
+            if let Some(interruption) = self.interruption() {
+                return interruption;
+            }
+            tokio::select! {
+                changed = self.run_state.changed() => {
+                    if changed.is_err() {
+                        self.cancel.cancelled().await;
+                    }
+                }
+                _ = self.cancel.cancelled() => {}
+            }
         }
     }
 
@@ -285,12 +306,13 @@ async fn copy_path_with_inspected_source(
     .await
 }
 
-/// 移动一项。同一个文件系统上是不覆盖的改名；跨文件系统时按复制的规则放到目标，每项放好、
-/// 核对源没被改过之后才删源。冲突策略与复制相同。
+/// 移动一项。同一个文件系统上是不覆盖的改名；跨文件系统时按复制的规则放到目标，放好的源记进 `moved`，
+/// 调用方等目标真写到盘上之后再删（出错、取消时也记着已经放好的那些）。冲突策略与复制相同。
 pub async fn move_path_with_options(
     from: impl AsRef<Path>,
     to: impl AsRef<Path>,
     transfer_options: FileTransferOptions,
+    moved: &MovedSources,
 ) -> Result<CopiedTarget, FileError> {
     let (from, to) = (from.as_ref(), to.as_ref());
     let FileTransferOptions {
@@ -312,6 +334,7 @@ pub async fn move_path_with_options(
         &source_object,
         destination,
         conflict_strategy,
+        moved,
         &mut Placement {
             controls: &mut controls,
             progress: progress.as_ref(),

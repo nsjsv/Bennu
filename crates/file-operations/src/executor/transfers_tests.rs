@@ -383,3 +383,141 @@ async fn keep_both_names_are_settled_before_items_run_side_by_side() {
     assert_eq!(std::fs::read(target.join("b.txt")).unwrap(), b"one");
     assert_eq!(std::fs::read(target.join("b 2.txt")).unwrap(), b"two");
 }
+
+/// 从别的文件系统移到临时目录里的一个文件夹（里面 20 个文件，外加一个删不掉东西的子文件夹），替换掉已有的。
+/// 沙盒里找不到第二个文件系统时没有，用到它的测试跳过。
+struct ReplacingMove {
+    _source_disk: tempfile::TempDir,
+    target_disk: tempfile::TempDir,
+    transfer: QueuedTransfer,
+}
+
+impl ReplacingMove {
+    fn new() -> Option<Self> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let source_disk = tempfile::tempdir_in("/dev/shm").ok()?;
+        let target_disk = tempfile::tempdir().unwrap();
+        let device = |path: &Path| std::fs::metadata(path).unwrap().dev();
+        if device(source_disk.path()) == device(target_disk.path()) {
+            return None;
+        }
+        let source = source_disk.path().join("album");
+        std::fs::create_dir_all(source.join("locked")).unwrap();
+        for index in 0..20 {
+            std::fs::write(source.join(format!("photo{index}")), b"photo").unwrap();
+        }
+        std::fs::write(source.join("locked/x"), b"x").unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(source.join("locked"), read_only).unwrap();
+        let target = target_disk.path().join("album");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("old"), b"old").unwrap();
+        let transfer = QueuedTransfer {
+            conflict_strategy: TransferConflictStrategy::Replace,
+            ..QueuedTransfer::new(source, target)
+        };
+        Some(Self {
+            _source_disk: source_disk,
+            target_disk,
+            transfer,
+        })
+    }
+
+    fn photos_in(&self, folder: &Path) -> usize {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("photo")
+            })
+            .count()
+    }
+}
+
+impl Drop for ReplacingMove {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        for folder in [&self.transfer.source, &self.transfer.target] {
+            let writable = std::fs::Permissions::from_mode(0o755);
+            // 两边的 `locked` 不一定都还在。
+            let _ = std::fs::set_permissions(folder.join("locked"), writable);
+        }
+    }
+}
+
+/// 新内容换上去了、源里有一个删不掉：任务报错，但这一项算做成了，没有可重试的。重做会拿源里剩下的那点东西
+/// 换掉已经完整的目标。
+#[tokio::test]
+async fn a_replacing_move_that_cannot_remove_a_source_is_not_done_again() {
+    let Some(replacing) = ReplacingMove::new() else {
+        return;
+    };
+    let transfers = vec![replacing.transfer.clone()];
+
+    let (completion, _) = run(transfers.clone(), QueuedTransferMode::Move).await;
+
+    let FileOperationCompletion::Failed {
+        partial_outcome, ..
+    } = completion
+    else {
+        panic!("a source that stays behind is reported: {completion:?}");
+    };
+    assert!(QueuedFileOperation::Move { transfers }
+        .retry_after(&partial_outcome)
+        .is_none());
+    assert_eq!(replacing.photos_in(&replacing.transfer.target), 20);
+    assert_eq!(
+        std::fs::read_dir(replacing.target_disk.path())
+            .unwrap()
+            .count(),
+        1,
+        "the replaced folder and the part folder are gone"
+    );
+}
+
+/// 都拷完了、在等目标盘写完时取消：源一个不删，也不算移动过。
+#[tokio::test]
+async fn canceling_while_the_disk_is_written_keeps_every_source() {
+    let Some(replacing) = ReplacingMove::new() else {
+        return;
+    };
+    let transfers = vec![replacing.transfer.clone()];
+    let mut queue = FileOperationQueue::new();
+    let task_id = queue.enqueue(QueuedFileOperation::Move {
+        transfers: transfers.clone(),
+    });
+    let running = queue.poll_driver_launch().unwrap();
+    let cancel = running.controls.cancellation_token();
+    // 一次只装一个事件：看到「在写盘」并取消之前，执行器停在下一个事件上，走不到删源那一步。
+    let (output, mut received) = tokio::sync::mpsc::channel(1);
+    let cancel_when_flushing = async {
+        while let Some(event) = received.recv().await {
+            if matches!(event, FileOperationEvent::Flushing { .. }) {
+                cancel.cancel();
+            }
+        }
+    };
+    let transfer = async {
+        let completion = run_queued_transfers(
+            transfers,
+            running.controls.clone(),
+            task_id,
+            &output,
+            QueuedTransferMode::Move,
+        )
+        .await;
+        drop(output);
+        completion
+    };
+    let (completion, ()) = tokio::join!(transfer, cancel_when_flushing);
+
+    let FileOperationCompletion::Canceled(FileOperationOutcome::Move {
+        transfers: done, ..
+    }) = completion
+    else {
+        panic!("{completion:?}");
+    };
+    assert_eq!(done, []);
+    assert_eq!(replacing.photos_in(&replacing.transfer.source), 20);
+    assert_eq!(replacing.photos_in(&replacing.transfer.target), 20);
+}

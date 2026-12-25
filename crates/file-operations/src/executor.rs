@@ -8,7 +8,7 @@ use file_core::{
     create_empty_file_at_available_name, create_symbolic_links, delete_path_permanently,
     extract_archive_with_controls_and_progress, rename_entry, ArchiveCreationRequest,
     ArchiveExtractionRequest, ArchiveProgress, FileError, FileOperationControls,
-    SymbolicLinkRequest, TransferConflictStrategy, TrashRestoreEntry, TrashVerificationBatch,
+    SymbolicLinkRequest, TrashRestoreEntry, TrashVerificationBatch,
 };
 
 use crate::FileOperationProgressUpdate;
@@ -461,7 +461,7 @@ async fn run_queued_restore(
             .await
             .map_err(|error| error.to_string())?;
         let restored_path = batch
-            .restore_entry(entry, TransferConflictStrategy::KeepBoth)
+            .restore_entry(entry)
             .await
             .map_err(|error| error.to_string())?;
         restored_paths.push(restored_path);

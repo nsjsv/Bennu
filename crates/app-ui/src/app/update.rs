@@ -180,6 +180,10 @@ impl FileBrowser {
                 self.operation_queue.update_scan(task_id, scanned_items);
                 Task::none()
             }
+            Message::FileOperationFlushing(task_id) => {
+                self.operation_queue.start_flushing(task_id);
+                Task::none()
+            }
             Message::FileOperationSpaceShortage { task_id, shortage } => {
                 self.accept_space_shortage(task_id, shortage)
             }

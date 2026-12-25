@@ -1,5 +1,5 @@
 //! 移动一项：同一个文件系统上是不覆盖的改名；改名报跨设备时按复制的规则放到目标，
-//! 每项放好、核对源没变之后删源（见 `placement`）。冲突策略与复制相同。
+//! 放好的源记下来，刷盘以后再删（见 `source_removal`）。冲突策略与复制相同。
 
 use std::io;
 use std::path::Path;
@@ -8,7 +8,7 @@ use tokio::fs;
 
 use crate::ops::rename_noreplace::NoReplaceRenameError;
 use crate::transfer_conflict::first_available_entry_path;
-use crate::{EntryNameKind, FileError};
+use crate::{delete_path_permanently, EntryNameKind, FileError};
 
 use super::super::metadata_loss::MetadataLossSummary;
 use super::super::transfer_object::{
@@ -18,7 +18,7 @@ use super::placement::{
     backup_path, move_error, place, rename_without_replacing, resolve_destination, Destination,
     Placement,
 };
-use super::source_removal::SourceAfterPlacement;
+use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::{CopiedTarget, TransferConflictStrategy};
 
 pub(super) async fn move_item(
@@ -26,6 +26,7 @@ pub(super) async fn move_item(
     source_object: &TransferSourceObject,
     destination: Destination,
     conflict_strategy: TransferConflictStrategy,
+    moved_sources: &MovedSources,
     placement: &mut Placement<'_>,
 ) -> Result<CopiedTarget, FileError> {
     match rename_into_place(
@@ -33,19 +34,33 @@ pub(super) async fn move_item(
         &destination,
         source_object,
         conflict_strategy,
+        moved_sources,
         placement,
     )
     .await?
     {
         Renamed::Moved(moved) => Ok(moved),
         Renamed::CrossDevice => {
-            placement.source_after = SourceAfterPlacement::Remove;
+            if let Some(parent) = destination.path().parent() {
+                moved_sources.will_write_into(from, parent).await?;
+            }
+            let Placement {
+                controls,
+                progress,
+                strategy_engine,
+                source_after: _,
+            } = placement;
             place(
                 from,
                 destination,
                 source_object,
                 conflict_strategy,
-                placement,
+                &mut Placement {
+                    controls,
+                    progress: *progress,
+                    strategy_engine: *strategy_engine,
+                    source_after: SourceAfterPlacement::RemoveLater(moved_sources),
+                },
             )
             .await
         }
@@ -62,6 +77,7 @@ async fn rename_into_place(
     destination: &Destination,
     source_object: &TransferSourceObject,
     conflict_strategy: TransferConflictStrategy,
+    moved_sources: &MovedSources,
     placement: &mut Placement<'_>,
 ) -> Result<Renamed, FileError> {
     match destination {
@@ -99,7 +115,7 @@ async fn rename_into_place(
             replace_by_renaming(from, to).await
         }
         Destination::MergeInto(to) => {
-            merge_by_moving_children(from, to, conflict_strategy, placement).await
+            merge_by_moving_children(from, to, conflict_strategy, moved_sources, placement).await
         }
     }
 }
@@ -120,16 +136,11 @@ async fn replace_by_renaming(from: &Path, to: &Path) -> Result<Renamed, FileErro
             };
         }
     }
-    let removed = match fs::symlink_metadata(&backup).await {
-        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&backup).await,
-        Ok(_) => fs::remove_file(&backup).await,
-        Err(error) => Err(error),
-    };
-    removed.map_err(|source| FileError::Delete {
-        path: backup,
-        source,
-    })?;
-    Ok(moved(to.to_path_buf()))
+    Ok(Renamed::Moved(CopiedTarget {
+        target: Some(to.to_path_buf()),
+        metadata_loss: MetadataLossSummary::default(),
+        leftover_backup: delete_path_permanently(&backup).await.err(),
+    }))
 }
 
 /// 目录合并进已有目录：子项逐个移进去（子目录接着合并，子文件、链接撞名就留在源里），
@@ -138,6 +149,7 @@ async fn merge_by_moving_children(
     from: &Path,
     to: &Path,
     conflict_strategy: TransferConflictStrategy,
+    moved_sources: &MovedSources,
     placement: &mut Placement<'_>,
 ) -> Result<Renamed, FileError> {
     let mut metadata_loss = MetadataLossSummary::default();
@@ -166,32 +178,37 @@ async fn merge_by_moving_children(
         else {
             continue;
         };
-        let source_after = placement.source_after;
+        // 一个子项跨设备不代表下一个也跨设备（挂载点在子目录里），各项自己判断。
         let placed = Box::pin(move_item(
             &source_child,
             &source_object,
             destination,
             child_strategy,
+            moved_sources,
             placement,
         ))
-        .await;
-        // 一个子项跨设备不代表下一个也跨设备（挂载点在子目录里），各项自己判断。
-        placement.source_after = source_after;
-        metadata_loss.absorb(placed?.metadata_loss);
+        .await?;
+        metadata_loss.absorb(placed.metadata_loss);
     }
-    match fs::remove_dir(from).await {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
-        Err(source) => {
-            return Err(FileError::Delete {
-                path: from.to_path_buf(),
-                source,
-            })
+    if moved_sources.is_empty() {
+        match fs::remove_dir(from).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+            Err(source) => {
+                return Err(FileError::Delete {
+                    path: from.to_path_buf(),
+                    source,
+                })
+            }
         }
+    } else {
+        // 里面有等着删的：它也等它们删了再删。
+        SourceAfterPlacement::RemoveLater(moved_sources).directory_placed(from);
     }
     Ok(Renamed::Moved(CopiedTarget {
         target: Some(to.to_path_buf()),
         metadata_loss,
+        leftover_backup: None,
     }))
 }
 
@@ -199,5 +216,6 @@ fn moved(target: std::path::PathBuf) -> Renamed {
     Renamed::Moved(CopiedTarget {
         target: Some(target),
         metadata_loss: MetadataLossSummary::default(),
+        leftover_backup: None,
     })
 }

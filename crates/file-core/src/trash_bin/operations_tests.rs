@@ -56,11 +56,7 @@ async fn restore_and_delete_reject_historical_entries_without_side_effects() {
     );
 
     assert!(delete_trash_entry(historical.clone()).await.is_err());
-    assert!(
-        restore_trash_entry(historical, TransferConflictStrategy::Fail)
-            .await
-            .is_err()
-    );
+    assert!(restore_trash_entry(historical).await.is_err());
     assert!(payload.exists());
     assert!(info.exists());
 }
@@ -131,10 +127,9 @@ async fn shared_and_private_same_name_entries_restore_and_delete_exact_objects()
         .unwrap();
     let private_entry = entries.remove(0);
 
-    let restored =
-        restore_trash_entry(shared_entry.restore_entry(), TransferConflictStrategy::Fail)
-            .await
-            .unwrap();
+    let restored = restore_trash_entry(shared_entry.restore_entry())
+        .await
+        .unwrap();
     assert_eq!(restored, volume.join("restored/shared/same"));
     assert_eq!(fs::read(&restored).unwrap(), b"shared");
     assert_eq!(fs::read(&private_entry.trash_path).unwrap(), b"private");
@@ -293,10 +288,7 @@ async fn batch_restore_restores_every_entry_of_the_batch() {
 
     let batch = super::super::batch::TrashVerificationBatch::new();
     for entry in entries {
-        let restored = batch
-            .restore_entry(entry.restore_entry(), TransferConflictStrategy::Fail)
-            .await
-            .unwrap();
+        let restored = batch.restore_entry(entry.restore_entry()).await.unwrap();
         assert!(restored == first_original || restored == second_original);
     }
 

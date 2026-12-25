@@ -312,6 +312,8 @@ pub(crate) enum Message {
         task_id: u64,
         scanned_items: usize,
     },
+    /// 跨盘移动拷完了，在等目标盘写完。
+    FileOperationFlushing(u64),
     /// 目标盘放不下：任务停着等回答。
     FileOperationSpaceShortage {
         task_id: u64,

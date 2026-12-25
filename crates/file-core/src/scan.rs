@@ -493,6 +493,13 @@ pub enum FileError {
         #[source]
         source: std::io::Error,
     },
+    /// 跨盘移动：内容拷完了，但没能真写到盘上。
+    #[error("could not finish writing to the disk at {path:?}: {source}; the originals were kept")]
+    Flush {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("could not delete {path:?}: {source}")]
     Delete {
         path: PathBuf,

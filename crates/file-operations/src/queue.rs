@@ -334,6 +334,8 @@ pub enum FileOperationExecutionPhase {
         scanned_items: usize,
     },
     Executing,
+    /// 跨盘移动拷完了，等目标盘真写到盘上，写完才删源。
+    Flushing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,6 +406,9 @@ impl FileOperationTask {
                 FileOperationStatus::Running,
                 Some(FileOperationExecutionPhase::Preparing { scanned_items }),
             ) => tr!("Preparing · %1 scanned", scanned_items),
+            (FileOperationStatus::Running, Some(FileOperationExecutionPhase::Flushing)) => {
+                tr!("Writing to disk, then removing the originals")
+            }
             _ => self.status.label(),
         }
     }
@@ -414,6 +419,11 @@ impl FileOperationTask {
             self.execution_phase,
             Some(FileOperationExecutionPhase::Preparing { .. })
         )
+    }
+
+    /// 都拷完了，在等目标盘写完。
+    pub fn is_flushing(&self) -> bool {
+        self.execution_phase == Some(FileOperationExecutionPhase::Flushing)
     }
 
     /// 有驱动在做或在等的任务（运行、暂停、取消中）。
@@ -577,6 +587,17 @@ impl FileOperationQueue {
             )
         {
             task.execution_phase = Some(FileOperationExecutionPhase::Preparing { scanned_items });
+        }
+    }
+
+    /// 都拷完了，开始等目标盘写完。
+    pub fn start_flushing(&mut self, id: u64) {
+        if let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id && task.is_active())
+        {
+            task.execution_phase = Some(FileOperationExecutionPhase::Flushing);
         }
     }
 

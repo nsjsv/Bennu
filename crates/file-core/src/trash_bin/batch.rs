@@ -7,11 +7,11 @@ use super::model::{
     TrashEntryIdentity, TrashLocationGuard, TrashObjectIdentity, TrashRestoreEntry,
 };
 use super::operations::{
-    prepare_restore_target, remove_trash_info, remove_trash_payload,
-    verify_entry_identity_with_locations, verify_trash_info_identity, RestoreTarget,
+    remove_trash_info, remove_trash_payload, restore_target, verify_entry_identity_with_locations,
+    verify_trash_info_identity,
 };
 use crate::ops::{move_without_replacing, SystemEntryFilesystem};
-use crate::{FileError, TransferConflictStrategy};
+use crate::FileError;
 
 /// 一个批次内已通过全套目录验证的 Trash location,以 trash_root 身份为缓存键。
 /// 命中即跳过整套目录重验;整个回收站被外力替换时键失配会重新全套验证,
@@ -69,19 +69,9 @@ impl TrashVerificationBatch {
             })?
     }
 
-    pub async fn restore_entry(
-        &self,
-        entry: TrashRestoreEntry,
-        conflict_strategy: TransferConflictStrategy,
-    ) -> Result<PathBuf, FileError> {
+    pub async fn restore_entry(&self, entry: TrashRestoreEntry) -> Result<PathBuf, FileError> {
         let identity = self.verify_identity(&entry).await?;
-        let restore_target = prepare_restore_target(&entry, conflict_strategy).await?;
-        let target = match &restore_target {
-            RestoreTarget::Skip => return Ok(entry.original_path),
-            RestoreTarget::MoveNoReplace(target) | RestoreTarget::MergeDirectory(target) => {
-                target.clone()
-            }
-        };
+        let target = restore_target(&entry).await?;
         if let Some(parent) = target
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -94,26 +84,13 @@ impl TrashVerificationBatch {
                     source,
                 })?;
         }
-        match restore_target {
-            RestoreTarget::MoveNoReplace(_) => {
-                move_without_replacing(&mut SystemEntryFilesystem, &entry.trash_path, &target)
-                    .map_err(|error| FileError::Move {
-                        from: entry.trash_path.clone(),
-                        to: target.clone(),
-                        source: error.into_io_error(),
-                    })?;
-            }
-            RestoreTarget::MergeDirectory(_) => {
-                tokio::fs::rename(&entry.trash_path, &target)
-                    .await
-                    .map_err(|source| FileError::Move {
-                        from: entry.trash_path.clone(),
-                        to: target.clone(),
-                        source,
-                    })?;
-            }
-            RestoreTarget::Skip => unreachable!("skip returns before restore commit"),
-        }
+        move_without_replacing(&mut SystemEntryFilesystem, &entry.trash_path, &target).map_err(
+            |error| FileError::Move {
+                from: entry.trash_path.clone(),
+                to: target.clone(),
+                source: error.into_io_error(),
+            },
+        )?;
         // payload 移走后凭据若被换过必然 inode 失配,逐条信息验证足够;
         // 位置级全套验证已由批次缓存覆盖。
         let verify_entry = entry.clone();
@@ -158,7 +135,7 @@ fn delete_entry_on_batch(
         let mut locations = locations.lock().expect("trash batch locations mutex");
         verify_entry_identity_with_locations(entry, &mut locations)?
     };
-    remove_trash_payload(entry, identity.payload.kind)?;
+    remove_trash_payload(entry)?;
     verify_trash_info_identity(entry, &identity)?;
     remove_trash_info(entry)
 }

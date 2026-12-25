@@ -1,36 +1,94 @@
-//! 跨盘移动怎么删源：每项放好之后，核对源从开始复制到现在没被改过才删；目录等子项都移走之后删，
-//! 里面还有东西（合并时跳过的、移动期间新出现的）就留着它。
+//! 跨盘移动怎么删源：放好的先只记下；全部放完、目标盘的内容真写到盘上之后，核对源从开始复制到现在没被改过
+//! 才删。目录等子项都删了再删，里面还有东西（合并时跳过的、移动期间新出现的）就留着它。
+//!
+//! 边放边删会丢东西：内容还在内存里没写到盘上时断电、拔盘，源已经没了，目标是空的。
 
+use std::collections::BTreeMap;
+use std::fs::File;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-
-use tokio::fs;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::FileError;
 
 use super::super::transfer_object::TransferSourceObject;
+use super::super::{rebased_path, run_blocking};
 use super::placement::move_error;
+use super::FileOperationControls;
 
-/// 放好之后源怎么办：复制留着；跨盘移动核对没变就删；替换的跨盘移动先记下，等新内容换到正式名字之后
-/// 再删（见 [`SourceRemovals`]）。
+/// 放好之后源怎么办：复制留着；跨盘移动记下，等刷盘之后删。
 #[derive(Clone, Copy)]
 pub(super) enum SourceAfterPlacement<'a> {
     Keep,
-    Remove,
-    RemoveAfterSwap(&'a SourceRemovals),
+    RemoveLater(&'a MovedSources),
 }
 
-/// 替换的跨盘移动：新内容先完整放进旁边的 `.part`，再换到正式名字。放的时候就删源的话，换不进去、
-/// 取消、出错时源已经空了，东西只剩在 `.part` 里；所以放的时候只记下，换进去之后才按记下的先后删。
-#[derive(Default)]
-pub(super) struct SourceRemovals {
+/// 一次移动任务写过的文件系统，一个任务共用一份：一批里有上万项时各开各的会把描述符用完。
+///
+/// 写之前就打开：内核把写盘失败报给出错之前打开的描述符，放完再开就看不到放的途中出的错。
+#[derive(Debug, Default)]
+pub struct WrittenFilesystems {
+    by_device: Mutex<BTreeMap<u64, Arc<WrittenDirectory>>>,
+}
+
+#[derive(Debug)]
+struct WrittenDirectory {
+    path: PathBuf,
+    handle: File,
+}
+
+impl WrittenFilesystems {
+    fn watch(&self, directory: &Path) -> io::Result<()> {
+        let device = std::fs::metadata(directory)?.dev();
+        let mut by_device = self
+            .by_device
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let std::collections::btree_map::Entry::Vacant(entry) = by_device.entry(device) {
+            entry.insert(Arc::new(WrittenDirectory {
+                path: directory.to_path_buf(),
+                handle: File::open(directory)?,
+            }));
+        }
+        Ok(())
+    }
+
+    /// 等写过的都真到盘上。写不下去（盘坏了、拔了）时报错，源都还在；等的时候可以取消。
+    pub async fn flush(&self, controls: &mut FileOperationControls) -> Result<(), FileError> {
+        let written = self
+            .by_device
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let flushed = run_blocking(move || {
+            for directory in written {
+                rustix::fs::syncfs(&directory.handle).map_err(|error| FileError::Flush {
+                    path: directory.path.clone(),
+                    source: error.into(),
+                })?;
+            }
+            Ok(())
+        });
+        tokio::select! {
+            flushed = flushed => flushed,
+            interruption = controls.interrupted() => Err(interruption),
+        }
+    }
+}
+
+/// 一项移动里已经放好、等着删的源。
+#[derive(Debug)]
+pub struct MovedSources {
+    written: Arc<WrittenFilesystems>,
     /// 放好的先后：子项总在装着它的目录之前，按这个顺序删，删目录时它已经空了。
-    pending: Mutex<Vec<PendingRemoval>>,
+    placed: Mutex<Vec<PlacedSource>>,
 }
 
-enum PendingRemoval {
+#[derive(Debug)]
+enum PlacedSource {
     Item {
         source: PathBuf,
         target: PathBuf,
@@ -39,113 +97,181 @@ enum PendingRemoval {
     Directory(PathBuf),
 }
 
-impl SourceRemovals {
-    fn record(&self, removal: PendingRemoval) {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(removal);
+impl MovedSources {
+    pub fn new(written: Arc<WrittenFilesystems>) -> Self {
+        Self {
+            written,
+            placed: Mutex::default(),
+        }
     }
 
-    /// 新内容已经换到正式名字：按放好的先后删源。报错带的目标路径还是放的时候的（`.part` 里的）。
-    pub(super) async fn remove_moved_sources(self) -> Result<(), FileError> {
-        let pending = self
-            .pending
+    /// 同一个文件系统上的移动是改名，没有要删的。
+    pub fn is_empty(&self) -> bool {
+        self.placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+
+    /// 接下来要往 `directory` 里写。
+    pub(super) async fn will_write_into(
+        &self,
+        from: &Path,
+        directory: &Path,
+    ) -> Result<(), FileError> {
+        let (written, from, directory) = (
+            self.written.clone(),
+            from.to_path_buf(),
+            directory.to_path_buf(),
+        );
+        run_blocking(move || {
+            written
+                .watch(&directory)
+                .map_err(|source| move_error(&from, &directory, source))
+        })
+        .await
+    }
+
+    fn record(&self, placed: PlacedSource) {
+        self.placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(placed);
+    }
+
+    /// 替换时先放在 `staged` 里的，换到 `final_root` 之后才算放好。
+    pub(super) fn staged(&self) -> Self {
+        Self::new(self.written.clone())
+    }
+
+    pub(super) fn absorb_swapped_in(&self, staged: Self, staged_root: &Path, final_root: &Path) {
+        let staged = staged
+            .placed
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        for removal in pending {
-            match removal {
-                PendingRemoval::Item {
+        self.placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(staged.into_iter().map(|placed| match placed {
+                PlacedSource::Item {
                     source,
                     target,
                     snapshot,
-                } => remove_unchanged_source(&source, &target, snapshot).await?,
-                PendingRemoval::Directory(source) => remove_emptied_directory(&source).await?,
+                } => PlacedSource::Item {
+                    source,
+                    target: rebased_path(target, staged_root, final_root),
+                    snapshot,
+                },
+                directory @ PlacedSource::Directory(_) => directory,
+            }));
+    }
+
+    /// 目标都到盘上之后（[`WrittenFilesystems::flush`]）才能调。一个删不掉不拦其它的，报第一个错；被改过的留着。
+    pub async fn remove(self, controls: &FileOperationControls) -> Result<(), FileError> {
+        let controls = controls.clone();
+        run_blocking(move || {
+            let mut first_error = None;
+            for placed in self
+                .placed
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+            {
+                if let Some(interruption) = controls.interruption() {
+                    return Err(interruption);
+                }
+                let removed = match placed {
+                    PlacedSource::Item {
+                        source,
+                        target,
+                        snapshot,
+                    } => remove_unchanged_source(&source, &target, snapshot),
+                    PlacedSource::Directory(source) => remove_emptied_directory(&source),
+                };
+                if let Err(error) = removed {
+                    first_error.get_or_insert(error);
+                }
             }
-        }
-        Ok(())
+            first_error.map_or(Ok(()), Err)
+        })
+        .await
     }
 }
 
-/// 一项放好之后：跨盘移动时，源从开始复制到现在没被改过（设备、inode、大小、修改与变更时间都一样）才删。
-pub(super) async fn remove_placed_source(
-    from: &Path,
-    to: &Path,
-    source_object: &TransferSourceObject,
-    source_after: SourceAfterPlacement<'_>,
-) -> Result<(), FileError> {
-    let snapshot = SourceSnapshot::of(&source_object.metadata);
-    match source_after {
-        SourceAfterPlacement::Keep => Ok(()),
-        SourceAfterPlacement::Remove => remove_unchanged_source(from, to, snapshot).await,
-        SourceAfterPlacement::RemoveAfterSwap(removals) => {
-            removals.record(PendingRemoval::Item {
+impl SourceAfterPlacement<'_> {
+    /// 一项放好之后。
+    pub(super) fn item_placed(self, from: &Path, to: &Path, source_object: &TransferSourceObject) {
+        match self {
+            Self::Keep => {}
+            Self::RemoveLater(moved) => moved.record(PlacedSource::Item {
                 source: from.to_path_buf(),
                 target: to.to_path_buf(),
-                snapshot,
-            });
-            Ok(())
+                snapshot: SourceSnapshot::of(&source_object.metadata),
+            }),
+        }
+    }
+
+    /// 一个目录的子项都放好之后。
+    pub(super) fn directory_placed(self, source: &Path) {
+        match self {
+            Self::Keep => {}
+            Self::RemoveLater(moved) => {
+                moved.record(PlacedSource::Directory(source.to_path_buf()));
+            }
+        }
+    }
+
+    /// 接下来要往已有的 `directory` 里写：它可能是另一个文件系统的挂载点。
+    pub(super) async fn will_write_into(
+        self,
+        from: &Path,
+        directory: &Path,
+    ) -> Result<(), FileError> {
+        match self {
+            Self::Keep => Ok(()),
+            Self::RemoveLater(moved) => moved.will_write_into(from, directory).await,
         }
     }
 }
 
-/// 一个目录的子项都放好之后。
-pub(super) async fn remove_placed_source_directory(
-    source: &Path,
-    source_after: SourceAfterPlacement<'_>,
-) -> Result<(), FileError> {
-    match source_after {
-        SourceAfterPlacement::Keep => Ok(()),
-        SourceAfterPlacement::Remove => remove_emptied_directory(source).await,
-        SourceAfterPlacement::RemoveAfterSwap(removals) => {
-            removals.record(PendingRemoval::Directory(source.to_path_buf()));
-            Ok(())
-        }
-    }
-}
-
-async fn remove_unchanged_source(
+fn remove_unchanged_source(
     from: &Path,
     to: &Path,
     snapshot: SourceSnapshot,
 ) -> Result<(), FileError> {
-    let now = fs::symlink_metadata(from)
-        .await
-        .map_err(|source| move_error(from, to, source))?;
-    if snapshot != SourceSnapshot::of(&now) {
+    let now = std::fs::symlink_metadata(from).map_err(|source| move_error(from, to, source))?;
+    if !snapshot.still_describes(&now) {
         return Err(move_error(
             from,
             to,
             io::Error::other("the source changed while it was being moved; it was kept"),
         ));
     }
-    fs::remove_file(from)
-        .await
-        .map_err(|source| FileError::Delete {
-            path: from.to_path_buf(),
-            source,
-        })
+    std::fs::remove_file(from).map_err(|source| FileError::Delete {
+        path: from.to_path_buf(),
+        source,
+    })
 }
 
-async fn remove_emptied_directory(source: &Path) -> Result<(), FileError> {
-    match fs::remove_dir(source).await {
+fn remove_emptied_directory(source: &Path) -> Result<(), FileError> {
+    match std::fs::remove_dir(source) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        Err(source_error) => Err(FileError::Delete {
+        Err(error) => Err(FileError::Delete {
             path: source.to_path_buf(),
-            source: source_error,
+            source: error,
         }),
     }
 }
 
-/// 认一个源有没有被改过要比的几样。只留这几个数，不留整份元数据：替换的移动要为每个文件记一份。
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// 认一个源有没有被改过要比的几样。只留这几个数，不留整份元数据：每个文件都记一份。
+#[derive(Debug, Clone, Copy)]
 struct SourceSnapshot {
     device: u64,
     inode: u64,
     len: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
+    /// 有别的硬链接时不比：先删了另一个名字，这个的变更时间也跟着变。
+    changed: Option<(i64, i64)>,
 }
 
 impl SourceSnapshot {
@@ -155,7 +281,17 @@ impl SourceSnapshot {
             inode: metadata.ino(),
             len: metadata.len(),
             modified: (metadata.mtime(), metadata.mtime_nsec()),
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            changed: (metadata.nlink() == 1).then(|| (metadata.ctime(), metadata.ctime_nsec())),
         }
+    }
+
+    fn still_describes(&self, now: &std::fs::Metadata) -> bool {
+        self.device == now.dev()
+            && self.inode == now.ino()
+            && self.len == now.len()
+            && self.modified == (now.mtime(), now.mtime_nsec())
+            && self
+                .changed
+                .is_none_or(|changed| changed == (now.ctime(), now.ctime_nsec()))
     }
 }

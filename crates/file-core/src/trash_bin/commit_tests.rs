@@ -5,7 +5,7 @@ use tempfile::{tempdir, TempDir};
 use super::super::catalog::discover_trash_locations_from_mountinfo;
 use super::super::scan::scan_trash_with_catalog;
 use super::*;
-use crate::{restore_trash_entry, ScanOptions, TransferConflictStrategy};
+use crate::{restore_trash_entry, ScanOptions};
 
 struct Fixture {
     _directory: TempDir,
@@ -118,9 +118,7 @@ async fn home_entry_matches_disk_and_scan_and_restores() {
     assert_eq!(mode(&trash_root), 0o700);
     assert_eq!(fixture.scanned_paths(), [paths(&entry)]);
 
-    let restored = restore_trash_entry(entry, TransferConflictStrategy::Fail)
-        .await
-        .unwrap();
+    let restored = restore_trash_entry(entry).await.unwrap();
     assert_eq!(restored, source);
     assert_eq!(fs::read(&source).unwrap(), b"payload");
 }
@@ -194,9 +192,7 @@ async fn volume_uses_the_sticky_shared_trash_with_a_relative_path() {
     let info = fs::read_to_string(&entry.info_path).unwrap();
     assert!(info.contains("\nPath=folder/item.txt\n"));
     assert_eq!(fixture.scanned_paths(), [paths(&entry)]);
-    let restored = restore_trash_entry(entry, TransferConflictStrategy::Fail)
-        .await
-        .unwrap();
+    let restored = restore_trash_entry(entry).await.unwrap();
     assert_eq!(restored, source);
 }
 

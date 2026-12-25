@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 
 #[cfg(unix)]
@@ -9,92 +8,29 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
-use crate::{EntryNameKind, FileError, ScanOptions, TransferConflictStrategy};
+use crate::transfer_conflict::first_available_entry_path;
+use crate::{EntryNameKind, FileError, ScanOptions};
 
 use super::batch::VerifiedTrashLocations;
 use super::catalog::inspect_trash_object;
-use super::model::{TrashEntryIdentity, TrashObjectKind, TrashRestoreEntry};
+use super::model::{TrashEntryIdentity, TrashRestoreEntry};
 use super::trash_info::read_trash_info;
 
-pub async fn restore_trash_entry(
-    entry: TrashRestoreEntry,
-    conflict_strategy: TransferConflictStrategy,
-) -> Result<PathBuf, FileError> {
+pub async fn restore_trash_entry(entry: TrashRestoreEntry) -> Result<PathBuf, FileError> {
     super::batch::TrashVerificationBatch::single_entry()
-        .restore_entry(entry, conflict_strategy)
+        .restore_entry(entry)
         .await
 }
 
-pub(super) enum RestoreTarget {
-    Skip,
-    MoveNoReplace(PathBuf),
-    MergeDirectory(PathBuf),
-}
-
-pub(super) async fn prepare_restore_target(
-    entry: &TrashRestoreEntry,
-    conflict_strategy: TransferConflictStrategy,
-) -> Result<RestoreTarget, FileError> {
-    let target = &entry.original_path;
-    let Some(target_metadata) =
-        transfer_target_metadata_if_exists(target)
-            .await
-            .map_err(|source| FileError::Move {
-                from: entry.trash_path.clone(),
-                to: target.clone(),
-                source,
-            })?
-    else {
-        return Ok(RestoreTarget::MoveNoReplace(target.clone()));
-    };
-
-    match conflict_strategy {
-        TransferConflictStrategy::Fail => Err(FileError::Move {
-            from: entry.trash_path.clone(),
-            to: target.clone(),
-            source: io::Error::new(io::ErrorKind::AlreadyExists, "target already exists"),
-        }),
-        TransferConflictStrategy::Replace => {
-            let removal = if target_metadata.is_dir() {
-                tokio::fs::remove_dir_all(target).await
-            } else {
-                tokio::fs::remove_file(target).await
-            };
-            removal.map_err(|source| FileError::Move {
-                from: entry.trash_path.clone(),
-                to: target.clone(),
-                source,
-            })?;
-            Ok(RestoreTarget::MoveNoReplace(target.clone()))
-        }
-        TransferConflictStrategy::Skip => Ok(RestoreTarget::Skip),
-        TransferConflictStrategy::KeepBoth => {
-            // 编号按被还原的条目是不是目录决定，与复制的"保留两者"同一规则。
-            let restored_metadata = tokio::fs::symlink_metadata(&entry.trash_path)
-                .await
-                .map_err(|source| FileError::Metadata {
-                    path: entry.trash_path.clone(),
-                    source,
-                })?;
-            first_available_entry_path(target, EntryNameKind::of_metadata(&restored_metadata))
-                .await
-                .map(RestoreTarget::MoveNoReplace)
-        }
-        TransferConflictStrategy::Merge => {
-            let source_metadata = tokio::fs::symlink_metadata(&entry.trash_path)
-                .await
-                .map_err(|source| FileError::Metadata {
-                    path: entry.trash_path.clone(),
-                    source,
-                })?;
-            if source_metadata.is_dir() && target_metadata.is_dir() {
-                Ok(RestoreTarget::MergeDirectory(target.clone()))
-            } else {
-                Ok(RestoreTarget::Skip)
-            }
-        }
-    }
+/// 放回哪儿：原处；原处已经有了同名的就编号，绝不盖掉。
+pub(super) async fn restore_target(entry: &TrashRestoreEntry) -> Result<PathBuf, FileError> {
+    let metadata = tokio::fs::symlink_metadata(&entry.trash_path)
+        .await
+        .map_err(|source| FileError::Metadata {
+            path: entry.trash_path.clone(),
+            source,
+        })?;
+    first_available_entry_path(&entry.original_path, EntryNameKind::of_metadata(&metadata)).await
 }
 
 pub async fn delete_trash_entry(entry: TrashRestoreEntry) -> Result<(), FileError> {
@@ -199,16 +135,8 @@ pub(super) fn verify_entry_identity_with_locations(
     Ok(expected.clone())
 }
 
-pub(super) fn remove_trash_payload(
-    entry: &TrashRestoreEntry,
-    kind: TrashObjectKind,
-) -> Result<(), FileError> {
-    let outcome = if matches!(kind, TrashObjectKind::Directory) {
-        fs::remove_dir_all(&entry.trash_path)
-    } else {
-        fs::remove_file(&entry.trash_path)
-    };
-    outcome.map_err(|source| FileError::Delete {
+pub(super) fn remove_trash_payload(entry: &TrashRestoreEntry) -> Result<(), FileError> {
+    crate::ops::remove_entry_blocking(&entry.trash_path).map_err(|source| FileError::Delete {
         path: entry.trash_path.clone(),
         source,
     })

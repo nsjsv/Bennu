@@ -28,6 +28,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("In Progress", "进行中"),
     ("Preparing", "准备中"),
     ("Preparing · %1 scanned", "准备中 · 已扫描 %1 项"),
+    (
+        "Writing to disk, then removing the originals",
+        "正在写入磁盘，写完再删原来的",
+    ),
     // 任务队列
     ("Tasks", "任务"),
     ("Rename %1 to %2", "重命名 %1 为 %2"),

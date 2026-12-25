@@ -45,6 +45,7 @@ fn file_operation_event_message(event: FileOperationEvent) -> Message {
             task_id,
             scanned_items,
         },
+        FileOperationEvent::Flushing { task_id } => Message::FileOperationFlushing(task_id),
         FileOperationEvent::MovesRenamed { moves, .. } => {
             Message::FileOperationMovesRenamed { moves }
         }

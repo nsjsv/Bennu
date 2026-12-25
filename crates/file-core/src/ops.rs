@@ -30,7 +30,9 @@ pub use convert::{
     PhotoMetadata, QualitySpec, RateControl, ResizeSpec, Scaler, ToneMap, TrackChoice, TrimRange,
     VideoEncoder, VideoEncoderTraits, VideoRotation, VideoSound, VideoTargetFormat,
 };
+mod entry_removal;
 mod rename_noreplace;
+pub(crate) use entry_removal::remove_entry_blocking;
 pub(crate) use entry_moves::{move_without_replacing, SystemEntryFilesystem};
 pub(crate) use rename_noreplace::NoReplaceRenameError;
 mod transfer_metadata;
@@ -40,8 +42,8 @@ mod transfer_survey;
 pub use batch_rename::{batch_rename_paths, BatchRenameItem, CompletedBatchRename};
 pub use copy::{
     copy_path, copy_path_with_options, move_path_with_options, CopiedTarget, CopyProgress,
-    FileOperationControls, FileOperationRunState, FileTransferOptions, ProgressSender,
-    TransferConflictStrategy,
+    FileOperationControls, FileOperationRunState, FileTransferOptions, MovedSources,
+    ProgressSender, TransferConflictStrategy, WrittenFilesystems,
 };
 pub use entry_creation::{
     create_directory_at_available_name, create_empty_file_at_available_name,
@@ -133,18 +135,10 @@ pub async fn create_file_with_contents(
 
 pub async fn delete_path_permanently(path: impl AsRef<Path>) -> Result<(), FileError> {
     let path = path.as_ref().to_path_buf();
-    let metadata = fs::symlink_metadata(&path)
-        .await
-        .map_err(|source| FileError::Delete {
-            path: path.clone(),
-            source,
-        })?;
-    let outcome = if metadata.file_type().is_dir() {
-        fs::remove_dir_all(&path).await
-    } else {
-        fs::remove_file(&path).await
-    };
-    outcome.map_err(|source| FileError::Delete { path, source })
+    run_blocking(move || {
+        remove_entry_blocking(&path).map_err(|source| FileError::Delete { path, source })
+    })
+    .await
 }
 
 /// 暂存位置（`.part`）里的路径换到它最终的位置；不在 `staged_root` 下的原样返回。

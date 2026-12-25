@@ -4,7 +4,7 @@
 //! 链接直接建。失败、取消时删掉这次自己建的、没换成正式名的 `.part`（2026-12-19 用户定：盘满失败后
 //! 隐藏的 `.part` 占着剩下的空间、用户找不到）；别的已经放好的都留着，不替用户删。程序被杀时来不及删，
 //! 留下的 `.part` 显示隐藏文件时认得出。
-//! 复制与跨盘移动共用这一套：移动在每项放好、核对源没被改过之后删掉源。
+//! 复制与跨盘移动共用这一套：移动把放好的源记下，刷盘以后再删（见 `source_removal`）。
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::collections::BTreeSet;
@@ -20,7 +20,7 @@ use crate::ops::transfer_strategy::{
 };
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
-use crate::{EntryNameKind, FileError};
+use crate::{delete_path_permanently, EntryNameKind, FileError};
 
 use super::super::already_exists_error;
 use super::super::copy_verification::{verify_copied_directory, verify_copied_file};
@@ -30,10 +30,8 @@ use super::super::transfer_metadata::{apply_transfer_metadata, preserve_transfer
 use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
-use super::nesting::ensure_replace_target_does_not_contain_source;
-use super::source_removal::{
-    remove_placed_source, remove_placed_source_directory, SourceAfterPlacement, SourceRemovals,
-};
+use super::nesting::ensure_replacement_outlives_the_target;
+use super::source_removal::SourceAfterPlacement;
 use super::{
     copy_symbolic_link_to_target, CopiedTarget, FileOperationControls, ProgressSender,
     TransferConflictStrategy,
@@ -55,6 +53,14 @@ pub(super) enum Destination {
     MergeInto(PathBuf),
     /// 替换已有的：新内容完整写好之后才换下旧的，写一半失败时旧的不动。
     Replace(PathBuf),
+}
+
+impl Destination {
+    pub(super) fn path(&self) -> &Path {
+        match self {
+            Self::Fresh(path) | Self::MergeInto(path) | Self::Replace(path) => path,
+        }
+    }
 }
 
 /// 冲突策略在这里一次定下落点；`None` 表示这一项不做（跳过、合并时非目录对目录的冲突、源就是目标）。
@@ -82,7 +88,8 @@ pub(super) async fn resolve_destination(
                 .map(|path| Some(Destination::Fresh(path)))
         }
         TransferConflictStrategy::Replace => {
-            ensure_replace_target_does_not_contain_source(from, to, &target_metadata).await?;
+            ensure_replacement_outlives_the_target(from, to, source_metadata, &target_metadata)
+                .await?;
             Ok(Some(Destination::Replace(to.to_path_buf())))
         }
         TransferConflictStrategy::Merge => Ok((source_metadata.is_dir()
@@ -108,6 +115,7 @@ pub(super) async fn place(
             Ok(CopiedTarget {
                 target: Some(to),
                 metadata_loss,
+                leftover_backup: None,
             })
         }
         Destination::Replace(to) => place_replacing(from, to, source_object, placement).await,
@@ -130,7 +138,7 @@ async fn place_fresh(
                 publish(from, &part, to, kind, conflict_strategy),
             )
             .await?;
-            remove_placed_source(from, &to, source_object, placement.source_after).await?;
+            placement.source_after.item_placed(from, &to, source_object);
             Ok(single_entry(to, lost))
         }
         TransferSourceKind::SymbolicLink { .. } => {
@@ -149,7 +157,7 @@ async fn place_fresh(
                     placed => break placed?,
                 }
             };
-            remove_placed_source(from, &to, source_object, placement.source_after).await?;
+            placement.source_after.item_placed(from, &to, source_object);
             Ok(single_entry(to, lost))
         }
         TransferSourceKind::Directory => {
@@ -160,6 +168,7 @@ async fn place_fresh(
             Ok(CopiedTarget {
                 target: Some(to),
                 metadata_loss,
+                leftover_backup: None,
             })
         }
     }
@@ -192,13 +201,13 @@ async fn place_replacing(
                 .map_err(|source| copy_error(from, &to, source))
         })
         .await?;
-        remove_placed_source(from, &to, source_object, placement.source_after).await?;
+        placement.source_after.item_placed(from, &to, source_object);
         return Ok(single_entry(to, lost));
     }
-    let removals = SourceRemovals::default();
-    let source_after = match placement.source_after {
-        SourceAfterPlacement::Remove => SourceAfterPlacement::RemoveAfterSwap(&removals),
-        other => other,
+    // 换进去之前出错、取消时一个源都不能删，所以先记在另一份里。
+    let staged = match placement.source_after {
+        SourceAfterPlacement::Keep => None,
+        SourceAfterPlacement::RemoveLater(moved) => Some((moved, moved.staged())),
     };
     let placed = place_fresh(
         from,
@@ -209,26 +218,29 @@ async fn place_replacing(
             controls: placement.controls,
             progress: placement.progress,
             strategy_engine: placement.strategy_engine,
-            source_after,
+            source_after: staged
+                .as_ref()
+                .map_or(SourceAfterPlacement::Keep, |(_, staged)| {
+                    SourceAfterPlacement::RemoveLater(staged)
+                }),
         },
     )
     .await
     .map_err(|error| reported_at_final_name(error, &part, &to))?;
-    swap_in(from, &part, &to).await?;
-    removals
-        .remove_moved_sources()
-        .await
-        .map_err(|error| reported_at_final_name(error, &part, &to))?;
+    let backup = swap_in(from, &part, &to).await?;
+    if let Some((moved, staged)) = staged {
+        moved.absorb_swapped_in(staged, &part, &to);
+    }
     Ok(CopiedTarget {
         target: Some(to.clone()),
         metadata_loss: placed.metadata_loss.rebased(&part, &to),
+        leftover_backup: delete_path_permanently(&backup).await.err(),
     })
 }
 
-/// 新的已经完整放在 `part`：旧的挪成同目录下的隐藏备份，新的改成正式名，再删备份。
-/// 新的改不过去时把旧的挪回来，两样都还在。换不进去时报的是“复制 `from` 到 `to`”，不报中间的临时名；
-/// 只有删备份失败时报备份：它留在盘上要用户处理。
-async fn swap_in(from: &Path, part: &Path, to: &Path) -> Result<(), FileError> {
+/// 新的已经完整放在 `part`：旧的挪成同目录下的隐藏备份，新的改成正式名，返回备份在哪。
+/// 新的改不过去时把旧的挪回来，两样都还在。换不进去时报的是“复制 `from` 到 `to`”，不报中间的临时名。
+async fn swap_in(from: &Path, part: &Path, to: &Path) -> Result<PathBuf, FileError> {
     let backup = first_available_entry_path(&backup_path(to), EntryNameKind::Directory).await?;
     rename_without_replacing(to, &backup)
         .await
@@ -237,22 +249,7 @@ async fn swap_in(from: &Path, part: &Path, to: &Path) -> Result<(), FileError> {
         let _ = rename_without_replacing(&backup, to).await;
         return Err(copy_error(from, to, error.into_io_error()));
     }
-    let backup_metadata =
-        fs::symlink_metadata(&backup)
-            .await
-            .map_err(|source| FileError::Delete {
-                path: backup.clone(),
-                source,
-            })?;
-    let removed = if backup_metadata.is_dir() {
-        fs::remove_dir_all(&backup).await
-    } else {
-        fs::remove_file(&backup).await
-    };
-    removed.map_err(|source| FileError::Delete {
-        path: backup,
-        source,
-    })
+    Ok(backup)
 }
 
 /// 目录树：根已经在了（新建的，或合并时已有的）。`root_source` 是新建根的源，最后给它补元数据；
@@ -294,7 +291,7 @@ async fn place_directory_tree(
                 metadata_loss.record(&target, lost);
             }
             TreeStep::RemoveSourceDirectory { source } => {
-                remove_placed_source_directory(&source, placement.source_after).await?;
+                placement.source_after.directory_placed(&source);
             }
             TreeStep::PlaceChildren {
                 source,
@@ -355,6 +352,15 @@ async fn place_children(
     pending: &mut Vec<TreeStep>,
     metadata_loss: &mut MetadataLossSummary,
 ) -> Result<(), FileError> {
+    match into {
+        TargetDirectory::Created => {}
+        TargetDirectory::Existing => {
+            placement
+                .source_after
+                .will_write_into(source_directory, target_directory)
+                .await?;
+        }
+    }
     let mut entries = fs::read_dir(source_directory)
         .await
         .map_err(|source| copy_error(source_directory, target_directory, source))?;
@@ -672,6 +678,7 @@ fn single_entry(target: PathBuf, lost: BTreeSet<MetadataKind>) -> CopiedTarget {
     CopiedTarget {
         target: Some(target),
         metadata_loss,
+        leftover_backup: None,
     }
 }
 

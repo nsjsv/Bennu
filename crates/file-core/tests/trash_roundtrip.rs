@@ -5,8 +5,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
 use file_core::{
-    delete_trash_entry, restore_trash_entry, scan_trash, trash_path, ScanOptions,
-    TransferConflictStrategy, TrashRestoreEntry,
+    delete_trash_entry, restore_trash_entry, scan_trash, trash_path, ScanOptions, TrashRestoreEntry,
 };
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
@@ -52,9 +51,7 @@ async fn volume_trash_round_trips_through_the_mounted_filesystem_location() {
         .iter()
         .any(|candidate| path_bytes(&candidate.original_path) == path_bytes(&home_source)));
 
-    let restored = restore_trash_entry(entry, TransferConflictStrategy::Fail)
-        .await
-        .unwrap();
+    let restored = restore_trash_entry(entry).await.unwrap();
     assert_eq!(path_bytes(&restored), path_bytes(&source));
     assert_eq!(std::fs::read(&restored).unwrap(), b"volume-payload");
     delete_trash_entry(home_entry).await.unwrap();
@@ -102,9 +99,7 @@ async fn home_trash_round_trips_non_utf8_file_and_directory_names() {
         .any(|warning| warning.path == broken_info));
     std::fs::remove_file(&broken_info).unwrap();
 
-    let restored = restore_trash_entry(file_entry, TransferConflictStrategy::Fail)
-        .await
-        .unwrap();
+    let restored = restore_trash_entry(file_entry).await.unwrap();
     assert_eq!(path_bytes(&restored), path_bytes(&file_path));
     assert_eq!(std::fs::read(&restored).unwrap(), b"file-payload");
 

@@ -28,6 +28,8 @@ pub enum FileOperationEvent {
     },
     /// 动手前数的时候已经数过多少项；任务仍算“准备中”。
     Scanned { task_id: u64, scanned_items: usize },
+    /// 跨盘移动都拷完了：等目标盘真写到盘上，写完才删源。
+    Flushing { task_id: u64 },
     /// 已经移到位的项（随进度一起成批发出）：界面立刻迁移路径、刷新列表，不等整个任务结束。
     MovesRenamed {
         task_id: u64,

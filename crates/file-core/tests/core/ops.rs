@@ -541,6 +541,7 @@ async fn a_directory_is_not_placed_inside_itself_through_a_symlink() {
         &project,
         &inside,
         FileTransferOptions::running(tokio_util::sync::CancellationToken::new()),
+        &file_core::MovedSources::new(Default::default()),
     )
     .await
     .unwrap_err();

@@ -19,7 +19,7 @@ use desktop_linux::{
     AccessEntryInfo, AccessEntryKind, FileAccess, FileAccessError,
 };
 use file_core::{
-    entry_name_candidates, hidden_sibling_path, refuse_mounts_inside, EntryNameKind,
+    entry_name_candidates, hidden_sibling_path, refuse_mounts_inside, EntryNameKind, FileError,
     FileOperationControls, TransferConflictItem, TransferConflictMetadata,
     TransferConflictStrategy, WrittenFilesystems,
 };
@@ -613,7 +613,7 @@ impl TransferRun<'_> {
         if moved.len() < tree.len() || !tree[0].is_directory() {
             return delete_tree(source, &moved, sources).await.map_err(failed);
         }
-        remove_whole_tree(source, tree, sources).await
+        remove_whole_tree(source, tree, sources, &mut self.controls).await
     }
 
     async fn report_now(&mut self) {
@@ -643,12 +643,13 @@ async fn swap_in(
     Ok(old)
 }
 
-/// 全搬走了的文件夹：先一步改成隐藏名再删，不会剩下半个看着正常的源——再移动一次时选了替换，半个的会把那边完整的
-/// 换掉。没删干净（移动期间又有了新的）就改回原名。
+/// 全搬走了的文件夹：先一步改成隐藏名、写到盘上，再删，不会剩下半个看着正常的源——再移动一次时选了替换，半个的会把
+/// 那边完整的换掉。没删干净（移动期间又有了新的）就改回原名。
 async fn remove_whole_tree(
     source: &Path,
     tree: &[TreeItem],
     access: FileAccess,
+    controls: &mut FileOperationControls,
 ) -> Result<(), String> {
     let aside = hidden_sibling_path(source, ".moved");
     let aside = first_free_path(&aside, EntryNameKind::Directory, access)
@@ -661,19 +662,33 @@ async fn remove_whole_tree(
         // 装着它的文件夹不让改名：就地删里面的，删不掉的由它报。
         return delete_tree(source, tree, access).await.map_err(failed);
     }
-    let Err(error) = delete_tree(&aside, tree, access).await else {
+    let removed = match written_down(&aside, controls).await {
+        Ok(()) => delete_tree(&aside, tree, access).await.map_err(failed),
+        Err(error) => Err(error.to_string()),
+    };
+    let Err(error) = removed else {
         return Ok(());
     };
     match access_rename_to(aside.clone(), source.into(), access).await {
-        Ok(()) => Err(failed(error)),
+        Ok(()) => Err(error),
         Err(stuck) => Err(format!(
-            "{}; {} is now at {}: {}",
-            failed(error),
+            "{error}; {} is now at {}: {}",
             source.display(),
             aside.display(),
             failed(stuck)
         )),
     }
+}
+
+/// 等 `path` 这个名字写到盘上。
+async fn written_down(path: &Path, controls: &mut FileOperationControls) -> Result<(), FileError> {
+    let named = WrittenFilesystems::default();
+    let folder = path.parent().expect("改得了名的都在一个文件夹里");
+    named.watch(folder).map_err(|source| FileError::Flush {
+        path: folder.to_path_buf(),
+        source,
+    })?;
+    named.flush(controls).await
 }
 
 /// 删掉整棵树，子在父前。里面挂着别的盘就一个不删。

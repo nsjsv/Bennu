@@ -212,22 +212,26 @@ impl UnfinishedMoves {
     ) -> Result<(), FileError> {
         self.written.flush(&mut controls).await?;
         controls.wait_until_running().await?;
-        let mut first_error = None;
-        for UnfinishedMove { placed, moved } in self.moves {
-            controls.checkpoint_now()?;
-            let removed = moved.remove(&controls).await;
-            settled.transfers.extend(placed);
+        let (placed, moved): (Vec<_>, Vec<_>) = self
+            .moves
+            .into_iter()
+            .map(|UnfinishedMove { placed, moved }| (placed, moved))
+            .unzip();
+        let removed = MovedSources::remove_all(moved, &controls).await?;
+        let (mut interrupted, mut first_error) = (None, None);
+        for (placed, removed) in placed.into_iter().zip(removed) {
             match removed {
-                Ok(()) => {}
+                // 还没开始删就停了，源还在：不算移动过。
                 Err(error @ (FileError::Cancelled | FileError::ApplicationStopping)) => {
-                    return Err(error);
+                    interrupted.get_or_insert(error);
                 }
-                Err(error) => {
-                    first_error.get_or_insert(error);
+                removed => {
+                    settled.transfers.extend(placed);
+                    first_error = first_error.or(removed.err());
                 }
             }
         }
-        first_error.map_or(Ok(()), Err)
+        interrupted.or(first_error).map_or(Ok(()), Err)
     }
 }
 

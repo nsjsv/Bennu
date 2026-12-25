@@ -4,9 +4,10 @@
 //! 边放边删会丢东西：内容还在内存里没写到盘上时断电、拔盘，源已经没了，目标是空的。
 //!
 //! 整个放好的文件夹先一步改成隐藏名再删，源要么整个在、要么整个不在：删到一半被杀、断电、取消，剩下半个看着正常的源，
-//! 用户照样再移动一次、选了替换，就拿这半个把那边完整的换掉了。
+//! 用户照样再移动一次、选了替换，就拿这半个把那边完整的换掉了。改名写到盘上了才开始删：没有日志的文件系统（FAT）上，
+//! 改名和里面的删除谁先写下去不一定，这时断电、拔盘还是剩半个。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -122,8 +123,12 @@ fn open_on_filesystem(directory: &Path, device: u64) -> io::Result<File> {
 /// 盘已经没了的文件系统，有的（exFAT、旧内核上的 ext4）`syncfs` 什么也不写就说好了；`fsync` 会报错，再问它一声。
 fn flush_filesystem(directory: &File) -> io::Result<()> {
     rustix::fs::syncfs(directory)?;
+    flush_directory(directory)
+}
+
+fn flush_directory(directory: &File) -> io::Result<()> {
     match rustix::fs::fsync(directory) {
-        // 这个文件系统的目录不能单独刷：只有 syncfs 的回答。
+        // 这个文件系统的目录不能单独刷。
         Err(rustix::io::Errno::INVAL) => Ok(()),
         flushed => Ok(flushed?),
     }
@@ -176,7 +181,7 @@ impl PlacedSource {
         }
     }
 
-    /// 源现在在 `now` 说的地方（装着它的整个挪开了）；报错时说它原来在哪。一个删不掉不拦其它的，报第一个错。
+    /// 源现在在 `now` 说的地方（装着它的整个挪开了）；报错时说它原来在哪。
     fn remove(self, now: &dyn Fn(&Path) -> PathBuf) -> Result<(), FileError> {
         match self {
             Self::Item {
@@ -185,33 +190,83 @@ impl PlacedSource {
                 snapshot,
             } => remove_unchanged_source(&now(&source), &source, &target, snapshot),
             Self::Directory(source) => remove_emptied_directory(&now(&source), &source),
-            Self::Tree { root, inside } => {
-                let there = now(&root);
-                let Some(aside) = set_aside(&there) else {
-                    // 装着它的文件夹不让改名（它自己是挂载点也一样）：就地删里面的。
-                    return remove_each(inside, now);
-                };
-                let moved_aside = |source: &Path| rebased_path(source.to_path_buf(), &root, &aside);
-                let removed = remove_each(inside, &moved_aside);
-                // 还剩着：移动期间改过的、新出现的。
-                if std::fs::symlink_metadata(&aside).is_ok() {
-                    move_without_replacing(&mut SystemEntryFilesystem, &aside, &there)
-                        .map_err(|error| move_error(&aside, &there, error.into_io_error()))?;
-                }
-                removed
+            Self::Tree { inside, .. } => {
+                each_one(inside.into_iter().map(|placed| placed.remove(now)))
             }
         }
     }
 }
 
-fn remove_each(placed: Vec<PlacedSource>, now: &dyn Fn(&Path) -> PathBuf) -> Result<(), FileError> {
-    let mut first_error = None;
-    for placed in placed {
-        if let Err(error) = placed.remove(now) {
-            first_error.get_or_insert(error);
-        }
+/// 一个不成不拦其它的，报第一个错。
+fn each_one(steps: impl Iterator<Item = Result<(), FileError>>) -> Result<(), FileError> {
+    steps.fold(Ok(()), Result::and)
+}
+
+/// 正要删的一个源。整个放好的文件夹已经挪到了 `aside`；装着它的文件夹不让改名（它自己是挂载点也一样）的没有，就地删。
+struct Removal {
+    placed: PlacedSource,
+    aside: Option<SetAside>,
+}
+
+struct SetAside {
+    root: PathBuf,
+    hidden: PathBuf,
+}
+
+impl Removal {
+    fn begin(placed: PlacedSource) -> Self {
+        let aside = match &placed {
+            PlacedSource::Tree { root, .. } => set_aside(root).map(|hidden| SetAside {
+                root: root.clone(),
+                hidden,
+            }),
+            PlacedSource::Item { .. } | PlacedSource::Directory(_) => None,
+        };
+        Self { placed, aside }
     }
-    first_error.map_or(Ok(()), Err)
+
+    /// `written_down` 里是改过的名字已经写到盘上的文件夹：一批里的都先改好名，一个文件夹只刷一次。
+    fn finish(self, written_down: &mut BTreeSet<PathBuf>) -> Result<(), FileError> {
+        let Some(aside) = self.aside else {
+            return self.placed.remove(&Path::to_path_buf);
+        };
+        let removed = aside.write_down(written_down).and_then(|()| {
+            self.placed
+                .remove(&|source| rebased_path(source.to_path_buf(), &aside.root, &aside.hidden))
+        });
+        // 还剩着：移动期间改过的、新出现的。
+        if std::fs::symlink_metadata(&aside.hidden).is_ok() {
+            aside.put_back()?;
+        }
+        removed
+    }
+
+    fn abandon(self) -> Result<(), FileError> {
+        self.aside.map_or(Ok(()), |aside| aside.put_back())
+    }
+}
+
+impl SetAside {
+    fn write_down(&self, written_down: &mut BTreeSet<PathBuf>) -> Result<(), FileError> {
+        let folder = self.root.parent().expect("改得了名的都在一个文件夹里");
+        if written_down.contains(folder) {
+            return Ok(());
+        }
+        std::fs::metadata(folder)
+            .and_then(|metadata| open_on_filesystem(folder, metadata.dev()))
+            .and_then(|handle| flush_directory(&handle))
+            .map_err(|source| FileError::Flush {
+                path: folder.to_path_buf(),
+                source,
+            })?;
+        written_down.insert(folder.to_path_buf());
+        Ok(())
+    }
+
+    fn put_back(&self) -> Result<(), FileError> {
+        move_without_replacing(&mut SystemEntryFilesystem, &self.hidden, &self.root)
+            .map_err(|error| move_error(&self.hidden, &self.root, error.into_io_error()))
+    }
 }
 
 /// `directory` 改成同一个文件夹里的隐藏名（`.名字.moved`，有了就加编号），返回改成了什么；改不了的是 `None`。
@@ -308,21 +363,35 @@ impl MovedSources {
         self.absorb(inside.into_placed());
     }
 
-    /// 目标都到盘上之后（[`WrittenFilesystems::flush`]）才能调。一个删不掉不拦其它的，报第一个错；被改过的留着。
-    /// 整个放好的文件夹开始删了就删完，中间不理会取消：东西已经在新地方了。
-    pub async fn remove(self, controls: &FileOperationControls) -> Result<(), FileError> {
+    /// 目标都到盘上之后（[`WrittenFilesystems::flush`]）才能调。`moves` 每一项一个结果，先后照旧；被改过的留着。一项
+    /// 开始删了就删完，东西已经在新地方了；取消、退出时还没开始的回 `Cancelled`、`ApplicationStopping`，源还在原处。
+    pub async fn remove_all(
+        moves: Vec<Self>,
+        controls: &FileOperationControls,
+    ) -> Result<Vec<Result<(), FileError>>, FileError> {
         let controls = controls.clone();
         run_blocking(move || {
-            let mut first_error = None;
-            for placed in self.into_placed() {
-                if let Some(interruption) = controls.interruption() {
-                    return Err(interruption);
-                }
-                if let Err(error) = placed.remove(&Path::to_path_buf) {
-                    first_error.get_or_insert(error);
-                }
-            }
-            first_error.map_or(Ok(()), Err)
+            let begun = moves
+                .into_iter()
+                .map(|moved| {
+                    let placed = moved.into_placed().into_iter();
+                    placed.map(Removal::begin).collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            let mut written_down = BTreeSet::new();
+            Ok(begun
+                .into_iter()
+                .map(|removals| match controls.interruption() {
+                    Some(interruption) => {
+                        each_one(removals.into_iter().map(Removal::abandon)).and(Err(interruption))
+                    }
+                    None => each_one(
+                        removals
+                            .into_iter()
+                            .map(|removal| removal.finish(&mut written_down)),
+                    ),
+                })
+                .collect())
         })
         .await
     }

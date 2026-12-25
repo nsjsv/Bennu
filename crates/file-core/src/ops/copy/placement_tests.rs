@@ -14,6 +14,14 @@ fn options(conflict_strategy: TransferConflictStrategy) -> FileTransferOptions {
     FileTransferOptions::running(CancellationToken::new()).with_conflict_strategy(conflict_strategy)
 }
 
+async fn remove_source(
+    moved: MovedSources,
+    controls: &FileOperationControls,
+) -> Result<(), FileError> {
+    let mut removed = MovedSources::remove_all(vec![moved], controls).await?;
+    removed.pop().unwrap()
+}
+
 /// 移动一项，等写到盘上，再删源。
 async fn move_whole(
     from: &Path,
@@ -25,7 +33,7 @@ async fn move_whole(
     let moved = MovedSources::new(written.clone());
     let placed = move_path_with_options(from, to, options(conflict_strategy), &moved).await;
     written.flush(&mut controls).await?;
-    moved.remove(&controls).await?;
+    remove_source(moved, &controls).await?;
     placed
 }
 
@@ -337,7 +345,7 @@ async fn a_source_changed_while_moving_is_kept() {
     std::fs::write(&source, b"after, longer").unwrap();
 
     let controls = FileOperationControls::running(CancellationToken::new());
-    let removed = moved.remove(&controls).await;
+    let removed = remove_source(moved, &controls).await;
 
     assert!(matches!(removed, Err(FileError::Move { .. })));
     assert_eq!(std::fs::read(&source).unwrap(), b"after, longer");
@@ -426,7 +434,7 @@ async fn a_file_that_appears_while_its_folder_is_moved_stays_where_it_was_put() 
     std::fs::write(source.join("new"), b"new").unwrap();
 
     let controls = FileOperationControls::running(CancellationToken::new());
-    moved.remove(&controls).await.unwrap();
+    remove_source(moved, &controls).await.unwrap();
 
     assert_eq!(names(here.path()), ["folder"]);
     assert_eq!(names(&source), ["new"]);

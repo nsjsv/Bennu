@@ -32,7 +32,7 @@ pub(crate) enum TwoPassSyntax {
     PassFlags,
     /// 写在 `-x265-params` 里：2026 年以前的 ffmpeg 不把 `-pass` 交给它，两遍会悄悄变成各编各的。
     X265Params,
-    /// 没有：ffmpeg 收下 `-pass`，但第一遍的统计是空的。
+    /// 没有：ffmpeg 收下 `-pass`，但第一遍的统计是空的，或者跑不了。
     Unsupported,
 }
 
@@ -407,7 +407,11 @@ const fn mpeg4_family(name: &'static str) -> VideoEncoderTraits {
 }
 
 static MPEG4: VideoEncoderTraits = mpeg4_family("mpeg4");
-static XVID: VideoEncoderTraits = mpeg4_family("libxvid");
+static XVID: VideoEncoderTraits = VideoEncoderTraits {
+    // 它的两遍要往公共的 /tmp 写临时文件，路径写死在 ffmpeg 里；转换只写得进自己的目录。
+    two_pass: TwoPassSyntax::Unsupported,
+    ..mpeg4_family("libxvid")
+};
 
 const VAAPI_ENCODERS: &[VideoEncoder] = &[
     VideoEncoder::H264Vaapi,

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use file_core::{
     available_conversion_encoders, convert_file_with_controls, ConversionRequest, ConversionTarget,
-    FileOperationControls, ImageTargetFormat, MediaEdits, QualitySpec, ResizeSpec, TrimRange,
-    VideoRotation, VideoSound, VideoTargetFormat,
+    ExtraArgs, FileOperationControls, ImageTargetFormat, MediaEdits, QualitySpec, ResizeSpec,
+    TrimRange, VideoRotation, VideoSound, VideoTargetFormat,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -554,4 +554,103 @@ async fn wav_to_m4a_conversion() {
         .await
         .expect("m4a convert succeeds");
     assert!(converted.byte_count > 0);
+}
+
+/// 编到一半时正式的名字还没有：被杀掉也不会有半截文件冒充转好的。取消后什么都不留。
+#[tokio::test]
+async fn an_unfinished_conversion_never_has_the_final_name() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = write_test_video(directory.path(), "clip.mkv");
+    let mut request = clip_request(
+        source,
+        ConversionTarget::Video(VideoTargetFormat::Mp4H264),
+        MediaEdits::default(),
+    )
+    .await;
+    // 一直读同一段，自己不会编完。
+    request.tuning.extra_args = ExtraArgs::parse("-vf loop=loop=-1:size=10").expect("extra args");
+    let cancel = CancellationToken::new();
+    let controls = FileOperationControls::running(cancel.clone());
+    let converting =
+        tokio::spawn(async move { convert_file_with_controls(request, &controls).await });
+    let names = || {
+        std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let workspace = loop {
+        assert!(!converting.is_finished(), "{:?}", converting.await);
+        if let Some(name) = names()
+            .into_iter()
+            .find(|name| name.starts_with(".bennu-convert-"))
+        {
+            break directory.path().join(name);
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    while !std::fs::metadata(workspace.join("converted.mp4")).is_ok_and(|file| file.len() > 0) {
+        assert!(!converting.is_finished(), "{:?}", converting.await);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!names().contains(&"clip.mp4".to_owned()));
+
+    cancel.cancel();
+    assert!(matches!(
+        converting.await.unwrap(),
+        Err(file_core::FileError::Cancelled)
+    ));
+    assert_eq!(names(), ["clip.mkv"]);
+}
+
+/// 视频是别人给的：ffmpeg 只写得进这次转换自己的目录，别处一个字节都动不了。
+#[tokio::test]
+async fn ffmpeg_can_only_write_its_own_output() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = write_test_video(directory.path(), "clip.mkv");
+    let mut request = clip_request(
+        source,
+        ConversionTarget::Video(VideoTargetFormat::Mp4H264),
+        MediaEdits::default(),
+    )
+    .await;
+    let elsewhere = directory.path().join("elsewhere.txt");
+    std::fs::write(&elsewhere, "precious").unwrap();
+    let writing_filter = format!("-vf metadata=mode=print:file={}", elsewhere.display());
+    request.tuning.extra_args = ExtraArgs::parse(&writing_filter).expect("extra args");
+
+    convert_file_with_controls(request, &controls())
+        .await
+        .expect_err("writing elsewhere is refused");
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "precious");
+}
+
+/// 老硬盘上的文件夹名可能不是 UTF-8，照样转得了。
+#[tokio::test]
+async fn folders_whose_names_are_not_utf8_convert_too() {
+    use std::os::unix::ffi::OsStrExt;
+    if !ffmpeg_available() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("tempdir");
+    let folder = directory
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"\xd5\xd5\xc6\xac"));
+    std::fs::create_dir(&folder).unwrap();
+    let request = clip_request(
+        write_test_png(&folder, "photo.png", 32),
+        ConversionTarget::Image(ImageTargetFormat::Webp),
+        MediaEdits::default(),
+    )
+    .await;
+    let converted = convert_file_with_controls(request, &controls())
+        .await
+        .expect("convert");
+    assert_eq!(converted.output, folder.join("photo.webp"));
 }

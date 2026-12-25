@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use super::media_tools::{locate_media_tool, FFPROBE_TOOL_CANDIDATES};
+use super::media_tools::{locate_media_tool, source_access, FFPROBE_TOOL_CANDIDATES};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaFacts {
@@ -27,7 +27,7 @@ pub(super) struct PictureFacts {
 /// 读不了（没有 ffprobe、不是媒体文件）时为 `None`。
 pub async fn media_facts(path: &Path) -> Option<MediaFacts> {
     let ffprobe_command = locate_media_tool(&FFPROBE_TOOL_CANDIDATES).await?;
-    let output = tool_confinement::file_operation_command(ffprobe_command)
+    let output = tool_confinement::command(ffprobe_command, &source_access())
         .args(["-v", "error", "-select_streams", "V:0", "-show_entries"])
         .arg(
             "format=duration:\

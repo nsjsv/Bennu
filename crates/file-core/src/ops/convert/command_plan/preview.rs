@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::super::{
-    ConversionRequest, ConversionTarget, ImageTargetFormat, MediaFacts, QualitySpec,
+    output_place, ConversionRequest, ConversionTarget, ImageTargetFormat, MediaFacts, QualitySpec,
     VideoTargetFormat,
 };
 use super::commands::{
@@ -29,13 +29,14 @@ pub enum ConversionPreview {
     NeedsDuration,
 }
 
-/// 输出名按没有重名算（实际撞名时加 `_1`）；视频给的是先试的那条路。`facts` 是从源里读出来的，还没读完时没有。
+/// 输出名按没有重名算（实际撞名时是「名字 2」）；视频给的是先试的那条路。`facts` 是从源里读出来的，还没读完时没有。
 pub fn preview_conversion(
     request: &ConversionRequest,
     facts: Option<&MediaFacts>,
 ) -> Result<ConversionPreview, FileError> {
     let duration = facts.and_then(|facts| facts.duration);
-    let output = preview_output(request)?;
+    let (directory, name) = output_place(request)?;
+    let output = directory.join(name);
     let sized = matches!(request.quality, QualitySpec::TargetBytes(_));
     let commands = match request.target {
         ConversionTarget::Image(
@@ -110,22 +111,6 @@ fn clipped(
             path: request.source.clone(),
             message: "the trim range is outside the media".to_owned(),
         })
-}
-
-fn preview_output(request: &ConversionRequest) -> Result<std::path::PathBuf, FileError> {
-    let (Some(directory), Some(stem)) = (
-        request.output.directory_for(&request.source),
-        request.source.file_stem(),
-    ) else {
-        return Err(FileError::InvalidInput {
-            path: request.source.clone(),
-            message: "source path has no file name".to_owned(),
-        });
-    };
-    let mut name = stem.to_os_string();
-    name.push(".");
-    name.push(request.target.extension());
-    Ok(directory.join(name))
 }
 
 /// 照 shell 的引号规则拼成一行，复制到终端里能原样跑。

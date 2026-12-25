@@ -122,7 +122,8 @@ async fn keeps_the_size(encoded: &[u8]) -> bool {
     sizes.peek().is_some() && sizes.all(|size| size.trim_end_matches(',') == expected)
 }
 
-/// 跑完的标准输出；起不来、退出码不是 0、卡住了都是「不会」。
+/// 跑完的标准输出；起不来、退出码不是 0、卡住了都是「不会」。不受限：喂的是自己造的画面，而 N 卡的驱动模块没
+/// 装上时要靠它带特权的小程序装，受限以后提不了权；这里装好了，后面受限的编码才用得上。
 async fn tool_output(command: &str, args: &[String], input: &[u8]) -> Option<Vec<u8>> {
     let mut child = tool_confinement::file_operation_command(command)
         .args(args)

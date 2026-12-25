@@ -179,83 +179,86 @@ fn output_reaches_target_within_tolerance() {
     assert!(output_satisfies_target(499_999, 500_000));
 }
 
-#[tokio::test]
-async fn reserve_output_path_avoids_existing_names_atomically() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let source = directory.path().join("photo.png");
-    std::fs::write(&source, b"stub").expect("write source");
-
-    let beside = OutputLocation::BesideSource;
-    let jpeg = ConversionTarget::Image(ImageTargetFormat::Jpeg);
-    let first = reserve_output_path(&source, &beside, jpeg)
-        .await
-        .expect("reserve first");
-    assert_eq!(first, directory.path().join("photo.jpg"));
-
-    let second = reserve_output_path(&source, &beside, jpeg)
-        .await
-        .expect("reserve second");
-    assert_eq!(second, directory.path().join("photo_1.jpg"));
-
-    std::fs::remove_file(&first).expect("drop first placeholder");
-    let third = reserve_output_path(
-        &source,
-        &beside,
-        ConversionTarget::Image(ImageTargetFormat::Webp),
-    )
-    .await
-    .expect("reserve third");
-    assert_eq!(third, directory.path().join("photo.webp"));
+fn files_in(directory: &Path) -> Vec<String> {
+    let mut names = std::fs::read_dir(directory)
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 
+/// 转好的放进选的文件夹（没有就建），名字被占了就顺延，占着的那个一个字节都不动。
 #[tokio::test]
-async fn reserve_output_path_creates_the_chosen_directory() {
+async fn a_converted_file_takes_a_free_name_in_the_chosen_folder() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let source = directory.path().join("photo.png");
-    std::fs::write(&source, b"stub").expect("write source");
+    let mut request = base_request(
+        ConversionTarget::Image(ImageTargetFormat::Jpeg),
+        QualitySpec::Preset(ConversionQualityPreset::Medium),
+    );
+    request.source = directory.path().join("photo.png");
+    image::RgbImage::new(8, 8).save(&request.source).unwrap();
     let chosen = directory.path().join("converted/2026");
-    let location = OutputLocation::Directory(chosen.clone());
-    let jpeg = ConversionTarget::Image(ImageTargetFormat::Jpeg);
+    request.output = OutputLocation::Directory(chosen.clone());
+    std::fs::create_dir_all(&chosen).unwrap();
+    std::fs::write(chosen.join("photo.jpg"), "someone else's").unwrap();
+    let controls = FileOperationControls::running(tokio_util::sync::CancellationToken::new());
 
-    let first = reserve_output_path(&source, &location, jpeg)
+    let converted = convert_file_with_controls(request.clone(), &controls)
         .await
-        .expect("reserve first");
-    assert_eq!(first, chosen.join("photo.jpg"));
-    let second = reserve_output_path(&source, &location, jpeg)
+        .expect("convert");
+    assert_eq!(converted.output, chosen.join("photo 2.jpg"));
+    assert_eq!(
+        std::fs::metadata(&converted.output).unwrap().len(),
+        converted.byte_count
+    );
+    assert_eq!(files_in(&chosen), ["photo 2.jpg", "photo.jpg"]);
+    assert_eq!(
+        std::fs::read(chosen.join("photo.jpg")).unwrap(),
+        b"someone else's"
+    );
+
+    let new_folder = directory.path().join("not/there/yet");
+    request.output = OutputLocation::Directory(new_folder.clone());
+    convert_file_with_controls(request, &controls)
         .await
-        .expect("reserve second");
-    assert_eq!(second, chosen.join("photo_1.jpg"));
+        .expect("convert");
+    assert_eq!(files_in(&new_folder), ["photo.jpg"]);
 }
 
-#[tokio::test]
-async fn convert_failure_cleans_up_placeholder() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let source = directory.path().join("clip.mp4");
-    std::fs::write(&source, b"not a real video").expect("write source");
+#[test]
+fn a_longer_extension_still_fits_the_file_system() {
+    let mut request = base_request(
+        ConversionTarget::Video(VideoTargetFormat::WebmVp9),
+        QualitySpec::Preset(ConversionQualityPreset::Medium),
+    );
+    request.source = PathBuf::from(format!("/clips/{}.ts", "字".repeat(84)));
+    let (directory, name) = output_place(&request).unwrap();
+    assert_eq!(directory, Path::new("/clips"));
+    assert_eq!(name, format!("{}.webm", "字".repeat(83)).as_str());
+}
 
-    let request = ConversionRequest {
-        source: source.clone(),
-        target: ConversionTarget::Audio(AudioTargetFormat::Mp3),
-        quality: QualitySpec::Preset(ConversionQualityPreset::Medium),
-        resize: ResizeSpec::Keep,
-        fps_override: None,
-        audio_channels: AudioChannelSpec::Keep,
-        edits: MediaEdits::default(),
-        photo_metadata: PhotoMetadata::Keep,
-        output: OutputLocation::BesideSource,
-        tuning: Default::default(),
-        encoders: available_conversion_encoders().await,
-    };
+/// 没转成时什么都不留下，说的是用户认得的那个源文件。
+#[tokio::test]
+async fn a_failed_conversion_leaves_nothing_and_names_the_source() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut request = base_request(
+        ConversionTarget::Audio(AudioTargetFormat::Mp3),
+        QualitySpec::Preset(ConversionQualityPreset::Medium),
+    );
+    request.source = directory.path().join("100%d.mp4");
+    std::fs::write(&request.source, b"not a real video").expect("write source");
+    request.encoders = ConversionEncoderAvailability::from_encoder_names(["libmp3lame"]);
     let controls = FileOperationControls::running(tokio_util::sync::CancellationToken::new());
-    let result = convert_file_with_controls(request, &controls).await;
-    // ffmpeg 缺失或输入非法都应报错,且目录里不残留占位文件。
-    assert!(result.is_err(), "invalid input must fail");
-    let leftovers = std::fs::read_dir(directory.path())
-        .expect("read dir")
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path() != source)
-        .count();
-    assert_eq!(leftovers, 0, "no leftover output files");
+
+    let error = convert_file_with_controls(request.clone(), &controls)
+        .await
+        .expect_err("invalid input must fail");
+    let FileError::Convert { path, .. } = error else {
+        panic!("{error}");
+    };
+    assert_eq!(path, request.source);
+    assert_eq!(files_in(directory.path()), ["100%d.mp4"]);
 }
 
 /// 探测时好好的显卡，真转换时不一定行（画面太大、别的程序占满了）：没点名要它就换 CPU，点了名就报错。
@@ -293,9 +296,5 @@ async fn a_card_that_fails_leaves_the_video_to_the_cpu_unless_it_was_asked_for()
     convert_file_with_controls(request, &controls)
         .await
         .expect_err("the chosen encoder cannot run");
-    assert_eq!(
-        std::fs::read_dir(directory.path()).expect("list").count(),
-        2,
-        "a failed conversion leaves nothing behind"
-    );
+    assert_eq!(files_in(directory.path()), ["clip.mkv", "clip.mp4"]);
 }

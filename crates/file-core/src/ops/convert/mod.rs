@@ -1,10 +1,13 @@
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
+use super::entry_moves::move_to_available_name;
 use super::FileOperationControls;
+use crate::entry_naming::{entry_name_prefix, ENTRY_NAME_MAX_BYTES};
 use crate::FileError;
 
 mod card;
@@ -183,7 +186,8 @@ pub(crate) fn output_reaches_target(byte_count: u64, target_bytes: u64) -> bool 
         <= target_bytes * TARGET_BYTES_TOLERANCE_NUMERATOR
 }
 
-/// 单文件转换入口:校验请求、原子占位输出路径、分派引擎、失败时清理半成品。
+/// 单文件转换入口:校验请求,在输出那个文件夹里自己的隐藏目录里编,整个编完才换成正式的名字(撞名按「名字 2」
+/// 顺延)。失败、取消、被杀,都不会有半截的文件顶着正常的名字留下。
 pub async fn convert_file_with_controls(
     request: ConversionRequest,
     controls: &FileOperationControls,
@@ -191,25 +195,37 @@ pub async fn convert_file_with_controls(
     controls.checkpoint_now()?;
     validate_conversion_request(&request)?;
 
-    let output = reserve_output_path(&request.source, &request.output, request.target).await?;
-    let convert_output = output.clone();
-    let result = dispatch_conversion(&request, &output, controls).await;
-    match result {
-        Ok(byte_count) => Ok(ConvertedFile {
-            source: request.source.clone(),
-            output,
-            byte_count,
-            reached_target: match request.quality {
-                QualitySpec::TargetBytes(target_bytes) => {
-                    output_reaches_target(byte_count, target_bytes)
-                }
-                _ => true,
-            },
-        }),
-        Err(error) => {
-            remove_leftover_output(&convert_output).await;
-            Err(error)
-        }
+    let (directory, name) = output_place(&request)?;
+    let workspace = conversion_workspace(&directory).await?;
+    let encoded = workspace
+        .path()
+        .join(format!("converted.{}", request.target.extension()));
+    let byte_count = dispatch_conversion(&request, &encoded, controls)
+        .await
+        .map_err(|error| about_source(error, &request.source))?;
+    let output =
+        super::run_blocking(move || move_to_available_name(&encoded, &directory, &name)).await?;
+    Ok(ConvertedFile {
+        source: request.source,
+        output,
+        byte_count,
+        reached_target: match request.quality {
+            QualitySpec::TargetBytes(target_bytes) => {
+                output_reaches_target(byte_count, target_bytes)
+            }
+            QualitySpec::Preset(_) | QualitySpec::Lossless => true,
+        },
+    })
+}
+
+/// 引擎报错时写的可能是半成品、临时链接的路径,用户没见过:一律说成是哪个源文件没转成。
+fn about_source(error: FileError, source: &Path) -> FileError {
+    let path = source.to_path_buf();
+    match error {
+        FileError::Convert { message, .. } => FileError::Convert { path, message },
+        FileError::InvalidInput { message, .. } => FileError::InvalidInput { path, message },
+        FileError::NoAudioTrack { .. } => FileError::NoAudioTrack { path },
+        other => other,
     }
 }
 
@@ -450,61 +466,37 @@ impl ConversionTarget {
     }
 }
 
-/// 在输出目录内为输出文件挑选最终名:`原名.新扩展名`,重名时 `_1`、`_2` 递增,
-/// 并以 create_new 原子占位防止并发转换竞争同名。失败路径由调用方删除占位文件。
-async fn reserve_output_path(
-    source: &Path,
-    location: &OutputLocation,
-    target: ConversionTarget,
-) -> Result<PathBuf, FileError> {
-    let parent = location
-        .directory_for(source)
-        .ok_or_else(|| FileError::InvalidInput {
-            path: source.to_path_buf(),
-            message: "source path has no parent directory".to_owned(),
-        })?;
+/// 输出进哪个文件夹、叫什么:`原名.新扩展名`,换了更长的扩展名放不下时剪短主名。
+fn output_place(request: &ConversionRequest) -> Result<(PathBuf, OsString), FileError> {
+    let source = &request.source;
+    let (Some(directory), Some(stem)) = (request.output.directory_for(source), source.file_stem())
+    else {
+        return Err(FileError::InvalidInput {
+            path: source.clone(),
+            message: "source path has no file name".to_owned(),
+        });
+    };
+    let extension = request.target.extension();
+    // 原名本来就更长的(NTFS、exFAT 按字数算,不按字节)最多和原名一样长。
+    let longest = ENTRY_NAME_MAX_BYTES.max(source.file_name().map_or(0, OsStr::len));
+    let mut name = entry_name_prefix(stem, longest - extension.len() - 1).to_os_string();
+    name.push(".");
+    name.push(extension);
+    Ok((directory.to_path_buf(), name))
+}
+
+/// 这次转换自己的隐藏目录,用完连里面的一起删。
+async fn conversion_workspace(directory: &Path) -> Result<tempfile::TempDir, FileError> {
+    let failed = |error: io::Error| FileError::Convert {
+        path: directory.to_path_buf(),
+        message: format!("could not create the output directory: {error}"),
+    };
     // 原文件旁边的目录本来就在,这一步只是多一次 stat;选的文件夹不在时建好。
-    fs::create_dir_all(parent)
-        .await
-        .map_err(|error| FileError::Convert {
-            path: parent.to_path_buf(),
-            message: format!("could not create output directory: {error}"),
-        })?;
-    let stem = source
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| FileError::InvalidInput {
-            path: source.to_path_buf(),
-            message: "source file name is not valid unicode".to_owned(),
-        })?;
-
-    let extension = target.extension();
-    let mut candidate = parent.join(format!("{stem}.{extension}"));
-    for index in 1..1000u32 {
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-            .await
-        {
-            Ok(_) => return Ok(candidate),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                candidate = parent.join(format!("{stem}_{index}.{extension}"));
-            }
-            Err(error) => {
-                return Err(FileError::Convert {
-                    path: candidate.clone(),
-                    message: format!("could not reserve output file: {error}"),
-                });
-            }
-        }
-    }
-
-    Err(FileError::Convert {
-        path: parent.to_path_buf(),
-        message: "could not find a free output name".to_owned(),
-    })
+    fs::create_dir_all(directory).await.map_err(failed)?;
+    tempfile::Builder::new()
+        .prefix(".bennu-convert-")
+        .tempdir_in(directory)
+        .map_err(failed)
 }
 
 /// 要带照片信息时:先读出来,按大小模式给画面留出它的字节数,引擎写完再补进输出。
@@ -571,11 +563,6 @@ async fn dispatch_engine(
         }
     };
     Ok(byte_count)
-}
-
-/// 删除失败或取消后遗留的占位/半成品输出;删除失败不掩盖原始错误。
-async fn remove_leftover_output(output: &Path) {
-    let _ = fs::remove_file(output).await;
 }
 
 #[cfg(test)]

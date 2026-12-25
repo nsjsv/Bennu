@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use tokio::process::Command;
+use tool_confinement::ToolAccess;
 
 use super::card::{card_encoding, CardEncoder, CardEncoding};
 use super::{AudioTargetFormat, ImageTargetFormat, VideoEncoder, VideoTargetFormat};
@@ -182,9 +183,15 @@ async fn listed_encoders(ffmpeg_command: &str) -> Option<ConversionEncoderAvaila
     ))
 }
 
+/// 转换时的 ffmpeg、ffprobe:源是别人给的视频,工具有漏洞也只能读,断网,什么都改不了。读不限在源那一个文件:
+/// 播放列表、外挂字幕、附加参数里写的文件哪儿都可能有。
+pub(super) fn source_access() -> ToolAccess {
+    ToolAccess::reading("/")
+}
+
 pub(super) async fn has_audio_stream(path: &Path) -> Option<bool> {
     let ffprobe_command = locate_media_tool(&FFPROBE_TOOL_CANDIDATES).await?;
-    let output = tool_confinement::file_operation_command(ffprobe_command)
+    let output = tool_confinement::command(ffprobe_command, &source_access())
         .args([
             "-v",
             "error",

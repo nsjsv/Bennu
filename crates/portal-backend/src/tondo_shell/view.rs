@@ -6,8 +6,8 @@ use bennu_tondo::rail::{beside_rail, rail_margin};
 use bennu_ui_types::window;
 use tondo::{Transfer, TransferKinds};
 use tondo_ui::{
-    column, container, drag_window, fill, paragraph, row, space, swap, text, unfold, Align, Corner,
-    Edges, Element, TextSize, Tone, WindowId,
+    column, container, drag_window, fill, paragraph, row, scroll, space, swap, text, unfold, Align,
+    Corner, Edges, Element, TextSize, Tone, WindowId,
 };
 
 use super::toolbar::{toolbar, window_controls, HEADER_HEIGHT};
@@ -97,10 +97,10 @@ fn rail_content(
                 .width(fill())
                 .height(HEADER_HEIGHT),
         ),
-        container(sidebar::sidebar(shell, portal, session))
+        // 位置多、窗口矮时上下滚。
+        container(scroll(sidebar::sidebar(shell, portal, session)).hiding_bar(RAIL_INSET))
             .padding(Edges {
                 left: RAIL_INSET,
-                right: RAIL_INSET,
                 ..Edges::ZERO
             })
             .width(fill())

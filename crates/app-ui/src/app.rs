@@ -42,6 +42,7 @@ pub(crate) mod git_status;
 mod global_error;
 pub(crate) mod info_panel;
 pub(crate) mod info_panel_rows;
+pub(crate) mod launcher_editing;
 mod list_choices;
 mod list_directory_summaries;
 #[cfg(test)]
@@ -252,6 +253,7 @@ pub(crate) struct FileBrowser {
     pub(crate) admin_open_prompt: Option<admin_folders::AdminOpenPrompt>,
     pub(crate) archive_creation: Option<ArchiveCreationState>,
     pub(crate) convert: Option<ConvertState>,
+    pub(crate) launcher_editing: Option<launcher_editing::LauncherEditing>,
     pub(crate) checksum: Option<ChecksumState>,
     pub(crate) archive_extraction: Option<ArchiveExtractionState>,
     pub(crate) archive_member_password: Option<archive_member_password::ArchiveMemberPasswordState>,
@@ -637,6 +639,7 @@ impl FileBrowser {
             admin_open_prompt: None,
             archive_creation: None,
             convert: None,
+            launcher_editing: None,
             checksum: None,
             archive_extraction: None,
             archive_member_password: None,

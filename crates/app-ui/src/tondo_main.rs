@@ -24,6 +24,7 @@ mod entry_marks;
 mod files;
 mod icon_grid;
 mod keys;
+mod launcher_editor;
 mod menu;
 mod network;
 mod new_folders;

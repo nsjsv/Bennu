@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
+use crate::ops::carry_over_attributes_and_access;
+
 /// 写好、落了盘的临时文件，在 `folder` 里，名字是 `.tmpXXXXXX`、只有自己能读。不换上去的话丢掉它就删掉了。
 pub fn temporary_file_in(folder: &Path, content: &str) -> io::Result<NamedTempFile> {
     let mut temporary = NamedTempFile::new_in(folder)?;
@@ -14,17 +16,13 @@ pub fn temporary_file_in(folder: &Path, content: &str) -> io::Result<NamedTempFi
     Ok(temporary)
 }
 
-/// 权限照原来的；原来没有这个文件时只有自己能读。
+/// 权限、标签照原来的；原来没有这个文件时只有自己能读。
 pub fn replace_whole_file(path: &Path, content: &str) -> io::Result<()> {
     let real = followed_path(path)?;
     let folder = real.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let temporary = temporary_file_in(folder, content)?;
-    match std::fs::metadata(&real) {
-        Ok(metadata) => temporary
-            .as_file()
-            .set_permissions(metadata.permissions())?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    if real.try_exists()? {
+        carry_over_attributes_and_access(&real, temporary.path())?;
     }
     temporary.persist(&real)?;
     Ok(())
@@ -45,12 +43,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replacing_keeps_the_link_and_the_mode_and_leaves_nothing_else() {
+    fn replacing_keeps_the_link_the_mode_and_the_tags_and_leaves_nothing_else() {
         let folder = tempfile::tempdir().unwrap();
         let real = folder.path().join("dotfiles/config.toml");
         std::fs::create_dir(real.parent().unwrap()).unwrap();
         std::fs::write(&real, "before").unwrap();
         std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        xattr::set(&real, "user.xdg.tags", b"work").unwrap();
         let link = folder.path().join("config.toml");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
@@ -60,6 +59,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "after");
         let mode = std::fs::metadata(&real).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
+        let tags = xattr::get(&real, "user.xdg.tags").unwrap();
+        assert_eq!(tags.as_deref(), Some(b"work".as_slice()));
         assert_eq!(
             std::fs::read_dir(real.parent().unwrap()).unwrap().count(),
             1

@@ -32,6 +32,8 @@ pub(crate) enum FileAreaMenuItem {
     Paste,
     Rename,
     BatchRename,
+    /// 只给启动器（`.desktop`）：改名称、图标、命令。
+    EditLauncher,
     NewEntry,
     NewFolderFromSelection,
     OpenTerminalHere,
@@ -46,7 +48,7 @@ pub(crate) enum FileAreaMenuItem {
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 30] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 31] = [
     FileAreaMenuItem::Open,
     FileAreaMenuItem::OpenContainingFolder,
     FileAreaMenuItem::SmartExtractHere,
@@ -67,6 +69,7 @@ pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 30] = [
     FileAreaMenuItem::Paste,
     FileAreaMenuItem::Rename,
     FileAreaMenuItem::BatchRename,
+    FileAreaMenuItem::EditLauncher,
     FileAreaMenuItem::NewEntry,
     FileAreaMenuItem::NewFolderFromSelection,
     FileAreaMenuItem::OpenTerminalHere,
@@ -167,6 +170,7 @@ impl FileAreaMenuItem {
             Self::Paste => tr!("Paste"),
             Self::Rename => tr!("Rename"),
             Self::BatchRename => tr!("Batch Rename..."),
+            Self::EditLauncher => tr!("Edit Launcher..."),
             Self::NewEntry => tr!("New..."),
             Self::NewFolderFromSelection => tr!("New Folder with Selection"),
             Self::OpenTerminalHere => tr!("Open Terminal Here"),
@@ -202,6 +206,7 @@ impl FileAreaMenuItem {
             Self::Paste => "paste",
             Self::Rename => "rename",
             Self::BatchRename => "batch_rename",
+            Self::EditLauncher => "edit_launcher",
             Self::NewEntry => "new_entry",
             Self::NewFolderFromSelection => "new_folder_from_selection",
             Self::OpenTerminalHere => "open_terminal_here",
@@ -237,6 +242,7 @@ impl FileAreaMenuItem {
             "paste" => Self::Paste,
             "rename" => Self::Rename,
             "batch_rename" => Self::BatchRename,
+            "edit_launcher" => Self::EditLauncher,
             "new_entry" => Self::NewEntry,
             "new_folder_from_selection" => Self::NewFolderFromSelection,
             "open_terminal_here" => Self::OpenTerminalHere,
@@ -270,7 +276,7 @@ impl FileAreaMenuItem {
             Self::AddToFavorites => IconSymbol::Bookmark,
             Self::Copy | Self::Duplicate | Self::Paste => IconSymbol::Copy,
             Self::Move => IconSymbol::ArrowRight,
-            Self::Tools => IconSymbol::Settings,
+            Self::Tools | Self::EditLauncher => IconSymbol::Settings,
             Self::CreateArchive => IconSymbol::FileArchive,
             Self::ConvertFormat => IconSymbol::FileImage,
             Self::FileChecksum => IconSymbol::Hash,

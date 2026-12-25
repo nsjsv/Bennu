@@ -447,6 +447,7 @@ pub(crate) enum Message {
     DismissFloating,
     ArchiveCreation(ArchiveCreationMessage),
     Convert(ConvertMessage),
+    Launcher(crate::app::launcher_editing::LauncherMessage),
     Action(crate::app::actions::ActionMessage),
     SuperBox(crate::app::SuperBoxMessage),
     Checksum(ChecksumMessage),

@@ -12,6 +12,7 @@ mod file_manager_activation;
 mod gio_runtime;
 mod gvfs_devices;
 mod gvfs_paths;
+mod launcher_file;
 pub mod network_mounts;
 pub mod network_secrets;
 pub mod open;
@@ -59,6 +60,9 @@ pub use file_manager_activation::{
     LocalRequestError, LocalWorkspaceRequest, LocalWorkspaceTab, PrimaryRequest,
     StandardFileManagerServiceStatus, FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH,
     FILE_MANAGER_ACTIVATION_BUS_NAME, FILE_MANAGER_ACTIVATION_OBJECT_PATH,
+};
+pub use launcher_file::{
+    launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherProblem,
 };
 pub use network_mounts::{
     connect_network_neighborhood, list_network_neighborhood, load_mounted_network_locations,

@@ -146,6 +146,8 @@ pub(crate) struct SelectionMenuAvailability {
     pub(crate) can_open_as_administrator: bool,
     /// 点中的是外壳格式的压缩包（安装包、电子书……）：双击不进去，菜单给「查看归档内容」。
     pub(crate) can_browse_archive: bool,
+    /// 只选了一个启动器（`.desktop`）。
+    pub(crate) can_edit_launcher: bool,
 }
 
 /// 菜单布局的存储无关形态:8 页 × 有序 (id, visible)。由 config 层与 Stored 结构互转。
@@ -265,6 +267,7 @@ impl ContextMenuPreferences {
                     FileAreaMenuItem::ConvertFormat => selection.can_convert,
                     FileAreaMenuItem::OpenAsAdministrator => selection.can_open_as_administrator,
                     FileAreaMenuItem::BrowseArchive => selection.can_browse_archive,
+                    FileAreaMenuItem::EditLauncher => selection.can_edit_launcher,
                     FileAreaMenuItem::OpenContainingFolder => place == FileMenuPlace::SearchResults,
                     FileAreaMenuItem::Paste
                     | FileAreaMenuItem::NewEntry

@@ -13,6 +13,7 @@ use crate::app::actions::{ActionMessage, ActionSubject};
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
+use crate::app::launcher_editing::LauncherMessage;
 use crate::app::tags::{MenuTags, TagMessage, TagPresence};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
@@ -124,6 +125,7 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         | FileAreaMenuItem::Paste
         | FileAreaMenuItem::Rename
         | FileAreaMenuItem::BatchRename
+        | FileAreaMenuItem::EditLauncher
         | FileAreaMenuItem::Tools
         | FileAreaMenuItem::CreateArchive
         | FileAreaMenuItem::ConvertFormat
@@ -382,6 +384,11 @@ fn item_row(
             IconSymbol::Pencil,
             Some(A::RenameSelected),
             rename_pressed(menu, path),
+        ),
+        (FileAreaMenuItem::EditLauncher, Some(path)) => row(
+            item.icon(),
+            None,
+            Message::Launcher(LauncherMessage::EditRequested(path.to_path_buf())),
         ),
         (FileAreaMenuItem::OpenTerminalHere, _) => row(
             IconSymbol::Terminal,

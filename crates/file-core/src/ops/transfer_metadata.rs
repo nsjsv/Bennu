@@ -33,6 +33,19 @@ pub(super) fn preserve_transfer_metadata(
     preserve_metadata(&mut HostMetadataSystem, source, target, source_object)
 }
 
+/// 用写好的 `replacement` 换掉 `original` 之前：标签这些用户属性、权限、访问控制跟过去。少一样都报错，
+/// 换上去的不能悄悄丢了它们。
+pub(crate) fn carry_over_attributes_and_access(
+    original: &Path,
+    replacement: &Path,
+) -> io::Result<()> {
+    let system = &mut HostMetadataSystem;
+    let permissions = std::fs::metadata(original)?.permissions();
+    copy_user_extended_attributes(system, original, replacement)?;
+    system.set_permissions(replacement, permissions)?;
+    copy_extended_access_control_list(system, original, replacement)
+}
+
 /// 摘要只记录"哪类没保留"(用户确定的提示格式),具体系统错误不进入摘要。
 fn preserve_metadata(
     system: &mut impl MetadataSystem,

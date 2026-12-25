@@ -199,6 +199,7 @@ impl FileBrowser {
             || self.transfer_conflict.is_some()
             || self.archive_creation.is_some()
             || self.convert.is_some()
+            || self.launcher_editing.is_some()
             || self.checksum.is_some()
             || self.archive_extraction.is_some()
             || self.archive_member_password.is_some()

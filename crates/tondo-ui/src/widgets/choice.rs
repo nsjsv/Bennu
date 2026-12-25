@@ -11,15 +11,15 @@ use tondo::{
 use super::jelly::{squeezed, JellySpan, BOUNCE};
 use super::press::{hand, quantize, Pressable, GLIDE, PRESS_REACH};
 use super::thumb;
-use crate::glow::Spot;
+use crate::glow::{Spot, WRAP};
 use crate::theme::{Palette, Theme};
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
 };
 
-/// 光晕、焦点圈画出范围多远（逻辑像素）。
-const HALO_REACH: f32 = 10.0;
+/// 悬停底画出范围多远（逻辑像素）：开关、勾选框、单选的都是宽出 [`WRAP`]，多一个给缩放取整。
+const HALO_REACH: f32 = WRAP + 1.0;
 /// 单选悬停时围着圈的那个圆多大（半径，逻辑像素）。
 const HALO: f32 = 17.0;
 /// 勾选框 20 宽，悬停底是围着它、四边各宽出这么多的圆角方块（逻辑像素），和框同心：圆的话框的四个角离圆边只剩

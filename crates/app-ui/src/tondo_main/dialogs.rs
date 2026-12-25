@@ -12,8 +12,8 @@ use tondo_ui::{
 use super::keys::key_pressed;
 use super::transfer_dialogs::{incoming_message, incoming_transfer};
 use super::{
-    archive_creation, batch_rename, checksum, convert, new_folders, open_with, secrets,
-    shortcut_help, MainShell,
+    archive_creation, batch_rename, checksum, convert, launcher_editor, new_folders, open_with,
+    secrets, shortcut_help, MainShell,
 };
 use crate::app::asks::{self, AnswerLook, Ask, AskBody};
 use crate::app::transfer::TransferMessage;
@@ -153,6 +153,13 @@ fn working(shell: &MainShell) -> Option<(Element<MainShell>, f32, Message)> {
             convert::convert(shell, state),
             convert::WIDTH,
             convert::dismissal(state),
+        ));
+    }
+    if let Some(editing) = &browser.launcher_editing {
+        return Some((
+            launcher_editor::launcher_editor(shell, editing),
+            launcher_editor::WIDTH,
+            Message::DismissFloating,
         ));
     }
     if let Some(state) = &browser.checksum {

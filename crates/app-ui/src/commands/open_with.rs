@@ -139,7 +139,7 @@ pub(crate) fn application_icons_command(
             .unwrap_or_default();
             stream::iter(files)
                 .map(|(desktop_id, file)| async move {
-                    Some((desktop_id, icon_image(&file).await?))
+                    Some((desktop_id, icon_image(&file, ICON_PIXELS).await?))
                 })
                 .buffer_unordered(ICON_DECODES_AT_ONCE)
                 .filter_map(std::future::ready)
@@ -150,16 +150,17 @@ pub(crate) fn application_icons_command(
     )
 }
 
-async fn icon_image(file: &Path) -> Option<tondo::Image> {
+/// 解不了的（见 [`application_icons_command`]）没有。
+pub(super) async fn icon_image(file: &Path, pixels: u16) -> Option<tondo::Image> {
     let pool = DecoderPool::shared();
     let source = SourceFile::open(file).ok()?;
     let is_svg = file
         .extension()
         .is_some_and(|extension| extension == "svg" || extension == "svgz");
-    let pixels = if is_svg {
-        pool.svg_thumbnail(&source, ICON_PIXELS.into()).await.ok()?
+    let decoded = if is_svg {
+        pool.svg_thumbnail(&source, pixels.into()).await.ok()?
     } else {
-        let bound = DecodeBound::within(ICON_PIXELS.into(), ICON_PIXELS.into());
+        let bound = DecodeBound::within(pixels.into(), pixels.into());
         match pool
             .decode_image(&source, RasterSource::Picture, bound)
             .await
@@ -169,8 +170,8 @@ async fn icon_image(file: &Path) -> Option<tondo::Image> {
             BuiltinOutcome::NeedsFfmpeg { .. } => return None,
         }
     };
-    let (width, height) = (pixels.width(), pixels.height());
-    let icon = tondo::Image::from_rgba(width, height, pixels.into_bytes().into());
+    let (width, height) = (decoded.width(), decoded.height());
+    let icon = tondo::Image::from_rgba(width, height, decoded.into_bytes().into());
     Some(icon.expect("像素是照这个宽高解出来的"))
 }
 

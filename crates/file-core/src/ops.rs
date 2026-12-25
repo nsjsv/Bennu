@@ -39,6 +39,7 @@ pub use entry_removal::refuse_mounts_inside;
 pub(crate) use entry_removal::remove_entry_blocking;
 pub(crate) use rename_noreplace::NoReplaceRenameError;
 mod transfer_metadata;
+pub(crate) use transfer_metadata::carry_over_attributes_and_access;
 mod transfer_object;
 mod transfer_strategy;
 mod transfer_survey;

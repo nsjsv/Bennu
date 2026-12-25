@@ -12,6 +12,7 @@ use super::preview_window::tests::shell;
 use super::MainShell;
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
+use crate::app::launcher_editing::LauncherEditing;
 use crate::model::{
     AdvancedNewFolderMode, AdvancedNewFolderState, BatchRenameMessage, BatchRenameRuleKind,
     BrowserLocation, BrowserViewMode, ConvertDefaults, ConvertEdit, ConvertPage, ConvertSource,
@@ -116,7 +117,7 @@ fn cut_in(shell: MainShell) -> Vec<(tondo::Rect, tondo::Rect)> {
 #[test]
 fn no_control_in_the_main_window_has_its_outline_cut() {
     type Open = (&'static str, fn(&mut MainShell));
-    let opened: [Open; 19] = [
+    let opened: [Open; 20] = [
         ("什么都没开", |_| {}),
         ("转换", |shell| {
             let browser = &mut shell.browser;
@@ -125,6 +126,15 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
         ("转换的高级页", |shell| {
             let browser = &mut shell.browser;
             browser.convert = Some(converting(ConvertPage::Advanced));
+        }),
+        ("编辑启动器", |shell| {
+            let text = "[Desktop Entry]\nType=Application\nName=Editor\nExec=editor\n";
+            let launcher = desktop_linux::Launcher::read(text, None).unwrap();
+            shell.browser.launcher_editing = Some(LauncherEditing::new(
+                "/usr/share/applications/editor.desktop".into(),
+                "/home/demo/.local/share/applications/editor.desktop".into(),
+                launcher,
+            ));
         }),
         ("新建压缩包", |shell| {
             let browser = &mut shell.browser;

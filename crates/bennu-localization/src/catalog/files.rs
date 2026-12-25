@@ -191,6 +191,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Convert Format...", "转换格式..."),
     ("File Checksum...", "计算文件校验..."),
     ("Batch Rename...", "批量重命名..."),
+    ("Edit Launcher...", "编辑启动器..."),
     ("New...", "新建..."),
     ("New Folder with Selection", "用选中项新建文件夹"),
     ("Open Terminal Here", "在此处打开终端"),
@@ -302,6 +303,36 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("No applications found", "没有找到程序"),
     ("Run command: %1", "运行命令：%1"),
     ("Run the command in a terminal", "在终端里运行命令"),
+    // 编辑启动器（.desktop）
+    ("Edit Launcher", "编辑启动器"),
+    ("Description", "说明"),
+    ("Icon", "图标"),
+    ("Working Folder", "工作文件夹"),
+    ("Run in a terminal", "在终端里运行"),
+    ("Web Address", "网址"),
+    ("Choose an Icon", "选择图标"),
+    (
+        "This launcher belongs to the system. Your changes are saved in a copy of your own in %1.",
+        "这是系统的启动器，改动会在 %1 里存成你自己的一份。",
+    ),
+    ("Enter the command to run.", "请输入要运行的命令。"),
+    ("The command can't be run: %1", "这条命令没法运行：%1"),
+    (
+        "Enter a full address, like https://example.com",
+        "请输入完整的网址，比如 https://example.com",
+    ),
+    (
+        "“%1” is not a readable launcher: %2",
+        "读不懂启动器“%1”：%2",
+    ),
+    (
+        "“%1” starts neither a program nor a web address (type %2)",
+        "“%1”既不启动程序也不打开网址（类型 %2），没法在这里编辑",
+    ),
+    (
+        "“%1” has a name that can't be written in a launcher",
+        "“%1”的名字没法写进启动器",
+    ),
     ("Set as default application", "设为默认程序"),
     ("%1 (default)", "%1（默认）"),
     // 标签

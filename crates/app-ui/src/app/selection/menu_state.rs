@@ -16,6 +16,7 @@ impl FileBrowser {
     /// 拿，两边列出的动作才一定一样。
     pub(in crate::app) fn entry_menu_state(&self, path: PathBuf) -> FileContextMenuState {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
+        let can_edit_launcher = self.is_editable_launcher(&path);
         let can_browse_archive =
             file_core::archive_kind_for_path(&path) == Some(file_core::ArchiveKind::Container);
         FileContextMenuState {
@@ -29,6 +30,7 @@ impl FileBrowser {
                 can_convert: self.selection_has_convertible_file(),
                 can_open_as_administrator,
                 can_browse_archive,
+                can_edit_launcher,
             },
             delete_action: self.file_delete_action_for_selection(),
             // 分组方式入口只属于空白菜单,条目菜单一律不带。

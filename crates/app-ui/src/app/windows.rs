@@ -393,7 +393,10 @@ impl FileBrowser {
             self.shortcut_help_open = false;
             return Some(Task::none());
         }
-        if self.archive_creation.take().is_some() || self.convert.take().is_some() {
+        if self.archive_creation.take().is_some()
+            || self.convert.take().is_some()
+            || self.launcher_editing.take().is_some()
+        {
             return Some(Task::none());
         }
         if let Some(checksum) = self.checksum.take() {

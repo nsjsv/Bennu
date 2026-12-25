@@ -152,11 +152,18 @@ impl RowReader<'_> {
         let mut buffer = Vec::new();
         let mut buffer_offset = position;
         let mut used_bytes = 0;
-        while position < self.len && rows.len() < budget.rows && used_bytes < budget.bytes {
+        let mut len = self.len;
+        while position < len && rows.len() < budget.rows && used_bytes < budget.bytes {
             let segment = (position - line_start) / SEGMENT_BYTES;
             let target = line_start + (segment + 1) * SEGMENT_BYTES;
-            let needed_end = (target + CUT_LOOKAHEAD_BYTES).min(self.len);
+            let needed_end = (target + CUT_LOOKAHEAD_BYTES).min(len);
             self.fill(&mut buffer, &mut buffer_offset, position, needed_end)?;
+            let filled_end = buffer_offset + buffer.len() as u64;
+            if filled_end < needed_end {
+                // 文件在读的时候被截短了：到读得到的地方为止。
+                len = filled_end;
+                continue;
+            }
             let window =
                 &buffer[(position - buffer_offset) as usize..(needed_end - buffer_offset) as usize];
             let end = match breaks.next_line_end(window) {
@@ -171,11 +178,11 @@ impl RowReader<'_> {
                         .filter(|cut| *cut < content_end)
                         .unwrap_or(line_end)
                 }
-                None if needed_end == self.len && self.len <= target => self.len,
+                None if needed_end == len && len <= target => len,
                 None => self
                     .cut_after(&buffer, buffer_offset, position, target)
-                    .filter(|cut| *cut < self.len)
-                    .unwrap_or(self.len),
+                    .filter(|cut| *cut < len)
+                    .unwrap_or(len),
             };
             let bytes =
                 &buffer[(position - buffer_offset) as usize..(end - buffer_offset) as usize];

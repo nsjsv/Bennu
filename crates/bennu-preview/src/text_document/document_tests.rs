@@ -34,6 +34,30 @@ fn a_small_file_is_read_whole_and_asks_for_nothing_more() {
     assert!(document.accept_viewport(viewport).is_empty());
 }
 
+/// 系统给的文件说自己有一页长，其实只有几个字：照真有的几个字打开。
+#[test]
+fn a_system_file_that_claims_a_page_opens_as_what_it_holds() {
+    let path = "/sys/class/net/lo/mtu";
+    let file = std::fs::File::open(path).expect("本机都有的网络接口");
+    let held = std::fs::read(path).expect("读得到");
+    let claimed = file.metadata().expect("读得到").len();
+    assert!(claimed > held.len() as u64);
+
+    let decoding = TextDecoding::new(encoding_rs::UTF_8, 0);
+    let opened = open_text(
+        file,
+        decoding,
+        false,
+        TextPreviewFormat::Plain,
+        TextJump::End,
+    )
+    .expect("打得开");
+    let (document, _) = TextPreviewDocument::open(1, path.into(), &opened);
+    assert_eq!(document.len(), held.len() as u64);
+    assert!(document.at_start() && document.at_end());
+    assert_eq!(document.rows().len(), 1);
+}
+
 #[test]
 fn reading_near_the_window_edges_extends_the_window_in_both_directions() {
     let mut document = document_from_bytes(numbered_lines(200_000), TextJump::Start);

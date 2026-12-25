@@ -222,3 +222,41 @@ fn text_between_joins_segments_without_breaks_and_lines_with_newlines() {
         whole[expected_start..expected_end]
     );
 }
+
+/// 说有这么长、读着读着被截短了：读得到多少算多少，和一开始就这么长的文件读出来一样。
+#[test]
+fn a_file_cut_short_while_reading_ends_where_its_bytes_end() {
+    for encoding in [UTF_8, UTF_16LE, GBK] {
+        let whole = sample(encoding, &mixed_content());
+        let claimed = whole.bytes.len();
+        for kept in (0..claimed).step_by(21_001) {
+            let kept = kept & !1;
+            let cut = Sample {
+                bytes: whole.bytes[..kept].to_vec(),
+                ..sample(encoding, "")
+            };
+            let honest = reader(&cut);
+            let stale = RowReader {
+                len: claimed as u64,
+                ..reader(&cut)
+            };
+            let start = cut.decoding.data_start();
+            let first = RowStart {
+                start,
+                line_start: start,
+            };
+            if kept as u64 >= start {
+                assert_eq!(
+                    stale.rows_after(first, Some(0), ALL).expect("rows"),
+                    honest.rows_after(first, Some(0), ALL).expect("rows"),
+                    "{encoding:?} 留了 {kept}"
+                );
+            }
+            for offset in (start..claimed as u64).step_by(17_003) {
+                let row = stale.row_at(offset, None).expect("row");
+                stale.rows_after(row, None, ALL).expect("rows");
+                stale.rows_before(row, None, ALL).expect("rows");
+            }
+        }
+    }
+}

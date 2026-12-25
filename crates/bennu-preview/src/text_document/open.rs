@@ -221,17 +221,39 @@ fn read_text_head(reader: &RowReader<'_>, limit: u64) -> io::Result<(String, boo
 
 pub(crate) fn file_stamp(file: &File) -> io::Result<FileStamp> {
     let metadata = file.metadata()?;
-    let len = metadata.len();
-    let tail_start = len.saturating_sub(TAIL_BYTES);
-    let mut tail = vec![0; (len - tail_start) as usize];
-    let read = read_full(file, tail_start, &mut tail)?;
-    tail.truncate(read);
+    let mut len = metadata.len();
+    let mut tail = read_tail(file, len)?;
+    if (tail.len() as u64) < len.min(TAIL_BYTES) {
+        len = readable_len(file, len)?;
+        tail = read_tail(file, len)?;
+    }
     Ok(FileStamp {
         identity: (metadata.dev(), metadata.ino()),
         len,
         modified: metadata.modified().ok(),
         tail,
     })
+}
+
+fn read_tail(file: &File, len: u64) -> io::Result<Vec<u8>> {
+    let tail_start = len.saturating_sub(TAIL_BYTES);
+    let mut tail = vec![0; (len - tail_start) as usize];
+    let read = read_full(file, tail_start, &mut tail)?;
+    tail.truncate(read);
+    Ok(tail)
+}
+
+/// 真读得到多少字节：`/sys` 里的文件都说自己有一页，其实只有几个字。
+fn readable_len(file: &File, claimed: u64) -> io::Result<u64> {
+    let (mut readable, mut missing) = (0, claimed);
+    while readable < missing {
+        let middle = readable + (missing - readable) / 2;
+        match read_full(file, middle, &mut [0])? {
+            0 => missing = middle,
+            _ => readable = middle + 1,
+        }
+    }
+    Ok(readable)
 }
 
 /// 比对路径上现在的文件与上次的戳。

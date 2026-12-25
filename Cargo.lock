@@ -2919,6 +2919,7 @@ dependencies = [
  "axum",
  "bennu-localization",
  "fast_qr",
+ "file-core",
  "futures-util",
  "getifaddrs",
  "libc",

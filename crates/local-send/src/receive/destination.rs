@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use file_core::ENTRY_NAME_MAX_BYTES;
+
 /// 拆成路径段：`\` 当 `/`，去掉空段与 `.`；有 `..` 就整个拒收（合法的文件名里不会有）。
 pub(super) fn file_name_segments(raw: &str) -> Option<Vec<String>> {
     let mut segments = Vec::new();
@@ -20,62 +22,51 @@ pub(super) fn file_name_segments(raw: &str) -> Option<Vec<String>> {
     (!segments.is_empty()).then_some(segments)
 }
 
-/// 单个文件直接放接收目录（重名加 " (n)"）；带文件夹的放进这次会话给顶层文件夹定下
+/// 放进哪个文件夹（没有就建）：单个文件直接放接收目录；带文件夹的放进这次会话给顶层文件夹定下
 /// 的目录：接收目录里已有同名的就整个改名"照片 (1)"，不合并；同一次发送只定一次，
 /// 所以 `folders` 归会话所有，调用方在会话锁内调用。
-pub(super) async fn resolve_destination(
+pub(super) async fn resolve_directory(
     download_dir: &Path,
     folders: &mut HashMap<String, PathBuf>,
-    segments: &[String],
+    directories: &[String],
 ) -> std::io::Result<PathBuf> {
-    let (file_name, directories) = segments
-        .split_last()
-        .expect("file_name_segments never returns an empty list");
-    let Some((top, middle)) = directories.split_first() else {
-        return unique_destination(download_dir, file_name).await;
-    };
-    let top_directory = match folders.get(top) {
-        Some(directory) => directory.clone(),
-        None => {
-            let directory = unique_directory(download_dir, top).await?;
-            folders.insert(top.clone(), directory.clone());
-            directory
+    let directory = match directories.split_first() {
+        None => download_dir.to_path_buf(),
+        Some((top, middle)) => {
+            let top_directory = match folders.get(top) {
+                Some(directory) => directory.clone(),
+                None => {
+                    let directory = unique_directory(download_dir, top).await?;
+                    folders.insert(top.clone(), directory.clone());
+                    directory
+                }
+            };
+            middle
+                .iter()
+                .fold(top_directory, |directory, segment| directory.join(segment))
         }
     };
-    let directory = middle
-        .iter()
-        .fold(top_directory, |directory, segment| directory.join(segment));
-    unique_destination(&directory, file_name).await
+    tokio::fs::create_dir_all(&directory).await?;
+    Ok(directory)
 }
 
-/// 重名规则：`name.ext` 已存在则 `name (1).ext`、`name (2).ext` 依次探测（R8）。
-/// create_new 保证并发会话写入同名文件时不会互相覆盖。
-async fn unique_destination(dir: &Path, file_name: &str) -> std::io::Result<PathBuf> {
-    tokio::fs::create_dir_all(dir).await?;
+/// 重名规则：`name.ext` 已存在则 `name (1).ext`、`name (2).ext` 依次试（R8）。名字太长时剪短主名，给编号
+/// 留出地方。
+pub(super) fn numbered_names(file_name: &str) -> impl Iterator<Item = String> + '_ {
     let path = Path::new(file_name);
     let stem = path
         .file_stem()
-        .and_then(|s| s.to_str())
+        .and_then(|stem| stem.to_str())
         .unwrap_or(file_name);
-    let extension = path.extension().and_then(|s| s.to_str());
-    for index in 0..10_000u32 {
-        let candidate = match (index, extension) {
-            (0, _) => dir.join(file_name),
-            (n, Some(ext)) => dir.join(format!("{stem} ({n}).{ext}")),
-            (n, None) => dir.join(format!("{stem} ({n})")),
-        };
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-            .await
-        {
-            Ok(_) => return Ok(candidate),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(too_many_collisions())
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map_or(String::new(), |extension| format!(".{extension}"));
+    std::iter::once(file_name.to_owned()).chain((1..10_000u32).map(move |number| {
+        let ending = format!(" ({number}){extension}");
+        let room = ENTRY_NAME_MAX_BYTES.saturating_sub(ending.len());
+        format!("{}{ending}", &stem[..stem.floor_char_boundary(room)])
+    }))
 }
 
 /// 顶层文件夹占名：`create_dir` 原子，两次发送同名文件夹不会写进同一个目录。
@@ -95,7 +86,7 @@ async fn unique_directory(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     Err(too_many_collisions())
 }
 
-fn too_many_collisions() -> std::io::Error {
+pub(super) fn too_many_collisions() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
         "too many name collisions",
@@ -134,20 +125,21 @@ mod tests {
         let mut folders = HashMap::new();
         let path = |raw: &str| file_name_segments(raw).unwrap();
 
-        let first = resolve_destination(download.path(), &mut folders, &path("照片/a.jpg"))
+        let first = resolve_directory(download.path(), &mut folders, &path("照片"))
             .await
             .unwrap();
-        let second = resolve_destination(download.path(), &mut folders, &path("照片/2024/b.jpg"))
+        let second = resolve_directory(download.path(), &mut folders, &path("照片/2024"))
             .await
             .unwrap();
         // 另一次发送的同名文件夹：再改一次名，不和上一次合并。
-        let other = resolve_destination(download.path(), &mut HashMap::new(), &path("照片/a.jpg"))
+        let other = resolve_directory(download.path(), &mut HashMap::new(), &path("照片"))
             .await
             .unwrap();
 
         let renamed = download.path().join("照片 (1)");
-        assert_eq!(first, renamed.join("a.jpg"));
-        assert_eq!(second, renamed.join("2024").join("b.jpg"));
-        assert_eq!(other, download.path().join("照片 (2)").join("a.jpg"));
+        assert_eq!(first, renamed);
+        assert_eq!(second, renamed.join("2024"));
+        assert!(second.is_dir());
+        assert_eq!(other, download.path().join("照片 (2)"));
     }
 }

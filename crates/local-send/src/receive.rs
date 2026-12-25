@@ -28,6 +28,7 @@ use crate::{AcceptPolicy, Favorite, ReceiverConfig, ServiceEvent};
 
 mod destination;
 mod listener;
+mod partial_file;
 mod report;
 mod sessions;
 mod tls;
@@ -388,7 +389,10 @@ async fn upload(
     Query(query): Query<UploadQuery>,
     body: Body,
 ) -> impl IntoResponse {
-    state.sessions.upload(&peer.fingerprint, &query, body).await
+    // 另起一个任务收：连接断了这里就不再往下走，文件槽会一直停在「正在收」。
+    tokio::spawn(async move { state.sessions.upload(&peer.fingerprint, &query, body).await })
+        .await
+        .expect("收文件的任务没有人取消")
 }
 
 /// 对方取消：只有发起这次会话的那张证书能取消。

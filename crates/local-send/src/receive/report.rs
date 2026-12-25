@@ -29,6 +29,12 @@ pub enum ReceivedOutcome {
 }
 
 impl ReceiveReport {
+    pub(super) fn of<'a>(slots: impl Iterator<Item = &'a FileSlot>) -> Self {
+        Self {
+            files: slots.map(ReceivedFile::from_slot).collect(),
+        }
+    }
+
     pub fn saved_paths(&self) -> Vec<PathBuf> {
         self.files
             .iter()
@@ -58,13 +64,12 @@ impl ReceiveReport {
 }
 
 impl ReceivedFile {
-    /// 文件槽的终态；还在待收的就是被取消的。
+    /// 文件槽的终态；还没收完的就是被取消的。
     pub(super) fn from_slot(slot: &FileSlot) -> Self {
-        let outcome = match (&slot.outcome, &slot.dest) {
-            (SlotOutcome::Done, Some(dest)) => ReceivedOutcome::Saved(dest.clone()),
-            (SlotOutcome::Done, None) => ReceivedOutcome::Failed("incomplete".to_owned()),
-            (SlotOutcome::Failed(reason), _) => ReceivedOutcome::Failed((*reason).to_owned()),
-            (SlotOutcome::Pending, _) => ReceivedOutcome::Canceled,
+        let outcome = match &slot.outcome {
+            SlotOutcome::Done(saved) => ReceivedOutcome::Saved(saved.clone()),
+            SlotOutcome::Failed(reason) => ReceivedOutcome::Failed((*reason).to_owned()),
+            SlotOutcome::Pending | SlotOutcome::Receiving => ReceivedOutcome::Canceled,
         };
         Self {
             file_name: slot.meta.file_name.clone(),

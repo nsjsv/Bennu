@@ -719,7 +719,7 @@ async fn cancel_deletes_partials_and_keeps_done_files() {
         .body(reqwest::Body::wrap_stream(stalled_body))
         .send(),
     );
-    let partial = server._dir.path().join("partial.bin");
+    let partial = server._dir.path().join(".partial.bin.part");
     // 发送与服务端写盘是异步的：轮询等半成品出现。
     let mut appeared = false;
     for _ in 0..50 {
@@ -758,8 +758,11 @@ async fn cancel_deletes_partials_and_keeps_done_files() {
         .iter()
         .any(|file| file.file_name == "partial.bin"
             && file.outcome == crate::ReceivedOutcome::Canceled));
-    // cancel 清理语义：半成品删除，已完成文件保留。
-    assert!(!partial.exists());
+    // cancel 清理语义：正在收的那一次上传停下时删掉半成品（比结果晚一点点），已完成文件保留。
+    while partial.exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!server._dir.path().join("partial.bin").exists());
     assert_eq!(
         std::fs::read(server._dir.path().join("done.txt")).unwrap(),
         b"hello"

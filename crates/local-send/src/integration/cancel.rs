@@ -216,7 +216,7 @@ async fn a_connection_dropped_mid_upload_fails_the_file_and_removes_what_arrived
         .send(Ok(axum::body::Bytes::from_static(b"abc")))
         .await
         .unwrap();
-    let partial = server._dir.path().join("partial.bin");
+    let partial = server._dir.path().join(".partial.bin.part");
     for _ in 0..100 {
         if std::fs::read(&partial).is_ok_and(|bytes| bytes == b"abc") {
             break;
@@ -275,7 +275,7 @@ async fn canceling_a_receive_keeps_finished_files_and_stops_the_one_being_writte
             .body(reqwest::Body::wrap_stream(stalled_body))
             .send(),
     );
-    let partial = server._dir.path().join("partial.bin");
+    let partial = server._dir.path().join(".partial.bin.part");
     for _ in 0..100 {
         if std::fs::read(&partial).is_ok_and(|bytes| bytes == b"abc") {
             break;

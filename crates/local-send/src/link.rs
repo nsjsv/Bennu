@@ -310,10 +310,13 @@ async fn upload(
     body: Body,
 ) -> impl IntoResponse {
     shared.touch();
-    shared
-        .sessions
-        .upload(&address.ip().to_string(), &query, body)
-        .await
+    // 另起一个任务收：连接断了这里就不再往下走，文件槽会一直停在「正在收」。
+    tokio::spawn(async move {
+        let sender = address.ip().to_string();
+        shared.sessions.upload(&sender, &query, body).await
+    })
+    .await
+    .expect("收文件的任务没有人取消")
 }
 
 /// 网页上一个文件没发成、或离开页面（`sendBeacon`）时结束这次发送。

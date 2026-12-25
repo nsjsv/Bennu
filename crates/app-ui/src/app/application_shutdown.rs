@@ -200,6 +200,12 @@ impl FileBrowser {
         self.exit_after(Task::batch([notification, next]))
     }
 
+    /// 主窗口关了、编辑窗口还开着时程序没退：再次启动照样重开主窗口。最后一个编辑窗口关了才收尾。
+    pub(super) fn accept_application_shutdown_articles_closed(&mut self) -> Task<Message> {
+        self.articles_open = false;
+        self.start_application_shutdown_persistence()
+    }
+
     /// 动作做了一半关的窗口：剩下的步骤接着做，和窗口开着一样。
     pub(super) fn accept_application_shutdown_action_step(
         &mut self,
@@ -294,6 +300,7 @@ impl FileBrowser {
             || self.operation_queue.has_active_task()
             || self.action_runs.has_active()
             || self.transfer_tasks.has_unfinished()
+            || self.articles_open
             || self.user_preferences_save_in_flight
             || self.folder_sorts.is_saving()
             || self.browser_session_saves_in_flight > 0

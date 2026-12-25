@@ -18,6 +18,7 @@ use super::editor_motion::Motion;
 use super::editor_pieces::{Laid, Script, Shift};
 use super::segments::{find, segments, Found, Places, Segment};
 use super::sheet::{Form, Spot};
+use super::ReadingPlace;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     access_rect, newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
@@ -34,6 +35,9 @@ type EditAction<S> = Rc<dyn Fn(&mut S)>;
 pub struct MarkdownEditor<S: 'static> {
     pub(super) draft: Draft,
     pub(super) on_edit: Option<EditAction<S>>,
+    zoom: f32,
+    place: ReadingPlace,
+    pub(super) keeps_focus: bool,
     pub(super) segments: Vec<Segment>,
     /// 分段时文章改到第几次、光标在哪一行的行首：都没变不用重新分段。
     segmented: Option<(u64, usize)>,
@@ -43,6 +47,8 @@ pub struct MarkdownEditor<S: 'static> {
     /// 按原文哪个位置露出符号（光标碰着的那些）：和分段一样，拖着的时候停在按下时那里。
     pub(super) reveal_at: usize,
     pub(super) laid: Option<Laid>,
+    /// 排的是应用第几次换的那一篇（[`Draft::rewrite`]）。
+    rewrites: u64,
     pub(super) has_focus: bool,
     pub(super) clicks: Clicks,
     pub(super) stretch: Stretch,
@@ -70,11 +76,15 @@ pub(super) fn editor<S: 'static>(draft: &Draft) -> MarkdownEditor<S> {
     MarkdownEditor {
         draft: draft.clone(),
         on_edit: None,
+        zoom: 1.0,
+        place: ReadingPlace::default(),
+        keeps_focus: false,
         segments: Vec::new(),
         segmented: None,
         shown: None,
         reveal_at: 0,
         laid: None,
+        rewrites: draft.state().rewrites(),
         has_focus: false,
         clicks: Clicks::default(),
         stretch: Stretch::default(),
@@ -95,6 +105,24 @@ impl<S: 'static> MarkdownEditor<S> {
     /// 改了原文以后做什么（标题上标出没存）。
     pub fn on_edit(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_edit = Some(Rc::new(action));
+        self
+    }
+
+    /// 整篇放大、缩小到几倍：字和缩进一起变，照给的宽重新折行。
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
+        self
+    }
+
+    /// 一出现就停在 `place` 记着的地方，之后滚到哪记到哪。
+    pub fn place(mut self, place: &ReadingPlace) -> Self {
+        self.place = place.clone();
+        self
+    }
+
+    /// 窗口里就它要打字：一出现键盘就给它，点了别的地方（按钮、顶栏）也不交出去。
+    pub fn keep_focus(mut self) -> Self {
+        self.keeps_focus = true;
         self
     }
 
@@ -214,6 +242,29 @@ impl<S: 'static> MarkdownEditor<S> {
             .any(|at| !laid.sheet.piece(places.spot(*at).block).is_laid())
     }
 
+    /// [`Self::place`] 记着的那一块是第几段。
+    fn segment_in_place(&self) -> Option<(usize, f32)> {
+        let (block, offset) = self.place.get()?;
+        let shown = |segment: &Segment| *segment == Segment::Block(block);
+        Some((self.segments.iter().position(shown)?, offset))
+    }
+
+    /// 露着的头一段记进 [`Self::place`]；是块和块之间的一行时记它后面那一块，离多远照旧。
+    fn note_place(&self) {
+        let Some((from, offset)) = self.laid.as_ref().and_then(|laid| laid.sheet.place()) else {
+            return;
+        };
+        let block = self.segments[from..]
+            .iter()
+            .find_map(|segment| match segment {
+                Segment::Block(block) => Some(*block),
+                Segment::Line(_) => None,
+            });
+        if let Some(block) = block {
+            self.place.seen((block, offset));
+        }
+    }
+
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的原文位置。
     pub(super) fn hit(&self, bounds: Rect, x: f64, y: f64) -> Option<usize> {
         let laid = self.laid.as_ref()?;
@@ -267,7 +318,15 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         let incoming: MarkdownEditor<S> = newer(newer_widget);
         if self.draft.same(&incoming.draft) {
             self.on_edit = incoming.on_edit;
-            return Change::NONE;
+            let mut change = Change::layout_if(&self.zoom, &incoming.zoom);
+            self.zoom = incoming.zoom;
+            if self.rewrites != incoming.rewrites {
+                self.rewrites = incoming.rewrites;
+                self.laid = None;
+                self.held = None;
+                change |= Change::LAYOUT | Change::PAINT;
+            }
+            return change;
         }
         // 换了一篇：从头来，焦点还在。
         let has_focus = self.has_focus;
@@ -291,14 +350,19 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         self.menu.sync_labels(cx);
         let width = constraints.max.width;
-        let form = Form::of(cx, width);
+        let form = Form::of(cx, width).zoomed(self.zoom);
         if self.laid.as_ref().is_none_or(|laid| laid.form != form) {
             // 换了排法：露出来的重排（[`Widget::unfold`]），正看着的停在原处；光标、选中、高直接到新地方，不从旧排法里
             // 飞过来。
             let old = self.laid.replace(Laid::new(form));
             self.refresh(cx.text());
-            if let (Some(old), Some(laid)) = (old, &mut self.laid) {
-                laid.sheet.stay_as(&old.sheet);
+            let place = self.segment_in_place();
+            if let Some(laid) = &mut self.laid {
+                match (old, place) {
+                    (Some(old), _) => laid.sheet.stay_as(&old.sheet),
+                    (None, Some(place)) => laid.sheet.stay_at(place),
+                    (None, None) => {}
+                }
             }
             self.motion.land();
         }
@@ -313,7 +377,14 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     }
 
     fn unfold(&mut self, sight: Range<f32>, text: &mut TextSystem) -> Option<f32> {
-        self.unfold_with(|laid, script, goal| laid.unfold(sight, goal, text, script))?
+        let moved =
+            self.unfold_with(|laid, script, goal| laid.unfold(sight, goal, text, script))?;
+        self.note_place();
+        moved
+    }
+
+    fn wants_focus(&self) -> bool {
+        self.keeps_focus
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {

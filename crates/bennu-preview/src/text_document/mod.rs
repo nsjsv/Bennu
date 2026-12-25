@@ -36,7 +36,7 @@ pub(crate) use search_scan::{SearchDirection, TextMatch};
 pub(crate) use watch::text_file_watch_subscription;
 
 pub(crate) use index::{count_lines, line_start_for_number, IndexCursor, LineSeek};
-pub(crate) use open::{check_file_change, open_text, read_rows, FileStamp};
+pub(crate) use open::{check_file_change, file_stamp, open_text, read_rows, FileStamp};
 pub(crate) use rows::{read_full, ByteSource, LineCountAt, RowBudget, RowReader, RowStart};
 pub(crate) use search_scan::{
     count_matches, find_match, match_ordinal, CountProgress, MatchScanner, SearchCheckpoint,
@@ -46,8 +46,9 @@ pub(crate) use search_scan::{
 use index::LineIndex;
 
 use crate::delimited_table::DelimitedTable;
+use crate::engine::PreviewLoadSurface;
 use crate::text_preview::{RenderedPreviewMode, TextPreviewFormat};
-use tondo_ui::markdown::Document;
+use tondo_ui::markdown::{Document, ReadingPlace};
 
 /// 往前/往后补一次读多少。
 pub(crate) const EXTEND_BUDGET: RowBudget = RowBudget {
@@ -242,6 +243,22 @@ pub(crate) enum RowsRequest {
     },
 }
 
+/// 渲染的样子看到了哪：文件改写了重新打开、换成编辑器时还停在那里。停靠栏和预览窗口可以同时画着同一份，各记各的。
+#[derive(Clone, Default)]
+pub(crate) struct ReadingPlaces {
+    docked: ReadingPlace,
+    window: ReadingPlace,
+}
+
+impl ReadingPlaces {
+    pub(crate) fn on(&self, surface: PreviewLoadSurface) -> &ReadingPlace {
+        match surface {
+            PreviewLoadSurface::RightDockedPanel => &self.docked,
+            PreviewLoadSurface::StandaloneWindow => &self.window,
+        }
+    }
+}
+
 pub struct TextPreviewDocument {
     id: u64,
     path: PathBuf,
@@ -251,6 +268,7 @@ pub struct TextPreviewDocument {
     encoding_chosen: bool,
     stamp: FileStamp,
     markdown: Option<Arc<Document>>,
+    reading_places: ReadingPlaces,
     table: Option<Arc<DelimitedTable>>,
     rendered_preview_mode: RenderedPreviewMode,
     rows: VecDeque<TextRow>,
@@ -310,6 +328,7 @@ impl TextPreviewDocument {
             encoding_chosen: opened.encoding_chosen,
             stamp: opened.stamp.clone(),
             markdown: opened.markdown.clone(),
+            reading_places: ReadingPlaces::default(),
             table: opened.table.clone(),
             // 能渲染的格式一打开就是渲染；内容太大没渲染出来的只看原文。
             rendered_preview_mode: if opened.markdown.is_some() || opened.table.is_some() {
@@ -490,6 +509,10 @@ impl TextPreviewDocument {
         self.markdown.is_some() || self.table.is_some()
     }
 
+    pub(crate) fn has_rendered_markdown(&self) -> bool {
+        self.markdown.is_some()
+    }
+
     /// 正在显示渲染的样子（不是一行行的原文）。
     pub(crate) fn shows_rendered_form(&self) -> bool {
         self.shows_rendered_markdown() || self.shows_table()
@@ -497,6 +520,15 @@ impl TextPreviewDocument {
 
     pub(crate) fn too_large_to_highlight(&self) -> bool {
         self.highlight.too_large()
+    }
+
+    pub(crate) fn reading_places(&self) -> &ReadingPlaces {
+        &self.reading_places
+    }
+
+    /// 重新打开的同一个文件：接着上一份看到的地方。
+    pub(crate) fn keep_reading_at(&mut self, places: ReadingPlaces) {
+        self.reading_places = places;
     }
 
     /// 正在显示 CSV 表格。

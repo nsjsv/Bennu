@@ -19,7 +19,7 @@ mod send_to_phone;
 mod settings;
 mod snapshot;
 #[cfg(test)]
-mod test_window;
+pub(crate) mod test_window;
 
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};

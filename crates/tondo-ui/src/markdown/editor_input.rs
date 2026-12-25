@@ -61,7 +61,9 @@ impl<S: 'static> MarkdownEditor<S> {
                 Status::Handled
             }
             Event::PressedElsewhere => {
-                cx.release_focus();
+                if !self.keeps_focus {
+                    cx.release_focus();
+                }
                 Status::Handled
             }
             Event::Key(input) if clipboard_key(input).is_some() => {

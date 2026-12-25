@@ -18,17 +18,47 @@ mod sheet;
 mod styles;
 mod view;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub use document::{
     Block, CodeLine, Document, Inline, InlineStyle, ListMarker, SourceSpan, Splice, TextKind, Unit,
 };
-pub use draft::Draft;
+pub use draft::{Draft, ParsedSource};
 pub use editor::MarkdownEditor;
 #[cfg(test)]
 pub(crate) use editor_motion::MotionProbe;
 
 pub use view::{Mark, MarkdownView, Marks};
+
+/// 一篇文章看到了哪：记着露出来的头一块，和它离滚动区的上沿多远。只读的（[`MarkdownView::place`]）和编辑器
+/// （[`MarkdownEditor::place`]）拿着同一个，换着看时停在同一处。
+#[derive(Clone, Debug, Default)]
+pub struct ReadingPlace(Rc<Cell<Option<(usize, f32)>>>);
+
+impl ReadingPlace {
+    /// 上沿露着的头一块是第几块：看着的那块只露了后半截，就是它下面那块。
+    fn block(&self) -> usize {
+        self.get()
+            .map_or(0, |(block, offset)| block + usize::from(offset < 0.0))
+    }
+
+    /// 同一处，只是露着的那一截往上长了 `distance`（上面的一条没了）：字还停在窗口里原来的地方。`distance` 按 1 倍的
+    /// 字算（文章放大到几倍就除以几）。这一份和原来那份各记各的。
+    pub fn lowered(&self, distance: f32) -> Self {
+        let place = self.get().map(|(block, offset)| (block, offset + distance));
+        Self(Rc::new(Cell::new(place)))
+    }
+
+    fn seen(&self, place: (usize, f32)) {
+        self.0.set(Some(place));
+    }
+
+    fn get(&self) -> Option<(usize, f32)> {
+        self.0.get()
+    }
+}
 
 /// 画一篇解析好的 Markdown，横着占满给的宽，竖着多长都行（放进滚动区里）。只在换了一篇（不是同一个 `Arc`）时
 /// 重新排：应用状态别的地方变了，这里什么都不做。

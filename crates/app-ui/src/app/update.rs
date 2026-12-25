@@ -36,6 +36,7 @@ impl FileBrowser {
                 Message::FolderSortsSaved(outcome) => {
                     self.accept_application_shutdown_folder_sorts_saved(outcome)
                 }
+                Message::ArticlesClosed => self.accept_application_shutdown_articles_closed(),
                 Message::ApplicationWindowClosed(window) => {
                     self.accept_application_window_closed(window)
                 }
@@ -208,6 +209,14 @@ impl FileBrowser {
             Message::StoredFolderSortsRead(read) => self.accept_stored_folder_sorts(read),
             Message::FolderSortChosen(place, choice) => self.choose_folder_sort(place, choice),
             Message::FolderSortsSaved(outcome) => self.accept_folder_sorts_saved(outcome),
+            Message::ArticlesOpened => {
+                self.articles_open = true;
+                Task::none()
+            }
+            Message::ArticlesClosed => {
+                self.articles_open = false;
+                Task::none()
+            }
             Message::DefaultSortSelected(sort) => self.select_default_sort(sort),
             Message::DesktopNotificationPublished(outcome) => {
                 self.accept_desktop_notification_published(outcome)

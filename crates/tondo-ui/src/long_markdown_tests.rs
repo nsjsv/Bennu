@@ -9,7 +9,10 @@ use tondo::{
 };
 
 use super::harness::Harness;
-use crate::markdown::{laid_blocks, markdown_editor, selected_text, Document, Draft, Mark, Marks};
+use crate::markdown::{
+    laid_blocks, markdown_editor, selected_text, Document, Draft, Mark, Marks, ParsedSource,
+    ReadingPlace,
+};
 use crate::{
     container, markdown, marked_markdown, scroll, App, Element, Tone, WindowId, MAIN_WINDOW,
 };
@@ -40,6 +43,7 @@ struct Reader {
     document: Arc<Document>,
     draft: Option<Draft>,
     found: Option<usize>,
+    place: ReadingPlace,
 }
 
 impl App for Reader {
@@ -57,13 +61,20 @@ impl App for Reader {
             tint: |palette, _| palette.selection,
         };
         let page: Element<Self> = match (&self.draft, self.found) {
-            (Some(draft), _) => markdown_editor(draft).into(),
+            (Some(draft), _) => markdown_editor(draft)
+                .place(&self.place)
+                .keep_focus()
+                .into(),
             (None, Some(current)) => {
                 marked_markdown(Arc::clone(&self.document), marks(current)).into()
             }
-            (None, None) => markdown(Arc::clone(&self.document)).into(),
+            (None, None) => markdown(Arc::clone(&self.document))
+                .place(&self.place)
+                .into(),
         };
-        container(scroll(container(page).padding(PADDING as f32)))
+        // 换成编辑器时外面的滚动区也是新的。
+        let page = scroll(container(page).padding(PADDING as f32));
+        container(crate::Element::from(page).key(self.draft.is_some()))
             .background(Tone::Card)
             .into()
     }
@@ -74,6 +85,7 @@ fn reader(source: &str) -> Harness<Reader> {
         document: Arc::new(Document::parse(source)),
         draft: None,
         found: None,
+        place: ReadingPlace::default(),
     })
 }
 
@@ -82,6 +94,7 @@ fn writer(source: &str) -> Harness<Reader> {
         document: Arc::default(),
         draft: Some(Draft::new(source)),
         found: None,
+        place: ReadingPlace::default(),
     })
 }
 
@@ -234,6 +247,34 @@ fn a_new_width_keeps_the_block_being_read_where_it_was() {
     }
 }
 
+/// 看到一半改成编辑：停在同一处，光标在露全了的头一块上，不回到开头。
+#[test]
+fn turning_a_page_into_an_editor_stays_at_the_block_being_read() {
+    /// 换成编辑器时上面少了多高的一条。
+    const LOWERED: i32 = 60;
+    let source = article(60);
+    let mut harness = reader(&source);
+    harness.wheel(200.0, 150.0, 90.0);
+    harness.settle();
+    let (first, was) = in_sight(&mut harness)[0];
+    // 用键盘换的：焦点要显出来，也不滚走。
+    press(&mut harness, Key::Other, PLAIN, Some("e"));
+    harness.change(|app| {
+        app.draft = Some(Draft::new(source).starting_at(&app.place));
+        app.place = app.place.lowered(LOWERED as f32);
+    });
+    for _ in 0..3 {
+        harness.frame();
+        assert_eq!(blocks(&mut harness)[first].1.y, was.y + LOWERED);
+    }
+    harness.settle();
+    assert_eq!(blocks(&mut harness)[first].1.y, was.y + LOWERED);
+    let whole = first + usize::from(was.y < 0);
+    let app = harness.runtime.app();
+    let state = app.draft.as_ref().expect("在编辑").state();
+    assert_eq!(state.edit.cursor(), app.document.lines(whole).start);
+}
+
 /// 换到远处的匹配：滑过去停下时它整个露着，路上露着的一起挪。
 #[test]
 fn a_far_match_comes_into_sight_whole() {
@@ -378,4 +419,30 @@ fn dragging_far_below_the_page_selects_what_is_in_sight() {
         (1..=shown + 6).contains(&selected),
         "选了 {selected} 行，露着 {shown} 块"
     );
+}
+
+/// 盘上的被别处改了，重新读进编辑器：还停在看着的那一段，撤销能回到换之前的。
+#[test]
+fn rewriting_the_article_keeps_the_place_and_can_be_undone() {
+    let source = article(60);
+    let mut harness = writer(&source);
+    harness.click(20.0, 20.0);
+    for _ in 0..12 {
+        press(&mut harness, Key::PageDown, PLAIN, None);
+    }
+    harness.settle();
+    let before = in_sight(&mut harness)[1];
+    let rewritten = format!("{source}\nAdded elsewhere.\n");
+    let draft = harness.runtime.app().draft.clone().expect("在编辑");
+    harness.change(|app| {
+        app.draft
+            .as_ref()
+            .expect("在编辑")
+            .rewrite(ParsedSource::new(rewritten.clone()))
+    });
+    harness.settle();
+    assert_eq!(in_sight(&mut harness)[1], before);
+    assert_eq!(draft.text(), rewritten);
+    press(&mut harness, Key::Other, CTRL, Some("z"));
+    assert_eq!(draft.text(), source);
 }

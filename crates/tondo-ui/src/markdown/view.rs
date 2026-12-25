@@ -9,6 +9,7 @@ use tondo::{Color, Painter, PointerButton, PointerShape, Rect, TextSystem, Trans
 
 use super::document::Document;
 use super::sheet::{Form, Piece, Shaper, Sheet, Spot, Still};
+use super::ReadingPlace;
 use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -42,6 +43,7 @@ pub struct MarkdownView {
     marks: Option<Marks>,
     /// 字、缩进、代码块的边一起放大到几倍。
     zoom: f32,
+    place: ReadingPlace,
     /// 排好的整篇和排它时的排法：变了重排。
     sheet: Option<(Form, Sheet)>,
     /// 选中的两头：不动的那头、光标那头。
@@ -64,6 +66,7 @@ impl MarkdownView {
             document,
             marks,
             zoom: 1.0,
+            place: ReadingPlace::default(),
             sheet: None,
             selection: None,
             clicks: Clicks::default(),
@@ -80,6 +83,12 @@ impl MarkdownView {
     /// 整篇放大、缩小到几倍：字和缩进一起变，照给的宽重新折行。
     pub fn zoom(mut self, zoom: f32) -> Self {
         self.zoom = zoom;
+        self
+    }
+
+    /// 一出现就停在 `place` 记着的地方，之后滚到哪记到哪。
+    pub fn place(mut self, place: &ReadingPlace) -> Self {
+        self.place = place.clone();
         self
     }
 
@@ -229,6 +238,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
         self.zoom = incoming.zoom;
         if !Arc::ptr_eq(&self.document, &incoming.document) {
             self.document = incoming.document;
+            self.place = incoming.place;
             self.sheet = None;
             self.selection = None;
             self.edges.aim(None, 0.0);
@@ -274,8 +284,10 @@ impl<S: 'static> Widget<S> for MarkdownView {
             let mut sheet = Sheet::new(form);
             let blocks = self.document.blocks().iter();
             sheet.put(0, blocks.map(|block| Piece::guess(&form, block)).collect());
-            if let Some((_, old)) = &self.sheet {
-                sheet.stay_as(old);
+            match (&self.sheet, self.place.get()) {
+                (Some((_, old)), _) => sheet.stay_as(old),
+                (None, Some(place)) => sheet.stay_at(place),
+                (None, None) => {}
             }
             self.sheet = Some((form, sheet));
         }
@@ -311,6 +323,9 @@ impl<S: 'static> Widget<S> for MarkdownView {
         let moved = sheet.unfold(sight, goal, &mut |block| {
             Piece::rendered(&mut shaper, &blocks[block])
         });
+        if let Some(place) = sheet.place() {
+            self.place.seen(place);
+        }
         if moved.is_some() && was_unseen {
             // 选中的那头这才排出来：底色直接铺到那里，不从别处滑过来。
             self.aim_edges(self.pressed);

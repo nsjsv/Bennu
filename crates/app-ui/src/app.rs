@@ -480,6 +480,8 @@ pub(crate) struct FileBrowser {
     /// 窗口图标是按哪种深浅给的。
     window_icon_appearance: AppearanceMode,
     application_shutdown_phase: ApplicationShutdownPhase,
+    /// 还开着编辑窗口：主窗口关了也先不退。
+    articles_open: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -805,6 +807,7 @@ impl FileBrowser {
             application_theme: ApplicationTheme::new(AppearanceMode::Light),
             window_icon_appearance,
             application_shutdown_phase: ApplicationShutdownPhase::Running,
+            articles_open: false,
         };
         browser.preview_engine.owner_window = Some(main_window);
         browser.refresh_current_language();

@@ -334,6 +334,10 @@ pub(crate) enum Message {
     StoredFolderSortsRead(Result<Vec<bennu_state::StoredFolderSort>, String>),
     FolderSortChosen(SortedPlace, SortChoice),
     FolderSortsSaved(Result<(), String>),
+    /// 开了一个编辑窗口。
+    ArticlesOpened,
+    /// 最后一个编辑窗口关了。
+    ArticlesClosed,
     /// 设置里的默认排序：没单独选过的文件夹都用它。
     DefaultSortSelected(ListSortPreference),
     DesktopNotificationPublished(Result<(), String>),

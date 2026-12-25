@@ -158,7 +158,7 @@ impl Opened {
 }
 
 /// 调样子用：预乘过的颜色盖在一块从蓝到橙的底上（像合成器模糊后的桌面），存成图片。
-pub(super) fn save(canvas: &Canvas, path: &std::path::Path) {
+pub(crate) fn save(canvas: &Canvas, path: &std::path::Path) {
     let (width, height) = (canvas.width(), canvas.height());
     let mut rgb = Vec::with_capacity((width * height * 3) as usize);
     for y in 0..height {
@@ -179,7 +179,7 @@ pub(super) fn save(canvas: &Canvas, path: &std::path::Path) {
 }
 
 /// 调样子时图片存到哪：`TONDO_SHOTS` 指的目录，默认 /tmp/tondo-shots。
-pub(super) fn shots_dir() -> std::path::PathBuf {
+pub(crate) fn shots_dir() -> std::path::PathBuf {
     let dir = std::env::var_os("TONDO_SHOTS")
         .map_or_else(|| std::path::PathBuf::from("/tmp/tondo-shots"), Into::into);
     std::fs::create_dir_all(&dir).expect("建得了目录");

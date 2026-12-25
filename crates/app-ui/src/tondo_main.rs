@@ -5,6 +5,7 @@
 
 mod address;
 mod archive_creation;
+mod article_window;
 mod batch_rename;
 mod bottom_bar;
 mod checksum;
@@ -68,7 +69,7 @@ use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Activation, Formats, KeyInput, PointerButton, Transfer};
 use tondo_ui::{
-    App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
+    swap, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
     WindowId, WindowState, MAIN_WINDOW,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -121,6 +122,7 @@ pub(crate) fn run(
         filter_panel: None,
         thumbnails: RefCell::default(),
         preview_window: preview_window::PreviewWindowShell::default(),
+        articles: Vec::new(),
         screen: None,
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
@@ -164,6 +166,8 @@ pub(crate) struct MainShell {
     /// 打开方式里的程序图标换成的 Tondo 的图。
     /// 空格开的预览窗口：要它改成多大、窗口管理器给的状态。
     preview_window: preview_window::PreviewWindowShell,
+    /// 开着的编辑窗口。
+    articles: Vec<article_window::Article>,
     /// 主窗口所在的屏幕（平台说过以后才有）：预览按它定窗口多大、原图解多大。
     screen: Option<tondo::Screen>,
     /// 最近一次显示的出错提示：收起时往下落的那一会儿还写着它。
@@ -185,7 +189,22 @@ pub(crate) struct MainShell {
 
 type PasteReply = Box<dyn FnOnce(&mut MainShell, Option<String>)>;
 
+/// 一个窗口里现在是什么。
+enum Shown {
+    Main,
+    Preview,
+    Article,
+}
+
 impl MainShell {
+    fn shown_in(&self, window: WindowId) -> Shown {
+        match window {
+            MAIN_WINDOW => Shown::Main,
+            _ if self.shows_article(window) => Shown::Article,
+            _ => Shown::Preview,
+        }
+    }
+
     /// 控件、后台交回来的消息都从这里进状态机。
     pub(crate) fn dispatch(&mut self, message: Message) {
         // 状态机处理消息时会直接起 tokio 的活（文本建索引、读文件这些 `spawn_blocking`），要在运行时里面。
@@ -402,9 +421,9 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
 
 impl App for MainShell {
     /// 关了窗口马上收起；还有没做完的复制、移动就在后台做完、存好设置再退出（[`App::background_work`]）。这期间
-    /// 又有人要窗口（再次启动）状态机回到开着，窗口重新出来。
+    /// 又有人要窗口（再次启动）状态机回到开着，窗口重新出来。编辑窗口不跟着主窗口关：里面可能有没存的字。
     fn windows(&self) -> Vec<Window> {
-        match self.browser.main_window_open() {
+        let mut windows = match self.browser.main_window_open() {
             true => {
                 // 导出给设置这些窗口（另一个界面线程、另一个连接）当父窗口。
                 let mut main = Window::new(MAIN_WINDOW, "Bennu")
@@ -424,7 +443,9 @@ impl App for MainShell {
                     .collect()
             }
             false => Vec::new(),
-        }
+        };
+        windows.extend(self.articles.iter().map(|article| article.window(self)));
+        windows
     }
 
     fn background_work(&self) -> bool {
@@ -432,10 +453,16 @@ impl App for MainShell {
     }
 
     fn view(&self, window: WindowId) -> Element<Self> {
-        match window {
-            preview_window::PREVIEW_WINDOW => preview_window::view(self),
-            _ => slow_ui_trace::view(|| view::main_window(self)),
+        if window == MAIN_WINDOW {
+            return slow_ui_trace::view(|| view::main_window(self));
         }
+        // 预览换成编辑器还是这个窗口：从一个淡到另一个。
+        let article = self.articles.iter().find(|open| open.window_id() == window);
+        let content = match article {
+            Some(article) => article_window::view(self, article).key("编辑"),
+            None => preview_window::view(self).key("预览"),
+        };
+        swap(content).into()
     }
 
     fn theme(&self) -> Theme {
@@ -506,8 +533,11 @@ impl App for MainShell {
 
     /// 状态机按窗口多大排分栏宽、侧栏最宽多少、一屏多少行。
     fn resized(&mut self, window: WindowId, (width, height): (u32, u32)) {
-        if window == preview_window::PREVIEW_WINDOW {
-            return self.preview_window_resized((width, height));
+        match self.shown_in(window) {
+            Shown::Main => {}
+            Shown::Preview => return self.preview_window_resized((width, height)),
+            // 大小只有框架自己排版要用。
+            Shown::Article => return,
         }
         let size = bennu_ui_types::Size::new(width as f32, height as f32);
         self.dispatch(Message::MainWindowLaidOut(size));
@@ -522,8 +552,10 @@ impl App for MainShell {
     }
 
     fn window_state(&mut self, window: WindowId, state: WindowState) {
-        if window == preview_window::PREVIEW_WINDOW {
-            return self.preview_window_state(state);
+        match self.shown_in(window) {
+            Shown::Main => {}
+            Shown::Preview => return self.preview_window_state(state),
+            Shown::Article => return self.article_window_state(window, state),
         }
         // 不拿 `window_state` 里上一份比：它开头的默认值就是「用着」，头一回报「用着、平铺着」时会漏掉。
         let was_active = std::mem::replace(&mut self.focus_reported, state.active);
@@ -538,9 +570,16 @@ impl App for MainShell {
 
     /// 关窗口就是退出：窗口已经关了，状态机照「主窗口没了」收尾，收完 [`App::windows`] 不再报它。
     fn close(&mut self, window: WindowId) -> bool {
-        if window == preview_window::PREVIEW_WINDOW {
-            self.preview_window_closed();
-            return true;
+        match self.shown_in(window) {
+            Shown::Main => {}
+            Shown::Preview => {
+                self.preview_window_closed();
+                return true;
+            }
+            Shown::Article => {
+                self.leave_article(window);
+                return true;
+            }
         }
         let main_window = self.browser.main_window_id();
         self.dispatch(Message::ApplicationWindowClosed(main_window));
@@ -549,7 +588,13 @@ impl App for MainShell {
 
     /// 控件没用掉的键按快捷键表办。Tab 不算用掉，框架拿它换焦点；只有地址栏下面列着补全时它是补上一条，终端拿着
     /// 键盘时它打进终端（shell 的补全）。
-    fn shortcut(&mut self, _window: WindowId, key: &KeyInput) -> bool {
+    fn shortcut(&mut self, window: WindowId, key: &KeyInput) -> bool {
+        match self.shown_in(window) {
+            Shown::Main => {}
+            Shown::Preview if self.edits_previewed_article(key) => return true,
+            Shown::Preview => {}
+            Shown::Article => return self.article_key(window, key),
+        }
         let Some(pressed) = keys::key_pressed(key) else {
             return false;
         };

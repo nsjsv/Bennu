@@ -10,7 +10,7 @@ use bennu_preview::preview::{
 use tondo::Parent;
 use tondo_ui::{WindowState, MAIN_WINDOW};
 
-use super::{window, PreviewWindowShell, PREVIEW_WINDOW};
+use super::{window, window_id, PreviewWindowShell};
 use crate::app::FileBrowser;
 use crate::tondo_main::{MainShell, Pictures};
 
@@ -38,6 +38,7 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         filter_panel: None,
         thumbnails: RefCell::default(),
         preview_window: PreviewWindowShell::default(),
+        articles: Vec::new(),
         screen: None,
         last_error: RefCell::default(),
         clipboard_writes: Vec::new(),
@@ -68,9 +69,9 @@ fn opened(shell: &mut MainShell) -> bennu_ui_types::window::Id {
 fn the_preview_window_is_reported_while_open_with_its_header_under_the_main_window() {
     let mut shell = shell();
     assert!(window(&shell).is_none(), "没开就不报");
-    opened(&mut shell);
+    let id = opened(&mut shell);
     let reported = window(&shell).expect("开着");
-    assert_eq!(reported.id, PREVIEW_WINDOW);
+    assert_eq!(reported.id, id.number());
     assert_eq!(reported.size, (600, 448), "内容区加上顶栏");
     assert_eq!(reported.min_size, (420, 308));
     assert_eq!(reported.parent, Some(Parent::Window(tondo_ui::MAIN_WINDOW)));
@@ -208,10 +209,9 @@ fn only_the_window_showing_a_video_is_painted_by_the_gpu() {
             StartupRenderingBackend::Vulkan,
         ));
     let painted_by = |shell: &MainShell| {
-        [
-            shell.rendering(MAIN_WINDOW),
-            shell.rendering(PREVIEW_WINDOW),
-        ]
+        let preview = window_id(&shell.browser.preview_engine);
+        [Some(MAIN_WINDOW), preview]
+            .map(|window| window.map_or(Rendering::Cpu, |window| shell.rendering(window)))
     };
     assert_eq!(
         painted_by(&shell),

@@ -46,6 +46,7 @@ use crate::tondo_find_bar::{document_find_bar, find_bar};
 use crate::tondo_media::info_card;
 use crate::tondo_page_bar::page_bar;
 use crate::tondo_sqlite::{sqlite_tables, sqlite_window};
+pub use crate::tondo_text_bar::RENDERED_SWITCH_HEIGHT;
 use crate::tondo_text_bar::{rendered_mode_switch, status_bar};
 use crate::tondo_text_viewer::match_color;
 use crate::tondo_text_viewer::text_viewer;
@@ -147,7 +148,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         PreviewState::Ready(PreviewContent::Text { path, .. }) => (
             ("text", path.clone()),
             match surface {
-                PreviewLoadSurface::RightDockedPanel => text_body(host, path),
+                PreviewLoadSurface::RightDockedPanel => text_body(host, path, surface),
                 PreviewLoadSurface::StandaloneWindow => text_window(host, path),
             },
         ),
@@ -464,7 +465,7 @@ fn text_document<'a, H: PreviewHost>(host: &'a H, path: &Path) -> Option<&'a Tex
 
 /// 预览窗口里的文本：上面切换渲染和原文，下面一条状态栏。
 fn text_window<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
-    let body = text_body(host, path);
+    let body = text_body(host, path, PreviewLoadSurface::StandaloneWindow);
     let Some(document) = text_document(host, path) else {
         return body;
     };
@@ -475,14 +476,14 @@ fn text_window<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
 }
 
 /// 文本：原文用 Tondo 的查看器，Markdown 画成排好的文章，CSV 画成表，换着看时淡过去。文档还没开好时说一声。
-fn text_body<H: PreviewHost>(host: &H, path: &Path) -> Element<H> {
+fn text_body<H: PreviewHost>(host: &H, path: &Path, surface: PreviewLoadSurface) -> Element<H> {
     let (look, body) = match text_document(host, path) {
         None => {
             let waiting = centered(caption(tr!("Text preview is not ready")));
             ("没开好", waiting)
         }
         Some(document) if document.shows_rendered_markdown() => match document.markdown_shared() {
-            Some(markdown) => ("文章", rendered_markdown(host, document, markdown)),
+            Some(markdown) => ("文章", rendered_markdown(host, document, markdown, surface)),
             None => ("名字", centered(named(host, path))),
         },
         Some(document) if document.shows_table() => match document.table() {
@@ -525,6 +526,7 @@ fn rendered_markdown<H: PreviewHost>(
     host: &H,
     document: &TextPreviewDocument,
     markdown: Arc<MarkdownDocument>,
+    surface: PreviewLoadSurface,
 ) -> Element<H> {
     let bar = find_bar(host, document);
     let bar_open = bar.is_some();
@@ -543,7 +545,10 @@ fn rendered_markdown<H: PreviewHost>(
             None => tondo_ui::markdown(markdown),
         };
         let zoom = f32::from(host.text_view().zoom_percent) / 100.0;
-        let page = Element::from(article.zoom(zoom)).keyboard_target();
+        let article = article
+            .zoom(zoom)
+            .place(document.reading_places().on(surface));
+        let page = Element::from(article).keyboard_target();
         scroll(container(page).padding(Edges::symmetric(12.0, 16.0))).into()
     };
     // 里面的滚动区按着 Ctrl 不滚，交到这里放大缩小。

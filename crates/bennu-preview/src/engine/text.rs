@@ -1,12 +1,14 @@
 //! 文本预览：把文档要的后台读取变成任务，把读回来的结果交回文档；查看器事件、文件
 //! 变化、改编码重新打开也在这里。
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::task::Task;
 use encoding_rs::Encoding;
 use futures::{future, stream, StreamExt};
+use tondo_ui::markdown::ReadingPlace;
 use tondo_ui::Subscription;
 
 use crate::preview::{PreviewContent, PreviewState};
@@ -17,6 +19,7 @@ use crate::text_document::{
     FileChange, MatchScanner, RowReader, TextJump, TextOpened, TextPreviewDocument, TextRead,
     TextReadReply, TextReadReplyKind, TextViewerEvent,
 };
+use crate::text_editing::{read_editable, EditableText};
 use crate::text_preview_loading::{reopen_text_preview, TextEncodingChoice};
 
 impl super::PreviewEngine {
@@ -248,10 +251,12 @@ impl super::PreviewEngine {
         let path = previous.path().to_path_buf();
         let mode = previous.rendered_preview_mode();
         let find = previous.carried_find();
+        let places = previous.reading_places().clone();
         match outcome {
             Ok(opened) => {
                 let mut task = self.open_text_document(path.clone(), &opened);
                 if let Some(document) = self.text_preview_document.as_mut() {
+                    document.keep_reading_at(places);
                     let mut reads = document.select_rendered_preview_mode(mode);
                     reads.extend(document.restore_find(find));
                     task = Task::batch([task, text_read_tasks(document, reads)]);
@@ -279,6 +284,37 @@ impl super::PreviewEngine {
         self.text_preview_document
             .as_ref()
             .filter(|document| document.path() == path)
+    }
+
+    /// 正在看的是能就地改的 Markdown。先拷到本机再看的（网盘上的、以管理员身份看的、压缩包里的）不能：改的是那份拷贝。
+    pub fn markdown_to_edit(&self) -> Option<MarkdownToEdit<'_>> {
+        let document = self.active_text_preview_document()?;
+        let is_the_file_itself = self.preview_shown_path.as_deref() == Some(document.path());
+        (document.has_rendered_markdown() && is_the_file_itself)
+            .then_some(MarkdownToEdit { document })
+    }
+}
+
+/// 见 [`super::PreviewEngine::markdown_to_edit`]。
+pub struct MarkdownToEdit<'a> {
+    document: &'a TextPreviewDocument,
+}
+
+impl MarkdownToEdit<'_> {
+    pub fn path(&self) -> &Path {
+        self.document.path()
+    }
+
+    /// 预览窗口里看到了哪：编辑器从这里接着。
+    pub fn place(&self) -> &ReadingPlace {
+        self.document
+            .reading_places()
+            .on(super::PreviewLoadSurface::StandaloneWindow)
+    }
+
+    /// 整篇读出来，按现在显示用的编码解。
+    pub fn read(&self) -> impl Future<Output = Result<EditableText, String>> + Send + 'static {
+        read_editable(self.document.path().to_path_buf(), self.document.decoding())
     }
 }
 

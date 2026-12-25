@@ -33,6 +33,9 @@ const BAR_INSET: f32 = 8.0;
 const ITEM_PADDING: (f32, f32) = (4.0, 8.0);
 const CHEVRON: f32 = 12.0;
 
+/// 切换渲染和原文的那一条多高：换成编辑器时它没了，字还停在原处靠它算。
+pub const RENDERED_SWITCH_HEIGHT: f32 = 52.0;
+
 /// 渲染和原文的切换；没有渲染样子的格式没有。太大没渲染的说一声为什么只有原文。
 pub(crate) fn rendered_mode_switch<H: PreviewHost>(
     document: &TextPreviewDocument,
@@ -67,9 +70,11 @@ pub(crate) fn rendered_mode_switch<H: PreviewHost>(
     };
     Some(
         container(content)
-            .padding(Edges::symmetric(8.0, BAR_INSET))
+            .padding(Edges::symmetric(0.0, BAR_INSET))
             .align_x(Align::Center)
+            .align_y(Align::Center)
             .width(fill())
+            .height(RENDERED_SWITCH_HEIGHT)
             .into(),
     )
 }

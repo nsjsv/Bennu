@@ -43,6 +43,8 @@ pub mod svg_fonts;
 pub mod tag_looks;
 pub mod task;
 pub mod text_document;
+/// 就地改一篇文本：读出整篇、存回去。
+pub mod text_editing;
 pub mod text_find_bar;
 pub mod text_preview;
 pub(crate) mod text_preview_loading;

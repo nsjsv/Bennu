@@ -122,14 +122,17 @@ impl<A: App> Pane<A> {
         self.reveal_pending |= !after.is_empty() && after != before;
     }
 
-    /// 排完版以后：焦点显出来、挪了，把它滚到看得见（刚出现的控件排过版才知道在哪）。
+    /// 排完版以后：焦点显出来、挪了，把它滚到看得见（刚出现的控件排过版才知道在哪）。打字的只要光标看得见：
+    /// 编辑器有整篇文章那么高，整个露出来就滚回开头了。
     pub(super) fn reveal_shown_focus(&mut self) {
         if !std::mem::take(&mut self.reveal_pending) {
             return;
         }
         if let Some(id) = self.shown_focus() {
             let margin = (REVEAL_MARGIN * self.scale).round() as i32;
-            self.tree.reveal(id, self.tree.bounds(id).inset(-margin));
+            let bounds = self.tree.bounds(id);
+            let area = self.tree.widget(id).text_cursor(bounds).unwrap_or(bounds);
+            self.tree.reveal(id, area.inset(-margin));
         }
     }
 

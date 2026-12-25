@@ -12,6 +12,11 @@ impl Id {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// 从 1 起。
+    pub fn number(self) -> u64 {
+        self.0
+    }
 }
 
 impl fmt::Display for Id {

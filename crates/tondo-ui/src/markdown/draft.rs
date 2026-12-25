@@ -7,6 +7,7 @@ use std::rc::Rc;
 use tondo::{TextChange, TextEdit};
 
 use super::document::{Document, Splice};
+use super::ReadingPlace;
 
 /// 一篇正在编辑的 Markdown。应用留着它（存盘时取 [`Draft::text`]），描述编辑器时交给 [`super::markdown_editor`]；
 /// 编辑器就地改它，改了以后让应用知道（[`super::MarkdownEditor::on_edit`]）。拷一份 `Draft` 是同一篇。
@@ -18,20 +19,71 @@ pub(crate) struct DraftState {
     pub(crate) document: Document,
     /// 改过几次（打字、删、撤销都算）：应用比它知道存过以后改没改。
     revision: u64,
+    /// 应用整篇换过几次（[`Draft::rewrite`]）：编辑器比它知道要从头排。
+    rewrites: u64,
+}
+
+/// 解析好的一篇原文：长的在后台解析，拿到界面线程上直接用。
+#[derive(Debug)]
+pub struct ParsedSource {
+    source: String,
+    document: Document,
+}
+
+impl ParsedSource {
+    pub fn new(source: impl Into<String>) -> Self {
+        let source = source.into();
+        let document = Document::parse(&source);
+        Self { source, document }
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
 }
 
 impl Draft {
     pub fn new(source: impl Into<String>) -> Self {
+        Self::of(ParsedSource::new(source))
+    }
+
+    pub fn of(parsed: ParsedSource) -> Self {
         let mut edit = TextEdit::default();
-        edit.set_text(source);
+        edit.set_text(parsed.source);
         edit.take_change();
         edit.place_cursor(0);
-        let document = Document::parse(edit.text());
         Self(Rc::new(RefCell::new(DraftState {
             edit,
-            document,
+            document: parsed.document,
             revision: 0,
+            rewrites: 0,
         })))
+    }
+
+    /// 光标先放在 `place` 记着的那一块的开头：接着看的地方改，不从头找。
+    pub fn starting_at(self, place: &ReadingPlace) -> Self {
+        {
+            let mut state = self.0.borrow_mut();
+            let blocks = state.document.blocks().len();
+            if let Some(last) = blocks.checked_sub(1) {
+                let at = state.document.lines(place.block().min(last)).start;
+                state.edit.place_cursor(at);
+            }
+        }
+        self
+    }
+
+    /// 换成 `parsed`（盘上的文件被别处改了，重新读的）。算一步改动，撤销回得去；光标、看着的地方尽量不动。
+    pub fn rewrite(&self, parsed: ParsedSource) {
+        let mut state = self.0.borrow_mut();
+        let (caret, len) = (state.edit.cursor(), state.edit.text().len());
+        state.edit.replace(0..len, &parsed.source);
+        state.edit.place_cursor(caret);
+        // 这一次改动不用再解析：整篇是解析好的。
+        state.edit.take_change();
+        state.document = parsed.document;
+        state.revision += 1;
+        state.rewrites += 1;
     }
 
     /// 现在的原文（存盘用）。
@@ -71,5 +123,9 @@ impl DraftState {
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub(crate) fn rewrites(&self) -> u64 {
+        self.rewrites
     }
 }

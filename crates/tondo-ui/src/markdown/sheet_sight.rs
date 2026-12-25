@@ -43,6 +43,17 @@ impl Sheet {
         self.sight.shown = old.sight.shown.clone();
     }
 
+    /// 头一回排：第 `block` 块的上沿停在离露着的那一截的上沿 `offset` 远的地方（跟着字放大的逻辑像素）。
+    pub(crate) fn stay_at(&mut self, (block, offset): (usize, f32)) {
+        self.sight.pinned = Some((block, offset * self.scale));
+    }
+
+    /// 看着的是第几块、它的上沿离露着的那一截的上沿多远（和 [`Self::stay_at`] 一样算）；一块都没有时没有。
+    pub(crate) fn place(&self) -> Option<(usize, f32)> {
+        let (block, offset) = (!self.pieces.is_empty()).then(|| self.steady(&self.sight.shown))?;
+        Some((block, offset / self.scale))
+    }
+
     /// `y` 夹进露着的那一截里：指针拖到了外面，选到露着的头一排、末一排为止。
     pub(crate) fn in_sight(&self, y: f32) -> f32 {
         y.min(self.sight.shown.end).max(self.sight.shown.start)

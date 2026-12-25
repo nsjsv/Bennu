@@ -1,5 +1,6 @@
 use crate::task::Task;
 use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
@@ -377,7 +378,7 @@ impl FileBrowser {
             return task;
         }
 
-        self.invalidate_list_directory_summary_subtree_and_ancestor_chain(&path);
+        self.invalidate_list_directory_summaries_around(&[Cow::from(&path)]);
         let mut commands = Vec::new();
         // 监听范围是所有可见窗格，重扫兜底也得覆盖它们，否则非活动窗格丢了
         // 事件就永远陈旧。

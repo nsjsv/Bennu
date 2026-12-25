@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use file_core::{CopyProgress, TransferSurvey};
 
 use super::QueuedTransferMode;
 use crate::{
-    CurrentFileProgress, FileOperationProgressUpdate, QueuedTransfer, TransferEntryChange,
-    TransferEntrySnapshot, TransferEntrySnapshotState,
+    CurrentFileProgress, FileOperationProgressUpdate, QueuedTransfer, TransferEntrySnapshot,
+    TransferEntrySnapshotState,
 };
 
 pub(super) struct TransferProgress {
@@ -32,7 +33,7 @@ struct ItemProgress {
     copied_bytes: u64,
     /// 正在写的文件：源路径 → (已写字节, 总字节)。
     in_flight: HashMap<PathBuf, (u64, u64)>,
-    target: PathBuf,
+    target: Arc<Path>,
     is_directory: bool,
     /// 这一项要不要占位行：复制的每一项都要；移动的只在真的在复制字节（跨盘）时要，
     /// 同盘改名一闪就完，出占位只会闪一下。
@@ -52,7 +53,7 @@ impl TransferProgress {
                 copied_files: 0,
                 copied_bytes: 0,
                 in_flight: HashMap::new(),
-                target: transfer.target.clone(),
+                target: Arc::from(transfer.target.as_path()),
                 is_directory: std::fs::symlink_metadata(&transfer.source)
                     .is_ok_and(|metadata| metadata.is_dir()),
                 shows_placeholder: mode == QueuedTransferMode::Copy,
@@ -71,7 +72,7 @@ impl TransferProgress {
         }
     }
 
-    /// 清点完：每项的文件数、字节数成为进度的总数。
+    /// 清点完：每项的文件数、字节数成为进度的总数。各项多大一次全报出去，按大小排的占位只重排这一回。
     pub(super) fn count(&mut self, survey: &TransferSurvey) {
         for (index, item) in self.items.iter_mut().enumerate() {
             let tally = survey.tally(index);
@@ -84,6 +85,7 @@ impl TransferProgress {
             .iter()
             .try_fold(0_u64, |total, item| total.checked_add(item.bytes?))
             .filter(|total| *total > 0);
+        self.changed.extend(0..self.items.len());
     }
 
     pub(super) fn start(&mut self, index: usize) {
@@ -149,25 +151,22 @@ impl TransferProgress {
     }
 
     /// 上次之后变过的项的占位快照，取走后清空。
-    pub(super) fn take_changes(&mut self) -> Vec<TransferEntryChange> {
+    pub(super) fn take_changes(&mut self) -> Vec<TransferEntrySnapshot> {
         std::mem::take(&mut self.changed)
             .into_iter()
             .filter(|index| self.items[*index].shows_placeholder)
             .map(|index| {
                 let item = &self.items[index];
-                TransferEntryChange {
-                    index,
-                    snapshot: TransferEntrySnapshot {
-                        target: item.target.clone(),
-                        is_directory: item.is_directory,
-                        completed_bytes: match item.state {
-                            TransferEntrySnapshotState::Queued => None,
-                            TransferEntrySnapshotState::Active => Some(item.written_bytes()),
-                            TransferEntrySnapshotState::Completed => item.bytes,
-                        },
-                        total_bytes: item.bytes,
-                        state: item.state,
+                TransferEntrySnapshot {
+                    target: Arc::clone(&item.target),
+                    is_directory: item.is_directory,
+                    completed_bytes: match item.state {
+                        TransferEntrySnapshotState::Queued => None,
+                        TransferEntrySnapshotState::Active => Some(item.written_bytes()),
+                        TransferEntrySnapshotState::Completed => item.bytes,
                     },
+                    total_bytes: item.bytes,
+                    state: item.state,
                 }
             })
             .collect()

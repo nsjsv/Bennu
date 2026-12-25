@@ -165,7 +165,7 @@ fn new_folder_and_new_file_go_into_the_current_folder() {
         .operation_queue
         .tasks()
         .iter()
-        .map(|task| task.operation.clone())
+        .map(|task| QueuedFileOperation::clone(&task.operation))
         .collect::<Vec<_>>();
     assert!(matches!(
         operations.as_slice(),

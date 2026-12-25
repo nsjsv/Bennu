@@ -45,7 +45,6 @@ pub(crate) use address_bar::{
 pub(crate) use bennu_preview::formatting::invalid_entry_name_label;
 mod browser_panes;
 mod directory_listing;
-pub(crate) use browser_panes::next_content_revision;
 pub(crate) use browser_panes::{
     empty_directory_entry_snapshot, pane_entry, BrowserPane, BrowserPaneId, BrowserPaneLayout,
     BrowserTab, BrowserViewMode, ColumnBrowserViewport, DirectoryCollectionPhase,
@@ -55,6 +54,7 @@ pub(crate) use browser_panes::{
     ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, SelectedItem,
     SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
 };
+pub(crate) use browser_panes::{next_content_revision, path_hash, run_end};
 pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
 };
@@ -306,7 +306,7 @@ pub(crate) enum Message {
     /// 复制、移动传入目标目录的条目（占位行）变了。
     FileOperationIncomingChanged {
         task_id: u64,
-        changes: Vec<file_operations::TransferEntryChange>,
+        changes: Vec<file_operations::TransferEntrySnapshot>,
     },
     FileOperationScanned {
         task_id: u64,

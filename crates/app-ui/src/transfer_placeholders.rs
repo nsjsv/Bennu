@@ -1,43 +1,30 @@
-//! 传入条目占位的派生层:占位不是独立状态,而是从操作队列按目标目录建的传入条目
-//! (`FileOperationQueue::incoming`)推导的纯函数结果。任务终结后占位自动消失,无清理逻辑、无漂移可能。
+//! 正在传进一个目录、列表里还没有的各项（占位）排在哪里。
 //!
-//! 排序语义对齐 `file_core::sort`(sort.rs 的 compare_entries):
-//! 先 directories_first,再按字段比较,平局回退名字,最后套方向。
+//! 占位不是独立状态：有哪几项、传到哪了都在操作队列里（`FileOperationQueue::incoming`），任务结束就没了。这里只记排好的
+//! 次序：一次粘贴几万个文件时，每来一批落地的就要重排列表，重排不能把几万个占位再建一遍、排一遍。次序排一次用到传完，
+//! 落地了的从里面去掉，其余的和条目成段归并。
 
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use file_core::byte_progress::active_byte_fraction;
-use file_core::{compare_names, DirectoryEntry, SortDirection, SortField};
-
-use file_operations::{FileOperationQueue, IncomingDirectory, TransferEntrySnapshotState};
-
-mod merged_items;
-pub(crate) use merged_items::{
-    merge_entries_with_placeholders, MergedChunk, MergedTransferItem, MergedTransferItems,
-    PlaceholderPlacement,
+use file_core::{compare_names, DirectoryEntry, FileKind, SortDirection, SortField};
+use file_operations::{
+    FileOperationQueue, IncomingDirectory, IncomingMember, IncomingMembers, IncomingProgress,
+    TransferEntrySnapshotState,
 };
 
-/// 目标目录正在传入的顶层条目占位。
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TransferPlaceholder {
-    /// 最终落地名(含重名序号),占位行直接显示。
-    pub(crate) name: String,
-    /// 落地后的完整路径：按它在目录条目里找同名的真实条目。
-    pub(crate) target: PathBuf,
-    pub(crate) is_directory: bool,
-    /// `Some(0..1)` 走进度环;`None` 表示未开始/字节数未知,画空环。
-    pub(crate) progress: Option<f32>,
-    /// 子树整体字节量(复制文件夹时为清单合计),Size 排序键;未知按 0。
-    pub(crate) total_bytes: Option<u64>,
-    /// 任务入队时刻,Modified 排序键(≈最新落地)。
-    pub(crate) enqueued_at: SystemTime,
-}
+use crate::model::{path_hash, run_end, DirectoryEntrySnapshot};
 
-/// 占位插入位置使用的排序配置,来自视图当前目录的实际排序
-/// (根目录为扫描选项,展开目录为各自的 directory_order_phase)。
+/// 占位插入位置使用的排序配置，来自视图当前目录的实际排序
+/// （根目录为扫描选项，展开目录为各自的 directory_order_phase）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct TransferSortOptions {
     pub(crate) field: SortField,
@@ -45,673 +32,331 @@ pub(crate) struct TransferSortOptions {
     pub(crate) directories_first: bool,
 }
 
-/// 一个目录正在传入的条目（复制入队后很快就有，移动的项在真的复制字节时才有）。
-///
-/// 排好的行流、格子只拿修订号当指纹，占位等真要重排时才派生：一万个文件传进来时，每帧派生一遍
-/// 再整份哈希，光这一项就占了界面线程一成（2026-11-28 实测）。
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct IncomingPlaceholders<'a>(Option<&'a IncomingDirectory>);
-
-impl<'a> IncomingPlaceholders<'a> {
-    pub(crate) fn of(queue: &'a FileOperationQueue, directory: &Path) -> Self {
-        Self(queue.incoming(directory))
-    }
-
-    /// 内容变了就换；没有传入的条目时为 `None`。
-    pub(crate) fn revision(self) -> Option<u64> {
-        self.0.map(IncomingDirectory::revision)
-    }
-
-    pub(crate) fn is_empty(self) -> bool {
-        self.0.is_none()
-    }
-
-    pub(crate) fn len(self) -> usize {
-        self.0.map_or(0, |incoming| incoming.entries().len())
-    }
-
-    pub(crate) fn placeholders(self) -> Vec<TransferPlaceholder> {
-        let Some(incoming) = self.0 else {
-            return Vec::new();
-        };
-        incoming
-            .entries()
-            .map(|entry| {
-                let snapshot = &entry.snapshot;
-                let progress = match snapshot.state {
-                    TransferEntrySnapshotState::Completed => Some(1.0),
-                    TransferEntrySnapshotState::Queued => None,
-                    TransferEntrySnapshotState::Active => snapshot
-                        .completed_bytes
-                        .zip(snapshot.total_bytes)
-                        .and_then(|(completed, total)| active_byte_fraction(completed, total)),
-                };
-                TransferPlaceholder {
-                    name: snapshot
-                        .target
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    target: snapshot.target.clone(),
-                    is_directory: snapshot.is_directory,
-                    progress,
-                    total_bytes: snapshot.total_bytes,
-                    enqueued_at: entry.enqueued_at,
-                }
-            })
-            .collect()
-    }
+/// 一项（条目或占位）排在哪由它的这几样定，和 `file_core::compare_entries` 同一个规矩：先看文件夹在不在前，再按字段，
+/// 一样的比名字，最后套方向。
+struct Standing<'a> {
+    is_directory: bool,
+    value: StandingValue,
+    name: &'a OsStr,
 }
 
-/// 目标为 `directory` 的传输占位。
-#[cfg(test)]
-pub(crate) fn transfer_placeholders_for_directory(
-    queue: &FileOperationQueue,
-    directory: &Path,
-) -> Vec<TransferPlaceholder> {
-    IncomingPlaceholders::of(queue, directory).placeholders()
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum StandingValue {
+    Name,
+    KindRank(u8),
+    Size(u64),
+    Time(Option<SystemTime>),
 }
 
-/// 占位相对真实条目的排序位置:Greater 表示占位应排在条目之后。
-/// 与 sort.rs 一致:directories_first 先行且不受方向反转。
-pub(crate) fn compare_placeholder_with_entry(
-    placeholder: &TransferPlaceholder,
-    entry: &DirectoryEntry,
-    sort: TransferSortOptions,
-) -> Ordering {
-    if sort.directories_first
-        && placeholder.is_directory != (entry.kind() == file_core::FileKind::Directory)
-    {
-        return if placeholder.is_directory {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        };
-    }
-
-    let field_ordering = match sort.field {
-        SortField::Name => compare_names(OsStr::new(&placeholder.name), entry.name()),
-        SortField::Size => placeholder
-            .total_bytes
-            .unwrap_or(0)
-            .cmp(&entry.metadata().len)
-            .then_with(|| compare_names(OsStr::new(&placeholder.name), entry.name())),
-        SortField::Kind => placeholder_kind_rank(placeholder.is_directory)
-            .cmp(&entry_kind_rank(entry))
-            .then_with(|| compare_names(OsStr::new(&placeholder.name), entry.name())),
-        SortField::Modified => Some(placeholder.enqueued_at)
-            .cmp(&entry.metadata().modified)
-            .then_with(|| compare_names(OsStr::new(&placeholder.name), entry.name())),
-        // 正在传进来的东西，修改和状态改变都发生在排队之后，都按排队时间算。
-        SortField::Changed => Some(placeholder.enqueued_at)
-            .cmp(&entry.changed())
-            .then_with(|| compare_names(OsStr::new(&placeholder.name), entry.name())),
-    };
-    apply_sort_direction(field_ordering, sort.direction)
-}
-
-fn compare_placeholder_with_placeholder(
-    left: &TransferPlaceholder,
-    right: &TransferPlaceholder,
-    sort: TransferSortOptions,
-) -> Ordering {
-    if sort.directories_first && left.is_directory != right.is_directory {
-        return if left.is_directory {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        };
-    }
-    let field_ordering = match sort.field {
-        SortField::Name => compare_names(OsStr::new(&left.name), OsStr::new(&right.name)),
-        SortField::Size => left
-            .total_bytes
-            .unwrap_or(0)
-            .cmp(&right.total_bytes.unwrap_or(0))
-            .then_with(|| compare_names(OsStr::new(&left.name), OsStr::new(&right.name))),
-        SortField::Kind => placeholder_kind_rank(left.is_directory)
-            .cmp(&placeholder_kind_rank(right.is_directory))
-            .then_with(|| compare_names(OsStr::new(&left.name), OsStr::new(&right.name))),
-        SortField::Modified | SortField::Changed => left
-            .enqueued_at
-            .cmp(&right.enqueued_at)
-            .then_with(|| compare_names(OsStr::new(&left.name), OsStr::new(&right.name))),
-    };
-    apply_sort_direction(field_ordering, sort.direction)
-}
-
-/// 占位在 Kind 排序下的档位:只区分目录/文件,与 sort.rs 的 kind_rank
-/// 对齐(目录 0、文件 1);符号链接落地后按扩展名图标呈现,归入文件档。
-fn placeholder_kind_rank(is_directory: bool) -> u8 {
-    if is_directory {
-        0
-    } else {
-        1
-    }
-}
-
-fn entry_kind_rank(entry: &DirectoryEntry) -> u8 {
-    match entry.kind() {
-        file_core::FileKind::Directory => 0,
-        file_core::FileKind::File => 1,
-        file_core::FileKind::Symlink => 2,
-        file_core::FileKind::Other => 3,
-    }
-}
-
-fn apply_sort_direction(ordering: Ordering, direction: SortDirection) -> Ordering {
-    match direction {
-        SortDirection::Ascending => ordering,
-        SortDirection::Descending => ordering.reverse(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortField};
-
-    use super::*;
-    use crate::model::DirectoryEntrySnapshot;
-
-    fn entry(path: &str, kind: FileKind, len: u64, modified: Option<SystemTime>) -> DirectoryEntry {
-        DirectoryEntry::new(
-            PathBuf::from(path),
-            kind,
-            EntryMetadata {
-                len,
-                modified,
-                ..EntryMetadata::default()
+impl<'a> Standing<'a> {
+    fn of_entry(entry: &'a DirectoryEntry, field: SortField) -> Self {
+        Self {
+            is_directory: entry.kind() == FileKind::Directory,
+            value: match field {
+                SortField::Name => StandingValue::Name,
+                SortField::Kind => StandingValue::KindRank(match entry.kind() {
+                    FileKind::Directory => 0,
+                    FileKind::File => 1,
+                    FileKind::Symlink => 2,
+                    FileKind::Other => 3,
+                }),
+                SortField::Size => StandingValue::Size(entry.size()),
+                SortField::Modified => StandingValue::Time(entry.modified()),
+                SortField::Changed => StandingValue::Time(entry.changed()),
             },
-            false,
-        )
-    }
-
-    fn placeholder(name: &str, is_directory: bool, progress: Option<f32>) -> TransferPlaceholder {
-        TransferPlaceholder {
-            name: name.to_owned(),
-            target: Path::new("/target").join(name),
-            is_directory,
-            progress,
-            total_bytes: Some(500),
-            enqueued_at: SystemTime::UNIX_EPOCH,
+            name: entry.name(),
         }
     }
 
-    fn name_sort(direction: SortDirection) -> TransferSortOptions {
-        TransferSortOptions {
-            field: SortField::Name,
-            direction,
-            directories_first: false,
-        }
-    }
-
-    #[test]
-    fn terminal_tasks_stop_producing_placeholders() {
-        let directory = Path::new("/target");
-        let mut queue = FileOperationQueue::new();
-        let running_id = enqueue_transfer(&mut queue, vec![transfer("/target/incoming.txt")]);
-        let canceled_id = enqueue_transfer(&mut queue, vec![transfer("/target/canceled.txt")]);
-        queue.cancel(canceled_id);
-        queue.finish(canceled_id, file_operations::FileOperationFinish::Canceled);
-        queue.finish(
-            running_id,
-            file_operations::FileOperationFinish::Failed(
-                "disk full".to_owned(),
-                file_operations::FileOperationOutcome::NoHistory,
-            ),
-        );
-
-        assert!(transfer_placeholders_for_directory(&queue, directory).is_empty());
-    }
-
-    #[test]
-    fn queued_copy_shows_placeholders_with_unknown_progress() {
-        let directory = Path::new("/target");
-        let mut queue = FileOperationQueue::new();
-        enqueue_transfer(
-            &mut queue,
-            vec![transfer("/target/b.txt"), transfer("/target/a.txt")],
-        );
-
-        let placeholders = transfer_placeholders_for_directory(&queue, directory);
-        assert_eq!(placeholders.len(), 2);
-        assert!(placeholders
-            .iter()
-            .all(|placeholder| placeholder.progress.is_none()));
-        assert_eq!(placeholders[0].name, "b.txt");
-    }
-
-    #[test]
-    fn move_task_without_transfer_progress_stays_empty() {
-        let directory = Path::new("/target");
-        let mut queue = FileOperationQueue::new();
-        enqueue_move(&mut queue, vec![transfer("/target/renamed.txt")]);
-
-        // 执行器不报的项（同盘改名）就没有占位。
-        assert!(transfer_placeholders_for_directory(&queue, directory).is_empty());
-    }
-
-    #[test]
-    fn running_snapshot_progress_maps_to_ring_fraction_and_completion() {
-        use file_operations::{
-            TransferEntryChange, TransferEntrySnapshot, TransferEntrySnapshotState,
-        };
-
-        let directory = Path::new("/target");
-        let mut queue = FileOperationQueue::new();
-        let task_id = enqueue_transfer(&mut queue, vec![transfer("/target/incoming.txt")]);
-        queue.update_incoming(
-            task_id,
-            vec![TransferEntryChange {
-                index: 0,
-                snapshot: TransferEntrySnapshot {
-                    target: PathBuf::from("/target/incoming.txt"),
-                    is_directory: false,
-                    completed_bytes: Some(250),
-                    total_bytes: Some(1_000),
-                    state: TransferEntrySnapshotState::Active,
-                },
-            }],
-        );
-
-        let placeholders = transfer_placeholders_for_directory(&queue, directory);
-        assert_eq!(placeholders.len(), 1);
-        let progress = placeholders[0]
-            .progress
-            .expect("active transfer has a fraction");
-        assert!((progress - 0.25).abs() < 0.001, "got {progress}");
-
-        // 完成态精确 1.0;排队态保持 None(空环)。
-        queue.update_incoming(
-            task_id,
-            vec![TransferEntryChange {
-                index: 0,
-                snapshot: TransferEntrySnapshot {
-                    target: PathBuf::from("/target/incoming.txt"),
-                    is_directory: false,
-                    completed_bytes: Some(1_000),
-                    total_bytes: Some(1_000),
-                    state: TransferEntrySnapshotState::Completed,
-                },
-            }],
-        );
-        let placeholders = transfer_placeholders_for_directory(&queue, directory);
-        assert_eq!(placeholders[0].progress, Some(1.0));
-    }
-
-    #[test]
-    fn placeholders_match_only_their_target_directory() {
-        let mut queue = FileOperationQueue::new();
-        enqueue_transfer(&mut queue, vec![transfer("/elsewhere/file.txt")]);
-
-        assert!(transfer_placeholders_for_directory(&queue, Path::new("/target")).is_empty());
-        assert_eq!(
-            transfer_placeholders_for_directory(&queue, Path::new("/elsewhere")).len(),
-            1
-        );
-    }
-
-    #[test]
-    fn same_name_placeholder_decorates_the_entry_without_a_duplicate_row() {
-        // 目录复制期间目标目录从创建起就与占位同名并存:同名占位必须挂到
-        // 真实行上做装饰,而不是再渲染一行独立占位(两行同名)。
-        let entries: DirectoryEntrySnapshot =
-            vec![entry("/target/incoming.bin", FileKind::File, 100, None)].into();
-        let placeholders = [placeholder("incoming.bin", false, Some(0.25))];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Ascending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        assert_eq!(merged.len(), 1);
-        match &merged[0] {
-            MergedTransferItem::Entry { transfer, .. } => {
-                let transfer = transfer
-                    .as_ref()
-                    .expect("same-name transfer decorates the entry");
-                assert_eq!(transfer.name, "incoming.bin");
-                assert_eq!(transfer.progress, Some(0.25));
-            }
-            MergedTransferItem::Placeholder(_) => {
-                panic!("placeholder must not duplicate the entry")
-            }
-        }
-    }
-
-    /// 同名查找只替占位做：每个占位挂到自己那一行（同名的以最后一个为准），别的行不带进度，
-    /// 没有同名行的占位按排序单独成行。
-    #[test]
-    fn placeholders_decorate_exactly_their_own_rows() {
-        let entries: DirectoryEntrySnapshot = vec![
-            entry("/target/a.bin", FileKind::File, 1, None),
-            entry("/target/b.bin", FileKind::File, 1, None),
-            entry("/target/c.bin", FileKind::File, 1, None),
-            entry("/target/e.bin", FileKind::File, 1, None),
-        ]
-        .into();
-        let placeholders = [
-            placeholder("b.bin", false, Some(0.1)),
-            placeholder("e.bin", false, Some(0.2)),
-            placeholder("d.bin", false, Some(0.3)),
-            placeholder("b.bin", false, Some(0.4)),
-        ];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Ascending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        let rows: Vec<(String, Option<f32>, bool)> = merged
-            .iter()
-            .map(|item| match item {
-                MergedTransferItem::Entry {
-                    entry, transfer, ..
-                } => (
-                    entry.name().to_string_lossy().into_owned(),
-                    transfer.as_ref().and_then(|transfer| transfer.progress),
-                    false,
-                ),
-                MergedTransferItem::Placeholder(placeholder) => {
-                    (placeholder.name.clone(), placeholder.progress, true)
+    /// 占位只分得出文件夹和文件；不知道多大按 0；修改、状态改变都发生在排队之后，都按排队时间算。
+    fn of_member(member: &'a IncomingMember, field: SortField) -> Self {
+        Self {
+            is_directory: member.is_directory,
+            value: match field {
+                SortField::Name => StandingValue::Name,
+                SortField::Kind => StandingValue::KindRank(u8::from(!member.is_directory)),
+                SortField::Size => StandingValue::Size(member.total_bytes.unwrap_or(0)),
+                SortField::Modified | SortField::Changed => {
+                    StandingValue::Time(Some(member.enqueued_at))
                 }
+            },
+            name: member.name(),
+        }
+    }
+
+    fn compare(&self, other: &Self, sort: TransferSortOptions) -> Ordering {
+        if sort.directories_first && self.is_directory != other.is_directory {
+            return other.is_directory.cmp(&self.is_directory);
+        }
+        let ordering =
+            (self.value.cmp(&other.value)).then_with(|| compare_names(self.name, other.name));
+        match sort.direction {
+            SortDirection::Ascending => ordering,
+            SortDirection::Descending => ordering.reverse(),
+        }
+    }
+}
+
+/// 图标上那圈进度画多满；还没开始、不知道多大时是空的一圈。
+pub(crate) fn ring_fraction(member: &IncomingMember, progress: IncomingProgress) -> f32 {
+    match progress.state {
+        TransferEntrySnapshotState::Queued => 0.0,
+        TransferEntrySnapshotState::Active => progress
+            .completed_bytes
+            .zip(member.total_bytes)
+            .and_then(|(completed, total)| active_byte_fraction(completed, total))
+            .unwrap_or(0.0),
+        TransferEntrySnapshotState::Completed => 1.0,
+    }
+}
+
+/// 一些占位按显示的先后；第几个叫它的名次。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WaitingItems {
+    members: Arc<IncomingMembers>,
+    /// 名次 → `members` 里第几项。
+    order: Rc<[u32]>,
+    /// 反过来：`members` 里第几项 → 名次，不在里面的是 [`NOT_WAITING`]。第一次按路径找时算。
+    ranks: OnceCell<Rc<[u32]>>,
+}
+
+const NOT_WAITING: u32 = u32::MAX;
+
+impl WaitingItems {
+    fn new(members: Arc<IncomingMembers>, order: Rc<[u32]>) -> Self {
+        Self {
+            members,
+            order,
+            ranks: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub(crate) fn member(&self, rank: usize) -> &IncomingMember {
+        &self.members.list()[self.order[rank] as usize]
+    }
+
+    /// 落到 `target` 的那个占位的名次。
+    pub(crate) fn rank_of(&self, target: &Path) -> Option<usize> {
+        let index = self.members.position(target)?;
+        let ranks = self.ranks.get_or_init(|| {
+            let mut ranks = vec![NOT_WAITING; self.members.list().len()];
+            for (rank, index) in self.order.iter().enumerate() {
+                ranks[*index as usize] = rank as u32;
+            }
+            ranks.into()
+        });
+        Some(ranks[index])
+            .filter(|rank| *rank != NOT_WAITING)
+            .map(|rank| rank as usize)
+    }
+
+    /// 换个先后：`ranks` 是原来的名次。
+    pub(crate) fn reordered(&self, ranks: impl Iterator<Item = u32>) -> Self {
+        let order = ranks.map(|rank| self.order[rank as usize]).collect();
+        Self::new(Arc::clone(&self.members), order)
+    }
+}
+
+/// 连着排的几个占位：都插在第 `before_entry` 个条目前面（等于条目数时在最后）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WaitingRun {
+    pub(crate) before_entry: usize,
+    /// 哪几个名次。
+    pub(crate) ranks: Range<usize>,
+}
+
+/// 占位落在一个目录的条目流里的哪里。已经有同名条目的不在里面：进度画在那个条目上。
+#[derive(Debug, Default)]
+pub(crate) struct PlaceholderPlacement {
+    pub(crate) waiting: WaitingItems,
+    /// 从前到后，名次接着排，前面的条目一段比一段多。
+    pub(crate) runs: Vec<WaitingRun>,
+}
+
+impl PlaceholderPlacement {
+    /// 两边都按 `sort` 排好了：倍增着找各自连着的一段，比较的次数只跟段数有关。同名平局条目在前。
+    fn merge(entries: &[DirectoryEntry], waiting: WaitingItems, sort: TransferSortOptions) -> Self {
+        let comes_first = |index: u32, entry: &DirectoryEntry| {
+            let member = &waiting.members.list()[index as usize];
+            let member = Standing::of_member(member, sort.field);
+            member.compare(&Standing::of_entry(entry, sort.field), sort) == Ordering::Less
+        };
+        let mut runs = Vec::new();
+        let (mut entry, mut rank) = (0, 0);
+        while let Some(&next) = waiting.order.get(rank) {
+            entry = run_end(entry..entries.len(), |at| !comes_first(next, &entries[at]));
+            let end = match entries.get(entry) {
+                Some(entry) => run_end(rank..waiting.len(), |rank| {
+                    comes_first(waiting.order[rank], entry)
+                }),
+                None => waiting.len(),
+            };
+            runs.push(WaitingRun {
+                before_entry: entry,
+                ranks: rank..end,
+            });
+            rank = end;
+        }
+        Self { waiting, runs }
+    }
+}
+
+/// 排好的行流拿它判断要不要重排：多了项、少了任务、知道了多大都会变，进度变了不变。
+pub(crate) fn incoming_version(incoming: &IncomingDirectory) -> impl std::hash::Hash {
+    (
+        incoming.epoch(),
+        incoming.members().list().len(),
+        incoming.sizes_revision(),
+    )
+}
+
+/// 各目录传进来的东西排好的次序，一个目录按几种排法看着就有几份。
+#[derive(Debug, Default)]
+pub(crate) struct IncomingOrders(RefCell<HashMap<PathBuf, Vec<IncomingOrder>>>);
+
+#[derive(Debug)]
+struct IncomingOrder {
+    sort: TransferSortOptions,
+    epoch: u64,
+    sizes_revision: u64,
+    members: Arc<IncomingMembers>,
+    /// 按路径在条目里找时用的哈希，和 `members` 一一对应。
+    hashes: Vec<u64>,
+    /// 列表里还没有的，排好。露过面的就去掉，不再回来：传完又被删掉的不该又冒出来。
+    waiting: Rc<[u32]>,
+    /// 现在画着的各份条目（版本、文件信息版本）里的位置：分栏每描述一次都来要。
+    placements: Vec<((u64, Option<u64>), Weak<PlaceholderPlacement>)>,
+}
+
+impl IncomingOrders {
+    /// 传进 `directory` 的占位落在 `entries` 的哪里。
+    pub(crate) fn placement(
+        &self,
+        directory: &Path,
+        incoming: &IncomingDirectory,
+        entries: &DirectoryEntrySnapshot,
+        entry_metadata_revision: u64,
+        sort: TransferSortOptions,
+    ) -> Rc<PlaceholderPlacement> {
+        let mut directories = self.0.borrow_mut();
+        let orders = directories.entry(directory.to_path_buf()).or_default();
+        let known = orders.iter().position(|order| order.sort == sort);
+        let index = known.unwrap_or_else(|| {
+            orders.push(IncomingOrder::new(incoming, sort));
+            orders.len() - 1
+        });
+        orders[index].placement(incoming, entries, entry_metadata_revision)
+    }
+
+    /// 任务结束了：没有东西再传进来的目录，次序不留着。
+    pub(crate) fn forget_finished(&self, queue: &FileOperationQueue) {
+        for (directory, orders) in self.0.borrow_mut().iter_mut() {
+            if queue.incoming(directory).is_none() {
+                *orders = Vec::new();
+            }
+        }
+    }
+
+    /// 看着这个目录时有没有东西传进来过：传完了那圈进度还要留着淡掉。
+    pub(crate) fn received_into(&self, directory: &Path) -> bool {
+        self.0.borrow().contains_key(directory)
+    }
+}
+
+impl IncomingOrder {
+    fn new(incoming: &IncomingDirectory, sort: TransferSortOptions) -> Self {
+        Self {
+            sort,
+            epoch: incoming.epoch(),
+            sizes_revision: incoming.sizes_revision(),
+            members: Arc::default(),
+            hashes: Vec::new(),
+            waiting: Rc::from([]),
+            placements: Vec::new(),
+        }
+    }
+
+    fn placement(
+        &mut self,
+        incoming: &IncomingDirectory,
+        entries: &DirectoryEntrySnapshot,
+        entry_metadata_revision: u64,
+    ) -> Rc<PlaceholderPlacement> {
+        self.follow(incoming);
+        let reads_metadata = self.sort.field.needs_filesystem_metadata();
+        let version = (
+            entries.revision(),
+            reads_metadata.then_some(entry_metadata_revision),
+        );
+        self.placements
+            .retain(|(_, placed)| placed.strong_count() > 0);
+        let placed = self.placements.iter().find(|(known, _)| *known == version);
+        if let Some(placed) = placed.and_then(|(_, placed)| placed.upgrade()) {
+            return placed;
+        }
+        self.drop_landed(entries);
+        let waiting = WaitingItems::new(Arc::clone(&self.members), Rc::clone(&self.waiting));
+        let placed = Rc::new(PlaceholderPlacement::merge(entries, waiting, self.sort));
+        self.placements.push((version, Rc::downgrade(&placed)));
+        placed
+    }
+
+    /// 跟上队列：新报来的排进去；报来时已经传完的不出占位，条目马上就到。
+    fn follow(&mut self, incoming: &IncomingDirectory) {
+        if self.epoch != incoming.epoch() {
+            *self = Self::new(incoming, self.sort);
+        }
+        let known = self.members.list().len();
+        let members = incoming.members().list();
+        let resized = self.sizes_revision != incoming.sizes_revision();
+        if known == members.len() && !resized {
+            return;
+        }
+        self.sizes_revision = incoming.sizes_revision();
+        self.members = Arc::clone(incoming.members());
+        self.placements.clear();
+        if known == members.len() && self.sort.field != SortField::Size {
+            return;
+        }
+        let added = members[known..].iter();
+        self.hashes
+            .extend(added.map(|member| path_hash(&member.target)));
+        let progress = incoming.progress();
+        let started = (known..members.len())
+            .filter(|index| progress[*index].state != TransferEntrySnapshotState::Completed)
+            .map(|index| index as u32);
+        let mut standings: Vec<(Standing<'_>, u32)> = (self.waiting.iter().copied())
+            .chain(started)
+            .map(|index| {
+                let member = &members[index as usize];
+                (Standing::of_member(member, self.sort.field), index)
             })
             .collect();
-        assert_eq!(
-            rows,
-            vec![
-                ("a.bin".to_owned(), None, false),
-                ("b.bin".to_owned(), Some(0.4), false),
-                ("c.bin".to_owned(), None, false),
-                ("d.bin".to_owned(), Some(0.3), true),
-                ("e.bin".to_owned(), Some(0.2), false),
-            ]
-        );
+        standings.sort_by(|(left, _), (right, _)| left.compare(right, self.sort));
+        self.waiting = standings.into_iter().map(|(_, index)| index).collect();
     }
 
-    #[test]
-    fn same_name_directory_placeholder_decorates_the_real_directory() {
-        // 目录场景(用户报告的形态):真实目录已在列表中且逐步填充。
-        let entries: DirectoryEntrySnapshot = vec![entry(
-            "/target/Hollow Knight Silksong",
-            FileKind::Directory,
-            442,
-            None,
-        )]
-        .into();
-        let placeholders = [placeholder("Hollow Knight Silksong", true, None)];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Ascending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        assert_eq!(merged.len(), 1);
-        assert!(matches!(
-            &merged[0],
-            MergedTransferItem::Entry {
-                transfer: Some(_),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn merge_inserts_placeholder_at_sorted_name_position() {
-        let entries: DirectoryEntrySnapshot = vec![
-            entry("/target/alpha.txt", FileKind::File, 1, None),
-            entry("/target/zulu.txt", FileKind::File, 1, None),
-        ]
-        .into();
-        let placeholders = [placeholder("mike.txt", false, Some(0.5))];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Ascending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        let labels = merged
-            .iter()
-            .map(|item| match item {
-                MergedTransferItem::Entry { entry, .. } => {
-                    entry.name().to_string_lossy().into_owned()
-                }
-                MergedTransferItem::Placeholder(placeholder) => placeholder.name.clone(),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(labels, ["alpha.txt", "mike.txt", "zulu.txt"]);
-    }
-
-    #[test]
-    fn merge_respects_descending_direction_and_directories_first() {
-        let entries: DirectoryEntrySnapshot = vec![
-            entry("/target/b.txt", FileKind::File, 1, None),
-            entry("/target/a.txt", FileKind::File, 1, None),
-        ]
-        .into();
-        let placeholders = [placeholder("z.txt", false, None)];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Descending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-        let labels = merged
-            .iter()
-            .map(|item| match item {
-                MergedTransferItem::Entry { entry, .. } => {
-                    entry.name().to_string_lossy().into_owned()
-                }
-                MergedTransferItem::Placeholder(placeholder) => placeholder.name.clone(),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(labels, ["z.txt", "b.txt", "a.txt"]);
-
-        // dirs_first:目录占位排在任何文件之前,与方向无关。
-        let directory_placeholders = [placeholder("z-dir", true, None)];
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &directory_placeholders,
-            TransferSortOptions {
-                directories_first: true,
-                ..name_sort(SortDirection::Descending)
-            },
-        )
-        .iter()
-        .collect::<Vec<_>>();
-        assert!(matches!(merged[0], MergedTransferItem::Placeholder(_)));
-    }
-
-    #[test]
-    fn size_sort_uses_total_bytes_and_modified_sort_defaults_to_enqueue_time() {
-        let entries: DirectoryEntrySnapshot = vec![
-            entry("/target/small.txt", FileKind::File, 100, None),
-            entry("/target/big.txt", FileKind::File, 10_000, None),
-        ]
-        .into();
-        let placeholder = placeholder("incoming.txt", false, None);
-
-        // 占位 total_bytes=500:按 Size 升序落在 small 与 big 之间。
-        let size_placeholders = [placeholder.clone()];
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &size_placeholders,
-            TransferSortOptions {
-                field: SortField::Size,
-                ..name_sort(SortDirection::Ascending)
-            },
-        )
-        .iter()
-        .collect::<Vec<_>>();
-        let labels = merged
-            .iter()
-            .map(|item| match item {
-                MergedTransferItem::Entry { entry, .. } => {
-                    entry.name().to_string_lossy().into_owned()
-                }
-                MergedTransferItem::Placeholder(placeholder) => placeholder.name.clone(),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(labels, ["small.txt", "incoming.txt", "big.txt"]);
-
-        // Modified:占位键是入队时刻(晚于条目的旧时间戳),升序排最后。
-        let modified = SystemTime::UNIX_EPOCH;
-        let old_entries: DirectoryEntrySnapshot = vec![entry(
-            "/target/old.txt",
-            FileKind::File,
-            1,
-            Some(modified - std::time::Duration::from_secs(60)),
-        )]
-        .into();
-        let modified_placeholders = [placeholder];
-        let merged = merge_entries_with_placeholders(
-            &old_entries,
-            &modified_placeholders,
-            TransferSortOptions {
-                field: SortField::Modified,
-                ..name_sort(SortDirection::Ascending)
-            },
-        )
-        .iter()
-        .collect::<Vec<_>>();
-        assert!(matches!(merged[1], MergedTransferItem::Placeholder(_)));
-    }
-
-    #[test]
-    fn merge_sorts_unordered_placeholders_from_multiple_tasks() {
-        // 占位派生自队列任务顺序,彼此无序;合并必须先排序再归并,
-        // 否则一批多文件的渲染顺序违反"按名字排在正常位置"。
-        let entries: DirectoryEntrySnapshot =
-            vec![entry("/target/zulu.txt", FileKind::File, 1, None)].into();
-        let placeholders = [
-            placeholder("mike.txt", false, None),
-            placeholder("alpha.txt", false, None),
-            placeholder("bravo.txt", false, None),
-        ];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Ascending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        let labels = merged
-            .iter()
-            .map(|item| match item {
-                MergedTransferItem::Entry { entry, .. } => {
-                    entry.name().to_string_lossy().into_owned()
-                }
-                MergedTransferItem::Placeholder(placeholder) => placeholder.name.clone(),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(labels, ["alpha.txt", "bravo.txt", "mike.txt", "zulu.txt"]);
-    }
-
-    #[test]
-    fn same_name_tie_puts_real_entry_before_placeholder() {
-        // 重名冲突策略为替换时,占位与真文件同名:同名占位装饰真实行,
-        // 不再单独成行(旧行为是两行同名并存整个复制过程)。
-        let entries: DirectoryEntrySnapshot =
-            vec![entry("/target/dup.txt", FileKind::File, 1, None)].into();
-        let placeholders = [placeholder("dup.txt", false, None)];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            name_sort(SortDirection::Ascending),
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        assert_eq!(merged.len(), 1);
-        assert!(matches!(
-            merged[0],
-            MergedTransferItem::Entry {
-                transfer: Some(_),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn kind_sort_ranks_directory_placeholder_with_directories() {
-        // Kind 排序(不开 dirs_first)下目录占位与目录条目同档,排在文件前。
-        let entries: DirectoryEntrySnapshot =
-            vec![entry("/target/file.txt", FileKind::File, 1, None)].into();
-        let placeholders = [placeholder("incoming", true, None)];
-
-        let merged = merge_entries_with_placeholders(
-            &entries,
-            &placeholders,
-            TransferSortOptions {
-                field: SortField::Kind,
-                ..name_sort(SortDirection::Ascending)
-            },
-        )
-        .iter()
-        .collect::<Vec<_>>();
-
-        assert!(matches!(merged[0], MergedTransferItem::Placeholder(_)));
-        assert!(matches!(
-            merged[1],
-            MergedTransferItem::Entry { transfer: None, .. }
-        ));
-    }
-
-    fn transfer(target: &str) -> file_operations::QueuedTransfer {
-        file_operations::QueuedTransfer::new(PathBuf::from("/source"), PathBuf::from(target))
-    }
-
-    /// 入队一个复制，并像执行器开头那样报出每一项（排队中）。
-    fn enqueue_transfer(
-        queue: &mut FileOperationQueue,
-        mut transfers: Vec<file_operations::QueuedTransfer>,
-    ) -> u64 {
-        for transfer in &mut transfers {
-            transfer.conflict_strategy = file_core::TransferConflictStrategy::Fail;
-        }
-        let queued = transfers
-            .iter()
-            .enumerate()
-            .map(|(index, transfer)| file_operations::TransferEntryChange {
-                index,
-                snapshot: file_operations::TransferEntrySnapshot {
-                    target: transfer.target.clone(),
-                    is_directory: false,
-                    completed_bytes: None,
-                    total_bytes: None,
-                    state: file_operations::TransferEntrySnapshotState::Queued,
-                },
+    fn drop_landed(&mut self, entries: &DirectoryEntrySnapshot) {
+        let members = self.members.list();
+        let still_waiting: Vec<u32> = (self.waiting.iter().copied())
+            .filter(|index| {
+                let index = *index as usize;
+                let found = entries.position_by_hash(self.hashes[index], &members[index].target);
+                found.is_none()
             })
             .collect();
-        let task_id = queue.enqueue(file_operations::QueuedFileOperation::Copy { transfers });
-        queue.update_incoming(task_id, queued);
-        task_id
-    }
-
-    fn enqueue_move(
-        queue: &mut FileOperationQueue,
-        transfers: Vec<file_operations::QueuedTransfer>,
-    ) -> u64 {
-        queue.enqueue(file_operations::QueuedFileOperation::Move { transfers })
+        if still_waiting.len() < self.waiting.len() {
+            self.waiting = still_waiting.into();
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "transfer_placeholders/tests.rs"]
+mod tests;
+#[cfg(test)]
+pub(crate) use tests::{announce_copies, waiting_among};

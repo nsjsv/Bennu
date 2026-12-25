@@ -2,16 +2,17 @@
 use std::path::PathBuf;
 
 use super::list_row_layout::ListRowLayout;
+use crate::transfer_placeholders::WaitingItems;
 
 #[test]
 fn viewport_range_covers_the_window_and_pads_the_rest() {
     let mut rows = ListRowLayout::new(0, 40.0);
-    let root = rows.add_segment(None, 0);
-    let inside = rows.add_segment(Some(PathBuf::from("/d/dir")), 1);
-    rows.push_entry(root, 0, 0.0, None); // 0..40
-    rows.push_entry(inside, 0, 0.0, None); // 40..80
-    rows.push_entry(root, 1, 0.0, None); // 80..120
-    rows.push_entry(root, 2, 0.0, None); // 120..160
+    let root = rows.add_segment(None, 0, WaitingItems::default());
+    let inside = rows.add_segment(Some(PathBuf::from("/d/dir")), 1, WaitingItems::default());
+    rows.push_entries(root, 0..1, 0.0); // 0..40
+    rows.push_entries(inside, 0..1, 0.0); // 40..80
+    rows.push_entries(root, 1..2, 0.0); // 80..120
+    rows.push_entries(root, 2..3, 0.0); // 120..160
 
     let range = rows.range_for_viewport(0.0, 50.0, 40.0, 0);
     assert_eq!((range.start, range.end), (1, 3));

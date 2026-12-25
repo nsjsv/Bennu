@@ -78,6 +78,10 @@ async fn files_drive_the_bar_and_bytes_follow_the_writes() {
     assert_eq!(items(progress.update()), (2, 3, Some((150, 160))));
 }
 
+fn targets(changes: &[TransferEntrySnapshot]) -> Vec<&Path> {
+    changes.iter().map(|change| &*change.target).collect()
+}
+
 /// 复制开头先报全部（排队中），之后只发变了的项。
 #[tokio::test]
 async fn only_changed_items_are_sent() {
@@ -94,34 +98,22 @@ async fn only_changed_items_are_sent() {
     assert_eq!(announced.len(), 3);
     assert!(announced
         .iter()
-        .all(|change| change.snapshot.state == TransferEntrySnapshotState::Queued));
+        .all(|change| change.state == TransferEntrySnapshotState::Queued));
 
     progress.start(1);
     let changes = progress.take_changes();
-    assert_eq!(
-        changes
-            .iter()
-            .map(|change| change.index)
-            .collect::<Vec<_>>(),
-        [1]
-    );
-    assert_eq!(
-        changes[0].snapshot.state,
-        TransferEntrySnapshotState::Active
-    );
+    assert_eq!(targets(&changes), [&transfers[1].target]);
+    assert_eq!(changes[0].state, TransferEntrySnapshotState::Active);
     assert!(progress.take_changes().is_empty());
 
     progress.settle(1);
     progress.settle(2);
     let changes = progress.take_changes();
     assert_eq!(
-        changes
-            .iter()
-            .map(|change| change.index)
-            .collect::<Vec<_>>(),
-        [1, 2]
+        targets(&changes),
+        [&transfers[1].target, &transfers[2].target]
     );
     assert!(changes
         .iter()
-        .all(|change| change.snapshot.state == TransferEntrySnapshotState::Completed));
+        .all(|change| change.state == TransferEntrySnapshotState::Completed));
 }

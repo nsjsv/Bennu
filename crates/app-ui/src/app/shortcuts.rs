@@ -515,7 +515,7 @@ mod tests {
 
         assert_eq!(browser.operation_queue.tasks().len(), 1);
         assert!(matches!(
-            &browser.operation_queue.tasks()[0].operation,
+            &*browser.operation_queue.tasks()[0].operation,
             QueuedFileOperation::Restore { entries } if entries == &vec![expected_restore_entry]
         ));
     }
@@ -540,7 +540,7 @@ mod tests {
 
         assert_eq!(browser.operation_queue.tasks().len(), 1);
         assert!(matches!(
-            &browser.operation_queue.tasks()[0].operation,
+            &*browser.operation_queue.tasks()[0].operation,
             QueuedFileOperation::Trash { paths } if paths == &vec![selected_path.clone()]
         ));
     }

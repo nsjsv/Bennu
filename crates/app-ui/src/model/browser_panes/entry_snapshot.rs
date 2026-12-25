@@ -1,10 +1,9 @@
 //! 一个目录的条目：共享不复制，能按路径直接找到条目。
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::fmt;
 use std::hash::BuildHasher;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicU64};
 use std::sync::{mpsc, Arc, LazyLock, OnceLock};
@@ -46,11 +45,16 @@ impl DirectoryEntrySnapshot {
 
     /// 路径对应的条目在第几项。
     pub(crate) fn position(&self, path: &Path) -> Option<usize> {
+        self.position_by_hash(path_hash(path), path)
+    }
+
+    /// 同 [`Self::position`]，`hash` 是早算好的 `path_hash(path)`：同一批路径要在每一版条目里找一遍时用。
+    pub(crate) fn position_by_hash(&self, hash: u64, path: &Path) -> Option<usize> {
         let positions = self
             .positions
             .get_or_init(|| index_positions(&self.entries));
         positions
-            .find(path_hash(path), |&position| {
+            .find(hash, |&position| {
                 self.entries[position as usize].path() == path
             })
             .map(|&position| position as usize)
@@ -84,39 +88,46 @@ impl DirectoryEntrySnapshot {
         self.directory.as_deref()
     }
 
-    /// 把一批变化合进来：`changes` 里每个路径最后是 `Some` 的放进来（同路径的旧条目先拿掉），是 `None` 的
-    /// 拿掉。新条目按 `compare` 二分找位置，整份只线性合并一次；按路径找的索引按编辑平移，不重算哈希。
+    /// 把一批变化合进来：拿掉 `gone` 这些路径，放进 `arrived`（同路径的旧条目先拿掉；各路径只有一个）。新条目先
+    /// 互相排好再和列表归并，一起落地的几万个连成几段，不逐个二分；按路径找的索引按编辑平移，不重算哈希。
     /// 列表上什么都没变（要删的本来就不在、也没有要加的）时返回 `None`，快照原样不动。
     ///
-    /// 二分要求列表按 `compare` 排好；排序还在等文件信息时列表不是最终顺序，插在哪都行，等重排。
-    pub(crate) fn apply_edit(
+    /// 归并要求列表按 `compare` 排好；排序还在等文件信息时列表不是最终顺序，插在哪都行，等重排。
+    pub(crate) fn apply_edit<'p>(
         &mut self,
-        changes: HashMap<PathBuf, Option<DirectoryEntry>>,
+        gone: impl IntoIterator<Item = &'p Path>,
+        mut arrived: Vec<DirectoryEntry>,
         compare: impl Fn(&DirectoryEntry, &DirectoryEntry) -> Ordering,
     ) -> Option<EntryEdit> {
-        let mut removed = changes
-            .keys()
-            .filter_map(|path| self.position(path))
-            .collect::<Vec<_>>();
+        let gone = gone.into_iter().filter_map(|path| self.position(path));
+        let replaced = arrived
+            .iter()
+            .filter_map(|entry| self.position(entry.path()));
+        let mut removed = gone.chain(replaced).collect::<Vec<_>>();
+        if removed.is_empty() && arrived.is_empty() {
+            return None;
+        }
         removed.sort_unstable();
-        let mut inserted = changes
-            .into_values()
-            .flatten()
+        arrived.sort_by(&compare);
+        // 要拿掉的不参加比较：它可能正因为排序的依据变了才要换位置，和左右已经不是排好的了。拿它后面第一个
+        // 留下的来比。
+        let removed_runs = runs_of(&removed);
+        let kept_from = |position: usize| {
+            let run = removed_runs.partition_point(|run| run.end <= position);
+            let run = removed_runs.get(run).filter(|run| run.start <= position);
+            run.map_or(position, |run| run.end)
+        };
+        let mut before = 0;
+        let inserted = arrived
+            .into_iter()
             .map(|entry| {
-                let before = self
-                    .entries
-                    .partition_point(|existing| compare(existing, &entry) == Ordering::Less);
+                before = run_end(before..self.entries.len(), |position| {
+                    let existing = self.entries.get(kept_from(position));
+                    existing.is_some_and(|existing| compare(existing, &entry) == Ordering::Less)
+                });
                 (before, entry)
             })
             .collect::<Vec<_>>();
-        if removed.is_empty() && inserted.is_empty() {
-            return None;
-        }
-        inserted.sort_by(|(left_before, left), (right_before, right)| {
-            left_before
-                .cmp(right_before)
-                .then_with(|| compare(left, right))
-        });
 
         let old_len = self.entries.len();
         // 独占时直接挪走条目；还有别的持有者（选中、缓存）时复制句柄。两种都按段整段搬。
@@ -206,9 +217,7 @@ impl DirectoryEntrySnapshot {
 
     /// 拿掉 `path` 这一项（不在就是 `None`）。
     pub(crate) fn remove_path(&mut self, path: &Path) -> Option<EntryEdit> {
-        self.apply_edit(HashMap::from([(path.to_path_buf(), None)]), |_, _| {
-            Ordering::Equal
-        })
+        self.apply_edit([path], Vec::new(), |_, _| Ordering::Equal)
     }
 
     /// 改名、移动完成：这份快照（`directory` 的列表）里被搬走的条目原地换成新路径，位置不变，索引换键。
@@ -297,6 +306,37 @@ impl DirectoryEntrySnapshot {
     pub(crate) fn shares_entries_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.entries, &other.entries)
     }
+}
+
+/// 从小到大的位置并成连着的几段。
+fn runs_of(positions: &[usize]) -> Vec<Range<usize>> {
+    positions
+        .chunk_by(|left, right| left + 1 == *right)
+        .map(|run| run[0]..run[0] + run.len())
+        .collect()
+}
+
+/// `range` 里从头连着满足 `holds` 的到第几个为止。倍增着找：比较的次数只跟个数的对数有关。
+pub(crate) fn run_end(range: Range<usize>, holds: impl Fn(usize) -> bool) -> usize {
+    let (mut start, mut end) = (range.start, range.end);
+    let mut step = 1;
+    while start < end {
+        let probe = (start + step).min(end) - 1;
+        if !holds(probe) {
+            end = probe;
+            break;
+        }
+        start = probe + 1;
+        step *= 2;
+    }
+    while start < end {
+        let middle = start + (end - start) / 2;
+        match holds(middle) {
+            true => start = middle + 1,
+            false => end = middle,
+        }
+    }
+    start
 }
 
 /// 只在本进程内用，种子随机即可，建索引和查找用同一个。

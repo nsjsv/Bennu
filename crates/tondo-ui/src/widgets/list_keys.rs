@@ -117,11 +117,28 @@ impl<S: 'static> List<S> {
             Some(at) => target >= at,
             None => key != Key::End,
         };
-        let choosable = |forward: bool| match forward {
-            true => (target..self.count).find(|&index| !self.is_inert(index)),
-            false => (0..=target).rev().find(|&index| !self.is_inert(index)),
-        };
-        choosable(forward).or_else(|| choosable(!forward))
+        match forward {
+            true => (self.choosable_after(target)).or_else(|| self.choosable_before(target)),
+            false => (self.choosable_before(target)).or_else(|| self.choosable_after(target)),
+        }
+    }
+
+    /// 从 `target` 起（算它自己）往后第一个能选的。只给人看的一段段跳过，正在传进来的可能有几万个。
+    fn choosable_after(&self, target: usize) -> Option<usize> {
+        let mut next = target;
+        while let Some(inert) = self.inert_run(next) {
+            next = inert.end;
+        }
+        (next < self.count).then_some(next)
+    }
+
+    /// 同 [`Self::choosable_after`]，往前找。
+    fn choosable_before(&self, target: usize) -> Option<usize> {
+        let mut next = target;
+        while let Some(inert) = self.inert_run(next) {
+            next = inert.start.checked_sub(1)?;
+        }
+        Some(next)
     }
 
     /// 从 `cursor` 按 `key` 对着第几个（不管能不能选）。还没有焦点时方向键落在第一个。上下、翻页按行走

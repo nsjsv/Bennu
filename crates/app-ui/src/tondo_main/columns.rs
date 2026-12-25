@@ -31,7 +31,6 @@ use crate::model::{
 use crate::three_column_view::{column_directories_for_pane, ColumnGeometry};
 use crate::thumbnail_cache::COLUMN_THUMBNAIL_EDGE;
 use crate::transfer_placeholder_view::ItemKey;
-use crate::transfer_placeholders::TransferPlaceholder;
 
 const ICON: f32 = 20.0;
 const NAME_GAP: f32 = 8.0;
@@ -175,16 +174,18 @@ fn entry_list(
         items.count(),
         row_height,
         move |shell: &MainShell, item| match built.get(item) {
-            PlacedItem::Entry(index, transfer) => {
-                column_row(shell, pane, &rows, index, transfer, (density, size))
-            }
+            PlacedItem::Entry(index) => column_row(shell, pane, &rows, index, (density, size)),
             PlacedItem::Placeholder(placeholder) => {
                 let icon = placeholder_icon(shell, placeholder, (ICON * density).round());
-                let name = text(placeholder.name.as_str()).size(size).tone(Tone::Muted);
+                let name = text(placeholder.name().to_string_lossy());
+                let name = name.size(size).tone(Tone::Muted);
+                let part = |part, content| entry_part(pane, &placeholder.target, part, content);
                 column_line(vec![
-                    icon,
+                    part(EntryPart::Icon, icon),
                     space(NAME_GAP, 0).into(),
-                    container(name).width(fill()).into(),
+                    container(part(EntryPart::Name, name.into()))
+                        .width(fill())
+                        .into(),
                 ])
             }
         },
@@ -252,16 +253,16 @@ fn item_order(
     let (positions, position_entries) = (Rc::clone(items), entries.clone());
     (
         move |item| match keys.get(item) {
-            PlacedItem::Entry(entry, _) => ItemKey::Entry(key_entries[entry].path().to_path_buf()),
+            PlacedItem::Entry(entry) => ItemKey::Entry(key_entries[entry].path().to_path_buf()),
             PlacedItem::Placeholder(placeholder) => {
-                ItemKey::Placeholder(placeholder.target.clone())
+                ItemKey::Entry(placeholder.target.to_path_buf())
             }
         },
         move |key: &ItemKey| match key {
-            ItemKey::Entry(path) => position_entries
-                .position(path)
-                .map(|entry| positions.item(entry)),
-            ItemKey::Placeholder(target) => positions.placeholder_item(target),
+            ItemKey::Entry(path) => match position_entries.position(path) {
+                Some(entry) => Some(positions.item(entry)),
+                None => positions.placeholder_item(path),
+            },
             // 只有列表、图标网格里原地展开的文件夹有状态行。
             ItemKey::Status(_) => None,
         },
@@ -296,7 +297,6 @@ fn column_row(
     pane: BrowserPaneId,
     entries: &DirectoryEntrySnapshot,
     index: usize,
-    transfer: Option<&TransferPlaceholder>,
     (density, size): (f32, TextSize),
 ) -> Element<MainShell> {
     let entry = &entries[index];
@@ -312,10 +312,13 @@ fn column_row(
     let side = (ICON * density).round();
     let picture = entry_icon(shell, entry, side, COLUMN_THUMBNAIL_EDGE);
     let picture = entry_marks::with_pending_badge(shell, picture, entry, side);
-    let part = |part, content| entry_part(pane, entry, part, content);
+    let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = part(EntryPart::Name, sized_name(shell, entry, tone, size));
     let mut parts = vec![
-        part(EntryPart::Icon, with_transfer(picture, transfer, side)),
+        part(
+            EntryPart::Icon,
+            with_transfer(picture, shell.browser.transfer_ring(entry.path()), side),
+        ),
         space(NAME_GAP, 0).into(),
         container(name).width(fill()).into(),
     ];

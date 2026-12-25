@@ -2,6 +2,7 @@
 //! 名字放不下时省略中间，扩展名看得到；每行带大小，够宽再带修改时间；底下一行总计，列表滚到哪都在原处。
 
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -173,11 +174,11 @@ pub(crate) fn folder_tree<H: PreviewHost>(
         dates_fit(surface, window_size),
         &mut lines,
     );
-    let notes: Vec<usize> = lines
+    let notes: Vec<Range<usize>> = lines
         .iter()
         .enumerate()
         .filter(|(_, line)| matches!(line, FolderLine::Note(..)))
-        .map(|(index, _)| index)
+        .map(|(index, _)| index..index + 1)
         .collect();
     let selected = lines.iter().position(
         |line| matches!(line, FolderLine::Entry(_, path) if Some(path.as_path()) == folder.selected()),

@@ -212,7 +212,7 @@ async fn deleting_queues_a_move_to_the_trash() {
     assert!(browser.settings_subpage.is_none());
     let task = browser.operation_queue.tasks()[0].id;
     assert!(matches!(
-        browser.operation_queue.operation(task),
+        browser.operation_queue.operation(task).map(|operation| &**operation),
         Some(QueuedFileOperation::Trash { paths }) if *paths == [folder.join("打包.toml")]
     ));
 }

@@ -496,7 +496,7 @@ mod tests {
                 task_id,
                 file_operations::FileOperationFinish::Failed(
                     full_error.clone(),
-                    file_operations::FileOperationOutcome::NoHistory
+                    &file_operations::FileOperationOutcome::NoHistory
                 ),
             ),
             Some(file_operations::FileOperationTerminalStatus::Failed)

@@ -1,6 +1,5 @@
 //! 文件区：详细列表或图标网格，看的是现在这个标签的条目。选中、排序都交给状态机，下次描述照它画。
 
-use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,6 +9,7 @@ use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
+use file_operations::IncomingMember;
 use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, layers, list, menu_item,
@@ -24,6 +24,7 @@ use super::view::room_under_rail;
 use super::{entry_marks, MainShell};
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::asks::read_failure_lines;
+use crate::app::placed_items::TransferRing;
 use crate::app::FileBrowser;
 use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_cell_text::column_text;
@@ -36,7 +37,6 @@ use crate::model::{
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 use crate::transfer_placeholder_view::{ListRowLayout, ListTransferRow};
-use crate::transfer_placeholders::TransferPlaceholder;
 use crate::visible_entries::VisibleEntryStatusRow;
 
 /// 行高、图标边长在默认密度下多大（逻辑像素），别的密度按比例。
@@ -466,15 +466,15 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
             let view = pane_shown(shell, pane);
             let kind = kinds[column];
             match items.row(view, items.item_row(item)).expect("项都在行流里") {
-                ListTransferRow::Entry {
-                    visible, transfer, ..
-                } => entry_cell(shell, pane, visible.entry, transfer, kind, icon_side),
+                ListTransferRow::Entry { visible } => {
+                    entry_cell(shell, pane, visible.entry, kind, icon_side)
+                }
                 ListTransferRow::DirectoryStatusRow { status, .. } => match kind {
                     ListColumnKind::Name => status_line(status),
                     _ => space(0, 0).into(),
                 },
                 ListTransferRow::Placeholder { placeholder, .. } => {
-                    placeholder_cell(shell, placeholder, kind, icon_side)
+                    placeholder_cell(shell, pane, placeholder, kind, icon_side)
                 }
                 ListTransferRow::GroupHeader { .. } => unreachable!("组头不是项"),
             }
@@ -565,7 +565,6 @@ fn entry_cell(
     shell: &MainShell,
     pane: BrowserPaneId,
     entry: &DirectoryEntry,
-    transfer: Option<&TransferPlaceholder>,
     kind: ListColumnKind,
     icon_side: f32,
 ) -> Element<MainShell> {
@@ -575,7 +574,7 @@ fn entry_cell(
         ListColumnKind::Name => {
             let icon = entry_icon(shell, entry, icon_side, LIST_THUMBNAIL_EDGE);
             let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
-            let icon = with_transfer(icon, transfer, icon_side);
+            let icon = with_transfer(icon, browser.transfer_ring(entry.path()), icon_side);
             let tone = match selected {
                 true => Tone::OnAccentSoft,
                 false => Tone::Text,
@@ -585,7 +584,7 @@ fn entry_cell(
                 .and_then(|view| view.location.search());
             let detail = search.and_then(|search| search.detail(entry.path()));
             let name = search_rows::name_lines(shell, detail, entry, tone, selected);
-            let part = |part, content| entry_part(pane, entry, part, content);
+            let part = |part, content| entry_part(pane, entry.path(), part, content);
             let mut parts = vec![
                 part(EntryPart::Icon, icon),
                 space(NAME_GAP, 0).into(),
@@ -605,7 +604,7 @@ fn entry_cell(
                     true => Tone::OnAccentSoft,
                     false => Tone::Muted,
                 });
-            entry_part(pane, entry, EntryPart::Column(kind as usize), value)
+            entry_part(pane, entry.path(), EntryPart::Column(kind as usize), value)
         }
     }
 }
@@ -619,21 +618,30 @@ pub(super) fn status_line(status: VisibleEntryStatusRow) -> Element<MainShell> {
     text(line).size(TextSize::Caption).tone(Tone::Muted).into()
 }
 
-/// 正在传进来、还没落地的那一项：图标上一圈进度，名字是灰的，别的格空着。
+/// 正在传进来、还没落地的那一项：图标上一圈进度，名字是灰的，别的格空着。和 [`entry_cell`] 一样分块，落地后接着
+/// 是同一个图标、同一圈进度。
 fn placeholder_cell(
     shell: &MainShell,
-    placeholder: &TransferPlaceholder,
+    pane: BrowserPaneId,
+    placeholder: &IncomingMember,
     kind: ListColumnKind,
     icon_side: f32,
 ) -> Element<MainShell> {
     match kind {
-        ListColumnKind::Name => row![
-            placeholder_icon(shell, placeholder, icon_side),
-            space(NAME_GAP, 0),
-            text(placeholder.name.as_str()).tone(Tone::Muted),
-        ]
-        .align(Align::Center)
-        .into(),
+        ListColumnKind::Name => {
+            let name = text(placeholder.name().to_string_lossy()).tone(Tone::Muted);
+            let part = |part, content| entry_part(pane, &placeholder.target, part, content);
+            row(vec![
+                part(
+                    EntryPart::Icon,
+                    placeholder_icon(shell, placeholder, icon_side),
+                ),
+                space(NAME_GAP, 0).into(),
+                part(EntryPart::Name, name.into()),
+            ])
+            .align(Align::Center)
+            .into()
+        }
         _ => space(0, 0).into(),
     }
 }
@@ -641,7 +649,7 @@ fn placeholder_cell(
 /// 正在传进来的那一项的图标，上面一圈进度。
 pub(super) fn placeholder_icon(
     shell: &MainShell,
-    placeholder: &TransferPlaceholder,
+    placeholder: &IncomingMember,
     side: f32,
 ) -> Element<MainShell> {
     let browser = &shell.browser;
@@ -652,23 +660,25 @@ pub(super) fn placeholder_icon(
     let icon = named_entry_icon(
         browser.user_config().file_icon_style,
         kind,
-        OsStr::new(&placeholder.name),
+        placeholder.name(),
     );
     let icon = shell.pictures.entry_icon(icon, browser.is_dark(), side);
-    with_transfer(icon, Some(placeholder), side)
+    let fraction = browser.placeholder_fraction(placeholder);
+    with_transfer(icon, TransferRing::Writing(fraction), side)
 }
 
-/// 正在写着的条目，图标上叠一圈传输进度；还没开始、不知道多大时是空的一圈。
+/// 正在写着的条目，图标上叠一圈传输进度，写完了淡掉。
 pub(super) fn with_transfer(
     icon: Element<MainShell>,
-    transfer: Option<&TransferPlaceholder>,
+    ring: TransferRing,
     side: f32,
 ) -> Element<MainShell> {
-    let Some(transfer) = transfer else {
-        return icon;
+    let ring = match ring {
+        TransferRing::Writing(fraction) => progress_ring(Some(f64::from(fraction))),
+        TransferRing::Done => progress_ring(Some(1.0)).done(),
+        TransferRing::Never => return icon,
     };
-    let fraction = f64::from(transfer.progress.unwrap_or(0.0));
-    layers(vec![icon, progress_ring(Some(fraction)).size(side).into()]).into()
+    layers(vec![icon, ring.size(side).into()]).into()
 }
 
 /// 列表报的各列宽配上是哪一列。

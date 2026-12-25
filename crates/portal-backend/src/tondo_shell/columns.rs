@@ -233,7 +233,7 @@ fn lane_row(
         true => Tone::Faint,
         false => Tone::Text,
     };
-    let part = |part, content| entry_part((), entry, part, content);
+    let part = |part, content| entry_part((), entry.path(), part, content);
     let name = super::editing::entry_name(shell, portal, session, entry, tone);
     let mut parts = vec![
         part(EntryPart::Icon, entry_icon(shell, session, entry, ICON)),

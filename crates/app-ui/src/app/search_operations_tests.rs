@@ -117,7 +117,7 @@ fn trash_and_permanent_delete_take_the_selected_results() {
     let expected = selected_in_result_order(&fixture);
     drop(fixture.browser.trash_selected());
     assert!(matches!(
-        &fixture.browser.operation_queue.tasks()[0].operation,
+        &*fixture.browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::Trash { paths } if *paths == expected
     ));
 

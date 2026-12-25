@@ -277,7 +277,7 @@ fn local_delete_still_uses_trash_operation() {
     assert!(browser.destructive_action_confirmation.is_none());
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(
-        &browser.operation_queue.tasks()[0].operation,
+        &*browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::Trash { paths } if paths == &vec![local_path]
     ));
 }
@@ -374,7 +374,7 @@ fn duplicate_selected_enqueues_in_place_copies_for_whole_selection() {
     };
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(
-        &browser.operation_queue.tasks()[0].operation,
+        &*browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::Duplicate { transfers, .. }
             if transfers == &vec![
                 keep_both(&report, "/workspace/report copy.pdf"),
@@ -448,7 +448,7 @@ fn new_folder_from_selection_enqueues_one_undoable_move_batch() {
 
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(
-        &browser.operation_queue.tasks()[0].operation,
+        &*browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::GatherSelectionIntoNewFolder { directory, sources }
             if directory == &workspace.path().join("New Folder")
                 && sources == &vec![report.clone()]

@@ -313,7 +313,7 @@ fn cell(
     let value = |value: String| {
         entry_part(
             (),
-            entry,
+            entry.path(),
             EntryPart::Column(column as usize),
             text(value).tone(match session.entry_selected(entry.path()) {
                 true => Tone::OnAccentSoft,
@@ -323,7 +323,7 @@ fn cell(
     };
     match column {
         ListColumn::Name => {
-            let part = |part, content| entry_part((), entry, part, content);
+            let part = |part, content| entry_part((), entry.path(), part, content);
             let tone = name_tone(session, entry);
             let name = super::editing::entry_name(shell, portal, session, entry, tone);
             let mut parts = vec![
@@ -377,7 +377,7 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 .tone(name_tone(session, entry));
             column![
                 grid_icon(shell, session, entry),
-                entry_part((), entry, EntryPart::Name, name),
+                entry_part((), entry.path(), EntryPart::Name, name),
             ]
             .gap(8.0)
             .padding(10)
@@ -400,7 +400,7 @@ fn grid_icon(
     session: &PickerSession,
     entry: &DirectoryEntry,
 ) -> Element<PortalShell> {
-    let part = |part, content| entry_part((), entry, part, content);
+    let part = |part, content| entry_part((), entry.path(), part, content);
     let icon = entry_icon(shell, session, entry, GRID_ICON);
     let icon = part(EntryPart::Icon, icon);
     let Some(dots) = shell.pictures.tag_dots(entry, shell.dark()) else {

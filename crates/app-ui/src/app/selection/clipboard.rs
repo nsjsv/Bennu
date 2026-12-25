@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::task::{ask, Task, UiTask};
@@ -429,7 +430,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         match result {
             Ok(path) => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(&path);
+                self.invalidate_list_directory_summaries_around(&[Cow::from(&path)]);
                 self.clear_transient_interaction_state();
                 self.reload_pane(self.active_pane_id())
             }

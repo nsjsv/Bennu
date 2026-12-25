@@ -2,8 +2,8 @@
 //! （日期、大小）淡入（[`tondo_ui::morph`]），所以几种看法画条目都从这里过一道，各块认得出是同一个。
 
 use std::hash::Hash;
+use std::path::Path;
 
-use file_core::DirectoryEntry;
 use tondo_ui::{morph, Element};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -18,14 +18,14 @@ pub enum EntryPart {
     Column(usize),
 }
 
-/// `area` 里 `entry` 的这一块。`area` 分开同一个窗口里可能看着同一个文件夹的几处（分屏的两个窗格），各飞各的。
+/// `area` 里 `path` 这个条目（正在传进来的按落地后的路径）的这一块。`area` 分开同一个窗口里可能看着同一个文件夹的几处（分屏的两个窗格），各飞各的。
 pub fn entry_part<S: 'static>(
     area: impl Hash,
-    entry: &DirectoryEntry,
+    path: &Path,
     part: EntryPart,
     content: impl Into<Element<S>>,
 ) -> Element<S> {
-    let part_of_entry = morph((area, entry.path(), part), content);
+    let part_of_entry = morph((area, path, part), content);
     match part {
         EntryPart::Icon => part_of_entry.into(),
         EntryPart::Name

@@ -117,9 +117,9 @@ pub struct List<S: 'static> {
     cell_width: Option<f32>,
     /// 分组（应用给的组名、每组几个）；空的是不分组。
     groups: Rc<[(String, usize)]>,
-    /// 只给人看、不能选的几项（[`List::inert`]），从小到大：应用给的，按格算的。
-    inert_items: Rc<[usize]>,
-    inert: Rc<[usize]>,
+    /// 只给人看、不能选的几段（[`List::inert`]），从小到大：应用给的，按格算的。
+    inert_items: Rc<[Range<usize>]>,
+    inert: Rc<[Range<usize>]>,
     /// 网格里就地展开着的文件夹（[`List::unfolded`]），第几格是第几个条目，各层底（[`band`]）；正拉开的那一段要露出来的
     /// 滚到哪（物理像素），这一趟里那么远的也先生成着。
     unfolded: Rc<[Unfolded]>,

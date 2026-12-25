@@ -13,7 +13,6 @@ use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
 use crate::transfer_placeholder_view::ListTransferRow;
-use crate::transfer_placeholders::TransferPlaceholder;
 
 const PADDING: f32 = 10.0;
 /// 文件夹的画占图标中间的六分之五：展开的箭头叠在画的右下角上，不是图标的。
@@ -32,17 +31,16 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
         move |shell: &MainShell, item| {
             let row = built.row(pane_shown(shell, pane), built.item_row(item));
             match row.expect("项都在行流里") {
-                ListTransferRow::Entry { visible, transfer } => {
+                ListTransferRow::Entry { visible } => {
                     let sides = (edge, icon_side);
-                    grid_cell(shell, pane, visible.entry, transfer, sides, thumbnail_edge)
+                    grid_cell(shell, pane, visible.entry, sides, thumbnail_edge)
                 }
-                ListTransferRow::Placeholder { placeholder } => {
-                    let name = text(placeholder.name.as_str()).tone(Tone::Muted);
-                    cell(
-                        placeholder_icon(shell, placeholder, icon_side),
-                        name.into(),
-                        edge,
-                    )
+                ListTransferRow::Placeholder { placeholder, .. } => {
+                    let part = |part, content| entry_part(pane, &placeholder.target, part, content);
+                    let icon = placeholder_icon(shell, placeholder, icon_side);
+                    let name = text(placeholder.name().to_string_lossy()).tone(Tone::Muted);
+                    let name = part(EntryPart::Name, name.into());
+                    cell(part(EntryPart::Icon, icon), name, edge)
                 }
                 ListTransferRow::DirectoryStatusRow { status, .. } => {
                     container(status_line(status))
@@ -73,7 +71,6 @@ fn grid_cell(
     shell: &MainShell,
     pane: BrowserPaneId,
     entry: &DirectoryEntry,
-    transfer: Option<&TransferPlaceholder>,
     (edge, icon_side): (f32, f32),
     thumbnail_edge: u32,
 ) -> Element<MainShell> {
@@ -82,7 +79,7 @@ fn grid_cell(
         true => Tone::OnAccentSoft,
         false => Tone::Text,
     };
-    let part = |part, content| entry_part(pane, entry, part, content);
+    let part = |part, content| entry_part(pane, entry.path(), part, content);
     let name = part(EntryPart::Name, name(shell, entry, tone));
     let label = match entry_marks::git_mark(shell, entry, TextSize::Body) {
         Some(mark) => row(vec![name, part(EntryPart::GitMark, mark)]).into(),
@@ -90,6 +87,7 @@ fn grid_cell(
     };
     let icon = entry_icon(shell, entry, icon_side, thumbnail_edge);
     let icon = entry_marks::with_pending_badge(shell, icon, entry, icon_side);
+    let transfer = shell.browser.transfer_ring(entry.path());
     let icon = part(EntryPart::Icon, with_transfer(icon, transfer, icon_side));
     // 标签圆点叠在图标右上角：大图的名字下面没地方放。
     let icon = match tag_dots(shell, entry) {

@@ -3,6 +3,7 @@
 //! 按在空白处清空（本来就没选也交一次），拖开就拉框（[`super::marquee`]）；右键不算选，菜单对着哪几项另外交
 //! （[`List::on_menu_target`]）。
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::{Painter, PointerButton, Rect, Transfer};
@@ -53,9 +54,9 @@ impl Gesture {
 }
 
 impl<S: 'static> List<S> {
-    /// 这几项（从小到大）只给人看，不是能挑的东西（空文件夹下面那句「没有项目」、还在传进来的文件）：
+    /// 这几段（从小到大）只给人看，不是能挑的东西（空文件夹下面那句「没有项目」、还在传进来的文件）：
     /// 不能选，方向键跳过，点上去和点空白一样，拉框、全选都不带上。
-    pub fn inert(mut self, items: impl Into<Rc<[usize]>>) -> Self {
+    pub fn inert(mut self, items: impl Into<Rc<[Range<usize>]>>) -> Self {
         self.inert_items = items.into();
         self.inert = Rc::clone(&self.inert_items);
         self
@@ -117,7 +118,13 @@ impl<S: 'static> List<S> {
     }
 
     pub(super) fn is_inert(&self, index: usize) -> bool {
-        self.inert.binary_search(&index).is_ok()
+        self.inert_run(index).is_some()
+    }
+
+    /// 第 `index` 项只给人看时它所在的那一段。
+    pub(super) fn inert_run(&self, index: usize) -> Option<&Range<usize>> {
+        let run = self.inert.partition_point(|run| run.end <= index);
+        self.inert.get(run).filter(|run| run.contains(&index))
     }
 
     /// 选择相关的指针事件；不能选的列表（没给 `on_select`）都不管。

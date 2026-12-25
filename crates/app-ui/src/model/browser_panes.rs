@@ -30,7 +30,7 @@ pub(crate) use load_requests::{
 
 mod entry_snapshot;
 pub(crate) use entry_snapshot::{
-    next_content_revision, DirectoryEntrySnapshot, EditRuns, EntryEdit,
+    next_content_revision, path_hash, run_end, DirectoryEntrySnapshot, EditRuns, EntryEdit,
 };
 mod selected_paths;
 pub(crate) use selected_paths::{

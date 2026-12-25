@@ -1,14 +1,11 @@
-//! 传输占位行:占位不进入目录数据模型,只在排行时把真实条目流与队列派生的占位合并插入。占位
-//! 没有条目路径,不可选中、不可交互,键盘导航按路径匹配时自动跳过。
+//! 传输占位行:占位不进入目录数据模型,只在排行时插进真实条目流里。占位不可选中、不可交互,键盘导航自动跳过。
 
 use std::path::Path;
 
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
-use crate::model::{
-    BrowserLocation, DirectoryEntrySnapshot, ExpandedDirectory, ListSortPreference,
-};
-use crate::transfer_placeholders::{IncomingPlaceholders, TransferSortOptions};
+use crate::model::{BrowserLocation, ExpandedDirectory, ListSortPreference};
+use crate::transfer_placeholders::TransferSortOptions;
 
 /// 根目录分组划分:目录置顶 + 文件段按组分段,列表/大图的当前目录
 /// 共用(网格侧经 icon_grid_layout 的分组入参消费)。
@@ -62,31 +59,6 @@ pub(crate) fn transfer_sort_in(
         .get(directory)
         .filter(|_| pane.current_directory() != Some(directory))
         .map_or(root, |expanded| transfer_sort_for_expanded(root, expanded))
-}
-
-fn column_directory_entries<'a>(
-    pane: BrowserPaneView<'a>,
-    directory: &Path,
-) -> Option<&'a DirectoryEntrySnapshot> {
-    if pane.current_directory() == Some(directory) {
-        Some(pane.entries)
-    } else {
-        pane.expanded_directories
-            .get(directory)
-            .map(|expanded| &expanded.entries)
-    }
-}
-
-/// 多栏合并流的格子数:视口越界自愈的内容高口径,占位计入。
-pub(crate) fn column_transfer_item_count(
-    browser: &FileBrowser,
-    pane: BrowserPaneView<'_>,
-    directory: &Path,
-) -> usize {
-    let Some(entries) = column_directory_entries(pane, directory) else {
-        return 0;
-    };
-    entries.len() + IncomingPlaceholders::of(&browser.operation_queue, directory).len()
 }
 
 #[cfg(test)]

@@ -243,7 +243,7 @@ mod tests {
             failing,
             file_operations::FileOperationFinish::Failed(
                 "no room".to_owned(),
-                file_operations::FileOperationOutcome::NoHistory,
+                &file_operations::FileOperationOutcome::NoHistory,
             ),
         );
         assert_eq!(

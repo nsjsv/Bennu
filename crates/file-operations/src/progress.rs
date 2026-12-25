@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::path::Path;
+use std::sync::Arc;
 
 use file_core::byte_progress::{active_byte_fraction, ACTIVE_PROGRESS_LIMIT};
 
@@ -197,12 +198,12 @@ pub enum FileOperationProgressUpdate {
     Indeterminate,
 }
 
-/// 单个传入条目的传输快照:占位行的单一事实源,存在队列按目标目录建的索引里(`FileOperationQueue::incoming`),
-/// 视图渲染时从队列派生,不另建占位状态。
+/// 单个传入条目的传输快照：占位行的单一事实源，队列按目标目录记着（`FileOperationQueue::incoming`）。进度消息
+/// 只带变了的项：整份快照随每条消息发一遍时，选中 1 万个文件复制一次要搬 119 万条。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferEntrySnapshot {
     /// 最终落地路径(「保留两者」的序号在动手前就定好了),`parent()` 用于匹配目标目录。
-    pub target: PathBuf,
+    pub target: Arc<Path>,
     pub is_directory: bool,
     /// `None` 表示未开始或字节数未知(排队中/数不出来),占位画空环。
     pub completed_bytes: Option<u64>,
@@ -217,10 +218,8 @@ pub enum TransferEntrySnapshotState {
     Completed,
 }
 
-/// 占位快照里变了的一项：`index` 是它在任务各项（`QueuedTransfer`）里的位置。
-/// 进度消息只带变了的项——整份快照随每条消息发一遍时，选中 1 万个文件复制一次要搬 119 万条。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransferEntryChange {
-    pub index: usize,
-    pub snapshot: TransferEntrySnapshot,
+impl TransferEntrySnapshot {
+    pub(crate) fn directory(&self) -> &Path {
+        self.target.parent().expect("落地路径都在某个目录里")
+    }
 }

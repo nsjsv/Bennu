@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use file_core::{DirectoryEntry, FileKind, SortDirection};
+use file_operations::IncomingMember;
 
 use crate::config::UiLanguage;
 use crate::model::{
@@ -19,7 +20,7 @@ use crate::model::{
     next_content_revision, size_group_bucket_index, DirectoryEntrySnapshot, EntryEdit,
     FileGroupDescriptor, FileGroupKey, FileGroupingMode,
 };
-use crate::transfer_placeholders::{PlaceholderPlacement, TransferPlaceholder};
+use crate::transfer_placeholders::{PlaceholderPlacement, WaitingItems, WaitingRun};
 
 /// 文件夹不分组，置顶。
 const DIRECTORY: u8 = u8::MAX;
@@ -171,14 +172,13 @@ impl RootGroupKeys {
     }
 
     /// 传输占位的键：大小未知归最末一组，日期按排队时间。
-    fn key_of_placeholder(&self, placeholder: &TransferPlaceholder) -> FileGroupKey {
+    fn key_of_placeholder(&self, placeholder: &IncomingMember) -> FileGroupKey {
+        let name = placeholder.name().to_str().unwrap_or("");
         match self.spec.mode {
             FileGroupingMode::NameInitial => {
-                FileGroupKey::NameInitial(name_initial_group_key(&placeholder.name))
+                FileGroupKey::NameInitial(name_initial_group_key(name))
             }
-            FileGroupingMode::Kind => {
-                FileGroupKey::Kind(kind_category_group_key(&placeholder.name))
-            }
+            FileGroupingMode::Kind => FileGroupKey::Kind(kind_category_group_key(name)),
             FileGroupingMode::Size => self.size_key(placeholder.total_bytes.unwrap_or(u64::MAX)),
             FileGroupingMode::ModifiedTime => {
                 FileGroupKey::Date(date_group_key(Some(placeholder.enqueued_at), self.now))
@@ -259,18 +259,26 @@ impl RootGroupKeys {
                 table.len() - 1
             }
         };
-        // 占位：（所属组, 插在第几个条目前, 占位）。
-        let placeholders = placement
-            .standalone()
-            .map(|(before_entry, placeholder)| {
-                let slot = if placeholder.is_directory {
-                    None
-                } else {
-                    Some(slot_for(self.key_of_placeholder(placeholder)))
+        // 各组（文件夹另放）的占位：（插在第几个条目前, 原来的名次）。
+        let mut waiting_directories = Vec::new();
+        let mut waiting_files: Vec<Vec<(usize, u32)>> = Vec::new();
+        for run in &placement.runs {
+            for rank in run.ranks.clone() {
+                let placeholder = placement.waiting.member(rank);
+                let own = match placeholder.is_directory {
+                    true => &mut waiting_directories,
+                    false => {
+                        let slot = slot_for(self.key_of_placeholder(placeholder));
+                        if waiting_files.len() <= slot {
+                            waiting_files.resize_with(slot + 1, Vec::new);
+                        }
+                        &mut waiting_files[slot]
+                    }
                 };
-                (slot, before_entry, placeholder.clone())
-            })
-            .collect::<Vec<_>>();
+                own.push((run.before_entry, rank as u32));
+            }
+        }
+        waiting_files.resize_with(table.len(), Vec::new);
         let mut group_order = (0..table.len()).collect::<Vec<_>>();
         group_order.sort_by_key(|slot| table[*slot].rank());
         if direction == SortDirection::Descending {
@@ -311,37 +319,46 @@ impl RootGroupKeys {
             positions[index] = position as u32;
         }
 
-        let section_of = |members: Range<usize>, key: Option<FileGroupKey>, slot: Option<usize>| {
-            let mut own = placeholders
-                .iter()
-                .filter(|(placeholder_slot, _, _)| *placeholder_slot == slot)
-                .map(|(_, before_entry, placeholder)| {
-                    let before = order[members.clone()]
-                        .partition_point(|index| (*index as usize) < *before_entry);
-                    (before, placeholder.clone())
-                })
-                .collect::<Vec<_>>();
-            own.sort_by_key(|(before, _)| *before);
-            GroupedSection {
-                descriptor: key.map(|key| key.descriptor(language)),
-                members,
-                placeholders: own,
-            }
-        };
-        let mut sections = vec![section_of(0..directories, None, None)];
-        sections.extend(group_order.iter().map(|slot| {
-            section_of(
-                starts[*slot]..starts[*slot] + counts[*slot],
-                Some(table[*slot]),
-                Some(*slot),
-            )
-        }));
+        let mut ranks = Vec::with_capacity(placement.waiting.len());
+        let mut section_of =
+            |members: Range<usize>, key: Option<FileGroupKey>, waiting: Vec<(usize, u32)>| {
+                let mut runs: Vec<WaitingRun> = Vec::new();
+                for run in waiting.chunk_by(|(left, _), (right, _)| left == right) {
+                    let before = run[0].0;
+                    let own = &order[members.clone()];
+                    let position =
+                        members.start + own.partition_point(|index| (*index as usize) < before);
+                    let start = ranks.len();
+                    ranks.extend(run.iter().map(|(_, rank)| *rank));
+                    match runs.last_mut() {
+                        Some(last) if last.before_entry == position => last.ranks.end = ranks.len(),
+                        _ => runs.push(WaitingRun {
+                            before_entry: position,
+                            ranks: start..ranks.len(),
+                        }),
+                    }
+                }
+                GroupedSection {
+                    descriptor: key.map(|key| key.descriptor(language)),
+                    members,
+                    waiting: runs,
+                }
+            };
+        let mut sections = vec![section_of(0..directories, None, waiting_directories)];
+        for slot in group_order {
+            sections.push(section_of(
+                starts[slot]..starts[slot] + counts[slot],
+                Some(table[slot]),
+                std::mem::take(&mut waiting_files[slot]),
+            ));
+        }
         sections.retain(|section| {
             section.descriptor.is_none()
                 || !section.members.is_empty()
-                || !section.placeholders.is_empty()
+                || !section.waiting.is_empty()
         });
         GroupedRoot {
+            waiting: placement.waiting.reordered(ranks.into_iter()),
             order: order.into(),
             positions: positions.into(),
             sections,
@@ -354,6 +371,8 @@ impl RootGroupKeys {
 pub(crate) struct GroupedRoot {
     pub(crate) order: Rc<[u32]>,
     pub(crate) positions: Rc<[u32]>,
+    /// 占位也按组排过了。
+    pub(crate) waiting: WaitingItems,
     /// 第一段是置顶的文件夹（没有组头），之后每组一段。
     pub(crate) sections: Vec<GroupedSection>,
 }
@@ -364,11 +383,8 @@ pub(crate) struct GroupedSection {
     pub(crate) descriptor: Option<FileGroupDescriptor>,
     /// 这段的条目在 `order` 里的范围。
     pub(crate) members: Range<usize>,
-    /// （插在段里第几个条目前, 占位），按位置排好。
-    pub(crate) placeholders: Vec<(usize, TransferPlaceholder)>,
-}
-
-impl GroupedSection {
+    /// 这段的占位插在 `order` 里哪几个位置前。
+    pub(crate) waiting: Vec<WaitingRun>,
 }
 
 /// 标签根层列表的分组键，和正在后台算的那份依据。

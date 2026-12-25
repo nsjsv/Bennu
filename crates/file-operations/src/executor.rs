@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use file_core::{
@@ -47,7 +48,7 @@ pub async fn run_file_operation(
         controls,
     } = task;
     let output = &events;
-    let result = match operation {
+    let result = match Arc::unwrap_or_clone(operation) {
         QueuedFileOperation::Rename { path, new_name } => {
             return run_queued_rename(path, new_name, controls, task_id, output).await;
         }

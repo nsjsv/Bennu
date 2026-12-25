@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,75 @@ use crate::model::{
 };
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::QueuedFileOperation;
+
+/// 这个操作动了哪些路径。
+fn changed_paths(operation: &QueuedFileOperation) -> Vec<Cow<'_, Path>> {
+    fn borrowed<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<Cow<'a, Path>> {
+        paths.into_iter().map(Cow::from).collect()
+    }
+    match operation {
+        QueuedFileOperation::Rename { path, .. } => borrowed([path]),
+        QueuedFileOperation::BatchRename { items } => borrowed(items.iter().map(|item| &item.from)),
+        QueuedFileOperation::CreateDirectory { .. }
+        | QueuedFileOperation::CreateEmptyFile { .. } => operation
+            .created_path()
+            .into_iter()
+            .map(Cow::Owned)
+            .collect(),
+        QueuedFileOperation::CreateDirectories {
+            parent,
+            gather_sources,
+            ..
+        } => borrowed([parent].into_iter().chain(gather_sources)),
+        QueuedFileOperation::Trash { paths } | QueuedFileOperation::DeletePermanently { paths } => {
+            borrowed(paths)
+        }
+        QueuedFileOperation::Restore { entries } => {
+            borrowed(entries.iter().map(|entry| &entry.original_path))
+        }
+        QueuedFileOperation::Copy { transfers, .. }
+        | QueuedFileOperation::Duplicate { transfers, .. } => {
+            borrowed(transfers.iter().map(|transfer| &transfer.target))
+        }
+        // 以管理员身份看着的不数项数，没有要失效的。
+        QueuedFileOperation::AdministratorChange(_) => Vec::new(),
+        QueuedFileOperation::Move { transfers, .. }
+        | QueuedFileOperation::AdministratorTransfer { transfers, .. } => {
+            let sources = transfers.iter().map(|transfer| &transfer.source);
+            borrowed(sources.chain(transfers.iter().map(|transfer| &transfer.target)))
+        }
+        QueuedFileOperation::CreateArchive { request } => vec![Cow::Owned(request.first_file())],
+        QueuedFileOperation::ExtractArchive { request } => borrowed([&request.landing_directory]),
+        QueuedFileOperation::ExtractArchiveMembers { destination, .. } => borrowed([destination]),
+        // 只读：哪个文件夹的内容都没变。
+        QueuedFileOperation::CheckArchive { .. } => Vec::new(),
+        QueuedFileOperation::Convert { requests } => {
+            borrowed(requests.iter().map(|request| &request.source))
+        }
+        // 命令改了什么不知道，按它在哪个文件夹里执行算。
+        QueuedFileOperation::RunCommands { invocations } => {
+            borrowed((invocations.iter()).map(|invocation| &invocation.working_directory))
+        }
+        QueuedFileOperation::GatherSelectionIntoNewFolder { directory, sources } => {
+            borrowed([directory].into_iter().chain(sources))
+        }
+        // 其余新建目录（另几个叶子、中间段）撤销时一并删除。
+        QueuedFileOperation::UngatherNewFolder {
+            directory,
+            restore_targets,
+            created_directories,
+        } => {
+            let created = [directory].into_iter().chain(created_directories);
+            borrowed(created.chain(restore_targets))
+        }
+        QueuedFileOperation::CreateSymbolicLinks { links } => {
+            borrowed(links.iter().map(|link| &link.link_path))
+        }
+        QueuedFileOperation::DeleteTrashEntries { .. } | QueuedFileOperation::EmptyTrash => {
+            Vec::new()
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct RenderedListDirectory {
@@ -60,10 +130,9 @@ impl FileBrowser {
             let Some(entry) = entries.find(folder).cloned() else {
                 continue;
             };
-            let Some(edit) = entries.apply_edit(
-                HashMap::from([(folder.to_path_buf(), Some(entry))]),
-                |left, right| order.compare(left, right),
-            ) else {
+            let Some(edit) =
+                entries.apply_edit([], vec![entry], |left, right| order.compare(left, right))
+            else {
                 continue;
             };
             tab.root_groups.follow_edit(entries, &edit);
@@ -182,14 +251,17 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn invalidate_list_directory_summary_subtree_and_ancestor_chain(
-        &mut self,
-        path: &Path,
-    ) {
-        self.list_directory_summary_cache
-            .invalidate_path_subtree(path);
-        if let Some(parent) = path.parent() {
-            self.invalidate_list_directory_summary_chain(parent);
+    /// 作废这些路径自己、它们下面的和一层层上级的。
+    pub(super) fn invalidate_list_directory_summaries_around(&mut self, paths: &[Cow<'_, Path>]) {
+        for path in paths {
+            self.list_directory_summary_cache
+                .invalidate_path_subtree(path);
+        }
+        // 一批里的多半在同一个文件夹，上级只走一趟。
+        for siblings in paths.chunk_by(|left, right| left.parent() == right.parent()) {
+            if let Some(parent) = siblings[0].parent() {
+                self.invalidate_list_directory_summary_chain(parent);
+            }
         }
     }
 
@@ -221,126 +293,7 @@ impl FileBrowser {
         &mut self,
         operation: &QueuedFileOperation,
     ) {
-        match operation {
-            QueuedFileOperation::Rename { path, .. } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(path);
-            }
-            QueuedFileOperation::BatchRename { items } => {
-                for item in items {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(&item.from);
-                }
-            }
-            QueuedFileOperation::CreateDirectory { .. }
-            | QueuedFileOperation::CreateEmptyFile { .. } => {
-                if let Some(path) = operation.created_path() {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(&path);
-                }
-            }
-            QueuedFileOperation::CreateDirectories {
-                parent,
-                gather_sources,
-                ..
-            } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(parent);
-                for source in gather_sources {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(source);
-                }
-            }
-            QueuedFileOperation::Trash { paths }
-            | QueuedFileOperation::DeletePermanently { paths } => {
-                for path in paths {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(path);
-                }
-            }
-            QueuedFileOperation::Restore { entries } => {
-                for entry in entries {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &entry.original_path,
-                    );
-                }
-            }
-            QueuedFileOperation::Copy { transfers, .. }
-            | QueuedFileOperation::Duplicate { transfers, .. } => {
-                for transfer in transfers {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &transfer.target,
-                    );
-                }
-            }
-            // 以管理员身份看着的不数项数，没有要失效的。
-            QueuedFileOperation::AdministratorChange(_) => {}
-            QueuedFileOperation::Move { transfers, .. }
-            | QueuedFileOperation::AdministratorTransfer { transfers, .. } => {
-                for transfer in transfers {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &transfer.source,
-                    );
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &transfer.target,
-                    );
-                }
-            }
-            QueuedFileOperation::CreateArchive { request } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                    &request.first_file(),
-                );
-            }
-            QueuedFileOperation::ExtractArchive { request } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                    &request.landing_directory,
-                );
-            }
-            QueuedFileOperation::ExtractArchiveMembers { destination, .. } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(destination);
-            }
-            // 只读：哪个文件夹的内容都没变。
-            QueuedFileOperation::CheckArchive { .. } => {}
-            QueuedFileOperation::Convert { requests } => {
-                for request in requests {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &request.source,
-                    );
-                }
-            }
-            // 命令改了什么不知道，按它在哪个文件夹里执行算。
-            QueuedFileOperation::RunCommands { invocations } => {
-                for invocation in invocations {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &invocation.working_directory,
-                    );
-                }
-            }
-            QueuedFileOperation::GatherSelectionIntoNewFolder { directory, sources } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(directory);
-                for source in sources {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(source);
-                }
-            }
-            QueuedFileOperation::UngatherNewFolder {
-                directory,
-                restore_targets,
-                created_directories,
-            } => {
-                self.invalidate_list_directory_summary_subtree_and_ancestor_chain(directory);
-                // 其余新建目录（另几个叶子、中间段）撤销时一并删除。
-                for created in created_directories {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(created);
-                }
-                for restore_target in restore_targets {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        restore_target,
-                    );
-                }
-            }
-            QueuedFileOperation::CreateSymbolicLinks { links } => {
-                for link in links {
-                    self.invalidate_list_directory_summary_subtree_and_ancestor_chain(
-                        &link.link_path,
-                    );
-                }
-            }
-            QueuedFileOperation::DeleteTrashEntries { .. } | QueuedFileOperation::EmptyTrash => {}
-        }
+        self.invalidate_list_directory_summaries_around(&changed_paths(operation));
     }
 
     pub(crate) fn list_directory_size_text(

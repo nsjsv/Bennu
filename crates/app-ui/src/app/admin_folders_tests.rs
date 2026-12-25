@@ -320,7 +320,7 @@ fn merging_into_an_administrator_folder_is_left_to_the_transfer() {
         .operation_queue
         .tasks()
         .last()
-        .map(|task| &task.operation)
+        .map(|task| &*task.operation)
     else {
         panic!("queued as an administrator transfer");
     };
@@ -345,7 +345,7 @@ fn last_queued(browser: &FileBrowser) -> Option<&QueuedFileOperation> {
         .operation_queue
         .tasks()
         .last()
-        .map(|task| &task.operation)
+        .map(|task| &*task.operation)
 }
 
 #[test]

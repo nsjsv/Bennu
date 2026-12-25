@@ -2,8 +2,8 @@
 //! （什么时候重排见 `list_rows`）。
 //!
 //! 连着的、等高的、同一目录段里下标相连的条目行记成一段，不逐行记：10 万项的目录没有占位、没有展开
-//! 时只有一段，重排（切视图、读完目录、目录里有变化）和条目数无关。占位、展开状态、组头、行高不同的
-//! 行（搜索结果的摘要）单独成段。行号、纵坐标、条目到行都在段上二分，再在段内算出来。
+//! 时只有一段，重排（切视图、读完目录、目录里有变化）和条目数无关。连着的占位也是一段。展开状态、组头、行高
+//! 不同的行（搜索结果的摘要）单独成段。行号、纵坐标、条目到行都在段上二分，再在段内算出来。
 
 use std::cell::{OnceCell, RefCell};
 use std::ops::Range;
@@ -11,12 +11,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use file_core::DirectoryEntry;
+use file_operations::IncomingMember;
 use tondo_ui::Unfolded;
 
 use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
 use crate::model::{DirectoryEntrySnapshot, FileGroupRailEntry};
-use crate::transfer_placeholders::TransferPlaceholder;
+use crate::transfer_placeholders::WaitingItems;
 use crate::visible_entries::{VisibleEntry, VisibleEntryStatusRow};
 use bennu_theme::virtual_range::VirtualRange;
 
@@ -34,26 +35,22 @@ pub(crate) use items::{ItemKey, ItemKeys};
 pub(crate) enum ListTransferRow<'a> {
     Entry {
         visible: VisibleEntry<'a>,
-        /// 同名传输占位改为装饰挂在真实行上(图标叠加进度环),不再单独成行。
-        transfer: Option<&'a TransferPlaceholder>,
     },
     DirectoryStatusRow {
         status: VisibleEntryStatusRow,
         depth: usize,
     },
     Placeholder {
-        placeholder: &'a TransferPlaceholder,
+        placeholder: &'a IncomingMember,
+        depth: usize,
     },
     /// 根目录分组标题行:仅分组开启时插入文件段之前,标题是构造时本地化的成品文案。
     GroupHeader {},
 }
 
-/// 不是条目的一行：占位和组头放旁表。
+/// 单独成段的一行：组头放旁表。
 #[derive(Debug, Clone, Copy)]
 enum ListRowSlot {
-    Placeholder {
-        placeholder: u32,
-    },
     DirectoryStatus {
         status: VisibleEntryStatusRow,
         depth: u32,
@@ -72,6 +69,13 @@ enum PieceRows {
         count: u32,
         row_height: f32,
     },
+    /// 正在传进一个目录段、还没落地的占位：名次从 `first_rank` 起连着的 `count` 个。
+    Waiting {
+        segment: u32,
+        first_rank: u32,
+        count: u32,
+        row_height: f32,
+    },
     /// 单独一行。
     Single { slot: ListRowSlot, height: f32 },
 }
@@ -87,14 +91,16 @@ struct ListRowPiece {
 impl ListRowPiece {
     fn len(&self) -> u32 {
         match self.rows {
-            PieceRows::Entries { count, .. } => count,
+            PieceRows::Entries { count, .. } | PieceRows::Waiting { count, .. } => count,
             PieceRows::Single { .. } => 1,
         }
     }
 
     fn row_height(&self) -> f32 {
         match self.rows {
-            PieceRows::Entries { row_height, .. } => row_height,
+            PieceRows::Entries { row_height, .. } | PieceRows::Waiting { row_height, .. } => {
+                row_height
+            }
             PieceRows::Single { height, .. } => height,
         }
     }
@@ -119,6 +125,10 @@ struct ListRowSegment {
     pieces_by_index: Vec<(u32, u32)>,
     /// 分组的根层：条目按分好组的顺序（第几位是哪个下标）和反过来（下标在第几位）。没分组时没有。
     order: Option<(Rc<[u32]>, Rc<[u32]>)>,
+    /// 正在传进来、还没落地的占位，按显示的先后。
+    waiting: WaitingItems,
+    /// （起始名次, 行段）按名次排好：找占位在哪一行。
+    pieces_by_rank: Vec<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -139,9 +149,6 @@ pub(crate) struct ListRowLayout {
     /// 操作顺序走的那一串。
     selectable_pieces: Vec<(u32, u32)>,
     selectable_count: usize,
-    placeholder_rows: Vec<TransferPlaceholder>,
-    /// （行号, 占位）按行号排好：挂在真实行上的同名传输占位。
-    decorations: Vec<(usize, TransferPlaceholder)>,
     headers: Vec<ListGroupHeader>,
     rail: Vec<FileGroupRailEntry>,
     /// 上次换成项的选中（选中的版本号、哪几项）：[`Self::selected_items`]。
@@ -149,7 +156,7 @@ pub(crate) struct ListRowLayout {
     /// 展开着、下面排着东西的文件夹（项和它里面的几项，连更深的），按项的先后。
     unfolded: Vec<Unfolded>,
     /// [`Self::inert_items`]，第一次要时算。
-    inert_items: OnceCell<Rc<[usize]>>,
+    inert_items: OnceCell<Rc<[Range<usize>]>>,
 }
 
 impl ListRowLayout {
@@ -161,8 +168,6 @@ impl ListRowLayout {
             segments: Vec::new(),
             selectable_pieces: Vec::new(),
             selectable_count: 0,
-            placeholder_rows: Vec::new(),
-            decorations: Vec::new(),
             headers: Vec::new(),
             rail: Vec::new(),
             selected_items: RefCell::new(None),
@@ -179,46 +184,33 @@ impl ListRowLayout {
         self.row_height
     }
 
-    pub(super) fn add_segment(&mut self, directory: Option<PathBuf>, depth: usize) -> u32 {
+    pub(super) fn add_segment(
+        &mut self,
+        directory: Option<PathBuf>,
+        depth: usize,
+        waiting: WaitingItems,
+    ) -> u32 {
         self.segments.push(ListRowSegment {
             directory,
             depth,
             pieces_by_index: Vec::new(),
             order: None,
+            waiting,
+            pieces_by_rank: Vec::new(),
         });
         (self.segments.len() - 1) as u32
     }
 
     /// 分组的根层：条目行按 `order` 里的位置放（`push_entries` 给的是位置）。
-    pub(super) fn add_grouped_root_segment(
-        &mut self,
-        order: Rc<[u32]>,
-        positions: Rc<[u32]>,
-    ) -> u32 {
-        let segment = self.add_segment(None, 0);
+    pub(super) fn order_segment(&mut self, segment: u32, order: Rc<[u32]>, positions: Rc<[u32]>) {
         self.segments[segment as usize].order = Some((order, positions));
-        segment
     }
 
     pub(super) fn segment_depth(&self, segment: u32) -> usize {
         self.segments[segment as usize].depth
     }
 
-    /// 一个条目行，有摘要的高出 `snippet_height`。
-    pub(super) fn push_entry(
-        &mut self,
-        segment: u32,
-        index: usize,
-        snippet_height: f32,
-        transfer: Option<TransferPlaceholder>,
-    ) {
-        if let Some(transfer) = transfer {
-            self.decorations.push((self.len(), transfer));
-        }
-        self.push_entries(segment, index..index + 1, snippet_height);
-    }
-
-    /// 一串下标相连、没有摘要的条目行（`indices` 可以是空的；分组的根层是 `order` 里的位置）。
+    /// 一串下标相连的条目行（`indices` 可以是空的；分组的根层是 `order` 里的位置），有摘要的高出 `snippet_height`。
     pub(super) fn push_entries(
         &mut self,
         segment: u32,
@@ -265,12 +257,17 @@ impl ListRowLayout {
         });
     }
 
-    pub(super) fn push_placeholder(&mut self, placeholder: TransferPlaceholder) {
-        self.placeholder_rows.push(placeholder);
-        let placeholder = (self.placeholder_rows.len() - 1) as u32;
-        self.push_piece(PieceRows::Single {
-            slot: ListRowSlot::Placeholder { placeholder },
-            height: self.row_height,
+    /// 目录段里连着的几个占位（名次）。
+    pub(super) fn push_waiting(&mut self, segment: u32, ranks: Range<usize>) {
+        let piece = self.pieces.len() as u32;
+        self.segments[segment as usize]
+            .pieces_by_rank
+            .push((ranks.start as u32, piece));
+        self.push_piece(PieceRows::Waiting {
+            segment,
+            first_rank: ranks.start as u32,
+            count: ranks.len() as u32,
+            row_height: self.row_height,
         });
     }
 
@@ -396,17 +393,21 @@ impl ListRowLayout {
                         entry,
                         depth: segment.depth,
                     },
-                    transfer: self
-                        .decorations
-                        .binary_search_by_key(&row, |(decorated, _)| *decorated)
-                        .ok()
-                        .map(|found| &self.decorations[found].1),
+                }
+            }
+            PieceRows::Waiting {
+                segment,
+                first_rank,
+                ..
+            } => {
+                let segment = &self.segments[segment as usize];
+                let rank = first_rank as usize + row - piece.first_row as usize;
+                ListTransferRow::Placeholder {
+                    placeholder: segment.waiting.member(rank),
+                    depth: segment.depth,
                 }
             }
             PieceRows::Single { slot, height: _ } => match slot {
-                ListRowSlot::Placeholder { placeholder } => ListTransferRow::Placeholder {
-                    placeholder: &self.placeholder_rows[placeholder as usize],
-                },
                 ListRowSlot::DirectoryStatus { status, depth } => {
                     ListTransferRow::DirectoryStatusRow {
                         status,
@@ -620,6 +621,15 @@ impl ListRowLayout {
         let piece = &self.pieces[piece as usize];
         let offset = index - first_index;
         (offset < piece.len()).then(|| (piece.first_row + offset) as usize)
+    }
+
+    /// 落到 `target` 的占位在这一段里的行。
+    fn row_of_waiting(&self, segment: &ListRowSegment, target: &Path) -> Option<usize> {
+        let rank = segment.waiting.rank_of(target)? as u32;
+        let pieces = &segment.pieces_by_rank;
+        let found = pieces.partition_point(|(first_rank, _)| *first_rank <= rank);
+        let (first_rank, piece) = pieces[found - 1];
+        Some((self.pieces[piece as usize].first_row + rank - first_rank) as usize)
     }
 
     /// 能选的条目有几个。

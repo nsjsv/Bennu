@@ -367,7 +367,7 @@ async fn keep_both_names_are_settled_before_items_run_side_by_side() {
             FileOperationEvent::IncomingChanged { changes, .. } => Some(
                 changes
                     .iter()
-                    .map(|change| change.snapshot.target.clone())
+                    .map(|change| change.target.to_path_buf())
                     .collect::<Vec<_>>(),
             ),
             _ => None,

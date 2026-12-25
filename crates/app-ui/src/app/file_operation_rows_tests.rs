@@ -125,7 +125,7 @@ fn retrying_a_partly_failed_copy_copies_only_what_was_left() {
         ..transfer(name)
     };
     assert_eq!(
-        tasks[0].operation,
+        *tasks[0].operation,
         QueuedFileOperation::Copy {
             transfers: vec![merge("b"), merge("c")],
         }

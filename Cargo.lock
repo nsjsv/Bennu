@@ -1695,6 +1695,7 @@ dependencies = [
  "bennu-subprocess",
  "desktop-linux",
  "file-core",
+ "hashbrown 0.16.1",
  "libc",
  "serde_json",
  "tempfile",

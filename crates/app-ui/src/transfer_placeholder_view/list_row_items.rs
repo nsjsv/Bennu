@@ -49,7 +49,7 @@ impl ListRowLayout {
         groups
     }
 
-    /// 第 `item` 项在树里第几层、能不能展开。传入中的占位跟着它要落进的那个文件夹。
+    /// 第 `item` 项在树里第几层、能不能展开。
     pub(crate) fn item_branch(&self, pane: BrowserPaneView<'_>, item: usize) -> Branch {
         let row = self.item_row(item);
         match self.row(pane, row).expect("项都在行流里") {
@@ -69,21 +69,11 @@ impl ListRowLayout {
                     fold,
                 }
             }
-            super::ListTransferRow::DirectoryStatusRow { depth, .. } => Branch {
+            super::ListTransferRow::DirectoryStatusRow { depth, .. }
+            | super::ListTransferRow::Placeholder { depth, .. } => Branch {
                 depth,
                 fold: Fold::Leaf,
             },
-            super::ListTransferRow::Placeholder { placeholder, .. } => {
-                let depth = self
-                    .segments
-                    .iter()
-                    .find(|segment| segment.directory.as_deref() == placeholder.target.parent())
-                    .map_or(0, |segment| segment.depth);
-                Branch {
-                    depth,
-                    fold: Fold::Leaf,
-                }
-            }
             super::ListTransferRow::GroupHeader { .. } => {
                 unreachable!("组头不是项")
             }
@@ -182,14 +172,15 @@ impl ListRowLayout {
         }
     }
 
-    /// 不是条目的项（展开的文件夹下面那句状态、传入中的占位），从小到大：列表不让选，焦点跳过。
-    pub(crate) fn inert_items(&self) -> Rc<[usize]> {
+    /// 不是条目的项（展开的文件夹下面那句状态、传入中的占位）在哪几段，从小到大：列表不让选，焦点跳过。
+    pub(crate) fn inert_items(&self) -> Rc<[Range<usize>]> {
         let inert = self.inert_items.get_or_init(|| {
             self.pieces
                 .iter()
                 .filter(|piece| match piece.rows {
-                    PieceRows::Single {
-                        slot: ListRowSlot::Placeholder { .. } | ListRowSlot::DirectoryStatus { .. },
+                    PieceRows::Waiting { .. }
+                    | PieceRows::Single {
+                        slot: ListRowSlot::DirectoryStatus { .. },
                         ..
                     } => true,
                     PieceRows::Single {
@@ -198,7 +189,10 @@ impl ListRowLayout {
                     }
                     | PieceRows::Entries { .. } => false,
                 })
-                .map(|piece| self.row_item(piece.first_row as usize))
+                .map(|piece| {
+                    let first = self.row_item(piece.first_row as usize);
+                    first..first + piece.len() as usize
+                })
                 .collect()
         });
         Rc::clone(inert)
@@ -232,8 +226,9 @@ impl ListRowLayout {
                         slot: ListRowSlot::GroupHeader { .. },
                         ..
                     } => continue,
-                    PieceRows::Single {
-                        slot: ListRowSlot::Placeholder { .. } | ListRowSlot::DirectoryStatus { .. },
+                    PieceRows::Waiting { .. }
+                    | PieceRows::Single {
+                        slot: ListRowSlot::DirectoryStatus { .. },
                         ..
                     } => unreachable!("列表不让选不是条目的项"),
                 };
@@ -314,12 +309,11 @@ fn push_run(ranges: &mut Vec<Range<usize>>, run: Range<usize>) {
     }
 }
 
-/// 列表里一项是谁：换了顺序、展开收起时列表按它认出原来那一行（`tondo_ui::List::order`）。展开文件夹的状态行
-/// 按那个文件夹认。
+/// 列表里一项是谁：换了顺序、展开收起时列表按它认出原来那一行（`tondo_ui::List::order`）。正在传进来的按落地后的
+/// 路径认，落地了还是原来那一行。展开文件夹的状态行按那个文件夹认。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ItemKey {
     Entry(PathBuf),
-    Placeholder(PathBuf),
     Status(PathBuf),
 }
 
@@ -350,20 +344,24 @@ impl ItemKeys {
         if let Some((segment, index)) = layout.entry_slot_number(row) {
             return ItemKey::Entry(self.listings[segment][index].path().to_path_buf());
         }
-        match layout.piece_of(row).expect("项都在行流里").rows {
-            PieceRows::Single {
-                slot: ListRowSlot::Placeholder { placeholder },
+        let piece = layout.piece_of(row).expect("项都在行流里");
+        match piece.rows {
+            PieceRows::Waiting {
+                segment,
+                first_rank,
                 ..
-            } => ItemKey::Placeholder(layout.placeholder_rows[placeholder as usize].target.clone()),
+            } => {
+                let rank = first_rank as usize + row - piece.first_row as usize;
+                let placeholder = layout.segments[segment as usize].waiting.member(rank);
+                ItemKey::Entry(placeholder.target.to_path_buf())
+            }
             // 状态行紧跟在它那个文件夹的条目行后面。
             PieceRows::Single {
                 slot: ListRowSlot::DirectoryStatus { .. },
                 ..
             } => match self.key(item - 1) {
                 ItemKey::Entry(directory) => ItemKey::Status(directory),
-                ItemKey::Placeholder(_) | ItemKey::Status(_) => {
-                    unreachable!("状态行前面是它那个文件夹")
-                }
+                ItemKey::Status(_) => unreachable!("状态行前面是它那个文件夹"),
             },
             PieceRows::Single {
                 slot: ListRowSlot::GroupHeader { .. },
@@ -377,17 +375,6 @@ impl ItemKeys {
         let layout = &self.layout;
         match key {
             ItemKey::Entry(path) => self.entry_item(path),
-            ItemKey::Placeholder(target) => layout
-                .pieces
-                .iter()
-                .find(|piece| match piece.rows {
-                    PieceRows::Single {
-                        slot: ListRowSlot::Placeholder { placeholder },
-                        ..
-                    } => layout.placeholder_rows[placeholder as usize].target == *target,
-                    PieceRows::Single { .. } | PieceRows::Entries { .. } => false,
-                })
-                .map(|piece| layout.row_item(piece.first_row as usize)),
             ItemKey::Status(directory) => self
                 .entry_item(directory)
                 .map(|item| item + 1)
@@ -401,7 +388,10 @@ impl ItemKeys {
             .segments
             .iter()
             .zip(&self.listings)
-            .filter_map(|(segment, entries)| layout.row_in_listing(segment, entries, path))
+            .filter_map(|(segment, entries)| {
+                let listed = layout.row_in_listing(segment, entries, path);
+                listed.or_else(|| layout.row_of_waiting(segment, path))
+            })
             .min()
             .map(|row| layout.row_item(row))
     }

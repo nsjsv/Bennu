@@ -14,24 +14,37 @@ const PADDING: f32 = 10.0;
 
 struct Copying {
     fraction: Option<f64>,
+    done: bool,
 }
 
 impl App for Copying {
     fn view(&self, _window: WindowId) -> Element<Self> {
+        let ring = progress_ring(self.fraction).size(SIZE);
+        let ring = match self.done {
+            true => ring.done(),
+            false => ring,
+        };
         // 下面垫一大段，滚下去圆环就滚出去了。
-        scroll(column![progress_ring(self.fraction).size(SIZE), space(0, 2000)].padding(PADDING))
-            .into()
+        scroll(column![ring, space(0, 2000)].padding(PADDING)).into()
     }
 
-    /// 任何键：进度换成一半。
+    /// 任何键：先是进度换成一半，再按一次走满、完事。
     fn shortcut(&mut self, _window: WindowId, _key: &KeyInput) -> bool {
-        self.fraction = Some(0.5);
+        self.done = self.fraction == Some(0.5);
+        self.fraction = Some(match self.done {
+            true => 1.0,
+            false => 0.5,
+        });
         true
     }
 }
 
 fn copying(fraction: Option<f64>) -> Harness<Copying> {
-    Harness::new(Copying { fraction }, WIDTH, HEIGHT)
+    let copying = Copying {
+        fraction,
+        done: false,
+    };
+    Harness::new(copying, WIDTH, HEIGHT)
 }
 
 /// 圆环上正右方、正左方那一点的像素（线宽中间）。
@@ -49,17 +62,37 @@ fn a_ring_glides_to_new_progress_and_rests() {
     harness.settle();
     let (empty_right, empty_left) = sides(&harness);
     assert_eq!(empty_right, empty_left, "还没走：两边都是底下那圈");
-    harness.send(tondo::InputEvent::Key(KeyInput {
-        key: tondo::Key::Other,
-        text: Some("x".into()),
-        modifiers: tondo::Modifiers::default(),
-    }));
+    press_a_key(&mut harness);
     harness.frames(2);
     assert!(harness.wants_frame(), "滑过去要几帧");
     harness.settle();
     let (right, left) = sides(&harness);
     assert_ne!(right, empty_right, "走到一半：右边这半圈画上了");
     assert_eq!(left, empty_left, "左边还没到");
+}
+
+fn press_a_key(harness: &mut Harness<Copying>) {
+    harness.send(tondo::InputEvent::Key(KeyInput {
+        key: tondo::Key::Other,
+        text: Some("x".into()),
+        modifiers: tondo::Modifiers::default(),
+    }));
+}
+
+/// 走满了淡掉，不是一下子没了；淡完什么都不画，也不再要帧。
+#[test]
+fn a_ring_that_is_done_fades_away() {
+    let mut harness = copying(Some(0.0));
+    press_a_key(&mut harness);
+    harness.settle();
+    let (half, _) = sides(&harness);
+    let blank = harness.pixel(WIDTH as i32 - 1, HEIGHT as i32 - 1);
+    press_a_key(&mut harness);
+    harness.frames(4);
+    let (fading, _) = sides(&harness);
+    assert!(fading != half && fading != blank, "正在淡：{fading:?}");
+    harness.settle();
+    assert_eq!(sides(&harness), (blank, blank));
 }
 
 #[test]

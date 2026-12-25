@@ -178,17 +178,22 @@ impl Weave {
         )
     }
 
+    /// 这几段条目在哪几段格。
+    fn slots(&self, items: &[Range<usize>]) -> Vec<Range<usize>> {
+        let slots = items.iter().flat_map(|range| {
+            let runs = self.by_item.iter().map(|run| self.runs[*run]);
+            crossed(range, runs.map(|run| (run.item, run.slot, run.len)))
+        });
+        slots.collect()
+    }
+
     /// 选中的几个条目换成格。
     pub(super) fn selection_in_slots(&self, items: &Selection) -> Selection {
         if self.runs.is_empty() {
             return items.clone();
         }
-        let slots = items.ranges().iter().flat_map(|range| {
-            let runs = self.by_item.iter().map(|run| self.runs[*run]);
-            crossed(range, runs.map(|run| (run.item, run.slot, run.len)))
-        });
         Selection::new(
-            slots.collect(),
+            self.slots(items.ranges()),
             items.anchor().map(|item| self.slot(item)),
             items.cursor().map(|item| self.slot(item)),
         )
@@ -232,8 +237,8 @@ impl<S: 'static> List<S> {
         self.inert = match self.unfolded.is_empty() {
             true => Rc::clone(&self.inert_items),
             false => {
-                let mut slots: Vec<_> = self.inert_items.iter().map(|i| weave.slot(*i)).collect();
-                slots.sort_unstable();
+                let mut slots = weave.slots(&self.inert_items);
+                slots.sort_unstable_by_key(|run| run.start);
                 slots.into()
             }
         };

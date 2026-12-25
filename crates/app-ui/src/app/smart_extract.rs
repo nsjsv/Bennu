@@ -190,7 +190,7 @@ mod tests {
             .operation_queue
             .tasks()
             .iter()
-            .map(|task| task.operation.clone())
+            .map(|task| QueuedFileOperation::clone(&task.operation))
             .collect()
     }
 

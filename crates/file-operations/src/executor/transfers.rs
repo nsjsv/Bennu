@@ -20,7 +20,7 @@ use file_core::{
 use crate::events::space_shortage_reason;
 use crate::{
     CompletedTransfer, FileOperationCompletion, FileOperationEvent, FileOperationEventSender,
-    FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer, TransferEntryChange,
+    FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer, TransferEntrySnapshot,
 };
 
 use super::{progress_due, QueuedTransferMode, BYTE_PROGRESS_UI_INTERVAL};
@@ -272,7 +272,7 @@ impl TransferRunner<'_> {
 async fn send_incoming(
     output: &FileOperationEventSender,
     task_id: u64,
-    changes: Vec<TransferEntryChange>,
+    changes: Vec<TransferEntrySnapshot>,
 ) {
     if changes.is_empty() {
         return;

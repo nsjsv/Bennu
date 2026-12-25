@@ -47,7 +47,7 @@ impl<S: 'static> List<S> {
         };
         let Some(item) = self
             .item_under(self.to_content(cx, (*x, *y)))
-            .filter(|item| self.inert.binary_search(item).is_err())
+            .filter(|item| !self.is_inert(*item))
         else {
             return Status::Ignored;
         };

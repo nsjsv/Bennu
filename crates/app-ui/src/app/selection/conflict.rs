@@ -288,7 +288,7 @@ mod tests {
     }
 
     fn queued_copy_transfers(browser: &FileBrowser) -> Vec<QueuedTransfer> {
-        match &browser.operation_queue.tasks()[0].operation {
+        match &*browser.operation_queue.tasks()[0].operation {
             file_operations::QueuedFileOperation::Copy { transfers, .. } => transfers.clone(),
             other => panic!("expected a copy, got {other:?}"),
         }

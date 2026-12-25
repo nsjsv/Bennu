@@ -7,7 +7,7 @@ use bennu_localization::format_file_size;
 use file_core::SpaceShortage;
 
 use crate::outcome::CompletedTransfer;
-use crate::progress::{FileOperationProgressUpdate, TransferEntryChange};
+use crate::progress::{FileOperationProgressUpdate, TransferEntrySnapshot};
 
 /// 通道满时发送方会等界面取走:列表增量、路径迁移和搜索刷新都靠这些事件,
 /// 丢了就再也补不回来。
@@ -24,7 +24,7 @@ pub enum FileOperationEvent {
     /// 复制、移动传入目标目录的条目（占位行）变了：只带变了的项。复制开头先报一遍全部（排队中）。
     IncomingChanged {
         task_id: u64,
-        changes: Vec<TransferEntryChange>,
+        changes: Vec<TransferEntrySnapshot>,
     },
     /// 动手前数的时候已经数过多少项；任务仍算“准备中”。
     Scanned { task_id: u64, scanned_items: usize },

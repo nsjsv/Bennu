@@ -80,7 +80,7 @@ impl App for Clickables {
             list(5, 30.0, |_: &Clickables, index| text(format!("{index}"))
                 .into())
             .on_select(|_: &mut Clickables, _| {})
-            .inert([2])
+            .inert([2..3])
             .height(200),
         ]
         .into()

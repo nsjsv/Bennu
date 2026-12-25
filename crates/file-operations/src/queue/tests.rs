@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use super::*;
 use crate::{TransferEntrySnapshot, TransferEntrySnapshotState};
@@ -57,7 +58,7 @@ fn every_task_starts_as_soon_as_it_is_queued() {
 
 fn incoming(target: &str, state: TransferEntrySnapshotState) -> TransferEntrySnapshot {
     TransferEntrySnapshot {
-        target: PathBuf::from(target),
+        target: Arc::from(Path::new(target)),
         is_directory: false,
         completed_bytes: None,
         total_bytes: None,
@@ -65,83 +66,66 @@ fn incoming(target: &str, state: TransferEntrySnapshotState) -> TransferEntrySna
     }
 }
 
-fn change(index: usize, snapshot: TransferEntrySnapshot) -> TransferEntryChange {
-    TransferEntryChange { index, snapshot }
-}
-
 fn incoming_targets(queue: &FileOperationQueue, directory: &str) -> Vec<PathBuf> {
     queue
         .incoming(Path::new(directory))
         .map(|incoming| {
-            incoming
-                .entries()
-                .map(|entry| entry.snapshot.target.clone())
+            let members = incoming.members().list();
+            members
+                .iter()
+                .map(|member| member.target.to_path_buf())
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// 传入条目按目标目录分好：一个目录变了只换它的修订号；先入队的任务排前面；任务结束它的条目就没了。
+/// 传入条目按目标目录分好。来了新的只接在后面，进度变了哪几项还是那几项（排好的占位不用重排）；任务结束
+/// 它的条目就没了，别的任务的还在。
 #[test]
-fn incoming_entries_are_kept_per_directory_until_their_task_ends() {
+fn incoming_entries_stay_put_while_their_progress_moves_and_go_with_their_task() {
+    use TransferEntrySnapshotState::{Active, Completed, Queued};
     let mut queue = FileOperationQueue::new();
     let first = queue.enqueue(sample_transfer_operation());
     let second = queue.enqueue(sample_transfer_operation());
-    queue.update_incoming(
-        second,
-        vec![change(
-            0,
-            incoming("/in/c", TransferEntrySnapshotState::Queued),
-        )],
-    );
+    queue.update_incoming(second, vec![incoming("/in/c", Queued)]);
+    let epoch = |queue: &FileOperationQueue| queue.incoming(Path::new("/in")).unwrap().epoch();
+    let before = epoch(&queue);
     queue.update_incoming(
         first,
         vec![
-            change(0, incoming("/in/a", TransferEntrySnapshotState::Queued)),
-            change(1, incoming("/in/b", TransferEntrySnapshotState::Queued)),
-            change(2, incoming("/other/d", TransferEntrySnapshotState::Queued)),
+            incoming("/in/a", Queued),
+            incoming("/other/d", Queued),
+            incoming("/in/b", Queued),
         ],
     );
-    assert_eq!(
-        incoming_targets(&queue, "/in"),
-        [
-            PathBuf::from("/in/a"),
-            PathBuf::from("/in/b"),
-            PathBuf::from("/in/c")
-        ]
-    );
-    let revision = |queue: &FileOperationQueue, directory: &str| {
-        queue
-            .incoming(Path::new(directory))
-            .map(IncomingDirectory::revision)
-    };
-    let (before_in, before_other) = (revision(&queue, "/in"), revision(&queue, "/other"));
+    let everything = ["/in/c", "/in/a", "/in/b"].map(PathBuf::from);
+    assert_eq!(incoming_targets(&queue, "/in"), everything);
+    assert_eq!(epoch(&queue), before);
 
-    queue.update_incoming(
-        first,
-        vec![change(
-            1,
-            incoming("/in/b", TransferEntrySnapshotState::Active),
-        )],
-    );
-    assert_ne!(revision(&queue, "/in"), before_in);
-    assert_eq!(revision(&queue, "/other"), before_other);
-    assert_eq!(queue.incoming(Path::new("/in")).unwrap().entries().len(), 3);
+    let halfway = TransferEntrySnapshot {
+        completed_bytes: Some(1),
+        ..incoming("/in/b", Active)
+    };
+    queue.update_incoming(first, vec![halfway]);
+    assert_eq!(incoming_targets(&queue, "/in"), everything);
+    assert_eq!(epoch(&queue), before);
+    let progress = |queue: &FileOperationQueue, target: &str| {
+        let directory = queue.incoming(Path::new("/in")).unwrap();
+        directory.entry(Path::new(target)).unwrap().1
+    };
+    assert_eq!(progress(&queue, "/in/b").completed_bytes, Some(1));
+    assert_eq!(progress(&queue, "/in/a").state, Queued);
 
     queue.finish(
         first,
-        FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory),
+        FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory),
     );
     assert_eq!(incoming_targets(&queue, "/in"), [PathBuf::from("/in/c")]);
+    assert_ne!(epoch(&queue), before);
+    assert_eq!(progress(&queue, "/in/c").state, Queued);
     assert!(queue.incoming(Path::new("/other")).is_none());
     // 结束了的任务迟到的变化不再收。
-    queue.update_incoming(
-        first,
-        vec![change(
-            0,
-            incoming("/in/a", TransferEntrySnapshotState::Completed),
-        )],
-    );
+    queue.update_incoming(first, vec![incoming("/in/a", Completed)]);
     assert_eq!(incoming_targets(&queue, "/in"), [PathBuf::from("/in/c")]);
 }
 
@@ -152,7 +136,7 @@ fn clearing_removes_only_finished_tasks() {
     let running = queue.enqueue(sample_operation());
     queue.finish(
         finished,
-        FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory),
+        FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory),
     );
 
     queue.clear_terminal_task(running);
@@ -174,21 +158,21 @@ fn finished_and_unknown_tasks_reject_completion_messages() {
     assert_eq!(
         queue.finish(
             id + 100,
-            FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory)
+            FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory)
         ),
         None
     );
     assert_eq!(
         queue.finish(
             id,
-            FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory)
+            FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory)
         ),
         Some(FileOperationTerminalStatus::Completed)
     );
     assert_eq!(
         queue.finish(
             id,
-            FileOperationFinish::Failed("late".to_owned(), FileOperationOutcome::NoHistory)
+            FileOperationFinish::Failed("late".to_owned(), &FileOperationOutcome::NoHistory)
         ),
         None
     );
@@ -210,7 +194,7 @@ fn cancel_converges_through_the_driver() {
     assert_eq!(
         queue.finish(
             paused,
-            FileOperationFinish::Failed("Cancelled".to_owned(), FileOperationOutcome::NoHistory)
+            FileOperationFinish::Failed("Cancelled".to_owned(), &FileOperationOutcome::NoHistory)
         ),
         Some(FileOperationTerminalStatus::Canceled)
     );
@@ -247,7 +231,7 @@ fn opening_the_panel_reads_every_task() {
     let failed = queue.enqueue(sample_operation());
     queue.finish(
         failed,
-        FileOperationFinish::Failed("broken".to_owned(), FileOperationOutcome::NoHistory),
+        FileOperationFinish::Failed("broken".to_owned(), &FileOperationOutcome::NoHistory),
     );
     assert_eq!(queue.unread_count(), 1);
     assert!(queue.has_unread_failed_task());
@@ -282,7 +266,7 @@ fn completed_warning_keeps_completed_status_and_marks_the_task_for_attention() {
         task_id,
         FileOperationFinish::SucceededWithWarning(
             "undo tracking failed".to_owned(),
-            FileOperationOutcome::NoHistory,
+            &FileOperationOutcome::NoHistory,
         ),
     );
 
@@ -308,7 +292,7 @@ fn late_cancel_request_keeps_successful_completion_semantics() {
     assert_eq!(
         queue.finish(
             task_id,
-            FileOperationFinish::Succeeded(FileOperationOutcome::NoHistory)
+            FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory)
         ),
         Some(FileOperationTerminalStatus::Completed)
     );
@@ -431,7 +415,7 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
                 failed_task_id,
                 FileOperationFinish::Failed(
                     "create failed".to_owned(),
-                    FileOperationOutcome::NoHistory
+                    &FileOperationOutcome::NoHistory
                 ),
             ),
             Some(FileOperationTerminalStatus::Failed)
@@ -441,7 +425,7 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
                 failed_task_id,
                 FileOperationFinish::Failed(
                     "duplicate failure".to_owned(),
-                    FileOperationOutcome::NoHistory
+                    &FileOperationOutcome::NoHistory
                 ),
             ),
             None
@@ -451,7 +435,7 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
                 canceled_task_id,
                 FileOperationFinish::Failed(
                     "cancelled".to_owned(),
-                    FileOperationOutcome::NoHistory
+                    &FileOperationOutcome::NoHistory
                 ),
             ),
             Some(FileOperationTerminalStatus::Canceled)

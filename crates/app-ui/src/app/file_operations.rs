@@ -60,24 +60,22 @@ impl RenameInputHistory {
 
 pub(super) fn queue_finish_from_completion(
     completion: &FileOperationCompletion,
-) -> FileOperationFinish {
+) -> FileOperationFinish<'_> {
     match completion {
         FileOperationCompletion::Succeeded(outcome) => {
             match outcome.completion_warning(bennu_localization::current_language()) {
-                Some(warning) => {
-                    FileOperationFinish::SucceededWithWarning(warning, outcome.clone())
-                }
-                None => FileOperationFinish::Succeeded(outcome.clone()),
+                Some(warning) => FileOperationFinish::SucceededWithWarning(warning, outcome),
+                None => FileOperationFinish::Succeeded(outcome),
             }
         }
         FileOperationCompletion::Canceled(_) => FileOperationFinish::Canceled,
         FileOperationCompletion::Failed {
             error,
             partial_outcome,
-        } => FileOperationFinish::Failed(error.clone(), partial_outcome.clone()),
+        } => FileOperationFinish::Failed(error.clone(), partial_outcome),
         FileOperationCompletion::RenameRejected { reason, .. } => FileOperationFinish::Failed(
             reason.message(bennu_localization::current_language()),
-            FileOperationOutcome::NoHistory,
+            &FileOperationOutcome::NoHistory,
         ),
     }
 }
@@ -197,6 +195,7 @@ impl FileBrowser {
         let Some(terminal_status) = self.operation_queue.finish(task_id, queue_outcome) else {
             return Task::none();
         };
+        self.incoming_orders.forget_finished(&self.operation_queue);
 
         let completed_successfully = matches!(completion, FileOperationCompletion::Succeeded(_));
         let user_task = self.task_owner(task_id) == TaskOwner::User;
@@ -210,7 +209,7 @@ impl FileBrowser {
         // 入队前定下的收尾动作(进入/新标签进入/只选中)替代默认的重命名态;
         // 历史重放和动作不消费收尾意图;创建失败时丢弃,避免遗留到无关操作。
         let mut tasks: Vec<Task<Message>> = Vec::new();
-        let creates_entry = completed_operation.as_ref().is_some_and(|operation| {
+        let creates_entry = completed_operation.as_deref().is_some_and(|operation| {
             matches!(
                 operation,
                 QueuedFileOperation::CreateDirectory { .. }
@@ -249,7 +248,7 @@ impl FileBrowser {
         // 复制副本成功后整批选中新副本(撤销重放不抢焦点)。
         if user_task
             && completed_operation
-                .as_ref()
+                .as_deref()
                 .is_some_and(QueuedFileOperation::selects_completed_copies)
         {
             if let FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
@@ -266,14 +265,14 @@ impl FileBrowser {
             }
         }
 
-        let desktop_notification_task = match completed_operation.as_ref() {
+        let desktop_notification_task = match completed_operation.as_deref() {
             Some(operation) => {
                 self.finished_task_notification(task_id, operation, terminal_status, &completion)
             }
             None => Task::none(),
         };
         // 删掉后从目录里消失的路径。放不进回收站的还在原地，问要不要永久删除。
-        let removed_file_paths = match (completed_operation.as_ref(), &completion) {
+        let removed_file_paths = match (completed_operation.as_deref(), &completion) {
             (
                 Some(QueuedFileOperation::Trash { paths }),
                 FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
@@ -303,7 +302,7 @@ impl FileBrowser {
         };
         let deletion_focus_task = if completed_successfully {
             self.focus_after_file_operation_removal(
-                completed_operation.as_ref(),
+                completed_operation.as_deref(),
                 removed_file_paths.as_deref(),
             )
         } else {
@@ -329,7 +328,7 @@ impl FileBrowser {
             }
         }
 
-        let pane_reload_task = if let Some(operation) = completed_operation.as_ref() {
+        let pane_reload_task = if let Some(operation) = completed_operation.as_deref() {
             self.invalidate_list_directory_summaries_for_file_operation(operation);
             self.finish_refresh_task_for_operation(operation, completed_successfully)
         } else {
@@ -340,7 +339,7 @@ impl FileBrowser {
         // 挂起期间回收站可能被本批任务改了很多条;终结时若仍有别的批次在跑,
         // 这次补刷会被挂起逻辑再次拦下并重新记脏,最后一个批次结束后刷到终态。
         let trash_batch_rescan_task = if completed_operation
-            .as_ref()
+            .as_deref()
             .is_some_and(|op| op.changes_trash())
             && self.trash_batch_rescan_pending
         {

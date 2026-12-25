@@ -117,7 +117,7 @@ fn alt_drag_release_queues_symlinks_into_target_directory() {
     drop(browser.move_dragged_files(vec![source.clone()], target.clone()));
 
     assert_eq!(browser.operation_queue.tasks().len(), 1);
-    match &browser.operation_queue.tasks()[0].operation {
+    match &*browser.operation_queue.tasks()[0].operation {
         QueuedFileOperation::CreateSymbolicLinks { links } => {
             assert_eq!(links.len(), 1);
             assert_eq!(links[0].target_path, source);
@@ -194,7 +194,7 @@ fn move_drag_of_archive_members_extracts_into_target_directory() {
 
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(
-        &browser.operation_queue.tasks()[0].operation,
+        &*browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::ExtractArchiveMembers { sources, destination: target, password: None }
             if sources == &vec![member.clone()] && target == &destination
     ));
@@ -219,7 +219,7 @@ fn mixed_drag_extracts_members_alongside_real_file_transfers() {
     // 不在此断言。混合多选时两路并行,提取已在任务表里。
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(
-        &browser.operation_queue.tasks()[0].operation,
+        &*browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::ExtractArchiveMembers { sources, .. } if sources == &vec![member]
     ));
 }
@@ -240,7 +240,7 @@ fn ctrl_drag_of_archive_members_extracts_into_target_directory() {
     // Ctrl 复制意图与移动同样分流:包内成员复制不出,降级为提取。
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(
-        &browser.operation_queue.tasks()[0].operation,
+        &*browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::ExtractArchiveMembers { .. }
     ));
 }

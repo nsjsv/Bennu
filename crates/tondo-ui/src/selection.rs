@@ -101,17 +101,17 @@ impl Selection {
         }
     }
 
-    /// 去掉 `items`（从小到大）里的那几项。连选起点、焦点不动：它们只落在能选的项上。
-    pub(crate) fn without(&self, items: &[usize]) -> Self {
+    /// 去掉 `items`（从小到大）那几段。连选起点、焦点不动：它们只落在能选的项上。
+    pub(crate) fn without(&self, items: &[Range<usize>]) -> Self {
         let mut ranges = Vec::with_capacity(self.ranges.len());
         for range in self.ranges.iter() {
-            let first = items.partition_point(|item| *item < range.start);
+            let first = items.partition_point(|run| run.end <= range.start);
             let mut start = range.start;
-            for &item in items[first..].iter().take_while(|item| **item < range.end) {
-                if start < item {
-                    ranges.push(start..item);
+            for run in (items[first..].iter()).take_while(|run| run.start < range.end) {
+                if start < run.start {
+                    ranges.push(start..run.start);
                 }
-                start = item + 1;
+                start = run.end;
             }
             if start < range.end {
                 ranges.push(start..range.end);

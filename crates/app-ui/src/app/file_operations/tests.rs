@@ -84,7 +84,7 @@ fn clearing_the_last_task_row_closes_the_task_list() {
     browser.operation_queue.finish(
         finished,
         file_operations::FileOperationFinish::Succeeded(
-            file_operations::FileOperationOutcome::NoHistory,
+            &file_operations::FileOperationOutcome::NoHistory,
         ),
     );
     drop(browser.update(Message::FileOperationIndicatorPressed));
@@ -98,7 +98,7 @@ fn clearing_the_last_task_row_closes_the_task_list() {
     browser.operation_queue.finish(
         running,
         file_operations::FileOperationFinish::Succeeded(
-            file_operations::FileOperationOutcome::NoHistory,
+            &file_operations::FileOperationOutcome::NoHistory,
         ),
     );
     drop(browser.update(Message::FileOperationClearRequested(running)));
@@ -609,7 +609,7 @@ fn undoing_a_move_runs_without_a_state_database() {
         panic!("the undo is running");
     };
     assert!(matches!(
-        &task.operation,
+        &*task.operation,
         QueuedFileOperation::Move { transfers } if transfers[0].source == target && transfers[0].target == source
     ));
     assert!(browser.operation_history.is_replaying(task.id));
@@ -746,7 +746,7 @@ fn untrashable_items_stay_selected_and_ask_to_delete_permanently() {
     ));
     drop(browser.confirm_destructive_action());
     assert!(browser.operation_queue.tasks().iter().any(|task| matches!(
-        &task.operation,
+        &*task.operation,
         QueuedFileOperation::DeletePermanently { paths } if paths == &vec![kept.clone()]
     )));
 }

@@ -449,18 +449,21 @@ fn forget_removed_paths(tab: &mut BrowserTab, removed_paths: &[PathBuf]) {
     }
 }
 
-/// 把一批变化合进一个列表：按到达顺序折成"每个路径最后是什么"，新条目编号后一次合进快照。
-/// 只碰变了的条目，开销和列表长短无关（见 `DirectoryEntrySnapshot::apply_edit`）。比较函数和整表
-/// 排序是同一个（`ListingOrder`），合进来的顺序和重排一遍一样。列表上什么都没变时返回 `None`。
+/// 把一批变化合进一个列表：折成"每个路径最后是什么"，新条目编号后一次合进快照。只碰变了的条目，开销和列表
+/// 长短无关（见 `DirectoryEntrySnapshot::apply_edit`）。比较函数和整表排序是同一个（`ListingOrder`），合进来的
+/// 顺序和重排一遍一样。列表上什么都没变时返回 `None`。
 fn edit_listing(
     entries: &mut DirectoryEntrySnapshot,
     source: &mut ListingSource,
     changes: &[ResolvedEntryChange],
     order: &ListingOrder,
 ) -> Option<EntryEdit> {
-    let mut latest = HashMap::new();
-    for change in changes {
-        let (gone, arrived) = match change {
+    // 倒着看：每个路径先碰到的就是它最后的样子。
+    let mut settled = hashbrown::HashSet::with_capacity(changes.len());
+    let mut gone = Vec::new();
+    let mut arrived = Vec::new();
+    for change in changes.iter().rev() {
+        let (from, to) = match change {
             ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
                 (None, Some(entry))
             }
@@ -468,17 +471,18 @@ fn edit_listing(
             ResolvedEntryChange::Removed { path } => (Some(path), None),
             ResolvedEntryChange::RescanRequired => (None, None),
         };
-        if let Some(path) = gone {
-            latest.insert(path.clone(), None);
+        let listed = to.filter(|entry| order.options().includes_path(entry.path()));
+        if let Some(entry) = listed.filter(|entry| settled.insert(entry.path())) {
+            arrived.push(entry);
         }
-        if let Some(entry) = arrived.filter(|entry| order.options().includes_path(entry.path())) {
-            latest.insert(
-                entry.path().to_path_buf(),
-                Some(source.number(entry.display_entry())),
-            );
-        }
+        gone.extend(from.filter(|path| settled.insert(path.as_path())));
     }
-    entries.apply_edit(latest, |left, right| order.compare(left, right))
+    // 一起落地的多半已经排好了，照来的先后交过去排得快。
+    let arrived = (arrived.into_iter().rev())
+        .map(|entry| source.number(entry.display_entry()))
+        .collect();
+    let gone = gone.into_iter().map(PathBuf::as_path);
+    entries.apply_edit(gone, arrived, |left, right| order.compare(left, right))
 }
 
 #[cfg(test)]

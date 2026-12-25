@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -169,14 +169,7 @@ fn selection_follows_a_listing_edit() {
     let mut selected = SelectedPaths::default();
     selected.select_indices(&entries, 0..4);
     let edit = entries
-        .apply_edit(
-            HashMap::from([
-                (PathBuf::from("/d/a"), Some(file("a"))),
-                (PathBuf::from("/d/c"), None),
-                (PathBuf::from("/d/d"), Some(file("d"))),
-            ]),
-            compare,
-        )
+        .apply_edit([Path::new("/d/c")], vec![file("a"), file("d")], compare)
         .unwrap();
 
     selected.follow_edit(&entries, &edit);

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -172,7 +173,9 @@ fn batched_edits_match_a_full_sort() {
             let mut expected = model.values().cloned().collect::<Vec<_>>();
             expected.sort_by(compare);
 
-            let edit = snapshot.apply_edit(changes.clone(), compare);
+            let gone = changes.iter().filter(|(_, change)| change.is_none());
+            let arrived = changes.values().flatten().cloned().collect();
+            let edit = snapshot.apply_edit(gone.map(|(path, _)| path.as_path()), arrived, compare);
 
             let shown = |entries: &[DirectoryEntry]| {
                 entries
@@ -195,6 +198,49 @@ fn batched_edits_match_a_full_sort() {
                 assert_eq!(edit.new_position(old_position), expected_position);
             }
         }
+    }
+}
+
+/// 排序的依据变了、要换位置的那一项（文件夹的大小算出来了）还站在原来的地方，和左右已经不是排好的：往哪边挪、
+/// 挪多远都落在该在的位置。
+#[test]
+fn an_entry_that_moves_ignores_where_it_stood() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    for moved in names {
+        for weight in (0..20).step_by(2) {
+            let weight_of = |entry: &DirectoryEntry| match entry.name().to_str().unwrap() {
+                name if name == moved => weight,
+                name => names.iter().position(|known| *known == name).unwrap() * 2 + 1,
+            };
+            let compare = |left: &DirectoryEntry, right: &DirectoryEntry| {
+                weight_of(left).cmp(&weight_of(right))
+            };
+            let mut snapshot: DirectoryEntrySnapshot = (names.iter())
+                .map(|name| entry(&format!("/dir/{name}")))
+                .collect();
+
+            let arrived = vec![entry(&format!("/dir/{moved}"))];
+            snapshot.apply_edit([], arrived, compare).unwrap();
+
+            assert!(
+                snapshot.is_sorted_by_key(weight_of),
+                "{moved} → {weight}: {snapshot:?}"
+            );
+        }
+    }
+}
+
+/// 找到第几个为止，比较的次数只跟它离得多远的对数有关：几万个连着的不逐个比。
+#[test]
+fn a_run_is_measured_without_looking_at_every_item() {
+    for length in [0, 1, 2, 3, 700, 65_535, 65_536, 99_999, 100_000] {
+        let looked_at = Cell::new(0);
+        let found = run_end(0..100_000, |item| {
+            looked_at.set(looked_at.get() + 1);
+            item < length
+        });
+        assert_eq!(found, length);
+        assert!(looked_at.get() <= 36, "{length}: {}", looked_at.get());
     }
 }
 

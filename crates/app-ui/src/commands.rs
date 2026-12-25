@@ -424,19 +424,19 @@ pub(crate) fn check_transfer_conflicts_command(
     access: file_operations::TransferAccess,
     transfers: Vec<QueuedTransfer>,
 ) -> Task<Message> {
-    let issued_transfers = transfers.clone();
     Task::perform(
         async move {
-            if access.is_own() {
+            let conflicts = if access.is_own() {
                 check_transfer_conflicts(&transfers).await
             } else {
                 file_operations::check_administrator_transfer_conflicts(&transfers, access).await
-            }
+            };
+            (transfers, conflicts)
         },
-        move |conflicts| Message::TransferConflictsChecked {
+        move |(transfers, conflicts)| Message::TransferConflictsChecked {
             mode,
             access,
-            transfers: issued_transfers.clone(),
+            transfers,
             conflicts,
         },
     )

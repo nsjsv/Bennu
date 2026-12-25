@@ -102,7 +102,7 @@ fn extract_submit_enqueues_members_with_password_and_closes_dialog() {
     // 提交即带密码重新入队并关闭弹窗;密码错误由队列失败通道再弹。
     assert!(browser.archive_member_password.is_none());
     assert_eq!(browser.operation_queue.tasks().len(), 1);
-    let queued = &browser.operation_queue.tasks()[0].operation;
+    let queued = &*browser.operation_queue.tasks()[0].operation;
     let queued_password = match queued {
         QueuedFileOperation::ExtractArchiveMembers {
             sources,

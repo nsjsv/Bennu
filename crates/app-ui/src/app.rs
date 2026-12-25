@@ -278,7 +278,7 @@ pub(crate) struct FileBrowser {
     /// 改标签按做的顺序一批一批写。
     /// 最近打开的那个右键菜单里「标签」要的：选中的是哪些、各有什么标签。
     menu_tags: tags::MenuTags,
-    incoming_placements: std::cell::RefCell<placed_items::IncomingPlacements>,
+    pub(crate) incoming_orders: crate::transfer_placeholders::IncomingOrders,
     tag_writes: tags::TagWrites,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
@@ -654,7 +654,7 @@ impl FileBrowser {
             known_tags: Vec::new(),
             sidebar_tags: tags::SidebarTags::default(),
             menu_tags: tags::MenuTags::default(),
-            incoming_placements: std::cell::RefCell::default(),
+            incoming_orders: Default::default(),
             tag_writes: tags::TagWrites::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),

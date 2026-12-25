@@ -7,17 +7,16 @@ use std::rc::Rc;
 
 use tondo_ui::{Branch, Fold, Unfolded};
 
-use super::super::super::list_rows::list_row_layout_with_root_placeholders;
 use super::super::super::stripe_index_tests::{
-    browser_with_entries, directory_entry, expanded, file_entry, file_placeholder,
+    browser_with_entries, directory_entry, expanded, file_entry,
 };
-use super::super::{ListRowLayout, ListTransferRow};
+use super::super::ListTransferRow;
 use super::{ItemKey, ItemKeys};
 use crate::app::FileBrowser;
-use crate::list_view::list_row_height;
 use crate::model::{
     BrowserPaneId, ExpandedDirectoryStatus, FileGroupingMode, ListSelection, Message,
 };
+use crate::transfer_placeholders::announce_copies;
 
 const PANE: BrowserPaneId = BrowserPaneId::PRIMARY;
 
@@ -52,17 +51,6 @@ fn grouped_and_open() -> FileBrowser {
     browser
 }
 
-fn with_placeholder(browser: &FileBrowser) -> Rc<ListRowLayout> {
-    let pane = browser.pane_view(PANE).unwrap();
-    let row_height = list_row_height(browser.user_config().list_view_density);
-    Rc::new(list_row_layout_with_root_placeholders(
-        browser,
-        pane,
-        row_height,
-        vec![file_placeholder("m.txt")],
-    ))
-}
-
 #[test]
 fn list_items_are_the_rows_without_group_headers() {
     let browser = grouped_and_open();
@@ -88,7 +76,7 @@ fn list_items_are_the_rows_without_group_headers() {
         Some(ListTransferRow::GroupHeader { .. })
     )));
 
-    assert_eq!(*items.inert_items(), [1], "docs 下面那句「读不了」");
+    assert_eq!(*items.inert_items(), [1..2], "docs 下面那句「读不了」");
 
     let groups = items.item_groups("Folders");
     assert_eq!(groups[0], ("Folders".to_owned(), 5));
@@ -218,25 +206,39 @@ fn a_list_selection_over_groups_and_open_folders_reads_back_as_the_same_items() 
     assert_eq!(browser.tab().selected_paths.len(), count - 1);
 }
 
-/// 每一项的键都认回它自己；状态行按它的文件夹认，文件夹收起来就没有了，后面的项跟着往前挪。
+/// 每一项的键都认回它自己；状态行按它的文件夹认，文件夹收起来就没有了，后面的项跟着往前挪。正在传进来的按落地后的
+/// 路径认，落地了还是那一项。
 #[test]
 fn each_list_item_is_found_again_by_its_key() {
     let mut browser = grouped_and_open();
-    let layout = with_placeholder(&browser);
+    let incoming = ["m.txt", "n.txt", "project/w.rs"].map(|name| format!("/workspace/{name}"));
+    announce_copies(
+        &mut browser.operation_queue,
+        &incoming.each_ref().map(String::as_str),
+    );
+    let layout = browser.list_items(PANE);
     let keys = ItemKeys::new(Rc::clone(&layout), browser.pane_view(PANE).unwrap());
     for item in 0..layout.item_count() {
         assert_eq!(keys.position(&keys.key(item)), Some(item), "第 {item} 项");
     }
     let status = ItemKey::Status(PathBuf::from("/workspace/docs"));
     assert_eq!(keys.key(1), status);
-    assert!((0..layout.item_count())
-        .any(|item| keys.key(item) == ItemKey::Placeholder(PathBuf::from("/workspace/m.txt"))));
+    let waiting = incoming.map(|path| keys.position(&ItemKey::Entry(PathBuf::from(path))));
+    let [m, n, w] = waiting.map(|item| item.expect("占位也是一项"));
+    assert_eq!((w, n), (3, m + 1));
+    assert_eq!(*layout.inert_items(), [1..2, 3..4, m..n + 1]);
 
-    browser
-        .tab_mut()
-        .expanded_directories
+    let listed = browser.tab().entries.iter().cloned();
+    let landed = listed.chain([file_entry("/workspace/m.txt")]).collect();
+    browser.tab_mut().entries = landed;
+    browser.compute_root_groups_now();
+    let tab = browser.tab_mut();
+    tab.expanded_directories
         .remove(&PathBuf::from("/workspace/docs"));
-    let collapsed = ItemKeys::new(with_placeholder(&browser), browser.pane_view(PANE).unwrap());
+    let layout = browser.list_items(PANE);
+    let collapsed = ItemKeys::new(Rc::clone(&layout), browser.pane_view(PANE).unwrap());
     assert_eq!(collapsed.position(&status), None);
     assert_eq!(collapsed.position(&keys.key(2)), Some(1));
+    assert_eq!(collapsed.position(&keys.key(m)), Some(m - 1));
+    assert_eq!(*layout.inert_items(), [2..3, n - 1..n]);
 }

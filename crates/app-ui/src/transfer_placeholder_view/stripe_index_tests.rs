@@ -12,7 +12,6 @@ use super::*;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{ExpandedDirectory, ExpandedDirectoryStatus, FileGroupingMode};
-use crate::transfer_placeholders::TransferPlaceholder;
 
 pub(super) fn file_entry(path: &str) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -30,17 +29,6 @@ pub(super) fn directory_entry(path: &str) -> DirectoryEntry {
         EntryMetadata::default(),
         false,
     )
-}
-
-pub(super) fn file_placeholder(name: &str) -> TransferPlaceholder {
-    TransferPlaceholder {
-        name: name.to_owned(),
-        target: std::path::Path::new("/workspace").join(name),
-        is_directory: false,
-        progress: None,
-        total_bytes: None,
-        enqueued_at: std::time::SystemTime::UNIX_EPOCH,
-    }
 }
 
 pub(super) fn browser_with_entries(

@@ -1,6 +1,8 @@
 //! 只给人看的几项（空文件夹下面那句「没有项目」、还在传进来的文件）：方向键跳过，点上去和点空白一样，
 //! 拉框、全选、Shift 连选都不带上它们。
 
+use std::ops::Range;
+
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton};
 
 use super::harness::Harness;
@@ -10,7 +12,7 @@ const WIDTH: u32 = 300;
 const HEIGHT: u32 = 200;
 const ROW: f64 = 24.0;
 /// 0、2、3、5 只给人看。
-const INERT: [usize; 4] = [0, 2, 3, 5];
+const INERT: [Range<usize>; 3] = [0..1, 2..4, 5..6];
 
 struct Rows {
     selection: Selection,

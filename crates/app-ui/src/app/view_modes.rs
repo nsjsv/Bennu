@@ -166,11 +166,8 @@ impl FileBrowser {
                         // 内容高必须与栏实际排出的高度完全一致:本函数每个动画帧
                         // 都跑,估小了会把停在真实底部的视口一帧帧往回拉,滚到底
                         // 时画面来回弹。传输占位计入行数。
-                        let merged_count =
-                            crate::transfer_placeholder_view::column_transfer_item_count(
-                                self, pane, &directory,
-                            );
-                        let content_height = geometry.content_height(merged_count);
+                        let count = self.column_items(pane_id, &directory).count();
+                        let content_height = geometry.content_height(count);
                         let max_offset = (content_height - viewport.height).max(0.0);
                         if viewport.offset_y > max_offset {
                             pending.push(Reclamp::Column {

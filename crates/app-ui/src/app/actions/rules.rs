@@ -198,7 +198,8 @@ async fn settled_file(path: &Path) -> Option<SettledFile> {
     .flatten()
 }
 
-/// 和搜索服务的后备遍历同一套比对：词都在名字里，筛选（类型按名字猜）都满足。
+/// 和搜索服务的后备遍历同一套比对：词都在名字里，筛选（类型按名字猜）都满足。只有拼音不认：规则会动
+/// 文件，写的字母就是字母。
 fn matches_query(query: &str, path: &Path, file: &SettledFile) -> bool {
     let Ok(found) = crate::super_box::read_find_query(query) else {
         return false;

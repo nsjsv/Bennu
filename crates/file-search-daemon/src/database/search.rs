@@ -1,7 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use file_search::filter_semantics::ResolvedFilters;
 use file_search::mime::MimeDatabase;
@@ -14,22 +12,25 @@ use crate::model::{
     SearchProviderFailure, SearchQuery, SearchResultBatch, SearchScope, SearchTextScope,
 };
 use crate::query_state::QueryState;
-use crate::ranking::{relevance, RankingFacts};
 use crate::result_snapshots::SnapshotRow;
-use crate::text_matching::{
-    content_term_tokens, fts_phrase, locate_content_term, name_term_tokens, SearchTerms,
-};
+use crate::text_matching::{locate_content_term, term_finds_name, SearchTerms};
 
 use super::{
     path_from_storage_bytes, path_to_storage, recursive_storage_range, tags_from_storage,
     RecursiveStorageRange, SearchDatabase,
 };
 
+#[path = "candidates.rs"]
+mod candidates;
 #[path = "ordered_search.rs"]
 mod ordered_search;
 #[path = "scan_start.rs"]
 mod scan_start;
 
+#[cfg(test)]
+use candidates::candidate_sql;
+pub(super) use candidates::register_name_search;
+use candidates::{ranked_rows, TextPredicates};
 use scan_start::ScanStart;
 
 pub(super) const QUERY_VISIBLE_PREDICATE: &str = "f.observation_state = 'observable'
@@ -60,72 +61,6 @@ pub(super) const QUERY_VISIBLE_PREDICATE: &str = "f.observation_state = 'observa
 const HIT_COLUMNS: &str = "f.path, f.display_name, f.kind, f.size, f.modified_ms, f.accessed_ms,
     f.created_ms, f.search_name, f.tags";
 const SEARCH_SNIPPET_CHARACTER_LIMIT: usize = 240;
-
-/// 查询词按 `text_matching` 的规则落到 SQL：够 3 个字的词进 FTS 表达式（名称 trigram
-/// 短语，`NameAndContent` 时或上内容短语）；不满 3 个字的词作为附加条件，名称直接在
-/// 规范化名称上找子串。
-struct TextPredicates {
-    match_expression: Option<String>,
-    short_terms: Vec<ShortTerm>,
-}
-
-struct ShortTerm {
-    term: String,
-    content_expression: Option<String>,
-}
-
-impl TextPredicates {
-    fn new(terms: &SearchTerms, text_scope: SearchTextScope) -> Self {
-        let mut phrases = Vec::new();
-        let mut short_terms = Vec::new();
-        for term in terms.iter() {
-            let content_expression = match text_scope {
-                SearchTextScope::NameAndContent => content_term_tokens(term)
-                    .map(|tokens| format!("content : {}", fts_phrase(&tokens))),
-                SearchTextScope::NameOnly => None,
-            };
-            match name_term_tokens(term) {
-                Some(tokens) => {
-                    let name_expression = format!("name : {}", fts_phrase(&tokens));
-                    phrases.push(match content_expression {
-                        Some(content_expression) => {
-                            format!("({name_expression} OR {content_expression})")
-                        }
-                        None => name_expression,
-                    });
-                }
-                None => short_terms.push(ShortTerm {
-                    term: term.to_owned(),
-                    content_expression,
-                }),
-            }
-        }
-        Self {
-            match_expression: (!phrases.is_empty()).then(|| phrases.join(" AND ")),
-            short_terms,
-        }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.match_expression.is_none() && self.short_terms.is_empty()
-    }
-
-    fn append_short_term_sql(&self, sql: &mut String, values: &mut Vec<Value>) {
-        for short_term in &self.short_terms {
-            sql.push_str(" AND (instr(f.search_name, ?) > 0");
-            values.push(Value::Text(short_term.term.clone()));
-            if let Some(content_expression) = &short_term.content_expression {
-                sql.push_str(
-                    " OR f.rowid IN (
-                        SELECT rowid FROM file_search_fts WHERE file_search_fts MATCH ?
-                     )",
-                );
-                values.push(Value::Text(content_expression.clone()));
-            }
-            sql.push(')');
-        }
-    }
-}
 
 impl SearchDatabase {
     pub(crate) fn search(
@@ -234,7 +169,6 @@ impl SearchDatabase {
         })
     }
 
-    /// 没有够 3 个字的词时按元数据顺序扫描，凑满一页即停。
     fn search_by_metadata(
         &self,
         query: &SearchQuery,
@@ -245,7 +179,14 @@ impl SearchDatabase {
         let limit = query.limit.clamp(1, 200);
         let offset = live_offset(query)?;
         let transaction = self.connection.unchecked_transaction()?;
-        let (sql, values) = metadata_sql(query, text, filters, limit.saturating_add(1), offset);
+        let (sql, values) = metadata_sql(
+            &transaction,
+            query,
+            text,
+            filters,
+            limit.saturating_add(1),
+            offset,
+        )?;
         let hits = {
             let mut statement = transaction.prepare(&sql)?;
             let rows = statement
@@ -270,7 +211,7 @@ impl SearchDatabase {
         let offset = live_offset(query)?;
         let name_regex = query.match_mode.name_regex(&query.terms)?;
         let transaction = self.connection.unchecked_transaction()?;
-        let (sql, values) = regex_scan_sql(query, filters);
+        let (sql, values) = regex_scan_sql(&transaction, query, filters)?;
         let hits = {
             let mut statement = transaction.prepare(&sql)?;
             let mut rows = statement.query(params_from_iter(values))?;
@@ -327,12 +268,13 @@ impl SearchDatabase {
         let filters = query.filters.resolve(&types);
         let (sql, values) = if text.is_empty() {
             metadata_sql(
+                &self.connection,
                 query,
                 &text,
                 &filters,
                 query.limit.clamp(1, 200).saturating_add(1),
                 0,
-            )
+            )?
         } else {
             candidate_sql(&self.connection, query, &text, &filters)?
         };
@@ -386,17 +328,30 @@ fn offset_page(
     }
 }
 
-fn regex_scan_sql(query: &SearchQuery, filters: &ResolvedFilters<'_>) -> (String, Vec<Value>) {
+fn regex_scan_sql(
+    connection: &Connection,
+    query: &SearchQuery,
+    filters: &ResolvedFilters<'_>,
+) -> SearchResult<(String, Vec<Value>)> {
+    let no_terms = TextPredicates::none();
+    let start = ScanStart::choose(connection, query, &no_terms, filters)?;
     let mut values = Vec::new();
-    let mut sql = "SELECT f.path, f.display_name, f.kind, f.size, f.modified_ms,
+    let mut sql = format!(
+        "SELECT f.path, f.display_name, f.kind, f.size, f.modified_ms,
                 f.accessed_ms, f.created_ms, f.tags
-             FROM files f
-             WHERE "
-        .to_owned()
-        + QUERY_VISIBLE_PREDICATE;
-    append_scope_filter(&mut sql, &mut values, query);
-    filters.append_sql(&mut sql, &mut values);
-    (sql, values)
+         FROM {}",
+        newest_first(&start)
+    );
+    start.append_conditions(&mut sql, &mut values, query, &no_terms, filters);
+    Ok((sql, values))
+}
+
+/// 凑满一页就停的扫描：要看整张表时按修改时间从新到旧走，头一页往往看几百行就够了。
+fn newest_first(start: &ScanStart) -> &'static str {
+    match start {
+        ScanStart::Table => "files f INDEXED BY files_visible_modified_name",
+        ScanStart::ScopeRows(_) | ScanStart::NameIndex | ScanStart::TaggedRows => start.source(),
+    }
 }
 
 fn preview_columns(query: &SearchQuery, text: &TextPredicates) -> (&'static str, &'static str) {
@@ -407,126 +362,6 @@ fn preview_columns(query: &SearchQuery, text: &TextPredicates) -> (&'static str,
         )
     } else {
         ("NULL", "")
-    }
-}
-
-/// 排序要用的候选列，顺序固定：rowid、只算正文的 bm25（没有全文表达式时为 NULL）、
-/// display_name、search_name、path、modified_ms、kind、size。
-const CANDIDATE_COLUMNS: &str =
-    "f.display_name, f.search_name, f.path, f.modified_ms, f.kind, f.size";
-
-/// 全部候选，不在 SQL 里排序（见 `ranked_rows`）。有够 3 个字的词时由 FTS 驱动；
-/// 没有时从哪些行开始见 `ScanStart`。
-fn candidate_sql(
-    connection: &Connection,
-    query: &SearchQuery,
-    text: &TextPredicates,
-    filters: &ResolvedFilters<'_>,
-) -> SearchResult<(String, Vec<Value>)> {
-    let Some(match_expression) = text.match_expression.as_ref() else {
-        return Ok(ScanStart::choose(connection, query, text)?.candidate_sql(query, text, filters));
-    };
-    let mut values = vec![Value::Text(match_expression.clone())];
-    // 名字列权重为 0：名字匹配由排序档位决定，bm25 只衡量正文。
-    // CROSS JOIN 让 SQLite 按书写顺序把 FTS MATCH 放在外层：可见性、范围、过滤条件
-    // 都按主键回表逐条判断。交给规划器时，带可见性条件它可能改从 files 的可见性
-    // 索引出发、对每个文件单独跑一次 MATCH，36 万文件的索引上一次搜索从几毫秒变成
-    // 一分钟（规划器版本不同选法也不同，不能指望它）。
-    let mut sql = format!(
-        "SELECT f.rowid, bm25(file_search_fts, 0.0, 1.0), {CANDIDATE_COLUMNS}
-         FROM file_search_fts CROSS JOIN files f ON f.rowid = file_search_fts.rowid
-         WHERE file_search_fts MATCH ? AND {QUERY_VISIBLE_PREDICATE}"
-    );
-    append_scope_filter(&mut sql, &mut values, query);
-    text.append_short_term_sql(&mut sql, &mut values);
-    filters.append_sql(&mut sql, &mut values);
-    Ok((sql, values))
-}
-
-/// 给全部候选打分，按相关度从高到低排，同分按 rowid 排，翻页顺序因此是确定的。
-/// 排序在这里而不是 SQL 里做：全部命中都要排时，SQL 排序比读出来排慢一倍。
-fn ranked_rows(
-    connection: &Connection,
-    query: &SearchQuery,
-    terms: &SearchTerms,
-    text: &TextPredicates,
-    filters: &ResolvedFilters<'_>,
-    last_used: &HashMap<std::path::PathBuf, i64>,
-) -> SearchResult<Vec<SnapshotRow>> {
-    let short_term_content = short_term_content_scores(connection, text)?;
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64);
-    let (sql, values) = candidate_sql(connection, query, text, filters)?;
-    let mut statement = connection.prepare(&sql)?;
-    let mut rows = statement
-        .query_map(params_from_iter(values), |row| {
-            let rowid: i64 = row.get(0)?;
-            let content_bm25: Option<f64> = row.get(1)?;
-            let display_name: String = row.get(2)?;
-            let search_name: String = row.get(3)?;
-            let path = path_from_storage_bytes(row.get(4)?);
-            let facts = RankingFacts {
-                display_name: &display_name,
-                search_name: &search_name,
-                depth: depth_below_scope(query, &path),
-                modified_ms: row.get(5)?,
-                last_used_ms: last_used.get(&path).copied(),
-                content_bm25: content_bm25.or_else(|| short_term_content.get(&rowid).copied()),
-            };
-            Ok(SnapshotRow {
-                rowid,
-                rank: relevance(terms, &facts, now_ms),
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    rows.sort_unstable_by(|left, right| {
-        right
-            .rank
-            .total_cmp(&left.rank)
-            .then(left.rowid.cmp(&right.rowid))
-    });
-    Ok(rows)
-}
-
-/// 只有短词时没有驱动查询的全文表达式，正文相关度要按每个短词的正文短语另查一次。
-fn short_term_content_scores(
-    connection: &Connection,
-    text: &TextPredicates,
-) -> SearchResult<HashMap<i64, f64>> {
-    let mut scores = HashMap::new();
-    if text.match_expression.is_some() {
-        return Ok(scores);
-    }
-    for content_expression in text
-        .short_terms
-        .iter()
-        .filter_map(|short_term| short_term.content_expression.as_ref())
-    {
-        let mut statement = connection.prepare_cached(
-            "SELECT rowid, bm25(file_search_fts, 0.0, 1.0) FROM file_search_fts
-             WHERE file_search_fts MATCH ?",
-        )?;
-        let term_scores = statement.query_map([content_expression], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?))
-        })?;
-        for term_score in term_scores {
-            let (rowid, score) = term_score?;
-            *scores.entry(rowid).or_insert(0.0) += score;
-        }
-    }
-    Ok(scores)
-}
-
-/// 相对搜索目录的层数，直接子项为 0；不递归时都算直接子项；全局搜索没有层数。
-fn depth_below_scope(query: &SearchQuery, path: &Path) -> Option<usize> {
-    match &query.scope {
-        SearchScope::Directory(directory) if query.recursive => path
-            .strip_prefix(directory)
-            .ok()
-            .map(|relative| relative.components().count().saturating_sub(1)),
-        SearchScope::Directory(_) => Some(0),
-        SearchScope::Global => None,
     }
 }
 
@@ -573,48 +408,25 @@ fn ranked_page(
     Ok((hits, position))
 }
 
-/// 只有短词或没有词时按元数据顺序扫描，凑满一页即停。
+/// 没有词时按修改时间从新到旧扫描，凑满一页即停；范围小或者按标签找时行不多，取出来再排。
 fn metadata_sql(
+    connection: &Connection,
     query: &SearchQuery,
     text: &TextPredicates,
     filters: &ResolvedFilters<'_>,
     limit: usize,
     offset: usize,
-) -> (String, Vec<Value>) {
+) -> SearchResult<(String, Vec<Value>)> {
     let (preview_projection, preview_join) = preview_columns(query, text);
+    let start = ScanStart::choose(connection, query, text, filters)?;
+    let source = newest_first(&start);
     let mut values = Vec::new();
-    let mut sql = format!("SELECT {HIT_COLUMNS}, {preview_projection} FROM files f{preview_join}");
-    append_metadata_conditions(&mut sql, &mut values, query, text, filters);
+    let mut sql = format!("SELECT {HIT_COLUMNS}, {preview_projection} FROM {source}{preview_join}");
+    start.append_conditions(&mut sql, &mut values, query, text, filters);
     sql.push_str(" ORDER BY f.modified_ms DESC, f.display_name ASC LIMIT ? OFFSET ?");
     values.push(Value::Integer(limit as i64));
     values.push(Value::Integer(offset as i64));
-    (sql, values)
-}
-
-/// 不经 FTS 驱动时的条件：可见性、范围、短词、过滤。递归范围先按路径区间取 rowid，
-/// 让外层沿可见性索引走。
-fn append_metadata_conditions(
-    sql: &mut String,
-    values: &mut Vec<Value>,
-    query: &SearchQuery,
-    text: &TextPredicates,
-    filters: &ResolvedFilters<'_>,
-) {
-    match recursive_path_range(query) {
-        Some(range) => {
-            sql.push_str(" WHERE f.rowid IN (SELECT rowid FROM files WHERE ");
-            append_descendant_path_range(sql, values, "path", &range);
-            sql.push_str(") AND ");
-            sql.push_str(QUERY_VISIBLE_PREDICATE);
-        }
-        None => {
-            sql.push_str(" WHERE ");
-            sql.push_str(QUERY_VISIBLE_PREDICATE);
-            append_scope_filter(sql, values, query);
-        }
-    }
-    text.append_short_term_sql(sql, values);
-    filters.append_sql(sql, values);
+    Ok((sql, values))
 }
 
 /// 从第 `first_column` 列起按 `HIT_COLUMNS` 加预览列的顺序读一条命中。
@@ -658,23 +470,12 @@ fn append_scope_filter(sql: &mut String, values: &mut Vec<Value>, query: &Search
         return;
     };
     if query.recursive {
-        let range = recursive_path_range(query).expect("recursive directory range");
         sql.push_str(" AND ");
-        append_descendant_path_range(sql, values, "f.path", &range);
+        append_descendant_path_range(sql, values, "f.path", &recursive_storage_range(directory));
     } else {
         sql.push_str(" AND f.parent_path = ?");
         values.push(Value::Blob(path_to_storage(directory)));
     }
-}
-
-fn recursive_path_range(query: &SearchQuery) -> Option<RecursiveStorageRange> {
-    if !query.recursive {
-        return None;
-    }
-    let SearchScope::Directory(directory) = &query.scope else {
-        return None;
-    };
-    Some(recursive_storage_range(directory))
 }
 
 /// 在某个文件夹里搜只要它下面的条目，不含它自己（它自己也有一行），和逐个读目录的回退一致。
@@ -693,7 +494,7 @@ fn append_descendant_path_range(
     values.push(Value::Blob(range.descendant_upper.clone()));
 }
 
-/// 所有词都是规范化名称的子串 → 名称命中；否则至少有一个词只在内容里。
+/// 所有词都在规范化名称里（或是它的拼音）→ 名称命中；否则至少有一个词只在内容里。
 fn match_source_for_hit(
     text_scope: SearchTextScope,
     terms: &SearchTerms,
@@ -702,7 +503,7 @@ fn match_source_for_hit(
     if terms.is_empty() {
         return MatchSource::Metadata;
     }
-    if text_scope == SearchTextScope::NameOnly || terms.all_in_name(search_name) {
+    if text_scope == SearchTextScope::NameOnly || terms.find_name(search_name) {
         MatchSource::Name
     } else {
         MatchSource::Content
@@ -718,7 +519,7 @@ fn content_snippet_from_preview(
     let normalized = collapse_preview_whitespace(preview)?;
     let match_character_index = terms
         .iter()
-        .filter(|term| !search_name.contains(term))
+        .filter(|term| !term_finds_name(term, search_name))
         .find_map(|term| locate_content_term(&normalized, term))?;
     Some(snippet_around_character(&normalized, match_character_index))
 }

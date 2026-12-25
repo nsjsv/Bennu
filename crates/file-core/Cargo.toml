@@ -50,6 +50,10 @@ xattr = "1.6.1"
 exacl = "0.13.0"
 rustix = { version = "1.1.4", features = ["fs", "mm"] }
 
+[build-dependencies]
+# 汉字的读音，编译时编成小表（见 build.rs）。
+pinyin = { version = "0.11", default-features = false, features = ["plain", "heteronym"] }
+
 [dev-dependencies]
 # 仅测试用：读回 ffmpeg 转出的 WebP 看对不对（主程序那份 image 不带 WebP 解码器）。
 image = { workspace = true, features = ["webp"] }

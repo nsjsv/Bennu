@@ -3,12 +3,12 @@
 //!
 //! - 停 [`RESET_AFTER`] 不打字，下一次输入重新开始（惰性过期，不需要定时器）。
 //! - 同一个字母连打（`aaa`）在以它开头的项之间轮流跳。
-//! - 名字里的常用汉字按拼音首字母也算：`xz` 匹配“下载”。
+//! - 名字里的汉字打拼音也算，全拼、首字母都行：`xiazai`、`xz` 匹配“下载”。
 
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
-use crate::pinyin_initials::pinyin_initial;
+use crate::pinyin::spelled_at_start;
 
 pub const RESET_AFTER: Duration = Duration::from_millis(1000);
 
@@ -21,7 +21,7 @@ pub struct TypeAheadBuffer {
 /// 这一次输入之后要找什么。都是小写。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeAheadQuery {
-    /// 名字（或汉字拼音首字母串）以它开头；从当前项开始找，当前项还匹配就不动。
+    /// 名字（或它的拼音）以它开头；从当前项开始找，当前项还匹配就不动。
     Prefix(String),
     /// 同一个字母连打：从当前项的下一项开始，找下一个以它开头的。
     Cycle(char),
@@ -121,8 +121,7 @@ pub fn find_adjacent_match<'n>(
         .find(|index| name_matches(&name(*index), &needle))
 }
 
-/// 名字小写后以 `needle` 开头，或把常用汉字换成拼音首字母（其余字符小写，空白去掉）后
-/// 以 `needle` 开头。
+/// 名字小写后以 `needle` 开头，或者开头几个字的拼音是它。
 pub fn name_matches(name: &str, needle: &str) -> bool {
     // 纯 ASCII 的名字逐字节比，不为每个名字分配一份小写串（没有匹配时一路比到底）。
     if name.is_ascii() {
@@ -131,23 +130,7 @@ pub fn name_matches(name: &str, needle: &str) -> bool {
             .get(..needle.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(needle.as_bytes()));
     }
-    if name.to_lowercase().starts_with(needle) {
-        return true;
-    }
-    let mut needle = needle.chars();
-    for character in name.chars().filter(|character| !character.is_whitespace()) {
-        let Some(expected) = needle.next() else {
-            return true;
-        };
-        let matched = match pinyin_initial(character) {
-            Some(initial) => initial == expected,
-            None => character.to_lowercase().eq(std::iter::once(expected)),
-        };
-        if !matched {
-            return false;
-        }
-    }
-    needle.next().is_none()
+    name.to_lowercase().starts_with(needle) || spelled_at_start(name, needle).is_some()
 }
 
 #[cfg(test)]
@@ -198,10 +181,12 @@ mod tests {
     }
 
     #[test]
-    fn prefixes_match_case_insensitively_and_by_pinyin_initials() {
+    fn prefixes_match_case_insensitively_and_by_pinyin() {
         assert!(name_matches("Report.pdf", "rep"));
         assert!(!name_matches("my report", "rep"));
         assert!(name_matches("下载", "xz"));
+        assert!(name_matches("下载", "xiazai"));
+        assert!(name_matches("下载", "xiaz"));
         assert!(name_matches("下载", "x"));
         assert!(name_matches("下载", "下"));
         assert!(name_matches("我的 文档", "wdw"));

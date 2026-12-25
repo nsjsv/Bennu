@@ -295,13 +295,12 @@ impl FileGroupKey {
     }
 }
 
-/// 名称首字母分组键：ASCII 字母→A..Z；常用简体字→拼音首字母（内置
-/// GB2312 一级字库表，统一成大写与 ASCII 组对齐）；数字/符号/生僻字/
-/// 空名→`#` 兜底。
+/// 名称首字母分组键：ASCII 字母→A..Z；汉字→拼音首字母（统一成大写与
+/// ASCII 组对齐）；数字/符号/空名→`#` 兜底。
 pub(crate) fn name_initial_group_key(name: &str) -> char {
     match name.chars().next() {
         Some(first) if first.is_ascii_alphabetic() => first.to_ascii_uppercase(),
-        Some(first) => file_core::pinyin_initials::pinyin_initial(first)
+        Some(first) => file_core::pinyin::pinyin_initial(first)
             .map(|initial| initial.to_ascii_uppercase())
             .unwrap_or('#'),
         None => '#',

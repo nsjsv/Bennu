@@ -28,7 +28,7 @@ pub mod media;
 pub mod mime;
 pub mod mount_table;
 pub mod ops;
-pub mod pinyin_initials;
+pub mod pinyin;
 pub mod scan;
 mod seven_zip_job;
 pub mod seven_zip_password;

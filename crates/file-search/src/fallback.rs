@@ -106,7 +106,7 @@ pub fn search_directory_fallback(
     let name_matches = |name: &str| match &name_regex {
         // 正则自行处理大小写折叠，匹配原名。
         Some(name_regex) => name_regex.is_match(name),
-        None => terms.all_in_name(&normalize_search_text(name)),
+        None => terms.find_name(&normalize_search_text(name)),
     };
 
     loop {
@@ -317,6 +317,26 @@ mod tests {
             .collect::<Vec<_>>();
         names.sort();
         assert_eq!(names, vec!["Alpha Report 1.txt", "alpha report 2.txt"]);
+    }
+
+    #[test]
+    fn chinese_names_are_found_by_pinyin_while_walking() {
+        let content = tempdir().unwrap();
+        for name in ["下载.txt", "音乐", "report.txt"] {
+            fs::write(content.path().join(name), "").unwrap();
+        }
+        for (terms, expected) in [
+            ("xiazai", "下载.txt"),
+            ("xz", "下载.txt"),
+            ("yinyue", "音乐"),
+        ] {
+            let hits = batches_of(&directory_query(content.path().to_path_buf(), terms))
+                .into_iter()
+                .flatten()
+                .map(|hit| hit.display_name)
+                .collect::<Vec<_>>();
+            assert_eq!(hits, [expected], "{terms}");
+        }
     }
 
     #[test]

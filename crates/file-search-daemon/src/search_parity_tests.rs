@@ -137,6 +137,9 @@ fn index_and_fallback_return_the_same_hits_for_the_same_query() {
     let cases = [
         ("报告", SearchFilters::default()),
         ("报", SearchFilters::default()),
+        ("baogao", SearchFilters::default()),
+        ("ndb", SearchFilters::default()),
+        ("bg pdf", SearchFilters::default()),
         ("repo", SearchFilters::default()),
         ("REPORT", SearchFilters::default()),
         ("report 2025", SearchFilters::default()),

@@ -85,18 +85,12 @@ impl BoxEntry {
         self
     }
 
-    /// 越小越靠前：整个名字对上（含拼音首字母对上整个名字）、开头、词首、拼音首字母开头、
-    /// 包含，最后是英文配置名。不匹配为 None。
+    /// 越小越靠前：整个名字对上（含拼音读完整个名字）、开头、词首、拼音开头、包含，最后是英文
+    /// 配置名。不匹配为 None。
     fn tier(&self, needle: &str) -> Option<u8> {
-        let pinyin =
-            !self.title.is_ascii() && file_core::type_ahead::name_matches(&self.title, needle);
-        let whole_pinyin = pinyin
-            && self
-                .title
-                .chars()
-                .filter(|character| !character.is_whitespace())
-                .count()
-                == needle.chars().count();
+        let pinyin = file_core::pinyin::spelled_at_start(&self.title, needle);
+        let whole_pinyin =
+            pinyin.is_some_and(|run| run.complete && run.length == self.title.len());
         if self.folded_title == needle || whole_pinyin {
             return Some(0);
         }
@@ -104,7 +98,7 @@ impl BoxEntry {
         if let Some(tier @ 0..=1) = in_title {
             return Some(tier + 1);
         }
-        if pinyin {
+        if pinyin.is_some() {
             return Some(3);
         }
         if in_title.is_some() {

@@ -5,9 +5,9 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text_matching::{content_tokens, normalize_search_text, SearchTerms};
+use crate::text_matching::{content_tokens, normalize_search_text, pinyin_runs, SearchTerms};
 
-/// 名字里每个词出现的位置（原文字节区间，已排序并合并重叠）。
+/// 名字里每个词出现的位置（原文字节区间，已排序并合并重叠）；字面上没有的词标出读成它的那几个汉字。
 pub fn name_match_ranges(text: &str, terms: &SearchTerms) -> Vec<Range<usize>> {
     // 逐个字素规范化，记下规范化后每个字来自原文的哪个字素：规范化会改变长度
     // （「ß」变「ss」、全角变半角），只能这样把规范化文本里的位置换回原文。
@@ -24,6 +24,14 @@ pub fn name_match_ranges(text: &str, terms: &SearchTerms) -> Vec<Range<usize>> {
     let char_index_of = |byte: usize| normalized[..byte].chars().count();
     let mut ranges = Vec::new();
     for term in terms.iter() {
+        if !normalized.contains(term) {
+            ranges.extend(pinyin_runs(&normalized, term).filter_map(|run| {
+                let first = sources.get(char_index_of(run.start))?;
+                let last = sources.get(char_index_of(run.start + run.length) - 1)?;
+                Some(first.start..last.end)
+            }));
+            continue;
+        }
         let term_chars = term.chars().count();
         // 重叠的出现也要找全（「ababa」里的两个「aba」），每次从上一次的下一个字起找。
         let mut from = 0;

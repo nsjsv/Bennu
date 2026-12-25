@@ -74,3 +74,20 @@ fn a_phrase_term_covers_its_words_and_the_gap_between_them() {
         ["年度 报告"]
     );
 }
+
+#[test]
+fn pinyin_marks_the_characters_it_reads() {
+    let text = "我的下载-Report.txt";
+    for (query, expected) in [
+        ("xiazai", vec!["下载"]),
+        ("xz report", vec!["下载", "Report"]),
+        ("wodexia", vec!["我的下"]),
+        ("rep", vec!["Rep"]),
+    ] {
+        assert_eq!(
+            highlighted(text, &name_match_ranges(text, &SearchTerms::parse(query))),
+            expected,
+            "{query}"
+        );
+    }
+}

@@ -740,24 +740,6 @@ fn recursive_scope_includes_only_what_is_under_the_directory() {
 }
 
 #[test]
-fn empty_recursive_scope_materializes_path_candidates_before_ordering() {
-    let database = SearchDatabase::in_memory().unwrap();
-    let mut query = SearchQuery::global(1, "");
-    query.scope = SearchScope::Directory(Path::new("/workspace").to_path_buf());
-
-    let plan = database.search_plan(&query).unwrap();
-
-    assert!(plan.iter().any(|step| step.contains("LIST SUBQUERY")));
-    assert!(plan
-        .iter()
-        .any(|step| step.contains("SEARCH files") && step.contains("path>? AND path<?")));
-    assert!(plan
-        .iter()
-        .any(|step| step.contains("files_visible_modified_name")));
-    assert!(!plan.iter().any(|step| step.starts_with("SCAN f")));
-}
-
-#[test]
 fn filters_by_time_range() {
     let database = SearchDatabase::in_memory().unwrap();
     let mut old = indexed_file("/tmp/old.txt", "old.txt", "alpha");

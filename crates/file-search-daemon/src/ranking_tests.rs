@@ -20,15 +20,20 @@ fn order<'a>(query: &str, names: &[&'a str]) -> Vec<&'a str> {
         .iter()
         .map(|name| {
             let search_name = normalize_search_text(name);
-            (relevance(&terms, &facts(name, &search_name), NOW), *name)
+            let rank = Ranker::new(&terms, NOW).relevance(&facts(name, &search_name));
+            (rank, *name)
         })
         .collect::<Vec<_>>();
     ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
     ranked.into_iter().map(|(_, name)| name).collect()
 }
 
+fn name_match(query: &str, name: &str) -> NameMatch {
+    Ranker::new(&SearchTerms::parse(query), NOW).name_match(name)
+}
+
 fn tier(query: &str, name: &str) -> NameTier {
-    name_match(name, &SearchTerms::parse(query)).tier
+    name_match(query, name).tier
 }
 
 #[test]
@@ -158,18 +163,18 @@ fn c4_a_single_character_ranks_prefix_before_infix() {
 
 #[test]
 fn separators_inside_a_term_do_not_break_the_typed_order() {
-    assert!(name_match("file_name-v2.txt", &SearchTerms::parse("file_name v2")).in_order);
+    assert!(name_match("file_name v2", "file_name-v2.txt").in_order);
 }
 
 #[test]
 fn a_dot_name_or_a_long_suffix_is_not_an_extension() {
-    assert_eq!(name_stem(".bashrc"), ".bashrc");
-    assert_eq!(name_stem("v1.2 notes"), "v1.2 notes");
-    assert_eq!(name_stem("report.tar.gz"), "report.tar");
+    assert_eq!(name_extension(".bashrc"), "");
+    assert_eq!(name_extension("v1.2 notes"), "");
+    assert_eq!(name_extension("report.tar.gz"), ".gz");
 }
 
 fn score(facts: RankingFacts<'_>) -> f64 {
-    relevance(&SearchTerms::parse("budget"), &facts, NOW)
+    Ranker::new(&SearchTerms::parse("budget"), NOW).relevance(&facts)
 }
 
 #[test]
@@ -251,4 +256,36 @@ fn r1_and_r2_recently_opened_files_outrank_recently_modified_ones() {
     });
     let untouched = score(facts("budget-c.md", "budget-c.md"));
     assert!(opened > modified && modified > untouched);
+}
+
+/// 拼音对上的比同样位置的字面命中低一档；同一档里字面命中在前。
+#[test]
+fn p1_pinyin_ranks_one_tier_below_the_same_literal_match() {
+    assert_eq!(
+        order(
+            "xiazai",
+            &[
+                "notes.txt",
+                "我的下载.txt",
+                "my-xiazai.txt",
+                "下载目录",
+                "xiazai-2024.txt",
+                "下载",
+                "xiazai.txt",
+                "old.xiazaimu",
+            ],
+        ),
+        [
+            "xiazai.txt",
+            "xiazai-2024.txt",
+            "下载",
+            "my-xiazai.txt",
+            "old.xiazaimu",
+            "下载目录",
+            "我的下载.txt",
+            "notes.txt",
+        ]
+    );
+    assert_eq!(tier("xiaz", "下载.zip"), NameTier::WordStart, "没打完");
+    assert_eq!(tier("bg 2024", "2024年度报告.docx"), NameTier::Contains);
 }

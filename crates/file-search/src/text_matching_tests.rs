@@ -134,3 +134,15 @@ fn ascii_names_normalize_the_same_as_through_unicode_normalization() {
         );
     }
 }
+
+/// 一个字母、没有字母的词不当拼音；只认字面的那一份永远不认拼音。
+#[test]
+fn only_words_of_two_letters_or_more_are_read_as_pinyin() {
+    let finds = |terms: &str, name: &str| SearchTerms::parse(terms).find_name(name);
+    assert!(finds("xz", "下载"));
+    assert!(finds("gongzuo 2024", "2024工作总结"));
+    assert!(finds("gz2024", "工作2024"));
+    assert!(!finds("x", "下载"));
+    assert!(!finds("2024", "工作"));
+    assert!(!SearchTerms::parse("xz").all_in_name("下载"));
+}

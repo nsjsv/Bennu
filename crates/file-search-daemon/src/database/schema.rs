@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{SearchError, SearchResult};
 
+use super::search::register_name_search;
 use super::{SearchDatabase, SCHEMA_VERSION};
 
 /// `id` 是全文索引和预览认这一行的号。写明成主键：没写明的行号，整库抄一遍（`VACUUM INTO`）时可能重排。
@@ -106,7 +107,8 @@ pub(super) const VISIBLE_FILE_COUNT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS v
 
 /// 每次打开都执行（没有才建），旧库下次打开就补上，不必升版本。`files_visible_search_name`
 /// 只放可见文件的规范化名字（2026-12-03 用户主机 53 万行 17 MB，整张 `files` 189 MB）：
-/// 1～2 个字的词全文索引查不了、只能逐个比名字，在它上面比，对上了才回表。
+/// 1～2 个字的词全文索引查不了、只能逐个比名字，在它上面比，对上了才回表。`files_visible_han_name`
+/// 又只放带汉字的（同一台机器 2601 行）：按拼音找名字在它上面比。
 pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible_modified_name
         ON files(observation_state, modified_ms DESC, display_name);
      CREATE INDEX IF NOT EXISTS files_child_files
@@ -121,6 +123,9 @@ pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible
      CREATE INDEX IF NOT EXISTS files_visible_search_name
         ON files(search_name)
         WHERE observation_state = 'observable';
+     CREATE INDEX IF NOT EXISTS files_visible_han_name
+        ON files(search_name)
+        WHERE observation_state = 'observable' AND search_name GLOB '*[一-鿿]*';
      CREATE INDEX IF NOT EXISTS directory_snapshots_root_path
         ON directory_snapshots(root_path, path);
      CREATE INDEX IF NOT EXISTS directory_snapshots_parent_path
@@ -145,6 +150,7 @@ impl SearchDatabase {
             transaction.commit()?;
         }
         self.connection.execute_batch(QUERY_INDEXES)?;
+        register_name_search(&self.connection)?;
         self.verify_search_storage_schema()
     }
 
@@ -249,7 +255,8 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
                'directory_snapshots_root_path',
                'directory_snapshots_parent_path',
                'files_tagged',
-               'files_visible_search_name'
+               'files_visible_search_name',
+               'files_visible_han_name'
            )",
         [],
         |row| row.get::<_, i64>(0),
@@ -282,7 +289,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         || search_root_mount_columns != "root_path,mount_point"
         || search_path_root_state_columns
             != "root_path,descendant_lower,descendant_upper,unavailable"
-        || required_index_count != 7
+        || required_index_count != 8
         || raw_fts_content_table_exists
     {
         return Err(SearchError::InvalidDatabaseSchema {

@@ -6,17 +6,16 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use file_search::filter_semantics::ResolvedFilters;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::Connection;
 
 use crate::error::SearchResult;
 use crate::model::{
     SearchFileKind, SearchMatchMode, SearchQuery, SearchSortDirection, SearchSortField,
-    SearchTextScope,
 };
 use crate::result_snapshots::SnapshotRow;
-use crate::text_matching::SearchTerms;
 
-use super::{candidate_sql, path_from_storage_bytes, TextPredicates};
+use super::candidates::{each_candidate, TextPredicates};
+use super::path_from_storage_bytes;
 
 struct OrderedCandidate {
     rowid: i64,
@@ -74,11 +73,11 @@ fn plain_candidates(
     text: &TextPredicates,
     filters: &ResolvedFilters<'_>,
 ) -> SearchResult<Vec<OrderedCandidate>> {
-    let (sql, values) = candidate_sql(connection, query, text, filters)?;
-    let mut statement = connection.prepare(&sql)?;
-    let candidates = statement
-        .query_map(params_from_iter(values), candidate_from_row)?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut candidates = Vec::new();
+    each_candidate(connection, query, text, filters, |row| {
+        candidates.push(candidate_from_row(row)?);
+        Ok(())
+    })?;
     Ok(candidates)
 }
 
@@ -89,17 +88,13 @@ fn regex_candidates(
     filters: &ResolvedFilters<'_>,
 ) -> SearchResult<Vec<OrderedCandidate>> {
     let name_regex = query.match_mode.name_regex(&query.terms)?;
-    let no_terms = TextPredicates::new(&SearchTerms::parse(""), SearchTextScope::NameOnly);
-    let (sql, values) = candidate_sql(connection, query, &no_terms, filters)?;
-    let mut statement = connection.prepare(&sql)?;
-    let mut rows = statement.query(params_from_iter(values))?;
     let mut candidates = Vec::new();
-    while let Some(row) = rows.next()? {
-        let display_name: String = row.get(2)?;
-        if name_regex.is_match(&display_name) {
+    each_candidate(connection, query, &TextPredicates::none(), filters, |row| {
+        if name_regex.is_match(row.get_ref(2)?.as_str()?) {
             candidates.push(candidate_from_row(row)?);
         }
-    }
+        Ok(())
+    })?;
     Ok(candidates)
 }
 

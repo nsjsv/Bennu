@@ -256,6 +256,7 @@ impl SearchDatabase {
         verify_current_schema(&connection)?;
         schema::verify_search_storage_schema(&connection)?;
         configure_read_only_connection(&connection)?;
+        search::register_name_search(&connection)?;
         Ok(Self { connection })
     }
 
@@ -702,6 +703,10 @@ mod ranked_paging_tests;
 #[cfg(test)]
 #[path = "database/ranking_golden_tests.rs"]
 mod ranking_golden_tests;
+
+#[cfg(test)]
+#[path = "database/real_index_timing_tests.rs"]
+mod real_index_timing_tests;
 
 #[cfg(test)]
 #[path = "database/schema_tests.rs"]

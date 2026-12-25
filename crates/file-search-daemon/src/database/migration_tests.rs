@@ -1,29 +1,43 @@
-use std::path::Path;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use tempfile::tempdir;
 
-use file_search::mime::MimeDatabase;
-
-use crate::extractor::ExtractionStatus;
+use super::migration::OLDEST_UPGRADABLE_SCHEMA;
+use super::tests::indexed_file;
+use super::{
+    DirectorySignature, DirectorySnapshot, EntryObservationState, IndexedEntryStageState,
+    IndexedFile, SearchDatabase, SCHEMA_VERSION,
+};
 use crate::model::{SearchFileKind, SearchQuery};
 use crate::query_state::QueryState;
 
-use super::{
-    path_to_storage, EntryStageProgress, IndexedEntryStageState, IndexedFile, SearchDatabase,
-    SCHEMA_VERSION,
-};
-
-#[test]
-fn path_migration_failure_rolls_back_every_rebuilt_table() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let connection = Connection::open(&database_path).unwrap();
+/// 把现在这一版的库改回 `version` 那一版的样子：两个阶段在自己的表里，行号没写明成主键，还有后来不用的列。
+pub(crate) fn rewrite_as_schema(database_path: &Path, version: i64) {
+    let connection = Connection::open(database_path).unwrap();
     connection
         .execute_batch(
-            "CREATE TABLE files (
-                path TEXT PRIMARY KEY,
-                parent_path TEXT NOT NULL,
+            "CREATE TABLE file_stage_state (
+                path BLOB PRIMARY KEY,
+                metadata_stage_state TEXT NOT NULL,
+                content_stage_state TEXT NOT NULL,
+                content_digest INTEGER,
+                content_cooldown_until_ms INTEGER
+             );
+             INSERT INTO file_stage_state
+                SELECT path, metadata_stage_state, content_stage_state, content_digest,
+                       content_cooldown_until_ms
+                FROM files WHERE kind <> 'directory';
+             CREATE INDEX file_stage_state_content_refresh_due
+                ON file_stage_state(content_cooldown_until_ms)
+                WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL;
+             CREATE TABLE search_data_migrations (name TEXT PRIMARY KEY) WITHOUT ROWID;
+             INSERT INTO search_data_migrations VALUES ('legacy_tombstone_recovery_v1');
+             CREATE TABLE previous_files (
+                path BLOB PRIMARY KEY,
+                parent_path BLOB NOT NULL,
                 display_name TEXT NOT NULL,
                 kind TEXT NOT NULL,
                 size INTEGER NOT NULL,
@@ -33,772 +47,306 @@ fn path_migration_failure_rolls_back_every_rebuilt_table() {
                 mime_type TEXT,
                 content_status TEXT NOT NULL,
                 tombstoned INTEGER NOT NULL DEFAULT 0,
-                device INTEGER,
-                inode INTEGER,
                 mtime_ns INTEGER,
                 ctime_ns INTEGER,
                 observation_state TEXT NOT NULL DEFAULT 'observable'
                     CHECK (observation_state IN ('observable', 'inaccessible')),
-                scan_generation INTEGER NOT NULL DEFAULT 0
+                scan_generation INTEGER NOT NULL DEFAULT 0,
+                search_name TEXT NOT NULL DEFAULT '',
+                tags TEXT,
+                tag_keys TEXT NOT NULL DEFAULT ''
              );
-             CREATE TABLE file_stage_state (
-                path TEXT PRIMARY KEY,
-                metadata_stage_state TEXT NOT NULL,
-                content_stage_state TEXT NOT NULL
-             );
-             CREATE TABLE directory_snapshots (
-                path TEXT PRIMARY KEY,
-                parent_path TEXT NOT NULL,
-                root_path TEXT NOT NULL,
-                device INTEGER NOT NULL,
-                inode INTEGER NOT NULL,
-                mtime_ns INTEGER NOT NULL,
-                ctime_ns INTEGER NOT NULL,
-                observation_state TEXT NOT NULL DEFAULT 'observable'
-                    CHECK (observation_state IN ('observable', 'inaccessible'))
-             );
-             CREATE VIRTUAL TABLE file_search_fts
-                USING fts5(path UNINDEXED, name, content);
-             CREATE TABLE directory_snapshots_path_migration (sentinel INTEGER);
-             PRAGMA user_version = 7;",
+             INSERT INTO previous_files (
+                rowid, path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
+                created_ms, mime_type, content_status, mtime_ns, ctime_ns, observation_state,
+                search_name, tags, tag_keys
+             )
+                SELECT id, path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
+                       created_ms, mime_type, content_status, mtime_ns, ctime_ns,
+                       observation_state, search_name, tags, tag_keys
+                FROM files;
+             DROP TABLE files;
+             ALTER TABLE previous_files RENAME TO files;
+             CREATE INDEX files_visible_modified_name
+                ON files(tombstoned, observation_state, modified_ms DESC, display_name);
+             CREATE INDEX files_visible_search_name
+                ON files(search_name)
+                WHERE tombstoned = 0 AND observation_state = 'observable';
+             CREATE TRIGGER visible_file_count_update
+                AFTER UPDATE OF tombstoned, observation_state ON files
+             BEGIN
+                UPDATE visible_file_count SET visible_files = 0;
+             END;",
         )
         .unwrap();
-    let content_status = serde_json::to_string(&ExtractionStatus::Indexed).unwrap();
-    connection
-        .execute(
-            "INSERT INTO files (
-                path, parent_path, display_name, kind, size, content_status
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                "/tmp/note.txt",
-                "/tmp",
-                "note.txt",
-                "file",
-                4_i64,
-                content_status,
-            ],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO file_stage_state
-                (path, metadata_stage_state, content_stage_state)
-             VALUES (?1, 'complete', 'complete')",
-            ["/tmp/note.txt"],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO directory_snapshots (
-                path, parent_path, root_path, device, inode, mtime_ns, ctime_ns
-             ) VALUES (?1, ?2, ?3, 1, 2, 3, 4)",
-            ["/tmp", "/", "/tmp"],
-        )
-        .unwrap();
-    drop(connection);
-
-    assert!(SearchDatabase::open(&database_path).is_err());
-
-    let connection = Connection::open(&database_path).unwrap();
-    let schema_version: i64 = connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(schema_version, 7);
-    for (table, expected_path) in [
-        ("files", "/tmp/note.txt"),
-        ("file_stage_state", "/tmp/note.txt"),
-        ("directory_snapshots", "/tmp"),
-    ] {
-        let (path_type, path): (String, String) = connection
-            .query_row(
-                &format!("SELECT typeof(path), path FROM {table} LIMIT 1"),
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+    if version < 21 {
+        connection
+            .execute_batch("DROP TABLE search_path_root_states;")
+            .unwrap();
+    }
+    if version < 19 {
+        connection
+            .execute_batch(
+                "ALTER TABLE files ADD COLUMN device INTEGER;
+                 ALTER TABLE files ADD COLUMN inode INTEGER;
+                 UPDATE files SET device = 28, inode = 9999;
+                 ALTER TABLE directory_snapshots ADD COLUMN device INTEGER NOT NULL DEFAULT 28;
+                 ALTER TABLE directory_snapshots ADD COLUMN inode INTEGER NOT NULL DEFAULT 9999;
+                 ALTER TABLE search_root_mounts
+                    ADD COLUMN device INTEGER NOT NULL DEFAULT 28 CHECK(device >= 0);",
             )
             .unwrap();
-        assert_eq!(path_type, "text", "table {table}");
-        assert_eq!(path, expected_path, "table {table}");
     }
-    let partial_tables: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master
-             WHERE type = 'table'
-               AND name IN ('files_path_migration', 'file_stage_state_path_migration')",
-            [],
-            |row| row.get(0),
-        )
+    if version < 18 {
+        connection
+            .execute_batch("DROP TRIGGER visible_file_count_update; DROP TABLE visible_file_count;")
+            .unwrap();
+    }
+    if version < 16 {
+        connection
+            .execute_batch(
+                "ALTER TABLE files DROP COLUMN tags; ALTER TABLE files DROP COLUMN tag_keys;",
+            )
+            .unwrap();
+    }
+    connection
+        .pragma_update(None, "user_version", version)
         .unwrap();
-    assert_eq!(partial_tables, 0);
 }
 
-fn create_schema_eight_database(database_path: &Path) -> i64 {
+fn folder(path: &str) -> (DirectorySnapshot, IndexedFile) {
+    let row = IndexedFile {
+        kind: SearchFileKind::Directory,
+        content: None,
+        ..indexed_file(path, "Clients", "")
+    };
+    let snapshot = DirectorySnapshot {
+        path: row.path.clone(),
+        parent_path: row.parent_path.clone(),
+        root_path: PathBuf::from("/p"),
+        signature: DirectorySignature {
+            mtime_ns: 3,
+            ctime_ns: 4,
+        },
+        observation_state: EntryObservationState::Observable,
+    };
+    (snapshot, row)
+}
+
+/// 三个文件、一个文件夹：读过正文的，正文还欠着的，看不到的。
+fn sample_index(database_path: &Path) {
     let database = SearchDatabase::open(database_path).unwrap();
-    let content_status = serde_json::to_string(&ExtractionStatus::Indexed).unwrap();
-    database
-        .connection
-        .execute(
-            "INSERT INTO files (
-                path, parent_path, display_name, kind, size, content_status
-             ) VALUES (?1, ?2, 'legacy.txt', 'file', 11, ?3)",
-            params![
-                path_to_storage(Path::new("/tmp/legacy.txt")),
-                path_to_storage(Path::new("/tmp")),
-                content_status,
-            ],
-        )
-        .unwrap();
-    let file_rowid = database.connection.last_insert_rowid();
-    database
-        .connection
-        .execute_batch(
-            "DROP TABLE file_search_fts;
-             DROP TABLE file_search_snippets;
-             CREATE VIRTUAL TABLE file_search_fts
-                USING fts5(path UNINDEXED, name, content);",
-        )
-        .unwrap();
-    database
-        .connection
-        .execute(
-            "INSERT INTO file_search_fts(rowid, path, name, content)
-             VALUES(?1, '/tmp/legacy.txt', 'legacy.txt', 'preserved needle body')",
-            [file_rowid],
-        )
-        .unwrap();
-    database
-        .connection
-        .pragma_update(None, "user_version", 8)
-        .unwrap();
-    file_rowid
-}
-
-fn assert_schema_eight_fts_preserved(database_path: &Path, expected_rows: i64) {
-    let connection = Connection::open(database_path).unwrap();
-    assert_eq!(
-        connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        8
-    );
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT COUNT(*) FROM file_search_fts
-                 WHERE file_search_fts MATCH 'needle'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        expected_rows
-    );
-}
-
-fn assert_no_migration_fts_table(database_path: &Path) {
-    let connection = Connection::open(database_path).unwrap();
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_schema
-                 WHERE name = 'file_search_fts_v9'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
-fn schema_eight_fulltext_migration_preserves_hits_and_builds_bounded_preview() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let expected_rowid = create_schema_eight_database(&database_path);
-
-    let database = SearchDatabase::open(&database_path).unwrap();
-    assert_eq!(
+    // 行号和插入的先后错开：升级要照搬行号，不是重新编一遍。
+    for number in 0..40 {
+        let path = format!("/p/gone/{number}.txt");
         database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        SCHEMA_VERSION
-    );
-    assert_eq!(
-        database
-            .connection
-            .query_row("SELECT rowid FROM file_search_fts", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap(),
-        expected_rowid
-    );
-    assert_eq!(
-        database
-            .connection
-            .query_row(
-                "SELECT preview FROM file_search_snippets WHERE file_rowid = ?1",
-                [expected_rowid],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap(),
-        "preserved needle body"
-    );
-    let hits = database
-        .search(&SearchQuery::global(1, "needle"), &QueryState::default())
-        .unwrap()
-        .hits;
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].path, Path::new("/tmp/legacy.txt"));
-}
-
-#[test]
-fn schema_ten_migration_adds_path_configuration_without_losing_search_rows() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let database = SearchDatabase::open(&database_path).unwrap();
+            .upsert_file(&indexed_file(&path, "gone.txt", "gone"))
+            .unwrap();
+    }
+    let (snapshot, row) = folder("/p/Clients");
+    database.upsert_directory(&snapshot, Some(&row)).unwrap();
+    database
+        .upsert_file(&indexed_file("/p/note.txt", "note.txt", "signed needle"))
+        .unwrap();
     database
         .upsert_file(&IndexedFile {
-            path: Path::new("/tmp/preserved.txt").to_path_buf(),
-            parent_path: Path::new("/tmp").to_path_buf(),
-            display_name: "preserved.txt".to_owned(),
-            kind: SearchFileKind::File,
-            size: 9,
-            modified_ms: None,
-            accessed_ms: None,
-            created_ms: None,
-            mime_type: Some("text/plain".to_owned()),
-            stage_state: IndexedEntryStageState {
-                metadata: EntryStageProgress::Complete,
-                content: EntryStageProgress::Complete,
-            },
-            content: Some("schema ten needle".to_owned()),
-            extraction_status: ExtractionStatus::Indexed,
-            mtime_ns: Some(3),
-            ctime_ns: Some(4),
-            tags: Vec::new(),
+            stage_state: IndexedEntryStageState::pending(),
+            ..indexed_file("/p/owed.txt", "owed.txt", "owed words")
         })
         .unwrap();
     database
-        .connection
-        .execute_batch(
-            "DROP TABLE search_root_mounts;
-             DROP TABLE search_path_configuration;
-             PRAGMA user_version = 9;",
-        )
+        .upsert_inaccessible_file(&indexed_file("/p/locked.txt", "locked.txt", "hidden"))
         .unwrap();
-    drop(database);
+    database.delete_scope(Path::new("/p/gone"), &[]).unwrap();
+}
 
-    let database = SearchDatabase::open(&database_path).unwrap();
+type StoredFile = (i64, Vec<u8>, String, [Option<String>; 4], Option<i64>);
 
-    assert_eq!(
-        database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        SCHEMA_VERSION
-    );
-    // 途经 schema 12：名称立即可搜，内容等服务后台重新提取。
-    assert_eq!(
-        database
-            .search(&SearchQuery::global(1, "preserved"), &QueryState::default())
-            .unwrap()
-            .hits
-            .len(),
-        1
-    );
-    assert_eq!(
-        database
-            .entry_stage_state(Path::new("/tmp/preserved.txt"))
-            .unwrap()
-            .unwrap()
-            .content,
-        EntryStageProgress::Pending
-    );
-    assert!(database.read_search_path_configuration().unwrap().is_none());
-    assert!(database.read_search_root_mounts().unwrap().is_empty());
+fn stored_files(database: &SearchDatabase) -> Vec<StoredFile> {
+    database
+        .connection
+        .prepare(
+            "SELECT id, path, observation_state, metadata_stage_state, content_stage_state,
+                    content_digest, content_status, mtime_ns
+             FROM files ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                [
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get::<_, Option<i64>>(5)?
+                        .map(|digest| digest.to_string()),
+                    row.get(6)?,
+                ],
+                row.get(7)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn found(database: &SearchDatabase, terms: &str) -> Vec<PathBuf> {
+    database
+        .search(&SearchQuery::global(1, terms), &QueryState::default())
+        .unwrap()
+        .hits
+        .into_iter()
+        .map(|hit| hit.path)
+        .collect()
 }
 
 #[test]
-fn schema_twelve_migration_indexes_names_by_any_part_and_queues_content_again() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let database = SearchDatabase::open(&database_path).unwrap();
-    for (path, name, status) in [
-        (
-            "/tmp/年度报告.pdf",
-            "年度报告.pdf",
-            ExtractionStatus::Indexed,
-        ),
-        ("/tmp/Ärger.md", "Ärger.md", ExtractionStatus::Unsupported),
-    ] {
-        database
-            .upsert_file(&IndexedFile {
-                path: Path::new(path).to_path_buf(),
-                parent_path: Path::new("/tmp").to_path_buf(),
-                display_name: name.to_owned(),
-                kind: SearchFileKind::File,
-                size: 9,
-                modified_ms: None,
-                accessed_ms: None,
-                created_ms: None,
-                mime_type: None,
-                stage_state: IndexedEntryStageState {
-                    metadata: EntryStageProgress::Complete,
-                    content: EntryStageProgress::Complete,
-                },
-                content: Some("body".to_owned()),
-                extraction_status: status,
-                mtime_ns: Some(3),
-                ctime_ns: Some(4),
-                tags: Vec::new(),
-            })
-            .unwrap();
+fn every_version_that_can_be_upgraded_keeps_its_rows_and_hits() {
+    for version in OLDEST_UPGRADABLE_SCHEMA..SCHEMA_VERSION {
+        let directory = tempdir().unwrap();
+        let database_path = directory.path().join("search.sqlite");
+        sample_index(&database_path);
+        let before = stored_files(&SearchDatabase::open(&database_path).unwrap());
+        rewrite_as_schema(&database_path, version);
+
+        let upgraded = SearchDatabase::open(&database_path).unwrap();
+        assert_eq!(stored_files(&upgraded), before, "schema {version}");
+        assert_eq!(found(&upgraded, "needle"), [Path::new("/p/note.txt")]);
+        assert_eq!(found(&upgraded, "clients"), [Path::new("/p/Clients")]);
+        assert!(found(&upgraded, "locked").is_empty());
+        assert_eq!(upgraded.indexed_file_count().unwrap(), 3);
+        assert_eq!(upgraded.directory_snapshot_count().unwrap(), 1);
+        SearchDatabase::open_read_only(&database_path).unwrap();
     }
-    // 退回 schema 11 的样子：没有规范化名称列，FTS 是默认分词、原样写名称。
-    database
-        .connection
-        .execute_batch(
-            "DROP TABLE file_search_fts;
-             CREATE VIRTUAL TABLE file_search_fts USING fts5(
-                name, content, content = '', contentless_delete = 1, detail = full
-             );
-             INSERT INTO file_search_fts(rowid, name, content)
-                SELECT rowid, display_name, 'body' FROM files;
-             DROP INDEX files_visible_search_name;
-             ALTER TABLE files DROP COLUMN search_name;
-             PRAGMA user_version = 11;",
-        )
-        .unwrap();
-    drop(database);
-
-    let database = SearchDatabase::open(&database_path).unwrap();
-
-    let names = |terms: &str| {
-        database
-            .search(&SearchQuery::global(1, terms), &QueryState::default())
-            .unwrap()
-            .hits
-            .into_iter()
-            .map(|hit| hit.display_name)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(names("报告"), ["年度报告.pdf"]);
-    assert_eq!(names("arger"), ["Ärger.md"]);
-    // 已提取内容的文件重新排队；没有内容的不动。
-    assert_eq!(
-        database
-            .entry_stage_state(Path::new("/tmp/年度报告.pdf"))
-            .unwrap()
-            .unwrap()
-            .content,
-        EntryStageProgress::Pending
-    );
-    assert_eq!(
-        database
-            .entry_stage_state(Path::new("/tmp/Ärger.md"))
-            .unwrap()
-            .unwrap()
-            .content,
-        EntryStageProgress::Complete
-    );
 }
 
-/// 每一步只记自己到达的版本：后面一步失败时，重来会从失败的那一步继续，而不是被跳过。
+/// 库里并掉的表、换掉的行空出来的页还给盘；正文在里面，新文件一样只有自己能看。
 #[test]
-fn an_interrupted_migration_resumes_at_the_failed_step() {
+fn an_upgraded_index_holds_no_empty_pages_and_stays_private() {
     let directory = tempdir().unwrap();
     let database_path = directory.path().join("search.sqlite");
+    sample_index(&database_path);
+    rewrite_as_schema(&database_path, SCHEMA_VERSION - 1);
+    fs::write(directory.path().join("search.sqlite.compact"), "半截的").unwrap();
+
     let database = SearchDatabase::open(&database_path).unwrap();
-    let user_version = |database: &SearchDatabase| {
-        database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap()
-    };
-    // 回到 schema 9，并让 schema 12 那一步读不到 FTS 表而失败。
-    database
+    let free: i64 = database
         .connection
-        .execute_batch(
-            "DROP TABLE search_root_mounts;
-             DROP TABLE search_path_configuration;
-             DROP TABLE file_search_fts;
-             DROP INDEX files_visible_search_name;
-             ALTER TABLE files DROP COLUMN search_name;
-             PRAGMA user_version = 9;",
-        )
+        .query_row("PRAGMA freelist_count", [], |row| row.get(0))
         .unwrap();
-
-    assert!(database.migrate().is_err());
-    assert_eq!(user_version(&database), 11);
-
-    database
-        .connection
-        .execute_batch(
-            "CREATE VIRTUAL TABLE file_search_fts USING fts5(
-                name, content, content = '', contentless_delete = 1, detail = full
-             );",
-        )
-        .unwrap();
-    database.migrate().unwrap();
-    assert_eq!(user_version(&database), SCHEMA_VERSION);
+    assert_eq!(free, 0);
+    let mode = fs::metadata(&database_path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert!(!directory.path().join("search.sqlite.compact").exists());
 }
 
+/// 升到一半出错，旧库一行没动，下次再来。
 #[test]
-fn schema_nine_create_failure_rolls_back_to_schema_eight() {
+fn a_failed_upgrade_leaves_the_old_index_as_it_was() {
     let directory = tempdir().unwrap();
     let database_path = directory.path().join("search.sqlite");
-    create_schema_eight_database(&database_path);
+    sample_index(&database_path);
+    rewrite_as_schema(&database_path, 21);
     let connection = Connection::open(&database_path).unwrap();
     connection
-        .execute_batch("CREATE TABLE file_search_fts_v9(sentinel INTEGER);")
+        .execute_batch("ALTER TABLE file_stage_state RENAME TO elsewhere;")
         .unwrap();
-    drop(connection);
 
     assert!(SearchDatabase::open(&database_path).is_err());
-    assert_schema_eight_fts_preserved(&database_path, 1);
-    let connection = Connection::open(&database_path).unwrap();
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE name = 'file_search_fts_v9'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap(),
-        "CREATE TABLE file_search_fts_v9(sentinel INTEGER)"
-    );
-}
-
-#[test]
-fn schema_nine_validation_failure_rolls_back_to_schema_eight() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    create_schema_eight_database(&database_path);
-    let connection = Connection::open(&database_path).unwrap();
-    connection
-        .execute(
-            "INSERT INTO file_search_fts(rowid, path, name, content)
-             VALUES(999, '/tmp/orphan.txt', 'orphan.txt', 'needle orphan')",
+    let left: (i64, i64) = connection
+        .query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version),
+                    (SELECT COUNT(*) FROM files WHERE tombstoned = 0)",
             [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
+        .unwrap();
+    assert_eq!(left, (21, 4));
+
+    connection
+        .execute_batch("ALTER TABLE elsewhere RENAME TO file_stage_state;")
         .unwrap();
     drop(connection);
-
-    assert!(SearchDatabase::open(&database_path).is_err());
-    assert_schema_eight_fts_preserved(&database_path, 2);
-    assert_no_migration_fts_table(&database_path);
+    let upgraded = SearchDatabase::open(&database_path).unwrap();
+    assert_eq!(found(&upgraded, "needle"), [Path::new("/p/note.txt")]);
 }
 
+/// 关了正文以后空出一大块：下次打开就还给盘。有人正看着库时先不动，照常能用。
 #[test]
-fn schema_nine_copy_failure_rolls_back_to_schema_eight() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let file_rowid = create_schema_eight_database(&database_path);
-    let connection = Connection::open(&database_path).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE file_search_fts;
-             CREATE VIRTUAL TABLE file_search_fts
-                USING fts5(path UNINDEXED, name, body);",
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO file_search_fts(rowid, path, name, body)
-             VALUES(?1, '/tmp/legacy.txt', 'legacy.txt', 'preserved needle body')",
-            [file_rowid],
-        )
-        .unwrap();
-    drop(connection);
-
-    assert!(SearchDatabase::open(&database_path).is_err());
-    let connection = Connection::open(&database_path).unwrap();
-    assert_eq!(
-        connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        8
-    );
-    assert_eq!(
-        connection
-            .query_row("SELECT body FROM file_search_fts", [], |row| {
-                row.get::<_, String>(0)
-            })
-            .unwrap(),
-        "preserved needle body"
-    );
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'file_search_fts_v9'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
-fn schema_nine_replace_failure_rolls_back_to_schema_eight() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    create_schema_eight_database(&database_path);
-    let connection = Connection::open(&database_path).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE file_search_snippets(
-                file_rowid INTEGER PRIMARY KEY,
-                preview TEXT NOT NULL
-             );
-             INSERT INTO file_search_snippets VALUES(77, 'sentinel');",
-        )
-        .unwrap();
-    drop(connection);
-
-    assert!(SearchDatabase::open(&database_path).is_err());
-    assert_schema_eight_fts_preserved(&database_path, 1);
-    assert_no_migration_fts_table(&database_path);
-    let connection = Connection::open(&database_path).unwrap();
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT preview FROM file_search_snippets WHERE file_rowid = 77",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap(),
-        "sentinel"
-    );
-}
-
-#[test]
-fn schema_eleven_migration_resets_skipped_office_content_for_reextraction() {
+fn an_index_left_mostly_empty_shrinks_the_next_time_it_opens() {
     let directory = tempdir().unwrap();
     let database_path = directory.path().join("search.sqlite");
     let database = SearchDatabase::open(&database_path).unwrap();
-    let skipped_office_file = IndexedFile {
-        path: Path::new("/tmp/report.docx").to_path_buf(),
-        parent_path: Path::new("/tmp").to_path_buf(),
-        display_name: "report.docx".to_owned(),
-        kind: SearchFileKind::File,
-        size: 9,
-        modified_ms: None,
-        accessed_ms: None,
-        created_ms: None,
-        mime_type: Some(
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document".to_owned(),
-        ),
-        stage_state: IndexedEntryStageState {
-            metadata: EntryStageProgress::Complete,
-            content: EntryStageProgress::Skipped,
-        },
-        content: None,
-        extraction_status: ExtractionStatus::ResourceBudgetExceeded {
-            tool: "pandoc".to_owned(),
-        },
-        mtime_ns: Some(3),
-        ctime_ns: Some(4),
-        tags: Vec::new(),
-    };
-    let skipped_plain_text_file = IndexedFile {
-        path: Path::new("/tmp/legacy.txt").to_path_buf(),
-        parent_path: Path::new("/tmp").to_path_buf(),
-        display_name: "legacy.txt".to_owned(),
-        kind: SearchFileKind::File,
-        size: 4,
-        modified_ms: None,
-        accessed_ms: None,
-        created_ms: None,
-        mime_type: Some("text/plain".to_owned()),
-        stage_state: IndexedEntryStageState {
-            metadata: EntryStageProgress::Complete,
-            content: EntryStageProgress::Skipped,
-        },
-        content: None,
-        extraction_status: ExtractionStatus::NonUtf8,
-        mtime_ns: Some(7),
-        ctime_ns: Some(8),
-        tags: Vec::new(),
-    };
-    database.upsert_file(&skipped_office_file).unwrap();
-    database.upsert_file(&skipped_plain_text_file).unwrap();
+    database
+        .upsert_file(&indexed_file("/p/note.txt", "note.txt", "signed needle"))
+        .unwrap();
     database
         .connection
-        .execute_batch("PRAGMA user_version = 10;")
+        .execute_batch(
+            "CREATE TABLE ballast (bytes BLOB);
+             INSERT INTO ballast VALUES (zeroblob(40000000));
+             DROP TABLE ballast;",
+        )
         .unwrap();
     drop(database);
+    let size = || fs::metadata(&database_path).unwrap().len();
+    assert!(size() > 40_000_000);
 
-    let database = SearchDatabase::open(&database_path).unwrap();
-
-    assert_eq!(
-        database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        SCHEMA_VERSION
-    );
-    assert_eq!(
-        database
-            .entry_stage_state(Path::new("/tmp/report.docx"))
-            .unwrap()
-            .expect("migrated office row must stay present")
-            .content,
-        EntryStageProgress::Pending,
-        "office documents skipped by the old extractor must be re-extracted"
-    );
-    assert_eq!(
-        database
-            .entry_stage_state(Path::new("/tmp/legacy.txt"))
-            .unwrap()
-            .expect("control row must stay present")
-            .content,
-        EntryStageProgress::Pending,
-        "schema 13 reads every previously skipped file again"
-    );
-}
-
-fn indexed_file(path: &str, mime_type: Option<&str>, content: EntryStageProgress) -> IndexedFile {
-    let path = Path::new(path).to_path_buf();
-    IndexedFile {
-        display_name: path.file_name().unwrap().to_string_lossy().into_owned(),
-        parent_path: path.parent().unwrap().to_path_buf(),
-        path,
-        kind: SearchFileKind::File,
-        size: 4,
-        modified_ms: None,
-        accessed_ms: None,
-        created_ms: None,
-        mime_type: mime_type.map(str::to_owned),
-        stage_state: IndexedEntryStageState {
-            metadata: EntryStageProgress::Complete,
-            content,
-        },
-        content: (content == EntryStageProgress::Complete).then(|| "body".to_owned()),
-        extraction_status: match content {
-            EntryStageProgress::Complete => ExtractionStatus::Indexed,
-            _ => ExtractionStatus::Unsupported,
-        },
-        mtime_ns: Some(3),
-        ctime_ns: Some(4),
-        tags: Vec::new(),
-    }
-}
-
-/// 类型改由系统类型库判断后：类型列按名字重算；跳过的、名字定不下类型的、按原文入索引
-/// 的网页重新排队，其余不动。
-#[test]
-fn schema_thirteen_migration_retypes_files_and_queues_what_reads_differently() {
-    if !Path::new("/usr/share/mime/mime.cache").exists() {
-        return;
-    }
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let database = SearchDatabase::open(&database_path).unwrap();
-    for file in [
-        indexed_file("/tmp/notes.csv", None, EntryStageProgress::Skipped),
-        indexed_file(
-            "/tmp/page.html",
-            Some("text/html"),
-            EntryStageProgress::Complete,
-        ),
-        indexed_file(
-            "/tmp/plain.txt",
-            Some("text/plain"),
-            EntryStageProgress::Complete,
-        ),
-        indexed_file("/tmp/runme", None, EntryStageProgress::Complete),
-    ] {
-        database.upsert_file(&file).unwrap();
-    }
-    // 只跑第 13 步：打开旧库会一路迁到最新，schema 14 会把按文字读过的文件也排队。
-    database
-        .migrate_content_types(&MimeDatabase::system())
+    let reader = Connection::open(&database_path).unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM files;")
         .unwrap();
+    let database = SearchDatabase::open(&database_path).unwrap();
+    assert!(size() > 40_000_000);
+    assert_eq!(found(&database, "needle"), [Path::new("/p/note.txt")]);
+    drop((database, reader));
 
-    let state = |path: &str| {
-        database
-            .entry_stage_state(Path::new(path))
-            .unwrap()
-            .unwrap()
-            .content
-    };
-    let mime_type = |path: &str| -> Option<String> {
-        database
-            .connection
+    let database = SearchDatabase::open(&database_path).unwrap();
+    assert!(size() < 1_000_000, "{}", size());
+    assert_eq!(found(&database, "needle"), [Path::new("/p/note.txt")]);
+}
+
+/// 拿一份真索引的副本升：报多久、多大，核对行数、全文还对得上。
+/// `FILE_MANAGER_INDEX_COPY=/dev/shm/…/search.sqlite cargo test --profile fast -p file-search-daemon --lib a_real_index -- --ignored --nocapture`
+#[test]
+#[ignore = "要一份真索引的副本，会改它"]
+fn a_real_index_copy_upgrades() {
+    let database_path = PathBuf::from(std::env::var_os("FILE_MANAGER_INDEX_COPY").unwrap());
+    let summary = |connection: &Connection| {
+        connection
             .query_row(
-                "SELECT mime_type FROM files WHERE path = ?1",
-                [path_to_storage(Path::new(path))],
-                |row| row.get(0),
+                "SELECT (SELECT COUNT(*) FROM files), (SELECT SUM(rowid) FROM files),
+                        (SELECT COUNT(*) FROM file_search_snippets),
+                        (SELECT COUNT(*) FROM file_search_fts
+                         WHERE file_search_fts MATCH 'content: readme'),
+                        (SELECT visible_files FROM visible_file_count)",
+                [],
+                |row| {
+                    (0..5)
+                        .map(|column| row.get::<_, i64>(column))
+                        .collect::<Result<Vec<_>, _>>()
+                },
             )
             .unwrap()
     };
-    assert_eq!(state("/tmp/notes.csv"), EntryStageProgress::Pending);
-    assert_eq!(mime_type("/tmp/notes.csv").as_deref(), Some("text/csv"));
-    assert_eq!(state("/tmp/page.html"), EntryStageProgress::Pending);
-    assert_eq!(state("/tmp/plain.txt"), EntryStageProgress::Complete);
-    assert_eq!(mime_type("/tmp/plain.txt").as_deref(), Some("text/plain"));
-    assert_eq!(state("/tmp/runme"), EntryStageProgress::Pending);
-    assert_eq!(mime_type("/tmp/runme"), None);
-}
-
-/// 文字类正文改成「转出来不像文字的不存、按字节截断」后：按文字读过正文的文件（纯文本、
-/// 网页）重新排队；pdf 不是按文字读的，没存正文的也不受影响，都不动。
-#[test]
-fn schema_fourteen_migration_queues_content_read_as_text_again() {
-    if !Path::new("/usr/share/mime/mime.cache").exists() {
-        return;
-    }
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
+    let before = summary(&Connection::open(&database_path).unwrap());
+    let size = || fs::metadata(&database_path).unwrap().len() / 1_000_000;
+    let (old_size, started) = (size(), std::time::Instant::now());
     let database = SearchDatabase::open(&database_path).unwrap();
-    for file in [
-        indexed_file(
-            "/tmp/game.resS",
-            Some("text/plain"),
-            EntryStageProgress::Complete,
-        ),
-        indexed_file(
-            "/tmp/page.html",
-            Some("text/html"),
-            EntryStageProgress::Complete,
-        ),
-        indexed_file(
-            "/tmp/report.pdf",
-            Some("application/pdf"),
-            EntryStageProgress::Complete,
-        ),
-        indexed_file(
-            "/tmp/binary.txt",
-            Some("text/plain"),
-            EntryStageProgress::Skipped,
-        ),
-    ] {
-        database.upsert_file(&file).unwrap();
-    }
+    println!("{old_size} → {} MB，{:?}", size(), started.elapsed());
+    assert_eq!(summary(&database.connection), before);
+    let check: String = database
+        .connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(check, "ok");
     database
         .connection
-        .execute_batch("PRAGMA user_version = 13;")
+        .execute_batch("INSERT INTO file_search_fts(file_search_fts) VALUES('integrity-check');")
         .unwrap();
+    let started = std::time::Instant::now();
     drop(database);
-
-    let database = SearchDatabase::open(&database_path).unwrap();
-
-    let state = |path: &str| {
-        database
-            .entry_stage_state(Path::new(path))
-            .unwrap()
-            .unwrap()
-            .content
-    };
-    assert_eq!(state("/tmp/game.resS"), EntryStageProgress::Pending);
-    assert_eq!(state("/tmp/page.html"), EntryStageProgress::Pending);
-    assert_eq!(state("/tmp/report.pdf"), EntryStageProgress::Complete);
-    assert_eq!(state("/tmp/binary.txt"), EntryStageProgress::Skipped);
-    assert_eq!(
-        database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        SCHEMA_VERSION
-    );
+    drop(SearchDatabase::open(&database_path).unwrap());
+    println!("再打开 {:?}", started.elapsed());
 }

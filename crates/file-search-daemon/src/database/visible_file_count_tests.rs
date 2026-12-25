@@ -1,15 +1,14 @@
 use std::path::{Path, PathBuf};
 
-use rusqlite::params;
 use tempfile::tempdir;
 
 use crate::extractor::ExtractionStatus;
 use crate::model::SearchFileKind;
 
+use super::migration_tests::rewrite_as_schema;
 use super::{
-    path_to_storage, DirectorySignature, DirectorySnapshot, EntryObservationState,
-    EntryStageProgress, IndexedEntryStageState, IndexedFile, SearchDatabase, SearchError,
-    SCHEMA_VERSION,
+    DirectorySignature, DirectorySnapshot, EntryObservationState, EntryStageProgress,
+    IndexedEntryStageState, IndexedFile, SearchDatabase, SearchError,
 };
 
 fn entry(path: &str, kind: SearchFileKind) -> IndexedFile {
@@ -55,7 +54,7 @@ fn visible_files(database: &SearchDatabase) -> u64 {
     let counted: i64 = database
         .connection
         .query_row(
-            "SELECT COUNT(*) FROM files WHERE tombstoned = 0 AND observation_state = 'observable'",
+            "SELECT COUNT(*) FROM files WHERE observation_state = 'observable'",
             [],
             |row| row.get(0),
         )
@@ -101,13 +100,9 @@ fn the_visible_file_count_follows_every_kind_of_write() {
         .unwrap();
     assert_eq!(visible_files(&database), 3);
 
-    database
-        .connection
-        .execute(
-            "UPDATE files SET tombstoned = 1 WHERE path = ?1",
-            params![path_to_storage(Path::new("/p/a/one.txt"))],
-        )
-        .unwrap();
+    assert!(database
+        .mark_scope_inaccessible(Path::new("/p/a/one.txt"))
+        .unwrap());
     assert_eq!(visible_files(&database), 2);
 
     database.delete_scope(Path::new("/p/b"), &[]).unwrap();
@@ -129,26 +124,10 @@ fn upgrading_counts_the_rows_already_in_the_index() {
     database
         .upsert_inaccessible_file(&entry("/p/locked.txt", SearchFileKind::File))
         .unwrap();
-    database
-        .connection
-        .execute_batch(
-            "DROP TRIGGER visible_file_count_insert;
-             DROP TRIGGER visible_file_count_delete;
-             DROP TRIGGER visible_file_count_update;
-             DROP TABLE visible_file_count;
-             PRAGMA user_version = 17;",
-        )
-        .unwrap();
     drop(database);
+    rewrite_as_schema(&database_path, 17);
 
     let database = SearchDatabase::open(&database_path).unwrap();
-    assert_eq!(
-        database
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        SCHEMA_VERSION
-    );
     assert_eq!(visible_files(&database), 2);
     database
         .upsert_file(&entry("/p/new.txt", SearchFileKind::File))

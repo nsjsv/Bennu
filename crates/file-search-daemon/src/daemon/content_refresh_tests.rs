@@ -62,7 +62,7 @@ fn a_cooled_change_is_refreshed_by_the_worker_once_it_is_due() {
     Connection::open(&database_path)
         .unwrap()
         .execute(
-            "UPDATE file_stage_state SET content_cooldown_until_ms = 1
+            "UPDATE files SET content_cooldown_until_ms = 1
              WHERE content_cooldown_until_ms IS NOT NULL",
             [],
         )

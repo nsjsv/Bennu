@@ -7,6 +7,7 @@ use std::sync::Arc;
 use rusqlite::Connection;
 use tempfile::tempdir;
 
+use crate::database::migration_tests::rewrite_as_schema;
 use crate::database::SearchDatabase;
 use crate::model::{SearchEntryTypeRule, SearchFileKind, SearchQuery};
 use crate::query_state::QueryState;
@@ -181,19 +182,11 @@ async fn an_index_from_before_tags_is_completed_without_reading_content() {
         .unwrap()
         .execute_batch(
             "DELETE FROM file_search_fts
-                WHERE rowid IN (SELECT rowid FROM files WHERE kind = 'directory');
-             DELETE FROM file_stage_state
-                WHERE path IN (SELECT path FROM files WHERE kind = 'directory');
-             DELETE FROM files WHERE kind = 'directory';
-             DROP INDEX files_tagged;
-             DROP INDEX files_child_files;
-             CREATE INDEX files_parent_visible_modified_name
-                ON files(parent_path, tombstoned, observation_state, modified_ms DESC, display_name);
-             ALTER TABLE files DROP COLUMN tags;
-             ALTER TABLE files DROP COLUMN tag_keys;
-             PRAGMA user_version = 15;",
+                WHERE rowid IN (SELECT id FROM files WHERE kind = 'directory');
+             DELETE FROM files WHERE kind = 'directory';",
         )
         .unwrap();
+    rewrite_as_schema(&database_path, 15);
     tag(&file, "合同");
     tag(&folder, "客户");
 
@@ -209,23 +202,6 @@ async fn an_index_from_before_tags_is_completed_without_reading_content() {
     let clients = search(&db_dir, &tagged("", &["客户"]));
     assert_eq!(clients.len(), 1);
     assert_eq!(clients[0].path, folder);
-
-    let indexes = Connection::open(&database_path)
-        .unwrap()
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'files_%'")
-        .unwrap()
-        .query_map([], |row| row.get::<_, String>(0))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert!(
-        indexes.contains(&"files_child_files".to_owned()),
-        "{indexes:?}"
-    );
-    assert!(
-        !indexes.contains(&"files_parent_visible_modified_name".to_owned()),
-        "{indexes:?}"
-    );
 
     let settled = indexer.rebuild().await.unwrap();
     assert_eq!(settled.database_mutations, 0);
@@ -314,9 +290,10 @@ async fn tags_indexed_without_colors_are_read_again_once() {
         .execute_batch(
             "UPDATE files SET tags = '合同', tag_keys = char(31) || '合同' || char(31)
                 WHERE tags <> '';
-             PRAGMA user_version = 16;",
+",
         )
         .unwrap();
+    rewrite_as_schema(&database_path, 16);
 
     let writer = Arc::new(crate::writer::IndexWriter::spawn(
         SearchDatabase::open(&database_path).unwrap(),
@@ -350,9 +327,10 @@ async fn tags_indexed_before_levels_are_read_again_once() {
         .execute_batch(
             "UPDATE files SET tag_keys = char(31) || '工作/发票' || char(30) || 'gray' || char(31)
                 WHERE tags <> '';
-             PRAGMA user_version = 19;",
+",
         )
         .unwrap();
+    rewrite_as_schema(&database_path, 19);
 
     let writer = Arc::new(crate::writer::IndexWriter::spawn(
         SearchDatabase::open(&database_path).unwrap(),

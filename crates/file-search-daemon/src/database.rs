@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use file_core::{Tag, TagColor, TagName};
 
 use crate::error::{SearchError, SearchResult};
-use crate::extractor::{DurableContentStageState, ExtractionStatus};
+use crate::extractor::ExtractionStatus;
 use crate::model::SearchFileKind;
 use crate::path_encoding::{path_from_storage, storage_bytes};
 use crate::text_matching::{content_index_text, name_index_text, normalize_search_text};
@@ -28,11 +28,6 @@ mod scan;
 mod schema;
 #[path = "database/search.rs"]
 mod search;
-#[path = "database/storage_rebuild.rs"]
-mod storage_rebuild;
-#[cfg(unix)]
-#[path = "database/storage_workspace.rs"]
-mod storage_workspace;
 #[path = "database/write_batch.rs"]
 mod write_batch;
 
@@ -49,7 +44,7 @@ pub(crate) use scan::{
 };
 
 /// Bumped whenever the on-disk schema changes in a way that requires a migration.
-pub(crate) const SCHEMA_VERSION: i64 = 21;
+pub(crate) const SCHEMA_VERSION: i64 = 22;
 pub(super) const SEARCH_CONTENT_PREVIEW_CHARACTER_LIMIT: usize = 1_024;
 
 const WRITER_PAGE_CACHE_KIB: i64 = 2_048;
@@ -105,13 +100,6 @@ impl IndexedEntryStageState {
         Self {
             metadata: EntryStageProgress::Pending,
             content: EntryStageProgress::Pending,
-        }
-    }
-
-    fn from_legacy_content_status(extraction_status: &ExtractionStatus) -> Self {
-        Self {
-            metadata: EntryStageProgress::Complete,
-            content: content_stage_progress_for_status(extraction_status),
         }
     }
 }
@@ -177,10 +165,30 @@ struct QueryVisibleMetadataRow<'file> {
     tags: &'file [Tag],
 }
 
-struct FulltextContentRow<'file> {
-    path: &'file Path,
-    display_name: &'file str,
-    content: Option<&'file str>,
+/// 写进全文索引和预览的文字，和它们的指纹。
+struct IndexedText {
+    name: String,
+    content: String,
+    preview: Option<String>,
+    digest: i64,
+}
+
+/// `files` 里只有文件才有的几列。
+struct StageColumns {
+    metadata: Option<&'static str>,
+    content: Option<&'static str>,
+    digest: Option<i64>,
+    cooldown_until_ms: Option<i64>,
+}
+
+impl StageColumns {
+    /// 文件夹没有正文：原来是文件时留下的也清掉，否则正文刷新会去读一个文件夹。
+    const FOLDER: Self = Self {
+        metadata: None,
+        content: None,
+        digest: None,
+        cooldown_until_ms: None,
+    };
 }
 
 impl IndexedFile {
@@ -205,11 +213,17 @@ impl IndexedFile {
         }
     }
 
-    fn fulltext_content_row(&self) -> FulltextContentRow<'_> {
-        FulltextContentRow {
-            path: &self.path,
-            display_name: &self.display_name,
-            content: self.content.as_deref(),
+    fn indexed_text(&self) -> IndexedText {
+        let content = self.content.as_deref();
+        let name = name_index_text(&normalize_search_text(&self.display_name));
+        let preview = content.and_then(bounded_search_content_preview);
+        let content = content_index_text(content.unwrap_or(""));
+        let digest = fulltext_digest(&name, &content, preview.as_deref());
+        IndexedText {
+            name,
+            content,
+            preview,
+            digest,
         }
     }
 }
@@ -225,7 +239,7 @@ impl SearchDatabase {
     pub fn open(path: &Path) -> SearchResult<Self> {
         let connection = Connection::open(path)?;
         verify_supported_schema(&connection)?;
-        let connection = storage_rebuild::rebuild_schema_eight_database(path, connection)?;
+        let connection = migration::bring_up_to_date(path, connection)?;
         configure_writer_connection(&connection)?;
         let database = Self { connection };
         database.initialize()?;
@@ -265,31 +279,9 @@ impl SearchDatabase {
         Ok(())
     }
 
-    fn upsert_stage_state_by_storage_path(
-        &self,
-        storage_path: &str,
-        stage_state: &IndexedEntryStageState,
-    ) -> SearchResult<()> {
-        self.connection.execute(
-            "INSERT INTO file_stage_state (path, metadata_stage_state, content_stage_state)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(path) DO UPDATE SET
-                metadata_stage_state = excluded.metadata_stage_state,
-                content_stage_state = excluded.content_stage_state",
-            params![
-                storage_path,
-                stage_state.metadata.as_storage_value(),
-                stage_state.content.as_storage_value(),
-            ],
-        )?;
-        Ok(())
-    }
-
     pub fn upsert_inaccessible_file(&self, file: &IndexedFile) -> SearchResult<()> {
         let transaction = WriteSavepoint::begin(&self.connection)?;
-        let metadata_row = file.query_visible_metadata_row();
-        upsert_inaccessible_metadata(&transaction, &metadata_row)?;
-        upsert_stage_state(&transaction, metadata_row.path, &file.stage_state)?;
+        write_inaccessible_file(&transaction, file)?;
         transaction.release()?;
         Ok(())
     }
@@ -300,9 +292,7 @@ impl SearchDatabase {
             match mutation {
                 ScanFileMutation::Observable(file) => write_observable_file(&transaction, file)?,
                 ScanFileMutation::Inaccessible { file, .. } => {
-                    let metadata_row = file.query_visible_metadata_row();
-                    upsert_inaccessible_metadata(&transaction, &metadata_row)?;
-                    upsert_stage_state(&transaction, metadata_row.path, &file.stage_state)?;
+                    write_inaccessible_file(&transaction, file)?;
                 }
                 ScanFileMutation::ContentCooling(file) => record_cooling_file(&transaction, file)?,
                 ScanFileMutation::MetadataChanged(file) => {
@@ -333,8 +323,8 @@ impl SearchDatabase {
             .connection
             .query_row(
                 "SELECT metadata_stage_state, content_stage_state
-                 FROM file_stage_state
-                 WHERE path = ?1",
+                 FROM files
+                 WHERE path = ?1 AND metadata_stage_state IS NOT NULL",
                 params![path_to_storage(path)],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -358,13 +348,21 @@ pub(crate) fn inspect_existing_schema(path: &Path) -> SearchResult<()> {
     verify_supported_schema(&connection)
 }
 
+/// 比这一版新的不动它；旧到升不了的（或者别的东西的库）也不动，由 `ManagedSearchIndex` 决定删不删。
 fn verify_supported_schema(connection: &Connection) -> SearchResult<()> {
-    let found = connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+    let (found, is_new) = connection.query_row(
+        "SELECT user_version, NOT EXISTS(SELECT 1 FROM sqlite_schema) FROM pragma_user_version",
+        [],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+    )?;
     if found > SCHEMA_VERSION {
         return Err(SearchError::UnsupportedDatabaseSchema {
             found,
             supported: SCHEMA_VERSION,
         });
+    }
+    if found < migration::OLDEST_UPGRADABLE_SCHEMA && !is_new {
+        return Err(SearchError::OutdatedDatabaseSchema { found });
     }
     Ok(())
 }
@@ -401,109 +399,77 @@ fn configure_read_only_connection(connection: &Connection) -> SearchResult<()> {
     Ok(())
 }
 
-fn upsert_query_visible_metadata(
+/// 写一行，返回它的 `id`。看不到的只记这次看见的元数据：入过库的正文还在，跟着正文走的几列（内容状态、
+/// 指纹、冷却）留着原来的。
+fn upsert_file_row(
     connection: &Connection,
     metadata_row: &QueryVisibleMetadataRow<'_>,
-) -> SearchResult<()> {
-    let path = path_to_storage(metadata_row.path);
-    let parent_path = path_to_storage(metadata_row.parent_path);
-    let content_status = serde_json::to_string(metadata_row.extraction_status)?;
-    connection
+    observation_state: EntryObservationState,
+    stage: &StageColumns,
+) -> SearchResult<i64> {
+    let id = connection
         .prepare_cached(
             "INSERT INTO files (
-            path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
-            created_ms, mime_type, content_status, mtime_ns, ctime_ns, search_name,
-            tags, tag_keys, tombstoned, observation_state
-         )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, 'observable')
-         ON CONFLICT(path) DO UPDATE SET
-            parent_path = excluded.parent_path,
-            display_name = excluded.display_name,
-            search_name = excluded.search_name,
-            kind = excluded.kind,
-            size = excluded.size,
-            modified_ms = excluded.modified_ms,
-            accessed_ms = excluded.accessed_ms,
-            created_ms = excluded.created_ms,
-            mime_type = excluded.mime_type,
-            content_status = excluded.content_status,
-            mtime_ns = excluded.mtime_ns,
-            ctime_ns = excluded.ctime_ns,
-            tags = excluded.tags,
-            tag_keys = excluded.tag_keys,
-            tombstoned = 0,
-            observation_state = 'observable'",
+                path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
+                created_ms, mime_type, content_status, mtime_ns, ctime_ns, search_name,
+                tags, tag_keys, observation_state,
+                metadata_stage_state, content_stage_state, content_digest,
+                content_cooldown_until_ms
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                     ?18, ?19, ?20)
+             ON CONFLICT(path) DO UPDATE SET
+                parent_path = excluded.parent_path,
+                display_name = excluded.display_name,
+                search_name = excluded.search_name,
+                kind = excluded.kind,
+                size = excluded.size,
+                modified_ms = excluded.modified_ms,
+                accessed_ms = excluded.accessed_ms,
+                created_ms = excluded.created_ms,
+                mime_type = excluded.mime_type,
+                mtime_ns = excluded.mtime_ns,
+                ctime_ns = excluded.ctime_ns,
+                tags = excluded.tags,
+                tag_keys = excluded.tag_keys,
+                observation_state = excluded.observation_state,
+                metadata_stage_state = excluded.metadata_stage_state,
+                content_stage_state = excluded.content_stage_state,
+                content_status = iif(excluded.observation_state = 'observable',
+                                     excluded.content_status, content_status),
+                content_digest = iif(excluded.observation_state = 'observable',
+                                     excluded.content_digest, content_digest),
+                content_cooldown_until_ms = iif(excluded.observation_state = 'observable',
+                                                excluded.content_cooldown_until_ms,
+                                                content_cooldown_until_ms)
+             RETURNING id",
         )?
-        .execute(params![
-            path,
-            parent_path,
-            metadata_row.display_name,
-            metadata_row.kind.as_storage_value(),
-            metadata_row.size as i64,
-            metadata_row.modified_ms,
-            metadata_row.accessed_ms,
-            metadata_row.created_ms,
-            metadata_row.mime_type,
-            content_status,
-            metadata_row.signature.mtime_ns,
-            metadata_row.signature.ctime_ns,
-            normalize_search_text(metadata_row.display_name),
-            tags_storage_value(metadata_row.tags),
-            tag_keys_storage_value(metadata_row.tags),
-        ])?;
-    Ok(())
-}
-
-fn upsert_inaccessible_metadata(
-    connection: &Connection,
-    metadata_row: &QueryVisibleMetadataRow<'_>,
-) -> SearchResult<()> {
-    let path = path_to_storage(metadata_row.path);
-    let parent_path = path_to_storage(metadata_row.parent_path);
-    let content_status = serde_json::to_string(metadata_row.extraction_status)?;
-    connection
-        .prepare_cached(
-            "INSERT INTO files (
-            path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
-            created_ms, mime_type, content_status, mtime_ns, ctime_ns, search_name,
-            tags, tag_keys, tombstoned, observation_state
-         )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0, 'inaccessible')
-         ON CONFLICT(path) DO UPDATE SET
-            parent_path = excluded.parent_path,
-            display_name = excluded.display_name,
-            search_name = excluded.search_name,
-            kind = excluded.kind,
-            size = excluded.size,
-            modified_ms = excluded.modified_ms,
-            accessed_ms = excluded.accessed_ms,
-            created_ms = excluded.created_ms,
-            mime_type = excluded.mime_type,
-            mtime_ns = excluded.mtime_ns,
-            ctime_ns = excluded.ctime_ns,
-            tags = excluded.tags,
-            tag_keys = excluded.tag_keys,
-            tombstoned = 0,
-            observation_state = 'inaccessible'",
-        )?
-        .execute(params![
-            path,
-            parent_path,
-            metadata_row.display_name,
-            metadata_row.kind.as_storage_value(),
-            metadata_row.size as i64,
-            metadata_row.modified_ms,
-            metadata_row.accessed_ms,
-            metadata_row.created_ms,
-            metadata_row.mime_type,
-            content_status,
-            metadata_row.signature.mtime_ns,
-            metadata_row.signature.ctime_ns,
-            normalize_search_text(metadata_row.display_name),
-            tags_storage_value(metadata_row.tags),
-            tag_keys_storage_value(metadata_row.tags),
-        ])?;
-    Ok(())
+        .query_row(
+            params![
+                path_to_storage(metadata_row.path),
+                path_to_storage(metadata_row.parent_path),
+                metadata_row.display_name,
+                metadata_row.kind.as_storage_value(),
+                metadata_row.size as i64,
+                metadata_row.modified_ms,
+                metadata_row.accessed_ms,
+                metadata_row.created_ms,
+                metadata_row.mime_type,
+                serde_json::to_string(metadata_row.extraction_status)?,
+                metadata_row.signature.mtime_ns,
+                metadata_row.signature.ctime_ns,
+                normalize_search_text(metadata_row.display_name),
+                tags_storage_value(metadata_row.tags),
+                tag_keys_storage_value(metadata_row.tags),
+                observation_state.as_storage_value(),
+                stage.metadata,
+                stage.content,
+                stage.digest,
+                stage.cooldown_until_ms,
+            ],
+            |row| row.get(0),
+        )?;
+    Ok(id)
 }
 
 /// `files.tags` 列：一行一个「名字\t颜色」（合法的标签名里没有控制字符）；没有标签是空串，
@@ -589,121 +555,93 @@ pub(super) fn update_observed_metadata(
     Ok(())
 }
 
-fn upsert_stage_state(
-    connection: &Connection,
-    path: &Path,
-    stage_state: &IndexedEntryStageState,
-) -> SearchResult<()> {
-    connection
-        .prepare_cached(
-            "INSERT INTO file_stage_state (path, metadata_stage_state, content_stage_state)
-         VALUES (?1, ?2, ?3)
-         ON CONFLICT(path) DO UPDATE SET
-            metadata_stage_state = excluded.metadata_stage_state,
-            content_stage_state = excluded.content_stage_state",
-        )?
-        .execute(params![
-            path_to_storage(path),
-            stage_state.metadata.as_storage_value(),
-            stage_state.content.as_storage_value(),
-        ])?;
+fn write_observable_file(connection: &Connection, file: &IndexedFile) -> SearchResult<()> {
+    let indexed_digest: Option<i64> = connection
+        .prepare_cached("SELECT content_digest FROM files WHERE path = ?1")?
+        .query_row(params![path_to_storage(&file.path)], |row| row.get(0))
+        .optional()?
+        .flatten();
+    let text = file.indexed_text();
+    let stage = StageColumns {
+        metadata: Some(file.stage_state.metadata.as_storage_value()),
+        content: Some(file.stage_state.content.as_storage_value()),
+        digest: Some(text.digest),
+        cooldown_until_ms: file
+            .content
+            .as_deref()
+            .map(|content| content_cooldown_until_ms(content.len(), wall_clock_ms())),
+    };
+    let row = file.query_visible_metadata_row();
+    let id = upsert_file_row(connection, &row, EntryObservationState::Observable, &stage)?;
+    // 同样的文字再写一遍只会多出一个 segment 和之后的合并，删插都省掉。
+    if indexed_digest != Some(text.digest) {
+        replace_fulltext_content(connection, id, &text)?;
+    }
     Ok(())
 }
 
-/// 元数据 → 全文 → stage：stage 行里的旧指纹要在全文比对之后才能覆盖。
-fn write_observable_file(connection: &Connection, file: &IndexedFile) -> SearchResult<()> {
-    let metadata_row = file.query_visible_metadata_row();
-    upsert_query_visible_metadata(connection, &metadata_row)?;
-    let content_digest = replace_fulltext_content(connection, &file.fulltext_content_row())?;
-    let cooldown_until_ms = file
-        .content
-        .as_deref()
-        .map(|content| content_cooldown_until_ms(content.len(), wall_clock_ms()));
-    connection
-        .prepare_cached(
-            "INSERT INTO file_stage_state (
-                path, metadata_stage_state, content_stage_state, content_digest,
-                content_cooldown_until_ms
-             )
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(path) DO UPDATE SET
-                metadata_stage_state = excluded.metadata_stage_state,
-                content_stage_state = excluded.content_stage_state,
-                content_digest = excluded.content_digest,
-                content_cooldown_until_ms = excluded.content_cooldown_until_ms",
-        )?
-        .execute(params![
-            path_to_storage(metadata_row.path),
-            file.stage_state.metadata.as_storage_value(),
-            file.stage_state.content.as_storage_value(),
-            content_digest,
-            cooldown_until_ms,
-        ])?;
+fn write_inaccessible_file(connection: &Connection, file: &IndexedFile) -> SearchResult<()> {
+    let stage = StageColumns {
+        metadata: Some(file.stage_state.metadata.as_storage_value()),
+        content: Some(file.stage_state.content.as_storage_value()),
+        digest: None,
+        cooldown_until_ms: None,
+    };
+    let row = file.query_visible_metadata_row();
+    upsert_file_row(
+        connection,
+        &row,
+        EntryObservationState::Inaccessible,
+        &stage,
+    )?;
     Ok(())
 }
 
 /// 文件夹行：全文里只有名字，名字由 path 定，所以只在这条路径第一次成为文件夹行时写全文，
-/// 之后改时间、改标签都不碰全文。文件夹没有正文，也就没有 stage 行；原来是文件时留下的一并删掉，
-/// 否则正文刷新会去读一个文件夹。
+/// 之后改时间、改标签都不碰全文。
 fn write_directory_row(connection: &Connection, directory: &IndexedFile) -> SearchResult<()> {
-    let storage_path = path_to_storage(&directory.path);
     let was_directory = connection
         .prepare_cached("SELECT kind = 'directory' FROM files WHERE path = ?1")?
-        .query_row(params![storage_path], |row| row.get::<_, bool>(0))
+        .query_row(params![path_to_storage(&directory.path)], |row| {
+            row.get::<_, bool>(0)
+        })
         .optional()?
         .unwrap_or(false);
-    upsert_query_visible_metadata(connection, &directory.query_visible_metadata_row())?;
+    let id = upsert_file_row(
+        connection,
+        &directory.query_visible_metadata_row(),
+        EntryObservationState::Observable,
+        &StageColumns::FOLDER,
+    )?;
     if !was_directory {
-        replace_fulltext_content(connection, &directory.fulltext_content_row())?;
-        connection
-            .prepare_cached("DELETE FROM file_stage_state WHERE path = ?1")?
-            .execute(params![storage_path])?;
+        replace_fulltext_content(connection, id, &directory.indexed_text())?;
     }
     Ok(())
 }
 
-/// 返回写进去（或本来就在）的文字的指纹。
 fn replace_fulltext_content(
     connection: &Connection,
-    fulltext_row: &FulltextContentRow<'_>,
-) -> SearchResult<i64> {
-    let storage_path = path_to_storage(fulltext_row.path);
-    let (file_rowid, indexed_digest): (i64, Option<i64>) = connection
-        .prepare_cached(
-            "SELECT f.rowid, s.content_digest
-             FROM files AS f
-             LEFT JOIN file_stage_state AS s ON s.path = f.path
-             WHERE f.path = ?1",
-        )?
-        .query_row(params![storage_path], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    let name_text = name_index_text(&normalize_search_text(fulltext_row.display_name));
-    let content_text = content_index_text(fulltext_row.content.unwrap_or(""));
-    let preview = fulltext_row
-        .content
-        .and_then(bounded_search_content_preview);
-    let digest = fulltext_digest(&name_text, &content_text, preview.as_deref());
-    // 同样的文字再写一遍只会多出一个 segment 和之后的合并，删插都省掉。
-    if indexed_digest == Some(digest) {
-        return Ok(digest);
-    }
+    id: i64,
+    text: &IndexedText,
+) -> SearchResult<()> {
     connection
         .prepare_cached("DELETE FROM file_search_fts WHERE rowid = ?1")?
-        .execute(params![file_rowid])?;
+        .execute(params![id])?;
     connection
         .prepare_cached("DELETE FROM file_search_snippets WHERE file_rowid = ?1")?
-        .execute(params![file_rowid])?;
+        .execute(params![id])?;
     connection
         .prepare_cached("INSERT INTO file_search_fts (rowid, name, content) VALUES (?1, ?2, ?3)")?
-        .execute(params![file_rowid, name_text, content_text])?;
-    if let Some(preview) = preview {
+        .execute(params![id, text.name, text.content])?;
+    if let Some(preview) = &text.preview {
         // 命中身份只属于 FTS；预览受硬上限约束，不能成为正文副本。
         connection
             .prepare_cached(
                 "INSERT INTO file_search_snippets (file_rowid, preview) VALUES (?1, ?2)",
             )?
-            .execute(params![file_rowid, preview])?;
+            .execute(params![id, preview])?;
     }
-    Ok(digest)
+    Ok(())
 }
 
 fn bounded_search_content_preview(content: &str) -> Option<String> {
@@ -749,16 +687,9 @@ fn recursive_storage_range(path: &Path) -> RecursiveStorageRange {
     }
 }
 
-fn content_stage_progress_for_status(extraction_status: &ExtractionStatus) -> EntryStageProgress {
-    match extraction_status.durable_content_stage_state() {
-        DurableContentStageState::Complete => EntryStageProgress::Complete,
-        DurableContentStageState::Skipped => EntryStageProgress::Skipped,
-    }
-}
-
 #[cfg(test)]
 #[path = "database/migration_tests.rs"]
-mod migration_tests;
+pub(crate) mod migration_tests;
 
 #[cfg(all(test, unix))]
 #[path = "database/path_identity_tests.rs"]

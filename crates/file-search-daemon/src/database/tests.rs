@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use rusqlite::{params, Connection, ErrorCode};
+use rusqlite::{params, ErrorCode};
 use tempfile::tempdir;
 
 use crate::extractor::ExtractionStatus;
@@ -246,30 +246,6 @@ fn sqlite_connections_apply_the_fixed_memory_budget() {
             .unwrap(),
         1
     );
-}
-
-#[test]
-fn hidden_query_rows_use_the_partial_visibility_index() {
-    let database = SearchDatabase::in_memory().unwrap();
-    let mut statement = database
-        .connection
-        .prepare(
-            "EXPLAIN QUERY PLAN
-             SELECT EXISTS(
-                SELECT 1 FROM files
-                WHERE tombstoned <> 0 OR observation_state <> 'observable'
-             )",
-        )
-        .unwrap();
-    let plan = statement
-        .query_map([], |row| row.get::<_, String>(3))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-
-    assert!(plan
-        .iter()
-        .any(|step| step.contains("files_hidden_query_rows")));
 }
 
 #[test]
@@ -1107,7 +1083,7 @@ fn search_window_reports_more_rows_only_when_an_extra_row_exists() {
     ));
 }
 
-fn indexed_file(path: &str, display_name: &str, content: &str) -> IndexedFile {
+pub(super) fn indexed_file(path: &str, display_name: &str, content: &str) -> IndexedFile {
     let path = Path::new(path).to_path_buf();
     IndexedFile {
         parent_path: path.parent().unwrap().to_path_buf(),
@@ -1282,11 +1258,7 @@ fn inaccessible_subtree_is_hidden_without_removing_known_rows() {
     assert_eq!(batch.hits[0].path, Path::new("/tmp/public/note.txt"));
     let retained_rows: i64 = database
         .connection
-        .query_row(
-            "SELECT COUNT(*) FROM files WHERE tombstoned = 0",
-            [],
-            |row| row.get(0),
-        )
+        .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
         .unwrap();
     assert_eq!(retained_rows, 2);
     let private_state: String = database
@@ -1323,237 +1295,6 @@ fn repeated_inaccessible_observation_does_not_rewrite_the_same_scope() {
     assert_eq!(
         database.connection.total_changes(),
         changes_after_first_observation
-    );
-}
-
-#[test]
-fn legacy_tombstones_are_recovered_once_without_changing_schema_version() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let file_path = Path::new("/tmp/legacy-tombstone.txt");
-    let database = SearchDatabase::open(&database_path).unwrap();
-    database
-        .upsert_file(&indexed_file(
-            file_path.to_str().unwrap(),
-            "legacy-tombstone.txt",
-            "legacy needle",
-        ))
-        .unwrap();
-    drop(database);
-
-    let connection = Connection::open(&database_path).unwrap();
-    connection
-        .execute(
-            "DELETE FROM search_data_migrations WHERE name = 'legacy_tombstone_recovery_v1'",
-            [],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE files SET tombstoned = 1 WHERE path = ?1",
-            [path_to_storage(file_path)],
-        )
-        .unwrap();
-    drop(connection);
-
-    let migrated = SearchDatabase::open(&database_path).unwrap();
-    assert_eq!(
-        migrated
-            .connection
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        super::SCHEMA_VERSION
-    );
-    assert_eq!(
-        migrated
-            .connection
-            .query_row(
-                "SELECT COUNT(*) FROM search_data_migrations
-                 WHERE name = 'legacy_tombstone_recovery_v1'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        migrated
-            .connection
-            .query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        migrated
-            .connection
-            .query_row("SELECT COUNT(*) FROM file_stage_state", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        migrated
-            .connection
-            .query_row("SELECT COUNT(*) FROM file_search_fts", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
-fn migration_backfills_stage_state_for_legacy_rows() {
-    let dir = tempdir().unwrap();
-    let database_path = dir.path().join("search.sqlite");
-    let legacy_status = serde_json::to_string(&ExtractionStatus::TooLarge).unwrap();
-
-    let connection = Connection::open(&database_path).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TABLE files (
-                path TEXT PRIMARY KEY,
-                parent_path TEXT NOT NULL,
-                display_name TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                size INTEGER NOT NULL,
-                modified_ms INTEGER,
-                accessed_ms INTEGER,
-                created_ms INTEGER,
-                mime_type TEXT,
-                content_status TEXT NOT NULL,
-                tombstoned INTEGER NOT NULL DEFAULT 0,
-                inode INTEGER,
-                mtime_ns INTEGER
-            );
-            CREATE VIRTUAL TABLE file_search_fts
-                USING fts5(path UNINDEXED, name, content);
-            PRAGMA user_version = 1;",
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO files (
-                path, parent_path, display_name, kind, size, modified_ms, accessed_ms,
-                created_ms, mime_type, content_status, tombstoned, inode, mtime_ns
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
-            params![
-                "/tmp/legacy.txt",
-                "/tmp",
-                "legacy.txt",
-                SearchFileKind::File.as_storage_value(),
-                12_i64,
-                Some(1_i64),
-                Option::<i64>::None,
-                Option::<i64>::None,
-                Some("text/plain".to_owned()),
-                legacy_status,
-                Some(7_i64),
-                Some(99_i64),
-            ],
-        )
-        .unwrap();
-    drop(connection);
-
-    let database = SearchDatabase::open(&database_path).unwrap();
-
-    // 旧版按 TooLarge 跳过的正文先回填成 skipped，schema 13 再把它重新排队（长文本现在
-    // 读开头）。
-    assert_eq!(
-        database
-            .entry_stage_state(Path::new("/tmp/legacy.txt"))
-            .unwrap(),
-        Some(IndexedEntryStageState {
-            metadata: EntryStageProgress::Complete,
-            content: EntryStageProgress::Pending,
-        })
-    );
-    let schema_version: i64 = database
-        .connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(schema_version, super::SCHEMA_VERSION);
-    let migrated_path_type: String = database
-        .connection
-        .query_row("SELECT typeof(path) FROM files LIMIT 1", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(migrated_path_type, "blob");
-    assert!(database.column_exists("files", "scan_generation").unwrap());
-    assert!(!database.column_exists("files", "device").unwrap());
-    assert!(!database.column_exists("files", "inode").unwrap());
-    let legacy_scan_tables: i64 = database
-        .connection
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master
-             WHERE type = 'table' AND name IN ('index_scans', 'scan_scopes')",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(legacy_scan_tables, 0);
-}
-
-#[test]
-fn fts_rowid_migration_keeps_fts_rows_on_the_files_row_identity() {
-    let directory = tempdir().unwrap();
-    let database_path = directory.path().join("search.sqlite");
-    let database = SearchDatabase::open(&database_path).unwrap();
-    database
-        .upsert_file(&indexed_file(
-            "/tmp/rowid.txt",
-            "rowid.txt",
-            "preserved needle",
-        ))
-        .unwrap();
-    drop(database);
-
-    let connection = Connection::open(&database_path).unwrap();
-    connection
-        .execute_batch(
-            "DROP TABLE file_search_fts;
-             DROP TABLE file_search_snippets;
-             CREATE VIRTUAL TABLE file_search_fts
-                USING fts5(path UNINDEXED, name, content);
-             UPDATE files SET path = CAST(path AS TEXT), parent_path = CAST(parent_path AS TEXT);
-             UPDATE file_stage_state SET path = CAST(path AS TEXT);
-             UPDATE directory_snapshots SET
-                path = CAST(path AS TEXT),
-                parent_path = CAST(parent_path AS TEXT),
-                root_path = CAST(root_path AS TEXT);",
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO file_search_fts(rowid, path, name, content)
-             VALUES (1001, ?1, ?2, ?3)",
-            params!["/tmp/rowid.txt", "rowid.txt", "preserved needle"],
-        )
-        .unwrap();
-    connection.pragma_update(None, "user_version", 4).unwrap();
-    drop(connection);
-
-    let database = SearchDatabase::open(&database_path).unwrap();
-    let (file_rowid, fts_rowid): (i64, i64) = database
-        .connection
-        .query_row(
-            "SELECT f.rowid, x.rowid
-             FROM files AS f JOIN file_search_fts AS x ON x.rowid = f.rowid",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(file_rowid, fts_rowid);
-    // 途经 schema 12：名称立即可搜，内容等服务后台重新提取。
-    assert_eq!(
-        database
-            .search(&SearchQuery::global(1, "rowid"), &QueryState::default())
-            .unwrap()
-            .hits
-            .len(),
-        1
     );
 }
 

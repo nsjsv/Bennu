@@ -142,11 +142,6 @@ impl SearchDatabase {
                 WHERE file_rowid IN (SELECT rowid FROM search_path_purge_files);
              DELETE FROM file_search_fts
                 WHERE rowid IN (SELECT rowid FROM search_path_purge_files);
-             DELETE FROM file_stage_state
-                WHERE path IN (
-                    SELECT files.path FROM files
-                    JOIN search_path_purge_files ON search_path_purge_files.rowid = files.rowid
-                );
              DELETE FROM files
                 WHERE rowid IN (SELECT rowid FROM search_path_purge_files);
              DELETE FROM directory_snapshots
@@ -172,9 +167,9 @@ fn requeue_content_after_switch(
         ExtractionStatus::Indexed
     };
     transaction.execute(
-        "UPDATE file_stage_state
+        "UPDATE files
          SET content_stage_state = 'pending', content_cooldown_until_ms = NULL
-         WHERE path IN (SELECT path FROM files WHERE content_status = ?1)",
+         WHERE content_status = ?1 AND kind <> 'directory'",
         [serde_json::to_string(&mismatched_status)?],
     )?;
     Ok(())
@@ -489,7 +484,7 @@ mod tests {
             .connection
             .prepare(
                 "SELECT path, content_stage_state, content_cooldown_until_ms
-                 FROM file_stage_state ORDER BY path",
+                 FROM files ORDER BY path",
             )
             .unwrap()
             .query_map([], |row| {
@@ -702,14 +697,6 @@ mod tests {
                     "INSERT INTO file_search_snippets(file_rowid, preview)
                      VALUES (?1, 'content')",
                     [rowid],
-                )
-                .unwrap();
-            database
-                .connection
-                .execute(
-                    "INSERT INTO file_stage_state(path, metadata_stage_state, content_stage_state)
-                     VALUES (?1, 'complete', 'complete')",
-                    [storage_bytes(&path)],
                 )
                 .unwrap();
         }

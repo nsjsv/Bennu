@@ -8,6 +8,7 @@ use tempfile::tempdir;
 
 use super::tests::{config_for, writer_in};
 use super::SearchIndexer;
+use crate::database::migration_tests::rewrite_as_schema;
 
 /// 升级上来的库里存着上次开机的设备号和 inode（btrfs 子卷的设备号每次开机重新分配）。
 /// 升级只删这些列；之后的启动核对什么都不用做：不重读正文、不写行、不枚举目录。
@@ -29,20 +30,7 @@ async fn an_index_holding_previous_boot_device_numbers_upgrades_without_reindexi
     writer.shutdown().unwrap();
     drop(writer);
 
-    let connection = Connection::open(db_dir.path().join("search.sqlite")).unwrap();
-    connection
-        .execute_batch(
-            "ALTER TABLE files ADD COLUMN device INTEGER;
-             ALTER TABLE files ADD COLUMN inode INTEGER;
-             UPDATE files SET device = 28, inode = 9999;
-             ALTER TABLE directory_snapshots ADD COLUMN device INTEGER NOT NULL DEFAULT 28;
-             ALTER TABLE directory_snapshots ADD COLUMN inode INTEGER NOT NULL DEFAULT 9999;
-             ALTER TABLE search_root_mounts
-                ADD COLUMN device INTEGER NOT NULL DEFAULT 28 CHECK(device >= 0);
-             PRAGMA user_version = 18;",
-        )
-        .unwrap();
-    drop(connection);
+    rewrite_as_schema(&db_dir.path().join("search.sqlite"), 18);
 
     let writer = writer_in(&db_dir);
     let check = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()))

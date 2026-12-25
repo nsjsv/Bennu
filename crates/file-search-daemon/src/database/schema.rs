@@ -4,8 +4,12 @@ use crate::error::{SearchError, SearchResult};
 
 use super::{SearchDatabase, SCHEMA_VERSION};
 
+/// `id` 是全文索引和预览认这一行的号。写明成主键：没写明的行号，整库抄一遍（`VACUUM INTO`）时可能重排。
+///
+/// 两个阶段、正文指纹、冷却截止时间只有文件有，文件夹是 NULL。
 pub(super) const BASE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS files (
-        path BLOB PRIMARY KEY,
+        id INTEGER PRIMARY KEY,
+        path BLOB NOT NULL UNIQUE,
         parent_path BLOB NOT NULL,
         display_name TEXT NOT NULL,
         kind TEXT NOT NULL,
@@ -15,20 +19,15 @@ pub(super) const BASE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS files (
         created_ms INTEGER,
         mime_type TEXT,
         content_status TEXT NOT NULL,
-        tombstoned INTEGER NOT NULL DEFAULT 0,
         mtime_ns INTEGER,
         ctime_ns INTEGER,
         observation_state TEXT NOT NULL DEFAULT 'observable'
             CHECK (observation_state IN ('observable', 'inaccessible')),
-        scan_generation INTEGER NOT NULL DEFAULT 0,
         search_name TEXT NOT NULL DEFAULT '',
         tags TEXT,
-        tag_keys TEXT NOT NULL DEFAULT ''
-    );
-    CREATE TABLE IF NOT EXISTS file_stage_state (
-        path BLOB PRIMARY KEY,
-        metadata_stage_state TEXT NOT NULL,
-        content_stage_state TEXT NOT NULL,
+        tag_keys TEXT NOT NULL DEFAULT '',
+        metadata_stage_state TEXT,
+        content_stage_state TEXT,
         content_digest INTEGER,
         content_cooldown_until_ms INTEGER
     );
@@ -40,10 +39,7 @@ pub(super) const BASE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS files (
         ctime_ns INTEGER NOT NULL,
         observation_state TEXT NOT NULL DEFAULT 'observable'
             CHECK (observation_state IN ('observable', 'inaccessible'))
-    );
-    CREATE TABLE IF NOT EXISTS search_data_migrations (
-        name TEXT PRIMARY KEY
-    ) WITHOUT ROWID;";
+    );";
 
 pub(super) const PATH_CONFIGURATION_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS search_path_configuration (
@@ -82,104 +78,84 @@ pub(super) const SNIPPET_SCHEMA: &str = "CREATE TABLE file_search_snippets (
 /// 可见行数由存储随写入记下：每件维护工作结束都要报这个数，53 万行的索引上数一遍要读
 /// 31 MB，文件一直在变时空闲也停不下来。三个触发器只在行的可见性真的变了时加减；写
 /// `files` 的语句都是 UPSERT/UPDATE/DELETE，不能用 REPLACE（它删掉的旧行默认不触发删除
-/// 触发器，数会漂）。每次执行都按现有行重新对齐，新库、升级、整库重建共用这一段。
+/// 触发器，数会漂）。执行时按现有行对齐一次，新库、升级共用这一段。
 pub(super) const VISIBLE_FILE_COUNT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS visible_file_count (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         visible_files INTEGER NOT NULL
      ) WITHOUT ROWID;
      INSERT OR REPLACE INTO visible_file_count(singleton, visible_files)
-        SELECT 1, COUNT(*) FROM files WHERE tombstoned = 0 AND observation_state = 'observable';
-     CREATE TRIGGER IF NOT EXISTS visible_file_count_insert AFTER INSERT ON files
-        WHEN NEW.tombstoned = 0 AND NEW.observation_state = 'observable'
+        SELECT 1, COUNT(*) FROM files WHERE observation_state = 'observable';
+     CREATE TRIGGER visible_file_count_insert AFTER INSERT ON files
+        WHEN NEW.observation_state = 'observable'
      BEGIN
         UPDATE visible_file_count SET visible_files = visible_files + 1;
      END;
-     CREATE TRIGGER IF NOT EXISTS visible_file_count_delete AFTER DELETE ON files
-        WHEN OLD.tombstoned = 0 AND OLD.observation_state = 'observable'
+     CREATE TRIGGER visible_file_count_delete AFTER DELETE ON files
+        WHEN OLD.observation_state = 'observable'
      BEGIN
         UPDATE visible_file_count SET visible_files = visible_files - 1;
      END;
-     CREATE TRIGGER IF NOT EXISTS visible_file_count_update
-        AFTER UPDATE OF tombstoned, observation_state ON files
-        WHEN (OLD.tombstoned = 0 AND OLD.observation_state = 'observable')
-          <> (NEW.tombstoned = 0 AND NEW.observation_state = 'observable')
+     CREATE TRIGGER visible_file_count_update AFTER UPDATE OF observation_state ON files
+        WHEN (OLD.observation_state = 'observable') <> (NEW.observation_state = 'observable')
      BEGIN
         UPDATE visible_file_count
         SET visible_files = visible_files
-            + (NEW.tombstoned = 0 AND NEW.observation_state = 'observable')
-            - (OLD.tombstoned = 0 AND OLD.observation_state = 'observable');
+            + (NEW.observation_state = 'observable')
+            - (OLD.observation_state = 'observable');
      END;";
 
 /// 每次打开都执行（没有才建），旧库下次打开就补上，不必升版本。`files_visible_search_name`
 /// 只放可见文件的规范化名字（2026-12-03 用户主机 53 万行 17 MB，整张 `files` 189 MB）：
 /// 1～2 个字的词全文索引查不了、只能逐个比名字，在它上面比，对上了才回表。
 pub(super) const QUERY_INDEXES: &str = "CREATE INDEX IF NOT EXISTS files_visible_modified_name
-        ON files(tombstoned, observation_state, modified_ms DESC, display_name);
+        ON files(observation_state, modified_ms DESC, display_name);
      CREATE INDEX IF NOT EXISTS files_child_files
         ON files(parent_path, path)
         WHERE kind <> 'directory';
-     CREATE INDEX IF NOT EXISTS files_hidden_query_rows
-        ON files(tombstoned, observation_state)
-        WHERE tombstoned <> 0 OR observation_state <> 'observable';
-     CREATE INDEX IF NOT EXISTS directory_snapshots_root_path
-        ON directory_snapshots(root_path, path);
-     CREATE INDEX IF NOT EXISTS directory_snapshots_parent_path
-        ON directory_snapshots(parent_path, path);
-     CREATE INDEX IF NOT EXISTS file_stage_state_content_refresh_due
-        ON file_stage_state(content_cooldown_until_ms)
+     CREATE INDEX IF NOT EXISTS files_content_refresh_due
+        ON files(content_cooldown_until_ms)
         WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL;
      CREATE INDEX IF NOT EXISTS files_tagged
-        ON files(tombstoned, observation_state, modified_ms DESC, display_name)
+        ON files(observation_state, modified_ms DESC, display_name)
         WHERE tags <> '';
      CREATE INDEX IF NOT EXISTS files_visible_search_name
         ON files(search_name)
-        WHERE tombstoned = 0 AND observation_state = 'observable';";
+        WHERE observation_state = 'observable';
+     CREATE INDEX IF NOT EXISTS directory_snapshots_root_path
+        ON directory_snapshots(root_path, path);
+     CREATE INDEX IF NOT EXISTS directory_snapshots_parent_path
+        ON directory_snapshots(parent_path, path);";
 
 impl SearchDatabase {
+    /// 空库建好全部结构；已经是现在这一版的补上缺的查询索引。旧版本在打开时先升过了（`migration`）。
     pub(super) fn initialize(&self) -> SearchResult<()> {
-        let stored_schema_version =
-            self.connection
-                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
-        let has_existing_search_schema = self.connection.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM sqlite_schema
-                WHERE type = 'table'
-                  AND name IN ('files', 'file_stage_state', 'directory_snapshots', 'file_search_fts')
-             )",
+        let is_new = self.connection.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
             [],
             |row| row.get::<_, bool>(0),
         )?;
-
-        if stored_schema_version == 0 && !has_existing_search_schema {
+        if is_new {
             let transaction = self.connection.unchecked_transaction()?;
             transaction.execute_batch(BASE_SCHEMA)?;
             transaction.execute_batch(VISIBLE_FILE_COUNT_SCHEMA)?;
             transaction.execute_batch(PATH_CONFIGURATION_SCHEMA)?;
             transaction.execute_batch(FULLTEXT_INDEX_SCHEMA)?;
             transaction.execute_batch(SNIPPET_SCHEMA)?;
-            transaction.execute_batch(QUERY_INDEXES)?;
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             transaction.commit()?;
-        } else {
-            self.connection.execute_batch(BASE_SCHEMA)?;
-            if stored_schema_version < SCHEMA_VERSION {
-                self.connection.execute_batch(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS file_search_fts
-                        USING fts5(path UNINDEXED, name, content);",
-                )?;
-            }
-            self.migrate()?;
-            self.connection.execute_batch(QUERY_INDEXES)?;
         }
-        self.verify_search_storage_schema()?;
-        self.recover_legacy_tombstones_once()?;
-        Ok(())
+        self.connection.execute_batch(QUERY_INDEXES)?;
+        self.verify_search_storage_schema()
     }
 
     pub(super) fn verify_search_storage_schema(&self) -> SearchResult<()> {
         verify_search_storage_schema(&self.connection)
     }
 }
+
+const FILE_COLUMNS: &str = "id,path,parent_path,display_name,kind,size,modified_ms,accessed_ms,\
+    created_ms,mime_type,content_status,mtime_ns,ctime_ns,observation_state,search_name,tags,\
+    tag_keys,metadata_stage_state,content_stage_state,content_digest,content_cooldown_until_ms";
 
 pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchResult<()> {
     let fts_schema: Option<String> = connection
@@ -228,8 +204,7 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         "SELECT COUNT(*) FROM sqlite_schema
          WHERE type = 'table'
            AND name IN (
-               'files', 'file_stage_state', 'directory_snapshots',
-               'search_data_migrations', 'file_search_fts', 'file_search_snippets',
+               'files', 'directory_snapshots', 'file_search_fts', 'file_search_snippets',
                'visible_file_count', 'search_path_root_states'
            )",
         [],
@@ -270,10 +245,9 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
            AND name IN (
                'files_visible_modified_name',
                'files_child_files',
-               'files_hidden_query_rows',
+               'files_content_refresh_due',
                'directory_snapshots_root_path',
                'directory_snapshots_parent_path',
-               'file_stage_state_content_refresh_due',
                'files_tagged',
                'files_visible_search_name'
            )",
@@ -288,54 +262,32 @@ pub(super) fn verify_search_storage_schema(connection: &Connection) -> SearchRes
         [],
         |row| row.get::<_, bool>(0),
     )?;
-    let stage_columns = connection.query_row(
+    let file_columns = connection.query_row(
         "SELECT COALESCE(group_concat(name, ','), '')
-         FROM (SELECT name FROM pragma_table_info('file_stage_state') ORDER BY cid)",
+         FROM (SELECT name FROM pragma_table_info('files') ORDER BY cid)",
         [],
         |row| row.get::<_, String>(0),
-    )?;
-    let search_name_column_exists = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('files') WHERE name = 'search_name')",
-        [],
-        |row| row.get::<_, bool>(0),
-    )?;
-    let tag_columns = connection.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name IN ('tags', 'tag_keys')",
-        [],
-        |row| row.get::<_, i64>(0),
-    )?;
-    let boot_scoped_identity_columns = connection.query_row(
-        "SELECT (SELECT COUNT(*) FROM pragma_table_info('files')
-                 WHERE name IN ('device', 'inode'))
-              + (SELECT COUNT(*) FROM pragma_table_info('directory_snapshots')
-                 WHERE name IN ('device', 'inode'))",
-        [],
-        |row| row.get::<_, i64>(0),
     )?;
     if !normalized_fts_schema.contains("content=''")
         || !normalized_fts_schema.contains("contentless_delete=1")
         || !normalized_fts_schema.contains("detail=full")
         || !normalized_fts_schema.contains("remove_diacritics0categories''l*m*n*co''")
-        || !search_name_column_exists
-        || tag_columns != 2
-        || boot_scoped_identity_columns != 0
+        || file_columns != FILE_COLUMNS
         || fts_columns != "name,content"
         || snippet_columns != "file_rowid,preview"
         || !normalized_snippet_schema.contains("check(length(preview)<=1024)")
-        || required_table_count != 8
+        || required_table_count != 6
         || visible_file_count_trigger_count != 3
         || path_configuration_columns != "singleton,revision,preferences"
         || search_root_mount_columns != "root_path,mount_point"
         || search_path_root_state_columns
             != "root_path,descendant_lower,descendant_upper,unavailable"
-        || required_index_count != 8
-        || stage_columns
-            != "path,metadata_stage_state,content_stage_state,content_digest,content_cooldown_until_ms"
+        || required_index_count != 7
         || raw_fts_content_table_exists
     {
         return Err(SearchError::InvalidDatabaseSchema {
             message: format!(
-                "schema {SCHEMA_VERSION} requires an exact durable path snapshot without device or inode signatures, root mount points, normalized search names, tag columns, a space-tokenized contentless full-detail FTS, bounded snippets, content cooldown stage columns, and a trigger-kept visible file count"
+                "schema {SCHEMA_VERSION} requires the exact file columns, root mount points, a space-tokenized contentless full-detail FTS, bounded snippets, and a trigger-kept visible file count"
             ),
         });
     }

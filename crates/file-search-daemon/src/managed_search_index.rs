@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use file_search::existing_search_index_files;
+use file_search::{existing_search_index_files, remove_search_index};
 use rusqlite::ffi::ErrorCode;
 
 use crate::database::{inspect_existing_schema, SearchDatabase};
@@ -63,11 +63,18 @@ impl ManagedSearchIndex {
             .iter()
             .any(|path| path == &self.database_path)
         {
-            if let Err(error) = inspect_existing_schema(&self.database_path) {
-                return match index_corruption(&error) {
-                    Some(corruption) => self.rebuild_after_corruption(corruption),
-                    None => Err(error),
-                };
+            match inspect_existing_schema(&self.database_path) {
+                Ok(()) => {}
+                // 旧到升不了：索引随时能重建，不留着占地方。
+                Err(SearchError::OutdatedDatabaseSchema { .. }) => {
+                    remove_search_index(&self.database_path)?;
+                }
+                Err(error) => {
+                    return match index_corruption(&error) {
+                        Some(corruption) => self.rebuild_after_corruption(corruption),
+                        None => Err(error),
+                    };
+                }
             }
         }
         match SearchDatabase::open(&self.database_path) {

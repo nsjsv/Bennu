@@ -74,7 +74,7 @@ pub(super) fn record_cooling_file(
     update_observed_metadata(connection, file)?;
     connection
         .prepare_cached(
-            "UPDATE file_stage_state SET content_stage_state = 'pending'
+            "UPDATE files SET content_stage_state = 'pending'
              WHERE path = ?1 AND content_stage_state <> 'pending'",
         )?
         .execute(params![path_to_storage(&file.path)])?;
@@ -92,7 +92,7 @@ impl SearchDatabase {
         let transaction = WriteSavepoint::begin(&self.connection)?;
         let due_paths = transaction
             .prepare_cached(
-                "SELECT path FROM file_stage_state
+                "SELECT path FROM files
                  WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL
                    AND (content_cooldown_until_ms <= ?1 OR content_cooldown_until_ms > ?1 + ?2)
                  ORDER BY content_cooldown_until_ms
@@ -105,7 +105,7 @@ impl SearchDatabase {
             .collect::<Result<Vec<_>, _>>()?;
         {
             let mut clear_cooldown = transaction.prepare_cached(
-                "UPDATE file_stage_state SET content_cooldown_until_ms = NULL WHERE path = ?1",
+                "UPDATE files SET content_cooldown_until_ms = NULL WHERE path = ?1",
             )?;
             for path in &due_paths {
                 clear_cooldown.execute(params![path])?;
@@ -120,7 +120,7 @@ impl SearchDatabase {
         Ok(self.connection.query_row(
             "SELECT MIN(CASE WHEN content_cooldown_until_ms > ?1 + ?2 THEN ?1
                              ELSE content_cooldown_until_ms END)
-             FROM file_stage_state
+             FROM files
              WHERE content_stage_state = 'pending' AND content_cooldown_until_ms IS NOT NULL",
             params![now_ms, MAX_CONTENT_COOLDOWN_MS],
             |row| row.get(0),
@@ -130,70 +130,7 @@ impl SearchDatabase {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-    use crate::database::{EntryStageProgress, IndexedEntryStageState, IndexedFile};
-    use crate::extractor::ExtractionStatus;
-    use crate::model::SearchFileKind;
-
-    #[test]
-    fn schema_fourteen_gains_the_cooldown_columns_with_nothing_known_yet() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("search.sqlite");
-        let database = SearchDatabase::open(&database_path).unwrap();
-        database
-            .upsert_file(&IndexedFile {
-                path: Path::new("/tmp/note.txt").to_path_buf(),
-                parent_path: Path::new("/tmp").to_path_buf(),
-                display_name: "note.txt".to_owned(),
-                kind: SearchFileKind::File,
-                size: 6,
-                modified_ms: Some(1),
-                accessed_ms: None,
-                created_ms: None,
-                mime_type: Some("text/plain".to_owned()),
-                stage_state: IndexedEntryStageState {
-                    metadata: EntryStageProgress::Complete,
-                    content: EntryStageProgress::Complete,
-                },
-                content: Some("needle".to_owned()),
-                extraction_status: ExtractionStatus::Indexed,
-                mtime_ns: Some(1),
-                ctime_ns: Some(1),
-                tags: Vec::new(),
-            })
-            .unwrap();
-        database
-            .connection
-            .execute_batch(
-                "DROP INDEX file_stage_state_content_refresh_due;
-                 ALTER TABLE file_stage_state DROP COLUMN content_digest;
-                 ALTER TABLE file_stage_state DROP COLUMN content_cooldown_until_ms;
-                 PRAGMA user_version = 14;",
-            )
-            .unwrap();
-        drop(database);
-
-        let database = SearchDatabase::open(&database_path).unwrap();
-        let stored: (Option<i64>, Option<i64>) = database
-            .connection
-            .query_row(
-                "SELECT content_digest, content_cooldown_until_ms FROM file_stage_state",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(stored, (None, None));
-        assert_eq!(
-            database
-                .connection
-                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-                .unwrap(),
-            crate::database::SCHEMA_VERSION
-        );
-        SearchDatabase::open_read_only(&database_path).unwrap();
-    }
 
     #[test]
     fn cooldown_grows_with_the_indexed_text_and_stops_at_the_extraction_limit() {

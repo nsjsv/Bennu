@@ -20,7 +20,7 @@ pub(crate) const MAX_KNOWN_ENTRY_PAGE_ENTRIES: usize = 128;
 const CLASSIFICATION_FIXED_BYTES_PER_ENTRY: usize = 96;
 
 // 将精确 scope 与后代范围用 OR 合并，会让 SQLite 为每个 128 行页面排序完整 scope。
-// 两个互斥的有序分支可保持主键游标流式推进；`likely` 避免低选择性的可见性索引替代该游标。
+// 两个互斥的有序分支可保持主键游标流式推进。
 const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                 SELECT
                     f.path,
@@ -28,15 +28,13 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                     f.ctime_ns,
                     f.size,
                     f.mime_type,
-                    s.metadata_stage_state,
-                    s.content_stage_state,
+                    f.metadata_stage_state,
+                    f.content_stage_state,
                     f.observation_state,
-                    s.content_cooldown_until_ms,
+                    f.content_cooldown_until_ms,
                     f.tags IS NOT NULL
                 FROM files AS f
-                LEFT JOIN file_stage_state AS s ON s.path = f.path
-                WHERE likely(f.tombstoned = 0)
-                  AND f.kind <> 'directory'
+                WHERE f.kind <> 'directory'
                   AND f.path > ?4
                   AND f.path = ?1
                   AND NOT EXISTS (
@@ -52,15 +50,13 @@ const KNOWN_FILES_PAGE_SQL: &str = "SELECT * FROM (
                     f.ctime_ns,
                     f.size,
                     f.mime_type,
-                    s.metadata_stage_state,
-                    s.content_stage_state,
+                    f.metadata_stage_state,
+                    f.content_stage_state,
                     f.observation_state,
-                    s.content_cooldown_until_ms,
+                    f.content_cooldown_until_ms,
                     f.tags IS NOT NULL
                 FROM files AS f
-                LEFT JOIN file_stage_state AS s ON s.path = f.path
-                WHERE likely(f.tombstoned = 0)
-                  AND f.kind <> 'directory'
+                WHERE f.kind <> 'directory'
                   AND f.path > ?4
                   AND f.path > ?1
                   AND f.path >= ?2
@@ -101,7 +97,7 @@ const DIRECTORY_SNAPSHOTS_PAGE_SQL: &str = "SELECT * FROM (
 // 文件夹只从快照来：文件夹行不进 `files_child_files`，否则文件那边每页都要跳过全部子文件夹。
 const DIRECT_CHILDREN_PAGE_SQL: &str = "SELECT path, kind AS entry_kind
              FROM files
-             WHERE parent_path = ?1 AND path > ?2 AND kind <> 'directory' AND tombstoned = 0
+             WHERE parent_path = ?1 AND path > ?2 AND kind <> 'directory'
              UNION ALL
              SELECT path, 'directory' AS entry_kind
              FROM directory_snapshots
@@ -143,14 +139,13 @@ impl SearchDatabase {
                 f.ctime_ns,
                 f.size,
                 f.mime_type,
-                s.metadata_stage_state,
-                s.content_stage_state,
+                f.metadata_stage_state,
+                f.content_stage_state,
                 f.observation_state,
-                s.content_cooldown_until_ms,
+                f.content_cooldown_until_ms,
                 f.tags IS NOT NULL
              FROM files AS f
-             LEFT JOIN file_stage_state AS s ON s.path = f.path
-             WHERE f.path = ?1 AND f.tombstoned = 0 AND f.kind <> 'directory'",
+             WHERE f.path = ?1 AND f.kind <> 'directory'",
         )?;
 
         observed_files
@@ -366,8 +361,7 @@ impl SearchDatabase {
         let files_changed = transaction.execute(
             "UPDATE files
              SET observation_state = 'inaccessible'
-             WHERE tombstoned = 0
-               AND observation_state <> 'inaccessible'
+             WHERE observation_state <> 'inaccessible'
                AND (
                     path = ?1
                     OR (path >= ?2 AND path < ?3)
@@ -433,10 +427,6 @@ impl SearchDatabase {
             format!(
                 "DELETE FROM file_search_fts
                  WHERE rowid IN (SELECT rowid FROM files WHERE {deleted})"
-            ),
-            format!(
-                "DELETE FROM file_stage_state
-                 WHERE path IN (SELECT path FROM files WHERE {deleted})"
             ),
             format!("DELETE FROM files WHERE {deleted}"),
             format!("DELETE FROM directory_snapshots WHERE {deleted}"),

@@ -32,8 +32,7 @@ mod scan_start;
 
 use scan_start::ScanStart;
 
-pub(super) const QUERY_VISIBLE_PREDICATE: &str =
-    "f.tombstoned = 0 AND f.observation_state = 'observable'
+pub(super) const QUERY_VISIBLE_PREDICATE: &str = "f.observation_state = 'observable'
     AND NOT EXISTS (
         SELECT 1
         FROM search_path_root_states unavailable_root
@@ -387,15 +386,6 @@ fn offset_page(
     }
 }
 
-/// 查询词实际使用的 FTS 表达式（只含够 3 个字的词）。整库重建拿它核对旧命中，测试拿它
-/// 对照显式 `bm25()`。
-pub(super) fn full_text_match_expression(
-    terms: &str,
-    text_scope: SearchTextScope,
-) -> Option<String> {
-    TextPredicates::new(&SearchTerms::parse(terms), text_scope).match_expression
-}
-
 fn regex_scan_sql(query: &SearchQuery, filters: &ResolvedFilters<'_>) -> (String, Vec<Value>) {
     let mut values = Vec::new();
     let mut sql = "SELECT f.path, f.display_name, f.kind, f.size, f.modified_ms,
@@ -556,7 +546,7 @@ fn ranked_page(
     while hits.len() < limit && position < rows.len() {
         let chunk = &rows[position..rows.len().min(position + limit - hits.len())];
         let placeholders = vec!["?"; chunk.len()].join(", ");
-        // NOT INDEXED：可见性条件会让规划器改走 (tombstoned, observation_state, …) 索引，
+        // NOT INDEXED：可见性条件会让规划器改走 (observation_state, …) 索引，
         // 把全部可见文件扫一遍再比 rowid；这里只要按主键取这几行。
         let sql = format!(
             "SELECT f.rowid, {HIT_COLUMNS}, {preview_projection}

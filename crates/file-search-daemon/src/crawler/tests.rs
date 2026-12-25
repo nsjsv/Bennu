@@ -42,7 +42,7 @@ pub(super) fn expire_content_cooldowns(db_dir: &tempfile::TempDir) {
     Connection::open(db_dir.path().join("search.sqlite"))
         .unwrap()
         .execute(
-            "UPDATE file_stage_state SET content_cooldown_until_ms = 1
+            "UPDATE files SET content_cooldown_until_ms = 1
              WHERE content_cooldown_until_ms IS NOT NULL",
             [],
         )

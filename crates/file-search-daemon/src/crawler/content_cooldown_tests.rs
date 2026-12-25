@@ -71,7 +71,7 @@ fn database(db_dir: &TempDir) -> Connection {
 fn content_stage(db_dir: &TempDir, path: &Path) -> String {
     database(db_dir)
         .query_row(
-            "SELECT content_stage_state FROM file_stage_state WHERE path = ?1",
+            "SELECT content_stage_state FROM files WHERE path = ?1",
             [path.as_os_str().as_encoded_bytes()],
             |row| row.get(0),
         )
@@ -220,7 +220,7 @@ async fn a_cooldown_left_behind_by_a_clock_that_moved_back_is_due_now() {
     let ten_hours_ahead = wall_clock_ms() + 10 * 3_600_000;
     database(&fixture.db_dir)
         .execute(
-            "UPDATE file_stage_state SET content_cooldown_until_ms = ?1",
+            "UPDATE files SET content_cooldown_until_ms = ?1",
             [ten_hours_ahead],
         )
         .unwrap();

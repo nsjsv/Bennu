@@ -273,3 +273,19 @@ fn quarantine_directories(parent: &std::path::Path) -> Vec<std::path::PathBuf> {
         })
         .collect()
 }
+
+/// 旧到升不了的索引直接重来，不隔离、不留着占地方。
+#[test]
+fn an_index_too_old_to_upgrade_is_started_over() {
+    let directory = tempdir().unwrap();
+    let database_path = directory.path().join("search.sqlite");
+    let old = Connection::open(&database_path).unwrap();
+    old.execute_batch("CREATE TABLE files (path BLOB PRIMARY KEY); PRAGMA user_version = 14;")
+        .unwrap();
+    drop(old);
+
+    let opened = ManagedSearchIndex::new(database_path).open().unwrap();
+    assert_eq!(opened.recovery_notice, None);
+    assert_eq!(opened.database.indexed_file_count().unwrap(), 0);
+    assert!(quarantine_directories(directory.path()).is_empty());
+}

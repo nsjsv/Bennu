@@ -7,8 +7,8 @@ use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, icon, icon_button, menu_item, overflow_row,
     picture_button, row, space, stretch, suggestions, swap, text, text_input, tooltip,
-    window_button, Align, Corner, Edges, Element, MenuItem, OverflowRow, Stretch, TextSize, Tone,
-    WindowButton, Yields,
+    window_button, Align, Corner, Edges, Element, MenuItem, Stretch, TextSize, Tone, WindowButton,
+    Yields,
 };
 
 use super::address::address;
@@ -26,10 +26,10 @@ use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
 use crate::view::keyboard_status;
 
 const INSET: f32 = 12.0;
-/// 「更多」多大：和图标按钮一样；在一组里跟着矮一截。
+/// 「更多」多大：和图标按钮一样。
 const MORE_SIDE: f32 = 36.0;
-/// 顶上各组之间、它们和地址栏、搜索框之间空多少；底部条的各项挨得近一些。
-const TOP_GAP: f32 = 8.0;
+/// 顶上各项之间空多少；底部条的挨得近一些。
+const TOP_GAP: f32 = 6.0;
 const BOTTOM_GAP: f32 = 4.0;
 /// 分隔那条细线多高。
 const SEPARATOR_HEIGHT: f32 = 20.0;
@@ -124,35 +124,26 @@ fn items_strip(
         .iter()
         .map(|item| (item_element(shell, item), yields(item, addressed)))
         .collect();
-    let buttons = items.iter().map(is_button).collect();
     let more = container(icon(shell.pictures.symbol(IconSymbol::ChevronsRight)))
         .center()
         .width(MORE_SIDE)
         .height(MORE_SIDE);
-    let row = overflow_row(elements, more, move |shell: &MainShell, folded| {
+    overflow_row(elements, more, move |shell: &MainShell, folded| {
         folded
             .iter()
             .map(|index| folded_item(shell, &items[*index]))
             .collect()
-    });
-    spaced(row, bar, buttons).into()
+    })
+    .gap(gap(bar))
+    .into()
 }
 
-/// 一行里怎么空、怎么分组：顶上挨着的按钮连成一组，下面垫一整块底；底部条的按钮各是各的。
-pub(super) fn spaced(
-    row: OverflowRow<MainShell>,
-    bar: ToolbarBar,
-    buttons: Vec<bool>,
-) -> OverflowRow<MainShell> {
+/// 一行里各项之间空多少（逻辑像素）。
+pub(super) fn gap(bar: ToolbarBar) -> f32 {
     match bar {
-        ToolbarBar::Top => row.gap(TOP_GAP).grouped(buttons),
-        ToolbarBar::Bottom => row.gap(BOTTOM_GAP),
+        ToolbarBar::Top => TOP_GAP,
+        ToolbarBar::Bottom => BOTTOM_GAP,
     }
-}
-
-/// 能连成一组的：能收进「更多」的那几样。
-pub(super) fn is_button(item: &ToolbarItem) -> bool {
-    yields(item, false) == Yields::Folds
 }
 
 /// 放不下时各项怎么让：地址栏、搜索框先缩，再从末尾起收按钮，最后才裁文字。有地址栏时剩下的宽都归它，弹性空白
@@ -209,7 +200,7 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
     if let Some(press) = browser.toolbar_press(item) {
         let pressed = pressable(shell, press, item_keys(shell, item));
         return match browser.toolbar_item_drop_target(item) {
-            Some(target) => dropped_into(pressed, target).lit(Corner::Inner).into(),
+            Some(target) => dropped_into(pressed, target).lit(Corner::Control).into(),
             None => pressed,
         };
     }

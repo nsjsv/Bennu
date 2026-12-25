@@ -12,7 +12,7 @@ use tondo_ui::{
 };
 
 use super::tabs::pointer_at;
-use super::toolbar::{is_button, item_element, spaced, yields};
+use super::toolbar::{gap, item_element, yields};
 use super::MainShell;
 use crate::app::toolbar::{ToolbarMessage, ACTION_ICON, TOOLBAR_ICON_SIZE};
 use crate::app::toolbar_editing::{
@@ -60,7 +60,7 @@ pub(super) fn editing_strip(
     let strip_editing = StripEditing { lifted };
     let position_without_lifted =
         |index: usize| index - usize::from(lifted.is_some_and(|lifted| lifted < index));
-    let mut gap = drag.and_then(|drag| {
+    let mut landing = drag.and_then(|drag| {
         let target = drag
             .target
             .filter(|target| target.bar == bar && target.row == lands_in)?;
@@ -69,9 +69,6 @@ pub(super) fn editing_strip(
     let mut children: Vec<(Element<MainShell>, Yields)> = Vec::new();
     // 每个子控件是布局里的第几项（让出的空位、提示不是）：拖着经过时按它换算落点。
     let mut shown: Vec<Option<usize>> = Vec::new();
-    // 哪些连成一组：让出的空位跟拖着的那一项，拖起来的不占地方，算按钮才不把两边断开。
-    let mut buttons: Vec<bool> = Vec::new();
-    let gap_joins = drag.is_some_and(|drag| is_button(&drag.item));
     // 各项按布局下标认（让出的空位插进来、拖起的那项变没，别的项还是原来那个节点）。
     for (position, (index, item)) in slots.iter().enumerate() {
         if !row_items.holds(position) || !browser.toolbar_item_present(item) {
@@ -86,16 +83,14 @@ pub(super) fn editing_strip(
                 );
                 children.push((Element::from(held).key((false, index)), Yields::Never));
                 shown.push(None);
-                buttons.push(true);
                 continue;
             }
         }
-        if let Some((at, width)) = gap {
+        if let Some((at, width)) = landing {
             if index.is_some_and(|index| position_without_lifted(index) >= at) {
                 children.push((landing_slot(width), Yields::Never));
                 shown.push(None);
-                buttons.push(gap_joins);
-                gap = None;
+                landing = None;
             }
         }
         // 临时叫出来的（不在布局里）按位置认。
@@ -105,12 +100,10 @@ pub(super) fn editing_strip(
             editing_yields(item),
         ));
         shown.push(*index);
-        buttons.push(is_button(item));
     }
-    if let Some((_, width)) = gap {
+    if let Some((_, width)) = landing {
         children.push((landing_slot(width), Yields::Never));
         shown.push(None);
-        buttons.push(gap_joins);
     } else if shown.iter().all(Option::is_none) {
         let hint = match row_items {
             RowItems::NewRow => Some(tr!("Drop items here to add a second row")),
@@ -127,7 +120,6 @@ pub(super) fn editing_strip(
                 .width(fill());
             children.push((hint.into(), Yields::Rest(0.0)));
             shown.push(None);
-            buttons.push(false);
         }
     }
     let strip = drop_row(children, move |shell: &mut MainShell, before| {
@@ -151,7 +143,7 @@ pub(super) fn editing_strip(
         editing_message(shell, ToolbarEditingMessage::DropTargetLeft { bar, strip });
     });
     // 描一圈强调色：一眼看出这条现在能摆。
-    container(spaced(strip.height(fill()), bar, buttons))
+    container(strip.gap(gap(bar)).height(fill()))
         .padding(Edges::symmetric(0.0, 4.0))
         .border(Tone::Accent, 1.5)
         .corner(Corner::Control)
@@ -169,8 +161,10 @@ fn landing_slot(width: f32) -> Element<MainShell> {
 fn editing_yields(item: &ToolbarItem) -> Yields {
     match item {
         ToolbarItem::FlexibleSpace => Yields::Rest(EDITING_FLEXIBLE_SPACE_MIN_WIDTH),
-        item if is_button(item) => Yields::Never,
-        item => yields(item, true),
+        item => match yields(item, true) {
+            Yields::Folds => Yields::Never,
+            other => other,
+        },
     }
 }
 

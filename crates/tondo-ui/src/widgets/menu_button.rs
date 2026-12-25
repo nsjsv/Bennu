@@ -127,11 +127,7 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
     }
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
-        Some(Spot::filling(
-            bounds,
-            theme.button_radius(bounds.height, scale),
-            scale,
-        ))
+        Some(Spot::filling(bounds, theme.radius.control, scale))
     }
 
     fn pointer_shape(&self) -> PointerShape {

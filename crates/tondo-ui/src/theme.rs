@@ -451,14 +451,6 @@ impl Theme {
         Self::with_palette(*LIGHT)
     }
 
-    /// 高 `height`（物理像素）的按钮用多大的圆角（逻辑像素）：垫在一组的底上的矮一截，圆角跟着小一档，和底的圆角同心。
-    pub(crate) fn button_radius(&self, height: i32, scale: f32) -> f32 {
-        match (height as f32) < (self.control_height * scale).round() {
-            true => self.radius.inner,
-            false => self.radius.control,
-        }
-    }
-
     /// 深浅之间的过渡，`t` = 0 深色，1 浅色。
     pub fn between(t: f32) -> Self {
         Self::with_palette(DARK.mix(&LIGHT, t))

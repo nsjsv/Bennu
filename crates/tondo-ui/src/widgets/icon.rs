@@ -565,7 +565,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         self.on_press.as_ref().map(|_| match self.prominent {
             // 自己有底色的，悬停底包在外面。
             true => Spot::wrapping(bounds, bounds.height as f32 / 2.0, scale),
-            false => Spot::filling(bounds, theme.button_radius(bounds.height, scale), scale),
+            false => Spot::filling(bounds, theme.radius.control, scale),
         })
     }
 
@@ -577,7 +577,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         let press = self.pressable.press_amount();
         let radius = match self.prominent {
             true => bounds.height as f32 / 2.0,
-            false => cx.px(cx.theme.button_radius(bounds.height, cx.scale)),
+            false => cx.px(cx.theme.radius.control),
         };
         let scale = self.pressable.scale(bounds, cx.scale);
         if self.prominent {

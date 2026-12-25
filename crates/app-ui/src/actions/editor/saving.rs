@@ -5,11 +5,11 @@
 //! 文本编辑器也是这样，接受。
 
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use file_core::whole_file::{followed_path, replace_whole_file, temporary_file_in};
 use file_core::{entry_name_candidates, EntryNameKind};
-use tempfile::NamedTempFile;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SaveTarget {
@@ -83,18 +83,9 @@ pub(crate) fn file_stem_for(name: &str) -> String {
     }
 }
 
-/// 临时文件建在 `folder` 里，名字是 `.tmpXXXXXX`：没有 `.toml` 后缀，动作库的监视不会去读它。
-/// 出错时 `NamedTempFile` 自己删掉它（只删自己的临时文件）。
-fn temporary_with(folder: &Path, text: &str) -> io::Result<NamedTempFile> {
-    let mut temporary = NamedTempFile::new_in(folder)?;
-    temporary.write_all(text.as_bytes())?;
-    temporary.as_file().sync_all()?;
-    Ok(temporary)
-}
-
 fn write_new(folder: &Path, name: &str, text: &str) -> io::Result<Written> {
-    // 临时文件默认 0600：动作能执行命令，只给自己看。
-    let mut temporary = temporary_with(folder, text)?;
+    // 临时文件是 0600（动作能执行命令，只给自己看），没有 `.toml` 后缀（动作库的监视不会去读它）。
+    let mut temporary = temporary_file_in(folder, text)?;
     let file_name = format!("{}.toml", file_stem_for(name));
     for candidate in entry_name_candidates(OsStr::new(&file_name), EntryNameKind::File) {
         let path = folder.join(candidate);
@@ -112,13 +103,8 @@ fn write_new(folder: &Path, name: &str, text: &str) -> io::Result<Written> {
     ))
 }
 
-/// 符号链接（dotfiles 管理工具常这么做）写到它指向的文件，链接留着；权限照原来的。
 fn replace(path: &Path, expected: Option<&str>, text: &str) -> io::Result<Written> {
-    let real = match std::fs::canonicalize(path) {
-        Ok(real) => real,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(error) => return Err(error),
-    };
+    let real = followed_path(path)?;
     let found = match std::fs::read_to_string(&real) {
         Ok(found) => Some(found),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -127,10 +113,9 @@ fn replace(path: &Path, expected: Option<&str>, text: &str) -> io::Result<Writte
     if found.as_deref() != expected {
         return Ok(Written::Changed(found));
     }
-    let folder = real.parent().expect("an action file is inside a folder");
-    let temporary = temporary_with(folder, text)?;
     if expected.is_none() {
-        return match temporary.persist_noclobber(&real) {
+        let folder = real.parent().expect("an action file is inside a folder");
+        return match temporary_file_in(folder, text)?.persist_noclobber(&real) {
             Ok(_) => Ok(Written::Saved(path.to_path_buf())),
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                 Ok(Written::Changed(std::fs::read_to_string(&real).ok()))
@@ -138,10 +123,7 @@ fn replace(path: &Path, expected: Option<&str>, text: &str) -> io::Result<Writte
             Err(error) => Err(error.error),
         };
     }
-    temporary
-        .as_file()
-        .set_permissions(std::fs::metadata(&real)?.permissions())?;
-    temporary.persist(&real).map_err(|error| error.error)?;
+    replace_whole_file(&real, text)?;
     Ok(Written::Saved(path.to_path_buf()))
 }
 

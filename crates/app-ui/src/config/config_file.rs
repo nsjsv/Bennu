@@ -7,6 +7,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use file_core::whole_file::replace_whole_file;
+
 pub(super) enum ConfigFileContent {
     Missing,
     Parsed {
@@ -42,9 +44,9 @@ pub(super) fn write_config_file(path: &Path, document: &toml::Table) -> io::Resu
         fs::create_dir_all(parent)?;
     }
     let content = toml::to_string_pretty(document).map_err(io::Error::other)?;
-    fs::write(
+    replace_whole_file(
         path,
-        format!("# Bennu application configuration\n{content}"),
+        &format!("# Bennu application configuration\n{content}"),
     )
 }
 

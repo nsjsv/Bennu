@@ -53,17 +53,54 @@ impl ShellQuoting {
         text
     }
 
-    /// 按字节拼：路径可以不是 UTF-8。
+    /// 打进终端的每个字节都是按键，引号挡不住：名字里藏一个 Ctrl-U、后面接几个字和一个回车，就成了一条
+    /// 命令。有控制字符、不是 UTF-8 的换成只有普通字符的写法，由 shell 自己还原。
     fn push_quoted(self, text: &mut Vec<u8>, path: &Path) {
-        text.push(b'\'');
-        for &byte in path.as_os_str().as_bytes() {
-            match (self, byte) {
-                (Self::Fish, b'\'' | b'\\') => text.extend_from_slice(&[b'\\', byte]),
-                (Self::Posix, b'\'') => text.extend_from_slice(b"'\\''"),
-                _ => text.push(byte),
+        let path = path.as_os_str().as_bytes();
+        let typed_as_is =
+            std::str::from_utf8(path).is_ok_and(|path| !path.contains(char::is_control));
+        match self {
+            Self::Fish if typed_as_is => {
+                text.push(b'\'');
+                for &byte in path {
+                    if matches!(byte, b'\'' | b'\\') {
+                        text.push(b'\\');
+                    }
+                    text.push(byte);
+                }
+                text.push(b'\'');
+            }
+            Self::Posix if typed_as_is => {
+                text.push(b'\'');
+                for &byte in path {
+                    match byte {
+                        b'\'' => text.extend_from_slice(b"'\\''"),
+                        byte => text.push(byte),
+                    }
+                }
+                text.push(b'\'');
+            }
+            Self::Fish => push_escaped(text, path, |byte| format!("\\X{byte:02x}")),
+            Self::Posix => {
+                text.extend_from_slice(b"\"$(printf %b '");
+                push_escaped(text, path, |byte| format!("\\0{byte:03o}"));
+                // `$( )` 会去掉末尾的换行，名字就不对了。
+                if path.ends_with(b"\n") {
+                    text.push(b'/');
+                }
+                text.extend_from_slice(b"')\"");
             }
         }
-        text.push(b'\'');
+    }
+}
+
+/// 只留字母、数字和路径里常见的几个符号，别的字节（引号、`%`、`!` 这些 shell 会认的也算）都写成转义。
+fn push_escaped(text: &mut Vec<u8>, path: &[u8], escape: impl Fn(u8) -> String) {
+    for &byte in path {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'.' | b'_' | b'-' => text.push(byte),
+            byte => text.extend_from_slice(escape(byte).as_bytes()),
+        }
     }
 }
 
@@ -242,6 +279,59 @@ mod tests {
             wait_for_file(&root.join("got")).trim_end(),
             target.to_str().unwrap()
         );
+    }
+
+    /// 名字里的控制字符、引号、shell 认的符号都只是名字：打进终端的没有一个是控制字符，真的 shell 还原出来的就是
+    /// 那个文件夹。
+    #[test]
+    fn a_folder_name_is_never_typed_as_keys() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        for name in [
+            &b"a\x15touch PWNED #"[..],
+            b"a\rtouch PWNED\r",
+            b"\x1b[201~touch PWNED\r",
+            b"\xff\x1f%d\\n\\0101'\"$(touch PWNED)`x`!!",
+            "\u{9b}中文 名字".as_bytes(),
+            b"ends with a newline\n",
+        ] {
+            let target = root.join(std::ffi::OsStr::from_bytes(name));
+            std::fs::create_dir(&target).unwrap();
+            for (shell, quoting) in [
+                ("sh", ShellQuoting::Posix),
+                ("bash", ShellQuoting::Posix),
+                ("fish", ShellQuoting::Fish),
+            ] {
+                let line = quoting.cd_line(&target);
+                let typed = line.strip_suffix(b"\r").expect("最后按一次回车");
+                assert!(typed.iter().all(|byte| matches!(byte, b' '..=b'~')));
+                let mut script = typed.to_vec();
+                script.extend_from_slice(b" && pwd -P | tr '\\n' '@'");
+                let run = std::process::Command::new(shell)
+                    .arg("-c")
+                    .arg(std::ffi::OsStr::from_bytes(&script))
+                    .current_dir(&root)
+                    .output();
+                // 这台机器上没装的 shell 不测。
+                let Ok(run) = run else { continue };
+                let mut expected = target.as_os_str().as_bytes().to_vec();
+                expected.push(b'\n');
+                for byte in &mut expected {
+                    if *byte == b'\n' {
+                        *byte = b'@';
+                    }
+                }
+                assert_eq!(
+                    String::from_utf8_lossy(&run.stdout),
+                    String::from_utf8_lossy(&expected),
+                    "{shell}: {}",
+                    String::from_utf8_lossy(typed)
+                );
+            }
+        }
+        assert!(!root.join("PWNED").exists());
     }
 
     #[test]

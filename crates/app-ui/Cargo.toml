@@ -65,4 +65,4 @@ chrono-tz = "0.10.4"
 file-operations = { path = "../file-operations", features = ["test-support"] }
 # 测试里直接写文件的标签属性；file-core 已经依赖它。
 xattr = "1.6.1"
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }

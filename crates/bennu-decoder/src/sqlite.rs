@@ -111,11 +111,7 @@ impl Database {
     /// 只读库上跑：写语句 SQLite 自己拒绝。
     pub(crate) fn rows(&self, sql: &str) -> Result<SqliteRows, SqliteError> {
         let mut statement = self.connection.prepare(sql)?;
-        let columns = statement
-            .column_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let columns = statement.column_names().map(str::to_owned).collect();
         let mut query = statement.query([])?;
         let mut rows = Vec::new();
         while let Some(row) = query.next()? {

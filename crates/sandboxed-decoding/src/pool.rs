@@ -337,7 +337,9 @@ impl std::os::fd::AsRawFd for BorrowedFdHolder {
 impl Connection {
     fn register(worker: Worker) -> Result<Self, DecodeError> {
         use std::os::fd::AsRawFd;
-        let socket = AsyncFd::new(BorrowedFdHolder(worker.socket.as_raw_fd()))
+        // SAFETY: fd 归 `worker`，它和这个注册放在同一个 `Connection` 里：`socket` 先析构，
+        // `unregister` 先拿回注册再交出 worker，注册着的时候 fd 一直开着。
+        let socket = unsafe { AsyncFd::register(BorrowedFdHolder(worker.socket.as_raw_fd())) }
             .map_err(|error| DecodeError::Unavailable(error.to_string()))?;
         Ok(Self { socket, worker })
     }

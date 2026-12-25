@@ -28,7 +28,7 @@ png = "0.18"
 resvg.workspace = true
 roxmltree = "0.20.0"
 # 与工作区其余地方同一版本、同样自带 SQLite：预览数据库在这里只读打开。
-rusqlite = { version = "0.32.1", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
 # 与 image 用的同一版本：要缩小的 TIFF 按条带/图块边读边缩。
 tiff = "0.11"
 thiserror.workspace = true

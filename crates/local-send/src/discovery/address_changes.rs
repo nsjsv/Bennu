@@ -9,7 +9,8 @@ use tokio::io::unix::AsyncFd;
 /// 每次地址变化给一个 `()`；同一阵里排着的通知（DHCP 一次给地址又换路由）只算一次。
 /// 读出错时流结束，之后不再醒。
 pub(super) fn address_changes() -> io::Result<BoxStream<'static, ()>> {
-    let socket = AsyncFd::new(subscribe()?)?;
+    // SAFETY: `AsyncFd` 拥有这个 socket，注册着的时候它一直开着。
+    let socket = unsafe { AsyncFd::register(subscribe()?) }?;
     Ok(stream::unfold(socket, |socket| async move {
         match next_change(&socket).await {
             Ok(()) => Some(((), socket)),

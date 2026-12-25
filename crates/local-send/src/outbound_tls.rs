@@ -15,7 +15,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 
 use crate::error::LocalSendError;
-use crate::identity::{check_peer_certificate, fingerprint_of, DeviceIdentity};
+use crate::identity::{check_peer_certificate, crypto_provider, fingerprint_of, DeviceIdentity};
 
 /// 出站 TLS 配置：本机身份证书作客户端证书（新版官方 App 强制要求），服务启动时
 /// 建一次；每个客户端只换证书检查（钉不钉指纹）。
@@ -28,7 +28,7 @@ pub(crate) struct OutboundTls {
 impl OutboundTls {
     /// 身份证书当不了客户端证书时返回 rustls 的原因。
     pub(crate) fn new(identity: &DeviceIdentity) -> Result<Self, rustls::Error> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crypto_provider());
         let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
             .with_safe_default_protocol_versions()?
             .dangerous()
@@ -180,7 +180,7 @@ mod tests {
                 Some(Arc::clone(&self.0))
             }
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crypto_provider());
         let signing = provider.key_provider.load_private_key(signing_key).unwrap();
         let certified = rustls::sign::CertifiedKey::new(vec![certificate], signing);
         let config = rustls::ServerConfig::builder_with_provider(provider)

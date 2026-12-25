@@ -97,7 +97,7 @@ impl DeviceIdentity {
                 keys.len()
             ));
         };
-        let signing_key = rustls::crypto::ring::default_provider()
+        let signing_key = crypto_provider()
             .key_provider
             .load_private_key(key.clone_key())
             .map_err(|error| format!("unsupported private key: {error}"))?;
@@ -110,6 +110,15 @@ impl DeviceIdentity {
             private_key: key.clone_key(),
         })
     }
+}
+
+/// 收、发、读身份文件用的同一套加密实现。
+#[expect(
+    deprecated,
+    reason = "提示换的那个库要多带一大套 C 代码，图的是抗量子计算；这里只在局域网里认自签名证书，用不上"
+)]
+pub(crate) fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 /// 证书 DER 的 SHA-256 大写 hex：与官方 `fingerprint_from_cert_der` 同格式，

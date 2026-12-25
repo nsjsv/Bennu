@@ -9,13 +9,13 @@ use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 
-use crate::identity::{check_peer_certificate, DeviceIdentity};
+use crate::identity::{check_peer_certificate, crypto_provider, DeviceIdentity};
 
 /// 接收端 TLS 配置；身份证书不能当服务端证书用时返回 rustls 的原因。
 pub(crate) fn server_config(
     identity: &DeviceIdentity,
 ) -> Result<Arc<rustls::ServerConfig>, rustls::Error> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crypto_provider());
     let config = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()?
         .with_client_cert_verifier(Arc::new(ClientCertificateVerifier { provider }))

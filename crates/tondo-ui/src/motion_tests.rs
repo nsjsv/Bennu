@@ -360,6 +360,8 @@ fn switching_between_list_and_grid_moves_items_without_stretching_them() {
 /// 能展开的一串：展开时子项插在后面。
 struct Branches {
     rows: Rc<Vec<u32>>,
+    /// 读完了，列着的就是全部。
+    complete: bool,
 }
 
 impl Branches {
@@ -371,14 +373,17 @@ impl Branches {
 impl App for Branches {
     fn view(&self, _window: WindowId) -> Element<Self> {
         let (keys, rows) = (Rc::clone(&self.rows), Rc::clone(&self.rows));
-        list(self.rows.len(), ROW, |app: &Branches, index| {
+        let list = list(self.rows.len(), ROW, |app: &Branches, index| {
             text(format!("条目 {}", app.rows[index])).into()
         })
         .order(
             move |index| keys[index],
             move |id: &u32| rows.iter().position(|row| row == id),
-        )
-        .into()
+        );
+        match self.complete {
+            true => list.complete().into(),
+            false => list.into(),
+        }
     }
 }
 
@@ -387,6 +392,7 @@ fn expanding_pushes_the_rows_below_down_and_collapsing_pulls_them_back() {
     let mut harness = Harness::new(
         Branches {
             rows: Rc::new((0..20).collect()),
+            complete: false,
         },
         WIDTH,
         HEIGHT,
@@ -423,6 +429,7 @@ fn resizing_and_items_arriving_at_the_end_change_in_place() {
     let mut harness = Harness::new(
         Branches {
             rows: Rc::new((0..5).collect()),
+            complete: false,
         },
         WIDTH,
         HEIGHT,
@@ -451,6 +458,39 @@ fn resizing_and_items_arriving_at_the_end_change_in_place() {
     assert!(first[0].width > WIDTH as i32, "跟着就变宽：{:?}", first[0]);
     harness.settle();
     assert_eq!(cells(&harness), first, "改了宽度不算换位置");
+}
+
+/// 列全了以后最后面又来的（复制进来的文件排在最后、空文件夹里放进第一个）是新来的：淡进来，原来的不动。最后一批刚读到、
+/// 这才列全的不是。
+#[test]
+fn what_comes_last_after_everything_is_listed_fades_in() {
+    let mut harness = Harness::new(
+        Branches {
+            rows: Rc::default(),
+            complete: false,
+        },
+        WIDTH,
+        HEIGHT,
+    );
+    harness.settle();
+    let opacities = |harness: &Harness<Branches>| {
+        harness.runtime.opacities_of::<Cell<Branches>>(MAIN_WINDOW)
+    };
+    let mut arrive = |rows: Vec<u32>, complete| {
+        harness.change(|app| {
+            app.set(rows);
+            app.complete = complete;
+        });
+        harness.frame();
+        let first = opacities(&harness);
+        harness.settle();
+        assert!(opacities(&harness).iter().all(|opacity| *opacity == 1.0));
+        first
+    };
+    assert_eq!(arrive(vec![0, 1], true), [1.0, 1.0], "最后一批读到了");
+    assert_eq!(arrive(vec![0, 1, 2], true), [1.0, 1.0, 0.0]);
+    assert_eq!(arrive(Vec::new(), true), []);
+    assert_eq!(arrive(vec![3], true), [0.0], "空着的里面来了第一个");
 }
 
 /// 换了排列时选中的底色贴着它的条目走：条目一路滑，底色每一帧都从条目的左上角盖起（换成网格时行高、

@@ -39,6 +39,10 @@ pub(super) fn of_entries(
     let positions = Rc::clone(&keys);
     let items_chosen = move |items| Message::ListSelectionChosen(pane, items);
     let (opened, dragged) = (Rc::clone(items), Rc::clone(items));
+    let list = match browser.pane_tab(pane).lists_everything() {
+        true => list.complete(),
+        false => list,
+    };
     let list = list
         .order(
             move |item| keys.key(item),

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use bennu_preview::entry_icons::{file_entry_icon, named_entry_icon};
+use bennu_preview::entry_icons::named_entry_icon;
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
@@ -105,7 +105,8 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     }
     if let Some(failure) = &tab.read_failure {
         let nothing = no_entries(pane).on_focus(pane_focused(pane));
-        return noted(nothing.into(), notice(read_failure_lines(&failure.reason)));
+        let why = notice(read_failure_lines(&failure.reason));
+        return noted(nothing.into(), see_through(why));
     }
     let list = match tab.view_mode() {
         // 只有真实文件夹才分栏看（`view_mode` 定的）。
@@ -143,11 +144,7 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         Some(empty) => empty_note(empty.into_text(), searching),
         None => space(0, 0).into(),
     };
-    let area: Element<MainShell> = layers![list, swap(note).fading_in()]
-        .width(fill())
-        .height(fill())
-        .into();
-    let area = with_file_menu(area, folder);
+    let area = with_file_menu(noted(list.into(), swap(note).fading_in().into()), folder);
     match target {
         Some(target) => dropped_into(area, target).into(),
         None => area,
@@ -198,9 +195,9 @@ pub(super) fn no_entries(pane: BrowserPaneId) -> List<MainShell> {
         .on_blank_double_click(blank_double_clicked(pane))
 }
 
-/// `note` 压在 `list` 上，不挡着点它。
+/// `note` 压在 `list` 上。有了东西、`note` 空了，列表还是同一个，来的自己淡进来。
 pub(super) fn noted(list: Element<MainShell>, note: Element<MainShell>) -> Element<MainShell> {
-    layers(vec![list, see_through(note)])
+    layers![list, note]
         .width(fill())
         .height(fill())
         .into()
@@ -755,8 +752,7 @@ pub(super) fn renamable(
     name.editing(input, problem).into()
 }
 
-/// 条目的缩略图（做好了的话），不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角
-/// 叠小箭头角标。和文件选择窗口是同一套（`bennu_tondo::entry_looks`）。`edge` 是向状态机要的缩略图多大。
+/// 条目画的样子，和文件选择窗口是同一套（`bennu_tondo::entry_looks`）。`edge` 是向状态机要的缩略图多大。
 pub(super) fn entry_icon(
     shell: &MainShell,
     entry: &DirectoryEntry,
@@ -764,16 +760,13 @@ pub(super) fn entry_icon(
     edge: u32,
 ) -> Element<MainShell> {
     let browser = &shell.browser;
-    let picture = match shell.entry_thumbnail(entry, edge) {
-        Some(thumbnail) => tondo_ui::image(thumbnail).width(side).height(side).into(),
-        None => shell.pictures.styled_entry_icon(
-            file_entry_icon(browser.user_config().file_icon_style, entry),
-            entry.folder_style(),
-            browser.is_dark(),
-            side,
-        ),
-    };
-    shell.pictures.with_link_badge(picture, entry, side)
+    shell.pictures.entry_picture(
+        entry,
+        shell.entry_thumbnail(entry, edge),
+        browser.user_config().file_icon_style,
+        browser.is_dark(),
+        side,
+    )
 }
 
 /// 文件名旁的标签圆点，没有标签时没有。

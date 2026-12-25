@@ -9,8 +9,8 @@ use std::rc::Rc;
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use tondo_ui::{
-    container, fill, icon, list, row, space, strip, swap, text, Align, App, Edges, Element, List,
-    Selection, TextSize, TextSizes, Tone,
+    container, fill, icon, list, row, see_through, space, strip, swap, text, Align, App, Edges,
+    Element, List, Selection, TextSize, TextSizes, Tone,
 };
 
 use super::entry_items::selection_shown;
@@ -145,10 +145,11 @@ fn column(
         .shortcut_keys(bound_to_shortcut)
         .on_blank_double_click(blank_double_clicked(pane));
     let area = column_area(list, pane, directory);
-    match items.count() {
-        0 => noted(area, column_message(browser, pane, directory)),
-        _ => area,
-    }
+    let note = match items.count() {
+        0 => column_message(browser, pane, directory),
+        _ => space(0, 0).into(),
+    };
+    noted(area, see_through(swap(note).fading_in()))
 }
 
 fn entry_list(
@@ -190,7 +191,12 @@ fn entry_list(
             }
         },
     )
-    .order(key, position)
+    .order(key, position);
+    let list = match browser.pane_tab(pane).lists_everything_in(directory) {
+        true => list.complete(),
+        false => list,
+    };
+    let list = list
     .inert(items.placeholder_items())
     .striped()
     .selection(selection)
@@ -373,11 +379,11 @@ fn column_message(
         None if tab.directory_collection_phase.is_discovering() => String::new(),
         None => empty_location(&tab.location).into_text(),
     };
-    container(text(message).tone(Tone::Muted))
+    let line = container(text(message.clone()).tone(Tone::Muted))
         .padding(16)
         .width(fill())
-        .height(fill())
-        .into()
+        .height(fill());
+    Element::from(line).key(message)
 }
 
 /// 名字的字号跟着密度：按正文 × 密度算要多大，取离它最近的一档。字号是几档的：最挤的密度下一格 16 高，

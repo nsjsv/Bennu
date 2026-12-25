@@ -13,8 +13,8 @@
 //!
 //! 每次排版记下这一次的摆法（顺序、各行在哪、格多宽行多高、看得见哪一段）和每个条目画在哪；下次排版和
 //! 新的比，排列变了才动：描述里换了显示方式（列表↔网格、行高、分组），或者看得见的位置上换了条目。只是
-//! 滚动、改了宽度（拖侧栏、拖列宽、窗口变大）、后面多了条目（读目录读到一半）都不算：那些跟着就变，动起来
-//! 反而拖着。
+//! 滚动、改了宽度（拖侧栏、拖列宽、窗口变大）都不算：那些跟着就变，动起来反而拖着。后面多了条目，读目录读到一半的
+//! 也不算；原来就列全了的（[`List::complete`]）才是新来的，和插在中间的一样淡入。
 //!
 //! 原来、现在排第几只按看得见的条目问（[`Order`]）：进来的问旧顺序它原来排第几（从哪边来），出去的问
 //! 新顺序它现在排第几（往哪边去）。
@@ -46,7 +46,7 @@ const NEAREST: f64 = 16.0;
 /// 这次排版排列怎么变了。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rearrangement {
-    /// 只是滚动、改了宽度、后面多了条目：跟着就变，不动。
+    /// 只是滚动、改了宽度、接着往下读：跟着就变，不动。
     Unchanged,
     /// 换了顺序、插了删了。
     Reordered,
@@ -153,6 +153,8 @@ pub(super) struct Arrangement {
     pub(super) order: Option<Order>,
     pub(super) lines: Lines,
     pub(super) count: usize,
+    /// 列全了（[`List::complete`]）。
+    pub(super) complete: bool,
     pub(super) cell: f64,
     pub(super) row: f64,
     pub(super) unit: f64,
@@ -281,8 +283,8 @@ impl Motion {
         }
     }
 
-    /// 现在的顺序和上次画的比，是不是只插进、拿掉了连着的一段。只看看得见的位置，和一共几个无关。添在最后的只有
-    /// 比根层深的（`nested`，展开了最后一个文件夹）才算：读目录读到一半也是在最后添。
+    /// 现在的顺序和上次画的比，是不是只插进、拿掉了连着的一段。只看看得见的位置，和一共几个无关。还没列全时，添在最后的
+    /// 只有比根层深的（`nested`，展开了最后一个文件夹）才算：读目录读到一半也是在最后添。
     pub(super) fn fold(
         &self,
         order: Option<&Order>,
@@ -307,7 +309,7 @@ impl Motion {
         let whole = match (at < both, opening) {
             (true, true) => new.key(at + len) == old.key(at),
             (true, false) => old.key(at + len) == new.key(at),
-            (false, true) => nested(at),
+            (false, true) => shown.complete || nested(at),
             (false, false) => true,
         };
         whole.then_some(Fold { at, len, opening })
@@ -373,7 +375,7 @@ impl Motion {
         }
     }
 
-    /// 排列怎么变了：描述里换了显示方式，或者看得见的、原来就有的位置上换了条目。
+    /// 排列怎么变了：描述里换了显示方式，看得见的、原来就有的位置上换了条目，或者列全了以后最后面又来了。
     pub(super) fn rearranged(
         &self,
         next: &Arrangement,
@@ -399,6 +401,8 @@ impl Motion {
             (None, None) => true,
             _ => false,
         };
+        let came_last =
+            shown.complete && next.count > shown.count && visible.end >= shown.count;
         let moved = !same_order
             && visible
                 .clone()
@@ -406,7 +410,7 @@ impl Motion {
                 .any(|index| {
                     key_at(shown.order.as_ref(), index) != key_at(next.order.as_ref(), index)
                 });
-        match moved {
+        match moved || came_last {
             true => Rearrangement::Reordered,
             false => Rearrangement::Unchanged,
         }
@@ -589,6 +593,12 @@ impl Motion {
 }
 
 impl<S: 'static> List<S> {
+    /// 东西都列在这儿了，不是读到一半：往后再添在最后面的是新来的，看得见就淡进来。
+    pub fn complete(mut self) -> Self {
+        self.complete = true;
+        self
+    }
+
     /// 是不是展开、收起了一段（[`Motion::fold`]）。分了组的列表不算：组名跟着变，不是一起走一样远。网格里插进、拿掉的正好是
     /// 展开的那一段才算：别的一多一少，后面的要重新换行。
     pub(super) fn fold(&self, app: &S) -> Option<Fold> {

@@ -39,7 +39,7 @@ enum Arrival {
     AtOnce,
     /// 两边画的是同一批东西（[`Swap::flying`]）。
     Flying,
-    /// 跟着旧的淡掉淡入（[`Swap::fading_in`]）。
+    /// 跟着旧的淡掉淡入（[`Swap::fading_in`]、[`Swap::crossfading`]）。
     FadingIn,
 }
 
@@ -126,6 +126,12 @@ impl<S: 'static> Swap<S> {
         self.arrival = Arrival::FadingIn;
         self.arriving = Self::arrival_of(self.arrival);
         self.painted.0 = self.arriving.look();
+        self
+    }
+
+    /// 两边是同一样东西的两种画法（类型图标换成缩略图）：旧的淡掉，新的淡入。头一个直接在，滚进来的不从空处冒出来。
+    pub fn crossfading(mut self) -> Self {
+        self.arrival = Arrival::FadingIn;
         self
     }
 

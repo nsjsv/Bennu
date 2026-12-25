@@ -1,18 +1,19 @@
 //! 条目身上用户给的样子：文件夹设的颜色、小图标（规则在 `bennu_preview::folder_looks`），文件名旁的
 //! 标签圆点（颜色在 `bennu_preview::tag_looks`）。主窗口和文件选择门户都用。
 
-use bennu_preview::entry_icons::{link_badge, EntryIcon};
+use bennu_preview::entry_icons::{file_entry_icon, link_badge, EntryIcon};
 use bennu_preview::folder_looks::{
     emblem_symbol, folder_motive, motive_color, EMBLEM_DROP, EMBLEM_SCALE,
 };
 use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
 use bennu_theme::entry_badges::{entry_badge_size, EntryBadge};
-use bennu_theme::file_icons::{FileIcon, FolderMotive};
+use bennu_theme::file_icons::{FileIcon, FileIconStyle, FolderMotive};
 use bennu_theme::icons::IconSymbol;
 use file_core::{DirectoryEntry, FolderStyle, TagColor};
-use tondo::Color;
+use tondo::{Color, Image};
 use tondo_ui::{
-    container, icon, layers, row, space, text, Align, Corner, Edges, Element, Icon, TextSize, Tone,
+    container, icon, image, layers, row, space, swap, text, Align, Corner, Edges, Element, Icon,
+    TextSize, Tone,
 };
 
 use crate::pictures::{parse_file_icon, Pictures};
@@ -110,6 +111,28 @@ impl Pictures {
                 ..Edges::ZERO
             });
         layers(vec![folder.into(), emblem.into()]).into()
+    }
+
+    /// 条目画的样子：有缩略图画缩略图，不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角叠
+    /// 小箭头角标。缩略图刚做好时从图标慢慢换过去。
+    pub fn entry_picture<A: 'static>(
+        &self,
+        entry: &DirectoryEntry,
+        thumbnail: Option<Image>,
+        icons: FileIconStyle,
+        dark: bool,
+        side: f32,
+    ) -> Element<A> {
+        let is_thumbnail = thumbnail.is_some();
+        let picture = match thumbnail {
+            Some(thumbnail) => image(thumbnail).width(side).height(side).into(),
+            None => {
+                let icon = file_entry_icon(icons, entry);
+                self.styled_entry_icon(icon, entry.folder_style(), dark, side)
+            }
+        };
+        let picture = swap(Element::key(picture, is_thumbnail)).crossfading();
+        self.with_link_badge(picture.into(), entry, side)
     }
 
     /// 画的是链接指向的东西时，`side` 见方的图标右下角叠一个小箭头角标（亮底细边，压在缩略图、彩色图标上都看得清）。

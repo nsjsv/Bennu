@@ -141,6 +141,8 @@ pub struct List<S: 'static> {
     /// 条目的顺序（[`List::order`]）：应用给的，按格算的；没给就按第几个认条目。
     item_order: Option<Order>,
     order: Option<Order>,
+    /// 东西都列在这儿了（[`List::complete`]）。
+    complete: bool,
     /// 条目换位置的动画（[`motion`]）。
     motion: Motion,
     frame: Frame,
@@ -271,6 +273,7 @@ fn collection<S: 'static>(
         unfold_corner: None,
         item_order: None,
         order: None,
+        complete: false,
         motion: Motion::default(),
         frame: Frame {
             width: fill(),
@@ -469,8 +472,10 @@ impl<S: 'static> Widget<S> for List<S> {
         );
         let mut change = Change::layout_if(&sizing, &incoming_sizing)
             | Change::layout_if(&self.rail.labels, &incoming.rail.labels)
-            | Change::layout_if(&self.under, &incoming.under);
+            | Change::layout_if(&self.under, &incoming.under)
+            | Change::layout_if(&self.complete, &incoming.complete);
         self.under = incoming.under;
+        self.complete = incoming.complete;
         // 描述里换了显示方式：条目从原来的地方走过去（只是宽度变了不算，见 [`motion`]）。
         let style = (
             self.cell_width,
@@ -663,6 +668,7 @@ impl<S: 'static> Widget<S> for List<S> {
             order: self.order.clone(),
             lines: self.lines.clone(),
             count: self.count,
+            complete: self.complete,
             cell,
             row,
             unit: f64::from(scale),

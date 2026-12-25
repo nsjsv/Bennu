@@ -5,7 +5,7 @@ use bennu_theme::entry_badges::EntryBadge;
 use file_core::git_status::GitTone;
 use file_core::{DirectoryEntry, TagColor};
 use tondo::FontWeight;
-use tondo_ui::{faded, text, Align, Element, TextSize};
+use tondo_ui::{faded, swap, text, Align, Element, TextSize};
 
 use super::MainShell;
 use crate::app::git_status::GitMark;
@@ -46,7 +46,7 @@ pub(super) fn git_mark(
     )
 }
 
-/// 图标叠上还没粘贴的剪切、复制的角标（左下角）。
+/// 图标叠上还没粘贴的剪切、复制的角标（左下角）；角标淡进来、淡掉。
 pub(super) fn with_pending_badge(
     shell: &MainShell,
     icon: Element<MainShell>,
@@ -54,11 +54,15 @@ pub(super) fn with_pending_badge(
     side: f32,
 ) -> Element<MainShell> {
     let badge = match shell.browser.file_entry_content_modifier(entry.path()) {
-        FileEntryContentModifier::Cut => EntryBadge::Cut,
-        FileEntryContentModifier::Copied => EntryBadge::Copied,
-        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => return icon,
+        FileEntryContentModifier::Cut => Some(EntryBadge::Cut),
+        FileEntryContentModifier::Copied => Some(EntryBadge::Copied),
+        FileEntryContentModifier::None | FileEntryContentModifier::GitIgnored => None,
     };
-    shell.pictures.with_badge(icon, badge, side)
+    let icon = match badge {
+        Some(badge) => shell.pictures.with_badge(icon, badge, side),
+        None => icon,
+    };
+    swap(icon.key(badge)).into()
 }
 
 /// 剪切了还没粘贴的、被 `.gitignore` 忽略的整条画淡（图标和名字一起）。
@@ -71,8 +75,5 @@ pub(super) fn faded_entry(
         .browser
         .file_entry_content_modifier(entry.path())
         .opacity();
-    match opacity < 1.0 {
-        true => faded(content, opacity).into(),
-        false => content,
-    }
+    faded(content, opacity).into()
 }

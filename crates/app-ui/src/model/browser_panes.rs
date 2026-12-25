@@ -454,6 +454,23 @@ impl BrowserTab {
         self.location.directory()
     }
 
+    /// 列出来的就是这里全部的东西：读完了，刷新着的也算（照旧显示原来完整的那一份）。搜索结果边找边添、滚到哪读到哪，
+    /// 不算。
+    pub(crate) fn lists_everything(&self) -> bool {
+        self.location.search().is_none() && !self.directory_collection_phase.is_discovering()
+    }
+
+    /// 分栏里 `directory` 那一栏列全了没有。
+    pub(crate) fn lists_everything_in(&self, directory: &Path) -> bool {
+        match self.current_directory() == Some(directory) {
+            true => self.lists_everything(),
+            false => {
+                let opened = self.expanded_directories.get(directory);
+                opened.is_some_and(|opened| opened.status.has_listing())
+            }
+        }
+    }
+
     pub(crate) fn fail_to_read_here(&mut self, reason: ReadFailureReason) {
         self.read_failure = Some(LocationReadFailure {
             location: self.location.key(),

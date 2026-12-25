@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use desktop_linux::{FileAccess, FileClipboardOperation};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use tondo::{
     Application, Axis, Canvas, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta,
@@ -12,7 +13,9 @@ use tondo_ui::{IconButton, InPlace, List, ReorderRow, TextInput, MAIN_WINDOW};
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
-use crate::model::{HistoryEntry, LastSearchScope, SearchWorkspaceSessionId};
+use crate::model::{
+    ClipboardBatch, OperationTargets, DirectoryCollectionPhase, HistoryEntry, LastSearchScope, SearchWorkspaceSessionId,
+};
 use crate::shortcuts::{MoveStep, SelectionMove, ShortcutAction, ShortcutTarget};
 use crate::tondo_main::preview_window::tests::shell_with;
 use crate::tondo_main::test_window::{Window, SIZE};
@@ -34,6 +37,75 @@ fn an_empty_folder_still_has_its_menu() {
         let mut window = Window::showing(view_mode, Vec::new());
         window.press(window.blank_of(0), PointerButton::Secondary);
         assert!(window.menu_is_open(), "{view_mode:?}");
+    }
+}
+
+/// 读完的文件夹里来了新的，哪怕排在最后、哪怕原来是空的，也淡进来；还在读的就在那里，不一批批闪。三种看法都一样。
+#[test]
+fn a_new_file_fades_in_wherever_it_lands_but_not_while_the_folder_is_read() {
+    let named = |names: &[&str]| -> Vec<_> {
+        let entries = names.iter().map(|name| entry(name, FileKind::File));
+        entries.collect()
+    };
+    let fades_in = |view_mode, before: &[&str], after: &[&str], phase| {
+        let mut window = Window::showing(view_mode, named(before));
+        window.change(move |shell| shell.browser.tab_mut().directory_collection_phase = phase);
+        let files = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+        let after = named(after);
+        window.begin(move |shell| shell.browser.tab_mut().entries = after.into());
+        window.frame();
+        let first = window.canvas.region(files);
+        window.settle();
+        first != window.canvas.region(files)
+    };
+    let (ready, reading) = (
+        DirectoryCollectionPhase::Ready,
+        DirectoryCollectionPhase::Discovering,
+    );
+    for view_mode in [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ] {
+        assert!(
+            fades_in(view_mode, &["a", "b"], &["a", "b", "c"], ready),
+            "{view_mode:?}"
+        );
+        assert!(fades_in(view_mode, &[], &["a"], ready), "{view_mode:?}");
+        assert!(
+            !fades_in(view_mode, &["a", "b"], &["a", "b", "c"], reading),
+            "{view_mode:?}"
+        );
+    }
+}
+
+/// 复制、剪切以后图标上的角标淡进来，剪切的那一条慢慢变淡，不跳。三种看法都一样。
+#[test]
+fn marks_of_what_waits_to_be_pasted_fade_in() {
+    for view_mode in [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ] {
+        for operation in [FileClipboardOperation::Copy, FileClipboardOperation::Move] {
+            let mut window = Window::showing(view_mode, vec![entry("a", FileKind::File)]);
+            let files = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
+            let plain = window.canvas.region(files);
+            window.begin(move |shell| {
+                let mut chosen = OperationTargets::default();
+                chosen.push(&shell.browser.tab().entries, 0..1);
+                let batch = ClipboardBatch::new(operation, chosen, FileAccess::Own);
+                batch.prepare();
+                shell.browser.clipboard_batch = Some(batch);
+            });
+            window.frame();
+            window.frame();
+            let on_the_way = window.canvas.region(files);
+            window.settle();
+            let marked = window.canvas.region(files);
+            assert!(marked != plain, "{view_mode:?} {operation:?} 有角标");
+            assert!(on_the_way != marked, "{view_mode:?} {operation:?} 淡进来");
+        }
     }
 }
 

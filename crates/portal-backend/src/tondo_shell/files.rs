@@ -6,7 +6,6 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use bennu_localization::tr;
-use bennu_preview::entry_icons::file_entry_icon;
 use bennu_preview::formatting::{entry_kind_label, format_file_size, format_system_time};
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
@@ -457,22 +456,14 @@ pub(super) fn entry_icon(
             thumbnails.at_hand(&smaller?.image_handle())
         })
     });
-    if let Some(thumbnail) = thumbnail {
-        let picture = tondo_ui::image(thumbnail).width(side).height(side).into();
-        return shell.pictures.with_link_badge(picture, entry, side);
-    }
-    if entry.is_broken_symlink() {
+    if thumbnail.is_none() && entry.is_broken_symlink() {
         return icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
             .size(side)
             .tone(Tone::Danger)
             .into();
     }
-    let look = &shell.daemon.look;
-    let icon = shell.pictures.styled_entry_icon(
-        file_entry_icon(look.file_icon_style, entry),
-        entry.folder_style(),
-        shell.dark(),
-        side,
-    );
-    shell.pictures.with_link_badge(icon, entry, side)
+    let icons = shell.daemon.look.file_icon_style;
+    shell
+        .pictures
+        .entry_picture(entry, thumbnail, icons, shell.dark(), side)
 }

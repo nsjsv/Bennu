@@ -258,3 +258,36 @@ fn a_key_before_the_next_frame_goes_to_what_was_swapped_in() {
 
     assert_eq!(harness.runtime.app().chosen, Some((1, 0)));
 }
+
+/// 同一样东西的两种画法：头一个直接在，换的时候一起看得见，一个淡掉一个淡入。
+struct Face {
+    drawn: &'static str,
+}
+
+impl App for Face {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        swap(Element::from(text(self.drawn)).key(self.drawn))
+            .crossfading()
+            .into()
+    }
+}
+
+#[test]
+fn two_drawings_of_one_thing_crossfade_and_the_first_is_there_at_once() {
+    let mut harness = Harness::new(Face { drawn: "图标" }, 200, 60);
+    let shown = |harness: &Harness<Face>| harness.runtime.opacities_of::<Text>(MAIN_WINDOW);
+    harness.frame();
+    assert_eq!(shown(&harness), [1.0]);
+    harness.settle();
+
+    harness.change(|app| app.drawn = "缩略图");
+    harness.frame();
+    harness.frame();
+    let both = shown(&harness);
+    assert!(
+        matches!(both[..], [new, old] if new > 0.0 && new < 1.0 && old > 0.0 && old < 1.0),
+        "{both:?}"
+    );
+    harness.settle();
+    assert_eq!(shown(&harness), [1.0]);
+}

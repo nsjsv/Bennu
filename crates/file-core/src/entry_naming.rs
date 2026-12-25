@@ -2,7 +2,8 @@
 //! 复制引擎、回收站还原与界面都从这里取规则，同一个名字在不同入口不会编出不同结果。
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use crate::entry::FileKind;
 
@@ -122,6 +123,30 @@ pub fn entry_stem(name: &str, kind: EntryNameKind) -> &str {
     &name[..stem.len()]
 }
 
+/// 一个名字最多多少字节（ext4、btrfs、xfs 都是；中文一个字占三个）。
+pub const ENTRY_NAME_MAX_BYTES: usize = 255;
+
+/// 名字开头不超过 `max_bytes` 字节的一段，不把一个字切成两半。
+pub(crate) fn entry_name_prefix(name: &OsStr, max_bytes: usize) -> &OsStr {
+    match name.to_str() {
+        Some(text) => OsStr::new(&text[..text.floor_char_boundary(max_bytes)]),
+        None => OsStr::from_bytes(&name.as_bytes()[..name.len().min(max_bytes)]),
+    }
+}
+
+/// `path` 旁边的隐藏名「.名字后缀」：没写完的、换下来的先放在那儿，认得出是谁的。名字太长时剪短，不然
+/// 名字本身建得出来的文件，反而因为多了后缀做不成。
+pub fn hidden_sibling_path(path: &Path, suffix: &str) -> PathBuf {
+    let name = path.file_name().expect("放的位置都有名字");
+    let mut hidden = OsString::from(".");
+    hidden.push(entry_name_prefix(
+        name,
+        ENTRY_NAME_MAX_BYTES - hidden.len() - suffix.len(),
+    ));
+    hidden.push(suffix);
+    path.with_file_name(hidden)
+}
+
 /// 以点开头且没有扩展名的隐藏文件（`.bashrc`）由 `Path::extension` 判为无扩展名，
 /// 整体当主名。
 pub(crate) fn split_entry_name(name: &OsStr, kind: EntryNameKind) -> (OsString, Option<OsString>) {
@@ -135,12 +160,18 @@ pub(crate) fn split_entry_name(name: &OsStr, kind: EntryNameKind) -> (OsString, 
     }
 }
 
+/// 主名放不下时从末尾剪掉几个字，后缀、编号和扩展名留全：整个名字太长建不出来。
 pub(crate) fn composed_entry_name(
     stem: &OsStr,
     middle: &str,
     extension: Option<&OsStr>,
 ) -> OsString {
-    let mut name = stem.to_os_string();
+    let extension_len = extension.map_or(0, |extension| extension.len() + 1);
+    // 原名本来就更长的（NTFS、exFAT 按字数算，不按字节）最多和原名一样长。
+    let longest = ENTRY_NAME_MAX_BYTES.max(stem.len() + extension_len);
+    // 扩展名自己就占满时剪光主名也放不下，照样由建文件的那一步报名字太长。
+    let room = longest.saturating_sub(middle.len() + extension_len);
+    let mut name = entry_name_prefix(stem, room).to_os_string();
     name.push(middle);
     if let Some(extension) = extension {
         name.push(".");
@@ -158,6 +189,25 @@ mod tests {
             .take(count)
             .map(|name| name.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// 名字本身建得出来，加了编号、后缀、临时名也要建得出来：剪主名，不剪扩展名，不把一个字切成两半。
+    #[test]
+    fn a_name_made_from_a_long_one_still_fits_the_file_system() {
+        let long = OsString::from(format!("{}.jpg", "字".repeat(83)));
+        assert!(long.len() <= ENTRY_NAME_MAX_BYTES);
+        for made in entry_name_candidates(&long, EntryNameKind::File).take(20) {
+            assert!(made.len() <= ENTRY_NAME_MAX_BYTES);
+            assert!(made.to_str().expect("没有切坏的字").ends_with(".jpg"));
+        }
+        let hidden = hidden_sibling_path(&Path::new("/t").join(&long), ".replaced");
+        let hidden = hidden.file_name().unwrap().to_str().unwrap();
+        assert!(hidden.len() <= ENTRY_NAME_MAX_BYTES);
+        assert!(hidden.starts_with(".字") && hidden.ends_with("字.replaced"));
+        assert_eq!(
+            hidden_sibling_path(Path::new("/t/大文件.iso"), ".part"),
+            Path::new("/t/.大文件.iso.part")
+        );
     }
 
     #[test]

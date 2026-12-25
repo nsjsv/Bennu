@@ -84,8 +84,9 @@ pub use entry::{
     LinkTarget,
 };
 pub use entry_naming::{
-    entry_name_candidates, entry_name_with_suffix, entry_stem, validate_entry_name,
-    EntryNameCandidates, EntryNameKind, InvalidEntryName, ENTRY_NAME_LAST_CANDIDATE_NUMBER,
+    entry_name_candidates, entry_name_with_suffix, entry_stem, hidden_sibling_path,
+    validate_entry_name, EntryNameCandidates, EntryNameKind, InvalidEntryName,
+    ENTRY_NAME_LAST_CANDIDATE_NUMBER, ENTRY_NAME_MAX_BYTES,
 };
 pub use extended_attributes::AttributeAccessError;
 pub use external_tools::ExternalTool;
@@ -121,8 +122,8 @@ pub use ops::{
     LeftoverEntry, RestoredGatheredEntries, SymbolicLinkRequest,
 };
 pub use ops::{
-    move_path_with_options, MovedSources, SpaceShortage, TransferOperation, TransferRequest,
-    TransferStrategyEngine, TransferSurvey, TransferTally, WrittenFilesystems,
+    move_path_with_options, rename_to_free_name, MovedSources, SpaceShortage, TransferOperation,
+    TransferRequest, TransferStrategyEngine, TransferSurvey, TransferTally, WrittenFilesystems,
 };
 pub use ops::{
     CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,

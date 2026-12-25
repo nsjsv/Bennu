@@ -8,7 +8,6 @@
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -20,7 +19,7 @@ use crate::ops::transfer_strategy::{
 };
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
-use crate::{delete_path_permanently, EntryNameKind, FileError};
+use crate::{delete_path_permanently, hidden_sibling_path, EntryNameKind, FileError};
 
 use super::super::already_exists_error;
 use super::super::copy_verification::{verify_copied_directory, verify_copied_file};
@@ -658,18 +657,12 @@ async fn discarding_part_on_failure<T>(
 /// 「.名字.part」：没写完的文件在目标里的样子。点开头平时看不见（进度由界面的占位行显示）；
 /// 显示隐藏文件时仍认得出是哪个文件、没写完。
 fn part_path(to: &Path) -> PathBuf {
-    let mut name = OsString::from(".");
-    name.push(to.file_name().unwrap_or_default());
-    name.push(".part");
-    to.with_file_name(name)
+    hidden_sibling_path(to, ".part")
 }
 
 /// 替换时旧目标挪去的地方：同目录下的隐藏名，删掉之前出了事用户还找得到。
 pub(super) fn backup_path(to: &Path) -> PathBuf {
-    let mut name = OsString::from(".");
-    name.push(to.file_name().unwrap_or_default());
-    name.push(".replaced");
-    to.with_file_name(name)
+    hidden_sibling_path(to, ".replaced")
 }
 
 fn single_entry(target: PathBuf, lost: BTreeSet<MetadataKind>) -> CopiedTarget {

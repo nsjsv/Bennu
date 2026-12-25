@@ -608,3 +608,30 @@ async fn one_source_that_cannot_be_removed_does_not_keep_the_others() {
     assert_eq!(names(&target), ["a", "locked"]);
     assert_eq!(std::fs::read(target.join("locked/b")).unwrap(), b"b");
 }
+
+/// 名字已经顶到文件系统上限的也复制得了：写的时候用的临时名、换下来的备份名、编号都剪得下。
+#[tokio::test]
+async fn a_file_with_the_longest_name_is_copied_and_replaced() {
+    let directory = tempdir().unwrap();
+    let name = format!("{}.txt", "字".repeat(83));
+    let source = directory.path().join(&name);
+    std::fs::write(&source, b"new").unwrap();
+    let inner = directory.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let target = inner.join(&name);
+
+    for strategy in [
+        TransferConflictStrategy::Fail,
+        TransferConflictStrategy::Replace,
+        TransferConflictStrategy::KeepBoth,
+    ] {
+        copy_path_with_options(&source, &target, options(strategy))
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    let copies = names(&inner);
+    assert_eq!(copies.len(), 2, "{copies:?}");
+    assert!(copies.iter().any(|copy| copy.ends_with("字 2.txt")));
+}

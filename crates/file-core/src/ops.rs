@@ -53,7 +53,7 @@ pub use entry_gathering::{
     create_directory_tree, gather_entries_into_new_directory, restore_gathered_entries,
     CreatedDirectoryTree, EntryMove, EntryStepPacer, GatheredEntries, RestoredGatheredEntries,
 };
-pub use entry_moves::{rename_entry, LeftoverEntry, UnrestoredEntry};
+pub use entry_moves::{rename_entry, rename_to_free_name, LeftoverEntry, UnrestoredEntry};
 pub use metadata_loss::{
     MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
 };

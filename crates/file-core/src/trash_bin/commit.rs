@@ -18,6 +18,7 @@ use super::model::{
 use super::mountinfo::{mounts_candidate_for_trash_probing, parse_mountinfo, MOUNTINFO_PATH};
 use super::operations::trash_info_name;
 use super::trash_info::{create_trash_info, remove_unused_trash_info};
+use crate::entry_naming::{entry_name_prefix, ENTRY_NAME_MAX_BYTES};
 use crate::mount_table::MountTableEntry;
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
 use crate::{FileError, ScanWarning};
@@ -286,12 +287,15 @@ fn move_into_location(
     unreachable!("Trash item name candidates are unbounded")
 }
 
-/// 同名时编号插在第一个点前（`a.2.tar.gz`、`.2.env`），
-/// 没有点就接在末尾。
+/// 同名时编号插在第一个点前（`a.2.tar.gz`、`.2.env`），没有点就接在末尾。太长的剪短，给 `.trashinfo` 留出
+/// 地方：原来叫什么写在 `.trashinfo` 里，恢复时不看这个名字。
 fn candidate_item_name(name: &OsStr, sequence: u64) -> OsString {
-    if sequence == 1 {
-        return name.to_os_string();
-    }
+    let number = match sequence {
+        1 => String::new(),
+        sequence => format!(".{sequence}"),
+    };
+    let info_extension = trash_info_name(OsStr::new("")).len();
+    let name = entry_name_prefix(name, ENTRY_NAME_MAX_BYTES - info_extension - number.len());
     let bytes = name.as_bytes();
     let (stem, extension) = bytes.split_at(
         bytes
@@ -299,10 +303,7 @@ fn candidate_item_name(name: &OsStr, sequence: u64) -> OsString {
             .position(|byte| *byte == b'.')
             .unwrap_or(bytes.len()),
     );
-    let mut candidate = stem.to_vec();
-    candidate.extend_from_slice(format!(".{sequence}").as_bytes());
-    candidate.extend_from_slice(extension);
-    OsString::from_vec(candidate)
+    OsString::from_vec([stem, number.as_bytes(), extension].concat())
 }
 
 /// 只 canonicalize 父目录，不跟随叶子：放入回收站的是链接本身。

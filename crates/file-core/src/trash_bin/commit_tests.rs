@@ -123,6 +123,23 @@ async fn home_entry_matches_disk_and_scan_and_restores() {
     assert_eq!(fs::read(&source).unwrap(), b"payload");
 }
 
+/// 名字顶到文件系统上限的也放得进去、放得回来：回收站里的名字剪短了，原名记在 `.trashinfo` 里。
+#[tokio::test]
+async fn an_entry_with_the_longest_name_is_trashed_and_restored() {
+    let fixture = fixture("ext4", "/dev/test");
+    let source = fixture.root.join(format!("{}.txt", "字".repeat(83)));
+    let trashed = (0..2)
+        .map(|_| {
+            write_file(&source);
+            fixture.trash(&source).unwrap()
+        })
+        .collect::<Vec<_>>();
+    for entry in trashed {
+        assert_eq!(restore_trash_entry(entry).await.unwrap(), source);
+        fs::remove_file(&source).unwrap();
+    }
+}
+
 #[test]
 fn same_names_are_numbered_before_the_first_dot() {
     let fixture = fixture("ext4", "/dev/test");

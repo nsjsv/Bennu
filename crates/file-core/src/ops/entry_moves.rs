@@ -221,6 +221,12 @@ pub(super) fn park_at_temporary_name(
 
 pub(super) const TEMPORARY_NAME_PREFIX: &str = ".bennu-rename-";
 
+/// `from` 改成还没人用的名字 `to`。已经有了时报 `AlreadyExists`，两边都不动。
+pub fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
+    move_without_replacing(&mut SystemEntryFilesystem, from, to)
+        .map_err(NoReplaceRenameError::into_io_error)
+}
+
 /// 统一的不覆盖落名入口：先试原子 no-replace，底层不支持时按对象类型回退。
 pub(crate) fn move_without_replacing(
     filesystem: &mut impl EntryFilesystem,

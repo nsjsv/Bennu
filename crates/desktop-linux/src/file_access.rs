@@ -48,6 +48,14 @@ pub struct AccessEntryInfo {
     pub kind: AccessEntryKind,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub identity: AccessEntryIdentity,
+}
+
+/// 是哪一个东西：经链接目录、绑定挂载走到的同一个，路径不同，这个一样。两头用哪个身份看都一样。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AccessEntryIdentity {
+    device: u32,
+    inode: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,20 +66,37 @@ pub enum AccessEntryKind {
     Other,
 }
 
-const INFO_ATTRIBUTES: &str = "standard::name,standard::type,standard::size,time::modified";
+const INFO_ATTRIBUTES: &str =
+    "standard::name,standard::type,standard::size,time::modified,time::modified-usec,\
+     unix::device,unix::inode";
 
 /// `path` 现在是什么；没有这一项时是 `None`。
 pub async fn access_entry_info(
     path: PathBuf,
     access: FileAccess,
 ) -> Result<Option<AccessEntryInfo>, FileAccessError> {
+    query_entry(path, access, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS).await
+}
+
+/// `path` 指着的最终是哪一个东西（跟随链接）；没有、链接断了时是 `None`。
+pub async fn access_followed_identity(
+    path: PathBuf,
+    access: FileAccess,
+) -> Result<Option<AccessEntryIdentity>, FileAccessError> {
+    let followed = query_entry(path, access, gio::FileQueryInfoFlags::NONE).await?;
+    Ok(followed
+        .filter(|info| info.kind != AccessEntryKind::Symlink)
+        .map(|info| info.identity))
+}
+
+async fn query_entry(
+    path: PathBuf,
+    access: FileAccess,
+    flags: gio::FileQueryInfoFlags,
+) -> Result<Option<AccessEntryInfo>, FileAccessError> {
     on_gio_thread(access, move || async move {
         match gio_file(&path, access)?
-            .query_info_future(
-                INFO_ATTRIBUTES,
-                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-                glib::Priority::DEFAULT,
-            )
+            .query_info_future(INFO_ATTRIBUTES, flags, glib::Priority::DEFAULT)
             .await
         {
             Ok(info) => Ok(Some(entry_info(&info))),
@@ -145,7 +170,7 @@ pub async fn access_create_file(path: PathBuf, access: FileAccess) -> Result<(),
     .await
 }
 
-/// 拷一个文件或链接（链接拷成链接）到 `target`；目标已有报 `Exists`，不覆盖：要替换的先删掉。
+/// 拷一个文件或链接（链接拷成链接）到 `target`；目标已有报 `Exists`，不覆盖。
 /// 新文件按目标一头的默认权限建，不带上源的属主和权限。拷了多少字节经 `copied` 报出来。
 pub async fn access_copy_file(
     source: (PathBuf, FileAccess),
@@ -190,10 +215,30 @@ pub async fn access_rename_to(
     target: PathBuf,
     access: FileAccess,
 ) -> Result<(), FileAccessError> {
+    move_by_renaming(source, target, access, gio::FileCopyFlags::NONE).await
+}
+
+/// 改名盖掉已有的文件或链接，一步换好：那个名字一刻也不会空着。两头都不能是文件夹。
+pub async fn access_rename_over(
+    source: PathBuf,
+    target: PathBuf,
+    access: FileAccess,
+) -> Result<(), FileAccessError> {
+    move_by_renaming(source, target, access, gio::FileCopyFlags::OVERWRITE).await
+}
+
+async fn move_by_renaming(
+    source: PathBuf,
+    target: PathBuf,
+    access: FileAccess,
+    existing_target: gio::FileCopyFlags,
+) -> Result<(), FileAccessError> {
     on_gio_thread(access, move || async move {
         let (moved, _progress) = gio_file(&source, access)?.move_future(
             &gio_file(&target, access)?,
-            gio::FileCopyFlags::NOFOLLOW_SYMLINKS | gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE,
+            existing_target
+                | gio::FileCopyFlags::NOFOLLOW_SYMLINKS
+                | gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE,
             glib::Priority::DEFAULT,
         );
         moved
@@ -291,6 +336,10 @@ fn entry_info(info: &gio::FileInfo) -> AccessEntryInfo {
         },
         size: u64::try_from(info.size()).unwrap_or(0),
         modified: modified_time(info),
+        identity: AccessEntryIdentity {
+            device: info.attribute_uint32(gio::FILE_ATTRIBUTE_UNIX_DEVICE),
+            inode: info.attribute_uint64(gio::FILE_ATTRIBUTE_UNIX_INODE),
+        },
     }
 }
 
@@ -299,6 +348,9 @@ pub(crate) fn modified_time(info: &gio::FileInfo) -> Option<SystemTime> {
         .then(|| {
             UNIX_EPOCH
                 + Duration::from_secs(info.attribute_uint64(gio::FILE_ATTRIBUTE_TIME_MODIFIED))
+                + Duration::from_micros(u64::from(
+                    info.attribute_uint32(gio::FILE_ATTRIBUTE_TIME_MODIFIED_USEC),
+                ))
         })
 }
 

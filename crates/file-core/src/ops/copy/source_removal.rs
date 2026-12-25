@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::FileError;
@@ -30,6 +31,8 @@ pub(super) enum SourceAfterPlacement<'a> {
 #[derive(Debug, Default)]
 pub struct WrittenFilesystems {
     by_device: Mutex<BTreeMap<u64, Arc<WrittenDirectory>>>,
+    /// 写过自己打不开的目录（以管理员身份写的）：不知道在哪个文件系统上，刷盘时全部刷。
+    wrote_out_of_reach: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -39,7 +42,18 @@ struct WrittenDirectory {
 }
 
 impl WrittenFilesystems {
-    fn watch(&self, directory: &Path) -> io::Result<()> {
+    /// 往 `directory` 里写之前先记下。
+    pub fn watch(&self, directory: &Path) -> io::Result<()> {
+        match self.watch_filesystem_of(directory) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                self.wrote_out_of_reach.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            watched => watched,
+        }
+    }
+
+    fn watch_filesystem_of(&self, directory: &Path) -> io::Result<()> {
         let device = std::fs::metadata(directory)?.dev();
         let mut by_device = self
             .by_device
@@ -63,7 +77,11 @@ impl WrittenFilesystems {
             .values()
             .cloned()
             .collect::<Vec<_>>();
+        let wrote_out_of_reach = self.wrote_out_of_reach.load(Ordering::Relaxed);
         let flushed = run_blocking(move || {
+            if wrote_out_of_reach {
+                rustix::fs::sync();
+            }
             for directory in written {
                 rustix::fs::syncfs(&directory.handle).map_err(|error| FileError::Flush {
                     path: directory.path.clone(),

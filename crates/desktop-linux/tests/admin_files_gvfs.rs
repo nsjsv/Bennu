@@ -9,9 +9,9 @@
 use std::path::PathBuf;
 
 use desktop_linux::{
-    access_copy_file, access_delete, access_entry_info, access_make_directory, access_rename_to,
-    list_admin_directory, read_only_copy_of_admin_file, AdminEntryKind, FileAccess,
-    FileAccessError,
+    access_copy_file, access_delete, access_entry_info, access_make_directory, access_rename_over,
+    access_rename_to, list_admin_directory, read_only_copy_of_admin_file, AccessEntryInfo,
+    AdminEntryKind, FileAccess, FileAccessError,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -93,6 +93,31 @@ async fn files_go_in_and_out_of_a_root_only_folder() {
         .await
         .unwrap()
         .is_none());
+    // 换掉已有的一步换好；两头看同一个东西，认出来是同一个。
+    access_copy_file(
+        (mine.clone(), FileAccess::Own),
+        (inside.join("newer.txt"), admin),
+        |_| {},
+        CancellationToken::new(),
+    )
+    .await
+    .expect("copied in again");
+    access_rename_over(inside.join("newer.txt"), inside.join("renamed.txt"), admin)
+        .await
+        .expect("renamed over");
+    assert!(access_entry_info(inside.join("newer.txt"), admin)
+        .await
+        .unwrap()
+        .is_none());
+    let identity = |info: Option<AccessEntryInfo>| info.unwrap().identity;
+    assert_eq!(
+        identity(access_entry_info(mine.clone(), admin).await.unwrap()),
+        identity(
+            access_entry_info(mine.clone(), FileAccess::Own)
+                .await
+                .unwrap()
+        ),
+    );
     let listed = list_admin_directory(inside.clone()).await.unwrap();
     assert_eq!(listed[0].owner.as_deref(), Some("root"));
 

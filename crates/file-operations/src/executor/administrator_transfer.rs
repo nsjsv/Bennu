@@ -2,21 +2,26 @@
 //! 普通的复制、移动：那套按路径直接读写，以管理员身份的一头它读写不了。
 //!
 //! 冲突在入队前问过用户，每项带着答案（和普通复制一样）。合并进已有的文件夹时，里面已有的同名
-//! 文件跳过、同名文件夹接着往里合并（和普通复制的合并一样）。替换会先删掉目标（不进回收站）。
+//! 文件跳过、同名文件夹接着往里合并（和普通复制的合并一样）。
+//!
+//! 新的完整放好之前不动旧的、不删源：文件先写在旁边的 `.名字.part`，写完才换成正式名；牵涉文件夹的
+//! 替换先把整棵新的放在旁边，再把旧的挪开换上去，最后才删旧的。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use desktop_linux::{
-    access_copy_file, access_delete, access_entry_info, access_list_directory,
-    access_make_directory, access_rename_to, AccessEntryInfo, AccessEntryKind, FileAccess,
-    FileAccessError,
+    access_copy_file, access_delete, access_entry_info, access_followed_identity,
+    access_list_directory, access_make_directory, access_rename_over, access_rename_to,
+    AccessEntryInfo, AccessEntryKind, FileAccess, FileAccessError,
 };
 use file_core::{
-    entry_name_candidates, EntryNameKind, FileOperationControls, TransferConflictItem,
-    TransferConflictMetadata, TransferConflictStrategy,
+    entry_name_candidates, hidden_sibling_path, refuse_mounts_inside, EntryNameKind,
+    FileOperationControls, TransferConflictItem, TransferConflictMetadata,
+    TransferConflictStrategy, WrittenFilesystems,
 };
 
 use super::{progress_due, send_file_operation_progress};
@@ -32,6 +37,31 @@ pub(super) struct TreeItem {
     info: AccessEntryInfo,
 }
 
+impl TreeItem {
+    fn is_directory(&self) -> bool {
+        self.info.kind == AccessEntryKind::Directory
+    }
+
+    fn under(&self, root: &Path) -> PathBuf {
+        if self.relative.as_os_str().is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(&self.relative)
+        }
+    }
+
+    /// 从清点到 `now` 还是原来那个东西。文件夹只看是不是同一个：里面多了东西，删它时自己会删不掉。
+    fn is_still(&self, now: Option<&AccessEntryInfo>) -> bool {
+        now.is_some_and(|now| {
+            if self.is_directory() {
+                now.identity == self.info.identity
+            } else {
+                *now == self.info
+            }
+        })
+    }
+}
+
 pub(super) async fn run_administrator_transfer(
     kind: AdministratorTransferKind,
     transfers: Vec<QueuedTransfer>,
@@ -40,19 +70,15 @@ pub(super) async fn run_administrator_transfer(
     task_id: u64,
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
-    let failed = |error: FileAccessError| error.to_string();
     let mut planned = Vec::with_capacity(transfers.len());
     for transfer in transfers {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(|error| error.to_string())?;
+        wait_until_running(&mut controls).await?;
         let tree = scan_tree(&transfer.source, access.sources)
             .await
             .map_err(failed)?;
         planned.push((transfer, tree));
     }
-    let mut progress = TransferProgress::new(
+    let progress = TransferProgress::new(
         planned
             .iter()
             .flat_map(|(_, tree)| tree)
@@ -60,61 +86,39 @@ pub(super) async fn run_administrator_transfer(
             .sum(),
         planned.iter().map(|(_, tree)| tree.len()).sum(),
     );
-    progress.report(task_id, output, true).await;
-
+    let mut run = TransferRun {
+        kind,
+        access,
+        controls,
+        written: WrittenFilesystems::default(),
+        progress,
+        task_id,
+        output,
+    };
+    run.report_now().await;
     for (transfer, tree) in planned {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(|error| error.to_string())?;
-        let Some((target, merging)) = resolve_target(&transfer, &tree[0].info, access.targets)
+        wait_until_running(&mut run.controls).await?;
+        match resolve_landing(&transfer, &tree, access)
             .await
             .map_err(failed)?
-        else {
-            progress.skip(&tree);
-            continue;
-        };
-        if kind == AdministratorTransferKind::Move && access.sources == access.targets && !merging {
-            match access_rename_to(transfer.source.clone(), target.clone(), access.targets).await {
-                Ok(()) => {
-                    progress.skip(&tree);
-                    progress.report(task_id, output, true).await;
-                    continue;
-                }
-                Err(FileAccessError::NotARename(_)) => {}
-                Err(error) => return Err(failed(error)),
-            }
-        }
-        let left_behind = copy_tree(
-            &transfer.source,
-            &target,
-            &tree,
-            access,
-            merging,
-            &mut controls,
-            &mut progress,
-            task_id,
-            output,
-        )
-        .await?;
-        if kind == AdministratorTransferKind::Move {
-            // 合并时跳过的没搬过去，留在原处：跳过的文件夹连同里面的东西都留着，装着它们的文件夹也留着。
-            let moved = tree
-                .iter()
-                .filter(|item| {
-                    !left_behind.iter().any(|kept| {
-                        kept.starts_with(&item.relative) || item.relative.starts_with(kept)
-                    })
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            delete_tree(&transfer.source, &moved, access.sources)
-                .await
-                .map_err(failed)?;
+        {
+            Some(landing) => run.transfer(&transfer.source, &tree, landing).await?,
+            None => run.progress.skip(&tree),
         }
     }
-    progress.report(task_id, output, true).await;
+    run.report_now().await;
     Ok(FileOperationOutcome::NoHistory)
+}
+
+fn failed(error: FileAccessError) -> String {
+    error.to_string()
+}
+
+async fn wait_until_running(controls: &mut FileOperationControls) -> Result<(), String> {
+    controls
+        .wait_until_running()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// 入队前的冲突检查：目标已有的每一项，带上两头的样子给对话框。只问还没定策略（`Fail`）
@@ -187,152 +191,468 @@ pub(super) async fn scan_tree(
     Ok(items)
 }
 
-/// 目标已有时按用户的答案：落到哪儿（合并时是已有的文件夹），跳过时是 `None`。
-async fn resolve_target(
+/// 这一项落到哪儿、怎么落。
+enum Landing {
+    /// 那个名字空着。
+    Free(PathBuf),
+    /// 并进已有的文件夹。
+    Merge(PathBuf),
+    /// 换掉已有的，两头都不是文件夹：改名盖过去，一步换好。
+    OverFile(PathBuf),
+    /// 换掉已有的，有一头是文件夹：盖不过去，旧的要先挪开。
+    OverTree {
+        target: PathBuf,
+        replaced: Vec<TreeItem>,
+    },
+}
+
+/// 目标已有时按用户的答案；跳过时是 `None`。做不得的在这里就拒绝，还什么都没动。
+///
+/// 源和目标是不是同一个、谁在谁里面，按东西认不按路径比：经链接目录、绑定挂载，同一个东西有两条路径，
+/// 当成两个去替换、移动，删掉的就是唯一的那一份。
+async fn resolve_landing(
     transfer: &QueuedTransfer,
-    source: &AccessEntryInfo,
-    access: FileAccess,
-) -> Result<Option<(PathBuf, bool)>, FileAccessError> {
-    let Some(existing) = access_entry_info(transfer.target.clone(), access).await? else {
-        return Ok(Some((transfer.target.clone(), false)));
+    tree: &[TreeItem],
+    access: TransferAccess,
+) -> Result<Option<Landing>, FileAccessError> {
+    let source = &tree[0];
+    let target = &transfer.target;
+    let refused = |reason: &str| {
+        Err(FileAccessError::Failed(format!(
+            "{}: {reason}",
+            target.display()
+        )))
     };
-    let both_folders =
-        source.kind == AccessEntryKind::Directory && existing.kind == AccessEntryKind::Directory;
+    let parent = target.parent().expect("目标都在一个文件夹里");
+    let parent = access_followed_identity(parent.to_path_buf(), access.targets).await?;
+    if tree
+        .iter()
+        .any(|item| item.is_directory() && Some(item.info.identity) == parent)
+    {
+        return refused("cannot put a folder inside itself");
+    }
+    let Some(existing) = access_entry_info(target.clone(), access.targets).await? else {
+        return Ok(Some(Landing::Free(target.clone())));
+    };
+    let same_entry = existing.identity == source.info.identity;
+    let existing_is_directory = existing.kind == AccessEntryKind::Directory;
     match transfer.conflict_strategy {
-        TransferConflictStrategy::Fail => Err(FileAccessError::Exists(
-            transfer.target.display().to_string(),
-        )),
+        TransferConflictStrategy::Fail => {
+            Err(FileAccessError::Exists(target.display().to_string()))
+        }
         TransferConflictStrategy::Skip => Ok(None),
-        TransferConflictStrategy::Merge => {
-            Ok(both_folders.then(|| (transfer.target.clone(), true)))
-        }
-        TransferConflictStrategy::Replace => {
-            if transfer.target.starts_with(&transfer.source)
-                || transfer.source.starts_with(&transfer.target)
-            {
-                return Err(FileAccessError::Failed(format!(
-                    "cannot replace {} with something inside it",
-                    transfer.target.display()
-                )));
-            }
-            let doomed = scan_tree(&transfer.target, access).await?;
-            delete_tree(&transfer.target, &doomed, access).await?;
-            Ok(Some((transfer.target.clone(), false)))
-        }
         TransferConflictStrategy::KeepBoth => {
-            let (Some(parent), Some(name)) =
-                (transfer.target.parent(), transfer.target.file_name())
-            else {
-                return Err(FileAccessError::Failed(format!(
-                    "{} has no name",
-                    transfer.target.display()
-                )));
-            };
-            let kind = if source.kind == AccessEntryKind::Directory {
+            let kind = if source.is_directory() {
                 EntryNameKind::Directory
             } else {
                 EntryNameKind::File
             };
-            for candidate in entry_name_candidates(name, kind) {
-                let path = parent.join(candidate);
-                if access_entry_info(path.clone(), access).await?.is_none() {
-                    return Ok(Some((path, false)));
+            let free = first_free_path(target, kind, access.targets).await?;
+            Ok(Some(Landing::Free(free)))
+        }
+        TransferConflictStrategy::Merge | TransferConflictStrategy::Replace if same_entry => {
+            refused("the source and the target are the same item")
+        }
+        TransferConflictStrategy::Merge => Ok((source.is_directory() && existing_is_directory)
+            .then(|| Landing::Merge(target.clone()))),
+        TransferConflictStrategy::Replace => {
+            let replaced = scan_tree(target, access.targets).await?;
+            let is_replaced = |identity| replaced.iter().any(|item| item.info.identity == identity);
+            if is_replaced(source.info.identity) {
+                return refused("cannot replace a folder with something inside it");
+            }
+            if source.info.kind == AccessEntryKind::Symlink {
+                let leads_to =
+                    access_followed_identity(transfer.source.clone(), access.sources).await?;
+                if leads_to.is_some_and(is_replaced) {
+                    return refused("cannot replace an item with a link that leads to it");
                 }
             }
-            Err(FileAccessError::Exists(
-                transfer.target.display().to_string(),
-            ))
+            if !source.is_directory() && !existing_is_directory {
+                return Ok(Some(Landing::OverFile(target.clone())));
+            }
+            refuse_mounts(target).await?;
+            Ok(Some(Landing::OverTree {
+                target: target.clone(),
+                replaced,
+            }))
         }
     }
 }
 
-/// 一棵树拷过去；合并时返回没拷的（目标里已有同名文件、或同名的不是文件夹）。
-#[allow(clippy::too_many_arguments)]
-async fn copy_tree(
-    source_root: &Path,
-    target_root: &Path,
-    tree: &[TreeItem],
-    access: TransferAccess,
-    merging: bool,
-    controls: &mut FileOperationControls,
-    progress: &mut TransferProgress,
-    task_id: u64,
-    output: &FileOperationEventSender,
-) -> Result<Vec<PathBuf>, String> {
-    let failed = |error: FileAccessError| error.to_string();
-    let mut left_behind: Vec<PathBuf> = Vec::new();
-    for item in tree {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(|error| error.to_string())?;
-        if left_behind
-            .iter()
-            .any(|kept| item.relative.starts_with(kept))
+/// `path` 或它编了号的第一个空名。
+async fn first_free_path(
+    path: &Path,
+    kind: EntryNameKind,
+    access: FileAccess,
+) -> Result<PathBuf, FileAccessError> {
+    let name = path.file_name().expect("落的位置都有名字");
+    for candidate in entry_name_candidates(name, kind) {
+        let candidate = path.with_file_name(candidate);
+        if access_entry_info(candidate.clone(), access)
+            .await?
+            .is_none()
         {
-            progress.skip(std::slice::from_ref(item));
-            continue;
+            return Ok(candidate);
         }
-        let source = source_root.join(&item.relative);
-        let target = target_root.join(&item.relative);
-        if merging {
-            if let Some(existing) = access_entry_info(target.clone(), access.targets)
-                .await
-                .map_err(failed)?
-            {
-                let merges = item.info.kind == AccessEntryKind::Directory
-                    && existing.kind == AccessEntryKind::Directory;
-                if !merges {
-                    left_behind.push(item.relative.clone());
-                    progress.skip(std::slice::from_ref(item));
-                    continue;
-                }
-                progress.finish_item(0);
+    }
+    Err(FileAccessError::Exists(path.display().to_string()))
+}
+
+async fn refuse_mounts(directory: &Path) -> Result<(), FileAccessError> {
+    let directory = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || refuse_mounts_inside(&directory))
+        .await
+        .expect("查挂载表不会崩")
+        .map_err(|error| FileAccessError::Failed(error.to_string()))
+}
+
+/// 并进已有的文件夹时，目标里原来就有的那些。
+#[derive(Default)]
+struct AlreadyThere {
+    /// 两边都是文件夹的：不用建，接着往里放。
+    folders: HashSet<PathBuf>,
+    /// 撞了名、不拷的；文件夹连同里面的东西。
+    left_behind: Vec<PathBuf>,
+}
+
+impl AlreadyThere {
+    async fn look(
+        target: &Path,
+        tree: &[TreeItem],
+        access: FileAccess,
+    ) -> Result<Self, FileAccessError> {
+        let mut found = Self::default();
+        for item in tree {
+            // 装着它的文件夹是新建的，里面不会有。
+            let looked_in = item
+                .relative
+                .parent()
+                .is_none_or(|parent| found.folders.contains(parent));
+            if !looked_in {
                 continue;
             }
+            let Some(existing) = access_entry_info(item.under(target), access).await? else {
+                continue;
+            };
+            if item.is_directory()
+                && existing.kind == AccessEntryKind::Directory
+                && existing.identity != item.info.identity
+            {
+                found.folders.insert(item.relative.clone());
+            } else {
+                found.left_behind.push(item.relative.clone());
+            }
         }
-        if item.info.kind == AccessEntryKind::Directory {
-            access_make_directory(target, access.targets)
-                .await
-                .map_err(failed)?;
-            progress.finish_item(0);
-            continue;
+        Ok(found)
+    }
+
+    fn keeps_back(&self, item: &TreeItem) -> bool {
+        self.left_behind
+            .iter()
+            .any(|kept| item.relative.starts_with(kept))
+    }
+
+    /// 移动完源里要留着：没拷的，和装着它们的文件夹。
+    fn keeps_in_source(&self, item: &TreeItem) -> bool {
+        self.keeps_back(item)
+            || self
+                .left_behind
+                .iter()
+                .any(|kept| kept.starts_with(&item.relative))
+    }
+}
+
+/// 一项落好了：改名搬走的源已经不在；拷过去的源还在，没拷的记在里面。
+enum Placed {
+    Renamed,
+    Copied(AlreadyThere),
+}
+
+/// 试一次改名：做不成改名（跨文件系统）时是 `None`，这时什么都没动。
+fn renamed<T>(attempt: Result<T, FileAccessError>) -> Result<Option<T>, String> {
+    match attempt {
+        Ok(done) => Ok(Some(done)),
+        Err(FileAccessError::NotARename(_)) => Ok(None),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+struct TransferRun<'a> {
+    kind: AdministratorTransferKind,
+    access: TransferAccess,
+    controls: FileOperationControls,
+    written: WrittenFilesystems,
+    progress: TransferProgress,
+    task_id: u64,
+    output: &'a FileOperationEventSender,
+}
+
+impl TransferRun<'_> {
+    async fn transfer(
+        &mut self,
+        source: &Path,
+        tree: &[TreeItem],
+        landing: Landing,
+    ) -> Result<(), String> {
+        match self.place(source, tree, landing).await? {
+            Placed::Renamed => self.progress.skip(tree),
+            Placed::Copied(already_there) => match self.kind {
+                AdministratorTransferKind::Copy => {}
+                AdministratorTransferKind::Move => {
+                    self.remove_moved(source, tree, &already_there).await?;
+                }
+            },
         }
+        self.report_now().await;
+        Ok(())
+    }
+
+    async fn place(
+        &mut self,
+        source: &Path,
+        tree: &[TreeItem],
+        landing: Landing,
+    ) -> Result<Placed, String> {
+        let targets = self.access.targets;
+        let can_rename = self.kind == AdministratorTransferKind::Move
+            && self.access.sources == self.access.targets;
+        match landing {
+            Landing::Free(target) => {
+                if can_rename {
+                    let attempt = access_rename_to(source.into(), target.clone(), targets).await;
+                    if renamed(attempt)?.is_some() {
+                        return Ok(Placed::Renamed);
+                    }
+                }
+                self.copy_tree(source, &target, tree, AlreadyThere::default())
+                    .await
+            }
+            Landing::Merge(target) => {
+                let already_there = AlreadyThere::look(&target, tree, targets)
+                    .await
+                    .map_err(failed)?;
+                self.copy_tree(source, &target, tree, already_there).await
+            }
+            Landing::OverFile(target) => {
+                if can_rename {
+                    let attempt = access_rename_over(source.into(), target.clone(), targets).await;
+                    if renamed(attempt)?.is_some() {
+                        return Ok(Placed::Renamed);
+                    }
+                }
+                let part = self.write_part(source, &target, &tree[0]).await?;
+                let published = access_rename_over(part.clone(), target, targets).await;
+                self.discard_unless_published(part, published).await?;
+                Ok(Placed::Copied(AlreadyThere::default()))
+            }
+            Landing::OverTree { target, replaced } => {
+                if can_rename {
+                    if let Some(old) = renamed(swap_in(source, &target, targets).await)? {
+                        delete_tree(&old, &replaced, targets)
+                            .await
+                            .map_err(failed)?;
+                        return Ok(Placed::Renamed);
+                    }
+                }
+                let old = if tree[0].is_directory() {
+                    let staged = hidden_sibling_path(&target, ".part");
+                    let staged = first_free_path(&staged, EntryNameKind::Directory, targets)
+                        .await
+                        .map_err(failed)?;
+                    self.copy_tree(source, &staged, tree, AlreadyThere::default())
+                        .await?;
+                    swap_in(&staged, &target, targets).await.map_err(failed)?
+                } else {
+                    let part = self.write_part(source, &target, &tree[0]).await?;
+                    let swapped = swap_in(&part, &target, targets).await;
+                    self.discard_unless_published(part, swapped).await?
+                };
+                delete_tree(&old, &replaced, targets)
+                    .await
+                    .map_err(failed)?;
+                Ok(Placed::Copied(AlreadyThere::default()))
+            }
+        }
+    }
+
+    /// 整棵树拷过去，`already_there` 里的文件夹不用建、撞了名的不拷。
+    async fn copy_tree(
+        &mut self,
+        source_root: &Path,
+        target_root: &Path,
+        tree: &[TreeItem],
+        already_there: AlreadyThere,
+    ) -> Result<Placed, String> {
+        let targets = self.access.targets;
+        for item in tree {
+            wait_until_running(&mut self.controls).await?;
+            if already_there.keeps_back(item) {
+                self.progress.skip(std::slice::from_ref(item));
+                continue;
+            }
+            let target = item.under(target_root);
+            if already_there.folders.contains(&item.relative) {
+                self.progress.finish_item(0);
+            } else if item.is_directory() {
+                access_make_directory(target, targets)
+                    .await
+                    .map_err(failed)?;
+                self.progress.finish_item(0);
+            } else {
+                let part = self
+                    .write_part(&item.under(source_root), &target, item)
+                    .await?;
+                let published = access_rename_to(part.clone(), target, targets).await;
+                self.discard_unless_published(part, published).await?;
+            }
+        }
+        Ok(Placed::Copied(already_there))
+    }
+
+    /// 把一个文件或链接写进 `target` 旁边的 `.名字.part`，返回写在哪儿；没写完就删掉。
+    async fn write_part(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        item: &TreeItem,
+    ) -> Result<PathBuf, String> {
+        let wanted = hidden_sibling_path(target, ".part");
+        let directory = target.parent().expect("目标都在一个文件夹里");
+        self.written
+            .watch(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for name in
+            entry_name_candidates(wanted.file_name().expect("刚起的名字"), EntryNameKind::File)
+        {
+            let part = wanted.with_file_name(name);
+            match self.copy_file(source, &part).await {
+                Ok(()) => {
+                    self.progress.finish_item(item.info.size);
+                    return Ok(part);
+                }
+                // 别人的、上次留下的，不碰。
+                Err(FileAccessError::Exists(_)) => {}
+                Err(error) => {
+                    return self.discard_unless_published(part, Err(error)).await;
+                }
+            }
+        }
+        Err(failed(FileAccessError::Exists(
+            wanted.display().to_string(),
+        )))
+    }
+
+    async fn copy_file(&mut self, source: &Path, target: &Path) -> Result<(), FileAccessError> {
         let copied = Arc::new(AtomicU64::new(0));
         let reported = copied.clone();
         let copying = access_copy_file(
-            (source, access.sources),
-            (target, access.targets),
+            (source.to_path_buf(), self.access.sources),
+            (target.to_path_buf(), self.access.targets),
             move |bytes| reported.store(bytes, Ordering::Relaxed),
-            controls.cancellation_token(),
+            self.controls.cancellation_token(),
         );
         tokio::pin!(copying);
         let mut ticker = tokio::time::interval(file_core::PROGRESS_REPORT_INTERVAL);
         loop {
             tokio::select! {
-                finished = &mut copying => {
-                    finished.map_err(failed)?;
-                    break;
-                }
+                finished = &mut copying => return finished,
                 _ = ticker.tick() => {
-                    progress.current_file_bytes = copied.load(Ordering::Relaxed);
-                    progress.report(task_id, output, false).await;
+                    self.progress.current_file_bytes = copied.load(Ordering::Relaxed);
+                    self.progress.report_when_due(self.task_id, self.output).await;
                 }
             }
         }
-        progress.finish_item(item.info.size);
     }
-    Ok(left_behind)
+
+    /// 没换成正式名的 `.part` 是自己建的，删掉。删不掉时报原来的错：用户要办的是那一件。
+    async fn discard_unless_published<T>(
+        &self,
+        part: PathBuf,
+        published: Result<T, FileAccessError>,
+    ) -> Result<T, String> {
+        if published.is_err() {
+            let _ = access_delete(part, self.access.targets).await;
+        }
+        published.map_err(failed)
+    }
+
+    /// 移动里拷过去的，删掉源。先等写的都到盘上，再看一遍源：从清点到现在变过的话，拷过去的可能是旧
+    /// 内容，源一个不删。
+    async fn remove_moved(
+        &mut self,
+        source: &Path,
+        tree: &[TreeItem],
+        already_there: &AlreadyThere,
+    ) -> Result<(), String> {
+        self.written
+            .flush(&mut self.controls)
+            .await
+            .map_err(|error| error.to_string())?;
+        let sources = self.access.sources;
+        let now = scan_tree(source, sources)
+            .await
+            .map_err(failed)?
+            .into_iter()
+            .map(|item| (item.relative, item.info))
+            .collect::<HashMap<_, _>>();
+        let moved = tree
+            .iter()
+            .filter(|item| !already_there.keeps_in_source(item))
+            .cloned()
+            .collect::<Vec<_>>();
+        if let Some(changed) = moved
+            .iter()
+            .find(|item| !item.is_still(now.get(&item.relative)))
+        {
+            return Err(format!(
+                "{} changed while it was being moved; it was copied and the original was kept",
+                changed.under(source).display()
+            ));
+        }
+        delete_tree(source, &moved, sources).await.map_err(failed)
+    }
+
+    async fn report_now(&mut self) {
+        self.progress.report(self.task_id, self.output).await;
+    }
 }
 
-/// 删掉整棵树，子在父前。
+/// 旧的挪成旁边的 `.名字.replaced`，`placed` 改名成正式名，返回旧的现在在哪儿；换不上去就把旧的放回来。
+async fn swap_in(
+    placed: &Path,
+    target: &Path,
+    access: FileAccess,
+) -> Result<PathBuf, FileAccessError> {
+    let old = hidden_sibling_path(target, ".replaced");
+    let old = first_free_path(&old, EntryNameKind::Directory, access).await?;
+    access_rename_to(target.into(), old.clone(), access).await?;
+    if let Err(error) = access_rename_to(placed.into(), target.into(), access).await {
+        return match access_rename_to(old.clone(), target.into(), access).await {
+            Ok(()) => Err(error),
+            Err(stuck) => Err(FileAccessError::Failed(format!(
+                "{error}; {} is now at {}: {stuck}",
+                target.display(),
+                old.display()
+            ))),
+        };
+    }
+    Ok(old)
+}
+
+/// 删掉整棵树，子在父前。里面挂着别的盘就一个不删。
 pub(super) async fn delete_tree(
     root: &Path,
     tree: &[TreeItem],
     access: FileAccess,
 ) -> Result<(), FileAccessError> {
+    let only_a_file =
+        matches!(tree, [root] if root.relative.as_os_str().is_empty() && !root.is_directory());
+    if !only_a_file {
+        refuse_mounts(root).await?;
+    }
     for item in tree.iter().rev() {
-        access_delete(root.join(&item.relative), access).await?;
+        access_delete(item.under(root), access).await?;
     }
     Ok(())
 }
@@ -371,12 +691,14 @@ impl TransferProgress {
         }
     }
 
-    async fn report(&mut self, task_id: u64, output: &FileOperationEventSender, always: bool) {
-        let now = Instant::now();
-        if !always && !progress_due(self.last_sent_at, now) {
-            return;
+    async fn report_when_due(&mut self, task_id: u64, output: &FileOperationEventSender) {
+        if progress_due(self.last_sent_at, Instant::now()) {
+            self.report(task_id, output).await;
         }
-        self.last_sent_at = Some(now);
+    }
+
+    async fn report(&mut self, task_id: u64, output: &FileOperationEventSender) {
+        self.last_sent_at = Some(Instant::now());
         send_file_operation_progress(
             output,
             task_id,

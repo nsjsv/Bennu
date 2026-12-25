@@ -1,7 +1,7 @@
 //! 连同里面的东西一起永久删除一项。
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::mount_table::{parse_mount_table, MountTableEntry, PROC_SELF_MOUNTINFO};
 
@@ -10,14 +10,32 @@ pub(crate) fn remove_entry_blocking(path: &Path) -> io::Result<()> {
     if !std::fs::symlink_metadata(path)?.is_dir() {
         return std::fs::remove_file(path);
     }
-    let mounted = parse_mount_table(&std::fs::read(PROC_SELF_MOUNTINFO)?).mounts;
-    // 挂载表里是真实路径，经链接走到的要先换过来。
-    if let Some(mount_point) = mount_point_inside(&std::fs::canonicalize(path)?, &mounted) {
-        return Err(io::Error::other(format!(
-            "{mount_point:?} is mounted there; unmount it first"
-        )));
-    }
+    refuse_mounts_inside(path)?;
     std::fs::remove_dir_all(path)
+}
+
+/// `directory` 自己或里面挂着别的盘就报错。整棵删之前问；不经这里的删法（以管理员身份的）自己问一次。
+pub fn refuse_mounts_inside(directory: &Path) -> io::Result<()> {
+    let mounted = parse_mount_table(&std::fs::read(PROC_SELF_MOUNTINFO)?).mounts;
+    match mount_point_inside(&real_path(directory)?, &mounted) {
+        Some(mount_point) => Err(io::Error::other(format!(
+            "{mount_point:?} is mounted there; unmount it first"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// 挂载表里是真实路径，经链接走到的要先换过来。自己进不去的那几级（以管理员身份看的）照原样接上。
+fn real_path(path: &Path) -> io::Result<PathBuf> {
+    match std::fs::canonicalize(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(error);
+            };
+            Ok(real_path(parent)?.join(name))
+        }
+        resolved => resolved,
+    }
 }
 
 fn mount_point_inside<'a>(directory: &Path, mounted: &'a [MountTableEntry]) -> Option<&'a Path> {

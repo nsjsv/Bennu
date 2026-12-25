@@ -42,8 +42,9 @@ pub use desktop_notifications::{publish_desktop_notification, DesktopNotificatio
 pub use display_renderer::{detect_display_renderer_gpu, DisplayRendererGpu};
 pub use encrypted_volumes::{PassphraseRetention, SavedPassphraseUnlock, UnlockedStorageDevice};
 pub use file_access::{
-    access_copy_file, access_create_file, access_delete, access_entry_info, access_list_directory,
-    access_make_directory, access_rename_to, AccessEntryInfo, AccessEntryKind, FileAccess,
+    access_copy_file, access_create_file, access_delete, access_entry_info,
+    access_followed_identity, access_list_directory, access_make_directory, access_rename_over,
+    access_rename_to, AccessEntryIdentity, AccessEntryInfo, AccessEntryKind, FileAccess,
     FileAccessError,
 };
 pub use file_clipboard::{

@@ -6,7 +6,7 @@
 //! 窗口是半透明的（透多少在设置里调），后面可能是一片白也可能是一片黑，窗口底跟着变亮变暗。字、强调色在最难看清的那种底上不够清楚时，
 //! 只动明度、不动色相，推到够清楚为止；配色给的够清楚就原样用。
 
-use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
+use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
 use bennu_theme::{label_on, AppearanceMode, ColorSchemePreset, UiColorRoles};
 use file_core::TagColor;
 use tondo::{Backdrop, Color, PointerShape};
@@ -32,6 +32,7 @@ pub fn of(
     preset: ColorSchemePreset,
     sidebar: SidebarStyle,
     transparency: WindowTransparency,
+    roundness: CornerRoundness,
     clickable_pointer: PointerShape,
 ) -> Theme {
     let mut theme = match roles.mode {
@@ -58,6 +59,7 @@ pub fn of(
             theme.radius.window = theme.radius.of(RAIL_CORNER) + rail_margin(sidebar);
         }
     }
+    theme.radius = theme.radius.scaled(roundness.amount());
     theme
 }
 
@@ -230,7 +232,7 @@ pub fn tag_dot(color: TagColor) -> Dot {
 
 #[cfg(test)]
 mod tests {
-    use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
+    use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
     use bennu_theme::{
         parse_matugen_colors, AppearanceMode, ApplicationTheme, ColorSchemePreset, ThemeMode,
     };
@@ -255,6 +257,7 @@ mod tests {
                     preset,
                     SidebarStyle::Floating,
                     transparency,
+                    CornerRoundness::default(),
                     PointerShape::Default,
                 );
                 let name = format!("{preset:?} {mode:?}");
@@ -363,25 +366,34 @@ mod tests {
     fn a_floating_rail_shares_its_corner_centre_with_the_window() {
         let roles = ApplicationTheme::new(AppearanceMode::Light)
             .scheme_roles(ThemeMode::Light, ColorSchemePreset::Default);
-        let window_radius = |sidebar| {
-            let preset = ColorSchemePreset::Default;
+        let radius = |sidebar, roundness| {
             of(
                 &roles,
-                preset,
+                ColorSchemePreset::Default,
                 sidebar,
                 WindowTransparency::default(),
+                roundness,
                 PointerShape::Default,
             )
             .radius
-            .window
         };
         let floating = SidebarStyle::Floating;
+        let full = CornerRoundness::default();
         let panel = Theme::light().radius.of(RAIL_CORNER);
-        assert_eq!(window_radius(floating), panel + rail_margin(floating));
+        assert_eq!(radius(floating, full).window, panel + rail_margin(floating));
         assert_eq!(
-            window_radius(SidebarStyle::Embedded),
+            radius(SidebarStyle::Embedded, full).window,
             Theme::light().radius.window
         );
+        // 调到头，悬浮时侧栏四周还空着，窗口也得是直角。
+        let square = CornerRoundness::from_percent(0).unwrap();
+        for sidebar in SidebarStyle::ALL {
+            assert_eq!(
+                radius(sidebar, square),
+                Theme::light().radius.scaled(0.0),
+                "{sidebar:?}"
+            );
+        }
     }
 
     /// 贴着边的侧栏就是窗口底：浮起来、收回去时颜色从这里变起、变到这里，头尾都不跳。
@@ -395,6 +407,7 @@ mod tests {
                 preset,
                 SidebarStyle::Embedded,
                 WindowTransparency::default(),
+                CornerRoundness::default(),
                 PointerShape::Default,
             );
             let grounds = theme.palette.grounds(Backdrop::Blurred);

@@ -112,6 +112,34 @@ impl Default for WindowTransparency {
     }
 }
 
+/// 圆角是设计好的百分之几：100 照常，0 全是直角。窗口、浮层、按钮、选中的底一起变，本来就是圆的（圆钮、单选）不变。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CornerRoundness(u8);
+
+impl CornerRoundness {
+    /// 再大就要把靠着角的内容切掉。
+    pub const MAX_PERCENT: u8 = 100;
+
+    pub fn from_percent(percent: u8) -> Option<Self> {
+        (percent <= Self::MAX_PERCENT).then_some(Self(percent))
+    }
+
+    pub const fn percent(self) -> u8 {
+        self.0
+    }
+
+    /// 几成，0..=1。
+    pub fn amount(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+}
+
+impl Default for CornerRoundness {
+    fn default() -> Self {
+        Self(Self::MAX_PERCENT)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowControlSide {
     Left,

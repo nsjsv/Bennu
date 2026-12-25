@@ -658,7 +658,11 @@ impl FileBrowser {
                 self.user_config.window_transparency = transparency;
                 Task::none()
             }
-            Message::WindowTransparencySettled => self.persist_user_preferences_command(),
+            Message::CornerRoundnessChanged(roundness) => {
+                self.user_config.corner_roundness = roundness;
+                Task::none()
+            }
+            Message::WindowStyleSettled => self.persist_user_preferences_command(),
             Message::ApplicationLogsRefreshRequested => self.refresh_application_logs(),
             Message::ApplicationLogsLoaded(request, outcome) => {
                 self.accept_application_logs(request, outcome)

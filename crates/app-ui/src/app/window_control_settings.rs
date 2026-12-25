@@ -95,7 +95,7 @@ mod window_style_tests {
             assert!(!browser.user_preferences_save_in_flight);
         }
 
-        drop(browser.update(Message::WindowTransparencySettled));
+        drop(browser.update(Message::WindowStyleSettled));
         assert!(browser.user_preferences_save_in_flight);
     }
 }

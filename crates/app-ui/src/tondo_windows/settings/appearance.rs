@@ -2,7 +2,7 @@
 
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::typography::{DEFAULT_TEXT_SIZE, TEXT_SIZE_CHOICES};
-use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
+use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode, UiColorRoles};
 use tondo_ui::{
     button, column, container, icon, masonry, option_card, reorder_bar, row, slider, switch, text,
@@ -30,14 +30,15 @@ const CONTROL_ICON: f32 = 12.0;
 const CONTROL_GAP: f32 = 12.0;
 const TITLE_BAR_HEIGHT: f32 = 48.0;
 const TITLE_BAR_INSET: f32 = 8.0;
-/// 滑杆后面的百分数占多宽（逻辑像素）：最长的「30%」也放得下，拖着时滑杆不变长变短。
-const PERCENT_WIDTH: f32 = 36.0;
+/// 滑杆后面的百分数占多宽（逻辑像素）：最长的「100%」也放得下，拖着时滑杆不变长变短。
+const PERCENT_WIDTH: f32 = 42.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearancePage {
     mode: Choices<ThemeMode>,
     schemes: Vec<SchemeCard>,
     transparency: WindowTransparency,
+    roundness: CornerRoundness,
     icons: Choices<FileIconStyle>,
     interface_font: Choices<String>,
     monospace_font: Choices<String>,
@@ -176,7 +177,10 @@ impl AppearancePage {
             .map(|preset| SchemeCard {
                 preset,
                 name: preset.display_label(),
-                thumbnail: thumbnail_svg(&browser.color_scheme_roles(preset)),
+                thumbnail: thumbnail_svg(
+                    &browser.color_scheme_roles(preset),
+                    config.corner_roundness,
+                ),
                 selected: preset == config.color_scheme,
                 note: (preset == ColorSchemePreset::Matugen && !browser.matugen_colors_available())
                     .then(|| tr!("Not generated")),
@@ -186,6 +190,7 @@ impl AppearancePage {
             mode: Choices::new(ThemeMode::ALL, |mode| mode.label(), &config.theme_mode),
             schemes,
             transparency: config.window_transparency,
+            roundness: config.corner_roundness,
             icons: Choices::new(
                 FileIconStyle::ALL,
                 |style| style.label(),
@@ -252,7 +257,28 @@ impl AppearancePage {
                             Some(Note::Hint(tr!(
                                 "Shows only when the desktop blurs what is behind windows"
                             ))),
-                            transparency_slider(self.transparency),
+                            window_style_slider(
+                                self.transparency.percent(),
+                                WindowTransparency::MAX_PERCENT,
+                                |page, percent| {
+                                    let dragged = WindowTransparency::from_percent(percent)?;
+                                    (std::mem::replace(&mut page.transparency, dragged) != dragged)
+                                        .then_some(Message::WindowTransparencyChanged(dragged))
+                                },
+                            ),
+                        ),
+                        setting(
+                            tr!("Rounded corners"),
+                            None,
+                            window_style_slider(
+                                self.roundness.percent(),
+                                CornerRoundness::MAX_PERCENT,
+                                |page, percent| {
+                                    let dragged = CornerRoundness::from_percent(percent)?;
+                                    (std::mem::replace(&mut page.roundness, dragged) != dragged)
+                                        .then_some(Message::CornerRoundnessChanged(dragged))
+                                },
+                            ),
                         ),
                         setting(
                             tr!("File icons"),
@@ -321,25 +347,26 @@ impl AppearancePage {
     }
 }
 
-/// 拖着时所有窗口跟着变，松手才存。
-fn transparency_slider(transparency: WindowTransparency) -> Element<WindowsApp> {
-    let range = 0.0..=f64::from(WindowTransparency::MAX_PERCENT);
-    let slider = slider(range, f64::from(transparency.percent()))
-        .on_change(|app: &mut WindowsApp, percent| {
-            let dragged = WindowTransparency::from_percent(percent.round() as u8)
-                .expect("滑杆到头就是最大的透明度");
-            let mut changed = false;
+/// 拖着时所有窗口跟着变，松手才存。`drag` 把拖到的百分之几记在页面上，变了才交出要发的消息。
+fn window_style_slider(
+    percent: u8,
+    max: u8,
+    drag: fn(&mut AppearancePage, u8) -> Option<Message>,
+) -> Element<WindowsApp> {
+    let slider = slider(0.0..=f64::from(max), f64::from(percent))
+        .on_change(move |app: &mut WindowsApp, dragged| {
+            let mut changed = None;
             app.adjust(|page| {
                 if let Page::Appearance(page) = page {
-                    changed = std::mem::replace(&mut page.transparency, dragged) != dragged;
+                    changed = drag(page, dragged.round() as u8);
                 }
             });
-            if changed {
-                app.send(Message::WindowTransparencyChanged(dragged));
+            if let Some(changed) = changed {
+                app.send(changed);
             }
         })
-        .on_release(|app: &mut WindowsApp| app.send(Message::WindowTransparencySettled));
-    let percent = container(text(format!("{}%", transparency.percent())).tone(Tone::Muted))
+        .on_release(|app: &mut WindowsApp| app.send(Message::WindowStyleSettled));
+    let percent = container(text(format!("{percent}%")).tone(Tone::Muted))
         .align_x(Align::End)
         .width(PERCENT_WIDTH);
     field_line(slider.into(), vec![percent.into()])
@@ -415,28 +442,29 @@ fn font_choices(browser: &FileBrowser, role: FontRole, chosen: &str) -> Choices<
 }
 
 /// 96×64 的迷你窗口：左边侧栏（选中条 + 两行字），右边内容（标题、一行次要文字、一张卡片和强调色按钮）。
-/// 颜色就是换上这套配色后真正的颜色。
-fn thumbnail_svg(roles: &UiColorRoles) -> String {
+/// 颜色、圆角就是换上这套配色后真正的样子。
+fn thumbnail_svg(roles: &UiColorRoles, roundness: CornerRoundness) -> String {
+    let corner = |radius: f32| radius * roundness.amount();
     let hex = |color| bennu_theme::hex_color(color);
     format!(
         concat!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 64\">",
-            "<defs><clipPath id=\"window\"><rect width=\"96\" height=\"64\" rx=\"9\"/></clipPath></defs>",
+            "<defs><clipPath id=\"window\"><rect width=\"96\" height=\"64\" rx=\"{window}\"/></clipPath></defs>",
             "<g clip-path=\"url(#window)\">",
             "<rect width=\"96\" height=\"64\" fill=\"{background}\"/>",
             "<rect width=\"30\" height=\"64\" fill=\"{sidebar}\"/>",
-            "<rect x=\"4\" y=\"9\" width=\"22\" height=\"8\" rx=\"4\" fill=\"{selection}\"/>",
+            "<rect x=\"4\" y=\"9\" width=\"22\" height=\"8\" rx=\"{control}\" fill=\"{selection}\"/>",
             "<rect x=\"7\" y=\"12\" width=\"12\" height=\"2\" rx=\"1\" fill=\"{text}\"/>",
             "<rect x=\"7\" y=\"23\" width=\"14\" height=\"2\" rx=\"1\" fill=\"{muted}\"/>",
             "<rect x=\"7\" y=\"31\" width=\"10\" height=\"2\" rx=\"1\" fill=\"{muted}\"/>",
             "<rect x=\"38\" y=\"10\" width=\"34\" height=\"3\" rx=\"1.5\" fill=\"{text}\"/>",
             "<rect x=\"38\" y=\"18\" width=\"24\" height=\"2\" rx=\"1\" fill=\"{muted}\"/>",
-            "<rect x=\"38\" y=\"28\" width=\"50\" height=\"26\" rx=\"5\" fill=\"{card}\"/>",
+            "<rect x=\"38\" y=\"28\" width=\"50\" height=\"26\" rx=\"{panel}\" fill=\"{card}\"/>",
             "<rect x=\"43\" y=\"34\" width=\"22\" height=\"2\" rx=\"1\" fill=\"{text}\"/>",
             "<rect x=\"43\" y=\"40\" width=\"16\" height=\"2\" rx=\"1\" fill=\"{muted}\"/>",
-            "<rect x=\"68\" y=\"42\" width=\"16\" height=\"8\" rx=\"4\" fill=\"{accent}\"/>",
+            "<rect x=\"68\" y=\"42\" width=\"16\" height=\"8\" rx=\"{control}\" fill=\"{accent}\"/>",
             // 浅色的缩略图放在白纸上要一圈细边才看得出边在哪；深色纸上这圈几乎看不见，不碍事。
-            "</g><rect x=\".5\" y=\".5\" width=\"95\" height=\"63\" rx=\"8.5\" fill=\"none\" stroke=\"#000\" stroke-opacity=\".12\"/>",
+            "</g><rect x=\".5\" y=\".5\" width=\"95\" height=\"63\" rx=\"{edge}\" fill=\"none\" stroke=\"#000\" stroke-opacity=\".12\"/>",
             "</svg>"
         ),
         background = hex(roles.background),
@@ -446,6 +474,10 @@ fn thumbnail_svg(roles: &UiColorRoles) -> String {
         muted = hex(roles.on_surface_variant),
         card = hex(roles.surface_container),
         accent = hex(roles.primary),
+        window = corner(9.0),
+        edge = corner(8.5),
+        panel = corner(5.0),
+        control = corner(4.0),
     )
 }
 
@@ -458,7 +490,7 @@ mod tests {
     fn thumbnails_are_painted_with_the_colors_the_scheme_really_uses() {
         let (browser, _) = FileBrowser::new(config::default_user_config());
         let roles = browser.color_scheme_roles(ColorSchemePreset::Nord);
-        let svg = thumbnail_svg(&roles);
+        let svg = thumbnail_svg(&roles, CornerRoundness::default());
         for role in [
             roles.background,
             roles.surface_dim,

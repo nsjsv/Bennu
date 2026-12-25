@@ -503,7 +503,32 @@ fn dragging_the_transparency_is_heard_all_the_way_and_settles_on_release() {
     window.release(end);
     let sent = window.sent();
     assert!(
-        matches!(sent.as_slice(), [Message::WindowTransparencySettled]),
+        matches!(sent.as_slice(), [Message::WindowStyleSettled]),
+        "{sent:?}"
+    );
+}
+
+/// 「圆角」从照常拖到头是直角。
+#[test]
+fn dragging_the_corners_to_the_start_makes_them_square() {
+    let mut window = open(&browser_on(SettingsCategory::Appearance));
+    window.resize((1000, 1400), 1.0);
+    window.sent();
+    window.words("100%");
+    let track = window
+        .runtime
+        .bounds_of::<tondo_ui::Slider<WindowsApp>>(window.window)[1];
+    let start = (f64::from(track.x), f64::from(track.y + track.height / 2));
+    window.press(start);
+    window.release(start);
+    window.words("0%");
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::CornerRoundnessChanged(square), Message::WindowStyleSettled]
+                if square.percent() == 0
+        ),
         "{sent:?}"
     );
 }

@@ -9,7 +9,7 @@ use std::path::Path;
 use bennu_state::UserSettingsStore;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{
-    SidebarStyle, WindowControlKind, WindowControlPlacement, WindowControlSide,
+    CornerRoundness, SidebarStyle, WindowControlKind, WindowControlPlacement, WindowControlSide,
     WindowControlsConfig, WindowTransparency,
 };
 use bennu_theme::{
@@ -26,6 +26,7 @@ pub(crate) struct StoredAppearance {
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
+    pub(crate) corner_roundness: CornerRoundness,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) hand_pointer_on_controls: bool,
@@ -39,6 +40,7 @@ pub(crate) struct PickerLook {
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
+    pub(crate) corner_roundness: CornerRoundness,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) clickable_pointer: PointerShape,
@@ -58,6 +60,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             color_scheme: appearance.color_scheme,
             sidebar_style: appearance.sidebar_style,
             window_transparency: appearance.window_transparency,
+            corner_roundness: appearance.corner_roundness,
             window_controls: appearance.window_controls,
             file_icon_style: appearance.file_icon_style,
             clickable_pointer: clickable_pointer(appearance.hand_pointer_on_controls),
@@ -67,6 +70,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             color_scheme: ColorSchemePreset::Default,
             sidebar_style: SidebarStyle::default(),
             window_transparency: WindowTransparency::default(),
+            corner_roundness: CornerRoundness::default(),
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             clickable_pointer: clickable_pointer(false),
@@ -104,6 +108,8 @@ struct AppearanceSettings {
     sidebar_style: String,
     #[serde(default = "default_window_transparency")]
     window_transparency: u8,
+    #[serde(default = "default_corner_roundness")]
+    corner_roundness: u8,
     #[serde(default = "default_window_controls")]
     window_controls: Vec<StoredWindowControl>,
     /// 主程序存的是 `Option<bool>`：没改过是 null，旧数据没有这个键。
@@ -129,6 +135,7 @@ impl Default for AppearanceSettings {
             color_scheme: default_color_scheme(),
             sidebar_style: default_sidebar_style(),
             window_transparency: default_window_transparency(),
+            corner_roundness: default_corner_roundness(),
             window_controls: default_window_controls(),
             hand_pointer_on_controls: None,
             file_icon_style: None,
@@ -177,6 +184,10 @@ fn default_window_transparency() -> u8 {
     WindowTransparency::default().percent()
 }
 
+fn default_corner_roundness() -> u8 {
+    CornerRoundness::default().percent()
+}
+
 fn default_theme_mode() -> String {
     "automatic".to_owned()
 }
@@ -203,9 +214,11 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
     Some(StoredAppearance {
         theme_mode,
         color_scheme,
-        // 侧栏样式、透明度读不懂不连累配色：主程序那边会提示并改回默认。
+        // 侧栏样式、透明度、圆角读不懂不连累配色：主程序那边会提示并改回默认。
         sidebar_style: SidebarStyle::from_config_value(&stored.sidebar_style).unwrap_or_default(),
         window_transparency: WindowTransparency::from_percent(stored.window_transparency)
+            .unwrap_or_default(),
+        corner_roundness: CornerRoundness::from_percent(stored.corner_roundness)
             .unwrap_or_default(),
         window_controls: window_controls_from_stored(&stored.window_controls),
         // 读不懂的和没设过的一样用默认（彩色）：主程序那边会提示并改回默认。
@@ -339,6 +352,7 @@ mod tests {
             color_scheme,
             sidebar_style: SidebarStyle::Embedded,
             window_transparency: WindowTransparency::default(),
+            corner_roundness: CornerRoundness::default(),
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             hand_pointer_on_controls: false,
@@ -418,11 +432,12 @@ mod tests {
         };
 
         write(
-            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"floating","window_transparency":7}"#,
+            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"floating","window_transparency":7,"corner_roundness":0}"#,
         );
         let appearance = read_stored_appearance(&database).expect("stored appearance");
         assert_eq!(appearance.sidebar_style, SidebarStyle::Floating);
         assert_eq!(appearance.window_transparency.percent(), 7);
+        assert_eq!(appearance.corner_roundness.percent(), 0);
 
         write(
             r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"glass","window_transparency":90}"#,

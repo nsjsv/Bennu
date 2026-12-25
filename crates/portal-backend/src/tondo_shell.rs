@@ -480,6 +480,7 @@ impl App for PortalShell {
             look.color_scheme,
             look.sidebar_style,
             look.window_transparency,
+            look.corner_roundness,
             look.clickable_pointer,
         )
     }

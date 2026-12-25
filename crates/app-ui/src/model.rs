@@ -631,7 +631,9 @@ pub(crate) enum Message {
     SidebarStyleSelected(bennu_theme::window_controls::SidebarStyle),
     /// 拖着「窗口透明度」的滑杆：窗口马上跟着变，松手才存。
     WindowTransparencyChanged(bennu_theme::window_controls::WindowTransparency),
-    WindowTransparencySettled,
+    CornerRoundnessChanged(bennu_theme::window_controls::CornerRoundness),
+    /// 透明度、圆角的滑杆松手了。
+    WindowStyleSettled,
     FileIconStyleSelected(bennu_theme::file_icons::FileIconStyle),
     ApplicationLogsRefreshRequested,
     ApplicationLogsLoaded(

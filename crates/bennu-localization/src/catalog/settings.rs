@@ -43,6 +43,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Not generated", "还没有生成"),
     // 外观 → 主题：窗口底透出后面多少。合成器不会模糊时窗口总是不透明的。
     ("Window transparency", "窗口透明度"),
+    ("Rounded corners", "圆角"),
     (
         "Shows only when the desktop blurs what is behind windows",
         "桌面会模糊窗口后面时才看得出来",

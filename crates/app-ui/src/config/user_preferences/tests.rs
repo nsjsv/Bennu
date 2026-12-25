@@ -51,26 +51,36 @@ fn sidebar_style_round_trips_and_an_unknown_value_falls_back_to_embedded() {
 }
 
 #[test]
-fn window_transparency_round_trips_and_one_out_of_range_falls_back_to_the_default() {
+fn window_style_round_trips_and_a_value_out_of_range_falls_back_to_the_default() {
     let mut config = default_user_config();
     config.window_transparency = WindowTransparency::from_percent(7).expect("在范围里");
+    config.corner_roundness = CornerRoundness::from_percent(0).expect("在范围里");
     let mut stored = UserPreferences::from_user_config(&config).to_stored();
     let interpreted = UserPreferences::from_stored(stored.clone(), &default_user_config());
     assert_eq!(
         interpreted.preferences.window_transparency,
         config.window_transparency
     );
+    assert_eq!(
+        interpreted.preferences.corner_roundness,
+        config.corner_roundness
+    );
     assert!(interpreted.unrecognized.into_keys().is_empty());
 
     stored.window_transparency = WindowTransparency::MAX_PERCENT + 1;
+    stored.corner_roundness = CornerRoundness::MAX_PERCENT + 1;
     let interpreted = UserPreferences::from_stored(stored, &default_user_config());
     assert_eq!(
         interpreted.preferences.window_transparency,
         WindowTransparency::default()
     );
     assert_eq!(
+        interpreted.preferences.corner_roundness,
+        CornerRoundness::default()
+    );
+    assert_eq!(
         interpreted.unrecognized.into_keys(),
-        vec!["window_transparency"]
+        vec!["window_transparency", "corner_roundness"]
     );
 }
 

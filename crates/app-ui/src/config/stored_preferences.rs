@@ -171,6 +171,8 @@ pub(crate) struct StoredUserPreferences {
     /// 窗口底看得见后面百分之几，0 不透明。
     #[serde(default = "default_window_transparency")]
     pub window_transparency: u8,
+    #[serde(default = "default_corner_roundness")]
+    pub corner_roundness: u8,
     #[serde(default = "default_sidebar_visible")]
     pub sidebar_visible: bool,
     #[serde(default)]
@@ -361,6 +363,7 @@ impl Default for StoredUserPreferences {
             window_controls: default_stored_window_controls(),
             sidebar_style: default_sidebar_style(),
             window_transparency: default_window_transparency(),
+            corner_roundness: default_corner_roundness(),
             sidebar_visible: default_sidebar_visible(),
             search_history: Vec::new(),
             last_search_scope: None,
@@ -498,6 +501,10 @@ fn default_sidebar_style() -> String {
 
 fn default_window_transparency() -> u8 {
     bennu_theme::window_controls::WindowTransparency::default().percent()
+}
+
+fn default_corner_roundness() -> u8 {
+    bennu_theme::window_controls::CornerRoundness::default().percent()
 }
 
 fn default_sidebar_visible() -> bool {

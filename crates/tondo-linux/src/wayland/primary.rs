@@ -20,6 +20,7 @@ use wayland_client::{Connection, QueueHandle};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1;
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1;
 
+use super::transfer::write_pipe;
 use super::window::Client;
 use crate::transfer::{decode, encode, mimes, pick, requested};
 
@@ -109,12 +110,12 @@ impl PrimarySelectionSourceHandler for Client {
         mime: String,
         pipe: WritePipe,
     ) {
-        let bytes = match &self.transfers.primary.selected {
-            Some((own, transfer)) if own.inner() == source => requested(transfer, &mime),
+        let write = match &self.transfers.primary.selected {
+            Some((own, transfer)) if own.inner() == source => requested(transfer, mime),
             _ => None,
         };
-        if let Some(bytes) = bytes {
-            self.write_pipe(pipe, bytes);
+        if let Some(write) = write {
+            write_pipe(pipe, write);
         }
     }
 

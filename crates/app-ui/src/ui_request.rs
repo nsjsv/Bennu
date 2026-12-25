@@ -1,10 +1,9 @@
 //! 状态机要窗口做的事（[`crate::task::Task`] 里的一步）：按「哪个输入框」说，不带界面库的控件
 //! 编号，外壳各自去做。
 
-use std::sync::Arc;
-
 use futures::channel::oneshot;
 
+use crate::model::ClipboardBatch;
 use crate::shortcuts::SelectionMove;
 
 pub(crate) enum UiRequest {
@@ -16,8 +15,8 @@ pub(crate) enum UiRequest {
         target: ClipboardTarget,
         text: String,
     },
-    /// 复制、剪切的文件放进剪贴板：几种格式各一份字节。
-    CopyFiles(Vec<(String, Arc<[u8]>)>),
+    /// 复制、剪切的这批文件放进剪贴板。
+    CopyFiles(ClipboardBatch),
     /// 粘贴到文件夹里：剪贴板里的文件、图片或文字，挑中的格式和原样的字节交给 `reply`；什么都没有是
     /// `Ok(None)`。
     ReadDesktopClipboard(oneshot::Sender<Result<Option<(String, Vec<u8>)>, String>>),

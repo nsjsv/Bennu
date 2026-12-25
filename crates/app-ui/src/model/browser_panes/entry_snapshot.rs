@@ -52,7 +52,7 @@ impl DirectoryEntrySnapshot {
     pub(crate) fn position_by_hash(&self, hash: u64, path: &Path) -> Option<usize> {
         let positions = self
             .positions
-            .get_or_init(|| index_positions(&self.entries));
+            .get_or_init(|| index_by_path(&self.entries, DirectoryEntry::path));
         positions
             .find(hash, |&position| {
                 self.entries[position as usize].path() == path
@@ -63,7 +63,7 @@ impl DirectoryEntrySnapshot {
     /// 现在就建好按路径找的索引（后台线程里调，界面线程用时就是现成的）。
     pub(crate) fn build_path_index(&self) {
         self.positions
-            .get_or_init(|| index_positions(&self.entries));
+            .get_or_init(|| index_by_path(&self.entries, DirectoryEntry::path));
     }
 
     /// 改条目：还有别的持有者时先复制一份；按路径找的索引作废。
@@ -346,11 +346,13 @@ pub(crate) fn path_hash(path: &Path) -> u64 {
     PATH_HASHER.hash_one(path)
 }
 
-fn index_positions(entries: &[DirectoryEntry]) -> HashTable<u32> {
-    let mut positions = HashTable::with_capacity(entries.len());
-    for (position, entry) in entries.iter().enumerate() {
-        positions.insert_unique(path_hash(entry.path()), position as u32, |&other| {
-            path_hash(entries[other as usize].path())
+/// 按路径找是第几项；路径用 [`path_hash`] 找。
+pub(crate) fn index_by_path<T>(items: &[T], path: impl Fn(&T) -> &Path) -> HashTable<u32> {
+    let hash = |item: &T| path_hash(path(item));
+    let mut positions = HashTable::with_capacity(items.len());
+    for (position, item) in items.iter().enumerate() {
+        positions.insert_unique(hash(item), position as u32, |&other| {
+            hash(&items[other as usize])
         });
     }
     positions

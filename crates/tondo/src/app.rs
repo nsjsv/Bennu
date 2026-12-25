@@ -1,3 +1,4 @@
+use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -108,10 +109,54 @@ pub enum Transfer {
         bytes: Vec<u8>,
         name: Option<String>,
     },
-    /// 应用自己写好的几种格式（MIME 名字和字节）：同一批东西给不同的程序各有各的写法，比如复制文件时
-    /// 带着是复制还是剪切。只用来放出去。
-    Formats(Vec<(String, Arc<[u8]>)>),
+    /// 应用自己写的几种格式：同一批东西给不同的程序各有各的写法，比如复制文件时带着是复制还是剪切。只用来
+    /// 放出去。
+    Formats(Formats),
 }
+
+/// [`Transfer::Formats`]：有哪几种，哪种被要了才写哪种（复制几万个文件时，没人要的不先写好）。写的时候可能在
+/// 别的线程上。
+#[derive(Clone)]
+pub struct Formats {
+    mimes: Vec<String>,
+    write: Arc<dyn Fn(&str) -> Vec<u8> + Send + Sync>,
+}
+
+impl Formats {
+    /// `write` 只收 `mimes` 里的。
+    pub fn new(
+        mimes: Vec<String>,
+        write: impl Fn(&str) -> Vec<u8> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            mimes,
+            write: Arc::new(write),
+        }
+    }
+
+    pub fn mimes(&self) -> &[String] {
+        &self.mimes
+    }
+
+    pub fn write(&self, mime: &str) -> Vec<u8> {
+        (self.write)(mime)
+    }
+}
+
+impl fmt::Debug for Formats {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_tuple("Formats").field(&self.mimes).finish()
+    }
+}
+
+/// 是同一份放出去的，不比内容：内容要写出来才有。
+impl PartialEq for Formats {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.write, &other.write)
+    }
+}
+
+impl Eq for Formats {}
 
 /// 应用自己要放的：剪贴板（Ctrl+V 粘贴的），或者主选区（中键粘贴的）。
 #[derive(Clone, Debug, PartialEq, Eq)]

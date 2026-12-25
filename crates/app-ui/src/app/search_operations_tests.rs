@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use desktop_linux::FileClipboardOperation;
 use file_search::{
     MatchSource, SearchFileKind, SearchHit, SearchOrder, SearchResultBatch, SearchSortDirection,
     SearchSortField,
@@ -12,8 +13,8 @@ use tempfile::tempdir;
 use super::FileBrowser;
 use crate::config;
 use crate::model::{
-    BrowserLocation, BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation, HistoryEntry,
-    IndexedSearchOutcome, ListColumnKind, PendingOperation,
+    BrowserLocation, BrowserViewMode, DestructiveActionConfirmation, HistoryEntry,
+    IndexedSearchOutcome, ListColumnKind,
 };
 use crate::shortcuts::ShortcutAction;
 use file_operations::QueuedFileOperation;
@@ -97,18 +98,16 @@ fn copy_and_cut_take_the_selected_results() {
     let mut fixture = searched_folder();
     let expected = selected_in_result_order(&fixture);
     drop(fixture.browser.copy_selected());
-    assert!(matches!(
-        fixture.browser.clipboard_batch.as_ref().map(ClipboardBatch::operation),
-        Some(PendingOperation::Copy(sources)) if sources.paths == expected
-    ));
+    let batch = fixture.browser.clipboard_batch.as_ref().expect("放了一批");
+    assert_eq!(batch.selection().operation, FileClipboardOperation::Copy);
+    assert_eq!(batch.selection().paths, expected);
 
     let mut fixture = searched_folder();
     let expected = selected_in_result_order(&fixture);
     drop(fixture.browser.move_selected());
-    assert!(matches!(
-        fixture.browser.clipboard_batch.as_ref().map(ClipboardBatch::operation),
-        Some(PendingOperation::Move(sources)) if sources.paths == expected
-    ));
+    let batch = fixture.browser.clipboard_batch.as_ref().expect("放了一批");
+    assert_eq!(batch.selection().operation, FileClipboardOperation::Move);
+    assert_eq!(batch.selection().paths, expected);
 }
 
 #[test]

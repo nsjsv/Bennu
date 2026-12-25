@@ -6,11 +6,10 @@ use file_core::ScanOptions;
 use super::*;
 use crate::config;
 use crate::model::{
-    BrowserViewMode, ClipboardBatch, DirectoryOrderPhase, ExpandedDirectory,
-    ExpandedDirectoryStatus, FileMenuPlace, HistoryEntry, LandingFolder, PendingOperation,
-    ReadFailureReason, TransferConflictMode, TransferSources,
+    BrowserViewMode, DirectoryOrderPhase, ExpandedDirectory, ExpandedDirectoryStatus,
+    FileMenuPlace, HistoryEntry, LandingFolder, ReadFailureReason, TransferConflictMode,
 };
-use desktop_linux::FileAccess;
+use desktop_linux::{FileAccess, FileClipboardOperation, FileClipboardSelection};
 use file_operations::{AdministratorTransferKind, QueuedFileOperation, TransferAccess};
 
 fn admin_entry(name: &str, kind: AdminEntryKind) -> AdminEntry {
@@ -268,11 +267,15 @@ fn copying_inside_an_administrator_folder_remembers_how_to_read_the_files() {
 
     drop(browser.copy_selected());
 
-    assert!(matches!(
-        browser.clipboard_batch.as_ref().map(ClipboardBatch::operation),
-        Some(PendingOperation::Copy(TransferSources { paths, access: FileAccess::Administrator }))
-            if paths == &vec![PathBuf::from("/srv/locked/secret.txt")]
-    ));
+    let batch = browser.clipboard_batch.as_ref().expect("放了一批");
+    assert_eq!(
+        *batch.selection(),
+        FileClipboardSelection::new(
+            FileClipboardOperation::Copy,
+            vec![PathBuf::from("/srv/locked/secret.txt")],
+            FileAccess::Administrator,
+        )
+    );
     // 粘贴目标：以管理员身份看着的文件夹以管理员身份往里放。
     assert_eq!(
         browser.paste_target(),

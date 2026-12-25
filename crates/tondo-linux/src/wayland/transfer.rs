@@ -5,10 +5,13 @@
 //! - 放剪贴板用最近一次输入（按键、按下指针）的序号：合成器只认刚和用户打过交道的程序。
 //! - 剪贴板是自己放的（还没被别人顶掉）就直接给自己放的内容，不经合成器绕一圈：复制完马上粘贴时，
 //!   合成器可能还没把新的发过来。
-//! - 读、写管道都是可读、可写时做一段，不卡事件循环：拖到自己窗口里时，两头都在这个线程上。
+//! - 读、写管道都不卡事件循环（拖到自己窗口里时两头都是自己）：读是可读时读一段，写在自己的线程里。
 
+use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::fd::OwnedFd;
 
+use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use smithay_client_toolkit::compositor::Surface;
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
@@ -39,8 +42,6 @@ use crate::transfer::{
     decode, encode, first_offered, mimes, offered, pick, requested, MAX_RECEIVED_BYTES,
 };
 
-/// 写管道一次最多写这么多：管道可写时至少空着这么多，一次写完不会卡住。
-const PIPE_CHUNK: usize = 4096;
 /// 读管道一次最多读这么多（有多少读多少，不会等）：图片有好几兆，一次读一页要醒上千次。
 const READ_CHUNK: usize = 64 * 1024;
 
@@ -57,6 +58,24 @@ impl Drop for DragIcon {
             viewport.destroy();
         }
     }
+}
+
+/// 别的程序要的内容写进管道，写完关掉。写出来（几万个文件的地址）、等对方慢慢读都在自己的线程里。
+pub(super) fn write_pipe(pipe: WritePipe, write: impl FnOnce() -> Vec<u8> + Send + 'static) {
+    let mut pipe = File::from(OwnedFd::from(pipe));
+    std::thread::spawn(move || {
+        // 对方建管道时可能说了不等：写满了要等它读。
+        let sent = fcntl_getfl(&pipe)
+            .and_then(|flags| fcntl_setfl(&pipe, flags - OFlags::NONBLOCK))
+            .map_err(io::Error::from)
+            .and_then(|()| pipe.write_all(&write()));
+        if let Err(error) = sent {
+            // 对方读够了就关上，不用再给。
+            if error.kind() != io::ErrorKind::BrokenPipe {
+                eprintln!("剪贴板的内容没给完：{error}");
+            }
+        }
+    });
 }
 
 /// 数据设备和正在进行的剪贴板、拖放。
@@ -329,21 +348,6 @@ impl Client {
             });
     }
 
-    /// 管道可写时写一段，写完关掉。
-    pub(super) fn write_pipe(&mut self, pipe: WritePipe, bytes: Vec<u8>) {
-        let mut written = 0;
-        let _ = self.loop_handle.insert_source(pipe, move |_, file, _| {
-            let end = (written + PIPE_CHUNK).min(bytes.len());
-            match (&**file).write(&bytes[written..end]) {
-                Ok(count) if written + count < bytes.len() => {
-                    written += count;
-                    PostAction::Continue
-                }
-                _ => PostAction::Remove,
-            }
-        });
-    }
-
     /// 平台自己生出的输入（粘贴、放下的内容读完了）交给窗口 `window`。
     pub(super) fn deliver(&mut self, window: WindowId, event: InputEvent) {
         self.dispatch_input(window, event);
@@ -563,13 +567,13 @@ impl DataSourceHandler for Client {
             .dragging_out
             .as_ref()
             .map(|(dragged, transfer, _)| (dragged.inner(), transfer));
-        let bytes = copied
+        let write = copied
             .into_iter()
             .chain(dragged)
             .find(|(inner, _)| *inner == source)
-            .and_then(|(_, transfer)| requested(transfer, &mime));
-        if let Some(bytes) = bytes {
-            self.write_pipe(pipe, bytes);
+            .and_then(|(_, transfer)| requested(transfer, mime));
+        if let Some(write) = write {
+            write_pipe(pipe, write);
         }
     }
 

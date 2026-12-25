@@ -514,9 +514,10 @@ impl Client {
             return Ok(true);
         }
         let mime = self.clipboard.name(&self.conn, event.target)?;
-        let Some(bytes) = requested(&transfer, &mime) else {
+        let Some(write) = requested(&transfer, mime) else {
             return Ok(false);
         };
+        let bytes = write();
         if bytes.len() <= CHUNK {
             self.conn.change_property8(
                 PropMode::REPLACE,

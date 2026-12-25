@@ -30,7 +30,8 @@ pub(crate) use load_requests::{
 
 mod entry_snapshot;
 pub(crate) use entry_snapshot::{
-    next_content_revision, path_hash, run_end, DirectoryEntrySnapshot, EditRuns, EntryEdit,
+    index_by_path, next_content_revision, path_hash, run_end, DirectoryEntrySnapshot, EditRuns,
+    EntryEdit,
 };
 mod operation_targets;
 pub(crate) use operation_targets::OperationTargets;

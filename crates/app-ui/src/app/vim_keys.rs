@@ -145,10 +145,16 @@ mod tests {
         let mut browser = vim_browser(&NAMES);
         browser.select_path(PathBuf::from("/workspace/alpha"));
         keys(&mut browser, "y");
-        assert!(matches!(
-            browser.clipboard_batch.as_ref().map(crate::model::ClipboardBatch::operation),
-            Some(crate::model::PendingOperation::Copy(sources)) if sources.paths == vec![PathBuf::from("/workspace/alpha")]
-        ));
+        let copied = browser
+            .clipboard_batch
+            .as_ref()
+            .expect("复制了")
+            .selection();
+        assert_eq!(
+            copied.operation,
+            desktop_linux::FileClipboardOperation::Copy
+        );
+        assert_eq!(copied.paths, [PathBuf::from("/workspace/alpha")]);
         keys(&mut browser, "d");
         assert_eq!(browser.operation_queue.tasks().len(), 1);
 

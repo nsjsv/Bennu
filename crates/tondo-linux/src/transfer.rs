@@ -32,12 +32,7 @@ pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
         (Transfer::Files(files) | Transfer::Links(files), _) => files.join("\n").into_bytes(),
         (Transfer::Text(text), _) => text.clone().into_bytes(),
         (Transfer::Image { bytes, .. }, _) => bytes.clone(),
-        (Transfer::Formats(formats), _) => formats
-            .iter()
-            .find(|(offered, _)| offered == mime)
-            .expect("只编码 `mimes` 里的格式")
-            .1
-            .to_vec(),
+        (Transfer::Formats(formats), _) => formats.write(mime),
     }
 }
 
@@ -59,16 +54,20 @@ pub(crate) fn mimes(transfer: &Transfer) -> Vec<String> {
             .collect(),
         Transfer::OwnFiles(_) => vec![own_files_mime()],
         Transfer::Image { mime, .. } => vec![mime.clone()],
-        Transfer::Formats(formats) => formats.iter().map(|(mime, _)| mime.clone()).collect(),
+        Transfer::Formats(formats) => formats.mimes().to_vec(),
     }
 }
 
-/// 别的程序来要 `mime` 这种格式：给它的字节。报过哪些它看得见，照样可能要没报过的，那就没有。
-pub(crate) fn requested(transfer: &Transfer, mime: &str) -> Option<Vec<u8>> {
-    mimes(transfer)
-        .iter()
-        .any(|offered| offered == mime)
-        .then(|| encode(transfer, mime))
+/// 别的程序来要 `mime` 这种格式：写出给它的字节的那一步（几万个文件的地址要写一阵，在哪个线程上写由调的定）。
+/// 报过哪些它看得见，照样可能要没报过的，那就没有。
+pub(crate) fn requested(
+    transfer: &Transfer,
+    mime: String,
+) -> Option<impl FnOnce() -> Vec<u8> + Send + 'static> {
+    mimes(transfer).contains(&mime).then(|| {
+        let transfer = transfer.clone();
+        move || encode(&transfer, &mime)
+    })
 }
 
 /// 对方给的东西里挑一种读：要的里面按文件、图片、文字的先后挑；图片先挑 PNG。
@@ -137,6 +136,8 @@ pub(crate) fn decode(bytes: Vec<u8>, mime: &str) -> Transfer {
 
 #[cfg(test)]
 mod tests {
+    use tondo::Formats;
+
     use super::*;
 
     fn offer(mimes: &[&str]) -> Vec<String> {
@@ -160,14 +161,19 @@ mod tests {
 
     #[test]
     fn formats_written_by_the_app_are_offered_and_read_back_by_name() {
-        let written = Transfer::Formats(vec![
-            ("UTF8_STRING".to_owned(), (*b"/a").into()),
-            (FILES_MIME.to_owned(), (*b"file:///a").into()),
-        ]);
+        let written = Transfer::Formats(Formats::new(
+            vec!["UTF8_STRING".to_owned(), FILES_MIME.to_owned()],
+            |mime| match mime {
+                FILES_MIME => b"file:///a".to_vec(),
+                _ => b"/a".to_vec(),
+            },
+        ));
         let offered = mimes(&written);
         let mime = first_offered(&offered, &["x-none", FILES_MIME, "UTF8_STRING"]).unwrap();
         assert_eq!(encode(&written, &mime), b"file:///a");
-        assert_eq!(requested(&written, "x-none"), None, "没报过的格式");
+        let written_for = |mime: &str| requested(&written, mime.to_owned()).map(|write| write());
+        assert_eq!(written_for("UTF8_STRING"), Some(b"/a".to_vec()));
+        assert_eq!(written_for("x-none"), None, "没报过的格式");
         assert_eq!(pick(&offered, TEXT).as_deref(), Some("UTF8_STRING"));
         assert_eq!(first_offered(&offered, &["image/png"]), None);
     }

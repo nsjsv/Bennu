@@ -55,7 +55,7 @@ pub(crate) use browser_panes::{
     SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis,
     SplitRegion,
 };
-pub(crate) use browser_panes::{next_content_revision, path_hash, run_end};
+pub(crate) use browser_panes::{index_by_path, next_content_revision, path_hash, run_end};
 pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
 };
@@ -753,10 +753,12 @@ pub(crate) enum Message {
     CopyPathSelected,
     CreateSymlinkSelected,
     MoveSelected,
+    ClipboardBatchPrepared,
     PastePending,
     DesktopClipboardReadFinished {
         paste_target: LandingFolder,
-        fallback_operation: Option<PendingOperation>,
+        /// 自己放的那一批：剪贴板读不到时照它。
+        own_batch: Option<ClipboardBatch>,
         content: Result<Option<DesktopClipboardContent>, String>,
     },
     ClipboardFileCreated(Result<PathBuf, String>),

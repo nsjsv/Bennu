@@ -2,7 +2,6 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::string::FromUtf8Error;
-use std::sync::Arc;
 
 use thiserror::Error;
 
@@ -166,23 +165,24 @@ pub fn parse_desktop_clipboard(
 
 /// 文件放进剪贴板时给的格式：所有文字格式都是明文路径（终端粘贴出来就是路径），`text/uri-list` 是
 /// 百分号编码的地址（非 UTF-8 文件名也不丢），`x-special/gnome-copied-files` 带着复制还是剪切。
-pub fn file_clipboard_formats(selection: &FileClipboardSelection) -> Vec<(String, Arc<[u8]>)> {
-    let plain: Arc<[u8]> = serialize_plain_paths(&selection.paths).into_bytes().into();
-    let mut formats: Vec<(String, Arc<[u8]>)> = TEXT_MIME_TYPES
-        .into_iter()
-        .map(|mime| (mime.to_owned(), plain.clone()))
-        .collect();
-    formats.push((
-        URI_LIST_MIME.to_owned(),
-        uri_list(&selection.paths, selection.access)
-            .into_bytes()
-            .into(),
-    ));
-    formats.push((
-        GNOME_COPIED_FILES_MIME.to_owned(),
-        serialize_gnome_copied_files(selection).into_bytes().into(),
-    ));
-    formats
+pub const FILE_CLIPBOARD_MIMES: [&str; 7] = [
+    TEXT_MIME_TYPES[0],
+    TEXT_MIME_TYPES[1],
+    TEXT_MIME_TYPES[2],
+    TEXT_MIME_TYPES[3],
+    TEXT_MIME_TYPES[4],
+    URI_LIST_MIME,
+    GNOME_COPIED_FILES_MIME,
+];
+
+/// `selection` 按 `mime`（[`FILE_CLIPBOARD_MIMES`] 之一）写成的字节。
+pub fn file_clipboard_bytes(selection: &FileClipboardSelection, mime: &str) -> Vec<u8> {
+    let text = match mime {
+        URI_LIST_MIME => uri_list(&selection.paths, selection.access),
+        GNOME_COPIED_FILES_MIME => serialize_gnome_copied_files(selection),
+        _ => serialize_plain_paths(&selection.paths),
+    };
+    text.into_bytes()
 }
 
 pub fn serialize_gnome_copied_files(selection: &FileClipboardSelection) -> String {
@@ -442,25 +442,18 @@ mod tests {
             FileAccess::Own,
         );
 
-        let formats = file_clipboard_formats(&selection);
-        let bytes = |mime: &str| {
-            let found = formats.iter().find(|(offered, _)| offered == mime);
-            found.map(|(_, bytes)| bytes.clone())
-        };
-
         // 终端等只认文字的程序粘贴出来是路径本身，不是 `file:///tmp/a%20b`。
         for text_mime in TEXT_MIME_TYPES {
-            assert_eq!(bytes(text_mime).as_deref(), Some(&b"/tmp/a b"[..]));
+            assert_eq!(file_clipboard_bytes(&selection, text_mime), b"/tmp/a b");
         }
         assert_eq!(
-            bytes(URI_LIST_MIME).as_deref(),
-            Some(&b"file:///tmp/a%20b"[..])
+            file_clipboard_bytes(&selection, URI_LIST_MIME),
+            b"file:///tmp/a%20b"
         );
         assert_eq!(
-            bytes(GNOME_COPIED_FILES_MIME).as_deref(),
-            Some(&b"cut\nfile:///tmp/a%20b"[..])
+            file_clipboard_bytes(&selection, GNOME_COPIED_FILES_MIME),
+            b"cut\nfile:///tmp/a%20b"
         );
-        assert_eq!(formats.len(), TEXT_MIME_TYPES.len() + 2);
     }
 
     #[test]
@@ -482,10 +475,8 @@ mod tests {
             vec![PathBuf::from("/root/a b")],
             FileAccess::Administrator,
         );
-        let written = file_clipboard_formats(&selection);
         let read = |mime: &str| {
-            let (_, bytes) = written.iter().find(|(offered, _)| offered == mime).unwrap();
-            parse_desktop_clipboard(mime, bytes.to_vec()).unwrap()
+            parse_desktop_clipboard(mime, file_clipboard_bytes(&selection, mime)).unwrap()
         };
         // 排在最前面的那种带着剪切和管理员身份。
         assert_eq!(

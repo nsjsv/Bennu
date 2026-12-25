@@ -886,9 +886,11 @@ impl FileBrowser {
             Message::PastePending => self.paste_pending(),
             Message::DesktopClipboardReadFinished {
                 paste_target,
-                fallback_operation,
+                own_batch,
                 content,
-            } => self.accept_desktop_clipboard_paste(paste_target, fallback_operation, content),
+            } => self.accept_desktop_clipboard_paste(paste_target, own_batch, content),
+            // 备好了：再画一遍，标上已复制、已剪切。
+            Message::ClipboardBatchPrepared => Task::none(),
             Message::ClipboardFileCreated(result) => self.accept_clipboard_file_created(result),
             Message::DesktopActivationReceived(event) => self.accept_desktop_activation(event),
             Message::DesktopActivationRuntimeFailed(error) => {

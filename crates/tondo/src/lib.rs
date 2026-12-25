@@ -29,9 +29,9 @@ pub mod video;
 pub use accesskit;
 pub use app::{
     Activation, Application, Backdrop, CaretBlink, ClipboardWrite, Drag, DragImage, DragOrigin,
-    DropFailure, Dropped, FrameContext, ImeInput, InputEvent, Key, KeyInput, Modifiers, Parent,
-    PointerButton, PointerShape, Popup, PopupSide, Rendering, Resize, Screen, ScrollDelta, Size,
-    SystemSettings, Transfer, TransferKinds, Tray, TrayEvent, TrayItem, Waker, Window,
+    DropFailure, Dropped, Formats, FrameContext, ImeInput, InputEvent, Key, KeyInput, Modifiers,
+    Parent, PointerButton, PointerShape, Popup, PopupSide, Rendering, Resize, Screen, ScrollDelta,
+    Size, SystemSettings, Transfer, TransferKinds, Tray, TrayEvent, TrayItem, Waker, Window,
     WindowAction, WindowId, WindowRequests, WindowState, MAIN_WINDOW,
 };
 pub use blur::{blur_reach, BlurPlan, Frost, Wash};

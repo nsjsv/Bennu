@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::task::{ask, Task, UiTask};
 use crate::ui_request::{ClipboardTarget, UiRequest};
 use desktop_linux::{
-    file_clipboard_formats, parse_desktop_clipboard, ClipboardImage, DesktopClipboardContent,
-    FileClipboardOperation, FileClipboardSelection,
+    parse_desktop_clipboard, ClipboardImage, DesktopClipboardContent, FileClipboardOperation,
+    FileClipboardSelection,
 };
 use file_core::{entry_name_with_suffix, TransferConflictStrategy};
 
@@ -22,11 +22,6 @@ use file_operations::{
     new_directory_name, AdministratorChange, QueuedFileOperation, QueuedTransfer, TransferAccess,
 };
 
-/// 复制、剪切的这批文件放进剪贴板。
-fn write_clipboard_files(selection: &FileClipboardSelection) -> Task<Message> {
-    Task::ui(UiRequest::CopyFiles(file_clipboard_formats(selection)))
-}
-
 /// 复制路径、校验值这类纯文字。
 pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
     Task::write_clipboard(ClipboardTarget::Standard, text)
@@ -34,47 +29,30 @@ pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
 
 impl FileBrowser {
     pub(in crate::app) fn copy_selected(&mut self) -> Task<Message> {
-        if self.tab().location == BrowserLocation::Trash {
-            return Task::none();
-        }
-        let paths = self.active_file_selection();
-        if paths.is_empty() {
-            return Task::none();
-        }
-        let access = self.tab_access();
-        self.clipboard_batch = Some(ClipboardBatch::new(PendingOperation::Copy(
-            TransferSources {
-                paths: paths.clone(),
-                access,
-            },
-        )));
-        write_clipboard_files(&FileClipboardSelection::new(
-            FileClipboardOperation::Copy,
-            paths,
-            access,
-        ))
+        self.put_selected_on_clipboard(FileClipboardOperation::Copy)
     }
 
     pub(in crate::app) fn move_selected(&mut self) -> Task<Message> {
+        self.put_selected_on_clipboard(FileClipboardOperation::Move)
+    }
+
+    fn put_selected_on_clipboard(&mut self, operation: FileClipboardOperation) -> Task<Message> {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
-        let paths = self.active_file_selection();
-        if paths.is_empty() {
+        let targets = self.operation_targets();
+        if targets.is_empty() {
             return Task::none();
         }
-        let access = self.tab_access();
-        self.clipboard_batch = Some(ClipboardBatch::new(PendingOperation::Move(
-            TransferSources {
-                paths: paths.clone(),
-                access,
-            },
-        )));
-        write_clipboard_files(&FileClipboardSelection::new(
-            FileClipboardOperation::Move,
-            paths,
-            access,
-        ))
+        let batch = ClipboardBatch::new(operation, targets, self.tab_access());
+        self.clipboard_batch = Some(batch.clone());
+        let prepared = batch.clone();
+        Task::batch([
+            Task::ui(UiRequest::CopyFiles(batch)),
+            Task::perform(async move { prepared.prepare() }, |()| {
+                Message::ClipboardBatchPrepared
+            }),
+        ])
     }
 
     /// 活动标签里的东西以什么身份读写：以管理员身份看着的文件夹里的经 admin 后端。
@@ -385,10 +363,7 @@ impl FileBrowser {
         let Some(paste_target) = paste_target else {
             return Task::none();
         };
-        let batch = self
-            .clipboard_batch
-            .as_ref()
-            .map(|batch| batch.operation().clone());
+        let own_batch = self.clipboard_batch.clone();
         ask(UiRequest::ReadDesktopClipboard).map(move |read| {
             let content = read.and_then(|found| match found {
                 Some((mime, bytes)) => {
@@ -398,7 +373,7 @@ impl FileBrowser {
             });
             Message::DesktopClipboardReadFinished {
                 paste_target: paste_target.clone(),
-                fallback_operation: batch.clone(),
+                own_batch: own_batch.clone(),
                 content,
             }
         })
@@ -407,19 +382,18 @@ impl FileBrowser {
     pub(in crate::app) fn accept_desktop_clipboard_paste(
         &mut self,
         paste_target: LandingFolder,
-        fallback_operation: Option<PendingOperation>,
+        own_batch: Option<ClipboardBatch>,
         content: Result<Option<DesktopClipboardContent>, String>,
     ) -> Task<Message> {
-        match content {
-            Ok(Some(content)) => self.paste_desktop_clipboard_content(paste_target, content),
-            Ok(None) => self.paste_optional_operation(paste_target, fallback_operation),
-            Err(error) => {
-                if fallback_operation.is_some() {
-                    self.paste_optional_operation(paste_target, fallback_operation)
-                } else {
-                    self.show_global_error(error);
-                    Task::none()
-                }
+        match (content, own_batch) {
+            (Ok(Some(content)), _) => self.paste_desktop_clipboard_content(paste_target, content),
+            (Ok(None) | Err(_), Some(batch)) => {
+                self.paste_file_clipboard_selection(paste_target, batch.selection().clone())
+            }
+            (Ok(None), None) => Task::none(),
+            (Err(error), None) => {
+                self.show_global_error(error);
+                Task::none()
             }
         }
     }
@@ -540,17 +514,6 @@ impl FileBrowser {
     ) -> Task<Message> {
         let target = paste_directory.join(format!("Screenshot.{}", image.extension));
         create_clipboard_file_command(target, image.bytes)
-    }
-
-    fn paste_optional_operation(
-        &mut self,
-        paste_target: LandingFolder,
-        operation: Option<PendingOperation>,
-    ) -> Task<Message> {
-        let Some(operation) = operation else {
-            return Task::none();
-        };
-        self.paste_operation(paste_target, operation)
     }
 
     /// 粘贴落地唯一入口(桌面剪贴板/内部待粘贴共用):落地后，移动消耗掉剪切状态。

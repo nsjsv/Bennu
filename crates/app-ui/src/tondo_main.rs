@@ -61,10 +61,12 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime};
+use desktop_linux::{
+    file_clipboard_bytes, DesktopActivationEvent, DesktopActivationRuntime, FILE_CLIPBOARD_MIMES,
+};
 use futures::channel::oneshot;
 use futures::StreamExt;
-use tondo::{Activation, KeyInput, PointerButton, Transfer};
+use tondo::{Activation, Formats, KeyInput, PointerButton, Transfer};
 use tondo_ui::{
     App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
     WindowId, WindowState, MAIN_WINDOW,
@@ -291,7 +293,11 @@ impl MainShell {
                     ClipboardTarget::Primary => ClipboardWrite::Primary(text),
                 });
             }
-            UiRequest::CopyFiles(formats) => {
+            UiRequest::CopyFiles(batch) => {
+                let mimes = FILE_CLIPBOARD_MIMES.map(str::to_owned).to_vec();
+                let formats = Formats::new(mimes, move |mime| {
+                    file_clipboard_bytes(batch.selection(), mime)
+                });
                 self.clipboard_writes
                     .push(ClipboardWrite::Clipboard(Transfer::Formats(formats)));
             }

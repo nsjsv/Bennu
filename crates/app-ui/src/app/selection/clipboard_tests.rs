@@ -10,8 +10,8 @@ use crate::app::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation, FileEntryContentModifier,
-    LandingFolder, PendingOperation,
+    BrowserViewMode, DestructiveActionConfirmation, FileEntryContentModifier, LandingFolder,
+    PendingOperation,
 };
 use crate::task::Action;
 use crate::ui_request::UiRequest;
@@ -72,34 +72,17 @@ fn mount_network_connection(browser: &mut FileBrowser, mount_path: PathBuf) {
         .accept_loaded(vec![(id, NetworkMountState::Mounted(mount_path))]);
 }
 
-#[test]
-fn cut_visual_modifier_requires_exact_move_source_membership() {
-    let source = PathBuf::from("/workspace/report.txt");
-    let move_operation =
-        ClipboardBatch::new(PendingOperation::Move(own_sources(vec![source.clone()])));
-
-    assert_eq!(
-        move_operation.content_modifier_for_path(&source),
-        FileEntryContentModifier::Cut
-    );
-    assert_eq!(
-        move_operation.content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
-        FileEntryContentModifier::None
-    );
-    assert_eq!(
-        move_operation.content_modifier_for_path(Path::new("/archive/report.txt")),
-        FileEntryContentModifier::None
-    );
-    let copy_operation =
-        ClipboardBatch::new(PendingOperation::Copy(own_sources(vec![source.clone()])));
-    assert_eq!(
-        copy_operation.content_modifier_for_path(&source),
-        FileEntryContentModifier::Copied
-    );
-    assert_eq!(
-        copy_operation.content_modifier_for_path(Path::new("/workspace/report.txt.bak")),
-        FileEntryContentModifier::None
-    );
+/// 放进剪贴板，后台那一步当场做完。
+fn on_clipboard(
+    browser: &mut FileBrowser,
+    put: impl FnOnce(&mut FileBrowser) -> crate::task::Task<crate::model::Message>,
+) {
+    drop(put(browser));
+    browser
+        .clipboard_batch
+        .as_ref()
+        .expect("放了一批")
+        .prepare();
 }
 
 /// 复制出去的和粘贴读回来的都走窗口：放进剪贴板的几种格式，读回来还是同一批文件。
@@ -115,10 +98,14 @@ fn copied_files_go_to_the_window_clipboard_and_paste_reads_them_back() {
         .replace(HashSet::from([file.clone()]));
 
     let copied = browser.move_selected().into_stream().expect("要放进剪贴板");
-    let formats = match futures::executor::block_on(copied.collect::<Vec<_>>()).pop() {
-        Some(Action::Request(UiRequest::CopyFiles(formats))) => formats,
-        _ => panic!("没有交给窗口"),
-    };
+    let copied = futures::executor::block_on(copied.collect::<Vec<_>>());
+    let batch = copied
+        .into_iter()
+        .find_map(|action| match action {
+            Action::Request(UiRequest::CopyFiles(batch)) => Some(batch),
+            _ => None,
+        })
+        .expect("没有交给窗口");
 
     let mut pasting = browser.paste_pending().into_stream().expect("要读剪贴板");
     let content = futures::executor::block_on(async {
@@ -127,9 +114,9 @@ fn copied_files_go_to_the_window_clipboard_and_paste_reads_them_back() {
             panic!("没有向窗口读");
         };
         let mime = desktop_linux::DESKTOP_CLIPBOARD_MIMES[0];
-        let (_, bytes) = formats.iter().find(|(offered, _)| offered == mime).unwrap();
+        let bytes = desktop_linux::file_clipboard_bytes(batch.selection(), mime);
         reply
-            .send(Ok(Some((mime.to_owned(), bytes.to_vec()))))
+            .send(Ok(Some((mime.to_owned(), bytes))))
             .expect("还在等");
         match pasting.next().await {
             Some(Action::Output(crate::model::Message::DesktopClipboardReadFinished {
@@ -161,7 +148,7 @@ fn new_clipboard_operation_replaces_cut_visual_membership() {
         .tab_mut()
         .selected_paths
         .replace(HashSet::from([first.clone()]));
-    drop(browser.move_selected());
+    on_clipboard(&mut browser, FileBrowser::move_selected);
     assert_eq!(
         browser.file_entry_content_modifier(&first),
         FileEntryContentModifier::Cut
@@ -172,7 +159,7 @@ fn new_clipboard_operation_replaces_cut_visual_membership() {
         .tab_mut()
         .selected_paths
         .replace(HashSet::from([second.clone()]));
-    drop(browser.move_selected());
+    on_clipboard(&mut browser, FileBrowser::move_selected);
     assert_eq!(
         browser.file_entry_content_modifier(&first),
         FileEntryContentModifier::None
@@ -182,7 +169,7 @@ fn new_clipboard_operation_replaces_cut_visual_membership() {
         FileEntryContentModifier::Cut
     );
 
-    drop(browser.copy_selected());
+    on_clipboard(&mut browser, FileBrowser::copy_selected);
     assert_eq!(
         browser.file_entry_content_modifier(&second),
         FileEntryContentModifier::Copied
@@ -193,7 +180,7 @@ fn new_clipboard_operation_replaces_cut_visual_membership() {
 fn move_paste_consumes_cut_visual_membership() {
     let source = PathBuf::from("/workspace/report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&source));
-    drop(browser.move_selected());
+    on_clipboard(&mut browser, FileBrowser::move_selected);
     assert_eq!(
         browser.file_entry_content_modifier(&source),
         FileEntryContentModifier::Cut

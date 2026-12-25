@@ -49,10 +49,10 @@ pub use file_access::{
     FileAccessError,
 };
 pub use file_clipboard::{
-    file_clipboard_formats, parse_desktop_clipboard, parse_file_uri_list, parse_gnome_copied_files,
+    file_clipboard_bytes, parse_desktop_clipboard, parse_file_uri_list, parse_gnome_copied_files,
     serialize_file_uri_list, serialize_gnome_copied_files, ClipboardImage, DesktopClipboardContent,
     FileClipboardError, FileClipboardOperation, FileClipboardPayloadError, FileClipboardSelection,
-    DESKTOP_CLIPBOARD_MIMES, GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
+    DESKTOP_CLIPBOARD_MIMES, FILE_CLIPBOARD_MIMES, GNOME_COPIED_FILES_MIME, URI_LIST_MIME,
 };
 pub use file_manager_activation::{
     DesktopActivationEvent, DesktopActivationRuntime, DesktopLaunchWindowPolicy, DesktopStartupId,

@@ -3,16 +3,16 @@
 //! 界面字一律用黑体（无衬线）：宋体、明体、楷体、仿宋不进汉字回退，系统里有黑体时连「随便
 //! 找个有这个字的字体」那一步也不许落到它们上面。
 
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cosmic_text::{fontdb, Fallback, FontSystem, PlatformFallback};
 use unicode_script::Script;
 
 /// fontconfig 首次运行可能要重建缓存；超过这个时间就放弃，界面继续用排版库默认字体。
 const FONTCONFIG_QUERY_TIMEOUT: Duration = Duration::from_millis(300);
-const FONTCONFIG_POLL_INTERVAL: Duration = Duration::from_millis(2);
 
 /// 家族名里带这些的是宋体、明体、楷体、仿宋一类（fontconfig 不区分衬线与否，只能按名字认）。
 const NOT_SANS_MARKERS: [&str; 13] = [
@@ -357,56 +357,55 @@ fn ask_fontconfig(language: &str) -> &'static Answers {
     ANSWERS.get_or_init(|| {
         // 拉丁字母的字体按英文问：中文环境下 fontconfig 给 sans-serif 的是中文字体（没配置过时常是韩文版
         // Noto CJK），西文也会用它；汉字另走回退。
-        let family = |pattern| spawn_fontconfig(&["-f", "%{family[0]}", pattern]);
+        let family = |pattern| start_query("fc-match", &["-f", "%{family[0]}", pattern]);
         let sans = family("sans-serif:lang=en");
         let mono = family("monospace:lang=en");
-        let candidates = spawn_fontconfig(&[
-            "-s",
-            "-f",
-            "%{family[0]}\u{1f}%{lang}\u{1e}",
-            &format!("sans-serif:lang={language}"),
-        ]);
+        let candidates = start_query(
+            "fc-match",
+            &[
+                "-s",
+                "-f",
+                "%{family[0]}\u{1f}%{lang}\u{1e}",
+                &format!("sans-serif:lang={language}"),
+            ],
+        );
         Answers {
-            sans: sans
-                .and_then(finish_fontconfig_query)
-                .and_then(|stdout| parse_fontconfig_family(&stdout)),
-            mono: mono
-                .and_then(finish_fontconfig_query)
-                .and_then(|stdout| parse_fontconfig_family(&stdout)),
-            candidates: candidates
-                .and_then(finish_fontconfig_query)
+            sans: finish_query(sans).and_then(|stdout| parse_fontconfig_family(&stdout)),
+            mono: finish_query(mono).and_then(|stdout| parse_fontconfig_family(&stdout)),
+            candidates: finish_query(candidates)
                 .map(|stdout| Candidates::parse(&stdout))
                 .unwrap_or_default(),
         }
     })
 }
 
-fn spawn_fontconfig(args: &[&str]) -> Option<Child> {
-    Command::new("fc-match")
+/// 在另一个线程上问，边跑边收答案。等它退出了再读的话，答案比管道装得下的长就互相等死，白等到超时：管道平时装
+/// 64 KB，可一个用户开的管道多了内核只给 8 KB，字体多的机器上候选这一条就不止。
+fn start_query(program: &str, args: &[&str]) -> Receiver<Vec<u8>> {
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .inspect_err(|error| tracing::warn!(%error, ?args, "fc-match could not start"))
-        .ok()
+        .stderr(Stdio::null());
+    let (answer, answered) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("tondo-fontconfig".into())
+        .spawn(move || match command.output() {
+            // 收的人等不及走了：答案不要了，让它跑完，字体缓存照样建好给下次用。
+            Ok(output) => drop(answer.send(output.stdout)),
+            Err(error) => tracing::warn!(%error, ?command, "fontconfig query could not start"),
+        })
+        .inspect_err(|error| tracing::warn!(%error, "no thread to ask fontconfig on"));
+    answered
 }
 
-fn finish_fontconfig_query(mut child: Child) -> Option<Vec<u8>> {
-    let deadline = Instant::now() + FONTCONFIG_QUERY_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(FONTCONFIG_POLL_INTERVAL),
-            Ok(None) | Err(_) => {
-                tracing::warn!("fc-match did not finish in time; keeping default fonts");
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    Some(child.wait_with_output().ok()?.stdout)
+fn finish_query(answered: Receiver<Vec<u8>>) -> Option<Vec<u8>> {
+    answered
+        .recv_timeout(FONTCONFIG_QUERY_TIMEOUT)
+        .inspect_err(
+            |error| tracing::warn!(%error, "fontconfig did not answer; keeping default fonts"),
+        )
+        .ok()
 }
 
 fn parse_fontconfig_family(stdout: &[u8]) -> Option<String> {

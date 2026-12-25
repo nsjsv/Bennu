@@ -257,3 +257,13 @@ fn a_missing_choice_follows_the_system() {
     assert_eq!(chosen_or_system(&database, "Gone Sans", system()), system());
     assert_eq!(chosen_or_system(&database, "", system()), system());
 }
+
+/// 答案再长也收得全：比管道装得下的长时，等它退出了才读就会互相等死。
+#[test]
+fn an_answer_longer_than_the_pipe_arrives_whole() {
+    let answered = start_query("head", &["-c", "300000", "/dev/zero"]);
+    assert_eq!(
+        finish_query(answered).map(|answer| answer.len()),
+        Some(300_000)
+    );
+}

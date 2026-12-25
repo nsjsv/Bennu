@@ -127,6 +127,18 @@ fn close(window: &mut Window, _: usize) {
     }
 }
 
+/// 批量改名开着，有一条在开头加字的规则。
+fn open_batch_rename(window: &mut Window) {
+    window.run(Message::BatchRename(BatchRenameMessage::OpenSelected));
+    let add = BatchRenameMessage::AddRuleSelected(BatchRenameRuleKind::Insert);
+    window.run(Message::BatchRename(add));
+}
+
+fn type_rename_text(window: &Window, round: usize) -> BatchRenameMessage {
+    let state = window.browser().batch_rename.as_ref().expect("开着");
+    BatchRenameMessage::InsertTextChanged(state.draft.rules[0].id, format!("a{round}"))
+}
+
 fn rename_message(window: &mut Window, message: BatchRenameMessage) {
     window.begin(|shell| shell.dispatch(Message::BatchRename(message)));
 }
@@ -193,27 +205,21 @@ fn operations(chosen: Chosen) -> Vec<Operation> {
                 "批量改名打字",
                 |window, round| {
                     if round == 0 {
-                        window.key(Key::Function(2));
-                        let add = BatchRenameMessage::AddRuleSelected(BatchRenameRuleKind::Insert);
-                        rename_message(window, add);
-                        window.settle();
+                        open_batch_rename(window);
                     }
                 },
                 |window, round| {
-                    let rule = window.browser().batch_rename.as_ref().expect("开着");
-                    let rule = rule.rules[0].id;
-                    let text = format!("a{round}");
-                    rename_message(window, BatchRenameMessage::InsertTextChanged(rule, text));
+                    let typed = type_rename_text(window, round);
+                    rename_message(window, typed);
                 },
             ),
             operation(
-                "批量改名",
-                |window, _| {
+                "批量改名应用",
+                |window, round| {
                     window.input(ctrl("a"));
-                    window.key(Key::Function(2));
-                    let add = BatchRenameMessage::AddRuleSelected(BatchRenameRuleKind::Case);
-                    rename_message(window, add);
-                    window.settle();
+                    open_batch_rename(window);
+                    let typed = type_rename_text(window, round);
+                    window.run(Message::BatchRename(typed));
                 },
                 |window, _| rename_message(window, BatchRenameMessage::Apply),
             ),

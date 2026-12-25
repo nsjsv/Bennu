@@ -18,11 +18,11 @@ use crate::batch_rename_labels::{diff_name_display, rule_summary, PREVIEW_NAME_M
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{
     BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameInsertRule,
-    BatchRenameMessage, BatchRenamePreviewRow, BatchRenamePreviewStatus, BatchRenameRandomMode,
-    BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameRemoveRule, BatchRenameReplaceRule,
-    BatchRenameReplaceScope, BatchRenameRule, BatchRenameRuleKind, BatchRenameRuleParams,
-    BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSliceRule, BatchRenameSortMode,
-    BatchRenameState, BatchRenameTemplateToken, Message,
+    BatchRenameMessage, BatchRenamePreviewStatus, BatchRenameRandomMode, BatchRenameRemoveClass,
+    BatchRenameRemoveMode, BatchRenameRemoveRule, BatchRenameReplaceRule, BatchRenameReplaceScope,
+    BatchRenameRule, BatchRenameRuleKind, BatchRenameRuleParams, BatchRenameSequenceRule,
+    BatchRenameSliceMode, BatchRenameSliceRule, BatchRenameSortMode, BatchRenameState,
+    BatchRenameTemplateToken, Message, ShownBatchRename,
 };
 
 pub(super) const WIDTH: f32 = 720.0;
@@ -49,7 +49,7 @@ pub(super) fn batch_rename(shell: &MainShell, state: &BatchRenameState) -> Eleme
         Element::from(
             column![
                 text(tr!("Batch Rename")).size(TextSize::Title),
-                text(tr!("%1 items", state.items.len()))
+                text(tr!("%1 items", state.draft.count()))
                     .size(TextSize::Caption)
                     .tone(Tone::Muted),
             ]
@@ -98,12 +98,13 @@ fn rules(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {
                 .collect()
         },
     );
-    let list: Element<MainShell> = match state.rules.is_empty() {
+    let list: Element<MainShell> = match state.draft.rules.is_empty() {
         true => text(tr!("No rules yet. Add a rule to rename files."))
             .tone(Tone::Muted)
             .into(),
         false => reorder(
             state
+                .draft
                 .rules
                 .iter()
                 .map(|rule| rule_row(shell, rule, state.selected_rule == Some(rule.id)))
@@ -484,7 +485,7 @@ fn preview(state: &BatchRenameState) -> Element<MainShell> {
         Column::new(tr!("Status"), STATUS_WIDTH),
     ];
     let rows = details(
-        state.preview.rows.len(),
+        state.draft.count(),
         PREVIEW_ROW_HEIGHT,
         columns,
         preview_cell,
@@ -493,9 +494,11 @@ fn preview(state: &BatchRenameState) -> Element<MainShell> {
         shell.dispatch(send(BatchRenameMessage::PreviewReordered(from, to)));
     })
     .height(Length::Shrink);
-    let sort = choose(BatchRenameSortMode::options(), state.sort.mode, |mode| {
-        BatchRenameMessage::SortModeSelected(mode)
-    })
+    let sort = choose(
+        BatchRenameSortMode::options(),
+        state.draft.sort.mode,
+        BatchRenameMessage::SortModeSelected,
+    )
     .width(SORT_WIDTH);
     // 整块让出来：框放不下时按钮先排好，预览拿剩下的地方。
     column![
@@ -520,20 +523,19 @@ fn preview_cell(shell: &MainShell, row: usize, column: usize) -> Element<MainShe
     let Some(state) = shell.browser.batch_rename.as_ref() else {
         return space(0, 0).into();
     };
-    let preview = &state.preview.rows[row];
+    let shown = state.shown(row);
     match column {
         0 => text((row + 1).to_string())
             .size(TextSize::Caption)
             .tone(Tone::Muted)
             .into(),
         1 => text(format_middle_ellipsized_text(
-            &preview.original_name,
+            shown.original_name,
             PREVIEW_NAME_MAX_CHARS,
         ))
         .into(),
-        2 if state.editing_target_name_source() == Some(preview.source.as_path()) => {
-            let input = state.editing_target_name_input();
-            text_input(input)
+        2 => match shown.editing {
+            Some(input) => text_input(input)
                 .focused(true)
                 .select_on_focus(0..input.len())
                 .on_change(|shell: &mut MainShell, name| {
@@ -546,25 +548,20 @@ fn preview_cell(shell: &MainShell, row: usize, column: usize) -> Element<MainShe
                 .on_focus(|shell: &mut MainShell, _| {
                     shell.dispatch(send(BatchRenameMessage::PreviewNameEditCommitted));
                 })
-                .into()
-        }
-        2 => {
-            let source = preview.source.clone();
-            item(
-                container(new_name(preview))
+                .into(),
+            None => item(
+                container(new_name(&shown))
                     .align_y(Align::Center)
                     .width(fill())
                     .height(fill()),
             )
             .on_press(move |shell: &mut MainShell| {
-                shell.dispatch(send(BatchRenameMessage::PreviewNameEditStarted(
-                    source.clone(),
-                )));
+                shell.dispatch(send(BatchRenameMessage::PreviewNameEditStarted(row)));
             })
-            .into()
-        }
+            .into(),
+        },
         3 => {
-            let tone = match preview.status {
+            let tone = match shown.status {
                 BatchRenamePreviewStatus::Ready => Tone::Text,
                 BatchRenamePreviewStatus::Unchanged => Tone::Muted,
                 BatchRenamePreviewStatus::DuplicateTarget
@@ -572,7 +569,7 @@ fn preview_cell(shell: &MainShell, row: usize, column: usize) -> Element<MainShe
                 | BatchRenamePreviewStatus::InvalidName(_)
                 | BatchRenamePreviewStatus::RuleError => Tone::Danger,
             };
-            text(preview.status.label())
+            text(shown.status.label())
                 .size(TextSize::Caption)
                 .tone(tone)
                 .into()
@@ -582,11 +579,11 @@ fn preview_cell(shell: &MainShell, row: usize, column: usize) -> Element<MainShe
 }
 
 /// 新名字：和原名一样的开头、结尾淡一点，变了的那段亮、粗一点。
-fn new_name(preview: &BatchRenamePreviewRow) -> tondo_ui::Text {
+fn new_name(shown: &ShownBatchRename<'_>) -> tondo_ui::Text {
     rich_text(
         diff_name_display(
-            &preview.original_name,
-            &preview.target_name,
+            shown.original_name,
+            shown.target_name,
             PREVIEW_NAME_MAX_CHARS,
         )
         .into_iter()
@@ -700,7 +697,7 @@ mod tests {
                 ..Modifiers::default()
             },
         }));
-        window.key(Key::Function(2));
+        window.run(send(BatchRenameMessage::OpenSelected));
         assert!(window.browser().batch_rename.is_some());
 
         let preview = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW);

@@ -9,6 +9,7 @@ use tondo::{Application, Canvas, Damage, FrameContext, Size};
 use tondo_ui::{Runtime, MAIN_WINDOW};
 
 use super::preview_window::tests::shell;
+use super::test_window::run;
 use super::MainShell;
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
@@ -152,9 +153,11 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             browser.open_with = Some(OpenWithState::new(vec!["/files/a.txt".into()], None));
         }),
         ("批量改名", |shell| {
-            let browser = &mut shell.browser;
-            drop(browser.update(Message::BatchRename(BatchRenameMessage::OpenSelected)));
-            assert!(browser.batch_rename.is_some());
+            run(
+                shell,
+                Message::BatchRename(BatchRenameMessage::OpenSelected),
+            );
+            assert!(shell.browser.batch_rename.is_some());
         }),
         ("新建多个文件夹", |shell| {
             let browser = &mut shell.browser;
@@ -210,12 +213,16 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             assert!(browser.open_search().is_some());
         }),
         ("批量改名加了规则", |shell| {
-            let browser = &mut shell.browser;
-            drop(browser.update(Message::BatchRename(BatchRenameMessage::OpenSelected)));
+            run(
+                shell,
+                Message::BatchRename(BatchRenameMessage::OpenSelected),
+            );
             for kind in BatchRenameRuleKind::ALL {
                 let message = BatchRenameMessage::AddRuleSelected(kind);
-                drop(browser.update(Message::BatchRename(message)));
+                run(shell, Message::BatchRename(message));
             }
+            let state = shell.browser.batch_rename.as_ref().expect("开着");
+            assert_eq!(state.draft.rules.len(), BatchRenameRuleKind::ALL.len());
         }),
         ("地址栏", |shell| {
             let browser = &mut shell.browser;

@@ -107,11 +107,11 @@ pub(crate) use convert::{
 mod batch_rename;
 pub(crate) use batch_rename::{
     BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameInsertRule,
-    BatchRenameMessage, BatchRenamePreviewRow, BatchRenamePreviewStatus, BatchRenameRandomMode,
-    BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameRemoveRule, BatchRenameReplaceRule,
-    BatchRenameReplaceScope, BatchRenameRule, BatchRenameRuleKind, BatchRenameRuleParams,
-    BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSliceRule, BatchRenameSortMode,
-    BatchRenameSource, BatchRenameSourceNameError, BatchRenameState, BatchRenameTemplateToken,
+    BatchRenameMessage, BatchRenamePreviewStatus, BatchRenameRandomMode, BatchRenameRemoveClass,
+    BatchRenameRemoveMode, BatchRenameRemoveRule, BatchRenameReplaceRule, BatchRenameReplaceScope,
+    BatchRenameRule, BatchRenameRuleKind, BatchRenameRuleParams, BatchRenameSequenceRule,
+    BatchRenameSliceMode, BatchRenameSliceRule, BatchRenameSortMode, BatchRenameSources,
+    BatchRenameState, BatchRenameTemplateToken, ShownBatchRename,
 };
 mod properties;
 pub(crate) use properties::{

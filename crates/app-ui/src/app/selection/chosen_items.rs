@@ -155,14 +155,16 @@ impl FileBrowser {
         self.selection_traits.looking = true;
         let (source, focus) = (self.traits_source(), self.tab().selected.clone());
         let targets = self.operation_targets();
-        let look = tokio::task::spawn_blocking(move || ComputedTraits {
-            traits: Arc::new(SelectionTraits::of(&targets, &source.network_mounts)),
-            source,
-            focus,
-        });
-        Task::perform(look, |computed| {
-            Message::SelectionTraitsComputed(computed.expect("看选中项的线程不会崩"))
-        })
+        Task::perform(
+            async move {
+                ComputedTraits {
+                    traits: Arc::new(SelectionTraits::of(&targets, &source.network_mounts)),
+                    source,
+                    focus,
+                }
+            },
+            Message::SelectionTraitsComputed,
+        )
     }
 
     pub(in crate::app) fn accept_selection_traits(&mut self, computed: ComputedTraits) {

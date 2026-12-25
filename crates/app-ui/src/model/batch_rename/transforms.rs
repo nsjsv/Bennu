@@ -4,8 +4,8 @@ use regex::Regex;
 
 use super::{
     BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameRandomMode,
-    BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameReplaceScope, BatchRenameRuleParams,
-    BatchRenameSliceMode, BatchRenameSource, BatchRenameState, BatchRenameTemplateToken,
+    BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameReplaceScope, BatchRenameRule,
+    BatchRenameRuleParams, BatchRenameSliceMode, BatchRenameSource, BatchRenameTemplateToken,
 };
 
 /// 每轮预览只做一次的准备工作：正则编译与列表名单解析按规则 id 缓存。
@@ -15,10 +15,10 @@ pub(super) struct PreparedBatchRenameRules {
 }
 
 impl PreparedBatchRenameRules {
-    pub(super) fn new(state: &BatchRenameState) -> Self {
+    pub(super) fn new(rules: &[BatchRenameRule]) -> Self {
         let mut regexes = Vec::new();
         let mut list_names = Vec::new();
-        for rule in &state.rules {
+        for rule in rules {
             match &rule.params {
                 BatchRenameRuleParams::Regex(params) if !params.pattern.trim().is_empty() => {
                     let compiled = Regex::new(&params.pattern)
@@ -55,12 +55,12 @@ impl PreparedBatchRenameRules {
 /// 规则管道求值：按用户排列的顺序逐条应用，每条规则以上一条的输出为输入。
 pub(super) fn rename_with_rules(
     prepared: &PreparedBatchRenameRules,
-    state: &BatchRenameState,
+    rules: &[BatchRenameRule],
     item: &BatchRenameSource,
     preview_index: usize,
 ) -> Result<String, String> {
-    let mut name = item.source_name_text.clone();
-    for rule in state.rules.iter().filter(|rule| rule.enabled) {
+    let mut name = item.name.clone();
+    for rule in rules.iter().filter(|rule| rule.enabled) {
         name = apply_rule(prepared, rule.id, &rule.params, name, item, preview_index)?;
     }
     Ok(name)
@@ -78,7 +78,7 @@ fn apply_rule(
         BatchRenameRuleParams::Template(params) => {
             let canonical = canonical_template(&params.template);
             let random_text = deterministic_random_text(
-                &item.source_name_text,
+                &item.name,
                 preview_index,
                 6,
                 "abcdefghijklmnopqrstuvwxyz0123456789",
@@ -145,7 +145,7 @@ fn apply_rule(
         }
         BatchRenameRuleParams::Random(params) => {
             let random_text = deterministic_random_text(
-                &item.source_name_text,
+                &item.name,
                 preview_index,
                 parse_usize_or_default(&params.length_input, 6).min(64),
                 &params.alphabet,
@@ -329,7 +329,7 @@ fn render_custom_template(
     random_text: &str,
 ) -> String {
     let (current_stem, current_extension) = split_file_name(current_name);
-    let (original_stem, original_extension) = split_file_name(&item.source_name_text);
+    let (original_stem, original_extension) = split_file_name(&item.name);
     template
         .replace("{name}", current_name)
         .replace("{stem}", &current_stem)
@@ -338,7 +338,7 @@ fn render_custom_template(
         .replace("{n}", &padded_number(sequence_number, padding))
         .replace("{n2}", &padded_number(sequence_number, 2))
         .replace("{n3}", &padded_number(sequence_number, 3))
-        .replace("{original}", &item.source_name_text)
+        .replace("{original}", &item.name)
         .replace("{original_stem}", &original_stem)
         .replace(
             "{original_ext}",

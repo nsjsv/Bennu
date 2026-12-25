@@ -1,155 +1,230 @@
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
-use file_core::validate_entry_name;
+use file_core::{validate_entry_name, BatchRenameItem};
 
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
-
+use super::transforms::{rename_with_rules, PreparedBatchRenameRules};
 use super::{
-    BatchRenamePreview, BatchRenamePreviewRow, BatchRenamePreviewStatus, BatchRenameSortMode,
-    BatchRenameSortRule, BatchRenameSource, BatchRenameState,
+    BatchRenamePreviewStatus, BatchRenameRule, BatchRenameSortMode, BatchRenameSortRule,
+    BatchRenameSourceNameError,
 };
-use crate::model::batch_rename::transforms::{rename_with_rules, PreparedBatchRenameRules};
+use crate::model::{DirectoryEntrySnapshot, OperationTargets};
 
-pub(super) fn build_batch_rename_preview(state: &BatchRenameState) -> BatchRenamePreview {
-    let sorted_items = sorted_batch_rename_items(&state.items, &state.sort);
-    let prepared_rules = PreparedBatchRenameRules::new(state);
-    let mut rows = Vec::with_capacity(sorted_items.len());
+/// 要改名的那些，都在同一个文件夹里，开框时读一次。
+#[derive(Debug)]
+pub(crate) struct BatchRenameSources {
+    folder: PathBuf,
+    items: Vec<BatchRenameSource>,
+    /// 这个文件夹里没选中的占着的名字。
+    taken: HashSet<String>,
+}
 
-    for (index, item) in sorted_items.into_iter().enumerate() {
-        let target_name_result = rename_with_rules(&prepared_rules, state, item, index);
-        let has_rule_error = target_name_result.is_err();
-        let rule_target_name = target_name_result.unwrap_or_else(|_| item.source_name_text.clone());
-        let target_name = state
-            .manual_target_name_override(&item.path)
-            .map(ToOwned::to_owned)
-            .unwrap_or(rule_target_name);
-        let target = item
-            .path
-            .parent()
-            .map(|parent| parent.join(&target_name))
-            .unwrap_or_else(|| PathBuf::from(&target_name));
-        rows.push(BatchRenamePreviewRow {
-            source: item.path.clone(),
-            original_name: item.source_name_text.clone(),
-            target,
-            target_name,
-            status: if has_rule_error {
-                BatchRenamePreviewStatus::RuleError
-            } else {
-                BatchRenamePreviewStatus::Ready
-            },
-        });
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BatchRenameSource {
+    pub(crate) name: String,
+    pub(crate) modified: Option<SystemTime>,
+}
+
+impl BatchRenameSources {
+    /// `targets` 都在 `folder` 里，`listing` 是它现在列着的。
+    pub(crate) fn read(
+        folder: PathBuf,
+        targets: &OperationTargets,
+        listing: &DirectoryEntrySnapshot,
+    ) -> Result<Self, BatchRenameSourceNameError> {
+        let items = targets
+            .entries()
+            .map(|entry| match entry.name().to_str() {
+                Some(name) => Ok(BatchRenameSource {
+                    name: name.to_owned(),
+                    modified: entry.metadata().modified,
+                }),
+                None => Err(BatchRenameSourceNameError {
+                    path: entry.path().to_path_buf(),
+                }),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let chosen: HashSet<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        let taken = listing
+            .iter()
+            // 新名字都是 UTF-8 的，撞不上不是 UTF-8 的名字。
+            .filter_map(|entry| entry.name().to_str())
+            .filter(|name| !chosen.contains(name))
+            .map(str::to_owned)
+            .collect();
+        Ok(Self {
+            folder,
+            items,
+            taken,
+        })
+    }
+}
+
+/// 预览取决于的全部东西。条目是共用的，拷一份很便宜，带去后台算。
+#[derive(Debug, Clone)]
+pub(crate) struct BatchRenameDraft {
+    sources: Arc<BatchRenameSources>,
+    /// 选择顺序：选中时的先后，在预览里拖过就是拖成的样子。
+    pub(super) order: Arc<[u32]>,
+    pub(crate) rules: Vec<BatchRenameRule>,
+    pub(crate) sort: BatchRenameSortRule,
+    /// 直接改了新名字的几个。
+    pub(super) names_by_hand: HashMap<u32, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BatchRenamePreview {
+    /// 每个要改名的一行，照编号的顺序。
+    pub(super) rows: Vec<BatchRenamePreviewRow>,
+    /// 没有一行有问题、至少一行要改。
+    pub(super) applicable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BatchRenamePreviewRow {
+    pub(super) item: u32,
+    pub(super) target_name: String,
+    pub(super) status: BatchRenamePreviewStatus,
+}
+
+impl BatchRenameDraft {
+    pub(super) fn new(sources: BatchRenameSources) -> Self {
+        Self {
+            order: (0..sources.items.len() as u32).collect(),
+            sources: Arc::new(sources),
+            rules: Vec::new(),
+            sort: BatchRenameSortRule::default(),
+            names_by_hand: HashMap::new(),
+        }
     }
 
-    mark_batch_rename_preview_statuses(&mut rows, &state.existing_paths);
-    let has_problem = rows.iter().any(|row| {
-        matches!(
-            row.status,
-            BatchRenamePreviewStatus::InvalidName(_)
+    pub(crate) fn count(&self) -> usize {
+        self.order.len()
+    }
+
+    fn source(&self, item: u32) -> &BatchRenameSource {
+        &self.sources.items[item as usize]
+    }
+
+    pub(super) fn original_name(&self, item: u32) -> &str {
+        &self.source(item).name
+    }
+
+    pub(crate) fn preview(&self) -> BatchRenamePreview {
+        let prepared = PreparedBatchRenameRules::new(&self.rules);
+        let mut rows: Vec<BatchRenamePreviewRow> = self
+            .sorted()
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let source = self.source(item);
+                let renamed = rename_with_rules(&prepared, &self.rules, source, index);
+                let status = match renamed {
+                    Ok(_) => BatchRenamePreviewStatus::Ready,
+                    Err(_) => BatchRenamePreviewStatus::RuleError,
+                };
+                let by_hand = self.names_by_hand.get(&item).cloned();
+                BatchRenamePreviewRow {
+                    item,
+                    target_name: by_hand
+                        .or(renamed.ok())
+                        .unwrap_or_else(|| source.name.clone()),
+                    status,
+                }
+            })
+            .collect();
+
+        let mut wanted = HashMap::<&str, usize>::with_capacity(rows.len());
+        for row in &rows {
+            *wanted.entry(&row.target_name).or_default() += 1;
+        }
+        let statuses: Vec<BatchRenamePreviewStatus> = rows
+            .iter()
+            .map(|row| {
+                let name = row.target_name.as_str();
+                if row.status == BatchRenamePreviewStatus::RuleError {
+                    BatchRenamePreviewStatus::RuleError
+                } else if let Err(reason) = validate_entry_name(OsStr::new(name)) {
+                    BatchRenamePreviewStatus::InvalidName(reason)
+                } else if wanted[name] > 1 {
+                    BatchRenamePreviewStatus::DuplicateTarget
+                } else if self.sources.taken.contains(name) {
+                    BatchRenamePreviewStatus::ExistingTarget
+                } else if self.original_name(row.item) == name {
+                    BatchRenamePreviewStatus::Unchanged
+                } else {
+                    BatchRenamePreviewStatus::Ready
+                }
+            })
+            .collect();
+        let mut changed = false;
+        let mut in_the_way = false;
+        for (row, status) in rows.iter_mut().zip(statuses) {
+            row.status = status;
+            match status {
+                BatchRenamePreviewStatus::Ready => changed = true,
+                BatchRenamePreviewStatus::Unchanged => {}
+                BatchRenamePreviewStatus::InvalidName(_)
                 | BatchRenamePreviewStatus::DuplicateTarget
                 | BatchRenamePreviewStatus::ExistingTarget
-                | BatchRenamePreviewStatus::RuleError
-        )
-    });
-    let has_change = rows
-        .iter()
-        .any(|row| row.status == BatchRenamePreviewStatus::Ready);
-    BatchRenamePreview {
-        applicable: !has_problem && has_change,
-        rows,
-    }
-}
-
-fn mark_batch_rename_preview_statuses(
-    rows: &mut [BatchRenamePreviewRow],
-    existing_paths: &HashSet<PathBuf>,
-) {
-    let mut target_counts = HashMap::<PathBuf, usize>::new();
-    let source_paths = rows
-        .iter()
-        .map(|row| row.source.clone())
-        .collect::<HashSet<_>>();
-    for row in rows.iter() {
-        *target_counts.entry(row.target.clone()).or_default() += 1;
+                | BatchRenamePreviewStatus::RuleError => in_the_way = true,
+            }
+        }
+        BatchRenamePreview {
+            applicable: changed && !in_the_way,
+            rows,
+        }
     }
 
-    for row in rows {
-        // 名字非法时 `target` 是拼出来的无意义路径（含 `/` 时甚至在别的目录），
-        // 必须先于重名与已存在判定。
-        let name_validity = validate_entry_name(OsStr::new(&row.target_name));
-        row.status = if row.status == BatchRenamePreviewStatus::RuleError {
-            BatchRenamePreviewStatus::RuleError
-        } else if let Err(reason) = name_validity {
-            BatchRenamePreviewStatus::InvalidName(reason)
-        } else if target_counts.get(&row.target).copied().unwrap_or(0) > 1 {
-            BatchRenamePreviewStatus::DuplicateTarget
-        } else if existing_paths.contains(&row.target) && !source_paths.contains(&row.target) {
-            BatchRenamePreviewStatus::ExistingTarget
-        } else if row.source == row.target {
-            BatchRenamePreviewStatus::Unchanged
-        } else {
-            BatchRenamePreviewStatus::Ready
+    pub(super) fn plan(&self, preview: BatchRenamePreview) -> Vec<BatchRenameItem> {
+        let folder = &self.sources.folder;
+        preview
+            .rows
+            .into_iter()
+            .map(|row| BatchRenameItem {
+                from: folder.join(self.original_name(row.item)),
+                to: folder.join(row.target_name),
+            })
+            .collect()
+    }
+
+    /// 照选的排法编号的先后。一样的照选择顺序。
+    fn sorted(&self) -> Vec<u32> {
+        let mut sorted = self.order.to_vec();
+        let lower = |item: &u32| self.original_name(*item).to_lowercase();
+        let extension = |item: &u32| file_extension_for_sort(self.original_name(*item));
+        let modified = |item: &u32| {
+            let modified = self.source(*item).modified;
+            (modified.is_none(), modified, lower(item))
         };
+        match self.sort.mode {
+            BatchRenameSortMode::SelectionOrder => {}
+            BatchRenameSortMode::NaturalAscending => sorted.sort_by(|left, right| {
+                natural_name_cmp(self.original_name(*left), self.original_name(*right))
+            }),
+            BatchRenameSortMode::NameAscending => sorted.sort_by_cached_key(lower),
+            BatchRenameSortMode::NameDescending => {
+                sorted.sort_by_cached_key(|item| Reverse(lower(item)));
+            }
+            BatchRenameSortMode::ModifiedAscending => sorted.sort_by_cached_key(modified),
+            BatchRenameSortMode::ModifiedDescending => {
+                sorted.sort_by_cached_key(|item| Reverse(modified(item)));
+            }
+            BatchRenameSortMode::Random => sorted.sort_by_cached_key(|item| {
+                *blake3::hash(self.original_name(*item).as_bytes()).as_bytes()
+            }),
+            BatchRenameSortMode::ExtensionAscending => sorted.sort_by_cached_key(extension),
+            BatchRenameSortMode::ExtensionDescending => {
+                sorted.sort_by_cached_key(|item| Reverse(extension(item)));
+            }
+            BatchRenameSortMode::Reverse => sorted.reverse(),
+        }
+        sorted
     }
-}
-
-pub(super) fn sorted_batch_rename_items<'a>(
-    items: &'a [BatchRenameSource],
-    sort: &BatchRenameSortRule,
-) -> Vec<&'a BatchRenameSource> {
-    let mut sorted = items.iter().collect::<Vec<_>>();
-    match sort.mode {
-        BatchRenameSortMode::SelectionOrder => {}
-        BatchRenameSortMode::NaturalAscending => {
-            sorted.sort_by(|left, right| {
-                natural_name_cmp(&left.source_name_text, &right.source_name_text)
-            });
-        }
-        BatchRenameSortMode::NameAscending => {
-            sorted.sort_by(|left, right| {
-                left.source_name_text
-                    .to_lowercase()
-                    .cmp(&right.source_name_text.to_lowercase())
-            });
-        }
-        BatchRenameSortMode::NameDescending => {
-            sorted.sort_by(|left, right| {
-                right
-                    .source_name_text
-                    .to_lowercase()
-                    .cmp(&left.source_name_text.to_lowercase())
-            });
-        }
-        BatchRenameSortMode::ModifiedAscending => {
-            sorted.sort_by(|left, right| modified_sort_key(left).cmp(&modified_sort_key(right)));
-        }
-        BatchRenameSortMode::ModifiedDescending => {
-            sorted.sort_by(|left, right| modified_sort_key(right).cmp(&modified_sort_key(left)));
-        }
-        BatchRenameSortMode::Random => {
-            sorted.sort_by_key(|item| deterministic_sort_key(item));
-        }
-        BatchRenameSortMode::ExtensionAscending => {
-            sorted.sort_by(|left, right| {
-                file_extension_for_sort(&left.source_name_text)
-                    .cmp(&file_extension_for_sort(&right.source_name_text))
-            });
-        }
-        BatchRenameSortMode::ExtensionDescending => {
-            sorted.sort_by(|left, right| {
-                file_extension_for_sort(&right.source_name_text)
-                    .cmp(&file_extension_for_sort(&left.source_name_text))
-            });
-        }
-        BatchRenameSortMode::Reverse => sorted.reverse(),
-    }
-    sorted
 }
 
 fn file_extension_for_sort(name: &str) -> String {
@@ -158,45 +233,6 @@ fn file_extension_for_sort(name: &str) -> String {
         .and_then(|extension| extension.to_str())
         .unwrap_or("")
         .to_lowercase()
-}
-
-fn modified_sort_key(item: &BatchRenameSource) -> (bool, Option<std::time::SystemTime>, String) {
-    (
-        item.modified.is_none(),
-        item.modified,
-        item.source_name_text.to_lowercase(),
-    )
-}
-
-fn deterministic_sort_key(item: &BatchRenameSource) -> [u8; 32] {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"batch-rename-path\0");
-    update_path_hash(&mut hasher, &item.path);
-    if let Some(modified) = item.modified {
-        if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-            hasher.update(b"\0modified\0");
-            hasher.update(&duration.as_secs().to_le_bytes());
-            hasher.update(&duration.subsec_nanos().to_le_bytes());
-        }
-    }
-    *hasher.finalize().as_bytes()
-}
-
-#[cfg(unix)]
-fn update_path_hash(hasher: &mut blake3::Hasher, path: &Path) {
-    hasher.update(path.as_os_str().as_bytes());
-}
-
-#[cfg(windows)]
-fn update_path_hash(hasher: &mut blake3::Hasher, path: &Path) {
-    for code_unit in path.as_os_str().encode_wide() {
-        hasher.update(&code_unit.to_le_bytes());
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn update_path_hash(hasher: &mut blake3::Hasher, path: &Path) {
-    hasher.update(path.as_os_str().as_encoded_bytes());
 }
 
 fn natural_name_cmp(left: &str, right: &str) -> Ordering {
@@ -263,33 +299,5 @@ fn compare_ascii_digit_runs(left: &str, right: &str) -> Ordering {
             ordering => ordering,
         },
         ordering => ordering,
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    use super::*;
-
-    #[test]
-    fn random_sort_key_uses_original_path_bytes() {
-        let source_name_text = "entry-\u{fffd}".to_owned();
-        let first = BatchRenameSource {
-            path: PathBuf::from("/tmp").join(OsString::from_vec(b"entry-\x80".to_vec())),
-            source_name_text: source_name_text.clone(),
-            modified: None,
-        };
-        let second = BatchRenameSource {
-            path: PathBuf::from("/tmp").join(OsString::from_vec(b"entry-\x81".to_vec())),
-            source_name_text,
-            modified: None,
-        };
-
-        assert_ne!(
-            deterministic_sort_key(&first),
-            deterministic_sort_key(&second)
-        );
     }
 }

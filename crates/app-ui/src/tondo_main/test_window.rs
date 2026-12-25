@@ -94,8 +94,7 @@ impl Window {
             .input(MAIN_WINDOW, event, &mut Default::default());
     }
 
-    /// 依次按下这些字母，大写的按着 Shift。状态机认完要外壳做的事是派出去的活，测试里没有线程跑它，
-    /// 当场取出来做。
+    /// 依次按下这些字母，大写的按着 Shift。
     pub(in crate::tondo_main) fn type_letters(&mut self, letters: &str) {
         for letter in letters.chars() {
             let input = KeyInput {
@@ -106,19 +105,14 @@ impl Window {
                     ..Modifiers::default()
                 },
             };
-            self.change(move |shell| {
-                let pressed = crate::tondo_main::keys::key_pressed(&input).expect("字母状态机都认");
-                let _runtime = shell.executor.enter();
-                let Some(mut actions) = shell.browser.update(pressed).into_stream() else {
-                    return;
-                };
-                while let Some(Some(action)) = actions.next().now_or_never() {
-                    if let Action::Request(request) = action {
-                        shell.perform(request);
-                    }
-                }
-            });
+            let pressed = crate::tondo_main::keys::key_pressed(&input).expect("字母状态机都认");
+            self.run(pressed);
         }
+    }
+
+    /// 状态机收一条消息，派出去的活不用等什么的当场做完。
+    pub(in crate::tondo_main) fn run(&mut self, message: Message) {
+        self.change(move |shell| run(shell, message));
     }
 
     pub(in crate::tondo_main) fn key(&mut self, key: Key) {
@@ -208,5 +202,22 @@ impl Window {
 
     pub(in crate::tondo_main) fn browser(&self) -> &FileBrowser {
         &self.runtime.app().browser
+    }
+}
+
+pub(in crate::tondo_main) fn run(shell: &mut MainShell, message: Message) {
+    let _runtime = shell.executor.enter();
+    let Some(mut actions) = shell.browser.update(message).into_stream() else {
+        return;
+    };
+    // 一起派出去的好几件，问一次不一定每件都轮到。
+    let mut asked_in_vain = 0;
+    while asked_in_vain < 4 {
+        match actions.next().now_or_never() {
+            None => asked_in_vain += 1,
+            Some(None) => return,
+            Some(Some(Action::Request(request))) => shell.perform(request),
+            Some(Some(Action::Output(message))) => run(shell, message),
+        }
     }
 }

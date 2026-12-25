@@ -1,45 +1,68 @@
-use std::collections::HashSet;
 #[cfg(unix)]
 use std::ffi::OsString;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::*;
+use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
-fn state_for_names(names: &[&str]) -> BatchRenameState {
-    state_for_sources(
+use super::*;
+use crate::model::{DirectoryEntrySnapshot, OperationTargets};
+
+fn file(path: PathBuf, modified_secs: Option<u64>) -> DirectoryEntry {
+    let metadata = EntryMetadata {
+        modified: modified_secs.map(|secs| UNIX_EPOCH + Duration::from_secs(secs)),
+        ..EntryMetadata::default()
+    };
+    DirectoryEntry::new(path, FileKind::File, metadata, false)
+}
+
+/// `folder` 里的 `chosen` 一起改名，`others` 也在里面、没选。
+fn sources(
+    folder: &Path,
+    chosen: Vec<DirectoryEntry>,
+    others: Vec<DirectoryEntry>,
+) -> Result<BatchRenameSources, BatchRenameSourceNameError> {
+    let count = chosen.len();
+    let listing: DirectoryEntrySnapshot = chosen.into_iter().chain(others).collect();
+    let mut targets = OperationTargets::default();
+    targets.push(&listing, 0..count);
+    BatchRenameSources::read(folder.to_path_buf(), &targets, &listing)
+}
+
+pub(super) fn state_among(names: &[&str], others: &[&str]) -> BatchRenameState {
+    let folder = Path::new("/tmp");
+    let files = |names: &[&str]| {
         names
             .iter()
-            .map(|name| BatchRenameSource {
-                path: PathBuf::from("/tmp").join(name),
-                source_name_text: (*name).to_owned(),
-                modified: None,
-            })
-            .collect(),
-    )
+            .map(|name| file(folder.join(name), None))
+            .collect()
+    };
+    BatchRenameState::new(sources(folder, files(names), files(others)).unwrap())
 }
 
-fn source_with_modified(name: &str, modified_secs: u64) -> BatchRenameSource {
-    BatchRenameSource {
-        path: PathBuf::from("/tmp").join(name),
-        source_name_text: name.to_owned(),
-        modified: Some(UNIX_EPOCH + Duration::from_secs(modified_secs)),
-    }
+fn state_for_names(names: &[&str]) -> BatchRenameState {
+    state_among(names, &[])
 }
 
-fn state_for_sources(items: Vec<BatchRenameSource>) -> BatchRenameState {
-    BatchRenameState::new_with_existing_sources(items, HashSet::new()).unwrap()
+fn state_with_modified(files: &[(&str, u64)]) -> BatchRenameState {
+    let folder = Path::new("/tmp");
+    let files = files
+        .iter()
+        .map(|(name, modified)| file(folder.join(name), Some(*modified)))
+        .collect();
+    BatchRenameState::new(sources(folder, files, Vec::new()).unwrap())
 }
 
 fn add_rule(state: &mut BatchRenameState, kind: BatchRenameRuleKind) -> u64 {
     state.apply_update(BatchRenameMessage::AddRuleSelected(kind));
-    state.rules.last().expect("rule appended").id
+    state.draft.rules.last().expect("rule appended").id
 }
 
 fn rule_params_mut(state: &mut BatchRenameState, id: u64) -> &mut BatchRenameRuleParams {
     &mut state
+        .draft
         .rules
         .iter_mut()
         .find(|rule| rule.id == id)
@@ -127,70 +150,36 @@ fn preview_names(state: &BatchRenameState) -> Vec<&str> {
 }
 
 fn preview_original_names(state: &BatchRenameState) -> Vec<&str> {
-    state
-        .preview
-        .rows
-        .iter()
-        .map(|row| row.original_name.as_str())
+    (0..state.draft.count())
+        .map(|row| state.shown(row).original_name)
         .collect()
 }
 
 #[cfg(unix)]
 #[test]
-fn batch_rename_source_rejects_lossy_name_collisions_with_distinct_paths() {
-    let first_path = PathBuf::from("/tmp").join(OsString::from_vec(b"entry-\x80".to_vec()));
-    let second_path = PathBuf::from("/tmp").join(OsString::from_vec(b"entry-\x81".to_vec()));
-    let first_entry = DirectoryEntry::new(
-        first_path.clone(),
-        file_core::FileKind::File,
-        file_core::EntryMetadata::default(),
-        false,
-    );
-    let second_entry = DirectoryEntry::new(
-        second_path.clone(),
-        file_core::FileKind::File,
-        file_core::EntryMetadata::default(),
-        false,
-    );
-    assert_eq!(
-        first_entry.name().to_string_lossy(),
-        second_entry.name().to_string_lossy()
-    );
+fn a_name_that_is_not_utf8_is_refused_by_its_path() {
+    let folder = Path::new("/tmp");
+    let odd = folder.join(OsString::from_vec(b"entry-\x80".to_vec()));
+    let chosen = vec![file(folder.join("a.txt"), None), file(odd.clone(), None)];
 
-    let first_error = BatchRenameSource::try_from_entry(&first_entry).unwrap_err();
-    let second_error = BatchRenameSource::try_from_entry(&second_entry).unwrap_err();
+    let error = sources(folder, chosen, Vec::new()).unwrap_err();
 
-    assert_eq!(first_error.path, first_path);
-    assert_eq!(second_error.path, second_path);
-    assert_ne!(first_error.path, second_error.path);
+    assert_eq!(error.path, odd);
 }
 
 #[cfg(unix)]
 #[test]
 fn batch_rename_plan_preserves_non_utf8_parent_path() {
     let parent = PathBuf::from("/tmp").join(OsString::from_vec(b"parent-\x80".to_vec()));
-    let mut state = state_for_sources(vec![
-        BatchRenameSource {
-            path: parent.join("first.txt"),
-            source_name_text: "first.txt".to_owned(),
-            modified: None,
-        },
-        BatchRenameSource {
-            path: parent.join("second.txt"),
-            source_name_text: "second.txt".to_owned(),
-            modified: None,
-        },
-    ]);
+    let chosen = ["first.txt", "second.txt"].map(|name| file(parent.join(name), None));
+    let mut state = BatchRenameState::new(sources(&parent, chosen.to_vec(), Vec::new()).unwrap());
     let sequence = add_rule(&mut state, BatchRenameRuleKind::Sequence);
     sequence_params_mut(&mut state, sequence).prefix = "renamed ".to_owned();
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
-    let plan = state.plan().expect("valid batch rename plan");
-    assert!(state
-        .preview
-        .rows
-        .iter()
-        .all(|row| row.target.parent() == Some(parent.as_path())));
+    assert!(state.can_apply());
+    let plan = state.into_plan();
+    assert_eq!(plan[0].from, parent.join("first.txt"));
     assert!(plan
         .iter()
         .all(|item| item.to.parent() == Some(parent.as_path())));
@@ -199,7 +188,7 @@ fn batch_rename_plan_preserves_non_utf8_parent_path() {
 #[test]
 fn empty_pipeline_leaves_all_names_unchanged() {
     let mut state = state_for_names(&["a.txt", "b.txt"]);
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["a.txt", "b.txt"]);
     assert!(state
@@ -220,7 +209,7 @@ fn batch_rename_sequence_prefixes_number_and_preserves_extension() {
         params.start_input = "3".to_owned();
         params.padding_input = "3".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -239,7 +228,7 @@ fn batch_rename_sequence_respects_step() {
         params.step_input = "5".to_owned();
         params.padding_input = "3".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -276,7 +265,7 @@ fn batch_rename_replace_insert_slice_and_case_follow_pipeline_order() {
     if let BatchRenameRuleParams::Case(case) = rule_params_mut(&mut state, case) {
         *case = BatchRenameCaseRule::Uppercase;
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -293,15 +282,15 @@ fn batch_rename_disabled_rule_is_skipped_by_pipeline() {
         params.find = "draft".to_owned();
         params.replacement = "final".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["final-a.txt", "final-b.txt"]);
 
     state.apply_update(BatchRenameMessage::RuleEnabledToggled(replace));
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["draft-a.txt", "draft-b.txt"]);
 
     state.apply_update(BatchRenameMessage::RuleEnabledToggled(replace));
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["final-a.txt", "final-b.txt"]);
 }
 
@@ -314,11 +303,11 @@ fn batch_rename_rule_removal_and_selection_followups() {
     assert_eq!(state.selected_rule, Some(second));
     state.apply_update(BatchRenameMessage::RuleRemoved(second));
     assert_eq!(state.selected_rule, Some(first));
-    assert_eq!(state.rules.len(), 1);
+    assert_eq!(state.draft.rules.len(), 1);
 
     state.apply_update(BatchRenameMessage::RuleRemoved(first));
     assert_eq!(state.selected_rule, None);
-    assert!(state.rules.is_empty());
+    assert!(state.draft.rules.is_empty());
 }
 
 #[test]
@@ -331,7 +320,7 @@ fn batch_rename_replace_supports_first_last_range_and_ignore_case() {
         params.replacement = "bar".to_owned();
         params.scope = BatchRenameReplaceScope::First;
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "bar-foo-FOO.txt");
 
     {
@@ -339,7 +328,7 @@ fn batch_rename_replace_supports_first_last_range_and_ignore_case() {
         params.scope = BatchRenameReplaceScope::Last;
         params.ignore_case = true;
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "foo-foo-bar.txt");
 
     {
@@ -349,7 +338,7 @@ fn batch_rename_replace_supports_first_last_range_and_ignore_case() {
         params.range_start_input = "4".to_owned();
         params.range_length_input = "7".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "foo-bar-FOO.txt");
 }
 
@@ -375,7 +364,7 @@ fn batch_rename_insert_supports_after_anchor() {
         params.anchor = "photo".to_owned();
         params.text = "-2026".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -393,11 +382,11 @@ fn batch_rename_insert_scope_controls_extension_inclusion() {
         params.position_input = "7".to_owned();
         params.text = "-x".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "photo.j-xpg");
 
     insert_params_mut(&mut state, insert).ignore_extension = true;
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "photo-x.jpg");
 }
 
@@ -410,11 +399,11 @@ fn batch_rename_insert_scope_applies_to_after_and_anchor_modes() {
         params.mode = BatchRenameInsertMode::After;
         params.text = "-x".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "photo.jpg-x");
 
     insert_params_mut(&mut state, insert).ignore_extension = true;
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "photo-x.jpg");
 
     {
@@ -423,11 +412,11 @@ fn batch_rename_insert_scope_applies_to_after_and_anchor_modes() {
         params.anchor = "jpg".to_owned();
         params.ignore_extension = false;
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "photo.jpg-x");
 
     insert_params_mut(&mut state, insert).ignore_extension = true;
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state)[0], "photo-x.jpg");
 }
 
@@ -443,7 +432,7 @@ fn batch_rename_extension_rule_runs_after_full_name_insert() {
     }
     let extension = add_rule(&mut state, BatchRenameRuleKind::Extension);
     extension_params_mut(&mut state, extension).mode = BatchRenameExtensionMode::Uppercase;
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state)[0], "photo.J-XPG");
 }
@@ -458,7 +447,7 @@ fn batch_rename_slice_supports_after_anchor() {
         params.anchor = "photo_".to_owned();
         params.length_input = "5".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["final.txt", ".txt"]);
 }
@@ -470,7 +459,7 @@ fn batch_rename_case_invert_flips_stem_letter_case() {
     if let BatchRenameRuleParams::Case(value) = rule_params_mut(&mut state, case) {
         *value = BatchRenameCaseRule::InvertCase;
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["aBc.txt", "XyZ.txt"]);
 }
@@ -478,24 +467,24 @@ fn batch_rename_case_invert_flips_stem_letter_case() {
 #[test]
 fn batch_rename_sort_changes_sequence_order() {
     let mut state = state_for_names(&["b.txt", "a.txt"]);
-    state.sort.mode = BatchRenameSortMode::NameAscending;
+    state.draft.sort.mode = BatchRenameSortMode::NameAscending;
     let sequence = add_rule(&mut state, BatchRenameRuleKind::Sequence);
     {
         let params = sequence_params_mut(&mut state, sequence);
         params.prefix = "Item ".to_owned();
         params.include_original_stem = false;
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["Item 01.txt", "Item 02.txt"]);
-    assert_eq!(state.preview.rows[0].original_name, "a.txt");
+    assert_eq!(state.shown(0).original_name, "a.txt");
 }
 
 #[test]
 fn batch_rename_natural_sort_orders_embedded_numbers() {
     let mut state = state_for_names(&["file10.txt", "file2.txt", "file1.txt"]);
-    state.sort.mode = BatchRenameSortMode::NaturalAscending;
-    state.rebuild_preview();
+    state.draft.sort.mode = BatchRenameSortMode::NaturalAscending;
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_original_names(&state),
@@ -505,21 +494,18 @@ fn batch_rename_natural_sort_orders_embedded_numbers() {
 
 #[test]
 fn batch_rename_modified_sort_uses_source_metadata() {
-    let mut state = state_for_sources(vec![
-        source_with_modified("middle.txt", 20),
-        source_with_modified("oldest.txt", 10),
-        source_with_modified("newest.txt", 30),
-    ]);
-    state.sort.mode = BatchRenameSortMode::ModifiedAscending;
-    state.rebuild_preview();
+    let mut state =
+        state_with_modified(&[("middle.txt", 20), ("oldest.txt", 10), ("newest.txt", 30)]);
+    state.draft.sort.mode = BatchRenameSortMode::ModifiedAscending;
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_original_names(&state),
         vec!["oldest.txt", "middle.txt", "newest.txt"]
     );
 
-    state.sort.mode = BatchRenameSortMode::ModifiedDescending;
-    state.rebuild_preview();
+    state.draft.sort.mode = BatchRenameSortMode::ModifiedDescending;
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_original_names(&state),
@@ -529,19 +515,15 @@ fn batch_rename_modified_sort_uses_source_metadata() {
 
 #[test]
 fn batch_rename_random_sort_is_deterministic() {
-    let mut state = state_for_sources(vec![
-        source_with_modified("alpha.txt", 10),
-        source_with_modified("beta.txt", 20),
-        source_with_modified("gamma.txt", 30),
-    ]);
-    state.sort.mode = BatchRenameSortMode::Random;
-    state.rebuild_preview();
+    let mut state = state_with_modified(&[("alpha.txt", 10), ("beta.txt", 20), ("gamma.txt", 30)]);
+    state.draft.sort.mode = BatchRenameSortMode::Random;
+    state.preview = state.draft.preview();
     let first_order = preview_original_names(&state)
         .into_iter()
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
 
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_original_names(&state), first_order);
     assert_ne!(first_order, vec!["alpha.txt", "beta.txt", "gamma.txt"]);
@@ -550,17 +532,17 @@ fn batch_rename_random_sort_is_deterministic() {
 #[test]
 fn moving_a_preview_row_keeps_the_order_shown_and_moves_only_that_row() {
     let mut state = state_for_names(&["b.txt", "a.txt", "d.txt", "c.txt"]);
-    state.sort.mode = BatchRenameSortMode::NameDescending;
-    state.rebuild_preview();
+    state.draft.sort.mode = BatchRenameSortMode::NameDescending;
+    state.preview = state.draft.preview();
     assert_eq!(
         preview_original_names(&state),
         vec!["d.txt", "c.txt", "b.txt", "a.txt"]
     );
 
     state.apply_update(BatchRenameMessage::PreviewReordered(3, 1));
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
-    assert_eq!(state.sort.mode, BatchRenameSortMode::SelectionOrder);
+    assert_eq!(state.draft.sort.mode, BatchRenameSortMode::SelectionOrder);
     assert_eq!(
         preview_original_names(&state),
         vec!["d.txt", "a.txt", "c.txt", "b.txt"]
@@ -575,7 +557,7 @@ fn a_dragged_rule_lands_where_it_was_dropped() {
 
     state.apply_update(BatchRenameMessage::RuleReordered(1, 0));
 
-    let order: Vec<u64> = state.rules.iter().map(|rule| rule.id).collect();
+    let order: Vec<u64> = state.draft.rules.iter().map(|rule| rule.id).collect();
     assert_eq!(order, vec![case, insert]);
 }
 
@@ -583,16 +565,15 @@ fn a_dragged_rule_lands_where_it_was_dropped() {
 fn batch_rename_preview_name_edit_overrides_single_target() {
     let mut state = state_for_names(&["alpha.txt", "beta.txt"]);
     let replace = add_rule(&mut state, BatchRenameRuleKind::Replace);
-    let source = PathBuf::from("/tmp/beta.txt");
 
-    state.apply_update(BatchRenameMessage::PreviewNameEditStarted(source.clone()));
-    assert_eq!(state.editing_target_name_source(), Some(source.as_path()));
-    assert_eq!(state.editing_target_name_input(), "beta.txt");
+    state.apply_update(BatchRenameMessage::PreviewNameEditStarted(1));
+    assert_eq!(state.shown(0).editing, None);
+    assert_eq!(state.shown(1).editing, Some("beta.txt"));
 
     state.apply_update(BatchRenameMessage::PreviewNameChanged(
         "chosen.md".to_owned(),
     ));
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["alpha.txt", "chosen.md"]);
 
     {
@@ -600,14 +581,14 @@ fn batch_rename_preview_name_edit_overrides_single_target() {
         params.find = "alpha".to_owned();
         params.replacement = "renamed".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["renamed.txt", "chosen.md"]);
-    let plan = state.plan().expect("manual edit should produce a plan");
-    assert_eq!(plan[1].from, source);
-    assert_eq!(plan[1].to, PathBuf::from("/tmp/chosen.md"));
 
     state.apply_update(BatchRenameMessage::PreviewNameEditCommitted);
-    assert_eq!(state.editing_target_name_source(), None);
+    assert_eq!(state.shown(1).editing, None);
+    let plan = state.into_plan();
+    assert_eq!(plan[1].from, PathBuf::from("/tmp/beta.txt"));
+    assert_eq!(plan[1].to, PathBuf::from("/tmp/chosen.md"));
 }
 
 #[test]
@@ -619,11 +600,11 @@ fn batch_rename_extension_modes_transform_extension() {
         params.mode = BatchRenameExtensionMode::Replace;
         params.replacement = ".bak".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["photo.bak", "archive.bak"]);
 
     extension_params_mut(&mut state, extension).mode = BatchRenameExtensionMode::Remove;
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), vec!["photo", "archive"]);
 }
 
@@ -637,13 +618,13 @@ fn batch_rename_random_is_deterministic() {
         params.length_input = "4".to_owned();
         params.alphabet = "ab".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     let first_preview = preview_names(&state)
         .into_iter()
         .map(ToOwned::to_owned)
         .collect::<Vec<_>>();
 
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
     assert_eq!(preview_names(&state), first_preview);
     assert!(first_preview.iter().all(|name| name.ends_with(".jpg")));
 }
@@ -658,7 +639,7 @@ fn batch_rename_remove_text_and_range() {
         params.start_input = "4".to_owned();
         params.length_input = "1".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -682,7 +663,7 @@ fn batch_rename_remove_character_classes() {
             BatchRenameRemoveClass::Hanzi,
         ];
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["b.txt", "x.txt"]);
 }
@@ -690,10 +671,10 @@ fn batch_rename_remove_character_classes() {
 #[test]
 fn batch_rename_list_overrides_target_names_by_order() {
     let mut state = state_for_names(&["b.txt", "a.txt"]);
-    state.sort.mode = BatchRenameSortMode::NameAscending;
+    state.draft.sort.mode = BatchRenameSortMode::NameAscending;
     let list = add_rule(&mut state, BatchRenameRuleKind::List);
     list_params_mut(&mut state, list).names = "first.md|second.md".to_owned();
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["first.md", "second.md"]);
 }
@@ -703,7 +684,7 @@ fn batch_rename_template_numbering_is_independent_with_padding() {
     let mut state = state_for_names(&["report.txt", "notes.md"]);
     let template = add_rule(&mut state, BatchRenameRuleKind::Template);
     template_params_mut(&mut state, template).template = "{n3}-{original_stem}.{ext}".to_owned();
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -722,7 +703,7 @@ fn batch_rename_template_applies_to_pipeline_output() {
     }
     let template = add_rule(&mut state, BatchRenameRuleKind::Template);
     template_params_mut(&mut state, template).template = "[{stem}]".to_owned();
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     // 模板的 {stem} 引用上一条规则的输出（final-a），而非原始名
     assert_eq!(preview_names(&state), vec!["[final-a]", "[final-b]"]);
@@ -738,7 +719,7 @@ fn batch_rename_template_accepts_localized_labels() {
         BatchRenameTemplateToken::Number001.localized_labels()[1],
         BatchRenameTemplateToken::OriginalExtension.localized_labels()[1],
     );
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(preview_names(&state), vec!["a001.txt", "b002.txt"]);
     assert!(state.can_apply());
@@ -753,7 +734,7 @@ fn batch_rename_regex_replaces_whole_target_name() {
         params.pattern = r"IMG_(\d+)".to_owned();
         params.replacement = "photo-$1".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         preview_names(&state),
@@ -766,7 +747,7 @@ fn batch_rename_invalid_regex_blocks_apply() {
     let mut state = state_for_names(&["a.txt", "b.txt"]);
     let regex = add_rule(&mut state, BatchRenameRuleKind::Regex);
     regex_params_mut(&mut state, regex).pattern = "(".to_owned();
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert!(state
         .preview
@@ -781,7 +762,7 @@ fn batch_rename_preview_marks_duplicate_targets() {
     let mut state = state_for_names(&["a.txt", "b.txt"]);
     let slice = add_rule(&mut state, BatchRenameRuleKind::Slice);
     slice_params_mut(&mut state, slice).start_input = "99".to_owned();
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert!(state
         .preview
@@ -793,32 +774,14 @@ fn batch_rename_preview_marks_duplicate_targets() {
 
 #[test]
 fn batch_rename_preview_marks_existing_unselected_target() {
-    let existing = [PathBuf::from("/tmp/taken.txt")]
-        .into_iter()
-        .collect::<HashSet<_>>();
-    let mut state = BatchRenameState::new_with_existing_sources(
-        vec![
-            BatchRenameSource {
-                path: PathBuf::from("/tmp/report.txt"),
-                source_name_text: "report.txt".to_owned(),
-                modified: None,
-            },
-            BatchRenameSource {
-                path: PathBuf::from("/tmp/notes.txt"),
-                source_name_text: "notes.txt".to_owned(),
-                modified: None,
-            },
-        ],
-        existing,
-    )
-    .unwrap();
+    let mut state = state_among(&["report.txt", "notes.txt"], &["taken.txt"]);
     let replace = add_rule(&mut state, BatchRenameRuleKind::Replace);
     {
         let params = replace_params_mut(&mut state, replace);
         params.find = "report".to_owned();
         params.replacement = "taken".to_owned();
     }
-    state.rebuild_preview();
+    state.preview = state.draft.preview();
 
     assert_eq!(
         state.preview.rows[0].status,

@@ -372,6 +372,66 @@ async fn moving_across_filesystems_copies_then_removes_the_source() {
     assert_eq!(names(&target.join("sub")), ["file"]);
 }
 
+/// 删源的时候不管看到哪一刻，源文件夹要么一个不少、要么整个不见了：停在任何一刻都不会剩下半个看着正常的源，让人
+/// 照样再移动一次、拿半个的换掉那边完整的。
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_moved_across_filesystems_is_never_seen_half_deleted() {
+    const FILES: usize = 3000;
+    let here = tempdir().unwrap();
+    let Some(elsewhere) = other_filesystem(here.path()) else {
+        return;
+    };
+    let source = here.path().join("folder");
+    std::fs::create_dir(&source).unwrap();
+    for index in 0..FILES {
+        std::fs::write(source.join(index.to_string()), b"x").unwrap();
+    }
+    let watched = source.clone();
+    let watching = std::thread::spawn(move || {
+        while let Ok(entries) = std::fs::read_dir(&watched) {
+            let count = entries.count();
+            // 数的时候它还在原来的名字下面，数出来的才算。
+            if count != FILES && watched.exists() {
+                return Some(count);
+            }
+        }
+        None
+    });
+    let target = elsewhere.path().join("folder");
+
+    move_whole(&source, &target, TransferConflictStrategy::Fail)
+        .await
+        .unwrap();
+
+    assert_eq!(watching.join().unwrap(), None, "看到了半个源文件夹");
+    assert_eq!(names(&target).len(), FILES);
+    assert_eq!(names(here.path()), [""; 0], "隐藏名下面的也删了");
+}
+
+/// 移动期间源里新出现的文件不跟着没了：还在原来的文件夹里、原来的名字下面。
+#[tokio::test]
+async fn a_file_that_appears_while_its_folder_is_moved_stays_where_it_was_put() {
+    let here = tempdir().unwrap();
+    let source = here.path().join("folder");
+    std::fs::create_dir(&source).unwrap();
+    let old = source.join("old");
+    std::fs::write(&old, b"old").unwrap();
+    let old_object = inspect_transfer_source(&old).await.unwrap();
+    let moved = MovedSources::new(Default::default());
+    let inside = moved.staged();
+    let placed = SourceAfterPlacement::RemoveLater(&inside);
+    placed.item_placed(&old, Path::new("/elsewhere/folder/old"), &old_object);
+    placed.directory_placed(&source);
+    moved.tree_placed(&source, inside);
+    std::fs::write(source.join("new"), b"new").unwrap();
+
+    let controls = FileOperationControls::running(CancellationToken::new());
+    moved.remove(&controls).await.unwrap();
+
+    assert_eq!(names(here.path()), ["folder"]);
+    assert_eq!(names(&source), ["new"]);
+}
+
 /// 跨盘移动替换一个文件夹：新内容换到正式名字之后才删源，源一样不剩。
 #[tokio::test]
 async fn a_replacing_move_across_filesystems_removes_the_source_after_the_swap() {

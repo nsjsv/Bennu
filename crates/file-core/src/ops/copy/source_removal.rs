@@ -2,6 +2,9 @@
 //! 才删。目录等子项都删了再删，里面还有东西（合并时跳过的、移动期间新出现的）就留着它。
 //!
 //! 边放边删会丢东西：内容还在内存里没写到盘上时断电、拔盘，源已经没了，目标是空的。
+//!
+//! 整个放好的文件夹先一步改成隐藏名再删，源要么整个在、要么整个不在：删到一半被杀、断电、取消，剩下半个看着正常的源，
+//! 用户照样再移动一次、选了替换，就拿这半个把那边完整的换掉了。
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -11,8 +14,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::FileError;
+use crate::entry_naming::{entry_name_candidates, hidden_sibling_path};
+use crate::{EntryNameKind, FileError};
 
+use super::super::entry_moves::{move_without_replacing, SystemEntryFilesystem};
+use super::super::rename_noreplace::NoReplaceRenameError;
 use super::super::transfer_object::TransferSourceObject;
 use super::super::{rebased_path, run_blocking};
 use super::placement::move_error;
@@ -139,6 +145,88 @@ enum PlacedSource {
         snapshot: SourceSnapshot,
     },
     Directory(PathBuf),
+    /// 整个放好的一个文件夹：里面的（和它自己）一起删。
+    Tree {
+        root: PathBuf,
+        inside: Vec<PlacedSource>,
+    },
+}
+
+impl PlacedSource {
+    /// 目标跟着 `staged_root` 换到了 `final_root`。
+    fn swapped_in(self, staged_root: &Path, final_root: &Path) -> Self {
+        match self {
+            Self::Item {
+                source,
+                target,
+                snapshot,
+            } => Self::Item {
+                source,
+                target: rebased_path(target, staged_root, final_root),
+                snapshot,
+            },
+            Self::Directory(source) => Self::Directory(source),
+            Self::Tree { root, inside } => Self::Tree {
+                root,
+                inside: inside
+                    .into_iter()
+                    .map(|placed| placed.swapped_in(staged_root, final_root))
+                    .collect(),
+            },
+        }
+    }
+
+    /// 源现在在 `now` 说的地方（装着它的整个挪开了）；报错时说它原来在哪。一个删不掉不拦其它的，报第一个错。
+    fn remove(self, now: &dyn Fn(&Path) -> PathBuf) -> Result<(), FileError> {
+        match self {
+            Self::Item {
+                source,
+                target,
+                snapshot,
+            } => remove_unchanged_source(&now(&source), &source, &target, snapshot),
+            Self::Directory(source) => remove_emptied_directory(&now(&source), &source),
+            Self::Tree { root, inside } => {
+                let there = now(&root);
+                let Some(aside) = set_aside(&there) else {
+                    // 装着它的文件夹不让改名（它自己是挂载点也一样）：就地删里面的。
+                    return remove_each(inside, now);
+                };
+                let moved_aside = |source: &Path| rebased_path(source.to_path_buf(), &root, &aside);
+                let removed = remove_each(inside, &moved_aside);
+                // 还剩着：移动期间改过的、新出现的。
+                if std::fs::symlink_metadata(&aside).is_ok() {
+                    move_without_replacing(&mut SystemEntryFilesystem, &aside, &there)
+                        .map_err(|error| move_error(&aside, &there, error.into_io_error()))?;
+                }
+                removed
+            }
+        }
+    }
+}
+
+fn remove_each(placed: Vec<PlacedSource>, now: &dyn Fn(&Path) -> PathBuf) -> Result<(), FileError> {
+    let mut first_error = None;
+    for placed in placed {
+        if let Err(error) = placed.remove(now) {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+/// `directory` 改成同一个文件夹里的隐藏名（`.名字.moved`，有了就加编号），返回改成了什么；改不了的是 `None`。
+fn set_aside(directory: &Path) -> Option<PathBuf> {
+    let hidden = hidden_sibling_path(directory, ".moved");
+    let name = hidden.file_name()?;
+    for candidate in entry_name_candidates(name, EntryNameKind::Directory) {
+        let aside = hidden.with_file_name(candidate);
+        match move_without_replacing(&mut SystemEntryFilesystem, directory, &aside) {
+            Ok(()) => return Some(aside),
+            Err(NoReplaceRenameError::TargetExists) => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 impl MovedSources {
@@ -183,55 +271,54 @@ impl MovedSources {
             .push(placed);
     }
 
-    /// 替换时先放在 `staged` 里的，换到 `final_root` 之后才算放好。
+    /// 先另记一份：替换时等换进去、整个文件夹时等里面全放好，才算放好。
     pub(super) fn staged(&self) -> Self {
         Self::new(self.written.clone())
     }
 
-    pub(super) fn absorb_swapped_in(&self, staged: Self, staged_root: &Path, final_root: &Path) {
-        let staged = staged
-            .placed
+    fn into_placed(self) -> Vec<PlacedSource> {
+        self.placed
             .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn absorb(&self, placed: impl IntoIterator<Item = PlacedSource>) {
         self.placed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .extend(staged.into_iter().map(|placed| match placed {
-                PlacedSource::Item {
-                    source,
-                    target,
-                    snapshot,
-                } => PlacedSource::Item {
-                    source,
-                    target: rebased_path(target, staged_root, final_root),
-                    snapshot,
-                },
-                directory @ PlacedSource::Directory(_) => directory,
-            }));
+            .extend(placed);
+    }
+
+    /// 替换时先放在 `staged_root` 里的，换到了 `final_root`。
+    pub(super) fn absorb_swapped_in(&self, staged: Self, staged_root: &Path, final_root: &Path) {
+        let staged = staged.into_placed().into_iter();
+        self.absorb(staged.map(|placed| placed.swapped_in(staged_root, final_root)));
+    }
+
+    /// 文件夹 `root` 里的（`inside`）全放好了。
+    pub(super) fn tree_placed(&self, root: &Path, inside: Self) {
+        self.record(PlacedSource::Tree {
+            root: root.to_path_buf(),
+            inside: inside.into_placed(),
+        });
+    }
+
+    /// 文件夹放了一半就停了：里面放好的那几个（`inside`）各算各的。
+    pub(super) fn tree_interrupted(&self, inside: Self) {
+        self.absorb(inside.into_placed());
     }
 
     /// 目标都到盘上之后（[`WrittenFilesystems::flush`]）才能调。一个删不掉不拦其它的，报第一个错；被改过的留着。
+    /// 整个放好的文件夹开始删了就删完，中间不理会取消：东西已经在新地方了。
     pub async fn remove(self, controls: &FileOperationControls) -> Result<(), FileError> {
         let controls = controls.clone();
         run_blocking(move || {
             let mut first_error = None;
-            for placed in self
-                .placed
-                .into_inner()
-                .unwrap_or_else(PoisonError::into_inner)
-            {
+            for placed in self.into_placed() {
                 if let Some(interruption) = controls.interruption() {
                     return Err(interruption);
                 }
-                let removed = match placed {
-                    PlacedSource::Item {
-                        source,
-                        target,
-                        snapshot,
-                    } => remove_unchanged_source(&source, &target, snapshot),
-                    PlacedSource::Directory(source) => remove_emptied_directory(&source),
-                };
-                if let Err(error) = removed {
+                if let Err(error) = placed.remove(&Path::to_path_buf) {
                     first_error.get_or_insert(error);
                 }
             }
@@ -277,12 +364,14 @@ impl SourceAfterPlacement<'_> {
     }
 }
 
+/// 源现在在 `there`，原来在 `from`。
 fn remove_unchanged_source(
+    there: &Path,
     from: &Path,
     to: &Path,
     snapshot: SourceSnapshot,
 ) -> Result<(), FileError> {
-    let now = std::fs::symlink_metadata(from).map_err(|source| move_error(from, to, source))?;
+    let now = std::fs::symlink_metadata(there).map_err(|source| move_error(from, to, source))?;
     if !snapshot.still_describes(&now) {
         return Err(move_error(
             from,
@@ -290,18 +379,19 @@ fn remove_unchanged_source(
             io::Error::other("the source changed while it was being moved; it was kept"),
         ));
     }
-    std::fs::remove_file(from).map_err(|source| FileError::Delete {
+    std::fs::remove_file(there).map_err(|source| FileError::Delete {
         path: from.to_path_buf(),
         source,
     })
 }
 
-fn remove_emptied_directory(source: &Path) -> Result<(), FileError> {
-    match std::fs::remove_dir(source) {
+/// 源文件夹现在在 `there`，原来在 `from`。
+fn remove_emptied_directory(there: &Path, from: &Path) -> Result<(), FileError> {
+    match std::fs::remove_dir(there) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
         Err(error) => Err(FileError::Delete {
-            path: source.to_path_buf(),
+            path: from.to_path_buf(),
             source: error,
         }),
     }

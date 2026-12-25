@@ -30,7 +30,7 @@ use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
 use super::nesting::ensure_replacement_outlives_the_target;
-use super::source_removal::SourceAfterPlacement;
+use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::{
     copy_symbolic_link_to_target, CopiedTarget, FileOperationControls, ProgressSender,
     TransferConflictStrategy,
@@ -41,6 +41,21 @@ pub(super) struct Placement<'a> {
     pub(super) progress: Option<&'a ProgressSender>,
     pub(super) strategy_engine: Option<&'a TransferStrategyEngine>,
     pub(super) source_after: SourceAfterPlacement<'a>,
+}
+
+impl Placement<'_> {
+    /// 别的都一样，放好的源记进 `sources`；没有是复制，不记。
+    fn recording_into<'b>(&'b mut self, sources: Option<&'b MovedSources>) -> Placement<'b> {
+        Placement {
+            controls: self.controls,
+            progress: self.progress,
+            strategy_engine: self.strategy_engine,
+            source_after: sources.map_or(
+                SourceAfterPlacement::Keep,
+                SourceAfterPlacement::RemoveLater,
+            ),
+        }
+    }
 }
 
 /// 按冲突策略定下来的落点。
@@ -161,12 +176,26 @@ async fn place_fresh(
         }
         TransferSourceKind::Directory => {
             let to = create_directory(from, to, conflict_strategy).await?;
-            let metadata_loss =
-                place_directory_tree(from, &to, Some(source_object), conflict_strategy, placement)
-                    .await?;
+            let inside = match placement.source_after {
+                SourceAfterPlacement::Keep => None,
+                SourceAfterPlacement::RemoveLater(moved) => Some((moved, moved.staged())),
+            };
+            let placed = place_directory_tree(
+                from,
+                &to,
+                Some(source_object),
+                conflict_strategy,
+                &mut placement.recording_into(inside.as_ref().map(|(_, inside)| inside)),
+            )
+            .await;
+            match (inside, &placed) {
+                (None, _) => {}
+                (Some((moved, inside)), Ok(_)) => moved.tree_placed(from, inside),
+                (Some((moved, inside)), Err(_)) => moved.tree_interrupted(inside),
+            }
             Ok(CopiedTarget {
                 target: Some(to),
-                metadata_loss,
+                metadata_loss: placed?,
                 leftover_backup: None,
             })
         }
@@ -213,16 +242,7 @@ async fn place_replacing(
         part.clone(),
         source_object,
         TransferConflictStrategy::Fail,
-        &mut Placement {
-            controls: placement.controls,
-            progress: placement.progress,
-            strategy_engine: placement.strategy_engine,
-            source_after: staged
-                .as_ref()
-                .map_or(SourceAfterPlacement::Keep, |(_, staged)| {
-                    SourceAfterPlacement::RemoveLater(staged)
-                }),
-        },
+        &mut placement.recording_into(staged.as_ref().map(|(_, staged)| staged)),
     )
     .await
     .map_err(|error| reported_at_final_name(error, &part, &to))?;

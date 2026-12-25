@@ -610,7 +610,10 @@ impl TransferRun<'_> {
                 changed.under(source).display()
             ));
         }
-        delete_tree(source, &moved, sources).await.map_err(failed)
+        if moved.len() < tree.len() || !tree[0].is_directory() {
+            return delete_tree(source, &moved, sources).await.map_err(failed);
+        }
+        remove_whole_tree(source, tree, sources).await
     }
 
     async fn report_now(&mut self) {
@@ -638,6 +641,39 @@ async fn swap_in(
         };
     }
     Ok(old)
+}
+
+/// 全搬走了的文件夹：先一步改成隐藏名再删，不会剩下半个看着正常的源——再移动一次时选了替换，半个的会把那边完整的
+/// 换掉。没删干净（移动期间又有了新的）就改回原名。
+async fn remove_whole_tree(
+    source: &Path,
+    tree: &[TreeItem],
+    access: FileAccess,
+) -> Result<(), String> {
+    let aside = hidden_sibling_path(source, ".moved");
+    let aside = first_free_path(&aside, EntryNameKind::Directory, access)
+        .await
+        .map_err(failed)?;
+    if access_rename_to(source.into(), aside.clone(), access)
+        .await
+        .is_err()
+    {
+        // 装着它的文件夹不让改名：就地删里面的，删不掉的由它报。
+        return delete_tree(source, tree, access).await.map_err(failed);
+    }
+    let Err(error) = delete_tree(&aside, tree, access).await else {
+        return Ok(());
+    };
+    match access_rename_to(aside.clone(), source.into(), access).await {
+        Ok(()) => Err(failed(error)),
+        Err(stuck) => Err(format!(
+            "{}; {} is now at {}: {}",
+            failed(error),
+            source.display(),
+            aside.display(),
+            failed(stuck)
+        )),
+    }
 }
 
 /// 删掉整棵树，子在父前。里面挂着别的盘就一个不删。

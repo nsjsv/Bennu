@@ -330,3 +330,30 @@ async fn a_source_that_changed_while_it_was_copied_is_kept() {
     assert!(removed.is_err());
     assert_eq!(names_in(&source), ["a.txt", "b.txt"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_folder_that_gained_a_file_goes_back_under_its_own_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("notes");
+    write(&source.join("a.txt"), "a");
+    let (output, _received) = tokio::sync::mpsc::channel(64);
+    let mut run = TransferRun {
+        kind: AdministratorTransferKind::Move,
+        access: TransferAccess::OWN,
+        controls: FileOperationControls::running(CancellationToken::new()),
+        written: WrittenFilesystems::default(),
+        progress: TransferProgress::new(0, 0),
+        task_id: 1,
+        output: &output,
+    };
+    let counted = scan_tree(&source, FileAccess::Own).await.unwrap();
+    write(&source.join("late.txt"), "late");
+
+    let removed = run
+        .remove_moved(&source, &counted, &AlreadyThere::default())
+        .await;
+
+    assert!(removed.is_err());
+    assert_eq!(names_in(temp.path()), ["notes"]);
+    assert_eq!(read(&source.join("late.txt")), "late");
+}

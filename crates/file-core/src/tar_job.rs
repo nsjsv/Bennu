@@ -14,9 +14,25 @@ use crate::{FileError, FileOperationControls};
 
 const PUMP_BUFFER_SIZE: usize = 256 * 1024;
 
-/// 用户自己点的解压、压缩：要写到用户选的地方，不进预览沙盒。
+/// 压缩：读的是用户自己选的文件，哪儿都可能有。
 pub(crate) fn tar_command() -> Command {
     with_tar_environment(tool_confinement::file_operation_command("tar"))
+}
+
+/// 解进 `into`。包从 stdin 送进去，tar 只写得进这一个文件夹：包是别人给的，tar 有漏洞也写不到别处。
+pub(crate) fn extracting_tar_command(into: &Path) -> Command {
+    let access = tool_confinement::ToolAccess::system_only().and_writing(into);
+    let mut command = with_tar_environment(tool_confinement::command("tar", &access));
+    command.arg("-x").arg("--no-same-owner").arg("-C").arg(into);
+    command
+}
+
+/// 把包从头读到尾核对一遍，什么也不写。
+pub(crate) fn checking_tar_command() -> Command {
+    let access = tool_confinement::ToolAccess::system_only();
+    let mut command = with_tar_environment(tool_confinement::command("tar", &access));
+    command.arg("-t");
+    command
 }
 
 /// 预览（列目录、解出一个成员看）：tar 读的是不可信的包，经受限启动器起，只读得到这个包（它调起的

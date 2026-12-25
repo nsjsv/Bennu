@@ -59,7 +59,7 @@ pub use archive_listing::{
     list_archive_members, list_archive_members_with_format, sniff_archive_extraction_format,
     ArchiveListingEntry,
 };
-pub use archive_progress::{ArchiveEntryProgress, ArchiveProgress};
+pub use archive_progress::ArchiveProgress;
 pub use archive_vfs::{
     archive_path_identity, extract_archive_members_with_controls_and_progress,
     materialize_archive_member_for_open, real_directory_outside_archive,

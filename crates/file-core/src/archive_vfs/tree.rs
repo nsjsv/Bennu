@@ -4,7 +4,7 @@
 //! 承担 zip-slip 防护（拒绝绝对路径与 `..` 段成员）与「智能解压」
 //! 所需的单根判定。树本身保持 UI 无关，只输出纯数据。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -27,27 +27,35 @@ struct ArchiveMemberNode {
     children: BTreeMap<OsString, ArchiveMemberNode>,
 }
 
-/// 要解出的一个文件成员。
+/// 选中的一项（文件，或文件夹连同里面的）要交给解压工具的名字。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorklistMember {
-    /// 显示用的包内路径，决定落到哪里。
+pub(crate) struct PickedMember {
+    /// 显示用的包内路径。
     pub(crate) path: PathBuf,
-    pub(crate) stored_path: Vec<u8>,
-    pub(crate) len: u64,
+    /// 包里原样存的路径。文件夹只给它自己那一个，工具连里面的一起解。
+    pub(crate) stored: Vec<Vec<u8>>,
+    pub(crate) files: usize,
+    pub(crate) bytes: u64,
 }
 
 impl ArchiveMemberNode {
-    /// 叶子上的文件条目才解得出来；同名又有子项的节点按目录对待。
-    fn file_member(&self, path: &Path) -> Option<WorklistMember> {
-        let info = self.info.as_ref()?;
-        if !self.children.is_empty() || info.kind == FileKind::Directory {
-            return None;
+    /// 自己和下面每一项的存名，都截到自己这一层；`depth` 是这一项在自己下面几层。
+    fn collect_picked(
+        &self,
+        depth: usize,
+        stored: &mut BTreeSet<Vec<u8>>,
+        totals: &mut (usize, u64),
+    ) {
+        if let Some(own) = &self.stored_path {
+            stored.insert(stored_ancestor(own, depth).to_vec());
         }
-        Some(WorklistMember {
-            path: path.to_path_buf(),
-            stored_path: self.stored_path.clone()?,
-            len: info.len,
-        })
+        if let Some(info) = self.info.as_ref().filter(|_| !self.is_directory()) {
+            totals.0 += 1;
+            totals.1 += info.len;
+        }
+        for child in self.children.values() {
+            child.collect_picked(depth + 1, stored, totals);
+        }
     }
 
     fn is_directory(&self) -> bool {
@@ -144,32 +152,64 @@ impl ArchiveMemberTree {
         self.root.children.keys().next()
     }
 
-    /// 提取工作清单：文件成员是它自身，文件夹成员是子树内全部文件。
-    /// 成员不存在返回 `None`。
-    pub(crate) fn worklist_under(&self, inner_member: &Path) -> Option<Vec<WorklistMember>> {
-        fn collect(node: &ArchiveMemberNode, prefix: &Path, out: &mut Vec<WorklistMember>) {
-            if let Some(member) = node.file_member(prefix) {
-                out.push(member);
-            }
-            for (name, child) in &node.children {
-                collect(child, &prefix.join(name), out);
-            }
-        }
-
-        let node = self.lookup(inner_member)?;
-        let mut worklist = Vec::new();
-        collect(node, inner_member, &mut worklist);
-        Some(worklist)
+    /// 选中 `inner_member` 要解什么；没有这个成员返回 `None`。
+    pub(crate) fn pick(&self, inner_member: &Path) -> Option<PickedMember> {
+        let mut stored = BTreeSet::new();
+        let mut totals = (0, 0);
+        self.lookup(inner_member)?
+            .collect_picked(0, &mut stored, &mut totals);
+        let (files, bytes) = totals;
+        Some(PickedMember {
+            path: inner_member.to_path_buf(),
+            stored: stored.into_iter().collect(),
+            files,
+            bytes,
+        })
     }
 
-    /// 单个文件成员（打开包内文件、物化嵌套压缩包用）；是目录或不存在为 None。
-    pub(crate) fn file_member(&self, inner_member: &Path) -> Option<WorklistMember> {
-        self.lookup(inner_member)?.file_member(inner_member)
+    /// 包根下面的每一项。
+    pub(crate) fn root_names(&self) -> impl Iterator<Item = &OsString> {
+        self.root.children.keys()
+    }
+
+    /// 单个文件成员在包里原样存的路径（打开包内文件、物化嵌套压缩包用）；是目录或不存在为 None。
+    /// 叶子上的文件条目才解得出来；同名又有子项的节点按目录对待。
+    pub(crate) fn stored_file(&self, inner_member: &Path) -> Option<&[u8]> {
+        let node = self.lookup(inner_member)?;
+        if node.is_directory() {
+            return None;
+        }
+        node.stored_path.as_deref()
     }
 }
 
+/// `stored` 往上 `levels` 层那个文件夹的存名。用 `\` 分的层，解压工具不当文件夹，只能一个一个给全名。
+fn stored_ancestor(stored: &[u8], levels: usize) -> &[u8] {
+    let whole = trim_separators(stored);
+    let mut ancestor = whole;
+    for _ in 0..levels {
+        let Some(separator) = ancestor.iter().rposition(|byte| *byte == b'/') else {
+            return whole;
+        };
+        let (above, name) = ancestor.split_at(separator);
+        if name.contains(&b'\\') || name == b"/." {
+            return whole;
+        }
+        ancestor = trim_separators(above);
+    }
+    ancestor
+}
+
+fn trim_separators(stored: &[u8]) -> &[u8] {
+    let end = stored
+        .iter()
+        .rposition(|byte| *byte != b'/')
+        .map_or(stored.len(), |last| last + 1);
+    &stored[..end]
+}
+
 /// 成员路径 → 规范化段序列。返回 `None` 表示该成员必须被拒绝。
-fn normalized_member_segments(raw_path: &str) -> Option<Vec<OsString>> {
+pub(crate) fn normalized_member_segments(raw_path: &str) -> Option<Vec<OsString>> {
     if member_path_escapes(raw_path) {
         return None;
     }
@@ -236,6 +276,45 @@ mod tests {
 
         assert_eq!(child_names(&tree, ""), vec!["docs"]);
         assert_eq!(child_names(&tree, "docs"), vec!["readme.md"]);
+    }
+
+    fn picked(tree: &ArchiveMemberTree, path: &str) -> Vec<String> {
+        let picked = tree.pick(Path::new(path)).unwrap();
+        picked
+            .stored
+            .into_iter()
+            .map(|stored| String::from_utf8(stored).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_picked_folder_is_named_once_as_the_archive_stores_it() {
+        let tree = ArchiveMemberTree::build([
+            member("./docs/", FileKind::Directory, 0),
+            member("./docs/a.txt", FileKind::File, 3),
+            member("./docs/deep/b.txt", FileKind::File, 4),
+            member("./docs/empty/", FileKind::Directory, 0),
+        ]);
+
+        assert_eq!(picked(&tree, "docs"), ["./docs"]);
+        assert_eq!(picked(&tree, "docs/deep"), ["./docs/deep"]);
+        assert_eq!(picked(&tree, "docs/a.txt"), ["./docs/a.txt"]);
+        assert_eq!(picked(&tree, "docs/empty"), ["./docs/empty"]);
+        let docs = tree.pick(Path::new("docs")).unwrap();
+        assert_eq!((docs.files, docs.bytes), (2, 7));
+        assert!(tree.pick(Path::new("missing")).is_none());
+    }
+
+    /// 解压工具不把 `\` 分的层当文件夹：给文件夹名什么也解不出来。
+    #[test]
+    fn folders_separated_by_backslashes_are_picked_file_by_file() {
+        let tree = ArchiveMemberTree::build([
+            member("docs\\a.txt", FileKind::File, 1),
+            member("docs\\deep/b.txt", FileKind::File, 1),
+        ]);
+
+        assert_eq!(picked(&tree, "docs"), ["docs\\a.txt", "docs\\deep/b.txt"]);
+        assert_eq!(picked(&tree, "docs/deep"), ["docs\\deep"]);
     }
 
     #[test]

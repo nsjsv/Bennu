@@ -232,7 +232,7 @@ impl TarStreamLayout {
     /// 已转送 `streamed` 字节时的进度；显示用的字节按比例折回源文件字节。
     fn progress(&self, streamed: u64, total_bytes: u64) -> ArchiveProgress {
         let streamed = streamed.min(self.total);
-        ArchiveProgress::Bytes {
+        ArchiveProgress {
             completed_bytes: (u128::from(total_bytes) * u128::from(streamed)
                 / u128::from(self.total.max(1))) as u64,
             total_bytes,
@@ -286,7 +286,7 @@ mod tests {
         let halfway = layout.progress(1536, 613);
         assert_eq!(
             halfway,
-            ArchiveProgress::Bytes {
+            ArchiveProgress {
                 completed_bytes: 613 * 1536 / TAR_RECORD,
                 total_bytes: 613,
                 completed_entries: 2,
@@ -295,7 +295,7 @@ mod tests {
         );
         assert_eq!(
             layout.finished(613),
-            ArchiveProgress::Bytes {
+            ArchiveProgress {
                 completed_bytes: 613,
                 total_bytes: 613,
                 completed_entries: 3,

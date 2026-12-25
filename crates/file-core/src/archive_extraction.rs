@@ -13,7 +13,8 @@ use self::seven_zip::{extract_archive_with_seven_zip, inspect_archive_with_seven
 use self::tar::extract_tar_archive;
 use crate::{ArchivePassword, ArchiveProgress, FileError, FileOperationControls};
 
-mod seven_zip;
+pub(crate) mod display_names;
+pub(crate) mod seven_zip;
 pub(crate) mod tar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

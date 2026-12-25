@@ -47,9 +47,10 @@ fn seven_zip_extract_output_switch_precedes_archive_operand() {
         .iter()
         .position(|argument| argument == &output_switch)
         .unwrap();
+    // 前面那个 `--` 是受限启动器的。
     let archive_separator_index = arguments
         .iter()
-        .position(|argument| argument == OsStr::new("--"))
+        .rposition(|argument| argument == OsStr::new("--"))
         .unwrap();
 
     assert!(output_index < archive_separator_index);

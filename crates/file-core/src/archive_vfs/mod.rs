@@ -19,6 +19,7 @@ pub(crate) use discovery::discover_archive_directory;
 pub use extract::{
     extract_archive_members_with_controls_and_progress, ArchiveMemberExtractionRequest,
 };
+pub(crate) use tree::normalized_member_segments;
 
 /// 智能解压判定：包里只有一个顶层项（一个文件夹装着全部，或者就一个文件）时返回它的
 /// 显示名；多个顶层条目、空包返回 `None`。只有一个文件时也直接放，和常见的解压工具一样：
@@ -59,7 +60,7 @@ pub async fn materialize_archive_member_for_open(
         path: path.to_path_buf(),
         message: "path is not inside an archive".to_owned(),
     })?;
-    extract::materialize_member_for_open(&resolved, password.as_ref(), cancellation).await
+    temp_store::materialize_member_for_open(&resolved, password.as_ref(), cancellation).await
 }
 
 /// 路径的归档身份。全系统的门控与分流都消费这一个枚举，
@@ -524,7 +525,7 @@ mod tests {
         )
         .await
         .expect("duplicate extraction must succeed");
-        let numbered = destination.join("photos/1 (2).txt");
+        let numbered = destination.join("photos 2/1.txt");
         assert_eq!(std::fs::read(&numbered).unwrap(), b"hello");
         assert_eq!(std::fs::read(&extracted).unwrap(), b"hello");
     }

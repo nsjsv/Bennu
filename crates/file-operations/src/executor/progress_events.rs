@@ -5,9 +5,7 @@ use std::time::Instant;
 use file_core::ArchiveProgress;
 
 use super::progress_due;
-use crate::{
-    CurrentFileProgress, FileOperationEvent, FileOperationEventSender, FileOperationProgressUpdate,
-};
+use crate::{FileOperationEvent, FileOperationEventSender, FileOperationProgressUpdate};
 
 /// 一项一项做的任务（放进回收站、恢复、永久删除、建链接、一个个跑的命令……）做完了几项。一项可能
 /// 只要几微秒：每项都发，10 万项就是 10 万条消息，界面一小批一小批地收、每批重建一次界面，卡住
@@ -63,35 +61,12 @@ pub(crate) async fn send_file_operation_progress(
         .await;
 }
 
-/// 度量由产出方选定：按条目算的发 `Transfer`（可带当前文件），按字节算的
-/// 发 `Bytes`。分母为 0 时进度模型自己不出比例，这里不必再分支。
+/// 分母为 0 时进度模型自己不出比例，这里不必再分支。
 fn archive_progress_update(progress: ArchiveProgress) -> FileOperationProgressUpdate {
-    match progress {
-        ArchiveProgress::Entries {
-            completed_entries,
-            total_entries,
-            bytes,
-            current_entry,
-        } => FileOperationProgressUpdate::Transfer {
-            completed_items: completed_entries,
-            total_items: total_entries,
-            bytes,
-            current_file: current_entry.map(|entry| CurrentFileProgress {
-                name: entry.name,
-                completed_bytes: entry.completed_bytes,
-                total_bytes: entry.total_bytes,
-            }),
-        },
-        ArchiveProgress::Bytes {
-            completed_bytes,
-            total_bytes,
-            completed_entries,
-            total_entries,
-        } => FileOperationProgressUpdate::Bytes {
-            completed_bytes,
-            total_bytes,
-            completed_items: completed_entries,
-            total_items: total_entries,
-        },
+    FileOperationProgressUpdate::Bytes {
+        completed_bytes: progress.completed_bytes,
+        total_bytes: progress.total_bytes,
+        completed_items: progress.completed_entries,
+        total_items: progress.total_entries,
     }
 }

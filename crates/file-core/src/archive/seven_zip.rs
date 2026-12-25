@@ -18,7 +18,7 @@ pub(super) async fn create_archive_with_seven_zip(
     let total_bytes = sources.total_bytes;
     let total_entries = sources.entries.len();
     let outcome = run_seven_zip_job(command, &mut controls, |sample| {
-        progress(ArchiveProgress::Bytes {
+        progress(ArchiveProgress {
             completed_bytes: total_bytes * u64::from(sample.percent) / 100,
             total_bytes,
             completed_entries: sample.completed_items.min(total_entries),

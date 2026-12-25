@@ -100,7 +100,7 @@ async fn tar_gz_extraction_reports_read_archive_bytes_and_entry_count() {
     assert_monotonic(&updates);
     assert_eq!(
         updates.last(),
-        Some(&ArchiveProgress::Bytes {
+        Some(&ArchiveProgress {
             completed_bytes: archive_bytes,
             total_bytes: archive_bytes,
             completed_entries: 1,

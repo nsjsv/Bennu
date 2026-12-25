@@ -1,19 +1,33 @@
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+//! 把包内成员（文件，或者整个文件夹）解到真实目录。
+//!
+//! 一个包只起一次解压工具，先解进目标目录里自己的隐藏目录，全部解完再逐项改名放出来：正式名一出现就是完整
+//! 的，解的时候不会跟着目标里已有的链接写到别处；失败、取消时用户的文件夹里什么也没多。
+
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::io;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
 
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio_util::sync::CancellationToken;
 
-use super::tree::{ArchiveMemberTree, WorklistMember};
-use crate::archive_extraction::archive_extraction_format_for_path;
-use crate::seven_zip_job::{locate_seven_zip, seven_zip_failure};
-use crate::tar_job::{collect_output, previewing_tar_command, tar_failure};
+use super::tree::{ArchiveMemberTree, PickedMember};
+use crate::archive_extraction::display_names::rename_to_display_names;
+use crate::archive_extraction::seven_zip::{
+    extracting_command, run_seven_zip_extraction, seven_zip_output_directory_switch,
+};
+use crate::archive_extraction::{archive_extraction_format_for_path, tar::feed_tar};
+use crate::archive_listing::list_archive_members_with_format;
+use crate::ops::move_to_available_name;
+use crate::seven_zip_job::locate_seven_zip;
+use crate::tar_job::extracting_tar_command;
 use crate::{
     ArchiveExtractionFormat, ArchivePassword, ArchiveProgress, FileError, FileOperationControls,
 };
+
+/// 一次命令行里成员名字的总长上限。内核的上限（连环境变量一般 2 MiB）留一半余地；选得再多就分几次解。
+const MEMBER_ARGUMENT_BYTES: usize = 1024 * 1024;
 
 /// 批量提取请求：把包内虚拟路径成员解压到真实目标目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,228 +54,249 @@ impl ArchiveMemberExtractionRequest {
     }
 }
 
-/// 批量提取包内成员到真实目录：文件夹成员递归展开保持结构；
-/// 目标重名的文件自动追加 ` (n)` 序号，绝不覆盖既有内容。
+/// 批量提取包内成员到真实目录：文件夹连同里面的（空文件夹、链接也在内）保持结构；
+/// 目标重名的按「名字 2」编号，绝不覆盖、也不并进已有的文件夹。
 pub async fn extract_archive_members_with_controls_and_progress(
     request: ArchiveMemberExtractionRequest,
     mut controls: FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress) + Send,
 ) -> Result<PathBuf, FileError> {
     controls.wait_until_running().await?;
-    let destination = request.destination.clone();
-    let groups = group_sources_by_archive(&request.sources)?;
-
-    for group in groups {
-        let archive_file = super::temp_store::materialize_innermost_archive(
-            &group.boundaries,
-            controls.cancellation_token(),
+    let destination = &request.destination;
+    let create_failed = |source| FileError::CreateDirectory {
+        path: destination.clone(),
+        source,
+    };
+    tokio::fs::create_dir_all(destination)
+        .await
+        .map_err(create_failed)?;
+    for group in group_sources_by_archive(&request.sources)? {
+        let staging = tempfile::Builder::new()
+            .prefix(".bennu-extract-")
+            .tempdir_in(destination)
+            .map_err(create_failed)?;
+        let extracted = extract_group(
+            &group,
+            staging.path(),
+            &request,
+            &mut controls,
+            &mut progress,
         )
-        .await?;
-        let tree = member_tree(&archive_file).await?;
-        for source in group.sources {
-            if controls.cancellation_token().is_cancelled() {
-                return Err(FileError::Cancelled);
-            }
-            let inner = source_relative_member(&group.boundaries, &source);
-            let worklist = member_worklist(&tree, &inner).ok_or_else(|| FileError::Archive {
-                path: group.boundaries[0].clone(),
-                message: format!("archive member not found: {}", inner.display()),
-            })?;
-            let total_entries = worklist.len();
-            let total_bytes = worklist.iter().map(|member| member.len).sum::<u64>();
-            let mut completed_bytes = 0;
-            // 落地锚点必须保留被拖成员自身这一层名字：文件夹成员 A 的
-            // 子孙要落成 目标/A/<子结构>，而不是把 A 剥掉、把子项散在
-            // 目标顶层（同时 A 自己只剩一个空目录，PRD 验收明确禁止）。
-            // 对文件成员而言锚点就是 目标/文件名，与既有拖文件行为一致。
-            let anchor = member_anchor(&destination, &inner);
-            for (completed_index, member) in worklist.into_iter().enumerate() {
-                let target = member_target(&anchor, &inner, &member.path);
-                let target = unique_destination(&target);
-                if let Some(parent) = target.parent() {
-                    tokio::fs::create_dir_all(parent).await.map_err(|source| {
-                        FileError::CreateDirectory {
-                            path: parent.to_path_buf(),
-                            source,
-                        }
-                    })?;
-                }
-                extract_member(
-                    &archive_file,
-                    &member.stored_path,
-                    &target,
-                    request.password.as_ref(),
-                )
-                .await?;
-                completed_bytes += member.len;
-                progress(ArchiveProgress::Entries {
-                    completed_entries: completed_index + 1,
-                    total_entries,
-                    bytes: Some((completed_bytes, total_bytes)),
-                    current_entry: None,
-                });
-            }
-        }
-    }
-    Ok(destination)
-}
-
-/// 把单个包内成员物化为可直接打开的临时文件，返回真实文件路径。
-/// 加密包未提供密码时返回 `ArchivePasswordRequired`。
-pub(crate) async fn materialize_member_for_open(
-    resolved: &ResolvedArchivePathRef,
-    password: Option<&ArchivePassword>,
-    cancellation: CancellationToken,
-) -> Result<PathBuf, FileError> {
-    let archive_file =
-        super::temp_store::materialize_innermost_archive(&resolved.boundaries, cancellation)
-            .await?;
-    let destination = super::temp_store::opened_member_path(&resolved.boundaries, &resolved.inner);
-    if tokio::fs::try_exists(&destination).await.unwrap_or(false) {
-        return Ok(destination);
-    }
-    if let Some(parent) = destination.parent() {
-        tokio::fs::create_dir_all(parent)
+        .await;
+        let staging_path = staging.path().to_path_buf();
+        let cleared = tokio::task::spawn_blocking(move || staging.close())
             .await
-            .map_err(|source| FileError::CreateDirectory {
-                path: parent.to_path_buf(),
+            .expect("删临时目录不会崩")
+            .map_err(|source| FileError::Delete {
+                path: staging_path,
                 source,
-            })?;
+            });
+        extracted.and(cleared)?;
     }
-    extract_file_member(&archive_file, &resolved.inner, &destination, password).await?;
-    Ok(destination)
+    Ok(request.destination)
 }
 
-type ResolvedArchivePathRef = super::ResolvedArchivePath;
-
-/// 按显示用的包内路径解出一个文件成员：先列目录找到它在包里原样存的名字
-/// （中文 Windows 打的 zip 里是 GBK 字节），再按那个名字解。
-pub(crate) async fn extract_file_member(
-    archive: &Path,
-    inner: &Path,
-    destination: &Path,
-    password: Option<&ArchivePassword>,
+async fn extract_group(
+    group: &SourceArchiveGroup,
+    staging: &Path,
+    request: &ArchiveMemberExtractionRequest,
+    controls: &mut FileOperationControls,
+    progress: &mut (impl FnMut(ArchiveProgress) + Send),
 ) -> Result<(), FileError> {
-    let member = member_tree(archive)
-        .await?
-        .file_member(inner)
-        .ok_or_else(|| FileError::Archive {
-            path: archive.to_path_buf(),
-            message: format!("archive member not found: {}", inner.display()),
-        })?;
-    extract_member(archive, &member.stored_path, destination, password).await
-}
-
-/// 成员解到 stdout、写进目标文件：zip/7z/rar 用 `7z e -so`，tar 一类用 `tar -x -O`。
-/// 两边都按字面匹配名字，不当通配符。
-async fn extract_member(
-    archive: &Path,
-    stored_member: &[u8],
-    destination: &Path,
-    password: Option<&ArchivePassword>,
-) -> Result<(), FileError> {
-    let format = archive_extraction_format_for_path(archive).ok_or(FileError::Unsupported(
+    let archive = super::temp_store::materialize_innermost_archive(
+        &group.boundaries,
+        controls.cancellation_token(),
+    )
+    .await?;
+    let format = archive_extraction_format_for_path(&archive).ok_or(FileError::Unsupported(
         "archive format is not supported for member extraction",
     ))?;
-    let member = OsStr::from_bytes(stored_member);
-    let command = match format {
-        ArchiveExtractionFormat::Tar => {
-            let mut command = previewing_tar_command(archive);
-            command
-                .arg("-x")
-                .arg("-O")
-                .arg("--no-wildcards")
-                .arg("--occurrence=1")
-                .arg("-f")
-                .arg(archive)
-                .arg("--")
-                .arg(member);
-            command
+    let members = list_archive_members_with_format(&archive, format).await?;
+    let tree = ArchiveMemberTree::build(members.iter().cloned());
+    let picked = picked_members(&tree, group)?;
+
+    let total_files = picked.iter().map(|member| member.files).sum();
+    let total_bytes = picked.iter().map(|member| member.bytes).sum();
+    let runs = argument_batches(&picked);
+    let mut progress_length = total_bytes;
+    let mut files_before = 0;
+    for (index, stored) in runs.iter().enumerate() {
+        let mut files_in_run = 0;
+        // 分几次解时，每次占一样长的一段进度。
+        let mut report = |run: ArchiveProgress| {
+            files_in_run = run.completed_entries;
+            progress_length = runs.len() as u64 * run.total_bytes;
+            progress(ArchiveProgress {
+                completed_bytes: index as u64 * run.total_bytes + run.completed_bytes,
+                total_bytes: progress_length,
+                completed_entries: (files_before + files_in_run).min(total_files),
+                total_entries: Some(total_files),
+            });
+        };
+        match format {
+            ArchiveExtractionFormat::Tar => {
+                feed_tar(
+                    &archive,
+                    extracting_tar_command(staging),
+                    stored,
+                    controls,
+                    &mut report,
+                )
+                .await?;
+            }
+            ArchiveExtractionFormat::Zip
+            | ArchiveExtractionFormat::SevenZip
+            | ArchiveExtractionFormat::Rar => {
+                let password = request.password.as_ref();
+                run_seven_zip_extraction(
+                    seven_zip_command(&archive, stored, staging, password)?,
+                    &archive,
+                    password,
+                    controls,
+                    |sample| {
+                        report(ArchiveProgress {
+                            completed_bytes: total_bytes * u64::from(sample.percent) / 100,
+                            total_bytes,
+                            completed_entries: sample.completed_items,
+                            total_entries: None,
+                        });
+                    },
+                )
+                .await?;
+            }
         }
-        ArchiveExtractionFormat::Zip
-        | ArchiveExtractionFormat::SevenZip
-        | ArchiveExtractionFormat::Rar => {
-            let mut command = tool_confinement::command(
-                locate_seven_zip()?,
-                &crate::archive_listing::preview_tool_access(archive),
-            );
-            // 没有密码时给空的 `-p`：7z 不会停下来问（stdin 已关），直接报需要密码。
-            command
-                .arg("e")
-                .arg("-so")
-                .arg("-bd")
-                .arg("-bsp0")
-                .arg("-y")
-                .arg(match password {
-                    Some(password) => format!("-p{}", password.as_str()),
-                    None => "-p".to_owned(),
-                })
-                .arg("-spd")
-                .arg("--")
-                .arg(archive)
-                .arg(member)
-                .stdin(Stdio::null())
-                .kill_on_drop(true);
-            command
-        }
-    };
-    match run_member_to_file(command, destination).await {
-        Ok(()) => Ok(()),
-        Err(MemberFailure::Io(source)) => Err(FileError::Archive {
-            path: archive.to_path_buf(),
-            message: source.to_string(),
-        }),
-        Err(MemberFailure::Exited { status, stderr }) => Err(match format {
-            ArchiveExtractionFormat::Tar => tar_failure(archive, status, &stderr),
-            _ => seven_zip_failure(archive, password.is_some(), status, &[], &stderr),
-        }),
+        files_before += files_in_run;
     }
+    // 小包 7z 一次进度也不报就做完了。
+    progress(ArchiveProgress {
+        completed_bytes: progress_length,
+        total_bytes: progress_length,
+        completed_entries: total_files,
+        total_entries: Some(total_files),
+    });
+
+    let staging = staging.to_path_buf();
+    let destination = request.destination.clone();
+    tokio::task::spawn_blocking(move || {
+        rename_to_display_names(&staging, &members)?;
+        picked
+            .iter()
+            .try_for_each(|member| place(&staging.join(&member.path), &destination, &archive))
+    })
+    .await
+    .expect("放出来的步骤都返回错误，不会崩")
 }
 
-enum MemberFailure {
-    Io(std::io::Error),
-    Exited { status: ExitStatus, stderr: Vec<u8> },
+fn picked_members(
+    tree: &ArchiveMemberTree,
+    group: &SourceArchiveGroup,
+) -> Result<Vec<PickedMember>, FileError> {
+    let mut chosen = Vec::new();
+    for source in &group.sources {
+        let inner = source_relative_member(&group.boundaries, source);
+        // 选的是压缩包自己：里面的每一项直接放进目标，不多套一层。
+        if inner.as_os_str().is_empty() {
+            chosen.extend(tree.root_names().map(PathBuf::from));
+        } else {
+            chosen.push(inner);
+        }
+    }
+    let unique = chosen.iter().cloned().collect::<HashSet<_>>();
+    let mut taken = HashSet::new();
+    chosen
+        .into_iter()
+        // 装在别的选中项里的，跟着它一起出来。
+        .filter(|inner| {
+            !inner
+                .ancestors()
+                .skip(1)
+                .any(|above| unique.contains(above))
+        })
+        .filter(|inner| taken.insert(inner.clone()))
+        .map(|inner| {
+            tree.pick(&inner).ok_or_else(|| FileError::Archive {
+                path: group.boundaries[0].clone(),
+                message: format!("archive member not found: {}", inner.display()),
+            })
+        })
+        .collect()
 }
 
-/// 子进程 stdout 拷进目标文件。stderr 与拷贝并发读尽：子进程往 stderr 写诊断的同时 stdout
-/// 一直在流式输出，等 stdout 读完再收 stderr 会因管道写端阻塞互相卡死。
-async fn run_member_to_file(mut command: Command, destination: &Path) -> Result<(), MemberFailure> {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(MemberFailure::Io)?;
-    let mut stdout = child.stdout.take().expect("member stdout is piped");
-    let stderr = collect_output(child.stderr.take().expect("member stderr is piped"));
-    let mut output = match tokio::fs::File::create(destination).await {
-        Ok(output) => output,
-        Err(source) => {
-            let _ = child.kill().await;
-            return Err(MemberFailure::Io(source));
+fn argument_batches(picked: &[PickedMember]) -> Vec<Vec<OsString>> {
+    let mut batches: Vec<Vec<OsString>> = Vec::new();
+    let mut room = 0;
+    for stored in picked.iter().flat_map(|member| &member.stored) {
+        // 结尾的 0 和指向它的指针也算在里面。
+        let size = stored.len() + 1 + size_of::<usize>();
+        if size > room {
+            batches.push(Vec::new());
+            room = MEMBER_ARGUMENT_BYTES;
         }
-    };
-    let copied = tokio::io::copy(&mut stdout, &mut output).await;
-    if copied.is_err() {
-        // 拷贝中断（目标盘写满等）时子进程会因 stdout 管道塞满而永不退出，stderr 也就永不
-        // 结束：必须先杀掉它。
-        let _ = child.start_kill();
+        room = room.saturating_sub(size);
+        let batch = batches.last_mut().expect("刚建了一批");
+        batch.push(OsString::from_vec(stored.clone()));
     }
-    output.flush().await.ok();
-    let stderr = stderr.await.unwrap_or_default();
-    let outcome = match copied {
-        Err(source) => Err(MemberFailure::Io(source)),
-        Ok(_) => match child.wait().await {
-            Err(source) => Err(MemberFailure::Io(source)),
-            Ok(status) if !status.success() => Err(MemberFailure::Exited { status, stderr }),
-            Ok(_) => Ok(()),
-        },
-    };
-    if outcome.is_err() {
-        // 目标文件是本次新建的半成品（密码错误时通常为空）：留着会让重试触发
-        // unique_destination 的 ` (2)` 改名，打开用的临时文件还会被当成已解好的缓存。
-        let _ = tokio::fs::remove_file(destination).await;
+    batches
+}
+
+fn seven_zip_command(
+    archive: &Path,
+    stored: &[OsString],
+    staging: &Path,
+    password: Option<&ArchivePassword>,
+) -> Result<Command, FileError> {
+    let mut command = extracting_command(&locate_seven_zip()?, archive, staging);
+    // -spd：名字按字面匹配，不当通配符。没有密码时给空的 `-p`：7z 不会停下来问，直接报需要密码。
+    command
+        .arg("x")
+        .arg("-y")
+        .arg("-bsp1")
+        .arg("-bso0")
+        .arg("-spd")
+        .arg(match password {
+            Some(password) => format!("-p{}", password.as_str()),
+            None => "-p".to_owned(),
+        })
+        .arg(seven_zip_output_directory_switch(staging))
+        .arg("--")
+        .arg(archive)
+        .args(stored);
+    Ok(command)
+}
+
+/// 解好的一项放进目标目录。
+fn place(staged: &Path, destination: &Path, archive: &Path) -> Result<(), FileError> {
+    let metadata = staged
+        .symlink_metadata()
+        .map_err(|source| match source.kind() {
+            // 名字不安全的成员解压工具跳过不解，也不算失败。
+            io::ErrorKind::NotFound => FileError::Archive {
+                path: archive.to_path_buf(),
+                message: format!("{} was not extracted", staged.display()),
+            },
+            _ => FileError::Metadata {
+                path: staged.to_path_buf(),
+                source,
+            },
+        })?;
+    let name = staged.file_name().expect("选中的成员都有名字");
+    let mode = metadata.permissions().mode();
+    // 挪一个只读的文件夹要改它的「..」，先给自己写权限，放好再还原。
+    if metadata.is_dir() && mode & 0o200 == 0 {
+        set_mode(staged, mode | 0o200)?;
+        let placed = move_to_available_name(staged, destination, name)?;
+        return set_mode(&placed, mode);
     }
-    outcome
+    move_to_available_name(staged, destination, name).map(drop)
+}
+
+fn set_mode(directory: &Path, mode: u32) -> Result<(), FileError> {
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode)).map_err(|source| {
+        FileError::Metadata {
+            path: directory.to_path_buf(),
+            source,
+        }
+    })
 }
 
 struct SourceArchiveGroup {
@@ -300,182 +335,28 @@ fn source_relative_member(boundaries: &[PathBuf], source: &Path) -> PathBuf {
         .to_path_buf()
 }
 
-async fn member_tree(archive_file: &Path) -> Result<ArchiveMemberTree, FileError> {
-    let format = archive_extraction_format_for_path(archive_file).ok_or(FileError::Unsupported(
-        "archive format is not supported for member extraction",
-    ))?;
-    let members =
-        crate::archive_listing::list_archive_members_with_format(archive_file, format).await?;
-    Ok(ArchiveMemberTree::build(members))
-}
-
-/// 成员的工作清单：文件成员是它自身，文件夹成员是子树内全部文件。
-fn member_worklist(tree: &ArchiveMemberTree, inner_member: &Path) -> Option<Vec<WorklistMember>> {
-    tree.worklist_under(inner_member)
-}
-
-/// 成员提取的落地锚点：目标目录下保留被拖成员自身这一层名字。
-/// 拖/粘贴文件夹成员 A 时子孙要落成 目标/A/<子结构>，而不是把 A
-/// 剥掉、子项散在目标顶层；整包提取（source 即归档本身，成员路径
-/// 为空）的既有语义是把包内容直接解到目标目录，多套一层会破坏
-/// 粘贴 zip 的行为，因此空成员锚回 destination。
-fn member_anchor(destination: &Path, inner_member: &Path) -> PathBuf {
-    match inner_member.file_name() {
-        Some(name) => destination.join(name),
-        None => destination.to_path_buf(),
-    }
-}
-
-/// 工作清单条目的落地目标：子孙条目锚在 目标/<成员名>/ 下（保留
-/// 文件夹成员自身这层）；根条目 / 文件成员本身直接落锚点。
-fn member_target(anchor: &Path, inner_member: &Path, member_path: &Path) -> PathBuf {
-    let relative = member_path
-        .strip_prefix(inner_member)
-        .ok()
-        .filter(|relative| !relative.as_os_str().is_empty())
-        .map(Path::to_path_buf);
-    match relative {
-        Some(relative) => anchor.join(relative),
-        None => anchor.to_path_buf(),
-    }
-}
-
-/// 目标重名自动追加 ` (n)`：包内成员落地绝不覆盖既有内容。
-fn unique_destination(target: &Path) -> PathBuf {
-    if !target.exists() {
-        return target.to_path_buf();
-    }
-    let parent = target.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let file_name = target
-        .file_name()
-        .map(std::ffi::OsStr::to_os_string)
-        .unwrap_or_else(|| std::ffi::OsString::from("member"));
-    let stem = Path::new(&file_name)
-        .file_stem()
-        .map(std::ffi::OsStr::to_os_string)
-        .unwrap_or_else(|| file_name.clone());
-    let extension = Path::new(&file_name)
-        .extension()
-        .map(std::ffi::OsStr::to_os_string);
-
-    for counter in 2.. {
-        let mut candidate = std::ffi::OsString::from(&stem);
-        candidate.push(format!(" ({counter})"));
-        if let Some(extension) = &extension {
-            candidate.push(".");
-            candidate.push(extension);
-        }
-        let candidate = parent.join(candidate);
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    unreachable!("counter loop always returns on a free name")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive_listing::ArchiveListingEntry;
-    use crate::archive_vfs::tree::ArchiveMemberTree;
-    use crate::FileKind;
 
-    fn member(path: &str, kind: FileKind, len: u64) -> ArchiveListingEntry {
-        ArchiveListingEntry {
-            path: path.to_owned(),
-            stored_path: path.as_bytes().to_vec(),
-            kind,
-            len,
-            modified: None,
+    #[test]
+    fn more_names_than_one_command_line_holds_are_split() {
+        let name = |index: usize| format!("{index:0>1000}").into_bytes();
+        let picked = [PickedMember {
+            path: PathBuf::from("folder"),
+            stored: (0..3000).map(name).collect(),
+            files: 3000,
+            bytes: 0,
+        }];
+
+        let batches = argument_batches(&picked);
+
+        assert_eq!(batches.len(), 3);
+        assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), 3000);
+        for batch in batches {
+            let bytes = batch.iter().map(|name| name.len()).sum::<usize>();
+            assert!(bytes <= MEMBER_ARGUMENT_BYTES);
         }
-    }
-
-    /// 把工作清单映射为落地目标的测试辅助：直接复用生产纯函数。
-    fn worklist_targets(
-        tree: &ArchiveMemberTree,
-        destination: &Path,
-        inner: &Path,
-    ) -> Vec<PathBuf> {
-        let anchor = member_anchor(destination, inner);
-        member_worklist(tree, inner)
-            .unwrap()
-            .iter()
-            .map(|member| member_target(&anchor, inner, &member.path))
-            .collect()
-    }
-
-    /// PRD 验收：拖/粘贴顶层文件夹成员必须保留该文件夹自身作为根，
-    /// 得到 目标/A/<子结构>，而不是把 A 剥掉、子项散在目标顶层。
-    #[test]
-    fn top_level_folder_member_keeps_itself_as_root() {
-        let tree = ArchiveMemberTree::build([
-            member("A/", FileKind::Directory, 0),
-            member("A/2026-09/x.jpg", FileKind::File, 3),
-            member("A/readme.txt", FileKind::File, 1),
-        ]);
-        let inner = Path::new("A");
-
-        let targets = worklist_targets(&tree, Path::new("/dest"), inner);
-
-        // worklist 按 BTreeMap 字典序遍历，比对前先排序消除顺序敏感。
-        let mut actual = targets.clone();
-        actual.sort();
-        assert_eq!(
-            actual,
-            vec![
-                PathBuf::from("/dest/A/2026-09/x.jpg"),
-                PathBuf::from("/dest/A/readme.txt"),
-            ]
-        );
-        // 目标顶层不允许出现 A 的子项散落（只有 A 自身这一层）。
-        assert!(targets
-            .iter()
-            .all(|target| target.starts_with("/dest/A")
-                && target.parent() != Some(Path::new("/dest"))));
-    }
-
-    /// PRD 验收：拖嵌套子文件夹 A/B 得到 目标/B/…，
-    /// 锚点取成员自身文件名 B，而不是整条内部路径 A/B。
-    #[test]
-    fn nested_folder_member_anchors_at_its_own_name() {
-        let tree = ArchiveMemberTree::build([
-            member("A/B/", FileKind::Directory, 0),
-            member("A/B/y.jpg", FileKind::File, 5),
-            member("A/B/sub/w.txt", FileKind::File, 2),
-        ]);
-        let inner = Path::new("A/B");
-
-        let targets = worklist_targets(&tree, Path::new("/dest"), inner);
-
-        let mut actual = targets;
-        actual.sort();
-        assert_eq!(
-            actual,
-            vec![
-                PathBuf::from("/dest/B/sub/w.txt"),
-                PathBuf::from("/dest/B/y.jpg"),
-            ]
-        );
-    }
-
-    /// PRD 验收：拖文件成员行为不变，仍直接落为 目标/文件名。
-    #[test]
-    fn file_member_lands_directly_under_its_name() {
-        let tree = ArchiveMemberTree::build([member("a.txt", FileKind::File, 4)]);
-        let inner = Path::new("a.txt");
-
-        let targets = worklist_targets(&tree, Path::new("/dest"), inner);
-
-        assert_eq!(targets, vec![PathBuf::from("/dest/a.txt")]);
-    }
-
-    /// 整包提取（source 即归档本身，成员路径为空）沿用既有语义：
-    /// 包内容直接解到目标目录，不额外套一层归档文件名的目录。
-    #[test]
-    fn whole_archive_extraction_anchors_at_destination_itself() {
-        assert_eq!(
-            member_anchor(Path::new("/dest"), Path::new("")),
-            PathBuf::from("/dest")
-        );
+        assert!(argument_batches(&[]).is_empty());
     }
 }

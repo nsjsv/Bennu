@@ -9,6 +9,7 @@ use crate::archive_listing::{list_seven_zip_entries, preview_tool_access};
 use crate::seven_zip_job::{
     locate_seven_zip, run_seven_zip_job, seven_zip_failure, SevenZipJobFailure,
 };
+use crate::tar_job::checking_tar_command;
 use crate::{
     archive_extraction_format_for_path, ArchiveExtractionFormat, ArchivePassword, ArchiveProgress,
     FileError, FileOperationControls,
@@ -33,7 +34,14 @@ pub async fn check_archive_with_controls_and_progress(
     match format {
         ArchiveExtractionFormat::Tar => {
             reject_tar_password(&request.archive, request.password.as_ref())?;
-            feed_tar(&request.archive, vec!["-t".into()], controls, progress).await
+            feed_tar(
+                &request.archive,
+                checking_tar_command(),
+                &[],
+                &mut controls,
+                progress,
+            )
+            .await
         }
         ArchiveExtractionFormat::Zip
         | ArchiveExtractionFormat::SevenZip
@@ -67,7 +75,7 @@ async fn check_with_seven_zip(
     }
     command.arg("--").arg(&request.archive).kill_on_drop(true);
     let outcome = run_seven_zip_job(command, &mut controls, |sample| {
-        progress(ArchiveProgress::Bytes {
+        progress(ArchiveProgress {
             completed_bytes: total_bytes * u64::from(sample.percent) / 100,
             total_bytes,
             completed_entries: sample.completed_items.min(total_entries),
@@ -77,7 +85,7 @@ async fn check_with_seven_zip(
     .await;
     match outcome {
         Ok(()) => {
-            progress(ArchiveProgress::Bytes {
+            progress(ArchiveProgress {
                 completed_bytes: total_bytes,
                 total_bytes,
                 completed_entries: total_entries,

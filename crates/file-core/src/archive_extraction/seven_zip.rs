@@ -8,14 +8,15 @@ use std::path::Path;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
+use super::display_names::rename_to_display_names;
 use super::{extraction_target, ArchiveExtractionRequest, ExtractionTarget};
-use crate::archive_listing::{list_seven_zip_entries, SevenZipListedEntry};
+use crate::archive_listing::{
+    list_seven_zip_entries, listing_entries, preview_tool_access, SevenZipListedEntry,
+};
 use crate::seven_zip_job::{
-    locate_seven_zip, run_seven_zip_job, seven_zip_failure, SevenZipJobFailure,
+    locate_seven_zip, run_seven_zip_job, seven_zip_failure, SevenZipJobFailure, SevenZipProgress,
 };
 use crate::{ArchivePassword, ArchiveProgress, FileError, FileOperationControls};
-
-mod display_names;
 
 /// 入队前的密码检查。头部加密的包列目录时就会因为没密码或密码错而失败；
 /// 只加密内容的包列得出来，再只试解代价最小的一个加密文件——错密码十几
@@ -87,11 +88,13 @@ pub(super) async fn extract_archive_with_seven_zip(
         .sum::<u64>();
     let members = entries.iter().map(|entry| entry.member.clone()).collect();
     let target = extraction_target(request, async { Some(members) }).await?;
-    let outcome = run_seven_zip_job(
+    run_seven_zip_extraction(
         seven_zip_extract_command(&program, request, &target),
+        &request.archive,
+        request.password.as_ref(),
         &mut controls,
         |sample| {
-            progress(ArchiveProgress::Bytes {
+            progress(ArchiveProgress {
                 completed_bytes: total_bytes * u64::from(sample.percent) / 100,
                 total_bytes,
                 completed_entries: sample.completed_items.min(total_entries),
@@ -99,29 +102,31 @@ pub(super) async fn extract_archive_with_seven_zip(
             });
         },
     )
-    .await;
-    match outcome {
-        Ok(()) => {}
-        Err(SevenZipJobFailure::Interrupted(error)) => return Err(error),
-        Err(SevenZipJobFailure::Spawn(source)) => {
-            return Err(FileError::Archive {
-                path: request.archive.clone(),
-                message: format!("could not run 7z: {source}"),
-            })
-        }
-        Err(SevenZipJobFailure::Exited { status, stderr }) => {
-            return Err(seven_zip_failure(
-                &request.archive,
-                request.password.is_some(),
-                status,
-                &[],
-                &stderr,
-            ))
-        }
-    }
-    // 7z 把不是 UTF-8 的名字原样写到磁盘上，解完改成显示用的名字。
-    display_names::rename_to_display_names(target.directory(), &entries)?;
+    .await?;
+    let members = listing_entries(entries.into_iter().map(|entry| entry.member).collect());
+    rename_to_display_names(target.directory(), &members)?;
     Ok(target)
+}
+
+pub(crate) async fn run_seven_zip_extraction(
+    command: Command,
+    archive: &Path,
+    password: Option<&ArchivePassword>,
+    controls: &mut FileOperationControls,
+    on_progress: impl FnMut(SevenZipProgress),
+) -> Result<(), FileError> {
+    run_seven_zip_job(command, controls, on_progress)
+        .await
+        .map_err(|failure| match failure {
+            SevenZipJobFailure::Interrupted(error) => error,
+            SevenZipJobFailure::Spawn(source) => FileError::Archive {
+                path: archive.to_path_buf(),
+                message: format!("could not run 7z: {source}"),
+            },
+            SevenZipJobFailure::Exited { status, stderr } => {
+                seven_zip_failure(archive, password.is_some(), status, &[], &stderr)
+            }
+        })
 }
 
 /// 试解代价最小的加密文件。solid block 里的文件只能从块头按顺序解，
@@ -152,7 +157,7 @@ pub(super) fn seven_zip_extract_command(
     request: &ArchiveExtractionRequest,
     target: &ExtractionTarget,
 ) -> Command {
-    let mut command = tool_confinement::file_operation_command(program);
+    let mut command = extracting_command(program, &request.archive, target.directory());
     command.arg("x").arg("-y").arg("-bsp1").arg("-bso0");
     if let ExtractionTarget::BesideArchive { .. } = target {
         // 解进已有的文件夹时，遇到同名文件给解出来的那个改名（`a_1.jpg`），原有的不动。
@@ -169,7 +174,12 @@ pub(super) fn seven_zip_extract_command(
     command
 }
 
-pub(super) fn seven_zip_output_directory_switch(destination: &Path) -> OsString {
+/// 只读得到这个包、只写得进 `into`：包是别人给的，解压程序有漏洞也写不到别处。
+pub(crate) fn extracting_command(program: &Path, archive: &Path, into: &Path) -> Command {
+    tool_confinement::command(program, &preview_tool_access(archive).and_writing(into))
+}
+
+pub(crate) fn seven_zip_output_directory_switch(destination: &Path) -> OsString {
     let mut output_switch = OsString::from("-o");
     output_switch.push(destination.as_os_str());
     output_switch

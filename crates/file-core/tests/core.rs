@@ -44,6 +44,8 @@ fn names(entries: &[DirectoryEntry]) -> Vec<String> {
 mod archive;
 #[path = "core/archive_formats.rs"]
 mod archive_formats;
+#[path = "core/archive_members.rs"]
+mod archive_members;
 #[path = "core/archive_tar.rs"]
 mod archive_tar;
 #[path = "core/ops.rs"]

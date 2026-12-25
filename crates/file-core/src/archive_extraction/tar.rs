@@ -7,15 +7,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::process::Command;
 
 use super::{extraction_target, reject_tar_password, ArchiveExtractionRequest, ExtractionTarget};
 use crate::archive_listing::list_tar_members;
-use crate::tar_job::{collect_output, pump_with_controls, tar_command, tar_failure, PumpFailure};
+use crate::tar_job::{
+    collect_output, extracting_tar_command, pump_with_controls, tar_failure, PumpFailure,
+};
 use crate::{ArchiveProgress, FileError, FileOperationControls};
 
 pub(super) async fn extract_tar_archive(
     request: &ArchiveExtractionRequest,
-    controls: FileOperationControls,
+    mut controls: FileOperationControls,
     progress: impl FnMut(ArchiveProgress),
 ) -> Result<ExtractionTarget, FileError> {
     reject_tar_password(&request.archive, request.password.as_ref())?;
@@ -24,24 +27,23 @@ pub(super) async fn extract_tar_archive(
     })
     .await?;
 
-    let mut arguments: Vec<OsString> = vec!["-x".into(), "--no-same-owner".into()];
+    let mut command = extracting_tar_command(target.directory());
     if let ExtractionTarget::BesideArchive { .. } = target {
         // 解进已有的文件夹时遇到已有文件就报错停下，不覆盖。新建的空文件夹里不加：
         // 追加过的 tar 里同一路径可以出现多次，后面的本来就该替换前面的。
-        arguments.push("--keep-old-files".into());
+        command.arg("--keep-old-files");
     }
-    arguments.push("-C".into());
-    arguments.push(target.directory().as_os_str().to_os_string());
-    feed_tar(&request.archive, arguments, controls, progress).await?;
+    feed_tar(&request.archive, command, &[], &mut controls, progress).await?;
     Ok(target)
 }
 
-/// 本进程读包文件、送进 `tar <arguments> -v -f -`，按送进去的包字节报进度，按 tar 打出的名字数条目。
-/// 解压（`-x`）和检查（`-t`：只把整个流读完，解压程序沿路核对校验和）共用。
+/// 本进程读包文件、送进 `tar … -v -f -`，按送进去的包字节报进度，按 tar 打出的名字数条目。解压（`-x`，
+/// `members` 空着就是整包）和检查（`-t`：只把整个流读完，解压程序沿路核对校验和）共用。
 pub(crate) async fn feed_tar(
     archive_path: &Path,
-    arguments: Vec<OsString>,
-    mut controls: FileOperationControls,
+    mut command: Command,
+    members: &[OsString],
+    controls: &mut FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress),
 ) -> Result<(), FileError> {
     let archive_error = |source: std::io::Error| FileError::Archive {
@@ -57,11 +59,12 @@ pub(crate) async fn feed_tar(
         .await
         .map_err(archive_error)?;
 
-    let mut command = tar_command();
-    command.args(arguments).arg("-v").args(decompress);
+    command.arg("-v").args(decompress);
     let mut child = command
         .arg("-f")
         .arg("-")
+        .arg("--")
+        .args(members)
         .stdin(std::process::Stdio::piped())
         .spawn()
         .map_err(|source| FileError::Archive {
@@ -76,7 +79,7 @@ pub(crate) async fn feed_tar(
         Arc::clone(&completed_files),
     );
     let report = |progress: &mut dyn FnMut(ArchiveProgress), completed_bytes: u64| {
-        progress(ArchiveProgress::Bytes {
+        progress(ArchiveProgress {
             completed_bytes,
             total_bytes,
             completed_entries: completed_files.load(Ordering::Relaxed),
@@ -85,7 +88,7 @@ pub(crate) async fn feed_tar(
     };
 
     report(&mut progress, 0);
-    let pumped = pump_with_controls(&mut archive, &mut stdin, &mut controls, |bytes| {
+    let pumped = pump_with_controls(&mut archive, &mut stdin, controls, |bytes| {
         report(&mut progress, bytes.min(total_bytes))
     })
     .await;

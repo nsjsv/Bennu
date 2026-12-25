@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::rename_noreplace::{rename_noreplace, NoReplaceRenameError};
-use crate::entry_naming::validate_entry_name;
+use crate::entry_naming::{entry_name_candidates, validate_entry_name, EntryNameKind};
 use crate::FileError;
 
 /// 临时名撞名的重试次数。64 位随机名连续撞上只可能是目录被刻意构造，
@@ -106,6 +106,38 @@ impl EntryTreeFilesystem for SystemEntryFilesystem {
     fn is_directory(&mut self, path: &Path) -> io::Result<bool> {
         Ok(std::fs::metadata(path)?.is_dir())
     }
+}
+
+/// 把 `from` 挪进同一个文件系统里的 `directory`，叫 `name`；被占用时按「名字 2」顺延，不覆盖任何东西。
+pub(crate) fn move_to_available_name(
+    from: &Path,
+    directory: &Path,
+    name: &OsStr,
+) -> Result<PathBuf, FileError> {
+    let kind = std::fs::symlink_metadata(from)
+        .map(|metadata| EntryNameKind::of_metadata(&metadata))
+        .map_err(|source| FileError::Metadata {
+            path: from.to_path_buf(),
+            source,
+        })?;
+    for candidate in entry_name_candidates(name, kind) {
+        let to = directory.join(candidate);
+        match move_without_replacing(&mut SystemEntryFilesystem, from, &to) {
+            Ok(()) => return Ok(to),
+            Err(NoReplaceRenameError::TargetExists) => {}
+            Err(error) => {
+                return Err(FileError::Rename {
+                    from: from.to_path_buf(),
+                    to,
+                    source: error.into_io_error(),
+                })
+            }
+        }
+    }
+    Err(FileError::EntryNameCandidatesExhausted {
+        directory: directory.to_path_buf(),
+        base: name.to_os_string(),
+    })
 }
 
 /// 在同一目录内把条目改名为 `new_name`，绝不覆盖已有条目。

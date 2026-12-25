@@ -75,15 +75,12 @@ pub(super) fn smart(archive: &Path) -> ArchiveExtractionRequest {
 
 /// (已处理字节, 总字节, 已完成条目, 条目总数)。外部命令都按字节报进度。
 pub(super) fn byte_counts(progress: &ArchiveProgress) -> (u64, u64, usize, Option<usize>) {
-    let ArchiveProgress::Bytes {
+    let ArchiveProgress {
         completed_bytes,
         total_bytes,
         completed_entries,
         total_entries,
-    } = progress
-    else {
-        panic!("expected byte progress, got {progress:?}");
-    };
+    } = progress;
     (
         *completed_bytes,
         *total_bytes,
@@ -238,7 +235,7 @@ async fn gbk_named_zip_shows_extracts_and_opens_chinese_names() {
 
 /// 不压缩的 zip：本地文件头 + 数据，再中央目录和结尾记录。通用标志位不带 0x800，
 /// 名字按原样字节写——中文 Windows 自带的压缩就是这样存的。
-fn gbk_zip_bytes(files: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn gbk_zip_bytes(files: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
     let mut archive = Vec::new();
     let mut central = Vec::new();
     for (name, contents) in files {

@@ -44,6 +44,8 @@ mod tag_editor;
 mod task_indicator;
 mod terminal;
 mod terminal_grid;
+#[cfg(test)]
+mod test_window;
 mod thumbnails;
 mod toolbar;
 mod toolbar_editing;

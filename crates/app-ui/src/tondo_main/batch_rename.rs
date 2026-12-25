@@ -45,7 +45,7 @@ const CHARACTER_CLASSES: [BatchRenameRemoveClass; 7] = [
 ];
 
 pub(super) fn batch_rename(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {
-    let mut body = vec![
+    let mut asked = vec![
         Element::from(
             column![
                 text(tr!("Batch Rename")).size(TextSize::Title),
@@ -57,27 +57,28 @@ pub(super) fn batch_rename(shell: &MainShell, state: &BatchRenameState) -> Eleme
         ),
         rules(shell, state),
     ];
-    body.extend(
+    asked.extend(
         state
             .selected_rule()
             .map(|rule| rule_editor(rule).key("规则")),
     );
-    body.push(preview(state));
     let mut apply = button(tr!("Apply")).primary();
     if state.can_apply() {
         apply = apply.on_press(|shell: &mut MainShell| {
             shell.dispatch(send(BatchRenameMessage::Apply));
         });
     }
-    body.push(space(0, 4).into());
-    body.push(actions(vec![
-        button(tr!("Cancel"))
-            .plain()
-            .on_press(|shell: &mut MainShell| shell.dispatch(send(BatchRenameMessage::Cancel)))
-            .into(),
-        apply.into(),
-    ]));
-    gathering(body).gap(16.0).into()
+    let cancel = button(tr!("Cancel"))
+        .plain()
+        .on_press(|shell: &mut MainShell| shell.dispatch(send(BatchRenameMessage::Cancel)));
+    column![
+        gathering(asked).gap(16.0),
+        preview(state),
+        space(0, 4),
+        actions(vec![cancel.into(), apply.into()]),
+    ]
+    .gap(16.0)
+    .into()
 }
 
 fn rules(shell: &MainShell, state: &BatchRenameState) -> Element<MainShell> {
@@ -668,4 +669,48 @@ fn heading(label: String) -> tondo_ui::Text {
 
 fn send(message: BatchRenameMessage) -> Message {
     Message::BatchRename(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+    use tondo::{InputEvent, Key, KeyInput, Modifiers};
+    use tondo_ui::{Button, List, MAIN_WINDOW};
+
+    use super::super::test_window::{Window, SIZE};
+    use super::*;
+    use crate::model::BrowserViewMode;
+
+    /// 选了多少个都一样：预览在框里自己滚，下面的按钮一直在窗口里点得到。
+    #[test]
+    fn the_buttons_stay_in_the_window_however_many_files_are_renamed() {
+        let entries: Vec<DirectoryEntry> = (0..500)
+            .map(|index| {
+                let path = format!("/files/{index:03}.txt").into();
+                DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
+            })
+            .collect();
+        let mut window = Window::showing(BrowserViewMode::List, entries);
+        window.key(Key::Down);
+        window.send(InputEvent::Key(KeyInput {
+            key: Key::Other,
+            text: Some("a".into()),
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+        }));
+        window.key(Key::Function(2));
+        assert!(window.browser().batch_rename.is_some());
+
+        let preview = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW);
+        let preview = preview.first().expect("预览在");
+        let buttons = window.runtime.bounds_of::<Button<MainShell>>(MAIN_WINDOW);
+        let apply = buttons.last().expect("按钮在");
+        assert!(
+            preview.height > 0 && preview.bottom() <= apply.y,
+            "{preview:?} {apply:?}"
+        );
+        assert!(apply.bottom() < SIZE.height as i32, "{apply:?}");
+    }
 }

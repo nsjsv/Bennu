@@ -19,7 +19,10 @@ pub struct Gathering<S: 'static> {
     divider: Option<f32>,
 }
 
+/// 每个都按自己的内容高排，不管窗口放不放得下：排不下时先让的（[`Length::Shrink`]）放在外面那一列里。
 pub fn gathering<S: 'static>(items: Vec<Element<S>>) -> Gathering<S> {
+    let yields = |item: &Element<S>| item.widget.frame().height == Length::Shrink;
+    debug_assert!(!items.iter().any(yields), "放在这里就不会让了");
     // 没给 key 的、重了的（两个动作叫一样的名字）按是同样的里第几个分开。
     let mut seen: HashMap<Option<Key>, usize> = HashMap::new();
     let keyed = |item: Element<S>| {

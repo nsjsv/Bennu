@@ -506,7 +506,7 @@ pub enum FileError {
     TrashUnavailable { path: PathBuf, reason: String },
     #[error("could not watch {path:?}: {message}")]
     Watch { path: PathBuf, message: String },
-    #[error("could not create archive {path:?}: {message}")]
+    #[error("archive {path:?}: {message}")]
     Archive { path: PathBuf, message: String },
     #[error("could not convert {path:?}: {message}")]
     Convert { path: PathBuf, message: String },

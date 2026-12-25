@@ -59,7 +59,11 @@ fn with_tar_environment(mut command: Command) -> Command {
 
 /// tar 的报错原样给用户（解压缩器没装时也是 tar 说明白缺什么）。
 pub(crate) fn tar_failure(archive: &Path, status: ExitStatus, stderr: &[u8]) -> FileError {
-    let stderr = String::from_utf8_lossy(stderr).trim().to_owned();
+    let mut stderr = String::from_utf8_lossy(stderr).trim().to_owned();
+    // 盘满时最后那一下只写进去半块，tar 只说写了几个字节，不说为什么。
+    if stderr.contains(": Wrote only ") {
+        stderr.push_str("\nNo space left on device");
+    }
     FileError::Archive {
         path: archive.to_path_buf(),
         message: if stderr.is_empty() {

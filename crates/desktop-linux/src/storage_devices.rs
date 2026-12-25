@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::encrypted_volumes::{
     has_filesystem, udisks_row_kind, unlock, unlock_with_saved_passphrase, PassphraseRetention,
@@ -22,6 +23,9 @@ use udisks2::{standard_options, Client};
 
 pub(crate) const FILESYSTEM_INTERFACE: &str = "org.freedesktop.UDisks2.Filesystem";
 const LOOP_INTERFACE: &str = "org.freedesktop.UDisks2.Loop";
+/// `gio::VolumeMonitor` 首次经 D-Bus 拉起远端服务时可能阻塞数十秒；超时先返回本地设备，
+/// 并在后台就绪后由 `storage_changes` 补刷一次。
+const GVFS_DEVICE_LOAD_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StorageDeviceId {
@@ -176,16 +180,48 @@ impl From<Infallible> for StorageDeviceError {
 }
 
 pub async fn load_storage_devices() -> StorageDeviceSnapshot {
+    let gvfs_was_initializing = !crate::gio_runtime::volume_monitor_is_ready();
     let (udisks_result, gvfs_result, mounts) = tokio::join!(
         load_udisks_storage_devices(),
-        gvfs_devices::load_gvfs_storage_devices(),
+        load_gvfs_storage_devices_with_timeout(
+            GVFS_DEVICE_LOAD_TIMEOUT,
+            gvfs_was_initializing,
+            gvfs_devices::load_gvfs_storage_devices(),
+            crate::gio_runtime::mark_volume_monitor_refresh_deferred,
+        ),
         fuse_mounts::load(),
     );
     merge_storage_device_results(
         udisks_result.map_err(|error| error.to_string()),
-        gvfs_result.map_err(|error| error.to_string()),
+        gvfs_result,
         mounts,
     )
+}
+
+async fn load_gvfs_storage_devices_with_timeout<F>(
+    timeout: Duration,
+    was_initializing: bool,
+    load: F,
+    on_deferred_timeout: impl FnOnce(),
+) -> Result<Vec<StorageDevice>, String>
+where
+    F: std::future::Future<Output = Result<Vec<StorageDevice>, gvfs_devices::GvfsDeviceError>>,
+{
+    match tokio::time::timeout(timeout, load).await {
+        Ok(result) => result.map_err(|error| error.to_string()),
+        Err(_) => {
+            if was_initializing {
+                on_deferred_timeout();
+            }
+            let message = format!("GVfs volume monitor did not respond within {timeout:?}");
+            tracing::warn!(
+                timeout_ms = timeout.as_millis(),
+                was_initializing,
+                "{message}; returning local devices first"
+            );
+            Err(message)
+        }
+    }
 }
 
 fn merge_storage_device_results(
@@ -731,5 +767,73 @@ mod tests {
 
         assert!(snapshot.devices.is_empty());
         assert_eq!(snapshot.provider_failures.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn slow_gvfs_device_load_times_out_and_reports_provider_failure() {
+        let mut deferred = false;
+        let outcome = load_gvfs_storage_devices_with_timeout(
+            Duration::from_millis(20),
+            true,
+            std::future::pending(),
+            || deferred = true,
+        )
+        .await;
+        assert!(
+            outcome.is_err(),
+            "timeout must be surfaced instead of silently returning an empty list"
+        );
+        assert!(
+            deferred,
+            "cold-start timeout during initialization should schedule a deferred refresh"
+        );
+
+        let local = StorageDevice {
+            id: StorageDeviceId::new("/org/freedesktop/UDisks2/block_devices/sda1"),
+            label: "Backup".to_owned(),
+            device_path: Some(PathBuf::from("/dev/sda1")),
+            filesystem_type: "ext4".to_owned(),
+            size_bytes: 1_000,
+            mount_state: StorageDeviceMountState::Mounted(vec![PathBuf::from("/run/media/backup")]),
+            access: StorageDeviceAccess::LocalFilesystem,
+            is_removable: true,
+            can_mount: false,
+            can_unmount: true,
+            can_eject: false,
+            can_power_off: false,
+            removal: None,
+        };
+        let snapshot = merge_storage_device_results(Ok(vec![local.clone()]), outcome, Vec::new());
+        assert_eq!(snapshot.devices, vec![local]);
+        assert_eq!(snapshot.provider_failures.len(), 1);
+        assert_eq!(
+            snapshot.provider_failures[0].provider,
+            StorageDeviceProvider::Gvfs
+        );
+
+        let mut ready_timeout_deferred = false;
+        let ready_timeout = load_gvfs_storage_devices_with_timeout(
+            Duration::from_millis(20),
+            false,
+            std::future::pending(),
+            || ready_timeout_deferred = true,
+        )
+        .await;
+        assert!(ready_timeout.is_err());
+        assert!(
+            !ready_timeout_deferred,
+            "timeout after initialization is already ready must not schedule auto-retry"
+        );
+
+        let mut error_deferred = false;
+        let failed = load_gvfs_storage_devices_with_timeout(
+            Duration::from_millis(200),
+            true,
+            async { Err(gvfs_devices::GvfsDeviceError::ActionUnavailable("test")) },
+            || error_deferred = true,
+        )
+        .await;
+        assert!(failed.is_err());
+        assert!(!error_deferred);
     }
 }

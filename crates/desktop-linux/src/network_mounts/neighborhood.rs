@@ -129,7 +129,7 @@ pub struct NetworkNeighbor {
 pub async fn list_network_neighborhood(
     place: NetworkNeighborhood,
 ) -> Result<Vec<NetworkNeighbor>, NetworkMountError> {
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         mount_enclosing_volume(&place.uri, place.backend_name(), MountAnswers::default()).await?;
         let listing_failed = |source| NetworkMountError::ListingFailed {
             uri: place.uri.clone(),
@@ -182,7 +182,7 @@ pub async fn connect_network_neighborhood(
     place: NetworkNeighborhood,
     answers: MountAnswers,
 ) -> Result<(), NetworkMountError> {
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         mount_enclosing_volume(&place.uri, place.backend_name(), answers).await
     })
     .await?

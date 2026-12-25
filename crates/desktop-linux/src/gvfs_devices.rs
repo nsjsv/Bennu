@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gio::prelude::{DriveExt, FileExt, MountExt, VolumeExt, VolumeMonitorExt};
 use thiserror::Error;
 
-use crate::gio_runtime::{run_on_gio_thread, GioRuntimeError};
+use crate::gio_runtime::{run_with_volume_monitor, GioRuntimeError};
 use crate::gvfs_paths::{default_gvfs_fuse_root, resolve_gvfs_mount_path, GvfsMountPathError};
 use crate::storage_devices::{
     StorageDevice, StorageDeviceAccess, StorageDeviceId, StorageDeviceMountState,
@@ -46,28 +46,28 @@ struct GvfsVolumeFacts {
 }
 
 pub(super) async fn load_gvfs_storage_devices() -> Result<Vec<StorageDevice>, GvfsDeviceError> {
-    run_on_gio_thread(|monitor| async move { load_gvfs_storage_devices_on_context(&monitor) })
+    run_with_volume_monitor(|monitor| async move { load_gvfs_storage_devices_on_context(&monitor) })
         .await?
 }
 
 pub(super) async fn mount_gvfs_storage_device(
     identity: String,
 ) -> Result<PathBuf, GvfsDeviceError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_with_volume_monitor(move |monitor| async move {
         mount_gvfs_storage_device_on_context(&monitor, identity).await
     })
     .await?
 }
 
 pub(super) async fn unmount_gvfs_storage_device(identity: String) -> Result<(), GvfsDeviceError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_with_volume_monitor(move |monitor| async move {
         unmount_gvfs_storage_device_on_context(&monitor, identity).await
     })
     .await?
 }
 
 pub(super) async fn remove_gvfs_storage_device(identity: String) -> Result<(), GvfsDeviceError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_with_volume_monitor(move |monitor| async move {
         remove_gvfs_storage_device_on_context(&monitor, identity).await
     })
     .await?

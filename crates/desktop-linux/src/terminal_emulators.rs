@@ -115,7 +115,7 @@ pub struct InstalledTerminal {
 
 /// 系统里装了的终端，按名字排好。`languages` 是程序名的本地化标签，先具体后笼统。
 pub async fn installed_terminals(languages: &'static [&'static str]) -> Vec<InstalledTerminal> {
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         let mut terminals = standalone_terminals()
             .into_iter()
             .map(|(app, terminal)| InstalledTerminal {
@@ -135,7 +135,7 @@ pub(crate) async fn terminal_launcher(
     choice: &TerminalChoice,
 ) -> Result<Option<TerminalLauncher>, GioRuntimeError> {
     let choice = choice.clone();
-    run_on_gio_thread(move |_| async move { terminal_launcher_now(&choice) }).await
+    run_on_gio_thread(move || async move { terminal_launcher_now(&choice) }).await
 }
 
 /// 同 `terminal_launcher`，给已经在 GIO 线程上的调用方。

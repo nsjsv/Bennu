@@ -208,17 +208,7 @@ Windows、macOS 和 X11 不保证可用。
 
 如果某个操作不符合你的习惯，或在特定发行版、桌面环境中无法工作，欢迎提交 [Issue](https://github.com/nsjsv/Bennu/issues)。提供复现步骤、预期结果、实际结果和相关日志，会让问题更容易定位。
 
-代码改动可以通过 [Pull Request](https://github.com/nsjsv/Bennu/pulls) 提交。
-
-### AI 辅助提交说明
-
-如果 PR 中的代码主要由 AI 生成，或经过 AI 大量辅助修改，请在标题中加上 `[AI]`：
-
-```text
-[AI] 修复文件搜索刷新问题
-```
-
-只用 AI 做少量解释、资料查询或辅助排查时，不需要添加该标识。
+代码改动可以通过 [Pull Request](https://github.com/nsjsv/Bennu/pulls) 提交，请先看[参与说明](CONTRIBUTING.zh-CN.md)。可以用 AI 写，在标题前标上 `[AI]` 就行。
 
 ## 支持项目
 

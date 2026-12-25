@@ -208,17 +208,7 @@ Release packages do not install another D-Bus service file claiming the standard
 
 If an operation doesn't match your expectations, or doesn't work on a specific distribution or desktop environment, please open an [Issue](https://github.com/nsjsv/Bennu/issues). Reproduction steps, expected vs. actual results, and relevant logs make problems much easier to track down.
 
-Code changes are welcome via [Pull Request](https://github.com/nsjsv/Bennu/pulls).
-
-### A note on AI-assisted contributions
-
-If the code in your PR is primarily AI-generated, or heavily modified with AI assistance, add `[AI]` to the title:
-
-```text
-[AI] Fix file search refresh issue
-```
-
-When AI was used only for minor wording, research, or troubleshooting help, no tag is needed.
+Code changes are welcome via [Pull Request](https://github.com/nsjsv/Bennu/pulls). Please read [CONTRIBUTING](CONTRIBUTING.md) first. Code written with AI is welcome; just mark the title with `[AI]`.
 
 ## Support
 

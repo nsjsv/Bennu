@@ -67,16 +67,18 @@ impl FileBrowser {
         if !was_expanded {
             self.terminal_panel.expand(self.main_window_height);
         }
-        self.terminal_panel.focused = true;
         let height = self.terminal_panel.height;
-        let spawned = self.spawn_terminal_tab_in_directory(directory, height);
-        self.terminal_panel.expanded = was_expanded || spawned;
-        // 标签数跨过 1↔2 边界时标签条出现/消失,画布高度变化,其余标签随之重算。
-        self.sync_terminal_panel_size();
+        if self.spawn_terminal_tab_in_directory(directory, height) {
+            self.terminal_panel.focused = true;
+            // 标签数跨过 1↔2 边界时标签条出现/消失,画布高度变化,其余标签随之重算。
+            self.sync_terminal_panel_size();
+        } else {
+            self.terminal_panel.expanded = was_expanded;
+        }
         Task::none()
     }
 
-    /// 在指定目录拉起新标签并激活;失败且没有其他标签时返回 `false`。
+    /// 在指定目录拉起新标签并激活；起不来时说为什么，返回 `false`。
     pub(super) fn spawn_terminal_tab_in_directory(
         &mut self,
         directory: PathBuf,
@@ -115,8 +117,8 @@ impl FileBrowser {
                 true
             }
             Err(error) => {
-                tracing::error!("内嵌终端启动失败: {error}");
-                self.terminal_panel.tabs.is_empty()
+                self.show_global_error(error);
+                false
             }
         }
     }
@@ -224,6 +226,40 @@ impl FileBrowser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn browser_running(shell: &str) -> FileBrowser {
+        let mut config = crate::config::default_user_config();
+        config.terminal_shell = shell.to_owned();
+        FileBrowser::new(config).0
+    }
+
+    /// 起不来的说为什么，收着的面板不打开一个空的；已经开着的照旧。
+    #[test]
+    fn a_shell_that_cannot_start_says_why_and_opens_no_empty_panel() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _runtime = runtime.enter();
+        for open in [
+            FileBrowser::toggle_terminal_panel,
+            FileBrowser::add_terminal_tab,
+        ] {
+            let mut browser = browser_running("/no/such/shell");
+            drop(open(&mut browser));
+
+            assert!(!browser.terminal_panel.expanded && !browser.terminal_panel.focused);
+            assert!(browser.terminal_panel.tabs.is_empty());
+            let error = browser.current_error().expect("说了为什么");
+            assert!(error.contains("shell"), "{error}");
+        }
+
+        let mut browser = browser_running("/bin/sh");
+        drop(browser.toggle_terminal_panel());
+        let missing = Message::TerminalShellSelected("/no/such/shell".to_owned());
+        drop(browser.update(missing));
+        drop(browser.add_terminal_tab());
+        assert!(browser.terminal_panel.expanded && browser.terminal_panel.focused);
+        assert_eq!(browser.terminal_panel.tabs.len(), 1);
+        assert!(browser.current_error().is_some());
+    }
 
     fn ids(count: u64) -> Vec<SessionId> {
         (1..=count).collect()

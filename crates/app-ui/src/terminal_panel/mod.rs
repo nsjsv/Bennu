@@ -200,7 +200,6 @@ impl FileBrowser {
             self.terminal_panel.focused = false;
         } else {
             self.terminal_panel.expand(self.main_window_height);
-            self.terminal_panel.focused = true;
             if self.terminal_panel.tabs.is_empty() {
                 let directory = self.terminal_panel_spawn_directory();
                 let height = self.terminal_panel.height;
@@ -209,6 +208,7 @@ impl FileBrowser {
                     return Task::none();
                 }
             }
+            self.terminal_panel.focused = true;
             self.sync_terminal_panel_size();
             self.follow_terminal_panel_directory();
         }

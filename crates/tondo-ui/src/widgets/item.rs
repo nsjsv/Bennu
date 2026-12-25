@@ -1,4 +1,5 @@
-//! 能点的一行（文件、设置项）：指针移上去垫上悬停底（窗口那一块，浮层里自己画一层淡底），按下就做事。
+//! 能点的一行（文件、设置项）：指针移上去垫上悬停底（窗口那一块，浮层里自己画一层淡底），按下就做事。能拖出去的
+//! （[`Item::drag`]）松手才算点：按下时还不知道是点还是拖。
 
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ use crate::widget::{
 };
 
 type Action<S> = Rc<dyn Fn(&mut S)>;
-type Payload<S> = Rc<dyn Fn(&S) -> Transfer>;
+type Payload<S> = Rc<dyn Fn(&mut S) -> Transfer>;
 
 /// 按下以后挪出这么远（逻辑像素）才算开始拖，手抖一下不算。
 const DRAG_THRESHOLD: f64 = 6.0;
@@ -34,7 +35,7 @@ pub struct Item<S: 'static> {
     pressable: Pressable,
 }
 
-/// 把 `content` 变成能点的一行。按下（不等松开）就调 `on_press`：选文件要跟手。
+/// 把 `content` 变成能点的一行。按下（不等松开）就调 `on_press`：选文件要跟手。能拖出去的例外，见 [`Item::drag`]。
 pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
     Item {
         content: Content::new(content),
@@ -65,10 +66,49 @@ impl<S: 'static> Item<S> {
         self
     }
 
-    /// 能拖出去：按住挪开时拖 `payload` 给的东西（文件、文字）。
-    pub fn drag(mut self, payload: impl Fn(&S) -> Transfer + 'static) -> Self {
+    /// 能拖出去：按住挪开时拖 `payload` 给的东西（文件、文字），应用这时记下自己拖着什么。没挪开就松手才算点了它。
+    pub fn drag(mut self, payload: impl Fn(&mut S) -> Transfer + 'static) -> Self {
         self.payload = Some(Rc::new(payload));
         self
+    }
+
+    /// 能拖出去的：按下先记着，挪开了是拖，没挪开就松手是点。别的事不归这里管。
+    fn press_or_drag(
+        &mut self,
+        event: &Event,
+        cx: &mut EventCx<'_, S>,
+        payload: Payload<S>,
+    ) -> Option<Status> {
+        match *event {
+            Event::PointerPressed {
+                x,
+                y,
+                button: PointerButton::Primary,
+            } => {
+                self.pressed_at = Some((x, y));
+                cx.capture_pointer();
+            }
+            Event::PointerMoved { x, y } => {
+                let (from_x, from_y) = self.pressed_at?;
+                let reach = DRAG_THRESHOLD * f64::from(cx.scale());
+                if (x - from_x).abs() > reach || (y - from_y).abs() > reach {
+                    self.pressed_at = None;
+                    let transfer = cx.update(|app| payload(app));
+                    cx.start_drag(transfer);
+                }
+            }
+            Event::PointerReleased {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                self.pressed_at.take()?;
+                if let Some(action) = &self.on_press {
+                    cx.update(|app| action(app));
+                }
+            }
+            _ => return None,
+        }
+        Some(Status::Handled)
     }
 }
 
@@ -133,14 +173,18 @@ impl<S: 'static> Widget<S> for Item<S> {
             cx.update(|app| middle(app));
             return Status::Handled;
         }
+        if let Some(payload) = self.payload.clone() {
+            if let Some(status) = self.press_or_drag(event, cx, payload) {
+                return status;
+            }
+        }
         let Some(action) = self.on_press.clone() else {
             return Status::Ignored;
         };
         match *event {
             Event::PointerPressed {
-                x,
-                y,
                 button: PointerButton::Primary,
+                ..
             } => {
                 let ctrl_action = self.on_ctrl_press.clone().filter(|_| cx.modifiers().ctrl);
                 if let Some(ctrl_action) = ctrl_action {
@@ -148,27 +192,6 @@ impl<S: 'static> Widget<S> for Item<S> {
                     return Status::Handled;
                 }
                 cx.update(|app| action(app));
-                if self.payload.is_some() {
-                    self.pressed_at = Some((x, y));
-                    cx.capture_pointer();
-                }
-                Status::Handled
-            }
-            Event::PointerMoved { x, y } => {
-                let (Some((from_x, from_y)), Some(payload)) =
-                    (self.pressed_at, self.payload.clone())
-                else {
-                    return Status::Ignored;
-                };
-                let reach = DRAG_THRESHOLD * f64::from(cx.scale());
-                if (x - from_x).abs() > reach || (y - from_y).abs() > reach {
-                    self.pressed_at = None;
-                    cx.start_drag(payload(cx.app()));
-                }
-                Status::Handled
-            }
-            Event::PointerReleased { .. } if self.pressed_at.is_some() => {
-                self.pressed_at = None;
                 Status::Handled
             }
             Event::Activate(Pressed::Itself) => {

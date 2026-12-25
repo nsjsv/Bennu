@@ -400,4 +400,16 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Done", "完成"),
     ("Edit...", "编辑..."),
     ("%1 tags", "%1 个标签"),
+    ("Shelf", "书架"),
+    ("Drop in", "放到书架"),
+    ("Copy Here", "复制到这里"),
+    ("Move Here", "移动到这里"),
+    (
+        "Drag files here to keep them at hand, then go to another folder and take them all out at once.",
+        "把文件拖到这里先放着，去别的文件夹，再一起拿出来。",
+    ),
+    (
+        "Couldn't put %1 of the files on the shelf. %2: %3",
+        "有 %1 个文件没放上书架。%2：%3",
+    ),
 ];

@@ -312,7 +312,10 @@ impl FileBrowser {
 
         let path_migration_task = self.migrate_paths_after_file_operation(&completion);
         let search_removal_task = match &removed_file_paths {
-            Some(removed_paths) => self.remove_deleted_search_results(removed_paths),
+            Some(removed_paths) => {
+                self.shelf.forget_removed(removed_paths);
+                self.remove_deleted_search_results(removed_paths)
+            }
             None => Task::none(),
         };
         tasks.push(self.accept_finished_task(task_id, &completion));
@@ -395,6 +398,7 @@ impl FileBrowser {
                 )
             })
             .collect();
+        self.shelf.follow(migrations);
         if let Some(path) = &mut self.pending_created_entry_rename {
             *path = path_after_completed_migrations(path, migrations);
         }

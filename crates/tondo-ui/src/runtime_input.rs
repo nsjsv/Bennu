@@ -232,7 +232,7 @@ impl<A: App> Pane<A> {
             }
             InputEvent::DragLeft => {
                 let left = self.dragging_in;
-                self.set_dragging_in(None);
+                self.set_dragging_in(common, None);
                 if let Some(IncomingDrag {
                     taker: Some(taker), ..
                 }) = left
@@ -248,7 +248,7 @@ impl<A: App> Pane<A> {
                 transfer,
                 origin,
             } => {
-                self.set_dragging_in(None);
+                self.set_dragging_in(common, None);
                 let path = self.tree.hit(Surface::Window, x, y);
                 let dropped = Event::Drop {
                     x,

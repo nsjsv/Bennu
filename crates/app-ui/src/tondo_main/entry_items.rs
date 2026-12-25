@@ -7,7 +7,7 @@ use std::rc::Rc;
 use tondo_ui::{List, Selection};
 
 use super::files::{
-    carried, chosen, drops_into_folders, folder, follows_hover, opening, opens_on_middle_press,
+    chosen, drops_into_folders, folder, follows_hover, opening, opens_on_middle_press,
     rows_take_files,
 };
 use super::MainShell;
@@ -59,10 +59,11 @@ pub(super) fn of_entries(
             let opened = opening(opened.item_entry(pane_shown(shell, pane), item));
             shell.dispatch(opened);
         })
-        .drag(move |shell: &MainShell, selection: &Selection| {
+        .drag(move |shell: &mut MainShell, selection: &Selection| {
             let view = pane_shown(shell, pane);
             let paths = selection.iter().map(|item| dragged.item_path(view, item));
-            carried(&shell.browser, pane, paths)
+            let paths = paths.map(Path::to_path_buf).collect();
+            shell.browser.drag_from_pane(pane, paths)
         });
     let pressed = Rc::clone(items);
     let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {

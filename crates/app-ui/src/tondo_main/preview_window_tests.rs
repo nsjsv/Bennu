@@ -44,6 +44,7 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         clipboard_writes: Vec::new(),
         clipboard_read: None,
         paste_reply: None,
+        files_over: None,
         activation: None,
         format_reply: None,
         keyboard_menu: false,

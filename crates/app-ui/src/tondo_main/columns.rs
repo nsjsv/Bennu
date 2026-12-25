@@ -15,7 +15,7 @@ use tondo_ui::{
 
 use super::entry_items::selection_shown;
 use super::files::{
-    blank_double_clicked, bound_to_shortcut, carried, chosen, dropped_into, drops_into_folders,
+    blank_double_clicked, bound_to_shortcut, chosen, dropped_into, drops_into_folders,
     entry_icon, files_take_keys, folder, follows_hover, no_entries, noted, opens_on_middle_press,
     pane_focused, placeholder_icon, sized_name, tag_dots, with_transfer,
 };
@@ -217,14 +217,10 @@ fn entry_list(
             motion,
         ));
     })
-    .drag(move |shell: &MainShell, selection: &Selection| {
-        carried(
-            &shell.browser,
-            pane,
-            selection
-                .iter()
-                .map(|item| dragged_entries[dragged_items.entry(item)].path()),
-        )
+    .drag(move |shell: &mut MainShell, selection: &Selection| {
+        let path = |item| dragged_entries[dragged_items.entry(item)].path();
+        let paths = selection.iter().map(|item| path(item).to_path_buf());
+        shell.browser.drag_from_pane(pane, paths.collect())
     });
     let listed = directory.to_path_buf();
     let location = &browser.pane_tab(pane).location;

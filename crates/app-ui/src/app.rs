@@ -95,6 +95,7 @@ mod selection;
 pub(crate) use selection::ComputedTraits;
 mod session_persistence;
 mod session_restore;
+pub(crate) mod shelf;
 mod shortcut_commands;
 mod shortcut_help;
 mod shortcuts;
@@ -284,6 +285,9 @@ pub(crate) struct FileBrowser {
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
     pub(crate) sidebar_locations: Vec<SidebarLocation>,
+    pub(crate) shelf: shelf::Shelf,
+    /// 最近一次从自己窗口里拖出来的；放回自己窗口里时取走。
+    own_drag: Option<selection::OwnDrag>,
     pub(crate) sidebar_devices: SidebarDeviceState,
     pub(crate) network_connections: NetworkConnectionState,
     pub(crate) network_connection_editor: Option<NetworkConnectionEditorState>,
@@ -663,6 +667,8 @@ impl FileBrowser {
             tag_writes: tags::TagWrites::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),
+            shelf: shelf::Shelf::default(),
+            own_drag: None,
             sidebar_devices: SidebarDeviceState::loading(),
             network_connections: NetworkConnectionState::default(),
             network_connection_editor: None,

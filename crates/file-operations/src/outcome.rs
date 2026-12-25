@@ -431,6 +431,11 @@ impl CompletedPathMigrations {
             .map(|index| &self.migrations[*index])
     }
 
+    /// 搬走的正是 `path` 自己（不是它的上级）的那条迁移。
+    pub fn migration_of(&self, path: &Path) -> Option<&CompletedPathMigration> {
+        self.by_source.get(path).map(|index| &self.migrations[*index])
+    }
+
     /// 管着 `path` 的那条迁移：源是它自己或它最近的一级上级（嵌套搬动时里层的说了算）。
     fn governing(&self, path: &Path) -> Option<&CompletedPathMigration> {
         path.ancestors()

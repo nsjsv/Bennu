@@ -20,6 +20,9 @@ type Takes<S> = Rc<dyn Fn(&S, DragOrigin) -> TransferKinds>;
 type DropAction<S> = Rc<dyn Fn(&mut S, Dropped, DragOrigin)>;
 type RestAction<S> = Rc<dyn Fn(&mut S)>;
 
+/// 等着接的时候亮几成：看得出放得进来，又和停在上面分得开。
+const AWAITING: f64 = 0.45;
+
 /// 拖着文件在上面停多久算停住了（[`DropArea::on_rest`]）。
 const REST: Duration = Duration::from_millis(500);
 
@@ -29,6 +32,10 @@ pub struct DropArea<S: 'static> {
     on_drop: DropAction<S>,
     /// 拖着文件停在上面时整块亮起来，按这个圆角（[`DropArea::lit`]）；不亮是 `None`。
     lit: Option<Corner>,
+    /// 放得进这里的东西正在窗口里拖着，还没到这里（[`DropArea::awaiting`]）。
+    awaiting: bool,
+    /// 拖着的东西就停在上面。
+    over: bool,
     /// 亮着的浓淡淡入淡出；画出来的（按 4096 取整）。
     shown: Spring,
     painted: i32,
@@ -50,6 +57,8 @@ pub fn drop_area<S: 'static>(
         takes: Rc::new(takes),
         on_drop: Rc::new(on_drop),
         lit: None,
+        awaiting: false,
+        over: false,
         shown: Spring::new(0.0, SpringParams::FADE),
         painted: 0,
         on_rest: None,
@@ -62,6 +71,12 @@ impl<S: 'static> DropArea<S> {
     /// 告诉人会放进它。文件区这种占满的一大块不亮，放进去的地方就是看着的地方。
     pub fn lit(mut self, corner: Corner) -> Self {
         self.lit = Some(corner);
+        self
+    }
+
+    /// 放得进这里的东西正在窗口里拖着（[`crate::App::dragged_in`]）时先亮起几成，告诉人往这里放；停在上面时照样全亮。
+    pub fn awaiting(mut self, awaiting: bool) -> Self {
+        self.awaiting = awaiting;
         self
     }
 
@@ -83,11 +98,21 @@ impl<S: 'static> DropArea<S> {
         }
     }
 
-    fn light(&mut self, lit: bool, cx: &mut EventCx<'_, S>) {
-        if self.lit.is_some() {
-            self.shown.set_target(f64::from(u8::from(lit)));
-            cx.invalidate(Change::ANIMATE);
+    fn light(&mut self, over: bool, cx: &mut EventCx<'_, S>) {
+        self.over = over;
+        cx.invalidate(self.relight());
+    }
+
+    fn relight(&mut self) -> Change {
+        if self.lit.is_none() {
+            return Change::NONE;
         }
+        self.shown.set_target(match (self.over, self.awaiting) {
+            (true, _) => 1.0,
+            (false, true) => AWAITING,
+            (false, false) => 0.0,
+        });
+        Change::ANIMATE
     }
 }
 
@@ -103,7 +128,11 @@ impl<S: 'static> Widget<S> for DropArea<S> {
         self.on_drop = incoming.on_drop;
         self.lit = incoming.lit;
         self.on_rest = incoming.on_rest;
-        Change::NONE
+        if self.awaiting == incoming.awaiting {
+            return Change::NONE;
+        }
+        self.awaiting = incoming.awaiting;
+        self.relight()
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

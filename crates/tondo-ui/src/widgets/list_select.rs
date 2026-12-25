@@ -23,7 +23,7 @@ pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
 pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;
 pub(super) type SettledAction<S> = Rc<dyn Fn(&mut S)>;
 pub(super) type BlankAction<S> = Rc<dyn Fn(&mut S)>;
-pub(super) type DragPayload<S> = Rc<dyn Fn(&S, &Selection) -> Transfer>;
+pub(super) type DragPayload<S> = Rc<dyn Fn(&mut S, &Selection) -> Transfer>;
 
 /// 按下以后、松开之前这一下在干什么。
 pub(super) enum Gesture {
@@ -287,7 +287,8 @@ impl<S: 'static> List<S> {
         let (Some(payload), Some(cell)) = (self.payload.clone(), self.cell_node(cx, index)) else {
             return;
         };
-        let transfer = payload(cx.app(), &self.weave.selection_in_items(&self.selection));
+        let dragged = self.weave.selection_in_items(&self.selection);
+        let transfer = cx.update(|app| payload(app, &dragged));
         cx.start_drag_showing(cell, transfer);
     }
 

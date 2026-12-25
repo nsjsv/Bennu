@@ -15,7 +15,7 @@ use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls};
 use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
-use super::{bottom_bar, dialogs, dock, files, sidebar, super_box, tabs, terminal, MainShell};
+use super::{bottom_bar, dialogs, dock, files, shelf, sidebar, super_box, tabs, terminal, MainShell};
 use crate::app::toolbar::HEADER_HEIGHT;
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
@@ -26,6 +26,8 @@ use crate::model::{
 
 /// 侧栏里的项离侧栏两边多远（逻辑像素）：选中那块不贴着边。
 const RAIL_INSET: f32 = 10.0;
+/// 齿轮离侧栏右边多远：它的图标离右边和书架的图标离左边一样，也正在下面分组标题的加号上头。
+const GEAR_INSET: f32 = RAIL_INSET + (shelf::EMPTY_WIDTH - CONTROL_HEIGHT) / 2.0;
 const CONTENT_INSET: f32 = 8.0;
 /// 侧栏顶上那一条里按钮之间隔多远（逻辑像素）。
 const HEADER_GAP: f32 = 4.0;
@@ -77,12 +79,26 @@ fn body(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 侧栏顶上和工具栏一样高的一条：左边的窗口按钮、设置，和它最窄能到多宽（逻辑像素）。
+/// 侧栏顶上和工具栏一样高的一条：左边的窗口按钮、书架、设置，和它最窄能到多宽（逻辑像素）。侧栏窄得放不下书架时（窗口
+/// 按钮也在左边）不画它。
 fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
     let mut buttons = window_controls(shell, WindowControlSide::Left);
-    let left = RAIL_INSET + 2.0;
-    let least = left + (buttons.len() + 1) as f32 * (CONTROL_HEIGHT + HEADER_GAP) + HEADER_GAP;
-    buttons.push(space(fill(), 0).into());
+    let left = match buttons.is_empty() {
+        true => RAIL_INSET,
+        false => RAIL_INSET + 2.0,
+    };
+    let others = left + (buttons.len() + 1) as f32 * (CONTROL_HEIGHT + HEADER_GAP) + GEAR_INSET;
+    let browser = &shell.browser;
+    let room = match browser.sidebar_visible() {
+        true => browser.sidebar_width_when_shown - others,
+        false => shelf::wanted_width(shell),
+    };
+    let (middle, middle_width) = match room >= shelf::EMPTY_WIDTH {
+        true => (shelf::shelf(shell), room),
+        false => (space(0, 0).into(), 0.0),
+    };
+    let least = others + middle_width;
+    buttons.push(container(middle).width(fill()).into());
     buttons.push(settings_button(shell));
     let header = drag_window(
         tondo_ui::row(buttons)
@@ -90,7 +106,7 @@ fn rail_header(shell: &MainShell) -> (Element<MainShell>, f32) {
             .align(Align::Center)
             .padding(Edges {
                 left,
-                right: RAIL_INSET,
+                right: GEAR_INSET,
                 ..Edges::ZERO
             })
             .width(fill())

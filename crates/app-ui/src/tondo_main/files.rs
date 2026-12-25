@@ -10,7 +10,7 @@ use bennu_theme::icons::IconSymbol;
 use bennu_tondo::entry_parts::{entry_part, EntryPart};
 use file_core::{DirectoryEntry, FileKind, SortDirection};
 use file_operations::IncomingMember;
-use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
+use tondo::{DragOrigin, KeyInput, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, folded_input, in_place, layers,
     list, menu_item, progress_ring, row, see_through, space, swap, text, unfold, Align, Column,
@@ -30,7 +30,7 @@ use crate::formatting::{empty_location, EmptyLocation};
 use crate::list_cell_text::column_text;
 use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::{
-    entry_middle_press_message, outermost_paths, BrowserLocation, BrowserPaneId, BrowserTab,
+    entry_middle_press_message, BrowserLocation, BrowserPaneId, BrowserTab,
     BrowserViewMode, FileDropTarget, ListColumnConfig, ListColumnKind, ListSelection, Message,
     SearchDirectoryScope, SearchFilterPick, SearchWorkspaceState,
 };
@@ -251,25 +251,6 @@ fn centered(content: impl Into<Element<MainShell>>) -> Element<MainShell> {
         .width(fill())
         .height(fill())
         .into()
-}
-
-/// 从 `pane` 拖走这些文件。压缩包里的、以管理员身份看着的，别的程序照这个路径打不开：只有自己窗口里能放。
-pub(super) fn carried<'p>(
-    browser: &FileBrowser,
-    pane: BrowserPaneId,
-    paths: impl Iterator<Item = &'p Path>,
-) -> Transfer {
-    let mut membership = file_core::ArchiveMembership::default();
-    let paths = outermost_paths(paths.map(Path::to_path_buf).collect());
-    let location = &browser.pane_tab(pane).location;
-    let only_here = location.administrator_directory().is_some()
-        || paths.iter().any(|path| membership.is_inside(path));
-    let uris = desktop_linux::serialize_file_uri_list(&paths);
-    let uris = uris.lines().map(str::to_owned).collect();
-    match only_here {
-        true => Transfer::OwnFiles(uris),
-        false => Transfer::Files(uris),
-    }
 }
 
 /// 列表认完的那几个（选中的、右键菜单对着的），换成状态机的样子包进 `message` 交给它。

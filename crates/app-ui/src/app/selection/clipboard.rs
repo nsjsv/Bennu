@@ -625,7 +625,7 @@ impl FileBrowser {
     }
 
     /// 回收站和搜索结果不是目录，没有粘贴目标；以管理员身份看着的文件夹以管理员身份往里放。
-    pub(in crate::app) fn paste_target(&self) -> Option<LandingFolder> {
+    pub(crate) fn paste_target(&self) -> Option<LandingFolder> {
         if let Some(directory) = self.tab().location.administrator_directory() {
             return Some(LandingFolder {
                 directory: directory.to_path_buf(),

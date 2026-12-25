@@ -21,8 +21,7 @@ use crate::model::{
 
 impl FileBrowser {
     /// 文件放到了 `target` 上，地址在这里解析。别的程序拖来的问移动还是复制；自己窗口里拖出来的按修饰键移动、
-    /// 复制、建链接。拖总是从按下的那个列表开始，按下就拿了焦点、它的窗格成了
-    /// 活动的（`PaneFocused`），所以文件是从现在这个标签里拖出来的。
+    /// 复制、建链接，从哪来的看起拖时记下的（[`super::own_drag`]）。
     pub(in crate::app) fn accept_files_dropped(
         &mut self,
         target: FileDropTarget,
@@ -38,14 +37,15 @@ impl FileBrowser {
         };
         let origin = match origin {
             tondo::DragOrigin::OtherApp => FileDropOrigin::External,
-            tondo::DragOrigin::ThisApp => FileDropOrigin::Internal(InternalFileDragSnapshot {
-                sources: paths.clone(),
-                access: match self.tab().location.administrator_directory() {
-                    Some(_) => FileAccess::Administrator,
-                    None => FileAccess::Own,
-                },
-                bookmark_source: self.new_favorite_from_drag(&paths),
-            }),
+            tondo::DragOrigin::ThisApp => {
+                let drag = self.own_drag.take().expect("自己拖出来的，起拖时记下了");
+                let access = drag.access();
+                FileDropOrigin::Internal(InternalFileDragSnapshot {
+                    sources: paths.clone(),
+                    access,
+                    bookmark_source: drag.lone_folder,
+                })
+            }
         };
         self.dispatch_file_drop(origin, Some(target), paths)
     }
@@ -92,6 +92,7 @@ impl FileBrowser {
                 FileDropTarget::Trash
                 | FileDropTarget::LocalSend
                 | FileDropTarget::LocalSendDevice(_)
+                | FileDropTarget::Shelf
                 | FileDropTarget::ToolbarButton(_),
             ) => Task::none(),
             (FileDropOrigin::Internal(snapshot), FileDropTarget::Directory(directory)) => {
@@ -119,6 +120,10 @@ impl FileBrowser {
             (FileDropOrigin::External, FileDropTarget::LocalSendDevice(fingerprint)) => {
                 self.send_paths_to_favorite(&fingerprint, paths)
             }
+            (FileDropOrigin::Internal(snapshot), FileDropTarget::Shelf) => {
+                self.put_on_shelf(snapshot.sources)
+            }
+            (FileDropOrigin::External, FileDropTarget::Shelf) => self.put_on_shelf(paths),
             // 拖进终端只是打路径：不动文件，按住修饰键也一样。
             (FileDropOrigin::Internal(snapshot), FileDropTarget::Terminal(session)) => {
                 self.type_dropped_paths_into_terminal(session, &snapshot.sources)

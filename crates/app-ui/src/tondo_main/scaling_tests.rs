@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use file_core::{DirectoryEntry, DirectoryMetadataResolver, EntryMetadata, FileKind};
-use tondo::{Axis, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta};
+use tondo::{
+    Axis, DragOrigin, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta,
+    TransferKinds,
+};
 use tondo_ui::{List, MAIN_WINDOW};
 
 use super::test_window::Window;
@@ -120,6 +123,18 @@ struct Operation {
 
 fn nothing(_: &mut Window, _: usize) {}
 
+fn press_row(window: &mut Window, _: usize) {
+    let (x, y) = window.row(3);
+    let button = PointerButton::Primary;
+    window.input(InputEvent::PointerMoved { x, y });
+    window.input(InputEvent::PointerPressed { x, y, button });
+}
+
+fn drag_away(window: &mut Window) {
+    let (x, y) = window.row(3);
+    window.input(InputEvent::PointerMoved { x: x + 40.0, y });
+}
+
 /// 上一次开的菜单、对话框收起来；都没开时按 Esc 会把选中的放掉。
 fn close(window: &mut Window, _: usize) {
     if window.menu_is_open() || window.browser().batch_rename.is_some() {
@@ -186,6 +201,24 @@ fn operations(chosen: Chosen) -> Vec<Operation> {
         operation("Shift+往下", nothing, |window, _| {
             window.input(shift(Key::Down))
         }),
+        operation("起拖", press_row, |window, _| drag_away(window)),
+        operation(
+            "拖着进窗口",
+            |window, round| {
+                window.send(InputEvent::DragLeft);
+                press_row(window, round);
+                drag_away(window);
+            },
+            |window, _| {
+                let (x, y) = window.row(5);
+                window.input(InputEvent::DragEntered {
+                    x,
+                    y,
+                    offered: TransferKinds::FILES,
+                    origin: DragOrigin::ThisApp,
+                });
+            },
+        ),
     ];
     match chosen {
         Chosen::One => operations.extend([

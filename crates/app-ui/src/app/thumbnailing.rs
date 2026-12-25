@@ -25,6 +25,7 @@ const OVERSCAN_ROWS: usize = 12;
 impl FileBrowser {
     pub(super) fn schedule_thumbnail_refresh(&mut self) -> Task<Message> {
         self.schedule_interaction_thumbnails();
+        self.schedule_shelf_thumbnails();
         self.schedule_rendered_browser_thumbnails();
         self.pump_thumbnail_queue()
     }
@@ -36,6 +37,7 @@ impl FileBrowser {
         if pane_id == self.active_pane_id() {
             self.schedule_interaction_thumbnails();
         }
+        self.schedule_shelf_thumbnails();
         self.schedule_rendered_browser_thumbnails_for_pane(pane_id);
         self.pump_thumbnail_queue()
     }
@@ -428,6 +430,23 @@ impl FileBrowser {
         }
     }
 
+    /// 书架上看得见的那几个的缩略图。放上来的多半刚在列表里看过，已经做好了。
+    pub(super) fn schedule_shelf_thumbnails(&mut self) {
+        let requests: Vec<ThumbnailRequest> = self
+            .shelf
+            .shown()
+            .iter()
+            .filter_map(|item| ThumbnailRequest::for_entry(item, LIST_THUMBNAIL_EDGE))
+            .collect();
+        for request in requests {
+            self.enqueue_thumbnail_request(
+                request,
+                ThumbnailPurpose::List,
+                ThumbnailPriority::Visible,
+            );
+        }
+    }
+
     fn enqueue_list_thumbnail_for_entry(
         &mut self,
         entry: &DirectoryEntry,
@@ -625,6 +644,11 @@ impl FileBrowser {
                 .panes
                 .iter()
                 .any(|pane| thumbnail_request_matches_pane(pane, request))
+            || self
+                .shelf
+                .listed()
+                .iter()
+                .any(|item| thumbnail_request_matches_entry(item, request))
             || self
                 .transfer_conflict
                 .as_ref()

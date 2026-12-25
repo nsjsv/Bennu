@@ -36,7 +36,7 @@ impl App for Folder {
         .on_menu_target(|app: &mut Folder, target| app.selection = target)
         .on_activate(|app: &mut Folder, index| app.opened.push(index))
         .on_blank_double_click(|app: &mut Folder| app.blank_double_clicks += 1)
-        .drag(|_: &Folder, selection: &Selection| {
+        .drag(|_: &mut Folder, selection: &Selection| {
             Transfer::Files(
                 selection
                     .iter()

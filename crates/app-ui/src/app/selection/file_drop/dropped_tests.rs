@@ -52,16 +52,13 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     std::fs::write(root.join("a.txt"), "a").expect("写源文件");
     std::fs::create_dir(&inbox).expect("建目标文件夹");
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let dropped = |file: PathBuf, into: &Path| {
-        let uris = desktop_linux::serialize_file_uri_list(&[file]);
-        Message::Dropped(
-            FileDropTarget::Directory(into.to_path_buf()),
-            Ok(Transfer::Files(uris.lines().map(str::to_owned).collect())),
-            DragOrigin::ThisApp,
-        )
+    let dropped = |browser: &mut FileBrowser, file: PathBuf, into: &Path| {
+        let dragged = browser.drag_from_pane(crate::model::BrowserPaneId::PRIMARY, vec![file]);
+        let target = FileDropTarget::Directory(into.to_path_buf());
+        browser.update(Message::Dropped(target, Ok(dragged), DragOrigin::ThisApp))
     };
 
-    let moved = browser.update(dropped(root.join("a.txt"), &inbox));
+    let moved = dropped(&mut browser, root.join("a.txt"), &inbox);
     assert!(browser.file_drop_prompt.is_none(), "自己拖的不问");
     drive(&mut browser, moved).await;
     assert!(!root.join("a.txt").exists() && inbox.join("a.txt").exists());
@@ -69,12 +66,13 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     drop(browser.update(Message::KeyboardModifiersChanged(
         bennu_ui_types::keyboard::Modifiers::CTRL,
     )));
-    let copied = browser.update(dropped(inbox.join("a.txt"), &root));
+    let copied = dropped(&mut browser, inbox.join("a.txt"), &root);
     drive(&mut browser, copied).await;
     assert!(root.join("a.txt").exists() && inbox.join("a.txt").exists());
 }
 
-/// 自己拖着的（选中的 a 文件夹和 f.txt）放不进 a 自己、a 里面、它们原来就在的 /w；别的文件夹放得进。
+/// 自己拖着的（a 文件夹和 f.txt）放不进 a 自己、a 里面、它们原来就在的 /w；别的文件夹放得进。拖着的时候选中了别的
+/// 也一样。
 #[test]
 fn an_own_drag_never_lands_in_itself_inside_itself_or_where_it_already_is() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
@@ -93,9 +91,11 @@ fn an_own_drag_never_lands_in_itself_inside_itself_or_where_it_already_is() {
     ]
     .into();
     let entries = entries.in_directory(Path::new("/w"));
-    let tab = browser.tab_mut();
-    tab.entries = entries.clone();
-    tab.selected_paths.select_indices(&entries, [0, 2]);
+    browser.tab_mut().entries = entries.clone();
+    let dragged = ["/w/a", "/w/f.txt"].map(PathBuf::from).to_vec();
+    browser.drag_from_pane(crate::model::BrowserPaneId::PRIMARY, dragged);
+    let selected = &mut browser.tab_mut().selected_paths;
+    selected.select_indices(&entries, [1]);
 
     let fits = |path: &str| browser.own_drag_fits_into(Path::new(path));
     assert!(fits("/w/b"));
@@ -158,16 +158,19 @@ async fn a_drop_into_the_folder_opened_by_resting_leaves_nothing_outside_it_sele
         .tab_mut()
         .choose_view_mode(crate::model::BrowserViewMode::List);
     browser.select_path(root.join("a.txt"));
+    let dragged = browser.drag_from_pane(
+        crate::model::BrowserPaneId::PRIMARY,
+        vec![root.join("a.txt")],
+    );
 
     let rested = browser.update(Message::DragRestedOnFolder(
         crate::model::BrowserPaneId::PRIMARY,
         inner.clone(),
     ));
     drive(&mut browser, rested).await;
-    let uris = desktop_linux::serialize_file_uri_list(&[root.join("a.txt")]);
     let dropped = browser.update(Message::Dropped(
         FileDropTarget::Directory(inner.clone()),
-        Ok(Transfer::Files(uris.lines().map(str::to_owned).collect())),
+        Ok(dragged),
         DragOrigin::ThisApp,
     ));
     drive(&mut browser, dropped).await;
@@ -202,22 +205,25 @@ fn an_own_drag_of_one_new_folder_becomes_a_favorite_where_it_is_dropped() {
     .into();
     let entries = entries.in_directory(Path::new("/w"));
     browser.tab_mut().entries = entries.clone();
+    let drag = |browser: &mut FileBrowser, chosen: &[usize]| {
+        let paths = chosen.iter().map(|index| entries[*index].path());
+        let paths = paths.map(Path::to_path_buf).collect();
+        browser.drag_from_pane(crate::model::BrowserPaneId::PRIMARY, paths)
+    };
     let makes_favorite = |browser: &mut FileBrowser, chosen: &[usize]| {
-        let selected = &mut browser.tab_mut().selected_paths;
-        selected.clear();
-        selected.select_indices(&entries, chosen.iter().copied());
+        drag(browser, chosen);
         browser.own_drag_makes_favorite()
     };
     assert!(!makes_favorite(&mut browser, &[2]), "文件");
     assert!(!makes_favorite(&mut browser, &[0, 1]), "两个");
     assert!(makes_favorite(&mut browser, &[0]));
 
-    let uris = desktop_linux::serialize_file_uri_list(&[PathBuf::from("/w/a")]);
+    let dragged = drag(&mut browser, &[0]);
     drop(browser.update(Message::Dropped(
         FileDropTarget::SidebarBookmarkSlot(crate::model::SidebarBookmarkDropSlot::Insert {
             index: 0,
         }),
-        Ok(Transfer::Files(uris.lines().map(str::to_owned).collect())),
+        Ok(dragged),
         DragOrigin::ThisApp,
     )));
 

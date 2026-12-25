@@ -443,7 +443,7 @@ impl App for Shelf {
         let rows = (0..3).map(|index| {
             crate::item(crate::text(format!("文件 {index}")).width(crate::fill()))
                 .on_press(move |app: &mut Shelf| app.picked = index)
-                .drag(move |_: &Shelf| Transfer::Files(vec![format!("file:///tmp/{index}.txt")]))
+                .drag(move |_: &mut Shelf| Transfer::Files(vec![format!("file:///tmp/{index}.txt")]))
                 .into()
         });
         column(rows.collect()).padding(10).into()
@@ -451,18 +451,19 @@ impl App for Shelf {
 }
 
 #[test]
-fn an_item_starts_a_drag_only_after_the_pointer_moves_away() {
+fn an_item_that_can_be_dragged_is_clicked_on_release_and_dragged_once_the_pointer_moves_away() {
     let mut harness = Harness::new(Shelf { picked: 0 }, WIDTH, HEIGHT);
     harness.settle();
     let row = harness.runtime.bounds_of::<crate::Item<Shelf>>(MAIN_WINDOW)[1];
     let (x, y) = (f64::from(row.x + 20), f64::from(row.y + row.height / 2));
     harness.send(InputEvent::PointerMoved { x, y });
-    harness.send(InputEvent::PointerPressed {
-        x,
-        y,
-        button: PointerButton::Primary,
-    });
-    assert_eq!(harness.runtime.app().picked, 1, "按下就选中");
+    let button = PointerButton::Primary;
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    assert_eq!(harness.runtime.app().picked, 0, "还不知道是点还是拖");
+    harness.send(InputEvent::PointerReleased { x, y, button });
+    assert_eq!(harness.runtime.app().picked, 1, "没挪开就松手是点");
+    harness.change(|app| app.picked = 0);
+    harness.send(InputEvent::PointerPressed { x, y, button });
     assert!(
         harness
             .request(InputEvent::PointerMoved { x: x + 2.0, y })
@@ -474,6 +475,7 @@ fn an_item_starts_a_drag_only_after_the_pointer_moves_away() {
         .request(InputEvent::PointerMoved { x: x + 30.0, y })
         .drag
         .expect("拖出去了");
+    assert_eq!(harness.runtime.app().picked, 0, "拖走的不算点");
     assert_eq!(
         dragged.transfer,
         Transfer::Files(vec!["file:///tmp/1.txt".into()])

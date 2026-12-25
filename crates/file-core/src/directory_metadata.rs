@@ -11,6 +11,7 @@ use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 use crate::entry_record::EntryRecord;
+use crate::scan::is_hidden_name;
 use crate::{DirectoryEntry, FileError, FileKind, LinkTarget, ScanWarning};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,10 +280,22 @@ impl DiscoveredDirectoryEntry {
         self.inner.identity_names()
     }
 
-    /// 监视器报来的变化条目在 stat 的同一次阻塞调用里顺带读扩展属性：带标签的文件被编辑后，
-    /// 换上的新条目一进列表就有标签，圆点不会先消失再出现；改了样式的文件夹马上换样子。
-    pub(crate) fn read_attributes(&self) {
-        self.inner.read_attributes();
+    /// 磁盘上这个路径现在是什么（监视器报来的变化、放到书架上的）。阻塞。顺带读扩展属性：带标签的文件被编辑
+    /// 后，换上的新条目一进列表就有标签，圆点不会先消失再出现；改了样式的文件夹马上换样子。
+    pub fn read(path: &Path) -> std::io::Result<Self> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_os_string();
+        let is_hidden = is_hidden_name(&name);
+        let kind = FileKind::of(metadata.file_type());
+        let entry = Self::with_complete_filesystem_metadata(
+            path.to_path_buf(),
+            name,
+            kind,
+            is_hidden,
+            &metadata,
+        );
+        entry.inner.read_attributes();
+        Ok(entry)
     }
 
     /// 界面用的条目：指向同一份记录，之后补上的文件信息两边都看得到。

@@ -142,6 +142,8 @@ pub enum IconSymbol {
     Sigma,
     SeparatorVertical,
     MoveHorizontal,
+    /// 书架：放东西的托盘。
+    Inbox,
 }
 
 impl IconSymbol {
@@ -287,6 +289,7 @@ impl IconSymbol {
                 include_bytes!("../assets/icons/lucide/separator-vertical.svg")
             }
             Self::MoveHorizontal => include_bytes!("../assets/icons/lucide/move-horizontal.svg"),
+            Self::Inbox => include_bytes!("../assets/icons/lucide/inbox.svg"),
         }
     }
 }

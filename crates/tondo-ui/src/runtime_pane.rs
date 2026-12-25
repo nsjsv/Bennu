@@ -316,19 +316,23 @@ impl<A: App> Pane<A> {
                 self.send(common, previous, &Event::DragLeft, now);
             }
         }
-        self.set_dragging_in(Some(IncomingDrag {
+        let drag = IncomingDrag {
             offered,
             origin,
             at: (x, y),
             taker,
-        }));
+        };
+        self.set_dragging_in(common, Some(drag));
     }
 
     /// 拖进来的东西换了：进来、走了的时候整窗重排，排版时看有没有拖着东西进来的
-    /// （[`crate::widget::LayoutCx::incoming_drag`]）跟着变样子。
-    pub(super) fn set_dragging_in(&mut self, drag: Option<IncomingDrag>) {
+    /// （[`crate::widget::LayoutCx::incoming_drag`]）跟着变样子；也告诉应用。
+    pub(super) fn set_dragging_in(&mut self, common: &mut Common<A>, drag: Option<IncomingDrag>) {
         if self.dragging_in.is_some() != drag.is_some() {
             self.tree.invalidate_layout();
+            let dragged = drag.map(|drag| (drag.offered, drag.origin));
+            common.app.dragged_in(self.id, dragged);
+            common.view_stale = true;
         }
         self.dragging_in = drag;
     }

@@ -218,8 +218,12 @@ pub fn parse_gnome_copied_files(
     Ok(FileClipboardSelection::new(operation, paths, access))
 }
 
-pub fn serialize_file_uri_list(paths: &[PathBuf]) -> String {
-    uri_list(paths, FileAccess::Own)
+/// 每个文件的 `file:` 地址（拖放）。
+pub fn file_uris(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| path_uri(path, FileAccess::Own))
+        .collect()
 }
 
 fn uri_list(paths: &[PathBuf], access: FileAccess) -> String {
@@ -279,10 +283,12 @@ fn uri_lines(payload: &str) -> impl Iterator<Item = &str> {
 }
 
 fn path_uri(path: &Path, access: FileAccess) -> String {
-    let mut uri = String::from(match access {
+    let scheme = match access {
         FileAccess::Own => "file://",
         FileAccess::Administrator => "admin://",
-    });
+    };
+    let mut uri = String::with_capacity(scheme.len() + path.as_os_str().len());
+    uri.push_str(scheme);
     for byte in path.as_os_str().as_bytes() {
         match *byte {
             b'/' | b'-' | b'.' | b'_' | b'~' => uri.push(*byte as char),
@@ -376,13 +382,13 @@ mod tests {
             PathBuf::from(OsString::from_vec(b"/tmp/non-utf8-\xFF".to_vec())),
         ];
 
-        let payload = serialize_file_uri_list(&paths);
+        let uris = file_uris(&paths);
 
         assert_eq!(
-            payload,
-            "file:///tmp/Bennu/a%20b.txt\nfile:///tmp/non-utf8-%FF"
+            uris,
+            ["file:///tmp/Bennu/a%20b.txt", "file:///tmp/non-utf8-%FF"]
         );
-        assert_eq!(parse_file_uri_list(&payload).unwrap(), paths);
+        assert_eq!(parse_file_uri_list(&uris.join("\n")).unwrap(), paths);
     }
 
     #[test]

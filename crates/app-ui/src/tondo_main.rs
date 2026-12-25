@@ -43,6 +43,7 @@ mod scaling_tests;
 mod search_bar;
 mod search_rows;
 mod secrets;
+mod shelf;
 mod shortcut_help;
 mod sidebar;
 mod super_box;
@@ -71,7 +72,7 @@ use desktop_linux::{
 };
 use futures::channel::oneshot;
 use futures::StreamExt;
-use tondo::{Activation, Formats, KeyInput, PointerButton, Transfer};
+use tondo::{Activation, DragOrigin, Formats, KeyInput, PointerButton, Transfer};
 use tondo_ui::{
     swap, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
     WindowId, WindowState, MAIN_WINDOW,
@@ -121,6 +122,7 @@ pub(crate) fn run(
         focus_reported: false,
         search_focused: false,
         search_requests: 0,
+        files_over: None,
         activation: None,
         rename_focus: None,
         filter_panel: None,
@@ -157,6 +159,8 @@ pub(crate) struct MainShell {
     search_focused: bool,
     /// 按过几次搜索的快捷键：光标已经在搜索框里时再按，里面的字又全选上。
     search_requests: u64,
+    /// 正在主窗口里拖着文件，是谁拖的。
+    files_over: Option<DragOrigin>,
     /// 最近一次要把主窗口提到前面（再次启动、别的窗口里叫它）。
     activation: Option<Activation>,
     /// 状态机要改名框拿焦点了（开始改名时说），拿到时选中哪一段（字节）。记着是哪个文件的：换了一个改名，
@@ -648,6 +652,17 @@ impl App for MainShell {
     fn modifiers(&mut self, _window: WindowId, held: tondo::Modifiers) -> bool {
         self.dispatch(Message::KeyboardModifiersChanged(keys::modifiers(held)));
         true
+    }
+
+    fn dragged_in(
+        &mut self,
+        window: WindowId,
+        dragged: Option<(tondo::TransferKinds, DragOrigin)>,
+    ) {
+        if window == MAIN_WINDOW {
+            let files = dragged.filter(|(offered, _)| offered.files);
+            self.files_over = files.map(|(_, origin)| origin);
+        }
     }
 
     fn started(&mut self, handle: Handle<Self>) {

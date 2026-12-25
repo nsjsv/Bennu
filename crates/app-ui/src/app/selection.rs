@@ -32,6 +32,8 @@ mod display_order;
 mod keyboard_navigation;
 mod media_next;
 mod menu_state;
+mod own_drag;
+pub(super) use own_drag::OwnDrag;
 mod scope_selection;
 mod selected_entries;
 #[cfg(test)]

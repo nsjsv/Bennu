@@ -114,6 +114,10 @@ impl FileBrowser {
     /// 摆工具栏、改名时 Esc 只管它们；别的照 [`Self::handle_escape_shortcut`] 一层层退。
     fn handle_escape_key(&mut self) -> Task<Message> {
         if self.focused_window == self.main_window {
+            if self.shelf.is_open() {
+                self.shelf.close();
+                return Task::none();
+            }
             if let Some(task) = self.escape_toolbar_editing() {
                 return task;
             }

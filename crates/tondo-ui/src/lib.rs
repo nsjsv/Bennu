@@ -44,6 +44,7 @@ mod widgets {
     pub mod faded;
     pub mod fitted;
     pub mod flow;
+    pub mod fluid;
     pub mod gathering;
     pub mod gestures;
     mod glass;
@@ -67,6 +68,7 @@ mod widgets {
     pub mod pages;
     mod panel;
     pub mod picture;
+    pub mod pile;
     pub mod pointer;
     pub mod popover;
     pub(crate) mod press;
@@ -153,6 +155,7 @@ pub use widgets::drop_area::{drop_area, DropArea};
 pub use widgets::edit_menu::{EditCommand, EditMenu, Editing};
 pub use widgets::fitted::{fitted, Fitted};
 pub use widgets::flow::{wrap, Flow};
+pub use widgets::fluid::{fluid, Fluid};
 pub use widgets::gathering::{gathering, Gathering};
 pub use widgets::gestures::{gestures, Gestures, KeyAction, Wheel};
 pub use widgets::hover_overlay::{hover_overlay, HoverOverlay, HOVER_OVERLAY_IDLE};
@@ -176,6 +179,7 @@ pub use widgets::option_card::{option_card, OptionCard};
 pub use widgets::overflow_row::{drop_row, overflow_row, OverflowRow, Yields};
 pub use widgets::pages::{pages, Pages};
 pub use widgets::picture::{image, svg, Fit, Picture};
+pub use widgets::pile::{pile, Pile};
 
 pub use tondo::{Image, Resample, Svg, VideoFrame};
 pub use widgets::faded::{faded, Faded};
@@ -287,6 +291,10 @@ pub trait App: Sized + 'static {
     fn modifiers(&mut self, _window: WindowId, _modifiers: Modifiers) -> bool {
         false
     }
+
+    /// 拖着的东西进了窗口 `window`：有哪几种、谁拖的；走了、放下了是 `None`。要把放得进的地方提前亮出来的记下来，
+    /// 框架接着重新描述。在窗口里挪不再说。
+    fn dragged_in(&mut self, _window: WindowId, _dragged: Option<(tondo::TransferKinds, DragOrigin)>) {}
 
     /// 应用自己有随时间变的状态（模拟的复制进度、计时）时返回真：这期间框架每帧先调
     /// [`App::tick`]，再重新生成描述。

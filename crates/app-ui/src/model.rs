@@ -275,6 +275,7 @@ pub(crate) enum Message {
     NetworkAddress(crate::app::network_address::NetworkAddressMessage),
     NetworkNeighborhood(crate::app::network_neighborhood::NetworkNeighborhoodMessage),
     AdminFolder(crate::app::admin_folders::AdminFolderMessage),
+    Shelf(crate::app::shelf::ShelfMessage),
     NetworkConnection(NetworkConnectionMessage),
     StateDatabaseLoaded(Result<LoadedStateDatabase, String>),
     DirectoryDiscoveryBatch(DirectoryLoadRequest, DirectoryDiscoveryBatch),

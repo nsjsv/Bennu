@@ -361,8 +361,8 @@ impl<S: 'static> List<S> {
         self
     }
 
-    /// 按住选中的拖开时拖走什么（选中的那些文件）。
-    pub fn drag(mut self, payload: impl Fn(&S, &Selection) -> Transfer + 'static) -> Self {
+    /// 按住选中的拖开时拖走什么（选中的那些文件），应用这时记下自己拖着什么。
+    pub fn drag(mut self, payload: impl Fn(&mut S, &Selection) -> Transfer + 'static) -> Self {
         self.payload = Some(Rc::new(payload));
         self
     }

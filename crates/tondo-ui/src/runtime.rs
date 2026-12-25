@@ -887,6 +887,10 @@ mod stretch_tests;
 mod gathering_tests;
 
 #[cfg(test)]
+#[path = "pile_tests.rs"]
+mod pile_tests;
+
+#[cfg(test)]
 #[path = "sliding_out_tests.rs"]
 mod sliding_out_tests;
 

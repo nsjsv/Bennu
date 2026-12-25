@@ -40,6 +40,8 @@ pub(crate) enum FileDropTarget {
     LocalSend,
     /// 侧栏 LocalSend 下面的收藏设备（证书指纹）：直接发给它。
     LocalSendDevice(String),
+    /// 书架：只记着，不动文件。
+    Shelf,
     SidebarBookmarkSlot(SidebarBookmarkDropSlot),
     Tab(TabFileDropTarget),
     /// 终端网格：往这个标签（会话号）打带引号的路径。不是复制也不是移动，按什么键都一样。
@@ -65,6 +67,7 @@ impl FileDropTarget {
             | Self::Trash
             | Self::LocalSend
             | Self::LocalSendDevice(_)
+            | Self::Shelf
             | Self::SidebarBookmarkSlot(_)
             | Self::Tab(TabFileDropTarget {
                 destination: TabDropDestination::Trash,

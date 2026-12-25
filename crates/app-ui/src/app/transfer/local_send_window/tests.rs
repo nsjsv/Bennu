@@ -57,9 +57,10 @@ fn sizes_fill_in_by_path_and_results_for_removed_items_are_dropped() {
         complete: true,
     });
 
-    browser.accept_staged_size(Path::new("/a"), measured.clone());
+    let of = |path: &str| HashMap::from([(PathBuf::from(path), measured.clone())]);
+    browser.accept_staged_sizes(of("/a"));
     browser.remove_staged_item(Path::new("/b"));
-    browser.accept_staged_size(Path::new("/b"), measured.clone());
+    browser.accept_staged_sizes(of("/b"));
 
     assert_eq!(staged_paths(&browser), vec![PathBuf::from("/a")]);
     assert_eq!(staged(&browser)[0].size, measured);
@@ -114,33 +115,36 @@ fn staged_size_reads_files_and_sums_folders() {
     std::fs::write(folder.join("b.txt"), b"abc").unwrap();
     std::fs::write(folder.join("inner/c.txt"), b"de").unwrap();
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap();
-    let measure =
-        |path: &Path| runtime.block_on(staged_size(path.to_path_buf(), CancellationToken::new()));
+    let missing = directory.path().join("missing");
+    let added = [&file, &folder, &missing].map(|path| (path.clone(), CancellationToken::new()));
+
+    let (files, folders) = staged_file_sizes(added.to_vec());
 
     assert_eq!(
-        measure(&file),
+        files[&file],
         StagedSize::Measured(RecursiveTotalSize {
             bytes: 5,
             complete: true
         })
     );
+    assert!(matches!(files[&missing], StagedSize::Unreadable(_)));
+    let [(left, measuring)] = folders.as_slice() else {
+        panic!("只剩一个文件夹没量");
+    };
+    assert_eq!(*left, folder);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
     // 文件夹与列表视图同一规则（子文件夹条目自身的大小也算进去，随文件系统而异）。
     let inner_len = std::fs::metadata(folder.join("inner")).unwrap().len();
     assert_eq!(
-        measure(&folder),
+        runtime.block_on(staged_folder_size(&folder, measuring)),
         StagedSize::Measured(RecursiveTotalSize {
             bytes: 3 + 2 + inner_len,
             complete: true
         })
     );
-    assert!(matches!(
-        measure(&directory.path().join("missing")),
-        StagedSize::Unreadable(_)
-    ));
 }
 
 #[test]

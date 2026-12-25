@@ -2,7 +2,7 @@
 //! 在后台做，做完交回界面线程入队。不覆盖的规则就定在这里：复制、移动遇到同名一律
 //! 自动编号，压缩包找一个空着的名字，转换和解压由引擎自己避开已有的名字。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -151,9 +151,10 @@ fn no_item_fits(skipped: &[String]) -> String {
 
 async fn prepare_convert(format: ConvertFormat, input: Vec<PathBuf>) -> Result<StepPlan, String> {
     let sources = classify_convert_sources(input.clone()).await;
+    let convertible: HashSet<&PathBuf> = sources.iter().map(|source| &source.path).collect();
     let mut skipped = input
         .iter()
-        .filter(|path| !sources.iter().any(|source| source.path == **path))
+        .filter(|path| !convertible.contains(path))
         .map(|path| tr!("%1: cannot be converted", display_name(path)))
         .collect::<Vec<_>>();
     let encoders = file_core::available_conversion_encoders().await;

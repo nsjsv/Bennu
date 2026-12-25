@@ -32,6 +32,8 @@ use crate::model::{Message, WindowControlSide};
 pub(super) const DEFAULT_SIZE: (u32, u32) = (460, 640);
 pub(super) const MIN_SIZE: (u32, u32) = (380, 460);
 const STAGED_NAME_MAX_CHARS: usize = 40;
+/// 待发的最多列几行：选几千个时没人会一行行看，每行都画的话开着窗口就一直卡。
+const STAGED_ROWS_SHOWN: usize = 100;
 const EMPTY_ICON_SIZE: f32 = 28.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +53,9 @@ struct DevicesPage {
     /// 正在从手机接收时的那一块。
     link: Option<LinkReceivePhase>,
     tab: StagedTab,
+    /// 最前面几个，见 [`STAGED_ROWS_SHOWN`]。
     staged: Vec<StagedRow>,
+    staged_count: usize,
     /// 待发的总大小。
     total: String,
     text: String,
@@ -91,6 +95,7 @@ impl LocalSendSnapshot {
                 staged: window
                     .staged
                     .iter()
+                    .take(STAGED_ROWS_SHOWN)
                     .map(|item| StagedRow {
                         path: item.path.clone(),
                         // 文件名是用户内容，不做本地化；根目录没有文件名时显示完整路径。
@@ -105,6 +110,7 @@ impl LocalSendSnapshot {
                         size: staged_size_text(&item.size),
                     })
                     .collect(),
+                staged_count: window.staged.len(),
                 total: staged_total_text(window.staged.iter().map(|item| &item.size)),
                 text: window.text.clone(),
                 address_form: window.address_form.clone(),
@@ -320,7 +326,7 @@ fn choose_buttons() -> Item {
 
 fn staged_files(app: &WindowsApp, page: &DevicesPage) -> Item {
     let mut lines: Vec<Item> = vec![row![
-        text(tr!("%1 item(s) · %2", page.staged.len(), page.total))
+        text(tr!("%1 item(s) · %2", page.staged_count, page.total))
             .size(TextSize::Heading)
             .width(tondo_ui::fill()),
         button(tr!("Clear list")).on_press(|app: &mut WindowsApp| {
@@ -345,6 +351,11 @@ fn staged_files(app: &WindowsApp, page: &DevicesPage) -> Item {
         ];
         Item::from(line.gap(8.0).align(Align::Center)).key(&each.path)
     }));
+    if page.staged_count > page.staged.len() {
+        let left_out = page.staged_count - page.staged.len();
+        let left_out = text(tr!("and %1 more", left_out)).size(TextSize::Caption);
+        lines.push(Item::from(left_out.tone(Tone::Muted)).key("没列的"));
+    }
     lines.push(choose_buttons());
     gathering(lines).gap(6.0).into()
 }

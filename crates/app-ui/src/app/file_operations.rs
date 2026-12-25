@@ -1,5 +1,5 @@
 use crate::task::{Task, UiTask};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -286,10 +286,11 @@ impl FileBrowser {
                         },
                     );
                 }
+                let kept = untrashable.iter().collect::<HashSet<_>>();
                 Some(
                     paths
                         .iter()
-                        .filter(|path| !untrashable.contains(path))
+                        .filter(|path| !kept.contains(path))
                         .cloned()
                         .collect::<Vec<_>>(),
                 )

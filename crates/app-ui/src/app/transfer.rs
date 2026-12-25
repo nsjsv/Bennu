@@ -8,6 +8,7 @@
 //!   `CancellationToken` 收尾；完成/超时由服务自停。
 //! - 收藏设备（接收时算信任）只存在 UserConfig 里，改动经 `favorites.rs` 推给服务。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -160,10 +161,7 @@ pub(crate) enum TransferMessage {
     LocalSendWindowRequested,
     ChooserPressed(ChooserTarget),
     LocalSendPathsChosen(Result<Vec<PathBuf>, String>),
-    StagedSizeMeasured {
-        path: PathBuf,
-        size: StagedSize,
-    },
+    StagedSizesMeasured(HashMap<PathBuf, StagedSize>),
     StagedItemRemoved(PathBuf),
     StagedItemsCleared,
     StagedTabSelected(StagedTab),
@@ -501,8 +499,8 @@ impl FileBrowser {
                 self.show_global_error(error);
                 crate::task::Task::none()
             }
-            TransferMessage::StagedSizeMeasured { path, size } => {
-                self.accept_staged_size(&path, size);
+            TransferMessage::StagedSizesMeasured(sizes) => {
+                self.accept_staged_sizes(sizes);
                 crate::task::Task::none()
             }
             TransferMessage::StagedItemRemoved(path) => {

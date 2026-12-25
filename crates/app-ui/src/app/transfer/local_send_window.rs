@@ -5,9 +5,12 @@
 //! 标签发一段文字。待发列表、文字、"按 IP 添加"表单都在 [`LocalSendWindow`] 里，随窗口：
 //! 关窗整个丢掉（还在测的大小跟着停），进行中的直推不受影响。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
+use bennu_ui_types::stream;
+use futures::SinkExt;
 use tokio_util::sync::CancellationToken;
 
 use super::super::FileBrowser;
@@ -92,21 +95,23 @@ impl FileBrowser {
     /// 大小，然后打开窗口。
     pub(in crate::app) fn stage_local_send_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         let paths = self.sendable_paths(paths);
-        let mut commands = vec![self.open_local_send_window()];
+        let opened = self.open_local_send_window();
         let window = self.local_send.get_or_insert_with(LocalSendWindow::default);
-        for path in paths {
-            if window.staged.iter().any(|item| item.path == path) {
-                continue;
-            }
-            let measuring = CancellationToken::new();
-            commands.push(measure_staged_size(path.clone(), measuring.clone()));
-            window.staged.push(StagedItem {
-                path,
+        let mut known: HashSet<PathBuf> =
+            window.staged.iter().map(|item| item.path.clone()).collect();
+        let added: Vec<_> = paths
+            .into_iter()
+            .filter(|path| known.insert(path.clone()))
+            .map(|path| (path, CancellationToken::new()))
+            .collect();
+        window
+            .staged
+            .extend(added.iter().map(|(path, measuring)| StagedItem {
+                path: path.clone(),
                 size: StagedSize::Measuring,
-                measuring,
-            });
-        }
-        Task::batch(commands)
+                measuring: measuring.clone(),
+            }));
+        Task::batch([opened, measure_staged(added)])
     }
 
     /// 拖进来的路径里能发的：压缩包里的虚拟路径发不了，跳过并提示一次。
@@ -125,14 +130,13 @@ impl FileBrowser {
 
     /// 按路径回填；已被移除的项找不到就丢弃。同一路径移除后又加入时，旧测量的
     /// 结果量的也是这个路径，照样可用。
-    pub(super) fn accept_staged_size(&mut self, path: &Path, size: StagedSize) {
-        if let Some(item) = self
-            .local_send
-            .iter_mut()
-            .flat_map(|window| window.staged.iter_mut())
-            .find(|item| item.path == path)
-        {
-            item.size = size;
+    pub(super) fn accept_staged_sizes(&mut self, mut sizes: HashMap<PathBuf, StagedSize>) {
+        if let Some(window) = &mut self.local_send {
+            for item in &mut window.staged {
+                if let Some(size) = sizes.remove(&item.path) {
+                    item.size = size;
+                }
+            }
         }
     }
 
@@ -164,26 +168,62 @@ impl FileBrowser {
     }
 }
 
-/// 文件取元数据长度；文件夹与列表视图同一规则递归求和，读不全时标"≥"。
-fn measure_staged_size(path: PathBuf, measuring: CancellationToken) -> Task<Message> {
-    let measured_path = path.clone();
-    Task::perform(staged_size(measured_path, measuring), move |size| {
-        Message::Transfer(TransferMessage::StagedSizeMeasured { path, size })
-    })
+/// 一起加进来的几个各多大：文件一趟看完一起报（一个报一次的话，几千个就把窗口重画几千遍），文件夹量完一个报一个。
+fn measure_staged(added: Vec<(PathBuf, CancellationToken)>) -> Task<Message> {
+    let measured = |sizes| Message::Transfer(TransferMessage::StagedSizesMeasured(sizes));
+    Task::stream(stream::channel(4, async move |mut output| {
+        let (files, folders) = tokio::task::spawn_blocking(move || staged_file_sizes(added))
+            .await
+            .expect("看大小不会崩");
+        // 收的那头没了是窗口关了：不用再量。
+        if output.send(measured(files)).await.is_err() {
+            return;
+        }
+        for (path, measuring) in folders {
+            if measuring.is_cancelled() {
+                continue;
+            }
+            let size = staged_folder_size(&path, &measuring).await;
+            if output
+                .send(measured(HashMap::from([(path, size)])))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    }))
 }
 
-async fn staged_size(path: PathBuf, measuring: CancellationToken) -> StagedSize {
-    let metadata = match tokio::fs::metadata(&path).await {
-        Ok(metadata) => metadata,
-        Err(error) => return StagedSize::Unreadable(error.to_string()),
-    };
-    if !metadata.is_dir() {
-        return StagedSize::Measured(RecursiveTotalSize {
-            bytes: metadata.len(),
-            complete: true,
-        });
+/// 文件（和看不了的）的大小；文件夹挑出来另外量。
+fn staged_file_sizes(
+    added: Vec<(PathBuf, CancellationToken)>,
+) -> (
+    HashMap<PathBuf, StagedSize>,
+    Vec<(PathBuf, CancellationToken)>,
+) {
+    let mut files = HashMap::new();
+    let mut folders = Vec::new();
+    for (path, measuring) in added {
+        let size = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {
+                folders.push((path, measuring));
+                continue;
+            }
+            Ok(metadata) => StagedSize::Measured(RecursiveTotalSize {
+                bytes: metadata.len(),
+                complete: true,
+            }),
+            Err(error) => StagedSize::Unreadable(error.to_string()),
+        };
+        files.insert(path, size);
     }
-    match measure_directories(&[path], &measuring, |_| {}).await {
+    (files, folders)
+}
+
+/// 与列表视图同一规则递归求和，读不全时标"≥"。
+async fn staged_folder_size(folder: &Path, measuring: &CancellationToken) -> StagedSize {
+    match measure_directories(&[folder.to_path_buf()], measuring, |_| {}).await {
         Ok(usage) => StagedSize::Measured(usage.into()),
         // 被取消的结果到达时该项已不在列表里，回填时会被丢弃。
         Err(MeasureFailure::Cancelled) => StagedSize::Measuring,

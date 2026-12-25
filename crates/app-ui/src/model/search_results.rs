@@ -1,7 +1,8 @@
 //! 搜索位置上的结果：命中转成标签的普通条目（列表、网格、选择、拖动、重命名都按普通
 //! 文件处理），条目装不下的摘要与高亮记在搜索状态的详情里，两边在这里一起变。
 
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 use file_search::{SearchQuery, SearchResultBatch};
@@ -127,8 +128,9 @@ impl BrowserTab {
         let Some(search) = self.location.search_mut() else {
             return false;
         };
-        let is_removed =
-            |path: &std::path::Path| removed.iter().any(|removed| path.starts_with(removed));
+        // 逐条比是结果数乘删掉的个数：搜出几千个全删时界面卡几秒。
+        let removed: HashSet<&Path> = removed.iter().map(PathBuf::as_path).collect();
+        let is_removed = |path: &Path| path.ancestors().any(|around| removed.contains(around));
         if !self.entries.iter().any(|entry| is_removed(entry.path())) {
             return false;
         }
@@ -145,17 +147,21 @@ impl BrowserTab {
         &mut self,
         changed: &[(PathBuf, Vec<file_core::Tag>)],
     ) -> bool {
+        let changed: HashMap<&Path, &Vec<file_core::Tag>> = changed
+            .iter()
+            .map(|(path, tags)| (path.as_path(), tags))
+            .collect();
         if self.location.search().is_none()
             || !self
                 .entries
                 .iter()
-                .any(|entry| changed.iter().any(|(path, _)| path == entry.path()))
+                .any(|entry| changed.contains_key(entry.path()))
         {
             return false;
         }
         for entry in self.entries.make_mut() {
-            if let Some((_, tags)) = changed.iter().find(|(path, _)| path == entry.path()) {
-                *entry = entry.with_tags(tags.clone());
+            if let Some(tags) = changed.get(entry.path()) {
+                *entry = entry.with_tags(tags.to_vec());
             }
         }
         true

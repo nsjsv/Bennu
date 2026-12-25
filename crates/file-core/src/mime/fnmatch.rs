@@ -1,14 +1,8 @@
 //! `fnmatch(pattern, name, 0)`：类型库里少数后缀树表达不了的名字规则用它比对
 //! （`README*`、`*.[1-9]`、`makefile.*`）。不带标志，所以 `*` 也匹配 `/` 和开头的点。
 
-pub(super) fn fnmatch(pattern: &str, name: &str) -> bool {
-    let pattern = pattern.chars().collect::<Vec<_>>();
-    let name = name.chars().collect::<Vec<_>>();
-    matches_from(&pattern, &name)
-}
-
 /// 回溯到最近一个 `*`：`*` 先吞零个字，后面对不上再让它多吞一个。
-fn matches_from(pattern: &[char], name: &[char]) -> bool {
+pub(super) fn fnmatch(pattern: &[char], name: &[char]) -> bool {
     let (mut p, mut n) = (0usize, 0usize);
     let mut star: Option<(usize, usize)> = None;
     while n < name.len() {
@@ -51,8 +45,19 @@ fn matches_from(pattern: &[char], name: &[char]) -> bool {
         match star {
             Some((star_p, star_n)) => {
                 p = star_p + 1;
-                n = star_n + 1;
-                star = Some((star_p, star_n + 1));
+                // `*` 后面是普通字时直接跳到下一个这个字，中间的一定对不上。
+                let skipped = match pattern.get(p) {
+                    Some(wanted) if !matches!(wanted, '*' | '?' | '[' | '\\') => {
+                        let ahead = &name[star_n + 1..];
+                        match ahead.iter().position(|character| character == wanted) {
+                            Some(skipped) => skipped,
+                            None => return false,
+                        }
+                    }
+                    _ => 0,
+                };
+                n = star_n + 1 + skipped;
+                star = Some((star_p, n));
             }
             None => return false,
         }
@@ -91,10 +96,11 @@ fn bracket(pattern: &[char], open: usize, character: char) -> Option<(bool, usiz
 
 #[cfg(test)]
 mod tests {
-    use super::fnmatch;
-
     #[test]
     fn wildcards_and_classes() {
+        let characters = |text: &str| text.chars().collect::<Vec<_>>();
+        let fnmatch =
+            |pattern: &str, name: &str| super::fnmatch(&characters(pattern), &characters(name));
         assert!(fnmatch("README*", "README.md"));
         assert!(fnmatch("README*", "README"));
         assert!(!fnmatch("README*", "XREADME"));

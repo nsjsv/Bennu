@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
+use crate::archive_extraction::{archive_kind_for_path, ArchiveKind};
 use crate::media::{media_of_name, MediaByName};
-use crate::mime::{MimeDatabase, NameType};
+use crate::mime::{MimeDatabase, NameType, TypeName};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeFamily {
@@ -92,26 +93,57 @@ const DATABASE_TYPES: [&str; 4] = [
     "application/vnd.dbf",
 ];
 
-/// 同一次查表得出的两种结论；列表里的条目把它记在共享记录里，每个条目只查一次。
+/// 只看名字得出的结论；列表里的条目把它记在共享记录里，每个条目只查一次。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NameTypes {
+    pub(crate) name: TypeName,
     pub(crate) media: MediaByName,
     pub(crate) family: TypeFamily,
+    pub(crate) archive: Option<ArchiveKind>,
+}
+
+/// 由类型定的那几样结论：一个文件夹里几万个名字也就几种类型，库里按类型记着（[`MimeDatabase::verdict`]）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TypeVerdict {
+    name: TypeName,
+    media: MediaByName,
+    family: TypeFamily,
+}
+
+impl TypeVerdict {
+    pub(crate) fn of(types: &MimeDatabase, name: &NameType) -> Self {
+        let media = media_of_name(types, name);
+        let mime = name.clone().without_content();
+        Self {
+            name: mime.map_or(TypeName::UNKNOWN, |mime| {
+                TypeName::of(&types.canonical(&mime))
+            }),
+            media,
+            family: family_of_name(types, name, media),
+        }
+    }
 }
 
 pub(crate) fn name_types(path: &Path) -> NameTypes {
     let Some(file_name) = path.file_name() else {
         return NameTypes {
+            name: TypeName::UNKNOWN,
             media: MediaByName::Other,
             family: TypeFamily::Other,
+            archive: None,
         };
     };
     let types = MimeDatabase::system();
-    let name = types.type_from_name(file_name);
-    let media = media_of_name(&types, &name);
-    NameTypes {
+    let TypeVerdict {
+        name,
         media,
-        family: family_of_name(&types, &name, media),
+        family,
+    } = types.verdict(types.type_from_name(file_name));
+    NameTypes {
+        name,
+        media,
+        family,
+        archive: archive_kind_for_path(path),
     }
 }
 

@@ -49,6 +49,7 @@ impl FileBrowser {
             };
         }
         let command = self.dispatch(message);
+        let many_chosen_command = self.look_at_many_chosen();
         // D1 单点收敛:面板开启时让预览状态跟上活动窗格选中项。
         // 面板与 Space 预览共用引擎的 preview 槽,而 clear_preview 被 30 多个
         // 交互入口(拖拽起手、菜单、选择变化……)顺手调用,面板内容随时可能被
@@ -79,6 +80,7 @@ impl FileBrowser {
             git_status_command,
             directory_totals_command,
             root_groups_command,
+            many_chosen_command,
         ])
     }
 
@@ -137,6 +139,10 @@ impl FileBrowser {
             }
             Message::RootGroupKeysComputed(pane_id, keys) => {
                 self.accept_root_group_keys(pane_id, keys)
+            }
+            Message::SelectionTraitsComputed(computed) => {
+                self.accept_selection_traits(computed);
+                Task::none()
             }
             Message::TrashLoaded(generation, outcome) => {
                 self.accept_trash_refresh_completion(generation, outcome)

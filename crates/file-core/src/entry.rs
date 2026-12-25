@@ -1,8 +1,9 @@
-use crate::archive_extraction::archive_opens_as_folder;
+use crate::archive_extraction::ArchiveKind;
 use crate::directory_metadata::{DirectoryMetadataRequirement, DirectoryMetadataState};
 use crate::entry_record::EntryRecord;
 use crate::folder_style::{FolderCover, FolderStyle};
 use crate::media::MediaByName;
+use crate::mime::TypeName;
 use crate::tags::Tag;
 use crate::type_family::TypeFamily;
 use std::ffi::OsStr;
@@ -331,6 +332,16 @@ impl DirectoryEntry {
         self.record.type_family()
     }
 
+    /// 只看名字的类型，不管它是不是文件夹。
+    pub fn type_by_name(&self) -> TypeName {
+        self.record.type_by_name()
+    }
+
+    /// 名字说是压缩包（或外壳）时是哪种，同 `archive_kind_for_path`。
+    pub fn archive_kind(&self) -> Option<ArchiveKind> {
+        self.record.archive_kind()
+    }
+
     /// 读到的标签；还没读是 None（见 [`read_entry_attributes`]）。
     pub fn tags(&self) -> Option<&[Tag]> {
         self.record.tags()
@@ -357,7 +368,8 @@ impl DirectoryEntry {
     /// 条目能否在视图中就地展开:真实目录、指向目录的链接,或当文件夹用的压缩包(外壳不算,见
     /// `ArchiveKind`)。列表展开、图标网格 disclosure、视图切换迁移共用这一判定。
     pub fn expands_as_directory(&self) -> bool {
-        self.followed_kind() == FileKind::Directory || archive_opens_as_folder(self.path())
+        self.followed_kind() == FileKind::Directory
+            || self.archive_kind() == Some(ArchiveKind::Archive)
     }
 }
 

@@ -38,7 +38,7 @@ async fn files_dropped_on_a_toolbar_button_are_what_it_acts_on_wherever_they_com
                 .tag_editor
                 .as_ref()
                 .map(|editor| editor.targets.clone()),
-            Some(vec![PathBuf::from(&report)])
+            Some([PathBuf::from(&report)].into())
         );
         assert!(browser.operation_queue.tasks().is_empty());
     }

@@ -3,6 +3,8 @@
 //! 文件按只读映射使用：`update-mime-database` 写新文件后改名替换，旧映射一直指向旧文件。
 //! 所有偏移都来自文件本身，越界一律当作查不到，坏文件不会让进程崩溃。
 
+use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::fs::File;
 use std::path::Path;
 
@@ -43,8 +45,44 @@ impl CasePass {
     }
 }
 
+/// 一个要认的名字（两遍各一个：原样的、小写的）。
+pub(super) struct WantedName<'n> {
+    text: &'n str,
+    pass: CasePass,
+    /// 通配规则按字比：有规则真要比时才拆。
+    characters: OnceCell<Vec<char>>,
+}
+
+impl<'n> WantedName<'n> {
+    pub(super) fn new(text: &'n str, pass: CasePass) -> Self {
+        Self {
+            text,
+            pass,
+            characters: OnceCell::new(),
+        }
+    }
+}
+
+/// 后缀树表达不了的一条通配规则（如 `README*`、`*.[1-9]`），打开库时就拆好：每个名字要和每条都比一遍。
+struct GlobRule {
+    pattern: Vec<char>,
+    mime: Box<str>,
+    weight_and_flags: u32,
+}
+
+impl GlobRule {
+    /// 开头是普通字的，名字不是这个字开头就不用往下比。
+    fn may_match(&self, name: &str) -> bool {
+        match self.pattern.first() {
+            Some('*' | '?' | '[' | '\\') | None => true,
+            Some(first) => name.starts_with(*first),
+        }
+    }
+}
+
 pub(super) struct MimeCache {
     bytes: CacheBytes,
+    globs: Vec<GlobRule>,
 }
 
 impl MimeCache {
@@ -54,18 +92,26 @@ impl MimeCache {
         if len < HEADER_BYTES {
             return None;
         }
-        let cache = Self {
-            bytes: CacheBytes::map(&file, len)?,
+        Self::reading(CacheBytes::map(&file, len)?)
+    }
+
+    fn reading(bytes: CacheBytes) -> Option<Self> {
+        let mut cache = Self {
+            bytes,
+            globs: Vec::new(),
         };
-        cache.has_supported_version().then_some(cache)
+        if !cache.has_supported_version() {
+            return None;
+        }
+        cache.globs = cache.read_globs();
+        Some(cache)
     }
 
     #[cfg(test)]
     pub(super) fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
-        let cache = Self {
-            bytes: CacheBytes::Owned(bytes),
-        };
-        (cache.bytes().len() >= HEADER_BYTES && cache.has_supported_version()).then_some(cache)
+        (bytes.len() >= HEADER_BYTES)
+            .then(|| Self::reading(CacheBytes::Owned(bytes)))
+            .flatten()
     }
 
     fn has_supported_version(&self) -> bool {
@@ -104,14 +150,29 @@ impl MimeCache {
         while low < high {
             let middle = low + (high - low) / 2;
             let entry = first + middle * entry_bytes;
-            let candidate = self.string(self.offset(entry)?)?;
-            match candidate.as_bytes().cmp(key.as_bytes()) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(entry),
+            match self.compare_string(self.offset(entry)?, key.as_bytes())? {
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+                Ordering::Equal => return Some(entry),
             }
         }
         None
+    }
+
+    /// 文件里 `offset` 处以零结尾的字符串和 `key` 比，不先量它多长、也不拿出来。
+    fn compare_string(&self, offset: usize, key: &[u8]) -> Option<Ordering> {
+        let stored = self.bytes().get(offset..)?;
+        for (index, wanted) in key.iter().enumerate() {
+            match stored.get(index)?.cmp(wanted) {
+                Ordering::Equal => {}
+                // 先到头的（零）比什么都小。
+                different => return Some(different),
+            }
+        }
+        Some(match stored.get(key.len())? {
+            0 => Ordering::Equal,
+            _ => Ordering::Greater,
+        })
     }
 
     pub(super) fn unalias(&self, mime: &str) -> Option<&str> {
@@ -139,10 +200,11 @@ impl MimeCache {
     }
 
     /// 整个名字等于某条规则（如 `makefile`）。
-    pub(super) fn literal(&self, file_name: &str, pass: CasePass) -> Option<&str> {
-        let entry = self.binary_search(LITERAL_LIST, 12, file_name)?;
+    pub(super) fn literal(&self, name: &WantedName<'_>) -> Option<&str> {
+        let entry = self.binary_search(LITERAL_LIST, 12, name.text)?;
         let flags = self.card32(entry + 8)?;
-        pass.accepts(flags)
+        name.pass
+            .accepts(flags)
             .then(|| self.string(self.offset(entry + 4)?))
             .flatten()
     }
@@ -150,8 +212,7 @@ impl MimeCache {
     /// 后缀树：从名字最后一个字往前走，取能走到的最长后缀上的类型。
     pub(super) fn suffix_matches<'a>(
         &'a self,
-        file_name: &str,
-        pass: CasePass,
+        name: &WantedName<'_>,
         matches: &mut Vec<NameMatch<'a>>,
     ) {
         let Some((count, first)) = self
@@ -160,19 +221,18 @@ impl MimeCache {
         else {
             return;
         };
-        let reversed = file_name.chars().rev().collect::<Vec<_>>();
-        self.suffix_node_matches(count, first, &reversed, pass, matches);
+        self.suffix_node_matches(count, first, name.text.chars(), name.pass, matches);
     }
 
     fn suffix_node_matches<'a>(
         &'a self,
         count: usize,
         first: usize,
-        remaining: &[char],
+        mut remaining: std::str::Chars<'_>,
         pass: CasePass,
         matches: &mut Vec<NameMatch<'a>>,
     ) -> bool {
-        let Some((&character, rest)) = remaining.split_first() else {
+        let Some(character) = remaining.next_back() else {
             return false;
         };
         let Some(node) = self.find_child(count, first, u32::from(character)) else {
@@ -183,7 +243,7 @@ impl MimeCache {
             return false;
         };
         // 更长的后缀优先；更深处没有类型时才用这一层的叶子。
-        if self.suffix_node_matches(children, first_child, rest, pass, matches) {
+        if self.suffix_node_matches(children, first_child, remaining, pass, matches) {
             return true;
         }
         let found_before = matches.len();
@@ -216,38 +276,46 @@ impl MimeCache {
             let middle = low + (high - low) / 2;
             let node = first + middle * 12;
             match self.card32(node)?.cmp(&character) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(node),
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+                Ordering::Equal => return Some(node),
             }
         }
         None
     }
 
-    /// 后缀树表达不了的通配规则（如 `README*`、`*.[1-9]`）。
+    fn read_globs(&self) -> Vec<GlobRule> {
+        let Some((count, first)) = self.table(GLOB_LIST) else {
+            return Vec::new();
+        };
+        (0..count)
+            .filter_map(|index| {
+                let entry = first + index * 12;
+                Some(GlobRule {
+                    pattern: self.string(self.offset(entry)?)?.chars().collect(),
+                    mime: self.string(self.offset(entry + 4)?)?.into(),
+                    weight_and_flags: self.card32(entry + 8)?,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn glob_matches<'a>(
         &'a self,
-        file_name: &str,
-        pass: CasePass,
+        name: &WantedName<'_>,
         matches: &mut Vec<NameMatch<'a>>,
     ) {
-        let Some((count, first)) = self.table(GLOB_LIST) else {
-            return;
-        };
-        for index in 0..count {
-            let entry = first + index * 12;
-            let (Some(pattern), Some(mime), Some(flags)) = (
-                self.offset(entry).and_then(|offset| self.string(offset)),
-                self.offset(entry + 4)
-                    .and_then(|offset| self.string(offset)),
-                self.card32(entry + 8),
-            ) else {
-                continue;
-            };
-            if pass.accepts(flags) && fnmatch(pattern, file_name) {
+        for rule in &self.globs {
+            if name.pass.accepts(rule.weight_and_flags)
+                && rule.may_match(name.text)
+                && fnmatch(
+                    &rule.pattern,
+                    name.characters.get_or_init(|| name.text.chars().collect()),
+                )
+            {
                 matches.push(NameMatch {
-                    mime,
-                    weight: flags & WEIGHT_MASK,
+                    mime: &rule.mime,
+                    weight: rule.weight_and_flags & WEIGHT_MASK,
                 });
             }
         }

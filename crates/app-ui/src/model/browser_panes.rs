@@ -32,6 +32,9 @@ mod entry_snapshot;
 pub(crate) use entry_snapshot::{
     next_content_revision, path_hash, run_end, DirectoryEntrySnapshot, EditRuns, EntryEdit,
 };
+mod operation_targets;
+pub(crate) use operation_targets::OperationTargets;
+
 mod selected_paths;
 pub(crate) use selected_paths::{
     SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark,

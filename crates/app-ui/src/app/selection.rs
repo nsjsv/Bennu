@@ -2,9 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use file_core::{
-    archive_opens_as_folder, is_supported_archive_path, DirectoryEntry, EntryNameKind, FileKind,
-};
+use file_core::{archive_opens_as_folder, DirectoryEntry, EntryNameKind, FileKind};
 
 use super::FileBrowser;
 
@@ -12,6 +10,11 @@ use crate::model::{BrowserViewMode, FileDeleteAction, Message};
 
 #[cfg(test)]
 mod activation_tests;
+mod chosen_items;
+#[cfg(test)]
+mod chosen_items_tests;
+pub(crate) use chosen_items::ComputedTraits;
+pub(in crate::app) use chosen_items::SelectionTraitsCache;
 mod clipboard;
 // 高级新建文件夹复用同一收纳谓词，与「用选中项新建文件夹」同语义。
 pub(in crate::app) use clipboard::{gather_sources_in_directory, write_clipboard_text};
@@ -78,13 +81,6 @@ impl FileBrowser {
             self.set_cursor_paste_directory(self.entry_parent_directory(&path));
         }
         Task::none()
-    }
-
-    /// 选中项全部位于本地挂载时才允许创建符号链接;混合选中按远程处理。
-    fn selection_all_paths_local(&self) -> bool {
-        self.selected_paths_for_operation()
-            .iter()
-            .all(|path| !self.path_is_remote_mount(path))
     }
 
     pub(super) fn update_open_column_directory_for_entry(&mut self, path: &Path) {
@@ -194,16 +190,6 @@ impl FileBrowser {
         self.followed_entry_kind(path) == Some(FileKind::Directory) || archive_opens_as_folder(path)
     }
 
-    /// 选中集合中的压缩包条目（真实目录语义），供解压菜单批量消费。
-    pub(super) fn archive_selection_paths(&self) -> Vec<PathBuf> {
-        self.tab()
-            .selected_paths
-            .iter()
-            .filter(|path| is_supported_archive_path(path))
-            .map(Path::to_path_buf)
-            .collect()
-    }
-
     /// 当前浏览目录是否位于压缩包内部（含包根），包内只读门控的单一判定。
     pub(super) fn current_directory_is_inside_archive(&self) -> bool {
         self.tab().current_directory().is_some_and(|directory| {
@@ -220,31 +206,6 @@ impl FileBrowser {
     }
 
     /// 选中且看得见的项，按显示顺序（操作、拖动按这个顺序）；没有时是焦点那一项。
-    pub(super) fn selected_paths_for_operation(&self) -> Vec<PathBuf> {
-        let tab = self.tab();
-        let mut paths = self
-            .display_order()
-            .map(|order| {
-                let mut keyed = tab
-                    .selected_paths
-                    .iter()
-                    .filter_map(|path| Some((order.key(path)?, path)))
-                    .collect::<Vec<_>>();
-                keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-                keyed
-                    .into_iter()
-                    .map(|(_, path)| path.to_path_buf())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if paths.is_empty() {
-            if let Some(path) = tab.selected.clone() {
-                paths.push(path);
-            }
-        }
-        paths
-    }
-
     /// 文件操作移走了焦点所在的项：焦点落到同一串里它后面（没有就前面）第一个还在的项。
     pub(super) fn focus_after_removed_file_operation_paths(
         &mut self,
@@ -311,10 +272,8 @@ impl FileBrowser {
         if self.tab_access() == desktop_linux::FileAccess::Administrator {
             return FileDeleteAction::DeletePermanently;
         }
-        let paths = self.selected_paths_for_operation();
-        let has_remote_path = paths.iter().any(|path| self.path_is_remote_mount(path));
-        let has_local_path = paths.iter().any(|path| !self.path_is_remote_mount(path));
-        match (has_remote_path, has_local_path) {
+        let traits = self.selection_traits();
+        match (traits.some_on_network, traits.some_local) {
             (true, false) => FileDeleteAction::DeletePermanently,
             (true, true) => FileDeleteAction::MixedSelection,
             _ => FileDeleteAction::MoveToTrash,

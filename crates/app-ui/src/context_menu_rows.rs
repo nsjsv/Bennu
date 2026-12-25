@@ -297,7 +297,7 @@ fn menu_entries(
     }
     let mut entries =
         context_menus.file_entry_menu_entries(menu.place, menu.target_kind, menu.selection);
-    if menu.selection_archives.is_empty() {
+    if !menu.some_archives {
         // 解压一组只属于压缩包条目；其余归档无关选中不含它们。
         let is_extract = |item: &FileAreaMenuItem| {
             matches!(
@@ -415,7 +415,7 @@ fn item_row(
 /// 「标签」：子菜单列出标签（`MenuTags::listed`），选中的都有的打勾、部分有的打横杠，点一下全加
 /// 或全去；末尾「编辑标签…」。
 fn tags_row(tags: &MenuTags) -> MenuRow {
-    let editor = Message::Tags(TagMessage::EditorRequested(tags.targets.clone()));
+    let editor = Message::Tags(TagMessage::SelectionEditorRequested);
     let note = |label: String| MenuRow {
         icon: None,
         label,

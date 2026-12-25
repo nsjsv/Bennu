@@ -22,8 +22,8 @@ pub use device_actions::{
 };
 pub use encrypted_unlock::{EncryptedUnlock, Passphrase, UnlockAttempt};
 pub use entries::{
-    path_is_on_network, selected_sidebar_device, SidebarDeviceAction, SidebarDeviceEntry,
-    SidebarNetworkConnectionAction, SidebarNetworkConnectionEntry,
+    network_mounts, path_is_on_network, selected_sidebar_device, SidebarDeviceAction,
+    SidebarDeviceEntry, SidebarNetworkConnectionAction, SidebarNetworkConnectionEntry,
 };
 pub use locations::{
     home_sidebar_location, sidebar_favorite_configs, sidebar_locations, SidebarLocation,

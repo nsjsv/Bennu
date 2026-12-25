@@ -868,11 +868,3 @@ impl BatchRenamePreviewStatus {
         }
     }
 }
-
-pub(crate) fn same_parent(paths: &[PathBuf]) -> bool {
-    let mut parents = paths.iter().filter_map(|path| path.parent());
-    let Some(parent) = parents.next() else {
-        return false;
-    };
-    parents.all(|candidate| candidate == parent)
-}

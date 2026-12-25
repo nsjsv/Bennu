@@ -33,6 +33,8 @@ mod pictures;
 #[cfg(test)]
 mod outline_tests;
 mod preview_window;
+#[cfg(test)]
+mod scaling_tests;
 mod search_bar;
 mod search_rows;
 mod secrets;

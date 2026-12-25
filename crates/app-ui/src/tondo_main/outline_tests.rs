@@ -177,7 +177,7 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
         }),
         ("编辑标签", |shell| {
             let browser = &mut shell.browser;
-            let targets = vec!["/files/a.txt".into()];
+            let targets = [PathBuf::from("/files/a.txt")].into();
             let message = crate::app::tags::TagMessage::EditorRequested(targets);
             drop(browser.update(Message::Tags(message)));
             assert!(browser.tag_editor.is_some());

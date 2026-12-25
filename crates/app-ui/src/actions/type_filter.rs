@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use file_core::mime::MimeDatabase;
+use file_core::mime::{MimeDatabase, TypeName};
 
 const DIRECTORY: &str = "inode/directory";
 const ALL_FILES: &str = "application/octet-stream";
@@ -42,6 +42,16 @@ impl ItemType {
             .map(|mime| types.canonical(&mime))
             .unwrap_or_else(|| ALL_FILES.to_owned());
         Self(mime)
+    }
+}
+
+impl ItemType {
+    /// 列表里的条目：类型早就按名字认好了，`None` 是文件夹。
+    pub(crate) fn of_listed(kind: Option<TypeName>) -> Self {
+        Self(match kind {
+            None => DIRECTORY.to_owned(),
+            Some(name) => name.as_str().unwrap_or(ALL_FILES).to_owned(),
+        })
     }
 }
 

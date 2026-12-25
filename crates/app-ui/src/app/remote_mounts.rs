@@ -14,4 +14,11 @@ impl FileBrowser {
     pub(crate) fn path_is_remote_mount(&self, path: &std::path::Path) -> bool {
         path_is_remote_mount(&self.network_connections, &self.sidebar_devices, path)
     }
+
+    pub(super) fn network_mounts(&self) -> Vec<std::path::PathBuf> {
+        let connections = &self.network_connections.entries;
+        bennu_sidebar::network_mounts(connections, &self.sidebar_devices.devices)
+            .map(std::path::Path::to_path_buf)
+            .collect()
+    }
 }

@@ -135,6 +135,11 @@ fn the_panel_follows_the_selection_and_the_actions_without_being_told() {
     let archive = directory.path().join("photos.zip");
     let notes = directory.path().join("notes.txt");
     let mut browser = browser_in(directory.path());
+    browser.tab_mut().entries = vec![
+        listed_entry(&notes, FileKind::File),
+        listed_entry(&archive, FileKind::File),
+    ]
+    .into();
     let extract = FileAreaMenuItem::SmartExtractHere.label();
 
     // 没选中：对当前文件夹，没有只给文件的项。

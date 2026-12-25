@@ -2,8 +2,9 @@
 //! 侧栏点标签去搜索。标签本身只存在文件的扩展属性里（`file_core::tags`），这里不留副本：
 //! 改完靠文件夹监视器换上新条目，不受监视的搜索结果按写完的报告换。
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use bennu_sidebar::{tag_tree_rows, TagTreeRow};
 use file_core::{AttributeAccessError, Tag, TagChangeReport, TagColor, TagEdit, TagName};
@@ -21,15 +22,17 @@ use crate::ui_request::UiRequest;
 pub(crate) enum TagMessage {
     /// 打开右键菜单时对选中项读的标签。
     MenuTagsRead {
-        targets: Vec<PathBuf>,
+        opening: u64,
+        targets: Arc<[PathBuf]>,
         tags: TargetTags,
     },
     /// 菜单里点了一个标签：选中的全都有就都去掉，否则都加上。菜单不关。
     MenuTagToggled(Tag),
-    /// 打开编辑对话框（右键菜单「编辑标签…」、属性窗口「编辑…」、快捷键）。
-    EditorRequested(Vec<PathBuf>),
+    /// 打开编辑对话框：选中的那些（右键菜单「编辑标签…」、快捷键），或者属性窗口看着的那些。
+    SelectionEditorRequested,
+    EditorRequested(Arc<[PathBuf]>),
     EditorTagsRead {
-        targets: Vec<PathBuf>,
+        targets: Arc<[PathBuf]>,
         tags: TargetTags,
     },
     EditorInputChanged(String),
@@ -120,38 +123,55 @@ impl SidebarTags {
     }
 }
 
-/// 一批条目各自的标签；读不了的（FAT U 盘、网络共享、没权限）只记个数。
+/// 一批条目各自的标签，标得一样的只记一份和有几个（全选几万个时多半都没标签）；读不了的（FAT U 盘、网络共享、
+/// 没权限）只记个数。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TargetTags {
-    files: Vec<Vec<Tag>>,
+    /// 按第一次见到的先后。
+    files: Vec<(Vec<Tag>, usize)>,
     unavailable: usize,
 }
 
 impl TargetTags {
     /// 阻塞：每个文件两次 `getxattr`。
     pub(crate) fn read(paths: &[PathBuf]) -> Self {
-        let mut read = Self::default();
-        for path in paths {
-            match file_core::read_tags(path) {
-                Ok(tags) => read.files.push(tags),
-                Err(_) => read.unavailable += 1,
-            }
+        let read: Vec<_> = paths
+            .iter()
+            .map(|path| file_core::read_tags(path))
+            .collect();
+        let unavailable = read.iter().filter(|tags| tags.is_err()).count();
+        Self::grouped(read.into_iter().flatten(), unavailable)
+    }
+
+    fn grouped(files: impl Iterator<Item = Vec<Tag>>, unavailable: usize) -> Self {
+        let mut grouped: Vec<(Vec<Tag>, usize)> = Vec::new();
+        let mut places = HashMap::new();
+        for tags in files {
+            let place = *places.entry(tags).or_insert_with_key(|tags| {
+                grouped.push((tags.clone(), 0));
+                grouped.len() - 1
+            });
+            grouped[place].1 += 1;
         }
-        read
+        Self {
+            files: grouped,
+            unavailable,
+        }
     }
 
     /// 按这串改动改完后，每个标签在几项上：和写文件同一个 `apply_tag_edits`，看到的就是写进去的。
     pub(crate) fn counted(&self, edits: &[TagEdit]) -> SelectionTags {
         let mut counts: BTreeMap<(String, TagColor), (Tag, usize)> = BTreeMap::new();
-        for tags in &self.files {
+        for (tags, files) in &self.files {
             let mut tags = tags.clone();
             file_core::apply_tag_edits(&mut tags, edits);
             for tag in tags {
-                counts.entry(tag.identity()).or_insert((tag, 0)).1 += 1;
+                counts.entry(tag.identity()).or_insert((tag, 0)).1 += files;
             }
         }
+        let readable: usize = self.files.iter().map(|(_, files)| files).sum();
         SelectionTags {
-            items: self.files.len() + self.unavailable,
+            items: readable + self.unavailable,
             counts: counts.into_values().collect(),
             unavailable: self.unavailable,
         }
@@ -255,7 +275,10 @@ impl EditedTags {
 /// 菜单点了不关，可以连着勾几个；每点一下就写（`TagWrites` 按顺序写），勾、横杠按改过的样子画。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MenuTags {
-    pub(crate) targets: Vec<PathBuf>,
+    /// 第几次打开菜单：上一次的读完了不算这一次的。
+    opening: u64,
+    /// 和标签一起读到，读到前是空的。
+    targets: Arc<[PathBuf]>,
     known: Vec<Tag>,
     edited: EditedTags,
     /// 子菜单列哪些、什么顺序：读到时定下，之后勾来勾去不变，行不会在鼠标底下跳。
@@ -297,11 +320,11 @@ impl MenuTags {
 #[derive(Debug, Default)]
 pub(crate) struct TagWrites {
     writing: bool,
-    waiting: VecDeque<(Vec<PathBuf>, Vec<TagEdit>)>,
+    waiting: VecDeque<(Arc<[PathBuf]>, Vec<TagEdit>)>,
 }
 
 impl TagWrites {
-    fn write(&mut self, targets: Vec<PathBuf>, edits: Vec<TagEdit>) -> Task<Message> {
+    fn write(&mut self, targets: Arc<[PathBuf]>, edits: Vec<TagEdit>) -> Task<Message> {
         if self.writing {
             self.waiting.push_back((targets, edits));
             return Task::none();
@@ -332,7 +355,7 @@ pub(crate) enum EditorColorTarget {
 /// 编辑标签对话框。改动按做的顺序记着，「完成」时一次写进全部文件。
 #[derive(Debug, Clone)]
 pub(crate) struct TagEditorState {
-    pub(crate) targets: Vec<PathBuf>,
+    pub(crate) targets: Arc<[PathBuf]>,
     /// 打开时读到的和这次的改动；还没读到时也能先加。
     edited: EditedTags,
     pub(crate) input: String,
@@ -344,7 +367,7 @@ pub(crate) struct TagEditorState {
 }
 
 impl TagEditorState {
-    fn new(targets: Vec<PathBuf>, known: Vec<Tag>) -> Self {
+    fn new(targets: Arc<[PathBuf]>, known: Vec<Tag>) -> Self {
         Self {
             targets,
             edited: EditedTags::default(),
@@ -476,8 +499,13 @@ pub(crate) const MENU_TAG_LIMIT: usize = 12;
 impl FileBrowser {
     pub(super) fn handle_tag_message(&mut self, message: TagMessage) -> Task<Message> {
         match message {
-            TagMessage::MenuTagsRead { targets, tags } => {
-                if self.menu_tags.targets == targets {
+            TagMessage::MenuTagsRead {
+                opening,
+                targets,
+                tags,
+            } => {
+                if self.menu_tags.opening == opening {
+                    self.menu_tags.targets = targets;
                     self.menu_tags.accept_read(tags);
                 }
                 Task::none()
@@ -488,6 +516,9 @@ impl FileBrowser {
                 self.menu_tags.edited.push(edit.clone());
                 let targets = self.menu_tags.targets.clone();
                 self.tag_writes.write(targets, vec![edit])
+            }
+            TagMessage::SelectionEditorRequested => {
+                self.open_tag_editor(self.selected_paths_for_operation().into())
             }
             TagMessage::EditorRequested(targets) => self.open_tag_editor(targets),
             TagMessage::EditorTagsRead { targets, tags } => {
@@ -594,22 +625,33 @@ impl FileBrowser {
     /// 右键菜单打开时：记下这一刻的选中项、已知标签，起一次读（选中项各有哪些标签），
     /// 读到了子菜单才列出勾。
     pub(super) fn read_menu_tags(&mut self) -> Task<Message> {
-        let targets = self.selected_paths_for_operation();
+        let chosen = self.operation_targets();
+        let opening = self.menu_tags.opening + 1;
         self.menu_tags = MenuTags {
-            targets: targets.clone(),
+            opening,
             known: self.known_tags.clone(),
             ..MenuTags::default()
         };
-        if targets.is_empty() {
+        if chosen.is_empty() {
             return Task::none();
         }
-        read_selection_tags_command(targets, |targets, tags| TagMessage::MenuTagsRead {
-            targets,
-            tags,
+        // 全选几万个时路径也在后台拿出来：在这里拿菜单要等它。
+        let read = tokio::task::spawn_blocking(move || {
+            let targets: Arc<[PathBuf]> = chosen.paths().into();
+            let tags = TargetTags::read(&targets);
+            (targets, tags)
+        });
+        Task::perform(read, move |read| {
+            let (targets, tags) = read.expect("读标签的线程不会崩");
+            Message::Tags(TagMessage::MenuTagsRead {
+                opening,
+                targets,
+                tags,
+            })
         })
     }
 
-    pub(super) fn open_tag_editor(&mut self, targets: Vec<PathBuf>) -> Task<Message> {
+    pub(super) fn open_tag_editor(&mut self, targets: Arc<[PathBuf]>) -> Task<Message> {
         if targets.is_empty() {
             return Task::none();
         }
@@ -674,8 +716,8 @@ fn report_changed_paths_command(paths: Vec<PathBuf>) -> Task<Message> {
 }
 
 fn read_selection_tags_command(
-    targets: Vec<PathBuf>,
-    message: impl FnOnce(Vec<PathBuf>, TargetTags) -> TagMessage + Send + 'static,
+    targets: Arc<[PathBuf]>,
+    message: impl FnOnce(Arc<[PathBuf]>, TargetTags) -> TagMessage + Send + 'static,
 ) -> Task<Message> {
     Task::perform(
         async move {
@@ -689,7 +731,7 @@ fn read_selection_tags_command(
     )
 }
 
-fn write_tags_command(targets: Vec<PathBuf>, edits: Vec<TagEdit>) -> Task<Message> {
+fn write_tags_command(targets: Arc<[PathBuf]>, edits: Vec<TagEdit>) -> Task<Message> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || file_core::change_tags(&targets, &edits))

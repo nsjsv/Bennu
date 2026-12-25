@@ -204,11 +204,7 @@ impl FileBrowser {
         cursor: Option<PathBuf>,
     ) {
         let tab = self.tab_mut();
-        tab.selected_paths.clear();
-        for (entries, ranges) in &chosen {
-            tab.selected_paths
-                .select_indices(entries, ranges.iter().cloned().flatten());
-        }
+        tab.selected_paths.replace_with(&chosen);
         tab.selection_anchor = anchor;
         match cursor {
             Some(cursor) => self.focus_path(cursor),

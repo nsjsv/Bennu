@@ -100,7 +100,7 @@ pub(super) fn tag_editor(shell: &MainShell, editor: &TagEditorState) -> Element<
         adding.push(Element::from(wrap(suggestions).gap(4.0)).key("补全"));
     }
 
-    let subtitle = match editor.targets.as_slice() {
+    let subtitle = match &*editor.targets {
         [single] => path_name(single),
         targets => tr!("%1 items", targets.len()),
     };

@@ -150,7 +150,7 @@ fn dropped_files_go_where_the_button_would_send_the_selection() {
             .tag_editor
             .as_ref()
             .map(|editor| editor.targets.clone()),
-        Some(vec![report.clone(), folder.clone()])
+        Some([report.clone(), folder.clone()].into())
     );
 
     // 收藏只收文件夹。

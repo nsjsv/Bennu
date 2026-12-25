@@ -10,7 +10,7 @@ use tondo_ui::{Branch, Fold, Unfolded};
 
 use super::{ListRowLayout, ListRowSegment, ListRowSlot, PieceRows};
 use crate::app::panes::BrowserPaneView;
-use crate::model::{DirectoryEntrySnapshot, SelectedPaths};
+use crate::model::{DirectoryEntrySnapshot, OperationTargets, SelectedPaths};
 
 impl ListRowLayout {
     pub(crate) fn item_count(&self) -> usize {
@@ -206,6 +206,58 @@ impl ListRowLayout {
         items: &[Range<usize>],
     ) -> Vec<(DirectoryEntrySnapshot, Vec<Range<usize>>)> {
         let mut chosen = vec![Vec::new(); self.segments.len()];
+        self.for_each_run(items, |segment, positions| {
+            let ranges: &mut Vec<Range<usize>> = &mut chosen[segment];
+            match &self.segments[segment].order {
+                None => push_run(ranges, positions),
+                Some((order, _)) => {
+                    for position in positions {
+                        let index = order[position] as usize;
+                        push_run(ranges, index..index + 1);
+                    }
+                }
+            }
+        });
+        self.segments
+            .iter()
+            .zip(chosen)
+            .filter(|(_, ranges)| !ranges.is_empty())
+            .map(|(segment, ranges)| {
+                let entries = self
+                    .segment_entries(pane, segment)
+                    .expect("行流和窗格是同一份");
+                (entries.clone(), ranges)
+            })
+            .collect()
+    }
+
+    /// `items` 这几段项（[`Self::selected_items`] 给的），按显示的先后。
+    pub(crate) fn item_targets(
+        &self,
+        pane: BrowserPaneView<'_>,
+        items: &[Range<usize>],
+    ) -> OperationTargets {
+        let mut targets = OperationTargets::default();
+        self.for_each_run(items, |segment, positions| {
+            let segment = &self.segments[segment];
+            let listing = self
+                .segment_entries(pane, segment)
+                .expect("行流和窗格是同一份");
+            match &segment.order {
+                None => targets.push(listing, positions),
+                Some((order, _)) => {
+                    for index in &order[positions] {
+                        let index = *index as usize;
+                        targets.push(listing, index..index + 1);
+                    }
+                }
+            }
+        });
+        targets
+    }
+
+    /// `items` 这几段项按先后落在哪几段条目里：`run` 收第几段、段里从第几个位置到第几个。
+    fn for_each_run(&self, items: &[Range<usize>], mut run: impl FnMut(usize, Range<usize>)) {
         for items in items {
             let rows = self.item_row(items.start)..self.item_row(items.end - 1) + 1;
             let first = self
@@ -235,29 +287,9 @@ impl ListRowLayout {
                 let first_row = piece.first_row as usize;
                 let start = rows.start.max(first_row) - first_row + first_index;
                 let end = rows.end.min(first_row + piece.len() as usize) - first_row + first_index;
-                let ranges: &mut Vec<Range<usize>> = &mut chosen[segment];
-                match &self.segments[segment].order {
-                    None => push_run(ranges, start..end),
-                    Some((order, _)) => {
-                        for position in start..end {
-                            let index = order[position] as usize;
-                            push_run(ranges, index..index + 1);
-                        }
-                    }
-                }
+                run(segment, start..end);
             }
         }
-        self.segments
-            .iter()
-            .zip(chosen)
-            .filter(|(_, ranges)| !ranges.is_empty())
-            .map(|(segment, ranges)| {
-                let entries = self
-                    .segment_entries(pane, segment)
-                    .expect("行流和窗格是同一份");
-                (entries.clone(), ranges)
-            })
-            .collect()
     }
 
     /// 第 `item` 项的条目：问的都是列表认的焦点、选中、要打开要展开的，不会是只给人看的项。

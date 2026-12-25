@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use tokio::sync::OnceCell;
 
+use crate::archive_extraction::ArchiveKind;
 use crate::directory_metadata::{
     metadata_state, read_filesystem_metadata, DirectoryFilesystemMetadata, DirectoryIdentityNames,
     DirectoryMetadataState, DirectoryMetadataUnavailable,
@@ -19,6 +20,7 @@ use crate::directory_metadata::{
 use crate::entry::{followed_kind, LinkTarget};
 use crate::folder_style::{FolderCover, FolderStyle};
 use crate::media::MediaByName;
+use crate::mime::TypeName;
 use crate::tags::Tag;
 use crate::type_family::{name_types, NameTypes, TypeFamily};
 use crate::{DirectoryMetadataAvailability, EntryMetadata, FileKind};
@@ -261,6 +263,14 @@ impl EntryRecord {
 
     pub(crate) fn type_family(&self) -> TypeFamily {
         self.name_types().family
+    }
+
+    pub(crate) fn type_by_name(&self) -> TypeName {
+        self.name_types().name
+    }
+
+    pub(crate) fn archive_kind(&self) -> Option<ArchiveKind> {
+        self.name_types().archive
     }
 
     fn name_types(&self) -> NameTypes {

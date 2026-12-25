@@ -3,6 +3,7 @@ use crate::ui_request::UiRequest;
 use bennu_ui_types::keyboard::{self, key};
 
 use super::tabs::TabDirection;
+use super::tags::TagMessage;
 use super::FileBrowser;
 use crate::actions::ActionId;
 use crate::config::{ViewDensityLevel, ViewDensityStep};
@@ -257,8 +258,7 @@ impl FileBrowser {
             }
             ShortcutAction::FileProperties => self.open_selected_file_properties(),
             ShortcutAction::EditTags => {
-                let targets = self.selected_paths_for_operation();
-                self.open_tag_editor(targets)
+                self.handle_tag_message(TagMessage::SelectionEditorRequested)
             }
             ShortcutAction::Refresh => {
                 Task::batch([self.commit_rename_if_active(), self.reload_visible_panes()])

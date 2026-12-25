@@ -289,17 +289,23 @@ impl ActionLibrary {
     /// `items` 是（路径, 是不是文件夹）。
     pub(crate) fn target<'a>(
         &self,
-        items: impl IntoIterator<Item = (&'a Path, bool)>,
+        items: impl ExactSizeIterator<Item = (&'a Path, bool)>,
     ) -> ActionTarget {
-        let mut count = 0;
-        let types = TargetTypes::new(
-            items.into_iter().map(|(path, is_directory)| {
-                count += 1;
-                ItemType::of(path, is_directory, &self.types)
-            }),
-            &self.types,
-        );
-        ActionTarget { types, count }
+        let count = items.len();
+        let types = items.map(|(path, is_directory)| ItemType::of(path, is_directory, &self.types));
+        self.target_of(types, count)
+    }
+
+    /// 一共 `count` 个，是 `types` 这几种类型。
+    pub(crate) fn target_of(
+        &self,
+        types: impl Iterator<Item = ItemType>,
+        count: usize,
+    ) -> ActionTarget {
+        ActionTarget {
+            types: TargetTypes::new(types, &self.types),
+            count,
+        }
     }
 
     /// 对这一批适用的动作。一项都没有时没有动作。

@@ -53,9 +53,7 @@ impl FileBrowser {
         };
         let now = &self.pane_tab(pane_id).selected_paths;
         // 按在选中的一个上：菜单对着的就是选中的，没有什么要还。
-        let same =
-            now.len() == before.paths.len() && now.iter().all(|path| before.paths.contains(path));
-        if !same {
+        if !now.same_items(&before.paths) {
             before.lent = now.revision();
             self.menu_target = Some(before);
         }

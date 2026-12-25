@@ -43,6 +43,10 @@ impl FileBrowser {
         if !self.right_dock.layout().shows(DockPanel::QuickActions) {
             return;
         }
+        // 全选几万个时等后台看完再换，不在这里卡住。
+        if self.many_chosen_not_looked_at() {
+            return;
+        }
         let tab = self.tab();
         let inputs = QuickActionsInputs {
             pane: self.active_pane_id(),

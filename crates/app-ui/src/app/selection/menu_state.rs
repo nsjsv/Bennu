@@ -26,8 +26,8 @@ impl FileBrowser {
             target: Some(path),
             selection: SelectionMenuAvailability {
                 can_batch_rename: self.batch_rename_available_for_selection(),
-                can_create_symlink: self.selection_all_paths_local(),
-                can_convert: self.selection_has_convertible_file(),
+                can_create_symlink: !self.selection_traits().some_on_network,
+                can_convert: self.selection_traits().some_convertible,
                 can_open_as_administrator,
                 can_browse_archive,
                 can_edit_launcher,
@@ -35,8 +35,8 @@ impl FileBrowser {
             delete_action: self.file_delete_action_for_selection(),
             // 分组方式入口只属于空白菜单,条目菜单一律不带。
             grouping_entry_visible: false,
-            // 解压菜单的消费数据:选中集合里的归档与「是否在包内」。
-            selection_archives: self.archive_selection_paths(),
+            // 解压那一组出不出现:选中的里面有没有压缩包、是不是已经在包里面。
+            some_archives: self.selection_traits().some_archives,
             inside_archive: self.current_directory_is_inside_archive(),
             actions: self.applicable_actions(&ActionSubject::Selection),
             tags: self.menu_tags.clone(),
@@ -54,7 +54,7 @@ impl FileBrowser {
             // 按打开菜单那一刻的视图模式定死入口可见性,后续视图
             // 切换不会让已打开的菜单中途长出入口。
             grouping_entry_visible: file_grouping_entry_visible(self.tab().view_mode()),
-            selection_archives: Vec::new(),
+            some_archives: false,
             inside_archive: self.current_directory_is_inside_archive(),
             actions: self.applicable_actions(&ActionSubject::Folder(directory.clone())),
             paste_directory: directory,

@@ -21,6 +21,7 @@ pub(crate) use run::{ActionRuns, RunPlan};
 pub(crate) use steps::PreparedStep;
 
 use super::FileBrowser;
+use crate::actions::type_filter::ItemType;
 use crate::actions::{ActionId, ActionLibrary, ApplicableActions};
 use crate::model::{BrowserLocation, Message};
 
@@ -155,13 +156,12 @@ impl FileBrowser {
 
     /// 用键盘（快捷键、超级输入框）执行动作时作用在什么上：有选中项时对选中项，没有时对当前文件夹。
     pub(super) fn keyboard_action_subject(&self) -> Option<ActionSubject> {
-        if self.selected_paths_for_operation().is_empty() {
-            self.tab()
-                .current_directory()
-                .map(|directory| ActionSubject::Folder(directory.to_path_buf()))
-        } else {
-            Some(ActionSubject::Selection)
+        if self.has_active_file_selection() {
+            return Some(ActionSubject::Selection);
         }
+        self.tab()
+            .current_directory()
+            .map(|directory| ActionSubject::Folder(directory.to_path_buf()))
     }
 
     /// 动作的快捷键：有选中项时对选中项，没有时对当前文件夹。
@@ -200,19 +200,30 @@ impl FileBrowser {
 
     /// 适用于这一批的动作。回收站里、压缩包里面没有动作：那里的东西是只读的。
     pub(crate) fn applicable_actions(&self, subject: &ActionSubject) -> ApplicableActions {
-        let Some(items) = self.action_items(subject) else {
-            return ApplicableActions::default();
+        let library = &self.action_library;
+        let target = match subject {
+            // 拖来的文件和这个标签在看哪里无关：回收站、压缩包里的限制管的是这里列出来的东西。
+            ActionSubject::Items(items) => library.target(
+                items
+                    .iter()
+                    .map(|(path, is_directory)| (path.as_path(), *is_directory)),
+            ),
+            ActionSubject::Folder(_) | ActionSubject::Selection
+                if !self.listing_can_have_actions() =>
+            {
+                return ApplicableActions::default();
+            }
+            ActionSubject::Folder(folder) => {
+                library.target(std::iter::once((folder.as_path(), true)))
+            }
+            // 是不是文件夹看已经列出来的条目，不读盘。
+            ActionSubject::Selection => {
+                let traits = self.selection_traits();
+                let types = traits.types.iter().copied().map(ItemType::of_listed);
+                library.target_of(types, traits.count)
+            }
         };
-        self.applicable_to(&items)
-    }
-
-    fn applicable_to(&self, items: &[(PathBuf, bool)]) -> ApplicableActions {
-        let target = self.action_library.target(
-            items
-                .iter()
-                .map(|(path, is_directory)| (path.as_path(), *is_directory)),
-        );
-        self.action_library.applicable(&target)
+        library.applicable(&target)
     }
 
     fn invoke_action(&mut self, action: &ActionId, subject: ActionSubject) -> Task<Message> {
@@ -227,51 +238,28 @@ impl FileBrowser {
         action: &ActionId,
         subject: &ActionSubject,
     ) -> Option<Task<Message>> {
-        let items = self.action_items(subject)?;
-        let applicable = self.applicable_to(&items);
-        let paths = items.into_iter().map(|(path, _)| path).collect();
+        let applicable = self.applicable_actions(subject);
+        let paths = |browser: &Self| match subject {
+            ActionSubject::Items(items) => items.iter().map(|(path, _)| path.clone()).collect(),
+            ActionSubject::Folder(folder) => vec![folder.clone()],
+            ActionSubject::Selection => browser.selected_paths_for_operation(),
+        };
         match action {
             ActionId::File(_) => {
                 let definition = applicable
                     .own
                     .into_iter()
                     .find(|definition| definition.id == *action)?;
-                Some(self.start_action_run(RunPlan::from(&*definition), paths))
+                Some(self.start_action_run(RunPlan::from(&*definition), paths(self)))
             }
             ActionId::ServiceMenu(key) => {
                 let definition = applicable
                     .service_menus
                     .into_iter()
                     .find(|definition| definition.key == *key)?;
-                Some(self.launch_service_menu(&definition, paths))
+                Some(self.launch_service_menu(&definition, paths(self)))
             }
         }
-    }
-
-    /// 这一批的路径和它是不是文件夹；这里不能有动作时为 None。是不是文件夹看已经列出来的
-    /// 条目，不读盘。
-    fn action_items(&self, subject: &ActionSubject) -> Option<Vec<(PathBuf, bool)>> {
-        let items = match subject {
-            // 拖来的文件和这个标签在看哪里无关：回收站、压缩包里的限制管的是这里列出来的东西。
-            ActionSubject::Items(items) => items.clone(),
-            ActionSubject::Folder(folder) => {
-                self.listing_can_have_actions().then_some(())?;
-                vec![(folder.clone(), true)]
-            }
-            ActionSubject::Selection => {
-                self.listing_can_have_actions().then_some(())?;
-                self.selected_paths_for_operation()
-                    .into_iter()
-                    .map(|path| {
-                        let is_directory = self.entry_for_path(&path).is_some_and(|entry| {
-                            entry.followed_kind() == file_core::FileKind::Directory
-                        });
-                        (path, is_directory)
-                    })
-                    .collect()
-            }
-        };
-        (!items.is_empty()).then_some(items)
     }
 
     /// 这个标签列出来的东西能不能有动作：回收站里、压缩包里面没有（那里的东西是只读的）。

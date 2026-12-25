@@ -186,7 +186,7 @@ fn editing_tags_asks_the_main_window_for_the_editor() {
         matches!(
             sent.as_slice(),
             [Message::Tags(TagMessage::EditorRequested(paths))]
-                if paths == &[PathBuf::from("/tmp/notes.txt")]
+                if **paths == [PathBuf::from("/tmp/notes.txt")]
         ),
         "{sent:?}"
     );

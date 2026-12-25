@@ -92,6 +92,7 @@ mod search_index_switch;
 mod search_location;
 mod search_paths;
 mod selection;
+pub(crate) use selection::ComputedTraits;
 mod session_persistence;
 mod session_restore;
 mod shortcut_commands;
@@ -297,6 +298,7 @@ pub(crate) struct FileBrowser {
     menu_target: Option<menu_target::ChoiceBeforeMenu>,
     dock_hover: dock_hover::DockHoverState,
     pub(crate) quick_actions: quick_actions_panel::QuickActionsPanel,
+    selection_traits: selection::SelectionTraitsCache,
     /// 文件夹树面板显示着时才有。
     pub(crate) folder_tree: Option<crate::folder_tree::FolderTree>,
     pub(crate) renaming: Option<PathBuf>,
@@ -668,6 +670,7 @@ impl FileBrowser {
             menu_target: None,
             dock_hover: dock_hover::DockHoverState::default(),
             quick_actions: quick_actions_panel::QuickActionsPanel::default(),
+            selection_traits: selection::SelectionTraitsCache::default(),
             folder_tree: None,
             renaming: None,
             pending_created_entry_rename: None,

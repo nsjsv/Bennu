@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use super::FileBrowser;
 use crate::model::{
-    same_parent, BatchRenameMessage, BatchRenameSource, BatchRenameSourceNameError,
-    BatchRenameState, BrowserLocation, Message,
+    BatchRenameMessage, BatchRenameSource, BatchRenameSourceNameError, BatchRenameState,
+    BrowserLocation, Message,
 };
 use file_operations::QueuedFileOperation;
 
@@ -33,8 +33,8 @@ impl FileBrowser {
         if *location == BrowserLocation::Trash || location.administrator_directory().is_some() {
             return false;
         }
-        let paths = self.selected_paths_for_operation();
-        paths.len() > 1 && same_parent(&paths)
+        let traits = self.selection_traits();
+        traits.count > 1 && traits.same_folder
     }
 
     fn open_batch_rename_selected(&mut self) -> Task<Message> {

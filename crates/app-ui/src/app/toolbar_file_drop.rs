@@ -157,7 +157,7 @@ impl FileBrowser {
                     Err(_) => Task::none(),
                 }
             }
-            DroppedFilesCommand::EditTags => self.open_tag_editor(paths()),
+            DroppedFilesCommand::EditTags => self.open_tag_editor(paths().into()),
             DroppedFilesCommand::Open => self.open_dropped_items(items),
             DroppedFilesCommand::AddToFavorites => Task::batch(
                 items

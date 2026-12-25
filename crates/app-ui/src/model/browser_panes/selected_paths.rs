@@ -207,6 +207,17 @@ impl SelectedPaths {
                 .any(|listing| listing.position_of(path).is_some())
     }
 
+    /// 选的是不是同样那几个：都在同几份快照上时整字比，不逐项问。
+    pub(crate) fn same_items(&self, other: &Self) -> bool {
+        let same_bits = |(one, two): (&ListingSelection, &ListingSelection)| {
+            one.entries.revision() == two.entries.revision() && one.bits == two.bits
+        };
+        let same_places = self.listings.len() == other.listings.len()
+            && self.listings.iter().zip(&other.listings).all(same_bits)
+            && self.loose == other.loose;
+        same_places || self.len == other.len && self.iter().all(|path| other.contains(path))
+    }
+
     /// `entries` 里第 `index` 项选没选：同一份快照上直接看位，否则按路径问。别的目录的列表里不会有
     /// `entries` 里的路径，不找。
     pub(crate) fn contains_entry(&self, entries: &DirectoryEntrySnapshot, index: usize) -> bool {
@@ -368,6 +379,19 @@ impl SelectedPaths {
         }
         self.len += changed.len();
         self.record_added(entries, changed);
+    }
+
+    /// 换成这几份快照里的这几段。本来选的就是它们时什么都不动，版本号照旧：在全选的一个上按右键，跟着选中走的
+    /// 不用整个重算。
+    pub(crate) fn replace_with(&mut self, chosen: &[(DirectoryEntrySnapshot, Vec<Range<usize>>)]) {
+        let mut replacement = Self::default();
+        for (entries, ranges) in chosen {
+            replacement.select_indices(entries, ranges.iter().cloned().flatten());
+        }
+        if !self.same_items(&replacement) {
+            replacement.open_new_ledger();
+            *self = replacement;
+        }
     }
 
     pub(crate) fn clear(&mut self) {

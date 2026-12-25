@@ -4,18 +4,21 @@
 //!
 //! 系统里没有这个库时一切照常运行：名字认不出任何类型，内容只分文字和其他。
 
+use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 mod cache;
 mod fnmatch;
 
-use cache::{CasePass, MimeCache, NameMatch};
+use crate::type_family::TypeVerdict;
+use cache::{CasePass, MimeCache, NameMatch, WantedName};
 
 pub const TEXT_PLAIN: &str = "text/plain";
 
@@ -58,8 +61,42 @@ const TEXT_SNIFF_BYTES: usize = 128;
 /// 隔多久检查一次库文件有没有被 `update-mime-database` 换掉。
 const RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 
+/// 一种类型的规范名：每个条目都要记自己是哪种，记号码，名字全进程只存一份（总共就类型库里那上千种）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TypeName(u16);
+
+/// 用过的类型名，第几个就是几号；零号是认不出类型的。
+static TYPE_NAMES: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
+
+impl TypeName {
+    pub(crate) const UNKNOWN: Self = Self(0);
+
+    pub(crate) fn of(mime: &str) -> Self {
+        let mut names = TYPE_NAMES
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let index = names
+            .iter()
+            .position(|known| *known == mime)
+            .unwrap_or_else(|| {
+                names.push(Box::leak(mime.into()));
+                names.len() - 1
+            });
+        Self(u16::try_from(index + 1).expect("类型库里没有六万种类型"))
+    }
+
+    /// 名字认不出类型时是 `None`。
+    pub fn as_str(self) -> Option<&'static str> {
+        let index = usize::from(self.0).checked_sub(1)?;
+        let names = TYPE_NAMES
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Some(names[index])
+    }
+}
+
 /// 只看名字得到的结论。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NameType {
     /// 名字就能确定类型，不用读文件。
     Known(String),
@@ -93,6 +130,8 @@ pub struct MimeDatabase {
     sources: Vec<SourceStamp>,
     /// 每页查询都要展开类型筛选（如“文本及其子类”，三百多个类型），展开一次就记住。
     inheriting: Mutex<HashMap<String, Arc<[String]>>>,
+    /// 见 [`TypeVerdict`]。
+    verdicts: Mutex<HashMap<NameType, TypeVerdict>>,
 }
 
 /// 库文件的身份：换文件（改名替换）或改内容都会变。
@@ -171,6 +210,7 @@ impl MimeDatabase {
             caches,
             sources,
             inheriting: Mutex::default(),
+            verdicts: Mutex::default(),
         }
     }
 
@@ -180,6 +220,7 @@ impl MimeDatabase {
             caches,
             sources: Vec::new(),
             inheriting: Mutex::default(),
+            verdicts: Mutex::default(),
         }
     }
 
@@ -193,22 +234,24 @@ impl MimeDatabase {
     /// 小写名字比不分大小写的（规范要求分大小写的优先）。只留权重最高的。
     pub fn type_from_name(&self, file_name: &OsStr) -> NameType {
         let file_name = file_name.to_string_lossy();
-        let folded = file_name.to_ascii_lowercase();
+        let folded = match file_name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            true => Cow::Owned(file_name.to_ascii_lowercase()),
+            false => Cow::Borrowed(&*file_name),
+        };
         let passes = [
-            (&*file_name, CasePass::Exact),
-            (folded.as_str(), CasePass::Folded),
+            WantedName::new(&file_name, CasePass::Exact),
+            WantedName::new(&folded, CasePass::Folded),
         ];
-        if let Some(mime) = passes.iter().find_map(|(name, pass)| {
-            self.caches
-                .iter()
-                .find_map(|cache| cache.literal(name, *pass))
-        }) {
+        if let Some(mime) = passes
+            .iter()
+            .find_map(|name| self.caches.iter().find_map(|cache| cache.literal(name)))
+        {
             return NameType::Known(mime.to_owned());
         }
         let mut matches = Vec::new();
-        for (name, pass) in passes {
+        for name in &passes {
             for cache in &self.caches {
-                cache.suffix_matches(name, pass, &mut matches);
+                cache.suffix_matches(name, &mut matches);
             }
             if !matches.is_empty() {
                 break;
@@ -216,13 +259,27 @@ impl MimeDatabase {
         }
         // 后缀已经给出唯一答案时不必再跑通配规则。
         if matches.len() < 2 {
-            for (name, pass) in passes {
+            for name in &passes {
                 for cache in &self.caches {
-                    cache.glob_matches(name, pass, &mut matches);
+                    cache.glob_matches(name, &mut matches);
                 }
             }
         }
         name_type_from_matches(matches)
+    }
+
+    pub(crate) fn verdict(&self, name: NameType) -> TypeVerdict {
+        let mut verdicts = self
+            .verdicts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match verdicts.entry(name) {
+            Entry::Occupied(known) => *known.get(),
+            Entry::Vacant(new) => {
+                let verdict = TypeVerdict::of(self, new.key());
+                *new.insert(verdict)
+            }
+        }
     }
 
     /// 名字定不下来时按开头内容定类型（`head` 至少给 `magic_extent()` 字节，文件更短就给全部）。

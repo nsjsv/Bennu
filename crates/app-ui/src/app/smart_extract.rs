@@ -125,7 +125,14 @@ impl FileBrowser {
         if !self.current_location_accepts_extraction() {
             return Vec::new();
         }
-        self.archive_selection_paths()
+        self.operation_targets()
+            .entries()
+            .filter(|entry| {
+                entry.followed_kind() != file_core::FileKind::Directory
+                    && entry.archive_kind().is_some()
+            })
+            .map(|entry| entry.path().to_path_buf())
+            .collect()
     }
 
     fn start_archive_jobs(

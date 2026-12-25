@@ -51,8 +51,9 @@ pub(crate) use browser_panes::{
     DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
     DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryMetadataLoadContext,
     DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, DirectoryOrderPhase, EntryEdit,
-    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, SelectedItem,
-    SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
+    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, OperationTargets,
+    SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis,
+    SplitRegion,
 };
 pub(crate) use browser_panes::{next_content_revision, path_hash, run_end};
 pub(crate) use directory_listing::{
@@ -105,13 +106,12 @@ pub(crate) use convert::{
 };
 mod batch_rename;
 pub(crate) use batch_rename::{
-    same_parent, BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode,
-    BatchRenameInsertRule, BatchRenameMessage, BatchRenamePreviewRow, BatchRenamePreviewStatus,
-    BatchRenameRandomMode, BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameRemoveRule,
-    BatchRenameReplaceRule, BatchRenameReplaceScope, BatchRenameRule, BatchRenameRuleKind,
-    BatchRenameRuleParams, BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSliceRule,
-    BatchRenameSortMode, BatchRenameSource, BatchRenameSourceNameError, BatchRenameState,
-    BatchRenameTemplateToken,
+    BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameInsertRule,
+    BatchRenameMessage, BatchRenamePreviewRow, BatchRenamePreviewStatus, BatchRenameRandomMode,
+    BatchRenameRemoveClass, BatchRenameRemoveMode, BatchRenameRemoveRule, BatchRenameReplaceRule,
+    BatchRenameReplaceScope, BatchRenameRule, BatchRenameRuleKind, BatchRenameRuleParams,
+    BatchRenameSequenceRule, BatchRenameSliceMode, BatchRenameSliceRule, BatchRenameSortMode,
+    BatchRenameSource, BatchRenameSourceNameError, BatchRenameState, BatchRenameTemplateToken,
 };
 mod properties;
 pub(crate) use properties::{
@@ -288,6 +288,8 @@ pub(crate) enum Message {
     ),
     /// 后台算好的根层分组键（见 `compute_stale_root_groups`）。
     RootGroupKeysComputed(BrowserPaneId, crate::root_groups::RootGroupKeys),
+    /// 后台看好的：选中的合起来是什么（见 `look_at_many_chosen`）。
+    SelectionTraitsComputed(crate::app::ComputedTraits),
     /// 后台数好的状态栏统计（见 `count_stale_directory_totals`）。
     DirectoryTotalsCounted(BrowserPaneId, crate::directory_totals::DirectoryTotalsState),
     /// 后台按文件信息排好的列表；信息还没齐时没有（见 `resort_listing_command`）。
@@ -947,8 +949,8 @@ pub(crate) struct FileContextMenuState {
     /// 打开菜单时按 pane 视图模式求值的分组方式入口门控
     /// （仅空白菜单为真）；渲染层只读该结果，不再感知视图模式。
     pub(crate) grouping_entry_visible: bool,
-    /// 打开菜单那一刻选中集合里的压缩包条目（真实目录内），解压两项的数据源。
-    pub(crate) selection_archives: Vec<PathBuf>,
+    /// 选中的里面有压缩包：解压那一组才出现。
+    pub(crate) some_archives: bool,
     /// 菜单发起位置在压缩包内部（含包根）：条目菜单切换为只读子集。
     pub(crate) inside_archive: bool,
     /// 打开菜单那一刻适用于这一批的自定义动作和服务菜单。

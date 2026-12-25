@@ -233,17 +233,20 @@ pub fn path_is_on_network(
     connections: &[SidebarNetworkConnectionEntry],
     devices: &[SidebarDeviceEntry],
 ) -> bool {
-    connections.iter().any(|entry| {
-        entry
-            .mount_path()
-            .is_some_and(|mount_path| path.starts_with(mount_path))
-    }) || devices.iter().any(|device| {
-        device.access == StorageDeviceAccess::RemoteFilesystem
-            && device
-                .mount_points
-                .iter()
-                .any(|mount_point| path.starts_with(mount_point))
-    })
+    network_mounts(connections, devices).any(|mount| path.starts_with(mount))
+}
+
+/// 网络位置、手机这些挂在哪些文件夹上。
+pub fn network_mounts<'a>(
+    connections: &'a [SidebarNetworkConnectionEntry],
+    devices: &'a [SidebarDeviceEntry],
+) -> impl Iterator<Item = &'a Path> {
+    let connected = connections.iter().filter_map(|entry| entry.mount_path());
+    let mounted = devices
+        .iter()
+        .filter(|device| device.access == StorageDeviceAccess::RemoteFilesystem)
+        .flat_map(|device| device.mount_points.iter().map(PathBuf::as_path));
+    connected.chain(mounted)
 }
 
 #[cfg(test)]

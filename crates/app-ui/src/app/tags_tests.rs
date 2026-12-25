@@ -61,10 +61,8 @@ async fn browser_listing(directory: &Path) -> FileBrowser {
 fn editor_over(files: Vec<Vec<Tag>>, known: Vec<Tag>) -> TagEditorState {
     let mut editor =
         TagEditorState::new(files.iter().map(|_| PathBuf::from("/x")).collect(), known);
-    editor.edited.accept_read(TargetTags {
-        files,
-        unavailable: 0,
-    });
+    let read = TargetTags::grouped(files.into_iter(), 0);
+    editor.edited.accept_read(read);
     editor
 }
 
@@ -150,10 +148,9 @@ async fn recoloring_a_row_changes_only_the_items_that_carry_it() {
     let (directory, first, second) = two_files();
     set_colors(&first, "工作\tred");
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(vec![
-        first.clone(),
-        second.clone(),
-    ])));
+    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(
+        [first.clone(), second.clone()].into(),
+    )));
     drive(&mut browser, opened).await;
     let red_work = tag("工作", TagColor::Red);
 
@@ -181,10 +178,10 @@ async fn tag_writes_wait_for_the_one_before() {
 
     let started = browser
         .tag_writes
-        .write(vec![first.clone()], vec![TagEdit::Add(gray("发票"))]);
+        .write([first.clone()].into(), vec![TagEdit::Add(gray("发票"))]);
     let queued = browser
         .tag_writes
-        .write(vec![first.clone()], vec![TagEdit::Add(gray("合同"))]);
+        .write([first.clone()].into(), vec![TagEdit::Add(gray("合同"))]);
     assert_eq!(
         browser.tag_writes.waiting.len(),
         1,
@@ -203,9 +200,9 @@ async fn the_editor_writes_new_tags_with_their_colors() {
     let (directory, first, _) = two_files();
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
 
-    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(vec![
-        first.clone()
-    ])));
+    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(
+        [first.clone()].into(),
+    )));
     drive(&mut browser, opened).await;
     assert!(browser.tag_editor.as_ref().unwrap().shown().is_some());
 
@@ -226,9 +223,9 @@ async fn the_editor_writes_new_tags_with_their_colors() {
 async fn done_adds_the_tag_still_in_the_input() {
     let (directory, _, second) = two_files();
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(vec![
-        second.clone()
-    ])));
+    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(
+        [second.clone()].into(),
+    )));
     drive(&mut browser, opened).await;
 
     let too_long = "长".repeat(100);
@@ -299,7 +296,7 @@ async fn a_change_that_fails_says_why_per_reason() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
 
     let written = write_tags_command(
-        vec![first.clone(), missing],
+        [first.clone(), missing].into(),
         vec![TagEdit::Add(gray("发票"))],
     );
     drive(&mut browser, written).await;
@@ -588,9 +585,9 @@ async fn a_new_tag_gets_the_color_picked_before_adding_it() {
     let (directory, first, _) = two_files();
     set_colors(&first, "工作\tred");
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(vec![
-        first.clone()
-    ])));
+    let opened = browser.update(Message::Tags(TagMessage::EditorRequested(
+        [first.clone()].into(),
+    )));
     drive(&mut browser, opened).await;
     let typing = |browser: &mut FileBrowser, text: &str| {
         drop(browser.update(Message::Tags(TagMessage::EditorInputChanged(

@@ -37,6 +37,23 @@ fn every_change_gets_a_new_revision_and_reading_does_not() {
     assert_ne!(selected.revision(), after_insert);
 }
 
+/// 跟着选中走的统计、菜单都按版本号判断要不要重算。
+#[test]
+fn choosing_what_is_already_chosen_changes_nothing() {
+    let entries = listing(&["a", "b", "c", "d"]);
+    let mut selected = SelectedPaths::default();
+    selected.replace_with(&[(entries.clone(), vec![0..2, 3..4])]);
+    let before = (selected.revision(), selected.mark());
+
+    selected.replace_with(&[(entries.clone(), vec![3..4, 0..2])]);
+    assert_eq!((selected.revision(), selected.mark()), before);
+
+    selected.replace_with(&[(entries.clone(), vec![0..2])]);
+    assert_ne!(selected.revision(), before.0);
+    assert!(selected.changes_since(before.1).is_none());
+    assert_eq!(selected.ranges_in(&entries), vec![0..2]);
+}
+
 #[test]
 fn item_changes_are_recorded_and_wholesale_changes_open_a_new_ledger() {
     let mut selected = SelectedPaths::from(HashSet::from([PathBuf::from("/a")]));

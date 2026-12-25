@@ -32,7 +32,7 @@ impl RootGrouping {
         }
         Some(Self {
             mode,
-            direction: browser.options.sort_direction,
+            direction: browser.root_sort(location).direction,
             language: current_language(),
             now: SystemTime::now(),
         })

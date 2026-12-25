@@ -125,6 +125,7 @@ pub enum IconSymbol {
     AppWindow,
     SplitHorizontal,
     ArrowLeftRight,
+    ArrowUpDown,
     Files,
     MoveRight,
     Scan,
@@ -267,6 +268,7 @@ impl IconSymbol {
                 include_bytes!("../assets/icons/lucide/square-split-horizontal.svg")
             }
             Self::ArrowLeftRight => include_bytes!("../assets/icons/lucide/arrow-left-right.svg"),
+            Self::ArrowUpDown => include_bytes!("../assets/icons/lucide/arrow-up-down.svg"),
             Self::Files => include_bytes!("../assets/icons/lucide/files.svg"),
             Self::MoveRight => include_bytes!("../assets/icons/lucide/move-right.svg"),
             Self::Scan => include_bytes!("../assets/icons/lucide/scan.svg"),

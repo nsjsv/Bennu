@@ -87,6 +87,12 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("File display", "文件显示"),
     ("Show Hidden Files", "显示隐藏文件"),
     ("Show Recursive Folder Size In List View", "在列表视图中显示文件夹递归大小"),
+    ("Default sort", "默认排序"),
+    (
+        "Used by folders that have no sort order of their own",
+        "没有单独选过排序方式的文件夹用它",
+    ),
+    ("Default sort direction", "默认升降序"),
     ("Context menus", "右键菜单"),
     ("Menu", "菜单"),
     ("Network", "网络"),

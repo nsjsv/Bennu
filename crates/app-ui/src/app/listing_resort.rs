@@ -5,7 +5,6 @@
 //!   之后某个文件夹的大小算出来、变了，只挪它一个（`reposition_folder_by_size`）。
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use crate::task::Task;
 
@@ -230,13 +229,10 @@ impl FileBrowser {
         context: &DirectoryMetadataLoadContext,
     ) -> Option<ListingOrder> {
         let pane = self.pane_by_id(context.pane_id())?;
-        let directory: &Path = match context {
-            DirectoryMetadataLoadContext::Root { path, .. }
-            | DirectoryMetadataLoadContext::Expanded { path, .. } => path,
-        };
+        let directory = context.directory();
         Some(ListingOrder::for_listing(
             pane.tab(),
-            &self.listing_options(context.pane_id()),
+            &self.listing_options(context.pane_id(), directory),
             &self.list_directory_summary_cache,
             self.user_config.list_directory_size_display_mode,
             directory,

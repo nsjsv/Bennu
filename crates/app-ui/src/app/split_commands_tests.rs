@@ -61,7 +61,7 @@ fn f3_splits_the_current_folder_and_merges_back_without_losing_tabs() {
     assert_eq!(browser.pane().active_tab_id, left_tab);
 }
 
-/// 显不显示隐藏文件、怎么排序是两侧共用的规则：在哪一侧改，两侧都按新规则重读。
+/// 显不显示隐藏文件是两侧共用的规则：在哪一侧改，两侧都按新规则重读。两侧看着同一个文件夹时，它的排序也一样。
 #[test]
 fn listing_rule_changes_reload_both_sides_of_the_split() {
     let mut browser = browser_in(Path::new("/workspace"));
@@ -95,10 +95,17 @@ fn listing_rule_changes_reload_both_sides_of_the_split() {
     let after_hidden = generations(&browser);
     assert!(all_reloaded(&before, &after_hidden));
     for pane_id in browser.pane_layout.visible_pane_ids() {
-        assert!(browser.listing_options(pane_id).include_hidden);
+        assert!(
+            browser
+                .listing_options(pane_id, Path::new("/tmp"))
+                .include_hidden
+        );
     }
 
     let active = browser.active_pane_id();
+    for pane in &mut browser.panes {
+        pane.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+    }
     drop(browser.select_list_sort_column(active, crate::model::ListColumnKind::Size));
     assert!(all_reloaded(&after_hidden, &generations(&browser)));
 }

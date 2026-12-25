@@ -113,10 +113,11 @@ impl FileBrowser {
         if let Some(error) = error {
             self.show_global_error(error);
         }
+        let options = self.listing_options(BrowserPaneId::PRIMARY, &directory);
         let (request, cancellation) = self.begin_directory_load(BrowserPaneId::PRIMARY, directory);
         load_directory_command(
             request,
-            self.listing_options(BrowserPaneId::PRIMARY),
+            options,
             cancellation,
             self.root_groups_request(BrowserPaneId::PRIMARY),
         )

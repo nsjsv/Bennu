@@ -70,6 +70,8 @@ pub(crate) use list_view_preferences::{
     list_column_kind_config_value, list_column_kind_from_config_value, ListColumnConfig,
     ListColumnKind, ListSortPreference, ListViewPreferences,
 };
+mod folder_sorts;
+pub(crate) use folder_sorts::{FolderSorts, SortChoice, SortedPlace};
 mod file_grouping;
 pub(crate) use file_grouping::{
     date_group_key, dynamic_size_buckets, file_grouping_entry_visible, kind_category_group_key,
@@ -324,6 +326,12 @@ pub(crate) enum Message {
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
     StoredUserPreferencesRead(Result<crate::config::UserPreferences, String>),
+    /// 重读的各文件夹的排序（同上）。
+    StoredFolderSortsRead(Result<Vec<bennu_state::StoredFolderSort>, String>),
+    FolderSortChosen(SortedPlace, SortChoice),
+    FolderSortsSaved(Result<(), String>),
+    /// 设置里的默认排序：没单独选过的文件夹都用它。
+    DefaultSortSelected(ListSortPreference),
     DesktopNotificationPublished(Result<(), String>),
     FileOperationIndicatorPressed,
     /// 在弹出的任务列表外面按了（Tondo 画的窗口）：收起。按在圆钮上时圆钮自己先开关了一次，这里只收不开。
@@ -892,6 +900,8 @@ pub(crate) struct StartupEnvironment {
     pub(crate) user_config: UserConfig,
     /// 读设置、配置时要告诉用户的事；界面接收后提示一次并据此决定能否写回。
     pub(crate) settings_recoveries: Vec<crate::config::SettingsRecovery>,
+    /// 各文件夹单独选过的排序。启动目录一读就要用，所以和设置一起读，不等状态库那一步。
+    pub(crate) folder_sorts: Result<Vec<bennu_state::StoredFolderSort>, String>,
     pub(crate) state_database_path: PathBuf,
     pub(crate) rendering_environment_status: StartupRenderingEnvironmentStatus,
 }

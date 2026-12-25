@@ -66,16 +66,22 @@ impl FileBrowser {
         request: DirectoryLoadRequest,
         batch: DirectoryDiscoveryBatch,
     ) -> Task<Message> {
+        let Some(pane) = self.pane_by_id(request.pane_id) else {
+            return Task::none();
+        };
+        let options = pane
+            .tab()
+            .listing_options(&self.options, &self.folder_sorts, &request.path);
         let mut entries = batch
             .entries
             .iter()
             .map(file_core::DiscoveredDirectoryEntry::display_entry)
             .collect::<Vec<_>>();
-        sort_entries(&mut entries, &self.options);
+        sort_entries(&mut entries, &options);
 
-        let Some(pane) = self.pane_by_id_mut(request.pane_id) else {
-            return Task::none();
-        };
+        let pane = self
+            .pane_by_id_mut(request.pane_id)
+            .expect("刚刚还在的窗格");
         if !directory_load_request_matches_pane(
             &request,
             pane.tab().current_directory(),
@@ -137,7 +143,7 @@ impl FileBrowser {
         root_groups: Option<crate::root_groups::RootGroupKeys>,
     ) -> Task<Message> {
         let pane_id = request.pane_id;
-        let sort_options = self.listing_options(pane_id);
+        let sort_options = self.listing_options(pane_id, &path);
         let is_active = pane_id == self.active_pane_id();
         let Some(pane) = self.pane_by_id_mut(pane_id) else {
             return Task::none();
@@ -229,13 +235,14 @@ impl FileBrowser {
         self.clear_selection_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         self.follow_terminal_panel_directory();
+        let options = self.listing_options(self.active_pane_id(), &path);
         let (request, cancellation) = self.begin_directory_load(self.active_pane_id(), path);
         // 目录已切换：按新存活树裁剪摘要缓存（内存上界机制）。
         self.prune_list_directory_summaries_to_live_roots();
         let navigated = Task::batch([
             load_directory_command(
                 request,
-                self.listing_options(self.active_pane_id()),
+                options,
                 cancellation,
                 self.root_groups_request(self.active_pane_id()),
             ),
@@ -395,7 +402,7 @@ impl FileBrowser {
             // 磁盘上的变化不是用户操作：不收右键菜单、不清预览、不打断重命名。
             return self.reload_pane(pane_id);
         }
-        let options = self.listing_options(pane_id);
+        let options = self.listing_options(pane_id, path);
         let Some(expanded) = self
             .pane_by_id_mut(pane_id)
             .and_then(|pane| pane.tab_mut().expanded_directories.get_mut(path))

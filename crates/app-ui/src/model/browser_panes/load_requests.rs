@@ -1,6 +1,6 @@
 //! 窗格发出的各种加载请求与它们的回信身份：目录扫描、元数据补齐、展开目录读取。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use file_core::DirectoryMetadataRequirement;
 
@@ -31,6 +31,12 @@ impl DirectoryMetadataLoadContext {
     pub(crate) fn pane_id(&self) -> BrowserPaneId {
         match self {
             Self::Root { pane_id, .. } | Self::Expanded { pane_id, .. } => *pane_id,
+        }
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        match self {
+            Self::Root { path, .. } | Self::Expanded { path, .. } => path,
         }
     }
 }

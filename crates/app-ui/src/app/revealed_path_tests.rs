@@ -36,7 +36,7 @@ fn home_in_columns() -> (tempfile::TempDir, PathBuf, FileBrowser) {
 async fn listed_names(browser: &FileBrowser, directory: &Path) -> Vec<String> {
     let discovery = discover_directory_with_progress(
         directory,
-        browser.listing_options(browser.active_pane_id()),
+        browser.listing_options(browser.active_pane_id(), directory),
         CancellationToken::new(),
         |_| {},
     )
@@ -169,7 +169,7 @@ async fn disk_changes_to_the_revealed_entry_follow_and_other_hidden_changes_do_n
     browser.tab_mut().revealed_path = Some(config_dir.join("fish"));
     let discovery = discover_directory_with_progress(
         &home,
-        browser.listing_options(BrowserPaneId::PRIMARY),
+        browser.listing_options(BrowserPaneId::PRIMARY, &home),
         CancellationToken::new(),
         |_| {},
     )

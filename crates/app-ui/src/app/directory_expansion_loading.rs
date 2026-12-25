@@ -15,13 +15,19 @@ impl FileBrowser {
         request: ExpandedDirectoryLoadRequest,
         batch: DirectoryDiscoveryBatch,
     ) -> Task<Message> {
+        let pane_id = request.pane_id;
+        let Some(pane) = self.pane_by_id(pane_id) else {
+            return Task::none();
+        };
+        let options = pane
+            .tab()
+            .listing_options(&self.options, &self.folder_sorts, &request.path);
         let mut entries = batch
             .entries
             .iter()
             .map(file_core::DiscoveredDirectoryEntry::display_entry)
             .collect::<Vec<_>>();
-        file_core::sort_entries(&mut entries, &self.options);
-        let pane_id = request.pane_id;
+        file_core::sort_entries(&mut entries, &options);
         let Some(expanded) = self
             .pane_by_id_mut(pane_id)
             .and_then(|pane| pane.tab_mut().expanded_directories.get_mut(&request.path))
@@ -76,7 +82,7 @@ impl FileBrowser {
         >,
     ) -> Task<Message> {
         let pane_id = request.pane_id;
-        let options = self.listing_options(pane_id);
+        let options = self.listing_options(pane_id, &request.path);
         let loaded_path = request.path.clone();
         let mut loaded_child_count = None;
         let pending_failure = {

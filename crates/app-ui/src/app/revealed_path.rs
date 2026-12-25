@@ -12,12 +12,12 @@ use super::FileBrowser;
 use crate::model::{BrowserPaneId, Message};
 
 impl FileBrowser {
-    /// 窗格活动标签列目录的规则。扫描都从这里取，同一个目录不论哪条路径去读，列出来的都一样。
-    pub(super) fn listing_options(&self, pane_id: BrowserPaneId) -> ScanOptions {
+    /// 窗格活动标签列 `directory` 的规则。扫描都从这里取，同一个目录不论哪条路径去读，列出来的都一样。
+    pub(super) fn listing_options(&self, pane_id: BrowserPaneId, directory: &Path) -> ScanOptions {
         self.pane_by_id(pane_id)
             .expect("a directory listing belongs to an existing pane")
             .tab()
-            .listing_options(&self.options)
+            .listing_options(&self.options, &self.folder_sorts, directory)
     }
 
     /// 活动标签改为点名 `path`。不显示隐藏文件时，新旧路径上的隐藏部分有出入的，所在目录的

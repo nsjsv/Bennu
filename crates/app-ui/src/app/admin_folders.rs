@@ -126,7 +126,7 @@ impl FileBrowser {
         pane_id: BrowserPaneId,
         directory: PathBuf,
     ) -> Task<Message> {
-        let options = self.listing_options(pane_id);
+        let options = self.listing_options(pane_id, &directory);
         let (request, _cancellation) = self.begin_directory_load(pane_id, directory.clone());
         Task::perform(
             async move {

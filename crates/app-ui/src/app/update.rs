@@ -33,6 +33,9 @@ impl FileBrowser {
                 Message::UserPreferencesSaved(outcome) => {
                     self.accept_application_shutdown_user_preferences_saved(outcome)
                 }
+                Message::FolderSortsSaved(outcome) => {
+                    self.accept_application_shutdown_folder_sorts_saved(outcome)
+                }
                 Message::ApplicationWindowClosed(window) => {
                     self.accept_application_window_closed(window)
                 }
@@ -187,8 +190,15 @@ impl FileBrowser {
             Message::FileOperationFinished(task_id, completion) => {
                 self.accept_file_operation_finished(task_id, completion)
             }
-            Message::StateDatabaseChanged => self.reread_user_preferences_command(),
+            Message::StateDatabaseChanged => Task::batch([
+                self.reread_user_preferences_command(),
+                self.reread_folder_sorts_command(),
+            ]),
             Message::StoredUserPreferencesRead(read) => self.accept_stored_user_preferences(read),
+            Message::StoredFolderSortsRead(read) => self.accept_stored_folder_sorts(read),
+            Message::FolderSortChosen(place, choice) => self.choose_folder_sort(place, choice),
+            Message::FolderSortsSaved(outcome) => self.accept_folder_sorts_saved(outcome),
+            Message::DefaultSortSelected(sort) => self.select_default_sort(sort),
             Message::DesktopNotificationPublished(outcome) => {
                 self.accept_desktop_notification_published(outcome)
             }

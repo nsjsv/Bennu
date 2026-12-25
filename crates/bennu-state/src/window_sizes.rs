@@ -5,7 +5,7 @@
 
 use rusqlite::params;
 
-use crate::database::StateDatabase;
+use crate::database::{table_exists, StateDatabase};
 use crate::StoreResult;
 
 pub(crate) const SCHEMA_SQL: &str = r#"
@@ -41,12 +41,7 @@ impl WindowSizeStore {
     /// 窗口 `window_key` 在各块屏幕上记住的大小。
     pub fn read(&self, window_key: &str) -> StoreResult<Vec<StoredWindowSize>> {
         let connection = self.database.read();
-        let exists: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'window_sizes')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !exists {
+        if !table_exists(&connection, "window_sizes")? {
             return Ok(Vec::new());
         }
         let mut statement = connection.prepare(

@@ -135,12 +135,12 @@ fn controls_send_the_main_window_its_own_messages() {
 /// 再放大一点时，线还是整一个像素厚，不是糊的一条灰带。
 #[test]
 fn neighbouring_rows_in_a_group_are_split_by_one_crisp_line() {
-    // 「文件显示」两个开关、「多栏视图」两个下拉框、「鼠标」一个下拉框。
+    // 「文件显示」两个开关、两个下拉框，「多栏视图」两个下拉框，「鼠标」一个下拉框。
     let browser = browser_on(SettingsCategory::View);
     let mut window = open(&browser);
     let lines = window.runtime.bounds_of::<tondo_ui::Rule>(window.window);
     let switches = window.spots(Role::Switch);
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 4, "{lines:?}");
     let middle = f64::from(lines[0].y) + f64::from(lines[0].height) / 2.0;
     assert!(
         switches[0].1 < middle && middle < switches[1].1,
@@ -152,7 +152,7 @@ fn neighbouring_rows_in_a_group_are_split_by_one_crisp_line() {
     window.resize((WIDTH, HEIGHT), 1.25);
     let lines = window.runtime.bounds_of::<tondo_ui::Rule>(window.window);
     assert!(
-        lines.len() == 2 && lines.iter().all(|line| line.height == 1),
+        lines.len() == 4 && lines.iter().all(|line| line.height == 1),
         "{lines:?}"
     );
 }

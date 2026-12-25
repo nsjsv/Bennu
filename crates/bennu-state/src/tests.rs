@@ -138,6 +138,8 @@ fn a_read_only_old_database_still_opens() {
     // 后来加的表在只读的旧库里建不了：当没记过。
     let window_sizes = crate::WindowSizeStore::from(database.clone());
     assert!(window_sizes.read("settings").unwrap().is_empty());
+    let folder_sorts = crate::FolderSortStore::from(database.clone());
+    assert!(folder_sorts.read().unwrap().is_empty());
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
 
@@ -262,10 +264,19 @@ fn stored_browser_session(path: &Path) -> StoredBrowserSession {
     }
 }
 
+fn newest_first() -> StoredFolderSort {
+    StoredFolderSort {
+        place: b"/tmp/final-session".to_vec(),
+        field: "modified".to_owned(),
+        direction: "descending".to_owned(),
+    }
+}
+
 #[test]
 fn application_shutdown_commits_session_and_preferences_together() {
     let (store, root) = test_store();
     let session = stored_browser_session(Path::new("/tmp/final-session"));
+    let sort = newest_first();
 
     store
         .commit_application_shutdown(StoredApplicationShutdown {
@@ -276,6 +287,7 @@ fn application_shutdown_commits_session_and_preferences_together() {
                     search_history: vec!["report".to_owned()],
                 },
             }),
+            folder_sorts: vec![FolderSortChange::Remember(sort.clone())],
         })
         .unwrap();
 
@@ -287,6 +299,7 @@ fn application_shutdown_commits_session_and_preferences_together() {
         stored_preferences(&store).unwrap().search_history,
         ["report"]
     );
+    assert_eq!(FolderSortStore::from(store).read().unwrap(), [sort]);
     let _ = fs::remove_dir_all(root);
 }
 
@@ -315,12 +328,14 @@ fn application_shutdown_rolls_back_preferences_when_session_write_fails() {
                     search_history: vec!["report".to_owned()],
                 },
             }),
+            folder_sorts: vec![FolderSortChange::Remember(newest_first())],
         })
         .unwrap_err();
 
     assert!(matches!(error, StoreError::Sqlite(_)));
     assert!(sessions(&store).read_browser_session().unwrap().is_none());
     assert!(stored_preferences(&store).is_none());
+    assert!(FolderSortStore::from(store).read().unwrap().is_empty());
     let _ = fs::remove_dir_all(root);
 }
 

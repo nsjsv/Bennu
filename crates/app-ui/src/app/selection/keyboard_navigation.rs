@@ -178,17 +178,14 @@ impl FileBrowser {
                 direction: file_core::SortDirection::Ascending,
             },
         };
+        let options = self.listing_options(self.active_pane_id(), &path);
         let (request, cancellation) = Self::next_expanded_directory_load_request(
             self.active_pane_id(),
             path.clone(),
             &mut expanded,
         );
         self.tab_mut().expanded_directories.insert(path, expanded);
-        load_expanded_directory_command(
-            request,
-            self.listing_options(self.active_pane_id()),
-            cancellation,
-        )
+        load_expanded_directory_command(request, options, cancellation)
     }
 
     pub(super) fn open_preview(&mut self) -> Task<Message> {

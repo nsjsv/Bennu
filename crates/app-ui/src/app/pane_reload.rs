@@ -149,10 +149,11 @@ impl FileBrowser {
             .pane_by_id(pane_id)
             .map(|pane| pane.tab().entries.clone())
             .unwrap_or_default();
+        let options = self.listing_options(pane_id, &current_dir);
         let (request, cancellation) = self.begin_directory_load(pane_id, current_dir);
         commands.push(reload_directory_command(
             request,
-            self.listing_options(pane_id),
+            options,
             cancellation,
             shown,
             self.root_groups_request(pane_id),
@@ -178,6 +179,7 @@ impl FileBrowser {
         paths
             .into_iter()
             .filter_map(|path| {
+                let options = self.listing_options(pane_id, &path);
                 let expanded = self
                     .pane_by_id_mut(pane_id)?
                     .tab_mut()
@@ -188,7 +190,7 @@ impl FileBrowser {
                     Self::next_expanded_directory_load_request(pane_id, path, expanded);
                 Some(reload_expanded_directory_command(
                     request,
-                    self.listing_options(pane_id),
+                    options,
                     cancellation,
                     shown,
                 ))

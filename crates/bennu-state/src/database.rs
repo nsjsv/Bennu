@@ -85,8 +85,13 @@ impl OpenDatabase {
         ] {
             writer.execute_batch(schema)?;
         }
-        // 后来加的表：旧库只读时建不了，照样打开（记不住窗口大小而已，读时当没有）。
-        unless_unwritable(writer.execute_batch(crate::window_sizes::SCHEMA_SQL))?;
+        // 后来加的表：旧库只读时建不了，照样打开（记不住窗口大小、文件夹的排序而已，读时当没有）。
+        for schema in [
+            crate::window_sizes::SCHEMA_SQL,
+            crate::folder_sorts::SCHEMA_SQL,
+        ] {
+            unless_unwritable(writer.execute_batch(schema))?;
+        }
         unless_unwritable(drop_retired_task_tables(&writer))?;
         unless_unwritable(convert_to_incremental_vacuum(&writer))?;
         remove_retired_lock_files(&path);
@@ -98,6 +103,15 @@ impl OpenDatabase {
             reader: Mutex::new(reader),
         })
     }
+}
+
+/// 后来加的表在只读的旧库里没有，读之前先问。
+pub(crate) fn table_exists(connection: &Connection, name: &str) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
+        [name],
+        |row| row.get(0),
+    )
 }
 
 /// 复制、移动不再记任务和日志（崩溃续传已经去掉）：旧版本的这几张表连同里面没做完的任务一次删掉。

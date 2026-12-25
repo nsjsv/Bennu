@@ -5,7 +5,9 @@ use std::path::Path;
 
 use crate::app::panes::BrowserPaneView;
 use crate::app::FileBrowser;
-use crate::model::{DirectoryEntrySnapshot, DirectoryOrderPhase, ExpandedDirectory};
+use crate::model::{
+    BrowserLocation, DirectoryEntrySnapshot, ExpandedDirectory, ListSortPreference,
+};
 use crate::transfer_placeholders::{IncomingPlaceholders, TransferSortOptions};
 
 /// 根目录分组划分:目录置顶 + 文件段按组分段,列表/大图的当前目录
@@ -23,10 +25,14 @@ mod list_rows;
 pub(crate) use list_rows::{list_row_layout, ListRowCache};
 
 /// 根目录(当前视图目录)的排序配置:与扫描侧使用的选项同源。
-pub(crate) fn transfer_sort_for_root(browser: &FileBrowser) -> TransferSortOptions {
+pub(crate) fn transfer_sort_for_root(
+    browser: &FileBrowser,
+    location: &BrowserLocation,
+) -> TransferSortOptions {
+    let ListSortPreference { field, direction } = browser.root_sort(location);
     TransferSortOptions {
-        field: browser.options.sort_field,
-        direction: browser.options.sort_direction,
+        field,
+        direction,
         directories_first: browser.options.directories_first,
     }
 }
@@ -37,12 +43,7 @@ pub(crate) fn transfer_sort_for_expanded(
     root: TransferSortOptions,
     expanded: &ExpandedDirectory,
 ) -> TransferSortOptions {
-    let (field, direction) = match expanded.directory_order_phase {
-        DirectoryOrderPhase::Ready { field, direction } => (field, direction),
-        DirectoryOrderPhase::WaitingForMetadata {
-            field, direction, ..
-        } => (field, direction),
-    };
+    let ListSortPreference { field, direction } = expanded.directory_order_phase.sort();
     TransferSortOptions {
         field,
         direction,
@@ -56,7 +57,7 @@ pub(crate) fn transfer_sort_in(
     pane: BrowserPaneView<'_>,
     directory: &Path,
 ) -> TransferSortOptions {
-    let root = transfer_sort_for_root(browser);
+    let root = transfer_sort_for_root(browser, pane.location);
     pane.expanded_directories
         .get(directory)
         .filter(|_| pane.current_directory() != Some(directory))

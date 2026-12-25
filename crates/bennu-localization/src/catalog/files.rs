@@ -211,6 +211,16 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Network menu", "网络菜单"),
     ("Required", "必需"),
     ("No device actions available", "没有可用的设备操作"),
+    // 排序
+    ("Sort By", "排序方式"),
+    ("Ascending", "升序"),
+    ("Descending", "降序"),
+    ("Use Default Sort", "用默认排序"),
+    ("Failed to save the sort order: %1", "没能保存排序方式：%1"),
+    (
+        "Could not read the saved sort orders: %1",
+        "读不出保存的排序方式：%1",
+    ),
     // 分组
     ("Group By", "分组方式"),
     ("None", "无分组"),

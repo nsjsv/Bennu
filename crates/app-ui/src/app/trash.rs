@@ -4,8 +4,8 @@ use file_core::{TrashEntry, TrashScan};
 use super::FileBrowser;
 use crate::commands::load_trash_command;
 use crate::model::{
-    BrowserLocation, BrowserTab, DirectoryCollectionPhase, Message, TrashRefreshCompletionDecision,
-    TrashRefreshRequest,
+    BrowserLocation, BrowserTab, DirectoryCollectionPhase, Message, SortedPlace,
+    TrashRefreshCompletionDecision, TrashRefreshRequest,
 };
 
 impl FileBrowser {
@@ -107,7 +107,8 @@ impl FileBrowser {
         request.map_or_else(Task::none, |request| {
             load_trash_command(
                 request.generation,
-                self.options.clone(),
+                self.folder_sorts
+                    .scan_options(Some(&SortedPlace::Trash), &self.options),
                 request.cancellation,
             )
         })

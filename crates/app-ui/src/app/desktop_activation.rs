@@ -549,7 +549,7 @@ mod tests {
             let request = browser.next_directory_load_request(root.path().to_path_buf());
             let scan = file_core::scan_directory(
                 root.path(),
-                browser.listing_options(browser.active_pane_id()),
+                browser.listing_options(browser.active_pane_id(), root.path()),
             )
             .await
             .expect("scan folder");

@@ -1,19 +1,24 @@
 //! 「视图」：文件列表显示什么、多栏视图怎么排、双击空白处做什么。
 
+use file_core::{SortDirection, SortField};
 use tondo_ui::{switch, Element};
 
 use super::chrome::page;
 use crate::app::FileBrowser;
 use crate::config::{BlankDoubleClick, ColumnWidthAdjustMode};
-use crate::model::Message;
+use crate::context_menu_rows::sort_direction_label;
+use crate::model::{ListColumnKind, ListSortPreference, Message};
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{group, setting, Choices};
+use crate::tondo_windows::page::{group, setting, Choices, Note};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayPage {
     hidden: bool,
     recursive_size: bool,
+    sort: ListSortPreference,
+    sort_field: Choices<SortField>,
+    sort_direction: Choices<SortDirection>,
     column_width: Choices<ColumnWidthAdjustMode>,
     visible_columns: Choices<usize>,
     blank_double_click: Choices<BlankDoubleClick>,
@@ -22,11 +27,23 @@ pub(crate) struct DisplayPage {
 impl DisplayPage {
     pub(super) fn of(browser: &FileBrowser) -> Self {
         let config = browser.user_config();
+        let sort = browser.default_sort();
         Self {
             hidden: browser.options.include_hidden,
             recursive_size: config
                 .list_directory_size_display_mode
                 .uses_recursive_total_size(),
+            sort,
+            sort_field: Choices::new(
+                ListColumnKind::SORTABLE.map(|(_, field)| field),
+                |field| ListColumnKind::sorted_by(*field).label(),
+                &sort.field,
+            ),
+            sort_direction: Choices::new(
+                [SortDirection::Ascending, SortDirection::Descending],
+                |direction| sort_direction_label(*direction),
+                &sort.direction,
+            ),
             column_width: Choices::new(
                 [
                     ColumnWidthAdjustMode::PerColumn,
@@ -48,6 +65,7 @@ impl DisplayPage {
     }
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
+        let sort = self.sort;
         page(
             app,
             vec![
@@ -71,6 +89,25 @@ impl DisplayPage {
                                     app.send(Message::ListDirectorySizeDisplayModeToggled);
                                 },
                             ),
+                        ),
+                        setting(
+                            tr!("Default sort"),
+                            Some(Note::Hint(tr!(
+                                "Used by folders that have no sort order of their own"
+                            ))),
+                            self.sort_field.dropdown(move |field| {
+                                Message::DefaultSortSelected(ListSortPreference { field, ..sort })
+                            }),
+                        ),
+                        setting(
+                            tr!("Default sort direction"),
+                            None,
+                            self.sort_direction.dropdown(move |direction| {
+                                Message::DefaultSortSelected(ListSortPreference {
+                                    direction,
+                                    ..sort
+                                })
+                            }),
                         ),
                     ],
                 ),

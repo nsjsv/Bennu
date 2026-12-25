@@ -46,7 +46,9 @@ impl FileBrowser {
             (BrowserViewMode::List | BrowserViewMode::Icons, _)
             | (BrowserViewMode::Columns, BrowserViewMode::Columns) => Task::none(),
         };
+        let expanded_sorts = self.expanded_folder_sorts();
         self.tab_mut().choose_view_mode(view_mode);
+        let reordered = self.relist_reordered_folders(expanded_sorts);
         self.hovered_entry = None;
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
@@ -68,6 +70,7 @@ impl FileBrowser {
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             transition_command,
+            reordered,
             list_metadata_command,
             list_directory_summary_command,
             self.persist_user_preferences_command(),

@@ -78,7 +78,7 @@ async fn the_folder_just_left_is_scrolled_to_once_the_list_arrives() {
     let request = browser.next_directory_load_request(temp.path().to_path_buf());
     let scan = file_core::scan_directory(
         temp.path(),
-        browser.listing_options(browser.active_pane_id()),
+        browser.listing_options(browser.active_pane_id(), temp.path()),
     )
     .await
     .unwrap();
@@ -113,7 +113,7 @@ async fn a_typed_file_opens_its_folder_with_the_file_selected() {
         let request = browser.next_directory_load_request(temp.path().to_path_buf());
         let scan = file_core::scan_directory(
             temp.path(),
-            browser.listing_options(browser.active_pane_id()),
+            browser.listing_options(browser.active_pane_id(), temp.path()),
         )
         .await
         .unwrap();
@@ -138,7 +138,7 @@ async fn a_vanished_folder_is_not_left_selected_in_its_parent() {
     let request = browser.next_directory_load_request(temp.path().to_path_buf());
     let scan = file_core::scan_directory(
         temp.path(),
-        browser.listing_options(browser.active_pane_id()),
+        browser.listing_options(browser.active_pane_id(), temp.path()),
     )
     .await
     .unwrap();

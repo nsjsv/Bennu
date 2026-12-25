@@ -45,7 +45,7 @@ impl FileBrowser {
         let mode = self.user_config.list_directory_size_display_mode;
         for pane in &mut self.panes {
             let tab = pane.tab_mut();
-            let options = tab.listing_options(&self.options);
+            let options = tab.listing_options(&self.options, &self.folder_sorts, parent);
             let order = ListingOrder::for_listing(tab, &options, summaries, mode, parent);
             if !order.sorts_by_folder_size() {
                 continue;

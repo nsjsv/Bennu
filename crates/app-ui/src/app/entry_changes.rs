@@ -74,7 +74,8 @@ impl FileBrowser {
             let load_generation = pane.directory_load_generation;
             for tab in &mut pane.tabs {
                 // 每个标签按自己的点名路径决定哪些隐藏条目在列表里。
-                let sort_options = tab.listing_options(&base_options);
+                let sort_options =
+                    tab.listing_options(&base_options, &self.folder_sorts, directory);
                 let order = ListingOrder::for_listing(
                     tab,
                     &sort_options,

@@ -1,4 +1,4 @@
-use file_core::{SortDirection, SortField};
+use file_core::{ScanOptions, SortDirection, SortField};
 
 use super::context_menu_layout::insertion_index_by_default_order;
 use super::BrowserLocation;
@@ -93,20 +93,28 @@ impl ListColumnKind {
         }
     }
 
+    /// 能排序的列：默认排序、右键的「排序方式」里按这个先后列。
+    pub(crate) const SORTABLE: [(Self, SortField); 5] = [
+        (Self::Name, SortField::Name),
+        (Self::Modified, SortField::Modified),
+        (Self::Size, SortField::Size),
+        (Self::Kind, SortField::Kind),
+        (Self::Changed, SortField::Changed),
+    ];
+
     pub(crate) fn sort_field(self) -> Option<SortField> {
-        match self {
-            Self::Name => Some(SortField::Name),
-            Self::Modified => Some(SortField::Modified),
-            Self::Size => Some(SortField::Size),
-            Self::Kind => Some(SortField::Kind),
-            Self::Changed => Some(SortField::Changed),
-            Self::Location
-            | Self::Owner
-            | Self::Group
-            | Self::Permissions
-            | Self::Accessed
-            | Self::Created
-            | Self::Tags => None,
+        Self::SORTABLE
+            .into_iter()
+            .find_map(|(column, field)| (column == self).then_some(field))
+    }
+
+    pub(crate) fn sorted_by(field: SortField) -> Self {
+        match field {
+            SortField::Name => Self::Name,
+            SortField::Modified => Self::Modified,
+            SortField::Size => Self::Size,
+            SortField::Kind => Self::Kind,
+            SortField::Changed => Self::Changed,
         }
     }
 
@@ -152,22 +160,10 @@ impl Default for ListSortPreference {
 }
 
 impl ListSortPreference {
-    pub(crate) fn select_column(&mut self, column: ListColumnKind) {
-        let Some(field) = column.sort_field() else {
-            return;
-        };
-        if self.field == field {
-            match self.direction {
-                SortDirection::Ascending => {
-                    self.direction = SortDirection::Descending;
-                }
-                SortDirection::Descending => {
-                    *self = Self::default();
-                }
-            }
-        } else {
-            self.field = field;
-            self.direction = SortDirection::Ascending;
+    pub(crate) fn of(options: &ScanOptions) -> Self {
+        Self {
+            field: options.sort_field,
+            direction: options.sort_direction,
         }
     }
 }
@@ -207,8 +203,8 @@ impl ListViewPreferences {
         self.sort
     }
 
-    pub(crate) fn select_sort_column(&mut self, column: ListColumnKind) {
-        self.sort.select_column(column);
+    pub(crate) fn set_sort(&mut self, sort: ListSortPreference) {
+        self.sort = sort;
     }
 
     pub(crate) fn set_column_visible(&mut self, kind: ListColumnKind, visible: bool) {
@@ -217,13 +213,6 @@ impl ListViewPreferences {
         }
         if let Some(column) = self.column_mut(kind) {
             column.visible = visible;
-        }
-        if !visible
-            && kind
-                .sort_field()
-                .is_some_and(|field| self.sort.field == field)
-        {
-            self.sort = ListSortPreference::default();
         }
     }
 
@@ -458,10 +447,6 @@ mod tests {
             ListColumnKind::Changed.sort_field(),
             Some(SortField::Changed)
         );
-
-        let mut sort = ListSortPreference::default();
-        sort.select_column(ListColumnKind::Changed);
-        assert_eq!(sort.field, SortField::Changed);
     }
 
     #[test]
@@ -481,17 +466,6 @@ mod tests {
             .iter()
             .find(|column| column.kind == ListColumnKind::Name)
             .is_some_and(|column| column.visible));
-    }
-
-    #[test]
-    fn hiding_current_sort_column_falls_back_to_name_sort() {
-        let mut preferences = ListViewPreferences::default();
-
-        preferences.select_sort_column(ListColumnKind::Size);
-        preferences.set_column_visible(ListColumnKind::Size, false);
-
-        assert_eq!(preferences.sort().field, SortField::Name);
-        assert_eq!(preferences.sort().direction, SortDirection::Ascending);
     }
 
     #[test]
@@ -515,26 +489,5 @@ mod tests {
             at(ListColumnKind::Name).map(|at| at + 1)
         );
         assert_eq!(others(&preferences), before, "别的列先后不变");
-    }
-
-    #[test]
-    fn selecting_sort_column_cycles_back_to_default_and_ignores_unsortable_columns() {
-        let mut sort = ListSortPreference::default();
-
-        sort.select_column(ListColumnKind::Size);
-        assert_eq!(sort.field, SortField::Size);
-        assert_eq!(sort.direction, SortDirection::Ascending);
-
-        sort.select_column(ListColumnKind::Size);
-        assert_eq!(sort.field, SortField::Size);
-        assert_eq!(sort.direction, SortDirection::Descending);
-
-        sort.select_column(ListColumnKind::Size);
-        assert_eq!(sort.field, SortField::Name);
-        assert_eq!(sort.direction, SortDirection::Ascending);
-
-        sort.select_column(ListColumnKind::Owner);
-        assert_eq!(sort.field, SortField::Name);
-        assert_eq!(sort.direction, SortDirection::Ascending);
     }
 }

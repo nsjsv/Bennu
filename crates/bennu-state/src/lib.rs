@@ -1,12 +1,13 @@
 //! Bennu 的应用状态存储：一个进程、一个 `state.sqlite`。
 //!
 //! 数据库句柄 `StateDatabase` 每进程只开一次、只建一次表；用户设置、浏览会话、传输记录、
-//! 超级输入框命令结果、记住的窗口大小各有一个存储类型，从同一个句柄派生，互不知道对方的表。
+//! 超级输入框命令结果、记住的窗口大小、文件夹的排序各有一个存储类型，从同一个句柄派生，互不知道对方的表。
 
 mod browser_session;
 mod command_outputs;
 mod database;
 mod error;
+mod folder_sorts;
 mod preferences_payload;
 mod shutdown;
 mod stored_path;
@@ -24,6 +25,7 @@ pub use command_outputs::{
 };
 pub use database::StateDatabase;
 pub use error::{StoreError, StoreResult};
+pub use folder_sorts::{FolderSortChange, FolderSortStore, StoredFolderSort};
 pub use preferences_payload::{
     merge_stored_preferences, PreferencesChange, UnreadablePreferences,
     UnreadablePreferencesBackup, UserPreferencesRead, USER_PREFERENCES_KEY,

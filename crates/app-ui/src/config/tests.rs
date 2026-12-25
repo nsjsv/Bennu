@@ -226,7 +226,10 @@ fn user_preferences_round_trip_through_sqlite() {
         .move_column_before(ListColumnKind::Owner, Some(ListColumnKind::Name));
     config
         .list_view_preferences
-        .select_sort_column(ListColumnKind::Size);
+        .set_sort(crate::model::ListSortPreference {
+            field: file_core::SortField::Size,
+            direction: file_core::SortDirection::Ascending,
+        });
     config.list_directory_size_display_mode = ListDirectorySizeDisplayMode::RecursiveTotalSize;
     config.terminal_emulator =
         TerminalChoice::DesktopEntry("com.system76.CosmicTerm.desktop".to_owned());

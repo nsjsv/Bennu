@@ -85,12 +85,13 @@ impl FileBrowser {
             .expect("the failed request belongs to an existing pane")
             .recover_from_unavailable_directory(&request.path, parent_directory.clone());
         self.follow_terminal_panel_directory();
+        let options = self.listing_options(request.pane_id, &parent_directory);
         let (parent_request, cancellation) =
             self.begin_directory_load(request.pane_id, parent_directory);
         Task::batch([
             load_directory_command(
                 parent_request,
-                self.listing_options(request.pane_id),
+                options,
                 cancellation,
                 self.root_groups_request(request.pane_id),
             ),

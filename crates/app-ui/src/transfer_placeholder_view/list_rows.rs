@@ -93,7 +93,7 @@ impl<'a> ListRowSources<'a> {
         Self {
             root: pane.entries,
             root_directory: pane.current_directory(),
-            root_sort: transfer_sort_for_root(browser),
+            root_sort: transfer_sort_for_root(browser, pane.location),
             grouping: RootGrouping::for_pane_root(browser, pane.location),
             root_groups: pane.root_groups,
             expanded: pane.expanded_directories,

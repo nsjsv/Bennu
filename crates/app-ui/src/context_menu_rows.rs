@@ -18,11 +18,11 @@ use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuState,
     FileDeleteAction, FileEntryMenuEntry, FileGroupingMode, FileMenuPlace, FilePropertiesMessage,
-    Message,
+    ListColumnKind, ListSortPreference, Message, SortChoice, SortedPlace,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use bennu_theme::icons::IconSymbol;
-use file_core::TagColor;
+use file_core::{SortDirection, TagColor};
 
 /// 菜单里的几段。段跟着每一项走，不按位置写死：用户在设置里调了顺序，
 /// 同一段的项挨在一起就合成一段，被拆开了就各自成段。
@@ -36,8 +36,12 @@ pub(crate) enum MenuSection {
     NewAndShare,
     Delete,
     Properties,
-    /// 空白处菜单末尾的“分组方式”，管的是怎么看，不是对文件做什么。
+    /// 空白处菜单末尾的“分组方式”“排序方式”，管的是怎么看，不是对文件做什么。
     View,
+    /// “排序方式”子菜单里，按哪一列下面的升序、降序。
+    SortDirection,
+    /// 再下面的“用默认排序”。
+    SortDefault,
 }
 
 #[derive(Debug, Clone)]
@@ -682,6 +686,67 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
         shortcut,
         message,
     ))
+}
+
+/// 「排序方式」：对着 `place` 这一个位置，记在它自己名下。和「分组方式」一样，选了菜单留着。
+pub(crate) fn sort_row(
+    place: &SortedPlace,
+    current: ListSortPreference,
+    follows_default: bool,
+) -> MenuRow {
+    let choice = |label: String, section: MenuSection, checked: bool, choice: SortChoice| MenuRow {
+        icon: None,
+        label,
+        section,
+        shortcut: None,
+        kind: MenuRowKind::Toggle {
+            mark: RowMark::checked_if(checked),
+            dot: None,
+            message: Message::FolderSortChosen(place.clone(), choice),
+        },
+    };
+    let mut members = ListColumnKind::SORTABLE
+        .into_iter()
+        .map(|(column, field)| {
+            choice(
+                column.label(),
+                MenuSection::View,
+                field == current.field,
+                SortChoice::Field(field),
+            )
+        })
+        .collect::<Vec<_>>();
+    for direction in [SortDirection::Ascending, SortDirection::Descending] {
+        members.push(choice(
+            sort_direction_label(direction),
+            MenuSection::SortDirection,
+            direction == current.direction,
+            SortChoice::Direction(direction),
+        ));
+    }
+    members.push(choice(
+        tr!("Use Default Sort"),
+        MenuSection::SortDefault,
+        follows_default,
+        SortChoice::Default,
+    ));
+    MenuRow {
+        icon: Some(IconSymbol::ArrowUpDown),
+        label: tr!("Sort By"),
+        section: MenuSection::View,
+        shortcut: None,
+        kind: MenuRowKind::Submenu {
+            on_press: None,
+            members,
+        },
+    }
+}
+
+pub(crate) fn sort_direction_label(direction: SortDirection) -> String {
+    match direction {
+        SortDirection::Ascending => tr!("Ascending"),
+        SortDirection::Descending => tr!("Descending"),
+    }
 }
 
 /// 空白菜单的「分组方式」：纯触发器，七项单选；选一项只换档，菜单留在原地便于连续切换。

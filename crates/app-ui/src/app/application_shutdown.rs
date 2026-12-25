@@ -116,6 +116,7 @@ impl FileBrowser {
                 commit: Some(StoredApplicationShutdown {
                     browser_session,
                     user_preferences,
+                    folder_sorts: self.folder_sorts.take_unsaved(),
                 }),
                 persistence_started: false,
             }));
@@ -146,6 +147,21 @@ impl FileBrowser {
                 target: "app_ui::shutdown",
                 error = %error,
                 "an in-flight user preferences save failed before final shutdown persistence"
+            );
+        }
+        self.start_application_shutdown_persistence()
+    }
+
+    pub(super) fn accept_application_shutdown_folder_sorts_saved(
+        &mut self,
+        outcome: Result<(), String>,
+    ) -> Task<Message> {
+        self.folder_sorts.finish_saving();
+        if let Err(error) = outcome {
+            tracing::warn!(
+                target: "app_ui::shutdown",
+                error = %error,
+                "an in-flight sort order save failed before final shutdown persistence"
             );
         }
         self.start_application_shutdown_persistence()
@@ -279,6 +295,7 @@ impl FileBrowser {
             || self.action_runs.has_active()
             || self.transfer_tasks.has_unfinished()
             || self.user_preferences_save_in_flight
+            || self.folder_sorts.is_saving()
             || self.browser_session_saves_in_flight > 0
         {
             return Task::none();

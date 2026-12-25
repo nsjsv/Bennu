@@ -18,8 +18,8 @@ use super::path_migration::{
     migrate_optional_path, migrate_path_map_keys, retain_optional_path_outside_subtree,
 };
 use super::{
-    displayed_address_directory, BrowserLocation, HistoryEntry, LocationReadFailure,
-    ReadFailureReason, SearchWorkspaceState, TabDropDestination,
+    displayed_address_directory, BrowserLocation, FolderSorts, HistoryEntry, ListSortPreference,
+    LocationReadFailure, ReadFailureReason, SearchWorkspaceState, SortedPlace, TabDropDestination,
 };
 
 mod load_requests;
@@ -89,6 +89,15 @@ pub(crate) enum DirectoryOrderPhase {
 impl DirectoryOrderPhase {
     pub(crate) fn is_ready(self) -> bool {
         matches!(self, Self::Ready { .. })
+    }
+
+    pub(crate) fn sort(self) -> ListSortPreference {
+        match self {
+            Self::Ready { field, direction }
+            | Self::WaitingForMetadata {
+                field, direction, ..
+            } => ListSortPreference { field, direction },
+        }
     }
 }
 
@@ -448,11 +457,27 @@ impl BrowserTab {
         });
     }
 
-    /// 这个标签列目录的规则：全局的显示与排序选项，加上本标签的点名路径。
-    pub(crate) fn listing_options(&self, base: &ScanOptions) -> ScanOptions {
+    /// `directory` 那份列表跟着哪个位置的排序。分栏里每一栏是一个文件夹，各用自己的；列表、图标里
+    /// 展开的子文件夹跟着根层：表头只有一个箭头，说的是整张列表。
+    pub(crate) fn sorted_place(&self, directory: &Path) -> Option<SortedPlace> {
+        match self.view_mode() {
+            BrowserViewMode::Columns => Some(SortedPlace::Folder(directory.to_path_buf())),
+            BrowserViewMode::List | BrowserViewMode::Icons => {
+                SortedPlace::of_location(&self.location)
+            }
+        }
+    }
+
+    /// 这个标签列 `directory` 的规则：全局的显示选项、它跟着的排序，加上本标签的点名路径。
+    pub(crate) fn listing_options(
+        &self,
+        base: &ScanOptions,
+        sorts: &FolderSorts,
+        directory: &Path,
+    ) -> ScanOptions {
         ScanOptions {
             revealed_path: self.revealed_path.clone(),
-            ..base.clone()
+            ..sorts.scan_options(self.sorted_place(directory).as_ref(), base)
         }
     }
 

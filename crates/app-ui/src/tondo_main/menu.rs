@@ -9,7 +9,7 @@ use tondo_ui::{context_menu, menu_item, separator, Element, MenuItem};
 
 use super::MainShell;
 use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
-use crate::model::{BrowserLocation, FilePropertiesMessage, Message, TrashMenuItem};
+use crate::model::{BrowserLocation, FilePropertiesMessage, Message, SortedPlace, TrashMenuItem};
 use crate::shortcuts::LetterMode;
 use crate::tondo_theme::tag_dot;
 
@@ -23,17 +23,7 @@ pub(super) fn with_file_menu(
         if shell.browser.tab().location == BrowserLocation::Trash {
             return trash_menu(shell);
         }
-        let mut items = Vec::new();
-        let mut section = None;
-        for row in shell.browser.list_menu_rows(blank.as_deref()) {
-            // 同一段的挨在一起，段和段之间一道线。
-            if section.is_some_and(|section| section != row.section) {
-                items.push(separator());
-            }
-            section = Some(row.section);
-            items.push(item(shell, row));
-        }
-        items
+        items(shell, shell.browser.list_menu_rows(blank.as_deref()))
     })
     .on_open(|shell: &mut MainShell| {
         if shell.browser.tab().location != BrowserLocation::Trash {
@@ -57,6 +47,20 @@ fn letter_arrows(shell: &MainShell, input: &KeyInput) -> Option<Key> {
         "l" => Some(Key::Right),
         _ => None,
     }
+}
+
+/// 同一段的挨在一起，段和段之间一道线。
+fn items(shell: &MainShell, rows: Vec<MenuRow>) -> Vec<MenuItem<MainShell>> {
+    let mut items = Vec::with_capacity(rows.len());
+    let mut section = None;
+    for row in rows {
+        if section.is_some_and(|section| section != row.section) {
+            items.push(separator());
+        }
+        section = Some(row.section);
+        items.push(item(shell, row));
+    }
+    items
 }
 
 fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
@@ -85,8 +89,7 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
             item.on_toggle(sends(message))
         }
         MenuRowKind::Submenu { on_press, members } => {
-            let members = members.into_iter().map(|member| self::item(shell, member));
-            let item = item.submenu(members.collect());
+            let item = item.submenu(items(shell, members));
             match on_press {
                 Some(message) => item.on_press(acts(message)),
                 None => item,
@@ -108,7 +111,7 @@ fn sends(message: Message) -> impl Fn(&mut MainShell) + 'static {
 }
 
 /// 回收站里按右键：选中的就是菜单对着的（菜单开着时借用选中，见 `app::menu_target`）；对着东西时才有恢复、
-/// 永久删除、属性。
+/// 永久删除、属性，对着空白处时才有排序方式。
 fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     let tab = shell.browser.tab();
     let target = tab
@@ -120,7 +123,7 @@ fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
             .icon(shell.pictures.symbol(symbol))
             .on_press(acts(message))
     };
-    shell
+    let mut items: Vec<_> = shell
         .browser
         .user_config()
         .context_menus
@@ -143,5 +146,16 @@ fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
                 action(item, IconSymbol::Trash, Message::EmptyTrashRequested)
             }
         })
-        .collect()
+        .collect();
+    if target.is_none() {
+        // 「清空回收站」能在设置里关掉，那时排序方式就是第一项。
+        if !items.is_empty() {
+            items.push(separator());
+        }
+        items.push(item(
+            shell,
+            shell.browser.sort_menu_row(&SortedPlace::Trash),
+        ));
+    }
+    items
 }

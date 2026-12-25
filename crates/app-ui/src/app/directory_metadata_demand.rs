@@ -347,10 +347,10 @@ impl FileBrowser {
         let identity_names_are_visible = visible_columns
             .iter()
             .any(|kind| matches!(kind, ListColumnKind::Owner | ListColumnKind::Group));
-        let sort_requires_filesystem = self.options.sort_field.needs_filesystem_metadata();
         let mut tasks = Vec::new();
         for source in sources {
-            if sort_requires_filesystem && !source.order_ready {
+            let sort = self.listing_sort(&source.context);
+            if sort.field.needs_filesystem_metadata() && !source.order_ready {
                 tasks.push(self.schedule_whole_listing_metadata(
                     source.context.clone(),
                     &source.source,
@@ -423,7 +423,10 @@ impl FileBrowser {
         let request_generation = self.next_directory_metadata_request_generation;
         self.next_directory_metadata_request_generation = request_generation.wrapping_add(1);
         if requirement == DirectoryMetadataRequirement::Filesystem
-            && self.options.sort_field.needs_filesystem_metadata()
+            && self
+                .listing_sort(&context)
+                .field
+                .needs_filesystem_metadata()
         {
             self.set_directory_order_waiting(&context, request_generation);
         }
@@ -465,7 +468,11 @@ impl FileBrowser {
             return Task::none();
         }
         self.next_directory_metadata_request_generation = request_generation.wrapping_add(1);
-        if self.options.sort_field.needs_filesystem_metadata() {
+        if self
+            .listing_sort(&context)
+            .field
+            .needs_filesystem_metadata()
+        {
             self.set_directory_order_waiting(&context, request_generation);
         }
         load_directory_metadata_command(
@@ -486,10 +493,11 @@ impl FileBrowser {
         context: &DirectoryMetadataLoadContext,
         request_generation: u64,
     ) {
+        let sort = self.listing_sort(context);
         let phase = crate::model::DirectoryOrderPhase::WaitingForMetadata {
             request_generation,
-            field: self.options.sort_field,
-            direction: self.options.sort_direction,
+            field: sort.field,
+            direction: sort.direction,
         };
         let Some(pane) = self.pane_by_id_mut(context.pane_id()) else {
             return;

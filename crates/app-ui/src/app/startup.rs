@@ -7,8 +7,8 @@ use crate::commands::{
 };
 use crate::config::UserConfig;
 use crate::model::{
-    LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment, StartupSessionPlan,
-    StartupSessionPlanRequest, StartupSessionSource,
+    FolderSorts, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
+    StartupSessionPlan, StartupSessionPlanRequest, StartupSessionSource,
 };
 use crate::startup_trace;
 use bennu_sidebar::{home_sidebar_location, sidebar_favorite_configs};
@@ -36,6 +36,12 @@ impl FileBrowser {
         let settings_recoveries = startup_environment.settings_recoveries;
 
         let start_search_service = self.apply_loaded_user_config(startup_environment.user_config);
+        match startup_environment.folder_sorts {
+            Ok(stored) => self.folder_sorts = FolderSorts::from_stored(stored),
+            Err(error) => {
+                self.show_global_error(tr!("Could not read the saved sort orders: %1", error));
+            }
+        }
         self.home_dir = home.clone();
         self.pending_renderer_restart_environment = rendering_environment_status
             .restart_required
@@ -115,6 +121,7 @@ impl FileBrowser {
                     loaded_store.column_width_reference_content_width;
                 let classified_startup_session = loaded_store.classified_startup_session;
                 self.state_database = Some(loaded_store.database);
+                let folder_sorts_saved = self.save_folder_sorts();
                 if !persisted_column_width_overrides.is_empty() {
                     self.apply_column_width_overrides(
                         persisted_column_width_overrides,
@@ -126,6 +133,7 @@ impl FileBrowser {
                     .unwrap_or_else(Task::none);
                 return Task::batch([
                     session_command,
+                    folder_sorts_saved,
                     self.maybe_flush_pending_browser_session_save(),
                     self.load_transfer_history(),
                     self.load_past_super_box_runs(),

@@ -510,7 +510,7 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     let direction = |kind: ListColumnKind| match location.search() {
         Some(search) => search.column_sort_direction(kind),
         None => {
-            let sort = preferences.sort();
+            let sort = browser.root_sort(location);
             (kind.sort_field() == Some(sort.field)).then_some(sort.direction)
         }
     };

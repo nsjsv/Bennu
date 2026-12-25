@@ -73,10 +73,17 @@ pub async fn prepare_files(
 }
 
 /// 要发的一个文件：名字、路径、枚举时的大小（只用来算总进度）。
-struct FoundFile {
-    file_name: String,
-    path: PathBuf,
-    size: u64,
+pub(crate) struct FoundFile {
+    pub(crate) file_name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) size: u64,
+}
+
+/// 展开出来的文件，和读不了的。
+#[derive(Default)]
+pub(crate) struct FoundFiles {
+    pub(crate) files: Vec<FoundFile>,
+    pub(crate) unreadable: Vec<FileFailure>,
 }
 
 fn prepare_blocking(
@@ -84,8 +91,7 @@ fn prepare_blocking(
     progress: &mpsc::Sender<PrepareProgress>,
     cancel: &CancellationToken,
 ) -> Option<PreparedFiles> {
-    let mut found = Vec::new();
-    let mut unreadable = Vec::new();
+    let mut found = FoundFiles::default();
     for item in items {
         if cancel.is_cancelled() {
             return None;
@@ -94,7 +100,7 @@ fn prepare_blocking(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
         else {
-            unreadable.push(FileFailure {
+            found.unreadable.push(FileFailure {
                 file_name: item.display().to_string(),
                 reason: "not a file or folder".to_owned(),
             });
@@ -103,24 +109,28 @@ fn prepare_blocking(
         // 用户选的条目本身跟着链接走：选的就是它指向的东西。
         match std::fs::metadata(&item) {
             Ok(metadata) if metadata.is_dir() => {
-                collect_directory(&item, &name, &mut found, &mut unreadable);
+                add_directory(&item, &name, &mut found);
             }
-            Ok(metadata) if metadata.is_file() => found.push(FoundFile {
+            Ok(metadata) if metadata.is_file() => found.files.push(FoundFile {
                 file_name: name,
                 path: item,
                 size: metadata.len(),
             }),
-            Ok(_) => unreadable.push(FileFailure {
+            Ok(_) => found.unreadable.push(FileFailure {
                 file_name: name,
                 reason: "not a regular file".to_owned(),
             }),
-            Err(error) => unreadable.push(FileFailure {
+            Err(error) => found.unreadable.push(FileFailure {
                 file_name: name,
                 reason: error.to_string(),
             }),
         }
     }
 
+    let FoundFiles {
+        files: found,
+        mut unreadable,
+    } = found;
     let bytes_total = found.iter().map(|file| file.size).sum();
     let mut bytes_done = 0u64;
     let mut files = Vec::with_capacity(found.len());
@@ -161,23 +171,24 @@ fn prepare_blocking(
 
 /// 文件夹里按名字顺序深度优先。指向文件的链接发内容；指向文件夹的链接不进（免得
 /// 绕圈或把整个家目录发出去）；坏链接、管道、设备文件跳过。读不了的子文件夹记失败。
-fn collect_directory(
-    directory: &Path,
-    prefix: &str,
-    found: &mut Vec<FoundFile>,
-    unreadable: &mut Vec<FileFailure>,
-) {
+pub(crate) fn collect_directory(directory: &Path, prefix: &str) -> FoundFiles {
+    let mut found = FoundFiles::default();
+    add_directory(directory, prefix, &mut found);
+    found
+}
+
+fn add_directory(directory: &Path, prefix: &str, found: &mut FoundFiles) {
     let read_failure = |error: std::io::Error| FileFailure {
         file_name: prefix.to_owned(),
         reason: error.to_string(),
     };
     let entries = match std::fs::read_dir(directory) {
         Ok(entries) => entries,
-        Err(error) => return unreadable.push(read_failure(error)),
+        Err(error) => return found.unreadable.push(read_failure(error)),
     };
     let mut entries = match entries.collect::<std::io::Result<Vec<_>>>() {
         Ok(entries) => entries,
-        Err(error) => return unreadable.push(read_failure(error)),
+        Err(error) => return found.unreadable.push(read_failure(error)),
     };
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
@@ -187,21 +198,21 @@ fn collect_directory(
             continue;
         };
         if file_type.is_dir() {
-            collect_directory(&path, &name, found, unreadable);
+            add_directory(&path, &name, found);
             continue;
         }
         if !file_type.is_file() && !file_type.is_symlink() {
             continue;
         }
         match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => found.push(FoundFile {
+            Ok(metadata) if metadata.is_file() => found.files.push(FoundFile {
                 file_name: name,
                 path,
                 size: metadata.len(),
             }),
             Ok(_) => {}
             Err(_) if file_type.is_symlink() => {}
-            Err(error) => unreadable.push(FileFailure {
+            Err(error) => found.unreadable.push(FileFailure {
                 file_name: name,
                 reason: error.to_string(),
             }),

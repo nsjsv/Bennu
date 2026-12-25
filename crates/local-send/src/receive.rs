@@ -33,6 +33,7 @@ mod report;
 mod sessions;
 mod tls;
 
+pub(crate) use destination::numbered_names;
 pub(crate) use listener::{port_already_released, spawn_server, Peer, PortReleased};
 pub use report::{ReceiveReport, ReceivedFile, ReceivedOutcome};
 pub(crate) use sessions::{CancelQuery, ReceiveSessions, SessionEvents, UploadQuery};

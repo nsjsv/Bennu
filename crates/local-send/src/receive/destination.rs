@@ -52,7 +52,7 @@ pub(super) async fn resolve_directory(
 
 /// 重名规则：`name.ext` 已存在则 `name (1).ext`、`name (2).ext` 依次试（R8）。名字太长时剪短主名，给编号
 /// 留出地方。
-pub(super) fn numbered_names(file_name: &str) -> impl Iterator<Item = String> + '_ {
+pub(crate) fn numbered_names(file_name: &str) -> impl Iterator<Item = String> + '_ {
     let path = Path::new(file_name);
     let stem = path
         .file_stem()

@@ -105,31 +105,9 @@ async fn qr_serves_index_files_and_zip_then_finishes() {
         .await
         .unwrap();
     assert_eq!(zip.status(), 200);
-    let zip_bytes = zip.bytes().await.unwrap().to_vec();
-    let mut reader =
-        async_zip::tokio::read::seek::ZipFileReader::with_tokio(std::io::Cursor::new(zip_bytes))
-            .await
-            .unwrap();
     // zip 只写文件条目（目录由路径隐含）：alpha.txt + docs/readme.md。
-    assert_eq!(reader.file().entries().len(), 2);
-    let mut contents = Vec::new();
-    for index in 0..reader.file().entries().len() {
-        // async_zip 的 entry reader 实现 futures AsyncRead，需 compat 包装成 tokio 侧。
-        use tokio_util::compat::FuturesAsyncReadCompatExt;
-        let mut entry_reader = reader.reader_with_entry(index).await.unwrap().compat();
-        let mut buffer = Vec::new();
-        tokio::io::AsyncReadExt::read_to_end(&mut entry_reader, &mut buffer)
-            .await
-            .unwrap();
-        contents.push((
-            reader.file().entries()[index]
-                .filename()
-                .clone()
-                .into_string()
-                .unwrap(),
-            buffer,
-        ));
-    }
+    let contents = zip_contents(zip.bytes().await.unwrap().to_vec()).await;
+    assert_eq!(contents.len(), 2);
     assert!(contents.contains(&("alpha.txt".to_string(), b"AAA".to_vec())));
     assert!(contents.contains(&("docs/readme.md".to_string(), b"hello zip".to_vec())));
 
@@ -190,4 +168,128 @@ async fn qr_handle_drop_stops_server() {
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .is_err());
+}
+
+/// 页面里全部链接的地址（浏览器按页面地址解）。
+fn links_in(page: &str, page_url: &str) -> Vec<String> {
+    let base = reqwest::Url::parse(page_url).unwrap();
+    page.split("href=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .map(|href| base.join(href).unwrap().to_string())
+        .collect()
+}
+
+async fn zip_contents(bytes: Vec<u8>) -> Vec<(String, Vec<u8>)> {
+    use tokio_util::compat::FuturesAsyncReadCompatExt;
+
+    let mut reader =
+        async_zip::tokio::read::seek::ZipFileReader::with_tokio(std::io::Cursor::new(bytes))
+            .await
+            .unwrap();
+    let mut contents = Vec::new();
+    for index in 0..reader.file().entries().len() {
+        let name = reader.file().entries()[index].filename().clone();
+        let mut entry = reader.reader_with_entry(index).await.unwrap().compat();
+        let mut buffer = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut entry, &mut buffer)
+            .await
+            .unwrap();
+        contents.push((name.into_string().unwrap(), buffer));
+    }
+    contents
+}
+
+/// 手机只会点页面上的链接：每一个都要打得开，同名的都在，坏链接、指向上级的链接不让整包失败。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_link_on_the_download_page_delivers_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("docs");
+    std::fs::create_dir_all(folder.join("deep")).unwrap();
+    std::fs::create_dir(dir.path().join("other")).unwrap();
+    // 比管道的缓冲大，要分好几次写。
+    let large = (0..300_000_u32)
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    std::fs::write(folder.join("deep/large.bin"), &large).unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one").unwrap();
+    std::fs::write(dir.path().join("other/a.txt"), "two").unwrap();
+    std::os::unix::fs::symlink("missing", folder.join("broken")).unwrap();
+    std::os::unix::fs::symlink("..", folder.join("up")).unwrap();
+    std::os::unix::fs::symlink("deep/large.bin", folder.join("link.bin")).unwrap();
+    let file = |path: std::path::PathBuf| QrItem {
+        display_name: "a.txt".into(),
+        source: QrSource::File(path),
+    };
+
+    let handle = QrDownloadServer::start_with_idle_timeout(
+        vec![
+            file(dir.path().join("a.txt")),
+            file(dir.path().join("other/a.txt")),
+            QrItem {
+                display_name: "docs".into(),
+                source: QrSource::Dir(folder),
+            },
+        ],
+        Duration::from_secs(120),
+    )
+    .await
+    .unwrap();
+    let url = &handle.urls()[0];
+    let url = format!("http://127.0.0.1:{}/{}", port_of(url), token_of(url));
+    let page = client().get(&url).send().await.unwrap();
+    let mut links = links_in(&page.text().await.unwrap(), &url);
+    // 文件夹那行和「全部下载」是同一个链接；全下完服务就关了，只点一次。
+    links.dedup();
+
+    assert_eq!(links.len(), 3);
+    let mut downloads = Vec::new();
+    for link in links {
+        let response = client().get(&link).send().await.unwrap();
+        assert_eq!(response.status(), 200, "{link}");
+        downloads.push(response.bytes().await.unwrap().to_vec());
+    }
+    assert_eq!(downloads[0], b"one");
+    assert_eq!(downloads[1], b"two");
+    assert_eq!(
+        zip_contents(downloads.pop().unwrap()).await,
+        [
+            ("a.txt".to_owned(), b"one".to_vec()),
+            ("a (1).txt".to_owned(), b"two".to_vec()),
+            ("docs/deep/large.bin".to_owned(), large.clone()),
+            ("docs/link.bin".to_owned(), large),
+        ]
+    );
+}
+
+/// 打到一半读不下去：下载要断掉，不能好好地结束成半个包。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_zip_that_cannot_be_finished_fails_the_download() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "two").unwrap();
+    let item = |name: &str| QrItem {
+        display_name: name.into(),
+        source: QrSource::File(dir.path().join(name)),
+    };
+    let handle = QrDownloadServer::start_with_idle_timeout(
+        vec![item("a.txt"), item("b.txt")],
+        Duration::from_secs(120),
+    )
+    .await
+    .unwrap();
+    std::fs::remove_file(dir.path().join("b.txt")).unwrap();
+
+    let url = &handle.urls()[0];
+    let zip = client()
+        .get(format!(
+            "http://127.0.0.1:{}/{}/zip",
+            port_of(url),
+            token_of(url)
+        ))
+        .send()
+        .await
+        .unwrap();
+
+    assert!(zip.bytes().await.is_err());
 }

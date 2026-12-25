@@ -17,12 +17,17 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use bennu_localization::format_file_size;
+use futures_util::StreamExt;
 use parking_lot::Mutex;
+use rustix::fs::Access;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
+use tokio_util::compat::FuturesAsyncWriteCompatExt;
 
 use crate::error::LocalSendError;
+use crate::receive::numbered_names;
+use crate::send::prepare::{collect_directory, FoundFile};
 use crate::QrEvent;
 
 /// 无活动自动关停（R4：10 分钟）。
@@ -53,6 +58,8 @@ struct ItemMeta {
     display_name: String,
     source: QrSource,
     size: ItemSize,
+    /// 打包时叫什么（文件夹是里面各项的前缀）。
+    entry_name: String,
     zip_name: String,
 }
 
@@ -176,8 +183,15 @@ pub(crate) async fn start_with_idle_timeout(
         });
     }
     let mut metas = Vec::with_capacity(items.len());
+    let mut entry_names = HashSet::new();
     for item in items {
         let size = source_size(&item.source).await?;
+        // 从不同文件夹选来的可以同名：包里同名的话，手机解开时后一个盖掉前一个。
+        let entry_name = numbered_names(&item.display_name)
+            .find(|name| entry_names.insert(name.clone()))
+            .ok_or_else(|| LocalSendError::InvalidPath {
+                path: PathBuf::from(&item.display_name),
+            })?;
         let zip_name = match &item.source {
             QrSource::Dir(dir) => {
                 let name = dir
@@ -193,6 +207,7 @@ pub(crate) async fn start_with_idle_timeout(
             display_name: item.display_name,
             source: item.source,
             size,
+            entry_name,
             zip_name,
         });
     }
@@ -349,54 +364,27 @@ async fn source_size(source: &QrSource) -> Result<ItemSize, LocalSendError> {
             if !meta.is_dir() {
                 return Err(LocalSendError::InvalidPath { path: path.clone() });
             }
-            dir_size(path).await
+            let directory = path.clone();
+            tokio::task::spawn_blocking(move || dir_size(&directory))
+                .await
+                .expect("算大小不会崩")
         }
     }
 }
 
-/// 与主程序文件夹大小同一规则：目录本身读不了就报错；
-/// 更深处读不了的跳过，并标明大小不完整。
-async fn dir_size(dir: &Path) -> Result<ItemSize, LocalSendError> {
-    let mut size = ItemSize {
-        bytes: 0,
-        complete: true,
-    };
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
-        let mut entries = match tokio::fs::read_dir(&current).await {
-            Ok(entries) => entries,
-            Err(source) if current.as_path() == dir => {
-                return Err(LocalSendError::Io {
-                    path: Some(current),
-                    source,
-                });
-            }
-            Err(_) => {
-                size.complete = false;
-                continue;
-            }
-        };
-        loop {
-            let entry = match entries.next_entry().await {
-                Ok(Some(entry)) => entry,
-                Ok(None) => break,
-                Err(_) => {
-                    size.complete = false;
-                    break;
-                }
-            };
-            let Ok(meta) = entry.metadata().await else {
-                size.complete = false;
-                continue;
-            };
-            if meta.is_dir() {
-                stack.push(entry.path());
-            } else {
-                size.bytes += meta.len();
-            }
-        }
-    }
-    Ok(size)
+/// 与主程序文件夹大小同一规则：目录本身读不了就报错；更深处读不了的跳过，并标明大小不完整。打包时跳过的
+/// 也是这些（`collect_directory`）。
+fn dir_size(dir: &Path) -> Result<ItemSize, LocalSendError> {
+    std::fs::read_dir(dir).map_err(|source| LocalSendError::Io {
+        path: Some(dir.to_path_buf()),
+        source,
+    })?;
+    let contents = collect_directory(dir, "");
+    let readable = |file: &FoundFile| rustix::fs::access(&file.path, Access::READ_OK).is_ok();
+    Ok(ItemSize {
+        bytes: contents.files.iter().map(|file| file.size).sum(),
+        complete: contents.unreadable.is_empty() && contents.files.iter().all(readable),
+    })
 }
 
 fn router(shared: Arc<QrShared>) -> Router {
@@ -430,8 +418,8 @@ async fn index_page(
         };
         // 目录条目没有单文件链接，指向整包 zip。
         let href = match item.source {
-            QrSource::File(_) => format!("/file/{index}"),
-            QrSource::Dir(_) => "/zip".to_string(),
+            QrSource::File(_) => format!("/{token}/file/{index}"),
+            QrSource::Dir(_) => format!("/{token}/zip"),
         };
         rows.push_str(&format!(
             "<li><a href=\"{href}\">{}</a> <small>{size_text}</small></li>",
@@ -442,7 +430,7 @@ async fn index_page(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>Downloads</title></head><body><h1>Downloads</h1><ul>{rows}</ul>\
-         <p><a href=\"/zip\">Download all (zip)</a></p></body></html>"
+         <p><a href=\"/{token}/zip\">Download all (zip)</a></p></body></html>"
     );
     Html(body).into_response()
 }
@@ -498,33 +486,35 @@ async fn serve_zip(
     // zip 流式写进程内管道：async_zip 产出 → duplex → HTTP body，无临时文件。
     let (tx, rx) = tokio::io::duplex(DUPLEX_BUFFER);
     let zip_shared = Arc::clone(&shared);
-    let items: Vec<(String, QrSource)> = shared
-        .items
-        .iter()
-        .map(|item| (zip_entry_prefix(item), item.source.clone()))
-        .collect();
-    tokio::spawn(async move {
+    let written = tokio::spawn(async move {
         let mut tx = tx;
-        let result = write_zip_stream(&mut tx, &items, &zip_shared).await;
-        if let Err(error) = result {
-            // 客户端中断（duplex 对端关闭）属正常下载取消，其余错误记日志。
-            if error.kind() != std::io::ErrorKind::BrokenPipe {
-                tracing::warn!(event = "localsend_qr_zip_failed", %error, "zip stream failed");
-            }
-        } else {
+        let written = write_zip_stream(&mut tx, &zip_shared).await;
+        if written.is_ok() {
             // 完整写出 zip = 全部条目已交付（duplex 背压保证消费完才算成功）。
             zip_shared.mark_downloaded(0..zip_shared.items.len());
         }
         let _ = tx.shutdown().await;
         zip_shared.end_response();
+        written
     });
+    // 打到一半出错时让下载断掉：好好地结束的话，手机会把半个包当成下完了。
+    let failure = futures_util::stream::once(async move {
+        let written = written.await.map_err(std::io::Error::other).flatten();
+        written.err().inspect(|error| {
+            // 客户端中断（duplex 对端关闭）属正常下载取消，其余错误记日志。
+            if error.kind() != std::io::ErrorKind::BrokenPipe {
+                tracing::warn!(event = "localsend_qr_zip_failed", %error, "zip stream failed");
+            }
+        })
+    })
+    .filter_map(|failure| std::future::ready(failure.map(Err)));
 
     let zip_name = if shared.items.len() == 1 {
         shared.items[0].zip_name.clone()
     } else {
         "download.zip".to_string()
     };
-    let body = Body::from_stream(tokio_util::io::ReaderStream::new(rx));
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(rx).chain(failure));
     let mut response = Response::new(body);
     response
         .headers_mut()
@@ -532,96 +522,65 @@ async fn serve_zip(
     response
 }
 
-/// zip 内条目前缀：单文件用文件名，目录用目录名。
-fn zip_entry_prefix(item: &ItemMeta) -> String {
-    match &item.source {
-        QrSource::File(path) => path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&item.display_name)
-            .to_string(),
-        QrSource::Dir(dir) => dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("folder")
-            .to_string(),
-    }
-}
-
-/// 把全部条目写入 zip 流；文件逐个写入，目录递归（R1：流式不落盘）。
-async fn write_zip_stream(
-    sink: &mut DuplexStream,
-    items: &[(String, QrSource)],
-    shared: &Arc<QrShared>,
-) -> std::io::Result<()> {
-    let zip_error = |error: async_zip::error::ZipError| std::io::Error::other(error);
+/// 把全部条目写入 zip 流：逐个文件边读边压，不落盘，也不把整个文件读进内存。
+async fn write_zip_stream(sink: &mut DuplexStream, shared: &Arc<QrShared>) -> std::io::Result<()> {
     let mut writer = async_zip::tokio::write::ZipFileWriter::with_tokio(sink);
-    for (prefix, source) in items {
-        match source {
-            QrSource::File(path) => {
-                let mut buffer = Vec::new();
-                tokio::fs::File::open(path)
-                    .await?
-                    .read_to_end(&mut buffer)
-                    .await?;
-                let builder = async_zip::ZipEntryBuilder::new(
-                    prefix.clone().into(),
-                    async_zip::Compression::Deflate,
-                );
-                writer
-                    .write_entry_whole(builder, &buffer)
-                    .await
-                    .map_err(zip_error)?;
-                shared
-                    .bytes_sent
-                    .fetch_add(buffer.len() as u64, Ordering::Relaxed);
+    for item in &shared.items {
+        let files = match &item.source {
+            QrSource::File(path) => vec![(item.entry_name.clone(), path.clone())],
+            QrSource::Dir(directory) => {
+                let (directory, prefix) = (directory.clone(), item.entry_name.clone());
+                let contents =
+                    tokio::task::spawn_blocking(move || collect_directory(&directory, &prefix))
+                        .await
+                        .map_err(std::io::Error::other)?;
+                contents
+                    .files
+                    .into_iter()
+                    .map(|file| (file.file_name, file.path))
+                    .collect()
+            }
+        };
+        for (name, path) in files {
+            let mut file = match tokio::fs::File::open(&path).await {
+                Ok(file) => file,
+                // 文件夹里打不开的跳过，页面上的大小已经标了「≥」；单独选的那个文件打不开就是错。
+                Err(error) if matches!(item.source, QrSource::Dir(_)) => {
+                    tracing::warn!(
+                        event = "localsend_qr_file_skipped",
+                        path = %path.display(),
+                        %error,
+                        "a file in a shared folder could not be opened"
+                    );
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let entry =
+                async_zip::ZipEntryBuilder::new(name.into(), async_zip::Compression::Deflate);
+            let mut entry = writer
+                .write_entry_stream(entry)
+                .await
+                .map_err(std::io::Error::other)?
+                .compat_write();
+            let mut buffer = vec![0; DUPLEX_BUFFER];
+            loop {
+                let read = file.read(&mut buffer).await?;
+                if read == 0 {
+                    break;
+                }
+                entry.write_all(&buffer[..read]).await?;
+                shared.bytes_sent.fetch_add(read as u64, Ordering::Relaxed);
                 shared.touch();
             }
-            QrSource::Dir(dir) => {
-                let mut stack = vec![(dir.to_path_buf(), String::new())];
-                while let Some((current, relative)) = stack.pop() {
-                    let mut entries = tokio::fs::read_dir(&current).await?;
-                    while let Some(entry) = entries.next_entry().await? {
-                        let name = if relative.is_empty() {
-                            format!("{prefix}/{}", entry.file_name().to_string_lossy())
-                        } else {
-                            format!(
-                                "{prefix}/{relative}/{}",
-                                entry.file_name().to_string_lossy()
-                            )
-                        };
-                        if entry.metadata().await?.is_dir() {
-                            let child = if relative.is_empty() {
-                                entry.file_name().to_string_lossy().to_string()
-                            } else {
-                                format!("{relative}/{}", entry.file_name().to_string_lossy())
-                            };
-                            stack.push((entry.path(), child));
-                            continue;
-                        }
-                        let mut buffer = Vec::new();
-                        tokio::fs::File::open(entry.path())
-                            .await?
-                            .read_to_end(&mut buffer)
-                            .await?;
-                        let builder = async_zip::ZipEntryBuilder::new(
-                            name.into(),
-                            async_zip::Compression::Deflate,
-                        );
-                        writer
-                            .write_entry_whole(builder, &buffer)
-                            .await
-                            .map_err(zip_error)?;
-                        shared
-                            .bytes_sent
-                            .fetch_add(buffer.len() as u64, Ordering::Relaxed);
-                        shared.touch();
-                    }
-                }
-            }
+            entry
+                .into_inner()
+                .close()
+                .await
+                .map_err(std::io::Error::other)?;
         }
     }
-    writer.close().await.map_err(zip_error)?;
+    writer.close().await.map_err(std::io::Error::other)?;
     Ok(())
 }
 
@@ -686,9 +645,8 @@ impl AsyncRead for CountingReader {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_shared_folder_with_unreadable_contents_reports_an_incomplete_size() {
+    #[test]
+    fn a_shared_folder_with_unreadable_contents_reports_an_incomplete_size() {
         use std::os::unix::fs::PermissionsExt;
 
         let directory = tempfile::tempdir().unwrap();
@@ -703,7 +661,7 @@ mod tests {
             return;
         }
 
-        let size = dir_size(directory.path()).await;
+        let size = dir_size(directory.path());
         std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         assert_eq!(
@@ -715,11 +673,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_shared_folder_that_cannot_be_read_at_all_is_an_error() {
+    #[test]
+    fn a_shared_folder_that_cannot_be_read_at_all_is_an_error() {
         let directory = tempfile::tempdir().unwrap();
 
-        assert!(dir_size(&directory.path().join("missing")).await.is_err());
+        assert!(dir_size(&directory.path().join("missing")).is_err());
     }
 
     #[test]

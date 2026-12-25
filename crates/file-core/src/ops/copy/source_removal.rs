@@ -62,7 +62,7 @@ impl WrittenFilesystems {
         if let std::collections::btree_map::Entry::Vacant(entry) = by_device.entry(device) {
             entry.insert(Arc::new(WrittenDirectory {
                 path: directory.to_path_buf(),
-                handle: File::open(directory)?,
+                handle: open_on_filesystem(directory, device)?,
             }));
         }
         Ok(())
@@ -83,9 +83,9 @@ impl WrittenFilesystems {
                 rustix::fs::sync();
             }
             for directory in written {
-                rustix::fs::syncfs(&directory.handle).map_err(|error| FileError::Flush {
+                flush_filesystem(&directory.handle).map_err(|source| FileError::Flush {
                     path: directory.path.clone(),
-                    source: error.into(),
+                    source,
                 })?;
             }
             Ok(())
@@ -94,6 +94,32 @@ impl WrittenFilesystems {
             flushed = flushed => flushed,
             interruption = controls.interrupted() => Err(interruption),
         }
+    }
+}
+
+/// `directory` 自己不让打开（以管理员身份往里写的）就打开它上面同一个文件系统的：刷盘、报错都一样，全部刷则
+/// 听不到写盘失败。
+fn open_on_filesystem(directory: &Path, device: u64) -> io::Result<File> {
+    let mut refused = None;
+    for ancestor in directory.ancestors() {
+        if std::fs::metadata(ancestor)?.dev() != device {
+            break;
+        }
+        match File::open(ancestor) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => refused = Some(error),
+            opened => return opened,
+        }
+    }
+    Err(refused.expect("自己就在这个文件系统上，至少试过一次"))
+}
+
+/// 盘已经没了的文件系统，有的（exFAT、旧内核上的 ext4）`syncfs` 什么也不写就说好了；`fsync` 会报错，再问它一声。
+fn flush_filesystem(directory: &File) -> io::Result<()> {
+    rustix::fs::syncfs(directory)?;
+    match rustix::fs::fsync(directory) {
+        // 这个文件系统的目录不能单独刷：只有 syncfs 的回答。
+        Err(rustix::io::Errno::INVAL) => Ok(()),
+        flushed => Ok(flushed?),
     }
 }
 
@@ -311,5 +337,28 @@ impl SourceSnapshot {
             && self
                 .changed
                 .is_none_or(|changed| changed == (now.ctime(), now.ctime_nsec()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// 以管理员身份往打不开的文件夹里写：同一个文件系统上面那一层打得开，写盘失败照样听得到。
+    #[test]
+    fn a_folder_that_cannot_be_opened_is_flushed_through_its_parent() {
+        let parent = tempfile::tempdir().unwrap();
+        let locked = parent.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o300)).unwrap();
+        assert!(File::open(&locked).is_err(), "测试不能用 root 跑");
+
+        let written = WrittenFilesystems::default();
+        written.watch(&locked).unwrap();
+
+        assert!(!written.wrote_out_of_reach.load(Ordering::Relaxed));
+        assert_eq!(written.by_device.lock().unwrap().len(), 1);
     }
 }

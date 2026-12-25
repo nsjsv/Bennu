@@ -12,9 +12,9 @@ use file_core::{DirectoryEntry, FileKind, SortDirection};
 use file_operations::IncomingMember;
 use tondo::{DragOrigin, KeyInput, Transfer, TransferKinds};
 use tondo_ui::{
-    awaiting, button, column, container, details, drop_area, fill, layers, list, menu_item,
-    progress_ring, row, see_through, space, swap, text, text_input, unfold, Align, Column, Corner,
-    DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder, TextSize, Tone,
+    awaiting, button, column, container, details, drop_area, fill, folded_input, in_place, layers,
+    list, menu_item, progress_ring, row, see_through, space, swap, text, unfold, Align, Column,
+    Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder, TextSize, Tone,
 };
 
 use super::entry_items::{of_entries, pane_shown};
@@ -45,8 +45,8 @@ const ROW_ICON: f32 = 20.0;
 const NAME_GAP: f32 = 10.0;
 /// 搜索的第一批结果多久没到才说在搜：比这快的从原来看着的直接换过去。
 const SEARCHING_HINT_DELAY: Duration = Duration::from_millis(500);
-/// 改名框离这一行的边多远：焦点那一圈画在框外面，贴着边的话第一行的被列头裁掉。
-const RENAME_INSET: f32 = 3.0;
+/// 改名框最宽多宽，再长就折行：最长的文件名（255 字节）也只折七行上下。
+const RENAME_WIDTH: f32 = 320.0;
 
 /// 窗格 `pane` 的文件区。分屏时两个窗格各画一份，键盘归活动的那个。换了地方时旧的淡掉，走进去的从右边挪过来、走出来的从
 /// 左边；新的马上就在底下，点得到。搜索的结果淡入。
@@ -708,41 +708,51 @@ pub(super) fn files_take_keys(shell: &MainShell) -> bool {
         && !browser.terminal_panel.is_focused()
 }
 
-/// 条目的名字；正在改名的那个是改名框。
-pub(super) fn name(shell: &MainShell, entry: &DirectoryEntry, tone: Tone) -> Element<MainShell> {
-    sized_name(shell, entry, tone, TextSize::Body)
-}
-
-/// 同 [`name`]，名字按 `size` 那一档的字号（分栏的字跟着密度）。改名框照常大小。
+/// 条目的名字，按 `size` 那一档的字号（分栏的字跟着密度）。
 pub(super) fn sized_name(
     shell: &MainShell,
     entry: &DirectoryEntry,
     tone: Tone,
     size: TextSize,
 ) -> Element<MainShell> {
+    let name = text(entry.name().to_string_lossy()).size(size).tone(tone);
+    renamable(shell, entry, Align::Start, name)
+}
+
+/// 画着条目名字的 `name`：已经选中了再点一下它就改名，改名框浮在它上面，几种看法、搜索结果都一样。框比名字宽时按
+/// `align` 往一边、往两边长。
+pub(super) fn renamable(
+    shell: &MainShell,
+    entry: &DirectoryEntry,
+    align: Align,
+    name: impl Into<Element<MainShell>>,
+) -> Element<MainShell> {
     let browser = &shell.browser;
+    let path = entry.path().to_path_buf();
+    let name = in_place(name)
+        .align(align)
+        .on_pressed_again(move |shell: &mut MainShell| {
+            shell.dispatch(Message::BeginRename(path.clone()));
+        });
     if browser.renaming.as_deref() != Some(entry.path()) {
-        return text(entry.name().to_string_lossy())
-            .size(size)
-            .tone(tone)
-            .into();
+        return name.into();
     }
-    let mut input = text_input(browser.rename_input.as_str());
     let focus = shell
         .rename_focus
         .as_ref()
         .filter(|(path, _)| path == entry.path());
+    let mut input = folded_input(browser.rename_input.as_str(), RENAME_WIDTH);
     if let Some((_, range)) = focus {
         input = input.select_on_focus(range.clone());
     }
     let input = input
         .focused(focus.is_some())
-        .invalid(browser.rename_hint().is_some())
         .on_change(|shell: &mut MainShell, name| shell.dispatch(Message::RenameInputChanged(name)))
         .on_submit(|shell: &mut MainShell| shell.dispatch(Message::RenameSelected))
-        .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::RenameCanceled))
-        .width(fill());
-    container(input).padding(RENAME_INSET).into()
+        .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::RenameCanceled));
+    let problem = browser.rename_hint();
+    let problem = problem.map(|problem| problem.message(browser.active_language()));
+    name.editing(input, problem).into()
 }
 
 /// 条目的缩略图（做好了的话），不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角

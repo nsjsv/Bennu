@@ -62,7 +62,7 @@ impl<S: 'static> TextInput<S> {
         self.motion.aim(shaped, self.lines, self.has_focus);
     }
 
-    /// 粘贴、拖进来的东西插到光标处：文件按路径一个一行；单行里的换行换成空格。
+    /// 粘贴、拖进来的东西插到光标处：文件按路径一个一行；值是一行的（单行、折着行的）换行换成空格。
     pub(super) fn insert_transfer(&mut self, transfer: &Transfer) {
         let text = match transfer {
             Transfer::Text(text) => text.clone(),
@@ -74,7 +74,7 @@ impl<S: 'static> TextInput<S> {
             | Transfer::Formats(_) => return,
         };
         let text = match self.lines {
-            Lines::Single => text.replace(['\r', '\n'], " "),
+            Lines::Single | Lines::Folded { .. } => text.replace(['\r', '\n'], " "),
             Lines::Multi { .. } => text,
         };
         self.edit.insert(&text);
@@ -90,9 +90,9 @@ impl<S: 'static> TextInput<S> {
             && self.edit.cursor() == self.edit.text().len()
     }
 
-    /// 多行里的上下键、Home、End：按排出来的行挪（按着 Ctrl 的 Home、End 到全文的头尾，不归这里）。返回用掉没有。
+    /// 折了行的上下键、Home、End：按排出来的行挪（按着 Ctrl 的 Home、End 到全文的头尾，不归这里）。返回用掉没有。
     pub(super) fn move_by_line(&mut self, input: &KeyInput) -> bool {
-        let (Lines::Multi { .. }, Some(shaped), false) =
+        let (Lines::Folded { .. } | Lines::Multi { .. }, Some(shaped), false) =
             (self.lines, &self.shaped, input.modifiers.ctrl)
         else {
             return false;
@@ -171,11 +171,11 @@ impl<S: 'static> TextInput<S> {
         }
     }
 
-    /// 单行里三击全选；密码框双击就全选（点画成一样的，没有词可选）。
+    /// 值是一行的三击全选；密码框双击就全选（点画成一样的，没有词可选）。
     pub(super) fn selects_all(&self, clicks: u8) -> bool {
         match (self.lines, self.shown) {
-            (Lines::Single, Shown::Plain) => clicks >= 3,
-            (Lines::Single, Shown::Masked) => clicks >= 2,
+            (Lines::Single | Lines::Folded { .. }, Shown::Plain) => clicks >= 3,
+            (Lines::Single | Lines::Folded { .. }, Shown::Masked) => clicks >= 2,
             (Lines::Multi { .. }, _) => false,
         }
     }

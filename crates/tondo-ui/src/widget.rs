@@ -17,7 +17,7 @@ use crate::element::{Element, Key};
 use crate::glow::{Look, Parking, Spot};
 use crate::theme::{Corner, Grounds, Theme, Tone};
 use crate::tree::{NodeId, Tree};
-use crate::units::{Constraints, Extent, Frame};
+use crate::units::{Align, Constraints, Extent, Frame};
 
 /// 新描述、事件或动画以后控件要多大动静：重画自己，重排（自己的尺寸或子控件的位置会变），
 /// 开始动（值变了，要平滑过渡过去），用 `|` 合起来。只重排不重画是对的：位置、尺寸真变了，
@@ -313,6 +313,9 @@ pub enum Pressed {
     Part(usize),
 }
 
+/// 再点一下时做的事（[`Widget::pressed_again`]）。
+pub type PressAgain<S> = std::rc::Rc<dyn Fn(&mut S)>;
+
 /// 浮在所有控件上面的一层。浮层不占父控件的地方，位置由框架按父控件和窗口定，不会被祖先裁掉。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layer {
@@ -330,6 +333,9 @@ pub enum Layer {
     /// 贴着父控件下面、至少和它一样宽的一块，在窗口里盖住下面的东西（输入框的补全 [`crate::suggestions`]、
     /// 按钮下面弹出的小面板 [`crate::popover`]）：接指针，在它外面按了父控件收到 [`Event::Dismiss`]。
     Dropdown,
+    /// 浮在父控件上面、盖着它的一块（原地改名的框，[`crate::in_place`]）：里面的字离边 `inset`（逻辑像素，左右、上下）
+    /// 远，正对着父控件的字；比父控件宽的按 `align` 往一边、往两边长。接指针，不出外面最近的滚动区。
+    Over { align: Align, inset: (f32, f32) },
     /// 盖住整个窗口的对话框。`modal`（开着）时点、按键都只到它里面，Tab 只在里面转，背后的快捷键
     /// 不响；关的时候还在缩回去，指针已经穿过它落到背后。
     Dialog { modal: bool },
@@ -503,6 +509,11 @@ pub trait Widget<S: 'static>: AsAny {
     /// 指针穿过它和它的子孙，点到、悬停、拖着经过的都是底下的（跟着指针走的那一项的影子）。
     fn passes_pointer(&self) -> bool {
         false
+    }
+
+    /// 装着它的列表里已经只选中了这一项，又点在它上面时做什么（点两次改名）。
+    fn pressed_again(&self) -> Option<PressAgain<S>> {
+        None
     }
 
     /// 是不是浮层，浮在哪一层。

@@ -719,9 +719,6 @@ mod zoom_image_tests;
 #[path = "carry_tests.rs"]
 mod carry_tests;
 #[cfg(test)]
-#[path = "overflow_row_tests.rs"]
-mod overflow_row_tests;
-#[cfg(test)]
 #[path = "gestures_tests.rs"]
 mod gestures_tests;
 
@@ -904,6 +901,10 @@ mod view_change_tests;
 #[cfg(test)]
 #[path = "inert_tests.rs"]
 mod inert_tests;
+
+#[cfg(test)]
+#[path = "in_place_tests.rs"]
+mod in_place_tests;
 
 #[cfg(test)]
 #[path = "list_focus_tests.rs"]

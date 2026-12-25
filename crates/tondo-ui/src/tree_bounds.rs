@@ -7,7 +7,7 @@ use tondo::{Damage, Rect};
 
 use super::{NodeId, PopupPlacement, Surface, Tree};
 use crate::element::Key;
-use crate::units::{Constraints, Extent};
+use crate::units::{Align, Constraints, Extent};
 use crate::widget::{Anchor, Layer, Morphing, Overflow, Shared, Sizing};
 
 /// 一块整体平移的像素：先挪，再画要重画的。
@@ -282,6 +282,22 @@ impl<S: 'static> Tree<S> {
             Layer::Carried { left, top } => {
                 return ((anchor.x + left) as f32, (anchor.y + top) as f32);
             }
+            Layer::Over { align, inset } => {
+                let x = match align {
+                    Align::Start => anchor.x as f32 - inset.0 * scale,
+                    Align::Center => anchor.x as f32 + (anchor.width as f32 - size.width) / 2.0,
+                    Align::End => anchor.right() as f32 + inset.0 * scale - size.width,
+                };
+                let y = anchor.y as f32 - inset.1 * scale;
+                let view = self.scroll_view_around(id);
+                let inside = |at: f32, length: f32, from: i32, to: i32| {
+                    at.min(to as f32 - length).max(from as f32)
+                };
+                return (
+                    inside(x, size.width, view.x, view.right()),
+                    inside(y, size.height, view.y, view.bottom()),
+                );
+            }
             Layer::Notice => (
                 window.x as f32 + (window.width as f32 - size.width) / 2.0,
                 window.bottom() as f32 - 24.0 * scale - size.height,
@@ -313,6 +329,16 @@ impl<S: 'static> Tree<S> {
         };
         let right = (window.right() as f32 - size.width).max(window.x as f32);
         (x.clamp(window.x as f32, right), y)
+    }
+
+    /// 装着 `id` 的最里面那个滚动区看得清的那块（窗口里，物理像素）；不在滚动区里就是整个窗口。
+    fn scroll_view_around(&self, id: NodeId) -> Rect {
+        std::iter::successors(self.parent(id), |node| self.parent(*node))
+            .find(|node| self.widget(*node).overflow() == Overflow::Scroll)
+            .map_or(self.window, |node| {
+                let bounds = self.bounds(node);
+                self.widget(node).scroll_view(bounds).intersect(self.window)
+            })
     }
 
     /// 定下节点在窗口里的范围和可见范围。`shift` 是它所在的那块像素这一帧挪了多少（0 是没挪）：

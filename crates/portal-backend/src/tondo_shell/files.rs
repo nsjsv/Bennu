@@ -2,6 +2,7 @@
 //! 列表自己认点、Ctrl 点、Shift 点、框选，认完的选中整个交给会话（`EntriesChosen`）。读的时候、读不了、空着时
 //! 正中几行灰字。
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use bennu_localization::tr;
@@ -13,8 +14,9 @@ use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, FileKind};
 use file_core::{DirectoryMetadataAvailability, SortDirection};
 use tondo_ui::{
-    awaiting, column, container, details, fill, grid, icon, row, swap, text, Align, Branch, Column,
-    Element, Fold, List, ScrollMotion, Selection, SortOrder, TextSize, Tone,
+    awaiting, column, container, details, fill, grid, icon, paragraph, row, swap, text, Align,
+    Branch, Column, Element, Fold, Length, List, ScrollMotion, Selection, SortOrder, TextSize,
+    Tone,
 };
 
 use super::PortalShell;
@@ -29,10 +31,17 @@ const TWO_LINE_HEIGHT: f32 = 52.0;
 /// 读得这么久还没读完才说在读（和预览的「加载中」一样）。
 const WAITING_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 const ROW_ICON: f32 = 20.0;
-/// 大图一格：照主窗口的算法（图标占格边的六成，左右各留 14，下面留出两行名字），格边是门户大图那一档。
+/// 大图一格：照主窗口的算法（图标占格边的六成，左右各留 14，下面留出三行名字，说明字号的行高 17），格边是门户大图
+/// 那一档。
 const GRID_EDGE: f32 = ICON_GRID_EDGE as f32;
 const GRID_ICON: f32 = (GRID_EDGE * 0.6).round();
-const GRID_CELL: (f32, f32) = (GRID_EDGE + 28.0, GRID_ICON + 64.0);
+const GRID_CELL: (f32, f32) = (
+    GRID_EDGE + 28.0,
+    GRID_ICON + GRID_GAP + 17.0 * NAME_LINES.get() as f32 + 2.0 * GRID_PADDING,
+);
+const GRID_GAP: f32 = 8.0;
+const GRID_PADDING: f32 = 10.0;
+const NAME_LINES: NonZeroUsize = NonZeroUsize::new(3).expect("不是零");
 
 /// `under` 是横着滚的内容能滑到左边多远（[`tondo_ui::Strip::slides_under`]）。
 pub(super) fn files(
@@ -372,17 +381,24 @@ fn icon_grid(portal: window::Id, session: &PickerSession) -> List<PortalShell> {
                 return tondo_ui::space(0, 0).into();
             };
             let entry = &session.rows()[index].entry;
-            let name = text(entry.name().to_string_lossy().into_owned())
+            let name = paragraph(entry.name().to_string_lossy())
+                .max_lines(NAME_LINES)
+                .align(Align::Center)
+                .width(Length::Hug)
                 .size(TextSize::Caption)
                 .tone(name_tone(session, entry));
+            let name =
+                super::editing::renamable(shell, portal, session, entry, Align::Center, name);
             column![
                 grid_icon(shell, session, entry),
                 entry_part((), entry.path(), EntryPart::Name, name),
             ]
-            .gap(8.0)
-            .padding(10)
+            .gap(GRID_GAP)
+            .padding(GRID_PADDING)
             .align(Align::Center)
             .width(GRID_CELL.0)
+            // 占满这一格：几行的名字挨在一起时，图标照样在一条线上。
+            .height(fill())
             .into()
         },
     )

@@ -7,9 +7,9 @@ use std::ops::Range;
 use file_core::DirectoryEntry;
 use file_search::{SearchMatchMode, SearchTextScope};
 use tondo::FontWeight;
-use tondo_ui::{column, rich_text, span, Element, Span, TextSize, Tone};
+use tondo_ui::{column, rich_text, span, Align, Element, Span, TextSize, Tone};
 
-use super::files::name;
+use super::files::{renamable, sized_name};
 use super::MainShell;
 use crate::model::{BrowserLocation, SearchHitDetail};
 
@@ -31,7 +31,7 @@ pub(super) fn row_height(location: &BrowserLocation, one_line: f32) -> f32 {
     }
 }
 
-/// 名字那一格图标后面的：不在搜索结果里、正在改名、什么都没搜到的照常是名字；搜到了标出搜到的字，有摘要的
+/// 名字那一格图标后面的：不在搜索结果里、什么都没搜到的照常是名字；搜到了标出搜到的字，有摘要的
 /// 下面多一行。
 pub(super) fn name_lines(
     shell: &MainShell,
@@ -40,14 +40,14 @@ pub(super) fn name_lines(
     tone: Tone,
     selected: bool,
 ) -> Element<MainShell> {
-    let renaming = shell.browser.renaming.as_deref() == Some(entry.path());
-    let Some(detail) = detail.filter(|_| !renaming) else {
-        return name(shell, entry, tone);
+    let Some(detail) = detail else {
+        return sized_name(shell, entry, tone, TextSize::Body);
     };
     let label = entry.name().to_string_lossy();
     let title = rich_text(marked(&label, &detail.name_highlights)).tone(tone);
+    let title = renamable(shell, entry, Align::Start, title);
     let Some(snippet) = &detail.snippet else {
-        return title.into();
+        return title;
     };
     let (tone, opacity) = match selected {
         true => (Tone::OnAccentSoft, SELECTED_SNIPPET_OPACITY),

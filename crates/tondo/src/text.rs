@@ -183,7 +183,7 @@ impl TextSystem {
         }
     }
 
-    fn ellipsis(&mut self, size: f32, weight: FontWeight) -> Rc<TextLine> {
+    pub(crate) fn ellipsis(&mut self, size: f32, weight: FontWeight) -> Rc<TextLine> {
         if let Some(line) = self.ellipses.get(&(size.to_bits(), weight)) {
             return Rc::clone(line);
         }

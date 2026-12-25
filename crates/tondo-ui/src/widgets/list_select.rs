@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use tondo::{Painter, PointerButton, Rect, Transfer};
 
+use super::again::Again;
 use super::marquee::Marquee;
 use super::List;
 use crate::selection::Selection;
@@ -206,6 +207,7 @@ impl<S: 'static> List<S> {
         let modifiers = cx.modifiers();
         let choosing_many = modifiers.ctrl || modifiers.shift;
         let pressed = self.hit(cx, x, y);
+        self.again = Again::Idle;
         let double = clicks == 2 && !choosing_many && self.last_press == Some(pressed);
         self.last_press = (!choosing_many).then_some(pressed);
         let Some(index) = pressed else {
@@ -227,6 +229,9 @@ impl<S: 'static> List<S> {
             });
             return;
         };
+        if clicks == 1 && !choosing_many {
+            self.again = self.pressed_again(index, (x, y), cx);
+        }
         let current = &self.selection;
         let narrow = !choosing_many && current.contains(index);
         let next = if modifiers.shift {
@@ -278,6 +283,7 @@ impl<S: 'static> List<S> {
             }
         };
         // 挪开了：这一下不再是点，松开时也不收窄选中。
+        self.again = Again::Idle;
         let (Some(payload), Some(cell)) = (self.payload.clone(), self.cell_node(cx, index)) else {
             return;
         };

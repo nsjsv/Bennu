@@ -2,6 +2,7 @@
 //! Ctrl+C 复制，右键有复制、全选。选好的进主选区（别处中键粘贴）。点了才拿焦点，不在 Tab 的路上：设置里每行
 //! 的说明都是它，一段段停过去 Tab 就走不到控件了。
 
+use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
@@ -42,6 +43,8 @@ pub struct TextBlock {
     edges: SelectionEdges,
     /// 两头上一帧画在哪：变了才重画。
     painted: [i32; 2],
+    /// 最多几行（[`Self::max_lines`]）。
+    max_lines: Option<NonZeroUsize>,
     /// 能不能选：点了要做别的事的字（歌词点一句从那里放）不能选，按下、拖动、右键都交给外面。
     selectable: bool,
 }
@@ -69,6 +72,7 @@ pub fn paragraph(content: impl Into<String>) -> TextBlock {
         menu: EditMenu::default(),
         edges: SelectionEdges::default(),
         painted: [i32::MIN; 2],
+        max_lines: None,
         selectable: true,
     }
 }
@@ -103,6 +107,13 @@ impl TextBlock {
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
         self
+    }
+
+    /// 最多这么几行，排不下时从最后一行的中间省略，两头留着（图标下面的文件名）。省掉的字选不到，所以整段不能选。
+    /// 分了截的（[`rich_paragraph`]）不管。
+    pub fn max_lines(mut self, lines: NonZeroUsize) -> Self {
+        self.max_lines = Some(lines);
+        self.selectable(false)
     }
 
     /// 不能选（默认能）：指针的事都交给外面那层，光标也不是 I 形。
@@ -186,6 +197,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         if self.content != incoming.content
             || self.size != incoming.size
             || self.align != incoming.align
+            || self.max_lines != incoming.max_lines
             || cuts(&self.spans) != cuts(&incoming.spans)
         {
             self.shaped = None;
@@ -197,6 +209,7 @@ impl<S: 'static> Widget<S> for TextBlock {
         self.tone = incoming.tone;
         self.frame = incoming.frame;
         self.align = incoming.align;
+        self.max_lines = incoming.max_lines;
         if !incoming.selectable {
             self.selection = None;
             self.edges.aim(None, 0.0);
@@ -229,18 +242,21 @@ impl<S: 'static> Widget<S> for TextBlock {
             .is_none_or(|(shaped_at, wrap, _)| *shaped_at != size || *wrap != width);
         if stale {
             let weight = self.size.weight();
-            let paragraph = match self.spans.is_empty() {
-                true => cx
+            let mut paragraph = match (self.spans.is_empty(), self.max_lines) {
+                (true, Some(lines)) => {
+                    cx.text()
+                        .clamped_paragraph(&self.content, size, weight, width, lines)
+                }
+                (true, None) => cx
                     .text()
                     .paragraph(&self.content, size, weight, Some(width)),
-                false => {
+                (false, _) => {
                     let parts: Vec<(&str, FontStyle)> = span_ranges(&self.spans)
                         .map(|(range, span)| (&self.content[range], span.font(weight)))
                         .collect();
                     cx.text().rich_paragraph(&parts, size, Some(width))
                 }
             };
-            let mut paragraph = paragraph;
             if self.align == Align::Center {
                 let within = match self.frame.width {
                     Length::Hug | Length::Shrink => paragraph.width().ceil(),

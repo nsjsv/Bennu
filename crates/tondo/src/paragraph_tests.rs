@@ -1,5 +1,7 @@
 //! 多行文字：折行、按位置找字和光标位置互逆、上下挪、选词选行。
 
+use std::num::NonZeroUsize;
+
 use cosmic_text::CacheKeyFlags;
 
 use crate::{Canvas, Color, FontStyle, FontWeight, TextSystem};
@@ -19,6 +21,42 @@ fn narrow_paragraphs_wrap_into_more_lines() {
     );
     assert!(narrow.height() > wide.height() + wide.line_height());
     assert!(narrow.width() <= 120.0);
+}
+
+/// 图标下面的文件名：几行放得下就一个字不少；放不下时不多出一行、不比给的宽，前几行不动，扩展名还在。
+#[test]
+fn a_name_too_long_for_its_lines_keeps_its_beginning_and_its_ending() {
+    let mut text = TextSystem::new();
+    let lines = NonZeroUsize::new(3).unwrap();
+    let names = [
+        "短.txt",
+        "三行正好放得下的一个中文文件名.png",
+        "一个特别特别长的中文文件名里面说了很多很多事情所以怎么也放不下只好省略中间.docx",
+        "Screenshot from 2026-12-25 08-13-05 while the compositor was blurring.png",
+        "averyveryverylongnamewithoutanyspacesinitthatcannotbreakbetweenwords.tar.gz",
+        "עברית בשם קובץ ארוך מאוד שלא נכנס בשלוש שורות בכלל אפילו לא קרוב.txt",
+        "a line\nand another\n\nand many more of them in one name that goes on.md",
+        "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦.jpg",
+    ];
+    for name in names {
+        for width in [60.0, 92.0, 104.0, 173.5] {
+            let whole = text.paragraph(name, 13.5, FontWeight::Regular, Some(width));
+            let shown = text.clamped_paragraph(name, 13.5, FontWeight::Regular, width, lines);
+            let rows = |height: f32| (height / whole.line_height()).round() as usize;
+            if rows(whole.height()) <= 3 {
+                assert_eq!(shown.text(), name);
+                continue;
+            }
+            assert_eq!(rows(shown.height()), 3, "{name} 在 {width} 里");
+            // 省略号两边的字距和原来排的会差一点点。
+            assert!(shown.width() <= width + 1.0, "{name}: {}", shown.width());
+            let extension = &name[name.rfind('.').unwrap()..];
+            assert!(shown.text().ends_with(extension), "{}", shown.text());
+            assert!(shown.text().contains('…'));
+            let first = shown.text().lines().next().unwrap();
+            assert!(name.starts_with(first), "{first}");
+        }
+    }
 }
 
 #[test]

@@ -6,27 +6,22 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{
-    DisplayedText, FontWeight, Key, Painter, Paragraph, PointerButton, PointerShape, Rect,
-    TextEdit, TextSystem, TransferKinds,
-};
+use tondo::{FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextEdit, TransferKinds};
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::icon::{draw_icon, Icon};
 use super::press::{Clicks, Stretch};
 use crate::glow::Spot;
 use crate::theme::Theme;
-use crate::units::{fill, Constraints, Extent, Frame, Length};
+use crate::units::{fill, Align, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
-use motion::{CaretBox, Motion};
+use motion::Motion;
+use shape::{Lines, Shaped};
 
 /// 单行框多高（逻辑像素）。确定按钮从框尾巴上扯下来时，连着的那块也这么高（[`super::split_button`]）。
 pub(crate) const HEIGHT: f32 = 40.0;
-/// 字离左右边多远（逻辑像素）；多行时离上下边多远。
-const PADDING: f32 = 14.0;
-const PADDING_Y: f32 = 10.0;
 const RING: f32 = 2.0;
 const CARET: f32 = 2.0;
 /// 回车交了时框上盖一层强调色，最亮时多浓。
@@ -40,15 +35,6 @@ const CLEAR_INSET: f32 = 6.0;
 type ChangeAction<S> = Rc<dyn Fn(&mut S, String)>;
 type SubmitAction<S> = Rc<dyn Fn(&mut S)>;
 type FocusAction<S> = Rc<dyn Fn(&mut S, bool)>;
-
-/// 一行还是多行。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lines {
-    /// 不折行，太长了横着挪；回车是提交。
-    Single,
-    /// 按宽度折行，至少 `rows` 行高，内容多了跟着长高；回车是换行。
-    Multi { rows: u32 },
-}
 
 /// 字照原样画，还是每个字画成一个点（密码）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,53 +87,6 @@ pub struct TextInput<S: 'static> {
     menu: EditMenu,
 }
 
-/// 排好的显示内容（文字中间插着正在拼的），以及排它们时的字号、缩放、折行宽度。
-struct Shaped {
-    size: f32,
-    scale: f32,
-    wrap: Option<f32>,
-    text: Paragraph,
-    placeholder: Paragraph,
-    empty: bool,
-    /// 光标、拼写、选中在显示内容里的字节位置。
-    cursor: usize,
-    preedit: Option<std::ops::Range<usize>>,
-    selection: Option<std::ops::Range<usize>>,
-    /// 放字那一块多宽、光标多宽（物理像素）：单行太长时按它们算往左挪多少，光标总在看得见的地方。
-    room: f32,
-    caret_width: f32,
-}
-
-impl Shaped {
-    /// 字换成 `shown` 这段，字号、折行宽照旧；交回原来排好的那段（打字的动画要从它出发）。
-    fn reshape(&mut self, text: &mut TextSystem, shown: &str) -> Paragraph {
-        let fresh = text.paragraph(shown, self.size, FontWeight::Regular, self.wrap);
-        self.empty = shown.is_empty();
-        std::mem::replace(&mut self.text, fresh)
-    }
-
-    /// 光标、选中、拼写换成 `shown` 里的。
-    fn follow(&mut self, shown: DisplayedText) {
-        self.cursor = shown.cursor;
-        self.preedit = shown.preedit;
-        self.selection = shown.selection;
-    }
-
-    /// 整个框该多高：单行固定，多行装得下所有行、至少 `rows` 行。
-    fn height(&self, lines: Lines) -> f32 {
-        match lines {
-            Lines::Single => HEIGHT * self.scale,
-            Lines::Multi { rows } => {
-                let content = self
-                    .text
-                    .height()
-                    .max(rows as f32 * self.text.line_height());
-                content + 2.0 * PADDING_Y * self.scale
-            }
-        }
-    }
-}
-
 /// 单行输入框。`value` 是应用里的值，改了通过 `on_change` 交回应用。
 pub fn text_input<S: 'static>(value: impl Into<String>) -> TextInput<S> {
     field(value.into(), Lines::Single, Shown::Plain)
@@ -157,6 +96,15 @@ pub fn text_input<S: 'static>(value: impl Into<String>) -> TextInput<S> {
 /// 没有词）。
 pub fn password_input<S: 'static>(value: impl Into<String>) -> TextInput<S> {
     field(value.into(), Lines::Single, Shown::Masked)
+}
+
+/// 原地改的一行字（文件名）：框跟着字变宽，到 `most`（逻辑像素）宽折行、长高；回车是提交，打不进换行。字离框比别的
+/// 输入框近，好盖在原来的字上（[`crate::in_place`]）。
+pub fn folded_input<S: 'static>(value: impl Into<String>, most: f32) -> TextInput<S> {
+    let align = Align::Start;
+    let mut input = field(value.into(), Lines::Folded { most, align }, Shown::Plain);
+    input.frame.width = Length::Hug;
+    input
 }
 
 /// 多行输入框：按宽度折行，至少三行高，内容多了跟着长高（要限高就放进 `scroll`）。
@@ -226,6 +174,14 @@ impl<S: 'static> TextInput<S> {
     pub fn rows(mut self, rows: u32) -> Self {
         if let Lines::Multi { .. } = self.lines {
             self.lines = Lines::Multi { rows: rows.max(1) };
+        }
+        self
+    }
+
+    /// 折着行的（[`folded_input`]）字比框窄时怎么摆：和它盖着的字一样。
+    pub(crate) fn folded_align(mut self, to: Align) -> Self {
+        if let Lines::Folded { align, .. } = &mut self.lines {
+            *align = to;
         }
         self
     }
@@ -302,74 +258,13 @@ impl<S: 'static> TextInput<S> {
         self.frame.width = width.into();
         self
     }
-
-    /// 放字的那一块（物理像素）。
-    fn inner(&self, bounds: Rect, scale: f32) -> Rect {
-        let px = |logical: f32| (logical * scale).round() as i32;
-        let vertical = match self.lines {
-            Lines::Single => 0,
-            Lines::Multi { .. } => px(PADDING_Y),
-        };
-        Rect::from_edges(
-            bounds.x + self.text_left(scale),
-            bounds.y + vertical,
-            bounds.right() - px(self.text_right()),
-            bounds.bottom() - vertical,
-        )
-    }
-
-    /// 字离框的左边多远（物理像素）：有图标时让过图标。
-    fn text_left(&self, scale: f32) -> i32 {
-        let logical = match self.icon {
-            Some(_) => PADDING + ICON + ICON_GAP,
-            None => PADDING,
-        };
-        (logical * scale).round() as i32
-    }
-
-    /// 字的左上角离框的左上角多远（单行还没往左挪）：单行按排版给的高竖着居中，多行从上边的留白下面开始。
-    /// 只看排版，不看框被摆在哪：框落在小数像素上、对齐到整像素时高差一点，字也不跟着挪，只重画光标那一小块时
-    /// 才算得准。
-    fn text_offset(&self, shaped: &Shaped) -> (i32, i32) {
-        let top = match self.lines {
-            Lines::Single => ((self.height - shaped.text.line_height()) / 2.0).round() as i32,
-            Lines::Multi { .. } => (PADDING_Y * shaped.scale).round() as i32,
-        };
-        (self.text_left(shaped.scale), top)
-    }
-
-    /// 单行往左挪了 `scroll` 时字的左上角（窗口里，物理像素）；多行不横着挪。
-    fn text_origin(&self, bounds: Rect, shaped: &Shaped, scroll: f32) -> (i32, i32) {
-        let (left, top) = self.text_offset(shaped);
-        (bounds.x + left - scroll.round() as i32, bounds.y + top)
-    }
-
-    /// 光标那一道竖线按什么画：字的左上角离框多远，多宽多高。
-    fn caret_box(&self, shaped: &Shaped) -> CaretBox {
-        CaretBox {
-            origin: self.text_offset(shaped),
-            width: (CARET * shaped.scale).round().max(1.0),
-            height: shaped.text.caret(shaped.cursor).height.round(),
-        }
-    }
-
-    /// 窗口里 `(x, y)` 对着显示内容的第几个字节（按正画着的位置，横着滚到一半也对得上）。
-    fn hit(&self, bounds: Rect, x: f64, y: f64) -> Option<usize> {
-        let shaped = self.shaped.as_ref()?;
-        let (left, top) = self.text_origin(bounds, shaped, self.motion.scroll());
-        Some(
-            shaped
-                .text
-                .hit(x as f32 - left as f32, y as f32 - top as f32),
-        )
-    }
 }
 
 impl<S: 'static> Widget<S> for TextInput<S> {
     fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
         let mut node = Node::new(match (self.lines, self.shown) {
             (Lines::Single, Shown::Masked) => Role::PasswordInput,
-            (Lines::Single, Shown::Plain) => Role::TextInput,
+            (Lines::Single, Shown::Plain) | (Lines::Folded { .. }, _) => Role::TextInput,
             (Lines::Multi { .. }, _) => Role::MultilineTextInput,
         });
         // 读屏软件那边密码也只给点。
@@ -453,13 +348,19 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                 .panel(Editing::Editable, self.edit.selection().is_some()),
         );
         let scale = cx.scale();
-        let width = constraints
-            .fit(self.frame, Extent::new(cx.px(200.0), 0.0), scale)
-            .width;
-        let room = self.inner(Rect::new(0, 0, width as i32, 0), scale).width as f32;
         let size = cx.font_px(cx.theme().text.body);
+        // 折着行的先按最宽的折，再照折好的字定多宽；别的先有宽度，再排字。
+        let given = match self.lines {
+            Lines::Folded { most, .. } => cx.px(most).min(constraints.max.width),
+            Lines::Single | Lines::Multi { .. } => {
+                let usual = Extent::new(cx.px(200.0), 0.0);
+                constraints.fit(self.frame, usual, scale).width
+            }
+        };
+        let room = self.inner(Rect::new(0, 0, given as i32, 0), scale).width as f32;
         let wrap = match self.lines {
             Lines::Single => None,
+            Lines::Folded { .. } => Some(room - cx.px(CARET)),
             Lines::Multi { .. } => Some(room),
         };
         let shown = self.shown_text();
@@ -494,6 +395,10 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             shaped.room = room;
             self.retarget(self.shown_text());
         }
+        let width = match self.lines {
+            Lines::Folded { .. } => self.folded_width(scale),
+            Lines::Single | Lines::Multi { .. } => given,
+        };
         let extent = constraints.fit(self.frame, Extent::new(width, self.motion.height()), scale);
         self.height = extent.height;
         extent
@@ -535,12 +440,19 @@ impl<S: 'static> Widget<S> for TextInput<S> {
             let side = cx.px(ICON).round() as i32;
             let top = match self.lines {
                 Lines::Single => bounds.y + (bounds.height - side) / 2,
-                Lines::Multi { .. } => bounds.y + cx.px(PADDING_Y).round() as i32,
+                Lines::Folded { .. } | Lines::Multi { .. } => {
+                    bounds.y + cx.px(self.lines.padding().1).round() as i32
+                }
             };
             draw_icon(
                 painter,
                 icon,
-                Rect::new(bounds.x + cx.px(PADDING).round() as i32, top, side, side),
+                Rect::new(
+                    bounds.x + cx.px(self.lines.padding().0).round() as i32,
+                    top,
+                    side,
+                    side,
+                ),
                 palette.muted,
             );
         }
@@ -727,12 +639,12 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                         self.edited(cx);
                         Status::Handled
                     }
-                    (Lines::Single, Some(submit)) => {
+                    (Lines::Single | Lines::Folded { .. }, Some(submit)) => {
                         self.motion.flash();
                         cx.update(|app| submit(app));
                         Status::Handled
                     }
-                    (Lines::Single, None) => Status::Ignored,
+                    (Lines::Single | Lines::Folded { .. }, None) => Status::Ignored,
                 }
             }
             Event::Key(input) if clipboard_key(input).is_some() => {
@@ -872,6 +784,9 @@ mod edit;
 pub(crate) use edit::clipboard_key;
 #[path = "text_input_motion.rs"]
 mod motion;
+#[path = "text_input_shape.rs"]
+mod shape;
+pub(crate) use shape::FOLDED_PADDING;
 #[path = "text_input_typing.rs"]
 mod typing;
 

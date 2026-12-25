@@ -3,7 +3,7 @@
 use tondo::accesskit::{Action, Node, Role};
 use tondo::{PointerButton, Rect};
 
-use super::{TextInput, CLEAR_INSET, CLEAR_SIDE, PADDING};
+use super::{TextInput, CLEAR_INSET, CLEAR_SIDE};
 use crate::widget::{access_rect, Change, Event, EventCx, Pressed};
 
 impl<S: 'static> TextInput<S> {
@@ -11,7 +11,7 @@ impl<S: 'static> TextInput<S> {
     pub(super) fn text_right(&self) -> f32 {
         match self.clear {
             Some(_) => CLEAR_INSET + CLEAR_SIDE,
-            None => PADDING,
+            None => self.lines.padding().0,
         }
     }
 

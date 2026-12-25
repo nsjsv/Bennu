@@ -1,6 +1,7 @@
 //! 多行的一段字：按宽度折行，能画选中的底色、按位置找字、算光标在哪、上下挪光标。位置都用整段字
 //! 里的字节下标，和 [`crate::TextEdit`] 一样。
 
+use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Cursor, LayoutGlyph, LayoutRun, Metrics, Wrap};
@@ -124,6 +125,74 @@ impl TextSystem {
             height: bottom.max(metrics.line_height),
             line_height: metrics.line_height,
         }
+    }
+
+    /// 按 `width` 折行、最多 `lines` 行的一段字（图标下面的文件名）。排不下时前几行不动，最后一行去掉中间换成省略号：
+    /// 开头前几行已经看得到，留下的多半给结尾（扩展名）。排不下的多排两次，和字多长无关。
+    pub fn clamped_paragraph(
+        &mut self,
+        text: &str,
+        size: f32,
+        weight: FontWeight,
+        width: f32,
+        lines: NonZeroUsize,
+    ) -> Paragraph {
+        let whole = self.paragraph(text, size, weight, Some(width));
+        let ends: Vec<usize> = whole
+            .buffer
+            .layout_runs()
+            .map(|run| {
+                let in_line = run.glyphs.iter().map(|glyph| glyph.end).max();
+                whole.starts[run.line_i] + in_line.unwrap_or(0)
+            })
+            .collect();
+        if ends.len() <= lines.get() {
+            return whole;
+        }
+        let kept = &ends[..lines.get() - 1];
+        let last = kept.last().copied().unwrap_or(0);
+        // 最后一行起的字重新排成一行来量：折行的地方空格没有宽度，接起来就有了。名字里可以有换行，这里也只能是一行。
+        let rest = text[last..].replace('\n', " ");
+        let line = self.paragraph(&rest, size, weight, None);
+        // 每个字从哪个字节到哪个字节、多宽，按字节的先后（从右往左写的字排出来是反的）。
+        let mut glyphs: Vec<(Range<usize>, f32)> = line
+            .placed()
+            .map(|(_, glyph, _)| (glyph.start..glyph.end, glyph.w))
+            .collect();
+        glyphs.sort_by_key(|(bytes, _)| bytes.start);
+        let room = (width - self.ellipsis(size, weight).width()).max(0.0);
+        let share = room / (lines.get() + 1) as f32;
+        let mut used = 0.0;
+        let mut fits = |glyph_width: f32, limit: f32| {
+            let fits = used + glyph_width <= limit;
+            if fits {
+                used += glyph_width;
+            }
+            fits
+        };
+        let head = glyphs
+            .iter()
+            .take_while(|(_, glyph_width)| fits(*glyph_width, share))
+            .last()
+            .map_or(0, |(bytes, _)| bytes.end);
+        let tail = glyphs
+            .iter()
+            .rev()
+            .take_while(|(_, glyph_width)| fits(*glyph_width, room))
+            .last()
+            .map_or(rest.len(), |(bytes, _)| bytes.start.max(head));
+        // 每行各自断开、不再折行：重排时一定还是这几行。
+        let mut shown = String::with_capacity(text.len());
+        let mut start = 0;
+        for end in kept {
+            shown.push_str(text[start..*end].trim());
+            shown.push('\n');
+            start = *end;
+        }
+        shown.push_str(rest[..head].trim_start());
+        shown.push('…');
+        shown.push_str(&rest[tail..]);
+        self.paragraph(&shown, size, weight, None)
     }
 
     fn shape(

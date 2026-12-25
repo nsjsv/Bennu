@@ -40,6 +40,8 @@ use select::{ActivateAction, BlankAction, DragPayload, Gesture, SelectAction, Se
 use shown::{Report, ShownAction};
 use weave::Weave;
 
+#[path = "list_again.rs"]
+mod again;
 #[path = "list_band.rs"]
 mod band;
 #[path = "list_cell.rs"]
@@ -185,6 +187,8 @@ pub struct List<S: 'static> {
     clicks: Clicks,
     /// 上一下按在哪一项上（`Some(None)` 是空白处）；按着 Ctrl、Shift 的那一下是在多选，不算双击的第一下。
     last_press: Option<Option<usize>>,
+    /// 已经只选中它又点了它一下（[`again`]）。
+    again: again::Again<S>,
     on_blank_double_click: Option<BlankAction<S>>,
     /// 选中、悬停的底色（会动的果冻块，[`glow`]）。
     glows: Glows,
@@ -302,6 +306,7 @@ fn collection<S: 'static>(
         band: None,
         clicks: Clicks::default(),
         last_press: None,
+        again: again::Again::Idle,
         on_blank_double_click: None,
         glows: Glows::new(),
         pointer: None,
@@ -504,6 +509,7 @@ impl<S: 'static> Widget<S> for List<S> {
                     .selection_changed(&self.selection, &incoming.selection),
             }
             self.selection = incoming.selection;
+            self.again = again::Again::Idle;
             change |= Change::ANIMATE | Change::LAYOUT;
         }
         if self.batch != incoming.batch {
@@ -907,6 +913,7 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        self.again_event(event, cx);
         // 读屏软件按了一项（第几个子控件是哪一项见 [`List::items`]）：只选它。
         if let Event::Activate(Pressed::Child(child)) = *event {
             let item = child

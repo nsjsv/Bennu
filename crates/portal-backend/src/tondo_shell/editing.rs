@@ -7,8 +7,9 @@ use bennu_tondo::search_marks::{led, marked, snippet_spans};
 use bennu_ui_types::window;
 use file_core::DirectoryEntry;
 use tondo_ui::{
-    button, column, context_menu, icon_button, menu_item, popover, rich_text, row, separator, text,
-    text_input, tooltip, unfold, Align, Element, List, MenuItem, TextSize, Tone,
+    button, column, context_menu, folded_input, icon_button, in_place, menu_item, popover,
+    rich_text, row, separator, text, text_input, tooltip, unfold, Align, Element, List, MenuItem,
+    TextSize, Tone,
 };
 
 use super::PortalShell;
@@ -16,6 +17,8 @@ use crate::picker_session::{PickerSession, SessionMessage};
 use crate::task::PortalField;
 
 const NEW_FOLDER_FIELD_WIDTH: f32 = 220.0;
+/// 改名框最宽多宽，再长就折行（和主窗口一样）。
+const RENAME_WIDTH: f32 = 320.0;
 
 /// 在 `list` 上按右键（或者按菜单键）弹出的菜单。
 pub(super) fn with_file_menu(portal: window::Id, list: List<PortalShell>) -> Element<PortalShell> {
@@ -50,24 +53,26 @@ fn file_menu(shell: &PortalShell, portal: window::Id) -> Vec<MenuItem<PortalShel
     items
 }
 
-/// 条目的名字；正在改名的那个是改名框（回车改、Esc 收起，改不成时框标红，指上去看原因）。
-pub(super) fn entry_name(
+/// 画着条目名字的 `name`；正在改名时改名框浮在它上面（回车改、Esc 收起，改不成时下面一行写原因）。框比名字宽时按
+/// `align` 往一边、往两边长。
+pub(super) fn renamable(
     shell: &PortalShell,
     portal: window::Id,
     session: &PickerSession,
     entry: &DirectoryEntry,
-    tone: Tone,
+    align: Align,
+    name: impl Into<Element<PortalShell>>,
 ) -> Element<PortalShell> {
+    let name = in_place(name).align(align);
     let Some(draft) = session
         .rename_draft()
         .filter(|draft| draft.path == entry.path())
     else {
-        return name_lines(session, entry, tone);
+        return name.into();
     };
     let request_path = session.request_path().to_owned();
     let focus = shell.field_focus(&request_path, PortalField::Rename, &draft.name);
-    let mut input = text_input(draft.name.as_str())
-        .invalid(draft.problem.is_some())
+    let mut input = folded_input(draft.name.as_str(), RENAME_WIDTH)
         .on_focus(move |shell: &mut PortalShell, focused| {
             shell.field_focused(&request_path, PortalField::Rename, focused);
         })
@@ -79,27 +84,39 @@ pub(super) fn entry_name(
         })
         .on_cancel(move |shell: &mut PortalShell| {
             shell.session_message(portal, SessionMessage::RenameCancelled);
-        })
-        .width(tondo_ui::fill());
+        });
     if let Some(range) = focus.select {
         input = input.focused(true).select_on_focus(range);
     }
-    match &draft.problem {
-        Some(problem) => tooltip(input, problem.clone()).into(),
-        None => input.into(),
-    }
+    name.editing(input, draft.problem.clone()).into()
 }
 
-/// 不在改名时的名字：放不下时中间省略（扩展名留着）；是搜索结果时搜到的字加粗，搜到正文的下面多一行
+/// 列表、分栏里条目的名字：放不下时中间省略（扩展名留着）；是搜索结果时搜到的字加粗，搜到正文的下面多一行
 /// 灰的摘要（`bennu_tondo::search_marks`，主窗口同一套）。
-fn name_lines(session: &PickerSession, entry: &DirectoryEntry, tone: Tone) -> Element<PortalShell> {
-    let label = entry.name().to_string_lossy().into_owned();
-    let Some(found) = session.search_match(entry.path()) else {
-        return text(label).tone(tone).elide_middle().into();
+pub(super) fn entry_name(
+    shell: &PortalShell,
+    portal: window::Id,
+    session: &PickerSession,
+    entry: &DirectoryEntry,
+    tone: Tone,
+) -> Element<PortalShell> {
+    let label = entry.name().to_string_lossy();
+    let found = session.search_match(entry.path());
+    let title = match found {
+        Some(found) => rich_text(marked(&label, &found.name_highlights)),
+        None => text(label.as_ref()).elide_middle(),
     };
-    let title = rich_text(marked(&label, &found.name_highlights)).tone(tone);
-    let Some(snippet) = &found.snippet else {
-        return title.into();
+    let title = renamable(
+        shell,
+        portal,
+        session,
+        entry,
+        Align::Start,
+        title.tone(tone),
+    );
+    let Some((found, snippet)) = found.and_then(|found| Some((found, found.snippet.as_ref()?)))
+    else {
+        return title;
     };
     let (shown, highlights) = led(snippet, &found.snippet_highlights);
     let quiet = match session.entry_selected(entry.path()) {

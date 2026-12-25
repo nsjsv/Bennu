@@ -24,10 +24,11 @@ pub(super) struct Motion {
     caret: [Spring; 2],
     /// 选中的开头、结尾那两道边（头一行、末一行上）。
     selection: SelectionEdges,
-    /// 单行的字往左挪了多少。
+    /// 露不下的字往左（折着行的往上）挪了多少。
     scroll: Spring,
-    /// 整个框多高。
+    /// 整个框多高；折着行的字多宽（框跟着它），别的用不着，一直是 0。
     height: Spring,
+    width: Spring,
     breath: Breath,
     /// 呼吸要的下一次定时（开始呼吸、走下一步）：推下一帧时交出去，只交一次，别的动画的帧不把它往后推。
     wake: Option<Duration>,
@@ -41,15 +42,17 @@ pub(super) struct Motion {
     painted: Look,
 }
 
-/// 光标那一道竖线按什么画（物理像素）：字的左上角离框的左上角多远（单行还没往左挪），多宽多高。
+/// 光标那一道竖线按什么画（物理像素）：字的左上角离框的左上角多远（还没往左、往上挪），多宽多高。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CaretBox {
     pub(super) origin: (i32, i32),
+    /// 字往哪边挪（[`Lines::scrolls`]）。
+    pub(super) scrolls: (i32, i32),
     pub(super) width: f32,
     pub(super) height: f32,
 }
 
-/// 画出来看得出的样子：变了才重画；高度变了还要重排。
+/// 画出来看得出的样子：变了才重画；高度、宽度变了还要重排。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Look {
     /// 悬停、焦点、警示、占位字、光标、回车闪的亮度，按 1/255。
@@ -57,6 +60,7 @@ struct Look {
     /// 光标横坐标、顶边，选中两头，按 1/8 像素（画在小数像素上）；横着挪按整像素（字画在整像素上）。
     places: [i32; 5],
     height: i32,
+    width: i32,
 }
 
 impl Look {
@@ -81,6 +85,7 @@ impl Motion {
             selection: SelectionEdges::default(),
             scroll: Spring::new(0.0, SpringParams::MOTION),
             height: Spring::new(0.0, SpringParams::MOTION),
+            width: Spring::new(0.0, SpringParams::MOTION),
             breath: Breath::new(),
             wake: None,
             flash: Spring::new(0.0, SpringParams::FADE),
@@ -179,22 +184,12 @@ impl Motion {
         self.selection.aim(ends, self.caret[0].value() as f32);
         self.caret[0].set_target(f64::from(x));
         self.caret[1].set_target(f64::from(top));
-        let scroll = match lines {
-            // 光标跑到右边外面就往左挪到刚好露出来，跑到左边外面就挪到刚好在最左；字比框短了就不挪，
-            // 删到后面没字时字的末尾贴着右边，框里不空出一截。
-            Lines::Single => {
-                let widest = (shaped.text.width() + shaped.caret_width - shaped.room).max(0.0);
-                (self.scroll.target() as f32)
-                    .max(x - shaped.room + shaped.caret_width)
-                    .min(x)
-                    .min(widest)
-                    .max(0.0)
-                    .round()
-            }
-            Lines::Multi { .. } => 0.0,
-        };
+        let scroll = shaped.scroll(lines, self.scroll.target() as f32);
         self.scroll.set_target(f64::from(scroll));
         self.height.set_target(f64::from(shaped.height(lines)));
+        if let Lines::Folded { .. } = lines {
+            self.width.set_target(f64::from(shaped.width()));
+        }
         // 打字时占位字快点走开，免得和刚打的字叠着；删空了慢慢回来。
         self.placeholder.retune(match shaped.empty {
             true => SpringParams::FADE,
@@ -207,7 +202,7 @@ impl Motion {
             self.selection.land();
         }
         if !same_geometry {
-            land([&mut self.height, &mut self.placeholder]);
+            land([&mut self.height, &mut self.width, &mut self.placeholder]);
             self.typing.land();
         }
         // 直接到位的这就画上、排上。
@@ -252,12 +247,13 @@ impl Motion {
         match (typed_area, caret) {
             (None, _) => {}
             (Some(area), Some(caret)) => {
-                let area = area.translate(caret.origin.0 - look.places[4], caret.origin.1);
+                let (x, y) = Self::text_corner(look, caret);
+                let area = area.translate(x, y);
                 animation.repaint = Some(animation.repaint.map_or(area, |caret| caret.union(area)));
             }
             (Some(_), None) => animation.change |= Change::PAINT,
         }
-        if look.height != before.height {
+        if (look.height, look.width) != (before.height, before.width) {
             animation.change |= Change::LAYOUT;
         }
         animation
@@ -272,6 +268,7 @@ impl Motion {
             &mut self.placeholder,
             &mut self.scroll,
             &mut self.height,
+            &mut self.width,
             &mut self.flash,
         ]
         .into_iter()
@@ -300,6 +297,7 @@ impl Motion {
                 self.scroll.value().round() as i32,
             ],
             height: self.height.value().round() as i32,
+            width: self.width.value().round() as i32,
         }
     }
 
@@ -343,10 +341,19 @@ impl Motion {
         Self::caret_edges_in(self.painted, caret)
     }
 
+    /// 字的左上角这一帧离框的左上角多远。
+    fn text_corner(look: Look, caret: CaretBox) -> (i32, i32) {
+        (
+            caret.origin.0 - caret.scrolls.0 * look.places[4],
+            caret.origin.1 - caret.scrolls.1 * look.places[4],
+        )
+    }
+
     fn caret_edges_in(look: Look, caret: CaretBox) -> [f32; 4] {
         let eighths = |value: i32| value as f32 / 8.0;
-        let left = (caret.origin.0 - look.places[4]) as f32 + eighths(look.places[0]);
-        let top = caret.origin.1 as f32 + eighths(look.places[1]);
+        let (x, y) = Self::text_corner(look, caret);
+        let left = x as f32 + eighths(look.places[0]);
+        let top = y as f32 + eighths(look.places[1]);
         [left, top, left + caret.width, top + caret.height]
     }
 
@@ -361,6 +368,10 @@ impl Motion {
 
     pub(super) fn height(&self) -> f32 {
         self.painted.height as f32
+    }
+
+    pub(super) fn text_width(&self) -> f32 {
+        self.painted.width as f32
     }
 
     /// 选中底色每一行的左、上、右、下（字的坐标），两头换成正滑到的地方（[`SelectionEdges::rows`]）。

@@ -2,10 +2,13 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
-use tondo::{Axis, Canvas, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta};
-use tondo_ui::{IconButton, List, ReorderRow, TextInput, MAIN_WINDOW};
+use tondo::{
+    Application, Axis, Canvas, InputEvent, Key, KeyInput, Modifiers, PointerButton, ScrollDelta,
+};
+use tondo_ui::{IconButton, InPlace, List, ReorderRow, TextInput, MAIN_WINDOW};
 
 use super::*;
 use crate::app::toolbar::ToolbarMessage;
@@ -622,4 +625,91 @@ fn a_filter_bar_works_on_its_own_side_of_the_split() {
         .filters;
     assert_eq!(filters.selected_entry_types.len(), 1);
     assert_eq!(window.browser().active_pane_id(), left);
+}
+
+/// 已经选中了再点一下名字就改名，三种看法一样：框盖在名字上，选中的是不带扩展名的那段，撞了名下面写着为什么。
+#[test]
+fn pressing_a_chosen_name_again_renames_it_in_every_view() {
+    for view_mode in [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ] {
+        let names = ["first.txt", "second.txt"];
+        let entries: Vec<_> = names.map(|name| entry(name, FileKind::File)).into();
+        let mut window = Window::showing(view_mode, entries);
+        let name = |window: &Window, index: usize| {
+            let names = window.runtime.bounds_of::<InPlace<MainShell>>(MAIN_WINDOW);
+            let name = names[index];
+            (f64::from(name.x + 8), f64::from(name.y + name.height / 2))
+        };
+        // 按下的时间照真的钟算，等过双击的间隔也得真等。
+        let wait = |window: &mut Window| {
+            std::thread::sleep(Duration::from_millis(500));
+            window.now = window.now.max(Instant::now());
+            window.settle();
+            // 开始改名时要的焦点是派出去再回来的。
+            window.runtime.app().executor.block_on(async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            });
+            window.runtime.woken();
+            window.settle();
+        };
+        let second = name(&window, 1);
+        window.press(second, PointerButton::Primary);
+        wait(&mut window);
+        assert_eq!(window.chosen().as_deref(), Some("second.txt"));
+        assert!(window.browser().renaming.is_none(), "{view_mode:?}");
+        window.press(second, PointerButton::Primary);
+        wait(&mut window);
+        let renaming = window.browser().renaming.as_deref();
+        assert_eq!(renaming, Some(Path::new("/files/second.txt")));
+
+        // 工具栏上的搜索框是第一个，改名框浮在最上面。
+        let boxes = |window: &Window| {
+            window
+                .runtime
+                .bounds_of::<TextInput<MainShell>>(MAIN_WINDOW)
+        };
+        let field = *boxes(&window).last().unwrap();
+        assert!(field.contains(second.0, second.1), "{view_mode:?}");
+
+        for typed in ["f", "i", "r", "s", "t"] {
+            window.send(InputEvent::Key(KeyInput {
+                key: Key::Other,
+                text: Some(typed.into()),
+                modifiers: Modifiers::default(),
+            }));
+        }
+        assert_eq!(window.browser().rename_input, "first.txt", "{view_mode:?}");
+        assert!(window.browser().rename_hint().is_some());
+        window.key(Key::Enter);
+        assert!(window.browser().renaming.is_some(), "撞了名，还开着");
+        window.key(Key::Escape);
+        assert!(window.browser().renaming.is_none());
+        assert_eq!(boxes(&window).len(), 1, "框淡掉了");
+    }
+}
+
+/// 图标视图的名字最多三行，每格一样高：再长也不出自己那一格，不压到下一行的图标。
+#[test]
+fn a_long_name_stays_inside_its_cell_in_the_icon_grid() {
+    let long = "一个特别特别长的文件名 with some words in it ".repeat(4) + ".tar.gz";
+    let names = [long.as_str(), "short.txt"];
+    let entries: Vec<_> = names.map(|name| entry(name, FileKind::File)).into();
+    for scale in [1.0_f64, 1.25, 1.5, 1.75, 2.0] {
+        let mut window = Window::showing(BrowserViewMode::Icons, entries.clone());
+        window.runtime.configure(MAIN_WINDOW, SIZE, scale);
+        window.settle();
+        let names = window.runtime.bounds_of::<InPlace<MainShell>>(MAIN_WINDOW);
+        let [long, short] = names[..] else {
+            panic!("两个名字")
+        };
+        assert_eq!(long.y, short.y, "名字从同一条线上开始");
+        let line = short.height;
+        assert!(long.height >= 3 * line - 2, "{long:?} {short:?}");
+        // 三行正文，加上格子下面留的边。
+        let room = ((3.0 * 19.0 + 10.0) * scale).round() as i32;
+        assert!(long.height <= room, "{long:?} 在 {scale} 倍下");
+    }
 }

@@ -502,6 +502,7 @@ impl<S: 'static> Tree<S> {
                 | Layer::Tip
                 | Layer::Above { .. }
                 | Layer::Carried { .. }
+                | Layer::Over { .. }
                 | Layer::Notice
                 | Layer::Dialog { .. } => 0.0,
             };
@@ -672,6 +673,13 @@ impl<S: 'static> Tree<S> {
         if let Some(root) = self.root {
             self.hit_node(root, x, y, &mut path);
         }
+        path
+    }
+
+    /// 从 `id` 到它里面最深的、范围里有这一点的那一串：正在处理事件的控件问自己的子孙。
+    pub(crate) fn hit_within(&self, id: NodeId, x: f64, y: f64) -> Vec<NodeId> {
+        let mut path = Vec::new();
+        self.hit_node(id, x, y, &mut path);
         path
     }
 

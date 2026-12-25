@@ -7,7 +7,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::rename_noreplace::{rename_noreplace, NoReplaceRenameError};
-use crate::entry_naming::{entry_name_candidates, validate_entry_name, EntryNameKind};
+use crate::entry_naming::{
+    entry_name_candidates, hidden_sibling_path, validate_entry_name, EntryNameKind,
+};
 use crate::FileError;
 
 /// 临时名撞名的重试次数。64 位随机名连续撞上只可能是目录被刻意构造，
@@ -230,15 +232,15 @@ fn rename_onto_same_object(
     }
 }
 
-/// 把条目挪到同目录下一个随机的隐藏临时名上。临时名由共享的不覆盖入口占位，
-/// 撞名就换一个，不先查再改。
+/// 把条目挪到同目录下一个随机的隐藏临时名上，名字里带着原名：万一停在这里，认得出是哪个文件。临时名由共享的
+/// 不覆盖入口占位，撞名就换一个，不先查再改。
 pub(super) fn park_at_temporary_name(
     filesystem: &mut impl EntryFilesystem,
     path: &Path,
     parent: &Path,
 ) -> Result<PathBuf, FileError> {
     for _ in 0..TEMPORARY_NAME_ATTEMPTS {
-        let temporary = parent.join(temporary_entry_name(path, parent)?);
+        let temporary = hidden_sibling_path(path, &temporary_suffix(path, parent)?);
         match move_without_replacing(filesystem, path, &temporary) {
             Ok(()) => return Ok(temporary),
             Err(NoReplaceRenameError::TargetExists) => {}
@@ -247,11 +249,11 @@ pub(super) fn park_at_temporary_name(
     }
     Err(FileError::EntryNameCandidatesExhausted {
         directory: parent.to_path_buf(),
-        base: OsString::from(TEMPORARY_NAME_PREFIX),
+        base: OsString::from(TEMPORARY_NAME_MARK),
     })
 }
 
-pub(super) const TEMPORARY_NAME_PREFIX: &str = ".bennu-rename-";
+pub(super) const TEMPORARY_NAME_MARK: &str = ".bennu-rename-";
 
 /// `from` 改成还没人用的名字 `to`。已经有了时报 `AlreadyExists`，两边都不动。
 pub fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
@@ -333,18 +335,17 @@ fn classify_link_failure(error: io::Error) -> NoReplaceRenameError {
     }
 }
 
-fn temporary_entry_name(path: &Path, parent: &Path) -> Result<OsString, FileError> {
+fn temporary_suffix(path: &Path, parent: &Path) -> Result<String, FileError> {
     let mut bytes = [0_u8; 8];
     getrandom::fill(&mut bytes).map_err(|error| FileError::Rename {
         from: path.to_path_buf(),
         to: parent.to_path_buf(),
         source: io::Error::other(error.to_string()),
     })?;
-    let mut name = String::from(TEMPORARY_NAME_PREFIX);
-    for byte in bytes {
-        name.push_str(&format!("{byte:02x}"));
-    }
-    Ok(OsString::from(name))
+    Ok(format!(
+        "{TEMPORARY_NAME_MARK}{:016x}",
+        u64::from_ne_bytes(bytes)
+    ))
 }
 
 /// `RENAME_NOREPLACE` 失败统一映射为文件核心错误；此入口不再产生独立的

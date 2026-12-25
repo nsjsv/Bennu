@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,17 +22,28 @@ pub struct CompletedBatchRename {
     pub to: PathBuf,
 }
 
-#[derive(Debug, Clone)]
-struct BatchRenameStep {
-    source: PathBuf,
-    temporary: PathBuf,
-    target: PathBuf,
+/// 改名的一步，数字是第几项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenameStep {
+    /// 直接改成新名。
+    Rename(usize),
+    /// 先挪到临时名，把自己的名字让出来。
+    Park(usize),
+    /// 从临时名改成新名。
+    Land(usize),
+}
+
+/// 做完的一步，回滚时倒着走回去。
+struct FinishedStep {
+    item: usize,
+    from: PathBuf,
+    to: PathBuf,
 }
 
 pub async fn batch_rename_paths(
     items: Vec<BatchRenameItem>,
 ) -> Result<Vec<CompletedBatchRename>, FileError> {
-    // 校验、两阶段改名与回滚都是同步文件系统调用,整批放进一个阻塞任务;
+    // 校验、改名与回滚都是同步文件系统调用,整批放进一个阻塞任务;
     // 逐个 tokio::fs 调用只会多出线程切换。
     super::run_blocking(move || run_batch_rename(&mut SystemEntryFilesystem, items)).await
 }
@@ -44,12 +55,13 @@ fn run_batch_rename(
     filesystem: &mut impl EntryFilesystem,
     items: Vec<BatchRenameItem>,
 ) -> Result<Vec<CompletedBatchRename>, FileError> {
-    validate_batch_rename_items(filesystem, &items)?;
+    validate_batch_rename_items(&items)?;
     let moving = items
         .into_iter()
         .filter(|item| item.from != item.to)
         .collect::<Vec<_>>();
-    execute_batch_rename(filesystem, &moving)?;
+    let holders = name_holders(filesystem, &moving)?;
+    execute_batch_rename(filesystem, &moving, rename_order(&holders))?;
 
     Ok(moving
         .into_iter()
@@ -60,40 +72,80 @@ fn run_batch_rename(
         .collect())
 }
 
-/// 先把所有源挪到临时名,再从临时名落到目标名:互换、环形改名的目标在第二阶段
-/// 都已空出。两个阶段和回滚都走同一条不覆盖的落名路径。
+/// 每一步都是不覆盖的落名。用户的文件随时都叫原名或新名,最多一项在临时名上:途中断电、断网、被杀掉,不会留下
+/// 一堆认不出来的文件。
 fn execute_batch_rename(
     filesystem: &mut impl EntryFilesystem,
     items: &[BatchRenameItem],
+    order: Vec<RenameStep>,
 ) -> Result<(), FileError> {
-    let mut steps = Vec::with_capacity(items.len());
-    for item in items {
-        match park_source(filesystem, &item.from) {
-            Ok(temporary) => steps.push(BatchRenameStep {
-                source: item.from.clone(),
-                temporary,
-                target: item.to.clone(),
-            }),
+    let mut finished = Vec::with_capacity(order.len());
+    let mut parked = None;
+    for step in order {
+        let moved = match step {
+            RenameStep::Park(item) => {
+                let from = items[item].from.clone();
+                park_source(filesystem, &from).map(|temporary| {
+                    parked = Some(temporary.clone());
+                    (item, from, temporary)
+                })
+            }
+            RenameStep::Rename(item) => {
+                rename_item(filesystem, items[item].from.clone(), &items[item].to)
+                    .map(|(from, to)| (item, from, to))
+            }
+            RenameStep::Land(item) => {
+                let temporary = parked.take().expect("先挪到临时名才有落名这一步");
+                rename_item(filesystem, temporary, &items[item].to)
+                    .map(|(from, to)| (item, from, to))
+            }
+        };
+        match moved {
+            Ok((item, from, to)) => finished.push(FinishedStep { item, from, to }),
             Err(cause) => {
-                let parked = steps
-                    .iter()
-                    .rev()
-                    .map(|step| (step.temporary.clone(), step.source.clone()));
-                let unrestored = restore_parked(filesystem, parked);
+                let unrestored = roll_back(filesystem, items, finished);
                 return Err(batch_rename_failure(cause, unrestored));
             }
         }
     }
-
-    for (landed, step) in steps.iter().enumerate() {
-        if let Err(error) = move_without_replacing(filesystem, &step.temporary, &step.target) {
-            let cause = no_replace_rename_error(error, &step.temporary, &step.target);
-            let unrestored = roll_back_landed(filesystem, &steps[..landed], &steps[landed..]);
-            return Err(batch_rename_failure(cause, unrestored));
-        }
-    }
-
     Ok(())
+}
+
+fn rename_item(
+    filesystem: &mut impl EntryFilesystem,
+    from: PathBuf,
+    to: &Path,
+) -> Result<(PathBuf, PathBuf), FileError> {
+    match move_without_replacing(filesystem, &from, to) {
+        Ok(()) => Ok((from, to.to_path_buf())),
+        Err(error) => Err(no_replace_rename_error(error, &from, to)),
+    }
+}
+
+/// `holders[i]` 是占着第 i 项新名字的那一项,要等它先挪走。每一项最多等一项,顺着找下去不是到头就是绕回来:
+/// 到头的倒着改就行;绕成一圈的(互换、环形、只改大小写)先把绕回来的那一项挪到临时名,圈里别的改完它再落名。
+fn rename_order(holders: &[Option<usize>]) -> Vec<RenameStep> {
+    let mut order = Vec::with_capacity(holders.len());
+    let mut queued = vec![false; holders.len()];
+    for start in 0..holders.len() {
+        let mut waiting = Vec::new();
+        let mut next = Some(start);
+        while let Some(item) = next.filter(|&item| !queued[item]) {
+            queued[item] = true;
+            waiting.push(item);
+            next = holders[item];
+        }
+        let looped = next.filter(|item| waiting.contains(item));
+        order.extend(looped.map(RenameStep::Park));
+        order.extend(waiting.into_iter().rev().map(|item| {
+            if looped == Some(item) {
+                RenameStep::Land(item)
+            } else {
+                RenameStep::Rename(item)
+            }
+        }));
+    }
+    order
 }
 
 /// 回滚全部成功时用户的文件都已回到原名,只需报告最初的失败。
@@ -109,12 +161,8 @@ fn batch_rename_failure(cause: FileError, unrestored: Vec<UnrestoredEntry>) -> F
     }
 }
 
-/// 输入在边界上校验一次。目标是否被占用以第二阶段的 no-replace 改名为准;这里先按
-/// 对象身份挡掉已经看得见的冲突,免得整批挪到临时名再回滚。
-fn validate_batch_rename_items(
-    filesystem: &mut impl EntryFilesystem,
-    items: &[BatchRenameItem],
-) -> Result<(), FileError> {
+/// 名字和路径在边界上校验一次。
+fn validate_batch_rename_items(items: &[BatchRenameItem]) -> Result<(), FileError> {
     let mut sources = HashSet::new();
     let mut targets = HashSet::new();
     for item in items {
@@ -154,44 +202,51 @@ fn validate_batch_rename_items(
         }
     }
 
-    let moving = items
-        .iter()
-        .filter(|item| item.from != item.to)
-        .collect::<Vec<_>>();
-    // 目标名被本批要挪走的对象占着不算冲突:互换、环形改名,或大小写不敏感的文件
-    // 系统上只改大小写(新旧名字指向同一个对象)。同一对象的另一个硬链接名在这里
-    // 放行,第二阶段 no-replace 撞上后回滚并按已占用报告。
-    let mut moving_objects = HashSet::new();
-    for item in &moving {
-        match filesystem.object_identity(&item.from) {
-            Ok(identity) => moving_objects.insert(identity),
-            Err(source) => {
-                return Err(FileError::Metadata {
+    Ok(())
+}
+
+/// 每一项的新名字现在被本批哪一项占着。占着的不是本批要挪走的,这里就报已占用,一项都不改;途中才冒出来的由
+/// no-replace 改名挡住。
+fn name_holders(
+    filesystem: &mut impl EntryFilesystem,
+    moving: &[BatchRenameItem],
+) -> Result<Vec<Option<usize>>, FileError> {
+    let mut by_path = HashMap::new();
+    let mut by_object = HashMap::new();
+    for (index, item) in moving.iter().enumerate() {
+        let identity =
+            filesystem
+                .object_identity(&item.from)
+                .map_err(|source| FileError::Metadata {
                     path: item.from.clone(),
                     source,
-                })
-            }
-        };
+                })?;
+        by_path.insert(item.from.as_path(), index);
+        by_object.insert(identity, index);
     }
-    for item in &moving {
-        match filesystem.object_identity(&item.to) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Ok(occupant) if moving_objects.contains(&occupant) => {}
-            Ok(_) => {
-                return Err(FileError::EntryNameTaken {
-                    path: item.to.clone(),
-                })
+    moving
+        .iter()
+        .map(|item| {
+            if let Some(&holder) = by_path.get(item.to.as_path()) {
+                return Ok(Some(holder));
             }
-            Err(source) => {
-                return Err(FileError::Metadata {
+            // 按对象身份再认一次:大小写不敏感的文件系统上,新旧名字只差大小写时指向同一个对象。同一对象的另一个
+            // 硬链接名也在这里放行,落名时 no-replace 撞上,回滚并按已占用报告。
+            match filesystem.object_identity(&item.to) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Ok(occupant) => match by_object.get(&occupant) {
+                    Some(&holder) => Ok(Some(holder)),
+                    None => Err(FileError::EntryNameTaken {
+                        path: item.to.clone(),
+                    }),
+                },
+                Err(source) => Err(FileError::Metadata {
                     path: item.to.clone(),
                     source,
-                })
+                }),
             }
-        }
-    }
-
-    Ok(())
+        })
+        .collect()
 }
 
 fn park_source(filesystem: &mut impl EntryFilesystem, source: &Path) -> Result<PathBuf, FileError> {
@@ -201,50 +256,29 @@ fn park_source(filesystem: &mut impl EntryFilesystem, source: &Path) -> Result<P
     park_at_temporary_name(filesystem, source, directory)
 }
 
-/// 第二阶段失败:已落到目标名的先挪到新的临时名,腾出目标名(互换、环形改名里它
-/// 可能正是别的条目的原名),再把所有临时名放回原名。
-fn roll_back_landed(
+/// 做完的步骤倒着走回去,要回的名字正好依次空出来。放回原名同样不覆盖:回不去的(原名在此期间被别处占用)留在
+/// 此刻的名字上并报告。
+fn roll_back(
     filesystem: &mut impl EntryFilesystem,
-    landed: &[BatchRenameStep],
-    pending: &[BatchRenameStep],
+    items: &[BatchRenameItem],
+    finished: Vec<FinishedStep>,
 ) -> Vec<UnrestoredEntry> {
     let mut unrestored = Vec::new();
-    let mut parked = pending
-        .iter()
-        .map(|step| (step.temporary.clone(), step.source.clone()))
-        .collect::<Vec<_>>();
-    for step in landed.iter().rev() {
-        match park_source(filesystem, &step.target) {
-            Ok(temporary) => parked.push((temporary, step.source.clone())),
-            Err(error) => unrestored.push(UnrestoredEntry {
-                original: step.source.clone(),
-                current: step.target.clone(),
-                error,
-            }),
+    let mut stuck = HashSet::new();
+    for FinishedStep { item, from, to } in finished.into_iter().rev() {
+        if stuck.contains(&item) {
+            continue;
+        }
+        if let Err(error) = move_without_replacing(filesystem, &to, &from) {
+            stuck.insert(item);
+            unrestored.push(UnrestoredEntry {
+                original: items[item].from.clone(),
+                error: no_replace_rename_error(error, &to, &from),
+                current: to,
+            });
         }
     }
-    unrestored.extend(restore_parked(filesystem, parked));
     unrestored
-}
-
-/// 放回原名同样不覆盖:原名在此期间被别处占用时,条目留在临时名上并报告。
-fn restore_parked(
-    filesystem: &mut impl EntryFilesystem,
-    parked: impl IntoIterator<Item = (PathBuf, PathBuf)>,
-) -> Vec<UnrestoredEntry> {
-    parked
-        .into_iter()
-        .filter_map(|(temporary, original)| {
-            let error = move_without_replacing(filesystem, &temporary, &original)
-                .err()
-                .map(|error| no_replace_rename_error(error, &temporary, &original))?;
-            Some(UnrestoredEntry {
-                original,
-                current: temporary,
-                error,
-            })
-        })
-        .collect()
 }
 
 fn invalid_batch_rename_input(path: &Path, message: &'static str) -> FileError {

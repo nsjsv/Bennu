@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::entry_moves::{EntryFilesystem, ObjectIdentity, TEMPORARY_NAME_PREFIX};
+use super::entry_moves::{EntryFilesystem, ObjectIdentity, TEMPORARY_NAME_MARK};
 use super::rename_noreplace::NoReplaceRenameError;
 
 /// 判定某一步改名（from → to）是否注入失败。
@@ -157,5 +157,5 @@ pub(super) fn fake_path(name: &str) -> PathBuf {
 
 pub(super) fn is_temporary_name(path: &Path) -> bool {
     path.file_name()
-        .is_some_and(|name| name.to_string_lossy().starts_with(TEMPORARY_NAME_PREFIX))
+        .is_some_and(|name| name.to_string_lossy().contains(TEMPORARY_NAME_MARK))
 }

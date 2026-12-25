@@ -149,6 +149,57 @@ fn unsupported_no_replace_swaps_names_without_replacing_anything() {
     assert_eq!(directory.object_at("b"), Some(1));
 }
 
+/// 挨个让位的(1→2、2→3……)按顺序直接改,只有真正绕圈的才过临时名,而且一次只有一项停在上面。
+#[test]
+fn only_a_loop_of_names_goes_through_one_temporary_name() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let names = (1..=50)
+        .map(|number| number.to_string())
+        .collect::<Vec<_>>();
+    let mut entries = names
+        .iter()
+        .zip(1..)
+        .map(|(name, object)| (name.as_str(), object))
+        .collect::<Vec<_>>();
+    entries.extend([("a", 100), ("b", 101), ("c", 102), ("d", 103)]);
+    let mut directory = FakeDirectory::new(&entries);
+    let parked = Rc::new(Cell::new((0, 0)));
+    let seen = Rc::clone(&parked);
+    directory.fail_when = Box::new(move |from, to| {
+        let (mut now, mut total) = seen.get();
+        if is_temporary_name(to) {
+            (now, total) = (now + 1, total + 1);
+        }
+        if is_temporary_name(from) {
+            now -= 1;
+        }
+        assert!(now <= 1);
+        seen.set((now, total));
+        false
+    });
+
+    let mut items = (1..=50)
+        .map(|number| fake_item(&number.to_string(), &(number + 1).to_string()))
+        .collect::<Vec<_>>();
+    items.extend([
+        fake_item("a", "b"),
+        fake_item("b", "a"),
+        fake_item("c", "d"),
+        fake_item("d", "c"),
+    ]);
+    run_batch_rename(&mut directory, items).unwrap();
+
+    assert_eq!(parked.get(), (0, 2));
+    for number in 1..=50 {
+        assert_eq!(directory.object_at(&(number + 1).to_string()), Some(number));
+    }
+    assert_eq!(directory.object_at("1"), None);
+    assert_eq!(directory.object_at("b"), Some(100));
+    assert_eq!(directory.object_at("c"), Some(103));
+}
+
 #[test]
 fn fully_rolled_back_failure_reports_only_the_original_cause() {
     let (mut directory, items) = two_item_directory();
@@ -156,38 +207,21 @@ fn fully_rolled_back_failure_reports_only_the_original_cause() {
 
     let error = run_batch_rename(&mut directory, items).unwrap_err();
 
-    assert_failed_rename(&error, is_temporary_name, is_y);
+    assert_failed_rename(&error, |from| from == fake_path("b"), is_y);
     assert_eq!(directory.names(), ["a", "b"]);
     assert_eq!(directory.object_at("a"), Some(1));
     assert_eq!(directory.object_at("b"), Some(2));
 }
 
 #[test]
-fn first_phase_rollback_failure_reports_item_left_at_temporary_name() {
-    let (mut directory, items) = two_item_directory();
-    directory.fail_when = Box::new(|from, to| from == fake_path("b") || to == fake_path("a"));
-
-    let error = run_batch_rename(&mut directory, items).unwrap_err();
-
-    let (cause, unrestored) = incomplete(&error);
-    assert_failed_rename(cause, |from| from == fake_path("b"), is_temporary_name);
-    assert_eq!(unrestored.len(), 1);
-    assert_eq!(unrestored[0].original, fake_path("a"));
-    assert!(is_temporary_name(&unrestored[0].current));
-    let left_at = unrestored[0].current.file_name().unwrap().to_str().unwrap();
-    assert_eq!(directory.object_at(left_at), Some(1));
-    assert_eq!(directory.object_at("b"), Some(2));
-}
-
-#[test]
-fn second_phase_park_failure_reports_item_left_at_target_name() {
+fn an_item_that_cannot_go_back_is_reported_at_its_new_name() {
     let (mut directory, items) = two_item_directory();
     directory.fail_when = Box::new(|from, to| to == fake_path("y") || from == fake_path("x"));
 
     let error = run_batch_rename(&mut directory, items).unwrap_err();
 
     let (cause, unrestored) = incomplete(&error);
-    assert_failed_rename(cause, is_temporary_name, is_y);
+    assert_failed_rename(cause, |from| from == fake_path("b"), is_y);
     assert_eq!(unrestored.len(), 1);
     assert_eq!(unrestored[0].original, fake_path("a"));
     assert_eq!(unrestored[0].current, fake_path("x"));
@@ -195,21 +229,26 @@ fn second_phase_park_failure_reports_item_left_at_target_name() {
     assert_eq!(directory.object_at("b"), Some(2));
 }
 
+/// 互换做到一半失败、又回不去:说清文件此刻在哪个隐藏的临时名上,名字里认得出是谁。
 #[test]
-fn second_phase_restore_failure_reports_item_left_at_hidden_temporary_name() {
-    let (mut directory, items) = two_item_directory();
-    directory.fail_when = Box::new(|_, to| to == fake_path("y") || to == fake_path("b"));
+fn a_failed_swap_reports_the_item_left_at_its_temporary_name() {
+    let mut directory = FakeDirectory::new(&[("a", 1), ("b", 2)]);
+    directory.fail_when = Box::new(|from, _| is_temporary_name(from));
 
-    let error = run_batch_rename(&mut directory, items).unwrap_err();
+    let error = run_batch_rename(
+        &mut directory,
+        vec![fake_item("a", "b"), fake_item("b", "a")],
+    )
+    .unwrap_err();
 
     let (cause, unrestored) = incomplete(&error);
-    assert_failed_rename(cause, is_temporary_name, is_y);
+    assert_failed_rename(cause, is_temporary_name, |to| to == fake_path("b"));
     assert_eq!(unrestored.len(), 1);
-    assert_eq!(unrestored[0].original, fake_path("b"));
-    assert!(is_temporary_name(&unrestored[0].current));
+    assert_eq!(unrestored[0].original, fake_path("a"));
     let left_at = unrestored[0].current.file_name().unwrap().to_str().unwrap();
-    assert_eq!(directory.object_at(left_at), Some(2));
-    assert_eq!(directory.object_at("a"), Some(1));
+    assert!(left_at.starts_with(".a.bennu-rename-"), "{left_at}");
+    assert_eq!(directory.object_at(left_at), Some(1));
+    assert_eq!(directory.object_at("b"), Some(2));
 
     let message = error.to_string();
     assert!(message.starts_with(&cause.to_string()));
@@ -253,20 +292,28 @@ fn directory_names(directory: &Path) -> Vec<String> {
 #[test]
 fn target_created_during_the_rename_is_not_replaced() {
     let directory = tempdir().unwrap();
-    let source = directory.path().join("a.txt");
-    let target = directory.path().join("x.txt");
-    fs::write(&source, b"source").unwrap();
+    let path = |name: &str| directory.path().join(name);
+    fs::write(path("a.txt"), b"first").unwrap();
+    fs::write(path("b.txt"), b"second").unwrap();
     let mut filesystem = IntruderAfterFirstRename {
-        intruder: target.clone(),
+        intruder: path("y.txt"),
         placed: false,
     };
 
-    let error = run_batch_rename(&mut filesystem, vec![item(&source, &target)]).unwrap_err();
+    let items = vec![
+        item(&path("a.txt"), &path("x.txt")),
+        item(&path("b.txt"), &path("y.txt")),
+    ];
+    let error = run_batch_rename(&mut filesystem, items).unwrap_err();
 
-    assert!(matches!(error, FileError::EntryNameTaken { path } if path == target));
-    assert_eq!(fs::read(&source).unwrap(), b"source");
-    assert_eq!(fs::read(&target).unwrap(), b"intruder");
-    assert_eq!(directory_names(directory.path()), ["a.txt", "x.txt"]);
+    assert!(matches!(error, FileError::EntryNameTaken { path: taken } if taken == path("y.txt")));
+    assert_eq!(fs::read(path("a.txt")).unwrap(), b"first");
+    assert_eq!(fs::read(path("b.txt")).unwrap(), b"second");
+    assert_eq!(fs::read(path("y.txt")).unwrap(), b"intruder");
+    assert_eq!(
+        directory_names(directory.path()),
+        ["a.txt", "b.txt", "y.txt"]
+    );
 }
 
 #[test]

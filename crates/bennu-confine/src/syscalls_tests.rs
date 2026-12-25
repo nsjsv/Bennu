@@ -35,9 +35,9 @@ fn run(program: &[libc::sock_filter], arch: u32, nr: u32, arguments: [u64; 6]) -
     }
 }
 
-fn decide(unix_sockets: bool, nr: i64, arguments: [u64; 6]) -> u32 {
+fn decide(local_sockets: LocalSockets, nr: i64, arguments: [u64; 6]) -> u32 {
     run(
-        &program(unix_sockets),
+        &program(local_sockets),
         AUDIT_ARCH_X86_64,
         nr as u32,
         arguments,
@@ -55,32 +55,60 @@ fn ordinary_calls_pass_and_listed_ones_are_refused() {
         libc::SYS_mmap,
         libc::SYS_kill,
     ] {
-        assert_eq!(decide(false, syscall, [0; 6]), ALLOW, "{syscall}");
+        assert_eq!(
+            decide(LocalSockets::Refused, syscall, [0; 6]),
+            ALLOW,
+            "{syscall}"
+        );
     }
     for syscall in REFUSED {
-        assert_eq!(decide(false, syscall, [0; 6]), REFUSE, "{syscall}");
+        assert_eq!(
+            decide(LocalSockets::Refused, syscall, [0; 6]),
+            REFUSE,
+            "{syscall}"
+        );
     }
 }
 
 #[test]
 fn sockets_are_refused_except_local_ones_when_asked_for() {
-    let socket = |unix_sockets, family: i32| {
-        decide(
-            unix_sockets,
-            libc::SYS_socket,
-            [family as u64, 1, 0, 0, 0, 0],
-        )
+    let socket = |local_sockets, family: i32| {
+        let stream = (libc::SOCK_STREAM | libc::SOCK_CLOEXEC) as u64;
+        let arguments = [family as u64, stream, 0, 0, 0, 0];
+        decide(local_sockets, libc::SYS_socket, arguments)
     };
-    assert_eq!(socket(false, libc::AF_UNIX), REFUSE);
-    assert_eq!(socket(false, libc::AF_INET), REFUSE);
-    assert_eq!(socket(true, libc::AF_UNIX), ALLOW);
-    for family in [
-        libc::AF_INET,
-        libc::AF_INET6,
-        libc::AF_NETLINK,
-        libc::AF_PACKET,
+    assert_eq!(socket(LocalSockets::Refused, libc::AF_UNIX), REFUSE);
+    assert_eq!(socket(LocalSockets::Listening, libc::AF_UNIX), ALLOW);
+    assert_eq!(socket(LocalSockets::Connecting, libc::AF_UNIX), ALLOW);
+    for local_sockets in [
+        LocalSockets::Refused,
+        LocalSockets::Listening,
+        LocalSockets::Connecting,
     ] {
-        assert_eq!(socket(true, family), REFUSE, "{family}");
+        for family in [
+            libc::AF_INET,
+            libc::AF_INET6,
+            libc::AF_NETLINK,
+            libc::AF_PACKET,
+        ] {
+            assert_eq!(socket(local_sockets, family), REFUSE, "{family}");
+        }
+    }
+}
+
+/// 只给监听的：连不出去，也建不了不用连就能发给别人的数据报 socket。
+#[test]
+fn a_listening_socket_reaches_nobody() {
+    let connect = |local_sockets| decide(local_sockets, libc::SYS_connect, [3, 0, 0, 0, 0, 0]);
+    assert_eq!(connect(LocalSockets::Listening), REFUSE);
+    assert_eq!(connect(LocalSockets::Connecting), ALLOW);
+    for kind in [libc::SOCK_DGRAM, libc::SOCK_RAW] {
+        let kind = (kind | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC) as u64;
+        let arguments = [libc::AF_UNIX as u64, kind, 0, 0, 0, 0];
+        assert_eq!(
+            decide(LocalSockets::Listening, libc::SYS_socket, arguments),
+            REFUSE
+        );
     }
 }
 
@@ -92,12 +120,16 @@ fn threads_start_but_namespaces_do_not() {
         | libc::CLONE_SIGHAND
         | libc::CLONE_THREAD) as u64;
     assert_eq!(
-        decide(false, libc::SYS_clone, [threads, 0, 0, 0, 0, 0]),
+        decide(
+            LocalSockets::Refused,
+            libc::SYS_clone,
+            [threads, 0, 0, 0, 0, 0]
+        ),
         ALLOW
     );
     assert_eq!(
         decide(
-            false,
+            LocalSockets::Refused,
             libc::SYS_clone,
             [libc::SIGCHLD as u64, 0, 0, 0, 0, 0]
         ),
@@ -106,7 +138,7 @@ fn threads_start_but_namespaces_do_not() {
     for flag in [libc::CLONE_NEWUSER, libc::CLONE_NEWNET, libc::CLONE_NEWNS] {
         assert_eq!(
             decide(
-                false,
+                LocalSockets::Refused,
                 libc::SYS_clone,
                 [flag as u64 | libc::SIGCHLD as u64, 0, 0, 0, 0, 0]
             ),
@@ -118,15 +150,27 @@ fn threads_start_but_namespaces_do_not() {
 #[test]
 fn terminal_injection_is_refused_and_other_ioctls_pass() {
     assert_eq!(
-        decide(false, libc::SYS_ioctl, [1, 0x5412, 0, 0, 0, 0]),
+        decide(
+            LocalSockets::Refused,
+            libc::SYS_ioctl,
+            [1, 0x5412, 0, 0, 0, 0]
+        ),
         REFUSE
     );
     assert_eq!(
-        decide(false, libc::SYS_ioctl, [1, 0x541C, 0, 0, 0, 0]),
+        decide(
+            LocalSockets::Refused,
+            libc::SYS_ioctl,
+            [1, 0x541C, 0, 0, 0, 0]
+        ),
         REFUSE
     );
     assert_eq!(
-        decide(false, libc::SYS_ioctl, [1, libc::FIONREAD, 0, 0, 0, 0]),
+        decide(
+            LocalSockets::Refused,
+            libc::SYS_ioctl,
+            [1, libc::FIONREAD, 0, 0, 0, 0]
+        ),
         ALLOW
     );
 }
@@ -137,7 +181,7 @@ fn other_entry_points_are_refused() {
     const AUDIT_ARCH_I386: u32 = 0x4000_0003;
     assert_eq!(
         run(
-            &program(false),
+            &program(LocalSockets::Refused),
             AUDIT_ARCH_I386,
             102, /* socketcall */
             [0; 6]
@@ -147,7 +191,7 @@ fn other_entry_points_are_refused() {
     let x32_socket = X32_SYSCALL_BIT | libc::SYS_socket as u32;
     assert_eq!(
         run(
-            &program(false),
+            &program(LocalSockets::Refused),
             AUDIT_ARCH_X86_64,
             x32_socket,
             [libc::AF_INET as u64, 0, 0, 0, 0, 0]

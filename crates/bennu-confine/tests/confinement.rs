@@ -99,6 +99,11 @@ fn unix_sockets_are_refused_unless_asked_for() {
     let path = directory.path().join("bus");
     let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     assert_denied(&confined(&[], &["unix", path.to_str().unwrap()]));
+    // 用显卡的能开监听的（CUDA 要），还是连不上别人。
+    let write = ["--gpu", "--write", directory.path().to_str().unwrap()];
+    let listening = directory.path().join("listening");
+    assert_allowed(&confined(&write, &["pipe", listening.to_str().unwrap()]));
+    assert_denied(&confined(&write, &["unix", path.to_str().unwrap()]));
 }
 
 #[test]

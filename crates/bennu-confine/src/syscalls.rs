@@ -1,6 +1,6 @@
 //! seccomp：工具的系统调用五花八门，这里不用允许表，只把越界要用的那些变成 `ENOSYS`（不杀：工具碰到
 //! 失败分支照常报错退出；`clone3` 必须是 `ENOSYS`，glibc 才退回能看到标志的 `clone`，其余统一用它）。
-//! 拒的是：建 socket（只给要的工具留本机 unix socket）、调试和读写别的进程的内存、io_uring（能不经
+//! 拒的是：建 socket（只给要的工具留本机 unix socket，见 `LocalSockets`）、调试和读写别的进程的内存、io_uring（能不经
 //! `socket` 建连接）、命名空间（扩大内核攻击面）、密钥环、bpf、性能计数器、userfaultfd、挂载、往终端塞字符。
 //!
 //! 手写一个过滤器而不用 seccompiler：拒绝表要连「不是 x86_64 的调用入口（`int 0x80`）」和 x32 调用号一起拒，
@@ -88,8 +88,30 @@ enum Instruction {
     Label(Target),
 }
 
+/// 工具能拿本机 unix socket 做什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalSockets {
+    Refused,
+    /// 能建、能等人来连，不能去连别人，也不能往别人那里发数据报（会话里的 D-Bus、ssh-agent 都在运行目录里）：
+    /// CUDA 初始化时要开一个监听的，不让建它就整个起不来，N 卡解码、编码都悄悄退回 CPU。
+    Listening,
+    Connecting,
+}
+
+impl LocalSockets {
+    fn needed_by(invocation: &Invocation) -> Self {
+        if invocation.unix_sockets {
+            Self::Connecting
+        } else if invocation.gpu {
+            Self::Listening
+        } else {
+            Self::Refused
+        }
+    }
+}
+
 pub(crate) fn restrict(invocation: &Invocation) -> std::io::Result<()> {
-    let mut program = program(invocation.unix_sockets);
+    let mut program = program(LocalSockets::needed_by(invocation));
     let filter = libc::sock_fprog {
         len: program.len() as u16,
         filter: program.as_mut_ptr(),
@@ -106,7 +128,7 @@ pub(crate) fn restrict(invocation: &Invocation) -> std::io::Result<()> {
     Ok(())
 }
 
-fn program(unix_sockets: bool) -> Vec<libc::sock_filter> {
+fn program(local_sockets: LocalSockets) -> Vec<libc::sock_filter> {
     use Instruction::*;
     use Target::*;
     let equal = |value: u32, yes: Target, no: Target| Jump {
@@ -127,6 +149,9 @@ fn program(unix_sockets: bool) -> Vec<libc::sock_filter> {
         },
     ];
     code.extend(REFUSED.map(|syscall| equal(syscall as u32, Refuse, Next)));
+    if local_sockets == LocalSockets::Listening {
+        code.push(equal(libc::SYS_connect as u32, Refuse, Next));
+    }
     code.extend([
         equal(libc::SYS_socket as u32, Sockets, Next),
         equal(libc::SYS_clone as u32, Clone, Next),
@@ -134,13 +159,24 @@ fn program(unix_sockets: bool) -> Vec<libc::sock_filter> {
         Return(libc::SECCOMP_RET_ALLOW),
         Label(Sockets),
     ]);
-    if unix_sockets {
-        code.extend([
+    match local_sockets {
+        LocalSockets::Refused => code.push(Return(REFUSE)),
+        LocalSockets::Listening => code.extend([
+            Load(argument(0)),
+            equal(libc::AF_UNIX as u32, Next, Refuse),
+            // 数据报和原始的（2、3）都带这一位，流式的（1、5）不带。
+            Load(argument(1)),
+            Jump {
+                operation: libc::BPF_JSET,
+                value: libc::SOCK_DGRAM as u32,
+                yes: Refuse,
+                no: Allow,
+            },
+        ]),
+        LocalSockets::Connecting => code.extend([
             Load(argument(0)),
             equal(libc::AF_UNIX as u32, Allow, Refuse),
-        ]);
-    } else {
-        code.push(Return(REFUSE));
+        ]),
     }
     code.extend([
         Label(Clone),

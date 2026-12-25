@@ -55,5 +55,8 @@ background services count towards its memory. CPU time is read from two cgroups 
 per-process times: one holds everything the program starts, the other the D-Bus buses and every service
 they start (`lib/proctree.py`). Per-process times lose processes that exit while being measured.
 
+`garbled-names.py` makes a folder of long names in every script, with control characters and invalid UTF-8,
+to scroll by hand: each new row is full of characters no earlier row had.
+
 Input goes through `lib/input.py`, a virtual keyboard and pointer that stay connected for the whole session
 (like a real keyboard and mouse) and only reach the compositor inside the container.

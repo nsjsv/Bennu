@@ -49,7 +49,8 @@ fn each_span_is_painted_in_its_own_color_where_it_sits() {
         WIDTH as i32,
         &colors,
     );
-    let split = line.x_at(4).round() as i32;
+    let (split, _) = line.span_edges(1).expect("有字");
+    let split = split.round() as i32;
     assert_eq!(tints(&canvas, 0, split - 1), (true, false), "前一段红");
     assert_eq!(
         tints(&canvas, split + 1, WIDTH as i32),
@@ -274,4 +275,28 @@ fn a_tab_is_four_spaces_wide() {
     let mut width = |words: &str| text.line(words, 14.0, FontWeight::Regular).width();
     let (tab, spaces) = (width("\ta"), width("    a"));
     assert!((tab - spaces).abs() < 0.5, "{tab} 和 {spaces}");
+}
+
+/// 名字里的换行、控制字符画成看得见的符号，后面的字还在这一行里，不会掉到看不见的下一行。
+#[test]
+fn a_line_break_in_a_name_stays_on_the_line() {
+    let mut text = TextSystem::new();
+    let broken = text.line("a\nb\u{1b}c\r", 20.0, FontWeight::Regular);
+    let drawn = text.line("a␊b␛c␍", 20.0, FontWeight::Regular);
+    assert_eq!(broken.width(), drawn.width());
+    assert!(broken.width() > text.line("abc", 20.0, FontWeight::Regular).width());
+}
+
+/// 分段字符前后方向不一样（英文、希伯来文）也排得下来：文件名、文章里都可以有，上游在这里断言失败，程序就没了。
+#[test]
+fn a_separator_between_two_directions_is_laid_out() {
+    let mut text = TextSystem::new();
+    for separator in [
+        '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2029}', '\r', '\n',
+    ] {
+        let mixed = format!("abc{separator}שלום{separator}def");
+        assert!(text.line(&mixed, 20.0, FontWeight::Regular).width() > 0.0);
+        let paragraph = text.paragraph(&mixed, 20.0, FontWeight::Regular, Some(80.0));
+        assert!(paragraph.caret(mixed.len()).x > 0.0);
+    }
 }

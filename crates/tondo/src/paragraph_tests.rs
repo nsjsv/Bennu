@@ -38,10 +38,12 @@ fn a_name_too_long_for_its_lines_keeps_its_beginning_and_its_ending() {
         "a line\nand another\n\nand many more of them in one name that goes on.md",
         "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦.jpg",
     ];
-    for name in names {
+    for named in names {
+        // 名字里的换行画成符号，不另起一行。
+        let name = &*named.replace('\n', "␊");
         for width in [60.0, 92.0, 104.0, 173.5] {
             let whole = text.paragraph(name, 13.5, FontWeight::Regular, Some(width));
-            let shown = text.clamped_paragraph(name, 13.5, FontWeight::Regular, width, lines);
+            let shown = text.clamped_paragraph(named, 13.5, FontWeight::Regular, width, lines);
             let rows = |height: f32| (height / whole.line_height()).round() as usize;
             if rows(whole.height()) <= 3 {
                 assert_eq!(shown.text(), name);

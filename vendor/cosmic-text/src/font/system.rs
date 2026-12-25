@@ -1,84 +1,24 @@
 use crate::{Attrs, Font, FontMatchAttrs, HashMap, ShapeBuffer};
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 use fontdb::Query;
-use skrifa::raw::{ReadError, TableProvider as _};
 
 // re-export fontdb and harfrust
 pub use fontdb;
 pub use harfrust;
 
-use super::fallback::{Fallback, Fallbacks, MonospaceFallbackInfo, PlatformFallback};
+use super::char_coverage::CharCoverage;
+use super::fallback::{Fallback, PlatformFallback};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FontMatchKey {
     pub(crate) font_weight_diff: u16,
     pub(crate) font_weight: u16,
     pub(crate) id: fontdb::ID,
-}
-
-struct FontCachedCodepointSupportInfo {
-    supported: Vec<u32>,
-    not_supported: Vec<u32>,
-}
-
-impl FontCachedCodepointSupportInfo {
-    const SUPPORTED_MAX_SZ: usize = 512;
-    const NOT_SUPPORTED_MAX_SZ: usize = 1024;
-
-    fn new() -> Self {
-        Self {
-            supported: Vec::with_capacity(Self::SUPPORTED_MAX_SZ),
-            not_supported: Vec::with_capacity(Self::NOT_SUPPORTED_MAX_SZ),
-        }
-    }
-
-    #[inline(always)]
-    fn unknown_has_codepoint(
-        &mut self,
-        font_codepoints: &[u32],
-        codepoint: u32,
-        supported_insert_pos: usize,
-        not_supported_insert_pos: usize,
-    ) -> bool {
-        let ret = font_codepoints.contains(&codepoint);
-        if ret {
-            // don't bother inserting if we are going to truncate the entry away
-            if supported_insert_pos != Self::SUPPORTED_MAX_SZ {
-                self.supported.insert(supported_insert_pos, codepoint);
-                self.supported.truncate(Self::SUPPORTED_MAX_SZ);
-            }
-        } else {
-            // don't bother inserting if we are going to truncate the entry away
-            if not_supported_insert_pos != Self::NOT_SUPPORTED_MAX_SZ {
-                self.not_supported
-                    .insert(not_supported_insert_pos, codepoint);
-                self.not_supported.truncate(Self::NOT_SUPPORTED_MAX_SZ);
-            }
-        }
-        ret
-    }
-
-    #[inline(always)]
-    fn has_codepoint(&mut self, font_codepoints: &[u32], codepoint: u32) -> bool {
-        match self.supported.binary_search(&codepoint) {
-            Ok(_) => true,
-            Err(supported_insert_pos) => match self.not_supported.binary_search(&codepoint) {
-                Ok(_) => false,
-                Err(not_supported_insert_pos) => self.unknown_has_codepoint(
-                    font_codepoints,
-                    codepoint,
-                    supported_insert_pos,
-                    not_supported_insert_pos,
-                ),
-            },
-        }
-    }
 }
 
 /// Access to the system fonts.
@@ -95,26 +35,17 @@ pub struct FontSystem {
     /// Sorted unique ID's of all Monospace fonts in DB
     monospace_font_ids: Vec<fontdb::ID>,
 
-    /// Sorted unique ID's of all Monospace fonts in DB per script.
-    /// A font may support multiple scripts of course, so the same ID
-    /// may appear in multiple map value vecs.
-    per_script_monospace_font_ids: HashMap<[u8; 4], Vec<fontdb::ID>>,
-
-    /// Cache for font codepoint support info
-    font_codepoint_support_info_cache: HashMap<fontdb::ID, FontCachedCodepointSupportInfo>,
-
     /// Cache for font matches.
     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
-    /// Bennu 补丁：前面几步回退都没有、挨个字体找到的字在哪款字体里；哪款都没有的是 `None`（见
-    /// `FontFallbackIter` 的最后一步）。
-    pub(crate) rare_char_faces: HashMap<char, Option<fontdb::ID>>,
+    /// Bennu 补丁：各种属性下每个家族有哪些字体（见 `faces_of_family`）。
+    pub(crate) family_faces: HashMap<FontMatchAttrs, HashMap<String, Arc<[fontdb::ID]>>>,
+
+    /// Bennu 补丁：哪个字在哪款字体里，头一次要在所有字体里找时才读。
+    pub(crate) char_coverage: Option<Arc<CharCoverage>>,
 
     /// Scratch buffer for shaping and laying out.
     pub(crate) shape_buffer: ShapeBuffer,
-
-    /// Buffer for use in `FontFallbackIter`.
-    pub(crate) monospace_fallbacks_buffer: BTreeSet<MonospaceFallbackInfo>,
 
     /// Cache for shaped runs
     #[cfg(feature = "shape-run-cache")]
@@ -122,9 +53,6 @@ pub struct FontSystem {
 
     /// List of fallbacks
     pub(crate) dyn_fallback: Box<dyn Fallback>,
-
-    /// List of fallbacks
-    pub(crate) fallbacks: Fallbacks,
 }
 
 impl fmt::Debug for FontSystem {
@@ -181,36 +109,6 @@ impl FontSystem {
             .collect::<Vec<_>>();
         monospace_font_ids.sort();
 
-        let mut per_script_monospace_font_ids: HashMap<[u8; 4], BTreeSet<fontdb::ID>> =
-            HashMap::default();
-
-        if cfg!(feature = "monospace_fallback") {
-            for &id in &monospace_font_ids {
-                db.with_face_data(id, |font_data, face_index| {
-                    let face = skrifa::FontRef::from_index(font_data, face_index)?;
-                    for script in face
-                        .gpos()?
-                        .script_list()?
-                        .script_records()
-                        .iter()
-                        .chain(face.gsub()?.script_list()?.script_records().iter())
-                    {
-                        per_script_monospace_font_ids
-                            .entry(script.script_tag().into_bytes())
-                            .or_default()
-                            .insert(id);
-                    }
-                    Ok::<_, ReadError>(())
-                });
-            }
-        }
-
-        let per_script_monospace_font_ids = per_script_monospace_font_ids
-            .into_iter()
-            .map(|(k, v)| (k, Vec::from_iter(v)))
-            .collect();
-
-        let fallbacks = Fallbacks::new(&impl_fallback, &[], &locale);
         let mut shape_buffer = ShapeBuffer::default();
         shape_buffer.language = locale.parse().ok();
 
@@ -218,17 +116,14 @@ impl FontSystem {
             locale,
             db,
             monospace_font_ids,
-            per_script_monospace_font_ids,
             font_cache: HashMap::default(),
             font_matches_cache: HashMap::default(),
-            font_codepoint_support_info_cache: HashMap::default(),
-            rare_char_faces: HashMap::default(),
-            monospace_fallbacks_buffer: BTreeSet::default(),
+            family_faces: HashMap::default(),
+            char_coverage: None,
             #[cfg(feature = "shape-run-cache")]
             shape_run_cache: crate::ShapeRunCache::default(),
             shape_buffer,
             dyn_fallback: Box::new(impl_fallback),
-            fallbacks,
         }
     }
 
@@ -250,6 +145,8 @@ impl FontSystem {
     /// Get a mutable reference to the database.
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();
+        self.family_faces.clear();
+        self.char_coverage = None;
         &mut self.db
     }
 
@@ -280,23 +177,33 @@ impl FontSystem {
             .clone()
     }
 
-    /// Bennu 补丁：`chars` 里哪些在这款字体的字符表里。只读字符表那一小块，不加载字体（`get_font` 要建排字
-    /// 用的整套数据，一直留着）。
-    pub(crate) fn chars_in_face(&self, id: fontdb::ID, chars: &[char]) -> Vec<char> {
+    /// Bennu 补丁：见 [`CharCoverage`]。
+    pub(crate) fn read_char_coverage(&mut self) -> Arc<CharCoverage> {
+        let db = &self.db;
+        Arc::clone(
+            self.char_coverage
+                .get_or_insert_with(|| Arc::new(CharCoverage::read(db))),
+        )
+    }
+
+    /// Bennu 补丁：在这款字体的字符表里查。文件映射着留下：查的是回退名单里那几款，反复要查，每次重新打开要十几微秒。
+    pub(crate) fn with_charmap<T>(
+        &mut self,
+        id: fontdb::ID,
+        look_up: impl FnOnce(&skrifa::charmap::Charmap<'_>) -> T,
+    ) -> Option<T> {
         use skrifa::MetadataProvider as _;
+        if matches!(self.db.face(id)?.source, fontdb::Source::File(_)) {
+            unsafe {
+                self.db.make_shared_face_data(id);
+            }
+        }
         self.db
-            .with_face_data(id, |font_data, face_index| {
-                let Ok(face) = skrifa::FontRef::from_index(font_data, face_index) else {
-                    return Vec::new();
-                };
-                let charmap = face.charmap();
-                chars
-                    .iter()
-                    .copied()
-                    .filter(|c| charmap.map(*c).is_some())
-                    .collect()
+            .with_face_data(id, |data, index| {
+                let face = skrifa::FontRef::from_index(data, index).ok()?;
+                Some(look_up(&face.charmap()))
             })
-            .unwrap_or_default()
+            .flatten()
     }
 
     /// Bennu 补丁：加载过多少款字体（测试看回退没有把用不上的字体加载进来）。
@@ -307,38 +214,6 @@ impl FontSystem {
 
     pub fn is_monospace(&self, id: fontdb::ID) -> bool {
         self.monospace_font_ids.binary_search(&id).is_ok()
-    }
-
-    pub fn get_monospace_ids_for_scripts(
-        &self,
-        scripts: impl Iterator<Item = [u8; 4]>,
-    ) -> Vec<fontdb::ID> {
-        let mut ret = scripts
-            .filter_map(|script| self.per_script_monospace_font_ids.get(&script))
-            .flat_map(|ids| ids.iter().copied())
-            .collect::<Vec<_>>();
-        ret.sort();
-        ret.dedup();
-        ret
-    }
-
-    #[inline(always)]
-    pub fn get_font_supported_codepoints_in_word(
-        &mut self,
-        id: fontdb::ID,
-        weight: fontdb::Weight,
-        word: &str,
-    ) -> Option<usize> {
-        self.get_font(id, weight).map(|font| {
-            let code_points = font.unicode_codepoints();
-            let cache = self
-                .font_codepoint_support_info_cache
-                .entry(id)
-                .or_insert_with(FontCachedCodepointSupportInfo::new);
-            word.chars()
-                .filter(|ch| cache.has_codepoint(code_points, u32::from(*ch)))
-                .count()
-        })
     }
 
     pub fn get_font_matches(&mut self, attrs: &Attrs<'_>) -> Arc<Vec<FontMatchKey>> {

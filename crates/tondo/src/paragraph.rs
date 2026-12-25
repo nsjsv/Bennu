@@ -4,12 +4,16 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
-use cosmic_text::{Attrs, Buffer, CacheKeyFlags, Cursor, LayoutGlyph, LayoutRun, Metrics, Wrap};
+use cosmic_text::{
+    Attrs, AttrsList, Buffer, BufferLine, CacheKeyFlags, Cursor, LayoutGlyph, LayoutRun,
+    LineEnding, Metrics, Wrap,
+};
 use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthChar;
 
 use crate::text::{
-    draw_runs, line_height, record_glyph, shaping_for, FontStyle, FontWeight, LineBox, TextSystem,
-    TAB_WIDTH,
+    draw_runs, line_height, record_glyph, shaping_for, visible_controls, FontStyle, FontWeight,
+    LineBox, TextSystem, TAB_WIDTH,
 };
 use crate::{Color, Painter, Rect};
 
@@ -104,13 +108,13 @@ impl TextSystem {
                 (end, TextSystem::attrs(*style).metadata(index))
             })
             .collect();
-        let mut buffer = self.shape(&text, &pieces, metrics, width);
+        let mut buffer = self.shape(&text, &starts, &pieces, metrics, width);
         // 汉字、假名这些没有斜体字形，回退时排版库只找同样是斜体的字体，找不到就成了方框：这几个字改用正体的
         // 字形、画的时候斜过来，和常见桌面的做法一样。
         let missing = missing_in_italic(&buffer, &starts, spans);
         if !missing.is_empty() {
             pieces = slanted_upright(&pieces, &missing, spans);
-            buffer = self.shape(&text, &pieces, metrics, width);
+            buffer = self.shape(&text, &starts, &pieces, metrics, width);
         }
         let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
         for run in buffer.layout_runs() {
@@ -128,7 +132,9 @@ impl TextSystem {
     }
 
     /// 按 `width` 折行、最多 `lines` 行的一段字（图标下面的文件名）。排不下时前几行不动，最后一行去掉中间换成省略号：
-    /// 开头前几行已经看得到，留下的多半给结尾（扩展名）。排不下的多排两次，和字多长无关。
+    /// 开头前几行已经看得到，留下的多半给结尾（扩展名）。名字里的换行画成符号，不另起一行（[`visible_controls`]）。
+    ///
+    /// 只排露得出来的那几行：名字可以有两百多个字，一屏上百个都整条排要几十毫秒。
     pub fn clamped_paragraph(
         &mut self,
         text: &str,
@@ -137,29 +143,26 @@ impl TextSystem {
         width: f32,
         lines: NonZeroUsize,
     ) -> Paragraph {
-        let whole = self.paragraph(text, size, weight, Some(width));
-        let ends: Vec<usize> = whole
-            .buffer
-            .layout_runs()
-            .map(|run| {
-                let in_line = run.glyphs.iter().map(|glyph| glyph.end).max();
-                whole.starts[run.line_i] + in_line.unwrap_or(0)
-            })
-            .collect();
-        if ends.len() <= lines.get() {
-            return whole;
-        }
+        let text = &*visible_controls(text);
+        // 再窄一行也排一个字。
+        let row = (width / size).max(1.0);
+        let mut ems = row * (lines.get() as f32 + 0.5);
+        let (start, ends) = loop {
+            let part = roughly_first(text, ems);
+            let laid = self.paragraph(part, size, weight, Some(width));
+            let ends = laid.row_ends();
+            let whole = part.len() == text.len();
+            if whole && ends.len() <= lines.get() {
+                return laid;
+            }
+            // 超出去了，前几行断在哪就定了：后面还有多少字都一样。
+            if whole || ends.len() > lines.get() {
+                break (laid, ends);
+            }
+            ems *= 1.5;
+        };
         let kept = &ends[..lines.get() - 1];
         let last = kept.last().copied().unwrap_or(0);
-        // 最后一行起的字重新排成一行来量：折行的地方空格没有宽度，接起来就有了。名字里可以有换行，这里也只能是一行。
-        let rest = text[last..].replace('\n', " ");
-        let line = self.paragraph(&rest, size, weight, None);
-        // 每个字从哪个字节到哪个字节、多宽，按字节的先后（从右往左写的字排出来是反的）。
-        let mut glyphs: Vec<(Range<usize>, f32)> = line
-            .placed()
-            .map(|(_, glyph, _)| (glyph.start..glyph.end, glyph.w))
-            .collect();
-        glyphs.sort_by_key(|(bytes, _)| bytes.start);
         let room = (width - self.ellipsis(size, weight).width()).max(0.0);
         let share = room / (lines.get() + 1) as f32;
         let mut used = 0.0;
@@ -170,60 +173,126 @@ impl TextSystem {
             }
             fits
         };
-        let head = glyphs
-            .iter()
+        let head = start
+            .glyphs_by_byte()
+            .into_iter()
+            .skip_while(|(bytes, _)| bytes.start < last)
             .take_while(|(_, glyph_width)| fits(*glyph_width, share))
             .last()
-            .map_or(0, |(bytes, _)| bytes.end);
-        let tail = glyphs
-            .iter()
-            .rev()
-            .take_while(|(_, glyph_width)| fits(*glyph_width, room))
-            .last()
-            .map_or(rest.len(), |(bytes, _)| bytes.start.max(head));
+            .map_or(last, |(bytes, _)| bytes.end);
+        let rest = &text[head..];
+        let mut ems = row * 1.25;
+        let tail = loop {
+            let part = roughly_last(rest, ems);
+            // 排成一行来量：折行的地方空格没有宽度。
+            let glyphs = self.paragraph(part, size, weight, None).glyphs_by_byte();
+            let mut used = used;
+            let fitting = glyphs
+                .iter()
+                .rev()
+                .take_while(|(_, glyph_width)| {
+                    used += glyph_width;
+                    used <= room
+                })
+                .count();
+            if fitting < glyphs.len() || part.len() == rest.len() {
+                let from = glyphs.len() - fitting;
+                break glyphs
+                    .get(from)
+                    .map_or("", |(bytes, _)| &part[bytes.start..]);
+            }
+            ems *= 1.5;
+        };
         // 每行各自断开、不再折行：重排时一定还是这几行。
-        let mut shown = String::with_capacity(text.len());
-        let mut start = 0;
+        let mut shown = String::with_capacity(head + tail.len() + 2 * lines.get());
+        let mut from = 0;
         for end in kept {
-            shown.push_str(text[start..*end].trim());
+            shown.push_str(text[from..*end].trim());
             shown.push('\n');
-            start = *end;
+            from = *end;
         }
-        shown.push_str(rest[..head].trim_start());
+        shown.push_str(text[last..head].trim_start());
         shown.push('…');
-        shown.push_str(&rest[tail..]);
+        shown.push_str(tail);
         self.paragraph(&shown, size, weight, None)
     }
 
+    /// 每一行自己断好交给排版库：它除了 `\n` 还在 `\r`、U+001C、U+0085、U+2029 这些地方断行，和 `starts` 对不上，
+    /// 光标、选区就落到别的字上，甚至越界。
     fn shape(
         &mut self,
         text: &str,
+        starts: &[usize],
         pieces: &[Piece],
         metrics: Metrics,
         width: Option<f32>,
     ) -> Buffer {
+        let shaping = shaping_for(text);
+        let line = |(row, start): (usize, &usize)| {
+            let line = match starts.get(row + 1) {
+                // `\r\n` 换行的，`\r` 不算这一行的字。
+                Some(next) => {
+                    let line = &text[*start..next - 1];
+                    line.strip_suffix('\r').unwrap_or(line)
+                }
+                None => &text[*start..],
+            };
+            let attrs = match pieces {
+                [(_, attrs)] => AttrsList::new(attrs),
+                _ => attrs_within(pieces, *start..*start + line.len()),
+            };
+            BufferLine::new(line, LineEnding::Lf, attrs, shaping)
+        };
         let fonts = self.fonts();
         let mut buffer = Buffer::new(fonts, metrics);
         buffer.set_tab_width(fonts, TAB_WIDTH);
         buffer.set_wrap(fonts, Wrap::WordOrGlyph);
         buffer.set_size(fonts, width.map(|width| width.max(1.0)), None);
-        match pieces {
-            // 只有一截（输入框、一般的说明）的不建分截的表：打字时每次都排。
-            [(_, attrs)] => buffer.set_text(fonts, text, attrs, shaping_for(text), None),
-            _ => {
-                let mut start = 0;
-                let spans = pieces.iter().map(|(end, attrs)| {
-                    let part = &text[start..*end];
-                    start = *end;
-                    (part, attrs.clone())
-                });
-                let defaults = TextSystem::attrs(FontStyle::default());
-                buffer.set_rich_text(fonts, spans, &defaults, shaping_for(text), None);
-            }
-        }
+        buffer.lines = starts.iter().enumerate().map(line).collect();
         buffer.shape_until_scroll(fonts, false);
         buffer
     }
+}
+
+/// 一个字大概几个字号宽：汉字、表情一个，字母半个，叠在别的字上的不占。
+fn roughly_wide(c: char) -> f32 {
+    c.width().unwrap_or(0) as f32 / 2.0
+}
+
+/// `text` 开头大概 `ems` 个字号宽的一截。只是估的，排出来不够宽要再多拿。
+fn roughly_first(text: &str, ems: f32) -> &str {
+    let mut wide = 0.0;
+    let end = text.char_indices().find(|(_, c)| {
+        wide += roughly_wide(*c);
+        wide > ems
+    });
+    &text[..end.map_or(text.len(), |(at, _)| at)]
+}
+
+/// 同 [`roughly_first`]，`text` 末尾的一截。
+fn roughly_last(text: &str, ems: f32) -> &str {
+    let mut wide = 0.0;
+    let before = text.char_indices().rev().find(|(_, c)| {
+        wide += roughly_wide(*c);
+        wide > ems
+    });
+    &text[before.map_or(0, |(at, c)| at + c.len_utf8())..]
+}
+
+/// `pieces` 落在 `line` 这一行里的那几截，位置从行首算。
+fn attrs_within(pieces: &[Piece], line: Range<usize>) -> AttrsList {
+    let mut attrs = AttrsList::new(&TextSystem::attrs(FontStyle::default()));
+    let first = pieces.partition_point(|(end, _)| *end <= line.start);
+    let mut start = line.start;
+    for (end, piece) in &pieces[first..] {
+        if start >= line.end {
+            break;
+        }
+        let end = *end.min(&line.end);
+        attrs.add_span(start - line.start..end - line.start, piece);
+        start = end;
+    }
+    attrs
 }
 
 /// 排一段字时的一截：到整段字的第几个字节、用什么字体（截的下标记在 metadata 里，画的时候按它取颜色）。
@@ -395,6 +464,30 @@ impl Paragraph {
             .map(|(byte, glyph, line)| (byte, glyph.clone(), line))
             .collect();
         Glyphs { glyphs }
+    }
+
+    /// 排出来的每一行到哪个字节。有的行一个字形都没有（全是看不见的字），停在上一行停的地方。
+    fn row_ends(&self) -> Vec<usize> {
+        let mut end = 0;
+        self.buffer
+            .layout_runs()
+            .map(|run| {
+                let start = self.starts[run.line_i];
+                let in_row = run.glyphs.iter().map(|glyph| start + glyph.end);
+                end = in_row.fold(end, usize::max);
+                end
+            })
+            .collect()
+    }
+
+    /// 每个字形从哪个字节到哪个字节、多宽，按字节的先后（从右往左写的字排出来是反的）。
+    fn glyphs_by_byte(&self) -> Vec<(Range<usize>, f32)> {
+        let mut glyphs: Vec<(Range<usize>, f32)> = self
+            .placed()
+            .map(|(start, glyph, _)| (start..start + glyph.end - glyph.start, glyph.w))
+            .collect();
+        glyphs.sort_by_key(|(bytes, _)| bytes.start);
+        glyphs
     }
 
     /// 每个字占的地方，按排出来的先后（从右往左排的字不按字节的先后）。

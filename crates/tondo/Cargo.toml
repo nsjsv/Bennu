@@ -26,3 +26,5 @@ tracing.workspace = true
 unicode-segmentation = "1.13"
 # 与排版库用的同一个版本：字体回退按它的文字系统类型划分。
 unicode-script = "0.5"
+# 很长的名字先估一截够宽的来排；终端已经用着，二进制不增加。
+unicode-width = "0.2"

@@ -258,6 +258,41 @@ fn the_last_fallback_loads_only_faces_with_the_missing_char() {
     );
 }
 
+/// 等宽的字也一样：等宽字体自己有的不看别的，没有的只加载有它的那款，不把装着的等宽字体都加载进来。
+#[test]
+fn a_monospace_line_loads_only_the_faces_it_draws_with() {
+    use cosmic_text::{
+        fontdb, Attrs, Buffer, Family, FontSystem, Metrics, PlatformFallback, Shaping,
+    };
+
+    const LATIN: &[u8] = include_bytes!("../../tondo/test-data/fonts/FiraSans-Regular.ttf");
+    const ICONS: &[u8] = include_bytes!("../../tondo/test-data/fonts/Iced-Icons.ttf");
+    let mut db = fontdb::Database::new();
+    db.load_font_data(LATIN.to_vec());
+    let latin = db.faces().next().expect("刚加载的").clone();
+    for number in 0..20 {
+        let family = format!("Mono {number}");
+        db.push_face_info(fontdb::FaceInfo {
+            families: vec![(family, fontdb::Language::English_UnitedStates)],
+            monospaced: true,
+            ..latin.clone()
+        });
+    }
+    db.load_font_data(ICONS.to_vec());
+    db.set_monospace_family("Mono 7");
+    let mut fonts =
+        FontSystem::new_with_locale_and_db_and_fallback("en-US".into(), db, PlatformFallback);
+    let mut loaded_after = |text: &str| {
+        let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.0, 20.0));
+        let attrs = Attrs::new().family(Family::Monospace);
+        buffer.set_text(&mut fonts, text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut fonts, false);
+        fonts.loaded_font_count()
+    };
+    assert_eq!(loaded_after("let é = 1;"), 1, "自己有的字");
+    assert_eq!(loaded_after("\u{e800}"), 2, "只多了有图标的那款");
+}
+
 /// 界面字体没装、各回退也没有时，头一款照样随便挑一款没禁掉的（不能因为还不知道缺什么就一款都不给）。
 #[test]
 fn without_the_interface_font_the_first_installed_face_is_used() {

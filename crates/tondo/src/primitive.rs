@@ -142,9 +142,8 @@ pub enum MaskKey {
     Glyph(u64),
 }
 
-/// 别的画法画之前调：这几步（连同组里的）用到、还没光栅化的字形分给画的那几个线程光栅化好。CPU 路在画的
-/// 几个线程上顺带做了；别的画法在一个线程上逐个问 [`Step::primitive`] 的话，进一个新目录一屏一两百个没见过
-/// 的字要好几毫秒。
+/// 画之前调：这几步（连同组里的）用到、还没光栅化的字形分给画的那几个线程光栅化好。在一个线程上逐个做的话，
+/// 进一个新目录一屏一两百个没见过的字要好几毫秒。
 pub fn rasterize_glyphs(steps: &[Step]) {
     fn collect<'a>(steps: &'a [Step], pending: &mut Vec<&'a Glyph>) {
         for step in steps {

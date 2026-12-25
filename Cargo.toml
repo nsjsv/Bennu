@@ -118,7 +118,7 @@ panic = "abort"
 # 2026-12-20 去掉 iced 时，iced_graphics、iced_tiny_skia、iced_wgpu、iced_winit、winit、cryoglyph 的补丁和
 # vendor 副本一起删了（都只给 iced 用）；剩下的补丁 Tondo 还在用。
 #
-# cosmic-text 六处补丁：按名字找字体家族时取字重最接近的一款（src/font/fallback/mod.rs；
+# cosmic-text 七处补丁：按名字找字体家族时取字重最接近的一款（src/font/fallback/mod.rs；
 # 上游只认字重正好相等的，只有 500 字重的文泉驿正黑永远选不上，中文界面回退到日文宋体）；
 # 字形横向落在整像素上（src/layout.rs；上游按 1/4 像素分档，同一个字母光栅化成几种点阵，
 # 等宽代码里的「s」有的清楚有的糊）；系统字体列表从 fontconfig 的缓存读（src/font/
@@ -129,12 +129,14 @@ panic = "abort"
 # bennu-theme 的 font_families_tests.rs、font_list_tests.rs。分段排的字里，一个纯 ASCII 的词中间换了
 # 字体（粗细、字族、斜体）时不走整词一种字体的快路（src/shape.rs 的 `is_simple_ascii`；上游整词按
 # 词头那段的字体排，搜索结果里「report」只把「port」加粗做不到），测试是 bennu-theme 的
-# `each_span_of_an_ascii_word_is_shaped_with_its_own_font`。回退的最后一步（界面字体、各文字和常用的回退都没有的字
-# 挨个字体找）先查字体的字符表、只加载有缺的字的，找到的记在字体系统里（src/font/fallback/mod.rs、src/shape.rs、
-# src/font/system.rs；上游每款都整个加载再试着排，800 款字体的机器上一个数学字母 9–60 毫秒、常驻多 11 MB），头一款
+# `each_span_of_an_ascii_word_is_shaped_with_its_own_font`。界面字体没有的字按字体的字符表直接定去哪款拿
+# （src/font/fallback/mod.rs 的 `FallbackFaces`、src/font/char_coverage.rs、src/shape.rs、src/font/system.rs；上游拿一款款
+# 字体把整段字重排一遍、直到不缺字，要等宽字体时先把所有等宽字体都加载进来，字体装得多时一行乱码名字几十毫秒），头一款
 # （还不知道缺什么）照上游随便挑一款没禁掉的；测试是 bennu-theme 的 `the_last_fallback_loads_only_faces_with_the_missing_char`、
-# `without_the_interface_font_the_first_installed_face_is_used`。cosmic-text 的 PR 模板要声明不含 AI 生成的
-# 内容，不提上游。
+# `a_monospace_line_loads_only_the_faces_it_draws_with`、`without_the_interface_font_the_first_installed_face_is_used`。
+# 一行就是一段（src/shape.rs 的 `ShapeLine::build`；上游把行里的 U+001C、U+0085、U+2029 当成分段，前后方向不一样就断言
+# 失败，程序退出），测试是 tondo 的 `a_separator_between_two_directions_is_laid_out`、`any_text_lays_out_and_draws`。
+# cosmic-text 的 PR 模板要声明不含 AI 生成的内容，不提上游。
 # 只 vendor 了 src，Cargo.toml 去掉了 vendor 里跑不了的 test/bench 目标。
 #
 # harfrust（0.3.2，cosmic-text 0.15 排字用的）一处补丁（src/hb/cache.rs 的 `get`）：16 位的缓存判断

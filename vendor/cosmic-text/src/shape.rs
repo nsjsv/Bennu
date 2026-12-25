@@ -2,11 +2,12 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use crate::fallback::FontFallbackIter;
+use crate::fallback::FallbackFaces;
 use crate::{
     math, Align, AttrsList, CacheKeyFlags, Color, Font, FontSystem, LayoutGlyph, LayoutLine,
     Metrics, Wrap,
 };
+use alloc::sync::Arc;
 #[cfg(not(feature = "std"))]
 use alloc::vec::Vec;
 
@@ -79,7 +80,8 @@ impl Shaping {
     }
 }
 
-const NUM_SHAPE_PLANS: usize = 6;
+/// Bennu 补丁：上游留 6 份。各种文字混着的一行字要用十几款字体，6 份轮着挤掉，每个词都要重建。
+const NUM_SHAPE_PLANS: usize = 32;
 
 /// A set of buffers containing allocations for shaped text.
 #[derive(Default)]
@@ -129,7 +131,7 @@ fn shape_fallback(
     start_run: usize,
     end_run: usize,
     span_rtl: bool,
-) -> Vec<usize> {
+) {
     let run = &line[start_run..end_run];
 
     let font_scale = font.metrics().units_per_em as f32;
@@ -209,15 +211,10 @@ fn shape_fallback(
     let glyph_infos = glyph_buffer.glyph_infos();
     let glyph_positions = glyph_buffer.glyph_positions();
 
-    let mut missing = Vec::new();
     glyphs.reserve(glyph_infos.len());
     let glyph_start = glyphs.len();
     for (info, pos) in glyph_infos.iter().zip(glyph_positions.iter()) {
         let start_glyph = start_run + info.cluster as usize;
-
-        if info.glyph_id == 0 {
-            missing.push(start_glyph);
-        }
 
         let attrs = attrs_list.get_span(start_glyph);
         let x_advance = pos.x_advance as f32 / font_scale
@@ -274,8 +271,6 @@ fn shape_fallback(
 
     // Restore the buffer to save an allocation.
     scratch.harfrust_buffer = Some(glyph_buffer.clear());
-
-    missing
 }
 
 fn shape_run(
@@ -308,48 +303,42 @@ fn shape_run(
 
     let attrs = attrs_list.get_span(start_run);
 
-    let fonts = font_system.get_font_matches(&attrs);
-
-    let default_families = [&attrs.family];
-    let mut font_iter = FontFallbackIter::new(
-        font_system,
-        &fonts,
-        &default_families,
-        &scripts,
-        &line[start_run..end_run],
-        attrs.weight,
-    );
-
-    let font = font_iter.next().expect("no default font found");
+    let font = font_system.first_font(&attrs, &scripts);
 
     let glyph_start = glyphs.len();
-    let mut missing = {
-        let scratch = font_iter.shape_caches();
-        shape_fallback(
-            scratch, glyphs, &font, line, attrs_list, start_run, end_run, span_rtl,
-        )
-    };
+    shape_fallback(
+        &mut font_system.shape_buffer,
+        glyphs,
+        &font,
+        line,
+        attrs_list,
+        start_run,
+        end_run,
+        span_rtl,
+    );
 
-    //TODO: improve performance!
-    while !missing.is_empty() {
-        // Bennu 补丁：告诉回退还缺哪些字，最后一步挨个字体找时只加载有这些字的（见 `FontFallbackIter`）。
-        font_iter.set_missing(
-            missing
-                .iter()
-                .filter_map(|start| line.get(*start..).and_then(|rest| rest.chars().next())),
-        );
-        let Some(font) = font_iter.next() else {
-            break;
-        };
+    // Bennu 补丁：缺字的字形簇先各自定好去哪款字体里拿（见 `FallbackFaces`），再一款排一遍、换上它的那几个。
+    let mut missing: Vec<(usize, Arc<Font>)> = Vec::new();
+    if glyphs[glyph_start..]
+        .iter()
+        .any(|glyph| glyph.glyph_id == 0)
+    {
+        let mut faces = FallbackFaces::new(font_system, &attrs, &scripts);
+        let mut asked = None;
+        for glyph in &glyphs[glyph_start..] {
+            if glyph.glyph_id == 0 && asked != Some(glyph.start) {
+                asked = Some(glyph.start);
+                let face = faces.font_for(&line[glyph.start..glyph.end], &font);
+                missing.extend(face.map(|face| (glyph.start, face)));
+            }
+        }
+    }
 
-        log::trace!(
-            "Evaluating fallback with font '{}'",
-            font_iter.face_name(font.id())
-        );
+    while let Some((_, font)) = missing.first() {
+        let font = Arc::clone(font);
         let mut fb_glyphs = Vec::new();
-        let scratch = font_iter.shape_caches();
-        let fb_missing = shape_fallback(
-            scratch,
+        shape_fallback(
+            &mut font_system.shape_buffer,
             &mut fb_glyphs,
             &font,
             line,
@@ -365,21 +354,16 @@ fn shape_run(
             let start = fb_glyphs[fb_i].start;
             let end = fb_glyphs[fb_i].end;
 
-            // Skip clusters that are not missing, or where the fallback font is missing
-            if !missing.contains(&start) || fb_missing.contains(&start) {
+            // Skip clusters that are not taken from this font
+            if !missing
+                .iter()
+                .any(|(cluster, face)| *cluster == start && face.id() == font.id())
+            {
                 fb_i += 1;
                 continue;
             }
 
-            let mut missing_i = 0;
-            while missing_i < missing.len() {
-                if missing[missing_i] >= start && missing[missing_i] < end {
-                    // println!("No longer missing {}", missing[missing_i]);
-                    missing.remove(missing_i);
-                } else {
-                    missing_i += 1;
-                }
-            }
+            missing.retain(|(cluster, _)| !(start..end).contains(cluster));
 
             // Find prior glyphs
             let mut i = glyph_start;
@@ -411,10 +395,10 @@ fn shape_run(
                 }
             }
         }
-    }
 
-    // Debug missing font fallbacks
-    font_iter.check_missing(&line[start_run..end_run]);
+        // 这款字体把它和前面的字连成了一簇的，留着界面字体排的。
+        missing.retain(|(_, face)| face.id() != font.id());
+    }
 
     /*
     for glyph in glyphs.iter() {
@@ -496,19 +480,7 @@ fn shape_skip(
     end_run: usize,
 ) {
     let attrs = attrs_list.get_span(start_run);
-    let fonts = font_system.get_font_matches(&attrs);
-
-    let default_families = [&attrs.family];
-    let mut font_iter = FontFallbackIter::new(
-        font_system,
-        &fonts,
-        &default_families,
-        &[],
-        "",
-        attrs.weight,
-    );
-
-    let font = font_iter.next().expect("no default font found");
+    let font = font_system.first_font(&attrs, &[]);
     let font_id = font.id();
     let font_monospace_em_width = font.monospace_em_width();
     let font = font.as_swash();
@@ -686,9 +658,8 @@ impl ShapeWord {
             let inside = range.start < word_range.end && range.end > word_range.start;
             !inside || first.compatible(&attrs.as_attrs())
         });
-        let is_simple_ascii = one_font
-            && word.is_ascii()
-            && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
+        let is_simple_ascii =
+            one_font && word.is_ascii() && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
 
         if is_simple_ascii && !word.is_empty() {
             let _attrs = attrs_list.defaults();
@@ -931,10 +902,6 @@ impl ShapeLine {
 
     /// Shape a line into a set of spans, using a scratch buffer. If [`unicode_bidi::BidiInfo`]
     /// detects multiple paragraphs, they will be joined.
-    ///
-    /// # Panics
-    ///
-    /// Will panic if `line` contains multiple paragraphs that do not have matching direction
     pub fn new(
         font_system: &mut FontSystem,
         line: &str,
@@ -950,10 +917,6 @@ impl ShapeLine {
     /// See [`Self::new`].
     ///
     /// Reuses as much of the pre-existing internal allocations as possible.
-    ///
-    /// # Panics
-    ///
-    /// Will panic if `line` contains multiple paragraphs that do not have matching direction
     pub fn build(
         &mut self,
         font_system: &mut FontSystem,
@@ -969,34 +932,22 @@ impl ShapeLine {
         cached_spans.clear();
         cached_spans.extend(spans.drain(..).rev());
 
-        let bidi = unicode_bidi::BidiInfo::new(line, None);
-        let rtl = if bidi.paragraphs.is_empty() {
-            false
-        } else {
-            bidi.paragraphs[0].level.is_rtl()
-        };
+        // Bennu 补丁：一行就是一段，按头一个分得出方向的字定方向。上游把行里的分段字符（U+001C、U+0085、U+2029……，
+        // 折行只认回车换行，这些留在行里）当成分段，前后方向不一样就断言失败：打开一个文件夹、一篇文章，程序就没了。
+        let bidi = unicode_bidi::ParagraphBidiInfo::new(line, None);
+        let rtl = bidi.paragraph_level.is_rtl();
 
         log::trace!("Line {}: '{}'", if rtl { "RTL" } else { "LTR" }, line);
 
-        for para_info in &bidi.paragraphs {
-            let line_rtl = para_info.level.is_rtl();
-            assert_eq!(line_rtl, rtl);
-
-            let line_range = para_info.range.clone();
-            let levels = Self::adjust_levels(&unicode_bidi::Paragraph::new(&bidi, para_info));
+        if !line.is_empty() {
+            let levels = Self::adjust_levels(&bidi);
 
             // Find consecutive level runs. We use this to create Spans.
             // Each span is a set of characters with equal levels.
-            let mut start = line_range.start;
+            let mut start = 0;
             let mut run_level = levels[start];
-            spans.reserve(line_range.end - start + 1);
 
-            for (i, &new_level) in levels
-                .iter()
-                .enumerate()
-                .take(line_range.end)
-                .skip(start + 1)
-            {
+            for (i, &new_level) in levels.iter().enumerate().skip(start + 1) {
                 if new_level != run_level {
                     // End of the previous run, start of a new one.
                     let mut span = cached_spans.pop().unwrap_or_else(ShapeSpan::empty);
@@ -1005,7 +956,7 @@ impl ShapeLine {
                         line,
                         attrs_list,
                         start..i,
-                        line_rtl,
+                        rtl,
                         run_level,
                         shaping,
                     );
@@ -1019,8 +970,8 @@ impl ShapeLine {
                 font_system,
                 line,
                 attrs_list,
-                start..line_range.end,
-                line_rtl,
+                start..line.len(),
+                rtl,
                 run_level,
                 shaping,
             );
@@ -1052,14 +1003,11 @@ impl ShapeLine {
     }
 
     // A modified version of first part of unicode_bidi::bidi_info::visual_run
-    fn adjust_levels(para: &unicode_bidi::Paragraph) -> Vec<unicode_bidi::Level> {
+    fn adjust_levels(para: &unicode_bidi::ParagraphBidiInfo) -> Vec<unicode_bidi::Level> {
         use unicode_bidi::BidiClass::{B, BN, FSI, LRE, LRI, LRO, PDF, PDI, RLE, RLI, RLO, S, WS};
-        let text = para.info.text;
-        let levels = &para.info.levels;
-        let original_classes = &para.info.original_classes;
-
-        let mut levels = levels.clone();
-        let line_classes = &original_classes[..];
+        let text = para.text;
+        let mut levels = para.levels.clone();
+        let line_classes = &para.original_classes[..];
         let line_levels = &mut levels[..];
 
         // Reset some whitespace chars to paragraph level.
@@ -1090,7 +1038,7 @@ impl ShapeLine {
             }
             if let (Some(from), Some(to)) = (reset_from, reset_to) {
                 for level in &mut line_levels[from..to] {
-                    *level = para.para.level;
+                    *level = para.paragraph_level;
                 }
                 reset_from = None;
                 reset_to = None;
@@ -1098,7 +1046,7 @@ impl ShapeLine {
         }
         if let Some(from) = reset_from {
             for level in &mut line_levels[from..] {
-                *level = para.para.level;
+                *level = para.paragraph_level;
             }
         }
         levels

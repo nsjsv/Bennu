@@ -28,6 +28,8 @@ mod system;
 #[cfg(feature = "std")]
 pub mod fontconfig_faces;
 
+mod char_coverage;
+
 struct OwnedFaceData {
     data: Arc<dyn AsRef<[u8]> + Send + Sync>,
     shaper_data: harfrust::ShaperData,

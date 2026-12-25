@@ -336,6 +336,8 @@ pub(crate) fn rasterize(
         .fold(Rect::default(), |span, region| span.union(*region));
     let area = regions.iter().map(Rect::area).sum();
     steps.iter().for_each(Step::convert_videos);
+    // 条按面积切：滚动只露出窄窄一条，里面几百个没见过的字就都落在一两个线程上。
+    crate::rasterize_glyphs(steps);
     let mut rest = steps;
     loop {
         let blurs = |step: &Step| {

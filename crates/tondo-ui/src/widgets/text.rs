@@ -376,14 +376,18 @@ impl<S: 'static> Widget<S> for Text {
         let spans = &self.props.spans;
         // 一行里一段占的地方：截断的部分不画到边外。
         let placed = |range: Range<usize>| {
-            let (left, right) = (line.x_at(range.start), line.x_at(range.end));
-            let right = right.min(bounds.width as f32);
-            vec![Rect::from_edges(
-                x + left.round() as i32,
-                y,
-                x + right.round() as i32,
-                y + line.height().round() as i32,
-            )]
+            let span = spans.partition_point(|span| span.end <= range.start);
+            let edges = line.span_edges(span);
+            let place = |(left, right): (f32, f32)| {
+                let right = right.min(bounds.width as f32);
+                Rect::from_edges(
+                    x + left.round() as i32,
+                    y,
+                    x + right.round() as i32,
+                    y + line.height().round() as i32,
+                )
+            };
+            edges.map(place).into_iter().collect()
         };
         paint_backgrounds(painter, cx, spans, 1.0, placed);
         line.draw_spans(painter, cx.text, (x, y), bounds.width, &colors);

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,6 +22,22 @@ pub(crate) fn shaping_for(text: &str) -> Shaping {
         Shaping::Basic
     } else {
         Shaping::Advanced
+    }
+}
+
+/// 只画成一行的字里，换行、控制字符换成看得见的符号（␊、␛）。排版库见了换行就另起一行，行框只有一行高，后面的字就都
+/// 看不见了；别的控制字符有的字体给空白，看着像没有。文件名里都可以有。Tab 照样排成一段空。
+pub(crate) fn visible_controls(text: &str) -> Cow<'_, str> {
+    let symbol = |c: char| match c {
+        '\t' => None,
+        '\0'..='\x1f' => char::from_u32(0x2400 + u32::from(c)),
+        '\x7f' => Some('\u{2421}'),
+        '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\u{2424}'),
+        _ => None,
+    };
+    match text.contains(|c| symbol(c).is_some()) {
+        true => Cow::Owned(text.chars().map(|c| symbol(c).unwrap_or(c)).collect()),
+        false => Cow::Borrowed(text),
     }
 }
 
@@ -130,10 +147,11 @@ impl TextSystem {
         let attrs = Attrs::new()
             .family(Family::SansSerif)
             .weight(weight.to_cosmic());
+        let text = visible_controls(text);
         let fonts = self.fonts();
         let mut buffer = Buffer::new(fonts, metrics);
         buffer.set_tab_width(fonts, TAB_WIDTH);
-        buffer.set_text(fonts, text, &attrs, shaping_for(text), None);
+        buffer.set_text(fonts, &text, &attrs, shaping_for(&text), None);
         buffer.shape_until_scroll(fonts, false);
         let width = buffer
             .layout_runs()
@@ -155,6 +173,10 @@ impl TextSystem {
         let weight = spans
             .first()
             .map_or(FontWeight::Regular, |(_, style)| style.weight);
+        let spans: Vec<(Cow<'_, str>, FontStyle)> = spans
+            .iter()
+            .map(|(text, style)| (visible_controls(text), *style))
+            .collect();
         // 每一段都简单的才用简单的排法（[`shaping_for`]）。
         let shaping = if spans.iter().all(|(text, _)| is_plain(text)) {
             Shaping::Basic
@@ -167,7 +189,7 @@ impl TextSystem {
         let attrs = spans
             .iter()
             .enumerate()
-            .map(|(index, (text, style))| (*text, Self::attrs(*style).metadata(index)));
+            .map(|(index, (text, style))| (&**text, Self::attrs(*style).metadata(index)));
         buffer.set_rich_text(fonts, attrs, &Self::attrs(weight), shaping, None);
         buffer.shape_until_scroll(fonts, false);
         let width = buffer
@@ -374,32 +396,14 @@ impl TextLine {
         ellipsis.draw(painter, text, x + end.round() as i32, top, color);
     }
 
-    /// 字节位置 `byte` 前面的光标落在行内的横坐标。
-    /// 离 `x` 最近的字和字之间的位置（字节）：点在一个字的左半边落到它前面，右半边落到后面。
-    pub fn byte_at(&self, x: f32) -> usize {
-        let mut end = 0;
-        for run in self.buffer.layout_runs() {
-            for glyph in run.glyphs {
-                if x < glyph.x + glyph.w / 2.0 {
-                    return glyph.start;
-                }
-                end = glyph.end;
-            }
-        }
-        end
-    }
-
-    pub fn x_at(&self, byte: usize) -> f32 {
-        let mut line_end = 0.0;
-        for run in self.buffer.layout_runs() {
-            for glyph in run.glyphs {
-                if byte <= glyph.start {
-                    return glyph.x;
-                }
-            }
-            line_end = run.line_w;
-        }
-        line_end
+    /// 第 `span` 段（[`TextSystem::rich_line`]）占的左右两边；没有字形的段没有。
+    pub fn span_edges(&self, span: usize) -> Option<(f32, f32)> {
+        self.buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs)
+            .filter(|glyph| glyph.metadata == span)
+            .map(|glyph| (glyph.x, glyph.x + glyph.w))
+            .reduce(|(left, right), (from, to)| (left.min(from), right.max(to)))
     }
 }
 
@@ -492,3 +496,7 @@ pub(crate) fn record_glyph(
 #[cfg(test)]
 #[path = "text_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "any_text_tests.rs"]
+mod any_text_tests;

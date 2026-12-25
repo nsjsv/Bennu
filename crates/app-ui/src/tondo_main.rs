@@ -25,6 +25,8 @@ mod dock_tasks;
 mod entry_items;
 mod entry_marks;
 mod files;
+#[cfg(test)]
+mod garbled_names_tests;
 mod icon_grid;
 mod keys;
 mod launcher_editor;

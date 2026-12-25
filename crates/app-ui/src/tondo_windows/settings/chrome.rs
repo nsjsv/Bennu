@@ -122,10 +122,10 @@ impl SettingsSnapshot {
             title,
             scroll(container(nav).padding(Edges {
                 left: RAIL_INSET,
-                right: RAIL_INSET,
                 bottom: RAIL_INSET,
                 ..Edges::ZERO
             }))
+            .hiding_bar(RAIL_INSET)
             .height(tondo_ui::fill()),
         ]
         .into()

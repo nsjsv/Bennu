@@ -4,7 +4,7 @@ use tondo::{Axis, Painter, Rect};
 
 use super::glass::glass;
 use super::layout::container;
-use super::scroller::{Scroller, GUTTER};
+use super::scroller::Scroller;
 use crate::element::Element;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -74,6 +74,13 @@ impl<S: 'static> Scroll<S> {
             .into()
     }
 
+    /// 滚动条平时不显示：滚起来、指针移到右边那一条上才淡入，停下一会儿淡出（侧栏）。它就画在内容右边本来要留的
+    /// 空白里，`room` 是这块空白多宽：外面右边不再留，不显示时左右一样宽。
+    pub fn hiding_bar(mut self, room: f32) -> Self {
+        self.scroller.hide_at_rest(room);
+        self
+    }
+
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.frame.width = width.into();
         self
@@ -92,6 +99,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         self.content = incoming.content;
         self.header = incoming.header;
         self.frame = incoming.frame;
+        self.scroller.follow_bar(incoming.scroller);
         change
     }
 
@@ -131,7 +139,7 @@ impl<S: 'static> Widget<S> for Scroll<S> {
         let (measured, gutter) = hugging
             .then(|| measure(cx, 0.0))
             .filter(|(whole, _)| whole.height <= constraints.max.height)
-            .unwrap_or_else(|| measure(cx, GUTTER * scale));
+            .unwrap_or_else(|| measure(cx, self.scroller.room() * scale));
         let natural = |top: f32| Extent::new(measured.width + gutter, measured.height + top);
         // 顶栏横着占满（滚动条那一条上面也是它），多高按它自己的。
         let width = constraints.fit(self.frame, natural(0.0), scale).width;

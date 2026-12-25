@@ -105,10 +105,9 @@ fn rail_content(shell: &MainShell) -> Element<MainShell> {
         space(0, HEADER_HEIGHT),
         with_task_indicator(
             // 侧栏放不下（标签多、设备多）时上下滚。
-            container(scroll(sidebar::sidebar(shell)))
+            container(scroll(sidebar::sidebar(shell)).hiding_bar(RAIL_INSET))
                 .padding(Edges {
                     left: RAIL_INSET,
-                    right: RAIL_INSET,
                     ..Edges::ZERO
                 })
                 .width(fill())

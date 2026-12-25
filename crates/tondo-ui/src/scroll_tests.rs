@@ -531,3 +531,71 @@ fn a_flush_scroll_area_lines_up_with_its_surroundings_and_cuts_no_outline() {
         .bounds_of::<crate::Scroll<Form>>(MAIN_WINDOW)[0];
     assert!(area.bottom() <= HEIGHT as i32 - 20 + 8, "{area:?}");
 }
+
+/// 侧栏那样的：比看得见的地方长，滚动条平时藏着。
+struct Side;
+
+impl App for Side {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let rows = (0..40).map(|index| button(format!("{index}")).width(fill()).into());
+        scroll(column(rows.collect())).hiding_bar(10.0).into()
+    }
+}
+
+/// 滚动条平时藏着：滚起来、指针到了那一条上才出来，停下一会儿淡掉；指针留在那一条上时不走。它在内容右边给它的
+/// 那块空白里，不压着行。
+#[test]
+fn a_hiding_scrollbar_shows_only_while_it_is_used() {
+    let mut harness = Harness::new(Side, WIDTH, HEIGHT);
+    harness.settle();
+    let row = harness.bounds_at(100.0, 20.0);
+    let bar = harness
+        .runtime
+        .bounds_of::<crate::widgets::scroller::Thumb>(MAIN_WINDOW)[0];
+    assert_eq!(row.right(), WIDTH as i32 - 10);
+    assert!(bar.x > row.right() && bar.right() < WIDTH as i32, "{bar:?}");
+    let opacity = |harness: &Harness<Side>| {
+        harness
+            .runtime
+            .opacities_of::<crate::widgets::scroller::Rail>(MAIN_WINDOW)[0]
+    };
+    assert_eq!(opacity(&harness), 0.0);
+
+    harness.wheel(100.0, 100.0, 1.0);
+    harness.settle();
+    assert_eq!(opacity(&harness), 1.0, "滚轮滚了");
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(opacity(&harness), 0.0, "停下一会儿");
+
+    let slide = |harness: &mut Harness<Side>| {
+        harness.send(tondo::InputEvent::Scroll {
+            x: 100.0,
+            y: 100.0,
+            axis: tondo::Axis::Vertical,
+            delta: tondo::ScrollDelta::Pixels(5.0),
+        });
+    };
+    slide(&mut harness);
+    harness.settle();
+    slide(&mut harness);
+    harness.settle();
+    assert_eq!(opacity(&harness), 1.0, "触控板挪了");
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(opacity(&harness), 0.0, "触控板停下一会儿");
+
+    harness.send(tondo::InputEvent::PointerMoved {
+        x: ON_RAIL.0,
+        y: ON_RAIL.1,
+    });
+    harness.settle();
+    assert_eq!(opacity(&harness), 1.0, "指针到了那一条上");
+    assert!(!harness.wants_frame(), "停在那里不白画");
+    harness.send(tondo::InputEvent::PointerMoved { x: 100.0, y: 100.0 });
+    harness.settle();
+    assert_eq!(opacity(&harness), 1.0, "刚离开还留着");
+    harness.wait_for_wakeup();
+    harness.settle();
+    assert_eq!(opacity(&harness), 0.0);
+}

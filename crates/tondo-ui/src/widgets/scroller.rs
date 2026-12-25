@@ -4,8 +4,10 @@
 //! 滚动条和别的能点的控件一个手感（2026-12-15 用户：「滚动条……跟我们的风格不太一样」）：指针到了那一条上，窗口那一块
 //! 悬停底飞过来铺成一条圆头的滑槽（[`Rail`]），滑块在里面变粗、变深，像打勾那样弹一下；按住拖的时候再深一档。原来
 //! 只是滑块自己变粗变深，悬停底不来，和开关、按钮、行都不一样。
+//!
+//! 侧栏里的平时藏着（[`Scroller::hide_at_rest`]），别处内容放不下就一直显示。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tondo::{
     Axis, Color, Inertia, Key, Painter, PointerButton, Rect, ScrollDelta, Spring, SpringParams,
@@ -62,6 +64,8 @@ const TROUGH_INSET: (f32, f32) = (1.0, 2.0);
 const THUMB_MIN_LENGTH: f32 = 36.0;
 /// 翻一页翻看得见的长度的这么多：留一截上一屏的，读着接得上。
 const PAGE_SHARE: f64 = 0.9;
+/// 平时藏着的滚动条，不滚、不碰以后再留这么久才淡掉。
+const BAR_LINGER: Duration = Duration::from_secs(1);
 /// 触控板两次滑动隔得比这久，就不算同一次滑动，速度从头算。
 const VELOCITY_RESET_SECONDS: f64 = 0.1;
 
@@ -84,8 +88,11 @@ pub(crate) struct Scroller {
     scale: f32,
     /// 上次排版给滚动条的那一条（物理像素，相对控件左上角）。
     gutter: Rect,
-    /// 上次排版用的偏移（物理像素，取整）和滑块的样子（悬停、按住，按 [`quantize`]）：动画只在它们变了时才要重排。
-    placed: (i64, i32, i32),
+    /// 上次排版用的偏移（物理像素，取整）和滑块的样子（悬停、按住，按 [`quantize`]；多浓，按 1/255）：动画只在它们变了时
+    /// 才要重排。
+    placed: (i64, i32, i32, u8),
+    /// 平时藏着、滚的时候才出来的滚动条；没有就是一直显示。
+    hiding: Option<HidingBar>,
     /// 人挪的（滚轮、触控板、拖滑块、按键、拖到边上自动滚），不是直接设到哪（[`Self::hold`]）；看过就清掉。
     moved: bool,
     /// 正滚去、停在末尾的时候内容变高了（[`Self::follow`]）：下次排版量出新的末尾，接着滚到那里。
@@ -107,10 +114,29 @@ impl Scroller {
             viewport: 0.0,
             scale: 1.0,
             gutter: Rect::default(),
-            placed: (0, 0, 0),
+            placed: (0, 0, 0, u8::MAX),
+            hiding: None,
             moved: false,
             to_end: false,
         }
+    }
+
+    /// 滚动条平时藏着：滚起来、指针到了那一条上才淡入，停下一会儿淡出。那一条宽 `room`（逻辑像素）。
+    pub(crate) fn hide_at_rest(&mut self, room: f32) {
+        self.hiding = Some(HidingBar::new(room));
+    }
+
+    /// 新描述要的是常驻的还是平时藏着的；还是藏着的就接着现在的淡入淡出。
+    pub(crate) fn follow_bar(&mut self, incoming: Scroller) {
+        match (&mut self.hiding, incoming.hiding) {
+            (Some(current), Some(incoming)) => current.room = incoming.room,
+            (_, incoming) => self.hiding = incoming,
+        }
+    }
+
+    /// 留给滚动条的那一条有多宽（逻辑像素）。
+    pub(crate) fn room(&self) -> f32 {
+        self.hiding.as_ref().map_or(GUTTER, |bar| bar.room)
     }
 
     pub(crate) fn scale(&self) -> f32 {
@@ -124,16 +150,21 @@ impl Scroller {
 
     /// 人挪到了 `offset`。
     fn move_to(&mut self, offset: f64) {
-        self.moved |= offset != self.offset.value();
+        let moves = offset != self.offset.value();
+        self.moved |= moves;
+        if let Some(bar) = &mut self.hiding {
+            bar.nudged |= moves;
+        }
         self.offset.jump_to(offset);
     }
 
-    fn look(&self) -> (i64, i32, i32) {
+    fn look(&self) -> (i64, i32, i32, u8) {
         let offset = (self.offset.value() * f64::from(self.scale)).round() as i64;
         (
             offset,
             quantize(self.gutter_hover.value()),
             quantize(self.held.value()),
+            self.hiding.as_ref().map_or(u8::MAX, HidingBar::alpha),
         )
     }
 
@@ -154,7 +185,7 @@ impl Scroller {
 
     /// 滑块的颜色（[`thumb_color`]）。
     fn thumb_ink(&self, palette: &Palette) -> Color {
-        let (_, hover, held) = self.placed;
+        let (_, hover, held, _) = self.placed;
         thumb_color(palette, hover as f32 / 4096.0, held as f32 / 4096.0)
     }
 
@@ -212,7 +243,10 @@ impl Scroller {
         let progress = (self.placed.0 as f64 / (max * f64::from(self.scale))).clamp(0.0, 1.0);
         let at = track.0 + (f64::from(track.1 - thumb_length) * progress).round() as i32;
         let swell = (self.placed.1 as f32 / 4096.0).max(0.0);
-        let thickness = px(THUMB_WIDTH) + (THUMB_GROWTH * self.scale * swell).round() as i32;
+        // 那一条窄，滑块照着比例细。
+        let slim = self.room() / GUTTER;
+        let thickness =
+            px(THUMB_WIDTH * slim) + (THUMB_GROWTH * slim * self.scale * swell).round() as i32;
         let gutter = self.gutter;
         Some(match self.axis {
             Axis::Vertical => Rect::new(
@@ -248,6 +282,7 @@ impl Scroller {
             Constraints::tight(gutter.width as f32, gutter.height as f32),
         );
         cx.place(rail, gutter.x as f32, gutter.y as f32);
+        cx.fade(rail, f32::from(self.placed.3) / 255.0);
     }
 
     /// `area`（窗口坐标）去掉留给滚动条的那一条：滚动区挪像素只挪内容那一块。滑槽是窗口那一块悬停底画的，
@@ -274,7 +309,7 @@ impl Scroller {
 
     /// 滚动条那一条和里面的滑块（`thumb` 相对那一条，没有就是内容放得下）。
     fn rail<S: 'static>(&self, thumb: Option<Rect>) -> Element<S> {
-        let (_, hover, held) = self.placed;
+        let (_, hover, held, _) = self.placed;
         Element::with_children(
             Rail {
                 axis: self.axis,
@@ -473,6 +508,14 @@ impl Scroller {
                 self.hover(false);
                 Status::Ignored
             }
+            // 滚动条常驻的不要叫醒：那是用它滚的列表、菜单自己定的。
+            Event::Wake => match &mut self.hiding {
+                Some(bar) => {
+                    bar.rest();
+                    Status::Handled
+                }
+                None => Status::Ignored,
+            },
             _ => Status::Ignored,
         };
         if self.look().0 != self.placed.0 {
@@ -548,20 +591,76 @@ impl Scroller {
         }
         self.gutter_hover.step(seconds);
         self.held.step(seconds);
+        let gliding = self.inertia.is_some() || !self.offset.is_settled();
+        let in_use = gliding || self.grabbing() || self.gutter_hovered();
+        let wake = self
+            .hiding
+            .as_mut()
+            .and_then(|bar| bar.step(in_use, seconds));
         Animation {
             change: Change::layout_if(&self.placed, &self.look()),
-            running: self.inertia.is_some()
-                || !self.offset.is_settled()
+            running: gliding
                 || !self.gutter_hover.is_settled()
-                || !self.held.is_settled(),
+                || !self.held.is_settled()
+                || self
+                    .hiding
+                    .as_ref()
+                    .is_some_and(|bar| !bar.shown.is_settled()),
+            wake,
             ..Animation::IDLE
+        }
+    }
+}
+
+/// 平时藏着的滚动条：在滚、在拖、指针在那一条上时淡入，都停下 [`BAR_LINGER`] 以后淡出。
+struct HidingBar {
+    /// 那一条有多宽（逻辑像素）。
+    room: f32,
+    /// 0 → 1：看得见。
+    shown: Spring,
+    /// 触控板、按住滑块一下就挪到位，没有在滚的过程，单记一笔。
+    nudged: bool,
+    /// 定了叫醒，到时候淡出；又用起来就不算数了。
+    leaving: bool,
+}
+
+impl HidingBar {
+    fn new(room: f32) -> Self {
+        Self {
+            room,
+            shown: Spring::new(0.0, GLIDE),
+            nudged: false,
+            leaving: false,
+        }
+    }
+
+    fn alpha(&self) -> u8 {
+        (self.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    /// 推一帧。返回多久以后叫醒，好淡出（[`Self::rest`]）。
+    fn step(&mut self, in_use: bool, seconds: f64) -> Option<Duration> {
+        let nudged = std::mem::take(&mut self.nudged);
+        if in_use || nudged {
+            self.shown.set_target(1.0);
+            self.leaving = false;
+        }
+        self.shown.step(seconds);
+        let leaves = !in_use && !self.leaving && self.shown.target() > 0.0;
+        self.leaving |= leaves;
+        leaves.then_some(BAR_LINGER)
+    }
+
+    fn rest(&mut self) {
+        if std::mem::take(&mut self.leaving) {
+            self.shown.set_target(0.0);
         }
     }
 }
 
 /// 滚动条那一条：盖住留给滚动条的整条（物理像素的位置、大小由滚动区排版时定），指针在上面时窗口那一块悬停底铺成
 /// 一条圆头的滑槽，和别的能点的控件一样从别处飞过来。自己不画，滑块是它的子控件：滚的时候只重画滑块走过的地方。
-struct Rail {
+pub(crate) struct Rail {
     axis: Axis,
     /// 滑块在这一条里的位置（物理像素，相对这一条）；内容放得下就没有滑块，也不要悬停底。
     thumb: Option<Rect>,

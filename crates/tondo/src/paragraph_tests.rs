@@ -182,3 +182,25 @@ fn italic_text_without_italic_glyphs_is_slanted_instead_of_lost() {
         }
     }
 }
+
+/// 左右两个方向的字混着折行：一个字不丢、不伸出框外。上游在从右往左的段里拆长词会丢掉头一截，换方向后的头一个词放不下
+/// 也不换行。
+#[test]
+fn mixed_directions_wrap_without_losing_or_overflowing() {
+    let mut text = TextSystem::new();
+    for mixed in [
+        "שלום see averyveryverylongwordwithoutanybreakinsideit",
+        "剥咚鋆痌畜蚟ליקח剥咚鋆",
+        "report مرحبا بالعالم final",
+    ] {
+        let paragraph = text.paragraph(mixed, 14.0, FontWeight::Regular, Some(92.0));
+        let mut places = paragraph.places();
+        places.retain(|place| !mixed[place.byte..].starts_with(' '));
+        for (byte, c) in mixed.char_indices().filter(|(_, c)| *c != ' ') {
+            assert!(places.iter().any(|place| place.byte == byte), "{c} 没了");
+        }
+        for place in places {
+            assert!(place.x >= -0.5 && place.x + place.width <= 92.5, "{mixed}");
+        }
+    }
+}

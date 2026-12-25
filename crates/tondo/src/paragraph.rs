@@ -174,31 +174,31 @@ impl TextSystem {
             fits
         };
         let head = start
-            .glyphs_by_byte()
+            .clusters()
             .into_iter()
             .skip_while(|(bytes, _)| bytes.start < last)
-            .take_while(|(_, glyph_width)| fits(*glyph_width, share))
+            .take_while(|(_, wide)| fits(*wide, share))
             .last()
             .map_or(last, |(bytes, _)| bytes.end);
         let rest = &text[head..];
         let mut ems = row * 1.25;
-        let tail = loop {
+        let mut tail = loop {
             let part = roughly_last(rest, ems);
             // 排成一行来量：折行的地方空格没有宽度。
-            let glyphs = self.paragraph(part, size, weight, None).glyphs_by_byte();
+            let clusters = self.paragraph(part, size, weight, None).clusters();
             let mut used = used;
-            let fitting = glyphs
+            let fitting = clusters
                 .iter()
                 .rev()
-                .take_while(|(_, glyph_width)| {
-                    used += glyph_width;
+                .take_while(|(_, wide)| {
+                    used += wide;
                     used <= room
                 })
                 .count();
-            if fitting < glyphs.len() || part.len() == rest.len() {
-                let from = glyphs.len() - fitting;
-                break glyphs
-                    .get(from)
+            let left_out = clusters.len() - fitting;
+            if left_out > 0 || part.len() == rest.len() {
+                break clusters
+                    .get(left_out)
                     .map_or("", |(bytes, _)| &part[bytes.start..]);
             }
             ems *= 1.5;
@@ -213,8 +213,22 @@ impl TextSystem {
         }
         shown.push_str(text[last..head].trim_start());
         shown.push('…');
-        shown.push_str(tail);
-        self.paragraph(&shown, size, weight, None)
+        let before_tail = shown.len();
+        loop {
+            shown.push_str(tail);
+            let laid = self.paragraph(&shown, size, weight, None);
+            // 从中间断开的阿拉伯字母换了连写的样子，会比量的宽一点：再少留一个字。
+            let last_row = laid
+                .buffer
+                .layout_runs()
+                .last()
+                .map_or(0.0, |run| run.line_w);
+            let Some(first) = tail.graphemes(true).next().filter(|_| last_row > width) else {
+                return laid;
+            };
+            tail = &tail[first.len()..];
+            shown.truncate(before_tail);
+        }
     }
 
     /// 每一行自己断好交给排版库：它除了 `\n` 还在 `\r`、U+001C、U+0085、U+2029 这些地方断行，和 `starts` 对不上，
@@ -480,14 +494,21 @@ impl Paragraph {
             .collect()
     }
 
-    /// 每个字形从哪个字节到哪个字节、多宽，按字节的先后（从右往左写的字排出来是反的）。
-    fn glyphs_by_byte(&self) -> Vec<(Range<usize>, f32)> {
-        let mut glyphs: Vec<(Range<usize>, f32)> = self
+    /// 每一簇字形（一个字连同叠在上面的）从哪个字节到哪个字节、多宽，按字节的先后（从右往左写的字排出来是反的）。
+    fn clusters(&self) -> Vec<(Range<usize>, f32)> {
+        let mut clusters: Vec<(Range<usize>, f32)> = self
             .placed()
             .map(|(start, glyph, _)| (start..start + glyph.end - glyph.start, glyph.w))
             .collect();
-        glyphs.sort_by_key(|(bytes, _)| bytes.start);
-        glyphs
+        clusters.sort_by_key(|(bytes, _)| bytes.start);
+        clusters.dedup_by(|(next, wide), (bytes, total)| {
+            let same = next.start == bytes.start;
+            if same {
+                *total += *wide;
+            }
+            same
+        });
+        clusters
     }
 
     /// 每个字占的地方，按排出来的先后（从右往左排的字不按字节的先后）。

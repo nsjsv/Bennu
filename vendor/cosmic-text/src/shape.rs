@@ -1262,7 +1262,8 @@ impl ShapeLine {
                                 number_of_blanks = 0;
                                 word_range_width = 0.;
 
-                                fitting_start = (i, 0);
+                                // Bennu 补丁：这一截倒着数，终点不含在内，上游少算一个词，拆开的头一截字就丢了。
+                                fitting_start = (i + 1, 0);
                             }
 
                             for (glyph_i, glyph) in word.glyphs.iter().enumerate().rev() {
@@ -1293,7 +1294,9 @@ impl ShapeLine {
                             // Wrap::Word, Wrap::WordOrGlyph
 
                             // If we had a previous range, commit that line before the next word.
-                            if word_range_width > 0. {
+                            // Bennu 补丁：前面几截（方向不同的字分开排）已经在这一行里的也算。上游只看这一截自己的，
+                            // 换方向后的头一个词放不下也挤在这一行，伸到框外面。
+                            if word_range_width > 0. || current_visual_line.w > 0. {
                                 // Current word causing a wrap is not whitespace, so we ignore the
                                 // previous word if it's a whitespace
                                 let trailing_blank = span
@@ -1417,7 +1420,7 @@ impl ShapeLine {
                             // Wrap::Word, Wrap::WordOrGlyph
 
                             // If we had a previous range, commit that line before the next word.
-                            if word_range_width > 0. {
+                            if word_range_width > 0. || current_visual_line.w > 0. {
                                 // Current word causing a wrap is not whitespace, so we ignore the
                                 // previous word if it's a whitespace.
                                 let trailing_blank = i > 0 && span.words[i - 1].blank;

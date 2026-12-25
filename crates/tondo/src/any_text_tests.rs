@@ -97,6 +97,16 @@ fn use_paragraph(
     paragraph.draw(&mut painter, system, (0, 0), Color::hex(0xffffff));
 }
 
+/// 每个看得见的字从哪个字节开始，按字节的先后。
+fn drawn(paragraph: &Paragraph) -> Vec<usize> {
+    let text = paragraph.text();
+    let mut bytes: Vec<usize> = paragraph.places().iter().map(|place| place.byte).collect();
+    bytes.retain(|byte| !text[*byte..].starts_with(char::is_whitespace));
+    bytes.sort_unstable();
+    bytes.dedup();
+    bytes
+}
+
 /// 平时过头两百段；`ANY_TEXT_SECONDS=60` 连着过这么久，`ANY_TEXT_SEED` 从第几段起。
 #[test]
 fn any_text_lays_out_and_draws() {
@@ -133,8 +143,12 @@ fn any_text_lays_out_and_draws() {
         let clamped = system.clamped_paragraph(&text, 14.0, FontWeight::Regular, width, lines);
         let rows = (clamped.height() / clamped.line_height()).round() as usize;
         assert!(rows <= lines.get(), "最多 {lines} 行，排出了 {rows} 行");
+        let whole = system.paragraph(&text, 14.0, FontWeight::Regular, None);
+        let wrapped = system.paragraph(&text, 14.0, FontWeight::Regular, Some(width));
+        assert_eq!(drawn(&whole), drawn(&wrapped), "折行一个字不少");
         for paragraph in [
-            system.paragraph(&text, 14.0, FontWeight::Regular, None),
+            whole,
+            wrapped,
             system.rich_paragraph(&spans, 14.0, Some(width)),
             clamped,
         ] {

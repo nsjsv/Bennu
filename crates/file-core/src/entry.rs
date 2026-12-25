@@ -21,6 +21,20 @@ pub enum FileKind {
     Other,
 }
 
+impl FileKind {
+    pub(crate) fn of(file_type: std::fs::FileType) -> Self {
+        if file_type.is_dir() {
+            Self::Directory
+        } else if file_type.is_file() {
+            Self::File
+        } else if file_type.is_symlink() {
+            Self::Symlink
+        } else {
+            Self::Other
+        }
+    }
+}
+
 /// 符号链接跟过去看到的东西。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkTarget {

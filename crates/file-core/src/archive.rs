@@ -1,16 +1,21 @@
 //! 新建压缩包：zip、7z 交给系统 7z，tar.gz / tar.xz / tar.zst 交给系统 tar 加对应的压缩程序。
 
+use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::num::NonZeroU64;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
-use self::compressed_tar::create_compressed_tar_archive;
-use self::seven_zip::create_archive_with_seven_zip;
-use crate::{ArchiveProgress, FileError, FileOperationControls};
+use self::compressed_tar::write_compressed_tar_archive;
+use self::seven_zip::write_archive_with_seven_zip;
+use crate::{
+    entry_name_candidates, rename_to_free_name, ArchiveProgress, EntryNameKind, FileError,
+    FileKind, FileOperationControls,
+};
 
 mod compressed_tar;
 mod seven_zip;
@@ -139,17 +144,92 @@ impl ArchiveCreationRequest {
             .collect()
     }
 
-    /// 失败、取消后删掉这次写出的半成品：坏了却顶着正常包的名字，留着会被当成好包用
-    /// （用户确认要删）。分卷时开始前已确认一卷都不存在，`target.NNN` 都是这次写的。
-    fn remove_outputs(&self) {
-        let outputs = match self.volume_size {
-            Some(_) => self.existing_outputs(),
-            None => vec![self.target.clone()],
-        };
-        for output in outputs {
-            let _ = fs::remove_file(output);
+    /// 写好的包（分卷是全部各卷）从 `staging` 放到目标，返回用户看到的那个文件。压缩途中目标名被别的东西
+    /// 占了就按「名字 2」顺延，那个不碰。
+    fn publish(&self, staging: &Path) -> Result<PathBuf, FileError> {
+        let name = self.target.file_name().expect("目标在入口处有名字");
+        let written = fs::read_dir(staging)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.file_name()))
+                    .collect::<io::Result<Vec<_>>>()
+            })
+            .map_err(|source| FileError::ReadDirectory {
+                path: staging.to_path_buf(),
+                source,
+            })?;
+        for target in self.numbered_targets() {
+            // 每一卷都是「目标名 + 卷号」；不分卷时卷号是空的。
+            let moves = written
+                .iter()
+                .map(|file| {
+                    let volume = &file.as_bytes()[name.len()..];
+                    let mut to = target.as_os_str().to_os_string();
+                    to.push(OsStr::from_bytes(volume));
+                    (staging.join(file), PathBuf::from(to))
+                })
+                .collect::<Vec<_>>();
+            if move_all_to_free_names(&moves)? {
+                return Ok(Self {
+                    target,
+                    ..self.clone()
+                }
+                .first_file());
+            }
+        }
+        Err(FileError::EntryNameCandidatesExhausted {
+            directory: self.target.parent().unwrap_or(Path::new("/")).to_path_buf(),
+            base: name.to_os_string(),
+        })
+    }
+
+    /// 目标，和编了号的目标。号加在整段后缀前面：`a 2.tar.gz`。
+    fn numbered_targets(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let name = self.target.file_name().expect("目标在入口处有名字");
+        let suffix = format!(".{}", self.format.extension());
+        let stem = name
+            .as_bytes()
+            .strip_suffix(suffix.as_bytes())
+            .map(OsStr::from_bytes);
+        entry_name_candidates(stem.unwrap_or(name), EntryNameKind::Directory).map(
+            move |mut candidate| {
+                if stem.is_some() {
+                    candidate.push(&suffix);
+                }
+                self.target.with_file_name(candidate)
+            },
+        )
+    }
+}
+
+/// 全部换到新名字；有一个名字被占了就全放回去、返回 `false`。
+fn move_all_to_free_names(moves: &[(PathBuf, PathBuf)]) -> Result<bool, FileError> {
+    let moved = |from: &Path, to: &Path| {
+        rename_to_free_name(from, to).map_err(|source| FileError::Rename {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            source,
+        })
+    };
+    for (index, (from, to)) in moves.iter().enumerate() {
+        match rename_to_free_name(from, to) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                for (from, to) in &moves[..index] {
+                    moved(to, from)?;
+                }
+                return Ok(false);
+            }
+            Err(source) => {
+                return Err(FileError::Rename {
+                    from: from.clone(),
+                    to: to.clone(),
+                    source,
+                })
+            }
         }
     }
+    Ok(true)
 }
 
 /// 第 `number` 卷：`x.7z` → `x.7z.001`。
@@ -160,7 +240,6 @@ fn volume_path(target: &Path, number: u32) -> PathBuf {
 }
 
 fn is_volume_of(path: &Path, target_name: &std::ffi::OsStr) -> bool {
-    use std::os::unix::ffi::OsStrExt;
     let (Some(name), target) = (path.file_name(), target_name.as_bytes()) else {
         return false;
     };
@@ -174,7 +253,7 @@ fn is_volume_of(path: &Path, target_name: &std::ffi::OsStr) -> bool {
 #[derive(Debug, Clone)]
 struct ArchiveEntry {
     relative_path: PathBuf,
-    is_directory: bool,
+    kind: FileKind,
     source_bytes: u64,
 }
 
@@ -212,14 +291,28 @@ pub async fn create_archive_with_controls_and_progress(
     if request.format == ArchiveFormat::Zip {
         ensure_utf8_zip_names(&sources)?;
     }
+    // 写在目标旁边自己的隐藏目录里，写完才换成正式名。失败、取消时连目录一起删：里面都是这次写的，目标
+    // 那个名字上不管有什么都碰不到；坏了的包也不会顶着正常的名字留下来（用户确认要删）。
+    let staging = tempfile::Builder::new()
+        .prefix(".bennu-compress-")
+        .tempdir_in(request.target.parent().unwrap_or(Path::new("/")))
+        .map_err(|source| FileError::CreateFile {
+            path: request.target.clone(),
+            source,
+        })?;
+    let written = staging
+        .path()
+        .join(request.target.file_name().expect("目标在入口处有名字"));
     match request.format {
         ArchiveFormat::Zip | ArchiveFormat::SevenZip => {
-            create_archive_with_seven_zip(request, sources, controls, progress).await
+            ensure_seven_zip_holds(&sources)?;
+            write_archive_with_seven_zip(&request, &sources, &written, controls, progress).await?;
         }
         ArchiveFormat::TarGz | ArchiveFormat::TarXz | ArchiveFormat::TarZst => {
-            create_compressed_tar_archive(request, sources, controls, progress).await
+            write_compressed_tar_archive(&request, &sources, &written, controls, progress).await?;
         }
     }
+    request.publish(staging.path())
 }
 
 fn validate_archive_request(request: &ArchiveCreationRequest) -> Result<(), FileError> {
@@ -227,6 +320,12 @@ fn validate_archive_request(request: &ArchiveCreationRequest) -> Result<(), File
         return Err(FileError::InvalidInput {
             path: request.target.clone(),
             message: "archive must contain at least one source".to_owned(),
+        });
+    }
+    if request.target.file_name().is_none() {
+        return Err(FileError::InvalidInput {
+            path: request.target.clone(),
+            message: "archive has no name".to_owned(),
         });
     }
     if !request.format.supports_password() && request.password.is_some() {
@@ -265,6 +364,7 @@ async fn scan_sources(
     let cancel = controls.cancellation_token();
     tokio::task::spawn_blocking(move || {
         let base_directory = common_source_parent(&sources)?;
+        ensure_target_is_outside(&target, &sources)?;
         let mut relative_sources = Vec::with_capacity(sources.len());
         let mut entries = Vec::new();
         for source in &sources {
@@ -287,7 +387,28 @@ async fn scan_sources(
     })?
 }
 
-/// 跟着符号链接走（压进去的是链接指向的内容），和外部命令的设置一致。
+/// 包放在被压缩的文件夹里面，会把写到一半的自己也压进去。
+fn ensure_target_is_outside(target: &Path, sources: &[PathBuf]) -> Result<(), FileError> {
+    let real = |path: &Path| {
+        fs::canonicalize(path).map_err(|source| FileError::Metadata {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    let landing = real(target.parent().unwrap_or(Path::new("/")))?;
+    for source in sources {
+        let is_directory = fs::symlink_metadata(source).is_ok_and(|metadata| metadata.is_dir());
+        if is_directory && landing.starts_with(real(source)?) {
+            return Err(FileError::InvalidInput {
+                path: target.to_path_buf(),
+                message: "the archive cannot be inside a folder that goes into it".to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 链接存成链接，不跟进去：指向上级的会没完没了，指向 `/` 的会把整个系统打进来，断了的会让整个压缩失败。
 fn collect_archive_entry(
     path: &Path,
     relative_path: PathBuf,
@@ -297,17 +418,21 @@ fn collect_archive_entry(
     if cancel.is_cancelled() {
         return Err(FileError::Cancelled);
     }
-    let metadata = fs::metadata(path).map_err(|source| FileError::Metadata {
+    let metadata = fs::symlink_metadata(path).map_err(|source| FileError::Metadata {
         path: path.to_path_buf(),
         source,
     })?;
-    let is_directory = metadata.is_dir();
+    let kind = FileKind::of(metadata.file_type());
     entries.push(ArchiveEntry {
         relative_path: relative_path.clone(),
-        is_directory,
-        source_bytes: if is_directory { 0 } else { metadata.len() },
+        kind,
+        source_bytes: if kind == FileKind::File {
+            metadata.len()
+        } else {
+            0
+        },
     });
-    if !is_directory {
+    if kind != FileKind::Directory {
         return Ok(());
     }
 
@@ -338,17 +463,6 @@ fn archive_source_bytes(entries: &[ArchiveEntry], target: &Path) -> Result<u64, 
                 message: "archive source byte total exceeds the supported range".to_owned(),
             })
     })
-}
-
-fn create_archive_file(path: &Path) -> Result<File, FileError> {
-    File::options()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|source| FileError::CreateFile {
-            path: path.to_path_buf(),
-            source,
-        })
 }
 
 fn common_source_parent(sources: &[PathBuf]) -> Result<PathBuf, FileError> {
@@ -414,6 +528,21 @@ fn ensure_utf8_zip_names(sources: &ArchiveSources) -> Result<(), FileError> {
         Some(entry) => Err(FileError::InvalidInput {
             path: sources.base_directory.join(&entry.relative_path),
             message: "ZIP archive entry names must be valid UTF-8".to_owned(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// 管道、套接字、设备：7z 会去打开它们，管道没有人写就永远等着。tar 自己认得，不用问。
+fn ensure_seven_zip_holds(sources: &ArchiveSources) -> Result<(), FileError> {
+    match sources
+        .entries
+        .iter()
+        .find(|entry| entry.kind == FileKind::Other)
+    {
+        Some(entry) => Err(FileError::InvalidInput {
+            path: sources.base_directory.join(&entry.relative_path),
+            message: "pipes, sockets and devices cannot go into this kind of archive".to_owned(),
         }),
         None => Ok(()),
     }

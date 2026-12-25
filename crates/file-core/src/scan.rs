@@ -170,15 +170,7 @@ pub async fn discover_directory_with_progress(
         };
         let entry = match file_type {
             Ok(file_type) => {
-                let kind = if file_type.is_dir() {
-                    FileKind::Directory
-                } else if file_type.is_file() {
-                    FileKind::File
-                } else if file_type.is_symlink() {
-                    FileKind::Symlink
-                } else {
-                    FileKind::Other
-                };
+                let kind = FileKind::of(file_type);
                 DiscoveredDirectoryEntry::new(entry_path, name, kind, is_hidden)
             }
             Err(source) => {

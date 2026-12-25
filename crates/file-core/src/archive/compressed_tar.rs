@@ -4,17 +4,16 @@
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Stdio;
 
 use tokio::process::Command;
 
 use super::{
-    create_archive_file, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveEntry,
-    ArchiveFormat, ArchiveSources,
+    ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveEntry, ArchiveFormat, ArchiveSources,
 };
 use crate::tar_job::{collect_output, pump_with_controls, tar_command, tar_failure, PumpFailure};
-use crate::{ArchiveProgress, ExternalTool, FileError, FileOperationControls};
+use crate::{ArchiveProgress, ExternalTool, FileError, FileKind, FileOperationControls};
 
 const TAR_BLOCK: u64 = 512;
 /// GNU tar 默认每 20 块写一次，结尾补齐到整记录。
@@ -87,55 +86,35 @@ impl TarCompressor {
     }
 }
 
-pub(super) async fn create_compressed_tar_archive(
-    request: ArchiveCreationRequest,
-    sources: ArchiveSources,
-    controls: FileOperationControls,
-    progress: impl FnMut(ArchiveProgress),
-) -> Result<PathBuf, FileError> {
-    let compressor = TarCompressor::of(request.format);
-    let command = compressor.command(request.compression_level)?;
-    let target = create_archive_file(&request.target)?;
-    let outcome = run_tar_compressor(
-        &request,
-        &sources,
-        target,
-        (compressor, command),
-        controls,
-        progress,
-    )
-    .await;
-    if outcome.is_err() {
-        request.remove_outputs();
-    }
-    outcome.map(|()| request.target)
-}
-
-async fn run_tar_compressor(
+pub(super) async fn write_compressed_tar_archive(
     request: &ArchiveCreationRequest,
     sources: &ArchiveSources,
-    target: fs::File,
-    (compressor, mut command): (TarCompressor, Command),
+    archive: &Path,
     mut controls: FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress),
 ) -> Result<(), FileError> {
+    let compressor = TarCompressor::of(request.format);
+    let mut command = compressor.command(request.compression_level)?;
+    let archive = fs::File::create_new(archive).map_err(|source| FileError::CreateFile {
+        path: request.target.clone(),
+        source,
+    })?;
     let spawn_error = |program: &str, source: std::io::Error| FileError::Archive {
         path: request.target.clone(),
         message: format!("could not run {program}: {source}"),
     };
     let mut packer = command
         .stdin(Stdio::piped())
-        .stdout(Stdio::from(target))
+        .stdout(Stdio::from(archive))
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|source| spawn_error(compressor.program(), source))?;
-    // --dereference / --hard-dereference：压进去的是链接指向的内容，和扫描时的大小一致；
-    // --sort=name：目录内按名字排，和扫描顺序一致，条目数才对得上。
+    // --hard-dereference：同一个文件的几个硬链接各存一份内容，单独解出哪一个都是完整的，和扫描时的大小也
+    // 一致；--sort=name：目录内按名字排，和扫描顺序一致，条目数才对得上。
     let mut tar = tar_command();
     tar.current_dir(&sources.base_directory)
         .arg("-c")
-        .arg("--dereference")
         .arg("--hard-dereference")
         .arg("--sort=name")
         .arg("-f")
@@ -248,8 +227,8 @@ impl TarStreamLayout {
 
 fn entry_stream_bytes(entry: &ArchiveEntry) -> u64 {
     // 目录名在包里带结尾的 `/`。
-    let name_bytes =
-        entry.relative_path.as_os_str().as_bytes().len() + usize::from(entry.is_directory);
+    let name_bytes = entry.relative_path.as_os_str().as_bytes().len()
+        + usize::from(entry.kind == FileKind::Directory);
     let long_name = if name_bytes > TAR_HEADER_NAME_BYTES {
         TAR_BLOCK + (name_bytes as u64 + 1).div_ceil(TAR_BLOCK) * TAR_BLOCK
     } else {
@@ -260,12 +239,14 @@ fn entry_stream_bytes(entry: &ArchiveEntry) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
-    fn entry(path: &str, is_directory: bool, source_bytes: u64) -> ArchiveEntry {
+    fn entry(path: &str, kind: FileKind, source_bytes: u64) -> ArchiveEntry {
         ArchiveEntry {
             relative_path: PathBuf::from(path),
-            is_directory,
+            kind,
             source_bytes,
         }
     }
@@ -274,9 +255,9 @@ mod tests {
     fn layout_counts_headers_padding_and_long_names() {
         let long = "x".repeat(150);
         let layout = TarStreamLayout::of(&[
-            entry("dir", true, 0),
-            entry("dir/a.txt", false, 100),
-            entry(&long, false, 513),
+            entry("dir", FileKind::Directory, 0),
+            entry("dir/a.txt", FileKind::File, 100),
+            entry(&long, FileKind::File, 513),
         ]);
 
         // 目录 512；a.txt 512 + 512；长名 512 + 512（151 字节的名字）+ 512 + 1024。

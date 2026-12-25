@@ -569,16 +569,7 @@ pub(crate) fn complete_entry_from_metadata(
     is_hidden: bool,
     metadata: &std::fs::Metadata,
 ) -> DirectoryEntry {
-    let file_type = metadata.file_type();
-    let kind = if file_type.is_dir() {
-        FileKind::Directory
-    } else if file_type.is_file() {
-        FileKind::File
-    } else if file_type.is_symlink() {
-        FileKind::Symlink
-    } else {
-        FileKind::Other
-    };
+    let kind = FileKind::of(metadata.file_type());
     let filesystem_metadata = filesystem_metadata_of(&path, metadata);
     let identity_names = DirectoryIdentityNames {
         owner_name: filesystem_metadata.user_id.map(user_name),

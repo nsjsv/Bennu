@@ -1,6 +1,6 @@
 //! 压缩成 zip / 7z：走系统 7z。总进度按 7z 报的百分比走，7z 不报单个文件的字节进度。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tokio::process::Command;
 
@@ -8,16 +8,17 @@ use super::{ArchiveCreationRequest, ArchiveFormat, ArchiveSources};
 use crate::seven_zip_job::{locate_seven_zip, run_seven_zip_job, SevenZipJobFailure};
 use crate::{ArchiveProgress, FileError, FileOperationControls};
 
-pub(super) async fn create_archive_with_seven_zip(
-    request: ArchiveCreationRequest,
-    sources: ArchiveSources,
+pub(super) async fn write_archive_with_seven_zip(
+    request: &ArchiveCreationRequest,
+    sources: &ArchiveSources,
+    archive: &Path,
     mut controls: FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress),
-) -> Result<PathBuf, FileError> {
-    let command = seven_zip_archive_command(&locate_seven_zip()?, &request, &sources);
+) -> Result<(), FileError> {
+    let command = seven_zip_archive_command(&locate_seven_zip()?, request, sources, archive);
     let total_bytes = sources.total_bytes;
     let total_entries = sources.entries.len();
-    let outcome = run_seven_zip_job(command, &mut controls, |sample| {
+    run_seven_zip_job(command, &mut controls, |sample| {
         progress(ArchiveProgress {
             completed_bytes: total_bytes * u64::from(sample.percent) / 100,
             total_bytes,
@@ -25,30 +26,28 @@ pub(super) async fn create_archive_with_seven_zip(
             total_entries: Some(total_entries),
         });
     })
-    .await;
-    let error = match outcome {
-        Ok(()) => return Ok(request.first_file()),
-        Err(SevenZipJobFailure::Interrupted(error)) => error,
-        Err(SevenZipJobFailure::Spawn(source)) => FileError::Archive {
+    .await
+    .map_err(|failure| match failure {
+        SevenZipJobFailure::Interrupted(error) => error,
+        SevenZipJobFailure::Spawn(source) => FileError::Archive {
             path: request.target.clone(),
             message: format!("could not run 7z: {source}"),
         },
-        Err(SevenZipJobFailure::Exited { status, stderr }) => FileError::Archive {
+        SevenZipJobFailure::Exited { status, stderr } => FileError::Archive {
             path: request.target.clone(),
             message: match String::from_utf8_lossy(&stderr).trim() {
                 "" => format!("7z exited with status {status}"),
                 stderr => stderr.to_owned(),
             },
         },
-    };
-    request.remove_outputs();
-    Err(error)
+    })
 }
 
 fn seven_zip_archive_command(
     program: &Path,
     request: &ArchiveCreationRequest,
     sources: &ArchiveSources,
+    archive: &Path,
 ) -> Command {
     let mut command = tool_confinement::file_operation_command(program);
     command
@@ -63,6 +62,10 @@ fn seven_zip_archive_command(
         })
         .arg(request.compression_level.seven_zip_level())
         .arg("-y")
+        // 名字按字面用：叫 `*` 的文件不当通配符，不然整个文件夹都进了包。
+        .arg("-spd")
+        // 链接存成链接。
+        .arg("-snl")
         .arg("-bsp1")
         .arg("-bso0");
     if request.format == ArchiveFormat::Zip {
@@ -81,7 +84,7 @@ fn seven_zip_archive_command(
             command.arg("-mem=AES256");
         }
     }
-    command.arg("--").arg(&request.target);
+    command.arg("--").arg(archive);
     for source in &sources.relative_sources {
         command.arg(source);
     }

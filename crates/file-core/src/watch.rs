@@ -377,16 +377,7 @@ fn observed_entry_at(path: &Path) -> Option<DiscoveredDirectoryEntry> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
     let name = path.file_name()?.to_os_string();
     let is_hidden = is_hidden_name(&name);
-    let file_type = metadata.file_type();
-    let kind = if file_type.is_dir() {
-        crate::entry::FileKind::Directory
-    } else if file_type.is_file() {
-        crate::entry::FileKind::File
-    } else if file_type.is_symlink() {
-        crate::entry::FileKind::Symlink
-    } else {
-        crate::entry::FileKind::Other
-    };
+    let kind = crate::entry::FileKind::of(metadata.file_type());
     Some(DiscoveredDirectoryEntry::with_complete_filesystem_metadata(
         path.to_path_buf(),
         name,

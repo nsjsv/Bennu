@@ -246,7 +246,7 @@ async fn archive_creation_waits_for_running_state_before_progress_and_side_effec
     assert!(callback_count.load(std::sync::atomic::Ordering::Relaxed) > 0);
 }
 
-/// 压到一半暂停：不再往 gzip 送数据，目标文件不再长；停着时取消，删掉半成品。
+/// 压到一半暂停：不再往 gzip 送数据，写着的文件不再长，正式名还没出现；停着时取消，什么都不留。
 #[tokio::test]
 async fn tar_gz_creation_pauses_and_cancel_removes_the_half_made_archive() {
     let dir = tempdir().unwrap();
@@ -272,9 +272,16 @@ async fn tar_gz_creation_pauses_and_cancel_removes_the_half_made_archive() {
 
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(!creation.is_finished(), "paused creation must wait");
-    let size_while_paused = fs::metadata(&target).unwrap().len();
+    assert!(!target.exists());
+    let staging = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .expect("the archive is written in its own folder");
+    let written = staging.join("large.tar.gz");
+    let size_while_paused = fs::metadata(&written).unwrap().len();
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert_eq!(fs::metadata(&target).unwrap().len(), size_while_paused);
+    assert_eq!(fs::metadata(&written).unwrap().len(), size_while_paused);
 
     cancel.cancel();
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), creation)
@@ -283,6 +290,7 @@ async fn tar_gz_creation_pauses_and_cancel_removes_the_half_made_archive() {
         .unwrap();
     assert!(matches!(outcome, Err(FileError::Cancelled)), "{outcome:?}");
     assert!(!target.exists());
+    assert!(!staging.exists());
     drop(pause_sender);
 }
 

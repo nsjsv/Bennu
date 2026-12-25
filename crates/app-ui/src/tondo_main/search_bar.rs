@@ -15,7 +15,7 @@ use tondo_ui::{
 
 use super::MainShell;
 use crate::model::{
-    Message, SearchDateField, SearchDatePreset, SearchFilterPick, SearchSizePreset,
+    BrowserPaneId, Message, SearchDateField, SearchDatePreset, SearchFilterPick, SearchSizePreset,
     SearchWorkspaceState,
 };
 use crate::search_filter_labels::{
@@ -40,6 +40,7 @@ pub(super) enum FilterPanel {
 
 pub(super) fn search_bar(
     shell: &MainShell,
+    pane: BrowserPaneId,
     search: &SearchWorkspaceState,
     results: usize,
 ) -> Element<MainShell> {
@@ -53,17 +54,19 @@ pub(super) fn search_bar(
     let mut parts = vec![
         filter(
             shell,
+            pane,
             Some(IconSymbol::Search),
             search.root.selected_scope().label(),
             false,
             scope_menu,
         ),
         with_panel(
-            shell,
+            (shell, pane),
             search,
             FilterPanel::Extensions,
             filter(
                 shell,
+                pane,
                 Some(IconSymbol::File),
                 types_label(filters, &type_order),
                 !filters.selected_entry_types.is_empty() || filters.custom_extensions_are_active(),
@@ -81,6 +84,7 @@ pub(super) fn search_bar(
         ),
         false => filter(
             shell,
+            pane,
             None,
             text_scope_label(filters.text_scope),
             filters.text_scope != SearchTextScope::NameAndContent,
@@ -89,17 +93,19 @@ pub(super) fn search_bar(
     });
     parts.push(filter(
         shell,
+        pane,
         Some(IconSymbol::History),
         time_label(filters),
         filters.date_preset != SearchDatePreset::Any,
         time_menu,
     ));
     parts.push(with_panel(
-        shell,
+        (shell, pane),
         search,
         FilterPanel::Size,
         filter(
             shell,
+            pane,
             Some(IconSymbol::HardDrive),
             filters.size_preset.label(),
             filters.size_preset != SearchSizePreset::Any,
@@ -110,6 +116,7 @@ pub(super) fn search_bar(
     if !browser.known_tags.is_empty() || !filters.required_tags.is_empty() {
         parts.push(filter(
             shell,
+            pane,
             Some(IconSymbol::Tag),
             tags_label(&filters.required_tags),
             !filters.required_tags.is_empty(),
@@ -120,7 +127,9 @@ pub(super) fn search_bar(
         tooltip(
             icon_button(shell.pictures.symbol(IconSymbol::Regex))
                 .toggled(regex)
-                .on_press(|shell: &mut MainShell| shell.dispatch(Message::SearchRegexToggled)),
+                .on_press(move |shell: &mut MainShell| {
+                    act(shell, pane, Message::SearchRegexToggled)
+                }),
             tr!("Regex"),
         )
         .into(),
@@ -129,7 +138,9 @@ pub(super) fn search_bar(
         parts.push(
             button(tr!("Reset filters"))
                 .plain()
-                .on_press(|shell: &mut MainShell| shell.dispatch(Message::SearchFiltersReset))
+                .on_press(move |shell: &mut MainShell| {
+                    act(shell, pane, Message::SearchFiltersReset)
+                })
                 .into(),
         );
     }
@@ -153,8 +164,9 @@ pub(super) fn search_bar(
         parts.push(delayed(working, WORKING_DELAY).into());
     }
     let close = tooltip(
-        icon_button(shell.pictures.symbol(IconSymbol::Close))
-            .on_press(|shell: &mut MainShell| shell.dispatch(Message::SearchWorkspaceClosed)),
+        icon_button(shell.pictures.symbol(IconSymbol::Close)).on_press(
+            move |shell: &mut MainShell| act(shell, pane, Message::SearchWorkspaceClosed),
+        ),
         tr!("Close search"),
     );
     row![container(wrap(parts).gap(6.0)).width(fill()), close,]
@@ -173,12 +185,16 @@ pub(super) fn search_bar(
 /// 带当前值的筛选按钮，点开是 `items` 给的菜单。
 fn filter(
     shell: &MainShell,
+    pane: BrowserPaneId,
     symbol: Option<IconSymbol>,
     label: String,
     active: bool,
-    items: fn(&MainShell) -> Vec<MenuItem<MainShell>>,
+    items: fn(&MainShell, BrowserPaneId) -> Vec<MenuItem<MainShell>>,
 ) -> Element<MainShell> {
-    menu_button(face(shell, symbol, label, active), items).into()
+    menu_button(face(shell, symbol, label, active), move |shell| {
+        items(shell, pane)
+    })
+    .into()
 }
 
 /// 按钮的样子：图标、当前值、往下的小箭头；改过的垫一层淡的强调色。
@@ -223,7 +239,7 @@ fn face(
 
 /// `button` 下面挂着 `panel` 那块小面板（这一次搜索里开着的话）：在外面按了、回车、Esc 都收起。
 fn with_panel(
-    shell: &MainShell,
+    (shell, pane): (&MainShell, BrowserPaneId),
     search: &SearchWorkspaceState,
     panel: FilterPanel,
     button: Element<MainShell>,
@@ -233,6 +249,7 @@ fn with_panel(
         FilterPanel::Extensions => column![
             caption(tr!("Custom extensions")),
             field(
+                pane,
                 &search.filters.custom_extensions,
                 tr!("e.g. pdf, docx"),
                 Message::SearchCustomExtensionsChanged,
@@ -242,6 +259,7 @@ fn with_panel(
         FilterPanel::Size => column![
             caption(tr!("Min size")),
             field(
+                pane,
                 &search.filters.custom_size_min,
                 tr!("e.g. 10 MiB"),
                 Message::SearchCustomSizeMinChanged,
@@ -249,6 +267,7 @@ fn with_panel(
             .focused(true),
             caption(tr!("Max size")),
             field(
+                pane,
                 &search.filters.custom_size_max,
                 tr!("e.g. 2 GiB"),
                 Message::SearchCustomSizeMaxChanged,
@@ -265,20 +284,21 @@ fn caption(label: String) -> Element<MainShell> {
 
 /// 小面板里的一个输入框：打的字交给状态机，回车、Esc 收起面板。
 fn field(
+    pane: BrowserPaneId,
     value: &str,
     placeholder: String,
     changed: fn(String) -> Message,
 ) -> tondo_ui::TextInput<MainShell> {
     text_input(value)
         .placeholder(placeholder)
-        .on_change(move |shell: &mut MainShell, typed| shell.dispatch(changed(typed)))
+        .on_change(move |shell: &mut MainShell, typed| act(shell, pane, changed(typed)))
         .on_submit(close_panel)
         .on_cancel(close_panel)
         .width(fill())
 }
 
-fn open_panel(shell: &mut MainShell, panel: FilterPanel) {
-    let search = searching(&shell.browser).session_id();
+fn open_panel(shell: &mut MainShell, pane: BrowserPaneId, panel: FilterPanel) {
+    let search = searching(shell, pane).session_id();
     shell.filter_panel = Some((search, panel));
 }
 
@@ -286,24 +306,36 @@ fn close_panel(shell: &mut MainShell) {
     shell.filter_panel = None;
 }
 
-/// 筛选条只在搜索开着时画，菜单开着时也是。
-fn searching(browser: &crate::app::FileBrowser) -> &SearchWorkspaceState {
-    browser.open_search().expect("筛选条只在搜索开着时画")
+/// 筛选条说的是它自己那个窗格的搜索：分屏时可能不是正用着的那一边。只在搜索开着时画，菜单开着时也是。
+fn searching(shell: &MainShell, pane: BrowserPaneId) -> &SearchWorkspaceState {
+    let search = shell.browser.pane_tab(pane).open_search();
+    search.expect("筛选条只在搜索开着时画")
+}
+
+/// 状态机改的是正用着的窗格的搜索：先把这一边换成正用着的。
+fn act(shell: &mut MainShell, pane: BrowserPaneId, message: Message) {
+    shell.dispatch(Message::PaneFocused(pane));
+    shell.dispatch(message);
 }
 
 /// 菜单里选了一档：开着的要打字的小面板收起（菜单挂在它的按钮上，按菜单不算按在面板外面）。
-fn pick(label: String, checked: bool, message: Message) -> MenuItem<MainShell> {
+fn pick(
+    pane: BrowserPaneId,
+    label: String,
+    checked: bool,
+    message: Message,
+) -> MenuItem<MainShell> {
     menu_item(label)
         .checked(checked)
         .on_press(move |shell: &mut MainShell| {
             close_panel(shell);
-            shell.dispatch(message.clone());
+            act(shell, pane, message.clone());
         })
 }
 
 /// 在哪儿找。「上次位置」后面写是哪个文件夹。
-fn scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
-    let search = searching(&shell.browser);
+fn scope_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
+    let search = searching(shell, pane);
     let selected = search.root.selected_scope();
     let last = search.root.last_location_directory();
     search
@@ -319,6 +351,7 @@ fn scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
                 _ => scope.label(),
             };
             pick(
+                pane,
                 label,
                 scope == selected,
                 Message::SearchFilterPicked(SearchFilterPick::Scope(scope)),
@@ -328,9 +361,9 @@ fn scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
 }
 
 /// 选几种类型；最后是自己打后缀（在用着时打勾），选了在按钮下面弹出输入框。
-fn types_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+fn types_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
     let browser = &shell.browser;
-    let search = searching(browser);
+    let search = searching(shell, pane);
     let mut items: Vec<MenuItem<MainShell>> = browser
         .user_config()
         .context_menus
@@ -338,6 +371,7 @@ fn types_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
         .into_iter()
         .map(|entry_type| {
             pick(
+                pane,
                 entry_type.label(),
                 search.filters.entry_type_is_selected(entry_type),
                 Message::SearchEntryTypeToggled(entry_type),
@@ -348,17 +382,20 @@ fn types_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     items.push(
         menu_item(tr!("Custom extensions…"))
             .checked(search.filters.custom_extensions_are_active())
-            .on_press(|shell: &mut MainShell| open_panel(shell, FilterPanel::Extensions)),
+            .on_press(move |shell: &mut MainShell| {
+                open_panel(shell, pane, FilterPanel::Extensions);
+            }),
     );
     items
 }
 
-fn text_scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
-    let search = searching(&shell.browser);
+fn text_scope_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
+    let search = searching(shell, pane);
     [SearchTextScope::NameAndContent, SearchTextScope::NameOnly]
         .into_iter()
         .map(|scope| {
             pick(
+                pane,
                 text_scope_label(scope),
                 scope == search.filters.text_scope,
                 Message::SearchFilterPicked(SearchFilterPick::TextScope(scope)),
@@ -368,13 +405,14 @@ fn text_scope_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
 }
 
 /// 先选按哪个时间（修改、创建、访问），再选多近。
-fn time_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
-    let search = searching(&shell.browser);
+fn time_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
+    let search = searching(shell, pane);
     let filters = &search.filters;
     let mut items: Vec<MenuItem<MainShell>> = SearchDateField::ALL
         .into_iter()
         .map(|field| {
             pick(
+                pane,
                 field.label(),
                 field == filters.date_field,
                 Message::SearchDateFieldSelected(field),
@@ -384,6 +422,7 @@ fn time_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     items.push(separator());
     items.extend(SearchDatePreset::ALL.into_iter().map(|preset| {
         pick(
+            pane,
             preset.label(),
             preset == filters.date_preset,
             Message::SearchFilterPicked(SearchFilterPick::DatePreset(preset)),
@@ -393,12 +432,13 @@ fn time_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
 }
 
 /// 大小的几档；选「自定义」在按钮下面弹出最小、最大两个输入框（已经是自定义时再选一次是改它）。
-fn size_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
-    let search = searching(&shell.browser);
+fn size_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
+    let search = searching(shell, pane);
     SearchSizePreset::ALL
         .into_iter()
         .map(|preset| {
             let item = pick(
+                pane,
                 preset.label(),
                 preset == search.filters.size_preset,
                 Message::SearchFilterPicked(SearchFilterPick::Size(preset)),
@@ -406,19 +446,19 @@ fn size_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
             if preset != SearchSizePreset::Custom {
                 return item;
             }
-            item.on_press(|shell: &mut MainShell| {
+            item.on_press(move |shell: &mut MainShell| {
                 let custom = SearchFilterPick::Size(SearchSizePreset::Custom);
-                shell.dispatch(Message::SearchFilterPicked(custom));
-                open_panel(shell, FilterPanel::Size);
+                act(shell, pane, Message::SearchFilterPicked(custom));
+                open_panel(shell, pane, FilterPanel::Size);
             })
         })
         .collect()
 }
 
 /// 已知标签多选，选上的都要有；同名不同色是两个标签，后面写颜色。
-fn tags_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
+fn tags_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
     let browser = &shell.browser;
-    let search = searching(browser);
+    let search = searching(shell, pane);
     let filters = &search.filters;
     let mut choices: Vec<file_search::TagFilter> = browser
         .known_tags
@@ -443,6 +483,7 @@ fn tags_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
                 .color
                 .map_or_else(|| tr!("Any color"), TagColorLook::label);
             pick(
+                pane,
                 format!("{} · {}", tag.name, color),
                 filters.requires_tag(&tag),
                 Message::SearchTagToggled(tag),

@@ -584,3 +584,42 @@ fn pixels(canvas: &Canvas) -> Vec<[u8; 4]> {
     let places = (0..SIZE.height).flat_map(|y| (0..SIZE.width).map(move |x| (x, y)));
     places.map(|(x, y)| canvas.rgba_at(x, y)).collect()
 }
+
+/// 分屏时筛选条管的是它自己那一边：正用着的是另一边、那边又没在搜索，点它也照样开出菜单，选了改的是这一边。
+#[test]
+fn a_filter_bar_works_on_its_own_side_of_the_split() {
+    let mut window = Window::showing(BrowserViewMode::List, vec![entry("a.txt", FileKind::File)]);
+    window.change(|shell| {
+        shell.dispatch(Message::SearchInputFocusChanged(true));
+        shell.dispatch(Message::SearchInputFocusChanged(false));
+        drop(shell.browser.invoke_shortcut(ShortcutAction::ToggleSplit));
+    });
+    let searching = |window: &Window, pane| window.browser().pane_tab(pane).open_search().is_some();
+    let (left, right) = (window.browser().panes[0].id, window.browser().panes[1].id);
+    assert_eq!(window.browser().active_pane_id(), right);
+    assert_eq!(
+        (searching(&window, left), searching(&window, right)),
+        (true, false)
+    );
+
+    // 顶上的、在哪找的，第三个是类型。
+    let types = window
+        .runtime
+        .bounds_of::<tondo_ui::MenuButton<MainShell>>(MAIN_WINDOW)[2];
+    window.press(
+        (f64::from(types.x + 8), f64::from(types.y + 8)),
+        PointerButton::Primary,
+    );
+    assert!(window.menu_is_open());
+    window.key(Key::Down);
+    window.key(Key::Enter);
+
+    let filters = &window
+        .browser()
+        .pane_tab(left)
+        .open_search()
+        .unwrap()
+        .filters;
+    assert_eq!(filters.selected_entry_types.len(), 1);
+    assert_eq!(window.browser().active_pane_id(), left);
+}

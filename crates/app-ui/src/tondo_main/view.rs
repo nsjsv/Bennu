@@ -232,7 +232,7 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let bar = tab.open_search().map(|search| {
         // 还没搜：下面是这个文件夹的文件，不是结果。
         let results = tab.location.search().map_or(0, |_| tab.entries.len());
-        let bar = container(search_bar(shell, search, results))
+        let bar = container(search_bar(shell, pane, search, results))
             .padding(Edges {
                 left: CONTENT_INSET,
                 right: CONTENT_INSET,

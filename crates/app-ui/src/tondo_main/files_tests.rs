@@ -720,3 +720,36 @@ fn an_empty_search_only_offers_steps_that_would_widen_it() {
     search.filters = Default::default();
     assert!(next_steps(&search).is_empty());
 }
+
+/// 指针没动、换了视图：和本来就是这种视图、指针刚挪过来时画的一样，悬停的底不留在旧地方，也不会没有。
+#[test]
+fn switching_views_under_a_resting_pointer_hovers_what_is_under_it_now() {
+    let resting = |mode, y| {
+        let mut window = Window::showing(mode, numbered(2));
+        window.send(InputEvent::PointerMoved { x: 262.0, y });
+        window
+    };
+    let modes = [
+        BrowserViewMode::List,
+        BrowserViewMode::Icons,
+        BrowserViewMode::Columns,
+    ];
+    for (from, to) in modes
+        .into_iter()
+        .flat_map(|from| modes.map(|to| (from, to)))
+    {
+        // 换了视图以后还是第一项、换成了第二项。
+        for y in [104.0, 138.0] {
+            let mut switched = resting(from, y);
+            switched.change(move |shell| shell.browser.tab_mut().choose_view_mode(to));
+            switched.settle();
+            let same = pixels(&switched.canvas) == pixels(&resting(to, y).canvas);
+            assert!(same, "{from:?} -> {to:?}, {y}");
+        }
+    }
+}
+
+fn pixels(canvas: &Canvas) -> Vec<[u8; 4]> {
+    let places = (0..SIZE.height).flat_map(|y| (0..SIZE.width).map(move |x| (x, y)));
+    places.map(|(x, y)| canvas.rgba_at(x, y)).collect()
+}

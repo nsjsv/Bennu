@@ -150,6 +150,7 @@ impl<A: App> Pane<A> {
             node: id,
             scale: self.tree.surface_scale(self.tree.surface(id)),
             modifiers: common.modifiers,
+            pointer_at: self.pointer,
             drag_at: self.dragging_in.map(|drag| drag.at),
             double_click: common.double_click,
             caret_blink: common.caret_blink,

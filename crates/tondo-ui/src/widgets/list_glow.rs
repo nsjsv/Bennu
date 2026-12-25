@@ -616,11 +616,18 @@ impl<S: 'static> List<S> {
         }
     }
 
-    /// 内容在不动的指针底下滚过去，指针下面换成了第 `item` 个：悬停那块直接到那里。滑过去的话一路落在指针
-    /// 后面，被内容带走一大截再追回来（2026-12-14 用户：「滚动画面高亮会错位」）。
+    /// 内容在不动的指针底下滚过去，指针下面换成了第 `item` 个，或者还是它、但占的格子换了样（列表换成网格、窗口
+    /// 变宽了）：悬停那块直接到那里。滑过去的话一路落在指针后面，被内容带走一大截再追回来（2026-12-14 用户：
+    /// 「滚动画面高亮会错位」）。
     pub(super) fn hover_lands_on(&mut self, item: Option<usize>) {
-        if let Some(((top, bottom), (left, right))) = self.rehover(item) {
-            let hover = &mut self.glows.hover;
+        self.rehover(item);
+        let Some(item) = self.glows.hovered else {
+            return;
+        };
+        let target = self.glow_target(&(item..item + 1));
+        let hover = &mut self.glows.hover;
+        if hover.aimed() != target {
+            let ((top, bottom), (left, right)) = target;
             hover.rows.jump_to(top, bottom);
             hover.columns.jump_to(left, right);
         }

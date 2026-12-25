@@ -20,6 +20,7 @@ pub struct EventCx<'a, S: 'static> {
     pub(crate) node: NodeId,
     pub(crate) scale: f32,
     pub(crate) modifiers: Modifiers,
+    pub(crate) pointer_at: Option<(f64, f64)>,
     pub(crate) drag_at: Option<(f64, f64)>,
     pub(crate) double_click: Duration,
     pub(crate) caret_blink: CaretBlink,
@@ -56,6 +57,12 @@ impl<S: 'static> EventCx<'_, S> {
     /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers
+    }
+
+    /// 指针现在停在哪（和 `PointerMoved` 报的同一套坐标）。在不动的指针底下冒出来的控件（换了视图、进了文件夹）只
+    /// 收到 `Hovered(true)`，按它看停在自己的哪一处。
+    pub fn pointer_at(&self) -> Option<(f64, f64)> {
+        self.pointer_at
     }
 
     /// 拖进窗口里来的东西现在停在哪（窗口坐标，物理像素）；没有拖着东西进来、已经放下或拖走了是 `None`。

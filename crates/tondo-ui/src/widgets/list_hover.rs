@@ -58,22 +58,18 @@ impl<S: 'static> List<S> {
 
     /// 悬停那块跟着指针：先记下指针，不拦着别的处理。
     fn track_pointer(&mut self, event: &Event, cx: &mut EventCx<'_, S>) {
-        let under = match *event {
-            Event::PointerMoved { x, y } => {
-                let bounds = cx.bounds();
-                self.pointer = Some((x - f64::from(bounds.x), y - f64::from(bounds.y)));
-                let under = (y >= f64::from(bounds.y + self.pinned))
-                    .then(|| self.item_under(self.to_content(cx, (x, y))))
-                    .flatten();
-                cx.invalidate(Change::ANIMATE);
-                under
-            }
-            Event::Hovered(false) => {
-                self.pointer = None;
-                None
-            }
+        let pointer = match *event {
+            Event::PointerMoved { x, y } => Some((x, y)),
+            Event::Hovered(true) => cx.pointer_at(),
+            Event::Hovered(false) => None,
             _ => return,
         };
+        let bounds = cx.bounds();
+        self.pointer = pointer.map(|(x, y)| (x - f64::from(bounds.x), y - f64::from(bounds.y)));
+        let under = pointer
+            .filter(|(_, y)| *y >= f64::from(bounds.y + self.pinned))
+            .and_then(|pointer| self.item_under(self.to_content(cx, pointer)));
+        cx.invalidate(Change::ANIMATE);
         self.hover_over(under);
         if under == self.pointed {
             return;

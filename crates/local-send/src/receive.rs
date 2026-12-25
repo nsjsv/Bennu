@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,9 +25,10 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
 use tokio::time::{timeout_at, Instant};
 
 use crate::device::{DeviceInfo, FileMetadata, PrepareUploadRequest, PrepareUploadResponse};
-use crate::{AcceptPolicy, Favorite, ReceiverConfig, ServiceEvent};
+use crate::{AcceptPolicy, Favorite, ReceiveEvent, ReceiverConfig, ServiceEvent};
 
 mod destination;
+mod inbox;
 mod listener;
 mod partial_file;
 mod report;
@@ -34,9 +36,10 @@ mod sessions;
 mod tls;
 
 pub(crate) use destination::numbered_names;
+pub use inbox::Inbox;
 pub(crate) use listener::{port_already_released, spawn_server, Peer, PortReleased};
 pub use report::{ReceiveReport, ReceivedFile, ReceivedOutcome};
-pub(crate) use sessions::{CancelQuery, ReceiveSessions, SessionEvents, UploadQuery};
+pub(crate) use sessions::{Arrival, CancelQuery, ReceiveSessions, SessionEvents, UploadQuery};
 pub(crate) use tls::server_config;
 
 /// 不是收藏的设备 prepare-upload 挂起等用户确认多久，过了回 403。人不在窗口前时从通知里答，还可能要拿两台设备对照
@@ -48,24 +51,6 @@ pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(180);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextLease(Arc<()>);
 
-/// 只来一次的终态（监听失败）：队列满时另起一个任务等空位，发起它的请求被丢掉也照样送到。
-async fn deliver_terminal(events: &mpsc::Sender<ServiceEvent>, event: ServiceEvent) {
-    use mpsc::error::TrySendError;
-
-    let event = match events.try_send(event) {
-        Ok(()) | Err(TrySendError::Closed(_)) => return,
-        Err(TrySendError::Full(event)) => event,
-    };
-    let events = events.clone();
-    tokio::spawn(async move {
-        if let Ok(permit) = events.reserve().await {
-            permit.send(event);
-        }
-    })
-    .await
-    .expect("终态交付任务不由请求取消");
-}
-
 /// 新来的请求收不收；已经放行的会话不受影响。
 enum NewRequests {
     /// 不是收藏的设备的挂起确认：session_id → 决策回写端。
@@ -76,6 +61,8 @@ enum NewRequests {
 /// receive 服务共享状态。
 pub(crate) struct ReceiveState {
     own_device: DeviceInfo,
+    /// 新开的会话收到这里；已经开了的还收到它们开的时候那个。
+    download_dir: PathBuf,
     accept: AcceptPolicy,
     pin: Option<String>,
     /// 每个 IP 连续输错 PIN 的次数；接收端换代（重启、改 PIN）即清零。
@@ -84,11 +71,10 @@ pub(crate) struct ReceiveState {
     favorites: watch::Receiver<Vec<Favorite>>,
     new_requests: SyncMutex<NewRequests>,
     text_lease: SyncMutex<TextLease>,
-    /// 放行之后的会话：发送方按握手证书指纹认。
-    pub(crate) sessions: ReceiveSessions,
+    /// 放行之后的会话（发送方按握手证书指纹认）和收到的东西的事件。
+    pub(crate) inbox: Inbox,
     devices: Arc<Mutex<crate::discovery::DeviceTable>>,
     discovery: broadcast::Sender<ServiceEvent>,
-    events: mpsc::Sender<ServiceEvent>,
     confirm_timeout: Duration,
 }
 
@@ -99,24 +85,21 @@ impl ReceiveState {
         favorites: watch::Receiver<Vec<Favorite>>,
         devices: Arc<Mutex<crate::discovery::DeviceTable>>,
         discovery: broadcast::Sender<ServiceEvent>,
-        events: mpsc::Sender<ServiceEvent>,
+        inbox: Inbox,
         confirm_timeout: Duration,
     ) -> Self {
         ReceiveState {
             own_device,
+            download_dir: receiver.download_dir,
             accept: receiver.accept,
             pin: receiver.pin,
             pin_failures: Mutex::new(HashMap::new()),
             favorites,
             new_requests: SyncMutex::new(NewRequests::Taken(HashMap::new())),
             text_lease: SyncMutex::default(),
-            sessions: ReceiveSessions::new(
-                receiver.download_dir,
-                SessionEvents::Service(events.clone()),
-            ),
+            inbox,
             devices,
             discovery,
-            events,
             confirm_timeout,
         }
     }
@@ -288,12 +271,12 @@ async fn prepare_upload(
         let Some(lease) = state.claim_text(&request.info.fingerprint) else {
             return (StatusCode::CONFLICT, Json(None));
         };
-        let message = ServiceEvent::MessageReceived {
+        let message = ReceiveEvent::MessageReceived {
             device: request.info,
             text,
             lease,
         };
-        return match state.events.send(message).await {
+        return match state.inbox.events.send(message).await {
             Ok(()) => (StatusCode::NO_CONTENT, Json(None)),
             Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(None)),
         };
@@ -305,10 +288,19 @@ async fn prepare_upload(
         Err(status) => return (status, Json(None)),
     };
     let response = state
+        .inbox
         .sessions
-        .open(&session_id, &request.info.fingerprint, &request.files)
+        .open(
+            &session_id,
+            Arrival {
+                owner: &request.info.fingerprint,
+                port: state.own_device.port,
+                download_dir: &state.download_dir,
+            },
+            &request.files,
+        )
         .await;
-    accepted.send(ServiceEvent::RequestAccepted {
+    accepted.send(ReceiveEvent::RequestAccepted {
         session_id,
         device: request.info,
         files: request.files.into_values().collect(),
@@ -319,7 +311,7 @@ async fn prepare_upload(
 struct PendingRequest<'a, 'id> {
     state: &'a ReceiveState,
     session_id: &'id str,
-    decision: Option<mpsc::Permit<'a, ServiceEvent>>,
+    decision: Option<mpsc::Permit<'a, ReceiveEvent>>,
 }
 
 impl Drop for PendingRequest<'_, '_> {
@@ -328,7 +320,7 @@ impl Drop for PendingRequest<'_, '_> {
             if let NewRequests::Taken(pending) = &mut *self.state.new_requests.lock() {
                 pending.remove(self.session_id);
             }
-            permit.send(ServiceEvent::RequestRejected {
+            permit.send(ReceiveEvent::RequestRejected {
                 session_id: self.session_id.to_owned(),
             });
         }
@@ -339,9 +331,10 @@ async fn request_acceptance<'a>(
     state: &'a ReceiveState,
     session_id: &str,
     request: &PrepareUploadRequest,
-) -> Result<mpsc::Permit<'a, ServiceEvent>, StatusCode> {
+) -> Result<mpsc::Permit<'a, ReceiveEvent>, StatusCode> {
     if state.accepts_without_asking(&request.info.fingerprint) {
         return state
+            .inbox
             .events
             .reserve()
             .await
@@ -349,7 +342,7 @@ async fn request_acceptance<'a>(
     }
 
     let deadline = Instant::now() + state.confirm_timeout;
-    let mut permits = timeout_at(deadline, state.events.reserve_many(2))
+    let mut permits = timeout_at(deadline, state.inbox.events.reserve_many(2))
         .await
         .map_err(|_| StatusCode::FORBIDDEN)?
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
@@ -366,14 +359,14 @@ async fn request_acceptance<'a>(
     permits
         .next()
         .expect("已为请求和答复预留两个位置")
-        .send(ServiceEvent::IncomingRequest {
+        .send(ReceiveEvent::IncomingRequest {
             device: request.info.clone(),
             session_id: session_id.to_owned(),
             files: request.files.values().cloned().collect(),
         });
     let answer = tokio::select! {
         answer = timeout_at(deadline, decision) => answer,
-        () = state.events.closed() => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        () = state.inbox.events.closed() => return Err(StatusCode::SERVICE_UNAVAILABLE),
     };
     match answer {
         Ok(Ok(true)) => Ok(pending
@@ -391,9 +384,15 @@ async fn upload(
     body: Body,
 ) -> impl IntoResponse {
     // 另起一个任务收：连接断了这里就不再往下走，文件槽会一直停在「正在收」。
-    tokio::spawn(async move { state.sessions.upload(&peer.fingerprint, &query, body).await })
-        .await
-        .expect("收文件的任务没有人取消")
+    tokio::spawn(async move {
+        state
+            .inbox
+            .sessions
+            .upload(&peer.fingerprint, &query, body)
+            .await
+    })
+    .await
+    .expect("收文件的任务没有人取消")
 }
 
 /// 对方取消：只有发起这次会话的那张证书能取消。
@@ -403,6 +402,7 @@ async fn cancel(
     Query(query): Query<CancelQuery>,
 ) -> StatusCode {
     state
+        .inbox
         .sessions
         .cancel_from(&peer.fingerprint, &query.session_id)
         .await

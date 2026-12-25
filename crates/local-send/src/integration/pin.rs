@@ -3,14 +3,14 @@
 use std::time::Duration;
 
 use reqwest::StatusCode;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 
 use super::{
     files_map, free_port, meta, remote_device, start_receiver_with, wait_for, wait_until_serving,
     ReceiveServer,
 };
 use crate::device::PrepareUploadRequest;
-use crate::{AcceptPolicy, LocalSendError, ServiceEvent};
+use crate::{AcceptPolicy, LocalSendError, ReceiveEvent};
 
 async fn spawn(
     accept: AcceptPolicy,
@@ -72,7 +72,7 @@ async fn a_pin_is_required_from_everyone_including_favorites() {
     // 被 PIN 挡下的请求不弹确认、不进会话。
     assert!(matches!(
         server.events.try_recv(),
-        Err(broadcast::error::TryRecvError::Empty)
+        Err(mpsc::error::TryRecvError::Empty)
     ));
     assert_eq!(prepare(&server, Some("4821")).await, StatusCode::CREATED);
 }
@@ -126,7 +126,7 @@ async fn asking_everyone_asks_favorites_too() {
     // 没人确认：超时拒绝。
     assert_eq!(prepare(&server, None).await, StatusCode::FORBIDDEN);
     wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::IncomingRequest { .. })
+        matches!(event, ReceiveEvent::IncomingRequest { .. })
     })
     .await;
 }
@@ -186,7 +186,7 @@ async fn the_sender_tells_a_missing_pin_from_a_wrong_one_and_sends_with_the_righ
     ));
     send_one_file(&server, Some(pin)).await.0.unwrap();
     wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::ReceiveFinished { .. })
+        matches!(event, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
 }

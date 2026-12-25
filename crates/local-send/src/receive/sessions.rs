@@ -6,7 +6,7 @@
 //! 指纹，链接接收是连接来源 IP）。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::body::Body;
 use axum::http::StatusCode;
@@ -16,11 +16,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, mpsc, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use super::destination;
 use super::partial_file::PartialFile;
 use super::report::ReceiveReport;
-use super::{deliver_terminal, destination};
 use crate::device::{FileMetadata, PrepareUploadResponse};
-use crate::{LinkEvent, ServiceEvent};
+use crate::{LinkEvent, ReceiveEvent};
 
 /// 进度事件的节流步长：避免逐 chunk 事件淹没 broadcast 通道。
 const PROGRESS_STEP: u64 = 1024 * 1024;
@@ -48,9 +48,19 @@ pub(super) enum SlotOutcome {
     Failed(&'static str),
 }
 
+/// 一次发送从哪儿来、收到哪儿：开会话时定下，之后改了设置也不变。
+pub(crate) struct Arrival<'a> {
+    pub(crate) owner: &'a str,
+    /// 从哪个端口进来的：它关了，剩下的文件就来不了。
+    pub(crate) port: u16,
+    pub(crate) download_dir: &'a Path,
+}
+
 #[derive(Debug)]
 struct Session {
     owner: String,
+    port: u16,
+    download_dir: PathBuf,
     files: HashMap<String, FileSlot>,
     /// 这次发送里每个顶层文件夹实际落到的目录（同名的已改名）。
     folders: HashMap<String, PathBuf>,
@@ -60,16 +70,16 @@ struct Session {
 
 /// 会话的进度与结果发到哪：两个入口各有自己的事件通道。
 pub(crate) enum SessionEvents {
-    Service(mpsc::Sender<ServiceEvent>),
+    Inbox(mpsc::Sender<ReceiveEvent>),
     Link(broadcast::Sender<LinkEvent>),
 }
 
 impl SessionEvents {
     fn progress(&self, session_id: &str, file_id: &str, received: u64) {
         match self {
-            Self::Service(events) => {
+            Self::Inbox(events) => {
                 if let Ok(permit) = events.try_reserve() {
-                    permit.send(ServiceEvent::ReceiveProgress {
+                    permit.send(ReceiveEvent::ReceiveProgress {
                         session_id: session_id.to_owned(),
                         file_id: file_id.to_owned(),
                         received,
@@ -89,9 +99,8 @@ impl SessionEvents {
     async fn finished(&self, session_id: &str, report: ReceiveReport) {
         let session_id = session_id.to_owned();
         match self {
-            Self::Service(events) => {
-                deliver_terminal(events, ServiceEvent::ReceiveFinished { session_id, report })
-                    .await;
+            Self::Inbox(events) => {
+                deliver_result(events, ReceiveEvent::ReceiveFinished { session_id, report }).await;
             }
             Self::Link(events) => {
                 let _ = events.send(LinkEvent::Finished { session_id, report });
@@ -100,8 +109,25 @@ impl SessionEvents {
     }
 }
 
+/// 结果只来一次：队列满时另起一个任务等空位，发起它的请求被丢掉也照样送到。
+async fn deliver_result(events: &mpsc::Sender<ReceiveEvent>, result: ReceiveEvent) {
+    use mpsc::error::TrySendError;
+
+    let result = match events.try_send(result) {
+        Ok(()) | Err(TrySendError::Closed(_)) => return,
+        Err(TrySendError::Full(result)) => result,
+    };
+    let events = events.clone();
+    tokio::spawn(async move {
+        if let Ok(permit) = events.reserve().await {
+            permit.send(result);
+        }
+    })
+    .await
+    .expect("交付结果的任务不由请求取消");
+}
+
 pub(crate) struct ReceiveSessions {
-    download_dir: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
     events: SessionEvents,
 }
@@ -122,9 +148,8 @@ pub(crate) struct CancelQuery {
 }
 
 impl ReceiveSessions {
-    pub(crate) fn new(download_dir: PathBuf, events: SessionEvents) -> Self {
+    pub(crate) fn new(events: SessionEvents) -> Self {
         Self {
-            download_dir,
             sessions: Mutex::new(HashMap::new()),
             events,
         }
@@ -134,7 +159,7 @@ impl ReceiveSessions {
     pub(crate) async fn open(
         &self,
         session_id: &str,
-        owner: &str,
+        arrival: Arrival<'_>,
         files: &HashMap<String, FileMetadata>,
     ) -> PrepareUploadResponse {
         let mut tokens = HashMap::new();
@@ -155,7 +180,9 @@ impl ReceiveSessions {
         self.sessions.lock().await.insert(
             session_id.to_owned(),
             Session {
-                owner: owner.to_owned(),
+                owner: arrival.owner.to_owned(),
+                port: arrival.port,
+                download_dir: arrival.download_dir.to_owned(),
                 files: slots,
                 folders: HashMap::new(),
                 ended: CancellationToken::new(),
@@ -248,7 +275,7 @@ impl ReceiveSessions {
             let session = sessions
                 .get_mut(&query.session_id)
                 .ok_or(ReceiveFailure::SessionEnded)?;
-            destination::resolve_directory(&self.download_dir, &mut session.folders, directories)
+            destination::resolve_directory(&session.download_dir, &mut session.folders, directories)
                 .await
                 .map_err(ReceiveFailure::CreateFile)?
         };
@@ -304,9 +331,16 @@ impl ReceiveSessions {
         true
     }
 
-    /// 结束全部还开着的会话（链接接收空闲到点）。
-    pub(crate) async fn end_all(&self) {
-        let session_ids: Vec<String> = self.sessions.lock().await.keys().cloned().collect();
+    /// 结束从这个端口进来、还开着的会话。
+    pub(crate) async fn end_opened_on(&self, port: u16) {
+        let session_ids: Vec<String> = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, session)| session.port == port)
+            .map(|(session_id, _)| session_id.clone())
+            .collect();
         for session_id in session_ids {
             self.end_session(&session_id).await;
         }

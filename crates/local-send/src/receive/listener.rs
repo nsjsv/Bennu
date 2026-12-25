@@ -11,9 +11,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use super::{deliver_terminal, router, ReceiveState};
+use super::{router, ReceiveState};
 use crate::identity::fingerprint_of;
-use crate::{ReceiverFailure, ServiceEvent};
+use crate::ReceiverFailure;
 
 /// 一次 TLS 握手最多等多久：连上 TCP 却不握手的连接到点丢弃。
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -119,29 +119,29 @@ async fn handshake(
 }
 
 /// 启动接收端：先等旧接收端放掉端口（同端口重启不等必然冲突），绑定失败发一次
-/// `ReceiverFailed` 后不重试；`shutdown` 置位即优雅关停。返回本接收端的端口释放信号。
+/// `failure` 后不重试；`shutdown` 置位即优雅关停。返回本接收端的端口释放信号。
 pub(crate) fn spawn_server(
     state: Arc<ReceiveState>,
     port: u16,
     tls: Arc<rustls::ServerConfig>,
     previous_released: PortReleased,
+    failure: mpsc::Sender<ReceiverFailure>,
     mut shutdown: watch::Receiver<bool>,
 ) -> PortReleased {
     let (released_tx, released_rx) = oneshot::channel();
-    let events = state.events.clone();
     let own_fingerprint = state.own_device.fingerprint.clone();
-    let router = router(state);
+    let router = router(Arc::clone(&state));
     tokio::spawn(async move {
         let _ = previous_released.await;
         let socket = match bind(port).await {
             Ok(socket) => socket,
-            Err(failure) => {
+            Err(reason) => {
                 tracing::warn!(
                     event = "localsend_tcp_bind_failed",
-                    ?failure,
+                    ?reason,
                     "tcp bind failed"
                 );
-                deliver_terminal(&events, ServiceEvent::ReceiverFailed(failure)).await;
+                report(&failure, reason);
                 return;
             }
         };
@@ -158,21 +158,34 @@ pub(crate) fn spawn_server(
             listener,
             router.into_make_service_with_connect_info::<Peer>(),
         )
-        .with_graceful_shutdown(async move {
-            // wait_for 而非 changed：关停信号可能在绑定完成前就已发出。
-            let _ = shutdown.wait_for(|stop| *stop).await;
+        .with_graceful_shutdown({
+            let state = Arc::clone(&state);
+            async move {
+                // wait_for 而非 changed：关停信号可能在绑定完成前就已发出。
+                let _ = shutdown.wait_for(|stop| *stop).await;
+                // 往后没人能替这一代答了：还在等确认的现在就按拒绝答，不让对方干等。
+                state.refuse_new_requests();
+            }
         });
         // serve 只在监听套接字出错时返回 Err；之后再也收不到文件，必须让界面知道。
         if let Err(error) = serve.await {
             tracing::error!(event = "localsend_tcp_serve_failed", %error, port, "tcp receive service stopped");
-            let failure = ReceiverFailure::Stopped {
-                port,
-                reason: error.to_string(),
-            };
-            deliver_terminal(&events, ServiceEvent::ReceiverFailed(failure)).await;
+            report(
+                &failure,
+                ReceiverFailure::Stopped {
+                    port,
+                    reason: error.to_string(),
+                },
+            );
         }
+        state.inbox.port_closed(port).await;
     });
     released_rx
+}
+
+/// 一个接收端最多报一次，队列里总有它的位置；没人听了是服务已经换代，旧接收端怎么停的不要紧。
+fn report(failure: &mpsc::Sender<ReceiverFailure>, reason: ReceiverFailure) {
+    let _ = failure.try_send(reason);
 }
 
 async fn bind(port: u16) -> Result<TcpListener, ReceiverFailure> {
@@ -189,10 +202,9 @@ async fn bind(port: u16) -> Result<TcpListener, ReceiverFailure> {
 
 #[cfg(test)]
 mod tests {
-    use tokio::sync::broadcast;
-
     use super::*;
     use crate::integration::{free_port, start_receiver, wait_until_serving, TEST_TIMEOUT};
+    use crate::ServiceEvent;
 
     fn receiver(
         alias: &str,
@@ -214,7 +226,7 @@ mod tests {
 
         let mut blocked = receiver("Blocked", port, port_already_released());
 
-        let event = tokio::time::timeout(TEST_TIMEOUT, blocked.events.recv())
+        let event = tokio::time::timeout(TEST_TIMEOUT, blocked.service_events.recv())
             .await
             .unwrap()
             .unwrap();
@@ -242,13 +254,7 @@ mod tests {
         let mut second = receiver("Second", port, first.released);
         wait_until_serving(&second.sender.client, port, "Second").await;
 
-        assert!(
-            matches!(
-                second.events.try_recv(),
-                Err(broadcast::error::TryRecvError::Empty)
-            ),
-            "restart on the same port must not report a failure"
-        );
+        second.service_events.assert_quiet();
         second.shutdown.send(true).unwrap();
         let _ = tokio::time::timeout(TEST_TIMEOUT, second.released)
             .await

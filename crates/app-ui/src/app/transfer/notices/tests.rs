@@ -1,7 +1,7 @@
 //! 收件请求与通知：后台才发、哪边答都只答一次、点通知走到对照那一步、验证记录。
 
 use desktop_linux::{NotificationAction, NotificationChoice};
-use local_send::{DeviceInfo, ServiceEvent};
+use local_send::{DeviceInfo, ReceiveEvent};
 
 use super::*;
 use crate::app::transfer::tests::sample_device;
@@ -29,8 +29,8 @@ fn sender(fingerprint: &str, protocol: &str) -> DeviceInfo {
 }
 
 fn request(browser: &mut FileBrowser, session_id: &str) -> Task<Message> {
-    browser.handle_transfer_message(TransferMessage::ServiceEvent(
-        ServiceEvent::IncomingRequest {
+    browser.handle_transfer_message(TransferMessage::ReceiveEvent(
+        ReceiveEvent::IncomingRequest {
             device: sender("F1", "https"),
             session_id: session_id.to_owned(),
             files: Vec::new(),

@@ -102,13 +102,17 @@ impl FileBrowser {
                 receive.phase = ReceivePhase::Canceling;
                 match &receive.source {
                     ReceiveSource::LocalSend => {
-                        if let Some(runtime) = &self.transfer_runtime {
-                            runtime.handle.cancel_receive(&receive.session_id);
-                        }
+                        let ending = self
+                            .local_send_inbox
+                            .inbox
+                            .cancel(receive.session_id.clone());
+                        Task::future(ending).discard()
                     }
-                    ReceiveSource::Link(control) => control.cancel_session(&receive.session_id),
+                    ReceiveSource::Link(control) => {
+                        control.cancel_session(&receive.session_id);
+                        Task::none()
+                    }
                 }
-                Task::none()
             }
             _ => Task::none(),
         }

@@ -6,9 +6,11 @@
 use std::sync::Arc;
 
 use local_send::{
-    AcceptPolicy, DeviceListWatch, ReceiverConfig, ServiceConfig, ServiceEvents, ServiceEventsError,
+    AcceptPolicy, DeviceListWatch, Inbox, ReceiveEvent, ReceiverConfig, ServiceConfig,
+    ServiceEvents, ServiceEventsError,
 };
 use parking_lot::Mutex;
+use tokio::sync::mpsc;
 use tracing::warn;
 
 use super::transfer::{service_favorites, ReceiverRole, TransferMessage};
@@ -18,23 +20,71 @@ use crate::model::Message;
 /// 设备身份文件（证书 + 私钥，权限 600），放在应用数据目录下。
 const LOCAL_SEND_IDENTITY_FILE_NAME: &str = "localsend-identity.pem";
 
-/// 服务这一代的事件只有一个接收端：每次重算订阅都带着它，真开流的那一次取走。
-pub(super) struct LocalSendEvents(Arc<Mutex<Option<ServiceEvents>>>);
+/// 只有一个的接收端：每次重算订阅都带着它，真开流的那一次取走。
+pub(crate) struct OnlyReceiver<T>(Arc<Mutex<Option<T>>>);
 
-impl LocalSendEvents {
-    pub(super) fn new(events: ServiceEvents) -> Self {
+impl<T> OnlyReceiver<T> {
+    pub(super) fn new(events: T) -> Self {
         Self(Arc::new(Mutex::new(Some(events))))
     }
 
     pub(super) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
+
+    fn take(&self) -> T {
+        self.0.lock().take().expect("一个接收端只开一次流")
+    }
+}
+
+/// 别人发来的东西和它们的事件：整个进程只有一份，服务重启、没开起来都不换，正在收的不受影响。
+pub(crate) struct LocalSendInbox {
+    pub(super) inbox: Inbox,
+    events: OnlyReceiver<mpsc::Receiver<ReceiveEvent>>,
+}
+
+impl Default for LocalSendInbox {
+    fn default() -> Self {
+        let (inbox, events) = Inbox::new();
+        Self {
+            inbox,
+            events: OnlyReceiver::new(events),
+        }
+    }
+}
+
+impl LocalSendInbox {
+    pub(super) fn subscription(&self) -> crate::subscription::Subscription<Message> {
+        crate::subscription::Subscription::run_with(
+            ReceiveEventKey(self.events.share()),
+            receive_event_stream,
+        )
+    }
+}
+
+/// 整个应用只有这一条流，哈希不随内容变，外壳不会重建它。
+struct ReceiveEventKey(OnlyReceiver<mpsc::Receiver<ReceiveEvent>>);
+
+impl std::hash::Hash for ReceiveEventKey {
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
+}
+
+fn receive_event_stream(
+    ReceiveEventKey(seed): &ReceiveEventKey,
+) -> impl futures::Stream<Item = Message> + 'static {
+    futures::stream::unfold(seed.take(), |mut events| async move {
+        let event = events.recv().await?;
+        Some((
+            Message::Transfer(TransferMessage::ReceiveEvent(event)),
+            events,
+        ))
+    })
 }
 
 /// 常驻服务事件订阅键：仅以 generation 参与去重，种子接收端不参与比较。
 pub(crate) struct LocalSendEventKey {
     generation: u64,
-    seed: LocalSendEvents,
+    seed: OnlyReceiver<ServiceEvents>,
 }
 
 impl PartialEq for LocalSendEventKey {
@@ -53,7 +103,7 @@ impl std::hash::Hash for LocalSendEventKey {
 
 pub(super) fn local_send_event_subscription(
     generation: u64,
-    seed: LocalSendEvents,
+    seed: OnlyReceiver<ServiceEvents>,
 ) -> crate::subscription::Subscription<Message> {
     crate::subscription::Subscription::run_with(
         LocalSendEventKey { generation, seed },
@@ -64,13 +114,7 @@ pub(super) fn local_send_event_subscription(
 fn local_send_event_stream(
     key: &LocalSendEventKey,
 ) -> impl futures::Stream<Item = Message> + 'static {
-    let events = key
-        .seed
-        .0
-        .lock()
-        .take()
-        .expect("每代常驻服务只建一次订阅流");
-    futures::stream::unfold(events, |mut events| async move {
+    futures::stream::unfold(key.seed.take(), |mut events| async move {
         let message = match events.recv().await {
             Ok(event) => TransferMessage::ServiceEvent(event),
             Err(ServiceEventsError::DevicesLagged(_)) => TransferMessage::DevicesRefreshRequested,

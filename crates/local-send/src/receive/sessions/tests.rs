@@ -17,16 +17,24 @@ fn file_metadata(file_name: &str, size: u64) -> FileMetadata {
     }
 }
 
+fn arrival(download_dir: &Path) -> Arrival<'_> {
+    Arrival {
+        owner: OWNER,
+        port: 53317,
+        download_dir,
+    }
+}
+
 /// 开好一次只有一个文件的会话，返回它的上传参数。
 async fn one_file_session(
     download_dir: PathBuf,
     file_name: &str,
     size: u64,
-) -> (ReceiveSessions, UploadQuery, mpsc::Receiver<ServiceEvent>) {
+) -> (ReceiveSessions, UploadQuery, mpsc::Receiver<ReceiveEvent>) {
     let (events, events_rx) = mpsc::channel(16);
-    let sessions = ReceiveSessions::new(download_dir, SessionEvents::Service(events));
+    let sessions = ReceiveSessions::new(SessionEvents::Inbox(events));
     let files = HashMap::from([(FILE.to_owned(), file_metadata(file_name, size))]);
-    let response = sessions.open(SESSION, OWNER, &files).await;
+    let response = sessions.open(SESSION, arrival(&download_dir), &files).await;
     let query = UploadQuery {
         session_id: SESSION.into(),
         file_id: FILE.into(),
@@ -51,12 +59,12 @@ async fn a_full_queue_keeps_the_end_of_the_session_even_if_the_request_goes_away
     for expected in 1..=capacity {
         assert!(matches!(
             events.try_recv().unwrap(),
-            ServiceEvent::ReceiveProgress { received, .. } if received == expected
+            ReceiveEvent::ReceiveProgress { received, .. } if received == expected
         ));
     }
     assert!(matches!(
         tokio::time::timeout(crate::integration::TEST_TIMEOUT, events.recv()).await.unwrap(),
-        Some(ServiceEvent::ReceiveFinished { session_id, .. }) if session_id == SESSION
+        Some(ReceiveEvent::ReceiveFinished { session_id, .. }) if session_id == SESSION
     ));
 }
 
@@ -100,7 +108,7 @@ async fn an_interrupted_upload_fails_the_file_and_a_resend_is_refused() {
 
     assert_eq!(broken, StatusCode::BAD_REQUEST);
     assert_ne!(resent, StatusCode::OK);
-    let ServiceEvent::ReceiveFinished { report, .. } = events.recv().await.unwrap() else {
+    let ReceiveEvent::ReceiveFinished { report, .. } = events.recv().await.unwrap() else {
         panic!("the session should finish with the failed file");
     };
     assert_eq!(
@@ -173,10 +181,7 @@ async fn an_unfinished_file_never_has_the_final_name_and_goes_with_its_session()
 async fn canceling_an_old_session_leaves_files_that_came_later() {
     let directory = tempfile::tempdir().unwrap();
     let (events, _events) = mpsc::channel(64);
-    let sessions = ReceiveSessions::new(
-        directory.path().to_path_buf(),
-        SessionEvents::Service(events),
-    );
+    let sessions = ReceiveSessions::new(SessionEvents::Inbox(events));
     let files = HashMap::from([
         (FILE.to_owned(), file_metadata("IMG.jpg", 5)),
         ("other".to_owned(), file_metadata("other.jpg", 5)),
@@ -186,7 +191,9 @@ async fn canceling_an_old_session_leaves_files_that_came_later() {
         file_id: FILE.into(),
         token: response.files[FILE].clone(),
     };
-    let first = sessions.open("first", OWNER, &files).await;
+    let first = sessions
+        .open("first", arrival(directory.path()), &files)
+        .await;
     let broken = Body::from_stream(futures_util::stream::iter(vec![
         Ok(axum::body::Bytes::from_static(b"he")),
         Err(std::io::Error::other("connection dropped")),
@@ -194,7 +201,9 @@ async fn canceling_an_old_session_leaves_files_that_came_later() {
     sessions
         .upload(OWNER, &query("first", &first), broken)
         .await;
-    let second = sessions.open("second", OWNER, &files).await;
+    let second = sessions
+        .open("second", arrival(directory.path()), &files)
+        .await;
     let (received, _) = sessions
         .upload(OWNER, &query("second", &second), Body::from("hello"))
         .await;

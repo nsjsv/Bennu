@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{prepared, remote_device, spawn_receive, wait_for};
-use crate::{LocalSendError, SendReport, ServiceEvent};
+use crate::{LocalSendError, ReceiveEvent, SendReport};
 
 /// 假接收端（明文 HTTP）：prepare-upload 只给 `tokens` 里的文件发令牌；upload 前
 /// `mismatches` 次回 422，之后 200；记下收到的 upload 与 cancel 次数。
@@ -162,8 +162,8 @@ async fn one_file_failing_mid_send_does_not_stop_the_others() {
     assert_eq!(report.sent(), 1);
     assert_eq!(report.failures()[0].file_name, "a.txt");
     // 有宣告过的文件没传：取消让对方收尾，收到的那个留着。
-    let ServiceEvent::ReceiveFinished { report, .. } = wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::ReceiveFinished { .. })
+    let ReceiveEvent::ReceiveFinished { report, .. } = wait_for(&mut server.events, |event| {
+        matches!(event, ReceiveEvent::ReceiveFinished { .. })
     })
     .await
     else {
@@ -206,8 +206,8 @@ async fn a_folder_is_sent_file_by_file_and_arrives_with_its_structure() {
 
     assert_eq!((report.sent(), report.failures()), (3, Vec::new()));
     assert!(!report.canceled);
-    let ServiceEvent::ReceiveFinished { report, .. } = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::ReceiveFinished { .. })
+    let ReceiveEvent::ReceiveFinished { report, .. } = wait_for(&mut server.events, |e| {
+        matches!(e, ReceiveEvent::ReceiveFinished { .. })
     })
     .await
     else {

@@ -7,7 +7,7 @@ use super::super::LocalSendRuntime;
 use super::*;
 use crate::app::task_driving_tests::drive;
 use crate::app::transfer::device_search::DeviceSearch;
-use crate::app::transfer_service::LocalSendEvents;
+use crate::app::transfer_service::OnlyReceiver;
 
 fn browser_sending() -> (FileBrowser, u64) {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
@@ -113,19 +113,22 @@ fn a_reopened_window_takes_over_the_transfer() {
 #[tokio::test]
 async fn streams_that_open_only_once_stay_open_in_the_background() {
     let directory = tempfile::tempdir().unwrap();
-    let (handle, events) = LocalSendService::start(ServiceConfig {
-        alias: "PC".to_owned(),
-        device_type: None,
-        port: 0,
-        identity_path: directory.path().join("identity.pem"),
-        receiver: None,
-        favorites: Vec::new(),
-    })
-    .unwrap();
     let (mut browser, _) = browser_sending();
+    let (handle, events) = LocalSendService::start(
+        ServiceConfig {
+            alias: "PC".to_owned(),
+            device_type: None,
+            port: 0,
+            identity_path: directory.path().join("identity.pem"),
+            receiver: None,
+            favorites: Vec::new(),
+        },
+        &browser.local_send_inbox.inbox,
+    )
+    .unwrap();
     browser.transfer_runtime = Some(LocalSendRuntime {
         handle,
-        events: LocalSendEvents::new(events),
+        events: OnlyReceiver::new(events),
         generation: 0,
         devices: Vec::new(),
         receiver_failure: None,
@@ -137,6 +140,7 @@ async fn streams_that_open_only_once_stay_open_in_the_background() {
     };
     let only_once: HashSet<u64> = [
         browser.terminal_events_subscription(),
+        browser.local_send_inbox.subscription(),
         crate::app::transfer_service::local_send_event_subscription(
             0,
             browser.transfer_runtime.as_ref().unwrap().events.share(),

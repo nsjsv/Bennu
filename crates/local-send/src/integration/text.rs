@@ -3,14 +3,14 @@
 use std::time::Duration;
 
 use reqwest::StatusCode;
-use tokio::sync::broadcast;
+use tokio::sync::mpsc;
 
 use super::{
     files_map, free_port, meta, remote_device, start_receiver_with, wait_for, wait_until_serving,
     ReceiveServer,
 };
 use crate::device::{FileMetadata, PrepareUploadRequest};
-use crate::{AcceptPolicy, LocalSendError, ServiceEvent};
+use crate::{AcceptPolicy, LocalSendError, ReceiveEvent};
 
 async fn spawn(accept: AcceptPolicy, pin: Option<&str>) -> ReceiveServer {
     let server = start_receiver_with(
@@ -59,11 +59,11 @@ async fn a_message_is_shown_without_asking_even_when_everything_is_confirmed() {
     .await;
 
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let ServiceEvent::MessageReceived {
+    let ReceiveEvent::MessageReceived {
         device,
         text,
         lease,
-    } = server.delivery_after_discovery_lag().await
+    } = server.next_event().await
     else {
         unreachable!()
     };
@@ -116,7 +116,7 @@ async fn requests_that_only_look_like_messages_go_through_confirmation() {
     );
     let mut messages = 0;
     while let Ok(event) = server.events.try_recv() {
-        messages += usize::from(matches!(event, ServiceEvent::MessageReceived { .. }));
+        messages += usize::from(matches!(event, ReceiveEvent::MessageReceived { .. }));
     }
     assert_eq!(messages, 1);
 }
@@ -130,7 +130,7 @@ async fn a_message_still_needs_the_pin() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(matches!(
         server.events.try_recv(),
-        Err(broadcast::error::TryRecvError::Empty)
+        Err(mpsc::error::TryRecvError::Empty)
     ));
 }
 
@@ -161,9 +161,9 @@ async fn the_sender_delivers_a_message_and_handles_pins_like_files() {
         .await
         .unwrap();
 
-    let ServiceEvent::MessageReceived { device, text, .. } =
+    let ReceiveEvent::MessageReceived { device, text, .. } =
         wait_for(&mut server.events, |event| {
-            matches!(event, ServiceEvent::MessageReceived { .. })
+            matches!(event, ReceiveEvent::MessageReceived { .. })
         })
         .await
     else {

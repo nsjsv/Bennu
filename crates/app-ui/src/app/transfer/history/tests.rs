@@ -1,6 +1,6 @@
 //! 传输记录：哪些情况记几条、上限、读入合并、清空、点开。
 
-use local_send::{FileFailure, FileReport, ReceivedFile, ServiceEvent};
+use local_send::{FileFailure, FileReport, ReceiveEvent, ReceivedFile};
 
 use super::*;
 use crate::app::transfer::tests::{report, sample_device, start_sending};
@@ -145,8 +145,8 @@ fn text_is_recorded_both_ways() {
         DirectSendOutcome::Sent(report(0, Vec::new())),
     );
     drop(
-        browser.handle_transfer_message(TransferMessage::ServiceEvent(
-            ServiceEvent::MessageReceived {
+        browser.handle_transfer_message(TransferMessage::ReceiveEvent(
+            ReceiveEvent::MessageReceived {
                 device: sample_device("tablet"),
                 text: "收到".to_owned(),
                 lease: local_send::TextLease::default(),
@@ -177,8 +177,8 @@ fn text_is_recorded_both_ways() {
 fn a_receive_records_each_file_with_where_it_landed() {
     let mut browser = browser();
     drop(
-        browser.handle_transfer_message(TransferMessage::ServiceEvent(
-            ServiceEvent::RequestAccepted {
+        browser.handle_transfer_message(TransferMessage::ReceiveEvent(
+            ReceiveEvent::RequestAccepted {
                 session_id: "s".to_owned(),
                 device: sample_device("phone"),
                 files: Vec::new(),
@@ -192,8 +192,8 @@ fn a_receive_records_each_file_with_where_it_landed() {
     };
 
     drop(
-        browser.handle_transfer_message(TransferMessage::ServiceEvent(
-            ServiceEvent::ReceiveFinished {
+        browser.handle_transfer_message(TransferMessage::ReceiveEvent(
+            ReceiveEvent::ReceiveFinished {
                 session_id: "s".to_owned(),
                 report: ReceiveReport {
                     files: vec![

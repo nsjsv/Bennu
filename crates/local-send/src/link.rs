@@ -25,7 +25,9 @@ use tokio::task::JoinHandle;
 
 use crate::device::FileMetadata;
 use crate::error::LocalSendError;
-use crate::receive::{CancelQuery, ReceiveReport, ReceiveSessions, SessionEvents, UploadQuery};
+use crate::receive::{
+    Arrival, CancelQuery, ReceiveReport, ReceiveSessions, SessionEvents, UploadQuery,
+};
 
 mod page;
 
@@ -90,6 +92,8 @@ impl LinkControl {
 
 struct LinkShared {
     computer_name: String,
+    download_dir: PathBuf,
+    port: u16,
     /// `/<随机码>`：网页里的请求都发到它下面。
     base_path: String,
     sessions: ReceiveSessions,
@@ -165,11 +169,10 @@ impl LinkReceiveServer {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let shared = Arc::new(LinkShared {
             computer_name: config.computer_name,
+            download_dir: config.download_dir,
+            port,
             base_path: base_path.clone(),
-            sessions: ReceiveSessions::new(
-                config.download_dir,
-                SessionEvents::Link(events.clone()),
-            ),
+            sessions: ReceiveSessions::new(SessionEvents::Link(events.clone())),
             events: events.clone(),
             accepting: RwLock::new(true),
             last_activity: parking_lot::Mutex::new(Instant::now()),
@@ -237,7 +240,7 @@ async fn run_monitor(
             () = tokio::time::sleep_until(idle_deadline.into()) => {
                 if shared.last_activity.lock().elapsed() >= idle_timeout {
                     *shared.accepting.write().await = false;
-                    shared.sessions.end_all().await;
+                    shared.sessions.end_opened_on(shared.port).await;
                     server.abort();
                     let _ = shared.events.send(LinkEvent::TimedOut);
                     return;
@@ -291,7 +294,15 @@ async fn prepare_upload(
     let session_id = crate::random_id();
     let response = shared
         .sessions
-        .open(&session_id, &address.ip().to_string(), &request.files)
+        .open(
+            &session_id,
+            Arrival {
+                owner: &address.ip().to_string(),
+                port: shared.port,
+                download_dir: &shared.download_dir,
+            },
+            &request.files,
+        )
         .await;
     // 先于回应：网页拿到令牌才会上传，界面先有任务再有进度。
     let _ = shared.events.send(LinkEvent::Accepted {

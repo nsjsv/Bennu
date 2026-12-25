@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use local_send::ServiceEvent;
+use local_send::ReceiveEvent;
 
 use super::super::FileBrowser;
 use super::direct_send::{DirectSendFailure, DirectSendOutcome, DirectSendPhase};
@@ -92,10 +92,10 @@ impl FileBrowser {
             | TransferMessage::BatchPrepared { .. }
             | TransferMessage::HistorySaved(_)
             | TransferMessage::LinkReceive(LinkReceiveMessage::Event { .. })
-            | TransferMessage::ServiceEvent(
-                ServiceEvent::RequestAccepted { .. }
-                | ServiceEvent::ReceiveProgress { .. }
-                | ServiceEvent::ReceiveFinished { .. },
+            | TransferMessage::ReceiveEvent(
+                ReceiveEvent::RequestAccepted { .. }
+                | ReceiveEvent::ReceiveProgress { .. }
+                | ReceiveEvent::ReceiveFinished { .. },
             )) => message,
             // 界面发的、找设备的：窗口关了都不算数。
             _ => return Task::none(),

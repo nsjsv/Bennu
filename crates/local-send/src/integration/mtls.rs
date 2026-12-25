@@ -12,7 +12,7 @@ use super::{
 };
 use crate::device::{DeviceInfo, PrepareUploadResponse};
 use crate::identity::DeviceIdentity;
-use crate::ServiceEvent;
+use crate::ReceiveEvent;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn receiver_rejects_clients_without_a_certificate() {
@@ -31,10 +31,7 @@ async fn receiver_rejects_clients_without_a_certificate() {
 
     assert!(outcome.is_err(), "{outcome:?}");
     // 握手就被拒，请求进不了 HTTP 层。
-    assert!(matches!(
-        server.events.try_recv(),
-        Err(broadcast::error::TryRecvError::Empty)
-    ));
+    server.service_events.assert_quiet();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -70,10 +67,7 @@ async fn register_with_a_fingerprint_its_certificate_does_not_prove_is_ignored()
 
     // 照常回 200 + 本机信息（同官方），只是不登记。
     assert_eq!(response.status(), 200);
-    assert!(matches!(
-        server.events.try_recv(),
-        Err(broadcast::error::TryRecvError::Empty)
-    ));
+    server.service_events.assert_quiet();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -109,7 +103,7 @@ async fn another_certificate_cannot_use_a_session_token() {
         .status();
     assert_eq!(status, 200);
     wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::ReceiveFinished { .. })
+        matches!(event, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
 }
@@ -139,12 +133,12 @@ async fn direct_send_presents_the_identity_its_fingerprint_claims() {
     let event = wait_for(&mut server.events, |event| {
         matches!(
             event,
-            ServiceEvent::IncomingRequest { .. } | ServiceEvent::ReceiveFinished { .. }
+            ReceiveEvent::IncomingRequest { .. } | ReceiveEvent::ReceiveFinished { .. }
         )
     })
     .await;
     assert!(
-        matches!(event, ServiceEvent::ReceiveFinished { .. }),
+        matches!(event, ReceiveEvent::ReceiveFinished { .. }),
         "{event:?}"
     );
     assert_eq!(
@@ -174,13 +168,7 @@ async fn register_presents_the_identity_its_fingerprint_claims() {
 
     assert!(response.status().is_success());
     // 接收端只登记自报与证书一致的 register：登记上了就证明出示的是这张证书。
-    let ServiceEvent::DeviceSeen(device) = wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::DeviceSeen(_))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let device = server.next_device_seen().await;
     assert_eq!(device.fingerprint, identity.fingerprint());
 }
 
@@ -218,7 +206,7 @@ async fn direct_send_refuses_a_device_whose_certificate_is_not_the_chosen_one() 
     // 握手就断了：连文件清单都没到接收端。
     assert!(matches!(
         server.events.try_recv(),
-        Err(broadcast::error::TryRecvError::Empty)
+        Err(mpsc::error::TryRecvError::Empty)
     ));
 }
 
@@ -245,7 +233,7 @@ async fn probing_an_encrypted_device_trusts_its_certificate_not_its_claim() {
             identity.fingerprint().to_owned(),
         ))),
         broadcast::channel(16).0,
-        mpsc::channel(16).0,
+        crate::Inbox::new().0,
         Duration::from_secs(10),
     ));
     let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -254,6 +242,7 @@ async fn probing_an_encrypted_device_trusts_its_certificate_not_its_claim() {
         port,
         crate::receive::server_config(&identity).unwrap(),
         crate::receive::port_already_released(),
+        mpsc::channel(1).0,
         shutdown_rx,
     );
     let discovery = crate::discovery::tests::discovery(port, crate::discovery::Presence::Hidden);
@@ -295,7 +284,7 @@ async fn this_computer_registering_with_itself_is_not_listed() {
             identity.fingerprint().to_owned(),
         ))),
         events,
-        mpsc::channel(16).0,
+        crate::Inbox::new().0,
         Duration::from_secs(10),
     ));
     let (_shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -304,6 +293,7 @@ async fn this_computer_registering_with_itself_is_not_listed() {
         port,
         crate::receive::server_config(&identity).unwrap(),
         crate::receive::port_already_released(),
+        mpsc::channel(1).0,
         shutdown_rx,
     );
     let own_client = crate::outbound_tls::OutboundTls::new(&identity)

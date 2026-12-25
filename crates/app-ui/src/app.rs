@@ -332,6 +332,7 @@ pub(crate) struct FileBrowser {
     pub(crate) favorite_alias_inputs: HashMap<String, String>,
     /// 常驻 LocalSend 服务运行时；None = 未启动或启动失败。
     pub(crate) transfer_runtime: Option<transfer::LocalSendRuntime>,
+    local_send_inbox: transfer_service::LocalSendInbox,
     /// 这个进程负不负责 LocalSend 接收（同一用户只有一个 Bennu 进程收）。
     pub(crate) transfer_receiver_role: transfer::ReceiverRole,
     /// 二维码下载会话；与 transfer_window 同生命周期。
@@ -691,6 +692,7 @@ impl FileBrowser {
             link_receiving: transfer::LinkReceiving::default(),
             favorite_alias_inputs: HashMap::new(),
             transfer_runtime: None,
+            local_send_inbox: transfer_service::LocalSendInbox::default(),
             transfer_receiver_role: transfer::ReceiverRole::Unclaimed,
             transfer_session: None,
             incoming_transfers: std::collections::VecDeque::new(),
@@ -833,7 +835,10 @@ impl FileBrowser {
     /// 接收端只能取一次的流：窗口关了、活还在后台做时也留着。扔了再开窗口就接不上：收不到再次启动，终端不动，
     /// LocalSend 收不到东西。
     fn single_use_subscriptions(&self) -> Vec<Subscription<Message>> {
-        let mut subscriptions = vec![self.terminal_events_subscription()];
+        let mut subscriptions = vec![
+            self.terminal_events_subscription(),
+            self.local_send_inbox.subscription(),
+        ];
         subscriptions.extend(self.desktop_activation_subscription());
         // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
         if let Some(runtime) = &self.transfer_runtime {

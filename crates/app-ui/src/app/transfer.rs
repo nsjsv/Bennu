@@ -14,12 +14,12 @@ use std::time::Instant;
 use futures::{SinkExt, StreamExt};
 use local_send::{
     DeviceInfo, LocalSendError, LocalSendService, QrDownloadServer, QrEvent, QrItem, QrSource,
-    ReceiverFailure, SendProgress, ServiceEvent,
+    ReceiveEvent, ReceiverFailure, SendProgress, ServiceEvent, ServiceEvents,
 };
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use super::transfer_service::{service_config, LocalSendEvents};
+use super::transfer_service::{service_config, OnlyReceiver};
 use super::FileBrowser;
 use crate::config::TransferAcceptMode;
 use crate::model::Message;
@@ -125,6 +125,7 @@ pub(crate) enum TransferMessage {
     IncomingMessageClosed,
     // ---- 常驻服务事件流（R6） ----
     ServiceEvent(ServiceEvent),
+    ReceiveEvent(ReceiveEvent),
     /// 设备广播积压丢弃：整体刷新设备表。
     DevicesRefreshRequested,
     /// 设备列表手动刷新按钮：清空快照，服务立刻找一轮整的。
@@ -188,7 +189,7 @@ pub(crate) enum TransferMessage {
 /// 常驻 LocalSend 服务运行时状态。
 pub(crate) struct LocalSendRuntime {
     pub(crate) handle: local_send::ServiceHandle,
-    pub(super) events: LocalSendEvents,
+    pub(super) events: OnlyReceiver<ServiceEvents>,
     /// 订阅身份代：服务重启后强制重挂事件流，旧流随旧服务关闭而终结。
     pub(crate) generation: u64,
     /// 发现的设备快照（fingerprint 去重，UI 列表直接渲染）。
@@ -234,19 +235,19 @@ impl FileBrowser {
         let generation = previous
             .as_ref()
             .map_or(0, |runtime| runtime.generation + 1);
-        // 旧服务的挂起确认随重启作废：Modal 不能指向死会话。
-        self.incoming_transfers.clear();
         let config = service_config(&self.user_config, &self.transfer_receiver_role);
         // 重启交给服务：旧接收端放掉端口后新接收端才绑定。
         let started = match previous {
-            Some(previous) => previous.handle.restart(config),
-            None => LocalSendService::start(config),
+            Some(previous) => previous
+                .handle
+                .restart(config, &self.local_send_inbox.inbox),
+            None => LocalSendService::start(config, &self.local_send_inbox.inbox),
         };
         match started {
             Ok((handle, events)) => {
                 self.transfer_runtime = Some(LocalSendRuntime {
                     handle,
-                    events: LocalSendEvents::new(events),
+                    events: OnlyReceiver::new(events),
                     generation,
                     devices: Vec::new(),
                     receiver_failure: None,
@@ -442,6 +443,7 @@ impl FileBrowser {
                 crate::task::Task::none()
             }
             TransferMessage::ServiceEvent(event) => self.accept_local_send_service_event(event),
+            TransferMessage::ReceiveEvent(event) => self.accept_receive_event(event),
             TransferMessage::DevicesRefreshRequested => {
                 if let Some(runtime) = self.transfer_runtime.as_mut() {
                     runtime.devices.clear();
@@ -605,37 +607,6 @@ impl FileBrowser {
                         .retain(|existing| existing.fingerprint != device.fingerprint);
                 }
             }
-            ServiceEvent::IncomingRequest {
-                device,
-                session_id,
-                files,
-            } => return self.begin_incoming_transfer_confirmation(device, session_id, files),
-            ServiceEvent::RequestAccepted {
-                session_id,
-                device,
-                files,
-            } => {
-                let sender = self.transfer_device_name(&device);
-                self.accept_receive_started(session_id, sender, ReceiveSource::LocalSend, files);
-            }
-            ServiceEvent::RequestRejected { session_id } => {
-                return self.accept_request_withdrawn(&session_id);
-            }
-            ServiceEvent::ReceiveProgress {
-                session_id,
-                file_id,
-                received,
-            } => self.accept_receive_progress(&session_id, file_id, received),
-            ServiceEvent::ReceiveFinished { session_id, report } => {
-                return self.finish_receive(&session_id, &report);
-            }
-            ServiceEvent::MessageReceived {
-                device,
-                text,
-                lease,
-            } => {
-                return self.accept_incoming_message(device, text, lease);
-            }
             ServiceEvent::ReceiverFailed(failure) => {
                 // 弹一次；设置页从运行时读原因常驻显示。
                 self.show_global_error(settings::receiver_failure_message(&failure));
@@ -645,6 +616,44 @@ impl FileBrowser {
             }
         }
         crate::task::Task::none()
+    }
+
+    fn accept_receive_event(&mut self, event: ReceiveEvent) -> crate::task::Task<Message> {
+        match event {
+            ReceiveEvent::IncomingRequest {
+                device,
+                session_id,
+                files,
+            } => self.begin_incoming_transfer_confirmation(device, session_id, files),
+            ReceiveEvent::RequestAccepted {
+                session_id,
+                device,
+                files,
+            } => {
+                let sender = self.transfer_device_name(&device);
+                self.accept_receive_started(session_id, sender, ReceiveSource::LocalSend, files);
+                crate::task::Task::none()
+            }
+            ReceiveEvent::RequestRejected { session_id } => {
+                self.accept_request_withdrawn(&session_id)
+            }
+            ReceiveEvent::ReceiveProgress {
+                session_id,
+                file_id,
+                received,
+            } => {
+                self.accept_receive_progress(&session_id, file_id, received);
+                crate::task::Task::none()
+            }
+            ReceiveEvent::ReceiveFinished { session_id, report } => {
+                self.finish_receive(&session_id, &report)
+            }
+            ReceiveEvent::MessageReceived {
+                device,
+                text,
+                lease,
+            } => self.accept_incoming_message(device, text, lease),
+        }
     }
 
     /// 传输弹窗（接收确认、收到的文字）要盖在主窗口上：先清掉主窗口同层的输入状态

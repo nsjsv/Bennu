@@ -7,13 +7,13 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use std::time::Duration;
 
-use tokio::sync::{broadcast, watch, Mutex};
+use tokio::sync::{broadcast, mpsc, watch, Mutex};
 
 use crate::device::{DeviceInfo, FileMetadata, PrepareUploadRequest, PrepareUploadResponse};
 use crate::discovery::DeviceTable;
 use crate::identity::DeviceIdentity;
 use crate::receive::{port_already_released, spawn_server, PortReleased, ReceiveState};
-use crate::{AcceptPolicy, Favorite, ReceiverConfig, ServiceEvent, ServiceEvents};
+use crate::{AcceptPolicy, Favorite, Inbox, ReceiveEvent, ReceiverConfig, ServiceEvents};
 
 mod cancel;
 mod events;
@@ -22,6 +22,7 @@ mod link;
 mod mtls;
 mod pin;
 mod qr;
+mod restart;
 mod send;
 mod text;
 
@@ -84,9 +85,8 @@ pub(crate) struct ReceiveServer {
     pub(crate) base: String,
     pub(crate) port: u16,
     pub(crate) state: Arc<ReceiveState>,
-    pub(crate) events: ServiceEvents,
-    discovery: broadcast::Sender<ServiceEvent>,
-    deliveries: tokio::sync::mpsc::Sender<ServiceEvent>,
+    pub(crate) events: mpsc::Receiver<ReceiveEvent>,
+    pub(crate) service_events: ServiceEvents,
     /// 置位即优雅关停；drop 同样会关停，测试期间必须持有。
     pub(crate) shutdown: watch::Sender<bool>,
     pub(crate) released: PortReleased,
@@ -160,11 +160,32 @@ pub(crate) fn start_receiver_with(
     accept: AcceptPolicy,
     pin: Option<&str>,
 ) -> ReceiveServer {
+    start_receiver_into(
+        Inbox::new(),
+        alias,
+        port,
+        previous_released,
+        confirm_timeout,
+        accept,
+        pin,
+    )
+}
+
+fn start_receiver_into(
+    (inbox, events): (Inbox, mpsc::Receiver<ReceiveEvent>),
+    alias: &str,
+    port: u16,
+    previous_released: PortReleased,
+    confirm_timeout: Duration,
+    accept: AcceptPolicy,
+    pin: Option<&str>,
+) -> ReceiveServer {
     let dir = tempfile::tempdir().unwrap();
     let identity_dir = tempfile::tempdir().unwrap();
     let identity =
         DeviceIdentity::load_or_create(&identity_dir.path().join("identity.pem")).unwrap();
-    let (discovery, events_tx, events) = ServiceEvents::channel();
+    let (discovery, failure, service_events) = ServiceEvents::channel();
+    inbox.listen_on(Some(port));
     let (favorites, favorites_rx) = watch::channel(Vec::new());
     let state = Arc::new(ReceiveState::new(
         crate::own_device_info(alias.to_owned(), None, port, &identity),
@@ -173,8 +194,8 @@ pub(crate) fn start_receiver_with(
         Arc::new(Mutex::new(DeviceTable::new(
             identity.fingerprint().to_owned(),
         ))),
-        discovery.clone(),
-        events_tx.clone(),
+        discovery,
+        inbox,
         confirm_timeout,
     ));
     let (shutdown, shutdown_rx) = watch::channel(false);
@@ -183,6 +204,7 @@ pub(crate) fn start_receiver_with(
         port,
         crate::receive::server_config(&identity).unwrap(),
         previous_released,
+        failure,
         shutdown_rx,
     );
     ReceiveServer {
@@ -190,8 +212,7 @@ pub(crate) fn start_receiver_with(
         port,
         state,
         events,
-        discovery,
-        deliveries: events_tx,
+        service_events,
         shutdown,
         released,
         fingerprint: identity.fingerprint().to_owned(),
@@ -314,13 +335,7 @@ async fn register_replies_with_own_device_and_updates_table() {
     let device: DeviceInfo = response.json().await.unwrap();
     assert_eq!(device.alias, "TestPC");
     // register 是双向发现的另一半：来源设备必须进设备表并广播 DeviceSeen。
-    let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::DeviceSeen(_))
-    })
-    .await;
-    let ServiceEvent::DeviceSeen(device) = event else {
-        unreachable!()
-    };
+    let device = server.next_device_seen().await;
     assert_eq!(device.fingerprint, server.sender.fingerprint);
     assert_eq!(device.address, Some("127.0.0.1".parse().unwrap()));
 }
@@ -352,8 +367,8 @@ async fn a_request_from_a_non_favorite_waits_for_confirmation() {
         files_map(vec![("0", meta("0", "a.txt", 5))]),
     ));
 
-    let event = server.delivery_after_discovery_lag().await;
-    let ServiceEvent::IncomingRequest {
+    let event = server.next_event().await;
+    let ReceiveEvent::IncomingRequest {
         device,
         session_id,
         files,
@@ -371,8 +386,8 @@ async fn a_request_from_a_non_favorite_waits_for_confirmation() {
     let response = task.await.unwrap();
     assert_eq!(response.status(), 201);
     assert!(matches!(
-        server.delivery_after_discovery_lag().await,
-        ServiceEvent::RequestAccepted { session_id: accepted, .. } if accepted == session_id
+        server.next_event().await,
+        ReceiveEvent::RequestAccepted { session_id: accepted, .. } if accepted == session_id
     ));
 }
 
@@ -389,7 +404,7 @@ async fn changing_favorites_takes_effect_on_the_next_request() {
     server.favorites.send_replace(Vec::new());
     assert_eq!(prepare(&server, single()).await.status(), 403);
     wait_for(&mut server.events, |event| {
-        matches!(event, ServiceEvent::IncomingRequest { .. })
+        matches!(event, ReceiveEvent::IncomingRequest { .. })
     })
     .await;
 }
@@ -403,19 +418,19 @@ async fn untrusted_prepare_upload_rejects_and_stale_resolve_fails() {
         files_map(vec![("0", meta("0", "a.txt", 5))]),
     ));
     let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::IncomingRequest { .. })
+        matches!(e, ReceiveEvent::IncomingRequest { .. })
     })
     .await;
-    let ServiceEvent::IncomingRequest { session_id, .. } = event else {
+    let ReceiveEvent::IncomingRequest { session_id, .. } = event else {
         unreachable!()
     };
     assert!(server.state.resolve_pending(&session_id, false));
     assert_eq!(task.await.unwrap().status(), 403);
     let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::RequestRejected { .. })
+        matches!(e, ReceiveEvent::RequestRejected { .. })
     })
     .await;
-    let ServiceEvent::RequestRejected {
+    let ReceiveEvent::RequestRejected {
         session_id: rejected,
     } = event
     else {
@@ -431,12 +446,12 @@ async fn untrusted_prepare_upload_times_out_with_403() {
     let mut server = spawn_receive(false, Duration::from_millis(200)).await;
     let response = prepare(&server, files_map(vec![("0", meta("0", "a.txt", 5))])).await;
     assert_eq!(response.status(), 403);
-    let ServiceEvent::IncomingRequest { session_id, .. } = server.events.try_recv().unwrap() else {
+    let ReceiveEvent::IncomingRequest { session_id, .. } = server.events.try_recv().unwrap() else {
         panic!("应先发出确认请求");
     };
     assert!(matches!(
         server.events.try_recv().unwrap(),
-        ServiceEvent::RequestRejected { session_id: rejected } if rejected == session_id
+        ReceiveEvent::RequestRejected { session_id: rejected } if rejected == session_id
     ));
     assert!(!server.state.resolve_pending(&session_id, true));
 }
@@ -489,10 +504,10 @@ async fn upload_writes_files_and_emits_finished() {
     );
 
     let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::ReceiveFinished { .. })
+        matches!(e, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
-    let ServiceEvent::ReceiveFinished { session_id, report } = event else {
+    let ReceiveEvent::ReceiveFinished { session_id, report } = event else {
         unreachable!()
     };
     let (saved_paths, failed) = (report.saved_paths(), report.failures());
@@ -541,16 +556,16 @@ async fn a_checksum_mismatch_may_be_resent_until_the_third_attempt() {
     }
     assert!(!matches!(
         server.events.try_recv(),
-        Ok(ServiceEvent::ReceiveFinished { .. })
+        Ok(ReceiveEvent::ReceiveFinished { .. })
     ));
     // 第三次还不对：判失败、删半成品。
     let response = upload_text(&server, &session, "0", "hellx").await;
     assert_eq!(response.status(), 422);
     let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::ReceiveFinished { .. })
+        matches!(e, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
-    let ServiceEvent::ReceiveFinished { report, .. } = event else {
+    let ReceiveEvent::ReceiveFinished { report, .. } = event else {
         unreachable!()
     };
     let (saved_paths, failed) = (report.saved_paths(), report.failures());
@@ -587,10 +602,10 @@ async fn an_upload_longer_than_declared_is_refused_as_soon_as_it_overflows() {
         .unwrap();
     assert_eq!(response.status(), 400);
     let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::ReceiveFinished { .. })
+        matches!(e, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
-    let ServiceEvent::ReceiveFinished { report, .. } = event else {
+    let ReceiveEvent::ReceiveFinished { report, .. } = event else {
         unreachable!()
     };
     assert_eq!(
@@ -641,7 +656,7 @@ async fn a_folder_arrives_with_its_structure_beside_an_existing_one() {
         b"b"
     );
     wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::ReceiveFinished { .. })
+        matches!(e, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
 }
@@ -745,10 +760,10 @@ async fn cancel_deletes_partials_and_keeps_done_files() {
         200
     );
     let event = wait_for(&mut server.events, |e| {
-        matches!(e, ServiceEvent::ReceiveFinished { .. })
+        matches!(e, ReceiveEvent::ReceiveFinished { .. })
     })
     .await;
-    let ServiceEvent::ReceiveFinished { report, .. } = event else {
+    let ReceiveEvent::ReceiveFinished { report, .. } = event else {
         unreachable!()
     };
     assert_eq!(report.saved_paths().len(), 1);

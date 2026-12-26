@@ -1,10 +1,11 @@
-//! 通知：窗口底部浮出一句话，可以带一个操作（撤销），停几秒自己收起；指针停在上面时不收，移开了从头停够。
+//! 通知：窗口底部浮出一句话，可以带一个操作（撤销），停几秒自己收起；指针停在上面时不收，移开了从头停够。一行放不下
+//! 就折行。
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::accesskit::{self, Live, Node, Role};
-use tondo::{FontWeight, Painter, PointerButton, PointerShape, Rect, Spring, TextLine};
+use tondo::{FontWeight, Painter, Paragraph, PointerButton, PointerShape, Rect, Spring, TextLine};
 
 use super::jelly::BOUNCE;
 use super::press::{hand, quantize, GLIDE};
@@ -16,8 +17,12 @@ use crate::widget::{
 
 /// 显出来以后停多久，没另说时。
 const LINGER: Duration = Duration::from_secs(3);
-const HEIGHT: f32 = 44.0;
+/// 最宽到哪：再宽，一行长得眼睛要来回扫。
+const WIDEST: f32 = 640.0;
+/// 离窗口两边至少隔多远，和离底边一样。
+const MARGIN: f32 = 24.0;
 const PADDING: f32 = 16.0;
+const PADDING_VERTICAL: f32 = 12.5;
 /// 话和操作之间隔多远。
 const ACTION_GAP: f32 = 20.0;
 /// 从下面升上来多远。
@@ -32,7 +37,7 @@ pub struct Toast<S: 'static> {
     action: Option<(String, Action<S>)>,
     on_timeout: Option<Action<S>>,
     visible: bool,
-    shaped: Option<(f32, TextLine, Option<TextLine>)>,
+    shaped: Option<Shaped>,
     shown: Spring,
     painted: i32,
     linger: Duration,
@@ -44,6 +49,13 @@ pub struct Toast<S: 'static> {
     hovered: bool,
     /// 指针停在操作那几个字上。
     over_action: bool,
+}
+
+struct Shaped {
+    /// 排的时候的字号、最宽能到哪。
+    fitting: (f32, f32),
+    message: Paragraph,
+    action: Option<TextLine>,
 }
 
 /// 窗口底部的通知。`visible` 变成真时升上来，停够了调 `on_timeout`（应用在里面把它设回
@@ -98,9 +110,7 @@ impl<S: 'static> Toast<S> {
 
     /// 操作那几个字在哪（物理像素）。
     fn action_rect(&self, bounds: Rect, scale: f32) -> Option<Rect> {
-        let (_, _, Some(action)) = self.shaped.as_ref()? else {
-            return None;
-        };
+        let action = self.shaped.as_ref()?.action.as_ref()?;
         let padding = (PADDING * scale).round() as i32;
         let width = action.width().ceil() as i32 + 2 * padding;
         Some(Rect::new(
@@ -180,33 +190,47 @@ impl<S: 'static> Widget<S> for Toast<S> {
             return Extent::ZERO;
         }
         let size = cx.font_px(cx.theme().text.body);
+        let (padding, gap) = (cx.px(2.0 * PADDING), cx.px(ACTION_GAP));
+        let widest = cx
+            .px(WIDEST)
+            .min(constraints.max.width - cx.px(2.0 * MARGIN));
+        let fitting = (size, widest);
+        let beside = |action: &TextLine| action.width().ceil() + gap;
         if self
             .shaped
             .as_ref()
-            .is_none_or(|(shaped_at, _, _)| *shaped_at != size)
+            .is_none_or(|shaped| shaped.fitting != fitting)
         {
             let text = cx.text();
-            let message = text.line(&self.message, size, FontWeight::Regular);
             let action = self
                 .action
                 .as_ref()
                 .map(|(label, _)| text.line(label, size, FontWeight::Medium));
-            self.shaped = Some((size, message, action));
+            // 再窄一行也排得下一个字。
+            let room = (widest - padding - action.as_ref().map_or(0.0, beside)).max(size);
+            self.shaped = Some(Shaped {
+                fitting,
+                message: text.paragraph(&self.message, size, FontWeight::Regular, Some(room)),
+                action,
+            });
         }
-        let (_, message, action) = self.shaped.as_ref().expect("刚排好");
-        let action_width = action
-            .as_ref()
-            .map_or(0.0, |action| action.width().ceil() + cx.px(ACTION_GAP));
-        let width = message.width().ceil() + action_width + cx.px(2.0 * PADDING);
+        let shaped = self.shaped.as_ref().expect("刚排好");
+        let beside = shaped.action.as_ref().map_or(0.0, beside);
         constraints.fit(
             Frame::default(),
-            Extent::new(width, cx.px(HEIGHT)),
+            Extent::new(
+                shaped.message.width().ceil() + beside + padding,
+                shaped.message.height() + cx.px(2.0 * PADDING_VERTICAL),
+            ),
             cx.scale(),
         )
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let Some((_, message, action)) = &self.shaped else {
+        let Some(Shaped {
+            message, action, ..
+        }) = &self.shaped
+        else {
             return;
         };
         let shown = self.painted as f32 / 4096.0;
@@ -231,10 +255,11 @@ impl<S: 'static> Widget<S> for Toast<S> {
         let padding = cx.px(PADDING).round() as i32;
         let y = rect.y + ((rect.height as f32 - message.height()) / 2.0).round() as i32;
         let ink = palette.on_inverse.with_alpha(alpha);
-        message.draw(painter, cx.text, rect.x + padding, y, ink);
+        message.draw(painter, cx.text, (rect.x + padding, y), ink);
         if let Some(action) = action {
             // 「撤销」和正文同一个墨色，靠加粗、靠右认出来：界面不带颜色。
             let x = rect.right() - padding - action.width().ceil() as i32;
+            let y = rect.y + ((rect.height as f32 - action.height()) / 2.0).round() as i32;
             action.draw(painter, cx.text, x, y, ink);
         }
     }

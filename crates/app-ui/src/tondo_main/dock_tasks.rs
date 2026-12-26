@@ -20,7 +20,8 @@ use crate::operation_queue_display::{task_detail_text, task_summary};
 use crate::operation_queue_view::{file_task_controls, panel_rows, PanelRow, TaskControl};
 use crate::view::transfer_task_row::{transfer_controls, transfer_lines, TransferLines};
 
-const TASK_ERROR_MAX_CHARS: usize = 120;
+/// 出错的原因最多这么多字，长了从中间省略：几千个文件都没成时，原因里每个都列着。
+const TASK_ERROR_MAX_CHARS: usize = 600;
 /// 卡片里留多少、卡片之间隔多远、不知道进度时转的小圈多大（逻辑像素）。
 const CARD_PADDING: Edges = Edges::symmetric(8.0, 10.0);
 const CARD_GAP: f32 = 6.0;

@@ -5,8 +5,8 @@ use bennu_preview::entry_icons::path_entry_icon;
 use file_core::FileKind;
 use tondo_ui::keyboard::Key;
 use tondo_ui::{
-    button, checkbox, column, container, dialog, fill, gathering, item, reveal, row, scroll, space,
-    swap, text, Align, Corner, Edges, Element, Length, TextSize, Tone,
+    button, checkbox, column, container, dialog, fill, gathering, item, paragraph, reveal, row,
+    scroll, space, swap, text, Align, Corner, Edges, Element, Length, TextSize, Tone,
 };
 
 use super::keys::key_pressed;
@@ -457,9 +457,10 @@ pub(super) fn hint(line: String) -> Element<MainShell> {
     text(line).tone(Tone::Muted).into()
 }
 
-pub(super) fn error(line: String) -> Element<MainShell> {
-    let line = text(line).size(TextSize::Caption).tone(Tone::Danger);
-    Element::from(line).key("出错")
+/// 原因可能很长：折行，能选着复制。
+pub(super) fn error(words: String) -> Element<MainShell> {
+    let words = paragraph(words).size(TextSize::Caption).tone(Tone::Danger);
+    Element::from(words).key("出错")
 }
 
 pub(super) fn cancel() -> Element<MainShell> {

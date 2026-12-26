@@ -4,8 +4,8 @@
 use bennu_theme::icons::IconSymbol;
 use file_core::{ChecksumAlgorithm, ALL_CHECKSUM_ALGORITHMS};
 use tondo_ui::{
-    button, container, fill, gathering, icon, icon_button, item, row, rule, scroll, text,
-    text_input, Align, Corner, Edges, Element, Tone,
+    button, container, fill, gathering, icon, icon_button, item, paragraph, row, rule, scroll,
+    text, text_input, Align, Corner, Edges, Element, Tone,
 };
 
 use super::dialogs::{field, framed_scrolling};
@@ -283,7 +283,7 @@ fn retry(shell: &MainShell, words: String) -> Element<MainShell> {
         icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
             .size(NOTICE_ICON)
             .tone(Tone::Danger),
-        text(words).width(fill()),
+        paragraph(words).width(fill()),
         button(tr!("Retry")).on_press(|shell: &mut MainShell| {
             shell.dispatch(send(ChecksumMessage::RetryPressed));
         }),

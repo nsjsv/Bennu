@@ -2,7 +2,7 @@
 //! 重放一条记录时一次只往队列里放一项，这一项结束了再放下一项；中途停下时，做完的和没做的
 //! 各成一条，再按一次接着做剩下的。
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use file_core::{
@@ -13,6 +13,8 @@ use file_operations::{
     QueuedTransfer,
 };
 
+use crate::model::release_in_background;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryDirection {
     Undo,
@@ -20,19 +22,19 @@ pub(crate) enum HistoryDirection {
 }
 
 /// 一个队列任务怎么结束的，带着它已经生效的部分。
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum TaskEnd<'a> {
-    Completed(&'a FileOperationOutcome),
+#[derive(Debug)]
+pub(crate) enum TaskEnd {
+    Completed(FileOperationOutcome),
     Failed {
-        partial: &'a FileOperationOutcome,
-        error: &'a str,
+        partial: FileOperationOutcome,
+        error: String,
     },
-    Canceled(&'a FileOperationOutcome),
+    Canceled(FileOperationOutcome),
 }
 
-impl<'a> TaskEnd<'a> {
+impl TaskEnd {
     /// 停下前已经生效的部分；完成时就是结果。
-    pub(crate) fn outcome(self) -> &'a FileOperationOutcome {
+    pub(crate) fn outcome(self) -> FileOperationOutcome {
         match self {
             Self::Completed(outcome)
             | Self::Failed {
@@ -183,13 +185,13 @@ impl FileOperationHistory {
 
     /// 普通操作（不是重放）结束：做成的部分记成一条。做完的操作即使没有可撤销的东西，
     /// 也让重做作废，因为文件已经变了；什么都没做成的停下不动历史。
-    pub(crate) fn record(&mut self, end: TaskEnd<'_>) {
+    pub(crate) fn record(&mut self, end: TaskEnd) {
         match end {
             TaskEnd::Completed(outcome) => {
                 if let Some(item) = FileOperationHistoryItem::from_outcome(outcome) {
                     self.undo_stack.push(HistoryEntry { items: vec![item] });
                 }
-                self.redo_stack.clear();
+                self.drop_redo();
             }
             TaskEnd::Failed {
                 partial: partial_outcome,
@@ -198,21 +200,25 @@ impl FileOperationHistory {
             | TaskEnd::Canceled(partial_outcome) => {
                 if let Some(item) = FileOperationHistoryItem::from_outcome(partial_outcome) {
                     self.undo_stack.push(HistoryEntry { items: vec![item] });
-                    self.redo_stack.clear();
+                    self.drop_redo();
                 }
             }
         }
     }
 
+    fn drop_redo(&mut self) {
+        release_in_background(std::mem::take(&mut self.redo_stack));
+    }
+
     /// 一个动作结束：它做成的各步按执行顺序记成一条，一次撤销整个动作。
-    pub(crate) fn record_action(&mut self, outcomes: &[FileOperationOutcome]) {
+    pub(crate) fn record_action(&mut self, outcomes: Vec<FileOperationOutcome>) {
+        if !outcomes.is_empty() {
+            self.drop_redo();
+        }
         let items = outcomes
-            .iter()
+            .into_iter()
             .filter_map(FileOperationHistoryItem::from_outcome)
             .collect::<Vec<_>>();
-        if !outcomes.is_empty() {
-            self.redo_stack.clear();
-        }
         push_entry(&mut self.undo_stack, items);
     }
 
@@ -260,7 +266,7 @@ impl FileOperationHistory {
     pub(crate) fn accept_replay_end(
         &mut self,
         task_id: u64,
-        end: TaskEnd<'_>,
+        end: TaskEnd,
         enqueue: &mut EnqueueOperation<'_>,
     ) {
         let Some(replay) = self.replay.as_mut() else {
@@ -283,7 +289,7 @@ impl FileOperationHistory {
             }
             TaskEnd::Failed { .. } | TaskEnd::Canceled(_) => {
                 let (unfinished, finished) =
-                    split_stopped_replay(replay.direction, item, end.outcome());
+                    split_stopped_replay(replay.direction, item, &end.outcome());
                 replay.finished.extend(finished);
                 replay.remaining.extend(unfinished);
                 self.stop_replay();
@@ -438,22 +444,16 @@ fn split_stopped_replay(
             .collect::<Vec<_>>(),
         HistoryDirection::Redo => completed_move_transfers.to_vec(),
     };
-    let mut unmatched_completed_transfers = completed_original_transfers.clone();
+    // 一次移动里没有两项一样的：同一个源只搬得走一回。
+    let completed: HashSet<&CompletedTransfer> = completed_original_transfers.iter().collect();
+    let count = transfers.len();
     let remaining_original_transfers = transfers
         .into_iter()
-        .filter(|transfer| {
-            let Some(completed_index) = unmatched_completed_transfers
-                .iter()
-                .position(|completed_transfer| completed_transfer == transfer)
-            else {
-                return true;
-            };
-            unmatched_completed_transfers.remove(completed_index);
-            false
-        })
+        .filter(|transfer| !completed.contains(transfer))
         .collect::<Vec<_>>();
-    debug_assert!(
-        unmatched_completed_transfers.is_empty(),
+    debug_assert_eq!(
+        remaining_original_transfers.len() + completed.len(),
+        count,
         "completed history replay transfers must belong to the replayed move"
     );
     let as_item = |transfers: Vec<CompletedTransfer>| {
@@ -473,7 +473,7 @@ impl FileOperationHistoryItem {
         })
     }
 
-    fn from_outcome(outcome: &FileOperationOutcome) -> Option<Self> {
+    fn from_outcome(outcome: FileOperationOutcome) -> Option<Self> {
         match outcome {
             // 撤销收纳只在撤销时发生，它本身不再进历史。
             // 以管理员身份做的撤销不了：撤销按路径做。
@@ -481,24 +481,15 @@ impl FileOperationHistoryItem {
             | FileOperationOutcome::NewFolderUngathered { .. }
             | FileOperationOutcome::AdministratorCreated { .. }
             | FileOperationOutcome::AdministratorRenamed { .. } => None,
-            FileOperationOutcome::Convert { outputs, .. } => Self::appeared(outputs.clone()),
-            FileOperationOutcome::CreatedArchive { archive } => {
-                Self::appeared(vec![archive.clone()])
-            }
-            FileOperationOutcome::Extracted { placed } => Self::appeared(vec![placed.clone()]),
-            FileOperationOutcome::Rename { from, to } => Some(Self::Rename {
-                from: from.clone(),
-                to: to.clone(),
-            }),
+            FileOperationOutcome::Convert { outputs, .. } => Self::appeared(outputs),
+            FileOperationOutcome::CreatedArchive { archive } => Self::appeared(vec![archive]),
+            FileOperationOutcome::Extracted { placed } => Self::appeared(vec![placed]),
+            FileOperationOutcome::Rename { from, to } => Some(Self::Rename { from, to }),
             FileOperationOutcome::BatchRename { renames } if !renames.is_empty() => {
-                Some(Self::BatchRename {
-                    renames: renames.clone(),
-                })
+                Some(Self::BatchRename { renames })
             }
             FileOperationOutcome::BatchRename { .. } => None,
-            FileOperationOutcome::CreateDirectory { path } => {
-                Some(Self::CreateDirectory { path: path.clone() })
-            }
+            FileOperationOutcome::CreateDirectory { path } => Some(Self::CreateDirectory { path }),
             FileOperationOutcome::CreateDirectories {
                 parent,
                 leaves,
@@ -506,52 +497,41 @@ impl FileOperationHistoryItem {
                 created,
                 moved,
             } if !created.is_empty() => Some(Self::CreateDirectories {
-                parent: parent.clone(),
-                leaves: leaves.clone(),
-                leaf_paths: leaf_paths.clone(),
-                created: created.clone(),
-                moved: moved.clone(),
+                parent,
+                leaves,
+                leaf_paths,
+                created,
+                moved,
             }),
             FileOperationOutcome::CreateDirectories { .. } => None,
-            FileOperationOutcome::CreateEmptyFile { path } => {
-                Some(Self::CreateEmptyFile { path: path.clone() })
-            }
+            FileOperationOutcome::CreateEmptyFile { path } => Some(Self::CreateEmptyFile { path }),
             FileOperationOutcome::Trash { entries, .. } if !entries.is_empty() => {
                 Some(Self::Trash {
                     original_paths: entries
                         .iter()
                         .map(|entry| entry.original_path.clone())
                         .collect(),
-                    restore_entries: entries.clone(),
+                    restore_entries: entries,
                 })
             }
             FileOperationOutcome::Trash { .. } => None,
-            FileOperationOutcome::Restore { restored_paths, .. } => {
-                Self::appeared(restored_paths.clone())
-            }
+            FileOperationOutcome::Restore { restored_paths, .. } => Self::appeared(restored_paths),
             FileOperationOutcome::Copy {
                 transfers,
                 history_eligibility: FileOperationHistoryEligibility::Replayable,
                 ..
-            } if !transfers.is_empty() => Some(Self::Copy {
-                transfers: transfers.clone(),
-            }),
+            } if !transfers.is_empty() => Some(Self::Copy { transfers }),
             FileOperationOutcome::Copy { .. } => None,
             FileOperationOutcome::Move {
                 transfers,
                 history_eligibility: FileOperationHistoryEligibility::Replayable,
                 ..
-            } if !transfers.is_empty() => Some(Self::Move {
-                transfers: transfers.clone(),
-            }),
+            } if !transfers.is_empty() => Some(Self::Move { transfers }),
             FileOperationOutcome::Move { .. } => None,
             FileOperationOutcome::GatheredIntoNewFolder { directory, moved }
                 if !moved.is_empty() =>
             {
-                Some(Self::GatheredIntoNewFolder {
-                    directory: directory.clone(),
-                    moved: moved.clone(),
-                })
+                Some(Self::GatheredIntoNewFolder { directory, moved })
             }
             FileOperationOutcome::GatheredIntoNewFolder { .. } => None,
         }
@@ -658,18 +638,18 @@ impl FileOperationHistoryItem {
         }
     }
 
-    fn after_undo(self, outcome: &FileOperationOutcome) -> Self {
+    fn after_undo(self, outcome: FileOperationOutcome) -> Self {
         match (self, outcome) {
             (Self::Trash { .. }, FileOperationOutcome::Restore { restored_paths, .. }) => {
                 Self::Trash {
-                    original_paths: restored_paths.clone(),
+                    original_paths: restored_paths,
                     restore_entries: Vec::new(),
                 }
             }
             (Self::Appeared { paths, .. }, FileOperationOutcome::Trash { entries, .. }) => {
                 Self::Appeared {
                     paths,
-                    trash_entries: entries.clone(),
+                    trash_entries: entries,
                 }
             }
             (item, _) => item,

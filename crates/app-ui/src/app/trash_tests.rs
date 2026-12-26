@@ -315,12 +315,12 @@ fn trash_watch_event_during_batch_operation_defers_rescan_until_it_finishes() {
         .find(|task| task.operation.changes_trash())
         .expect("queued trash operation")
         .id;
-    drop(browser.update(crate::model::Message::FileOperationFinished(
+    drop(browser.finish_operation(
         task_id,
         file_operations::FileOperationCompletion::Succeeded(
             file_operations::FileOperationOutcome::NoHistory,
         ),
-    )));
+    ));
     assert!(browser.trash_refresh.begin_if_idle().is_none());
 }
 

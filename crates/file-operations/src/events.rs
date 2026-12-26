@@ -13,6 +13,9 @@ use crate::progress::{FileOperationProgressUpdate, TransferEntrySnapshot};
 /// 丢了就再也补不回来。
 pub const FILE_OPERATION_EVENT_CAPACITY: usize = 32;
 
+/// 一条事件最多带这么多项：界面一次收一条，几千项挤在一条里要占住它好几帧。
+pub(crate) const ITEMS_PER_EVENT: usize = 500;
+
 pub type FileOperationEventSender = tokio::sync::mpsc::Sender<FileOperationEvent>;
 
 #[derive(Debug, Clone)]

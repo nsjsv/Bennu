@@ -10,8 +10,8 @@ impl FileBrowser {
     pub(crate) fn update(&mut self, message: Message) -> Task<Message> {
         if !self.application_shutdown_phase.is_running() {
             return match message {
-                Message::FileOperationFinished(task_id, completion) => {
-                    self.accept_application_shutdown_operation_finished(task_id, completion)
+                Message::FileOperationFinished(task_id, finished) => {
+                    self.accept_application_shutdown_operation_finished(task_id, *finished)
                 }
                 Message::FileOperationSpaceShortage { task_id, .. } => {
                     self.operation_queue.fail_unanswered(task_id);
@@ -203,8 +203,8 @@ impl FileBrowser {
             Message::FileOperationMovesRenamed { moves } => {
                 self.accept_file_operation_moves_renamed(moves)
             }
-            Message::FileOperationFinished(task_id, completion) => {
-                self.accept_file_operation_finished(task_id, completion)
+            Message::FileOperationFinished(task_id, finished) => {
+                self.accept_file_operation_finished(task_id, *finished)
             }
             Message::StateDatabaseChanged => Task::batch([
                 self.reread_user_preferences_command(),
@@ -914,16 +914,7 @@ impl FileBrowser {
                 self.apply_file_drop_operation(operation)
             }
             Message::FileDropCancelled => self.cancel_file_drop(),
-            Message::TransferConflictsChecked {
-                mode,
-                access,
-                transfers,
-                conflicts,
-            } => self.accept_transfer_conflict_review(
-                mode,
-                access,
-                conflicts.map(|conflicts| (transfers, conflicts)),
-            ),
+            Message::LandingPlanned(planned) => self.accept_landing(*planned),
             // 「合并」先展开只在两头都是自己的时候做。
             Message::TransferConflictMergesExpanded { mode, expansion } => {
                 self.accept_transfer_conflict_review(mode, TransferAccess::OWN, expansion)

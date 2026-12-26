@@ -17,7 +17,7 @@ use file_core::{
     TransferSurvey, WrittenFilesystems,
 };
 
-use crate::events::space_shortage_reason;
+use crate::events::{space_shortage_reason, ITEMS_PER_EVENT};
 use crate::{
     CompletedTransfer, FileOperationCompletion, FileOperationEvent, FileOperationEventSender,
     FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer, TransferEntrySnapshot,
@@ -253,13 +253,11 @@ impl TransferRunner<'_> {
 
     async fn send_progress(&mut self) {
         self.last_sent_at = Some(Instant::now());
-        if !self.renamed.is_empty() {
+        for moves in in_events(std::mem::take(&mut self.renamed)) {
+            let task_id = self.task_id;
             let _ = self
                 .output
-                .send(FileOperationEvent::MovesRenamed {
-                    task_id: self.task_id,
-                    moves: std::mem::take(&mut self.renamed),
-                })
+                .send(FileOperationEvent::MovesRenamed { task_id, moves })
                 .await;
         }
         let _ = self
@@ -278,12 +276,20 @@ async fn send_incoming(
     task_id: u64,
     changes: Vec<TransferEntrySnapshot>,
 ) {
-    if changes.is_empty() {
-        return;
+    for changes in in_events(changes) {
+        let _ = output
+            .send(FileOperationEvent::IncomingChanged { task_id, changes })
+            .await;
     }
-    let _ = output
-        .send(FileOperationEvent::IncomingChanged { task_id, changes })
-        .await;
+}
+
+/// 按 [`ITEMS_PER_EVENT`] 分成几条事件的。
+fn in_events<T>(items: Vec<T>) -> impl Iterator<Item = Vec<T>> {
+    let mut items = items.into_iter();
+    std::iter::from_fn(move || {
+        let event: Vec<T> = items.by_ref().take(ITEMS_PER_EVENT).collect();
+        (!event.is_empty()).then_some(event)
+    })
 }
 
 /// 已经放好的项；成功和中途停下用同一种结果：停下时它就是已完成的那部分。

@@ -26,13 +26,14 @@ use crate::app::archive_member_password::{
 };
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
+use crate::app::finished_operation::FinishedOperation;
+use crate::app::PlannedLanding;
 use crate::config::{RenderingGpuPreference, UiLanguage, UiLanguageSetting, UserConfig};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::shortcuts::CaptureSlot;
 use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
 use crate::startup_rendering::StartupRenderingEnvironmentStatus;
 use crate::thumbnail_cache::ThumbnailLoadOutcome;
-use file_operations::FileOperationCompletion;
 use file_operations::QueuedTransfer;
 
 pub(crate) use file_core::{TransferConflictItem, TransferConflictMetadata};
@@ -55,7 +56,9 @@ pub(crate) use browser_panes::{
     SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis,
     SplitRegion,
 };
-pub(crate) use browser_panes::{index_by_path, next_content_revision, path_hash, run_end};
+pub(crate) use browser_panes::{
+    index_by_path, next_content_revision, path_hash, release_in_background, run_end,
+};
 pub(crate) use directory_listing::{
     ListingResortRequest, ListingSource, PrebuiltDirectoryDiscovery, ResortReason,
 };
@@ -86,6 +89,10 @@ pub(crate) use list_directory_summary::{
 };
 mod clipboard_batch;
 pub(crate) use clipboard_batch::ClipboardBatch;
+mod path_batch;
+pub(crate) use path_batch::{folder_and_name, PathBatch};
+mod prepared_paths;
+pub(crate) use prepared_paths::PreparedPaths;
 mod file_entry_content_modifier;
 pub(crate) use file_entry_content_modifier::FileEntryContentModifier;
 mod advanced_new_folder;
@@ -189,11 +196,9 @@ pub(crate) use session::{
     BrowserPaneSession, BrowserSessionSnapshot, BrowserTabSession, SavedBrowserSession,
 };
 mod file_drop;
-pub(crate) use file_drop::{
-    FileDropOrigin, FileDropTarget, InternalFileDragSnapshot, TabDropDestination, TabFileDropTarget,
-};
+pub(crate) use file_drop::{FileDropTarget, TabDropDestination, TabFileDropTarget};
 mod drag;
-pub(crate) use drag::{FileDragDropIntent, PulledTab, SidebarBookmarkDropSlot};
+pub(crate) use drag::{PulledTab, SidebarBookmarkDropSlot};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ScrollbarRegion {
@@ -331,7 +336,7 @@ pub(crate) enum Message {
     FileOperationMovesRenamed {
         moves: Vec<file_operations::CompletedTransfer>,
     },
-    FileOperationFinished(u64, FileOperationCompletion),
+    FileOperationFinished(u64, Box<FinishedOperation>),
     /// 状态库有写入（或刚开始监视）：看看别的进程是否改了设置。
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
@@ -776,13 +781,8 @@ pub(crate) enum Message {
     DesktopActivationRuntimeFailed(String),
     FileDropOperationSelected(FileClipboardOperation),
     FileDropCancelled,
-    /// 冲突检查读不到某项源或目标的信息时 `conflicts` 是错误：无从判断就不能放行入队。
-    TransferConflictsChecked {
-        mode: TransferConflictMode,
-        access: file_operations::TransferAccess,
-        transfers: Vec<QueuedTransfer>,
-        conflicts: Result<Vec<TransferConflictItem>, String>,
-    },
+    /// 要落下的一批文件，每个去哪、撞没撞名后台算好了。
+    LandingPlanned(Box<PlannedLanding>),
     /// 「合并」把冲突目录展开成子项传输后的回执;随后走统一的冲突复查。
     TransferConflictMergesExpanded {
         mode: TransferConflictMode,
@@ -823,12 +823,14 @@ impl From<PreviewMessage> for Message {
 pub(crate) enum PendingOperation {
     Copy(TransferSources),
     Move(TransferSources),
+    /// 在落点建指向它们的链接。
+    Link(TransferSources),
 }
 
 /// 一批要复制、移动的源，和从哪儿读：以管理员身份看着的文件夹里的要经 admin 后端读。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct TransferSources {
-    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) paths: PreparedPaths,
     pub(crate) access: desktop_linux::FileAccess,
 }
 

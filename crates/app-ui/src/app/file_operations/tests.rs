@@ -38,7 +38,7 @@ fn finish_queued_rename(browser: &mut FileBrowser, from: PathBuf, to: PathBuf) {
         new_name: to.file_name().expect("rename target name").to_os_string(),
     };
     let task_id = browser.operation_queue.enqueue(rename);
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Rename { from, to }),
     ));
@@ -83,9 +83,7 @@ fn clearing_the_last_task_row_closes_the_task_list() {
         });
     browser.operation_queue.finish(
         finished,
-        file_operations::FileOperationFinish::Succeeded(
-            &file_operations::FileOperationOutcome::NoHistory,
-        ),
+        file_operations::FileOperationFinish::Succeeded(file_operations::Landing::Nowhere),
     );
     drop(browser.update(Message::FileOperationIndicatorPressed));
 
@@ -97,9 +95,7 @@ fn clearing_the_last_task_row_closes_the_task_list() {
 
     browser.operation_queue.finish(
         running,
-        file_operations::FileOperationFinish::Succeeded(
-            &file_operations::FileOperationOutcome::NoHistory,
-        ),
+        file_operations::FileOperationFinish::Succeeded(file_operations::Landing::Nowhere),
     );
     drop(browser.update(Message::FileOperationClearRequested(running)));
     assert!(!browser.operation_queue.is_panel_open());
@@ -169,10 +165,10 @@ fn progress_and_completion_keep_queue_panel_closed() {
     )));
     assert!(!browser.operation_queue.is_panel_open());
 
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
-    )));
+    ));
     assert!(!browser.operation_queue.is_panel_open());
 }
 
@@ -191,8 +187,8 @@ fn duplicate_completion_is_rejected_before_history_side_effects() {
         to: destination,
     });
 
-    drop(browser.accept_file_operation_finished(task_id, completion.clone()));
-    drop(browser.accept_file_operation_finished(task_id, completion));
+    drop(browser.finish_operation(task_id, completion.clone()));
+    drop(browser.finish_operation(task_id, completion));
 
     assert_eq!(browser.operation_history.undo_depth(), 1);
 }
@@ -220,7 +216,7 @@ fn moved_renames_migrate_paths_before_terminal_completion() {
         browser.tab().current_directory().unwrap(),
         destination.join("nested")
     );
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Move {
             transfers: vec![file_operations::CompletedTransfer {
@@ -406,7 +402,7 @@ fn completed_delete_removes_results_without_searching_again() {
             paths: vec![obsolete.clone()],
         });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
     ));
@@ -551,7 +547,7 @@ fn undo_and_redo_reuse_success_completion_path_migration() {
         .last()
         .expect("queued undo")
         .id;
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         undo_task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Rename {
             from: destination.clone(),
@@ -570,7 +566,7 @@ fn undo_and_redo_reuse_success_completion_path_migration() {
         .last()
         .expect("queued redo")
         .id;
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         redo_task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Rename {
             from: source,
@@ -592,7 +588,7 @@ fn undoing_a_move_runs_without_a_state_database() {
     browser
         .operation_history
         .record(crate::operation_history::TaskEnd::Completed(
-            &FileOperationOutcome::Move {
+            FileOperationOutcome::Move {
                 transfers: vec![file_operations::CompletedTransfer {
                     source: source.clone(),
                     target: target.clone(),
@@ -629,7 +625,7 @@ fn failed_move_migrates_paths_for_completed_transfers_only() {
         )],
     });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Failed {
             error: "second transfer failed".to_owned(),
@@ -697,7 +693,7 @@ fn successful_trash_focuses_the_next_entry() {
         paths: vec![deleted.clone()],
     });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
             entries: Vec::new(),
@@ -731,7 +727,7 @@ fn untrashable_items_stay_selected_and_ask_to_delete_permanently() {
         paths: vec![trashed, kept.clone()],
     });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
             entries: Vec::new(),
@@ -772,7 +768,7 @@ fn finished_delete_operation_only_invalidates_affected_directory_chain() {
             paths: vec![deleted_child],
         });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
     ));
@@ -815,7 +811,7 @@ fn finished_directory_delete_operation_clears_cached_descendant_summaries() {
             paths: vec![deleted_directory],
         });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
     ));
@@ -853,7 +849,7 @@ fn copy_with_metadata_loss_finishes_as_success_with_warning() {
 
     // 文案语言取决于全局当前语言,两种语言下文件名都会原样出现。
     assert!(matches!(
-        queue_finish_from_completion(&completion),
+        queue_finish(&completion, file_operations::Landing::Nowhere),
         FileOperationFinish::SucceededWithWarning(warning, _) if warning.contains("a.txt")
     ));
 }

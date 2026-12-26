@@ -52,10 +52,10 @@ fn copy_of(browser: &mut FileBrowser, names: &[&str]) -> u64 {
 fn a_finished_copy_opens_where_the_copies_are() {
     let mut browser = browser_in("/workspace");
     let task_id = copy_of(&mut browser, &["a", "b"]);
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(copied(&["a", "b"])),
-    )));
+    ));
 
     drop(browser.update(Message::FileOperationLandingOpened(task_id)));
 
@@ -75,22 +75,22 @@ fn a_finished_trash_opens_the_trash_and_a_permanent_delete_goes_nowhere() {
     let trashed = browser.operation_queue.enqueue(QueuedFileOperation::Trash {
         paths: vec![PathBuf::from("/workspace/a")],
     });
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         trashed,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
             entries: Vec::new(),
             untrashable: Vec::new(),
         }),
-    )));
+    ));
     let deleted = browser
         .operation_queue
         .enqueue(QueuedFileOperation::DeletePermanently {
             paths: vec![PathBuf::from("/workspace/b")],
         });
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         deleted,
         FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory),
-    )));
+    ));
 
     drop(browser.update(Message::FileOperationLandingOpened(deleted)));
     assert_eq!(
@@ -107,13 +107,13 @@ fn a_finished_trash_opens_the_trash_and_a_permanent_delete_goes_nowhere() {
 fn retrying_a_partly_failed_copy_copies_only_what_was_left() {
     let mut browser = browser_in("/workspace");
     let task_id = copy_of(&mut browser, &["a", "b", "c"]);
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Failed {
             error: "disk full".to_owned(),
             partial_outcome: copied(&["a"]),
         },
-    )));
+    ));
 
     drop(browser.update(Message::FileOperationRetryRequested(task_id)));
 

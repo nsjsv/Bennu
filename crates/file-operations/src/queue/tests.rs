@@ -116,10 +116,7 @@ fn incoming_entries_stay_put_while_their_progress_moves_and_go_with_their_task()
     assert_eq!(progress(&queue, "/in/b").completed_bytes, Some(1));
     assert_eq!(progress(&queue, "/in/a").state, Queued);
 
-    queue.finish(
-        first,
-        FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory),
-    );
+    queue.finish(first, FileOperationFinish::Succeeded(Landing::Nowhere));
     assert_eq!(incoming_targets(&queue, "/in"), [PathBuf::from("/in/c")]);
     assert_ne!(epoch(&queue), before);
     assert_eq!(progress(&queue, "/in/c").state, Queued);
@@ -134,10 +131,7 @@ fn clearing_removes_only_finished_tasks() {
     let mut queue = FileOperationQueue::new();
     let finished = queue.enqueue(sample_operation());
     let running = queue.enqueue(sample_operation());
-    queue.finish(
-        finished,
-        FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory),
-    );
+    queue.finish(finished, FileOperationFinish::Succeeded(Landing::Nowhere));
 
     queue.clear_terminal_task(running);
     assert_eq!(queue.task_count(), 2);
@@ -156,17 +150,11 @@ fn finished_and_unknown_tasks_reject_completion_messages() {
     let id = queue.enqueue(sample_operation());
 
     assert_eq!(
-        queue.finish(
-            id + 100,
-            FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory)
-        ),
+        queue.finish(id + 100, FileOperationFinish::Succeeded(Landing::Nowhere)),
         None
     );
     assert_eq!(
-        queue.finish(
-            id,
-            FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory)
-        ),
+        queue.finish(id, FileOperationFinish::Succeeded(Landing::Nowhere)),
         Some(FileOperationTerminalStatus::Completed)
     );
     assert_eq!(
@@ -266,7 +254,7 @@ fn completed_warning_keeps_completed_status_and_marks_the_task_for_attention() {
         task_id,
         FileOperationFinish::SucceededWithWarning(
             "undo tracking failed".to_owned(),
-            &FileOperationOutcome::NoHistory,
+            Landing::Nowhere,
         ),
     );
 
@@ -290,10 +278,7 @@ fn late_cancel_request_keeps_successful_completion_semantics() {
     queue.cancel(task_id);
 
     assert_eq!(
-        queue.finish(
-            task_id,
-            FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory)
-        ),
+        queue.finish(task_id, FileOperationFinish::Succeeded(Landing::Nowhere)),
         Some(FileOperationTerminalStatus::Completed)
     );
     assert_eq!(queue.tasks()[0].status, FileOperationStatus::Completed);

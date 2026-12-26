@@ -3,8 +3,7 @@ use std::time::Duration;
 
 use file_core::{sort_entries, EntryMetadata, ScanOptions};
 use file_operations::{
-    FileOperationFinish, FileOperationOutcome, QueuedFileOperation, QueuedTransfer,
-    TransferEntrySnapshot,
+    FileOperationFinish, QueuedFileOperation, QueuedTransfer, TransferEntrySnapshot,
 };
 
 use super::*;
@@ -130,7 +129,7 @@ fn only_what_the_listing_lacks_gets_a_row_until_its_task_ends() {
     let placed = place(&orders, &queue, &entries, BY_NAME);
     assert_eq!(shown(&entries, &placed), ["+a", "b", "c", "+d"]);
 
-    let finish = FileOperationFinish::Succeeded(&FileOperationOutcome::NoHistory);
+    let finish = FileOperationFinish::Succeeded(file_operations::Landing::Nowhere);
     queue.finish(first, finish);
     let placed = place(&orders, &queue, &entries, BY_NAME);
     assert_eq!(shown(&entries, &placed), ["+a", "b", "c"]);

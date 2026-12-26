@@ -30,7 +30,7 @@ fn made_files_go_to_the_trash_on_undo_and_come_back_on_redo() {
     for (outcome, paths) in made {
         let mut history = FileOperationHistory::new();
         let mut queue = FakeQueue::default();
-        history.record(TaskEnd::Completed(&outcome));
+        history.record(TaskEnd::Completed(outcome));
 
         request(&mut history, &mut queue, HistoryDirection::Undo);
         let (task_id, undo) = queue.last();
@@ -53,7 +53,7 @@ fn made_files_go_to_the_trash_on_undo_and_come_back_on_redo() {
             &mut history,
             &mut queue,
             task_id,
-            TaskEnd::Completed(&FileOperationOutcome::Trash {
+            TaskEnd::Completed(FileOperationOutcome::Trash {
                 entries: entries.clone(),
                 untrashable: Vec::new(),
             }),
@@ -73,7 +73,7 @@ fn made_files_go_to_the_trash_on_undo_and_come_back_on_redo() {
 #[test]
 fn a_conversion_that_made_nothing_leaves_no_undo() {
     let mut history = FileOperationHistory::new();
-    history.record(TaskEnd::Completed(&FileOperationOutcome::Convert {
+    history.record(TaskEnd::Completed(FileOperationOutcome::Convert {
         failures: vec!["a.mp4: broken".to_owned()],
         outputs: Vec::new(),
     }));
@@ -120,7 +120,7 @@ fn an_entry_is_undone_last_step_first_and_redone_first_step_first() {
         &mut history,
         &mut queue,
         move_back,
-        TaskEnd::Completed(&moved(vec![transfer("/b/two", "/a/two")])),
+        TaskEnd::Completed(moved(vec![transfer("/b/two", "/a/two")])),
     );
     let (rename_back, operation) = queue.last();
     assert!(
@@ -131,7 +131,7 @@ fn an_entry_is_undone_last_step_first_and_redone_first_step_first() {
         &mut history,
         &mut queue,
         rename_back,
-        TaskEnd::Completed(&completed_rename("/a/two", "/a/one")),
+        TaskEnd::Completed(completed_rename("/a/two", "/a/one")),
     );
     assert!(history.undo_stack.is_empty());
     assert_eq!(history.redo_stack.len(), 1, "the whole action is one redo");
@@ -146,7 +146,7 @@ fn an_entry_is_undone_last_step_first_and_redone_first_step_first() {
         &mut history,
         &mut queue,
         rename_again,
-        TaskEnd::Completed(&completed_rename("/a/one", "/a/two")),
+        TaskEnd::Completed(completed_rename("/a/one", "/a/two")),
     );
     let (move_again, operation) = queue.last();
     assert!(
@@ -157,7 +157,7 @@ fn an_entry_is_undone_last_step_first_and_redone_first_step_first() {
         &mut history,
         &mut queue,
         move_again,
-        TaskEnd::Completed(&moved(vec![transfer("/a/two", "/b/two")])),
+        TaskEnd::Completed(moved(vec![transfer("/a/two", "/b/two")])),
     );
     assert_eq!(history.undo_stack.len(), 1);
     assert_eq!(history.undo_stack[0].items.len(), 2);
@@ -187,14 +187,14 @@ fn a_stopped_entry_keeps_the_rest_for_the_next_undo() {
         &mut history,
         &mut queue,
         first,
-        TaskEnd::Completed(&completed_rename("/a/four", "/a/three")),
+        TaskEnd::Completed(completed_rename("/a/four", "/a/three")),
     );
     let (second, _) = queue.last();
     end_replay(
         &mut history,
         &mut queue,
         second,
-        TaskEnd::Canceled(&FileOperationOutcome::NoHistory),
+        TaskEnd::Canceled(FileOperationOutcome::NoHistory),
     );
 
     assert_eq!(queue.operations.len(), 2, "the queued press was dropped");
@@ -233,7 +233,7 @@ fn presses_during_a_replay_wait_their_turn() {
         &mut history,
         &mut queue,
         first,
-        TaskEnd::Completed(&completed_rename("/b/3", "/b/2")),
+        TaskEnd::Completed(completed_rename("/b/3", "/b/2")),
     );
     let (second, operation) = queue.last();
     assert!(
@@ -243,7 +243,7 @@ fn presses_during_a_replay_wait_their_turn() {
         &mut history,
         &mut queue,
         second,
-        TaskEnd::Completed(&completed_rename("/b/2", "/b/1")),
+        TaskEnd::Completed(completed_rename("/b/2", "/b/1")),
     );
     let (_, operation) = queue.last();
     assert!(

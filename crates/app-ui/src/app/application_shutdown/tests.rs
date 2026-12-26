@@ -56,10 +56,10 @@ fn launching_again_while_tasks_finish_in_the_background_reopens_the_window() {
     assert!(browser.operation_queue.has_active_task());
 
     // 窗口又开着：任务做完不退出，照常收尾。
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Canceled(file_operations::FileOperationOutcome::NoHistory),
-    )));
+    ));
     assert!(browser.application_shutdown_phase.is_running());
     assert!(!browser.operation_queue.has_active_task());
 }
@@ -98,10 +98,10 @@ async fn a_closed_window_goes_away_at_once_while_its_copy_finishes_in_the_backgr
     assert!(!browser.main_window_open());
     assert!(browser.working_in_background());
 
-    let finished = browser.update(Message::FileOperationFinished(
+    let finished = browser.finish_operation(
         task_id,
         FileOperationCompletion::Canceled(file_operations::FileOperationOutcome::NoHistory),
-    ));
+    );
     crate::app::task_driving_tests::drive(&mut browser, finished).await;
 
     assert!(!browser.main_window_open());

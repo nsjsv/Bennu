@@ -1,6 +1,8 @@
 //! 测试用的主窗口：真的排版、画、收按键和指针，只是派出去的活没有线程跑（见 [`Window::work_until`]）。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -38,6 +40,8 @@ pub(in crate::tondo_main) struct Window {
     pub(in crate::tondo_main) runtime: Runtime<MainShell>,
     pub(in crate::tondo_main) canvas: Canvas,
     pub(in crate::tondo_main) now: Instant,
+    /// 后台又交了东西回来，还没收。
+    woken: Arc<AtomicBool>,
 }
 
 impl Window {
@@ -59,11 +63,15 @@ impl Window {
         tab.entries = entries.into();
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
         let mut runtime = Runtime::new(shell);
+        let woken = Arc::new(AtomicBool::new(false));
+        let waker = Arc::clone(&woken);
+        runtime.set_waker(Arc::new(move || waker.store(true, Ordering::Relaxed)));
         runtime.configure(MAIN_WINDOW, SIZE, 1.0);
         let mut window = Self {
             runtime,
             canvas: Canvas::new(SIZE.width, SIZE.height),
             now: Instant::now(),
+            woken,
         };
         window.settle();
         window
@@ -178,9 +186,16 @@ impl Window {
     ) {
         let handle = self.runtime.app().handle.clone();
         handle.expect("窗口开着就有句柄").update(change);
-        self.runtime.woken();
+        self.woken();
         self.runtime
             .window_requests(MAIN_WINDOW, &mut Default::default());
+    }
+
+    /// 收下后台交回来的，全收完。
+    pub(in crate::tondo_main) fn woken(&mut self) {
+        while self.woken.swap(false, Ordering::Relaxed) {
+            self.runtime.woken();
+        }
     }
 
     /// 派出去的活在这里接着跑，跑到 `done`。
@@ -190,7 +205,7 @@ impl Window {
             assert!(started.elapsed() < Duration::from_secs(20), "一直没做完");
             let executor = &self.runtime.app().executor;
             executor.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
-            self.runtime.woken();
+            self.woken();
         }
     }
 

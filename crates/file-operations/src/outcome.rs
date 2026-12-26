@@ -11,7 +11,7 @@ use file_core::{
     TrashRestoreEntry,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CompletedTransfer {
     pub source: PathBuf,
     pub target: PathBuf,
@@ -198,8 +198,17 @@ impl FileOperationCompletion {
         }
     }
 
-    pub fn completed_path_migrations(&self) -> CompletedPathMigrations {
+    /// 改了名、换了地方，做的时候还没说过的：移动的已经一批批说过（`FileOperationEvent::MovesRenamed`），不在这里。
+    pub fn unannounced_migrations(&self) -> CompletedPathMigrations {
         match self {
+            Self::Succeeded(FileOperationOutcome::Move { .. })
+            | Self::Failed {
+                partial_outcome: FileOperationOutcome::Move { .. },
+                ..
+            }
+            | Self::Canceled(FileOperationOutcome::Move { .. }) => {
+                CompletedPathMigrations::default()
+            }
             Self::Succeeded(outcome)
             | Self::Failed {
                 partial_outcome: outcome,

@@ -5,7 +5,8 @@ use bennu_state::{
 use bennu_ui_types::window;
 
 use super::actions::PreparedStep;
-use super::file_operations::queue_finish_from_completion;
+use super::file_operations::queue_finish;
+use super::finished_operation::FinishedOperation;
 use super::transfer::TransferMessage;
 use super::FileBrowser;
 use crate::commands::commit_application_shutdown_command;
@@ -13,7 +14,6 @@ use crate::config;
 use crate::model::{snapshot_to_stored, Message};
 use crate::startup_trace;
 use desktop_linux::DesktopActivationEvent;
-use file_operations::FileOperationCompletion;
 
 pub(super) enum ApplicationShutdownPhase {
     Running,
@@ -185,18 +185,21 @@ impl FileBrowser {
     pub(super) fn accept_application_shutdown_operation_finished(
         &mut self,
         task_id: u64,
-        completion: FileOperationCompletion,
+        finished: FinishedOperation,
     ) -> Task<Message> {
-        let operation = self.operation_queue.operation(task_id).cloned();
-        let terminal_status = self
-            .operation_queue
-            .finish(task_id, queue_finish_from_completion(&completion));
-        let (Some(operation), Some(terminal_status)) = (operation, terminal_status) else {
+        let FinishedOperation {
+            operation,
+            completion,
+            landing,
+            ..
+        } = finished;
+        let finish = queue_finish(&completion, landing);
+        let Some(terminal_status) = self.operation_queue.finish(task_id, finish) else {
             return Task::none();
         };
         let notification =
             self.finished_task_notification(task_id, &operation, terminal_status, &completion);
-        let next = self.accept_finished_task(task_id, &completion);
+        let next = self.accept_finished_task(task_id, completion);
         self.exit_after(Task::batch([notification, next]))
     }
 

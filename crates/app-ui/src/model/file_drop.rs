@@ -4,20 +4,6 @@ use super::{BrowserPaneId, SidebarBookmarkDropSlot};
 use tondo::{DragOrigin, TransferKinds};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InternalFileDragSnapshot {
-    pub(crate) sources: Vec<PathBuf>,
-    /// 源从哪儿读：从以管理员身份看着的文件夹里拖出来的要经 admin 后端读。
-    pub(crate) access: desktop_linux::FileAccess,
-    pub(crate) bookmark_source: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FileDropOrigin {
-    Internal(InternalFileDragSnapshot),
-    External(Vec<PathBuf>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TabDropDestination {
     Directory(PathBuf),
     Trash,

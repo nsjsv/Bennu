@@ -187,7 +187,7 @@ impl FileBrowser {
             return Task::none();
         };
         let sources = TransferSources {
-            paths,
+            paths: paths.into(),
             access: desktop_linux::FileAccess::Own,
         };
         self.land_operation_in(destination, operation(sources))

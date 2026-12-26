@@ -74,7 +74,7 @@ fn canceling_an_undo_step_ends_the_replay() {
     browser
         .operation_history
         .record(crate::operation_history::TaskEnd::Completed(
-            &file_operations::FileOperationOutcome::Rename {
+            file_operations::FileOperationOutcome::Rename {
                 from: root.join("a"),
                 to: renamed_to.clone(),
             },
@@ -90,12 +90,12 @@ fn canceling_an_undo_step_ends_the_replay() {
     let undo_id = undo.id;
 
     drop(browser.update(Message::FileOperationCancelRequested(undo_id)));
-    drop(browser.update(Message::FileOperationFinished(
+    drop(browser.finish_operation(
         undo_id,
         file_operations::FileOperationCompletion::Canceled(
             file_operations::FileOperationOutcome::NoHistory,
         ),
-    )));
+    ));
 
     assert!(!browser.operation_history.is_replaying(undo_id));
     assert!(

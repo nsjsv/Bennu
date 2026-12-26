@@ -51,9 +51,8 @@ impl FileBrowser {
     pub(super) fn accept_finished_task(
         &mut self,
         task_id: u64,
-        completion: &FileOperationCompletion,
+        completion: FileOperationCompletion,
     ) -> Task<Message> {
-        let rejection;
         let end = match completion {
             FileOperationCompletion::Succeeded(outcome) => TaskEnd::Completed(outcome),
             FileOperationCompletion::Canceled(partial) => TaskEnd::Canceled(partial),
@@ -64,13 +63,10 @@ impl FileBrowser {
                 partial: partial_outcome,
                 error,
             },
-            FileOperationCompletion::RenameRejected { reason, .. } => {
-                rejection = reason.message(self.active_language());
-                TaskEnd::Failed {
-                    partial: &FileOperationOutcome::NoHistory,
-                    error: &rejection,
-                }
-            }
+            FileOperationCompletion::RenameRejected { reason, .. } => TaskEnd::Failed {
+                partial: FileOperationOutcome::NoHistory,
+                error: reason.message(self.active_language()),
+            },
         };
         match self.task_owner(task_id) {
             TaskOwner::User => {

@@ -10,8 +10,8 @@ use crate::list_view::LIST_HEADER_HEIGHT;
 use crate::model::search::SearchRecall;
 use crate::model::{
     empty_directory_entry_snapshot, BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode,
-    DirectoryCollectionPhase, ListColumnKind, Message, NavigationMode, SearchWorkspaceSessionId,
-    SearchWorkspaceState,
+    DirectoryCollectionPhase, ListColumnKind, Message, NavigationMode, PathBatch,
+    SearchWorkspaceSessionId, SearchWorkspaceState,
 };
 use crate::transfer_placeholder_view::list_row_layout;
 
@@ -260,18 +260,15 @@ impl FileBrowser {
             .file_name()
             .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
         self.show_global_error(tr!("“%1” no longer exists", name));
-        Some(self.remove_deleted_search_results(&[path.to_path_buf()]))
+        Some(self.remove_deleted_search_results(&PathBatch::from_iter([path])))
     }
 
     /// 删掉或移到回收站的文件从所有搜索结果里拿掉（含删掉的文件夹里的结果）。
-    pub(super) fn remove_deleted_search_results(
-        &mut self,
-        removed_paths: &[PathBuf],
-    ) -> Task<Message> {
+    pub(super) fn remove_deleted_search_results(&mut self, removed: &PathBatch) -> Task<Message> {
         let mut changed = Vec::new();
         for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {
             if let Some(session_id) = tab.location.search().map(SearchWorkspaceState::session_id) {
-                if tab.remove_search_results(removed_paths) {
+                if tab.remove_search_results(removed) {
                     changed.push(session_id);
                 }
             }

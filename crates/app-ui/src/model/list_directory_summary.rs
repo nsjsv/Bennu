@@ -3,6 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::{folder_and_name, PathBatch};
 pub(crate) use crate::directory_summary::RecursiveTotalSize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,17 +100,9 @@ impl ListDirectorySummaryCacheEntry {
     }
 }
 
-/// 路径的（上级目录, 名字）；根目录没有上级，记在空路径下。
-fn parts(path: &Path) -> (&Path, &OsStr) {
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => (parent, name),
-        _ => (Path::new(""), path.as_os_str()),
-    }
-}
-
 impl ListDirectorySummaryCache {
     pub(crate) fn summary_for_path(&self, path: &Path) -> Option<ListDirectorySummary> {
-        let (directory, name) = parts(path);
+        let (directory, name) = folder_and_name(path);
         self.directories.get(directory)?.summary(name)
     }
 
@@ -119,12 +112,12 @@ impl ListDirectorySummaryCache {
     }
 
     fn entry_mut(&mut self, path: &Path) -> Option<&mut ListDirectorySummaryCacheEntry> {
-        let (directory, name) = parts(path);
+        let (directory, name) = folder_and_name(path);
         Arc::make_mut(&mut self.directories.get_mut(directory)?.0).get_mut(name)
     }
 
     fn entry_or_default(&mut self, path: &Path) -> &mut ListDirectorySummaryCacheEntry {
-        let (directory, name) = parts(path);
+        let (directory, name) = folder_and_name(path);
         let summaries = self.directories.entry(directory.to_path_buf()).or_default();
         Arc::make_mut(&mut summaries.0)
             .entry(name.to_os_string())
@@ -144,7 +137,7 @@ impl ListDirectorySummaryCache {
         include_recursive_total_size: bool,
     ) -> Option<ListDirectorySummaryLoadRequest> {
         // 只读看要不要发：大多数调用（每次滚动）都不用发，不必为此复制被后台拿着的那一份。
-        let (directory, name) = parts(&path);
+        let (directory, name) = folder_and_name(&path);
         if let Some(entry) = self
             .directories
             .get(directory)
@@ -241,10 +234,37 @@ impl ListDirectorySummaryCache {
         }
     }
 
-    pub(crate) fn invalidate_path_subtree(&mut self, path: &Path) {
-        self.invalidate_path(path);
+    /// 作废这些路径自己和它们下面的。
+    pub(crate) fn invalidate_trees(&mut self, paths: &PathBatch) {
+        for (folder, names) in paths.folders() {
+            let Some(summaries) = self.directories.get_mut(folder) else {
+                continue;
+            };
+            // 从少的那边查：几万个文件里没几个文件夹，几万个文件夹里也常常只动了一个。
+            let known = &summaries.0;
+            let stale: Vec<OsString> = match names.len() < known.len() {
+                true => names
+                    .iter()
+                    .filter(|name| known.contains_key(*name))
+                    .cloned()
+                    .collect(),
+                false => known
+                    .keys()
+                    .filter(|name| names.contains(*name))
+                    .cloned()
+                    .collect(),
+            };
+            if stale.is_empty() {
+                continue;
+            }
+            let summaries = Arc::make_mut(&mut summaries.0);
+            for name in &stale {
+                let summary = summaries.get_mut(name).expect("刚从里面挑出来的");
+                summary.invalidate();
+            }
+        }
         for (directory, summaries) in &mut self.directories {
-            if directory.starts_with(path) {
+            if paths.covers(directory) {
                 Arc::make_mut(&mut summaries.0)
                     .values_mut()
                     .for_each(ListDirectorySummaryCacheEntry::invalidate);
@@ -405,7 +425,7 @@ mod tests {
             ));
         }
 
-        cache.invalidate_path_subtree(&src);
+        cache.invalidate_trees(&PathBatch::from_iter([&src]));
 
         assert!(cache.summary_for_path(&project).is_some());
         assert!(cache.summary_for_path(&src).is_none());

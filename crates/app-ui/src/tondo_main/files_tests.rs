@@ -705,7 +705,7 @@ fn pressing_a_chosen_name_again_renames_it_in_every_view() {
             window.runtime.app().executor.block_on(async {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             });
-            window.runtime.woken();
+            window.woken();
             window.settle();
         };
         let second = name(&window, 1);

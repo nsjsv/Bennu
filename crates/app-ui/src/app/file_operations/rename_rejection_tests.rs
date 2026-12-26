@@ -98,7 +98,7 @@ fn rejected_user_rename_reopens_editor_with_attempted_name_and_reason() {
     let mut browser = browser_showing(&[&report]);
     let task_id = queue_rename(&mut browser, &report, "notes.txt");
 
-    drop(browser.accept_file_operation_finished(task_id, rejected_rename(&report, "notes.txt")));
+    drop(browser.finish_operation(task_id, rejected_rename(&report, "notes.txt")));
 
     assert_eq!(browser.renaming, Some(report.clone()));
     assert_eq!(browser.tab().selected, Some(report));
@@ -130,7 +130,7 @@ fn rejected_rename_of_entry_no_longer_shown_leaves_reason_on_task_row() {
     let mut browser = browser_showing(&[]);
     let task_id = queue_rename(&mut browser, &report, "notes.txt");
 
-    drop(browser.accept_file_operation_finished(task_id, rejected_rename(&report, "notes.txt")));
+    drop(browser.finish_operation(task_id, rejected_rename(&report, "notes.txt")));
 
     assert_eq!(browser.renaming, None);
     assert_rejection_only_on_task_row(&browser, task_id);
@@ -142,7 +142,7 @@ fn rejected_undo_rename_leaves_reason_on_task_row_without_opening_editor() {
     let notes = PathBuf::from("/workspace/notes.txt");
     let mut browser = browser_showing(&[&notes]);
     let task_id = queue_rename(&mut browser, &report, "notes.txt");
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Rename {
             from: report,
@@ -158,7 +158,7 @@ fn rejected_undo_rename_leaves_reason_on_task_row_without_opening_editor() {
         .expect("queued undo")
         .id;
     let undo_completion = rejected_rename(&notes, "report.txt");
-    drop(browser.accept_file_operation_finished(undo_task_id, undo_completion));
+    drop(browser.finish_operation(undo_task_id, undo_completion));
 
     assert_eq!(browser.renaming, None);
     assert_rejection_only_on_task_row(&browser, undo_task_id);
@@ -170,7 +170,7 @@ fn new_rename_session_drops_previous_rejection() {
     let notes = PathBuf::from("/workspace/notes.txt");
     let mut browser = browser_showing(&[&report, &notes]);
     let task_id = queue_rename(&mut browser, &report, "taken.txt");
-    drop(browser.accept_file_operation_finished(task_id, rejected_rename(&report, "taken.txt")));
+    drop(browser.finish_operation(task_id, rejected_rename(&report, "taken.txt")));
     // 按 Esc 等离开编辑的入口只清 `renaming`。
     browser.renaming = None;
 

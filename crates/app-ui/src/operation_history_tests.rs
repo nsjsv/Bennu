@@ -65,7 +65,7 @@ pub(super) fn end_replay(
     history: &mut FileOperationHistory,
     queue: &mut FakeQueue,
     task_id: u64,
-    end: TaskEnd<'_>,
+    end: TaskEnd,
 ) {
     history.accept_replay_end(task_id, end, &mut |operation| queue.enqueue(operation));
 }
@@ -135,7 +135,7 @@ fn non_replayable_move_still_reports_completed_path_migration() {
         outcome.completed_path_migrations().into();
     let mut history = FileOperationHistory::new();
 
-    history.record(TaskEnd::Completed(&outcome));
+    history.record(TaskEnd::Completed(outcome));
 
     assert_eq!(
         path_after_completed_migrations(Path::new("/workspace/old/child"), &migrations),
@@ -203,12 +203,10 @@ fn stopped_task_keeps_undo_for_the_part_that_finished() {
             path: PathBuf::from("/tmp/New File"),
         }));
 
-    history.record(TaskEnd::Canceled(&FileOperationOutcome::NoHistory));
+    history.record(TaskEnd::Canceled(FileOperationOutcome::NoHistory));
     assert_eq!(history.redo_stack.len(), 1);
 
-    history.record(TaskEnd::Canceled(&moved(vec![transfer(
-        "/a/one", "/b/one",
-    )])));
+    history.record(TaskEnd::Canceled(moved(vec![transfer("/a/one", "/b/one")])));
     assert!(history.redo_stack.is_empty());
     let undo = history
         .next_undo_operation()
@@ -228,7 +226,7 @@ fn stopped_trash_keeps_undo_for_items_already_in_trash() {
         PathBuf::from("/workspace/a"),
     );
 
-    history.record(TaskEnd::Canceled(&FileOperationOutcome::Trash {
+    history.record(TaskEnd::Canceled(FileOperationOutcome::Trash {
         entries: vec![entry.clone()],
         untrashable: Vec::new(),
     }));
@@ -255,7 +253,7 @@ fn failed_undo_move_splits_completed_and_remaining_transfers() {
         &mut history,
         &mut queue,
         task_id,
-        TaskEnd::Canceled(&moved(vec![transfer("/b/two", "/a/two")])),
+        TaskEnd::Canceled(moved(vec![transfer("/b/two", "/a/two")])),
     );
 
     let remaining_undo = history
@@ -303,7 +301,7 @@ fn failed_redo_move_splits_completed_and_remaining_transfers() {
         &mut history,
         &mut queue,
         task_id,
-        TaskEnd::Canceled(&moved(vec![transfer("/a/one", "/b/one")])),
+        TaskEnd::Canceled(moved(vec![transfer("/a/one", "/b/one")])),
     );
 
     let remaining_redo = history
@@ -378,7 +376,7 @@ fn copy_metadata_loss_warns_and_keeps_undo_history() {
         metadata_loss_on(&["/usb/a.txt"]),
     );
     let mut history = FileOperationHistory::new();
-    history.record(TaskEnd::Completed(&outcome));
+    history.record(TaskEnd::Completed(outcome.clone()));
 
     assert_eq!(
         outcome
@@ -398,7 +396,7 @@ fn non_replayable_copy_still_warns_without_undo_history() {
         metadata_loss_on(&["/usb/a.txt"]),
     );
     let mut history = FileOperationHistory::new();
-    history.record(TaskEnd::Completed(&outcome));
+    history.record(TaskEnd::Completed(outcome.clone()));
 
     assert!(outcome
         .completion_warning(bennu_localization::UiLanguage::English)
@@ -455,7 +453,7 @@ async fn trashed_entry_creates_an_executable_undo_entry() {
         .await
         .unwrap();
     let mut history = FileOperationHistory::new();
-    history.record(TaskEnd::Completed(&FileOperationOutcome::Trash {
+    history.record(TaskEnd::Completed(FileOperationOutcome::Trash {
         entries: vec![entry.clone()],
         untrashable: Vec::new(),
     }));
@@ -486,14 +484,14 @@ fn normal_operation_clears_redo_stack() {
         &mut history,
         &mut queue,
         task_id,
-        TaskEnd::Completed(&FileOperationOutcome::Trash {
+        TaskEnd::Completed(FileOperationOutcome::Trash {
             entries: Vec::new(),
             untrashable: Vec::new(),
         }),
     );
     assert_eq!(history.redo_stack.len(), 1);
 
-    history.record(TaskEnd::Completed(&FileOperationOutcome::CreateDirectory {
+    history.record(TaskEnd::Completed(FileOperationOutcome::CreateDirectory {
         path: PathBuf::from("/tmp/New Folder"),
     }));
 
@@ -518,7 +516,7 @@ fn advanced_new_folder_outcome(moved: Vec<CompletedTransfer>) -> FileOperationOu
 #[test]
 fn undoing_an_advanced_new_folder_with_moved_items_moves_them_back() {
     let mut history = FileOperationHistory::new();
-    history.record(TaskEnd::Completed(&advanced_new_folder_outcome(vec![
+    history.record(TaskEnd::Completed(advanced_new_folder_outcome(vec![
         CompletedTransfer {
             source: PathBuf::from("/docs/a.txt"),
             target: PathBuf::from("/docs/p/q/a.txt"),
@@ -550,7 +548,7 @@ fn undoing_an_advanced_new_folder_with_moved_items_moves_them_back() {
 #[test]
 fn undoing_an_advanced_new_folder_without_moved_items_trashes_its_top_level_folders() {
     let mut history = FileOperationHistory::new();
-    history.record(TaskEnd::Completed(&advanced_new_folder_outcome(Vec::new())));
+    history.record(TaskEnd::Completed(advanced_new_folder_outcome(Vec::new())));
 
     let operation = history.next_undo_operation().expect("undo operation");
 
@@ -567,7 +565,7 @@ fn undoing_an_advanced_new_folder_without_moved_items_trashes_its_top_level_fold
 fn undoing_a_gather_removes_only_the_gathered_folder() {
     let mut history = FileOperationHistory::new();
     history.record(TaskEnd::Completed(
-        &FileOperationOutcome::GatheredIntoNewFolder {
+        FileOperationOutcome::GatheredIntoNewFolder {
             directory: PathBuf::from("/docs/新建文件夹"),
             moved: vec![CompletedTransfer {
                 source: PathBuf::from("/docs/a.txt"),
@@ -681,7 +679,7 @@ fn undoing_to_an_older_entry_queues_one_undo_per_entry_in_order() {
         &mut history,
         &mut queue,
         task_id,
-        TaskEnd::Completed(&FileOperationOutcome::Trash {
+        TaskEnd::Completed(FileOperationOutcome::Trash {
             entries: Vec::new(),
             untrashable: Vec::new(),
         }),

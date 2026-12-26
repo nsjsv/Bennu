@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::task::{ask, Task, UiTask};
@@ -7,19 +6,17 @@ use desktop_linux::{
     parse_desktop_clipboard, ClipboardImage, DesktopClipboardContent, FileClipboardOperation,
     FileClipboardSelection,
 };
-use file_core::{entry_name_with_suffix, TransferConflictStrategy};
 
-use crate::app::paths::{self, PasteTargetMode};
+use super::landing::duplicate_transfer;
 use crate::app::FileBrowser;
 use crate::commands::create_clipboard_file_command;
 use crate::model::{
     BrowserLocation, BrowserViewMode, ClipboardBatch, DestructiveActionConfirmation,
-    FileDropPrompt, LandingFolder, Message, PendingOperation, TransferConflictMode,
-    TransferSources,
+    FileDropPrompt, LandingFolder, Message, PathBatch, PendingOperation, TransferSources,
 };
 use desktop_linux::FileAccess;
 use file_operations::{
-    new_directory_name, AdministratorChange, QueuedFileOperation, QueuedTransfer, TransferAccess,
+    new_directory_name, AdministratorChange, QueuedFileOperation, TransferAccess,
 };
 
 /// 复制路径、校验值这类纯文字。
@@ -78,7 +75,7 @@ impl FileBrowser {
             .iter()
             .map(|source| {
                 let parent = self.entry_parent_directory(source);
-                self.duplicate_transfer(source, &parent)
+                duplicate_transfer(source, &parent, self.entry_name_kind(source))
             })
             .collect::<Vec<_>>();
         // 以管理员身份看着的文件夹里：原地复制一份，同样按名字续编号。
@@ -112,42 +109,6 @@ impl FileBrowser {
             directory: directory.join(new_directory_name()),
             sources,
         })
-    }
-
-    /// 副本传输：首选名 `名字副本(.扩展名)`（英文界面 `名字 copy`，同访达），策略
-    /// `KeepBoth`——首选名被占用时由复制引擎续编号（`名字副本 2`），界面不查磁盘。
-    /// 复制副本、同目录粘贴和拖放共用。
-    pub(in crate::app) fn duplicate_transfer(
-        &self,
-        source: &Path,
-        parent: &Path,
-    ) -> QueuedTransfer {
-        let name = source
-            .file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("item"));
-        let preferred = entry_name_with_suffix(name, self.entry_name_kind(source), &tr!(" copy"));
-        QueuedTransfer {
-            conflict_strategy: TransferConflictStrategy::KeepBoth,
-            ..QueuedTransfer::new(source.to_path_buf(), parent.join(preferred))
-        }
-    }
-
-    /// 复制到原来就在的那个文件夹（同目录粘贴、Ctrl 拖放）是再来一份副本，不和自己撞名。
-    pub(super) fn in_place_copies_as_duplicates(
-        &self,
-        transfers: Vec<QueuedTransfer>,
-    ) -> Vec<QueuedTransfer> {
-        transfers
-            .into_iter()
-            .map(|transfer| {
-                if transfer.source != transfer.target {
-                    return transfer;
-                }
-                let folder = transfer.source.parent();
-                let folder = folder.expect("放进文件夹里的一项有上级");
-                self.duplicate_transfer(&transfer.source, folder)
-            })
-            .collect()
     }
 
     /// 键盘命令（用选中项新建、新建文件夹 / 文件、在此处打开终端）作用的目录:与
@@ -404,7 +365,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         match result {
             Ok(path) => {
-                self.invalidate_list_directory_summaries_around(&[Cow::from(&path)]);
+                self.invalidate_list_directory_summaries_around(&PathBatch::from_iter([&path]));
                 self.clear_transient_interaction_state();
                 self.reload_pane(self.active_pane_id())
             }
@@ -488,7 +449,7 @@ impl FileBrowser {
         selection: FileClipboardSelection,
     ) -> Task<Message> {
         let sources = TransferSources {
-            paths: selection.paths,
+            paths: selection.paths.into(),
             access: selection.access,
         };
         let operation = match selection.operation {
@@ -532,98 +493,6 @@ impl FileBrowser {
         landing
     }
 
-    /// 把一组复制 / 移动落到某个文件夹：包内只读门控与源拆分在此收口(包内源走提取)，
-    /// 冲突询问随后。粘贴和“复制 / 移动到另一侧”共用；不碰剪贴板状态。目标在包内时
-    /// 什么都不做，返回 None。有一头以管理员身份时整批经 GVfs（包里的、包内目标都不会出现：
-    /// 以管理员身份看不了包里面）。
-    pub(in crate::app) fn land_operation_in(
-        &mut self,
-        paste_target: LandingFolder,
-        operation: PendingOperation,
-    ) -> Option<Task<Message>> {
-        let (mode, sources) = match operation {
-            PendingOperation::Copy(sources) => (TransferConflictMode::Copy, sources),
-            PendingOperation::Move(sources) => (TransferConflictMode::Move, sources),
-        };
-        let access = TransferAccess {
-            sources: sources.access,
-            targets: paste_target.access,
-        };
-        if !access.is_own() {
-            let transfers = match mode {
-                TransferConflictMode::Copy => {
-                    self.in_place_copies_as_duplicates(paths::transfers_into_directory(
-                        &paste_target.directory,
-                        &sources.paths,
-                        PasteTargetMode::Copy,
-                    ))
-                }
-                TransferConflictMode::Move => {
-                    move_paste_transfers(&paste_target.directory, &sources.paths)
-                }
-            };
-            return Some(if transfers.is_empty() {
-                Task::none()
-            } else {
-                self.enqueue_or_confirm_transfers(mode, access, transfers)
-            });
-        }
-        let paste_directory = paste_target.directory;
-        let operation = match mode {
-            TransferConflictMode::Copy => PendingOperation::Copy(sources),
-            TransferConflictMode::Move => PendingOperation::Move(sources),
-        };
-        // 包内只读：目标在包内时粘贴语义不成立，直接吞掉。
-        if file_core::archive_path_identity(&paste_directory)
-            != file_core::ArchivePathIdentity::RealFile
-        {
-            return None;
-        }
-        let (mode, transfers, archive_members) = match operation {
-            PendingOperation::Copy(sources) => {
-                let (archive_sources, real_sources) = split_archive_member_sources(sources.paths);
-                let members = (!archive_sources.is_empty()).then(|| {
-                    QueuedFileOperation::ExtractArchiveMembers {
-                        sources: archive_sources,
-                        destination: paste_directory.clone(),
-                        // 首次入队不带密码:密码错误分类后由弹窗通道补齐重试。
-                        password: None,
-                    }
-                });
-                let transfers = paths::transfers_into_directory(
-                    &paste_directory,
-                    &real_sources,
-                    PasteTargetMode::Copy,
-                );
-                let transfers = self.in_place_copies_as_duplicates(transfers);
-                (TransferConflictMode::Copy, transfers, members)
-            }
-            PendingOperation::Move(sources) => {
-                // 包内不可写，「移动」里的包内源降级为提取(复制后源无法删除)。
-                let (archive_sources, real_sources) = split_archive_member_sources(sources.paths);
-                let members = (!archive_sources.is_empty()).then(|| {
-                    QueuedFileOperation::ExtractArchiveMembers {
-                        sources: archive_sources,
-                        destination: paste_directory.clone(),
-                        // 首次入队不带密码:密码错误分类后由弹窗通道补齐重试。
-                        password: None,
-                    }
-                });
-                let transfers = move_paste_transfers(&paste_directory, &real_sources);
-                (TransferConflictMode::Move, transfers, members)
-            }
-        };
-
-        let mut commands = Vec::new();
-        if let Some(members) = archive_members {
-            commands.push(self.enqueue_file_operation(members));
-        }
-        if !transfers.is_empty() {
-            commands.push(self.enqueue_or_confirm_transfers(mode, TransferAccess::OWN, transfers));
-        }
-        Some(Task::batch(commands))
-    }
-
     /// 回收站和搜索结果不是目录，没有粘贴目标；以管理员身份看着的文件夹以管理员身份往里放。
     pub(crate) fn paste_target(&self) -> Option<LandingFolder> {
         if let Some(directory) = self.tab().location.administrator_directory() {
@@ -662,29 +531,5 @@ pub(in crate::app) fn gather_sources_in_directory(
         .iter()
         .filter(|path| path.parent() == Some(directory))
         .cloned()
-        .collect()
-}
-
-/// 把粘贴源拆成「包内成员」与「真实路径」两组；包内成员走提取管线。
-/// 归档文件本身(BrowsingRoot)作为源就是磁盘上的文件，复制/移动的是包本体，
-/// 不是包里的内容。拖拽落地(drag.rs)复用同一拆分，不在拖拽侧复刻判定。
-pub(super) fn split_archive_member_sources(sources: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let mut membership = file_core::ArchiveMembership::default();
-    sources
-        .into_iter()
-        .partition(|source| membership.is_inside(source))
-}
-
-/// 粘贴移动的目标计算:与拖拽落地共用同一空操作不变量(源等于落点、
-/// 落入自身子树、已在落点目录),空操作源逐个跳过,而不是入队后由
-/// 传输引擎报错。pub(super):拖拽移动落地(drag.rs)与测试模块直接
-/// 消费同一计算,不在拖拽侧重写。
-pub(super) fn move_paste_transfers(
-    paste_directory: &Path,
-    sources: &[PathBuf],
-) -> Vec<QueuedTransfer> {
-    paths::transfers_into_directory(paste_directory, sources, PasteTargetMode::Move)
-        .into_iter()
-        .filter(|transfer| !paths::move_is_no_op(&transfer.source, paste_directory))
         .collect()
 }

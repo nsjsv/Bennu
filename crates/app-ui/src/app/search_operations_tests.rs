@@ -146,7 +146,7 @@ fn deleted_results_and_results_inside_deleted_folders_leave_the_list() {
     drop(
         fixture
             .browser
-            .remove_deleted_search_results(&[fixture.folder.clone()]),
+            .remove_deleted_search_results(&crate::model::PathBatch::from_iter([&fixture.folder])),
     );
 
     let remaining = fixture

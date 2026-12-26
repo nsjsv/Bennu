@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::subscription::Subscription;
 use desktop_linux::DesktopActivationRuntime;
-use file_core::{watch_directory, ResolvedEntryChange, ScanOptions};
+use file_core::{watch_directory, DirectoryEntryChanges, ResolvedEntryChange, ScanOptions};
 use futures::SinkExt;
 
 use crate::command_line::ApplicationLaunchRequest;
@@ -15,6 +15,7 @@ use bennu_theme::{read_matugen_colors_file, AppearanceMode};
 
 const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
 const DIRECTORY_WATCH_CHANNEL_SIZE: usize = 8;
+const CHANGES_PER_MESSAGE: usize = 500;
 /// 一次提交会连着改库文件和 WAL；合并成一次重新看。
 const OPERATION_STORE_WATCH_DEBOUNCE: Duration = Duration::from_secs(1);
 
@@ -374,15 +375,16 @@ fn directory_watch_stream(
                     change
                         .changes
                         .retain(|change| change.affects_listing(&listing));
-                    if change.changes.is_empty() {
-                        continue;
-                    }
-                    if output
-                        .send(Message::ObservedDirectoryChanges(change))
-                        .await
-                        .is_err()
-                    {
-                        break;
+                    // 几万个一起变时一次报来几千条：分开交，一条消息不占满一帧。
+                    let mut changes = change.changes.into_iter().peekable();
+                    while changes.peek().is_some() {
+                        let message = Message::ObservedDirectoryChanges(DirectoryEntryChanges {
+                            directory: change.directory.clone(),
+                            changes: changes.by_ref().take(CHANGES_PER_MESSAGE).collect(),
+                        });
+                        if output.send(message).await.is_err() {
+                            return;
+                        }
                     }
                 }
             }

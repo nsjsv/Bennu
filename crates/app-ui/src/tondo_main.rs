@@ -16,6 +16,8 @@ mod convert;
 mod convert_advanced;
 mod convert_presets;
 mod convert_video;
+#[cfg(test)]
+mod crowd_transfer_tests;
 mod dialogs;
 mod dock;
 mod dock_actions;

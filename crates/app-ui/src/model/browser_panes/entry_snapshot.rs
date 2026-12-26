@@ -374,9 +374,10 @@ impl Drop for DirectoryEntrySnapshot {
     }
 }
 
-fn release_in_background(entries: Vec<DirectoryEntry>) {
-    static RELEASER: LazyLock<Option<mpsc::Sender<Vec<DirectoryEntry>>>> = LazyLock::new(|| {
-        let (sender, receiver) = mpsc::channel::<Vec<DirectoryEntry>>();
+/// 里面有几万份的东西用完了，在后台放掉。
+pub(crate) fn release_in_background(crowd: impl Send + 'static) {
+    static RELEASER: LazyLock<Option<mpsc::Sender<Box<dyn Send>>>> = LazyLock::new(|| {
+        let (sender, receiver) = mpsc::channel::<Box<dyn Send>>();
         std::thread::Builder::new()
             .name("entry-release".into())
             .spawn(move || receiver.into_iter().for_each(drop))
@@ -385,10 +386,10 @@ fn release_in_background(entries: Vec<DirectoryEntry>) {
     });
     match &*RELEASER {
         Some(sender) => {
-            // 线程没了时 send 把条目原样还回来，就地放下。
-            let _ = sender.send(entries);
+            // 线程没了时 send 把它原样还回来，就地放下。
+            let _ = sender.send(Box::new(crowd));
         }
-        None => drop(entries),
+        None => drop(crowd),
     }
 }
 

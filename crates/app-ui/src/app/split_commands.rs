@@ -58,12 +58,12 @@ impl FileBrowser {
         let Some(destination) = self.other_pane_landing() else {
             return Task::none();
         };
-        let paths = self.outermost_selected_paths();
-        if paths.is_empty() {
+        let chosen = self.operation_targets();
+        if chosen.is_empty() {
             return Task::none();
         }
         let sources = TransferSources {
-            paths,
+            paths: chosen.into(),
             access: self.tab_access(),
         };
         self.land_operation_in(destination, operation(sources))

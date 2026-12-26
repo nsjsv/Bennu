@@ -4,7 +4,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::clipboard::{move_paste_transfers, split_archive_member_sources};
 use super::gather_sources_in_directory;
 use crate::app::FileBrowser;
 use crate::config;
@@ -197,20 +196,6 @@ fn move_paste_consumes_cut_visual_membership() {
     );
 }
 
-#[test]
-fn move_paste_into_own_subtree_enqueues_nothing() {
-    let project = PathBuf::from("/workspace/project");
-    let mut browser = browser_with_entries(std::slice::from_ref(&project));
-
-    // 与拖拽落地同一不变量:目录移入自身子树是空操作,直接跳过,
-    // 不入队由传输引擎报错。
-    drop(browser.paste_operation(
-        LandingFolder::own(project.join("inner")),
-        PendingOperation::Move(own_sources(vec![project.clone()])),
-    ));
-    assert!(browser.operation_queue.tasks().is_empty());
-}
-
 /// 复制了再粘贴回原来的文件夹：多一份副本，不问「替换吗」（要替换的就是它自己）。
 #[tokio::test]
 async fn pasting_into_the_folder_it_was_copied_from_makes_a_copy_without_asking() {
@@ -233,24 +218,6 @@ async fn pasting_into_the_folder_it_was_copied_from_makes_a_copy_without_asking(
         let content = std::fs::read_to_string(folder.join(name)).unwrap();
         assert_eq!(content, "report", "{name}");
     }
-}
-
-#[test]
-fn move_paste_transfers_skips_no_op_sources_and_keeps_the_rest() {
-    let already_there = PathBuf::from("/workspace/project");
-    let outsider = PathBuf::from("/other/notes");
-
-    // 混合选择:已在落点目录内的源是空操作,其余条目照常移动。
-    let transfers =
-        move_paste_transfers(Path::new("/workspace"), &[already_there, outsider.clone()]);
-
-    assert_eq!(
-        transfers,
-        vec![QueuedTransfer::new(
-            outsider,
-            PathBuf::from("/workspace/notes")
-        )]
-    );
 }
 
 #[test]
@@ -386,7 +353,7 @@ fn duplicate_completion_selects_the_copies_actually_created() {
     let first_copy = PathBuf::from("/workspace/report副本 2.pdf");
     let second_copy = PathBuf::from("/workspace/notes副本 2");
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
             transfers: vec![
@@ -443,24 +410,6 @@ fn new_folder_from_selection_enqueues_one_undoable_move_batch() {
 }
 
 #[test]
-fn archive_file_itself_is_a_real_source_not_an_archive_member() {
-    let directory = tempfile::tempdir().unwrap();
-    // 归档边界只需真实存在的归档文件,成员按路径形态判定,无需真实解包。
-    let archive = directory.path().join("docs.zip");
-    std::fs::write(&archive, b"payload").unwrap();
-    let member = archive.join("photos/1.txt");
-    let plain = directory.path().join("notes.txt");
-    std::fs::write(&plain, b"data").unwrap();
-
-    // 粘贴与拖放共用这一拆分:zip 本体搬的是包本身,只有包内成员走提取。
-    let (members, real) =
-        split_archive_member_sources(vec![archive.clone(), member.clone(), plain.clone()]);
-
-    assert_eq!(members, vec![member]);
-    assert_eq!(real, vec![archive, plain]);
-}
-
-#[test]
 fn the_trash_has_no_paste_target() {
     let mut browser = browser_with_entries(&[PathBuf::from("/workspace/a.txt")]);
     browser.tab_mut().location = BrowserLocation::Trash;
@@ -470,7 +419,7 @@ fn the_trash_has_no_paste_target() {
 
 fn own_sources(paths: Vec<PathBuf>) -> crate::model::TransferSources {
     crate::model::TransferSources {
-        paths,
+        paths: paths.into(),
         access: desktop_linux::FileAccess::Own,
     }
 }

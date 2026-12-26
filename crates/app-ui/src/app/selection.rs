@@ -6,7 +6,7 @@ use file_core::{archive_opens_as_folder, DirectoryEntry, EntryNameKind, FileKind
 
 use super::FileBrowser;
 
-use crate::model::{BrowserViewMode, FileDeleteAction, Message};
+use crate::model::{BrowserViewMode, FileDeleteAction, Message, PathBatch};
 
 #[cfg(test)]
 mod activation_tests;
@@ -30,12 +30,14 @@ mod keyboard_movement;
 pub(in crate::app) use keyboard_movement::letter_input_deadline;
 mod display_order;
 mod keyboard_navigation;
+mod landing;
+pub(crate) use landing::PlannedLanding;
 mod media_next;
 mod menu_state;
 mod own_drag;
-#[cfg(test)]
-pub(super) use own_drag::listed_file;
 pub(super) use own_drag::OwnDrag;
+#[cfg(test)]
+pub(super) use own_drag::{listed_entry, listed_file};
 mod scope_selection;
 mod selected_entries;
 #[cfg(test)]
@@ -211,20 +213,11 @@ impl FileBrowser {
 
     /// 选中且看得见的项，按显示顺序（操作、拖动按这个顺序）；没有时是焦点那一项。
     /// 文件操作移走了焦点所在的项：焦点落到同一串里它后面（没有就前面）第一个还在的项。
-    pub(super) fn focus_after_removed_file_operation_paths(
-        &mut self,
-        removed_paths: &[PathBuf],
-    ) -> Task<Message> {
-        let removed = removed_paths
-            .iter()
-            .map(PathBuf::as_path)
-            .collect::<HashSet<_>>();
-        // 移走一个文件夹，里面的项也一起没了。
-        let is_removed = |path: &Path| path.ancestors().any(|ancestor| removed.contains(ancestor));
+    pub(super) fn focus_after_removal(&mut self, removed: &PathBatch) -> Task<Message> {
         let Some(selected) = self.tab().selected.clone() else {
             return Task::none();
         };
-        if !is_removed(&selected) {
+        if !removed.covers(&selected) {
             return Task::none();
         }
 
@@ -243,7 +236,7 @@ impl FileBrowser {
             (index + 1..source.len())
                 .chain((0..index).rev())
                 .filter_map(|position| source.path(position))
-                .find(|path| !is_removed(path))
+                .find(|path| !removed.covers(path))
                 .map(Path::to_path_buf)
         });
         let Some(target) = target else {

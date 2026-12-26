@@ -97,6 +97,25 @@ impl OperationTargets {
             })
     }
 
+    /// 有没有在 `folder` 里面的，或者就是它。
+    pub(crate) fn any_within(&self, folder: &Path) -> bool {
+        let of_mixed = |listing: &DirectoryEntrySnapshot, index| {
+            self.runs_in(index).any(|run| {
+                let chosen = &listing[run.start as usize..run.end as usize];
+                chosen.iter().any(|entry| entry.path().starts_with(folder))
+            })
+        };
+        let listed_there =
+            self.listings
+                .iter()
+                .zip(0..)
+                .any(|(listing, index)| match listing.directory() {
+                    Some(listed) => listed.starts_with(folder),
+                    None => of_mixed(listing, index),
+                });
+        listed_there || self.contains(folder)
+    }
+
     /// 都列在哪几个目录里；混着好几个文件夹的列表没有一个目录，不算。
     pub(crate) fn listed_directories(&self) -> impl Iterator<Item = &Path> + '_ {
         self.listings

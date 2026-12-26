@@ -7,17 +7,29 @@ mod local_send_tests;
 #[cfg(test)]
 mod toolbar_button_tests;
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use crate::task::Task;
 use desktop_linux::FileAccess;
 
 use super::super::FileBrowser;
-use super::drag::safe_file_drop_target;
-use crate::model::{
-    FileDropOrigin, FileDropTarget, InternalFileDragSnapshot, LandingFolder, Message,
-    TabDropDestination, TabFileDropTarget,
-};
+use super::OwnDrag;
+use crate::model::{FileDropTarget, LandingFolder, Message, TabDropDestination, TabFileDropTarget};
+
+/// 放下的文件从哪来。
+pub(super) enum FileDropOrigin {
+    Own(OwnDrag),
+    OtherApp(Vec<PathBuf>),
+}
+
+impl FileDropOrigin {
+    fn paths(self) -> Vec<PathBuf> {
+        match self {
+            Self::Own(drag) => drag.paths.prepared().to_vec(),
+            Self::OtherApp(paths) => paths,
+        }
+    }
+}
 
 impl FileBrowser {
     /// 别的程序拖来的文件放到了 `target` 上：地址在这里解析，问移动还是复制。
@@ -27,7 +39,7 @@ impl FileBrowser {
         addresses: &[String],
     ) -> Task<Message> {
         match desktop_linux::parse_file_uri_list(&addresses.join("\n")) {
-            Ok(paths) => self.dispatch_file_drop(FileDropOrigin::External(paths), target),
+            Ok(paths) => self.dispatch_file_drop(FileDropOrigin::OtherApp(paths), target),
             Err(error) => {
                 self.show_global_error(error.to_string());
                 Task::none()
@@ -39,12 +51,7 @@ impl FileBrowser {
     /// （[`super::own_drag`]）。
     pub(in crate::app) fn accept_own_drag(&mut self, target: FileDropTarget) -> Task<Message> {
         let drag = self.own_drag.take().expect("自己拖出来的，起拖时记下了");
-        let snapshot = InternalFileDragSnapshot {
-            sources: drag.paths.prepared().to_vec(),
-            access: drag.access(),
-            bookmark_source: drag.lone_folder().map(Path::to_path_buf),
-        };
-        self.dispatch_file_drop(FileDropOrigin::Internal(snapshot), target)
+        self.dispatch_file_drop(FileDropOrigin::Own(drag), target)
     }
 
     fn dispatch_file_drop(
@@ -55,100 +62,62 @@ impl FileBrowser {
         let Some(target) = self.live_file_drop_target(target) else {
             return Task::none();
         };
-        match (origin, target) {
-            // 有一头以管理员身份：经 GVfs 复制、移动；回收站、LocalSend、工具栏按钮按路径读，读不了。
-            (
-                FileDropOrigin::Internal(snapshot),
-                FileDropTarget::AdministratorDirectory(directory),
-            ) => self.land_dragged_files(
-                snapshot,
+        match target {
+            FileDropTarget::Directory(directory) => {
+                self.drop_into_folder(origin, LandingFolder::own(directory))
+            }
+            FileDropTarget::AdministratorDirectory(directory) => self.drop_into_folder(
+                origin,
                 LandingFolder {
                     directory,
                     access: FileAccess::Administrator,
                 },
             ),
-            (
-                FileDropOrigin::External(paths),
-                FileDropTarget::AdministratorDirectory(directory),
-            ) => self.request_file_drop_prompt(
-                LandingFolder {
-                    directory,
-                    access: FileAccess::Administrator,
+            FileDropTarget::SidebarBookmarkSlot(slot) => match origin {
+                FileDropOrigin::Own(drag) => match drag.lone_folder() {
+                    Some(folder) => self.insert_sidebar_bookmark(slot, folder.to_path_buf()),
+                    None => Task::none(),
                 },
-                paths,
-            ),
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::Directory(directory))
-                if snapshot.access == FileAccess::Administrator =>
-            {
-                self.land_dragged_files(snapshot, LandingFolder::own(directory))
-            }
-            (
-                FileDropOrigin::Internal(InternalFileDragSnapshot {
-                    access: FileAccess::Administrator,
-                    ..
-                }),
-                FileDropTarget::Trash
-                | FileDropTarget::LocalSend
-                | FileDropTarget::LocalSendDevice(_)
-                | FileDropTarget::Shelf
-                | FileDropTarget::ToolbarButton(_),
-            ) => Task::none(),
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::Directory(directory)) => {
-                let Some(FileDropTarget::Directory(directory)) = safe_file_drop_target(
-                    &snapshot.sources,
-                    Some(FileDropTarget::Directory(directory)),
-                ) else {
-                    return Task::none();
-                };
-                self.move_dragged_files(snapshot.sources, directory)
-            }
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::Trash) => {
-                self.trash_explicit_paths(snapshot.sources)
-            }
+                FileDropOrigin::OtherApp(_) => Task::none(),
+            },
+            FileDropTarget::Trash => self.hand_paths_to(origin, Self::trash_explicit_paths),
             // LocalSend 不区分移动或复制：按住修饰键拖过来同样只是放进待发列表。
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::LocalSend) => {
-                self.stage_local_send_paths(snapshot.sources)
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::LocalSend) => {
-                self.stage_local_send_paths(paths)
-            }
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::LocalSendDevice(fingerprint)) => {
-                self.send_paths_to_favorite(&fingerprint, snapshot.sources)
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::LocalSendDevice(fingerprint)) => {
-                self.send_paths_to_favorite(&fingerprint, paths)
-            }
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::Shelf) => {
-                self.put_on_shelf(snapshot.sources)
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::Shelf) => self.put_on_shelf(paths),
+            FileDropTarget::LocalSend => self.hand_paths_to(origin, Self::stage_local_send_paths),
+            FileDropTarget::LocalSendDevice(fingerprint) => self
+                .hand_paths_to(origin, |browser, paths| {
+                    browser.send_paths_to_favorite(&fingerprint, paths)
+                }),
+            FileDropTarget::Shelf => self.hand_paths_to(origin, Self::put_on_shelf),
             // 拖进终端只是打路径：不动文件，按住修饰键也一样。
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::Terminal(session)) => {
-                self.type_dropped_paths_into_terminal(session, &snapshot.sources)
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::Terminal(session)) => {
-                self.type_dropped_paths_into_terminal(session, &paths)
+            FileDropTarget::Terminal(session) => {
+                self.type_dropped_paths_into_terminal(session, &origin.paths())
             }
             // 拖到工具栏按钮上：当作选中这些文件再按它，不分复制还是移动。
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::ToolbarButton(target)) => {
-                self.drop_files_on_toolbar_button(&target, snapshot.sources)
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::ToolbarButton(target)) => {
-                self.drop_files_on_toolbar_button(&target, paths)
-            }
-            (FileDropOrigin::Internal(snapshot), FileDropTarget::SidebarBookmarkSlot(slot)) => {
-                snapshot.bookmark_source.map_or_else(Task::none, |source| {
-                    self.insert_sidebar_bookmark(slot, source)
-                })
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::Directory(directory)) => {
-                self.request_file_drop_prompt(LandingFolder::own(directory), paths)
-            }
-            (FileDropOrigin::External(paths), FileDropTarget::Trash) => {
-                self.trash_explicit_paths(paths)
-            }
-            (FileDropOrigin::External(_), FileDropTarget::SidebarBookmarkSlot(_))
-            | (_, FileDropTarget::Tab(_)) => Task::none(),
+            FileDropTarget::ToolbarButton(button) => self
+                .hand_paths_to(origin, |browser, paths| {
+                    browser.drop_files_on_toolbar_button(&button, paths)
+                }),
+            FileDropTarget::Tab(_) => Task::none(),
+        }
+    }
+
+    /// 自己拖的按修饰键直接落；别的程序拖来的问移动还是复制。
+    fn drop_into_folder(&mut self, origin: FileDropOrigin, folder: LandingFolder) -> Task<Message> {
+        match origin {
+            FileDropOrigin::Own(drag) => self.land_own_drag(drag, folder),
+            FileDropOrigin::OtherApp(paths) => self.request_file_drop_prompt(folder, paths),
+        }
+    }
+
+    /// 按路径自己去读的地方；从以管理员身份看着的文件夹里拖来的它们读不了，不交。
+    fn hand_paths_to(
+        &mut self,
+        origin: FileDropOrigin,
+        take: impl FnOnce(&mut Self, Vec<PathBuf>) -> Task<Message>,
+    ) -> Task<Message> {
+        match origin {
+            FileDropOrigin::Own(drag) if drag.access() == FileAccess::Administrator => Task::none(),
+            origin => take(self, origin.paths()),
         }
     }
 

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -11,79 +10,9 @@ use crate::commands::load_list_directory_summary_command;
 use crate::formatting::{format_file_size, item_count_label};
 use crate::model::{
     BrowserPaneId, BrowserViewMode, ExpandedDirectoryStatus, ListDirectorySizeDisplayMode,
-    ListDirectorySummaryLoadRequest, Message, RecursiveTotalSize, SelectionEditEffect,
+    ListDirectorySummaryLoadRequest, Message, PathBatch, RecursiveTotalSize, SelectionEditEffect,
 };
 use crate::thumbnail_cache::ColumnViewport;
-use file_operations::QueuedFileOperation;
-
-/// 这个操作动了哪些路径。
-fn changed_paths(operation: &QueuedFileOperation) -> Vec<Cow<'_, Path>> {
-    fn borrowed<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> Vec<Cow<'a, Path>> {
-        paths.into_iter().map(Cow::from).collect()
-    }
-    match operation {
-        QueuedFileOperation::Rename { path, .. } => borrowed([path]),
-        QueuedFileOperation::BatchRename { items } => borrowed(items.iter().map(|item| &item.from)),
-        QueuedFileOperation::CreateDirectory { .. }
-        | QueuedFileOperation::CreateEmptyFile { .. } => operation
-            .created_path()
-            .into_iter()
-            .map(Cow::Owned)
-            .collect(),
-        QueuedFileOperation::CreateDirectories {
-            parent,
-            gather_sources,
-            ..
-        } => borrowed([parent].into_iter().chain(gather_sources)),
-        QueuedFileOperation::Trash { paths } | QueuedFileOperation::DeletePermanently { paths } => {
-            borrowed(paths)
-        }
-        QueuedFileOperation::Restore { entries } => {
-            borrowed(entries.iter().map(|entry| &entry.original_path))
-        }
-        QueuedFileOperation::Copy { transfers, .. }
-        | QueuedFileOperation::Duplicate { transfers, .. } => {
-            borrowed(transfers.iter().map(|transfer| &transfer.target))
-        }
-        // 以管理员身份看着的不数项数，没有要失效的。
-        QueuedFileOperation::AdministratorChange(_) => Vec::new(),
-        QueuedFileOperation::Move { transfers, .. }
-        | QueuedFileOperation::AdministratorTransfer { transfers, .. } => {
-            let sources = transfers.iter().map(|transfer| &transfer.source);
-            borrowed(sources.chain(transfers.iter().map(|transfer| &transfer.target)))
-        }
-        QueuedFileOperation::CreateArchive { request } => vec![Cow::Owned(request.first_file())],
-        QueuedFileOperation::ExtractArchive { request } => borrowed([&request.landing_directory]),
-        QueuedFileOperation::ExtractArchiveMembers { destination, .. } => borrowed([destination]),
-        // 只读：哪个文件夹的内容都没变。
-        QueuedFileOperation::CheckArchive { .. } => Vec::new(),
-        QueuedFileOperation::Convert { requests } => {
-            borrowed(requests.iter().map(|request| &request.source))
-        }
-        // 命令改了什么不知道，按它在哪个文件夹里执行算。
-        QueuedFileOperation::RunCommands { invocations } => {
-            borrowed((invocations.iter()).map(|invocation| &invocation.working_directory))
-        }
-        QueuedFileOperation::GatherSelectionIntoNewFolder { directory, sources } => {
-            borrowed([directory].into_iter().chain(sources))
-        }
-        // 其余新建目录（另几个叶子、中间段）撤销时一并删除。
-        QueuedFileOperation::UngatherNewFolder {
-            directory,
-            restore_targets,
-            created_directories,
-        } => {
-            let created = [directory].into_iter().chain(created_directories);
-            borrowed(created.chain(restore_targets))
-        }
-        QueuedFileOperation::CreateSymbolicLinks { links } => {
-            borrowed(links.iter().map(|link| &link.link_path))
-        }
-        QueuedFileOperation::DeleteTrashEntries { .. } | QueuedFileOperation::EmptyTrash => {
-            Vec::new()
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 struct RenderedListDirectory {
@@ -252,16 +181,10 @@ impl FileBrowser {
     }
 
     /// 作废这些路径自己、它们下面的和一层层上级的。
-    pub(super) fn invalidate_list_directory_summaries_around(&mut self, paths: &[Cow<'_, Path>]) {
-        for path in paths {
-            self.list_directory_summary_cache
-                .invalidate_path_subtree(path);
-        }
-        // 一批里的多半在同一个文件夹，上级只走一趟。
-        for siblings in paths.chunk_by(|left, right| left.parent() == right.parent()) {
-            if let Some(parent) = siblings[0].parent() {
-                self.invalidate_list_directory_summary_chain(parent);
-            }
+    pub(super) fn invalidate_list_directory_summaries_around(&mut self, paths: &PathBatch) {
+        self.list_directory_summary_cache.invalidate_trees(paths);
+        for (folder, _) in paths.folders() {
+            self.invalidate_list_directory_summary_chain(folder);
         }
     }
 
@@ -281,19 +204,6 @@ impl FileBrowser {
         for path in self.list_directory_paths_for_pane(pane_id) {
             self.invalidate_list_directory_summary(&path);
         }
-    }
-
-    pub(super) fn invalidate_list_directory_summaries_for_visible_panes(&mut self) {
-        for pane_id in self.pane_layout.visible_pane_ids() {
-            self.invalidate_list_directory_summaries_for_pane(pane_id);
-        }
-    }
-
-    pub(super) fn invalidate_list_directory_summaries_for_file_operation(
-        &mut self,
-        operation: &QueuedFileOperation,
-    ) {
-        self.invalidate_list_directory_summaries_around(&changed_paths(operation));
     }
 
     pub(crate) fn list_directory_size_text(
@@ -417,6 +327,7 @@ fn collect_list_directory_paths(
 
 #[cfg(test)]
 mod tests {
+    use crate::app::finished_operation::FinishedOperation;
     use std::path::PathBuf;
 
     use file_core::{EntryMetadata, FileKind, SortDirection, SortField};
@@ -424,7 +335,9 @@ mod tests {
     use super::*;
     use crate::config;
     use crate::model::{BrowserLocation, ListDirectorySummary};
-    use file_operations::{QueuedFileOperation, QueuedTransfer};
+    use file_operations::{
+        FileOperationCompletion, FileOperationOutcome, QueuedFileOperation, QueuedTransfer,
+    };
 
     fn test_entry(path: PathBuf, kind: FileKind, len: u64) -> DirectoryEntry {
         DirectoryEntry::new(
@@ -545,6 +458,12 @@ mod tests {
             .is_some());
     }
 
+    fn invalidate_after(browser: &mut FileBrowser, operation: QueuedFileOperation) {
+        let done = FileOperationCompletion::Succeeded(FileOperationOutcome::NoHistory);
+        let finished = FinishedOperation::new(operation.into(), done);
+        browser.invalidate_list_directory_summaries_around(&finished.changed);
+    }
+
     #[test]
     fn delete_operation_invalidation_keeps_unrelated_directory_summaries() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
@@ -557,8 +476,9 @@ mod tests {
         remember_summary(&mut browser, &current_dir, 2, 2048);
         remember_summary(&mut browser, &unrelated, 1, 512);
 
-        browser.invalidate_list_directory_summaries_for_file_operation(
-            &QueuedFileOperation::DeletePermanently {
+        invalidate_after(
+            &mut browser,
+            QueuedFileOperation::DeletePermanently {
                 paths: vec![deleted_child],
             },
         );
@@ -593,8 +513,9 @@ mod tests {
         remember_summary(&mut browser, &target_dir, 1, 1024);
         remember_summary(&mut browser, &unrelated, 4, 512);
 
-        browser.invalidate_list_directory_summaries_for_file_operation(
-            &QueuedFileOperation::Move {
+        invalidate_after(
+            &mut browser,
+            QueuedFileOperation::Move {
                 transfers: vec![QueuedTransfer::new(
                     moved_directory,
                     target_dir.join("entry"),

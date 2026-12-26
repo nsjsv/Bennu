@@ -457,11 +457,7 @@ impl<A: App> Application for Runtime<A> {
     }
 
     fn woken(&mut self) {
-        let changes = self.handle.take();
-        self.common.view_stale |= !changes.is_empty();
-        for change in changes {
-            change(&mut self.common.app);
-        }
+        self.common.view_stale |= self.handle.run(&mut self.common.app);
     }
 
     fn screen(&mut self, window: WindowId, screen: tondo::Screen) {

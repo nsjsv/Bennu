@@ -1,38 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use desktop_linux::FileAccess;
+
+use super::super::FileBrowser;
+use super::OwnDrag;
+use crate::model::{
+    BrowserPaneId, BrowserViewMode, LandingFolder, Message, PendingOperation, TransferSources,
+};
 use crate::task::Task;
 
-use super::super::paths::{self, PasteTargetMode};
-use super::super::FileBrowser;
-use super::clipboard::split_archive_member_sources;
-use crate::model::{
-    BrowserPaneId, BrowserViewMode, FileDragDropIntent, FileDropTarget, InternalFileDragSnapshot,
-    LandingFolder, Message, PendingOperation, TransferConflictMode, TransferSources,
-};
-use file_operations::{QueuedFileOperation, QueuedTransfer, TransferAccess};
-
 impl FileBrowser {
-    /// 拖放修饰键实时意图:Ctrl=强制复制(优先于
-    /// Alt);Alt=在落点创建指向源的符号链接——源与落点都在本地挂载才
-    /// 成立,gvfs 等远程挂载上 symlink 不可靠,与右键菜单「创建符号链接」
-    /// 同源 gating,不成立时回退移动;Shift 与无修饰均为移动意图(Shift
-    /// 本身是移动修饰键),跨盘是否降级为复制由传输引擎决定。修饰键在
-    /// 拖放落点实时读取,拖拽途中切换立即生效;胶囊文案与落地共用此判定。
-    pub(crate) fn file_drag_drop_intent(
-        &self,
-        sources: &[PathBuf],
-        target_directory: &Path,
-    ) -> FileDragDropIntent {
-        self.drop_intent(
-            || {
-                sources
-                    .iter()
-                    .all(|source| !self.path_is_remote_mount(source))
-            },
-            target_directory,
-        )
-    }
-
     /// 拖着文件在 `pane_id` 里的文件夹 `directory` 上停了半秒，打开它接着往里拖：分栏里在右边开出一栏，
     /// 别的走进去。
     pub(crate) fn open_rested_folder(
@@ -52,176 +29,59 @@ impl FileBrowser {
         }
     }
 
-    fn drop_intent(
-        &self,
-        sources_are_local: impl FnOnce() -> bool,
-        target_directory: &Path,
-    ) -> FileDragDropIntent {
-        let modifiers = self.keyboard_modifiers;
-        if modifiers.control() && !modifiers.shift() {
-            return FileDragDropIntent::Copy;
-        }
-        let symlinks_supported = !modifiers.shift()
-            && sources_are_local()
-            && !self.path_is_remote_mount(target_directory);
-        if modifiers.alt() && symlinks_supported {
-            return FileDragDropIntent::CreateLink;
-        }
-        FileDragDropIntent::Move
-    }
-
-    /// 有一头以管理员身份的拖放：按修饰键是复制还是移动（建不了链接，按移动），和粘贴同一个
-    /// 落地入口。
-    pub(super) fn land_dragged_files(
-        &mut self,
-        snapshot: InternalFileDragSnapshot,
-        target: LandingFolder,
-    ) -> Task<Message> {
-        let intent = self.file_drag_drop_intent(&snapshot.sources, &target.directory);
-        let sources = TransferSources {
-            paths: snapshot.sources,
-            access: snapshot.access,
-        };
-        let operation = match intent {
-            FileDragDropIntent::Copy => PendingOperation::Copy(sources),
-            FileDragDropIntent::Move | FileDragDropIntent::CreateLink => {
-                PendingOperation::Move(sources)
-            }
-        };
-        self.land_operation_in(target, operation)
-            .unwrap_or_else(Task::none)
-    }
-
-    pub(super) fn move_dragged_files(
-        &mut self,
-        sources: Vec<PathBuf>,
-        target_directory: PathBuf,
-    ) -> Task<Message> {
-        // 包内只读:落点目录在包内时拖拽落地语义不成立(与粘贴的包内
-        // 门控同源),一处早退覆盖移动/复制/建链三种意图。
-        if file_core::archive_path_identity(&target_directory)
-            != file_core::ArchivePathIdentity::RealFile
-        {
+    /// 自己拖着的放进 `target`：和粘贴同一个落地入口。
+    pub(super) fn land_own_drag(&mut self, drag: OwnDrag, target: LandingFolder) -> Task<Message> {
+        if !drag.fits_into(&target.directory) {
             return Task::none();
         }
-        let intent = self.file_drag_drop_intent(&sources, &target_directory);
-        // 与粘贴管线共用同一源拆分:包内成员入提取队列,真实路径走原
-        // 传输管线,混合多选两路并行落地。移动与复制意图下的包内成员
-        // 都降级为提取——包只读,源既删不掉也复制不出;提取管道对重名
-        // 自动加 ` (2)` 后缀,不需要冲突弹窗。
-        let (archive_sources, real_sources) = split_archive_member_sources(sources);
-        if intent == FileDragDropIntent::CreateLink {
-            // 符号链接指向包内虚拟路径只会悬空:含成员时整批不做,
-            // 不产生只建了一半的链接。
-            if !archive_sources.is_empty() {
-                return Task::none();
-            }
-            return self.enqueue_dragged_symbolic_links(&real_sources, &target_directory);
-        }
-        let archive_members =
-            (!archive_sources.is_empty()).then(|| QueuedFileOperation::ExtractArchiveMembers {
-                sources: archive_sources,
-                destination: target_directory.clone(),
-                // 首次入队不带密码:密码错误分类后由弹窗通道补齐重试。
-                password: None,
-            });
-
-        let mode = intent.conflict_mode();
-        let planned_transfers = paths::transfers_into_directory(
-            &target_directory,
-            &real_sources,
-            PasteTargetMode::Move,
-        );
-        let transfers = if real_sources.is_empty() {
-            Task::none()
-        } else if mode == TransferConflictMode::Copy {
-            self.copy_dragged_files(planned_transfers)
+        let directory = target.directory.clone();
+        let operation = self.dropped_operation(&drag, &target);
+        let moves = matches!(operation, PendingOperation::Move(_));
+        let Some(landing) = self.land_operation_in(target, operation) else {
+            return Task::none();
+        };
+        let went_deeper = drag
+            .came_from()
+            .is_some_and(|from| directory != from && directory.starts_with(from));
+        // 拖着停住走进了那个文件夹时，它自己不在列表里了：选不得。
+        let opened = if moves && went_deeper && self.followed_entry_kind(&directory).is_some() {
+            self.select_path(directory.clone());
+            self.open_column_for_directory(directory)
         } else {
-            // 空操作源(落点目录自身/自身子树/已在落点目录)逐个跳过而非整
-            // 批拒绝:多选里混着落点目录自身时其余条目照常移动,全部空操作
-            // 才无事发生。与 file_drag_directory_capsule 的显示条件同判定。
-            let transfers = planned_transfers
-                .into_iter()
-                .filter(|transfer| !paths::move_is_no_op(&transfer.source, &target_directory))
-                .collect::<Vec<_>>();
-            if transfers.is_empty() {
-                Task::none()
-            } else {
-                // 拖着停住走进了那个文件夹时，它自己不在列表里了：选不得。
-                let went_deeper = real_sources
-                    .first()
-                    .and_then(|source| source.parent())
-                    .is_some_and(|source_parent| {
-                        target_directory != source_parent
-                            && target_directory.starts_with(source_parent)
-                    });
-                let open_drop_target =
-                    if went_deeper && self.followed_entry_kind(&target_directory).is_some() {
-                        self.select_path(target_directory.clone());
-                        self.open_column_for_directory(target_directory)
-                    } else {
-                        Task::none()
-                    };
-                Task::batch([
-                    open_drop_target,
-                    self.enqueue_or_confirm_transfers(mode, TransferAccess::OWN, transfers),
-                ])
-            }
+            Task::none()
         };
-        // 单一出口合成:混合多选时提取与传输两路并行(与粘贴管线同构)。
-        match archive_members {
-            None => transfers,
-            Some(members) => Task::batch([self.enqueue_file_operation(members), transfers]),
+        Task::batch([opened, landing])
+    }
+
+    /// 放下那一刻按着的修饰键说做什么：Ctrl 复制（同时按着 Alt 也是）；Alt 在落点建指向它们的链接，建不了的按移动；
+    /// Shift 和什么都没按是移动，跨盘的由传输引擎定要不要变成复制。
+    pub(super) fn dropped_operation(
+        &self,
+        drag: &OwnDrag,
+        target: &LandingFolder,
+    ) -> PendingOperation {
+        let sources = TransferSources {
+            paths: drag.paths.clone(),
+            access: drag.access(),
+        };
+        let modifiers = self.keyboard_modifiers;
+        if modifiers.shift() {
+            PendingOperation::Move(sources)
+        } else if modifiers.control() {
+            PendingOperation::Copy(sources)
+        } else if modifiers.alt() && self.can_link(drag, target) {
+            PendingOperation::Link(sources)
+        } else {
+            PendingOperation::Move(sources)
         }
     }
 
-    /// Ctrl 拖拽的复制分支:同目录拖放是原位副本,其余目标沿用源名;把条目拖进自身子树仍然拒绝。
-    fn copy_dragged_files(&mut self, planned_transfers: Vec<QueuedTransfer>) -> Task<Message> {
-        // 落点就是源本身(同目录拖放)时是原位副本;落进源的子树仍然拒绝。
-        if planned_transfers.iter().any(|transfer| {
-            transfer.source != transfer.target && transfer.target.starts_with(&transfer.source)
-        }) {
-            return Task::none();
-        }
-        let transfers = self.in_place_copies_as_duplicates(planned_transfers);
-        self.enqueue_or_confirm_transfers(
-            TransferConflictMode::Copy,
-            TransferAccess::OWN,
-            transfers,
-        )
-    }
-
-    /// Alt 拖放的落地:在落点目录为每个源创建符号链接,目标一律源路径,
-    /// 命名与右键菜单「创建符号链接」走同一共享唯一规则。
-    fn enqueue_dragged_symbolic_links(
-        &mut self,
-        sources: &[PathBuf],
-        target_directory: &Path,
-    ) -> Task<Message> {
-        let links = sources
+    /// 两头都在本机、都是自己的身份才建得了链接：网络上的链接不可靠。
+    fn can_link(&self, drag: &OwnDrag, target: &LandingFolder) -> bool {
+        let own = drag.access() == FileAccess::Own && target.access == FileAccess::Own;
+        own && !self
+            .network_mounts()
             .iter()
-            .map(|source| self.symbolic_link_creation_for(source, target_directory))
-            .collect::<Vec<_>>();
-        self.enqueue_file_operation(QueuedFileOperation::CreateSymbolicLinks { links })
+            .any(|mount| target.directory.starts_with(mount) || drag.takes_from(mount))
     }
-}
-
-pub(super) fn safe_file_drop_target(
-    sources: &[PathBuf],
-    target: Option<FileDropTarget>,
-) -> Option<FileDropTarget> {
-    match target {
-        Some(FileDropTarget::Directory(directory))
-            if file_drag_directory_target_needs_fallback(sources, &directory) =>
-        {
-            None
-        }
-        target => target,
-    }
-}
-
-fn file_drag_directory_target_needs_fallback(sources: &[PathBuf], target: &Path) -> bool {
-    sources
-        .iter()
-        .all(|source| paths::move_is_no_op(source, target))
 }

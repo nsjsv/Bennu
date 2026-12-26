@@ -88,7 +88,7 @@ fn the_dialog_closes_when_its_task_ends_elsewhere() {
     let (mut browser, task_id) = browser_with_running_task();
     report_shortage(&mut browser, task_id);
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         file_operations::FileOperationCompletion::from_result(Err("Cancelled".to_owned())),
     ));

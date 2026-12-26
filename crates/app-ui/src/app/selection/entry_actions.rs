@@ -1,14 +1,14 @@
 //! 复制路径与创建符号链接:两个作用于当前选中项的工具动作。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::task::Task;
-use file_core::entry_name_with_suffix;
 
 use super::super::FileBrowser;
+use super::landing::symbolic_link_creation;
 use super::write_clipboard_text;
 use crate::model::{BrowserLocation, Message};
-use file_operations::{QueuedFileOperation, SymbolicLinkCreation};
+use file_operations::QueuedFileOperation;
 
 impl FileBrowser {
     /// 「复制路径」:把选中路径按可见顺序拼成多行纯文本写入桌面剪贴板,
@@ -40,29 +40,10 @@ impl FileBrowser {
             .iter()
             .map(|source| {
                 let parent = self.entry_parent_directory(source);
-                self.symbolic_link_creation_for(source, &parent)
+                symbolic_link_creation(source, &parent, self.entry_name_kind(source))
             })
             .collect::<Vec<_>>();
         self.enqueue_file_operation(QueuedFileOperation::CreateSymbolicLinks { links })
-    }
-
-    /// 单个源的符号链接构造:首选名 `名字链接(.扩展名)` 建在 directory 里,
-    /// 目标一律绝对路径。右键菜单(建在源父目录)与 Alt 拖放(建在落点)
-    /// 共用此不变量;重名由执行端原子创建时续编号,这里不查磁盘。
-    pub(in crate::app) fn symbolic_link_creation_for(
-        &self,
-        source: &Path,
-        directory: &Path,
-    ) -> SymbolicLinkCreation {
-        let name = source
-            .file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("item"));
-        let name_kind = self.entry_name_kind(source);
-        SymbolicLinkCreation {
-            link_path: directory.join(entry_name_with_suffix(name, name_kind, &tr!(" link"))),
-            name_kind,
-            target_path: source.to_path_buf(),
-        }
     }
 }
 

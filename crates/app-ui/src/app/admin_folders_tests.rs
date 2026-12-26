@@ -300,20 +300,18 @@ fn merging_into_an_administrator_folder_is_left_to_the_transfer() {
         sources: FileAccess::Own,
         targets: FileAccess::Administrator,
     };
-    drop(browser.update(Message::TransferConflictsChecked {
-        mode: TransferConflictMode::Copy,
+    let transfer = file_operations::QueuedTransfer::new(source.clone(), target.clone());
+    let conflict = file_core::TransferConflictItem {
+        source,
+        target,
+        source_metadata: folder.clone(),
+        target_metadata: folder,
+    };
+    drop(browser.accept_transfer_conflict_review(
+        TransferConflictMode::Copy,
         access,
-        transfers: vec![file_operations::QueuedTransfer::new(
-            source.clone(),
-            target.clone(),
-        )],
-        conflicts: Ok(vec![file_core::TransferConflictItem {
-            source,
-            target,
-            source_metadata: folder.clone(),
-            target_metadata: folder,
-        }]),
-    }));
+        Ok((vec![transfer], vec![conflict])),
+    ));
     assert!(browser.transfer_conflict.is_some());
 
     drop(browser.resolve_transfer_conflict_choice(crate::model::TransferConflictChoice::Merge));
@@ -426,7 +424,7 @@ fn what_was_made_as_administrator_is_not_undone_by_path() {
         },
     ] {
         let mut history = crate::operation_history::FileOperationHistory::new();
-        history.record_action(&[outcome]);
+        history.record_action(vec![outcome]);
         assert!(history.undo_summaries().is_empty());
     }
 }

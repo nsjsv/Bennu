@@ -4,7 +4,7 @@ use crate::task::Task;
 use file_core::TransferConflictStrategy;
 
 use crate::app::FileBrowser;
-use crate::commands::{check_transfer_conflicts_command, expand_transfer_conflict_merges_command};
+use crate::commands::expand_transfer_conflict_merges_command;
 use crate::model::{
     Message, TransferConflictChoice, TransferConflictItem, TransferConflictMode,
     TransferConflictState,
@@ -14,17 +14,7 @@ use file_operations::{
 };
 
 impl FileBrowser {
-    /// 两头各以什么身份读写由 `access` 说：冲突检查、对话框、入队都按它分。
-    pub(in crate::app) fn enqueue_or_confirm_transfers(
-        &mut self,
-        mode: TransferConflictMode,
-        access: TransferAccess,
-        transfers: Vec<QueuedTransfer>,
-    ) -> Task<Message> {
-        check_transfer_conflicts_command(mode, access, transfers)
-    }
-
-    /// 首次冲突检查与「合并」展开后的复查共用：检查失败（读不到某项的信息）时报错，整批不入队。
+    /// 首次冲突检查与「合并」展开后的复查共用。两头各以什么身份读写由 `access` 说：对话框、入队都按它分。检查失败（读不到某项的信息）时报错，整批不入队。
     pub(in crate::app) fn accept_transfer_conflict_review(
         &mut self,
         mode: TransferConflictMode,

@@ -11,7 +11,7 @@ use super::super::search::{
     SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
     SEARCH_RESULT_WINDOW,
 };
-use super::super::{BrowserLocation, BrowserTab};
+use super::super::{BrowserLocation, BrowserTab, PathBatch};
 
 fn query(query_id: u64, terms: &str) -> SearchQuery {
     SearchQuery {
@@ -348,9 +348,9 @@ fn removing_a_folder_removes_the_results_inside_it() {
     tab.accept_search_batch(first, page(1, vec![inside_hit, outside_hit], None));
     tab.selected_paths.insert(inside.clone());
 
-    assert!(tab.remove_search_results(&[PathBuf::from("/workspace/gone")]));
+    assert!(tab.remove_search_results(&PathBatch::from_iter(["/workspace/gone"])));
     assert_eq!(entry_paths(&tab), vec![outside]);
     assert!(tab.selected_paths.is_empty());
     assert!(search(&tab).detail(&inside).is_none());
-    assert!(!tab.remove_search_results(&[PathBuf::from("/workspace/gone")]));
+    assert!(!tab.remove_search_results(&PathBatch::from_iter(["/workspace/gone"])));
 }

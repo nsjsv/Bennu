@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::app::selection::listed_file;
 use crate::config;
-use crate::model::{FileDropOrigin, FileDropTarget, InternalFileDragSnapshot};
+use crate::model::{BrowserPaneId, FileDropTarget};
 
 fn staged(browser: &FileBrowser) -> Vec<PathBuf> {
     browser
@@ -20,14 +21,8 @@ fn dragging_from_bennu_onto_local_send_stages_the_sources() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let source = PathBuf::from("/workspace/report.txt");
 
-    drop(browser.dispatch_file_drop(
-        FileDropOrigin::Internal(InternalFileDragSnapshot {
-            access: desktop_linux::FileAccess::Own,
-            sources: vec![source.clone()],
-            bookmark_source: None,
-        }),
-        FileDropTarget::LocalSend,
-    ));
+    browser.drag_from_pane(BrowserPaneId::PRIMARY, listed_file(&source));
+    drop(browser.accept_own_drag(FileDropTarget::LocalSend));
 
     assert_eq!(staged(&browser), vec![source]);
     assert!(browser.operation_queue.tasks().is_empty());
@@ -40,7 +35,7 @@ fn dropping_files_from_other_apps_onto_local_send_stages_them() {
     let outside = PathBuf::from("/outside/photo.jpg");
 
     drop(browser.dispatch_file_drop(
-        FileDropOrigin::External(vec![outside.clone()]),
+        FileDropOrigin::OtherApp(vec![outside.clone()]),
         FileDropTarget::LocalSend,
     ));
 

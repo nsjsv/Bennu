@@ -8,9 +8,8 @@ use bennu_state::{
 };
 use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
 use file_core::{
-    check_transfer_conflicts as check_core_transfer_conflicts,
     create_file_with_contents_at_available_name, scan_trash_with_cancellation, ScanOptions,
-    TransferConflictCheck, TransferConflictItem, TransferConflictStrategy, TrashScan,
+    TrashScan,
 };
 use crate::task::Task;
 
@@ -20,7 +19,7 @@ use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::config;
 use crate::model::{
     AddressSuggestionRequest, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
-    StartupSessionPlanRequest, TransferConflictMode,
+    StartupSessionPlanRequest,
 };
 use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use crate::startup_trace;
@@ -28,7 +27,6 @@ use crate::thumbnail_cache::{
     ThumbnailLoadOutcome, ThumbnailLoadPolicy, ThumbnailLoadResult, ThumbnailWork,
 };
 use bennu_sidebar::{home_sidebar_location, sidebar_locations};
-use file_operations::QueuedTransfer;
 
 mod archive_creation;
 pub(crate) use archive_creation::check_archive_target_command;
@@ -106,6 +104,10 @@ pub(crate) use search_service_recovery::search_service_recovery_command;
 mod sidebar_devices;
 pub(crate) use sidebar_devices::{
     encrypted_unlock_command, sidebar_device_action_command, sidebar_devices_command,
+};
+mod transfer_conflicts;
+pub(crate) use transfer_conflicts::{
+    expand_transfer_conflict_merges_command, transfers_in_conflict,
 };
 mod startup_paths;
 #[cfg(test)]
@@ -418,108 +420,6 @@ pub(crate) fn create_clipboard_file_command(path: PathBuf, contents: Vec<u8>) ->
     )
 }
 
-/// 两头都是自己的按路径查，有一头以管理员身份的经 GVfs 查。
-pub(crate) fn check_transfer_conflicts_command(
-    mode: TransferConflictMode,
-    access: file_operations::TransferAccess,
-    transfers: Vec<QueuedTransfer>,
-) -> Task<Message> {
-    Task::perform(
-        async move {
-            let conflicts = if access.is_own() {
-                check_transfer_conflicts(&transfers).await
-            } else {
-                file_operations::check_administrator_transfer_conflicts(&transfers, access).await
-            };
-            (transfers, conflicts)
-        },
-        move |(transfers, conflicts)| Message::TransferConflictsChecked {
-            mode,
-            access,
-            transfers,
-            conflicts,
-        },
-    )
-}
-
-pub(crate) fn expand_transfer_conflict_merges_command(
-    mode: TransferConflictMode,
-    merge_pairs: Vec<(PathBuf, PathBuf)>,
-    remaining_transfers: Vec<QueuedTransfer>,
-    remaining_conflicts: Vec<TransferConflictItem>,
-) -> Task<Message> {
-    Task::perform(
-        expand_transfer_conflict_merges(merge_pairs, remaining_transfers, remaining_conflicts),
-        move |expansion| Message::TransferConflictMergesExpanded { mode, expansion },
-    )
-}
-
-/// 把每个合并对(source 目录 → target 目录)展开成「子项 → target/子项」传输,
-/// 只对新子项做冲突检查:剩余传输的冲突状态已在对话框里逐项敲定,不能重查。
-/// 子项按名字顺序问(目录读出来的顺序随文件系统,tmpfs 正好倒着);子项的冲突接着
-/// 被合并的文件夹问,再问 `conflicts` 里剩下的。
-async fn expand_transfer_conflict_merges(
-    merge_pairs: Vec<(PathBuf, PathBuf)>,
-    mut transfers: Vec<QueuedTransfer>,
-    conflicts: Vec<TransferConflictItem>,
-) -> Result<(Vec<QueuedTransfer>, Vec<TransferConflictItem>), String> {
-    let mut reserved_targets: std::collections::HashSet<PathBuf> = transfers
-        .iter()
-        .map(|transfer| transfer.target.clone())
-        .collect();
-    let mut child_transfers = Vec::new();
-    for (source_directory, target_directory) in merge_pairs {
-        let mut entries = tokio::fs::read_dir(&source_directory)
-            .await
-            .map_err(|error| error.to_string())?;
-        let mut names = Vec::new();
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            names.push(entry.file_name());
-        }
-        names.sort_by(|left, right| file_core::compare_names(left, right));
-        for name in names {
-            let child_source = source_directory.join(&name);
-            let child_target = target_directory.join(&name);
-            let child_transfer = QueuedTransfer::new(child_source, child_target.clone());
-            // 批内已有同名目标的后来者:目标不变,由引擎提交时续编号。
-            child_transfers.push(if reserved_targets.insert(child_target) {
-                child_transfer
-            } else {
-                QueuedTransfer {
-                    conflict_strategy: TransferConflictStrategy::KeepBoth,
-                    ..child_transfer
-                }
-            });
-        }
-    }
-
-    let mut child_conflicts = check_transfer_conflicts(&child_transfers).await?;
-    transfers.extend(child_transfers);
-    child_conflicts.extend(conflicts);
-    Ok((transfers, child_conflicts))
-}
-
-/// 只有还没定策略（`Fail`）的传输需要问用户；带着 `KeepBoth` 等策略入场的
-/// （如原位副本）冲突时怎么办已经定了。
-async fn check_transfer_conflicts(
-    transfers: &[QueuedTransfer],
-) -> Result<Vec<TransferConflictItem>, String> {
-    let conflict_checks = transfers
-        .iter()
-        .filter(|transfer| transfer.conflict_strategy == TransferConflictStrategy::Fail)
-        .map(|transfer| {
-            TransferConflictCheck::new(transfer.source.clone(), transfer.target.clone())
-        })
-        .collect();
-    check_core_transfer_conflicts(conflict_checks)
-        .await
-        .map_err(|error| error.to_string())
-}
-
 async fn load_trash(
     options: ScanOptions,
     cancellation: CancellationToken,
@@ -705,9 +605,6 @@ async fn load_sidebar_locations(
 }
 
 #[cfg(test)]
-mod transfer_conflict_check_tests;
-
-#[cfg(test)]
 mod startup_environment_tests {
     use super::*;
     use crate::startup_rendering::StartupRenderingBackend;
@@ -745,143 +642,6 @@ mod startup_environment_tests {
         assert_eq!(
             environment.user_config.startup_custom_directory,
             config::default_user_config().startup_custom_directory
-        );
-    }
-}
-
-#[cfg(test)]
-mod merge_expansion_tests {
-    use std::path::Path;
-
-    use super::*;
-
-    /// read_dir 顺序不稳定,按集合比较子项传输。
-    fn contains_transfer(transfers: &[QueuedTransfer], source: &Path, target: &Path) -> bool {
-        transfers
-            .iter()
-            .any(|transfer| transfer.source == source && transfer.target == target)
-    }
-
-    #[tokio::test]
-    async fn merge_expansion_transfers_children_without_new_conflicts() {
-        let workspace = tempfile::tempdir().unwrap();
-        let source = workspace.path().join("source");
-        let target = workspace.path().join("target");
-        std::fs::create_dir_all(source.join("nested")).unwrap();
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::write(source.join("report.txt"), b"report").unwrap();
-        std::fs::write(source.join("nested").join("child.txt"), b"child").unwrap();
-
-        let (transfers, conflicts) = expand_transfer_conflict_merges(
-            vec![(source.clone(), target.clone())],
-            Vec::new(),
-            Vec::new(),
-        )
-        .await
-        .unwrap();
-
-        // 目标目录为空:子项全部照原名落位,不产生新冲突。
-        assert!(conflicts.is_empty());
-        assert_eq!(transfers.len(), 2);
-        assert!(contains_transfer(
-            &transfers,
-            &source.join("report.txt"),
-            &target.join("report.txt")
-        ));
-        assert!(contains_transfer(
-            &transfers,
-            &source.join("nested"),
-            &target.join("nested")
-        ));
-    }
-
-    #[tokio::test]
-    async fn merge_expansion_reflags_same_named_children_as_new_conflicts() {
-        let workspace = tempfile::tempdir().unwrap();
-        let source = workspace.path().join("source");
-        let target = workspace.path().join("target");
-        std::fs::create_dir_all(source.join("nested")).unwrap();
-        std::fs::create_dir_all(target.join("nested")).unwrap();
-        std::fs::write(source.join("nested").join("inner.txt"), b"inner").unwrap();
-        std::fs::write(source.join("dup.txt"), b"source content").unwrap();
-        std::fs::write(target.join("dup.txt"), b"target content").unwrap();
-
-        let (transfers, conflicts) = expand_transfer_conflict_merges(
-            vec![(source.clone(), target.clone())],
-            Vec::new(),
-            Vec::new(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(transfers.len(), 2);
-        // 嵌套同名目录再次进冲突清单且仍可合并,逐层推进;
-        // 同名文件不可合并,留在对话框里按替换/保留两者裁决。
-        let nested_conflict = conflicts
-            .iter()
-            .find(|conflict| conflict.source == source.join("nested"))
-            .unwrap();
-        assert_eq!(nested_conflict.target, target.join("nested"));
-        assert!(nested_conflict.can_merge());
-        let file_conflict = conflicts
-            .iter()
-            .find(|conflict| conflict.source == source.join("dup.txt"))
-            .unwrap();
-        assert!(!file_conflict.can_merge());
-        assert_eq!(
-            file_conflict.source_metadata.len,
-            "source content".len() as u64
-        );
-    }
-
-    #[tokio::test]
-    async fn merged_children_are_asked_by_name_before_the_remaining_conflicts() {
-        let workspace = tempfile::tempdir().unwrap();
-        let source = workspace.path().join("source");
-        let target = workspace.path().join("target");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::create_dir_all(&target).unwrap();
-        // 建的顺序和名字顺序相反：tmpfs 读出来就是倒着的。
-        for name in ["第10集.txt", "第2集.txt", "b.txt", "a.txt"] {
-            std::fs::write(source.join(name), b"source").unwrap();
-            std::fs::write(target.join(name), b"target").unwrap();
-        }
-        let remaining = TransferConflictItem {
-            source: workspace.path().join("other/z.txt"),
-            target: workspace.path().join("elsewhere/z.txt"),
-            source_metadata: file_core::TransferConflictMetadata {
-                is_directory: false,
-                len: 1,
-                modified: None,
-            },
-            target_metadata: file_core::TransferConflictMetadata {
-                is_directory: false,
-                len: 1,
-                modified: None,
-            },
-        };
-
-        let (_, conflicts) = expand_transfer_conflict_merges(
-            vec![(source.clone(), target.clone())],
-            Vec::new(),
-            vec![remaining.clone()],
-        )
-        .await
-        .unwrap();
-
-        let asked = conflicts
-            .iter()
-            .map(|conflict| conflict.source.clone())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            asked,
-            [
-                source.join("a.txt"),
-                source.join("b.txt"),
-                source.join("第2集.txt"),
-                source.join("第10集.txt"),
-                remaining.source,
-            ]
         );
     }
 }

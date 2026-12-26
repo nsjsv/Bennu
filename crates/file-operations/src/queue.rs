@@ -363,10 +363,10 @@ impl FileOperationStatus {
     }
 }
 
-/// 驱动报来的结束，带着已经做成的部分：完成的据此记下结果在哪，失败的据此算出重试做什么。
+/// 驱动报来的结束：完成的带着结果在哪，失败的带着已经做成的部分，据此算出重试做什么。
 pub enum FileOperationFinish<'a> {
-    Succeeded(&'a FileOperationOutcome),
-    SucceededWithWarning(String, &'a FileOperationOutcome),
+    Succeeded(Landing),
+    SucceededWithWarning(String, Landing),
     Canceled,
     /// 出错原因和失败前已经做成的部分。
     Failed(String, &'a FileOperationOutcome),
@@ -653,18 +653,18 @@ impl FileOperationQueue {
             .find(|task| task.id == id && task.is_active())?;
         let was_canceling = task.status == FileOperationStatus::Canceling;
         let terminal_status = match outcome {
-            FileOperationFinish::Succeeded(outcome) => {
+            FileOperationFinish::Succeeded(landing) => {
                 task.progress.mark_complete();
                 task.completion_warning = None;
                 task.error = None;
-                task.landing = outcome.landing();
+                task.landing = landing;
                 FileOperationTerminalStatus::Completed
             }
-            FileOperationFinish::SucceededWithWarning(warning, outcome) => {
+            FileOperationFinish::SucceededWithWarning(warning, landing) => {
                 task.progress.mark_complete();
                 task.completion_warning = Some(warning);
                 task.error = None;
-                task.landing = outcome.landing();
+                task.landing = landing;
                 FileOperationTerminalStatus::Completed
             }
             // 取消中收到的失败多半就是取消本身（底层把取消包成了自己的错误）。

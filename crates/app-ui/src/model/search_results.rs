@@ -1,7 +1,7 @@
 //! 搜索位置上的结果：命中转成标签的普通条目（列表、网格、选择、拖动、重命名都按普通
 //! 文件处理），条目装不下的摘要与高亮记在搜索状态的详情里，两边在这里一起变。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
@@ -13,7 +13,7 @@ use super::search::{
     DirectoryFallbackOutcome, FoundEntries, IndexedSearchRequest, SearchHitsPlacement, SearchRunId,
     SearchWorkspaceState,
 };
-use super::DirectoryCollectionPhase;
+use super::{DirectoryCollectionPhase, PathBatch};
 
 impl BrowserTab {
     /// 发起一次新查询：旧结果留着，第一页到了才换。
@@ -124,20 +124,21 @@ impl BrowserTab {
 
     /// 这些路径（及它们下面的结果）已被删除：从结果里拿掉，详情和选择一起收掉。
     /// 有结果被拿掉时返回 true。
-    pub(crate) fn remove_search_results(&mut self, removed: &[PathBuf]) -> bool {
+    pub(crate) fn remove_search_results(&mut self, removed: &PathBatch) -> bool {
         let Some(search) = self.location.search_mut() else {
             return false;
         };
-        // 逐条比是结果数乘删掉的个数：搜出几千个全删时界面卡几秒。
-        let removed: HashSet<&Path> = removed.iter().map(PathBuf::as_path).collect();
-        let is_removed = |path: &Path| path.ancestors().any(|around| removed.contains(around));
-        if !self.entries.iter().any(|entry| is_removed(entry.path())) {
+        if !self
+            .entries
+            .iter()
+            .any(|entry| removed.covers(entry.path()))
+        {
             return false;
         }
-        search.details_mut().retain(|path, _| !is_removed(path));
+        search.details_mut().retain(|path, _| !removed.covers(path));
         self.entries
             .make_mut()
-            .retain(|entry| !is_removed(entry.path()));
+            .retain(|entry| !removed.covers(entry.path()));
         self.retain_direct_entry_selection();
         true
     }

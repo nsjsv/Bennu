@@ -1,6 +1,5 @@
 use crate::task::Task;
 use file_core::{sort_entries, DirectoryDiscoveryBatch, DirectoryEntry};
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
@@ -13,7 +12,7 @@ use crate::model::{
     DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadRequest,
     DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryOrderPhase, EntryEdit,
     ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry, ListingSource, Message,
-    NavigationMode,
+    NavigationMode, PathBatch,
 };
 use crate::startup_trace;
 /// 「上一级」的目的地，按当前位置的种类分。
@@ -379,7 +378,7 @@ impl FileBrowser {
             return task;
         }
 
-        self.invalidate_list_directory_summaries_around(&[Cow::from(&path)]);
+        self.invalidate_list_directory_summaries_around(&PathBatch::from_iter([&path]));
         let mut commands = Vec::new();
         // 监听范围是所有可见窗格，重扫兜底也得覆盖它们，否则非活动窗格丢了
         // 事件就永远陈旧。

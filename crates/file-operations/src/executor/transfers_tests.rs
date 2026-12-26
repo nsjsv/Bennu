@@ -103,11 +103,11 @@ async fn one_failing_item_does_not_stop_the_others() {
     assert_eq!(last, Some((21, 21)));
 }
 
-/// 移动好的项随进度成批报出（界面据此立刻迁移路径），复制的每一项都有占位变化，移动的同盘改名没有。
+/// 移动好的项随进度成批报出（界面据此立刻迁移路径），一批不大过界面一帧收得下的；同盘改名没有占位变化。
 #[tokio::test]
 async fn moves_are_reported_in_batches_and_renames_show_no_placeholders() {
     let directory = tempfile::tempdir().unwrap();
-    let transfers = (0..5)
+    let transfers = (0..ITEMS_PER_EVENT + 1)
         .map(|index| {
             let source = directory.path().join(format!("a-{index}"));
             std::fs::write(&source, b"x").unwrap();
@@ -121,13 +121,14 @@ async fn moves_are_reported_in_batches_and_renames_show_no_placeholders() {
         matches!(completion, FileOperationCompletion::Succeeded(_)),
         "{completion:?}"
     );
-    let mut moved = events
-        .iter()
-        .flat_map(|event| match event {
-            FileOperationEvent::MovesRenamed { moves, .. } => moves.clone(),
-            _ => Vec::new(),
-        })
-        .map(|transfer| transfer.target)
+    let batches = events.iter().filter_map(|event| match event {
+        FileOperationEvent::MovesRenamed { moves, .. } => Some(moves),
+        _ => None,
+    });
+    assert!(batches.clone().all(|moves| moves.len() <= ITEMS_PER_EVENT));
+    let mut moved = batches
+        .flatten()
+        .map(|transfer| transfer.target.clone())
         .collect::<Vec<_>>();
     moved.sort();
     let mut expected = transfers

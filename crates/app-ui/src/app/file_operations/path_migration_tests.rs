@@ -100,7 +100,7 @@ fn cross_directory_move_drops_only_departed_subtree_and_preserves_target_tab_tre
         )],
     });
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Move {
             transfers: vec![file_operations::CompletedTransfer {
@@ -118,14 +118,12 @@ fn cross_directory_move_drops_only_departed_subtree_and_preserves_target_tab_tre
         browser.tab().deepest_open_column_directory,
         Some(target_expanded_directory.clone())
     );
-    let refreshed_target = browser
+    // 搬进来的由监视器报，正读着的接着读，不从头再来。
+    assert!(browser
         .tab()
         .expanded_directories
-        .get(&target_expanded_directory)
-        .expect("target expansion survives reload scheduling");
-    assert!(refreshed_target.load_generation > 1);
-    assert!(target_load_cancellation.is_cancelled());
-    assert!(browser.pane().directory_load_generation > 0);
+        .contains_key(&target_expanded_directory));
+    assert!(!target_load_cancellation.is_cancelled());
 
     let source_pane = browser
         .pane_by_id(source_pane_id)

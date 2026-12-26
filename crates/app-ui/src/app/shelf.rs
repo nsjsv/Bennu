@@ -4,13 +4,13 @@
 //! 书架上的在这里改了名、上级文件夹挪了，跟着走；它自己被挪到别处（从书架拿走的也是这样）、删掉了，就不在书架上了。
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use file_core::{DirectoryEntry, DiscoveredDirectoryEntry};
 use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 
 use super::FileBrowser;
-use crate::model::{Message, PendingOperation, TransferSources};
+use crate::model::{Message, PathBatch, PendingOperation, TransferSources};
 use crate::task::Task;
 
 /// 收着时一摞最多露几张，展开时最多列几个：只给看得见的这些做缩略图。
@@ -102,12 +102,8 @@ impl Shelf {
         });
     }
 
-    pub(super) fn forget_removed(&mut self, removed: &[PathBuf]) {
-        let removed: HashSet<&Path> = removed.iter().map(PathBuf::as_path).collect();
-        self.keep(|item| {
-            let mut around = item.path().ancestors();
-            !around.any(|ancestor| removed.contains(ancestor))
-        });
+    pub(super) fn forget_removed(&mut self, removed: &PathBatch) {
+        self.keep(|item| !removed.covers(item.path()));
     }
 }
 
@@ -159,7 +155,7 @@ impl FileBrowser {
         };
         self.shelf.close();
         let sources = TransferSources {
-            paths: self.shelf.paths().collect(),
+            paths: self.shelf.paths().collect::<Vec<_>>().into(),
             access: desktop_linux::FileAccess::Own,
         };
         self.land_operation_in(here, operation(sources))

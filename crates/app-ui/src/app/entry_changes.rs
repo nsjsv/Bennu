@@ -7,8 +7,8 @@ use file_core::{DiscoveredDirectoryEntry, ResolvedEntryChange};
 use super::listing_order::ListingOrder;
 use super::FileBrowser;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserTab, DirectoryEntrySnapshot, EntryEdit,
-    ExpandedDirectoryStatus, ListingSource, Message, SelectionEditEffect,
+    BrowserPane, BrowserPaneId, BrowserTab, DirectoryEntrySnapshot, EntryEdit, ListingSource,
+    Message, SelectionEditEffect,
 };
 
 /// 目录条目增量应用唯一入口：watcher 事件与文件操作事件都汇入这里。
@@ -192,19 +192,6 @@ impl FileBrowser {
         })
     }
 
-    /// 操作完成时的对账：对每个可见面板，凡显示某转移父目录的面板都必须
-    /// 已反映该转移（源条目消失、目标条目可见）；没有任何面板显示该父
-    /// 目录时无从核对，视为通过。任一面板对不上即要求全量兜底。
-    pub(super) fn transfers_are_reflected_in_visible_directories(
-        &self,
-        transfers: &[(PathBuf, PathBuf)],
-    ) -> bool {
-        transfers.iter().all(|(source, target)| {
-            self.path_hidden_in_all_displaying_panes(source)
-                && self.path_shown_in_all_displaying_panes(target)
-        })
-    }
-
     /// 在任意窗格的任意标签里找路径对应的条目（按路径索引找，不逐个比）：跨面板移动的源条目可能只被
     /// 某个非活动窗格或后台标签显示，查不到会导致整批移动跳过增量、各处一起陈旧。
     pub(super) fn find_discovered_entry(&self, path: &Path) -> Option<DiscoveredDirectoryEntry> {
@@ -218,51 +205,6 @@ impl FileBrowser {
                     })
                 })
             })
-    }
-
-    /// 枚举显示 `directory` 的所有可见面板的条目列表（各取活动标签；
-    /// 当前目录优先于展开目录，沿用单面板时代的语义）。
-    fn displayed_entry_lists_across_panes<'a>(
-        &'a self,
-        directory: &Path,
-    ) -> Vec<&'a DirectoryEntrySnapshot> {
-        self.pane_layout
-            .visible_pane_ids()
-            .into_iter()
-            .filter_map(|pane_id| self.pane_by_id(pane_id))
-            .filter_map(|pane| {
-                let tab = pane.tab();
-                if tab.current_directory() == Some(directory) {
-                    Some(&tab.entries)
-                } else {
-                    tab.expanded_directories
-                        .get(directory)
-                        .filter(|expanded| {
-                            matches!(expanded.status, ExpandedDirectoryStatus::Loaded)
-                        })
-                        .map(|expanded| &expanded.entries)
-                }
-            })
-            .collect()
-    }
-
-    /// 「源条目必须消失」逐面板核对；空列表 = 没有任何面板显示该目录，
-    /// 无从核对视为通过，避免误判触发全量。
-    fn path_hidden_in_all_displaying_panes(&self, path: &Path) -> bool {
-        let Some(parent) = path.parent() else {
-            return false;
-        };
-        let lists = self.displayed_entry_lists_across_panes(parent);
-        lists.is_empty() || lists.iter().all(|entries| entries.position(path).is_none())
-    }
-
-    /// 「目标条目必须可见」逐面板核对；空列表同上视为通过。
-    fn path_shown_in_all_displaying_panes(&self, path: &Path) -> bool {
-        let Some(parent) = path.parent() else {
-            return false;
-        };
-        let lists = self.displayed_entry_lists_across_panes(parent);
-        lists.is_empty() || lists.iter().all(|entries| entries.position(path).is_some())
     }
 }
 

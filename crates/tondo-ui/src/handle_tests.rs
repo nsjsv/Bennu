@@ -1,4 +1,4 @@
-//! 后台线程交回改动（[`crate::Handle`]）：按交的先后做、一批只重新描述一次，连着交只叫醒一次，平台
+//! 后台线程交回改动（[`crate::Handle`]）：按交的先后做、一轮只重新描述一次，连着交只叫醒一次，平台
 //! 给叫醒办法之前交的给的时候马上叫醒；后台分批交回 10 万行，列表跟着变长。每一帧照样核对两条不变量
 //! （见 [`super::harness`]）。
 
@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use tondo::Application;
 
@@ -94,6 +95,28 @@ fn changes_handed_in_before_the_platform_is_ready_wake_it_when_it_is() {
     harness.woken();
     harness.settle();
     assert_eq!(harness.runtime.app().rows, 3);
+}
+
+/// 后台交回一大串、每件都不快：做一轮就让出来画一帧、接按键，剩下的叫醒以后接着做，先后不乱。
+#[test]
+fn a_long_queue_lets_frames_and_keys_in_between() {
+    let (mut harness, handle, woken) = loader();
+    for step in 0..10 {
+        handle.update(move |app: &mut Loader| {
+            thread::sleep(Duration::from_millis(2));
+            app.log.push(step);
+        });
+    }
+    let mut turns = 0;
+    while harness.runtime.app().log.len() < 10 {
+        turns += 1;
+        assert_eq!(woken.load(Ordering::SeqCst), turns, "没做完的再叫醒一次");
+        harness.woken();
+        harness.frame();
+    }
+    assert!(turns >= 5, "一轮最多两件：{turns}");
+    assert_eq!(woken.load(Ordering::SeqCst), turns, "做完了不再叫");
+    assert_eq!(harness.runtime.app().log, Vec::from_iter(0..10));
 }
 
 #[test]

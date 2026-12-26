@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use futures::SinkExt;
 
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
+use crate::app::finished_operation::FinishedOperation;
 use crate::model::Message;
 use file_operations::{
     run_file_operation, FileOperationEvent, RunningFileOperation, FILE_OPERATION_EVENT_CAPACITY,
@@ -14,6 +17,7 @@ pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> crate::t
         FILE_OPERATION_EVENT_CAPACITY,
         async move |mut output| {
             let task_id = task.id;
+            let operation = Arc::clone(&task.operation);
             let (events, mut received) = tokio::sync::mpsc::channel(FILE_OPERATION_EVENT_CAPACITY);
             // 转发与执行并行:界面不取走时事件通道填满,执行器随之停在发送上。
             // 执行器返回即关闭发送端,转发读空余下事件后结束,终态因此总排在事件之后。
@@ -23,8 +27,9 @@ pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> crate::t
                 }
             };
             let (completion, ()) = tokio::join!(run_file_operation(task, events), forward_events);
+            let finished = FinishedOperation::new(operation, completion);
             let _ = output
-                .send(Message::FileOperationFinished(task_id, completion))
+                .send(Message::FileOperationFinished(task_id, Box::new(finished)))
                 .await;
         },
     ))

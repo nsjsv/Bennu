@@ -17,7 +17,7 @@ fn advanced_new_folder_renames_the_leaf_it_actually_created() {
     // "foo" 已被占用，执行端续编号建成了 "foo 2"。
     let created = PathBuf::from("/docs/foo 2");
 
-    drop(browser.accept_file_operation_finished(
+    drop(browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::CreateDirectories {
             parent,

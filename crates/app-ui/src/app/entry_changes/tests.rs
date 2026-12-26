@@ -180,7 +180,6 @@ async fn cross_directory_move_updates_both_expanded_lists_without_trespass() {
     assert!(source_entries
         .iter()
         .all(|entry| entry.path().starts_with(&source_dir)));
-    assert!(browser.transfers_are_reflected_in_visible_directories(&[(source, target)]));
 }
 
 fn expanded_loaded(discovery: DirectoryDiscovery) -> crate::model::ExpandedDirectory {
@@ -379,39 +378,7 @@ fn rescan_required_or_missing_targets_fall_back_to_full_reload() {
         .is_none());
 }
 
-#[tokio::test]
-async fn transfer_reconciliation_requires_source_gone_and_target_visible() {
-    let workspace = tempfile::tempdir().unwrap();
-    std::fs::write(workspace.path().join("kept.txt"), b"k").unwrap();
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    let listing =
-        crate::model::PrebuiltDirectoryDiscovery::build(discovery_for(workspace.path()).await);
-    browser.tab_mut().listing_source = Some(listing.source);
-    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    browser.set_entries(listing.display_entries.into());
-
-    let moved_out = workspace.path().join("kept.txt");
-    let moved_in = workspace.path().join("fresh.txt");
-    // 源还在、目标不在：对账失败。
-    assert!(!browser
-        .transfers_are_reflected_in_visible_directories(&[(moved_out.clone(), moved_in.clone())]));
-
-    std::fs::write(&moved_in, b"new").unwrap();
-    drop(browser.apply_entry_changes(
-        workspace.path(),
-        &[
-            ResolvedEntryChange::Removed {
-                path: moved_out.clone(),
-            },
-            added(moved_in.clone()),
-        ],
-    ));
-    // 源消失、目标可见：对账通过，无需全量重扫。
-    assert!(browser.transfers_are_reflected_in_visible_directories(&[(moved_out, moved_in)]));
-}
-
-// ---- 跨面板（分栏）场景：增量应用与对账的作用域是「所有窗格的所有标签」----
+// ---- 跨面板（分栏）场景：增量应用的作用域是「所有窗格的所有标签」----
 //
 // 这些用例断言的是不变量本身：任何一个窗格（含后台标签）显示的目录都必须
 // 命中增量应用目标，可见面板都必须参与对账。它们不是只覆盖某条触发路径，
@@ -488,8 +455,6 @@ async fn cross_pane_move_updates_active_source_and_inactive_target() {
         pane_entry_names(&browser, BrowserPaneId(1)),
         vec!["moved.txt"]
     );
-    // 双侧都已反映，对账通过；任一侧对不上都会重复触发全量兜底。
-    assert!(browser.transfers_are_reflected_in_visible_directories(&[(source, target)]));
 }
 
 /// 跨面板移动、活动面板 = 目标侧：find_discovered_entry 必须能查到非活动
@@ -531,41 +496,6 @@ async fn cross_pane_move_updates_inactive_source_and_active_target() {
     assert_eq!(tab.selected, None);
     assert!(tab.selected_paths.is_empty());
     assert_eq!(tab.selection_anchor, None);
-}
-
-/// 对账不变量：源父目录仅被非活动面板显示且仍含源条目时必须判「未反映」，
-/// 否则「无从核对」被误判为通过，全量兜底永不触发。
-#[tokio::test]
-async fn reconciliation_fails_when_source_parent_only_visible_in_inactive_pane() {
-    let workspace = tempfile::tempdir().unwrap();
-    let source_dir = workspace.path().join("src");
-    let target_dir = workspace.path().join("dst");
-    std::fs::create_dir_all(&source_dir).unwrap();
-    std::fs::create_dir_all(&target_dir).unwrap();
-    std::fs::write(source_dir.join("moved.txt"), b"x").unwrap();
-    // 活动面板浏览无关目录：源父目录只出现在非活动面板里，目标父目录
-    // 不被任何面板显示（该侧无从核对视为通过）。
-    let unrelated_dir = workspace.path().join("other");
-    std::fs::create_dir_all(&unrelated_dir).unwrap();
-    let mut browser = split_browser_with_panes(&unrelated_dir, &source_dir).await;
-
-    let source = source_dir.join("moved.txt");
-    let target = target_dir.join("moved.txt");
-
-    // 源条目仍在非活动面板列表里：对账必须失败，让调用方走全量兜底。
-    assert!(!browser
-        .transfers_are_reflected_in_visible_directories(&[(source.clone(), target.clone())]));
-
-    // 正向对照：增量真正应用后（源面板移除 + 目标插入）对账恢复通过。
-    std::fs::rename(&source, &target).unwrap();
-    drop(browser.apply_entry_changes(
-        &source_dir,
-        &[ResolvedEntryChange::Removed {
-            path: source.clone(),
-        }],
-    ));
-    drop(browser.apply_entry_changes(&target_dir, &[added(target.clone())]));
-    assert!(browser.transfers_are_reflected_in_visible_directories(&[(source, target)]));
 }
 
 /// 同一目录同时显示在两个面板（两栏打开同一目录很常见）：变更必须应用

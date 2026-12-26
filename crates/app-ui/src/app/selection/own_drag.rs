@@ -1,27 +1,21 @@
 //! 自己窗口里拖出来的这一次：起拖时记下拖的是哪些、从哪来。拖着的时候标签会换、文件夹会打开、选中会变，放不放得进、
 //! 放下时怎么读，都看这里，不看现在选中了什么。
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::path::Path;
 
 use desktop_linux::FileAccess;
 use file_core::{archive_path_identity, ArchivePathIdentity, DirectoryEntry, FileKind};
 use tondo::{DragOrigin, FileAddresses, Transfer, TransferKinds};
 
 use crate::app::FileBrowser;
-use crate::model::{outermost_paths, BrowserPaneId, DirectoryEntrySnapshot, OperationTargets};
+use crate::model::{BrowserPaneId, DirectoryEntrySnapshot, OperationTargets, PreparedPaths};
 
 pub(crate) struct OwnDrag {
     from: DragSource,
     items: OperationTargets,
-    pub(super) paths: DraggedPaths,
+    /// 起拖后在后台取。
+    pub(super) paths: PreparedPaths,
 }
-
-/// 拖着的那些的路径（装着它的文件夹也拖着的不单独算）。几万个的要备一阵：起拖后在后台备，谁先要谁等它备好。
-#[derive(Clone)]
-pub(crate) struct DraggedPaths(Arc<LazyLock<Vec<PathBuf>, PreparePaths>>);
-
-type PreparePaths = Box<dyn FnOnce() -> Vec<PathBuf> + Send>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragSource {
@@ -32,18 +26,6 @@ enum DragSource {
     /// 从以管理员身份看着的文件夹里拖的，要经 admin 后端读，同样只有自己窗口里能放。
     Administrator,
     Shelf,
-}
-
-impl DraggedPaths {
-    fn of(items: OperationTargets) -> Self {
-        let prepare: PreparePaths = Box::new(move || outermost_paths(items.paths()));
-        Self(Arc::new(LazyLock::new(prepare)))
-    }
-
-    /// 备好了给出来；还没备好的在这里备。
-    pub(crate) fn prepared(&self) -> &[PathBuf] {
-        &self.0
-    }
 }
 
 impl OwnDrag {
@@ -63,15 +45,37 @@ impl OwnDrag {
             (_, _) => None,
         }
     }
+
+    /// 放不放得进 `directory`：放进它们自己、它们里面不行；全都原来就在那里的白挪，也不行。拖着停在每一行上都问，
+    /// 所以按 `directory` 往上查，不逐个看拖着的。
+    pub(super) fn fits_into(&self, directory: &Path) -> bool {
+        let mut around = directory.ancestors();
+        !around.any(|around| self.items.contains(around)) && !self.items.already_in(directory)
+    }
+
+    /// 有没有在 `folder` 里面的，或者就是它。
+    pub(super) fn takes_from(&self, folder: &Path) -> bool {
+        self.items.any_within(folder)
+    }
+
+    /// 拖着的第一个原来在哪个文件夹。
+    pub(super) fn came_from(&self) -> Option<&Path> {
+        self.items.entries().next()?.path().parent()
+    }
 }
 
 /// `path` 这一个文件，列在它的文件夹里。
 #[cfg(test)]
 pub(in crate::app) fn listed_file(path: &Path) -> OperationTargets {
-    let metadata = file_core::EntryMetadata::default();
-    let file = DirectoryEntry::new(path.to_path_buf(), FileKind::File, metadata, false);
     let folder = path.parent().expect("文件都在文件夹里");
-    OperationTargets::all_of(&DirectoryEntrySnapshot::from(vec![file]).in_directory(folder))
+    let listing = DirectoryEntrySnapshot::from(vec![listed_entry(path)]);
+    OperationTargets::all_of(&listing.in_directory(folder))
+}
+
+#[cfg(test)]
+pub(in crate::app) fn listed_entry(path: &Path) -> DirectoryEntry {
+    let metadata = file_core::EntryMetadata::default();
+    DirectoryEntry::new(path.to_path_buf(), FileKind::File, metadata, false)
 }
 
 impl FileBrowser {
@@ -113,7 +117,7 @@ impl FileBrowser {
     }
 
     fn begin_own_drag(&mut self, from: DragSource, items: OperationTargets) -> Transfer {
-        let paths = DraggedPaths::of(items.clone());
+        let paths = PreparedPaths::from(items.clone());
         let written = paths.clone();
         let addresses = FileAddresses::written_by(items.len(), move || {
             desktop_linux::file_uris(written.prepared())
@@ -125,13 +129,10 @@ impl FileBrowser {
         }
     }
 
-    /// 自己拖着的放不放得进 `directory`：放进它们自己、它们里面不行；全都原来就在那里的白挪，也不行。拖着停在每一行
-    /// 上都问，所以按 `directory` 往上查，不逐个看拖着的。没记着的是拖着一段字，哪个文件夹都放不进。
+    /// 自己拖着的放不放得进 `directory`。没记着的是拖着一段字，哪个文件夹都放不进。
     pub(crate) fn own_drag_fits_into(&self, directory: &Path) -> bool {
-        self.own_drag.as_ref().is_some_and(|drag| {
-            let mut around = directory.ancestors();
-            !around.any(|around| drag.items.contains(around)) && !drag.items.already_in(directory)
-        })
+        let drag = self.own_drag.as_ref();
+        drag.is_some_and(|drag| drag.fits_into(directory))
     }
 
     /// 自己拖着的能不能在收藏的缝里插成新收藏：只拖了一个还没收藏的文件夹。
@@ -141,7 +142,7 @@ impl FileBrowser {
     }
 
     /// 刚起拖的那些的路径，交给后台先备好。
-    pub(crate) fn dragged_paths(&self) -> DraggedPaths {
+    pub(crate) fn dragged_paths(&self) -> PreparedPaths {
         let drag = self.own_drag.as_ref().expect("刚起拖，记下了");
         drag.paths.clone()
     }

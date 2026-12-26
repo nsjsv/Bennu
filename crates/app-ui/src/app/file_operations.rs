@@ -1,19 +1,20 @@
 use crate::task::{Task, UiTask};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use file_core::{validate_entry_name, EntryNameKind, ResolvedEntryChange};
 use file_operations::{
     path_after_completed_migrations, CompletedPathMigration, CompletedPathMigrations,
-    FileOperationCompletion, FileOperationOutcome, RenameRejection,
+    FileOperationCompletion, FileOperationOutcome, Landing, RenameRejection,
 };
 
+use super::finished_operation::FinishedOperation;
 use super::task_end::TaskOwner;
 use super::FileBrowser;
 use crate::commands::file_operation_driver_task;
 use crate::model::{
-    BatchRenameMessage, BrowserLocation, BrowserViewMode, CreatedEntryAfter,
+    release_in_background, BatchRenameMessage, BrowserLocation, BrowserViewMode, CreatedEntryAfter,
     DestructiveActionConfirmation, Message, NavigationMode,
 };
 use crate::ui_request::{TextSelection, UiRequest};
@@ -58,14 +59,15 @@ impl RenameInputHistory {
     }
 }
 
-pub(super) fn queue_finish_from_completion(
+pub(super) fn queue_finish(
     completion: &FileOperationCompletion,
+    landing: Landing,
 ) -> FileOperationFinish<'_> {
     match completion {
         FileOperationCompletion::Succeeded(outcome) => {
             match outcome.completion_warning(bennu_localization::current_language()) {
-                Some(warning) => FileOperationFinish::SucceededWithWarning(warning, outcome),
-                None => FileOperationFinish::Succeeded(outcome),
+                Some(warning) => FileOperationFinish::SucceededWithWarning(warning, landing),
+                None => FileOperationFinish::Succeeded(landing),
             }
         }
         FileOperationCompletion::Canceled(_) => FileOperationFinish::Canceled,
@@ -81,27 +83,14 @@ pub(super) fn queue_finish_from_completion(
 }
 
 impl FileBrowser {
-    // 操作完成后的刷新分流：成功 Move 的条目变更已由 renamed 消息增量应用，
-    // 这里只对账（对不上才全量兜底）；Copy 交给 watcher 增量补入 + 溢出兜底；
-    // 其余操作类型维持全量重扫。
+    // 操作完成后的刷新分流：复制、移动的变化由监视器（移动的还有边做边报的那几批）合进列表，不重读；其余的整目录重读。
     fn finish_refresh_task_for_operation(
         &mut self,
         operation: &QueuedFileOperation,
         completed_successfully: bool,
     ) -> Task<Message> {
         match (operation, completed_successfully) {
-            (QueuedFileOperation::Move { transfers, .. }, true) => {
-                let pairs = transfers
-                    .iter()
-                    .map(|transfer| (transfer.source.clone(), transfer.target.clone()))
-                    .collect::<Vec<_>>();
-                if self.transfers_are_reflected_in_visible_directories(&pairs) {
-                    self.schedule_visible_list_directory_summaries()
-                } else {
-                    self.reload_visible_panes_after_file_operation()
-                }
-            }
-            (QueuedFileOperation::Copy { .. }, true) => {
+            (QueuedFileOperation::Move { .. } | QueuedFileOperation::Copy { .. }, true) => {
                 self.schedule_visible_list_directory_summaries()
             }
             (
@@ -184,15 +173,47 @@ impl FileBrowser {
         Task::batch(tasks)
     }
 
-    pub(super) fn accept_file_operation_finished(
+    /// 测试用：第 `task_id` 件这样做完了，和驱动一样报来（移动的先报搬了哪些）。
+    #[cfg(test)]
+    pub(super) fn finish_operation(
         &mut self,
         task_id: u64,
         completion: FileOperationCompletion,
     ) -> Task<Message> {
+        let moves = match &completion {
+            FileOperationCompletion::Succeeded(FileOperationOutcome::Move {
+                transfers, ..
+            })
+            | FileOperationCompletion::Canceled(FileOperationOutcome::Move { transfers, .. })
+            | FileOperationCompletion::Failed {
+                partial_outcome: FileOperationOutcome::Move { transfers, .. },
+                ..
+            } => transfers.clone(),
+            _ => Vec::new(),
+        };
+        let operation = self.operation_queue.operation(task_id).expect("在队列里");
+        let finished = FinishedOperation::new(operation.clone(), completion);
+        let announced = self.update(Message::FileOperationMovesRenamed { moves });
+        let finished = Message::FileOperationFinished(task_id, Box::new(finished));
+        Task::batch([announced, self.update(finished)])
+    }
+
+    pub(super) fn accept_file_operation_finished(
+        &mut self,
+        task_id: u64,
+        finished: FinishedOperation,
+    ) -> Task<Message> {
+        let FinishedOperation {
+            operation,
+            completion,
+            changed,
+            removed,
+            migrations,
+            landing,
+        } = finished;
         self.close_space_shortage_of(task_id);
-        let completed_operation = self.operation_queue.operation(task_id).cloned();
-        let queue_outcome = queue_finish_from_completion(&completion);
-        let Some(terminal_status) = self.operation_queue.finish(task_id, queue_outcome) else {
+        let finish = queue_finish(&completion, landing);
+        let Some(terminal_status) = self.operation_queue.finish(task_id, finish) else {
             return Task::none();
         };
         self.incoming_orders.forget_finished(&self.operation_queue);
@@ -209,14 +230,12 @@ impl FileBrowser {
         // 入队前定下的收尾动作(进入/新标签进入/只选中)替代默认的重命名态;
         // 历史重放和动作不消费收尾意图;创建失败时丢弃,避免遗留到无关操作。
         let mut tasks: Vec<Task<Message>> = Vec::new();
-        let creates_entry = completed_operation.as_deref().is_some_and(|operation| {
-            matches!(
-                operation,
-                QueuedFileOperation::CreateDirectory { .. }
-                    | QueuedFileOperation::CreateDirectories { .. }
-                    | QueuedFileOperation::CreateEmptyFile { .. }
-            )
-        });
+        let creates_entry = matches!(
+            *operation,
+            QueuedFileOperation::CreateDirectory { .. }
+                | QueuedFileOperation::CreateDirectories { .. }
+                | QueuedFileOperation::CreateEmptyFile { .. }
+        );
         let after = if user_task && creates_entry {
             self.pending_created_entry_after.take()
         } else {
@@ -246,11 +265,7 @@ impl FileBrowser {
         }
 
         // 复制副本成功后整批选中新副本(撤销重放不抢焦点)。
-        if user_task
-            && completed_operation
-                .as_deref()
-                .is_some_and(QueuedFileOperation::selects_completed_copies)
-        {
+        if user_task && operation.selects_completed_copies() {
             if let FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
                 transfers,
                 ..
@@ -265,93 +280,53 @@ impl FileBrowser {
             }
         }
 
-        let desktop_notification_task = match completed_operation.as_deref() {
-            Some(operation) => {
-                self.finished_task_notification(task_id, operation, terminal_status, &completion)
-            }
-            None => Task::none(),
-        };
-        // 删掉后从目录里消失的路径。放不进回收站的还在原地，问要不要永久删除。
-        let removed_file_paths = match (completed_operation.as_deref(), &completion) {
-            (
-                Some(QueuedFileOperation::Trash { paths }),
-                FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
-                    untrashable, ..
-                }),
-            ) => {
-                if !untrashable.is_empty() {
-                    self.request_destructive_action_confirmation(
-                        DestructiveActionConfirmation::DeleteUntrashable {
-                            paths: untrashable.clone(),
-                        },
-                    );
-                }
-                let kept = untrashable.iter().collect::<HashSet<_>>();
-                Some(
-                    paths
-                        .iter()
-                        .filter(|path| !kept.contains(path))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                )
-            }
-            (
-                Some(QueuedFileOperation::DeletePermanently { paths }),
-                FileOperationCompletion::Succeeded(_),
-            ) => Some(paths.clone()),
-            _ => None,
-        };
-        let deletion_focus_task = if completed_successfully {
-            self.focus_after_file_operation_removal(
-                completed_operation.as_deref(),
-                removed_file_paths.as_deref(),
-            )
-        } else {
-            Task::none()
-        };
-
-        let path_migration_task = self.migrate_paths_after_file_operation(&completion);
-        let search_removal_task = match &removed_file_paths {
-            Some(removed_paths) => {
-                self.shelf.forget_removed(removed_paths);
-                self.remove_deleted_search_results(removed_paths)
-            }
-            None => Task::none(),
-        };
-        tasks.push(self.accept_finished_task(task_id, &completion));
-        // 原因已由 queue_finish_from_completion 写进任务行，这是文件操作错误的
-        // 归属位置。撤销/重做的新名字来自历史而不是输入框，没有可以接着改的输入。
-        if let FileOperationCompletion::RenameRejected {
-            path,
-            attempted_name,
-            reason,
-        } = &completion
+        let desktop_notification_task =
+            self.finished_task_notification(task_id, &operation, terminal_status, &completion);
+        // 放不进回收站的还在原地，问要不要永久删除。
+        if let FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
+            untrashable, ..
+        }) = &completion
         {
-            if user_task {
-                tasks.push(self.reopen_rejected_rename(path, attempted_name, *reason));
+            if !untrashable.is_empty() {
+                self.request_destructive_action_confirmation(
+                    DestructiveActionConfirmation::DeleteUntrashable {
+                        paths: untrashable.clone(),
+                    },
+                );
             }
         }
-
-        let pane_reload_task = if let Some(operation) = completed_operation.as_deref() {
-            self.invalidate_list_directory_summaries_for_file_operation(operation);
-            self.finish_refresh_task_for_operation(operation, completed_successfully)
-        } else {
-            // 不知道是哪个操作，失效不了哪几个：看得见的文件夹项数都重数。
-            self.invalidate_list_directory_summaries_for_visible_panes();
-            self.reload_visible_panes_after_file_operation()
+        let deletion_focus_task = self.focus_after_removal(&removed);
+        let path_migration_task = self.migrate_completed_paths(&migrations);
+        self.shelf.forget_removed(&removed);
+        let search_removal_task = self.remove_deleted_search_results(&removed);
+        // 原因已由 queue_finish 写进任务行，这是文件操作错误的归属位置。撤销/重做的新名字来自历史而不是输入框，
+        // 没有可以接着改的输入。
+        let rejected = match &completion {
+            FileOperationCompletion::RenameRejected {
+                path,
+                attempted_name,
+                reason,
+            } if user_task => Some((path.clone(), attempted_name.clone(), *reason)),
+            _ => None,
         };
+        tasks.push(self.accept_finished_task(task_id, completion));
+        if let Some((path, attempted_name, reason)) = rejected {
+            tasks.push(self.reopen_rejected_rename(&path, &attempted_name, reason));
+        }
+
+        self.invalidate_list_directory_summaries_around(&changed);
+        let pane_reload_task =
+            self.finish_refresh_task_for_operation(&operation, completed_successfully);
         // 挂起期间回收站可能被本批任务改了很多条;终结时若仍有别的批次在跑,
         // 这次补刷会被挂起逻辑再次拦下并重新记脏,最后一个批次结束后刷到终态。
-        let trash_batch_rescan_task = if completed_operation
-            .as_deref()
-            .is_some_and(|op| op.changes_trash())
-            && self.trash_batch_rescan_pending
-        {
-            self.trash_batch_rescan_pending = false;
-            self.refresh_trash_snapshot_after_change()
-        } else {
-            Task::none()
-        };
+        let trash_batch_rescan_task =
+            if operation.changes_trash() && self.trash_batch_rescan_pending {
+                self.trash_batch_rescan_pending = false;
+                self.refresh_trash_snapshot_after_change()
+            } else {
+                Task::none()
+            };
+        release_in_background((changed, removed, migrations));
         Task::batch([
             deletion_focus_task,
             search_removal_task,
@@ -370,14 +345,6 @@ impl FileBrowser {
             std::iter::from_fn(|| self.operation_queue.poll_driver_launch())
                 .map(file_operation_driver_task),
         )
-    }
-
-    fn migrate_paths_after_file_operation(
-        &mut self,
-        completion: &FileOperationCompletion,
-    ) -> Task<Message> {
-        let migrations = completion.completed_path_migrations();
-        self.migrate_completed_paths(&migrations)
     }
 
     fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) -> Task<Message> {
@@ -569,29 +536,6 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.operation_queue.enqueue(operation);
         self.launch_ready_driver()
-    }
-    fn focus_after_file_operation_removal(
-        &mut self,
-        operation: Option<&QueuedFileOperation>,
-        removed_file_paths: Option<&[PathBuf]>,
-    ) -> Task<Message> {
-        if let Some(paths) = removed_file_paths {
-            return self.focus_after_removed_file_operation_paths(paths);
-        }
-        let Some(operation) = operation else {
-            return Task::none();
-        };
-        match operation {
-            QueuedFileOperation::DeleteTrashEntries { entries }
-            | QueuedFileOperation::Restore { entries } => {
-                let removed_paths = entries
-                    .iter()
-                    .map(|entry| entry.trash_path.clone())
-                    .collect::<Vec<_>>();
-                self.focus_after_removed_file_operation_paths(&removed_paths)
-            }
-            _ => Task::none(),
-        }
     }
 }
 

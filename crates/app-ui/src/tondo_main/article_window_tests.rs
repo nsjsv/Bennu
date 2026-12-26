@@ -208,7 +208,7 @@ fn work_until(main: &mut MainWindow, done: impl Fn(&MainShell) -> bool) {
         assert!(started.elapsed() < Duration::from_secs(20), "一直没做完");
         let pause = async { tokio::time::sleep(Duration::from_millis(1)).await };
         main.runtime.app().executor.block_on(pause);
-        main.runtime.woken();
+        main.woken();
     }
 }
 
@@ -530,7 +530,7 @@ fn editing_costs() {
     let pause = async { tokio::time::sleep(Duration::from_millis(200)).await };
     desk.shell().executor.block_on(pause);
     took("换成编辑器", &mut desk, &mut |desk| {
-        desk.main.runtime.woken();
+        desk.main.woken();
         assert_eq!(desk.shell().articles.len(), 1);
     });
     let typed = |what: &str, desk: &mut Desk| {

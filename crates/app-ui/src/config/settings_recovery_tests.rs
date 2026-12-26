@@ -513,10 +513,8 @@ fn the_probe_cache_never_rewrites_an_unparseable_config_file() {
     let path = config_file_with(directory.path(), "[[broken");
 
     let saved = renderer_probe_cache::save_renderer_probe_cache_at(&path, &probe_cache_record());
-    let cleared = renderer_probe_cache::clear_renderer_probe_cache_at(&path);
 
     assert!(saved.is_err());
-    assert!(cleared.is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "[[broken");
     assert!(config_backups(directory.path()).is_empty());
 }
@@ -539,12 +537,6 @@ fn the_probe_cache_writes_only_its_own_section() {
         renderer_probe_cache::load_renderer_probe_cache_at(&path),
         Some(probe_cache_record())
     );
-
-    renderer_probe_cache::clear_renderer_probe_cache_at(&path).unwrap();
-
-    let document = config_document(&path);
-    assert!(!document.contains_key("renderer_probe_cache"));
-    assert_eq!(document["rendering_backend"].as_str(), Some("quantum"));
 }
 
 #[test]

@@ -1,16 +1,10 @@
-//! 渲染探针缓存与失败兜底。字段格式(config::RendererProbeCacheRecord)归
-//! config 层所有;这里负责语义校验、命中判定、写回和 `app::run` 失败后的
-//! GL 兜底重启。缓存命中的不变量:版本、渲染偏好、显示 GPU 身份全部一致,
-//! 且记录能还原出与探针等价的启动环境;任何一项不符都按无缓存处理。
-
-use std::process::Command;
-
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
+//! 渲染探针缓存。字段格式(config::RendererProbeCacheRecord)归 config 层所有;
+//! 这里负责语义校验、命中判定和写回。缓存命中的不变量:版本、渲染偏好、显示 GPU
+//! 身份全部一致,且记录能还原出与探针等价的启动环境;任何一项不符都按无缓存处理。
 
 use desktop_linux::DisplayRendererGpu;
 
-use crate::config::{self, RendererProbeCacheRecord, RenderingGpuPreference};
+use crate::config::{RendererProbeCacheRecord, RenderingGpuPreference};
 use crate::startup_rendering::{
     parse_vulkan_loader_driver_select_value, parse_wgpu_power_preference_value,
     valid_mesa_vulkan_device_select, RendererProbeGpuSelection, StartupRenderingBackend,
@@ -23,7 +17,6 @@ use crate::startup_rendering::{
 //   合成器上旧探针的窗口尺寸还会触发协议错误,一律退到 GL)。
 // 5:4 核对颜色时红蓝弄反过,好好的显卡也记成了 software。
 const RENDERER_PROBE_CACHE_VERSION: i64 = 5;
-pub(crate) const RENDERER_FALLBACK_GUARD_ENV: &str = "FILE_MANAGER_RENDERER_FALLBACK";
 
 /// 缓存命中的完整判定。`display_gpu` 由调用方在 DisplayGpu 偏好下预先检测;
 /// HighPerformanceGpu 偏好不涉及显示 GPU,传 None 即跳过身份对比。
@@ -86,40 +79,6 @@ pub(crate) fn probe_completion_record(
             })
             .map(DisplayRendererGpu::mesa_vulkan_device_select),
     }
-}
-
-/// `app::run` 失败后的兜底:删缓存段并 exec 换 GL 环境重启一次。重启后的
-/// 进程无缓存会重新探针并把真实结果写回;兜底标记防止 GL 再失败时死循环。
-/// `Ok` 表示 exec 已发起(进程被替换,不再返回);`Err` 表示未重启,
-/// 调用方沿用原有报错退出。
-#[cfg(unix)]
-pub(crate) fn gl_fallback_restart_after_renderer_failure() -> Result<(), String> {
-    if std::env::var_os(RENDERER_FALLBACK_GUARD_ENV).is_some() {
-        return Err("renderer GL fallback has already been attempted".to_owned());
-    }
-    let preference = config::load_app_config().rendering_gpu_preference;
-    let _ = config::clear_renderer_probe_cache();
-    let environment =
-        StartupRenderingEnvironment::without_display_probe(preference, StartupRenderingBackend::Gl);
-    let Ok(current_exe) = std::env::current_exe() else {
-        return Err("failed to locate current executable".to_owned());
-    };
-    let mut command = Command::new(current_exe);
-    command.args(std::env::args_os().skip(1));
-    environment.apply_to_command(&mut command);
-    command.env(RENDERER_FALLBACK_GUARD_ENV, "1");
-    tracing::warn!(
-        target: "app_ui::startup",
-        event = "renderer_gl_fallback_restart",
-        "renderer initialization failed; restarting with GL fallback"
-    );
-    let error = command.exec();
-    Err(format!("failed to restart Bennu with GL fallback: {error}"))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn gl_fallback_restart_after_renderer_failure() -> Result<(), String> {
-    Err("restart is not supported on this platform".to_owned())
 }
 
 /// 记录还原为探针 GPU 选择。mesa 字段存在即视为检测成功过的 Vulkan 选择,
@@ -357,16 +316,5 @@ mod tests {
         damage(&|record| record.vulkan_loader_driver_select = Some("*everything*".to_owned()));
         damage(&|record| record.wgpu_power_preference = None);
         damage(&|record| record.rendering_gpu_preference = "cloud".to_owned());
-    }
-
-    #[test]
-    fn gl_fallback_guard_blocks_a_second_restart() {
-        std::env::set_var(RENDERER_FALLBACK_GUARD_ENV, "1");
-        let outcome = gl_fallback_restart_after_renderer_failure();
-        std::env::remove_var(RENDERER_FALLBACK_GUARD_ENV);
-        assert_eq!(
-            outcome,
-            Err("renderer GL fallback has already been attempted".to_owned())
-        );
     }
 }

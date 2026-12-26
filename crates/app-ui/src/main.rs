@@ -310,9 +310,6 @@ fn main() -> std::process::ExitCode {
     ) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            // 渲染初始化失败时先尝试 GL 兜底重启(内部删除探针缓存,
-            // 重启后重新探针自愈);兜底已用过或重启失败才报错退出。
-            let _ = startup_probe_cache::gl_fallback_restart_after_renderer_failure();
             eprintln!("bennu: application runtime failed: {error}");
             std::process::ExitCode::FAILURE
         }

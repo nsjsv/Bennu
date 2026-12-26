@@ -32,10 +32,6 @@ pub(crate) fn save_renderer_probe_cache(record: &RendererProbeCacheRecord) -> io
     save_renderer_probe_cache_at(&config_file_path(), record)
 }
 
-pub(crate) fn clear_renderer_probe_cache() -> io::Result<()> {
-    clear_renderer_probe_cache_at(&config_file_path())
-}
-
 pub(super) fn load_renderer_probe_cache_at(path: &Path) -> Option<RendererProbeCacheRecord> {
     match read_config_file(path).ok()? {
         ConfigFileContent::Parsed { document, .. } => parse_renderer_probe_cache(&document),
@@ -47,7 +43,7 @@ pub(super) fn save_renderer_probe_cache_at(
     path: &Path,
     record: &RendererProbeCacheRecord,
 ) -> io::Result<()> {
-    let mut document = writable_document(path)?.unwrap_or_default();
+    let mut document = writable_document(path)?;
     document.insert(
         RENDERER_PROBE_CACHE_KEY.to_owned(),
         toml::Value::Table(renderer_probe_cache_table(record)),
@@ -55,21 +51,11 @@ pub(super) fn save_renderer_probe_cache_at(
     write_config_file(path, &document)
 }
 
-pub(super) fn clear_renderer_probe_cache_at(path: &Path) -> io::Result<()> {
-    let Some(mut document) = writable_document(path)? else {
-        return Ok(());
-    };
-    if document.remove(RENDERER_PROBE_CACHE_KEY).is_some() {
-        write_config_file(path, &document)?;
-    }
-    Ok(())
-}
-
-/// 现有文档（文件不存在为 None）；文件读不懂时拒绝写入。
-fn writable_document(path: &Path) -> io::Result<Option<toml::Table>> {
+/// 现有文档（文件不存在就是空的）；文件读不懂时拒绝写入。
+fn writable_document(path: &Path) -> io::Result<toml::Table> {
     match read_config_file(path)? {
-        ConfigFileContent::Missing => Ok(None),
-        ConfigFileContent::Parsed { document, .. } => Ok(Some(document)),
+        ConfigFileContent::Missing => Ok(toml::Table::new()),
+        ConfigFileContent::Parsed { document, .. } => Ok(document),
         ConfigFileContent::Unparseable { .. } => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "config.toml cannot be parsed; leaving it untouched for startup to back up",

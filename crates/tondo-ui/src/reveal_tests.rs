@@ -142,6 +142,47 @@ fn with_reduced_motion_the_button_appears_at_once() {
     tondo::set_reduced_motion(false);
 }
 
+/// 几千行都在一个代码块里、行行都有匹配：一帧只算露着的那几行（每处都从头数一遍行的话，这一条要跑好几分钟）。
+#[test]
+fn a_block_of_thousands_of_matches_marks_the_rows_in_sight() {
+    const MARKED: tondo::Color = tondo::Color::hex(0x00ff00);
+    const ROW: &str = "a needle\n\n";
+    struct Searched {
+        document: Arc<Document>,
+        current: usize,
+    }
+    impl App for Searched {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let mark = |row| {
+                let start = row * ROW.len() + 2;
+                Mark {
+                    unit: 1,
+                    range: start..start + 6,
+                }
+            };
+            let marks = Marks {
+                all: (0..4000).map(mark).collect(),
+                current: Some(self.current),
+                tint: |_, _| MARKED,
+            };
+            scroll(marked_markdown(self.document.clone(), marks)).into()
+        }
+    }
+    let source = format!("top\n\n```\n{}```\n\nend", ROW.repeat(4000));
+    let app = Searched {
+        document: Arc::new(Document::parse(&source)),
+        current: 0,
+    };
+    let mut harness = Harness::new(app, 300, 200);
+    for current in [0, 2000, 3999] {
+        harness.change(|app| app.current = current);
+        harness.settle();
+        let marked = harness.on_window(MARKED);
+        let rows = (0..200).filter(|y| (0..300).any(|x| harness.pixel(x, *y) == marked));
+        assert!(rows.count() > 40, "第 {current} 处和上下几处都垫着底");
+    }
+}
+
 /// 打开时就停在远处的匹配、或者换到远处的匹配，外面的滚动区滚到看得见它；看得见时不动。
 #[test]
 fn a_marked_markdown_scrolls_to_its_current_match() {

@@ -390,3 +390,51 @@ fn a_gap_after_a_run_moves_only_what_follows_it() {
         );
     }
 }
+
+/// 从哪一行问起都和从头数的一样：画字按从头数的那份，底色、光标按直接问的那份，差一点就对不齐。
+#[test]
+fn a_row_is_where_counting_from_the_top_puts_it() {
+    let mut text = TextSystem::new();
+    let room = FontStyle {
+        level: Level::Room(40, 50),
+        ..FontStyle::default()
+    };
+    let words = "one two three four\r\n\n汉字 مرحبا abc 😀\n";
+    let parts = [
+        (words, FontStyle::default()),
+        ("\u{fffc}", room),
+        ("after\n\nlast words that fold", FontStyle::default()),
+    ];
+    let laid = text.rich_paragraph(&parts, 13.3, Some(90.0));
+    let whole = |run: cosmic_text::LayoutRun<'_>| {
+        let glyphs: Vec<_> = run
+            .glyphs
+            .iter()
+            .map(|glyph| (glyph.start, glyph.end))
+            .collect();
+        let heights = [run.line_top, run.line_y, run.line_height, run.line_w];
+        (run.line_i, run.rtl, heights, glyphs)
+    };
+    let counted: Vec<_> = laid.buffer.layout_runs().map(whole).collect();
+    assert!(counted.len() > laid.starts.len(), "有折行的");
+    let lines = 0..laid.starts.len();
+    let asked: Vec<_> = lines
+        .flat_map(|line| laid.rows(line..line + 1))
+        .map(whole)
+        .collect();
+    assert_eq!(asked, counted);
+}
+
+#[test]
+fn the_letters_between_two_heights_are_the_rows_that_show_there() {
+    let mut text = TextSystem::new();
+    let laid = text.paragraph("aaaa\n\nbbbb\ncccc\ndddd", 16.0, FontWeight::Regular, None);
+    let row = laid.line_height();
+    assert_eq!(laid.letters_in(-100.0..1000.0), 0..20);
+    assert_eq!(laid.letters_in(-5.0..row), 0..4);
+    // 露出一点的行也算。
+    assert_eq!(laid.letters_in(row * 2.5..row * 3.1), 6..15);
+    assert_eq!(laid.letters_in(row * 1.2..row * 1.8), 5..5, "空行也有位置");
+    assert_eq!(laid.letters_in(row * 9.0..row * 10.0), 20..20);
+    assert_eq!(laid.letters_in(-50.0..-10.0), 0..0);
+}

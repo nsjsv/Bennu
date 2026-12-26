@@ -28,6 +28,8 @@ pub struct Paragraph {
     text: String,
     /// 按换行符分开的每一行在整段字里从哪个字节开始。
     starts: Vec<usize>,
+    /// 这每一行排出来从多高开始：问某几个字、某一截高度在哪，直接到那一行，不从头数（[`Self::rows`]）。
+    tops: Vec<f32>,
     width: f32,
     height: f32,
     line_height: f32,
@@ -66,6 +68,9 @@ pub struct Caret {
     pub top: f32,
     pub height: f32,
 }
+
+/// 段落建好时整段都排过（没给高度，排版库不会只排一截）。
+const LAID: &str = "整段都排好了";
 
 impl Paragraph {
     /// 收到最宽那一行那么宽（[`Self::width`]）：从右往左写的行靠着折行的那条右边排，放进按内容宽的框里会画到框外面去。
@@ -150,15 +155,20 @@ impl TextSystem {
             buffer = self.shape(&text, &starts, &pieces, metrics, width);
         }
         let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
-        for run in buffer.layout_runs() {
-            widest = widest.max(run.line_w);
-            bottom = bottom.max(run.line_top + run.line_height);
+        let mut tops = Vec::with_capacity(starts.len());
+        for line in &buffer.lines {
+            tops.push(bottom);
+            for row in line.layout_opt().expect(LAID) {
+                widest = widest.max(row.w);
+                bottom += row.line_height_opt.unwrap_or(metrics.line_height);
+            }
         }
         let on_baseline = (spans.iter()).all(|(_, style)| style.level == Level::Baseline);
         Paragraph {
             buffer,
             text,
             starts,
+            tops,
             width: widest,
             height: bottom.max(metrics.line_height),
             line_height: metrics.line_height,
@@ -611,12 +621,54 @@ impl Paragraph {
         })
     }
 
+    /// 按换行符分的第 `lines` 行各自排出来的几行，位置和 [`Buffer::layout_runs`] 给的一样：那个只能从第一行数起。
+    fn rows(&self, lines: Range<usize>) -> impl Iterator<Item = LayoutRun<'_>> {
+        let usual = self.buffer.metrics().line_height;
+        lines.flat_map(move |line_i| {
+            let line = &self.buffer.lines[line_i];
+            let rtl = line.shape_opt().expect(LAID).rtl;
+            let mut bottom = self.tops[line_i];
+            line.layout_opt().expect(LAID).iter().map(move |row| {
+                let (line_top, line_height) = (bottom, row.line_height_opt.unwrap_or(usual));
+                bottom += line_height;
+                let centered = (line_height - row.max_ascent - row.max_descent) / 2.0;
+                LayoutRun {
+                    line_i,
+                    text: line.text(),
+                    rtl,
+                    glyphs: &row.glyphs,
+                    line_y: line_top + centered + row.max_ascent,
+                    line_top,
+                    line_height,
+                    line_w: row.w,
+                }
+            })
+        })
+    }
+
+    /// 从多高到多高（相对段落的上沿，可以伸到段落外面）之间排着的那几行，从第几个字节到第几个。
+    pub fn letters_in(&self, heights: Range<f32>) -> Range<usize> {
+        let tops = &self.tops;
+        // 上沿在段落上面的从第一行起。
+        let first = tops.partition_point(|top| *top <= heights.start).max(1) - 1;
+        let mut below = self.rows(first..tops.len());
+        let start = below.find(|run| run.line_top + run.line_height > heights.start);
+        let last = tops.partition_point(|top| *top < heights.end);
+        let above = self.rows(last.max(1) - 1..last);
+        let end = above.take_while(|run| run.line_top < heights.end).last();
+        let letters = |run: &LayoutRun<'_>| run.glyphs.iter().map(|glyph| glyph.start).min();
+        start.map_or(self.text.len(), |run| {
+            self.starts[run.line_i] + letters(&run).unwrap_or(0)
+        })..end.map_or(0, |run| self.starts[run.line_i] + row_end(&run))
+    }
+
     /// `range` 那几段字在每个排出来的行上占的地方（物理像素，相对段落左上角）：铺选中的底色、
     /// 画拼字的下划线用。左右两个方向的字混着时一行可能有几截。一行里只选到行尾换行处、折行吃掉的空格时留一点宽度，
     /// 看得出连着下一行。
     pub fn spans(&self, range: Range<usize>) -> Vec<Rect> {
         let mut spans = Vec::new();
-        let mut runs = self.buffer.layout_runs().peekable();
+        let lines = self.cursor(range.start).line..self.cursor(range.end).line + 1;
+        let mut runs = self.rows(lines).peekable();
         while let Some(run) = runs.next() {
             let start = self.starts[run.line_i];
             let within = range.start.max(start) - start..range.end.max(start) - start;
@@ -707,7 +759,7 @@ impl Paragraph {
     fn row(&self, byte: usize) -> Option<(LayoutRun<'_>, usize)> {
         let Cursor { line, index, .. } = self.cursor(byte);
         let mut last = None;
-        for run in self.buffer.layout_runs().filter(|run| run.line_i == line) {
+        for run in self.rows(line..line + 1) {
             if index < row_end(&run) {
                 return Some((run, index));
             }

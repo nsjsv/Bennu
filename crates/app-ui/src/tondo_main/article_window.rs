@@ -107,7 +107,7 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
         // 改头一下时标出没存；已经标着的不用每打一个字整个界面重新描述一遍。
         editor = editor.on_edit(|_: &mut MainShell| {});
     }
-    let page = scroll(container(editor).padding(PAGE_PADDING));
+    let page = scroll(editor.margins(PAGE_PADDING));
     let page =
         gestures(page)
             .wheel_needs_ctrl()

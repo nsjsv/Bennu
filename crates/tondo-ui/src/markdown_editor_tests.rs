@@ -1,6 +1,8 @@
 //! Markdown 编辑器：光标所在那块显示原文、别的块渲染好；打字、回车、退格、上下左右、加粗、撤销、复制、输入法都改在
 //! 原文上，存回去的原文只动了改到的地方；逐帧核对（见 [`super::harness`]）照样过。
 
+#[path = "markdown_editor_page_tests.rs"]
+mod page_tests;
 #[path = "markdown_editor_random_tests.rs"]
 mod random_tests;
 
@@ -19,8 +21,9 @@ struct Writer {
 impl App for Writer {
     fn view(&self, _window: WindowId) -> Element<Self> {
         container(scroll(
-            column![markdown_editor(&self.draft).on_edit(|app: &mut Writer| app.edits += 1)]
-                .padding(16),
+            markdown_editor(&self.draft)
+                .on_edit(|app: &mut Writer| app.edits += 1)
+                .margins(16),
         ))
         .background(Tone::Card)
         .into()

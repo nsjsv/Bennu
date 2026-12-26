@@ -16,7 +16,7 @@ use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
 use tondo::{
-    FontStyle, FontWeight, ImeInput, Modifiers, Painter, PointerButton, PointerShape, Rect,
+    FontStyle, FontWeight, ImeInput, Level, Modifiers, Painter, PointerButton, PointerShape, Rect,
     ScrollDelta, TextLine, Transfer, TransferKinds,
 };
 use tondo_ui::{
@@ -391,9 +391,8 @@ impl TerminalGrid {
             return;
         };
         let style = FontStyle {
-            weight: FontWeight::Regular,
-            italic: false,
             monospace: true,
+            ..FontStyle::default()
         };
         let line = cx.text.rich_line(&[(spelled, style)], self.font);
         let palette = &cx.theme.palette;
@@ -519,6 +518,7 @@ impl Widget<MainShell> for TerminalGrid {
                     },
                     italic: run.italic,
                     monospace: true,
+                    level: Level::Baseline,
                 };
                 cx.text
                     .rich_line(&[(run.content.as_str(), style)], self.font)

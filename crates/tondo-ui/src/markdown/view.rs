@@ -8,7 +8,10 @@ use tondo::accesskit::{Node, Role};
 use tondo::{Color, Painter, PointerButton, PointerShape, Rect, TextSystem, Transfer};
 
 use super::document::Document;
-use super::sheet::{Form, Piece, Shaper, Sheet, Spot, Still};
+use super::editor_motion::{Fate, Left, Motion, Moved};
+use super::insets::point;
+use super::pictures::Pictures;
+use super::sheet::{Form, Piece, Shaper, Sheet, Spot, Stage, Still};
 use super::ReadingPlace;
 use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
@@ -44,6 +47,9 @@ pub struct MarkdownView {
     /// 字、缩进、代码块的边一起放大到几倍。
     zoom: f32,
     place: ReadingPlace,
+    pictures: Pictures,
+    /// 排好的照着图第几次交回来的样子（[`Pictures::revision`]）。
+    pictures_seen: u64,
     /// 排好的整篇和排它时的排法：变了重排。
     sheet: Option<(Form, Sheet)>,
     /// 选中的两头：不动的那头、光标那头。
@@ -58,6 +64,8 @@ pub struct MarkdownView {
     /// 选中底色两头的动作，和两头上一帧画在哪（变了才重画）。
     edges: SelectionEdges,
     painted: [i32; 2],
+    /// 图到了、变高了，下面的让开；图淡入。
+    motion: Motion,
 }
 
 impl MarkdownView {
@@ -67,6 +75,8 @@ impl MarkdownView {
             marks,
             zoom: 1.0,
             place: ReadingPlace::default(),
+            pictures: Pictures::default(),
+            pictures_seen: 0,
             sheet: None,
             selection: None,
             clicks: Clicks::default(),
@@ -77,7 +87,69 @@ impl MarkdownView {
             menu: EditMenu::default(),
             edges: SelectionEdges::default(),
             painted: [i32::MIN; 2],
+            motion: Motion::new(),
         }
+    }
+
+    /// 文章里的图向它要。
+    pub fn pictures(mut self, pictures: &Pictures) -> Self {
+        self.pictures = pictures.clone();
+        self
+    }
+
+    /// 要的图到了几张：里面有它们的块重排，图淡入，下面的让开；看着的上面有图到了，看着的不动。
+    fn take_pictures(&mut self, text: &mut TextSystem) {
+        let seen = std::mem::replace(&mut self.pictures_seen, self.pictures.revision());
+        self.motion.picture_arrivals(&self.pictures, seen);
+        let Some((_, sheet)) = &self.sheet else {
+            return;
+        };
+        let changed: Vec<usize> = (sheet.pieces().enumerate())
+            .filter(|(_, piece)| piece.outdated(&self.pictures, seen))
+            .map(|(block, _)| block)
+            .collect();
+        self.change(text, &changed);
+    }
+
+    /// 第 `changed` 那几块重排：里面的字从原来画着的地方滑到新地方，别的块跟着让开。
+    fn change(&mut self, text: &mut TextSystem, changed: &[usize]) {
+        let (Some((form, sheet)), false) = (&mut self.sheet, changed.is_empty()) else {
+            return;
+        };
+        let held = sheet.held().expect("有块要换，就不是空的");
+        let mut was: Vec<Option<f32>> = (sheet.pieces().enumerate())
+            .map(|(block, piece)| Some(piece.top() + self.motion.drift_now(block)))
+            .collect();
+        let blocks = self.document.blocks();
+        let mut shaper = Shaper::new(text, &self.pictures, *form);
+        let gone = sheet.swap(changed, &mut |block| {
+            Piece::rendered(&mut shaper, &blocks[block])
+        });
+        let distance = sheet.hold(held);
+        self.motion.carry(distance);
+        for top in was.iter_mut().flatten() {
+            *top += distance;
+        }
+        // 排的还是那些字：按字节对上。
+        let fates = |block: usize, piece: &Piece| -> Vec<Fate> {
+            let places = piece.glyphs().map_or_else(Vec::new, |(_, places)| places);
+            (places.iter())
+                .map(|place| Fate::At((block << 32) + place.byte))
+                .collect()
+        };
+        let left = (changed.iter().zip(gone))
+            .filter(|(_, piece)| piece.is_laid())
+            .map(|(block, piece)| Left {
+                top: was[*block].take().expect("每块都记了"),
+                fates: fates(*block, &piece),
+                piece,
+            })
+            .collect();
+        let arrived = (changed.iter())
+            .map(|block| (*block, fates(*block, sheet.piece(*block))))
+            .collect();
+        self.motion.start(sheet, Moved { was, arrived, left });
+        self.motion.aim(Rect::default(), None, sheet.height());
     }
 
     /// 整篇放大、缩小到几倍：字和缩进一起变，照给的宽重新折行。
@@ -174,10 +246,10 @@ impl MarkdownView {
     }
 
     /// `mark` 那几个字在每一排上占的地方。
-    fn mark_rows(&self, sheet: &Sheet, mark: &Mark) -> Vec<Rect> {
+    fn mark_rows(&self, sheet: &Sheet, mark: &Mark, stage: &impl Stage) -> Vec<Rect> {
         sheet
             .unit_span(&self.document, mark.unit, mark.range.clone())
-            .map(|(from, to)| sheet.rows(from, to, from.block..to.block + 1, &Still))
+            .map(|(from, to)| sheet.rows(from, to, from.block..to.block + 1, stage))
             .unwrap_or_default()
     }
 
@@ -196,7 +268,7 @@ impl MarkdownView {
             .take_while(|(_, mark)| block_of(mark).is_some_and(|block| block < visible.end))
             .flat_map(|(offset, mark)| {
                 let color = (marks.tint)(palette, marks.current == Some(first + offset));
-                let rows = self.mark_rows(sheet, mark).into_iter();
+                let rows = self.mark_rows(sheet, mark, &self.motion).into_iter();
                 rows.map(move |rect| (rect, color))
             })
             .collect()
@@ -207,7 +279,7 @@ impl MarkdownView {
         let Some((from, to)) = self.selected().filter(|_| self.has_focus) else {
             return Vec::new();
         };
-        sheet.selection_rows(from, to, shown, &Still, &self.edges)
+        sheet.selection_rows(from, to, shown, &self.motion, &self.edges)
     }
 
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的位置。
@@ -234,6 +306,13 @@ impl<S: 'static> Widget<S> for MarkdownView {
         );
         change |= Change::layout_if(&self.zoom, &incoming.zoom);
         self.zoom = incoming.zoom;
+        if !self.pictures.same(&incoming.pictures) {
+            self.pictures = incoming.pictures;
+            self.sheet = None;
+            change |= Change::LAYOUT | Change::PAINT;
+        } else if self.pictures_seen != self.pictures.revision() {
+            change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE;
+        }
         if !Arc::ptr_eq(&self.document, &incoming.document) {
             self.document = incoming.document;
             self.place = incoming.place;
@@ -255,7 +334,9 @@ impl<S: 'static> Widget<S> for MarkdownView {
 
     fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
         let (_, sheet) = self.sheet.as_ref()?;
-        let first = *self.mark_rows(sheet, self.current_mark()?).first()?;
+        let first = *self
+            .mark_rows(sheet, self.current_mark()?, &Still)
+            .first()?;
         Some(first.translate(bounds.x, bounds.y))
     }
 
@@ -287,10 +368,15 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 (None, Some(place)) => sheet.stay_at(place),
                 (None, None) => {}
             }
+            self.pictures_seen = self.pictures.revision();
+            self.motion.aim(Rect::default(), None, sheet.height());
+            self.motion.land();
             self.sheet = Some((form, sheet));
+        } else if self.pictures_seen != self.pictures.revision() {
+            self.take_pictures(cx.text());
         }
         cx.unfold_in_sight();
-        let height = self.sheet.as_ref().map_or(0.0, |(_, sheet)| sheet.height());
+        let height = self.motion.height();
         cx.set_float(
             self.menu
                 .panel(Editing::ReadOnly, self.selected().is_some()),
@@ -317,10 +403,13 @@ impl<S: 'static> Widget<S> for MarkdownView {
         };
         let was_unseen = unseen(sheet);
         let blocks = self.document.blocks();
-        let mut shaper = Shaper::new(text, *form);
+        let mut shaper = Shaper::new(text, &self.pictures, *form);
         let moved = sheet.unfold(sight, goal, &mut |block| {
             Piece::rendered(&mut shaper, &blocks[block])
         });
+        if let Some(distance) = moved {
+            self.motion.follow(distance, sheet.height());
+        }
         if let Some(place) = sheet.place() {
             self.place.seen(place);
         }
@@ -345,8 +434,11 @@ impl<S: 'static> Widget<S> for MarkdownView {
             bounds,
             |visible| self.tinted(&cx_palette, visible),
             |shown| self.selection_rows(sheet, shown),
-            &Still,
+            &self.motion,
         );
+        let origin = (bounds.x, bounds.y);
+        self.motion
+            .paint_ghosts(painter, cx.text, &cx.theme.palette, origin);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -356,6 +448,11 @@ impl<S: 'static> Widget<S> for MarkdownView {
         }
         if self.menu.close_on(event, cx) {
             return Status::Handled;
+        }
+        if let (Some((_, sheet)), false) = (&self.sheet, self.dragging) {
+            if point(event, cx, sheet, &mut self.motion, &self.pictures) {
+                return Status::Handled;
+            }
         }
         match EditCommand::of(event) {
             Some(EditCommand::Copy) => self.copy(cx),
@@ -429,17 +526,15 @@ impl<S: 'static> Widget<S> for MarkdownView {
     fn animate(&mut self, seconds: f64) -> Animation {
         let running = self.edges.step(seconds);
         let places = self.edges.places();
-        let change = Change::paint_if(&self.painted, &places);
+        let mut animation = self.motion.step(seconds);
+        animation.change |= Change::paint_if(&self.painted, &places);
+        animation.running |= running;
         self.painted = places;
-        Animation {
-            change,
-            running,
-            ..Animation::IDLE
-        }
+        animation
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        PointerShape::Text
+        self.motion.pointer_shape()
     }
 
     fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {

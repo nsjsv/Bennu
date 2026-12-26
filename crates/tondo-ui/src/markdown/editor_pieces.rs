@@ -10,6 +10,7 @@ use super::document::{Block, Document, Splice};
 use super::draft::DraftState;
 use super::editor::MarkdownEditor;
 use super::editor_motion::{Fate, Left, Moved, MORPH_BUDGET};
+use super::pictures::Pictures;
 use super::segments::{find, Found, Segment};
 use super::sheet::{Form, Piece, Shaper, Sheet};
 use super::styles::{live_look, source_look, LiveMap, Reveal};
@@ -100,7 +101,7 @@ impl Laid {
         text: &mut TextSystem,
         from: &Script<'_>,
     ) -> Option<f32> {
-        let mut shaper = Shaper::new(text, self.form);
+        let mut shaper = Shaper::new(text, from.pictures, self.form);
         let entries = &mut self.entries;
         self.sheet.unfold(shown, Some(goal), &mut |block| {
             lay(&mut shaper, from, &mut entries[block])
@@ -115,7 +116,7 @@ impl Laid {
         text: &mut TextSystem,
         from: &Script<'_>,
     ) -> bool {
-        let mut shaper = Shaper::new(text, self.form);
+        let mut shaper = Shaper::new(text, from.pictures, self.form);
         let entries = &mut self.entries;
         self.sheet.unfold_around(block, reach, &mut |block| {
             lay(&mut shaper, from, &mut entries[block])
@@ -148,12 +149,28 @@ impl Laid {
 }
 
 impl<S: 'static> MarkdownEditor<S> {
+    /// 要的图到了几张：里面有它们的块重排，图淡入，下面的让开。
+    pub(super) fn take_pictures(&mut self, text: &mut TextSystem) {
+        let seen = std::mem::replace(&mut self.pictures_seen, self.pictures.revision());
+        self.motion.picture_arrivals(&self.pictures, seen);
+        if let Some(laid) = &mut self.laid {
+            for (index, entry) in laid.entries.iter_mut().enumerate() {
+                entry.stale |= laid.sheet.piece(index).outdated(&self.pictures, seen);
+            }
+        }
+        let held = self.laid.as_ref().and_then(|laid| laid.sheet.held());
+        self.relay(text, None, held);
+        self.aim();
+    }
+
     /// 对着现在的分段一块块看：没变的留着，变了的重排，有过渡就交给它（整篇头一回排的不动）。`synced` 是刚才原文里的
-    /// 字怎么挪的和文章换掉的块。返回重排了没有。
+    /// 字怎么挪的和文章换掉的块。`held` 是要在窗口里停住不动的那一块（[`Sheet::held`]），没有的话谁变高了都往下推。返回
+    /// 重排了没有。
     pub(super) fn relay(
         &mut self,
         text: &mut TextSystem,
         synced: Option<(&Shift, &Splice)>,
+        held: Option<(usize, f32)>,
     ) -> bool {
         let Some(laid) = &mut self.laid else {
             return false;
@@ -163,6 +180,7 @@ impl<S: 'static> MarkdownEditor<S> {
         let reveal_at = self.reveal_at;
         let from = Script {
             state: &state,
+            pictures: &self.pictures,
             reveal_at,
         };
         let want = |index: usize| match &self.segments[index] {
@@ -265,7 +283,7 @@ impl<S: 'static> MarkdownEditor<S> {
             (false, false) => AT_ONCE,
         };
         arrived.retain(|index| index.abs_diff(near_caret) <= at_once);
-        let mut shaper = Shaper::new(text, laid.form);
+        let mut shaper = Shaper::new(text, &self.pictures, laid.form);
         for index in &arrived {
             pieces[index - head] = lay(&mut shaper, &from, &mut entries[index - head]);
         }
@@ -278,6 +296,14 @@ impl<S: 'static> MarkdownEditor<S> {
         laid.sheet.put(head, pieces);
         if first_time {
             return true;
+        }
+        let distance = held.map_or(0.0, |held| laid.sheet.hold(held));
+        self.motion.carry(distance);
+        for was in was.iter_mut().flatten() {
+            *was += distance;
+        }
+        for (_, _, top) in &mut left {
+            *top += distance;
         }
         // 一个个滑的字只要离光标最近的一屏左右：粘贴、删掉一大篇时远处的直接到位（反正看不见），不为几百万个字算。
         let near = self.motion.caret_top();
@@ -359,6 +385,7 @@ fn preedit_in(state: &DraftState, range: &Range<usize>) -> Option<(usize, usize)
 /// 照什么排：文章，和按原文哪个位置露出符号。
 pub(super) struct Script<'a> {
     pub(super) state: &'a DraftState,
+    pub(super) pictures: &'a Pictures,
     pub(super) reveal_at: usize,
 }
 

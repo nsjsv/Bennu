@@ -3,10 +3,11 @@
 
 use std::ops::Range;
 
-use tondo::{Color, GlyphLook, Painter, Rect};
+use tondo::{Color, GlyphLook, Glyphs, Painter, Rect, TextSystem};
 
+use super::super::insets::Inset;
 use super::{Body, Deco, Run, Sheet, Spot, CHECK_SIZE, CODE_PADDING, QUOTE_BAR};
-use crate::theme::Corner;
+use crate::theme::{Corner, Palette, Tone};
 use crate::widget::PaintCx;
 use crate::widgets::layout::RULE_ALPHA;
 use crate::widgets::selection_edges::SelectionEdges;
@@ -24,6 +25,10 @@ pub(crate) trait Stage {
     fn moving(&self, piece: usize) -> Range<usize>;
     /// 第 `piece` 块里字节 `byte` 开头的字这一帧离排好的地方多远、多浓。
     fn glyph(&self, piece: usize, byte: usize) -> GlyphLook;
+    /// `link` 那张图多浓：刚到的淡入。
+    fn picture(&self, link: &str) -> f32;
+    /// 指针停在哪张图上。
+    fn pointed(&self) -> Option<Spot>;
 }
 
 /// 都不动。
@@ -50,6 +55,63 @@ impl Stage for Still {
         GlyphLook {
             offset: (0, 0),
             alpha: 1.0,
+        }
+    }
+
+    fn picture(&self, _link: &str) -> f32 {
+        1.0
+    }
+
+    fn pointed(&self) -> Option<Spot> {
+        None
+    }
+}
+
+/// 几个字、几张图照排好的样子另存的一份：段落换掉、拖走以后还能照原样画。
+#[derive(Clone)]
+pub(crate) struct Keepsake {
+    pub(super) glyphs: Glyphs,
+    /// 每一截字的颜色。
+    pub(super) tones: Vec<Tone>,
+    pub(super) insets: Vec<Inset>,
+}
+
+impl Keepsake {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.glyphs.is_empty() && self.insets.is_empty()
+    }
+
+    /// 每个字、每张图占的地方（相对原来段落的左上角）。
+    pub(crate) fn areas(&self) -> impl Iterator<Item = Rect> + '_ {
+        let glyphs = self.glyphs.places().map(|place| {
+            Rect::from_edges(
+                place.x.floor() as i32,
+                place.top.floor() as i32,
+                (place.x + place.width).ceil() as i32,
+                (place.top + place.height).ceil() as i32,
+            )
+        });
+        glyphs.chain(self.insets.iter().map(Inset::rect))
+    }
+
+    /// 原来段落的左上角放在 `at`，按 `alpha` 淡。
+    pub(crate) fn paint(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        palette: &Palette,
+        at: (i32, i32),
+        alpha: f32,
+    ) {
+        let colors: Vec<Color> = (self.tones.iter())
+            .map(|tone| {
+                let color = palette.tone(*tone);
+                color.with_alpha(color.a * alpha)
+            })
+            .collect();
+        self.glyphs.draw(painter, text, at, &colors);
+        for inset in &self.insets {
+            inset.paint(painter, text, palette, at, alpha, false);
         }
     }
 }
@@ -136,6 +198,8 @@ impl Sheet {
                 cx.theme.palette.selection,
             );
         }
+        let pointed = stage.pointed();
+        let pointed_at = |block: usize, at: usize| pointed == Some(Spot { block, at });
         for index in visible {
             let alpha = stage.deco(index);
             let Some(body) = self.pieces[index].body() else {
@@ -144,11 +208,31 @@ impl Sheet {
             match body {
                 Body::Run(run) => {
                     let moving = stage.moving(index);
-                    run.paint_text(painter, cx, at(index), alpha, moving, |byte| {
+                    run.paint_text(painter, cx, at(index), alpha, moving.clone(), |byte| {
                         stage.glyph(index, byte)
-                    })
+                    });
+                    let origin = run.origin(at(index));
+                    for inset in &run.insets {
+                        let look = match moving.contains(&inset.at) {
+                            true => stage.glyph(index, inset.at),
+                            false => Still.glyph(index, inset.at),
+                        };
+                        let place = (origin.0 + look.offset.0, origin.1 + look.offset.1);
+                        let alpha = look.alpha * stage.picture(&inset.link);
+                        let lit = pointed_at(index, inset.at);
+                        inset.paint(painter, cx.text, &cx.theme.palette, place, alpha, lit);
+                    }
                 }
-                Body::Table(grid) => grid.paint_text(painter, cx, at(index), alpha),
+                Body::Table(grid) => {
+                    grid.paint_text(painter, cx, at(index), alpha);
+                    for (start, origin, inset) in grid.placed_insets() {
+                        let (x, top) = at(index);
+                        let place = (x + origin.0, top + origin.1);
+                        let alpha = alpha * stage.picture(&inset.link);
+                        let lit = pointed_at(index, start + inset.at);
+                        inset.paint(painter, cx.text, &cx.theme.palette, place, alpha, lit);
+                    }
+                }
                 Body::Rule => {}
             }
         }

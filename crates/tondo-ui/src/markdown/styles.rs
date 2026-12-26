@@ -4,9 +4,9 @@
 
 use std::ops::Range;
 
-use tondo::FontWeight;
+use tondo::{FontWeight, Level};
 
-use super::document::{Block, CodeLine, Inline, InlineStyle, TextKind};
+use super::document::{Block, CodeLine, Inline, InlineStyle, TextKind, PICTURE};
 use super::editor_rules::list_marker;
 use crate::highlight::TokenKind;
 use crate::theme::{TextSize, Tone};
@@ -33,9 +33,15 @@ fn inline_style(style: InlineStyle, weight: Option<FontWeight>) -> SpanStyle {
             false => weight,
         },
         italic: style.italic,
-        monospace: style.code,
+        monospace: style.code || style.key,
         strike: style.strike,
-        background: style.code.then_some(Tone::High),
+        level: match (style.above, style.below) {
+            (_, true) => Level::Below,
+            (true, false) => Level::Above,
+            (false, false) => Level::Baseline,
+        },
+        background: (style.code || style.key).then_some(Tone::High),
+        outlined: style.key,
     }
 }
 
@@ -167,6 +173,8 @@ pub(super) fn source_look(
 pub(super) struct LiveLook {
     pub(super) text: String,
     pub(super) styles: Vec<SpanStyle>,
+    /// 图片：显示出来的第几个字节、是 [`Inline::pictures`] 里的哪张。
+    pub(super) pictures: Vec<(usize, usize)>,
     /// 列表的符号藏着：照样画成圆点、序号、待办框。
     pub(super) marker_hidden: bool,
     pub(super) map: LiveMap,
@@ -270,40 +278,48 @@ pub(super) fn live_look(
         ..SpanStyle::default()
     };
     // 按原文从头到尾：渲染出来的字照它的格式，符号露着的淡、藏着的跳过。
-    let (mut text, mut out, mut map) = (String::new(), Vec::new(), LiveMap::default());
-    let mut put = |range: Range<usize>, style: SpanStyle| {
-        let mut at = range.start;
-        while at < range.end {
-            let keep = !hidden[at];
-            let end = (at..range.end)
-                .find(|byte| hidden[*byte] == keep)
-                .unwrap_or(range.end);
-            if keep {
-                map.keep(text.len(), at, end - at);
-                text.push_str(&source[at..end]);
-                out.push(SpanStyle {
-                    end: text.len(),
-                    ..style
-                });
-            }
-            at = end;
-        }
-    };
+    let mut out = Unveiled::new(source, &hidden);
+    let mut wholes = inline.sources.iter().filter(|span| inline.is_whole(span));
+    let mut whole = wholes.next();
+    let mut pictures = Vec::new();
     let mut at = 0;
-    for (range, style) in &marks {
+    let end = (source.len()..source.len(), markup);
+    for (range, style) in marks.iter().chain([&end]) {
+        while let Some(span) = whole.filter(|span| span.source.start <= range.start) {
+            out.put(at..span.source.start, markup);
+            at = span.source.end;
+            whole = wholes.next();
+            let picture = (inline.pictures.iter()).position(|one| one.at == span.shown.start);
+            match picture {
+                // 图在前、露出来的原文在后：光标进来时图还在。
+                Some(picture) => {
+                    pictures.push((out.text.len(), picture));
+                    out.stand_in(PICTURE, span.source.start);
+                    out.put(span.source.clone(), markup);
+                    out.map.keep(out.text.len(), span.source.end, 0);
+                }
+                // 换行的标签：后面紧跟着原文的换行时只换一次。
+                None => {
+                    out.put(span.source.clone(), markup);
+                    if !source[span.source.end..].starts_with('\n') {
+                        out.stand_in('\n', span.source.start);
+                        out.map.keep(out.text.len(), span.source.end, 0);
+                    }
+                }
+            }
+        }
         let (start, end) = (range.start.max(at), range.end.min(source.len()));
-        if start >= end {
-            continue;
-        }
-        if start > at {
-            put(at..start, markup);
-        }
-        put(start..end, *style);
-        at = end;
+        out.put(at..start, markup);
+        out.put(start..end, *style);
+        at = at.max(end);
     }
-    if source.len() > at {
-        put(at..source.len(), markup);
-    }
+    let Unveiled {
+        mut text,
+        styles: mut out,
+        map,
+        ..
+    } = out;
+    beside_pictures(inline, &map, &mut text);
     let marker_hidden = matches!(kind, TextKind::ListItem { .. })
         && list_marker(&source[..super::collect::line_end(source, 0)])
             .is_none_or(|marker| marker.is_empty() || hidden[marker.start]);
@@ -317,8 +333,76 @@ pub(super) fn live_look(
     LiveLook {
         text,
         styles: out,
+        pictures,
         marker_hidden,
         map,
+    }
+}
+
+/// 正在照原文一截截往外拼的字：藏着的跳过，显示的字和原文怎么对上记在 `map` 里。
+struct Unveiled<'a> {
+    source: &'a str,
+    hidden: &'a [bool],
+    text: String,
+    styles: Vec<SpanStyle>,
+    map: LiveMap,
+}
+
+impl<'a> Unveiled<'a> {
+    fn new(source: &'a str, hidden: &'a [bool]) -> Self {
+        Self {
+            source,
+            hidden,
+            text: String::new(),
+            styles: Vec::new(),
+            map: LiveMap::default(),
+        }
+    }
+
+    /// 原文的 `range` 里露着的按 `style` 接上；空的、倒着的（前一截已经盖过它）什么也没有。
+    fn put(&mut self, range: Range<usize>, style: SpanStyle) {
+        let mut at = range.start;
+        while at < range.end {
+            let keep = !self.hidden[at];
+            let end = (at..range.end)
+                .find(|byte| self.hidden[*byte] == keep)
+                .unwrap_or(range.end);
+            if keep {
+                self.map.keep(self.text.len(), at, end - at);
+                self.text.push_str(&self.source[at..end]);
+                self.styles.push(SpanStyle {
+                    end: self.text.len(),
+                    ..style
+                });
+            }
+            at = end;
+        }
+    }
+
+    /// 接一个原文里没有的字，光标在它前面算在原文的 `at`。
+    fn stand_in(&mut self, char: char, at: usize) {
+        self.map.keep(self.text.len(), at, 0);
+        self.text.push(char);
+        self.styles.push(SpanStyle {
+            end: self.text.len(),
+            ..SpanStyle::default()
+        });
+    }
+}
+
+/// 挨着图的软换行显示成空格：一行一个写的徽章和渲染出来的一样排成一排，不一个个往下摞。
+fn beside_pictures(inline: &Inline, map: &LiveMap, text: &mut String) {
+    if inline.pictures.is_empty() {
+        return;
+    }
+    for span in &inline.sources {
+        let shown = &inline.text[span.shown.clone()];
+        let beside = inline.text[..span.shown.start].ends_with(PICTURE)
+            || inline.text[span.shown.end..].starts_with(PICTURE);
+        let at = map.shown(span.source.start);
+        if shown == " " && beside && text[at..].starts_with('\n') {
+            text.replace_range(at..at + 1, " ");
+        }
     }
 }
 
@@ -372,8 +456,11 @@ fn hidden_bytes(
                 },
             };
         }
-        // 整行藏掉的连前面那个换行一起藏，不空出一行。
-        let whole = line_end > line_start && (line_start..line_end).all(|byte| hidden[byte]);
+        // 整行藏掉的连前面那个换行一起藏，不空出一行；一行一张图的不算，图还在。
+        let line = line_start..line_end;
+        let pictured = (inline.sources.iter())
+            .any(|span| line.contains(&span.source.start) && inline.is_whole(span));
+        let whole = !line.is_empty() && !pictured && line.clone().all(|byte| hidden[byte]);
         if whole && line_start > 0 {
             hidden[line_start - 1] = true;
         }
@@ -389,7 +476,8 @@ fn carry(inline: &Inline, shown: &[SpanStyle], marks: &mut Vec<(Range<usize>, Sp
         return;
     };
     for span in &inline.sources {
-        if span.source.is_empty() {
+        // 整个是一个格式的（图、换行的标签）原文里没有哪一截是它的字。
+        if span.source.is_empty() || inline.is_whole(span) {
             continue;
         }
         let first = shown.partition_point(|style| style.end <= span.shown.start);

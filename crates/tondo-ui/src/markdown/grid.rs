@@ -6,7 +6,8 @@ use std::ops::Range;
 
 use tondo::{Color, FontWeight, Painter, Paragraph, Rect};
 
-use super::document::{table_columns, Unit};
+use super::document::{table_columns, InlinePicture, Unit};
+use super::insets::{make_room, settle, Inset};
 use super::sheet::{shape, Shaper};
 use super::styles::inline_styles;
 use crate::theme::{Corner, TextSize, Tone};
@@ -36,6 +37,11 @@ struct Cell {
     at: (f32, f32),
     paragraph: Paragraph,
     spans: Vec<SpanStyle>,
+    insets: Vec<Inset>,
+}
+
+fn placed(pictures: &[InlinePicture]) -> impl Iterator<Item = (usize, &InlinePicture)> {
+    pictures.iter().map(|picture| (picture.at, picture))
 }
 
 impl Grid {
@@ -51,7 +57,13 @@ impl Grid {
             shaper.px(CELL_PADDING.1).round(),
         );
         let columns = table_columns(header, rows);
-        let styled: Vec<(&str, Vec<SpanStyle>, Option<FontWeight>)> = std::iter::once(header)
+        type Styled<'a> = (
+            &'a str,
+            &'a [InlinePicture],
+            Vec<SpanStyle>,
+            Option<FontWeight>,
+        );
+        let styled: Vec<Styled<'_>> = std::iter::once(header)
             .chain(rows.iter().map(Vec::as_slice))
             .enumerate()
             .flat_map(|(row, cells)| {
@@ -59,17 +71,20 @@ impl Grid {
                 (0..columns).map(move |column| match cells.get(column) {
                     Some(unit) => (
                         unit.inline.text.as_str(),
+                        unit.inline.pictures.as_slice(),
                         inline_styles(&unit.inline, weight),
                         weight,
                     ),
-                    None => ("", Vec::new(), weight),
+                    None => ("", &[][..], Vec::new(), weight),
                 })
             })
             .collect();
         let natural: Vec<f32> = styled
             .iter()
-            .map(|(text, spans, weight)| {
-                shape(shaper, text, spans, TextSize::Body, *weight, f32::INFINITY)
+            .map(|(text, pictures, spans, weight)| {
+                let (mut spans, wide) = (spans.clone(), f32::INFINITY);
+                make_room(shaper, &mut spans, placed(pictures), wide);
+                shape(shaper, text, &spans, TextSize::Body, *weight, wide)
                     .width()
                     .ceil()
             })
@@ -107,10 +122,14 @@ impl Grid {
         let mut top = 0.0;
         for row_cells in styled.chunks(columns) {
             let mut laid = Vec::with_capacity(columns);
-            for (column, (cell_text, spans, weight)) in row_cells.iter().enumerate() {
+            for (column, (cell_text, pictures, spans, weight)) in row_cells.iter().enumerate() {
                 let inner = widths[column] - 2.0 * pad_x;
-                let mut paragraph = shape(shaper, cell_text, spans, TextSize::Body, *weight, inner);
+                let mut spans = spans.clone();
+                let mut insets = make_room(shaper, &mut spans, placed(pictures), inner);
+                let mut paragraph =
+                    shape(shaper, cell_text, &spans, TextSize::Body, *weight, inner);
                 paragraph.hug(shaper.text);
+                settle(&mut insets, &paragraph);
                 let align = alignments.get(column).copied().unwrap_or_default();
                 let x = edges[column] + pad_x + align.offset(inner, paragraph.width()).round();
                 starts.push(start);
@@ -119,7 +138,8 @@ impl Grid {
                 laid.push(Cell {
                     at: (x, top + pad_y),
                     paragraph,
-                    spans: spans.clone(),
+                    spans,
+                    insets,
                 });
             }
             let height = laid.iter().fold(0.0_f32, |tallest, cell| {
@@ -137,6 +157,18 @@ impl Grid {
             edges,
             starts,
         }
+    }
+
+    pub(super) fn insets(&self) -> Vec<&Inset> {
+        self.cells.iter().flat_map(|cell| &cell.insets).collect()
+    }
+
+    /// 每张图：它那一格在各格连起来的字里从第几个字节开始、那一格的字的左上角（相对块的左上角）。
+    pub(super) fn placed_insets(&self) -> impl Iterator<Item = (usize, (i32, i32), &Inset)> {
+        (self.cells.iter().zip(&self.starts)).flat_map(|(cell, start)| {
+            let origin = (cell.at.0.round() as i32, cell.at.1.round() as i32);
+            (cell.insets.iter()).map(move |inset| (*start, origin, inset))
+        })
     }
 
     /// 各格连起来的字有多少字节。

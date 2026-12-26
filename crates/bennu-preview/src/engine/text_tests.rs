@@ -38,7 +38,9 @@ async fn drive(engine: &mut PreviewEngine, task: Task<PreviewMessage>) {
         let Some(mut stream) = task.into_stream() else {
             continue;
         };
-        while let Some(action) = stream.next().await {
+        // 给文章供图的那一条跟着文章一直在：一秒没动静就算都做完了。
+        let quiet = std::time::Duration::from_secs(1);
+        while let Ok(Some(action)) = tokio::time::timeout(quiet, stream.next()).await {
             if let tondo_ui::task::Action::Output(message) = action {
                 if let Ok(next) = engine.handle(message) {
                     pending.push(next);

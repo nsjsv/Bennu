@@ -12,6 +12,7 @@ use super::search_scan::{
     CountProgress, SearchCheckpoint, SearchDirection, SearchMatcher, TextMatch,
 };
 use super::ClipboardTarget;
+use crate::article_pictures::PictureLoaded;
 
 /// 后台读取的回复；内容只有引擎和文档看得懂。
 #[derive(Debug, Clone)]
@@ -55,6 +56,8 @@ pub(crate) enum TextReadReplyKind {
         outcome: Result<u64, String>,
     },
     Reopened(Result<Arc<TextOpened>, String>),
+    /// 文章里的一张图。
+    Picture(PictureLoaded),
 }
 
 /// 文档要的后台读取。

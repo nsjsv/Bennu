@@ -660,6 +660,7 @@ dependencies = [
  "memchr",
  "notify",
  "regex",
+ "reqwest",
  "roxmltree",
  "rustix 1.1.7",
  "sandboxed-decoding",

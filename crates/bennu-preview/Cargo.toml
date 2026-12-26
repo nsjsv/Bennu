@@ -68,6 +68,8 @@ notify.workspace = true
 rustix.workspace = true
 # 文本预览搜索：字面量（不分大小写时按 Unicode 折叠）匹配，工作区里本来就有。
 regex = "1.12.3"
+# 文章里网上的图，点了才下载；特性和 local-send 用的一样，二进制不增加。
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
 # tracing=图片预览视口交互的调试日志（迁移自 app-ui，target 名不变）。
 tracing.workspace = true
 

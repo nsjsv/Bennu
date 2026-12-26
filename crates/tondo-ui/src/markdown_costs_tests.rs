@@ -1,16 +1,18 @@
 //! 长 Markdown 花多少：第一帧、滚动、跳到末尾各要多久，常驻内存涨多少。只在优化构建里手动跑：
 //! `cargo test --profile fast -p tondo-ui long_page_costs -- --ignored --nocapture`。
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, PointerButton,
-    ScrollDelta, Size, WindowRequests, MAIN_WINDOW,
+    Application, Axis, Canvas, Damage, FrameContext, Image, InputEvent, Key, KeyInput,
+    PointerButton, ScrollDelta, Size, WindowRequests, MAIN_WINDOW,
 };
 
 use super::Runtime;
-use crate::markdown::{markdown_editor, Document, Draft};
+use crate::markdown::{markdown_editor, Document, Draft, PictureAnswer, PictureWanted, Pictures};
 use crate::{container, markdown, scroll, App, Element, Tone, WindowId};
 
 const WIDTH: u32 = 900;
@@ -27,16 +29,22 @@ with **bold words**, `inline_code()` and nothing else of interest to anyone read
 | Name | Size | Kind |\n| :- | -: | :-: |\n| a.txt | 1 KB | text |\n| 照片.jpg | 2 MB | image |\n\n\
 > 引用的一段话，也有一点长。\n\n";
 
+/// 每一节后面跟的图多大：占满这一栏，八分之五屏高。
+const PICTURE: (u32, u32) = (850, 750);
+
 struct Reading {
     document: Arc<Document>,
     draft: Option<Draft>,
+    pictures: Pictures,
 }
 
 impl App for Reading {
     fn view(&self, _window: WindowId) -> Element<Self> {
         let page: Element<Self> = match &self.draft {
-            Some(draft) => markdown_editor(draft).into(),
-            None => markdown(Arc::clone(&self.document)).into(),
+            Some(draft) => markdown_editor(draft).pictures(&self.pictures).into(),
+            None => markdown(Arc::clone(&self.document))
+                .pictures(&self.pictures)
+                .into(),
         };
         container(scroll(container(page).padding(16)))
             .background(Tone::Card)
@@ -48,9 +56,24 @@ struct Bench {
     runtime: Runtime<Reading>,
     canvas: Canvas,
     now: Instant,
+    wanted: Rc<RefCell<Vec<PictureWanted>>>,
 }
 
 impl Bench {
+    /// 刚要的图都解好了：下一帧就用上。
+    fn supply(&mut self) {
+        for wanted in self.wanted.take() {
+            let (width, height) = PICTURE;
+            let pixels = [90, 140, 200, 255].repeat((width * height) as usize);
+            let answer = PictureAnswer::Here {
+                image: Image::from_rgba(width, height, pixels).unwrap(),
+                natural: (width as f32, height as f32),
+            };
+            self.runtime.common.app.pictures.put(&wanted, answer);
+            self.runtime.common.view_stale = true;
+        }
+    }
+
     fn send(&mut self, event: InputEvent) -> Duration {
         self.runtime.test_clock = Some(self.now);
         let started = Instant::now();
@@ -75,6 +98,7 @@ impl Bench {
     fn settle(&mut self) -> Vec<Duration> {
         let mut frames = Vec::new();
         while self.runtime.wants_frame(MAIN_WINDOW) && frames.len() < 600 {
+            self.supply();
             let frame = FrameContext {
                 now: self.now,
                 previous_frame: Duration::ZERO,
@@ -111,19 +135,34 @@ fn resident_mib() -> usize {
 #[test]
 #[ignore = "量的时候手动跑"]
 fn long_page_costs() {
-    for (kib, editing) in [(200, false), (2048, false), (200, true), (2048, true)] {
-        let source = SECTION.repeat((kib << 10) / SECTION.len());
+    let plain = |_: usize| SECTION.to_owned();
+    let illustrated = |index: usize| format!("{SECTION}![]({index}.png)\n\n");
+    type Section = dyn Fn(usize) -> String;
+    let cases: [(usize, bool, &str, &Section); 6] = [
+        (200, false, "没有图", &plain),
+        (2048, false, "没有图", &plain),
+        (2048, false, "每节一张图", &illustrated),
+        (200, true, "没有图", &plain),
+        (2048, true, "没有图", &plain),
+        (2048, true, "每节一张图", &illustrated),
+    ];
+    for (kib, editing, what, section) in cases {
+        let sections = (kib << 10) / SECTION.len();
+        let source: String = (0..sections).map(section).collect();
         let started = Instant::now();
         let document = Arc::new(Document::parse(&source));
         println!(
-            "== {kib} KB，{}，{} 块，解析 {:.0} ms，常驻 {} MB",
+            "== {kib} KB，{}，{what}，{} 块，解析 {:.0} ms，常驻 {} MB",
             if editing { "编辑器" } else { "只读" },
             document.blocks().len(),
             started.elapsed().as_secs_f64() * 1000.0,
             resident_mib(),
         );
+        let wanted: Rc<RefCell<Vec<PictureWanted>>> = Rc::default();
+        let asked = Rc::clone(&wanted);
         let mut runtime = Runtime::new(Reading {
             document,
+            pictures: Pictures::new(move |want| asked.borrow_mut().push(want)),
             draft: editing.then(|| Draft::new(&source)),
         });
         runtime.windows();
@@ -139,6 +178,7 @@ fn long_page_costs() {
             runtime,
             canvas: Canvas::new(WIDTH, HEIGHT),
             now: Instant::now(),
+            wanted,
         };
         report("第一次显示", bench.settle());
         let middle = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);

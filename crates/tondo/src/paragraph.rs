@@ -13,9 +13,14 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::text::{
     draw_runs, line_height, record_glyph, shaping_for, visible_controls, FontStyle, FontWeight,
-    LineBox, TextSystem, TAB_WIDTH,
+    Level, LineBox, TextSystem, TAB_WIDTH,
 };
 use crate::{Color, Painter, Rect};
+
+/// 上下标是这一段字号的几倍，抬高、放低字号的几成。
+const SCRIPT_SIZE: f32 = 0.75;
+const RAISED: f32 = 0.35;
+const LOWERED: f32 = 0.15;
 
 /// 排好、折好行的一段字。宽度变了要重新排（[`TextSystem::paragraph`]）。
 pub struct Paragraph {
@@ -26,6 +31,9 @@ pub struct Paragraph {
     width: f32,
     height: f32,
     line_height: f32,
+    /// 每一截站多高；都在基线上时空着，画的时候不用一个个问。
+    levels: Vec<Level>,
+    size: f32,
 }
 
 /// 段落里几个字排好的样子（字形、在段落里的位置）另存的一份：段落换掉以后还能照原样画（删掉的字往下掉着淡出）。
@@ -69,8 +77,17 @@ impl Paragraph {
 
     /// 每行在 `width` 宽里居中（空着的提示、出错的说明用）。不重新折行：`width` 不能比排的时候窄。
     pub fn center_lines(&mut self, system: &mut TextSystem, width: f32) {
+        self.align_lines(system, cosmic_text::Align::Center, width);
+    }
+
+    /// 每行靠 `width` 宽的右边。同 [`Self::center_lines`]，不重新折行。
+    pub fn right_lines(&mut self, system: &mut TextSystem, width: f32) {
+        self.align_lines(system, cosmic_text::Align::Right, width);
+    }
+
+    fn align_lines(&mut self, system: &mut TextSystem, align: cosmic_text::Align, width: f32) {
         for line in &mut self.buffer.lines {
-            line.set_align(Some(cosmic_text::Align::Center));
+            line.set_align(Some(align));
         }
         self.resize(system, width.max(self.width));
     }
@@ -115,7 +132,7 @@ impl TextSystem {
             .enumerate()
             .map(|(index, (part, style))| {
                 end += part.len();
-                (end, TextSystem::attrs(*style).metadata(index))
+                (end, attrs_at(*style, size).metadata(index))
             })
             .collect();
         let mut buffer = self.shape(&text, &starts, &pieces, metrics, width);
@@ -123,7 +140,7 @@ impl TextSystem {
         // 字形、画的时候斜过来，和常见桌面的做法一样。
         let missing = missing_in_italic(&buffer, &starts, spans);
         if !missing.is_empty() {
-            pieces = slanted_upright(&pieces, &missing, spans);
+            pieces = slanted_upright(&pieces, &missing, spans, size);
             buffer = self.shape(&text, &starts, &pieces, metrics, width);
         }
         let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
@@ -131,6 +148,7 @@ impl TextSystem {
             widest = widest.max(run.line_w);
             bottom = bottom.max(run.line_top + run.line_height);
         }
+        let on_baseline = (spans.iter()).all(|(_, style)| style.level == Level::Baseline);
         Paragraph {
             buffer,
             text,
@@ -138,6 +156,11 @@ impl TextSystem {
             width: widest,
             height: bottom.max(metrics.line_height),
             line_height: metrics.line_height,
+            levels: match on_baseline {
+                true => Vec::new(),
+                false => spans.iter().map(|(_, style)| style.level).collect(),
+            },
+            size,
         }
     }
 
@@ -278,6 +301,20 @@ impl TextSystem {
     }
 }
 
+/// 字号 `size` 的一段里一截的字体。空出来的地方是一个看不见的字，按 1 像素的字号排、字距撑到那么宽。
+fn attrs_at(style: FontStyle, size: f32) -> Attrs<'static> {
+    let attrs = TextSystem::attrs(style);
+    match style.level {
+        Level::Baseline => attrs,
+        Level::Above | Level::Below => {
+            attrs.metrics(Metrics::new(size * SCRIPT_SIZE, line_height(size)))
+        }
+        Level::Room(width, height) => attrs
+            .metrics(Metrics::new(1.0, line_height(size).max(height as f32)))
+            .letter_spacing(width as f32),
+    }
+}
+
 /// 一个字大概几个字号宽：汉字、表情一个，字母半个，叠在别的字上的不占。
 fn roughly_wide(c: char) -> f32 {
     c.width().unwrap_or(0) as f32 / 2.0
@@ -353,15 +390,19 @@ fn slanted_upright(
     pieces: &[Piece],
     missing: &[Range<usize>],
     spans: &[(&str, FontStyle)],
+    size: f32,
 ) -> Vec<Piece> {
     let mut cut = Vec::with_capacity(pieces.len() + 2 * missing.len());
     let mut start = 0;
     for (end, attrs) in pieces {
         let style = spans[attrs.metadata].1;
-        let upright = TextSystem::attrs(FontStyle {
-            italic: false,
-            ..style
-        })
+        let upright = attrs_at(
+            FontStyle {
+                italic: false,
+                ..style
+            },
+            size,
+        )
         .metadata(attrs.metadata)
         .cache_key_flags(CacheKeyFlags::FAKE_ITALIC);
         let mut at = start;
@@ -430,7 +471,24 @@ impl Paragraph {
         origin: (i32, i32),
         colors: &[Color],
     ) {
-        draw_runs(&self.buffer, painter, text, origin, colors, f32::INFINITY);
+        match self.levels.is_empty() {
+            true => {
+                draw_runs(&self.buffer, painter, text, origin, colors, f32::INFINITY);
+            }
+            false => self.draw_with(painter, text, origin, colors, 0..0, |_| {
+                unreachable!("没有在动的字")
+            }),
+        }
+    }
+
+    /// 字形画在哪一行、哪条基线上；空出来的地方没有字可画，是 `None`。
+    fn standing(&self, glyph: &LayoutGlyph, line: LineBox) -> Option<LineBox> {
+        match self.levels.get(glyph.metadata) {
+            None | Some(Level::Baseline) => Some(line),
+            Some(Level::Above) => Some(line.lowered(-self.size * RAISED)),
+            Some(Level::Below) => Some(line.lowered(self.size * LOWERED)),
+            Some(Level::Room(..)) => None,
+        }
     }
 
     /// 和 [`Self::draw_spans`] 一样画，`moving` 里那几个字节开头的字按 `look` 挪一挪、淡一淡（打字时新字淡入、
@@ -456,6 +514,9 @@ impl Paragraph {
                 continue;
             }
             for glyph in run.glyphs {
+                let Some(line) = self.standing(glyph, line) else {
+                    continue;
+                };
                 let byte = start + glyph.start;
                 let GlyphLook { offset, alpha } = match moving.contains(&byte) {
                     true => look(byte),
@@ -485,7 +546,9 @@ impl Paragraph {
         let glyphs = self
             .placed()
             .filter(|(byte, ..)| keep(*byte))
-            .map(|(byte, glyph, line)| (byte, glyph.clone(), line))
+            .filter_map(|(byte, glyph, line)| {
+                Some((byte, glyph.clone(), self.standing(glyph, line)?))
+            })
             .collect();
         Glyphs { glyphs }
     }
@@ -546,13 +609,16 @@ impl Paragraph {
         while let Some(run) = runs.next() {
             let start = self.starts[run.line_i];
             let within = range.start.max(start) - start..range.end.max(start) - start;
-            // 挨着的字并成一截。
+            // 挨着的字并成一截；里面有空出来的地方时和这一行一样高，不然只有字那么高。
             let mut stretches: Vec<(f32, f32)> = Vec::new();
+            let mut whole_row = false;
             for cluster in letters(&run) {
                 let covered = within.start.max(cluster[0].start)..within.end.min(cluster[0].end);
                 if covered.is_empty() {
                     continue;
                 }
+                let level = self.levels.get(cluster[0].metadata);
+                whole_row |= matches!(level, Some(Level::Room(..)));
                 let edges =
                     [covered.start, covered.end].map(|index| edge(run.text, cluster, index));
                 let (left, right) = (edges[0].min(edges[1]), edges[0].max(edges[1]));
@@ -588,13 +654,12 @@ impl Paragraph {
                 if left == right {
                     right += (self.line_height / 3.0).round() as i32;
                 }
-                let top = run.line_top.round() as i32;
-                spans.push(Rect::from_edges(
-                    left,
-                    top,
-                    right,
-                    top + self.line_height as i32,
-                ));
+                let (top, height) = match whole_row {
+                    true => (run.line_top, run.line_height),
+                    false => (self.letters_top(&run), self.line_height),
+                };
+                let top = top.round() as i32;
+                spans.push(Rect::from_edges(left, top, right, top + height as i32));
             }
         }
         spans
@@ -610,26 +675,39 @@ impl Paragraph {
 
     /// 光标放在 `byte` 前面时那一道竖线在哪。折行处的位置算在下一行的开头。
     pub fn caret(&self, byte: usize) -> Caret {
-        let cursor = self.cursor(byte);
-        let runs: Vec<LayoutRun<'_>> = self
-            .buffer
-            .layout_runs()
-            .filter(|run| run.line_i == cursor.line)
-            .collect();
-        for (index, run) in runs.iter().enumerate() {
-            if cursor.index < row_end(run) || index + 1 == runs.len() {
-                return Caret {
-                    x: caret_x(run, cursor.index),
-                    top: run.line_top,
-                    height: self.line_height,
-                };
-            }
-        }
+        let (x, top) = self.row(byte).map_or((0.0, 0.0), |(run, index)| {
+            (caret_x(&run, index), self.letters_top(&run))
+        });
         Caret {
-            x: 0.0,
-            top: 0.0,
+            x,
+            top,
             height: self.line_height,
         }
+    }
+
+    /// `byte` 所在的那一排从多高到多高：空出地方的那一排比光标高。
+    pub fn row_at(&self, byte: usize) -> Range<f32> {
+        self.row(byte).map_or(0.0..self.line_height, |(run, _)| {
+            run.line_top..run.line_top + run.line_height
+        })
+    }
+
+    /// `byte` 落在排出来的哪一排、是那一行字的第几个字节。
+    fn row(&self, byte: usize) -> Option<(LayoutRun<'_>, usize)> {
+        let Cursor { line, index, .. } = self.cursor(byte);
+        let mut last = None;
+        for run in self.buffer.layout_runs().filter(|run| run.line_i == line) {
+            if index < row_end(&run) {
+                return Some((run, index));
+            }
+            last = Some((run, index));
+        }
+        last
+    }
+
+    /// 这一排里字的上沿：空出地方的那一排更高，字在正中间。
+    fn letters_top(&self, run: &LayoutRun<'_>) -> f32 {
+        run.line_top + (run.line_height - self.line_height) / 2.0
     }
 
     /// 从 `byte` 往下（正数）或往上（负数）挪 `lines` 个排出来的行，尽量停在横坐标 `x` 附近；

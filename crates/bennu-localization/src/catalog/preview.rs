@@ -122,6 +122,13 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     // 文本预览状态栏
     ("Wrap Lines", "自动换行"),
     ("Too large to highlight", "文件太大，未高亮"),
+    // 文章里的图显示不了的原因，跟在图的说明后面
+    ("file not found", "找不到文件"),
+    ("this kind of picture is not supported", "不支持这种图片"),
+    ("could not connect to the website", "连不上网站"),
+    ("the website took too long to answer", "网站太久没有回应"),
+    ("the website answered %1", "网站返回 %1"),
+    ("larger than %1", "超过 %1"),
     ("The selection is too large to copy.", "选中内容太大，无法复制。"),
     ("Line %1 of %2", "第 %1 行，共 %2 行"),
     ("Line %1, counting lines…", "第 %1 行，正在统计…"),

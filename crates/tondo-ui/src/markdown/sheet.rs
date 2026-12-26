@@ -2,21 +2,22 @@
 //! 块的底——或者一个表格），会按位置找字、按字找位置、给出选中的那几块、画。只读的 [`super::markdown`] 整篇都是渲染
 //! 好的块；编辑器里光标所在那块换成照原文排的，块和块之间还有单独显示的行，改了哪几块只换哪几块（[`Sheet::splice`]）。
 //!
-//! 只排露出来的那些（见 `sheet_sight.rs`）：长文章也只花一屏的工夫、一屏的内存。
+//! 一块怎么排见 `sheet_lay.rs`。只排露出来的那些（见 `sheet_sight.rs`）：长文章也只花一屏的工夫、一屏的内存。
 //!
 //! 位置用 [`Spot`]：第几块、这一块排出来的字里第几个字节。表格这一块的字是各格连起来的（见 [`Grid`]）。
 
 use std::borrow::Cow;
 use std::ops::Range;
 
-use tondo::{FontStyle, FontWeight, GlyphPlace, Glyphs, Paragraph, Rect, TextLine, TextSystem};
+use tondo::{GlyphPlace, Paragraph, Rect, TextLine, TextSystem};
 
-use super::document::{Block, Document, ListMarker, TextKind};
+use super::document::{Block, Document, TextKind};
 use super::grid::Grid;
-use super::styles::{code_styles, heading_size, inline_styles, LiveLook, SourceLook};
+use super::insets::Inset;
+use super::pictures::Pictures;
 use crate::theme::{TextSize, TextSizes, Tone};
 use crate::widget::LayoutCx;
-use crate::widgets::text::{span_ranges, SpanStyle};
+use crate::widgets::text::SpanStyle;
 
 /// 块和块之间隔多远（逻辑像素）。
 const BLOCK_GAP: f32 = 10.0;
@@ -79,12 +80,17 @@ impl Form {
 /// 排字用的：字体系统和排法。排版时从 [`LayoutCx`] 来；编辑器打了字当场重排改了的那几块，用上次排版的排法。
 pub(crate) struct Shaper<'a> {
     pub(super) text: &'a mut TextSystem,
+    pub(super) pictures: &'a Pictures,
     form: Form,
 }
 
 impl<'a> Shaper<'a> {
-    pub(crate) fn new(text: &'a mut TextSystem, form: Form) -> Self {
-        Self { text, form }
+    pub(crate) fn new(text: &'a mut TextSystem, pictures: &'a Pictures, form: Form) -> Self {
+        Self {
+            text,
+            pictures,
+            form,
+        }
     }
 
     pub(super) fn px(&self, logical: f32) -> f32 {
@@ -93,6 +99,15 @@ impl<'a> Shaper<'a> {
 
     pub(super) fn font_px(&self, size: TextSize) -> f32 {
         self.form.sizes.of(size) * self.form.unit
+    }
+
+    /// 一行这么大的字多高（物理像素）。
+    pub(super) fn line_height(&self, size: TextSize) -> u32 {
+        tondo::line_height(self.font_px(size)).round() as u32
+    }
+
+    pub(super) fn sheet_width(&self) -> f32 {
+        self.form.width
     }
 }
 
@@ -129,6 +144,7 @@ struct Run {
     at: (f32, f32),
     paragraph: Paragraph,
     spans: Vec<SpanStyle>,
+    insets: Vec<Inset>,
     tone: Tone,
     deco: Deco,
 }
@@ -201,6 +217,25 @@ impl Sheet {
             .map_or(0.0, |last| last.top + last.height);
     }
 
+    /// 第 `changed` 那几块（按先后）换成 `lay` 排的，返回换下去的。
+    pub(crate) fn swap(
+        &mut self,
+        changed: &[usize],
+        lay: &mut impl FnMut(usize) -> Piece,
+    ) -> Vec<Piece> {
+        let swapped = (changed.iter())
+            .map(|block| std::mem::replace(&mut self.pieces[*block], lay(*block)))
+            .collect();
+        if let Some(first) = changed.first() {
+            self.stack(*first);
+        }
+        swapped
+    }
+
+    pub(crate) fn pieces(&self) -> impl Iterator<Item = &Piece> {
+        self.pieces.iter()
+    }
+
     pub(crate) fn height(&self) -> f32 {
         self.height
     }
@@ -268,6 +303,30 @@ impl Sheet {
         }
     }
 
+    /// `(x, y)`（物理像素，相对整篇的左上角）落在哪张等着点的图上：那一块、它在排出来的字里的位置。
+    pub(super) fn picture_waiting_at(&self, x: f32, y: f32) -> Option<Spot> {
+        let block = self.nearest(y)?;
+        let piece = &self.pieces[block];
+        let within = |origin: (f32, f32), inset: &Inset| {
+            let (x, y) = (x - origin.0, y - piece.top - origin.1);
+            inset.waits_for_reader() && inset.rect().contains(f64::from(x), f64::from(y))
+        };
+        let at = match piece.body()? {
+            Body::Run(run) => {
+                let inset = run.insets.iter().find(|inset| within(run.at, inset))?;
+                inset.at
+            }
+            Body::Table(grid) => {
+                let (start, _, inset) = grid
+                    .placed_insets()
+                    .find(|(_, origin, inset)| within((origin.0 as f32, origin.1 as f32), inset))?;
+                start + inset.at
+            }
+            Body::Rule => return None,
+        };
+        Some(Spot { block, at })
+    }
+
     /// 光标放在 `spot` 时那一道竖线（物理像素，相对整篇的左上角：左、上、高）。
     pub(crate) fn caret(&self, spot: Spot) -> (f32, f32, f32) {
         let Some(piece) = self.pieces.get(spot.block) else {
@@ -304,12 +363,23 @@ impl Sheet {
     /// 从 `spot` 往上（`down` 是往下）挪一排，尽量停在横坐标 `column`：到了这一块的头（尾）就挪到上一块的最后一排
     /// （下一块的第一排）；已经在整篇最上（最下）一排是 `None`。
     pub(crate) fn vertical(&self, spot: Spot, down: bool, column: f32) -> Option<Spot> {
-        let (_, top, height) = self.caret(spot);
-        let (inner_top, inner_bottom) = self.pieces.get(spot.block)?.content();
+        let piece = self.pieces.get(spot.block)?;
+        let (inner_top, inner_bottom) = piece.content();
+        let row = match piece.body() {
+            // 中间有图的那一排比光标高。
+            Some(Body::Run(run)) => {
+                let row = run.paragraph.row_at(spot.at);
+                inner_top + row.start..inner_top + row.end
+            }
+            Some(Body::Table(_) | Body::Rule) | None => {
+                let (_, top, height) = self.caret(spot);
+                top..top + height
+            }
+        };
         let y = match down {
-            true if top + height + 0.5 < inner_bottom => top + height + 0.5,
+            true if row.end + 0.5 < inner_bottom => row.end + 0.5,
             true => self.pieces.get(spot.block + 1)?.content().0 + 0.5,
-            false if top - 0.5 >= inner_top => top - 0.5,
+            false if row.start - 0.5 >= inner_top => row.start - 0.5,
             false => self.pieces.get(spot.block.checked_sub(1)?)?.content().1 - 0.5,
         };
         Some(self.hit(column, y))
@@ -508,8 +578,8 @@ impl Piece {
         )
     }
 
-    /// `keep` 的那些字节开头的字照现在排的样子另存一份，和每一截的颜色（换下去的字照原样淡出）。
-    pub(crate) fn keep(&self, keep: impl Fn(usize) -> bool) -> Option<(Glyphs, Vec<Tone>)> {
+    /// `keep` 的那些字节开头的字、图照现在排的样子另存一份（换下去的照原样淡出）。
+    pub(crate) fn keep(&self, keep: impl Fn(usize) -> bool) -> Option<Keepsake> {
         let Some(Body::Run(run)) = self.body() else {
             return None;
         };
@@ -521,7 +591,22 @@ impl Piece {
                 .map(|span| span.tone.unwrap_or(run.tone))
                 .collect(),
         };
-        Some((run.paragraph.glyphs(keep), tones))
+        let insets = run.insets.iter().filter(|inset| keep(inset.at));
+        Some(Keepsake {
+            insets: insets.cloned().collect(),
+            glyphs: run.paragraph.glyphs(keep),
+            tones,
+        })
+    }
+
+    /// 里面有图在第 `revision` 次交回来以后变了样子：要重排。
+    pub(super) fn outdated(&self, pictures: &Pictures, revision: u64) -> bool {
+        let insets = match self.body() {
+            Some(Body::Run(run)) => run.insets.iter().collect(),
+            Some(Body::Table(grid)) => grid.insets(),
+            Some(Body::Rule) | None => Vec::new(),
+        };
+        (insets.iter()).any(|inset| pictures.changed_since(&inset.link, revision))
     }
 
     /// 字占的那一截的上沿、下沿（相对整篇的上沿；代码块不算垫底多出的边）。
@@ -534,227 +619,16 @@ impl Piece {
             Some(Body::Table(_) | Body::Rule) | None => (self.top, self.top + self.height),
         }
     }
-
-    /// 渲染好的一块。
-    pub(crate) fn rendered(shaper: &mut Shaper<'_>, block: &Block) -> Self {
-        let width = shaper.form.width;
-        let px = shaper.form.scale;
-        let (height, body) = match block {
-            Block::Text {
-                kind,
-                marker,
-                content,
-            } => {
-                let inline = &content.inline;
-                let spans = inline_styles(inline, text_weight(*kind));
-                let marker = Some(marker.unwrap_or(ListMarker::Bullet));
-                let run = lay_text(shaper, *kind, marker, &inline.text, spans);
-                (run.paragraph.height().ceil(), Body::Run(run))
-            }
-            Block::Code {
-                language,
-                content,
-                lines,
-            } => {
-                let pad = (CODE_PADDING * px).round();
-                let label = language.as_deref().map(|language| {
-                    let size = shaper.font_px(TextSize::Caption);
-                    let style = FontStyle {
-                        monospace: true,
-                        ..FontStyle::default()
-                    };
-                    shaper.text.rich_line(&[(language, style)], size)
-                });
-                let below = label.as_ref().map_or(0.0, |label| {
-                    label.height().ceil() + (CODE_LABEL_GAP * px).round()
-                });
-                let text = &content.inline.text;
-                let spans = code_styles(text, lines);
-                let paragraph = shape(
-                    shaper,
-                    text,
-                    &spans,
-                    TextSize::Caption,
-                    None,
-                    width - 2.0 * pad,
-                );
-                let height = pad + below + paragraph.height().ceil() + pad;
-                let run = Run {
-                    at: (pad, pad + below),
-                    paragraph,
-                    spans,
-                    tone: Tone::Text,
-                    deco: Deco::Panel { label },
-                };
-                (height, Body::Run(run))
-            }
-            Block::Table {
-                alignments,
-                header,
-                rows,
-            } => {
-                let grid = Grid::lay(shaper, alignments, header, rows, width);
-                (grid.height(), Body::Table(grid))
-            }
-            Block::Rule => (px.round().max(1.0), Body::Rule),
-        };
-        Self::new(height, space_above(&shaper.form, block), body)
-    }
-
-    /// 编辑器里的一段字（段落、标题、列表项、引用）照原文排、藏了符号的样子（`look`）：缩进、列表的点、引用的竖条
-    /// 和渲染好的一样，列表的符号露出来时不画点。
-    pub(crate) fn live(shaper: &mut Shaper<'_>, block: &Block, look: &LiveLook) -> Self {
-        let Block::Text { kind, marker, .. } = block else {
-            return Self::rendered(shaper, block);
-        };
-        let marker = look
-            .marker_hidden
-            .then(|| marker.unwrap_or(ListMarker::Bullet));
-        let run = lay_text(shaper, *kind, marker, &look.text, look.styles.clone());
-        Self::new(
-            run.paragraph.height().ceil(),
-            space_above(&shaper.form, block),
-            Body::Run(run),
-        )
-    }
-
-    /// 照原文排的一块（光标在里面的代码块、表格、分隔线），或块和块之间单独显示的一行。
-    pub(crate) fn source(shaper: &mut Shaper<'_>, look: &SourceLook) -> Self {
-        let width = shaper.form.width;
-        let px = shaper.form.scale;
-        let pad = match look.panel {
-            true => (CODE_PADDING * px).round(),
-            false => 0.0,
-        };
-        let paragraph = shape(
-            shaper,
-            &look.text,
-            &look.styles,
-            look.size,
-            look.weight,
-            width - 2.0 * pad,
-        );
-        let height = pad + paragraph.height().ceil() + pad;
-        let run = Run {
-            at: (pad, pad),
-            paragraph,
-            spans: look.styles.clone(),
-            tone: Tone::Text,
-            deco: match look.panel {
-                true => Deco::Panel { label: None },
-                false => Deco::Plain,
-            },
-        };
-        Self::new(height, 0.0, Body::Run(run))
-    }
 }
 
-/// 这一块不是第一块时上面多空出多少：标题前面多一截。
-fn space_above(form: &Form, block: &Block) -> f32 {
-    match block {
-        Block::Text {
-            kind: TextKind::Heading(_),
-            ..
-        } => (HEADING_SPACE * form.scale).round(),
-        _ => 0.0,
-    }
-}
-
-/// 一段字的粗细：标题整段半粗。
-fn text_weight(kind: TextKind) -> Option<FontWeight> {
-    match kind {
-        TextKind::Heading(_) => Some(FontWeight::Semibold),
-        _ => None,
-    }
-}
-
-/// 排一段分截的字 `text`：缩进、列表的点（`marker`；列表项没给的不画）、引用的竖条照这一段是什么。
-fn lay_text(
-    shaper: &mut Shaper<'_>,
-    kind: TextKind,
-    marker: Option<ListMarker>,
-    text: &str,
-    spans: Vec<SpanStyle>,
-) -> Run {
-    let px = shaper.form.scale;
-    let width = shaper.form.width;
-    let weight = text_weight(kind);
-    let (size, tone) = match kind {
-        TextKind::Heading(level) => (heading_size(level), Tone::Text),
-        TextKind::Quote { .. } => (TextSize::Body, Tone::Muted),
-        _ => (TextSize::Body, Tone::Text),
-    };
-    let (left, deco) = match kind {
-        TextKind::ListItem { depth } => {
-            let x = (depth as f32 * INDENT * px).round();
-            let left = x + ((MARKER_WIDTH + MARKER_GAP) * px).round();
-            let deco = match marker {
-                Some(ListMarker::Task { done }) => Deco::Check { x, done },
-                Some(ListMarker::Bullet) => Deco::Marker {
-                    label: body_line(shaper, "•"),
-                    x,
-                },
-                Some(ListMarker::Ordered(number)) => Deco::Marker {
-                    label: body_line(shaper, &format!("{number}.")),
-                    x,
-                },
-                None => Deco::Plain,
-            };
-            (left, deco)
-        }
-        TextKind::Quote { depth } => {
-            // 套了几层的，外面几层的竖条不重复画，只往里缩。
-            let x = (depth.saturating_sub(1) as f32 * INDENT * px).round();
-            (
-                x + ((QUOTE_BAR + QUOTE_GAP) * px).round(),
-                Deco::Quote { x },
-            )
-        }
-        _ => (0.0, Deco::Plain),
-    };
-    let paragraph = shape(shaper, text, &spans, size, weight, width - left);
-    Run {
-        at: (left, 0.0),
-        paragraph,
-        spans,
-        tone,
-        deco,
-    }
-}
-
-fn body_line(shaper: &mut Shaper<'_>, label: &str) -> TextLine {
-    let size = shaper.font_px(TextSize::Body);
-    shaper.text.line(label, size, FontWeight::Regular)
-}
-
-/// 按宽 `width` 排一段分截的字。没分截（空的）照整段的粗细排。
-pub(super) fn shape(
-    shaper: &mut Shaper<'_>,
-    text: &str,
-    spans: &[SpanStyle],
-    size: TextSize,
-    weight: Option<FontWeight>,
-    width: f32,
-) -> Paragraph {
-    let size_px = shaper.font_px(size);
-    let weight = weight.unwrap_or(size.weight());
-    let parts: Vec<(&str, FontStyle)> = span_ranges(spans)
-        .map(|(range, span)| (&text[range], span.font(weight)))
-        .collect();
-    match parts.is_empty() {
-        true => shaper
-            .text
-            .paragraph("", size_px, weight, Some(width.max(1.0))),
-        false => shaper
-            .text
-            .rich_paragraph(&parts, size_px, Some(width.max(1.0))),
-    }
-}
-
+#[path = "sheet_lay.rs"]
+mod lay;
 #[path = "sheet_paint.rs"]
 mod paint;
 #[path = "sheet_sight.rs"]
 mod sight;
 
-pub(crate) use paint::{Stage, Still};
+pub(super) use lay::shape;
+use lay::space_above;
+pub(crate) use paint::{Keepsake, Stage, Still};
 use sight::Sight;

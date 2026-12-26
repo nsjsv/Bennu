@@ -26,9 +26,8 @@ pub(super) fn spans<'a>(
     tokens: &[TextToken],
 ) -> Vec<(&'a str, FontStyle, Option<TokenKind>)> {
     let style = |wide: bool| FontStyle {
-        weight: FontWeight::Regular,
-        italic: false,
         monospace: !wide,
+        ..FontStyle::default()
     };
     let mut spans = Vec::new();
     for (run, wide) in wide_script_runs(content) {
@@ -101,9 +100,8 @@ pub(crate) fn match_color(palette: &tondo_ui::Palette, current: bool) -> Color {
 
 fn mono() -> FontStyle {
     FontStyle {
-        weight: FontWeight::Regular,
-        italic: false,
         monospace: true,
+        ..FontStyle::default()
     }
 }
 

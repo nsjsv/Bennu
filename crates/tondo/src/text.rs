@@ -70,12 +70,27 @@ impl FontWeight {
     }
 }
 
-/// 一段字里一截的字体（[`TextSystem::rich_paragraph`]）：粗细、斜体、等宽。
+/// 一段字里一截的字体（[`TextSystem::rich_paragraph`]）：粗细、斜体、等宽、上下标。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontStyle {
     pub weight: FontWeight,
     pub italic: bool,
     pub monospace: bool,
+    pub level: Level,
+}
+
+/// 一截字在这一行里站多高。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Level {
+    #[default]
+    Baseline,
+    /// 上标：小一号，抬高。
+    Above,
+    /// 下标：小一号，放低。
+    Below,
+    /// 不画字，空出这么宽、这么高（物理像素）的一块放别的东西（一行字中间的图），这一行跟着变高。这一截是一个
+    /// U+FFFC：前后都能折行。
+    Room(u32, u32),
 }
 
 impl From<FontWeight> for FontStyle {
@@ -452,6 +467,14 @@ impl LineBox {
             top: run.line_top,
             baseline: run.line_y,
             height: run.line_height,
+        }
+    }
+
+    /// 基线放低 `distance`（上下标）。
+    pub(crate) fn lowered(self, distance: f32) -> LineBox {
+        LineBox {
+            baseline: self.baseline + distance,
+            ..self
         }
     }
 

@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{Color, FontStyle, FontWeight, Painter, Rect, TextLine};
+use tondo::{Color, FontStyle, FontWeight, Level, Painter, Rect, TextLine};
 
 use crate::theme::{Corner, TextSize, Tone};
 use crate::units::{Align, Constraints, Extent, Frame, Length};
@@ -39,8 +39,11 @@ pub(crate) struct SpanStyle {
     pub(crate) italic: bool,
     pub(crate) monospace: bool,
     pub(crate) strike: bool,
+    pub(crate) level: Level,
     /// 字底下垫的一块（行内代码）。
     pub(crate) background: Option<Tone>,
+    /// 垫的那一块描一圈边（键帽）。
+    pub(crate) outlined: bool,
 }
 
 impl SpanStyle {
@@ -50,12 +53,13 @@ impl SpanStyle {
             weight: self.weight.unwrap_or(weight),
             italic: self.italic,
             monospace: self.monospace,
+            level: self.level,
         }
     }
 
     /// 换了要重新排字的那部分：只换了颜色、底、删除线的不用重排。
-    pub(crate) fn shaping(&self) -> (usize, Option<FontWeight>, bool, bool) {
-        (self.end, self.weight, self.italic, self.monospace)
+    pub(crate) fn shaping(&self) -> (usize, Option<FontWeight>, FontStyle) {
+        (self.end, self.weight, self.font(FontWeight::Regular))
     }
 }
 
@@ -154,6 +158,11 @@ pub(crate) fn paint_backgrounds(
                 .min(back.height as f32 / 2.0);
             let color = cx.theme.palette.tone(tone);
             painter.fill_rounded_rect(back, radius, color.with_alpha(color.a * alpha));
+            if span.outlined {
+                let edge = cx.theme.palette.outline;
+                let edge = edge.with_alpha(edge.a * alpha);
+                painter.stroke_rounded_rect(back, radius, cx.px(1.0), edge);
+            }
         }
     }
 }

@@ -65,6 +65,8 @@ impl Dice {
                 weight: [FontWeight::Regular, FontWeight::Bold][self.below(2)],
                 italic: self.below(3) == 0,
                 monospace: self.below(3) == 0,
+                level: [Level::Baseline, Level::Baseline, Level::Above, Level::Below]
+                    [self.below(4)],
             };
             spans.push((part, style));
             rest = after;

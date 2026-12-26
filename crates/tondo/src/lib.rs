@@ -52,6 +52,6 @@ pub use primitive::{ready_pixels, MaskKey, Primitive, Shape};
 pub use scene::Step;
 pub use shadow::shadow_bounds;
 pub use spring::{reduced_motion, set_reduced_motion, Inertia, Spring, SpringParams};
-pub use text::{line_height, FontStyle, FontWeight, TextLine, TextSystem};
+pub use text::{line_height, FontStyle, FontWeight, Level, TextLine, TextSystem};
 pub use text_edit::{DisplayedText, Preedit, TextChange, TextEdit};
 pub use video::{VideoFrame, VideoSource};

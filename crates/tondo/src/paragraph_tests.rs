@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use cosmic_text::CacheKeyFlags;
 
-use crate::{Canvas, Color, FontStyle, FontWeight, Rect, TextSystem};
+use crate::{Canvas, Color, FontStyle, FontWeight, Level, Rect, TextSystem};
 
 const TEXT: &str = "第一行文字有点长，窄的时候会折成好几行。\nSecond line\n\n第四行";
 
@@ -279,4 +279,89 @@ fn mixed_directions_wrap_without_losing_or_overflowing() {
             assert!(place.x >= -0.5 && place.x + place.width <= 92.5, "{mixed}");
         }
     }
+}
+
+/// 一行字中间空出来的地方（放图）：和要的一样大，这一行跟着变高，光标还是字那么高；放不下时前后都能折行，不画
+/// 东西。
+#[test]
+fn a_room_in_a_line_is_as_large_as_asked_and_draws_nothing() {
+    let mut text = TextSystem::new();
+    let room = |width, height| FontStyle {
+        level: Level::Room(width, height),
+        ..FontStyle::default()
+    };
+    let parts = [
+        ("图 ", FontStyle::default()),
+        ("\u{fffc}", room(80, 60)),
+        ("\u{fffc}", room(50, 20)),
+        (" 后面", FontStyle::default()),
+    ];
+    let laid = text.rich_paragraph(&parts, 16.0, Some(600.0));
+    let places = laid.places();
+    let of = |byte: usize| places.iter().find(|place| place.byte == byte).unwrap();
+    let start = "图 ".len();
+    assert!((of(start).width - 80.0).abs() <= 1.5, "{:?}", of(start));
+    assert!((of(start + 3).width - 50.0).abs() <= 1.5);
+    assert_eq!(laid.height(), 60.0);
+    let caret = laid.caret(0);
+    assert_eq!(caret.height, laid.line_height());
+    assert!((caret.top - (60.0 - caret.height) / 2.0).abs() < 0.01);
+    assert_eq!(laid.row_at(0), 0.0..60.0);
+    // 选到图的那一截和整行一样高，只选字的那一截和字一样高。
+    assert_eq!(laid.spans(start..start + 3)[0].height, 60);
+    assert_eq!(laid.spans(0..1)[0].height, laid.line_height() as i32);
+
+    let narrow = text.rich_paragraph(&parts, 16.0, Some(110.0));
+    assert!(
+        narrow.height() > 80.0,
+        "两块地方该各在一行：{}",
+        narrow.height()
+    );
+
+    let only = text.rich_paragraph(&[("\u{fffc}", room(80, 60))], 16.0, Some(600.0));
+    let mut canvas = Canvas::new(100, 80);
+    let bounds = canvas.bounds();
+    only.draw(
+        &mut canvas.painter(bounds),
+        &mut text,
+        (0, 0),
+        Color::hex(0xffffff),
+    );
+    assert!(canvas.pixels().iter().all(|byte| *byte == 0));
+}
+
+/// 上下标：小一号，一个抬高一个放低，行高不变。
+#[test]
+fn scripts_stand_above_and_below_without_making_the_line_taller() {
+    let mut text = TextSystem::new();
+    let mut inked = |level: Level| {
+        let style = FontStyle {
+            level,
+            ..FontStyle::default()
+        };
+        let laid = text.rich_paragraph(&[("2", style)], 40.0, None);
+        assert_eq!(laid.height(), laid.line_height());
+        let mut canvas = Canvas::new(80, 80);
+        let bounds = canvas.bounds();
+        laid.draw(
+            &mut canvas.painter(bounds),
+            &mut text,
+            (0, 0),
+            Color::hex(0xffffff),
+        );
+        let mut rows = (0..80).filter(|y| (0..80).any(|x| canvas.rgba_at(x, *y)[0] > 0));
+        let first = rows.next().unwrap();
+        (first, rows.next_back().unwrap())
+    };
+    let (plain, above, below) = (
+        inked(Level::Baseline),
+        inked(Level::Above),
+        inked(Level::Below),
+    );
+    assert!(above.1 - above.0 < plain.1 - plain.0);
+    assert!(
+        above.1 < plain.1 && above.0 <= plain.0 + 2,
+        "{above:?} {plain:?}"
+    );
+    assert!(below.1 > plain.1, "{below:?} {plain:?}");
 }

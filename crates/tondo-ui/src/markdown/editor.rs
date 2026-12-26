@@ -16,6 +16,7 @@ use super::draft::{Draft, DraftState};
 use super::editor_drag::{Held, FLOATING};
 use super::editor_motion::Motion;
 use super::editor_pieces::{Laid, Script, Shift};
+use super::pictures::Pictures;
 use super::segments::{find, segments, Found, Places, Segment};
 use super::sheet::{Form, Spot};
 use super::ReadingPlace;
@@ -37,6 +38,9 @@ pub struct MarkdownEditor<S: 'static> {
     pub(super) on_edit: Option<EditAction<S>>,
     zoom: f32,
     place: ReadingPlace,
+    pub(super) pictures: Pictures,
+    /// 排好的照着图第几次交回来的样子（[`Pictures::revision`]）。
+    pub(super) pictures_seen: u64,
     pub(super) keeps_focus: bool,
     pub(super) segments: Vec<Segment>,
     /// 分段时文章改到第几次、光标在哪一行的行首：都没变不用重新分段。
@@ -78,6 +82,8 @@ pub(super) fn editor<S: 'static>(draft: &Draft) -> MarkdownEditor<S> {
         on_edit: None,
         zoom: 1.0,
         place: ReadingPlace::default(),
+        pictures: Pictures::default(),
+        pictures_seen: 0,
         keeps_focus: false,
         segments: Vec::new(),
         segmented: None,
@@ -120,6 +126,12 @@ impl<S: 'static> MarkdownEditor<S> {
         self
     }
 
+    /// 文章里的图向它要。
+    pub fn pictures(mut self, pictures: &Pictures) -> Self {
+        self.pictures = pictures.clone();
+        self
+    }
+
     /// 窗口里就它要打字：一出现键盘就给它，点了别的地方（按钮、顶栏）也不交出去。
     pub fn keep_focus(mut self) -> Self {
         self.keeps_focus = true;
@@ -143,7 +155,7 @@ impl<S: 'static> MarkdownEditor<S> {
         let shift = (synced.as_ref())
             .map(|(change, _)| self.moved.take().unwrap_or(Shift::Change(*change)));
         let splice = synced.as_ref().map(|(_, splice)| splice);
-        let relaid = self.relay(text, shift.as_ref().zip(splice));
+        let relaid = self.relay(text, shift.as_ref().zip(splice), None);
         self.aim();
         (edited, relaid)
     }
@@ -216,6 +228,7 @@ impl<S: 'static> MarkdownEditor<S> {
         };
         let script = Script {
             state: &state,
+            pictures: &self.pictures,
             reveal_at: self.reveal_at,
         };
         let unfolded = unfold(laid, &script, near_caret);
@@ -320,11 +333,15 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             self.on_edit = incoming.on_edit;
             let mut change = Change::layout_if(&self.zoom, &incoming.zoom);
             self.zoom = incoming.zoom;
-            if self.rewrites != incoming.rewrites {
+            if self.rewrites != incoming.rewrites || !self.pictures.same(&incoming.pictures) {
                 self.rewrites = incoming.rewrites;
+                self.pictures = incoming.pictures;
                 self.laid = None;
                 self.held = None;
                 change |= Change::LAYOUT | Change::PAINT;
+            }
+            if self.pictures_seen != self.pictures.revision() {
+                change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE;
             }
             return change;
         }
@@ -364,7 +381,10 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                     (None, None) => {}
                 }
             }
+            self.pictures_seen = self.pictures.revision();
             self.motion.land();
+        } else if self.pictures_seen != self.pictures.revision() {
+            self.take_pictures(cx.text());
         }
         cx.unfold_in_sight();
         cx.set_float(self.menu.panel(Editing::Editable, self.has_selection()));
@@ -433,14 +453,8 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                 );
             }
         }
-        for (glyphs, tones, at) in self.floating() {
-            let colors: Vec<_> = (tones.iter())
-                .map(|tone| {
-                    let color = cx.theme.palette.tone(*tone);
-                    color.with_alpha(color.a * FLOATING)
-                })
-                .collect();
-            glyphs.draw(painter, cx.text, at, &colors);
+        for (kept, at) in self.floating() {
+            kept.paint(painter, cx.text, &cx.theme.palette, at, FLOATING);
         }
         // 拖着东西时落点的光标一直亮着（别处拖进来的时候编辑器还没焦点）。
         let (alpha, dropping) = match self.drop_at {
@@ -473,7 +487,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        PointerShape::Text
+        self.motion.pointer_shape()
     }
 
     /// 输入法的候选框贴着光标最后停的地方，不跟着它滑。

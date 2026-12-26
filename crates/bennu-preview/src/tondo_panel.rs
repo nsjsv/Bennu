@@ -389,6 +389,7 @@ fn rendered_markdown<H: PreviewHost>(
         let zoom = f32::from(host.text_view().zoom_percent) / 100.0;
         let article = article
             .zoom(zoom)
+            .pictures(document.pictures())
             .place(document.reading_places().on(surface));
         let page = Element::from(article).keyboard_target();
         scroll(container(page).padding(Edges::symmetric(12.0, 16.0))).into()

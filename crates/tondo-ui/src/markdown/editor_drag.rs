@@ -5,11 +5,11 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use tondo::{Canvas, Color, DragImage, Glyphs, Rect, Transfer};
+use tondo::{Canvas, DragImage, Rect, Transfer};
 
 use super::editor::{places, MarkdownEditor};
 use super::editor_pieces::Shift;
-use crate::theme::Tone;
+use super::sheet::Keepsake;
 use crate::widget::{Change, EventCx};
 use crate::widgets::press::Stretch;
 use crate::widgets::scroller::edge_speed;
@@ -31,8 +31,8 @@ pub(super) enum Held {
 
 pub(super) struct Carry {
     range: Range<usize>,
-    /// 那几个字照排好的样子另存的、每一截的颜色、段落左上角离指针多远（物理像素）。
-    glyphs: Vec<(Glyphs, Vec<Tone>, (f32, f32))>,
+    /// 那几个字照排好的样子另存的，和段落左上角离指针多远（物理像素）。
+    kept: Vec<(Keepsake, (f32, f32))>,
 }
 
 impl<S: 'static> MarkdownEditor<S> {
@@ -159,7 +159,7 @@ impl<S: 'static> MarkdownEditor<S> {
             return;
         };
         let bounds = cx.bounds();
-        let glyphs = {
+        let kept = {
             let state = self.draft.state();
             let places = places(&self.segments, self.shown, &state, laid);
             let (start, end) = (places.spot(range.start), places.spot(range.end));
@@ -172,17 +172,17 @@ impl<S: 'static> MarkdownEditor<S> {
                     } else {
                         usize::MAX
                     };
-                    let (glyphs, tones) = piece.keep(|byte| (low..high).contains(&byte))?;
+                    let kept = piece.keep(|byte| (low..high).contains(&byte))?;
                     let ((x, y), _) = piece.glyphs()?;
                     let offset = (
                         bounds.x as f32 + x - from.0 as f32,
                         bounds.y as f32 + piece.top() + y - from.1 as f32,
                     );
-                    (!glyphs.is_empty()).then_some((glyphs, tones, offset))
+                    (!kept.is_empty()).then_some((kept, offset))
                 })
                 .collect()
         };
-        self.held = Some(Held::Carrying(Carry { range, glyphs }));
+        self.held = Some(Held::Carrying(Carry { range, kept }));
         self.aim_drop(cx, Some(self.pointer));
     }
 
@@ -283,18 +283,18 @@ impl<S: 'static> MarkdownEditor<S> {
         self.changed(cx);
     }
 
-    /// 拖着挪的字这一帧画在哪：（字形、每一截的颜色、段落左上角，窗口坐标）。
-    pub(super) fn floating(&self) -> Vec<(&Glyphs, &[Tone], (i32, i32))> {
+    /// 拖着挪的字这一帧画在哪（段落左上角，窗口坐标）。
+    pub(super) fn floating(&self) -> Vec<(&Keepsake, (i32, i32))> {
         let Some(Held::Carrying(carry)) = &self.held else {
             return Vec::new();
         };
         let (x, y) = (self.pointer.0 as f32, self.pointer.1 as f32);
         carry
-            .glyphs
+            .kept
             .iter()
-            .map(|(glyphs, tones, offset)| {
+            .map(|(kept, offset)| {
                 let at = ((x + offset.0).round() as i32, (y + offset.1).round() as i32);
-                (glyphs, tones.as_slice(), at)
+                (kept, at)
             })
             .collect()
     }
@@ -322,19 +322,11 @@ fn scroll_speed<S>(cx: &EventCx<'_, S>, y: f64) -> f64 {
 
 /// 拖出窗口时跟着指针的图：那几个字照原样画在一张透明的画布上，按下的那一点对着指针。
 fn drag_image<S>(carry: &Carry, cx: &mut EventCx<'_, S>) -> Option<DragImage> {
-    let mut area: Option<Rect> = None;
-    for (glyphs, _, offset) in &carry.glyphs {
-        for place in glyphs.places() {
-            let rect = Rect::new(
-                (offset.0 + place.x).floor() as i32,
-                (offset.1 + place.top).floor() as i32,
-                place.width.ceil() as i32 + 1,
-                place.height.ceil() as i32 + 1,
-            );
-            area = Some(area.map_or(rect, |area| area.union(rect)));
-        }
-    }
-    let area = area?;
+    let areas = carry.kept.iter().flat_map(|(kept, offset)| {
+        let (x, y) = (offset.0.round() as i32, offset.1.round() as i32);
+        kept.areas().map(move |area| area.translate(x, y))
+    });
+    let area = areas.reduce(|all, area| all.union(area))?;
     // 太大的图拖起来挡视线：只取按下那一点附近的一块。
     let limit = (400.0 * cx.scale()) as i32;
     let area = area.intersect(Rect::new(-limit / 2, -limit / 2, limit, limit));
@@ -342,22 +334,15 @@ fn drag_image<S>(carry: &Carry, cx: &mut EventCx<'_, S>) -> Option<DragImage> {
         return None;
     }
     let mut canvas = Canvas::new(area.width as u32, area.height as u32);
-    let colors: Vec<Vec<Color>> = (carry.glyphs.iter())
-        .map(|(_, tones, _)| {
-            tones
-                .iter()
-                .map(|tone| cx.theme().palette.tone(*tone))
-                .collect()
-        })
-        .collect();
+    let palette = cx.theme().palette;
     {
         let mut painter = canvas.painter(canvas.bounds());
-        for ((glyphs, _, offset), colors) in carry.glyphs.iter().zip(&colors) {
+        for (kept, offset) in &carry.kept {
             let at = (
                 offset.0.round() as i32 - area.x,
                 offset.1.round() as i32 - area.y,
             );
-            glyphs.draw(&mut painter, cx.text(), at, colors);
+            kept.paint(&mut painter, cx.text(), &palette, at, 1.0);
         }
     }
     Some(DragImage {

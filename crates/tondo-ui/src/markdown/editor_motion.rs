@@ -6,12 +6,13 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use tondo::{
-    CaretBlink, Color, GlyphLook, Glyphs, Painter, Rect, Spring, SpringParams, TextSystem,
-};
+use std::sync::Arc;
 
-use super::sheet::{Piece, Sheet, Stage};
-use crate::theme::{Palette, Tone};
+use tondo::{CaretBlink, GlyphLook, Painter, PointerShape, Rect, Spring, SpringParams, TextSystem};
+
+use super::pictures::Pictures;
+use super::sheet::{Keepsake, Piece, Sheet, Spot, Stage};
+use crate::theme::Palette;
 use crate::widget::{Animation, Change};
 use crate::widgets::caret_breath::Breath;
 use crate::widgets::selection_edges::SelectionEdges;
@@ -39,6 +40,9 @@ pub(super) struct Motion {
     /// 新换上的块，按块的先后。
     arrivals: Vec<Arrival>,
     ghosts: Vec<Ghost>,
+    pictures: Vec<Arriving>,
+    /// 指针停在哪张等着点的图上。
+    pointed: Option<Spot>,
     height: Spring,
     /// 画的、排的都照它，不直接读弹簧：挪了不到一档不重画。
     painted: Look,
@@ -72,10 +76,16 @@ impl Start {
     }
 }
 
+/// 刚到的图：淡入到哪了，画的照 `painted`（按 1/255）。
+struct Arriving {
+    link: Arc<str>,
+    shown: Spring,
+    painted: u8,
+}
+
 /// 换下去的字：照原来的样子画在原来的地方，淡出；删掉的还往下掉。
 struct Ghost {
-    glyphs: Glyphs,
-    tones: Vec<Tone>,
+    kept: Keepsake,
     origin: (f32, f32),
     /// 往下掉多深（照原地淡出的是 0）。
     depth: f32,
@@ -133,6 +143,8 @@ impl Motion {
             reach: 0.0,
             arrivals: Vec::new(),
             ghosts: Vec::new(),
+            pictures: Vec::new(),
+            pointed: None,
             height: place(),
             painted: Look::default(),
         }
@@ -210,18 +222,51 @@ impl Motion {
     /// 光标上面没排过的块排了出来，整篇跟着往下挪了 `distance`，高成了 `height`：外面的滚动区也跟着挪，看着的不动，
     /// 光标、换下去的字、正变着的高原样接着动。
     pub(super) fn follow(&mut self, distance: f32, height: f32) {
+        self.carry(distance);
+        self.height.shift(f64::from(height) - self.height.target());
+        self.painted = self.look();
+    }
+
+    /// 整篇连着外面的滚动区往下挪了 `distance`：光标、换下去的字一起挪，看着不动。
+    pub(super) fn carry(&mut self, distance: f32) {
         self.caret[1].shift(f64::from(distance));
         for ghost in &mut self.ghosts {
             ghost.origin.1 += distance;
         }
-        self.height.shift(f64::from(height) - self.height.target());
-        self.painted = self.look();
     }
 
     /// 选中的那头刚排出来：底色直接铺到那里，不从别处滑过来。
     pub(super) fn land_edges(&mut self) {
         self.edges.land();
         self.painted = self.look();
+    }
+
+    /// `pictures` 第 `seen` 次以后交回来的图从头淡入。
+    pub(super) fn picture_arrivals(&mut self, pictures: &Pictures, seen: u64) {
+        for link in pictures.arrived_since(seen) {
+            let mut shown = Spring::new(0.0, SpringParams::FADE);
+            shown.set_target(1.0);
+            self.pictures.retain(|old| old.link != link);
+            self.pictures.push(Arriving {
+                link,
+                shown,
+                painted: 0,
+            });
+        }
+    }
+
+    /// 指针停到了哪张等着点的图上；和刚才不一样时返回真（要重画）。
+    pub(super) fn point_at(&mut self, picture: Option<Spot>) -> bool {
+        let before = std::mem::replace(&mut self.pointed, picture);
+        before != picture
+    }
+
+    /// 指针的样子：能点的图上是手，别处是选字的竖线。
+    pub(super) fn pointer_shape(&self) -> PointerShape {
+        match self.pointed {
+            Some(_) => PointerShape::Pointer,
+            None => PointerShape::Text,
+        }
     }
 
     /// 第 `piece` 块现在画在离排好的地方多远（下一趟过渡从这里出发）。
@@ -341,15 +386,13 @@ impl Motion {
                 if bytes.is_empty() {
                     continue;
                 }
-                let Some((glyphs, tones)) =
-                    left.piece.keep(|byte| bytes.binary_search(&byte).is_ok())
-                else {
+                let kept = left.piece.keep(|byte| bytes.binary_search(&byte).is_ok());
+                let Some(kept) = kept else {
                     continue;
                 };
                 let ((x, y), _) = left.piece.glyphs().expect("刚看过是一段字");
                 ghosts.push(Ghost {
-                    glyphs,
-                    tones,
+                    kept,
                     origin: (x, left.top + y),
                     depth,
                 });
@@ -388,6 +431,12 @@ impl Motion {
             self.ghosts.clear();
             self.reach = 0.0;
         }
+        let mut arriving = false;
+        for picture in &mut self.pictures {
+            let shown = (picture.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
+            arriving |= std::mem::replace(&mut picture.painted, shown) != shown;
+        }
+        self.pictures.retain(|picture| !picture.shown.is_settled());
         let mut animation = Animation {
             running,
             wake,
@@ -402,7 +451,7 @@ impl Motion {
             places: [0, 0, before.places[2], before.places[3]],
             ..before
         };
-        match (look == before, caret_only) {
+        match (look == before && !arriving, caret_only && !arriving) {
             (true, _) => {}
             (false, true) => {
                 let [then, now] = [before, look].map(|look| self.caret_edges_in(look));
@@ -425,6 +474,7 @@ impl Motion {
         [&mut self.caret_shown, &mut self.progress, &mut self.height]
             .into_iter()
             .chain(&mut self.caret)
+            .chain(self.pictures.iter_mut().map(|picture| &mut picture.shown))
             .chain(self.edges.springs())
     }
 
@@ -474,20 +524,12 @@ impl Motion {
     ) {
         let progress = self.progress_now();
         for ghost in &self.ghosts {
-            let colors: Vec<Color> = ghost
-                .tones
-                .iter()
-                .map(|tone| {
-                    let color = palette.tone(*tone);
-                    color.with_alpha(color.a * (1.0 - progress))
-                })
-                .collect();
             let fall = ghost.depth * progress * progress;
             let at = (
                 origin.0 + ghost.origin.0.round() as i32,
                 origin.1 + (ghost.origin.1 + fall).round() as i32,
             );
-            ghost.glyphs.draw(painter, text, at, &colors);
+            (ghost.kept).paint(painter, text, palette, at, 1.0 - progress);
         }
     }
 
@@ -532,6 +574,15 @@ impl Stage for Motion {
             Ok(index) => arrival.from[index].1.at(self.progress_now()),
             Err(_) => still,
         }
+    }
+
+    fn picture(&self, link: &str) -> f32 {
+        let arriving = self.pictures.iter().find(|picture| *picture.link == *link);
+        arriving.map_or(1.0, |picture| f32::from(picture.painted) / 255.0)
+    }
+
+    fn pointed(&self) -> Option<Spot> {
+        self.pointed
     }
 }
 

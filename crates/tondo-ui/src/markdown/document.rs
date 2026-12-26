@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::collect::{parse, Parsed};
 use crate::highlight::TextToken;
@@ -20,11 +21,40 @@ pub struct InlineStyle {
     pub code: bool,
     pub strike: bool,
     pub link: bool,
+    /// 键帽（`<kbd>`）。
+    pub key: bool,
+    /// 上标、下标。
+    pub above: bool,
+    pub below: bool,
+}
+
+/// 图片在渲染出来的字里占的那一个字：排的时候空出图那么大一块。
+pub(crate) const PICTURE: char = '\u{fffc}';
+
+/// 一行字中间的一张图：渲染出来的第 `at` 个字节是它的 [`PICTURE`]。
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlinePicture {
+    pub at: usize,
+    /// 照文章里写的：网址、本机的路径。
+    pub link: Arc<str>,
+    pub alt: String,
+    /// 文章里说要多宽、多高；没说的按图自己的大小。
+    pub width: Option<Side>,
+    pub height: Option<Side>,
+}
+
+/// 图的一边多长。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Side {
+    /// 逻辑像素。
+    Pixels(f32),
+    /// 占这一栏的几成。
+    Share(f32),
 }
 
 /// 渲染出来的一截字对应原文的哪一截（原文位置从这一块第一行的行首数起：改了前面的字，后面的块只挪
-/// [`Document::lines`]，不用改每一截）。照原文显示的两边一样长；转义、实体、软换行、图片的占位这些不一样长（占位在
-/// 原文里是空的一截）。
+/// [`Document::lines`]，不用改每一截）。照原文显示的两边一样长；转义、实体、软换行、图片（整个 `![说明](地址)` 是一个
+/// [`PICTURE`]）这些不一样长。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceSpan {
     pub shown: Range<usize>,
@@ -33,13 +63,15 @@ pub struct SourceSpan {
 
 /// 带样式的一段文字：`runs` 首尾相接盖住整个 `text`（每段记终点），`sources` 按先后记着每一截在原文里的位置，
 /// `elements` 是行内的格式（粗体、斜体、行内代码、删除线、链接、图片）各自连符号在原文里占的范围：编辑器里光标进了
-/// 哪个才露出它的符号。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// 哪个才露出它的符号。一截字整个就是一个格式的（图片、换行标签），原文里没有字可以露，光标碰着时才照原文显示
+/// （[`Self::is_whole`]）。
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inline {
     pub text: String,
     pub runs: Vec<(usize, InlineStyle)>,
     pub sources: Vec<SourceSpan>,
     pub elements: Vec<Range<usize>>,
+    pub pictures: Vec<InlinePicture>,
 }
 
 impl Inline {
@@ -58,6 +90,23 @@ impl Inline {
             Some((last_end, last_style)) if *last_style == style => *last_end = end,
             _ => self.runs.push((end, style)),
         }
+    }
+
+    /// 原文 `source` 那一截整个是一张图。
+    pub(super) fn push_picture(
+        &mut self,
+        mut picture: InlinePicture,
+        style: InlineStyle,
+        source: Range<usize>,
+    ) {
+        picture.at = self.text.len();
+        self.pictures.push(picture);
+        self.push(PICTURE.encode_utf8(&mut [0; 4]), style, source);
+    }
+
+    /// `span` 整个就是一个行内格式。
+    pub(super) fn is_whole(&self, span: &SourceSpan) -> bool {
+        self.elements.contains(&span.source)
     }
 
     /// 没有字、只记着原文里放字的地方（`at`，整篇原文里的位置）：刚打了 `- ` 的列表项、空着的表格格子，点上去
@@ -128,11 +177,17 @@ impl Inline {
                 }
             })
             .collect();
+        let mut pictures = self.pictures;
+        pictures.retain(|picture| keep.contains(&picture.at));
+        for picture in &mut pictures {
+            picture.at -= keep.start;
+        }
         Self {
             text: self.text[keep].to_owned(),
             runs,
             sources,
             elements: self.elements,
+            pictures,
         }
     }
 
@@ -200,7 +255,7 @@ pub enum TextKind {
 }
 
 /// 一个能搜的单元：正文段、代码块或表格单元格。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Unit {
     pub unit: usize,
     pub inline: Inline,

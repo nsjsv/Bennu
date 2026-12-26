@@ -7,13 +7,15 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
+use bennu_preview::article_pictures::article_pictures;
 use bennu_preview::text_editing::{ChangeElsewhere, EditableText, OnDisk, SaveProblem};
 use bennu_preview::text_view::{TextViewChange, TextViewSettings};
 use bennu_preview::tondo_panel::RENDERED_SWITCH_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
+use futures::StreamExt;
 use tondo::{Activation, KeyInput};
-use tondo_ui::markdown::{markdown_editor, Draft, ReadingPlace};
+use tondo_ui::markdown::{markdown_editor, Draft, Pictures, ReadingPlace};
 use tondo_ui::{
     button, column, container, dialog, fill, gestures, icon, paragraph, reveal, scroll, swap, text,
     tooltip, unfold, Align, Corner, Edges, Element, Tone, Wheel, Window, WindowId, WindowState,
@@ -37,6 +39,7 @@ pub(super) struct Article {
     path: PathBuf,
     draft: Draft,
     place: ReadingPlace,
+    pictures: Pictures,
     /// 文章上面再空多少：从预览窗口换过来的，空出原来切换渲染、原文的那一条，字不挪地方。
     room_above: f32,
     view: TextViewSettings,
@@ -70,6 +73,7 @@ impl Article {
         window: WindowId,
         path: PathBuf,
         draft: Draft,
+        pictures: Pictures,
         on_disk: OnDisk,
         view: TextViewSettings,
     ) -> Self {
@@ -79,6 +83,7 @@ impl Article {
             saved: draft.revision(),
             draft,
             place: ReadingPlace::default(),
+            pictures,
             room_above: 0.0,
             view,
             on_disk,
@@ -128,6 +133,7 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
     let window = article.window;
     let mut editor = markdown_editor(&article.draft)
         .place(&article.place)
+        .pictures(&article.pictures)
         .zoom(zoom(article.view))
         .keep_focus();
     if !article.unsaved() {
@@ -295,6 +301,21 @@ impl MainShell {
         });
     }
 
+    /// 窗口 `window` 里那篇的图往后由它供，`earlier` 里有的先接着显示。
+    fn supply_pictures(&self, window: WindowId, path: &Path, earlier: &Pictures) -> Pictures {
+        let (fetch, loaded) = article_pictures(path);
+        let handle = self.handle.clone().expect("窗口开着就有句柄");
+        self.executor.spawn(loaded.for_each(move |loaded| {
+            handle.update(move |shell: &mut MainShell| {
+                if let Some(article) = shell.article_if_open(window) {
+                    article.pictures.put(&loaded.wanted, loaded.answer);
+                }
+            });
+            std::future::ready(())
+        }));
+        earlier.carried_on(fetch)
+    }
+
     /// 预览窗口里看着的能不能就地改。回收站里的不行：放回去的该是删的时候那样。
     pub(super) fn previewed_article_is_editable(&self) -> bool {
         let engine = &self.browser.preview_engine;
@@ -332,10 +353,18 @@ impl MainShell {
         let view = self.browser.user_config().text_preview_view;
         let draft = Draft::of(read.text).starting_at(article.place());
         let place = article.place().lowered(RENDERED_SWITCH_HEIGHT / zoom(view));
+        let pictures = self.supply_pictures(window.number(), &read.path, article.pictures());
         let size = super::preview_window::size(engine);
         let state = self.preview_window.state;
         self.preview_window_closed();
-        let mut article = Article::new(window.number(), read.path, draft, read.on_disk, view);
+        let mut article = Article::new(
+            window.number(),
+            read.path,
+            draft,
+            pictures,
+            read.on_disk,
+            view,
+        );
         article.place = place;
         article.room_above = RENDERED_SWITCH_HEIGHT;
         article.size = size;
@@ -376,7 +405,8 @@ impl MainShell {
         let window = bennu_ui_types::window::Id::unique().number();
         let view = self.browser.user_config().text_preview_view;
         let draft = Draft::of(read.text);
-        let mut article = Article::new(window, read.path, draft, read.on_disk, view);
+        let pictures = self.supply_pictures(window, &read.path, &Pictures::default());
+        let mut article = Article::new(window, read.path, draft, pictures, read.on_disk, view);
         article.activation = token.map(|token| Activation::new(Some(token)));
         self.articles.push(article);
     }

@@ -54,6 +54,27 @@ impl Sheet {
         Some((block, offset / self.scale))
     }
 
+    /// 看着的是哪一块（从头露着的头一块：上面只露了一截的那块变高，往上长）、它的上沿在哪：换掉几块之前问，换完交给
+    /// [`Self::hold`]。
+    pub(crate) fn held(&self) -> Option<(usize, f32)> {
+        let shown = &self.sight.shown;
+        let (steady, _) = (!self.pieces.is_empty()).then(|| self.steady(shown))?;
+        let whole = self.blocks_in(shown).find(|block| {
+            let piece = &self.pieces[*block];
+            piece.is_laid() && piece.top >= shown.start
+        });
+        let block = whole.unwrap_or(steady);
+        Some((block, self.pieces[block].top))
+    }
+
+    /// 换掉几块以后，看着的那块（`held`）还停在露着的那一截里原来的地方：返回它挪了多远，外面的滚动区跟着挪
+    /// （[`Self::unfold`]）。
+    pub(crate) fn hold(&mut self, (block, top): (usize, f32)) -> f32 {
+        let offset = top - self.sight.shown.start;
+        self.sight.pinned.get_or_insert((block, offset));
+        self.pieces[block].top - top
+    }
+
     /// `y` 夹进露着的那一截里：指针拖到了外面，选到露着的头一排、末一排为止。
     pub(crate) fn in_sight(&self, y: f32) -> f32 {
         y.min(self.sight.shown.end).max(self.sight.shown.start)

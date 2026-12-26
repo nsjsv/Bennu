@@ -8,9 +8,10 @@ use std::sync::Arc;
 use crate::task::Task;
 use encoding_rs::Encoding;
 use futures::{future, stream, StreamExt};
-use tondo_ui::markdown::ReadingPlace;
+use tondo_ui::markdown::{Pictures, ReadingPlace};
 use tondo_ui::Subscription;
 
+use crate::article_pictures::{article_pictures, PictureLoaded};
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::text_document::{
@@ -30,9 +31,16 @@ impl super::PreviewEngine {
         opened: &Arc<TextOpened>,
     ) -> Task<PreviewMessage> {
         self.text_preview_generation = self.text_preview_generation.wrapping_add(1);
-        let (document, reads) =
+        let (mut document, reads) =
             TextPreviewDocument::open(self.text_preview_generation, path, opened);
-        let task = text_read_tasks(&document, reads);
+        let earlier = self.text_preview_document.take();
+        let earlier = earlier.filter(|earlier| earlier.path() == document.path());
+        let earlier = earlier.map_or_else(Pictures::default, |earlier| earlier.pictures().clone());
+        // 网盘上的先拷到本机再看，图还在原来那边。
+        let shown = self.preview_shown_path.as_deref();
+        let article = shown.unwrap_or(document.path()).to_path_buf();
+        let pictures = show_pictures(&mut document, &article, &earlier);
+        let task = Task::batch([text_read_tasks(&document, reads), pictures]);
         self.text_preview_document = Some(document);
         task
     }
@@ -155,6 +163,10 @@ impl super::PreviewEngine {
             } if !text.is_empty() => crate::task::write_clipboard(target, text),
             TextReadReplyKind::Selection { .. } => Task::none(),
             TextReadReplyKind::Reopened(outcome) => self.accept_reopened_text(outcome),
+            TextReadReplyKind::Picture(PictureLoaded { wanted, answer }) => {
+                document.pictures().put(&wanted, answer);
+                Task::none()
+            }
         }
     }
 
@@ -312,10 +324,33 @@ impl MarkdownToEdit<'_> {
             .on(super::PreviewLoadSurface::StandaloneWindow)
     }
 
+    /// 预览里的图：编辑器接着显示。
+    pub fn pictures(&self) -> &Pictures {
+        self.document.pictures()
+    }
+
     /// 整篇读出来，按现在显示用的编码解。
     pub fn read(&self) -> impl Future<Output = Result<EditableText, String>> + Send + 'static {
         read_editable(self.document.path().to_path_buf(), self.document.decoding())
     }
+}
+
+/// 是文章就给它供图，在 `article` 旁边找；`earlier` 是同一个文件上回打开时的，接着显示。
+fn show_pictures(
+    document: &mut TextPreviewDocument,
+    article: &Path,
+    earlier: &Pictures,
+) -> Task<PreviewMessage> {
+    if !document.has_rendered_markdown() {
+        return Task::none();
+    }
+    let (fetch, loaded) = article_pictures(article);
+    document.keep_pictures(earlier.carried_on(fetch));
+    let document_id = document.id();
+    Task::run(loaded, move |loaded| PreviewMessage::TextRead {
+        document: document_id,
+        reply: TextReadReply(TextReadReplyKind::Picture(loaded)),
+    })
 }
 
 /// 文档要的读取变成后台任务。

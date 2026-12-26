@@ -7,6 +7,7 @@ use tondo::{Key, KeyInput, PointerButton, Transfer, TransferKinds};
 use super::document::Block;
 use super::editor::{caret_spot, places, MarkdownEditor};
 use super::editor_rules::{enter, toggle, Rewrite, Within};
+use super::insets::point;
 use super::segments::{find, Found, Segment};
 use crate::widget::{Change, Event, EventCx, Status};
 use crate::widgets::edit_menu::EditCommand;
@@ -20,6 +21,11 @@ impl<S: 'static> MarkdownEditor<S> {
         }
         if self.menu.close_on(event, cx) {
             return Status::Handled;
+        }
+        if let (Some(laid), false) = (&self.laid, self.holding()) {
+            if point(event, cx, &laid.sheet, &mut self.motion, &self.pictures) {
+                return Status::Handled;
+            }
         }
         if let Some(command) = EditCommand::of(event) {
             self.command(command, cx);

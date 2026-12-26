@@ -49,7 +49,7 @@ use index::LineIndex;
 use crate::delimited_table::DelimitedTable;
 use crate::engine::PreviewLoadSurface;
 use crate::text_preview::{RenderedPreviewMode, TextPreviewFormat};
-use tondo_ui::markdown::{Document, ReadingPlace};
+use tondo_ui::markdown::{Document, Pictures, ReadingPlace};
 
 /// 往前/往后补一次读多少。
 pub(crate) const EXTEND_BUDGET: RowBudget = RowBudget {
@@ -155,6 +155,8 @@ pub struct TextPreviewDocument {
     encoding_chosen: bool,
     stamp: FileStamp,
     markdown: Option<Arc<Document>>,
+    /// 文章里的图。
+    pictures: Pictures,
     reading_places: ReadingPlaces,
     table: Option<Arc<DelimitedTable>>,
     rendered_preview_mode: RenderedPreviewMode,
@@ -215,6 +217,7 @@ impl TextPreviewDocument {
             encoding_chosen: opened.encoding_chosen,
             stamp: opened.stamp.clone(),
             markdown: opened.markdown.clone(),
+            pictures: Pictures::default(),
             reading_places: ReadingPlaces::default(),
             table: opened.table.clone(),
             // 能渲染的格式一打开就是渲染；内容太大没渲染出来的只看原文。
@@ -411,6 +414,14 @@ impl TextPreviewDocument {
 
     pub(crate) fn reading_places(&self) -> &ReadingPlaces {
         &self.reading_places
+    }
+
+    pub(crate) fn pictures(&self) -> &Pictures {
+        &self.pictures
+    }
+
+    pub(crate) fn keep_pictures(&mut self, pictures: Pictures) {
+        self.pictures = pictures;
     }
 
     /// 重新打开的同一个文件：接着上一份看到的地方。

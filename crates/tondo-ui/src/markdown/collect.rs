@@ -2,10 +2,13 @@
 //! 开始（改一处以后从那里重新解析，见 [`super::Document::edit`]）。
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-use super::document::{Block, CodeLine, Inline, InlineStyle, ListMarker, TextKind, Unit};
+use super::document::{
+    Block, CodeLine, Inline, InlinePicture, InlineStyle, ListMarker, TextKind, Unit,
+};
 use crate::highlight::{language_for_fence, HighlightCheckpoint, LineHighlighter};
 use crate::units::Align;
 
@@ -73,6 +76,26 @@ enum Active {
     },
 }
 
+/// 套着算的行内格式：里面几层一样的，外面那层结束了才算完。
+#[derive(Clone, Copy)]
+enum Format {
+    Bold,
+    Italic,
+    Strike,
+    Link,
+    Above,
+    Below,
+}
+
+const FORMATS: usize = 6;
+
+/// 正在收的图片：里面的字是说明，不是正文；说明里又套着的图不算，`nested` 记着套了几层。
+struct Picturing {
+    picture: InlinePicture,
+    source: Range<usize>,
+    nested: usize,
+}
+
 #[derive(Default)]
 struct Collector<'a> {
     source: &'a str,
@@ -87,12 +110,9 @@ struct Collector<'a> {
     /// 每层列表下一个序号（无序列表为 None）。
     lists: Vec<Option<u64>>,
     quote_depth: usize,
-    style: InlineStyle,
-    /// 嵌套的强调层数：结束时减一，减到 0 才去掉样式。
-    bold_depth: usize,
-    italic_depth: usize,
-    strike_depth: usize,
-    link_depth: usize,
+    /// 每种 [`Format`] 现在套了几层。
+    formats: [usize; FORMATS],
+    picturing: Option<Picturing>,
     table: Option<TableBuilder>,
     /// 已经收好的单元有几个（下一个单元的编号）。
     units: usize,
@@ -136,7 +156,7 @@ impl Collector<'_> {
                     });
                 let style = InlineStyle {
                     code: true,
-                    ..self.style
+                    ..self.style()
                 };
                 self.append_styled(&code, style, inner);
             }
@@ -221,30 +241,28 @@ impl Collector<'_> {
                 let first_line = line_end(self.source, range.start);
                 self.reach(first_line.min(range.end));
             }
-            Tag::Emphasis => {
-                self.element(range);
-                self.italic_depth += 1;
-                self.style.italic = true;
-            }
-            Tag::Strong => {
-                self.element(range);
-                self.bold_depth += 1;
-                self.style.bold = true;
-            }
-            Tag::Strikethrough => {
-                self.element(range);
-                self.strike_depth += 1;
-                self.style.strike = true;
-            }
-            Tag::Link { .. } => {
-                self.element(range);
-                self.link_depth += 1;
-                self.style.link = true;
-            }
-            Tag::Image { .. } => {
-                self.element(range.clone());
-                self.append("🖼 ", range.start..range.start);
-            }
+            Tag::Emphasis => self.enter(Format::Italic, range),
+            Tag::Strong => self.enter(Format::Bold, range),
+            Tag::Strikethrough => self.enter(Format::Strike, range),
+            Tag::Link { .. } => self.enter(Format::Link, range),
+            Tag::Superscript => self.enter(Format::Above, range),
+            Tag::Subscript => self.enter(Format::Below, range),
+            Tag::Image { dest_url, .. } => match &mut self.picturing {
+                Some(outer) => outer.nested += 1,
+                None => {
+                    self.picturing = Some(Picturing {
+                        picture: InlinePicture {
+                            at: 0,
+                            link: Arc::from(&*dest_url),
+                            alt: String::new(),
+                            width: None,
+                            height: None,
+                        },
+                        source: range,
+                        nested: 0,
+                    });
+                }
+            },
             Tag::Table(alignments) => {
                 self.finish_active();
                 self.table = Some(TableBuilder {
@@ -269,11 +287,7 @@ impl Collector<'_> {
                 self.finish_active();
             }
             Tag::DefinitionListTitle | Tag::DefinitionListDefinition => self.finish_active(),
-            Tag::HtmlBlock
-            | Tag::Superscript
-            | Tag::Subscript
-            | Tag::DefinitionList
-            | Tag::MetadataBlock(_) => {}
+            Tag::HtmlBlock | Tag::DefinitionList | Tag::MetadataBlock(_) => {}
         }
     }
 
@@ -303,22 +317,22 @@ impl Collector<'_> {
                 self.finish_active();
                 self.lists.pop();
             }
-            TagEnd::Emphasis => {
-                self.italic_depth = self.italic_depth.saturating_sub(1);
-                self.style.italic = self.italic_depth > 0;
-            }
-            TagEnd::Strong => {
-                self.bold_depth = self.bold_depth.saturating_sub(1);
-                self.style.bold = self.bold_depth > 0;
-            }
-            TagEnd::Strikethrough => {
-                self.strike_depth = self.strike_depth.saturating_sub(1);
-                self.style.strike = self.strike_depth > 0;
-            }
-            TagEnd::Link => {
-                self.link_depth = self.link_depth.saturating_sub(1);
-                self.style.link = self.link_depth > 0;
-            }
+            TagEnd::Emphasis => self.leave(Format::Italic),
+            TagEnd::Strong => self.leave(Format::Bold),
+            TagEnd::Strikethrough => self.leave(Format::Strike),
+            TagEnd::Link => self.leave(Format::Link),
+            TagEnd::Superscript => self.leave(Format::Above),
+            TagEnd::Subscript => self.leave(Format::Below),
+            TagEnd::Image => match self.picturing.take() {
+                Some(outer) if outer.nested > 0 => {
+                    self.picturing = Some(Picturing {
+                        nested: outer.nested - 1,
+                        ..outer
+                    });
+                }
+                Some(whole) => self.append_picture(whole.picture, whole.source),
+                None => unreachable!("图片的开头和结尾成对"),
+            },
             TagEnd::TableHead => {
                 if let Some(table) = &mut self.table {
                     table.in_head = false;
@@ -349,12 +363,7 @@ impl Collector<'_> {
             TagEnd::FootnoteDefinition
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition => self.finish_active(),
-            TagEnd::Image
-            | TagEnd::HtmlBlock
-            | TagEnd::DefinitionList
-            | TagEnd::Superscript
-            | TagEnd::Subscript
-            | TagEnd::MetadataBlock(_) => {}
+            TagEnd::HtmlBlock | TagEnd::DefinitionList | TagEnd::MetadataBlock(_) => {}
         }
     }
 
@@ -389,8 +398,46 @@ impl Collector<'_> {
         self.span = Some(at..at);
     }
 
+    /// 进了一个行内格式，它连符号占原文 `range`。
+    fn enter(&mut self, format: Format, range: Range<usize>) {
+        self.element(range);
+        self.formats[format as usize] += 1;
+    }
+
+    fn leave(&mut self, format: Format) {
+        self.formats[format as usize] -= 1;
+    }
+
+    fn style(&self) -> InlineStyle {
+        let within = |format: Format| self.formats[format as usize] > 0;
+        InlineStyle {
+            bold: within(Format::Bold),
+            italic: within(Format::Italic),
+            strike: within(Format::Strike),
+            link: within(Format::Link),
+            above: within(Format::Above),
+            below: within(Format::Below),
+            code: false,
+            key: false,
+        }
+    }
+
+    /// 原文 `at` 那里有字、图，还没有哪一段接着：起一段。
+    fn open_text(&mut self, at: usize) {
+        let in_cell = self
+            .table
+            .as_ref()
+            .is_some_and(|table| table.cell.is_some());
+        if !in_cell && self.active.is_none() {
+            self.start_paragraph(at);
+        }
+    }
+
     /// 一个行内格式连符号占原文 `range`：记在正在收的那段字（表格的格子）上。
     fn element(&mut self, range: Range<usize>) {
+        if self.picturing.is_some() {
+            return;
+        }
         if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
             cell.elements.push(range);
             return;
@@ -401,18 +448,35 @@ impl Collector<'_> {
     }
 
     fn append(&mut self, text: &str, source: Range<usize>) {
-        let style = self.style;
+        let style = self.style();
         self.append_styled(text, style, source);
     }
 
+    /// 原文 `source` 那一截是一张图。
+    fn append_picture(&mut self, picture: InlinePicture, source: Range<usize>) {
+        let style = self.style();
+        self.open_text(source.start);
+        self.element(source.clone());
+        if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
+            cell.push_picture(picture, style, source);
+            return;
+        }
+        self.reach(source.end);
+        if let Some(Active::Text { inline, .. }) = &mut self.active {
+            inline.push_picture(picture, style, source);
+        }
+    }
+
     fn append_styled(&mut self, text: &str, style: InlineStyle, source: Range<usize>) {
+        if let Some(picturing) = &mut self.picturing {
+            picturing.picture.alt.push_str(text);
+            return;
+        }
         if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
             cell.push(text, style, source);
             return;
         }
-        if self.active.is_none() {
-            self.start_paragraph(source.start);
-        }
+        self.open_text(source.start);
         self.reach(source.end);
         match &mut self.active {
             Some(Active::Text { inline, .. }) => inline.push(text, style, source),

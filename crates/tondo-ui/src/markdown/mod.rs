@@ -13,6 +13,8 @@ mod editor_motion;
 mod editor_pieces;
 mod editor_rules;
 mod grid;
+mod insets;
+mod pictures;
 mod segments;
 mod sheet;
 mod styles;
@@ -23,13 +25,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use document::{
-    Block, CodeLine, Document, Inline, InlineStyle, ListMarker, SourceSpan, Splice, TextKind, Unit,
+    Block, CodeLine, Document, Inline, InlinePicture, InlineStyle, ListMarker, Side, SourceSpan,
+    Splice, TextKind, Unit,
 };
 pub use draft::{Draft, ParsedSource};
 pub use editor::MarkdownEditor;
 #[cfg(test)]
 pub(crate) use editor_motion::MotionProbe;
 
+pub use pictures::{on_the_web, PictureAnswer, PictureWanted, Pictures};
 pub use view::{Mark, MarkdownView, Marks};
 
 /// 一篇文章看到了哪：记着露出来的头一块，和它离滚动区的上沿多远。只读的（[`MarkdownView::place`]）和编辑器

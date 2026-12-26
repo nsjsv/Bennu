@@ -13,6 +13,7 @@ use tondo_ui::{App, WindowId};
 
 use super::*;
 use crate::model::BrowserViewMode;
+use crate::tondo_main::preview_window::tests::shell;
 use crate::tondo_main::test_window::Window as MainWindow;
 
 const SIZE: Size = Size {
@@ -37,9 +38,19 @@ struct Desk {
 impl Desk {
     /// 按空格看着 `source` 这篇 `README.md`。
     fn reading(source: &[u8]) -> Self {
+        Self::reading_in(
+            MainWindow::showing(BrowserViewMode::List, Vec::new()),
+            source,
+        )
+    }
+
+    /// 旁边有一张红的 `red.png`。
+    fn reading_in(mut main: MainWindow, source: &[u8]) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let mut main = MainWindow::showing(BrowserViewMode::List, Vec::new());
         std::fs::write(folder.path().join("README.md"), source).unwrap();
+        image::RgbImage::from_pixel(200, 100, image::Rgb([255, 0, 0]))
+            .save(folder.path().join("red.png"))
+            .unwrap();
         let window = look_at(&mut main, &folder.path().join("README.md"));
         let mut desk = Self {
             main,
@@ -48,6 +59,24 @@ impl Desk {
             folder,
         };
         desk.settle();
+        desk
+    }
+
+    /// 开头那张 `red.png` 已经出来了。
+    fn reading_with_pictures(source: &str) -> Self {
+        let mut shell = shell();
+        // 和解码进程说话要它；别的测试用不着，开着的总线也就碰不到。
+        shell.executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let main = MainWindow::of(shell, BrowserViewMode::List, Vec::new());
+        let mut desk = Self::reading_in(main, source.as_bytes());
+        let started = Instant::now();
+        while !desk.shows_red() {
+            assert!(started.elapsed() < Duration::from_secs(20), "图没出来");
+            desk.work_a_while();
+        }
         desk
     }
 
@@ -183,6 +212,12 @@ impl Desk {
         }));
     }
 
+    /// 图（`red.png`）在文章开头画着。
+    fn shows_red(&self) -> bool {
+        let [red, green, ..] = self.canvas.rgba_at(50, 150);
+        red > 250 && green < 5
+    }
+
     fn close(&mut self) {
         self.send(InputEvent::CloseRequested);
     }
@@ -306,6 +341,18 @@ fn the_words_stay_where_they_are_when_the_page_becomes_an_editor() {
             let now = after.get(&heading).or(after.get(&format!("## {heading}")));
             assert_eq!(now, Some(&top), "{heading}，放大到 {zoom}%：{after:?}");
         }
+    }
+}
+
+/// 旁边的图显示出来；换成编辑器时一直在，不空一下再出来。
+#[test]
+fn pictures_beside_the_article_stay_when_the_page_becomes_an_editor() {
+    let mut desk = Desk::reading_with_pictures("![](red.png)\n\nwords\n");
+    desk.ctrl("e");
+    desk.work_until(|shell| !shell.articles.is_empty());
+    for frame in 0..60 {
+        desk.frame();
+        assert!(desk.shows_red(), "第 {frame} 帧没有图");
     }
 }
 
@@ -493,7 +540,8 @@ fn an_empty_file_opens_and_one_that_is_not_text_says_why() {
 #[test]
 #[ignore = "调样子时手动跑"]
 fn article_shots() {
-    let source = "# 周末去哪\n\n先把**要带的**列出来，晚上再对一遍。\n\n- [x] 帐篷\n- [ ] 手电\n\n\
+    let source = "![](red.png)\n\n# 周末去哪 ![天气](https://example.com/weather.svg)\n\n\
+                  ![营地](red.png) ![去年的合影](gone.png)\n\n先把**要带的**列出来，晚上再对一遍。\n\n- [x] 帐篷\n- [ ] 手电\n\n\
                   > 山上晚上冷，多带一件。\n\n| 东西 | 几件 |\n| - | - |\n| 水 | 4 |\n| 面包 | 6 |\n\n\
                   ```sh\nrsync -a photos/ /media/usb/photos/\n```\n";
     let dir = crate::tondo_windows::test_window::shots_dir();
@@ -503,7 +551,7 @@ fn article_shots() {
             &dir.join(format!("article-{name}.png")),
         );
     };
-    let mut desk = Desk::reading(source.as_bytes());
+    let mut desk = Desk::reading_with_pictures(source);
     shot(&desk, "1-reading");
     desk.ctrl("e");
     desk.work_until(|shell| !shell.articles.is_empty());

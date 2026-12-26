@@ -5,10 +5,11 @@ use std::ops::Range;
 
 use tondo::{Color, GlyphLook, Painter, Rect};
 
-use super::{Body, Deco, Run, Sheet, CHECK_SIZE, CODE_PADDING, QUOTE_BAR};
+use super::{Body, Deco, Run, Sheet, Spot, CHECK_SIZE, CODE_PADDING, QUOTE_BAR};
 use crate::theme::Corner;
 use crate::widget::PaintCx;
 use crate::widgets::layout::RULE_ALPHA;
+use crate::widgets::selection_edges::SelectionEdges;
 use crate::widgets::text::{paint_backgrounds, paint_strikes};
 
 /// 画的时候每一块怎么动。
@@ -64,6 +65,19 @@ impl Sheet {
             .partition_point(|piece| piece.top + piece.height < top);
         let last = self.pieces.partition_point(|piece| piece.top <= bottom);
         first..last.max(first)
+    }
+
+    /// `from..to` 选中的底色在 `shown` 那几块里的每一行的左、上、右、下（相对整篇的左上角），两头滑到哪照 `edges`。
+    pub(crate) fn selection_rows(
+        &self,
+        from: Spot,
+        to: Spot,
+        shown: Range<usize>,
+        stage: &impl Stage,
+        edges: &SelectionEdges,
+    ) -> Vec<[f32; 4]> {
+        let tops = [from, to].map(|spot| self.caret(spot).1 + stage.drift(spot.block) as f32);
+        edges.rows(&self.rows(from, to, shown, stage), tops)
     }
 
     /// 画整篇（只画看得见的块）：先画底、符号，再垫 `marks` 那几处和选中的底色，最后画字。`marks`、`selection` 按看得见

@@ -487,7 +487,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
                     .selection
                     .with_alpha(palette.selection.a * motion.focus());
                 let (x, y) = (x as f32, y as f32);
-                for [left, top, right, bottom] in motion.selection_rows(&shaped.text.spans(range)) {
+                let rows = motion.selection_edges().rows_of(&shaped.text, range);
+                for [left, top, right, bottom] in rows {
                     inside.fill_rounded_edges(
                         [x + left, y + top, x + right, y + bottom],
                         0.0,

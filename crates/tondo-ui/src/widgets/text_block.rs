@@ -297,9 +297,8 @@ impl<S: 'static> Widget<S> for TextBlock {
         };
         paint_backgrounds(painter, cx, &self.spans, 1.0, placed);
         if let Some(range) = self.selected().filter(|_| self.has_focus) {
-            let spans = paragraph.spans(range);
             let (x, y) = (bounds.x as f32, bounds.y as f32);
-            for [left, top, right, bottom] in self.edges.rows(&spans) {
+            for [left, top, right, bottom] in self.edges.rows_of(paragraph, range) {
                 painter.fill_rounded_edges(
                     [x + left, y + top, x + right, y + bottom],
                     0.0,

@@ -460,9 +460,8 @@ impl Motion {
         [left, top, left + width, top + height]
     }
 
-    /// 选中底色看得见的每一行的左、上、右、下，在里面的那头（`ends`）换成正滑到的地方。
-    pub(super) fn selection_rows(&self, spans: &[Rect], ends: [bool; 2]) -> Vec<[f32; 4]> {
-        self.edges.rows_in_sight(spans, ends)
+    pub(super) fn selection_edges(&self) -> &SelectionEdges {
+        &self.edges
     }
 
     /// 画换下去的字（`origin` 是整篇的左上角在画布上的位置）。

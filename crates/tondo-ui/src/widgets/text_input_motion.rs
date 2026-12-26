@@ -374,9 +374,8 @@ impl Motion {
         self.painted.width as f32
     }
 
-    /// 选中底色每一行的左、上、右、下（字的坐标），两头换成正滑到的地方（[`SelectionEdges::rows`]）。
-    pub(super) fn selection_rows(&self, spans: &[Rect]) -> Vec<[f32; 4]> {
-        self.selection.rows(spans)
+    pub(super) fn selection_edges(&self) -> &SelectionEdges {
+        &self.selection
     }
 }
 

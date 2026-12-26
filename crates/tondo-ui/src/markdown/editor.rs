@@ -400,9 +400,9 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                 return Vec::new();
             };
             let (from, to) = (places.spot(range.start), places.spot(range.end));
-            let ends = [from, to].map(|spot| shown.contains(&spot.block));
-            let rows = laid.sheet.rows(from, to, shown, &self.motion);
-            self.motion.selection_rows(&rows, ends)
+            let edges = self.motion.selection_edges();
+            laid.sheet
+                .selection_rows(from, to, shown, &self.motion, edges)
         };
         let origin = (bounds.x, bounds.y);
         laid.sheet.paint(

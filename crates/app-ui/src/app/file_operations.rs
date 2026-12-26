@@ -204,6 +204,17 @@ impl FileBrowser {
         self.incoming_orders.forget_finished(&self.operation_queue);
 
         let completed_successfully = matches!(completion, FileOperationCompletion::Succeeded(_));
+        // 重读先开始：下面要选中做出来的，知道正在重读就等读好，不拿还没列出它们的旧列表去找。
+        // 搬走了的先跟过去，重读的才是现在的文件夹。
+        let path_migration_task = self.migrate_paths_after_file_operation(&completion);
+        let pane_reload_task = if let Some(operation) = completed_operation.as_deref() {
+            self.invalidate_list_directory_summaries_for_file_operation(operation);
+            self.finish_refresh_task_for_operation(operation, completed_successfully)
+        } else {
+            // 不知道是哪个操作，失效不了哪几个：看得见的文件夹项数都重数。
+            self.invalidate_list_directory_summaries_for_visible_panes();
+            self.reload_visible_panes_after_file_operation()
+        };
         let user_task = self.task_owner(task_id) == TaskOwner::User;
         let created_path = (completed_successfully && user_task)
             .then(|| match &completion {
@@ -307,7 +318,6 @@ impl FileBrowser {
             Task::none()
         };
 
-        let path_migration_task = self.migrate_paths_after_file_operation(&completion);
         let search_removal_task = match &removed_file_paths {
             Some(removed_paths) => {
                 self.shelf.forget_removed(removed_paths);
@@ -329,14 +339,6 @@ impl FileBrowser {
             }
         }
 
-        let pane_reload_task = if let Some(operation) = completed_operation.as_deref() {
-            self.invalidate_list_directory_summaries_for_file_operation(operation);
-            self.finish_refresh_task_for_operation(operation, completed_successfully)
-        } else {
-            // 不知道是哪个操作，失效不了哪几个：看得见的文件夹项数都重数。
-            self.invalidate_list_directory_summaries_for_visible_panes();
-            self.reload_visible_panes_after_file_operation()
-        };
         // 挂起期间回收站可能被本批任务改了很多条;终结时若仍有别的批次在跑,
         // 这次补刷会被挂起逻辑再次拦下并重新记脏,最后一个批次结束后刷到终态。
         let trash_batch_rescan_task = if completed_operation

@@ -416,7 +416,7 @@ pub(crate) struct BrowserTab {
     pub(crate) selected_paths: SelectedPaths,
     pub(crate) selection_anchor: Option<PathBuf>,
     /// 列表读好以后要选中的（刚做出来的）。
-    pub(crate) awaited_results: Option<Arc<[PathBuf]>>,
+    pub(crate) awaited_results: Option<AwaitedResults>,
     pub(crate) deepest_open_column_directory: Option<PathBuf>,
     /// 用户点名要去的路径（地址栏、定位找到的文件），见 `ScanOptions::revealed_path`。
     /// 一直留到离开这棵目录树：在栏里点到别处时，上一级栏里那个隐藏条目还在，点得回去。
@@ -444,6 +444,28 @@ pub(crate) struct PendingDirectoryChanges {
     /// 比对失效，所有重新发起扫描的入口就不必各自记得清队列。
     scan_generation: u64,
     changes: Vec<ResolvedEntryChange>,
+}
+
+/// 要选中的几个（刚做出来的），等列表读好、位置找好。
+#[derive(Debug, Clone)]
+pub(crate) struct AwaitedResults {
+    pub(crate) results: Arc<[PathBuf]>,
+    /// 定下要选它们时选中的版本号。
+    selection: u64,
+}
+
+impl AwaitedResults {
+    pub(crate) fn new(results: Arc<[PathBuf]>, tab: &BrowserTab) -> Self {
+        Self {
+            results,
+            selection: tab.selected_paths.revision(),
+        }
+    }
+
+    /// 等的时候用户自己选了别的就不选它们了：抢过来的话，接着按删除键删的是它们。
+    pub(crate) fn still_wanted(&self, tab: &BrowserTab) -> bool {
+        self.selection == tab.selected_paths.revision()
+    }
 }
 
 impl BrowserTab {

@@ -55,3 +55,12 @@ fn command_line_usage_errors_exit_before_desktop_activation() {
     assert!(String::from_utf8_lossy(&combined_hidden_modes.stderr)
         .contains("--renderer-probe takes no paths or other options"));
 }
+
+/// 总线叫起来的服务没有总线就没有事可做，不会自己开出一个窗口。
+#[test]
+fn the_activation_service_needs_a_session_bus() {
+    let service = run_without_gui(&["--activation-service"]);
+
+    assert_eq!(service.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&service.stderr).contains("desktop activation failed"));
+}

@@ -16,7 +16,7 @@ pub(crate) use history::{InputHistory, SearchHistory};
 mod found;
 pub(crate) use found::{FoundEntries, SearchHitDetail};
 mod filter_menu;
-pub(crate) use filter_menu::{SearchFilterMenu, SearchFilterPick};
+pub(crate) use filter_menu::SearchFilterPick;
 mod order;
 mod scope;
 pub(crate) use scope::{LastSearchScope, SearchDirectoryScope, SearchRootSnapshot};

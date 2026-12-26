@@ -95,4 +95,3 @@ fn watch_folder(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + us
         futures::future::pending::<()>().await;
     })
 }
-

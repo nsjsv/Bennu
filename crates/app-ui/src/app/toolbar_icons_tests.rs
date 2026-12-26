@@ -195,4 +195,3 @@ fn builtin_buttons_draw_their_own_icon_and_every_button_is_one_segment_wide() {
         browser.toolbar_item_drag_width(&delete)
     );
 }
-

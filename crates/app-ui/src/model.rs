@@ -189,8 +189,8 @@ pub(crate) mod search;
 pub(crate) use search::{
     DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome, IndexedSearchRequest,
     InputHistory, LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
-    SearchEntryTypePreset, SearchFilterMenu, SearchFilterPick, SearchFilterPresetState,
-    SearchHistory, SearchHistoryInteraction, SearchHitDetail, SearchInputStabilizationRequest,
+    SearchEntryTypePreset, SearchFilterPick, SearchFilterPresetState, SearchHistory,
+    SearchHistoryInteraction, SearchHitDetail, SearchInputStabilizationRequest,
     SearchInputStabilizationSubject, SearchResultCompletion, SearchRunId, SearchSizePreset,
     SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
 };

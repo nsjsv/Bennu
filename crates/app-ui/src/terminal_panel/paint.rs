@@ -1,4 +1,4 @@
-//! 一帧要画什么：把屏幕内容按格子算好（纯函数，测得到）。画到屏幕上的是 [`super::draw_paint`]。
+//! 一帧要画什么：把屏幕内容按格子算好（纯函数，测得到）。
 
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::RenderableContent;
@@ -8,8 +8,8 @@ use tondo::Color;
 
 use alacritty_terminal::term::search::Match;
 
-use super::super::links::ScreenSpan;
-use super::super::palette::Palette;
+use super::links::ScreenSpan;
+use super::palette::Palette;
 
 /// 暗淡（faint）的字的不透明度。
 const DIM_ALPHA: f32 = 0.66;

@@ -15,4 +15,3 @@ pub enum RenderedPreviewMode {
     Rendered,
     Raw,
 }
-

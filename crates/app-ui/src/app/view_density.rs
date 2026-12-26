@@ -97,4 +97,5 @@ fn view_density_step_from_wheel(
 }
 
 #[cfg(test)]
-mod icon_grid_tests;
+#[path = "view_density_tests.rs"]
+mod tests;

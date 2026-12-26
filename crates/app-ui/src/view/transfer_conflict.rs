@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::time::SystemTime;
 
-
 use crate::formatting::{format_file_size, format_middle_ellipsized_text, format_system_time};
 use crate::model::{
     TransferConflictItem, TransferConflictMetadata,
@@ -78,4 +77,3 @@ pub(crate) fn conflict_modified_label(modified: Option<SystemTime>) -> String {
         .map(|time| tr!("Modified: %1", format_system_time(time)))
         .unwrap_or_else(|| tr!("Modified: unknown"))
 }
-

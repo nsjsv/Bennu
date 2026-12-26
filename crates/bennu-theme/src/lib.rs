@@ -18,8 +18,6 @@ pub mod icon_grid_geometry;
 pub mod icons;
 pub mod list_rows;
 pub mod measured_text;
-pub mod metrics;
-pub mod segmented_buttons;
 pub mod typography;
 pub mod verification_icons;
 pub mod virtual_range;

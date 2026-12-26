@@ -3,8 +3,6 @@
 
 use std::path::Path;
 
-
-
 /// 所在文件夹，家目录缩成 `~`。
 pub(crate) fn location_text(path: &Path, home: &Path) -> String {
     let Some(parent) = path.parent() else {

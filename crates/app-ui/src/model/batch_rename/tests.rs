@@ -712,4 +712,3 @@ fn token_selection_appends_label_and_closes_menu() {
     );
     assert!(!template_params_mut(&mut state, template).token_menu_open);
 }
-

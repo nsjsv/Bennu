@@ -1,7 +1,7 @@
 //! 文档预览状态机已迁 bennu-preview 的 PreviewEngine
 //! （engine/document.rs，逐字节保真）；此处保留宿主侧入口与薄转发：
-//! 排版视口（面板/窗口几何归宿主）、滚动部件 id（smooth_scroll 管道
-//! 归宿主）与大小上限（实时读 user_config）由转发层注入，滚动条临时
+//! 排版视口（面板/窗口几何归宿主）、滚动部件 id
+//! （归宿主）与大小上限（实时读 user_config）由转发层注入，滚动条临时
 //! 显示与浏览器会话保存是宿主域。
 
 use std::path::PathBuf;

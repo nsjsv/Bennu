@@ -214,11 +214,6 @@ impl DirectoryEntry {
         self.discovery_index.map(|index| index as usize)
     }
 
-    /// 所属目录的扫描列表不要了（改名迁移后、换目录时）：序号不再指向任何东西。
-    pub fn detach_from_discovery(&mut self) {
-        self.discovery_index = None;
-    }
-
     pub fn path(&self) -> &Path {
         self.record.path()
     }

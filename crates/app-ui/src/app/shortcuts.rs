@@ -379,9 +379,6 @@ impl FileBrowser {
             self.search_history_interaction.dismiss_popup();
             return Some(Task::none());
         }
-        if self.search_filter_menu.is_some() {
-            return Some(self.close_search_filter_menu());
-        }
         if self.open_search().is_some() && self.file_browser_content_shortcuts_enabled() {
             return Some(self.close_search_workspace());
         }

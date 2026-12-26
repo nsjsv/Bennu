@@ -14,7 +14,6 @@ use sandboxed_decoding::protocol::SvgView;
 use sandboxed_decoding::tile_layout::TILE_SIZE;
 use sandboxed_decoding::TiledImage;
 
-
 /// 放大后要盖在上面的细节：超大像素图的块，或 SVG 看得见那部分按屏幕像素的渲染。
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) enum ZoomDetail<'a> {

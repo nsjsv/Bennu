@@ -266,7 +266,6 @@ impl FileBrowser {
             summoned_search_box: false,
             toolbar_editing: None,
             toolbar_pictures: toolbar_icons::ToolbarPictures::new(),
-            search_filter_menu: None,
             next_search_workspace_session_id: 1,
             focused_column_directory: None,
             last_pointer_clicked_column_directory: None,

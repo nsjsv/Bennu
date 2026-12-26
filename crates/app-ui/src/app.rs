@@ -76,8 +76,6 @@ mod pointer_interactions;
 mod preferences_sync;
 mod preview_settings;
 pub(crate) mod preview_state;
-#[cfg(test)]
-mod preview_window_view;
 mod properties;
 pub(crate) mod quick_actions_panel;
 mod remote_mounts;
@@ -88,8 +86,6 @@ mod revealed_path_tests;
 pub(crate) mod right_dock;
 mod root_group_keys;
 mod runtime;
-#[cfg(test)]
-mod scaling_tests;
 mod search;
 mod search_index_switch;
 mod search_location;
@@ -112,7 +108,6 @@ pub(crate) use modal::Modal;
 mod sidebar_order;
 mod smart_extract;
 mod smart_folders;
-pub(crate) mod smooth_scroll;
 pub(crate) mod space_shortage;
 mod split_commands;
 mod split_resize;
@@ -148,6 +143,7 @@ mod trash_tests;
 mod troubleshooting_info;
 mod update;
 mod video_fullscreen;
+mod view_density;
 mod view_modes;
 mod vim_keys;
 mod window_control_settings;
@@ -408,8 +404,6 @@ pub(crate) struct FileBrowser {
     pub(crate) toolbar_editing: Option<toolbar_editing::ToolbarEditing>,
     /// 工具栏按钮换上的图片，读好以后按路径记着。
     toolbar_pictures: toolbar_icons::ToolbarPictures,
-    /// 搜索筛选栏上开着的下拉（一次只开一个）。
-    pub(crate) search_filter_menu: Option<crate::model::SearchFilterMenu>,
     next_search_workspace_session_id: u64,
     focused_column_directory: Option<PathBuf>,
     last_pointer_clicked_column_directory: Option<PathBuf>,

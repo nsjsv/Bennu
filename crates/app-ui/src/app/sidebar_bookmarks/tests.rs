@@ -83,4 +83,3 @@ fn add_to_favorites_from_the_menu_appends_the_folder() {
         Some(3)
     );
 }
-

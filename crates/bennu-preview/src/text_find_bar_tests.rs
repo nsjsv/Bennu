@@ -1,4 +1,3 @@
-
 use super::*;
 
 #[test]
@@ -17,4 +16,3 @@ fn the_summary_reads_ordinal_total_and_whether_counting_goes_on() {
     assert_eq!(summary(None, 0, false), tr!("Searching…"));
     assert_eq!(summary_label(None), "");
 }
-

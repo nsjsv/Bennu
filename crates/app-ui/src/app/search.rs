@@ -200,16 +200,7 @@ impl FileBrowser {
         }
     }
 
-    pub(super) fn close_search_filter_menu(&mut self) -> Task<Message> {
-        self.search_filter_menu = None;
-        Task::none()
-    }
-
-    /// 下拉里点一下就定下来的选项：先按选项关下拉，再照常改筛选、重搜。
     pub(super) fn pick_search_filter(&mut self, pick: SearchFilterPick) -> Task<Message> {
-        if pick.closes_menu() {
-            self.search_filter_menu = None;
-        }
         match pick {
             SearchFilterPick::Scope(scope) => self.select_search_directory_scope(scope),
             SearchFilterPick::TextScope(text_scope) => self.select_search_text_scope(text_scope),
@@ -358,7 +349,6 @@ impl FileBrowser {
     /// 标签离开搜索（导航、关闭）后搜索专属的浮层与记忆跟着收掉。
     pub(super) fn forget_search_interaction(&mut self) {
         self.search_history_interaction.reset();
-        self.search_filter_menu = None;
         self.tab_mut().prepared_search = None;
     }
 

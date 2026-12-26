@@ -1,4 +1,3 @@
-
 use super::FileBrowser;
 
 /// 终端字号。
@@ -46,4 +45,3 @@ pub(crate) fn terminal_panel_height(browser: &FileBrowser) -> f32 {
         0.0
     }
 }
-

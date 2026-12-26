@@ -132,4 +132,3 @@ fn retrying_a_partly_failed_copy_copies_only_what_was_left() {
         }
     );
 }
-

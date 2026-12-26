@@ -245,4 +245,3 @@ fn file_entry(path: &str) -> file_core::DirectoryEntry {
         false,
     )
 }
-

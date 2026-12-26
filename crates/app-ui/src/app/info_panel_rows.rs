@@ -3,8 +3,6 @@
 //! 值是可选中的控件，选区在它的内容里，所以内容是面板状态，不能每次画面重建时现拼。文字由
 //! `info_panel_text` 算好，这里拿它和手上的行比，没变的行原样留着，选区才不会被无关的更新冲掉。
 
-
-
 use crate::view::InfoPanelText;
 
 #[derive(Debug)]
@@ -14,9 +12,6 @@ pub(crate) struct InfoValueRow {
     pub(crate) key: u64,
     pub(crate) label: String,
     pub(crate) value: String,
-}
-
-impl InfoValueRow {
 }
 
 #[derive(Debug, Default)]

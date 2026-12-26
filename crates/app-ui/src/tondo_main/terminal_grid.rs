@@ -27,9 +27,9 @@ use tondo_ui::{
 use super::MainShell;
 use crate::model::Message;
 use crate::terminal_panel::emulator::{grid_point, SharedTerm};
-use crate::terminal_panel::grid::paint::{paint, GridMarks, GridPaint, Highlight, StrokeKind};
 use crate::terminal_panel::input::{mouse_report, wheel_as_arrows, MouseAction, ReportedButton};
 use crate::terminal_panel::links::{link_at, ScreenSpan, TerminalLink};
+use crate::terminal_panel::paint::{paint, GridMarks, GridPaint, Highlight, StrokeKind};
 use crate::terminal_panel::palette::Palette;
 use crate::terminal_panel::search::TerminalSearch;
 use crate::terminal_panel::session::{SessionId, TerminalSession};

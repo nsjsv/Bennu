@@ -14,7 +14,6 @@ use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use file_core::{type_family_by_name, DirectoryEntry, FileKind, TypeFamily};
 
-
 /// 一个条目的图标：彩色图标自带颜色；单色图标跟着文字色、选中色染色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryIcon {

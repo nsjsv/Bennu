@@ -1,7 +1,6 @@
 //! 任务面板里 LocalSend 收发的一行：与文件任务同一种卡片，标题和小图标按钮（取消、清除）一行、
 //! 进度条、「状态 · 已传 / 总量 · 速度 · 第几个」，结束后列出没成的文件。
 
-
 use crate::app::transfer::{
     DirectSendPhase, DirectSendState, ReceivePhase, ReceiveTask, TransferKind, TransferMessage,
     TransferTask,

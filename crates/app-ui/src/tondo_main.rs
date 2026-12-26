@@ -37,7 +37,6 @@ mod menu;
 mod network;
 mod new_folders;
 mod open_with;
-mod pictures;
 #[cfg(test)]
 mod outline_tests;
 mod preview_window;
@@ -76,6 +75,7 @@ use desktop_linux::{
 use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Activation, DragOrigin, Formats, KeyInput, PointerButton, Transfer};
+use bennu_tondo::Pictures;
 use tondo_ui::{
     swap, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
     WindowId, WindowState, MAIN_WINDOW,
@@ -90,7 +90,6 @@ use crate::shortcuts::{MoveStep, ShortcutAction, ShortcutTarget};
 use crate::startup_rendering::StartupRendering;
 use crate::task::{Action, Task};
 use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
-use pictures::Pictures;
 
 const APP_ID: &str = "bennu";
 

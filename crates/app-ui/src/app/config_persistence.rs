@@ -142,14 +142,6 @@ impl FileBrowser {
 }
 
 #[cfg(test)]
-mod hand_pointer_tests {
-    
-
-    
-
-}
-
-#[cfg(test)]
 mod file_icon_style_tests {
     use bennu_theme::file_icons::FileIconStyle;
 

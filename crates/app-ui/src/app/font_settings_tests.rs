@@ -98,4 +98,3 @@ fn the_main_window_size_comes_from_its_layout_not_from_resize_events() {
     );
     assert_eq!(browser.main_window_width, 943.4);
 }
-

@@ -266,4 +266,3 @@ async fn pdf_restricted_only_by_owner_password_still_previews() {
         (300.0, 200.0)
     );
 }
-

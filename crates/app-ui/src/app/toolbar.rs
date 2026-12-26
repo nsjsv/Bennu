@@ -4,7 +4,6 @@
 use crate::task::Task;
 
 use bennu_theme::icons::IconSymbol;
-use bennu_theme::segmented_buttons::SEGMENT_WIDTH;
 
 use super::toolbar_editing::ToolbarEditingMessage;
 use super::toolbar_file_drop::DroppedFilesCommand;
@@ -21,6 +20,8 @@ use crate::toolbar::{user_rows, RowItems, ToolbarBar, ToolbarItem};
 /// 动作按钮的图标：动作没有自己的图标。
 pub(crate) const ACTION_ICON: IconSymbol = IconSymbol::Play;
 pub(crate) const TOOLBAR_ICON_SIZE: f32 = 16.0;
+/// 只有图标的按钮多宽。
+const BUTTON_WIDTH: f32 = 34.0;
 /// 拖着选中统计、键盘状态进栏时留的空位：它们的宽度随内容变，取个看得出的宽度。
 const TEXT_ITEM_DRAG_WIDTH: f32 = 96.0;
 /// 拖着搜索框进栏时的空位：搜索中更宽。
@@ -193,7 +194,7 @@ impl FileBrowser {
             ToolbarItem::Button(_)
             | ToolbarItem::TerminalDrawer
             | ToolbarItem::LocalSend
-            | ToolbarItem::LocalSendDevice(_) => SEGMENT_WIDTH,
+            | ToolbarItem::LocalSendDevice(_) => BUTTON_WIDTH,
             ToolbarItem::SearchBox if self.open_search().is_some() => SEARCHING_INPUT_WIDTH,
             ToolbarItem::SearchBox => SEARCH_INPUT_WIDTH,
             ToolbarItem::AddressBar => crate::toolbar::ADDRESS_BAR_MIN_WIDTH,

@@ -37,15 +37,9 @@ impl FileBrowser {
                 let Some(folder) = paths.first().and_then(|path| path.parent()) else {
                     return Task::none();
                 };
-                let folder = folder.to_path_buf();
-                let in_folder = paths
-                    .into_iter()
-                    .filter(|path| path.parent() == Some(folder.as_path()))
-                    .collect::<Vec<PathBuf>>();
                 self.operation_queue.close_panel();
-                let navigation = self.navigate_unless_there(folder);
-                self.select_operation_result_paths(in_folder);
-                navigation
+                let navigation = self.navigate_unless_there(folder.to_path_buf());
+                Task::batch([navigation, self.select_results(paths)])
             }
             Landing::Trash => {
                 self.operation_queue.close_panel();

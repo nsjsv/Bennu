@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::actions::type_filter::{TypeFilter, TypePattern};
 use crate::actions::{ActionNotice, ActionStep};
+use crate::app::selection::choose_listed_file;
 use crate::config;
 use crate::context_menu_rows::{MenuRow, MenuRowKind};
 use crate::shortcuts::{FileContentKey, KeyArea, KeyPress, ShortcutTarget};
@@ -91,7 +92,7 @@ fn only_actions_for_the_selected_types_are_offered() {
             definition("for-anything", TypeFilter::Anything),
         ],
     );
-    browser.select_path(notes);
+    choose_listed_file(&mut browser, &notes);
     assert_eq!(action_labels(&menu_rows(&browser)), ["for-anything"]);
 }
 

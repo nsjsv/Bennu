@@ -169,6 +169,7 @@ impl FileBrowser {
         // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
         replay_changes_queued_during_current_scan(tab, request.generation, &sort_options);
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
+        let awaited_results = tab.awaited_results.take();
         tab.directory_order_phase =
             directory_order_phase_after_collection(&sort_options, &tab.entries);
         let gone = self.interaction_targets_missing_from(&path, &entries);
@@ -197,8 +198,10 @@ impl FileBrowser {
         }
         let command = self.focus_created_entry_for_rename();
         self.clamp_pane_viewports(&[pane_id]);
+        let results = awaited_results.map(|results| self.select_results(results));
         Task::batch([
             command,
+            results.unwrap_or_else(Task::none),
             folder_sizes,
             self.schedule_thumbnail_refresh_for_pane(pane_id),
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use file_core::{validate_entry_name, EntryNameKind, ResolvedEntryChange};
 use file_operations::{
     path_after_completed_migrations, CompletedPathMigration, CompletedPathMigrations,
-    FileOperationCompletion, FileOperationOutcome, RenameRejection,
+    FileOperationCompletion, FileOperationOutcome, Landing, RenameRejection,
 };
 
 use super::task_end::TaskOwner;
@@ -191,6 +191,12 @@ impl FileBrowser {
     ) -> Task<Message> {
         self.close_space_shortage_of(task_id);
         let completed_operation = self.operation_queue.operation(task_id).cloned();
+        let made = match &completion {
+            FileOperationCompletion::Succeeded(outcome) => outcome.landing(),
+            FileOperationCompletion::Failed { .. }
+            | FileOperationCompletion::Canceled(_)
+            | FileOperationCompletion::RenameRejected { .. } => Landing::Nowhere,
+        };
         let queue_outcome = queue_finish_from_completion(&completion);
         let Some(terminal_status) = self.operation_queue.finish(task_id, queue_outcome) else {
             return Task::none();
@@ -236,7 +242,7 @@ impl FileBrowser {
                 tasks.push(self.open_directory_in_new_tab(path));
             }
             (Some(CreatedEntryAfter::Select), Some(path)) => {
-                self.select_operation_result_paths(vec![path]);
+                tasks.push(self.select_results([path].into()));
             }
             (_, _) => {
                 if let Some(path) = created_path {
@@ -251,17 +257,8 @@ impl FileBrowser {
                 .as_deref()
                 .is_some_and(QueuedFileOperation::selects_completed_copies)
         {
-            if let FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
-                transfers,
-                ..
-            }) = &completion
-            {
-                self.select_operation_result_paths(
-                    transfers
-                        .iter()
-                        .map(|transfer| transfer.target.clone())
-                        .collect(),
-                );
+            if let Landing::Entries(copies) = made {
+                tasks.push(self.select_results(copies));
             }
         }
 

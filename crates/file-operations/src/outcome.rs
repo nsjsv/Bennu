@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bennu_localization::{tr_in, UiLanguage};
 use file_core::{
@@ -309,7 +310,7 @@ fn metadata_loss_warning(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Landing {
     /// 生成、放到、改成的这些条目（第一项所在的文件夹打开，同一文件夹里的都选中）。
-    Entries(Vec<PathBuf>),
+    Entries(Arc<[PathBuf]>),
     /// 进了回收站。
     Trash,
     /// 没有能看的：永久删除了、清空了回收站、执行了命令。
@@ -343,7 +344,7 @@ impl FileOperationOutcome {
         if entries.is_empty() {
             Landing::Nowhere
         } else {
-            Landing::Entries(entries)
+            Landing::Entries(entries.into())
         }
     }
 }

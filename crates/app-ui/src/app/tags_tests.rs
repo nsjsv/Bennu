@@ -672,7 +672,8 @@ async fn the_menu_marks_the_tags_the_selection_has() {
         (vec![&first], RowMark::Checked),
         (vec![&first, &second], RowMark::Mixed),
     ] {
-        browser.select_operation_result_paths(selected.into_iter().cloned().collect());
+        let selected = selected.into_iter().cloned().collect();
+        browser.tab_mut().selected_paths.replace(selected);
         let opened = browser.update(Message::FileMenuOpened);
         drive(&mut browser, opened).await;
         assert_eq!(marks(&browser), [("工作".to_owned(), mark)]);

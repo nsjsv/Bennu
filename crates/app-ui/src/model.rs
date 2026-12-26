@@ -662,6 +662,7 @@ pub(crate) enum Message {
     ApplicationLogThresholdSelected(ApplicationLogLevel),
     ShowHiddenFilesToggled,
     ListDirectorySizeDisplayModeToggled,
+    GpuAccelerationToggled,
     HandPointerOnControlsToggled,
     VisibleColumnCountSelected(usize),
     ColumnWidthAdjustModeSelected(crate::config::ColumnWidthAdjustMode),

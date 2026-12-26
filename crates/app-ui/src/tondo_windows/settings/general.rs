@@ -1,7 +1,7 @@
 //! 「常规」：语言、启动、终端、显卡。
 
 use desktop_linux::TerminalChoice;
-use tondo_ui::switch;
+use tondo_ui::{switch, Rendering};
 
 use super::chrome::page;
 use crate::app::FileBrowser;
@@ -21,7 +21,43 @@ pub(crate) struct GeneralPage {
     launch: Choices<LaunchWindowPolicy>,
     terminal: Choices<TerminalChoice>,
     shell: Choices<String>,
+    acceleration: Acceleration,
     gpu: RenderingGpuPreference,
+}
+
+/// 「显卡加速」开没开，或者这台机器上没有能用的显卡。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Acceleration {
+    Unusable,
+    Off,
+    On,
+}
+
+impl Acceleration {
+    fn of(browser: &FileBrowser) -> Self {
+        match (
+            browser.startup_rendering_backend().gpu_if_usable(),
+            browser.user_config().gpu_acceleration,
+        ) {
+            (Rendering::Cpu, _) => Self::Unusable,
+            (Rendering::Gpu, false) => Self::Off,
+            (Rendering::Gpu, true) => Self::On,
+        }
+    }
+
+    fn view(self) -> tondo_ui::Element<WindowsApp> {
+        let toggle = switch(String::new(), self == Self::On);
+        let (note, toggle) = match self {
+            Self::Unusable => (tr!("No graphics card here can draw the interface"), toggle),
+            Self::Off | Self::On => (
+                tr!("Smoother on high-resolution screens, uses more memory"),
+                toggle.on_toggle(|app: &mut WindowsApp, _| {
+                    app.send(Message::GpuAccelerationToggled);
+                }),
+            ),
+        };
+        setting(tr!("GPU acceleration"), Some(Note::Hint(note)), toggle)
+    }
 }
 
 impl GeneralPage {
@@ -64,6 +100,7 @@ impl GeneralPage {
             ),
             terminal: terminal_choices(browser),
             shell: shell_choices(&config.terminal_shell),
+            acceleration: Acceleration::of(browser),
             gpu: browser.rendering_gpu_preference,
         }
     }
@@ -129,16 +166,19 @@ impl GeneralPage {
                     ],
                 ),
                 group(
-                    None,
-                    vec![setting(
-                        tr!("Discrete GPU"),
-                        None,
-                        switch(String::new(), discrete).on_toggle(
-                            move |app: &mut WindowsApp, _| {
-                                app.send(Message::RenderingGpuPreferenceSelected(other_gpu));
-                            },
+                    Some(tr!("Graphics")),
+                    vec![
+                        self.acceleration.view(),
+                        setting(
+                            tr!("Discrete GPU"),
+                            None,
+                            switch(String::new(), discrete).on_toggle(
+                                move |app: &mut WindowsApp, _| {
+                                    app.send(Message::RenderingGpuPreferenceSelected(other_gpu));
+                                },
+                            ),
                         ),
-                    )],
+                    ],
                 ),
             ],
         )

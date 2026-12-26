@@ -74,6 +74,16 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("%1 columns", "%1 栏"),
     ("Hand Pointer Over Clickable Items", "可点的地方显示手形指针"),
     ("When off, only links show the hand", "关掉时只有链接显示手形"),
+    ("Graphics", "显卡"),
+    ("GPU acceleration", "显卡加速"),
+    (
+        "Smoother on high-resolution screens, uses more memory",
+        "高分屏更流畅，多占一些内存",
+    ),
+    (
+        "No graphics card here can draw the interface",
+        "这台电脑没有能画界面的显卡",
+    ),
     ("Discrete GPU", "独立显卡"),
     ("Restart Required", "需要重启"),
     ("Restart", "重启"),

@@ -131,6 +131,35 @@ fn controls_send_the_main_window_its_own_messages() {
     ));
 }
 
+/// 没试通显卡的机器上「显卡加速」点不动；试通了的点一下就换，独立显卡那一项不受影响。
+#[test]
+fn gpu_acceleration_can_only_be_turned_on_where_the_gpu_works() {
+    use crate::startup_rendering::{StartupRenderingBackend, StartupRenderingEnvironment};
+    for (backend, usable) in [
+        (StartupRenderingBackend::Software, false),
+        (StartupRenderingBackend::Vulkan, true),
+    ] {
+        let mut browser = browser_on(SettingsCategory::General);
+        browser.start_rendering_with(StartupRenderingEnvironment::fast_default(backend));
+        let mut window = open(&browser);
+        let [acceleration, discrete] = window.spots(Role::Switch)[..] else {
+            panic!("通用页只有显卡那两个开关");
+        };
+        window.click(acceleration);
+        let sent = window.sent();
+        assert_eq!(
+            matches!(sent.as_slice(), [Message::GpuAccelerationToggled]),
+            usable,
+            "{sent:?}"
+        );
+        window.click(discrete);
+        assert!(matches!(
+            window.sent().as_slice(),
+            [Message::RenderingGpuPreferenceSelected(_)]
+        ));
+    }
+}
+
 /// 组里相邻两项中间一条线：组标题下面、最后一项下面、只有一项的组里都没有。屏幕放大 1.25 倍、界面字号
 /// 再放大一点时，线还是整一个像素厚，不是糊的一条灰带。
 #[test]

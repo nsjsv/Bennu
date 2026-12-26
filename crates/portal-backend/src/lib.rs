@@ -205,8 +205,8 @@ async fn build_portal_connection(
 }
 
 /// 跑文件选择服务，界面出错才返回。渲染用的环境变量、状态库的连接由调用方先备好：主题、侧边栏、预览偏好都读主程序的
-/// 状态库。`video_rendering`：放视频的窗口用什么画。
-pub fn run(video_rendering: tondo_ui::Rendering) -> Result<(), tondo_linux::RunError> {
+/// 状态库。`gpu_if_usable`：放视频的窗口、开了「显卡加速」时每个窗口用什么画。
+pub fn run(gpu_if_usable: tondo_ui::Rendering) -> Result<(), tondo_linux::RunError> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -251,7 +251,7 @@ pub fn run(video_rendering: tondo_ui::Rendering) -> Result<(), tondo_linux::RunE
     let fonts = theme::read_stored_fonts(&theme::state_database_path());
     bennu_theme::font_families::adopt_font_families(&fonts.interface_font, &fonts.monospace_font);
     bennu_preview::svg_fonts::share_interface_fonts();
-    tondo_shell::run(fonts.interface_scale(), video_rendering)
+    tondo_shell::run(fonts.interface_scale(), gpu_if_usable)
 }
 
 #[cfg(test)]
@@ -267,6 +267,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             sidebar_style: bennu_theme::window_controls::SidebarStyle::Embedded,
             window_transparency: bennu_theme::window_controls::WindowTransparency::default(),
             corner_roundness: bennu_theme::window_controls::CornerRoundness::default(),
+            gpu_acceleration: false,
             window_controls: bennu_theme::window_controls::WindowControlsConfig::default(),
             file_icon_style: bennu_theme::file_icons::FileIconStyle::default(),
             clickable_pointer: tondo_ui::PointerShape::Default,

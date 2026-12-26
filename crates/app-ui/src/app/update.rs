@@ -699,6 +699,7 @@ impl FileBrowser {
             Message::NetworkListThumbnailDownloadsToggled => {
                 self.toggle_network_list_thumbnail_downloads()
             }
+            Message::GpuAccelerationToggled => self.toggle_gpu_acceleration(),
             Message::HandPointerOnControlsToggled => self.toggle_hand_pointer_on_controls(),
             Message::SearchContentIndexingToggled => self.toggle_search_content_indexing(),
             Message::PreviewSizeLimitInputChanged(kind_index, value) => {

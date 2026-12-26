@@ -320,6 +320,10 @@ impl App for WindowsApp {
         shown.unwrap_or_else(|| space(0, 0).into())
     }
 
+    fn rendering(&self, _window: WindowId) -> tondo_ui::Rendering {
+        self.snapshot.rendering
+    }
+
     /// 框架自己画、读屏念的字（输入框的右键菜单、后缀小块上的 ×）跟着界面语言。
     fn labels(&self) -> Labels {
         Labels {

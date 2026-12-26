@@ -49,9 +49,9 @@ impl StartupRenderingBackend {
         }
     }
 
-    /// 放视频的窗口用什么画：转颜色、缩放一秒几十遍，CPU 画要多花一个核。启动时没在画屏幕的那块显卡上试通的一直用
-    /// CPU。
-    pub(crate) fn video_rendering(self) -> tondo_ui::Rendering {
+    /// 能用显卡画就用显卡：放视频的窗口（转颜色、缩放一秒几十遍，CPU 画要多花一个核），开了「显卡加速」时所有窗口。
+    /// 启动时没在显卡上试通的一直用 CPU。
+    pub(crate) fn gpu_if_usable(self) -> tondo_ui::Rendering {
         match self {
             Self::Vulkan => tondo_ui::Rendering::Gpu,
             Self::Gl | Self::Software => tondo_ui::Rendering::Cpu,

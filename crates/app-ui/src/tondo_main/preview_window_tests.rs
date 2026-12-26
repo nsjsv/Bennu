@@ -12,6 +12,7 @@ use tondo_ui::{WindowState, MAIN_WINDOW};
 
 use super::{window, window_id, PreviewWindowShell};
 use crate::app::FileBrowser;
+use crate::model::Message;
 use crate::tondo_main::{MainShell, Pictures};
 
 pub(in crate::tondo_main) fn shell() -> MainShell {
@@ -200,7 +201,7 @@ fn the_window_showing_a_playing_video_keeps_the_screen_awake() {
 }
 
 #[test]
-fn only_the_window_showing_a_video_is_painted_by_the_gpu() {
+fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
     use crate::startup_rendering::{StartupRenderingBackend, StartupRenderingEnvironment};
     use tondo_ui::{App, Rendering};
     let mut shell = shell();
@@ -224,6 +225,13 @@ fn only_the_window_showing_a_video_is_painted_by_the_gpu() {
     assert_eq!(painted_by(&shell), [Rendering::Gpu, Rendering::Cpu]);
     opened(&mut shell);
     assert_eq!(painted_by(&shell), [Rendering::Cpu, Rendering::Gpu]);
+    shell.browser.preview_engine.video_preview = None;
+    drop(shell.browser.update(Message::GpuAccelerationToggled));
+    assert_eq!(
+        painted_by(&shell),
+        [Rendering::Gpu, Rendering::Gpu],
+        "开了显卡加速，马上换"
+    );
     shell
         .browser
         .start_rendering_with(StartupRenderingEnvironment::fast_default(

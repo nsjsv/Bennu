@@ -359,6 +359,8 @@ pub(crate) struct UserConfig {
     pub(crate) color_scheme: ColorSchemePreset,
     /// 可点的控件上显示手形指针；关掉时只有真链接显示手形。
     pub(crate) hand_pointer_on_controls: bool,
+    /// 所有窗口都用显卡画。关着时只有放视频的窗口用。
+    pub(crate) gpu_acceleration: bool,
     /// 文件、文件夹图标用彩色的还是跟文字同色的线条图标。
     pub(crate) file_icon_style: bennu_theme::file_icons::FileIconStyle,
     pub(crate) browser_view_mode: BrowserViewMode,
@@ -509,6 +511,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
+        gpu_acceleration: false,
         file_icon_style: bennu_theme::file_icons::FileIconStyle::Colored,
         browser_view_mode: BrowserViewMode::Columns,
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
@@ -584,6 +587,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
+        gpu_acceleration: false,
         file_icon_style: bennu_theme::file_icons::FileIconStyle::Colored,
         browser_view_mode: BrowserViewMode::Columns,
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,

@@ -11,6 +11,19 @@ impl FileBrowser {
         self.startup_rendering_environment.backend()
     }
 
+    /// 没放视频的窗口用什么画。
+    pub(crate) fn interface_rendering(&self) -> tondo_ui::Rendering {
+        match self.user_config.gpu_acceleration {
+            true => self.startup_rendering_backend().gpu_if_usable(),
+            false => tondo_ui::Rendering::Cpu,
+        }
+    }
+
+    pub(super) fn toggle_gpu_acceleration(&mut self) -> Task<Message> {
+        self.user_config.gpu_acceleration = !self.user_config.gpu_acceleration;
+        self.persist_user_preferences_command()
+    }
+
     #[cfg(test)]
     pub(crate) fn start_rendering_with(&mut self, environment: StartupRenderingEnvironment) {
         self.startup_rendering_environment = environment;

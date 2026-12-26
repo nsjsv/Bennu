@@ -38,8 +38,8 @@ use crate::{Message, PickerDaemon};
 /// 程序名：窗口规则按它写（调用方没给父窗口时选择窗不会自动悬浮），和主程序的 `bennu-*` 窗口一家。
 const APP_ID: &str = "bennu-filechooser";
 
-/// `zoom` 是主程序设置里的界面字号，`video_rendering` 是放视频的窗口用什么画。
-pub(crate) fn run(zoom: f32, video_rendering: Rendering) -> Result<(), tondo_linux::RunError> {
+/// `zoom` 是主程序设置里的界面字号，`gpu_if_usable` 是能用显卡画时用的画法。
+pub(crate) fn run(zoom: f32, gpu_if_usable: Rendering) -> Result<(), tondo_linux::RunError> {
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("bennu-portal-tasks")
@@ -49,13 +49,13 @@ pub(crate) fn run(zoom: f32, video_rendering: Rendering) -> Result<(), tondo_lin
     let runtime = executor.enter();
     let daemon = PickerDaemon::new();
     drop(runtime);
-    let shell = PortalShell::new(daemon, executor, zoom, video_rendering);
+    let shell = PortalShell::new(daemon, executor, zoom, gpu_if_usable);
     tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
 }
 
 pub(crate) struct PortalShell {
     zoom: f32,
-    video_rendering: Rendering,
+    gpu_if_usable: Rendering,
     daemon: PickerDaemon,
     executor: tokio::runtime::Runtime,
     handle: Option<Handle<PortalShell>>,
@@ -154,11 +154,11 @@ impl PortalShell {
         daemon: PickerDaemon,
         executor: tokio::runtime::Runtime,
         zoom: f32,
-        video_rendering: Rendering,
+        gpu_if_usable: Rendering,
     ) -> Self {
         PortalShell {
             zoom,
-            video_rendering,
+            gpu_if_usable,
             daemon,
             executor,
             handle: None,
@@ -440,12 +440,12 @@ impl App for PortalShell {
         preview::content_window(self) == Some(window) && std::mem::take(&mut self.content_keyboard)
     }
 
-    /// 放着视频的窗口按主程序说的画。暂停了还算，接着放时不用再换。
+    /// 放着视频的窗口、开了「显卡加速」时每个窗口，能用显卡画就用，和主程序一样。暂停了还算，接着放时不用再换。
     fn rendering(&self, window: WindowId) -> Rendering {
         let shows_video = preview::content_window(self) == Some(window)
             && self.daemon.preview.engine.video_preview.is_some();
-        match shows_video {
-            true => self.video_rendering,
+        match shows_video || self.daemon.look.gpu_acceleration {
+            true => self.gpu_if_usable,
             false => Rendering::Cpu,
         }
     }
@@ -608,7 +608,7 @@ mod tests {
     use bennu_preview::preview::VideoPreviewPlayback;
 
     #[test]
-    fn only_the_window_showing_a_video_is_painted_as_told() {
+    fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
         let executor = tokio::runtime::Runtime::new().expect("build runtime");
         let mut shell = PortalShell::new(crate::test_daemon(), executor, 1.0, Rendering::Gpu);
         let (picker, preview) = (window::Id::unique(), window::Id::unique());
@@ -621,5 +621,11 @@ mod tests {
         shell.daemon.preview.engine.video_preview = Some(playback);
         assert_eq!(shell.rendering(preview::PREVIEW_WINDOW), Rendering::Gpu);
         assert_eq!(shell.rendering(1), Rendering::Cpu);
+
+        shell.daemon.preview.engine.video_preview = None;
+        shell.daemon.look.gpu_acceleration = true;
+        for window in [preview::PREVIEW_WINDOW, 1] {
+            assert_eq!(shell.rendering(window), Rendering::Gpu);
+        }
     }
 }

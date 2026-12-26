@@ -27,6 +27,7 @@ pub(crate) struct StoredAppearance {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
     pub(crate) corner_roundness: CornerRoundness,
+    pub(crate) gpu_acceleration: bool,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) hand_pointer_on_controls: bool,
@@ -41,6 +42,7 @@ pub(crate) struct PickerLook {
     pub(crate) sidebar_style: SidebarStyle,
     pub(crate) window_transparency: WindowTransparency,
     pub(crate) corner_roundness: CornerRoundness,
+    pub(crate) gpu_acceleration: bool,
     pub(crate) window_controls: WindowControlsConfig,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) clickable_pointer: PointerShape,
@@ -61,6 +63,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: appearance.sidebar_style,
             window_transparency: appearance.window_transparency,
             corner_roundness: appearance.corner_roundness,
+            gpu_acceleration: appearance.gpu_acceleration,
             window_controls: appearance.window_controls,
             file_icon_style: appearance.file_icon_style,
             clickable_pointer: clickable_pointer(appearance.hand_pointer_on_controls),
@@ -71,6 +74,7 @@ pub(crate) fn resolve_look(system_mode: AppearanceMode) -> PickerLook {
             sidebar_style: SidebarStyle::default(),
             window_transparency: WindowTransparency::default(),
             corner_roundness: CornerRoundness::default(),
+            gpu_acceleration: false,
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             clickable_pointer: clickable_pointer(false),
@@ -110,6 +114,8 @@ struct AppearanceSettings {
     window_transparency: u8,
     #[serde(default = "default_corner_roundness")]
     corner_roundness: u8,
+    #[serde(default)]
+    gpu_acceleration: bool,
     #[serde(default = "default_window_controls")]
     window_controls: Vec<StoredWindowControl>,
     /// 主程序存的是 `Option<bool>`：没改过是 null，旧数据没有这个键。
@@ -136,6 +142,7 @@ impl Default for AppearanceSettings {
             sidebar_style: default_sidebar_style(),
             window_transparency: default_window_transparency(),
             corner_roundness: default_corner_roundness(),
+            gpu_acceleration: false,
             window_controls: default_window_controls(),
             hand_pointer_on_controls: None,
             file_icon_style: None,
@@ -228,6 +235,7 @@ fn read_stored_appearance(db_path: &Path) -> Option<StoredAppearance> {
             .and_then(FileIconStyle::from_config_value)
             .unwrap_or_default(),
         hand_pointer_on_controls: stored.hand_pointer_on_controls.unwrap_or_default(),
+        gpu_acceleration: stored.gpu_acceleration,
     })
 }
 
@@ -353,6 +361,7 @@ mod tests {
             sidebar_style: SidebarStyle::Embedded,
             window_transparency: WindowTransparency::default(),
             corner_roundness: CornerRoundness::default(),
+            gpu_acceleration: false,
             window_controls: WindowControlsConfig::default(),
             file_icon_style: FileIconStyle::default(),
             hand_pointer_on_controls: false,
@@ -432,12 +441,13 @@ mod tests {
         };
 
         write(
-            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"floating","window_transparency":7,"corner_roundness":0}"#,
+            r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"floating","window_transparency":7,"corner_roundness":0,"gpu_acceleration":true}"#,
         );
         let appearance = read_stored_appearance(&database).expect("stored appearance");
         assert_eq!(appearance.sidebar_style, SidebarStyle::Floating);
         assert_eq!(appearance.window_transparency.percent(), 7);
         assert_eq!(appearance.corner_roundness.percent(), 0);
+        assert!(appearance.gpu_acceleration);
 
         write(
             r#"{"theme_mode":"dark","color_scheme":"nord","sidebar_style":"glass","window_transparency":90}"#,

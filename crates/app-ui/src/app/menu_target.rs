@@ -16,7 +16,7 @@ pub(super) struct ChoiceBeforeMenu {
     focus: Option<PathBuf>,
     anchor: Option<PathBuf>,
     column: Option<PathBuf>,
-    /// 借出去以后选中的版本：又变过（菜单开着时换了文件夹、选了别的）就不还了。
+    /// 借出去以后选中的版本：又变过（菜单开着时换了文件夹、选了别的）就不算借着了，见 [`FileBrowser::lent_choice`]。
     lent: u64,
 }
 
@@ -67,15 +67,10 @@ impl FileBrowser {
 
     /// 菜单收起了：没点过要改选中的，还是原来选的那几个。
     pub(super) fn restore_choice_before_menu(&mut self) -> Task<Message> {
-        let Some(before) = self.menu_target.take() else {
+        let lent = self.lent_choice().is_some();
+        let Some(before) = self.menu_target.take().filter(|_| lent) else {
             return Task::none();
         };
-        let still_open = self
-            .pane_view(before.pane)
-            .is_some_and(|_| self.pane_tab(before.pane).id == before.tab);
-        if !still_open || self.pane_tab(before.pane).selected_paths.revision() != before.lent {
-            return Task::none();
-        }
         self.activate_pane(before.pane);
         self.focused_column_directory = before.column;
         let tab = self.tab_mut();
@@ -88,12 +83,15 @@ impl FileBrowser {
         ])
     }
 
+    /// 选中现在借给菜单对着的那几项时，原来选的。选中又变过就不算了：画成选中的和删除、复制动手的总是同一批。
+    fn lent_choice(&self) -> Option<&ChoiceBeforeMenu> {
+        let before = self.menu_target.as_ref()?;
+        let tab = self.pane_by_id(before.pane)?.tab();
+        (tab.id == before.tab && tab.selected_paths.revision() == before.lent).then_some(before)
+    }
+
     pub(super) fn shown_choice(&self, pane_id: BrowserPaneId) -> ShownChoice<'_> {
-        match self
-            .menu_target
-            .as_ref()
-            .filter(|menu| menu.pane == pane_id)
-        {
+        match self.lent_choice().filter(|menu| menu.pane == pane_id) {
             Some(before) => ShownChoice {
                 paths: &before.paths,
                 anchor: before.anchor.as_ref(),
@@ -111,9 +109,7 @@ impl FileBrowser {
     }
 
     pub(super) fn unselected_menu_target(&self, pane_id: BrowserPaneId) -> Option<&SelectedPaths> {
-        self.menu_target
-            .as_ref()
-            .filter(|menu| menu.pane == pane_id)?;
+        self.lent_choice().filter(|menu| menu.pane == pane_id)?;
         Some(&self.pane_tab(pane_id).selected_paths)
     }
 }

@@ -101,12 +101,15 @@ fn a_right_click_on_one_of_the_chosen_is_for_all_of_them_and_rings_nothing() {
     assert_eq!(browser.tab().selected_paths.len(), 3);
 }
 
-/// 菜单开着时换了选中（别的程序让它定位到一个文件）：收起菜单不把旧的选中盖回来。
+/// 菜单开着时换了选中（别的程序让它定位到一个文件）：马上画成选中的，不然亮着的是一个、按删除删的是另一个；收起菜单
+/// 也不把旧的选中盖回来。
 #[test]
 fn a_choice_made_while_the_menu_is_open_is_not_undone_by_closing_it() {
     let mut browser = browser_with_item_two_chosen();
     right_click(&mut browser, only(4));
     drop(browser.update(Message::ListSelectionChosen(PANE, only(0))));
+    assert_eq!(browser.list_selection(PANE).ranges, vec![0..1]);
+    assert!(browser.list_menu_target(PANE).ranges.is_empty());
     drop(browser.update(Message::FileMenuClosed));
     assert_eq!(browser.list_selection(PANE).ranges, vec![0..1]);
 }

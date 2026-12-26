@@ -4,7 +4,7 @@ use alloc::borrow::ToOwned;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use fontdb::Family;
-use swash::text::Codepoint as _;
+use icu_normalizer::properties::CanonicalComposition;
 use unicode_script::Script;
 
 use crate::{Attrs, Font, FontMatchAttrs, FontMatchKey, FontSystem};
@@ -102,9 +102,14 @@ impl ClusterChars {
         if separate.len() < 2 {
             return Self(Vec::from([separate]));
         }
+        // 不用 swash 的 `compose`：不成对的谚文字母它也拼，拼出来的数不是字。
+        let compositions = CanonicalComposition::new();
         let mut composed: Vec<char> = Vec::with_capacity(separate.len());
         for &c in &separate {
-            match composed.last().and_then(|last| char::compose(*last, c)) {
+            match composed
+                .last()
+                .and_then(|last| compositions.compose(*last, c))
+            {
                 Some(joined) => {
                     composed.pop();
                     composed.push(joined);

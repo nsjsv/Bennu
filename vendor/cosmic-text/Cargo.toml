@@ -101,6 +101,11 @@ version = "0.16"
 optional = true
 default-features = false
 
+[dependencies.icu_normalizer]
+version = "2.2.0"
+features = ["compiled_data"]
+default-features = false
+
 [dependencies.libm]
 version = "0.2.8"
 optional = true

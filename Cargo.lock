@@ -1156,6 +1156,7 @@ dependencies = [
  "bitflags 2.11.1",
  "fontdb",
  "harfrust",
+ "icu_normalizer",
  "linebender_resource_handle",
  "log",
  "rangemap",

@@ -46,7 +46,9 @@ fn explicit_launch_request(
         .iter()
         .map(|path| OsString::from(path.as_os_str()))
         .collect::<Vec<_>>();
-    match parse_arguments(arguments, current_directory).expect("parse explicit paths") {
+    match parse_arguments(arguments, || Ok(current_directory.to_path_buf()))
+        .expect("parse explicit paths")
+    {
         CommandLineAction::Launch(request) => request,
         _ => panic!("expected launch request"),
     }

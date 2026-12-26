@@ -258,7 +258,7 @@ async fn the_old_item_stays_when_the_new_one_cannot_be_copied() {
     }
     assert_eq!(read(&folder.join("precious.txt")), "old");
     assert_eq!(read(&file), "old");
-    assert!(!temp.path().join("out/.file.part").exists());
+    assert_eq!(names_in(&temp.path().join("out")), ["file", "folder"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

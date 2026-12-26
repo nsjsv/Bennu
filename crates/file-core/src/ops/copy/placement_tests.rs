@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
+use super::super::swapping::{backup_path, not_swapped, put_back};
 use super::*;
 use crate::ops::copy::{
     copy_path_with_options, move_path_with_options, FileTransferOptions, MovedSources,
@@ -252,7 +253,7 @@ async fn replacing_swaps_in_the_new_item_and_leaves_nothing_behind() {
     }
 }
 
-/// 替换时新内容没写完就失败：旧目标一点不动，写了一半的新内容留在 `.part` 里。
+/// 替换时新内容没写完就失败：旧目标一点不动，写了一半的新内容删掉；别人的、上次留下的 `.part` 不碰。
 #[tokio::test]
 async fn a_failed_replacement_leaves_the_old_target_alone() {
     let directory = tempdir().unwrap();
@@ -267,6 +268,9 @@ async fn a_failed_replacement_leaves_the_old_target_alone() {
     let target = directory.path().join("target");
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("old"), b"old").unwrap();
+    let leftover = directory.path().join(".target.part");
+    std::fs::create_dir(&leftover).unwrap();
+    std::fs::write(leftover.join("kept"), b"kept").unwrap();
 
     let copied =
         copy_path_with_options(&source, &target, options(TransferConflictStrategy::Replace)).await;
@@ -276,9 +280,13 @@ async fn a_failed_replacement_leaves_the_old_target_alone() {
     )
     .unwrap();
 
-    assert!(copied.is_err());
+    assert!(copied.unwrap_err().unfinished.is_none());
     assert_eq!(names(&target), ["old"]);
-    assert!(directory.path().join(".target.part").is_dir());
+    assert_eq!(names(&leftover), ["kept"]);
+    assert_eq!(
+        names(directory.path()),
+        [".target.part", "source", "target"]
+    );
 }
 
 /// 换到一半有人又占了那个名字：旧的挪不回去，用户得知道它在哪。
@@ -485,7 +493,7 @@ async fn a_replacing_move_across_filesystems_removes_the_source_after_the_swap()
     assert_eq!(names(elsewhere.path()), ["folder"]);
 }
 
-/// 跨盘移动替换一个文件夹，放进 `.part` 放到一半出错：已经放进 `.part` 的源一样不删，旧目标不动。
+/// 跨盘移动替换一个文件夹，放进 `.part` 放到一半出错：源一样不少，旧目标不动，放了一半的删掉。
 #[tokio::test]
 async fn a_replacing_move_that_fails_before_the_swap_keeps_the_whole_source() {
     let here = tempdir().unwrap();
@@ -516,11 +524,7 @@ async fn a_replacing_move_that_fails_before_the_swap_keeps_the_whole_source() {
     assert_eq!(std::fs::read(source.join("a")).unwrap(), b"new a");
     assert!(source.join("sub/locked").is_dir());
     assert_eq!(names(&target), ["old"]);
-    assert_eq!(
-        std::fs::read(elsewhere.path().join(".folder.part/a")).unwrap(),
-        b"new a",
-        "what was already placed stays in the part folder"
-    );
+    assert_eq!(names(elsewhere.path()), ["folder"]);
 }
 
 /// 同一目录的子项同时放：树完整、目录时间照样在所有后代放完之后才补；

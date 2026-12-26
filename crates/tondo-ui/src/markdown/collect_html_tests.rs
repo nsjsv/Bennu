@@ -27,7 +27,7 @@ fn sketch(source: &str) -> Vec<String> {
                     let kind = match kind {
                         TextKind::Paragraph => String::new(),
                         TextKind::Heading(level) => format!("h{level} "),
-                        TextKind::ListItem { depth } => format!("li{depth} "),
+                        TextKind::ListItem { depth, .. } => format!("li{depth} "),
                         TextKind::Quote { depth } => format!("q{depth} "),
                     };
                     let align = match align {

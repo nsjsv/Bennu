@@ -241,6 +241,15 @@ impl<S: 'static> MarkdownEditor<S> {
         let mut pieces = Vec::with_capacity(count - head - tail);
         let mut entries = Vec::with_capacity(count - head - tail);
         let (mut arrived, mut left) = (Vec::new(), Vec::new());
+        let leaving = |at: usize, piece: Piece, entry: Entry| {
+            let left = Left {
+                top: drift(at, &piece),
+                shade: self.motion.shade_now(at),
+                fates: Vec::new(),
+                piece,
+            };
+            (left, entry)
+        };
         let mut old = (head..)
             .zip(old_pieces.into_iter().zip(old_entries))
             .peekable();
@@ -260,8 +269,7 @@ impl<S: 'static> MarkdownEditor<S> {
                     break;
                 }
                 let (at, (piece, entry)) = old.next().expect("刚看过有");
-                let top = drift(at, &piece);
-                left.push((piece, entry, top));
+                left.push(leaving(at, piece, entry));
             }
             if head + entries.len() == index + 1 {
                 continue;
@@ -288,8 +296,7 @@ impl<S: 'static> MarkdownEditor<S> {
             pieces[index - head] = lay(&mut shaper, &from, &mut entries[index - head]);
         }
         for (at, (piece, entry)) in old {
-            let top = drift(at, &piece);
-            left.push((piece, entry, top));
+            left.push(leaving(at, piece, entry));
         }
         was.extend(tail_was);
         laid.entries.splice(head..head, entries);
@@ -302,8 +309,8 @@ impl<S: 'static> MarkdownEditor<S> {
         for was in was.iter_mut().flatten() {
             *was += distance;
         }
-        for (_, _, top) in &mut left {
-            *top += distance;
+        for (left, _) in &mut left {
+            left.top += distance;
         }
         // 一个个滑的字只要离光标最近的一屏左右：粘贴、删掉一大篇时远处的直接到位（反正看不见），不为几百万个字算。
         let near = self.motion.caret_top();
@@ -318,14 +325,14 @@ impl<S: 'static> MarkdownEditor<S> {
             (index, fates)
         })
         .collect();
-        left.retain(|(piece, _, _)| piece.is_laid());
-        let left = nearest(left, near, |(piece, _, top)| {
-            (*top, piece.height(), piece.len())
+        left.retain(|(left, _)| left.piece.is_laid());
+        let left = nearest(left, near, |(left, _)| {
+            (left.top, left.piece.height(), left.piece.len())
         })
         .into_iter()
-        .map(|(piece, entry, top)| {
-            let fates = fates(&piece, &entry, &state, synced);
-            Left { piece, top, fates }
+        .map(|(left, entry)| Left {
+            fates: fates(&left.piece, &entry, &state, synced),
+            ..left
         })
         .collect();
         let moved = Moved {

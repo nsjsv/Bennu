@@ -26,11 +26,9 @@ const BLOCK_GAP: f32 = 10.0;
 const HEADING_SPACE: f32 = 8.0;
 /// 列表每深一层、引用每多套一层往里缩多少。
 const INDENT: f32 = 20.0;
-/// 列表项前面的符号占多宽，和后面的字隔多远。
-const MARKER_WIDTH: f32 = 22.0;
-const MARKER_GAP: f32 = 4.0;
-/// 待办项的勾选框多大。
+/// 待办项的勾选框多大，和后面的字隔多远。
 const CHECK_SIZE: f32 = 14.0;
+const CHECK_GAP: f32 = 6.0;
 /// 引用左边那道竖条多宽，和字隔多远。
 const QUOTE_BAR: f32 = 3.0;
 const QUOTE_GAP: f32 = 12.0;
@@ -186,6 +184,15 @@ enum Deco {
     Panel {
         label: Option<TextLine>,
     },
+}
+
+impl Deco {
+    fn x(&self) -> f32 {
+        match self {
+            Deco::Marker { x, .. } | Deco::Check { x, .. } | Deco::Quote { x } => *x,
+            Deco::Plain | Deco::Fold { .. } | Deco::Panel { .. } => 0.0,
+        }
+    }
 }
 
 impl Sheet {
@@ -656,18 +663,26 @@ impl Piece {
         }
     }
 
-    /// 旁边有列表的点、待办框、引用的竖条（只有渲染好的块有）。
-    pub(crate) fn marked(&self) -> bool {
-        matches!(
-            self.body(),
-            Some(Body::Run(Run {
-                deco: Deco::Marker { .. }
-                    | Deco::Check { .. }
-                    | Deco::Quote { .. }
-                    | Deco::Fold { .. },
-                ..
-            }))
-        )
+    /// 旁边画的和 `other` 旁边的是同一种，离块左边一样远（都没画也算）。
+    pub(crate) fn marked_like(&self, other: &Piece) -> bool {
+        let deco = |piece: &Piece| match piece.body() {
+            Some(Body::Run(run)) => Some((std::mem::discriminant(&run.deco), run.deco.x())),
+            Some(Body::Table(_) | Body::Rule) | None => None,
+        };
+        deco(self) == deco(other)
+    }
+
+    /// 旁边画了东西（列表的点、引用的竖条、代码块的底）；折叠的三角不算，它跟着标题一直在。
+    pub(crate) fn is_marked(&self) -> bool {
+        let Some(Body::Run(run)) = self.body() else {
+            return false;
+        };
+        match run.deco {
+            Deco::Marker { .. } | Deco::Check { .. } | Deco::Quote { .. } | Deco::Panel { .. } => {
+                true
+            }
+            Deco::Plain | Deco::Fold { .. } => false,
+        }
     }
 
     /// `keep` 的那些字节开头的字、图照现在排的样子另存一份（换下去的照原样淡出）。

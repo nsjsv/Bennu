@@ -9,7 +9,7 @@ use super::super::grid::CELL_PADDING;
 use super::super::styles::heading_size;
 use super::{
     space_above, Body, Content, Form, Piece, Sheet, CODE_LABEL_GAP, CODE_PADDING, INDENT,
-    MARKER_GAP, MARKER_WIDTH, QUOTE_BAR, QUOTE_GAP,
+    QUOTE_BAR, QUOTE_GAP,
 };
 use crate::theme::TextSize;
 
@@ -234,10 +234,9 @@ impl Piece {
                 let (size, left) = match kind {
                     TextKind::Heading(level) => (heading_size(*level), 0.0),
                     TextKind::Paragraph => (TextSize::Body, 0.0),
-                    TextKind::ListItem { depth } => (
-                        TextSize::Body,
-                        *depth as f32 * INDENT + MARKER_WIDTH + MARKER_GAP,
-                    ),
+                    TextKind::ListItem { depth, .. } => {
+                        (TextSize::Body, (*depth + 1) as f32 * INDENT)
+                    }
                     TextKind::Quote { depth } => (
                         TextSize::Body,
                         depth.saturating_sub(1) as f32 * INDENT + QUOTE_BAR + QUOTE_GAP,

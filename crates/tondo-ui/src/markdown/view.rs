@@ -150,6 +150,7 @@ impl MarkdownView {
             .filter(|(_, piece)| piece.is_laid())
             .map(|(block, piece)| Left {
                 top: was[*block].take().expect("每块都记了"),
+                shade: self.motion.shade_now(*block),
                 fates: fates(*block, &piece),
                 piece,
             })
@@ -465,9 +466,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             &self.motion,
         );
         self.motion.paint_folding(sheet, painter, cx, bounds);
-        let origin = (bounds.x, bounds.y);
-        self.motion
-            .paint_ghosts(painter, cx.text, &cx.theme.palette, origin);
+        self.motion.paint_ghosts(sheet, painter, cx, bounds);
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {

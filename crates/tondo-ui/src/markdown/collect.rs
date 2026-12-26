@@ -125,6 +125,8 @@ struct Picturing {
 struct List {
     /// 下一个序号（无序列表为 `None`）。
     next: Option<u64>,
+    /// 现在这一项的符号。
+    marker: ListMarker,
     /// 写在几层引用里面：再往里的引用是列表项里的引用。
     quote_depth: usize,
 }
@@ -212,8 +214,13 @@ impl Collector<'_> {
                 self.put(Block::Rule, self.whole_lines(range));
             }
             Event::TaskListMarker(checked) => {
-                if let Some(Active::Text { marker, .. }) = &mut self.active {
-                    *marker = Some(ListMarker::Task { done: checked });
+                let task = ListMarker::Task { done: checked };
+                if let Some(list) = self.lists.last_mut() {
+                    list.marker = task;
+                }
+                let item = self.item();
+                if let Some(Active::Text { kind, marker, .. }) = &mut self.active {
+                    (*kind, *marker) = (item, Some(task));
                 }
                 self.reach(range.end);
             }
@@ -296,8 +303,8 @@ impl Collector<'_> {
                 self.enter_list(start);
             }
             Tag::Item => {
-                let (kind, marker) = (self.item(), self.next_marker());
-                self.start_text(kind, Some(marker), range.start);
+                let marker = self.next_marker();
+                self.start_text(self.item(), Some(marker), range.start);
                 // 只有符号的一项（`- ` 后面还没字）：这一项也到这一行行尾。
                 let first_line = line_end(self.source, range.start);
                 self.reach(first_line.min(range.end));
@@ -443,23 +450,30 @@ impl Collector<'_> {
     fn item(&self) -> TextKind {
         TextKind::ListItem {
             depth: self.lists.len().saturating_sub(1),
+            // HTML 里有不写在列表里的 `<li>`。
+            behind: (self.lists.last()).map_or(ListMarker::Bullet, |list| list.marker),
         }
     }
 
     /// 现在这层列表里下一项的符号。
     fn next_marker(&mut self) -> ListMarker {
-        match self.lists.last_mut().and_then(|list| list.next.as_mut()) {
+        let Some(list) = self.lists.last_mut() else {
+            return ListMarker::Bullet;
+        };
+        list.marker = match &mut list.next {
             Some(number) => {
                 *number += 1;
                 ListMarker::Ordered(*number - 1)
             }
             None => ListMarker::Bullet,
-        }
+        };
+        list.marker
     }
 
     fn enter_list(&mut self, start: Option<u64>) {
         self.lists.push(List {
             next: start,
+            marker: ListMarker::Bullet,
             quote_depth: self.quote_depth,
         });
     }

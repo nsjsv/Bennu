@@ -3,6 +3,8 @@
 
 #[path = "markdown_editor_drag_tests.rs"]
 mod drag_tests;
+#[path = "markdown_editor_marker_tests.rs"]
+mod marker_tests;
 #[path = "markdown_editor_page_tests.rs"]
 mod page_tests;
 #[path = "markdown_editor_random_tests.rs"]

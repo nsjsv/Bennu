@@ -10,8 +10,8 @@ use super::super::styles::{
     code_styles, heading_size, inline_styles, space_keys, LiveLook, SourceLook,
 };
 use super::{
-    Body, Deco, Form, Piece, Run, Shaper, CODE_LABEL_GAP, CODE_PADDING, FOLD_ROOM, HEADING_SPACE,
-    INDENT, MARKER_GAP, MARKER_WIDTH, QUOTE_BAR, QUOTE_GAP,
+    Body, Deco, Form, Piece, Run, Shaper, CHECK_GAP, CHECK_SIZE, CODE_LABEL_GAP, CODE_PADDING,
+    FOLD_ROOM, HEADING_SPACE, INDENT, QUOTE_BAR, QUOTE_GAP,
 };
 use crate::theme::{TextSize, Tone};
 use crate::units::Align;
@@ -34,7 +34,7 @@ impl Piece {
                 let pictures = inline.pictures.iter().map(|picture| (picture.at, picture));
                 let run = lay_text(
                     shaper,
-                    (*kind, *marker, *align),
+                    (*kind, marker.map(Mark::Drawn), *align),
                     &inline.text,
                     spans,
                     pictures,
@@ -94,7 +94,7 @@ impl Piece {
     }
 
     /// 编辑器里的一段字（段落、标题、列表项、引用）照原文排、藏了符号的样子（`look`）：缩进、列表的点、引用的竖条
-    /// 和渲染好的一样，列表的符号露出来时不画点。
+    /// 和渲染好的一样；列表的符号露出来时不画点，字还在原来的地方。
     pub(crate) fn live(shaper: &mut Shaper<'_>, block: &Block, look: &LiveLook) -> Self {
         let Block::Text {
             kind,
@@ -105,7 +105,10 @@ impl Piece {
         else {
             return Self::rendered(shaper, block);
         };
-        let marker = marker.filter(|_| look.marker_hidden);
+        let marker = match look.raw_marker {
+            Some(end) => Some(Mark::Written(&look.text[..end])),
+            None => marker.map(Mark::Drawn),
+        };
         let pictures =
             (look.pictures.iter()).map(|(at, picture)| (*at, &content.inline.pictures[*picture]));
         let run = lay_text(
@@ -173,11 +176,27 @@ fn text_weight(kind: TextKind) -> Option<FontWeight> {
     }
 }
 
-/// 排一段分截的字 `text`，`pictures` 是里面的图（第几个字节、是哪张）：缩进、前面的符号（列表项没给的不画）、引用的竖条照
-/// 这一段是什么。
+/// 一段字前面的符号：画出来的，或者编辑器里露着的原文（连着前面的缩进，在这一段字的开头）。
+enum Mark<'a> {
+    Drawn(ListMarker),
+    Written(&'a str),
+}
+
+/// 列表项的字离它的符号多远：接在符号和一个空格后面，和打出来的一样宽。
+fn behind_marker(shaper: &mut Shaper<'_>, marker: ListMarker) -> f32 {
+    match marker {
+        ListMarker::Bullet => body_line(shaper, "- ").width(),
+        ListMarker::Ordered(number) => body_line(shaper, &format!("{number}. ")).width(),
+        ListMarker::Task { .. } => (CHECK_SIZE + CHECK_GAP) * shaper.form.scale,
+        ListMarker::Fold { .. } => unreachable!("折叠的标题不是列表项"),
+    }
+}
+
+/// 排一段分截的字 `text`，`pictures` 是里面的图（第几个字节、是哪张）：缩进、前面的符号（没给的不画）、引用的竖条照这一段
+/// 是什么。
 fn lay_text<'a>(
     shaper: &mut Shaper<'_>,
-    (kind, marker, align): (TextKind, Option<ListMarker>, Align),
+    (kind, mark, align): (TextKind, Option<Mark<'_>>, Align),
     text: &str,
     mut spans: Vec<SpanStyle>,
     pictures: impl IntoIterator<Item = (usize, &'a InlinePicture)>,
@@ -190,23 +209,27 @@ fn lay_text<'a>(
         TextKind::Quote { .. } => (TextSize::Body, Tone::Muted),
         _ => (TextSize::Body, Tone::Text),
     };
-    let (left, deco) = match (kind, marker) {
-        (TextKind::ListItem { depth }, marker) => {
+    let (left, deco) = match (kind, mark) {
+        (TextKind::ListItem { depth, behind }, mark) => {
             let x = (depth as f32 * INDENT * px).round();
-            let left = x + ((MARKER_WIDTH + MARKER_GAP) * px).round();
-            let deco = match marker {
-                Some(ListMarker::Task { done }) => Deco::Check { x, done },
-                Some(ListMarker::Bullet) => Deco::Marker {
-                    label: body_line(shaper, "•"),
-                    x,
-                },
-                Some(ListMarker::Ordered(number)) => Deco::Marker {
-                    label: body_line(shaper, &format!("{number}.")),
-                    x,
-                },
-                Some(ListMarker::Fold { .. }) | None => Deco::Plain,
-            };
-            (left, deco)
+            let words = x + behind_marker(shaper, behind).round();
+            match mark {
+                Some(Mark::Written(raw)) => {
+                    // 原文伸到字的左边去，字不挪；最后的空格可能还没打，照打了算。缩进比画出来的还宽时从头排。
+                    let raw = body_line(shaper, &format!("{} ", raw.trim_end()));
+                    ((words - raw.width()).round().max(0.0), Deco::Plain)
+                }
+                Some(Mark::Drawn(ListMarker::Task { done })) => (words, Deco::Check { x, done }),
+                Some(Mark::Drawn(ListMarker::Bullet)) => {
+                    let label = body_line(shaper, "•");
+                    (words, Deco::Marker { label, x })
+                }
+                Some(Mark::Drawn(ListMarker::Ordered(number))) => {
+                    let label = body_line(shaper, &format!("{number}."));
+                    (words, Deco::Marker { label, x })
+                }
+                Some(Mark::Drawn(ListMarker::Fold { .. })) | None => (words, Deco::Plain),
+            }
         }
         (TextKind::Quote { depth }, _) => {
             // 套了几层的，外面几层的竖条不重复画，只往里缩。
@@ -216,9 +239,10 @@ fn lay_text<'a>(
                 Deco::Quote { x },
             )
         }
-        (TextKind::Paragraph | TextKind::Heading(_), Some(ListMarker::Fold { open })) => {
-            ((FOLD_ROOM * px).round(), Deco::Fold { open })
-        }
+        (
+            TextKind::Paragraph | TextKind::Heading(_),
+            Some(Mark::Drawn(ListMarker::Fold { open })),
+        ) => ((FOLD_ROOM * px).round(), Deco::Fold { open }),
         (TextKind::Paragraph | TextKind::Heading(_), _) => (0.0, Deco::Plain),
     };
     space_keys(&mut spans);

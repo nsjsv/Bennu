@@ -415,16 +415,11 @@ impl Scroller {
         self.offset.target()
     }
 
-    /// 要滚到哪 `top..bottom`（逻辑像素）才露出来：已经露着就是正往那里去的地方。
+    /// 要滚到哪 `top..bottom`（逻辑像素）才露出来：已经露着就是正往那里去的地方。比一屏还高的占满这一屏就算露着。
     pub(crate) fn revealing(&self, top: f64, bottom: f64) -> f64 {
-        let current = self.offset.target();
-        let wanted = if top < current {
-            top
-        } else if bottom > current + self.viewport {
-            bottom - self.viewport
-        } else {
-            current
-        };
+        let (at_top, at_bottom) = (top, bottom - self.viewport);
+        let shown = at_top.min(at_bottom)..=at_top.max(at_bottom);
+        let wanted = self.offset.target().clamp(*shown.start(), *shown.end());
         wanted.clamp(0.0, self.max_offset)
     }
 

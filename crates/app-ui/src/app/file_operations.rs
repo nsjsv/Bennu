@@ -227,6 +227,10 @@ impl FileBrowser {
         self.incoming_orders.forget_finished(&self.operation_queue);
 
         let completed_successfully = matches!(completion, FileOperationCompletion::Succeeded(_));
+        // 重读先开始：下面要选中做出来的，知道正在重读就等读好，不拿还没列出它们的旧列表去找。
+        self.invalidate_list_directory_summaries_around(&changed);
+        let pane_reload_task =
+            self.finish_refresh_task_for_operation(&operation, completed_successfully);
         let user_task = self.task_owner(task_id) == TaskOwner::User;
         let created_path = (completed_successfully && user_task)
             .then(|| match &completion {
@@ -312,9 +316,6 @@ impl FileBrowser {
             tasks.push(self.reopen_rejected_rename(&path, &attempted_name, reason));
         }
 
-        self.invalidate_list_directory_summaries_around(&changed);
-        let pane_reload_task =
-            self.finish_refresh_task_for_operation(&operation, completed_successfully);
         // 挂起期间回收站可能被本批任务改了很多条;终结时若仍有别的批次在跑,
         // 这次补刷会被挂起逻辑再次拦下并重新记脏,最后一个批次结束后刷到终态。
         let trash_batch_rescan_task =

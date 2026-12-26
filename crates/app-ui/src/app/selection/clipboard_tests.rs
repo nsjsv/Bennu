@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::app::task_driving_tests::{plan_now, take_in};
+use crate::app::task_driving_tests::{drive, plan_now, take_in};
 use crate::app::FileBrowser;
 use crate::config;
 use crate::model::{BrowserLocation, DirectoryCollectionPhase, Message};
@@ -11,7 +11,7 @@ use crate::model::{
     BrowserViewMode, DestructiveActionConfirmation, FileEntryContentModifier, LandingFolder,
     PendingOperation,
 };
-use crate::task::Action;
+use crate::task::{Action, Task};
 use crate::ui_request::UiRequest;
 use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkMountState, NetworkProtocol};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
@@ -338,47 +338,60 @@ fn duplicate_selected_enqueues_in_place_copies_for_whole_selection() {
     ));
 }
 
-#[test]
-fn duplicate_completion_selects_the_copies_actually_created() {
-    let report = PathBuf::from("/workspace/report.pdf");
-    let notes = PathBuf::from("/workspace/notes");
-    let mut browser = browser_with_entries(&[report.clone(), notes.clone()]);
+/// `folder` 里的 `report.pdf`、`notes` 复制好了副本，做完那一刻：引擎给副本续了编号，列表还没列出来。
+fn just_duplicated(folder: &Path) -> (FileBrowser, [PathBuf; 2], Task<Message>) {
+    let sources = ["report.pdf", "notes"].map(|name| folder.join(name));
+    let mut browser = browser_with_entries(&sources);
+    browser.tab_mut().location = BrowserLocation::Directory(folder.to_path_buf());
+    let copies = ["report copy 2.pdf", "notes copy 2"].map(|name| folder.join(name));
+    for path in sources.iter().chain(&copies) {
+        std::fs::write(path, b"same").unwrap();
+    }
     let duplicate = QueuedFileOperation::Duplicate {
         transfers: vec![
-            QueuedTransfer::new(report.clone(), PathBuf::from("/workspace/report副本.pdf")),
-            QueuedTransfer::new(notes.clone(), PathBuf::from("/workspace/notes副本")),
+            QueuedTransfer::new(sources[0].clone(), folder.join("report copy.pdf")),
+            QueuedTransfer::new(sources[1].clone(), folder.join("notes copy")),
         ],
     };
     let task_id = browser.operation_queue.enqueue(duplicate);
-    // 首选名已被占用，引擎续编号后的实际副本。
-    let first_copy = PathBuf::from("/workspace/report副本 2.pdf");
-    let second_copy = PathBuf::from("/workspace/notes副本 2");
-
+    let transfers = sources.into_iter().zip(copies.clone());
     let finished = browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
-            transfers: vec![
-                CompletedTransfer {
-                    source: report,
-                    target: first_copy.clone(),
-                },
-                CompletedTransfer {
-                    source: notes,
-                    target: second_copy.clone(),
-                },
-            ],
+            transfers: transfers
+                .map(|(source, target)| CompletedTransfer { source, target })
+                .collect(),
             left_behind: Vec::new(),
             history_eligibility: FileOperationHistoryEligibility::Replayable,
             metadata_loss: Default::default(),
         }),
     );
-    take_in(&mut browser, finished, is_located);
+    (browser, copies, finished)
+}
 
-    assert_eq!(
-        browser.tab().selected_paths,
-        HashSet::from([first_copy, second_copy.clone()])
-    );
-    assert_eq!(browser.tab().selected, Some(second_copy));
+#[tokio::test]
+async fn duplicate_completion_selects_the_copies_actually_created() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (mut browser, copies, finished) = just_duplicated(workspace.path());
+
+    drive(&mut browser, finished).await;
+
+    assert_eq!(browser.tab().selected, Some(copies[1].clone()));
+    assert_eq!(browser.tab().selected_paths, HashSet::from(copies));
+}
+
+/// 等重读的工夫用户点了别的：不把选中抢到副本上，接着按删除键删的是点的那个。
+#[tokio::test]
+async fn a_choice_made_while_copies_are_being_listed_is_kept() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (mut browser, _, finished) = just_duplicated(workspace.path());
+    let clicked = workspace.path().join("notes");
+
+    browser.select_path(clicked.clone());
+    drive(&mut browser, finished).await;
+
+    assert_eq!(browser.tab().entries.len(), 4, "副本列出来了");
+    assert_eq!(browser.operation_targets().paths(), [clicked]);
 }
 
 fn is_located(message: &Message) -> bool {

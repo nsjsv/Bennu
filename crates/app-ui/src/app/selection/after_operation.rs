@@ -10,15 +10,15 @@ use file_core::DirectoryEntry;
 
 use crate::app::FileBrowser;
 use crate::model::{
-    release_in_background, BrowserViewMode, DirectoryEntrySnapshot, Message, OperationTargets,
-    PathBatch,
+    release_in_background, AwaitedResults, BrowserViewMode, DirectoryEntrySnapshot, Message,
+    OperationTargets, PathBatch,
 };
 use crate::task::Task;
 
 /// 要选中的几个，在活动标签显示着的列表里找好了。
 #[derive(Debug, Clone)]
 pub(crate) struct LocatedResults {
-    results: Arc<[PathBuf]>,
+    awaited: AwaitedResults,
     /// 找的时候显示着的几份列表。
     shown: Vec<u64>,
     chosen: Vec<(DirectoryEntrySnapshot, Vec<Range<usize>>)>,
@@ -31,7 +31,7 @@ pub(crate) struct LocatedResults {
 impl LocatedResults {
     /// `shown` 是显示着的文件夹和它们的列表。不在这些文件夹里的不选：做的时候换去了别处，焦点落在看不见的那几个上，
     /// 接着按删除键删的就是它们。
-    fn find(results: Arc<[PathBuf]>, shown: Vec<(PathBuf, DirectoryEntrySnapshot)>) -> Self {
+    fn find(awaited: AwaitedResults, shown: Vec<(PathBuf, DirectoryEntrySnapshot)>) -> Self {
         let folders: HashMap<&Path, usize> = shown
             .iter()
             .zip(0..)
@@ -40,7 +40,7 @@ impl LocatedResults {
         let mut places = vec![Vec::new(); shown.len()];
         let mut unlisted = Vec::new();
         let mut ends: Option<[&PathBuf; 2]> = None;
-        for path in results.iter() {
+        for path in awaited.results.iter() {
             let Some(&folder) = path.parent().and_then(|parent| folders.get(parent)) else {
                 continue;
             };
@@ -64,7 +64,7 @@ impl LocatedResults {
                 .collect(),
             chosen,
             unlisted,
-            results,
+            awaited,
         }
     }
 }
@@ -83,11 +83,17 @@ fn runs_of(mut places: Vec<usize>) -> Vec<Range<usize>> {
 }
 
 impl FileBrowser {
-    /// 选中 `results` 里活动标签看得见的，焦点落在最后一个上；一个都看不见就什么都不动。列表还在读的，读好了再选。
+    /// 选中 `results` 里活动标签看得见的，焦点落在最后一个上；一个都看不见就什么都不动。列表正在读、在重读
+    /// 的，读好了再选：这时来的变化都排着队，做出来的一个也还没列出来。
     pub(in crate::app) fn select_results(&mut self, results: Arc<[PathBuf]>) -> Task<Message> {
+        let awaited = AwaitedResults::new(results, self.tab());
+        self.select_when_listed(awaited)
+    }
+
+    fn select_when_listed(&mut self, awaited: AwaitedResults) -> Task<Message> {
         let tab = self.tab_mut();
-        if tab.directory_collection_phase.is_discovering() {
-            tab.awaited_results = Some(results);
+        if tab.directory_collection_phase.scan_in_flight() {
+            tab.awaited_results = Some(awaited);
             return Task::none();
         }
         let shown = self
@@ -95,7 +101,7 @@ impl FileBrowser {
             .map(|(folder, listing)| (folder.to_path_buf(), listing.clone()))
             .collect();
         Task::perform(
-            async move { LocatedResults::find(results, shown) },
+            async move { LocatedResults::find(awaited, shown) },
             |located| Message::ResultsLocated(Box::new(located)),
         )
     }
@@ -104,13 +110,19 @@ impl FileBrowser {
         &mut self,
         located: LocatedResults,
     ) -> Task<Message> {
+        if !located.awaited.still_wanted(self.tab()) {
+            release_in_background(located);
+            return Task::none();
+        }
         let shown = self.shown_listings().map(|(_, listing)| listing.revision());
-        // 找的工夫列表又变了：照现在的再找一遍。
-        if !shown.eq(located.shown.iter().copied()) {
-            return self.select_results(located.results);
+        // 找的工夫列表又变了、重读起来了：照新的再找一遍。
+        let outdated = !shown.eq(located.shown.iter().copied())
+            || self.tab().directory_collection_phase.scan_in_flight();
+        if outdated {
+            return self.select_when_listed(located.awaited);
         }
         let LocatedResults {
-            results,
+            awaited,
             chosen,
             unlisted,
             ends,
@@ -124,7 +136,7 @@ impl FileBrowser {
             self.pending_keyboard_column_focus = None;
             self.focus_path(last);
         }
-        release_in_background(results);
+        release_in_background(awaited);
         Task::none()
     }
 

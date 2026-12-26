@@ -36,13 +36,15 @@ pub(crate) use index::{IndexProgress, LineCountStatus};
 pub(crate) use open::MARKDOWN_RENDER_LIMIT_BYTES;
 pub(crate) use open::{FileChange, JumpPlace, RowBatch, TextJump, TextOpened};
 pub(crate) use rows::{TextPosition, TextRow};
-pub(crate) use search_scan::SearchDirection;
+pub use search_scan::{SearchDirection, SearchQuery};
 pub(crate) use watch::text_file_watch_subscription;
 
 pub(crate) use index::{count_lines, line_start_for_number};
 pub(crate) use open::{check_file_change, file_stamp, open_text, read_rows, FileStamp};
 pub(crate) use rows::{read_full, ByteSource, RowBudget, RowReader};
-pub(crate) use search_scan::{count_matches, find_match, match_ordinal, MatchScanner};
+pub(crate) use search_scan::{
+    count_matches, find_match, match_ordinal, MatchScanner, SearchMatcher,
+};
 
 use index::LineIndex;
 

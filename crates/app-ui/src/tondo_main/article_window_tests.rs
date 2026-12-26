@@ -16,6 +16,9 @@ use crate::model::BrowserViewMode;
 use crate::tondo_main::preview_window::tests::shell;
 use crate::tondo_main::test_window::Window as MainWindow;
 
+#[path = "article_find_tests.rs"]
+mod find_tests;
+
 const SIZE: Size = Size {
     width: 700,
     height: 500,
@@ -565,6 +568,10 @@ fn article_shots() {
     shot(&desk, "3-editing");
     desk.type_words("改 ");
     shot(&desk, "4-changed");
+    desk.ctrl("f");
+    desk.type_words("photo");
+    shot(&desk, "4-finding");
+    desk.key(Key::Escape, None, Modifiers::default());
     std::fs::write(desk.path(), "别处写的").unwrap();
     desk.ctrl("s");
     desk.work_until(|shell| shell.articles[0].problem.is_some());
@@ -637,8 +644,15 @@ fn editing_costs() {
             "some words. ".repeat(40)
         )
     };
-    let source: String = (0..3600).map(section).collect();
-    println!("{} KB", source.len() / 1024);
+    let sections: String = (0..3600).map(section).collect();
+    let rows = "some words of code here\n".repeat(8000);
+    for source in [sections, format!("top\n\n```\n{rows}```\n")] {
+        editing_costs_of(&source);
+    }
+}
+
+fn editing_costs_of(source: &str) {
+    println!("\n{} KB", source.len() / 1024);
     let mut desk = Desk::reading(source.as_bytes());
     desk.main.change(|shell| {
         let entries = (0..100_000).map(|index| {
@@ -679,14 +693,44 @@ fn editing_costs() {
         desk.main.woken();
         assert_eq!(desk.shell().articles.len(), 1);
     });
-    let typed = |what: &str, desk: &mut Desk| {
+    let typed = |what: &str, letter: &str, desk: &mut Desk| {
         took(what, desk, &mut |desk| {
-            input(desk, press("a", Modifiers::default()));
+            input(desk, press(letter, Modifiers::default()));
         });
     };
-    typed("第一个字", &mut desk);
-    typed("第二个字", &mut desk);
-    typed("第三个字", &mut desk);
+    typed("第一个字", "a", &mut desk);
+    typed("第二个字", "a", &mut desk);
+    typed("第三个字", "a", &mut desk);
+    let enter = |desk: &mut Desk, modifiers| {
+        let enter = KeyInput {
+            key: Key::Enter,
+            text: None,
+            modifiers,
+        };
+        input(desk, InputEvent::Key(enter));
+    };
+    let back = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    took("打开查找", &mut desk, &mut |desk| {
+        input(desk, press("f", CTRL));
+    });
+    typed("找「o」", "o", &mut desk);
+    typed("找「or」", "r", &mut desk);
+    took("下一处", &mut desk, &mut |desk| {
+        enter(desk, Modifiers::default());
+    });
+    took("上一处", &mut desk, &mut |desk| enter(desk, back));
+    took("绕到最后一处", &mut desk, &mut |desk| {
+        enter(desk, back)
+    });
+    let handed = |shell: &mut MainShell| shell.articles[0].draft.take_keyboard();
+    desk.main.change(handed);
+    desk.frame();
+    println!("{} 处", desk.article().marked().unwrap().all.len());
+    typed("条开着在正文里打字", "a", &mut desk);
+    typed("条开着接着打", "a", &mut desk);
     took("按保存", &mut desk, &mut |desk| {
         input(desk, press("s", CTRL));
     });

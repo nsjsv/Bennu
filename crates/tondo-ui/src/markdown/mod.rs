@@ -29,7 +29,7 @@ pub use document::{
     Splice, TextKind, Unit,
 };
 pub use draft::{Draft, ParsedSource};
-pub use editor::MarkdownEditor;
+pub use editor::{MarkdownEditor, Marked};
 #[cfg(test)]
 pub(crate) use editor_motion::MotionProbe;
 

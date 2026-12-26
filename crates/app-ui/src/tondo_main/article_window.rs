@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
 use bennu_preview::article_pictures::article_pictures;
+use bennu_preview::text_document::{SearchDirection, SearchQuery};
 use bennu_preview::text_editing::{ChangeElsewhere, EditableText, OnDisk, SaveProblem};
 use bennu_preview::text_view::{TextViewChange, TextViewSettings};
 use bennu_preview::tondo_panel::RENDERED_SWITCH_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
 use futures::StreamExt;
-use tondo::{Activation, KeyInput};
+use tondo::{Activation, Key, KeyInput};
 use tondo_ui::markdown::{markdown_editor, Draft, Pictures, ReadingPlace};
 use tondo_ui::{
     button, column, container, dialog, fill, gestures, icon, paragraph, reveal, scroll, swap, text,
@@ -53,6 +54,9 @@ pub(super) struct Article {
     /// 顶上那一条说的：没存成，或者别处动过它。
     problem: Option<SaveProblem>,
     leaving: Leaving,
+    /// 开着的查找，和要找什么（关了再开还是它）。
+    finding: Option<Finding>,
+    sought: SearchQuery,
     size: (u32, u32),
     state: WindowState,
     activation: Option<Activation>,
@@ -91,6 +95,8 @@ impl Article {
             save_again: false,
             problem: None,
             leaving: Leaving::Staying,
+            finding: None,
+            sought: SearchQuery::default(),
             size: SIZE,
             state: WindowState::default(),
             activation: None,
@@ -136,9 +142,12 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
         .pictures(&article.pictures)
         .zoom(zoom(article.view))
         .keep_focus();
-    if !article.unsaved() {
-        // 改头一下时标出没存；已经标着的不用每打一个字整个界面重新描述一遍。
-        editor = editor.on_edit(|_: &mut MainShell| {});
+    if !article.unsaved() || article.finding.is_some() {
+        // 改头一下时标出没存，开着查找时匹配跟着换；别的时候不用每打一个字整个界面重新描述一遍。
+        editor = editor.on_edit(move |shell: &mut MainShell| shell.article(window).look_again());
+    }
+    if let Some(marked) = article.marked() {
+        editor = editor.marked(marked);
     }
     let padding = Edges {
         top: PAGE_PADDING.top + article.room_above,
@@ -156,7 +165,11 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
                 };
                 shell.zoom_article(window, change);
             });
-    let sheet = container(column![unfold(problem_notice(shell, article)), page])
+    let above = column![
+        unfold(problem_notice(shell, article)),
+        unfold(article_find::bar(shell, article)),
+    ];
+    let sheet = container(column![above, page])
         .background(Tone::Sheet)
         .width(fill())
         .height(fill());
@@ -530,6 +543,7 @@ impl MainShell {
                 }
                 Ok(read) => {
                     article.draft.rewrite(read.text);
+                    article.look_again();
                     article.saved = article.draft.revision();
                     article.on_disk = read.on_disk;
                     None
@@ -546,12 +560,25 @@ impl MainShell {
 
     pub(super) fn article_key(&mut self, window: WindowId, key: &KeyInput) -> bool {
         let held = key.modifiers;
+        let article = self.article(window);
+        match (key.key, held.shift) {
+            (Key::Function(3), true) => article.step_search(SearchDirection::Backward),
+            (Key::Function(3), false) => article.step_search(SearchDirection::Forward),
+            (Key::Escape, _) if article.finding.is_some() => article.close_search(),
+            _ => return self.article_command(window, key),
+        }
+        true
+    }
+
+    fn article_command(&mut self, window: WindowId, key: &KeyInput) -> bool {
+        let held = key.modifiers;
         if !held.ctrl || held.alt || held.logo {
             return false;
         }
         match key.text.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("s") => self.save_article(window),
             Some("w") => self.leave_article(window),
+            Some("f") => self.article(window).open_search(),
             Some("=" | "+") => self.zoom_article(window, TextViewChange::ZoomIn),
             Some("-" | "_") => self.zoom_article(window, TextViewChange::ZoomOut),
             Some("0") => self.zoom_article(window, TextViewChange::ZoomReset),
@@ -560,6 +587,11 @@ impl MainShell {
         true
     }
 }
+
+#[path = "article_find.rs"]
+mod article_find;
+
+use article_find::Finding;
 
 #[cfg(test)]
 #[path = "article_window_tests.rs"]

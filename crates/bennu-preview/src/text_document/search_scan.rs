@@ -24,7 +24,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 /// 搜索词：字面量；默认不分大小写。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SearchQuery {
+pub struct SearchQuery {
     pub text: String,
     pub case_sensitive: bool,
 }

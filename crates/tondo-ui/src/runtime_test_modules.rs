@@ -74,6 +74,8 @@ mod long_markdown_tests;
 mod looks_tests;
 #[path = "markdown_costs_tests.rs"]
 mod markdown_costs_tests;
+#[path = "markdown_editor_marked_tests.rs"]
+mod markdown_editor_marked_tests;
 #[path = "markdown_editor_tests.rs"]
 mod markdown_editor_tests;
 #[path = "markdown_html_tests.rs"]

@@ -56,7 +56,7 @@ mod tondo_animated;
 mod tondo_audio;
 mod tondo_audio_timeline;
 mod tondo_document_view;
-mod tondo_find_bar;
+pub mod tondo_find_bar;
 mod tondo_lyrics;
 mod tondo_media;
 mod tondo_page_bar;

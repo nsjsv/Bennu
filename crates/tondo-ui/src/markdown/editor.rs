@@ -6,10 +6,11 @@
 use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{Painter, PointerShape, Rect, TextSystem};
+use tondo::{Color, Painter, PointerShape, Rect, TextSystem};
 
 use super::collect::line_start;
 use super::draft::{Draft, DraftState};
@@ -20,6 +21,7 @@ use super::pictures::Pictures;
 use super::segments::{find, segments, Found, Places, Segment};
 use super::sheet::{Form, Spot};
 use super::ReadingPlace;
+use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
@@ -31,6 +33,17 @@ use crate::widgets::press::{Clicks, Stretch};
 const CARET: f32 = 2.0;
 
 type EditAction<S> = Rc<dyn Fn(&mut S)>;
+
+/// 编辑器里标出来的几处（查找的匹配）。
+#[derive(Clone)]
+pub struct Marked {
+    /// 在原文里的范围，按先后，不重叠。
+    pub all: Arc<[Range<usize>]>,
+    /// 当前那一处是第几个。
+    pub current: Option<usize>,
+    /// 底色照主题和是不是当前那处给。
+    pub tint: fn(&Palette, bool) -> Color,
+}
 
 pub struct MarkdownEditor<S: 'static> {
     pub(super) draft: Draft,
@@ -52,6 +65,11 @@ pub struct MarkdownEditor<S: 'static> {
     pub(super) laid: Option<Laid>,
     /// 排的是应用第几次换的那一篇（[`Draft::rewrite`]）。
     rewrites: u64,
+    /// 跟到了应用第几次选中的（[`Draft::select`]）。
+    jumps: u64,
+    /// 应了应用第几次要它拿键盘的（[`Draft::take_keyboard`]）。
+    keyboard_asks: u64,
+    marked: Option<Marked>,
     pub(super) has_focus: bool,
     pub(super) clicks: Clicks,
     pub(super) stretch: Stretch,
@@ -90,6 +108,9 @@ pub(super) fn editor<S: 'static>(draft: &Draft) -> MarkdownEditor<S> {
         reveal_at: 0,
         laid: None,
         rewrites: draft.state().rewrites(),
+        jumps: draft.state().jumps(),
+        keyboard_asks: draft.state().keyboard_asks(),
+        marked: None,
         has_focus: false,
         clicks: Clicks::default(),
         stretch: Stretch::default(),
@@ -128,6 +149,12 @@ impl<S: 'static> MarkdownEditor<S> {
     /// 文章里的图向它要。
     pub fn pictures(mut self, pictures: &Pictures) -> Self {
         self.pictures = pictures.clone();
+        self
+    }
+
+    /// 垫上底色的几处。
+    pub fn marked(mut self, marked: Marked) -> Self {
+        self.marked = Some(marked);
         self
     }
 
@@ -281,6 +308,30 @@ impl<S: 'static> MarkdownEditor<S> {
         Some(places(&self.segments, self.shown, &state, laid).source(spot))
     }
 
+    /// 看得见的字（从 `first` 到 `last`）里要垫的底色（相对整篇的左上角）。
+    fn tinted(
+        &self,
+        places: &Places<'_>,
+        palette: &Palette,
+        [first, last]: [Spot; 2],
+    ) -> Vec<(Rect, Color)> {
+        let Some(marked) = &self.marked else {
+            return Vec::new();
+        };
+        let (start, end) = (places.source(first), places.source(last));
+        let shown = first.block..last.block + 1;
+        let from = marked.all.partition_point(|one| one.end <= start);
+        let within = (marked.all.iter().enumerate().skip(from))
+            .take_while(|(_, one)| one.start < end)
+            .flat_map(|(index, one)| {
+                let color = (marked.tint)(palette, marked.current == Some(index));
+                let (from, to) = (places.spot(one.start), places.spot(one.end));
+                let rows = (places.laid.sheet).rows(from, to, shown.clone(), &self.motion);
+                rows.into_iter().map(move |rect| (rect, color))
+            });
+        within.collect()
+    }
+
     pub(super) fn has_selection(&self) -> bool {
         self.draft.state().edit.selection().is_some()
     }
@@ -337,6 +388,19 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             if self.pictures_seen != self.pictures.revision() {
                 change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE;
             }
+            if self.jumps != incoming.jumps {
+                change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE | Change::REVEAL;
+            }
+            if std::mem::replace(&mut self.keyboard_asks, incoming.keyboard_asks)
+                != incoming.keyboard_asks
+            {
+                change |= Change::FOCUS;
+            }
+            let of = |marked: &Option<Marked>| {
+                (marked.as_ref()).map(|marked| (Arc::as_ptr(&marked.all), marked.current))
+            };
+            change |= Change::paint_if(&of(&self.marked), &of(&incoming.marked));
+            self.marked = incoming.marked;
             return change;
         }
         // 换了一篇：从头来，焦点还在。
@@ -380,6 +444,10 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         } else if self.pictures_seen != self.pictures.revision() {
             self.take_pictures(cx.text());
         }
+        let jumps = self.draft.state().jumps();
+        if std::mem::replace(&mut self.jumps, jumps) != jumps {
+            self.refresh(cx.text());
+        }
         cx.unfold_in_sight();
         cx.set_float(self.menu.panel(Editing::Editable, self.has_selection()));
         let height = self.motion.height();
@@ -401,6 +469,10 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         self.keeps_focus
     }
 
+    fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
+        self.text_cursor(bounds)
+    }
+
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let Some(laid) = &self.laid else {
             return;
@@ -418,12 +490,12 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             laid.sheet
                 .selection_rows(from, to, shown, &self.motion, edges)
         };
-        let origin = (bounds.x, bounds.y);
+        let (origin, palette) = ((bounds.x, bounds.y), cx.theme.palette);
         laid.sheet.paint(
             painter,
             cx,
             Rect::new(origin.0, origin.1, bounds.width, bounds.height),
-            |_| Vec::new(),
+            |letters| self.tinted(&places, &palette, letters),
             rows,
             &self.motion,
         );

@@ -63,7 +63,7 @@ impl<S: 'static> MarkdownEditor<S> {
                 cx.paste_primary(TransferKinds::TEXT_AND_FILES);
                 Status::Handled
             }
-            Event::Key(input) if input.key == Key::Escape => {
+            Event::Key(input) if input.key == Key::Escape && !self.keeps_focus => {
                 cx.release_focus();
                 Status::Handled
             }

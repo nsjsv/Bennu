@@ -2,6 +2,7 @@
 //! 一起，应用和编辑器共用一份（改的时候不拷整篇）。每改一次原文，只重新解析改到的那一小段。
 
 use std::cell::{Ref, RefCell, RefMut};
+use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::{TextChange, TextEdit};
@@ -21,6 +22,10 @@ pub(crate) struct DraftState {
     revision: u64,
     /// 应用整篇换过几次（[`Draft::rewrite`]）：编辑器比它知道要从头排。
     rewrites: u64,
+    /// 应用选中过几次（[`Draft::select`]）：编辑器比它知道要滚过去。
+    jumps: u64,
+    /// 应用要编辑器拿键盘几次（[`Draft::take_keyboard`]）。
+    keyboard_asks: u64,
 }
 
 /// 解析好的一篇原文：长的在后台解析，拿到界面线程上直接用。
@@ -57,6 +62,8 @@ impl Draft {
             document: parsed.document,
             revision: 0,
             rewrites: 0,
+            jumps: 0,
+            keyboard_asks: 0,
         })))
     }
 
@@ -95,6 +102,30 @@ impl Draft {
         self.0.borrow().edit.text().to_owned()
     }
 
+    /// 看一眼现在的原文，不抄一份。
+    pub fn with_source<T>(&self, look: impl FnOnce(&str) -> T) -> T {
+        look(self.0.borrow().edit.text())
+    }
+
+    /// 选中的是原文的哪一段；没选中的是光标那里，空的。
+    pub fn selection(&self) -> Range<usize> {
+        let state = self.0.borrow();
+        let caret = state.edit.cursor();
+        state.edit.selection().unwrap_or(caret..caret)
+    }
+
+    /// 选中原文的 `range`，编辑器滚到看得见它（查找跳到一处）。
+    pub fn select(&self, range: Range<usize>) {
+        let mut state = self.0.borrow_mut();
+        state.edit.select(range);
+        state.jumps += 1;
+    }
+
+    /// 键盘给这篇的编辑器（查找条关了，接着改）。
+    pub fn take_keyboard(&self) {
+        self.0.borrow_mut().keyboard_asks += 1;
+    }
+
     /// 改过几次：存的时候记下，之后不一样就是没存。
     pub fn revision(&self) -> u64 {
         self.0.borrow().revision
@@ -131,5 +162,13 @@ impl DraftState {
 
     pub(crate) fn rewrites(&self) -> u64 {
         self.rewrites
+    }
+
+    pub(crate) fn jumps(&self) -> u64 {
+        self.jumps
+    }
+
+    pub(crate) fn keyboard_asks(&self) -> u64 {
+        self.keyboard_asks
     }
 }

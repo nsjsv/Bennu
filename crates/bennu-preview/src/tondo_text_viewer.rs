@@ -35,7 +35,7 @@ use crate::tondo_panel::PreviewHost;
 
 use keys::{key, publish_primary, select_all, write_selection};
 use shaping::font_px;
-pub(crate) use shaping::match_color;
+pub use shaping::match_color;
 
 /// 四周留白、行号栏左右的留白、行号栏和正文之间的空（逻辑像素）。
 const PADDING: f32 = 8.0;

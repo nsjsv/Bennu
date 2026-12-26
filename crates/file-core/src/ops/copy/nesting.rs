@@ -1,4 +1,4 @@
-//! 放的位置和源互相套住的几种情况：文件夹放进它自己里面，替换掉装着源的文件夹，链接替换掉它自己指着的东西。
+//! 放的位置和源互相套住、就是同一个的几种情况：文件夹放进它自己里面，替换掉装着源的文件夹，链接替换掉它自己指着的东西。
 //!
 //! 按设备号 + inode 一路往上认上级，不比字面路径：经符号链接、bind mount 写出的路径字面上不在
 //! 里面，实际在。这些都只在一次复制、移动的顶层查：顶层没套住，下面的子项也套不住；替换也只出现在
@@ -73,6 +73,22 @@ pub(super) async fn ensure_replacement_outlives_the_target(
         Ok(())
     })
     .await
+}
+
+/// 源和目标不能是同一个文件：同一个文件的两个硬链接、经链接目录写成两条路径的同一个。改名盖上去什么也不做却说做成了，
+/// 文件夹合并进它自己会把里面的空文件夹当搬空了的删掉。
+pub(super) fn ensure_target_is_another_item(
+    to: &Path,
+    source_metadata: &Metadata,
+    target_metadata: &Metadata,
+) -> Result<(), FileError> {
+    if Identity::of(source_metadata) != Identity::of(target_metadata) {
+        return Ok(());
+    }
+    Err(FileError::InvalidInput {
+        path: to.to_path_buf(),
+        message: "the source and the target are the same item".to_owned(),
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

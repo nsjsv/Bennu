@@ -29,7 +29,7 @@ use super::super::transfer_metadata::{apply_transfer_metadata, preserve_transfer
 use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
-use super::nesting::ensure_replacement_outlives_the_target;
+use super::nesting::{ensure_replacement_outlives_the_target, ensure_target_is_another_item};
 use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::{
     copy_symbolic_link_to_target, CopiedTarget, FileOperationControls, ProgressSender,
@@ -102,13 +102,18 @@ pub(super) async fn resolve_destination(
                 .map(|path| Some(Destination::Fresh(path)))
         }
         TransferConflictStrategy::Replace => {
+            ensure_target_is_another_item(to, source_metadata, &target_metadata)?;
             ensure_replacement_outlives_the_target(from, to, source_metadata, &target_metadata)
                 .await?;
             Ok(Some(Destination::Replace(to.to_path_buf())))
         }
-        TransferConflictStrategy::Merge => Ok((source_metadata.is_dir()
-            && target_metadata.is_dir())
-        .then(|| Destination::MergeInto(to.to_path_buf()))),
+        TransferConflictStrategy::Merge => {
+            if !source_metadata.is_dir() || !target_metadata.is_dir() {
+                return Ok(None);
+            }
+            ensure_target_is_another_item(to, source_metadata, &target_metadata)?;
+            Ok(Some(Destination::MergeInto(to.to_path_buf())))
+        }
     }
 }
 

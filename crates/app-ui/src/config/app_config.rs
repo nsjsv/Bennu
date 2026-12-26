@@ -83,9 +83,9 @@ pub(super) fn load_and_repair_app_config_at(path: &Path) -> LoadedAppConfig {
             config: default_app_config(),
             recovery: None,
         },
-        Ok(ConfigFileContent::Unparseable { text }) => repair_app_config(
+        Ok(ConfigFileContent::Unparseable { content }) => repair_app_config(
             path,
-            &text,
+            &content,
             toml::Table::new(),
             default_app_config(),
             ResetSettings::All,
@@ -105,7 +105,7 @@ pub(super) fn load_and_repair_app_config_at(path: &Path) -> LoadedAppConfig {
                     .map(str::to_owned)
                     .collect(),
             );
-            repair_app_config(path, &text, document, interpreted.config, reset)
+            repair_app_config(path, text.as_bytes(), document, interpreted.config, reset)
         }
     }
 }
@@ -114,12 +114,12 @@ pub(super) fn load_and_repair_app_config_at(path: &Path) -> LoadedAppConfig {
 /// 已有备份，之后照常保存会再写。
 fn repair_app_config(
     path: &Path,
-    original_text: &str,
+    original: &[u8],
     mut document: toml::Table,
     config: AppConfig,
     reset: ResetSettings,
 ) -> LoadedAppConfig {
-    let recovery = match back_up_config_file(path, original_text) {
+    let recovery = match back_up_config_file(path, original) {
         Ok(backup) => {
             insert_app_config_keys(&mut document, &config);
             if let Err(error) = write_config_file(path, &document) {
@@ -157,8 +157,8 @@ pub(super) fn save_app_config_at(
     let mut document = match read_config_file(path)? {
         ConfigFileContent::Missing => toml::Table::new(),
         ConfigFileContent::Parsed { document, .. } => document,
-        ConfigFileContent::Unparseable { text } => {
-            back_up_config_file(path, &text)?;
+        ConfigFileContent::Unparseable { content } => {
+            back_up_config_file(path, &content)?;
             toml::Table::new()
         }
     };

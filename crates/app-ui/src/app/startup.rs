@@ -5,7 +5,7 @@ use crate::commands::{
     sidebar_devices_command, sidebar_locations_command, startup_session_plan_command,
     state_database_command,
 };
-use crate::config::UserConfig;
+use crate::config::{SettingsPersistence, UserConfig};
 use crate::model::{
     FolderSorts, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
     StartupSessionPlan, StartupSessionPlanRequest, StartupSessionSource,
@@ -99,7 +99,11 @@ impl FileBrowser {
         self.sidebar_locations = sidebar_locations;
         if let Some(favorites) = imported_favorites {
             self.user_config.sidebar_favorites = Some(favorites);
-            self.persist_user_preferences_command()
+            match self.user_preferences_persistence {
+                SettingsPersistence::Writable => self.persist_user_preferences_command(),
+                // 不是用户改的：存不了也不用再说，启动时已经说过为什么了。
+                SettingsPersistence::Blocked(_) => Task::none(),
+            }
         } else {
             Task::none()
         }
@@ -135,7 +139,13 @@ impl FileBrowser {
                 ]);
             }
             Err(error) => {
-                self.show_global_error(tr!("Failed to open the state database: %1", error));
+                match self.user_preferences_persistence {
+                    SettingsPersistence::Writable => {
+                        self.show_global_error(tr!("Failed to open the state database: %1", error))
+                    }
+                    // 设置就在这个库里，读它的时候已经说了，还说了设置存不进去。
+                    SettingsPersistence::Blocked(_) => {}
+                }
                 if self.awaited_previous_session().is_some() {
                     let home_dir = self.home_dir.clone();
                     return self

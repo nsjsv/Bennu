@@ -263,6 +263,23 @@ mod tests {
             .is_some_and(|notice| notice.contains("permission denied")));
     }
 
+    /// 启动时自己要存的（第一次导入收藏）、库打不开，都不把说清楚原因的那条顶掉。
+    #[test]
+    fn nothing_at_startup_replaces_the_notice_about_settings() {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        browser.accept_settings_recoveries(vec![config::SettingsRecovery::Unavailable {
+            source: config::SettingsSource::Preferences,
+            error: "disk full".to_owned(),
+        }]);
+        let notice = browser.current_error().map(str::to_owned);
+
+        drop(browser.accept_sidebar_locations(Vec::new()));
+        drop(browser.accept_state_database(Err("disk full".to_owned())));
+
+        assert!(browser.user_config.sidebar_favorites.is_some());
+        assert_eq!(browser.current_error(), notice.as_deref());
+    }
+
     #[test]
     fn a_config_file_that_could_not_be_backed_up_is_never_written_back() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());

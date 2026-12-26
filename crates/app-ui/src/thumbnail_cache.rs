@@ -107,6 +107,13 @@ struct ReadySource {
     keys: Vec<ThumbnailKey>,
 }
 
+/// 没做成的一次。同样办法、更省的办法一阵子里再做一遍还是没有；更费的（查缓存没有的改成生成）照样可以。
+#[derive(Debug)]
+struct FailedLoad {
+    at: Instant,
+    policy: ThumbnailLoadPolicy,
+}
+
 #[derive(Debug)]
 pub(crate) struct ThumbnailCache {
     cache_dir: PathBuf,
@@ -118,7 +125,9 @@ pub(crate) struct ThumbnailCache {
     queued: HashMap<ThumbnailKey, ThumbnailWork>,
     queue_order: VecDeque<ThumbnailKey>,
     inflight: HashMap<ThumbnailKey, ThumbnailPurpose>,
-    failures: HashMap<ThumbnailKey, Instant>,
+    failures: HashMap<ThumbnailKey, FailedLoad>,
+    /// `failures` 里的，先没做成的在前。
+    failure_order: VecDeque<ThumbnailKey>,
     /// 正在滚动的位置：排着的缩略图先不开始做，停下再做。快速滚动时一闪而过的格子原来也排队解码，
     /// 2 万个图片的目录滚一会儿就占满几个核（2026-11-18 实测生成数是另一款文件管理器的 3 倍）。
     moving: HashSet<ThumbnailScope>,
@@ -135,6 +144,7 @@ impl ThumbnailCache {
             queue_order: VecDeque::new(),
             inflight: HashMap::new(),
             failures: HashMap::new(),
+            failure_order: VecDeque::new(),
             moving: HashSet::new(),
         }
     }
@@ -247,7 +257,7 @@ impl ThumbnailCache {
             return false;
         }
         let key = request.key();
-        if !self.thumbnail_can_be_queued(&key, load_policy) {
+        if !self.thumbnail_can_be_queued(&key, purpose, load_policy) {
             return self.inflight.get(&key) == Some(&ThumbnailPurpose::Preview);
         }
 
@@ -406,29 +416,28 @@ impl ThumbnailCache {
             .max_by_key(|entry| entry.max_edge)
     }
 
-    pub(crate) fn mark_failure(&mut self, key: ThumbnailKey) {
-        self.failures.insert(key, Instant::now());
-    }
-
-    fn failure_is_active(&mut self, key: &ThumbnailKey) -> bool {
-        let Some(failed_at) = self.failures.get(key).copied() else {
-            return false;
-        };
-        if failed_at.elapsed() <= FAILURE_BACKOFF {
-            return true;
-        }
-        self.failures.remove(key);
-        false
+    /// 这样做没做成：查缓存没有的也算。
+    pub(crate) fn mark_failure(&mut self, key: ThumbnailKey, policy: ThumbnailLoadPolicy) {
+        let at = Instant::now();
+        self.sweep_expired_failures(at);
+        self.failures.insert(key.clone(), FailedLoad { at, policy });
+        self.failure_order.push_back(key);
     }
 
     fn thumbnail_can_be_queued(
-        &mut self,
+        &self,
         key: &ThumbnailKey,
-        load_policy: ThumbnailLoadPolicy,
+        purpose: ThumbnailPurpose,
+        policy: ThumbnailLoadPolicy,
     ) -> bool {
-        !self.ready.contains_key(key)
-            && !self.inflight.contains_key(key)
-            && (load_policy == ThumbnailLoadPolicy::CacheOnly || !self.failure_is_active(key))
+        // 预览打开一次才问一次，解完原图会顺手存一份：上次没有，这次可能就有了。
+        let opened_again =
+            purpose == ThumbnailPurpose::Preview && policy == ThumbnailLoadPolicy::CacheOnly;
+        let failed = !opened_again
+            && self.failures.get(key).is_some_and(|failed| {
+                failed.policy >= policy && failed.at.elapsed() <= FAILURE_BACKOFF
+            });
+        !failed && !self.ready.contains_key(key) && !self.inflight.contains_key(key)
     }
 
     /// 源文件不在缓存目录里（不给缩略图做缩略图）。
@@ -515,14 +524,21 @@ impl ThumbnailCache {
                 self.ready_sources.remove(&entry.source);
             }
         }
-        // 失败表过期即清扫：上界恒等于最近一个退避周期内的失败数，
-        // 避免视图早已移走的失败键永久滞留内存。
-        self.sweep_expired_failures(Instant::now());
     }
 
+    /// 失败表最多留一个退避周期内的：滚过去的不能越攒越多。
     fn sweep_expired_failures(&mut self, now: Instant) {
-        self.failures
-            .retain(|_, failed_at| now.duration_since(*failed_at) <= FAILURE_BACKOFF);
+        while let Some(oldest) = self.failure_order.front() {
+            let active = self
+                .failures
+                .get(oldest)
+                .is_some_and(|failed| now.duration_since(failed.at) <= FAILURE_BACKOFF);
+            if active {
+                break;
+            }
+            self.failures.remove(oldest);
+            self.failure_order.pop_front();
+        }
     }
 }
 
@@ -903,7 +919,7 @@ mod tests {
     fn failure_entries_expire_after_backoff_window() {
         let mut cache = ThumbnailCache::new(PathBuf::from("cache"));
         let key = thumbnail_request("broken.png", 1).key();
-        cache.mark_failure(key.clone());
+        cache.mark_failure(key.clone(), ThumbnailLoadPolicy::LoadOrGenerate);
 
         // 退避期内保留；退避期过后必须被清扫，失败表不允许无限累积。
         cache.sweep_expired_failures(Instant::now());
@@ -911,6 +927,7 @@ mod tests {
 
         cache.sweep_expired_failures(Instant::now() + FAILURE_BACKOFF);
         assert!(!cache.failures.contains_key(&key));
+        assert!(cache.failure_order.is_empty());
     }
 
     fn thumbnail_depicting(

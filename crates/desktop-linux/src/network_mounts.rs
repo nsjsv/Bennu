@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gio::glib;
-use gio::prelude::{FileExt, MountExt, VfsExt};
+use gio::prelude::{FileExt, VfsExt};
 use thiserror::Error;
 
 use crate::encrypted_volumes::PassphraseRetention;
@@ -329,10 +329,12 @@ pub async fn load_network_mounts(
         .iter()
         .map(|connection| {
             let location = connection.location();
-            let state = match mounted.iter().find(|mounted| mounted.belongs_to(&location)) {
+            let mut mounted = mounted.iter();
+            let state = if mounted.any(|mount| location.matches_mounted_uri(&mount.location.uri)) {
                 // 连接的地址可能在挂载里面（SFTP 远端目录、SMB 子目录）：取它自己的路径。
-                Some(_) => NetworkMountState::Mounted(location.local_path()?),
-                None => NetworkMountState::Disconnected,
+                NetworkMountState::Mounted(location.local_path()?)
+            } else {
+                NetworkMountState::Disconnected
             };
             Ok((connection.id.clone(), state))
         })
@@ -350,9 +352,10 @@ fn unsaved_locations(
     mounted
         .into_iter()
         .filter(|mounted| {
+            let uri = &mounted.location.uri;
             !connections
                 .iter()
-                .any(|connection| mounted.belongs_to(&connection.location()))
+                .any(|connection| connection.location().matches_mounted_uri(uri))
         })
         .collect()
 }
@@ -466,13 +469,6 @@ pub async fn unmount_network_connection(
 ) -> Result<(), NetworkMountError> {
     validate_network_connection_uri(connection.protocol, &connection.uri)?;
     unmount_network_location(connection.location()).await
-}
-
-fn mount_uris(mount: &gio::Mount) -> [String; 2] {
-    [
-        mount.root().uri().to_string(),
-        mount.default_location().uri().to_string(),
-    ]
 }
 
 fn mount_uri_for_credentials(

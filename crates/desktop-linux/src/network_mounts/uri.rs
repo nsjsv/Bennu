@@ -20,10 +20,6 @@ impl NetworkUriParts {
         }
     }
 
-    pub(super) fn normalized(&self) -> String {
-        self.uri_with_authority(self.canonical_scheme(), &self.host)
-    }
-
     pub(super) fn to_uri(&self, scheme: &str) -> String {
         self.to_uri_with_encoded_userinfo(scheme, self.userinfo.as_deref())
     }
@@ -70,6 +66,15 @@ impl NetworkUriParts {
             }
             _ => false,
         }
+    }
+
+    /// 路径在 `mount` 的里面，或者就是它。
+    pub(super) fn is_inside(&self, mount: &Self) -> bool {
+        let mut segments = self.path_segments.iter();
+        mount.path_segments.iter().all(|outer| {
+            let inner = segments.next();
+            inner.is_some_and(|inner| percent_decode(inner) == percent_decode(outer))
+        })
     }
 
     fn to_uri_with_encoded_userinfo(&self, scheme: &str, userinfo: Option<&str>) -> String {

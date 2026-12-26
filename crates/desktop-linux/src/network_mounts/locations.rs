@@ -8,8 +8,8 @@ use gio::prelude::{FileExt, MountExt, VolumeMonitorExt};
 use super::answers::MountAnswers;
 use super::uri::parse_network_uri;
 use super::{
-    mount_enclosing_volume, mount_uris, network_connection_label_from_uri,
-    normalize_network_connection_uri, NetworkMountError, NetworkProtocol,
+    mount_enclosing_volume, network_connection_label_from_uri, normalize_network_connection_uri,
+    NetworkMountError, NetworkProtocol,
 };
 use crate::gio_runtime::run_on_gio_thread;
 
@@ -47,7 +47,8 @@ impl NetworkLocation {
     }
 
     /// 某个挂载的地址是不是这个位置的：SFTP、FTP、NFS 整台服务器挂成一个挂载，同一台机器、
-    /// 同一个用户就算；SMB 一个共享一个挂载，还要共享名一样；WebDAV 一个网址一个挂载。
+    /// 同一个用户就算；SMB 一个共享一个挂载，还要共享名一样；WebDAV 不管从哪一层连的，都从最外面那层能看的文件夹挂，
+    /// 在它里面就算。
     pub(super) fn matches_mounted_uri(&self, mount_uri: &str) -> bool {
         let (Ok(location), Ok(mount)) =
             (parse_network_uri(&self.uri), parse_network_uri(mount_uri))
@@ -55,7 +56,9 @@ impl NetworkLocation {
             return false;
         };
         match self.protocol {
-            NetworkProtocol::WebDav => location.normalized() == mount.normalized(),
+            NetworkProtocol::WebDav => {
+                location.is_on_the_same_server(&mount) && location.is_inside(&mount)
+            }
             NetworkProtocol::Smb => {
                 location.is_on_the_same_server(&mount) && location.names_the_same_share(&mount)
             }
@@ -94,11 +97,7 @@ pub async fn unmount_network_location(location: NetworkLocation) -> Result<(), N
         let mount = monitor
             .mounts()
             .into_iter()
-            .find(|mount| {
-                mount_uris(mount)
-                    .iter()
-                    .any(|uri| location.matches_mounted_uri(uri))
-            })
+            .find(|mount| location.matches_mounted_uri(&mount.root().uri()))
             .ok_or_else(|| NetworkMountError::NotMounted {
                 uri: location.uri.clone(),
             })?;
@@ -123,16 +122,6 @@ pub struct MountedNetworkLocation {
     /// GVfs 给挂载起的名字（「nas 上的 photos」），按系统语言。
     pub label: String,
     pub path: PathBuf,
-    /// 挂载默认打开的位置（WebDAV 等可能在根下面），认挂载归属时和根一起比。
-    pub default_uri: String,
-}
-
-impl MountedNetworkLocation {
-    /// 这个挂载是不是 `location` 的（根或默认位置对得上都算）。
-    pub(super) fn belongs_to(&self, location: &NetworkLocation) -> bool {
-        location.matches_mounted_uri(&self.location.uri)
-            || location.matches_mounted_uri(&self.default_uri)
-    }
 }
 
 pub async fn load_mounted_network_locations(
@@ -149,7 +138,6 @@ pub async fn load_mounted_network_locations(
                     location,
                     label: mount.name().to_string(),
                     path,
-                    default_uri: mount.default_location().uri().to_string(),
                 })
             })
             .collect()

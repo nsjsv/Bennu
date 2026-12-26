@@ -47,7 +47,7 @@ fn normalizes_webdav_http_schemes_to_gvfs_mount_schemes() {
     assert_eq!(connection.uri, "davs://user@example.test/docs");
     assert!(connection
         .location()
-        .matches_mounted_uri("https://example.test/docs/"));
+        .matches_mounted_uri("https://user@example.test/docs/"));
 }
 
 #[test]
@@ -190,6 +190,24 @@ fn smb_connections_in_a_subdirectory_match_the_share_mount() {
     assert!(typed_as_is.matches_mounted_uri("smb://lsf@nas/%E5%BD%B1%E9%9F%B3"));
     let bare_percent = NetworkLocation::parse("smb://lsf@nas/50%折扣").unwrap();
     assert!(bare_percent.matches_mounted_uri("smb://lsf@nas/50%25%E6%8A%98%E6%89%A3"));
+}
+
+/// 从子文件夹连的 WebDAV，GVfs 报的是最外面那层能看的文件夹，中文、空格写成百分号编码。
+#[test]
+fn webdav_connections_in_a_subdirectory_match_the_mount_around_them() {
+    let connection = connection(
+        NetworkProtocol::WebDav,
+        "http://u@nas:8099/remote/影音/电影 2024",
+    );
+    let location = connection.location();
+
+    assert!(location.matches_mounted_uri("dav://u@nas:8099/remote"));
+    assert!(location.matches_mounted_uri("dav://u@nas:8099/remote/%E5%BD%B1%E9%9F%B3"));
+    assert!(location.matches_mounted_uri("dav://u@nas:8099/"));
+    assert!(!location.matches_mounted_uri("dav://u@nas:8099/remote/docs"));
+    assert!(!location.matches_mounted_uri("dav://u@nas:8099/rem"));
+    assert!(!location.matches_mounted_uri("davs://u@nas:8099/remote"));
+    assert!(!location.matches_mounted_uri("dav://other@nas:8099/remote"));
 }
 
 #[test]
@@ -680,11 +698,10 @@ fn typed_addresses_are_recognised_by_their_scheme() {
 
 #[test]
 fn locations_connected_outside_the_saved_list_are_listed_as_unsaved() {
-    let mounted = |uri: &str, default_uri: &str| MountedNetworkLocation {
+    let mounted = |uri: &str| MountedNetworkLocation {
         location: NetworkLocation::parse(uri).unwrap(),
         label: uri.to_owned(),
         path: PathBuf::from("/run/user/1000/gvfs/x"),
-        default_uri: default_uri.to_owned(),
     };
     let saved = [
         connection(NetworkProtocol::Smb, "smb://nas/photos"),
@@ -693,12 +710,12 @@ fn locations_connected_outside_the_saved_list_are_listed_as_unsaved() {
     ];
     let unsaved = unsaved_locations(
         vec![
-            mounted("smb://nas/photos/", "smb://nas/photos/"),
-            mounted("sftp://ym@box/", "sftp://ym@box/"),
-            // WebDAV 的挂载根在上一级，默认位置才是保存的地址。
-            mounted("davs://cloud/", "davs://cloud/remote.php/dav"),
-            mounted("smb://nas/movies/", "smb://nas/movies/"),
-            mounted("ftp://files/", "ftp://files/"),
+            mounted("smb://nas/photos/"),
+            mounted("sftp://ym@box/"),
+            // WebDAV 的挂载根在上面几层。
+            mounted("davs://cloud/"),
+            mounted("smb://nas/movies/"),
+            mounted("ftp://files/"),
         ],
         &saved,
     );

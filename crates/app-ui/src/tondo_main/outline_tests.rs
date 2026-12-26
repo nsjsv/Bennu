@@ -8,12 +8,13 @@ use file_core::{ConversionEncoderAvailability, DirectoryEntry, EntryMetadata, Fi
 use tondo::{Application, Canvas, Damage, FrameContext, Size};
 use tondo_ui::{Runtime, MAIN_WINDOW};
 
+use super::launcher_editor::tests::editing;
 use super::preview_window::tests::shell;
 use super::test_window::run;
 use super::MainShell;
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
-use crate::app::launcher_editing::LauncherEditing;
+use crate::app::launcher_editing::LauncherPage;
 use crate::model::{
     AdvancedNewFolderMode, AdvancedNewFolderState, BatchRenameMessage, BatchRenameRuleKind,
     BrowserLocation, BrowserViewMode, ConvertDefaults, ConvertEdit, ConvertPage, ConvertSource,
@@ -118,7 +119,7 @@ fn cut_in(shell: MainShell) -> Vec<(tondo::Rect, tondo::Rect)> {
 #[test]
 fn no_control_in_the_main_window_has_its_outline_cut() {
     type Open = (&'static str, fn(&mut MainShell));
-    let opened: [Open; 20] = [
+    let opened: [Open; 21] = [
         ("什么都没开", |_| {}),
         ("转换", |shell| {
             let browser = &mut shell.browser;
@@ -129,13 +130,10 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             browser.convert = Some(converting(ConvertPage::Advanced));
         }),
         ("编辑启动器", |shell| {
-            let text = "[Desktop Entry]\nType=Application\nName=Editor\nExec=editor\n";
-            let launcher = desktop_linux::Launcher::read(text, None).unwrap();
-            shell.browser.launcher_editing = Some(LauncherEditing::new(
-                "/usr/share/applications/editor.desktop".into(),
-                "/home/demo/.local/share/applications/editor.desktop".into(),
-                launcher,
-            ));
+            shell.browser.launcher_editing = Some(editing(LauncherPage::Common));
+        }),
+        ("编辑启动器的高级页", |shell| {
+            shell.browser.launcher_editing = Some(editing(LauncherPage::Advanced));
         }),
         ("新建压缩包", |shell| {
             let message = ArchiveCreationMessage::OpenSelected;

@@ -385,11 +385,6 @@ fn item_row(
             Some(A::RenameSelected),
             rename_pressed(menu, path),
         ),
-        (FileAreaMenuItem::EditLauncher, Some(path)) => row(
-            item.icon(),
-            None,
-            Message::Launcher(LauncherMessage::EditRequested(path.to_path_buf())),
-        ),
         (FileAreaMenuItem::OpenTerminalHere, _) => row(
             IconSymbol::Terminal,
             Some(A::OpenExternalTerminal),
@@ -684,6 +679,10 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
             Message::NewFolderFromSelection,
         ),
         FileAreaMenuItem::CreateSymlink => (Some(A::CreateSymlink), Message::CreateSymlinkSelected),
+        FileAreaMenuItem::EditLauncher => (
+            None,
+            Message::Launcher(LauncherMessage::EditRequested(menu.target.clone()?)),
+        ),
         _ => return None,
     };
     Some(action_row(

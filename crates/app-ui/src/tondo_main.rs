@@ -33,6 +33,7 @@ mod garbled_names_tests;
 mod icon_grid;
 mod keys;
 mod launcher_editor;
+mod launcher_lists;
 mod menu;
 mod network;
 mod new_folders;

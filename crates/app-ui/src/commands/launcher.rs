@@ -137,15 +137,16 @@ async fn in_background<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use desktop_linux::LauncherText;
+
     use super::*;
 
     const PROGRAM: &str = "[Desktop Entry]\nType=Application\nName=Editor\nExec=editor\n";
 
     fn renamed(launcher: &Launcher, name: &str) -> Launcher {
-        Launcher {
-            name: name.to_owned(),
-            ..launcher.clone()
-        }
+        let mut renamed = launcher.clone();
+        renamed[LauncherText::Name] = name.to_owned();
+        renamed
     }
 
     /// 系统的那份一个字不动，改的存在自己这份；再改时接着自己这份，不从系统的重来。
@@ -161,10 +162,8 @@ mod tests {
         save_launcher(system.clone(), own.clone(), original, first.clone())
             .await
             .unwrap();
-        let second = Launcher {
-            command: "editor --new".to_owned(),
-            ..first.clone()
-        };
+        let mut second = first.clone();
+        second[LauncherText::Command] = "editor --new".to_owned();
         save_launcher(system.clone(), own.clone(), first, second.clone())
             .await
             .unwrap();

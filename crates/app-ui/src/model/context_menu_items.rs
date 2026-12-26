@@ -118,6 +118,7 @@ pub(crate) const FILE_ENTRY_MENU_GROUPS: [FileEntryMenuGroupSpec; 5] = [
             FileAreaMenuItem::ConvertFormat,
             FileAreaMenuItem::FileChecksum,
             FileAreaMenuItem::CreateSymlink,
+            FileAreaMenuItem::EditLauncher,
         ],
     },
     FileEntryMenuGroupSpec {

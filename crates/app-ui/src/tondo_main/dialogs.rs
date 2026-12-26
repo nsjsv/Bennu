@@ -422,7 +422,8 @@ pub(super) fn framed_scrolling(
     sheet(title, subtitle, body, buttons)
 }
 
-fn sheet(
+/// 内容自己管哪里滚的（上面有一排分段，只滚下面那一页）：要让的那几层都得是 [`Length::Shrink`]。
+pub(super) fn sheet(
     title: String,
     subtitle: Option<String>,
     body: Element<MainShell>,

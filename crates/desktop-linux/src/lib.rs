@@ -63,7 +63,8 @@ pub use file_manager_activation::{
     FILE_MANAGER_ACTIVATION_BUS_NAME, FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
 pub use launcher_file::{
-    launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherProblem,
+    launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherList, LauncherProblem,
+    LauncherShortcut, LauncherSwitch, LauncherText, OtherKey,
 };
 pub use network_mounts::{
     connect_network_neighborhood, list_network_neighborhood, load_mounted_network_locations,

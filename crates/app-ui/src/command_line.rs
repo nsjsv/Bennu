@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use desktop_linux::{LocalRequestError, LocalWorkspaceRequest};
 
@@ -177,13 +177,13 @@ impl std::error::Error for CommandLineError {
 }
 
 pub(crate) fn parse_process_arguments() -> Result<CommandLineAction, CommandLineError> {
-    let current_directory = std::env::current_dir().map_err(CommandLineError::CurrentDirectory)?;
-    parse_arguments(std::env::args_os().skip(1), &current_directory)
+    parse_arguments(std::env::args_os().skip(1), std::env::current_dir)
 }
 
+/// 相对路径才问当前目录：它可能已经删了，那不该拦着打开别的。
 pub(crate) fn parse_arguments(
     arguments: impl IntoIterator<Item = OsString>,
-    current_directory: &Path,
+    current_directory: impl Fn() -> io::Result<PathBuf>,
 ) -> Result<CommandLineAction, CommandLineError> {
     use lexopt::Arg::{Long, Short, Value};
 
@@ -275,7 +275,7 @@ pub(crate) fn parse_arguments(
 
 fn classify_explicit_workspace(
     path_arguments: Vec<OsString>,
-    current_directory: &Path,
+    current_directory: impl Fn() -> io::Result<PathBuf>,
     classify: fn(Vec<PathBuf>) -> Result<LocalWorkspaceRequest, LocalRequestError>,
 ) -> Result<ExplicitWorkspace, CommandLineError> {
     let mut activation_paths = Vec::with_capacity(path_arguments.len());
@@ -284,7 +284,9 @@ fn classify_explicit_workspace(
         let path = if argument_path.is_absolute() {
             argument_path
         } else {
-            current_directory.join(argument_path)
+            current_directory()
+                .map_err(CommandLineError::CurrentDirectory)?
+                .join(argument_path)
         };
         activation_paths.push(path);
     }
@@ -328,7 +330,7 @@ mod tests {
         arguments: impl IntoIterator<Item = OsString>,
         current_directory: &std::path::Path,
     ) -> Result<CommandLineAction, CommandLineError> {
-        parse_arguments(arguments, current_directory)
+        parse_arguments(arguments, || Ok(current_directory.to_path_buf()))
     }
 
     fn explicit_workspace(action: CommandLineAction) -> ExplicitWorkspace {
@@ -643,6 +645,19 @@ mod tests {
         assert_eq!(workspace.workspace.tabs()[0].selected_paths(), &[file]);
     }
 
+    #[test]
+    fn a_deleted_current_directory_only_stops_relative_paths() {
+        let root = TempDir::new().expect("create temp directory");
+        let gone = || Err(std::io::ErrorKind::NotFound.into());
+
+        assert!(parse_arguments([], gone).is_ok());
+        assert!(parse_arguments([root.path().into()], gone).is_ok());
+        assert!(matches!(
+            parse_arguments([OsString::from(".")], gone),
+            Err(CommandLineError::CurrentDirectory(_))
+        ));
+    }
+
     /// 给后台、给开着的窗口的那些选项：单独用才认，带了路径、别的选项都报错，不挑一个来做。
     #[test]
     fn options_that_stand_alone_take_nothing_else() {
@@ -666,14 +681,11 @@ mod tests {
             ("--renderer-probe", CommandLineAction::RendererProbe),
         ];
         for (flag, action) in &alone {
-            assert_eq!(
-                &parse_arguments([OsString::from(flag)], here).unwrap(),
-                action
-            );
+            assert_eq!(&parse([OsString::from(flag)], here).unwrap(), action);
             let others = alone.iter().map(|(other, _)| *other);
             for extra in others.chain(["--new-window", "--select", "/tmp"]) {
                 assert!(
-                    parse_arguments([OsString::from(flag), OsString::from(extra)], here).is_err(),
+                    parse([OsString::from(flag), OsString::from(extra)], here).is_err(),
                     "{flag} {extra}"
                 );
             }

@@ -31,10 +31,11 @@ const GEAR_INSET: f32 = RAIL_INSET + (shelf::EMPTY_WIDTH - CONTROL_HEIGHT) / 2.0
 const CONTENT_INSET: f32 = 8.0;
 /// 侧栏顶上那一条里按钮之间隔多远（逻辑像素）。
 const HEADER_GAP: f32 = 4.0;
-/// 出错提示最多这么多字，长了从中间省略。
-const ERROR_MAX_CHARS: usize = 96;
-/// 出错提示停多久：一句话来得及读完。
+/// 出错提示最多这么多字（三四行），长了从中间省略。
+const ERROR_MAX_CHARS: usize = 240;
+/// 出错提示停多久，字越多停得越久：来得及读完。
 const ERROR_LINGER: Duration = Duration::from_secs(5);
+const ERROR_LINGER_PER_CHAR: Duration = Duration::from_millis(25);
 
 pub(super) fn main_window(shell: &MainShell) -> Element<MainShell> {
     // 停靠栏的视频铺满主窗口：只有视频，按预览窗口那套画（浮动条、四周黑、停住藏光标）。
@@ -325,12 +326,13 @@ fn error_notice(shell: &MainShell) -> Element<MainShell> {
         return toast(last.clone(), false).into();
     };
     *last = format_middle_ellipsized_text(error, ERROR_MAX_CHARS);
+    let linger = ERROR_LINGER + ERROR_LINGER_PER_CHAR * last.chars().count() as u32;
     let dismiss = move |shell: &mut MainShell| {
         shell.dispatch(Message::GlobalErrorNotificationDismissed(generation));
     };
     toast(last.clone(), true)
         .occurrence(generation)
-        .linger(ERROR_LINGER)
+        .linger(linger)
         .action(tr!("Close"), dismiss)
         .on_timeout(dismiss)
         .into()

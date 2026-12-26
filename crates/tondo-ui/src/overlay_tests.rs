@@ -7,7 +7,8 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::{
-    button, column, icon_button, select, toast, tooltip, App, Element, Icon, WindowId, MAIN_WINDOW,
+    button, column, icon_button, select, toast, tooltip, App, Element, Icon, Toast, WindowId,
+    MAIN_WINDOW,
 };
 
 #[derive(Default)]
@@ -235,6 +236,36 @@ fn a_notice_rises_lingers_and_offers_its_action() {
     assert!(!harness.runtime.app().notice);
     assert!(harness.tree().bounds(toast_id).is_empty());
     assert!(!harness.wants_frame() && harness.runtime.next_wakeup(MAIN_WINDOW).is_none());
+}
+
+struct Problem {
+    message: String,
+}
+
+impl App for Problem {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![toast(self.message.clone(), true).action("关闭", |_: &mut Problem| {})].into()
+    }
+}
+
+/// 一行放不下就折行：窗口多窄都不伸出去，也不长过一眼扫得过来的宽。
+#[test]
+fn a_long_notice_wraps_inside_the_window() {
+    let shown = |message: String, width: u32| {
+        let mut harness = Harness::new(Problem { message }, width, HEIGHT);
+        harness.settle();
+        harness.runtime.bounds_of::<Toast<Problem>>(MAIN_WINDOW)[0]
+    };
+    let short = shown("没有权限".to_owned(), 1600);
+    for width in [1600, 300] {
+        let long = shown("没有权限写进这个文件夹 ".repeat(8), width);
+        assert!(long.height > short.height, "{long:?}");
+        assert!(long.width <= 640, "{long:?}");
+        assert!(
+            long.x >= 24 && long.right() <= width as i32 - 24,
+            "{long:?}"
+        );
+    }
 }
 
 /// 用 Tab 挪到图标按钮上，焦点显出来：提示照样过半秒出来（图标没有字，用键盘的人也要看得到说明）；挪走收起。

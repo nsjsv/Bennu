@@ -149,7 +149,7 @@ impl<S: 'static> Tree<S> {
         if let Some(node) = small.filter(homeward) {
             self.morphs.recalled.push((node, None, pace));
         }
-        let picture = small.and_then(|node| self.picture_inside(node));
+        let picture = small.and_then(|node| self.picture_drawn(node));
         Some(Departure { area, picture })
     }
 
@@ -160,8 +160,13 @@ impl<S: 'static> Tree<S> {
         let still_there = self.contains(node).then_some(node);
         Some(Departure {
             area,
-            picture: still_there.and_then(|node| self.picture_inside(node)),
+            picture: still_there.and_then(|node| self.picture_drawn(node)),
         })
+    }
+
+    /// 标了 [`crate::morph`] 的 `id` 画着的那张图。从它里面那一块找起：放大缩小时它从自己原来的样子变过来，问的时候它自己正取出来排着。
+    fn picture_drawn(&self, id: NodeId) -> Option<Image> {
+        self.picture_inside(self.node(id).children[0])
     }
 
     /// `id` 里画着的那张图。

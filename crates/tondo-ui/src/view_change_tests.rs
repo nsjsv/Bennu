@@ -17,6 +17,8 @@ const HEADER: i32 = 32;
 enum View {
     Table,
     Grid,
+    /// 放大了的网格。
+    LargeGrid,
     Columns,
     /// 前两个在左边一栏，别的在右边一栏。
     Halves,
@@ -48,6 +50,7 @@ impl App for Files {
                 .into()
             }
             View::Grid => grid(40, (100.0, 80.0), |_, index| icon(index, 40.0)).into(),
+            View::LargeGrid => grid(40, (140.0, 110.0), |_, index| icon(index, 70.0)).into(),
             View::Columns => {
                 let first = list(40, 24.0, |files: &Files, index| {
                     assert_eq!(files.view, View::Columns, "换走的不再照应用状态生成");
@@ -67,7 +70,7 @@ impl App for Files {
             }
         };
         let widget = match self.view {
-            View::Table | View::Grid => "一个列表",
+            View::Table | View::Grid | View::LargeGrid => "一个列表",
             View::Columns | View::Halves => "两栏",
             View::Strip => "一条",
         };
@@ -119,6 +122,25 @@ fn the_header_slides_down_from_the_top_and_back_up() {
     let up: Vec<i32> = up[..gone].iter().flatten().copied().collect();
     assert!(up.len() > 5 && up[0] > HEADER * 3 / 4, "{up:?}");
     assert!(up.is_sorted_by(|a, b| a >= b), "一路往上：{up:?}");
+}
+
+/// 放大缩小时图标还是那一个，自己从原来那么大一路变过来。
+#[test]
+fn icons_grow_and_shrink_in_step_when_the_grid_zooms() {
+    let first_icon = |harness: &Harness<Files>| {
+        let icons = harness.runtime.bounds_of::<ContainerWidget>(MAIN_WINDOW);
+        icons.iter().map(|at| at.width).max().expect("画着图标")
+    };
+    let mut harness = files(View::Grid);
+    let growing = change(&mut harness, View::LargeGrid, first_icon);
+    assert!(
+        growing[0] < 50 && growing.is_sorted(),
+        "一路变大：{growing:?}"
+    );
+    assert_eq!(growing.last(), Some(&70));
+    let shrinking = change(&mut harness, View::Grid, first_icon);
+    assert!(shrinking[0] > 60, "一路变小：{shrinking:?}");
+    assert_eq!(shrinking.last(), Some(&40));
 }
 
 /// 收到一半又换回来，从半路接着出来，不从头再来。

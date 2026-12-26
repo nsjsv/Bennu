@@ -357,7 +357,7 @@ fn apply_to_current_directory(
     let listing = tab.entries.clone();
     tab.root_groups.follow_edit(&tab.entries, &edit);
     let selection = tab.selected_paths.follow_edit(&tab.entries, &edit);
-    forget_removed_paths(tab, removed_paths);
+    forget_removed_paths(tab, &listing, removed_paths);
     Some(Placement::Applied {
         listing,
         edit,
@@ -379,7 +379,7 @@ pub(super) fn apply_to_expanded_directory(
     };
     let listing = expanded.entries.clone();
     let selection = tab.selected_paths.follow_edit(&expanded.entries, &edit);
-    forget_removed_paths(tab, &removed_paths(changes));
+    forget_removed_paths(tab, &listing, &removed_paths(changes));
     Some(Placement::Applied {
         listing,
         edit,
@@ -388,11 +388,17 @@ pub(super) fn apply_to_expanded_directory(
 }
 
 /// 列表上没了的路径（删掉的、改名前的旧名）带走它们在标签里的一切：选择、锚点、多栏链（面包屑）、
-/// 它下面的展开目录。和自己的移动任务完成时（`migrate_completed_paths`）同一个收拾函数。列表要先
-/// 更新：收拾时列表里还有这些路径，会当成整棵树作废。
-fn forget_removed_paths(tab: &mut BrowserTab, removed_paths: &[PathBuf]) {
+/// 它下面的展开目录。和自己的移动任务完成时（`migrate_completed_paths`）同一个收拾函数。`listing` 是更新后的
+/// 列表：这批变化里先没了、后来又有的还列着，不收拾。
+fn forget_removed_paths(
+    tab: &mut BrowserTab,
+    listing: &DirectoryEntrySnapshot,
+    removed_paths: &[PathBuf],
+) {
     for path in removed_paths {
-        tab.discard_unavailable_directory_subtree(path);
+        if listing.position(path).is_none() {
+            tab.discard_unavailable_directory_subtree(path);
+        }
     }
 }
 

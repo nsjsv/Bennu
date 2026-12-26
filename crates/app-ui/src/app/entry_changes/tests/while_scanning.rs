@@ -72,6 +72,22 @@ async fn queued_changes_replay_in_arrival_order() {
     assert_eq!(entry_paths(&browser), vec!["a.txt"]);
 }
 
+/// 几窗变化排在一起，同一个路径可以先没了又有。
+#[tokio::test]
+async fn a_file_deleted_and_created_again_during_a_scan_stays_listed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let a = workspace.path().join("a.txt");
+    std::fs::write(&a, b"a").unwrap();
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let (request, snapshot) = start_current_scan(&mut browser, workspace.path()).await;
+
+    drop(browser.apply_entry_changes(workspace.path(), &[removed(a.clone())]));
+    drop(browser.apply_entry_changes(workspace.path(), &[added(a)]));
+    drop(browser.accept_directory_discovery(request, PrebuiltDirectoryDiscovery::build(snapshot)));
+
+    assert_eq!(entry_paths(&browser), vec!["a.txt"]);
+}
+
 #[tokio::test]
 async fn rescan_required_during_a_scan_still_falls_back_to_full_reload() {
     let workspace = tempfile::tempdir().unwrap();

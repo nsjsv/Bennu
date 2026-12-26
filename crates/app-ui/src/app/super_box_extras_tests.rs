@@ -65,7 +65,8 @@ async fn several_items_follow_the_pattern_and_undo_at_once() {
         std::fs::write(root.join(name), name).unwrap();
     }
     let mut browser = browser_listing(&root).await;
-    browser.select_operation_result_paths(vec![root.join("a.jpg"), root.join("b.jpg")]);
+    let chosen = ["a.jpg", "b.jpg"].map(|name| root.join(name));
+    browser.tab_mut().selected_paths.replace(chosen.into());
 
     type_in_box(&mut browser, "r:照片-{n}.{ext}").await;
     let rows = browser.super_box.as_ref().unwrap().rows().to_vec();

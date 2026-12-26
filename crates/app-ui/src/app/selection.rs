@@ -5,10 +5,12 @@ use file_core::{archive_opens_as_folder, DirectoryEntry, FileKind};
 
 use super::FileBrowser;
 
-use crate::model::{BrowserViewMode, FileDeleteAction, Message, PathBatch};
+use crate::model::{FileDeleteAction, Message};
 
 #[cfg(test)]
 mod activation_tests;
+mod after_operation;
+pub(crate) use after_operation::LocatedResults;
 mod chosen_items;
 #[cfg(test)]
 mod chosen_items_tests;
@@ -36,7 +38,7 @@ mod own_drag;
 mod planned_operations;
 pub(super) use own_drag::OwnDrag;
 #[cfg(test)]
-pub(super) use own_drag::{listed_entry, listed_file};
+pub(super) use own_drag::{choose_listed_file, listed_entry, listed_file};
 pub(in crate::app) use planned_operations::plan_in_background;
 pub(crate) use planned_operations::PlannedOperation;
 mod scope_selection;
@@ -55,22 +57,6 @@ impl FileBrowser {
         tab.selection_anchor = Some(path.clone());
         self.pending_keyboard_column_focus = None;
         self.focus_path(path);
-    }
-
-    /// 批量操作(复制副本等)完成后的整批选中:全部进入选中集,
-    /// 主选中与焦点落在最后一个目标上。
-    pub(super) fn select_operation_result_paths(&mut self, paths: Vec<PathBuf>) {
-        let Some(anchor) = paths.first().cloned() else {
-            return;
-        };
-        let Some(primary) = paths.last().cloned() else {
-            return;
-        };
-        let tab = self.tab_mut();
-        tab.selected_paths = paths.into_iter().collect();
-        tab.selection_anchor = Some(anchor);
-        self.pending_keyboard_column_focus = None;
-        self.focus_path(primary);
     }
 
     pub(super) fn handle_entry_hovered(&mut self, path: PathBuf) -> Task<Message> {
@@ -206,40 +192,6 @@ impl FileBrowser {
             .to_path_buf()
     }
 
-    /// 文件操作移走了焦点所在的项：焦点落到同一串里它后面（没有就前面）第一个还在的项。
-    pub(super) fn focus_after_removal(&mut self, removed: &PathBatch) -> Task<Message> {
-        let Some(selected) = self.tab().selected.clone() else {
-            return Task::none();
-        };
-        if !removed.covers(&selected) {
-            return Task::none();
-        }
-
-        let source = match self.tab().view_mode() {
-            BrowserViewMode::Columns => selected
-                .parent()
-                .or(self.tab().current_directory())
-                .and_then(|directory| self.directory_listing(directory))
-                .map(RangeSource::Listing),
-            BrowserViewMode::Icons | BrowserViewMode::List | BrowserViewMode::Gallery => {
-                self.item_sequence().map(RangeSource::Sequence)
-            }
-        };
-        let target = source.and_then(|source| {
-            let index = source.position(&selected)?;
-            let around = (index + 1..source.len()).chain((0..index).rev());
-            let paths = around.filter_map(|position| source.path(position));
-            removed.first_outside(paths).map(Path::to_path_buf)
-        });
-        let Some(target) = target else {
-            self.clear_file_selection();
-            self.preview_engine.clear_preview();
-            return Task::none();
-        };
-
-        self.select_path_from_keyboard(target)
-    }
-
     pub(super) fn active_file_selection(&self) -> Vec<PathBuf> {
         self.selected_paths_for_operation()
     }
@@ -248,7 +200,8 @@ impl FileBrowser {
     /// 成本不能随选中数增长（找到第一个还显示着的选中项就停）。
     pub(super) fn has_active_file_selection(&self) -> bool {
         let tab = self.tab();
-        tab.selected.is_some()
+        let focus = tab.selected.as_deref();
+        focus.is_some_and(|focus| self.entry_for_path(focus).is_some())
             || self.display_order().is_some_and(|order| {
                 tab.selected_paths
                     .iter()

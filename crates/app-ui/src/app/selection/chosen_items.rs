@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use file_core::mime::TypeName;
-use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+use file_core::FileKind;
 
 use crate::app::convert::may_be_convertible;
 use crate::app::panes::BrowserPaneView;
@@ -172,22 +172,15 @@ impl FileBrowser {
         self.selection_traits.known.replace(Some(computed));
     }
 
-    /// 作用在哪几个上：看得见的选中项，按显示的先后；一个都没有时是焦点那一个，没加载到的按普通文件算。
+    /// 作用在哪几个上：看得见的选中项，按显示的先后；一个都没有时是焦点那一个。焦点不在列表里的（别处留下来的）不算：
+    /// 看不见的东西不能让一下删除键删掉。
     pub(crate) fn operation_targets(&self) -> OperationTargets {
         let mut targets = self.targets_chosen_in_view();
-        if !targets.is_empty() {
-            return targets;
-        }
-        if let Some(path) = &self.tab().selected {
-            let focus = self.entry_for_path(path).cloned().unwrap_or_else(|| {
-                DirectoryEntry::new(
-                    path.clone(),
-                    FileKind::File,
-                    EntryMetadata::default(),
-                    false,
-                )
-            });
-            targets.push(&vec![focus].into(), 0..1);
+        let focus = self.tab().selected.as_deref();
+        if let Some(focus) = focus.filter(|_| targets.is_empty()) {
+            if let Some(entry) = self.entry_for_path(focus) {
+                targets.push(&vec![entry.clone()].into(), 0..1);
+            }
         }
         targets
     }

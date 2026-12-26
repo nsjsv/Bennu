@@ -923,6 +923,10 @@ impl FileBrowser {
             }
             Message::FileDropCancelled => self.cancel_file_drop(),
             Message::LandingPlanned(planned) => self.accept_landing(*planned),
+            Message::ResultsLocated(located) => self.accept_located_results(*located),
+            Message::FocusedEntryRemoved { gone, next } => {
+                self.accept_focus_after_removal(gone, next)
+            }
             Message::OperationPlanned(planned) => self.accept_planned_operation(*planned),
             // 「合并」先展开只在两头都是自己的时候做。
             Message::TransferConflictMergesExpanded { mode, expansion } => {

@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::app::task_driving_tests::plan_now;
+use crate::app::task_driving_tests::{plan_now, take_in};
 use crate::app::FileBrowser;
 use crate::config;
-use crate::model::BrowserLocation;
+use crate::model::{BrowserLocation, DirectoryCollectionPhase, Message};
 use crate::model::{
     BrowserViewMode, DestructiveActionConfirmation, FileEntryContentModifier, LandingFolder,
     PendingOperation,
@@ -51,6 +51,7 @@ fn browser_with_entries(paths: &[PathBuf]) -> FileBrowser {
         .selected_paths
         .replace(paths.iter().cloned().collect::<HashSet<_>>());
     browser.tab_mut().selected = paths.first().cloned();
+    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
     browser
 }
 
@@ -353,7 +354,7 @@ fn duplicate_completion_selects_the_copies_actually_created() {
     let first_copy = PathBuf::from("/workspace/report副本 2.pdf");
     let second_copy = PathBuf::from("/workspace/notes副本 2");
 
-    drop(browser.finish_operation(
+    let finished = browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
             transfers: vec![
@@ -370,13 +371,44 @@ fn duplicate_completion_selects_the_copies_actually_created() {
             history_eligibility: FileOperationHistoryEligibility::Replayable,
             metadata_loss: Default::default(),
         }),
-    ));
+    );
+    take_in(&mut browser, finished, is_located);
 
     assert_eq!(
         browser.tab().selected_paths,
         HashSet::from([first_copy, second_copy.clone()])
     );
     assert_eq!(browser.tab().selected, Some(second_copy));
+}
+
+fn is_located(message: &Message) -> bool {
+    matches!(message, Message::ResultsLocated(_))
+}
+
+/// 副本还没做完就去了别的文件夹：做完时那里原来选着的照旧，不把焦点落到看不见的副本上，按删除键删的还是看得见的。
+#[test]
+fn copies_finished_after_leaving_the_folder_do_not_take_the_focus() {
+    let kept = PathBuf::from("/elsewhere/kept.txt");
+    let mut browser = browser_with_entries(std::slice::from_ref(&kept));
+    browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/elsewhere"));
+
+    let results = vec![PathBuf::from("/workspace/big copy.iso")];
+    let selecting = browser.select_results(results.into());
+    take_in(&mut browser, selecting, is_located);
+
+    assert_eq!(browser.operation_targets().paths(), [kept]);
+}
+
+/// 焦点停在列表里没有的一项上（别处留下来的）：删除、复制都当什么也没选。
+#[test]
+fn a_focus_that_is_not_listed_is_not_worked_on() {
+    let mut browser = browser_with_entries(&[PathBuf::from("/workspace/a.txt")]);
+    browser.tab_mut().clear_selection();
+    browser.tab_mut().selected = Some(PathBuf::from("/workspace/gone.txt"));
+
+    assert!(browser.operation_targets().is_empty());
+    assert!(!browser.has_active_file_selection());
+    assert_eq!(browser.trash_selected().units(), 0);
 }
 
 #[test]

@@ -78,6 +78,13 @@ pub(in crate::app) fn listed_entry(path: &Path) -> DirectoryEntry {
     DirectoryEntry::new(path.to_path_buf(), FileKind::File, metadata, false)
 }
 
+/// 列表里只有 `path` 这一个文件，选着它。
+#[cfg(test)]
+pub(in crate::app) fn choose_listed_file(browser: &mut FileBrowser, path: &Path) {
+    browser.tab_mut().entries = vec![listed_entry(path)].into();
+    browser.select_path(path.to_path_buf());
+}
+
 impl FileBrowser {
     /// 从 `pane` 拖走这些。
     pub(crate) fn drag_from_pane(

@@ -51,7 +51,7 @@ impl OperationTargets {
         self.runs.iter().map(|(_, run)| run.len()).sum()
     }
 
-    pub(crate) fn entries(&self) -> impl Iterator<Item = &DirectoryEntry> + '_ {
+    pub(crate) fn entries(&self) -> impl DoubleEndedIterator<Item = &DirectoryEntry> + '_ {
         self.runs.iter().flat_map(|(listing, run)| {
             &self.listings[*listing as usize][run.start as usize..run.end as usize]
         })

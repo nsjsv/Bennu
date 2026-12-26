@@ -1,7 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::actions::ActionId;
+use crate::app::selection::choose_listed_file;
 use crate::config;
 use crate::toolbar::ToolbarLayout;
 
@@ -77,7 +78,7 @@ fn toolbar_availability_follows_what_the_command_could_do() {
         ToolbarButtonState::Ready
     );
 
-    browser.tab_mut().selected = Some(PathBuf::from("/tmp/a"));
+    choose_listed_file(&mut browser, Path::new("/tmp/a"));
     assert_eq!(
         state(&browser, ShortcutAction::Copy),
         ToolbarButtonState::Ready

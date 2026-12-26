@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use file_search::SearchScope;
 
 use super::*;
-use crate::app::task_driving_tests::work_out_replay;
+use crate::app::task_driving_tests::{take_in, work_out_replay};
 use crate::config;
 use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ExpandedDirectory,
@@ -329,13 +329,16 @@ fn successful_trash_focuses_the_next_entry() {
         paths: vec![deleted.clone()],
     });
 
-    drop(browser.finish_operation(
+    let finished = browser.finish_operation(
         task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
             entries: Vec::new(),
             untrashable: Vec::new(),
         }),
-    ));
+    );
+    take_in(&mut browser, finished, |message| {
+        matches!(message, Message::FocusedEntryRemoved { .. })
+    });
 
     assert_eq!(browser.tab().selected, Some(next.clone()));
     assert_eq!(browser.tab().selected_paths, HashSet::from([next]));

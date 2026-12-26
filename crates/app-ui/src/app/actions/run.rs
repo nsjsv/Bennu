@@ -338,27 +338,12 @@ impl FileBrowser {
         }
         let mut tasks = vec![self.action_notification_command(&finished)];
         if finished.stop.is_none() {
-            self.select_results_here(&finished.results);
+            tasks.push(self.select_results(finished.results.as_slice().into()));
             if let Some(menu) = &finished.plan.then {
                 tasks.push(self.launch_service_menu(menu, finished.results.clone()));
             }
         }
         Task::batch(tasks)
-    }
-
-    /// 结果在当前文件夹里就选中它们（和创建副本一样）。
-    fn select_results_here(&mut self, results: &[PathBuf]) {
-        let Some(directory) = self.tab().current_directory().map(PathBuf::from) else {
-            return;
-        };
-        let here = results
-            .iter()
-            .filter(|path| path.parent() == Some(directory.as_path()))
-            .cloned()
-            .collect::<Vec<_>>();
-        if !here.is_empty() {
-            self.select_operation_result_paths(here);
-        }
     }
 }
 

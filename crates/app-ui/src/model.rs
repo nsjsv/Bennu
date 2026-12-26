@@ -22,7 +22,7 @@ use crate::app::archive_member_password::{
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::app::finished_operation::FinishedOperation;
-use crate::app::{PlannedLanding, PlannedOperation};
+use crate::app::{LocatedResults, PlannedLanding, PlannedOperation};
 use crate::config::{RenderingGpuPreference, UiLanguageSetting};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::shortcuts::CaptureSlot;
@@ -755,6 +755,13 @@ pub(crate) enum Message {
     FileDropCancelled,
     /// 要落下的一批文件，每个去哪、撞没撞名后台算好了。
     LandingPlanned(Box<PlannedLanding>),
+    /// 做出来的要选中，在列表里找好了。
+    ResultsLocated(Box<LocatedResults>),
+    /// 移走了焦点所在的 `gone`，焦点该让给谁。
+    FocusedEntryRemoved {
+        gone: PathBuf,
+        next: Option<PathBuf>,
+    },
     /// 对选中的一批动手要的备好了。
     OperationPlanned(Box<PlannedOperation>),
     /// 「合并」把冲突目录展开成子项传输后的回执;随后走统一的冲突复查。

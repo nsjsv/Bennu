@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use file_core::{MetadataLossSummary, TransferConflictStrategy};
 use file_operations::{
@@ -8,6 +8,7 @@ use file_operations::{
 };
 
 use super::*;
+use crate::app::task_driving_tests::drive;
 use crate::config;
 use crate::model::BrowserLocation;
 
@@ -22,12 +23,16 @@ fn transfer(name: &str) -> QueuedTransfer {
 }
 
 fn copied(names: &[&str]) -> FileOperationOutcome {
+    copied_into(Path::new("/target"), names)
+}
+
+fn copied_into(folder: &Path, names: &[&str]) -> FileOperationOutcome {
     FileOperationOutcome::Copy {
         transfers: names
             .iter()
             .map(|name| CompletedTransfer {
                 source: PathBuf::from("/source").join(name),
-                target: PathBuf::from("/target").join(name),
+                target: folder.join(name),
             })
             .collect(),
         left_behind: Vec::new(),
@@ -48,25 +53,31 @@ fn copy_of(browser: &mut FileBrowser, names: &[&str]) -> u64 {
     })
 }
 
-/// 点做完的复制：在当前标签打开目标文件夹，复制出来的都选中。
-#[test]
-fn a_finished_copy_opens_where_the_copies_are() {
+/// 点做完的复制：在当前标签打开目标文件夹，复制出来的都选中，原来就在那里的不选。
+#[tokio::test]
+async fn a_finished_copy_opens_where_the_copies_are() {
+    let target = tempfile::tempdir().unwrap();
+    let target = target.path().canonicalize().unwrap();
+    for name in ["a", "b", "there-before"] {
+        std::fs::write(target.join(name), "").unwrap();
+    }
     let mut browser = browser_in("/workspace");
     let task_id = copy_of(&mut browser, &["a", "b"]);
     drop(browser.finish_operation(
         task_id,
-        FileOperationCompletion::Succeeded(copied(&["a", "b"])),
+        FileOperationCompletion::Succeeded(copied_into(&target, &["a", "b"])),
     ));
 
-    drop(browser.update(Message::FileOperationLandingOpened(task_id)));
+    let opening = browser.update(Message::FileOperationLandingOpened(task_id));
+    drive(&mut browser, opening).await;
 
     assert_eq!(
         browser.tab().location,
-        BrowserLocation::Directory(PathBuf::from("/target"))
+        BrowserLocation::Directory(target.clone())
     );
     assert_eq!(
         browser.tab().selected_paths,
-        HashSet::from([PathBuf::from("/target/a"), PathBuf::from("/target/b")])
+        HashSet::from(["a", "b"].map(|name| target.join(name)))
     );
 }
 

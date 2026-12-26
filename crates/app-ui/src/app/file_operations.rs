@@ -2,6 +2,7 @@ use crate::task::{Task, UiTask};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use file_core::{validate_entry_name, EntryNameKind, ResolvedEntryChange};
 use file_operations::{
@@ -215,6 +216,10 @@ impl FileBrowser {
             landing,
         } = finished;
         self.close_space_shortage_of(task_id);
+        let made = match &landing {
+            Landing::Entries(entries) => Some(Arc::clone(entries)),
+            Landing::Trash | Landing::Nowhere => None,
+        };
         let finish = queue_finish(&completion, landing);
         let Some(terminal_status) = self.operation_queue.finish(task_id, finish) else {
             return Task::none();
@@ -258,7 +263,7 @@ impl FileBrowser {
                 tasks.push(self.open_directory_in_new_tab(path));
             }
             (Some(CreatedEntryAfter::Select), Some(path)) => {
-                self.select_operation_result_paths(vec![path]);
+                tasks.push(self.select_results([path].into()));
             }
             (_, _) => {
                 if let Some(path) = created_path {
@@ -269,17 +274,8 @@ impl FileBrowser {
 
         // 复制副本成功后整批选中新副本(撤销重放不抢焦点)。
         if user_task && operation.selects_completed_copies() {
-            if let FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
-                transfers,
-                ..
-            }) = &completion
-            {
-                self.select_operation_result_paths(
-                    transfers
-                        .iter()
-                        .map(|transfer| transfer.target.clone())
-                        .collect(),
-                );
+            if let Some(copies) = made {
+                tasks.push(self.select_results(copies));
             }
         }
 
@@ -298,9 +294,9 @@ impl FileBrowser {
                 );
             }
         }
-        let deletion_focus_task = self.focus_after_removal(&removed);
         self.shelf.forget_removed(&removed);
         let search_removal_task = self.remove_deleted_search_results(&removed);
+        let deletion_focus_task = self.focus_after_removal(removed);
         // 原因已由 queue_finish 写进任务行，这是文件操作错误的归属位置。撤销/重做的新名字来自历史而不是输入框，
         // 没有可以接着改的输入。
         let rejected = match &completion {
@@ -328,7 +324,7 @@ impl FileBrowser {
             } else {
                 Task::none()
             };
-        release_in_background((changed, removed));
+        release_in_background(changed);
         Task::batch([
             deletion_focus_task,
             search_removal_task,

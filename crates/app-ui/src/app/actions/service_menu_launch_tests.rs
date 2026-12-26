@@ -7,6 +7,7 @@ use super::*;
 use crate::actions::{ActionId, ActionLibrary};
 use crate::app::actions::ActionSubject;
 use crate::model::BrowserLocation;
+use crate::app::selection::choose_listed_file;
 use crate::app::task_driving_tests::drive;
 
 fn service_menu(action: &str, exec: &str) -> ServiceMenuAction {
@@ -53,7 +54,7 @@ async fn a_service_menu_runs_in_the_folder_of_the_item_and_names_stay_data() {
         root,
         vec![service_menu("mark", "touch %f.done here-it-ran")],
     );
-    browser.select_path(hostile.clone());
+    choose_listed_file(&mut browser, &hostile);
 
     invoke(&mut browser, "mark").await;
 
@@ -76,7 +77,7 @@ async fn a_name_handed_on_to_a_second_shell_is_refused_but_ordinary_names_go_thr
 
     let hostile = root.join("a$(touch pwned).txt");
     std::fs::write(&hostile, b"x").unwrap();
-    browser.select_path(hostile.clone());
+    choose_listed_file(&mut browser, &hostile);
     invoke(&mut browser, "nested").await;
     let error = browser.current_error().expect("the refusal is reported");
     assert!(error.contains("nested") && error.contains('$'), "{error}");
@@ -86,7 +87,7 @@ async fn a_name_handed_on_to_a_second_shell_is_refused_but_ordinary_names_go_thr
 
     let ordinary = root.join("my clip (1) it's.txt");
     std::fs::write(&ordinary, b"x").unwrap();
-    browser.select_path(ordinary);
+    choose_listed_file(&mut browser, &ordinary);
     invoke(&mut browser, "nested").await;
     assert!(appears(&root.join("my clip (1) it's.txt.done")));
 }
@@ -100,7 +101,7 @@ async fn a_missing_program_is_reported_instead_of_failing_silently() {
         directory.path(),
         vec![service_menu("ghost", "bennu-no-such-program-here %f")],
     );
-    browser.select_path(item);
+    choose_listed_file(&mut browser, &item);
 
     invoke(&mut browser, "ghost").await;
 

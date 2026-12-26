@@ -6,6 +6,7 @@ use super::*;
 use crate::actions::type_filter::TypeFilter;
 use crate::actions::{ActionDefinition, ActionId, ActionLibrary, ActionNotice, ActionStep};
 use crate::app::actions::{ActionMessage, ActionSubject};
+use crate::app::selection::choose_listed_file;
 use crate::config;
 use crate::context_menu_rows::{quick_action_rows, MenuRow};
 use crate::model::{FileAreaMenuItem, Message};
@@ -67,7 +68,7 @@ fn the_panel_shows_what_the_right_click_menu_offers_for_the_selection() {
     let checksum = FileAreaMenuItem::FileChecksum.label();
 
     for (path, offers_extract) in [(archive, true), (notes, false)] {
-        browser.select_path(path.clone());
+        choose_listed_file(&mut browser, &path);
         let panel = panel_labels(&mut browser);
         let menu = right_click_labels(&browser);
 
@@ -163,7 +164,7 @@ fn an_action_in_the_panel_runs_on_the_selection_like_the_menu() {
     let directory = tempfile::tempdir().unwrap();
     let notes = directory.path().join("notes.txt");
     let mut browser = browser_in(directory.path());
-    browser.select_path(notes);
+    choose_listed_file(&mut browser, &notes);
     drop(browser.sync_right_dock_panels());
 
     let rows = quick_action_rows(
@@ -204,7 +205,7 @@ fn archive_items_fold_under_smart_extract_and_containers_can_be_browsed() {
 
     for (name, browsable) in [("photos.zip", false), ("tool.deb", true)] {
         let path = directory.path().join(name);
-        browser.select_path(path.clone());
+        choose_listed_file(&mut browser, &path);
         let menu = right_click_labels(&browser);
         for label in &doers {
             assert!(menu.contains(label), "{label} missing for {name}");

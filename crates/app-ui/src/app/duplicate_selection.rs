@@ -49,11 +49,11 @@ impl FileBrowser {
             return self.show_hint(tr!("No duplicate files here"));
         }
         let count = copies.len();
-        self.select_operation_result_paths(copies);
-        self.show_hint(tr!(
+        let hint = self.show_hint(tr!(
             "Selected %1 duplicate files; the oldest copy of each is left",
             count
-        ))
+        ));
+        Task::batch([self.select_results(copies.into()), hint])
     }
 }
 

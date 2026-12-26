@@ -20,7 +20,8 @@ use super::editor_pieces::{Laid, Script, Shift};
 use super::pictures::Pictures;
 use super::segments::{find, segments, Found, Places, Segment};
 use super::sheet::{Form, Spot};
-use super::ReadingPlace;
+use super::{LinkAction, ReadingPlace};
+use crate::runtime::REVEAL_MARGIN;
 use crate::theme::Palette;
 use crate::units::{fill, Constraints, Edges, Extent, Frame};
 use crate::widget::{
@@ -33,6 +34,8 @@ use crate::widgets::press::{Clicks, Stretch};
 const CARET: f32 = 2.0;
 
 type EditAction<S> = Rc<dyn Fn(&mut S)>;
+/// 拖进来、粘贴的文件（`file://` 开头的地址）写成什么。
+type FileWriter = Rc<dyn Fn(&[String]) -> String>;
 
 /// 编辑器里标出来的几处（查找的匹配）。
 #[derive(Clone)]
@@ -48,6 +51,10 @@ pub struct Marked {
 pub struct MarkdownEditor<S: 'static> {
     pub(super) draft: Draft,
     pub(super) on_edit: Option<EditAction<S>>,
+    pub(super) on_link: Option<LinkAction<S>>,
+    pub(super) write_files: Option<FileWriter>,
+    /// 点了 `#标题` 要滚到最上面的是第几段。
+    pub(super) destination: Option<usize>,
     zoom: f32,
     place: ReadingPlace,
     pub(super) pictures: Pictures,
@@ -99,6 +106,9 @@ pub(super) fn editor<S: 'static>(draft: &Draft) -> MarkdownEditor<S> {
     MarkdownEditor {
         draft: draft.clone(),
         on_edit: None,
+        on_link: None,
+        write_files: None,
+        destination: None,
         zoom: 1.0,
         place: ReadingPlace::default(),
         pictures: Pictures::default(),
@@ -134,6 +144,18 @@ impl<S: 'static> MarkdownEditor<S> {
     /// 改了原文以后做什么（标题上标出没存）。
     pub fn on_edit(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_edit = Some(Rc::new(action));
+        self
+    }
+
+    /// 点了文章里的链接做什么；通到这篇里标题的自己跳过去。光标碰着、露出了原文的，点它是放光标，按着 Ctrl 才是打开。
+    pub fn on_link(mut self, action: impl Fn(&mut S, &str) + 'static) -> Self {
+        self.on_link = Some(Rc::new(action));
+        self
+    }
+
+    /// 拖进来、粘贴的文件写成什么（`file://` 开头的地址交给 `write`）；代码块里照样是地址，一个一行。
+    pub fn write_files(mut self, write: impl Fn(&[String]) -> String + 'static) -> Self {
+        self.write_files = Some(Rc::new(write));
         self
     }
 
@@ -411,6 +433,8 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         let incoming: MarkdownEditor<S> = newer(newer_widget);
         if self.draft.same(&incoming.draft) {
             self.on_edit = incoming.on_edit;
+            self.on_link = incoming.on_link;
+            self.write_files = incoming.write_files;
             let mut change = Change::layout_if(
                 &(self.zoom, self.margins),
                 &(incoming.zoom, incoming.margins),
@@ -487,6 +511,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         }
         let jumps = self.draft.state().jumps();
         if std::mem::replace(&mut self.jumps, jumps) != jumps {
+            self.destination = None;
             self.refresh(cx.text());
         }
         cx.unfold_in_sight();
@@ -514,7 +539,12 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     }
 
     fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
-        self.text_cursor(bounds)
+        let (Some(segment), Some(laid)) = (self.destination, &self.laid) else {
+            return self.text_cursor(bounds);
+        };
+        let page = self.page(bounds, laid.form.scale());
+        let margin = REVEAL_MARGIN * laid.form.scale() / self.zoom;
+        Some((laid.sheet).page_from(segment, (page.x, page.y), margin))
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -604,7 +634,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        self.motion.pointer_shape()
+        self.motion.pointing.shape()
     }
 
     /// 输入法的候选框贴着光标最后停的地方，不跟着它滑。

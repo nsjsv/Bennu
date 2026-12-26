@@ -18,6 +18,8 @@ use crate::tondo_main::test_window::Window as MainWindow;
 
 #[path = "article_find_tests.rs"]
 mod find_tests;
+#[path = "article_links_tests.rs"]
+mod links_tests;
 
 const SIZE: Size = Size {
     width: 700,

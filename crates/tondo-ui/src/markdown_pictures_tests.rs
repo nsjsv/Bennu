@@ -87,7 +87,9 @@ fn asked(harness: &Harness<Article>) -> Vec<(String, u32, Option<u32>)> {
 
 fn article_height(harness: &Harness<Article>) -> i32 {
     let bounds = match harness.runtime.app().page {
-        Page::Read(_) => harness.runtime.bounds_of::<MarkdownView>(MAIN_WINDOW),
+        Page::Read(_) => harness
+            .runtime
+            .bounds_of::<MarkdownView<Article>>(MAIN_WINDOW),
         Page::Written(_) => harness
             .runtime
             .bounds_of::<MarkdownEditor<Article>>(MAIN_WINDOW),
@@ -109,7 +111,10 @@ fn red_rows(harness: &Harness<Article>, x: i32) -> Option<(i32, i32)> {
 fn a_picture_is_asked_for_in_sight_and_fades_in_at_its_size() {
     let far = "\n\nwords".repeat(60);
     let mut harness = reading(&format!("![alt](a.png)\n\nbelow{far}\n\n![](far.png)\n"));
-    let room = harness.runtime.bounds_of::<MarkdownView>(MAIN_WINDOW)[0].width as u32;
+    let room = harness
+        .runtime
+        .bounds_of::<MarkdownView<Article>>(MAIN_WINDOW)[0]
+        .width as u32;
     assert_eq!(asked(&harness), [("a.png".to_owned(), room, None)]);
     let before = article_height(&harness);
     put(&mut harness, "a.png", red(80, 50));
@@ -166,7 +171,9 @@ fn a_picture_arriving_above_does_not_push_what_is_being_read() {
     harness.wheel(200.0, 100.0, 1.0);
     harness.settle();
     let bounds = |harness: &Harness<Article>| {
-        let view = harness.runtime.bounds_of::<MarkdownView>(MAIN_WINDOW)[0];
+        let view = harness
+            .runtime
+            .bounds_of::<MarkdownView<Article>>(MAIN_WINDOW)[0];
         (view.y, view.height)
     };
     let (top, height) = bounds(&harness);

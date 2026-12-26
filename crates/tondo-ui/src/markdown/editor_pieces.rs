@@ -95,6 +95,14 @@ impl Laid {
         self.entries.get(index)?.map.as_ref()
     }
 
+    /// 第 `index` 块是文章的哪一块排好的；照原文排的（正在改的代码、表格，HTML）没有。
+    pub(super) fn block(&self, index: usize) -> Option<usize> {
+        match self.entries.get(index)?.shows {
+            Shows::Live(block, _) | Shows::Rendered(block) => Some(block),
+            Shows::Source(_) | Shows::Line(_) | Shows::Html(_) => None,
+        }
+    }
+
     /// 露着的那一截到了 `shown`，马上要滚到的是第 `goal` 块：没排的排好（[`Sheet::unfold`]）。
     pub(super) fn unfold(
         &mut self,

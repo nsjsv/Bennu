@@ -11,19 +11,22 @@ use bennu_ui_types::window;
 use file_core::entry::{DirectoryEntry, EntryMetadata};
 use file_core::FileKind;
 
+use bennu_preview::article_links::LinkTarget;
 use bennu_preview::preview::PreviewWindowProfile;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewState};
 use bennu_preview::preview_loading::classify_preview_path;
-use bennu_preview::preview_message::PreviewMessage;
+use bennu_preview::preview_message::{ArticleLinkMessage, PreviewMessage};
+use futures::StreamExt;
 use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
 
 use crate::dbus_file_chooser::PickerResolution;
 use crate::picker_request::{PickerKind, PickerRequestSpec};
 use crate::picker_session::scan::{DirectoryScanOutcome, DirectoryScanResult};
 use crate::picker_session::{PickerSession, SessionMessage};
-use crate::PickerDaemon;
+use crate::task::Action;
+use crate::{Message, PickerDaemon};
 
-use super::content::preview_thumbnail_edge_for_size;
+use super::content::{handle_preview_message, preview_thumbnail_edge_for_size};
 use super::{PreviewHost, PreviewSelection};
 
 fn host() -> PreviewHost {
@@ -388,6 +391,28 @@ fn daemon_with_image_row(file_name: &str) -> (PickerDaemon, window::Id, PathBuf)
     let window = window::Id::unique();
     daemon.windows.insert(window, session);
     (daemon, window, path)
+}
+
+/// 文章里的链接通到本机的文件：选择窗只到它的文件夹去，选中它是把它交出去，要用户自己来。
+#[test]
+fn a_link_to_a_file_takes_the_picker_to_its_folder_without_choosing_it() {
+    let (mut daemon, window, path) = daemon_with_image_row("photo.png");
+    daemon.preview.engine.owner_window = Some(window);
+    let link = ArticleLinkMessage::Open(LinkTarget::File(path.clone()));
+    let task = handle_preview_message(&mut daemon, PreviewMessage::ArticleLink(link));
+    let actions = task.into_stream().expect("有事要做").collect::<Vec<_>>();
+    let sent = futures::executor::block_on(actions);
+    let opened: Vec<_> = (sent.iter())
+        .filter_map(|action| match action {
+            Action::Output(Message::Session(
+                to,
+                SessionMessage::PreviewEntryOpened { path, kind },
+            )) => Some((*to, path.as_path(), *kind)),
+            _ => None,
+        })
+        .collect();
+    let folder = path.parent().expect("在文件夹里");
+    assert_eq!(opened, [(window, folder, FileKind::Directory)]);
 }
 
 /// 走真实行内管线种入一张 128 档就绪缩略图：列表说生成了这几行 → 入队 →

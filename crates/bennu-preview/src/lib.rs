@@ -2,6 +2,7 @@
 //! [`tondo_panel`]；宿主（主程序、文件选择门户）拿着状态机，经 [`tondo_panel::PreviewHost`] 接上。
 
 pub mod animated_image_preview;
+pub mod article_links;
 pub mod article_pictures;
 pub(crate) mod audio_preview;
 mod audio_preview_panel;

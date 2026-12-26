@@ -2,17 +2,20 @@
 //! Ctrl+A、复制，选好的进主选区；右键有复制、全选。点了才拿焦点，不在 Tab 的路上（和能选的段落一样）。
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tondo::accesskit::{Node, Role};
 use tondo::{Color, Painter, PointerButton, PointerShape, Rect, TextSystem, Transfer};
 
-use super::document::Document;
+use super::document::{Document, InlineLink};
 use super::editor_motion::{Fate, Left, Motion, Moved};
-use super::insets::point;
+use super::insets::{point, pointer_at};
+use super::links::{inline_at, link_under};
 use super::pictures::Pictures;
 use super::sheet::{Form, Piece, Pointed, Shaper, Sheet, Spot, Stage, Still};
-use super::ReadingPlace;
+use super::{LinkAction, ReadingPlace};
+use crate::runtime::REVEAL_MARGIN;
 use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
@@ -40,12 +43,15 @@ pub struct Marks {
     pub tint: fn(&Palette, bool) -> Color,
 }
 
-pub struct MarkdownView {
+pub struct MarkdownView<S> {
     document: Arc<Document>,
     marks: Option<Marks>,
     /// 字、缩进、代码块的边一起放大到几倍。
     zoom: f32,
     place: ReadingPlace,
+    on_link: Option<LinkAction<S>>,
+    /// 点了 `#标题` 要滚到最上面的那一块。
+    destination: Option<usize>,
     pictures: Pictures,
     /// 排好的照着图第几次交回来的样子（[`Pictures::revision`]）。
     pictures_seen: u64,
@@ -68,7 +74,7 @@ pub struct MarkdownView {
     motion: Motion,
 }
 
-impl MarkdownView {
+impl<S: 'static> MarkdownView<S> {
     pub(super) fn new(document: Arc<Document>, marks: Option<Marks>) -> Self {
         let mut view = Self {
             folds: Folds::of(&document),
@@ -76,6 +82,8 @@ impl MarkdownView {
             marks,
             zoom: 1.0,
             place: ReadingPlace::default(),
+            on_link: None,
+            destination: None,
             pictures: Pictures::default(),
             pictures_seen: 0,
             sheet: None,
@@ -187,6 +195,42 @@ impl MarkdownView {
         self
     }
 
+    /// 点了文章里的链接做什么；通到这篇里标题的自己滚过去。
+    pub fn on_link(mut self, action: impl Fn(&mut S, &str) + 'static) -> Self {
+        self.on_link = Some(Rc::new(action));
+        self
+    }
+
+    /// `(x, y)`（窗口坐标）那里是哪个链接，和它从哪到哪。
+    fn link_under(&self, corner: (i32, i32), x: f64, y: f64) -> Option<(&InlineLink, [Spot; 2])> {
+        self.on_link.as_ref()?;
+        let (_, sheet) = self.sheet.as_ref()?;
+        let at = (x as f32 - corner.0 as f32, y as f32 - corner.1 as f32);
+        let near = sheet.hit(at.0, at.1);
+        let block = self.document.blocks().get(near.block)?;
+        let (inline, start) = inline_at(block, sheet, near)?;
+        link_under(sheet, &inline.links, near, at, |link| {
+            [link.shown.start, link.shown.end].map(|at| Spot {
+                block: near.block,
+                at: start + at,
+            })
+        })
+    }
+
+    /// 打开链接 `to`。
+    fn follow_link(&mut self, to: &str, cx: &mut EventCx<'_, S>) {
+        let heading = (to.strip_prefix('#')).and_then(|anchor| self.document.heading(anchor));
+        match (heading, self.on_link.clone()) {
+            (Some(block), _) => {
+                self.folds.reveal(block);
+                self.destination = Some(block);
+                cx.invalidate(Change::LAYOUT | Change::PAINT | Change::ANIMATE | Change::REVEAL);
+            }
+            (None, Some(open)) => cx.update(|app| open(app, to)),
+            (None, None) => {}
+        }
+    }
+
     /// 选中变了：两头滑到新地方；刚选上从 `from` 那里往两边展开。没焦点时不显示选中。
     fn aim_edges(&mut self, from: Spot) {
         let Some((_, sheet)) = &self.sheet else {
@@ -247,13 +291,13 @@ impl MarkdownView {
         })
     }
 
-    fn copy<S>(&self, cx: &mut EventCx<'_, S>) {
+    fn copy(&self, cx: &mut EventCx<'_, S>) {
         if self.selected().is_some() {
             cx.copy(Transfer::Text(self.selected_text()));
         }
     }
 
-    fn select_all<S>(&mut self, cx: &mut EventCx<'_, S>) {
+    fn select_all(&mut self, cx: &mut EventCx<'_, S>) {
         // 从光标那头（没选过是按下的地方）往两边展开。
         let from = self.selection.map_or(self.pressed, |(_, focus)| focus);
         self.selection = Some((Spot::default(), self.end()));
@@ -303,8 +347,19 @@ impl MarkdownView {
         sheet.selection_rows(from, to, shown, &self.motion, &self.edges)
     }
 
+    /// `(x, y)`（窗口坐标）那里能点的。
+    fn under(&self, corner: (i32, i32), x: f64, y: f64) -> Option<Pointed> {
+        let (_, sheet) = self.sheet.as_ref()?;
+        let within = (x as f32 - corner.0 as f32, y as f32 - corner.1 as f32);
+        let picture = sheet.picture_waiting_at(within.0, within.1);
+        let link = || self.link_under(corner, x, y);
+        picture
+            .or_else(|| link().map(|(_, [from, to])| Pointed::Link(from, to)))
+            .or_else(|| sheet.fold_at(within.1).map(Pointed::Fold))
+    }
+
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的位置。
-    fn hit<S>(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<Spot> {
+    fn hit(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<Spot> {
         let (_, sheet) = self.sheet.as_ref()?;
         let bounds = cx.bounds();
         let y = sheet.in_sight(y as f32 - bounds.y as f32);
@@ -312,9 +367,10 @@ impl MarkdownView {
     }
 }
 
-impl<S: 'static> Widget<S> for MarkdownView {
+impl<S: 'static> Widget<S> for MarkdownView<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: MarkdownView = newer(newer_widget);
+        let incoming: MarkdownView<S> = newer(newer_widget);
+        self.on_link = incoming.on_link;
         let current = self.current_mark().cloned();
         let marked = self.marks.as_ref().map(|marks| Arc::clone(&marks.all));
         self.marks = incoming.marks;
@@ -338,6 +394,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             self.folds = self.folds.carried_on(&incoming.document);
             self.document = incoming.document;
             self.place = incoming.place;
+            self.destination = None;
             self.sheet = None;
             self.selection = None;
             self.edges.aim(None, 0.0);
@@ -345,6 +402,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
         }
         if self.current_mark().is_some() && self.current_mark() != current.as_ref() {
             self.reveal_mark();
+            self.destination = None;
             // 重新排版时先把那一处附近排好（[`Widget::unfold`]），滚到哪才算得准。
             change |= Change::REVEAL | Change::LAYOUT;
         }
@@ -356,7 +414,11 @@ impl<S: 'static> Widget<S> for MarkdownView {
     }
 
     fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
-        let (_, sheet) = self.sheet.as_ref()?;
+        let (form, sheet) = self.sheet.as_ref()?;
+        if let Some(block) = self.destination {
+            let margin = REVEAL_MARGIN * form.scale() / self.zoom;
+            return Some(sheet.page_from(block, (bounds.x, bounds.y), margin));
+        }
         let first = *self
             .mark_rows(sheet, self.current_mark()?, &Still)
             .first()?;
@@ -419,9 +481,10 @@ impl<S: 'static> Widget<S> for MarkdownView {
     }
 
     fn unfold(&mut self, sight: Range<f32>, text: &mut TextSystem) -> Option<f32> {
-        let goal = self
+        let marked = self
             .current_mark()
             .and_then(|mark| self.document.block_of_unit(mark.unit));
+        let goal = self.destination.or(marked);
         let selected = self.selected();
         let (form, sheet) = self.sheet.as_mut()?;
         let unseen = |sheet: &Sheet| {
@@ -477,11 +540,9 @@ impl<S: 'static> Widget<S> for MarkdownView {
         if self.menu.close_on(event, cx) {
             return Status::Handled;
         }
-        if let (Some((_, sheet)), false) = (&self.sheet, self.dragging) {
-            let under = |x, y| {
-                let picture = sheet.picture_waiting_at(x, y);
-                picture.or(sheet.fold_at(y).map(Pointed::Fold))
-            };
+        if !self.dragging {
+            let bounds = cx.bounds();
+            let under = pointer_at(event).and_then(|(x, y)| self.under((bounds.x, bounds.y), x, y));
             if point(event, cx, &mut self.motion, &self.pictures, under) {
                 return Status::Handled;
             }
@@ -498,6 +559,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 button: PointerButton::Primary,
             } => {
                 cx.request_focus();
+                self.destination = None;
                 let (Some(spot), Some((_, sheet))) = (self.hit(cx, *x, *y), &self.sheet) else {
                     return Status::Handled;
                 };
@@ -531,8 +593,20 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 }
                 Status::Handled
             }
-            Event::PointerReleased { y, .. } if self.dragging => {
+            Event::PointerReleased { x, y, .. } if self.dragging => {
                 self.dragging = false;
+                let bounds = cx.bounds();
+                // 按下、松开都在它上面，没拖着选、不是双击。
+                let link = self
+                    .link_under((bounds.x, bounds.y), *x, *y)
+                    .filter(|(_, [from, to])| {
+                        self.selected().is_none() && (*from..=*to).contains(&self.pressed)
+                    })
+                    .map(|(link, _)| Arc::clone(&link.to));
+                if let Some(to) = link {
+                    self.follow_link(&to, cx);
+                    return Status::Handled;
+                }
                 let fold = (self.sheet.as_ref())
                     .and_then(|(_, sheet)| sheet.fold_at(y_within(cx, *y)))
                     .filter(|fold| *fold == self.pressed.block && self.selected().is_none());
@@ -580,7 +654,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
     }
 
     fn pointer_shape(&self) -> PointerShape {
-        self.motion.pointer_shape()
+        self.motion.pointing.shape()
     }
 
     fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
@@ -598,7 +672,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
     }
 }
 
-crate::into_element!(MarkdownView);
+crate::into_element!(generic MarkdownView);
 
 /// 每一块、最后再加整篇的下沿，现在画在多高。
 fn painted_tops(sheet: &Sheet, motion: &Motion) -> Vec<f32> {

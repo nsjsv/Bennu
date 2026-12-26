@@ -239,6 +239,7 @@ impl PreviewEngine {
                 )));
             }
             PreviewMessage::TextViewer(event) => self.handle_text_viewer_event(event),
+            PreviewMessage::ArticleLink(message) => return self.follow_article_link(message),
             PreviewMessage::TextRead { document, reply } => self.accept_text_read(document, reply),
             PreviewMessage::TextFileChanged { document } => self.handle_text_file_changed(document),
             PreviewMessage::TextPreviewEncodingSelected(encoding) => {

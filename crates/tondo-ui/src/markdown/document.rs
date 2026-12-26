@@ -61,6 +61,13 @@ pub struct SourceSpan {
     pub source: Range<usize>,
 }
 
+/// 一个链接：显示出来的哪几个字，通到哪（照文章里写的）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlineLink {
+    pub shown: Range<usize>,
+    pub to: Arc<str>,
+}
+
 /// 带样式的一段文字：`runs` 首尾相接盖住整个 `text`（每段记终点），`sources` 按先后记着每一截在原文里的位置，
 /// `elements` 是行内的格式（粗体、斜体、行内代码、删除线、链接、图片）各自连符号在原文里占的范围：编辑器里光标进了
 /// 哪个才露出它的符号。一截字整个就是一个格式的（图片、换行标签），原文里没有字可以露，光标碰着时才照原文显示
@@ -72,6 +79,8 @@ pub struct Inline {
     pub sources: Vec<SourceSpan>,
     pub elements: Vec<Range<usize>>,
     pub pictures: Vec<InlinePicture>,
+    /// 按先后，不重叠。
+    pub links: Vec<InlineLink>,
 }
 
 impl Inline {
@@ -102,6 +111,19 @@ impl Inline {
         picture.at = self.text.len();
         self.pictures.push(picture);
         self.push(PICTURE.encode_utf8(&mut [0; 4]), style, source);
+    }
+
+    /// 第 `start` 个字节起刚收的字通到 `to`；同一个链接前面收过的接上。
+    pub(super) fn link_from(&mut self, start: usize, to: &Arc<str>) {
+        let end = self.text.len();
+        match self.links.last_mut() {
+            Some(last) if Arc::ptr_eq(&last.to, to) => last.shown.end = end,
+            _ if start < end => self.links.push(InlineLink {
+                shown: start..end,
+                to: Arc::clone(to),
+            }),
+            _ => {}
+        }
     }
 
     /// `span` 整个就是一个行内格式。
@@ -182,12 +204,19 @@ impl Inline {
         for picture in &mut pictures {
             picture.at -= keep.start;
         }
+        let mut links = self.links;
+        links.retain(|link| link.shown.end > keep.start && link.shown.start < keep.end);
+        for link in &mut links {
+            let shown = link.shown.start.max(keep.start)..link.shown.end.min(keep.end);
+            link.shown = shown.start - keep.start..shown.end - keep.start;
+        }
         Self {
             text: self.text[keep].to_owned(),
             runs,
             sources,
             elements: self.elements,
             pictures,
+            links,
         }
     }
 
@@ -212,6 +241,18 @@ impl Inline {
             }
             Some(span) => span.source.end,
             None => self.sources.last().map_or(0, |span| span.source.end),
+        }
+    }
+
+    /// 渲染出来到第 `shown` 个字节为止的字，在原文里到哪为止（后面跟着的符号不算）。
+    pub(super) fn source_end(&self, shown: usize) -> usize {
+        let index = (self.sources).partition_point(|span| span.shown.start < shown);
+        match index.checked_sub(1).map(|index| &self.sources[index]) {
+            Some(span) if span.shown.len() == span.source.len() && shown < span.shown.end => {
+                span.source.start + (shown - span.shown.start)
+            }
+            Some(span) => span.source.end,
+            None => 0,
         }
     }
 

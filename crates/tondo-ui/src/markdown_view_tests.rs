@@ -378,7 +378,9 @@ fn an_article_taller_than_the_page_is_not_scrolled_when_it_takes_the_keyboard() 
         harness.wheel(200.0, 100.0, scrolled);
         harness.settle();
         let article = |harness: &Harness<Previewed>| {
-            harness.runtime.bounds_of::<MarkdownView>(MAIN_WINDOW)[0]
+            harness
+                .runtime
+                .bounds_of::<MarkdownView<Previewed>>(MAIN_WINDOW)[0]
         };
         let before = article(&harness);
         assert!(before.height > 300 && before.bottom() > 210, "{before:?}");

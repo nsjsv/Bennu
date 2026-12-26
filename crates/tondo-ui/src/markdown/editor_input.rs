@@ -4,11 +4,9 @@
 
 use tondo::{Key, KeyInput, PointerButton, Transfer, TransferKinds};
 
-use super::document::Block;
 use super::editor::{caret_spot, places, MarkdownEditor};
-use super::editor_rules::{enter, toggle, Rewrite, Within};
-use super::insets::point;
-use super::segments::{find, Found, Segment};
+use super::editor_rules::{enter, toggle, Rewrite};
+use super::insets::{point, pointer_at};
 use crate::widget::{Change, Event, EventCx, Status};
 use crate::widgets::edit_menu::EditCommand;
 use crate::widgets::text_input::clipboard_key;
@@ -22,9 +20,9 @@ impl<S: 'static> MarkdownEditor<S> {
         if self.menu.close_on(event, cx) {
             return Status::Handled;
         }
-        if let (Some(laid), false) = (&self.laid, self.holding()) {
-            let [top, .., left] = self.margins_in(cx.scale());
-            let under = |x, y| (laid.sheet).picture_waiting_at(x - left as f32, y - top as f32);
+        if !self.holding() {
+            let (bounds, ctrl) = (cx.bounds(), cx.modifiers().ctrl);
+            let under = pointer_at(event).and_then(|at| self.under(bounds, at, ctrl));
             if point(event, cx, &mut self.motion, &self.pictures, under) {
                 return Status::Handled;
             }
@@ -91,7 +89,10 @@ impl<S: 'static> MarkdownEditor<S> {
                 Status::Handled
             }
             Event::Pasted(transfer) => {
-                self.insert(transfer);
+                let at = self.draft.state().edit.cursor();
+                if let Some(text) = self.written(transfer, at) {
+                    self.draft.state_mut().edit.insert(&text);
+                }
                 self.changed(cx);
                 cx.reveal_caret();
                 Status::Handled
@@ -109,8 +110,8 @@ impl<S: 'static> MarkdownEditor<S> {
             }
             Event::Drop { x, y, transfer, .. } => {
                 // 没收成的没有东西可插。
-                if let Some(text) = transfer.as_ref().ok().and_then(transferred) {
-                    self.dropped(cx, *x, *y, text);
+                if let Ok(transfer) = transfer {
+                    self.dropped(cx, *x, *y, transfer);
                 }
                 Status::Handled
             }
@@ -142,6 +143,7 @@ impl<S: 'static> MarkdownEditor<S> {
 
     /// 原文、光标、选中变了以后：重新分段、重排改到的，改了原文交给应用，重画。
     pub(super) fn changed(&mut self, cx: &mut EventCx<'_, S>) {
+        self.destination = None;
         let (edited, relaid) = self.refresh(cx.text());
         if self.scrolled_at.is_none() {
             self.motion.wake_caret(cx.caret_blink());
@@ -213,22 +215,8 @@ impl<S: 'static> MarkdownEditor<S> {
 
     fn enter_rewrite(&self) -> Rewrite {
         let state = self.draft.state();
-        let (document, caret) = (&state.document, state.edit.cursor());
-        let (within, end) = match find(document, &self.segments, caret) {
-            Found::In(index) => {
-                let within = match &self.segments[index] {
-                    Segment::Block(block) => match &document.blocks()[*block] {
-                        Block::Code { .. } => Within::Code,
-                        Block::Table { .. } => Within::Table,
-                        _ => Within::Text,
-                    },
-                    Segment::Line(_) => Within::Text,
-                    Segment::Html { .. } => Within::Code,
-                };
-                (within, self.segments[index].range(document).end)
-            }
-            Found::Between(..) => (Within::Text, caret),
-        };
+        let caret = state.edit.cursor();
+        let (within, end) = self.within(caret);
         enter(state.edit.text(), caret, within, end)
     }
 
@@ -371,25 +359,5 @@ impl<S: 'static> MarkdownEditor<S> {
                 self.changed(cx);
             }
         }
-    }
-
-    /// 粘贴的插到光标处。
-    fn insert(&mut self, transfer: &Transfer) {
-        if let Some(text) = transferred(transfer) {
-            self.draft.state_mut().edit.insert(&text);
-        }
-    }
-}
-
-/// 粘贴、拖进来的东西换成插进去的字：文件按路径一个一行，换行统一成 `\n`。
-fn transferred(transfer: &Transfer) -> Option<String> {
-    match transfer {
-        Transfer::Text(text) => Some(text.replace("\r\n", "\n")),
-        Transfer::Files(files) => Some(files.join("\n")),
-        // 粘贴、接住时只要文字和文件，平台不会交别的过来。
-        Transfer::OwnFiles(_)
-        | Transfer::Links(_)
-        | Transfer::Image { .. }
-        | Transfer::Formats(_) => None,
     }
 }

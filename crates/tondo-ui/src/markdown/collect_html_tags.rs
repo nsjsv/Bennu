@@ -57,6 +57,8 @@ pub(super) struct Tag {
     pub(super) name: String,
     pub(super) role: Role,
     pub(super) align: Option<Align>,
+    /// 链接通到哪。
+    pub(super) address: Option<String>,
     /// `class="language-…"`：`<pre>` 里的 `<code>` 标的语言。
     pub(super) language: Option<String>,
 }
@@ -124,6 +126,7 @@ impl Tag {
             .find_map(|class| class.strip_prefix("language-"))
             .map(str::to_owned);
         Self {
+            address: (name == "a").then(|| get("href")).flatten(),
             role: Role::of(&name, attributes),
             align,
             language,

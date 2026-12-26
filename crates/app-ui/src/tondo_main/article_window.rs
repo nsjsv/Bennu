@@ -7,6 +7,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
+use bennu_preview::article_links::{written_files, LinkFailure, LinkTarget};
 use bennu_preview::article_pictures::article_pictures;
 use bennu_preview::text_document::{SearchDirection, SearchQuery};
 use bennu_preview::text_editing::{ChangeElsewhere, EditableText, OnDisk, SaveProblem};
@@ -26,6 +27,7 @@ use super::dialogs::{framed, hint};
 use super::preview_window::header_bar;
 use super::toolbar::window_controls_for;
 use super::MainShell;
+use crate::commands::open_article_link;
 use crate::model::{BrowserLocation, Message};
 
 const MIN_SIZE: (u32, u32) = (420, 308);
@@ -53,6 +55,8 @@ pub(super) struct Article {
     save_again: bool,
     /// 顶上那一条说的：没存成，或者别处动过它。
     problem: Option<SaveProblem>,
+    /// 点了的链接打不开。
+    link_failure: LinkFailure,
     leaving: Leaving,
     /// 开着的查找，和要找什么（关了再开还是它）。
     finding: Option<Finding>,
@@ -94,6 +98,7 @@ impl Article {
             writing: None,
             save_again: false,
             problem: None,
+            link_failure: LinkFailure::default(),
             leaving: Leaving::Staying,
             finding: None,
             sought: SearchQuery::default(),
@@ -136,11 +141,13 @@ fn zoom(view: TextViewSettings) -> f32 {
 }
 
 pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
-    let window = article.window;
+    let (window, path) = (article.window, article.path.clone());
     let mut editor = markdown_editor(&article.draft)
         .place(&article.place)
         .pictures(&article.pictures)
         .zoom(zoom(article.view))
+        .on_link(move |shell: &mut MainShell, link| shell.follow_article_link(window, link))
+        .write_files(move |files| written_files(&path, files))
         .keep_focus();
     if !article.unsaved() || article.finding.is_some() {
         // 改头一下时标出没存，开着查找时匹配跟着换；别的时候不用每打一个字整个界面重新描述一遍。
@@ -172,7 +179,16 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
         .background(Tone::Sheet)
         .width(fill())
         .height(fill());
-    column![leaving_dialog(article), header(shell, article), sheet].into()
+    let link_failure = article.link_failure.toast(move |shell: &mut MainShell| {
+        shell.article(window).link_failure.hide();
+    });
+    column![
+        leaving_dialog(article),
+        header(shell, article),
+        sheet,
+        link_failure,
+    ]
+    .into()
 }
 
 /// 两头是窗口按钮，正中是文件名；有没存的时名字前面多一点，右边滑出「保存」。
@@ -549,6 +565,22 @@ impl MainShell {
                 }
                 Err(reason) => Some(SaveProblem::Failed(reason)),
             };
+        });
+    }
+
+    /// 点了文章里的链接。
+    fn follow_article_link(&mut self, window: WindowId, link: &str) {
+        let find = LinkTarget::find(self.article(window).path.clone(), link.into());
+        let open = async { open_article_link(find.await?).await };
+        self.after(open, move |shell, opened| match opened {
+            Ok(Some(place)) => shell.dispatch(Message::DesktopActivationReceived(place)),
+            Ok(None) => {}
+            Err(reason) => {
+                // 窗口关了就不说了。
+                if let Some(article) = shell.article_if_open(window) {
+                    article.link_failure.tell(reason);
+                }
+            }
         });
     }
 

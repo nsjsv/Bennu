@@ -594,6 +594,7 @@ impl<A: App> Application for Runtime<A> {
 mod carry;
 #[path = "runtime_focus.rs"]
 mod focus;
+pub(crate) use focus::REVEAL_MARGIN;
 #[path = "runtime_frames.rs"]
 mod frames;
 #[path = "runtime_glow.rs"]

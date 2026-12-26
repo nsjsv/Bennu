@@ -117,7 +117,7 @@ impl Folds {
     }
 }
 
-impl MarkdownView {
+impl<S: 'static> MarkdownView<S> {
     /// 排好的跟上折叠（点了标题、搜索到了收着的字）：收起来的不占地方，露出来的排好。`held` 是停在窗口里不动的那块，
     /// 没有的话是看着的那块。
     pub(super) fn follow_folds(&mut self, text: &mut TextSystem, held: Option<usize>) {

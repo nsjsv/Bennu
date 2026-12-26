@@ -8,6 +8,7 @@
 //! 持久化刷新）。
 
 use bennu_preview::engine::SizeCheck;
+use bennu_preview::preview_message::ArticleLinkMessage;
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
@@ -15,6 +16,7 @@ use crate::task::{Task, UiTask};
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
+use crate::commands::open_article_link;
 use crate::model::{Message, PreviewContent, PreviewMessage};
 use bennu_preview::preview_config::MediaEndAction;
 
@@ -26,6 +28,10 @@ mod original_image;
 mod remote_cache;
 #[cfg(test)]
 mod tests;
+
+fn article_link(message: ArticleLinkMessage) -> Message {
+    Message::Preview(PreviewMessage::ArticleLink(message))
+}
 
 /// 主程序提供的播完模式（对话框没有「播下一首」）。
 const MAIN_APP_END_ACTIONS: [MediaEndAction; 3] = [
@@ -93,6 +99,13 @@ impl FileBrowser {
             }
             PreviewMessage::FolderEntryOpened { path, kind } => {
                 self.open_folder_preview_entry(path, kind)
+            }
+            PreviewMessage::ArticleLink(ArticleLinkMessage::Open(target)) => {
+                Task::perform(open_article_link(target), |opened| match opened {
+                    Ok(Some(place)) => Message::DesktopActivationReceived(place),
+                    Ok(None) => article_link(ArticleLinkMessage::Opened(Ok(()))),
+                    Err(reason) => article_link(ArticleLinkMessage::Opened(Err(reason))),
+                })
             }
             // 焦点簿记归宿主；窗口在消息回到宿主前已被关掉时，不能让它
             // 指向已死窗口。

@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use tondo::Rect;
+
 use super::super::document::{Block, TextKind};
 use super::super::grid::CELL_PADDING;
 use super::super::styles::heading_size;
@@ -73,6 +75,13 @@ impl Sheet {
         let offset = top - self.sight.shown.start;
         self.sight.pinned.get_or_insert((block, offset));
         self.pieces[block].top - top
+    }
+
+    /// 第 `block` 块滚到最上面时露着的那一截：左上角在 `corner`（整篇的左上角在窗口里哪里）。
+    pub(crate) fn page_from(&self, block: usize, corner: (i32, i32), margin: f32) -> Rect {
+        let room = self.sight.shown.end - self.sight.shown.start - 2.0 * margin;
+        let top = corner.1 + self.top_of(block).round() as i32;
+        Rect::new(corner.0, top, 1, room.max(1.0) as i32)
     }
 
     /// `y` 夹进露着的那一截里：指针拖到了外面，选到露着的头一排、末一排为止。

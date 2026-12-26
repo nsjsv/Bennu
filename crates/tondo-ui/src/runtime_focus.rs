@@ -19,7 +19,7 @@ pub(super) enum Driver {
 }
 
 /// 显出来的焦点挪进滚动区时，四周留这么多（逻辑像素）一起露出来：悬停底包着控件的那一圈不被裁掉。
-const REVEAL_MARGIN: f32 = 12.0;
+pub(crate) const REVEAL_MARGIN: f32 = 12.0;
 
 impl<A: App> Pane<A> {
     /// 对话框开着时焦点只在框里：刚开时挪进去（第一个能拿焦点的，没有就谁也不给），记下原来在哪；

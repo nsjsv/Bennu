@@ -48,6 +48,7 @@ pub(crate) use search_scan::{
 
 use index::LineIndex;
 
+use crate::article_links::LinkFailure;
 use crate::delimited_table::DelimitedTable;
 use crate::engine::PreviewLoadSurface;
 use crate::text_preview::{RenderedPreviewMode, TextPreviewFormat};
@@ -182,6 +183,7 @@ pub struct TextPreviewDocument {
     revision: u64,
     read_error: Option<String>,
     copy_refusal: CopyRefusal,
+    pub(crate) link_failure: LinkFailure,
     highlight: HighlightState,
     find: TextFind,
 }
@@ -245,6 +247,7 @@ impl TextPreviewDocument {
             revision: 0,
             read_error: None,
             copy_refusal: CopyRefusal::default(),
+            link_failure: LinkFailure::default(),
             highlight,
             find: TextFind::default(),
         };

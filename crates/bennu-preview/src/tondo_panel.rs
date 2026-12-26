@@ -28,7 +28,7 @@ use crate::font_preview_panel::{style_facts, technical_facts};
 use crate::formatting::format_file_size;
 use crate::picture::Picture;
 use crate::preview::{FileFacts, PreviewContent, PreviewSize, PreviewState};
-use crate::preview_message::PreviewMessage;
+use crate::preview_message::{ArticleLinkMessage, PreviewMessage};
 use crate::preview_panel::tool_required_explanation;
 use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::text_document::{FindEvent, SearchDirection, TextPreviewDocument, TextViewerEvent};
@@ -390,7 +390,12 @@ fn rendered_markdown<H: PreviewHost>(
         let article = article
             .zoom(zoom)
             .pictures(document.pictures())
-            .place(document.reading_places().on(surface));
+            .place(document.reading_places().on(surface))
+            .on_link(|host: &mut H, link| {
+                host.dispatch_preview(PreviewMessage::ArticleLink(ArticleLinkMessage::Clicked(
+                    link.into(),
+                )));
+            });
         let page = Element::from(article).keyboard_target();
         scroll(container(page).padding(Edges::symmetric(12.0, 16.0))).into()
     };
@@ -410,6 +415,9 @@ fn rendered_markdown<H: PreviewHost>(
     column![
         unfold(bar),
         rendered_keys(article, bar_open),
+        document.link_failure.toast(|host: &mut H| {
+            host.dispatch_preview(PreviewMessage::ArticleLink(ArticleLinkMessage::FailureSeen));
+        }),
         unfold(read_error(document)),
     ]
     .into()

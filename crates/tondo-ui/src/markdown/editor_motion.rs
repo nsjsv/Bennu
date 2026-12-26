@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
-use tondo::{CaretBlink, GlyphLook, Painter, PointerShape, Rect, Spring, SpringParams};
+use tondo::{CaretBlink, GlyphLook, Painter, Rect, Spring, SpringParams};
 
 use super::pictures::Pictures;
-use super::sheet::{Keepsake, Piece, Pointed, Sheet, Stage};
+use super::pointing::Pointing;
+use super::sheet::{Keepsake, Piece, Pointed, Sheet, Spot, Stage};
 use crate::widget::{Animation, Change, PaintCx};
 use crate::widgets::caret_breath::Breath;
 use crate::widgets::selection_edges::SelectionEdges;
@@ -42,8 +43,7 @@ pub(super) struct Motion {
     fading: Vec<Fading>,
     folding: Vec<Folding>,
     pictures: Vec<Arriving>,
-    /// 指针停在哪个能点的上面。
-    pointed: Option<Pointed>,
+    pub(super) pointing: Pointing,
     height: Spring,
     /// 画的、排的都照它，不直接读弹簧：挪了不到一档不重画。
     painted: Look,
@@ -201,7 +201,7 @@ impl Motion {
             fading: Vec::new(),
             folding: Vec::new(),
             pictures: Vec::new(),
-            pointed: None,
+            pointing: Pointing::default(),
             height: place(),
             painted: Look::default(),
         }
@@ -253,6 +253,7 @@ impl Motion {
 
     /// 换了排法整篇重排：都直接到位，不从旧排法里的地方飞过来。
     pub(super) fn land(&mut self) {
+        self.pointing.forget_links();
         for spring in self
             .caret
             .iter_mut()
@@ -317,20 +318,6 @@ impl Motion {
         }
     }
 
-    /// 指针停到了哪个能点的上面；和刚才不一样时返回真（要重画）。
-    pub(super) fn point_at(&mut self, pointed: Option<Pointed>) -> bool {
-        let before = std::mem::replace(&mut self.pointed, pointed);
-        before != pointed
-    }
-
-    /// 指针的样子：能点的上面是手，别处是选字的竖线。
-    pub(super) fn pointer_shape(&self) -> PointerShape {
-        match self.pointed {
-            Some(_) => PointerShape::Pointer,
-            None => PointerShape::Text,
-        }
-    }
-
     /// 第 `piece` 块现在画在离排好的地方多远（下一趟过渡从这里出发）。
     pub(super) fn drift_now(&self, piece: usize) -> f32 {
         self.drift.get(piece).copied().unwrap_or(0.0) * (1.0 - self.progress_now())
@@ -355,6 +342,7 @@ impl Motion {
 
     /// 重排了一回：每块从原来画着的地方出发，每个字从它在原文里那个位置原来画着的地方出发。
     pub(super) fn start(&mut self, sheet: &Sheet, mut moved: Moved) {
+        self.pointing.forget_links();
         self.turn_folds(moved.turned);
         let mut drift = vec![0.0; moved.was.len()];
         for (index, was) in moved.was.iter().enumerate() {
@@ -553,7 +541,7 @@ impl Motion {
             self.folding.clear();
             self.reach = 0.0;
         }
-        let mut arriving = false;
+        let mut arriving = self.pointing.repainted();
         for picture in &mut self.pictures {
             let shown = (picture.shown.value().clamp(0.0, 1.0) * 255.0).round() as u8;
             arriving |= std::mem::replace(&mut picture.painted, shown) != shown;
@@ -598,6 +586,7 @@ impl Motion {
             .chain(&mut self.caret)
             .chain(self.pictures.iter_mut().map(|picture| &mut picture.shown))
             .chain(self.edges.springs())
+            .chain(self.pointing.springs())
     }
 
     fn look(&self) -> Look {
@@ -726,7 +715,11 @@ impl Stage for Motion {
     }
 
     fn pointed(&self) -> Option<Pointed> {
-        self.pointed
+        self.pointing.at()
+    }
+
+    fn underlines(&self) -> impl Iterator<Item = ([Spot; 2], f32)> {
+        self.pointing.underlines()
     }
 
     fn turn(&self, title: usize) -> Option<f32> {

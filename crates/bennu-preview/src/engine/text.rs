@@ -11,9 +11,10 @@ use futures::{future, stream, StreamExt};
 use tondo_ui::markdown::{Pictures, ReadingPlace};
 use tondo_ui::Subscription;
 
+use crate::article_links::LinkTarget;
 use crate::article_pictures::{article_pictures, PictureLoaded};
 use crate::preview::{PreviewContent, PreviewState};
-use crate::preview_message::PreviewMessage;
+use crate::preview_message::{ArticleLinkMessage, PreviewMessage};
 use crate::text_document::{
     check_file_change, count_lines, count_matches, find_match, highlight_worker,
     line_start_for_number, match_ordinal, read_rows, text_file_watch_subscription, ClipboardTarget,
@@ -91,6 +92,36 @@ impl super::PreviewEngine {
                 })
             }
         }
+    }
+
+    /// 点了文章里的链接：在后台找它通到哪，找到了还给宿主打开，打不开说一声。
+    pub(crate) fn follow_article_link(
+        &mut self,
+        message: ArticleLinkMessage,
+    ) -> Result<Task<PreviewMessage>, Box<PreviewMessage>> {
+        if let ArticleLinkMessage::Open(_) = message {
+            return Err(Box::new(PreviewMessage::ArticleLink(message)));
+        }
+        let shown = self.preview_shown_path.clone();
+        // 文章关了：没有地方说了。
+        let Some(document) = self.active_text_preview_document_mut() else {
+            return Ok(Task::none());
+        };
+        match message {
+            ArticleLinkMessage::Clicked(link) => {
+                let article = shown.unwrap_or_else(|| document.path().to_path_buf());
+                return Ok(Task::perform(LinkTarget::find(article, link), |found| {
+                    PreviewMessage::ArticleLink(match found {
+                        Ok(target) => ArticleLinkMessage::Open(target),
+                        Err(reason) => ArticleLinkMessage::Opened(Err(reason)),
+                    })
+                }));
+            }
+            ArticleLinkMessage::Open(_) | ArticleLinkMessage::Opened(Ok(())) => {}
+            ArticleLinkMessage::Opened(Err(reason)) => document.link_failure.tell(reason),
+            ArticleLinkMessage::FailureSeen => document.link_failure.hide(),
+        }
+        Ok(Task::none())
     }
 
     pub(crate) fn accept_text_read(

@@ -114,33 +114,37 @@ pub(super) fn settle(insets: &mut [Inset], paragraph: &Paragraph) {
     }
 }
 
-/// 指针的事和能点的（`under` 说物理像素、相对整篇左上角的一处是什么）有没有关系：挪到了上面让它亮起来，挪开暗回去；
-/// 点了等着点的图就去网上拿这一篇的图。点着了图返回真。
+/// 指针挪到、按在窗口的哪里。
+pub(super) fn pointer_at(event: &Event) -> Option<(f64, f64)> {
+    match event {
+        Event::PointerMoved { x, y } | Event::PointerPressed { x, y, .. } => Some((*x, *y)),
+        _ => None,
+    }
+}
+
+/// 指针的事和能点的（`under` 说窗口里的一处是什么）有没有关系：挪到了上面让它亮起来，挪开暗回去；点了等着点的图就去
+/// 网上拿这一篇的图。点着了图返回真。
 pub(super) fn point<S>(
     event: &Event,
     cx: &mut EventCx<'_, S>,
     motion: &mut Motion,
     pictures: &Pictures,
-    under: impl Fn(f32, f32) -> Option<Pointed>,
+    under: Option<Pointed>,
 ) -> bool {
-    let bounds = cx.bounds();
-    let under = |x: f64, y: f64| under(x as f32 - bounds.x as f32, y as f32 - bounds.y as f32);
     let (pointed, pressed) = match event {
-        Event::PointerMoved { x, y } => (under(*x, *y), false),
+        Event::PointerMoved { .. } => (under, false),
         Event::PointerPressed {
-            x,
-            y,
             button: PointerButton::Primary,
+            ..
         } => {
-            let under = under(*x, *y);
             let picture = matches!(under, Some(Pointed::Picture(_)));
             (under.filter(|_| !picture), picture)
         }
         Event::Hovered(false) => (None, false),
         _ => return false,
     };
-    if motion.point_at(pointed) {
-        cx.invalidate(Change::PAINT);
+    if motion.pointing.aim(pointed) {
+        cx.invalidate(Change::PAINT | Change::ANIMATE);
     }
     if pressed {
         pictures.fetch_from_web();

@@ -8,6 +8,7 @@ use crate::picture::Picture;
 use bennu_ui_types::window;
 
 use crate::animated_image_preview::{AnimatedImageFrame, AnimatedImagePreview};
+use crate::article_links::LinkTarget;
 use crate::audio_preview::{AudioLyrics, AudioPreviewRuntime, AudioWaveform};
 use crate::document_preview::DocumentPreviewMessage;
 use crate::engine::PreviewLoadSurface;
@@ -19,6 +20,19 @@ use crate::preview::{
 use crate::sqlite_preview::SqlitePreviewMessage;
 use crate::text_document::{TextReadReply, TextViewerEvent};
 use crate::text_preview::RenderedPreviewMode;
+
+/// 点了文章里的一个链接以后。
+#[derive(Debug, Clone)]
+pub enum ArticleLinkMessage {
+    /// 点了（照文章里写的）。
+    Clicked(Arc<str>),
+    /// 找到了通到哪：打开它归宿主。本机的只带人过去，不替文章打开文件。
+    Open(LinkTarget),
+    /// 打开了，或者为什么打不开。
+    Opened(Result<(), String>),
+    /// 打不开的那句话说够了。
+    FailureSeen,
+}
 
 #[derive(Debug, Clone)]
 pub enum PreviewMessage {
@@ -42,6 +56,8 @@ pub enum PreviewMessage {
     },
     /// 文本查看器的可见范围、跳转、超出窗口的复制。
     TextViewer(TextViewerEvent),
+    /// 文章里的链接。
+    ArticleLink(ArticleLinkMessage),
     /// 文本文档的后台读取回来了；`document` 不是当前文档就丢弃。
     TextRead {
         document: u64,

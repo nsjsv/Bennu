@@ -129,6 +129,19 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("the website took too long to answer", "网站太久没有回应"),
     ("the website answered %1", "网站返回 %1"),
     ("larger than %1", "超过 %1"),
+    // 文章里的链接打不开的原因
+    (
+        "This link leads to a heading that isn't in this article.",
+        "这个链接指向的标题不在这篇文章里。",
+    ),
+    (
+        "The file this link leads to can't be found.",
+        "找不到这个链接指向的文件。",
+    ),
+    (
+        "Links that start with “%1:” can't be opened.",
+        "“%1:”开头的链接无法打开。",
+    ),
     ("The selection is too large to copy.", "选中内容太大，无法复制。"),
     ("Line %1 of %2", "第 %1 行，共 %2 行"),
     ("Line %1, counting lines…", "第 %1 行，正在统计…"),

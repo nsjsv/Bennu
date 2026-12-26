@@ -80,6 +80,8 @@ mod markdown_editor_marked_tests;
 mod markdown_editor_tests;
 #[path = "markdown_html_tests.rs"]
 mod markdown_html_tests;
+#[path = "markdown_links_tests.rs"]
+mod markdown_links_tests;
 #[path = "markdown_pictures_tests.rs"]
 mod markdown_pictures_tests;
 #[path = "markdown_view_tests.rs"]

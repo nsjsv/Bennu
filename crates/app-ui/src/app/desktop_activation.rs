@@ -47,6 +47,11 @@ impl FileBrowser {
         Task::none()
     }
 
+    #[cfg(test)]
+    pub(crate) fn waiting_activations(&self) -> &[DesktopActivationEvent] {
+        &self.waiting_activations
+    }
+
     fn accept_desktop_activation(&mut self, event: DesktopActivationEvent) -> Task<Message> {
         match event {
             DesktopActivationEvent::EditFiles(paths, startup_id) => {

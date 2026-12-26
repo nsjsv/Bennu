@@ -6,6 +6,7 @@
 //! 一段完整的 HTML（[`Excerpt`]）。对齐、折叠的标签没关上时管着后面的 Markdown，直到关上；别的到这一段末尾为止。
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::super::document::{Block, Inline, ListMarker, TextKind};
 use super::{Active, Collector, Format, TableBuilder};
@@ -217,6 +218,9 @@ impl Collector<'_> {
         match tag.role {
             Role::Format(format) => {
                 self.formats[format as usize] += 1;
+                if let Some(address) = tag.address {
+                    self.links.push(Arc::from(address.trim()));
+                }
                 self.tags.push(InlineTag {
                     name: tag.name,
                     format,

@@ -7,11 +7,15 @@ use tondo::{Color, GlyphLook, Glyphs, Painter, Rect, TextSystem};
 
 use super::super::insets::Inset;
 use super::{Body, Deco, Piece, Run, Sheet, Spot, CHECK_SIZE, CODE_PADDING, FOLD_SIZE, QUOTE_BAR};
+use crate::highlight::TokenKind;
 use crate::theme::{Corner, Palette, Tone};
 use crate::widget::PaintCx;
 use crate::widgets::layout::RULE_ALPHA;
 use crate::widgets::selection_edges::SelectionEdges;
 use crate::widgets::text::{paint_backgrounds, paint_strikes};
+
+/// 指着的链接下面那道线离行底多远（逻辑像素）。
+const UNDERLINE_RISE: f32 = 4.0;
 
 /// 画的时候每一块怎么动。
 pub(crate) trait Stage {
@@ -31,6 +35,8 @@ pub(crate) trait Stage {
     fn picture(&self, link: &str) -> f32;
     /// 指针停在哪个能点的上面。
     fn pointed(&self) -> Option<Pointed>;
+    /// 指着的、刚指过的链接底下的线：链接从哪到哪、多浓。
+    fn underlines(&self) -> impl Iterator<Item = ([Spot; 2], f32)>;
     /// 第 `title` 块折叠标题的三角正转着的话，转到几成开了。
     fn turn(&self, title: usize) -> Option<f32>;
     /// 第 `piece` 块正从折叠里露出来的话，只露到第几块现在的上沿为止。
@@ -44,6 +50,8 @@ pub(crate) enum Pointed {
     Picture(Spot),
     /// 折叠的标题，第几块。
     Fold(usize),
+    /// 点了就打开的链接，从哪到哪。
+    Link(Spot, Spot),
 }
 
 /// 都不动。
@@ -83,6 +91,10 @@ impl Stage for Still {
 
     fn pointed(&self) -> Option<Pointed> {
         None
+    }
+
+    fn underlines(&self) -> impl Iterator<Item = ([Spot; 2], f32)> {
+        std::iter::empty()
     }
 
     fn turn(&self, _title: usize) -> Option<f32> {
@@ -267,7 +279,7 @@ impl Sheet {
         }
         let pointed_at =
             |block: usize, at: usize| pointed == Some(Pointed::Picture(Spot { block, at }));
-        for index in visible {
+        for index in visible.clone() {
             let alpha = stage.deco(index);
             let Some(body) = self.pieces[index].body() else {
                 continue;
@@ -302,6 +314,16 @@ impl Sheet {
                     }
                 }
                 Body::Rule => {}
+            }
+        }
+        for ([from, to], alpha) in stage.underlines() {
+            let color = cx.theme.palette.tone(Tone::Syntax(TokenKind::Link));
+            let color = color.faded(alpha);
+            let line = cx.px(1.0).round().max(1.0) as i32;
+            for row in self.rows(from, to, visible.clone(), stage) {
+                let row = row.translate(origin.0, origin.1);
+                let y = row.bottom() - cx.px(UNDERLINE_RISE).round() as i32;
+                painter.fill_rect(Rect::new(row.x, y, row.width, line), color);
             }
         }
     }

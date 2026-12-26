@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::document::{
     Block, CodeLine, Inline, InlinePicture, InlineStyle, ListMarker, Place, TextKind, Unit,
@@ -147,6 +147,8 @@ struct Collector<'a> {
     quote_depth: usize,
     /// 每种 [`Format`] 现在套了几层。
     formats: [usize; FORMATS],
+    /// 套着的链接通到哪，里面的在后。
+    links: Vec<Arc<str>>,
     picturing: Option<Picturing>,
     table: Option<TableBuilder>,
     /// 一段字中间还没关上的标签（`<b>`、`<kbd>`）。
@@ -312,7 +314,17 @@ impl Collector<'_> {
             Tag::Emphasis => self.enter(Format::Italic, range),
             Tag::Strong => self.enter(Format::Bold, range),
             Tag::Strikethrough => self.enter(Format::Strike, range),
-            Tag::Link { .. } => self.enter(Format::Link, range),
+            Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                self.links.push(match link_type {
+                    LinkType::Email => format!("mailto:{dest_url}").into(),
+                    _ => Arc::from(&*dest_url),
+                });
+                self.enter(Format::Link, range);
+            }
             Tag::Superscript => self.enter(Format::Above, range),
             Tag::Subscript => self.enter(Format::Below, range),
             Tag::Image { dest_url, .. } => match &mut self.picturing {
@@ -429,9 +441,10 @@ impl Collector<'_> {
                     let cell = table.cell.take().unwrap_or_default();
                     let inner = &self.source[range.clone()];
                     let at = range.start + (inner.len() - inner.trim_start().len());
-                    table
-                        .row
-                        .push(cell.trimmed().unwrap_or_else(|| Inline::placeholder(at)));
+                    table.row.push(match cell.trimmed() {
+                        Some(cell) => cell.with_addresses(),
+                        None => Inline::placeholder(at),
+                    });
                 }
             }
             TagEnd::Table => {
@@ -513,6 +526,9 @@ impl Collector<'_> {
 
     fn leave(&mut self, format: Format) {
         self.formats[format as usize] -= 1;
+        if format == Format::Link {
+            self.links.pop();
+        }
     }
 
     fn style(&self) -> InlineStyle {
@@ -586,14 +602,8 @@ impl Collector<'_> {
         let style = self.style();
         self.open_text(source.start);
         self.element(source.clone());
-        if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
-            cell.push_picture(picture, style, source);
-            return;
-        }
         self.reach(source.end);
-        if let Some(Active::Text { inline, .. }) = &mut self.active {
-            inline.push_picture(picture, style, source);
-        }
+        self.extend(|inline| inline.push_picture(picture, style, source));
     }
 
     fn append_styled(&mut self, text: &str, style: InlineStyle, source: Range<usize>) {
@@ -601,23 +611,32 @@ impl Collector<'_> {
             picturing.picture.alt.push_str(text);
             return;
         }
-        if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
-            cell.push(text, style, source);
-            return;
-        }
         self.open_text(source.start);
         self.reach(source.end);
-        match &mut self.active {
-            Some(Active::Text { inline, .. }) => inline.push(text, style, source),
-            Some(Active::Code { inline, .. }) => inline.push(
-                text,
-                InlineStyle {
-                    code: true,
-                    ..InlineStyle::default()
-                },
-                source,
-            ),
-            None => {}
+        if let Some(Active::Code { inline, .. }) = &mut self.active {
+            let style = InlineStyle {
+                code: true,
+                ..InlineStyle::default()
+            };
+            inline.push(text, style, source);
+            return;
+        }
+        self.extend(|inline| inline.push(text, style, source));
+    }
+
+    /// 接在正在收的那段字、那个格子后面；在链接里的记上通到哪。
+    fn extend(&mut self, push: impl FnOnce(&mut Inline)) {
+        let cell = self.table.as_mut().and_then(|table| table.cell.as_mut());
+        let Some(inline) = cell.or(match &mut self.active {
+            Some(Active::Text { inline, .. }) => Some(inline),
+            Some(Active::Code { .. }) | None => None,
+        }) else {
+            return;
+        };
+        let start = inline.text.len();
+        push(inline);
+        if let Some(to) = self.links.last() {
+            inline.link_from(start, to);
         }
     }
 
@@ -657,7 +676,7 @@ impl Collector<'_> {
             }) => {
                 // 没字的段落、引用不显示；没字的列表项、标题照样有（刚打了 `- `、`# `，光标得有地方放：放在行尾）。
                 let inline = match (inline.trimmed(), kind) {
-                    (Some(inline), _) => inline,
+                    (Some(inline), _) => inline.with_addresses(),
                     (None, _) if self.html.is_some() => return,
                     (None, TextKind::ListItem { .. } | TextKind::Heading(_)) => {
                         Inline::placeholder(lines.end)

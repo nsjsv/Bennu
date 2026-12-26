@@ -134,7 +134,7 @@ impl Collector<'_> {
             table.row.push(Inline::placeholder(at));
         }
         if let Some(cell) = cell.trimmed() {
-            table.row[first] = cell;
+            table.row[first] = cell.with_addresses();
         }
     }
 

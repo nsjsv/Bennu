@@ -11,8 +11,8 @@ use futures::{Stream, StreamExt};
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 use tondo_ui::markdown::{on_the_web, PictureAnswer, PictureWanted};
-use url::Url;
 
+use crate::article_links::local_paths;
 use crate::original_image_preview::ORIGINAL_IMAGE_DECODE_SEMAPHORE;
 
 /// 一起去拿几张：网站慢的时候别的还接着来。解码另外排队，一次一张。
@@ -121,15 +121,9 @@ impl Supply {
     }
 }
 
-/// `link` 说的是哪个文件：先照字面在 `folder` 里找，没有再当网址的写法读（`%20`、后面跟着 `?…`、`file:`）。
+/// `link` 说的是哪个文件。
 fn find_file(folder: &Path, link: &str) -> Result<PathBuf, String> {
-    let literal = folder.join(link);
-    let folder = Url::from_directory_path(folder).expect("文章的路径是绝对的");
-    let as_address = folder.join(link).ok();
-    let as_address = as_address.and_then(|address| address.to_file_path().ok());
-    [Some(literal), as_address]
-        .into_iter()
-        .flatten()
+    local_paths(folder, link)
         .find(|path| path.is_file())
         .ok_or_else(|| tr!("file not found"))
 }

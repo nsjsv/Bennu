@@ -28,7 +28,9 @@ use crate::thumbnail_cache::{
 use bennu_sidebar::{home_sidebar_location, sidebar_locations};
 
 mod archive_creation;
+mod article_links;
 pub(crate) use archive_creation::check_archive_target_command;
+pub(crate) use article_links::open_article_link;
 mod application_logs;
 pub(crate) use application_logs::application_logs_command;
 mod application_shutdown;

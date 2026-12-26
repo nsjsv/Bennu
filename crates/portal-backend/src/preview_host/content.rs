@@ -10,6 +10,7 @@ use crate::task::{PortalTask, Task};
 use bennu_ui_types::window;
 use file_core::{DirectoryEntry, FileKind};
 
+use bennu_preview::article_links::LinkTarget;
 use bennu_preview::commands::preview::original_image_preview_command;
 use bennu_preview::document_preview::{DocumentPreviewMessage, PageFit};
 use bennu_preview::engine::{
@@ -19,7 +20,7 @@ use bennu_preview::original_image_preview::PreviewThumbnailStore;
 use bennu_preview::original_image_preview::{ImageProbe, ImageProbeError};
 use bennu_preview::picture::Picture;
 use bennu_preview::preview::{ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
-use bennu_preview::preview_message::PreviewMessage;
+use bennu_preview::preview_message::{ArticleLinkMessage, PreviewMessage};
 use thumbnails::{CachedThumbnail, ThumbnailRequest, ThumbnailSourceMetadata};
 
 use crate::picker_session::thumbnails::ThumbnailLoadFailed;
@@ -47,19 +48,9 @@ pub(crate) fn handle_preview_message(
         PreviewMessage::ImagePreviewDimensionsLoaded(path, generation, outcome) => {
             PreviewHost::accept_image_preview_dimensions(daemon, path, generation, outcome)
         }
-        // 文件夹预览里双击：关掉预览窗，交给发起预览的那个选择窗（进入文件夹、选文件）。
-        PreviewMessage::FolderEntryOpened { path, kind } => {
-            let Some(window) = daemon.preview.engine.owner_window else {
-                return Task::none();
-            };
-            let close = daemon.preview.close_preview_session().map(Message::Preview);
-            Task::batch([
-                close,
-                Task::done(Message::Session(
-                    window,
-                    SessionMessage::PreviewEntryOpened { path, kind },
-                )),
-            ])
+        PreviewMessage::FolderEntryOpened { path, kind } => open_in_picker(daemon, path, kind),
+        PreviewMessage::ArticleLink(ArticleLinkMessage::Open(target)) => {
+            open_article_link(daemon, target)
         }
         other => {
             let host = &mut daemon.preview;
@@ -70,6 +61,41 @@ pub(crate) fn handle_preview_message(
             task.map(Message::Preview)
         }
     }
+}
+
+/// 文件夹预览里双击：关掉预览窗，交给发起预览的那个选择窗（进入文件夹、选文件）。
+fn open_in_picker(daemon: &mut PickerDaemon, path: PathBuf, kind: FileKind) -> Task<Message> {
+    let Some(window) = daemon.preview.engine.owner_window else {
+        return Task::none();
+    };
+    let close = daemon.preview.close_preview_session().map(Message::Preview);
+    Task::batch([
+        close,
+        Task::done(Message::Session(
+            window,
+            SessionMessage::PreviewEntryOpened { path, kind },
+        )),
+    ])
+}
+
+/// 文章里的链接：网址交给默认的程序；本机的，选择窗到它所在的文件夹去。不替文章选中文件：选中就是交出去了。
+fn open_article_link(daemon: &mut PickerDaemon, target: LinkTarget) -> Task<Message> {
+    let folder = match target {
+        LinkTarget::Address(address) => {
+            let open = async move { desktop_linux::open_url(&address).await };
+            return Task::perform(open, |opened| {
+                let opened = opened.map_err(|error| error.to_string());
+                let opened = ArticleLinkMessage::Opened(opened);
+                Message::Preview(PreviewMessage::ArticleLink(opened))
+            });
+        }
+        LinkTarget::Folder(folder) => folder,
+        LinkTarget::File(file) => {
+            let folder = file.parent().expect("文件总在一个文件夹里");
+            folder.to_path_buf()
+        }
+    };
+    open_in_picker(daemon, folder, FileKind::Directory)
 }
 
 /// 预览窗尺寸变化的 update 入口（main.rs 直转）：pending resize 匹配

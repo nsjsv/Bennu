@@ -3,6 +3,7 @@
 //! 交给拖放（交出原文），拖回来照样是挪。别处拖进来的放在落点。
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tondo::{Canvas, DragImage, Rect, Transfer};
@@ -23,6 +24,8 @@ pub(super) const FLOATING: f32 = 0.6;
 pub(super) enum Held {
     /// 拖着选。
     Selecting,
+    /// 按在链接上，还没拖开：松开就打开它。
+    OnLink { to: Arc<str>, from: (f64, f64) },
     /// 按在选中的字上，还没拖开：松开就是点了一下，光标放到 `at`。
     Pressed { at: usize, from: (f64, f64) },
     /// 拖着选中的字挪。
@@ -42,10 +45,25 @@ impl<S: 'static> MarkdownEditor<S> {
         if self.composing() {
             return;
         }
-        let Some(at) = self.hit(cx.bounds(), x, y) else {
-            return;
+        let (clicks, modifiers) = (self.clicks.press(cx, x, y), cx.modifiers());
+        let link = match clicks == 1 && !modifiers.shift {
+            true => self.link_under(cx.bounds(), (x, y), modifiers.ctrl),
+            false => None,
         };
-        let clicks = self.clicks.press(cx, x, y);
+        match (link, self.hit(cx.bounds(), x, y)) {
+            (Some((to, _)), Some(at)) => {
+                self.pressed = at;
+                self.pointer = (x, y);
+                self.held = Some(Held::OnLink { to, from: (x, y) });
+                cx.capture_pointer();
+            }
+            (None, Some(at)) => self.press_words(cx, (x, y), at, clicks),
+            (_, None) => {}
+        }
+    }
+
+    /// 按在字上，是接连的第 `clicks` 下：离得最近的是原文 `at`。
+    fn press_words(&mut self, cx: &mut EventCx<'_, S>, (x, y): (f64, f64), at: usize, clicks: u8) {
         self.pointer = (x, y);
         self.exported = None;
         cx.capture_pointer();
@@ -103,12 +121,18 @@ impl<S: 'static> MarkdownEditor<S> {
         }
         match &self.held {
             Some(Held::Selecting) => self.select_to_pointer(cx),
+            Some(Held::OnLink { from, .. } | Held::Pressed { from, .. })
+                if within_threshold(cx, *from, (x, y)) => {}
+            Some(Held::OnLink { from, .. }) => {
+                // 拖开了：和按在普通的字上一样接着选、挪。
+                let from = *from;
+                self.held = None;
+                self.press_words(cx, from, self.pressed, 1);
+                self.pointer_moved(cx, x, y);
+            }
             Some(Held::Pressed { from, .. }) => {
-                let reach = DRAG_THRESHOLD * f64::from(cx.scale());
-                if (x - from.0).abs() > reach || (y - from.1).abs() > reach {
-                    let from = *from;
-                    self.lift(cx, from);
-                }
+                let from = *from;
+                self.lift(cx, from);
             }
             Some(Held::Carrying(_)) if !cx.window().contains(x, y) => self.export(cx),
             Some(Held::Carrying(_)) => self.aim_drop(cx, Some((x, y))),
@@ -202,6 +226,7 @@ impl<S: 'static> MarkdownEditor<S> {
                 self.changed(cx);
                 cx.select_primary(&self.selected_text());
             }
+            Some(Held::OnLink { to, .. }) => self.follow_link(&to, cx),
             Some(Held::Pressed { at, .. }) => {
                 self.draft.state_mut().edit.place_cursor(at);
                 self.changed(cx);
@@ -263,9 +288,12 @@ impl<S: 'static> MarkdownEditor<S> {
     }
 
     /// 拖着的东西放在了 `(x, y)`：是自己拖出去的那段原文就挪过来，别的插在落点。
-    pub(super) fn dropped(&mut self, cx: &mut EventCx<'_, S>, x: f64, y: f64, text: String) {
+    pub(super) fn dropped(&mut self, cx: &mut EventCx<'_, S>, x: f64, y: f64, dropped: &Transfer) {
         self.drop_at = None;
         let Some(at) = self.hit(cx.bounds(), x, y) else {
+            return;
+        };
+        let Some(text) = self.written(dropped, at) else {
             return;
         };
         let exported = self.exported.take().filter(|range| {
@@ -303,6 +331,12 @@ impl<S: 'static> MarkdownEditor<S> {
     pub(super) fn holding(&self) -> bool {
         self.held.is_some()
     }
+}
+
+/// 从 `from` 挪到 `to`，还算手抖。
+fn within_threshold<S>(cx: &EventCx<'_, S>, from: (f64, f64), to: (f64, f64)) -> bool {
+    let reach = DRAG_THRESHOLD * f64::from(cx.scale());
+    (to.0 - from.0).abs() <= reach && (to.1 - from.1).abs() <= reach
 }
 
 /// 指针在 `y` 时外面的滚动区每秒自动滚多少逻辑像素：只看被滚动区裁掉的那一边（编辑器在那边还有看不见的内容）。

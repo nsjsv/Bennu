@@ -9,12 +9,15 @@ mod draft;
 mod editor;
 mod editor_drag;
 mod editor_input;
+mod editor_links;
 mod editor_motion;
 mod editor_pieces;
 mod editor_rules;
 mod grid;
 mod insets;
+mod links;
 mod pictures;
+mod pointing;
 mod segments;
 mod sheet;
 mod styles;
@@ -25,8 +28,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub use document::{
-    Block, CodeLine, Document, Inline, InlinePicture, InlineStyle, ListMarker, Side, SourceSpan,
-    Splice, TextKind, Unit,
+    Block, CodeLine, Document, Inline, InlineLink, InlinePicture, InlineStyle, ListMarker, Side,
+    SourceSpan, Splice, TextKind, Unit,
 };
 pub use draft::{Draft, ParsedSource};
 pub use editor::{MarkdownEditor, Marked};
@@ -35,6 +38,9 @@ pub(crate) use editor_motion::MotionProbe;
 
 pub use pictures::{on_the_web, PictureAnswer, PictureWanted, Pictures};
 pub use view::{Mark, MarkdownView, Marks};
+
+/// 点了文章里的链接做什么：给出它通到哪（照文章里写的）。通到这篇里标题的自己跳过去，不问应用。
+type LinkAction<S> = Rc<dyn Fn(&mut S, &str)>;
 
 /// 一篇文章看到了哪：记着露出来的头一块，和它离滚动区的上沿多远。只读的（[`MarkdownView::place`]）和编辑器
 /// （[`MarkdownEditor::place`]）拿着同一个，换着看时停在同一处。
@@ -66,12 +72,12 @@ impl ReadingPlace {
 
 /// 画一篇解析好的 Markdown，横着占满给的宽，竖着多长都行（放进滚动区里）。只在换了一篇（不是同一个 `Arc`）时
 /// 重新排：应用状态别的地方变了，这里什么都不做。
-pub fn markdown(document: Arc<Document>) -> MarkdownView {
+pub fn markdown<S: 'static>(document: Arc<Document>) -> MarkdownView<S> {
     MarkdownView::new(document, None)
 }
 
 /// 同 [`markdown`]，`marks` 里的几处垫上底色，当前那处换了时滚到看得见。
-pub fn marked_markdown(document: Arc<Document>, marks: Marks) -> MarkdownView {
+pub fn marked_markdown<S: 'static>(document: Arc<Document>, marks: Marks) -> MarkdownView<S> {
     MarkdownView::new(document, Some(marks))
 }
 
@@ -87,7 +93,7 @@ pub fn markdown_editor<S: 'static>(draft: &Draft) -> MarkdownEditor<S> {
 pub(crate) fn selected_text<S: 'static>(widget: &dyn crate::Widget<S>) -> Option<String> {
     widget
         .as_any()
-        .downcast_ref::<MarkdownView>()
+        .downcast_ref::<MarkdownView<S>>()
         .map(MarkdownView::selected_text)
 }
 
@@ -98,7 +104,7 @@ pub(crate) fn selection_edges<S: 'static>(
 ) -> Option<Option<[(f32, f32); 2]>> {
     widget
         .as_any()
-        .downcast_ref::<MarkdownView>()
+        .downcast_ref::<MarkdownView<S>>()
         .map(MarkdownView::selection_edges)
 }
 
@@ -107,7 +113,7 @@ pub(crate) fn selection_edges<S: 'static>(
 pub(crate) fn laid_blocks<S: 'static>(widget: &dyn crate::Widget<S>) -> Option<usize> {
     let any = widget.as_any();
     let view = any
-        .downcast_ref::<MarkdownView>()
+        .downcast_ref::<MarkdownView<S>>()
         .map(MarkdownView::laid_blocks);
     view.or_else(|| {
         any.downcast_ref::<MarkdownEditor<S>>()

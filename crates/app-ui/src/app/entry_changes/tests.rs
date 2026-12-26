@@ -1018,3 +1018,19 @@ async fn selection_summary_and_totals_follow_changes_like_a_recount() {
         Some(1 + 7 + 4000 + 50_000)
     );
 }
+
+/// 几窗变化排在一起，同一个路径可以先没了又有。
+#[tokio::test]
+async fn a_file_deleted_and_created_again_during_a_scan_stays_listed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let a = workspace.path().join("a.txt");
+    std::fs::write(&a, b"a").unwrap();
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let (request, snapshot) = start_current_scan(&mut browser, workspace.path()).await;
+
+    drop(browser.apply_entry_changes(workspace.path(), &[removed(a.clone())]));
+    drop(browser.apply_entry_changes(workspace.path(), &[added(a)]));
+    drop(browser.accept_directory_discovery(request, PrebuiltDirectoryDiscovery::build(snapshot)));
+
+    assert_eq!(entry_paths(&browser), vec!["a.txt"]);
+}

@@ -99,7 +99,10 @@ pub(crate) async fn cache_remote_preview_file(
     let moved_into_place =
         match copy_path_with_options(&request.source_path, &downloaded, transfer_options).await {
             Ok(CopiedTarget { .. }) => store_downloaded(&downloaded, &cache_path).await,
-            Err(error) => Err(format!("could not download remote preview file: {error}")),
+            Err(stopped) => Err(format!(
+                "could not download remote preview file: {}",
+                stopped.error
+            )),
         };
     let _ = fs::remove_dir_all(&incoming).await;
     moved_into_place?;

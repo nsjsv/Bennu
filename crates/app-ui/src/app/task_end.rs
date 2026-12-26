@@ -53,24 +53,20 @@ impl FileBrowser {
         task_id: u64,
         completion: &FileOperationCompletion,
     ) -> Task<Message> {
-        let rejection;
         let end = match completion {
-            FileOperationCompletion::Succeeded(outcome) => TaskEnd::Completed(outcome),
-            FileOperationCompletion::Canceled(partial) => TaskEnd::Canceled(partial),
+            FileOperationCompletion::Succeeded(outcome) => TaskEnd::Completed(outcome.clone()),
+            FileOperationCompletion::Canceled(partial) => TaskEnd::Canceled(partial.clone()),
             FileOperationCompletion::Failed {
                 error,
                 partial_outcome,
             } => TaskEnd::Failed {
-                partial: partial_outcome,
-                error,
+                partial: partial_outcome.clone(),
+                error: error.clone(),
             },
-            FileOperationCompletion::RenameRejected { reason, .. } => {
-                rejection = reason.message(self.active_language());
-                TaskEnd::Failed {
-                    partial: &FileOperationOutcome::NoHistory,
-                    error: &rejection,
-                }
-            }
+            FileOperationCompletion::RenameRejected { reason, .. } => TaskEnd::Failed {
+                partial: FileOperationOutcome::NoHistory,
+                error: reason.message(self.active_language()),
+            },
         };
         match self.task_owner(task_id) {
             TaskOwner::User => {

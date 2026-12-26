@@ -19,7 +19,7 @@ use super::placement::{
     Placement,
 };
 use super::source_removal::{MovedSources, SourceAfterPlacement};
-use super::{CopiedTarget, TransferConflictStrategy};
+use super::{CopiedTarget, StoppedTransfer, TransferConflictStrategy};
 
 pub(super) async fn move_item(
     from: &Path,
@@ -28,7 +28,7 @@ pub(super) async fn move_item(
     conflict_strategy: TransferConflictStrategy,
     moved_sources: &MovedSources,
     placement: &mut Placement<'_>,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     match rename_into_place(
         from,
         &destination,
@@ -187,7 +187,8 @@ async fn merge_by_moving_children(
             moved_sources,
             placement,
         ))
-        .await?;
+        .await
+        .map_err(|stopped| stopped.error)?;
         metadata_loss.absorb(placed.metadata_loss);
     }
     if moved_sources.is_empty() {

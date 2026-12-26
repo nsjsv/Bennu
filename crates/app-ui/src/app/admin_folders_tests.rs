@@ -426,7 +426,7 @@ fn what_was_made_as_administrator_is_not_undone_by_path() {
         },
     ] {
         let mut history = crate::operation_history::FileOperationHistory::new();
-        history.record_action(&[outcome]);
+        history.record_action(vec![outcome]);
         assert!(history.undo_summaries().is_empty());
     }
 }

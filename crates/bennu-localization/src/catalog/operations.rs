@@ -41,6 +41,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("New File %1", "新建文件 %1"),
     ("Move to Trash %1", "移到回收站 %1"),
     ("Created %1", "生成 %1"),
+    ("Stopped before finishing %1", "停在一半的 %1"),
     ("New Folder with Selection %1", "收进新文件夹 %1"),
     ("%1 %2 to %3", "%1 %2 到 %3"),
     ("%1 %2", "%1 %2"),

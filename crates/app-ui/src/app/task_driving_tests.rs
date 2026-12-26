@@ -74,7 +74,7 @@ fn canceling_an_undo_step_ends_the_replay() {
     browser
         .operation_history
         .record(crate::operation_history::TaskEnd::Completed(
-            &file_operations::FileOperationOutcome::Rename {
+            file_operations::FileOperationOutcome::Rename {
                 from: root.join("a"),
                 to: renamed_to.clone(),
             },

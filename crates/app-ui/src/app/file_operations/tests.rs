@@ -227,6 +227,7 @@ fn moved_renames_migrate_paths_before_terminal_completion() {
                 source: source.clone(),
                 target: destination.clone(),
             }],
+            left_behind: Vec::new(),
             history_eligibility: file_operations::FileOperationHistoryEligibility::Replayable,
             metadata_loss: Default::default(),
         }),
@@ -592,11 +593,12 @@ fn undoing_a_move_runs_without_a_state_database() {
     browser
         .operation_history
         .record(crate::operation_history::TaskEnd::Completed(
-            &FileOperationOutcome::Move {
+            FileOperationOutcome::Move {
                 transfers: vec![file_operations::CompletedTransfer {
                     source: source.clone(),
                     target: target.clone(),
                 }],
+                left_behind: Vec::new(),
                 history_eligibility: file_operations::FileOperationHistoryEligibility::Replayable,
                 metadata_loss: Default::default(),
             },
@@ -638,6 +640,7 @@ fn failed_move_migrates_paths_for_completed_transfers_only() {
                     source,
                     target: destination.clone(),
                 }],
+                left_behind: Vec::new(),
                 history_eligibility: file_operations::FileOperationHistoryEligibility::Replayable,
                 metadata_loss: Default::default(),
             },
@@ -847,6 +850,7 @@ fn copy_with_metadata_loss_finishes_as_success_with_warning() {
     );
     let completion = FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
         transfers: Vec::new(),
+        left_behind: Vec::new(),
         history_eligibility: file_operations::FileOperationHistoryEligibility::NotReplayable,
         metadata_loss,
     });

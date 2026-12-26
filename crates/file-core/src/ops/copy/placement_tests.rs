@@ -27,7 +27,7 @@ async fn move_whole(
     from: &Path,
     to: &Path,
     conflict_strategy: TransferConflictStrategy,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     let mut controls = FileOperationControls::running(CancellationToken::new());
     let written = Arc::new(WrittenFilesystems::default());
     let moved = MovedSources::new(written.clone());
@@ -543,7 +543,8 @@ async fn children_placed_side_by_side_finish_the_tree() {
     let again = directory.path().join("again");
     let failed = copy_path_with_options(&source.join("b"), &again, parallel()).await;
     std::fs::set_permissions(source.join("b/3"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(failed.is_err());
+    // 放了一半的那个文件夹报出去，调用方好收走。
+    assert_eq!(failed.unwrap_err().unfinished.as_ref(), Some(&again));
     for name in names(&again) {
         if let Some(index) = name
             .strip_prefix('.')
@@ -609,7 +610,13 @@ async fn a_link_never_replaces_what_it_points_to() {
         let moved = move_whole(&link, target, TransferConflictStrategy::Replace).await;
         for refused in [copied, moved] {
             assert!(
-                matches!(refused, Err(FileError::InvalidInput { .. })),
+                matches!(
+                    refused,
+                    Err(StoppedTransfer {
+                        error: FileError::InvalidInput { .. },
+                        unfinished: None
+                    })
+                ),
                 "{link:?}: {refused:?}"
             );
         }
@@ -671,7 +678,8 @@ async fn one_source_that_cannot_be_removed_does_not_keep_the_others() {
         std::fs::set_permissions(folder.join("locked"), writable).unwrap();
     }
 
-    assert!(matches!(moved, Err(FileError::Delete { path, .. }) if path.ends_with("locked/b")));
+    let error = moved.unwrap_err().error;
+    assert!(matches!(error, FileError::Delete { path, .. } if path.ends_with("locked/b")));
     assert_eq!(names(&source), ["locked"]);
     assert_eq!(names(&target), ["a", "locked"]);
     assert_eq!(std::fs::read(target.join("locked/b")).unwrap(), b"b");

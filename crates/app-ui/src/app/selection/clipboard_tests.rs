@@ -399,6 +399,7 @@ fn duplicate_completion_selects_the_copies_actually_created() {
                     target: second_copy.clone(),
                 },
             ],
+            left_behind: Vec::new(),
             history_eligibility: FileOperationHistoryEligibility::Replayable,
             metadata_loss: Default::default(),
         }),

@@ -128,7 +128,8 @@ pub use ops::{
     WrittenFilesystems,
 };
 pub use ops::{
-    CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, METADATA_LOSS_SAMPLE_LIMIT,
+    CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, StoppedTransfer,
+    METADATA_LOSS_SAMPLE_LIMIT,
 };
 pub use scan::{
     discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,

@@ -1,7 +1,8 @@
 //! 程序自己画的窗口外框（阴影、边框、圆角）：什么时候画、留多宽，指针落在外框上时拖哪条边，交画面时怎么
 //! 把内容放进外框里（两种显示协议共用）。最大化、全屏、被平铺时不画，内容贴满。
 //!
-//! 画不了阴影时（X11 上没有混合器）不留外圈，窗口边上往里一小条拖着改大小。
+//! 画不了阴影时（X11 上没有混合器）不留外圈，只在内容最外一圈描边（不然同色的两个窗口叠着分不出边），窗口边上往里
+//! 一小条拖着改大小。
 
 use tondo::{Canvas, Color, Frame, FrameGeometry, FrameStyle, PointerShape, Rect, Size};
 
@@ -65,7 +66,7 @@ pub(crate) enum Zone {
 pub(crate) enum Look {
     /// 透明的一圈里画阴影（有混合器）。
     Shadowed,
-    /// 不留外圈、不画阴影和圆角（X11 上没有混合器：透明的地方会是黑的）。
+    /// 不留外圈、不画阴影和圆角，只描边（X11 上没有混合器：透明的地方会是黑的）。
     Inset,
 }
 
@@ -94,7 +95,7 @@ impl Decoration {
         self.activated = activated;
     }
 
-    /// 内容外面留多宽（逻辑像素）；不画外框时是 0。
+    /// 内容外面留多宽（逻辑像素）；不画外框、只描边时是 0。
     pub(crate) fn margin(&self) -> u32 {
         match (self.shown, self.look) {
             (true, Look::Shadowed) => MARGIN,
@@ -118,17 +119,28 @@ impl Decoration {
         factor: f64,
         style: &FrameStyle,
     ) -> bool {
-        if self.margin() == 0 {
+        if !self.shown {
             let had = self.frame.take().is_some();
             self.built_for = None;
             return had;
         }
-        let geometry = FrameGeometry {
-            margin,
-            radius: (f64::from(style.radius) * factor) as f32,
-            sigma: (SHADOW_SIGMA * factor) as f32,
-            offset: (SHADOW_OFFSET * factor).round() as i32,
-            border: (BORDER * factor) as f32,
+        let border = (BORDER * factor) as f32;
+        let geometry = match self.look {
+            Look::Shadowed => FrameGeometry {
+                margin,
+                radius: (f64::from(style.radius) * factor) as f32,
+                sigma: (SHADOW_SIGMA * factor) as f32,
+                offset: (SHADOW_OFFSET * factor).round() as i32,
+                border,
+            },
+            // 阴影随便多大：颜色是透明的（[`Self::colors`]）。
+            Look::Inset => FrameGeometry {
+                margin,
+                radius: 0.0,
+                sigma: 1.0,
+                offset: 0,
+                border: border.round().max(1.0),
+            },
         };
         if self.built_for == Some((content, geometry)) {
             return false;
@@ -144,10 +156,10 @@ impl Decoration {
 
     /// 边框和阴影的颜色：没聚焦时阴影淡一些。
     pub(crate) fn colors(&self, style: &FrameStyle) -> (Color, Color) {
-        let shadow = if self.activated {
-            style.shadow
-        } else {
-            style.shadow.with_alpha(style.shadow.a * INACTIVE_SHADOW)
+        let shadow = match (self.look, self.activated) {
+            (Look::Inset, _) => Color::TRANSPARENT,
+            (Look::Shadowed, true) => style.shadow,
+            (Look::Shadowed, false) => style.shadow.with_alpha(style.shadow.a * INACTIVE_SHADOW),
         };
         (style.border, shadow)
     }
@@ -228,7 +240,9 @@ impl Decorated<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decoration, Edge, Look, Zone};
+    use tondo::{Canvas, Color, FrameStyle, Rect, Size};
+
+    use super::{Decorated, Decoration, Edge, Look, Zone};
 
     fn zone(decoration: &Decoration, x: f64, y: f64) -> Option<Edge> {
         match decoration.zone((x, y), (400, 300), 1.0, decoration.margin() as i32) {
@@ -250,5 +264,39 @@ mod tests {
         assert_eq!(zone(&inset, 6.0, 150.0), None);
         inset.configure(true, true);
         assert_eq!(zone(&inset, 2.0, 150.0), None, "最大化了贴满，边上也是内容");
+    }
+
+    /// 没有混合器时内容最外一圈描一条线，里面和角上都原样；最大化了不描。
+    #[test]
+    fn a_window_that_cannot_cast_a_shadow_still_shows_where_it_ends() {
+        let content = Size {
+            width: 60,
+            height: 40,
+        };
+        let style = FrameStyle::default();
+        let mut inset = Decoration::new(Look::Inset);
+        assert!(inset.rebuild(content, 0, 1.0, &style));
+        let (border, shadow) = inset.colors(&style);
+        let mut canvas = Canvas::new(60, 40);
+        let bounds = canvas.bounds();
+        canvas
+            .painter(bounds)
+            .fill_rect(bounds, Color::hex(0xffffff));
+        let mut window = vec![0; 60 * 40 * 4];
+        let decorated = Decorated {
+            frame: inset.frame().expect("描边"),
+            border,
+            shadow,
+        };
+        decorated.compose(&canvas, bounds, &mut window);
+        for (index, pixel) in window.chunks(4).enumerate() {
+            let at = Rect::new(index as i32 % 60, index as i32 / 60, 1, 1);
+            let inside = bounds.inset(1).intersects(at);
+            assert_eq!(pixel[3], 255, "没有混合器，处处不透明");
+            assert_eq!(pixel[0] == 255, inside, "{at:?}");
+        }
+        inset.configure(true, true);
+        assert!(inset.rebuild(content, 0, 1.0, &style), "拿掉了要重画");
+        assert!(inset.frame().is_none());
     }
 }

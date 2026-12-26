@@ -239,11 +239,16 @@ impl Glows {
         }
     }
 
-    /// 选中的那一段没变，只是换到了别的格（[`List::carries_selection`]）：那一块还是它的，贴着条目走。
+    /// 选中的那一段没变，只是换到了别的格（[`List::carries_selection`]）：那一块还是它的，贴着条目走。选中刚换、
+    /// 还没排过版的，各块还在再早的选中那里：不是这一段的不动，等排版时对上。
     pub(super) fn carry(&mut self, old: &Selection, new: &Selection) {
-        let (from, to) = (old.ranges()[0].start, new.ranges()[0].start);
+        let (from, to) = (&old.ranges()[0], new.ranges()[0].start);
         for block in &mut self.blocks {
-            block.items = block.items.start + to - from..block.items.end + to - from;
+            let start = block.items.start.max(from.start);
+            let end = block.items.end.min(from.end);
+            if start < end {
+                block.items = start - from.start + to..end - from.start + to;
+            }
         }
     }
 

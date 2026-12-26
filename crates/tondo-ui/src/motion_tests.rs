@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use tondo::{Application, Rect};
+use tondo::{Application, InputEvent, Rect};
 
 use super::harness::Harness;
 use crate::widgets::list::cell::Cell;
@@ -792,4 +792,22 @@ fn a_drawer_still_opening_stays_under_its_folder_while_another_moves_it() {
             );
         }
     }
+}
+
+/// 选中刚换、还没画出来，前面的又少了几个（文件夹收起、过滤、删掉）：选中的底色到新的那一格。
+#[test]
+fn the_selected_block_finds_its_row_when_items_above_go_before_a_frame() {
+    let mut harness = shelf();
+    harness.change(|app| app.selection = Selection::only(1));
+    harness.settle();
+    harness.change(|app| app.selection = Selection::only(9));
+    // 不画，只重新描述。
+    harness.send(InputEvent::PointerLeft);
+    harness.change(|app| {
+        app.arrange((7..COUNT).chain(0..7).collect());
+        app.selection = Selection::only(2);
+    });
+    harness.settle();
+    let selected = harness.runtime.bounds_of::<Glow>(MAIN_WINDOW)[0];
+    assert_eq!(selected.y, 2 * ROW as i32);
 }

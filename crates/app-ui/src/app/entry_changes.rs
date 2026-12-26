@@ -435,7 +435,7 @@ pub(super) fn edit_listing(
         .map(|entry| source.number(entry.display_entry()))
         .collect();
     let gone = gone.into_iter().map(PathBuf::as_path);
-    entries.apply_edit(gone, arrived, |left, right| order.compare(left, right))
+    entries.apply_edit(gone, arrived, order)
 }
 
 #[cfg(test)]

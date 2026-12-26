@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use file_core::{compare_entries, sort_entries, EntryMetadata, ScanOptions};
+use file_core::{sort_entries, EntryMetadata, ScanOptions};
 use file_operations::{
     FileOperationFinish, QueuedFileOperation, QueuedTransfer, TransferEntrySnapshot,
 };
 
 use super::*;
+use crate::app::listing_order::ListingOrder;
 
 const BY_NAME: TransferSortOptions = TransferSortOptions {
     field: SortField::Name,
@@ -394,10 +395,8 @@ fn following_the_listing_matches_sorting_everything_together() {
                 .filter(|_| shuffle.next(4) == 0)
                 .map(|entry| entry.path().to_path_buf())
                 .collect();
-            let edit =
-                listing.apply_edit(gone.iter().map(PathBuf::as_path), arrived, |left, right| {
-                    compare_entries(left, right, &mixture.options)
-                });
+            let order = ListingOrder::as_scanned(&mixture.options);
+            let edit = listing.apply_edit(gone.iter().map(PathBuf::as_path), arrived, &order);
             mixture.listed = listing.to_vec();
 
             orders.follow_edit(directory, &listing, &edit.expect("有到了的"));

@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{self, AtomicU64};
 use std::sync::{mpsc, Arc, LazyLock, OnceLock};
 
-use file_core::DirectoryEntry;
+use file_core::{DirectoryEntry, ScanOptions};
 use file_operations::{
     completed_migrations_change_path, path_after_completed_migrations, CompletedPathMigrations,
 };
 use hashbrown::{DefaultHashBuilder, HashTable};
+
+use crate::app::listing_order::ListingOrder;
 
 /// 条目（显示顺序）。克隆只增引用计数；改动走 `make_mut`，还有别的持有者时先复制一份。
 ///
@@ -92,12 +94,12 @@ impl DirectoryEntrySnapshot {
     /// 互相排好再和列表归并，一起落地的几万个连成几段，不逐个二分；按路径找的索引按编辑平移，不重算哈希。
     /// 列表上什么都没变（要删的本来就不在、也没有要加的）时返回 `None`，快照原样不动。
     ///
-    /// 归并要求列表按 `compare` 排好；排序还在等文件信息时列表不是最终顺序，插在哪都行，等重排。
+    /// 归并要求列表按 `order` 排好；排序还在等文件信息时列表不是最终顺序，插在哪都行，等重排。
     pub(crate) fn apply_edit<'p>(
         &mut self,
         gone: impl IntoIterator<Item = &'p Path>,
-        mut arrived: Vec<DirectoryEntry>,
-        compare: impl Fn(&DirectoryEntry, &DirectoryEntry) -> Ordering,
+        arrived: Vec<DirectoryEntry>,
+        order: &ListingOrder,
     ) -> Option<EntryEdit> {
         let gone = gone.into_iter().filter_map(|path| self.position(path));
         let replaced = arrived
@@ -108,7 +110,6 @@ impl DirectoryEntrySnapshot {
             return None;
         }
         removed.sort_unstable();
-        arrived.sort_by(&compare);
         // 要拿掉的不参加比较：它可能正因为排序的依据变了才要换位置，和左右已经不是排好的了。拿它后面第一个
         // 留下的来比。
         let removed_runs = runs_of(&removed);
@@ -118,12 +119,15 @@ impl DirectoryEntrySnapshot {
             run.map_or(position, |run| run.end)
         };
         let mut before = 0;
-        let inserted = arrived
+        let inserted = order
+            .sorted_indices(&arrived)
             .into_iter()
-            .map(|entry| {
+            .map(|index| {
+                let entry = arrived[index].clone();
                 before = run_end(before..self.entries.len(), |position| {
                     let existing = self.entries.get(kept_from(position));
-                    existing.is_some_and(|existing| compare(existing, &entry) == Ordering::Less)
+                    existing
+                        .is_some_and(|existing| order.compare(existing, &entry) == Ordering::Less)
                 });
                 (before, entry)
             })
@@ -217,7 +221,9 @@ impl DirectoryEntrySnapshot {
 
     /// 拿掉 `path` 这一项（不在就是 `None`）。
     pub(crate) fn remove_path(&mut self, path: &Path) -> Option<EntryEdit> {
-        self.apply_edit([path], Vec::new(), |_, _| Ordering::Equal)
+        // 没有要放进来的，按什么排都一样。
+        let order = ListingOrder::as_scanned(&ScanOptions::default());
+        self.apply_edit([path], Vec::new(), &order)
     }
 
     /// 改名、移动完成：这份快照（`directory` 的列表）里被搬走的条目原地换成新路径，位置不变，索引换键。

@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+use file_core::{DirectoryEntry, EntryMetadata, FileKind, ScanOptions};
 
 use super::*;
+use crate::app::listing_order::ListingOrder;
 
 fn listing(names: &[&str]) -> DirectoryEntrySnapshot {
     names
@@ -181,12 +182,12 @@ fn set(names: &[&str]) -> HashSet<PathBuf> {
 /// 新加的不选；选中的位图指着新快照（旧快照不再被留着）。
 #[test]
 fn selection_follows_a_listing_edit() {
-    let compare = |left: &DirectoryEntry, right: &DirectoryEntry| left.path().cmp(right.path());
+    let order = ListingOrder::as_scanned(&ScanOptions::default());
     let mut entries = listing(&["b", "c", "d", "e"]).in_directory(Path::new("/d"));
     let mut selected = SelectedPaths::default();
     selected.select_indices(&entries, 0..4);
     let edit = entries
-        .apply_edit([Path::new("/d/c")], vec![file("a"), file("d")], compare)
+        .apply_edit([Path::new("/d/c")], vec![file("a"), file("d")], &order)
         .unwrap();
 
     selected.follow_edit(&entries, &edit);

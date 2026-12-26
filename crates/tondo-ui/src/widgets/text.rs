@@ -44,6 +44,8 @@ pub(crate) struct SpanStyle {
     pub(crate) background: Option<Tone>,
     /// 垫的那一块描一圈边（键帽）。
     pub(crate) outlined: bool,
+    /// 后面空出一点（[`tondo::GAP`]），不算在垫的那一块里。
+    pub(crate) gap: bool,
 }
 
 impl SpanStyle {
@@ -54,6 +56,7 @@ impl SpanStyle {
             italic: self.italic,
             monospace: self.monospace,
             level: self.level,
+            gap: self.gap,
         }
     }
 
@@ -143,7 +146,12 @@ pub(crate) fn paint_backgrounds(
         let Some(tone) = span.background else {
             continue;
         };
-        for rect in placed(range) {
+        let mut rects = placed(range);
+        if let (Some(last), true) = (rects.last_mut(), span.gap) {
+            let size = last.height as f32 / tondo::line_height(1.0);
+            last.width -= (size * tondo::GAP).round() as i32;
+        }
+        for rect in rects {
             // 只垫字身那一截（行距不算），左右各多出一点，字不贴着底的边。
             let inset = (rect.height as f32 * 0.1).round() as i32;
             let pad = cx.px(2.0).round() as i32;

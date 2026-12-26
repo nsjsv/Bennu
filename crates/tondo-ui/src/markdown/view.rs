@@ -11,13 +11,12 @@ use super::document::Document;
 use super::editor_motion::{Fate, Left, Motion, Moved};
 use super::insets::point;
 use super::pictures::Pictures;
-use super::sheet::{Form, Piece, Shaper, Sheet, Spot, Stage, Still};
+use super::sheet::{Form, Piece, Pointed, Shaper, Sheet, Spot, Stage, Still};
 use super::ReadingPlace;
 use crate::theme::Palette;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
-    access_rect, newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
-    Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 use crate::widgets::edit_menu::{EditCommand, EditMenu, Editing};
 use crate::widgets::press::Clicks;
@@ -50,6 +49,7 @@ pub struct MarkdownView {
     pictures: Pictures,
     /// 排好的照着图第几次交回来的样子（[`Pictures::revision`]）。
     pictures_seen: u64,
+    folds: Folds,
     /// 排好的整篇和排它时的排法：变了重排。
     sheet: Option<(Form, Sheet)>,
     /// 选中的两头：不动的那头、光标那头。
@@ -70,7 +70,8 @@ pub struct MarkdownView {
 
 impl MarkdownView {
     pub(super) fn new(document: Arc<Document>, marks: Option<Marks>) -> Self {
-        Self {
+        let mut view = Self {
+            folds: Folds::of(&document),
             document,
             marks,
             zoom: 1.0,
@@ -88,6 +89,16 @@ impl MarkdownView {
             edges: SelectionEdges::default(),
             painted: [i32::MIN; 2],
             motion: Motion::new(),
+        };
+        view.reveal_mark();
+        view
+    }
+
+    /// 当前那处匹配收在折叠里的话，展开它。
+    fn reveal_mark(&mut self) {
+        let block = (self.current_mark()).and_then(|mark| self.document.block_of_unit(mark.unit));
+        if let Some(block) = block {
+            self.folds.reveal(block);
         }
     }
 
@@ -117,13 +128,11 @@ impl MarkdownView {
             return;
         };
         let held = sheet.held().expect("有块要换，就不是空的");
-        let mut was: Vec<Option<f32>> = (sheet.pieces().enumerate())
-            .map(|(block, piece)| Some(piece.top() + self.motion.drift_now(block)))
-            .collect();
-        let blocks = self.document.blocks();
+        let was = painted_tops(sheet, &self.motion).into_iter();
+        let mut was: Vec<Option<f32>> = was.map(Some).collect();
         let mut shaper = Shaper::new(text, &self.pictures, *form);
         let gone = sheet.swap(changed, &mut |block| {
-            Piece::rendered(&mut shaper, &blocks[block])
+            self.folds.lay(&mut shaper, &self.document, block)
         });
         let distance = sheet.hold(held);
         self.motion.carry(distance);
@@ -148,8 +157,21 @@ impl MarkdownView {
         let arrived = (changed.iter())
             .map(|block| (*block, fates(*block, sheet.piece(*block))))
             .collect();
-        self.motion.start(sheet, Moved { was, arrived, left });
-        self.motion.aim(Rect::default(), None, sheet.height());
+        let moved = Moved {
+            was,
+            arrived,
+            left,
+            ..Moved::default()
+        };
+        self.motion.start(sheet, moved);
+        self.settle_height();
+    }
+
+    /// 整篇的高跟上排好的。
+    fn settle_height(&mut self) {
+        if let Some((_, sheet)) = &self.sheet {
+            self.motion.aim(Rect::default(), None, sheet.height());
+        }
     }
 
     /// 整篇放大、缩小到几倍：字和缩进一起变，照给的宽重新折行。
@@ -199,16 +221,14 @@ impl MarkdownView {
         }
     }
 
-    /// `from..to` 选中的字：块和块之间一个换行。
+    /// `from..to` 选中的字：块和块之间一个换行，收在折叠里的不算。
     fn text_between(&self, from: Spot, to: Spot) -> String {
-        let blocks = &self.document.blocks()[from.block..=to.block];
-        let last = blocks.len() - 1;
         let mut copied = String::new();
-        for (index, block) in blocks.iter().enumerate() {
-            let text = block.shown_text();
-            let start = if index == 0 { from.at } else { 0 };
-            let end = if index == last { to.at } else { text.len() };
-            if index > 0 {
+        for index in (from.block..=to.block).filter(|block| !self.folds.is_folded(*block)) {
+            let text = self.document.blocks()[index].shown_text();
+            let start = if index == from.block { from.at } else { 0 };
+            let end = if index == to.block { to.at } else { text.len() };
+            if index > from.block {
                 copied.push('\n');
             }
             copied.push_str(&text[start..end]);
@@ -216,13 +236,14 @@ impl MarkdownView {
         copied
     }
 
-    /// 整篇最后一个位置。
+    /// 整篇看得见的最后一个位置。
     fn end(&self) -> Spot {
         let blocks = self.document.blocks();
-        Spot {
-            block: blocks.len().saturating_sub(1),
-            at: blocks.last().map_or(0, |last| last.shown_text().len()),
-        }
+        let last = (0..blocks.len()).rfind(|block| !self.folds.is_folded(*block));
+        last.map_or(Spot::default(), |block| Spot {
+            block,
+            at: blocks[block].shown_text().len(),
+        })
     }
 
     fn copy<S>(&self, cx: &mut EventCx<'_, S>) {
@@ -314,6 +335,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             change |= Change::LAYOUT | Change::PAINT | Change::ANIMATE;
         }
         if !Arc::ptr_eq(&self.document, &incoming.document) {
+            self.folds = self.folds.carried_on(&incoming.document);
             self.document = incoming.document;
             self.place = incoming.place;
             self.sheet = None;
@@ -322,6 +344,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             change |= Change::LAYOUT | Change::PAINT;
         }
         if self.current_mark().is_some() && self.current_mark() != current.as_ref() {
+            self.reveal_mark();
             // 重新排版时先把那一处附近排好（[`Widget::unfold`]），滚到哪才算得准。
             change |= Change::REVEAL | Change::LAYOUT;
         }
@@ -361,8 +384,12 @@ impl<S: 'static> Widget<S> for MarkdownView {
         if self.sheet.as_ref().is_none_or(|(was, _)| *was != form) {
             // 换了排法：露出来的重排（[`Widget::unfold`]），正看着的停在原处；选中的位置还按块、字节记着，照样对。
             let mut sheet = Sheet::new(form);
-            let blocks = self.document.blocks().iter();
-            sheet.put(0, blocks.map(|block| Piece::guess(&form, block)).collect());
+            let blocks = self.document.blocks().iter().enumerate();
+            let guess = |(index, block)| match self.folds.is_folded(index) {
+                true => Piece::folded(),
+                false => Piece::guess(&form, block),
+            };
+            sheet.put(0, blocks.map(guess).collect());
             match (&self.sheet, self.place.get()) {
                 (Some((_, old)), _) => sheet.stay_as(old),
                 (None, Some(place)) => sheet.stay_at(place),
@@ -372,8 +399,11 @@ impl<S: 'static> Widget<S> for MarkdownView {
             self.motion.aim(Rect::default(), None, sheet.height());
             self.motion.land();
             self.sheet = Some((form, sheet));
-        } else if self.pictures_seen != self.pictures.revision() {
-            self.take_pictures(cx.text());
+        } else {
+            if self.pictures_seen != self.pictures.revision() {
+                self.take_pictures(cx.text());
+            }
+            self.follow_folds(cx.text(), None);
         }
         cx.unfold_in_sight();
         let height = self.motion.height();
@@ -402,10 +432,9 @@ impl<S: 'static> Widget<S> for MarkdownView {
             })
         };
         let was_unseen = unseen(sheet);
-        let blocks = self.document.blocks();
         let mut shaper = Shaper::new(text, &self.pictures, *form);
         let moved = sheet.unfold(sight, goal, &mut |block| {
-            Piece::rendered(&mut shaper, &blocks[block])
+            self.folds.lay(&mut shaper, &self.document, block)
         });
         if let Some(distance) = moved {
             self.motion.follow(distance, sheet.height());
@@ -436,6 +465,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             |shown| self.selection_rows(sheet, shown),
             &self.motion,
         );
+        self.motion.paint_folding(sheet, painter, cx, bounds);
         let origin = (bounds.x, bounds.y);
         self.motion
             .paint_ghosts(painter, cx.text, &cx.theme.palette, origin);
@@ -450,7 +480,11 @@ impl<S: 'static> Widget<S> for MarkdownView {
             return Status::Handled;
         }
         if let (Some((_, sheet)), false) = (&self.sheet, self.dragging) {
-            if point(event, cx, sheet, &mut self.motion, &self.pictures) {
+            let under = |x, y| {
+                let picture = sheet.picture_waiting_at(x, y);
+                picture.or(sheet.fold_at(y).map(Pointed::Fold))
+            };
+            if point(event, cx, &mut self.motion, &self.pictures, under) {
                 return Status::Handled;
             }
         }
@@ -469,7 +503,11 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 let (Some(spot), Some((_, sheet))) = (self.hit(cx, *x, *y), &self.sheet) else {
                     return Status::Handled;
                 };
-                let clicks = self.clicks.press(cx, *x, *y);
+                // 折叠的标题一下一下地点就是开、收、开，不算双击选词。
+                let clicks = match sheet.fold_at(y_within(cx, *y)) {
+                    Some(_) => 1,
+                    None => self.clicks.press(cx, *x, *y),
+                };
                 // 按着 Shift 单击：从原来选中的那头扩到这里。
                 let anchor = self.selection.map(|(anchor, _)| anchor);
                 self.stretch = match (cx.modifiers().shift, anchor, clicks) {
@@ -495,9 +533,19 @@ impl<S: 'static> Widget<S> for MarkdownView {
                 }
                 Status::Handled
             }
-            Event::PointerReleased { .. } if self.dragging => {
+            Event::PointerReleased { y, .. } if self.dragging => {
                 self.dragging = false;
-                cx.select_primary(&self.selected_text());
+                let fold = (self.sheet.as_ref())
+                    .and_then(|(_, sheet)| sheet.fold_at(y_within(cx, *y)))
+                    .filter(|fold| *fold == self.pressed.block && self.selected().is_none());
+                match fold {
+                    Some(title) => {
+                        self.folds.turn(title);
+                        self.follow_folds(cx.text(), Some(title));
+                        cx.invalidate(Change::LAYOUT | Change::PAINT | Change::ANIMATE);
+                    }
+                    None => cx.select_primary(&self.selected_text()),
+                }
                 Status::Handled
             }
             Event::Key(input) if input.modifiers.ctrl && input.text.as_deref() == Some("a") => {
@@ -541,29 +589,30 @@ impl<S: 'static> Widget<S> for MarkdownView {
         Some(Node::new(Role::Document))
     }
 
-    /// 每块一个节点：标题带级别。
     fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
         let Some((_, sheet)) = &self.sheet else {
             return Vec::new();
         };
         let bounds = cx.bounds();
-        sheet
-            .parts((self.document.blocks().iter()).map(|block| (Some(block), block.shown_text())))
-            .into_iter()
-            .map(|(role, text, rect, level)| {
-                let mut node = Node::new(role);
-                node.set_label(text);
-                if let Some(level) = level {
-                    node.set_level(level);
-                }
-                node.set_bounds(access_rect(rect.translate(bounds.x, bounds.y)));
-                node
-            })
-            .collect()
+        let blocks = self.document.blocks().iter();
+        let blocks = blocks.map(|block| (Some(block), block.shown_text()));
+        sheet.parts((bounds.x, bounds.y), blocks)
     }
 }
 
 crate::into_element!(MarkdownView);
+
+/// 每一块、最后再加整篇的下沿，现在画在多高。
+fn painted_tops(sheet: &Sheet, motion: &Motion) -> Vec<f32> {
+    let blocks = 0..=sheet.pieces().count();
+    let painted = blocks.map(|block| sheet.top_of(block) + motion.drift_now(block));
+    painted.collect()
+}
+
+/// 窗口里的 `y` 离整篇的上沿多远。
+fn y_within<S>(cx: &EventCx<'_, S>, y: f64) -> f32 {
+    y as f32 - cx.bounds().y as f32
+}
 
 /// 按下以后拖着选：单击一个字一个字地扩，双击按词、三击按块扩，按下时选的那个词、那一块一直选着。
 #[derive(Clone, Copy, Debug, Default)]
@@ -623,3 +672,8 @@ impl Grain {
         )
     }
 }
+
+#[path = "view_folds.rs"]
+mod folds;
+
+use folds::Folds;

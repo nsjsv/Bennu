@@ -214,8 +214,10 @@ impl Desk {
 
     /// 图（`red.png`）在文章开头画着。
     fn shows_red(&self) -> bool {
-        let [red, green, ..] = self.canvas.rgba_at(50, 150);
-        red > 250 && green < 5
+        (0..SIZE.width).any(|x| {
+            let [red, green, ..] = self.canvas.rgba_at(x, 150);
+            red > 250 && green < 5
+        })
     }
 
     fn close(&mut self) {
@@ -570,6 +572,58 @@ fn article_shots() {
     shot(&desk, "5-changed-elsewhere");
     desk.close();
     shot(&desk, "6-leaving");
+}
+
+/// 调样子用：一篇满是 HTML 的说明文件，收着、正展开、展开了、光标在 HTML 里各画一张。
+#[test]
+#[ignore = "调样子时手动跑"]
+fn html_article_shots() {
+    let source = "<div align=\"center\">\n  <img src=\"red.png\">\n  <h1>书架</h1>\n  \
+                  <p>把散在各处的文件<b>先放在一起</b>，再一次搬走。<br>\n  <a href=\"x\">文档</a> · <a href=\"y\">常见问题</a> · <a href=\"z\">下载</a></p>\n</div>\n\n\
+                  按 <kbd>Ctrl</kbd>+<kbd>B</kbd> 打开，水是 H<sub>2</sub>O，平方是 x<sup>2</sup>。\n\n\
+                  <details>\n<summary>怎么装</summary>\n\n从包管理器里装：\n\n```sh\nsudo pacman -S shelf\n```\n\n\
+                  <details><summary><b>别的系统</b></summary>\n\n- 自己编译\n\n</details>\n\n</details>\n\n\
+                  <table>\n  <tr><th>动作</th><th align=\"right\">按键</th></tr>\n  \
+                  <tr><td>放进去</td><td><kbd>D</kbd></td></tr>\n  <tr><td>全拿出来</td><td><kbd>Shift</kbd> <kbd>D</kbd></td></tr>\n</table>\n\n\
+                  收着的不占地方。\n";
+    let dir = crate::tondo_windows::test_window::shots_dir();
+    let shot = |desk: &Desk, name: &str| {
+        crate::tondo_windows::test_window::save(
+            &desk.canvas,
+            &dir.join(format!("html-{name}.png")),
+        );
+    };
+    let mut desk = Desk::reading_with_pictures(source);
+    shot(&desk, "1-folded");
+    let tree = desk.main.runtime.accessibility_tree(desk.window);
+    let mut nodes = tree.nodes.iter().map(|(_, node)| node);
+    let title = nodes.find(|node| node.label() == Some("怎么装")).unwrap();
+    let title = title.bounds().unwrap();
+    let (x, y) = (title.x0 + 40.0, title.y0 + 8.0);
+    let button = PointerButton::Primary;
+    let runtime = &mut desk.main.runtime;
+    for event in [
+        InputEvent::PointerMoved { x, y },
+        InputEvent::PointerPressed { x, y, button },
+        InputEvent::PointerReleased { x, y, button },
+    ] {
+        runtime.input(desk.window, event, &mut WindowRequests::default());
+    }
+    for _ in 0..4 {
+        desk.frame();
+    }
+    shot(&desk, "2-opening");
+    desk.settle();
+    shot(&desk, "3-open");
+    desk.ctrl("e");
+    desk.work_until(|shell| !shell.articles.is_empty());
+    desk.settle();
+    shot(&desk, "4-editing");
+    for _ in 0..3 {
+        desk.key(Key::Up, None, Modifiers::default());
+        desk.settle();
+    }
+    shot(&desk, "5-in-html");
 }
 
 /// 量耗时：主窗口里十万个文件，改一篇 2 MB 的。看点「编辑」那一下、打第一个字、接着打字、存各要界面线程多久。

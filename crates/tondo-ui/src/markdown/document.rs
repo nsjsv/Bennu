@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::collect::{parse, Parsed};
+use super::collect::{parse, Parsed, Top};
 use crate::highlight::TextToken;
 use crate::units::Align;
 
@@ -52,8 +52,8 @@ pub enum Side {
     Share(f32),
 }
 
-/// 渲染出来的一截字对应原文的哪一截（原文位置从这一块第一行的行首数起：改了前面的字，后面的块只挪
-/// [`Document::lines`]，不用改每一截）。照原文显示的两边一样长；转义、实体、软换行、图片（整个 `![说明](地址)` 是一个
+/// 渲染出来的一截字对应原文的哪一截（原文位置从这一块的头一个字节（[`Document::lines`]）数起：改了前面的字，后面的块只
+/// 挪它，不用改每一截）。照原文显示的两边一样长；转义、实体、软换行、图片（整个 `![说明](地址)` 是一个
 /// [`PICTURE`]）这些不一样长。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceSpan {
@@ -233,12 +233,18 @@ impl Inline {
     }
 }
 
-/// 列表项前面的符号；待办项画成勾选框。
+/// 一段字前面的符号：列表项的，待办项画成勾选框；折叠标题的三角（`<details>` 的 `<summary>`，字是段落或标题）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListMarker {
     Bullet,
     Ordered(u64),
-    Task { done: bool },
+    Task {
+        done: bool,
+    },
+    /// `open` 是文章里写的一开始展没展开。
+    Fold {
+        open: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,8 +278,10 @@ pub struct CodeLine {
 pub enum Block {
     Text {
         kind: TextKind,
-        /// 列表项的符号，不算能搜的文字。
+        /// 前面的符号，不算能搜的文字。
         marker: Option<ListMarker>,
+        /// 每一行靠哪边：只有段落、标题会不靠左。
+        align: Align,
         content: Unit,
     },
     Code {
@@ -283,8 +291,11 @@ pub enum Block {
         lines: Vec<CodeLine>,
     },
     Table {
+        /// 整个表格靠哪边。
+        align: Align,
         /// 每一列怎么对齐（没标的靠左）。
         alignments: Vec<Align>,
+        /// 没有表头的是空的（HTML 里写的表格）。
         header: Vec<Unit>,
         rows: Vec<Vec<Unit>>,
     },
@@ -300,12 +311,12 @@ impl Block {
             }
             Block::Table { header, rows, .. } => {
                 let columns = table_columns(header, rows);
-                let row = |cells: &Vec<Unit>| {
+                let row = |cells: &[Unit]| {
                     let texts = (0..columns)
                         .map(|column| cells.get(column).map_or("", |unit| &unit.inline.text));
                     texts.collect::<Vec<_>>().join("\t")
                 };
-                let rows: Vec<String> = std::iter::once(header).chain(rows).map(row).collect();
+                let rows: Vec<String> = table_rows(header, rows).map(row).collect();
                 Cow::Owned(rows.join("\n"))
             }
             Block::Rule => Cow::Borrowed(""),
@@ -326,6 +337,15 @@ impl Block {
     }
 }
 
+/// 表格的每一行，有表头的表头在最前。
+pub(super) fn table_rows<'a>(
+    header: &'a [Unit],
+    rows: &'a [Vec<Unit>],
+) -> impl Iterator<Item = &'a [Unit]> {
+    let header = Some(header).filter(|header| !header.is_empty());
+    header.into_iter().chain(rows.iter().map(Vec::as_slice))
+}
+
 /// 表格有几列：最长的那一行有几格。
 pub(super) fn table_columns(header: &[Unit], rows: &[Vec<Unit>]) -> usize {
     rows.iter()
@@ -334,13 +354,35 @@ pub(super) fn table_columns(header: &[Unit], rows: &[Vec<Unit>]) -> usize {
         .max(1)
 }
 
+/// 一块在原文里的地方。
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Place {
+    /// 占哪几行：第一行行首到最后一行行尾（不含换行符）。一段 HTML 排出好几块的，几块首尾相接分着这一段。
+    pub(super) lines: Range<usize>,
+    /// 写在一段 HTML 里的：那一段占哪几行。
+    pub(super) html: Option<Range<usize>>,
+    /// 在几层折叠里面：折叠标题后面，比它深的都是它收起来的。
+    pub(super) folds: usize,
+}
+
+impl Place {
+    fn moved(&self, shift: impl Fn(usize) -> usize) -> Self {
+        let moved = |range: &Range<usize>| shift(range.start)..shift(range.end);
+        Self {
+            lines: moved(&self.lines),
+            html: self.html.as_ref().map(moved),
+            folds: self.folds,
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Document {
     blocks: Vec<Block>,
-    /// 每一块占原文的哪几行：第一行行首到最后一行行尾（不含换行符）。
-    lines: Vec<Range<usize>>,
-    /// 最外层每个结构（段落、标题、列表、引用、代码块、表格……）从原文哪一行开始：改一处以后从这里接着解析。
-    tops: Vec<usize>,
+    /// 每一块在原文里的地方。
+    places: Vec<Place>,
+    /// 最外层每个结构（段落、标题、列表、引用、代码块、表格……）的起点：改一处以后从这里接着解析。
+    tops: Vec<Top>,
     /// 单元 → 所在块的下标（搜索跳过去时滚到那一块）。
     unit_blocks: Vec<usize>,
     /// 有链接定义、脚注定义：别处的字跟着它们变，改一处要整篇重新解析。
@@ -358,7 +400,7 @@ pub struct Splice {
 
 impl Document {
     pub fn parse(markdown: &str) -> Self {
-        let mut document = Self::from(parse(markdown, 0..markdown.len()));
+        let mut document = Self::from(parse(markdown, &Top::default(), markdown.len()));
         document.number_units();
         document
     }
@@ -367,9 +409,19 @@ impl Document {
         &self.blocks
     }
 
-    /// 第 `block` 块占原文的哪几行。
+    /// 第 `block` 块占原文的哪几行；写在 HTML 里的可能只占一行里的一截。
     pub fn lines(&self, block: usize) -> Range<usize> {
-        self.lines[block].clone()
+        self.places[block].lines.clone()
+    }
+
+    /// 第 `block` 块写在一段 HTML 里的话，那一段占原文的哪几行（可能排出好几块）。
+    pub(super) fn html(&self, block: usize) -> Option<&Range<usize>> {
+        self.places[block].html.as_ref()
+    }
+
+    /// 第 `block` 块在几层折叠里面。
+    pub(super) fn folds(&self, block: usize) -> usize {
+        self.places[block].folds
     }
 
     pub fn block_of_unit(&self, unit: usize) -> Option<usize> {
@@ -397,63 +449,69 @@ impl Document {
     /// 最外层结构起重新解析，直到新的结构起点和原来的（挪过位置以后）对上，只换掉中间那几块。
     ///
     /// 对上了还要再多解析一个结构核对：后面那个结构没被前面吞进去（改出一个列表，下面缩进的几行就成了它的），前面的
-    /// 最后一个也没因为后面的字变样（没关上的代码块一路吞到底）。对不上就再往后一个结构，最坏整篇。
+    /// 最后一个也没因为后面的字变样（没关上的代码块一路吞到底）。对不上就再往后看，每回多看一倍的结构：最坏整篇，也
+    /// 只是几遍，不是有几个结构就几遍。
     pub fn edit(&mut self, source: &str, replaced: Range<usize>, inserted: usize) -> Splice {
         if self.global {
             return self.reparse(source);
         }
         let shift = |at: usize| at + inserted - replaced.len();
-        let containing = self.tops.partition_point(|&top| top <= replaced.start);
+        let containing = self.tops.partition_point(|top| top.at <= replaced.start);
         let restart = containing
             .checked_sub(2)
-            .map_or(0, |index| self.tops[index]);
-        let mut after = self.tops.partition_point(|&top| top <= replaced.end);
+            .map_or(Top::default(), |index| self.tops[index].clone());
+        let mut after = self.tops.partition_point(|top| top.at <= replaced.end);
+        let mut step = 1;
         let parsed = loop {
-            let Some(&next) = self.tops.get(after) else {
-                break parse(source, restart..source.len());
+            let Some(next) = self.tops.get(after) else {
+                break parse(source, &restart, source.len());
             };
-            let bound = shift(next);
+            let bound = shift(next.at);
             let beyond = self
                 .tops
                 .get(after + 1)
-                .map_or(source.len(), |&top| shift(top));
-            let window = parse(source, restart..bound);
-            let check = parse(source, restart..beyond);
-            let kept = check.lines.partition_point(|lines| lines.start < bound);
-            if check.tops.contains(&bound)
+                .map_or(source.len(), |top| shift(top.at));
+            let window = parse(source, &restart, bound);
+            let check = parse(source, &restart, beyond);
+            let kept = check
+                .places
+                .partition_point(|place| place.lines.start < bound);
+            if check.tops.contains(&next.moved_to(bound))
                 && check.blocks[..kept] == window.blocks[..]
-                && check.lines[..kept] == window.lines[..]
+                && check.places[..kept] == window.places[..]
             {
                 break window;
             }
-            after += 1;
+            after = (after + step).min(self.tops.len());
+            step *= 2;
         };
         if parsed.global {
             return self.reparse(source);
         }
-        let old_bound = self.tops.get(after).copied().unwrap_or(usize::MAX);
-        let first = self.lines.partition_point(|lines| lines.start < restart);
-        let last = self.lines.partition_point(|lines| lines.start < old_bound);
+        let old_bound = self.tops.get(after).map_or(usize::MAX, |top| top.at);
+        let before = |bound: usize| {
+            let starts_before = |place: &Place| place.lines.start < bound;
+            self.places.partition_point(starts_before)
+        };
+        let (first, last) = (before(restart.at), before(old_bound));
         let added = parsed.blocks.len();
         let gone_blocks: Vec<Block> = self.blocks.splice(first..last, parsed.blocks).collect();
-        let moved = self.lines.split_off(last);
-        let gone_lines = self.lines.split_off(first);
-        self.lines.extend(parsed.lines);
-        self.lines.extend(
-            moved
-                .into_iter()
-                .map(|lines| shift(lines.start)..shift(lines.end)),
-        );
+        let moved = self.places.split_off(last);
+        let gone_places = self.places.split_off(first);
+        self.places.extend(parsed.places);
+        self.places
+            .extend(moved.iter().map(|place| place.moved(shift)));
         let moved_tops = self.tops.split_off(after);
         self.tops
-            .truncate(self.tops.partition_point(|&top| top < restart));
+            .truncate(self.tops.partition_point(|top| top.at < restart.at));
         self.tops.extend(parsed.tops);
-        self.tops.extend(moved_tops.into_iter().map(shift));
+        let moved_tops = moved_tops.iter().map(|top| top.moved_to(shift(top.at)));
+        self.tops.extend(moved_tops);
         self.number_units();
         Splice {
             removed: first..last,
             added,
-            gone: gone_blocks.into_iter().zip(gone_lines).collect(),
+            gone: gone(gone_blocks, gone_places),
         }
     }
 
@@ -463,7 +521,7 @@ impl Document {
         Splice {
             removed: 0..old.blocks.len(),
             added: self.blocks.len(),
-            gone: old.blocks.into_iter().zip(old.lines).collect(),
+            gone: gone(old.blocks, old.places),
         }
     }
 
@@ -479,11 +537,16 @@ impl Document {
     }
 }
 
+fn gone(blocks: Vec<Block>, places: Vec<Place>) -> Vec<(Block, Range<usize>)> {
+    let lines = places.into_iter().map(|place| place.lines);
+    blocks.into_iter().zip(lines).collect()
+}
+
 impl From<Parsed> for Document {
     fn from(parsed: Parsed) -> Self {
         Self {
             blocks: parsed.blocks,
-            lines: parsed.lines,
+            places: parsed.places,
             tops: parsed.tops,
             unit_blocks: Vec::new(),
             global: parsed.global,

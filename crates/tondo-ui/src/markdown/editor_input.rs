@@ -23,7 +23,8 @@ impl<S: 'static> MarkdownEditor<S> {
             return Status::Handled;
         }
         if let (Some(laid), false) = (&self.laid, self.holding()) {
-            if point(event, cx, &laid.sheet, &mut self.motion, &self.pictures) {
+            let under = |x, y| laid.sheet.picture_waiting_at(x, y);
+            if point(event, cx, &mut self.motion, &self.pictures, under) {
                 return Status::Handled;
             }
         }
@@ -221,6 +222,7 @@ impl<S: 'static> MarkdownEditor<S> {
                         _ => Within::Text,
                     },
                     Segment::Line(_) => Within::Text,
+                    Segment::Html { .. } => Within::Code,
                 };
                 (within, self.segments[index].range(document).end)
             }

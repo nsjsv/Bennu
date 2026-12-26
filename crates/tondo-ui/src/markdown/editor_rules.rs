@@ -28,7 +28,7 @@ impl Rewrite {
 /// 光标所在的那一块是什么：回车按它分。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Within {
-    /// 代码块：就是换行。
+    /// 代码块、HTML：就是换行。
     Code,
     /// 表格：另起一行。
     Table,

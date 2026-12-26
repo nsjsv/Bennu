@@ -60,13 +60,17 @@ impl Draft {
         })))
     }
 
-    /// 光标先放在 `place` 记着的那一块的开头：接着看的地方改，不从头找。
+    /// 光标先放在 `place` 记着的那一块的开头：接着看的地方改，不从头找。那里是一段 HTML 时放在它后面：一进来就把看着的
+    /// 换成了标签，人不知道点了什么。
     pub fn starting_at(self, place: &ReadingPlace) -> Self {
         {
             let mut state = self.0.borrow_mut();
             let blocks = state.document.blocks().len();
             if let Some(last) = blocks.checked_sub(1) {
-                let at = state.document.lines(place.block().min(last)).start;
+                let first = place.block().min(last);
+                let written_plainly = |block: &usize| state.document.html(*block).is_none();
+                let block = (first..blocks).find(written_plainly).unwrap_or(first);
+                let at = state.document.lines(block).start;
                 state.edit.place_cursor(at);
             }
         }

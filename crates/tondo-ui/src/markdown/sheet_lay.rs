@@ -6,12 +6,15 @@ use tondo::{FontStyle, FontWeight, Paragraph, TextLine};
 use super::super::document::{Block, InlinePicture, ListMarker, TextKind};
 use super::super::grid::Grid;
 use super::super::insets::{make_room, settle};
-use super::super::styles::{code_styles, heading_size, inline_styles, LiveLook, SourceLook};
+use super::super::styles::{
+    code_styles, heading_size, inline_styles, space_keys, LiveLook, SourceLook,
+};
 use super::{
-    Body, Deco, Form, Piece, Run, Shaper, CODE_LABEL_GAP, CODE_PADDING, HEADING_SPACE, INDENT,
-    MARKER_GAP, MARKER_WIDTH, QUOTE_BAR, QUOTE_GAP,
+    Body, Deco, Form, Piece, Run, Shaper, CODE_LABEL_GAP, CODE_PADDING, FOLD_ROOM, HEADING_SPACE,
+    INDENT, MARKER_GAP, MARKER_WIDTH, QUOTE_BAR, QUOTE_GAP,
 };
 use crate::theme::{TextSize, Tone};
+use crate::units::Align;
 use crate::widgets::text::{span_ranges, SpanStyle};
 
 impl Piece {
@@ -23,13 +26,20 @@ impl Piece {
             Block::Text {
                 kind,
                 marker,
+                align,
                 content,
             } => {
                 let inline = &content.inline;
                 let spans = inline_styles(inline, text_weight(*kind));
                 let marker = Some(marker.unwrap_or(ListMarker::Bullet));
                 let pictures = inline.pictures.iter().map(|picture| (picture.at, picture));
-                let run = lay_text(shaper, *kind, marker, &inline.text, spans, pictures);
+                let run = lay_text(
+                    shaper,
+                    (*kind, marker, *align),
+                    &inline.text,
+                    spans,
+                    pictures,
+                );
                 (run.paragraph.height().ceil(), Body::Run(run))
             }
             Block::Code {
@@ -71,11 +81,12 @@ impl Piece {
                 (height, Body::Run(run))
             }
             Block::Table {
+                align,
                 alignments,
                 header,
                 rows,
             } => {
-                let grid = Grid::lay(shaper, alignments, header, rows, width);
+                let grid = Grid::lay(shaper, (*align, alignments), header, rows, width);
                 (grid.height(), Body::Table(grid))
             }
             Block::Rule => (px.round().max(1.0), Body::Rule),
@@ -89,6 +100,7 @@ impl Piece {
         let Block::Text {
             kind,
             marker,
+            align,
             content,
         } = block
         else {
@@ -101,8 +113,7 @@ impl Piece {
             (look.pictures.iter()).map(|(at, picture)| (*at, &content.inline.pictures[*picture]));
         let run = lay_text(
             shaper,
-            *kind,
-            marker,
+            (*kind, marker, *align),
             &look.text,
             look.styles.clone(),
             pictures,
@@ -165,11 +176,11 @@ fn text_weight(kind: TextKind) -> Option<FontWeight> {
     }
 }
 
-/// 排一段分截的字 `text`，`pictures` 是里面的图（第几个字节、是哪张）：缩进、列表的点（`marker`；列表项没给的不画）、引用的竖条照这一段是什么。
+/// 排一段分截的字 `text`，`pictures` 是里面的图（第几个字节、是哪张）：缩进、前面的符号（列表项没给的不画）、引用的竖条照
+/// 这一段是什么。
 fn lay_text<'a>(
     shaper: &mut Shaper<'_>,
-    kind: TextKind,
-    marker: Option<ListMarker>,
+    (kind, marker, align): (TextKind, Option<ListMarker>, Align),
     text: &str,
     mut spans: Vec<SpanStyle>,
     pictures: impl IntoIterator<Item = (usize, &'a InlinePicture)>,
@@ -182,8 +193,8 @@ fn lay_text<'a>(
         TextKind::Quote { .. } => (TextSize::Body, Tone::Muted),
         _ => (TextSize::Body, Tone::Text),
     };
-    let (left, deco) = match kind {
-        TextKind::ListItem { depth } => {
+    let (left, deco) = match (kind, marker) {
+        (TextKind::ListItem { depth }, marker) => {
             let x = (depth as f32 * INDENT * px).round();
             let left = x + ((MARKER_WIDTH + MARKER_GAP) * px).round();
             let deco = match marker {
@@ -196,11 +207,11 @@ fn lay_text<'a>(
                     label: body_line(shaper, &format!("{number}.")),
                     x,
                 },
-                None => Deco::Plain,
+                Some(ListMarker::Fold { .. }) | None => Deco::Plain,
             };
             (left, deco)
         }
-        TextKind::Quote { depth } => {
+        (TextKind::Quote { depth }, _) => {
             // 套了几层的，外面几层的竖条不重复画，只往里缩。
             let x = (depth.saturating_sub(1) as f32 * INDENT * px).round();
             (
@@ -208,10 +219,19 @@ fn lay_text<'a>(
                 Deco::Quote { x },
             )
         }
-        _ => (0.0, Deco::Plain),
+        (TextKind::Paragraph | TextKind::Heading(_), Some(ListMarker::Fold { open })) => {
+            ((FOLD_ROOM * px).round(), Deco::Fold { open })
+        }
+        (TextKind::Paragraph | TextKind::Heading(_), _) => (0.0, Deco::Plain),
     };
+    space_keys(&mut spans);
     let mut insets = make_room(shaper, &mut spans, pictures, width - left);
-    let paragraph = shape(shaper, text, &spans, size, weight, width - left);
+    let mut paragraph = shape(shaper, text, &spans, size, weight, width - left);
+    match align {
+        Align::Start => {}
+        Align::Center => paragraph.center_lines(shaper.text, width - left),
+        Align::End => paragraph.right_lines(shaper.text, width - left),
+    }
     settle(&mut insets, &paragraph);
     Run {
         at: (left, 0.0),

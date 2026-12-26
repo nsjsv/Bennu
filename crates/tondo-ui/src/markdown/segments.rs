@@ -1,5 +1,6 @@
 //! 编辑器从上到下分成一段段（[`Segment`]）：文章里的每一块，和块和块之间单独显示原文的行——光标能停的空行、链接
-//! 定义这种不显示成块的行。光标所在那块照原文显示，别的块显示渲染好的样子。
+//! 定义这种不显示成块的行。光标所在那块照原文显示，别的块显示渲染好的样子；光标在一段 HTML 里时，它排出来的几块合成
+//! 一段照原文显示。
 //!
 //! 块和块之间的空行大多只是分隔：照「一个空段落 = 前后各一个空行」的写法，从前一个东西（块、单独显示的行、文章开头）
 //! 往下数，第偶数个空行、离下一个东西（或文章末尾）还隔着至少一行的，才是光标能停的空段落。在段落末尾回车插进
@@ -11,7 +12,7 @@
 use std::ops::Range;
 
 use super::collect::{line_end, line_start};
-use super::document::{Block, Document, Unit};
+use super::document::{table_rows, Block, Document, Unit};
 use super::editor_pieces::Laid;
 use super::sheet::Spot;
 use crate::widgets::press::Units;
@@ -22,6 +23,11 @@ pub(crate) enum Segment {
     Block(usize),
     /// 单独显示原文的一行（行首到行尾，不含换行符）。
     Line(Range<usize>),
+    /// 光标所在的那段 HTML：占原文的哪几行，排出来的是文章里哪几块。
+    Html {
+        lines: Range<usize>,
+        blocks: Range<usize>,
+    },
 }
 
 impl Segment {
@@ -29,7 +35,16 @@ impl Segment {
     pub(crate) fn range(&self, document: &Document) -> Range<usize> {
         match self {
             Segment::Block(block) => document.lines(*block),
-            Segment::Line(range) => range.clone(),
+            Segment::Line(range) | Segment::Html { lines: range, .. } => range.clone(),
+        }
+    }
+
+    /// 是文章里的哪几块；单独显示的一行没有。
+    pub(crate) fn blocks(&self) -> Range<usize> {
+        match self {
+            Segment::Block(block) => *block..*block + 1,
+            Segment::Html { blocks, .. } => blocks.clone(),
+            Segment::Line(_) => 0..0,
         }
     }
 }
@@ -42,13 +57,25 @@ pub(crate) fn segments(document: &Document, source: &str, caret: usize) -> Vec<S
         from_start: true,
         segments: Vec::with_capacity(document.blocks().len() + 1),
     };
-    // 下一个还没看过的行从哪开始。
-    let mut at = 0;
-    for block in 0..document.blocks().len() {
-        let lines = document.lines(block);
+    // 下一个还没看过的行、块从哪开始。
+    let (mut at, mut block) = (0, 0);
+    let count = document.blocks().len();
+    while block < count {
+        let segment = match document.html(block) {
+            Some(html) if html.start <= caret && caret <= html.end => {
+                let more = (block..count).take_while(|next| document.html(*next) == Some(html));
+                Segment::Html {
+                    lines: html.clone(),
+                    blocks: block..block + more.count(),
+                }
+            }
+            _ => Segment::Block(block),
+        };
+        let lines = segment.range(document);
         gap.walk(source, at..lines.start);
         gap.close(false);
-        gap.segments.push(Segment::Block(block));
+        block = segment.blocks().end;
+        gap.segments.push(segment);
         at = at.max(lines.end + 1);
     }
     gap.walk(source, at..source.len() + 1);
@@ -195,7 +222,9 @@ impl Places<'_> {
             return Spot { block: segment, at };
         }
         let at = match (&self.segments[segment], self.shown == Some(segment)) {
-            (Segment::Line(_), _) | (_, true) => self.after_preedit(range.start, local, at),
+            (Segment::Line(_) | Segment::Html { .. }, _) | (_, true) => {
+                self.after_preedit(range.start, local, at)
+            }
             (Segment::Block(block), false) => match &self.document.blocks()[*block] {
                 Block::Text { content, .. } | Block::Code { content, .. } => {
                     content.inline.shown_at(local)
@@ -241,7 +270,7 @@ impl Places<'_> {
             return start + map.source(at);
         }
         match (segment, self.shown == Some(spot.block)) {
-            (Segment::Line(_), _) | (_, true) => match self.preedit {
+            (Segment::Line(_) | Segment::Html { .. }, _) | (_, true) => match self.preedit {
                 // 落在拼的字里的算在光标处。
                 Some((caret, len)) if caret >= start && spot.at > caret - start => {
                     start + spot.at.saturating_sub(len).max(caret - start)
@@ -256,10 +285,7 @@ impl Places<'_> {
                     let Some((row, column, at)) = self.laid.sheet.table_cell(spot) else {
                         return start;
                     };
-                    let cells = match row {
-                        0 => header.as_slice(),
-                        row => rows.get(row - 1).map_or(&[][..], Vec::as_slice),
-                    };
+                    let cells = table_rows(header, rows).nth(row).unwrap_or_default();
                     match (cells.get(column), cells.last()) {
                         (Some(unit), _) => start + unit.inline.source_at(at),
                         // 短了的一行补的空格子：算在这一行最后一格的末尾。
@@ -303,8 +329,7 @@ fn table_cell(header: &[Unit], rows: &[Vec<Unit>], local: usize) -> (usize, usiz
             .first()
             .map_or(0, |span| span.source.start)
     };
-    let mut cells = std::iter::once(header)
-        .chain(rows.iter().map(Vec::as_slice))
+    let mut cells = table_rows(header, rows)
         .enumerate()
         .flat_map(|(row, cells)| {
             cells

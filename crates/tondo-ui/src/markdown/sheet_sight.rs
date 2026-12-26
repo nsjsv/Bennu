@@ -8,8 +8,8 @@ use super::super::document::{Block, TextKind};
 use super::super::grid::CELL_PADDING;
 use super::super::styles::heading_size;
 use super::{
-    space_above, Body, Form, Piece, Sheet, CODE_LABEL_GAP, CODE_PADDING, INDENT, MARKER_GAP,
-    MARKER_WIDTH, QUOTE_BAR, QUOTE_GAP,
+    space_above, Body, Content, Form, Piece, Sheet, CODE_LABEL_GAP, CODE_PADDING, INDENT,
+    MARKER_GAP, MARKER_WIDTH, QUOTE_BAR, QUOTE_GAP,
 };
 use crate::theme::TextSize;
 
@@ -154,11 +154,12 @@ impl Sheet {
     /// `area` 里没排的排好，排了返回真（后面的跟着挪了，`area` 里可能又有没排的）。
     fn lay_in(&mut self, area: Range<f32>, lay: &mut impl FnMut(usize) -> Piece) -> bool {
         let blocks = self.blocks_in(&area);
-        let Some(first) = blocks.clone().find(|block| !self.pieces[*block].is_laid()) else {
+        let waits = |piece: &Piece| matches!(piece.content, Content::Waiting);
+        let Some(first) = blocks.clone().find(|block| waits(&self.pieces[*block])) else {
             return false;
         };
         for block in first..blocks.end {
-            if !self.pieces[block].is_laid() {
+            if waits(&self.pieces[block]) {
                 self.pieces[block] = lay(block);
                 self.sight.laid += 1;
             }
@@ -203,8 +204,8 @@ impl Sheet {
             })
         });
         for (block, piece) in self.pieces.iter_mut().enumerate() {
-            if !kept.iter().any(|kept| kept.contains(&block)) {
-                piece.body = None;
+            if piece.is_laid() && !kept.iter().any(|kept| kept.contains(&block)) {
+                piece.content = Content::Waiting;
             }
         }
         self.sight.laid = 0;
@@ -221,7 +222,7 @@ impl Piece {
             top: 0.0,
             height: height.ceil(),
             space,
-            body: None,
+            content: Content::Waiting,
         }
     }
 

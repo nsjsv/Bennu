@@ -6,14 +6,14 @@ use std::ops::Range;
 
 use cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, CacheKeyFlags, Cursor, LayoutGlyph, LayoutRun,
-    LineEnding, Metrics, Wrap,
+    LineEnding, Metrics, Shaping, Wrap,
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 use crate::text::{
     draw_runs, line_height, record_glyph, shaping_for, visible_controls, FontStyle, FontWeight,
-    Level, LineBox, TextSystem, TAB_WIDTH,
+    Level, LineBox, TextSystem, GAP, TAB_WIDTH,
 };
 use crate::{Color, Painter, Rect};
 
@@ -126,15 +126,21 @@ impl TextSystem {
         let starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
-        let mut end = 0;
-        let mut pieces: Vec<Piece> = spans
-            .iter()
-            .enumerate()
-            .map(|(index, (part, style))| {
-                end += part.len();
-                (end, attrs_at(*style, size).metadata(index))
-            })
-            .collect();
+        let mut pieces: Vec<Piece> = Vec::with_capacity(spans.len());
+        let mut start = 0;
+        for (index, (part, style)) in spans.iter().enumerate() {
+            let attrs = attrs_at(*style, size).metadata(index);
+            let end = start + part.len();
+            let last = (style.gap).then(|| part.grapheme_indices(true).next_back());
+            match last.flatten() {
+                Some((last, _)) => {
+                    pieces.extend((last > 0).then(|| (start + last, attrs.clone())));
+                    pieces.push((end, attrs.letter_spacing(GAP)));
+                }
+                None => pieces.push((end, attrs)),
+            }
+            start = end;
+        }
         let mut buffer = self.shape(&text, &starts, &pieces, metrics, width);
         // 汉字、假名这些没有斜体字形，回退时排版库只找同样是斜体的字体，找不到就成了方框：这几个字改用正体的
         // 字形、画的时候斜过来，和常见桌面的做法一样。
@@ -274,7 +280,12 @@ impl TextSystem {
         metrics: Metrics,
         width: Option<f32>,
     ) -> Buffer {
-        let shaping = shaping_for(text);
+        // 不塑形的那条快路按整段算字距，只有末尾一个字后面留空的看不到。
+        let gaps = (pieces.iter()).any(|(_, attrs)| attrs.letter_spacing_opt.is_some());
+        let shaping = match gaps {
+            true => Shaping::Advanced,
+            false => shaping_for(text),
+        };
         let line = |(row, start): (usize, &usize)| {
             let line = match starts.get(row + 1) {
                 // `\r\n` 换行的，`\r` 不算这一行的字。

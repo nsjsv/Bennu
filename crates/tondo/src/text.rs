@@ -77,7 +77,13 @@ pub struct FontStyle {
     pub italic: bool,
     pub monospace: bool,
     pub level: Level,
+    /// 末尾的字后面多空出 [`GAP`]：画着边的一截（键帽）和旁边的字隔开。只有分截排的段落照它
+    /// （[`TextSystem::rich_paragraph`]）。
+    pub gap: bool,
 }
+
+/// [`FontStyle::gap`] 空出多宽，几个字号。
+pub const GAP: f32 = 0.3;
 
 /// 一截字在这一行里站多高。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

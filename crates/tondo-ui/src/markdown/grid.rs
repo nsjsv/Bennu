@@ -6,10 +6,10 @@ use std::ops::Range;
 
 use tondo::{Color, FontWeight, Painter, Paragraph, Rect};
 
-use super::document::{table_columns, InlinePicture, Unit};
+use super::document::{table_columns, table_rows, InlinePicture, Unit};
 use super::insets::{make_room, settle, Inset};
 use super::sheet::{shape, Shaper};
-use super::styles::inline_styles;
+use super::styles::{inline_styles, space_keys};
 use crate::theme::{Corner, TextSize, Tone};
 use crate::units::Align;
 use crate::widget::PaintCx;
@@ -25,6 +25,8 @@ const CELL_MIN_EMS: f32 = 4.0;
 pub(super) struct Grid {
     cells: Vec<Cell>,
     columns: usize,
+    /// 头一行是表头。
+    headed: bool,
     /// 每一行的上沿、下沿（相对块的上沿）。
     rows: Vec<(f32, f32)>,
     /// 每一列的左边，最后多一个：右边（相对块的左边）。
@@ -47,7 +49,7 @@ fn placed(pictures: &[InlinePicture]) -> impl Iterator<Item = (usize, &InlinePic
 impl Grid {
     pub(super) fn lay(
         shaper: &mut Shaper<'_>,
-        alignments: &[Align],
+        (align, alignments): (Align, &[Align]),
         header: &[Unit],
         rows: &[Vec<Unit>],
         width: f32,
@@ -56,25 +58,24 @@ impl Grid {
             shaper.px(CELL_PADDING.0).round(),
             shaper.px(CELL_PADDING.1).round(),
         );
-        let columns = table_columns(header, rows);
+        let (columns, headed) = (table_columns(header, rows), !header.is_empty());
         type Styled<'a> = (
             &'a str,
             &'a [InlinePicture],
             Vec<SpanStyle>,
             Option<FontWeight>,
         );
-        let styled: Vec<Styled<'_>> = std::iter::once(header)
-            .chain(rows.iter().map(Vec::as_slice))
+        let styled: Vec<Styled<'_>> = table_rows(header, rows)
             .enumerate()
             .flat_map(|(row, cells)| {
-                let weight = (row == 0).then_some(FontWeight::Semibold);
+                let weight = (headed && row == 0).then_some(FontWeight::Semibold);
                 (0..columns).map(move |column| match cells.get(column) {
-                    Some(unit) => (
-                        unit.inline.text.as_str(),
-                        unit.inline.pictures.as_slice(),
-                        inline_styles(&unit.inline, weight),
-                        weight,
-                    ),
+                    Some(unit) => {
+                        let mut spans = inline_styles(&unit.inline, weight);
+                        space_keys(&mut spans);
+                        let inline = &unit.inline;
+                        (inline.text.as_str(), &inline.pictures[..], spans, weight)
+                    }
                     None => ("", &[][..], Vec::new(), weight),
                 })
             })
@@ -112,7 +113,7 @@ impl Grid {
             }
         }
         let mut edges = Vec::with_capacity(columns + 1);
-        edges.push(0.0);
+        edges.push(align.offset(width, widths.iter().sum()).round());
         for width in &widths {
             edges.push(edges.last().copied().unwrap_or(0.0) + width);
         }
@@ -153,6 +154,7 @@ impl Grid {
         Grid {
             cells,
             columns,
+            headed,
             rows: row_tops,
             edges,
             starts,
@@ -181,8 +183,9 @@ impl Grid {
         self.rows.last().map_or(0.0, |row| row.1)
     }
 
+    /// 右边（相对块的左边）。
     pub(super) fn width(&self) -> f32 {
-        self.edges.last().copied().unwrap_or(0.0)
+        self.edges[self.columns]
     }
 
     /// 各格连起来的字里第 `at` 个字节在第几行、第几列、格里第几个字节（表头是第 0 行）。
@@ -274,10 +277,11 @@ impl Grid {
     ) {
         let palette = &cx.theme.palette;
         let faded = |color: Color| color.with_alpha(color.a * alpha);
+        let left = at.0 + self.edges[0].round() as i32;
         let right = at.0 + self.width().round() as i32;
-        if let Some(&(top, bottom)) = self.rows.first() {
+        if let (Some(&(top, bottom)), true) = (self.rows.first(), self.headed) {
             let head = Rect::from_edges(
-                at.0,
+                left,
                 at.1 + top.round() as i32,
                 right,
                 at.1 + bottom.round() as i32,
@@ -290,10 +294,10 @@ impl Grid {
         // 行与行之间一道线（表头下面、最后一行下面不画）。
         let thickness = cx.px(1.0).round().max(1.0) as i32;
         let line = palette.outline.faded(RULE_ALPHA * alpha);
-        let body = self.rows.get(1..).unwrap_or_default();
+        let body = &self.rows[usize::from(self.headed)..];
         for (_, bottom) in body.iter().rev().skip(1) {
             let y = at.1 + bottom.round() as i32 - thickness / 2;
-            painter.fill_rect(Rect::from_edges(at.0, y, right, y + thickness), line);
+            painter.fill_rect(Rect::from_edges(left, y, right, y + thickness), line);
         }
         for cell in &self.cells {
             let origin = (

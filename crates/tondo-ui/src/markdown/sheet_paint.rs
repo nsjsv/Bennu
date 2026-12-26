@@ -6,7 +6,7 @@ use std::ops::Range;
 use tondo::{Color, GlyphLook, Glyphs, Painter, Rect, TextSystem};
 
 use super::super::insets::Inset;
-use super::{Body, Deco, Run, Sheet, Spot, CHECK_SIZE, CODE_PADDING, QUOTE_BAR};
+use super::{Body, Deco, Run, Sheet, Spot, CHECK_SIZE, CODE_PADDING, FOLD_SIZE, QUOTE_BAR};
 use crate::theme::{Corner, Palette, Tone};
 use crate::widget::PaintCx;
 use crate::widgets::layout::RULE_ALPHA;
@@ -27,8 +27,21 @@ pub(crate) trait Stage {
     fn glyph(&self, piece: usize, byte: usize) -> GlyphLook;
     /// `link` 那张图多浓：刚到的淡入。
     fn picture(&self, link: &str) -> f32;
-    /// 指针停在哪张图上。
-    fn pointed(&self) -> Option<Spot>;
+    /// 指针停在哪个能点的上面。
+    fn pointed(&self) -> Option<Pointed>;
+    /// 第 `title` 块折叠标题的三角正转着的话，转到几成开了。
+    fn turn(&self, title: usize) -> Option<f32>;
+    /// 第 `piece` 块正从折叠里露出来的话，只露到第几块现在的上沿为止。
+    fn until(&self, piece: usize) -> Option<usize>;
+}
+
+/// 指针停在上面能点的东西。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pointed {
+    /// 等着点的图。
+    Picture(Spot),
+    /// 折叠的标题，第几块。
+    Fold(usize),
 }
 
 /// 都不动。
@@ -62,7 +75,15 @@ impl Stage for Still {
         1.0
     }
 
-    fn pointed(&self) -> Option<Spot> {
+    fn pointed(&self) -> Option<Pointed> {
+        None
+    }
+
+    fn turn(&self, _title: usize) -> Option<f32> {
+        None
+    }
+
+    fn until(&self, _piece: usize) -> Option<usize> {
         None
     }
 }
@@ -160,20 +181,29 @@ impl Sheet {
             let top = self.pieces[index].top.round() as i32;
             (origin.0, origin.1 + top + stage.drift(index))
         };
+        let pointed = stage.pointed();
         for index in visible.clone() {
             let (piece, alpha) = (&self.pieces[index], stage.deco(index));
             let Some(body) = piece.body() else {
                 continue;
             };
+            let painter = &mut self.showing(painter, origin, index, stage);
             match body {
-                Body::Run(run) => run.paint_under(
-                    painter,
-                    cx,
-                    at(index),
-                    (width, piece.height),
-                    self.scale,
-                    alpha,
-                ),
+                Body::Run(run) => {
+                    let size = (width, piece.height);
+                    run.paint_under(painter, cx, at(index), size, self.scale, alpha);
+                    if let Some(open) = piece.opened() {
+                        let turn = stage.turn(index);
+                        let turn = turn.unwrap_or(f32::from(u8::from(open)));
+                        let tone = match pointed == Some(Pointed::Fold(index)) {
+                            true => Tone::Text,
+                            false => Tone::Muted,
+                        };
+                        let color = cx.theme.palette.tone(tone);
+                        let color = color.with_alpha(color.a * alpha);
+                        run.paint_triangle(painter, at(index), self.scale, turn, color);
+                    }
+                }
                 Body::Table(grid) => grid.paint_under(painter, cx, at(index), alpha),
                 Body::Rule => {
                     let line = cx.px(1.0).round().max(1.0) as i32;
@@ -198,13 +228,14 @@ impl Sheet {
                 cx.theme.palette.selection,
             );
         }
-        let pointed = stage.pointed();
-        let pointed_at = |block: usize, at: usize| pointed == Some(Spot { block, at });
+        let pointed_at =
+            |block: usize, at: usize| pointed == Some(Pointed::Picture(Spot { block, at }));
         for index in visible {
             let alpha = stage.deco(index);
             let Some(body) = self.pieces[index].body() else {
                 continue;
             };
+            let painter = &mut self.showing(painter, origin, index, stage);
             match body {
                 Body::Run(run) => {
                     let moving = stage.moving(index);
@@ -239,7 +270,77 @@ impl Sheet {
     }
 }
 
+impl Sheet {
+    /// 第 `index` 块这一帧画得到的地方：正从折叠里露出来的，只到下面让开的那块为止。
+    fn showing<'p>(
+        &self,
+        painter: &'p mut Painter,
+        origin: (i32, i32),
+        index: usize,
+        stage: &impl Stage,
+    ) -> Painter<'p> {
+        let clip = painter.clip();
+        let bottom = match stage.until(index) {
+            Some(end) => origin.1 + self.painted_top(end, stage),
+            None => clip.bottom(),
+        };
+        painter.clipped(Rect::from_edges(clip.x, clip.y, clip.right(), bottom))
+    }
+
+    /// 第 `block` 块这一帧画在多高（[`Sheet::top_of`]，再算上正挪着的）。
+    fn painted_top(&self, block: usize, stage: &impl Stage) -> i32 {
+        self.top_of(block).round() as i32 + stage.drift(block)
+    }
+
+    /// 收进折叠的那些块（`gone`，那时标题的上沿在 `title_top`）照原来的样子画：跟着标题（第 `title` 块），只画到第
+    /// `end` 块现在的上沿为止，下面的合上来把它们盖掉。
+    pub(crate) fn paint_folding(
+        &self,
+        painter: &mut Painter,
+        cx: &mut PaintCx<'_>,
+        area: Rect,
+        (gone, title_top): (&Sheet, f32),
+        (title, end): (usize, usize),
+        stage: &impl Stage,
+    ) {
+        let clip = painter.clip();
+        let bottom = area.y + self.painted_top(end, stage);
+        let shift = self.painted_top(title, stage) - title_top.round() as i32;
+        gone.paint(
+            &mut painter.clipped(Rect::from_edges(clip.x, clip.y, clip.right(), bottom)),
+            cx,
+            area.translate(0, shift),
+            |_| Vec::new(),
+            |_| Vec::new(),
+            &Still,
+        );
+    }
+}
+
 impl Run {
+    /// 折叠标题的三角，竖着对着头一行的正中：`turn` 是 0 时朝右、1 时朝下。
+    fn paint_triangle(
+        &self,
+        painter: &mut Painter,
+        at: (i32, i32),
+        scale: f32,
+        turn: f32,
+        color: Color,
+    ) {
+        let caret = self.paragraph.caret(0);
+        let size = FOLD_SIZE * scale;
+        let center = (
+            at.0 as f32 + size / 2.0,
+            at.1 as f32 + self.at.1 + caret.top + caret.height / 2.0,
+        );
+        let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+        let points = [(-0.15, -0.3), (0.15, 0.0), (-0.15, 0.3)].map(|(x, y): (f32, f32)| {
+            let (x, y) = (x * size, y * size);
+            (center.0 + x * cos - y * sin, center.1 + x * sin + y * cos)
+        });
+        painter.draw_polyline(&points, 1.8 * scale, color);
+    }
+
     /// 每一截字的颜色，按 `alpha` 淡。
     pub(super) fn colors(&self, cx: &PaintCx<'_>, alpha: f32) -> Vec<Color> {
         let palette = &cx.theme.palette;
@@ -275,7 +376,8 @@ impl Run {
         let faded = |color: Color| color.with_alpha(color.a * alpha);
         let line_height = self.paragraph.line_height();
         match &self.deco {
-            Deco::Plain => {}
+            // 三角会转、会亮，另外画（[`Self::paint_triangle`]）。
+            Deco::Plain | Deco::Fold { .. } => {}
             Deco::Marker { label, x } => {
                 let y = at.1 + self.at.1.round() as i32;
                 label.draw(

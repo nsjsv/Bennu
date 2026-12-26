@@ -9,6 +9,7 @@ fn text_blocks(rendered: &Document) -> Vec<(TextKind, Option<ListMarker>, &str)>
                 kind,
                 marker,
                 content,
+                ..
             } => Some((*kind, *marker, content.inline.text.as_str())),
             _ => None,
         })
@@ -76,6 +77,7 @@ fn tables_keep_alignment_header_and_cells_as_units() {
         alignments,
         header,
         rows,
+        ..
     } = &rendered.blocks()[0]
     else {
         panic!("a table");
@@ -217,7 +219,7 @@ impl Dice {
 /// 反引号、`>`、`|`、空格缩进、链接定义），也有中文。
 #[test]
 fn editing_reparses_a_little_and_matches_parsing_everything() {
-    const PIECES: [&str; 21] = [
+    const PIECES: [&str; 37] = [
         "\n",
         "\n\n",
         "# ",
@@ -239,8 +241,24 @@ fn editing_reparses_a_little_and_matches_parsing_everything() {
         "[r]",
         "\n[r]: /u\n",
         "[^n]",
+        "<div align=\"center\">",
+        "</div>",
+        "\n<div>\n",
+        "<p>",
+        "</p>",
+        "<details><summary>",
+        "</summary>",
+        "</details>",
+        "<ul><li>",
+        "<table><tr><td>",
+        "</table>",
+        "<b>",
+        "</b>",
+        "<br>",
+        "<!--",
+        "-->",
     ];
-    let start = "# Title\n\nSome **bold** text\nand more.\n\n- one\n- two\n  - three\n\n> quote\n> more\n\n```rust\nfn main() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n---\n\nEnd.\n";
+    let start = "<div align=\"center\">\n\nMiddle <kbd>K</kbd>\n\n<p>One</p><p>Two</p>\n\n</div>\n\n# Title\n\nSome **bold** text\nand more.\n\n- one\n- two\n  - three\n\n> quote\n> more\n\n```rust\nfn main() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n---\n\nEnd.\n";
     for seed in 1..=12_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut source = start.to_owned();
@@ -276,14 +294,20 @@ fn editing_reparses_a_little_and_matches_parsing_everything() {
     }
 }
 
-/// 改了一处，后面没受影响的块原样留着（只挪位置），换掉的只是改到的那一小段。
+/// 改了一处，后面没受影响的块原样留着（只挪位置），换掉的只是改到的那一小段；整篇在一个没关上的标签里也一样。
 #[test]
 fn an_edit_far_from_the_end_leaves_the_rest_alone() {
-    let mut source = "# A\n\none\n\ntwo\n\nthree\n\nfour\n".to_owned();
-    let mut document = Document::parse(&source);
-    let at = source.find("two").expect("有") + 3;
-    source.insert(at, '!');
-    let splice = document.edit(&source, at..at, 1);
-    assert!(splice.removed.len() <= 3 && splice.added <= 3, "{splice:?}");
-    assert_eq!(document, Document::parse(&source));
+    for around in [
+        "",
+        "<div align=\"center\">\n\n",
+        "<details><summary>All</summary>\n\n",
+    ] {
+        let mut source = format!("{around}# A\n\none\n\ntwo\n\nthree\n\nfour\n");
+        let mut document = Document::parse(&source);
+        let at = source.find("two").expect("有") + 3;
+        source.insert(at, '!');
+        let splice = document.edit(&source, at..at, 1);
+        assert!(splice.removed.len() <= 3 && splice.added <= 3, "{splice:?}");
+        assert_eq!(document, Document::parse(&source));
+    }
 }

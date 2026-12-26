@@ -11,9 +11,9 @@ use crate::markdown::Document;
 
 use super::{caret, focus, source, writer};
 
-const START: &str = "# Title\n\nSome **bold** text\nand more.\n\n- one\n- two\n  - three\n\n> quote\n> more\n\n```rust\nfn main() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n---\n\n中文，和 [link](https://example.org)。\n";
+const START: &str = "# Title\n\nSome **bold** text\nand more.\n\n<div align=\"center\">\n  <img src=\"a.png\" width=\"30%\"><br>\n  <h2>In <kbd>HTML</kbd></h2>\n  <table><tr><th>a</th><td>b</td></tr></table>\n</div>\n\n<details><summary>More</summary>\n\nPress <kbd>K</kbd><br>twice.\n\n</details>\n\n- one\n- two\n  - three\n\n> quote\n> more\n\n```rust\nfn main() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n---\n\n中文，和 [link](https://example.org)。\n";
 
-const TYPED: [&str; 24] = [
+const TYPED: [&str; 26] = [
     "a",
     "word ",
     " ",
@@ -32,6 +32,8 @@ const TYPED: [&str; 24] = [
     "_",
     "\\",
     "<",
+    "</",
+    "<br>",
     "中",
     "é",
     "👩‍👩‍👧",
@@ -40,7 +42,7 @@ const TYPED: [&str; 24] = [
     "\t",
 ];
 
-const PASTED: [&str; 12] = [
+const PASTED: [&str; 18] = [
     "\r\n\r\nMore.",
     "- [ ] todo\n- [x] done\n",
     "| x | y |\n|---|---|\n| 中 | **b** |\n",
@@ -53,6 +55,12 @@ const PASTED: [&str; 12] = [
     "line one\nline two\nline three",
     "    indented\n",
     "![pic](a.png) ~~gone~~ `c`",
+    "<p align=\"right\">\n  one <b>two\n</p>\n",
+    "\n\n<div align=\"center\">\n\n",
+    "\n\n</div>\n\n",
+    "<details open><summary>s</summary>",
+    "<ul><li>one<li><img src=b.png></ul>",
+    "<table>\n<tr><td>x</td><td>y</td></tr>\n",
 ];
 
 /// 每次一样的随机数。

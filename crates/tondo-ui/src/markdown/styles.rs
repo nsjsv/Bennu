@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use tondo::{FontWeight, Level};
 
+use super::collect::highlighted_lines;
 use super::document::{Block, CodeLine, Inline, InlineStyle, TextKind, PICTURE};
 use super::editor_rules::list_marker;
 use crate::highlight::TokenKind;
@@ -42,6 +43,7 @@ fn inline_style(style: InlineStyle, weight: Option<FontWeight>) -> SpanStyle {
         },
         background: (style.code || style.key).then_some(Tone::High),
         outlined: style.key,
+        gap: false,
     }
 }
 
@@ -54,6 +56,15 @@ pub(super) fn inline_styles(inline: &Inline, weight: Option<FontWeight>) -> Vec<
             ..inline_style(style, weight)
         })
         .collect()
+}
+
+/// 键帽两头各空出一点：前面那一截的末尾、它自己的末尾。
+pub(super) fn space_keys(styles: &mut [SpanStyle]) {
+    for index in 0..styles.len() {
+        let next = styles.get(index + 1);
+        let before_key = next.is_some_and(|next| next.outlined);
+        styles[index].gap = next.is_some() && (styles[index].outlined || before_key);
+    }
 }
 
 /// 代码块的字按记号切开上色，记号没盖到的用正文色；全是等宽字。
@@ -166,6 +177,25 @@ pub(super) fn source_look(
         weight: base.weight,
         panel,
     }
+}
+
+/// 光标所在的一段 HTML 照原文 `source` 排的样子：和代码块一样垫着底、上着色。
+pub(super) fn html_look(source: &str, preedit: Option<(usize, &str)>) -> SourceLook {
+    let mut look = SourceLook {
+        text: source.to_owned(),
+        styles: code_styles(source, &highlighted_lines(Some("html"), source)),
+        size: TextSize::Caption,
+        weight: None,
+        panel: true,
+    };
+    if let Some((at, preedit)) = preedit {
+        let base = SpanStyle {
+            monospace: true,
+            ..SpanStyle::default()
+        };
+        insert(&mut look.text, &mut look.styles, at, preedit, base);
+    }
+    look
 }
 
 /// 编辑器里一段字（段落、标题、列表项、引用）的样子：照原文排，符号藏起来，只露出光标碰着的——光标在里面（或挨着两头）

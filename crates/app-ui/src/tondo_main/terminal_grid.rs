@@ -519,6 +519,7 @@ impl Widget<MainShell> for TerminalGrid {
                     italic: run.italic,
                     monospace: true,
                     level: Level::Baseline,
+                    gap: false,
                 };
                 cx.text
                     .rich_line(&[(run.content.as_str(), style)], self.font)

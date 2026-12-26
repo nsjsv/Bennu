@@ -22,8 +22,7 @@ use super::sheet::{Form, Spot};
 use super::ReadingPlace;
 use crate::units::{fill, Constraints, Extent, Frame, Length};
 use crate::widget::{
-    access_rect, newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
-    Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
 use crate::widgets::edit_menu::{EditMenu, Editing};
 use crate::widgets::press::{Clicks, Stretch};
@@ -258,7 +257,7 @@ impl<S: 'static> MarkdownEditor<S> {
     /// [`Self::place`] 记着的那一块是第几段。
     fn segment_in_place(&self) -> Option<(usize, f32)> {
         let (block, offset) = self.place.get()?;
-        let shown = |segment: &Segment| *segment == Segment::Block(block);
+        let shown = |segment: &Segment| segment.blocks().contains(&block);
         Some((self.segments.iter().position(shown)?, offset))
     }
 
@@ -267,12 +266,7 @@ impl<S: 'static> MarkdownEditor<S> {
         let Some((from, offset)) = self.laid.as_ref().and_then(|laid| laid.sheet.place()) else {
             return;
         };
-        let block = self.segments[from..]
-            .iter()
-            .find_map(|segment| match segment {
-                Segment::Block(block) => Some(*block),
-                Segment::Line(_) => None,
-            });
+        let block = (self.segments[from..].iter()).find_map(|segment| segment.blocks().next());
         if let Some(block) = block {
             self.place.seen((block, offset));
         }
@@ -502,7 +496,6 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         Some(node)
     }
 
-    /// 每块一个节点：标题带级别。
     fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
         let Some(laid) = &self.laid else {
             return Vec::new();
@@ -516,26 +509,14 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                     let block = &state.document.blocks()[*block];
                     (Some(block), laid.unwrap_or_else(|| block.shown_text()))
                 }
-                Segment::Line(range) => {
+                Segment::Line(range) | Segment::Html { lines: range, .. } => {
                     let source = &state.edit.text()[range.clone()];
                     (None, laid.unwrap_or(Cow::Borrowed(source)))
                 }
             }
         });
         let bounds = cx.bounds();
-        laid.sheet
-            .parts(blocks)
-            .into_iter()
-            .map(|(role, text, rect, level)| {
-                let mut node = Node::new(role);
-                node.set_label(text);
-                if let Some(level) = level {
-                    node.set_level(level);
-                }
-                node.set_bounds(access_rect(rect.translate(bounds.x, bounds.y)));
-                node
-            })
-            .collect()
+        laid.sheet.parts((bounds.x, bounds.y), blocks)
     }
 }
 

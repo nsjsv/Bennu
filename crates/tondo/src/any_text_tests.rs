@@ -67,6 +67,7 @@ impl Dice {
                 monospace: self.below(3) == 0,
                 level: [Level::Baseline, Level::Baseline, Level::Above, Level::Below]
                     [self.below(4)],
+                gap: self.below(4) == 0,
             };
             spans.push((part, style));
             rest = after;

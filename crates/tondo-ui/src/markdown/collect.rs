@@ -1,5 +1,5 @@
 //! 把解析器的事件（带原文位置）收成块：行内的字连同它们在原文里的位置、每一块占原文的哪几行、最外层的结构从哪行
-//! 开始（改一处以后从那里重新解析，见 [`super::Document::edit`]）。
+//! 开始（改一处以后从那里重新解析，见 [`super::Document::edit`]）。里面写的 HTML 见 `collect_html.rs`。
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -7,25 +7,47 @@ use std::sync::Arc;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use super::document::{
-    Block, CodeLine, Inline, InlinePicture, InlineStyle, ListMarker, TextKind, Unit,
+    Block, CodeLine, Inline, InlinePicture, InlineStyle, ListMarker, Place, TextKind, Unit,
 };
 use crate::highlight::{language_for_fence, HighlightCheckpoint, LineHighlighter};
 use crate::units::Align;
 
-/// 原文 `window` 那一段解析出来的：块和它们占的行、最外层结构的起点（都是整篇原文里的位置），有没有链接定义、脚注
+/// 原文 `window` 那一段解析出来的：块和它们在哪、最外层结构的起点（都是整篇原文里的位置），有没有链接定义、脚注
 /// 定义（别处的字跟着它们变，改一处要整篇重新解析）。块里的单元号从 0 数起。
 pub(super) struct Parsed {
     pub(super) blocks: Vec<Block>,
-    pub(super) lines: Vec<Range<usize>>,
-    pub(super) tops: Vec<usize>,
+    pub(super) places: Vec<Place>,
+    pub(super) tops: Vec<Top>,
     pub(super) global: bool,
 }
 
-pub(super) fn parse(source: &str, window: Range<usize>) -> Parsed {
-    let base = window.start;
+/// 最外层一个结构的起点：能从这里接着解析。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Top {
+    /// 从原文哪一行的行首开始。
+    pub(super) at: usize,
+    /// 到这里还没关上的 HTML 标签（对齐、折叠），管着它。
+    within: Arc<[Container]>,
+}
+
+impl Top {
+    /// 挪到原文 `at` 的同一个。
+    pub(super) fn moved_to(&self, at: usize) -> Self {
+        Self {
+            at,
+            within: Arc::clone(&self.within),
+        }
+    }
+}
+
+/// 从 `start` 解析到原文 `end`。
+pub(super) fn parse(source: &str, start: &Top, end: usize) -> Parsed {
+    let (base, window) = (start.at, start.at..end);
     let mut parser = Parser::new_ext(&source[window], options()).into_offset_iter();
     let mut collector = Collector {
         source,
+        containers: start.within.to_vec(),
+        within: Arc::clone(&start.within),
         ..Collector::default()
     };
     for (event, range) in parser.by_ref() {
@@ -77,7 +99,7 @@ enum Active {
 }
 
 /// 套着算的行内格式：里面几层一样的，外面那层结束了才算完。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Format {
     Bold,
     Italic,
@@ -85,9 +107,12 @@ enum Format {
     Link,
     Above,
     Below,
+    Code,
+    /// 键帽。
+    Key,
 }
 
-const FORMATS: usize = 6;
+const FORMATS: usize = 8;
 
 /// 正在收的图片：里面的字是说明，不是正文；说明里又套着的图不算，`nested` 记着套了几层。
 struct Picturing {
@@ -100,8 +125,8 @@ struct Picturing {
 struct Collector<'a> {
     source: &'a str,
     blocks: Vec<Block>,
-    lines: Vec<Range<usize>>,
-    tops: Vec<usize>,
+    places: Vec<Place>,
+    tops: Vec<Top>,
     /// 事件套了几层：0 层开始的是最外层的结构。
     depth: usize,
     active: Option<Active>,
@@ -114,6 +139,14 @@ struct Collector<'a> {
     formats: [usize; FORMATS],
     picturing: Option<Picturing>,
     table: Option<TableBuilder>,
+    /// 一段字中间还没关上的标签（`<b>`、`<kbd>`）。
+    tags: Vec<InlineTag>,
+    /// 套着的块标签（`<div>`、`<ul>`），外面的在前：对齐的、折叠的关上以前一直管着后面的 Markdown。
+    containers: Vec<Container>,
+    /// 上一个最外层结构开始时的 [`Self::containers`]：大多没变，几个结构共用一份。
+    within: Arc<[Container]>,
+    /// 正在看的那段 HTML。
+    html: Option<HtmlBlock>,
     /// 已经收好的单元有几个（下一个单元的编号）。
     units: usize,
     footnotes: bool,
@@ -121,7 +154,8 @@ struct Collector<'a> {
 
 #[derive(Default)]
 struct TableBuilder {
-    alignments: Vec<Alignment>,
+    align: Align,
+    alignments: Vec<Align>,
     header: Vec<Inline>,
     rows: Vec<Vec<Inline>>,
     row: Vec<Inline>,
@@ -133,18 +167,21 @@ impl Collector<'_> {
     fn push(&mut self, event: Event<'_>, range: Range<usize>) {
         match &event {
             Event::Start(_) => {
-                if self.depth == 0 {
-                    self.tops.push(line_start(self.source, range.start));
-                }
+                self.top(range.start);
                 self.depth += 1;
             }
             Event::End(_) => self.depth = self.depth.saturating_sub(1),
-            Event::Rule if self.depth == 0 => self.tops.push(line_start(self.source, range.start)),
+            Event::Rule => self.top(range.start),
             _ => {}
         }
         match event {
             Event::Start(tag) => self.start_tag(tag, range),
-            Event::End(tag) => self.end_tag(tag, range),
+            Event::End(tag) => {
+                self.end_tag(tag, range);
+                self.leave_containers();
+            }
+            // 引用、列表里的 HTML 缩进用的制表符拆出来的空格，不是原文里的字。
+            Event::Text(_) if self.html.is_some() => {}
             Event::Text(text) => self.append(&text, range),
             Event::Code(code) | Event::InlineMath(code) | Event::DisplayMath(code) => {
                 self.element(range.clone());
@@ -164,8 +201,7 @@ impl Collector<'_> {
             Event::HardBreak => self.append_break("\n", range),
             Event::Rule => {
                 self.finish_active();
-                self.blocks.push(Block::Rule);
-                self.lines.push(self.whole_lines(range));
+                self.put(Block::Rule, self.whole_lines(range));
             }
             Event::TaskListMarker(checked) => {
                 if let Some(Active::Text { marker, .. }) = &mut self.active {
@@ -174,8 +210,32 @@ impl Collector<'_> {
                 self.reach(range.end);
             }
             Event::FootnoteReference(label) => self.append(&format!("[{label}]"), range),
-            Event::Html(html) | Event::InlineHtml(html) => self.append(&html, range),
+            Event::Html(_) => self.html_part(range),
+            Event::InlineHtml(_) => self.inline_html(range),
         }
+    }
+
+    /// 要是最外层的结构从原文 `at` 那一行开始，记下来。
+    fn top(&mut self, at: usize) {
+        if self.depth > 0 {
+            return;
+        }
+        if *self.within != self.containers {
+            self.within = Arc::from(self.containers.as_slice());
+        }
+        self.tops.push(Top {
+            at: line_start(self.source, at),
+            within: Arc::clone(&self.within),
+        });
+    }
+
+    fn put(&mut self, block: Block, lines: Range<usize>) {
+        self.places.push(Place {
+            lines,
+            html: self.html.as_ref().map(|html| html.lines.clone()),
+            folds: self.folds(),
+        });
+        self.blocks.push(block);
     }
 
     /// 原文 `range` 盖到的整几行。
@@ -228,15 +288,8 @@ impl Collector<'_> {
                 self.lists.push(start);
             }
             Tag::Item => {
-                let depth = self.lists.len().saturating_sub(1);
-                let marker = match self.lists.last_mut() {
-                    Some(Some(number)) => {
-                        *number += 1;
-                        ListMarker::Ordered(*number - 1)
-                    }
-                    _ => ListMarker::Bullet,
-                };
-                self.start_text(TextKind::ListItem { depth }, Some(marker), range.start);
+                let (kind, marker) = (self.item(), self.next_marker());
+                self.start_text(kind, Some(marker), range.start);
                 // 只有符号的一项（`- ` 后面还没字）：这一项也到这一行行尾。
                 let first_line = line_end(self.source, range.start);
                 self.reach(first_line.min(range.end));
@@ -266,7 +319,14 @@ impl Collector<'_> {
             Tag::Table(alignments) => {
                 self.finish_active();
                 self.table = Some(TableBuilder {
-                    alignments,
+                    align: self.align(),
+                    alignments: (alignments.into_iter())
+                        .map(|alignment| match alignment {
+                            Alignment::Center => Align::Center,
+                            Alignment::Right => Align::End,
+                            Alignment::Left | Alignment::None => Align::Start,
+                        })
+                        .collect(),
                     ..TableBuilder::default()
                 });
                 self.span = Some(range);
@@ -287,13 +347,15 @@ impl Collector<'_> {
                 self.finish_active();
             }
             Tag::DefinitionListTitle | Tag::DefinitionListDefinition => self.finish_active(),
-            Tag::HtmlBlock | Tag::DefinitionList | Tag::MetadataBlock(_) => {}
+            Tag::HtmlBlock => self.start_html(range),
+            Tag::DefinitionList | Tag::MetadataBlock(_) => {}
         }
     }
 
     fn end_tag(&mut self, tag: TagEnd, range: Range<usize>) {
         match tag {
             TagEnd::Paragraph => {
+                self.close_tags();
                 if matches!(
                     self.active,
                     Some(Active::Text {
@@ -346,6 +408,7 @@ impl Collector<'_> {
                 }
             }
             TagEnd::TableCell => {
+                self.close_tags();
                 if let Some(table) = &mut self.table {
                     // 空着的格子记下它在原文里的地方（两道竖线中间），点上去光标落在那里。
                     let cell = table.cell.take().unwrap_or_default();
@@ -363,7 +426,26 @@ impl Collector<'_> {
             TagEnd::FootnoteDefinition
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition => self.finish_active(),
-            TagEnd::HtmlBlock | TagEnd::DefinitionList | TagEnd::MetadataBlock(_) => {}
+            TagEnd::HtmlBlock => self.finish_html(),
+            TagEnd::DefinitionList | TagEnd::MetadataBlock(_) => {}
+        }
+    }
+
+    /// 现在这层列表里的一项。
+    fn item(&self) -> TextKind {
+        TextKind::ListItem {
+            depth: self.lists.len().saturating_sub(1),
+        }
+    }
+
+    /// 现在这层列表里下一项的符号。
+    fn next_marker(&mut self) -> ListMarker {
+        match self.lists.last_mut() {
+            Some(Some(number)) => {
+                *number += 1;
+                ListMarker::Ordered(*number - 1)
+            }
+            _ => ListMarker::Bullet,
         }
     }
 
@@ -378,14 +460,15 @@ impl Collector<'_> {
         ) {
             return;
         }
-        let kind = if self.quote_depth > 0 {
-            TextKind::Quote {
-                depth: self.quote_depth,
-            }
-        } else {
-            TextKind::Paragraph
-        };
-        self.start_text(kind, None, at);
+        self.start_text(self.paragraph(), None, at);
+    }
+
+    /// 现在另起一段是什么。
+    fn paragraph(&self) -> TextKind {
+        match self.quote_depth {
+            0 => TextKind::Paragraph,
+            depth => TextKind::Quote { depth },
+        }
     }
 
     fn start_text(&mut self, kind: TextKind, marker: Option<ListMarker>, at: usize) {
@@ -417,8 +500,8 @@ impl Collector<'_> {
             link: within(Format::Link),
             above: within(Format::Above),
             below: within(Format::Below),
-            code: false,
-            key: false,
+            code: within(Format::Code),
+            key: within(Format::Key),
         }
     }
 
@@ -429,13 +512,17 @@ impl Collector<'_> {
             .as_ref()
             .is_some_and(|table| table.cell.is_some());
         if !in_cell && self.active.is_none() {
-            self.start_paragraph(at);
+            match self.html {
+                Some(_) => self.start_html_text(at),
+                None => self.start_paragraph(at),
+            }
         }
     }
 
-    /// 一个行内格式连符号占原文 `range`：记在正在收的那段字（表格的格子）上。
+    /// 一个行内格式连符号占原文 `range`：记在正在收的那段字（表格的格子）上。一段 HTML 整段照原文改，不一个个露出
+    /// 符号，不用记。
     fn element(&mut self, range: Range<usize>) {
-        if self.picturing.is_some() {
+        if self.picturing.is_some() || self.html.is_some() {
             return;
         }
         if let Some(cell) = self.table.as_mut().and_then(|table| table.cell.as_mut()) {
@@ -448,8 +535,26 @@ impl Collector<'_> {
     }
 
     fn append(&mut self, text: &str, source: Range<usize>) {
-        let style = self.style();
-        self.append_styled(text, style, source);
+        // 换行标签后面跟着的换行、空格不是字。
+        let lead = match self.collected() {
+            Some(inline) if inline.text.ends_with('\n') => {
+                text.len() - text.trim_start_matches(' ').len()
+            }
+            _ => 0,
+        };
+        if lead < text.len() {
+            let style = self.style();
+            self.append_styled(&text[lead..], style, source.start + lead..source.end);
+        }
+    }
+
+    /// 正在收的那段字、那个格子里已经有的。
+    fn collected(&self) -> Option<&Inline> {
+        let cell = self.table.as_ref().and_then(|table| table.cell.as_ref());
+        cell.or(match &self.active {
+            Some(Active::Text { inline, .. }) => Some(inline),
+            Some(Active::Code { .. }) | None => None,
+        })
     }
 
     /// 原文 `source` 那一截是一张图。
@@ -504,9 +609,21 @@ impl Collector<'_> {
         self.units - 1
     }
 
-    fn finish_active(&mut self) {
+    /// 正在收的块在原文里的地方：里面的位置从它的开头数。
+    fn take_lines(&mut self) -> Range<usize> {
         let span = self.span.take().unwrap_or(0..0);
-        let lines = self.whole_lines(span);
+        match &self.html {
+            // 到哪为止看完这段 HTML 再定。
+            Some(html) => html.from..html.from,
+            None => self.whole_lines(span),
+        }
+    }
+
+    fn finish_active(&mut self) {
+        if self.html.is_none() {
+            self.close_tags();
+        }
+        let lines = self.take_lines();
         let origin = lines.start;
         let block = match self.active.take() {
             Some(Active::Text {
@@ -517,6 +634,7 @@ impl Collector<'_> {
                 // 没字的段落、引用不显示；没字的列表项、标题照样有（刚打了 `- `、`# `，光标得有地方放：放在行尾）。
                 let inline = match (inline.trimmed(), kind) {
                     (Some(inline), _) => inline,
+                    (None, _) if self.html.is_some() => return,
                     (None, TextKind::ListItem { .. } | TextKind::Heading(_)) => {
                         Inline::placeholder(lines.end)
                     }
@@ -525,6 +643,10 @@ impl Collector<'_> {
                 Block::Text {
                     kind,
                     marker,
+                    align: match (kind, marker) {
+                        (TextKind::Paragraph | TextKind::Heading(_), None) => self.align(),
+                        _ => Align::Start,
+                    },
                     content: Unit {
                         unit: self.next_unit(),
                         inline: inline.relative_to(origin),
@@ -545,16 +667,24 @@ impl Collector<'_> {
             }
             None => return,
         };
-        self.blocks.push(block);
-        self.lines.push(lines);
+        let titles_fold = matches!(
+            block,
+            Block::Text {
+                marker: Some(ListMarker::Fold { .. }),
+                ..
+            }
+        );
+        self.put(block, lines);
+        if titles_fold {
+            self.fold_titled();
+        }
     }
 
     fn finish_table(&mut self) {
         let Some(table) = self.table.take() else {
             return;
         };
-        let span = self.span.take().unwrap_or(0..0);
-        let lines = self.whole_lines(span);
+        let lines = self.take_lines();
         let origin = lines.start;
         let mut unit = |inline: Inline| Unit {
             unit: self.next_unit(),
@@ -566,20 +696,13 @@ impl Collector<'_> {
             .into_iter()
             .map(|row| row.into_iter().map(&mut unit).collect())
             .collect();
-        self.blocks.push(Block::Table {
-            alignments: table
-                .alignments
-                .into_iter()
-                .map(|alignment| match alignment {
-                    Alignment::Center => Align::Center,
-                    Alignment::Right => Align::End,
-                    Alignment::Left | Alignment::None => Align::Start,
-                })
-                .collect(),
+        let table = Block::Table {
+            align: table.align,
+            alignments: table.alignments,
             header,
             rows,
-        });
-        self.lines.push(lines);
+        };
+        self.put(table, lines);
     }
 
     fn finish(mut self) -> Parsed {
@@ -587,7 +710,7 @@ impl Collector<'_> {
         self.finish_table();
         Parsed {
             blocks: self.blocks,
-            lines: self.lines,
+            places: self.places,
             tops: self.tops,
             global: false,
         }
@@ -595,7 +718,7 @@ impl Collector<'_> {
 }
 
 /// 代码块逐行高亮：标注的语言认不出就只分行、没有记号。
-fn highlighted_lines(language: Option<&str>, text: &str) -> Vec<CodeLine> {
+pub(super) fn highlighted_lines(language: Option<&str>, text: &str) -> Vec<CodeLine> {
     let mut highlighter = language
         .and_then(language_for_fence)
         .map(|language| LineHighlighter::resume(&HighlightCheckpoint::at_start(&language, 0)));
@@ -611,3 +734,8 @@ fn highlighted_lines(language: Option<&str>, text: &str) -> Vec<CodeLine> {
         })
         .collect()
 }
+
+#[path = "collect_html.rs"]
+mod html;
+
+use html::{Container, HtmlBlock, InlineTag};

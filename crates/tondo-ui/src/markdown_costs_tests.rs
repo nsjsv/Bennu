@@ -29,6 +29,17 @@ with **bold words**, `inline_code()` and nothing else of interest to anyone read
 | Name | Size | Kind |\n| :- | -: | :-: |\n| a.txt | 1 KB | text |\n| 照片.jpg | 2 MB | image |\n\n\
 > 引用的一段话，也有一点长。\n\n";
 
+/// 同样大的一节，全用 HTML 写。
+const HTML_SECTION: &str = "<div align=\"center\">\n  <h2>第一节 Section heading</h2>\n  \
+<p>一段两百字左右的正文，有<b>粗体</b>、<i>斜体</i>、<code>代码</code>和<a href=\"https://x.y\">链接</a>。\
+The quick brown fox jumps over the lazy dog, again and again, to fill the line. 再写几句中文，凑够一段平常的长度。</p>\n</div>\n\n\
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd>, then wait for a while: H<sub>2</sub>O and x<sup>2</sup>,<br>with <b>bold words</b> \
+and nothing else of interest to anyone reading it.\n\n\
+<ul>\n  <li>第一项</li>\n  <li>second item with some more words in it\n    <ul><li>nested</li></ul>\n  </li>\n</ul>\n\n\
+<details open>\n<summary>More</summary>\n\n```rust\nfn main() {\n    let greeting = \"hello\";\n}\n```\n\n</details>\n\n\
+<table>\n  <tr><th>Name</th><th align=\"right\">Size</th></tr>\n  <tr><td>a.txt</td><td>1 KB</td></tr>\n  \
+<tr><td>照片.jpg</td><td>2 MB</td></tr>\n</table>\n\n<blockquote>引用的一段话，也有一点长。</blockquote>\n\n";
+
 /// 每一节后面跟的图多大：占满这一栏，八分之五屏高。
 const PICTURE: (u32, u32) = (850, 750);
 
@@ -60,6 +71,46 @@ struct Bench {
 }
 
 impl Bench {
+    fn opening(source: &str, editing: bool) -> Self {
+        let started = Instant::now();
+        let document = Arc::new(Document::parse(source));
+        println!(
+            "{} 块，解析 {:.0} ms，常驻 {} MB",
+            document.blocks().len(),
+            started.elapsed().as_secs_f64() * 1000.0,
+            resident_mib(),
+        );
+        let wanted: Rc<RefCell<Vec<PictureWanted>>> = Rc::default();
+        let asked = Rc::clone(&wanted);
+        let mut runtime = Runtime::new(Reading {
+            document,
+            pictures: Pictures::new(move |want| asked.borrow_mut().push(want)),
+            draft: editing.then(|| Draft::new(source)),
+        });
+        runtime.windows();
+        runtime.configure(
+            MAIN_WINDOW,
+            Size {
+                width: WIDTH,
+                height: HEIGHT,
+            },
+            1.0,
+        );
+        Self {
+            runtime,
+            canvas: Canvas::new(WIDTH, HEIGHT),
+            now: Instant::now(),
+            wanted,
+        }
+    }
+
+    /// 点一下，返回松手那一下处理了多久。
+    fn click(&mut self, (x, y): (f64, f64)) -> Duration {
+        let button = PointerButton::Primary;
+        self.send(InputEvent::PointerPressed { x, y, button });
+        self.send(InputEvent::PointerReleased { x, y, button })
+    }
+
     /// 刚要的图都解好了：下一帧就用上。
     fn supply(&mut self) {
         for wanted in self.wanted.take() {
@@ -137,49 +188,30 @@ fn resident_mib() -> usize {
 fn long_page_costs() {
     let plain = |_: usize| SECTION.to_owned();
     let illustrated = |index: usize| format!("{SECTION}![]({index}.png)\n\n");
+    let html = |_: usize| HTML_SECTION.to_owned();
+    // 整篇在一个没关上的标签里：改一个字整篇重新解析。
+    let unclosed = |index: usize| match index {
+        0 => format!("<div align=\"center\">\n\n{SECTION}"),
+        _ => SECTION.to_owned(),
+    };
     type Section = dyn Fn(usize) -> String;
-    let cases: [(usize, bool, &str, &Section); 6] = [
+    let cases: [(usize, bool, &str, &Section); 9] = [
         (200, false, "没有图", &plain),
         (2048, false, "没有图", &plain),
         (2048, false, "每节一张图", &illustrated),
+        (2048, false, "全是 HTML", &html),
         (200, true, "没有图", &plain),
         (2048, true, "没有图", &plain),
         (2048, true, "每节一张图", &illustrated),
+        (2048, true, "全是 HTML", &html),
+        (200, true, "整篇在一个标签里", &unclosed),
     ];
     for (kib, editing, what, section) in cases {
-        let sections = (kib << 10) / SECTION.len();
+        let sections = (kib << 10) / section(1).len();
         let source: String = (0..sections).map(section).collect();
-        let started = Instant::now();
-        let document = Arc::new(Document::parse(&source));
-        println!(
-            "== {kib} KB，{}，{what}，{} 块，解析 {:.0} ms，常驻 {} MB",
-            if editing { "编辑器" } else { "只读" },
-            document.blocks().len(),
-            started.elapsed().as_secs_f64() * 1000.0,
-            resident_mib(),
-        );
-        let wanted: Rc<RefCell<Vec<PictureWanted>>> = Rc::default();
-        let asked = Rc::clone(&wanted);
-        let mut runtime = Runtime::new(Reading {
-            document,
-            pictures: Pictures::new(move |want| asked.borrow_mut().push(want)),
-            draft: editing.then(|| Draft::new(&source)),
-        });
-        runtime.windows();
-        runtime.configure(
-            MAIN_WINDOW,
-            Size {
-                width: WIDTH,
-                height: HEIGHT,
-            },
-            1.0,
-        );
-        let mut bench = Bench {
-            runtime,
-            canvas: Canvas::new(WIDTH, HEIGHT),
-            now: Instant::now(),
-            wanted,
-        };
+        let page = if editing { "编辑器" } else { "只读" };
+        print!("== {kib} KB，{page}，{what}，");
+        let mut bench = Bench::opening(&source, editing);
         report("第一次显示", bench.settle());
         let middle = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
         let mut rolling = Vec::new();
@@ -193,14 +225,7 @@ fn long_page_costs() {
             rolling.extend(bench.settle());
         }
         report("滚轮往下滚", rolling);
-        for pressed in [true, false] {
-            let (x, y) = middle;
-            let button = PointerButton::Primary;
-            bench.send(match pressed {
-                true => InputEvent::PointerPressed { x, y, button },
-                false => InputEvent::PointerReleased { x, y, button },
-            });
-        }
+        bench.click(middle);
         bench.settle();
         let handled = bench.go_to_end(editing);
         println!("按 End 处理 {:.2} ms", handled.as_secs_f64() * 1000.0);
@@ -217,5 +242,23 @@ fn long_page_costs() {
             }
             report("在末尾打字", typing);
         }
+    }
+}
+
+/// 两兆的一篇整个收在一处折叠里：点开、收起。
+#[test]
+#[ignore = "量的时候手动跑"]
+fn fold_costs() {
+    let sections = (2048 << 10) / SECTION.len();
+    let source = format!(
+        "<details>\n<summary>All of it</summary>\n\n{}</details>\n\nEnd\n",
+        SECTION.repeat(sections)
+    );
+    let mut bench = Bench::opening(&source, false);
+    report("第一次显示", bench.settle());
+    for what in ["展开", "收起", "再展开"] {
+        let handled = bench.click((60.0, 26.0));
+        println!("{what}处理 {:.2} ms", handled.as_secs_f64() * 1000.0);
+        report(what, bench.settle());
     }
 }

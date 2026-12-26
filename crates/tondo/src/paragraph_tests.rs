@@ -365,3 +365,28 @@ fn scripts_stand_above_and_below_without_making_the_line_taller() {
     );
     assert!(below.1 > plain.1, "{below:?} {plain:?}");
 }
+
+/// 末尾留空的一截：它自己的字不动，后面的字往后让。
+#[test]
+fn a_gap_after_a_run_moves_only_what_follows_it() {
+    let mut text = TextSystem::new();
+    let [plain, spaced] = [false, true].map(|gap| {
+        let key = FontStyle {
+            gap,
+            ..FontStyle::default()
+        };
+        let parts = [("Ctrl", key), ("+B", FontStyle::default())];
+        let laid = text.rich_paragraph(&parts, 20.0, None);
+        laid.places()
+            .iter()
+            .map(|place| place.x)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(plain[..4], spaced[..4]);
+    for (plain, spaced) in plain[4..].iter().zip(&spaced[4..]) {
+        assert!(
+            (spaced - plain - 20.0 * crate::GAP).abs() < 0.1,
+            "{plain} {spaced}"
+        );
+    }
+}

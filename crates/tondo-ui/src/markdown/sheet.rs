@@ -9,14 +9,15 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use tondo::accesskit::{Node, Role};
 use tondo::{GlyphPlace, Paragraph, Rect, TextLine, TextSystem};
 
-use super::document::{Block, Document, TextKind};
+use super::document::{table_rows, Block, Document, TextKind};
 use super::grid::Grid;
 use super::insets::Inset;
 use super::pictures::Pictures;
 use crate::theme::{TextSize, TextSizes, Tone};
-use crate::widget::LayoutCx;
+use crate::widget::{access_rect, LayoutCx};
 use crate::widgets::text::SpanStyle;
 
 /// 块和块之间隔多远（逻辑像素）。
@@ -33,6 +34,9 @@ const CHECK_SIZE: f32 = 14.0;
 /// 引用左边那道竖条多宽，和字隔多远。
 const QUOTE_BAR: f32 = 3.0;
 const QUOTE_GAP: f32 = 12.0;
+/// 折叠标题的字左边留给三角的，和三角多大。
+const FOLD_ROOM: f32 = 20.0;
+const FOLD_SIZE: f32 = 12.0;
 /// 代码块的字离底的边多远，标注的语言和代码隔多远。
 const CODE_PADDING: f32 = 12.0;
 const CODE_LABEL_GAP: f32 = 4.0;
@@ -123,12 +127,20 @@ pub(crate) struct Sheet {
 }
 
 /// 一块：上沿（由 [`Sheet`] 一块接一块排）、多高（物理像素，相对整篇的左上角）、不是第一块时上面多空出的、里面是
-/// 什么。还没排、离得远又丢掉了的里面是空的，高是估的、上次量的（见 `sheet_sight.rs`）。
+/// 什么。
 pub(crate) struct Piece {
     top: f32,
     height: f32,
     space: f32,
-    body: Option<Box<Body>>,
+    content: Content,
+}
+
+enum Content {
+    /// 还没排、离得远又丢掉了：高是估的、上次量的（见 `sheet_sight.rs`）。
+    Waiting,
+    /// 收在折叠里：不占地方，和下一块同一个上沿。
+    Folded,
+    Laid(Box<Body>),
 }
 
 enum Body {
@@ -166,6 +178,10 @@ enum Deco {
     Quote {
         x: f32,
     },
+    /// 折叠标题的三角：收着时朝右，展开了朝下。
+    Fold {
+        open: bool,
+    },
     /// 代码块：整块垫底，上面一行标注的语言（照原文排时语言在第一行里，不另标）。
     Panel {
         label: Option<TextLine>,
@@ -197,24 +213,22 @@ impl Sheet {
 
     /// 从第 `from` 块起一块接一块定上沿。
     fn stack(&mut self, from: usize) {
-        let mut top = match from.checked_sub(1) {
-            Some(before) => {
-                let before = &self.pieces[before];
-                (before.top + before.height + self.gap).round()
-            }
-            None => 0.0,
+        let gap = self.gap;
+        let next = |piece: &Piece| match piece.is_folded() {
+            true => piece.top,
+            false => (piece.top + piece.height + gap).round(),
         };
+        let before = from.checked_sub(1).map(|before| &self.pieces[before]);
+        let mut top = before.map_or(0.0, next);
         for (index, piece) in self.pieces.iter_mut().enumerate().skip(from) {
             if index > 0 {
                 top += piece.space;
             }
             piece.top = top;
-            top = (top + piece.height + self.gap).round();
+            top = next(piece);
         }
-        self.height = self
-            .pieces
-            .last()
-            .map_or(0.0, |last| last.top + last.height);
+        let last = self.pieces.iter().rfind(|piece| !piece.is_folded());
+        self.height = last.map_or(0.0, |last| last.top + last.height);
     }
 
     /// 第 `changed` 那几块（按先后）换成 `lay` 排的，返回换下去的。
@@ -244,6 +258,22 @@ impl Sheet {
         &self.pieces[block]
     }
 
+    /// 第 `block` 块的上沿；末一块后面的是整篇的下沿。
+    pub(crate) fn top_of(&self, block: usize) -> f32 {
+        self.pieces
+            .get(block)
+            .map_or(self.height, |piece| piece.top)
+    }
+
+    /// 换下去的 `pieces` 另成一张，还在这张里原来的地方。
+    pub(crate) fn aside(&self, pieces: Vec<Piece>) -> Self {
+        Self {
+            pieces,
+            sight: Sight::default(),
+            ..*self
+        }
+    }
+
     /// 第 `unit` 个单元（`document` 是排这篇的那份）文字里 `range` 这一段在排好的里面从哪到哪。
     pub(crate) fn unit_span(
         &self,
@@ -253,9 +283,10 @@ impl Sheet {
     ) -> Option<(Spot, Spot)> {
         let block = document.block_of_unit(unit)?;
         let start = match (&document.blocks()[block], self.pieces[block].body()) {
-            (Block::Table { header, .. }, Some(Body::Table(grid))) => {
-                let cell = unit - header.first()?.unit;
-                grid.at_of(cell / header.len(), cell % header.len(), 0)
+            (Block::Table { header, rows, .. }, Some(Body::Table(grid))) => {
+                let first = table_rows(header, rows).next()?;
+                let cell = unit - first.first()?.unit;
+                grid.at_of(cell / first.len(), cell % first.len(), 0)
             }
             _ => 0,
         };
@@ -287,24 +318,30 @@ impl Sheet {
 
     fn nearest(&self, y: f32) -> Option<usize> {
         let after = self.pieces.partition_point(|piece| piece.top <= y);
-        let below = self.pieces.get(after);
-        let above = after
-            .checked_sub(1)
-            .map(|index| (index, &self.pieces[index]));
-        match (above, below) {
-            (Some((index, piece)), _) if y < piece.top + piece.height => Some(index),
-            (Some((index, piece)), Some(next)) => {
-                let closer_above = y - (piece.top + piece.height) <= next.top - y;
-                Some(if closer_above { index } else { after })
+        let (above, below) = self.pieces.split_at(after);
+        let above = above.iter().rposition(|piece| !piece.is_folded());
+        let below = below.iter().position(|piece| !piece.is_folded());
+        match (above, below.map(|below| after + below)) {
+            (Some(above), Some(below)) => {
+                let piece = &self.pieces[above];
+                let bottom = piece.top + piece.height;
+                let closer_above = y < bottom || y - bottom <= self.pieces[below].top - y;
+                Some(if closer_above { above } else { below })
             }
-            (Some((index, _)), None) => Some(index),
-            (None, Some(_)) => Some(0),
-            (None, None) => None,
+            (above, below) => above.or(below),
         }
     }
 
-    /// `(x, y)`（物理像素，相对整篇的左上角）落在哪张等着点的图上：那一块、它在排出来的字里的位置。
-    pub(super) fn picture_waiting_at(&self, x: f32, y: f32) -> Option<Spot> {
+    /// `y`（物理像素，相对整篇的上沿）那里是折叠的标题的话，是第几块。
+    pub(super) fn fold_at(&self, y: f32) -> Option<usize> {
+        let block = self.nearest(y)?;
+        let piece = &self.pieces[block];
+        let within = (piece.top..piece.top + piece.height).contains(&y);
+        (within && piece.opened().is_some()).then_some(block)
+    }
+
+    /// `(x, y)`（物理像素，相对整篇的左上角）落在哪张等着点的图上。
+    pub(super) fn picture_waiting_at(&self, x: f32, y: f32) -> Option<Pointed> {
         let block = self.nearest(y)?;
         let piece = &self.pieces[block];
         let within = |origin: (f32, f32), inset: &Inset| {
@@ -324,7 +361,7 @@ impl Sheet {
             }
             Body::Rule => return None,
         };
-        Some(Spot { block, at })
+        Some(Pointed::Picture(Spot { block, at }))
     }
 
     /// 光标放在 `spot` 时那一道竖线（物理像素，相对整篇的左上角：左、上、高）。
@@ -481,17 +518,18 @@ impl Sheet {
         }
     }
 
-    /// 读屏软件念的：每块一个节点（标题、段落、代码、表格），位置相对整篇的左上角。`blocks` 按先后给每一块是文章里
-    /// 的哪一块（`None` 是编辑器里块和块之间单独显示的一行）和它的字。
+    /// 读屏软件念的：每块一个节点（标题带级别，段落、代码、表格，折叠的标题说开没开），整篇的左上角在 `origin`。
+    /// `blocks` 按先后给每一块是文章里的哪一块（`None` 是编辑器里单独显示的原文）和它的字。
     pub(crate) fn parts<'a>(
         &self,
+        origin: (i32, i32),
         blocks: impl IntoIterator<Item = (Option<&'a Block>, Cow<'a, str>)>,
-    ) -> Vec<(tondo::accesskit::Role, String, Rect, Option<usize>)> {
-        use tondo::accesskit::Role;
+    ) -> Vec<Node> {
         self.pieces
             .iter()
             .zip(blocks)
             .enumerate()
+            .filter(|(_, (piece, _))| !piece.is_folded())
             .map(|(index, (piece, (block, text)))| {
                 let (role, level) = match block {
                     Some(Block::Text {
@@ -509,7 +547,16 @@ impl Sheet {
                     self.width_of(index).max(1),
                     piece.height.round() as i32,
                 );
-                (role, text.into_owned(), rect, level)
+                let mut node = Node::new(role);
+                node.set_label(text.into_owned());
+                if let Some(level) = level {
+                    node.set_level(level);
+                }
+                if let Some(open) = piece.opened() {
+                    node.set_expanded(open);
+                }
+                node.set_bounds(access_rect(rect.translate(origin.0, origin.1)));
+                node
             })
             .collect()
     }
@@ -530,16 +577,58 @@ impl Piece {
             top: 0.0,
             height,
             space,
-            body: Some(Box::new(body)),
+            content: Content::Laid(Box::new(body)),
         }
     }
 
+    /// 收在折叠里的一块。
+    pub(crate) fn folded() -> Self {
+        Self {
+            top: 0.0,
+            height: 0.0,
+            space: 0.0,
+            content: Content::Folded,
+        }
+    }
+
+    pub(crate) fn is_folded(&self) -> bool {
+        matches!(self.content, Content::Folded)
+    }
+
     fn body(&self) -> Option<&Body> {
-        self.body.as_deref()
+        match &self.content {
+            Content::Laid(body) => Some(body),
+            Content::Waiting | Content::Folded => None,
+        }
     }
 
     pub(crate) fn is_laid(&self) -> bool {
-        self.body.is_some()
+        self.body().is_some()
+    }
+
+    /// 排好的折叠标题画成开着还是收着；别的块是 `None`。
+    pub(crate) fn opened(&self) -> Option<bool> {
+        match self.body()? {
+            Body::Run(Run {
+                deco: Deco::Fold { open },
+                ..
+            }) => Some(*open),
+            _ => None,
+        }
+    }
+
+    /// 折叠的标题画成开着的、收着的。
+    pub(crate) fn turned(mut self, now_open: bool) -> Self {
+        if let Content::Laid(body) = &mut self.content {
+            if let Body::Run(Run {
+                deco: Deco::Fold { open },
+                ..
+            }) = &mut **body
+            {
+                *open = now_open;
+            }
+        }
+        self
     }
 
     /// 排好的一段字（不是表格、分隔线）。
@@ -572,7 +661,10 @@ impl Piece {
         matches!(
             self.body(),
             Some(Body::Run(Run {
-                deco: Deco::Marker { .. } | Deco::Check { .. } | Deco::Quote { .. },
+                deco: Deco::Marker { .. }
+                    | Deco::Check { .. }
+                    | Deco::Quote { .. }
+                    | Deco::Fold { .. },
                 ..
             }))
         )
@@ -630,5 +722,5 @@ mod sight;
 
 pub(super) use lay::shape;
 use lay::space_above;
-pub(crate) use paint::{Keepsake, Stage, Still};
+pub(crate) use paint::{Keepsake, Pointed, Stage, Still};
 use sight::Sight;

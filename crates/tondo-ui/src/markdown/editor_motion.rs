@@ -11,9 +11,9 @@ use std::sync::Arc;
 use tondo::{CaretBlink, GlyphLook, Painter, PointerShape, Rect, Spring, SpringParams, TextSystem};
 
 use super::pictures::Pictures;
-use super::sheet::{Keepsake, Piece, Sheet, Spot, Stage};
+use super::sheet::{Keepsake, Piece, Pointed, Sheet, Stage};
 use crate::theme::Palette;
-use crate::widget::{Animation, Change};
+use crate::widget::{Animation, Change, PaintCx};
 use crate::widgets::caret_breath::Breath;
 use crate::widgets::selection_edges::SelectionEdges;
 
@@ -40,9 +40,10 @@ pub(super) struct Motion {
     /// 新换上的块，按块的先后。
     arrivals: Vec<Arrival>,
     ghosts: Vec<Ghost>,
+    folding: Vec<Folding>,
     pictures: Vec<Arriving>,
-    /// 指针停在哪张等着点的图上。
-    pointed: Option<Spot>,
+    /// 指针停在哪个能点的上面。
+    pointed: Option<Pointed>,
     height: Spring,
     /// 画的、排的都照它，不直接读弹簧：挪了不到一档不重画。
     painted: Look,
@@ -91,6 +92,13 @@ struct Ghost {
     depth: f32,
 }
 
+/// 正在展开、收起的一处折叠：三角转过去；里面的从标题底下露出来，或者被下面合上来的盖掉。
+struct Folding {
+    turned: Turned,
+    /// 三角这一趟从转到几成开出发。
+    from: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Look {
     /// 光标多亮（焦点乘呼吸），按 1/255。
@@ -102,12 +110,25 @@ struct Look {
 }
 
 /// 重排了一回以后算过渡用的。
+#[derive(Default)]
 pub(super) struct Moved {
-    /// 新的每一块原来画着的上沿（已算上正挪着的）；新换上的是 `None`。
+    /// 新的每一块原来画着的上沿（已算上正挪着的）；新换上的是 `None`。最后可以多一个：整篇的下沿。
     pub(super) was: Vec<Option<f32>>,
     /// 新换上的块：第几块、每个字（按 [`Piece::glyphs`] 的先后）在原文里的下落。
     pub(super) arrived: Vec<(usize, Vec<Fate>)>,
     pub(super) left: Vec<Left>,
+    /// 展开、收起了哪几处折叠。
+    pub(super) turned: Vec<Turned>,
+}
+
+/// 展开、收起了的一处折叠。
+pub(super) struct Turned {
+    /// 标题是第几块，它收着的到第几块为止（不含）。
+    pub(super) title: usize,
+    pub(super) end: usize,
+    pub(super) open: bool,
+    /// 收起来的那些块，和那时标题的上沿：下面的合上来以前照原样画着。
+    pub(super) gone: Option<(Sheet, f32)>,
 }
 
 /// 换下去的一块：排好的样子、原来画着的上沿、每个字在原文里的下落。
@@ -143,6 +164,7 @@ impl Motion {
             reach: 0.0,
             arrivals: Vec::new(),
             ghosts: Vec::new(),
+            folding: Vec::new(),
             pictures: Vec::new(),
             pointed: None,
             height: place(),
@@ -207,6 +229,7 @@ impl Motion {
         self.drift.clear();
         self.arrivals.clear();
         self.ghosts.clear();
+        self.folding.clear();
         self.painted = self.look();
     }
 
@@ -255,13 +278,13 @@ impl Motion {
         }
     }
 
-    /// 指针停到了哪张等着点的图上；和刚才不一样时返回真（要重画）。
-    pub(super) fn point_at(&mut self, picture: Option<Spot>) -> bool {
-        let before = std::mem::replace(&mut self.pointed, picture);
-        before != picture
+    /// 指针停到了哪个能点的上面；和刚才不一样时返回真（要重画）。
+    pub(super) fn point_at(&mut self, pointed: Option<Pointed>) -> bool {
+        let before = std::mem::replace(&mut self.pointed, pointed);
+        before != pointed
     }
 
-    /// 指针的样子：能点的图上是手，别处是选字的竖线。
+    /// 指针的样子：能点的上面是手，别处是选字的竖线。
     pub(super) fn pointer_shape(&self) -> PointerShape {
         match self.pointed {
             Some(_) => PointerShape::Pointer,
@@ -285,10 +308,11 @@ impl Motion {
 
     /// 重排了一回：每块从原来画着的地方出发，每个字从它在原文里那个位置原来画着的地方出发。
     pub(super) fn start(&mut self, sheet: &Sheet, moved: Moved) {
+        self.turn_folds(moved.turned);
         let mut drift = vec![0.0; moved.was.len()];
         for (index, was) in moved.was.iter().enumerate() {
             if let Some(was) = was {
-                drift[index] = was - sheet.piece(index).top();
+                drift[index] = was - sheet.top_of(index);
             }
         }
         // 换下去的字原来画在哪，按原文位置排好序。
@@ -402,7 +426,8 @@ impl Motion {
             && arrivals
                 .iter()
                 .all(|arrival| arrival.from.is_empty() && arrival.deco >= 1.0)
-            && ghosts.is_empty();
+            && ghosts.is_empty()
+            && self.folding.is_empty();
         self.reach = drift
             .iter()
             .fold(0.0_f32, |reach, drift| reach.max(drift.abs()));
@@ -412,6 +437,31 @@ impl Motion {
         self.progress = Spring::new(if still { 1.0 } else { 0.0 }, SpringParams::MOTION);
         self.progress.set_target(1.0);
         self.painted = self.look();
+    }
+
+    /// 三角都从现在转到的地方出发；还没走完的接着走，又反过来点了的照新的走。
+    fn turn_folds(&mut self, turned: Vec<Turned>) {
+        let mut folding: Vec<Folding> = Vec::new();
+        for turned in turned {
+            let from = self.turn(turned.title);
+            folding.push(Folding {
+                from: from.unwrap_or(f32::from(u8::from(!turned.open))),
+                turned,
+            });
+        }
+        for mut going in std::mem::take(&mut self.folding) {
+            let title = going.turned.title;
+            if folding.iter().all(|new| new.turned.title != title) {
+                going.from = self.turn_now(&going);
+                folding.push(going);
+            }
+        }
+        self.folding = folding;
+    }
+
+    fn turn_now(&self, folding: &Folding) -> f32 {
+        let to = f32::from(u8::from(folding.turned.open));
+        folding.from + (to - folding.from) * self.progress_now()
     }
 
     /// 推一帧。只有光标闪了、滑了时只重画光标走过的那一小条。
@@ -429,6 +479,7 @@ impl Motion {
             self.drift.clear();
             self.arrivals.clear();
             self.ghosts.clear();
+            self.folding.clear();
             self.reach = 0.0;
         }
         let mut arriving = false;
@@ -514,6 +565,22 @@ impl Motion {
         &self.edges
     }
 
+    /// 画正收进折叠里的那些块（`sheet` 是收好以后的整篇，画在 `area` 里）。
+    pub(super) fn paint_folding(
+        &self,
+        sheet: &Sheet,
+        painter: &mut Painter,
+        cx: &mut PaintCx<'_>,
+        area: Rect,
+    ) {
+        for Folding { turned, .. } in &self.folding {
+            if let Some((gone, title_top)) = &turned.gone {
+                let place = (turned.title, turned.end);
+                sheet.paint_folding(painter, cx, area, (gone, *title_top), place, self);
+            }
+        }
+    }
+
     /// 画换下去的字（`origin` 是整篇的左上角在画布上的位置）。
     pub(super) fn paint_ghosts(
         &self,
@@ -581,8 +648,19 @@ impl Stage for Motion {
         arriving.map_or(1.0, |picture| f32::from(picture.painted) / 255.0)
     }
 
-    fn pointed(&self) -> Option<Spot> {
+    fn pointed(&self) -> Option<Pointed> {
         self.pointed
+    }
+
+    fn turn(&self, title: usize) -> Option<f32> {
+        let folding = (self.folding.iter()).find(|folding| folding.turned.title == title)?;
+        Some(self.turn_now(folding))
+    }
+
+    fn until(&self, piece: usize) -> Option<usize> {
+        let folding = self.folding.iter().map(|folding| &folding.turned);
+        let showing = folding.filter(|one| one.open && one.title < piece && piece < one.end);
+        showing.map(|one| one.end).min()
     }
 }
 

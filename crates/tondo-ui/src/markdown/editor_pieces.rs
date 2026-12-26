@@ -13,7 +13,7 @@ use super::editor_motion::{Fate, Left, Moved, MORPH_BUDGET};
 use super::pictures::Pictures;
 use super::segments::{find, Found, Segment};
 use super::sheet::{Form, Piece, Shaper, Sheet};
-use super::styles::{live_look, source_look, LiveMap, Reveal};
+use super::styles::{html_look, live_look, source_look, LiveMap, Reveal};
 
 /// 原文改了以后，原来第几个字节的字现在在哪：普通的改动照改的那一处挪（改掉的没了）；拖着挪了一段字的，那段字整段
 /// 搬过去、中间的让开（改原文时是一整截换掉，字却该飞过去，不是删了再淡入）。
@@ -77,6 +77,8 @@ enum Shows {
     Rendered(usize),
     Source(usize),
     Line(Range<usize>),
+    /// 一段 HTML 照原文排。
+    Html(Range<usize>),
 }
 
 impl Laid {
@@ -138,11 +140,13 @@ impl Laid {
                         _ => entry.stale = true,
                     }
                 }
-                Shows::Line(range) if range.end < replaced.start => {}
-                Shows::Line(range) if range.start > replaced.end => {
-                    *range = moved(range.start)..moved(range.end);
-                }
-                Shows::Line(_) => entry.stale = true,
+                Shows::Line(range) | Shows::Html(range) => match range {
+                    range if range.end < replaced.start => {}
+                    range if range.start > replaced.end => {
+                        *range = moved(range.start)..moved(range.end);
+                    }
+                    _ => entry.stale = true,
+                },
             }
         }
     }
@@ -185,7 +189,7 @@ impl<S: 'static> MarkdownEditor<S> {
         };
         let want = |index: usize| match &self.segments[index] {
             Segment::Block(block) => match &document.blocks()[*block] {
-                Block::Text { kind, content, .. } => {
+                Block::Text { kind, content, .. } if document.html(*block).is_none() => {
                     let lines = document.lines(*block);
                     let reveal = (lines.start <= reveal_at && reveal_at <= lines.end).then(|| {
                         let source = &state.edit.text()[lines.clone()];
@@ -197,13 +201,9 @@ impl<S: 'static> MarkdownEditor<S> {
                 _ => Shows::Rendered(*block),
             },
             Segment::Line(range) => Shows::Line(range.clone()),
+            Segment::Html { lines, .. } => Shows::Html(lines.clone()),
         };
-        let start = |shows: &Shows| match shows {
-            Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
-                document.lines(*block).start
-            }
-            Shows::Line(range) => range.start,
-        };
+        let start = |shows: &Shows| segment_range(shows, &state).start;
         // 正在拼的字只插在光标所在那一段里：它变了那一块也要重排。
         let caret = state.edit.cursor();
         let (composing, near_caret) = match find(document, &self.segments, caret) {
@@ -328,7 +328,13 @@ impl<S: 'static> MarkdownEditor<S> {
             Left { piece, top, fates }
         })
         .collect();
-        self.motion.start(&laid.sheet, Moved { was, arrived, left });
+        let moved = Moved {
+            was,
+            arrived,
+            left,
+            ..Moved::default()
+        };
+        self.motion.start(&laid.sheet, moved);
         true
     }
 }
@@ -368,7 +374,7 @@ fn segment_range(shows: &Shows, state: &DraftState) -> Range<usize> {
         Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
             state.document.lines(*block)
         }
-        Shows::Line(range) => range.clone(),
+        Shows::Line(range) | Shows::Html(range) => range.clone(),
     }
 }
 
@@ -395,7 +401,7 @@ fn blank(form: &Form, document: &Document, shows: &Shows) -> Piece {
         Shows::Live(block, _) | Shows::Rendered(block) | Shows::Source(block) => {
             Piece::guess(form, &document.blocks()[*block])
         }
-        Shows::Line(range) => Piece::guess_line(form, range.len()),
+        Shows::Line(range) | Shows::Html(range) => Piece::guess_line(form, range.len()),
     }
 }
 
@@ -420,7 +426,8 @@ fn lay(shaper: &mut Shaper<'_>, from: &Script<'_>, entry: &mut Entry) -> Piece {
             entry.map = Some(look.map);
             piece
         }
-        Shows::Rendered(block) => Piece::rendered(shaper, &document.blocks()[*block]),
+        // 折叠在编辑器里总是展开的：收着的字没法改。
+        Shows::Rendered(block) => Piece::rendered(shaper, &document.blocks()[*block]).turned(true),
         Shows::Source(index) => {
             let (block, range) = (&document.blocks()[*index], document.lines(*index));
             let look = source_look(Some(block), &source[range], composing);
@@ -428,6 +435,10 @@ fn lay(shaper: &mut Shaper<'_>, from: &Script<'_>, entry: &mut Entry) -> Piece {
         }
         Shows::Line(range) => {
             let look = source_look(None, &source[range.clone()], composing);
+            Piece::source(shaper, &look)
+        }
+        Shows::Html(range) => {
+            let look = html_look(&source[range.clone()], composing);
             Piece::source(shaper, &look)
         }
     }
@@ -457,7 +468,7 @@ fn fates(
             Some(&state.document.blocks()[*index]),
             state.document.lines(*index).start,
         ),
-        (Shows::Line(range), _, _) => (None, range.start),
+        (Shows::Line(range) | Shows::Html(range), _, _) => (None, range.start),
     };
     let shift = synced.filter(|_| entry.stale).map(|(shift, _)| shift);
     places

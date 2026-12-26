@@ -8,7 +8,7 @@ use tondo::{Image, Level, Painter, Paragraph, PointerButton, Rect, TextLine, Tex
 use super::document::{InlinePicture, Side, PICTURE};
 use super::editor_motion::Motion;
 use super::pictures::{Need, Pictures, Sight};
-use super::sheet::{Shaper, Sheet};
+use super::sheet::{Pointed, Shaper};
 use crate::theme::{Palette, TextSize, Tone};
 use crate::widget::{Change, Event, EventCx};
 use crate::widgets::icon::{draw_icon, Icon};
@@ -86,7 +86,11 @@ fn cut_out(spans: &mut Vec<SpanStyle>, at: usize, room: Level) {
         level: room,
         ..SpanStyle::default()
     };
-    let before = (start < at).then_some(SpanStyle { end: at, ..around });
+    let before = (start < at).then_some(SpanStyle {
+        end: at,
+        gap: false,
+        ..around
+    });
     let after = (end < around.end).then_some(around);
     spans.splice(
         index..index + 1,
@@ -110,26 +114,28 @@ pub(super) fn settle(insets: &mut [Inset], paragraph: &Paragraph) {
     }
 }
 
-/// 指针的事和图有没有关系：挪到了等着点的图上让它亮起来，挪开暗回去；点了就去网上拿这一篇的图。点着了返回真。
+/// 指针的事和能点的（`under` 说物理像素、相对整篇左上角的一处是什么）有没有关系：挪到了上面让它亮起来，挪开暗回去；
+/// 点了等着点的图就去网上拿这一篇的图。点着了图返回真。
 pub(super) fn point<S>(
     event: &Event,
     cx: &mut EventCx<'_, S>,
-    sheet: &Sheet,
     motion: &mut Motion,
     pictures: &Pictures,
+    under: impl Fn(f32, f32) -> Option<Pointed>,
 ) -> bool {
     let bounds = cx.bounds();
-    let waiting = |x: f64, y: f64| {
-        let (x, y) = (x as f32 - bounds.x as f32, y as f32 - bounds.y as f32);
-        sheet.picture_waiting_at(x, y)
-    };
+    let under = |x: f64, y: f64| under(x as f32 - bounds.x as f32, y as f32 - bounds.y as f32);
     let (pointed, pressed) = match event {
-        Event::PointerMoved { x, y } => (waiting(*x, *y), false),
+        Event::PointerMoved { x, y } => (under(*x, *y), false),
         Event::PointerPressed {
             x,
             y,
             button: PointerButton::Primary,
-        } => (None, waiting(*x, *y).is_some()),
+        } => {
+            let under = under(*x, *y);
+            let picture = matches!(under, Some(Pointed::Picture(_)));
+            (under.filter(|_| !picture), picture)
+        }
         Event::Hovered(false) => (None, false),
         _ => return false,
     };

@@ -3,6 +3,8 @@
 
 #[path = "markdown_editor_drag_tests.rs"]
 mod drag_tests;
+#[path = "markdown_editor_random_tests.rs"]
+mod random_tests;
 
 use tondo::accesskit::Role;
 use tondo::{Application, ImeInput, InputEvent, Key, KeyInput, Modifiers, Preedit, Transfer};

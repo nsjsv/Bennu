@@ -3,7 +3,9 @@
 //!
 //! 只滑横着的位置：头一行开头那道边、末一行结尾那道边换成正滑到的地方，中间的行照排好的画。
 
-use tondo::{Rect, Spring, SpringParams};
+use std::ops::Range;
+
+use tondo::{Paragraph, Rect, Spring, SpringParams};
 
 #[derive(Default)]
 pub(crate) struct SelectionEdges {
@@ -71,25 +73,21 @@ impl SelectionEdges {
     /// 两道边现在画在哪（八分之一像素一档）：和上一帧比，变了才重画。没选中是 `i32::MIN`。
     pub(crate) fn places(&self) -> [i32; 2] {
         match &self.ends {
-            Some(ends) => ends
-                .each_ref()
-                .map(|spring| (spring.value() * 8.0).round() as i32),
+            Some(ends) => ends.each_ref().map(eighths),
             None => [i32::MIN; 2],
         }
     }
 
-    /// 选中底色每一行的左、上、右、下（和 `spans` 同一套坐标）：头一行开头那道边、末一行结尾那道边换成正滑到的地方。
-    /// 哪道是开头、结尾按离目标近的认，从右往左排的字也对。
-    pub(crate) fn rows(&self, spans: &[Rect]) -> Vec<[f32; 4]> {
-        self.rows_in_sight(spans, [true, true])
+    /// `paragraph` 里选中 `range` 的底色每一行的左、上、右、下（见 [`Self::rows`]）。
+    pub(crate) fn rows_of(&self, paragraph: &Paragraph, range: Range<usize>) -> Vec<[f32; 4]> {
+        let tops = [range.start, range.end].map(|byte| paragraph.caret(byte).top);
+        self.rows(&paragraph.spans(range), tops)
     }
 
-    /// 同 [`Self::rows`]，`spans` 只是看得见的那几行：`ends` 说选中的开头、结尾在不在里面，不在的那头照排好的。
-    pub(crate) fn rows_in_sight(
-        &self,
-        spans: &[Rect],
-        [starts, stops]: [bool; 2],
-    ) -> Vec<[f32; 4]> {
+    /// 选中底色每一行的左、上、右、下（和 `spans` 同一套坐标）：开头、结尾各自那一行的那道边离排好的地方还差多远就画
+    /// 偏多远。`tops` 是两头那两行的上沿；那一行不在 `spans` 里（看不见，或者结尾正好在下一行最前面、那一行没有底色）的
+    /// 不动别的行。哪道是开头、结尾按离目标近的认，从右往左排的字也对。
+    pub(crate) fn rows(&self, spans: &[Rect], tops: [f32; 2]) -> Vec<[f32; 4]> {
         let mut rows: Vec<[f32; 4]> = spans
             .iter()
             .map(|span| {
@@ -101,13 +99,25 @@ impl SelectionEdges {
                 ]
             })
             .collect();
-        if let Some([start, end]) = &self.ends {
-            if let Some(first) = rows.first_mut().filter(|_| starts) {
-                slide(first, start.target() as f32, start.value() as f32);
-            }
-            if let Some(last) = rows.last_mut().filter(|_| stops) {
-                slide(last, end.target() as f32, end.value() as f32);
-            }
+        let Some(ends) = &self.ends else {
+            return rows;
+        };
+        let holds = |span: &Rect, top: f32| (span.y as f32 - top).abs() < span.height as f32 / 2.0;
+        let on = [
+            spans.iter().position(|span| holds(span, tops[0])),
+            spans.iter().rposition(|span| holds(span, tops[1])),
+        ];
+        for (index, spring) in on.into_iter().zip(ends) {
+            let Some(index) = index else {
+                continue;
+            };
+            let target = spring.target() as f32;
+            let away = |edge: i32| (edge as f32 - target).abs();
+            let side = match away(spans[index].x) <= away(spans[index].right()) {
+                true => 0,
+                false => 2,
+            };
+            rows[index][side] += eighths(spring) as f32 / 8.0 - target;
         }
         for row in &mut rows {
             if row[0] > row[2] {
@@ -118,11 +128,38 @@ impl SelectionEdges {
     }
 }
 
-/// 一行底色上离 `target` 近的那道边换成正滑到的地方 `at`。
-fn slide(row: &mut [f32; 4], target: f32, at: f32) {
-    let side = match (row[0] - target).abs() <= (row[2] - target).abs() {
-        true => 0,
-        false => 2,
-    };
-    row[side] = at;
+/// 画在八分之一像素的哪一档：看变没变、画都照它，差得不到一档的不会画得不一样。
+fn eighths(spring: &Spring) -> i32 {
+    (spring.value() * 8.0).round() as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use tondo::{FontWeight, TextSystem};
+
+    use super::SelectionEdges;
+
+    /// 从第一行中间选到第二行最前面：第二行没有底色，第一行的底色滑着、停下来都从选中的那个字开始，停下来和排好的一样。
+    #[test]
+    fn an_end_before_the_first_letter_of_a_row_leaves_the_row_above_alone() {
+        let mut text = TextSystem::new();
+        let paragraph = text.paragraph("letters\nmore", 16.0, FontWeight::Regular, None);
+        let range = 3..8;
+        let mut edges = SelectionEdges::default();
+        let ends = [range.start, range.end].map(|byte| paragraph.caret(byte).x.round());
+        edges.aim(Some(ends), 40.0);
+        let spans = paragraph.spans(range.clone());
+        let [row] = spans[..] else {
+            panic!("只有第一行有底色：{spans:?}");
+        };
+        while edges.step(0.016) {
+            let rows = edges.rows_of(&paragraph, range.clone());
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0][2], row.right() as f32, "右边不动");
+        }
+        assert_eq!(
+            edges.rows_of(&paragraph, range),
+            [[row.x, row.y, row.right(), row.bottom()].map(|edge| edge as f32)]
+        );
+    }
 }

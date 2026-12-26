@@ -207,9 +207,7 @@ impl MarkdownView {
         let Some((from, to)) = self.selected().filter(|_| self.has_focus) else {
             return Vec::new();
         };
-        let ends = [from, to].map(|spot| shown.contains(&spot.block));
-        let rows = sheet.rows(from, to, shown, &Still);
-        self.edges.rows_in_sight(&rows, ends)
+        sheet.selection_rows(from, to, shown, &Still, &self.edges)
     }
 
     /// 指针在 `(x, y)`（窗口坐标）时离它最近的位置。

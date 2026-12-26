@@ -2,6 +2,8 @@
 //! 跟着换；跨块选字、复制；太宽的表格折行。表格控件（`table`）每列一样宽、按列对齐，太宽时横着滚，竖着的滚轮照样
 //! 滚外面的页。
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tondo::accesskit::Role;
@@ -10,7 +12,7 @@ use tondo::{
 };
 
 use super::harness::Harness;
-use crate::markdown::Document;
+use crate::markdown::{Document, MarkdownView};
 use crate::{
     column, container, markdown, paragraph, scroll, space, table, Align, App, Element, Length,
     TextBlock, Tone, WindowId, MAIN_WINDOW,
@@ -351,4 +353,44 @@ fn a_markdown_selection_spreads_and_its_ends_slide() {
     });
     harness.settle();
     assert!(selection(&harness).ends_with("paragraph here"));
+}
+
+/// 键盘交给了文章：它比一屏高，已经占满了这一屏，不为了露出末尾滚到底。
+#[test]
+fn an_article_taller_than_the_page_is_not_scrolled_when_it_takes_the_keyboard() {
+    struct Previewed(Arc<Document>, Rc<Cell<bool>>);
+    impl App for Previewed {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            let article = Element::from(markdown(Arc::clone(&self.0)));
+            scroll(column![article.keyboard_target()].padding(4)).into()
+        }
+
+        fn take_keyboard(&mut self, _window: WindowId) -> bool {
+            self.1.take()
+        }
+    }
+    let document = Arc::new(Document::parse(&"\n\nwords".repeat(12)));
+    for scrolled in [0.0, 2.0] {
+        let wants = Rc::new(Cell::new(false));
+        let app = Previewed(Arc::clone(&document), Rc::clone(&wants));
+        let mut harness = Harness::new(app, 400, 200);
+        harness.settle();
+        harness.wheel(200.0, 100.0, scrolled);
+        harness.settle();
+        let article = |harness: &Harness<Previewed>| {
+            harness.runtime.bounds_of::<MarkdownView>(MAIN_WINDOW)[0]
+        };
+        let before = article(&harness);
+        assert!(before.height > 300 && before.bottom() > 210, "{before:?}");
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Function(5),
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        wants.set(true);
+        let mut requests = tondo::WindowRequests::default();
+        harness.runtime.window_requests(MAIN_WINDOW, &mut requests);
+        harness.frames(60);
+        assert_eq!(article(&harness), before, "滚了 {scrolled} 格");
+    }
 }

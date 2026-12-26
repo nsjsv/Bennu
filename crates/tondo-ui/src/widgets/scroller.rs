@@ -415,18 +415,14 @@ impl Scroller {
         self.offset.target()
     }
 
-    /// 让内容里 `top..bottom`（逻辑像素）露出来：滑过去。隔了两屏以上先跳到离它一屏的地方，再滑最后这一屏
-    /// （一路滑过去只会糊成一片，直接跳过去又看不出是往哪边走的）。
+    /// 让内容里 `top..bottom`（逻辑像素）露出来：滑过去；比一屏还高的占满这一屏就算露着。隔了两屏以上先跳到
+    /// 离它一屏的地方，再滑最后这一屏（一路滑过去只会糊成一片，直接跳过去又看不出是往哪边走的）。
     pub(crate) fn reveal(&mut self, top: f64, bottom: f64) {
         let current = self.offset.target();
-        let wanted = if top < current {
-            top
-        } else if bottom > current + self.viewport {
-            bottom - self.viewport
-        } else {
-            current
-        }
-        .clamp(0.0, self.max_offset);
+        let (at_top, at_bottom) = (top, bottom - self.viewport);
+        let wanted = current
+            .clamp(at_top.min(at_bottom), at_top.max(at_bottom))
+            .clamp(0.0, self.max_offset);
         if wanted == current {
             return;
         }

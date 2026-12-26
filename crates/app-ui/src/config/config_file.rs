@@ -16,8 +16,9 @@ pub(super) enum ConfigFileContent {
         text: String,
         document: toml::Table,
     },
+    /// 语法坏了，或者不是 UTF-8（用别的编码存过）：按原样备份。
     Unparseable {
-        text: String,
+        content: Vec<u8>,
     },
 }
 
@@ -26,16 +27,26 @@ pub(super) fn config_file_path() -> PathBuf {
 }
 
 pub(super) fn read_config_file(path: &Path) -> io::Result<ConfigFileContent> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
+    let content = match fs::read(path) {
+        Ok(content) => content,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(ConfigFileContent::Missing)
         }
         Err(error) => return Err(error),
     };
+    let text = match String::from_utf8(content) {
+        Ok(text) => text,
+        Err(error) => {
+            return Ok(ConfigFileContent::Unparseable {
+                content: error.into_bytes(),
+            })
+        }
+    };
     Ok(match text.parse::<toml::Table>() {
         Ok(document) => ConfigFileContent::Parsed { text, document },
-        Err(_) => ConfigFileContent::Unparseable { text },
+        Err(_) => ConfigFileContent::Unparseable {
+            content: text.into_bytes(),
+        },
     })
 }
 
@@ -52,7 +63,7 @@ pub(super) fn write_config_file(path: &Path, document: &toml::Table) -> io::Resu
 
 /// 原文另存为同目录的 `config.toml.<Unix 毫秒>.bak`（`create_new`，不覆盖已有备份），
 /// 写完落盘。
-pub(super) fn back_up_config_file(path: &Path, text: &str) -> io::Result<PathBuf> {
+pub(super) fn back_up_config_file(path: &Path, content: &[u8]) -> io::Result<PathBuf> {
     let since_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
@@ -63,7 +74,7 @@ pub(super) fn back_up_config_file(path: &Path, text: &str) -> io::Result<PathBuf
         .write(true)
         .create_new(true)
         .open(&backup)?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(content)?;
     file.sync_all()?;
     Ok(backup)
 }

@@ -375,15 +375,28 @@ fn an_unparseable_config_file_is_backed_up_and_reset() {
     let directory = tempfile::tempdir().unwrap();
     let original = "rendering_backend = \"gpu\"\n[[broken";
     let path = config_file_with(directory.path(), original);
+    assert_reset_with_a_backup(&path, original.as_bytes());
+}
 
-    let loaded = app_config::load_and_repair_app_config_at(&path);
+/// 用别的编码存过（中文注释存成 GBK）：和语法坏了一样，备份原样的字节再重来。
+#[test]
+fn a_config_file_that_is_not_utf8_is_backed_up_and_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = config_file_with(directory.path(), "");
+    let original = b"# \xc9\xe8\xd6\xc3\nrendering_backend = \"gpu\"\n";
+    fs::write(&path, original).unwrap();
+    assert_reset_with_a_backup(&path, original);
+}
+
+fn assert_reset_with_a_backup(path: &Path, original: &[u8]) {
+    let loaded = app_config::load_and_repair_app_config_at(path);
 
     let (reset, backup) = app_config_restored(loaded.recovery);
     assert_eq!(reset, ResetSettings::All);
-    assert_eq!(config_backups(directory.path()), [backup.clone()]);
-    assert_eq!(fs::read_to_string(backup).unwrap(), original);
+    assert_eq!(config_backups(path.parent().unwrap()), [backup.clone()]);
+    assert_eq!(fs::read(backup).unwrap(), original);
     assert_eq!(loaded.config, default_app_config());
-    let reloaded = app_config::load_and_repair_app_config_at(&path);
+    let reloaded = app_config::load_and_repair_app_config_at(path);
     assert_eq!(reloaded.recovery, None);
 }
 

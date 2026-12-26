@@ -12,6 +12,7 @@ use tondo_ui::{
 
 use super::MainShell;
 use crate::app::shelf::{Shelf, ShelfMessage};
+use crate::app::FileBrowser;
 use crate::model::{FileDropTarget, Message};
 use crate::search_result_text::location_text;
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
@@ -72,7 +73,7 @@ pub(super) fn shelf(shell: &MainShell) -> Element<MainShell> {
         .on_press(|shell: &mut MainShell| shell.dispatch(Message::Shelf(ShelfMessage::Pressed)));
     let face = match items.is_empty() {
         true => face,
-        false => face.drag(|shell: &mut MainShell| shell.browser.drag_shelf()),
+        false => face.drag(|shell: &mut MainShell| shell.drag_out(FileBrowser::drag_shelf)),
     };
     let shelf = popover(
         tooltip(face, tr!("Shelf")),
@@ -295,7 +296,9 @@ fn shelved_row(shell: &MainShell, shelved: &DirectoryEntry) -> Element<MainShell
     .padding(Edges::symmetric(4.0, 0.0))
     .width(fill());
     let dragged = shelved.clone();
-    let line = item(line).drag(move |shell: &mut MainShell| shell.browser.drag_off_shelf(&dragged));
+    let line = item(line).drag(move |shell: &mut MainShell| {
+        shell.drag_out(|browser| browser.drag_off_shelf(&dragged))
+    });
     Element::from(line).key(shelved.path())
 }
 

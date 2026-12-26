@@ -5,7 +5,7 @@
 //! - 放剪贴板用最近一次输入（按键、按下指针）的序号：合成器只认刚和用户打过交道的程序。
 //! - 剪贴板是自己放的（还没被别人顶掉）就直接给自己放的内容，不经合成器绕一圈：复制完马上粘贴时，
 //!   合成器可能还没把新的发过来。
-//! - 读、写管道都不卡事件循环（拖到自己窗口里时两头都是自己）：读是可读时读一段，写在自己的线程里。
+//! - 读、写管道都不卡事件循环（拖着字放在自己窗口里时两头都是自己）：读是可读时读一段，写在自己的线程里。
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -39,7 +39,7 @@ use super::primary::Primary;
 use super::window::Client;
 use crate::drop_reading::{unread, DropReading, DropStep};
 use crate::transfer::{
-    decode, encode, first_offered, mimes, offered, pick, requested, MAX_RECEIVED_BYTES,
+    decode, encode, first_offered, mimes, offered, own_files, pick, requested, MAX_RECEIVED_BYTES,
 };
 
 /// 读管道一次最多读这么多（有多少读多少，不会等）：图片有好几兆，一次读一页要醒上千次。
@@ -103,6 +103,12 @@ impl Transfers {
             Some(_) => DragOrigin::ThisApp,
             None => DragOrigin::OtherApp,
         }
+    }
+
+    /// 放下的是自己拖着的文件、放的地方收文件时，就是它们。
+    fn own_files(&self, wanted: TransferKinds) -> Option<Transfer> {
+        let (_, dragged, _) = self.dragging_out.as_ref()?;
+        own_files(dragged, wanted)
     }
 
     pub(crate) fn bind(globals: &GlobalList, queue: &QueueHandle<Client>) -> Self {
@@ -442,11 +448,8 @@ impl DataDeviceHandler for Client {
             offer.destroy();
             return;
         };
-        let reading = self
-            .transfers
-            .drop_wanted
-            .and_then(|wanted| offer.with_mime_types(|given| DropReading::start(given, wanted)));
-        let (Some((reading, mime)), Some(index)) = (reading, self.index_of(window)) else {
+        let wanted = self.transfers.drop_wanted;
+        let (Some(wanted), Some(index)) = (wanted, self.index_of(window)) else {
             offer.destroy();
             return;
         };
@@ -458,32 +461,37 @@ impl DataDeviceHandler for Client {
             at: (offer.x * factor - margin, offer.y * factor - margin),
             origin: self.transfers.origin(),
             offer,
-            reading,
         };
-        self.read_dropped(dropped, mime);
+        if let Some(files) = self.transfers.own_files(wanted) {
+            return self.dropped(dropped, Ok(files));
+        }
+        let given = |given: &[String]| DropReading::start(given, wanted);
+        match dropped.offer.with_mime_types(given) {
+            Some((reading, mime)) => self.read_dropped(dropped, reading, mime),
+            None => dropped.offer.destroy(),
+        }
     }
 }
 
-/// 放下了、正在读的一次拖放。
+/// 放下了的一次拖放。
 struct Dropped {
     window: WindowId,
     at: (f64, f64),
     origin: DragOrigin,
     offer: DragOffer,
-    reading: DropReading,
 }
 
 impl Client {
     /// 读放下的东西的 `mime` 这一种，读完照读法接着读下一种或者交给应用。
-    fn read_dropped(&mut self, mut dropped: Dropped, mime: String) {
+    fn read_dropped(&mut self, dropped: Dropped, mut reading: DropReading, mime: String) {
         match dropped.offer.receive(mime.clone()) {
             Ok(pipe) => self.read_pipe(pipe, move |client, read| {
                 let step = match read {
-                    Ok(bytes) => dropped.reading.accept(&mime, bytes),
+                    Ok(bytes) => reading.accept(&mime, bytes),
                     Err(error) => DropStep::Finished(Err(unread(error))),
                 };
                 match step {
-                    DropStep::Read(next) => client.read_dropped(dropped, next),
+                    DropStep::Read(next) => client.read_dropped(dropped, reading, next),
                     DropStep::Finished(transfer) => client.dropped(dropped, transfer),
                 }
             }),
@@ -501,7 +509,6 @@ impl Client {
             at: (x, y),
             origin,
             offer,
-            ..
         } = dropped;
         if transfer.is_ok() {
             offer.finish();

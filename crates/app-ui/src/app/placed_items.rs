@@ -8,7 +8,7 @@ use std::rc::Rc;
 use file_operations::{IncomingMember, TransferEntrySnapshotState};
 
 use super::FileBrowser;
-use crate::model::{BrowserPaneId, DirectoryEntrySnapshot, ListSelection};
+use crate::model::{BrowserPaneId, DirectoryEntrySnapshot, ListSelection, OperationTargets};
 use crate::transfer_placeholder_view::transfer_sort_in;
 use crate::transfer_placeholders::{ring_fraction, PlaceholderPlacement, WaitingRun};
 
@@ -116,16 +116,29 @@ impl PlacedItems {
     }
 
     /// 选中的项（几段，不含占位）换成条目的几段。
-    fn entries_of(&self, items: Vec<Range<usize>>) -> Vec<Range<usize>> {
-        (items.into_iter())
+    fn entries_of(&self, items: &[Range<usize>]) -> Vec<Range<usize>> {
+        (items.iter())
             .map(|range| self.entry(range.start)..self.entry(range.end - 1) + 1)
             .collect()
+    }
+
+    /// 选中的项（几段，不含占位）是 `entries` 里的哪几个。
+    pub(crate) fn targets(
+        &self,
+        entries: &DirectoryEntrySnapshot,
+        items: &[Range<usize>],
+    ) -> OperationTargets {
+        let mut targets = OperationTargets::default();
+        for range in self.entries_of(items) {
+            targets.push(entries, range);
+        }
+        targets
     }
 
     /// 一栏交回的选中（项的几段）换成条目的。
     pub(super) fn choice_in_entries(&self, chosen: ListSelection) -> ListSelection {
         ListSelection {
-            ranges: self.entries_of(chosen.ranges),
+            ranges: self.entries_of(&chosen.ranges),
             anchor: chosen.anchor.map(|item| self.entry(item)),
             cursor: chosen.cursor.map(|item| self.entry(item)),
         }
@@ -273,7 +286,7 @@ mod tests {
         assert_eq!([1, 2, 5, 6], [0, 1, 2, 3].map(|entry| items.item(entry)));
         let chosen = items.items_of(vec![0..4]);
         assert_eq!(chosen, [1..3, 5..7]);
-        assert_eq!(items.entries_of(chosen), [0..2, 2..4]);
+        assert_eq!(items.entries_of(&chosen), [0..2, 2..4]);
         assert_eq!(items.items_of(vec![2..3]), [5..6]);
         assert_eq!(items.placeholder_item(Path::new("/t/2b")), Some(4));
         assert_eq!(items.placeholder_item(Path::new("/t/9")), Some(7));

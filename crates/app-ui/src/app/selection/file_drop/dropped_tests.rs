@@ -3,12 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
+use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use tondo::{DragOrigin, Transfer};
 
 use super::*;
 use crate::config;
-use crate::model::{FileDropTarget, Message};
+use crate::app::selection::listed_file;
 use crate::app::task_driving_tests::drive;
+use crate::model::{
+    BrowserPaneId, DirectoryEntrySnapshot, FileDropTarget, Message, OperationTargets,
+};
 
 #[test]
 fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
@@ -16,9 +20,9 @@ fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
 
     drop(browser.update(Message::Dropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
-        Ok(Transfer::Files(vec![
-            "file:///home/me/a%20b.txt".to_owned(),
-        ])),
+        Ok(Transfer::Files(
+            vec!["file:///home/me/a%20b.txt".to_owned()].into(),
+        )),
         DragOrigin::OtherApp,
     )));
 
@@ -33,9 +37,9 @@ fn a_drop_that_is_not_local_files_moves_nothing() {
 
     drop(browser.update(Message::Dropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
-        Ok(Transfer::Files(vec![
-            "https://example.com/a.txt".to_owned(),
-        ])),
+        Ok(Transfer::Files(
+            vec!["https://example.com/a.txt".to_owned()].into(),
+        )),
         DragOrigin::OtherApp,
     )));
 
@@ -53,7 +57,7 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     std::fs::create_dir(&inbox).expect("建目标文件夹");
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let dropped = |browser: &mut FileBrowser, file: PathBuf, into: &Path| {
-        let dragged = browser.drag_from_pane(crate::model::BrowserPaneId::PRIMARY, vec![file]);
+        let dragged = browser.drag_from_pane(BrowserPaneId::PRIMARY, listed_file(&file));
         let target = FileDropTarget::Directory(into.to_path_buf());
         browser.update(Message::Dropped(target, Ok(dragged), DragOrigin::ThisApp))
     };
@@ -71,29 +75,36 @@ async fn files_dragged_inside_the_window_move_without_asking_and_copy_with_ctrl(
     assert!(root.join("a.txt").exists() && inbox.join("a.txt").exists());
 }
 
+fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
+    DirectoryEntry::new(path.into(), kind, EntryMetadata::default(), false)
+}
+
+fn two_folders_and_a_file() -> DirectoryEntrySnapshot {
+    let entries: DirectoryEntrySnapshot = vec![
+        entry("/w/a", FileKind::Directory),
+        entry("/w/b", FileKind::Directory),
+        entry("/w/f.txt", FileKind::File),
+    ]
+    .into();
+    entries.in_directory(Path::new("/w"))
+}
+
+fn chosen(entries: &DirectoryEntrySnapshot, indices: &[usize]) -> OperationTargets {
+    let mut targets = OperationTargets::default();
+    for index in indices {
+        targets.push(entries, *index..index + 1);
+    }
+    targets
+}
+
 /// 自己拖着的（a 文件夹和 f.txt）放不进 a 自己、a 里面、它们原来就在的 /w；别的文件夹放得进。拖着的时候选中了别的
 /// 也一样。
 #[test]
 fn an_own_drag_never_lands_in_itself_inside_itself_or_where_it_already_is() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let entry = |name: &str, kind| {
-        file_core::DirectoryEntry::new(
-            PathBuf::from("/w").join(name),
-            kind,
-            file_core::EntryMetadata::default(),
-            false,
-        )
-    };
-    let entries: crate::model::DirectoryEntrySnapshot = vec![
-        entry("a", file_core::FileKind::Directory),
-        entry("b", file_core::FileKind::Directory),
-        entry("f.txt", file_core::FileKind::File),
-    ]
-    .into();
-    let entries = entries.in_directory(Path::new("/w"));
+    let entries = two_folders_and_a_file();
     browser.tab_mut().entries = entries.clone();
-    let dragged = ["/w/a", "/w/f.txt"].map(PathBuf::from).to_vec();
-    browser.drag_from_pane(crate::model::BrowserPaneId::PRIMARY, dragged);
+    browser.drag_from_pane(BrowserPaneId::PRIMARY, chosen(&entries, &[0, 2]));
     let selected = &mut browser.tab_mut().selected_paths;
     selected.select_indices(&entries, [1]);
 
@@ -102,6 +113,29 @@ fn an_own_drag_never_lands_in_itself_inside_itself_or_where_it_already_is() {
     assert!(!fits("/w/a"), "它自己");
     assert!(!fits("/w/a/inner"), "它里面");
     assert!(!fits("/w"), "原来就在的");
+}
+
+/// 搜索结果里混着几个文件夹的：有一个不在那里就放得进；都在那里、或者跟着自己的文件夹在那里的放不进。
+#[test]
+fn search_results_fit_wherever_one_of_them_is_not_yet() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let found: DirectoryEntrySnapshot = vec![
+        entry("/w/f.txt", FileKind::File),
+        entry("/w/a", FileKind::Directory),
+        entry("/w/a/deep/g.txt", FileKind::File),
+        entry("/v/h.txt", FileKind::File),
+    ]
+    .into();
+    let mut fits = |indices: &[usize], folder: &str| {
+        browser.drag_from_pane(BrowserPaneId::PRIMARY, chosen(&found, indices));
+        browser.own_drag_fits_into(Path::new(folder))
+    };
+
+    assert!(!fits(&[0, 1], "/w"));
+    assert!(!fits(&[0, 1, 2], "/w"), "g.txt 跟着 a 走");
+    assert!(fits(&[0, 2], "/w"));
+    assert!(fits(&[0, 1, 2, 3], "/w"));
+    assert!(!fits(&[0, 1, 2, 3], "/w/a/deep"), "a 里面");
 }
 
 /// 拖着在文件夹上停住：列表里走进去，分栏里在右边开出它那一栏（接着往里拖）。
@@ -160,10 +194,7 @@ async fn a_drop_into_the_folder_opened_by_resting_leaves_nothing_outside_it_sele
         .tab_mut()
         .choose_view_mode(crate::model::BrowserViewMode::List);
     browser.select_path(root.join("a.txt"));
-    let dragged = browser.drag_from_pane(
-        crate::model::BrowserPaneId::PRIMARY,
-        vec![root.join("a.txt")],
-    );
+    let dragged = browser.drag_from_pane(BrowserPaneId::PRIMARY, browser.operation_targets());
 
     let rested = browser.update(Message::DragRestedOnFolder(
         crate::model::BrowserPaneId::PRIMARY,
@@ -191,29 +222,13 @@ async fn a_drop_into_the_folder_opened_by_resting_leaves_nothing_outside_it_sele
 #[test]
 fn an_own_drag_of_one_new_folder_becomes_a_favorite_where_it_is_dropped() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let entry = |name: &str, kind| {
-        file_core::DirectoryEntry::new(
-            PathBuf::from("/w").join(name),
-            kind,
-            file_core::EntryMetadata::default(),
-            false,
-        )
-    };
-    let entries: crate::model::DirectoryEntrySnapshot = vec![
-        entry("a", file_core::FileKind::Directory),
-        entry("b", file_core::FileKind::Directory),
-        entry("f.txt", file_core::FileKind::File),
-    ]
-    .into();
-    let entries = entries.in_directory(Path::new("/w"));
+    let entries = two_folders_and_a_file();
     browser.tab_mut().entries = entries.clone();
-    let drag = |browser: &mut FileBrowser, chosen: &[usize]| {
-        let paths = chosen.iter().map(|index| entries[*index].path());
-        let paths = paths.map(Path::to_path_buf).collect();
-        browser.drag_from_pane(crate::model::BrowserPaneId::PRIMARY, paths)
+    let drag = |browser: &mut FileBrowser, indices: &[usize]| {
+        browser.drag_from_pane(BrowserPaneId::PRIMARY, chosen(&entries, indices))
     };
-    let makes_favorite = |browser: &mut FileBrowser, chosen: &[usize]| {
-        drag(browser, chosen);
+    let makes_favorite = |browser: &mut FileBrowser, indices: &[usize]| {
+        drag(browser, indices);
         browser.own_drag_makes_favorite()
     };
     assert!(!makes_favorite(&mut browser, &[2]), "文件");

@@ -26,8 +26,7 @@ fn dragging_from_bennu_onto_local_send_stages_the_sources() {
             sources: vec![source.clone()],
             bookmark_source: None,
         }),
-        Some(FileDropTarget::LocalSend),
-        vec![source.clone()],
+        FileDropTarget::LocalSend,
     ));
 
     assert_eq!(staged(&browser), vec![source]);
@@ -41,9 +40,8 @@ fn dropping_files_from_other_apps_onto_local_send_stages_them() {
     let outside = PathBuf::from("/outside/photo.jpg");
 
     drop(browser.dispatch_file_drop(
-        FileDropOrigin::External,
-        Some(FileDropTarget::LocalSend),
-        vec![outside.clone()],
+        FileDropOrigin::External(vec![outside.clone()]),
+        FileDropTarget::LocalSend,
     ));
 
     assert_eq!(staged(&browser), vec![outside]);

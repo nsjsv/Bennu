@@ -37,12 +37,8 @@ impl App for Folder {
         .on_activate(|app: &mut Folder, index| app.opened.push(index))
         .on_blank_double_click(|app: &mut Folder| app.blank_double_clicks += 1)
         .drag(|_: &mut Folder, selection: &Selection| {
-            Transfer::Files(
-                selection
-                    .iter()
-                    .map(|index| format!("file:///{index}"))
-                    .collect(),
-            )
+            let addresses = selection.iter().map(|index| format!("file:///{index}"));
+            Transfer::Files(addresses.collect::<Vec<_>>().into())
         })
         .into()
     }
@@ -246,7 +242,7 @@ fn dragging_a_selected_row_takes_every_selected_file_and_shows_the_pressed_row()
     let drag = requests.drag.expect("挪开就拖");
     assert_eq!(
         drag.transfer,
-        Transfer::Files(vec!["file:///2".into(), "file:///4".into()])
+        Transfer::Files(vec!["file:///2".into(), "file:///4".into()].into())
     );
     let image = drag.image.expect("有跟着指针的图");
     // 卡片（四周留 34 像素给影子，最宽 320）右上角标着个数：那一块是强调色。

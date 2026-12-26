@@ -14,7 +14,7 @@ pub(crate) struct InternalFileDragSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileDropOrigin {
     Internal(InternalFileDragSnapshot),
-    External,
+    External(Vec<PathBuf>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -68,7 +68,7 @@ impl DropReading {
             let addresses = addresses(&bytes);
             let files = addresses.iter().filter(|line| is_file(line)).count();
             if self.wanted.files && files > 0 && files == addresses.len() {
-                return DropStep::Finished(Ok(Transfer::Files(addresses)));
+                return DropStep::Finished(Ok(Transfer::Files(addresses.into())));
             }
             // 文件和网址混着的不收，免得一半当文件拷、一半丢掉。
             if self.wanted.links && files == 0 && !addresses.is_empty() {
@@ -203,7 +203,7 @@ mod tests {
             (PNG_MIME, PNG),
             (FILES_MIME, b"file:///home/me/shot.png\r\n".as_slice()),
         ];
-        let files = Transfer::Files(vec!["file:///home/me/shot.png".into()]);
+        let files = Transfer::Files(vec!["file:///home/me/shot.png".into()].into());
         assert_eq!(read(TransferKinds::ANYTHING, &shot), Ok(files.clone()));
         assert_eq!(read(TransferKinds::FILES, &shot), Ok(files));
     }

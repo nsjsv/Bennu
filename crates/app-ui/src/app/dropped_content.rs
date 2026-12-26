@@ -33,12 +33,17 @@ impl FileBrowser {
         origin: DragOrigin,
     ) -> Task<Message> {
         let content = match dropped {
-            Ok(Transfer::Files(uris)) => return self.accept_files_dropped(target, uris, origin),
+            Ok(Transfer::Files(addresses)) => {
+                return match origin {
+                    DragOrigin::ThisApp => self.accept_own_drag(target),
+                    DragOrigin::OtherApp => self.accept_files_from_elsewhere(target, &addresses),
+                }
+            }
             Ok(Transfer::Text(text)) => {
                 let line = text.trim();
                 // 有的程序拖文件、拖网址只给文字。
                 if line.starts_with("file:") {
-                    return self.accept_files_dropped(target, vec![line.to_owned()], origin);
+                    return self.accept_files_from_elsewhere(target, &[line.to_owned()]);
                 }
                 match web_link(line) {
                     Some(link) => Content::Links(vec![link]),

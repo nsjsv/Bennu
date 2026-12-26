@@ -629,7 +629,7 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
                         unreachable!("只收文件");
                     };
                     app.dropped
-                        .extend(uris.into_iter().map(|uri| (uri, origin)));
+                        .extend(uris.iter().map(|uri| (uri.clone(), origin)));
                 },
             )
             .into()
@@ -658,7 +658,7 @@ fn files_dropped_on_a_drop_area_reach_the_app() {
     harness.send(InputEvent::Dropped {
         x: 50.0,
         y: 50.0,
-        transfer: Ok(tondo::Transfer::Files(vec!["file:///a".into()])),
+        transfer: Ok(tondo::Transfer::Files(vec!["file:///a".into()].into())),
         origin: tondo::DragOrigin::ThisApp,
     });
     harness.settle();

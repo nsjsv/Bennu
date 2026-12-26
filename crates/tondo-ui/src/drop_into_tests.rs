@@ -68,7 +68,7 @@ fn dropped(harness: &mut Harness<Folder>, row: usize, origin: DragOrigin) {
     harness.send(InputEvent::Dropped {
         x: 40.0,
         y: middle(row),
-        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()].into())),
         origin,
     });
     harness.settle();
@@ -172,7 +172,7 @@ fn a_sidebar_place_takes_only_the_kinds_the_app_says_fit() {
     harness.send(InputEvent::Dropped {
         x: 60.0,
         y: 24.0,
-        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()].into())),
         origin: DragOrigin::OtherApp,
     });
     harness.settle();
@@ -263,7 +263,7 @@ fn files_held_at_the_bottom_edge_scroll_the_list_to_folders_below() {
         harness.send(InputEvent::Dropped {
             x: 40.0,
             y: bottom,
-            transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
+            transfer: Ok(Transfer::Files(vec!["file:///a".into()].into())),
             origin: DragOrigin::OtherApp,
         });
         harness.settle();
@@ -333,7 +333,7 @@ fn dropped_at<A: App>(harness: &mut Harness<A>, y: f64, origin: DragOrigin) {
     harness.send(InputEvent::Dropped {
         x: 60.0,
         y,
-        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()].into())),
         origin,
     });
     harness.settle();

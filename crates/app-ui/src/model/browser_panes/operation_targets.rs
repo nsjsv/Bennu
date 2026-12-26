@@ -16,6 +16,13 @@ pub(crate) struct OperationTargets {
 }
 
 impl OperationTargets {
+    /// `listing` 里的全部。
+    pub(crate) fn all_of(listing: &DirectoryEntrySnapshot) -> Self {
+        let mut targets = Self::default();
+        targets.push(listing, 0..listing.len());
+        targets
+    }
+
     /// 接在最后面：`listing` 里的这一段。
     pub(crate) fn push(&mut self, listing: &DirectoryEntrySnapshot, indices: Range<usize>) {
         if indices.is_empty() {
@@ -48,6 +55,53 @@ impl OperationTargets {
         self.runs.iter().flat_map(|(listing, run)| {
             &self.listings[*listing as usize][run.start as usize..run.end as usize]
         })
+    }
+
+    /// `path` 是不是其中一个。
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.listings.iter().zip(0..).any(|(listing, index)| {
+            let may_list = listing
+                .directory()
+                .is_none_or(|directory| path.parent() == Some(directory));
+            let position = may_list.then(|| listing.position(path)).flatten();
+            position.is_some_and(|position| {
+                let mut runs = self.runs_in(index);
+                runs.any(|run| run.contains(&(position as u32)))
+            })
+        })
+    }
+
+    /// 第 `listing` 份快照里的那几段。
+    fn runs_in(&self, listing: u32) -> impl Iterator<Item = &Range<u32>> + '_ {
+        let runs = self.runs.iter().filter(move |(of, _)| *of == listing);
+        runs.map(|(_, run)| run)
+    }
+
+    /// 都已经在 `directory` 里了：不是直接在那里，就是装着它的文件夹也在这里面。目录的列表一份一份地看；混着好几个
+    /// 文件夹的（搜索结果）逐个看，看到不在的那一个为止。
+    pub(crate) fn already_in(&self, directory: &Path) -> bool {
+        let stays = |folder: &Path| {
+            folder == directory || folder.ancestors().any(|around| self.contains(around))
+        };
+        self.listings
+            .iter()
+            .zip(0..)
+            .all(|(listing, index)| match listing.directory() {
+                Some(listed) => stays(listed),
+                None => self.runs_in(index).all(|run| {
+                    let chosen = &listing[run.start as usize..run.end as usize];
+                    chosen
+                        .iter()
+                        .all(|entry| entry.path().parent().is_some_and(stays))
+                }),
+            })
+    }
+
+    /// 都列在哪几个目录里；混着好几个文件夹的列表没有一个目录，不算。
+    pub(crate) fn listed_directories(&self) -> impl Iterator<Item = &Path> + '_ {
+        self.listings
+            .iter()
+            .filter_map(DirectoryEntrySnapshot::directory)
     }
 
     pub(crate) fn paths(&self) -> Vec<PathBuf> {

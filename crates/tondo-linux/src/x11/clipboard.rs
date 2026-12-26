@@ -20,7 +20,7 @@ use x11rb::xcb_ffi::XCBConnection;
 
 use super::client::Client;
 use super::dnd::Dropped;
-use crate::drop_reading::unread;
+use crate::drop_reading::{unread, DropReading};
 use crate::transfer::{decode, encode, first_offered, mimes, pick, requested, MAX_RECEIVED_BYTES};
 
 /// 比这大的分批发：一个请求放得下，又不至于让对方等太久。
@@ -52,7 +52,7 @@ pub(crate) enum Purpose {
         window: WindowId,
     },
     /// 拖进来放下的：一种一种读。
-    Drop(Dropped),
+    Drop(Dropped, DropReading),
 }
 
 /// 知道有哪些格式以后要哪一种。
@@ -260,7 +260,7 @@ impl Client {
             .extract_if(.., |read| read.selection == selection)
             .filter_map(|read| match read.purpose {
                 Purpose::Format { window } => Some(window),
-                Purpose::Paste { .. } | Purpose::Drop(_) => None,
+                Purpose::Paste { .. } | Purpose::Drop(..) => None,
             });
         for window in replaced {
             self.loop_handle.insert_idle(move |client| {
@@ -392,7 +392,7 @@ impl Client {
                 Ok(None) => {}
                 Err(error) => eprintln!("读不了要粘贴的内容：{error}"),
             },
-            Purpose::Drop(dropped) => {
+            Purpose::Drop(dropped, reading) => {
                 let (Stage::Data(mime) | Stage::Chunks(mime, _)) = stage else {
                     unreachable!("拖进来的有哪些格式进来时就知道了，不再问");
                 };
@@ -400,7 +400,7 @@ impl Client {
                 let read = read
                     .map(|found| found.map_or_else(Vec::new, |(_, bytes)| bytes))
                     .map_err(unread);
-                self.dropped_format_read(dropped, &mime, read);
+                self.dropped_format_read(dropped, reading, &mime, read);
             }
         }
     }

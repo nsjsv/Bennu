@@ -16,9 +16,8 @@ async fn files_dropped_on_a_toolbar_button_are_what_it_acts_on_wherever_they_com
     std::fs::write(&report, b"data").unwrap();
     std::fs::write(&bundle, b"zip").unwrap();
     let dragged = vec![report.clone(), bundle.join("inside.txt")];
-    let edit_tags = Some(FileDropTarget::ToolbarButton(ShortcutTarget::Builtin(
-        ShortcutAction::EditTags,
-    )));
+    let edit_tags =
+        FileDropTarget::ToolbarButton(ShortcutTarget::Builtin(ShortcutAction::EditTags));
 
     for origin in [
         FileDropOrigin::Internal(InternalFileDragSnapshot {
@@ -26,10 +25,10 @@ async fn files_dropped_on_a_toolbar_button_are_what_it_acts_on_wherever_they_com
             sources: dragged.clone(),
             bookmark_source: None,
         }),
-        FileDropOrigin::External,
+        FileDropOrigin::External(dragged),
     ] {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
-        let landing = browser.dispatch_file_drop(origin, edit_tags.clone(), dragged.clone());
+        let landing = browser.dispatch_file_drop(origin, edit_tags.clone());
         drive(&mut browser, landing).await;
 
         // 压缩包里的成员不是真文件，没进来。

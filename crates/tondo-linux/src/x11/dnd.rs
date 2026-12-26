@@ -19,7 +19,7 @@ use super::client::Client;
 use super::clipboard::{Purpose, Stage};
 use super::present::Image;
 use crate::drop_reading::{DropReading, DropStep};
-use crate::transfer::{mimes, offered};
+use crate::transfer::{mimes, offered, own_files};
 
 const XDND_VERSION: u32 = 5;
 
@@ -37,13 +37,12 @@ struct Incoming {
     wanted: Option<TransferKinds>,
 }
 
-/// 放下了、正在读的一次拖放。
+/// 放下了的一次拖放。
 pub(crate) struct Dropped {
     window: WindowId,
     at: (f64, f64),
     source: XWindow,
     origin: DragOrigin,
-    reading: DropReading,
 }
 
 /// 拖出去的：东西、现在停在谁上面（它认的 XDND 版本）、对方说能不能放、跟着指针的图。
@@ -123,61 +122,71 @@ impl Client {
         } else if type_ == atoms.XdndDrop {
             self.last_time = data[2];
             let incoming = self.dnd.incoming.take();
-            let reading = incoming.and_then(|incoming| {
-                let (reading, mime) = DropReading::start(&incoming.given, incoming.wanted?)?;
-                Some((incoming.at, reading, mime))
+            let landed = incoming.and_then(|incoming| {
+                let dropped = Dropped {
+                    window,
+                    at: incoming.at,
+                    source,
+                    origin: self.dnd.origin(),
+                };
+                Some((dropped, incoming.given, incoming.wanted?))
             });
-            match reading {
-                Some((at, reading, mime)) => {
-                    let dropped = Dropped {
-                        window,
-                        at,
-                        source,
-                        origin: self.dnd.origin(),
-                        reading,
-                    };
-                    self.read_dropped(dropped, mime);
-                }
-                None => {
-                    self.dispatch_input(window, InputEvent::DragLeft);
-                    self.drop_finished(window, source, false);
-                }
+            let Some((dropped, given, wanted)) = landed else {
+                return self.not_taken(window, source);
+            };
+            let dragged = self.dnd.outgoing.as_ref();
+            if let Some(files) = dragged.and_then(|drag| own_files(&drag.transfer, wanted)) {
+                return self.dropped(dropped, Ok(files));
+            }
+            match DropReading::start(&given, wanted) {
+                Some((reading, mime)) => self.read_dropped(dropped, reading, mime),
+                None => self.not_taken(window, source),
             }
         }
     }
 
+    /// 放在了不收它的地方。
+    fn not_taken(&mut self, window: WindowId, source: XWindow) {
+        self.dispatch_input(window, InputEvent::DragLeft);
+        self.drop_finished(window, source, false);
+    }
+
     /// 读放下的东西的 `mime` 这一种。
-    fn read_dropped(&mut self, dropped: Dropped, mime: String) {
+    fn read_dropped(&mut self, dropped: Dropped, reading: DropReading, mime: String) {
         let selection = self.atoms.XdndSelection;
         self.start_read(
             selection,
             selection,
-            Purpose::Drop(dropped),
+            Purpose::Drop(dropped, reading),
             Stage::Data(mime),
         );
     }
 
-    /// 放下的东西读到了 `mime` 这一种：照读法接着读下一种，或者交给应用，再告诉拖的那边完事了。
+    /// 放下的东西读到了 `mime` 这一种：照读法接着读下一种，或者交给应用。
     pub(crate) fn dropped_format_read(
         &mut self,
-        mut dropped: Dropped,
+        dropped: Dropped,
+        mut reading: DropReading,
         mime: &str,
         read: Result<Vec<u8>, DropFailure>,
     ) {
         let step = match read {
-            Ok(bytes) => dropped.reading.accept(mime, bytes),
+            Ok(bytes) => reading.accept(mime, bytes),
             Err(failed) => DropStep::Finished(Err(failed)),
         };
-        let transfer = match step {
-            DropStep::Read(next) => return self.read_dropped(dropped, next),
-            DropStep::Finished(transfer) => transfer,
-        };
+        match step {
+            DropStep::Read(next) => self.read_dropped(dropped, reading, next),
+            DropStep::Finished(transfer) => self.dropped(dropped, transfer),
+        }
+    }
+
+    /// 放下的东西交给应用，再告诉拖的那边完事了。
+    fn dropped(&mut self, dropped: Dropped, transfer: Result<Transfer, DropFailure>) {
         let Dropped {
             window,
             at: (x, y),
             source,
             origin,
-            ..
         } = dropped;
         let taken = transfer.is_ok();
         self.dispatch_input(

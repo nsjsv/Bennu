@@ -443,7 +443,9 @@ impl App for Shelf {
         let rows = (0..3).map(|index| {
             crate::item(crate::text(format!("文件 {index}")).width(crate::fill()))
                 .on_press(move |app: &mut Shelf| app.picked = index)
-                .drag(move |_: &mut Shelf| Transfer::Files(vec![format!("file:///tmp/{index}.txt")]))
+                .drag(move |_: &mut Shelf| {
+                    Transfer::Files(vec![format!("file:///tmp/{index}.txt")].into())
+                })
                 .into()
         });
         column(rows.collect()).padding(10).into()
@@ -478,7 +480,7 @@ fn an_item_that_can_be_dragged_is_clicked_on_release_and_dragged_once_the_pointe
     assert_eq!(harness.runtime.app().picked, 0, "拖走的不算点");
     assert_eq!(
         dragged.transfer,
-        Transfer::Files(vec!["file:///tmp/1.txt".into()])
+        Transfer::Files(vec!["file:///tmp/1.txt".into()].into())
     );
     // 跟着指针走的图：那一行放在带影子的卡片上，拖起来的那一点对着指针，字在卡片上。
     let image = dragged.image.expect("有图");

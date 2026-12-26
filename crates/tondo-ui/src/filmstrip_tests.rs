@@ -182,7 +182,7 @@ fn the_wheel_and_a_drag_near_the_edge_slide_it_sideways() {
     harness.send(InputEvent::Dropped {
         x,
         y,
-        transfer: Ok(Transfer::Files(vec!["file:///a".into()])),
+        transfer: Ok(Transfer::Files(vec!["file:///a".into()].into())),
         origin: DragOrigin::OtherApp,
     });
     let landed = harness.runtime.app().dropped[0] as i32;

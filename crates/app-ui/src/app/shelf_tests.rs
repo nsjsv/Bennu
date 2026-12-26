@@ -6,6 +6,7 @@ use thumbnails::{CachedThumbnail, ThumbnailRequest};
 use tondo::{DragOrigin, Transfer};
 
 use super::*;
+use crate::app::selection::listed_file;
 use crate::app::task_driving_tests::drive;
 use crate::model::{BrowserPaneId, FileDropTarget, NavigationMode};
 use crate::thumbnail_cache::{
@@ -47,7 +48,7 @@ async fn go(browser: &mut FileBrowser, folder: PathBuf) {
 
 /// 从现在的文件夹里拖 `path` 放到书架上。
 async fn drag_onto_shelf(browser: &mut FileBrowser, path: PathBuf) {
-    let dragged = browser.drag_from_pane(BrowserPaneId::PRIMARY, vec![path]);
+    let dragged = browser.drag_from_pane(BrowserPaneId::PRIMARY, listed_file(&path));
     assert!(browser.shelf_takes(DragOrigin::ThisApp).files);
     let dropped = Message::Dropped(FileDropTarget::Shelf, Ok(dragged), DragOrigin::ThisApp);
     let dropped = browser.update(dropped);
@@ -157,7 +158,7 @@ async fn a_file_that_is_no_longer_there_is_reported_and_the_rest_go_on_the_shelf
     let uris = desktop_linux::file_uris(&paths);
     let dropped = browser.update(Message::Dropped(
         FileDropTarget::Shelf,
-        Ok(Transfer::Files(uris)),
+        Ok(Transfer::Files(uris.into())),
         DragOrigin::OtherApp,
     ));
     drive(&mut browser, dropped).await;
@@ -218,9 +219,10 @@ fn files_other_programs_cannot_open_do_not_go_on_the_shelf() {
     let archive = folder.path().join("docs.zip");
     std::fs::write(&archive, b"payload").expect("写压缩包");
     let mut browser = browser();
-    browser.drag_from_pane(BrowserPaneId::PRIMARY, vec![archive.join("photos/1.txt")]);
+    let member = archive.join("photos/1.txt");
+    browser.drag_from_pane(BrowserPaneId::PRIMARY, listed_file(&member));
     assert!(!browser.shelf_takes(DragOrigin::ThisApp).files);
-    browser.drag_from_pane(BrowserPaneId::PRIMARY, vec![archive]);
+    browser.drag_from_pane(BrowserPaneId::PRIMARY, listed_file(&archive));
     assert!(
         browser.shelf_takes(DragOrigin::ThisApp).files,
         "压缩包自己收"

@@ -33,6 +33,8 @@ mod keyboard_navigation;
 mod media_next;
 mod menu_state;
 mod own_drag;
+#[cfg(test)]
+pub(super) use own_drag::listed_file;
 pub(super) use own_drag::OwnDrag;
 mod scope_selection;
 mod selected_entries;

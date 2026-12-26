@@ -121,15 +121,16 @@ fn dropped_files(
         content,
         takes,
         move |shell: &mut PortalShell, dropped, _| {
-            let uris = match dropped {
-                Ok(Transfer::Files(uris)) => uris,
+            let addresses = match dropped {
+                Ok(Transfer::Files(addresses)) => addresses,
                 Ok(other) => unreachable!("只收文件：{other:?}"),
                 Err(failure) => {
                     tracing::warn!(?failure, "拖进来的没收成");
                     return;
                 }
             };
-            let paths = match desktop_linux::file_clipboard::parse_file_uri_list(&uris.join("\n")) {
+            let addresses = addresses.join("\n");
+            let paths = match desktop_linux::file_clipboard::parse_file_uri_list(&addresses) {
                 Ok(paths) => paths,
                 Err(error) => {
                     tracing::warn!(%error, "拖进来的不是本机文件的地址，不收");

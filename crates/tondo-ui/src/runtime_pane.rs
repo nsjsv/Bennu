@@ -207,7 +207,7 @@ impl<A: App> Pane<A> {
             self.carry = None;
             let look = outcome.drag_look.unwrap_or(id);
             let count = match &drag.transfer {
-                tondo::Transfer::Files(files) | tondo::Transfer::OwnFiles(files) => files.len(),
+                tondo::Transfer::Files(files) | tondo::Transfer::OwnFiles(files) => files.count(),
                 _ => 1,
             };
             // 控件自己画了跟着指针的图（编辑器里拖出去的那几个字）就用它。

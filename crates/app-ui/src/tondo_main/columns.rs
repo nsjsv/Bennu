@@ -218,9 +218,8 @@ fn entry_list(
         ));
     })
     .drag(move |shell: &mut MainShell, selection: &Selection| {
-        let path = |item| dragged_entries[dragged_items.entry(item)].path();
-        let paths = selection.iter().map(|item| path(item).to_path_buf());
-        shell.browser.drag_from_pane(pane, paths.collect())
+        let items = dragged_items.targets(&dragged_entries, selection.ranges());
+        shell.drag_out(|browser| browser.drag_from_pane(pane, items))
     });
     let listed = directory.to_path_buf();
     let location = &browser.pane_tab(pane).location;

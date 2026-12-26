@@ -234,6 +234,16 @@ impl MainShell {
         self.paste_reply = Some(Box::new(reply));
     }
 
+    /// 起拖：拖着的路径后台先备着，放下时多半就有了。
+    fn drag_out(&mut self, begin: impl FnOnce(&mut FileBrowser) -> Transfer) -> Transfer {
+        let dragged = begin(&mut self.browser);
+        let paths = self.browser.dragged_paths();
+        self.executor.spawn_blocking(move || {
+            paths.prepared();
+        });
+        dragged
+    }
+
     fn spawn(&self, task: Task<Message>) {
         let (Some(stream), Some(handle)) = (task.into_stream(), self.handle.clone()) else {
             return;

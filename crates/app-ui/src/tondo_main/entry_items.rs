@@ -60,10 +60,8 @@ pub(super) fn of_entries(
             shell.dispatch(opened);
         })
         .drag(move |shell: &mut MainShell, selection: &Selection| {
-            let view = pane_shown(shell, pane);
-            let paths = selection.iter().map(|item| dragged.item_path(view, item));
-            let paths = paths.map(Path::to_path_buf).collect();
-            shell.browser.drag_from_pane(pane, paths)
+            let items = dragged.item_targets(pane_shown(shell, pane), selection.ranges());
+            shell.drag_out(|browser| browser.drag_from_pane(pane, items))
         });
     let pressed = Rc::clone(items);
     let list = opens_on_middle_press(list, location, pane, move |shell: &MainShell, item| {

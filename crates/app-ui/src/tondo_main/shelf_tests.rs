@@ -43,7 +43,7 @@ fn the_shelf_opens_up_while_files_are_dragged_and_piles_up_what_is_dropped() {
     window.send(InputEvent::Dropped {
         x: f64::from(open.x + open.width / 2),
         y: f64::from(open.y + open.height / 2),
-        transfer: Ok(Transfer::Files(desktop_linux::file_uris(&files))),
+        transfer: Ok(Transfer::Files(desktop_linux::file_uris(&files).into())),
         origin: DragOrigin::OtherApp,
     });
     window.work_until(|browser| browser.shelf.items().len() == files.len());

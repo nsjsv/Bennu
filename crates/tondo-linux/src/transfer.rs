@@ -23,16 +23,36 @@ pub(crate) const MAX_RECEIVED_BYTES: usize = 64 * 1024 * 1024;
 /// 一份东西按某种叫法写成的字节。
 pub(crate) fn encode(transfer: &Transfer, mime: &str) -> Vec<u8> {
     match (transfer, mime) {
-        (Transfer::Files(files) | Transfer::Links(files), FILES_MIME)
-        | (Transfer::OwnFiles(files), _) => files
-            .iter()
-            .map(|file| format!("{file}\r\n"))
-            .collect::<String>()
-            .into_bytes(),
-        (Transfer::Files(files) | Transfer::Links(files), _) => files.join("\n").into_bytes(),
+        (Transfer::Files(files), FILES_MIME) | (Transfer::OwnFiles(files), _) => uri_list(files),
+        (Transfer::Links(links), FILES_MIME) => uri_list(links),
+        (Transfer::Files(files), _) => files.join("\n").into_bytes(),
+        (Transfer::Links(links), _) => links.join("\n").into_bytes(),
         (Transfer::Text(text), _) => text.clone().into_bytes(),
         (Transfer::Image { bytes, .. }, _) => bytes.clone(),
         (Transfer::Formats(formats), _) => formats.write(mime),
+    }
+}
+
+fn uri_list(addresses: &[String]) -> Vec<u8> {
+    addresses
+        .iter()
+        .map(|address| format!("{address}\r\n"))
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// 自己拖着的文件放在了自己窗口里收文件的地方：手上就有，不写成字节再读回来。
+pub(crate) fn own_files(dragged: &Transfer, wanted: TransferKinds) -> Option<Transfer> {
+    match dragged {
+        Transfer::Files(files) | Transfer::OwnFiles(files) if wanted.files => {
+            Some(Transfer::Files(files.clone()))
+        }
+        Transfer::Files(_)
+        | Transfer::OwnFiles(_)
+        | Transfer::Text(_)
+        | Transfer::Links(_)
+        | Transfer::Image { .. }
+        | Transfer::Formats(_) => None,
     }
 }
 
@@ -129,14 +149,14 @@ pub(crate) fn decode(bytes: Vec<u8>, mime: &str) -> Transfer {
         };
     }
     match mime {
-        mime if is_files(mime) => Transfer::Files(addresses(&bytes)),
+        mime if is_files(mime) => Transfer::Files(addresses(&bytes).into()),
         _ => Transfer::Text(String::from_utf8_lossy(&bytes).into_owned()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use tondo::Formats;
+    use tondo::{FileAddresses, Formats};
 
     use super::*;
 
@@ -180,15 +200,18 @@ mod tests {
 
     #[test]
     fn files_only_this_program_can_open_mean_nothing_to_others() {
-        let member = vec!["file:///a.zip/member.txt".to_owned()];
-        let offer = mimes(&Transfer::OwnFiles(member.clone()));
+        let member = FileAddresses::from(vec!["file:///a.zip/member.txt".to_owned()]);
+        let dragged = Transfer::OwnFiles(member.clone());
+        let offer = mimes(&dragged);
         assert!(offer
             .iter()
             .all(|mime| mime != FILES_MIME && !TEXT_MIMES.contains(&mime.as_str())));
         assert!(offered(&offer).files && !offered(&offer).links);
         let mime = pick(&offer, ANYTHING).expect("自己认得");
-        let bytes = encode(&Transfer::OwnFiles(member.clone()), &mime);
-        assert_eq!(decode(bytes, &mime), Transfer::Files(member));
+        let read_back = decode(encode(&dragged, &mime), &mime);
+        assert_eq!(read_back, Transfer::Files(member));
+        assert_eq!(own_files(&dragged, ANYTHING), Some(read_back));
+        assert_eq!(own_files(&dragged, TEXT), None);
     }
 
     #[test]

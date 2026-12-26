@@ -269,6 +269,7 @@ fn undoing_a_move_runs_without_a_state_database() {
                     source: source.clone(),
                     target: target.clone(),
                 }],
+                left_behind: Vec::new(),
                 history_eligibility: file_operations::FileOperationHistoryEligibility::Replayable,
                 metadata_loss: Default::default(),
             },
@@ -476,6 +477,7 @@ fn copy_with_metadata_loss_finishes_as_success_with_warning() {
     );
     let completion = FileOperationCompletion::Succeeded(FileOperationOutcome::Copy {
         transfers: Vec::new(),
+        left_behind: Vec::new(),
         history_eligibility: file_operations::FileOperationHistoryEligibility::NotReplayable,
         metadata_loss,
     });

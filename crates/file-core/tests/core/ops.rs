@@ -352,7 +352,7 @@ async fn copy_conflict_replace_rejects_target_directory_containing_source_path()
     .await
     .unwrap_err();
 
-    match error {
+    match error.error {
         FileError::InvalidInput { path, message } => {
             assert_eq!(path, inner);
             assert_eq!(
@@ -546,7 +546,7 @@ async fn a_directory_is_not_placed_inside_itself_through_a_symlink() {
     .unwrap_err();
 
     for error in [copied, moved] {
-        match error {
+        match error.error {
             FileError::InvalidInput { path, message } => {
                 assert_eq!(path, inside);
                 assert_eq!(message, "cannot copy a directory into itself");
@@ -582,7 +582,7 @@ async fn replace_rejects_a_target_containing_the_source_through_a_symlink() {
     .await
     .unwrap_err();
 
-    match error {
+    match error.error {
         FileError::InvalidInput { path, message } => {
             assert_eq!(path, target);
             assert_eq!(

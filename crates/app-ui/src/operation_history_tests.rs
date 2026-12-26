@@ -1,8 +1,12 @@
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use file_core::{MetadataKind, MetadataLossSummary};
-use file_operations::{path_after_completed_migrations, KeptNewFolder};
+use file_core::{CompletedBatchRename, MetadataKind, MetadataLossSummary, TrashRestoreEntry};
+use file_operations::{
+    path_after_completed_migrations, CompletedTransfer, FileOperationHistoryEligibility,
+    KeptNewFolder,
+};
 use tokio::sync::Mutex;
 
 use super::*;
@@ -71,7 +75,10 @@ pub(super) fn end_replay(
 }
 
 pub(super) fn entry(item: FileOperationHistoryItem) -> HistoryEntry {
-    HistoryEntry { items: vec![item] }
+    HistoryEntry {
+        items: vec![item],
+        ..HistoryEntry::default()
+    }
 }
 
 pub(super) fn transfer(source: &str, target: &str) -> CompletedTransfer {
@@ -128,6 +135,7 @@ fn completed_path_migrations_are_component_aware_longest_and_single_pass() {
 fn non_replayable_move_still_reports_completed_path_migration() {
     let outcome = FileOperationOutcome::Move {
         transfers: vec![transfer("/workspace/old", "/archive/old")],
+        left_behind: Vec::new(),
         history_eligibility: FileOperationHistoryEligibility::NotReplayable,
         metadata_loss: Default::default(),
     };
@@ -150,7 +158,7 @@ fn undo_move_reverses_completed_transfers() {
         transfers: vec![transfer("/a/one", "/b/one"), transfer("/a/two", "/b/two")],
     };
 
-    let operation = item.undo_operation().expect("undo operation");
+    let operation = item.undo_operation();
 
     let QueuedFileOperation::Move { transfers, .. } = operation else {
         panic!("expected move");
@@ -172,13 +180,13 @@ fn undo_and_redo_rename_keep_non_utf8_name_bytes() {
         to: renamed.clone(),
     };
 
-    let Some(QueuedFileOperation::Rename { path, new_name }) = item.undo_operation() else {
+    let QueuedFileOperation::Rename { path, new_name } = item.undo_operation() else {
         panic!("expected an undo rename");
     };
     assert_eq!(path, renamed);
     assert_eq!(new_name.as_bytes(), b"caf\xe9.txt");
 
-    let Some(QueuedFileOperation::Rename { path, new_name }) = item.redo_operation() else {
+    let QueuedFileOperation::Rename { path, new_name } = item.redo_operation() else {
         panic!("expected a redo rename");
     };
     assert_eq!(path, original);
@@ -188,6 +196,7 @@ fn undo_and_redo_rename_keep_non_utf8_name_bytes() {
 pub(super) fn moved(transfers: Vec<CompletedTransfer>) -> FileOperationOutcome {
     FileOperationOutcome::Move {
         transfers,
+        left_behind: Vec::new(),
         history_eligibility: FileOperationHistoryEligibility::Replayable,
         metadata_loss: MetadataLossSummary::default(),
     }
@@ -352,6 +361,7 @@ fn copy_outcome(
 ) -> FileOperationOutcome {
     FileOperationOutcome::Copy {
         transfers: vec![transfer("/workspace/a.txt", "/usb/a.txt")],
+        left_behind: Vec::new(),
         history_eligibility,
         metadata_loss,
     }
@@ -410,6 +420,7 @@ fn move_metadata_loss_warning_counts_entries_beyond_samples() {
         .collect::<Vec<_>>();
     let outcome = FileOperationOutcome::Move {
         transfers: vec![transfer("/workspace/dir", "/usb/dir")],
+        left_behind: Vec::new(),
         history_eligibility: FileOperationHistoryEligibility::Replayable,
         metadata_loss: metadata_loss_on(&paths.iter().map(String::as_str).collect::<Vec<_>>()),
     };
@@ -671,6 +682,7 @@ fn the_task_panel_lists_what_can_be_undone_newest_first_in_words() {
                 path: PathBuf::from("/home/made"),
             },
         ],
+        ..HistoryEntry::default()
     });
 
     // 跟当前界面语言无关：期望值用同一套文案拼。

@@ -47,7 +47,7 @@ pub use batch_rename::{batch_rename_paths, BatchRenameItem, CompletedBatchRename
 pub use copy::{
     copy_path, copy_path_with_options, move_path_with_options, CopiedTarget, CopyProgress,
     FileOperationControls, FileOperationRunState, FileTransferOptions, MovedSources,
-    ProgressSender, TransferConflictStrategy, WrittenFilesystems,
+    ProgressSender, StoppedTransfer, TransferConflictStrategy, WrittenFilesystems,
 };
 pub use entry_creation::{
     create_directory_at_available_name, create_empty_file_at_available_name,

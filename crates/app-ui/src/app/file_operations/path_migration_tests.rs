@@ -107,6 +107,7 @@ fn cross_directory_move_drops_only_departed_subtree_and_preserves_target_tab_tre
                 source: source_path.clone(),
                 target: target_path,
             }],
+            left_behind: Vec::new(),
             history_eligibility: file_operations::FileOperationHistoryEligibility::Replayable,
             metadata_loss: Default::default(),
         }),

@@ -33,7 +33,7 @@ use super::nesting::ensure_replacement_outlives_the_target;
 use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::{
     copy_symbolic_link_to_target, CopiedTarget, FileOperationControls, ProgressSender,
-    TransferConflictStrategy,
+    StoppedTransfer, TransferConflictStrategy,
 };
 
 pub(super) struct Placement<'a> {
@@ -118,7 +118,7 @@ pub(super) async fn place(
     source_object: &TransferSourceObject,
     conflict_strategy: TransferConflictStrategy,
     placement: &mut Placement<'_>,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     match destination {
         Destination::Fresh(to) => {
             place_fresh(from, to, source_object, conflict_strategy, placement).await
@@ -142,7 +142,7 @@ async fn place_fresh(
     source_object: &TransferSourceObject,
     conflict_strategy: TransferConflictStrategy,
     placement: &mut Placement<'_>,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     let kind = EntryNameKind::of_metadata(&source_object.metadata);
     match &source_object.kind {
         TransferSourceKind::RegularFile => {
@@ -158,9 +158,7 @@ async fn place_fresh(
         TransferSourceKind::SymbolicLink { .. } => {
             let mut to = to;
             let lost = loop {
-                match copy_symbolic_link_to_target(from, &to, source_object, placement.controls)
-                    .await
-                {
+                match copy_symbolic_link_to_target(from, &to, source_object).await {
                     // 定名之后才有人占了这个名字：「保留两者」换下一个可用的。
                     Err(FileError::Copy { source, .. })
                         if source.kind() == io::ErrorKind::AlreadyExists
@@ -193,11 +191,17 @@ async fn place_fresh(
                 (Some((moved, inside)), Ok(_)) => moved.tree_placed(from, inside),
                 (Some((moved, inside)), Err(_)) => moved.tree_interrupted(inside),
             }
-            Ok(CopiedTarget {
-                target: Some(to),
-                metadata_loss: placed?,
-                leftover_backup: None,
-            })
+            match placed {
+                Ok(metadata_loss) => Ok(CopiedTarget {
+                    target: Some(to),
+                    metadata_loss,
+                    leftover_backup: None,
+                }),
+                Err(error) => Err(StoppedTransfer {
+                    error,
+                    unfinished: Some(to),
+                }),
+            }
         }
     }
 }
@@ -209,7 +213,7 @@ async fn place_replacing(
     to: PathBuf,
     source_object: &TransferSourceObject,
     placement: &mut Placement<'_>,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     let target_metadata = fs::symlink_metadata(&to)
         .await
         .map_err(|source| copy_error(from, &to, source))?;
@@ -220,7 +224,7 @@ async fn place_replacing(
             TransferSourceKind::RegularFile => {
                 write_part_at(from, &part, source_object, placement).await
             }
-            _ => copy_symbolic_link_to_target(from, &part, source_object, placement.controls).await,
+            _ => copy_symbolic_link_to_target(from, &part, source_object).await,
         }
         .map_err(|error| reported_at_final_name(error, &part, &to))?;
         discarding_part_on_failure(&part, async {
@@ -245,8 +249,16 @@ async fn place_replacing(
         &mut placement.recording_into(staged.as_ref().map(|(_, staged)| staged)),
     )
     .await
-    .map_err(|error| reported_at_final_name(error, &part, &to))?;
-    let backup = swap_in(from, &part, &to).await?;
+    .map_err(|stopped| StoppedTransfer {
+        error: reported_at_final_name(stopped.error, &part, &to),
+        ..stopped
+    })?;
+    let backup = swap_in(from, &part, &to)
+        .await
+        .map_err(|error| StoppedTransfer {
+            error,
+            unfinished: Some(part.clone()),
+        })?;
     if let Some((moved, staged)) = staged {
         moved.absorb_swapped_in(staged, &part, &to);
     }
@@ -527,7 +539,8 @@ async fn place_child(
                     source_after,
                 },
             ))
-            .await?;
+            .await
+            .map_err(|stopped| stopped.error)?;
             Ok(PlacedChild::Leaf(placed.metadata_loss))
         }
     }

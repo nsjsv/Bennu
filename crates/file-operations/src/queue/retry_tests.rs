@@ -24,6 +24,7 @@ fn copied(names: &[&str]) -> FileOperationOutcome {
                 target: PathBuf::from("/to").join(name),
             })
             .collect(),
+        left_behind: Vec::new(),
         history_eligibility: FileOperationHistoryEligibility::Replayable,
         metadata_loss: MetadataLossSummary::default(),
     }

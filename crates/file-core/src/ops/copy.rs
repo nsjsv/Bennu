@@ -42,6 +42,23 @@ impl CopiedTarget {
     }
 }
 
+/// 没放成。目标那边可能已经出现了一部分：放好的都留着，不替用户删，报给调用方好让撤销收得走。
+#[derive(Debug)]
+pub struct StoppedTransfer {
+    pub error: FileError,
+    /// 这次新建的、里面只放了一部分的文件夹；替换时是旁边隐藏的那一整份。
+    pub unfinished: Option<PathBuf>,
+}
+
+impl From<FileError> for StoppedTransfer {
+    fn from(error: FileError) -> Self {
+        Self {
+            error,
+            unfinished: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyProgress {
     pub from: PathBuf,
@@ -248,21 +265,14 @@ pub async fn copy_path(
     )
     .await
     .map(|copied| copied.metadata_loss)
+    .map_err(|stopped| stopped.error)
 }
 
 pub async fn copy_path_with_options(
     from: impl AsRef<Path>,
     to: impl AsRef<Path>,
     transfer_options: FileTransferOptions,
-) -> Result<CopiedTarget, FileError> {
-    copy_path_with_transfer_options(from, to, transfer_options).await
-}
-
-async fn copy_path_with_transfer_options(
-    from: impl AsRef<Path>,
-    to: impl AsRef<Path>,
-    transfer_options: FileTransferOptions,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     let from = from.as_ref().to_path_buf();
     let to = to.as_ref().to_path_buf();
     let mut controls = transfer_options.controls.clone();
@@ -277,7 +287,7 @@ async fn copy_path_with_inspected_source(
     to: &Path,
     source_object: &TransferSourceObject,
     transfer_options: FileTransferOptions,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     let FileTransferOptions {
         mut controls,
         progress,
@@ -313,7 +323,7 @@ pub async fn move_path_with_options(
     to: impl AsRef<Path>,
     transfer_options: FileTransferOptions,
     moved: &MovedSources,
-) -> Result<CopiedTarget, FileError> {
+) -> Result<CopiedTarget, StoppedTransfer> {
     let (from, to) = (from.as_ref(), to.as_ref());
     let FileTransferOptions {
         mut controls,
@@ -346,12 +356,12 @@ pub async fn move_path_with_options(
 }
 
 /// 符号链接复制的唯一规则：建链接、校验链接目标、尽力恢复元数据，返回没能保留的种类。
-/// 串行复制和可恢复传输的并行暂存都走这里，保真结果不因路径不同而不同。
+/// 串行复制和可恢复传输的并行暂存都走这里，保真结果不因路径不同而不同。中间不看取消：链接一建就在正式名上了，
+/// 停在这里就是留下一个没人认的。
 pub(super) async fn copy_symbolic_link_to_target(
     from: &Path,
     to: &Path,
     source_object: &TransferSourceObject,
-    controls: &mut FileOperationControls,
 ) -> Result<BTreeSet<MetadataKind>, FileError> {
     let TransferSourceKind::SymbolicLink {
         target: link_target,
@@ -369,10 +379,7 @@ pub(super) async fn copy_symbolic_link_to_target(
 
     // 建好的链接出了问题也留着：失败时不删用户看得见的东西。
     verify_copied_symbolic_link(from, to, link_target).await?;
-    controls.wait_until_running().await?;
-    let lost = apply_transfer_metadata(from, to, source_object).await?;
-    controls.wait_until_running().await?;
-    Ok(lost)
+    apply_transfer_metadata(from, to, source_object).await
 }
 
 #[cfg(test)]

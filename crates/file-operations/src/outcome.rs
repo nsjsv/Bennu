@@ -91,13 +91,18 @@ pub enum FileOperationOutcome {
     },
     /// 不可重放的复制(例如目标冲突按 Replace/Merge 处理)也走这里而不是
     /// `NoHistory`,否则完成提示所需的 `metadata_loss` 会随之丢失。
+    ///
+    /// `left_behind` 是没算做成、目标那边却多出来的（源都还在，原来也没有）：放了一半的文件夹，移动时还没删源的
+    /// 整份。撤销把它们收进回收站，别的部分撤不撤得了都一样。
     Copy {
         transfers: Vec<CompletedTransfer>,
+        left_behind: Vec<PathBuf>,
         history_eligibility: FileOperationHistoryEligibility,
         metadata_loss: MetadataLossSummary,
     },
     Move {
         transfers: Vec<CompletedTransfer>,
+        left_behind: Vec<PathBuf>,
         history_eligibility: FileOperationHistoryEligibility,
         metadata_loss: MetadataLossSummary,
     },

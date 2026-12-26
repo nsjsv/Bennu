@@ -72,15 +72,20 @@ async fn one_failing_item_does_not_stop_the_others() {
     .unwrap();
 
     let FileOperationCompletion::Failed {
-        partial_outcome: FileOperationOutcome::Copy {
-            transfers: done, ..
-        },
+        partial_outcome:
+            FileOperationOutcome::Copy {
+                transfers: done,
+                left_behind,
+                ..
+            },
         ..
     } = completion
     else {
         panic!("the unreadable item fails the task: {completion:?}");
     };
     assert_eq!(done.len(), 20);
+    // 放了一半的那个文件夹另外报出去，撤销收得走。
+    assert_eq!(left_behind, [targets.join("locked")]);
     for transfer in &transfers[1..] {
         assert_eq!(
             std::fs::read(&transfer.target).unwrap(),
@@ -479,46 +484,63 @@ async fn a_replacing_move_that_cannot_remove_a_source_is_not_done_again() {
 /// 都拷完了、在等目标盘写完时取消：源一个不删，也不算移动过。
 #[tokio::test]
 async fn canceling_while_the_disk_is_written_keeps_every_source() {
-    let Some(replacing) = ReplacingMove::new() else {
-        return;
-    };
-    let transfers = vec![replacing.transfer.clone()];
-    let mut queue = FileOperationQueue::new();
-    let task_id = queue.enqueue(QueuedFileOperation::Move {
-        transfers: transfers.clone(),
-    });
-    let running = queue.poll_driver_launch().unwrap();
-    let cancel = running.controls.cancellation_token();
-    // 一次只装一个事件：看到「在写盘」并取消之前，执行器停在下一个事件上，走不到删源那一步。
-    let (output, mut received) = tokio::sync::mpsc::channel(1);
-    let cancel_when_flushing = async {
-        while let Some(event) = received.recv().await {
-            if matches!(event, FileOperationEvent::Flushing { .. }) {
-                cancel.cancel();
-            }
+    for conflict_strategy in [
+        TransferConflictStrategy::Replace,
+        TransferConflictStrategy::Fail,
+    ] {
+        let Some(mut replacing) = ReplacingMove::new() else {
+            return;
+        };
+        let replaces = conflict_strategy == TransferConflictStrategy::Replace;
+        if !replaces {
+            std::fs::remove_dir_all(&replacing.transfer.target).unwrap();
         }
-    };
-    let transfer = async {
-        let completion = run_queued_transfers(
-            transfers,
-            running.controls.clone(),
-            task_id,
-            &output,
-            QueuedTransferMode::Move,
-        )
-        .await;
-        drop(output);
-        completion
-    };
-    let (completion, ()) = tokio::join!(transfer, cancel_when_flushing);
+        replacing.transfer.conflict_strategy = conflict_strategy;
+        let transfers = vec![replacing.transfer.clone()];
+        let mut queue = FileOperationQueue::new();
+        let task_id = queue.enqueue(QueuedFileOperation::Move {
+            transfers: transfers.clone(),
+        });
+        let running = queue.poll_driver_launch().unwrap();
+        let cancel = running.controls.cancellation_token();
+        // 一次只装一个事件：看到「在写盘」并取消之前，执行器停在下一个事件上，走不到删源那一步。
+        let (output, mut received) = tokio::sync::mpsc::channel(1);
+        let cancel_when_flushing = async {
+            while let Some(event) = received.recv().await {
+                if matches!(event, FileOperationEvent::Flushing { .. }) {
+                    cancel.cancel();
+                }
+            }
+        };
+        let transfer = async {
+            let completion = run_queued_transfers(
+                transfers,
+                running.controls.clone(),
+                task_id,
+                &output,
+                QueuedTransferMode::Move,
+            )
+            .await;
+            drop(output);
+            completion
+        };
+        let (completion, ()) = tokio::join!(transfer, cancel_when_flushing);
 
-    let FileOperationCompletion::Canceled(FileOperationOutcome::Move {
-        transfers: done, ..
-    }) = completion
-    else {
-        panic!("{completion:?}");
-    };
-    assert_eq!(done, []);
-    assert_eq!(replacing.photos_in(&replacing.transfer.source), 20);
-    assert_eq!(replacing.photos_in(&replacing.transfer.target), 20);
+        let FileOperationCompletion::Canceled(FileOperationOutcome::Move {
+            transfers: done,
+            left_behind,
+            ..
+        }) = completion
+        else {
+            panic!("{completion:?}");
+        };
+        assert_eq!(done, []);
+        assert_eq!(
+            left_behind.is_empty(),
+            replaces,
+            "换掉了原来那份的不是多出来的，撤销不能收走：{left_behind:?}"
+        );
+        assert_eq!(replacing.photos_in(&replacing.transfer.source), 20);
+        assert_eq!(replacing.photos_in(&replacing.transfer.target), 20);
+    }
 }

@@ -1,5 +1,10 @@
 //! 一条记录多项的重放、排队的撤销请求，以及转换、压缩、解压生成的东西的撤销。
 
+use std::path::{Path, PathBuf};
+
+use file_core::{MetadataLossSummary, TrashRestoreEntry};
+use file_operations::{CompletedTransfer, FileOperationHistoryEligibility};
+
 use super::tests::{end_replay, entry, moved, request, transfer, FakeQueue};
 use super::*;
 
@@ -107,6 +112,7 @@ fn an_entry_is_undone_last_step_first_and_redone_first_step_first() {
                 transfers: vec![transfer("/a/two", "/b/two")],
             },
         ],
+        ..HistoryEntry::default()
     });
 
     request(&mut history, &mut queue, HistoryDirection::Undo);
@@ -178,6 +184,7 @@ fn a_stopped_entry_keeps_the_rest_for_the_next_undo() {
             renamed("/a/two", "/a/three"),
             renamed("/a/three", "/a/four"),
         ],
+        ..HistoryEntry::default()
     });
 
     request(&mut history, &mut queue, HistoryDirection::Undo);
@@ -222,6 +229,7 @@ fn presses_during_a_replay_wait_their_turn() {
     history.undo_stack.push(entry(renamed("/a/old", "/a/new")));
     history.undo_stack.push(HistoryEntry {
         items: vec![renamed("/b/1", "/b/2"), renamed("/b/2", "/b/3")],
+        ..HistoryEntry::default()
     });
 
     request(&mut history, &mut queue, HistoryDirection::Undo);
@@ -250,4 +258,118 @@ fn presses_during_a_replay_wait_their_turn() {
         matches!(&operation, QueuedFileOperation::Rename { path, .. } if path == Path::new("/a/new")),
         "the second press starts only after the first entry is done: {operation:?}"
     );
+}
+
+fn copied(transfers: Vec<CompletedTransfer>, left_behind: &[&str]) -> FileOperationOutcome {
+    FileOperationOutcome::Copy {
+        transfers,
+        left_behind: left_behind.iter().map(PathBuf::from).collect(),
+        history_eligibility: FileOperationHistoryEligibility::Replayable,
+        metadata_loss: MetadataLossSummary::default(),
+    }
+}
+
+fn trashed(paths: &[&str]) -> FileOperationOutcome {
+    let entries = paths.iter().map(|path| {
+        let name = Path::new(path).file_name().unwrap();
+        TrashRestoreEntry::from_historical_paths(
+            Path::new("/trash/files").join(name),
+            Path::new("/trash/info").join(name),
+            PathBuf::from(path),
+        )
+    });
+    FileOperationOutcome::Trash {
+        entries: entries.collect(),
+        untrashable: Vec::new(),
+    }
+}
+
+/// 复制到一半取消：撤销先收走放了一半的文件夹，再收走放好的；重做只有放好的，没有「重做半个」。
+#[test]
+fn undoing_a_stopped_copy_takes_the_half_made_folder_too() {
+    let mut history = FileOperationHistory::new();
+    let mut queue = FakeQueue::default();
+    history.record(TaskEnd::Canceled(copied(
+        vec![transfer("/a/x", "/b/x")],
+        &["/b/album"],
+    )));
+    assert_eq!(history.undo_summaries(), ["Copy x to b"]);
+
+    request(&mut history, &mut queue, HistoryDirection::Undo);
+    for path in ["/b/album", "/b/x"] {
+        let (task_id, operation) = queue.last();
+        let paths = vec![PathBuf::from(path)];
+        assert_eq!(operation, QueuedFileOperation::Trash { paths });
+        let end = TaskEnd::Completed(trashed(&[path]));
+        end_replay(&mut history, &mut queue, task_id, end);
+    }
+
+    assert_eq!(
+        history.redo_stack[0].items,
+        [FileOperationHistoryItem::Copy {
+            transfers: vec![transfer("/a/x", "/b/x")]
+        }]
+    );
+}
+
+/// 撤销、重做一批，做了一部分停下：做成的去另一边，没做的留着，再按一次接着做。
+#[test]
+fn a_replay_stopped_midway_goes_on_with_what_is_left() {
+    let copy = |names: &[&str]| FileOperationHistoryItem::Copy {
+        transfers: names
+            .iter()
+            .map(|name| transfer(&format!("/a/{name}"), &format!("/b/{name}")))
+            .collect(),
+    };
+    let mut history = FileOperationHistory::new();
+    let mut queue = FakeQueue::default();
+    history.undo_stack.push(entry(copy(&["x", "y", "z"])));
+
+    request(&mut history, &mut queue, HistoryDirection::Undo);
+    let (task_id, _) = queue.last();
+    let end = TaskEnd::Canceled(trashed(&["/b/z"]));
+    end_replay(&mut history, &mut queue, task_id, end);
+    assert_eq!(history.undo_stack[0].items, [copy(&["x", "y"])]);
+    assert_eq!(history.redo_stack[0].items, [copy(&["z"])]);
+
+    history.redo_stack.clear();
+    history.redo_stack.push(entry(copy(&["p", "q"])));
+    request(&mut history, &mut queue, HistoryDirection::Redo);
+    let (task_id, _) = queue.last();
+    let end = TaskEnd::Canceled(copied(vec![transfer("/a/p", "/b/p")], &["/b/q"]));
+    end_replay(&mut history, &mut queue, task_id, end);
+    assert_eq!(history.undo_stack[1].items, [copy(&["p"])]);
+    let paths = vec![PathBuf::from("/b/q")];
+    assert_eq!(
+        history.next_redo_operation(),
+        Some(QueuedFileOperation::Trash { paths }),
+        "先收走放了一半的，不然接着重做时名字被它占着"
+    );
+}
+
+/// 撤不了的（东西永久没了）：头一次失败留着，盘插回来还能撤；连着第二次一点都没撤动就丢掉，不挡住更早的。
+#[test]
+fn an_entry_that_fails_twice_with_nothing_done_makes_way_for_older_ones() {
+    let mut history = FileOperationHistory::new();
+    let mut queue = FakeQueue::default();
+    history.undo_stack.push(entry(renamed("/a/old", "/a/new")));
+    history.undo_stack.push(entry(renamed("/b/1", "/b/2")));
+    let mut press = |end| {
+        request(&mut history, &mut queue, HistoryDirection::Undo);
+        let (task_id, _) = queue.last();
+        end_replay(&mut history, &mut queue, task_id, end);
+        history.undo_stack.len()
+    };
+    let failed = || TaskEnd::Failed {
+        partial: FileOperationOutcome::NoHistory,
+        error: "gone".to_owned(),
+    };
+    let canceled = || TaskEnd::Canceled(FileOperationOutcome::NoHistory);
+
+    assert_eq!(press(failed()), 2);
+    assert_eq!(press(canceled()), 2, "用户自己取消的不算");
+    assert_eq!(press(failed()), 2);
+    assert_eq!(press(failed()), 1);
+    let end = TaskEnd::Completed(completed_rename("/a/new", "/a/old"));
+    assert_eq!(press(end), 0);
 }

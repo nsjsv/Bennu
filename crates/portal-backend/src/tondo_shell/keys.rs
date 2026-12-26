@@ -34,7 +34,7 @@ pub(super) fn routed_key(input: &KeyInput) -> Option<(keyboard::Key, keyboard::M
             }
             _ => None,
         },
-        Key::Function(_) | Key::Modifier => None,
+        Key::Insert | Key::Function(_) | Key::Modifier => None,
     }?;
     Some((key, routed_modifiers(input.modifiers)))
 }

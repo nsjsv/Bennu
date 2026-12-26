@@ -7,7 +7,9 @@ use std::path::Path;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::directory_metadata::{complete_entry_from_metadata, DiscoveredDirectoryEntry};
+use crate::directory_metadata::{
+    complete_entry_from_metadata, AccountNames, DiscoveredDirectoryEntry,
+};
 use crate::{
     discover_directory_with_progress, read_entry_attributes, resolve_directory_metadata,
     sort_entries, DirectoryEntry, DirectoryMetadataRequest, DirectoryMetadataRequirement, FileKind,
@@ -136,7 +138,8 @@ async fn every_path_records_what_a_link_points_to() {
         .map(|link| {
             let path = path_of(link);
             let metadata = fs::symlink_metadata(&path).unwrap();
-            complete_entry_from_metadata(path, OsString::from(link.0), false, &metadata)
+            let names = &mut AccountNames::default();
+            complete_entry_from_metadata(path, OsString::from(link.0), false, &metadata, names)
         })
         .collect::<Vec<_>>();
     assert_links_followed(&trashed);

@@ -575,18 +575,34 @@ impl DirectoryMetadataResolver {
     }
 }
 
+/// 一批条目的所有者、组叫什么，各查一次：查一次要读一遍账号文件，连着公司账号的还要问服务器。
+#[derive(Default)]
+pub(crate) struct AccountNames {
+    users: HashMap<u32, String>,
+    groups: HashMap<u32, String>,
+}
+
+impl AccountNames {
+    fn of(&mut self, metadata: &DirectoryFilesystemMetadata) -> DirectoryIdentityNames {
+        let user = |id| (self.users.entry(id).or_insert_with(|| user_name(id))).clone();
+        let group = |id| (self.groups.entry(id).or_insert_with(|| group_name(id))).clone();
+        DirectoryIdentityNames {
+            owner_name: metadata.user_id.map(user),
+            group_name: metadata.group_id.map(group),
+        }
+    }
+}
+
 pub(crate) fn complete_entry_from_metadata(
     path: PathBuf,
     name: OsString,
     is_hidden: bool,
     metadata: &std::fs::Metadata,
+    account_names: &mut AccountNames,
 ) -> DirectoryEntry {
     let kind = FileKind::of(metadata.file_type());
     let filesystem_metadata = filesystem_metadata_of(&path, metadata);
-    let identity_names = DirectoryIdentityNames {
-        owner_name: filesystem_metadata.user_id.map(user_name),
-        group_name: filesystem_metadata.group_id.map(group_name),
-    };
+    let identity_names = account_names.of(&filesystem_metadata);
     DirectoryEntry::from_record(Arc::new(EntryRecord::new(
         path,
         name,

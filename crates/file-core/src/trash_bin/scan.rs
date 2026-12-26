@@ -7,7 +7,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::directory_metadata::complete_entry_from_metadata;
+use crate::directory_metadata::{complete_entry_from_metadata, AccountNames};
 use crate::scan::is_hidden_name;
 use crate::{compare_entries, FileError, ScanOptions, ScanWarning};
 
@@ -50,6 +50,7 @@ pub(super) fn scan_trash_with_catalog(
     check_cancellation(&cancellation)?;
     let mut entries = Vec::new();
     let mut skipped = catalog.warnings;
+    let mut account_names = AccountNames::default();
 
     for location in catalog.locations {
         check_cancellation(&cancellation)?;
@@ -111,6 +112,7 @@ pub(super) fn scan_trash_with_catalog(
                 display_name,
                 is_hidden,
                 &payload_metadata,
+                &mut account_names,
             );
             entries.push(TrashEntry {
                 trash_path,

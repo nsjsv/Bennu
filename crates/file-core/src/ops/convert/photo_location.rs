@@ -2,15 +2,14 @@
 //! 只换掉 EXIF：解码进程读 EXIF、去掉 GPS 后交回字节，这里用 img-parts 把它换进 JPEG / PNG / WebP 的容器。
 //! 别的格式（HEIC、AVIF、TIFF……）换不了 EXIF：有地点时报错，不能当没有原样交出去。
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use img_parts::{DynImage, ImageEXIF};
 use sandboxed_decoding::protocol::ExifWithoutLocation;
 use sandboxed_decoding::{DecoderPool, SourceFile};
 
-use super::super::entry_creation::create_at_first_available_name;
-use crate::{EntryNameKind, FileError};
+use super::super::entry_creation::write_at_available_name;
+use crate::FileError;
 
 /// 去掉拍摄地点的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,19 +68,7 @@ fn write_copy(source: &Path, output_directory: &Path, exif: Vec<u8>) -> Result<P
         .file_name()
         .ok_or_else(|| failed("the photo has no file name".to_owned()))?;
     std::fs::create_dir_all(output_directory).map_err(|error| failed(error.to_string()))?;
-    create_at_first_available_name(
-        output_directory,
-        name,
-        EntryNameKind::File,
-        |path| {
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?
-                .write_all(&copy)
-        },
-        |path, source| FileError::CreateFile { path, source },
-    )
+    write_at_available_name(output_directory, name, &copy)
 }
 
 #[cfg(test)]

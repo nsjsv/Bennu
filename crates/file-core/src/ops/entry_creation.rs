@@ -2,9 +2,12 @@
 //! 创建（`create_dir`、`create_new`、`symlink`）返回的 `AlreadyExists`，不先查再建。
 
 use std::ffi::OsStr;
+use std::fs::{OpenOptions, Permissions};
 use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use super::entry_moves::move_to_available_name;
 use super::run_blocking;
 use crate::entry_naming::{entry_name_candidates, validate_entry_name, EntryNameKind};
 use crate::FileError;
@@ -69,7 +72,20 @@ pub async fn create_directory_at_available_name(preferred: PathBuf) -> Result<Pa
 
 /// 在 `preferred` 处新建空文件，被占用则续编号；返回实际建成的路径。
 pub async fn create_empty_file_at_available_name(preferred: PathBuf) -> Result<PathBuf, FileError> {
-    create_file_with_contents_at_available_name(preferred, Vec::new()).await
+    run_blocking(move || {
+        let (directory, name) = preferred_directory_and_name(&preferred)?;
+        create_at_first_available_name(
+            directory,
+            name,
+            EntryNameKind::File,
+            |path| {
+                let new = OpenOptions::new().write(true).create_new(true).open(path);
+                new.map(drop)
+            },
+            |path, source| FileError::CreateFile { path, source },
+        )
+    })
+    .await
 }
 
 /// 在 `preferred` 处新建文件并写入 `contents`，被占用则续编号；返回实际建成的路径。
@@ -79,22 +95,28 @@ pub async fn create_file_with_contents_at_available_name(
 ) -> Result<PathBuf, FileError> {
     run_blocking(move || {
         let (directory, name) = preferred_directory_and_name(&preferred)?;
-        create_at_first_available_name(
-            directory,
-            name,
-            EntryNameKind::File,
-            |path| {
-                let mut file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(path)?;
-                file.write_all(&contents)?;
-                file.flush()
-            },
-            |path, source| FileError::CreateFile { path, source },
-        )
+        write_at_available_name(directory, name, &contents)
     })
     .await
+}
+
+/// 在 `directory` 里写一个新文件。先写在隐藏的名字下，写完整了才换成正式的：盘满、被杀，都不会有半截的文件顶着正常
+/// 的名字留下。
+pub(crate) fn write_at_available_name(
+    directory: &Path,
+    name: &OsStr,
+    contents: &[u8],
+) -> Result<PathBuf, FileError> {
+    let written = tempfile::Builder::new()
+        .prefix(".bennu-new-")
+        .permissions(Permissions::from_mode(0o666))
+        .tempfile_in(directory)
+        .and_then(|mut file| file.write_all(contents).map(|()| file))
+        .map_err(|source| FileError::CreateFile {
+            path: directory.join(name),
+            source,
+        })?;
+    move_to_available_name(written.path(), directory, name)
 }
 
 #[cfg(test)]

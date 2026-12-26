@@ -544,6 +544,31 @@ fn undoing_an_advanced_new_folder_with_moved_items_moves_them_back() {
     );
 }
 
+/// 撤销时移进去的都回了原位，重做就照样再建、再移进去。
+#[test]
+fn redoing_an_advanced_new_folder_moves_the_items_in_again() {
+    let mut history = FileOperationHistory::new();
+    let mut queue = FakeQueue::default();
+    history.record(TaskEnd::Completed(advanced_new_folder_outcome(vec![
+        transfer("/docs/a.txt", "/docs/p/q/a.txt"),
+    ])));
+    request(&mut history, &mut queue, HistoryDirection::Undo);
+    let (task_id, _) = queue.last();
+    let undone = TaskEnd::Completed(FileOperationOutcome::NewFolderUngathered {
+        kept_directories: Vec::new(),
+    });
+    end_replay(&mut history, &mut queue, task_id, undone);
+
+    assert_eq!(
+        history.next_redo_operation(),
+        Some(QueuedFileOperation::CreateDirectories {
+            parent: PathBuf::from("/docs"),
+            names: vec!["p/q".to_owned(), "r".to_owned()],
+            gather_sources: vec![PathBuf::from("/docs/a.txt")],
+        })
+    );
+}
+
 #[test]
 fn undoing_an_advanced_new_folder_without_moved_items_trashes_its_top_level_folders() {
     let mut history = FileOperationHistory::new();

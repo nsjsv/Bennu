@@ -60,7 +60,7 @@ pub(crate) enum FileOperationHistoryItem {
     },
     /// 高级新建文件夹成果。没移入条目时撤销 = 顶层新目录整批进回收站（与单建
     /// CreateDirectory 同语义）；移入过条目时撤销 = 条目挪回原位、删掉新建的空目录
-    /// （与撤销收纳一致），重做不再可用（源路径已变）。
+    /// （与撤销收纳一致）。
     CreateDirectories {
         parent: PathBuf,
         leaves: Vec<String>,
@@ -621,18 +621,17 @@ impl FileOperationHistoryItem {
             }),
             Self::CreateDirectory { path } => create_directory_operation(path),
             Self::CreateEmptyFile { path } => create_empty_file_operation(path),
-            // 移入过条目后源路径已变，重做不可用；纯创建时按原叶子链重建。
+            // 按原叶子链重建；移入过的条目撤销时回了原位，照样再移进去。
             Self::CreateDirectories {
                 parent,
                 leaves,
                 moved,
                 ..
-            } if moved.is_empty() => Some(QueuedFileOperation::CreateDirectories {
+            } => Some(QueuedFileOperation::CreateDirectories {
                 parent: parent.clone(),
                 names: leaves.clone(),
-                gather_sources: Vec::new(),
+                gather_sources: transfer_sources(moved),
             }),
-            Self::CreateDirectories { .. } => None,
             Self::Trash { original_paths, .. } => Some(QueuedFileOperation::Trash {
                 paths: original_paths.clone(),
             }),

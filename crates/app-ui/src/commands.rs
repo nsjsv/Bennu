@@ -442,6 +442,8 @@ struct LoadedStartupSettings {
 fn load_startup_settings() -> LoadedStartupSettings {
     let loaded_app_config = config::load_and_repair_app_config();
     startup_trace::mark_once("startup_app_config_loaded");
+    let replaced_database =
+        config::replace_damaged_state_database(&config::default_state_database_path());
     let loaded_user_config = config::load_user_config_for_app_config(loaded_app_config.config);
     startup_trace::mark_once("startup_user_config_loaded");
     LoadedStartupSettings {
@@ -450,6 +452,7 @@ fn load_startup_settings() -> LoadedStartupSettings {
         settings_recoveries: loaded_app_config
             .recovery
             .into_iter()
+            .chain(replaced_database)
             .chain(loaded_user_config.recovery)
             .collect(),
     }

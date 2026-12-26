@@ -54,6 +54,7 @@ pub(crate) use stored_preferences::{
 mod user_config_loading;
 pub(crate) use user_config_loading::{
     load_user_config_for_app_config, read_user_preferences_without_repair,
+    replace_damaged_state_database,
 };
 mod user_preferences;
 pub(crate) use user_preferences::{save_user_preferences, stored_change, UserPreferences};

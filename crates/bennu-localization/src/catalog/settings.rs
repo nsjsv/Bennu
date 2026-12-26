@@ -329,6 +329,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Settings could not be loaded (%1). Defaults are in use and changes will not be saved this time.", "无法读取设置（%1）。本次使用默认设置，修改不会保存。"),
     ("The configuration file could not be loaded (%1). Defaults are in use and changes will not be written to it this time.", "无法读取配置文件（%1）。本次使用默认配置，不会写入配置文件。"),
     ("Settings from the old configuration file could not be saved (%1). They are in use for this session.", "旧配置文件中的设置没能保存（%1），本次仍然生效。"),
+    ("The file with your settings, open tabs and history was damaged, so Bennu started with a new one. The damaged file was kept as %1.", "保存设置、标签和历史的文件坏了，已换成新的。坏的那份留在 %1。"),
     // 关于
     ("Version %1", "版本 %1"),
     ("License", "许可证"),

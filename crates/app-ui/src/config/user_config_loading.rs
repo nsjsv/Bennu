@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use bennu_state::{PreferencesChange, StoreResult, UnreadablePreferences, UserSettingsStore};
+use bennu_state::{
+    PreferencesChange, StateDatabase, StoreResult, UnreadablePreferences, UserSettingsStore,
+};
 
 use super::app_config::AppConfig;
 use super::legacy_toml;
@@ -13,6 +15,25 @@ use super::{default_state_database_path, default_user_config, UserConfig, UserPr
 pub(crate) struct LoadedUserConfig {
     pub(crate) config: UserConfig,
     pub(crate) recovery: Option<SettingsRecovery>,
+}
+
+/// 状态库坏了就挪到一边，换一份新的：留着它，每次启动都读不到设置，改了也存不进去。
+pub(crate) fn replace_damaged_state_database(
+    state_database_path: &Path,
+) -> Option<SettingsRecovery> {
+    match StateDatabase::set_aside_damaged(state_database_path) {
+        Ok(damaged) => damaged.map(|backup| SettingsRecovery::DatabaseReplaced { backup }),
+        Err(error) => {
+            // 库照样打不开，接着读设置的会告诉用户；这里只留下为什么没能挪开。
+            tracing::error!(
+                target: "app_ui::startup",
+                event = "damaged_state_database_not_set_aside",
+                %error,
+                "the damaged state database could not be moved out of the way"
+            );
+            None
+        }
+    }
 }
 
 pub(crate) fn load_user_config_for_app_config(app_config: AppConfig) -> LoadedUserConfig {

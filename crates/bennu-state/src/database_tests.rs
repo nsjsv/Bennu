@@ -226,3 +226,31 @@ fn a_database_from_the_previous_release_opens_unchanged() {
         assert!(!table_exists(&previous, retired), "{retired}");
     }
 }
+
+#[test]
+fn a_damaged_database_makes_way_for_a_new_one() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("state.sqlite");
+    let damaged = [7; 4096];
+    std::fs::write(&path, damaged).unwrap();
+
+    let aside = StateDatabase::set_aside_damaged(&path).unwrap().unwrap();
+    std::fs::write(directory.path().join("state.sqlite-wal"), damaged).unwrap();
+
+    assert_eq!(std::fs::read(&aside).unwrap(), damaged);
+    StateDatabase::open(&path).unwrap();
+}
+
+#[test]
+fn a_database_that_works_or_cannot_be_opened_stays_where_it_is() {
+    let directory = tempdir().unwrap();
+    let working = directory.path().join("state.sqlite");
+    drop(StateDatabase::open(&working).unwrap());
+    let folder = directory.path().join("folder.sqlite");
+    std::fs::create_dir(&folder).unwrap();
+
+    assert_eq!(StateDatabase::set_aside_damaged(&working).unwrap(), None);
+    assert_eq!(StateDatabase::set_aside_damaged(&folder).unwrap(), None);
+    assert!(working.is_file());
+    assert!(folder.is_dir());
+}

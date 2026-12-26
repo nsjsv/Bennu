@@ -146,6 +146,30 @@ fn an_unopenable_database_uses_defaults_and_blocks_saving() {
     ));
 }
 
+/// 库坏了：换一份新的，设置照样存得进去，告诉用户坏的那份在哪。
+#[test]
+fn a_damaged_database_is_replaced_and_settings_can_be_saved_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("state.sqlite");
+    fs::write(&database, [7; 4096]).unwrap();
+
+    let Some(replaced @ SettingsRecovery::DatabaseReplaced { .. }) =
+        replace_damaged_state_database(&database)
+    else {
+        panic!("expected the database to be replaced");
+    };
+
+    assert_eq!(
+        load_user_config_from_sources(default_app_config(), &database, None).recovery,
+        None
+    );
+    assert_eq!(
+        SettingsPersistence::for_source(&[replaced], SettingsSource::Preferences),
+        SettingsPersistence::Writable
+    );
+    assert_eq!(replace_damaged_state_database(&database), None);
+}
+
 /// 数据库文件只读：照样能读，写不进去。
 fn make_read_only(database: &Path) {
     fs::set_permissions(database, fs::Permissions::from_mode(0o444)).unwrap();

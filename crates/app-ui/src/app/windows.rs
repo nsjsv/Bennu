@@ -544,10 +544,7 @@ impl FileBrowser {
                 height = preview_engine.preview_size.height,
                 "preview window resized"
             );
-            return Task::batch([
-                self.resize_document_preview(),
-                self.refresh_preview_thumbnail_for_size(),
-            ]);
+            return self.refresh_preview_thumbnail_for_size();
         }
         Task::none()
     }

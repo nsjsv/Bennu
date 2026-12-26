@@ -6,11 +6,12 @@ use tempfile::tempdir;
 
 use super::*;
 use crate::config;
-use crate::model::PreviewState;
+use crate::model::{PreviewSize, PreviewState};
 use bennu_preview::document_preview::{
     DocumentPageRenderResult, DocumentPageRequestKey, DocumentPageSize, DocumentPageView,
     DocumentPrepareOutcome, DocumentPreviewWorkspace, PreparedDocumentPreview,
 };
+use bennu_preview::engine::PreviewLoadSurface;
 
 fn prepare_current_document(browser: &mut FileBrowser, source: PathBuf, page_count: usize) {
     drop(browser.start_document_preview(source.clone()));
@@ -180,7 +181,7 @@ fn stale_page_and_scroll_are_rejected_after_width_bucket_resize() {
         page_index: 0,
     };
     browser.preview_engine.preview_size.width = 1100.0;
-    drop(browser.resize_document_preview());
+    drop(browser.fit_preview_to_surface());
     let resized = browser
         .preview_engine
         .active_document_preview_mut()
@@ -228,7 +229,7 @@ fn repeated_same_size_resize_keeps_document_viewport_key() {
         .unwrap()
         .viewport_key();
 
-    drop(browser.resize_document_preview());
+    drop(browser.fit_preview_to_surface());
 
     assert_eq!(
         browser
@@ -253,7 +254,7 @@ fn height_resize_advances_only_layout_generation_and_rejects_old_widget_event() 
         .unwrap()
         .viewport_key();
     browser.preview_engine.preview_size.height += 120.0;
-    drop(browser.resize_document_preview());
+    drop(browser.fit_preview_to_surface());
     let document = browser
         .preview_engine
         .active_document_preview_mut()
@@ -314,4 +315,30 @@ fn page_failure_stays_local_and_does_not_touch_global_error() {
             .page_view(0),
         DocumentPageView::Error(_)
     ));
+}
+
+/// 停靠栏拉宽了，预览面板里的文档照新的宽度重排。
+#[test]
+fn a_document_fills_the_panel_as_it_gets_wider() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("panel.pdf");
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.preview_engine.preview_load_surface = PreviewLoadSurface::RightDockedPanel;
+    let mut page_height = |width: f32| {
+        browser.measure_right_preview_panel(PreviewSize {
+            width,
+            height: 500.0,
+        });
+        match browser.preview_engine.active_document_preview_mut() {
+            Some(_) => drop(browser.fit_preview_to_surface()),
+            None => prepare_current_document(&mut browser, source.clone(), 1),
+        }
+        let document = browser.preview_engine.active_document_preview_mut();
+        document.unwrap().content_height()
+    };
+    for width in [300.0, 480.0, 360.0] {
+        let filled = (width - 24.0) * 800.0 / 600.0;
+        let height = page_height(width);
+        assert!((height - filled).abs() < 1.0, "{width}: {height} {filled}");
+    }
 }

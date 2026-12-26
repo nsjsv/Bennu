@@ -175,6 +175,13 @@ impl FileBrowser {
         self.surface_viewport(self.preview_engine.preview_load_surface)
     }
 
+    /// 预览内容照它现在有多大的地方排；没变时什么都不做。
+    pub(super) fn fit_preview_to_surface(&mut self) -> Task<Message> {
+        let size = self.preview_surface_viewport();
+        let fitting = self.preview_engine.preview_surface_resized(size);
+        crate::task::Task::preview(fitting.map(Message::Preview))
+    }
+
     /// 某一个面的媒体区视口尺寸（图片缩放平移按发消息的那个面算）。
     pub(super) fn surface_viewport(&self, surface: PreviewLoadSurface) -> PreviewSize {
         match surface {

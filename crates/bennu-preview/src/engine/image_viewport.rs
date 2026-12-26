@@ -105,10 +105,13 @@ impl super::PreviewEngine {
         self.load_full_image_when_magnified(panel, fit)
     }
 
-    /// 预览区域改了大小（窗口拉大、右侧面板变宽变高、底部终端开关）：适应窗口的大小跟着变，
+    /// 预览区域改了大小（窗口拉大、右侧面板变宽变高、底部终端开关）：文档重排；图适应窗口的大小跟着变，
     /// 放大后要的像素也变了，和缩放、平移之后一样，重新看要不要原尺寸、要读哪些块。大小没变时
     /// 什么都不做，宿主每条消息处理完都可以问一次，不用在每个改大小的入口各接一遍。
     pub fn preview_surface_resized(&mut self, panel_size: PreviewSize) -> Task<PreviewMessage> {
+        if let Some(PreviewState::Ready(PreviewContent::PagedDocument(_))) = &self.preview {
+            return self.fit_document_preview(panel_size);
+        }
         if self.image_surface == Some(panel_size) {
             return Task::none();
         }

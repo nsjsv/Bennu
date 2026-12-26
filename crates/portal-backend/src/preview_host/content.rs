@@ -74,8 +74,7 @@ pub(crate) fn handle_preview_message(
 
 /// 预览窗尺寸变化的 update 入口（main.rs 直转）：pending resize 匹配
 /// 语义 + 底部控件刷新（引擎侧）；文档重排与缩略图档位刷新需会话
-/// 体系，在此收口（主软件 handle_auxiliary_window_resized 预览分支的
-/// resize_document_preview + refresh_preview_thumbnail_for_size 同批）。
+/// 体系，在此收口。
 pub(crate) fn handle_window_resized(
     daemon: &mut PickerDaemon,
     window: window::Id,
@@ -90,9 +89,8 @@ pub(crate) fn handle_window_resized(
     }
     let preview_size = daemon.preview.engine.preview_size;
     Task::batch([
-        Task::preview(daemon.preview.engine.resize_document_preview()).map(Message::Preview),
         refresh_preview_thumbnail_after_resize(daemon),
-        // 放大的图要的像素跟着窗口大小变：超大图补读露出来的块，其余按需解原图。
+        // 文档照新的大小重排。放大的图要的像素跟着窗口大小变：超大图补读露出来的块，其余按需解原图。
         Task::preview(daemon.preview.engine.preview_surface_resized(preview_size))
             .map(Message::Preview),
     ])

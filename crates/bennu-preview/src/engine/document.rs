@@ -160,14 +160,18 @@ impl super::PreviewEngine {
         Some(self.schedule_document_page_renders())
     }
 
-    pub fn resize_document_preview(&mut self) -> Task<PreviewMessage> {
-        let preview_size = self.preview_size;
+    /// 文档照给它的地方重排；给的地方没变时什么都不做。
+    pub(super) fn fit_document_preview(&mut self, size: PreviewSize) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
-        if let Err(error) = document.resize(preview_size.width, preview_size.height) {
+        let before = document.viewport_key();
+        if let Err(error) = document.resize(size.width, size.height) {
             document.cancel();
             self.preview = Some(PreviewState::Error(error));
+            return Task::none();
+        }
+        if document.viewport_key() == before {
             return Task::none();
         }
         self.schedule_document_page_renders()

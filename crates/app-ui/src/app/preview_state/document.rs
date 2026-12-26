@@ -130,14 +130,6 @@ impl FileBrowser {
             None => Task::none(),
         }
     }
-
-    pub(in crate::app) fn resize_document_preview(&mut self) -> Task<Message> {
-        crate::task::Task::preview(
-            self.preview_engine
-                .resize_document_preview()
-                .map(Message::Preview),
-        )
-    }
 }
 
 #[cfg(test)]

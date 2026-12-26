@@ -7,14 +7,14 @@
 use std::cell::RefCell;
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use tondo::fonts::interface_fonts;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text_layer::grapheme_count;
 
 thread_local! {
     /// 量字的排版库：和界面同一套字体，每个线程建一次。
-    static FONTS: RefCell<FontSystem> =
-        RefCell::new(bennu_theme::font_families::interface_font_system());
+    static FONTS: RefCell<FontSystem> = RefCell::new(interface_fonts().font_system());
 }
 
 /// 量字宽用的字号：只取比例，够大让取整误差可以忽略就行。

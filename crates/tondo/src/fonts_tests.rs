@@ -267,3 +267,44 @@ fn an_answer_longer_than_the_pipe_arrives_whole() {
         Some(300_000)
     );
 }
+
+const CHOSEN_FONT_CHILD_ENV: &str = "TONDO_CHOSEN_FONT_TEST";
+
+/// 子进程那一头：字体库一个进程定一次，和别的测试分开跑。
+#[test]
+fn chosen_font_test_child() {
+    if std::env::var_os(CHOSEN_FONT_CHILD_ENV).is_none() {
+        return;
+    }
+    choose_families("Iced-Icons", "Iced-Icons");
+    let mut text = crate::TextSystem::new();
+    let laid_out_with = text.fonts().db();
+    for alias in [fontdb::Family::SansSerif, fontdb::Family::Monospace] {
+        assert_eq!(laid_out_with.family_name(&alias), "Iced-Icons");
+        assert_eq!(interface_fonts().database.family_name(&alias), "Iced-Icons");
+    }
+}
+
+/// 用户选的字体用在界面排的字上，不只是字体库里记着（0.7.0 的头两个测试版就是选了不起作用）。
+#[test]
+fn the_interface_is_laid_out_in_the_chosen_fonts() {
+    let config = std::env::temp_dir().join(format!("tondo-chosen-font-{}", std::process::id()));
+    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/test-data/fonts");
+    std::fs::write(
+        &config,
+        format!("<fontconfig><dir>{fonts}</dir><cachedir prefix=\"xdg\">tondo-test</cachedir></fontconfig>"),
+    )
+    .expect("write a fontconfig file");
+    let child = Command::new(std::env::current_exe().expect("locate the test executable"))
+        .args(["--exact", "fonts::tests::chosen_font_test_child"])
+        .env(CHOSEN_FONT_CHILD_ENV, "1")
+        .env("FONTCONFIG_FILE", &config)
+        .output()
+        .expect("run the child");
+    std::fs::remove_file(&config).expect("remove the fontconfig file");
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+}

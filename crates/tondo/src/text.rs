@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, Weight};
 
+use crate::fonts::interface_fonts;
 use crate::glyph::Glyph;
 use crate::scene::Command;
 use crate::{Color, Painter, Rect};
@@ -101,7 +102,7 @@ impl Default for TextSystem {
 }
 
 impl TextSystem {
-    /// 字体跟随系统，汉字等按界面语言回退到黑体（见 [`crate::fonts`]）。字体在另一个线程上读，头一次排字时才等它。
+    /// 字体照整个进程共用的那一份（[`interface_fonts`]）。字体在另一个线程上读，头一次排字时才等它。
     pub fn new() -> Self {
         Self {
             fonts: Fonts::load(),
@@ -216,7 +217,7 @@ impl TextSystem {
     }
 }
 
-/// 字体库。读系统字体要 30 毫秒上下（排版库起 `fc-list` 列字体，再问 fontconfig 挑哪款），在另一个线程上读，
+/// 字体库。头一次读系统字体要 30 毫秒上下（排版库起 `fc-list` 列字体，再问 fontconfig 挑哪款），在另一个线程上读，
 /// 和平台连显示服务器、开窗口同时进行。
 struct Fonts {
     loading: Option<std::thread::JoinHandle<FontSystem>>,
@@ -227,12 +228,12 @@ impl Fonts {
     fn load() -> Self {
         let loading = std::thread::Builder::new()
             .name("tondo-fonts".into())
-            .spawn(crate::fonts::system_font_system)
+            .spawn(|| interface_fonts().font_system())
             .inspect_err(|error| tracing::warn!(%error, "reading fonts on this thread instead"))
             .ok();
         let ready = std::cell::OnceCell::new();
         if loading.is_none() {
-            let _ = ready.set(crate::fonts::system_font_system());
+            let _ = ready.set(interface_fonts().font_system());
         }
         Self { loading, ready }
     }

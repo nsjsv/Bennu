@@ -34,7 +34,7 @@ pub(crate) fn run(
     )
 }
 
-/// 字体要在第一次排版前定下，等不到完整的设置加载：只读设置里的两项字体。读不了就跟随系统，出错由那次完整
+/// 字体要在第一次排版前选好，等不到完整的设置加载：只读设置里的两项字体。读不了就跟随系统，出错由那次完整
 /// 的加载提示。SVG 里的字（解码进程向主程序要字体）也按这份。
 fn adopt_chosen_fonts() {
     let preferences = crate::config::read_user_preferences_without_repair(
@@ -50,9 +50,9 @@ fn adopt_chosen_fonts() {
             ("", "")
         }
     };
-    bennu_theme::font_families::adopt_font_families(interface, monospace);
+    tondo::fonts::choose_families(interface, monospace);
     bennu_preview::svg_fonts::share_interface_fonts();
-    crate::startup_trace::mark("system_fonts_adopted");
+    crate::startup_trace::mark("interface_fonts_chosen");
 }
 
 pub(super) fn desktop_activation_subscription(

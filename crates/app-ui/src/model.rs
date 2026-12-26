@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bennu_state::StateDatabase;
 use bennu_theme::{AppearanceMode, ColorSchemePreset, MatugenColors, ThemeMode};
 use bennu_ui_types::keyboard;
 use bennu_ui_types::{mouse, window, Point};
@@ -9,10 +7,7 @@ use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
     StorageDeviceSnapshot, TerminalChoice,
 };
-use file_core::{
-    DirectoryDiscoveryBatch, DirectoryEntry, DirectoryMetadataResolution, FileKind,
-    TrashRestoreEntry, TrashScan,
-};
+use file_core::{DirectoryDiscoveryBatch, DirectoryMetadataResolution, TrashScan};
 use file_search::{
     SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
@@ -28,7 +23,7 @@ use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::app::finished_operation::FinishedOperation;
 use crate::app::PlannedLanding;
-use crate::config::{RenderingGpuPreference, UiLanguage, UiLanguageSetting, UserConfig};
+use crate::config::{RenderingGpuPreference, UiLanguageSetting};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::shortcuts::CaptureSlot;
 use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
@@ -37,6 +32,24 @@ use file_operations::QueuedTransfer;
 
 pub(crate) use file_core::{TransferConflictItem, TransferConflictMetadata};
 
+mod deletion;
+pub(crate) use deletion::{DestructiveActionConfirmation, FileDeleteAction};
+mod file_menu;
+pub(crate) use file_menu::{FileContextMenuState, FileMenuPlace, FileMenuTargetKind};
+mod landing;
+pub(crate) use landing::{FileDropPrompt, LandingFolder, PendingOperation, TransferSources};
+mod middle_press;
+pub(crate) use middle_press::entry_middle_press_message;
+mod startup_plan;
+pub(crate) use startup_plan::{
+    ClassifiedStartupSession, LoadedStateDatabase, StartupDirectoryAvailability,
+    StartupDirectoryValidationRequest, StartupEnvironment, StartupSessionPlan,
+    StartupSessionPlanRequest, StartupSessionSource,
+};
+mod transfer_conflict;
+pub(crate) use transfer_conflict::{
+    TransferConflictChoice, TransferConflictMode, TransferConflictState,
+};
 mod address_bar;
 pub(crate) use address_bar::{
     displayed_address_directory, AddressEditingSession, AddressEditingSessionId,
@@ -203,56 +216,6 @@ pub(crate) enum ScrollbarRegion {
     PaneList(BrowserPaneId),
     PaneIcons(BrowserPaneId),
     ColumnBrowser(BrowserPaneId),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StartupDirectoryValidationRequest {
-    pub(crate) generation: u64,
-    pub(crate) input: String,
-    pub(crate) directory: PathBuf,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StartupDirectoryAvailability {
-    Usable,
-    Unavailable,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StartupSessionSource {
-    Home,
-    CustomDirectory(PathBuf),
-    PreviousSession,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StartupSessionPlanRequest {
-    pub(crate) home: PathBuf,
-    pub(crate) source: StartupSessionSource,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum StartupSessionPlan {
-    Directory {
-        directory: PathBuf,
-        error: Option<String>,
-    },
-    Session(BrowserSessionSnapshot),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ClassifiedStartupSession {
-    pub(crate) request: StartupSessionPlanRequest,
-    pub(crate) plan: StartupSessionPlan,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct LoadedStateDatabase {
-    pub(crate) database: StateDatabase,
-    pub(crate) column_width_overrides: HashMap<usize, f32>,
-    /// 上次保存栏宽时的参考内容宽度;None 表示旧数据未记录过(按当前窗口兜底)。
-    pub(crate) column_width_reference_content_width: Option<f32>,
-    pub(crate) classified_startup_session: Option<ClassifiedStartupSession>,
 }
 
 #[derive(Debug, Clone)]
@@ -794,199 +757,11 @@ pub(crate) enum Message {
     TransferConflictCancelRequested,
 }
 
-/// 条目中键按压的消息路由契约：真实目录、指向目录的链接沿用「开新标签/分屏」；其余
-/// 条目（入口 gate 已保证是受支持压缩包）改为直接智能解压。按 kind
-/// 而非扩展名判定——.zip 后缀的真实目录必须继续按目录处理，目录语义
-/// 优先于压缩包扩展名。
-pub(crate) fn entry_middle_press_message(
-    pane_id: BrowserPaneId,
-    entry: &DirectoryEntry,
-) -> Message {
-    if entry.followed_kind() == FileKind::Directory {
-        Message::OpenDirectoryFromMiddleClick(pane_id, entry.path().to_path_buf())
-    } else {
-        Message::ArchiveMiddlePressed(pane_id, entry.path().to_path_buf())
-    }
-}
-
-#[cfg(test)]
-mod middle_press_routing_tests;
-
 // bennu-preview 的面板泛型以 `Message: From<PreviewMessage>` 为边界契约
 // （portal 同形实现）；预览消息只在 FileBrowser::handle_preview_message 处理。
 impl From<PreviewMessage> for Message {
     fn from(message: PreviewMessage) -> Self {
         Message::Preview(message)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum PendingOperation {
-    Copy(TransferSources),
-    Move(TransferSources),
-    /// 在落点建指向它们的链接。
-    Link(TransferSources),
-}
-
-/// 一批要复制、移动的源，和从哪儿读：以管理员身份看着的文件夹里的要经 admin 后端读。
-#[derive(Debug, Clone)]
-pub(crate) struct TransferSources {
-    pub(crate) paths: PreparedPaths,
-    pub(crate) access: desktop_linux::FileAccess,
-}
-
-/// 复制、移动、粘贴落到哪个文件夹，以什么身份往里写。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LandingFolder {
-    pub(crate) directory: PathBuf,
-    pub(crate) access: desktop_linux::FileAccess,
-}
-
-impl LandingFolder {
-    pub(crate) fn own(directory: PathBuf) -> Self {
-        Self {
-            directory,
-            access: desktop_linux::FileAccess::Own,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FileDropPrompt {
-    pub(crate) paste_directory: PathBuf,
-    /// 以什么身份往里放：拖到以管理员身份看着的文件夹里的以管理员身份。
-    pub(crate) access: desktop_linux::FileAccess,
-    pub(crate) paths: Vec<PathBuf>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum DestructiveActionConfirmation {
-    DeleteTrashEntries {
-        entries: Vec<TrashRestoreEntry>,
-    },
-    DeletePermanently {
-        paths: Vec<PathBuf>,
-    },
-    /// 以管理员身份看着的文件夹里删：没有回收站，直接删掉。
-    DeleteAsAdministrator {
-        paths: Vec<PathBuf>,
-    },
-    DeleteUntrashable {
-        paths: Vec<PathBuf>,
-    },
-    EmptyTrash,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TransferConflictMode {
-    Copy,
-    Move,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TransferConflictChoice {
-    Replace,
-    Skip,
-    /// 保留两者:目标不变,策略设为 KeepBoth,由复制/移动引擎在提交时续编号为「名字 2」。
-    KeepBoth,
-    /// 合并:仅源与目标都是目录时提供,展开成子项传输后再逐项走冲突流程。
-    Merge,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct TransferConflictState {
-    pub(crate) mode: TransferConflictMode,
-    /// 两头以什么身份读写：有一头是管理员时冲突按 GVfs 查、「合并」由执行时做（不先展开）。
-    pub(crate) access: file_operations::TransferAccess,
-    pub(crate) transfers: Vec<QueuedTransfer>,
-    pub(crate) conflicts: Vec<TransferConflictItem>,
-    pub(crate) current_index: usize,
-    pub(crate) apply_to_all: bool,
-}
-
-impl TransferConflictState {
-    pub(crate) fn current_conflict(&self) -> Option<&TransferConflictItem> {
-        self.conflicts.get(self.current_index)
-    }
-
-    /// 还没答的冲突（当前这个起）：前面的已经按回答标在传输上，不能再问、再合并。
-    pub(crate) fn pending_conflicts(&self) -> &[TransferConflictItem] {
-        self.conflicts.get(self.current_index..).unwrap_or_default()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct StartupEnvironment {
-    pub(crate) home: PathBuf,
-    pub(crate) system_language: UiLanguage,
-    pub(crate) user_config: UserConfig,
-    /// 读设置、配置时要告诉用户的事；界面接收后提示一次并据此决定能否写回。
-    pub(crate) settings_recoveries: Vec<crate::config::SettingsRecovery>,
-    /// 各文件夹单独选过的排序。启动目录一读就要用，所以和设置一起读，不等状态库那一步。
-    pub(crate) folder_sorts: Result<Vec<bennu_state::StoredFolderSort>, String>,
-    pub(crate) state_database_path: PathBuf,
-}
-
-/// 文件区菜单在哪儿打开：文件夹里能粘贴、新建；搜索结果里没有落点，多一项「打开所在
-/// 文件夹」。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileMenuPlace {
-    Folder,
-    SearchResults,
-    /// 以管理员身份看着的文件夹。
-    Administrator,
-}
-
-/// 菜单打在什么上：「计算校验」只给文件，「加入收藏夹」只给还没收藏的文件夹。
-/// 空白处菜单没有目标，按文件记（只有条目菜单看它）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileMenuTargetKind {
-    File,
-    Folder,
-    FavoriteFolder,
-}
-
-impl FileMenuTargetKind {
-    pub(crate) fn is_directory(self) -> bool {
-        self != Self::File
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct FileContextMenuState {
-    pub(crate) place: FileMenuPlace,
-    pub(crate) target: Option<PathBuf>,
-    pub(crate) target_kind: FileMenuTargetKind,
-    pub(crate) paste_directory: PathBuf,
-    pub(crate) selection: SelectionMenuAvailability,
-    pub(crate) delete_action: FileDeleteAction,
-    /// 打开菜单时按 pane 视图模式求值的分组方式入口门控
-    /// （仅空白菜单为真）；渲染层只读该结果，不再感知视图模式。
-    pub(crate) grouping_entry_visible: bool,
-    /// 选中的里面有压缩包：解压那一组才出现。
-    pub(crate) some_archives: bool,
-    /// 菜单发起位置在压缩包内部（含包根）：条目菜单切换为只读子集。
-    pub(crate) inside_archive: bool,
-    /// 打开菜单那一刻适用于这一批的自定义动作和服务菜单。
-    pub(crate) actions: crate::actions::ApplicableActions,
-    /// 「标签」子菜单要的：这一批是哪些、各有什么标签、已知标签和颜色。
-    pub(crate) tags: crate::app::tags::MenuTags,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileDeleteAction {
-    MoveToTrash,
-    DeletePermanently,
-    MixedSelection,
-}
-
-impl FileDeleteAction {
-    pub(crate) fn label(self) -> String {
-        match self {
-            Self::MoveToTrash => tr!("Move to Trash"),
-            Self::DeletePermanently => tr!("Delete Permanently"),
-            Self::MixedSelection => tr!("Delete"),
-        }
     }
 }
 

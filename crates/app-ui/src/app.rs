@@ -11,6 +11,7 @@ mod archive_member_password_tests;
 pub(crate) mod archive_password;
 pub(crate) mod asks;
 mod batch_rename;
+mod boot;
 pub(crate) mod checksum;
 mod column_resize;
 mod config_persistence;
@@ -94,6 +95,7 @@ mod search_index_switch;
 mod search_location;
 mod search_paths;
 mod selection;
+mod subscriptions;
 pub(crate) use selection::{ComputedTraits, PlannedLanding};
 mod session_persistence;
 mod session_restore;
@@ -159,21 +161,12 @@ pub(crate) use super_box::SuperBoxMessage;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
-use crate::subscription::Subscription;
-use crate::task::Task;
 use bennu_ui_types::keyboard;
 use bennu_ui_types::window;
 use bennu_ui_types::Point;
-use desktop_linux::{DesktopActivationEvent, DesktopActivationRuntime, TerminalChoice};
+use desktop_linux::{DesktopActivationRuntime, TerminalChoice};
 use file_core::ScanOptions;
-
-// 媒体预览流式订阅（自本 crate 订阅桥下沉 bennu-preview 后直连）：
-// 输出 PreviewMessage，经 Message::Preview 包装回流引擎。
-use bennu_preview::animated_image_preview::animated_image_preview_subscription;
-use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
-use bennu_preview::video_preview::video_preview_subscription;
 
 use bennu_theme::{AppearanceMode, ApplicationTheme};
 
@@ -181,26 +174,16 @@ use crate::app::application_shutdown::ApplicationShutdownPhase;
 use crate::app::archive_creation::ArchiveCreationState;
 use crate::app::archive_extraction::ArchiveExtractionState;
 use crate::app::checksum::ChecksumState;
-use crate::app::runtime::{
-    desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
-    matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
-    storage_change_subscription, system_mode_subscription,
-};
-use crate::app::windows::{
-    default_preview_size, MAIN_WINDOW_INITIAL_HEIGHT, MAIN_WINDOW_INITIAL_WIDTH,
-};
 use crate::command_line::ApplicationLaunchRequest;
-use crate::commands::startup_environment_command;
 use crate::config;
 use crate::config::UiLanguage;
 use crate::model::ConvertState;
 use crate::model::{
     AdvancedNewFolderState, ApplicationLogViewState, BatchRenameState, BrowserPane, BrowserPaneId,
-    BrowserPaneLayout, BrowserTab, ClipboardBatch, ContextMenuSettingsPage, CreatedEntryAfter,
-    DestructiveActionConfirmation, DirectoryOrderPhase, FileAreaMenuItem, FileDropPrompt,
-    FilePropertiesState, Message, PaneAddressEditingSession, PreviewWindowProfile, PulledTab,
-    SearchServiceState, SettingsCategory, SettingsSubpage, SidebarLocation,
-    StartupDirectoryValidationRequest, TransferConflictState, TrashRefreshState,
+    BrowserPaneLayout, ClipboardBatch, ContextMenuSettingsPage, CreatedEntryAfter,
+    DestructiveActionConfirmation, FileAreaMenuItem, FileDropPrompt, FilePropertiesState,
+    PaneAddressEditingSession, PulledTab, SearchServiceState, SettingsCategory, SettingsSubpage,
+    SidebarLocation, StartupDirectoryValidationRequest, TransferConflictState, TrashRefreshState,
 };
 use crate::network_connections::{NetworkConnectionEditorState, NetworkConnectionState};
 use crate::open_with::OpenWithState;
@@ -208,12 +191,10 @@ use crate::operation_history::FileOperationHistory;
 use crate::shortcuts::ShortcutCaptureState;
 use crate::sidebar_devices::SidebarDeviceState;
 use crate::startup_rendering::StartupRendering;
-use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
 use ::file_operations::FileOperationQueue;
+
 const POINTER_DRAG_ACTIVATION_DISTANCE: f32 = 3.0;
-const SEARCH_SERVICE_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
-const APPLICATION_LOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(crate) struct FileBrowser {
     pub(crate) home_dir: PathBuf,
@@ -542,465 +523,6 @@ impl FileBrowser {
 
     pub(crate) fn preview_directory_expand_levels(&self) -> u8 {
         self.user_config.preview_directory_expand_levels
-    }
-
-    /// Tondo 外壳用：主窗口由 Tondo 开，这里只给它一个编号（状态机里按编号认主窗口）。跟着来的激活直接交上。
-    pub(crate) fn boot_for_tondo(
-        application_launch_request: ApplicationLaunchRequest,
-        file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
-        initial_desktop_activation: Option<DesktopActivationEvent>,
-        startup_rendering: StartupRendering,
-    ) -> (Self, Task<Message>) {
-        let (browser, initial_tasks) = Self::new_with_main_window(
-            config::ui_thread_startup_config(),
-            window::Id::unique(),
-            application_launch_request,
-            file_manager_activation,
-            startup_rendering,
-        );
-        let activation = initial_desktop_activation
-            .map(Message::DesktopActivationReceived)
-            .map(Task::done)
-            .unwrap_or_else(Task::none);
-        (browser, Task::batch([initial_tasks, activation]))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new(user_config: config::UserConfig) -> (Self, Task<Message>) {
-        Self::new_with_launch_request(user_config, ApplicationLaunchRequest::ConfiguredStartup)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_launch_request(
-        user_config: config::UserConfig,
-        application_launch_request: ApplicationLaunchRequest,
-    ) -> (Self, Task<Message>) {
-        Self::new_with_main_window(
-            user_config,
-            window::Id::unique(),
-            application_launch_request,
-            None,
-            StartupRendering {
-                preference: config::DEFAULT_RENDERING_GPU_PREFERENCE,
-                backend: crate::startup_rendering::StartupRenderingBackend::Software,
-            },
-        )
-    }
-
-    /// 启动时界面的深浅：系统深浅还没读到，和界面一样按浅色起步。
-    fn startup_appearance(user_config: &config::UserConfig) -> AppearanceMode {
-        ApplicationTheme::new(AppearanceMode::Light).effective_mode(user_config.theme_mode)
-    }
-
-    fn new_with_main_window(
-        user_config: config::UserConfig,
-        main_window: window::Id,
-        application_launch_request: ApplicationLaunchRequest,
-        file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
-        startup_rendering: StartupRendering,
-    ) -> (Self, Task<Message>) {
-        startup_trace::mark_once("file_browser_new_started");
-        // 认领主实例时用的可能是命令行的 `--new-window`；之后别的程序叫 `FileManager1` 时按设置走。
-        if let Some(activation) = &file_manager_activation {
-            activation.set_launch_window_policy(user_config.launch_window_policy.desktop());
-        }
-        let window_icon_appearance = Self::startup_appearance(&user_config);
-        let placeholder_dir = PathBuf::from("/");
-        let options = ScanOptions::default();
-        let initial_view_mode = user_config.browser_view_mode;
-        let (search_service, start_search_service) =
-            Self::search_service_as_configured(&user_config);
-        let mut initial_tab = BrowserTab::directory(0, placeholder_dir.clone());
-        initial_tab.choose_view_mode(initial_view_mode);
-        initial_tab.directory_order_phase = DirectoryOrderPhase::Ready {
-            field: options.sort_field,
-            direction: options.sort_direction,
-        };
-        // 引擎配置快照自 UserConfig 填充（此后每次偏好持久化同步刷新，
-        // 见 config_persistence.rs），预览域行为参数单一来源仍是持久化层。
-        let preview_engine_config = bennu_preview::engine::PreviewEngineConfig {
-            directory_expand_levels: user_config.preview_directory_expand_levels,
-            extension_rules: user_config.preview_extension_rules.clone(),
-            size_limits: user_config.preview_size_limits,
-        };
-        let initial_pane = BrowserPane::new(BrowserPaneId::PRIMARY, initial_tab);
-        let mut browser = Self {
-            home_dir: placeholder_dir,
-            trash_refresh: TrashRefreshState::default(),
-            trash_batch_rescan_pending: false,
-            hovered_entry: None,
-            cursor_paste_directory: None,
-            preview_engine: bennu_preview::engine::PreviewEngine::new(
-                preview_engine_config,
-                default_preview_size(PreviewWindowProfile::Regular),
-            ),
-            next_directory_metadata_request_generation: 1,
-            directory_metadata_in_flight: Default::default(),
-            entry_attribute_reads: Default::default(),
-            folder_styles: Default::default(),
-            git_status: Default::default(),
-            entry_metadata_revision: 0,
-            main_window,
-            file_manager_activation,
-            focused_window: main_window,
-            system_focused_window: None,
-            focused_side_window: None,
-            thumbnail_cache: ThumbnailCache::new(thumbnails::thumbnail_cache_dir()),
-            grid_shown: HashMap::new(),
-            open_with: None,
-            many_openings: None,
-            super_box: None,
-            super_box_commands: Default::default(),
-            file_drop_prompt: None,
-            admin_open_prompt: None,
-            archive_creation: None,
-            convert: None,
-            launcher_editing: None,
-            checksum: None,
-            archive_extraction: None,
-            archive_member_password: None,
-            encrypted_unlock: None,
-            space_shortage: std::collections::VecDeque::new(),
-            network_address: None,
-            network_address_attempts: 0,
-            network_neighborhoods: Default::default(),
-            batch_rename: None,
-            advanced_new_folder: None,
-            tag_editor: None,
-            known_tags: Vec::new(),
-            sidebar_tags: tags::SidebarTags::default(),
-            menu_tags: tags::MenuTags::default(),
-            incoming_orders: Default::default(),
-            tag_writes: tags::TagWrites::default(),
-            pending_created_entry_after: None,
-            sidebar_locations: Vec::new(),
-            shelf: shelf::Shelf::default(),
-            own_drag: None,
-            sidebar_devices: SidebarDeviceState::loading(),
-            network_connections: NetworkConnectionState::default(),
-            network_connection_editor: None,
-            sidebar_width_when_shown: user_config.sidebar_width,
-            right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
-            gallery_pictures: gallery::GalleryPictures::default(),
-            gallery_neighbours: gallery_neighbours::GalleryNeighbours::default(),
-            measured_main_window_preview: None,
-            info_panel: info_panel::InfoPanelState::default(),
-            menu_target: None,
-            dock_hover: dock_hover::DockHoverState::default(),
-            quick_actions: quick_actions_panel::QuickActionsPanel::default(),
-            selection_traits: selection::SelectionTraitsCache::default(),
-            folder_tree: None,
-            renaming: None,
-            pending_created_entry_rename: None,
-            clipboard_batch: None,
-            transfer_conflict: None,
-            destructive_action_confirmation: None,
-            settings_window: None,
-            tondo_windows: None,
-            tondo_windows_generation: 0,
-            main_window_export: None,
-            properties: None,
-            properties_load_generation: 0,
-            transfer_tasks: transfer::TransferTasks::default(),
-            checked_devices: transfer::CheckedDevices::default(),
-            local_send: None,
-            local_send_page: transfer::LocalSendPage::Devices,
-            transfer_history: transfer::TransferHistory::default(),
-            link_receiving: transfer::LinkReceiving::default(),
-            favorite_alias_inputs: HashMap::new(),
-            transfer_runtime: None,
-            local_send_inbox: transfer_service::LocalSendInbox::default(),
-            transfer_receiver_role: transfer::ReceiverRole::Unclaimed,
-            transfer_session: None,
-            incoming_transfers: std::collections::VecDeque::new(),
-            send_verification_shown: None,
-            verification_look: transfer::VerificationLook::default(),
-            incoming_messages: std::collections::VecDeque::new(),
-            transfer_device_alias_input: String::new(),
-            transfer_port_input: String::new(),
-            transfer_pin_input: None,
-            transfer_pin_invalid: false,
-            transfer_port_invalid: false,
-            transfer_download_dir_input: String::new(),
-            transfer_download_dir_invalid: false,
-            panes: vec![initial_pane],
-            pane_layout: BrowserPaneLayout::Single {
-                active: BrowserPaneId::PRIMARY,
-            },
-            pulled_tab: None,
-            options: options.clone(),
-            folder_sorts: crate::model::FolderSorts::default(),
-            application_launch_request,
-            startup_location: startup::StartupLocation::Unresolved,
-            user_config: user_config.clone(),
-            preview_size_limit_inputs: config::preview_size_limit_inputs(
-                &user_config.preview_size_limits,
-            ),
-            preview_size_limit_errors: [const { None }; config::PreviewSizeLimitKind::ALL.len()],
-            preview_extension_inputs: [const { String::new() }; 7],
-            preview_extension_input_errors: [const { None }; 7],
-            preview_extension_expanded: [false; 7],
-            preview_directory_expand_levels_input: user_config
-                .preview_directory_expand_levels
-                .to_string(),
-            preview_directory_expand_levels_error: None,
-            startup_custom_directory_input: user_config
-                .startup_custom_directory
-                .to_string_lossy()
-                .into_owned(),
-            startup_custom_directory_error: None,
-            pending_startup_directory_validation: None,
-            startup_directory_validation_generation: 0,
-            rendering_gpu_preference: user_config.rendering_gpu_preference,
-            restart_notice_visible: false,
-            troubleshooting_info_copied: false,
-            installed_fonts: font_settings::InstalledFontList::default(),
-            installed_terminals: Vec::new(),
-            startup_rendering,
-            address_editing: None,
-            next_address_editing_session_id: 1,
-            column_width_overrides: HashMap::new(),
-            column_width_reference_content_width: MAIN_WINDOW_INITIAL_WIDTH,
-            terminal_emulator: user_config.terminal_emulator.clone(),
-            terminal_panel: crate::terminal_panel::TerminalPanelState::new(),
-            selected_settings_category: SettingsCategory::General,
-            context_menu_settings_page: ContextMenuSettingsPage::FileEntry,
-            settings_reset: None,
-            context_menu_preview_expansion: None,
-            settings_subpage: None,
-            search_service,
-            search_history_interaction: crate::model::SearchHistoryInteraction::default(),
-            summoned_search_box: false,
-            toolbar_editing: None,
-            toolbar_pictures: toolbar_icons::ToolbarPictures::new(),
-            search_filter_menu: None,
-            next_search_workspace_session_id: 1,
-            focused_column_directory: None,
-            last_pointer_clicked_column_directory: None,
-            rename_input: String::new(),
-            rename_input_history: file_operations::RenameInputHistory::default(),
-            rename_rejection: None,
-            global_error_notification: None,
-            next_global_error_notification_generation: 0,
-            application_logs: ApplicationLogViewState::new(
-                crate::runtime_logging::journald_initialization_warning(),
-            ),
-            system_language: UiLanguage::English,
-            cursor_position: None,
-            main_window_video_fullscreen: false,
-            main_window_width: MAIN_WINDOW_INITIAL_WIDTH,
-            main_window_height: MAIN_WINDOW_INITIAL_HEIGHT,
-            keyboard_modifiers: keyboard::Modifiers::default(),
-            shortcut_capture: None,
-            column_return_targets: HashMap::new(),
-            pending_keyboard_column_focus: None,
-            operation_queue: FileOperationQueue::new(),
-            state_database: None,
-            operation_history: FileOperationHistory::new(),
-            action_library: crate::actions::ActionLibrary::empty(),
-            action_runs: actions::ActionRuns::default(),
-            rules: actions::Rules::default(),
-            action_hint: None,
-            list_directory_summary_cache: crate::model::ListDirectorySummaryCache::default(),
-            user_preferences_save_in_flight: false,
-            pending_user_preferences_save: None,
-            user_preferences_seen: user_config.user_preferences(),
-            app_config_seen: config::AppConfig::from_user_config(&user_config),
-            user_preferences_persistence: config::SettingsPersistence::Writable,
-            app_config_persistence: config::SettingsPersistence::Writable,
-            pending_browser_session_save: false,
-            browser_session_saves_in_flight: 0,
-            last_browser_session_save: None,
-            next_tab_id: 1,
-            type_ahead: file_core::type_ahead::TypeAheadBuffer::default(),
-            vim: crate::shortcuts::VimState::default(),
-            shortcut_help_open: false,
-            closed_tabs: Vec::new(),
-            next_pane_id: 1,
-            // 读到系统设置之前按浅色。
-            application_theme: ApplicationTheme::new(AppearanceMode::Light),
-            window_icon_appearance,
-            application_shutdown_phase: ApplicationShutdownPhase::Running,
-            articles_open: false,
-        };
-        browser.preview_engine.owner_window = Some(main_window);
-        browser.refresh_current_language();
-        browser.apply_media_preferences_to_preview();
-        browser.refresh_column_width_reference_content_width();
-        startup_trace::mark_once("file_browser_new_ready");
-        let thumbnail_cache_trimming = Task::future(thumbnails::keep_thumbnail_cache_trimmed(
-            browser.thumbnail_cache.cache_dir().to_path_buf(),
-        ))
-        .discard();
-        (
-            browser,
-            Task::batch([
-                startup_environment_command(),
-                start_search_service,
-                thumbnail_cache_trimming,
-            ]),
-        )
-    }
-
-    fn desktop_activation_subscription(&self) -> Option<Subscription<Message>> {
-        let runtime = self.file_manager_activation.as_ref()?;
-        self.accepts_desktop_requests()
-            .then(|| desktop_activation_subscription(Arc::clone(runtime)))
-    }
-
-    /// 接收端只能取一次的流：窗口关了、活还在后台做时也留着。扔了再开窗口就接不上：收不到再次启动，终端不动，
-    /// LocalSend 收不到东西。
-    fn single_use_subscriptions(&self) -> Vec<Subscription<Message>> {
-        let mut subscriptions = vec![
-            self.terminal_events_subscription(),
-            self.local_send_inbox.subscription(),
-        ];
-        subscriptions.extend(self.desktop_activation_subscription());
-        // 常驻 LocalSend 服务事件：单流常驻，服务重启换代时重挂。
-        if let Some(runtime) = &self.transfer_runtime {
-            subscriptions.push(transfer_service::local_send_event_subscription(
-                runtime.generation,
-                runtime.events.share(),
-            ));
-        }
-        subscriptions
-    }
-
-    pub(crate) fn subscription(&self) -> Subscription<Message> {
-        if !self.application_shutdown_phase.is_running() {
-            if self.application_shutdown_phase.is_draining() {
-                // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
-                // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
-                return Subscription::batch(self.single_use_subscriptions());
-            }
-            return Subscription::none();
-        }
-
-        let mut subscriptions: Vec<Subscription<Message>> = self
-            .tondo_windows
-            .as_ref()
-            .map(|windows| windows.subscription())
-            .into_iter()
-            .collect();
-        subscriptions.extend(self.single_use_subscriptions());
-        if let Some(runtime) = &self.transfer_runtime {
-            if self.waits_for_receiver_lock() {
-                subscriptions.push(transfer::receiver_lock_subscription());
-            }
-            if self.shows_device_list() {
-                subscriptions.push(transfer_service::device_list_watch_subscription(
-                    runtime.generation,
-                    runtime.handle.device_list_watch(),
-                ));
-            }
-        }
-        subscriptions.push(storage_change_subscription());
-        subscriptions.extend(self.network_neighborhood_subscriptions());
-        subscriptions.push(matugen_colors_subscription(
-            config::matugen_theme_file_path(),
-        ));
-        subscriptions.push(system_mode_subscription());
-
-        let include_hidden = self.options.include_hidden;
-        let revealing = self.directories_listing_revealed_entries();
-        subscriptions.extend(self.watched_directories().into_iter().map(|directory| {
-            let passes_hidden = include_hidden || revealing.contains(directory.as_path());
-            directory_watch_subscription(directory, passes_hidden)
-        }));
-
-        if self.settings_window.is_some()
-            && self.selected_settings_category == crate::model::SettingsCategory::Index
-            && !self.search_service.is_off()
-        {
-            subscriptions.push(
-                Subscription::every(SEARCH_SERVICE_STATUS_REFRESH_INTERVAL)
-                    .map(|_| Message::SearchServiceStatusRefreshRequested),
-            );
-        }
-
-        if self.settings_window.is_some()
-            && matches!(
-                self.settings_subpage,
-                Some(crate::model::SettingsSubpage::Logs)
-            )
-        {
-            subscriptions.push(
-                Subscription::every(APPLICATION_LOG_REFRESH_INTERVAL)
-                    .map(|_| Message::ApplicationLogsRefreshRequested),
-            );
-        }
-
-        if let Some(properties) = &self.properties {
-            subscriptions.extend(
-                properties
-                    .watched_directories()
-                    .into_iter()
-                    .map(properties_watch_subscription),
-            );
-        }
-
-        if self.has_trash_tab() {
-            subscriptions.extend(
-                // 回收站列表来自快照，任何变化都要重拉快照。
-                file_core::trash_bin::trash_watch_directories()
-                    .into_iter()
-                    .map(|directory| directory_watch_subscription(directory, true)),
-            );
-        }
-
-        // 拿其他 Bennu 进程改的设置:状态库有写入时重新读。
-        if let Some(database) = self.state_database.as_ref() {
-            subscriptions.push(state_database_subscription(database.path().to_path_buf()));
-        }
-
-        if !self.search_service.is_off() {
-            subscriptions.push(known_tags_subscription());
-        }
-        subscriptions.extend(self.git_dir_watch_subscriptions());
-        subscriptions.push(actions::action_library_subscription(self.active_language()));
-        subscriptions.extend(self.rule_watch_subscriptions());
-
-        if self.preview_engine.audio_preview_is_active() {
-            subscriptions.push(Subscription::tondo(
-                audio_preview_tick_subscription().map(Message::Preview),
-            ));
-        }
-
-        // 预览中的文本文件被追加/改写时跟着变；没有文本预览时是空订阅。
-        subscriptions.push(Subscription::tondo(
-            self.preview_engine
-                .text_file_watch_subscription()
-                .map(Message::Preview),
-        ));
-        // 文件夹预览：监视根和展开的文件夹、测量在跑时的读数节拍；不是文件夹时是空订阅。
-        subscriptions.push(Subscription::tondo(
-            self.preview_engine
-                .folder_preview_subscription()
-                .map(Message::Preview),
-        ));
-
-        if self.preview_engine.video_preview_is_active() {
-            subscriptions.push(Subscription::tondo(
-                video_preview_tick_subscription().map(Message::Preview),
-            ));
-        }
-
-        if let Some((path, generation, position)) =
-            self.preview_engine.active_animated_image_preview_stream()
-        {
-            subscriptions.push(Subscription::tondo(
-                animated_image_preview_subscription(path, generation, position)
-                    .map(Message::Preview),
-            ));
-        }
-
-        if let Some(segment) = self.preview_engine.active_video_preview_stream() {
-            subscriptions.push(Subscription::tondo(
-                video_preview_subscription(segment).map(Message::Preview),
-            ));
-        }
-
-        Subscription::batch(subscriptions)
     }
 
     pub(crate) fn theme(&self, _window: window::Id) -> bennu_theme::UiColorRoles {

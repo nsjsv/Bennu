@@ -1,3 +1,5 @@
+use crate::commands::properties::permissions::write_file_properties_permissions_to_enclosed_items;
+use crate::commands::properties::permissions::write_file_properties_target_set_permissions;
 use std::fs;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::Path;

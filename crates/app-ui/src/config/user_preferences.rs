@@ -13,23 +13,19 @@ use super::{
     browser_view_mode_config_value, browser_view_mode_from_config_value, default_user_config,
     list_directory_size_display_mode_config_value,
     list_directory_size_display_mode_from_config_value, normalize_sidebar_width,
-    normalize_visible_column_count,
-    sort_direction_config_value, sort_direction_from_config_value, sort_field_config_value,
-    sort_field_from_config_value, transfer_port_from, transfer_receive_pin_from,
-    ColumnWidthAdjustMode, FavoriteTransferDevice, LaunchWindowPolicy, PreviewExtensionRules,
-    PreviewFileSizeLimits, SidebarFavoriteConfig, StoredLastSearchScope, StoredListViewColumn,
-    StoredUserPreferences, StoredWindowControlPlacement, TransferAcceptMode, UiLanguageSetting,
+    normalize_visible_column_count, sort_direction_config_value, sort_field_config_value,
+    transfer_port_from, transfer_receive_pin_from, ColumnWidthAdjustMode, FavoriteTransferDevice,
+    LaunchWindowPolicy, PreviewExtensionRules, PreviewFileSizeLimits, SidebarFavoriteConfig,
+    StoredLastSearchScope, StoredUserPreferences, TransferAcceptMode, UiLanguageSetting,
     UserConfig, ViewDensityLevel,
 };
 use crate::app::transfer::VerifiedTransferDevice;
+use crate::info_panel::InfoPanelPreferences;
 use crate::model::{
-    list_column_kind_config_value, list_column_kind_from_config_value, BrowserViewMode,
-    ContextMenuPreferences, FileGroupingMode, LastSearchScope, ListColumnConfig,
-    ListDirectorySizeDisplayMode, ListSortPreference, ListViewPreferences, WindowControlKind,
-    WindowControlPlacement, WindowControlSide, WindowControlVisibility, WindowControlsConfig,
+    BrowserViewMode, ContextMenuPreferences, FileGroupingMode, LastSearchScope,
+    ListDirectorySizeDisplayMode, ListViewPreferences, WindowControlsConfig,
 };
 use crate::network_connections::SavedNetworkConnection;
-use crate::info_panel::InfoPanelPreferences;
 use crate::right_dock::RightDockLayout;
 use crate::shortcuts::ShortcutConfig;
 use bennu_preview::preview_config::{
@@ -41,6 +37,9 @@ use bennu_preview::text_view::TextViewSettings;
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::window_controls::{CornerRoundness, SidebarStyle, WindowTransparency};
 use bennu_theme::{ColorSchemePreset, ThemeMode};
+
+use list_view_storage::{list_view_preferences_from_stored, stored_list_view_columns};
+use window_control_storage::{stored_window_controls, window_controls_from_stored};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct UserPreferences {
@@ -762,100 +761,9 @@ fn network_connections_from_stored(
     restored
 }
 
-fn stored_list_view_columns(preferences: &ListViewPreferences) -> Vec<StoredListViewColumn> {
-    preferences
-        .columns()
-        .iter()
-        .map(|column| StoredListViewColumn {
-            kind: list_column_kind_config_value(column.kind).to_owned(),
-            width: f64::from(column.width),
-            visible: column.visible,
-        })
-        .collect()
-}
-
-fn list_view_preferences_from_stored(
-    stored: &StoredUserPreferences,
-    default: &UserPreferences,
-    unrecognized: &mut UnrecognizedSettings,
-) -> ListViewPreferences {
-    let columns = stored
-        .list_view_columns
-        .iter()
-        .filter_map(|column| {
-            let kind = list_column_kind_from_config_value(&column.kind)?;
-            Some(ListColumnConfig::new(
-                kind,
-                column.width as f32,
-                column.visible,
-            ))
-        })
-        .collect::<Vec<_>>();
-    unrecognized.note_dropped(
-        "list_view_columns",
-        stored.list_view_columns.len(),
-        columns.len(),
-    );
-    let sort = ListSortPreference {
-        field: unrecognized.value_or_default(
-            "list_sort_field",
-            sort_field_from_config_value(&stored.list_sort_field),
-            default.list_view_preferences.sort().field,
-        ),
-        direction: unrecognized.value_or_default(
-            "list_sort_direction",
-            sort_direction_from_config_value(&stored.list_sort_direction),
-            default.list_view_preferences.sort().direction,
-        ),
-    };
-    ListViewPreferences::new(columns, sort)
-}
-
-fn window_controls_from_stored(
-    stored: &StoredUserPreferences,
-    default: &UserPreferences,
-    unrecognized: &mut UnrecognizedSettings,
-) -> WindowControlsConfig {
-    let placements = stored
-        .window_controls
-        .iter()
-        .filter_map(|placement| {
-            let kind = WindowControlKind::from_config_value(&placement.kind)?;
-            let side = unrecognized.value_or_default(
-                "window_controls",
-                WindowControlSide::from_config_value(&placement.side),
-                default.window_controls.placement(kind).side(),
-            );
-            Some(WindowControlPlacement::new(
-                kind,
-                side,
-                WindowControlVisibility::from(placement.visible),
-            ))
-        })
-        .collect::<Vec<_>>();
-    unrecognized.note_dropped(
-        "window_controls",
-        stored.window_controls.len(),
-        placements.len(),
-    );
-    WindowControlsConfig::from_partial_placements(placements)
-}
-
-fn stored_window_controls(
-    window_controls: &WindowControlsConfig,
-) -> Vec<StoredWindowControlPlacement> {
-    window_controls
-        .placements()
-        .iter()
-        .map(|placement| StoredWindowControlPlacement {
-            kind: placement.kind().config_value().to_owned(),
-            side: placement.side().config_value().to_owned(),
-            visible: placement.visibility().is_visible(),
-        })
-        .collect()
-}
-
 mod context_menu_storage;
+mod list_view_storage;
+mod window_control_storage;
 use context_menu_storage::{context_menu_preferences_from_stored, stored_context_menu_layouts};
 mod shortcut_storage;
 mod toolbar_storage;

@@ -1,3 +1,5 @@
+mod while_scanning;
+
 use std::path::{Path, PathBuf};
 
 use file_core::{
@@ -11,8 +13,7 @@ use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode,
-    DirectoryCollectionPhase, DirectoryLoadRequest, ExpandedDirectoryStatus,
-    PrebuiltDirectoryDiscovery, SplitAxis,
+    DirectoryCollectionPhase, SplitAxis,
 };
 use crate::thumbnail_cache::{ColumnViewport, LIST_THUMBNAIL_EDGE};
 use file_operations::CompletedTransfer;
@@ -614,197 +615,8 @@ async fn incremental_removals_reclamp_a_viewport_left_past_the_content() {
 // 整体覆盖。这里断言的不变量：扫描中不碰列表、落地后补上、顺序与到达一致、
 // 被新扫描取代的队列不再重放。
 
-/// 让当前目录开始一次扫描，并取得「启动那一刻」的磁盘快照。
-async fn start_current_scan(
-    browser: &mut FileBrowser,
-    directory: &Path,
-) -> (DirectoryLoadRequest, DirectoryDiscovery) {
-    browser.tab_mut().location = BrowserLocation::Directory(directory.to_path_buf());
-    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Discovering;
-    let request = browser.next_directory_load_request(directory.to_path_buf());
-    (request, discovery_for(directory).await)
-}
-
 fn removed(path: PathBuf) -> ResolvedEntryChange {
     ResolvedEntryChange::Removed { path }
-}
-
-#[tokio::test]
-async fn changes_during_a_scan_are_applied_after_it_lands() {
-    let workspace = tempfile::tempdir().unwrap();
-    std::fs::write(workspace.path().join("a.txt"), b"a").unwrap();
-    std::fs::write(workspace.path().join("b.txt"), b"b").unwrap();
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let (request, snapshot) = start_current_scan(&mut browser, workspace.path()).await;
-
-    std::fs::write(workspace.path().join("c.txt"), b"c").unwrap();
-    std::fs::remove_file(workspace.path().join("a.txt")).unwrap();
-    let added_c = added(workspace.path().join("c.txt"));
-    assert!(browser
-        .apply_entry_changes(workspace.path(), &[added_c])
-        .is_some());
-    assert!(browser
-        .apply_entry_changes(workspace.path(), &[removed(workspace.path().join("a.txt"))])
-        .is_some());
-    // 扫描没落地之前，增量不碰列表。
-    assert!(entry_paths(&browser).is_empty());
-
-    drop(browser.accept_directory_discovery(request, PrebuiltDirectoryDiscovery::build(snapshot)));
-
-    assert_eq!(entry_paths(&browser), vec!["b.txt", "c.txt"]);
-    assert!(browser.tab().pending_changes.is_empty());
-}
-
-#[tokio::test]
-async fn queued_changes_replay_in_arrival_order() {
-    let workspace = tempfile::tempdir().unwrap();
-    std::fs::write(workspace.path().join("a.txt"), b"a").unwrap();
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let (request, snapshot) = start_current_scan(&mut browser, workspace.path()).await;
-
-    // 先出现再消失：反过来重放会留下 c.txt。
-    let c = workspace.path().join("c.txt");
-    std::fs::write(&c, b"c").unwrap();
-    drop(browser.apply_entry_changes(workspace.path(), &[added(c.clone())]));
-    std::fs::remove_file(&c).unwrap();
-    drop(browser.apply_entry_changes(workspace.path(), &[removed(c)]));
-
-    drop(browser.accept_directory_discovery(request, PrebuiltDirectoryDiscovery::build(snapshot)));
-
-    assert_eq!(entry_paths(&browser), vec!["a.txt"]);
-}
-
-#[tokio::test]
-async fn rescan_required_during_a_scan_still_falls_back_to_full_reload() {
-    let workspace = tempfile::tempdir().unwrap();
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let _scan = start_current_scan(&mut browser, workspace.path()).await;
-
-    assert!(browser
-        .apply_entry_changes(workspace.path(), &[ResolvedEntryChange::RescanRequired])
-        .is_none());
-}
-
-#[tokio::test]
-async fn a_newer_scan_discards_changes_queued_for_the_older_one() {
-    let workspace = tempfile::tempdir().unwrap();
-    std::fs::write(workspace.path().join("a.txt"), b"a").unwrap();
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    let _superseded = start_current_scan(&mut browser, workspace.path()).await;
-    let c = workspace.path().join("c.txt");
-    std::fs::write(&c, b"c").unwrap();
-    drop(browser.apply_entry_changes(workspace.path(), &[added(c.clone())]));
-
-    // c.txt 在第二次扫描启动前已经没了：第二次扫描读到的磁盘早于旧队列
-    // 里的事件之后，重放旧事件会把已删除的文件重新变出来。
-    std::fs::remove_file(&c).unwrap();
-    let (request, snapshot) = start_current_scan(&mut browser, workspace.path()).await;
-    drop(browser.accept_directory_discovery(request, PrebuiltDirectoryDiscovery::build(snapshot)));
-
-    assert_eq!(entry_paths(&browser), vec!["a.txt"]);
-    assert!(browser.tab().pending_changes.is_empty());
-}
-
-#[tokio::test]
-async fn scan_in_a_pane_without_focus_queues_and_replays_its_own_changes() {
-    let workspace = tempfile::tempdir().unwrap();
-    let active_dir = workspace.path().join("active");
-    let other_dir = workspace.path().join("other");
-    std::fs::create_dir_all(&active_dir).unwrap();
-    std::fs::create_dir_all(&other_dir).unwrap();
-    std::fs::write(other_dir.join("a.txt"), b"a").unwrap();
-    let mut browser = split_browser_with_panes(&active_dir, &other_dir).await;
-    let other_pane = BrowserPaneId(1);
-    browser
-        .pane_by_id_mut(other_pane)
-        .unwrap()
-        .tab_mut()
-        .directory_collection_phase = DirectoryCollectionPhase::Discovering;
-    let (request, _cancel) = browser.begin_directory_load(other_pane, other_dir.clone());
-    let snapshot = discovery_for(&other_dir).await;
-
-    std::fs::write(other_dir.join("b.txt"), b"b").unwrap();
-    drop(browser.apply_entry_changes(&other_dir, &[added(other_dir.join("b.txt"))]));
-    assert_eq!(pane_entry_names(&browser, other_pane), vec!["a.txt"]);
-
-    drop(browser.accept_directory_discovery(request, PrebuiltDirectoryDiscovery::build(snapshot)));
-
-    assert_eq!(
-        pane_entry_names(&browser, other_pane),
-        vec!["a.txt", "b.txt"]
-    );
-}
-
-/// 监听范围 = 所有可见窗格的目录：扫描期间不拆订阅，否则期间的变化没人收；
-/// 非活动窗格的目录也要监听，回收站视图不走文件监听。
-#[tokio::test]
-async fn watched_directories_cover_every_visible_pane_even_while_scanning() {
-    let workspace = tempfile::tempdir().unwrap();
-    let active_dir = workspace.path().join("active");
-    let other_dir = workspace.path().join("other");
-    std::fs::create_dir_all(&active_dir).unwrap();
-    std::fs::create_dir_all(&other_dir).unwrap();
-    let mut browser = split_browser_with_panes(&active_dir, &other_dir).await;
-    for pane in &mut browser.panes {
-        pane.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Discovering;
-    }
-
-    let watched = browser.watched_directories();
-    assert!(watched.contains(&active_dir));
-    assert!(watched.contains(&other_dir));
-
-    browser
-        .pane_by_id_mut(BrowserPaneId(1))
-        .unwrap()
-        .tab_mut()
-        .location = BrowserLocation::Trash;
-    assert!(!browser.watched_directories().contains(&other_dir));
-}
-
-#[tokio::test]
-async fn changes_during_an_expanded_directory_scan_are_applied_after_it_lands() {
-    let workspace = tempfile::tempdir().unwrap();
-    let child = workspace.path().join("child");
-    std::fs::create_dir_all(&child).unwrap();
-    std::fs::write(child.join("a.txt"), b"a").unwrap();
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
-    browser.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-    let snapshot = discovery_for(&child).await;
-    let mut expanded = expanded_loaded(snapshot.clone());
-    expanded.status = ExpandedDirectoryStatus::Loading;
-    expanded.entries = Default::default();
-    expanded.listing_source = None;
-    let (request, _cancel) = FileBrowser::next_expanded_directory_load_request(
-        BrowserPaneId::PRIMARY,
-        child.clone(),
-        &mut expanded,
-    );
-    browser
-        .tab_mut()
-        .expanded_directories
-        .insert(child.clone(), expanded);
-
-    std::fs::write(child.join("b.txt"), b"b").unwrap();
-    assert!(browser
-        .apply_entry_changes(&child, &[added(child.join("b.txt"))])
-        .is_some());
-    assert!(browser.tab().expanded_directories[&child]
-        .entries
-        .is_empty());
-
-    drop(browser.accept_expanded_directory_discovery(
-        request,
-        Ok(PrebuiltDirectoryDiscovery::build(snapshot)),
-    ));
-
-    let names = browser.tab().expanded_directories[&child]
-        .entries
-        .iter()
-        .map(|entry| entry.name().to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    assert_eq!(names, vec!["a.txt", "b.txt"]);
-    assert!(browser.tab().pending_changes.is_empty());
 }
 
 /// 变化合进列表之后补信息照样补对：请求带的是列表里的条目本身。原来补信息那边握着加载时的数组、

@@ -67,8 +67,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Reset filters", "重置筛选"),
     ("Content indexing is unavailable; matching file names only.", "内容索引暂不可用，当前仅匹配文件名。"),
     (
-        "Nothing matches exactly. These names are similar.",
-        "没有完全对上的，下面是名字差不多的。",
+        "No exact match. Similar names: %1",
+        "没有完全对上的，名字差不多的有 %1 个",
     ),
     ("Regex mode matches file names only.", "正则模式仅匹配文件名。"),
     ("Search is available from a local folder", "请从本地文件夹开始搜索"),

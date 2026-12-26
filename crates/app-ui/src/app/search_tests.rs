@@ -11,7 +11,7 @@ use file_search::{
 };
 use tempfile::tempdir;
 
-use crate::search_filter_labels::search_notices;
+use crate::search_filter_labels::{result_count_label, search_notices};
 use crate::task::Task;
 
 use super::FileBrowser;
@@ -638,10 +638,14 @@ async fn names_that_are_only_similar_are_said_to_be_so() {
     let search = browser.active_search().unwrap();
     let config = search.detail(&folder.path().join("config")).unwrap();
     assert_eq!(config.name_highlights, [0..4, 5..6]);
-    assert!(search.shows_similar_names());
+    let count = |browser: &FileBrowser| result_count_label(browser.active_search().unwrap(), 1);
+    assert_eq!(
+        count(&browser).as_deref(),
+        Some("No exact match. Similar names: 1")
+    );
 
     search_for(&mut browser, "conf").await;
-    assert!(!browser.active_search().unwrap().shows_similar_names());
+    assert_eq!(count(&browser).as_deref(), Some("1 result"));
 }
 
 #[test]

@@ -27,7 +27,7 @@ pub(crate) fn tags_label(required: &[TagFilter]) -> String {
     }
 }
 
-/// 已加载的结果数，还有下一页时带「+」。没有结果时不显示，列表的空提示会说明原因。
+/// 已加载的结果数，还有下一页时带「+」；只是名字差不多的写明白。没有结果时不显示，列表的空提示会说明原因。
 pub(crate) fn result_count_label(
     search: &SearchWorkspaceState,
     loaded_results: usize,
@@ -36,23 +36,28 @@ pub(crate) fn result_count_label(
         return None;
     }
     use SearchResultCompletion::{Complete, LimitReached, MoreAvailable};
-    Some(match (search.window.completion, loaded_results) {
-        (Some(MoreAvailable | LimitReached), _) => tr!("%1+ results", loaded_results),
-        (Some(Complete) | None, 1) => tr!("1 result"),
-        (Some(Complete) | None, _) => tr!("%1 results", loaded_results),
+    let more = match search.window.completion {
+        Some(MoreAvailable | LimitReached) => "+",
+        Some(Complete) | None => "",
+    };
+    Some(match (search.shows_similar_names(), more, loaded_results) {
+        (true, more, _) => tr!(
+            "No exact match. Similar names: %1",
+            format!("{loaded_results}{more}")
+        ),
+        (false, "", 1) => tr!("1 result"),
+        (false, "", _) => tr!("%1 results", loaded_results),
+        (false, _, _) => tr!("%1+ results", loaded_results),
     })
 }
 
-/// 结果之外要说的话：退化、只是名字差不多、正则限制、翻页失败、部分结果、截断。空结果的原因在列表里说。
+/// 结果之外要说的话：退化、正则限制、翻页失败、部分结果、截断。空结果的原因在列表里说。
 pub(crate) fn search_notices(search: &SearchWorkspaceState, loaded_results: usize) -> Vec<String> {
     let mut notices = Vec::new();
     if search.content_search_is_degraded() {
         notices.push(tr!(
             "Content indexing is unavailable; matching file names only."
         ));
-    }
-    if search.shows_similar_names() {
-        notices.push(tr!("Nothing matches exactly. These names are similar."));
     }
     if search.filters.match_mode == SearchMatchMode::Regex {
         notices.push(tr!("Regex mode matches file names only."));

@@ -22,12 +22,10 @@ use crate::archive_listing::list_archive_members_with_format;
 use crate::ops::move_to_available_name;
 use crate::seven_zip_job::locate_seven_zip;
 use crate::tar_job::extracting_tar_command;
+use crate::tool_names::{argument_bytes, MOST_ARGUMENT_BYTES};
 use crate::{
     ArchiveExtractionFormat, ArchivePassword, ArchiveProgress, FileError, FileOperationControls,
 };
-
-/// 一次命令行里成员名字的总长上限。内核的上限（连环境变量一般 2 MiB）留一半余地；选得再多就分几次解。
-const MEMBER_ARGUMENT_BYTES: usize = 1024 * 1024;
 
 /// 批量提取请求：把包内虚拟路径成员解压到真实目标目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,19 +220,20 @@ fn picked_members(
         .collect()
 }
 
+/// 名字一条命令行放不下就分几次解。
 fn argument_batches(picked: &[PickedMember]) -> Vec<Vec<OsString>> {
     let mut batches: Vec<Vec<OsString>> = Vec::new();
     let mut room = 0;
     for stored in picked.iter().flat_map(|member| &member.stored) {
-        // 结尾的 0 和指向它的指针也算在里面。
-        let size = stored.len() + 1 + size_of::<usize>();
+        let stored = OsString::from_vec(stored.clone());
+        let size = argument_bytes(&stored);
         if size > room {
             batches.push(Vec::new());
-            room = MEMBER_ARGUMENT_BYTES;
+            room = MOST_ARGUMENT_BYTES;
         }
         room = room.saturating_sub(size);
         let batch = batches.last_mut().expect("刚建了一批");
-        batch.push(OsString::from_vec(stored.clone()));
+        batch.push(stored);
     }
     batches
 }
@@ -355,7 +354,7 @@ mod tests {
         assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), 3000);
         for batch in batches {
             let bytes = batch.iter().map(|name| name.len()).sum::<usize>();
-            assert!(bytes <= MEMBER_ARGUMENT_BYTES);
+            assert!(bytes <= MOST_ARGUMENT_BYTES);
         }
         assert!(argument_batches(&[]).is_empty());
     }

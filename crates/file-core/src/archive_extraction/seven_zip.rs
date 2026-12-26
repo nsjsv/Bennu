@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::process::Stdio;
 
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
@@ -115,7 +116,7 @@ pub(crate) async fn run_seven_zip_extraction(
     controls: &mut FileOperationControls,
     on_progress: impl FnMut(SevenZipProgress),
 ) -> Result<(), FileError> {
-    run_seven_zip_job(command, controls, on_progress)
+    run_seven_zip_job(command, Stdio::null(), controls, on_progress)
         .await
         .map_err(|failure| match failure {
             SevenZipJobFailure::Interrupted(error) => error,

@@ -74,10 +74,11 @@ pub(crate) enum SevenZipJobFailure {
     Interrupted(FileError),
 }
 
-/// 跑一个已经写好参数的 7z 命令直到结束。参数里必须带 `-bsp1 -bso0`：
+/// 跑一个已经写好参数的 7z 命令直到结束，`input` 是它的标准输入。参数里必须带 `-bsp1 -bso0`：
 /// 进度写到 stdout，错误照旧写到 stderr（`-bd` 会把进度整个关掉）。
 pub(crate) async fn run_seven_zip_job(
     mut command: Command,
+    input: Stdio,
     controls: &mut FileOperationControls,
     mut on_progress: impl FnMut(SevenZipProgress),
 ) -> Result<(), SevenZipJobFailure> {
@@ -86,7 +87,7 @@ pub(crate) async fn run_seven_zip_job(
         .await
         .map_err(SevenZipJobFailure::Interrupted)?;
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)

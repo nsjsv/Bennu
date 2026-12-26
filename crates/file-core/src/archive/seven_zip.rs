@@ -1,11 +1,13 @@
 //! 压缩成 zip / 7z：走系统 7z。总进度按 7z 报的百分比走，7z 不报单个文件的字节进度。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use tokio::process::Command;
 
 use super::{ArchiveCreationRequest, ArchiveFormat, ArchiveSources};
 use crate::seven_zip_job::{locate_seven_zip, run_seven_zip_job, SevenZipJobFailure};
+use crate::tool_names::{argument_bytes, names_on_stdin, MOST_ARGUMENT_BYTES};
 use crate::{ArchiveProgress, FileError, FileOperationControls};
 
 pub(super) async fn write_archive_with_seven_zip(
@@ -15,10 +17,25 @@ pub(super) async fn write_archive_with_seven_zip(
     mut controls: FileOperationControls,
     mut progress: impl FnMut(ArchiveProgress),
 ) -> Result<(), FileError> {
-    let command = seven_zip_archive_command(&locate_seven_zip()?, request, sources, archive);
+    let could_not_run = |source: std::io::Error| FileError::Archive {
+        path: request.target.clone(),
+        message: format!("could not run 7z: {source}"),
+    };
+    let (arguments, listed) = divide_names(&sources.relative_sources);
+    let mut command = seven_zip_archive_command(&locate_seven_zip()?, request);
+    let mut input = Stdio::null();
+    if !listed.is_empty() {
+        command.arg("-scsUTF-8").arg("-i@/dev/stdin");
+        input = names_on_stdin(&listed).map_err(could_not_run)?;
+    }
+    command
+        .current_dir(&sources.base_directory)
+        .arg("--")
+        .arg(archive)
+        .args(arguments);
     let total_bytes = sources.total_bytes;
     let total_entries = sources.entries.len();
-    run_seven_zip_job(command, &mut controls, |sample| {
+    run_seven_zip_job(command, input, &mut controls, |sample| {
         progress(ArchiveProgress {
             completed_bytes: total_bytes * u64::from(sample.percent) / 100,
             total_bytes,
@@ -29,10 +46,7 @@ pub(super) async fn write_archive_with_seven_zip(
     .await
     .map_err(|failure| match failure {
         SevenZipJobFailure::Interrupted(error) => error,
-        SevenZipJobFailure::Spawn(source) => FileError::Archive {
-            path: request.target.clone(),
-            message: format!("could not run 7z: {source}"),
-        },
+        SevenZipJobFailure::Spawn(source) => could_not_run(source),
         SevenZipJobFailure::Exited { status, stderr } => FileError::Archive {
             path: request.target.clone(),
             message: match String::from_utf8_lossy(&stderr).trim() {
@@ -43,15 +57,33 @@ pub(super) async fn write_archive_with_seven_zip(
     })
 }
 
-fn seven_zip_archive_command(
-    program: &Path,
-    request: &ArchiveCreationRequest,
-    sources: &ArchiveSources,
-    archive: &Path,
-) -> Command {
+/// 命令行放得下的名字，和其余的写成的清单：一行一个，两头加引号（不加的话 7z 会去掉名字两头的空格）。清单里
+/// 写不了换行和不是 UTF-8 的名字，它们总在命令行上。
+fn divide_names(sources: &[PathBuf]) -> (Vec<&Path>, Vec<u8>) {
+    let mut room = MOST_ARGUMENT_BYTES;
+    let mut arguments = Vec::new();
+    let mut listed = Vec::new();
+    for source in sources {
+        let size = argument_bytes(source.as_os_str());
+        let one_line = source.to_str().filter(|name| !name.contains(['\n', '\r']));
+        match one_line {
+            Some(name) if size > room => {
+                listed.push(b'"');
+                listed.extend(name.as_bytes());
+                listed.extend(b"\"\n");
+            }
+            Some(_) | None => {
+                room = room.saturating_sub(size);
+                arguments.push(source.as_path());
+            }
+        }
+    }
+    (arguments, listed)
+}
+
+fn seven_zip_archive_command(program: &Path, request: &ArchiveCreationRequest) -> Command {
     let mut command = tool_confinement::file_operation_command(program);
     command
-        .current_dir(&sources.base_directory)
         .arg("a")
         .arg(match request.format {
             ArchiveFormat::Zip => "-tzip",
@@ -83,10 +115,6 @@ fn seven_zip_archive_command(
         if request.format == ArchiveFormat::Zip {
             command.arg("-mem=AES256");
         }
-    }
-    command.arg("--").arg(archive);
-    for source in &sources.relative_sources {
-        command.arg(source);
     }
     command
 }

@@ -13,6 +13,7 @@ use super::{
     ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveEntry, ArchiveFormat, ArchiveSources,
 };
 use crate::tar_job::{collect_output, pump_with_controls, tar_command, tar_failure, PumpFailure};
+use crate::tool_names::names_on_stdin;
 use crate::{ArchiveProgress, ExternalTool, FileError, FileKind, FileOperationControls};
 
 const TAR_BLOCK: u64 = 512;
@@ -110,17 +111,25 @@ pub(super) async fn write_compressed_tar_archive(
         .kill_on_drop(true)
         .spawn()
         .map_err(|source| spawn_error(compressor.program(), source))?;
+    // 名字从标准输入给：选中几万个时命令行放不下。
+    let mut names = Vec::new();
+    for source in &sources.relative_sources {
+        names.extend(source.as_os_str().as_bytes());
+        names.push(0);
+    }
+    let names = names_on_stdin(&names).map_err(|source| spawn_error("tar", source))?;
     // --hard-dereference：同一个文件的几个硬链接各存一份内容，单独解出哪一个都是完整的，和扫描时的大小也
     // 一致；--sort=name：目录内按名字排，和扫描顺序一致，条目数才对得上。
     let mut tar = tar_command();
     tar.current_dir(&sources.base_directory)
+        .stdin(names)
         .arg("-c")
         .arg("--hard-dereference")
         .arg("--sort=name")
+        .arg("--null")
+        .arg("--files-from=-")
         .arg("-f")
-        .arg("-")
-        .arg("--")
-        .args(&sources.relative_sources);
+        .arg("-");
     let mut tar = tar.spawn().map_err(|source| spawn_error("tar", source))?;
     let mut archive_stream = tar.stdout.take().expect("tar stdout is piped");
     let tar_stderr = collect_output(tar.stderr.take().expect("tar stderr is piped"));

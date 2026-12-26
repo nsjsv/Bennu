@@ -36,6 +36,7 @@ pub mod sort;
 pub mod tags;
 mod tar_job;
 pub mod text_encoding;
+mod tool_names;
 pub mod transfer_conflict;
 pub mod trash_bin;
 pub mod type_ahead;

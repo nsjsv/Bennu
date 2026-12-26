@@ -25,8 +25,8 @@ use crate::theme::{Corner, TextSize, Tone};
 use crate::tree::NodeId;
 use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
-    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx,
-    Status, Widget,
+    newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, Leaving,
+    PaintCx, Status, Widget,
 };
 
 #[path = "nav_arrange.rs"]
@@ -413,10 +413,10 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.frame
     }
 
-    fn leave(&mut self) -> Change {
+    fn leave(&mut self) -> Leaving<S> {
         match self.menu_open.take() {
-            Some(_) => Change::LAYOUT,
-            None => Change::NONE,
+            Some(_) => Leaving::closing_menu(None),
+            None => Leaving::nothing(),
         }
     }
 

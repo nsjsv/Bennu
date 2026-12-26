@@ -3,12 +3,12 @@
 
 use std::time::Duration;
 
-use tondo::{InputEvent, Key, KeyInput, Modifiers};
+use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton};
 
 use super::harness::Harness;
 use crate::{
-    awaiting, button, column, fill, space, swap, text, text_input, unfold, App, Button, Element,
-    Text, TextInput, WindowId, MAIN_WINDOW,
+    awaiting, button, column, context_menu, fill, menu_item, space, swap, text, text_input, unfold,
+    App, Button, Element, Text, TextInput, WindowId, MAIN_WINDOW,
 };
 
 /// 一条地址栏：平时是一个按钮，点了改成输入框。
@@ -343,4 +343,67 @@ fn two_drawings_of_one_thing_crossfade_and_the_first_is_there_at_once() {
     );
     harness.settle();
     assert_eq!(shown(&harness), [1.0]);
+}
+
+/// 一个能换走的文件夹，上面能点右键。
+struct Folder {
+    name: &'static str,
+    /// 换的时候旧的留下来淡掉，还是一下拿掉。
+    fades: bool,
+    menu_open: bool,
+}
+
+impl App for Folder {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let content = context_menu(
+            text(self.name).width(fill()).height(fill()),
+            |_: &Folder| vec![menu_item("打开").on_press(|_: &mut Folder| {})],
+        )
+        .on_open(|folder: &mut Folder| folder.menu_open = true)
+        .on_close(|folder: &mut Folder| folder.menu_open = false);
+        let content = Element::from(content).key(self.name);
+        match self.fades {
+            true => swap(content).into(),
+            false => column![content].height(fill()).into(),
+        }
+    }
+}
+
+/// 右键和换走落在同一帧里：菜单还没排过，交出去就是一块没有大小的面，合成器当成出错断开整个程序。
+#[test]
+fn a_menu_goes_with_the_content_it_belongs_to() {
+    for (shown_first, fades) in [(true, true), (false, true), (true, false), (false, false)] {
+        let folder = Folder {
+            name: "甲",
+            fades,
+            menu_open: false,
+        };
+        let mut harness = Harness::new(folder, 300, 200);
+        harness.settle();
+        harness.point_at(None, 60.0, 60.0);
+        harness.send(InputEvent::PointerPressed {
+            x: 60.0,
+            y: 60.0,
+            button: PointerButton::Secondary,
+        });
+        if shown_first {
+            harness.settle();
+            assert_eq!(harness.runtime.popups(MAIN_WINDOW).len(), 1);
+        }
+
+        assert!(harness.runtime.app().menu_open);
+
+        harness.change(|folder| folder.name = "乙");
+        harness.frame();
+
+        let popups = harness.runtime.popups(MAIN_WINDOW);
+        assert!(
+            popups.iter().all(|popup| popup.closing),
+            "收起中的才留着：{popups:?}"
+        );
+        assert_eq!(popups.len(), usize::from(shown_first));
+        assert!(!harness.runtime.app().menu_open, "菜单没了，应用得知道");
+        harness.settle();
+        assert!(harness.runtime.popups(MAIN_WINDOW).is_empty());
+    }
 }

@@ -9,7 +9,9 @@ use super::menu::{keyed_menu_panel, MenuKeys};
 use super::menu_item::MenuItem;
 use crate::element::Element;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Anchor, Change, Children, Event, EventCx, LayoutCx, Status, Widget};
+use crate::widget::{
+    newer, Anchor, Change, Children, Event, EventCx, LayoutCx, Leaving, Status, Widget,
+};
 
 type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 type OpenAction<S> = Rc<dyn Fn(&mut S)>;
@@ -58,7 +60,8 @@ impl<S: 'static> ContextMenu<S> {
         self
     }
 
-    /// 菜单收起以后做的事：点了哪一项（那一项的事先做）、在外面点了一下、按了 Esc，还有没东西可弹的那次。
+    /// 菜单收起以后做的事：点了哪一项（那一项的事先做）、在外面点了一下、按了 Esc、跟着底下的内容一起没了，还有没东西
+    /// 可弹的那次。
     pub fn on_close(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_close = Some(Rc::new(action));
         self
@@ -130,6 +133,13 @@ impl<S: 'static> Widget<S> for ContextMenu<S> {
                 .flatten()
                 .collect(),
         )
+    }
+
+    fn leave(&mut self) -> Leaving<S> {
+        match self.open.take() {
+            Some(_) => Leaving::closing_menu(self.on_close.clone()),
+            None => Leaving::nothing(),
+        }
     }
 
     fn frame(&self) -> Frame {

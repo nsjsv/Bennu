@@ -134,7 +134,9 @@ impl<S: 'static> Tree<S> {
         if matches!(self.layer(id), Some(Layer::Menu(_))) {
             return self.begin_closing(id);
         }
-        let node = self.free_node(id);
+        let mut node = self.free_node(id);
+        let leaving = node.widget.as_mut().expect("控件在").leave();
+        self.farewells.extend(leaving.tell);
         for child in node.children {
             self.remove_subtree(child);
         }

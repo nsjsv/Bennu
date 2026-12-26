@@ -12,6 +12,7 @@ pub use paint_cx::{PaintCx, Shared};
 
 use std::any::Any;
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::{
@@ -43,6 +44,33 @@ pub struct Change {
     focus: Option<bool>,
     /// 排完版以后要把 [`Widget::reveal_area`] 滚到看得见。
     reveal: bool,
+}
+
+/// 退场的控件要告诉应用的一句（[`Widget::leave`]）。
+pub type Farewell<S> = Rc<dyn Fn(&mut S)>;
+
+/// 所在的内容退场时控件要做的（[`Widget::leave`]）。
+pub struct Leaving<S> {
+    pub(crate) change: Change,
+    /// 要告诉应用的。
+    pub(crate) tell: Option<Farewell<S>>,
+}
+
+impl<S> Leaving<S> {
+    pub fn nothing() -> Self {
+        Self {
+            change: Change::NONE,
+            tell: None,
+        }
+    }
+
+    /// 开着的菜单收起，`tell` 是收起了要告诉应用的。
+    pub fn closing_menu(tell: Option<Farewell<S>>) -> Self {
+        Self {
+            change: Change::LAYOUT,
+            tell,
+        }
+    }
 }
 
 impl Change {
@@ -417,10 +445,10 @@ pub trait Widget<S: 'static>: AsAny {
         Children::Given
     }
 
-    /// 它所在的内容开始退场（[`LayoutCx::inert`]）：开着的菜单收起。退场的内容应用已经不描述了，菜单里有什么却是现问
-    /// 应用的，问不到就没法排。
-    fn leave(&mut self) -> Change {
-        Change::NONE
+    /// 它所在的内容开始退场（[`LayoutCx::inert`]）、或者整个拿掉了：开着的菜单收起。退场的内容应用已经不描述了，菜单里
+    /// 有什么却是现问应用的，问不到就没法排。
+    fn leave(&mut self) -> Leaving<S> {
+        Leaving::nothing()
     }
 
     fn frame(&self) -> Frame {

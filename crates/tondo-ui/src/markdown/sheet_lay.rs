@@ -31,11 +31,10 @@ impl Piece {
             } => {
                 let inline = &content.inline;
                 let spans = inline_styles(inline, text_weight(*kind));
-                let marker = Some(marker.unwrap_or(ListMarker::Bullet));
                 let pictures = inline.pictures.iter().map(|picture| (picture.at, picture));
                 let run = lay_text(
                     shaper,
-                    (*kind, marker, *align),
+                    (*kind, *marker, *align),
                     &inline.text,
                     spans,
                     pictures,
@@ -106,9 +105,7 @@ impl Piece {
         else {
             return Self::rendered(shaper, block);
         };
-        let marker = look
-            .marker_hidden
-            .then(|| marker.unwrap_or(ListMarker::Bullet));
+        let marker = marker.filter(|_| look.marker_hidden);
         let pictures =
             (look.pictures.iter()).map(|(at, picture)| (*at, &content.inline.pictures[*picture]));
         let run = lay_text(

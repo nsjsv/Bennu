@@ -121,6 +121,14 @@ struct Picturing {
     nested: usize,
 }
 
+/// 一层列表。
+struct List {
+    /// 下一个序号（无序列表为 `None`）。
+    next: Option<u64>,
+    /// 写在几层引用里面：再往里的引用是列表项里的引用。
+    quote_depth: usize,
+}
+
 #[derive(Default)]
 struct Collector<'a> {
     source: &'a str,
@@ -132,8 +140,8 @@ struct Collector<'a> {
     active: Option<Active>,
     /// 正在收集的块从原文哪里开始、内容到哪里为止。
     span: Option<Range<usize>>,
-    /// 每层列表下一个序号（无序列表为 None）。
-    lists: Vec<Option<u64>>,
+    /// 套着的列表，外面的在前。
+    lists: Vec<List>,
     quote_depth: usize,
     /// 每种 [`Format`] 现在套了几层。
     formats: [usize; FORMATS],
@@ -285,7 +293,7 @@ impl Collector<'_> {
             }
             Tag::List(start) => {
                 self.finish_active();
-                self.lists.push(start);
+                self.enter_list(start);
             }
             Tag::Item => {
                 let (kind, marker) = (self.item(), self.next_marker());
@@ -440,34 +448,36 @@ impl Collector<'_> {
 
     /// 现在这层列表里下一项的符号。
     fn next_marker(&mut self) -> ListMarker {
-        match self.lists.last_mut() {
-            Some(Some(number)) => {
+        match self.lists.last_mut().and_then(|list| list.next.as_mut()) {
+            Some(number) => {
                 *number += 1;
                 ListMarker::Ordered(*number - 1)
             }
-            _ => ListMarker::Bullet,
+            None => ListMarker::Bullet,
         }
     }
 
-    /// 列表项里的段落接在列表项上；引用里的段落是引用块。
+    fn enter_list(&mut self, start: Option<u64>) {
+        self.lists.push(List {
+            next: start,
+            quote_depth: self.quote_depth,
+        });
+    }
+
+    /// 列表项里的头一段接在列表项的符号后面。
     fn start_paragraph(&mut self, at: usize) {
-        if matches!(
-            self.active,
-            Some(Active::Text {
-                kind: TextKind::ListItem { .. },
-                ..
-            })
-        ) {
-            return;
+        match &self.active {
+            Some(Active::Text { inline, .. }) if inline.text.is_empty() => {}
+            _ => self.start_text(self.paragraph(), None, at),
         }
-        self.start_text(self.paragraph(), None, at);
     }
 
-    /// 现在另起一段是什么。
+    /// 现在另起一段是什么：列表项里后面几段和它的字对齐，没有符号；引用里的是引用。
     fn paragraph(&self) -> TextKind {
-        match self.quote_depth {
-            0 => TextKind::Paragraph,
-            depth => TextKind::Quote { depth },
+        match (self.lists.last(), self.quote_depth) {
+            (Some(list), depth) if list.quote_depth == depth => self.item(),
+            (_, 0) => TextKind::Paragraph,
+            (_, depth) => TextKind::Quote { depth },
         }
     }
 
@@ -644,8 +654,8 @@ impl Collector<'_> {
                     kind,
                     marker,
                     align: match (kind, marker) {
-                        (TextKind::Paragraph | TextKind::Heading(_), None) => self.align(),
-                        _ => Align::Start,
+                        (TextKind::Quote { .. }, _) | (_, Some(_)) => Align::Start,
+                        (_, None) => self.align(),
                     },
                     content: Unit {
                         unit: self.next_unit(),

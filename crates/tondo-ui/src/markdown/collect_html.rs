@@ -382,7 +382,7 @@ impl Collector<'_> {
                 Role::Quote
             }
             Role::List(start) => {
-                self.lists.push(start);
+                self.enter_list(start);
                 Role::List(start)
             }
             Role::Item => {

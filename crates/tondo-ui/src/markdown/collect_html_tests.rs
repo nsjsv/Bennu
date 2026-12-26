@@ -103,7 +103,7 @@ fn alignment_lasts_until_its_tag_is_closed() {
     // 写在列表的一项里的，那一项完了就完了。
     assert_eq!(
         sketch("- one\n\n  <div align=\"center\">\n\n  two\n\nthree\n"),
-        ["li0 - one", "| two", "three"]
+        ["li0 - one", "| li0 two", "three"]
     );
 }
 
@@ -301,4 +301,21 @@ fn the_blocks_of_one_piece_of_html_share_its_lines() {
     for block in 1..4 {
         assert_eq!(document.lines(block).end, document.lines(block + 1).start);
     }
+}
+
+/// 一项里写了几段：后面的另起一段、和头一段的字对齐，不粘在一起。
+#[test]
+fn an_item_keeps_its_paragraphs_apart() {
+    assert_eq!(
+        sketch("- a\n\n  b\n\n  ```\n  c\n  ```\n\n  d\n- e\n"),
+        ["li0 - a", "li0 b", "code None \"c\"", "li0 d", "li0 - e"]
+    );
+    assert_eq!(
+        sketch("> 1. a\n>\n>    b\n>\n>    > c\n>\n> d\n"),
+        ["li0 1. a", "li0 b", "q2 c", "q1 d"]
+    );
+    assert_eq!(
+        sketch("<ul><li><p>a</p><p>b</p></li></ul>\n"),
+        ["li0 - a", "li0 b"]
+    );
 }

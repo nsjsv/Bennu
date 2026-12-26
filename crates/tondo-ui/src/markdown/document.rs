@@ -278,9 +278,9 @@ pub struct CodeLine {
 pub enum Block {
     Text {
         kind: TextKind,
-        /// 前面的符号，不算能搜的文字。
+        /// 前面的符号，不算能搜的文字；列表项里第二段起没有。
         marker: Option<ListMarker>,
-        /// 每一行靠哪边：只有段落、标题会不靠左。
+        /// 每一行靠哪边：引用、前面有符号的都靠左。
         align: Align,
         content: Unit,
     },

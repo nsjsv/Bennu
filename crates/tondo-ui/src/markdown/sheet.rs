@@ -78,7 +78,7 @@ impl Form {
 
 /// 排字用的：字体系统和排法。排版时从 [`LayoutCx`] 来；编辑器打了字当场重排改了的那几块，用上次排版的排法。
 pub(crate) struct Shaper<'a> {
-    text: &'a mut TextSystem,
+    pub(super) text: &'a mut TextSystem,
     form: Form,
 }
 

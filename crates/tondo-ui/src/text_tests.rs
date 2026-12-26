@@ -9,8 +9,8 @@ use tondo::{
 
 use super::harness::Harness;
 use crate::{
-    column, paragraph, text_area, text_input, App, Element, TextBlock, TextInput, WindowId,
-    MAIN_WINDOW,
+    column, folded_input, paragraph, text_area, text_input, App, Element, Length, TextBlock,
+    TextInput, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 360;
@@ -631,7 +631,7 @@ impl App for Centered {
 }
 
 /// 第 `row` 行像素里和底色不一样的最左、最右一列。
-fn ink_columns(harness: &Harness<Centered>, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
+fn ink_columns<A: App>(harness: &Harness<A>, rows: std::ops::Range<i32>) -> Option<(i32, i32)> {
     let background = harness.pixel(1, 1);
     let mut ink = None::<(i32, i32)>;
     for y in rows {
@@ -658,6 +658,47 @@ fn a_centered_paragraph_centers_each_line_in_its_width() {
     );
     let (left, right) = ink_columns(&harness, block.y + line..block.bottom()).expect("第二行有字");
     assert!(((left + right) / 2 - middle).abs() <= 2, "长的一行也在中间");
+}
+
+/// 从右往左写的字放进按内容宽的框里：框贴着字，字不靠到外面那块地方的右边去。
+struct Hebrew;
+
+impl App for Hebrew {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        column![
+            paragraph("שלום").width(Length::Hug),
+            folded_input("שלום", 200.0).focused(true),
+        ]
+        .gap(10.0)
+        .padding(12)
+        .into()
+    }
+}
+
+#[test]
+fn text_written_from_right_to_left_stays_inside_a_box_as_wide_as_it() {
+    let mut harness = Harness::new(Hebrew, WIDTH, HEIGHT);
+    harness.settle();
+    let block = harness.runtime.bounds_of::<TextBlock>(MAIN_WINDOW)[0];
+    assert!(block.width < 100, "只有字那么宽：{block:?}");
+    let (left, right) = ink_columns(&harness, block.y..block.bottom()).expect("有字");
+    assert!(left >= block.x && right < block.right(), "{left}..{right}");
+    let input = harness.runtime.bounds_of::<TextInput<Hebrew>>(MAIN_WINDOW)[0];
+    let rows = input.y..input.bottom();
+    let (left, right) = ink_columns(&harness, rows).expect("有框有字");
+    assert!(
+        left >= input.x - 4 && right < input.right() + 4,
+        "{left}..{right}"
+    );
+    harness.send(InputEvent::PointerPressed {
+        x: f64::from(input.right()) - 5.0,
+        y: f64::from(input.y + input.height / 2),
+        button: PointerButton::Primary,
+    });
+    harness.settle();
+    let caret = harness.runtime.text_cursor(MAIN_WINDOW);
+    let caret = caret.expect("点进去了");
+    assert!(caret.x >= input.x + block.width, "开头在右边：{caret:?}");
 }
 
 /// 两个开头一样、结尾不一样的长名字放进窄格子：末尾省略的两行画出来一样（结尾都省掉了），中间省略的两行结尾

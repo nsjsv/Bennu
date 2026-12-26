@@ -38,7 +38,7 @@ impl<S: 'static> TextInput<S> {
         // 把输入法关了又开，输入法关的时候替按住的键补一个松开：长按删除只删一个字。还没排过的等排版。
         if let Some(shaped) = &mut self.shaped {
             if shaped.text.text() != shown.text {
-                let old = shaped.reshape(cx.text(), &shown.text);
+                let old = shaped.reshape(self.lines, cx.text(), &shown.text);
                 self.motion
                     .typed(&old, shaped.preedit.clone(), &shaped.text);
                 cx.invalidate(Change::LAYOUT);

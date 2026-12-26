@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::accesskit::{Action, Node, Role};
-use tondo::{FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextEdit, TransferKinds};
+use tondo::{Key, Painter, PointerButton, PointerShape, Rect, TextEdit, TransferKinds};
 
 use super::edit_menu::{EditCommand, EditMenu, Editing};
 use super::icon::{draw_icon, Icon};
@@ -371,8 +371,8 @@ impl<S: 'static> Widget<S> for TextInput<S> {
         });
         if stale {
             let text = cx.text();
-            let paragraph = text.paragraph(&shown.text, size, FontWeight::Regular, wrap);
-            let placeholder = text.paragraph(&self.placeholder, size, FontWeight::Regular, wrap);
+            let paragraph = self.lines.shape(text, &shown.text, size, wrap);
+            let placeholder = self.lines.shape(text, &self.placeholder, size, wrap);
             self.shaped = Some(Shaped {
                 size,
                 scale,

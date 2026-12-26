@@ -109,7 +109,8 @@ impl Grid {
             let mut laid = Vec::with_capacity(columns);
             for (column, (cell_text, spans, weight)) in row_cells.iter().enumerate() {
                 let inner = widths[column] - 2.0 * pad_x;
-                let paragraph = shape(shaper, cell_text, spans, TextSize::Body, *weight, inner);
+                let mut paragraph = shape(shaper, cell_text, spans, TextSize::Body, *weight, inner);
+                paragraph.hug(shaper.text);
                 let align = alignments.get(column).copied().unwrap_or_default();
                 let x = edges[column] + pad_x + align.offset(inner, paragraph.width()).round();
                 starts.push(start);

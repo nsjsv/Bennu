@@ -26,6 +26,22 @@ pub(super) enum Lines {
 }
 
 impl Lines {
+    /// 照 `wrap` 折行排好 `shown`。框跟着字变宽的，字也收到这么宽。
+    pub(super) fn shape(
+        self,
+        text: &mut TextSystem,
+        shown: &str,
+        size: f32,
+        wrap: Option<f32>,
+    ) -> Paragraph {
+        let mut paragraph = text.paragraph(shown, size, FontWeight::Regular, wrap);
+        match self {
+            Lines::Folded { .. } => paragraph.hug(text),
+            Lines::Single | Lines::Multi { .. } => {}
+        }
+        paragraph
+    }
+
     /// 字离框的左右边、上下边多远（逻辑像素）。单行的竖着居中。
     pub(super) fn padding(self) -> (f32, f32) {
         match self {
@@ -64,8 +80,13 @@ pub(super) struct Shaped {
 
 impl Shaped {
     /// 字换成 `shown` 这段，字号、折行宽照旧；交回原来排好的那段（打字的动画要从它出发）。
-    pub(super) fn reshape(&mut self, text: &mut TextSystem, shown: &str) -> Paragraph {
-        let fresh = text.paragraph(shown, self.size, FontWeight::Regular, self.wrap);
+    pub(super) fn reshape(
+        &mut self,
+        lines: Lines,
+        text: &mut TextSystem,
+        shown: &str,
+    ) -> Paragraph {
+        let fresh = lines.shape(text, shown, self.size, self.wrap);
         self.empty = shown.is_empty();
         std::mem::replace(&mut self.text, fresh)
     }

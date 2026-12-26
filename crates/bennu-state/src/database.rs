@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
-use crate::StoreResult;
+use crate::{StoreError, StoreResult};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -48,6 +48,15 @@ impl StateDatabase {
         open_databases.retain(|_, released| released.strong_count() > 0);
         open_databases.insert(path, Arc::downgrade(&open));
         Ok(Self { open })
+    }
+
+    /// 坏了的库（内容不是数据库、结构坏了）挪到一边，好从头来过；返回挪到了哪。没有的、好的、因为别的打不开的不动。
+    pub fn set_aside_damaged(path: impl AsRef<Path>) -> StoreResult<Option<PathBuf>> {
+        let path = path.as_ref();
+        match Self::open(path) {
+            Err(StoreError::Sqlite(error)) if is_damage(&error) => set_aside(path).map(Some),
+            Ok(_) | Err(_) => Ok(None),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -103,6 +112,21 @@ impl OpenDatabase {
             reader: Mutex::new(reader),
         })
     }
+}
+
+fn is_damage(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
+    )
+}
+
+/// 剩下的 `-wal` 不用管：SQLite 新建库时先删掉那里旧的。
+fn set_aside(path: &Path) -> StoreResult<PathBuf> {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".{}.bak", current_time_ms()));
+    fs::rename(path, &aside)?;
+    Ok(aside.into())
 }
 
 /// 后来加的表在只读的旧库里没有，读之前先问。

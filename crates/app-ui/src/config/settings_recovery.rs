@@ -41,6 +41,8 @@ pub(crate) enum SettingsRecovery {
     },
     /// 首次从旧配置文件迁移的设置没能写入（本次照用）。
     MigrationNotSaved { error: String },
+    /// 整个状态库坏了：挪到 `backup`，换了一份新的。
+    DatabaseReplaced { backup: PathBuf },
 }
 
 impl SettingsRecovery {
@@ -48,7 +50,9 @@ impl SettingsRecovery {
     pub(crate) fn blocked_source(&self) -> Option<SettingsSource> {
         match self {
             Self::NotBackedUp { source, .. } | Self::Unavailable { source, .. } => Some(*source),
-            Self::Restored { .. } | Self::MigrationNotSaved { .. } => None,
+            Self::Restored { .. }
+            | Self::MigrationNotSaved { .. }
+            | Self::DatabaseReplaced { .. } => None,
         }
     }
 
@@ -122,6 +126,11 @@ impl SettingsRecovery {
                 language,
                 "Settings from the old configuration file could not be saved (%1). They are in use for this session.",
                 error
+            ),
+            Self::DatabaseReplaced { backup } => tr_in!(
+                language,
+                "The file with your settings, open tabs and history was damaged, so Bennu started with a new one. The damaged file was kept as %1.",
+                backup.display()
             ),
         }
     }

@@ -6,8 +6,8 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserTab, LandingFolder, Message,
-    PendingOperation, SplitAxis, TransferSources,
+    BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, LandingFolder,
+    Message, PendingOperation, SplitAxis, TransferSources,
 };
 
 impl FileBrowser {
@@ -30,15 +30,27 @@ impl FileBrowser {
 
     /// 把另一个窗格 `other` 的标签页接到活动窗格后面，回到单窗格，活动窗格的当前标签页不变。
     pub(super) fn merge_into_active_pane(&mut self, other: BrowserPaneId) {
-        let active = self.active_pane_id();
+        let merged = self.remove_pane(other, self.active_pane_id());
+        self.pane_mut().tabs.extend(merged.tabs);
+    }
+
+    /// 收掉窗格 `closing`，`remaining` 占满。读取按窗格认，它发起的没有别的窗格能接：都停下；读好了还在路上的
+    /// 收信时认出来丢掉（[`Self::directory_load_is_current`]）。
+    pub(super) fn remove_pane(
+        &mut self,
+        closing: BrowserPaneId,
+        remaining: BrowserPaneId,
+    ) -> BrowserPane {
         let index = self
             .panes
             .iter()
-            .position(|pane| pane.id == other)
+            .position(|pane| pane.id == closing)
             .expect("a split layout names panes that exist");
-        let merged = self.panes.remove(index);
-        self.pane_mut().tabs.extend(merged.tabs);
-        self.pane_layout = BrowserPaneLayout::Single { active };
+        let mut closed = self.panes.remove(index);
+        closed.stop_reading();
+        self.clear_directory_metadata_demands_for_pane(closing);
+        self.pane_layout = BrowserPaneLayout::Single { active: remaining };
+        closed
     }
 
     /// Ctrl+F3：键盘焦点换到另一侧的窗格。

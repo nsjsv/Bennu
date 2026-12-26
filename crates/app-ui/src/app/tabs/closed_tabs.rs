@@ -33,21 +33,13 @@ impl FileBrowser {
 
     /// 收掉活动窗格，剩下的那个占满；没分屏时没有可收的。
     pub(super) fn close_active_pane(&mut self) -> Task<Message> {
-        let BrowserPaneLayout::Split {
-            first,
-            second,
-            active,
-            ..
-        } = self.pane_layout
-        else {
+        let Some(remaining) = self.other_pane_id() else {
             return Task::none();
         };
-        let remaining = if active == first { second } else { first };
         let snapshot = tab_session_from_live(self.tab());
         self.remember_closed_tab(snapshot);
         self.cancel_address_editing();
-        self.panes.retain(|pane| pane.id != active);
-        self.pane_layout = BrowserPaneLayout::Single { active: remaining };
+        self.remove_pane(self.active_pane_id(), remaining);
         self.reset_active_pane_context();
         self.follow_terminal_panel_directory();
         self.request_browser_session_save()

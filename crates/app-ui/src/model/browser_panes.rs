@@ -328,6 +328,19 @@ impl BrowserPane {
         self.tab_mut().listing_source = None;
     }
 
+    /// 窗格不再要任何回信了（收掉、退出程序）：它和它各标签在途的读取都取消。
+    pub(crate) fn stop_reading(&mut self) {
+        let root = self.directory_load_cancel.take();
+        let expanded = self
+            .tabs
+            .iter_mut()
+            .flat_map(|tab| tab.expanded_directories.values_mut())
+            .filter_map(|expanded| expanded.load_cancel.take());
+        for cancellation in root.into_iter().chain(expanded) {
+            cancellation.cancel();
+        }
+    }
+
     pub(crate) fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) {
         let active_tab_id = self.active_tab_id;
         let mut active_effect = TabMigrationEffect::default();

@@ -2,13 +2,17 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+use futures::StreamExt;
 
+use super::task_driving_tests::drive;
 use super::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, PulledTab, SplitAxis, SplitRegion,
+    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, Message, PulledTab, SplitAxis,
+    SplitRegion,
 };
+use crate::task::{Action, Task};
 
 /// 浏览状态只存在于标签里，所以窗格/标签的任何生命周期操作之后，这些结构
 /// 关系都必须成立：活动窗格存在、每个窗格的活动标签存在、标签 id 全局唯一。
@@ -265,4 +269,88 @@ fn merging_panes_moves_every_tab_with_its_state_into_the_target() {
         assert_eq!(selected_of(tab), Some(&PathBuf::from(selected)));
     }
     assert_ownership_invariants(&browser);
+}
+
+/// 活做完要交回来的消息，都还在路上。
+async fn answers_of(task: Task<Message>) -> Vec<Message> {
+    let actions = task.into_stream().expect("有要读的");
+    let answers = actions.filter_map(|action| async {
+        match action {
+            Action::Output(message) => Some(message),
+            Action::Request(_) => None,
+        }
+    });
+    answers.collect().await
+}
+
+/// 把活动窗格唯一的标签拉到左边的窗格里。
+fn pull_only_tab_left(browser: &mut FileBrowser) -> Task<Message> {
+    browser.pulled_tab = Some(PulledTab {
+        source_pane_id: browser.active_pane_id(),
+        tab_id: browser.active_tab_id(),
+        lands: Some(SplitRegion::Left),
+    });
+    browser.drop_pulled_tab()
+}
+
+/// 窗格收掉以后，它发起的读取都了结：还在读的停下，读好了还在路上的（读成的、读不了的）没有谁要了。
+#[tokio::test]
+async fn closing_a_pane_ends_every_read_it_started() {
+    let closings: [fn(&mut FileBrowser); 3] = [
+        |browser| drop(browser.close_tab(browser.active_tab_id())),
+        |browser| {
+            drop(browser.focus_other_pane());
+            drop(browser.toggle_split_view());
+        },
+        |browser| drop(pull_only_tab_left(browser)),
+    ];
+    for close in closings {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join("folder");
+        let inside = folder.join("inside");
+        std::fs::create_dir_all(&inside).unwrap();
+        let mut browser = browser_with_tabs(vec![tab_with_selection(0, "/a", "x.txt")]);
+        let split = browser.open_directory_in_split(folder.clone(), SplitAxis::Horizontal);
+        drive(&mut browser, split).await;
+        let pane_id = browser.active_pane_id();
+        drop(browser.toggle_list_directory(pane_id, inside.clone()));
+
+        let read = browser.reload_current();
+        let mut answers = answers_of(read).await;
+        std::fs::remove_dir_all(&folder).unwrap();
+        let failed = browser.reload_current();
+        answers.extend(answers_of(failed).await);
+        let reading = [
+            browser.pane().directory_load_cancel.clone().unwrap(),
+            browser.tab().expanded_directories[&inside]
+                .load_cancel
+                .clone()
+                .unwrap(),
+        ];
+        close(&mut browser);
+
+        assert!(browser.pane_by_id(pane_id).is_none());
+        for answer in answers {
+            drop(browser.update(answer));
+        }
+        assert!(reading.iter().all(|reading| reading.is_cancelled()));
+        assert_ownership_invariants(&browser);
+    }
+}
+
+/// 还在读的标签拉到另一边，原来的窗格收掉了：由现在的窗格接着读完，不停在「正在加载」。
+#[tokio::test]
+async fn a_tab_pulled_over_while_loading_is_read_by_its_new_pane() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("note.txt"), []).unwrap();
+    let mut browser = browser_with_tabs(vec![tab_with_selection(0, "/a", "x.txt")]);
+    let folder = directory.path().to_path_buf();
+    drop(browser.open_directory_in_split(folder, SplitAxis::Horizontal));
+
+    let pulled = pull_only_tab_left(&mut browser);
+    drive(&mut browser, pulled).await;
+
+    assert_eq!(browser.panes.len(), 1);
+    assert!(!browser.tab().directory_collection_phase.is_discovering());
+    assert_eq!(browser.tab().entries.len(), 1);
 }

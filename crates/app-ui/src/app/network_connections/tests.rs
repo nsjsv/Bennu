@@ -582,7 +582,6 @@ fn saving_an_unsaved_location_adds_it_to_the_saved_connections() {
         location: desktop_linux::NetworkLocation::parse("smb://nas/movies").unwrap(),
         label: "movies on nas".to_owned(),
         path: std::path::PathBuf::from("/run/user/1000/gvfs/smb-share:server=nas,share=movies"),
-        default_uri: "smb://nas/movies/".to_owned(),
     };
     browser.network_connections.unsaved = vec![mounted.clone()];
 

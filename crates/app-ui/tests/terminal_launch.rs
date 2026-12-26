@@ -57,7 +57,7 @@ fn launch_from_a_terminal_returns_at_once_and_keeps_starting_outside_it() {
     let mut launcher = command.spawn().expect("launch app-ui from a terminal");
     let mut stderr = launcher.stderr.take().expect("launcher stderr");
 
-    // 没有会话总线，留在终端里的进程会以失败退出；离开终端后提示符立刻拿回成功。
+    // 没有显示服务器，留在终端里的进程会以失败退出；离开终端后提示符立刻拿回成功。
     assert!(launcher.wait().expect("wait for launcher").success());
 
     // 管道读到结尾说明离开终端的进程也已退出；它照常往下启动，报错仍写进调用方给的管道。
@@ -65,8 +65,8 @@ fn launch_from_a_terminal_returns_at_once_and_keeps_starting_outside_it() {
     stderr
         .read_to_string(&mut detached_output)
         .expect("read detached stderr");
-    assert!(
-        detached_output.contains("desktop activation failed"),
-        "{detached_output}"
-    );
+    // 连不上会话总线只说一声，接着开，开到没有显示服务器才停。
+    let told =
+        ["no session bus", "application runtime failed"].map(|what| detached_output.find(what));
+    assert!(told[0].is_some() && told[0] < told[1], "{detached_output}");
 }

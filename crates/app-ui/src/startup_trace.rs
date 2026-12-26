@@ -14,6 +14,7 @@ pub(crate) enum DesktopActivationClaimOutcome {
     Primary,
     Forwarded,
     Detached,
+    WithoutBus,
     Failed,
 }
 
@@ -23,6 +24,7 @@ impl DesktopActivationClaimOutcome {
             Self::Primary => "primary",
             Self::Forwarded => "forwarded",
             Self::Detached => "detached",
+            Self::WithoutBus => "without_bus",
             Self::Failed => "failed",
         }
     }

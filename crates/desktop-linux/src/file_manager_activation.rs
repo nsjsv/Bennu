@@ -199,6 +199,8 @@ pub enum FileManagerActivationClaim {
     Forwarded,
     /// 主实例已存在且策略要求独立窗口：不转发、不注册激活名，进程继续普通启动。
     Detached,
+    /// 没有会话总线（只起了合成器、在容器里）：不知道有没有开着的，别的程序也叫不到它，照样能普通启动。
+    WithoutBus(zbus::Error),
 }
 
 #[derive(Debug)]
@@ -216,18 +218,9 @@ impl DesktopActivationRuntime {
         paths: &[PathBuf],
         policy: DesktopLaunchWindowPolicy,
     ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
-        let (event_sender, event_receiver) = mpsc::channel(ACTIVATION_CHANNEL_CAPACITY);
-        match build_primary_connection(event_sender, policy) {
-            Ok((connection, launch_window_policy)) => Ok(Self::primary(
-                connection,
-                event_receiver,
-                launch_window_policy,
-            )),
-            Err(zbus::Error::NameTaken) => {
-                resolve_name_taken_claim(paths, policy, forward_paths_to_primary)
-            }
-            Err(source) => Err(FileManagerActivationError::Connect { source }),
-        }
+        Self::claim(policy, || {
+            resolve_name_taken_claim(paths, policy, forward_paths_to_primary)
+        })
     }
 
     /// `--box`、`--show`、`--toggle`：主实例已经在就把请求交给它，不看窗口策略（这些都不是新窗口）；
@@ -235,18 +228,35 @@ impl DesktopActivationRuntime {
     pub fn claim_or_request_primary(
         request: PrimaryRequest,
     ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
+        Self::claim(DesktopLaunchWindowPolicy::OpenNewWindow, || {
+            request.forward()?;
+            Ok(FileManagerActivationClaim::Forwarded)
+        })
+    }
+
+    /// 自己当主实例；名字已经有人占着就照 `name_taken` 办。
+    fn claim(
+        policy: DesktopLaunchWindowPolicy,
+        name_taken: impl FnOnce() -> Result<FileManagerActivationClaim, FileManagerActivationError>,
+    ) -> Result<FileManagerActivationClaim, FileManagerActivationError> {
         let (event_sender, event_receiver) = mpsc::channel(ACTIVATION_CHANNEL_CAPACITY);
-        match build_primary_connection(event_sender, DesktopLaunchWindowPolicy::OpenNewWindow) {
-            Ok((connection, launch_window_policy)) => Ok(Self::primary(
+        let launch_window_policy = Arc::new(RwLock::new(policy));
+        let connection = match serve_activation(event_sender, &launch_window_policy) {
+            Ok(connection) => connection,
+            Err(error) => return Ok(FileManagerActivationClaim::WithoutBus(error)),
+        };
+        let claimed = connection.request_name_with_flags(
+            FILE_MANAGER_ACTIVATION_BUS_NAME,
+            RequestNameFlags::DoNotQueue.into(),
+        );
+        match claimed {
+            Ok(_) => Ok(Self::primary(
                 connection,
                 event_receiver,
                 launch_window_policy,
             )),
-            Err(zbus::Error::NameTaken) => {
-                request.forward()?;
-                Ok(FileManagerActivationClaim::Forwarded)
-            }
-            Err(source) => Err(FileManagerActivationError::Connect { source }),
+            Err(zbus::Error::NameTaken) => name_taken(),
+            Err(source) => Err(FileManagerActivationError::Claim { source }),
         }
     }
 
@@ -330,8 +340,8 @@ impl DesktopActivationRuntime {
 }
 #[derive(Debug, Error)]
 pub enum FileManagerActivationError {
-    #[error("could not connect to the desktop session bus: {source}")]
-    Connect {
+    #[error("could not claim the file manager's name on the session bus: {source}")]
+    Claim {
         #[source]
         source: zbus::Error,
     },
@@ -382,20 +392,17 @@ pub enum LocalRequestError {
     NonLocalFileUri { uri: String },
 }
 
-fn build_primary_connection(
+/// 连上会话总线，在上面答别的程序的话；还没有占名字，没有人找得到。
+fn serve_activation(
     event_sender: Sender<DesktopActivationEvent>,
-    launch_window_policy: DesktopLaunchWindowPolicy,
-) -> zbus::Result<(
-    zbus::blocking::Connection,
-    Arc<RwLock<DesktopLaunchWindowPolicy>>,
-)> {
-    let launch_window_policy = Arc::new(RwLock::new(launch_window_policy));
-    let connection = zbus::blocking::connection::Builder::session()?
+    launch_window_policy: &Arc<RwLock<DesktopLaunchWindowPolicy>>,
+) -> zbus::Result<zbus::blocking::Connection> {
+    zbus::blocking::connection::Builder::session()?
         .serve_at(
             FILE_MANAGER1_OBJECT_PATH,
             FileManager1Interface {
                 event_sender: event_sender.clone(),
-                launch_window_policy: Arc::clone(&launch_window_policy),
+                launch_window_policy: Arc::clone(launch_window_policy),
                 new_window_launcher: Arc::new(spawn_new_window_process),
             },
         )?
@@ -403,12 +410,7 @@ fn build_primary_connection(
             FILE_MANAGER_ACTIVATION_OBJECT_PATH,
             BrandedActivationInterface { event_sender },
         )?
-        .build()?;
-    connection.request_name_with_flags(
-        FILE_MANAGER_ACTIVATION_BUS_NAME,
-        RequestNameFlags::DoNotQueue.into(),
-    )?;
-    Ok((connection, launch_window_policy))
+        .build()
 }
 
 fn claim_file_manager1_name(

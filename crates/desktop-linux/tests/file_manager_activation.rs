@@ -22,12 +22,7 @@ fn isolated_bus_claims_standard_name_when_available() {
     .expect("claim branded activation")
     {
         FileManagerActivationClaim::Primary(runtime) => runtime,
-        FileManagerActivationClaim::Forwarded => {
-            panic!("isolated bus unexpectedly had a brand owner")
-        }
-        FileManagerActivationClaim::Detached => {
-            panic!("unexpected detached claim")
-        }
+        other => panic!("nothing was running, expected to become primary: {other:?}"),
     };
 
     assert_eq!(
@@ -90,6 +85,7 @@ fn concurrent_claims_choose_one_primary_and_forward_the_loser() {
             FileManagerActivationClaim::Primary(runtime) => Some(runtime),
             FileManagerActivationClaim::Forwarded => None,
             FileManagerActivationClaim::Detached => None,
+            FileManagerActivationClaim::WithoutBus(_) => None,
         })
         .expect("primary runtime");
     let mut events = primary
@@ -116,12 +112,7 @@ fn isolated_bus_exposes_standard_contract_and_keeps_brand_activation_when_standa
     .expect("claim branded activation")
     {
         FileManagerActivationClaim::Primary(runtime) => runtime,
-        FileManagerActivationClaim::Forwarded => {
-            panic!("isolated bus unexpectedly had a brand owner")
-        }
-        FileManagerActivationClaim::Detached => {
-            panic!("unexpected detached claim")
-        }
+        other => panic!("nothing was running, expected to become primary: {other:?}"),
     };
     assert!(matches!(
         runtime.standard_service_status(),
@@ -266,12 +257,7 @@ fn isolated_bus_open_new_window_policy_detaches_instead_of_forwarding() {
     .expect("claim branded activation")
     {
         FileManagerActivationClaim::Primary(runtime) => runtime,
-        FileManagerActivationClaim::Forwarded => {
-            panic!("isolated bus unexpectedly had a brand owner")
-        }
-        FileManagerActivationClaim::Detached => {
-            panic!("unexpected detached claim")
-        }
+        other => panic!("nothing was running, expected to become primary: {other:?}"),
     };
 
     assert!(matches!(

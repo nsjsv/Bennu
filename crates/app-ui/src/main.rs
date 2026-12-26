@@ -216,6 +216,9 @@ fn main() -> std::process::ExitCode {
         Ok(desktop_linux::FileManagerActivationClaim::Detached) => {
             startup_trace::DesktopActivationClaimOutcome::Detached
         }
+        Ok(desktop_linux::FileManagerActivationClaim::WithoutBus(_)) => {
+            startup_trace::DesktopActivationClaimOutcome::WithoutBus
+        }
         Err(_) => startup_trace::DesktopActivationClaimOutcome::Failed,
     };
     startup_trace::mark_desktop_activation_claim_finished(activation_claim_outcome);
@@ -225,6 +228,15 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Ok(desktop_linux::FileManagerActivationClaim::Detached) => None,
+        // `--activation-service` 只有总线会来叫，没有总线就没有事可做。
+        Ok(desktop_linux::FileManagerActivationClaim::WithoutBus(error)) if activation_service => {
+            eprintln!("bennu: desktop activation failed: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+        Ok(desktop_linux::FileManagerActivationClaim::WithoutBus(error)) => {
+            eprintln!("bennu: no session bus, other programs cannot reach this window: {error}");
+            None
+        }
         Err(error) => {
             eprintln!("bennu: desktop activation failed: {error}");
             return std::process::ExitCode::FAILURE;

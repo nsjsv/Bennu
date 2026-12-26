@@ -17,7 +17,10 @@ use crate::ops::transfer_strategy::{
     copy_regular_file_payload, remove_unfinished_target, RegularFilePayloadCopy,
     TransferStrategyEngine,
 };
-use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
+use crate::ops::{
+    move_without_replacing, no_replace_rename_error, NoReplaceRenameError, SystemEntryFilesystem,
+    UnrestoredEntry,
+};
 use crate::transfer_conflict::{first_available_entry_path, transfer_target_metadata_if_exists};
 use crate::{delete_path_permanently, hidden_sibling_path, EntryNameKind, FileError};
 
@@ -275,17 +278,40 @@ async fn place_replacing(
 }
 
 /// 新的已经完整放在 `part`：旧的挪成同目录下的隐藏备份，新的改成正式名，返回备份在哪。
-/// 新的改不过去时把旧的挪回来，两样都还在。换不进去时报的是“复制 `from` 到 `to`”，不报中间的临时名。
+/// 换不进去时报的是“复制 `from` 到 `to`”，不报中间的临时名。
 async fn swap_in(from: &Path, part: &Path, to: &Path) -> Result<PathBuf, FileError> {
     let backup = first_available_entry_path(&backup_path(to), EntryNameKind::Directory).await?;
     rename_without_replacing(to, &backup)
         .await
         .map_err(|error| copy_error(from, to, error.into_io_error()))?;
     if let Err(error) = rename_without_replacing(part, to).await {
-        let _ = rename_without_replacing(&backup, to).await;
-        return Err(copy_error(from, to, error.into_io_error()));
+        let cause = copy_error(from, to, error.into_io_error());
+        return Err(not_swapped(cause, put_back(&backup, to).await));
     }
     Ok(backup)
+}
+
+/// 新的换不进去：把旧的从 `backup` 挪回 `to`，两样都还在。
+pub(super) async fn put_back(backup: &Path, to: &Path) -> Result<(), UnrestoredEntry> {
+    rename_without_replacing(backup, to)
+        .await
+        .map_err(|error| UnrestoredEntry {
+            original: to.to_path_buf(),
+            current: backup.to_path_buf(),
+            error: no_replace_rename_error(error, backup, to),
+        })
+}
+
+/// 旧的没能挪回去时（那个名字又被占了、盘拔了）连它此刻在哪一起报：它在隐藏的名字下，不说就等于丢了。
+pub(super) fn not_swapped(cause: FileError, old: Result<(), UnrestoredEntry>) -> FileError {
+    match old {
+        Ok(()) => cause,
+        Err(unrestored) => FileError::EntryMovesIncomplete {
+            cause: Box::new(cause),
+            unrestored: vec![unrestored],
+            leftover_entries: Vec::new(),
+        },
+    }
 }
 
 /// 目录树：根已经在了（新建的，或合并时已有的）。`root_source` 是新建根的源，最后给它补元数据；

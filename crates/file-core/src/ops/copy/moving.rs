@@ -15,8 +15,8 @@ use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
 use super::placement::{
-    backup_path, move_error, place, rename_without_replacing, resolve_destination, Destination,
-    Placement,
+    backup_path, move_error, not_swapped, place, put_back, rename_without_replacing,
+    resolve_destination, Destination, Placement,
 };
 use super::source_removal::{MovedSources, SourceAfterPlacement};
 use super::{CopiedTarget, StoppedTransfer, TransferConflictStrategy};
@@ -126,15 +126,14 @@ async fn replace_by_renaming(from: &Path, to: &Path) -> Result<Renamed, FileErro
     rename_without_replacing(to, &backup)
         .await
         .map_err(|error| move_error(from, to, error.into_io_error()))?;
-    match rename_without_replacing(from, to).await {
-        Ok(()) => {}
-        Err(error) => {
-            let _ = rename_without_replacing(&backup, to).await;
-            return match error {
-                NoReplaceRenameError::CrossDevice => Ok(Renamed::CrossDevice),
-                error => Err(move_error(from, to, error.into_io_error())),
-            };
-        }
+    if let Err(error) = rename_without_replacing(from, to).await {
+        return match (error, put_back(&backup, to).await) {
+            (NoReplaceRenameError::CrossDevice, Ok(())) => Ok(Renamed::CrossDevice),
+            (error, old) => Err(not_swapped(
+                move_error(from, to, error.into_io_error()),
+                old,
+            )),
+        };
     }
     Ok(Renamed::Moved(CopiedTarget {
         target: Some(to.to_path_buf()),

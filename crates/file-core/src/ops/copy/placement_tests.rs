@@ -281,6 +281,26 @@ async fn a_failed_replacement_leaves_the_old_target_alone() {
     assert!(directory.path().join(".target.part").is_dir());
 }
 
+/// 换到一半有人又占了那个名字：旧的挪不回去，用户得知道它在哪。
+#[tokio::test]
+async fn an_old_item_that_cannot_go_back_is_reported_where_it_is() {
+    let root = tempdir().unwrap();
+    let album = root.path().join("album");
+    let backup = backup_path(&album);
+    std::fs::create_dir(&backup).unwrap();
+    std::fs::write(&album, b"someone else").unwrap();
+
+    let error = not_swapped(FileError::Cancelled, put_back(&backup, &album).await);
+
+    let FileError::EntryMovesIncomplete { unrestored, .. } = error else {
+        panic!("unexpected error: {error:?}");
+    };
+    assert_eq!(unrestored[0].original, album);
+    assert_eq!(unrestored[0].current, backup);
+    assert!(backup.is_dir());
+    assert_eq!(std::fs::read(&album).unwrap(), b"someone else");
+}
+
 #[tokio::test]
 async fn moving_on_one_filesystem_renames_and_never_replaces() {
     let directory = tempdir().unwrap();

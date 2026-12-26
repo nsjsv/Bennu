@@ -455,6 +455,15 @@ impl BrowserTab {
         self.location.directory()
     }
 
+    /// 从 `directory` 看进去，地址栏写着的那个文件夹：分栏里是最深开着的那一栏，别的看法就是它自己。
+    pub(crate) fn shown_directory_from<'a>(&'a self, directory: &'a Path) -> &'a Path {
+        displayed_address_directory(
+            directory,
+            self.view_mode(),
+            self.deepest_open_column_directory.as_ref(),
+        )
+    }
+
     /// 列出来的就是这里全部的东西：读完了，刷新着的也算（照旧显示原来完整的那一份）。搜索结果边找边添、滚到哪读到哪，
     /// 不算。
     pub(crate) fn lists_everything(&self) -> bool {
@@ -537,12 +546,7 @@ impl BrowserTab {
         match &self.location {
             BrowserLocation::Trash => Some(TabDropDestination::Trash),
             BrowserLocation::Directory(directory) => Some(TabDropDestination::Directory(
-                displayed_address_directory(
-                    directory,
-                    self.view_mode(),
-                    self.deepest_open_column_directory.as_ref(),
-                )
-                .to_path_buf(),
+                self.shown_directory_from(directory).to_path_buf(),
             )),
             BrowserLocation::Search(_)
             | BrowserLocation::Network(_)

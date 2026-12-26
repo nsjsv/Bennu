@@ -109,3 +109,19 @@ fn listing_rule_changes_reload_both_sides_of_the_split() {
     drop(browser.select_list_sort_column(active, crate::model::ListColumnKind::Size));
     assert!(all_reloaded(&after_hidden, &generations(&browser)));
 }
+
+/// 另一侧开着分栏时，放进它地址栏写着的那一栏，不是最左边那一栏的文件夹。
+#[test]
+fn files_sent_across_land_in_the_column_the_other_side_shows() {
+    let mut browser = browser_in(Path::new("/workspace"));
+    browser.tab_mut().choose_view_mode(BrowserViewMode::Columns);
+    browser.tab_mut().deepest_open_column_directory = Some(PathBuf::from("/workspace/photos/2026"));
+    let elsewhere = PathBuf::from("/elsewhere");
+    drop(browser.open_directory_in_split(elsewhere, crate::model::SplitAxis::Horizontal));
+
+    let landing = browser
+        .other_pane_landing()
+        .expect("the other side shows a folder");
+
+    assert_eq!(landing.directory, Path::new("/workspace/photos/2026"));
+}

@@ -3,12 +3,12 @@ use crate::task::Task;
 use super::FileBrowser;
 use crate::config::RenderingGpuPreference;
 use crate::model::Message;
-use crate::startup_rendering::{self, StartupRenderingBackend, StartupRenderingEnvironment};
+use crate::startup_rendering::{self, StartupRenderingBackend};
 
 impl FileBrowser {
     /// 启动时试出来能用什么画。
     pub(crate) fn startup_rendering_backend(&self) -> StartupRenderingBackend {
-        self.startup_rendering_environment.backend()
+        self.startup_rendering.backend
     }
 
     /// 没放视频的窗口用什么画。
@@ -25,8 +25,8 @@ impl FileBrowser {
     }
 
     #[cfg(test)]
-    pub(crate) fn start_rendering_with(&mut self, environment: StartupRenderingEnvironment) {
-        self.startup_rendering_environment = environment;
+    pub(crate) fn start_rendering_with(&mut self, backend: StartupRenderingBackend) {
+        self.startup_rendering.backend = backend;
     }
 
     pub(super) fn select_rendering_gpu_preference(

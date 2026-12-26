@@ -146,8 +146,8 @@ fn main() -> std::process::ExitCode {
             // 进程里所有读写状态库的地方共用这一份连接，挑渲染方式时就要读。
             let _state_database =
                 bennu_state::StateDatabase::open(config::default_state_database_path());
-            let environment = startup_rendering::apply_fast_startup_environment();
-            return match portal_backend::run(environment.backend().gpu_if_usable()) {
+            let rendering = startup_rendering::choose_startup_rendering();
+            return match portal_backend::run(rendering.backend.gpu_if_usable()) {
                 Ok(()) => std::process::ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("bennu: file chooser service failed: {error}");
@@ -301,12 +301,12 @@ fn main() -> std::process::ExitCode {
         event = "application_started",
         "Bennu application started"
     );
-    let startup_rendering_environment = startup_rendering::apply_fast_startup_environment();
+    let startup_rendering = startup_rendering::choose_startup_rendering();
     match app::run(
         application_launch_request,
         activation_controller,
         initial_desktop_activation,
-        startup_rendering_environment,
+        startup_rendering,
     ) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

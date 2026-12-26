@@ -87,7 +87,7 @@ use crate::app::{slow_ui_trace, FileBrowser};
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{Message, SearchWorkspaceSessionId};
 use crate::shortcuts::{MoveStep, ShortcutAction, ShortcutTarget};
-use crate::startup_rendering::StartupRenderingEnvironment;
+use crate::startup_rendering::StartupRendering;
 use crate::task::{Action, Task};
 use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
 use pictures::Pictures;
@@ -98,7 +98,7 @@ pub(crate) fn run(
     application_launch_request: ApplicationLaunchRequest,
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     initial_desktop_activation: Option<DesktopActivationEvent>,
-    startup_rendering_environment: StartupRenderingEnvironment,
+    startup_rendering: StartupRendering,
 ) -> Result<(), tondo_linux::RunError> {
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -111,7 +111,7 @@ pub(crate) fn run(
         application_launch_request,
         file_manager_activation,
         initial_desktop_activation,
-        startup_rendering_environment,
+        startup_rendering,
     );
     drop(runtime);
     let shell = MainShell {

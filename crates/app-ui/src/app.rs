@@ -207,7 +207,7 @@ use crate::open_with::OpenWithState;
 use crate::operation_history::FileOperationHistory;
 use crate::shortcuts::ShortcutCaptureState;
 use crate::sidebar_devices::SidebarDeviceState;
-use crate::startup_rendering::StartupRenderingEnvironment;
+use crate::startup_rendering::StartupRendering;
 use crate::startup_trace;
 use crate::thumbnail_cache::ThumbnailCache;
 use ::file_operations::FileOperationQueue;
@@ -402,7 +402,7 @@ pub(crate) struct FileBrowser {
     pub(crate) installed_fonts: font_settings::InstalledFontList,
     /// 设置常规页每次显示时重读，装了新终端不用重启。
     pub(crate) installed_terminals: Vec<desktop_linux::InstalledTerminal>,
-    startup_rendering_environment: StartupRenderingEnvironment,
+    startup_rendering: StartupRendering,
     pub(crate) address_editing: Option<PaneAddressEditingSession>,
     next_address_editing_session_id: u64,
     pub(crate) column_width_overrides: HashMap<usize, f32>,
@@ -549,14 +549,14 @@ impl FileBrowser {
         application_launch_request: ApplicationLaunchRequest,
         file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
         initial_desktop_activation: Option<DesktopActivationEvent>,
-        startup_rendering_environment: StartupRenderingEnvironment,
+        startup_rendering: StartupRendering,
     ) -> (Self, Task<Message>) {
         let (browser, initial_tasks) = Self::new_with_main_window(
             config::ui_thread_startup_config(),
             window::Id::unique(),
             application_launch_request,
             file_manager_activation,
-            startup_rendering_environment,
+            startup_rendering,
         );
         let activation = initial_desktop_activation
             .map(Message::DesktopActivationReceived)
@@ -580,9 +580,10 @@ impl FileBrowser {
             window::Id::unique(),
             application_launch_request,
             None,
-            StartupRenderingEnvironment::fast_default(
-                crate::startup_rendering::StartupRenderingBackend::Gl,
-            ),
+            StartupRendering {
+                preference: config::DEFAULT_RENDERING_GPU_PREFERENCE,
+                backend: crate::startup_rendering::StartupRenderingBackend::Software,
+            },
         )
     }
 
@@ -596,7 +597,7 @@ impl FileBrowser {
         main_window: window::Id,
         application_launch_request: ApplicationLaunchRequest,
         file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
-        startup_rendering_environment: StartupRenderingEnvironment,
+        startup_rendering: StartupRendering,
     ) -> (Self, Task<Message>) {
         startup_trace::mark_once("file_browser_new_started");
         // 认领主实例时用的可能是命令行的 `--new-window`；之后别的程序叫 `FileManager1` 时按设置走。
@@ -755,7 +756,7 @@ impl FileBrowser {
             troubleshooting_info_copied: false,
             installed_fonts: font_settings::InstalledFontList::default(),
             installed_terminals: Vec::new(),
-            startup_rendering_environment,
+            startup_rendering,
             address_editing: None,
             next_address_editing_session_id: 1,
             column_width_overrides: HashMap::new(),

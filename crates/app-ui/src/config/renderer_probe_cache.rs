@@ -16,12 +16,11 @@ const RENDERER_PROBE_CACHE_KEY: &str = "renderer_probe_cache";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RendererProbeCacheRecord {
     pub(crate) version: i64,
-    pub(crate) backend: String,
     pub(crate) rendering_gpu_preference: String,
-    pub(crate) wgpu_power_preference: Option<String>,
-    pub(crate) mesa_vulkan_device_select: Option<String>,
-    pub(crate) vulkan_loader_driver_select: Option<String>,
-    pub(crate) display_gpu_device_select: Option<String>,
+    /// 画桌面的那块卡；认不出来、或者选了高性能显卡时没有。
+    pub(crate) display_gpu: Option<String>,
+    pub(crate) backend: String,
+    pub(crate) power: String,
 }
 
 pub(crate) fn load_renderer_probe_cache() -> Option<RendererProbeCacheRecord> {
@@ -73,51 +72,26 @@ fn parse_renderer_probe_cache(document: &toml::Table) -> Option<RendererProbeCac
     };
     Some(RendererProbeCacheRecord {
         version: section.get("version")?.as_integer()?,
-        backend: table_string("backend")?,
         rendering_gpu_preference: table_string("rendering_gpu_preference")?,
-        wgpu_power_preference: table_string("wgpu_power_preference"),
-        mesa_vulkan_device_select: table_string("mesa_vulkan_device_select"),
-        vulkan_loader_driver_select: table_string("vulkan_loader_driver_select"),
-        display_gpu_device_select: table_string("display_gpu_device_select"),
+        display_gpu: table_string("display_gpu"),
+        backend: table_string("backend")?,
+        power: table_string("power")?,
     })
 }
 
 fn renderer_probe_cache_table(record: &RendererProbeCacheRecord) -> toml::Table {
-    let mut section = toml::Table::new();
-    section.insert("version".to_owned(), toml::Value::Integer(record.version));
-    section.insert(
-        "backend".to_owned(),
-        toml::Value::String(record.backend.clone()),
-    );
-    section.insert(
-        "rendering_gpu_preference".to_owned(),
-        toml::Value::String(record.rendering_gpu_preference.clone()),
-    );
-    // 可选字段直接省略键;写成空串会被解析回 Some("") 破坏 round-trip。
-    let optional_string = |section: &mut toml::Table, key: &str, value: &Option<String>| {
-        if let Some(value) = value {
-            section.insert(key.to_owned(), toml::Value::String(value.clone()));
-        }
-    };
-    optional_string(
-        &mut section,
-        "wgpu_power_preference",
-        &record.wgpu_power_preference,
-    );
-    optional_string(
-        &mut section,
-        "mesa_vulkan_device_select",
-        &record.mesa_vulkan_device_select,
-    );
-    optional_string(
-        &mut section,
-        "vulkan_loader_driver_select",
-        &record.vulkan_loader_driver_select,
-    );
-    optional_string(
-        &mut section,
-        "display_gpu_device_select",
-        &record.display_gpu_device_select,
-    );
+    let text = |value: &str| toml::Value::String(value.to_owned());
+    let mut section = toml::Table::from_iter([
+        ("version".to_owned(), toml::Value::Integer(record.version)),
+        (
+            "rendering_gpu_preference".to_owned(),
+            text(&record.rendering_gpu_preference),
+        ),
+        ("backend".to_owned(), text(&record.backend)),
+        ("power".to_owned(), text(&record.power)),
+    ]);
+    if let Some(display_gpu) = &record.display_gpu {
+        section.insert("display_gpu".to_owned(), text(display_gpu));
+    }
     section
 }

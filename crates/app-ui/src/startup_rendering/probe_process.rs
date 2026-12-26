@@ -4,16 +4,17 @@
 //! 缓冲区、一提交命令就失败，主程序第一帧就崩。这里用已知底色清屏、读回来逐像素核对；驱动在半路崩了，
 //! 子进程非正常退出，父进程同样当作这条路不能用。
 
-use std::io::Write;
-
 use bennu_ui_types::Size;
 use tondo::{Color, PaintTarget};
 use tondo_gpu::{
-    wgpu::{self, AdapterInfo, DeviceType},
+    wgpu::{self, AdapterInfo, DeviceType, PowerPreference},
     GpuCanvas, GpuContext,
 };
 
-use super::*;
+use desktop_linux::DisplayRendererGpu;
+
+use super::probe::ProbedCard;
+use super::StartupRenderingBackend;
 
 /// 底色：三个通道各不相同，读回的像素错位、通道顺序不对都看得出来。
 const PROBE_BACKGROUND: Color = Color::hex(0x248a5c);
@@ -26,36 +27,20 @@ const PROBE_SIDE: u32 = 16;
 
 /// 探针走界面画图用的那一路显卡（`tondo_gpu`，只有 Vulkan）：建设备、在显卡的画布上铺满底色、读回来逐像素核对。
 pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
-    let display_gpu = (std::env::var(WGPU_POWER_PREF_ENV).ok().as_deref() == Some("none"))
-        .then(desktop_linux::detect_display_renderer_gpu)
-        .flatten();
-    if let Some(display_gpu) = &display_gpu {
-        std::env::set_var(
-            MESA_VK_DEVICE_SELECT_ENV,
-            display_gpu.mesa_vulkan_device_select(),
-        );
-        match display_gpu.vulkan_loader_driver_select() {
-            Some(driver_select) => {
-                std::env::set_var(VK_LOADER_DRIVERS_SELECT_ENV, driver_select);
-            }
-            None => std::env::remove_var(VK_LOADER_DRIVERS_SELECT_ENV),
-        }
-    }
-    // 设好设备选择和驱动过滤之后再问：Vulkan 只加载这块卡的驱动，不会唤醒别的卡。
+    let asked = PowerPreference::from_env().ok_or("WGPU_POWER_PREF is not set")?;
+    // 起它的已经把别的卡的驱动挡在外面：问一遍只加载要用的那块，不会唤醒别的卡。
     let adapters = vulkan_adapters();
-    if let Some(display_gpu) = &display_gpu {
-        let device_type = type_of_the_display_card(display_gpu, &adapters);
-        emit_renderer_probe_line(
-            &RendererProbeGpuSelection::from_display_gpu(display_gpu, device_type).encode(),
-        );
-    }
     if !any_hardware(&adapters) {
-        emit_renderer_probe_line(&encode_backend_line(StartupRenderingBackend::Software));
+        println!("{}", ProbedCard::UNUSABLE.report());
         return Ok(());
     }
-    std::env::set_var(WGPU_BACKEND_ENV, VULKAN_BACKEND_VALUE);
-    let context = GpuContext::new(wgpu::PowerPreference::HighPerformance)
-        .map_err(|error| error.to_string())?;
+    let power = match asked {
+        PowerPreference::None => desktop_linux::detect_display_renderer_gpu()
+            .and_then(|display_gpu| type_of_the_display_card(&display_gpu, &adapters))
+            .map_or(PowerPreference::None, power_of),
+        PowerPreference::LowPower | PowerPreference::HighPerformance => asked,
+    };
+    let context = GpuContext::new(power).map_err(|error| error.to_string())?;
     let mut canvas = GpuCanvas::new(context, PROBE_SIDE, PROBE_SIDE);
     let bounds = canvas.bounds();
     canvas
@@ -66,7 +51,11 @@ pub(crate) fn run_renderer_probe_process() -> Result<(), String> {
     if !renders_background(&pixels, Size::new(PROBE_SIDE, PROBE_SIDE)) {
         std::process::exit(RENDER_MISMATCH_EXIT_CODE);
     }
-    // 没有后端行就是 Vulkan（见 `RendererProbeReport`）。
+    let usable = ProbedCard {
+        backend: StartupRenderingBackend::Vulkan,
+        power,
+    };
+    println!("{}", usable.report());
     Ok(())
 }
 
@@ -103,11 +92,13 @@ fn any_hardware(adapters: &[AdapterInfo]) -> bool {
         .any(|adapter| adapter.device_type != DeviceType::Cpu)
 }
 
-fn emit_renderer_probe_line(line: &str) {
-    let mut stdout = std::io::stdout().lock();
-    if let Err(error) = writeln!(stdout, "{line}").and_then(|()| stdout.flush()) {
-        // 父进程读不到这一行就当这条路不能用，照样能启动；记下来好排查。
-        eprintln!("bennu: renderer probe could not report: {error}");
+/// 向 wgpu 要这一类卡时怎么说。类型是驱动报的（APU 标志、有没有独立显存），不按厂商猜：同一个厂商既有
+/// 核显也有独显。
+fn power_of(device_type: DeviceType) -> PowerPreference {
+    match device_type {
+        DeviceType::IntegratedGpu => PowerPreference::LowPower,
+        DeviceType::DiscreteGpu => PowerPreference::HighPerformance,
+        DeviceType::Other | DeviceType::VirtualGpu | DeviceType::Cpu => PowerPreference::None,
     }
 }
 

@@ -3,9 +3,7 @@ use std::path::PathBuf;
 
 use bennu_sidebar::StoredNetworkConnection;
 use bennu_state::UserSettingsStore;
-use desktop_linux::{
-    DisplayRendererGpu, NetworkConnection, NetworkConnectionId, NetworkProtocol, TerminalChoice,
-};
+use desktop_linux::{NetworkConnection, NetworkConnectionId, NetworkProtocol, TerminalChoice};
 use file_core::{SortDirection, SortField};
 
 use crate::model::{
@@ -749,36 +747,6 @@ fn normalizes_legacy_sidebar_width_from_config() {
 }
 
 #[test]
-fn display_gpu_preference_leaves_power_to_the_probe() {
-    assert_eq!(
-        RenderingGpuPreference::DisplayGpu.wgpu_power_preference(),
-        "none"
-    );
-    assert_eq!(
-        RenderingGpuPreference::HighPerformanceGpu.wgpu_power_preference(),
-        "high"
-    );
-}
-
-#[test]
-fn maps_display_gpu_preference_to_forced_vulkan_device_selection() {
-    let integrated_gpu = DisplayRendererGpu::from_drm_ids("0x1002", "0x15bf");
-
-    assert_eq!(
-        RenderingGpuPreference::DisplayGpu.mesa_vulkan_device_select(Some(&integrated_gpu)),
-        Some(String::from("1002:15bf!"))
-    );
-    assert_eq!(
-        RenderingGpuPreference::DisplayGpu.mesa_vulkan_device_select(None),
-        None
-    );
-    assert_eq!(
-        RenderingGpuPreference::HighPerformanceGpu.mesa_vulkan_device_select(Some(&integrated_gpu)),
-        None
-    );
-}
-
-#[test]
 fn defaults_to_display_gpu_preference() {
     assert_eq!(
         default_user_config().rendering_gpu_preference,
@@ -984,12 +952,10 @@ fn preview_extension_rules_roundtrip_through_stored_preferences() {
 fn renderer_probe_cache_section_survives_a_toml_round_trip() {
     let stored = RendererProbeCacheRecord {
         version: 1,
-        backend: "vulkan".to_owned(),
         rendering_gpu_preference: "display".to_owned(),
-        wgpu_power_preference: Some("low".to_owned()),
-        mesa_vulkan_device_select: Some("1002:15bf!".to_owned()),
-        vulkan_loader_driver_select: Some("*amd*,*radeon*".to_owned()),
-        display_gpu_device_select: Some("1002:15bf!".to_owned()),
+        display_gpu: Some("1002:15bf!".to_owned()),
+        backend: "vulkan".to_owned(),
+        power: "low".to_owned(),
     };
     let temp_dir = tempfile::tempdir().expect("create temp config dir");
     let path = temp_dir.path().join("config.toml");
@@ -1034,12 +1000,10 @@ backend = "vulkan"
 fn saving_app_config_keeps_the_probe_cache_section() {
     let stored = RendererProbeCacheRecord {
         version: 1,
-        backend: "gl".to_owned(),
         rendering_gpu_preference: "gpu".to_owned(),
-        wgpu_power_preference: Some("high".to_owned()),
-        mesa_vulkan_device_select: None,
-        vulkan_loader_driver_select: None,
-        display_gpu_device_select: None,
+        display_gpu: None,
+        backend: "vulkan".to_owned(),
+        power: "high".to_owned(),
     };
     let temp_dir = tempfile::tempdir().expect("create temp config dir");
     let path = temp_dir.path().join("config.toml");

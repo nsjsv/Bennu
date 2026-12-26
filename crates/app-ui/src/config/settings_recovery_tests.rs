@@ -337,12 +337,10 @@ fn app_config_restored(recovery: Option<SettingsRecovery>) -> (ResetSettings, Pa
 fn probe_cache_record() -> RendererProbeCacheRecord {
     RendererProbeCacheRecord {
         version: 1,
-        backend: "gl".to_owned(),
         rendering_gpu_preference: "gpu".to_owned(),
-        wgpu_power_preference: Some("high".to_owned()),
-        mesa_vulkan_device_select: None,
-        vulkan_loader_driver_select: None,
-        display_gpu_device_select: None,
+        display_gpu: None,
+        backend: "vulkan".to_owned(),
+        power: "high".to_owned(),
     }
 }
 

@@ -1,32 +1,27 @@
-use std::io::Read;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+//! 启动时定下用哪块显卡、能不能用它画。起一个探针子进程真画一帧来试，结果记进缓存。
 
 use desktop_linux::DisplayRendererGpu;
-use tondo_gpu::wgpu::DeviceType;
+use tondo_gpu::wgpu::PowerPreference;
 
-#[cfg(test)]
-use crate::config::DEFAULT_RENDERING_GPU_PREFERENCE;
 use crate::config::{self, RenderingGpuPreference};
+use crate::startup_probe_cache::{cached_probe, probe_record};
 use crate::startup_trace;
 
-pub(crate) const MESA_VK_DEVICE_SELECT_ENV: &str = "MESA_VK_DEVICE_SELECT";
-pub(crate) const WGPU_BACKEND_ENV: &str = "WGPU_BACKEND";
-pub(crate) const WGPU_POWER_PREF_ENV: &str = "WGPU_POWER_PREF";
-pub(crate) const VK_LOADER_DRIVERS_SELECT_ENV: &str = "VK_LOADER_DRIVERS_SELECT";
-const VULKAN_BACKEND_VALUE: &str = "vulkan";
-const GL_BACKEND_VALUE: &str = "gl";
-const SOFTWARE_BACKEND_NAME: &str = "software";
-const RENDERER_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-
+mod probe;
 mod probe_process;
+use probe::probe_card;
+pub(crate) use probe::ProbedCard;
 pub(crate) use probe_process::run_renderer_probe_process;
+
+const MESA_VK_DEVICE_SELECT_ENV: &str = "MESA_VK_DEVICE_SELECT";
+const VK_LOADER_DRIVERS_SELECT_ENV: &str = "VK_LOADER_DRIVERS_SELECT";
+const WGPU_POWER_PREF_ENV: &str = "WGPU_POWER_PREF";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StartupRenderingBackend {
+    /// 在显卡上真画出过一帧。
     Vulkan,
-    Gl,
-    /// 没有真显卡（只有 llvmpipe/lavapipe 这类 CPU 光栅器）：不走 wgpu。
+    /// 没有真显卡（只有 llvmpipe/lavapipe 这类 CPU 光栅器、只有 OpenGL 的老卡），或者画不出来。
     Software,
 }
 
@@ -34,19 +29,15 @@ impl StartupRenderingBackend {
     /// 记录（探针缓存、日志）里的名字。
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Vulkan => VULKAN_BACKEND_VALUE,
-            Self::Gl => GL_BACKEND_VALUE,
-            Self::Software => SOFTWARE_BACKEND_NAME,
+            Self::Vulkan => "vulkan",
+            Self::Software => "software",
         }
     }
 
     pub(crate) fn from_name(value: &str) -> Option<Self> {
-        match value {
-            VULKAN_BACKEND_VALUE => Some(Self::Vulkan),
-            GL_BACKEND_VALUE => Some(Self::Gl),
-            SOFTWARE_BACKEND_NAME => Some(Self::Software),
-            _ => None,
-        }
+        [Self::Vulkan, Self::Software]
+            .into_iter()
+            .find(|backend| backend.name() == value)
     }
 
     /// 能用显卡画就用显卡：放视频的窗口（转颜色、缩放一秒几十遍，CPU 画要多花一个核），开了「显卡加速」时所有窗口。
@@ -54,475 +45,112 @@ impl StartupRenderingBackend {
     pub(crate) fn gpu_if_usable(self) -> tondo_ui::Rendering {
         match self {
             Self::Vulkan => tondo_ui::Rendering::Gpu,
-            Self::Gl | Self::Software => tondo_ui::Rendering::Cpu,
-        }
-    }
-
-    pub(crate) fn wgpu_backend(self) -> Option<&'static str> {
-        match self {
-            Self::Vulkan => Some(VULKAN_BACKEND_VALUE),
-            Self::Gl => Some(GL_BACKEND_VALUE),
-            Self::Software => None,
+            Self::Software => tondo_ui::Rendering::Cpu,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StartupRenderingEnvironment {
-    preference: RenderingGpuPreference,
-    backend: StartupRenderingBackend,
-    variables: Vec<StartupRenderingVariable>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RendererProbeGpuSelection {
-    pub(crate) wgpu_power_preference: &'static str,
-    pub(crate) mesa_vulkan_device_select: String,
-    pub(crate) vulkan_loader_driver_select: Option<&'static str>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct StartupRenderingVariable {
-    key: &'static str,
-    value: Option<String>,
-}
-
-impl StartupRenderingEnvironment {
-    #[cfg(test)]
-    pub(crate) fn fast_default(backend: StartupRenderingBackend) -> Self {
-        Self::without_display_probe(DEFAULT_RENDERING_GPU_PREFERENCE, backend)
-    }
-
-    pub(crate) fn without_display_probe(
-        preference: RenderingGpuPreference,
-        backend: StartupRenderingBackend,
-    ) -> Self {
-        Self::from_preference(preference, None, backend)
-    }
-
-    pub(crate) fn from_preference(
-        preference: RenderingGpuPreference,
-        display_renderer_gpu: Option<&DisplayRendererGpu>,
-        backend: StartupRenderingBackend,
-    ) -> Self {
-        Self {
-            preference,
-            backend,
-            variables: vec![
-                StartupRenderingVariable {
-                    key: MESA_VK_DEVICE_SELECT_ENV,
-                    value: preference.mesa_vulkan_device_select(display_renderer_gpu),
-                },
-                StartupRenderingVariable {
-                    key: WGPU_BACKEND_ENV,
-                    value: backend.wgpu_backend().map(str::to_owned),
-                },
-                StartupRenderingVariable {
-                    key: WGPU_POWER_PREF_ENV,
-                    value: Some(preference.wgpu_power_preference().to_owned()),
-                },
-                StartupRenderingVariable {
-                    key: VK_LOADER_DRIVERS_SELECT_ENV,
-                    value: None,
-                },
-            ],
-        }
-    }
-
-    pub(crate) fn from_probe_selection(
-        preference: RenderingGpuPreference,
-        gpu_selection: Option<&RendererProbeGpuSelection>,
-        backend: StartupRenderingBackend,
-    ) -> Self {
-        let (mesa_vulkan_device_select, wgpu_power_preference, vulkan_loader_driver_select) =
-            match preference {
-                RenderingGpuPreference::DisplayGpu => gpu_selection
-                    .map(|selection| {
-                        (
-                            Some(selection.mesa_vulkan_device_select.clone()),
-                            Some(selection.wgpu_power_preference.to_owned()),
-                            selection.vulkan_loader_driver_select.map(str::to_owned),
-                        )
-                    })
-                    .unwrap_or((None, Some("none".to_owned()), None)),
-                RenderingGpuPreference::HighPerformanceGpu => (None, Some("high".to_owned()), None),
-            };
-
-        Self {
-            preference,
-            backend,
-            variables: vec![
-                StartupRenderingVariable {
-                    key: MESA_VK_DEVICE_SELECT_ENV,
-                    value: mesa_vulkan_device_select,
-                },
-                StartupRenderingVariable {
-                    key: WGPU_BACKEND_ENV,
-                    value: backend.wgpu_backend().map(str::to_owned),
-                },
-                StartupRenderingVariable {
-                    key: WGPU_POWER_PREF_ENV,
-                    value: wgpu_power_preference,
-                },
-                StartupRenderingVariable {
-                    key: VK_LOADER_DRIVERS_SELECT_ENV,
-                    value: vulkan_loader_driver_select,
-                },
-            ],
-        }
-    }
-
-    pub(crate) fn backend(&self) -> StartupRenderingBackend {
-        self.backend
-    }
-
-    pub(crate) fn preference(&self) -> RenderingGpuPreference {
-        self.preference
-    }
-
-    fn apply_to_current_process(&self) {
-        bennu_subprocess::set_own_environment(
-            self.variables
-                .iter()
-                .map(|variable| (variable.key, variable.value.as_deref())),
-        );
-    }
-
-    pub(crate) fn apply_to_command(&self, command: &mut Command) {
-        for variable in &self.variables {
-            match &variable.value {
-                Some(value) => {
-                    command.env(variable.key, value);
-                }
-                None => {
-                    command.env_remove(variable.key);
-                }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    fn variable_value(&self, key: &'static str) -> Option<&str> {
-        self.variables
-            .iter()
-            .find(|variable| variable.key == key)
-            .and_then(|variable| variable.value.as_deref())
-    }
-}
-
-const RENDERER_PROBE_SELECTION_PREFIX: &str = "bennu-renderer-gpu-v1";
-const RENDERER_PROBE_BACKEND_PREFIX: &str = "bennu-renderer-backend";
-
-/// 探针 stdout 的全部内容。这些值会变成主进程的环境变量，所以只认至多一行
-/// GPU 选择、至多一行后端，出现别的行或重复行整份不认。没有后端行表示
-/// 有真 Vulkan 且窗口验证通过。
-#[derive(Debug, Default, PartialEq, Eq)]
-struct RendererProbeReport {
-    gpu_selection: Option<RendererProbeGpuSelection>,
-    backend: Option<StartupRenderingBackend>,
-}
-
-impl RendererProbeReport {
-    fn decode(output: &[u8]) -> Option<Self> {
-        let mut report = Self::default();
-        for line in std::str::from_utf8(output).ok()?.lines() {
-            if let Some(gpu_selection) = RendererProbeGpuSelection::decode_line(line) {
-                if report.gpu_selection.replace(gpu_selection).is_some() {
-                    return None;
-                }
-            } else {
-                let backend = decode_backend_line(line)?;
-                if report.backend.replace(backend).is_some() {
-                    return None;
-                }
-            }
-        }
-        Some(report)
-    }
-}
-
-fn encode_backend_line(backend: StartupRenderingBackend) -> String {
-    format!("{RENDERER_PROBE_BACKEND_PREFIX}\t{}", backend.name())
-}
-
-fn decode_backend_line(line: &str) -> Option<StartupRenderingBackend> {
-    let (prefix, name) = line.split_once('\t')?;
-    (prefix == RENDERER_PROBE_BACKEND_PREFIX)
-        .then(|| StartupRenderingBackend::from_name(name))
-        .flatten()
-}
-
-impl RendererProbeGpuSelection {
-    /// `device_type` 是 Vulkan 驱动报告的类型（驱动用的是内核事实：APU 标志、有没有独立
-    /// 显存），不按厂商猜。问不到时偏好 `none`：设备已钉住，wgpu 取第一块就是它。
-    fn from_display_gpu(
-        display_renderer_gpu: &DisplayRendererGpu,
-        device_type: Option<DeviceType>,
-    ) -> Self {
-        Self {
-            wgpu_power_preference: match device_type {
-                Some(DeviceType::IntegratedGpu) => "low",
-                Some(DeviceType::DiscreteGpu) => "high",
-                Some(DeviceType::Other | DeviceType::VirtualGpu | DeviceType::Cpu) | None => "none",
-            },
-            mesa_vulkan_device_select: display_renderer_gpu.mesa_vulkan_device_select(),
-            vulkan_loader_driver_select: display_renderer_gpu.vulkan_loader_driver_select(),
-        }
-    }
-
-    fn encode(&self) -> String {
-        format!(
-            "{RENDERER_PROBE_SELECTION_PREFIX}\t{}\t{}\t{}",
-            self.wgpu_power_preference,
-            self.mesa_vulkan_device_select,
-            self.vulkan_loader_driver_select.unwrap_or("none")
-        )
-    }
-
-    fn decode_line(line: &str) -> Option<Self> {
-        let mut fields = line.split('\t');
-        if fields.next()? != RENDERER_PROBE_SELECTION_PREFIX {
-            return None;
-        }
-        let wgpu_power_preference = parse_wgpu_power_preference_value(fields.next()?)?;
-        let mesa_vulkan_device_select = fields.next()?.to_owned();
-        let vulkan_loader_driver_select = match fields.next()? {
-            "none" => None,
-            value => Some(parse_vulkan_loader_driver_select_value(value)?),
-        };
-        if fields.next().is_some() || !valid_mesa_vulkan_device_select(&mesa_vulkan_device_select) {
-            return None;
-        }
-        Some(Self {
-            wgpu_power_preference,
-            mesa_vulkan_device_select,
-            vulkan_loader_driver_select,
-        })
-    }
-}
-
-pub(crate) fn valid_mesa_vulkan_device_select(value: &str) -> bool {
-    let Some(value) = value.strip_suffix('!') else {
-        return false;
-    };
-    let Some((vendor_id, device_id)) = value.split_once(':') else {
-        return false;
-    };
-    !vendor_id.is_empty()
-        && !device_id.is_empty()
-        && vendor_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && device_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// wgpu 电源偏好字面量域。"none":没找到显示 GPU、GL 回退,或钉住了卡但
-/// Vulkan 没报出集显/独显。
-pub(crate) fn parse_wgpu_power_preference_value(value: &str) -> Option<&'static str> {
-    match value {
-        "low" => Some("low"),
-        "high" => Some("high"),
-        "none" => Some("none"),
-        _ => None,
-    }
-}
-
-pub(crate) fn parse_vulkan_loader_driver_select_value(value: &str) -> Option<&'static str> {
-    match value {
-        "*amd*,*radeon*" => Some("*amd*,*radeon*"),
-        "*nvidia*" => Some("*nvidia*"),
-        "*intel*" => Some("*intel*"),
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RendererProbeCompletion {
-    backend: StartupRenderingBackend,
-    gpu_selection: Option<RendererProbeGpuSelection>,
-}
-
-impl RendererProbeCompletion {
-    /// 显卡这条路走不通或没得出结论：按软件画不碰显卡驱动，哪里都画得出来。
-    fn software() -> Self {
-        Self {
-            backend: StartupRenderingBackend::Software,
-            gpu_selection: None,
-        }
-    }
-}
-
-/// 探针的结论。
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RendererProbeVerdict {
-    /// 探针在这条路上画出了一帧（或判定没有真显卡）：照它启动，记进缓存。
-    Verified(RendererProbeCompletion),
-    /// 探针在显卡上画不出来（崩了、读回的像素不对）：用软件渲染，记进缓存，以后不再试。
-    Failed,
-    /// 没得出结论（超时、起不来）：这次用软件渲染，不记缓存，下次启动再试。
-    Inconclusive,
-}
-
+/// 这个进程启动时定下来的画法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RendererProbeOutcome {
-    Succeeded,
-    Failed,
-    TimedOut,
+pub(crate) struct StartupRendering {
+    pub(crate) preference: RenderingGpuPreference,
+    pub(crate) backend: StartupRenderingBackend,
 }
 
-fn renderer_probe_command(preference: RenderingGpuPreference) -> std::io::Result<Command> {
-    let current_exe = std::env::current_exe()?;
-    Ok(renderer_probe_command_for_executable(
-        current_exe,
-        preference,
-    ))
+/// 让 Vulkan 只看得见要用的那块卡的环境变量（`None` 是去掉）。别的卡的驱动不加载：独显不会被唤醒，
+/// 它的库也不占内存。`display_gpu` 是画桌面的那块，设置里选高性能显卡时没有。
+fn card_variables(
+    display_gpu: Option<&DisplayRendererGpu>,
+    power: PowerPreference,
+) -> [(&'static str, Option<String>); 3] {
+    [
+        (
+            MESA_VK_DEVICE_SELECT_ENV,
+            display_gpu.map(DisplayRendererGpu::mesa_vulkan_device_select),
+        ),
+        (
+            VK_LOADER_DRIVERS_SELECT_ENV,
+            display_gpu
+                .and_then(DisplayRendererGpu::vulkan_loader_driver_select)
+                .map(str::to_owned),
+        ),
+        (WGPU_POWER_PREF_ENV, Some(power_name(power).to_owned())),
+    ]
 }
 
-fn renderer_probe_command_for_executable(
-    executable: std::path::PathBuf,
-    preference: RenderingGpuPreference,
-) -> Command {
-    let mut command = Command::new(executable);
-    command
-        .arg(crate::command_line::RENDERER_PROBE_ARGUMENT)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    StartupRenderingEnvironment::without_display_probe(preference, StartupRenderingBackend::Vulkan)
-        .apply_to_command(&mut command);
-    command
-}
-
-fn run_renderer_probe(mut command: Command, timeout: Duration) -> RendererProbeVerdict {
-    let Ok(mut child) = command.spawn() else {
-        return RendererProbeVerdict::Inconclusive;
-    };
-    match wait_for_renderer_probe(&mut child, timeout) {
-        RendererProbeOutcome::Succeeded => {
-            let report = read_renderer_probe_report(&mut child).unwrap_or_default();
-            RendererProbeVerdict::Verified(RendererProbeCompletion {
-                backend: report.backend.unwrap_or(StartupRenderingBackend::Vulkan),
-                gpu_selection: report.gpu_selection,
-            })
-        }
-        RendererProbeOutcome::Failed => RendererProbeVerdict::Failed,
-        RendererProbeOutcome::TimedOut => RendererProbeVerdict::Inconclusive,
+/// wgpu 自己认的写法，也用在探针的回话和缓存里。
+pub(crate) fn power_name(power: PowerPreference) -> &'static str {
+    match power {
+        PowerPreference::None => "none",
+        PowerPreference::LowPower => "low",
+        PowerPreference::HighPerformance => "high",
     }
 }
 
-fn read_renderer_probe_report(child: &mut Child) -> Option<RendererProbeReport> {
-    let mut output = Vec::new();
-    child.stdout.as_mut()?.read_to_end(&mut output).ok()?;
-    RendererProbeReport::decode(&output)
+pub(crate) fn power_from_name(name: &str) -> Option<PowerPreference> {
+    [
+        PowerPreference::None,
+        PowerPreference::LowPower,
+        PowerPreference::HighPerformance,
+    ]
+    .into_iter()
+    .find(|&power| power_name(power) == name)
 }
 
-/// 等探针退出：子进程的 pidfd 在它退出时变为可读，poll 带超时等这一次，
-/// 不反复查状态。
-fn wait_for_renderer_probe(child: &mut Child, timeout: Duration) -> RendererProbeOutcome {
-    match child_exits_within(child, timeout) {
-        Ok(true) => match child.wait() {
-            Ok(status) if status.success() => RendererProbeOutcome::Succeeded,
-            Ok(_) | Err(_) => RendererProbeOutcome::Failed,
-        },
-        Ok(false) => {
-            terminate_and_reap(child);
-            RendererProbeOutcome::TimedOut
-        }
-        Err(_) => {
-            terminate_and_reap(child);
-            RendererProbeOutcome::Failed
-        }
-    }
-}
-
-fn child_exits_within(child: &Child, timeout: Duration) -> rustix::io::Result<bool> {
-    use rustix::event::{poll, PollFd, PollFlags, Timespec};
-    use rustix::process::{pidfd_open, Pid, PidfdFlags};
-
-    let pidfd = pidfd_open(Pid::from_child(child), PidfdFlags::empty())?;
-    let deadline = Instant::now() + timeout;
-    loop {
-        let remaining = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| rustix::io::Errno::INVAL)?;
-        match poll(&mut [PollFd::new(&pidfd, PollFlags::IN)], Some(&remaining)) {
-            Ok(ready) => return Ok(ready > 0),
-            // 被信号打断不算结果，按剩余时间接着等。
-            Err(rustix::io::Errno::INTR) => {}
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-fn terminate_and_reap(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-pub(crate) fn apply_fast_startup_environment() -> StartupRenderingEnvironment {
+/// 定下用哪块卡、能不能用它画，并设好本进程的环境。缓存对得上就不再试。
+pub(crate) fn choose_startup_rendering() -> StartupRendering {
     let preference = config::load_app_config().rendering_gpu_preference;
-    // DisplayGpu 偏好需要显示 GPU 身份参与缓存判定与写回;sysfs 枚举毫秒级。
-    let display_gpu = (preference == RenderingGpuPreference::DisplayGpu)
-        .then(desktop_linux::detect_display_renderer_gpu);
-    let display_gpu = display_gpu.flatten();
-    let cached_environment = config::load_renderer_probe_cache().and_then(|record| {
-        crate::startup_probe_cache::cached_probe_environment(
-            preference,
-            &record,
-            display_gpu.as_ref(),
-        )
-    });
-    let environment = match cached_environment {
-        Some(environment) => {
+    // 只读 /proc、/sys，毫秒级，不碰显卡。
+    let display_gpu = match preference {
+        RenderingGpuPreference::DisplayGpu => desktop_linux::detect_display_renderer_gpu(),
+        RenderingGpuPreference::HighPerformanceGpu => None,
+    };
+    let cached = config::load_renderer_probe_cache()
+        .and_then(|record| cached_probe(preference, &record, display_gpu.as_ref()));
+    let card = match cached {
+        Some(card) => {
             startup_trace::mark("startup_probe_cache_hit");
-            environment
+            card
         }
         None => {
             startup_trace::mark("startup_probe_cache_miss");
-            let verdict = renderer_probe_command(preference)
-                .map_or(RendererProbeVerdict::Inconclusive, |command| {
-                    run_renderer_probe(command, RENDERER_PROBE_TIMEOUT)
-                });
-            let probe_completion = match verdict {
-                RendererProbeVerdict::Verified(completion) => {
-                    remember_probe_completion(preference, &completion, display_gpu.as_ref());
-                    completion
+            match probe_card(preference, display_gpu.as_ref()) {
+                Ok(card) => {
+                    let record = probe_record(preference, card, display_gpu.as_ref());
+                    if let Err(error) = config::save_renderer_probe_cache(&record) {
+                        tracing::warn!(
+                            target: "app_ui::startup",
+                            event = "probe_cache_write_failed",
+                            error = %error,
+                            "failed to persist renderer probe cache"
+                        );
+                    }
+                    card
                 }
-                RendererProbeVerdict::Failed => {
-                    let completion = RendererProbeCompletion::software();
-                    remember_probe_completion(preference, &completion, display_gpu.as_ref());
-                    completion
+                // 没有结论就不记，下次启动再试。
+                Err(reason) => {
+                    tracing::warn!(
+                        target: "app_ui::startup",
+                        event = "renderer_probe_inconclusive",
+                        %reason,
+                        "could not find out whether the GPU works; painting with the CPU this time"
+                    );
+                    ProbedCard::UNUSABLE
                 }
-                RendererProbeVerdict::Inconclusive => RendererProbeCompletion::software(),
-            };
-            StartupRenderingEnvironment::from_probe_selection(
-                preference,
-                probe_completion.gpu_selection.as_ref(),
-                probe_completion.backend,
-            )
+            }
         }
     };
-    environment.apply_to_current_process();
-    startup_trace::record_rendering_backend_selected(environment.backend().name());
-    startup_trace::mark("startup_rendering_environment_ready");
-    environment
-}
-
-fn remember_probe_completion(
-    preference: RenderingGpuPreference,
-    completion: &RendererProbeCompletion,
-    display_gpu: Option<&DisplayRendererGpu>,
-) {
-    let record = crate::startup_probe_cache::probe_completion_record(
-        preference,
-        completion.gpu_selection.as_ref(),
-        completion.backend,
-        display_gpu,
+    let variables = card_variables(display_gpu.as_ref(), card.power);
+    bennu_subprocess::set_own_environment(
+        variables
+            .iter()
+            .map(|(name, value)| (*name, value.as_deref())),
     );
-    if let Err(error) = config::save_renderer_probe_cache(&record) {
-        tracing::warn!(
-            target: "app_ui::startup",
-            event = "probe_cache_write_failed",
-            error = %error,
-            "failed to persist renderer probe cache"
-        );
+    startup_trace::record_rendering_backend_selected(card.backend.name());
+    startup_trace::mark("startup_rendering_environment_ready");
+    StartupRendering {
+        preference,
+        backend: card.backend,
     }
 }
 
@@ -539,370 +167,35 @@ pub(crate) fn restart_current_process() -> Result<(), String> {
 }
 
 #[cfg(test)]
-use std::collections::HashMap;
-
-#[cfg(test)]
-pub(crate) fn environment_matches(
-    environment: &StartupRenderingEnvironment,
-    current_environment: &HashMap<&'static str, Option<&str>>,
-) -> bool {
-    environment.variables.iter().all(|variable| {
-        let current_value = current_environment
-            .get(variable.key)
-            .copied()
-            .flatten()
-            .map(str::to_owned);
-        current_value == variable.value
-    })
-}
-
-#[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
-    use std::path::PathBuf;
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
-
     use super::*;
 
-    const PROBE_TEST_MODE_ENV: &str = "FILE_MANAGER_RENDERER_PROBE_TEST_MODE";
-
     #[test]
-    fn renderer_probe_test_child() {
-        match std::env::var(PROBE_TEST_MODE_ENV).as_deref() {
-            Ok("failure") => std::process::exit(7),
-            Ok("timeout") => std::thread::sleep(Duration::from_secs(10)),
-            _ => {}
-        }
-    }
-
-    fn test_probe_command(mode: &str) -> Command {
-        let mut command = Command::new(std::env::current_exe().expect("locate test executable"));
-        command
-            .args([
-                "--exact",
-                "startup_rendering::tests::renderer_probe_test_child",
-                "--nocapture",
-            ])
-            .env(PROBE_TEST_MODE_ENV, mode)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-
-    #[test]
-    fn renderer_probe_command_fixes_the_hidden_action_and_vulkan_environment() {
-        let executable = PathBuf::from("/tmp/bennu-renderer-probe-test");
-        let command = renderer_probe_command_for_executable(
-            executable.clone(),
-            RenderingGpuPreference::HighPerformanceGpu,
-        );
-
-        assert_eq!(command.get_program(), executable.as_os_str());
+    fn only_the_card_that_drives_the_screen_is_visible_to_vulkan() {
+        let display_gpu = DisplayRendererGpu::from_drm_ids("0x1002", "0x15bf");
         assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            vec![OsStr::new(crate::command_line::RENDERER_PROBE_ARGUMENT)]
-        );
-        let environment = command
-            .get_envs()
-            .map(|(key, value)| {
+            card_variables(Some(&display_gpu), PowerPreference::LowPower),
+            [
+                (MESA_VK_DEVICE_SELECT_ENV, Some("1002:15bf!".to_owned())),
                 (
-                    key.to_string_lossy().into_owned(),
-                    value.map(|value| value.to_string_lossy().into_owned()),
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        assert_eq!(
-            environment,
-            HashMap::from([
-                (MESA_VK_DEVICE_SELECT_ENV.to_owned(), None),
-                (
-                    WGPU_BACKEND_ENV.to_owned(),
-                    Some(VULKAN_BACKEND_VALUE.to_owned()),
+                    VK_LOADER_DRIVERS_SELECT_ENV,
+                    Some("*amd*,*radeon*".to_owned())
                 ),
-                (WGPU_POWER_PREF_ENV.to_owned(), Some("high".to_owned()),),
-                (VK_LOADER_DRIVERS_SELECT_ENV.to_owned(), None),
-            ])
+                (WGPU_POWER_PREF_ENV, Some("low".to_owned())),
+            ]
         );
     }
 
+    /// 选高性能显卡时哪块都看得见，由 wgpu 挑强的。
     #[test]
-    fn fast_default_uses_a_single_selected_backend() {
-        for backend in [StartupRenderingBackend::Vulkan, StartupRenderingBackend::Gl] {
-            let environment = StartupRenderingEnvironment::fast_default(backend);
-
-            assert_eq!(
-                environment.variable_value(WGPU_BACKEND_ENV),
-                backend.wgpu_backend()
-            );
-            assert!(!environment
-                .variable_value(WGPU_BACKEND_ENV)
-                .expect("backend value")
-                .contains(','));
-            assert_eq!(
-                environment.variable_value(WGPU_POWER_PREF_ENV),
-                Some("none")
-            );
-            assert_eq!(environment.variable_value(MESA_VK_DEVICE_SELECT_ENV), None);
-        }
-    }
-
-    #[test]
-    fn display_gpu_environment_uses_detected_gpu_when_available() {
-        let gpu = DisplayRendererGpu::from_drm_ids("0x1002", "0x15bf");
-
-        let environment = StartupRenderingEnvironment::from_preference(
-            RenderingGpuPreference::DisplayGpu,
-            Some(&gpu),
-            StartupRenderingBackend::Vulkan,
-        );
-
-        assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), Some("vulkan"));
-        // 没经探针问 Vulkan 就不猜集显/独显：卡已钉住，偏好 none。
+    fn asking_for_the_strong_card_hides_none() {
         assert_eq!(
-            environment.variable_value(WGPU_POWER_PREF_ENV),
-            Some("none")
-        );
-        assert_eq!(
-            environment.variable_value(MESA_VK_DEVICE_SELECT_ENV),
-            Some("1002:15bf!")
-        );
-    }
-
-    #[test]
-    fn probe_gpu_selection_round_trips_and_rejects_untrusted_values() {
-        let gpu_selection = RendererProbeGpuSelection {
-            wgpu_power_preference: "low",
-            mesa_vulkan_device_select: String::from("1002:15bf!"),
-            vulkan_loader_driver_select: Some("*amd*,*radeon*"),
-        };
-
-        assert_eq!(
-            RendererProbeReport::decode(gpu_selection.encode().as_bytes())
-                .and_then(|report| report.gpu_selection),
-            Some(gpu_selection.clone())
-        );
-        assert!(RendererProbeReport::decode(
-            b"unexpected\nbennu-renderer-gpu-v1\tlow\t1002:15bf!\n"
-        )
-        .is_none());
-        assert!(
-            RendererProbeReport::decode(b"bennu-renderer-gpu-v1\tlow\t$LD_PRELOAD!\t*nvidia*")
-                .is_none()
-        );
-    }
-
-    /// 探针在没有真显卡时报 software/gl；报告只认至多一条选择、至多一条后端。
-    #[test]
-    fn probe_report_reads_the_backend_and_rejects_anything_else() {
-        let gpu_selection = RendererProbeGpuSelection {
-            wgpu_power_preference: "none",
-            mesa_vulkan_device_select: String::from("1af4:1050!"),
-            vulkan_loader_driver_select: None,
-        };
-        let software = encode_backend_line(StartupRenderingBackend::Software);
-        let gl = encode_backend_line(StartupRenderingBackend::Gl);
-
-        assert_eq!(
-            RendererProbeReport::decode(format!("{software}\n").as_bytes()),
-            Some(RendererProbeReport {
-                gpu_selection: None,
-                backend: Some(StartupRenderingBackend::Software),
-            })
-        );
-        assert_eq!(
-            RendererProbeReport::decode(format!("{}\n{gl}\n", gpu_selection.encode()).as_bytes()),
-            Some(RendererProbeReport {
-                gpu_selection: Some(gpu_selection),
-                backend: Some(StartupRenderingBackend::Gl),
-            })
-        );
-        // 有真 Vulkan 时探针什么后端都不报，由退出状态决定。
-        assert_eq!(
-            RendererProbeReport::decode(b""),
-            Some(RendererProbeReport::default())
-        );
-        assert!(RendererProbeReport::decode(format!("{software}\n{gl}\n").as_bytes()).is_none());
-        assert!(RendererProbeReport::decode(b"bennu-renderer-backend\tdirectx\n").is_none());
-    }
-
-    #[test]
-    fn software_rendering_leaves_wgpu_unset() {
-        let environment = StartupRenderingEnvironment::from_probe_selection(
-            RenderingGpuPreference::DisplayGpu,
-            None,
-            StartupRenderingBackend::Software,
-        );
-
-        assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), None);
-        assert_eq!(
-            StartupRenderingBackend::from_name(StartupRenderingBackend::Software.name()),
-            Some(StartupRenderingBackend::Software)
-        );
-    }
-
-    #[test]
-    fn probe_selection_takes_power_from_what_the_driver_says_the_card_is() {
-        // 同一个厂商既有核显也有独显（Intel Arc），按厂商分会错。
-        let gpu = DisplayRendererGpu::from_drm_ids("0x8086", "0x56a0");
-        for (device_type, power) in [
-            (Some(DeviceType::DiscreteGpu), "high"),
-            (Some(DeviceType::IntegratedGpu), "low"),
-            (Some(DeviceType::Cpu), "none"),
-            (None, "none"),
-        ] {
-            let selection = RendererProbeGpuSelection::from_display_gpu(&gpu, device_type);
-            assert_eq!(selection.wgpu_power_preference, power, "{device_type:?}");
-            assert_eq!(
-                RendererProbeReport::decode(selection.encode().as_bytes())
-                    .and_then(|report| report.gpu_selection),
-                Some(selection)
-            );
-        }
-    }
-
-    #[test]
-    fn probe_gpu_selection_applies_to_display_preference_only() {
-        let gpu_selection = RendererProbeGpuSelection {
-            wgpu_power_preference: "low",
-            mesa_vulkan_device_select: String::from("1002:15bf!"),
-            vulkan_loader_driver_select: Some("*amd*,*radeon*"),
-        };
-        let display_environment = StartupRenderingEnvironment::from_probe_selection(
-            RenderingGpuPreference::DisplayGpu,
-            Some(&gpu_selection),
-            StartupRenderingBackend::Vulkan,
-        );
-        let high_performance_environment = StartupRenderingEnvironment::from_probe_selection(
-            RenderingGpuPreference::HighPerformanceGpu,
-            Some(&gpu_selection),
-            StartupRenderingBackend::Vulkan,
-        );
-
-        assert_eq!(
-            display_environment.variable_value(MESA_VK_DEVICE_SELECT_ENV),
-            Some("1002:15bf!")
-        );
-        assert_eq!(
-            display_environment.variable_value(WGPU_POWER_PREF_ENV),
-            Some("low")
-        );
-        assert_eq!(
-            display_environment.variable_value(VK_LOADER_DRIVERS_SELECT_ENV),
-            Some("*amd*,*radeon*")
-        );
-        assert_eq!(
-            high_performance_environment.variable_value(MESA_VK_DEVICE_SELECT_ENV),
-            None
-        );
-        assert_eq!(
-            high_performance_environment.variable_value(VK_LOADER_DRIVERS_SELECT_ENV),
-            None
-        );
-        assert_eq!(
-            high_performance_environment.variable_value(WGPU_POWER_PREF_ENV),
-            Some("high")
-        );
-    }
-    #[test]
-    fn high_performance_environment_avoids_display_gpu_selection() {
-        let gpu = DisplayRendererGpu::from_drm_ids("0x1002", "0x15bf");
-
-        let environment = StartupRenderingEnvironment::from_preference(
-            RenderingGpuPreference::HighPerformanceGpu,
-            Some(&gpu),
-            StartupRenderingBackend::Gl,
-        );
-
-        assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), Some("gl"));
-        assert_eq!(
-            environment.variable_value(WGPU_POWER_PREF_ENV),
-            Some("high")
-        );
-        assert_eq!(environment.variable_value(MESA_VK_DEVICE_SELECT_ENV), None);
-    }
-
-    #[test]
-    fn high_performance_fast_startup_honors_saved_preference_without_probe() {
-        let environment = StartupRenderingEnvironment::without_display_probe(
-            RenderingGpuPreference::HighPerformanceGpu,
-            StartupRenderingBackend::Gl,
-        );
-
-        assert_eq!(environment.variable_value(WGPU_BACKEND_ENV), Some("gl"));
-        assert_eq!(
-            environment.variable_value(WGPU_POWER_PREF_ENV),
-            Some("high")
-        );
-        assert_eq!(environment.variable_value(MESA_VK_DEVICE_SELECT_ENV), None);
-    }
-
-    #[test]
-    fn matching_contract_distinguishes_missing_and_different_variables() {
-        let environment =
-            StartupRenderingEnvironment::fast_default(StartupRenderingBackend::Vulkan);
-        let mut current_environment = HashMap::new();
-        current_environment.insert(WGPU_BACKEND_ENV, Some("vulkan"));
-        current_environment.insert(WGPU_POWER_PREF_ENV, Some("none"));
-        current_environment.insert(MESA_VK_DEVICE_SELECT_ENV, None);
-
-        assert!(environment_matches(&environment, &current_environment));
-
-        current_environment.insert(WGPU_BACKEND_ENV, Some("gl"));
-
-        assert!(!environment_matches(&environment, &current_environment));
-
-        current_environment.insert(WGPU_BACKEND_ENV, Some("vulkan"));
-        current_environment.insert(WGPU_POWER_PREF_ENV, Some("high"));
-
-        assert!(!environment_matches(&environment, &current_environment));
-    }
-
-    #[test]
-    fn probe_success_selects_vulkan() {
-        assert_eq!(
-            run_renderer_probe(test_probe_command("success"), Duration::from_secs(5)),
-            RendererProbeVerdict::Verified(RendererProbeCompletion {
-                backend: StartupRenderingBackend::Vulkan,
-                gpu_selection: None,
-            })
-        );
-    }
-
-    /// 探针崩了或读回的像素不对（非零退出）：这条路确定不能用。
-    #[test]
-    fn probe_failure_is_a_verdict_against_the_gpu() {
-        assert_eq!(
-            run_renderer_probe(test_probe_command("failure"), Duration::from_secs(5)),
-            RendererProbeVerdict::Failed
-        );
-    }
-
-    #[test]
-    fn probe_timeout_kills_and_reaps_the_child() {
-        let mut child = test_probe_command("timeout")
-            .spawn()
-            .expect("spawn timeout probe child");
-
-        assert_eq!(
-            wait_for_renderer_probe(&mut child, Duration::from_millis(30)),
-            RendererProbeOutcome::TimedOut
-        );
-        assert!(child.try_wait().expect("check reaped child").is_some());
-    }
-
-    /// 起不来、超时都只是没得出结论：这次用软件渲染，但不当成显卡坏了。
-    #[test]
-    fn probe_spawn_failure_and_timeout_are_inconclusive() {
-        let command = Command::new("/path/that/does/not/exist");
-        assert_eq!(
-            run_renderer_probe(command, Duration::from_secs(1)),
-            RendererProbeVerdict::Inconclusive
-        );
-        assert_eq!(
-            run_renderer_probe(test_probe_command("timeout"), Duration::from_millis(30)),
-            RendererProbeVerdict::Inconclusive
+            card_variables(None, PowerPreference::HighPerformance),
+            [
+                (MESA_VK_DEVICE_SELECT_ENV, None),
+                (VK_LOADER_DRIVERS_SELECT_ENV, None),
+                (WGPU_POWER_PREF_ENV, Some("high".to_owned())),
+            ]
         );
     }
 }

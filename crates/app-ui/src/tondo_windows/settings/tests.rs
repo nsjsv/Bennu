@@ -134,13 +134,13 @@ fn controls_send_the_main_window_its_own_messages() {
 /// 没试通显卡的机器上「显卡加速」点不动；试通了的点一下就换，独立显卡那一项不受影响。
 #[test]
 fn gpu_acceleration_can_only_be_turned_on_where_the_gpu_works() {
-    use crate::startup_rendering::{StartupRenderingBackend, StartupRenderingEnvironment};
+    use crate::startup_rendering::StartupRenderingBackend;
     for (backend, usable) in [
         (StartupRenderingBackend::Software, false),
         (StartupRenderingBackend::Vulkan, true),
     ] {
         let mut browser = browser_on(SettingsCategory::General);
-        browser.start_rendering_with(StartupRenderingEnvironment::fast_default(backend));
+        browser.start_rendering_with(backend);
         let mut window = open(&browser);
         let [acceleration, discrete] = window.spots(Role::Switch)[..] else {
             panic!("通用页只有显卡那两个开关");

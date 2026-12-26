@@ -10,7 +10,7 @@ use futures::SinkExt;
 
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{FilePropertiesMessage, Message};
-use crate::startup_rendering::StartupRenderingEnvironment;
+use crate::startup_rendering::StartupRendering;
 use bennu_theme::{read_matugen_colors_file, AppearanceMode};
 
 const DIRECTORY_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -23,14 +23,14 @@ pub(crate) fn run(
     application_launch_request: ApplicationLaunchRequest,
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
     initial_desktop_activation: Option<desktop_linux::DesktopActivationEvent>,
-    startup_rendering_environment: StartupRenderingEnvironment,
+    startup_rendering: StartupRendering,
 ) -> Result<(), tondo_linux::RunError> {
     adopt_chosen_fonts();
     crate::tondo_main::run(
         application_launch_request,
         file_manager_activation,
         initial_desktop_activation,
-        startup_rendering_environment,
+        startup_rendering,
     )
 }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use desktop_linux::{DisplayRendererGpu, TerminalChoice};
+use desktop_linux::TerminalChoice;
 use file_core::{SortDirection, SortField};
 
 use crate::model::{
@@ -203,27 +203,6 @@ impl RenderingGpuPreference {
         match self {
             Self::DisplayGpu => "display",
             Self::HighPerformanceGpu => "gpu",
-        }
-    }
-
-    /// 不经探针时的电源偏好。显示 GPU 的集显/独显只有探针问 Vulkan 才知道，
-    /// 这里给 `none`：钉住了卡时 wgpu 取第一块就是它。
-    pub(crate) fn wgpu_power_preference(self) -> &'static str {
-        match self {
-            Self::DisplayGpu => "none",
-            Self::HighPerformanceGpu => "high",
-        }
-    }
-
-    pub(crate) fn mesa_vulkan_device_select(
-        self,
-        display_renderer_gpu: Option<&DisplayRendererGpu>,
-    ) -> Option<String> {
-        match self {
-            Self::DisplayGpu => {
-                display_renderer_gpu.map(DisplayRendererGpu::mesa_vulkan_device_select)
-            }
-            Self::HighPerformanceGpu => None,
         }
     }
 }

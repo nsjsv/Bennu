@@ -202,14 +202,12 @@ fn the_window_showing_a_playing_video_keeps_the_screen_awake() {
 
 #[test]
 fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
-    use crate::startup_rendering::{StartupRenderingBackend, StartupRenderingEnvironment};
+    use crate::startup_rendering::StartupRenderingBackend;
     use tondo_ui::{App, Rendering};
     let mut shell = shell();
     shell
         .browser
-        .start_rendering_with(StartupRenderingEnvironment::fast_default(
-            StartupRenderingBackend::Vulkan,
-        ));
+        .start_rendering_with(StartupRenderingBackend::Vulkan);
     let painted_by = |shell: &MainShell| {
         let preview = window_id(&shell.browser.preview_engine);
         [Some(MAIN_WINDOW), preview]
@@ -234,9 +232,7 @@ fn the_gpu_paints_videos_and_everything_when_acceleration_is_on() {
     );
     shell
         .browser
-        .start_rendering_with(StartupRenderingEnvironment::fast_default(
-            StartupRenderingBackend::Software,
-        ));
+        .start_rendering_with(StartupRenderingBackend::Software);
     assert_eq!(
         painted_by(&shell),
         [Rendering::Cpu, Rendering::Cpu],

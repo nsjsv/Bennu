@@ -141,11 +141,8 @@ impl FileBrowser {
     fn troubleshooting_app_summary(&self) -> AppSummary {
         let config = self.user_config();
         AppSummary {
-            startup_backend: self.startup_rendering_environment.backend().name(),
-            gpu_preference: self
-                .startup_rendering_environment
-                .preference()
-                .config_value(),
+            startup_backend: self.startup_rendering.backend.name(),
+            gpu_preference: self.startup_rendering.preference.config_value(),
             interface_scale: self.interface_scale(),
             theme_mode: config.theme_mode.config_value(),
             color_scheme: config.color_scheme.config_value(),

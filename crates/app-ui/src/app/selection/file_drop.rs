@@ -32,16 +32,16 @@ impl FileDropOrigin {
 }
 
 impl FileBrowser {
-    /// 别的程序拖来的文件放到了 `target` 上：地址在这里解析，问移动还是复制。
-    pub(in crate::app) fn accept_files_from_elsewhere(
+    /// 别的程序拖来的文件放到了 `target` 上：问移动还是复制。
+    pub(in crate::app) fn accept_dropped_paths(
         &mut self,
         target: FileDropTarget,
-        addresses: &[String],
+        read: Result<Vec<PathBuf>, String>,
     ) -> Task<Message> {
-        match desktop_linux::parse_file_uri_list(&addresses.join("\n")) {
+        match read {
             Ok(paths) => self.dispatch_file_drop(FileDropOrigin::OtherApp(paths), target),
             Err(error) => {
-                self.show_global_error(error.to_string());
+                self.show_global_error(error);
                 Task::none()
             }
         }

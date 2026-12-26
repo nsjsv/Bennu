@@ -200,12 +200,22 @@ impl Window {
 
     /// 派出去的活在这里接着跑，跑到 `done`。
     pub(in crate::tondo_main) fn work_until(&mut self, done: impl Fn(&FileBrowser) -> bool) {
+        self.work_and_draw_until(done, |_| {});
+    }
+
+    /// 同 [`Self::work_until`]，每收一次后台交回来的就叫一次 `draw`。
+    pub(in crate::tondo_main) fn work_and_draw_until(
+        &mut self,
+        done: impl Fn(&FileBrowser) -> bool,
+        mut draw: impl FnMut(&mut Self),
+    ) {
         let started = Instant::now();
         while !done(self.browser()) {
             assert!(started.elapsed() < Duration::from_secs(20), "一直没做完");
             let executor = &self.runtime.app().executor;
             executor.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
             self.woken();
+            draw(self);
         }
     }
 

@@ -11,6 +11,8 @@ use file_core::{
     TrashRestoreEntry,
 };
 
+use crate::events::ITEMS_PER_EVENT;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CompletedTransfer {
     pub source: PathBuf,
@@ -204,23 +206,22 @@ impl FileOperationCompletion {
     }
 
     /// 改了名、换了地方，做的时候还没说过的：移动的已经一批批说过（`FileOperationEvent::MovesRenamed`），不在这里。
-    pub fn unannounced_migrations(&self) -> CompletedPathMigrations {
+    /// 照先后一批批跟着换路径，几万个挤在一批里要占住界面好几帧。
+    pub fn unannounced_migrations(&self) -> Vec<CompletedPathMigrations> {
         match self {
             Self::Succeeded(FileOperationOutcome::Move { .. })
             | Self::Failed {
                 partial_outcome: FileOperationOutcome::Move { .. },
                 ..
             }
-            | Self::Canceled(FileOperationOutcome::Move { .. }) => {
-                CompletedPathMigrations::default()
-            }
+            | Self::Canceled(FileOperationOutcome::Move { .. })
+            | Self::RenameRejected { .. } => Vec::new(),
             Self::Succeeded(outcome)
             | Self::Failed {
                 partial_outcome: outcome,
                 ..
             }
-            | Self::Canceled(outcome) => outcome.completed_path_migrations().into(),
-            Self::RenameRejected { .. } => CompletedPathMigrations::default(),
+            | Self::Canceled(outcome) => in_batches(outcome.completed_path_migrations()),
         }
     }
 }
@@ -390,6 +391,32 @@ impl FileOperationOutcome {
     }
 }
 
+/// 分成一批批的，每批 [`ITEMS_PER_EVENT`] 条上下。改成的名字后面还有一条要拿走它的（互换、绕成一圈的）放在同一批：
+/// 分开的话，刚换到这个名字的路径会被后一批又带走。
+fn in_batches(migrations: Vec<CompletedPathMigration>) -> Vec<CompletedPathMigrations> {
+    let leaves_at: HashMap<PathBuf, usize> = migrations
+        .iter()
+        .enumerate()
+        .map(|(position, migration)| (migration.source.clone(), position))
+        .collect();
+    let mut batches = Vec::new();
+    let mut batch = Vec::new();
+    let mut together_until = 0;
+    for (position, migration) in migrations.into_iter().enumerate() {
+        if let Some(taken_away_at) = leaves_at.get(&migration.destination) {
+            together_until = together_until.max(*taken_away_at);
+        }
+        batch.push(migration);
+        if batch.len() >= ITEMS_PER_EVENT && position >= together_until {
+            batches.push(std::mem::take(&mut batch).into());
+        }
+    }
+    if !batch.is_empty() {
+        batches.push(batch.into());
+    }
+    batches
+}
+
 /// 一批完成的路径迁移，按源路径建了索引：问一个路径迁到了哪、变没变，只沿它的上级逐级查，和这批
 /// 有多少条无关。一次移动、改名上万个文件时，界面要对每个条目、每个选中项问一遍，逐条比是平方级。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -509,3 +536,7 @@ pub fn completed_migrations_move_within_directory_tree(
         migration.source.starts_with(directory) && migration.destination.starts_with(directory)
     })
 }
+
+#[cfg(test)]
+#[path = "outcome_tests.rs"]
+mod tests;

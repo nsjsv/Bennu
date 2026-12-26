@@ -17,7 +17,7 @@ use tondo_ui::Unfolded;
 use crate::app::panes::BrowserPaneView;
 use crate::list_view::LIST_GROUP_HEADER_HEIGHT;
 use crate::model::{DirectoryEntrySnapshot, FileGroupRailEntry};
-use crate::transfer_placeholders::WaitingItems;
+use crate::transfer_placeholders::{PlaceholderPlacement, WaitingItems};
 use crate::visible_entries::{VisibleEntry, VisibleEntryStatusRow};
 use bennu_theme::virtual_range::VirtualRange;
 
@@ -157,6 +157,8 @@ pub(crate) struct ListRowLayout {
     unfolded: Vec<Unfolded>,
     /// [`Self::inert_items`]，第一次要时算。
     inert_items: OnceCell<Rc<[Range<usize>]>>,
+    /// 各目录的占位照哪一份排的。
+    placements: Vec<Rc<PlaceholderPlacement>>,
 }
 
 impl ListRowLayout {
@@ -171,6 +173,7 @@ impl ListRowLayout {
             headers: Vec::new(),
             rail: Vec::new(),
             selected_items: RefCell::new(None),
+            placements: Vec::new(),
             unfolded: Vec::new(),
             inert_items: OnceCell::new(),
         }
@@ -258,6 +261,10 @@ impl ListRowLayout {
     }
 
     /// 目录段里连着的几个占位（名次）。
+    pub(super) fn keep_placement(&mut self, placement: Rc<PlaceholderPlacement>) {
+        self.placements.push(placement);
+    }
+
     pub(super) fn push_waiting(&mut self, segment: u32, ranks: Range<usize>) {
         let piece = self.pieces.len() as u32;
         self.segments[segment as usize]

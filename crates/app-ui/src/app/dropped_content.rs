@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use desktop_linux::{web_link, web_link_desktop_entry};
-use tondo::{DragOrigin, DropFailure, Dropped, Transfer};
+use tondo::{DragOrigin, DropFailure, Dropped, FileAddresses, Transfer};
 
 use super::FileBrowser;
 use crate::commands::create_clipboard_file_command;
@@ -36,14 +36,14 @@ impl FileBrowser {
             Ok(Transfer::Files(addresses)) => {
                 return match origin {
                     DragOrigin::ThisApp => self.accept_own_drag(target),
-                    DragOrigin::OtherApp => self.accept_files_from_elsewhere(target, &addresses),
+                    DragOrigin::OtherApp => read_addresses(target, addresses),
                 }
             }
             Ok(Transfer::Text(text)) => {
                 let line = text.trim();
                 // 有的程序拖文件、拖网址只给文字。
                 if line.starts_with("file:") {
-                    return self.accept_files_from_elsewhere(target, &[line.to_owned()]);
+                    return read_addresses(target, vec![line.to_owned()].into());
                 }
                 match web_link(line) {
                     Some(link) => Content::Links(vec![link]),
@@ -86,6 +86,19 @@ impl FileBrowser {
                 .map(|(name, bytes)| create_clipboard_file_command(directory.join(name), bytes)),
         )
     }
+}
+
+/// 别的程序给的是一行行地址，几万个要解一阵：后台解好再落下。
+fn read_addresses(target: FileDropTarget, addresses: FileAddresses) -> Task<Message> {
+    let read = move || desktop_linux::parse_file_uri_list(&addresses.join("\n"));
+    Task::perform(
+        async move {
+            let read = tokio::task::spawn_blocking(read).await;
+            read.expect("解地址不会崩")
+                .map_err(|error| error.to_string())
+        },
+        move |read| Message::DroppedPathsRead(target.clone(), read),
+    )
 }
 
 fn cannot_land() -> String {

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use file_search::SearchScope;
 
 use super::*;
+use crate::app::task_driving_tests::work_out_replay;
 use crate::config;
 use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, ExpandedDirectory,
@@ -275,7 +276,8 @@ fn undoing_a_move_runs_without_a_state_database() {
             },
         ));
 
-    drop(browser.undo_file_operation());
+    let undo = browser.undo_file_operation();
+    work_out_replay(&mut browser, undo);
 
     assert!(browser.current_error().is_none());
     let [task] = browser.operation_queue.tasks() else {

@@ -40,6 +40,7 @@ struct FinishedStep {
     to: PathBuf,
 }
 
+/// 返回的按改名的先后：谁让出名字谁在前，绕成一圈的挨着。
 pub async fn batch_rename_paths(
     items: Vec<BatchRenameItem>,
 ) -> Result<Vec<CompletedBatchRename>, FileError> {
@@ -61,13 +62,18 @@ fn run_batch_rename(
         .filter(|item| item.from != item.to)
         .collect::<Vec<_>>();
     let holders = name_holders(filesystem, &moving)?;
-    execute_batch_rename(filesystem, &moving, rename_order(&holders))?;
+    let order = rename_order(&holders);
+    execute_batch_rename(filesystem, &moving, &order)?;
 
-    Ok(moving
-        .into_iter()
-        .map(|item| CompletedBatchRename {
-            from: item.from,
-            to: item.to,
+    let mut moving: Vec<_> = moving.into_iter().map(Some).collect();
+    let landed = order.into_iter().filter_map(|step| match step {
+        RenameStep::Rename(item) | RenameStep::Land(item) => Some(item),
+        RenameStep::Park(_) => None,
+    });
+    Ok(landed
+        .map(|item| {
+            let BatchRenameItem { from, to } = moving[item].take().expect("每一项只落名一次");
+            CompletedBatchRename { from, to }
         })
         .collect())
 }
@@ -77,12 +83,12 @@ fn run_batch_rename(
 fn execute_batch_rename(
     filesystem: &mut impl EntryFilesystem,
     items: &[BatchRenameItem],
-    order: Vec<RenameStep>,
+    order: &[RenameStep],
 ) -> Result<(), FileError> {
     let mut finished = Vec::with_capacity(order.len());
     let mut parked = None;
     for step in order {
-        let moved = match step {
+        let moved = match *step {
             RenameStep::Park(item) => {
                 let from = items[item].from.clone();
                 park_source(filesystem, &from).map(|temporary| {

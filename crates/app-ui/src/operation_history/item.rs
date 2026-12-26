@@ -38,16 +38,13 @@ pub(crate) enum FileOperationHistoryItem {
     CreateEmptyFile {
         path: PathBuf,
     },
+    /// 放进了回收站：反过来做就是拿回来，之后是 [`Self::Appeared`]。
     Trash {
-        original_paths: Vec<PathBuf>,
         restore_entries: Vec<TrashRestoreEntry>,
     },
-    /// 这次操作放出来的条目：从回收站还原的，或者转换、压缩、解压新生成的。撤销 = 移到回收站，
-    /// 重做 = 从回收站拿回来。`trash_entries` 是撤销时它们在
-    /// 回收站里的位置，还没撤销过时为空。
+    /// 放出来的：从回收站拿回来的，或者转换、压缩、解压新生成的。反过来做就是放进回收站，之后是 [`Self::Trash`]。
     Appeared {
         paths: Vec<PathBuf>,
-        trash_entries: Vec<TrashRestoreEntry>,
     },
     Copy {
         transfers: Vec<CompletedTransfer>,
@@ -75,10 +72,14 @@ impl FileOperationHistoryItem {
             Self::CreateDirectory { path } => tr!("New Folder %1", file_name(path)),
             Self::CreateDirectories { created, .. } => tr!("New Folders %1", items(created.len())),
             Self::CreateEmptyFile { path } => tr!("New File %1", file_name(path)),
-            Self::Trash { original_paths, .. } => {
-                tr!("Move to Trash %1", named_or_counted(original_paths))
+            Self::Trash { restore_entries } => {
+                let what = match restore_entries.as_slice() {
+                    [entry] => file_name(&entry.original_path),
+                    entries => items(entries.len()),
+                };
+                tr!("Move to Trash %1", what)
             }
-            Self::Appeared { paths, .. } => tr!("Created %1", named_or_counted(paths)),
+            Self::Appeared { paths } => tr!("Created %1", named_or_counted(paths)),
             Self::Copy { transfers } => transfer_summary(tr!("Copy"), transfers),
             Self::Move { transfers } => transfer_summary(tr!("Move"), transfers),
             Self::LeftBehind { paths } => {
@@ -162,10 +163,7 @@ fn split_batch<T>(batch: Vec<T>, done: impl Fn(&T) -> bool) -> (Option<Vec<T>>, 
 
 impl FileOperationHistoryItem {
     fn appeared(paths: Vec<PathBuf>) -> Option<Self> {
-        (!paths.is_empty()).then_some(Self::Appeared {
-            paths,
-            trash_entries: Vec::new(),
-        })
+        (!paths.is_empty()).then_some(Self::Appeared { paths })
     }
 
     pub(super) fn left_behind(paths: Vec<PathBuf>) -> Option<Self> {
@@ -213,10 +211,6 @@ impl FileOperationHistoryItem {
             FileOperationOutcome::CreateEmptyFile { path } => Some(Self::CreateEmptyFile { path }),
             FileOperationOutcome::Trash { entries, .. } if !entries.is_empty() => {
                 Some(Self::Trash {
-                    original_paths: entries
-                        .iter()
-                        .map(|entry| entry.original_path.clone())
-                        .collect(),
                     restore_entries: entries,
                 })
             }
@@ -273,12 +267,10 @@ impl FileOperationHistoryItem {
             Self::CreateDirectories { created, .. } => QueuedFileOperation::Trash {
                 paths: top_level_directories(created),
             },
-            Self::Trash {
-                restore_entries, ..
-            } => QueuedFileOperation::Restore {
+            Self::Trash { restore_entries } => QueuedFileOperation::Restore {
                 entries: restore_entries.clone(),
             },
-            Self::Appeared { paths, .. } => QueuedFileOperation::Trash {
+            Self::Appeared { paths } | Self::LeftBehind { paths } => QueuedFileOperation::Trash {
                 paths: paths.clone(),
             },
             Self::Copy { transfers } => QueuedFileOperation::Trash {
@@ -286,9 +278,6 @@ impl FileOperationHistoryItem {
             },
             Self::Move { transfers } => QueuedFileOperation::Move {
                 transfers: reverse_transfers(transfers),
-            },
-            Self::LeftBehind { paths } => QueuedFileOperation::Trash {
-                paths: paths.clone(),
             },
             Self::GatheredIntoNewFolder { directory, moved } => {
                 QueuedFileOperation::UngatherNewFolder {
@@ -321,20 +310,17 @@ impl FileOperationHistoryItem {
                 names: leaves.clone(),
                 gather_sources: transfer_sources(moved),
             },
-            Self::Trash { original_paths, .. } => QueuedFileOperation::Trash {
-                paths: original_paths.clone(),
+            Self::Trash { restore_entries } => QueuedFileOperation::Restore {
+                entries: restore_entries.clone(),
             },
-            Self::Appeared { trash_entries, .. } => QueuedFileOperation::Restore {
-                entries: trash_entries.clone(),
+            Self::Appeared { paths } | Self::LeftBehind { paths } => QueuedFileOperation::Trash {
+                paths: paths.clone(),
             },
             Self::Copy { transfers } => QueuedFileOperation::Copy {
                 transfers: forward_transfers(transfers),
             },
             Self::Move { transfers } => QueuedFileOperation::Move {
                 transfers: forward_transfers(transfers),
-            },
-            Self::LeftBehind { paths } => QueuedFileOperation::Trash {
-                paths: paths.clone(),
             },
             // 重做沿用原目录名;若名字在撤销期间被占,执行器会按同一规则重选。
             Self::GatheredIntoNewFolder { directory, moved } => {
@@ -354,25 +340,12 @@ impl FileOperationHistoryItem {
     ) -> Vec<Self> {
         match (direction, self, outcome) {
             (_, Self::LeftBehind { .. }, _) => Vec::new(),
-            (HistoryDirection::Redo, _, outcome) => Self::from_outcome(outcome),
-            (
-                HistoryDirection::Undo,
-                Self::Trash { .. },
-                FileOperationOutcome::Restore { restored_paths, .. },
-            ) => vec![Self::Trash {
-                original_paths: restored_paths,
-                restore_entries: Vec::new(),
-            }],
-            (
-                HistoryDirection::Undo,
-                Self::Appeared { paths, .. },
-                FileOperationOutcome::Trash { entries, .. },
-            ) if !entries.is_empty() => vec![Self::Appeared {
-                paths,
-                trash_entries: entries,
-            }],
-            // 那块盘上没有回收站，要不要永久删掉问用户：拿不回来，没有重做。
-            (HistoryDirection::Undo, Self::Appeared { .. }, _) => Vec::new(),
+            // 放进回收站、拿回来，两边一样来回倒。那块盘上没有回收站时什么都没放进去，要不要永久删掉问用户：
+            // 拿不回来，没有重做。
+            (HistoryDirection::Redo, _, outcome)
+            | (HistoryDirection::Undo, Self::Trash { .. } | Self::Appeared { .. }, outcome) => {
+                Self::from_outcome(outcome)
+            }
             (HistoryDirection::Undo, item, _) => vec![item],
         }
     }
@@ -390,72 +363,38 @@ impl FileOperationHistoryItem {
         };
         let taken = |path: &PathBuf| done.contains(path.as_path());
         let restored = |entry: &TrashRestoreEntry| done.contains(entry.trash_path.as_path());
-        let original_paths = |entries: &[TrashRestoreEntry]| {
-            let paths = entries.iter().map(|entry| entry.original_path.clone());
-            paths.collect::<Vec<_>>()
-        };
-        match (self, direction) {
-            (Self::Copy { transfers }, _) => {
+        match self {
+            Self::Copy { transfers } => {
                 let (done, remaining) = split_batch(transfers, moved);
                 let item = |transfers| Self::Copy { transfers };
                 (done.map(item), remaining.map(item))
             }
-            (Self::Move { transfers }, _) => {
+            Self::Move { transfers } => {
                 let (done, remaining) = split_batch(transfers, moved);
                 let item = |transfers| Self::Move { transfers };
                 (done.map(item), remaining.map(item))
             }
-            (Self::LeftBehind { paths }, _) => {
+            Self::LeftBehind { paths } => {
                 let (done, remaining) = split_batch(paths, taken);
                 let item = |paths| Self::LeftBehind { paths };
                 (done.map(item), remaining.map(item))
             }
-            (
-                Self::Trash {
-                    restore_entries, ..
-                },
-                HistoryDirection::Undo,
-            ) => {
+            Self::Trash { restore_entries } => {
                 let (done, remaining) = split_batch(restore_entries, restored);
-                let item = |restore_entries: Vec<_>| Self::Trash {
-                    original_paths: original_paths(&restore_entries),
-                    restore_entries,
-                };
+                let item = |restore_entries| Self::Trash { restore_entries };
                 (done.map(item), remaining.map(item))
             }
-            (Self::Trash { original_paths, .. }, HistoryDirection::Redo) => {
-                let (done, remaining) = split_batch(original_paths, taken);
-                let item = |original_paths| Self::Trash {
-                    original_paths,
-                    restore_entries: Vec::new(),
-                };
-                (done.map(item), remaining.map(item))
-            }
-            (Self::Appeared { paths, .. }, HistoryDirection::Undo) => {
+            Self::Appeared { paths } => {
                 let (done, remaining) = split_batch(paths, taken);
-                let item = |paths| Self::Appeared {
-                    paths,
-                    trash_entries: Vec::new(),
-                };
+                let item = |paths| Self::Appeared { paths };
                 (done.map(item), remaining.map(item))
             }
-            (Self::Appeared { trash_entries, .. }, HistoryDirection::Redo) => {
-                let (done, remaining) = split_batch(trash_entries, restored);
-                let item = |trash_entries: Vec<_>| Self::Appeared {
-                    paths: original_paths(&trash_entries),
-                    trash_entries,
-                };
-                (done.map(item), remaining.map(item))
-            }
-            (
-                whole @ (Self::Rename { .. }
-                | Self::BatchRename { .. }
-                | Self::CreateDirectory { .. }
-                | Self::CreateDirectories { .. }
-                | Self::CreateEmptyFile { .. }
-                | Self::GatheredIntoNewFolder { .. }),
-                _,
-            ) => (None, Some(whole)),
+            whole @ (Self::Rename { .. }
+            | Self::BatchRename { .. }
+            | Self::CreateDirectory { .. }
+            | Self::CreateDirectories { .. }
+            | Self::CreateEmptyFile { .. }
+            | Self::GatheredIntoNewFolder { .. }) => (None, Some(whole)),
         }
     }
 }

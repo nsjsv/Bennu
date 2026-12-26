@@ -6,7 +6,7 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::Message;
-use crate::operation_history::{HistoryDirection, TaskEnd};
+use crate::operation_history::{HistoryDirection, ReplayAdvance, ReplayWork, TaskEnd};
 use file_operations::{
     FileOperationCompletion, FileOperationOutcome, FileOperationTerminalStatus, QueuedFileOperation,
 };
@@ -75,10 +75,7 @@ impl FileBrowser {
             }
             TaskOwner::Action => self.accept_action_task_end(task_id, end),
             TaskOwner::HistoryReplay => {
-                let queue = &mut self.operation_queue;
-                self.operation_history
-                    .accept_replay_end(task_id, end, &mut |operation| queue.enqueue(operation));
-                self.launch_ready_driver()
+                work_out_replay(self.operation_history.accept_replay_end(task_id, end))
             }
         }
     }
@@ -103,9 +100,28 @@ impl FileBrowser {
     }
 
     fn replay_history(&mut self, direction: HistoryDirection) -> Task<Message> {
-        let queue = &mut self.operation_queue;
-        self.operation_history
-            .request(direction, &mut |operation| queue.enqueue(operation));
-        self.launch_ready_driver()
+        work_out_replay(self.operation_history.request(direction))
     }
+
+    pub(super) fn accept_replay_advance(&mut self, advance: ReplayAdvance) -> Task<Message> {
+        let queue = &mut self.operation_queue;
+        let next = self
+            .operation_history
+            .accept_replay_advance(advance, &mut |operation| queue.enqueue(operation));
+        Task::batch([self.launch_ready_driver(), work_out_replay(next)])
+    }
+}
+
+fn work_out_replay(work: Option<ReplayWork>) -> Task<Message> {
+    let Some(work) = work else {
+        return Task::none();
+    };
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || work.carry_out())
+                .await
+                .expect("换算撤销记录不会崩")
+        },
+        |advance| Message::HistoryReplayAdvanced(Box::new(advance)),
+    )
 }

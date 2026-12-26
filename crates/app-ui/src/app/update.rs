@@ -203,6 +203,11 @@ impl FileBrowser {
             Message::FileOperationMovesRenamed { moves } => {
                 self.accept_file_operation_moves_renamed(moves)
             }
+            Message::HistoryReplayAdvanced(advance) => self.accept_replay_advance(*advance),
+            Message::PathsMigrated(migrations) => {
+                self.migrate_completed_paths(&migrations);
+                Task::none()
+            }
             Message::FileOperationFinished(task_id, finished) => {
                 self.accept_file_operation_finished(task_id, *finished)
             }
@@ -297,6 +302,7 @@ impl FileBrowser {
                 self.choose_list_selection(pane_id, chosen)
             }
             Message::Dropped(target, dropped, origin) => self.accept_drop(target, dropped, origin),
+            Message::DroppedPathsRead(target, read) => self.accept_dropped_paths(target, read),
             Message::PaneFocused(pane_id) => {
                 self.activate_pane(pane_id);
                 Task::none()

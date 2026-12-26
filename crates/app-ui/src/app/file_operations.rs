@@ -169,11 +169,11 @@ impl FileBrowser {
             })
             .collect::<Vec<_>>()
             .into();
-        tasks.push(self.migrate_completed_paths(&migrations));
+        self.migrate_completed_paths(&migrations);
         Task::batch(tasks)
     }
 
-    /// 测试用：第 `task_id` 件这样做完了，和驱动一样报来（移动的先报搬了哪些）。
+    /// 测试用：第 `task_id` 件这样做完了，和驱动一样报来（先报搬了、改名了哪些）。
     #[cfg(test)]
     pub(super) fn finish_operation(
         &mut self,
@@ -192,10 +192,14 @@ impl FileBrowser {
             _ => Vec::new(),
         };
         let operation = self.operation_queue.operation(task_id).expect("在队列里");
-        let finished = FinishedOperation::new(operation.clone(), completion);
-        let announced = self.update(Message::FileOperationMovesRenamed { moves });
-        let finished = Message::FileOperationFinished(task_id, Box::new(finished));
-        Task::batch([announced, self.update(finished)])
+        let operation = operation.clone();
+        let mut announced = vec![self.update(Message::FileOperationMovesRenamed { moves })];
+        for migrations in completion.unannounced_migrations() {
+            announced.push(self.update(Message::PathsMigrated(migrations)));
+        }
+        let finished = FinishedOperation::new(operation, completion);
+        announced.push(self.update(Message::FileOperationFinished(task_id, Box::new(finished))));
+        Task::batch(announced)
     }
 
     pub(super) fn accept_file_operation_finished(
@@ -208,7 +212,6 @@ impl FileBrowser {
             completion,
             changed,
             removed,
-            migrations,
             landing,
         } = finished;
         self.close_space_shortage_of(task_id);
@@ -296,7 +299,6 @@ impl FileBrowser {
             }
         }
         let deletion_focus_task = self.focus_after_removal(&removed);
-        let path_migration_task = self.migrate_completed_paths(&migrations);
         self.shelf.forget_removed(&removed);
         let search_removal_task = self.remove_deleted_search_results(&removed);
         // 原因已由 queue_finish 写进任务行，这是文件操作错误的归属位置。撤销/重做的新名字来自历史而不是输入框，
@@ -326,12 +328,11 @@ impl FileBrowser {
             } else {
                 Task::none()
             };
-        release_in_background((changed, removed, migrations));
+        release_in_background((changed, removed));
         Task::batch([
             deletion_focus_task,
             search_removal_task,
             desktop_notification_task,
-            path_migration_task,
             pane_reload_task,
             trash_batch_rescan_task,
         ])
@@ -347,9 +348,9 @@ impl FileBrowser {
         )
     }
 
-    fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) -> Task<Message> {
+    pub(super) fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) {
         if migrations.is_empty() {
-            return Task::none();
+            return;
         }
 
         for pane in &mut self.panes {
@@ -380,7 +381,6 @@ impl FileBrowser {
 
         self.follow_terminal_panel_directory();
         self.clamp_visible_pane_viewports();
-        Task::none()
     }
 
     pub(super) fn commit_rename(&mut self) -> Task<Message> {

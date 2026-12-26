@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use file_core::{sort_entries, EntryMetadata, ScanOptions};
+use file_core::{compare_entries, sort_entries, EntryMetadata, ScanOptions};
 use file_operations::{
     FileOperationFinish, QueuedFileOperation, QueuedTransfer, TransferEntrySnapshot,
 };
@@ -228,12 +228,15 @@ impl Shuffle {
     }
 }
 
-/// 成段归并和逐个放一样：占位当成条目和真条目一起整个排一遍，出来的是同一个次序。
-#[test]
-fn merging_in_runs_matches_sorting_everything_together() {
-    let directory = Path::new("/t");
-    let mut shuffle = Shuffle(7);
-    for case in 0..400 {
+/// 一个 `/t` 里的东西：有的已经在列表里，有的正在传进来（`waiting`）。
+struct Mixture {
+    options: ScanOptions,
+    listed: Vec<DirectoryEntry>,
+    waiting: Vec<DirectoryEntry>,
+}
+
+impl Mixture {
+    fn random(shuffle: &mut Shuffle) -> Self {
         let field = [SortField::Name, SortField::Size, SortField::Kind];
         let direction = [SortDirection::Ascending, SortDirection::Descending];
         let options = ScanOptions {
@@ -244,7 +247,7 @@ fn merging_in_runs_matches_sorting_everything_together() {
             directories_first: shuffle.next(2) == 0,
         };
         let mut names = HashSet::new();
-        let mut made: Vec<(DirectoryEntry, bool)> = Vec::new();
+        let (mut listed, mut waiting) = (Vec::new(), Vec::new());
         for _ in 0..shuffle.next(40) {
             let name = shuffle.name();
             if !names.insert(name.clone()) {
@@ -259,50 +262,128 @@ fn merging_in_runs_matches_sorting_everything_together() {
                 modified: Some(shuffle.time()),
                 ..EntryMetadata::default()
             };
-            let entry = DirectoryEntry::new(directory.join(name), kind, metadata, false);
-            made.push((entry, shuffle.next(2) == 0));
+            let entry = DirectoryEntry::new(Path::new("/t").join(name), kind, metadata, false);
+            match shuffle.next(2) {
+                0 => waiting.push(entry),
+                _ => listed.push(entry),
+            }
         }
-        let coming = (made.iter())
-            .filter(|(_, listed)| !listed)
-            .map(|(entry, _)| TransferEntrySnapshot {
-                target: Arc::from(entry.path()),
-                is_directory: entry.kind() == FileKind::Directory,
-                total_bytes: Some(entry.size()),
-                ..queued("")
-            });
-        let coming: Vec<_> = coming.collect();
-        if coming.is_empty() {
+        sort_entries(&mut listed, &options);
+        Self {
+            options,
+            listed,
+            waiting,
+        }
+    }
+
+    fn sort(&self) -> TransferSortOptions {
+        TransferSortOptions {
+            field: self.options.sort_field,
+            direction: self.options.sort_direction,
+            directories_first: self.options.directories_first,
+        }
+    }
+
+    fn announce(&self, queue: &mut FileOperationQueue) {
+        let coming = self.waiting.iter().map(|entry| TransferEntrySnapshot {
+            target: Arc::from(entry.path()),
+            is_directory: entry.kind() == FileKind::Directory,
+            total_bytes: Some(entry.size()),
+            ..queued("")
+        });
+        enqueue(queue, coming.collect());
+    }
+
+    /// 占位当成条目和真条目一起整个排一遍，从上到下的名字，占位前面有个加号。
+    fn sorted_together(&self) -> Vec<String> {
+        let everything = self.listed.iter().chain(&self.waiting);
+        let mut everything: Vec<DirectoryEntry> = everything.cloned().collect();
+        sort_entries(&mut everything, &self.options);
+        let row = |entry: &DirectoryEntry| {
+            let name = entry.name().to_str().unwrap();
+            let is_waiting = self
+                .waiting
+                .iter()
+                .any(|other| other.path() == entry.path());
+            format!("{}{name}", if is_waiting { "+" } else { "" })
+        };
+        everything.iter().map(row).collect()
+    }
+}
+
+/// 成段归并和逐个放一样，出来的是同一个次序。
+#[test]
+fn merging_in_runs_matches_sorting_everything_together() {
+    let mut shuffle = Shuffle(7);
+    for case in 0..400 {
+        let mixture = Mixture::random(&mut shuffle);
+        if mixture.waiting.is_empty() {
             continue;
         }
         let mut queue = FileOperationQueue::new();
-        enqueue(&mut queue, coming);
-
-        let mut listed: Vec<DirectoryEntry> = (made.iter())
-            .filter(|(_, listed)| *listed)
-            .map(|(entry, _)| entry.clone())
-            .collect();
-        sort_entries(&mut listed, &options);
-        let listed_names: HashSet<PathBuf> =
-            listed.iter().map(|entry| entry.path().into()).collect();
-        let listed: DirectoryEntrySnapshot = listed.into();
-        let mut everything: Vec<DirectoryEntry> =
-            made.into_iter().map(|(entry, _)| entry).collect();
-        sort_entries(&mut everything, &options);
-        let expected: Vec<String> = (everything.iter())
-            .map(|entry| {
-                let name = entry.name().to_str().unwrap();
-                match listed_names.contains(entry.path()) {
-                    true => name.to_owned(),
-                    false => format!("+{name}"),
-                }
-            })
-            .collect();
-        let sort = TransferSortOptions {
-            field: options.sort_field,
-            direction: options.sort_direction,
-            directories_first: options.directories_first,
-        };
+        mixture.announce(&mut queue);
+        let listed = DirectoryEntrySnapshot::from(mixture.listed.clone());
+        let sort = mixture.sort();
         let placed = place(&IncomingOrders::default(), &queue, &listed, sort);
+        let expected = mixture.sorted_together();
         assert_eq!(shown(&listed, &placed), expected, "case {case}: {sort:?}");
+    }
+}
+
+/// 列表一批批变（到了的、别处来的、没了的都有），画着的占位跟着挪，和从头排的一样。
+#[test]
+fn following_the_listing_matches_sorting_everything_together() {
+    let directory = Path::new("/t");
+    let mut shuffle = Shuffle(11);
+    for case in 0..400 {
+        let mut mixture = Mixture::random(&mut shuffle);
+        let mut queue = FileOperationQueue::new();
+        mixture.announce(&mut queue);
+        let sort = mixture.sort();
+        let orders = IncomingOrders::default();
+        let mut listing = DirectoryEntrySnapshot::from(mixture.listed.clone());
+        let mut held = queue
+            .incoming(directory)
+            .map(|_| place(&orders, &queue, &listing, sort));
+        while !mixture.waiting.is_empty() {
+            let mut arrived = Vec::new();
+            for _ in 0..1 + shuffle.next(4) {
+                if !mixture.waiting.is_empty() {
+                    let landed = shuffle.next(mixture.waiting.len() as u64) as usize;
+                    arrived.push(mixture.waiting.swap_remove(landed));
+                }
+            }
+            let foreign = directory.join(format!("{} x", shuffle.name()));
+            if shuffle.next(2) == 0 && listing.position(&foreign).is_none() {
+                let metadata = EntryMetadata {
+                    len: shuffle.next(5),
+                    ..EntryMetadata::default()
+                };
+                arrived.push(DirectoryEntry::new(
+                    foreign,
+                    FileKind::File,
+                    metadata,
+                    false,
+                ));
+            }
+            let gone: Vec<PathBuf> = (listing.iter())
+                .filter(|_| shuffle.next(4) == 0)
+                .map(|entry| entry.path().to_path_buf())
+                .collect();
+            let edit =
+                listing.apply_edit(gone.iter().map(PathBuf::as_path), arrived, |left, right| {
+                    compare_entries(left, right, &mixture.options)
+                });
+            mixture.listed = listing.to_vec();
+
+            orders.follow_edit(directory, &listing, &edit.expect("有到了的"));
+            let followed = orders.0.borrow()[directory][0].followed.len();
+            assert_eq!(followed, 1, "画着的那份跟着挪好了");
+            let placed = place(&orders, &queue, &listing, sort);
+            let expected = mixture.sorted_together();
+            assert_eq!(shown(&listing, &placed), expected, "case {case}: {sort:?}");
+            held = Some(placed);
+        }
+        drop(held);
     }
 }

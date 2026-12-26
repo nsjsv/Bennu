@@ -28,6 +28,21 @@ pub(crate) async fn drive(browser: &mut FileBrowser, task: Task<Message>) {
     }
 }
 
+/// 撤销、重做换算的那一步平时在后台：就地做完，下一项进了队列（或者这条收了尾）再回来。
+pub(crate) fn work_out_replay(browser: &mut FileBrowser, task: Task<Message>) {
+    let runtime = tokio::runtime::Runtime::new().expect("起得来");
+    let advanced = runtime.block_on(async {
+        let mut stream = task.into_stream().expect("有要换算的");
+        loop {
+            match stream.next().await.expect("换算完会说") {
+                Action::Output(message @ Message::HistoryReplayAdvanced(_)) => return message,
+                Action::Output(_) | Action::Request(_) => {}
+            }
+        }
+    });
+    drop(browser.update(advanced));
+}
+
 /// 写进任务库的移动撤销以后还能重做：写库不改任务在队列里的 id，撤销的重放靠它认结束。
 #[tokio::test]
 async fn an_undone_persisted_move_can_be_redone() {
@@ -84,18 +99,20 @@ fn canceling_an_undo_step_ends_the_replay() {
         .enqueue(file_operations::QueuedFileOperation::CreateDirectory {
             parent: root.clone(),
         });
-    drop(browser.undo_file_operation());
+    let undo = browser.undo_file_operation();
+    work_out_replay(&mut browser, undo);
     let undo = browser.operation_queue.tasks().last().unwrap();
     assert_eq!(undo.status, file_operations::FileOperationStatus::Running);
     let undo_id = undo.id;
 
     drop(browser.update(Message::FileOperationCancelRequested(undo_id)));
-    drop(browser.finish_operation(
+    let canceled = browser.finish_operation(
         undo_id,
         file_operations::FileOperationCompletion::Canceled(
             file_operations::FileOperationOutcome::NoHistory,
         ),
-    ));
+    );
+    work_out_replay(&mut browser, canceled);
 
     assert!(!browser.operation_history.is_replaying(undo_id));
     assert!(

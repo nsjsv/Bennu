@@ -27,6 +27,9 @@ pub(crate) fn file_operation_driver_task(task: RunningFileOperation) -> crate::t
                 }
             };
             let (completion, ()) = tokio::join!(run_file_operation(task, events), forward_events);
+            for migrations in completion.unannounced_migrations() {
+                let _ = output.send(Message::PathsMigrated(migrations)).await;
+            }
             let finished = FinishedOperation::new(operation, completion);
             let _ = output
                 .send(Message::FileOperationFinished(task_id, Box::new(finished)))

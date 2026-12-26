@@ -16,6 +16,8 @@ use file_operations::{
     QueuedFileOperation, QueuedTransfer, SymbolicLinkCreation,
 };
 
+use super::item::take_left_behind;
+use super::tests::work_out;
 use super::*;
 
 struct Dice(u64);
@@ -320,14 +322,16 @@ impl Walk {
     /// 按一次撤销、重做，`cancel` 是第一件过多久取消。
     fn press(&mut self, direction: HistoryDirection, mut cancel: Option<Duration>) {
         self.log.push(format!("按 {direction:?}，取消 {cancel:?}"));
-        let queue = &mut self.queue;
-        let enqueue = &mut |operation| queue.enqueue(operation);
-        self.history.request(direction, enqueue);
-        while let Some((id, completion)) = self.carry_out(cancel.take()) {
+        let mut work = self.history.request(direction);
+        loop {
             let queue = &mut self.queue;
-            let enqueue = &mut |operation| queue.enqueue(operation);
-            let end = task_end(completion);
-            self.history.accept_replay_end(id, end, enqueue);
+            work_out(&mut self.history, work, &mut |operation| {
+                queue.enqueue(operation)
+            });
+            let Some((id, completion)) = self.carry_out(cancel.take()) else {
+                return;
+            };
+            work = self.history.accept_replay_end(id, task_end(completion));
         }
     }
 

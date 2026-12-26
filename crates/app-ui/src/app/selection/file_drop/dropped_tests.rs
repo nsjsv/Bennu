@@ -14,34 +14,36 @@ use crate::model::{
     BrowserPaneId, DirectoryEntrySnapshot, FileDropTarget, Message, OperationTargets,
 };
 
-#[test]
-fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
+#[tokio::test]
+async fn files_dropped_into_a_folder_ask_whether_to_move_or_copy() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-    drop(browser.update(Message::Dropped(
+    let dropped = browser.update(Message::Dropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
         Ok(Transfer::Files(
             vec!["file:///home/me/a%20b.txt".to_owned()].into(),
         )),
         DragOrigin::OtherApp,
-    )));
+    ));
+    drive(&mut browser, dropped).await;
 
     let prompt = browser.file_drop_prompt.as_ref().expect("问移动还是复制");
     assert_eq!(prompt.paste_directory, PathBuf::from("/workspace/inbox"));
     assert_eq!(prompt.paths, vec![PathBuf::from("/home/me/a b.txt")]);
 }
 
-#[test]
-fn a_drop_that_is_not_local_files_moves_nothing() {
+#[tokio::test]
+async fn a_drop_that_is_not_local_files_moves_nothing() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
 
-    drop(browser.update(Message::Dropped(
+    let dropped = browser.update(Message::Dropped(
         FileDropTarget::Directory(PathBuf::from("/workspace/inbox")),
         Ok(Transfer::Files(
             vec!["https://example.com/a.txt".to_owned()].into(),
         )),
         DragOrigin::OtherApp,
-    )));
+    ));
+    drive(&mut browser, dropped).await;
 
     assert!(browser.file_drop_prompt.is_none());
     assert!(browser.operation_queue.tasks().is_empty());

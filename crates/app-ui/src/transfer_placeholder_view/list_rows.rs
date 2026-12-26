@@ -180,7 +180,7 @@ impl<'a> ListRowSources<'a> {
 
     fn build(&self, fingerprint: u64) -> ListRowLayout {
         let mut layout = ListRowLayout::new(fingerprint, self.heights.row_height());
-        let placement = self.placement(self.root_directory, self.root);
+        let placement = self.placement(&mut layout, self.root_directory, self.root);
         let keys = (self.grouping.as_ref())
             .and_then(|grouping| Some((grouping, self.root_groups.keys_for(self.root)?)));
         let Some((grouping, keys)) = keys else {
@@ -218,22 +218,26 @@ impl<'a> ListRowSources<'a> {
         layout.finish()
     }
 
-    /// 正在传进 `directory` 的占位落在 `entries` 的哪里。
+    /// 正在传进 `directory` 的占位落在 `entries` 的哪里。行流留着它：列表变了从它挪过去，不从头归并。
     fn placement(
         &self,
+        layout: &mut ListRowLayout,
         directory: Option<&Path>,
         entries: &DirectoryEntrySnapshot,
     ) -> Rc<PlaceholderPlacement> {
         let source = (self.incoming.iter()).find(|source| Some(source.directory) == directory);
-        source.map_or_else(Rc::default, |source| {
-            self.incoming_orders.placement(
-                source.directory,
-                source.incoming,
-                entries,
-                self.entry_metadata_revision,
-                source.sort,
-            )
-        })
+        let Some(source) = source else {
+            return Rc::default();
+        };
+        let placement = self.incoming_orders.placement(
+            source.directory,
+            source.incoming,
+            entries,
+            self.entry_metadata_revision,
+            source.sort,
+        );
+        layout.keep_placement(Rc::clone(&placement));
+        placement
     }
 
     /// 一个没分组的目录。
@@ -326,7 +330,7 @@ impl<'a> ListRowSources<'a> {
             layout.push_status(status, depth, layout.row_height());
         }
         if expanded.status.has_listing() {
-            let placement = self.placement(Some(path), &expanded.entries);
+            let placement = self.placement(layout, Some(path), &expanded.entries);
             let children =
                 layout.add_segment(Some(path.to_path_buf()), depth, placement.waiting.clone());
             self.push_directory(layout, children, &expanded.entries, &placement);

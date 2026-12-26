@@ -109,14 +109,15 @@ impl FileBrowser {
                         affected_any = true;
                     }
                     let Placement::Applied {
-                        child_count,
+                        listing,
                         edit,
                         selection,
                     } = placement
                     else {
                         continue;
                     };
-                    applied_child_count.get_or_insert(child_count);
+                    applied_child_count.get_or_insert(listing.len());
+                    self.incoming_orders.follow_edit(directory, &listing, &edit);
                     // 状态栏合计只加减变了的条目（它记着依据的是哪份列表，不是这份就不动）。
                     pane.directory_totals.follow_edit(&edit);
                     if tab.id == active_tab_id {
@@ -270,10 +271,10 @@ impl FileBrowser {
 }
 
 pub(super) enum Placement {
-    /// 已落到列表上；`child_count` 是应用后的直接子条目数（供摘要缓存回填），`edit` 是列表怎么变的，
+    /// 已落到列表上；`listing` 是变成的样子（个数供摘要缓存回填），`edit` 是列表怎么变的，
     /// `selection` 是碰到的选中项。
     Applied {
-        child_count: usize,
+        listing: DirectoryEntrySnapshot,
         edit: EntryEdit,
         selection: SelectionEditEffect,
     },
@@ -353,12 +354,12 @@ fn apply_to_current_directory(
     let Some(edit) = edit_listing(&mut tab.entries, source, changes, order) else {
         return Some(Placement::Unchanged);
     };
-    let child_count = tab.entries.len();
+    let listing = tab.entries.clone();
     tab.root_groups.follow_edit(&tab.entries, &edit);
     let selection = tab.selected_paths.follow_edit(&tab.entries, &edit);
     forget_removed_paths(tab, removed_paths);
     Some(Placement::Applied {
-        child_count,
+        listing,
         edit,
         selection,
     })
@@ -376,11 +377,11 @@ pub(super) fn apply_to_expanded_directory(
     let Some(edit) = edit_listing(&mut expanded.entries, source, changes, order) else {
         return Some(Placement::Unchanged);
     };
-    let child_count = expanded.entries.len();
+    let listing = expanded.entries.clone();
     let selection = tab.selected_paths.follow_edit(&expanded.entries, &edit);
     forget_removed_paths(tab, &removed_paths(changes));
     Some(Placement::Applied {
-        child_count,
+        listing,
         edit,
         selection,
     })

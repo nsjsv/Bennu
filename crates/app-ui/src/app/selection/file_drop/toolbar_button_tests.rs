@@ -28,7 +28,8 @@ async fn files_dropped_on_a_toolbar_button_are_what_it_acts_on_wherever_they_com
         },
         &|browser| {
             let addresses = desktop_linux::file_uris(&[report.clone(), inside.clone()]);
-            browser.accept_files_from_elsewhere(edit_tags.clone(), &addresses)
+            let files = Ok(tondo::Transfer::Files(addresses.into()));
+            browser.accept_drop(edit_tags.clone(), files, tondo::DragOrigin::OtherApp)
         },
     ];
 

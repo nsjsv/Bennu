@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use file_core::{DirectoryEntry, EntryMetadata, FileKind, InvalidEntryName};
 
 use super::*;
+use crate::app::task_driving_tests::work_out_replay;
 use crate::config;
 
 fn file_entry(path: &PathBuf) -> DirectoryEntry {
@@ -150,7 +151,8 @@ fn rejected_undo_rename_leaves_reason_on_task_row_without_opening_editor() {
         }),
     ));
 
-    drop(browser.undo_file_operation());
+    let undo = browser.undo_file_operation();
+    work_out_replay(&mut browser, undo);
     let undo_task_id = browser
         .operation_queue
         .tasks()

@@ -297,6 +297,10 @@ pub(crate) enum Message {
     FileOperationMovesRenamed {
         moves: Vec<file_operations::CompletedTransfer>,
     },
+    /// 改名做完了的一批：打开着的、选着的跟着换路径。
+    PathsMigrated(file_operations::CompletedPathMigrations),
+    /// 撤销、重做的下一步算好了。
+    HistoryReplayAdvanced(Box<crate::operation_history::ReplayAdvance>),
     FileOperationFinished(u64, Box<FinishedOperation>),
     /// 状态库有写入（或刚开始监视）：看看别的进程是否改了设置。
     StateDatabaseChanged,
@@ -360,6 +364,8 @@ pub(crate) enum Message {
     GridShown(BrowserPaneId, Vec<std::ops::Range<usize>>, ScrollMotion),
     /// 拖着的东西放到了这里：读出来的内容（文件是 `file://` 地址原样）或者没收成的原因，和是不是自己窗口里拖出来的。
     Dropped(FileDropTarget, tondo::Dropped, tondo::DragOrigin),
+    /// 别的程序拖来放下的文件，地址解好了。
+    DroppedPathsRead(FileDropTarget, Result<Vec<PathBuf>, String>),
     /// 窗格里的文件列表拿到了键盘焦点（点进去、Tab 进来，Tondo 画的窗口）：它成了活动的窗格。
     PaneFocused(BrowserPaneId),
     /// 拖着文件在窗格里的这个文件夹上停了半秒（Tondo 画的窗口）：打开它接着往里拖。

@@ -1,6 +1,7 @@
 //! 改了名、挪了位置以后，各处记着的路径（列表、别的分栏、历史、搜索结果）跟着换。
 
 use super::*;
+use crate::app::task_driving_tests::work_out_replay;
 
 fn direct_move_renamed_batch_message(moves: Vec<(PathBuf, PathBuf)>) -> Message {
     Message::FileOperationMovesRenamed {
@@ -102,11 +103,8 @@ async fn direct_move_batch_rejects_late_scan_when_current_directory_path_is_unch
     browser.tab_mut().location = BrowserLocation::Directory(current_directory.clone());
     let stale_request = browser.next_directory_load_request(current_directory.clone());
 
-    drop(
-        browser.migrate_completed_paths(&CompletedPathMigrations::from(vec![
-            CompletedPathMigration::new(source, target),
-        ])),
-    );
+    let moved = vec![CompletedPathMigration::new(source, target)];
+    browser.migrate_completed_paths(&CompletedPathMigrations::from(moved));
     drop(browser.reload_visible_panes_after_file_operation());
 
     assert_eq!(
@@ -290,26 +288,29 @@ fn undo_and_redo_reuse_success_completion_path_migration() {
         destination.join("nested")
     );
 
-    drop(browser.undo_file_operation());
+    let undo = browser.undo_file_operation();
+    work_out_replay(&mut browser, undo);
     let undo_task_id = browser
         .operation_queue
         .tasks()
         .last()
         .expect("queued undo")
         .id;
-    drop(browser.finish_operation(
+    let undone = browser.finish_operation(
         undo_task_id,
         FileOperationCompletion::Succeeded(FileOperationOutcome::Rename {
             from: destination.clone(),
             to: source.clone(),
         }),
-    ));
+    );
+    work_out_replay(&mut browser, undone);
     assert_eq!(
         browser.tab().current_directory().unwrap(),
         source.join("nested")
     );
 
-    drop(browser.redo_file_operation());
+    let redo = browser.redo_file_operation();
+    work_out_replay(&mut browser, redo);
     let redo_task_id = browser
         .operation_queue
         .tasks()

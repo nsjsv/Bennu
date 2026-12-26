@@ -479,15 +479,38 @@ impl EditRuns {
         (offset < len).then(|| (new_start + offset) as usize)
     }
 
-    /// 一批留下来的条目的位置（不能有拿掉的）原地换成新位置。段通常只有两三段，从后往前找比二分省。
+    /// 一批留下来的条目的位置（不能有拿掉的）原地换成新位置。先摊成一张「原来第几个 → 现在第几个」的表：隔一个拿掉
+    /// 一个时有几百段，几万个位置各找一遍自己在哪段，比查表慢几十倍。
     fn shift_all<'a>(&self, positions: impl Iterator<Item = &'a mut u32>) {
-        let runs = &self.0;
-        for position in positions {
-            let mut run = runs.len() - 1;
-            while runs[run].0 > *position {
-                run -= 1;
+        let last = self.0.last();
+        let old_len = last.map_or(0, |(old_start, _, len)| old_start + len);
+        let mut moved_to = vec![0; old_len as usize];
+        for (old_start, new_start, len) in self.iter() {
+            let run = &mut moved_to[old_start..old_start + len];
+            for (slot, new) in run.iter_mut().zip(new_start as u32..) {
+                *slot = new;
             }
-            *position = runs[run].1 + (*position - runs[run].0);
+        }
+        for position in positions {
+            *position = moved_to[*position as usize];
+        }
+    }
+
+    /// 旧列表里第 `before` 个条目前面那条缝，两边留下来的条目在新列表里（`new_len` 个）隔开了哪几个位置：都是新放进来的。
+    pub(crate) fn gap(&self, before: usize, new_len: usize) -> Range<usize> {
+        let runs = &self.0;
+        let next = runs.partition_point(|(old, _, len)| (old + len) as usize <= before);
+        match runs.get(next) {
+            // 在一段中间：两边照旧挨着。
+            Some((old, new, _)) if (*old as usize) < before => {
+                let at = *new as usize + before - *old as usize;
+                at..at
+            }
+            following => {
+                let start = runs[..next].last().map_or(0, |(_, new, len)| new + len);
+                let end = following.map_or(new_len, |(_, new, _)| *new as usize);
+                start as usize..end
+            }
         }
     }
 

@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use file_operations::{
-    CompletedPathMigrations, FileOperationCompletion, FileOperationOutcome, Landing,
-    QueuedFileOperation,
+    FileOperationCompletion, FileOperationOutcome, Landing, QueuedFileOperation,
 };
 
 use crate::model::PathBatch;
@@ -20,8 +19,6 @@ pub(crate) struct FinishedOperation {
     pub(crate) changed: PathBatch,
     /// 做完以后原来的地方没了的那些（删掉、扔进回收站、从回收站拿走）。
     pub(crate) removed: PathBatch,
-    /// 改了名、换了地方，还没说过的（移动的边做边说，见 `FileOperationEvent::MovesRenamed`）。
-    pub(crate) migrations: CompletedPathMigrations,
     /// 结果在哪。
     pub(crate) landing: Landing,
 }
@@ -34,7 +31,6 @@ impl FinishedOperation {
         Self {
             changed: changed_paths(&operation).iter().collect(),
             removed: removed_paths(&operation, &completion),
-            migrations: completion.unannounced_migrations(),
             landing: match &completion {
                 FileOperationCompletion::Succeeded(outcome) => outcome.landing(),
                 FileOperationCompletion::Canceled(_)

@@ -62,7 +62,19 @@ pub(super) fn request(
     queue: &mut FakeQueue,
     direction: HistoryDirection,
 ) {
-    history.request(direction, &mut |operation| queue.enqueue(operation));
+    let work = history.request(direction);
+    work_out(history, work, &mut |operation| queue.enqueue(operation));
+}
+
+/// 平时在后台做的换算就地做完。
+pub(super) fn work_out(
+    history: &mut FileOperationHistory,
+    mut work: Option<ReplayWork>,
+    enqueue: &mut EnqueueOperation<'_>,
+) {
+    while let Some(next) = work {
+        work = history.accept_replay_advance(next.carry_out(), enqueue);
+    }
 }
 
 pub(super) fn end_replay(
@@ -71,7 +83,8 @@ pub(super) fn end_replay(
     task_id: u64,
     end: TaskEnd,
 ) {
-    history.accept_replay_end(task_id, end, &mut |operation| queue.enqueue(operation));
+    let work = history.accept_replay_end(task_id, end);
+    work_out(history, work, &mut |operation| queue.enqueue(operation));
 }
 
 pub(super) fn entry(item: FileOperationHistoryItem) -> HistoryEntry {

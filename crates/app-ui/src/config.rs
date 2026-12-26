@@ -18,8 +18,7 @@ pub(crate) use app_config::{
 mod config_file;
 mod renderer_probe_cache;
 pub(crate) use renderer_probe_cache::{
-    clear_renderer_probe_cache, load_renderer_probe_cache, save_renderer_probe_cache,
-    RendererProbeCacheRecord,
+    load_renderer_probe_cache, save_renderer_probe_cache, RendererProbeCacheRecord,
 };
 mod blank_double_click;
 pub(crate) use blank_double_click::BlankDoubleClick;

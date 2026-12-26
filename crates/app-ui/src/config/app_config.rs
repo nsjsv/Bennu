@@ -40,7 +40,7 @@ pub(crate) fn default_app_config() -> AppConfig {
     AppConfig::from_user_config(&default_user_config())
 }
 
-/// 界面起来之前的读取方（渲染探针、GL 兜底重启）用：只读，读不了、读不懂的项用
+/// 界面起来之前的读取方（渲染探针）用：只读，读不了、读不懂的项用
 /// 默认值。备份与提示归启动加载（`load_and_repair_app_config`）。
 pub(crate) fn load_app_config() -> AppConfig {
     load_app_config_at(&config_file_path())

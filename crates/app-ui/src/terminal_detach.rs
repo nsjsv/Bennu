@@ -12,7 +12,7 @@ const JOURNAL_STREAM_IDENTIFIER: &str = "bennu";
 /// 终端里启动时离开终端会话：关终端（SIGHUP）不再带走窗口，提示符立刻回来。
 /// fork 只复制调用线程，必须在任何线程起来之前调用。
 pub(crate) fn detach_from_launching_terminal() -> io::Result<()> {
-    // 没有控制终端（桌面启动器、D-Bus 拉起、GL 兜底 exec 之后）就没有会挂断它的终端。
+    // 没有控制终端（桌面启动器、D-Bus 拉起）就没有会挂断它的终端。
     if File::open("/dev/tty").is_err() {
         return Ok(());
     }

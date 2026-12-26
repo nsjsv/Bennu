@@ -2,7 +2,10 @@
 
 use std::os::unix::fs::symlink;
 
-use file_core::list_archive_members;
+use file_core::{
+    extract_archive_members_with_controls_and_progress, list_archive_members,
+    ArchiveMemberExtractionRequest,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::archive::{create, request, seven_zip_available};
@@ -184,4 +187,63 @@ async fn a_pipe_is_refused_instead_of_waited_for() {
         other => panic!("unexpected outcome: {other:?}"),
     }
     assert_eq!(names_in(dir.path()), ["folder"]);
+}
+
+/// 选中几万个直接压缩：名字加起来比一条命令能带的（2 MB）还长。
+#[tokio::test]
+async fn a_selection_longer_than_a_command_line_is_packed_whole() {
+    let dir = tempdir().unwrap();
+    let sources: Vec<_> = (0..10_000)
+        .map(|index| dir.path().join(format!("{index:0>240}")))
+        .collect();
+    for source in &sources {
+        fs::write(source, "").unwrap();
+    }
+    for format in formats() {
+        let archive = dir.path().join(format!("all.{}", format.extension()));
+
+        create(request(sources.clone(), &archive, format, None)).await;
+
+        let packed = member_names(&archive).await;
+        assert_eq!(packed.len(), sources.len(), "{format:?}");
+        assert!(sources
+            .iter()
+            .zip(&packed)
+            .all(|(path, name)| path.ends_with(name)));
+    }
+}
+
+/// 名字按字面用：空格、引号、开头的 `-` 和 `@` 都不是别的意思。
+#[tokio::test]
+async fn odd_names_are_packed_and_taken_out_as_they_are() {
+    let odd = [" spaces ", "\"quoted\"", "-rf", "@list"];
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source");
+    fs::create_dir(&source).unwrap();
+    for name in odd {
+        fs::write(source.join(name), name).unwrap();
+    }
+    for format in formats() {
+        let archive = dir.path().join(format!("odd.{}", format.extension()));
+        let sources = odd.iter().map(|name| source.join(name)).collect();
+        create(request(sources, &archive, format, None)).await;
+
+        let out = dir.path().join(format!("out.{}", format.extension()));
+        let members = names_in(&source)
+            .iter()
+            .map(|name| archive.join(name))
+            .collect();
+        extract_archive_members_with_controls_and_progress(
+            ArchiveMemberExtractionRequest::new(members, out.clone()),
+            FileOperationControls::running(CancellationToken::new()),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(names_in(&out), names_in(&source), "{format:?}");
+        for name in odd {
+            assert_eq!(fs::read_to_string(out.join(name)).unwrap(), name);
+        }
+    }
 }

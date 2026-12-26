@@ -114,7 +114,9 @@ async fn pause_stops_the_child_and_cancel_kills_it_even_while_stopped() {
     let cancel = CancellationToken::new();
     let mut controls = FileOperationControls::new(cancel.clone(), run_state);
 
-    let job = tokio::spawn(async move { run_seven_zip_job(command, &mut controls, |_| {}).await });
+    let job = tokio::spawn(async move {
+        run_seven_zip_job(command, Stdio::null(), &mut controls, |_| {}).await
+    });
     let pid = wait_for_pid(&pid_file).await;
 
     run_state_sender
@@ -151,7 +153,10 @@ async fn progress_and_stderr_reach_the_caller() {
     let mut controls = FileOperationControls::running(CancellationToken::new());
     let mut seen = Vec::new();
 
-    let outcome = run_seven_zip_job(command, &mut controls, |progress| seen.push(progress)).await;
+    let outcome = run_seven_zip_job(command, Stdio::null(), &mut controls, |progress| {
+        seen.push(progress)
+    })
+    .await;
 
     assert_eq!(
         seen.last(),
@@ -181,7 +186,10 @@ async fn progress_written_as_the_process_exits_is_not_lost() {
     let mut controls = FileOperationControls::running(CancellationToken::new());
     let mut seen = Vec::new();
 
-    let outcome = run_seven_zip_job(command, &mut controls, |progress| seen.push(progress)).await;
+    let outcome = run_seven_zip_job(command, Stdio::null(), &mut controls, |progress| {
+        seen.push(progress)
+    })
+    .await;
 
     assert!(outcome.is_ok());
     assert_eq!(

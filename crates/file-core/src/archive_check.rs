@@ -3,6 +3,7 @@
 //! 只读，所以 7z 和解压预览一样跑在只读得到这个包（和它的分卷）的沙盒里。
 
 use std::path::PathBuf;
+use std::process::Stdio;
 
 use crate::archive_extraction::{reject_tar_password, tar::feed_tar};
 use crate::archive_listing::{list_seven_zip_entries, preview_tool_access};
@@ -74,7 +75,7 @@ async fn check_with_seven_zip(
         command.arg(format!("-p{}", password.as_str()));
     }
     command.arg("--").arg(&request.archive).kill_on_drop(true);
-    let outcome = run_seven_zip_job(command, &mut controls, |sample| {
+    let outcome = run_seven_zip_job(command, Stdio::null(), &mut controls, |sample| {
         progress(ArchiveProgress {
             completed_bytes: total_bytes * u64::from(sample.percent) / 100,
             total_bytes,

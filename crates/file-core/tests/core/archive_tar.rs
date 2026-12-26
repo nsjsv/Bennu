@@ -372,3 +372,20 @@ async fn tar_xz_and_tar_zst_round_trip_at_every_level() {
         }
     }
 }
+
+/// 名字里的 `\n`、`\101` 是这几个字符，不是换行和 `A`；真有换行的也照样。
+#[tokio::test]
+async fn backslashes_in_names_are_not_escapes() {
+    let dir = tempdir().unwrap();
+    let names = [r"line\nbreak", r"\101", "line\nbreak"];
+    let sources: Vec<_> = names.iter().map(|name| dir.path().join(name)).collect();
+    for source in &sources {
+        fs::write(source, "x").unwrap();
+    }
+    let archive = dir.path().join("names.tar.gz");
+
+    create(request(sources, &archive, ArchiveFormat::TarGz, None)).await;
+    let placed = extract(into_archive_folder(&archive)).await.placed;
+
+    assert!(names.iter().all(|name| placed.join(name).is_file()));
+}

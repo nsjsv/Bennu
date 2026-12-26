@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use crate::{DirectoryEntry, ScanWarning};
 
@@ -105,11 +106,19 @@ pub(super) struct TrashObjectIdentity {
     pub modified_nanoseconds: i64,
     pub changed_seconds: i64,
     pub changed_nanoseconds: i64,
+    /// 有的文件系统不记。
+    pub created: Option<SystemTime>,
 }
 
 impl TrashObjectIdentity {
     pub fn same_object(&self, other: &Self) -> bool {
         self.device == other.device && self.inode == other.inode && self.kind == other.kind
+    }
+
+    /// 还是放进来的那一个；内容、别的硬链接变没变不管：放进来以后程序可能还在往里写。inode 号删了会重新用，
+    /// 所以也比什么时候建的。
+    pub fn same_payload(&self, other: &Self) -> bool {
+        self.same_object(other) && self.created == other.created
     }
 }
 

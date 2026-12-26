@@ -124,7 +124,7 @@ pub(super) fn verify_entry_identity_with_locations(
             path: entry.trash_path.clone(),
             source,
         })?;
-    if payload != expected.payload {
+    if !payload.same_payload(&expected.payload) {
         return Err(FileError::Trash {
             path: entry.trash_path.clone(),
             message: "Trash payload identity changed since the Trash snapshot".to_owned(),

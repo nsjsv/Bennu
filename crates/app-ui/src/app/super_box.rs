@@ -241,7 +241,7 @@ impl FileBrowser {
             }
             _ => {
                 let toggles =
-                    crate::shortcuts::KeyPress::from_iced(key, modifiers).is_some_and(|press| {
+                    crate::shortcuts::KeyPress::from_key(key, modifiers).is_some_and(|press| {
                         self.keymap()
                             .keys(ShortcutTarget::Builtin(ShortcutAction::OpenSuperBox))
                             .contains(&press)

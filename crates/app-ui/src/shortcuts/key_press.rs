@@ -82,13 +82,13 @@ impl KeyPress {
         }
     }
 
-    pub(crate) fn from_iced(key: &Key, modifiers: keyboard::Modifiers) -> Option<Self> {
+    pub(crate) fn from_key(key: &Key, modifiers: keyboard::Modifiers) -> Option<Self> {
         if modifiers.logo() {
             return None;
         }
         let key = match key.as_ref() {
             Key::Character(value) => ShortcutKey::Character(bindable_character(value)?),
-            Key::Named(named) => ShortcutKey::Named(NamedKey::from_iced(named)?),
+            Key::Named(named) => ShortcutKey::Named(NamedKey::from_key(named)?),
             Key::Unidentified => return None,
         };
         Some(Self {
@@ -99,7 +99,7 @@ impl KeyPress {
         })
     }
 
-    /// 设置窗口里按的键。打字的键按打出的字认（和 [`Self::from_iced`] 一样按布局）。
+    /// 设置窗口里按的键。打字的键按打出的字认（和 [`Self::from_key`] 一样按布局）。
     pub(crate) fn from_tondo(input: &tondo::KeyInput) -> Option<Self> {
         if input.modifiers.logo {
             return None;
@@ -256,7 +256,7 @@ impl NamedKey {
         })
     }
 
-    fn from_iced(named: key::Named) -> Option<Self> {
+    fn from_key(named: key::Named) -> Option<Self> {
         Some(match named {
             key::Named::Enter => Self::Enter,
             key::Named::Escape => Self::Escape,
@@ -388,7 +388,7 @@ mod tests {
     }
 
     fn pressed(key: &str, modifiers: keyboard::Modifiers) -> Option<KeyPress> {
-        KeyPress::from_iced(&Key::Character(key.into()), modifiers)
+        KeyPress::from_key(&Key::Character(key.into()), modifiers)
     }
 
     #[test]

@@ -557,7 +557,7 @@ impl App for PortalShell {
         let Some(portal) = portal else {
             return false;
         };
-        let Some((pressed, modifiers)) = keys::iced_key(key) else {
+        let Some((pressed, modifiers)) = keys::routed_key(key) else {
             return false;
         };
         self.dispatch(Message::KeyPressed {
@@ -587,7 +587,7 @@ impl App for PortalShell {
 
     /// 门户按按着的修饰键合成点选手势、拖放动作。
     fn modifiers(&mut self, _window: WindowId, held: tondo::Modifiers) -> bool {
-        self.dispatch(Message::ModifiersChanged(keys::iced_modifiers(held)));
+        self.dispatch(Message::ModifiersChanged(keys::routed_modifiers(held)));
         true
     }
 

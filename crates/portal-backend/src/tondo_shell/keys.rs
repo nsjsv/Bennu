@@ -4,7 +4,7 @@ use bennu_ui_types::keyboard::{self, key::Named};
 use tondo::{Key, KeyInput, Modifiers};
 
 /// 门户的键盘路由要的键和修饰键。单按的修饰键、认不出的键不交。
-pub(super) fn iced_key(input: &KeyInput) -> Option<(keyboard::Key, keyboard::Modifiers)> {
+pub(super) fn routed_key(input: &KeyInput) -> Option<(keyboard::Key, keyboard::Modifiers)> {
     let named = |named| Some(keyboard::Key::Named(named));
     let key = match input.key {
         Key::Up => named(Named::ArrowUp),
@@ -36,10 +36,10 @@ pub(super) fn iced_key(input: &KeyInput) -> Option<(keyboard::Key, keyboard::Mod
         },
         Key::Function(_) | Key::Modifier => None,
     }?;
-    Some((key, iced_modifiers(input.modifiers)))
+    Some((key, routed_modifiers(input.modifiers)))
 }
 
-pub(super) fn iced_modifiers(held: Modifiers) -> keyboard::Modifiers {
+pub(super) fn routed_modifiers(held: Modifiers) -> keyboard::Modifiers {
     let mut modifiers = keyboard::Modifiers::empty();
     modifiers.set(keyboard::Modifiers::CTRL, held.ctrl);
     modifiers.set(keyboard::Modifiers::SHIFT, held.shift);

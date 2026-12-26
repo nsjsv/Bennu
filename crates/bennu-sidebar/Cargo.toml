@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# 设备/网络连接类型来自 desktop-linux。纯数据 + 解析 crate，禁止引入 iced 运行时依赖，
+# 设备/网络连接类型来自 desktop-linux。纯数据 + 解析 crate，禁止引入界面库，
 # 所以不依赖 bennu-theme（图标词汇在那里，映射由宿主视图负责）。
 bennu-localization = { path = "../bennu-localization" }
 desktop-linux = { path = "../desktop-linux" }

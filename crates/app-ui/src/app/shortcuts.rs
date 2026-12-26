@@ -60,10 +60,10 @@ impl FileBrowser {
         }
 
         // 字母层：不带 Ctrl/Alt 的字符键（含别的布局的字母，它们进不了快捷键表）。
-        if let Some(letter) = TypedLetter::from_iced(&key, modifiers) {
+        if let Some(letter) = TypedLetter::from_key(&key, modifiers) {
             return self.run_file_content_key(FileContentKey::Letter(letter));
         }
-        let Some(press) = KeyPress::from_iced(&key, modifiers) else {
+        let Some(press) = KeyPress::from_key(&key, modifiers) else {
             return Task::none();
         };
         // vim 的 `/` 跳转用 Enter 收尾：光标已经在匹配项上，这一下不再打开它。

@@ -19,7 +19,7 @@ impl FileBrowser {
         key: &keyboard::Key,
         modifiers: keyboard::Modifiers,
     ) -> Task<Message> {
-        let Some(press) = KeyPress::from_iced(key, modifiers) else {
+        let Some(press) = KeyPress::from_key(key, modifiers) else {
             return Task::none();
         };
         let closes = fixed_key(&press) == Some(FixedKey::Escape)

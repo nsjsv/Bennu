@@ -36,7 +36,7 @@ pub(crate) struct TypedLetter {
 }
 
 impl TypedLetter {
-    pub(crate) fn from_iced(
+    pub(crate) fn from_key(
         key: &bennu_ui_types::keyboard::Key,
         modifiers: bennu_ui_types::keyboard::Modifiers,
     ) -> Option<Self> {

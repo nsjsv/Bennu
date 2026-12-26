@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn terminal_tab_keys_only_count_while_the_terminal_has_focus() {
         let config = ShortcutConfig::default();
-        let press = |key: Key, modifiers| KeyPress::from_iced(&key, modifiers).unwrap();
+        let press = |key: Key, modifiers| KeyPress::from_key(&key, modifiers).unwrap();
         let ctrl_shift_t = press(
             Key::Character("t".into()),
             keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT,

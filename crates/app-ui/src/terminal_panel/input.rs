@@ -122,7 +122,7 @@ fn input_for_named(named: key::Named, modifiers: Modifiers, mode: TermMode) -> T
 
     match named {
         N::Enter => TerminalInput::Bytes(b"\r"),
-        // winit 把空格交付为命名键而非 Character(" "),漏掉会直接吞键。
+        // 空格到这里是有名字的键，不是 Character(" ")。
         N::Space => TerminalInput::Bytes(b" "),
         N::Backspace => TerminalInput::Bytes(b"\x7f"),
         N::Tab => {
@@ -360,7 +360,6 @@ mod tests {
 
     #[test]
     fn space_key_types_a_space() {
-        // winit 交付 Named(Space) 而非 Character(" "),这里按实际形态断言。
         let input = input_for_key(
             &Key::Named(key::Named::Space),
             Modifiers::empty(),

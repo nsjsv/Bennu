@@ -100,7 +100,7 @@ pub async fn run_file_operation(
             return run_queued_trash(paths, controls, task_id, output).await;
         }
         QueuedFileOperation::Restore { entries } => {
-            run_queued_restore(entries, controls, task_id, output).await
+            return run_queued_restore(entries, controls, task_id, output).await;
         }
         QueuedFileOperation::DeleteTrashEntries { entries } => {
             run_queued_delete_trash_entries(entries, controls, task_id, output).await
@@ -399,6 +399,51 @@ async fn run_queued_create_symbolic_links(
     Ok(FileOperationOutcome::NoHistory)
 }
 
+/// 能做的都做了：有没做成的就按失败收尾，做成的那部分照样报出去（能撤销、能接着做剩下的）。
+fn settled(outcome: FileOperationOutcome, error: Option<FileError>) -> FileOperationCompletion {
+    match error {
+        None => FileOperationCompletion::Succeeded(outcome),
+        Some(FileError::Cancelled | FileError::ApplicationStopping) => {
+            FileOperationCompletion::Canceled(outcome)
+        }
+        Some(error) => FileOperationCompletion::Failed {
+            error: error.to_string(),
+            partial_outcome: outcome,
+        },
+    }
+}
+
+/// 一项一项做，返回做成的和第一个错误：一项出错不拦其它项，不然每次重来都停在同一项上，后面的永远轮不到。
+/// 取消、程序退出时停下。
+async fn each_item<Item, Done, Step>(
+    items: Vec<Item>,
+    mut controls: FileOperationControls,
+    task_id: u64,
+    output: &FileOperationEventSender,
+    mut step: impl FnMut(Item) -> Step,
+) -> (Vec<Done>, Option<FileError>)
+where
+    Step: Future<Output = Result<Done, FileError>>,
+{
+    let total = items.len();
+    let mut done = Vec::with_capacity(total);
+    let mut first_error = None;
+    let mut progress = ItemCountReporter::new(output, task_id);
+    for (index, item) in items.into_iter().enumerate() {
+        if let Err(interrupted) = controls.wait_until_running().await {
+            return (done, Some(interrupted));
+        }
+        match step(item).await {
+            Ok(item) => done.push(item),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+        progress.finished(index + 1, total).await;
+    }
+    (done, first_error)
+}
+
 /// 一起放回收站的个数：再多也快不了多少，取消、暂停却要等这一批放完。
 const TRASHED_TOGETHER: usize = 64;
 
@@ -412,12 +457,16 @@ async fn run_queued_trash(
     let mut entries = Vec::new();
     let mut progress = ItemCountReporter::new(output, task_id);
     let mut untrashable = Vec::new();
-    let mut stopped = None;
-    for together in paths.chunks(TRASHED_TOGETHER) {
-        let trashed = match controls.wait_until_running().await {
-            Ok(()) => file_core::trash_paths(together, &controls.cancellation_token()).await,
-            Err(error) => vec![Err(error)],
-        };
+    let mut first_error = None;
+    let mut interrupted = None;
+    for (index, together) in paths.chunks(TRASHED_TOGETHER).enumerate() {
+        if interrupted.is_none() {
+            interrupted = controls.wait_until_running().await.err();
+        }
+        if interrupted.is_some() {
+            break;
+        }
+        let trashed = file_core::trash_paths(together, &controls.cancellation_token()).await;
         for (path, trashed) in together.iter().zip(trashed) {
             match trashed {
                 Ok(entry) => entries.push(entry),
@@ -431,102 +480,74 @@ async fn run_queued_trash(
                     );
                     untrashable.push(path.clone());
                 }
+                Err(error @ FileError::Cancelled) => {
+                    interrupted.get_or_insert(error);
+                }
                 Err(error) => {
-                    stopped.get_or_insert(error);
+                    first_error.get_or_insert(error);
                 }
             }
         }
-        // 取消也走这里：队列按"正在取消"把它记成已取消。已放入的照样能撤销。
-        if let Some(error) = stopped {
-            return FileOperationCompletion::Failed {
-                error: error.to_string(),
-                partial_outcome: FileOperationOutcome::Trash {
-                    entries,
-                    untrashable,
-                },
-            };
-        }
-        progress
-            .finished(entries.len() + untrashable.len(), total)
-            .await;
+        let looked_at = index * TRASHED_TOGETHER + together.len();
+        progress.finished(looked_at, total).await;
     }
-
-    FileOperationCompletion::Succeeded(FileOperationOutcome::Trash {
+    let outcome = FileOperationOutcome::Trash {
         entries,
         untrashable,
-    })
+    };
+    settled(outcome, interrupted.or(first_error))
 }
 
 async fn run_queued_restore(
     entries: Vec<TrashRestoreEntry>,
-    mut controls: FileOperationControls,
+    controls: FileOperationControls,
     task_id: u64,
     output: &FileOperationEventSender,
-) -> Result<FileOperationOutcome, String> {
-    let total = entries.len();
-    let mut restored_paths = Vec::with_capacity(total);
-    let mut progress = ItemCountReporter::new(output, task_id);
+) -> FileOperationCompletion {
     let batch = TrashVerificationBatch::new();
-    for (index, entry) in entries.iter().cloned().enumerate() {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(|error| error.to_string())?;
-        let restored_path = batch
-            .restore_entry(entry)
-            .await
-            .map_err(|error| error.to_string())?;
-        restored_paths.push(restored_path);
-        progress.finished(index + 1, total).await;
-    }
-    Ok(FileOperationOutcome::Restore {
+    let restore = |entry: TrashRestoreEntry| {
+        let batch = batch.clone();
+        async move {
+            let restored_path = batch.restore_entry(entry.clone()).await?;
+            Ok((entry, restored_path))
+        }
+    };
+    let (restored, error) = each_item(entries, controls, task_id, output, restore).await;
+    let (entries, restored_paths) = restored.into_iter().unzip();
+    let outcome = FileOperationOutcome::Restore {
         entries,
         restored_paths,
-    })
+    };
+    settled(outcome, error)
 }
 
 async fn run_queued_delete_trash_entries(
     entries: Vec<TrashRestoreEntry>,
-    mut controls: FileOperationControls,
+    controls: FileOperationControls,
     task_id: u64,
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
-    let total = entries.len();
     let batch = TrashVerificationBatch::new();
-    let mut progress = ItemCountReporter::new(output, task_id);
-    for (index, entry) in entries.into_iter().enumerate() {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(|error| error.to_string())?;
-        batch
-            .delete_entry(entry)
-            .await
-            .map_err(|error| error.to_string())?;
-        progress.finished(index + 1, total).await;
+    let delete = |entry| {
+        let batch = batch.clone();
+        async move { batch.delete_entry(entry).await }
+    };
+    match each_item(entries, controls, task_id, output, delete).await {
+        (_, None) => Ok(FileOperationOutcome::NoHistory),
+        (_, Some(error)) => Err(error.to_string()),
     }
-    Ok(FileOperationOutcome::NoHistory)
 }
 
 async fn run_queued_delete_permanently(
     paths: Vec<PathBuf>,
-    mut controls: FileOperationControls,
+    controls: FileOperationControls,
     task_id: u64,
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
-    let total = paths.len();
-    let mut progress = ItemCountReporter::new(output, task_id);
-    for (index, path) in paths.into_iter().enumerate() {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(|error| error.to_string())?;
-        delete_path_permanently(path)
-            .await
-            .map_err(|error| error.to_string())?;
-        progress.finished(index + 1, total).await;
+    match each_item(paths, controls, task_id, output, delete_path_permanently).await {
+        (_, None) => Ok(FileOperationOutcome::NoHistory),
+        (_, Some(error)) => Err(error.to_string()),
     }
-    Ok(FileOperationOutcome::NoHistory)
 }
 
 async fn run_queued_empty_trash(

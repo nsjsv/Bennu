@@ -149,11 +149,10 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
     if let Some(marked) = article.marked() {
         editor = editor.marked(marked);
     }
-    let padding = Edges {
+    let page = scroll(editor.margins(Edges {
         top: PAGE_PADDING.top + article.room_above,
         ..PAGE_PADDING
-    };
-    let page = scroll(container(editor).padding(padding));
+    }));
     let page =
         gestures(page)
             .wheel_needs_ctrl()

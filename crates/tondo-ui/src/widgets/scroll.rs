@@ -27,7 +27,7 @@ pub struct Scroll<S: 'static> {
     top: i32,
 }
 
-/// 内容比看得见的地方长时上下滚。默认占满给它的地方。
+/// 内容比看得见的地方长时上下滚。默认占满给它的地方；内容写了竖着占满的，短的时候撑到和看得见的一样高。
 pub fn scroll<S: 'static>(content: impl Into<Element<S>>) -> Scroll<S> {
     Scroll {
         content: Some(content.into()),
@@ -156,11 +156,18 @@ impl<S: 'static> Widget<S> for Scroll<S> {
             size.height.round()
         });
         let own = constraints.fit(self.frame, natural(top), scale);
-        let offset = self.scroller.arrange(
-            f64::from(measured.height / scale),
-            f64::from((own.height - top).max(0.0) / scale),
-            scale,
-        );
+        let shown = (own.height - top).max(0.0);
+        // 要占满的内容至少和露着的一样高（编辑器下面的空白也归它）。
+        let height = match cx.frame_of(content).height {
+            Length::Fill(_) if measured.height < shown => {
+                let filled = Constraints::tight(measured.width, shown);
+                cx.measure(content, filled).height
+            }
+            Length::Fill(_) | Length::Hug | Length::Shrink | Length::Fixed(_) => measured.height,
+        };
+        let offset =
+            self.scroller
+                .arrange(f64::from(height / scale), f64::from(shown / scale), scale);
         cx.place(content, 0.0, top - offset as f32);
         let (width, height) = (own.width.round() as i32, own.height.round() as i32);
         self.top = top as i32;

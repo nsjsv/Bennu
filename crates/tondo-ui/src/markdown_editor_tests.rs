@@ -3,6 +3,8 @@
 
 #[path = "markdown_editor_drag_tests.rs"]
 mod drag_tests;
+#[path = "markdown_editor_page_tests.rs"]
+mod page_tests;
 #[path = "markdown_editor_random_tests.rs"]
 mod random_tests;
 
@@ -21,8 +23,9 @@ struct Writer {
 impl App for Writer {
     fn view(&self, _window: WindowId) -> Element<Self> {
         container(scroll(
-            column![markdown_editor(&self.draft).on_edit(|app: &mut Writer| app.edits += 1)]
-                .padding(16),
+            markdown_editor(&self.draft)
+                .on_edit(|app: &mut Writer| app.edits += 1)
+                .margins(16),
         ))
         .background(Tone::Card)
         .into()

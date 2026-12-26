@@ -23,7 +23,8 @@ impl<S: 'static> MarkdownEditor<S> {
             return Status::Handled;
         }
         if let (Some(laid), false) = (&self.laid, self.holding()) {
-            let under = |x, y| laid.sheet.picture_waiting_at(x, y);
+            let [top, .., left] = self.margins_in(cx.scale());
+            let under = |x, y| (laid.sheet).picture_waiting_at(x - left as f32, y - top as f32);
             if point(event, cx, &mut self.motion, &self.pictures, under) {
                 return Status::Handled;
             }

@@ -158,7 +158,7 @@ impl<S: 'static> MarkdownEditor<S> {
             self.held = None;
             return;
         };
-        let bounds = cx.bounds();
+        let page = self.page(cx.bounds(), cx.scale());
         let kept = {
             let state = self.draft.state();
             let places = places(&self.segments, self.shown, &state, laid);
@@ -175,8 +175,8 @@ impl<S: 'static> MarkdownEditor<S> {
                     let kept = piece.keep(|byte| (low..high).contains(&byte))?;
                     let ((x, y), _) = piece.glyphs()?;
                     let offset = (
-                        bounds.x as f32 + x - from.0 as f32,
-                        bounds.y as f32 + piece.top() + y - from.1 as f32,
+                        page.x as f32 + x - from.0 as f32,
+                        page.y as f32 + piece.top() + y - from.1 as f32,
                     );
                     (!kept.is_empty()).then_some((kept, offset))
                 })

@@ -22,7 +22,7 @@ use super::segments::{find, segments, Found, Places, Segment};
 use super::sheet::{Form, Spot};
 use super::ReadingPlace;
 use crate::theme::Palette;
-use crate::units::{fill, Constraints, Extent, Frame, Length};
+use crate::units::{fill, Constraints, Edges, Extent, Frame};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Status, Widget,
 };
@@ -54,6 +54,8 @@ pub struct MarkdownEditor<S: 'static> {
     /// 排好的照着图第几次交回来的样子（[`Pictures::revision`]）。
     pub(super) pictures_seen: u64,
     pub(super) keeps_focus: bool,
+    /// 字离四边多远（逻辑像素）。
+    margins: Edges,
     pub(super) segments: Vec<Segment>,
     /// 分段时文章改到第几次、光标在哪一行的行首：都没变不用重新分段。
     segmented: Option<(u64, usize)>,
@@ -102,6 +104,7 @@ pub(super) fn editor<S: 'static>(draft: &Draft) -> MarkdownEditor<S> {
         pictures: Pictures::default(),
         pictures_seen: 0,
         keeps_focus: false,
+        margins: Edges::ZERO,
         segments: Vec::new(),
         segmented: None,
         shown: None,
@@ -155,6 +158,12 @@ impl<S: 'static> MarkdownEditor<S> {
     /// 垫上底色的几处。
     pub fn marked(mut self, marked: Marked) -> Self {
         self.marked = Some(marked);
+        self
+    }
+
+    /// 字离四边多远。留出来的空白也归它：点在那里和点在离得最近的字上一样。
+    pub fn margins(mut self, margins: impl Into<Edges>) -> Self {
+        self.margins = margins.into();
         self
     }
 
@@ -299,12 +308,38 @@ impl<S: 'static> MarkdownEditor<S> {
         }
     }
 
-    /// 指针在 `(x, y)`（窗口坐标）时离它最近的原文位置。
+    /// 占着 `bounds` 时字排在哪一块里。
+    pub(super) fn page(&self, bounds: Rect, scale: f32) -> Rect {
+        let [top, right, bottom, left] = self.margins_in(scale);
+        Rect::from_edges(
+            bounds.x + left,
+            bounds.y + top,
+            bounds.right() - right,
+            bounds.bottom() - bottom,
+        )
+    }
+
+    /// 上、右、下、左各留多少物理像素。
+    pub(super) fn margins_in(&self, scale: f32) -> [i32; 4] {
+        let Edges {
+            top,
+            right,
+            bottom,
+            left,
+        } = self.margins;
+        [top, right, bottom, left].map(|edge| (edge * scale).round() as i32)
+    }
+
+    /// 指针在 `(x, y)`（窗口坐标）时离它最近的原文位置；最后一行下面的空白都是末尾。
     pub(super) fn hit(&self, bounds: Rect, x: f64, y: f64) -> Option<usize> {
         let laid = self.laid.as_ref()?;
         let state = self.draft.state();
-        let y = laid.sheet.in_sight(y as f32 - bounds.y as f32);
-        let spot = laid.sheet.hit(x as f32 - bounds.x as f32, y);
+        let page = self.page(bounds, laid.form.scale());
+        let y = laid.sheet.in_sight(y as f32 - page.y as f32);
+        if y >= laid.sheet.height() {
+            return Some(state.edit.text().len());
+        }
+        let spot = laid.sheet.hit(x as f32 - page.x as f32, y);
         Some(places(&self.segments, self.shown, &state, laid).source(spot))
     }
 
@@ -376,8 +411,12 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         let incoming: MarkdownEditor<S> = newer(newer_widget);
         if self.draft.same(&incoming.draft) {
             self.on_edit = incoming.on_edit;
-            let mut change = Change::layout_if(&self.zoom, &incoming.zoom);
+            let mut change = Change::layout_if(
+                &(self.zoom, self.margins),
+                &(incoming.zoom, incoming.margins),
+            );
             self.zoom = incoming.zoom;
+            self.margins = incoming.margins;
             if self.rewrites != incoming.rewrites || !self.pictures.same(&incoming.pictures) {
                 self.rewrites = incoming.rewrites;
                 self.pictures = incoming.pictures;
@@ -418,14 +457,16 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     fn frame(&self) -> Frame {
         Frame {
             width: fill(),
-            height: Length::Hug,
+            height: fill(),
         }
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         self.menu.sync_labels(cx);
         let width = constraints.max.width;
-        let form = Form::of(cx, width).zoomed(self.zoom);
+        // 折行的宽不取整：和预览里同样留边的那份折得一样。
+        let page = width - self.margins.horizontal() * cx.scale();
+        let form = Form::of(cx, page).zoomed(self.zoom);
         if self.laid.as_ref().is_none_or(|laid| laid.form != form) {
             // 换了排法：露出来的重排（[`Widget::unfold`]），正看着的停在原处；光标、选中、高直接到新地方，不从旧排法里
             // 飞过来。
@@ -450,15 +491,18 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         }
         cx.unfold_in_sight();
         cx.set_float(self.menu.panel(Editing::Editable, self.has_selection()));
-        let height = self.motion.height();
+        let [top, _, bottom, _] = self.margins_in(cx.scale());
+        let height = self.motion.height().ceil() + (top + bottom) as f32;
         constraints.fit(
             Widget::<S>::frame(self),
-            Extent::new(width, height.ceil()),
+            Extent::new(width, height),
             cx.scale(),
         )
     }
 
     fn unfold(&mut self, sight: Range<f32>, text: &mut TextSystem) -> Option<f32> {
+        let [top, ..] = self.margins_in(self.laid.as_ref()?.form.scale());
+        let sight = sight.start - top as f32..sight.end - top as f32;
         let moved =
             self.unfold_with(|laid, script, goal| laid.unfold(sight, goal, text, script))?;
         self.note_place();
@@ -479,7 +523,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         };
         let state = self.draft.state();
         let places = places(&self.segments, self.shown, &state, laid);
-        let bounds = cx.bounds;
+        let page = self.page(cx.bounds, laid.form.scale());
         let selection = state.edit.selection().filter(|_| self.has_focus);
         let rows = |shown: Range<usize>| {
             let Some(range) = &selection else {
@@ -490,11 +534,11 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             laid.sheet
                 .selection_rows(from, to, shown, &self.motion, edges)
         };
-        let (origin, palette) = ((bounds.x, bounds.y), cx.theme.palette);
+        let (origin, palette) = ((page.x, page.y), cx.theme.palette);
         laid.sheet.paint(
             painter,
             cx,
-            Rect::new(origin.0, origin.1, bounds.width, bounds.height),
+            page,
             |letters| self.tinted(&places, &palette, letters),
             rows,
             &self.motion,
@@ -511,7 +555,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             let thickness = cx.px(1.5).round().max(1.0) as i32;
             let block = start.block..start.block + 1;
             for line in laid.sheet.rows(start, end, block, &self.motion) {
-                let line = line.translate(bounds.x, bounds.y);
+                let line = line.translate(page.x, page.y);
                 let baseline = line.bottom() - cx.px(4.0).round() as i32;
                 painter.fill_rect(
                     Rect::new(line.x, baseline, line.width, thickness),
@@ -530,7 +574,7 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
         if (selection.is_none() || dropping) && alpha > 0.0 {
             // 滑着的光标落在小数像素上，边上抗锯齿；两头圆的。
             let [left, top, right, bottom] = self.motion.caret_edges();
-            let (x, y) = (bounds.x as f32, bounds.y as f32);
+            let (x, y) = (page.x as f32, page.y as f32);
             let accent = cx.theme.palette.accent;
             painter.fill_rounded_edges(
                 [x + left, y + top, x + right, y + bottom],
@@ -549,7 +593,15 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
-        self.motion.step(seconds)
+        let animation = self.motion.step(seconds);
+        let Some(laid) = &self.laid else {
+            return animation;
+        };
+        let [top, .., left] = self.margins_in(laid.form.scale());
+        Animation {
+            repaint: (animation.repaint).map(|caret| caret.translate(left, top)),
+            ..animation
+        }
     }
 
     fn pointer_shape(&self) -> PointerShape {
@@ -558,8 +610,9 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
 
     /// 输入法的候选框贴着光标最后停的地方，不跟着它滑。
     fn text_cursor(&self, bounds: Rect) -> Option<Rect> {
+        let page = self.page(bounds, self.laid.as_ref()?.form.scale());
         self.caret_rect()
-            .map(|caret| caret.translate(bounds.x, bounds.y))
+            .map(|caret| caret.translate(page.x, page.y))
     }
 
     fn accessibility(&self, _cx: &AccessCx<'_, S>) -> Option<Node> {
@@ -587,8 +640,8 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
                 }
             }
         });
-        let bounds = cx.bounds();
-        laid.sheet.parts((bounds.x, bounds.y), blocks)
+        let page = self.page(cx.bounds(), laid.form.scale());
+        laid.sheet.parts((page.x, page.y), blocks)
     }
 }
 

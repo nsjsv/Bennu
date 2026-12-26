@@ -310,6 +310,18 @@ fn editing_happens_in_the_same_window_and_saving_touches_only_what_changed() {
     assert_eq!(desk.titles(), [""; 0], "都存了，关就关");
 }
 
+/// 字下面一直到窗口底都是空的：点在那里接着最后写。
+#[test]
+fn a_click_near_the_bottom_of_the_window_goes_on_writing_at_the_end() {
+    let mut desk = Desk::editing("# 测试".as_bytes());
+    let (x, y) = (f64::from(SIZE.width) / 2.0, f64::from(SIZE.height) - 4.0);
+    let button = PointerButton::Primary;
+    desk.send(InputEvent::PointerPressed { x, y, button });
+    desk.send(InputEvent::PointerReleased { x, y, button });
+    desk.type_words("好");
+    assert_eq!(desk.article().draft.text(), "# 测试好");
+}
+
 /// 看到一半点「编辑」：窗口里的字一个像素都不挪，放大着看的也一样；停靠栏里的那份以后滚到哪不管它。
 #[test]
 fn the_words_stay_where_they_are_when_the_page_becomes_an_editor() {

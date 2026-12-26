@@ -138,15 +138,13 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             ));
         }),
         ("新建压缩包", |shell| {
-            let browser = &mut shell.browser;
             let message = ArchiveCreationMessage::OpenSelected;
-            drop(browser.update(Message::ArchiveCreation(message)));
-            assert!(browser.archive_creation.is_some());
+            run(shell, Message::ArchiveCreation(message));
+            assert!(shell.browser.archive_creation.is_some());
         }),
         ("校验和", |shell| {
-            let browser = &mut shell.browser;
-            drop(browser.update(Message::Checksum(ChecksumMessage::OpenSelected)));
-            assert!(browser.checksum.is_some());
+            run(shell, Message::Checksum(ChecksumMessage::OpenSelected));
+            assert!(shell.browser.checksum.is_some());
         }),
         ("打开方式", |shell| {
             let browser = &mut shell.browser;

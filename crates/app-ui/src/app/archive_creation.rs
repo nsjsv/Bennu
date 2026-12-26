@@ -2,17 +2,18 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::task::{Task, UiTask};
 use file_core::{
     validate_entry_name, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveFormat,
-    ArchivePassword, ExternalTool, FileKind, InvalidEntryName,
+    ArchivePassword, DirectoryEntry, ExternalTool, FileKind, InvalidEntryName,
 };
 
 use super::archive_password::ArchivePasswordDraft;
 use super::FileBrowser;
 use crate::commands::check_archive_target_command;
-use crate::model::Message;
+use crate::model::{outermost_paths, Message};
 use crate::ui_request::ClipboardTarget;
 use file_operations::QueuedFileOperation;
 
@@ -67,7 +68,7 @@ impl fmt::Display for ArchiveVolumeChoice {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ArchiveCreationState {
-    sources: Vec<PathBuf>,
+    sources: Arc<[PathBuf]>,
     target_directory: PathBuf,
     file_name: String,
     /// 打开时看一眼装了什么：zip、7z 要 7-Zip，tar.gz 系统自带。
@@ -84,7 +85,7 @@ pub(crate) struct ArchiveCreationState {
 
 impl ArchiveCreationState {
     fn new(
-        sources: Vec<PathBuf>,
+        sources: Arc<[PathBuf]>,
         target_directory: PathBuf,
         single_source_kind: Option<FileKind>,
         available_formats: Vec<ArchiveFormat>,
@@ -167,7 +168,7 @@ impl ArchiveCreationState {
         let name = self.file_name.trim();
         validate_entry_name(OsStr::new(name)).map_err(archive_name_error)?;
         Ok(ArchiveCreationRequest {
-            sources: self.sources.clone(),
+            sources: Arc::clone(&self.sources),
             target: self
                 .target_directory
                 .join(format!("{}.{}", name, self.format.extension())),
@@ -282,6 +283,7 @@ impl fmt::Debug for ArchiveCreationState {
 #[derive(Debug, Clone)]
 pub(crate) enum ArchiveCreationMessage {
     OpenSelected,
+    Opened(ArchiveCreationState),
     NameChanged(String),
     FormatSelected(ArchiveFormat),
     CompressionLevelSelected(ArchiveCompressionLevel),
@@ -302,7 +304,11 @@ impl FileBrowser {
         message: ArchiveCreationMessage,
     ) -> Task<Message> {
         match message {
-            ArchiveCreationMessage::OpenSelected => self.open_archive_creation(),
+            ArchiveCreationMessage::OpenSelected => self.prepare_archive_creation(),
+            ArchiveCreationMessage::Opened(state) => {
+                self.open_archive_creation(state);
+                Task::none()
+            }
             ArchiveCreationMessage::NameChanged(name) => {
                 if let Some(state) = &mut self.archive_creation {
                     state.update_name(name);
@@ -354,33 +360,44 @@ impl FileBrowser {
         }
     }
 
-    fn open_archive_creation(&mut self) -> Task<Message> {
-        let Some(current_directory) = self.tab().current_directory() else {
+    /// 选中的可能有几万个，在后台挑出最外层的。
+    fn prepare_archive_creation(&self) -> Task<Message> {
+        let targets = self.operation_targets();
+        let Some(current_directory) = self.tab().current_directory().map(Path::to_path_buf) else {
             return Task::none();
         };
-
-        let sources = self.outermost_selected_paths();
-        if sources.is_empty() {
+        if targets.is_empty() {
             return Task::none();
         }
+        Task::perform(
+            async move {
+                let sources = outermost_paths(targets.paths());
+                let single_source_kind = match sources.as_slice() {
+                    [source] => targets
+                        .entries()
+                        .find(|entry| entry.path() == source)
+                        .map(DirectoryEntry::followed_kind),
+                    _ => None,
+                };
+                let target_directory = archive_target_directory(&sources, &current_directory);
+                ArchiveCreationState::new(
+                    sources.into(),
+                    target_directory,
+                    single_source_kind,
+                    available_archive_formats(),
+                )
+            },
+            |state| Message::ArchiveCreation(ArchiveCreationMessage::Opened(state)),
+        )
+    }
 
-        let target_directory = archive_target_directory(&sources, current_directory);
-        let single_source_kind = match sources.as_slice() {
-            [source] => self.followed_entry_kind(source),
-            _ => None,
-        };
+    fn open_archive_creation(&mut self, state: ArchiveCreationState) {
         self.open_with = None;
         self.archive_extraction = None;
         self.shortcut_capture = None;
         self.operation_queue.close_panel();
         self.cancel_address_editing();
-        self.archive_creation = Some(ArchiveCreationState::new(
-            sources,
-            target_directory,
-            single_source_kind,
-            available_archive_formats(),
-        ));
-        Task::none()
+        self.archive_creation = Some(state);
     }
 
     fn submit_archive_creation(&mut self) -> Task<Message> {
@@ -467,8 +484,7 @@ pub(crate) fn archive_compression_level_label(
     }
 }
 
-/// 排在前面的是默认格式：装了 7-Zip 默认 zip，没装是 tar.gz。只在 PATH 里找几个
-/// 文件，界面线程上做没问题。
+/// 排在前面的是默认格式：装了 7-Zip 默认 zip，没装是 tar.gz。
 fn available_archive_formats() -> Vec<ArchiveFormat> {
     ARCHIVE_FORMATS
         .into_iter()
@@ -538,7 +554,7 @@ mod tests {
 
     fn state_named(name: &str) -> ArchiveCreationState {
         let mut state = ArchiveCreationState::new(
-            vec![PathBuf::from("/docs/report.pdf")],
+            [PathBuf::from("/docs/report.pdf")].into(),
             PathBuf::from("/docs"),
             Some(FileKind::File),
             ARCHIVE_FORMATS.to_vec(),
@@ -574,7 +590,7 @@ mod tests {
     #[test]
     fn without_seven_zip_only_tar_gz_can_be_chosen() {
         let mut state = ArchiveCreationState::new(
-            vec![PathBuf::from("/docs/report.pdf")],
+            [PathBuf::from("/docs/report.pdf")].into(),
             PathBuf::from("/docs"),
             Some(FileKind::File),
             vec![ArchiveFormat::TarGz],

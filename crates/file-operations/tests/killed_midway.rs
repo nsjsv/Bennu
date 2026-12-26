@@ -205,7 +205,7 @@ fn plan(seed: u64, from: &Path, to: &Path) -> Plan {
         })
         .collect()
     };
-    let paths = || names.iter().map(|name| src.join(name)).collect();
+    let paths = || names.iter().map(|name| src.join(name));
     let operation = match kind {
         Kind::Copy => QueuedFileOperation::Copy {
             transfers: transfers(),
@@ -231,7 +231,7 @@ fn plan(seed: u64, from: &Path, to: &Path) -> Plan {
             ][Dice(seed.wrapping_mul(7919) | 1).roll(3) as usize];
             QueuedFileOperation::CreateArchive {
                 request: ArchiveCreationRequest {
-                    sources: paths(),
+                    sources: paths().collect(),
                     target: packed(&dst, format),
                     format,
                     compression_level: ArchiveCompressionLevel::Fast,
@@ -240,7 +240,9 @@ fn plan(seed: u64, from: &Path, to: &Path) -> Plan {
                 },
             }
         }
-        Kind::Trash => QueuedFileOperation::Trash { paths: paths() },
+        Kind::Trash => QueuedFileOperation::Trash {
+            paths: paths().collect(),
+        },
     };
     Plan {
         kind,

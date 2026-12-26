@@ -57,7 +57,7 @@ async fn queued_archive_creation_reports_source_bytes_and_entries() {
 
     let outcome = run_queued_create_archive(
         ArchiveCreationRequest {
-            sources: vec![small, large],
+            sources: [small, large].into(),
             target: directory.path().join("bundle.tar.gz"),
             format: file_core::ArchiveFormat::TarGz,
             compression_level: file_core::ArchiveCompressionLevel::Store,
@@ -111,7 +111,7 @@ async fn queued_archive_extraction_reports_bytes() {
             .join(format!("payload.{}", format.extension()));
         file_core::create_archive_with_progress(
             ArchiveCreationRequest {
-                sources: vec![source.clone()],
+                sources: [source.clone()].into(),
                 target: archive.clone(),
                 format,
                 compression_level: file_core::ArchiveCompressionLevel::Store,

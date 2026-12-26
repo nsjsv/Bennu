@@ -518,7 +518,10 @@ impl FileBrowser {
                 self.tag_writes.write(targets, vec![edit])
             }
             TagMessage::SelectionEditorRequested => {
-                self.open_tag_editor(self.selected_paths_for_operation().into())
+                let targets = self.operation_targets();
+                Task::perform(async move { targets.paths().into() }, |targets| {
+                    Message::Tags(TagMessage::EditorRequested(targets))
+                })
             }
             TagMessage::EditorRequested(targets) => self.open_tag_editor(targets),
             TagMessage::EditorTagsRead { targets, tags } => {

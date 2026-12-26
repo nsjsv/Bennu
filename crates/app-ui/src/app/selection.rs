@@ -191,11 +191,7 @@ impl FileBrowser {
             .to_path_buf()
     }
 
-    pub(super) fn active_file_selection(&self) -> Vec<PathBuf> {
-        self.selected_paths_for_operation()
-    }
-
-    /// `active_file_selection()` 非空，但不收集、不排序：工具栏每画一次都要问，
+    /// 有没有能动手的，但不收集：工具栏每画一次都要问，
     /// 成本不能随选中数增长（找到第一个还显示着的选中项就停）。
     pub(super) fn has_active_file_selection(&self) -> bool {
         let tab = self.tab();

@@ -12,10 +12,17 @@ use tondo_ui::{List, MAIN_WINDOW};
 
 use super::test_window::{Window, EVERY_VIEW};
 use super::MainShell;
+use crate::app::archive_creation::ArchiveCreationMessage;
+use crate::app::checksum::ChecksumMessage;
+use crate::app::convert::ConvertMessage;
+use crate::app::tags::TagMessage;
+use crate::app::{FileBrowser, SuperBoxMessage};
 use crate::model::{
     BatchRenameMessage, BatchRenameRuleKind, BrowserViewMode, DirectoryEntrySnapshot,
     ListingSource, Message,
 };
+use crate::shortcuts::ShortcutAction;
+use crate::tondo_windows::SideWindow;
 
 const REPEATS: usize = 7;
 const FOLDER: &str = "/files";
@@ -122,6 +129,14 @@ struct Operation {
     /// 计时前做好的（不算在里面）。
     prepare: fn(&mut Window, usize),
     step: fn(&mut Window, usize),
+    /// 后台备好、对话框开出来了。
+    landed: fn(&FileBrowser) -> bool,
+}
+
+impl Operation {
+    fn until(self, landed: fn(&FileBrowser) -> bool) -> Self {
+        Self { landed, ..self }
+    }
 }
 
 fn nothing(_: &mut Window, _: usize) {}
@@ -145,6 +160,22 @@ fn close(window: &mut Window, _: usize) {
     }
 }
 
+fn dismiss(window: &mut Window, _: usize) {
+    window.run(Message::DismissFloating);
+}
+
+fn say(window: &mut Window, message: Message) {
+    window.begin(|shell| shell.dispatch(message));
+}
+
+fn shortcut(window: &mut Window, action: ShortcutAction) {
+    window.begin(move |shell| {
+        let _runtime = shell.executor.enter();
+        let task = shell.browser.invoke_shortcut(action);
+        shell.spawn(task);
+    });
+}
+
 /// 批量改名开着，有一条在开头加字的规则。
 fn open_batch_rename(window: &mut Window) {
     window.run(Message::BatchRename(BatchRenameMessage::OpenSelected));
@@ -158,7 +189,7 @@ fn type_rename_text(window: &Window, round: usize) -> BatchRenameMessage {
 }
 
 fn rename_message(window: &mut Window, message: BatchRenameMessage) {
-    window.begin(|shell| shell.dispatch(Message::BatchRename(message)));
+    say(window, Message::BatchRename(message));
 }
 
 fn operations(chosen: Chosen) -> Vec<Operation> {
@@ -166,6 +197,7 @@ fn operations(chosen: Chosen) -> Vec<Operation> {
         name,
         prepare,
         step,
+        landed: |_| true,
     };
     let mut operations = vec![
         operation("悬停", nothing, |window, round| {
@@ -259,6 +291,47 @@ fn operations(chosen: Chosen) -> Vec<Operation> {
                 },
                 |window, _| rename_message(window, BatchRenameMessage::Apply),
             ),
+            operation("压缩", dismiss, |window, _| {
+                say(
+                    window,
+                    Message::ArchiveCreation(ArchiveCreationMessage::OpenSelected),
+                );
+            })
+            .until(|browser| browser.archive_creation.is_some()),
+            operation("转换", dismiss, |window, _| {
+                say(window, Message::Convert(ConvertMessage::OpenSelected));
+            }),
+            operation("校验", dismiss, |window, _| {
+                say(window, Message::Checksum(ChecksumMessage::OpenSelected));
+            })
+            .until(|browser| browser.checksum.is_some()),
+            operation("编辑标签", dismiss, |window, _| {
+                say(window, Message::Tags(TagMessage::SelectionEditorRequested));
+            })
+            .until(|browser| browser.tag_editor.is_some()),
+            operation(
+                "属性",
+                |window, _| window.run(Message::SideWindowClosed(SideWindow::Properties)),
+                |window, _| shortcut(window, ShortcutAction::FileProperties),
+            )
+            .until(|browser| browser.properties.is_some()),
+            operation(
+                "命令框打字",
+                |window, round| {
+                    if round == 0 {
+                        shortcut(window, ShortcutAction::OpenSuperBox);
+                    }
+                },
+                |window, round| {
+                    say(
+                        window,
+                        Message::SuperBox(SuperBoxMessage::InputChanged(format!("> a{round}"))),
+                    )
+                },
+            ),
+            operation("复制路径", dismiss, |window, _| {
+                say(window, Message::CopyPathSelected);
+            }),
             operation("删除", nothing, |window, _| {
                 window.input(key(Key::Delete))
             }),
@@ -270,7 +343,7 @@ fn operations(chosen: Chosen) -> Vec<Operation> {
     operations
 }
 
-/// 收了这一下、画出下一帧各要多久，都取中间那一次。
+/// 收了这一下、画出下一帧各要多久，都取中间那一次；要在后台备一趟的，回来那一下也算，取慢的。
 fn timed(window: &mut Window, operation: &Operation) -> (Duration, Duration) {
     let mut handled = Vec::new();
     let mut drawn = Vec::new();
@@ -278,10 +351,20 @@ fn timed(window: &mut Window, operation: &Operation) -> (Duration, Duration) {
         (operation.prepare)(window, round);
         let started = Instant::now();
         (operation.step)(window, round);
-        let at = started.elapsed();
+        let mut at = started.elapsed();
         window.frame();
+        let mut painted = started.elapsed() - at;
+        while !(operation.landed)(window.browser()) {
+            window.work_for(Duration::from_millis(1));
+            let started = Instant::now();
+            window.woken();
+            let taken_in = started.elapsed();
+            window.frame();
+            painted = painted.max(started.elapsed() - taken_in);
+            at = at.max(taken_in);
+        }
         handled.push(at);
-        drawn.push(started.elapsed() - at);
+        drawn.push(painted);
         window.settle();
     }
     handled.sort();

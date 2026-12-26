@@ -1,36 +1,54 @@
-use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use bennu_preview::info_overlay::InfoRow;
 use file_core::{FileKind, VolumeUsage};
 use tokio_util::sync::CancellationToken;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// 看谁的属性：至少一个。每条读取进度、每画一次都带着它，几万个也不抄。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FilePropertiesTargetSet {
-    paths: Vec<PathBuf>,
+    /// 按字节排好，没有重复的。
+    paths: Arc<[PathBuf]>,
+    /// 它们在哪几个文件夹里。
+    folders: Arc<[PathBuf]>,
 }
 
 impl FilePropertiesTargetSet {
-    pub(crate) fn new(paths: Vec<PathBuf>) -> Result<Self, &'static str> {
-        let mut seen = HashSet::new();
-        let paths = paths
-            .into_iter()
-            .filter(|path| seen.insert(path.clone()))
-            .collect::<Vec<_>>();
+    pub(crate) fn new(mut paths: Vec<PathBuf>) -> Result<Self, &'static str> {
         if paths.is_empty() {
             return Err("file properties require at least one target");
         }
-        Ok(Self { paths })
+        paths.sort_unstable_by(|one, two| one.as_os_str().cmp(two.as_os_str()));
+        paths.dedup();
+        let mut folders: Vec<&Path> = paths.iter().filter_map(|path| path.parent()).collect();
+        folders.dedup();
+        folders.sort_unstable();
+        folders.dedup();
+        Ok(Self {
+            folders: folders.into_iter().map(Path::to_path_buf).collect(),
+            paths: paths.into(),
+        })
     }
 
     pub(crate) fn single(path: PathBuf) -> Self {
-        Self { paths: vec![path] }
+        Self::new(vec![path]).expect("有一个")
     }
 
-    pub(crate) fn paths(&self) -> &[PathBuf] {
+    pub(crate) fn paths(&self) -> &Arc<[PathBuf]> {
         &self.paths
+    }
+
+    pub(crate) fn folders(&self) -> &[PathBuf] {
+        &self.folders
+    }
+
+    pub(crate) fn contains(&self, path: &Path) -> bool {
+        self.paths
+            .binary_search_by(|target| target.as_os_str().cmp(path.as_os_str()))
+            .is_ok()
     }
 
     pub(crate) fn single_path(&self) -> Option<&Path> {
@@ -72,6 +90,8 @@ pub(crate) enum FilePropertiesMessage {
         Result<FilePropertiesPermissions, String>,
     ),
     Requested(PathBuf),
+    /// 选中的那些。
+    TargetsChosen(FilePropertiesTargetSet),
     /// 「样式」里改了一项：改在所有选中的文件夹上。
     FolderStyleEdited(file_core::FolderStyleEdit),
     /// 「选封面图…」：打开文件选择对话框。
@@ -133,18 +153,8 @@ impl FilePropertiesState {
     /// 要看着的目录：目标所在的文件夹（改名、删除、大小时间权限的变化都在那里报），单个文件夹
     /// 再加它自己（里面的东西变了，大小要重新量）。
     pub(crate) fn watched_directories(&self) -> Vec<PathBuf> {
-        let mut directories = self
-            .targets
-            .paths()
-            .iter()
-            .filter_map(|path| path.parent())
-            .map(Path::to_path_buf)
-            .collect::<Vec<_>>();
-        if let Some(directory) = self.single_directory() {
-            directories.push(directory.to_path_buf());
-        }
-        directories.sort();
-        directories.dedup();
+        let mut directories = self.targets.folders().to_vec();
+        directories.extend(self.single_directory().map(Path::to_path_buf));
         directories
     }
 

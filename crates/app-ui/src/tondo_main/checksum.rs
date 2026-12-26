@@ -1,11 +1,13 @@
 //! 校验和：选了几个文件时上面一列切换哪个，四种算法的值（算着时写百分比，能复制），下面核对：贴一个期望值，或者
 //! 读一个校验和文件。
 
+use std::sync::Arc;
+
 use bennu_theme::icons::IconSymbol;
 use file_core::{ChecksumAlgorithm, ALL_CHECKSUM_ALGORITHMS};
 use tondo_ui::{
-    button, container, fill, gathering, icon, icon_button, item, row, rule, scroll, text,
-    text_input, Align, Corner, Edges, Element, Tone,
+    button, container, fill, gathering, icon, icon_button, list, row, rule, text, text_input,
+    Align, Corner, Edges, Element, Selection, Tone,
 };
 
 use super::dialogs::{field, framed_scrolling};
@@ -27,7 +29,7 @@ const ALGORITHM_WIDTH: f32 = 64.0;
 pub(super) fn checksum(shell: &MainShell, state: &ChecksumState) -> Element<MainShell> {
     let mut body = Vec::new();
     if state.files().len() > 1 {
-        body.push(files(shell, state));
+        body.push(files(state));
     }
     body.push(field(tr!("Checksums"), computation(shell, state)));
     body.push(field(tr!("Verify"), verify(shell, state)));
@@ -45,38 +47,35 @@ fn send(message: ChecksumMessage) -> Message {
     Message::Checksum(message)
 }
 
-/// 选了几个文件时切换算哪个：正算的那个打勾。
-fn files(shell: &MainShell, state: &ChecksumState) -> Element<MainShell> {
-    let rows = state
-        .files()
-        .iter()
-        .enumerate()
-        .map(|(index, path)| {
-            let symbol = match index == state.active_index() {
-                true => IconSymbol::Check,
-                false => IconSymbol::File,
-            };
-            item(
-                row![
-                    icon(shell.pictures.symbol(symbol)).size(12.0),
-                    text(path_name(path)).elide_middle().width(fill()),
-                ]
-                .gap(6.0)
-                .align(Align::Center)
-                .padding(Edges::symmetric(4.0, 6.0)),
-            )
-            .on_press(move |shell: &mut MainShell| {
-                shell.dispatch(send(ChecksumMessage::FileSelected(index)));
-            })
-            .into()
-        })
-        .collect();
+/// 选了几个文件时切换算哪个：正算的那个选着。
+fn files(state: &ChecksumState) -> Element<MainShell> {
     // 高度跟着文件数，超过上限才滚。
     let height = (state.files().len() as f32 * FILE_ROW_HEIGHT).min(FILE_LIST_MAX_HEIGHT);
-    scroll(tondo_ui::column(rows).gap(2.0).width(fill()))
-        .width(fill())
-        .height(height)
-        .into()
+    let files = Arc::clone(state.files());
+    list(
+        files.len(),
+        FILE_ROW_HEIGHT,
+        move |shell: &MainShell, index| {
+            let file = files.get(index).expect("数得到的都有");
+            row![
+                icon(shell.pictures.symbol(IconSymbol::File)).size(12.0),
+                text(path_name(file.path())).elide_middle().width(fill()),
+            ]
+            .gap(6.0)
+            .align(Align::Center)
+            .padding(Edges::symmetric(4.0, 6.0))
+            .into()
+        },
+    )
+    .selection(Selection::only(state.active_index()))
+    .on_select(|shell: &mut MainShell, selection: Selection| {
+        if let Some(index) = selection.cursor() {
+            shell.dispatch(send(ChecksumMessage::FileSelected(index)));
+        }
+    })
+    .width(fill())
+    .height(height)
+    .into()
 }
 
 /// 四行值一直都在，取消、出错了下面加一行能重算的。行不跟着状态增删：换文件时框的高度不来回跳。

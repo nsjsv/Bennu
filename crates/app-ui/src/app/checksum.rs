@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::task::Task;
 use bennu_ui_types::stream;
@@ -17,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::selection::write_clipboard_text;
 use super::FileBrowser;
-use crate::model::{BrowserLocation, Message};
+use crate::model::{BrowserLocation, Message, OperationTargets};
 
 /// 校验代际号的全局计数器:跨面板实例单调递增,保证迟到消息永不串扰。
 static NEXT_CHECKSUM_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -55,7 +56,8 @@ impl ChecksumFileVerification {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChecksumState {
-    files: Vec<PathBuf>,
+    /// 至少一个。
+    files: Arc<OperationTargets>,
     active_index: usize,
     generation: u64,
     cancel_token: CancellationToken,
@@ -66,9 +68,9 @@ pub(crate) struct ChecksumState {
 }
 
 impl ChecksumState {
-    fn new(files: Vec<PathBuf>) -> Self {
+    fn new(files: OperationTargets) -> Self {
         Self {
-            files,
+            files: Arc::new(files),
             active_index: 0,
             generation: 0,
             cancel_token: CancellationToken::new(),
@@ -82,7 +84,7 @@ impl ChecksumState {
         }
     }
 
-    pub(crate) fn files(&self) -> &[PathBuf] {
+    pub(crate) fn files(&self) -> &Arc<OperationTargets> {
         &self.files
     }
 
@@ -91,7 +93,8 @@ impl ChecksumState {
     }
 
     pub(crate) fn active_file(&self) -> &std::path::Path {
-        &self.files[self.active_index]
+        let active = self.files.get(self.active_index);
+        active.expect("换到的都在这几个文件里").path()
     }
 
     pub(crate) fn computation(&self) -> &ChecksumComputation {
@@ -121,7 +124,7 @@ impl ChecksumState {
             total_bytes: 0,
         };
         checksum_compute_command(
-            self.files[self.active_index].clone(),
+            self.active_file().to_path_buf(),
             self.generation,
             cancel_token,
         )
@@ -201,6 +204,8 @@ pub(crate) enum ChecksumFileVerdict {
 #[derive(Debug, Clone)]
 pub(crate) enum ChecksumMessage {
     OpenSelected,
+    /// 选中的里面是文件的那些。
+    FilesFound(OperationTargets),
     FileSelected(usize),
     Progress {
         generation: u64,
@@ -232,7 +237,8 @@ pub(crate) enum ChecksumFileLoad {
 impl FileBrowser {
     pub(super) fn handle_checksum_message(&mut self, message: ChecksumMessage) -> Task<Message> {
         match message {
-            ChecksumMessage::OpenSelected => self.open_checksum(),
+            ChecksumMessage::OpenSelected => self.find_checksum_files(),
+            ChecksumMessage::FilesFound(files) => self.open_checksum(files),
             ChecksumMessage::FileSelected(index) => self.select_checksum_file(index),
             ChecksumMessage::Progress {
                 generation,
@@ -266,15 +272,19 @@ impl FileBrowser {
         }
     }
 
-    fn open_checksum(&mut self) -> Task<Message> {
+    /// 选中的可能有几万个，逐个看是不是文件要好几帧：在后台挑。
+    fn find_checksum_files(&self) -> Task<Message> {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
-        let files: Vec<PathBuf> = self
-            .selected_paths_for_operation()
-            .into_iter()
-            .filter(|path| self.followed_entry_kind(path) == Some(FileKind::File))
-            .collect();
+        let targets = self.operation_targets();
+        Task::perform(
+            async move { targets.only(|entry| entry.followed_kind() == FileKind::File) },
+            |files| Message::Checksum(ChecksumMessage::FilesFound(files)),
+        )
+    }
+
+    fn open_checksum(&mut self, files: OperationTargets) -> Task<Message> {
         if files.is_empty() {
             return Task::none();
         }

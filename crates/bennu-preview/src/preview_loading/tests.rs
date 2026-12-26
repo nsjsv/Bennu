@@ -118,7 +118,7 @@ async fn archive_preview_keeps_every_member() {
     let archive_path = temp_dir.path().join("many.zip");
     create_archive_with_progress(
         ArchiveCreationRequest {
-            sources: vec![source],
+            sources: [source].into(),
             target: archive_path.clone(),
             format: ArchiveFormat::Zip,
             compression_level: ArchiveCompressionLevel::Balanced,
@@ -457,7 +457,7 @@ async fn write_test_archive(path: &Path, format: ArchiveFormat) {
 
     create_archive_with_progress(
         ArchiveCreationRequest {
-            sources: vec![source_dir.join("src"), source_dir.join("README.md")],
+            sources: [source_dir.join("src"), source_dir.join("README.md")].into(),
             target: path.to_path_buf(),
             format,
             compression_level: ArchiveCompressionLevel::Balanced,

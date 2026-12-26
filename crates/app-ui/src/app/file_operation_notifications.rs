@@ -254,7 +254,7 @@ mod tests {
             },
             QueuedFileOperation::CreateArchive {
                 request: file_core::ArchiveCreationRequest {
-                    sources: vec![PathBuf::from("/tmp/report.txt")],
+                    sources: [PathBuf::from("/tmp/report.txt")].into(),
                     target: PathBuf::from("/tmp/report.zip"),
                     format: ArchiveFormat::Zip,
                     compression_level: ArchiveCompressionLevel::Balanced,

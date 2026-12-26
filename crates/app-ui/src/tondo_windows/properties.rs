@@ -9,6 +9,7 @@ mod view;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
@@ -95,7 +96,7 @@ enum Row {
     /// 有哪些标签；`editor` 是点「编辑…」时在主窗口里编辑谁的标签，存不了标签的盘上没有。
     Tags {
         note: String,
-        editor: Option<Vec<PathBuf>>,
+        editor: Option<Arc<[PathBuf]>>,
     },
     /// 所有者、用户组、其他人里的一行：读、写、执行三个开关，点一下立即保存。
     Permission {
@@ -360,7 +361,7 @@ fn tags_row(properties: &FilePropertiesState, single: &FilePropertiesSnapshot) -
         editor: single
             .tags
             .is_ok()
-            .then(|| properties.targets.paths().to_vec()),
+            .then(|| Arc::clone(properties.targets.paths())),
     }
 }
 

@@ -53,7 +53,9 @@ impl FileBrowser {
         };
         match &source {
             PipeSource::Selection => {
-                let items = self.selected_paths_for_operation();
+                let targets = self.operation_targets();
+                let items = targets.entries().take(MOST_PICKED + 1);
+                let items = items.map(|entry| entry.path().to_path_buf()).collect();
                 Task::done(picked(source, Ok(items)))
             }
             PipeSource::Glob(pattern) => {

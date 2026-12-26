@@ -21,7 +21,7 @@ pub(super) fn request(
     password: Option<&str>,
 ) -> ArchiveCreationRequest {
     ArchiveCreationRequest {
-        sources,
+        sources: sources.into(),
         target: target.to_path_buf(),
         format,
         compression_level: ArchiveCompressionLevel::Fast,

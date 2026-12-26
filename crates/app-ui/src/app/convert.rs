@@ -89,8 +89,9 @@ impl FileBrowser {
         if self.tab().location == BrowserLocation::Trash {
             return Task::none();
         }
+        let targets = self.operation_targets();
         Task::perform(
-            classify_convert_sources(self.selected_paths_for_operation()),
+            async move { classify_convert_sources(targets.paths()).await },
             |sources| Message::Convert(ConvertMessage::SourcesClassified(sources)),
         )
     }

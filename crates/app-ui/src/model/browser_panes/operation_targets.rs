@@ -57,6 +57,31 @@ impl OperationTargets {
         })
     }
 
+    /// 按显示的先后第 `index` 个。
+    pub(crate) fn get(&self, mut index: usize) -> Option<&DirectoryEntry> {
+        for (listing, run) in &self.runs {
+            if index < run.len() {
+                return Some(&self.listings[*listing as usize][run.start as usize + index]);
+            }
+            index -= run.len();
+        }
+        None
+    }
+
+    /// 只留 `keep` 说要的。逐个看，几万个的在后台做。
+    pub(crate) fn only(&self, keep: impl Fn(&DirectoryEntry) -> bool) -> Self {
+        let mut kept = Self::default();
+        for (listing, run) in &self.runs {
+            let listing = &self.listings[*listing as usize];
+            for index in run.start as usize..run.end as usize {
+                if keep(&listing[index]) {
+                    kept.push(listing, index..index + 1);
+                }
+            }
+        }
+        kept
+    }
+
     /// `path` 是不是其中一个。
     pub(crate) fn contains(&self, path: &Path) -> bool {
         self.listings.iter().zip(0..).any(|(listing, index)| {
@@ -203,6 +228,26 @@ mod tests {
 
             assert_eq!(inside.paths(), ["/a/1", "/a/2"].map(PathBuf::from));
         }
+    }
+
+    #[test]
+    fn the_kept_ones_are_counted_in_the_order_shown() {
+        let entries = [FileKind::Directory, FileKind::File, FileKind::File];
+        let entries = entries.iter().zip(1..).map(|(kind, name)| {
+            let path = PathBuf::from(format!("/a/{name}"));
+            DirectoryEntry::new(path, *kind, EntryMetadata::default(), false)
+        });
+        let listing = DirectoryEntrySnapshot::from(entries.collect::<Vec<_>>());
+        let mut targets = OperationTargets::all_of(&listing);
+        targets.push(&listing, 0..2);
+
+        let files = targets.only(|entry| entry.kind() == FileKind::File);
+
+        let listed: Vec<_> = (0..files.len())
+            .map(|index| files.get(index).expect("数得到的都有").path().to_owned())
+            .collect();
+        assert_eq!(listed, ["/a/2", "/a/3", "/a/2"].map(PathBuf::from));
+        assert!(files.get(files.len()).is_none());
     }
 
     #[test]

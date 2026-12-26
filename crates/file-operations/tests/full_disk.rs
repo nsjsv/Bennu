@@ -272,7 +272,7 @@ async fn an_archive_that_does_not_fit_is_not_left_behind() {
             .path()
             .join(format!("big.{}", format.extension()));
         let request = ArchiveCreationRequest {
-            sources: vec![source.clone()],
+            sources: [source.clone()].into(),
             target,
             format,
             compression_level: ArchiveCompressionLevel::Fast,
@@ -304,7 +304,7 @@ async fn an_extraction_that_does_not_fit_says_so() {
             .path()
             .join(format!("album.{}", format.extension()));
         let request = ArchiveCreationRequest {
-            sources: vec![disks.roomy.path().join("album")],
+            sources: [disks.roomy.path().join("album")].into(),
             target: archive.clone(),
             format,
             compression_level: ArchiveCompressionLevel::Fast,

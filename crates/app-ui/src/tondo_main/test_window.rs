@@ -212,11 +212,16 @@ impl Window {
         let started = Instant::now();
         while !done(self.browser()) {
             assert!(started.elapsed() < Duration::from_secs(20), "一直没做完");
-            let executor = &self.runtime.app().executor;
-            executor.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+            self.work_for(Duration::from_millis(1));
             self.woken();
             draw(self);
         }
+    }
+
+    /// 派出去的活接着跑这么久，交回来的还没收。
+    pub(in crate::tondo_main) fn work_for(&self, time: Duration) {
+        let executor = &self.runtime.app().executor;
+        executor.block_on(async { tokio::time::sleep(time).await });
     }
 
     /// 刚展开的 `folder` 读完了：里面只有 `inside` 一个文件。

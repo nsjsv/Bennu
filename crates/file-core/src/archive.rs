@@ -7,6 +7,7 @@ use std::io;
 use std::num::NonZeroU64;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
@@ -102,7 +103,7 @@ impl fmt::Debug for ArchivePassword {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchiveCreationRequest {
-    pub sources: Vec<PathBuf>,
+    pub sources: Arc<[PathBuf]>,
     pub target: PathBuf,
     pub format: ArchiveFormat,
     pub compression_level: ArchiveCompressionLevel,
@@ -367,7 +368,7 @@ async fn scan_sources(
         ensure_target_is_outside(&target, &sources)?;
         let mut relative_sources = Vec::with_capacity(sources.len());
         let mut entries = Vec::new();
-        for source in &sources {
+        for source in sources.iter() {
             let relative_path = archive_relative_path(source, &base_directory)?;
             relative_sources.push(relative_path.clone());
             collect_archive_entry(source, relative_path, &cancel, &mut entries)?;

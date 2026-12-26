@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::task::Task;
@@ -67,6 +68,9 @@ impl FileBrowser {
                 self.accept_file_properties_enclosed_permissions(request, outcome)
             }
             FilePropertiesMessage::Requested(path) => self.open_file_properties(path),
+            FilePropertiesMessage::TargetsChosen(targets) => {
+                self.open_file_properties_targets(targets)
+            }
             FilePropertiesMessage::FolderStyleEdited(edit) => {
                 self.edit_properties_folder_style(edit)
             }
@@ -114,28 +118,29 @@ impl FileBrowser {
         let Some(properties) = self.properties.as_mut() else {
             return Task::none();
         };
-        let mut targets = properties.targets.paths().to_vec();
+        let targets = &properties.targets;
+        // 看着的可能有几万个，一批变化也可能有几千条：先记下谁走了、谁换成了什么名字，最后一起改。
+        let mut left: HashSet<&Path> = HashSet::new();
+        let mut renamed: HashSet<&Path> = HashSet::new();
         let mut item_changed = false;
         for entry_change in &change.changes {
             match entry_change {
                 ResolvedEntryChange::Removed { path } => {
-                    let count = targets.len();
-                    targets.retain(|target| target != path);
-                    item_changed |= targets.len() != count;
+                    item_changed |= leave(targets, &mut left, &mut renamed, path);
                 }
                 ResolvedEntryChange::Renamed { from, to } => {
-                    for target in targets.iter_mut().filter(|target| *target == from) {
-                        *target = to.path().to_path_buf();
+                    if leave(targets, &mut left, &mut renamed, from) {
+                        renamed.insert(to.path());
                         item_changed = true;
                     }
                 }
                 ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
-                    item_changed |= targets.iter().any(|target| target == entry.path());
+                    let path = entry.path();
+                    item_changed |=
+                        renamed.contains(path) || (targets.contains(path) && !left.contains(path));
                 }
                 ResolvedEntryChange::RescanRequired => {
-                    item_changed |= targets
-                        .iter()
-                        .any(|target| target.parent() == Some(change.directory.as_path()));
+                    item_changed |= targets.folders().contains(&change.directory);
                 }
             }
         }
@@ -146,11 +151,15 @@ impl FileBrowser {
         } else {
             return Task::none();
         };
-        match FilePropertiesTargetSet::new(targets) {
-            Ok(targets) => properties.targets = targets,
-            Err(_) => {
-                self.close_properties_window();
-                return Task::none();
+        if !left.is_empty() {
+            let stayed = targets.paths().iter().map(PathBuf::as_path);
+            let stayed = stayed.filter(|path| !left.contains(path)).chain(renamed);
+            match FilePropertiesTargetSet::new(stayed.map(Path::to_path_buf).collect()) {
+                Ok(targets) => properties.targets = targets,
+                Err(_) => {
+                    self.close_properties_window();
+                    return Task::none();
+                }
             }
         }
         let timer_running = properties.unsettled_changes.is_some();
@@ -185,11 +194,14 @@ impl FileBrowser {
         if !self.file_browser_content_shortcuts_enabled() {
             return Task::none();
         }
-        let paths = self.active_file_selection();
-        let Ok(targets) = FilePropertiesTargetSet::new(paths) else {
+        let targets = self.operation_targets();
+        if targets.is_empty() {
             return Task::none();
-        };
-        self.open_file_properties_targets(targets)
+        }
+        Task::perform(
+            async move { FilePropertiesTargetSet::new(targets.paths()).expect("刚看过不是空的") },
+            |targets| Message::FileProperties(FilePropertiesMessage::TargetsChosen(targets)),
+        )
     }
 
     pub(super) fn open_file_properties(&mut self, path: PathBuf) -> Task<Message> {
@@ -521,6 +533,16 @@ fn changes_settle_timer() -> Task<Message> {
         async { tokio::time::sleep(FILE_PROPERTIES_CHANGES_SETTLE).await },
         |()| Message::FileProperties(FilePropertiesMessage::ChangesSettled),
     )
+}
+
+/// 叫 `path` 的要是还在看着的里面（原来的名字，或者这一批里刚换上的），记下它走了。
+fn leave<'a>(
+    targets: &FilePropertiesTargetSet,
+    left: &mut HashSet<&'a Path>,
+    renamed: &mut HashSet<&'a Path>,
+    path: &'a Path,
+) -> bool {
+    renamed.remove(path) || (targets.contains(path) && left.insert(path))
 }
 
 fn file_properties_request_matches(

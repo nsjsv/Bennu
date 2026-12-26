@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 fn creation(sources: Vec<PathBuf>, target: &Path, format: ArchiveFormat) -> ArchiveCreationRequest {
     ArchiveCreationRequest {
-        sources,
+        sources: sources.into(),
         target: target.to_path_buf(),
         format,
         compression_level: ArchiveCompressionLevel::Fast,

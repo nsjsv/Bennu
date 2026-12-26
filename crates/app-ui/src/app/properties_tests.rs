@@ -1,6 +1,7 @@
 use file_core::FileKind;
 
 use super::*;
+use crate::app::task_driving_tests::take_in;
 use crate::model::{
     FilePropertiesFileDetails, FilePropertiesLookup, FilePropertiesOwner,
     FilePropertiesPermissionWriteOutcome, FilePropertiesPresentation, FilePropertiesSnapshot,
@@ -36,7 +37,13 @@ fn application_multi_selection_opens_the_shared_target_set_loader() {
             second.clone(),
         ]));
 
-    let _command = browser.open_selected_file_properties();
+    let open = browser.open_selected_file_properties();
+    take_in(&mut browser, open, |message| {
+        matches!(
+            message,
+            Message::FileProperties(FilePropertiesMessage::TargetsChosen(_))
+        )
+    });
 
     let properties = browser.properties.as_ref().expect("properties opened");
     assert_eq!(properties.targets.paths().len(), 2);
@@ -621,6 +628,40 @@ fn removed_targets_leave_and_the_window_closes_when_none_is_left() {
         vec![removed(&second)],
     );
     assert!(browser.properties.is_none());
+}
+
+/// 一批变化照先后算：换了名字的跟着走，名字空出来以后别人又用上的不是它。
+#[test]
+fn targets_follow_a_batch_of_renames_in_the_order_they_happened() {
+    let folder = tempfile::tempdir().unwrap();
+    let [first, second, passing, last] =
+        ["first", "second", "passing", "last"].map(|name| folder.path().join(name));
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    let targets = FilePropertiesTargetSet::new(vec![first.clone(), second.clone()]).unwrap();
+    drop(browser.open_file_properties_targets(targets));
+    let renamed = |from: &PathBuf, to: &PathBuf| {
+        std::fs::write(to, "x").unwrap();
+        file_core::ResolvedEntryChange::Renamed {
+            from: from.clone(),
+            to: discovered(to),
+        }
+    };
+
+    disk_changed(
+        &mut browser,
+        folder.path(),
+        vec![
+            renamed(&first, &passing),
+            renamed(&passing, &last),
+            file_core::ResolvedEntryChange::Removed { path: first },
+            file_core::ResolvedEntryChange::Removed { path: second },
+        ],
+    );
+
+    assert_eq!(
+        browser.properties.as_ref().unwrap().targets,
+        FilePropertiesTargetSet::single(last)
+    );
 }
 
 /// 刷新全部重读、丢掉攒着的变化；权限还在写时刷新和攒着的重读都等它写完。

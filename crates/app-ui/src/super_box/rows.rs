@@ -91,7 +91,7 @@ impl SuperBox {
             BoxMode::Rename => {
                 match rename::plan_renames(
                     text,
-                    context.selected,
+                    &context.selected.paths(),
                     context.current_dir,
                     context.taken,
                 ) {
@@ -170,7 +170,10 @@ fn send_rows(name: &str, context: &BoxContext<'_>) -> Vec<BoxRow> {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use file_core::{DirectoryEntry, EntryMetadata, FileKind};
+
     use super::*;
+    use crate::model::OperationTargets;
     use crate::super_box::SendTarget;
 
     #[test]
@@ -186,13 +189,18 @@ mod tests {
                 fingerprint: "b".to_owned(),
             },
         ];
-        let selected = [PathBuf::from("/w/a.txt")];
+        let chosen = DirectoryEntry::new(
+            PathBuf::from("/w/a.txt"),
+            FileKind::File,
+            EntryMetadata::default(),
+            false,
+        );
         let with = BoxContext {
             current_dir: Some(Path::new("/w")),
             home: Path::new("/home/me"),
             cannot_create: None,
             taken: &taken,
-            selected: &selected,
+            selected: OperationTargets::all_of(&vec![chosen].into()),
             devices: &devices,
         };
         assert_eq!(
@@ -206,7 +214,7 @@ mod tests {
         assert_eq!(send_rows("", &with).len(), 2);
         assert!(matches!(send_rows("平板", &with)[..], [BoxRow::Problem(_)]));
         let nothing_selected = BoxContext {
-            selected: &[],
+            selected: OperationTargets::default(),
             ..with
         };
         assert!(matches!(

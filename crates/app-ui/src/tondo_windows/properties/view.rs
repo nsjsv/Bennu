@@ -147,9 +147,7 @@ fn row_view(each: &Row) -> Item {
             let mut edit = button(tr!("Edit..."));
             if let Some(paths) = editor.clone() {
                 edit = edit.on_press(move |app: &mut WindowsApp| {
-                    app.send(Message::Tags(TagMessage::EditorRequested(
-                        paths.clone().into(),
-                    )));
+                    app.send(Message::Tags(TagMessage::EditorRequested(paths.clone())));
                 });
             }
             setting(tr!("Tags"), Some(Note::Hint(note.clone())), edit)

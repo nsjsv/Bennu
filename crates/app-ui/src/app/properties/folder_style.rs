@@ -1,6 +1,8 @@
 //! 属性窗口里的「样式」：改选中文件夹的颜色、小图标、封面。写在文件夹自己的扩展属性里
 //! （`file_core::folder_style`）；主窗口里的条目靠文件夹监视器换上新样子，和标签一样。
 
+use std::sync::Arc;
+
 use bennu_localization::tr;
 use file_core::{FolderStyleChangeReport, FolderStyleEdit};
 
@@ -19,12 +21,13 @@ impl FileBrowser {
         };
         properties.folder_style_failure = None;
         let request = current_file_properties_request(properties);
-        let targets = request.targets.paths().to_vec();
+        let targets = Arc::clone(request.targets.paths());
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
                     // 选中的可能有文件：样式只写在文件夹上。
-                    let folders: Vec<_> = targets.into_iter().filter(|path| path.is_dir()).collect();
+                    let folders = targets.iter().filter(|path| path.is_dir());
+                    let folders: Vec<_> = folders.cloned().collect();
                     file_core::change_folder_styles(&folders, &edit)
                 })
                 .await

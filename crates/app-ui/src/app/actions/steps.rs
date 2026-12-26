@@ -264,7 +264,7 @@ fn prepare_compress(
         .ok_or_else(|| tr!("No free name for the archive in %1", directory.display()))?;
     Ok(plan(vec![QueuedFileOperation::CreateArchive {
         request: file_core::ArchiveCreationRequest {
-            sources: input,
+            sources: input.into(),
             target,
             format,
             compression_level: ArchiveCompressionLevel::Balanced,

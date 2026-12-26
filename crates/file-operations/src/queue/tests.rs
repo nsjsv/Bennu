@@ -297,7 +297,7 @@ fn archive_tasks_offer_pause_but_format_conversion_does_not() {
     };
     let create = QueuedFileOperation::CreateArchive {
         request: file_core::ArchiveCreationRequest {
-            sources: vec![PathBuf::from("/tmp/a")],
+            sources: [PathBuf::from("/tmp/a")].into(),
             target: PathBuf::from("/tmp/a.zip"),
             format: file_core::ArchiveFormat::Zip,
             compression_level: file_core::ArchiveCompressionLevel::Store,

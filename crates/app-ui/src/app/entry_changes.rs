@@ -36,10 +36,14 @@ impl FileBrowser {
         for path in changes.iter().flat_map(changed_paths) {
             self.thumbnail_cache.forget_source(path);
         }
+        self.gallery_neighbours
+            .forget(|read| (changes.iter().flat_map(changed_paths)).any(|changed| changed == read));
         if changes
             .iter()
             .any(|change| matches!(change, ResolvedEntryChange::RescanRequired))
         {
+            self.gallery_neighbours
+                .forget(|read| read.parent() == Some(directory));
             // 一下子变了太多、整目录重读：里面的哪个都可能变了。
             self.info_panel
                 .note_changed_on_disk(|shown| shown.parent() == Some(directory));

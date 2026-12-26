@@ -283,6 +283,9 @@ impl FileBrowser {
             return Task::batch([window_command, self.preview_administrator_file(path)]);
         }
         if classification == PreviewPathKind::Image {
+            if let Some(opened) = self.open_gallery_neighbour(&path) {
+                return opened;
+            }
             self.show_thumbnail_while_loading(&path);
         }
         let limit = classification.size_limit(self.user_config.preview_size_limits);

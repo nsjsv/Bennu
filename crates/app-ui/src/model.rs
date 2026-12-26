@@ -258,6 +258,11 @@ pub(crate) enum Message {
     /// 预览子系统的全部消息（命令层、订阅、状态机、面板共用的 PreviewMessage）：
     /// 宿主只有这一个入口，不再有同义的散装变体。
     Preview(PreviewMessage),
+    /// 画廊里提前读的一张有结果了：第几次读的。
+    GalleryNeighbourRead(
+        u64,
+        Result<bennu_preview::original_image_preview::OriginalImagePreview, String>,
+    ),
     TerminalPanel(crate::terminal_panel::TerminalPanelMessage),
     SidebarLocationsLoaded(Vec<SidebarLocation>),
     SidebarDevicesLoaded(StorageDeviceSnapshot),

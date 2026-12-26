@@ -55,6 +55,31 @@ impl super::PreviewEngine {
         self.original_image_preview_generation
     }
 
+    /// 正显示着的原图，按屏幕大小解的那张。放大要过原尺寸的不算：那张太大，不值得留。
+    pub fn screen_sized_photo(&self) -> Option<(PathBuf, OriginalImagePreview)> {
+        let Some(PreviewState::Ready(PreviewContent::Image(ImagePreviewContent::OriginalRaster {
+            path,
+            raster_handle,
+            placeholder_handle,
+            width,
+            height,
+            pixel_width,
+            has_alpha,
+        }))) = &self.preview
+        else {
+            return None;
+        };
+        let photo = OriginalImagePreview::Raster {
+            raster_handle: raster_handle.clone(),
+            placeholder_handle: placeholder_handle.clone(),
+            width: *width,
+            height: *height,
+            pixel_width: *pixel_width,
+            has_alpha: *has_alpha,
+        };
+        (!self.full_image_requested).then(|| (path.clone(), photo))
+    }
+
     pub fn accept_original_image_preview(
         &mut self,
         path: PathBuf,

@@ -39,6 +39,7 @@ mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
 pub(crate) mod gallery;
+mod gallery_neighbours;
 pub(crate) mod git_status;
 mod global_error;
 pub(crate) mod info_panel;
@@ -298,6 +299,7 @@ pub(crate) struct FileBrowser {
     /// 本窗口在用的右侧停靠区（`user_config.right_dock` 是存盘的那份）。
     pub(crate) right_dock: crate::right_dock::RightDock,
     gallery_pictures: gallery::GalleryPictures,
+    gallery_neighbours: gallery_neighbours::GalleryNeighbours,
     /// 外壳排版时量到的主窗口里的预览多大、在哪儿量的（准的）；那里还没量到时照窗口宽和停靠区估。
     measured_main_window_preview: Option<(
         main_window_preview::PreviewSpot,
@@ -680,6 +682,7 @@ impl FileBrowser {
             sidebar_width_when_shown: user_config.sidebar_width,
             right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
             gallery_pictures: gallery::GalleryPictures::default(),
+            gallery_neighbours: gallery_neighbours::GalleryNeighbours::default(),
             measured_main_window_preview: None,
             info_panel: info_panel::InfoPanelState::default(),
             menu_target: None,

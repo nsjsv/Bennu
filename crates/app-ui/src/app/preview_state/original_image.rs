@@ -361,6 +361,20 @@ impl FileBrowser {
         }
     }
 
+    /// 解 `entry` 的原图时顺带存预览档位的缩略图：多大一档看原图多大。
+    pub(in crate::app) fn preview_thumbnail_store(
+        &self,
+        entry: DirectoryEntry,
+    ) -> impl FnOnce((u32, u32)) -> Option<PreviewThumbnailStore> + Send + 'static {
+        let cache_dir = self.thumbnail_cache.cache_dir().to_path_buf();
+        move |(width, height)| {
+            let size = image_preview_size_from_dimensions(width, height);
+            let edge = preview_thumbnail_edge_for_size(size);
+            let request = ThumbnailRequest::for_entry(&entry, edge)?;
+            Some(PreviewThumbnailStore { cache_dir, request })
+        }
+    }
+
     fn preview_thumbnail_edge(&self) -> u32 {
         preview_thumbnail_edge_for_size(self.preview_engine.preview_size)
     }

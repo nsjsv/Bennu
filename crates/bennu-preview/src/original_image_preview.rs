@@ -147,6 +147,37 @@ pub(crate) async fn load_original_image_preview(
     .map_err(|error| format!("could not finish the original image preview: {error}"))
 }
 
+/// 还没翻到的照片先解好：不动的像素图、文件不大过 `limit`（0 是不限）的才解。`thumbnail` 按原图多大说顺带存哪一档。
+pub async fn read_ahead(
+    path: PathBuf,
+    limit: u64,
+    bound: DecodeBound,
+    placeholder_handle: Option<Picture>,
+    cancellation: CancellationToken,
+    thumbnail: impl FnOnce((u32, u32)) -> Option<PreviewThumbnailStore>,
+) -> Result<OriginalImagePreview, String> {
+    let looked_at = async {
+        let metadata = tokio::fs::metadata(&path).await;
+        let len = metadata.map_err(|error| error.to_string())?.len();
+        if limit != 0 && len > limit {
+            return Err(format!("{len} bytes is over the limit"));
+        }
+        match probe_image(path.clone()).await {
+            Ok(probe) if probe.animated => Err("animated".to_owned()),
+            Ok(probe) => Ok((probe.width, probe.height)),
+            Err(ImageProbeError::FfmpegMissing) => Err("ffmpeg is missing".to_owned()),
+            Err(ImageProbeError::Failed(error)) => Err(error),
+        }
+    };
+    let size = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(original_image_preview_cancelled(&path)),
+        size = looked_at => size?,
+    };
+    let thumbnail = thumbnail(size);
+    load_original_image_preview(path, bound, cancellation, placeholder_handle, thumbnail).await
+}
+
 /// 顺带存预览档位缩略图、做占位小图，交给界面的句柄直接引用解码进程交回的像素。
 fn finish_original_preview(
     path: &Path,
@@ -324,6 +355,40 @@ mod tests {
             .unwrap()
             .expect("the preview size is cached");
         assert_eq!((stored.width, stored.height), (1024, 768));
+    }
+
+    /// 没翻到的不去解太大的、会动的：前一种用户说了不自动读，后一种翻到时按动图播。
+    #[tokio::test]
+    async fn too_large_and_moving_pictures_are_not_read_ahead() {
+        let directory = tempdir().unwrap();
+        let still = directory.path().join("still.png");
+        ::image::RgbaImage::from_pixel(3, 2, ::image::Rgba([1, 2, 3, 255]))
+            .save_with_format(&still, ::image::ImageFormat::Png)
+            .unwrap();
+        let len = std::fs::metadata(&still).unwrap().len();
+        let moving = directory.path().join("moving.gif");
+        // 一个像素、两帧的动图。
+        let frame = [
+            b"\x21\xf9\x04\x00\x0a\x00\x00\x00".as_slice(),
+            b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00",
+        ]
+        .concat();
+        let head = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff";
+        std::fs::write(&moving, [head, &frame[..], &frame[..], b"\x3b"].concat()).unwrap();
+        let read = |path: &Path, limit| {
+            read_ahead(
+                path.to_path_buf(),
+                limit,
+                DecodeBound::FULL,
+                None,
+                CancellationToken::new(),
+                |_| None,
+            )
+        };
+        assert!(read(&still, 0).await.is_ok());
+        assert!(read(&still, len).await.is_ok());
+        assert!(read(&still, len - 1).await.is_err());
+        assert_eq!(read(&moving, 0).await.unwrap_err(), "animated");
     }
 
     #[tokio::test]

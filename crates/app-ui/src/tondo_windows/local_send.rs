@@ -121,24 +121,6 @@ impl LocalSendSnapshot {
         Some(Self { body })
     }
 
-    pub(super) fn symbols(&self) -> Vec<IconSymbol> {
-        let mut symbols = vec![
-            IconSymbol::History,
-            IconSymbol::QrCode,
-            IconSymbol::ArrowLeft,
-            IconSymbol::Trash,
-            IconSymbol::Close,
-            IconSymbol::Send,
-            IconSymbol::Monitor,
-            IconSymbol::ArrowUp,
-            IconSymbol::ArrowDown,
-        ];
-        if let Body::Devices(page) = &self.body {
-            symbols.extend(page.devices.symbols());
-        }
-        symbols
-    }
-
     /// 要画的二维码链接。
     pub(super) fn qr_url(&self) -> Option<&str> {
         let Body::Devices(page) = &self.body else {

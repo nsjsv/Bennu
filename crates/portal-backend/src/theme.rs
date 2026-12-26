@@ -485,6 +485,10 @@ mod tests {
             FileIconStyle::Monochrome
         );
         assert_eq!(
+            icons_for(r#"{"file_icon_style":"system"}"#),
+            FileIconStyle::System
+        );
+        assert_eq!(
             icons_for(r#"{"file_icon_style":"colored"}"#),
             FileIconStyle::Colored
         );

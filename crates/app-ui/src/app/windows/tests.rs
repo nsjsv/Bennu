@@ -350,6 +350,7 @@ fn logs_load_when_their_subpage_opens_not_when_about_opens() {
 
 #[test]
 fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
+    let _runtime = crate::tondo_windows::test_window::executor().enter();
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
     browser.selected_settings_category = SettingsCategory::About;
@@ -364,6 +365,7 @@ fn header_back_button_returns_from_settings_subpage_and_keeps_the_window() {
 
 #[test]
 fn escape_returns_from_settings_subpage_before_closing_settings_window() {
+    let _runtime = crate::tondo_windows::test_window::executor().enter();
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     browser.settings_window = Some(SettingsWindow::open(1.0, None, &[]));
     browser.selected_settings_category = SettingsCategory::About;

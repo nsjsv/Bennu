@@ -3,13 +3,13 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use bennu_tondo::system_icons::decode_icon;
 use desktop_linux::{
-    application_icon_file, icon_theme_name, launcher_destination, ApplicationIcon, Launcher,
+    application_icon_file, icon_theme, launcher_destination, ApplicationIcon, Launcher,
     LauncherFileError,
 };
 use file_core::whole_file::replace_whole_file;
 
-use super::open_with::icon_image;
 use crate::app::launcher_editing::{LauncherEditing, LauncherMessage};
 use crate::model::Message;
 use crate::task::Task;
@@ -53,13 +53,13 @@ pub(crate) fn launcher_icon_command(icon: String) -> Task<Message> {
     let named = named_icon(&icon);
     Task::perform(
         async move {
-            let theme = icon_theme_name().await;
+            let theme = icon_theme().await;
             let file = tokio::task::spawn_blocking(move || {
-                application_icon_file(&named, theme.as_deref(), ICON_PIXELS)
+                application_icon_file(&named, &theme, ICON_PIXELS)
             })
             .await
             .expect("找图标的线程不会崩")?;
-            icon_image(&file, ICON_PIXELS).await
+            decode_icon(&file, ICON_PIXELS).await
         },
         move |image| {
             Message::Launcher(LauncherMessage::IconLoaded {

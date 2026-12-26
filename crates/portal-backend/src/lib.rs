@@ -51,6 +51,8 @@ struct PickerDaemon {
     look: theme::PickerLook,
     /// 最近一次收到的系统深浅色；开窗、系统设置变化时据此重算 `look`。
     system_mode: bennu_theme::AppearanceMode,
+    /// 系统的图标主题，跟随过才读过；现在跟不跟看 [`PickerDaemon::followed_icon_theme`]。
+    system_icon_theme: Option<std::sync::Arc<desktop_linux::IconTheme>>,
     keyboard_modifiers: keyboard::Modifiers,
     /// 各窗口的最大化状态（顶栏窗口按钮与缩放边用）。
     frames: window_frames::WindowFrames,
@@ -84,6 +86,7 @@ impl PickerDaemon {
             windows: HashMap::new(),
             look: theme::resolve_look(system_mode),
             system_mode,
+            system_icon_theme: None,
             keyboard_modifiers: keyboard::Modifiers::default(),
             frames: window_frames::WindowFrames::default(),
             preview: preview_host::PreviewHost::new(theme::state_database_path()),
@@ -94,6 +97,18 @@ impl PickerDaemon {
             conversion_encoders: EncoderProbe::NotStarted,
         }
     }
+
+    /// 文件图标跟着系统的主题。窗口都关了就不跟，进程闲着时不听、不留图标。
+    fn shows_system_icons(&self) -> bool {
+        !self.windows.is_empty()
+            && self.look.file_icon_style == bennu_theme::file_icons::FileIconStyle::System
+    }
+
+    fn followed_icon_theme(&self) -> Option<&std::sync::Arc<desktop_linux::IconTheme>> {
+        self.system_icon_theme
+            .as_ref()
+            .filter(|_| self.shows_system_icons())
+    }
 }
 
 fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
@@ -101,6 +116,10 @@ fn update(daemon: &mut PickerDaemon, message: Message) -> Task<Message> {
         Message::SystemModeChanged(system_mode) => {
             daemon.system_mode = system_mode;
             daemon.look = theme::resolve_look(system_mode);
+            Task::none()
+        }
+        Message::SystemIconThemeChanged(theme) => {
+            daemon.system_icon_theme = Some(theme);
             Task::none()
         }
         Message::Bridge(bridge_event) => {
@@ -273,6 +292,7 @@ pub(crate) fn test_daemon() -> PickerDaemon {
             clickable_pointer: tondo_ui::PointerShape::Default,
         },
         system_mode: bennu_theme::AppearanceMode::Light,
+        system_icon_theme: None,
         keyboard_modifiers: keyboard::Modifiers::default(),
         frames: window_frames::WindowFrames::default(),
         preview: preview_host::PreviewHost::new(std::path::PathBuf::new()),

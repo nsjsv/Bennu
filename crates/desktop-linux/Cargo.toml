@@ -20,8 +20,6 @@ gio = { version = "=0.22.8", features = ["v2_72"] }
 # GDesktopAppInfo（gtk-rs 把它从 gio 拆到了这里）：按 desktop ID 找程序、读它的键、把文件交给它时
 # 指定标准输入输出（2.58）。
 gio-unix = { version = "=0.22.8", features = ["v2_58"] }
-# 程序图标按 Icon Theme 规范在用户的图标主题里找文件（主题继承、尺寸挑选、hicolor 和 pixmaps 兜底）。
-freedesktop-icons = "=0.4.0"
 url.workspace = true
 zbus.workspace = true
 

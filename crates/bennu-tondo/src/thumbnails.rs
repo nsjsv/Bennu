@@ -1,83 +1,37 @@
-//! 缩略图解成像素：缩略图缓存里做好了一张，第一次要画时由窗口在后台调 [`decode`]，解好交回 [`Thumbnails::decoded`]。
-//! 显示着的由画它的格子拿着，这里另外留着的按占的内存封顶、最久没画的先放手：滚过一个满是图片的大文件夹，内存不跟着涨；
-//! 一屏的缩略图比封顶还大（大屏、大图标）时照样都画得出，不会边扔边重解。
+//! 缩略图解成像素：缩略图缓存里做好了一张，第一次要画时由窗口在后台调 [`decode`]，解好交回
+//! [`DecodedPictures::decoded`]。留多少见那里。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bennu_ui_types::image::{Handle, Id};
-use tondo::ImageWatch;
 
-/// 留着等滚回来再画的缩略图最多占这么多内存（字节）。一张 128 见方的是 64 KiB，够一屏。
-const BUDGET: usize = 8 << 20;
+use crate::decoded_pictures::{DecodedPictures, Look};
 
-enum Picture {
-    Decoding,
-    Ready(Decoded),
-    /// 解不了（文件坏了、被删了）：不再试，格子里画类型图标。原因解的时候记过日志。
-    Unreadable,
-}
-
-struct Decoded {
-    /// 这里留着的那一份，放手以后没有。
-    kept: Option<tondo::Image>,
-    /// 放手以后还有格子画着的话，从这里再拿到。
-    shown: ImageWatch,
-    /// 上次画它（还没画过的是解好）时的钟点：超了预算先放手钟点最早的。
-    touched: u64,
-}
-
-impl Decoded {
-    fn image(&self) -> Option<tondo::Image> {
-        self.kept.clone().or_else(|| self.shown.image())
-    }
-
-    /// 不再留着，返回留着时占的字节数。
-    fn let_go(&mut self) -> usize {
-        self.kept.take().as_ref().map_or(0, bytes_of)
-    }
-}
-
-fn bytes_of(image: &tondo::Image) -> usize {
-    image.premultiplied_pixels().len()
-}
+/// 按缩略图的图片编号认：源文件换了内容，缓存文件原地重写，编号跟着换（`CachedThumbnail::image_handle`）。
+pub type Thumbnails = DecodedPictures<Id>;
 
 /// 要画一张缩略图时它在哪一步。
 pub enum Lookup {
     Ready(tondo::Image),
     /// 在解，或者解不了：这次先画类型图标。
     NotYet,
-    /// 头一回要：调用方在后台 [`decode`] 这个文件，解好交给 [`Thumbnails::decoded`]。
+    /// 头一回要：调用方在后台 [`decode`] 这个文件，解好交给 [`DecodedPictures::decoded`]。
     Decode {
         id: Id,
         path: PathBuf,
     },
 }
 
-#[derive(Default)]
-pub struct Thumbnails {
-    /// 按缩略图的图片编号认：源文件换了内容，缓存文件原地重写，编号跟着换（`CachedThumbnail::image_handle`）。
-    pictures: HashMap<Id, Picture>,
-    /// 这里留着的一共多少字节。
-    bytes: usize,
-    clock: u64,
-    /// 上次有格子来要图的钟点：这以后解好的还没轮到画，不能放手，不然白解。
-    last_drawn: u64,
-}
-
 impl Thumbnails {
     pub fn lookup(&mut self, handle: &Handle) -> Lookup {
         let id = handle.id();
-        if let Some(image) = self.draw(id) {
-            return Lookup::Ready(image);
-        }
-        if let Some(Picture::Decoding | Picture::Unreadable) = self.pictures.get(&id) {
-            return Lookup::NotYet;
-        }
-        self.pictures.insert(id, Picture::Decoding);
-        Lookup::Decode {
-            id,
-            path: handle.path().to_path_buf(),
+        match self.look(id) {
+            Look::Ready(image) => Lookup::Ready(image),
+            Look::Decoding | Look::Unreadable => Lookup::NotYet,
+            Look::New => Lookup::Decode {
+                id,
+                path: handle.path().to_path_buf(),
+            },
         }
     }
 
@@ -88,66 +42,7 @@ impl Thumbnails {
 
     /// 这张画上去就行，这里不用留：预览占位的大图一张几 MB，看完不会滚回来再要。
     pub fn let_go(&mut self, handle: &Handle) {
-        if let Some(Picture::Ready(decoded)) = self.pictures.get_mut(&handle.id()) {
-            self.bytes -= decoded.let_go();
-        }
-    }
-
-    fn draw(&mut self, id: Id) -> Option<tondo::Image> {
-        self.clock += 1;
-        self.last_drawn = self.clock;
-        let Some(Picture::Ready(decoded)) = self.pictures.get_mut(&id) else {
-            return None;
-        };
-        let image = decoded.image()?;
-        decoded.touched = self.clock;
-        // 刚解好的一批就超了预算：画上去的由格子拿着，这里不用再留一份。
-        if self.bytes > BUDGET {
-            self.bytes -= decoded.let_go();
-        }
-        Some(image)
-    }
-
-    pub fn decoded(&mut self, id: Id, image: Option<tondo::Image>) {
-        let Some(image) = image else {
-            self.pictures.insert(id, Picture::Unreadable);
-            return;
-        };
-        self.clock += 1;
-        self.bytes += bytes_of(&image);
-        self.pictures.insert(
-            id,
-            Picture::Ready(Decoded {
-                shown: image.watch(),
-                kept: Some(image),
-                touched: self.clock,
-            }),
-        );
-        if self.bytes > BUDGET {
-            self.let_go_of_the_oldest();
-        }
-    }
-
-    fn let_go_of_the_oldest(&mut self) {
-        let mut drawn = Vec::new();
-        self.pictures.retain(|id, picture| {
-            let Picture::Ready(decoded) = picture else {
-                return true;
-            };
-            if decoded.kept.is_some() && decoded.touched <= self.last_drawn {
-                drawn.push((decoded.touched, *id));
-            }
-            decoded.kept.is_some() || decoded.shown.is_alive()
-        });
-        drawn.sort_unstable();
-        for (_, id) in drawn {
-            if self.bytes <= BUDGET {
-                break;
-            }
-            if let Some(Picture::Ready(decoded)) = self.pictures.get_mut(&id) {
-                self.bytes -= decoded.let_go();
-            }
-        }
+        self.drop_kept(handle.id());
     }
 }
 
@@ -170,7 +65,10 @@ pub fn decode(path: &Path) -> Option<tondo::Image> {
 
 #[cfg(test)]
 mod tests {
+    use tondo::ImageWatch;
+
     use super::*;
+    use crate::decoded_pictures::BUDGET;
 
     fn picture_at(path: &str) -> Handle {
         Handle::new(path, PathBuf::from(path))

@@ -11,8 +11,11 @@ description = "Bennu 用 Tondo 画的窗口共用的零件：图标、配色、�
 bennu-ui-types = { path = "../bennu-ui-types" }
 bennu-preview = { path = "../bennu-preview" }
 bennu-theme = { path = "../bennu-theme" }
+desktop-linux = { path = "../desktop-linux" }
 file-core = { path = "../file-core" }
 image.workspace = true
+sandboxed-decoding = { path = "../sandboxed-decoding" }
+tokio.workspace = true
 tondo = { path = "../tondo" }
 tondo-ui = { path = "../tondo-ui" }
 tracing = "0.1"

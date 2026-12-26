@@ -303,6 +303,19 @@ fn system_mode_stream() -> impl futures::Stream<Item = Message> {
         .chain(futures::stream::pending())
 }
 
+/// 系统的图标主题：报一次现在的，之后每换一次报一次。文件图标「跟随系统」时才听。
+pub(super) fn icon_theme_subscription() -> Subscription<Message> {
+    Subscription::run(icon_theme_stream)
+}
+
+fn icon_theme_stream() -> impl futures::Stream<Item = Message> {
+    use futures::StreamExt;
+    desktop_linux::icon_theme_changes()
+        .map(Message::SystemIconThemeChanged)
+        // 和深浅色一样：连不上 portal 时不反复重连。
+        .chain(futures::stream::pending())
+}
+
 fn system_mode(prefers_dark: bool) -> AppearanceMode {
     if prefers_dark {
         AppearanceMode::Dark

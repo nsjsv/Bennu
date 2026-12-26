@@ -1,6 +1,5 @@
 //! 设置窗口要显示的东西：只取正在看的那一页要显示的值，别的页的值变了不交、设置窗口不醒。
 
-use bennu_theme::icons::IconSymbol;
 use tondo_ui::Element;
 
 use super::about::{AboutPage, LogsPage};
@@ -113,14 +112,6 @@ impl Page {
             Page::Transfer(page) => page.view(app),
             Page::About(page) => page.view(app),
             Page::Logs(page) => page.view(app),
-        }
-    }
-
-    /// 这一页另外要的线条图标（右键菜单里各项的图标）。
-    pub(super) fn symbols(&self) -> Vec<IconSymbol> {
-        match self {
-            Page::ContextMenus(page) => page.symbols().collect(),
-            _ => Vec::new(),
         }
     }
 }

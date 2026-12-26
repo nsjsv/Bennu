@@ -7,9 +7,11 @@ use crate::model::{
     FilePropertiesPermissionWriteOutcome, FilePropertiesPresentation, FilePropertiesSnapshot,
     PermissionBatchOutcome, PermissionBatchPathFailure,
 };
+use crate::tondo_windows::test_window::executor;
 
 #[test]
 fn application_multi_selection_opens_the_shared_target_set_loader() {
+    let _runtime = executor().enter();
     let first = PathBuf::from("/workspace/first");
     let second = PathBuf::from("/workspace/second");
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
@@ -733,6 +735,7 @@ fn a_folder_measured_again_keeps_its_last_size_until_done() {
 /// 属性窗口在前面时，刷新键刷新的是属性。
 #[test]
 fn the_refresh_key_in_the_properties_window_reads_them_again() {
+    let _runtime = executor().enter();
     let path = PathBuf::from("/w/a.png");
     let mut browser = browser_with_loaded_properties(path.clone(), 1, image_snapshot(path));
     let refresh = crate::shortcuts::KeyPress::named(crate::shortcuts::NamedKey::Function(5));

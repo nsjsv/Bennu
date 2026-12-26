@@ -46,6 +46,8 @@ pub(crate) struct WindowsApp {
     pub(super) snapshot: WindowsSnapshot,
     messages: mpsc::UnboundedSender<Message>,
     link: Arc<Mutex<Link>>,
+    /// 主程序的运行时：系统图标在它上面找、解。
+    executor: tokio::runtime::Handle,
     /// 主窗口丢掉了界面线程：所有窗口都关，线程退出。
     closing: bool,
     /// 主窗口那边又要打开已经开着的窗口时，把它提到前面。
@@ -94,6 +96,7 @@ impl WindowsApp {
         snapshot: WindowsSnapshot,
         messages: mpsc::UnboundedSender<Message>,
         link: Arc<Mutex<Link>>,
+        executor: tokio::runtime::Handle,
     ) -> Self {
         let mut pictures = Pictures::default();
         pictures.learn(&snapshot);
@@ -101,6 +104,7 @@ impl WindowsApp {
             snapshot,
             messages,
             link,
+            executor,
             closing: false,
             activations: Vec::new(),
             settings_state: WindowState::default(),
@@ -395,6 +399,12 @@ impl App for WindowsApp {
     }
 
     fn started(&mut self, handle: Handle<Self>) {
+        self.pictures
+            .icons
+            .system_icons
+            .fetch_on(self.executor.clone(), handle.clone(), |app| {
+                &mut app.pictures.icons.system_icons
+            });
         let link = Arc::clone(&self.link);
         let mut link = link
             .lock()

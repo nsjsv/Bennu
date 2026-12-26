@@ -152,6 +152,11 @@ pub fn type_family_by_name(path: impl AsRef<Path>) -> TypeFamily {
     name_types(path.as_ref()).family
 }
 
+/// 没有条目记录时按名字现查类型。
+pub fn type_by_name(path: impl AsRef<Path>) -> TypeName {
+    name_types(path.as_ref()).name
+}
+
 /// 图片、视频、音频跟预览和缩略图的判断走（`MediaByName`），图标和能不能播放说的是同一件事。
 /// 其余的名字对应几种类型时，几种类型的类别一致才算，不一致（`.ts`：视频 / Qt 翻译）不猜。
 fn family_of_name(types: &MimeDatabase, name: &NameType, media: MediaByName) -> TypeFamily {

@@ -42,6 +42,7 @@ pub(crate) mod sqlite_preview;
 pub(crate) mod sqlite_preview_panel;
 pub(crate) mod subscription;
 pub mod svg_fonts;
+pub mod system_icon;
 pub mod tag_looks;
 pub mod task;
 pub mod text_document;

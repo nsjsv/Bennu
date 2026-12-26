@@ -14,7 +14,7 @@ use crate::model::{
 };
 use crate::shortcuts::{CaptureSlot, KeyPress, ShortcutAction, ShortcutCaptureState};
 use crate::tondo_windows::app::{SideWindow, WindowsApp};
-use crate::tondo_windows::test_window::{save, shots_dir, Opened};
+use crate::tondo_windows::test_window::{executor, save, shots_dir, Opened};
 use crate::tondo_windows::WindowsSnapshot;
 use bennu_state::StoredWindowSize;
 use bennu_theme::window_controls::{SidebarStyle, WindowTransparency};
@@ -387,6 +387,7 @@ fn each_verified_device_can_be_forgotten_on_its_own() {
     };
     assert_eq!(*fingerprint, "BB22".repeat(16));
 
+    let _runtime = executor().enter();
     drop(browser.update(sent[0].clone()));
     assert_eq!(
         browser.user_config().transfer_verified_devices,

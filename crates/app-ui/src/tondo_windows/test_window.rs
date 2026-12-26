@@ -1,6 +1,6 @@
 //! 测试里开着的一个 Tondo 窗口：不连显示服务器，按主窗口交来的快照画出来、点一点，看送回主窗口的消息。
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
@@ -13,6 +13,13 @@ use tondo::{
 use super::app::{SideWindow, WindowsApp};
 use super::{Link, WindowsSnapshot};
 use crate::model::Message;
+
+/// 小窗口在主程序的运行时上起后台活：测试里主窗口要开它们时先进来。
+pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
+    static EXECUTOR: LazyLock<tokio::runtime::Runtime> =
+        LazyLock::new(|| tokio::runtime::Runtime::new().expect("测试里建得起运行时"));
+    &EXECUTOR
+}
 
 pub(super) struct Opened {
     pub(super) runtime: tondo_ui::Runtime<WindowsApp>,
@@ -29,7 +36,12 @@ impl Opened {
         (width, height): (u32, u32),
     ) -> Self {
         let (sender, messages) = mpsc::unbounded_channel();
-        let app = WindowsApp::new(snapshot, sender, Arc::new(Mutex::new(Link::default())));
+        let app = WindowsApp::new(
+            snapshot,
+            sender,
+            Arc::new(Mutex::new(Link::default())),
+            executor().handle().clone(),
+        );
         let mut runtime = tondo_ui::Runtime::new(app);
         let window = window.id();
         runtime.configure(window, Size { width, height }, 1.0);

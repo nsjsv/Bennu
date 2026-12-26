@@ -194,14 +194,6 @@ impl DevicesSnapshot {
         }
     }
 
-    pub(super) fn symbols(&self) -> impl Iterator<Item = IconSymbol> + '_ {
-        self.tiles.iter().map(|tile| tile.symbol).chain([
-            IconSymbol::Refresh,
-            IconSymbol::Star,
-            IconSymbol::StarSolid,
-        ])
-    }
-
     pub(super) fn view(&self, app: &WindowsApp) -> Item {
         let owner = self.owner;
         let refresh = icon_button(app.symbol(IconSymbol::Refresh));
@@ -607,7 +599,7 @@ fn active_view(app: &WindowsApp, send: &ActiveSend) -> Item {
     ];
     if let Some(SendVerification::Shown(code, look)) = &send.verification {
         let code = verification_view(
-            &app.pictures.verification,
+            &app.pictures.icons.verification,
             code,
             *look,
             |app: &mut WindowsApp, look| {

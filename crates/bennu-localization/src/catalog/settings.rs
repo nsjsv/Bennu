@@ -52,6 +52,12 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("File icons", "文件图标"),
     ("Colored", "彩色"),
     ("Monochrome", "单色"),
+    ("System", "跟随系统"),
+    ("Icon theme: %1", "图标主题：%1"),
+    (
+        "The system's icon theme was not found, so the colored icons are used",
+        "没找到系统的图标主题，先用彩色的",
+    ),
     ("Window controls", "窗口控制"),
     (
         "Drag a button to reorder it, or past the middle to move it to the other side",

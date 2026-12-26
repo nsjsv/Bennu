@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use desktop_linux::{
     application_icon_file, applications_for_type, default_application, default_openings,
     installed_terminals, open_path, open_paths_with, other_applications, ApplicationIcon,
-    ApplicationLaunch, CommandHost, DefaultOpening, OpenError, TerminalChoice,
+    ApplicationLaunch, CommandHost, DefaultOpening, IconTheme, OpenError, TerminalChoice,
 };
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -675,7 +675,8 @@ async fn program_icons_are_found_in_the_chosen_theme_then_hicolor() {
     let reader_icon = ApplicationIcon::File(fixture.reader_icon());
     assert_eq!(icon_of("bennu-reader.desktop"), Some(reader_icon.clone()));
 
-    let find = |icon: &ApplicationIcon, theme| application_icon_file(icon, theme, 48);
+    let find =
+        |icon: &ApplicationIcon, theme| application_icon_file(icon, &IconTheme::load(theme), 48);
     assert_eq!(
         find(&named("bennu-viewer"), Some("BennuTheme")),
         Some(fixture.icons.join("BennuTheme/48x48/apps/bennu-viewer.png"))

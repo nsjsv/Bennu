@@ -604,6 +604,10 @@ impl FileBrowser {
                 self.application_theme.replace_system_mode(system_mode);
                 Task::none()
             }
+            Message::SystemIconThemeChanged(theme) => {
+                self.system_icon_theme = Some(theme);
+                Task::none()
+            }
             Message::MatugenColorsUpdated(Ok(colors)) => {
                 self.application_theme.replace_matugen(colors);
                 Task::none()

@@ -28,30 +28,6 @@ const HEADING_ICON: f32 = 44.0;
 const VALUE_ROW_PADDING: f32 = 9.0;
 
 impl PropertiesSnapshot {
-    /// 要用的线条图标。
-    pub(in crate::tondo_windows) fn symbols(&self) -> impl Iterator<Item = IconSymbol> + '_ {
-        let heading = self
-            .heading
-            .iter()
-            .filter_map(|heading| match heading.icon {
-                bennu_preview::entry_icons::EntryIcon::Monochrome(symbol) => Some(symbol),
-                bennu_preview::entry_icons::EntryIcon::Colored(_) => None,
-            });
-        heading.chain([IconSymbol::Refresh])
-    }
-
-    /// 要用的彩色文件图标。
-    pub(in crate::tondo_windows) fn file_icons(
-        &self,
-    ) -> impl Iterator<Item = bennu_theme::file_icons::FileIcon> + '_ {
-        self.heading
-            .iter()
-            .filter_map(|heading| match heading.icon {
-                bennu_preview::entry_icons::EntryIcon::Colored(icon) => Some(icon),
-                bennu_preview::entry_icons::EntryIcon::Monochrome(_) => None,
-            })
-    }
-
     pub(in crate::tondo_windows) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
         let mut groups: Vec<Item> = Vec::new();
         groups.extend(

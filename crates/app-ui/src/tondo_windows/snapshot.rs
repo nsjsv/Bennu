@@ -1,7 +1,10 @@
 //! 主窗口每次 `update` 完从自己的状态里取一份，克隆过去（界面线程拿不到主窗口的状态）。开着的窗口才有自己那一份，
 //! 一个都没开时没有快照（也不取深浅这些共用的）；和上一份一样就不交，界面线程不醒。
 
+use std::sync::Arc;
+
 use bennu_theme::window_controls::SidebarStyle;
+use desktop_linux::IconTheme;
 
 use super::app::SideWindow;
 use super::local_send::LocalSendSnapshot;
@@ -17,6 +20,8 @@ pub(crate) struct WindowsSnapshot {
     pub(super) dark: bool,
     /// 用户选的配色铺开成的 Tondo 配色（[`crate::tondo_theme`]），和主窗口一样。
     pub(super) theme: tondo_ui::Theme,
+    /// 文件图标跟着的系统图标主题；不跟随系统、还没读到时没有。
+    pub(super) icon_theme: Option<Arc<IconTheme>>,
     /// 跟着「界面字号」整体放大几倍，和主窗口一样。
     pub(super) zoom: f32,
     /// 窗口图标（没装的程序、X11 上用），跟着界面深浅换，和主窗口一样。
@@ -55,6 +60,7 @@ impl WindowsSnapshot {
         Some(Self {
             dark: browser.is_dark(),
             theme: crate::tondo_theme::of(browser),
+            icon_theme: browser.followed_icon_theme().cloned(),
             zoom: browser.interface_scale(),
             icon: browser.window_icon(),
             parent: browser.main_window_export.clone(),

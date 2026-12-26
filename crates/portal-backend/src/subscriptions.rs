@@ -24,6 +24,9 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
         Subscription::run(bridge_events),
         Subscription::run(system_mode_changes),
     ];
+    if daemon.shows_system_icons() {
+        subscriptions.push(Subscription::run(icon_theme_changes));
+    }
     // 媒体播放/帧流订阅（主软件 app.rs 的 gating 模式：读引擎活跃态，
     // 播放结束/会话切换自然摘除）：音频/视频进度 tick（250ms）与动图/
     // 视频帧流（当前播放路径 + 代数 + 起播位置）。挂载判定在
@@ -121,6 +124,14 @@ fn system_mode_changes() -> impl Stream<Item = Message> {
             })
         })
         // 连不上 portal 时上面只出一项就结束，之后不再报。
+        .chain(stream::pending())
+}
+
+/// 系统的图标主题（主程序 runtime.rs 同一来源）。
+fn icon_theme_changes() -> impl Stream<Item = Message> {
+    desktop_linux::icon_theme_changes()
+        .map(Message::SystemIconThemeChanged)
+        // 和深浅色一样，结束了不再报。
         .chain(stream::pending())
 }
 

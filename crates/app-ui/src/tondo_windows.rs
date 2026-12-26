@@ -62,7 +62,12 @@ impl TondoWindows {
     pub(crate) fn start(snapshot: WindowsSnapshot, generation: u64) -> Self {
         let (sender, receiver) = mpsc::unbounded_channel();
         let link = Arc::new(Mutex::new(Link::default()));
-        let app = WindowsApp::new(snapshot.clone(), sender, Arc::clone(&link));
+        let app = WindowsApp::new(
+            snapshot.clone(),
+            sender,
+            Arc::clone(&link),
+            tokio::runtime::Handle::current(),
+        );
         let spawned = std::thread::Builder::new()
             .name("bennu-windows".to_owned())
             .spawn(move || {

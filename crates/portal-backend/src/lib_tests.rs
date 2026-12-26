@@ -99,3 +99,16 @@ fn media_streams_active_while_video_preview_is_playing() {
     assert!(media.video.is_some_and(|segment| segment.path == path));
     assert!(media.animated_image.is_none());
 }
+
+#[test]
+fn an_idle_chooser_does_not_follow_the_system_icons() {
+    let mut daemon = test_daemon();
+    daemon.look.file_icon_style = bennu_theme::file_icons::FileIconStyle::System;
+    let theme = std::sync::Arc::new(desktop_linux::IconTheme::load(None));
+    drop(update(&mut daemon, Message::SystemIconThemeChanged(theme)));
+    assert!(daemon.followed_icon_theme().is_none());
+
+    let window = window::Id::unique();
+    daemon.windows.insert(window, session_with_title(None));
+    assert!(daemon.followed_icon_theme().is_some());
+}

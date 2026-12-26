@@ -563,6 +563,7 @@ pub(crate) enum Message {
     SearchServiceIncidentDetailsToggled(SearchServiceDiagnosticKind),
     SearchServiceIncidentDetailsCopyRequested(SearchServiceDiagnosticKind),
     SystemModeChanged(AppearanceMode),
+    SystemIconThemeChanged(std::sync::Arc<desktop_linux::IconTheme>),
     MatugenColorsUpdated(Result<Option<MatugenColors>, String>),
     /// 存成功时带着写下的那份设置。
     UserPreferencesSaved(Result<crate::config::UserPreferences, String>),

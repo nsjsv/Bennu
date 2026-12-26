@@ -6,11 +6,12 @@ use std::time::Duration;
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
 use bennu_preview::video_preview::video_preview_subscription;
+use bennu_theme::file_icons::FileIconStyle;
 
 use crate::app::runtime::{
-    desktop_activation_subscription, directory_watch_subscription, known_tags_subscription,
-    matugen_colors_subscription, properties_watch_subscription, state_database_subscription,
-    storage_change_subscription, system_mode_subscription,
+    desktop_activation_subscription, directory_watch_subscription, icon_theme_subscription,
+    known_tags_subscription, matugen_colors_subscription, properties_watch_subscription,
+    state_database_subscription, storage_change_subscription, system_mode_subscription,
 };
 use crate::config;
 use crate::model::Message;
@@ -90,6 +91,9 @@ impl FileBrowser {
         subscriptions.push(storage_change_subscription());
         subscriptions.extend(self.network_neighborhood_subscriptions());
         subscriptions.extend(color_subscriptions());
+        if self.user_config.file_icon_style == FileIconStyle::System {
+            subscriptions.push(icon_theme_subscription());
+        }
 
         let include_hidden = self.options.include_hidden;
         let revealing = self.directories_listing_revealed_entries();

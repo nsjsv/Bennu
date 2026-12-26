@@ -14,7 +14,7 @@ use crate::config::FavoriteTransferDevice;
 use crate::model::Message;
 use crate::shortcuts::{KeyPress, NamedKey};
 use crate::tondo_windows::app::SideWindow;
-use crate::tondo_windows::test_window::{save, shots_dir, Opened};
+use crate::tondo_windows::test_window::{executor, save, shots_dir, Opened};
 use crate::tondo_windows::WindowsSnapshot;
 
 const SIZE: (u32, u32) = (460, 1100);
@@ -40,6 +40,7 @@ fn browser_with(favorites: Vec<FavoriteTransferDevice>) -> FileBrowser {
     let mut config = crate::config::default_user_config();
     config.transfer_favorite_devices = favorites;
     let (mut browser, _) = FileBrowser::new(config);
+    let _runtime = executor().enter();
     drop(browser.update(Message::Transfer(TransferMessage::LocalSendWindowRequested)));
     browser
 }

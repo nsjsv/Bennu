@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use bennu_theme::icons::IconSymbol;
 use tondo_ui::{container, gathering, row, text, Align, Element, TextSize, Tone};
 
 use super::app::{close_button, header_row, WindowsApp, CLOSE_INSET};
@@ -62,10 +61,6 @@ impl SendToPhoneSnapshot {
             progress,
             devices: DevicesSnapshot::of(browser, DeviceListOwner::TransferWindow),
         })
-    }
-
-    pub(super) fn symbols(&self) -> impl Iterator<Item = IconSymbol> + '_ {
-        self.devices.symbols()
     }
 
     /// 要画的二维码链接。

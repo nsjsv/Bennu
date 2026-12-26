@@ -22,38 +22,14 @@ pub(in crate::tondo_windows) const MIN_SIZE: (u32, u32) = (640, 440);
 const RAIL_WIDTH: f32 = 184.0;
 const RAIL_INSET: f32 = 10.0;
 
-/// 各页都可能用到的线条图标，一开始解析好；右键菜单那页的菜单项图标换上快照时再补。
-const SYMBOLS: [IconSymbol; 14] = [
-    IconSymbol::ArrowLeft,
-    IconSymbol::ArrowRight,
-    IconSymbol::ArrowUpRight,
-    IconSymbol::ChevronRight,
-    IconSymbol::Plus,
-    IconSymbol::RotateCcw,
-    IconSymbol::Trash,
-    IconSymbol::FolderOpen,
-    IconSymbol::Eye,
-    IconSymbol::EyeOff,
-    IconSymbol::Check,
-    IconSymbol::TriangleAlert,
-    IconSymbol::Copy,
-    IconSymbol::GripVertical,
-];
-
 /// 设置的一页：顶上浮着分类名那一条（[`WindowsApp::settings_header`]）。
 pub(super) fn page(app: &WindowsApp, groups: Vec<Element<WindowsApp>>) -> Element<WindowsApp> {
     sheet(app.settings_header(), groups)
 }
 
 impl SettingsSnapshot {
-    /// 这一份要用的线条图标、配色缩略图（SVG 原文），要不要程序图标。
-    pub(in crate::tondo_windows) fn pictures(&self) -> (Vec<IconSymbol>, Vec<&String>, bool) {
-        let symbols = SettingsCategory::ALL
-            .into_iter()
-            .map(|category| category.icon())
-            .chain(SYMBOLS)
-            .chain(self.page.symbols())
-            .collect();
+    /// 这一份要用的配色缩略图（SVG 原文），要不要程序图标。
+    pub(in crate::tondo_windows) fn pictures(&self) -> (Vec<&String>, bool) {
         let thumbnails = match &self.page {
             Page::Appearance(page) => page
                 .schemes()
@@ -62,7 +38,7 @@ impl SettingsSnapshot {
                 .collect(),
             _ => Vec::new(),
         };
-        (symbols, thumbnails, matches!(self.page, Page::About(_)))
+        (thumbnails, matches!(self.page, Page::About(_)))
     }
 
     pub(in crate::tondo_windows) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {

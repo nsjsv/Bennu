@@ -468,6 +468,8 @@ pub(crate) struct FileBrowser {
     closed_tabs: Vec<crate::model::BrowserTabSession>,
     next_pane_id: u64,
     application_theme: ApplicationTheme,
+    /// 系统的图标主题，选过「跟随系统」才读过；现在跟不跟看 [`FileBrowser::followed_icon_theme`]。
+    system_icon_theme: Option<Arc<desktop_linux::IconTheme>>,
     /// 窗口图标是按哪种深浅给的。
     window_icon_appearance: AppearanceMode,
     application_shutdown_phase: ApplicationShutdownPhase,

@@ -40,6 +40,7 @@ pub(crate) struct AppearancePage {
     transparency: WindowTransparency,
     roundness: CornerRoundness,
     icons: Choices<FileIconStyle>,
+    icons_note: Option<Note>,
     interface_font: Choices<String>,
     monospace_font: Choices<String>,
     text_size: Choices<u16>,
@@ -196,6 +197,14 @@ impl AppearancePage {
                 |style| style.label(),
                 &config.file_icon_style,
             ),
+            icons_note: browser
+                .followed_icon_theme()
+                .map(|theme| match theme.name() {
+                    Some(name) => Note::Hint(tr!("Icon theme: %1", name)),
+                    None => Note::Hint(tr!(
+                        "The system's icon theme was not found, so the colored icons are used"
+                    )),
+                }),
             interface_font: font_choices(browser, FontRole::Interface, &config.interface_font),
             monospace_font: font_choices(browser, FontRole::Monospace, &config.monospace_font),
             text_size: Choices::new(
@@ -282,7 +291,7 @@ impl AppearancePage {
                         ),
                         setting(
                             tr!("File icons"),
-                            None,
+                            self.icons_note.clone(),
                             self.icons.segmented(Message::FileIconStyleSelected),
                         ),
                     ],

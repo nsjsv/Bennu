@@ -3,7 +3,7 @@
 
 use super::app::SideWindow;
 use super::settings::SettingsWindow;
-use super::test_window::Opened;
+use super::test_window::{executor, Opened};
 use super::WindowsSnapshot;
 use crate::actions::editor::{ActionEditor, ActionTemplate};
 use crate::actions::RunValues;
@@ -52,6 +52,7 @@ fn no_control_in_the_side_windows_has_its_outline_cut() {
             .map(|found| ("编辑动作".to_owned(), found)),
     );
 
+    let _runtime = executor().enter();
     drop(browser.update(Message::Transfer(TransferMessage::LocalSendWindowRequested)));
     for page in [LocalSendPage::Devices, LocalSendPage::History] {
         browser.local_send_page = page;

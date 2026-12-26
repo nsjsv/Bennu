@@ -73,12 +73,6 @@ impl ContextMenusPage {
         }
     }
 
-    /// 菜单项用到的图标。
-    pub(super) fn symbols(&self) -> impl Iterator<Item = IconSymbol> + '_ {
-        let members = self.expanded.iter().flat_map(|(_, members)| members);
-        self.rows.iter().chain(members).map(|each| each.row.icon)
-    }
-
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
         let menu = self.menu;
         let items = self

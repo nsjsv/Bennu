@@ -12,6 +12,7 @@ mod file_manager_activation;
 mod gio_runtime;
 mod gvfs_devices;
 mod gvfs_paths;
+mod icon_theme;
 mod launcher_file;
 pub mod network_mounts;
 pub mod network_secrets;
@@ -62,6 +63,7 @@ pub use file_manager_activation::{
     StandardFileManagerServiceStatus, FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH,
     FILE_MANAGER_ACTIVATION_BUS_NAME, FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
+pub use icon_theme::IconTheme;
 pub use launcher_file::{
     launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherList, LauncherProblem,
     LauncherShortcut, LauncherSwitch, LauncherText, OtherKey,
@@ -93,7 +95,7 @@ pub use storage_devices::{
     StorageDeviceMountState, StorageDeviceProvider, StorageDeviceProviderFailure,
     StorageDeviceRemoval, StorageDeviceSnapshot,
 };
-pub use system_appearance::{icon_theme_name, portal_prefers_dark_changes};
+pub use system_appearance::{icon_theme, icon_theme_changes, portal_prefers_dark_changes};
 pub use terminal_emulators::{
     installed_terminals, resolve_terminal_id, InstalledTerminal, TerminalChoice,
 };

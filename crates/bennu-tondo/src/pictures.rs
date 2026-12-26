@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::file_icons::{FileIcon, FolderMotive};
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{space, Element, Icon};
+use tondo_ui::{Element, Icon};
+
+use crate::system_icons::SystemIcons;
 
 #[derive(Default)]
 pub struct Pictures {
@@ -17,6 +19,7 @@ pub struct Pictures {
     /// 标签圆点的圆。
     pub(crate) dot: OnceCell<Option<tondo::Svg>>,
     pub verification: crate::VerificationIcons,
+    pub system_icons: SystemIcons,
 }
 
 impl Pictures {
@@ -30,24 +33,10 @@ impl Pictures {
         icon
     }
 
-    /// 文件、文件夹的图标：彩色的按深浅取那一款，单色的是线条图标。
+    /// 文件、文件夹的图标：彩色的按深浅取那一款，单色的是线条图标，系统的没有就画彩色的。换成另一种、系统换主题时
+    /// 慢慢换过去。
     pub fn entry_icon<A: 'static>(&self, icon: EntryIcon, dark: bool, size: f32) -> Element<A> {
-        match icon {
-            EntryIcon::Colored(icon) => {
-                let icon = icon.for_dark_theme(dark);
-                let svg = self
-                    .file_icons
-                    .borrow_mut()
-                    .entry(icon)
-                    .or_insert_with(|| parse_file_icon(icon))
-                    .clone();
-                match svg {
-                    Some(svg) => tondo_ui::svg(svg).width(size).height(size).into(),
-                    None => space(size, size).into(),
-                }
-            }
-            EntryIcon::Monochrome(symbol) => tondo_ui::icon(self.symbol(symbol)).size(size).into(),
-        }
+        self.styled_entry_icon(icon, None, dark, size)
     }
 }
 

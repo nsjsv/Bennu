@@ -26,6 +26,8 @@ mod dock_info;
 mod dock_tasks;
 mod entry_items;
 mod entry_marks;
+#[cfg(test)]
+mod file_icon_style_tests;
 mod files;
 mod gallery;
 #[cfg(test)]
@@ -222,6 +224,9 @@ impl MainShell {
         let _runtime = self.executor.enter();
         let task = slow_ui_trace::update(&mut self.browser, message);
         self.preview_window.follow(&self.browser.preview_engine);
+        self.pictures
+            .system_icons
+            .follow(self.browser.followed_icon_theme());
         self.spawn(task);
         self.listen();
     }
@@ -680,6 +685,11 @@ impl App for MainShell {
     }
 
     fn started(&mut self, handle: Handle<Self>) {
+        self.pictures.system_icons.fetch_on(
+            self.executor.handle().clone(),
+            handle.clone(),
+            |shell| &mut shell.pictures.system_icons,
+        );
         self.handle = Some(handle);
         if let Some(boot) = self.boot.take() {
             self.spawn(boot);

@@ -70,7 +70,7 @@ pub struct TypeName(u16);
 static TYPE_NAMES: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
 
 impl TypeName {
-    pub(crate) const UNKNOWN: Self = Self(0);
+    pub const UNKNOWN: Self = Self(0);
 
     pub(crate) fn of(mime: &str) -> Self {
         let mut names = TYPE_NAMES

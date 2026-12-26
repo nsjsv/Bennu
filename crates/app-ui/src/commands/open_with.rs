@@ -4,13 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
+use bennu_tondo::system_icons::decode_icon;
 use desktop_linux::{
     ApplicationIcon, ApplicationLaunch, DefaultOpenings, OpenError, TerminalChoice,
 };
 use file_core::mime::MimeDatabase;
 use futures::stream::{self, StreamExt};
-use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
-use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 
 use super::run_program::{offered_program, OfferedProgram};
 use crate::app::open_with::OpenWithMessage;
@@ -141,16 +140,13 @@ pub(crate) fn application_icons_command(
     }
     Task::perform(
         async move {
-            let theme = desktop_linux::icon_theme_name().await;
+            let theme = desktop_linux::icon_theme().await;
             let files = tokio::task::spawn_blocking(move || {
                 icons
                     .into_iter()
                     .filter_map(|(desktop_id, icon)| {
-                        let file = desktop_linux::application_icon_file(
-                            &icon,
-                            theme.as_deref(),
-                            ICON_PIXELS,
-                        )?;
+                        let file =
+                            desktop_linux::application_icon_file(&icon, &theme, ICON_PIXELS)?;
                         Some((desktop_id, file))
                     })
                     .collect::<Vec<_>>()
@@ -159,7 +155,7 @@ pub(crate) fn application_icons_command(
             .unwrap_or_default();
             stream::iter(files)
                 .map(|(desktop_id, file)| async move {
-                    Some((desktop_id, icon_image(&file, ICON_PIXELS).await?))
+                    Some((desktop_id, decode_icon(&file, ICON_PIXELS).await?))
                 })
                 .buffer_unordered(ICON_DECODES_AT_ONCE)
                 .filter_map(std::future::ready)
@@ -168,31 +164,6 @@ pub(crate) fn application_icons_command(
         },
         move |icons| Message::OpenWith(OpenWithMessage::IconsLoaded(request, icons)),
     )
-}
-
-/// 解不了的（见 [`application_icons_command`]）没有。
-pub(super) async fn icon_image(file: &Path, pixels: u16) -> Option<tondo::Image> {
-    let pool = DecoderPool::shared();
-    let source = SourceFile::open(file).ok()?;
-    let is_svg = file
-        .extension()
-        .is_some_and(|extension| extension == "svg" || extension == "svgz");
-    let decoded = if is_svg {
-        pool.svg_thumbnail(&source, pixels.into()).await.ok()?
-    } else {
-        let bound = DecodeBound::within(pixels.into(), pixels.into());
-        match pool
-            .decode_image(&source, RasterSource::Picture, bound)
-            .await
-            .ok()?
-        {
-            BuiltinOutcome::Done(decoded) => decoded.pixels,
-            BuiltinOutcome::NeedsFfmpeg { .. } => return None,
-        }
-    };
-    let (width, height) = (decoded.width(), decoded.height());
-    let icon = tondo::Image::from_rgba(width, height, decoded.into_bytes().into());
-    Some(icon.expect("像素是照这个宽高解出来的"))
 }
 
 /// 「选择…」：用系统的文件选择窗口挑一个程序。

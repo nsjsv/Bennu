@@ -318,6 +318,7 @@ impl FileBrowser {
             next_pane_id: 1,
             // 读到系统设置之前按浅色。
             application_theme: ApplicationTheme::new(AppearanceMode::Light),
+            system_icon_theme: None,
             window_icon_appearance,
             application_shutdown_phase: ApplicationShutdownPhase::Running,
             articles_open: 0,

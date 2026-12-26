@@ -17,6 +17,7 @@ use tondo_ui::{
 };
 
 use crate::pictures::{parse_file_icon, Pictures};
+use crate::system_icons::{SystemIconShown, PATIENCE};
 
 /// 标签圆点多大、隔多远。
 const TAG_DOT: f32 = 8.0;
@@ -25,6 +26,23 @@ const TAG_DOT_GAP: f32 = 3.0;
 const BADGE_ICON_RATIO: f32 = 0.66;
 /// 圆点：一个白的圆，画的时候整个染成标签色。
 const DOT_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#fff"/></svg>"##;
+
+/// 条目画的是哪一种：换了种就慢慢换过去。
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shown {
+    Thumbnail,
+    Colored,
+    Monochrome,
+    System(SystemIconShown),
+}
+
+fn crossfading<A: 'static>((picture, shown): (Element<A>, Shown)) -> Element<A> {
+    let picture = swap(picture.key(shown)).crossfading();
+    match shown {
+        Shown::System(SystemIconShown::Awaiting) => picture.holding(PATIENCE).into(),
+        _ => picture.into(),
+    }
+}
 
 /// 标签色在深浅背景上的样子。
 pub fn tag_color(color: TagColor, dark: bool) -> Color {
@@ -38,8 +56,8 @@ pub fn tag_color(color: TagColor, dark: bool) -> Color {
 }
 
 impl Pictures {
-    /// 条目的图标，文件夹设了样式（颜色、小图标）就按样式画：彩色图标按层重画，单色的是线条文件夹上叠小图标；
-    /// 没设的照常（[`Pictures::entry_icon`]）。
+    /// 条目的图标，文件夹设了样式（颜色、小图标）就按样式画：彩色图标按层重画，单色的是线条文件夹上叠小图标，系统的
+    /// 染不了色，画彩色的那一套；没设的照常（[`Pictures::entry_icon`]）。
     pub fn styled_entry_icon<A: 'static>(
         &self,
         icon: EntryIcon,
@@ -47,12 +65,51 @@ impl Pictures {
         dark: bool,
         size: f32,
     ) -> Element<A> {
-        let Some(style) = style.filter(|style| !style.is_default()) else {
-            return self.entry_icon(icon, dark, size);
-        };
-        match icon {
-            EntryIcon::Colored(folder) => self.layered_folder(folder, style, dark, size),
-            EntryIcon::Monochrome(_) => self.line_folder(style, dark, size),
+        crossfading(self.entry_icon_and_kind(icon, style, dark, size))
+    }
+
+    fn entry_icon_and_kind<A: 'static>(
+        &self,
+        icon: EntryIcon,
+        style: Option<&FolderStyle>,
+        dark: bool,
+        size: f32,
+    ) -> (Element<A>, Shown) {
+        let style = style.filter(|style| !style.is_default());
+        match (icon, style) {
+            (EntryIcon::Colored(icon), None) => {
+                (self.colored_icon(icon, dark, size), Shown::Colored)
+            }
+            (
+                EntryIcon::Colored(folder)
+                | EntryIcon::System {
+                    instead: folder, ..
+                },
+                Some(style),
+            ) => (
+                self.layered_folder(folder, style, dark, size),
+                Shown::Colored,
+            ),
+            (EntryIcon::Monochrome(symbol), None) => {
+                let symbol = tondo_ui::icon(self.symbol(symbol)).size(size);
+                (symbol.into(), Shown::Monochrome)
+            }
+            (EntryIcon::Monochrome(_), Some(style)) => {
+                (self.line_folder(style, dark, size), Shown::Monochrome)
+            }
+            (EntryIcon::System { icon, instead }, None) => {
+                let (icon, shown) = self
+                    .system_icons
+                    .drawn(icon, size, || self.colored_icon(instead, dark, size));
+                (icon, Shown::System(shown))
+            }
+        }
+    }
+
+    fn colored_icon<A: 'static>(&self, icon: FileIcon, dark: bool, size: f32) -> Element<A> {
+        match self.file_svg(icon.for_dark_theme(dark)) {
+            Some(svg) => tondo_ui::svg(svg).width(size).height(size).into(),
+            None => space(size, size).into(),
         }
     }
 
@@ -114,7 +171,7 @@ impl Pictures {
     }
 
     /// 条目画的样子：有缩略图画缩略图，不然是类型图标（文件夹设了颜色、小图标就按样式画）；画的是链接指向的东西时右下角叠
-    /// 小箭头角标。缩略图刚做好时从图标慢慢换过去。
+    /// 小箭头角标。缩略图刚做好、换了一种图标时慢慢换过去。
     pub fn entry_picture<A: 'static>(
         &self,
         entry: &DirectoryEntry,
@@ -123,16 +180,17 @@ impl Pictures {
         dark: bool,
         side: f32,
     ) -> Element<A> {
-        let is_thumbnail = thumbnail.is_some();
         let picture = match thumbnail {
-            Some(thumbnail) => image(thumbnail).width(side).height(side).into(),
+            Some(thumbnail) => (
+                image(thumbnail).width(side).height(side).into(),
+                Shown::Thumbnail,
+            ),
             None => {
                 let icon = file_entry_icon(icons, entry);
-                self.styled_entry_icon(icon, entry.folder_style(), dark, side)
+                self.entry_icon_and_kind(icon, entry.folder_style(), dark, side)
             }
         };
-        let picture = swap(Element::key(picture, is_thumbnail)).crossfading();
-        self.with_link_badge(picture.into(), entry, side)
+        self.with_link_badge(crossfading(picture), entry, side)
     }
 
     /// 画的是链接指向的东西时，`side` 见方的图标右下角叠一个小箭头角标（亮底细边，压在缩略图、彩色图标上都看得清）。

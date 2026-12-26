@@ -16,12 +16,11 @@ use gio_unix::DesktopAppInfo;
 use crate::command_line::split_command_line;
 use crate::desktop_file::DesktopFile;
 use crate::gio_runtime::run_on_gio_thread;
+use crate::icon_theme::IconTheme;
 use crate::open::OpenError;
 use crate::terminal_emulators::{terminal_launcher_now, TerminalChoice};
 
 const DESKTOP_ENTRY: &str = "Desktop Entry";
-/// 每个图标主题最后都退到它（Icon Theme 规范）。
-const FALLBACK_ICON_THEME: &str = "hicolor";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Application {
@@ -503,19 +502,15 @@ fn application_icon(icon: &gio::Icon) -> Option<ApplicationIcon> {
         .map(ApplicationIcon::File)
 }
 
-/// 图标文件：名字在 `theme`（用户选的图标主题，没有就是 hicolor）里按 Icon Theme 规范找最接近
-/// `size` 像素的，找不到为 None。要读主题目录，在阻塞线程上调。
+/// 图标文件：名字在用户选的 `theme` 里找最接近 `size` 像素的，找不到为 None。要读盘，在阻塞线程上调。
 pub fn application_icon_file(
     icon: &ApplicationIcon,
-    theme: Option<&str>,
+    theme: &IconTheme,
     size: u16,
 ) -> Option<PathBuf> {
     match icon {
         ApplicationIcon::File(path) => Some(path.clone()),
-        ApplicationIcon::Named(name) => freedesktop_icons::lookup(name)
-            .with_theme(theme.unwrap_or(FALLBACK_ICON_THEME))
-            .with_size(size)
-            .find(),
+        ApplicationIcon::Named(name) => theme.application_file(name, size),
     }
 }
 

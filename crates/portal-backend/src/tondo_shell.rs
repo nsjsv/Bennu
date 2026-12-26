@@ -182,6 +182,9 @@ impl PortalShell {
         let task = crate::update(&mut self.daemon, message);
         self.windows.follow(&self.daemon);
         self.preview_window.follow(&self.daemon.preview.engine);
+        self.pictures
+            .system_icons
+            .follow(self.daemon.followed_icon_theme());
         self.spawn(task);
         self.listen();
     }
@@ -597,6 +600,11 @@ impl App for PortalShell {
     }
 
     fn started(&mut self, handle: Handle<Self>) {
+        self.pictures.system_icons.fetch_on(
+            self.executor.handle().clone(),
+            handle.clone(),
+            |shell| &mut shell.pictures.system_icons,
+        );
         self.handle = Some(handle);
         self.listen();
     }

@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
 use bennu_preview::formatting::file_kind_label;
 use bennu_preview::info_overlay::InfoRow;
+use bennu_preview::system_icon::SystemIcon;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
 use file_core::{FileKind, FolderEmblem, FolderStyle, TagColor, VolumeUsage};
@@ -245,6 +246,10 @@ impl PropertiesSnapshot {
             icon: match icons {
                 FileIconStyle::Colored => EntryIcon::Colored(FileIcon::FILE),
                 FileIconStyle::Monochrome => EntryIcon::Monochrome(IconSymbol::File),
+                FileIconStyle::System => EntryIcon::System {
+                    icon: SystemIcon::UNKNOWN,
+                    instead: FileIcon::FILE,
+                },
             },
             title: item_count_label(aggregate.target_count),
             subtitle: aggregate_type_label(aggregate),

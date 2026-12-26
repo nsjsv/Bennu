@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::task::Task;
 use bennu_state::{PreferencesChange, UserSettingsStore};
 
@@ -5,7 +7,9 @@ use super::FileBrowser;
 use crate::commands::{save_app_config_command, save_user_preferences_command};
 use crate::config;
 use crate::model::Message;
+use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::ColorSchemePreset;
+use desktop_linux::IconTheme;
 
 impl FileBrowser {
     pub(super) fn select_color_scheme_preset(
@@ -35,15 +39,19 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    pub(super) fn select_file_icon_style(
-        &mut self,
-        style: bennu_theme::file_icons::FileIconStyle,
-    ) -> Task<Message> {
+    pub(super) fn select_file_icon_style(&mut self, style: FileIconStyle) -> Task<Message> {
         if self.user_config.file_icon_style == style {
             return Task::none();
         }
         self.user_config.file_icon_style = style;
         self.persist_user_preferences_command()
+    }
+
+    /// 文件图标跟着的系统图标主题；没选「跟随系统」、还没读到时没有。
+    pub(crate) fn followed_icon_theme(&self) -> Option<&Arc<IconTheme>> {
+        self.system_icon_theme
+            .as_ref()
+            .filter(|_| self.user_config.file_icon_style == FileIconStyle::System)
     }
 
     /// 设置的变都以持久化或采纳别的进程的改动收尾，这里是别处拿着的设置快照的唯一刷新点：
@@ -143,9 +151,21 @@ impl FileBrowser {
 
 #[cfg(test)]
 mod file_icon_style_tests {
-    use bennu_theme::file_icons::FileIconStyle;
-
     use super::*;
+
+    #[test]
+    fn the_system_icon_theme_is_followed_only_while_it_is_chosen() {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        drop(browser.update(Message::FileIconStyleSelected(FileIconStyle::System)));
+        assert!(browser.followed_icon_theme().is_none());
+
+        let theme = Arc::new(IconTheme::load(None));
+        drop(browser.update(Message::SystemIconThemeChanged(theme)));
+        assert!(browser.followed_icon_theme().is_some());
+
+        drop(browser.update(Message::FileIconStyleSelected(FileIconStyle::Colored)));
+        assert!(browser.followed_icon_theme().is_none());
+    }
 
     #[test]
     fn choosing_a_file_icon_style_saves_only_a_real_change() {

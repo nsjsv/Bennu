@@ -15,21 +15,24 @@ use tondo::Color;
 
 mod generated;
 
-/// 设置里选的文件、文件夹图标：彩色的 Material 图标，或者原来跟文字同色的 lucide 线条图标。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// 设置里选的文件、文件夹图标：彩色的 Material 图标，跟文字同色的 lucide 线条图标，或者系统的图标主题
+/// （里面没有的用彩色的）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum FileIconStyle {
     #[default]
     Colored,
     Monochrome,
+    System,
 }
 
 impl FileIconStyle {
-    pub const ALL: [Self; 2] = [Self::Colored, Self::Monochrome];
+    pub const ALL: [Self; 3] = [Self::Colored, Self::Monochrome, Self::System];
 
     pub fn label(self) -> String {
         match self {
             Self::Colored => bennu_localization::tr!("Colored"),
             Self::Monochrome => bennu_localization::tr!("Monochrome"),
+            Self::System => bennu_localization::tr!("System"),
         }
     }
 
@@ -37,6 +40,7 @@ impl FileIconStyle {
         match self {
             Self::Colored => "colored",
             Self::Monochrome => "monochrome",
+            Self::System => "system",
         }
     }
 

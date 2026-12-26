@@ -1,11 +1,15 @@
 //! 系统深浅色偏好：读自桌面 portal 的 `org.freedesktop.appearance` `color-scheme`，
 //! 并跟着系统设置实时变。主程序和文件选择对话框
-//! 都从这里读，所以两个进程同时换色。图标主题也从 portal 读，用的时候读一次。
+//! 都从这里读，所以两个进程同时换色。图标主题也从 portal 读，同样跟着变。
 //!
 //! 系统强调色不读：默认配色是固定的黑白灰，出名配色用自己的强调色（2026-11-10 决定）。
 
+use std::sync::Arc;
+
 use futures_util::{stream, Stream, StreamExt};
 use zbus::zvariant::{OwnedValue, Value};
+
+use crate::icon_theme::IconTheme;
 
 const APPEARANCE_NAMESPACE: &str = "org.freedesktop.appearance";
 const COLOR_SCHEME_KEY: &str = "color-scheme";
@@ -13,7 +17,7 @@ const COLOR_SCHEME_KEY: &str = "color-scheme";
 const PREFERS_DARK: u32 = 1;
 /// 图标主题不在标准的外观命名空间里：GNOME 系的 portal（niri、Hyprland 等也多用它）转发
 /// gsettings，KDE 的 portal 转发 kdeglobals，各自一个键。
-const ICON_THEME_SETTINGS: [(&str, &str); 2] = [
+const ICON_THEME_SETTINGS: [SettingKey; 2] = [
     ("org.gnome.desktop.interface", "icon-theme"),
     ("org.kde.kdeglobals.Icons", "Theme"),
 ];
@@ -36,40 +40,78 @@ trait PortalSettings {
 /// 系统是否偏好深色：第一项是当前值，之后系统每切换一次出一项。连不上 portal（没有
 /// 会话总线、桌面没实现 Settings）时只出一项 `false`（浅色）就结束，不重连。
 pub fn portal_prefers_dark_changes() -> impl Stream<Item = bool> + Send + 'static {
-    stream::unfold(WatchState::Connecting, |state| async move {
+    setting_changes(&[(APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY)], |values| {
+        values
+            .first()
+            .is_some_and(|value| value_prefers_dark(value))
+    })
+}
+
+/// 用户选的图标主题：第一项是现在的，之后每换一次出一项。连不上 portal、桌面没告诉的只有各主题共同的上级，
+/// 结束和不重连同上。
+pub fn icon_theme_changes() -> impl Stream<Item = Arc<IconTheme>> + Send + 'static {
+    setting_changes(&ICON_THEME_SETTINGS, |values| {
+        values.iter().find_map(|value| text_value(value))
+    })
+    .then(|name| async move { Arc::new(load_icon_theme(name).await) })
+}
+
+/// 用户现在选的图标主题，用一次的读它。
+pub async fn icon_theme() -> IconTheme {
+    let name = match connect().await {
+        Some((proxy, _changes)) => read_settings(&proxy, &ICON_THEME_SETTINGS)
+            .await
+            .iter()
+            .find_map(|value| text_value(value)),
+        None => None,
+    };
+    load_icon_theme(name).await
+}
+
+async fn load_icon_theme(name: Option<String>) -> IconTheme {
+    tokio::task::spawn_blocking(move || IconTheme::load(name.as_deref()))
+        .await
+        .expect("读主题不会 panic")
+}
+
+type SettingKey = (&'static str, &'static str);
+
+/// `settings` 里桌面有的那些值合成的一样东西：先出现在的，之后变了才出。
+fn setting_changes<T: Clone + PartialEq + Send + 'static>(
+    settings: &'static [SettingKey],
+    combined: fn(&[OwnedValue]) -> T,
+) -> impl Stream<Item = T> + Send + 'static {
+    stream::unfold(WatchState::Connecting, move |state| async move {
         match state {
             WatchState::Connecting => match connect().await {
-                None => Some((false, WatchState::Finished)),
+                None => Some((combined(&[]), WatchState::Finished)),
                 Some((proxy, changes)) => {
-                    let prefers_dark = read_setting(&proxy, APPEARANCE_NAMESPACE, COLOR_SCHEME_KEY)
-                        .await
-                        .is_some_and(|value| value_prefers_dark(&value));
-                    Some((
-                        prefers_dark,
-                        WatchState::Watching {
-                            _proxy: proxy,
-                            changes: Box::new(changes),
-                            prefers_dark,
-                        },
-                    ))
+                    let current = combined(&read_settings(&proxy, settings).await);
+                    let next = WatchState::Watching {
+                        proxy,
+                        changes: Box::new(changes),
+                        last: current.clone(),
+                    };
+                    Some((current, next))
                 }
             },
             WatchState::Watching {
-                _proxy,
+                proxy,
                 mut changes,
-                prefers_dark,
+                last,
             } => loop {
                 let signal = changes.next().await?;
-                let Some(changed) = changed_preference(&signal) else {
+                if !concerns(&signal, settings) {
                     continue;
-                };
-                if changed != prefers_dark {
+                }
+                let current = combined(&read_settings(&proxy, settings).await);
+                if current != last {
                     let next = WatchState::Watching {
-                        _proxy,
+                        proxy,
                         changes,
-                        prefers_dark: changed,
+                        last: current.clone(),
                     };
-                    return Some((changed, next));
+                    return Some((current, next));
                 }
             },
             WatchState::Finished => None,
@@ -77,29 +119,28 @@ pub fn portal_prefers_dark_changes() -> impl Stream<Item = bool> + Send + 'stati
     })
 }
 
-enum WatchState {
+enum WatchState<T> {
     Connecting,
     Watching {
-        /// 信号流只认连接；留着代理，连接不会被提前关掉。
-        _proxy: PortalSettingsProxy<'static>,
+        proxy: PortalSettingsProxy<'static>,
         /// 装箱：信号流比另外两种状态大几百字节。
         changes: Box<SettingChangedStream>,
-        prefers_dark: bool,
+        last: T,
     },
     Finished,
 }
 
-/// 只认外观命名空间的 `color-scheme`；别的设置、读不懂的信号：`None`。
-fn changed_preference(signal: &SettingChanged) -> Option<bool> {
-    let args = signal.args().ok()?;
-    (args.namespace == APPEARANCE_NAMESPACE && args.key == COLOR_SCHEME_KEY)
-        .then(|| value_prefers_dark(&args.value))
+/// 别的设置、读不懂的信号不算。
+fn concerns(signal: &SettingChanged, settings: &[SettingKey]) -> bool {
+    signal
+        .args()
+        .is_ok_and(|args| settings.contains(&(args.namespace, args.key)))
 }
 
 async fn connect() -> Option<(PortalSettingsProxy<'static>, SettingChangedStream)> {
     let connection = zbus::Connection::session()
         .await
-        .inspect_err(|error| tracing::info!(%error, "no session bus; using the light appearance"))
+        .inspect_err(|error| tracing::info!(%error, "no session bus; using the default look"))
         .ok()?;
     let proxy = PortalSettingsProxy::new(&connection).await.ok()?;
     // 先订阅再读，读和订阅之间的改动不会丢。
@@ -111,19 +152,16 @@ async fn connect() -> Option<(PortalSettingsProxy<'static>, SettingChangedStream
     Some((proxy, changes))
 }
 
-/// 用户选的图标主题（目录名）；连不上 portal、桌面没告诉的为 None（调用方退到 hicolor）。
-pub async fn icon_theme_name() -> Option<String> {
-    let connection = zbus::Connection::session().await.ok()?;
-    let proxy = PortalSettingsProxy::new(&connection).await.ok()?;
-    for (namespace, key) in ICON_THEME_SETTINGS {
-        let name = read_setting(&proxy, namespace, key)
-            .await
-            .and_then(|value| text_value(&value));
-        if name.is_some() {
-            return name;
-        }
+/// 桌面没有的那几个跳过。
+async fn read_settings(
+    proxy: &PortalSettingsProxy<'_>,
+    settings: &[SettingKey],
+) -> Vec<OwnedValue> {
+    let mut values = Vec::new();
+    for (namespace, key) in settings {
+        values.extend(read_setting(proxy, namespace, key).await);
     }
-    None
+    values
 }
 
 /// 没设置、portal 不认识这个键：`None`。

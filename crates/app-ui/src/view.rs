@@ -87,10 +87,12 @@ pub(crate) fn location_icon_symbol(location: &SidebarLocation) -> IconSymbol {
     }
 }
 
-/// 接收确认框里的图标：彩色图标按名字挑；单色时只分文件夹和文件。
+/// 接收确认框里的图标：彩色的、系统的按名字挑；单色时只分文件夹和文件。
 pub(crate) fn incoming_entry_icon(icons: FileIconStyle, kind: FileKind, name: &str) -> EntryIcon {
     match icons {
-        FileIconStyle::Colored => named_entry_icon(icons, kind, OsStr::new(name)),
+        FileIconStyle::Colored | FileIconStyle::System => {
+            named_entry_icon(icons, kind, OsStr::new(name))
+        }
         FileIconStyle::Monochrome => EntryIcon::Monochrome(match kind {
             FileKind::Directory => IconSymbol::Folder,
             _ => IconSymbol::File,

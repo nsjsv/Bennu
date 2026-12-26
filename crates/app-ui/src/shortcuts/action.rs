@@ -58,6 +58,7 @@ pub(crate) enum ShortcutAction {
     FocusOtherPane,
     CopyToOtherPane,
     MoveToOtherPane,
+    CompareSides,
     ColumnsView,
     ListView,
     IconsView,

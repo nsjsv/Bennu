@@ -391,6 +391,7 @@ impl FileBrowser {
             Message::DuplicatesFound { folder, copies } => {
                 self.accept_duplicates_found(folder, copies)
             }
+            Message::SidesCompared(compared) => self.accept_compared_sides(*compared),
             Message::LetterInputDeadlinePassed => {
                 let now = std::time::Instant::now();
                 self.type_ahead.expire(now);

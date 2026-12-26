@@ -448,6 +448,8 @@ pub(crate) enum Message {
         folder: PathBuf,
         copies: Vec<PathBuf>,
     },
+    /// 分屏的两侧比完了：还看着那两个文件夹就把不一样的选中。
+    SidesCompared(Box<crate::app::side_comparison::ComparedSides>),
     /// 字母层停了 1 秒：打字跳转的缓冲、vim 待定的第一个键和 `/` 跳转到期作废（底栏那段字
     /// 跟着消失）。
     LetterInputDeadlinePassed,

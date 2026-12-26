@@ -510,6 +510,16 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         keys: &[shift_named(NamedKey::Function(6))],
     },
     ActionSpec {
+        action: ShortcutAction::CompareSides,
+        config_key: "compare_sides",
+        label: || tr!("Select What Differs Between Sides"),
+        icon: I::Compare,
+        group: G::SplitView,
+        scope: Browser,
+        reach: Content,
+        keys: &[shift_named(NamedKey::Function(2))],
+    },
+    ActionSpec {
         action: ShortcutAction::ColumnsView,
         config_key: "columns_view",
         label: || tr!("Columns View"),

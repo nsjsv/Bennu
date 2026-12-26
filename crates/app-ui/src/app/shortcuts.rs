@@ -325,6 +325,7 @@ impl FileBrowser {
             ShortcutAction::MoveToOtherPane => {
                 self.transfer_selection_to_other_pane(PendingOperation::Move)
             }
+            ShortcutAction::CompareSides => self.compare_sides(),
             ShortcutAction::NextTab => self.select_neighbor_tab(TabDirection::Right),
             ShortcutAction::PreviousTab => self.select_neighbor_tab(TabDirection::Left),
             ShortcutAction::MoveTabLeft => self.move_active_tab(TabDirection::Left),

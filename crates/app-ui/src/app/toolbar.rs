@@ -354,6 +354,7 @@ impl FileBrowser {
             A::CopyToOtherPane | A::MoveToOtherPane => {
                 self.other_pane_landing().is_some() && self.has_active_file_selection()
             }
+            A::CompareSides => self.comparable_sides().is_some(),
             A::TerminalCloseTab | A::TerminalFind => {
                 self.terminal_panel.active_session_id.is_some()
             }

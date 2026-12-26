@@ -218,6 +218,20 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Switch to the Other Side", "切到另一侧"),
     ("Copy to the Other Side", "复制到另一侧"),
     ("Move to the Other Side", "移动到另一侧"),
+    ("Select What Differs Between Sides", "选中两边不一样的"),
+    (
+        "Open a folder on each side of a split view first",
+        "先分屏，两边各打开一个文件夹",
+    ),
+    ("Both sides are the same", "两边一样"),
+    (
+        "Selected what is new or newer: %1 on this side, %2 on the other",
+        "选中了对面没有的、比对面新的：这边 %1 个，另一侧 %2 个",
+    ),
+    (
+        "Could not compare the two sides: %1",
+        "没能比较两边：%1",
+    ),
     ("Next Tab", "下一个标签页"),
     ("Previous Tab", "上一个标签页"),
     ("Move Tab Left", "标签页左移"),

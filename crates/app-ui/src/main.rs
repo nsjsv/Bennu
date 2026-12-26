@@ -37,6 +37,7 @@ mod context_menu_rows;
 mod directory_summary;
 mod directory_totals;
 mod duplicates;
+mod folder_comparison;
 mod folder_tree;
 mod formatting;
 mod info_panel;

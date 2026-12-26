@@ -101,6 +101,7 @@ pub(crate) mod shelf;
 mod shortcut_commands;
 mod shortcut_help;
 mod shortcuts;
+pub(crate) mod side_comparison;
 mod sidebar_bookmarks;
 mod sidebar_devices;
 mod sidebar_resize;

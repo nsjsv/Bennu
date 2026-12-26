@@ -481,6 +481,17 @@ impl BrowserTab {
         }
     }
 
+    /// 地址栏写着的那个文件夹里列着的；还没读完、没读成的没有。
+    pub(crate) fn whole_shown_listing(&self) -> Option<&DirectoryEntrySnapshot> {
+        let directory = self.shown_directory_from(self.current_directory()?);
+        let listing = match self.current_directory() == Some(directory) {
+            true => &self.entries,
+            false => &self.expanded_directories.get(directory)?.entries,
+        };
+        // 一批批填着的、没读成的不带目录。
+        (listing.directory() == Some(directory)).then_some(listing)
+    }
+
     pub(crate) fn fail_to_read_here(&mut self, reason: ReadFailureReason) {
         self.read_failure = Some(LocationReadFailure {
             location: self.location.key(),

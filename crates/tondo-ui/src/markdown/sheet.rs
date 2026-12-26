@@ -547,8 +547,7 @@ impl Piece {
             } => {
                 let inline = &content.inline;
                 let spans = inline_styles(inline, text_weight(*kind));
-                let marker = Some(marker.unwrap_or(ListMarker::Bullet));
-                let run = lay_text(shaper, *kind, marker, &inline.text, spans);
+                let run = lay_text(shaper, *kind, *marker, &inline.text, spans);
                 (run.paragraph.height().ceil(), Body::Run(run))
             }
             Block::Code {
@@ -607,9 +606,7 @@ impl Piece {
         let Block::Text { kind, marker, .. } = block else {
             return Self::rendered(shaper, block);
         };
-        let marker = look
-            .marker_hidden
-            .then(|| marker.unwrap_or(ListMarker::Bullet));
+        let marker = marker.filter(|_| look.marker_hidden);
         let run = lay_text(shaper, *kind, marker, &look.text, look.styles.clone());
         Self::new(
             run.paragraph.height().ceil(),

@@ -217,7 +217,7 @@ pub struct CodeLine {
 pub enum Block {
     Text {
         kind: TextKind,
-        /// 列表项的符号，不算能搜的文字。
+        /// 列表项的符号，不算能搜的文字；列表项里第二段起没有。
         marker: Option<ListMarker>,
         content: Unit,
     },

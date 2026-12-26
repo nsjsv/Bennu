@@ -287,3 +287,29 @@ fn an_edit_far_from_the_end_leaves_the_rest_alone() {
     assert!(splice.removed.len() <= 3 && splice.added <= 3, "{splice:?}");
     assert_eq!(document, Document::parse(&source));
 }
+
+/// 一项里写了几段：后面的另起一段、和头一段的字对齐，不粘在一起。
+#[test]
+fn an_item_keeps_its_paragraphs_apart() {
+    let item = TextKind::ListItem { depth: 0 };
+    assert_eq!(
+        text_blocks(&Document::parse(
+            "- a\n\n  b\n\n  ```\n  c\n  ```\n\n  d\n- e\n"
+        )),
+        [
+            (item, Some(ListMarker::Bullet), "a"),
+            (item, None, "b"),
+            (item, None, "d"),
+            (item, Some(ListMarker::Bullet), "e"),
+        ]
+    );
+    assert_eq!(
+        text_blocks(&Document::parse("> 1. a\n>\n>    b\n>\n>    > c\n>\n> d\n")),
+        [
+            (item, Some(ListMarker::Ordered(1)), "a"),
+            (item, None, "b"),
+            (TextKind::Quote { depth: 2 }, None, "c"),
+            (TextKind::Quote { depth: 1 }, None, "d"),
+        ]
+    );
+}

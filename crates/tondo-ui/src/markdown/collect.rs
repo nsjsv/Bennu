@@ -73,6 +73,14 @@ enum Active {
     },
 }
 
+/// 一层列表。
+struct List {
+    /// 下一个序号（无序列表为 `None`）。
+    next: Option<u64>,
+    /// 写在几层引用里面：再往里的引用是列表项里的引用。
+    quote_depth: usize,
+}
+
 #[derive(Default)]
 struct Collector<'a> {
     source: &'a str,
@@ -84,8 +92,8 @@ struct Collector<'a> {
     active: Option<Active>,
     /// 正在收集的块从原文哪里开始、内容到哪里为止。
     span: Option<Range<usize>>,
-    /// 每层列表下一个序号（无序列表为 None）。
-    lists: Vec<Option<u64>>,
+    /// 套着的列表，外面的在前。
+    lists: Vec<List>,
     quote_depth: usize,
     style: InlineStyle,
     /// 嵌套的强调层数：结束时减一，减到 0 才去掉样式。
@@ -205,18 +213,20 @@ impl Collector<'_> {
             }
             Tag::List(start) => {
                 self.finish_active();
-                self.lists.push(start);
+                self.lists.push(List {
+                    next: start,
+                    quote_depth: self.quote_depth,
+                });
             }
             Tag::Item => {
-                let depth = self.lists.len().saturating_sub(1);
-                let marker = match self.lists.last_mut() {
-                    Some(Some(number)) => {
+                let marker = match self.lists.last_mut().and_then(|list| list.next.as_mut()) {
+                    Some(number) => {
                         *number += 1;
                         ListMarker::Ordered(*number - 1)
                     }
-                    _ => ListMarker::Bullet,
+                    None => ListMarker::Bullet,
                 };
-                self.start_text(TextKind::ListItem { depth }, Some(marker), range.start);
+                self.start_text(self.item(), Some(marker), range.start);
                 // 只有符号的一项（`- ` 后面还没字）：这一项也到这一行行尾。
                 let first_line = line_end(self.source, range.start);
                 self.reach(first_line.min(range.end));
@@ -358,25 +368,28 @@ impl Collector<'_> {
         }
     }
 
-    /// 列表项里的段落接在列表项上；引用里的段落是引用块。
-    fn start_paragraph(&mut self, at: usize) {
-        if matches!(
-            self.active,
-            Some(Active::Text {
-                kind: TextKind::ListItem { .. },
-                ..
-            })
-        ) {
-            return;
+    /// 现在这层列表里的一项。
+    fn item(&self) -> TextKind {
+        TextKind::ListItem {
+            depth: self.lists.len().saturating_sub(1),
         }
-        let kind = if self.quote_depth > 0 {
-            TextKind::Quote {
-                depth: self.quote_depth,
-            }
-        } else {
-            TextKind::Paragraph
-        };
-        self.start_text(kind, None, at);
+    }
+
+    /// 列表项里的头一段接在列表项的符号后面。
+    fn start_paragraph(&mut self, at: usize) {
+        match &self.active {
+            Some(Active::Text { inline, .. }) if inline.text.is_empty() => {}
+            _ => self.start_text(self.paragraph(), None, at),
+        }
+    }
+
+    /// 现在另起一段是什么：列表项里后面几段和它的字对齐，没有符号；引用里的是引用。
+    fn paragraph(&self) -> TextKind {
+        match (self.lists.last(), self.quote_depth) {
+            (Some(list), depth) if list.quote_depth == depth => self.item(),
+            (_, 0) => TextKind::Paragraph,
+            (_, depth) => TextKind::Quote { depth },
+        }
     }
 
     fn start_text(&mut self, kind: TextKind, marker: Option<ListMarker>, at: usize) {

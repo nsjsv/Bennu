@@ -34,12 +34,14 @@ fn identity((image, area): &Piece<'_>) -> (usize, [f32; 4]) {
     (image.identity(), *area)
 }
 
-/// 缩好的一块：左上角在 `at`，只画 `part` 里的。
+/// 画好的一块：`image` 的 `region`（按它的像素算）占 `at`，只画 `part` 里的。大小正好的是缩好的（或者本来就这么大）；
+/// 按 [`Resample::Quick`] 的画的时候才缩，每一帧都换大小时不缩一张扔一张。
 struct Cut {
     /// 是哪张图的。
     piece: (usize, [f32; 4]),
     image: Image,
-    at: (i32, i32),
+    region: [f64; 4],
+    at: Rect,
     part: Rect,
 }
 
@@ -116,8 +118,8 @@ impl ScaledPicture {
     /// 整张图的左上角在 `(x, y)`。备着的那一条画在看得见的外面，由画笔裁掉。
     pub fn paint(&self, painter: &mut Painter, (x, y): (i32, i32)) {
         for cut in &self.cuts {
-            let at = (x + cut.at.0, y + cut.at.1);
-            painter.draw_image(&cut.image, at, cut.part.translate(x, y), 0.0);
+            let (at, part) = (cut.at.translate(x, y), cut.part.translate(x, y));
+            painter.draw_image_region(&cut.image, cut.region, at, part, 0.0);
         }
     }
 
@@ -132,7 +134,7 @@ impl ScaledPicture {
             let Some(cut) = Cut::of(piece, &self.source, region) else {
                 continue;
             };
-            if cut.image.is_opaque() {
+            if piece.0.is_opaque() {
                 bare = bare
                     .into_iter()
                     .flat_map(|rest| rest.minus(cut.part))
@@ -160,13 +162,15 @@ impl Cut {
         if part.is_empty() {
             return None;
         }
+        let as_is = |image: &Image, region, at| Self {
+            piece: identity(piece),
+            image: image.clone(),
+            region,
+            at,
+            part,
+        };
         if (placed.width, placed.height) == (image.width() as i32, image.height() as i32) {
-            return Some(Self {
-                piece: identity(piece),
-                image: image.clone(),
-                at: (placed.x, placed.y),
-                part,
-            });
+            return Some(as_is(image, image.whole(), placed));
         }
         // 这一块对应这张图的哪一块（按它的像素，带小数）。
         let per_x = f64::from(image.width()) / f64::from(placed.width);
@@ -177,17 +181,13 @@ impl Cut {
             f64::from(part.width) * per_x,
             f64::from(part.height) * per_y,
         ];
-        let image = image.region_scaled(
-            taken,
-            part.width as u32,
-            part.height as u32,
-            source.resample,
-        );
-        Some(Self {
-            piece: identity(piece),
-            image,
-            at: (part.x, part.y),
-            part,
+        Some(match source.resample {
+            Resample::Quick => as_is(image, taken, part),
+            Resample::Smooth | Resample::Pixels => {
+                let size = (part.width as u32, part.height as u32);
+                let scaled = image.region_scaled(taken, size.0, size.1, source.resample);
+                as_is(&scaled, scaled.whole(), part)
+            }
         })
     }
 }

@@ -2,7 +2,7 @@
 //! 放进几张共用的图集页（和字形的图集一样分块）：一张一张来的缩略图各开一张纹理，每张要零点几毫秒；放进
 //! 页里只是拷一下，连着画的几张也并成一批。大的各自一张纹理。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use etagere::{size2, AllocId, AtlasAllocator};
 use tondo::{Image, ImageWatch};
@@ -42,6 +42,9 @@ pub(crate) struct Images {
     /// 空了的页收掉、留个空位：号不变，已经传好的图还认得自己在哪页。
     pages: Vec<Option<Page>>,
     own: HashMap<usize, wgpu::BindGroup>,
+    /// 画的时候才缩的（[`Self::upload_source`]）：这一帧画了哪些、上一帧画了哪些。
+    sources: HashSet<usize>,
+    last_sources: HashSet<usize>,
 }
 
 impl Images {
@@ -63,12 +66,10 @@ impl Images {
             self.release(identity);
         }
         let (width, height) = (image.width(), image.height());
-        let max = device.limits().max_texture_dimension_2d;
-        if width > max || height > max {
+        if !fits(device, image) {
             tracing::warn!(
                 width,
                 height,
-                max,
                 "image is larger than the GPU allows; not drawn"
             );
             return None;
@@ -127,6 +128,34 @@ impl Images {
             },
         );
         Some((home, at))
+    }
+
+    /// 把画的时候才缩的原图传上去。它比画出来的大得多、又只有飞着、缩放着的那几帧用，不画了就放掉
+    /// （[`Self::release_idle_sources`]），不一直占着显存。比显卡允许的最大纹理还大的没有。
+    pub(crate) fn upload_source(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        image: &Image,
+    ) -> Option<(Home, (i32, i32))> {
+        if !fits(device, image) {
+            return None;
+        }
+        let uploaded = self.upload(device, queue, layout, image)?;
+        self.sources.insert(image.identity());
+        Some(uploaded)
+    }
+
+    /// 一帧交上去以后：上一帧还在缩着画、这一帧不画了的原图放掉。
+    pub(crate) fn release_idle_sources(&mut self) {
+        let now = std::mem::take(&mut self.sources);
+        let last = std::mem::replace(&mut self.last_sources, now);
+        for identity in last {
+            if !self.last_sources.contains(&identity) {
+                self.release(identity);
+            }
+        }
     }
 
     /// `home` 那张纹理的绑定组：这一帧传过、还没 [`Self::sweep`] 的才有。
@@ -204,6 +233,10 @@ impl Images {
         self.pages[index] = Some(page);
         (index, allocation)
     }
+}
+
+fn fits(device: &wgpu::Device, image: &Image) -> bool {
+    image.width().max(image.height()) <= device.limits().max_texture_dimension_2d
 }
 
 /// 放图片的纹理：和 [`tondo::Image`] 的像素一样的字节顺序，原样传上去。

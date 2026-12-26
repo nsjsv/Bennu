@@ -1,13 +1,14 @@
 //! 图片：预乘、缩放不糊不闪、圆角外面透明、SVG 按尺寸画。
 
-use super::{Image, Resample, Svg, WrongPixelCount, BAND_PIXELS};
-use crate::{Canvas, Rect};
+use super::{Image, Svg, WrongPixelCount};
+use crate::image_scale::{Resample, BAND_PIXELS};
+use crate::{Canvas, Painter, Rect};
 
 #[test]
 fn straight_alpha_is_premultiplied_once_and_sizes_are_checked() {
     let image = Image::from_rgba(1, 1, vec![200, 100, 0, 128]).expect("尺寸对");
     // 存成画布的字节顺序：B、G、R、A。
-    assert_eq!(&*image.pixels.data, &[0, 50, 100, 128]);
+    assert_eq!(image.premultiplied_pixels(), &[0, 50, 100, 128]);
     assert_eq!(
         Image::from_rgba(2, 2, vec![0; 4]),
         Err(WrongPixelCount {
@@ -29,7 +30,7 @@ fn shrinking_averages_instead_of_picking_pixels() {
         })
         .collect();
     let image = Image::premultiplied(size, size, data).scaled(8, 8);
-    for pixel in image.pixels.data.as_chunks::<4>().0 {
+    for pixel in image.premultiplied_pixels().as_chunks::<4>().0 {
         assert!((110..=145).contains(&pixel[0]), "{pixel:?}");
         assert_eq!(pixel[3], 255);
     }
@@ -49,7 +50,7 @@ fn scaling_keeps_colors_within_their_alpha_at_hard_edges() {
     let image = Image::from_rgba(side, side, rgba).expect("尺寸对");
     for (width, height) in [(13, 13), (97, 97)] {
         let scaled = image.scaled(width, height);
-        for pixel in scaled.pixels.data.as_chunks::<4>().0 {
+        for pixel in scaled.premultiplied_pixels().as_chunks::<4>().0 {
             assert!(
                 pixel[..3].iter().all(|channel| *channel <= pixel[3]),
                 "{width}×{height}：预乘的颜色比透明度大 {pixel:?}"
@@ -80,7 +81,7 @@ fn an_svg_renders_at_the_requested_size() {
     assert_eq!(svg.size(), (10.0, 10.0));
     let image = svg.render(32, 32);
     assert_eq!((image.width(), image.height()), (32, 32));
-    let center = &image.pixels.data[(16 * 32 + 16) * 4..][..4];
+    let center = &image.premultiplied_pixels()[(16 * 32 + 16) * 4..][..4];
     assert_eq!(center, [0, 0, 255, 255], "红色，画布的字节顺序");
 }
 
@@ -91,7 +92,7 @@ fn images_decoded_on_another_thread_can_be_handed_back_whole() {
         .join()
         .expect("后台线程跑完")
         .expect("尺寸对");
-    assert_eq!(&*image.pixels.data, &[0, 50, 100, 128]);
+    assert_eq!(image.premultiplied_pixels(), &[0, 50, 100, 128]);
     let icon = std::thread::spawn(|| {
         Svg::parse(br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#)
     })
@@ -111,13 +112,12 @@ fn a_region_is_scaled_alone_and_pixels_stay_blocks() {
     let right = image.region_scaled([5.0, 0.0, 3.0, 1.0], 6, 2, Resample::Smooth);
     // 画布的字节顺序是 B、G、R、A。
     assert!(right
-        .pixels
-        .data
+        .premultiplied_pixels()
         .chunks(4)
         .all(|pixel| pixel[0] > 240 && pixel[2] < 16));
     // 按像素块放大：红蓝交界那两格各占一半，不插出紫色。
     let blocks = image.region_scaled([3.0, 0.0, 2.0, 1.0], 4, 1, Resample::Pixels);
-    let row: Vec<&[u8]> = blocks.pixels.data.chunks(4).collect();
+    let row: Vec<&[u8]> = blocks.premultiplied_pixels().chunks(4).collect();
     assert_eq!(
         row,
         [
@@ -129,7 +129,7 @@ fn a_region_is_scaled_alone_and_pixels_stay_blocks() {
     );
     // 超出原图的那部分不算：只剩最右边那一格。
     let clipped = image.region_scaled([7.0, 0.0, 5.0, 1.0], 1, 1, Resample::Pixels);
-    assert_eq!(&*clipped.pixels.data, &[255, 0, 0, 255]);
+    assert_eq!(clipped.premultiplied_pixels(), &[255, 0, 0, 255]);
 }
 
 /// 大图切成横条几个线程一起缩，条和条接起来的地方和整块缩的一样。
@@ -162,4 +162,81 @@ fn bands_scaled_apart_join_without_a_seam() {
         .map(|(a, b)| a.abs_diff(*b))
         .max();
     assert!(apart <= Some(1), "差了 {apart:?}");
+}
+
+/// 每个像素都不一样的一张，`alpha` 一样浓。
+fn noise(width: u32, height: u32, alpha: u8) -> Image {
+    let rgba = (0..width * height).flat_map(|at| {
+        let [r, g, b, _] = at.wrapping_mul(2_654_435_761).to_le_bytes();
+        [r, g, b, alpha]
+    });
+    Image::from_rgba(width, height, rgba.collect()).expect("尺寸对")
+}
+
+/// 画的时候才缩的，和先缩好一张再画的一样；一块块重画的接起来和整块画的一点不差。
+#[test]
+fn a_region_scaled_while_painting_looks_like_one_scaled_ahead() {
+    let slope = (0..160 * 120u32).flat_map(|at| {
+        let (x, y) = ((at % 160) as u8, (at / 160) as u8);
+        [x, 2 * y, 90, 255]
+    });
+    let slope = Image::from_rgba(160, 120, slope.collect()).expect("尺寸对");
+    let grown = Rect::new(7, 5, 380, 290);
+    let shrunk = Rect::new(7, 5, 61, 47);
+    let region = [10.5, 4.0, 120.0, 100.25];
+    for (photo, rect, tolerance) in [
+        (&noise(160, 120, 255), grown, 3),
+        (&noise(160, 120, 130), grown, 3),
+        (&slope, shrunk, 2),
+    ] {
+        let frame = rect.inset(3);
+        let paint = |pieces: &[Rect], draw: &dyn Fn(&mut Painter)| {
+            let mut canvas = Canvas::new(400, 300);
+            for piece in pieces {
+                draw(&mut canvas.painter(*piece));
+            }
+            canvas
+        };
+        let everything = [Rect::new(0, 0, 400, 300)];
+        let (width, height) = (rect.width as u32, rect.height as u32);
+        let scaled = photo.region_scaled(region, width, height, Resample::Quick);
+        let ahead = paint(&everything, &|painter| {
+            painter.draw_image(&scaled, (rect.x, rect.y), frame, 12.0);
+        });
+        let late = |painter: &mut Painter| {
+            painter.draw_image_region(photo, region, rect, frame, 12.0);
+        };
+        let whole = paint(&everything, &late);
+        let apart = ahead.pixels().iter().zip(whole.pixels());
+        let apart = apart.map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(apart <= Some(tolerance), "差了 {apart:?}");
+        let pieces = [
+            Rect::new(0, 0, 150, 300),
+            Rect::new(150, 0, 250, 91),
+            Rect::new(150, 91, 250, 209),
+        ];
+        assert!(whole.pixels() == paint(&pieces, &late).pixels());
+    }
+}
+
+/// 要缩的图画到才缩：排了版没露出来的不花时间，缩好了不再拿着原图。
+#[test]
+fn a_scaled_picture_waits_until_it_is_painted() {
+    let photo = noise(160, 120, 255);
+    let source = photo.watch();
+    let scaled = photo.scaled(40, 30);
+    drop(photo);
+    let mut canvas = Canvas::new(100, 100);
+    let seen = Rect::new(0, 0, 100, 50);
+    let at = |y| ((0, y), Rect::new(0, y, 40, 30));
+    let (below, frame) = at(60);
+    canvas.painter(seen).draw_image(&scaled, below, frame, 0.0);
+    assert!(
+        scaled.yet_to_scale().is_some() && source.is_alive(),
+        "画在外面"
+    );
+    let (inside, frame) = at(10);
+    canvas.painter(seen).draw_image(&scaled, inside, frame, 0.0);
+    assert!(scaled.yet_to_scale().is_none() && !source.is_alive());
+    assert_eq!(canvas.rgba_at(20, 20)[3], 255);
 }

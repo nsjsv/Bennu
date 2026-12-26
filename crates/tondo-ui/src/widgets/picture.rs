@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use tondo::{Image, ImageWatch, Painter, Resample, Svg};
+use tondo::{Image, ImageWatch, Painter, Rect, Svg};
 
 use crate::theme::Corner;
 use crate::units::{Constraints, Extent, Frame, Length};
@@ -22,8 +22,8 @@ pub enum Fit {
 }
 
 impl Fit {
-    /// 原来 `natural` 大的图放进 `room`：缩成多宽、多高，左上角在哪（铺满时是负的）。
-    fn place(self, natural: Extent, room: Extent) -> ((u32, u32), (i32, i32)) {
+    /// 原来 `natural` 大的图放进 `room`：画在哪（铺满时伸到外面）。
+    fn place(self, natural: Extent, room: Extent) -> Rect {
         let finite = |ratio: f32| if ratio.is_finite() { ratio } else { 0.0 };
         let (across, down) = (
             finite(room.width / natural.width),
@@ -35,14 +35,15 @@ impl Fit {
             Fit::Stretch => (across, down),
         };
         let (width, height) = (
-            (natural.width * ratio_x).round() as u32,
-            (natural.height * ratio_y).round() as u32,
+            (natural.width * ratio_x).round(),
+            (natural.height * ratio_y).round(),
         );
-        let offset = (
-            ((room.width - width as f32) / 2.0).round() as i32,
-            ((room.height - height as f32) / 2.0).round() as i32,
-        );
-        ((width, height), offset)
+        Rect::new(
+            ((room.width - width) / 2.0).round() as i32,
+            ((room.height - height) / 2.0).round() as i32,
+            width as i32,
+            height as i32,
+        )
     }
 }
 
@@ -147,10 +148,13 @@ pub struct Picture {
     /// 圆角（逻辑像素）。
     corner: Corner,
     frame: Frame,
-    /// 按现在的大小缩好的图，和它左上角离控件左上角多远（物理像素，铺满时是负的）。
-    shown: Option<(Image, (i32, i32))>,
-    /// `shown` 缩得粗（[`LayoutCx::in_passing`]），停下来要重缩。
-    rough: bool,
+    shown: Option<Shown>,
+}
+
+/// 画哪张图、画在哪：从控件左上角算起（物理像素，铺满时伸到外面）。
+struct Shown {
+    image: Image,
+    at: Rect,
 }
 
 /// 显示一张图片（应用解好码交进来）。
@@ -170,7 +174,6 @@ fn picture(source: Source) -> Picture {
         corner: Corner::Square,
         frame: Frame::default(),
         shown: None,
-        rough: false,
     }
 }
 
@@ -220,45 +223,30 @@ impl<S: 'static> Widget<S> for Picture {
         let (natural_width, natural_height) = self.source.natural();
         let natural = Extent::new(cx.px(natural_width), cx.px(natural_height));
         let own = constraints.fit(self.frame, natural, cx.scale());
-        let mut placed = self.fit.place(natural, own);
-        // 从大图那里飞回来的，自己这点像素拉到那么大是糊的。
-        let sharper = match &self.source {
-            Source::Image(image) if placed.0 .0 > image.width() => cx
-                .picture_left()
-                .filter(|left| left.width() > image.width()),
-            Source::Image(_) | Source::Svg(_) => None,
-        };
-        if let Some(sharper) = sharper {
-            let natural = Extent::new(sharper.width() as f32, sharper.height() as f32);
-            placed = self.fit.place(natural, own);
-        }
-        let ((width, height), offset) = placed;
-        let was_rough = std::mem::replace(&mut self.rough, cx.is_in_passing());
-        let fresh = was_rough != self.rough
-            || self
-                .shown
-                .as_ref()
-                .is_none_or(|(image, _)| (image.width(), image.height()) != (width, height));
-        if fresh {
-            let scaled = match (&self.source, self.rough) {
-                (Source::Image(own), true) => {
-                    let image = sharper.unwrap_or(own);
-                    let whole = [
-                        0.0,
-                        0.0,
-                        f64::from(image.width()),
-                        f64::from(image.height()),
-                    ];
-                    image.region_scaled(whole, width, height, Resample::Quick)
+        let mut at = self.fit.place(natural, own);
+        self.shown = Some(match &self.source {
+            // 路上的一帧画的时候才缩（[`Painter::draw_image_region`]），落下以后换成缩清楚的。
+            Source::Image(image) if cx.is_in_passing() => {
+                // 从大图那里飞回来的，自己这点像素拉到那么大是糊的。
+                let sharper = cx
+                    .picture_left()
+                    .filter(|left| at.width > image.width() as i32 && left.width() > image.width());
+                if let Some(left) = sharper {
+                    let natural = Extent::new(left.width() as f32, left.height() as f32);
+                    at = self.fit.place(natural, own);
                 }
-                (Source::Image(_), false) | (Source::Svg(_), _) => {
-                    cx.shared.pictures.get(&self.source, width, height)
-                }
-            };
-            self.shown = Some((scaled, offset));
-        } else if let Some((_, placed)) = &mut self.shown {
-            *placed = offset;
-        }
+                let image = sharper.unwrap_or(image).clone();
+                Shown { image, at }
+            }
+            Source::Image(_) | Source::Svg(_) => {
+                let size = (at.width as u32, at.height as u32);
+                let shown = self.shown.take().map(|shown| shown.image);
+                let scaled = shown.filter(|image| (image.width(), image.height()) == size);
+                let image =
+                    scaled.unwrap_or_else(|| cx.shared.pictures.get(&self.source, size.0, size.1));
+                Shown { image, at }
+            }
+        });
         own
     }
 
@@ -270,22 +258,16 @@ impl<S: 'static> Widget<S> for Picture {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        if let Some((image, (dx, dy))) = &self.shown {
-            let bounds = cx.bounds;
-            let origin = (bounds.x + dx, bounds.y + dy);
-            // 圆角跟着露出来的那块走：放进去时是图片本身，铺满时是控件的框。
-            let shown = tondo::Rect::new(
-                origin.0,
-                origin.1,
-                image.width() as i32,
-                image.height() as i32,
-            )
-            .intersect(bounds);
-            let radius = cx
-                .corner(self.corner)
-                .min(shown.width.min(shown.height) as f32 / 2.0);
-            painter.draw_image(image, origin, shown, radius);
-        }
+        let Some(Shown { image, at }) = &self.shown else {
+            return;
+        };
+        let at = at.translate(cx.bounds.x, cx.bounds.y);
+        // 圆角跟着露出来的那块走：放进去时是图片本身，铺满时是控件的框。
+        let frame = at.intersect(cx.bounds);
+        let radius = cx
+            .corner(self.corner)
+            .min(frame.width.min(frame.height) as f32 / 2.0);
+        painter.draw_image_region(image, image.whole(), at, frame, radius);
     }
 }
 

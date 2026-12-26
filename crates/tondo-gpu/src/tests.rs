@@ -562,6 +562,44 @@ fn images_coming_and_going_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
+/// 画的时候才缩的图：放大、缩小、只取一块，在图集里和自己一张的，都和 CPU 缩的一样；不再画了的原图放掉以后，后面的照样对。
+#[test]
+fn images_scaled_while_painting_match_the_cpu() {
+    let Some(context) = context() else {
+        return;
+    };
+    let small = gradient(90, 60, 255);
+    let glass = gradient(120, 120, 120);
+    let large = gradient(1200, 900, 255);
+    let background = Color::hex(0x101418);
+    let (cpu, gpu) = both(context, |target| {
+        for step in 0..3 {
+            whole(target, |painter| {
+                painter.clear(Rect::new(0, 0, 320, 200), background);
+                let grown = Rect::new(-20, 10, 160 + 7 * step, 107 + 5 * step);
+                painter.draw_image_region(&small, small.whole(), grown, grown, 14.0);
+                let shrunk = Rect::new(150, 5, 101 - 9 * step, 101 - 9 * step);
+                painter.draw_image_region(&glass, glass.whole(), shrunk, shrunk, 0.0);
+                let cut = [200.5, 100.0, 800.0, 600.0];
+                let part = Rect::new(120, 90, 180 - 30 * step, 135 - 20 * step);
+                let frame = part.inset(6);
+                painter.draw_image_region(&large, cut, part, frame, 10.0);
+            });
+        }
+        // 停下来了：只画原来大小的，原图这时放掉；再动起来又传一次。
+        let strip = Rect::new(0, 0, 320, 80);
+        whole(target, |painter| {
+            painter.clear(strip, background);
+            painter.draw_image(&small, (4, 4), Rect::new(4, 4, 90, 60), 0.0);
+        });
+        whole(target, |painter| {
+            let again = Rect::new(200, 0, 100, 75);
+            painter.draw_image_region(&large, large.whole(), again, again, 0.0);
+        });
+    });
+    assert_close(&cpu, &gpu, 3);
+}
+
 /// 一帧 nv12（BT.709 有限范围）：每个亮度采样、每对色度采样照给的算。
 fn video(
     (width, height): (u32, u32),

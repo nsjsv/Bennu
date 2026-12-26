@@ -2,22 +2,17 @@
 //! 交进来，框架按显示尺寸缩、画，带不带圆角都行。SVG 解析一次留着，按显示尺寸画成图片。
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use fast_image_resize::images::{TypedImage, TypedImageRef};
-use fast_image_resize::pixels::U8x4;
-use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
 
 use crate::corner::{CornerMask, RoundedShape};
+use crate::image_region::ImageRegion;
+use crate::image_scale::Scaling;
 use crate::raster::Raster;
-use crate::scene::{share_bands, Command};
+use crate::scene::Command;
 use crate::{Painter, Rect};
-
-/// 缩图时一条多少像素：太窄的话相邻两条在接缝上重算的占得多。
-const BAND_PIXELS: usize = 256 * 1024;
 
 /// 一张图片。克隆只多一个引用；两张图「一样」指的是同一份像素（换图时控件靠它认出来要重缩）。
 /// 能交给别的线程：缩略图在后台解码、预乘好整张交回界面，界面线程不碰像素。
@@ -29,10 +24,17 @@ pub struct Image {
 struct Pixels {
     width: u32,
     height: u32,
+    /// 还没缩的（[`crate::image_scale`]）没有，第一次用到时按 `scaling` 缩好。
+    bitmap: OnceLock<Bitmap>,
+    /// 缩好了就放掉原图。
+    scaling: Mutex<Option<Scaling>>,
+}
+
+pub(crate) struct Bitmap {
     /// 预乘透明度，一行接一行，字节顺序和画布一样。
-    data: Box<[u8]>,
+    pub(crate) data: Box<[u8]>,
     /// 每个像素都不透明（照片）：画的时候整行拷，不用逐个看要不要混色。
-    opaque: bool,
+    pub(crate) opaque: bool,
 }
 
 /// [`Image::watch`] 给的：不留着像素，只认得出是不是还是那一份。
@@ -91,41 +93,74 @@ impl Image {
 
     /// `data` 每个像素都不透明、是画布的字节顺序（视频的一帧）：不用再扫一遍看透不透。
     pub(crate) fn opaque(width: u32, height: u32, data: Box<[u8]>) -> Self {
-        Self {
-            pixels: Arc::new(Pixels {
-                width,
-                height,
-                data,
-                opaque: true,
-            }),
-        }
+        let bitmap = Bitmap { data, opaque: true };
+        Self::new(width, height, OnceLock::from(bitmap), None)
     }
 
     /// 没有别人还拿着就把像素交回来，好给下一张用。
     pub(crate) fn into_data(self) -> Option<Box<[u8]>> {
-        Arc::into_inner(self.pixels).map(|pixels| pixels.data)
+        let pixels = Arc::into_inner(self.pixels)?;
+        pixels.bitmap.into_inner().map(|bitmap| bitmap.data)
     }
 
     /// `data` 已经预乘、是画布的字节顺序。
     pub(crate) fn premultiplied(width: u32, height: u32, data: Vec<u8>) -> Self {
         let opaque = data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
+        let bitmap = Bitmap {
+            data: data.into_boxed_slice(),
+            opaque,
+        };
+        Self::new(width, height, OnceLock::from(bitmap), None)
+    }
+
+    /// 用到像素时才按 `scaling` 缩到 `width × height`。
+    pub(crate) fn to_scale(width: u32, height: u32, scaling: Scaling) -> Self {
+        Self::new(width, height, OnceLock::new(), Some(scaling))
+    }
+
+    fn new(width: u32, height: u32, bitmap: OnceLock<Bitmap>, scaling: Option<Scaling>) -> Self {
         Self {
             pixels: Arc::new(Pixels {
                 width,
                 height,
-                data: data.into_boxed_slice(),
-                opaque,
+                bitmap,
+                scaling: Mutex::new(scaling),
             }),
         }
+    }
+
+    fn bitmap(&self) -> &Bitmap {
+        self.pixels.bitmap.get_or_init(|| {
+            let mut scaling = self.pixels.scaling.lock().expect("取出来时不会出错");
+            let scaling = scaling.take().expect("还没缩的记着怎么缩");
+            scaling.carry_out(self.width(), self.height())
+        })
+    }
+
+    /// 还没缩的话，缩它一共要碰多少个像素。
+    pub(crate) fn yet_to_scale(&self) -> Option<u64> {
+        if self.pixels.bitmap.get().is_some() {
+            return None;
+        }
+        let scaling = self.pixels.scaling.lock().expect("取出来时不会出错");
+        let [_, _, width, height] = scaling.as_ref()?.crop;
+        let drawn = u64::from(self.width()) * u64::from(self.height());
+        Some((width * height) as u64 + drawn)
     }
 
     pub fn width(&self) -> u32 {
         self.pixels.width
     }
 
+    /// 左上角放在 `origin` 时占哪。
+    fn placed_at(&self, origin: (i32, i32)) -> Rect {
+        let size = (self.width() as i32, self.height() as i32);
+        Rect::new(origin.0, origin.1, size.0, size.1)
+    }
+
     /// 每个像素都不透明：盖在上面时底下的看不见。
     pub fn is_opaque(&self) -> bool {
-        self.pixels.opaque
+        self.bitmap().opaque
     }
 
     /// 这份像素的身份（地址）：拿来当缓存的键。只在这张图还活着时有意义。
@@ -139,7 +174,7 @@ impl Image {
 
     /// 预乘的像素，一行接一行，字节顺序和画布一样（别的画法上传成纹理用）。
     pub fn premultiplied_pixels(&self) -> &[u8] {
-        &self.pixels.data
+        &self.bitmap().data
     }
 
     /// 盯着这份像素：按 [`Image::identity`] 缓存它的（显卡上的纹理）拿这个认出像素已经没了——地址会被
@@ -147,122 +182,6 @@ impl Image {
     pub fn watch(&self) -> ImageWatch {
         ImageWatch(Arc::downgrade(&self.pixels))
     }
-
-    /// 缩放到 `width × height`（物理像素）。缩小按面积卷积，不糊、不闪；空图、零尺寸返回空图。
-    pub fn scaled(&self, width: u32, height: u32) -> Image {
-        if (width, height) == (self.width(), self.height()) {
-            return self.clone();
-        }
-        self.resampled(None, width, height, Resample::Smooth)
-    }
-
-    /// 只取 `region`（按原图像素算的 x、y、宽、高，可以带小数），缩放到 `width × height`：放大看图时
-    /// 只缩看得见的那块，放到几十倍也只算一屏的像素。`region` 超出原图的部分不算。
-    pub fn region_scaled(
-        &self,
-        region: [f64; 4],
-        width: u32,
-        height: u32,
-        resample: Resample,
-    ) -> Image {
-        let [x, y, region_width, region_height] = region;
-        let left = x.clamp(0.0, f64::from(self.width()));
-        let top = y.clamp(0.0, f64::from(self.height()));
-        let right = (x + region_width).clamp(left, f64::from(self.width()));
-        let bottom = (y + region_height).clamp(top, f64::from(self.height()));
-        self.resampled(
-            Some([left, top, right - left, bottom - top]),
-            width,
-            height,
-            resample,
-        )
-    }
-
-    fn resampled(
-        &self,
-        crop: Option<[f64; 4]>,
-        width: u32,
-        height: u32,
-        resample: Resample,
-    ) -> Image {
-        let empty =
-            || Self::premultiplied(width, height, vec![0; width as usize * height as usize * 4]);
-        if width == 0 || height == 0 || self.width() == 0 || self.height() == 0 {
-            return empty();
-        }
-        if crop
-            .is_some_and(|[_, _, crop_width, crop_height]| crop_width <= 0.0 || crop_height <= 0.0)
-        {
-            return empty();
-        }
-        let source =
-            TypedImageRef::<U8x4>::from_buffer(self.width(), self.height(), &self.pixels.data)
-                .expect("建图时核对过像素数");
-        let [left, top, crop_width, crop_height] =
-            crop.unwrap_or([0.0, 0.0, f64::from(self.width()), f64::from(self.height())]);
-        let algorithm = match resample {
-            // 缩小按 Lanczos 取面积平均（不糊、不闪）；放大用 Catmull-Rom，一样清楚、滤波窗口小一半。
-            Resample::Smooth if f64::from(width) < crop_width => {
-                ResizeAlg::Convolution(FilterType::Lanczos3)
-            }
-            Resample::Smooth => ResizeAlg::Convolution(FilterType::CatmullRom),
-            Resample::Quick => ResizeAlg::Convolution(FilterType::Bilinear),
-            Resample::Pixels => ResizeAlg::Nearest,
-        };
-        // 像素已经预乘过：不让它再乘、除一次透明度。
-        let options = ResizeOptions::new().resize_alg(algorithm).use_alpha(false);
-        // 切成横条几个线程一起缩：每一条按自己在整块里的位置取原图，接起来和一次缩完的一样。
-        let row = width as usize * 4;
-        let band = (BAND_PIXELS / width as usize).max(1);
-        let per_row = crop_height / f64::from(height);
-        let mut pixels = vec![0; row * height as usize];
-        let opaque = AtomicBool::new(true);
-        share_bands(&mut pixels, row * band, |index, rows| {
-            let first = index * band;
-            let count = rows.len() / row;
-            let mut target = TypedImage::<U8x4>::from_buffer(width, count as u32, rows)
-                .expect("这一条正好这么多行");
-            // 乘出来的可能比原图的底边多一丁点，夹回去。
-            let edge = |row: usize| (top + per_row * row as f64).min(f64::from(self.height()));
-            let from = edge(first);
-            let options = options.crop(left, from, crop_width, edge(first + count) - from);
-            Resizer::new()
-                .resize_typed(&source, &mut target, &options)
-                .expect("取的那一块在原图里面");
-            for pixel in rows.as_chunks_mut::<4>().0 {
-                let alpha = pixel[3];
-                if alpha == 255 {
-                    continue;
-                }
-                opaque.store(false, Ordering::Relaxed);
-                // Lanczos 和 Catmull-Rom 有负的瓣：透明边上颜色会冲过透明度（预乘的颜色不能比透明度大），
-                // 混色时一个通道就溢到下一个里去了。压回透明度以内。
-                for channel in &mut pixel[..3] {
-                    *channel = (*channel).min(alpha);
-                }
-            }
-        });
-        Self {
-            pixels: Arc::new(Pixels {
-                width,
-                height,
-                data: pixels.into_boxed_slice(),
-                opaque: opaque.into_inner(),
-            }),
-        }
-    }
-}
-
-/// 缩放时怎么取像素。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Resample {
-    /// 最清楚：缩小取面积平均，放大用三次插值。停下来以后用这个。
-    #[default]
-    Smooth,
-    /// 双线性，快几倍：缩放、拖动动画的每一帧用这个，停下来再换成清楚的。
-    Quick,
-    /// 按像素块放大，不插值（看清一个个像素，放大到超过原图以后）。
-    Pixels,
 }
 
 impl PartialEq for Image {
@@ -361,12 +280,44 @@ impl Painter<'_> {
     /// 把 `image` 的左上角放在 `origin`，只露出 `frame` 里的部分，`frame` 带 `radius` 的圆角
     /// （铺满裁掉两边的缩略图，圆角跟着露出来的那块走）。不透明的像素直接拷，半透明的混色。
     pub fn draw_image(&mut self, image: &Image, origin: (i32, i32), frame: Rect, radius: f32) {
-        let placed = Rect::new(
-            origin.0,
-            origin.1,
-            image.width() as i32,
-            image.height() as i32,
-        );
+        let placed = image.placed_at(origin);
+        self.place_image(placed, frame, radius, |rounded| Command::Image {
+            image: image.clone(),
+            origin,
+            frame,
+            rounded,
+        });
+    }
+
+    /// `image` 的 `region`（按它的像素算的 x、y、宽、高，在它里面）画成 `rect` 那么大，画的时候才缩（[`Resample::Quick`]），
+    /// 不另存一张：每一帧都换大小的（飞着、缩放着的图）用这个，停下来再画缩清楚的。整张原来大小的照拷。`frame`、
+    /// `radius` 同 [`Self::draw_image`]。
+    pub fn draw_image_region(
+        &mut self,
+        image: &Image,
+        region: [f64; 4],
+        rect: Rect,
+        frame: Rect,
+        radius: f32,
+    ) {
+        let origin = (rect.x, rect.y);
+        if region == image.whole() && rect == image.placed_at(origin) {
+            return self.draw_image(image, origin, frame, radius);
+        }
+        self.place_image(rect, frame, radius, |rounded| Command::ImageRegion {
+            drawn: Box::new(ImageRegion::new(image.clone(), region, rect)),
+            frame,
+            rounded,
+        });
+    }
+
+    fn place_image(
+        &mut self,
+        placed: Rect,
+        frame: Rect,
+        radius: f32,
+        command: impl FnOnce(Option<(RoundedShape, Arc<CornerMask>)>) -> Command,
+    ) {
         let shown = placed.intersect(frame);
         if !shown.intersects(self.clip()) {
             return;
@@ -375,15 +326,7 @@ impl Painter<'_> {
             let shape = RoundedShape::new(frame, radius, 0.0);
             (shape, self.caches.corners.mask_for(&shape))
         });
-        self.record(
-            shown,
-            Command::Image {
-                image: image.clone(),
-                origin,
-                frame,
-                rounded,
-            },
-        );
+        self.record(shown, command(rounded));
     }
 }
 
@@ -419,6 +362,13 @@ impl Painter<'_> {
     }
 }
 
+/// 摆好的一块像素：占 `placed`，一行接一行。
+pub(crate) struct Laid<'a> {
+    pub(crate) placed: Rect,
+    pub(crate) data: &'a [u8],
+    pub(crate) opaque: bool,
+}
+
 impl Raster<'_> {
     /// 见 [`Painter::draw_image`]；`corners` 是 `frame` 的圆角的覆盖率表，没有圆角时没有。
     pub(crate) fn draw_image(
@@ -428,12 +378,17 @@ impl Raster<'_> {
         frame: Rect,
         corners: Option<&CornerMask>,
     ) {
-        let placed = Rect::new(
-            origin.0,
-            origin.1,
-            image.width() as i32,
-            image.height() as i32,
-        );
+        let Bitmap { data, opaque } = image.bitmap();
+        let laid = Laid {
+            placed: image.placed_at(origin),
+            data,
+            opaque: *opaque,
+        };
+        self.lay(&laid, frame, corners);
+    }
+
+    pub(crate) fn lay(&mut self, laid: &Laid, frame: Rect, corners: Option<&CornerMask>) {
+        let placed = laid.placed;
         let area = placed.intersect(frame).intersect(self.clip);
         if area.is_empty() {
             return;
@@ -441,8 +396,7 @@ impl Raster<'_> {
         let size = corners.map_or(0, |mask| mask.size);
         let rows =
             (frame.y + size).min(frame.bottom())..(frame.bottom() - size).max(frame.y + size);
-        let source = &image.pixels.data;
-        let stride = image.width() as usize * 4;
+        let stride = placed.width as usize * 4;
         for y in area.y..area.bottom() {
             // 角那几行：角上的像素按覆盖率淡掉，其余照常。
             let corner_row = corners.filter(|_| !rows.contains(&y)).map(|mask| {
@@ -456,7 +410,7 @@ impl Raster<'_> {
                     mask.solid_from[row as usize],
                 )
             });
-            let line = &source[(y - origin.1) as usize * stride..][..stride];
+            let line = &laid.data[(y - placed.y) as usize * stride..][..stride];
             // 角上没盖满的那几列逐个按覆盖率淡掉；中间那段（含角里已经盖满的列）不透明的图整段拷，
             // 半透明的逐个混色。
             let (middle_from, middle_to) = match corner_row {
@@ -467,9 +421,9 @@ impl Raster<'_> {
                 None => (area.x, area.right()),
             };
             let middle_to = middle_to.max(middle_from);
-            let copy = image.pixels.opaque && self.copies_opaque();
+            let copy = laid.opaque && self.copies_opaque();
             if copy {
-                let from = (middle_from - origin.0) as usize * 4;
+                let from = (middle_from - placed.x) as usize * 4;
                 let length = (middle_to - middle_from) as usize * 4;
                 self.span_mut(y, middle_from, middle_to)
                     .copy_from_slice(&line[from..from + length]);
@@ -479,7 +433,7 @@ impl Raster<'_> {
                 .chain(per_pixel)
                 .chain(middle_to..area.right())
             {
-                let at = (x - origin.0) as usize * 4;
+                let at = (x - placed.x) as usize * 4;
                 let mut pixel: [u8; 4] = line[at..at + 4].try_into().expect("一个像素四个字节");
                 if let Some((corner, _)) = corner_row {
                     let column = if x < frame.x + size {

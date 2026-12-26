@@ -74,6 +74,14 @@ pub enum Primitive<'a> {
         frame: Rect,
         rounded: Option<Shape>,
     },
+    /// 图片的 `region`（按它的像素算的 x、y、宽、高）按双线性画成 `rect` 那么大，缩小时取面积平均；`frame`、`rounded` 同上。
+    ImageRegion {
+        image: &'a Image,
+        region: [f64; 4],
+        rect: Rect,
+        frame: Rect,
+        rounded: Option<Shape>,
+    },
     /// 一帧视频，缩到 `rect` 那么大画（显卡那一路在着色器里换颜色、缩放）。
     Video {
         video: &'a crate::video::VideoFrame,
@@ -142,31 +150,71 @@ pub enum MaskKey {
     Glyph(u64),
 }
 
-/// 画之前调：这几步（连同组里的）用到、还没光栅化的字形分给画的那几个线程光栅化好。在一个线程上逐个做的话，
-/// 进一个新目录一屏一两百个没见过的字要好几毫秒。
-pub fn rasterize_glyphs(steps: &[Step]) {
-    fn collect<'a>(steps: &'a [Step], pending: &mut Vec<&'a Glyph>) {
+/// 画之前调：这几步（连同组里的）用到、还没有像素的字形和图片分给画的那几个线程光栅化、缩好。在一个线程上逐个做的话，进一个
+/// 新目录一屏一两百个没见过的字、几十张缩略图要十几毫秒。
+pub fn ready_pixels(steps: &[Step]) {
+    let mut awaited = Awaited::default();
+    awaited.collect(steps);
+    let Awaited {
+        glyphs, mut images, ..
+    } = awaited;
+    // 一个字形二三十微秒：只有几个时叫别的线程不划算。
+    const WORTH_SHARING: usize = 16;
+    let pool = crate::scene::pool();
+    match pool.filter(|_| glyphs.len() >= WORTH_SHARING) {
+        Some(pool) => pool.install(|| {
+            glyphs.par_iter().for_each(|glyph| {
+                glyph.image();
+            });
+        }),
+        None => glyphs.iter().for_each(|glyph| {
+            glyph.image();
+        }),
+    }
+    // 同一张图几处画着：不让几个线程等着同一张。
+    images.sort_unstable_by_key(|image| image.identity());
+    images.dedup_by_key(|image| image.identity());
+    // 一个像素几纳秒，一共不到半毫秒的不叫。只有一张时它自己分成几条缩。
+    const PIXELS_WORTH_SHARING: u64 = 128 * 1024;
+    match pool.filter(|_| images.len() > 1 && awaited.pixels >= PIXELS_WORTH_SHARING) {
+        Some(pool) => pool.install(|| {
+            images.par_iter().for_each(|image| {
+                image.premultiplied_pixels();
+            });
+        }),
+        None => images.iter().for_each(|image| {
+            image.premultiplied_pixels();
+        }),
+    }
+}
+
+/// 画之前还没有像素的。
+#[derive(Default)]
+struct Awaited<'a> {
+    glyphs: Vec<&'a Glyph>,
+    images: Vec<&'a Image>,
+    /// 缩这些图片一共要碰多少个像素。
+    pixels: u64,
+}
+
+impl<'a> Awaited<'a> {
+    fn collect(&mut self, steps: &'a [Step]) {
         for step in steps {
             match &step.command {
-                Command::Glyph { glyph, .. } if !glyph.is_rasterized() => pending.push(glyph),
-                Command::Group { steps, .. } => collect(steps, pending),
+                Command::Glyph { glyph, .. } if !glyph.is_rasterized() => self.glyphs.push(glyph),
+                Command::Image { image, .. } => self.add(image),
+                Command::ImageRegion { drawn, .. } => self.add(&drawn.image),
+                Command::Group { steps, .. } => self.collect(steps),
                 _ => {}
             }
         }
     }
-    let mut pending = Vec::new();
-    collect(steps, &mut pending);
-    // 一个字形二三十微秒：只有几个时叫别的线程不划算。
-    const WORTH_SHARING: usize = 16;
-    match crate::scene::pool().filter(|_| pending.len() >= WORTH_SHARING) {
-        Some(pool) => pool.install(|| {
-            pending.par_iter().for_each(|glyph| {
-                glyph.image();
-            });
-        }),
-        None => pending.iter().for_each(|glyph| {
-            glyph.image();
-        }),
+
+    fn add(&mut self, image: &'a Image) {
+        if let Some(pixels) = image.yet_to_scale() {
+            self.images.push(image);
+            self.pixels += pixels;
+        }
     }
 }
 
@@ -253,6 +301,17 @@ impl Step {
             } => Primitive::Image {
                 image,
                 origin: *origin,
+                frame: *frame,
+                rounded: rounded.as_ref().map(|(shape, _)| shape.view()),
+            },
+            Command::ImageRegion {
+                drawn,
+                frame,
+                rounded,
+            } => Primitive::ImageRegion {
+                image: &drawn.image,
+                region: drawn.region,
+                rect: drawn.rect,
                 frame: *frame,
                 rounded: rounded.as_ref().map(|(shape, _)| shape.view()),
             },

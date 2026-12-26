@@ -62,6 +62,8 @@ pub(crate) struct Frame {
     /// 这一帧画好的组的层，贴回去时读（[`Pass::Layer`]）。
     pub(crate) layers: Vec<wgpu::BindGroup>,
     pub(crate) work: Vec<Work>,
+    /// 这一帧在 CPU 上缩的：交上去以前留着，地址不能让给别的图（纹理按地址认）。
+    pub(crate) scaled_here: Vec<tondo::Image>,
     /// 正在往上加批的那一段。
     current: Option<Draw>,
     /// 接下来加的实例都挪这么多（画组的内容时，组装进那一层的哪一块）。
@@ -137,5 +139,6 @@ impl Frame {
         self.blurs.clear();
         self.layers.clear();
         self.work.clear();
+        self.scaled_here.clear();
     }
 }

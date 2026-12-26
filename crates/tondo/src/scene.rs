@@ -14,6 +14,7 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::corner::{CornerMask, RoundedShape};
 use crate::glyph::Glyph;
+use crate::image_region::ImageRegion;
 use crate::raster::Raster;
 use crate::shadow::ShadowField;
 use crate::{Color, Image, Rect};
@@ -95,6 +96,12 @@ pub(crate) enum Command {
     Image {
         image: Image,
         origin: (i32, i32),
+        frame: Rect,
+        rounded: Option<(RoundedShape, Arc<CornerMask>)>,
+    },
+    /// 图片的一块，画的时候才缩；`frame`、`rounded` 同上。
+    ImageRegion {
+        drawn: Box<ImageRegion>,
         frame: Rect,
         rounded: Option<(RoundedShape, Arc<CornerMask>)>,
     },
@@ -183,6 +190,7 @@ impl Step {
             | Command::Mask { .. }
             | Command::Glyph { .. }
             | Command::Image { .. }
+            | Command::ImageRegion { .. }
             | Command::Shadow { .. }
             | Command::Polyline { .. }
             | Command::Circle { .. }
@@ -276,6 +284,14 @@ impl Step {
                 let corners = rounded.as_ref().map(|(_, corners)| &**corners);
                 raster.draw_image(image, *origin, *frame, corners);
             }
+            Command::ImageRegion {
+                drawn,
+                frame,
+                rounded,
+            } => {
+                let corners = rounded.as_ref().map(|(_, corners)| &**corners);
+                raster.draw_image_region(drawn, *frame, corners);
+            }
             Command::Video { rect, picture, .. } => {
                 let picture = picture.get().expect("分条画之前转好了");
                 raster.draw_image(picture, (rect.x, rect.y), *rect, None);
@@ -337,7 +353,7 @@ pub(crate) fn rasterize(
     let area = regions.iter().map(Rect::area).sum();
     steps.iter().for_each(Step::convert_videos);
     // 条按面积切：滚动只露出窄窄一条，里面几百个没见过的字就都落在一两个线程上。
-    crate::rasterize_glyphs(steps);
+    crate::ready_pixels(steps);
     let mut rest = steps;
     loop {
         let blurs = |step: &Step| {

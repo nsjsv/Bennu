@@ -1,6 +1,6 @@
 // 贴图类图元：单色蒙版（图标、灰度字形，图集里一个通道）、彩色字形（图集里直通的 RGBA）、图片（预乘的，
 // 可以带圆角）、组先画进去的那一层。都按整像素一一对应地取（不缩放、不过滤），和 CPU 路逐像素一样；转着的
-// 蒙版自己取四格混，也和 CPU 路一样地算。
+// 蒙版自己取四格混，也和 CPU 路一样地算；画的时候才缩的图片按双线性取，缩小时一个像素里均匀取几点平均。
 
 // 画到的那张纹理多大，它左上角那个像素在画布上的位置。坐标都按画布算（各个实例再挪 offset）。
 struct Viewport {
@@ -16,11 +16,12 @@ struct Sprite {
     // 贴图左上角在画布上的位置、在纹理里的位置。
     @location(1) place: vec4<f32>,
     @location(2) color: vec4<f32>,
-    // 图片的圆角：四条边，弯曲范围、指数。转着的蒙版：宽、高，转角的 cos、sin。
+    // 图片的圆角：四条边，弯曲范围、指数。转着的蒙版：宽、高，转角的 cos、sin。画的时候才缩的图片：place 是图在纹理里
+    // 占的四条边，color 是画布坐标怎么换成纹理里的（xy 加上坐标乘 zw）。
     @location(3) edges: vec4<f32>,
     @location(4) corner: vec2<f32>,
     // 0 单色蒙版，1 彩色字形，2 图片，3 带圆角的图片，4 组的那一层（按 color.a 的不透明度贴），5 带圆角的组的那一层，
-    // 6 转着的单色蒙版。
+    // 6 转着的单色蒙版，7 画的时候才缩的图片，8 带圆角的画的时候才缩的图片。
     @location(5) kind: u32,
     // 画到哪：画布坐标加上它（组装进那一层的哪一块）。
     @location(6) offset: vec2<f32>,
@@ -82,12 +83,48 @@ fn turned_coverage(in: Varyings, center: vec2<f32>) -> f32 {
     return round(upper + (lower - upper) * t.y) / 255.0;
 }
 
+// 一个像素里横竖各取几点。
+const MOST_TAPS: f32 = 4.0;
+
+// 图片在纹理里 position 处的颜色，双线性，不取到图外面去（图集里挨着别的图）。
+fn picture_at(in: Varyings, position: vec2<f32>) -> vec4<f32> {
+    let p = position - 0.5;
+    let base = floor(p);
+    let f = p - base;
+    let low = vec2<i32>(in.place.xy);
+    let high = vec2<i32>(in.place.zw) - 1;
+    let i = clamp(vec2<i32>(base), low, high);
+    let j = clamp(vec2<i32>(base) + 1, low, high);
+    let top = mix(textureLoad(source, i, 0), textureLoad(source, vec2<i32>(j.x, i.y), 0), f.x);
+    let bottom = mix(textureLoad(source, vec2<i32>(i.x, j.y), 0), textureLoad(source, j, 0), f.x);
+    return mix(top, bottom, f.y);
+}
+
+fn scaled_picture(in: Varyings, center: vec2<f32>) -> vec4<f32> {
+    let step = in.color.zw;
+    let taps = clamp(ceil(step - 0.01), vec2<f32>(1.0), vec2<f32>(MOST_TAPS));
+    var sum = vec4<f32>(0.0);
+    for (var y = 0.0; y < taps.y; y += 1.0) {
+        for (var x = 0.0; x < taps.x; x += 1.0) {
+            let within = (vec2<f32>(x, y) + 0.5) / taps - 0.5;
+            sum += picture_at(in, in.color.xy + (center + within) * step);
+        }
+    }
+    return sum / (taps.x * taps.y);
+}
+
 @fragment
 fn fs_sprite(in: Varyings) -> @location(0) vec4<f32> {
     let center = in.position.xy + viewport.origin - in.offset;
     if in.kind == 6u {
         let alpha = clamp(in.color.a, 0.0, 1.0) * turned_coverage(in, center);
         return vec4<f32>(clamp(in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * alpha, alpha);
+    }
+    if in.kind == 7u {
+        return scaled_picture(in, center);
+    }
+    if in.kind == 8u {
+        return scaled_picture(in, center) * coverage(in.edges, in.corner.x, in.corner.y, center);
     }
     let texel = vec2<i32>(floor(center) - in.place.xy + in.place.zw);
     let sample = textureLoad(source, texel, 0);

@@ -2,7 +2,7 @@
 //! 写进缓冲区、一次交上去。几个窗口的画布共用一个（管线、图集、图片纹理都只有一份）。
 
 use bytemuck::Pod;
-use tondo::{BlurPlan, Color, MaskKey, Primitive, Rect, Shape, Step, Wash};
+use tondo::{BlurPlan, Color, MaskKey, Primitive, Rect, Resample, Shape, Step, Wash};
 
 use crate::atlas::Atlas;
 use crate::blur::BlurPipeline;
@@ -115,7 +115,7 @@ impl Renderer {
         self.images.sweep();
         self.videos.sweep();
         self.layers.reset();
-        tondo::rasterize_glyphs(steps);
+        tondo::ready_pixels(steps);
         let size = canvas.texture.size();
         let bounds = Rect::new(0, 0, size.width as i32, size.height as i32);
         let mut frame = Frame::default();
@@ -125,6 +125,7 @@ impl Renderer {
         self.paint(&mut frame, (steps, &mut groups), &target, bounds, canvas);
         frame.end();
         self.submit(&mut frame);
+        self.images.release_idle_sources();
     }
 
     /// 把 `steps` 排进 `frame` 正在画的那一段（画到 `target` 上），只画在 `bound` 里。`groups` 是和它一样深的几串
@@ -206,6 +207,44 @@ impl Renderer {
                         frame.sprite(Pass::Image(home), sprite.at(at));
                     }
                 }
+                Some(Primitive::ImageRegion {
+                    image,
+                    region,
+                    rect,
+                    frame: shown,
+                    rounded,
+                }) => {
+                    if rect.intersect(shown).intersect(clip).is_empty() {
+                        continue;
+                    }
+                    let layout = &self.sprites.texture;
+                    let (device, queue) = (&self.device, &self.queue);
+                    let size = (image.width(), image.height());
+                    let sprite = match self.images.upload_source(device, queue, layout, image) {
+                        Some((home, at)) => {
+                            let from = (at, size);
+                            SpriteInstance::image_region(from, region, rect, shown, rounded, clip)
+                                .map(|sprite| (home, sprite))
+                        }
+                        // 原图大过显卡允许的纹理：在 CPU 上缩到要画的大小。
+                        None => {
+                            let size = (rect.width as u32, rect.height as u32);
+                            let image =
+                                image.region_scaled(region, size.0, size.1, Resample::Quick);
+                            let origin = (rect.x, rect.y);
+                            let sprite = SpriteInstance::image(origin, size, shown, rounded, clip);
+                            sprite
+                                .zip(self.images.upload(device, queue, layout, &image))
+                                .map(|(sprite, (home, at))| {
+                                    frame.scaled_here.push(image);
+                                    (home, sprite.at(at))
+                                })
+                        }
+                    };
+                    if let Some((home, sprite)) = sprite {
+                        frame.sprite(Pass::Image(home), sprite);
+                    }
+                }
                 Some(Primitive::Video { video, rect }) => {
                     let size = (rect.width as u32, rect.height as u32);
                     let Some(sprite) =
@@ -236,6 +275,7 @@ impl Renderer {
                                 .images
                                 .upload(&self.device, &self.queue, layout, &image)
                                 .expect("缩到了要画的大小，放得进纹理");
+                            frame.scaled_here.push(image);
                             frame.sprite(Pass::Image(home), sprite.at(at));
                         }
                     }

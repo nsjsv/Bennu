@@ -24,6 +24,8 @@ const ROUNDED_IMAGE: u32 = 3;
 const LAYER: u32 = 4;
 const ROUNDED_LAYER: u32 = 5;
 const TURNED_MASK: u32 = 6;
+const IMAGE_REGION: u32 = 7;
+const ROUNDED_IMAGE_REGION: u32 = 8;
 
 impl SpriteInstance {
     /// 贴在 `frame` 的单色蒙版，绕 `frame` 的中心顺时针转 `turn`（弧度），按 `color` 盖，只画在 `clip` 里；
@@ -84,6 +86,41 @@ impl SpriteInstance {
             None => IMAGE,
         };
         Self::new(bounds, placed, Color::TRANSPARENT, kind, rounded)
+    }
+
+    /// `size` 那么大、放在纹理 `at` 处的图片，它的 `region` 画成 `rect` 那么大（[`tondo::Primitive::ImageRegion`]）。
+    pub(crate) fn image_region(
+        (at, size): ((i32, i32), (u32, u32)),
+        region: [f64; 4],
+        rect: Rect,
+        frame: Rect,
+        rounded: Option<Shape>,
+        clip: Rect,
+    ) -> Option<Self> {
+        let kind = match rounded {
+            Some(_) => ROUNDED_IMAGE_REGION,
+            None => IMAGE_REGION,
+        };
+        let bounds = rect.intersect(frame).intersect(clip);
+        let mut sprite = Self::new(bounds, rect, Color::TRANSPARENT, kind, rounded)?;
+        let [left, top, width, height] = region;
+        let step = (
+            width / f64::from(rect.width),
+            height / f64::from(rect.height),
+        );
+        sprite.place = [
+            at.0 as f32,
+            at.1 as f32,
+            at.0 as f32 + size.0 as f32,
+            at.1 as f32 + size.1 as f32,
+        ];
+        sprite.color = [
+            (f64::from(at.0) + left - f64::from(rect.x) * step.0) as f32,
+            (f64::from(at.1) + top - f64::from(rect.y) * step.1) as f32,
+            step.0 as f32,
+            step.1 as f32,
+        ];
+        Some(sprite)
     }
 
     fn new(

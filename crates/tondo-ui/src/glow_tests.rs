@@ -7,7 +7,7 @@ use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect};
 use super::harness::Harness;
 use crate::widgets::list::cell::Cell;
 use crate::widgets::list::glow::Glow;
-use crate::{list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
+use crate::{column, list, text, App, Element, Selection, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -329,4 +329,30 @@ fn the_hover_stays_under_a_still_pointer_while_the_list_scrolls() {
         tops.push(cell.y);
     }
     assert!(tops.len() > 5, "滚了好几帧");
+}
+
+struct Folded {
+    selection: Selection,
+}
+
+impl App for Folded {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let rows = list(60, ROW as f32, |_: &Folded, index| {
+            text(format!("第 {index} 行")).into()
+        });
+        let above = column![].height(HEIGHT as f32);
+        column![above, rows.selection(self.selection.clone())].into()
+    }
+}
+
+/// 列表收得一行都露不出来时（窗格正在收起）又加选了一个：没有哪块要画，也没有哪一行好从旁边滑进来。
+#[test]
+fn choosing_one_more_while_no_row_shows_draws_nothing() {
+    let selection = Selection::only(1);
+    let mut harness = Harness::new(Folded { selection }, WIDTH, HEIGHT);
+    harness.settle();
+    harness.change(|app| app.selection = app.selection.toggled(6));
+    harness.settle();
+    let blocks = harness.runtime.bounds_of::<Glow>(MAIN_WINDOW);
+    assert_eq!(blocks.len(), 1, "只有悬停那块");
 }

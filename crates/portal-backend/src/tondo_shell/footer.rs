@@ -4,8 +4,8 @@
 use bennu_localization::tr;
 use bennu_ui_types::window;
 use tondo_ui::{
-    button, checkbox, container, fill, gathering, progress_ring, row, select, space, text,
-    text_input, tooltip, Align, Corner, Edges, Element, Tone,
+    button, checkbox, container, fill, gathering, paragraph, progress_ring, row, select, space,
+    text, text_input, tooltip, Align, Corner, Edges, Element, Tone,
 };
 
 use super::PortalShell;
@@ -259,7 +259,7 @@ fn unlock_form(
             .into(),
     ];
     if let Some(problem) = unlock.problem() {
-        let problem = text(problem.to_owned()).tone(Tone::Danger);
+        let problem = paragraph(problem.to_owned()).tone(Tone::Danger);
         form.push(Element::from(problem).key("出错"));
     }
     container(gathering(form).gap(6.0))

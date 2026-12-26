@@ -12,8 +12,8 @@ use bennu_preview::entry_icons::{path_entry_icon, EntryIcon};
 use bennu_theme::file_icons::FileIconStyle;
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::{
-    button, container, fill, gathering, icon, item, popover, rich_text, row, scroll, space, span,
-    text, text_input, wrap, Align, Corner, Edges, Element, TextSize, Tone,
+    button, container, fill, gathering, icon, item, paragraph, popover, rich_text, row, scroll,
+    space, span, text, text_input, wrap, Align, Corner, Edges, Element, TextSize, Tone,
 };
 
 use super::MainShell;
@@ -532,7 +532,7 @@ fn ended(when: Option<String>, end: &RunEnd) -> Element<MainShell> {
     };
     let mut panel = vec![match ended {
         Ok(ended) => muted(heading(ended)),
-        Err(ended) => text(heading(ended))
+        Err(ended) => paragraph(heading(ended))
             .size(TextSize::Caption)
             .tone(Tone::Danger)
             .into(),
@@ -570,7 +570,7 @@ fn muted(words: String) -> Element<MainShell> {
 }
 
 fn problem(words: String) -> Element<MainShell> {
-    container(text(words).size(TextSize::Caption).tone(Tone::Danger))
+    container(paragraph(words).size(TextSize::Caption).tone(Tone::Danger))
         .padding(Edges::symmetric(4.0, 8.0))
         .into()
 }

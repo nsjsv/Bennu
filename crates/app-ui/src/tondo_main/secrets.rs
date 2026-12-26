@@ -17,7 +17,6 @@ use crate::app::encrypted_unlock::EncryptedUnlockMessage;
 use crate::app::network_address::{
     LoginForm, NetworkAddressMessage, NetworkAddressOpen, NetworkAddressStep,
 };
-use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;
 use crate::network_connections::{
     network_connection_editor_action, network_connection_editor_title,
@@ -26,9 +25,6 @@ use crate::network_connections::{
     NetworkConnectionEditorMode, NetworkConnectionEditorState, NetworkConnectionMessage,
 };
 use desktop_linux::NetworkProtocol;
-
-/// 出错的那句最多这么多字。
-const ERROR_MAX_CHARS: usize = 96;
 
 pub(super) fn encrypted_unlock(unlock: &EncryptedUnlock) -> Element<MainShell> {
     let send = |message| Message::EncryptedUnlock(message);
@@ -338,7 +334,7 @@ pub(super) fn network_connection_editor(
         editor
             .error
             .as_ref()
-            .map(|problem| error(format_middle_ellipsized_text(problem, ERROR_MAX_CHARS))),
+            .map(|problem| error(problem.to_owned())),
     );
     let cancel = button(tr!("Cancel"))
         .plain()

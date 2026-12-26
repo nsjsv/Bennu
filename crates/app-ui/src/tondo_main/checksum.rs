@@ -6,8 +6,8 @@ use std::sync::Arc;
 use bennu_theme::icons::IconSymbol;
 use file_core::{ChecksumAlgorithm, ALL_CHECKSUM_ALGORITHMS};
 use tondo_ui::{
-    button, container, fill, gathering, icon, icon_button, list, row, rule, text, text_input,
-    Align, Corner, Edges, Element, Selection, Tone,
+    button, container, fill, gathering, icon, icon_button, list, paragraph, row, rule, text,
+    text_input, Align, Corner, Edges, Element, Selection, Tone,
 };
 
 use super::dialogs::{field, framed_scrolling};
@@ -282,7 +282,7 @@ fn retry(shell: &MainShell, words: String) -> Element<MainShell> {
         icon(shell.pictures.symbol(IconSymbol::TriangleAlert))
             .size(NOTICE_ICON)
             .tone(Tone::Danger),
-        text(words).width(fill()),
+        paragraph(words).width(fill()),
         button(tr!("Retry")).on_press(|shell: &mut MainShell| {
             shell.dispatch(send(ChecksumMessage::RetryPressed));
         }),

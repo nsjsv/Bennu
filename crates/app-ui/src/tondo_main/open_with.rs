@@ -8,7 +8,7 @@ use tondo_ui::{
     text_input, Align, Element, TextSize, Tone,
 };
 
-use super::dialogs::actions;
+use super::dialogs::{actions, error};
 use super::MainShell;
 use crate::app::asks::path_name;
 use crate::app::open_with::OpenWithMessage;
@@ -22,7 +22,6 @@ const APPLICATION_ICON: f32 = 24.0;
 const SYMBOL_ICON: f32 = 18.0;
 const LIST_HEIGHT: f32 = 280.0;
 const PATH_MAX_CHARS: usize = 62;
-const ERROR_MAX_CHARS: usize = 96;
 
 pub(super) fn open_with<'a>(shell: &'a MainShell, state: &'a OpenWithState) -> Element<MainShell> {
     let paths = state.paths();
@@ -51,15 +50,7 @@ pub(super) fn open_with<'a>(shell: &'a MainShell, state: &'a OpenWithState) -> E
     }
     let mut body: Vec<Element<MainShell>> = Vec::new();
     if let Some(failure) = state.fallback_error() {
-        body.push(
-            text(tr!(
-                "Default open failed: %1",
-                format_middle_ellipsized_text(failure, ERROR_MAX_CHARS)
-            ))
-            .size(TextSize::Caption)
-            .tone(Tone::Danger)
-            .into(),
-        );
+        body.push(error(tr!("Default open failed: %1", failure)));
     }
     let query = text_input(state.query())
         .placeholder(tr!("Search applications or type a command"))

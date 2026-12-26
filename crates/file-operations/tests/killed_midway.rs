@@ -503,7 +503,7 @@ fn nothing_is_lost_when_killed_at_any_moment() {
         let roots = [from.path().to_path_buf(), to.path().to_path_buf()];
         let verdict = check(&plan, &roots).and_then(|()| {
             if finished {
-                check_leftovers(&roots, how != "取消")?;
+                check_leftovers(&roots)?;
             }
             // 停在一半的照样再做一次：做得完，还是一个不少。
             if finished || plan.again().is_none() {
@@ -547,15 +547,11 @@ fn check_again(
     }
 }
 
-/// 做完了什么都不剩；取消了没写完的文件不剩，旧的也放回去了（没做完的文件夹 `.part` 留着）。
-fn check_leftovers(roots: &[PathBuf], completed: bool) -> Result<(), String> {
+/// 做完了、取消了，临时的都不剩，旧的也放回去了。
+fn check_leftovers(roots: &[PathBuf]) -> Result<(), String> {
     for root in roots {
         for path in files_under(root) {
-            let is_backup = path
-                .iter()
-                .any(|name| name.to_string_lossy().ends_with(".replaced"));
-            let half = whole(&fs::read(&path).unwrap()).is_none();
-            if is_provisional(&path, root) && (completed || half || is_backup) {
+            if is_provisional(&path, root) {
                 return Err(format!("剩下了 {}", path.display()));
             }
         }

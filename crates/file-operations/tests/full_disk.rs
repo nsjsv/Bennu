@@ -232,7 +232,7 @@ async fn every_file_of_a_folder_moved_to_a_full_disk_is_whole_somewhere() {
     assert_whole(&target, &moved, &noise(EACH));
 }
 
-/// 换掉一个文件夹时放不下：旧的没动，源一个不少；已经放进隐藏的 `.part` 里的留着，都是完整的。
+/// 换掉一个文件夹时放不下：旧的没动，源一个不少，放了一半的不留着占盘。
 #[tokio::test]
 #[ignore = "requires FILE_MANAGER_SMALL_DISK on a small isolated filesystem"]
 async fn a_folder_replacement_that_does_not_fit_leaves_the_old_folder() {
@@ -250,8 +250,7 @@ async fn a_folder_replacement_that_does_not_fit_leaves_the_old_folder() {
     assert_eq!(listed(&source).len(), FILES);
     assert_eq!(fs::read(target.join("old.txt")).unwrap(), b"old");
     assert_eq!(listed(&target), ["old.txt"]);
-    let staged = disks.small.path().join(".album.part");
-    assert_whole(&staged, &listed(&staged), &noise(EACH));
+    assert!(!disks.small.path().join(".album.part").exists());
 }
 
 #[tokio::test]

@@ -397,13 +397,10 @@ impl Walk {
             _ => self.do_something()?,
         }
         let after = self.everything();
-        // 替换文件夹停在一半时，隐藏的那一整个留着，撤销收得走。
-        let provisional = after.iter().find_map(|(path, node)| {
+        let marks = [".part", ".replaced", ".moved", ".bennu-"];
+        let provisional = after.keys().find(|path| {
             let name = path.file_name().unwrap().to_string_lossy();
-            let marks = [".part", ".replaced", ".moved", ".bennu-"];
-            let marks = &marks[usize::from(*node == Node::Folder)..];
-            let left = marks.iter().any(|mark| name.contains(mark));
-            left.then_some(path)
+            marks.iter().any(|mark| name.contains(mark))
         });
         if let Some(path) = provisional {
             return Err(format!("留下了半成品 {}", path.display()));

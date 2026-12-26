@@ -15,10 +15,10 @@ use super::super::transfer_object::{
     inspect_transfer_source, TransferSourceKind, TransferSourceObject,
 };
 use super::placement::{
-    backup_path, move_error, not_swapped, place, put_back, rename_without_replacing,
-    resolve_destination, Destination, Placement,
+    move_error, place, rename_without_replacing, resolve_destination, Destination, Placement,
 };
 use super::source_removal::{MovedSources, SourceAfterPlacement};
+use super::swapping::{backup_path, not_swapped, put_back};
 use super::{CopiedTarget, StoppedTransfer, TransferConflictStrategy};
 
 pub(super) async fn move_item(

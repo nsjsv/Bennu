@@ -460,9 +460,7 @@ impl TransferRun<'_> {
                     let staged = first_free_path(&staged, EntryNameKind::Directory, targets)
                         .await
                         .map_err(failed)?;
-                    self.copy_tree(source, &staged, tree, AlreadyThere::default())
-                        .await?;
-                    swap_in(&staged, &target, targets).await.map_err(failed)?
+                    self.swap_in_copied(source, &staged, &target, tree).await?
                 } else {
                     let part = self.write_part(source, &target, &tree[0]).await?;
                     let swapped = swap_in(&part, &target, targets).await;
@@ -474,6 +472,37 @@ impl TransferRun<'_> {
                 Ok(Placed::Copied(AlreadyThere::default()))
             }
         }
+    }
+
+    /// 整棵先拷进旁边隐藏的 `staged`，再换掉 `target`，返回旧的现在在哪儿。没换成就把 `staged` 删掉：里面都是这次
+    /// 拷过来的，源和旧的都没动。
+    async fn swap_in_copied(
+        &mut self,
+        source: &Path,
+        staged: &Path,
+        target: &Path,
+        tree: &[TreeItem],
+    ) -> Result<PathBuf, String> {
+        let targets = self.access.targets;
+        // 这一步成了，`staged` 才是自己的。
+        access_make_directory(staged.into(), targets)
+            .await
+            .map_err(failed)?;
+        let made = AlreadyThere {
+            folders: HashSet::from([PathBuf::new()]),
+            left_behind: Vec::new(),
+        };
+        let swapped = match self.copy_tree(source, staged, tree, made).await {
+            Ok(_) => swap_in(staged, target, targets).await.map_err(failed),
+            Err(error) => Err(error),
+        };
+        if swapped.is_err() {
+            // 删不掉时报原来的错：用户要办的是那一件。
+            if let Ok(copied) = scan_tree(staged, targets).await {
+                let _ = delete_tree(staged, &copied, targets).await;
+            }
+        }
+        swapped
     }
 
     /// 整棵树拷过去，`already_there` 里的文件夹不用建、撞了名的不拷。

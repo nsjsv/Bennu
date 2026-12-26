@@ -16,6 +16,7 @@ mod moving;
 mod nesting;
 mod placement;
 mod source_removal;
+mod swapping;
 use moving::move_item;
 use nesting::ensure_directory_is_not_placed_inside_itself;
 use placement::{place, resolve_destination, Placement};
@@ -42,11 +43,11 @@ impl CopiedTarget {
     }
 }
 
-/// 没放成。目标那边可能已经出现了一部分：放好的都留着，不替用户删，报给调用方好让撤销收得走。
+/// 没放成。目标那边可能已经出现了一部分：看得见的都留着，不替用户删，报给调用方好让撤销收得走。
 #[derive(Debug)]
 pub struct StoppedTransfer {
     pub error: FileError,
-    /// 这次新建的、里面只放了一部分的文件夹；替换时是旁边隐藏的那一整份。
+    /// 这次新建的、里面只放了一部分的文件夹；替换时旁边隐藏的那一整份自己删掉，删不掉才报。
     pub unfinished: Option<PathBuf>,
 }
 

@@ -13,9 +13,10 @@ use file_core::{
     watch_directory, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveExtractionPlacement,
     ArchiveExtractionRequest, ArchiveFormat, ArchivePassword, ArchiveProgress, BatchRenameItem,
     DirectoryEntry, DirectoryMetadataAvailability, DirectoryMetadataRequest,
-    DirectoryMetadataRequirement, DirectoryMetadataState, EntryMetadata, FileError, FileKind,
-    FileOperationControls, FileOperationRunState, FileTransferOptions, ResolvedEntryChange,
-    ScanOptions, SortDirection, SortField, TransferConflictCheck, TransferConflictStrategy,
+    DirectoryMetadataRequirement, DirectoryMetadataState, DirectoryWatcher, EntryMetadata,
+    FileError, FileKind, FileOperationControls, FileOperationRunState, FileTransferOptions,
+    ResolvedEntryChange, ScanOptions, SortDirection, SortField, TransferConflictCheck,
+    TransferConflictStrategy,
 };
 use tempfile::tempdir;
 

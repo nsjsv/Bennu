@@ -248,3 +248,81 @@ async fn moving_between_watched_folders_removes_here_and_adds_there() {
         arrived.changes
     );
 }
+
+async fn next_changes(watcher: &mut DirectoryWatcher) -> Vec<ResolvedEntryChange> {
+    tokio::time::timeout(std::time::Duration::from_secs(4), watcher.recv())
+        .await
+        .expect("the folder is still followed")
+        .unwrap()
+        .changes
+}
+
+/// 正看着的文件夹让 `replace` 换成了另一个：先要求重读，后来放进去的照样报。
+async fn assert_followed_after(replace: impl FnOnce(&Path)) {
+    let dir = tempdir().unwrap();
+    let watched = dir.path().join("build");
+    fs::create_dir(&watched).unwrap();
+    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20)).unwrap();
+
+    replace(&watched);
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::RescanRequired]),
+        "{changes:?}"
+    );
+
+    let added = watched.join("new.txt");
+    fs::write(&added, b"new").unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::Added(entry)] if entry.path() == added),
+        "{changes:?}"
+    );
+}
+
+/// 清理再编译、换成新的一份：不用离开再进来。
+#[tokio::test]
+async fn a_folder_deleted_and_created_again_is_still_followed() {
+    assert_followed_after(|watched| {
+        fs::remove_dir(watched).unwrap();
+        fs::create_dir(watched).unwrap();
+    })
+    .await;
+}
+
+/// 挪走的那个里面再变，不当成这里的。
+#[tokio::test]
+async fn a_folder_swapped_for_another_is_followed_instead_of_the_old_one() {
+    assert_followed_after(|watched| {
+        fs::rename(watched, watched.with_extension("old")).unwrap();
+        fs::create_dir(watched).unwrap();
+    })
+    .await;
+}
+
+/// 没了一会儿才回来：没了要求重读一次，回来了再要求一次。
+#[tokio::test]
+async fn a_folder_that_comes_back_later_is_followed_again() {
+    let dir = tempdir().unwrap();
+    let watched = dir.path().join("build");
+    fs::create_dir(&watched).unwrap();
+    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20)).unwrap();
+
+    fs::remove_dir(&watched).unwrap();
+    let gone = next_changes(&mut watcher).await;
+    fs::create_dir(&watched).unwrap();
+    let back = next_changes(&mut watcher).await;
+    for changes in [gone, back] {
+        assert!(
+            matches!(changes.as_slice(), [ResolvedEntryChange::RescanRequired]),
+            "{changes:?}"
+        );
+    }
+
+    fs::write(watched.join("new.txt"), b"new").unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::Added(_)]),
+        "{changes:?}"
+    );
+}

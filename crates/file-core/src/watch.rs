@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use notify::EventKind;
 use tokio::sync::mpsc;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::directory_metadata::DiscoveredDirectoryEntry;
 use crate::scan::ScanOptions;
@@ -49,9 +49,8 @@ pub struct DirectoryEntryChanges {
 }
 
 pub struct DirectoryWatcher {
-    /// 只为持有：丢掉就不再收。
-    _registrations: Vec<hub::Registration>,
-    polling: Option<tokio::task::JoinHandle<()>>,
+    /// 接收、合并变化的，和用不了 inotify 时隔一会儿看一眼的。不随接收端自动结束，没人看了就停掉。
+    tasks: Vec<tokio::task::JoinHandle<()>>,
     events: mpsc::UnboundedReceiver<DirectoryEntryChanges>,
 }
 
@@ -66,9 +65,8 @@ impl DirectoryWatcher {
 
 impl Drop for DirectoryWatcher {
     fn drop(&mut self) {
-        // 轮询任务不随接收端自动结束，没人看了就停掉。
-        if let Some(polling) = &self.polling {
-            polling.abort();
+        for task in &self.tasks {
+            task.abort();
         }
     }
 }
@@ -83,12 +81,38 @@ pub fn watch_directory(
     watch_directory_with(path.as_ref(), debounce, hub::subscribe)
 }
 
+/// 看着的目录没了以后隔多久看它回来没有：只 stat 一次。
+const LOOK_FOR_RETURN: Duration = Duration::from_secs(1);
+
 type RawChangeSender = mpsc::UnboundedSender<Vec<RawEntryChange>>;
+type StartNotify = fn(&Path, RawChangeSender) -> notify::Result<hub::Registration>;
+
+/// 对一条路径的 inotify 登记。登记认的是当时那个目录：它删了又建、换成了另一个，听着的就不是这条路径上的了，要重新登记。
+struct Listening {
+    path: PathBuf,
+    start_notify: StartNotify,
+    /// 每一处一份登记：合并变化的，和轮询那边用来对照的。
+    senders: Vec<RawChangeSender>,
+    /// 只为持有：丢掉就不再收。
+    registrations: Vec<hub::Registration>,
+}
+
+impl Listening {
+    /// 重新登记到这条路径现在指着的目录上；还是原来那个时等于没动。先登记好新的再丢旧的，中间来的变化不漏。
+    fn renew(&mut self) -> notify::Result<()> {
+        let renewed = self
+            .senders
+            .iter()
+            .map(|sender| (self.start_notify)(&self.path, sender.clone()));
+        self.registrations = renewed.collect::<notify::Result<_>>()?;
+        Ok(())
+    }
+}
 
 fn watch_directory_with(
     path: &Path,
     debounce: Duration,
-    start_notify: impl Fn(&Path, RawChangeSender) -> notify::Result<hub::Registration>,
+    start_notify: StartNotify,
 ) -> Result<DirectoryWatcher, FileError> {
     let path = path.to_path_buf();
     let (raw_tx, raw_rx) = mpsc::unbounded_channel();
@@ -99,12 +123,14 @@ fn watch_directory_with(
         message,
     };
 
-    let mut registrations = Vec::new();
-    let polled_every = match start_notify(&path, raw_tx.clone()) {
-        Ok(registration) => {
-            registrations.push(registration);
-            poll::changes_elsewhere(&path).then_some(poll::REMOTE_INTERVAL)
-        }
+    let mut listening = Listening {
+        path: path.clone(),
+        start_notify,
+        senders: vec![raw_tx.clone()],
+        registrations: Vec::new(),
+    };
+    let polled_every = match listening.renew() {
+        Ok(()) => poll::changes_elsewhere(&path).then_some(poll::REMOTE_INTERVAL),
         Err(notify_error) => {
             tracing::warn!(
                 target: "file_core::watch",
@@ -113,29 +139,29 @@ fn watch_directory_with(
                 error = %notify_error,
                 "directory cannot be watched; polling it for changes"
             );
+            listening.senders.clear();
             Some(poll::WITHOUT_NOTIFY_INTERVAL)
         }
     };
-    let polling = match polled_every {
-        Some(every) => {
-            // inotify 报过的那边也记着，不再报第二遍。
-            if !registrations.is_empty() {
-                let observing = start_notify(&path, observed_tx);
-                registrations.push(observing.map_err(|error| unwatchable(error.to_string()))?);
-            }
-            let seen = poll::Seen::now(&path, observed_rx);
-            let seen = seen.map_err(|error| unwatchable(error.to_string()))?;
-            let polling = poll::poll_directory(path.clone(), seen, every, raw_tx);
-            Some(tokio::spawn(polling))
+    let mut tasks = Vec::new();
+    if let Some(every) = polled_every {
+        // inotify 报过的那边也记着，不再报第二遍。
+        if !listening.senders.is_empty() {
+            listening.senders.push(observed_tx);
+            let observing = listening.renew();
+            observing.map_err(|error| unwatchable(error.to_string()))?;
         }
-        None => None,
-    };
-
-    tokio::spawn(debounce_events(path, raw_rx, change_tx, debounce));
+        let seen = poll::Seen::now(&path, observed_rx);
+        let seen = seen.map_err(|error| unwatchable(error.to_string()))?;
+        let polling = poll::poll_directory(path.clone(), seen, every, raw_tx);
+        tasks.push(tokio::spawn(polling));
+    }
+    tasks.push(tokio::spawn(debounce_events(
+        listening, raw_rx, change_tx, debounce,
+    )));
 
     Ok(DirectoryWatcher {
-        _registrations: registrations,
-        polling,
+        tasks,
         events: change_rx,
     })
 }
@@ -199,13 +225,26 @@ fn raw_entry_changes(watched: &Path, event: &notify::Event) -> Vec<RawEntryChang
 }
 
 async fn debounce_events(
-    path: PathBuf,
+    mut listening: Listening,
     mut raw_rx: mpsc::UnboundedReceiver<Vec<RawEntryChange>>,
     change_tx: mpsc::UnboundedSender<DirectoryEntryChanges>,
     debounce: Duration,
 ) {
-    while let Some(first_batch) = raw_rx.recv().await {
-        let mut raw = first_batch;
+    let directory = listening.path.clone();
+    let mut listening_here = true;
+    loop {
+        let arrived = if listening_here {
+            raw_rx.recv().await
+        } else {
+            // 目录没了：听不到它再出现，隔一会儿看一眼。
+            match timeout(LOOK_FOR_RETURN, raw_rx.recv()).await {
+                Ok(arrived) => arrived,
+                Err(_) => Some(vec![RawEntryChange::Rescan]),
+            }
+        };
+        let Some(mut raw) = arrived else {
+            return;
+        };
         sleep(debounce).await;
         while let Ok(next) = raw_rx.try_recv() {
             raw.extend(next);
@@ -215,6 +254,26 @@ async fn debounce_events(
         // 也全看一遍，往大目录里一直写文件时（复制一批进来）每一窗都重读，越写越慢。只有内核说事件
         // 丢了、监听的目录本身变了、轮询发现变了，才要整个重读。
         let changes = if raw.contains(&RawEntryChange::Rescan) {
+            let was_here = listening_here;
+            let renewing = tokio::task::spawn_blocking(move || {
+                let renewed = listening.renew();
+                (listening, renewed)
+            });
+            let renewed;
+            (listening, renewed) = renewing.await.expect("登记监听不会崩");
+            listening_here = renewed.is_ok();
+            match renewed {
+                Ok(()) => {}
+                Err(error) if was_here => tracing::warn!(
+                    target: "file_core::watch",
+                    event = "directory_watch_lost",
+                    path = %directory.display(),
+                    %error,
+                    "watched directory is gone; looking for its return"
+                ),
+                // 没了的时候说过一次，还没回来就不再说。
+                Err(_) => continue,
+            }
             vec![ResolvedEntryChange::RescanRequired]
         } else {
             tokio::task::spawn_blocking(move || resolve_touched(touched_paths(raw)))
@@ -223,7 +282,7 @@ async fn debounce_events(
         };
 
         let _ = change_tx.send(DirectoryEntryChanges {
-            directory: path.clone(),
+            directory: directory.clone(),
             changes,
         });
     }
@@ -412,13 +471,16 @@ mod tests {
             unavailable_notify,
         )
         .unwrap();
-        let polling = watcher.polling.as_ref();
-        let poll = polling.expect("it fell back to polling").abort_handle();
+        let polling: Vec<_> = watcher
+            .tasks
+            .iter()
+            .map(|task| task.abort_handle())
+            .collect();
 
         drop(watcher);
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        assert!(poll.is_finished());
+        assert!(polling.iter().all(|task| task.is_finished()));
     }
 
     #[test]

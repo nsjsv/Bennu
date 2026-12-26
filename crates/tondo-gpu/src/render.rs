@@ -9,7 +9,7 @@ use crate::blur::BlurPipeline;
 use crate::canvas::CanvasTextures;
 use crate::frame::{Frame, Pass, Sheet, Work};
 use crate::images::Images;
-use crate::layers::{place_groups, shown, Layers, Placed};
+use crate::layers::{shown, Groups, Layers, Placed};
 use crate::present::PresentPipelines;
 use crate::shapes::{full_and_rims, ShapeInstance, ShapePipelines};
 use crate::sprites::{SpriteInstance, SpritePipeline};
@@ -121,27 +121,23 @@ impl Renderer {
         let mut frame = Frame::default();
         let target = Target::Canvas(canvas);
         frame.begin(canvas.view.clone(), target.viewport());
-        self.paint(&mut frame, steps, &target, bounds, canvas);
+        let mut groups = Groups::plan([(steps, bounds)], (size.width, size.height));
+        self.paint(&mut frame, (steps, &mut groups), &target, bounds, canvas);
         frame.end();
         self.submit(&mut frame);
     }
 
-    /// 把 `steps` 排进 `frame` 正在画的那一段（画到 `target` 上），只画在 `bound` 里。`canvas` 是这一帧的
-    /// 画布：组的那一层、背景模糊要用它旁边的中转纹理。
+    /// 把 `steps` 排进 `frame` 正在画的那一段（画到 `target` 上），只画在 `bound` 里。`groups` 是和它一样深的几串
+    /// 里的组，正轮到这一串的。`canvas` 是这一帧的画布：组的那一层、背景模糊要用它旁边的中转纹理。
     fn paint(
         &mut self,
         frame: &mut Frame,
-        steps: &[Step],
+        (steps, groups): (&[Step], &mut Groups<'_>),
         target: &Target,
         bound: Rect,
         canvas: &CanvasTextures,
     ) {
-        let size = canvas.texture.size();
-        let placed = place_groups(steps, bound, (size.width, size.height));
-        let mut next = placed.iter();
-        // 现在这一批组画好的那一层：第几批、贴回去时用的号（`frame.layers` 里的）。
-        let mut layer: Option<(usize, usize)> = None;
-        for (index, step) in steps.iter().enumerate() {
+        for step in steps {
             let clip = step.clip().intersect(bound);
             match step.primitive() {
                 Some(Primitive::Clear { rect, color }) => {
@@ -287,21 +283,18 @@ impl Renderer {
                     frame.shape(Pass::Blend, instance);
                 }
                 Some(Primitive::Group { rounded, .. }) => {
-                    let Some((area, alpha, _)) = shown(step, bound) else {
+                    if shown(step, bound).is_none() {
                         continue;
-                    };
-                    let place = next.next().expect("露得出来的组都分了块");
-                    debug_assert_eq!(place.index, index);
-                    // 一批的第一个组：这一批先都画进那一层。
-                    if layer.is_none_or(|(round, _)| round != place.round) {
-                        let round: Vec<&Placed> =
-                            placed.iter().filter(|it| it.round == place.round).collect();
-                        let depth = target.depth() + 1;
-                        let drawn = self.paint_round(frame, (steps, &round), depth, bound, canvas);
-                        layer = Some((place.round, drawn));
                     }
-                    let (_, drawn) = layer.expect("上面画好了这一批");
-                    let sprite = SpriteInstance::layer(area, place.at, alpha, rounded);
+                    let place = groups.next();
+                    // 一批的第一个组：这一批先都画进那一层。
+                    let drawn = groups.drawn(place.round).unwrap_or_else(|| {
+                        let round = groups.round(place.round);
+                        let layer = self.paint_round(frame, &round, target.depth() + 1, canvas);
+                        groups.drew(place.round, layer);
+                        layer
+                    });
+                    let sprite = SpriteInstance::layer(place.area, place.at, place.alpha, rounded);
                     frame.sprite(Pass::Layer(drawn), sprite);
                 }
                 Some(Primitive::Blur {
@@ -347,14 +340,13 @@ impl Renderer {
         }
     }
 
-    /// 把一批组（`steps` 里的这几个）画进第 `depth` 层深的那一层各自那块（一个渲染遍），返回贴回去时用的号
+    /// 把一批组画进第 `depth` 层深的那一层各自那块（一个渲染遍），返回贴回去时用的号
     /// （[`Pass::Layer`]）。正在画的那一段先停下，画完接着画。
     fn paint_round(
         &mut self,
         frame: &mut Frame,
-        (steps, round): (&[Step], &[&Placed]),
+        round: &[Placed<'_>],
         depth: usize,
-        bound: Rect,
         canvas: &CanvasTextures,
     ) -> usize {
         let resume = frame.suspend();
@@ -368,13 +360,18 @@ impl Renderer {
             view: layer.view.clone(),
             viewport: layer.viewport,
         };
+        let size = canvas.texture.size();
+        let mut inside = Groups::plan(
+            round.iter().map(|place| (place.steps, place.area)),
+            (size.width, size.height),
+        );
         for place in round {
-            let (area, _, inner) = shown(&steps[place.index], bound).expect("分批时露得出来");
+            let area = place.area;
             frame.offset = [(place.at.0 - area.x) as f32, (place.at.1 - area.y) as f32];
             // 层里上一批留下的不管是什么，先清成透明。
             let clear = ShapeInstance::fill(area, area, Color::TRANSPARENT);
             frame.shape(Pass::Clear, clear);
-            self.paint(frame, inner, &target, area, canvas);
+            self.paint(frame, (place.steps, &mut inside), &target, area, canvas);
         }
         frame.offset = outer;
         frame.end();

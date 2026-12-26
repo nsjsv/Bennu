@@ -11,7 +11,7 @@ use super::{
     mount_enclosing_volume, network_connection_label_from_uri, normalize_network_connection_uri,
     NetworkMountError, NetworkProtocol,
 };
-use crate::gio_runtime::run_on_gio_thread;
+use crate::gio_runtime::{run_on_gio_thread, run_with_volume_monitor};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkLocation {
@@ -85,7 +85,7 @@ pub async fn mount_network_location(
     location: NetworkLocation,
     answers: MountAnswers,
 ) -> Result<PathBuf, NetworkMountError> {
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         mount_enclosing_volume(&location.uri, location.protocol.backend_name(), answers).await?;
         location.local_path()
     })
@@ -93,7 +93,7 @@ pub async fn mount_network_location(
 }
 
 pub async fn unmount_network_location(location: NetworkLocation) -> Result<(), NetworkMountError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_with_volume_monitor(move |monitor| async move {
         let mount = monitor
             .mounts()
             .into_iter()
@@ -126,7 +126,7 @@ pub struct MountedNetworkLocation {
 
 pub async fn load_mounted_network_locations(
 ) -> Result<Vec<MountedNetworkLocation>, NetworkMountError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_with_volume_monitor(move |monitor| async move {
         monitor
             .mounts()
             .into_iter()

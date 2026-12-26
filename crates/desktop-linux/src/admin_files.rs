@@ -59,7 +59,7 @@ pub fn admin_path_from_uri(text: &str) -> Option<PathBuf> {
 /// 以管理员身份列出 `directory` 里的东西（不排序、不滤隐藏，原样给出）。
 pub async fn list_admin_directory(directory: PathBuf) -> Result<Vec<AdminEntry>, FileAccessError> {
     let classify = |error| classify(error, FileAccess::Administrator);
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         mount_admin_backend().await?;
         let children = gio_file(&directory, FileAccess::Administrator)?
             .enumerate_children_future(
@@ -139,7 +139,7 @@ fn admin_copies_root() -> io::Result<PathBuf> {
 /// 以管理员身份把文件 `source` 拷成本机的 `destination`（已有就覆盖）。新文件按我们自己的
 /// 默认权限建，不带上 root 原来的权限。
 async fn copy_admin_file_out(source: PathBuf, destination: PathBuf) -> Result<(), FileAccessError> {
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         mount_admin_backend().await?;
         let (copied, _progress) = gio_file(&source, FileAccess::Administrator)?.copy_future(
             &gio::File::for_path(&destination),

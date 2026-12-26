@@ -24,7 +24,7 @@ pub async fn open_video_from(
     let path = path.as_ref().to_path_buf();
     let file = path.clone();
     let video_type = mime_type.to_owned();
-    let started = run_on_gio_thread(move |_| async move {
+    let started = run_on_gio_thread(move || async move {
         timed_launch(&video_type, position).map(|launch| launch.start(&file))
     })
     .await;

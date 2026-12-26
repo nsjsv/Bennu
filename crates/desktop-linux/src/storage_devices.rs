@@ -92,6 +92,8 @@ impl StorageDeviceMountState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageDevice {
     pub id: StorageDeviceId,
+    /// 分区自己的编号：重启后系统可能把两块盘的名字（`sda`、`sdb`）对调，编号不变。没有的是 `None`。
+    pub uuid: Option<String>,
     pub label: String,
     pub device_path: Option<PathBuf>,
     pub filesystem_type: String,
@@ -463,8 +465,11 @@ async fn storage_device_from_row(
     let can_mount = !matches!(row.content, RowContent::NoFilesystem);
 
     let can_unmount = mount_state.is_mounted();
+    // 读不到按没有算：只是侧栏的先后改按系统给的名字记，不为它让整张列表读不出来。
+    let uuid = block.id_uuid().await.ok();
     Ok(Some(StorageDevice {
         id: StorageDeviceId::UdisksObject(row.id.to_string()),
+        uuid: uuid.filter(|uuid| !uuid.is_empty()),
         label,
         device_path,
         filesystem_type,
@@ -655,6 +660,7 @@ mod tests {
     fn provider_merge_keeps_both_successful_sources() {
         let local = StorageDevice {
             id: StorageDeviceId::UdisksObject("disk".to_owned()),
+            uuid: None,
             label: "Disk".to_owned(),
             device_path: Some(PathBuf::from("/dev/sdb1")),
             filesystem_type: "vfat".to_owned(),
@@ -670,6 +676,7 @@ mod tests {
         };
         let portable = StorageDevice {
             id: StorageDeviceId::GvfsVolume("activation:mtp://phone/".to_owned()),
+            uuid: None,
             label: "Phone".to_owned(),
             device_path: None,
             filesystem_type: "GVfs".to_owned(),
@@ -694,6 +701,7 @@ mod tests {
     fn provider_merge_keeps_successful_devices_when_other_provider_fails() {
         let device = StorageDevice {
             id: StorageDeviceId::UdisksObject("disk".to_owned()),
+            uuid: None,
             label: "Disk".to_owned(),
             device_path: Some(PathBuf::from("/dev/sdb1")),
             filesystem_type: "vfat".to_owned(),

@@ -24,6 +24,7 @@ fn home_location() -> SidebarLocation {
 fn unmounted_device(id: &str) -> SidebarDeviceEntry {
     SidebarDeviceEntry {
         id: StorageDeviceId::new(id),
+        uuid: None,
         label: id.to_string(),
         detail: None,
         size_bytes: 1024,

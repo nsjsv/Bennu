@@ -241,6 +241,7 @@ fn storage_device_from_volume(
     };
     Ok(StorageDevice {
         id: StorageDeviceId::GvfsVolume(facts.identity),
+        uuid: None,
         label: facts.label,
         device_path: None,
         filesystem_type: "GVfs".to_owned(),

@@ -20,6 +20,7 @@ fn browser_with_locked_drive() -> FileBrowser {
         .accept_loaded(StorageDeviceSnapshot {
             devices: vec![StorageDevice {
                 id: luks_id(),
+                uuid: None,
                 label: "Backup".to_owned(),
                 device_path: Some(PathBuf::from("/dev/loop0")),
                 filesystem_type: "crypto_LUKS".to_owned(),

@@ -718,6 +718,7 @@ fn remote_files_are_measured_before_they_are_downloaded() {
         let mut browser = browser_with_image(&path);
         browser.sidebar_devices.devices = vec![SidebarDeviceEntry {
             id: StorageDeviceId::new("gvfs"),
+            uuid: None,
             label: "gvfs".to_owned(),
             detail: None,
             size_bytes: 0,

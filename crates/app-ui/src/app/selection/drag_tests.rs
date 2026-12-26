@@ -60,6 +60,7 @@ fn alt_drag_intent_falls_back_to_move_on_remote_mount() {
     let (mut browser, _) = crate::app::FileBrowser::new(crate::config::default_user_config());
     browser.sidebar_devices.devices = vec![SidebarDeviceEntry {
         id: StorageDeviceId::new("gvfs"),
+        uuid: None,
         label: "gvfs".to_owned(),
         detail: None,
         size_bytes: 0,

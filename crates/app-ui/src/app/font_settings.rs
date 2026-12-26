@@ -43,7 +43,7 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 字体在第一次排版前定下（`font_families::adopt_font_families`），改了要重启才生效。
+    /// 字体在第一次排版前定下（`tondo::fonts::choose_families`），改了要重启才生效。
     pub(super) fn select_font(&mut self, role: FontRole, family: String) -> Task<Message> {
         let chosen = match role {
             FontRole::Interface => &mut self.user_config.interface_font,

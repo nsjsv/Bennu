@@ -1,71 +1,16 @@
-//! 界面用哪些字体：跟随系统（fontconfig）或用户在设置里选的，以及汉字等的回退。
+//! 从界面的字体库（`tondo::fonts`）里查的：缺字时的回退顺序、等宽字体的格宽，和给设置里选的字体列表。
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
-use cosmic_text::{fontconfig_faces, fontdb, skrifa, Fallback, FontSystem};
+use cosmic_text::{fontconfig_faces, fontdb, skrifa, Fallback};
 use skrifa::MetadataProvider;
-use tondo::fonts::{adopt_system_fonts, CjkFallback};
+use tondo::fonts::interface_fonts;
 use unicode_script::UnicodeScript;
-
-/// 定下来的界面字体：字体库（只是字体信息，字体文件按需映射）、回退和界面语言（排版库拿走以后读不回来，
-/// 留一份）。SVG 里的字、拖出去的图标上的字、终端的格宽都照它。
-struct InterfaceFonts {
-    database: Arc<fontdb::Database>,
-    fallback: CjkFallback,
-    locale: String,
-}
-
-static INTERFACE_FONTS: OnceLock<InterfaceFonts> = OnceLock::new();
-
-/// 按用户选的字体（空串 = 跟随系统）定下界面字体和等宽字体，给汉字找黑体。怎么挑见
-/// [`tondo::fonts::adopt_system_fonts`]。一个进程定一次：在第一次用 [`interface_font_database`]、
-/// [`fallback_families`]、[`monospace_advance_em`] 之前调；没调过时按跟随系统定。
-pub fn adopt_font_families(interface: &str, monospace: &str) {
-    tondo::fonts::ask_fontconfig_ahead();
-    if INTERFACE_FONTS
-        .set(interface_fonts(interface, monospace))
-        .is_err()
-    {
-        tracing::warn!(
-            "interface fonts were already chosen; the new choice applies after a restart"
-        );
-    }
-}
-
-fn interface_fonts(interface: &str, monospace: &str) -> InterfaceFonts {
-    let (adopted, fallback) = adopt_system_fonts(FontSystem::new(), interface, monospace);
-    let (locale, database) = adopted.into_locale_and_db();
-    InterfaceFonts {
-        database: Arc::new(database),
-        fallback,
-        locale,
-    }
-}
-
-fn chosen() -> &'static InterfaceFonts {
-    INTERFACE_FONTS.get_or_init(|| interface_fonts("", ""))
-}
-
-/// 界面的字体库（家族别名已经指到界面字体、等宽字体上）：画 SVG 时用。
-pub fn interface_font_database() -> Arc<fontdb::Database> {
-    Arc::clone(&chosen().database)
-}
-
-/// 一份按界面字体排字的排版库（家族别名、回退都和界面一样）：要在界面之外量字的地方（PDF 里一个词的每个字多宽）用。
-/// 建一份要复制字体列表，按线程留着用，别每次建。
-pub fn interface_font_system() -> FontSystem {
-    let fonts = chosen();
-    FontSystem::new_with_locale_and_db_and_fallback(
-        fonts.locale.clone(),
-        fontdb::Database::clone(&fonts.database),
-        fonts.fallback,
-    )
-}
 
 /// 界面字体没有 `ch` 时依次试的家族，和界面排字同一个顺序（先按文字系统，再通用的）：SVG 里的字
 /// 缺字时也这样找，同一个字在 SVG 里和界面上长得一样。
 pub fn fallback_families(ch: char) -> Vec<&'static str> {
-    let fonts = chosen();
+    let fonts = interface_fonts();
     let (fallback, locale): (&dyn Fallback, &str) = (&fonts.fallback, &fonts.locale);
     fallback
         .script_fallback(ch.script(), locale)
@@ -79,7 +24,7 @@ pub fn fallback_families(ch: char) -> Vec<&'static str> {
 /// （0.5em～0.6em 都常见），写死的话字和光标、选区会错开。字体在启动时定下，量一次就够。
 pub fn monospace_advance_em() -> f32 {
     static ADVANCE: OnceLock<f32> = OnceLock::new();
-    *ADVANCE.get_or_init(|| measure_monospace_advance(&chosen().database))
+    *ADVANCE.get_or_init(|| measure_monospace_advance(&interface_fonts().database))
 }
 
 fn measure_monospace_advance(database: &fontdb::Database) -> f32 {

@@ -22,11 +22,11 @@ const NOT_SANS_MARKERS: [&str; 13] = [
 
 /// 按系统和用户选的家族（空串 = 跟随系统；选了但没装也跟随系统）定下界面字体、等宽字体和
 /// 中日韩回退，返回装好这些的字体库和回退（回退另外交出来：排版库拿走以后读不回来，画 SVG
-/// 里的字也要照它找）。必须在第一次排版前调用。
+/// 里的字也要照它找）。
 ///
 /// 排版库把 sans-serif 写死成 "Open Sans"、monospace 写死成 "Noto Sans Mono"，系统没装时
 /// 逐字回退，中英文就会落到不同字体。这里改的是家族别名本身。
-pub fn adopt_system_fonts(
+fn adopt_system_fonts(
     font_system: FontSystem,
     interface: &str,
     monospace: &str,
@@ -65,7 +65,7 @@ pub fn adopt_system_fonts(
 
 /// 先在另一个线程上问着 fontconfig：排版库读字体列表（`FontSystem::new` 起 `fc-list`）的同时问，比读完再问快十几
 /// 毫秒。之后的 [`adopt_system_fonts`] 直接用答案，还没问完就等它。问的语言和排版库一样按系统语言定。
-pub fn ask_fontconfig_ahead() {
+fn ask_fontconfig_ahead() {
     let locale = sys_locale::get_locale().unwrap_or_default();
     let language = HanRegion::of_locale(&locale).fontconfig_language();
     let _ = std::thread::Builder::new()
@@ -73,22 +73,50 @@ pub fn ask_fontconfig_ahead() {
         .spawn(move || ask_fontconfig(language));
 }
 
-/// 应用选的界面字体、等宽字体（空串 = 跟随系统），见 [`choose_families`]。
+/// 应用选的界面字体、等宽字体，见 [`choose_families`]。
 static CHOSEN_FAMILIES: OnceLock<(String, String)> = OnceLock::new();
 
-/// 应用让界面用这两款字体（用户在设置里选的；空串 = 跟随系统；选了但没装也跟随系统）。要在第一个
-/// [`crate::TextSystem`] 建出来之前调，之后再调不算数（返回 `false`）：字体库一个进程定一次，改了要重启。
-pub fn choose_families(interface: &str, monospace: &str) -> bool {
+/// 用户在设置里选的界面字体、等宽字体（空串 = 跟随系统；选了但没装也跟随系统）。字体库一个进程定一次，
+/// 要在第一次用 [`interface_fonts`]（第一个 [`crate::TextSystem`] 建出来）之前调；改了要重启。
+pub fn choose_families(interface: &str, monospace: &str) {
     CHOSEN_FAMILIES
         .set((interface.to_owned(), monospace.to_owned()))
-        .is_ok()
+        .expect("界面字体在启动时、第一次排字以前选");
 }
 
-/// 界面的字体库（[`crate::TextSystem`] 用）：应用选了字体按选的（[`choose_families`]），没选跟随系统。
-pub(crate) fn system_font_system() -> FontSystem {
-    ask_fontconfig_ahead();
-    let (interface, monospace) = CHOSEN_FAMILIES.get_or_init(Default::default);
-    adopt_system_fonts(FontSystem::new(), interface, monospace).0
+/// 定下来的界面字体：字体库（只是字体信息，字体文件按需映射）、回退和界面语言。界面排字、SVG 里的字、拖出去的
+/// 图标上的字、终端的格宽都照这一份。
+pub struct InterfaceFonts {
+    pub database: fontdb::Database,
+    pub fallback: CjkFallback,
+    pub locale: String,
+}
+
+/// 整个进程共用的界面字体。第一次要读三十来毫秒（列字体、问 fontconfig），别在界面线程上头一个调。
+pub fn interface_fonts() -> &'static InterfaceFonts {
+    static INTERFACE_FONTS: OnceLock<InterfaceFonts> = OnceLock::new();
+    INTERFACE_FONTS.get_or_init(|| {
+        ask_fontconfig_ahead();
+        let (interface, monospace) = CHOSEN_FAMILIES.get_or_init(Default::default);
+        let (adopted, fallback) = adopt_system_fonts(FontSystem::new(), interface, monospace);
+        let (locale, database) = adopted.into_locale_and_db();
+        InterfaceFonts {
+            database,
+            fallback,
+            locale,
+        }
+    })
+}
+
+impl InterfaceFonts {
+    /// 按界面字体排字的排版库。建一份要复制字体列表，按线程留着用，别每次建。
+    pub fn font_system(&self) -> FontSystem {
+        FontSystem::new_with_locale_and_db_and_fallback(
+            self.locale.clone(),
+            self.database.clone(),
+            self.fallback,
+        )
+    }
 }
 
 /// 宋体、明体、楷体、仿宋一类的家族；明说是黑体（带 Sans）的不算。

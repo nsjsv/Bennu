@@ -1,4 +1,5 @@
 use super::*;
+use cosmic_text::FontSystem;
 
 const FIRA_SANS_REGULAR: &[u8] = include_bytes!("../../tondo/test-data/fonts/FiraSans-Regular.ttf");
 use unicode_script::Script;

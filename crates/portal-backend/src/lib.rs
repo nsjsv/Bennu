@@ -249,7 +249,7 @@ pub fn run(video_rendering: tondo_ui::Rendering) -> Result<(), tondo_linux::RunE
         .expect("D-Bus 线程创建失败");
 
     let fonts = theme::read_stored_fonts(&theme::state_database_path());
-    bennu_theme::font_families::adopt_font_families(&fonts.interface_font, &fonts.monospace_font);
+    tondo::fonts::choose_families(&fonts.interface_font, &fonts.monospace_font);
     bennu_preview::svg_fonts::share_interface_fonts();
     tondo_shell::run(fonts.interface_scale(), video_rendering)
 }

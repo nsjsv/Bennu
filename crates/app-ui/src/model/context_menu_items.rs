@@ -34,6 +34,7 @@ pub(crate) enum FileAreaMenuItem {
     BatchRename,
     /// 只给启动器（`.desktop`）：改名称、图标、命令。
     EditLauncher,
+    EditArticle,
     NewEntry,
     NewFolderFromSelection,
     OpenTerminalHere,
@@ -48,7 +49,7 @@ pub(crate) enum FileAreaMenuItem {
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 31] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 32] = [
     FileAreaMenuItem::Open,
     FileAreaMenuItem::OpenContainingFolder,
     FileAreaMenuItem::SmartExtractHere,
@@ -70,6 +71,7 @@ pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 31] = [
     FileAreaMenuItem::Rename,
     FileAreaMenuItem::BatchRename,
     FileAreaMenuItem::EditLauncher,
+    FileAreaMenuItem::EditArticle,
     FileAreaMenuItem::NewEntry,
     FileAreaMenuItem::NewFolderFromSelection,
     FileAreaMenuItem::OpenTerminalHere,
@@ -119,6 +121,7 @@ pub(crate) const FILE_ENTRY_MENU_GROUPS: [FileEntryMenuGroupSpec; 5] = [
             FileAreaMenuItem::FileChecksum,
             FileAreaMenuItem::CreateSymlink,
             FileAreaMenuItem::EditLauncher,
+            FileAreaMenuItem::EditArticle,
         ],
     },
     FileEntryMenuGroupSpec {
@@ -172,6 +175,7 @@ impl FileAreaMenuItem {
             Self::Rename => tr!("Rename"),
             Self::BatchRename => tr!("Batch Rename..."),
             Self::EditLauncher => tr!("Edit Launcher..."),
+            Self::EditArticle => tr!("Edit Markdown"),
             Self::NewEntry => tr!("New..."),
             Self::NewFolderFromSelection => tr!("New Folder with Selection"),
             Self::OpenTerminalHere => tr!("Open Terminal Here"),
@@ -208,6 +212,7 @@ impl FileAreaMenuItem {
             Self::Rename => "rename",
             Self::BatchRename => "batch_rename",
             Self::EditLauncher => "edit_launcher",
+            Self::EditArticle => "edit_markdown",
             Self::NewEntry => "new_entry",
             Self::NewFolderFromSelection => "new_folder_from_selection",
             Self::OpenTerminalHere => "open_terminal_here",
@@ -244,6 +249,7 @@ impl FileAreaMenuItem {
             "rename" => Self::Rename,
             "batch_rename" => Self::BatchRename,
             "edit_launcher" => Self::EditLauncher,
+            "edit_markdown" => Self::EditArticle,
             "new_entry" => Self::NewEntry,
             "new_folder_from_selection" => Self::NewFolderFromSelection,
             "open_terminal_here" => Self::OpenTerminalHere,
@@ -281,7 +287,7 @@ impl FileAreaMenuItem {
             Self::CreateArchive => IconSymbol::FileArchive,
             Self::ConvertFormat => IconSymbol::FileImage,
             Self::FileChecksum => IconSymbol::Hash,
-            Self::Rename | Self::BatchRename => IconSymbol::Pencil,
+            Self::Rename | Self::BatchRename | Self::EditArticle => IconSymbol::Pencil,
             Self::NewEntry => IconSymbol::File,
             Self::NewFolderFromSelection => IconSymbol::Folder,
             Self::OpenTerminalHere => IconSymbol::Terminal,

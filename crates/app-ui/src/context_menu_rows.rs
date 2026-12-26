@@ -126,6 +126,7 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         | FileAreaMenuItem::Rename
         | FileAreaMenuItem::BatchRename
         | FileAreaMenuItem::EditLauncher
+        | FileAreaMenuItem::EditArticle
         | FileAreaMenuItem::Tools
         | FileAreaMenuItem::CreateArchive
         | FileAreaMenuItem::ConvertFormat
@@ -683,6 +684,9 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
             None,
             Message::Launcher(LauncherMessage::EditRequested(menu.target.clone()?)),
         ),
+        FileAreaMenuItem::EditArticle => {
+            (None, Message::EditArticleRequested(menu.target.clone()?))
+        }
         _ => return None,
     };
     Some(action_row(

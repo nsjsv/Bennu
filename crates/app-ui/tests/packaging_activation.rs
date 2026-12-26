@@ -19,6 +19,16 @@ fn desktop_and_brand_activation_files_expose_local_file_manager_contract() {
         .any(|line| line == "MimeType=inode/directory;"));
     assert!(desktop_entry.lines().any(|line| line == "Icon=bennu"));
 
+    let markdown_entry =
+        fs::read_to_string(root.join("packaging/linux/bennu-markdown.desktop")).unwrap();
+    for line in [
+        "Exec=bennu --edit %F",
+        "MimeType=text/markdown;",
+        "NoDisplay=true",
+    ] {
+        assert!(markdown_entry.lines().any(|written| written == line));
+    }
+
     let service_name = "io.github.nsjsv.Bennu.service";
     let activation_service = fs::read_to_string(root.join("packaging/linux").join(service_name))
         .expect("read activation service");
@@ -33,6 +43,7 @@ fn desktop_and_brand_activation_files_expose_local_file_manager_contract() {
     let payload_installer = fs::read_to_string(root.join("packaging/common/install-payload.sh"))
         .expect("read install payload script");
     assert!(payload_installer.contains("usr/share/dbus-1/services/${ACTIVATION_SERVICE_FILE}"));
+    assert!(payload_installer.contains("usr/share/applications/${APP_NAME}-markdown.desktop"));
     assert!(payload_installer.contains("usr/share/${APP_NAME}/matugen/bennu-colors.toml"));
     assert!(payload_installer.contains("usr/share/doc/${APP_NAME}/matugen.md"));
     assert!(payload_installer.contains("icons/hicolor/512x512/apps/bennu.png"));

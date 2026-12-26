@@ -192,6 +192,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("File Checksum...", "计算文件校验..."),
     ("Batch Rename...", "批量重命名..."),
     ("Edit Launcher...", "编辑启动器..."),
+    ("Edit Markdown", "编辑 Markdown"),
     ("New...", "新建..."),
     ("New Folder with Selection", "用选中项新建文件夹"),
     ("Open Terminal Here", "在此处打开终端"),

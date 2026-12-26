@@ -9,6 +9,7 @@ use super::file_operations::queue_finish;
 use super::finished_operation::FinishedOperation;
 use super::transfer::TransferMessage;
 use super::FileBrowser;
+use crate::command_line::{ApplicationLaunchRequest, ExplicitWorkspace};
 use crate::commands::commit_application_shutdown_command;
 use crate::config;
 use crate::model::{snapshot_to_stored, Message};
@@ -16,6 +17,8 @@ use crate::startup_trace;
 use desktop_linux::DesktopActivationEvent;
 
 pub(super) enum ApplicationShutdownPhase {
+    /// 主窗口还没有人要过，只开着编辑窗口（`bennu --edit`）。没有什么要收尾的。
+    NotOpened,
     Running,
     ClosingWindows,
     Draining(Box<ApplicationShutdownDrain>),
@@ -33,6 +36,11 @@ impl ApplicationShutdownPhase {
         matches!(self, Self::Running)
     }
 
+    pub(super) fn is_not_opened(&self) -> bool {
+        matches!(self, Self::NotOpened)
+    }
+
+    #[cfg(test)]
     pub(super) fn is_draining(&self) -> bool {
         matches!(self, Self::Draining(_))
     }
@@ -49,7 +57,9 @@ impl FileBrowser {
     pub(crate) fn working_in_background(&self) -> bool {
         matches!(
             self.application_shutdown_phase,
-            ApplicationShutdownPhase::ClosingWindows | ApplicationShutdownPhase::Draining(_)
+            ApplicationShutdownPhase::NotOpened
+                | ApplicationShutdownPhase::ClosingWindows
+                | ApplicationShutdownPhase::Draining(_)
         )
     }
 
@@ -204,8 +214,11 @@ impl FileBrowser {
     }
 
     /// 主窗口关了、编辑窗口还开着时程序没退：再次启动照样重开主窗口。最后一个编辑窗口关了才收尾。
-    pub(super) fn accept_application_shutdown_articles_closed(&mut self) -> Task<Message> {
-        self.articles_open = false;
+    pub(super) fn accept_article_closed_without_main_window(&mut self) -> Task<Message> {
+        self.articles_open -= 1;
+        if self.articles_open == 0 && self.application_shutdown_phase.is_not_opened() {
+            self.application_shutdown_phase = ApplicationShutdownPhase::ExitRequested;
+        }
         self.start_application_shutdown_persistence()
     }
 
@@ -239,20 +252,45 @@ impl FileBrowser {
         &mut self,
         event: DesktopActivationEvent,
     ) -> Task<Message> {
-        let ApplicationShutdownPhase::Draining(drain) = &self.application_shutdown_phase else {
-            return Task::none();
-        };
-        if drain.persistence_started {
-            return Task::none();
+        match &self.application_shutdown_phase {
+            ApplicationShutdownPhase::NotOpened => {}
+            ApplicationShutdownPhase::Draining(drain) if !drain.persistence_started => {}
+            ApplicationShutdownPhase::Draining(_)
+            | ApplicationShutdownPhase::Running
+            | ApplicationShutdownPhase::ClosingWindows
+            | ApplicationShutdownPhase::ExitRequested => return Task::none(),
         }
         match event {
+            DesktopActivationEvent::EditFiles(paths, startup_id) => {
+                self.edit_articles(paths, startup_id.activation_token().map(str::to_owned))
+            }
             DesktopActivationEvent::HideMainWindow => Task::none(),
             DesktopActivationEvent::ShownFoldersRequested(reply) => {
                 reply.send(Vec::new());
                 Task::none()
             }
+            event if self.application_shutdown_phase.is_not_opened() => {
+                self.open_main_window_after_all(event)
+            }
             event => self.reopen_main_window(event),
         }
+    }
+
+    /// 一直只开着编辑窗口，现在有人要主窗口了：照平常启动，要看哪里照这条请求。
+    fn open_main_window_after_all(&mut self, activation: DesktopActivationEvent) -> Task<Message> {
+        self.application_shutdown_phase = ApplicationShutdownPhase::Running;
+        match activation {
+            DesktopActivationEvent::MergeWorkspace(workspace, _) => {
+                self.application_launch_request = ApplicationLaunchRequest::ExplicitWorkspace(
+                    ExplicitWorkspace::from_desktop_workspace(workspace),
+                );
+            }
+            // 窗口刚开，本来就在前面。
+            DesktopActivationEvent::FocusMainWindow(_)
+            | DesktopActivationEvent::ToggleMainWindow(_) => {}
+            event => self.waiting_activations.push(event),
+        }
+        self.startup_tasks()
     }
 
     /// 关窗口时攒下的最后保存丢掉：再关一次时重新取。关闭时取消了目录加载，看得见的窗格重读。
@@ -303,7 +341,7 @@ impl FileBrowser {
             || self.operation_queue.has_active_task()
             || self.action_runs.has_active()
             || self.transfer_tasks.has_unfinished()
-            || self.articles_open
+            || self.articles_open > 0
             || self.user_preferences_save_in_flight
             || self.folder_sorts.is_saving()
             || self.browser_session_saves_in_flight > 0

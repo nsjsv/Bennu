@@ -49,6 +49,9 @@ install -Dm644 "${REPO_ROOT}/crates/bennu-theme/assets/icons/verification/LICENS
     "${PAYLOAD_DIR}/usr/share/licenses/${APP_NAME}/LICENSE-material-icons.md"
 install -Dm644 "${REPO_ROOT}/packaging/linux/bennu.desktop" \
     "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}.desktop"
+# 不进程序列表，只给别的程序的「打开方式」用。
+install -Dm644 "${REPO_ROOT}/packaging/linux/bennu-markdown.desktop" \
+    "${PAYLOAD_DIR}/usr/share/applications/${APP_NAME}-markdown.desktop"
 install -Dm644 "${REPO_ROOT}/packaging/linux/icons/hicolor/512x512/apps/bennu.png" \
     "${PAYLOAD_DIR}/usr/share/icons/hicolor/512x512/apps/${APP_NAME}.png"
 install -Dm644 "${REPO_ROOT}/packaging/matugen/bennu-colors.toml" \

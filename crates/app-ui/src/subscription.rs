@@ -24,12 +24,6 @@ enum Recipe<T> {
 }
 
 impl<T: Send + 'static> Subscription<T> {
-    pub(crate) fn none() -> Self {
-        Self {
-            recipes: Vec::new(),
-        }
-    }
-
     pub(crate) fn batch(subscriptions: impl IntoIterator<Item = Self>) -> Self {
         Self {
             recipes: subscriptions

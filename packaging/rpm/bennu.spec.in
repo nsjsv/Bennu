@@ -33,6 +33,7 @@ bash "@PAYLOAD_SCRIPT@" "%{buildroot}" "@APP_BINARY@" "@DAEMON_BINARY@" "@DECODE
 /usr/lib/systemd/user/bennu-search.service
 /usr/lib/systemd/user/bennu-portal.service
 /usr/share/applications/bennu.desktop
+/usr/share/applications/bennu-markdown.desktop
 /usr/share/icons/hicolor/512x512/apps/bennu.png
 /usr/share/bennu/matugen/bennu-colors.toml
 /usr/share/dbus-1/services/io.github.nsjsv.Bennu.service

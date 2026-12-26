@@ -9,6 +9,7 @@ pub(crate) mod archive_member_password;
 #[cfg(test)]
 mod archive_member_password_tests;
 pub(crate) mod archive_password;
+mod articles;
 pub(crate) mod asks;
 mod batch_rename;
 mod boot;
@@ -359,6 +360,8 @@ pub(crate) struct FileBrowser {
     pub(crate) folder_sorts: crate::model::FolderSorts,
     application_launch_request: ApplicationLaunchRequest,
     startup_location: startup::StartupLocation,
+    /// 启动位置还没摆上时来的请求，摆上以后照先后做。
+    waiting_activations: Vec<desktop_linux::DesktopActivationEvent>,
     user_config: config::UserConfig,
     pub(crate) preview_size_limit_inputs: [String; config::PreviewSizeLimitKind::ALL.len()],
     pub(crate) preview_size_limit_errors: [Option<String>; config::PreviewSizeLimitKind::ALL.len()],
@@ -466,7 +469,8 @@ pub(crate) struct FileBrowser {
     window_icon_appearance: AppearanceMode,
     application_shutdown_phase: ApplicationShutdownPhase,
     /// 还开着编辑窗口：主窗口关了也先不退。
-    articles_open: bool,
+    /// 开着几个编辑窗口，正要开的（还在读）也算：没有主窗口时，它们都没了才退出。
+    articles_open: usize,
 }
 
 #[derive(Debug, Clone)]

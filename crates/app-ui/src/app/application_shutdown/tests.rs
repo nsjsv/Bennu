@@ -1,11 +1,14 @@
 use std::path::PathBuf;
 
-use desktop_linux::{DesktopActivationEvent, DesktopStartupId, ShownFoldersReply};
+use desktop_linux::{
+    DesktopActivationEvent, DesktopStartupId, LocalWorkspaceRequest, ShownFoldersReply,
+};
 use file_operations::{FileOperationCompletion, QueuedFileOperation, QueuedTransfer};
 
 use crate::actions::{ActionNotice, ActionStep, PathTemplate};
 use crate::app::actions::RunPlan;
 use crate::app::FileBrowser;
+use crate::command_line::ApplicationLaunchRequest;
 use crate::config;
 use crate::model::{BrowserLocation, Message};
 
@@ -161,4 +164,62 @@ fn a_shortage_after_the_window_closed_fails_the_task() {
         controls.interruption(),
         Some(file_core::FileError::ApplicationStopping)
     ));
+}
+
+fn editing_only() -> FileBrowser {
+    let edit = |path: &str| DesktopActivationEvent::EditFiles(vec![path.into()], none());
+    let (mut browser, _) = FileBrowser::boot_for_tondo(
+        ApplicationLaunchRequest::ConfiguredStartup,
+        None,
+        Some(edit("/notes/a.md")),
+        crate::startup_rendering::StartupRendering {
+            preference: config::DEFAULT_RENDERING_GPU_PREFERENCE,
+            backend: crate::startup_rendering::StartupRenderingBackend::Software,
+        },
+    );
+    assert!(!browser.main_window_open());
+    assert!(browser.working_in_background());
+    for path in ["/notes/a.md", "/notes/b.md"] {
+        drop(browser.update(Message::DesktopActivationReceived(edit(path))));
+    }
+    browser
+}
+
+fn none() -> DesktopStartupId {
+    DesktopStartupId::none()
+}
+
+/// 只为改文章启动的：不开主窗口，最后一篇关了就退出。
+#[test]
+fn only_the_articles_keep_the_program_running() {
+    let mut browser = editing_only();
+    drop(browser.update(Message::ArticleClosed));
+    assert!(browser.working_in_background());
+    drop(browser.update(Message::ArticleClosed));
+    assert!(!browser.working_in_background());
+    assert!(!browser.main_window_open());
+}
+
+/// 只开着编辑窗口时有人要看一个文件夹：主窗口出来，看的是它，不是平常启动去的地方。
+#[test]
+fn a_folder_asked_for_while_only_editing_opens_the_main_window_there() {
+    let mut browser = editing_only();
+    let folder = tempfile::tempdir().unwrap();
+    let workspace = LocalWorkspaceRequest::from_cli_paths(vec![folder.path().into()]).unwrap();
+    drop(browser.update(Message::DesktopActivationReceived(
+        DesktopActivationEvent::MergeWorkspace(workspace, none()),
+    )));
+    assert!(browser.main_window_open());
+    let asked = browser
+        .application_launch_request
+        .explicit_browser_session(crate::model::BrowserViewMode::List);
+    let tabs = &asked.expect("照这条请求启动").panes[0].tabs;
+    let shown = BrowserLocation::Directory(folder.path().into());
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].location, shown);
+
+    // 编辑窗口都关了，主窗口还在。
+    drop(browser.update(Message::ArticleClosed));
+    drop(browser.update(Message::ArticleClosed));
+    assert!(browser.main_window_open());
 }

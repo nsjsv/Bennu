@@ -1,4 +1,5 @@
 use super::actions::ActionMessage;
+use super::articles::article_refusal;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::model::{Message, NavigationMode};
@@ -36,7 +37,18 @@ impl FileBrowser {
                 Message::FolderSortsSaved(outcome) => {
                     self.accept_application_shutdown_folder_sorts_saved(outcome)
                 }
-                Message::ArticlesClosed => self.accept_application_shutdown_articles_closed(),
+                Message::ArticleClosed => self.accept_article_closed_without_main_window(),
+                Message::ArticleRefused(path, reason) => {
+                    self.report_article_refused_without_main_window(&path, reason)
+                }
+                Message::StartupEnvironmentLoaded(settings) => {
+                    self.accept_settings_without_main_window(*settings)
+                }
+                message @ (Message::SystemModeChanged(_) | Message::MatugenColorsUpdated(_)) => {
+                    let command = self.dispatch(message);
+                    self.sync_window_icons();
+                    command
+                }
                 Message::ApplicationWindowClosed(window) => {
                     self.accept_application_window_closed(window)
                 }
@@ -219,12 +231,18 @@ impl FileBrowser {
             Message::StoredFolderSortsRead(read) => self.accept_stored_folder_sorts(read),
             Message::FolderSortChosen(place, choice) => self.choose_folder_sort(place, choice),
             Message::FolderSortsSaved(outcome) => self.accept_folder_sorts_saved(outcome),
-            Message::ArticlesOpened => {
-                self.articles_open = true;
+            Message::EditArticleRequested(path) => self.edit_articles(vec![path], None),
+            Message::ArticleOpened => {
+                self.articles_open += 1;
                 Task::none()
             }
-            Message::ArticlesClosed => {
-                self.articles_open = false;
+            Message::ArticleClosed => {
+                self.articles_open -= 1;
+                Task::none()
+            }
+            Message::ArticleRefused(path, reason) => {
+                self.articles_open -= 1;
+                self.show_global_error(article_refusal(&path, &reason));
                 Task::none()
             }
             Message::DefaultSortSelected(sort) => self.select_default_sort(sort),
@@ -914,7 +932,7 @@ impl FileBrowser {
             // 备好了：再画一遍，标上已复制、已剪切。
             Message::ClipboardBatchPrepared => Task::none(),
             Message::ClipboardFileCreated(result) => self.accept_clipboard_file_created(result),
-            Message::DesktopActivationReceived(event) => self.accept_desktop_activation(event),
+            Message::DesktopActivationReceived(event) => self.receive_desktop_activation(event),
             Message::DesktopActivationRuntimeFailed(error) => {
                 self.accept_desktop_activation_runtime_failure(error)
             }

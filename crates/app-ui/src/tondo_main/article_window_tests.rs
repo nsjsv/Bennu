@@ -445,6 +445,50 @@ fn a_file_being_edited_is_not_opened_twice() {
     assert!(desk.article().activation.is_some());
 }
 
+/// 从右键菜单、别的程序来的：不经过预览，自己开一个窗口；同一个文件再来，提到前面，不开第二份。
+#[test]
+fn an_article_opens_without_a_preview_and_only_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.md");
+    std::fs::write(&path, "one\n").unwrap();
+    let mut main = MainWindow::showing(BrowserViewMode::List, Vec::new());
+    main.run(Message::EditArticleRequested(path.clone()));
+    work_until(&mut main, |shell| shell.articles.len() == 1);
+    assert!(main.browser().preview_engine.preview_window.is_none());
+    assert!(main.runtime.app().articles[0].activation.is_none());
+
+    main.run(Message::EditArticleRequested(path));
+    work_until(&mut main, |shell| shell.articles[0].activation.is_some());
+    assert_eq!(main.runtime.app().articles.len(), 1);
+}
+
+/// 刚新建的空文件也能改；改不了的在主窗口里说为什么。
+#[test]
+fn an_empty_file_opens_and_one_that_is_not_text_says_why() {
+    let folder = tempfile::tempdir().unwrap();
+    let paths =
+        [("empty.md", &b""[..]), ("picture.md", b"\x89PNG\0\0\0")].map(|(name, content)| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        });
+    let mut main = MainWindow::showing(BrowserViewMode::List, Vec::new());
+    for path in paths {
+        main.run(Message::EditArticleRequested(path));
+    }
+    work_until(&mut main, |shell| {
+        !shell.articles.is_empty() && shell.browser.current_error().is_some()
+    });
+    let shell = main.runtime.app();
+    assert_eq!(shell.articles.len(), 1);
+    assert_eq!(shell.articles[0].name(), "empty.md");
+    assert!(shell
+        .browser
+        .current_error()
+        .unwrap()
+        .contains("picture.md"));
+}
+
 /// 调样子用：看着、刚点了编辑（淡到一半）、改过、别处也改过、关窗口在问，各画一张，存到 `TONDO_SHOTS` 指的目录。
 #[test]
 #[ignore = "调样子时手动跑"]

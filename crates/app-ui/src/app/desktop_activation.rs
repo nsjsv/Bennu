@@ -30,17 +30,34 @@ enum DesktopTabPlacement {
 }
 
 impl FileBrowser {
-    /// 启动位置摆上之前，请求留在激活通道里按到达顺序排队：先合并进窗口的标签会被随后摆上的
-    /// 启动位置整个换掉（没带路径启动、路径随后经总线送到时就是这样）。
     pub(super) fn accepts_desktop_requests(&self) -> bool {
         self.startup_location == StartupLocation::Shown
     }
 
-    pub(super) fn accept_desktop_activation(
+    /// 启动位置摆上之前，请求先排着：先合并进窗口的标签会被随后摆上的启动位置整个换掉（没带路径启动、路径随后
+    /// 经总线送到时就是这样）。
+    pub(super) fn receive_desktop_activation(
         &mut self,
         event: DesktopActivationEvent,
     ) -> Task<Message> {
+        if self.accepts_desktop_requests() {
+            return self.accept_desktop_activation(event);
+        }
+        self.waiting_activations.push(event);
+        Task::none()
+    }
+
+    fn accept_desktop_activation(&mut self, event: DesktopActivationEvent) -> Task<Message> {
         match event {
+            DesktopActivationEvent::EditFiles(paths, startup_id) => {
+                tracing::debug!(
+                    target: "app_ui::desktop_activation",
+                    startup_id = startup_id.as_str(),
+                    file_count = paths.len(),
+                    "desktop activation requested editing files"
+                );
+                self.edit_articles(paths, startup_id.activation_token().map(str::to_owned))
+            }
             DesktopActivationEvent::FocusMainWindow(startup_id) => {
                 tracing::debug!(
                     target: "app_ui::desktop_activation",

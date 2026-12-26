@@ -63,12 +63,17 @@ impl FileBrowser {
         home: &Path,
     ) -> Task<Message> {
         self.startup_location = StartupLocation::Shown;
-        match plan {
+        let waiting = std::mem::take(&mut self.waiting_activations);
+        let then = waiting.into_iter().fold(Task::none(), |earlier, event| {
+            earlier.chain(Task::done(Message::DesktopActivationReceived(event)))
+        });
+        let shown = match plan {
             StartupSessionPlan::Directory { directory, error } => {
                 self.apply_single_startup_directory(directory, error)
             }
             StartupSessionPlan::Session(session) => self.apply_restored_session(session, home),
-        }
+        };
+        Task::batch([shown, then])
     }
 
     pub(super) fn fallback_startup_directory_after_session_store_error(

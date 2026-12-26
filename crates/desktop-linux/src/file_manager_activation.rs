@@ -149,24 +149,33 @@ pub enum DesktopActivationEvent {
     HideMainWindow,
     /// `bennu --toggle`：窗口在前台就关掉，否则呼出到前面。
     ToggleMainWindow(DesktopStartupId),
+    /// `bennu --edit`：各开一个编辑窗口，主窗口开不开照旧。
+    EditFiles(Vec<PathBuf>, DesktopStartupId),
     /// 文件选择窗口问：主窗口里看得见哪些文件夹。
     ShownFoldersRequested(ShownFoldersReply),
 }
 
 /// 主实例已经开着时，命令行对它说的话；没开就自己当主实例，照常启动。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrimaryRequest {
     OpenSuperBox,
     ShowMainWindow,
     ToggleMainWindow,
+    EditFiles(Vec<PathBuf>),
 }
 
 impl PrimaryRequest {
-    fn method(self) -> &'static str {
+    fn forward(&self) -> Result<(), FileManagerActivationError> {
+        let no_startup_id = &(String::new(),);
         match self {
-            Self::OpenSuperBox => "OpenSuperBox",
-            Self::ShowMainWindow => "Activate",
-            Self::ToggleMainWindow => "ToggleMainWindow",
+            Self::OpenSuperBox => call_primary("OpenSuperBox", no_startup_id),
+            Self::ShowMainWindow => call_primary("Activate", no_startup_id),
+            Self::ToggleMainWindow => call_primary("ToggleMainWindow", no_startup_id),
+            Self::EditFiles(paths) => {
+                // 叫它的程序给的令牌：没有它，新窗口可能压在别的窗口下面。
+                let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+                call_primary("EditFiles", &(encoded(paths), token))
+            }
         }
     }
 }
@@ -234,7 +243,7 @@ impl DesktopActivationRuntime {
                 launch_window_policy,
             )),
             Err(zbus::Error::NameTaken) => {
-                call_primary(request.method(), &(String::new(),))?;
+                request.forward()?;
                 Ok(FileManagerActivationClaim::Forwarded)
             }
             Err(source) => Err(FileManagerActivationError::Connect { source }),
@@ -300,16 +309,12 @@ impl DesktopActivationRuntime {
 
     /// 收完一批文件后告诉总线上的人（「从手机接收」开着的文件选择窗口会选中它们）。没人听也照发。
     pub fn announce_received_files(&self, files: &[PathBuf]) {
-        let encoded = files
-            .iter()
-            .map(|path| path.as_os_str().as_bytes().to_vec())
-            .collect::<Vec<_>>();
         if let Err(error) = self.connection.emit_signal(
             None::<&str>,
             FILE_MANAGER_ACTIVATION_OBJECT_PATH,
             FILE_MANAGER_ACTIVATION_INTERFACE,
             FILES_RECEIVED_SIGNAL,
-            &(encoded,),
+            &(encoded(files),),
         ) {
             tracing::warn!(%error, "could not announce received files");
         }
@@ -421,11 +426,18 @@ fn forward_paths_to_primary(paths: &[PathBuf]) -> Result<(), FileManagerActivati
     if paths.is_empty() {
         return call_primary("Activate", &(String::new(),));
     }
-    let encoded_paths = paths
-        .iter()
-        .map(|path| path.as_os_str().as_bytes().to_vec())
-        .collect::<Vec<_>>();
-    call_primary("OpenPaths", &(encoded_paths, String::new()))
+    call_primary("OpenPaths", &(encoded(paths), String::new()))
+}
+
+/// 路径不一定是 UTF-8，总线上按字节传。
+fn encoded(paths: &[PathBuf]) -> Vec<Vec<u8>> {
+    let bytes = |path: &PathBuf| path.as_os_str().as_bytes().to_vec();
+    paths.iter().map(bytes).collect()
+}
+
+fn decoded(paths: Vec<Vec<u8>>) -> Vec<PathBuf> {
+    let path = |bytes| PathBuf::from(OsString::from_vec(bytes));
+    paths.into_iter().map(path).collect()
 }
 
 /// 调主实例自己的激活接口；不让总线为这次调用去启动新进程。
@@ -627,14 +639,21 @@ impl BrandedActivationInterface {
 
     fn open_paths(&self, encoded_paths: Vec<Vec<u8>>, startup_id: String) -> zbus::fdo::Result<()> {
         let startup_id = DesktopStartupId::parse(startup_id).map_err(fdo_request_error)?;
-        let paths = encoded_paths
-            .into_iter()
-            .map(|bytes| PathBuf::from(OsString::from_vec(bytes)))
-            .collect::<Vec<_>>();
-        let workspace = LocalWorkspaceRequest::from_cli_paths(paths).map_err(fdo_request_error)?;
+        let workspace = LocalWorkspaceRequest::from_cli_paths(decoded(encoded_paths))
+            .map_err(fdo_request_error)?;
         try_send_event(
             &self.event_sender,
             DesktopActivationEvent::MergeWorkspace(workspace, startup_id),
+        )
+    }
+
+    fn edit_files(&self, encoded_paths: Vec<Vec<u8>>, startup_id: String) -> zbus::fdo::Result<()> {
+        let startup_id = DesktopStartupId::parse(startup_id).map_err(fdo_request_error)?;
+        let paths = decoded(encoded_paths);
+        validate_path_batch_shape(&paths).map_err(fdo_request_error)?;
+        try_send_event(
+            &self.event_sender,
+            DesktopActivationEvent::EditFiles(paths, startup_id),
         )
     }
 }

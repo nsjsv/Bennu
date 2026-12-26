@@ -21,11 +21,17 @@ use super::{actions, transfer, transfer_service, FileBrowser};
 const SEARCH_SERVICE_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const APPLICATION_LOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 
+fn color_subscriptions() -> [Subscription<Message>; 2] {
+    [
+        matugen_colors_subscription(config::matugen_theme_file_path()),
+        system_mode_subscription(),
+    ]
+}
+
 impl FileBrowser {
     pub(super) fn desktop_activation_subscription(&self) -> Option<Subscription<Message>> {
         let runtime = self.file_manager_activation.as_ref()?;
-        self.accepts_desktop_requests()
-            .then(|| desktop_activation_subscription(Arc::clone(runtime)))
+        Some(desktop_activation_subscription(Arc::clone(runtime)))
     }
 
     /// 接收端只能取一次的流：窗口关了、活还在后台做时也留着。扔了再开窗口就接不上：收不到再次启动，终端不动，
@@ -48,12 +54,19 @@ impl FileBrowser {
 
     pub(crate) fn subscription(&self) -> Subscription<Message> {
         if !self.application_shutdown_phase.is_running() {
-            if self.application_shutdown_phase.is_draining() {
-                // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
-                // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
-                return Subscription::batch(self.single_use_subscriptions());
-            }
-            return Subscription::none();
+            // 没有主窗口时编辑窗口照样跟着系统换深浅色。
+            let editing = self.articles_open > 0 || self.application_shutdown_phase.is_not_opened();
+            let colors = match editing {
+                true => color_subscriptions().into(),
+                false => Vec::new(),
+            };
+            // 驱动者是 Task::stream 命令,已脱离订阅生命周期,排空期间
+            // 无需为它们保留订阅;终态消息照常送达 update 的排空分支。
+            let kept = match self.working_in_background() {
+                true => self.single_use_subscriptions(),
+                false => Vec::new(),
+            };
+            return Subscription::batch(kept.into_iter().chain(colors));
         }
 
         let mut subscriptions: Vec<Subscription<Message>> = self
@@ -76,10 +89,7 @@ impl FileBrowser {
         }
         subscriptions.push(storage_change_subscription());
         subscriptions.extend(self.network_neighborhood_subscriptions());
-        subscriptions.push(matugen_colors_subscription(
-            config::matugen_theme_file_path(),
-        ));
-        subscriptions.push(system_mode_subscription());
+        subscriptions.extend(color_subscriptions());
 
         let include_hidden = self.options.include_hidden;
         let revealing = self.directories_listing_revealed_entries();

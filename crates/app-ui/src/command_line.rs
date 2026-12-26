@@ -11,7 +11,7 @@ use crate::model::{
     BrowserTabSession, BrowserViewMode, ColumnBrowserViewport,
 };
 
-pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --select     Select the paths in their folders, folders too, instead of opening them\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
+pub(crate) const HELP_TEXT: &str = "Usage: bennu [OPTIONS] [PATH]...\n\nOpen local directories or reveal local files.\n\nArguments:\n  [PATH]...        Local directories or files to open\n\nOptions:\n      --new-window Open a new window even when Bennu merges launches into an open window\n      --edit       Edit Markdown files, each in a window of its own\n      --select     Select the paths in their folders, folders too, instead of opening them\n      --box        Open the super box (in the running window if Bennu is open)\n      --show       Bring the window to the front, starting Bennu if it is not running\n      --hide       Close the window (does nothing if Bennu is not running)\n      --toggle     Close the window if it is in front, otherwise bring it to the front\n  -h, --help       Print help\n  -V, --version    Print version\n";
 pub(crate) const VERSION_TEXT: &str = concat!("bennu ", env!("CARGO_PKG_VERSION"), "\n");
 pub(crate) const RENDERER_PROBE_ARGUMENT: &str = "--renderer-probe";
 
@@ -23,6 +23,8 @@ pub(crate) enum CommandLineAction {
     ActivationService,
     /// `--file-chooser-service`：别的程序要选文件时弹窗口的后台服务，和主窗口不是一个进程。
     FileChooserService,
+    /// `--edit`：给别的程序的「打开方式」用，只开编辑窗口。
+    Edit(Vec<PathBuf>),
     /// `--box`、`--show`、`--hide`、`--toggle`：对开着的 Bennu 说一句话。
     Instance(InstanceCommand),
     RendererProbe,
@@ -191,6 +193,7 @@ pub(crate) fn parse_arguments(
     let mut path_arguments = Vec::new();
     let mut new_window = false;
     let mut select = false;
+    let mut edit = false;
     // 只能单独用的那些：不带路径，也不和别的选项一起。
     let mut alone = Vec::new();
     while let Some(argument) = parser
@@ -202,6 +205,7 @@ pub(crate) fn parse_arguments(
             Short('V') | Long("version") => return Ok(CommandLineAction::PrintVersion),
             Long("new-window") => new_window = true,
             Long("select") => select = true,
+            Long("edit") => edit = true,
             Long("activation-service") => {
                 alone.push(("--activation-service", CommandLineAction::ActivationService));
             }
@@ -237,7 +241,7 @@ pub(crate) fn parse_arguments(
         }
     }
 
-    let others = alone.len() > 1 || new_window || select || !path_arguments.is_empty();
+    let others = alone.len() > 1 || new_window || select || edit || !path_arguments.is_empty();
     if let Some((option, action)) = alone.into_iter().next() {
         return match others {
             true => Err(CommandLineError::Arguments(format!(
@@ -245,6 +249,14 @@ pub(crate) fn parse_arguments(
             ))),
             false => Ok(action),
         };
+    }
+    if edit {
+        if new_window || select || path_arguments.is_empty() {
+            return Err(CommandLineError::Arguments(
+                "--edit needs the files to edit and takes no other options".to_owned(),
+            ));
+        }
+        return absolute_paths(path_arguments, current_directory).map(CommandLineAction::Edit);
     }
     if select && path_arguments.is_empty() {
         return Err(CommandLineError::Arguments(
@@ -278,24 +290,29 @@ fn classify_explicit_workspace(
     current_directory: impl Fn() -> io::Result<PathBuf>,
     classify: fn(Vec<PathBuf>) -> Result<LocalWorkspaceRequest, LocalRequestError>,
 ) -> Result<ExplicitWorkspace, CommandLineError> {
-    let mut activation_paths = Vec::with_capacity(path_arguments.len());
-    for argument in path_arguments {
-        let argument_path = PathBuf::from(argument);
-        let path = if argument_path.is_absolute() {
-            argument_path
-        } else {
-            current_directory()
-                .map_err(CommandLineError::CurrentDirectory)?
-                .join(argument_path)
-        };
-        activation_paths.push(path);
-    }
+    let activation_paths = absolute_paths(path_arguments, current_directory)?;
     let workspace =
         classify(activation_paths.clone()).map_err(command_line_error_from_local_request)?;
     Ok(ExplicitWorkspace {
         workspace,
         activation_paths,
     })
+}
+
+fn absolute_paths(
+    arguments: Vec<OsString>,
+    current_directory: impl Fn() -> io::Result<PathBuf>,
+) -> Result<Vec<PathBuf>, CommandLineError> {
+    let absolute = |argument| {
+        let path = PathBuf::from(argument);
+        match path.is_absolute() {
+            true => Ok(path),
+            false => current_directory()
+                .map(|current| current.join(path))
+                .map_err(CommandLineError::CurrentDirectory),
+        }
+    };
+    arguments.into_iter().map(absolute).collect()
 }
 
 fn command_line_error_from_local_request(error: LocalRequestError) -> CommandLineError {
@@ -655,6 +672,20 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn editing_takes_files_and_nothing_else() {
+        let here = std::path::Path::new("/notes");
+        let edit = |arguments: &[&str]| parse(arguments.iter().map(OsString::from), here);
+        assert_eq!(
+            edit(&["--edit", "a.md", "/b.md"]).unwrap(),
+            CommandLineAction::Edit(vec!["/notes/a.md".into(), "/b.md".into()])
+        );
+        assert!(edit(&["--edit"]).is_err());
+        for other in ["--new-window", "--select", "--show"] {
+            assert!(edit(&["--edit", "a.md", other]).is_err(), "{other}");
+        }
+    }
+
     /// 给后台、给开着的窗口的那些选项：单独用才认，带了路径、别的选项都报错，不挑一个来做。
     #[test]
     fn options_that_stand_alone_take_nothing_else() {
@@ -691,7 +722,7 @@ mod tests {
 
     #[test]
     fn help_lists_what_people_type_and_not_what_services_pass() {
-        for flag in ["--box", "--show", "--hide", "--toggle"] {
+        for flag in ["--box", "--show", "--hide", "--toggle", "--edit"] {
             assert!(HELP_TEXT.contains(flag), "{flag}");
         }
         for flag in [

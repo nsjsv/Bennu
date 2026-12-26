@@ -4,14 +4,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use desktop_linux::{Launcher, LauncherList, LauncherProblem, LauncherSwitch, LauncherText};
-use file_core::{mime::MimeDatabase, FileKind};
+use file_core::mime::MimeDatabase;
 
 use super::FileBrowser;
 use crate::commands::{
     choose_directory, choose_file, choose_picture, launcher_icon_command, read_launcher,
     save_launcher,
 };
-use crate::model::{BrowserLocation, Message};
+use crate::model::Message;
 use crate::task::Task;
 
 #[derive(Debug, Clone)]
@@ -225,19 +225,11 @@ fn typed_file_type(typed: &str) -> Option<String> {
 }
 
 impl FileBrowser {
-    /// 菜单「编辑启动器」的出现条件：只选了这一个，是自己能读的 `.desktop` 文件。
+    /// 菜单「编辑启动器」的出现条件。
     pub(in crate::app) fn is_editable_launcher(&self, path: &Path) -> bool {
         path.extension()
             .is_some_and(|extension| extension == "desktop")
-            && self.tab().selected_paths.len() == 1
-            && self.followed_entry_kind(path) == Some(FileKind::File)
-            && !self.current_directory_is_inside_archive()
-            && match self.tab().location {
-                BrowserLocation::Directory(_) | BrowserLocation::Search(_) => true,
-                BrowserLocation::Trash
-                | BrowserLocation::Network(_)
-                | BrowserLocation::Administrator(_) => false,
-            }
+            && self.is_the_only_file_chosen(path)
     }
 
     pub(super) fn handle_launcher_message(&mut self, message: LauncherMessage) -> Task<Message> {

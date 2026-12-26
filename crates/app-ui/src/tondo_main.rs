@@ -381,6 +381,7 @@ impl MainShell {
                 true => {}
                 false => self.key_instead = Some(keys::moving(movement)),
             },
+            UiRequest::EditArticles { paths, token } => self.open_articles(paths, token),
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
             UiRequest::FocusPreviewContent => self.content_keyboard = true,
         }

@@ -106,7 +106,10 @@ fn main() -> std::process::ExitCode {
         }
     };
 
-    let primary_request = match action {
+    let primary_request = match &action {
+        command_line::CommandLineAction::Edit(paths) => {
+            Some(desktop_linux::PrimaryRequest::EditFiles(paths.clone()))
+        }
         command_line::CommandLineAction::Instance(command_line::InstanceCommand::OpenSuperBox) => {
             Some(desktop_linux::PrimaryRequest::OpenSuperBox)
         }
@@ -136,11 +139,13 @@ fn main() -> std::process::ExitCode {
                 }
             };
         }
-        command_line::CommandLineAction::Instance(_) => (
-            Some(command_line::ApplicationLaunchRequest::ConfiguredStartup),
-            false,
-            None,
-        ),
+        command_line::CommandLineAction::Instance(_) | command_line::CommandLineAction::Edit(_) => {
+            (
+                Some(command_line::ApplicationLaunchRequest::ConfiguredStartup),
+                false,
+                None,
+            )
+        }
         command_line::CommandLineAction::ActivationService => (None, true, None),
         command_line::CommandLineAction::FileChooserService => {
             // 进程里所有读写状态库的地方共用这一份连接，挑渲染方式时就要读。
@@ -192,8 +197,10 @@ fn main() -> std::process::ExitCode {
     startup_trace::mark("desktop_activation_claim_started");
     let launch_window_policy =
         launch_window_override.unwrap_or_else(config::stored_launch_window_policy);
-    let activation_claim = match primary_request {
-        Some(request) => desktop_linux::DesktopActivationRuntime::claim_or_request_primary(request),
+    let activation_claim = match &primary_request {
+        Some(request) => {
+            desktop_linux::DesktopActivationRuntime::claim_or_request_primary(request.clone())
+        }
         None => desktop_linux::DesktopActivationRuntime::claim_or_forward(
             &activation_paths,
             launch_window_policy.desktop(),
@@ -256,27 +263,22 @@ fn main() -> std::process::ExitCode {
                         None,
                     ),
                     event @ (desktop_linux::DesktopActivationEvent::OpenProperties(_, _)
-                    | desktop_linux::DesktopActivationEvent::OpenSuperBox(_)) => (
+                    | desktop_linux::DesktopActivationEvent::OpenSuperBox(_)
+                    | desktop_linux::DesktopActivationEvent::EditFiles(_, _)) => (
                         command_line::ApplicationLaunchRequest::ConfiguredStartup,
                         Some(event),
                     ),
                 }
             }
-            // `--box` 自己当了主实例：照常启动，起来以后弹出框。
-            _ if primary_request == Some(desktop_linux::PrimaryRequest::OpenSuperBox) => (
-                command_line::ApplicationLaunchRequest::ConfiguredStartup,
-                Some(desktop_linux::DesktopActivationEvent::OpenSuperBox(
-                    desktop_linux::DesktopStartupId::none(),
-                )),
-            ),
             _ if activation_service => (
                 // Detached：带 --activation-service 启动，但主实例已占名且策略要求新窗口。
                 command_line::ApplicationLaunchRequest::ConfiguredStartup,
                 None,
             ),
+            // `--box`、`--edit` 自己当了主实例：起来以后再照着做。
             _ => (
                 application_launch_request.expect("ordinary launch has a request"),
-                None,
+                primary_request.and_then(own_activation),
             ),
         };
     runtime_logging::init();
@@ -313,5 +315,22 @@ fn main() -> std::process::ExitCode {
             eprintln!("bennu: application runtime failed: {error}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// 自己就是主实例时，这句话要对自己说。窗口刚开，呼出、切换都不用再做什么。
+fn own_activation(
+    request: desktop_linux::PrimaryRequest,
+) -> Option<desktop_linux::DesktopActivationEvent> {
+    use desktop_linux::{DesktopActivationEvent, DesktopStartupId, PrimaryRequest};
+    match request {
+        PrimaryRequest::OpenSuperBox => Some(DesktopActivationEvent::OpenSuperBox(
+            DesktopStartupId::none(),
+        )),
+        PrimaryRequest::EditFiles(paths) => Some(DesktopActivationEvent::EditFiles(
+            paths,
+            DesktopStartupId::none(),
+        )),
+        PrimaryRequest::ShowMainWindow | PrimaryRequest::ToggleMainWindow => None,
     }
 }

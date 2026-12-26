@@ -44,13 +44,19 @@ impl FileBrowser {
         initial_desktop_activation: Option<DesktopActivationEvent>,
         startup_rendering: StartupRendering,
     ) -> (Self, Task<Message>) {
-        let (browser, initial_tasks) = Self::new_with_main_window(
+        let (mut browser, initial_tasks) = Self::new_with_main_window(
             config::ui_thread_startup_config(),
             window::Id::unique(),
             application_launch_request,
             file_manager_activation,
             startup_rendering,
         );
+        if let Some(event @ DesktopActivationEvent::EditFiles(..)) = initial_desktop_activation {
+            browser.application_shutdown_phase = ApplicationShutdownPhase::NotOpened;
+            // 先读到设置：窗口一出来就是用户的语言、配色、字体。
+            let edit = Task::done(Message::DesktopActivationReceived(event));
+            return (browser, startup_environment_command().chain(edit));
+        }
         let activation = initial_desktop_activation
             .map(Message::DesktopActivationReceived)
             .map(Task::done)
@@ -224,6 +230,7 @@ impl FileBrowser {
             folder_sorts: crate::model::FolderSorts::default(),
             application_launch_request,
             startup_location: startup::StartupLocation::Unresolved,
+            waiting_activations: Vec::new(),
             user_config: user_config.clone(),
             preview_size_limit_inputs: config::preview_size_limit_inputs(
                 &user_config.preview_size_limits,
@@ -312,24 +319,23 @@ impl FileBrowser {
             application_theme: ApplicationTheme::new(AppearanceMode::Light),
             window_icon_appearance,
             application_shutdown_phase: ApplicationShutdownPhase::Running,
-            articles_open: false,
+            articles_open: 0,
         };
         browser.preview_engine.owner_window = Some(main_window);
         browser.refresh_current_language();
         browser.apply_media_preferences_to_preview();
         browser.refresh_column_width_reference_content_width();
         startup_trace::mark_once("file_browser_new_ready");
+        let startup = browser.startup_tasks();
+        (browser, Task::batch([startup, start_search_service]))
+    }
+
+    /// 开主窗口要的活：先读设置，别的读到以后再起（[`Self::accept_startup_environment`]）。
+    pub(super) fn startup_tasks(&self) -> Task<Message> {
         let thumbnail_cache_trimming = Task::future(thumbnails::keep_thumbnail_cache_trimmed(
-            browser.thumbnail_cache.cache_dir().to_path_buf(),
+            self.thumbnail_cache.cache_dir().to_path_buf(),
         ))
         .discard();
-        (
-            browser,
-            Task::batch([
-                startup_environment_command(),
-                start_search_service,
-                thumbnail_cache_trimming,
-            ]),
-        )
+        Task::batch([startup_environment_command(), thumbnail_cache_trimming])
     }
 }

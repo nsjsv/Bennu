@@ -312,10 +312,13 @@ pub(crate) enum Message {
     StoredFolderSortsRead(Result<Vec<bennu_state::StoredFolderSort>, String>),
     FolderSortChosen(SortedPlace, SortChoice),
     FolderSortsSaved(Result<(), String>),
-    /// 开了一个编辑窗口。
-    ArticlesOpened,
-    /// 最后一个编辑窗口关了。
-    ArticlesClosed,
+    /// 右键菜单里要改这篇 Markdown。
+    EditArticleRequested(PathBuf),
+    /// 预览窗口换成了编辑窗口。
+    ArticleOpened,
+    ArticleClosed,
+    /// 这个文件改不了，为什么。
+    ArticleRefused(PathBuf, String),
     /// 设置里的默认排序：没单独选过的文件夹都用它。
     DefaultSortSelected(ListSortPreference),
     DesktopNotificationPublished(Result<(), String>),

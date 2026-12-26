@@ -273,7 +273,6 @@ fn isolated_bus_open_new_window_policy_detaches_instead_of_forwarding() {
             panic!("unexpected detached claim")
         }
     };
-    drop(primary);
 
     assert!(matches!(
         DesktopActivationRuntime::claim_or_forward(&[], DesktopLaunchWindowPolicy::OpenNewWindow,)
@@ -288,6 +287,7 @@ fn isolated_bus_open_new_window_policy_detaches_instead_of_forwarding() {
         .expect("forwarded claim"),
         FileManagerActivationClaim::Forwarded
     ));
+    drop(primary);
 }
 
 #[test]
@@ -313,9 +313,14 @@ fn isolated_bus_window_requests_reach_the_primary_and_hide_needs_no_primary() {
         (PrimaryRequest::ShowMainWindow, "FocusMainWindow"),
         (PrimaryRequest::ToggleMainWindow, "ToggleMainWindow"),
         (PrimaryRequest::OpenSuperBox, "OpenSuperBox"),
+        (
+            PrimaryRequest::EditFiles(vec!["/notes/a b.md".into()]),
+            "EditFiles([\"/notes/a b.md\"]",
+        ),
     ] {
         assert!(matches!(
-            DesktopActivationRuntime::claim_or_request_primary(request).expect("forward request"),
+            DesktopActivationRuntime::claim_or_request_primary(request.clone())
+                .expect("forward request"),
             FileManagerActivationClaim::Forwarded
         ));
         let event = events.blocking_recv().expect("forwarded event");

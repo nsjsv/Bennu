@@ -17,6 +17,7 @@ impl FileBrowser {
     pub(in crate::app) fn entry_menu_state(&self, path: PathBuf) -> FileContextMenuState {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
         let can_edit_launcher = self.is_editable_launcher(&path);
+        let can_edit_article = self.is_editable_article(&path);
         let can_browse_archive =
             file_core::archive_kind_for_path(&path) == Some(file_core::ArchiveKind::Container);
         FileContextMenuState {
@@ -31,6 +32,7 @@ impl FileBrowser {
                 can_open_as_administrator,
                 can_browse_archive,
                 can_edit_launcher,
+                can_edit_article,
             },
             delete_action: self.file_delete_action_for_selection(),
             // 分组方式入口只属于空白菜单,条目菜单一律不带。
@@ -60,6 +62,19 @@ impl FileBrowser {
             paste_directory: directory,
             tags: Default::default(),
         }
+    }
+
+    /// 只选了 `path` 这一个，是在原处就能改的文件：回收站、包里、以管理员身份看的都不是。
+    pub(in crate::app) fn is_the_only_file_chosen(&self, path: &Path) -> bool {
+        self.tab().selected_paths.len() == 1
+            && self.followed_entry_kind(path) == Some(FileKind::File)
+            && !self.current_directory_is_inside_archive()
+            && match self.tab().location {
+                BrowserLocation::Directory(_) | BrowserLocation::Search(_) => true,
+                BrowserLocation::Trash
+                | BrowserLocation::Network(_)
+                | BrowserLocation::Administrator(_) => false,
+            }
     }
 
     fn file_menu_target_kind(&self, path: &Path) -> FileMenuTargetKind {

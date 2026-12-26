@@ -11,6 +11,7 @@ const EVERYTHING_AVAILABLE: SelectionMenuAvailability = SelectionMenuAvailabilit
     can_open_as_administrator: true,
     can_browse_archive: true,
     can_edit_launcher: true,
+    can_edit_article: true,
 };
 
 #[test]
@@ -48,6 +49,7 @@ fn defaults_match_existing_menu_structure() {
                     FileAreaMenuItem::ConvertFormat,
                     FileAreaMenuItem::FileChecksum,
                     FileAreaMenuItem::EditLauncher,
+                    FileAreaMenuItem::EditArticle,
                     FileAreaMenuItem::CreateSymlink,
                 ],
             },
@@ -287,6 +289,7 @@ fn empty_member_lists_degrade_or_omit_group_rows() {
         FileAreaMenuItem::FileChecksum,
         FileAreaMenuItem::CreateSymlink,
         FileAreaMenuItem::EditLauncher,
+        FileAreaMenuItem::EditArticle,
     ] {
         toggle_item(&mut preferences, member);
     }
@@ -408,7 +411,7 @@ fn stored_layout_missing_new_items_puts_them_back_where_they_belong() {
 fn file_entry_settings_rows_project_groups_to_single_rows() {
     let preferences = ContextMenuPreferences::defaults();
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    // 31 项中 13 个成员被收进组面板,顶级行 = 18 行。
+    // 32 项中 14 个成员被收进组面板,顶级行 = 18 行。
     assert_eq!(rows.len(), 18);
     let group_anchors: Vec<_> = rows.iter().filter_map(|row| row.group_anchor).collect();
     assert_eq!(
@@ -426,26 +429,26 @@ fn file_entry_settings_rows_project_groups_to_single_rows() {
     assert_eq!(rows[3].entry_index, 7);
     // 成员面板行带布局下标,按成员表顺序。
     let members = preferences.file_entry_settings_member_rows(FileAreaMenuItem::Tools);
-    assert_eq!(members.len(), 5);
+    assert_eq!(members.len(), 6);
     assert_eq!(members[0].label, "Create Archive...");
-    assert_eq!(members[4].label, "Create Symbolic Link");
+    assert_eq!(members[5].label, "Create Symbolic Link");
 }
 
 #[test]
 fn file_entry_drag_moves_the_anchor_entry_only() {
     let mut preferences = ContextMenuPreferences::defaults();
-    // 复制组锚点是第 6 行(布局下标 10);拖到第 13 行(发送到手机,布局下标 26):
+    // 复制组锚点是第 6 行(布局下标 10);拖到第 13 行(发送到手机,布局下标 27):
     // 锚点条目换位,成员条目留在原下标。
     preferences.reorder_settings_row(ContextMenuSettingsPage::FileEntry, 6, 13);
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
     assert_eq!(rows[13].label, "Copy");
-    // 锚点移走后,原下标 10 由成员 Duplicate 顶上;CopyPath 前移到 23。
+    // 锚点移走后,原下标 10 由成员 Duplicate 顶上;CopyPath 前移到 24。
     assert_eq!(
         preferences.file_entry.entries[10].item,
         FileAreaMenuItem::Duplicate
     );
     assert_eq!(
-        preferences.file_entry.entries[23].item,
+        preferences.file_entry.entries[24].item,
         FileAreaMenuItem::CopyPath
     );
 }

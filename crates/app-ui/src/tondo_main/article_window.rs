@@ -1,10 +1,10 @@
-//! 就地改 Markdown 的窗口：在预览窗口里点「编辑」，那个窗口不关、编号照旧，换成它。文章、撤销、存没存都记在这里，
-//! 预览的状态机不管：换了选中项、按空格看别的文件、关了主窗口，没存的字都在。
+//! 就地改 Markdown 的窗口：在预览窗口里点「编辑」，那个窗口不关、编号照旧，换成它；从右键菜单、别的程序（`--edit`）来的
+//! 自己开一个。文章、撤销、存没存都记在这里，预览的状态机不管：换了选中项、按空格看别的文件、关了主窗口，没存的字都在。
 //!
 //! 存是只换改到的字节、先写好一整份再换上去（`bennu_preview::text_editing`）；别处改过它就先问，不盖掉。
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
 use bennu_preview::text_editing::{ChangeElsewhere, EditableText, OnDisk, SaveProblem};
@@ -26,18 +26,19 @@ use super::MainShell;
 use crate::model::{BrowserLocation, Message};
 
 const MIN_SIZE: (u32, u32) = (420, 308);
+/// 不是从预览窗口换过来的开多大。
+const SIZE: (u32, u32) = (860, 720);
 const DIALOG_WIDTH: f32 = 440.0;
-/// 文章四周留多少：和预览里渲染好的一样，上面多出切换渲染、原文的那一条，换成编辑器时字不挪地方。
-const PAGE_PADDING: Edges = Edges {
-    top: 12.0 + RENDERED_SWITCH_HEIGHT,
-    ..Edges::symmetric(12.0, 16.0)
-};
+/// 文章四周留多少：和预览里渲染好的一样。
+const PAGE_PADDING: Edges = Edges::symmetric(12.0, 16.0);
 
 pub(super) struct Article {
     window: WindowId,
     path: PathBuf,
     draft: Draft,
     place: ReadingPlace,
+    /// 文章上面再空多少：从预览窗口换过来的，空出原来切换渲染、原文的那一条，字不挪地方。
+    room_above: f32,
     view: TextViewSettings,
     on_disk: OnDisk,
     /// 盘上的是第几次改的（[`Draft::revision`]）。
@@ -65,6 +66,32 @@ enum Leaving {
 }
 
 impl Article {
+    fn new(
+        window: WindowId,
+        path: PathBuf,
+        draft: Draft,
+        on_disk: OnDisk,
+        view: TextViewSettings,
+    ) -> Self {
+        Self {
+            window,
+            path,
+            saved: draft.revision(),
+            draft,
+            place: ReadingPlace::default(),
+            room_above: 0.0,
+            view,
+            on_disk,
+            writing: None,
+            save_again: false,
+            problem: None,
+            leaving: Leaving::Staying,
+            size: SIZE,
+            state: WindowState::default(),
+            activation: None,
+        }
+    }
+
     pub(super) fn window_id(&self) -> WindowId {
         self.window
     }
@@ -107,7 +134,11 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
         // 改头一下时标出没存；已经标着的不用每打一个字整个界面重新描述一遍。
         editor = editor.on_edit(|_: &mut MainShell| {});
     }
-    let page = scroll(container(editor).padding(PAGE_PADDING));
+    let padding = Edges {
+        top: PAGE_PADDING.top + article.room_above,
+        ..PAGE_PADDING
+    };
+    let page = scroll(container(editor).padding(padding));
     let page =
         gestures(page)
             .wheel_needs_ctrl()
@@ -279,9 +310,7 @@ impl MainShell {
         };
         let path = article.path().to_path_buf();
         let read = article.read();
-        let mut articles = self.articles.iter_mut();
-        if let Some(open) = articles.find(|article| article.path == path) {
-            open.activation = Some(Activation::new(None));
+        if self.raise_article(&path, None) {
             return;
         }
         self.after(read, move |shell, read| match read {
@@ -306,23 +335,50 @@ impl MainShell {
         let size = super::preview_window::size(engine);
         let state = self.preview_window.state;
         self.preview_window_closed();
-        self.articles.push(Article {
-            window: window.number(),
-            path: read.path,
-            saved: draft.revision(),
-            draft,
-            place,
-            view,
-            on_disk: read.on_disk,
-            writing: None,
-            save_again: false,
-            problem: None,
-            leaving: Leaving::Staying,
-            size,
-            state,
-            activation: None,
-        });
-        self.dispatch(Message::ArticlesOpened);
+        let mut article = Article::new(window.number(), read.path, draft, read.on_disk, view);
+        article.place = place;
+        article.room_above = RENDERED_SWITCH_HEIGHT;
+        article.size = size;
+        article.state = state;
+        self.articles.push(article);
+        self.dispatch(Message::ArticleOpened);
+    }
+
+    /// `path` 已经在改：把它的窗口提到前面。
+    fn raise_article(&mut self, path: &Path, token: Option<String>) -> bool {
+        let mut articles = self.articles.iter_mut();
+        let Some(open) = articles.find(|article| article.path == path) else {
+            return false;
+        };
+        open.activation = Some(Activation::new(token));
+        true
+    }
+
+    /// 各开一个窗口，读好了才出来。状态机已经把它们都算作开着的了：没开成的要说一声少了一个。
+    pub(super) fn open_articles(&mut self, paths: Vec<PathBuf>, mut token: Option<String>) {
+        for path in paths {
+            let token = token.take();
+            self.after(EditableText::open(path.clone()), move |shell, read| {
+                // 读的时候也可能从别处开了它。
+                if shell.raise_article(&path, token.clone()) {
+                    shell.dispatch(Message::ArticleClosed);
+                    return;
+                }
+                match read {
+                    Ok(read) => shell.show_article(read, token),
+                    Err(reason) => shell.dispatch(Message::ArticleRefused(path, reason)),
+                }
+            });
+        }
+    }
+
+    fn show_article(&mut self, read: EditableText, token: Option<String>) {
+        let window = bennu_ui_types::window::Id::unique().number();
+        let view = self.browser.user_config().text_preview_view;
+        let draft = Draft::of(read.text);
+        let mut article = Article::new(window, read.path, draft, read.on_disk, view);
+        article.activation = token.map(|token| Activation::new(Some(token)));
+        self.articles.push(article);
     }
 
     fn save_article(&mut self, window: WindowId) {
@@ -392,9 +448,7 @@ impl MainShell {
 
     fn drop_article(&mut self, window: WindowId) {
         self.articles.retain(|article| article.window != window);
-        if self.articles.is_empty() {
-            self.dispatch(Message::ArticlesClosed);
-        }
+        self.dispatch(Message::ArticleClosed);
     }
 
     /// 回到这个窗口时看一眼：别处改过它、这里又没有没存的，就换成新的；有没存的说一声。

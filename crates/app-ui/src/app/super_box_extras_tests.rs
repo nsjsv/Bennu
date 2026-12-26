@@ -132,6 +132,7 @@ async fn sums_and_sending_do_not_depend_on_the_default_mode() {
 async fn the_box_asked_for_from_outside_opens_and_stays_open() {
     let directory = tempfile::tempdir().unwrap();
     let mut browser = browser_listing(directory.path()).await;
+    browser.startup_location = crate::app::startup::StartupLocation::Shown;
     let asked = || {
         Message::DesktopActivationReceived(desktop_linux::DesktopActivationEvent::OpenSuperBox(
             desktop_linux::DesktopStartupId::none(),

@@ -117,6 +117,7 @@ bennu
 | `bennu report.pdf notes.txt`| Opens each file's folder and selects it|
 | `bennu --new-window .`| Opens a separate window, whatever the launch behavior setting says|
 | `bennu --select ~/Downloads`| Selects the folder in its parent instead of opening it (what "show in folder" from other apps does)|
+| `bennu --edit notes.md`| Edits a Markdown file in a window of its own, without opening the file manager|
 | `bennu --box`| Opens the super box (in the running window if Bennu is already open)|
 | `bennu --show` / `--hide` / `--toggle`| Bring the window to the front (starting Bennu if needed) / close it / close it when it is in front, otherwise bring it to the front. Meant for a key binding|
 

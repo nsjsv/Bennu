@@ -19,6 +19,7 @@ use crate::text_document::{
     check_file_change, file_stamp, read_full, ByteSource, FileChange, FileStamp, TextDecoding,
     MARKDOWN_RENDER_LIMIT_BYTES,
 };
+use crate::text_preview_loading::detected_decoding;
 
 /// 读出来等着改的一篇。
 #[derive(Debug)]
@@ -106,6 +107,16 @@ fn read_whole(path: PathBuf, decoding: TextDecoding) -> Result<EditableText, Str
 }
 
 impl EditableText {
+    /// 没在预览里看着、直接要改的。
+    pub async fn open(path: PathBuf) -> Result<Self, String> {
+        blocking(move || {
+            let unreadable = |error| tr!("Could not open this file: %1", error);
+            let decoding = detected_decoding(&File::open(&path).map_err(unreadable)?)?;
+            read_whole(path, decoding)
+        })
+        .await
+    }
+
     /// 重新读一遍（别处改过，要看新的）。
     pub async fn read_again(path: PathBuf, before: OnDisk) -> Result<Self, String> {
         read_editable(path, before.decoding).await

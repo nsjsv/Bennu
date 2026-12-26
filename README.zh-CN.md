@@ -117,6 +117,7 @@ bennu
 | `bennu report.pdf notes.txt`| 打开文件所在目录并选中对应文件|
 | `bennu --new-window .`| 不管“启动行为”设置，另开一个窗口|
 | `bennu --select ~/Downloads`| 在上一级里选中这个文件夹，不打开它（别的程序「在文件夹中显示」就是这样）|
+| `bennu --edit notes.md`| 单独开一个窗口改这篇 Markdown，不打开文件管理器|
 | `bennu --box`| 打开超级输入框（已经开着时在现有窗口里打开）|
 | `bennu --show` / `--hide` / `--toggle`| 呼出窗口（没开就启动）/ 关掉窗口 / 窗口在前台就关、否则呼出。给快捷键绑定用|
 

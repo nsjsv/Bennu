@@ -55,6 +55,7 @@ pub const ARCHIVE_TYPES: &[&str] = &[
     "application/x-zstd-compressed-tar",
     "application/x-lzma-compressed-tar",
 ];
+pub const TEXT_MARKDOWN: &str = "text/markdown";
 const OCTET_STREAM: &str = "application/octet-stream";
 /// 判断“像不像文字”只看开头这么多字节（shared-mime-info 规范的建议）。
 const TEXT_SNIFF_BYTES: usize = 128;

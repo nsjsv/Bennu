@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bennu Markdown Editor
+Name[zh_CN]=Bennu Markdown 编辑器
+Icon=bennu
+Exec=bennu --edit %F
+MimeType=text/markdown;
+NoDisplay=true
+Terminal=false

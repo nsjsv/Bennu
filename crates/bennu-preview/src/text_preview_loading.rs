@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use encoding_rs::Encoding;
-use file_core::mime::{MimeDatabase, NameType, TEXT_PLAIN};
+use file_core::mime::{MimeDatabase, NameType, TEXT_MARKDOWN, TEXT_PLAIN};
 use file_core::text_encoding::{reads_as_text, sniff_text_encoding, SniffedEncoding};
 
 use crate::preview_config::{PreviewExtensionRules, PreviewFileSizeKind};
@@ -16,7 +16,6 @@ use crate::text_preview::TextPreviewFormat;
 
 /// 判类型和编码读的开头样本：盖住类型库最长的特征范围，也给编码检测足够的字节。
 const TEXT_PREVIEW_SAMPLE_BYTES: u64 = 64 * 1024;
-const TEXT_MARKDOWN: &str = "text/markdown";
 const TEXT_DELIMITED: [&str; 2] = ["text/csv", "text/tab-separated-values"];
 
 /// 打开时判定的结论：按什么编码、从哪个字节开始解码、按什么格式显示。
@@ -141,6 +140,16 @@ fn inspect_text_file(
         encoding,
         format,
     }))
+}
+
+/// 没当预览打开过、直接要改的文件：编码照预览的认法认。
+pub(crate) fn detected_decoding(file: &File) -> Result<TextDecoding, String> {
+    let (sample, sample_is_whole_file) = read_text_sample(file)?;
+    let encoding = detect_encoding(&sample, sample_is_whole_file)?;
+    Ok(TextDecoding::new(
+        encoding.encoding,
+        encoding.bom_length as u64,
+    ))
 }
 
 fn detect_encoding(sample: &[u8], sample_is_whole_file: bool) -> Result<SniffedEncoding, String> {

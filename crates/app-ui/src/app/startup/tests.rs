@@ -639,6 +639,31 @@ fn desktop_requests_wait_until_the_startup_location_is_shown() {
     assert!(browser.accepts_desktop_requests());
 }
 
+/// 启动位置摆上之前送来的文件夹：摆上以后并进来，不丢。
+#[tokio::test]
+async fn a_folder_asked_for_before_the_startup_location_joins_it() {
+    let temp_dir = tempfile::tempdir().expect("create temp dir");
+    let home = create_directory(&temp_dir, "home");
+    let asked = create_directory(&temp_dir, "asked");
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let workspace = LocalWorkspaceRequest::from_cli_paths(vec![asked.clone()]).unwrap();
+    let event = desktop_linux::DesktopActivationEvent::MergeWorkspace(
+        workspace,
+        desktop_linux::DesktopStartupId::none(),
+    );
+    drop(browser.update(crate::model::Message::DesktopActivationReceived(event)));
+
+    let plan = crate::model::StartupSessionPlan::Directory {
+        directory: home.clone(),
+        error: None,
+    };
+    let shown = browser.apply_startup_session_plan(plan, &home);
+    crate::app::task_driving_tests::drive(&mut browser, shown).await;
+    let tabs = browser.panes[0].tabs.iter();
+    let folders: Vec<_> = tabs.map(|tab| tab.current_directory().unwrap()).collect();
+    assert_eq!(folders, [&home, &asked]);
+}
+
 #[test]
 fn startup_location_follows_the_settings_read_at_launch() {
     let temp_dir = tempfile::tempdir().expect("create temp dir");

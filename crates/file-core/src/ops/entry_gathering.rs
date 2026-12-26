@@ -151,6 +151,14 @@ pub(crate) async fn create_directory_tree_with(
         }
         if let Some(destination) = leaf_paths.first() {
             let moves = moves_into(destination, gather_sources, &names);
+            // 新文件夹建在了选中的某一项里面（路径的中间几级是它）：挪它就是把它挪进自己。是个链接时改名做得成，
+            // 做完原来的路径走不通了，剩下的挪不了，也退不回来。
+            if let Some(inside) = moves.iter().find(|each| each.to.starts_with(&each.from)) {
+                return Err(invalid_input(
+                    &inside.from,
+                    "cannot move an item into a folder inside it",
+                ));
+            }
             apply_moves(filesystem, &moves, &mut changes, pacer, leaves.len(), total).await?;
         }
         Ok::<(), FileError>(())

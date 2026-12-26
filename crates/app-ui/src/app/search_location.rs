@@ -306,22 +306,12 @@ impl FileBrowser {
     }
 
     /// 拆分窗格复制出的搜索标签换一个会话号，免得两个标签争同一份回信。
-    pub(super) fn rebind_copied_search(
-        &mut self,
-        tab: &mut BrowserTab,
-    ) -> Option<SearchWorkspaceSessionId> {
+    pub(super) fn rebind_copied_search(&mut self, tab: &mut BrowserTab) {
         tab.prepared_search = None;
         let session_id = self.next_search_session_id();
-        tab.location.search_mut()?.rebind_session(session_id);
-        Some(session_id)
-    }
-
-    /// 复制出的搜索标签按同样的意图重搜一次（它不持有原件在途的请求）。
-    pub(super) fn restart_copied_search(
-        &mut self,
-        session_id: Option<SearchWorkspaceSessionId>,
-    ) -> Task<Message> {
-        session_id.map_or_else(Task::none, |session_id| self.restart_search(session_id))
+        if let Some(search) = tab.location.search_mut() {
+            search.rebind_session(session_id);
+        }
     }
 }
 

@@ -9,8 +9,8 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
 use crate::model::{
-    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, Message, PulledTab, SplitAxis,
-    SplitRegion,
+    BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, DirectoryCollectionPhase, Message,
+    PulledTab, SplitAxis, SplitRegion,
 };
 use crate::task::{Action, Task};
 
@@ -291,6 +291,64 @@ fn pull_only_tab_left(browser: &mut FileBrowser) -> Task<Message> {
         lands: Some(SplitRegion::Left),
     });
     browser.drop_pulled_tab()
+}
+
+/// 标签拆出去的时候正读着：新窗格接着把它读完，原来那边补上来的（从没点开过的）也读出来，都不停在「正在加载」。
+#[tokio::test]
+async fn both_panes_read_what_they_show_after_a_tab_is_pulled_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let directories = ["a", "b"].map(|name| folder.path().join(name));
+    for directory in &directories {
+        std::fs::create_dir(directory).unwrap();
+        std::fs::write(directory.join("inside.txt"), "").unwrap();
+    }
+    let [reading, never_shown] = directories;
+    let mut browser = browser_with_tabs(vec![
+        BrowserTab::directory(0, reading.clone()),
+        BrowserTab::directory(1, never_shown.clone()),
+    ]);
+    let unfinished = browser.reload_current();
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Right));
+    let pulled = browser.drop_pulled_tab();
+    drive(&mut browser, Task::batch([unfinished, pulled])).await;
+
+    let shown: Vec<_> = (browser.panes.iter())
+        .map(|pane| (pane.tab().current_directory().unwrap(), pane.tab()))
+        .collect();
+    assert_eq!(shown[0].0, never_shown);
+    assert_eq!(shown[1].0, reading);
+    for (directory, tab) in shown {
+        assert_eq!(
+            tab.directory_collection_phase,
+            DirectoryCollectionPhase::Ready
+        );
+        let entries: Vec<_> = tab.entries.iter().map(|entry| entry.path()).collect();
+        assert_eq!(entries, [directory.join("inside.txt")]);
+    }
+}
+
+/// 窗格里就一个标签时拆出去的是一份副本：副本自己读，原件正读着的展开的文件夹照样读完。
+#[tokio::test]
+async fn a_copied_tab_does_not_stop_what_the_original_is_reading() {
+    let folder = tempfile::tempdir().unwrap();
+    let child = folder.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(child.join("inside.txt"), "").unwrap();
+    let tab = BrowserTab::directory(0, folder.path().to_path_buf());
+    let mut browser = browser_with_tabs(vec![tab]);
+    let task = browser.reload_current();
+    drive(&mut browser, task).await;
+    let unfinished = browser.toggle_list_directory(BrowserPaneId::PRIMARY, child.clone());
+    browser.pulled_tab = Some(split_drag(0, SplitRegion::Right));
+    let pulled = browser.drop_pulled_tab();
+    drive(&mut browser, Task::batch([unfinished, pulled])).await;
+
+    assert_eq!(browser.panes.len(), 2);
+    for pane in &browser.panes {
+        let expanded = &pane.tab().expanded_directories[&child];
+        assert!(expanded.status.has_listing(), "{:?}", expanded.status);
+        assert_eq!(expanded.entries.len(), 1);
+    }
 }
 
 /// 窗格收掉以后，它发起的读取都了结：还在读的停下，读好了还在路上的（读成的、读不了的）没有谁要了。

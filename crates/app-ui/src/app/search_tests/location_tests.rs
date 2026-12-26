@@ -50,9 +50,8 @@ fn a_copied_search_tab_searches_again_under_its_own_session() {
 
     let mut copy = browser.tab().clone();
     copy.id = browser.active_tab_id() + 100;
-    let copied_session = browser
-        .rebind_copied_search(&mut copy)
-        .expect("a search tab copies its search");
+    browser.rebind_copied_search(&mut copy);
+    let copied_session = copy.location.search().unwrap().session_id();
     // 副本不带原件在途的请求：原件的回信只归原件。
     assert!(copy
         .location
@@ -64,7 +63,7 @@ fn a_copied_search_tab_searches_again_under_its_own_session() {
     assert_ne!(copied_session, original_request.run.session_id);
     browser.pane_mut().tabs.push(copy);
 
-    drop(browser.restart_copied_search(Some(copied_session)));
+    drop(browser.restart_search(copied_session));
     first_page(&mut browser, original_request, "/workspace/original.txt");
 
     let copy = browser

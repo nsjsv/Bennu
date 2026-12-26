@@ -405,7 +405,7 @@ fn forget_removed_paths(
 /// 把一批变化合进一个列表：折成"每个路径最后是什么"，新条目编号后一次合进快照。只碰变了的条目，开销和列表
 /// 长短无关（见 `DirectoryEntrySnapshot::apply_edit`）。比较函数和整表排序是同一个（`ListingOrder`），合进来的
 /// 顺序和重排一遍一样。列表上什么都没变时返回 `None`。
-fn edit_listing(
+pub(super) fn edit_listing(
     entries: &mut DirectoryEntrySnapshot,
     source: &mut ListingSource,
     changes: &[ResolvedEntryChange],

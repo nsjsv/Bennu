@@ -86,6 +86,7 @@ mod revealed_path_tests;
 pub(crate) mod right_dock;
 mod root_group_keys;
 mod runtime;
+mod scan_catch_up;
 mod search;
 mod search_index_switch;
 mod search_location;

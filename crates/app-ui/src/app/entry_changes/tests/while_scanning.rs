@@ -4,6 +4,7 @@ use std::path::Path;
 
 use file_core::{DirectoryDiscovery, ResolvedEntryChange};
 
+use crate::app::task_driving_tests::drive;
 use crate::app::FileBrowser;
 use crate::config;
 use crate::model::{
@@ -218,5 +219,45 @@ async fn changes_during_an_expanded_directory_scan_are_applied_after_it_lands() 
         .map(|entry| entry.name().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     assert_eq!(names, vec!["a.txt", "b.txt"]);
+    assert!(browser.tab().pending_changes.is_empty());
+}
+
+/// 读的时候来了上千个变化：后台补进去再落地，补的工夫又来的也不丢，结果和就地补一样。
+#[tokio::test]
+async fn a_flood_of_changes_during_a_scan_is_merged_before_the_listing_lands() {
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = workspace.path().to_path_buf();
+    let path = |number: usize| directory.join(format!("{number:04}.txt"));
+    std::fs::write(path(0), b"0").unwrap();
+    std::fs::write(path(1), b"1").unwrap();
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let (request, snapshot) = start_current_scan(&mut browser, &directory).await;
+    let shown = snapshot.clone();
+    browser.tab_mut().entries = PrebuiltDirectoryDiscovery::build(shown).display_entries;
+    browser.tab_mut().selected_paths.insert(path(0));
+    browser.tab_mut().selected_paths.insert(path(1));
+
+    let flood = (2..3_000).map(|number| {
+        std::fs::write(path(number), b"new").unwrap();
+        added(path(number))
+    });
+    let flood = flood.chain([removed(path(0))]).collect::<Vec<_>>();
+    drop(browser.apply_entry_changes(&directory, &flood));
+    let read = PrebuiltDirectoryDiscovery::build_replacing(snapshot, &browser.tab().entries);
+    let catching_up = browser.accept_directory_discovery(request, read);
+    assert_eq!(browser.tab().entries.len(), 2, "补好之前不落地");
+
+    drop(browser.apply_entry_changes(&directory, &[removed(path(2))]));
+    drive(&mut browser, catching_up).await;
+
+    let expected = [1].into_iter().chain(3..3_000).map(path);
+    let listed = browser
+        .tab()
+        .entries
+        .iter()
+        .map(|entry| entry.path().to_path_buf());
+    assert!(listed.eq(expected));
+    assert!(browser.tab().selected_paths.contains(&path(1)));
+    assert_eq!(browser.tab().selected_paths.len(), 1);
     assert!(browser.tab().pending_changes.is_empty());
 }

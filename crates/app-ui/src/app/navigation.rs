@@ -107,6 +107,12 @@ impl FileBrowser {
         request: DirectoryLoadRequest,
         prebuilt: crate::model::PrebuiltDirectoryDiscovery,
     ) -> Task<Message> {
+        let (pane_id, generation) = (request.pane_id, request.generation);
+        if let Some(catch_up) = self.take_scan_catch_up(pane_id, &prebuilt.path, generation) {
+            return Task::perform(async move { catch_up.apply(prebuilt) }, |prebuilt| {
+                Message::DirectoryEntriesReady(request, Ok(prebuilt))
+            });
+        }
         self.accept_authoritative_directory_entries(
             request,
             prebuilt.path,

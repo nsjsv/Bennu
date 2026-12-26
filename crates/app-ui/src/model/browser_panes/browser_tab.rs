@@ -273,6 +273,14 @@ impl BrowserTab {
         pending.changes.extend_from_slice(changes);
     }
 
+    /// `scan_generation` 这次扫描期间排了几个变化。
+    pub(crate) fn queued_during_scan(&self, directory: &Path, scan_generation: u64) -> usize {
+        let pending = self.pending_changes.get(directory);
+        pending
+            .filter(|pending| pending.scan_generation == scan_generation)
+            .map_or(0, |pending| pending.changes.len())
+    }
+
     /// 取走 `scan_generation` 这次扫描期间排队的变化。调用方已确认这次扫描
     /// 就是该目录当前的扫描，所以其它代号的队列属于被取代的扫描，直接丢弃。
     pub(crate) fn take_changes_queued_during_scan(

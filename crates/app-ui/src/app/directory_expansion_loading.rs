@@ -47,14 +47,22 @@ impl FileBrowser {
         request: ExpandedDirectoryLoadRequest,
         prebuilt: Result<crate::model::PrebuiltDirectoryDiscovery, DirectoryLoadFailure>,
     ) -> Task<Message> {
-        let entries = prebuilt.map(|prebuilt| {
-            (
-                prebuilt.display_entries,
-                Some(prebuilt.source),
-                prebuilt.replacement,
-            )
-        });
-        self.accept_expanded_directory_entries(request, entries)
+        let prebuilt = match prebuilt {
+            Ok(prebuilt) => prebuilt,
+            Err(failure) => return self.accept_expanded_directory_entries(request, Err(failure)),
+        };
+        let (pane_id, generation) = (request.pane_id, request.generation);
+        if let Some(catch_up) = self.take_scan_catch_up(pane_id, &prebuilt.path, generation) {
+            return Task::perform(async move { catch_up.apply(prebuilt) }, |prebuilt| {
+                Message::ExpandedDirectoryEntriesReady(request, Ok(prebuilt))
+            });
+        }
+        let entries = (
+            prebuilt.display_entries,
+            Some(prebuilt.source),
+            prebuilt.replacement,
+        );
+        self.accept_expanded_directory_entries(request, Ok(entries))
     }
 
     #[cfg(test)]

@@ -45,6 +45,23 @@ async fn a_taken_file_name_is_numbered_before_its_extension() {
     assert_eq!(fs::read(root.path().join("note.txt")).unwrap(), b"existing");
 }
 
+/// 换上正式名字的是写好的那一份，看着和直接建的没有区别，旁边什么也不剩。
+#[tokio::test]
+async fn a_file_written_whole_looks_like_any_new_file() {
+    let root = tempdir().unwrap();
+    let plain = root.path().join("plain");
+    fs::write(&plain, b"").unwrap();
+
+    let created =
+        create_file_with_contents_at_available_name(root.path().join("note.txt"), b"new".to_vec())
+            .await
+            .unwrap();
+
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode();
+    assert_eq!(mode(&created), mode(&plain));
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+}
+
 #[tokio::test]
 async fn a_dangling_link_counts_as_taken() {
     let root = tempdir().unwrap();

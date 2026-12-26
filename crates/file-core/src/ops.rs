@@ -2,7 +2,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use tokio::fs;
-use tokio::io::AsyncWriteExt;
 
 use crate::FileError;
 
@@ -93,47 +92,6 @@ pub async fn create_directory(path: impl AsRef<Path>) -> Result<PathBuf, FileErr
             path: path.clone(),
             source,
         })?;
-    Ok(path)
-}
-
-pub async fn create_empty_file(path: impl AsRef<Path>) -> Result<PathBuf, FileError> {
-    let path = path.as_ref().to_path_buf();
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .await
-        .map_err(|source| FileError::CreateFile {
-            path: path.clone(),
-            source,
-        })?;
-    Ok(path)
-}
-
-pub async fn create_file_with_contents(
-    path: impl AsRef<Path>,
-    contents: impl AsRef<[u8]>,
-) -> Result<PathBuf, FileError> {
-    let path = path.as_ref().to_path_buf();
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .await
-        .map_err(|source| FileError::CreateFile {
-            path: path.clone(),
-            source,
-        })?;
-    file.write_all(contents.as_ref())
-        .await
-        .map_err(|source| FileError::CreateFile {
-            path: path.clone(),
-            source,
-        })?;
-    file.flush().await.map_err(|source| FileError::CreateFile {
-        path: path.clone(),
-        source,
-    })?;
     Ok(path)
 }
 

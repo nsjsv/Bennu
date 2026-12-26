@@ -128,31 +128,6 @@ async fn batch_rename_paths_allows_swapping_names() {
 }
 
 #[tokio::test]
-async fn create_empty_file_writes_zero_length_file() {
-    let dir = tempdir().unwrap();
-    let file = dir.path().join("empty.txt");
-
-    let created = create_empty_file(&file).await.unwrap();
-
-    assert_eq!(created, file);
-    assert!(created.is_file());
-    assert_eq!(fs::metadata(&created).unwrap().len(), 0);
-}
-
-#[tokio::test]
-async fn create_file_with_contents_writes_exact_bytes() {
-    let dir = tempdir().unwrap();
-    let file = dir.path().join("clipboard.bin");
-
-    let created = create_file_with_contents(&file, b"clipboard bytes")
-        .await
-        .unwrap();
-
-    assert_eq!(created, file);
-    assert_eq!(fs::read(&created).unwrap(), b"clipboard bytes");
-}
-
-#[tokio::test]
 async fn delete_path_permanently_removes_files_and_directories() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("remove.txt");
@@ -182,23 +157,6 @@ async fn delete_path_permanently_missing_path_returns_structured_error() {
         } => {
             assert_eq!(error_path, path);
             assert_eq!(source.kind(), io::ErrorKind::NotFound);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn create_empty_file_existing_path_returns_structured_error() {
-    let dir = tempdir().unwrap();
-    let file = dir.path().join("existing.txt");
-    fs::write(&file, b"taken").unwrap();
-
-    let error = create_empty_file(&file).await.unwrap_err();
-
-    match error {
-        FileError::CreateFile { path, source } => {
-            assert_eq!(path, file);
-            assert_eq!(source.kind(), io::ErrorKind::AlreadyExists);
         }
         other => panic!("unexpected error: {other:?}"),
     }

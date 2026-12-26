@@ -7,17 +7,16 @@ use std::{fs, io};
 use file_core::{
     batch_rename_paths, check_transfer_conflicts, copy_path, copy_path_with_options,
     create_archive_with_controls_and_progress, create_archive_with_progress, create_directory,
-    create_empty_file, create_file_with_contents, delete_path_permanently,
-    discover_directory_with_progress, extract_archive_with_progress, is_transfer_target_available,
-    move_path_with_options, rename_entry, resolve_directory_metadata, scan_directory,
-    scan_directory_with_progress, sort_discovered_entry_indices, sort_entries, sort_is_ready,
-    watch_directory, ArchiveCompressionLevel, ArchiveCreationRequest, ArchiveExtractionPlacement,
-    ArchiveExtractionRequest, ArchiveFormat, ArchivePassword, ArchiveProgress, BatchRenameItem,
-    DirectoryEntry, DirectoryMetadataAvailability, DirectoryMetadataRequest,
-    DirectoryMetadataRequirement, DirectoryMetadataState, DirectoryWatcher, EntryMetadata,
-    FileError, FileKind, FileOperationControls, FileOperationRunState, FileTransferOptions,
-    ResolvedEntryChange, ScanOptions, SortDirection, SortField, TransferConflictCheck,
-    TransferConflictStrategy,
+    delete_path_permanently, discover_directory_with_progress, extract_archive_with_progress,
+    is_transfer_target_available, move_path_with_options, rename_entry, resolve_directory_metadata,
+    scan_directory, scan_directory_with_progress, sort_discovered_entry_indices, sort_entries,
+    sort_is_ready, watch_directory, ArchiveCompressionLevel, ArchiveCreationRequest,
+    ArchiveExtractionPlacement, ArchiveExtractionRequest, ArchiveFormat, ArchivePassword,
+    ArchiveProgress, BatchRenameItem, DirectoryEntry, DirectoryMetadataAvailability,
+    DirectoryMetadataRequest, DirectoryMetadataRequirement, DirectoryMetadataState,
+    DirectoryWatcher, EntryMetadata, FileError, FileKind, FileOperationControls,
+    FileOperationRunState, FileTransferOptions, ResolvedEntryChange, ScanOptions, SortDirection,
+    SortField, TransferConflictCheck, TransferConflictStrategy,
 };
 use tempfile::tempdir;
 

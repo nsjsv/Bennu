@@ -80,20 +80,47 @@ impl Sheet {
         edges.rows(&self.rows(from, to, shown, stage), tops)
     }
 
-    /// 画整篇（只画看得见的块）：先画底、符号，再垫 `marks` 那几处和选中的底色，最后画字。`marks`、`selection` 按看得见
-    /// 的是哪几块给（相对整篇的左上角，选中的每行左、上、右、下，两头可以落在像素中间）。整篇从 `area` 的左上角画起，
-    /// 符号、横线和 `area` 一样宽。
+    /// `shown` 那几块里和画笔裁剪范围上下相交的字，从哪到哪：一块可以有几万行，看得见的只有几十行。
+    fn letters_shown(
+        &self,
+        shown: Range<usize>,
+        painter: &Painter,
+        origin: (i32, i32),
+        reach: i32,
+    ) -> [Spot; 2] {
+        let clip = painter.clip();
+        let letters = |block: usize| {
+            let (piece, down) = (&self.pieces[block], origin.1 as f32);
+            let from = (clip.y - reach) as f32 - down - piece.top;
+            let to = (clip.bottom() + reach) as f32 - down - piece.top;
+            match piece.body() {
+                Some(Body::Run(run)) => run.paragraph.letters_in(from - run.at.1..to - run.at.1),
+                Some(Body::Table(grid)) => grid.letters_in(from..to),
+                Some(Body::Rule) | None => 0..0,
+            }
+        };
+        let (first, last) = (shown.start, shown.end - 1);
+        [(first, letters(first).start), (last, letters(last).end)]
+            .map(|(block, at)| Spot { block, at })
+    }
+
+    /// 画整篇（只画看得见的块）：先画底、符号，再垫 `marks` 那几处和选中的底色，最后画字。`marks` 按看得见的字从哪到哪
+    /// 给，`selection` 按看得见的是哪几块给（相对整篇的左上角，选中的每行左、上、右、下，两头可以落在像素中间）。整篇从
+    /// `area` 的左上角画起，符号、横线和 `area` 一样宽。
     pub(crate) fn paint(
         &self,
         painter: &mut Painter,
         cx: &mut PaintCx<'_>,
         area: Rect,
-        marks: impl FnOnce(Range<usize>) -> Vec<(Rect, Color)>,
+        marks: impl FnOnce([Spot; 2]) -> Vec<(Rect, Color)>,
         selection: impl FnOnce(Range<usize>) -> Vec<[f32; 4]>,
         stage: &impl Stage,
     ) {
         let (origin, width) = ((area.x, area.y), area.width);
         let visible = self.visible(painter, origin, stage.reach());
+        if visible.is_empty() {
+            return;
+        }
         let at = |index: usize| {
             let top = self.pieces[index].top.round() as i32;
             (origin.0, origin.1 + top + stage.drift(index))
@@ -125,7 +152,8 @@ impl Sheet {
                 }
             }
         }
-        for (rect, color) in marks(visible.clone()) {
+        let letters = self.letters_shown(visible.clone(), painter, origin, stage.reach());
+        for (rect, color) in marks(letters) {
             painter.fill_rect(rect.translate(origin.0, origin.1), color);
         }
         let (x, y) = (origin.0 as f32, origin.1 as f32);

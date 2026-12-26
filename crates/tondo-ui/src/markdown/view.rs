@@ -181,21 +181,20 @@ impl MarkdownView {
             .unwrap_or_default()
     }
 
-    /// `visible` 这几块里要垫的底色（相对整篇的左上角）。
-    fn tinted(&self, palette: &Palette, visible: Range<usize>) -> Vec<(Rect, Color)> {
+    /// 看得见的字（从 `first` 到 `last`）里要垫的底色（相对整篇的左上角）。
+    fn tinted(&self, palette: &Palette, [first, last]: [Spot; 2]) -> Vec<(Rect, Color)> {
         let (Some(marks), Some((_, sheet))) = (&self.marks, &self.sheet) else {
             return Vec::new();
         };
-        let block_of = |mark: &Mark| self.document.block_of_unit(mark.unit);
-        let first = marks
-            .all
-            .partition_point(|mark| block_of(mark).is_some_and(|block| block < visible.start));
-        marks.all[first..]
+        let span = |mark: &Mark| sheet.unit_span(&self.document, mark.unit, mark.range.clone());
+        let before =
+            (marks.all).partition_point(|mark| span(mark).is_some_and(|(_, to)| to <= first));
+        marks.all[before..]
             .iter()
             .enumerate()
-            .take_while(|(_, mark)| block_of(mark).is_some_and(|block| block < visible.end))
+            .take_while(|(_, mark)| span(mark).is_some_and(|(from, _)| from < last))
             .flat_map(|(offset, mark)| {
-                let color = (marks.tint)(palette, marks.current == Some(first + offset));
+                let color = (marks.tint)(palette, marks.current == Some(before + offset));
                 let rows = self.mark_rows(sheet, mark).into_iter();
                 rows.map(move |rect| (rect, color))
             })
@@ -343,7 +342,7 @@ impl<S: 'static> Widget<S> for MarkdownView {
             painter,
             cx,
             bounds,
-            |visible| self.tinted(&cx_palette, visible),
+            |letters| self.tinted(&cx_palette, letters),
             |shown| self.selection_rows(sheet, shown),
             &Still,
         );

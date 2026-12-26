@@ -14,6 +14,7 @@ use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::app::launcher_editing::LauncherMessage;
+use crate::app::programs::ProgramMessage;
 use crate::app::tags::{MenuTags, TagMessage, TagPresence};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
@@ -109,6 +110,7 @@ impl MenuRow {
 fn item_section(item: FileAreaMenuItem) -> MenuSection {
     match item {
         FileAreaMenuItem::Open
+        | FileAreaMenuItem::Run
         | FileAreaMenuItem::OpenContainingFolder
         | FileAreaMenuItem::OpenWith
         | FileAreaMenuItem::OpenAsAdministrator
@@ -343,6 +345,11 @@ fn item_row(
             IconSymbol::Folder,
             Some(A::OpenSelected),
             Message::OpenPath(path.clone()),
+        ),
+        (FileAreaMenuItem::Run, Some(path)) => row(
+            item.icon(),
+            None,
+            Message::Program(ProgramMessage::RunRequested(path.clone())),
         ),
         (FileAreaMenuItem::OpenContainingFolder, Some(path)) => row(
             item.icon(),

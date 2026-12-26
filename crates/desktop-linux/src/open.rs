@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
@@ -105,6 +106,29 @@ pub async fn open_terminal_at_directory(
         .map_err(|source| OpenError::TerminalSpawn {
             path: directory,
             source,
+        })?;
+    Ok(())
+}
+
+/// 在 `terminal` 里跑 `command`（程序和它的参数，不经 shell）；`name` 是出错时怎么叫它。
+pub async fn run_in_terminal(
+    name: &str,
+    command: &[OsString],
+    terminal: &TerminalChoice,
+) -> Result<(), OpenError> {
+    let launcher =
+        terminal_launcher(terminal)
+            .await?
+            .ok_or_else(|| OpenError::TerminalUnavailable {
+                application: name.to_owned(),
+                terminal: terminal.clone(),
+            })?;
+    launcher
+        .running_command(command)
+        .spawn()
+        .map_err(|source| OpenError::Launch {
+            application: name.to_owned(),
+            reason: source.to_string(),
         })?;
     Ok(())
 }

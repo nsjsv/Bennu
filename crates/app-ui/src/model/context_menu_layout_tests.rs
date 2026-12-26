@@ -12,6 +12,7 @@ const EVERYTHING_AVAILABLE: SelectionMenuAvailability = SelectionMenuAvailabilit
     can_browse_archive: true,
     can_edit_launcher: true,
     can_edit_article: true,
+    can_run: true,
 };
 
 #[test]
@@ -26,6 +27,7 @@ fn defaults_match_existing_menu_structure() {
         ),
         vec![
             FileEntryMenuEntry::Item(FileAreaMenuItem::Open),
+            FileEntryMenuEntry::Item(FileAreaMenuItem::Run),
             FileEntryMenuEntry::Group {
                 anchor: FileAreaMenuItem::SmartExtractHere,
                 members: vec![
@@ -129,6 +131,16 @@ fn runtime_eligibility_gates_members_and_degrades_groups() {
     assert!(
         !tools_members(FileMenuTargetKind::File, false).contains(&FileAreaMenuItem::CreateSymlink)
     );
+    // 选的不是能跑的程序、脚本:没有「运行」。
+    let not_runnable = preferences.file_entry_menu_entries(
+        FileMenuPlace::Folder,
+        FileMenuTargetKind::File,
+        SelectionMenuAvailability {
+            can_run: false,
+            ..EVERYTHING_AVAILABLE
+        },
+    );
+    assert!(!not_runnable.contains(&FileEntryMenuEntry::Item(FileAreaMenuItem::Run)));
     // 不可批量重命名:重命名组退化为普通行。
     let entries = preferences.file_entry_menu_entries(
         FileMenuPlace::Folder,
@@ -202,9 +214,9 @@ fn selection_only_items_stay_out_of_the_blank_area_menu() {
 #[test]
 fn new_entry_position_tracks_visibility() {
     let mut preferences = ContextMenuPreferences::defaults();
-    // 隐藏前 8 项(Open/打开所在文件夹/两个解压项/OpenWith/加入收藏夹/以管理员身份打开/Copy);
-    // 组行随锚点一起消失。下标 0..11：打开、解压一组、打开方式、收藏、管理员打开、复制。
-    for index in 0..11 {
+    // 隐藏前 9 项(Open/运行/打开所在文件夹/两个解压项/OpenWith/加入收藏夹/以管理员身份打开/Copy);
+    // 组行随锚点一起消失。下标 0..12：打开、运行、解压一组、打开方式、收藏、管理员打开、复制。
+    for index in 0..12 {
         preferences.file_entry.toggle(index);
     }
     let entries = preferences.file_entry_menu_entries(
@@ -354,10 +366,7 @@ fn normalized_from_stored_restores_missing_and_drops_unknown() {
     assert!(!layout.entries[open].visible);
     // 缺失项补回且可见，紧跟默认顺序里它前面的那项；总数等于全集。
     assert_eq!(layout.entries.len(), FILE_ENTRY_MENU_ITEMS.len());
-    assert_eq!(
-        layout.entries[open + 1].item,
-        FileAreaMenuItem::OpenContainingFolder
-    );
+    assert_eq!(layout.entries[open + 1].item, FileAreaMenuItem::Run);
     assert_eq!(layout.entries[1].item, FileAreaMenuItem::Duplicate);
     assert!(layout
         .entries
@@ -411,8 +420,8 @@ fn stored_layout_missing_new_items_puts_them_back_where_they_belong() {
 fn file_entry_settings_rows_project_groups_to_single_rows() {
     let preferences = ContextMenuPreferences::defaults();
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    // 32 项中 14 个成员被收进组面板,顶级行 = 18 行。
-    assert_eq!(rows.len(), 18);
+    // 33 项中 14 个成员被收进组面板,顶级行 = 19 行。
+    assert_eq!(rows.len(), 19);
     let group_anchors: Vec<_> = rows.iter().filter_map(|row| row.group_anchor).collect();
     assert_eq!(
         group_anchors,
@@ -424,9 +433,9 @@ fn file_entry_settings_rows_project_groups_to_single_rows() {
             FileAreaMenuItem::NewEntry,
         ]
     );
-    // entry_index 指向布局真实下标：解压一组的 4 个成员占了下标 3..7。
+    // entry_index 指向布局真实下标：解压一组的 4 个成员占了下标 4..8。
     assert_eq!(rows[0].entry_index, 0);
-    assert_eq!(rows[3].entry_index, 7);
+    assert_eq!(rows[4].entry_index, 8);
     // 成员面板行带布局下标,按成员表顺序。
     let members = preferences.file_entry_settings_member_rows(FileAreaMenuItem::Tools);
     assert_eq!(members.len(), 6);
@@ -437,18 +446,18 @@ fn file_entry_settings_rows_project_groups_to_single_rows() {
 #[test]
 fn file_entry_drag_moves_the_anchor_entry_only() {
     let mut preferences = ContextMenuPreferences::defaults();
-    // 复制组锚点是第 6 行(布局下标 10);拖到第 13 行(发送到手机,布局下标 27):
+    // 复制组锚点是第 7 行(布局下标 11);拖到第 14 行(发送到手机,布局下标 28):
     // 锚点条目换位,成员条目留在原下标。
-    preferences.reorder_settings_row(ContextMenuSettingsPage::FileEntry, 6, 13);
+    preferences.reorder_settings_row(ContextMenuSettingsPage::FileEntry, 7, 14);
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    assert_eq!(rows[13].label, "Copy");
-    // 锚点移走后,原下标 10 由成员 Duplicate 顶上;CopyPath 前移到 24。
+    assert_eq!(rows[14].label, "Copy");
+    // 锚点移走后,原下标 11 由成员 Duplicate 顶上;CopyPath 前移到 25。
     assert_eq!(
-        preferences.file_entry.entries[10].item,
+        preferences.file_entry.entries[11].item,
         FileAreaMenuItem::Duplicate
     );
     assert_eq!(
-        preferences.file_entry.entries[24].item,
+        preferences.file_entry.entries[25].item,
         FileAreaMenuItem::CopyPath
     );
 }

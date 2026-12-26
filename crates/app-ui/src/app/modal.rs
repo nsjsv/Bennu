@@ -8,6 +8,7 @@ use super::space_shortage::SpaceShortagePrompt;
 use super::tags::TagEditorState;
 use super::transfer::{IncomingMessage, IncomingTransferConfirmation};
 use super::FileBrowser;
+use crate::commands::OfferedProgram;
 use crate::model::{
     AdvancedNewFolderState, BatchRenameState, DestructiveActionConfirmation, FileDropPrompt,
     TransferConflictState,
@@ -21,6 +22,7 @@ pub(crate) enum Modal<'a> {
     /// 最前面那条收到的文字，后面还排着几条。
     IncomingMessage(&'a IncomingMessage, usize),
     ManyOpenings(&'a desktop_linux::DefaultOpenings),
+    RunProgram(&'a OfferedProgram),
     AdminOpen(&'a AdminOpenPrompt),
     FileDrop(&'a FileDropPrompt),
     TransferConflict(&'a TransferConflictState),
@@ -47,6 +49,7 @@ impl FileBrowser {
                 .front()
                 .map(|message| Modal::IncomingMessage(message, self.incoming_messages.len() - 1)),
             self.many_openings.as_ref().map(Modal::ManyOpenings),
+            self.offered_program.as_ref().map(Modal::RunProgram),
             self.admin_open_prompt.as_ref().map(Modal::AdminOpen),
             self.file_drop_prompt.as_ref().map(Modal::FileDrop),
             self.transfer_conflict.as_ref().map(Modal::TransferConflict),

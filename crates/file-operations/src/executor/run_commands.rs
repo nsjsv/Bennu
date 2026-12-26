@@ -61,24 +61,27 @@ impl std::fmt::Display for CommandFailure {
                 program,
                 status,
                 output,
-            } => {
-                let detail = last_lines(output);
-                let ended = match (
-                    status.code(),
-                    std::os::unix::process::ExitStatusExt::signal(status),
-                ) {
-                    (Some(code), _) => tr!("%1 exited with status %2", program, code),
-                    (None, Some(signal)) => tr!("%1 was stopped by signal %2", program, signal),
-                    (None, None) => tr!("%1 failed", program),
-                };
-                if detail.is_empty() {
-                    ended
-                } else {
-                    format!("{ended}: {detail}")
-                }
-            }
+            } => program_exit_reason(program, *status, output),
         };
         formatter.write_str(&text)
+    }
+}
+
+/// 程序出错退出时给用户看的一句：怎么退的，加上它最后说的几行（`output` 是输出的结尾）。
+pub fn program_exit_reason(program: &str, status: ExitStatus, output: &[u8]) -> String {
+    let ended = match (
+        status.code(),
+        std::os::unix::process::ExitStatusExt::signal(&status),
+    ) {
+        (Some(code), _) => tr!("%1 exited with status %2", program, code),
+        (None, Some(signal)) => tr!("%1 was stopped by signal %2", program, signal),
+        (None, None) => tr!("%1 failed", program),
+    };
+    let detail = last_lines(output);
+    if detail.is_empty() {
+        ended
+    } else {
+        format!("{ended}: {detail}")
     }
 }
 

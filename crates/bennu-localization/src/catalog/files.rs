@@ -303,6 +303,30 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Show All Applications", "显示全部程序"),
     ("No applications found", "没有找到程序"),
     ("Run command: %1", "运行命令：%1"),
+    ("Run", "运行"),
+    ("Allow and Run", "允许并运行"),
+    ("Run This Program?", "运行这个程序？"),
+    (
+        "Programs can change or delete your files. Run it only if you trust where it came from.",
+        "程序能改动、删除你的文件。信得过它的来源再运行。",
+    ),
+    (
+        "It is not allowed to run yet; that will be changed first.",
+        "它还没有执行权限，会先给它加上。",
+    ),
+    (
+        "Could not allow %1 to run: %2",
+        "没能给 %1 加上执行权限：%2",
+    ),
+    (
+        "%1 is not allowed to run: its permissions or the drive it is on forbid it",
+        "%1 不让运行：没有执行权限，或者它所在的盘不许运行程序",
+    ),
+    ("Finished. Press Enter to close.", "跑完了，按回车关闭。"),
+    (
+        "Ended with status %1. Press Enter to close.",
+        "出错退出（状态 %1），按回车关闭。",
+    ),
     ("Run the command in a terminal", "在终端里运行命令"),
     // 编辑启动器（.desktop）
     ("Edit Launcher", "编辑启动器"),

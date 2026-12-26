@@ -7,8 +7,10 @@ use crate::formatting::format_middle_ellipsized_text;
 use desktop_linux::FileClipboardOperation;
 
 use super::admin_folders::{AdminFolderMessage, AdminOpenPrompt};
+use super::programs::ProgramMessage;
 use super::space_shortage::{SpaceShortageAnswer, SpaceShortagePrompt};
 use super::toolbar::ToolbarMessage;
+use crate::commands::OfferedProgram;
 use crate::formatting::item_count_label;
 use crate::model::{DestructiveActionConfirmation, FileDropPrompt, Message, ReadFailureReason};
 
@@ -44,6 +46,8 @@ pub(crate) struct Answer {
 pub(crate) enum AnswerLook {
     Plain,
     Suggested,
+    /// 要想一下再点的：不红，回车也不按它。
+    Deliberate,
     /// 删了回不来：红色，回车不按它。
     Destructive,
 }
@@ -134,6 +138,39 @@ pub(crate) fn many_openings(openings: &desktop_linux::DefaultOpenings) -> Ask {
             ),
         ],
         dismiss: canceled,
+    }
+}
+
+/// 双击的程序要不要运行。连按两次回车不能就把它跑起来，所以「运行」要自己点。
+pub(crate) fn run_program(program: &OfferedProgram) -> Ask {
+    let declined = Message::Program(ProgramMessage::OfferDeclined);
+    let mut lines = vec![tr!(
+        "Programs can change or delete your files. Run it only if you trust where it came from."
+    )];
+    let run = if program.needs_permission {
+        lines.push(tr!(
+            "It is not allowed to run yet; that will be changed first."
+        ));
+        tr!("Allow and Run")
+    } else {
+        tr!("Run")
+    };
+    Ask {
+        title: tr!("Run This Program?"),
+        subtitle: Some(format_middle_ellipsized_text(
+            &path_name(&program.path),
+            SUBTITLE_NAME_MAX_CHARS,
+        )),
+        body: AskBody::Hints(lines),
+        answers: vec![
+            cancel(declined.clone()),
+            answer(
+                run,
+                AnswerLook::Deliberate,
+                Message::Program(ProgramMessage::OfferAccepted),
+            ),
+        ],
+        dismiss: declined,
     }
 }
 

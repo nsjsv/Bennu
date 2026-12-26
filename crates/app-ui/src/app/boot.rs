@@ -148,6 +148,7 @@ impl FileBrowser {
             grid_shown: HashMap::new(),
             open_with: None,
             many_openings: None,
+            offered_program: None,
             super_box: None,
             super_box_commands: Default::default(),
             file_drop_prompt: None,

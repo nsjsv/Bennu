@@ -575,6 +575,7 @@ enum QueuedTransferMode {
 mod administrator_change;
 mod administrator_transfer;
 pub use administrator_transfer::check_administrator_transfer_conflicts;
+pub use run_commands::program_exit_reason;
 mod batch_rename;
 mod convert;
 mod entry_gathering;

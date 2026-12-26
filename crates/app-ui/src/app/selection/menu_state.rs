@@ -18,6 +18,7 @@ impl FileBrowser {
         let can_open_as_administrator = self.can_open_as_administrator(&path);
         let can_edit_launcher = self.is_editable_launcher(&path);
         let can_edit_article = self.is_editable_article(&path);
+        let can_run = self.is_runnable(&path);
         let can_browse_archive =
             file_core::archive_kind_for_path(&path) == Some(file_core::ArchiveKind::Container);
         FileContextMenuState {
@@ -33,6 +34,7 @@ impl FileBrowser {
                 can_browse_archive,
                 can_edit_launcher,
                 can_edit_article,
+                can_run,
             },
             delete_action: self.file_delete_action_for_selection(),
             // 分组方式入口只属于空白菜单,条目菜单一律不带。

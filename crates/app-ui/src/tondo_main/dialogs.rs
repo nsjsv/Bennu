@@ -76,6 +76,7 @@ fn asking<'a>(
     Some(match modal {
         Modal::Destructive(confirmation) => ask(asks::destructive(confirmation)),
         Modal::ManyOpenings(openings) => ask(asks::many_openings(openings)),
+        Modal::RunProgram(program) => ask(asks::run_program(program)),
         Modal::AdminOpen(prompt) => ask(asks::admin_open(prompt)),
         Modal::FileDrop(prompt) => ask(asks::file_drop(prompt)),
         Modal::SpaceShortage(prompt) => ask(asks::space_shortage(prompt)),
@@ -256,6 +257,7 @@ fn ask(ask: Ask) -> (Element<MainShell>, f32, Message) {
             let pressed = button(answer.label);
             let pressed = match answer.look {
                 AnswerLook::Plain => pressed.plain(),
+                AnswerLook::Deliberate => pressed,
                 AnswerLook::Suggested => pressed.primary(),
                 AnswerLook::Destructive => pressed.danger(),
             };

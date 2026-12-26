@@ -439,6 +439,7 @@ pub(crate) enum Message {
     ArchiveCreation(ArchiveCreationMessage),
     Convert(ConvertMessage),
     Launcher(crate::app::launcher_editing::LauncherMessage),
+    Program(crate::app::programs::ProgramMessage),
     Action(crate::app::actions::ActionMessage),
     SuperBox(crate::app::SuperBoxMessage),
     Checksum(ChecksumMessage),

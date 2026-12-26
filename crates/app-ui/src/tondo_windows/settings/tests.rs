@@ -241,7 +241,7 @@ fn dragging_a_menu_item_moves_it_at_once_and_tells_the_main_window() {
     let open = window.words("Open");
     let below = window.words("Smart Extract Here");
     window.press(open);
-    // 拖过第三项的中线。
+    // 拖过第四项的中线。
     let target = (open.0, below.1 + 6.0);
     window.send(InputEvent::PointerMoved {
         x: target.0,
@@ -259,7 +259,7 @@ fn dragging_a_menu_item_moves_it_at_once_and_tells_the_main_window() {
             [Message::ContextMenuSettingsItemMoved {
                 page: ContextMenuSettingsPage::FileEntry,
                 from: 0,
-                to: 2,
+                to: 3,
             }]
         ),
         "{sent:?}"

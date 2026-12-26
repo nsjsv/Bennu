@@ -149,6 +149,8 @@ pub(crate) struct SelectionMenuAvailability {
     /// 只选了一个启动器（`.desktop`）。
     pub(crate) can_edit_launcher: bool,
     pub(crate) can_edit_article: bool,
+    /// 只选了一个能跑的程序、脚本。
+    pub(crate) can_run: bool,
 }
 
 /// 菜单布局的存储无关形态:8 页 × 有序 (id, visible)。由 config 层与 Stored 结构互转。
@@ -270,6 +272,7 @@ impl ContextMenuPreferences {
                     FileAreaMenuItem::BrowseArchive => selection.can_browse_archive,
                     FileAreaMenuItem::EditLauncher => selection.can_edit_launcher,
                     FileAreaMenuItem::EditArticle => selection.can_edit_article,
+                    FileAreaMenuItem::Run => selection.can_run,
                     FileAreaMenuItem::OpenContainingFolder => place == FileMenuPlace::SearchResults,
                     FileAreaMenuItem::Paste
                     | FileAreaMenuItem::NewEntry

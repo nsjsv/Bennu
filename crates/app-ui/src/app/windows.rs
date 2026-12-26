@@ -437,6 +437,7 @@ impl FileBrowser {
             Modal::IncomingTransfer(_) => return Some(self.dismiss_incoming_transfer()),
             Modal::IncomingMessage(..) => self.close_incoming_message(),
             Modal::ManyOpenings(_) => self.many_openings = None,
+            Modal::RunProgram(_) => self.offered_program = None,
             Modal::AdminOpen(_) => self.admin_open_prompt = None,
             Modal::FileDrop(_) => self.file_drop_prompt = None,
             Modal::TransferConflict(_) => self.transfer_conflict = None,

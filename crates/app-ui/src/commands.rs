@@ -16,6 +16,7 @@ use crate::task::Task;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
+use crate::app::programs::ProgramMessage;
 use crate::config;
 use crate::model::{
     AddressSuggestionRequest, DirectoryEntrySnapshot, LoadedStateDatabase, LoadedTrash, Message,
@@ -48,10 +49,12 @@ mod launcher;
 pub(crate) use launcher::{launcher_icon_command, read_launcher, save_launcher};
 mod open_with;
 pub(crate) use open_with::{
-    application_icons_command, choose_program_command, open_with_default_program,
-    open_with_launch_command, open_with_listing_command, other_applications_command,
-    plan_default_openings,
+    application_icons_command, choose_program_command, open_or_offer_to_run,
+    open_with_default_program, open_with_launch_command, open_with_listing_command,
+    other_applications_command, plan_default_openings,
 };
+mod run_program;
+pub(crate) use run_program::{run_file_command, run_offered_program_command, OfferedProgram};
 mod directory_loading;
 pub(crate) use directory_loading::{
     load_directory_command, load_expanded_directory_command, reload_directory_command,
@@ -334,13 +337,30 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
     let opened_path = path.clone();
     Task::perform(
         async move {
-            // 拖网址存成的链接文件：把网址交给浏览器，不让 .desktop 的默认程序去处理它。
-            if let Some(url) = web_link_file(&path).await {
-                return open_url(&url).await.map_err(|error| error.to_string());
+            match open_web_link_file(&path).await {
+                Some(opened) => opened.map(|()| None),
+                None => open_or_offer_to_run(path, &terminal).await,
             }
-            open_with_default_program(path, &terminal).await
         },
-        move |result| Message::OpenFileFinished(opened_path.clone(), result),
+        move |opened| match opened {
+            Ok(Some(program)) => Message::Program(ProgramMessage::Offered(program)),
+            Ok(None) => Message::OpenFileFinished(opened_path, Ok(())),
+            Err(error) => Message::OpenFileFinished(opened_path, Err(error)),
+        },
+    )
+}
+
+/// 打开用户的文件的副本（以管理员身份看的文件）：是程序也不问要不要运行，那不是用户的那个文件。
+pub(crate) fn open_file_copy_command(copy: PathBuf, terminal: TerminalChoice) -> Task<Message> {
+    let opened_path = copy.clone();
+    Task::perform(
+        async move {
+            match open_web_link_file(&copy).await {
+                Some(opened) => opened,
+                None => open_with_default_program(copy, &terminal).await,
+            }
+        },
+        move |result| Message::OpenFileFinished(opened_path, result),
     )
 }
 
@@ -355,6 +375,12 @@ pub(crate) fn open_video_from_command(
         async move { open_with::open_video_with_default_program(path, position, &terminal).await },
         move |result| Message::OpenFileFinished(opened_path.clone(), result),
     )
+}
+
+/// 拖网址存成的链接文件：把网址交给浏览器，不让 .desktop 的默认程序去处理它。别的文件是 `None`。
+async fn open_web_link_file(path: &Path) -> Option<Result<(), String>> {
+    let url = web_link_file(path).await?;
+    Some(open_url(&url).await.map_err(|error| error.to_string()))
 }
 
 /// 链接文件里的网址（见 `desktop_linux::web_link_of_desktop_entry`）；别的文件、太大的不算。

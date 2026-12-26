@@ -453,6 +453,12 @@ impl TerminalLauncher {
             .join(" ")
     }
 
+    pub(crate) fn running_command(&self, command: &[OsString]) -> Command {
+        let mut terminal = self.terminal_command();
+        terminal.args(&self.exec_argument).args(command);
+        terminal
+    }
+
     fn terminal_command(&self) -> Command {
         let mut command = Command::from(outside_command(&self.program));
         command

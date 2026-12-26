@@ -80,7 +80,7 @@ pub use network_secrets::{
     clear_network_connection_credentials, lookup_network_connection_credentials,
     store_network_connection_credentials, NetworkSecretError,
 };
-pub use open::{open_terminal_at_directory, open_url, OpenError, UrlOpenError};
+pub use open::{open_terminal_at_directory, open_url, run_in_terminal, OpenError, UrlOpenError};
 pub use running_bennu::{
     bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,
     ShownFoldersReply,

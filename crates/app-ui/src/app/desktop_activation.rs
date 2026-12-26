@@ -175,6 +175,7 @@ impl FileBrowser {
 
         self.destructive_action_confirmation = None;
         self.file_drop_prompt = None;
+        self.offered_program = None;
         self.admin_open_prompt = None;
         self.many_openings = None;
         self.transfer_conflict = None;

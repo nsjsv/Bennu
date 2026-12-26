@@ -4,12 +4,15 @@
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use desktop_linux::{ApplicationIcon, ApplicationLaunch, DefaultOpenings, TerminalChoice};
+use desktop_linux::{
+    ApplicationIcon, ApplicationLaunch, DefaultOpenings, OpenError, TerminalChoice,
+};
 use file_core::mime::MimeDatabase;
 use futures::stream::{self, StreamExt};
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 
+use super::run_program::{offered_program, OfferedProgram};
 use crate::app::open_with::OpenWithMessage;
 use crate::model::Message;
 use crate::open_with::{OpenWithRequestId, OpenWithTypes};
@@ -30,6 +33,23 @@ pub(crate) async fn open_with_default_program(
     desktop_linux::open_path(&path, &types.listed, terminal)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// 双击用户自己的文件：没有默认程序、本身是个程序的，交回去问要不要运行。
+pub(crate) async fn open_or_offer_to_run(
+    path: PathBuf,
+    terminal: &TerminalChoice,
+) -> Result<Option<OfferedProgram>, String> {
+    let types = open_with_types(vec![path.clone()]).await?;
+    let unclaimed = match desktop_linux::open_path(&path, &types.listed, terminal).await {
+        Ok(()) => return Ok(None),
+        Err(error @ OpenError::NoDefaultApplication { .. }) => error,
+        Err(error) => return Err(error.to_string()),
+    };
+    match offered_program(path, &types.listed).await? {
+        Some(program) => Ok(Some(program)),
+        None => Err(unclaimed.to_string()),
+    }
 }
 
 /// 一批文件按各自类型的默认程序分组。

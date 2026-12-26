@@ -27,6 +27,7 @@ pub mod log_detail;
 pub mod media;
 pub mod mime;
 pub mod mount_table;
+pub mod native_program;
 pub mod ops;
 pub mod pinyin;
 pub mod scan;

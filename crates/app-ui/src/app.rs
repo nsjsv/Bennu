@@ -77,6 +77,7 @@ mod pointer_interactions;
 mod preferences_sync;
 mod preview_settings;
 pub(crate) mod preview_state;
+pub(crate) mod programs;
 mod properties;
 pub(crate) mod quick_actions_panel;
 mod remote_mounts;
@@ -229,6 +230,8 @@ pub(crate) struct FileBrowser {
     pub(crate) open_with: Option<OpenWithState>,
     /// 拖到「打开」上的文件会开出很多窗口：等人确认再开。
     pub(crate) many_openings: Option<desktop_linux::DefaultOpenings>,
+    /// 双击的程序没有别的程序认领：等人说运不运行。
+    pub(crate) offered_program: Option<crate::commands::OfferedProgram>,
     /// 超级输入框（Alt+Space）。可关闭的阻断浮层，同 `open_with`。
     pub(crate) super_box: Option<crate::super_box::SuperBox>,
     /// 框发出的命令和它们最后一次的结果；不跟着框关掉。

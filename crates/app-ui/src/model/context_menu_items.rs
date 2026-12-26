@@ -6,6 +6,8 @@ use bennu_theme::icons::IconSymbol;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileAreaMenuItem {
     Open,
+    /// 只给有执行权限的程序、脚本。
+    Run,
     /// 只在搜索结果里有意义：打开结果所在的文件夹并选中它。
     OpenContainingFolder,
     /// 解压一组的入口：点它就是智能解压，悬停展开下面几项。
@@ -49,8 +51,9 @@ pub(crate) enum FileAreaMenuItem {
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 32] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 33] = [
     FileAreaMenuItem::Open,
+    FileAreaMenuItem::Run,
     FileAreaMenuItem::OpenContainingFolder,
     FileAreaMenuItem::SmartExtractHere,
     FileAreaMenuItem::ExtractToArchiveFolder,
@@ -155,6 +158,7 @@ impl FileAreaMenuItem {
     pub(crate) fn label(self) -> String {
         match self {
             Self::Open => tr!("Open"),
+            Self::Run => tr!("Run"),
             Self::OpenContainingFolder => tr!("Open Containing Folder"),
             Self::SmartExtractHere => tr!("Smart Extract Here"),
             Self::ExtractToArchiveFolder => tr!("Extract to Archive Folder"),
@@ -192,6 +196,7 @@ impl FileAreaMenuItem {
     pub(super) fn config_value(self) -> &'static str {
         match self {
             Self::Open => "open",
+            Self::Run => "run",
             Self::OpenContainingFolder => "open_containing_folder",
             Self::SmartExtractHere => "smart_extract_here",
             Self::ExtractToArchiveFolder => "extract_to_archive_folder",
@@ -229,6 +234,7 @@ impl FileAreaMenuItem {
     pub(super) fn from_config_value(value: &str) -> Option<Self> {
         Some(match value {
             "open" => Self::Open,
+            "run" => Self::Run,
             "open_containing_folder" => Self::OpenContainingFolder,
             "smart_extract_here" => Self::SmartExtractHere,
             "extract_to_archive_folder" => Self::ExtractToArchiveFolder,
@@ -294,7 +300,7 @@ impl FileAreaMenuItem {
             Self::CopyPath => IconSymbol::List,
             Self::CreateSymlink => IconSymbol::Link,
             Self::SendToPhone => IconSymbol::Download,
-            Self::Actions => IconSymbol::Play,
+            Self::Run | Self::Actions => IconSymbol::Play,
             Self::Delete => IconSymbol::Trash,
             Self::Tags => IconSymbol::Tag,
             Self::Properties => IconSymbol::FileText,

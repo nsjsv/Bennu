@@ -333,6 +333,35 @@ async fn tree_removes_everything_it_created_when_a_move_fails() {
     assert_eq!(tree(root.path()), before);
 }
 
+/// 新文件夹的路径经过选中的那个链接：链接挪进自己指的地方以后，经它的路径都走不通了，退不回来。
+#[tokio::test]
+async fn tree_does_not_move_an_item_into_a_folder_inside_it() {
+    let root = tempdir().unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let file = root.path().join("a.txt");
+    fs::write(&file, b"a").unwrap();
+    let before = tree(root.path());
+
+    let error = create_directory_tree_with(
+        &mut SystemEntryFilesystem,
+        root.path(),
+        &["link/new".to_owned()],
+        &[file, link.clone()],
+        &mut ScriptedPacer::default(),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(&error, FileError::InvalidInput { path, .. } if *path == link),
+        "{error:?}"
+    );
+    assert_eq!(tree(root.path()), before);
+}
+
 #[tokio::test]
 async fn tree_rejects_dot_segments_before_creating_anything() {
     let root = tempdir().unwrap();

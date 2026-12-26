@@ -108,7 +108,9 @@ impl PickerRequestSpec {
 
         for (key, value) in options {
             match key.as_str() {
-                "accept_label" => spec.accept_label = value_as_str(value),
+                "accept_label" => {
+                    spec.accept_label = value_as_str(value).map(|label| without_mnemonic(&label));
+                }
                 "handle_token" => {}
                 "modal" => {}
                 _ => {}
@@ -182,6 +184,30 @@ impl PickerRequestSpec {
 
         spec
     }
+}
+
+/// 按钮文字里标快捷键的 `_`（`_Open`、`打开(_O)`，协议允许带）不显示；`__` 是字面的一个。
+fn without_mnemonic(label: &str) -> String {
+    let mut shown = String::with_capacity(label.len());
+    let mut rest = label;
+    while let Some(at) = rest.find('_') {
+        let (before, marked) = rest.split_at(at);
+        let mut after = marked["_".len()..].chars();
+        let key = after.next();
+        // 汉字按钮把快捷键另写在括号里，整个括号都不要。
+        match before.strip_suffix('(') {
+            Some(before) if after.next() == Some(')') => {
+                shown.push_str(before);
+                rest = after.as_str();
+            }
+            Some(_) | None => {
+                shown.push_str(before);
+                shown.extend(key);
+                rest = &marked["_".len() + key.map_or(0, char::len_utf8)..];
+            }
+        }
+    }
+    shown + rest
 }
 
 /// `s` 型 option 取值；其他类型忽略。

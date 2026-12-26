@@ -494,3 +494,22 @@ fn choices_parse_for_all_modes() {
         assert_eq!(spec.choices.len(), 1, "三种模式都要解析 choices");
     }
 }
+
+#[test]
+fn the_accept_button_shows_no_shortcut_marks() {
+    for (given, shown) in [
+        ("_Open", "Open"),
+        ("Save _As", "Save As"),
+        ("打开(_O)", "打开"),
+        ("a__b", "a_b"),
+        ("Import (_)", "Import ()"),
+        ("Upload", "Upload"),
+    ] {
+        let spec = PickerRequestSpec::from_options(
+            PickerKind::SaveFile { default_name: None },
+            "",
+            &options(vec![("accept_label", Value::Str(given.into()))]),
+        );
+        assert_eq!(spec.accept_label.as_deref(), Some(shown), "{given}");
+    }
+}

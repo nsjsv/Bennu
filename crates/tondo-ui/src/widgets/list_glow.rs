@@ -465,9 +465,10 @@ impl<S: 'static> List<S> {
                 blocks.push((block, fresh.pop().expect("刚看过有一段")));
             }
         }
+        // 看得见的里没多出哪一段就不用：一行都露不出来时也没有「看得见的那几行外面」。
         let source = changed
             .flatten()
-            .filter(|source| *source < self.count)
+            .filter(|source| !fresh.is_empty() && *source < self.count)
             .map(|source| {
                 match blocks
                     .iter()

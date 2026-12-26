@@ -141,7 +141,6 @@ impl FileBrowser {
     /// 对比测试：3000 个混合文件的图标视图，CPU 只用到一核多一点）。
     pub(super) fn accept_thumbnail(&mut self, outcome: ThumbnailLoadOutcome) -> Task<Message> {
         let command = self.settle_thumbnail_outcome(outcome);
-        self.schedule_interaction_thumbnails();
         Task::batch([command, self.pump_thumbnail_queue()])
     }
 
@@ -201,6 +200,8 @@ impl FileBrowser {
                     purpose = ?outcome.work.purpose,
                     "cached thumbnail missed"
                 );
+                self.thumbnail_cache
+                    .mark_failure(key, outcome.work.load_policy);
                 if outcome.work.purpose == ThumbnailPurpose::Preview {
                     self.accept_preview_thumbnail_unavailable(&outcome.work.request);
                 }
@@ -214,7 +215,8 @@ impl FileBrowser {
                     error = %log_error,
                     "thumbnail failed"
                 );
-                self.thumbnail_cache.mark_failure(key);
+                self.thumbnail_cache
+                    .mark_failure(key, outcome.work.load_policy);
                 if outcome.work.purpose == ThumbnailPurpose::Preview {
                     self.accept_preview_thumbnail_unavailable(&outcome.work.request);
                 }

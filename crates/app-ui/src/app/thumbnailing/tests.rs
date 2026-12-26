@@ -304,6 +304,32 @@ fn cache_only_thumbnail_miss_does_not_block_later_generation() {
     assert_eq!(browser.thumbnail_cache.take_next_batch().len(), 1);
 }
 
+/// 只许查缓存的（网络上的），缓存里没有就是没有：不接着再查，不然选着一张图就一直查下去。
+#[test]
+fn a_missing_cached_thumbnail_is_not_looked_for_again_and_again() {
+    let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+    let photo = image_entry("/mnt/nas/photo.png");
+    browser.tab_mut().entries = vec![photo.clone()].into();
+    mount_network_root(&mut browser, "/mnt/nas");
+    browser.select_path(photo.path().to_path_buf());
+    let key = ThumbnailRequest::for_entry(&photo, LIST_THUMBNAIL_EDGE)
+        .expect("图片有缩略图")
+        .key();
+    browser.schedule_interaction_thumbnails();
+    let work = browser.thumbnail_cache.take_next_batch().pop();
+
+    drop(browser.accept_thumbnail(ThumbnailLoadOutcome {
+        work: work.expect("选中的要查"),
+        result: ThumbnailLoadResult::CacheMiss,
+    }));
+    assert!(!browser.thumbnail_cache.is_in_flight(&key));
+
+    // 滚动、换选中又排一遍也不查。
+    drop(browser.schedule_thumbnail_refresh());
+    assert!(!browser.thumbnail_cache.is_in_flight(&key));
+}
+
 #[test]
 fn transfer_conflict_thumbnail_request_matches_current_conflict() {
     let (mut browser, _) = FileBrowser::new(ui_thread_startup_config());

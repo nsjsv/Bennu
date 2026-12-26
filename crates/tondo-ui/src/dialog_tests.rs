@@ -5,7 +5,7 @@ use tondo::{InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::{
-    button, column, dialog, row, scroll, text, text_input, App, Element, Length, WindowId,
+    button, column, dialog, row, scroll, select, text, text_input, App, Element, Length, WindowId,
 };
 
 const WIDTH: u32 = 480;
@@ -385,4 +385,48 @@ fn a_dialog_takes_the_keys_its_fields_leave() {
     };
     assert_eq!(enter(false), ("\n".to_owned(), 0), "单按是换行");
     assert_eq!(enter(true), ("\n".to_owned(), 1));
+}
+
+/// 新建压缩包那样的框：里面有一个下拉选择。
+#[derive(Default)]
+struct Packing {
+    dismissed: bool,
+}
+
+impl App for Packing {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let formats = select(["zip", "7z", "tar"], 0).on_select(|_: &mut Packing, _| {});
+        let packing = (!self.dismissed).then(|| column![formats].into());
+        column![dialog(packing).on_dismiss(|app: &mut Packing| app.dismissed = true)].into()
+    }
+}
+
+/// 展开着下拉时 Esc 先收下拉，再按一次才关对话框：不然选错一样就把填好的整个框丢了。
+#[test]
+fn escape_closes_an_open_drop_down_before_the_dialog_it_is_in() {
+    let mut harness = Harness::new(Packing::default(), 480, 360);
+    harness.settle();
+    let formats = harness
+        .runtime
+        .bounds_of::<crate::Select<Packing>>(crate::MAIN_WINDOW)[0];
+    harness.click(
+        f64::from(formats.x + formats.width / 2),
+        f64::from(formats.y + formats.height / 2),
+    );
+    harness.settle();
+    let escape = |harness: &mut Harness<Packing>| {
+        harness.send(InputEvent::Key(KeyInput {
+            key: Key::Escape,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        harness.settle();
+    };
+
+    let open = tondo::Application::popups(&harness.runtime, crate::MAIN_WINDOW);
+    assert_eq!(open.len(), 1, "下拉展开着");
+    escape(&mut harness);
+    assert!(!harness.runtime.app().dismissed, "只收了下拉");
+    escape(&mut harness);
+    assert!(harness.runtime.app().dismissed);
 }

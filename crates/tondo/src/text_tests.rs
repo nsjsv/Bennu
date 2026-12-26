@@ -287,6 +287,15 @@ fn a_line_break_in_a_name_stays_on_the_line() {
     assert!(broken.width() > text.line("abc", 20.0, FontWeight::Regular).width());
 }
 
+/// 不成对的谚文字母（开头的辅音后面直接跟收尾的辅音）也排得下来：它们拼不成一个字，不能硬拼出一个不存在的。
+#[test]
+fn hangul_letters_that_do_not_pair_up_are_laid_out() {
+    let mut text = TextSystem::new();
+    for loose in ["\u{1112}\u{1191}", "\u{ac00}\u{1161}", "\u{1100}\u{11a8}"] {
+        assert!(text.line(loose, 20.0, FontWeight::Regular).width() > 0.0);
+    }
+}
+
 /// 分段字符前后方向不一样（英文、希伯来文）也排得下来：文件名、文章里都可以有，上游在这里断言失败，程序就没了。
 #[test]
 fn a_separator_between_two_directions_is_laid_out() {

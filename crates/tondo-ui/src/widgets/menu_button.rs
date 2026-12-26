@@ -14,7 +14,9 @@ use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::Theme;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Anchor, Change, Children, Event, EventCx, LayoutCx, Status, Widget};
+use crate::widget::{
+    newer, Anchor, Change, Children, Event, EventCx, LayoutCx, Leaving, Status, Widget,
+};
 
 type Items<S> = Rc<dyn Fn(&S) -> Vec<MenuItem<S>>>;
 
@@ -106,10 +108,10 @@ impl<S: 'static> Widget<S> for MenuButton<S> {
         )
     }
 
-    fn leave(&mut self) -> Change {
+    fn leave(&mut self) -> Leaving<S> {
         match self.open.take() {
-            Some(_) => Change::LAYOUT,
-            None => Change::NONE,
+            Some(_) => Leaving::closing_menu(None),
+            None => Leaving::nothing(),
         }
     }
 

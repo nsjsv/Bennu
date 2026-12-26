@@ -409,6 +409,10 @@ impl<A: App> Pane<A> {
             .layout_root(constraints, &mut common.shared, &common.app);
         self.release_inert_focus(common, now);
         self.forget_removed();
+        for tell in self.tree.take_farewells() {
+            tell(&mut common.app);
+            common.view_stale = true;
+        }
         // 排版时才建出来的控件（换页时的新页、列表滚到的行）要的焦点这就给，不等下一次重新描述。
         self.settle_focus(common, now);
         self.reshow(common, shown, now);

@@ -5,7 +5,7 @@ use tondo::Rect;
 
 use crate::element::Key;
 use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{Anchor, Change, Layer, LayoutCx, Shared, Widget};
+use crate::widget::{Anchor, Change, Farewell, Layer, LayoutCx, Shared, Widget};
 
 /// 节点的编号：位置加代数。节点删掉后位置会给新节点用，代数跟着加一，
 /// 旧编号（悬停、焦点、按住还记着的）就认不出新节点，不会指错。
@@ -160,6 +160,8 @@ pub struct Tree<S: 'static> {
     access_changed: bool,
     /// 收起中的菜单（整块的那个节点）。
     closing: Vec<NodeId>,
+    /// 退场的、拿掉的控件要告诉应用的（[`crate::widget::Leaving::tell`]），排完版再说。
+    farewells: Vec<Farewell<S>>,
     morphs: bounds::Morphs,
 }
 
@@ -189,6 +191,7 @@ impl<S: 'static> Default for Tree<S> {
             reveal_requests: Vec::new(),
             access_changed: false,
             closing: Vec::new(),
+            farewells: Vec::new(),
             morphs: bounds::Morphs::default(),
         }
     }
@@ -541,23 +544,38 @@ impl<S: 'static> Tree<S> {
             pending.extend_from_slice(&self.node(next).children);
             if inert {
                 let mut widget = self.take_widget(next);
-                let change = widget.leave();
+                let leaving = widget.leave();
                 self.put_widget(next, widget);
-                self.apply(next, change);
+                self.apply(next, leaving.change);
+                self.farewells.extend(leaving.tell);
             }
         }
         self.access_changed = true;
     }
 
     /// 换走了的内容（[`crate::swap`]）停在现在的样子，只等着淡掉：不再排、不再推动画，也点不到。它是照换走之前的
-    /// 应用状态生成的，应用已经变了，再排就会拿旧的回调问新的状态。
+    /// 应用状态生成的，应用已经变了，再排就会拿旧的回调问新的状态。里面开着的菜单收起：点了没用，刚要开、还没排过的
+    /// 更没有大小可以交给合成器。
     pub(crate) fn freeze(&mut self, id: NodeId) {
         self.set_inert(id, true);
         let mut pending = vec![id];
         while let Some(next) = pending.pop() {
-            self.node_mut(next).frozen = true;
-            pending.extend_from_slice(&self.node(next).children);
+            let (menus, rest) = std::mem::take(&mut self.node_mut(next).children)
+                .into_iter()
+                .partition::<Vec<_>, _>(|child| matches!(self.layer(*child), Some(Layer::Menu(_))));
+            for menu in menus {
+                self.begin_closing(menu);
+            }
+            pending.extend_from_slice(&rest);
+            let node = self.node_mut(next);
+            node.frozen = true;
+            node.children = rest;
         }
+    }
+
+    /// 退场的、拿掉的控件要告诉应用的，取走。
+    pub(crate) fn take_farewells(&mut self) -> Vec<Farewell<S>> {
+        std::mem::take(&mut self.farewells)
     }
 
     /// 换走的 `id` 留在窗口里现在的地方，装它的挪到哪都不跟着。

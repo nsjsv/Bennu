@@ -95,7 +95,6 @@ impl FileBrowser {
 
     pub(in crate::app) fn clear_file_selection(&mut self) {
         self.tab_mut().clear_selection();
-        self.rename_input.clear();
     }
 
     fn column_select_all_directory(&self) -> Option<PathBuf> {
@@ -224,15 +223,7 @@ impl FileBrowser {
 
     pub(super) fn focus_path(&mut self, path: PathBuf) {
         self.pending_keyboard_column_focus = None;
-        self.update_rename_input(&path);
-        self.tab_mut().selected = Some(path);
+        self.tab_mut().focus_on(Some(path));
         self.preview_engine.clear_preview();
-    }
-
-    fn update_rename_input(&mut self, path: &Path) {
-        self.rename_input = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
     }
 }

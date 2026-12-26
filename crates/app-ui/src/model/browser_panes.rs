@@ -11,7 +11,7 @@ use super::path_migration::{migrate_directory_entry, migrate_path_map_keys};
 use super::{BrowserLocation, ListSortPreference};
 
 mod browser_tab;
-pub(crate) use browser_tab::{AwaitedResults, BrowserTab};
+pub(crate) use browser_tab::{AwaitedEntries, BrowserTab};
 mod pane_layout;
 pub(crate) use pane_layout::{BrowserPaneLayout, SplitAxis, SplitRegion};
 mod load_requests;

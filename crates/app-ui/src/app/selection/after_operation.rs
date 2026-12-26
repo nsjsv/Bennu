@@ -10,7 +10,7 @@ use file_core::DirectoryEntry;
 
 use crate::app::FileBrowser;
 use crate::model::{
-    release_in_background, AwaitedResults, BrowserViewMode, DirectoryEntrySnapshot, Message,
+    release_in_background, AwaitedEntries, BrowserViewMode, DirectoryEntrySnapshot, Message,
     OperationTargets, PathBatch,
 };
 use crate::task::Task;
@@ -18,7 +18,7 @@ use crate::task::Task;
 /// 要选中的几个，在活动标签显示着的列表里找好了。
 #[derive(Debug, Clone)]
 pub(crate) struct LocatedResults {
-    awaited: AwaitedResults,
+    results: Arc<[PathBuf]>,
     /// 找的时候显示着的几份列表。
     shown: Vec<u64>,
     chosen: Vec<(DirectoryEntrySnapshot, Vec<Range<usize>>)>,
@@ -31,7 +31,7 @@ pub(crate) struct LocatedResults {
 impl LocatedResults {
     /// `shown` 是显示着的文件夹和它们的列表。不在这些文件夹里的不选：做的时候换去了别处，焦点落在看不见的那几个上，
     /// 接着按删除键删的就是它们。
-    fn find(awaited: AwaitedResults, shown: Vec<(PathBuf, DirectoryEntrySnapshot)>) -> Self {
+    fn find(results: Arc<[PathBuf]>, shown: Vec<(PathBuf, DirectoryEntrySnapshot)>) -> Self {
         let folders: HashMap<&Path, usize> = shown
             .iter()
             .zip(0..)
@@ -40,7 +40,7 @@ impl LocatedResults {
         let mut places = vec![Vec::new(); shown.len()];
         let mut unlisted = Vec::new();
         let mut ends: Option<[&PathBuf; 2]> = None;
-        for path in awaited.results.iter() {
+        for path in results.iter() {
             let Some(&folder) = path.parent().and_then(|parent| folders.get(parent)) else {
                 continue;
             };
@@ -64,7 +64,7 @@ impl LocatedResults {
                 .collect(),
             chosen,
             unlisted,
-            awaited,
+            results,
         }
     }
 }
@@ -83,17 +83,43 @@ fn runs_of(mut places: Vec<usize>) -> Vec<Range<usize>> {
 }
 
 impl FileBrowser {
-    /// 选中 `results` 里活动标签看得见的，焦点落在最后一个上；一个都看不见就什么都不动。列表正在读、在重读
-    /// 的，读好了再选：这时来的变化都排着队，做出来的一个也还没列出来。
+    /// 选中 `results` 里活动标签看得见的，焦点落在最后一个上；一个都看不见就什么都不动。正在改名的不打断。
     pub(in crate::app) fn select_results(&mut self, results: Arc<[PathBuf]>) -> Task<Message> {
-        let awaited = AwaitedResults::new(results, self.tab());
-        self.select_when_listed(awaited)
+        if self.renaming.is_some() {
+            return Task::none();
+        }
+        self.tab_mut().awaited = Some(AwaitedEntries::Select(results));
+        self.look_for_awaited_entries()
     }
 
-    fn select_when_listed(&mut self, awaited: AwaitedResults) -> Task<Message> {
+    /// 新建好的 `path` 列出来了就改名。正在改别的名字的不打断；建在看不见的地方（做的时候换去了别处、一下建了几层）
+    /// 的不等，不然以后走到那里会突然改起名来。
+    pub(in crate::app) fn rename_when_listed(&mut self, path: PathBuf) {
         let tab = self.tab_mut();
-        if tab.directory_collection_phase.scan_in_flight() {
-            tab.awaited_results = Some(awaited);
+        let shown = path.parent().is_some_and(|folder| {
+            tab.expanded_directories.contains_key(folder)
+                || tab.current_directory() == Some(folder)
+                || tab.location.administrator_directory() == Some(folder)
+        });
+        if shown && self.renaming.is_none() {
+            self.tab_mut().awaited = Some(AwaitedEntries::Rename(path));
+        }
+    }
+
+    /// 列表读好了：等着的列出来了没有。正在读、在重读的先不找：这时来的变化都排着队，做出来的一个也还没列出来。
+    pub(in crate::app) fn look_for_awaited_entries(&mut self) -> Task<Message> {
+        let results = match &self.tab().awaited {
+            Some(AwaitedEntries::Rename(path)) => {
+                let path = path.clone();
+                return match self.entry_for_path(&path) {
+                    Some(_) => self.begin_rename(path),
+                    None => Task::none(),
+                };
+            }
+            Some(AwaitedEntries::Select(results)) => results.clone(),
+            None => return Task::none(),
+        };
+        if self.tab().directory_collection_phase.scan_in_flight() {
             return Task::none();
         }
         let shown = self
@@ -101,7 +127,7 @@ impl FileBrowser {
             .map(|(folder, listing)| (folder.to_path_buf(), listing.clone()))
             .collect();
         Task::perform(
-            async move { LocatedResults::find(awaited, shown) },
+            async move { LocatedResults::find(results, shown) },
             |located| Message::ResultsLocated(Box::new(located)),
         )
     }
@@ -110,7 +136,12 @@ impl FileBrowser {
         &mut self,
         located: LocatedResults,
     ) -> Task<Message> {
-        if !located.awaited.still_wanted(self.tab()) {
+        // 找的工夫用户自己选了别的，或者又要选另一批了。
+        let still_awaited = matches!(
+            &self.tab().awaited,
+            Some(AwaitedEntries::Select(results)) if Arc::ptr_eq(results, &located.results)
+        );
+        if !still_awaited {
             release_in_background(located);
             return Task::none();
         }
@@ -119,24 +150,25 @@ impl FileBrowser {
         let outdated = !shown.eq(located.shown.iter().copied())
             || self.tab().directory_collection_phase.scan_in_flight();
         if outdated {
-            return self.select_when_listed(located.awaited);
+            return self.look_for_awaited_entries();
         }
         let LocatedResults {
-            awaited,
+            results,
             chosen,
             unlisted,
             ends,
             ..
         } = located;
+        let tab = self.tab_mut();
+        tab.awaited = None;
         if let Some([first, last]) = ends {
-            let tab = self.tab_mut();
             tab.selected_paths.replace_with(&chosen);
             tab.selected_paths.extend(unlisted);
             tab.selection_anchor = Some(first);
             self.pending_keyboard_column_focus = None;
             self.focus_path(last);
         }
-        release_in_background(awaited);
+        release_in_background(results);
         Task::none()
     }
 
@@ -180,14 +212,18 @@ impl FileBrowser {
         if self.tab().selected.as_ref() != Some(&gone) {
             return Task::none();
         }
-        match next.filter(|next| self.entry_for_path(next).is_some()) {
+        // 让给下一个不是用户自己选的：做出来的还在等的照样等。
+        let awaited = self.tab_mut().awaited.take();
+        let focusing = match next.filter(|next| self.entry_for_path(next).is_some()) {
             Some(next) => self.select_path_from_keyboard(next),
             None => {
                 self.clear_file_selection();
                 self.preview_engine.clear_preview();
                 Task::none()
             }
-        }
+        };
+        self.tab_mut().awaited = awaited;
+        focusing
     }
 
     /// 和 `path` 同一串的，它前面的和它后面的：分栏里是它那一栏，别的视图是整串。

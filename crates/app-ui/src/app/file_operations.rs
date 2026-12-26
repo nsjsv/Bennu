@@ -271,7 +271,7 @@ impl FileBrowser {
             }
             (_, _) => {
                 if let Some(path) = created_path {
-                    self.pending_created_entry_rename = Some(path);
+                    self.rename_when_listed(path);
                 }
             }
         }
@@ -364,9 +364,6 @@ impl FileBrowser {
             })
             .collect();
         self.shelf.follow(migrations);
-        if let Some(path) = &mut self.pending_created_entry_rename {
-            *path = path_after_completed_migrations(path, migrations);
-        }
         if let Some(path) = &mut self.renaming {
             *path = path_after_completed_migrations(path, migrations);
         }
@@ -381,11 +378,7 @@ impl FileBrowser {
     }
 
     pub(super) fn commit_rename(&mut self) -> Task<Message> {
-        let Some(path) = self
-            .renaming
-            .clone()
-            .or_else(|| self.tab().selected.clone())
-        else {
+        let Some(path) = self.renaming.clone() else {
             return Task::none();
         };
 
@@ -482,6 +475,10 @@ impl FileBrowser {
         }
 
         self.select_path(path.clone());
+        self.rename_input = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         self.rename_input_history.reset();
         self.rename_rejection = None;
         let kind = self
@@ -505,18 +502,6 @@ impl FileBrowser {
         let Some(path) = self.tab().selected.clone() else {
             return Task::none();
         };
-        self.begin_rename(path)
-    }
-
-    pub(super) fn focus_created_entry_for_rename(&mut self) -> Task<Message> {
-        let Some(path) = self.pending_created_entry_rename.clone() else {
-            return Task::none();
-        };
-        if self.entry_for_path(&path).is_none() {
-            return Task::none();
-        }
-
-        self.pending_created_entry_rename = None;
         self.begin_rename(path)
     }
 

@@ -198,12 +198,12 @@ impl FileBrowser {
             ]);
         }
         let pending_keyboard_focus = self.complete_pending_keyboard_column_focus(&loaded_path);
-        let command = self.focus_created_entry_for_rename();
+        let awaited = self.look_for_awaited_entries();
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             folder_sizes,
             pending_keyboard_focus,
-            command,
+            awaited,
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
             self.schedule_visible_directory_metadata(pane_id, None),
             self.schedule_thumbnail_refresh(),

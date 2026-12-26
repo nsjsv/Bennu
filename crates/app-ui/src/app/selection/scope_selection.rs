@@ -59,8 +59,7 @@ impl FileBrowser {
         if let Some(path) = first {
             self.focus_path(path);
         } else {
-            self.tab_mut().selected = None;
-            self.rename_input.clear();
+            self.tab_mut().focus_on(None);
         }
         self.preview_engine.clear_preview();
         self.schedule_selected_metadata_for_all_panes()

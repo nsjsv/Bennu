@@ -184,7 +184,6 @@ impl FileBrowser {
             selection_traits: selection::SelectionTraitsCache::default(),
             folder_tree: None,
             renaming: None,
-            pending_created_entry_rename: None,
             clipboard_batch: None,
             transfer_conflict: None,
             destructive_action_confirmation: None,

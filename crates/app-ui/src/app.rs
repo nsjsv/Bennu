@@ -292,7 +292,6 @@ pub(crate) struct FileBrowser {
     /// 文件夹树面板显示着时才有。
     pub(crate) folder_tree: Option<crate::folder_tree::FolderTree>,
     pub(crate) renaming: Option<PathBuf>,
-    pending_created_entry_rename: Option<PathBuf>,
     pub(crate) clipboard_batch: Option<ClipboardBatch>,
     pub(crate) transfer_conflict: Option<TransferConflictState>,
     pub(crate) destructive_action_confirmation: Option<DestructiveActionConfirmation>,

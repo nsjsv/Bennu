@@ -218,10 +218,6 @@ impl ArchiveExtractionRequest {
             ..self.clone()
         }
     }
-
-    pub fn without_password(&self) -> Self {
-        self.with_password(None)
-    }
 }
 
 /// 这一次解进哪里，在解压真正开始时才定：排队期间同一个包可能已经被解过一次，

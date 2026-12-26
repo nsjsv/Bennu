@@ -790,15 +790,6 @@ impl FileOperationQueue {
         self.tasks.iter().any(FileOperationTask::is_active)
     }
 
-    pub fn has_active_indeterminate_progress(&self) -> bool {
-        self.tasks.iter().any(|task| {
-            matches!(
-                task.status,
-                FileOperationStatus::Running | FileOperationStatus::Canceling
-            ) && task.progress.fraction().is_none()
-        })
-    }
-
     /// 圆钮的进度：在做的任务里有比例的取平均（任务同时跑）；一个都没有比例时为 `None`。
     pub fn indicator_progress(&self) -> Option<f32> {
         let fractions = self

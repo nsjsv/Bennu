@@ -1,10 +1,5 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
-
-use crate::animation::{ease_out_cubic, elapsed_fraction_at};
-
-pub(crate) const ADDRESS_BAR_TRANSITION_DURATION: Duration = Duration::from_millis(160);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BreadcrumbSegmentKind {
@@ -171,63 +166,6 @@ impl AddressEditingSession {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct AddressBarTransition {
-    start_fraction: f32,
-    target_fraction: f32,
-    started_at: Instant,
-    duration: Duration,
-    pub exit_snapshot: Option<String>,
-}
-
-impl AddressBarTransition {
-    /// 多窗格调用方需先把 previous 过滤成本窗格的过渡再传入；
-    /// 跨窗格的旧过渡与本窗格无连续性，应传 None 从静止端起步。
-    pub fn retarget(
-        previous: Option<&Self>,
-        target_fraction: f32,
-        exit_snapshot: Option<String>,
-        now: Instant,
-    ) -> Self {
-        let target_fraction = target_fraction.clamp(0.0, 1.0);
-        let start_fraction = previous
-            .map(|transition| transition.fraction_at(now))
-            .unwrap_or(1.0 - target_fraction);
-        let distance = (target_fraction - start_fraction).abs();
-        let duration = ADDRESS_BAR_TRANSITION_DURATION.mul_f32(distance);
-
-        Self {
-            start_fraction,
-            target_fraction,
-            started_at: now,
-            duration,
-            exit_snapshot,
-        }
-    }
-
-    pub fn fraction(&self) -> f32 {
-        self.fraction_at(Instant::now())
-    }
-
-    pub(crate) fn fraction_at(&self, now: Instant) -> f32 {
-        let progress = elapsed_fraction_at(self.started_at, now, self.duration);
-        let eased_progress = ease_out_cubic(progress);
-        self.start_fraction + (self.target_fraction - self.start_fraction) * eased_progress
-    }
-
-    pub(crate) fn is_complete_at(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.started_at) >= self.duration
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.is_complete_at(Instant::now())
-    }
-
-    pub fn target_fraction(&self) -> f32 {
-        self.target_fraction
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
@@ -307,25 +245,5 @@ mod tests {
 
         let replacement = AddressEditingSession::new(AddressEditingSessionId(8), Path::new("/tmp"));
         assert!(!replacement.matches_suggestion_request(&current_request, Path::new("/tmp")));
-    }
-
-    #[test]
-    fn transition_reverses_from_current_fraction() {
-        let started_at = Instant::now();
-        let opening = AddressBarTransition::retarget(None, 1.0, None, started_at);
-        let reversed_at = started_at + Duration::from_millis(80);
-        let visible_fraction = opening.fraction_at(reversed_at);
-        let closing = AddressBarTransition::retarget(
-            Some(&opening),
-            0.0,
-            Some("/tmp".to_owned()),
-            reversed_at,
-        );
-
-        assert!((closing.fraction_at(reversed_at) - visible_fraction).abs() <= f32::EPSILON);
-        assert_eq!(
-            closing.fraction_at(reversed_at + ADDRESS_BAR_TRANSITION_DURATION),
-            0.0
-        );
     }
 }

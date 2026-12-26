@@ -83,10 +83,6 @@ impl TiledImage {
         }
     }
 
-    pub fn level_count(&self) -> usize {
-        self.levels.len()
-    }
-
     /// 第 `level` 级转正后有几列、几行块。
     pub fn tile_grid(&self, level: usize) -> (u32, u32) {
         let (width, height) = self.level_dimensions(level);

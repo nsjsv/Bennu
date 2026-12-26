@@ -34,11 +34,7 @@ impl PickerSession {
         // 表保留（返回原目录即时显示）。
         self.thumbnails.clear_pending();
         self.shown.clear();
-        // 编辑中导航（双击目录/侧键/↑←→）必须走 cancel 而不是裸清空
-        // 会话：裸清空会让进行中的过渡停在 target=1.0 永不被回收，
-        // 面包屑层 opacity=0 地址栏永久空白，且该态下 Esc 会直接关窗。
-        // cancel 无会话时是 no-op，与主软件 navigate_to 首行的
-        // cancel_address_editing 同一收口。
+        // 换了文件夹还留着编辑态的话，Esc 收的会是编辑而不是关窗。
         self.cancel_address_editing();
         self.new_folder = None;
         self.pending_landing = None;

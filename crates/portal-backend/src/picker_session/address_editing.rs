@@ -3,11 +3,10 @@
 //! pane 归属、trash 视图与多模态互斥特判在 portal 不存在，其余不变。
 
 use std::path::PathBuf;
-use std::time::Instant;
 
 use bennu_theme::address_bar::{
-    completed_path_text, typed_path, AddressBarTransition, AddressEditingSession,
-    AddressEditingSessionId, AddressSuggestionRequest,
+    completed_path_text, typed_path, AddressEditingSession, AddressEditingSessionId,
+    AddressSuggestionRequest,
 };
 
 use file_core::entry::FileKind;
@@ -23,7 +22,7 @@ pub(crate) enum PathSuggestionDirection {
 }
 
 impl PickerSession {
-    /// 进入编辑：建会话（草稿预填当前目录）+ 启动进入过渡（0→1）。
+    /// 进入编辑：建会话，草稿预填当前目录。
     /// 编辑态重复点击地址栏不重置草稿（焦点交由 main 层处理）。
     pub(crate) fn begin_address_editing(&mut self) -> SessionEffect {
         if self.address_editing.is_some() {
@@ -36,12 +35,6 @@ impl PickerSession {
         let session_id = AddressEditingSessionId(self.next_address_editing_session_id);
         self.next_address_editing_session_id = self.next_address_editing_session_id.wrapping_add(1);
         self.address_editing = Some(AddressEditingSession::new(session_id, directory));
-        self.address_bar_transition = Some(AddressBarTransition::retarget(
-            self.address_bar_transition.as_ref(),
-            1.0,
-            None,
-            Instant::now(),
-        ));
         SessionEffect::None
     }
 
@@ -129,13 +122,8 @@ impl PickerSession {
         self.finish_address_submission(target)
     }
 
-    /// 取消：摘除会话并携带草稿快照启动退出过渡（1→0），渐出帧仍能
-    /// 渲染草稿内容。
     pub(crate) fn cancel_address_editing(&mut self) -> SessionEffect {
-        let Some(editing) = self.address_editing.take() else {
-            return SessionEffect::None;
-        };
-        self.start_address_bar_exit(editing.draft);
+        self.address_editing = None;
         SessionEffect::None
     }
 
@@ -227,26 +215,12 @@ impl PickerSession {
     }
 
     fn finish_address_submission(&mut self, target: PathBuf) -> SessionEffect {
-        let Some(editing) = self.address_editing.take() else {
-            return SessionEffect::None;
-        };
-        // 提交即开始渐出：导航扫描期间地址栏保持草稿外观，避免闪回
-        // 面包屑再进编辑的抖动。
-        self.start_address_bar_exit(editing.draft);
+        self.address_editing = None;
         // 输的是文件：进它的文件夹，载好后按双击处理（选文件时就是确认），不当文件夹进去报错。
         if target.is_file() {
             return self.open_in_containing_folder(target, FileKind::File);
         }
         self.begin_navigation(PickerLocation::Directory(target))
-    }
-
-    fn start_address_bar_exit(&mut self, snapshot: String) {
-        self.address_bar_transition = Some(AddressBarTransition::retarget(
-            self.address_bar_transition.as_ref(),
-            0.0,
-            Some(snapshot),
-            Instant::now(),
-        ));
     }
 }
 

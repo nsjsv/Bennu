@@ -57,15 +57,6 @@ impl ChecksumAlgorithm {
             Self::Blake3 => "BLAKE3",
         }
     }
-
-    pub fn hex_length(self) -> usize {
-        match self {
-            Self::Md5 => 32,
-            Self::Sha1 => 40,
-            Self::Sha256 | Self::Blake3 => 64,
-            Self::Sha512 => 128,
-        }
-    }
 }
 
 /// 单个文件一次计算出的全部算法摘要(十六进制小写)。

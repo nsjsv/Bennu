@@ -394,8 +394,6 @@ fn browser_session_roundtrip_replace_and_clear() {
         Some(second)
     );
 
-    sessions(&store).clear_browser_session().unwrap();
-    assert_eq!(sessions(&store).read_browser_session().unwrap(), None);
     let _ = fs::remove_dir_all(root);
 }
 

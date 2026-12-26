@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bennu_localization::tr;
-use bennu_theme::address_bar::{AddressBarTransition, AddressEditingSession};
+use bennu_theme::address_bar::AddressEditingSession;
 use tokio::sync::oneshot;
 
 use file_core::entry::{DirectoryEntry, FileKind};
@@ -123,8 +123,6 @@ pub(crate) struct PickerSession {
     overwrite_targets: Vec<PathBuf>,
     /// 地址栏编辑会话（共享层模型）；None = 面包屑态。
     address_editing: Option<AddressEditingSession>,
-    /// 面包屑 ↔ 编辑渐变过渡；退出方向携带草稿快照供渐出帧渲染。
-    address_bar_transition: Option<AddressBarTransition>,
     /// 面包屑 Home 段折叠基准：共享 breadcrumb_segments 用它把家目录
     /// 收成 House 图标。
     home_dir: PathBuf,
@@ -213,7 +211,6 @@ impl PickerSession {
             choices: choices.clone(),
             overwrite_targets: Vec::new(),
             address_editing: None,
-            address_bar_transition: None,
             home_dir: file_core::app_dirs::home_dir(),
             next_address_editing_session_id: 0,
             history: vec![PickerLocation::Directory(start_directory.clone())],

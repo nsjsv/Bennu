@@ -57,27 +57,6 @@ fn item_progress_remains_indeterminate_and_tracks_completed_items() {
 }
 
 #[test]
-fn animation_subscription_is_needed_only_for_active_indeterminate_work() {
-    let mut queue = FileOperationQueue::new();
-    queue.enqueue(queued_directory_creation());
-    let task_id = queue.tasks()[0].id;
-
-    assert!(queue.has_active_indeterminate_progress());
-
-    queue.update_progress(
-        task_id,
-        FileOperationProgressUpdate::Bytes {
-            completed_bytes: 1,
-            total_bytes: 10,
-            completed_items: 0,
-            total_items: Some(1),
-        },
-    );
-
-    assert!(!queue.has_active_indeterminate_progress());
-}
-
-#[test]
 fn paused_and_terminal_tasks_ignore_late_progress_updates() {
     let mut queue = FileOperationQueue::new();
     queue.enqueue(queued_directory_creation());

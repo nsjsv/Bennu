@@ -54,15 +54,6 @@ impl BrowserSessionStore {
         let connection = self.database.write();
         upsert_browser_session(&connection, &serde_json::to_string(session)?)
     }
-
-    pub fn clear_browser_session(&self) -> StoreResult<()> {
-        let connection = self.database.write();
-        connection.execute(
-            "DELETE FROM browser_session WHERE session_key = ?1",
-            params![BROWSER_SESSION_KEY],
-        )?;
-        Ok(())
-    }
 }
 
 /// 单独保存与关闭程序的事务共用的写入口。

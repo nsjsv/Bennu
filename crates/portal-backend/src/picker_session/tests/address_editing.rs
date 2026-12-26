@@ -25,12 +25,6 @@ fn navigation_clears_expansions_and_address_editing() {
     assert_eq!(session.current_directory().unwrap(), target);
     assert!(session.address_editing().is_none());
     assert!(matches!(session.listing(), DirectoryListing::Pending));
-    // 导航退出编辑必须走带快照的 exit transition（target=0）：不允许
-    // target=1.0 的孤儿过渡残留——那会让面包屑层 opacity=0 永不恢复。
-    assert!(session
-        .address_bar_transition
-        .as_ref()
-        .is_none_or(|transition| transition.target_fraction() == 0.0));
 }
 
 #[test]

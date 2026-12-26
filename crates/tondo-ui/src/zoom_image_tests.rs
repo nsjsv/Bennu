@@ -3,9 +3,10 @@
 use super::harness::Harness;
 use crate::{zoom_image, App, Element, Image, WindowId};
 
-/// 左边一格红、右边一格蓝，2:1。
+/// 左红右蓝；够大，缩放时只有交界那一两个像素是混的。
 fn halves() -> Image {
-    Image::from_rgba(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255]).expect("两个像素")
+    let row = [[255, 0, 0, 255], [0, 0, 255, 255]].map(|color| color.repeat(100));
+    Image::from_rgba(200, 100, row.concat().repeat(100)).expect("大小对得上")
 }
 
 struct Viewer {
@@ -20,7 +21,6 @@ impl App for Viewer {
         zoom_image(Some(self.image.clone()), 2.0, 1.0)
             .zoom(self.scale, self.offset.0, self.offset.1)
             .instant(self.instant)
-            .pixelated(true)
             .into()
     }
 }
@@ -83,7 +83,6 @@ impl App for Detailed {
         // 整张是红蓝两半，左上那八分之一盖一块蓝的。
         zoom_image(Some(halves()), 2.0, 1.0)
             .piece(blue, [0.0, 0.0, 0.25, 0.5])
-            .pixelated(true)
             .into()
     }
 }

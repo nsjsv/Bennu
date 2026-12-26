@@ -39,10 +39,6 @@ pub enum VideoSound {
 }
 
 impl TrimRange {
-    pub fn is_whole(self) -> bool {
-        self == Self::default()
-    }
-
     /// 截取后的时长；按总长截断，截出来什么都没有时为 None。
     pub(super) fn clipped_duration(self, total: Duration) -> Option<Duration> {
         let end = self.end.map_or(total, |end| end.min(total));

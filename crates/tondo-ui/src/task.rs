@@ -138,15 +138,6 @@ impl<T: Send + 'static, R: Send + 'static> Task<T, R> {
         Self { stream, units }
     }
 
-    /// 一串已经排好的步骤原样做成活（[`Task::into_stream`] 倒过来）：不像 [`Task::stream`] 那样先让一次，接别的
-    /// 界面库交回的活时它们的先后不变。
-    pub fn from_actions(actions: impl Stream<Item = Action<T, R>> + Send + 'static) -> Self {
-        Self {
-            stream: Some(actions.boxed()),
-            units: 1,
-        }
-    }
-
     /// 外壳自己跑：一步步交出来，按顺序做。
     pub fn into_stream(self) -> Option<BoxStream<'static, Action<T, R>>> {
         self.stream

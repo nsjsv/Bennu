@@ -484,61 +484,6 @@ fn video_tool_access(source: &Path, output: &Path) -> ToolAccess {
     }
 }
 
-pub async fn load_image_dimensions(source: impl AsRef<Path>) -> Result<(u32, u32), ThumbnailError> {
-    let path = source.as_ref();
-    let started_at = Instant::now();
-    tracing::debug!(
-        target: "thumbnails",
-        source = ?path,
-        "image dimensions requested"
-    );
-    let dimensions = image_dimensions(path).await;
-    match &dimensions {
-        Ok((width, height)) => tracing::debug!(
-            target: "thumbnails",
-            source = ?path,
-            width,
-            height,
-            elapsed_ms = started_at.elapsed().as_millis(),
-            "image dimensions loaded"
-        ),
-        Err(error) => tracing::debug!(
-            target: "thumbnails",
-            source = ?path,
-            error = %error,
-            elapsed_ms = started_at.elapsed().as_millis(),
-            "image dimensions failed"
-        ),
-    }
-    dimensions
-}
-
-/// 名字认不出类型、但用户在设置里加了后缀的，按普通像素图试。
-async fn image_dimensions(path: &Path) -> Result<(u32, u32), ThumbnailError> {
-    let pool = DecoderPool::shared();
-    let decode_error = |source| ThumbnailError::DecodeImage {
-        path: path.to_path_buf(),
-        source,
-    };
-    match media_by_name(path)
-        .image_kind()
-        .unwrap_or(ImageKind::Raster(RasterSource::Picture))
-    {
-        ImageKind::Vector => {
-            let info = pool
-                .svg_info(&open_source(path)?)
-                .await
-                .map_err(decode_error)?;
-            let size = info.rounded_size();
-            Ok((size.width, size.height))
-        }
-        ImageKind::Raster(source) => pool
-            .picture_dimensions(path, source)
-            .await
-            .map_err(decode_error),
-    }
-}
-
 fn run_video_thumbnailer(
     source: &Path,
     output: &Path,

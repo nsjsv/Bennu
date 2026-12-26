@@ -54,7 +54,6 @@ pub struct ZoomImage {
     target: Placement,
     /// 这一下直接到（拖着走时），不滑过去。
     instant: bool,
-    pixelated: bool,
     /// 放大到比这么多像素宽还宽时按像素块画（原图多宽）。
     pixels_beyond: Option<u32>,
     checkered: bool,
@@ -80,7 +79,6 @@ pub fn zoom_image(image: Option<Image>, width: f32, height: f32) -> ZoomImage {
         aspect: (width, height),
         target: FIT,
         instant: false,
-        pixelated: false,
         pixels_beyond: None,
         checkered: false,
         frame: Frame {
@@ -116,12 +114,6 @@ impl ZoomImage {
     /// 直接到，不滑过去：拖着走时紧跟指针。
     pub fn instant(mut self, instant: bool) -> Self {
         self.instant = instant;
-        self
-    }
-
-    /// 按像素块放大，不插值（放大到超过原图的像素以后）。
-    pub fn pixelated(mut self, pixelated: bool) -> Self {
-        self.pixelated = pixelated;
         self
     }
 
@@ -184,7 +176,6 @@ impl<S: 'static> Widget<S> for ZoomImage {
         if self.image != incoming.image
             || self.pieces != incoming.pieces
             || self.aspect != incoming.aspect
-            || self.pixelated != incoming.pixelated
             || self.pixels_beyond != incoming.pixels_beyond
         {
             change |= looks;
@@ -197,7 +188,6 @@ impl<S: 'static> Widget<S> for ZoomImage {
         self.aspect = incoming.aspect;
         self.target = incoming.target;
         self.instant = incoming.instant;
-        self.pixelated = incoming.pixelated;
         self.pixels_beyond = incoming.pixels_beyond;
         self.checkered = incoming.checkered;
         self.frame = incoming.frame;
@@ -235,7 +225,7 @@ impl<S: 'static> Widget<S> for ZoomImage {
                 .pixels_beyond
                 .is_some_and(|pixels| board.width as f32 > pixels as f32 * 1.005);
         let rough = self.moving() || cx.is_in_passing();
-        let resample = match (rough, self.pixelated || past_pixels) {
+        let resample = match (rough, past_pixels) {
             (_, true) => Resample::Pixels,
             (true, false) => Resample::Quick,
             (false, false) => Resample::Smooth,

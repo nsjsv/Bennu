@@ -94,12 +94,6 @@ impl Span {
         self
     }
 
-    /// 中间一道删除线。
-    pub fn strike(mut self) -> Self {
-        self.style.strike = true;
-        self
-    }
-
     /// 字底下垫一块（行内代码、标出的匹配）。
     pub fn background(mut self, tone: Tone) -> Self {
         self.style.background = Some(tone);

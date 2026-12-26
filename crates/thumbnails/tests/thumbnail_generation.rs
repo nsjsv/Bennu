@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use thumbnails::{
-    file_uri, is_supported_thumbnail_media, load_cached_thumbnail, load_image_dimensions,
-    load_or_generate_thumbnail, path_is_in_thumbnail_cache, store_decoded_thumbnail,
-    thumbnail_cache_dir, ThumbnailError, ThumbnailRequest, ThumbnailSourceMetadata,
+    file_uri, is_supported_thumbnail_media, load_cached_thumbnail, load_or_generate_thumbnail,
+    path_is_in_thumbnail_cache, store_decoded_thumbnail, thumbnail_cache_dir, ThumbnailError,
+    ThumbnailRequest, ThumbnailSourceMetadata,
 };
 
 const AVIF_FIXTURE: &str = concat!(
@@ -324,13 +324,11 @@ async fn small_bitmaps_are_not_upscaled() {
 }
 
 #[tokio::test]
-async fn avif_dimensions_thumbnail_and_cache_use_bitmap_decoder() {
+async fn avif_thumbnail_and_cache_use_bitmap_decoder() {
     let source = Path::new(AVIF_FIXTURE);
     let dir = tempfile::tempdir().unwrap();
     let cache_dir = dir.path().join("cache");
     let request = thumbnail_request(source, 8);
-
-    assert_eq!(load_image_dimensions(source).await.unwrap(), (16, 8));
 
     let first = load_or_generate_thumbnail(&cache_dir, request.clone())
         .await
@@ -369,38 +367,18 @@ async fn svg_is_rendered_at_the_bucket_size_with_spec_metadata() {
 }
 
 #[tokio::test]
-async fn load_image_dimensions_reads_source_size() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("source.png");
-    image::RgbImage::new(37, 19).save(&source).unwrap();
-
-    assert_eq!(load_image_dimensions(&source).await.unwrap(), (37, 19));
-}
-
-#[tokio::test]
-async fn dimensions_and_thumbnail_honor_exif_rotation() {
+async fn thumbnail_honors_exif_rotation() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("rotated.jpg");
     let cache_dir = dir.path().join("cache");
     write_exif_rotated_jpeg(&source, 4, 2);
 
-    let dimensions = load_image_dimensions(&source).await.unwrap();
     let thumbnail = load_or_generate_thumbnail(&cache_dir, thumbnail_request(&source, 64))
         .await
         .unwrap();
 
-    assert_eq!(dimensions, (2, 4));
     assert_eq!((thumbnail.width, thumbnail.height), (2, 4));
     assert_eq!(image::image_dimensions(&thumbnail.output).unwrap(), (2, 4));
-}
-
-#[tokio::test]
-async fn load_image_dimensions_reads_svg_size() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("source.svg");
-    write_sized_svg_image(&source, 80, 40);
-
-    assert_eq!(load_image_dimensions(&source).await.unwrap(), (80, 40));
 }
 
 #[test]

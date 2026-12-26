@@ -79,14 +79,6 @@ pub fn link_badge(entry: &DirectoryEntry) -> Option<EntryBadge> {
     (entry.followed_kind() != entry.kind()).then_some(EntryBadge::Link)
 }
 
-/// 拖拽堆叠用的单色实心图标:中空线条图标叠放会互相穿透,实心形状靠遮挡产生层次。
-pub fn file_kind_solid_symbol(kind: FileKind) -> IconSymbol {
-    match kind {
-        FileKind::Directory => IconSymbol::FolderSolid,
-        FileKind::Symlink | FileKind::Other | FileKind::File => IconSymbol::FileSolid,
-    }
-}
-
 fn kind_icon_symbol(kind: FileKind, family: impl FnOnce() -> TypeFamily) -> IconSymbol {
     match kind {
         FileKind::Directory => IconSymbol::Folder,
@@ -352,10 +344,6 @@ mod tests {
         assert_eq!(
             monochrome(FileKind::Symlink, "main.rs"),
             EntryIcon::Monochrome(IconSymbol::Link)
-        );
-        assert_eq!(
-            file_kind_solid_symbol(FileKind::Other),
-            IconSymbol::FileSolid
         );
         assert_eq!(
             monochrome(FileKind::Directory, "src").opened(),

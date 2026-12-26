@@ -230,20 +230,6 @@ impl Rectangle {
             && other.y < self.y + self.height
     }
 
-    /// 两个矩形重叠的那块；不重叠时 `None`。
-    pub fn intersection(&self, other: &Self) -> Option<Self> {
-        let left = self.x.max(other.x);
-        let top = self.y.max(other.y);
-        let right = (self.x + self.width).min(other.x + other.width);
-        let bottom = (self.y + self.height).min(other.y + other.height);
-        (left < right && top < bottom).then_some(Self {
-            x: left,
-            y: top,
-            width: right - left,
-            height: bottom - top,
-        })
-    }
-
     /// 刚好盖住两个矩形的那个。
     pub fn union(&self, other: &Self) -> Self {
         let left = self.x.min(other.x);
@@ -381,17 +367,13 @@ mod tests {
     fn rectangles_overlap_only_where_both_cover() {
         let a = Rectangle::new(Point::new(0.0, 0.0), Size::new(10.0, 10.0));
         let b = Rectangle::new(Point::new(5.0, 5.0), Size::new(10.0, 10.0));
-        assert_eq!(
-            a.intersection(&b),
-            Some(Rectangle::new(Point::new(5.0, 5.0), Size::new(5.0, 5.0)))
-        );
+        assert!(a.intersects(&b));
         assert_eq!(
             a.union(&b),
             Rectangle::new(Point::ORIGIN, Size::new(15.0, 15.0))
         );
         let far = Rectangle::new(Point::new(20.0, 0.0), Size::new(1.0, 1.0));
         assert!(!a.intersects(&far));
-        assert_eq!(a.intersection(&far), None);
         assert!(a.contains(Point::new(0.0, 9.9)));
         assert!(!a.contains(Point::new(10.0, 5.0)));
     }

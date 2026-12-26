@@ -11,7 +11,6 @@ mod presets;
 mod scheme;
 
 pub mod address_bar;
-pub mod animation;
 pub mod entry_badges;
 pub mod file_icons;
 pub mod font_families;

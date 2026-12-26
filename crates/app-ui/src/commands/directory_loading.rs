@@ -15,8 +15,8 @@ use crate::model::{
 use crate::root_groups::RootGroupsRequest;
 use crate::startup_trace;
 
-/// 目录加载 UI 提示节流：对齐 60Hz 帧步进，提示密度与渲染节奏一致。
-const DIRECTORY_HINT_MIN_INTERVAL: Duration = bennu_theme::animation::FRAME_INTERVAL_60HZ;
+/// 提示不用比 60 Hz 的一帧更密：再密也看不见。
+const DIRECTORY_HINT_MIN_INTERVAL: Duration = Duration::from_millis(16);
 const DIRECTORY_LOAD_CHANNEL_SIZE: usize = 8;
 
 #[derive(Debug, Default)]

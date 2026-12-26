@@ -5,8 +5,7 @@ use crate::task::Task;
 use super::FileBrowser;
 use crate::model::{
     tab_session_from_live, BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab,
-    BrowserViewMode, Message, NavigationMode, PulledTab, SearchWorkspaceSessionId, SplitAxis,
-    SplitRegion,
+    BrowserViewMode, Message, NavigationMode, PulledTab, SplitAxis, SplitRegion,
 };
 
 mod closed_tabs;
@@ -150,12 +149,25 @@ impl FileBrowser {
         ])
     }
 
+    /// 读取按窗格认，跟着标签走不了：哪个窗格换了显示的标签（拆过去的、原来那边补上来的），就由它重读，和切标签一样。
     fn finish_tab_split_drag(
         &mut self,
         source_pane_id: BrowserPaneId,
         tab_id: usize,
         region: SplitRegion,
     ) -> Task<Message> {
+        let showing = |pane: &BrowserPane| (pane.id, pane.active_tab_id);
+        let before: Vec<_> = self.panes.iter().map(showing).collect();
+        self.cancel_address_editing();
+        self.split_off_tab(source_pane_id, tab_id, region);
+        self.reset_active_pane_context();
+        let now = self.panes.iter().map(showing);
+        let changed = now.filter(|pane| !before.contains(pane));
+        let changed = changed.map(|(pane_id, _)| pane_id).collect();
+        self.reload_switched_panes(changed)
+    }
+
+    fn split_off_tab(&mut self, source_pane_id: BrowserPaneId, tab_id: usize, region: SplitRegion) {
         match self.pane_layout {
             BrowserPaneLayout::Single { .. } => {
                 self.split_single_pane_with_tab(source_pane_id, tab_id, region)
@@ -183,10 +195,10 @@ impl FileBrowser {
         source_pane_id: BrowserPaneId,
         tab_id: usize,
         region: SplitRegion,
-    ) -> Task<Message> {
+    ) {
         let destination_id = self.new_pane_id();
-        let Some((tab, copied_search)) = self.detach_or_copy_tab(source_pane_id, tab_id) else {
-            return Task::none();
+        let Some(tab) = self.detach_or_copy_tab(source_pane_id, tab_id) else {
+            return;
         };
         self.panes.push(BrowserPane::new(destination_id, tab));
 
@@ -202,8 +214,6 @@ impl FileBrowser {
             active: destination_id,
             first_portion: 500,
         };
-        self.reset_active_pane_context();
-        self.restart_copied_search(copied_search)
     }
 
     fn move_tab_to_split_side(
@@ -215,7 +225,7 @@ impl FileBrowser {
         first: BrowserPaneId,
         second: BrowserPaneId,
         current_first_portion: u16,
-    ) -> Task<Message> {
+    ) {
         let landed_on = if region.places_dragged_first() {
             first
         } else {
@@ -224,15 +234,15 @@ impl FileBrowser {
         let source = self.pane_by_id(source_pane_id);
         let alone = source.is_some_and(|source| source.tabs.len() == 1);
         if alone && region.axis() == current_axis && landed_on != source_pane_id {
-            // 唯一的标签挪到另一边：原来那个窗格空了，两个并成一个，再切到它（由现在的窗格重读）。
+            // 唯一的标签挪到另一边：原来那个窗格空了，两个并成一个，再切到它。
             self.activate_pane(landed_on);
             self.merge_into_active_pane(source_pane_id);
-            return self.select_tab(tab_id);
+            self.pane_mut().activate_tab(tab_id);
+            return;
         }
         // 唯一的标签换个方向分：整个窗格挪到那一边，标签还在它里面。
         let destination_id = if alone { source_pane_id } else { landed_on };
 
-        let mut copied_search = None;
         if destination_id == source_pane_id {
             if let Some(source) = self.pane_by_id_mut(source_pane_id) {
                 if source.tabs.iter().any(|tab| tab.id == tab_id) {
@@ -240,10 +250,9 @@ impl FileBrowser {
                 }
             }
         } else {
-            let Some((tab, copied)) = self.detach_or_copy_tab(source_pane_id, tab_id) else {
-                return Task::none();
+            let Some(tab) = self.detach_or_copy_tab(source_pane_id, tab_id) else {
+                return;
             };
-            copied_search = copied;
             if let Some(destination) = self.pane_by_id_mut(destination_id) {
                 let tab_id = tab.id;
                 destination.tabs.push(tab);
@@ -272,18 +281,15 @@ impl FileBrowser {
                 500
             },
         };
-
-        self.reset_active_pane_context();
-        self.restart_copied_search(copied_search)
     }
 
-    /// 拆出标签；窗格只有这一个标签时复制一份。复制出的搜索标签换了会话号，返回它，
-    /// 由调用方重搜（副本不接原件的回信）。
+    /// 拆出标签；窗格只有这一个标签时复制一份。副本不接原件的回信：搜索换一个会话号，展开的文件夹自己读，停下时也
+    /// 停不到原件正读着的。
     fn detach_or_copy_tab(
         &mut self,
         source_pane_id: BrowserPaneId,
         tab_id: usize,
-    ) -> Option<(BrowserTab, Option<SearchWorkspaceSessionId>)> {
+    ) -> Option<BrowserTab> {
         let copied_tab = {
             let source = self.pane_by_id_mut(source_pane_id)?;
             let tab_index = source.tabs.iter().position(|tab| tab.id == tab_id)?;
@@ -296,15 +302,18 @@ impl FileBrowser {
                     let adjacent_id = source.tabs[adjacent_index].id;
                     source.activate_tab(adjacent_id);
                 }
-                return Some((tab, None));
+                return Some(tab);
             }
         };
 
         let mut cloned = copied_tab?;
         cloned.id = self.next_tab_id;
         self.next_tab_id += 1;
-        let copied_search = self.rebind_copied_search(&mut cloned);
-        Some((cloned, copied_search))
+        for expanded in cloned.expanded_directories.values_mut() {
+            expanded.load_cancel = None;
+        }
+        self.rebind_copied_search(&mut cloned);
+        Some(cloned)
     }
 }
 

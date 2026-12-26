@@ -24,6 +24,12 @@ impl FileBrowser {
         self.reload_panes_on_request(vec![self.active_pane_id()])
     }
 
+    /// 拖着标签分屏、换边：换了显示的标签的窗格重读。
+    pub(super) fn reload_switched_panes(&mut self, pane_ids: Vec<BrowserPaneId>) -> Task<Message> {
+        self.clear_transient_interaction_state();
+        self.reload_panes_on_request(pane_ids)
+    }
+
     /// 显不显示隐藏文件、怎么排序是所有窗格共用的列表规则：变了以后可见窗格都按新规则重读
     /// （后台标签切过去时本来就重读）。回收站快照按旧规则拉，正在拉的作废重拉。目录摘要
     /// 隐藏的也数、和顺序无关，留着。

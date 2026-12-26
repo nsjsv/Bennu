@@ -5,6 +5,7 @@ use bennu_ui_types::keyboard::{key, Key, Modifiers};
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
 use super::FileBrowser;
+use crate::app::task_driving_tests::plan_now;
 use crate::config::{self, ViewDensityLevel};
 use crate::model::{BrowserLocation, BrowserViewMode, DestructiveActionConfirmation};
 use crate::shortcuts::{FileContentKey, ShortcutAction};
@@ -181,7 +182,9 @@ fn new_folder_and_new_file_go_into_the_current_folder() {
 #[test]
 fn shift_delete_asks_before_deleting_permanently() {
     let mut browser = browser_in_workspace();
-    routed(&mut browser, ShortcutAction::DeletePermanently);
+    let action = FileContentKey::Action(ShortcutAction::DeletePermanently);
+    let deleting = browser.run_file_content_key(action);
+    plan_now(&mut browser, deleting);
 
     assert!(matches!(
         browser.destructive_action_confirmation,

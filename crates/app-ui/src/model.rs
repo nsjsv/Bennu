@@ -7,7 +7,7 @@ use desktop_linux::{
     DesktopActivationEvent, DesktopClipboardContent, FileClipboardOperation, StorageDeviceId,
     StorageDeviceSnapshot, TerminalChoice,
 };
-use file_core::{DirectoryDiscoveryBatch, DirectoryMetadataResolution, TrashScan};
+use file_core::{DirectoryDiscoveryBatch, DirectoryMetadataResolution};
 use file_search::{
     SearchPathConfigurationStatus, SearchPathPreferences, SearchServiceStatus,
     VersionedSearchPathPreferences,
@@ -22,7 +22,7 @@ use crate::app::archive_member_password::{
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::app::finished_operation::FinishedOperation;
-use crate::app::PlannedLanding;
+use crate::app::{PlannedLanding, PlannedOperation};
 use crate::config::{RenderingGpuPreference, UiLanguageSetting};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::shortcuts::CaptureSlot;
@@ -78,7 +78,9 @@ mod path_migration;
 mod split_layout;
 pub(crate) use split_layout::{SPLIT_DIVIDER_WIDTH, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL};
 mod trash;
-pub(crate) use trash::{TrashRefreshCompletionDecision, TrashRefreshRequest, TrashRefreshState};
+pub(crate) use trash::{
+    LoadedTrash, TrashRefreshCompletionDecision, TrashRefreshRequest, TrashRefreshState,
+};
 mod selection;
 pub(crate) use selection::ListSelection;
 mod list_view_preferences;
@@ -269,7 +271,7 @@ pub(crate) enum Message {
         ListingResortRequest,
         Option<crate::commands::ResortedListing>,
     ),
-    TrashLoaded(u64, Result<TrashScan, String>),
+    TrashLoaded(u64, Result<LoadedTrash, String>),
     TrashWarningsToggled,
     OpenFileFinished(PathBuf, Result<(), String>),
     OpenWith(crate::app::open_with::OpenWithMessage),
@@ -753,6 +755,8 @@ pub(crate) enum Message {
     FileDropCancelled,
     /// 要落下的一批文件，每个去哪、撞没撞名后台算好了。
     LandingPlanned(Box<PlannedLanding>),
+    /// 对选中的一批动手要的备好了。
+    OperationPlanned(Box<PlannedOperation>),
     /// 「合并」把冲突目录展开成子项传输后的回执;随后走统一的冲突复查。
     TransferConflictMergesExpanded {
         mode: TransferConflictMode,

@@ -6,6 +6,7 @@ use super::*;
 use crate::actions::type_filter::{TypeFilter, TypePattern};
 use crate::actions::{ActionDefinition, ActionLibrary, ActionNotice, ActionStep};
 use crate::app::actions::ActionMessage;
+use crate::app::task_driving_tests::plan_now;
 use crate::config;
 use crate::model::{BrowserLocation, SplitAxis};
 
@@ -141,7 +142,8 @@ fn dropped_files_go_where_the_button_would_send_the_selection() {
     );
     browser.destructive_action_confirmation = None;
 
-    drop(browser.run_dropped_files_command(DroppedFilesCommand::Trash, items.clone()));
+    let trashing = browser.run_dropped_files_command(DroppedFilesCommand::Trash, items.clone());
+    plan_now(&mut browser, trashing);
     assert_eq!(browser.operation_queue.tasks().len(), 1);
 
     drop(browser.run_dropped_files_command(DroppedFilesCommand::EditTags, items.clone()));

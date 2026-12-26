@@ -7,7 +7,6 @@ use desktop_linux::{
     FileClipboardSelection,
 };
 
-use super::landing::duplicate_transfer;
 use crate::app::FileBrowser;
 use crate::commands::create_clipboard_file_command;
 use crate::model::{
@@ -15,9 +14,7 @@ use crate::model::{
     FileDropPrompt, LandingFolder, Message, PathBatch, PendingOperation, TransferSources,
 };
 use desktop_linux::FileAccess;
-use file_operations::{
-    new_directory_name, AdministratorChange, QueuedFileOperation, TransferAccess,
-};
+use file_operations::{AdministratorChange, QueuedFileOperation};
 
 /// 复制路径、校验值这类纯文字。
 pub(in crate::app) fn write_clipboard_text(text: String) -> Task<Message> {
@@ -61,56 +58,6 @@ impl FileBrowser {
         }
     }
 
-    /// 「复制副本」:每个选中项在所在父目录原位复制,
-    /// 目标名按共享命名规则起名;完成后由 accept_file_operation_finished 选中副本。
-    pub(in crate::app) fn duplicate_selected(&mut self) -> Task<Message> {
-        if self.tab().location == BrowserLocation::Trash {
-            return Task::none();
-        }
-        let sources = self.active_file_selection();
-        if sources.is_empty() {
-            return Task::none();
-        }
-        let transfers = sources
-            .iter()
-            .map(|source| {
-                let parent = self.entry_parent_directory(source);
-                duplicate_transfer(source, &parent, self.entry_name_kind(source))
-            })
-            .collect::<Vec<_>>();
-        // 以管理员身份看着的文件夹里：原地复制一份，同样按名字续编号。
-        if self.tab_access() == FileAccess::Administrator {
-            return self.enqueue_file_operation(QueuedFileOperation::AdministratorTransfer {
-                kind: file_operations::AdministratorTransferKind::Copy,
-                transfers,
-                access: TransferAccess {
-                    sources: FileAccess::Administrator,
-                    targets: FileAccess::Administrator,
-                },
-            });
-        }
-        self.enqueue_file_operation(QueuedFileOperation::Duplicate { transfers })
-    }
-
-    /// 「用选中项新建文件夹」:在活动栏目录下创建「新建文件夹( 2/3…)」,
-    /// 把 parent 等于该目录的选中项整批移入;跨栏选中项留在原地。
-    pub(in crate::app) fn new_folder_from_selection(&mut self) -> Task<Message> {
-        let Some(directory) = self.keyboard_target_directory() else {
-            return Task::none();
-        };
-        let sources = gather_sources_in_directory(&self.selected_paths_for_operation(), &directory);
-        if sources.is_empty() {
-            return Task::none();
-        }
-        self.preview_engine.clear_preview();
-        self.renaming = None;
-        // 首选名被占用时执行端原子创建并续编号（新建文件夹 2、3…），这里不查磁盘。
-        self.enqueue_file_operation(QueuedFileOperation::GatherSelectionIntoNewFolder {
-            directory: directory.join(new_directory_name()),
-            sources,
-        })
-    }
-
     /// 键盘命令（用选中项新建、新建文件夹 / 文件、在此处打开终端）作用的目录:与
     /// keyboard_paste_directory 同源的「活动栏」语义,多栏取聚焦已渲染栏,列表/图标视图
     /// 就是当前目录。
@@ -124,89 +71,8 @@ impl FileBrowser {
             .or_else(|| Some(current_directory.to_path_buf()))
     }
 
-    pub(in crate::app) fn trash_selected(&mut self) -> Task<Message> {
-        if self.tab().location == BrowserLocation::Trash {
-            return self.delete_selected_trash_entries();
-        }
-        if self.tab_access() == FileAccess::Administrator {
-            return self.delete_selected_permanently();
-        }
-        self.trash_explicit_paths(self.outermost_selected_paths())
-    }
-
-    /// Shift+删除:跳过回收站直接永久删除,仍走破坏性操作确认框。以管理员身份看着的文件夹里
-    /// 没有回收站，删除都走这里。
-    pub(in crate::app) fn delete_selected_permanently(&mut self) -> Task<Message> {
-        let paths = self.outermost_selected_paths();
-        if paths.is_empty() {
-            return Task::none();
-        }
-        let confirmation = match self.tab_access() {
-            FileAccess::Own => DestructiveActionConfirmation::DeletePermanently { paths },
-            FileAccess::Administrator => {
-                DestructiveActionConfirmation::DeleteAsAdministrator { paths }
-            }
-        };
-        self.request_destructive_action_confirmation(confirmation);
-        Task::none()
-    }
-
-    pub(in crate::app) fn trash_explicit_paths(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
-        if paths.is_empty() {
-            return Task::none();
-        }
-        let (remote_paths, local_paths): (Vec<_>, Vec<_>) = paths
-            .into_iter()
-            .partition(|path| self.path_is_remote_mount(path));
-        match (remote_paths.is_empty(), local_paths.is_empty()) {
-            (true, false) => {
-                self.enqueue_file_operation(QueuedFileOperation::Trash { paths: local_paths })
-            }
-            (false, true) => {
-                self.request_destructive_action_confirmation(
-                    DestructiveActionConfirmation::DeletePermanently {
-                        paths: remote_paths,
-                    },
-                );
-                Task::none()
-            }
-            (false, false) => {
-                self.show_global_error(tr!(
-                    "Delete local and remote items separately so local files can use Trash"
-                ));
-                Task::none()
-            }
-            (true, true) => Task::none(),
-        }
-    }
-
-    pub(in crate::app) fn restore_selected(&mut self) -> Task<Message> {
-        if self.tab().location != BrowserLocation::Trash {
-            return Task::none();
-        }
-
-        let entries = self.selected_trash_entries_for_operation();
-        if entries.is_empty() {
-            Task::none()
-        } else {
-            self.enqueue_file_operation(QueuedFileOperation::Restore { entries })
-        }
-    }
-
-    fn delete_selected_trash_entries(&mut self) -> Task<Message> {
-        let entries = self.selected_trash_entries_for_operation();
-        if entries.is_empty() {
-            Task::none()
-        } else {
-            self.request_destructive_action_confirmation(
-                DestructiveActionConfirmation::DeleteTrashEntries { entries },
-            );
-            Task::none()
-        }
-    }
-
     pub(in crate::app) fn empty_trash_requested(&mut self) -> Task<Message> {
-        if self.tab().location != BrowserLocation::Trash || self.tab().trash_entries.is_empty() {
+        if self.tab().location != BrowserLocation::Trash || self.tab().entries.is_empty() {
             return Task::none();
         }
         self.request_destructive_action_confirmation(DestructiveActionConfirmation::EmptyTrash);
@@ -520,16 +386,4 @@ impl FileBrowser {
             .or_else(|| self.tab().deepest_open_column_directory.clone())
             .unwrap_or_else(|| current_directory.to_path_buf())
     }
-}
-
-/// 只收纳「parent 等于目标目录」的选中项;parent 不一致的跨栏选中项留在原地。
-pub(in crate::app) fn gather_sources_in_directory(
-    selected: &[PathBuf],
-    directory: &Path,
-) -> Vec<PathBuf> {
-    selected
-        .iter()
-        .filter(|path| path.parent() == Some(directory))
-        .cloned()
-        .collect()
 }

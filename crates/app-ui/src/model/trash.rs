@@ -1,5 +1,42 @@
-use file_core::TrashScan;
+use std::sync::Arc;
+
+use file_core::{ScanWarning, TrashEntry, TrashScan};
 use tokio_util::sync::CancellationToken;
+
+use super::{release_in_background, DirectoryEntrySnapshot, EntryEdit};
+
+/// 读完的回收站，几个看着它的标签和这里一起用同一份。
+#[derive(Debug, Clone)]
+pub(crate) struct TrashSnapshot {
+    pub(crate) entries: Arc<[TrashEntry]>,
+    /// `entries` 列出来的样子，先后一样。
+    pub(crate) listing: DirectoryEntrySnapshot,
+    pub(crate) skipped: Vec<ScanWarning>,
+}
+
+/// 后台读完、备好的一次：几万个的界面线程只换上。
+#[derive(Debug, Clone)]
+pub(crate) struct LoadedTrash {
+    pub(crate) snapshot: TrashSnapshot,
+    /// 换掉显示着的那份时，它怎么对应到这份（选中跟着平移）。
+    pub(crate) replacement: Option<EntryEdit>,
+}
+
+impl LoadedTrash {
+    pub(crate) fn build(scan: TrashScan, shown: Option<&DirectoryEntrySnapshot>) -> Self {
+        let entries = scan.entries.iter().map(|trashed| trashed.entry.clone());
+        let listing: DirectoryEntrySnapshot = entries.collect();
+        listing.build_path_index();
+        Self {
+            replacement: shown.map(|shown| listing.replacing(shown)),
+            snapshot: TrashSnapshot {
+                entries: scan.entries.into(),
+                listing,
+                skipped: scan.skipped,
+            },
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct TrashRefreshRequest {
@@ -23,7 +60,7 @@ pub(crate) struct TrashRefreshState {
     active_generation: Option<u64>,
     cancellation: Option<CancellationToken>,
     active_completion_decision: TrashRefreshCompletionDecision,
-    snapshot: Option<TrashScan>,
+    snapshot: Option<TrashSnapshot>,
     last_error: Option<String>,
     warning_details_expanded: bool,
 }
@@ -69,7 +106,7 @@ impl TrashRefreshState {
 
     pub(crate) fn discard_snapshot(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        self.snapshot = None;
+        release_in_background(self.snapshot.take());
         self.last_error = None;
         self.warning_details_expanded = false;
         let Some(cancellation) = self.cancellation.as_ref() else {
@@ -94,11 +131,11 @@ impl TrashRefreshState {
         )
     }
 
-    pub(crate) fn replace_snapshot(&mut self, snapshot: TrashScan) {
-        self.snapshot = Some(snapshot);
+    pub(crate) fn replace_snapshot(&mut self, snapshot: TrashSnapshot) {
+        release_in_background(self.snapshot.replace(snapshot));
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&TrashScan> {
+    pub(crate) fn snapshot(&self) -> Option<&TrashSnapshot> {
         self.snapshot.as_ref()
     }
 
@@ -179,10 +216,11 @@ mod tests {
     #[test]
     fn discarding_without_consumers_rejects_the_active_worker_result() {
         let mut state = TrashRefreshState::default();
-        state.replace_snapshot(TrashScan {
+        let scan = TrashScan {
             entries: Vec::new(),
             skipped: Vec::new(),
-        });
+        };
+        state.replace_snapshot(LoadedTrash::build(scan, None).snapshot);
         let active = state.begin_if_idle().unwrap();
 
         state.discard_snapshot();

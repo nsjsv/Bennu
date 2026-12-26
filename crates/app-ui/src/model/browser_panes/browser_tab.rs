@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use file_core::{ResolvedEntryChange, ScanOptions, SortDirection, SortField, TrashEntry};
+use file_core::{ResolvedEntryChange, ScanOptions, SortDirection, SortField};
 use file_operations::{
     completed_migrations_leaving_directory_tree, completed_migrations_move_within_directory_tree,
     completed_migrations_touch_directory_tree, path_after_completed_migrations,
@@ -38,7 +38,6 @@ pub(crate) struct BrowserTab {
     pub(crate) prepared_search: Option<Box<SearchWorkspaceState>>,
     pub(crate) entries: DirectoryEntrySnapshot,
     pub(crate) listing_source: Option<crate::model::ListingSource>,
-    pub(crate) trash_entries: Vec<TrashEntry>,
     pub(crate) read_failure: Option<LocationReadFailure>,
     pub(crate) selected: Option<PathBuf>,
     pub(crate) selected_paths: SelectedPaths,
@@ -208,7 +207,6 @@ impl BrowserTab {
             prepared_search: None,
             entries: empty_directory_entry_snapshot(),
             listing_source: None,
-            trash_entries: Vec::new(),
             read_failure: None,
             selected: None,
             selected_paths: SelectedPaths::default(),

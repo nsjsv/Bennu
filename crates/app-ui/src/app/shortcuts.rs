@@ -467,6 +467,7 @@ mod tests {
 
     use file_core::{DirectoryEntry, EntryMetadata, FileKind, TrashEntry, TrashRestoreEntry};
 
+    use super::super::task_driving_tests::plan_now;
     use super::*;
     use crate::config;
     use crate::model::BrowserLocation;
@@ -501,8 +502,13 @@ mod tests {
         browser.tab_mut().location = BrowserLocation::Trash;
         browser.tab_mut().directory_collection_phase =
             crate::model::DirectoryCollectionPhase::Ready;
-        browser.tab_mut().entries = vec![trash_entry.entry.clone()].into();
-        browser.tab_mut().trash_entries = vec![trash_entry];
+        let scan = file_core::TrashScan {
+            entries: vec![trash_entry],
+            skipped: Vec::new(),
+        };
+        let loaded = crate::model::LoadedTrash::build(scan, None).snapshot;
+        browser.tab_mut().entries = loaded.listing.clone();
+        browser.trash_refresh.replace_snapshot(loaded);
         browser.tab_mut().selected = Some(trash_path.clone());
         browser
             .tab_mut()
@@ -516,13 +522,21 @@ mod tests {
         let (mut browser, expected_restore_entry) = browser_with_selected_trash_entry();
 
         let command = browser.invoke_shortcut(ShortcutAction::OpenSelected);
-        drop(command);
+        plan_now(&mut browser, command);
 
         assert_eq!(browser.operation_queue.tasks().len(), 1);
         assert!(matches!(
             &*browser.operation_queue.tasks()[0].operation,
             QueuedFileOperation::Restore { entries } if entries == &vec![expected_restore_entry]
         ));
+    }
+
+    fn press_delete(browser: &mut FileBrowser) -> Task<Message> {
+        browser.handle_keyboard_key_pressed(
+            keyboard::Key::Named(key::Named::Delete),
+            keyboard::Key::Named(key::Named::Delete),
+            keyboard::Modifiers::default(),
+        )
     }
 
     #[test]
@@ -537,11 +551,8 @@ mod tests {
             .selected_paths
             .replace(HashSet::from([selected_path.clone()]));
 
-        drop(browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Modifiers::default(),
-        ));
+        let trashing = press_delete(&mut browser);
+        plan_now(&mut browser, trashing);
 
         assert_eq!(browser.operation_queue.tasks().len(), 1);
         assert!(matches!(
@@ -601,13 +612,7 @@ mod tests {
             },
         );
 
-        drop(browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Modifiers::default(),
-        ));
-
-        assert!(browser.operation_queue.tasks().is_empty());
+        assert_eq!(press_delete(&mut browser).units(), 0);
         assert!(browser.destructive_action_confirmation.is_some());
     }
 
@@ -628,13 +633,7 @@ mod tests {
             paths: vec![PathBuf::from("/incoming/report.txt")],
         });
 
-        drop(browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Modifiers::default(),
-        ));
-
-        assert!(browser.operation_queue.tasks().is_empty());
+        assert_eq!(press_delete(&mut browser).units(), 0);
         assert!(browser.file_drop_prompt.is_some());
     }
 
@@ -652,13 +651,7 @@ mod tests {
         browser.network_connection_editor =
             Some(crate::network_connections::NetworkConnectionEditorState::add());
 
-        drop(browser.handle_keyboard_key_pressed(
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Key::Named(key::Named::Delete),
-            keyboard::Modifiers::default(),
-        ));
-
-        assert!(browser.operation_queue.tasks().is_empty());
+        assert_eq!(press_delete(&mut browser).units(), 0);
         assert!(browser.network_connection_editor.is_some());
     }
 
@@ -679,8 +672,8 @@ mod tests {
             paths: vec![PathBuf::from("/incoming/report.txt")],
         });
 
-        drop(browser.run_file_content_key(FileContentKey::Action(ShortcutAction::Delete)));
+        let deleting = browser.run_file_content_key(FileContentKey::Action(ShortcutAction::Delete));
 
-        assert!(browser.operation_queue.tasks().is_empty());
+        assert_eq!(deleting.units(), 0);
     }
 }

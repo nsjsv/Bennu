@@ -70,6 +70,7 @@ mod tests {
     use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
     use super::*;
+    use crate::app::task_driving_tests::plan_now;
     use crate::config;
     use crate::model::BrowserLocation;
     use crate::shortcuts::FileContentKey;
@@ -95,12 +96,16 @@ mod tests {
 
     fn keys(browser: &mut FileBrowser, typed: &str) {
         for character in typed.chars() {
-            let letter = TypedLetter {
-                character: character.to_ascii_lowercase(),
-                shift: character.is_ascii_uppercase(),
-            };
-            drop(browser.run_file_content_key(FileContentKey::Letter(letter)));
+            drop(type_letter(browser, character));
         }
+    }
+
+    fn type_letter(browser: &mut FileBrowser, character: char) -> Task<Message> {
+        let letter = TypedLetter {
+            character: character.to_ascii_lowercase(),
+            shift: character.is_ascii_uppercase(),
+        };
+        browser.run_file_content_key(FileContentKey::Letter(letter))
     }
 
     fn selected(browser: &FileBrowser) -> Option<String> {
@@ -155,7 +160,8 @@ mod tests {
             desktop_linux::FileClipboardOperation::Copy
         );
         assert_eq!(copied.paths, [PathBuf::from("/workspace/alpha")]);
-        keys(&mut browser, "d");
+        let trashing = type_letter(&mut browser, 'd');
+        plan_now(&mut browser, trashing);
         assert_eq!(browser.operation_queue.tasks().len(), 1);
 
         keys(&mut browser, "t");

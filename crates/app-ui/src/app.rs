@@ -92,7 +92,7 @@ mod search_location;
 mod search_paths;
 mod selection;
 mod subscriptions;
-pub(crate) use selection::{ComputedTraits, PlannedLanding};
+pub(crate) use selection::{ComputedTraits, PlannedLanding, PlannedOperation};
 mod session_persistence;
 mod session_restore;
 pub(crate) mod shelf;

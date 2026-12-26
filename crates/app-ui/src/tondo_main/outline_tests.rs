@@ -164,8 +164,9 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             let state = AdvancedNewFolderState::new(
                 Path::new("/files").into(),
                 Default::default(),
-                vec!["/files/a.txt".into()],
+                browser.operation_targets(),
             );
+            assert!(state.gather);
             browser.advanced_new_folder = Some(state);
         }),
         ("按编号新建", |shell| {
@@ -173,7 +174,7 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
             let mut state = AdvancedNewFolderState::new(
                 Path::new("/files").into(),
                 Default::default(),
-                Vec::new(),
+                Default::default(),
             );
             state.mode = AdvancedNewFolderMode::Numbered;
             browser.advanced_new_folder = Some(state);

@@ -4,6 +4,7 @@ use desktop_linux::{AdminEntry, AdminEntryKind, FileAccessError};
 use file_core::ScanOptions;
 
 use super::*;
+use crate::app::task_driving_tests::plan_now;
 use crate::config;
 use crate::model::{
     BrowserViewMode, DirectoryOrderPhase, ExpandedDirectory, ExpandedDirectoryStatus,
@@ -396,7 +397,8 @@ fn renaming_and_deleting_in_an_administrator_folder_go_through_gvfs() {
     // 删除：没有回收站，先问，确认了才删。
     browser.select_path(secret.clone());
     let queued_before = browser.operation_queue.tasks().len();
-    drop(browser.trash_selected());
+    let deleting = browser.trash_selected();
+    plan_now(&mut browser, deleting);
     assert!(matches!(
         &browser.destructive_action_confirmation,
         Some(crate::model::DestructiveActionConfirmation::DeleteAsAdministrator { paths })
@@ -435,7 +437,8 @@ fn duplicating_in_an_administrator_folder_copies_beside_the_original_as_administ
     listed(&mut browser, Ok(entries_of("/srv/locked")));
     browser.select_path(PathBuf::from("/srv/locked/secret.txt"));
 
-    drop(browser.duplicate_selected());
+    let duplicating = browser.duplicate_selected();
+    plan_now(&mut browser, duplicating);
 
     assert!(matches!(
         last_queued(&browser),

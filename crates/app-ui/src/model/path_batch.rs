@@ -29,6 +29,23 @@ impl PathBatch {
         path.ancestors().any(|around| self.contains(around))
     }
 
+    /// `paths` 里第一个没有被 [`Self::covers`] 的。挨着的多半在同一个文件夹，换了文件夹才从头往上问一遍：几万个都在
+    /// 里面时，一个只查一次名字。
+    pub(crate) fn first_outside<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p Path>,
+    ) -> Option<&'p Path> {
+        let mut folder: Option<(&Path, bool, Option<&HashSet<OsString>>)> = None;
+        paths.into_iter().find(|path| {
+            let (parent, name) = folder_and_name(path);
+            let (_, covered, names) = match folder {
+                Some(known) if known.0.as_os_str() == parent.as_os_str() => known,
+                _ => *folder.insert((parent, self.covers(parent), self.folders.get(parent))),
+            };
+            !covered && !names.is_some_and(|names| names.contains(name))
+        })
+    }
+
     /// 每个文件夹里有哪些名字。
     pub(crate) fn folders(&self) -> impl Iterator<Item = (&Path, &HashSet<OsString>)> {
         self.folders
@@ -71,5 +88,27 @@ mod tests {
         assert!(batch.covers(Path::new("/a/x")) && batch.covers(Path::new("/a/x/deep/in")));
         assert!(!batch.covers(Path::new("/a")) && !batch.covers(Path::new("/a/xy")));
         assert_eq!(batch.folders().count(), 2);
+    }
+
+    #[test]
+    fn the_first_path_outside_is_the_first_one_not_covered() {
+        let batch = PathBatch::from_iter(["/a/x", "/a/y", "/b"]);
+        let paths = [
+            "/a/x",
+            "/a/y",
+            "/a/x/in",
+            "/b/in",
+            "/b/deep/in",
+            "/b",
+            "/a/z",
+            "/c",
+        ]
+        .map(Path::new);
+        for start in 0..paths.len() {
+            let expected = paths[start..].iter().find(|path| !batch.covers(path));
+            let found = batch.first_outside(paths[start..].iter().copied());
+            assert_eq!(found, expected.copied());
+        }
+        assert_eq!(batch.first_outside(paths[..6].iter().copied()), None);
     }
 }

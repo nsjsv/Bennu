@@ -280,7 +280,6 @@ impl BrowserPane {
         let tab = self.tab_mut();
         tab.forget_history_into(unavailable_directory, &parent_directory);
         tab.location = BrowserLocation::Directory(parent_directory);
-        tab.trash_entries.clear();
         tab.invalidate_cached_directory_tree();
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
         tab.listing_source = None;

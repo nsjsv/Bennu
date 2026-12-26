@@ -6,7 +6,8 @@ use super::FileBrowser;
 use crate::config;
 use crate::model::{
     pane_session_from_live, BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout,
-    BrowserTab, BrowserViewMode, DirectoryCollectionPhase, Message, NavigationMode, SplitAxis,
+    BrowserTab, BrowserViewMode, DirectoryCollectionPhase, LoadedTrash, Message, NavigationMode,
+    SplitAxis,
 };
 
 fn pane_from_tab(pane_id: BrowserPaneId, tab: BrowserTab) -> BrowserPane {
@@ -16,10 +17,13 @@ fn pane_from_tab(pane_id: BrowserPaneId, tab: BrowserTab) -> BrowserPane {
 #[test]
 fn file_operation_without_a_trash_tab_discards_the_cached_snapshot() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
-    browser.trash_refresh.replace_snapshot(TrashScan {
-        entries: Vec::new(),
-        skipped: Vec::new(),
-    });
+    browser.trash_refresh.replace_snapshot(
+        loaded(TrashScan {
+            entries: Vec::new(),
+            skipped: Vec::new(),
+        })
+        .snapshot,
+    );
 
     drop(browser.refresh_trash_snapshot_after_change());
 
@@ -59,14 +63,18 @@ fn a_change_while_the_trash_is_being_read_is_read_again_after() {
         let trashed = PathBuf::from("/trash/files/report.txt");
         drop(browser.accept_trash_refresh_completion(
             running.generation,
-            Ok(TrashScan {
+            Ok(loaded(TrashScan {
                 entries: vec![trash_entry(&trashed)],
                 skipped: Vec::new(),
-            }),
+            })),
         ));
         assert_eq!(browser.tab().entries.len(), 1, "{name}");
         assert!(browser.trash_refresh.begin_if_idle().is_none(), "{name}");
     }
+}
+
+fn loaded(scan: TrashScan) -> LoadedTrash {
+    LoadedTrash::build(scan, None)
 }
 
 fn trash_entry(path: &Path) -> TrashEntry {
@@ -100,10 +108,13 @@ fn opening_trash_projects_the_cached_snapshot_without_a_loading_placeholder() {
             false,
         ),
     );
-    browser.trash_refresh.replace_snapshot(TrashScan {
-        entries: vec![entry],
-        skipped: Vec::new(),
-    });
+    browser.trash_refresh.replace_snapshot(
+        loaded(TrashScan {
+            entries: vec![entry],
+            skipped: Vec::new(),
+        })
+        .snapshot,
+    );
 
     drop(browser.open_trash_view(NavigationMode::RecordHistory));
 
@@ -123,13 +134,13 @@ fn failed_refresh_keeps_the_last_valid_snapshot_and_its_local_warnings() {
         .expect("initial refresh");
     drop(browser.accept_trash_refresh_completion(
         first.generation,
-        Ok(TrashScan {
+        Ok(loaded(TrashScan {
             entries: Vec::new(),
             skipped: vec![ScanWarning {
                 path: PathBuf::from("/volume/.Trash-1000"),
                 message: "permission denied".to_owned(),
             }],
-        }),
+        })),
     ));
     let second = browser.trash_refresh.begin_if_idle().expect("next refresh");
 
@@ -158,17 +169,9 @@ fn completed_refresh_removes_unmounted_entries_and_selection_from_all_trash_pane
         EntryMetadata::default(),
         false,
     );
-    let trash_entry = TrashEntry::from_historical_entry(
-        trashed_path.clone(),
-        PathBuf::from("/volume/.Trash-1000/info/item.txt.trashinfo"),
-        PathBuf::from("/volume/item.txt"),
-        None,
-        directory_entry.clone(),
-    );
     let trash_tab = |id| {
         let mut tab = BrowserTab::trash(id);
         tab.entries = vec![directory_entry.clone()].into();
-        tab.trash_entries = vec![trash_entry.clone()];
         tab.selected = Some(trashed_path.clone());
         tab.selected_paths.insert(trashed_path.clone());
         tab.selection_anchor = Some(trashed_path.clone());
@@ -189,21 +192,45 @@ fn completed_refresh_removes_unmounted_entries_and_selection_from_all_trash_pane
 
     drop(browser.accept_trash_refresh_completion(
         request.generation,
-        Ok(TrashScan {
+        Ok(loaded(TrashScan {
             entries: Vec::new(),
             skipped: Vec::new(),
-        }),
+        })),
     ));
 
     for pane in &browser.panes {
         let tab = pane.tab();
         assert!(tab.entries.is_empty());
-        assert!(tab.trash_entries.is_empty());
         assert!(tab.selected.is_none());
         assert!(tab.selected_paths.is_empty());
         assert!(tab.selection_anchor.is_none());
         assert!(!tab.directory_collection_phase.is_discovering());
     }
+}
+
+/// 全选着的时候别处又删了东西：回收站重读，原来选着的还选着，没了的去掉，新来的不选。
+#[test]
+fn what_is_chosen_in_the_trash_stays_chosen_when_it_is_read_again() {
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let path = |name: &str| PathBuf::from("/trash/files").join(name);
+    let scan = |names: &[&str]| TrashScan {
+        entries: names.iter().map(|name| trash_entry(&path(name))).collect(),
+        skipped: Vec::new(),
+    };
+    let first = loaded(scan(&["a", "b", "c"]));
+    let shown = first.snapshot.listing.clone();
+    browser.trash_refresh.replace_snapshot(first.snapshot);
+    drop(browser.open_trash_view(NavigationMode::RecordHistory));
+    let tab = browser.tab_mut();
+    tab.selected_paths.select_indices(&shown, 0..shown.len());
+    let again = browser.trash_refresh.begin_if_idle();
+    let generation = again.map_or(1, |request| request.generation);
+
+    let read = LoadedTrash::build(scan(&["a", "c", "d"]), Some(&shown));
+    drop(browser.accept_trash_refresh_completion(generation, Ok(read)));
+
+    assert_eq!(browser.tab().entries.len(), 3);
+    assert_eq!(browser.operation_targets().paths(), [path("a"), path("c")]);
 }
 
 #[test]
@@ -253,14 +280,14 @@ fn completed_refresh_survives_initiating_tab_close_and_updates_other_trash_pane(
     );
     drop(browser.accept_trash_refresh_completion(
         request.generation,
-        Ok(TrashScan {
+        Ok(loaded(TrashScan {
             entries: vec![entry],
             skipped: Vec::new(),
-        }),
+        })),
     ));
 
     let secondary = browser.pane_by_id(secondary_id).expect("secondary pane");
-    assert_eq!(secondary.tab().trash_entries.len(), 1);
+    assert_eq!(secondary.tab().entries.len(), 1);
     assert_eq!(secondary.tab().selected.as_ref(), Some(&trashed_path));
     assert!(secondary.tab().selected_paths.contains(&trashed_path));
     assert_eq!(

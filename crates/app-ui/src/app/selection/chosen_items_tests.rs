@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
+use crate::app::task_driving_tests::plan_now;
 use crate::app::FileBrowser;
 use crate::config;
 use crate::model::{
@@ -150,7 +151,8 @@ fn a_folder_chosen_with_what_is_inside_goes_once() {
     );
     let once = ["/work/a", "/work/c.txt"].map(PathBuf::from);
 
-    let _ = browser.trash_selected();
+    let trashing = browser.trash_selected();
+    plan_now(&mut browser, trashing);
     assert!(matches!(
         &*browser.operation_queue.tasks()[0].operation,
         file_operations::QueuedFileOperation::Trash { paths } if *paths == once

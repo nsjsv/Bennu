@@ -142,7 +142,6 @@ impl FileBrowser {
         }
         tab.location = location;
         tab.prepared_search = None;
-        tab.trash_entries.clear();
         tab.listing_source = None;
         tab.close_expanded_directories();
         tab.clear_selection();

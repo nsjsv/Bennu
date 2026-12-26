@@ -1,10 +1,9 @@
 use crate::task::Task;
-use file_core::{TrashEntry, TrashScan};
 
 use super::FileBrowser;
 use crate::commands::load_trash_command;
 use crate::model::{
-    BrowserLocation, BrowserTab, DirectoryCollectionPhase, Message, SortedPlace,
+    BrowserLocation, BrowserTab, DirectoryCollectionPhase, LoadedTrash, Message, SortedPlace,
     TrashRefreshCompletionDecision, TrashRefreshRequest,
 };
 
@@ -12,7 +11,7 @@ impl FileBrowser {
     pub(super) fn accept_trash_refresh_completion(
         &mut self,
         generation: u64,
-        outcome: Result<TrashScan, String>,
+        outcome: Result<LoadedTrash, String>,
     ) -> Task<Message> {
         match self.trash_refresh.classify_completion(generation) {
             TrashRefreshCompletionDecision::Discard => Task::none(),
@@ -27,19 +26,21 @@ impl FileBrowser {
         }
     }
 
-    fn apply_trash_refresh_outcome(&mut self, outcome: Result<TrashScan, String>) -> Task<Message> {
-        let scan = match outcome {
-            Ok(scan) => scan,
+    fn apply_trash_refresh_outcome(
+        &mut self,
+        outcome: Result<LoadedTrash, String>,
+    ) -> Task<Message> {
+        let loaded = match outcome {
+            Ok(loaded) => loaded,
             Err(error) => {
                 self.finish_trash_views_loading();
                 self.trash_refresh.record_error(error);
                 return Task::none();
             }
         };
-        let entries = scan.entries.clone();
-        self.trash_refresh.replace_snapshot(scan);
         self.trash_refresh.clear_error();
-        self.apply_trash_snapshot_to_all_views(&entries);
+        self.show_loaded_trash(&loaded);
+        self.trash_refresh.replace_snapshot(loaded.snapshot);
 
         let trash_pane_ids = self
             .pane_layout
@@ -62,14 +63,14 @@ impl FileBrowser {
         )
     }
 
-    fn apply_trash_snapshot_to_all_views(&mut self, entries: &[TrashEntry]) {
+    fn show_loaded_trash(&mut self, loaded: &LoadedTrash) {
         for pane in &mut self.panes {
             for tab in pane
                 .tabs
                 .iter_mut()
                 .filter(|tab| tab.location == BrowserLocation::Trash)
             {
-                apply_trash_snapshot_to_tab(tab, entries);
+                show_loaded_trash_in(tab, loaded);
             }
             if pane.tab().location == BrowserLocation::Trash {
                 pane.directory_loading_placeholder = None;
@@ -106,10 +107,12 @@ impl FileBrowser {
     fn load_trash(&self, request: Option<TrashRefreshRequest>) -> Task<Message> {
         request.map_or_else(Task::none, |request| {
             load_trash_command(
-                request.generation,
+                request,
                 self.folder_sorts
                     .scan_options(Some(&SortedPlace::Trash), &self.options),
-                request.cancellation,
+                self.trash_refresh
+                    .snapshot()
+                    .map(|snapshot| snapshot.listing.clone()),
             )
         })
     }
@@ -126,13 +129,11 @@ impl FileBrowser {
     }
 }
 
-fn apply_trash_snapshot_to_tab(tab: &mut BrowserTab, entries: &[TrashEntry]) {
-    tab.trash_entries = entries.to_vec();
-    tab.entries = entries
-        .iter()
-        .map(|trash_entry| trash_entry.entry.clone())
-        .collect::<Vec<_>>()
-        .into();
+fn show_loaded_trash_in(tab: &mut BrowserTab, loaded: &LoadedTrash) {
+    tab.entries = loaded.snapshot.listing.clone();
+    if let Some(edit) = &loaded.replacement {
+        tab.selected_paths.follow_edit(&tab.entries, edit);
+    }
     tab.retain_direct_entry_selection();
     tab.close_expanded_directories();
     tab.directory_collection_phase = DirectoryCollectionPhase::Ready;

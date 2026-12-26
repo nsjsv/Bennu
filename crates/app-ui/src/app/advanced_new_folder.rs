@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::task::Task;
 
-use super::FileBrowser;
+use super::selection::plan_in_background;
+use super::{FileBrowser, PlannedOperation};
 use crate::model::{
     AdvancedNewFolderMessage, AdvancedNewFolderState, Message, NestedParentListing,
 };
@@ -100,24 +101,12 @@ impl FileBrowser {
         if self.tab().current_directory().is_none() {
             return Task::none();
         }
-        let taken_names = self
-            .directory_listing(&directory)
-            .into_iter()
-            .flat_map(|entries| entries.iter())
-            .filter_map(|entry| {
-                entry
-                    .path()
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .collect::<HashSet<_>>();
-        let gather_sources = super::selection::gather_sources_in_directory(
-            &self.selected_paths_for_operation(),
-            &directory,
-        );
+        // 没列着的（刚建好、还没读到）名字不提前错开，建的时候再错开。
+        let existing = self.directory_listing(&directory).cloned();
+        let gather_sources = self.operation_targets().directly_in(&directory);
         self.advanced_new_folder = Some(AdvancedNewFolderState::new(
             directory,
-            taken_names,
+            existing.unwrap_or_default(),
             gather_sources,
         ));
         Task::none()
@@ -138,17 +127,18 @@ impl FileBrowser {
             self.advanced_new_folder = Some(state);
             return Task::none();
         };
-        let gather_sources = if state.gather {
-            state.gather_sources
-        } else {
-            Vec::new()
-        };
         self.preview_engine.clear_preview();
         self.renaming = None;
-        self.enqueue_file_operation(QueuedFileOperation::CreateDirectories {
-            parent: state.directory,
-            names,
-            gather_sources,
+        plan_in_background(move || {
+            let gather_sources = match state.gather {
+                true => state.gather_sources.paths(),
+                false => Vec::new(),
+            };
+            PlannedOperation::Enqueue(QueuedFileOperation::CreateDirectories {
+                parent: state.directory,
+                names,
+                gather_sources,
+            })
         })
     }
 }

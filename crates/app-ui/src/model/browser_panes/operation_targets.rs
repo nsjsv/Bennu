@@ -77,6 +77,23 @@ impl OperationTargets {
         runs.map(|(_, run)| run)
     }
 
+    /// 只留直接在 `directory` 里的。
+    pub(crate) fn directly_in(&self, directory: &Path) -> Self {
+        let mut inside = Self::default();
+        for (listing, run) in &self.runs {
+            let listing = &self.listings[*listing as usize];
+            let run = run.start as usize..run.end as usize;
+            match listing.directory() {
+                Some(listed) if listed == directory => inside.push(listing, run),
+                Some(_) => {}
+                None => run
+                    .filter(|&index| listing[index].path().parent() == Some(directory))
+                    .for_each(|index| inside.push(listing, index..index + 1)),
+            }
+        }
+        inside
+    }
+
     /// 都已经在 `directory` 里了：不是直接在那里，就是装着它的文件夹也在这里面。目录的列表一份一份地看；混着好几个
     /// 文件夹的（搜索结果）逐个看，看到不在的那一个为止。
     pub(crate) fn already_in(&self, directory: &Path) -> bool {
@@ -159,7 +176,34 @@ pub(crate) fn outermost_paths(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use file_core::{EntryMetadata, FileKind};
+
     use super::*;
+
+    /// 分栏里几栏都选着时，「用选中项新建文件夹」只收新文件夹旁边的。
+    #[test]
+    fn only_what_is_directly_in_the_folder_is_kept() {
+        let listing = |folder: &str| {
+            let entries = ["1", "2"].map(|name| {
+                let path = Path::new(folder).join(name);
+                DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false)
+            });
+            DirectoryEntrySnapshot::from(entries.to_vec())
+        };
+        let (outer, inner) = (listing("/a"), listing("/a/b"));
+        let listed = [
+            outer.clone().in_directory(Path::new("/a")),
+            inner.clone().in_directory(Path::new("/a/b")),
+        ];
+        for [outer, inner] in [listed, [outer, inner]] {
+            let mut targets = OperationTargets::all_of(&outer);
+            targets.push(&inner, 0..2);
+
+            let inside = targets.directly_in(Path::new("/a"));
+
+            assert_eq!(inside.paths(), ["/a/1", "/a/2"].map(PathBuf::from));
+        }
+    }
 
     #[test]
     fn what_is_inside_a_chosen_folder_goes_with_it() {

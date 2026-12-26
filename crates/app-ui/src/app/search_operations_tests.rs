@@ -11,6 +11,7 @@ use file_search::{
 use tempfile::tempdir;
 
 use super::FileBrowser;
+use crate::app::task_driving_tests::plan_now;
 use crate::config;
 use crate::model::{
     BrowserLocation, BrowserViewMode, DestructiveActionConfirmation, HistoryEntry,
@@ -114,7 +115,8 @@ fn copy_and_cut_take_the_selected_results() {
 fn trash_and_permanent_delete_take_the_selected_results() {
     let mut fixture = searched_folder();
     let expected = selected_in_result_order(&fixture);
-    drop(fixture.browser.trash_selected());
+    let trashing = fixture.browser.trash_selected();
+    plan_now(&mut fixture.browser, trashing);
     assert!(matches!(
         &*fixture.browser.operation_queue.tasks()[0].operation,
         QueuedFileOperation::Trash { paths } if *paths == expected
@@ -122,7 +124,8 @@ fn trash_and_permanent_delete_take_the_selected_results() {
 
     let mut fixture = searched_folder();
     let expected = selected_in_result_order(&fixture);
-    drop(fixture.browser.delete_selected_permanently());
+    let deleting = fixture.browser.delete_selected_permanently();
+    plan_now(&mut fixture.browser, deleting);
     assert!(matches!(
         fixture.browser.destructive_action_confirmation,
         Some(DestructiveActionConfirmation::DeletePermanently { ref paths }) if *paths == expected

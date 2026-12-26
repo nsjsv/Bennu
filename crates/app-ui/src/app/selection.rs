@@ -1,8 +1,7 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::task::Task;
-use file_core::{archive_opens_as_folder, DirectoryEntry, EntryNameKind, FileKind};
+use file_core::{archive_opens_as_folder, DirectoryEntry, FileKind};
 
 use super::FileBrowser;
 
@@ -16,8 +15,7 @@ mod chosen_items_tests;
 pub(crate) use chosen_items::ComputedTraits;
 pub(in crate::app) use chosen_items::SelectionTraitsCache;
 mod clipboard;
-// 高级新建文件夹复用同一收纳谓词，与「用选中项新建文件夹」同语义。
-pub(in crate::app) use clipboard::{gather_sources_in_directory, write_clipboard_text};
+pub(in crate::app) use clipboard::write_clipboard_text;
 #[cfg(test)]
 mod clipboard_tests;
 mod conflict;
@@ -35,9 +33,12 @@ pub(crate) use landing::PlannedLanding;
 mod media_next;
 mod menu_state;
 mod own_drag;
+mod planned_operations;
 pub(super) use own_drag::OwnDrag;
 #[cfg(test)]
 pub(super) use own_drag::{listed_entry, listed_file};
+pub(in crate::app) use planned_operations::plan_in_background;
+pub(crate) use planned_operations::PlannedOperation;
 mod scope_selection;
 mod selected_entries;
 #[cfg(test)]
@@ -184,12 +185,6 @@ impl FileBrowser {
         self.entry_for_path(path).map(DirectoryEntry::followed_kind)
     }
 
-    /// 给副本、链接起首选名时的类型：目录不拆扩展名。没加载到的条目按文件处理。
-    pub(super) fn entry_name_kind(&self, path: &Path) -> EntryNameKind {
-        self.followed_entry_kind(path)
-            .map_or(EntryNameKind::File, EntryNameKind::from)
-    }
-
     /// 条目是否按目录对待：真实目录、指向目录的链接，或当文件夹用的压缩包（外壳不算；多栏单击、
     /// 列表展开、键盘下钻共用这一判定）。
     pub(crate) fn entry_acts_as_directory(&self, path: &Path) -> bool {
@@ -211,7 +206,6 @@ impl FileBrowser {
             .to_path_buf()
     }
 
-    /// 选中且看得见的项，按显示顺序（操作、拖动按这个顺序）；没有时是焦点那一项。
     /// 文件操作移走了焦点所在的项：焦点落到同一串里它后面（没有就前面）第一个还在的项。
     pub(super) fn focus_after_removal(&mut self, removed: &PathBatch) -> Task<Message> {
         let Some(selected) = self.tab().selected.clone() else {
@@ -233,11 +227,9 @@ impl FileBrowser {
         };
         let target = source.and_then(|source| {
             let index = source.position(&selected)?;
-            (index + 1..source.len())
-                .chain((0..index).rev())
-                .filter_map(|position| source.path(position))
-                .find(|path| !removed.covers(path))
-                .map(Path::to_path_buf)
+            let around = (index + 1..source.len()).chain((0..index).rev());
+            let paths = around.filter_map(|position| source.path(position));
+            removed.first_outside(paths).map(Path::to_path_buf)
         });
         let Some(target) = target else {
             self.clear_file_selection();
@@ -275,19 +267,6 @@ impl FileBrowser {
             (true, true) => FileDeleteAction::MixedSelection,
             _ => FileDeleteAction::MoveToTrash,
         }
-    }
-
-    fn selected_trash_entries_for_operation(&self) -> Vec<file_core::TrashRestoreEntry> {
-        let paths = self
-            .selected_paths_for_operation()
-            .into_iter()
-            .collect::<HashSet<_>>();
-        self.tab()
-            .trash_entries
-            .iter()
-            .filter(|trash_entry| paths.contains(&trash_entry.trash_path))
-            .map(|trash_entry| trash_entry.restore_entry())
-            .collect()
     }
 
     pub(super) fn focus_path(&mut self, path: PathBuf) {

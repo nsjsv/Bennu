@@ -10,7 +10,6 @@ use bennu_subprocess::outside_command;
 use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
 use file_core::{
     create_file_with_contents_at_available_name, scan_trash_with_cancellation, ScanOptions,
-    TrashScan,
 };
 use crate::task::Task;
 
@@ -19,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::config;
 use crate::model::{
-    AddressSuggestionRequest, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
-    StartupSessionPlanRequest,
+    AddressSuggestionRequest, DirectoryEntrySnapshot, LoadedStateDatabase, LoadedTrash, Message,
+    SidebarLocation, StartupEnvironment, StartupSessionPlanRequest, TrashRefreshRequest,
 };
 use crate::startup_trace;
 use crate::thumbnail_cache::{
@@ -235,12 +234,16 @@ pub(crate) fn save_browser_session_command(
 }
 
 pub(crate) fn load_trash_command(
-    generation: u64,
+    request: TrashRefreshRequest,
     options: ScanOptions,
-    cancellation: CancellationToken,
+    shown: Option<DirectoryEntrySnapshot>,
 ) -> Task<Message> {
-    Task::perform(load_trash(options, cancellation), move |scan| {
-        Message::TrashLoaded(generation, scan)
+    let TrashRefreshRequest {
+        generation,
+        cancellation,
+    } = request;
+    Task::perform(load_trash(options, cancellation, shown), move |loaded| {
+        Message::TrashLoaded(generation, loaded)
     })
 }
 
@@ -421,10 +424,12 @@ pub(crate) fn create_clipboard_file_command(path: PathBuf, contents: Vec<u8>) ->
 async fn load_trash(
     options: ScanOptions,
     cancellation: CancellationToken,
-) -> Result<TrashScan, String> {
-    scan_trash_with_cancellation(options, cancellation)
+    shown: Option<DirectoryEntrySnapshot>,
+) -> Result<LoadedTrash, String> {
+    let scan = scan_trash_with_cancellation(options, cancellation)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(LoadedTrash::build(scan, shown.as_ref()))
 }
 
 /// 启动时只有这一步依赖读设置；它出问题不牵连主目录、数据库位置等真值。

@@ -224,7 +224,6 @@ impl FileBrowser {
         self.forget_search_interaction();
         let tab = self.tab_mut();
         tab.location = BrowserLocation::Directory(path.clone());
-        tab.trash_entries.clear();
         tab.close_expanded_directories();
         tab.clear_selection();
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
@@ -294,11 +293,11 @@ impl FileBrowser {
 
     pub(super) fn open_trash_view(&mut self, mode: NavigationMode) -> Task<Message> {
         self.cancel_address_editing();
-        let cached_entries = self
+        let cached = self
             .trash_refresh
             .snapshot()
-            .map(|snapshot| snapshot.entries.clone());
-        let loading_placeholder = if cached_entries.is_some() {
+            .map(|snapshot| snapshot.listing.clone());
+        let loading_placeholder = if cached.is_some() {
             None
         } else {
             self.capture_directory_loading_placeholder()
@@ -311,25 +310,17 @@ impl FileBrowser {
             }
         }
         self.forget_search_interaction();
-        let has_cached_entries = cached_entries.is_some();
-        let trash_entries = cached_entries.unwrap_or_default();
-        let displayed_entries = trash_entries
-            .iter()
-            .map(|trash_entry| trash_entry.entry.clone())
-            .collect::<Vec<_>>()
-            .into();
         let tab = self.tab_mut();
         tab.location = BrowserLocation::Trash;
-        tab.trash_entries = trash_entries;
         tab.listing_source = None;
         tab.close_expanded_directories();
         tab.clear_selection();
-        tab.directory_collection_phase = if has_cached_entries {
+        tab.directory_collection_phase = if cached.is_some() {
             DirectoryCollectionPhase::Ready
         } else {
             DirectoryCollectionPhase::Discovering
         };
-        self.set_entries(displayed_entries);
+        self.set_entries(cached.unwrap_or_default());
         let pane = self.pane_mut();
         pane.reset_directory_view();
         pane.directory_loading_placeholder = loading_placeholder;

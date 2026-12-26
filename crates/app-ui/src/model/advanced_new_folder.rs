@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use file_core::{entry_name_candidates, validate_entry_name, EntryNameKind, InvalidEntryName};
 
+use super::{DirectoryEntrySnapshot, OperationTargets};
+
 /// 预览里一行的状态。后两种会让创建失败或无法判断会不会建错，确认因此禁用。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PlannedFolderStatus {
@@ -79,11 +81,11 @@ pub(crate) struct AdvancedNewFolderState {
     /// 建完把选中条目移入第一个新文件夹。
     pub(crate) gather: bool,
     /// 建完移入的候选源(目标目录下的选中项);空 = 无移入能力。
-    pub(crate) gather_sources: Vec<PathBuf>,
+    pub(crate) gather_sources: OperationTargets,
     /// 创建按钮旁的下拉菜单是否展开(点箭头打开,点菜单外/选完/Esc 关闭)。
     pub(crate) after_menu_open: bool,
-    /// 打开弹窗时 directory 已有的条目名,plan() 用它错开磁盘重名。
-    taken_names: HashSet<String>,
+    /// 打开弹窗时 directory 里有哪些,plan() 用它错开磁盘重名。
+    existing: DirectoryEntrySnapshot,
     /// 嵌套链父目录的内容快照(key = 相对前缀,如 "test" 或 "a/b"),
     /// 由应用层异步探测回填;plan() 用它错开嵌套叶子段的磁盘重名。
     pub(crate) taken_deep: HashMap<String, NestedParentListing>,
@@ -92,8 +94,8 @@ pub(crate) struct AdvancedNewFolderState {
 impl AdvancedNewFolderState {
     pub(crate) fn new(
         directory: PathBuf,
-        existing_names: HashSet<String>,
-        gather_sources: Vec<PathBuf>,
+        existing: DirectoryEntrySnapshot,
+        gather_sources: OperationTargets,
     ) -> Self {
         Self {
             directory,
@@ -105,7 +107,7 @@ impl AdvancedNewFolderState {
             gather: !gather_sources.is_empty(),
             gather_sources,
             after_menu_open: false,
-            taken_names: existing_names,
+            existing,
             taken_deep: HashMap::new(),
         }
     }
@@ -168,96 +170,69 @@ impl AdvancedNewFolderState {
             AdvancedNewFolderMode::NameList => self.listed_names(),
             AdvancedNewFolderMode::Numbered => self.numbered_names(),
         };
-        let mut taken = self.taken_names.clone();
-        let mut planned_leaves: Vec<PlannedFolder> = Vec::with_capacity(requested.len());
+        let mut planned: Vec<PlannedFolder> = Vec::with_capacity(requested.len());
+        // 这一批里已经定下的叶子路径。
+        let mut settled: HashSet<String> = HashSet::with_capacity(requested.len());
         for name in requested {
             let segments: Vec<&str> = name
                 .split('/')
                 .map(str::trim)
                 .filter(|segment| !segment.is_empty())
                 .collect();
+            let Some((last, head)) = segments.split_last() else {
+                continue;
+            };
+            let requested = segments.join("/");
             if let Some(reason) = segments
                 .iter()
                 .find_map(|segment| validate_entry_name(OsStr::new(segment)).err())
             {
-                planned_leaves.push(PlannedFolder {
-                    path: segments.join("/"),
+                planned.push(PlannedFolder {
+                    path: requested,
                     status: PlannedFolderStatus::InvalidName(reason),
                 });
                 continue;
             }
-            match segments.as_slice() {
-                [] => continue,
-                [single] => {
-                    let name = if taken.contains(*single) {
-                        entry_name_candidates(OsStr::new(single), EntryNameKind::Directory)
-                            .map(|candidate| candidate.to_string_lossy().into_owned())
-                            .find(|candidate| !taken.contains(candidate))
-                            .unwrap_or_else(|| (*single).to_owned())
-                    } else {
-                        (*single).to_owned()
-                    };
-                    let status = if name == *single {
-                        PlannedFolderStatus::AsRequested
-                    } else {
-                        PlannedFolderStatus::AutoRenamed
-                    };
-                    taken.insert(name.clone());
-                    planned_leaves.push(PlannedFolder { path: name, status });
+            // 嵌套链:中间段复用已有目录,叶子段对磁盘(深层探测)与批内已占用的名字做候选错开,撞车即标注。
+            let parent = head.join("/");
+            let in_parent = match self.taken_deep.get(&parent) {
+                Some(NestedParentListing::Names(names)) => Some(names),
+                Some(NestedParentListing::Unreadable(error)) => {
+                    planned.push(PlannedFolder {
+                        path: requested,
+                        status: PlannedFolderStatus::UnreadableParent(error.clone()),
+                    });
+                    continue;
                 }
-                _ => {
-                    // 嵌套链:中间段复用已有目录,叶子段对磁盘(深层探测)
-                    // 与批内已占用的名字做候选错开,撞车即标注。
-                    let (head, last) = segments.split_at(segments.len() - 1);
-                    let prefix = head.join("/");
-                    let leaf_last = last[0];
-                    let leaf = segments.join("/");
-                    let mut occupied: HashSet<String> = match self.taken_deep.get(&prefix) {
-                        Some(NestedParentListing::Names(names)) => names.clone(),
-                        Some(NestedParentListing::Unreadable(error)) => {
-                            planned_leaves.push(PlannedFolder {
-                                path: leaf,
-                                status: PlannedFolderStatus::UnreadableParent(error.clone()),
-                            });
-                            continue;
-                        }
-                        // 还没探测回来:先按无重名显示,探测后预览刷新。
-                        None => HashSet::new(),
-                    };
-                    for seen in &planned_leaves {
-                        if let Some((seen_head, seen_last)) = seen.path.rsplit_once('/') {
-                            if seen_head == prefix {
-                                occupied.insert(seen_last.to_owned());
-                            }
-                        } else if prefix.is_empty() {
-                            occupied.insert(seen.path.clone());
-                        }
-                    }
-                    let leaf = if occupied.contains(leaf_last) {
-                        entry_name_candidates(OsStr::new(leaf_last), EntryNameKind::Directory)
-                            .map(|candidate| candidate.to_string_lossy().into_owned())
-                            .find(|candidate| !occupied.contains(candidate))
-                            .map(|candidate| {
-                                if prefix.is_empty() {
-                                    candidate
-                                } else {
-                                    format!("{prefix}/{candidate}")
-                                }
-                            })
-                            .unwrap_or_else(|| leaf.clone())
-                    } else {
-                        leaf
-                    };
-                    let status = if leaf == segments.join("/") {
-                        PlannedFolderStatus::AsRequested
-                    } else {
-                        PlannedFolderStatus::AutoRenamed
-                    };
-                    planned_leaves.push(PlannedFolder { path: leaf, status });
+                // 还没探测回来:先按无重名显示,探测后预览刷新。
+                None => None,
+            };
+            let on_disk = |leaf: &str| match head {
+                [] => {
+                    let path = self.directory.join(leaf);
+                    self.existing.position(&path).is_some()
                 }
-            }
+                _ => in_parent.is_some_and(|names| names.contains(leaf)),
+            };
+            let path_of = |leaf: &str| match head {
+                [] => leaf.to_owned(),
+                _ => format!("{parent}/{leaf}"),
+            };
+            let taken = |leaf: &str| on_disk(leaf) || settled.contains(&path_of(leaf));
+            let renamed = taken(last).then(|| {
+                entry_name_candidates(OsStr::new(last), EntryNameKind::Directory)
+                    .map(|candidate| candidate.to_string_lossy().into_owned())
+                    .find(|candidate| !taken(candidate))
+                    .map(|candidate| path_of(&candidate))
+            });
+            let (path, status) = match renamed.flatten() {
+                Some(path) => (path, PlannedFolderStatus::AutoRenamed),
+                None => (requested, PlannedFolderStatus::AsRequested),
+            };
+            settled.insert(path.clone());
+            planned.push(PlannedFolder { path, status });
         }
-        planned_leaves
+        planned
     }
 
     /// 嵌套链引用了但还没有内容快照的父目录前缀；应用层按需探测。
@@ -306,6 +281,8 @@ pub(crate) enum AdvancedNewFolderMessage {
 
 #[cfg(test)]
 mod tests {
+    use file_core::{DirectoryEntry, FileKind};
+
     use super::*;
 
     fn state(
@@ -321,9 +298,16 @@ mod tests {
             start_number: "1".to_owned(),
             count: "3".to_owned(),
             gather: false,
-            gather_sources: Vec::new(),
+            gather_sources: OperationTargets::default(),
             after_menu_open: false,
-            taken_names: taken.iter().map(|name| name.to_string()).collect(),
+            existing: taken
+                .iter()
+                .map(|name| {
+                    let path = PathBuf::from(directory).join(name);
+                    let metadata = file_core::EntryMetadata::default();
+                    DirectoryEntry::new(path, FileKind::Directory, metadata, false)
+                })
+                .collect(),
             taken_deep: HashMap::new(),
         }
     }

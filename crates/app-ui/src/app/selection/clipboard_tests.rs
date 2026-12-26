@@ -1,10 +1,9 @@
-//! clipboard.rs 的粘贴/删除/收纳测试。clipboard.rs 主体受 800 行预算
-//! 约束,测试按本目录惯例拆成同级测试模块。
+//! 粘贴、删除、收纳。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::gather_sources_in_directory;
+use crate::app::task_driving_tests::plan_now;
 use crate::app::FileBrowser;
 use crate::config;
 use crate::model::BrowserLocation;
@@ -225,8 +224,8 @@ fn local_delete_still_uses_trash_operation() {
     let local_path = PathBuf::from("/workspace/local.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&local_path));
 
-    let command = browser.trash_selected();
-    drop(command);
+    let trashing = browser.trash_selected();
+    plan_now(&mut browser, trashing);
 
     assert!(browser.destructive_action_confirmation.is_none());
     assert_eq!(browser.operation_queue.tasks().len(), 1);
@@ -243,8 +242,8 @@ fn network_delete_requests_permanent_delete_confirmation() {
     let mut browser = browser_with_entries(std::slice::from_ref(&network_path));
     mount_network_connection(&mut browser, mount_path);
 
-    let command = browser.trash_selected();
-    drop(command);
+    let trashing = browser.trash_selected();
+    plan_now(&mut browser, trashing);
 
     assert_eq!(browser.operation_queue.tasks().len(), 0);
     assert!(matches!(
@@ -262,8 +261,8 @@ fn mixed_local_and_network_delete_is_rejected() {
     let mut browser = browser_with_entries(&[local_path, network_path]);
     mount_network_connection(&mut browser, mount_path);
 
-    let command = browser.trash_selected();
-    drop(command);
+    let trashing = browser.trash_selected();
+    plan_now(&mut browser, trashing);
 
     assert_eq!(browser.operation_queue.tasks().len(), 0);
     assert!(browser.destructive_action_confirmation.is_none());
@@ -319,7 +318,8 @@ fn duplicate_selected_enqueues_in_place_copies_for_whole_selection() {
     let notes = PathBuf::from("/workspace/notes");
     let mut browser = browser_with_entries(&[report.clone(), notes.clone()]);
 
-    drop(browser.duplicate_selected());
+    let duplicating = browser.duplicate_selected();
+    plan_now(&mut browser, duplicating);
 
     // 首选副本名 + KeepBoth：重名由复制引擎续编号，界面不查磁盘。
     let keep_both = |source: &PathBuf, target: &str| QueuedTransfer {
@@ -380,26 +380,14 @@ fn duplicate_completion_selects_the_copies_actually_created() {
 }
 
 #[test]
-fn gather_sources_keeps_only_entries_inside_the_target_directory() {
-    let in_current = PathBuf::from("/workspace/report.txt");
-    let in_other_column = PathBuf::from("/workspace/project/plan.txt");
-
-    let sources = gather_sources_in_directory(
-        &[in_current.clone(), in_other_column],
-        &PathBuf::from("/workspace"),
-    );
-
-    assert_eq!(sources, vec![in_current]);
-}
-
-#[test]
 fn new_folder_from_selection_enqueues_one_undoable_move_batch() {
     let workspace = tempfile::tempdir().unwrap();
     let report = workspace.path().join("report.txt");
     let mut browser = browser_with_entries(std::slice::from_ref(&report));
     browser.tab_mut().location = BrowserLocation::Directory(workspace.path().to_path_buf());
 
-    drop(browser.new_folder_from_selection());
+    let gathering = browser.new_folder_from_selection();
+    plan_now(&mut browser, gathering);
 
     assert_eq!(browser.operation_queue.tasks().len(), 1);
     assert!(matches!(

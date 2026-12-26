@@ -124,6 +124,7 @@ fn moving_forty_thousand_files_there_and_back() {
     assert_eq!(listed(&to), COUNT);
     window.send(ctrl("a"));
     window.input(delete(true));
+    window.work_until(|browser| browser.destructive_action_confirmation.is_some());
     window.begin(|shell| shell.dispatch(Message::DestructiveActionConfirmed));
     wait_until_done(&mut window, "删掉了", 4, 0);
     assert_eq!(listed(&from), 0);
@@ -180,4 +181,22 @@ fn renaming_trashing_and_duplicating_forty_thousand_files() {
     wait_until_done(&mut window, "各复制一份了", 6, 2 * COUNT);
     window.send(ctrl("z"));
     wait_until_done(&mut window, "各复制的一份撤销了", 7, COUNT);
+}
+
+#[test]
+#[ignore = "只在优化构建里量"]
+fn the_trash_with_forty_thousand_files_in_it() {
+    let root = tempfile::tempdir().expect("临时目录");
+    let root = root.path().canonicalize().expect("临时目录的真实路径");
+    let from = root.join("from");
+    let mut window = window_on_a_crowd(&from);
+    window.send(ctrl("a"));
+    window.input(delete(false));
+    wait_until_done(&mut window, "放进回收站了", 1, 0);
+    window.begin(|shell| shell.dispatch(Message::TrashOpened));
+    wait_until_done(&mut window, "看着回收站", 1, COUNT);
+    window.send(ctrl("a"));
+    window.begin(|shell| shell.dispatch(Message::RestoreSelected));
+    wait_until_done(&mut window, "从回收站里放回去了", 2, 0);
+    assert_eq!(listed(&from), COUNT);
 }

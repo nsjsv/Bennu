@@ -30,17 +30,31 @@ pub(crate) async fn drive(browser: &mut FileBrowser, task: Task<Message>) {
 
 /// 撤销、重做换算的那一步平时在后台：就地做完，下一项进了队列（或者这条收了尾）再回来。
 pub(crate) fn work_out_replay(browser: &mut FileBrowser, task: Task<Message>) {
+    let advanced = first_message(task, |message| {
+        matches!(message, Message::HistoryReplayAdvanced(_))
+    });
+    drop(browser.update(advanced));
+}
+
+/// 对选中的一批动手要的平时在后台备：就地备好，排进队列（或者问了一句）再回来。
+pub(crate) fn plan_now(browser: &mut FileBrowser, task: Task<Message>) {
+    let planned = first_message(task, |message| {
+        matches!(message, Message::OperationPlanned(_))
+    });
+    drop(browser.update(planned));
+}
+
+fn first_message(task: Task<Message>, wanted: impl Fn(&Message) -> bool) -> Message {
     let runtime = tokio::runtime::Runtime::new().expect("起得来");
-    let advanced = runtime.block_on(async {
-        let mut stream = task.into_stream().expect("有要换算的");
+    runtime.block_on(async {
+        let mut stream = task.into_stream().expect("有要在后台做的");
         loop {
-            match stream.next().await.expect("换算完会说") {
-                Action::Output(message @ Message::HistoryReplayAdvanced(_)) => return message,
+            match stream.next().await.expect("做完会说") {
+                Action::Output(message) if wanted(&message) => return message,
                 Action::Output(_) | Action::Request(_) => {}
             }
         }
-    });
-    drop(browser.update(advanced));
+    })
 }
 
 /// 写进任务库的移动撤销以后还能重做：写库不改任务在队列里的 id，撤销的重放靠它认结束。

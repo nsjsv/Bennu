@@ -1372,6 +1372,7 @@ dependencies = [
 name = "desktop-linux"
 version = "0.7.0-rc.2"
 dependencies = [
+ "bennu-subprocess",
  "display-renderer",
  "freedesktop-icons",
  "futures-util",

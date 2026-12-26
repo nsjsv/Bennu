@@ -14,7 +14,6 @@ use crate::model::{
     SidebarLocationKind, SplitAxis, StartupEnvironment, StartupSessionPlanRequest,
     StartupSessionSource,
 };
-use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use bennu_state::StateDatabase;
 use bennu_theme::{ColorSchemePreset, ThemeMode};
 use desktop_linux::LocalWorkspaceRequest;
@@ -32,11 +31,6 @@ fn startup_environment(
         folder_sorts: Ok(Vec::new()),
         settings_recoveries: Vec::new(),
         state_database_path,
-        rendering_environment_status: StartupRenderingEnvironmentStatus::ready(
-            StartupRenderingEnvironment::fast_default(
-                crate::startup_rendering::StartupRenderingBackend::Gl,
-            ),
-        ),
     }
 }
 
@@ -87,7 +81,7 @@ fn tab_session(id: usize, directory: PathBuf, view_mode: BrowserViewMode) -> Bro
 }
 
 #[test]
-fn loaded_startup_environment_keeps_renderer_notice_hidden_when_env_matches() {
+fn starting_up_never_asks_for_a_restart() {
     let (mut browser, _) = FileBrowser::new(config::ui_thread_startup_config());
 
     drop(browser.accept_startup_environment(startup_environment(
@@ -97,7 +91,6 @@ fn loaded_startup_environment_keeps_renderer_notice_hidden_when_env_matches() {
     )));
 
     assert!(!browser.restart_notice_visible);
-    assert!(browser.pending_renderer_restart_environment.is_none());
 }
 
 #[test]

@@ -9,7 +9,7 @@ use gio::glib;
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 
-use crate::applications::open_path;
+use crate::applications::{launch_context, open_path};
 use crate::gio_runtime::run_on_gio_thread;
 use crate::open::OpenError;
 use crate::terminal_emulators::TerminalChoice;
@@ -73,7 +73,7 @@ impl TimedLaunch {
         }
         let app =
             gio::AppInfo::create_from_commandline(&self.command_line, Some(&self.name), flags)?;
-        app.launch(&[gio::File::for_path(path)], None::<&gio::AppLaunchContext>)
+        app.launch(&[gio::File::for_path(path)], Some(&launch_context()))
     }
 }
 

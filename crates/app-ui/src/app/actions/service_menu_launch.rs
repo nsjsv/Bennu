@@ -5,6 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use bennu_subprocess::outside_command;
+
 use crate::task::Task;
 
 use super::{ActionMessage, FileBrowser};
@@ -50,7 +52,7 @@ async fn start_processes(
             .map_err(|error| error.to_string())??;
     }
     for launch in launches {
-        tokio::process::Command::new("/bin/sh")
+        tokio::process::Command::from(outside_command("/bin/sh"))
             .arg("-c")
             .arg(&launch.script)
             .arg("sh")

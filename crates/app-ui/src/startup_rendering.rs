@@ -75,12 +75,6 @@ pub(crate) struct StartupRenderingEnvironment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StartupRenderingEnvironmentStatus {
-    pub(crate) environment: StartupRenderingEnvironment,
-    pub(crate) restart_required: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RendererProbeGpuSelection {
     pub(crate) wgpu_power_preference: &'static str,
     pub(crate) mesa_vulkan_device_select: String,
@@ -186,20 +180,12 @@ impl StartupRenderingEnvironment {
         self.preference
     }
 
-    pub(crate) fn matches_current_process(&self) -> bool {
-        self.variables.iter().all(|variable| match &variable.value {
-            Some(value) => std::env::var(variable.key).is_ok_and(|current| current == *value),
-            None => std::env::var_os(variable.key).is_none(),
-        })
-    }
-
     fn apply_to_current_process(&self) {
-        for variable in &self.variables {
-            match &variable.value {
-                Some(value) => std::env::set_var(variable.key, value),
-                None => std::env::remove_var(variable.key),
-            }
-        }
+        bennu_subprocess::set_own_environment(
+            self.variables
+                .iter()
+                .map(|variable| (variable.key, variable.value.as_deref())),
+        );
     }
 
     pub(crate) fn apply_to_command(&self, command: &mut Command) {
@@ -221,48 +207,6 @@ impl StartupRenderingEnvironment {
             .iter()
             .find(|variable| variable.key == key)
             .and_then(|variable| variable.value.as_deref())
-    }
-}
-
-impl StartupRenderingEnvironmentStatus {
-    /// 测试构造启动环境用；正式启动总是按读到的设置推导状态。
-    #[cfg(test)]
-    pub(crate) fn ready(environment: StartupRenderingEnvironment) -> Self {
-        Self {
-            environment,
-            restart_required: false,
-        }
-    }
-
-    pub(crate) fn for_loaded_config_with_runtime(
-        preference: RenderingGpuPreference,
-        runtime_environment: &StartupRenderingEnvironment,
-    ) -> Self {
-        let environment = if runtime_environment.preference == preference {
-            runtime_environment.clone()
-        } else {
-            StartupRenderingEnvironment::without_display_probe(
-                preference,
-                runtime_environment.backend,
-            )
-        };
-        let restart_required = !environment.matches_current_process();
-
-        Self {
-            environment,
-            restart_required,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_loaded_config(
-        preference: RenderingGpuPreference,
-        backend: StartupRenderingBackend,
-    ) -> Self {
-        Self::for_loaded_config_with_runtime(
-            preference,
-            &StartupRenderingEnvironment::without_display_probe(preference, backend),
-        )
     }
 }
 
@@ -582,27 +526,16 @@ fn remember_probe_completion(
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn restart_current_process(
-    environment: &StartupRenderingEnvironment,
-) -> Result<(), String> {
+/// 用同样的参数重新启动自己；显卡、字体这些设置由新进程自己读。
+pub(crate) fn restart_current_process() -> Result<(), String> {
     use std::os::unix::process::CommandExt;
 
     let current_exe = std::env::current_exe()
         .map_err(|error| format!("failed to locate current executable: {error}"))?;
-    let mut command = Command::new(current_exe);
-    command.args(std::env::args_os().skip(1));
-    environment.apply_to_command(&mut command);
-
-    let error = command.exec();
+    let error = bennu_subprocess::outside_command(current_exe)
+        .args(std::env::args_os().skip(1))
+        .exec();
     Err(format!("failed to restart Bennu: {error}"))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn restart_current_process(
-    _environment: &StartupRenderingEnvironment,
-) -> Result<(), String> {
-    Err("restart is not supported on this platform".to_owned())
 }
 
 #[cfg(test)]
@@ -903,53 +836,6 @@ mod tests {
             Some("high")
         );
         assert_eq!(environment.variable_value(MESA_VK_DEVICE_SELECT_ENV), None);
-    }
-
-    #[test]
-    fn loaded_config_reuses_probe_gpu_selection_in_status() {
-        let gpu_selection = RendererProbeGpuSelection {
-            wgpu_power_preference: "low",
-            mesa_vulkan_device_select: String::from("1002:15bf!"),
-            vulkan_loader_driver_select: Some("*amd*,*radeon*"),
-        };
-        let runtime_environment = StartupRenderingEnvironment::from_probe_selection(
-            RenderingGpuPreference::DisplayGpu,
-            Some(&gpu_selection),
-            StartupRenderingBackend::Vulkan,
-        );
-
-        let status = StartupRenderingEnvironmentStatus::for_loaded_config_with_runtime(
-            RenderingGpuPreference::DisplayGpu,
-            &runtime_environment,
-        );
-
-        assert_eq!(status.environment, runtime_environment);
-    }
-
-    #[test]
-    fn loaded_config_reuses_the_selected_backend() {
-        let status = StartupRenderingEnvironmentStatus::for_loaded_config(
-            RenderingGpuPreference::DisplayGpu,
-            StartupRenderingBackend::Vulkan,
-        );
-
-        assert_eq!(
-            status.environment.backend(),
-            StartupRenderingBackend::Vulkan
-        );
-        assert_eq!(
-            status.environment.variable_value(WGPU_BACKEND_ENV),
-            Some("vulkan")
-        );
-    }
-
-    #[test]
-    fn ready_status_never_requests_restart() {
-        let environment = StartupRenderingEnvironment::fast_default(StartupRenderingBackend::Gl);
-        let status = StartupRenderingEnvironmentStatus::ready(environment.clone());
-
-        assert_eq!(status.environment, environment);
-        assert!(!status.restart_required);
     }
 
     #[test]

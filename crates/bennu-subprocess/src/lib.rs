@@ -1,9 +1,14 @@
-//! 受限子进程输出读取工具的共享 crate：并发收集子进程 stdout/stderr 并
+//! 起子进程共用的：别人的程序用什么环境（`outside_programs`），和受限的输出读取：
+//!并发收集子进程 stdout/stderr 并
 //! 限制内存保留量，drain 到 EOF 避免 pipe 背压死锁。实现自 app-ui 的
 //! commands/bounded_child_output 下沉（app-ui 侧 re-export 维持既有调用
 //! 路径），预览命令层（bennu-preview）与 journalctl/systemctl 查询共同
 //! 消费；只返回 transport 事实，领域错误解释归调用者（spec：
 //! .trellis/spec/app-ui/bounded-child-output.md）。
+
+mod outside_programs;
+
+pub use outside_programs::{outside_command, outside_environment, set_own_environment};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 

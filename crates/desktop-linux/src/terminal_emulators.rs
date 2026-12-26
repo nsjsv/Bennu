@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::Path;
 use std::process::Stdio;
 
+use bennu_subprocess::outside_command;
 use gio::glib;
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
@@ -453,7 +454,7 @@ impl TerminalLauncher {
     }
 
     fn terminal_command(&self) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = Command::from(outside_command(&self.program));
         command
             .args(&self.program_arguments)
             .stdin(Stdio::null())

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bennu-subprocess = { path = "../bennu-subprocess" }
 display-renderer = { path = "../display-renderer" }
 futures-util = { version = "0.3", default-features = false }
 rustix.workspace = true

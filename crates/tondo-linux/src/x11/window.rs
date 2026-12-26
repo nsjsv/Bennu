@@ -504,13 +504,13 @@ impl Client {
             .frame
             .decorated()
             .map(|decorated| Framed { decorated, regions });
-        // 有外框时窗口上有透明的阴影和圆角，不管应用的窗口底是什么都要按透明度混。
+        // 外面留了一圈时窗口上有透明的阴影和圆角，不管应用的窗口底是什么都要按透明度混。
         let drawable = Drawable {
             xid: top.xid,
             gc: top.gc,
             size: top.frame.outer,
             origin: (0, 0),
-            translucent: framed.is_some() || top.backdrop() != Backdrop::Opaque,
+            translucent: top.frame.margin > 0 || top.backdrop() != Backdrop::Opaque,
         };
         let sent =
             top.output

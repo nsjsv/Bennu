@@ -8,7 +8,7 @@ use tondo_ui::{
 
 use super::dock::dock_menu;
 use super::MainShell;
-use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
+use crate::app::main_window_preview::PANEL_CONTENT_PADDING;
 use crate::context_menu_rows::{quick_action_rows, MenuRow, MenuRowKind};
 use crate::model::Message;
 

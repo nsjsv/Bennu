@@ -66,10 +66,10 @@ impl FileBrowser {
         self.schedule_selected_metadata_for_all_panes()
     }
 
-    /// 全选的范围：列表和图标是整串可见项，多栏是当前那一栏。
+    /// 全选的范围：列表、图标、画廊是整串可见项，多栏是当前那一栏。
     fn selection_scope(&self) -> Option<RangeSource<'_>> {
         match self.tab().view_mode() {
-            BrowserViewMode::List | BrowserViewMode::Icons => {
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
                 self.item_sequence().map(RangeSource::Sequence)
             }
             BrowserViewMode::Columns => self

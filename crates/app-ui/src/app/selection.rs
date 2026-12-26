@@ -232,7 +232,7 @@ impl FileBrowser {
                 .or(self.tab().current_directory())
                 .and_then(|directory| self.directory_listing(directory))
                 .map(RangeSource::Listing),
-            BrowserViewMode::Icons | BrowserViewMode::List => {
+            BrowserViewMode::Icons | BrowserViewMode::List | BrowserViewMode::Gallery => {
                 self.item_sequence().map(RangeSource::Sequence)
             }
         };

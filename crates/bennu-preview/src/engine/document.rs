@@ -13,7 +13,7 @@ use crate::commands::document_preview::{prepare_document_command, render_documen
 use crate::commands::preview::measure_preview_display_command;
 use crate::document_preview::{
     DocumentPageRenderOutcome, DocumentPageTurn, DocumentPrepareOutcome, DocumentPrepareRequest,
-    DocumentPreviewRequestKey, DocumentViewportKey, DocumentZoom, PagedDocumentPreview,
+    DocumentPreviewRequestKey, DocumentViewportKey, DocumentZoom, PageFit, PagedDocumentPreview,
     PendingDocumentPreview, DOCUMENT_ZOOM_STEP,
 };
 use crate::preview::{PreviewContent, PreviewSize, PreviewState, PreviewWindowProfile};
@@ -60,6 +60,7 @@ impl super::PreviewEngine {
         &mut self,
         outcome: DocumentPrepareOutcome,
         layout_size: PreviewSize,
+        page_fit: PageFit,
     ) -> Task<PreviewMessage> {
         let key = outcome.key().clone();
         let is_current = self
@@ -83,8 +84,8 @@ impl super::PreviewEngine {
                 let document = match PagedDocumentPreview::new(
                     prepared,
                     pending.cancellation,
-                    layout_size.width,
-                    layout_size.height,
+                    layout_size,
+                    page_fit,
                     self.display_scale(),
                 ) {
                     Ok(document) => document,
@@ -160,14 +161,22 @@ impl super::PreviewEngine {
         Some(self.schedule_document_page_renders())
     }
 
-    pub fn resize_document_preview(&mut self) -> Task<PreviewMessage> {
-        let preview_size = self.preview_size;
+    /// 文档照给它的地方重排；给的地方没变时什么都不做。
+    pub(super) fn fit_document_preview(
+        &mut self,
+        size: PreviewSize,
+        page_fit: PageFit,
+    ) -> Task<PreviewMessage> {
         let Some(document) = self.active_document_preview_mut() else {
             return Task::none();
         };
-        if let Err(error) = document.resize(preview_size.width, preview_size.height) {
+        let before = document.viewport_key();
+        if let Err(error) = document.resize(size, page_fit) {
             document.cancel();
             self.preview = Some(PreviewState::Error(error));
+            return Task::none();
+        }
+        if document.viewport_key() == before {
             return Task::none();
         }
         self.schedule_document_page_renders()

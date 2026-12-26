@@ -9,8 +9,9 @@ use super::super::{
 use super::*;
 use crate::document_preview::{
     DocumentPageRenderOutcome, DocumentPrepareOutcome, DocumentPreviewFormat,
-    DocumentPreviewRequestKey, OfficeDocumentFormat, PagedDocumentPreview,
+    DocumentPreviewRequestKey, OfficeDocumentFormat, PageFit, PagedDocumentPreview,
 };
+use crate::preview::PreviewSize;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -672,9 +673,18 @@ async fn real_office_samples_convert_and_render_the_first_page() {
             source.display()
         );
 
-        let mut preview =
-            PagedDocumentPreview::new(prepared, CancellationToken::new(), 720.0, 440.0, 1.0)
-                .unwrap();
+        let size = PreviewSize {
+            width: 720.0,
+            height: 440.0,
+        };
+        let mut preview = PagedDocumentPreview::new(
+            prepared,
+            CancellationToken::new(),
+            size,
+            PageFit::Width,
+            1.0,
+        )
+        .unwrap();
         let page_request = preview
             .drain_render_requests(1)
             .pop()

@@ -338,6 +338,9 @@ impl FileBrowser {
             ShortcutAction::IconsView => {
                 self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Icons)
             }
+            ShortcutAction::GalleryView => {
+                self.select_browser_view_mode(self.active_pane_id(), BrowserViewMode::Gallery)
+            }
             ShortcutAction::ZoomIn => {
                 self.change_active_view_density(|density| density.step(ViewDensityStep::Increase))
             }

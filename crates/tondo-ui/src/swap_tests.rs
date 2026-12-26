@@ -135,6 +135,59 @@ fn a_long_wait_lets_the_old_content_go_and_shows_the_hint() {
     assert_eq!(shown(&harness), vec![1.0], "只剩提示");
 }
 
+/// 一张张看的图：读好了是它的名字，还没读好时是个图标。
+struct Pictures {
+    shown: &'static str,
+    ready: bool,
+}
+
+const ICON: &str = "图标";
+
+impl App for Pictures {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        match self.ready {
+            true => swap(Element::from(text(self.shown)).key(self.shown)),
+            false => swap(Element::from(text(ICON)).key(ICON)).holding(PATIENCE),
+        }
+        .into()
+    }
+}
+
+/// 垫着的图标：前面什么都没有时马上就在；前面有图时先不露面，图好了从原来那张直接换过去，读得久了才换成它。
+#[test]
+fn a_stand_in_shows_only_when_nothing_better_is_there() {
+    let looks = |harness: &Harness<Pictures>| harness.runtime.opacities_of::<Text>(MAIN_WINDOW);
+    let first = Pictures {
+        shown: "甲",
+        ready: false,
+    };
+    let mut harness = Harness::new(first, 200, 60);
+    harness.frame();
+    assert_eq!(looks(&harness), vec![1.0]);
+    harness.change(|app| app.ready = true);
+    harness.settle();
+
+    for quick in [true, false] {
+        harness.change(|app| app.ready = false);
+        harness.settle();
+        assert_eq!(looks(&harness), vec![0.0, 1.0], "图标没露面，原来那张还在");
+        match quick {
+            true => harness.change(|app| (app.shown, app.ready) = ("乙", true)),
+            false => harness.wait_for_wakeup(),
+        }
+        harness.frame();
+        let [new, old] = looks(&harness)[..] else {
+            panic!("原来那张还在淡掉")
+        };
+        assert!(
+            new == 1.0 && old > 0.5,
+            "新的马上在底下，不透出底色：{new} {old}"
+        );
+        harness.settle();
+        assert_eq!(looks(&harness), vec![1.0]);
+    }
+}
+
 /// 旧的可能自己铺着底色（列表）：停在原处就把滑出来的那一条盖住了。
 #[test]
 fn what_is_kept_while_waiting_makes_room_for_what_slides_in_above() {

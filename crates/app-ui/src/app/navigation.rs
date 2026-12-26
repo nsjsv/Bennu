@@ -281,14 +281,15 @@ impl FileBrowser {
                     folder,
                 }
             }
-            BrowserViewMode::Columns | BrowserViewMode::List | BrowserViewMode::Icons => {
-                CameOutOf::Folder(
-                    current
-                        .ancestors()
-                        .find(|ancestor| ancestor.parent() == Some(destination))?
-                        .to_path_buf(),
-                )
-            }
+            BrowserViewMode::Columns
+            | BrowserViewMode::List
+            | BrowserViewMode::Icons
+            | BrowserViewMode::Gallery => CameOutOf::Folder(
+                current
+                    .ancestors()
+                    .find(|ancestor| ancestor.parent() == Some(destination))?
+                    .to_path_buf(),
+            ),
         })
     }
 

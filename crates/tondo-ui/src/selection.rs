@@ -164,7 +164,7 @@ impl Selection {
     }
 
     /// 选中的不变，连选起点和焦点都到 `index`（按在已经选中的一个上）。
-    pub(crate) fn focused_on(&self, index: usize) -> Self {
+    pub fn focused_on(&self, index: usize) -> Self {
         Self {
             anchor: Some(index),
             cursor: Some(index),

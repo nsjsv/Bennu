@@ -80,7 +80,7 @@ impl App for Host {
 
     fn view(&self, _window: WindowId) -> Element<Self> {
         match self.engine.preview_load_surface {
-            PreviewLoadSurface::RightDockedPanel => docked_preview(self),
+            PreviewLoadSurface::MainWindow => docked_preview(self),
             PreviewLoadSurface::StandaloneWindow => window_preview(self),
         }
     }
@@ -123,7 +123,7 @@ impl Panel {
     }
 
     fn reading(name: &str, bytes: &str, format: TextPreviewFormat) -> Self {
-        let surface = PreviewLoadSurface::RightDockedPanel;
+        let surface = PreviewLoadSurface::MainWindow;
         Self::with_engine(text_engine(surface, name, bytes, format), None)
     }
 
@@ -141,7 +141,7 @@ impl Panel {
     }
 
     fn with_picture(preview: PreviewState, picture: Option<tondo_ui::Image>) -> Self {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let mut engine = test_engine(PreviewLoadSurface::MainWindow);
         engine.preview = Some(preview);
         // 像主窗口那样：打开预览前记下显示的是哪个文件。
         engine.preview_shown_path = Some(PathBuf::from("/data/shown"));
@@ -375,7 +375,7 @@ fn an_image_reports_its_room_and_zooms_on_the_wheel() {
     assert!(matches!(
         panel.runtime.app().sent[..],
         [PreviewMessage::PreviewImageViewport(
-            PreviewLoadSurface::RightDockedPanel,
+            PreviewLoadSurface::MainWindow,
             PreviewImageViewportMessage::Zoomed(bennu_ui_types::mouse::ScrollDelta::Lines { y, .. }, at),
         )] if y == 1.0 && at == bennu_ui_types::Point::new(100.0, 200.0)
     ));
@@ -401,7 +401,7 @@ fn after_a_click_plus_zooms_in_and_the_arrows_step_through_images() {
         panel.runtime.app().sent[clicked..],
         [
             PreviewMessage::PreviewImageViewport(
-                PreviewLoadSurface::RightDockedPanel,
+                PreviewLoadSurface::MainWindow,
                 PreviewImageViewportMessage::ZoomedIn,
             ),
             PreviewMessage::ImageStepRequested(ImageStep::Next),
@@ -710,7 +710,7 @@ fn a_database_lists_its_tables_shows_the_first_one_and_a_click_picks_another() {
         ],
     };
     let path = PathBuf::from("/data/library.db");
-    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    let mut engine = test_engine(PreviewLoadSurface::MainWindow);
     drop(engine.start_sqlite_preview(path.clone(), &database));
     let state = engine.sqlite_preview.as_mut().expect("刚建好");
     state.table_data = Some(SqliteTableData {

@@ -34,17 +34,15 @@ impl FileBrowser {
         // 下面的过渡都按实际显示方式算：回收站里在列表和分栏之间换，显示不变，只记下选择。
         let previous_mode = self.tab().view_mode();
         let shown_mode = self.tab().view_mode_when_chosen(view_mode);
-        // 列表和图标网格展开着的是同一批文件夹：互相换不动它。
+        use BrowserViewMode::{Columns, Gallery, Icons, List};
+        // 列表、图标网格、画廊展开着的是同一批文件夹：互相换不动它。
         let transition_command = match (previous_mode, shown_mode) {
-            (BrowserViewMode::Columns, BrowserViewMode::List | BrowserViewMode::Icons) => {
+            (Columns, List | Icons | Gallery) => {
                 self.sync_expanded_directories_to_open_columns();
                 Task::none()
             }
-            (BrowserViewMode::List | BrowserViewMode::Icons, BrowserViewMode::Columns) => {
-                self.sync_open_column_directory_to_selection()
-            }
-            (BrowserViewMode::List | BrowserViewMode::Icons, _)
-            | (BrowserViewMode::Columns, BrowserViewMode::Columns) => Task::none(),
+            (List | Icons | Gallery, Columns) => self.sync_open_column_directory_to_selection(),
+            (List | Icons | Gallery, List | Icons | Gallery) | (Columns, Columns) => Task::none(),
         };
         let expanded_sorts = self.expanded_folder_sorts();
         self.tab_mut().choose_view_mode(view_mode);
@@ -55,18 +53,24 @@ impl FileBrowser {
         self.pending_keyboard_column_focus = None;
         self.user_config.browser_view_mode = view_mode;
         self.follow_terminal_panel_directory();
-        let (list_metadata_command, list_directory_summary_command) =
-            if shown_mode == BrowserViewMode::List {
-                (
-                    self.schedule_visible_directory_metadata(
-                        pane_id,
-                        Some(self.list_demand_viewport_after_view_switch()),
-                    ),
-                    self.schedule_visible_list_directory_summaries_for_pane(pane_id),
-                )
-            } else {
-                (Task::none(), Task::none())
-            };
+        // 离开了画廊、主窗口里没有别处接着画：大图不留在内存里。
+        if previous_mode == Gallery && self.preview_spot().is_none() {
+            self.preview_engine.clear_preview();
+        }
+        let (list_metadata_command, list_directory_summary_command) = match shown_mode {
+            List => (
+                self.schedule_visible_directory_metadata(
+                    pane_id,
+                    Some(self.list_demand_viewport_after_view_switch()),
+                ),
+                self.schedule_visible_list_directory_summaries_for_pane(pane_id),
+            ),
+            Gallery => (
+                self.schedule_selected_directory_metadata(pane_id),
+                Task::none(),
+            ),
+            Columns | Icons => (Task::none(), Task::none()),
+        };
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
             transition_command,
@@ -181,8 +185,8 @@ impl FileBrowser {
                         }
                     }
                 }
-                // 图标网格看得见哪几格由网格自己报，这里没有记着的位置。
-                BrowserViewMode::Icons => {}
+                // 图标网格、画廊看得见哪几格由它们自己报，这里没有记着的位置。
+                BrowserViewMode::Icons | BrowserViewMode::Gallery => {}
             }
         }
 

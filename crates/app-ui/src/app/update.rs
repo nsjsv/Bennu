@@ -57,12 +57,10 @@ impl FileBrowser {
         // 清掉;不把槽拆开,就只能在出口重新对齐一次。面板关闭时是空操作。
         let right_preview_panel_command = self.sync_right_dock_panels();
         self.sync_main_window_video_fullscreen();
+        let gallery_pictures_command = self.sync_gallery_pictures();
         // 预览区域的大小由窗口、右侧面板宽度和分隔条、终端开关一起决定，改它的入口很多：
-        // 在出口比一次，变了才让引擎重新看放大后要多少像素（超大图要补读露出来的块）。
-        let preview_surface_command = self
-            .preview_engine
-            .preview_surface_resized(self.preview_surface_viewport())
-            .map(Message::Preview);
+        // 在出口比一次，变了才让引擎重排文档、重新看放大后要多少像素（超大图要补读露出来的块）。
+        let preview_surface_command = self.fit_preview_to_surface();
         let entry_tags_command = self.start_entry_attribute_reads();
         let folder_styles_command = self.start_folder_style_reads();
         let git_status_command = self.sync_git_status();
@@ -75,7 +73,8 @@ impl FileBrowser {
         Task::batch([
             command,
             right_preview_panel_command,
-            crate::task::Task::preview(preview_surface_command),
+            preview_surface_command,
+            gallery_pictures_command,
             entry_tags_command,
             folder_styles_command,
             git_status_command,

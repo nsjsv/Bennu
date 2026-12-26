@@ -10,7 +10,7 @@ use tondo::{
 };
 use tondo_ui::{List, MAIN_WINDOW};
 
-use super::test_window::Window;
+use super::test_window::{Window, EVERY_VIEW};
 use super::MainShell;
 use crate::model::{
     BatchRenameMessage, BatchRenameRuleKind, BrowserViewMode, DirectoryEntrySnapshot,
@@ -93,13 +93,16 @@ fn shift(key: Key) -> InputEvent {
 }
 
 impl Window {
-    /// 第一个列表里从上往下第 `row` 小格里的一点（格子按 30 点算，落在哪一项上不要紧，不同就行）。
+    /// 第一个列表里顺着排的方向第 `row` 小格里的一点（格子按 30 点算，画廊那一条按 72，落在哪一项上不要紧，不同就行）。
     fn row(&self, row: usize) -> (f64, f64) {
         let area = self.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
-        (
-            f64::from(area.x + 60),
-            f64::from(area.y + 20 + 30 * row as i32),
-        )
+        let (x, y) = match self.browser().tab().view_mode() {
+            BrowserViewMode::Gallery => (36 + 72 * row as i32, 40),
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Columns => {
+                (60, 20 + 30 * row as i32)
+            }
+        };
+        (f64::from(area.x + x), f64::from(area.y + y))
     }
 
     fn point_at(&mut self, row: usize) {
@@ -294,11 +297,7 @@ fn timed(window: &mut Window, operation: &Operation) -> (Duration, Duration) {
 fn one_operation_fits_in_a_frame() {
     const BUDGET: Duration = Duration::from_millis(4);
     let wanted = std::env::var("OPERATION").unwrap_or_default();
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         for chosen in [Chosen::One, Chosen::All] {
             for operation in operations(chosen) {
                 if !operation.name.contains(&wanted) {

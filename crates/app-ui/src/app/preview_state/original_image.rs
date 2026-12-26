@@ -4,7 +4,7 @@
 //! 与宿主通知域耦合的档位刷新/尺寸入口，以及返回宿主 Task 的同名薄
 //! 转发（任务附录 A：列表缩略图子系统不随预览窗口下沉）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use file_core::DirectoryEntry;
 use crate::task::{Task, UiTask};
@@ -18,7 +18,7 @@ use crate::model::{ImagePreviewContent, Message, PreviewContent, PreviewSize, Pr
 use crate::thumbnail_cache::{
     ThumbnailHandleEntry, ThumbnailPriority, ThumbnailPurpose, PREVIEW_THUMBNAIL_MAX_EDGE,
 };
-use bennu_preview::engine::PendingPreviewThumbnailDisplay;
+use bennu_preview::engine::{PendingPreviewThumbnailDisplay, PreviewLoadSurface};
 use bennu_preview::original_image_preview::{
     ImageProbe, ImageProbeError, OriginalImagePreview, PreviewThumbnailStore,
 };
@@ -67,6 +67,18 @@ impl FileBrowser {
 
     pub(in crate::app) fn retry_image_preview(&mut self, path: PathBuf) -> Task<Message> {
         self.open_preview_for_resolved_path(path, file_core::FileKind::File)
+    }
+
+    /// 主窗口里要看 `path` 这张图：手上有它的缩略图就先画着（[`bennu_preview::engine::PreviewEngine::show_image_loading`] 拿正画着的
+    /// 垫底），不等读到尺寸。独立窗口要先知道图多大才开，照旧。
+    pub(in crate::app) fn show_thumbnail_while_loading(&mut self, path: &Path) {
+        if self.preview_engine.preview_load_surface != PreviewLoadSurface::MainWindow {
+            return;
+        }
+        if let Some(ready) = self.thumbnail_cache.largest_ready_for_source(path) {
+            let thumbnail = thumbnail_preview_content(path.to_path_buf(), ready.clone());
+            self.preview_engine.preview = Some(PreviewState::Ready(thumbnail));
+        }
     }
 
     fn request_preview_thumbnail_for_entry(
@@ -342,7 +354,7 @@ impl FileBrowser {
             bennu_preview::engine::PreviewLoadSurface::StandaloneWindow => {
                 self.close_preview_window()
             }
-            bennu_preview::engine::PreviewLoadSurface::RightDockedPanel => {
+            bennu_preview::engine::PreviewLoadSurface::MainWindow => {
                 self.preview_engine.preview = Some(PreviewState::ImageError { path, error });
                 Task::none()
             }

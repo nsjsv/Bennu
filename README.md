@@ -37,7 +37,7 @@ Developed and tested mainly on Wayland.
 
 ## Features
 
-- **Multi-column browsing, with a familiar list view too.** Expand directories column by column along the hierarchy, or switch to a list view better suited for scanning and sorting. Tabs and split panes let you work with multiple locations at once. A dock on the right holds info, tasks, quick actions, a folder tree, and a built-in terminal.
+- **Multi-column browsing, with a familiar list view too.** Expand directories column by column along the hierarchy, or switch to a list view better suited for scanning and sorting, a grid, or a gallery that shows one item large with the rest in a strip below. Tabs and split panes let you work with multiple locations at once. A dock on the right holds info, tasks, quick actions, a folder tree, and a built-in terminal.
 - **You decide the search scope.** Search the current directory recursively, your Home, or all indexed locations, add custom indexed directories in Settings, and filter by tag, type, or size. Indexing runs at the lowest priority in the background. Folders outside the index, or any folder while the background service is unavailable, are searched with a local scan.
 - **Take a peek instead of opening another app.** Preview text, Markdown, CSV tables, directory trees, archives, fonts, PDF, Office documents, images (including AVIF, HEIC, JPEG XL, and camera raw), audio, and video, with adjustable playback speed. Some formats need optional dependencies.
 - **Safe with files you don't trust.** Images and similar files are decoded in a separate, locked-down process; external tools such as ffmpeg, poppler, LibreOffice, 7z, and git only reach the files they work on and can't go online.

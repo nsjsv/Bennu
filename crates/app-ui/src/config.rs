@@ -234,6 +234,7 @@ pub(crate) fn browser_view_mode_from_config_value(value: &str) -> Option<Browser
         "columns" => Some(BrowserViewMode::Columns),
         "list" => Some(BrowserViewMode::List),
         "icons" => Some(BrowserViewMode::Icons),
+        "gallery" => Some(BrowserViewMode::Gallery),
         _ => None,
     }
 }
@@ -243,6 +244,7 @@ pub(crate) fn browser_view_mode_config_value(view_mode: BrowserViewMode) -> &'st
         BrowserViewMode::Columns => "columns",
         BrowserViewMode::List => "list",
         BrowserViewMode::Icons => "icons",
+        BrowserViewMode::Gallery => "gallery",
     }
 }
 

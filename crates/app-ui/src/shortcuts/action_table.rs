@@ -540,6 +540,16 @@ pub(super) const ACTIONS: &[ActionSpec] = &[
         keys: &[KeyPress::ctrl('3')],
     },
     ActionSpec {
+        action: ShortcutAction::GalleryView,
+        config_key: "gallery_view",
+        label: || tr!("Gallery View"),
+        icon: I::Gallery,
+        group: G::View,
+        scope: Browser,
+        reach: App,
+        keys: &[KeyPress::ctrl('4')],
+    },
+    ActionSpec {
         action: ShortcutAction::ZoomIn,
         config_key: "zoom_in",
         label: || tr!("Zoom In"),

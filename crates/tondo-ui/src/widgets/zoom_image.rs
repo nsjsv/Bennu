@@ -45,6 +45,8 @@ impl Placement {
 
 pub struct ZoomImage {
     image: Option<Image>,
+    /// 从别处长大过来的，来处画着的那张：自己的还没解好时先画它，不空着飞。
+    stand_in: Option<Image>,
     /// 盖在上面更清楚的几块，各占整张图的哪一部分。
     pieces: Vec<(Image, [f32; 4])>,
     /// 图的长宽比（宽、高）：原图还没到、先画占位小图时也按原图的比例摆。
@@ -73,6 +75,7 @@ pub struct ZoomImage {
 pub fn zoom_image(image: Option<Image>, width: f32, height: f32) -> ZoomImage {
     ZoomImage {
         image,
+        stand_in: None,
         pieces: Vec::new(),
         aspect: (width, height),
         target: FIT,
@@ -231,14 +234,19 @@ impl<S: 'static> Widget<S> for ZoomImage {
             && self
                 .pixels_beyond
                 .is_some_and(|pixels| board.width as f32 > pixels as f32 * 1.005);
-        let resample = match (self.moving(), self.pixelated || past_pixels) {
+        let rough = self.moving() || cx.is_in_passing();
+        let resample = match (rough, self.pixelated || past_pixels) {
             (_, true) => Resample::Pixels,
             (true, false) => Resample::Quick,
             (false, false) => Resample::Smooth,
         };
-        let pieces: Vec<(&Image, [f32; 4])> = self
-            .image
-            .iter()
+        self.stand_in = match &self.image {
+            Some(_) => None,
+            None => cx.picture_left().cloned().or(self.stand_in.take()),
+        };
+        let whole = self.image.as_ref().or(self.stand_in.as_ref());
+        let pieces: Vec<(&Image, [f32; 4])> = whole
+            .into_iter()
             .map(|image| (image, WHOLE))
             .chain(self.pieces.iter().map(|(image, area)| (image, *area)))
             .collect();
@@ -258,6 +266,10 @@ impl<S: 'static> Widget<S> for ZoomImage {
             paint_squares(painter, board, bounds, cx.scale);
         }
         self.shown.paint(&mut painter.clipped(bounds), (x, y));
+    }
+
+    fn picture(&self) -> Option<Image> {
+        self.image.as_ref().or(self.stand_in.as_ref()).cloned()
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

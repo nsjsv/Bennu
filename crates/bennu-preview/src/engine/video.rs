@@ -49,7 +49,7 @@ impl super::PreviewEngine {
         );
         // 「播下一个」接上的右侧面板也直接播。
         playback.opening = match (self.preview_load_surface, &queued) {
-            (PreviewLoadSurface::RightDockedPanel, None) => VideoOpening::ShowStill,
+            (PreviewLoadSurface::MainWindow, None) => VideoOpening::ShowStill,
             _ => VideoOpening::Play,
         };
         self.video_preview = Some(playback);

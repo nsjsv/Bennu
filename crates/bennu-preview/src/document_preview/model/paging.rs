@@ -8,17 +8,17 @@ use super::{
 impl PagedDocumentPreview {
     /// 内容宽：页宽加两边留白，不比视口窄（缩小后页居中）。
     pub(crate) fn content_width(&self) -> f32 {
-        (self.page_width + 2.0 * DOCUMENT_PAGE_SIDE_MARGIN).max(self.preview_width)
+        (self.page_width + 2.0 * DOCUMENT_PAGE_SIDE_MARGIN).max(self.preview_size.width)
     }
 
     /// 放大后横向滚到正中的位置。
     pub(crate) fn centered_horizontal_offset(&self) -> f32 {
-        ((self.content_width() - self.preview_width) / 2.0).max(0.0)
+        ((self.content_width() - self.preview_size.width) / 2.0).max(0.0)
     }
 
     pub(crate) fn horizontal_offset(&self) -> f32 {
         self.horizontal_offset
-            .min((self.content_width() - self.preview_width).max(0.0))
+            .min((self.content_width() - self.preview_size.width).max(0.0))
     }
 
     /// 视口中线落在哪页（页码框显示的那页，从 0 数）。

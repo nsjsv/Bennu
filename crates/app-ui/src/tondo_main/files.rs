@@ -17,7 +17,7 @@ use tondo_ui::{
     Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder, TextSize, Tone,
 };
 
-use super::entry_items::{of_entries, pane_shown};
+use super::entry_items::{of_entries, pane_shown, unfolding_in_groups};
 use super::menu::with_file_menu;
 use super::search_rows;
 use super::view::room_under_rail;
@@ -56,9 +56,10 @@ pub(super) fn files(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell
     // 每个位置一份：换了文件夹是另一份内容，滚动位置、条目都不从上一个文件夹带过来。分栏里换文件夹是各栏自己换。
     let place = match tab.view_mode() {
         BrowserViewMode::Columns if !failed => None,
-        BrowserViewMode::Columns | BrowserViewMode::List | BrowserViewMode::Icons => {
-            Some(tab.location.key())
-        }
+        BrowserViewMode::Columns
+        | BrowserViewMode::List
+        | BrowserViewMode::Icons
+        | BrowserViewMode::Gallery => Some(tab.location.key()),
     };
     let shown = match emptiness(&shell.browser, tab) {
         // 第一批结果还没到：原来看着的（搜之前的文件夹、上一次的结果）先留着，不空一下。
@@ -115,6 +116,9 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         BrowserViewMode::List => {
             detail_list(browser, pane).slides_under(room_under_rail(shell, pane))
         }
+        BrowserViewMode::Gallery => {
+            super::gallery::film(browser, pane).slides_under(room_under_rail(shell, pane))
+        }
     };
     let searching = tab.location.search();
     let list = match searching {
@@ -144,7 +148,11 @@ fn location_area(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         Some(empty) => empty_note(empty.into_text(), searching),
         None => space(0, 0).into(),
     };
-    let area = with_file_menu(noted(list.into(), swap(note).fading_in().into()), folder);
+    let shown = match tab.view_mode() {
+        BrowserViewMode::Gallery => super::gallery::gallery(shell, pane, list.into()),
+        BrowserViewMode::Columns | BrowserViewMode::List | BrowserViewMode::Icons => list.into(),
+    };
+    let area = with_file_menu(noted(shown, swap(note).fading_in().into()), folder);
     match target {
         Some(target) => dropped_into(area, target).into(),
         None => area,
@@ -483,7 +491,8 @@ fn detail_list(browser: &FileBrowser, pane: BrowserPaneId) -> List<MainShell> {
     })
     .on_shown(items_shown(Rc::clone(&items), pane))
     .header_menu(move |shell: &MainShell| column_menu(shell, pane));
-    let list = of_entries(list, browser, pane, &items).striped();
+    let list = of_entries(list, browser, pane, &items);
+    let list = unfolding_in_groups(list, browser, pane, &items).striped();
     // 搜索里是这次搜索的顺序，按相关度排时哪一列都没有。
     let direction = |kind: ListColumnKind| match location.search() {
         Some(search) => search.column_sort_direction(kind),

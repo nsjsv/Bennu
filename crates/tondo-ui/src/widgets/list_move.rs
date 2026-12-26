@@ -69,7 +69,7 @@ impl<S: 'static> List<S> {
                 moving.pointer = (x, y);
                 if moving.dragging
                     && moving.scrolled_at.is_none()
-                    && self.scroll_speed(cx, y) != 0.0
+                    && self.scroll_speed(cx, (x, y)) != 0.0
                 {
                     moving.scrolled_at = Some(cx.now());
                     cx.wake_after(Duration::ZERO);
@@ -81,7 +81,7 @@ impl<S: 'static> List<S> {
             // 自动滚的一帧：按过去的时间滚一段，线跟着指针下面换了的行走。
             (Event::Wake, Some(mut moving)) => {
                 if let Some(last) = moving.scrolled_at {
-                    let speed = self.scroll_speed(cx, moving.pointer.1);
+                    let speed = self.scroll_speed(cx, moving.pointer);
                     moving.scrolled_at = (speed != 0.0).then(|| cx.now());
                     if speed != 0.0 {
                         let seconds = cx.now().saturating_duration_since(last).as_secs_f64();

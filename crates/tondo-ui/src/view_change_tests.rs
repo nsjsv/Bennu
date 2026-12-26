@@ -4,11 +4,11 @@
 use tondo::Rect;
 
 use super::harness::Harness;
-use crate::widgets::layout::Space;
+use crate::widgets::layout::{ContainerWidget, Space};
 use crate::widgets::list::header::Header;
 use crate::{
-    container, details, grid, list, morph, row, space, swap, text, App, Column, Element, Morph,
-    Selection, Tone, WindowId, MAIN_WINDOW,
+    column, container, details, fill, filmstrip, grid, list, morph, row, space, swap, text, App,
+    Column, Element, Selection, Tone, WindowId, MAIN_WINDOW,
 };
 
 const HEADER: i32 = 32;
@@ -20,6 +20,8 @@ enum View {
     Columns,
     /// 前两个在左边一栏，别的在右边一栏。
     Halves,
+    /// 横着排在最底下的一条。
+    Strip,
 }
 
 struct Files {
@@ -59,10 +61,17 @@ impl App for Files {
                 let right = list(38, 24.0, |_, index| icon(2 + index, 14.0));
                 row![left, right].into()
             }
+            View::Strip => {
+                let strip = filmstrip(40, (60.0, 60.0), |_, index| icon(index, 40.0));
+                column![container(text("")).height(fill()), strip].into()
+            }
         };
-        swap(content.key(matches!(self.view, View::Columns | View::Halves)))
-            .flying()
-            .into()
+        let widget = match self.view {
+            View::Table | View::Grid => "一个列表",
+            View::Columns | View::Halves => "两栏",
+            View::Strip => "一条",
+        };
+        swap(content.key(widget)).flying().into()
     }
 }
 
@@ -147,7 +156,7 @@ fn what_both_views_have_flies_across_and_is_drawn_once() {
         assert_eq!(harness.pixel(x, y), accent, "第 {frame} 帧里没画出来");
         flown.push(icon);
         if frame == 0 {
-            let opacities = harness.runtime.opacities_of::<Morph<Files>>(MAIN_WINDOW);
+            let opacities = harness.runtime.opacities_of::<ContainerWidget>(MAIN_WINDOW);
             let hidden = opacities.iter().filter(|opacity| **opacity == 0.0).count();
             // 每行一个「大小」，再加列头的两个标题。
             let rows = harness.runtime.bounds_of::<crate::Text>(MAIN_WINDOW).len() - 2;
@@ -194,6 +203,30 @@ fn what_flies_in_from_another_lane_is_seen_all_the_way() {
         "从左边那一栏里过来：{path:?}，那一栏 {lands_in:?}"
     );
     assert!(lands_in.contains_rect(*path.last().expect("飞了几帧")));
+}
+
+/// 网格换成底下一条、换回来：一路都看得见，没有被那一条的边裁掉。
+#[test]
+fn what_flies_into_a_strip_and_out_again_is_seen_all_the_way() {
+    let icon = |harness: &Harness<Files>| harness.runtime.bounds_of::<Space>(MAIN_WINDOW)[2];
+    let center = |at: Rect| (at.x + at.width / 2, at.y + at.height / 2);
+    let mut harness = files(View::Grid);
+    let accent = {
+        let (x, y) = center(icon(&harness));
+        harness.pixel(x, y)
+    };
+    for view in [View::Strip, View::Grid] {
+        let was = icon(&harness);
+        let path = change(&mut harness, view, |harness| {
+            let at = icon(harness);
+            let (x, y) = center(at);
+            assert_eq!(harness.pixel(x, y), accent, "飞到 {at:?} 时没画出来");
+            at
+        });
+        let landed = *path.last().expect("飞了几帧");
+        assert!((path[0].y - was.y).abs() < 40, "{was:?} → {path:?}");
+        assert!((landed.y - was.y).abs() > 100, "{was:?} → {landed:?}");
+    }
 }
 
 /// 只有新看法才有的（大小那一列）等飞的走过一半再淡入，不一下子冒出来。

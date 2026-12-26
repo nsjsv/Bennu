@@ -10,6 +10,7 @@ use bennu_ui_types::Size;
 use sandboxed_decoding::protocol::DecodeBound;
 
 use crate::commands::preview::original_image_preview_command;
+use crate::document_preview::PageFit;
 use crate::image_preview_viewport::{
     image_preview_zoom_multiplier, ImagePreviewViewport, PreviewImageViewportMessage,
     IMAGE_PREVIEW_ZOOM_STEP,
@@ -105,10 +106,17 @@ impl super::PreviewEngine {
         self.load_full_image_when_magnified(panel, fit)
     }
 
-    /// 预览区域改了大小（窗口拉大、右侧面板变宽变高、底部终端开关）：适应窗口的大小跟着变，
-    /// 放大后要的像素也变了，和缩放、平移之后一样，重新看要不要原尺寸、要读哪些块。大小没变时
+    /// 预览区域改了大小（窗口拉大、右侧面板变宽变高、底部终端开关）：文档重排（页默认多宽见 `page_fit`）；图适应窗口的
+    /// 大小跟着变，放大后要的像素也变了，和缩放、平移之后一样，重新看要不要原尺寸、要读哪些块。大小没变时
     /// 什么都不做，宿主每条消息处理完都可以问一次，不用在每个改大小的入口各接一遍。
-    pub fn preview_surface_resized(&mut self, panel_size: PreviewSize) -> Task<PreviewMessage> {
+    pub fn preview_surface_resized(
+        &mut self,
+        panel_size: PreviewSize,
+        page_fit: PageFit,
+    ) -> Task<PreviewMessage> {
+        if let Some(PreviewState::Ready(PreviewContent::PagedDocument(_))) = &self.preview {
+            return self.fit_document_preview(panel_size, page_fit);
+        }
         if self.image_surface == Some(panel_size) {
             return Task::none();
         }

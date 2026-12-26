@@ -2,6 +2,7 @@
 //! （[`crate::right_dock`]）；手势由 Tondo 的栏认，认完把结果交给状态机。栏和文件区之间一道线，
 //! 线上左右拖改宽。右键（面板里没有自己菜单的地方）开关各面板、锁定。
 
+use bennu_preview::tondo_panel::no_preview;
 use tondo_ui::{
     container, context_menu, dock, fill, menu_item, row, space, split, Axis, DockDrop, Element,
     MenuItem, Tone,
@@ -10,7 +11,7 @@ use tondo_ui::{
 use super::{dock_actions, dock_folders, dock_info, dock_tasks, MainShell};
 use crate::app::dock_hover::DockHoverMessage;
 use crate::app::right_dock::RightDockMessage;
-use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
+use crate::app::main_window_preview::{PreviewSpot, PANEL_CONTENT_PADDING};
 use crate::config::{MAX_RIGHT_DOCK_WIDTH, MIN_COLUMN_WIDTH, MIN_RIGHT_DOCK_WIDTH};
 use crate::model::Message;
 use crate::right_dock::dock_panel_label;
@@ -110,12 +111,16 @@ fn panel(shell: &MainShell, panel: DockPanel) -> Element<MainShell> {
     }
 }
 
-/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时写一句「选一项来预览」。
+/// 预览面板的内容；没有可画的（没选东西，或会话里的内容不是面板的目标）时写一句「选一项来预览」，画廊正画着时说在那边。
 fn docked_preview(shell: &MainShell) -> Element<MainShell> {
-    if !shell.browser.right_preview_panel_shows_preview() {
-        return bennu_preview::tondo_panel::no_preview(tr!("Select an item to preview"));
+    let browser = &shell.browser;
+    if browser.preview_spot() == Some(PreviewSpot::Gallery) {
+        return no_preview(tr!("Shown in the gallery"));
     }
-    bennu_preview::tondo_panel::docked_preview(shell)
+    match browser.main_window_shows_preview() {
+        true => bennu_preview::tondo_panel::docked_preview(shell),
+        false => no_preview(tr!("Select an item to preview")),
+    }
 }
 
 /// 栏的右键菜单：每个面板一行（勾着的是在栏里，点了开关），再是锁定、显示指针停着的项目。面板里多出来的那一段

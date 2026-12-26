@@ -306,6 +306,7 @@ impl FileBrowser {
             A::ColumnsView => self.tab().chosen_view_mode() == BrowserViewMode::Columns,
             A::ListView => self.tab().chosen_view_mode() == BrowserViewMode::List,
             A::IconsView => self.tab().chosen_view_mode() == BrowserViewMode::Icons,
+            A::GalleryView => self.tab().chosen_view_mode() == BrowserViewMode::Gallery,
             A::ToggleRightDock => dock.is_visible(),
             A::TogglePreviewPanel => dock.shows(DockPanel::Preview),
             A::ToggleInfoPanel => dock.shows(DockPanel::Info),

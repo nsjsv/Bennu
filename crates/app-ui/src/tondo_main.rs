@@ -25,6 +25,7 @@ mod dock_tasks;
 mod entry_items;
 mod entry_marks;
 mod files;
+mod gallery;
 #[cfg(test)]
 mod garbled_names_tests;
 mod icon_grid;
@@ -417,7 +418,7 @@ impl bennu_preview::tondo_panel::PreviewHost for MainShell {
         size: bennu_preview::preview::PreviewSize,
     ) {
         match surface {
-            bennu_preview::engine::PreviewLoadSurface::RightDockedPanel => {
+            bennu_preview::engine::PreviewLoadSurface::MainWindow => {
                 self.dispatch(crate::model::Message::RightDock(
                     crate::app::right_dock::RightDockMessage::PreviewMeasured(size),
                 ))

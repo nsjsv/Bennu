@@ -96,8 +96,8 @@ impl<S: 'static> List<S> {
         let (beside, above) = self.glow_gap();
         let (beside, above) = (cx.px(beside).round() as i32, cx.px(above).round() as i32);
         let across = self.table().map_or(0, |table| table.across.pixel_offset());
-        let left = cx.bounds.x - across as i32;
-        let top = cx.bounds.y + self.pinned - self.scroller.pixel_offset() as i32;
+        let left = -across as i32;
+        let top = self.pinned - self.scroller.pixel_offset() as i32;
         for item in self.menu_on.iter().filter(|item| self.items.contains(item)) {
             let (y, _, column) = self.lines.place(item);
             let (x, y) = (column as f64 * unit_x, y * scale);
@@ -107,6 +107,8 @@ impl<S: 'static> List<S> {
                 left + (x + unit_x).round() as i32 - beside,
                 top + (y + unit_y).round() as i32 - above,
             );
+            let rect = self.course.turn_rect(rect);
+            let rect = rect.translate(cx.bounds.x, cx.bounds.y);
             let (radius, width) = (cx.px(cx.theme.radius.row), cx.px(MENU_RING).round());
             painter.stroke_rounded_rect(rect, radius, width, cx.theme.palette.accent);
         }
@@ -316,7 +318,7 @@ impl<S: 'static> List<S> {
     /// 指针下面是第几个条目：落在格子里排了东西的那块才算，格子之间的空白、滚到列头底下的、只给人看的
     /// 那几项都不算（点上去和点空白一样）。
     pub(super) fn hit(&self, cx: &EventCx<'_, S>, x: f64, y: f64) -> Option<usize> {
-        if y < f64::from(cx.bounds().y + self.pinned) {
+        if self.above_items(cx, (x, y)) {
             return None;
         }
         let mut choosable = self.items.clone().filter(|&index| !self.is_inert(index));
@@ -329,12 +331,23 @@ impl<S: 'static> List<S> {
 
     /// 窗口里的点在内容里的哪儿（物理像素，原点是第一个条目的左上角）：按现在滚到的地方算，
     /// 自动滚时排版还没跟上也对。
-    pub(super) fn to_content(&self, cx: &EventCx<'_, S>, (x, y): (f64, f64)) -> (f64, f64) {
-        let bounds = cx.bounds();
+    pub(super) fn to_content(&self, cx: &EventCx<'_, S>, at: (f64, f64)) -> (f64, f64) {
+        let (x, y) = self.in_list(cx.bounds(), at);
         let across = self.table().map_or(0, |table| table.across.pixel_offset());
         (
-            x - f64::from(bounds.x) + across as f64,
-            y - f64::from(bounds.y + self.pinned) + self.scroller.pixel_offset() as f64,
+            x + across as f64,
+            y - f64::from(self.pinned) + self.scroller.pixel_offset() as f64,
         )
+    }
+
+    /// 窗口里的点相对列表起点在哪（物理像素），按排的方向算（[`super::course`]）。
+    pub(super) fn in_list(&self, bounds: Rect, (x, y): (f64, f64)) -> (f64, f64) {
+        self.course
+            .turn((x - f64::from(bounds.x), y - f64::from(bounds.y)))
+    }
+
+    /// 窗口里的点在条目前面空着的那一截上（列头）。
+    pub(super) fn above_items(&self, cx: &EventCx<'_, S>, at: (f64, f64)) -> bool {
+        self.in_list(cx.bounds(), at).1 < f64::from(self.pinned)
     }
 }

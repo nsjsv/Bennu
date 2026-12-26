@@ -5,7 +5,7 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 
 use super::*;
 use crate::app::info_panel::InfoTarget;
-use crate::app::right_preview_panel::PreviewLoadSurface;
+use crate::app::main_window_preview::PreviewLoadSurface;
 use crate::config;
 use crate::model::{BrowserLocation, PreviewState};
 

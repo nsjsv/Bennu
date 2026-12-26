@@ -553,7 +553,7 @@ fn the_side_panel_pans_within_its_own_size_while_the_window_holds_the_session() 
     )));
     let panel = |message| {
         Message::Preview(PreviewMessage::PreviewImageViewport(
-            PreviewLoadSurface::RightDockedPanel,
+            PreviewLoadSurface::MainWindow,
             message,
         ))
     };
@@ -573,7 +573,7 @@ fn the_side_panel_pans_within_its_own_size_while_the_window_holds_the_session() 
     );
 
     // 拖到底：图片边缘停在侧边的边缘上（按窗口的大小算会远得多）。
-    let size = browser.right_preview_panel_viewport();
+    let size = browser.main_window_preview_viewport();
     let (fit_width, fit_height) = bennu_preview::preview::image_preview_size(size, 1, 1);
     let viewport = browser.preview_engine.image_viewports.panel;
     let slack = |scaled: f32, side: f32| ((scaled - side) / 2.0).max(0.0);
@@ -709,7 +709,7 @@ fn files_over_the_limit_never_start_their_loader() {
 /// 远程文件先量后下：超限不下载；没超限时只有空格窗口下载，面板直接读挂载路径。
 #[test]
 fn remote_files_are_measured_before_they_are_downloaded() {
-    use crate::app::right_preview_panel::PreviewLoadSurface;
+    use crate::app::main_window_preview::PreviewLoadSurface;
     use crate::sidebar_devices::SidebarDeviceEntry;
     use desktop_linux::{StorageDeviceAccess, StorageDeviceId};
 
@@ -754,7 +754,7 @@ fn remote_files_are_measured_before_they_are_downloaded() {
         Some(PreviewState::DownloadingRemoteFile(_))
     ));
 
-    let panel = opened(PreviewLoadSurface::RightDockedPanel, 1024);
+    let panel = opened(PreviewLoadSurface::MainWindow, 1024);
     assert!(panel.preview_engine.pending_document_preview.is_some());
 }
 

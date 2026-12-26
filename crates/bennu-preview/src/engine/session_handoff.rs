@@ -104,7 +104,7 @@ impl super::PreviewEngine {
     /// 关窗口，内容原样还给侧边面板：声音停下（关窗口就该安静，位置留着，面板里按播放接着
     /// 放），窗口自己的状态和关窗口一样复位。
     pub fn hand_session_to_panel(&mut self) -> Option<Id> {
-        self.preview_load_surface = PreviewLoadSurface::RightDockedPanel;
+        self.preview_load_surface = PreviewLoadSurface::MainWindow;
         self.quiet_audio_for_panel();
         self.quiet_video_for_panel();
         self.dismiss_preview_window()

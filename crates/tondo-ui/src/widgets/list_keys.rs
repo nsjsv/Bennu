@@ -4,11 +4,13 @@
 //! 字母层）。按着 Alt 的、带修饰键的回车也不管；应用的快捷键（[`List::shortcut_keys`]）先归应用。
 
 use std::hash::Hash;
+use std::ops::Range;
 use std::rc::Rc;
 
 use tondo::{Key, KeyInput, Rect};
 
 use super::super::scroller::GUTTER;
+use super::course::Course;
 use super::{CursorDue, List};
 use crate::element::hash_key;
 use crate::selection::Selection;
@@ -161,7 +163,7 @@ impl<S: 'static> List<S> {
             .then_some(if key == Key::End { last } else { 0 });
         };
         let lines = &self.lines;
-        let target = match key {
+        let target = match self.course.turn_key(key) {
             Key::Up => lines.step_line(at, false).unwrap_or(at),
             Key::Down => lines.step_line(at, true).unwrap_or(at),
             Key::Left if grid => at.saturating_sub(1),
@@ -197,18 +199,43 @@ impl<S: 'static> List<S> {
             .filter(|&cursor| cursor < self.count)?;
         let scale = f64::from(scale);
         let (top, _, column) = self.lines.place(cursor);
+        let view = self.course.turn_rect(bounds);
         let cell =
-            (f64::from(bounds.width) - f64::from(GUTTER) * scale) / self.lines.columns() as f64;
+            (f64::from(view.width) - f64::from(GUTTER) * scale) / self.lines.columns() as f64;
         let bottom = (top + f64::from(self.row_height)) * scale
             - self.scroller.pixel_offset() as f64
             + f64::from(self.pinned);
         // 选中的那一项滚到看不见了：菜单不跟着它弹到外面去。
-        (bottom > f64::from(self.pinned) && bottom <= f64::from(bounds.height)).then(|| {
+        (bottom > f64::from(self.pinned) && bottom <= f64::from(view.height)).then(|| {
+            // 左边、下沿，按窗口里的看。
+            let row = f64::from(self.row_height) * scale;
+            let (left, _) = self.course.turn((column as f64 * cell, bottom - row));
+            let (_, bottom) = self.course.turn(((column + 1) as f64 * cell, bottom));
             (
-                f64::from(bounds.x) + column as f64 * cell + f64::from(MENU_INSET_X) * scale,
+                f64::from(bounds.x) + left + f64::from(MENU_INSET_X) * scale,
                 f64::from(bounds.y) + bottom,
             )
         })
+    }
+
+    /// 光标那一项（按排的方向，[`super::course`]）要露着的那一段。
+    fn cursor_span(&self, viewport: f64) -> Option<Range<f64>> {
+        let cursor = self.selection.cursor();
+        let (top, ..) = self
+            .lines
+            .place(cursor.filter(|&cursor| cursor < self.count)?);
+        let row = top..top + f64::from(self.row_height);
+        Some(self.course.shows(row, viewport))
+    }
+
+    /// 胶片条上光标那一项就在（或者正滑去）它该在的正中。
+    pub(super) fn centred_on_cursor(&self) -> bool {
+        let span = self.cursor_span(self.scroller.viewport());
+        let centred = |span: Range<f64>| {
+            let wanted = self.scroller.revealing(span.start, span.end);
+            (wanted - self.scroller.heading()).abs() < 0.5
+        };
+        self.course == Course::Across && span.is_some_and(centred)
     }
 
     /// 光标那一项该露出来又滚在外面就滚过去；`viewport` 是看得见的高度。返回是不是要滑过去。
@@ -217,23 +244,17 @@ impl<S: 'static> List<S> {
             return false;
         }
         let due = std::mem::replace(&mut self.cursor_due, CursorDue::Shown);
-        let Some(cursor) = self
-            .selection
-            .cursor()
-            .filter(|&cursor| cursor < self.count)
-        else {
+        let Some(shown) = self.cursor_span(viewport) else {
             return false;
         };
-        let (top, ..) = self.lines.place(cursor);
-        let bottom = top + f64::from(self.row_height);
         match due {
             CursorDue::Shown => false,
             CursorDue::Arriving => {
-                self.scroller.show(top, bottom, viewport);
+                self.scroller.show(shown.start, shown.end, viewport);
                 false
             }
             CursorDue::Moved => {
-                self.scroller.reveal(top, bottom);
+                self.scroller.reveal(shown.start, shown.end);
                 true
             }
         }

@@ -18,7 +18,7 @@ pub(crate) fn displayed_address_directory<'a>(
         BrowserViewMode::Columns => deepest_open_column_directory
             .map(PathBuf::as_path)
             .unwrap_or(current_dir),
-        BrowserViewMode::List | BrowserViewMode::Icons => current_dir,
+        BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => current_dir,
     }
 }
 

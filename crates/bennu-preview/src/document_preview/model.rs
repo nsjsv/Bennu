@@ -12,15 +12,25 @@ use super::resources::{
 use super::text_layer::DocumentText;
 use super::DocumentPreviewWorkspace;
 use crate::picture::Picture;
+use crate::preview::PreviewSize;
 use crate::text_document::SearchDirection;
 
 pub(crate) const MAX_DOCUMENT_PAGES: usize = 10_000;
-/// 缩放相对「铺满宽度」：最小一半，最大四倍，按钮和按键一档 1.25 倍。
+/// 缩放相对默认的页宽（[`PageFit`]）：最小一半，最大四倍，按钮和按键一档 1.25 倍。
 pub(crate) const DOCUMENT_MIN_ZOOM: f32 = 0.5;
 pub(crate) const DOCUMENT_MAX_ZOOM: f32 = 4.0;
 pub const DOCUMENT_ZOOM_STEP: f32 = 1.25;
 const DOCUMENT_PAGE_SIDE_MARGIN: f32 = 12.0;
 const DOCUMENT_PAGE_GAP: f32 = 12.0;
+
+/// 没缩放时页多宽。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageFit {
+    /// 铺满宽度：好读，往下滚。
+    Width,
+    /// 第一页整页看得全，像看一张图。
+    WholePage,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocumentPreviewRequestKey {
@@ -263,9 +273,9 @@ pub struct PagedDocumentPreview {
     render_generation: u64,
     layout_generation: u64,
     width_bucket: u32,
-    preview_width: f32,
-    preview_height: f32,
-    /// 相对铺满宽度的缩放；页宽 = 铺满宽度 × zoom。
+    preview_size: PreviewSize,
+    page_fit: PageFit,
+    /// 相对默认页宽（`page_fit` 定的）的缩放；页宽 = 默认页宽 × zoom。
     zoom: f32,
     /// 屏幕缩放倍数：页按物理像素渲染，高分屏上字不糊。
     render_scale: f32,
@@ -294,16 +304,16 @@ impl PagedDocumentPreview {
     pub(crate) fn new(
         prepared: PreparedDocumentPreview,
         document_cancellation: CancellationToken,
-        preview_width: f32,
-        preview_height: f32,
+        preview_size: PreviewSize,
+        page_fit: PageFit,
         render_scale: f32,
     ) -> Result<Self, String> {
         if prepared.pages.is_empty() || prepared.pages.len() > MAX_DOCUMENT_PAGES {
             return Err(tr!("PDF preview has an invalid page count"));
         }
         let render_scale = render_scale.max(1.0);
-        let page_width = document_page_width(preview_width);
-        let viewport_height = document_viewport_height(preview_height);
+        let page_width = document_page_width(prepared.pages[0], preview_size, page_fit);
+        let viewport_height = document_viewport_height(preview_size.height);
         let width_bucket = render_width_bucket(page_width * render_scale);
         let mut preview = Self {
             key: prepared.key,
@@ -314,8 +324,8 @@ impl PagedDocumentPreview {
             render_generation: 1,
             layout_generation: 1,
             width_bucket,
-            preview_width,
-            preview_height,
+            preview_size,
+            page_fit,
             zoom: 1.0,
             render_scale,
             page_width,
@@ -417,15 +427,17 @@ impl PagedDocumentPreview {
 
     pub(crate) fn resize(
         &mut self,
-        preview_width: f32,
-        preview_height: f32,
+        preview_size: PreviewSize,
+        page_fit: PageFit,
     ) -> Result<f32, String> {
-        if self.preview_width == preview_width && self.preview_height == preview_height {
+        if self.preview_size == preview_size && self.page_fit == page_fit {
             return Ok(self.viewport_offset);
         }
+        self.preview_size = preview_size;
+        self.page_fit = page_fit;
         // 换了视口宽度，原来横向看到哪已经对不上。
         self.horizontal_offset = 0.0;
-        self.relayout(preview_width, preview_height, self.zoom)
+        self.relayout(self.zoom)
     }
 
     pub(crate) fn zoom(&self) -> f32 {
@@ -438,26 +450,20 @@ impl PagedDocumentPreview {
         if (zoom - self.zoom).abs() <= f32::EPSILON {
             return Ok(self.viewport_offset);
         }
-        let offset = self.relayout(self.preview_width, self.preview_height, zoom)?;
+        let offset = self.relayout(zoom)?;
         // 页面比视口宽了停在正中，两边一样多。
         self.horizontal_offset = self.centered_horizontal_offset();
         Ok(offset)
     }
 
-    fn relayout(
-        &mut self,
-        preview_width: f32,
-        preview_height: f32,
-        zoom: f32,
-    ) -> Result<f32, String> {
+    fn relayout(&mut self, zoom: f32) -> Result<f32, String> {
         let anchor = self.scroll_anchor();
-        let next_page_width = document_page_width(preview_width) * zoom;
-        let next_viewport_height = document_viewport_height(preview_height);
+        let next_page_width =
+            document_page_width(self.pages[0], self.preview_size, self.page_fit) * zoom;
+        let next_viewport_height = document_viewport_height(self.preview_size.height);
         let next_bucket = render_width_bucket(next_page_width * self.render_scale);
         self.zoom = zoom;
         self.layout_generation = self.layout_generation.wrapping_add(1);
-        self.preview_width = preview_width;
-        self.preview_height = preview_height;
         self.page_width = next_page_width;
         self.viewport_height = next_viewport_height;
         if next_bucket != self.width_bucket {
@@ -678,8 +684,20 @@ struct ScrollAnchor {
     page_fraction: f32,
 }
 
-pub(crate) fn document_page_width(preview_width: f32) -> f32 {
-    (preview_width - 2.0 * DOCUMENT_PAGE_SIDE_MARGIN).max(1.0)
+pub(crate) fn document_page_width(
+    first_page: DocumentPageSize,
+    room: PreviewSize,
+    page_fit: PageFit,
+) -> f32 {
+    let full = (room.width - 2.0 * DOCUMENT_PAGE_SIDE_MARGIN).max(1.0);
+    match page_fit {
+        PageFit::Width => full,
+        PageFit::WholePage => {
+            let whole = f64::from(room.height) * first_page.width / first_page.height;
+            // 往小取整：高出半个像素也会冒出滚动条。
+            full.min(whole.floor().max(1.0) as f32)
+        }
+    }
 }
 
 pub(crate) fn document_viewport_height(preview_height: f32) -> f32 {

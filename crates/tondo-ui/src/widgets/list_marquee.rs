@@ -12,7 +12,6 @@ use super::List;
 use crate::element::{hash_key, Element};
 use crate::selection::Selection;
 use crate::tree::NodeId;
-use crate::units::Constraints;
 use crate::widget::{Change, EventCx, LayoutCx};
 use crate::widgets::scroller::edge_speed;
 
@@ -54,7 +53,7 @@ impl<S: 'static> List<S> {
                     cx.tree.bounds(cell),
                     cx.tree.bounds(cx.tree.children(cell)[0]),
                 );
-                content.translate(-cell.x, -cell.y)
+                self.course.turn_rect(content.translate(-cell.x, -cell.y))
             });
         Marquee {
             origin: self.to_content(cx, at),
@@ -73,7 +72,7 @@ impl<S: 'static> List<S> {
         pointer: (f64, f64),
     ) {
         marquee.pointer = pointer;
-        if marquee.scrolled_at.is_none() && self.scroll_speed(cx, pointer.1) != 0.0 {
+        if marquee.scrolled_at.is_none() && self.scroll_speed(cx, pointer) != 0.0 {
             marquee.scrolled_at = Some(cx.now());
             cx.wake_after(Duration::ZERO);
         }
@@ -85,7 +84,7 @@ impl<S: 'static> List<S> {
         let Some(last) = marquee.scrolled_at else {
             return;
         };
-        let speed = self.scroll_speed(cx, marquee.pointer.1);
+        let speed = self.scroll_speed(cx, marquee.pointer);
         if speed == 0.0 {
             marquee.scrolled_at = None;
             return;
@@ -103,10 +102,11 @@ impl<S: 'static> List<S> {
         cx.invalidate(Change::LAYOUT);
     }
 
-    /// 指针在 `y` 时每秒滚多少逻辑像素：往上是负的，不在边上是零。上边是列头下面。
-    pub(super) fn scroll_speed(&self, cx: &EventCx<'_, S>, y: f64) -> f64 {
-        let bounds = cx.bounds();
-        edge_speed((bounds.y + self.pinned, bounds.bottom()), y, cx.scale())
+    /// 指针在窗口里的 `at` 时每秒滚多少逻辑像素：往上是负的，不在边上是零。上边是列头下面。
+    pub(super) fn scroll_speed(&self, cx: &EventCx<'_, S>, at: (f64, f64)) -> f64 {
+        let (_, y) = self.in_list(cx.bounds(), at);
+        let bounds = self.course.turn_rect(cx.bounds());
+        edge_speed((self.pinned, bounds.height), y, cx.scale())
     }
 
     /// 按框现在盖住的重算选中，交给应用；框本身在下次排版时摆。
@@ -163,6 +163,7 @@ impl<S: 'static> List<S> {
         let band = self.band.expect("有框才有条");
         let (top, bottom) = self.line_pixels(line);
         let mut element = Element::new(Strip {
+            course: self.course,
             top: f64::from(band.y) >= top,
             bottom: f64::from(band.bottom()) <= bottom,
         });
@@ -186,15 +187,9 @@ impl<S: 'static> List<S> {
             let (top, bottom) = self.line_pixels(line);
             let top = top.max(f64::from(band.y)).round();
             let bottom = bottom.min(f64::from(band.bottom())).round();
-            cx.measure(
-                node,
-                Constraints::tight(band.width as f32, (bottom - top) as f32),
-            );
-            cx.place(
-                node,
-                (f64::from(band.x) + origin.0) as f32,
-                (top + origin.1) as f32,
-            );
+            let at = (f64::from(band.x) + origin.0, top + origin.1);
+            let size = (f64::from(band.width), bottom - top);
+            self.course.seat(cx, node, at, size);
         }
     }
 

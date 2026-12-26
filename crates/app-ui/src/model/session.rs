@@ -402,6 +402,7 @@ fn view_mode_from_stored(view_mode: StoredBrowserViewMode) -> BrowserViewMode {
         StoredBrowserViewMode::Columns => BrowserViewMode::Columns,
         StoredBrowserViewMode::List => BrowserViewMode::List,
         StoredBrowserViewMode::Icons => BrowserViewMode::Icons,
+        StoredBrowserViewMode::Gallery => BrowserViewMode::Gallery,
     }
 }
 
@@ -410,6 +411,7 @@ fn view_mode_to_stored(view_mode: BrowserViewMode) -> StoredBrowserViewMode {
         BrowserViewMode::Columns => StoredBrowserViewMode::Columns,
         BrowserViewMode::List => StoredBrowserViewMode::List,
         BrowserViewMode::Icons => StoredBrowserViewMode::Icons,
+        BrowserViewMode::Gallery => StoredBrowserViewMode::Gallery,
     }
 }
 

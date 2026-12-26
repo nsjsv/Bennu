@@ -102,7 +102,7 @@ fn frame(path: &Path, generation: u64) -> VideoPreviewFrame {
 
 #[test]
 fn right_panel_shows_a_still_and_waits_for_play_while_the_window_plays_at_once() {
-    let (panel, _) = opened(PreviewLoadSurface::RightDockedPanel, 1);
+    let (panel, _) = opened(PreviewLoadSurface::MainWindow, 1);
     assert_eq!(playback(&panel).status, VideoPreviewPlaybackStatus::Ready);
     assert!(panel.active_video_preview_stream().is_none());
     assert_eq!(playback(&panel).position, Duration::ZERO);
@@ -276,7 +276,7 @@ async fn a_single_click_toggles_after_the_double_click_window_and_a_double_click
 
 #[test]
 fn silent_videos_run_on_the_wall_clock_without_an_audio_error() {
-    let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 0);
+    let (mut engine, _) = opened(PreviewLoadSurface::MainWindow, 0);
     assert!(matches!(playback(&engine).sound, VideoSound::Silent));
     drop(engine.toggle_video_preview_playback());
     assert_eq!(
@@ -343,7 +343,7 @@ fn audio_content_opens_its_own_playback_and_window() {
     assert_eq!(window.preview_window_profile, PreviewWindowProfile::Audio);
     assert!(window.audio_preview.is_some());
 
-    let mut panel = engine(PreviewLoadSurface::RightDockedPanel);
+    let mut panel = engine(PreviewLoadSurface::MainWindow);
     panel.preview = Some(PreviewState::Loading(path.clone()));
     drop(panel.accept_preview(path, Ok(content), 1));
     assert_eq!(
@@ -354,7 +354,7 @@ fn audio_content_opens_its_own_playback_and_window() {
 
 #[test]
 fn the_default_audio_track_plays_until_another_is_chosen() {
-    let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 3);
+    let (mut engine, _) = opened(PreviewLoadSurface::MainWindow, 3);
     // details() 把第 0 条标成默认。
     assert_eq!(playback(&engine).audio_track, 0);
 
@@ -364,7 +364,7 @@ fn the_default_audio_track_plays_until_another_is_chosen() {
 
 #[test]
 fn info_layer_toggles_for_this_preview_only() {
-    let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 0);
+    let (mut engine, _) = opened(PreviewLoadSurface::MainWindow, 0);
     assert!(!playback(&engine).info_visible);
     drop(engine.toggle_video_info());
     assert!(playback(&engine).info_visible);
@@ -424,7 +424,7 @@ async fn task_outputs(task: Task<PreviewMessage>) -> Vec<PreviewMessage> {
 async fn the_queued_next_video_plays_in_the_panel_and_keeps_fullscreen() {
     use crate::engine::video_fullscreen::VideoFullscreen;
 
-    let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 0);
+    let (mut engine, _) = opened(PreviewLoadSurface::MainWindow, 0);
     engine.video_fullscreen = Some(VideoFullscreen::MainWindow);
     let next = PathBuf::from("/videos/next.mkv");
     engine.queue_next_media(next.clone());
@@ -477,7 +477,7 @@ fn changing_speed_restarts_the_running_segment_where_it_is() {
 fn speed_chosen_before_playing_is_used_once_the_segment_starts() {
     use crate::preview_config::PlaybackSpeed;
 
-    let (mut engine, _) = opened(PreviewLoadSurface::RightDockedPanel, 1);
+    let (mut engine, _) = opened(PreviewLoadSurface::MainWindow, 1);
     let generation = playback(&engine).generation;
     let half = PlaybackSpeed::STEPS[0];
     drop(engine.set_media_speed(half));
@@ -548,7 +548,7 @@ fn handing_to_a_player_pauses_and_passes_the_position_away_from_the_ends() {
     assert!(handed >= Duration::from_secs(30));
     assert_eq!(playback(&window).status, VideoPreviewPlaybackStatus::Paused);
 
-    let (mut panel, path) = opened(PreviewLoadSurface::RightDockedPanel, 0);
+    let (mut panel, path) = opened(PreviewLoadSurface::MainWindow, 0);
     // 还没放过：从头放。
     assert_eq!(panel.hand_video_to_player(&path), None);
     drop(panel.seek_video_to(Duration::from_secs(30)));

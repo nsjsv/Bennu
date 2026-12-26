@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_chosen_speed_outlives_the_song() {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let mut engine = test_engine(PreviewLoadSurface::MainWindow);
         drop(engine.open_audio_preview(PathBuf::from("/music/one.opus")));
         let quicker = PlaybackSpeed::STEPS[4];
         assert!(engine

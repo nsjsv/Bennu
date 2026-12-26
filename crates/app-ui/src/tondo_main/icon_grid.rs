@@ -12,7 +12,7 @@ use tondo_ui::{
     Tone,
 };
 
-use super::entry_items::{of_entries, pane_shown};
+use super::entry_items::{of_entries, pane_shown, unfolding_in_groups};
 use super::files::{entry_icon, placeholder_icon, renamable, status_line, tag_dots, with_transfer};
 use super::{entry_marks, MainShell};
 use crate::app::FileBrowser;
@@ -75,7 +75,8 @@ pub(super) fn icon_grid(browser: &FileBrowser, pane: BrowserPaneId) -> List<Main
             shell.dispatch(Message::GridShown(pane, shown.to_vec(), motion));
         },
     );
-    of_entries(grid, browser, pane, &items)
+    let grid = of_entries(grid, browser, pane, &items);
+    unfolding_in_groups(grid, browser, pane, &items)
 }
 
 /// 网格里一个条目：图标在上，名字在下。

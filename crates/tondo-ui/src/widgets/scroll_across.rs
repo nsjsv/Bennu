@@ -99,22 +99,7 @@ impl<S: 'static> Widget<S> for ScrollAcross<S> {
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
-        // 只能横着滚：上下转的滚轮也当横着滚。
-        let across = match *event {
-            Event::Scroll {
-                x,
-                y,
-                axis: Axis::Vertical,
-                delta,
-            } => Event::Scroll {
-                x,
-                y,
-                axis: Axis::Horizontal,
-                delta,
-            },
-            _ => event.clone(),
-        };
-        self.across.event(&across, cx, WHEEL_STEP)
+        self.across.event_either_way(event, cx, WHEEL_STEP)
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {

@@ -89,7 +89,7 @@ impl super::PreviewEngine {
     pub(crate) fn open_audio_preview(&mut self, path: PathBuf) -> Task<PreviewMessage> {
         let continues_playback = self.take_queued_media(&path).is_some();
         match self.preview_load_surface {
-            PreviewLoadSurface::RightDockedPanel if !continues_playback => {
+            PreviewLoadSurface::MainWindow if !continues_playback => {
                 self.clear_audio_preview();
                 self.audio_preview = Some(AudioPreviewPlayback::ready(path));
                 Task::none()

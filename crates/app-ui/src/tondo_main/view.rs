@@ -265,22 +265,32 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         })
         .width(fill())
         .height(fill());
-    // 分栏和列表、图标是两种控件，整块换；列表和图标之间由列表自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
+    // 分栏、画廊和列表、图标是三种控件，整块换；列表和图标之间由列表自己变。条目都从原来的地方飞过去（[`bennu_tondo::entry_parts`]）。
     let view_mode = tab.view_mode();
-    let files = Element::from(files).key(view_mode == BrowserViewMode::Columns);
+    let widget = match view_mode {
+        BrowserViewMode::List | BrowserViewMode::Icons => "list",
+        BrowserViewMode::Columns => "columns",
+        BrowserViewMode::Gallery => "gallery",
+    };
+    let files = Element::from(files).key(widget);
     // 换到别的标签：旧的淡掉，新的从它在标签条上的那一边挪过来。
     let files = Element::from(swap(files).flying()).key(tab.id);
     let files = swap(files).in_row(tab_index);
     // 文件区上按着 Ctrl 转滚轮换这种视图的疏密，和 Ctrl+= / Ctrl+- 是同一组档位；只在文件区上，
     // 侧栏、标签条上转不换。里面的滚动区按着 Ctrl 不滚，交到这里。
     let region = match view_mode {
-        BrowserViewMode::List => ScrollbarRegion::PaneList(pane),
-        BrowserViewMode::Icons => ScrollbarRegion::PaneIcons(pane),
-        BrowserViewMode::Columns => ScrollbarRegion::ColumnBrowser(pane),
+        BrowserViewMode::List => Some(ScrollbarRegion::PaneList(pane)),
+        BrowserViewMode::Icons => Some(ScrollbarRegion::PaneIcons(pane)),
+        BrowserViewMode::Columns => Some(ScrollbarRegion::ColumnBrowser(pane)),
+        // 画廊没有疏密，大图上转是放大它。
+        BrowserViewMode::Gallery => None,
     };
     parts.push(
         gestures(files)
             .on_wheel(move |shell: &mut MainShell, wheel, _, _| {
+                let Some(region) = region.clone() else {
+                    return;
+                };
                 let delta = match wheel {
                     Wheel::Steps(steps) => {
                         bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y: steps }
@@ -290,7 +300,7 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
                         y: distance,
                     },
                 };
-                shell.dispatch(Message::ViewDensityWheel(region.clone(), delta));
+                shell.dispatch(Message::ViewDensityWheel(region, delta));
             })
             .wheel_needs_ctrl()
             .into(),

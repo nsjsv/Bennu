@@ -10,7 +10,7 @@ use tondo_ui::{
 use super::dock::dock_menu;
 use super::MainShell;
 use crate::app::info_panel::InfoPanelMessage;
-use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
+use crate::app::main_window_preview::PANEL_CONTENT_PADDING;
 use crate::formatting::format_middle_ellipsized_text;
 use crate::info_panel::info_field_label;
 use crate::info_panel::InfoField;

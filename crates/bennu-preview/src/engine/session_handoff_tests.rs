@@ -51,7 +51,7 @@ fn video_content(path: &Path) -> PreviewContent {
 
 /// 侧边面板正显示着一首歌（就绪、没在放）。
 fn panel_showing_audio(path: &Path) -> PreviewEngine {
-    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    let mut engine = test_engine(PreviewLoadSurface::MainWindow);
     engine.preview = Some(PreviewState::Ready(audio_content(path)));
     engine.audio_preview = Some(AudioPreviewPlayback::ready(path.to_path_buf()));
     engine
@@ -90,16 +90,13 @@ fn space_hands_the_panel_content_to_the_window_without_reloading() {
 #[test]
 fn content_still_loading_is_reloaded_instead() {
     let path = PathBuf::from("/photos/a.jpg");
-    let mut loading = test_engine(PreviewLoadSurface::RightDockedPanel);
+    let mut loading = test_engine(PreviewLoadSurface::MainWindow);
     loading.preview = Some(PreviewState::Loading(path.clone()));
     assert!(loading.hand_session_to_window().is_none());
-    assert_eq!(
-        loading.preview_load_surface,
-        PreviewLoadSurface::RightDockedPanel
-    );
+    assert_eq!(loading.preview_load_surface, PreviewLoadSurface::MainWindow);
 
     // 缩略图占位：不知道原图多大，开不了合适的窗口。
-    let mut placeholder = test_engine(PreviewLoadSurface::RightDockedPanel);
+    let mut placeholder = test_engine(PreviewLoadSurface::MainWindow);
     placeholder.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::Thumbnail {
             path,
@@ -133,10 +130,7 @@ fn closing_hands_the_content_back_to_the_panel_and_goes_quiet() {
         Some(PreviewState::Ready(PreviewContent::Audio { .. }))
     ));
     assert_eq!(engine.preview_shown_path, Some(path));
-    assert_eq!(
-        engine.preview_load_surface,
-        PreviewLoadSurface::RightDockedPanel
-    );
+    assert_eq!(engine.preview_load_surface, PreviewLoadSurface::MainWindow);
     assert_eq!(
         audio_status(&engine),
         Some(AudioPreviewPlaybackStatus::Ready)
@@ -147,7 +141,7 @@ fn closing_hands_the_content_back_to_the_panel_and_goes_quiet() {
 #[test]
 fn a_video_plays_in_the_window_and_shows_a_still_back_in_the_panel() {
     let path = PathBuf::from("/videos/clip.mp4");
-    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    let mut engine = test_engine(PreviewLoadSurface::MainWindow);
     engine.preview = Some(PreviewState::Ready(video_content(&path)));
     engine.video_preview = Some(VideoPreviewPlayback::ready(
         path,
@@ -173,7 +167,7 @@ fn a_video_plays_in_the_window_and_shows_a_still_back_in_the_panel() {
 /// 的还放大着；窗口里放大后关掉，侧边还是自己原来那样。
 #[test]
 fn each_surface_keeps_its_own_zoom_across_the_handoff() {
-    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    let mut engine = test_engine(PreviewLoadSurface::MainWindow);
     engine.preview = Some(PreviewState::Ready(PreviewContent::Image(
         ImagePreviewContent::OriginalRaster {
             path: PathBuf::from("/photos/lake.jpg"),

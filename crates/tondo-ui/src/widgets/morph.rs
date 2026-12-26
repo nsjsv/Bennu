@@ -12,26 +12,45 @@ use tondo::{Rect, Spring, SpringParams};
 
 use super::content::Content;
 use crate::element::{hash_key, Element, Key};
-use crate::units::{Constraints, Extent, Frame};
-use crate::widget::{newer, Animation, Change, Children, LayoutCx, Morphing, Sizing, Widget};
+use crate::tree::Takeover;
+use crate::units::{Constraints, Extent, Frame, Length};
+use crate::widget::{
+    newer, Animation, Change, Children, Departure, LayoutCx, Morphing, Sizing, Widget,
+};
 
+/// 大图来了这么久（秒）才换走的，照平常的快慢飞；换得比这快，也飞得一样快（[`pace_after`]）。
+const UNHURRIED: f64 = 0.27;
+/// 最快约 0.05 秒走到九成：再快就只剩一两帧，看不出是飞过去的。
+const QUICKEST_STIFFNESS: f64 = 2500.0;
 /// 上次没画的在这一趟的这一段里淡入。
 const FADES_IN: (f32, f32) = (0.5, 0.9);
 
 pub struct Morph<S: 'static> {
     /// 没有的是只有一种样子才有的（[`emerging`]）。
     tag: Option<Key>,
+    /// 换样子以前这个标签的在时从它那里来（[`Morph::grown_from`]）。
+    origin: Option<Key>,
     content: Content<S>,
     sizing: Sizing,
     /// 排过了：一直在的，换样子时不重新淡入。
     laid_out: bool,
+    /// 大的那一份换走了，下次排版从那里飞回来，或者就地淡入（[`Widget::recall`]）。
+    recalled: Option<(Option<Departure>, SpringParams)>,
+    /// 起飞时按什么排、排出来多大：路上每一帧不再按落下以后的大小排一遍，图要多缩一次。
+    landing: Option<(Constraints, Extent)>,
     arrival: Option<Arrival>,
 }
 
 /// 换了样子以后这一趟：从 `from`（窗口里的物理像素）飞过来，上次没画的就地淡入。
 struct Arrival {
-    from: Option<Rect>,
+    from: Option<Departure>,
     progress: Spring,
+    /// 上一次排版时走了几成：这一帧推了一步、还没排就换走了的，大小和位置都停在那里。
+    laid_out: f32,
+    /// 来了多久（[`Morphing::age`]）。
+    age: f64,
+    pace: SpringParams,
+    homeward: bool,
 }
 
 /// `content` 换了样子还是同一个东西，`tag` 认它（整个窗口里不重复，比如条目的键加上是哪一块）。
@@ -46,14 +65,34 @@ pub fn morph<S: 'static>(tag: impl Hash, content: impl Into<Element<S>>) -> Morp
 pub(crate) fn emerging<S: 'static>(content: impl Into<Element<S>>) -> Morph<S> {
     Morph {
         tag: None,
+        origin: None,
         content: Content::new(content),
         sizing: Sizing::Grows,
         laid_out: false,
+        recalled: None,
+        landing: None,
         arrival: None,
     }
 }
 
 impl<S: 'static> Morph<S> {
+    /// 落下以后多大：铺满的不用排就知道，大图少缩一遍。
+    fn landing_size(&self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let content = cx.children()[0];
+        let frame = cx.frame_of(content);
+        if let (Length::Fill(_), Length::Fill(_)) = (frame.width, frame.height) {
+            return constraints.fit(frame, Extent::ZERO, cx.scale());
+        }
+        cx.in_passing(None, |cx| cx.measure(content, constraints))
+    }
+
+    /// 换样子以前有标签是 `origin` 的就从它那里来，没有再找同一个标签的：一个东西同时画了一大一小两份的样子，换过来大的从原来
+    /// 那一份长大，换走时缩回去。
+    pub fn grown_from(mut self, origin: impl Hash) -> Self {
+        self.origin = Some(hash_key(&origin));
+        self
+    }
+
     /// 只走位置，一出发就是新的大小：字一路变宽的话，每一帧都要重新折行、省略，看着在抖。
     pub fn keep_size(mut self) -> Self {
         self.sizing = Sizing::Kept;
@@ -62,24 +101,31 @@ impl<S: 'static> Morph<S> {
 }
 
 impl Arrival {
-    fn progress(&self) -> f32 {
-        self.progress.value() as f32
-    }
-
     fn opacity(&self) -> f32 {
         let (start, end) = FADES_IN;
         match self.from {
             Some(_) => 1.0,
-            None => ((self.progress() - start) / (end - start)).clamp(0.0, 1.0),
+            None => ((self.laid_out - start) / (end - start)).clamp(0.0, 1.0),
         }
     }
 }
 
 /// 一趟刚出发：装着它们的（[`crate::swap`]）用同一个，和它们同时到。
-pub(super) fn flight() -> Spring {
-    let mut progress = Spring::new(0.0, SpringParams::REARRANGE);
+pub(super) fn flight(pace: SpringParams) -> Spring {
+    let mut progress = Spring::new(0.0, pace);
     progress.set_target(1.0);
     progress
+}
+
+/// 看了 `seen` 秒就换走的，这一趟飞多快：翻得越快飞得越快，每一张都飞到，又不用等它。
+pub(super) fn pace_after(seen: f64) -> SpringParams {
+    let calm = SpringParams::REARRANGE;
+    // 走完一趟要多久和刚度的平方根成反比。
+    let stiffness = calm.stiffness * (UNHURRIED / seen).powi(2);
+    SpringParams {
+        stiffness: stiffness.clamp(calm.stiffness, QUICKEST_STIFFNESS),
+        ..calm
+    }
 }
 
 /// 从 `from` 走到 `to` 走了 `progress` 成。
@@ -96,6 +142,7 @@ impl<S: 'static> Widget<S> for Morph<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: Morph<S> = newer(newer_widget);
         self.tag = incoming.tag;
+        self.origin = incoming.origin;
         self.content = incoming.content;
         self.sizing = incoming.sizing;
         Change::NONE
@@ -111,25 +158,60 @@ impl<S: 'static> Widget<S> for Morph<S> {
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let content = cx.children()[0];
-        let natural = cx.measure(content, constraints);
-        if cx.is_restyling() && (self.tag.is_some() || !self.laid_out) {
+        let recalled = self.recalled.take();
+        if recalled.is_some() || cx.is_restyling() && (self.tag.is_some() || !self.laid_out) {
             cx.animate();
+            let sources = [self.origin, self.tag].into_iter().flatten();
+            let before = cx.takes_over();
+            // 接着的那一份已经有这么大了：就在原地换，不再走一趟。
+            let in_place = before.as_ref().is_some_and(|before| {
+                before.from.area.width as f32 >= self.landing_size(cx, constraints).width.floor()
+            });
+            let homeward = matches!(recalled, Some((Some(_), _)));
+            let (from, pace, age) = match (recalled, before) {
+                (Some((from, pace)), _) => (from, pace, 0.0),
+                (None, Some(Takeover { from, age, pace })) => (Some(from), pace, age),
+                (None, None) => {
+                    let from = sources.into_iter().find_map(|tag| cx.morphed_from(tag));
+                    (from, SpringParams::REARRANGE, 0.0)
+                }
+            };
             self.arrival = Some(Arrival {
-                from: self.tag.and_then(|tag| cx.morphed_from(tag)),
-                progress: flight(),
+                from,
+                progress: match in_place {
+                    true => Spring::new(1.0, pace),
+                    false => flight(pace),
+                },
+                laid_out: 0.0,
+                age,
+                pace,
+                homeward,
             });
         }
+        // 边飞边变大小的，里面每一帧都按路上的大小排，落下以后多大只在出发时量一次；别的按自己的大小排，里面换了什么也跟着换。
+        let resizing = self.arrival.as_ref().is_some_and(|arrival| {
+            self.sizing == Sizing::Grows && arrival.from.is_some() && !arrival.progress.is_settled()
+        });
+        let landing = self.landing.filter(|(room, _)| *room == constraints);
+        let natural = match (resizing, landing) {
+            (true, Some((_, natural))) => natural,
+            (true, None) => self.landing_size(cx, constraints),
+            (false, _) => cx.measure(content, constraints),
+        };
+        self.landing = Some((constraints, natural));
         self.laid_out = true;
-        if let (Sizing::Grows, Some(arrival)) = (self.sizing, &self.arrival) {
-            if let Some(from) = arrival.from {
-                let progress = arrival.progress();
-                cx.measure(
-                    content,
-                    Constraints::tight(
-                        toward(from.width as f32, natural.width, progress),
-                        toward(from.height as f32, natural.height, progress),
-                    ),
+        if let Some(arrival) = &mut self.arrival {
+            arrival.laid_out = arrival.progress.value() as f32;
+        }
+        if let (true, Some(arrival)) = (resizing, &self.arrival) {
+            if let Some(Departure { area, picture }) = &arrival.from {
+                let progress = arrival.laid_out;
+                // 整像素的：外框取整以后没变时不重画，里面的图也得一样大。
+                let passing = Constraints::tight(
+                    toward(area.width as f32, natural.width, progress).round(),
+                    toward(area.height as f32, natural.height, progress).round(),
                 );
+                cx.in_passing(picture.clone(), |cx| cx.measure(content, passing));
             }
         }
         cx.place(content, 0.0, 0.0);
@@ -142,7 +224,7 @@ impl<S: 'static> Widget<S> for Morph<S> {
         let flight = self
             .arrival
             .as_ref()
-            .and_then(|arrival| Some((arrival.from?, arrival.progress())));
+            .and_then(|arrival| Some((arrival.from.as_ref()?.area, arrival.laid_out)));
         let shift = flight.map_or((0, 0), |(from, progress)| {
             let at = |from: i32, to: i32| {
                 (toward(from as f32, to as f32, progress) - to as f32).round() as i32
@@ -151,22 +233,48 @@ impl<S: 'static> Widget<S> for Morph<S> {
         });
         Some(Morphing {
             tag: self.tag?,
+            origin: self.origin,
+            age: self
+                .arrival
+                .as_ref()
+                .map_or(f64::INFINITY, |arrival| arrival.age),
+            pace: self
+                .arrival
+                .as_ref()
+                .map_or(SpringParams::REARRANGE, |arrival| arrival.pace),
+            homeward: self
+                .arrival
+                .as_ref()
+                .is_some_and(|arrival| arrival.homeward && !arrival.progress.is_settled()),
             shift,
             sizing: self.sizing,
         })
+    }
+
+    fn recall(&mut self, from: Option<Departure>, pace: SpringParams) -> Change {
+        self.recalled = Some((from, pace));
+        Change::LAYOUT
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let Some(arrival) = &mut self.arrival else {
             return Animation::IDLE;
         };
+        let flew = !arrival.progress.is_settled();
         arrival.progress.step(seconds);
-        let running = !arrival.progress.is_settled();
+        arrival.age += seconds;
+        let flies = !arrival.progress.is_settled();
+        let running = flies || arrival.age < UNHURRIED;
         if !running {
             self.arrival = None;
         }
         Animation {
-            change: Change::LAYOUT,
+            change: match (flew, flies) {
+                (true, true) => Change::LAYOUT,
+                // 路上排得粗：最后一帧已经是落下的大小，换成清楚的也要重画。
+                (true, false) => Change::LAYOUT | Change::PAINT,
+                (false, _) => Change::NONE,
+            },
             running,
             ..Animation::IDLE
         }

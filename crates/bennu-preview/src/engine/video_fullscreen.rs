@@ -39,7 +39,7 @@ impl super::PreviewEngine {
                 self.video_fullscreen = Some(VideoFullscreen::PreviewWindow);
                 Task::none()
             }
-            PreviewLoadSurface::RightDockedPanel => {
+            PreviewLoadSurface::MainWindow => {
                 self.video_fullscreen = Some(VideoFullscreen::MainWindow);
                 // 视图整个换了，按键壳要重新聚焦，F/方向键才接着归视频。
                 focus_preview_keyboard()

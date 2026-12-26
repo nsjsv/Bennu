@@ -10,6 +10,7 @@ use std::time::Instant;
 use tondo::{accesskit, Painter, PointerShape, Rect, Transfer};
 
 pub use columns::{Column, SortOrder};
+pub use course::filmstrip;
 pub use outline::{Branch, Fold};
 pub use shown::ScrollMotion;
 pub use weave::Unfolded;
@@ -26,6 +27,7 @@ use crate::widget::{
 };
 use band::Bands;
 use columns::natural_width;
+use course::Course;
 use dress::Dress;
 use drops::{DropInto, LandingItem, RestAction, Resting};
 use glow::Glows;
@@ -48,6 +50,8 @@ mod band;
 pub(crate) mod cell;
 #[path = "list_columns.rs"]
 mod columns;
+#[path = "list_course.rs"]
+mod course;
 #[path = "list_dress.rs"]
 mod dress;
 #[path = "list_drop.rs"]
@@ -145,13 +149,14 @@ pub struct List<S: 'static> {
     complete: bool,
     /// 条目换位置的动画（[`motion`]）。
     motion: Motion,
+    course: Course,
     frame: Frame,
     scroller: Scroller,
     /// 下次排版要不要把光标那一项露出来：条目排在哪、有几个，排版时才是新的。
     cursor_due: CursorDue,
     /// 列的是哪一批（[`List::from_top`]）。
     batch: Option<Key>,
-    /// 上次排版时上面钉着的列头多高（物理像素）：条目从它下面排起。
+    /// 上次排版时条目前面空着多少（物理像素）：上面钉着的列头的高；胶片条放得下时让它在正中的那一截。
     pinned: i32,
     /// 列头和条纹怎么来、怎么走（[`dress`]）；列头滑出来了多少（物理像素），只有它下面那块跟着滚。
     dress: Dress<S>,
@@ -275,6 +280,7 @@ fn collection<S: 'static>(
         order: None,
         complete: false,
         motion: Motion::default(),
+        course: Course::Down,
         frame: Frame {
             width: fill(),
             height: fill(),
@@ -462,6 +468,10 @@ impl<S: 'static> List<S> {
 impl<S: 'static> Widget<S> for List<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let mut incoming: List<S> = newer(newer_widget);
+        assert_eq!(
+            self.course, incoming.course,
+            "胶片条和往下排的不是同一个列表：给它们不同的 key"
+        );
         incoming.weave(self.lines.columns());
         let sizing = (self.count, self.row_height, self.frame, &self.groups);
         let incoming_sizing = (
@@ -601,7 +611,7 @@ impl<S: 'static> Widget<S> for List<S> {
     fn children(&mut self, app: &S) -> Children<S> {
         let fold = self.fold(app);
         self.items = self.items.start.min(self.count)..self.items.end.min(self.count);
-        let mut children = vec![self.glows.backdrop(self.glow_gap())];
+        let mut children = vec![self.backdrop()];
         children.extend(self.items.clone().map(|index| self.row(app, index)));
         self.titles =
             self.titles.start.min(self.groups.len())..self.titles.end.min(self.groups.len());
@@ -635,13 +645,16 @@ impl<S: 'static> Widget<S> for List<S> {
     }
 
     fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
+        let was_centred = self.centred_on_cursor();
         let scale = cx.scale();
         let row = f64::from(self.row_height * scale);
         let gutter = (GUTTER * scale).round();
-        let view_width = (constraints.inside(self.frame, scale).max.width - gutter).max(0.0);
+        let constraints = self.course.turn_constraints(constraints);
+        let frame = self.course.turn_frame(self.frame);
+        let view_width = (constraints.inside(frame, scale).max.width - gutter).max(0.0);
         // 详细列表：上面让出列头；各列加起来比看得见的宽就按各列加起来排，横着滚。
         let header_height = (HEADER_HEIGHT * scale).round();
-        let (pinned, columns_width) = match self.table() {
+        let (header_room, columns_width) = match self.table() {
             Some(table) => (header_height, natural_width(&table.columns, scale) as f32),
             None => (0.0, 0.0),
         };
@@ -664,6 +677,11 @@ impl<S: 'static> Widget<S> for List<S> {
             self.weave.strands(),
         );
         let cell = f64::from(width) / columns as f64;
+        let content = self.lines.height();
+        let content_px = (content * f64::from(scale)) as f32;
+        let natural = Extent::new(constraints.max.width, content_px + header_room);
+        let own = constraints.fit(frame, natural, scale);
+        let pinned = header_room + self.course.lead(content_px, own.height);
         let mut next = Arrangement {
             order: self.order.clone(),
             lines: self.lines.clone(),
@@ -693,12 +711,6 @@ impl<S: 'static> Widget<S> for List<S> {
                     .hold((f64::from(top) - from_top) / f64::from(scale));
             }
         }
-        let content = self.lines.height();
-        let natural = Extent::new(
-            constraints.max.width,
-            (content * f64::from(scale)) as f32 + pinned,
-        );
-        let own = constraints.fit(self.frame, natural, scale);
         // 横着的滚动条压在最下面一条上：竖着多滚这么一点，最后一行能滚到它上面。
         let below = if columns_width > view_width {
             gutter
@@ -708,6 +720,10 @@ impl<S: 'static> Widget<S> for List<S> {
         let visible = (own.height - pinned).max(0.0);
         let viewport = f64::from((visible - below) / scale);
         self.scroller.arrange(content, viewport, scale);
+        // 胶片条变宽变窄、多了少了：原来在正中的还在正中。
+        if was_centred && !self.centred_on_cursor() && self.cursor_due == CursorDue::Shown {
+            self.cursor_due = CursorDue::Arriving;
+        }
         if self.show_due_cursor(viewport) {
             cx.animate();
         }
@@ -720,7 +736,11 @@ impl<S: 'static> Widget<S> for List<S> {
             ),
             Rows::Items(_) => 0,
         };
-        self.slid = (across as f32).min((self.under * scale).round()) as i32;
+        let scrolled_across = match self.course {
+            Course::Down => across as f32,
+            Course::Across => offset as f32,
+        };
+        self.slid = scrolled_across.min((self.under * scale).round()) as i32;
         if let Rearrangement::Folded(fold) = rearrangement {
             self.show_unfolded(fold, f64::from(visible));
         } else if self.motion.is_settled() {
@@ -730,7 +750,12 @@ impl<S: 'static> Widget<S> for List<S> {
         let origin = (-(across as f64), f64::from(pinned) - offset);
         let unit = f64::from(scale);
         let shown_to = (offset + f64::from(visible)).max(self.unfolding_to.unwrap_or(0.0));
-        let lines = self.lines.lines_between(offset / unit, shown_to / unit);
+        // 胶片条滑到旁边面板底下的那几张也还画着。
+        let shown_from = match self.course {
+            Course::Down => offset,
+            Course::Across => offset - f64::from(self.slid),
+        };
+        let lines = self.lines.lines_between(shown_from / unit, shown_to / unit);
         let range = self.lines.items_in(&lines);
         let titles = self.lines.titles_in(&lines);
         let strips = self.band_rows(lines);
@@ -834,7 +859,8 @@ impl<S: 'static> Widget<S> for List<S> {
         let gutter = gutter as i32;
         let thumb = *tail.next().expect("一直有竖着的滑块");
         let vertical = Rect::from_edges(right - gutter, self.pinned, right, bottom - below as i32);
-        self.scroller.place_thumb(cx, thumb, vertical);
+        let along = self.course.turn_rect(vertical);
+        self.scroller.place_thumb(cx, thumb, along);
         if let Rows::Table(table) = &mut self.rows {
             let thumb = *tail.next().expect("详细列表有横着的滑块");
             // 横着放得下就没有这一条，最后一行一直排到底边。
@@ -845,7 +871,7 @@ impl<S: 'static> Widget<S> for List<S> {
             let rail = *children.last().expect("有栏就有它的节点");
             self.place_rail(cx, rail, offset, own, pinned, gutter as f32);
         }
-        own
+        self.course.turn_extent(own)
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
@@ -864,6 +890,12 @@ impl<S: 'static> Widget<S> for List<S> {
 
     fn overflow(&self) -> Overflow {
         Overflow::Scroll
+    }
+
+    fn flight_area(&self, lane: Rect, area: Rect) -> Rect {
+        let [lane, area] = [lane, area].map(|rect| self.course.turn_rect(rect));
+        let open = Rect::from_edges(area.x, lane.y, area.right(), lane.bottom());
+        self.course.turn_rect(open)
     }
 
     fn pattern_origin(&self) -> Option<(i32, i32)> {
@@ -944,7 +976,11 @@ impl<S: 'static> Widget<S> for List<S> {
             return Status::Handled;
         }
         let step = ROWS_PER_STEP * f64::from(self.row_height);
-        if self.scroller.event(event, cx, step) == Status::Handled {
+        let scrolled = match self.course {
+            Course::Down => self.scroller.event(event, cx, step),
+            Course::Across => self.scroller.event_either_way(event, cx, step),
+        };
+        if scrolled == Status::Handled {
             return Status::Handled;
         }
         if let Rows::Table(table) = &mut self.rows {

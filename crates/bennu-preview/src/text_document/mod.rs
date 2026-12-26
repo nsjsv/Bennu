@@ -253,7 +253,7 @@ pub(crate) struct ReadingPlaces {
 impl ReadingPlaces {
     pub(crate) fn on(&self, surface: PreviewLoadSurface) -> &ReadingPlace {
         match surface {
-            PreviewLoadSurface::RightDockedPanel => &self.docked,
+            PreviewLoadSurface::MainWindow => &self.docked,
             PreviewLoadSurface::StandaloneWindow => &self.window,
         }
     }

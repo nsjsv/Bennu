@@ -118,7 +118,7 @@ pub struct PreviewEngine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewLoadSurface {
     StandaloneWindow,
-    RightDockedPanel,
+    MainWindow,
 }
 
 impl PreviewLoadSurface {
@@ -486,7 +486,7 @@ mod tests {
     fn right_panel_audio_waits_for_play_but_the_window_starts_at_once() {
         let path = PathBuf::from("/music/song.opus");
         let mut panel = engine();
-        panel.preview_load_surface = PreviewLoadSurface::RightDockedPanel;
+        panel.preview_load_surface = PreviewLoadSurface::MainWindow;
         drop(panel.open_audio_preview(path.clone()));
         assert_eq!(
             panel.audio_preview.as_ref().map(|playback| playback.status),
@@ -508,7 +508,7 @@ mod tests {
     fn seek_keys_step_from_the_current_position_within_the_track() {
         let path = PathBuf::from("/music/song.flac");
         let mut engine = engine();
-        engine.preview_load_surface = PreviewLoadSurface::RightDockedPanel;
+        engine.preview_load_surface = PreviewLoadSurface::MainWindow;
         ready_audio(&mut engine, &path, 12);
         drop(engine.open_audio_preview(path));
 
@@ -619,7 +619,7 @@ mod tests {
         use crate::audio_preview::{AudioLyrics, LyricLine};
         let path = PathBuf::from("/music/song.flac");
         let mut engine = engine();
-        engine.preview_load_surface = PreviewLoadSurface::RightDockedPanel;
+        engine.preview_load_surface = PreviewLoadSurface::MainWindow;
         ready_audio(&mut engine, &path, 200);
         if let Some(PreviewState::Ready(PreviewContent::Audio { lyrics, .. })) = &mut engine.preview
         {
@@ -659,7 +659,7 @@ mod tests {
     fn a_queued_next_track_plays_even_in_the_right_panel_once() {
         use crate::preview::AudioPreviewPlaybackStatus;
         let mut engine = engine();
-        engine.preview_load_surface = PreviewLoadSurface::RightDockedPanel;
+        engine.preview_load_surface = PreviewLoadSurface::MainWindow;
         let next = PathBuf::from("/music/02.flac");
         engine.queue_next_media(next.clone());
         // 用户在排队期间点开的是别的文件：照常只就绪，排队也作废。

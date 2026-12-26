@@ -188,6 +188,7 @@ impl Default for ToolbarLayout {
                 command(A::ColumnsView),
                 command(A::ListView),
                 command(A::IconsView),
+                command(A::GalleryView),
                 ToolbarItem::Separator,
                 command(A::ToggleRightDock),
             ]),

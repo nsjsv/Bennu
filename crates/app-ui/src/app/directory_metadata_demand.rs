@@ -48,11 +48,15 @@ impl FileBrowser {
     /// 选中条目的文件系统元数据 demand:底部统计栏要显示选中文件的真实
     /// 大小,而可见范围 demand 只覆盖视口内且相关列可见的行。选中的文件
     /// 一律纳入,覆盖三种视图:直接条目走 Root,列表/多栏/图标的展开子
-    /// 条目走 Expanded。是否真的发起由 in-flight 去重决定,重复调度安全。
+    /// 条目走 Expanded。是否真的发起由 in-flight 去重决定,重复调度安全。画廊没选着东西时大图下面写的是第一项的，
+    /// 也要它。
     ///
     /// 按下标选的一批（全选、Shift 范围、框选，在某份列表里）整批交给后台挑出还缺信息的，界面线程只
     /// 记下标，不逐个复制条目、不逐个看：重读目录后全选的 10 万项要全部重新补。按路径记的逐个找。
-    fn schedule_selected_directory_metadata(&mut self, pane_id: BrowserPaneId) -> Task<Message> {
+    pub(super) fn schedule_selected_directory_metadata(
+        &mut self,
+        pane_id: BrowserPaneId,
+    ) -> Task<Message> {
         // 元数据按目录的扫描结果补齐；回收站条目来自回收站列表，没有可补的。
         let Some((pane, current_directory)) = self
             .pane_view(pane_id)
@@ -88,6 +92,9 @@ impl FileBrowser {
                 }
                 selected.extend(pane.selected_paths.loose_paths());
             }
+        }
+        if pane.view_mode == BrowserViewMode::Gallery && pane.selected_paths.is_empty() {
+            selected.extend(self.gallery_entry(pane_id).map(DirectoryEntry::path));
         }
         let root_generation = self
             .pane_by_id(pane_id)

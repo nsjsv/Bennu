@@ -84,7 +84,7 @@ impl FileBrowser {
                 .keyboard_column_directory()
                 .and_then(|directory| self.directory_listing(&directory))
                 .map(RangeSource::Listing),
-            BrowserViewMode::List | BrowserViewMode::Icons => {
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
                 self.item_sequence().map(RangeSource::Sequence)
             }
         };
@@ -117,7 +117,7 @@ impl FileBrowser {
                 let scroll_task = self.select_path_from_keyboard(target.clone());
                 Task::batch([scroll_task, self.open_column_for_keyboard_selection(target)])
             }
-            BrowserViewMode::Icons | BrowserViewMode::List => {
+            BrowserViewMode::Icons | BrowserViewMode::List | BrowserViewMode::Gallery => {
                 let scroll_task = self.select_path_from_keyboard(target);
                 Task::batch([scroll_task, self.schedule_thumbnail_refresh()])
             }

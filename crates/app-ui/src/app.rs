@@ -38,6 +38,7 @@ mod folder_sorting_tests;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
+pub(crate) mod gallery;
 pub(crate) mod git_status;
 mod global_error;
 pub(crate) mod info_panel;
@@ -52,6 +53,7 @@ mod list_size_sorting_tests;
 mod list_view_settings;
 pub(crate) mod listing_order;
 mod listing_resort;
+pub(crate) mod main_window_preview;
 mod menu_target;
 mod modal;
 mod navigation;
@@ -82,7 +84,6 @@ mod revealed_path;
 #[cfg(test)]
 mod revealed_path_tests;
 pub(crate) mod right_dock;
-pub(crate) mod right_preview_panel;
 mod root_group_keys;
 mod runtime;
 #[cfg(test)]
@@ -296,8 +297,12 @@ pub(crate) struct FileBrowser {
     pub(crate) sidebar_width_when_shown: f32,
     /// 本窗口在用的右侧停靠区（`user_config.right_dock` 是存盘的那份）。
     pub(crate) right_dock: crate::right_dock::RightDock,
-    /// 外壳排版时量到的预览面板内容多大（准的）；还没量到时照窗口宽和停靠区估。
-    measured_right_preview_panel: Option<bennu_preview::preview::PreviewSize>,
+    gallery_pictures: gallery::GalleryPictures,
+    /// 外壳排版时量到的主窗口里的预览多大、在哪儿量的（准的）；那里还没量到时照窗口宽和停靠区估。
+    measured_main_window_preview: Option<(
+        main_window_preview::PreviewSpot,
+        bennu_preview::preview::PreviewSize,
+    )>,
     pub(crate) info_panel: info_panel::InfoPanelState,
     menu_target: Option<menu_target::ChoiceBeforeMenu>,
     dock_hover: dock_hover::DockHoverState,
@@ -674,7 +679,8 @@ impl FileBrowser {
             network_connection_editor: None,
             sidebar_width_when_shown: user_config.sidebar_width,
             right_dock: crate::right_dock::RightDock::new(user_config.right_dock.clone()),
-            measured_right_preview_panel: None,
+            gallery_pictures: gallery::GalleryPictures::default(),
+            measured_main_window_preview: None,
             info_panel: info_panel::InfoPanelState::default(),
             menu_target: None,
             dock_hover: dock_hover::DockHoverState::default(),

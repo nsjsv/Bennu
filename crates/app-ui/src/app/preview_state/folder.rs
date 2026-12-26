@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::task::Task;
 use file_core::{archive_opens_as_folder, FileKind};
 
-use super::super::right_preview_panel::PreviewLoadSurface;
+use super::super::main_window_preview::PreviewLoadSurface;
 use super::FileBrowser;
 use crate::commands::open_file_command;
 use crate::model::{Message, NavigationMode};
@@ -20,7 +20,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         let close = match self.preview_engine.preview_load_surface {
             PreviewLoadSurface::StandaloneWindow => self.close_preview_window(),
-            PreviewLoadSurface::RightDockedPanel => Task::none(),
+            PreviewLoadSurface::MainWindow => Task::none(),
         };
         let open = if kind == FileKind::Directory || archive_opens_as_folder(&path) {
             self.navigate_to(path, NavigationMode::RecordHistory)

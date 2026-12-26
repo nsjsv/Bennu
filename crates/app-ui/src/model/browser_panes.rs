@@ -187,6 +187,7 @@ pub(crate) enum BrowserViewMode {
     Columns,
     List,
     Icons,
+    Gallery,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -483,7 +484,7 @@ impl BrowserTab {
     pub(crate) fn sorted_place(&self, directory: &Path) -> Option<SortedPlace> {
         match self.view_mode() {
             BrowserViewMode::Columns => Some(SortedPlace::Folder(directory.to_path_buf())),
-            BrowserViewMode::List | BrowserViewMode::Icons => {
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
                 SortedPlace::of_location(&self.location)
             }
         }
@@ -503,7 +504,7 @@ impl BrowserTab {
     }
 
     /// 这个位置实际的显示方式。分栏要沿一串目录展开，回收站、搜索结果和局域网不是目录，选了
-    /// 分栏也按列表显示。
+    /// 分栏也按列表显示；局域网里只有主机，没有可以放大看的，选了画廊也是。
     pub(crate) fn view_mode(&self) -> BrowserViewMode {
         self.view_mode_when_chosen(self.chosen_view_mode)
     }
@@ -517,7 +518,8 @@ impl BrowserTab {
                 | BrowserLocation::Network(_)
                 | BrowserLocation::Administrator(_),
                 BrowserViewMode::Columns,
-            ) => BrowserViewMode::List,
+            )
+            | (BrowserLocation::Network(_), BrowserViewMode::Gallery) => BrowserViewMode::List,
             (_, chosen) => chosen,
         }
     }

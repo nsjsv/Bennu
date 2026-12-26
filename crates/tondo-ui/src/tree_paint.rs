@@ -455,7 +455,7 @@ impl<S: 'static> Tree<S> {
                 }
             }
         });
-        if node.laid_over {
+        if self.is_stage(id) {
             self.paint_aloft(id, painter, shared);
         }
         shared.underglow = beside;

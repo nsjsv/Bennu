@@ -100,7 +100,7 @@ mod tests {
     use crate::preview::PreviewContent;
 
     fn engine() -> PreviewEngine {
-        test_engine(PreviewLoadSurface::RightDockedPanel)
+        test_engine(PreviewLoadSurface::MainWindow)
     }
 
     fn measured(engine: &PreviewEngine, path: &Path, size: Option<u64>) -> FileSizeMeasured {

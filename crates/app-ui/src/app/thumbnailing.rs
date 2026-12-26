@@ -237,10 +237,12 @@ impl FileBrowser {
     }
 
     fn schedule_interaction_thumbnails(&mut self) {
-        if self
-            .pane_view(self.active_pane_id())
-            .is_some_and(|pane| pane.view_mode == BrowserViewMode::Icons)
-        {
+        if self.pane_view(self.active_pane_id()).is_some_and(|pane| {
+            matches!(
+                pane.view_mode,
+                BrowserViewMode::Icons | BrowserViewMode::Gallery
+            )
+        }) {
             return;
         }
 
@@ -289,7 +291,7 @@ impl FileBrowser {
                 self.schedule_visible_list_thumbnails_for_pane(pane_id);
                 return;
             }
-            Some(BrowserViewMode::Icons) => {
+            Some(BrowserViewMode::Icons | BrowserViewMode::Gallery) => {
                 self.schedule_visible_icon_grid_thumbnails_for_pane(pane_id);
                 return;
             }
@@ -310,12 +312,11 @@ impl FileBrowser {
     }
 
     fn schedule_visible_icon_grid_thumbnails_for_pane(&mut self, pane_id: BrowserPaneId) {
-        let icon_edge = self.user_config.icons_icon_edge();
-        let thumbnail_edge = bennu_theme::icon_grid_geometry::thumbnail_edge(icon_edge);
         let (Some(pane), Some(items)) = (self.pane_view(pane_id), self.grid_items_shown(pane_id))
         else {
             return;
         };
+        let thumbnail_edge = self.entry_thumbnail_edge(pane.view_mode);
         let location = pane.location.key();
         let placed = self.list_items(pane_id);
         // 报了以后条目可能少了，新的还没排、还没报：不在了的那几项没有条目。
@@ -492,7 +493,7 @@ impl FileBrowser {
         }
     }
 
-    fn enqueue_thumbnail_request(
+    pub(super) fn enqueue_thumbnail_request(
         &mut self,
         request: ThumbnailRequest,
         purpose: ThumbnailPurpose,
@@ -699,15 +700,17 @@ impl FileBrowser {
     }
 
     fn active_entry_thumbnail_edge(&self) -> u32 {
-        match self
-            .pane_view(self.active_pane_id())
-            .map(|pane| pane.view_mode)
-        {
-            Some(BrowserViewMode::Columns) => COLUMN_THUMBNAIL_EDGE,
-            Some(BrowserViewMode::Icons) => {
+        self.entry_thumbnail_edge(self.tab().view_mode())
+    }
+
+    /// 这种看法里一个条目的图标要多大的缩略图。画廊的小图和列表用同一份。
+    fn entry_thumbnail_edge(&self, view_mode: BrowserViewMode) -> u32 {
+        match view_mode {
+            BrowserViewMode::Columns => COLUMN_THUMBNAIL_EDGE,
+            BrowserViewMode::Icons => {
                 bennu_theme::icon_grid_geometry::thumbnail_edge(self.user_config.icons_icon_edge())
             }
-            Some(BrowserViewMode::List) | None => LIST_THUMBNAIL_EDGE,
+            BrowserViewMode::List | BrowserViewMode::Gallery => LIST_THUMBNAIL_EDGE,
         }
     }
 }

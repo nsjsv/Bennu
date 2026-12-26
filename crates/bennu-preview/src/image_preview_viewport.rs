@@ -118,14 +118,14 @@ impl ImageViewports {
     pub(crate) fn of(&self, surface: PreviewLoadSurface) -> &ImagePreviewViewport {
         match surface {
             PreviewLoadSurface::StandaloneWindow => &self.window,
-            PreviewLoadSurface::RightDockedPanel => &self.panel,
+            PreviewLoadSurface::MainWindow => &self.panel,
         }
     }
 
     pub(crate) fn of_mut(&mut self, surface: PreviewLoadSurface) -> &mut ImagePreviewViewport {
         match surface {
             PreviewLoadSurface::StandaloneWindow => &mut self.window,
-            PreviewLoadSurface::RightDockedPanel => &mut self.panel,
+            PreviewLoadSurface::MainWindow => &mut self.panel,
         }
     }
 }

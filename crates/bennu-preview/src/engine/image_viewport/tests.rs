@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::picture::Picture;
 
+use crate::document_preview::PageFit;
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::image_preview_viewport::PreviewImageViewportMessage;
@@ -15,7 +16,7 @@ const PANEL: PreviewSize = PreviewSize {
     height: 600.0,
 };
 
-const PANEL_SURFACE: PreviewLoadSurface = PreviewLoadSurface::RightDockedPanel;
+const PANEL_SURFACE: PreviewLoadSurface = PreviewLoadSurface::MainWindow;
 const WINDOW_SURFACE: PreviewLoadSurface = PreviewLoadSurface::StandaloneWindow;
 
 fn engine() -> PreviewEngine {
@@ -141,14 +142,29 @@ fn widening_the_surface_asks_for_more_pixels_without_zooming() {
     screen_sized_photo(&mut engine);
     // 适应 800 宽时放大 1.9 倍显示 1520 像素，还在已解出的 1600 以内。
     engine.image_viewports.panel.scale = 1.9;
-    assert_eq!(engine.preview_surface_resized(PANEL).units(), 0);
+    assert_eq!(
+        engine
+            .preview_surface_resized(PANEL, PageFit::Width)
+            .units(),
+        0
+    );
 
     let wider = PreviewSize {
         width: 1000.0,
         height: 750.0,
     };
-    assert_eq!(engine.preview_surface_resized(wider).units(), 1);
-    assert_eq!(engine.preview_surface_resized(wider).units(), 0);
+    assert_eq!(
+        engine
+            .preview_surface_resized(wider, PageFit::Width)
+            .units(),
+        1
+    );
+    assert_eq!(
+        engine
+            .preview_surface_resized(wider, PageFit::Width)
+            .units(),
+        0
+    );
 }
 
 /// 超大图（整张解超过 64 MB）放大后拉大窗口：开始切块（之后读露出来的块），不整张解。
@@ -169,12 +185,20 @@ fn a_huge_picture_starts_tiling_when_the_surface_grows() {
     )));
     // 适应 800 宽时放大 4.5 倍显示 3600 像素，屏幕那张够用。
     engine.image_viewports.panel.scale = 4.5;
-    assert_eq!(engine.preview_surface_resized(PANEL).units(), 0);
+    assert_eq!(
+        engine
+            .preview_surface_resized(PANEL, PageFit::Width)
+            .units(),
+        0
+    );
 
-    let task = engine.preview_surface_resized(PreviewSize {
-        width: 1000.0,
-        height: 750.0,
-    });
+    let task = engine.preview_surface_resized(
+        PreviewSize {
+            width: 1000.0,
+            height: 750.0,
+        },
+        PageFit::Width,
+    );
 
     assert_eq!(task.units(), 1);
     assert!(matches!(

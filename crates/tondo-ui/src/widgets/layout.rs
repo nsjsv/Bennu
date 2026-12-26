@@ -397,7 +397,7 @@ impl<S: 'static> From<Container<S>> for Element<S> {
     }
 }
 
-struct ContainerWidget {
+pub(crate) struct ContainerWidget {
     props: ContainerProps,
 }
 

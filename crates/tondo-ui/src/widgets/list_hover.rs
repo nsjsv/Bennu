@@ -64,10 +64,9 @@ impl<S: 'static> List<S> {
             Event::Hovered(false) => None,
             _ => return,
         };
-        let bounds = cx.bounds();
-        self.pointer = pointer.map(|(x, y)| (x - f64::from(bounds.x), y - f64::from(bounds.y)));
+        self.pointer = pointer.map(|pointer| self.in_list(cx.bounds(), pointer));
         let under = pointer
-            .filter(|(_, y)| *y >= f64::from(bounds.y + self.pinned))
+            .filter(|pointer| !self.above_items(cx, *pointer))
             .and_then(|pointer| self.item_under(self.to_content(cx, pointer)));
         cx.invalidate(Change::ANIMATE);
         self.hover_over(under);

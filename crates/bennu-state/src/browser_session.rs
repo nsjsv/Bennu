@@ -87,6 +87,7 @@ pub enum StoredBrowserViewMode {
     Columns,
     List,
     Icons,
+    Gallery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

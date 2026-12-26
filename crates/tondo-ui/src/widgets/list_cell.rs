@@ -4,6 +4,7 @@
 use tondo::accesskit::{Action, Node, Role};
 use tondo::Painter;
 
+use super::course::Course;
 use crate::element::{Element, Key};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{newer, AccessCx, Change, Children, LayoutCx, PaintCx, Widget};
@@ -158,8 +159,9 @@ crate::into_element!(generic Cell);
 /// 框按行切成一条条、跟着内容滚：自动滚时只有新露出来的行和框的下边要画，整片框不用每帧重画。
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Strip {
-    pub(crate) top: bool,
-    pub(crate) bottom: bool,
+    pub(super) course: Course,
+    pub(super) top: bool,
+    pub(super) bottom: bool,
 }
 
 impl<S: 'static> Widget<S> for Strip {
@@ -179,7 +181,7 @@ impl<S: 'static> Widget<S> for Strip {
         let radius = cx.px(3.0);
         // 框的上下边不在这一行的那一头伸出去，圆角和横边落在外面被裁掉，只剩两边的竖线。
         let reach = radius.ceil() as i32 + 1;
-        let mut rect = cx.bounds;
+        let mut rect = self.course.turn_rect(cx.bounds);
         if !self.top {
             rect.y -= reach;
             rect.height += reach;
@@ -187,6 +189,7 @@ impl<S: 'static> Widget<S> for Strip {
         if !self.bottom {
             rect.height += reach;
         }
+        let rect = self.course.turn_rect(rect);
         painter.fill_rounded_rect(rect, radius, accent.with_alpha(0.12));
         painter.stroke_rounded_rect(rect, radius, cx.px(1.0).round(), accent.with_alpha(0.6));
     }

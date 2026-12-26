@@ -5,7 +5,7 @@ use bennu_preview::preview_loading::{classify_preview_path, PreviewPathKind};
 use file_core::{archive_opens_as_folder, FileKind};
 
 use super::super::{
-    global_error::GlobalErrorSource, right_preview_panel::PreviewLoadSurface, FileBrowser,
+    global_error::GlobalErrorSource, main_window_preview::PreviewLoadSurface, FileBrowser,
 };
 use crate::commands::{
     image_preview_dimensions_command, load_expanded_directory_command, open_file_command,
@@ -197,7 +197,7 @@ impl FileBrowser {
         }) {
             return Task::none();
         }
-        if let Some(handed_over) = self.hand_panel_session_to_window() {
+        if let Some(handed_over) = self.hand_main_window_session_over() {
             return handed_over;
         }
         // 空格驱动的加载会话面向独立窗口:异步回流时窗口尺寸/聚焦动作
@@ -281,6 +281,9 @@ impl FileBrowser {
             let window_command =
                 self.preview_window_presentation_command(PreviewWindowProfile::Regular);
             return Task::batch([window_command, self.preview_administrator_file(path)]);
+        }
+        if classification == PreviewPathKind::Image {
+            self.show_thumbnail_while_loading(&path);
         }
         let limit = classification.size_limit(self.user_config.preview_size_limits);
         if limit == 0 {

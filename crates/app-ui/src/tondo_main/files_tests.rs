@@ -18,7 +18,7 @@ use crate::model::{
 };
 use crate::shortcuts::{MoveStep, SelectionMove, ShortcutAction, ShortcutTarget};
 use crate::tondo_main::preview_window::tests::shell_with;
-use crate::tondo_main::test_window::{Window, SIZE};
+use crate::tondo_main::test_window::{Window, EVERY_VIEW, SIZE};
 use crate::ui_request::UiRequest;
 
 fn entry(name: &str, kind: FileKind) -> DirectoryEntry {
@@ -26,21 +26,17 @@ fn entry(name: &str, kind: FileKind) -> DirectoryEntry {
     DirectoryEntry::new(path, kind, EntryMetadata::default(), false)
 }
 
-/// 空文件夹里也有右键菜单：在里面新建、粘贴就靠它。三种看法都一样。
+/// 空文件夹里也有右键菜单：在里面新建、粘贴就靠它。哪种看法都一样。
 #[test]
 fn an_empty_folder_still_has_its_menu() {
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         let mut window = Window::showing(view_mode, Vec::new());
         window.press(window.blank_of(0), PointerButton::Secondary);
         assert!(window.menu_is_open(), "{view_mode:?}");
     }
 }
 
-/// 读完的文件夹里来了新的，哪怕排在最后、哪怕原来是空的，也淡进来；还在读的就在那里，不一批批闪。三种看法都一样。
+/// 读完的文件夹里来了新的，哪怕排在最后、哪怕原来是空的，也淡进来；还在读的就在那里，不一批批闪。哪种看法都一样。
 #[test]
 fn a_new_file_fades_in_wherever_it_lands_but_not_while_the_folder_is_read() {
     let named = |names: &[&str]| -> Vec<_> {
@@ -62,11 +58,7 @@ fn a_new_file_fades_in_wherever_it_lands_but_not_while_the_folder_is_read() {
         DirectoryCollectionPhase::Ready,
         DirectoryCollectionPhase::Discovering,
     );
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         assert!(
             fades_in(view_mode, &["a", "b"], &["a", "b", "c"], ready),
             "{view_mode:?}"
@@ -79,14 +71,10 @@ fn a_new_file_fades_in_wherever_it_lands_but_not_while_the_folder_is_read() {
     }
 }
 
-/// 复制、剪切以后图标上的角标淡进来，剪切的那一条慢慢变淡，不跳。三种看法都一样。
+/// 复制、剪切以后图标上的角标淡进来，剪切的那一条慢慢变淡，不跳。哪种看法都一样。
 #[test]
 fn marks_of_what_waits_to_be_pasted_fade_in() {
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         for operation in [FileClipboardOperation::Copy, FileClipboardOperation::Move] {
             let mut window = Window::showing(view_mode, vec![entry("a", FileKind::File)]);
             let files = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];
@@ -292,11 +280,7 @@ fn numbered(count: usize) -> Vec<DirectoryEntry> {
 /// vim 方式：字母走的就是方向键走的那一步，大图里 j 是下一行、不是下一项。
 #[test]
 fn vim_letters_walk_like_the_arrows() {
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         let mut arrows = Window::showing(view_mode, numbered(60));
         let mut letters = Window::showing(view_mode, numbered(60));
         letters.vim();
@@ -630,19 +614,16 @@ fn an_empty_search_only_offers_steps_that_would_widen_it() {
 /// 指针没动、换了视图：和本来就是这种视图、指针刚挪过来时画的一样，悬停的底不留在旧地方，也不会没有。
 #[test]
 fn switching_views_under_a_resting_pointer_hovers_what_is_under_it_now() {
+    // 文件夹没有内容要读：画廊里不转圈，画完就不再变。
+    let folders = ["a", "b"].map(|name| entry(name, FileKind::Directory));
     let resting = |mode, y| {
-        let mut window = Window::showing(mode, numbered(2));
+        let mut window = Window::showing(mode, folders.to_vec());
         window.send(InputEvent::PointerMoved { x: 262.0, y });
         window
     };
-    let modes = [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ];
-    for (from, to) in modes
+    for (from, to) in EVERY_VIEW
         .into_iter()
-        .flat_map(|from| modes.map(|to| (from, to)))
+        .flat_map(|from| EVERY_VIEW.map(|to| (from, to)))
     {
         // 换了视图以后还是第一项、换成了第二项。
         for y in [104.0, 138.0] {

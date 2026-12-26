@@ -12,7 +12,7 @@ use tondo_ui::{
 
 use super::dock::dock_menu;
 use super::{FileBrowser, MainShell};
-use crate::app::right_preview_panel::PANEL_CONTENT_PADDING;
+use crate::app::main_window_preview::PANEL_CONTENT_PADDING;
 use crate::app::transfer::TransferTask;
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::Message;

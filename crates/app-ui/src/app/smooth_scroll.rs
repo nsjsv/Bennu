@@ -28,6 +28,8 @@ impl FileBrowser {
             BrowserViewMode::Columns => ViewDensityTarget::Columns,
             BrowserViewMode::List => ViewDensityTarget::List,
             BrowserViewMode::Icons => ViewDensityTarget::Icons,
+            // 大图占满给它的地方，小图一样大：没有疏密可调。
+            BrowserViewMode::Gallery => return Task::none(),
         };
         self.change_view_density(target, next)
     }

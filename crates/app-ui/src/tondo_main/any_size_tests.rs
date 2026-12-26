@@ -4,9 +4,8 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use tondo::{Application, Canvas, Key, PointerButton, Size};
 use tondo_ui::{MenuButton, MAIN_WINDOW};
 
-use super::test_window::Window;
+use super::test_window::{Window, EVERY_VIEW};
 use super::MainShell;
-use crate::model::BrowserViewMode;
 use crate::shortcuts::ShortcutAction;
 
 const LENGTHS: [u32; 5] = [1, 21, 90, 260, 700];
@@ -67,11 +66,7 @@ fn at_every_size(mut window: Window) {
 
 #[test]
 fn the_main_window_lays_out_at_any_size() {
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         for panels in [
             [].as_slice(),
             &[ShortcutAction::ToggleSplit],

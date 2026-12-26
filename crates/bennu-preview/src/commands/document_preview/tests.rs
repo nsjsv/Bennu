@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use tempfile::tempdir;
 
 use super::*;
-use crate::document_preview::{DocumentPageView, PagedDocumentPreview};
+use crate::document_preview::{DocumentPageView, PageFit, PagedDocumentPreview};
+use crate::preview::PreviewSize;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -195,8 +196,18 @@ async fn real_poppler_parses_rotated_crop_boxes_and_renders_only_requested_pages
         (400.0, 600.0)
     );
 
-    let mut preview =
-        PagedDocumentPreview::new(prepared, CancellationToken::new(), 720.0, 440.0, 1.0).unwrap();
+    let size = PreviewSize {
+        width: 720.0,
+        height: 440.0,
+    };
+    let mut preview = PagedDocumentPreview::new(
+        prepared,
+        CancellationToken::new(),
+        size,
+        PageFit::Width,
+        1.0,
+    )
+    .unwrap();
     let requests = preview.drain_render_requests(2);
     assert_eq!(requests.len(), 2);
     let mut ratios = BTreeMap::new();

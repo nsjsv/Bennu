@@ -206,7 +206,9 @@ impl<S: 'static> Widget<S> for Gestures<S> {
         let extent = cx.measure(content, constraints);
         cx.place(content, 0.0, 0.0);
         let scale = cx.scale();
-        self.size = (extent.width / scale, extent.height / scale);
+        if !cx.is_in_passing() {
+            self.size = (extent.width / scale, extent.height / scale);
+        }
         if self.untold() {
             // 排版时改不了应用：下一步动画时要一个叫醒，在事件里告诉它。
             cx.animate();

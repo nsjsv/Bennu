@@ -61,6 +61,7 @@ pub(crate) enum ShortcutAction {
     ColumnsView,
     ListView,
     IconsView,
+    GalleryView,
     ZoomIn,
     ZoomOut,
     ZoomReset,

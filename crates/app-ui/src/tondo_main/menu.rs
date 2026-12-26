@@ -5,11 +5,15 @@ use std::path::Path;
 
 use bennu_theme::icons::IconSymbol;
 use tondo::{Key, KeyInput};
-use tondo_ui::{context_menu, menu_item, separator, Element, MenuItem};
+use tondo_ui::{context_menu, menu_item, separator, ContextMenu, Element, MenuItem, Selection};
 
+use super::entry_items::selection_shown;
+use super::files::chosen;
 use super::MainShell;
 use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
-use crate::model::{BrowserLocation, FilePropertiesMessage, Message, SortedPlace, TrashMenuItem};
+use crate::model::{
+    BrowserLocation, BrowserPaneId, FilePropertiesMessage, Message, SortedPlace, TrashMenuItem,
+};
 use crate::shortcuts::LetterMode;
 use crate::tondo_theme::tag_dot;
 
@@ -18,6 +22,32 @@ pub(super) fn with_file_menu(
     content: impl Into<Element<MainShell>>,
     blank: Option<&Path>,
 ) -> Element<MainShell> {
+    file_menu(content, blank).on_open(menu_opened).into()
+}
+
+/// 画廊的大图上按右键：菜单对着它画的第 `item` 项；它在选中的里面时对着选中的那几个，和右键按在底下那条的它上面一样。
+pub(super) fn with_picture_menu(
+    content: impl Into<Element<MainShell>>,
+    pane: BrowserPaneId,
+    item: usize,
+) -> Element<MainShell> {
+    file_menu(content, None)
+        .on_open(move |shell: &mut MainShell| {
+            let selection = selection_shown(shell.browser.list_selection(pane));
+            let target = match selection.contains(item) {
+                true => selection.focused_on(item),
+                false => Selection::only(item),
+            };
+            chosen(move |items| Message::MenuTargeted(pane, None, items))(shell, target);
+            menu_opened(shell);
+        })
+        .into()
+}
+
+fn file_menu(
+    content: impl Into<Element<MainShell>>,
+    blank: Option<&Path>,
+) -> ContextMenu<MainShell> {
     let blank = blank.map(Path::to_path_buf);
     context_menu(content, move |shell: &MainShell| {
         if shell.browser.tab().location == BrowserLocation::Trash {
@@ -25,14 +55,14 @@ pub(super) fn with_file_menu(
         }
         items(shell, shell.browser.list_menu_rows(blank.as_deref()))
     })
-    .on_open(|shell: &mut MainShell| {
-        if shell.browser.tab().location != BrowserLocation::Trash {
-            shell.dispatch(Message::FileMenuOpened);
-        }
-    })
     .on_close(|shell: &mut MainShell| shell.dispatch(Message::FileMenuClosed))
     .keys(letter_arrows)
-    .into()
+}
+
+fn menu_opened(shell: &mut MainShell) {
+    if shell.browser.tab().location != BrowserLocation::Trash {
+        shell.dispatch(Message::FileMenuOpened);
+    }
 }
 
 /// vim 方式下 h j k l 在菜单里是方向键；别的方式里打字跳到以它开头的那一项。

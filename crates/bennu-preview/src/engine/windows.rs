@@ -368,7 +368,7 @@ impl PreviewEngine {
     ) -> Task<PreviewMessage> {
         match self.preview_load_surface {
             super::PreviewLoadSurface::StandaloneWindow => self.ensure_preview_window(profile).1,
-            super::PreviewLoadSurface::RightDockedPanel => Task::none(),
+            super::PreviewLoadSurface::MainWindow => Task::none(),
         }
     }
 
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(engine.pending_preview_resize, None);
 
         // 侧边面板没有独立窗口，量到屏幕不动窗口。
-        let mut panel = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let mut panel = test_engine(PreviewLoadSurface::MainWindow);
         panel.accept_preview_display(Some(FULL_HD_AT_125));
         assert_eq!(panel.pending_preview_resize, None);
     }
@@ -574,7 +574,7 @@ mod tests {
         let _ = engine.accept_preview_window_deadline(&clip, PreviewWindowProfile::Video);
         assert!(engine.preview_window.is_none());
         // 侧边面板的会话从不开窗。
-        let panel = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let panel = test_engine(PreviewLoadSurface::MainWindow);
         let deadline = panel.preview_window_deadline_command(clip, PreviewWindowProfile::Video);
         assert_eq!(deadline.units(), 0);
     }

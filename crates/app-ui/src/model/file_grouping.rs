@@ -7,11 +7,14 @@ use crate::config::UiLanguage;
 use crate::formatting::{format_file_size, format_file_size_compact};
 use crate::model::BrowserViewMode;
 
-/// 分组方式菜单入口的视图门控：分组只在列表/大图视图生效，
+/// 分组方式菜单入口的视图门控：分组只在列表、大图、画廊视图生效（画廊不写组名，只按组排先后），
 /// 多栏视图既不应用分组也不提供入口。打开菜单时按 pane 当时的
 /// 视图模式求值一次，结果存进菜单状态，渲染层只读结果。
 pub(crate) fn file_grouping_entry_visible(view_mode: BrowserViewMode) -> bool {
-    matches!(view_mode, BrowserViewMode::List | BrowserViewMode::Icons)
+    match view_mode {
+        BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => true,
+        BrowserViewMode::Columns => false,
+    }
 }
 
 /// 大小分组的桶数上限；与访达一致，目录内文件再多也不超过 5 个大小段。

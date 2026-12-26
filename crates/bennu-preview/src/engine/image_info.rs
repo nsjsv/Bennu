@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn the_side_panel_never_reads_image_info() {
         // 信息层是窗口里按 I 打开的，开着时侧边看图也不去读文件头。
-        let mut engine = engine_showing(PreviewLoadSurface::RightDockedPanel, "/workspace/a.svg");
+        let mut engine = engine_showing(PreviewLoadSurface::MainWindow, "/workspace/a.svg");
         engine.image_info_visible = true;
         assert_eq!(engine.request_image_info().units(), 0);
     }

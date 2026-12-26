@@ -93,6 +93,7 @@ mod widgets {
     pub mod split;
     pub mod split_button;
     pub mod squeeze;
+    pub mod stage;
     pub mod stretch;
     pub mod strip;
     pub mod suggestions;
@@ -169,7 +170,7 @@ pub use widgets::layout::{
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{
-    details, grid, list, Branch, Column, Fold, List, ScrollMotion, SortOrder, Unfolded,
+    details, filmstrip, grid, list, Branch, Column, Fold, List, ScrollMotion, SortOrder, Unfolded,
 };
 pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
 pub use widgets::menu_item::{menu_item, separator, MenuItem};
@@ -202,6 +203,7 @@ pub use widgets::slider::{progress, slider, Progress, Slider};
 pub use widgets::split::{split, Split};
 pub use widgets::split_button::{split_button, SplitButton};
 pub use widgets::squeeze::{squeeze, Squeeze};
+pub use widgets::stage::stage;
 pub use widgets::stretch::{stretch, Stretch};
 pub use widgets::strip::{strip, Strip};
 pub use widgets::suggestions::{suggestions, Suggestions};

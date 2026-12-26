@@ -13,6 +13,10 @@ fn page(width: f64, height: f64) -> DocumentPageSize {
     DocumentPageSize::from_crop_box(width, height, 0).unwrap()
 }
 
+fn room(width: f32, height: f32) -> PreviewSize {
+    PreviewSize { width, height }
+}
+
 fn preview_with_pages(pages: Vec<DocumentPageSize>) -> PagedDocumentPreview {
     let workspace = Arc::new(DocumentPreviewWorkspace::for_pdf(PathBuf::from(
         "/tmp/document.pdf",
@@ -27,8 +31,8 @@ fn preview_with_pages(pages: Vec<DocumentPageSize>) -> PagedDocumentPreview {
             pages,
         },
         CancellationToken::new(),
-        720.0,
-        440.0,
+        room(720.0, 440.0),
+        PageFit::Width,
         1.0,
     )
     .unwrap()
@@ -46,7 +50,7 @@ fn ready_result(request: &DocumentPageRenderRequest, rgba_bytes: u64) -> Documen
 
 #[test]
 fn cumulative_layout_height_overflow_is_rejected() {
-    let page_width = document_page_width(720.0);
+    let page_width = document_page_width(page(1.0, 1.0), room(720.0, 440.0), PageFit::Width);
     let finite_display_height = f32::MAX as f64 * 0.75;
     let huge_page =
         DocumentPageSize::from_crop_box(1.0, finite_display_height / f64::from(page_width), 0)
@@ -67,8 +71,8 @@ fn cumulative_layout_height_overflow_is_rejected() {
             pages: vec![huge_page; 2],
         },
         CancellationToken::new(),
-        720.0,
-        440.0,
+        room(720.0, 440.0),
+        PageFit::Width,
         1.0,
     )
     .unwrap_err();
@@ -155,7 +159,7 @@ fn identical_resize_keeps_layout_and_render_generations() {
     let initial_viewport = preview.viewport_key();
     let initial_offset = preview.viewport_offset();
 
-    let restored = preview.resize(720.0, 440.0).unwrap();
+    let restored = preview.resize(room(720.0, 440.0), PageFit::Width).unwrap();
 
     assert_eq!(preview.viewport_key(), initial_viewport);
     assert_eq!(preview.render_key(), initial_viewport.render);
@@ -176,7 +180,7 @@ fn resize_preserves_anchor_and_separates_layout_from_render_generation() {
         preview.viewport_offset,
     );
 
-    let restored = preview.resize(740.0, 500.0).unwrap();
+    let restored = preview.resize(room(740.0, 500.0), PageFit::Width).unwrap();
     assert_eq!(preview.render_key(), initial_render);
     assert_ne!(preview.viewport_key().layout_generation, initial_layout);
     assert_eq!(
@@ -185,8 +189,26 @@ fn resize_preserves_anchor_and_separates_layout_from_render_generation() {
     );
 
     let before_bucket_change = preview.render_key();
-    preview.resize(1000.0, 500.0).unwrap();
+    preview.resize(room(1000.0, 500.0), PageFit::Width).unwrap();
     assert_ne!(preview.render_key(), before_bucket_change);
+}
+
+/// 画廊里第一页整页看得全；放得下一整页的窄地方和铺满宽度一样。
+#[test]
+fn a_whole_page_fits_the_room() {
+    let mut preview = preview_with_pages(vec![page(600.0, 800.0); 3]);
+    preview
+        .resize(room(1500.0, 760.0), PageFit::WholePage)
+        .unwrap();
+    assert_eq!(preview.page_width(), 570.0);
+    assert_eq!(preview.display_heights[0], 760.0);
+    assert_eq!(preview.content_width(), 1500.0, "页在正中");
+
+    let narrow = room(324.0, 760.0);
+    preview.resize(narrow, PageFit::WholePage).unwrap();
+    let whole = preview.page_width();
+    preview.resize(narrow, PageFit::Width).unwrap();
+    assert_eq!((whole, preview.page_width()), (300.0, 300.0));
 }
 
 #[test]
@@ -207,7 +229,7 @@ fn height_resize_invalidates_old_viewport_key_without_changing_render_key() {
     let old_viewport = preview.viewport_key();
     let old_render = preview.render_key();
 
-    preview.resize(720.0, 620.0).unwrap();
+    preview.resize(room(720.0, 620.0), PageFit::Width).unwrap();
 
     assert_eq!(preview.render_key(), old_render);
     assert!(!preview.update_viewport(&old_viewport, 0.0, 100.0, 300.0));

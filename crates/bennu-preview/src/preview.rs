@@ -186,7 +186,7 @@ pub struct ImageInfo {
 }
 
 impl ImagePreviewContent {
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         match self {
             ImagePreviewContent::Thumbnail { path, .. }
             | ImagePreviewContent::OriginalRaster { path, .. }

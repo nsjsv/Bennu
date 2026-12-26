@@ -32,8 +32,6 @@ impl FileBrowser {
         directory: PathBuf,
         axis: SplitAxis,
     ) -> Task<Message> {
-        self.preview_engine.clear_preview();
-
         let source_id = self.active_pane_id();
         let destination_id = self.middle_click_split_destination_pane_id(source_id);
         let tab = self.next_directory_tab(directory);
@@ -56,6 +54,7 @@ impl FileBrowser {
         };
 
         self.reset_active_pane_context();
+        self.preview_engine.clear_preview();
         Task::batch([
             self.reload_current(),
             // 中键分屏同样改变 panes 与 pane_layout，归属会话保存不变量。

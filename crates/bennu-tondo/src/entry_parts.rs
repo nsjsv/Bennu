@@ -4,7 +4,7 @@
 use std::hash::Hash;
 use std::path::Path;
 
-use tondo_ui::{morph, Element};
+use tondo_ui::{morph, Element, Swap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EntryPart {
@@ -25,9 +25,9 @@ pub fn entry_part<S: 'static>(
     part: EntryPart,
     content: impl Into<Element<S>>,
 ) -> Element<S> {
-    let part_of_entry = morph((area, path, part), content);
+    let part_of_entry = morph((&area, path, part), content);
     match part {
-        EntryPart::Icon => part_of_entry.into(),
+        EntryPart::Icon => part_of_entry.grown_from((&area, path, PICTURE)).into(),
         EntryPart::Name
         | EntryPart::GitMark
         | EntryPart::TagDots
@@ -35,3 +35,22 @@ pub fn entry_part<S: 'static>(
         | EntryPart::Column(_) => part_of_entry.keep_size().into(),
     }
 }
+
+/// 画廊中间那张大的：换过来时从 `path` 这个条目的图标长大，换走时图标从它缩回去。
+pub fn entry_picture<S: 'static>(
+    area: impl Hash,
+    path: &Path,
+    content: impl Into<Element<S>>,
+) -> Element<S> {
+    let icon = (&area, path, EntryPart::Icon);
+    morph((&area, path, PICTURE), content)
+        .grown_from(icon)
+        .into()
+}
+
+/// 画廊里翻到别的条目时，`path` 这张大的从它的小图标长大、换走时小图标从它飞回去（[`entry_picture`] 在 `shown` 里）。
+pub fn over_its_icon<S: 'static>(area: impl Hash, path: &Path, shown: Swap<S>) -> Swap<S> {
+    shown.homing((&area, path, EntryPart::Icon))
+}
+
+const PICTURE: &str = "大图";

@@ -113,7 +113,10 @@ impl FileBrowser {
                     (SortedPlace::Folder(column), BrowserViewMode::Columns) => {
                         self.reload_observed_directory_in_pane(pane_id, column)
                     }
-                    (SortedPlace::Folder(_), BrowserViewMode::List | BrowserViewMode::Icons)
+                    (
+                        SortedPlace::Folder(_),
+                        BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery,
+                    )
                     | (SortedPlace::Trash, _) => Task::none(),
                 }
             })

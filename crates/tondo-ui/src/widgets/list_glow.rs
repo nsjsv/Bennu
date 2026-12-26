@@ -315,13 +315,6 @@ impl Glows {
         self.looks(unit) != self.placed
     }
 
-    /// 托底的描述，各块按上次排版摆的样子，四面缩进 `gap`。
-    pub(super) fn backdrop<S: 'static>(&self, gap: (f32, f32)) -> Element<S> {
-        Element::new(Backdrop {
-            gap,
-            glows: self.placed.clone(),
-        })
-    }
 }
 
 impl<S: 'static> List<S> {
@@ -680,9 +673,19 @@ impl<S: 'static> List<S> {
         origin: (f64, f64),
     ) {
         self.glows.placed = self.glows.looks(self.glow_unit());
-        let node = cx.update_child(backdrop, self.glows.backdrop(self.glow_gap()));
-        cx.measure(node, Constraints::tight(0.0, 0.0));
-        cx.place(node, origin.0 as f32, origin.1 as f32);
+        let node = cx.update_child(backdrop, self.backdrop());
+        self.course.seat(cx, node, origin, (0.0, 0.0));
+    }
+
+    /// 托底的描述，各块按上次排版摆的样子。
+    pub(super) fn backdrop(&self) -> Element<S> {
+        let turned = |&(key, rect, alpha, shade): &(u64, Rect, u8, Shade)| {
+            (key, self.course.turn_rect(rect), alpha, shade)
+        };
+        Element::new(Backdrop {
+            gap: self.course.turn(self.glow_gap()),
+            glows: self.glows.placed.iter().map(turned).collect(),
+        })
     }
 
     /// 贴着条目走的底色（[`Block::riding`]）：画在它那几个条目这一帧画的地方，浓淡也跟着；条目都到了就停在

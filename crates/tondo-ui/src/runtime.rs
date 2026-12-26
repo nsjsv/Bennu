@@ -823,6 +823,10 @@ mod motion_tests;
 mod morph_tests;
 
 #[cfg(test)]
+#[path = "stage_tests.rs"]
+mod stage_tests;
+
+#[cfg(test)]
 #[path = "title_bar_tests.rs"]
 mod title_bar_tests;
 
@@ -953,3 +957,7 @@ mod translucent_tests;
 #[cfg(test)]
 #[path = "nav_arrange_tests.rs"]
 mod nav_arrange_tests;
+
+#[cfg(test)]
+#[path = "filmstrip_tests.rs"]
+mod filmstrip_tests;

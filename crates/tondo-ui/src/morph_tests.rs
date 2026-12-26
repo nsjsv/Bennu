@@ -2,11 +2,13 @@
 //! 样子，换回来再变回去；一直在的（滚动时跟着行走的、滚进来的）不飞。每一帧照样核对两条不变量（见
 //! [`super::harness`]）。
 
-use tondo::Rect;
+use tondo::{Image, Rect};
 
 use super::harness::Harness;
 use crate::widgets::layout::Space;
-use crate::{column, grid, list, morph, row, space, text, App, Element, WindowId};
+use crate::{
+    column, fill, grid, image, list, morph, row, space, swap, text, App, Element, WindowId,
+};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -105,4 +107,50 @@ fn marked_parts_that_stay_or_scroll_in_do_not_fly() {
             }
         }
     }
+}
+
+/// 一张图，`arrived` 以后才有。
+struct Album {
+    arrived: bool,
+    picture: Image,
+}
+
+impl App for Album {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let content: Element<Self> = match self.arrived {
+            true => {
+                let picture = image(self.picture.clone()).width(fill()).height(fill());
+                morph("图", picture).into()
+            }
+            false => space(fill(), fill()).into(),
+        };
+        swap(content.key(self.arrived)).flying().into()
+    }
+}
+
+/// 淡入到一半，图换成更清楚的一张（缩略图读到了）：接着淡入，中间不空。
+#[test]
+fn a_picture_replaced_while_it_fades_in_stays_on_screen() {
+    let square = |side: u32| {
+        let pixels = [0, 0, 255, 255].repeat((side * side) as usize);
+        Image::from_rgba(side, side, pixels).expect("每像素四个字节")
+    };
+    let album = Album {
+        arrived: false,
+        picture: square(16),
+    };
+    let mut harness = Harness::new(album, 100, 100);
+    harness.settle();
+    harness.change(|app| app.arrived = true);
+    let mut blue = Vec::new();
+    while harness.wants_frame() && blue.len() < 200 {
+        harness.frame();
+        blue.push(harness.pixel(50, 50)[2]);
+        if blue.len() == 5 {
+            harness.change(|app| app.picture = square(64));
+        }
+    }
+    assert!(blue.is_sorted(), "一路变浓：{blue:?}");
+    assert!(blue.iter().any(|blue| (80..220).contains(blue)), "{blue:?}");
+    assert_eq!(blue.last(), Some(&255));
 }

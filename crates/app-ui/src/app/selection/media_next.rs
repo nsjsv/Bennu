@@ -43,7 +43,7 @@ impl FileBrowser {
         let select = self.select_path_from_keyboard(next);
         let reopen = match self.preview_engine.preview_load_surface {
             PreviewLoadSurface::StandaloneWindow => self.open_preview(),
-            PreviewLoadSurface::RightDockedPanel => Task::none(),
+            PreviewLoadSurface::MainWindow => Task::none(),
         };
         Task::batch([select, reopen])
     }
@@ -70,7 +70,7 @@ impl FileBrowser {
                 let pinned = self.preview_engine.preview_window_pinned;
                 self.present_preview_target(neighbour, pinned)
             }
-            PreviewLoadSurface::RightDockedPanel => Task::none(),
+            PreviewLoadSurface::MainWindow => Task::none(),
         };
         Task::batch([select, show])
     }

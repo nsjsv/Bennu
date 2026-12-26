@@ -207,7 +207,7 @@ impl FileBrowser {
         };
         let chosen = &self.tab().selected_paths;
         match pane.view_mode {
-            BrowserViewMode::List | BrowserViewMode::Icons => {
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
                 let rows = self.list_items(pane.id);
                 rows.item_targets(pane, &rows.selected_items(pane, chosen))
             }

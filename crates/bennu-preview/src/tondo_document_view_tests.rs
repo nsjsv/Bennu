@@ -18,7 +18,7 @@ use super::document_view;
 use crate::document_preview::{
     DocumentPageRenderOutcome, DocumentPageRenderResult, DocumentPageSize, DocumentPageTurn,
     DocumentPreviewMessage, DocumentPreviewRequestKey, DocumentPreviewWorkspace,
-    DocumentTextMessage, DocumentZoom, PagedDocumentPreview, PreparedDocumentPreview,
+    DocumentTextMessage, DocumentZoom, PageFit, PagedDocumentPreview, PreparedDocumentPreview,
 };
 use crate::engine::test_support::test_engine;
 use crate::engine::{PreviewEngine, PreviewLoadSurface};
@@ -116,7 +116,7 @@ impl PreviewHost for Host {
     fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, size: PreviewSize) {
         self.sized = Some(size);
         if let Some(document) = self.engine.active_document_preview_mut() {
-            document.resize(size.width, size.height).expect("排得下");
+            document.resize(size, PageFit::Width).expect("排得下");
             render_wanted(document);
         }
     }
@@ -129,9 +129,7 @@ impl PreviewHost for Host {
 impl App for Host {
     fn view(&self, _window: WindowId) -> Element<Self> {
         match self.engine.preview_load_surface {
-            PreviewLoadSurface::RightDockedPanel => {
-                document_view(PreviewLoadSurface::RightDockedPanel).into()
-            }
+            PreviewLoadSurface::MainWindow => document_view(PreviewLoadSurface::MainWindow).into(),
             PreviewLoadSurface::StandaloneWindow => window_preview(self),
         }
     }
@@ -157,8 +155,11 @@ fn ten_blank_pages() -> PagedDocumentPreview {
             pages: vec![page; 10],
         },
         CancellationToken::new(),
-        WIDTH as f32,
-        HEIGHT as f32,
+        PreviewSize {
+            width: WIDTH as f32,
+            height: HEIGHT as f32,
+        },
+        PageFit::Width,
         1.0,
     )
     .expect("十页")
@@ -185,7 +186,7 @@ struct Viewer {
 
 impl Viewer {
     fn new() -> Self {
-        Self::on(PreviewLoadSurface::RightDockedPanel)
+        Self::on(PreviewLoadSurface::MainWindow)
     }
 
     fn on(surface: PreviewLoadSurface) -> Self {
@@ -477,7 +478,7 @@ fn zooming_leaves_the_buttons_of_the_page_bar_under_the_pointer() {
 
 #[test]
 fn pages_fit_the_panel_at_any_screen_scale() {
-    let mut viewer = Viewer::reading(PreviewLoadSurface::RightDockedPanel, ten_pages(), 1.25);
+    let mut viewer = Viewer::reading(PreviewLoadSurface::MainWindow, ten_pages(), 1.25);
     viewer.settle();
     let y = viewer.red_runs(WIDTH / 2)[0].0 + 4;
     assert_ne!(viewer.canvas.rgba_at(WIDTH - 5, y), RED, "右边留白");
@@ -516,7 +517,7 @@ fn dragging_the_scroll_bar_scrolls_the_document() {
 
 #[test]
 fn a_rendered_page_fades_in_from_blank_paper() {
-    let mut viewer = Viewer::reading(PreviewLoadSurface::RightDockedPanel, ten_blank_pages(), 1.0);
+    let mut viewer = Viewer::reading(PreviewLoadSurface::MainWindow, ten_blank_pages(), 1.0);
     let (x, y) = (WIDTH / 2, 60);
     viewer.frame();
     let paper = viewer.canvas.rgba_at(x, y);

@@ -12,7 +12,7 @@ mod workspace;
 pub use format::{document_preview_format_for_path, DocumentPreviewFormat};
 pub use format::OfficeDocumentFormat;
 pub use model::{DocumentPageRenderOutcome, DocumentPageRenderResult, DocumentPageView, DocumentPrepareOutcome, DocumentPreviewMessage, DocumentViewportKey, PreparedDocumentPreview};
-pub use model::{DocumentPageRenderRequest, DocumentPageTurn, DocumentPrepareRequest, DocumentPreviewRequestKey, DocumentScaleAxis, DocumentTextMessage, DocumentZoom, PageMarkKind, PagedDocumentPreview, PendingDocumentPreview, DOCUMENT_ZOOM_STEP};
+pub use model::{DocumentPageRenderRequest, DocumentPageTurn, DocumentPrepareRequest, DocumentPreviewRequestKey, DocumentScaleAxis, DocumentTextMessage, DocumentZoom, PageFit, PageMarkKind, PagedDocumentPreview, PendingDocumentPreview, DOCUMENT_ZOOM_STEP};
 // 原 app-ui 侧为 #[cfg(test)] 门控的测试用类型改为无条件 pub：app-ui 的
 // cfg(test) 编译 bennu-preview 依赖时不会开启对方的 cfg(test)，门控会让
 // app-ui 测试拿不到这些名字。

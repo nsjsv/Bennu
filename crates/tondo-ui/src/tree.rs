@@ -160,7 +160,7 @@ pub struct Tree<S: 'static> {
     access_changed: bool,
     /// 收起中的菜单（整块的那个节点）。
     closing: Vec<NodeId>,
-    morphs: bounds::Morphs,
+    morphs: flights::Morphs,
 }
 
 impl<S: 'static> Default for Tree<S> {
@@ -189,7 +189,7 @@ impl<S: 'static> Default for Tree<S> {
             reveal_requests: Vec::new(),
             access_changed: false,
             closing: Vec::new(),
-            morphs: bounds::Morphs::default(),
+            morphs: flights::Morphs::default(),
         }
     }
 }
@@ -514,9 +514,11 @@ impl<S: 'static> Tree<S> {
             self.layout_node(child, float, shared, app);
             shared.scale = owner_scale;
         }
+        // 路上的一帧排得粗，同样的大小落下以后还要再排一遍。
+        let measured = self.passing().is_none().then_some((constraints, size));
         let node = self.node_mut(id);
         node.needs_layout = false;
-        node.measured = Some((constraints, size));
+        node.measured = measured;
         node.size = size;
         size
     }
@@ -579,7 +581,7 @@ impl<S: 'static> Tree<S> {
         let mut area = self.widget(id).clip_area(self.bounds(id));
         let mut current = Some(id);
         while let Some(at) = current {
-            if self.node(at).laid_over {
+            if self.node(at).laid_over || self.is_flown_over(at) {
                 return Rect::default();
             }
             if let Some(straight) = self.widget(at).straight_part(self.bounds(at)) {
@@ -790,6 +792,8 @@ impl<S: 'static> Tree<S> {
 mod access;
 #[path = "tree_bounds.rs"]
 mod bounds;
+#[path = "tree_flights.rs"]
+mod flights;
 
 #[path = "tree_paint.rs"]
 mod paint;
@@ -804,3 +808,4 @@ mod reconcile;
 mod unfold;
 
 use bounds::Blit;
+pub(crate) use flights::{Passing, Restyling, Takeover};

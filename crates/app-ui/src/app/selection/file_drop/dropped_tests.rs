@@ -135,7 +135,9 @@ async fn resting_on_a_folder_goes_in_and_columns_open_it_beside() {
                     Some(inner.as_path())
                 );
             }
-            crate::model::BrowserViewMode::List | crate::model::BrowserViewMode::Icons => {
+            crate::model::BrowserViewMode::List
+            | crate::model::BrowserViewMode::Icons
+            | crate::model::BrowserViewMode::Gallery => {
                 assert_eq!(tab.current_directory(), Some(inner.as_path()));
             }
         }

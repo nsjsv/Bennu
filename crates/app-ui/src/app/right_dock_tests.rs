@@ -109,8 +109,8 @@ fn the_preview_viewport_height_is_the_preview_group_content_height() {
         "tall enough to not hit the viewport floor"
     );
     assert_eq!(
-        browser.right_preview_panel_viewport().height,
-        content_height - 2.0 * crate::app::right_preview_panel::PANEL_CONTENT_PADDING
+        browser.main_window_preview_viewport().height,
+        content_height - 2.0 * crate::app::main_window_preview::PANEL_CONTENT_PADDING
     );
 }
 

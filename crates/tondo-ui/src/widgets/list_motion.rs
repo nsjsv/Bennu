@@ -34,7 +34,6 @@ use super::weave::{Strand, Weave};
 use super::List;
 use crate::element::{hash_key, Key};
 use crate::tree::NodeId;
-use crate::units::Constraints;
 use crate::widget::LayoutCx;
 
 /// 进出的条目淡出、淡入时朝目标走要走的这么多，最多 `FARTHEST`（逻辑像素，列表里三行），最少 `NEAREST`；
@@ -628,21 +627,15 @@ impl<S: 'static> List<S> {
         next: &Arrangement,
         origin: (f64, f64),
     ) {
-        let motion = &self.motion;
+        let (motion, course) = (&self.motion, self.course);
         let mut placed: Vec<Placed> = Vec::with_capacity(items.len() + leavers.len());
         // 这一帧里前面那一行的底边；它自己也缩在别的行底下时是它那个口。
         let mut edges: HashMap<Key, i32> = HashMap::new();
         // 内容按该在的地方的大小排，摆在这一格的左上角。
         let put = |cx: &mut LayoutCx<'_, S>, child: NodeId, slot: Rect, target: Rect| {
-            cx.measure(
-                child,
-                Constraints::tight(target.width as f32, target.height as f32),
-            );
-            cx.place(
-                child,
-                (f64::from(slot.x) + origin.0) as f32,
-                (f64::from(slot.y) + origin.1) as f32,
-            );
+            let at = (f64::from(slot.x) + origin.0, f64::from(slot.y) + origin.1);
+            let size = (f64::from(target.width), f64::from(target.height));
+            course.seat(cx, child, at, size);
         };
         for (index, child) in self.items.clone().zip(items) {
             let key = key_at(self.order.as_ref(), index);
@@ -663,15 +656,11 @@ impl<S: 'static> List<S> {
             }
             // 不在路上的照原来那样按小数摆（网格的格宽不是整数）。
             let (top, _, column) = self.lines.place(index);
-            cx.measure(
-                *child,
-                Constraints::tight(next.cell as f32, next.row as f32),
+            let at = (
+                column as f64 * next.cell + origin.0,
+                top * next.unit + origin.1,
             );
-            cx.place(
-                *child,
-                (column as f64 * next.cell + origin.0) as f32,
-                (top * next.unit + origin.1) as f32,
-            );
+            course.seat(cx, *child, at, (next.cell, next.row));
             cx.fade(*child, 1.0);
             cx.cut(*child, 0);
             placed.push(Spot::resting(target).placed(key, Seat::At(index)));

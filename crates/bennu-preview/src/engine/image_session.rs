@@ -96,23 +96,23 @@ mod tests {
 
     #[test]
     fn the_last_shown_image_stays_until_the_next_one_arrives() {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let mut engine = test_engine(PreviewLoadSurface::MainWindow);
         engine.preview = Some(photo("/p/a.jpg"));
         engine.show_image_loading(PathBuf::from("/p/b.jpg"));
         assert!(engine
-            .image_view(PreviewLoadSurface::RightDockedPanel)
+            .image_view(PreviewLoadSurface::MainWindow)
             .loading_backdrop
             .is_some());
         // 连按：还没出来的 b 跳过，底还是 a。
         engine.show_image_loading(PathBuf::from("/p/c.jpg"));
         assert!(matches!(
-            engine.image_view(PreviewLoadSurface::RightDockedPanel).loading_backdrop,
+            engine.image_view(PreviewLoadSurface::MainWindow).loading_backdrop,
             Some(ImagePreviewContent::Thumbnail { path, .. }) if path == &PathBuf::from("/p/a.jpg")
         ));
         // 别的类型直接进加载中（视频）：不垫旧图。
         engine.preview = Some(PreviewState::Loading(PathBuf::from("/p/clip.mp4")));
         assert!(engine
-            .image_view(PreviewLoadSurface::RightDockedPanel)
+            .image_view(PreviewLoadSurface::MainWindow)
             .loading_backdrop
             .is_none());
         engine.clear_preview();
@@ -128,7 +128,7 @@ mod tests {
         assert_eq!(engine.preview_window_profile, PreviewWindowProfile::Image);
         assert_eq!(engine.fit_image_preview_window(Some((300, 400))).units(), 0);
         // 右侧面板从不动窗口。
-        let mut panel = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let mut panel = test_engine(PreviewLoadSurface::MainWindow);
         assert_eq!(panel.fit_image_preview_window(Some((400, 300))).units(), 0);
     }
 }

@@ -1,4 +1,4 @@
-//! 列表和图标网格共有的一半：同一份行流里的一项一项是谁、选中了哪些、怎么打开、拖走、放进来、就地展开。一项长什么样
+//! 列表、图标网格、画廊共有的一半：同一份行流里的一项一项是谁、选中了哪些、怎么打开、拖走、放进来、就地展开。一项长什么样
 //! 各自画。
 
 use std::path::Path;
@@ -74,7 +74,7 @@ pub(super) fn of_entries(
         let entry = pointed.entry_shown_at(pane_shown(shell, pane), item)?;
         Some(entry.path().to_path_buf())
     });
-    let list = match rows_take_files(location) {
+    match rows_take_files(location) {
         true => {
             let (folders, nested) = (Rc::clone(items), Rc::clone(items));
             drops_into_folders(list, pane, move |shell: &MainShell, item| {
@@ -85,7 +85,17 @@ pub(super) fn of_entries(
             })
         }
         false => list,
-    };
+    }
+}
+
+/// 往下排的 `list` 里文件夹能就地展开、按组分开（列表、图标网格）。
+pub(super) fn unfolding_in_groups(
+    list: List<MainShell>,
+    browser: &FileBrowser,
+    pane: BrowserPaneId,
+    items: &Rc<ListRowLayout>,
+) -> List<MainShell> {
+    let location = &browser.pane_tab(pane).location;
     let list = match location.expands_entries_in_place() {
         true => {
             let (shape, toggled) = (Rc::clone(items), Rc::clone(items));

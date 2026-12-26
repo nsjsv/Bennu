@@ -6,11 +6,12 @@ use tempfile::tempdir;
 
 use super::*;
 use crate::config;
-use crate::model::PreviewState;
+use crate::model::{BrowserViewMode, PreviewState};
 use bennu_preview::document_preview::{
     DocumentPageRenderResult, DocumentPageRequestKey, DocumentPageSize, DocumentPageView,
     DocumentPrepareOutcome, DocumentPreviewWorkspace, PreparedDocumentPreview,
 };
+use bennu_preview::engine::PreviewLoadSurface;
 
 fn prepare_current_document(browser: &mut FileBrowser, source: PathBuf, page_count: usize) {
     drop(browser.start_document_preview(source.clone()));
@@ -180,7 +181,7 @@ fn stale_page_and_scroll_are_rejected_after_width_bucket_resize() {
         page_index: 0,
     };
     browser.preview_engine.preview_size.width = 1100.0;
-    drop(browser.resize_document_preview());
+    drop(browser.fit_preview_to_surface());
     let resized = browser
         .preview_engine
         .active_document_preview_mut()
@@ -228,7 +229,7 @@ fn repeated_same_size_resize_keeps_document_viewport_key() {
         .unwrap()
         .viewport_key();
 
-    drop(browser.resize_document_preview());
+    drop(browser.fit_preview_to_surface());
 
     assert_eq!(
         browser
@@ -253,7 +254,7 @@ fn height_resize_advances_only_layout_generation_and_rejects_old_widget_event() 
         .unwrap()
         .viewport_key();
     browser.preview_engine.preview_size.height += 120.0;
-    drop(browser.resize_document_preview());
+    drop(browser.fit_preview_to_surface());
     let document = browser
         .preview_engine
         .active_document_preview_mut()
@@ -314,4 +315,32 @@ fn page_failure_stays_local_and_does_not_touch_global_error() {
             .page_view(0),
         DocumentPageView::Error(_)
     ));
+}
+
+/// 画廊里整页看得全；换到停靠栏的预览面板里，同一份文档照那一格的宽度重排。
+#[test]
+fn a_document_shows_a_whole_page_in_the_gallery_and_fills_the_panel_width() {
+    let directory = tempdir().unwrap();
+    let source = directory.path().join("shared.pdf");
+    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    browser.right_dock.toggle_visible();
+    browser.preview_engine.preview_load_surface = PreviewLoadSurface::MainWindow;
+    browser.tab_mut().choose_view_mode(BrowserViewMode::Gallery);
+    prepare_current_document(&mut browser, source, 1);
+    let page_height = |browser: &mut FileBrowser| {
+        drop(browser.fit_preview_to_surface());
+        let document = browser.preview_engine.active_document_preview_mut();
+        document.unwrap().content_height()
+    };
+
+    let gallery = browser.preview_surface_viewport();
+    let height = page_height(&mut browser);
+    assert!(height <= gallery.height && height > gallery.height - 2.0);
+
+    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+    let panel = browser.preview_surface_viewport();
+    assert!(panel.width < gallery.width);
+    let height = page_height(&mut browser);
+    let filled = (panel.width - 24.0) * 800.0 / 600.0;
+    assert!((height - filled).abs() < 1.0, "{height} {filled}");
 }

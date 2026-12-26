@@ -15,7 +15,7 @@ impl FileBrowser {
         let tab = self.pane_by_id(pane_id)?.tab();
         if !matches!(
             tab.view_mode(),
-            BrowserViewMode::List | BrowserViewMode::Icons
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery
         ) {
             return None;
         }

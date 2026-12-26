@@ -415,9 +415,8 @@ impl Scroller {
         self.offset.target()
     }
 
-    /// 让内容里 `top..bottom`（逻辑像素）露出来：滑过去。隔了两屏以上先跳到离它一屏的地方，再滑最后这一屏
-    /// （一路滑过去只会糊成一片，直接跳过去又看不出是往哪边走的）。
-    pub(crate) fn reveal(&mut self, top: f64, bottom: f64) {
+    /// 要滚到哪 `top..bottom`（逻辑像素）才露出来：已经露着就是正往那里去的地方。
+    pub(crate) fn revealing(&self, top: f64, bottom: f64) -> f64 {
         let current = self.offset.target();
         let wanted = if top < current {
             top
@@ -425,9 +424,15 @@ impl Scroller {
             bottom - self.viewport
         } else {
             current
-        }
-        .clamp(0.0, self.max_offset);
-        if wanted == current {
+        };
+        wanted.clamp(0.0, self.max_offset)
+    }
+
+    /// 让内容里 `top..bottom`（逻辑像素）露出来：滑过去。隔了两屏以上先跳到离它一屏的地方，再滑最后这一屏
+    /// （一路滑过去只会糊成一片，直接跳过去又看不出是往哪边走的）。
+    pub(crate) fn reveal(&mut self, top: f64, bottom: f64) {
+        let wanted = self.revealing(top, bottom);
+        if wanted == self.offset.target() {
             return;
         }
         self.inertia = None;
@@ -522,6 +527,22 @@ impl Scroller {
             cx.invalidate(Change::LAYOUT);
         }
         status
+    }
+
+    /// 同 [`Self::event`]，给只有这一个方向能滚的：另一个方向转的滚轮也算它的。
+    pub(crate) fn event_either_way<S>(
+        &mut self,
+        event: &Event,
+        cx: &mut EventCx<'_, S>,
+        step: f64,
+    ) -> Status {
+        match *event {
+            Event::Scroll { x, y, delta, .. } => {
+                let axis = self.axis;
+                self.event(&Event::Scroll { x, y, axis, delta }, cx, step)
+            }
+            _ => self.event(event, cx, step),
+        }
     }
 
     fn scroll(&mut self, delta: ScrollDelta, step: f64, now: Instant) {

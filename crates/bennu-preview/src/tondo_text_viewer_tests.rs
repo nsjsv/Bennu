@@ -99,7 +99,7 @@ impl Viewer {
     }
 
     fn with(document: crate::text_document::TextPreviewDocument) -> Self {
-        let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+        let mut engine = test_engine(PreviewLoadSurface::MainWindow);
         engine.text_preview_document = Some(document);
         let mut runtime = Runtime::new(Host {
             engine,

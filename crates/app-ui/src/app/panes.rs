@@ -300,6 +300,7 @@ impl FileBrowser {
         self.cursor_paste_directory = None;
         self.clear_column_interaction_context();
         self.pending_keyboard_column_focus = None;
+        self.move_gallery_session();
         self.follow_terminal_panel_directory();
     }
 

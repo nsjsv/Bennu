@@ -46,7 +46,9 @@ impl FileBrowser {
                 self.set_deepest_open_column_directory(Some(directory.clone()));
                 self.open_column_for_directory(directory)
             }
-            BrowserViewMode::List | BrowserViewMode::Icons => self.activate_path(directory),
+            BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
+                self.activate_path(directory)
+            }
         }
     }
 

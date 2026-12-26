@@ -31,6 +31,8 @@ const VOLUME_MAX_WIDTH: f32 = 132.0;
 const SHORT_SEEK: Duration = Duration::from_secs(5);
 const LONG_SEEK: Duration = Duration::from_secs(30);
 const VOLUME_STEP: f32 = 0.05;
+/// 播放条最宽多少：地方大时不横贯整个画面。
+pub(crate) const BAR_MAX_WIDTH: f32 = 720.0;
 /// 播放条收起时底边那条多高。
 const RESTING_PROGRESS_HEIGHT: f32 = 3.0;
 
@@ -77,7 +79,8 @@ pub(crate) fn media_stack<H: PreviewHost>(
 ) -> Element<H> {
     let below = container(below)
         .padding(Edges::symmetric(0.0, BELOW_INSET))
-        .width(fill());
+        .width(fill())
+        .max_width(BAR_MAX_WIDTH);
     let stack = column![media.into(), below]
         .gap(MEDIA_GAP)
         .align(Align::Center)

@@ -21,7 +21,7 @@ use crate::preview::{VideoPreviewDetails, VideoPreviewPlayback, VideoPreviewPlay
 use crate::preview_message::PreviewMessage;
 use crate::tondo_media::{
     choice_face, info_card, media_key_action, media_stack, progress_slider, resting_progress,
-    speed_button, transport, Transport, INFO_GAP, TRANSPORT_GAP,
+    speed_button, transport, Transport, BAR_MAX_WIDTH, INFO_GAP, TRANSPORT_GAP,
 };
 use crate::tondo_panel::{floating_bar, PreviewHost};
 use crate::tondo_scrub;
@@ -37,8 +37,6 @@ const MAX_VIDEO_UPSCALE: f32 = 2.0;
 const FALLBACK_VIDEO_SIZE: (f32, f32) = (1280.0, 720.0);
 /// 播放条里面留多少。
 const BAR_PADDING: f32 = 10.0;
-/// 播放条最宽多少：大窗口里不横贯整个画面。
-const BAR_MAX_WIDTH: f32 = 720.0;
 /// 音量条多宽。
 const VOLUME_WIDTH: f32 = 96.0;
 
@@ -86,23 +84,6 @@ pub(crate) fn video_dock<H: PreviewHost>(
     details: &VideoPreviewDetails,
     picture: Option<&Arc<VideoPicture>>,
 ) -> Element<H> {
-    let engine = host.preview_engine();
-    let playback = engine
-        .video_preview
-        .as_ref()
-        .filter(|playback| playback.path.as_path() == path);
-    let settings = engine.media_settings;
-    let (width, height) = display_size(details);
-    // 点画面也拿到键盘（外面那块够不着这一下）。
-    let frame = gestures(fitted(moving_picture(picture), width, height).height(Length::Shrink))
-        .on_press(|host: &mut H, _, _| {
-            host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
-        })
-        .on_key(media_key_action);
-    let screen = container(Element::from(frame).keyboard_target())
-        .width(fill())
-        .height(Length::Shrink)
-        .max_height(height * MAX_VIDEO_UPSCALE);
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -116,8 +97,57 @@ pub(crate) fn video_dock<H: PreviewHost>(
     .gap(INFO_GAP)
     .align(Align::Center)
     .width(fill());
+    let below = column![info, dock_controls(host, path, details)]
+        .gap(TRANSPORT_GAP)
+        .width(fill());
+    media_stack(dock_screen(details, picture), below)
+}
+
+/// 画廊中间的一段视频：和停靠栏一样，名字已经在它下面写着，不再写一遍。`framed` 包着画面。
+pub(crate) fn video_in_gallery<H: PreviewHost>(
+    host: &H,
+    path: &Path,
+    details: &VideoPreviewDetails,
+    picture: Option<&Arc<VideoPicture>>,
+    framed: impl FnOnce(Element<H>) -> Element<H>,
+) -> Element<H> {
+    let screen = framed(dock_screen(details, picture));
+    media_stack(screen, dock_controls(host, path, details))
+}
+
+/// 停靠栏、画廊里的画面。
+fn dock_screen<H: PreviewHost>(
+    details: &VideoPreviewDetails,
+    picture: Option<&Arc<VideoPicture>>,
+) -> Element<H> {
+    let (width, height) = display_size(details);
+    // 点画面也拿到键盘（外面那块够不着这一下）。
+    let frame = gestures(fitted(moving_picture(picture), width, height).height(Length::Shrink))
+        .on_press(|host: &mut H, _, _| {
+            host.dispatch_preview(PreviewMessage::VideoPreviewSurfacePressed)
+        })
+        .on_key(media_key_action);
+    container(Element::from(frame).keyboard_target())
+        .width(fill())
+        .height(Length::Shrink)
+        .max_height(height * MAX_VIDEO_UPSCALE)
+        .into()
+}
+
+/// 停靠栏、画廊里画面下面的进度和按钮。
+fn dock_controls<H: PreviewHost>(
+    host: &H,
+    path: &Path,
+    details: &VideoPreviewDetails,
+) -> Element<H> {
+    let engine = host.preview_engine();
+    let playback = engine
+        .video_preview
+        .as_ref()
+        .filter(|playback| playback.path.as_path() == path);
+    let settings = engine.media_settings;
     let (position, duration) = progress_of(details, playback);
-    let controls = transport(
+    transport(
         host,
         Transport {
             position,
@@ -131,9 +161,7 @@ pub(crate) fn video_dock<H: PreviewHost>(
             volume: settings.volume,
         },
         video_progress(position, duration, playback),
-    );
-    let below = column![info, controls].gap(TRANSPORT_GAP).width(fill());
-    media_stack(screen, below)
+    )
 }
 
 /// 预览窗口（和全屏）里的一段视频：画面铺满、按比例放进窗口正中；播放条浮在画面下面，指针一动浮出来、停一会儿

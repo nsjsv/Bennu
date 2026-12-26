@@ -2,7 +2,6 @@
 //!
 //! 预览要宿主给的东西（图标的缓存、往状态机交消息）经 [`PreviewHost`] 拿：主窗口、以后的文件选择门户各自实现。
 
-use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -17,8 +16,8 @@ use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
     awaiting, button, column, come_and_go, container, fill, fitted, gestures, hover_overlay, icon,
     icon_button, image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, swap,
-    text, toast, tooltip, unfold, zoom_image, Align, Container, Edges, Element, KeyAction,
-    TextSize, Tone, Wheel,
+    text, toast, tooltip, unfold, zoom_image, Align, Container, Edges, Element, KeyAction, Swap,
+    TextSize, Tone, Wheel, ZoomImage,
 };
 
 use crate::audio_track_text::fact_line;
@@ -51,7 +50,7 @@ use crate::tondo_text_bar::{rendered_mode_switch, status_bar};
 use crate::tondo_text_viewer::match_color;
 use crate::tondo_text_viewer::text_viewer;
 use crate::tondo_tree::{archive_tree, folder_tree};
-use crate::tondo_video::{video_dock, video_window};
+use crate::tondo_video::{video_dock, video_in_gallery, video_window};
 use crate::zoom_tiles::ZoomDetail;
 
 /// 预览嵌在哪个应用里：它的状态从这里读，用户的动作从这里交回。
@@ -95,10 +94,13 @@ const ZOOM_PERCENT_WIDTH: f32 = 52.0;
 /// 百分比和 100% 差这么多以内算 1:1（缩放倍率是浮点连乘出来的）。
 const ACTUAL_SIZE_TOLERANCE_PERCENT: f32 = 0.5;
 /// 图片都认成同一份内容：一张接一张看时新的在底下、旧的从上面淡掉（[`image_media`]），不从底色过一下。
-const IMAGE_KEY: (&str, std::path::PathBuf) = ("image", std::path::PathBuf::new());
+const IMAGE_KEY: ContentKey = ("image", std::path::PathBuf::new());
+
+/// 哪种画法、哪个文件。
+type ContentKey = (&'static str, std::path::PathBuf);
 
 /// 正在显示的是哪个文件：压缩包、字体、SQLite 这些内容自己不带路径，宿主打开预览前把路径写进
-/// `preview_shown_path`（主窗口在 `right_preview_panel` 里写）。停靠栏有内容时它一定在。
+/// `preview_shown_path`（主窗口在 `main_window_preview` 里写）。停靠栏有内容时它一定在。
 fn shown_path(engine: &PreviewEngine) -> std::path::PathBuf {
     engine
         .preview_shown_path
@@ -108,7 +110,50 @@ fn shown_path(engine: &PreviewEngine) -> std::path::PathBuf {
 
 /// 停靠栏里的预览。
 pub fn docked_preview<H: PreviewHost>(host: &H) -> Element<H> {
-    preview_content(host, PreviewLoadSurface::RightDockedPanel)
+    preview_content(host, PreviewLoadSurface::MainWindow)
+}
+
+/// 画廊中间那张大的，和停靠栏同一套画法。`framed` 给哪个文件的画面标上它是条目大的那一份，`homed` 说明它在底下还有一份小的
+/// （[`Swap::homing`]）。图马上就在、旧的从上面淡掉（两张都半透明会透出底色，闪一下），别的淡入。还在读、又没有上一张图垫着，
+/// 或者只有名字、类型可写时没有：画廊自己画条目的图标，名字已经在它下面写着。
+pub fn gallery_preview<H: PreviewHost>(
+    host: &H,
+    framed: impl FnOnce(&Path, Element<H>) -> Element<H>,
+    homed: impl Fn(&Path, Swap<H>) -> Swap<H>,
+) -> Option<Swap<H>> {
+    let surface = PreviewLoadSurface::MainWindow;
+    let engine = host.preview_engine();
+    let preview = engine.preview.as_ref()?;
+    let image = match preview {
+        PreviewState::Loading(_) => Some(engine.image_view(surface).loading_backdrop?),
+        PreviewState::Ready(PreviewContent::Image(content)) => Some(content),
+        PreviewState::Ready(PreviewContent::FileFacts(_)) => return None,
+        PreviewState::Ready(_)
+        | PreviewState::DownloadingRemoteFile(_)
+        | PreviewState::ImageError { .. }
+        | PreviewState::Error(_) => None,
+    };
+    if let Some(content) = image {
+        let path = content.path();
+        let media = image_media(host, surface, content, |media| {
+            homed(path, swap(framed(path, media).key(path)))
+        });
+        return Some(homed(path, swap(media.key(IMAGE_KEY))));
+    }
+    if let PreviewState::Ready(PreviewContent::Video {
+        path,
+        details,
+        frame,
+    }) = preview
+    {
+        let framed = |screen| framed(path, screen);
+        let video = video_in_gallery(host, path, details, frame.as_ref(), framed);
+        let video = swap(video.key(("video", path.clone()))).crossfading();
+        return Some(homed(path, video));
+    }
+    let (key, content) = content_of(host, preview, surface)?;
+    let content = framed(&key.1, content);
+    Some(swap(content.key(key)).crossfading())
 }
 
 /// 预览窗口顶栏下面那块：和停靠栏同一套画法，图片的缩放、拖动按窗口那一份算。
@@ -117,23 +162,32 @@ pub fn window_preview<H: PreviewHost>(host: &H) -> Element<H> {
 }
 
 fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Element<H> {
-    let engine = host.preview_engine();
-    let Some(preview) = engine.preview.as_ref() else {
+    let Some(preview) = host.preview_engine().preview.as_ref() else {
         return space(fill(), fill()).into();
     };
-    // 每换一个文件、每换一种画法是一份新的内容：按这两样认，换了就重新淡入。
-    let (key, body): (_, Element<H>) = match preview {
+    match content_of(host, preview, surface) {
+        Some((key, content)) => swap(content.key(key)).fading_in().into(),
+        None => awaiting(
+            centered(waiting(tr!("Loading preview..."))),
+            LOADING_HINT_DELAY,
+        )
+        .into(),
+    }
+}
+
+/// `preview` 画出来的样子和它的 key：每换一个文件、每换一种画法是一份新的内容，按这两样认。还在读、没有上一张图垫着时没有。
+fn content_of<H: PreviewHost>(
+    host: &H,
+    preview: &PreviewState,
+    surface: PreviewLoadSurface,
+) -> Option<(ContentKey, Element<H>)> {
+    let engine = host.preview_engine();
+    Some(match preview {
         // 连着看图时上一张垫着，新图到了才换（不闪「加载中」）。
-        PreviewState::Loading(_) => match engine.image_view(surface).loading_backdrop {
-            Some(backdrop) => (IMAGE_KEY, image_media(host, surface, backdrop)),
-            None => {
-                return awaiting(
-                    centered(waiting(tr!("Loading preview..."))),
-                    LOADING_HINT_DELAY,
-                )
-                .into();
-            }
-        },
+        PreviewState::Loading(_) => {
+            let backdrop = engine.image_view(surface).loading_backdrop?;
+            (IMAGE_KEY, image_media(host, surface, backdrop, swap))
+        }
         PreviewState::DownloadingRemoteFile(download) => (
             ("downloading", download.source_path.clone()),
             centered(waiting(tr!("Loading preview..."))),
@@ -141,14 +195,14 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         PreviewState::Ready(PreviewContent::Image(content)) => (
             IMAGE_KEY,
             match surface {
-                PreviewLoadSurface::RightDockedPanel => image_media(host, surface, content),
+                PreviewLoadSurface::MainWindow => image_media(host, surface, content, swap),
                 PreviewLoadSurface::StandaloneWindow => image_window(host, content),
             },
         ),
         PreviewState::Ready(PreviewContent::Text { path, .. }) => (
             ("text", path.clone()),
             match surface {
-                PreviewLoadSurface::RightDockedPanel => text_body(host, path, surface),
+                PreviewLoadSurface::MainWindow => text_body(host, path, surface),
                 PreviewLoadSurface::StandaloneWindow => text_window(host, path),
             },
         ),
@@ -165,7 +219,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         PreviewState::Ready(PreviewContent::AnimatedImage(preview)) => (
             ("animated", preview.path().to_path_buf()),
             match surface {
-                PreviewLoadSurface::RightDockedPanel => animated_frames(host, preview),
+                PreviewLoadSurface::MainWindow => animated_frames(host, preview),
                 PreviewLoadSurface::StandaloneWindow => animated_window(host, preview),
             },
         ),
@@ -181,9 +235,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         }) => (
             ("audio", path.clone()),
             match surface {
-                PreviewLoadSurface::RightDockedPanel => {
-                    audio_dock(host, path, details, cover.as_ref())
-                }
+                PreviewLoadSurface::MainWindow => audio_dock(host, path, details, cover.as_ref()),
                 PreviewLoadSurface::StandaloneWindow => {
                     audio_window(host, path, details, cover.as_ref(), lyrics.as_deref())
                 }
@@ -196,9 +248,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         }) => (
             ("video", path.clone()),
             match surface {
-                PreviewLoadSurface::RightDockedPanel => {
-                    video_dock(host, path, details, frame.as_ref())
-                }
+                PreviewLoadSurface::MainWindow => video_dock(host, path, details, frame.as_ref()),
                 PreviewLoadSurface::StandaloneWindow => {
                     video_window(host, path, details, frame.as_ref())
                 }
@@ -207,7 +257,7 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
         PreviewState::Ready(PreviewContent::Sqlite(database)) => (
             ("sqlite", shown_path(engine)),
             match surface {
-                PreviewLoadSurface::RightDockedPanel => sqlite_tables(host, database),
+                PreviewLoadSurface::MainWindow => sqlite_tables(host, database),
                 PreviewLoadSurface::StandaloneWindow => sqlite_window(host, database),
             },
         ),
@@ -248,29 +298,37 @@ fn preview_content<H: PreviewHost>(host: &H, surface: PreviewLoadSurface) -> Ele
             ("error", shown_path(engine)),
             centered(trouble(host, error.clone(), None)),
         ),
-    };
-    shown_in_turn(key, body)
+    })
 }
 
 /// 停靠栏里没有可预览的：写一句 `hint`，和预览内容之间同样淡入淡出。
 pub fn no_preview<H: PreviewHost>(hint: String) -> Element<H> {
-    shown_in_turn("no-preview", centered(text(hint).tone(Tone::Muted).into()))
+    let hint = centered(text(hint).tone(Tone::Muted).into());
+    swap(hint.key("no-preview")).fading_in().into()
 }
 
-/// 换了 `key` 就是换了一份内容：旧的淡掉、新的淡入。
-fn shown_in_turn<H: PreviewHost>(key: impl Hash, body: Element<H>) -> Element<H> {
-    swap(body.key(key)).fading_in().into()
-}
-
-/// 一张图：整张放进面板正中（小图也放大），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
-/// 垫棋盘格。换了一张时新的马上就在，旧的盖在上面淡掉。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张叠着画：两张
-/// 半透明叠在一起边缘会变深。
-fn image_media<H: PreviewHost>(
+/// 看过的一张图 `content`，会话已经不在这里了，按下它是 `pressed`：和 [`gallery_preview`] 画它时是同一个控件、同一个 key，
+/// 交出去、拿回来都接着画，不闪。
+pub fn kept_image<H: PreviewHost>(
     host: &H,
-    surface: PreviewLoadSurface,
     content: &ImagePreviewContent,
-) -> Element<H> {
-    let viewport = host.preview_engine().image_viewports.of(surface);
+    framed: impl FnOnce(&Path, Element<H>) -> Element<H>,
+    homed: impl Fn(&Path, Swap<H>) -> Swap<H>,
+    pressed: impl Fn(&mut H) + 'static,
+) -> Swap<H> {
+    let path = content.path();
+    let image = framed(path, fitted_image(host, content).into()).key(path);
+    let image = gestures(homed(path, swap(image)));
+    let image = image.on_press(move |host: &mut H, _, _| pressed(host));
+    homed(
+        path,
+        swap(Element::from(image).keyboard_target().key(IMAGE_KEY)),
+    )
+}
+
+/// `content` 整张放进给它的地方。原图还没换成 Tondo 的图时先画占位的那张（屏幕大小的原图几十 MB，换要一会儿）；不两张
+/// 叠着画：两张半透明叠在一起边缘会变深。
+fn fitted_image<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> ZoomImage {
     let (picture, checkered, original) = match content {
         ImagePreviewContent::Thumbnail { handle, .. } => (host.picture(handle), false, None),
         ImagePreviewContent::OriginalRaster {
@@ -290,7 +348,21 @@ fn image_media<H: PreviewHost>(
         }
     };
     let (width, height) = content.dimensions();
-    let mut media = zoom_image(picture, width as f32, height as f32);
+    zoom_image(picture, width as f32, height as f32)
+        .pixels_beyond(original)
+        .checkered(checkered)
+}
+
+/// 一张图：整张放进面板正中（小图也放大），能滚轮缩放、拖着看、双击 1:1 和回到整张。透明的
+/// 垫棋盘格。换了一张时怎么换由 `shown` 定：[`swap`] 是新的马上就在，旧的盖在上面淡掉。
+fn image_media<H: PreviewHost>(
+    host: &H,
+    surface: PreviewLoadSurface,
+    content: &ImagePreviewContent,
+    shown: impl FnOnce(Element<H>) -> Swap<H>,
+) -> Element<H> {
+    let viewport = host.preview_engine().image_viewports.of(surface);
+    let mut media = fitted_image(host, content);
     // 放大后盖在上面的细节（超大图读进来的块、SVG 看得见那块的渲染）：只有拿着会话的那个面有。
     let detail = host.preview_engine().image_view(surface).zoom_detail;
     let pieces = match (detail, content) {
@@ -307,16 +379,14 @@ fn image_media<H: PreviewHost>(
     }
     let media = media
         .zoom(viewport.scale, viewport.offset.x, viewport.offset.y)
-        .instant(viewport.panning)
-        .pixels_beyond(original)
-        .checkered(checkered);
+        .instant(viewport.panning);
     let send = move |message: PreviewImageViewportMessage| {
         move |host: &mut H| {
             host.dispatch_preview(PreviewMessage::PreviewImageViewport(surface, message))
         }
     };
     let at = |x: f32, y: f32| bennu_ui_types::Point::new(x, y);
-    let keys = gestures(swap(Element::from(media).key(content.path())))
+    let keys = gestures(shown(Element::from(media).key(content.path())))
         .on_press(move |host: &mut H, x, y| {
             send(PreviewImageViewportMessage::PanStarted(at(x, y)))(host)
         })
@@ -357,6 +427,7 @@ fn image_window<H: PreviewHost>(host: &H, content: &ImagePreviewContent) -> Elem
         host,
         PreviewLoadSurface::StandaloneWindow,
         content,
+        swap,
     ))
     .background(Tone::Backstage)
     .width(fill())
@@ -630,7 +701,7 @@ fn paged_document<H: PreviewHost>(
 ) -> Element<H> {
     let pages = Element::from(document_view(surface)).keyboard_target();
     let pages: Element<H> = match surface {
-        PreviewLoadSurface::RightDockedPanel => pages,
+        PreviewLoadSurface::MainWindow => pages,
         PreviewLoadSurface::StandaloneWindow => hover_overlay(pages, page_bar(host, document))
             .keep(true)
             .into(),

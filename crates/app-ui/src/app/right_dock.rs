@@ -92,7 +92,7 @@ impl FileBrowser {
             }
             // 量到了就记下；出口（`update` 的收尾）再让预览按新大小看要不要补像素。
             RightDockMessage::PreviewMeasured(size) => {
-                self.measure_right_preview_panel(size);
+                self.measure_main_window_preview(size);
                 return Task::none();
             }
         }

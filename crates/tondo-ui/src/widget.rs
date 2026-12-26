@@ -6,8 +6,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use tondo::{
-    accesskit, Axis, Color, DragOrigin, Dropped, Frost, ImeInput, KeyInput, Modifiers, Painter,
-    PointerButton, PointerShape, Rect, ScrollDelta, TextSystem, Transfer, TransferKinds,
+    accesskit, Axis, Color, DragOrigin, Dropped, Frost, Image, ImeInput, KeyInput, Modifiers,
+    Painter, PointerButton, PointerShape, Rect, ScrollDelta, SpringParams, TextSystem, Transfer,
+    TransferKinds,
 };
 
 pub use crate::event_cx::EventCx;
@@ -16,7 +17,7 @@ pub(crate) use crate::event_cx::Outcome;
 use crate::element::{Element, Key};
 use crate::glow::{Look, Parking, Spot};
 use crate::theme::{Corner, Grounds, Theme, Tone};
-use crate::tree::{NodeId, Tree};
+use crate::tree::{NodeId, Passing, Restyling, Takeover, Tree};
 use crate::units::{Align, Constraints, Extent, Frame};
 
 /// 新描述、事件或动画以后控件要多大动静：重画自己，重排（自己的尺寸或子控件的位置会变），
@@ -476,6 +477,12 @@ pub trait Widget<S: 'static>: AsAny {
         self.scroll_area(bounds)
     }
 
+    /// 往 [`Overflow::Scroll`] 的控件里飞的（[`crate::morph`]）路上哪里看得见：落下以后露得出来的是 `lane`，整块地方是
+    /// `area`。只在滚的方向上裁，这里是上下滚的。
+    fn flight_area(&self, lane: Rect, area: Rect) -> Rect {
+        Rect::from_edges(area.x, lane.y, area.right(), lane.bottom())
+    }
+
     /// [`Overflow::Scroll`] 的控件自己画的底有花样（隔行的条纹）时，花样的左上角离控件的左上角多远（物理像素）。挪像素
     /// 会把底一起挪走：只有花样和子控件挪得一样多（滚动）才能挪，条目在不动的条纹上滑时不能。底是一整块颜色的没有。
     fn pattern_origin(&self) -> Option<(i32, i32)> {
@@ -524,6 +531,22 @@ pub trait Widget<S: 'static>: AsAny {
     /// 换了样子还是同一个东西（[`crate::morph`]），`bounds` 是自己的范围。
     fn morph(&self, _bounds: Rect) -> Option<Morphing> {
         None
+    }
+
+    /// 它大的那一份（[`Morphing::origin`]）换走了：从窗口里的 `from` 飞回自己的地方，按 `pace` 这么快；飞到半路又被大的接着
+    /// 长大的没有 `from`，在自己的地方淡入。
+    fn recall(&mut self, _from: Option<Departure>, _pace: SpringParams) -> Change {
+        Change::NONE
+    }
+
+    /// 自己画着的是哪张图：从它这里飞走的像素不够时，路上借它的（[`Departure`]）。
+    fn picture(&self) -> Option<Image> {
+        None
+    }
+
+    /// 里面飞着的画在它里面所有东西的上面（[`crate::stage`]）。
+    fn is_stage(&self) -> bool {
+        false
     }
 
     fn event(&mut self, _event: &Event, _cx: &mut EventCx<'_, S>) -> Status {
@@ -865,13 +888,41 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
     }
 
     /// 标签是 `tag` 的 [`crate::morph`] 上一次排版画在哪（窗口里的物理像素），它从那里飞过来；那时不在的没有。
-    pub(crate) fn morphed_from(&mut self, tag: Key) -> Option<Rect> {
+    pub(crate) fn morphed_from(&mut self, tag: Key) -> Option<Departure> {
         self.tree.morphed_from(tag)
+    }
+
+    /// 大的要从小的那份（标签是 `home`）长大：小的上一次排版画在哪（[`Tree::pick_up`]）。
+    pub(crate) fn pick_up(&mut self, home: Key, pace: SpringParams) -> Option<Departure> {
+        self.tree.pick_up(home, pace)
+    }
+
+    /// `child` 里标了 [`crate::morph`] 的那一块，现在画在哪。
+    pub(crate) fn morph_inside(&self, child: NodeId) -> Option<(Morphing, Rect)> {
+        self.tree.morph_inside(child)
+    }
+
+    /// `child` 里画着的那张图。
+    pub(crate) fn picture_inside(&self, child: NodeId) -> Option<Image> {
+        self.tree.picture_inside(child)
+    }
+
+    /// 换走的 `leaving` 里的大图，小的那份（标签是 `home`）从那里飞回自己的地方（[`Tree::send_home`]）。
+    pub(crate) fn send_home(&mut self, home: Key, leaving: NodeId, pace: SpringParams) {
+        self.tree.send_home(home, leaving, pace);
     }
 
     /// 正在排换了样子的内容（[`LayoutCx::restyling`]）：这一次才排出来的东西要有个来处，飞过来、滑出来或者淡入。
     pub(crate) fn is_restyling(&self) -> bool {
-        self.tree.is_restyling()
+        !matches!(self.tree.restyling(), Restyling::No)
+    }
+
+    /// 正在排的是一整份新的，接着换走的那一份（[`LayoutCx::taking_over`]）。
+    pub(crate) fn takes_over(&self) -> Option<Takeover> {
+        match self.tree.restyling() {
+            Restyling::After(before) => Some(before.clone()),
+            Restyling::No | Restyling::Yes => None,
+        }
     }
 
     /// 排 `layout` 里的子控件；`restyled` 是它们换了样子（列表↔网格、整块换成另一种控件）：里面的
@@ -881,8 +932,45 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
         restyled: bool,
         layout: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let outer = self.tree.is_restyling();
-        self.tree.set_restyling(outer || restyled);
+        if !restyled {
+            return layout(self);
+        }
+        let outer = self.tree.set_restyling(Restyling::Yes);
+        let laid_out = layout(self);
+        self.tree.set_restyling(outer);
+        laid_out
+    }
+
+    /// 排 `layout` 里的子控件，只是路上的一帧，下一帧又是别的大小：图缩得快就行，落下以后再缩清楚；多大不算数，不去告诉应用。
+    /// 来的地方画着 `picture`。
+    pub(crate) fn in_passing<R>(
+        &mut self,
+        picture: Option<Image>,
+        layout: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.tree.set_passing(Some(Passing { picture }));
+        let laid_out = layout(self);
+        self.tree.set_passing(outer);
+        laid_out
+    }
+
+    /// 正在排的只是路上的一帧（[`LayoutCx::in_passing`]）。
+    pub(crate) fn is_in_passing(&self) -> bool {
+        self.tree.passing().is_some()
+    }
+
+    /// 路上来的地方画着的图。
+    pub(crate) fn picture_left(&self) -> Option<&Image> {
+        self.tree.passing()?.picture.as_ref()
+    }
+
+    /// 排 `layout` 里的子控件：换来的一整份新的，里面的 [`crate::morph`] 接着 `before` 长大。
+    pub(crate) fn taking_over<R>(
+        &mut self,
+        before: Takeover,
+        layout: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = self.tree.set_restyling(Restyling::After(before));
         let laid_out = layout(self);
         self.tree.set_restyling(outer);
         laid_out
@@ -968,11 +1056,26 @@ impl<'a, S: 'static> LayoutCx<'a, S> {
     }
 }
 
+/// 飞着的从哪里来：窗口里的哪一块（物理像素），那里画着的图。
+#[derive(Clone)]
+pub struct Departure {
+    pub area: Rect,
+    pub picture: Option<Image>,
+}
+
 /// [`crate::morph`] 这一帧在哪。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Morphing {
     /// 框架按它记下每次画在哪，下一次新出现的同一个标签从那里来。
     pub tag: Key,
+    /// 同时画着的大的那一份的标签（[`crate::Morph::grown_from`]）。
+    pub origin: Option<Key>,
+    /// 来了多久（秒），接着上一份的从那一份来算起；早就在的是无穷大。
+    pub age: f64,
+    /// 这一趟飞多快。
+    pub pace: SpringParams,
+    /// 大的那一份换走了，正飞回自己的地方（[`Widget::recall`]）。
+    pub homeward: bool,
     /// 子控件从排好的地方挪多少（物理像素）。
     pub shift: (i32, i32),
     pub sizing: Sizing,

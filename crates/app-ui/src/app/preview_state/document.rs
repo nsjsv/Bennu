@@ -93,9 +93,10 @@ impl FileBrowser {
         // 先取几何快照再借用引擎：方法实参求值借用整个 &self，与接收者
         // 的 &mut preview_engine 字段借用重叠，先绑定局部值隔开两者。
         let layout_size = self.preview_surface_viewport();
+        let page_fit = self.preview_page_fit();
         crate::task::Task::preview(
             self.preview_engine
-                .accept_document_preview_prepared(outcome, layout_size)
+                .accept_document_preview_prepared(outcome, layout_size, page_fit)
                 .map(Message::Preview),
         )
     }
@@ -129,14 +130,6 @@ impl FileBrowser {
             Some(command) => crate::task::Task::preview(command.map(Message::Preview)),
             None => Task::none(),
         }
-    }
-
-    pub(in crate::app) fn resize_document_preview(&mut self) -> Task<Message> {
-        crate::task::Task::preview(
-            self.preview_engine
-                .resize_document_preview()
-                .map(Message::Preview),
-        )
     }
 }
 

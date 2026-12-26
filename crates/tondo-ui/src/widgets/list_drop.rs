@@ -84,7 +84,7 @@ impl<S: 'static> List<S> {
                 offered,
                 origin,
             } => {
-                if self.drag_scrolled_at.is_none() && self.drag_scroll_speed(cx, y) != 0.0 {
+                if self.drag_scrolled_at.is_none() && self.drag_scroll_speed(cx, (x, y)) != 0.0 {
                     self.drag_scrolled_at = Some(cx.now());
                 }
                 let landing = self.drop_target(&drop_into, cx, (x, y), offered, origin);
@@ -190,7 +190,7 @@ impl<S: 'static> List<S> {
         let speed = cx
             .drag_at()
             .filter(|&(x, y)| bounds.contains(x, y))
-            .map_or(0.0, |(_, y)| self.drag_scroll_speed(cx, y));
+            .map_or(0.0, |at| self.drag_scroll_speed(cx, at));
         if speed == 0.0 {
             self.drag_scrolled_at = None;
             return;
@@ -202,29 +202,29 @@ impl<S: 'static> List<S> {
         cx.invalidate(Change::LAYOUT);
     }
 
-    /// 拖着停在 `y` 时每秒滚多少逻辑像素：停在边上、那边还有没露出来的才滚。
-    fn drag_scroll_speed(&self, cx: &EventCx<'_, S>, y: f64) -> f64 {
-        let speed = self.scroll_speed(cx, y);
+    /// 拖着停在 `at` 时每秒滚多少逻辑像素：停在边上、那边还有没露出来的才滚。
+    fn drag_scroll_speed(&self, cx: &EventCx<'_, S>, at: (f64, f64)) -> f64 {
+        let speed = self.scroll_speed(cx, at);
         match self.scroller.has_room(speed) {
             true => speed,
             false => 0.0,
         }
     }
 
-    /// 窗口里 `(x, y)` 下面收得下 `offered` 里一种的那一项和它收哪几种：整格都算，列头底下、只给人看的不算；在展开的
+    /// 窗口里 `at` 下面收得下 `offered` 里一种的那一项和它收哪几种：整格都算，列头底下、只给人看的不算；在展开的
     /// 文件夹那层底上、没停在哪一项上的，算那个文件夹。
     fn drop_target(
         &self,
         drop_into: &DropInto<S>,
         cx: &EventCx<'_, S>,
-        (x, y): (f64, f64),
+        at: (f64, f64),
         offered: TransferKinds,
         origin: DragOrigin,
     ) -> Option<(usize, TransferKinds)> {
-        if y < f64::from(cx.bounds().y + self.pinned) {
+        if self.above_items(cx, at) {
             return None;
         }
-        let at = self.to_content(cx, (x, y));
+        let at = self.to_content(cx, at);
         let slot = match self.item_under(at).filter(|&slot| !self.is_inert(slot)) {
             Some(slot) => match &self.drop_landing {
                 Some(landing) => self.weave.slot(landing(cx.app(), self.item(slot))),

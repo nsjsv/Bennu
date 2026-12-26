@@ -7,7 +7,7 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind};
 use tondo::{Axis, InputEvent, Key, KeyInput, Modifiers, ScrollDelta};
 use tondo_ui::{List, MAIN_WINDOW};
 
-use super::test_window::Window;
+use super::test_window::{Window, EVERY_VIEW};
 use super::MainShell;
 use crate::model::{BrowserViewMode, DirectoryEntrySnapshot};
 
@@ -88,11 +88,7 @@ fn window(view_mode: BrowserViewMode, count: usize) -> Window {
 #[ignore = "只在优化构建里量"]
 fn garbled_names_scroll_without_dropping_frames() {
     let started = Instant::now();
-    for view_mode in [
-        BrowserViewMode::List,
-        BrowserViewMode::Icons,
-        BrowserViewMode::Columns,
-    ] {
+    for view_mode in EVERY_VIEW {
         let mut window = window(view_mode, 18_000);
         println!("{view_mode:?} 打开 {:.1?}", started.elapsed());
         let area = window.runtime.bounds_of::<List<MainShell>>(MAIN_WINDOW)[0];

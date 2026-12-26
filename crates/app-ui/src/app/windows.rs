@@ -282,9 +282,9 @@ impl FileBrowser {
     }
 
     /// 宿主在预览窗口关闭时补引擎不持有的簿记：焦点收尾。窗口里的内容正是侧边面板要显示的
-    /// 那个时内容还给面板，不清空重读（见 `panel_takes_back_window_session`）。
+    /// 那个时内容还给面板，不清空重读（见 `main_window_takes_session_back`）。
     pub(super) fn close_preview_window(&mut self) -> Task<Message> {
-        let closed_window = if self.panel_takes_back_window_session() {
+        let closed_window = if self.main_window_takes_session_back() {
             self.preview_engine.hand_session_to_panel()
         } else {
             self.preview_engine.close_preview_window()
@@ -544,10 +544,7 @@ impl FileBrowser {
                 height = preview_engine.preview_size.height,
                 "preview window resized"
             );
-            return Task::batch([
-                self.resize_document_preview(),
-                self.refresh_preview_thumbnail_for_size(),
-            ]);
+            return self.refresh_preview_thumbnail_for_size();
         }
         Task::none()
     }

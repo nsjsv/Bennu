@@ -45,7 +45,7 @@ async fn the_window_or_the_main_window_goes_fullscreen_and_back() {
     drop(window.toggle_video_fullscreen());
     assert_eq!(window.video_fullscreen, None);
 
-    let mut panel = engine_with_video(PreviewLoadSurface::RightDockedPanel);
+    let mut panel = engine_with_video(PreviewLoadSurface::MainWindow);
     drop(panel.toggle_video_fullscreen());
     assert_eq!(panel.video_fullscreen, Some(VideoFullscreen::MainWindow));
     drop(panel.leave_video_fullscreen());
@@ -54,7 +54,7 @@ async fn the_window_or_the_main_window_goes_fullscreen_and_back() {
 
 #[tokio::test]
 async fn a_double_click_toggles_fullscreen_without_toggling_playback() {
-    let mut engine = engine_with_video(PreviewLoadSurface::RightDockedPanel);
+    let mut engine = engine_with_video(PreviewLoadSurface::MainWindow);
     let status = engine.video_preview.as_ref().expect("video").status;
     drop(engine.video_surface_pressed());
     drop(engine.video_surface_pressed());

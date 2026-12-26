@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use crate::mount_table::{parse_mount_table, MountTableEntry, PROC_SELF_MOUNTINFO};
@@ -71,15 +72,7 @@ fn is_system_fs_type(fs_type: &OsStr) -> bool {
 }
 
 fn device_has_block_prefix(device: &OsStr) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        device.as_bytes().starts_with(b"/dev/")
-    }
-    #[cfg(not(unix))]
-    {
-        device.to_string_lossy().starts_with("/dev/")
-    }
+    device.as_bytes().starts_with(b"/dev/")
 }
 
 /// Whether a mount is worth probing for a trash directory at all.

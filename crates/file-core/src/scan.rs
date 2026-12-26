@@ -1,9 +1,6 @@
-#[cfg(unix)]
 use std::ffi::CStr;
 use std::ffi::OsString;
-#[cfg(unix)]
 use std::mem::MaybeUninit;
-#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -309,7 +306,6 @@ fn emit_complete_scan_batches(
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn lookup_unix_user_name(uid: u32) -> String {
     let mut buffer = vec![0_u8; unix_account_lookup_buffer_len()];
     loop {
@@ -344,7 +340,6 @@ pub(crate) fn lookup_unix_user_name(uid: u32) -> String {
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn lookup_unix_group_name(gid: u32) -> String {
     let mut buffer = vec![0_u8; unix_group_lookup_buffer_len()];
     loop {
@@ -379,7 +374,6 @@ pub(crate) fn lookup_unix_group_name(gid: u32) -> String {
     }
 }
 
-#[cfg(unix)]
 fn unix_account_lookup_buffer_len() -> usize {
     let size = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
     if size > 0 {
@@ -389,7 +383,6 @@ fn unix_account_lookup_buffer_len() -> usize {
     }
 }
 
-#[cfg(unix)]
 fn unix_group_lookup_buffer_len() -> usize {
     let size = unsafe { libc::sysconf(libc::_SC_GETGR_R_SIZE_MAX) };
     if size > 0 {
@@ -400,14 +393,8 @@ fn unix_group_lookup_buffer_len() -> usize {
 }
 
 /// 隐藏判定的唯一权威：点前缀。列表过滤与目录摘要统计必须共用此规则。
-#[cfg(unix)]
 pub fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
     name.as_bytes().first() == Some(&b'.')
-}
-
-#[cfg(not(unix))]
-pub fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
-    name.to_string_lossy().starts_with('.')
 }
 
 #[derive(Debug, Error)]

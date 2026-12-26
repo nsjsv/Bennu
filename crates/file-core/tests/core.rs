@@ -1,5 +1,4 @@
 use std::ffi::{OsStr, OsString};
-#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::{fs, io};

@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[cfg(unix)]
 #[test]
 fn symlink_root_is_reported_unavailable_at_the_status_boundary() {
     use std::os::unix::fs::symlink;

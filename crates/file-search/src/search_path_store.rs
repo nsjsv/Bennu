@@ -1,5 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,11 +54,7 @@ impl SearchPathStore {
     pub fn load(&self) -> SearchResult<Option<VersionedSearchPathPreferences>> {
         let mut options = OpenOptions::new();
         options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW);
-        }
+        options.custom_flags(libc::O_NOFOLLOW);
         let file = match options.open(&self.path) {
             Ok(file) => file,
             Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -128,11 +125,7 @@ impl SearchPathStore {
         })?;
         let mut directory_options = OpenOptions::new();
         directory_options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            directory_options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
-        }
+        directory_options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
         let directory = directory_options
             .open(parent)
             .map_err(|source| SearchError::Io {
@@ -184,11 +177,7 @@ impl SearchPathStore {
             let temporary_path = self.path.with_file_name(file_name);
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-            }
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
             match options.open(&temporary_path) {
                 Ok(file) => return Ok((temporary_path, file)),
                 Err(source) if source.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -221,7 +210,6 @@ fn sidecar_too_large(actual_bytes: usize) -> SearchError {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
 
     use tempfile::tempdir;
@@ -275,7 +263,6 @@ mod tests {
         assert!(store.load().is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn sidecar_round_trip_preserves_non_utf8_paths_and_mode() {
         use std::os::unix::fs::PermissionsExt;
@@ -302,7 +289,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn sidecar_reader_does_not_follow_symlinks() {
         use std::os::unix::fs::symlink;

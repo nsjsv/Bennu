@@ -209,7 +209,6 @@ mod tests {
         assert!(segments[0].is_current);
     }
 
-    #[cfg(unix)]
     #[test]
     fn non_utf8_name_keeps_original_path_target() {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};

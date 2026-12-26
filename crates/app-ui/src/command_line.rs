@@ -573,7 +573,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn symlink_targets_follow_navigation_semantics() {
         use std::os::unix::fs::symlink;
@@ -604,7 +603,6 @@ mod tests {
         assert_eq!(workspace.workspace.tabs()[1].selected_paths(), &[file_link]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn special_file_is_rejected() {
         use std::os::unix::net::UnixListener;
@@ -622,7 +620,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn non_utf8_paths_are_preserved() {
         use std::os::unix::ffi::OsStringExt;

@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
@@ -642,7 +641,6 @@ fn link_target(path: &Path) -> Option<LinkTarget> {
 }
 
 /// 标准库只给修改、访问、创建三个时间，ctime 要从 stat 的秒和纳秒拼。
-#[cfg(unix)]
 pub fn status_changed(metadata: &std::fs::Metadata) -> Option<SystemTime> {
     let seconds = std::time::Duration::from_secs(metadata.ctime().unsigned_abs());
     let whole_seconds = if metadata.ctime() >= 0 {
@@ -654,61 +652,26 @@ pub fn status_changed(metadata: &std::fs::Metadata) -> Option<SystemTime> {
     whole_seconds.checked_add(std::time::Duration::from_nanos(nanoseconds))
 }
 
-#[cfg(not(unix))]
-pub fn status_changed(_metadata: &std::fs::Metadata) -> Option<SystemTime> {
-    None
-}
-
-#[cfg(unix)]
 fn permissions_mode(metadata: &std::fs::Metadata) -> Option<u32> {
     Some(metadata.mode() & 0o7777)
 }
 
-#[cfg(not(unix))]
-fn permissions_mode(_metadata: &std::fs::Metadata) -> Option<u32> {
-    None
-}
-
-#[cfg(unix)]
 fn user_id(metadata: &std::fs::Metadata) -> Option<u32> {
     Some(metadata.uid())
 }
 
-#[cfg(not(unix))]
-fn user_id(_metadata: &std::fs::Metadata) -> Option<u32> {
-    None
-}
-
-#[cfg(unix)]
 fn group_id(metadata: &std::fs::Metadata) -> Option<u32> {
     Some(metadata.gid())
 }
 
-#[cfg(not(unix))]
-fn group_id(_metadata: &std::fs::Metadata) -> Option<u32> {
-    None
-}
-
 /// 用户名；查不到（没有这个用户）就是数字。列表的所有者列和属性窗口同一份。
-#[cfg(unix)]
 pub fn user_name(user_id: u32) -> String {
     crate::scan::lookup_unix_user_name(user_id)
 }
 
-#[cfg(not(unix))]
-pub fn user_name(user_id: u32) -> String {
-    user_id.to_string()
-}
-
 /// 组名；查不到就是数字。
-#[cfg(unix)]
 pub fn group_name(group_id: u32) -> String {
     crate::scan::lookup_unix_group_name(group_id)
-}
-
-#[cfg(not(unix))]
-pub fn group_name(group_id: u32) -> String {
-    group_id.to_string()
 }
 
 pub(crate) fn metadata_state<T>(

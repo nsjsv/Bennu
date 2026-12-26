@@ -72,7 +72,7 @@ fn selected_local_file(uris: &[url::Url]) -> Result<Option<PathBuf>, String> {
         .transpose()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::os::unix::ffi::OsStringExt;
     use std::path::PathBuf;

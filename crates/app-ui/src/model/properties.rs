@@ -324,9 +324,7 @@ pub(crate) struct FilePropertiesPermissionBaseline {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FilePropertiesIdentity {
-    #[cfg(unix)]
     pub(crate) device: u64,
-    #[cfg(unix)]
     pub(crate) inode: u64,
     pub(crate) kind: FileKind,
 }

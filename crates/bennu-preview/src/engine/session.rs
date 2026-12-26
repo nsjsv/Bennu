@@ -182,7 +182,7 @@ impl super::PreviewEngine {
                 tokio::time::sleep(PAGE_RETURN_DELAY).await;
                 // 整理时占着堆的锁，不占运行时的线程。
                 tokio::task::spawn_blocking(|| {
-                    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                    #[cfg(target_env = "gnu")]
                     let _ = unsafe { libc::malloc_trim(0) };
                 })
                 .await

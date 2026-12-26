@@ -1,6 +1,4 @@
-#[cfg(unix)]
 use std::ffi::OsString;
-#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
@@ -513,7 +511,6 @@ fn missing_containing_directory_keeps_workspace_and_reports_failure() {
         .is_some_and(|message| { message.contains("Containing directory is unavailable") }));
 }
 
-#[cfg(unix)]
 #[test]
 fn activating_non_utf8_directory_result_preserves_native_path() {
     let root = tempdir().unwrap();

@@ -213,15 +213,9 @@ impl Job {
     }
 }
 
-#[cfg(unix)]
 fn disk_size(metadata: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     metadata.blocks().saturating_mul(512)
-}
-
-#[cfg(not(unix))]
-fn disk_size(metadata: &std::fs::Metadata) -> u64 {
-    metadata.len()
 }
 
 /// 每个测量一个目录栈（后进先出：栈短，刚读过的目录项还在缓存里）；工作线程在

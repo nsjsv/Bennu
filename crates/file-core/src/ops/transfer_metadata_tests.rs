@@ -151,7 +151,6 @@ async fn time_restore_failure_is_reported_with_the_target_path() {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn symbolic_link_time_restore_failure_is_reported() {
     let dir = tempdir().unwrap();

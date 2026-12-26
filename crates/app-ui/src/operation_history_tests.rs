@@ -161,7 +161,6 @@ fn undo_move_reverses_completed_transfers() {
     assert_eq!(transfers[1].target, PathBuf::from("/a/one"));
 }
 
-#[cfg(unix)]
 #[test]
 fn undo_and_redo_rename_keep_non_utf8_name_bytes() {
     use std::os::unix::ffi::OsStrExt;

@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use tokio::fs;
 
@@ -59,7 +58,6 @@ fn unsupported_transfer_source(path: &Path, file_type: &std::fs::FileType) -> Fi
     }
 }
 
-#[cfg(unix)]
 fn special_file_kind(file_type: &std::fs::FileType) -> &'static str {
     if file_type.is_fifo() {
         "FIFO"
@@ -72,9 +70,4 @@ fn special_file_kind(file_type: &std::fs::FileType) -> &'static str {
     } else {
         "filesystem"
     }
-}
-
-#[cfg(not(unix))]
-fn special_file_kind(_file_type: &std::fs::FileType) -> &'static str {
-    "filesystem"
 }

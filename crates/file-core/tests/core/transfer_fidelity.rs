@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(unix)]
 mod unix {
     use std::ffi::{CString, OsString};
     use std::io::Write;
@@ -195,7 +194,6 @@ mod unix {
         );
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn regular_file_copy_preserves_posix_access_acl() {
         let directory = tempdir().unwrap();
@@ -216,7 +214,6 @@ mod unix {
         assert_eq!(exacl::getfacl(&target, None).unwrap(), expected_acl);
     }
 
-    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn directory_copy_preserves_posix_access_and_default_acl() {
         let directory = tempdir().unwrap();

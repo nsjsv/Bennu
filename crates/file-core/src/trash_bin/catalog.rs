@@ -3,9 +3,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-#[cfg(all(unix, test))]
+#[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
 
 use crate::{FileError, ScanWarning};
@@ -365,7 +364,6 @@ pub(super) fn inspect_directory(
     })
 }
 
-#[cfg(unix)]
 fn check_directory_expectation(
     path: &Path,
     metadata: &fs::Metadata,
@@ -406,16 +404,6 @@ fn check_directory_expectation(
             }
         }
     }
-    Ok(())
-}
-
-/// 所有权、粘滞位与设备号只有 unix 才有，其它平台不做这几项检查。
-#[cfg(not(unix))]
-fn check_directory_expectation(
-    _path: &Path,
-    _metadata: &fs::Metadata,
-    _expectation: DirectoryExpectation,
-) -> Result<(), ScanWarning> {
     Ok(())
 }
 
@@ -498,32 +486,15 @@ pub(super) fn trash_object_identity(metadata: &fs::Metadata) -> TrashObjectIdent
         TrashObjectKind::Other
     };
 
-    #[cfg(unix)]
-    {
-        TrashObjectIdentity {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            kind,
-            size: metadata.size(),
-            modified_seconds: metadata.mtime(),
-            modified_nanoseconds: metadata.mtime_nsec(),
-            changed_seconds: metadata.ctime(),
-            changed_nanoseconds: metadata.ctime_nsec(),
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        TrashObjectIdentity {
-            device: 0,
-            inode: 0,
-            kind,
-            size: metadata.len(),
-            modified_seconds: 0,
-            modified_nanoseconds: 0,
-            changed_seconds: 0,
-            changed_nanoseconds: 0,
-        }
+    TrashObjectIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        kind,
+        size: metadata.size(),
+        modified_seconds: metadata.mtime(),
+        modified_nanoseconds: metadata.mtime_nsec(),
+        changed_seconds: metadata.ctime(),
+        changed_nanoseconds: metadata.ctime_nsec(),
     }
 }
 
@@ -540,15 +511,8 @@ pub fn trash_watch_directories() -> Vec<PathBuf> {
 }
 
 pub(super) fn effective_user_id() -> u32 {
-    #[cfg(unix)]
-    {
-        // SAFETY: geteuid has no preconditions and does not dereference memory.
-        unsafe { libc::geteuid() }
-    }
-    #[cfg(not(unix))]
-    {
-        0
-    }
+    // SAFETY: geteuid has no preconditions and does not dereference memory.
+    unsafe { libc::geteuid() }
 }
 
 fn validation_warning(path: &Path, message: impl Into<String>) -> ScanWarning {
@@ -570,7 +534,6 @@ mod tests {
     fn create_owned_location(root: &Path) {
         fs::create_dir_all(root.join("files")).unwrap();
         fs::create_dir_all(root.join("info")).unwrap();
-        #[cfg(unix)]
         for path in [root.to_path_buf(), root.join("files"), root.join("info")] {
             fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
         }
@@ -642,7 +605,6 @@ mod tests {
         fs::create_dir(&volume).unwrap();
         let shared = volume.join(".Trash");
         fs::create_dir(&shared).unwrap();
-        #[cfg(unix)]
         fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
         create_owned_location(&shared.join(effective_user_id().to_string()));
         create_owned_location(&volume.join(format!(".Trash-{}", effective_user_id())));
@@ -662,7 +624,6 @@ mod tests {
         assert!(catalog.warnings.is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn catalog_rejects_shared_root_without_sticky_bit() {
         let fixture = tempdir().unwrap();
@@ -689,7 +650,6 @@ mod tests {
             .any(|warning| warning.message.contains("sticky bit")));
     }
 
-    #[cfg(unix)]
     #[test]
     fn owned_trash_directory_rejects_another_owner() {
         let fixture = tempdir().unwrap();
@@ -708,7 +668,6 @@ mod tests {
         assert!(warning.message.contains("another owner"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn catalog_rejects_shared_symlinks_and_insecure_user_roots() {
         use std::os::unix::fs::symlink;

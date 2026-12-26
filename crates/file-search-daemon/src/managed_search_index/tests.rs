@@ -231,7 +231,6 @@ fn future_schema_and_busy_database_are_not_quarantined() {
     locking_connection.execute_batch("ROLLBACK;").unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn managed_index_symlink_is_rejected_without_touching_target() {
     use std::os::unix::fs::symlink;

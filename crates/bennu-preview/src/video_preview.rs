@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::channel::mpsc::Sender as IcedSender;
+use futures::channel::mpsc::Sender;
 use futures::{SinkExt, Stream};
 use tokio::time;
 use tondo_ui::Subscription;
@@ -154,7 +154,7 @@ fn video_stream(segment: &VideoSegment) -> impl Stream<Item = PreviewMessage> + 
 
 async fn stream_frames(
     segment: &VideoSegment,
-    output: &mut IcedSender<PreviewMessage>,
+    output: &mut Sender<PreviewMessage>,
 ) -> Result<(), String> {
     let VideoSegment {
         path,
@@ -227,7 +227,7 @@ impl Pace<'_> {
         picture: VideoPicture,
         time: Option<Duration>,
         segment: &VideoSegment,
-        output: &mut IcedSender<PreviewMessage>,
+        output: &mut Sender<PreviewMessage>,
     ) -> Result<(), String> {
         let due = time.unwrap_or(self.next_due);
         self.next_due = due + self.frame_length;

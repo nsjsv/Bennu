@@ -91,14 +91,14 @@ async fn main() {
 /// C 库默认给每个分配内存的线程各开一个分配区，各自留着用不上的碎片：10 万文件时空闲常驻
 /// 内存因此多出约 4MB（21MB → 17MB）。两个分配区够写库线程和查询线程不互相等。必须在开任何
 /// 线程之前设置；单线程 tokio 运行时在这里还没有别的线程。
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(target_env = "gnu")]
 fn limit_allocator_arenas() {
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[cfg(not(target_env = "gnu"))]
 fn limit_allocator_arenas() {}
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {

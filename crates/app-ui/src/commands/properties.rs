@@ -1,11 +1,10 @@
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
 use file_core::mime::MimeDatabase;
 use file_core::{FileKind, MediaByName};
-use futures::channel::mpsc::Sender as IcedSender;
+use futures::channel::mpsc::Sender;
 use futures::SinkExt;
 use crate::task::Task;
 use tokio_util::sync::CancellationToken;
@@ -166,7 +165,7 @@ async fn read_slow_properties(
     path: &Path,
     lookups: SlowPropertyLookups,
     cancellation: &CancellationToken,
-    output: &IcedSender<Message>,
+    output: &Sender<Message>,
 ) {
     let contents = async {
         if lookups.directory_contents {
@@ -559,7 +558,6 @@ fn file_kind_for_metadata(metadata: &std::fs::Metadata) -> FileKind {
     }
 }
 
-#[cfg(unix)]
 fn metadata_properties_identity(metadata: &std::fs::Metadata) -> Option<FilePropertiesIdentity> {
     Some(FilePropertiesIdentity {
         device: metadata.dev(),
@@ -568,15 +566,10 @@ fn metadata_properties_identity(metadata: &std::fs::Metadata) -> Option<FileProp
     })
 }
 
-#[cfg(not(unix))]
-fn metadata_properties_identity(_metadata: &std::fs::Metadata) -> Option<FilePropertiesIdentity> {
-    None
-}
-
 async fn load_directory_properties_contents(
     request: FilePropertiesRequest,
     cancellation: &CancellationToken,
-    output: &mut IcedSender<Message>,
+    output: &mut Sender<Message>,
 ) -> Result<FilePropertiesDirectoryContents, String> {
     let path = request
         .targets
@@ -609,6 +602,6 @@ impl From<DirectoryUsage> for FilePropertiesDirectoryContents {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "properties_tests.rs"]
 mod tests;

@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
 use file_core::{DirectoryUsage, HiddenEntries, UsageMeasurement, UsageProgress};
@@ -95,14 +94,8 @@ impl From<DirectoryUsage> for RecursiveTotalSize {
     }
 }
 
-#[cfg(unix)]
 pub(crate) fn metadata_disk_size(metadata: &std::fs::Metadata) -> u64 {
     metadata.blocks().saturating_mul(512)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn metadata_disk_size(metadata: &std::fs::Metadata) -> u64 {
-    metadata.len()
 }
 
 #[cfg(test)]
@@ -147,10 +140,8 @@ mod tests {
         assert_eq!(count_directory_children(temp_dir.path()).expect("count"), 3);
     }
 
-    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
-    #[cfg(unix)]
     #[test]
     fn recursive_total_size_counts_what_it_can_and_marks_itself_incomplete() {
         let temp_dir = tempfile::tempdir().expect("create temp dir");
@@ -233,7 +224,6 @@ mod tests {
         assert!(!total.display_text().starts_with('≥'));
     }
 
-    #[cfg(unix)]
     #[test]
     fn recursive_total_size_errors_when_root_directory_is_unreadable() {
         let temp_dir = tempfile::tempdir().expect("create temp dir");

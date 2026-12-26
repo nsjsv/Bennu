@@ -39,14 +39,8 @@ impl DesktopUserContext {
     }
 }
 
-#[cfg(unix)]
 fn current_uid() -> Option<u32> {
     fs::metadata("/proc/self").ok().map(|stat| stat.uid())
-}
-
-#[cfg(not(unix))]
-fn current_uid() -> Option<u32> {
-    None
 }
 
 /// UDisks-side counterpart of GVfs' `should_include_volume()` (issue #1):

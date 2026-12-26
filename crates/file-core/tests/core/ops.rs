@@ -380,7 +380,6 @@ async fn transfer_conflict_check_ignores_missing_target() {
     assert!(conflicts.is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn transfer_conflict_check_reports_an_unreadable_target_instead_of_no_conflict() {
     use std::os::unix::fs::PermissionsExt;

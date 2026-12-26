@@ -3,9 +3,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
-#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
 use crate::ScanWarning;
@@ -310,18 +308,11 @@ fn trim_carriage_return(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
 
-#[cfg(unix)]
 fn path_bytes(path: &Path) -> Vec<u8> {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().to_vec()
 }
 
-#[cfg(not(unix))]
-fn path_bytes(path: &Path) -> Vec<u8> {
-    path.as_os_str().to_string_lossy().as_bytes().to_vec()
-}
-
-#[cfg(unix)]
 fn open_trash_info_no_follow(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
@@ -329,19 +320,8 @@ fn open_trash_info_no_follow(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-#[cfg(not(unix))]
-fn open_trash_info_no_follow(path: &Path) -> io::Result<File> {
-    OpenOptions::new().read(true).open(path)
-}
-
-#[cfg(unix)]
 fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
     PathBuf::from(OsString::from_vec(bytes))
-}
-
-#[cfg(not(unix))]
-fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
-    PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn warning(path: &Path, message: impl Into<String>) -> ScanWarning {
@@ -445,7 +425,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn trash_info_symlinks_are_rejected_without_following_them() {
         use std::os::unix::fs::symlink;

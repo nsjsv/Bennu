@@ -105,7 +105,6 @@ mod tests {
         assert_eq!(byte_limited.take_paths(), vec![first]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn non_utf8_paths_keep_raw_identity() {
         use std::ffi::OsString;

@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use crate::browser_session::BROWSER_SESSION_KEY;
@@ -124,7 +123,6 @@ fn opening_an_old_database_drops_the_task_tables_and_returns_their_space() {
 }
 
 /// 只读的旧库：打开时的清理做不了就跳过，库照样打得开、读得出。
-#[cfg(unix)]
 #[test]
 fn a_read_only_old_database_still_opens() {
     use std::os::unix::fs::PermissionsExt;
@@ -477,7 +475,6 @@ fn browser_session_missing_column_browser_viewport_defaults_to_start() {
     let _ = fs::remove_dir_all(root);
 }
 
-#[cfg(unix)]
 #[test]
 fn browser_session_preserves_non_utf8_unix_paths() {
     let (store, root) = test_store();

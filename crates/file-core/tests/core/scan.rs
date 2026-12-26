@@ -37,7 +37,6 @@ async fn scan_directory_populates_time_metadata_from_filesystem() {
     assert_eq!(entry.metadata().created, metadata.created().ok());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn scan_directory_populates_unix_owner_group_and_permissions() {
     use std::os::unix::fs::MetadataExt;
@@ -165,7 +164,6 @@ async fn resolve_directory_metadata_deduplicates_filesystem_targets() {
     ));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn resolve_directory_identity_names_caches_unique_ids() {
     let dir = tempdir().unwrap();
@@ -518,7 +516,6 @@ async fn discovery_lists_only_the_hidden_entries_on_the_way_to_the_revealed_path
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn discovery_preserves_non_utf8_name_bytes() {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -539,7 +536,6 @@ async fn discovery_preserves_non_utf8_name_bytes() {
     assert_eq!(discovery.entries[0].name().as_bytes(), name.as_bytes());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn staged_symlink_broken_fact_resolves_on_filesystem_demand() {
     let dir = tempdir().unwrap();
@@ -693,7 +689,6 @@ async fn scan_directory_with_progress_respects_cancelled_token() {
     assert!(matches!(error, FileError::Cancelled));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn scan_directory_preserves_non_utf8_names() {
     let dir = tempdir().unwrap();
@@ -716,7 +711,6 @@ async fn scan_directory_preserves_non_utf8_names() {
         .any(|entry| entry.name() == OsStr::new(&name)));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn scan_directory_marks_symlinks_and_broken_symlinks() {
     let dir = tempdir().unwrap();
@@ -770,7 +764,6 @@ async fn scan_missing_directory_returns_structured_error() {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn scan_unreadable_directory_reports_error_when_os_denies_access() {
     use std::os::unix::fs::PermissionsExt;

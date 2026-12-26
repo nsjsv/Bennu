@@ -692,7 +692,7 @@ fn recursive_storage_range(path: &Path) -> RecursiveStorageRange {
 #[path = "database/migration_tests.rs"]
 pub(crate) mod migration_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "database/path_identity_tests.rs"]
 mod path_identity_tests;
 

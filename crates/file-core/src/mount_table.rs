@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 pub const PROC_SELF_MOUNTINFO: &str = "/proc/self/mountinfo";
@@ -112,28 +111,16 @@ fn mount_table_warning(line_index: usize, message: &'static str) -> MountTableWa
     }
 }
 
-#[cfg(unix)]
 fn os_string_from_bytes(bytes: Vec<u8>) -> OsString {
     OsString::from_vec(bytes)
-}
-
-#[cfg(not(unix))]
-fn os_string_from_bytes(bytes: Vec<u8>) -> OsString {
-    OsString::from(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
     PathBuf::from(os_string_from_bytes(bytes))
 }
 
-#[cfg(unix)]
 fn path_bytes(path: &Path) -> Vec<u8> {
     path.as_os_str().as_bytes().to_vec()
-}
-
-#[cfg(not(unix))]
-fn path_bytes(path: &Path) -> Vec<u8> {
-    path.as_os_str().to_string_lossy().as_bytes().to_vec()
 }
 
 #[cfg(test)]

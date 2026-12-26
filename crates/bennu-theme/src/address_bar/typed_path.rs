@@ -4,7 +4,6 @@
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 
 /// 补全建议最多几条：浮层不超出屏幕。
@@ -116,14 +115,8 @@ fn suggestion_directory_and_prefix(
 }
 
 // 非 UTF-8 的名字按字节比：转成字符串会把坏字节换成 �，开头就对不上了。
-#[cfg(unix)]
 fn file_name_starts_with(file_name: &std::ffi::OsStr, prefix: &str) -> bool {
     file_name.as_bytes().starts_with(prefix.as_bytes())
-}
-
-#[cfg(not(unix))]
-fn file_name_starts_with(file_name: &std::ffi::OsStr, prefix: &str) -> bool {
-    file_name.to_string_lossy().starts_with(prefix)
 }
 
 #[cfg(test)]

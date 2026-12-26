@@ -2,7 +2,6 @@
 mod recovery_tests;
 
 use std::num::NonZeroU32;
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

@@ -347,7 +347,6 @@ pub async fn move_path_with_options(
 
 /// 符号链接复制的唯一规则：建链接、校验链接目标、尽力恢复元数据，返回没能保留的种类。
 /// 串行复制和可恢复传输的并行暂存都走这里，保真结果不因路径不同而不同。
-#[cfg(unix)]
 pub(super) async fn copy_symbolic_link_to_target(
     from: &Path,
     to: &Path,
@@ -374,19 +373,6 @@ pub(super) async fn copy_symbolic_link_to_target(
     let lost = apply_transfer_metadata(from, to, source_object).await?;
     controls.wait_until_running().await?;
     Ok(lost)
-}
-
-#[cfg(not(unix))]
-pub(super) async fn copy_symbolic_link_to_target(
-    from: &Path,
-    _to: &Path,
-    _source_object: &TransferSourceObject,
-    _controls: &mut FileOperationControls,
-) -> Result<BTreeSet<MetadataKind>, FileError> {
-    Err(FileError::InvalidInput {
-        path: from.to_path_buf(),
-        message: "cannot transfer symbolic links on this platform".to_owned(),
-    })
 }
 
 #[cfg(test)]

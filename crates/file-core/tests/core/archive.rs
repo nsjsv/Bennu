@@ -2,7 +2,6 @@
 //! `archive_tar.rs`。
 
 use super::*;
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::sync::{Arc, Mutex};
 
@@ -470,7 +469,6 @@ async fn smart_extraction_leaves_an_entry_named_like_the_root_alone() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn zip_rejects_non_utf8_entries_before_creating_target() {
     let dir = tempdir().unwrap();

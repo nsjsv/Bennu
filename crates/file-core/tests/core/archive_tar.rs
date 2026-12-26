@@ -5,7 +5,6 @@ use super::archive::{
     assert_monotonic, byte_counts, create, extract, into_archive_folder, request, smart,
 };
 use super::*;
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use file_core::{list_archive_members, materialize_archive_member_for_open};
@@ -171,7 +170,6 @@ async fn compressed_tars_list_extract_and_open_members() {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn tar_gz_keeps_non_utf8_entry_names_byte_for_byte() {
     let dir = tempdir().unwrap();

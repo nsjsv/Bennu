@@ -1,4 +1,3 @@
-#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -619,24 +618,12 @@ fn temporary_output_path(output: &Path) -> PathBuf {
     parent.join(format!(".{stem}.{}.{}.tmp.png", std::process::id(), unique))
 }
 
-#[cfg(unix)]
 fn request_path_bytes(path: &Path) -> &[u8] {
     path.as_os_str().as_bytes()
 }
 
-#[cfg(not(unix))]
-fn request_path_bytes(path: &Path) -> Vec<u8> {
-    path.to_string_lossy().as_bytes().to_vec()
-}
-
-#[cfg(unix)]
 fn update_hash(hasher: &mut blake3::Hasher, bytes: &[u8]) {
     update_hash_inner(hasher, bytes);
-}
-
-#[cfg(not(unix))]
-fn update_hash(hasher: &mut blake3::Hasher, bytes: impl AsRef<[u8]>) {
-    update_hash_inner(hasher, bytes.as_ref());
 }
 
 fn update_hash_inner(hasher: &mut blake3::Hasher, bytes: &[u8]) {

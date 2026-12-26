@@ -3,7 +3,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use tokio_util::sync::CancellationToken;
@@ -147,19 +146,9 @@ fn check_cancellation(cancellation: &CancellationToken) -> Result<(), FileError>
 /// `files/` 里这一项的名字。`.`、`..` 不是一项：拼到 `files/` 后面指的是 `files/` 自己或整个回收站，
 /// 当成条目删掉就清空了回收站。
 fn trash_item_name(info_name: &OsStr) -> Option<OsString> {
-    #[cfg(unix)]
-    {
-        let bytes = info_name.as_bytes();
-        let stem = bytes.strip_suffix(b".trashinfo")?;
-        (!matches!(stem, b"" | b"." | b"..")).then(|| OsString::from_vec(stem.to_vec()))
-    }
-    #[cfg(not(unix))]
-    {
-        let name = info_name.to_string_lossy();
-        name.strip_suffix(".trashinfo")
-            .filter(|stem| !matches!(*stem, "" | "." | ".."))
-            .map(OsString::from)
-    }
+    let bytes = info_name.as_bytes();
+    let stem = bytes.strip_suffix(b".trashinfo")?;
+    (!matches!(stem, b"" | b"." | b"..")).then(|| OsString::from_vec(stem.to_vec()))
 }
 
 fn warning(path: &Path, error: io::Error) -> ScanWarning {

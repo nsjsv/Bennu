@@ -24,7 +24,6 @@ impl NoReplaceRenameError {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), NoReplaceRenameError> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
     use rustix::io::Errno;
@@ -37,12 +36,4 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> Result<(), NoReplaceRenameErr
         }
         _ => NoReplaceRenameError::Failed(error.into()),
     })
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn rename_noreplace(_from: &Path, _to: &Path) -> Result<(), NoReplaceRenameError> {
-    Err(NoReplaceRenameError::Unsupported(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "safe no-replace rename requires Linux",
-    )))
 }

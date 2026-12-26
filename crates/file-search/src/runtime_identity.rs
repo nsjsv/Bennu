@@ -84,7 +84,6 @@ mod tests {
         assert!(!invalid_configuration.contains("got"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn runtime_identity_rejects_non_utf8_configuration() {
         use std::os::unix::ffi::OsStringExt;

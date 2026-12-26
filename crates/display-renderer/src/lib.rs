@@ -1,5 +1,4 @@
 use std::fs;
-#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -178,14 +177,8 @@ fn compositor_candidates(proc_root: &Path) -> Vec<CompositorCandidate> {
     candidates
 }
 
-#[cfg(unix)]
 fn current_uid() -> Option<u32> {
     fs::metadata("/proc/self").ok().map(|stat| stat.uid())
-}
-
-#[cfg(not(unix))]
-fn current_uid() -> Option<u32> {
-    None
 }
 
 fn compositor_comm_rank(comm: &str) -> Option<usize> {

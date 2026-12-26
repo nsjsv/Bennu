@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::task::Task;
 use file_core::{CopyProgress, FileKind, ScanOptions};
-use futures::channel::mpsc::Sender as IcedSender;
+use futures::channel::mpsc::Sender;
 use futures::SinkExt;
 use sandboxed_decoding::protocol::{DecodeBound, ImageFacts};
 use sandboxed_decoding::DecoderPool;
@@ -145,7 +145,7 @@ pub fn original_image_preview_command(
 async fn download_remote_preview_with_progress(
     request: RemotePreviewCacheRequest,
     generation: u64,
-    output: &mut IcedSender<PreviewMessage>,
+    output: &mut Sender<PreviewMessage>,
 ) -> Result<PathBuf, String> {
     let source_path = request.source_path.clone();
     let (progress_sender, mut progress_receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -188,7 +188,7 @@ fn should_send_remote_preview_progress(last_sent_at: Option<Instant>, now: Insta
 }
 
 async fn send_remote_preview_progress(
-    output: &mut IcedSender<PreviewMessage>,
+    output: &mut Sender<PreviewMessage>,
     source_path: &Path,
     generation: u64,
     progress: CopyProgress,

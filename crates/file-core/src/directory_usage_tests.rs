@@ -80,7 +80,6 @@ async fn skipped_hidden_entries_are_neither_counted_nor_entered() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn symbolic_links_count_as_themselves_and_are_not_followed() {
     let directory = tempfile::tempdir().unwrap();
@@ -97,7 +96,6 @@ async fn symbolic_links_count_as_themselves_and_are_not_followed() {
     assert_eq!(snapshot.usage.bytes, len(&link));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn unreadable_subfolders_are_skipped_and_counted_but_an_unreadable_root_fails() {
     use std::os::unix::fs::PermissionsExt;

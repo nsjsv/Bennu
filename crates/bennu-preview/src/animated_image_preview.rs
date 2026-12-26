@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_localization::tr;
-use futures::channel::mpsc::Sender as IcedSender;
+use futures::channel::mpsc::Sender;
 use futures::{SinkExt, Stream};
 use sandboxed_decoding::{AnimationFrame, DecodeError, DecoderPool, SourceFile};
 use tokio::time;
@@ -291,7 +291,7 @@ async fn stream_animated_image_preview(
     path: PathBuf,
     generation: u64,
     start_position: Duration,
-    output: &mut IcedSender<PreviewMessage>,
+    output: &mut Sender<PreviewMessage>,
 ) -> Result<(), String> {
     let pool = DecoderPool::shared();
     let source = SourceFile::open(&path)

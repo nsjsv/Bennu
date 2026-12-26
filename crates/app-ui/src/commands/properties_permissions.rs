@@ -1,6 +1,5 @@
 //! 改权限：选中的几个，或者连里面的一起。
 
-#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -43,7 +42,6 @@ pub(super) async fn apply_file_properties_permissions_to_enclosed_items(
     .map_err(|error| error.to_string())?
 }
 
-#[cfg(unix)]
 pub(super) fn metadata_properties_permissions(
     metadata: &std::fs::Metadata,
     is_symlink: bool,
@@ -51,15 +49,6 @@ pub(super) fn metadata_properties_permissions(
     (!is_symlink).then(|| FilePropertiesPermissions::from_mode(metadata.permissions().mode()))
 }
 
-#[cfg(not(unix))]
-pub(super) fn metadata_properties_permissions(
-    _metadata: &std::fs::Metadata,
-    _is_symlink: bool,
-) -> Option<FilePropertiesPermissions> {
-    None
-}
-
-#[cfg(unix)]
 fn write_file_properties_permissions(
     path: PathBuf,
     permissions: FilePropertiesPermissions,
@@ -79,7 +68,6 @@ fn write_file_properties_permissions(
     ))
 }
 
-#[cfg(unix)]
 pub(super) fn write_file_properties_target_set_permissions(
     baselines: Vec<FilePropertiesPermissionBaseline>,
     permissions: FilePropertiesPermissions,
@@ -101,7 +89,6 @@ pub(super) fn write_file_properties_target_set_permissions(
     }
 }
 
-#[cfg(unix)]
 fn write_verified_file_properties_permissions(
     baseline: &FilePropertiesPermissionBaseline,
     permissions: FilePropertiesPermissions,
@@ -142,24 +129,6 @@ fn write_verified_file_properties_permissions(
     Ok(())
 }
 
-#[cfg(not(unix))]
-pub(super) fn write_file_properties_target_set_permissions(
-    baselines: Vec<FilePropertiesPermissionBaseline>,
-    _permissions: FilePropertiesPermissions,
-) -> PermissionBatchOutcome {
-    PermissionBatchOutcome {
-        succeeded_paths: Vec::new(),
-        failures: baselines
-            .into_iter()
-            .map(|baseline| PermissionBatchPathFailure {
-                path: baseline.path,
-                error: "permission editing is only available on Unix filesystems".to_owned(),
-            })
-            .collect(),
-    }
-}
-
-#[cfg(unix)]
 pub(super) fn write_file_properties_permissions_to_enclosed_items(
     path: PathBuf,
     permissions: FilePropertiesPermissions,
@@ -187,7 +156,6 @@ pub(super) fn write_file_properties_permissions_to_enclosed_items(
     ))
 }
 
-#[cfg(unix)]
 fn write_permissions_postorder(
     path: &Path,
     permissions: FilePropertiesPermissions,
@@ -213,20 +181,4 @@ fn write_permissions_postorder(
     fs_permissions.set_mode(permissions.mode());
     std::fs::set_permissions(path, fs_permissions)
         .map_err(|error| format!("could not set permissions for {:?}: {error}", path))
-}
-
-#[cfg(not(unix))]
-fn write_file_properties_permissions(
-    _path: PathBuf,
-    _permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    Err("permission editing is only available on Unix filesystems".to_owned())
-}
-
-#[cfg(not(unix))]
-pub(super) fn write_file_properties_permissions_to_enclosed_items(
-    _path: PathBuf,
-    _permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    Err("permission editing is only available on Unix filesystems".to_owned())
 }

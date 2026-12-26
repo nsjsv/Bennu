@@ -1,5 +1,4 @@
 use std::ffi::OsStr;
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
@@ -60,7 +59,6 @@ fn seven_zip_extract_output_switch_precedes_archive_operand() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn seven_zip_extract_output_switch_preserves_destination_bytes() {
     let destination_bytes = b"/tmp/archive-parent-\x80/output".to_vec();

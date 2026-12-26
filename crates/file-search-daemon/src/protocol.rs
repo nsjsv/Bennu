@@ -637,11 +637,11 @@ async fn wait_for_signal(receiver: &mut watch::Receiver<bool>) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "protocol_path_tests.rs"]
 mod path_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "protocol_ranked_paging_tests.rs"]
 mod ranked_paging_tests;
 

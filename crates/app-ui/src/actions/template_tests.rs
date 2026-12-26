@@ -167,7 +167,6 @@ fn command_mistakes_are_caught_when_reading_the_file() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn non_utf8_file_names_pass_through_byte_for_byte() {
     use std::os::unix::ffi::OsStrExt;

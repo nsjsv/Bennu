@@ -3,7 +3,6 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use tokio_util::sync::CancellationToken;
@@ -173,18 +172,9 @@ pub(super) fn verify_trash_info_identity(
 }
 
 pub(super) fn trash_info_name(item_name: &std::ffi::OsStr) -> OsString {
-    #[cfg(unix)]
-    {
-        let mut bytes = item_name.as_bytes().to_vec();
-        bytes.extend_from_slice(b".trashinfo");
-        OsString::from_vec(bytes)
-    }
-    #[cfg(not(unix))]
-    {
-        let mut name = item_name.to_os_string();
-        name.push(".trashinfo");
-        name
-    }
+    let mut bytes = item_name.as_bytes().to_vec();
+    bytes.extend_from_slice(b".trashinfo");
+    OsString::from_vec(bytes)
 }
 
 #[cfg(test)]

@@ -200,7 +200,6 @@ mod tests {
         assert_eq!(state.shown(0).target_name, "a.txt");
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn opening_non_utf8_selection_rejects_the_entire_batch() {
         use std::ffi::OsString;

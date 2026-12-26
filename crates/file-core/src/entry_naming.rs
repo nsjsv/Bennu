@@ -259,7 +259,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn accepts_non_utf8_names() {
         use std::os::unix::ffi::OsStrExt;

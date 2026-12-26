@@ -143,7 +143,6 @@ fn is_user_namespace(name: &OsStr) -> bool {
 }
 
 fn is_unsupported(error: &io::Error) -> bool {
-    #[cfg(unix)]
     if matches!(error.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP)
     {
         return true;
@@ -172,10 +171,8 @@ trait MetadataSystem {
     ) -> io::Result<()>;
 }
 
-#[cfg(target_os = "linux")]
 struct AccessControlList(Vec<exacl::AclEntry>);
 
-#[cfg(target_os = "linux")]
 impl AccessControlList {
     /// 有具名用户/组条目或目录默认 ACL 时,ACL 才携带权限位之外的信息。
     fn is_extended(&self) -> bool {
@@ -185,40 +182,17 @@ impl AccessControlList {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-struct AccessControlList;
-
-#[cfg(not(target_os = "linux"))]
-impl AccessControlList {
-    fn is_extended(&self) -> bool {
-        false
-    }
-}
-
 struct HostMetadataSystem;
 
 impl MetadataSystem for HostMetadataSystem {
-    #[cfg(unix)]
     fn extended_attribute_names(&mut self, path: &Path) -> io::Result<Vec<OsString>> {
         Ok(xattr::list(path)?.collect())
     }
 
-    #[cfg(not(unix))]
-    fn extended_attribute_names(&mut self, _path: &Path) -> io::Result<Vec<OsString>> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    #[cfg(unix)]
     fn extended_attribute(&mut self, path: &Path, name: &OsStr) -> io::Result<Option<Vec<u8>>> {
         xattr::get(path, name)
     }
 
-    #[cfg(not(unix))]
-    fn extended_attribute(&mut self, _path: &Path, _name: &OsStr) -> io::Result<Option<Vec<u8>>> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    #[cfg(unix)]
     fn set_extended_attribute(
         &mut self,
         path: &Path,
@@ -226,16 +200,6 @@ impl MetadataSystem for HostMetadataSystem {
         value: &[u8],
     ) -> io::Result<()> {
         xattr::set(path, name, value)
-    }
-
-    #[cfg(not(unix))]
-    fn set_extended_attribute(
-        &mut self,
-        _path: &Path,
-        _name: &OsStr,
-        _value: &[u8],
-    ) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 
     fn set_permissions(
@@ -246,28 +210,12 @@ impl MetadataSystem for HostMetadataSystem {
         std::fs::set_permissions(path, permissions)
     }
 
-    #[cfg(target_os = "linux")]
     fn access_control_list(&mut self, path: &Path) -> io::Result<AccessControlList> {
         exacl::getfacl(path, None).map(AccessControlList)
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn access_control_list(&mut self, _path: &Path) -> io::Result<AccessControlList> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-
-    #[cfg(target_os = "linux")]
     fn set_access_control_list(&mut self, path: &Path, acl: &AccessControlList) -> io::Result<()> {
         exacl::setfacl(&[path], &acl.0, None)
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn set_access_control_list(
-        &mut self,
-        _path: &Path,
-        _acl: &AccessControlList,
-    ) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
     }
 
     fn set_times(&mut self, path: &Path, accessed: FileTime, modified: FileTime) -> io::Result<()> {
@@ -285,6 +233,6 @@ impl MetadataSystem for HostMetadataSystem {
 }
 
 // 假适配层直接构造 exacl 条目,exacl 只在 Linux 上可用。
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 #[path = "transfer_metadata_tests.rs"]
 mod tests;

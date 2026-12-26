@@ -1,8 +1,6 @@
-#[cfg(unix)]
 mod order;
 
 use std::ffi::OsString;
-#[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -157,7 +155,6 @@ fn preview_original_names(state: &BatchRenameState) -> Vec<&str> {
         .collect()
 }
 
-#[cfg(unix)]
 #[test]
 fn a_name_that_is_not_utf8_is_refused_by_its_path() {
     let folder = Path::new("/tmp");
@@ -169,7 +166,6 @@ fn a_name_that_is_not_utf8_is_refused_by_its_path() {
     assert_eq!(error.path, odd);
 }
 
-#[cfg(unix)]
 #[test]
 fn batch_rename_plan_preserves_non_utf8_parent_path() {
     let parent = PathBuf::from("/tmp").join(OsString::from_vec(b"parent-\x80".to_vec()));

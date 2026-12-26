@@ -1,6 +1,5 @@
 use std::ffi::OsString;
 use std::io;
-#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -174,15 +173,7 @@ fn remote_preview_cache_signature(
 ) -> String {
     let mut hasher = blake3::Hasher::new();
     update_signature_field(&mut hasher, b"bennu-network-preview");
-    #[cfg(unix)]
-    {
-        update_signature_field(&mut hasher, source_path.as_os_str().as_bytes());
-    }
-    #[cfg(not(unix))]
-    {
-        let path_text = source_path.to_string_lossy();
-        update_signature_field(&mut hasher, path_text.as_bytes());
-    }
+    update_signature_field(&mut hasher, source_path.as_os_str().as_bytes());
     update_signature_field(&mut hasher, &source_metadata.len().to_le_bytes());
     update_signature_field(
         &mut hasher,
@@ -409,7 +400,6 @@ mod tests {
     }
 
     /// 源文件很久以前改过：刚下好的缓存项照样从下载完算年龄，第二次预览直接用它，不重新下载。
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_file_changed_long_ago_is_downloaded_once() {
         use std::os::unix::fs::MetadataExt;
@@ -452,7 +442,6 @@ mod tests {
     }
 
     /// 清理失败不拦预览，但要留下日志事件。
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_cache_entry_that_cannot_be_removed_is_logged_and_the_preview_still_works() {
         use std::os::unix::fs::PermissionsExt;

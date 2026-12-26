@@ -7,7 +7,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::transfer_conflict::first_available_entry_path;
+use crate::transfer_conflict::first_available_entry_path_blocking;
 use crate::{EntryNameKind, FileError, ScanOptions};
 
 use super::batch::VerifiedTrashLocations;
@@ -22,14 +22,13 @@ pub async fn restore_trash_entry(entry: TrashRestoreEntry) -> Result<PathBuf, Fi
 }
 
 /// 放回哪儿：原处；原处已经有了同名的就编号，绝不盖掉。
-pub(super) async fn restore_target(entry: &TrashRestoreEntry) -> Result<PathBuf, FileError> {
-    let metadata = tokio::fs::symlink_metadata(&entry.trash_path)
-        .await
-        .map_err(|source| FileError::Metadata {
+pub(super) fn restore_target(entry: &TrashRestoreEntry) -> Result<PathBuf, FileError> {
+    let metadata =
+        fs::symlink_metadata(&entry.trash_path).map_err(|source| FileError::Metadata {
             path: entry.trash_path.clone(),
             source,
         })?;
-    first_available_entry_path(&entry.original_path, EntryNameKind::of_metadata(&metadata)).await
+    first_available_entry_path_blocking(&entry.original_path, EntryNameKind::of_metadata(&metadata))
 }
 
 pub async fn delete_trash_entry(entry: TrashRestoreEntry) -> Result<(), FileError> {

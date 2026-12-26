@@ -10,7 +10,7 @@ use super::operations::{
     remove_trash_info, remove_trash_payload, restore_target, verify_entry_identity_with_locations,
     verify_trash_info_identity,
 };
-use crate::ops::{move_without_replacing, SystemEntryFilesystem};
+use crate::ops::{move_without_replacing, run_blocking, SystemEntryFilesystem};
 use crate::FileError;
 
 /// 一个批次内已通过全套目录验证的 Trash location,以 trash_root 身份为缓存键。
@@ -61,80 +61,54 @@ impl TrashVerificationBatch {
 
     pub async fn delete_entry(&self, entry: TrashRestoreEntry) -> Result<(), FileError> {
         let locations = self.locations.clone();
-        tokio::task::spawn_blocking(move || delete_entry_on_batch(&entry, &locations))
-            .await
-            .map_err(|join_error| FileError::Trash {
-                path: PathBuf::from("Trash"),
-                message: format!("Trash batch delete worker failed: {join_error}"),
-            })?
+        run_blocking(move || delete_entry_on_batch(&entry, &locations)).await
     }
 
     pub async fn restore_entry(&self, entry: TrashRestoreEntry) -> Result<PathBuf, FileError> {
-        let identity = self.verify_identity(&entry).await?;
-        let target = restore_target(&entry).await?;
-        if let Some(parent) = target
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|source| FileError::Move {
-                    from: entry.trash_path.clone(),
-                    to: target.clone(),
-                    source,
-                })?;
-        }
-        move_without_replacing(&mut SystemEntryFilesystem, &entry.trash_path, &target).map_err(
-            |error| FileError::Move {
-                from: entry.trash_path.clone(),
-                to: target.clone(),
-                source: error.into_io_error(),
-            },
-        )?;
-        // payload 移走后凭据若被换过必然 inode 失配,逐条信息验证足够;
-        // 位置级全套验证已由批次缓存覆盖。
-        let verify_entry = entry.clone();
-        tokio::task::spawn_blocking(move || verify_trash_info_identity(&verify_entry, &identity))
-            .await
-            .map_err(|join_error| FileError::Trash {
-                path: PathBuf::from("Trash"),
-                message: format!("Trash batch verify worker failed: {join_error}"),
-            })??;
-        tokio::fs::remove_file(&entry.info_path)
-            .await
-            .map_err(|source| FileError::Delete {
-                path: entry.info_path.clone(),
-                source,
-            })?;
-        Ok(target)
-    }
-
-    async fn verify_identity(
-        &self,
-        entry: &TrashRestoreEntry,
-    ) -> Result<TrashEntryIdentity, FileError> {
-        let entry = entry.clone();
         let locations = self.locations.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut locations = locations.lock().expect("trash batch locations mutex");
-            verify_entry_identity_with_locations(&entry, &mut locations)
-        })
-        .await
-        .map_err(|join_error| FileError::Trash {
-            path: PathBuf::from("Trash"),
-            message: format!("Trash batch verify worker failed: {join_error}"),
-        })?
+        run_blocking(move || restore_entry_on_batch(&entry, &locations)).await
     }
+}
+
+fn verify_identity(
+    entry: &TrashRestoreEntry,
+    locations: &Mutex<VerifiedTrashLocations>,
+) -> Result<TrashEntryIdentity, FileError> {
+    let mut locations = locations.lock().expect("trash batch locations mutex");
+    verify_entry_identity_with_locations(entry, &mut locations)
+}
+
+fn restore_entry_on_batch(
+    entry: &TrashRestoreEntry,
+    locations: &Mutex<VerifiedTrashLocations>,
+) -> Result<PathBuf, FileError> {
+    let identity = verify_identity(entry, locations)?;
+    let target = restore_target(entry)?;
+    let not_moved = |source| FileError::Move {
+        from: entry.trash_path.clone(),
+        to: target.clone(),
+        source,
+    };
+    if let Some(parent) = target
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent).map_err(not_moved)?;
+    }
+    move_without_replacing(&mut SystemEntryFilesystem, &entry.trash_path, &target)
+        .map_err(|error| not_moved(error.into_io_error()))?;
+    // payload 移走后凭据若被换过必然 inode 失配,逐条信息验证足够;
+    // 位置级全套验证已由批次缓存覆盖。
+    verify_trash_info_identity(entry, &identity)?;
+    remove_trash_info(entry)?;
+    Ok(target)
 }
 
 fn delete_entry_on_batch(
     entry: &TrashRestoreEntry,
     locations: &Mutex<VerifiedTrashLocations>,
 ) -> Result<(), FileError> {
-    let identity = {
-        let mut locations = locations.lock().expect("trash batch locations mutex");
-        verify_entry_identity_with_locations(entry, &mut locations)?
-    };
+    let identity = verify_identity(entry, locations)?;
     remove_trash_payload(entry)?;
     verify_trash_info_identity(entry, &identity)?;
     remove_trash_info(entry)

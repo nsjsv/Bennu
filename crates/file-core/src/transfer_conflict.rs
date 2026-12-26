@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use tokio::fs;
 
 use crate::entry_naming::{entry_name_candidates, EntryNameKind};
+use crate::ops::run_blocking;
 use crate::{FileError, TransferConflictStrategy, TransferRequest};
 
 const TRANSFER_CONFLICT_METADATA_CONCURRENCY: usize = 8;
@@ -108,12 +109,20 @@ pub(crate) async fn first_available_entry_path(
     requested: &Path,
     kind: EntryNameKind,
 ) -> Result<PathBuf, FileError> {
+    let requested = requested.to_path_buf();
+    run_blocking(move || first_available_entry_path_blocking(&requested, kind)).await
+}
+
+pub(crate) fn first_available_entry_path_blocking(
+    requested: &Path,
+    kind: EntryNameKind,
+) -> Result<PathBuf, FileError> {
     let (parent, name) = entry_parent_and_name(requested)?;
     for candidate in entry_name_candidates(&name, kind) {
         let path = parent.join(candidate);
-        match transfer_target_metadata_if_exists(&path).await {
-            Ok(None) => return Ok(path),
-            Ok(Some(_)) => {}
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(path),
             Err(source) => return Err(FileError::Metadata { path, source }),
         }
     }

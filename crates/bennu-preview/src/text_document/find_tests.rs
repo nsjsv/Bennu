@@ -1,6 +1,7 @@
+use crate::text_document::*;
+
 use crate::text_document::search_scan::TextMatch;
 use crate::text_document::test_support::settle;
-use crate::text_document::*;
 
 fn lines_with_marks(count: usize, marked: &[usize]) -> Vec<u8> {
     (0..count)

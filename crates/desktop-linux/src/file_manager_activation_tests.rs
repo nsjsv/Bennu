@@ -4,7 +4,9 @@ use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex, RwLock};
 
 use tempfile::TempDir;
+use url::Url;
 
+use super::targets::{local_path_from_uri, MAX_ACTIVATION_PATH_BYTES, MAX_ACTIVATION_TARGETS};
 use super::*;
 
 fn file_manager_interface(

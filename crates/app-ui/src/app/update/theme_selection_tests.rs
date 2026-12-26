@@ -1,6 +1,7 @@
+use bennu_theme::{ColorSchemePreset, ThemeMode};
+
 use super::*;
 use crate::config;
-use bennu_theme::{ColorSchemePreset, ThemeMode};
 
 #[test]
 fn built_in_theme_selection_updates_the_active_theme() {

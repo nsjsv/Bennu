@@ -1,6 +1,5 @@
 //! 修搜索服务：先客气地重启，不行再整组杀掉，换上来的还是不对就直说。
 
-use crate::commands::search_service_systemd::SearchUnitController;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,6 +17,8 @@ use super::{
     assert_search_endpoint_server_completed, create_systemctl_test_peer,
     create_valid_search_cgroup, spawn_compatible_endpoint, valid_snapshot_text,
 };
+
+use crate::commands::search_service_systemd::SearchUnitController;
 
 fn create_sequenced_recovery_systemctl(
     temporary_directory: &Path,

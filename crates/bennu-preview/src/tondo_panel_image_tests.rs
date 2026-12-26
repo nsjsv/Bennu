@@ -1,10 +1,8 @@
 //! 图片：铺满、放大、等像素、窗口里的信息和缩放条，动图。
 
-use crate::tondo_panel::tests::animated;
 use std::path::PathBuf;
-use tondo::Application;
 
-use tondo::{InputEvent, WindowRequests};
+use tondo::{Application, InputEvent, WindowRequests};
 use tondo_ui::keyboard::{Key, KeyInput, Modifiers};
 use tondo_ui::MAIN_WINDOW;
 
@@ -14,7 +12,7 @@ use crate::image_preview_viewport::PreviewImageViewportMessage;
 use crate::preview::{ImagePreviewContent, PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::{ImageStep, PreviewMessage};
 
-use super::{Panel, HEIGHT, WIDTH};
+use super::{animated, Panel, HEIGHT, WIDTH};
 
 #[test]
 fn an_image_that_failed_offers_to_try_again() {

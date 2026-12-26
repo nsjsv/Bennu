@@ -8,18 +8,18 @@ use std::time::{Duration, Instant};
 use crate::background_priority::enter_background_priority;
 use crate::database::{
     validate_classification_batch, DirectorySnapshot, FileClassification, IndexedFile,
-    KnownDirectChild, KnownDirectory, KnownFileEntry, ObservedFile, ObservedFileMetadata,
-    ScanFileMutation, SearchDatabase, SearchPathTransition, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
+    KnownDirectChild, KnownDirectory, KnownFileEntry, ObservedFile, ScanFileMutation,
+    SearchDatabase, SearchPathTransition, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
 };
 use tokio::sync::watch;
 
 use crate::error::{SearchError, SearchResult};
-use crate::extractor::ExtractionStatus;
 use crate::logging::bounded_search_log_detail;
 
-pub(crate) const MAX_WRITER_FILE_PAYLOAD_BYTES: usize = 2_500_000;
+pub(crate) use payload::{scan_file_mutation_bytes, MAX_WRITER_FILE_PAYLOAD_BYTES};
+use payload::{validate_indexed_file_payload, validate_scan_file_batch};
+
 const MAX_WRITER_SCOPE_PATH_BYTES: usize = 8_192;
-const INDEXED_FILE_FIXED_BYTES: usize = 1_024;
 /// 写入按批提交。每个目录各提交一次时，冷索引的写盘量是终库大小的约 70 倍：
 /// 每次提交都要写一遍改动过的 B 树页和一个新的全文索引段。
 /// 批龄上限决定建索引期间新文件最晚多久能被搜到。
@@ -732,84 +732,7 @@ fn writer_gone() -> SearchError {
     SearchError::WorkerFailed("search index writer thread is no longer running".to_owned())
 }
 
-fn validate_indexed_file_payload(file: &IndexedFile) -> SearchResult<()> {
-    let estimated_bytes = indexed_file_payload_bytes(file);
-    if estimated_bytes > MAX_WRITER_FILE_PAYLOAD_BYTES {
-        return Err(SearchError::PayloadTooLarge {
-            boundary: "indexed file command",
-            actual_bytes: estimated_bytes,
-            max_bytes: MAX_WRITER_FILE_PAYLOAD_BYTES,
-        });
-    }
-    Ok(())
-}
-
-pub(crate) fn scan_file_mutation_bytes(mutation: &ScanFileMutation) -> usize {
-    match mutation {
-        ScanFileMutation::Observable(file) => indexed_file_payload_bytes(file),
-        ScanFileMutation::Inaccessible { scope, file } => indexed_file_payload_bytes(file)
-            .saturating_add(scope.as_os_str().as_encoded_bytes().len()),
-        ScanFileMutation::ContentCooling(file) | ScanFileMutation::MetadataChanged(file) => {
-            observed_metadata_payload_bytes(file)
-        }
-    }
-}
-
-fn observed_metadata_payload_bytes(file: &ObservedFileMetadata) -> usize {
-    INDEXED_FILE_FIXED_BYTES
-        .saturating_add(file.path.as_os_str().as_encoded_bytes().len())
-        .saturating_add(file.mime_type.as_ref().map_or(0, String::len))
-        .saturating_add(tags_payload_bytes(&file.tags))
-}
-
-fn tags_payload_bytes(tags: &[file_core::Tag]) -> usize {
-    tags.iter()
-        .map(|tag| tag.name.as_str().len() + tag.color.as_str().len())
-        .sum()
-}
-
-fn validate_scan_file_batch(mutations: &[ScanFileMutation]) -> SearchResult<()> {
-    let estimated_bytes = mutations.iter().fold(0_usize, |total, mutation| {
-        total.saturating_add(scan_file_mutation_bytes(mutation))
-    });
-    if mutations.len() > crate::database::MAX_CLASSIFICATION_BATCH_ENTRIES
-        || estimated_bytes > MAX_WRITER_FILE_PAYLOAD_BYTES
-    {
-        return Err(SearchError::PayloadTooLarge {
-            boundary: "scan file batch",
-            actual_bytes: estimated_bytes,
-            max_bytes: MAX_WRITER_FILE_PAYLOAD_BYTES,
-        });
-    }
-    Ok(())
-}
-
-fn indexed_file_payload_bytes(file: &IndexedFile) -> usize {
-    INDEXED_FILE_FIXED_BYTES
-        .saturating_add(file.path.as_os_str().as_encoded_bytes().len())
-        .saturating_add(file.parent_path.as_os_str().as_encoded_bytes().len())
-        .saturating_add(file.display_name.len())
-        .saturating_add(file.mime_type.as_ref().map_or(0, String::len))
-        .saturating_add(file.content.as_ref().map_or(0, String::len))
-        .saturating_add(extraction_status_bytes(&file.extraction_status))
-        .saturating_add(tags_payload_bytes(&file.tags))
-}
-
-fn extraction_status_bytes(status: &ExtractionStatus) -> usize {
-    match status {
-        ExtractionStatus::ReadFailed { message } => message.len(),
-        ExtractionStatus::ToolUnavailable { tool }
-        | ExtractionStatus::TimedOut { tool }
-        | ExtractionStatus::ResourceBudgetExceeded { tool } => tool.len(),
-        ExtractionStatus::ToolFailed { tool, message } => tool.len().saturating_add(message.len()),
-        ExtractionStatus::Indexed
-        | ExtractionStatus::Disabled
-        | ExtractionStatus::Unsupported
-        | ExtractionStatus::TooLarge
-        | ExtractionStatus::NonUtf8 => 0,
-    }
-}
-
+mod payload;
 #[cfg(test)]
 #[path = "writer/tests.rs"]
 mod tests;

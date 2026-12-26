@@ -1,5 +1,6 @@
-use super::*;
 use std::path::PathBuf;
+
+use super::*;
 
 fn entry(path: &str, kind: FileKind) -> DirectoryEntry {
     DirectoryEntry::new(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::progress::{CurrentFileProgress, FileOperationProgress, FileOperationProgressUpdate};
+use std::path::PathBuf;
 
 fn queued_directory_creation() -> QueuedFileOperation {
     QueuedFileOperation::CreateDirectory {

@@ -48,25 +48,15 @@ pub struct DirectoryEntryChanges {
     pub changes: Vec<ResolvedEntryChange>,
 }
 
-/// inotify 用不了时轮询目录本身的间隔：
-/// 每次只 stat 一个目录，代价很小。
-const DIRECTORY_POLL_INTERVAL: Duration = Duration::from_millis(500);
-
 pub struct DirectoryWatcher {
-    source: WatchSource,
+    /// 只为持有：丢掉就不再收。
+    _registrations: Vec<hub::Registration>,
+    polling: Option<tokio::task::JoinHandle<()>>,
     events: mpsc::UnboundedReceiver<DirectoryEntryChanges>,
 }
 
 mod hub;
-
-/// 变化从哪来：inotify（全进程共用一个，见 `hub`），或者它建不起来时的目录轮询（同 KDirWatch 退回 stat）。
-enum WatchSource {
-    /// 只为持有：丢掉就不再收。
-    Notify {
-        _registration: hub::Registration,
-    },
-    Polling(tokio::task::JoinHandle<()>),
-}
+mod poll;
 
 impl DirectoryWatcher {
     pub async fn recv(&mut self) -> Option<DirectoryEntryChanges> {
@@ -77,14 +67,14 @@ impl DirectoryWatcher {
 impl Drop for DirectoryWatcher {
     fn drop(&mut self) {
         // 轮询任务不随接收端自动结束，没人看了就停掉。
-        if let WatchSource::Polling(task) = &self.source {
-            task.abort();
+        if let Some(polling) = &self.polling {
+            polling.abort();
         }
     }
 }
 
-/// 监听一个目录的条目变化。inotify 建不起来（如名额用完）时退回轮询目录本身，
-/// 只能发现条目增删改名（发现不了已有文件内容变化），与 KDirWatch 的 stat 方式相同；
+/// 监听一个目录的条目变化。经过本机内核的由 inotify 报（全进程共用一个，见 `hub`）；内核不知道的隔一会儿自己看
+/// （见 `poll`）：网络盘上别处改的，和 inotify 建不起来（如名额用完）时的所有变化，后一种发现不了已有文件内容变了。
 /// 只有目录连 stat 都做不到时才失败。
 pub fn watch_directory(
     path: impl AsRef<Path>,
@@ -93,29 +83,29 @@ pub fn watch_directory(
     watch_directory_with(path.as_ref(), debounce, hub::subscribe)
 }
 
+type RawChangeSender = mpsc::UnboundedSender<Vec<RawEntryChange>>;
+
 fn watch_directory_with(
     path: &Path,
     debounce: Duration,
-    start_notify: impl FnOnce(
-        &Path,
-        mpsc::UnboundedSender<Vec<RawEntryChange>>,
-    ) -> notify::Result<hub::Registration>,
+    start_notify: impl Fn(&Path, RawChangeSender) -> notify::Result<hub::Registration>,
 ) -> Result<DirectoryWatcher, FileError> {
     let path = path.to_path_buf();
     let (raw_tx, raw_rx) = mpsc::unbounded_channel();
     let (change_tx, change_rx) = mpsc::unbounded_channel();
+    let (observed_tx, observed_rx) = mpsc::unbounded_channel();
+    let unwatchable = |message: String| FileError::Watch {
+        path: path.clone(),
+        message,
+    };
 
-    let source = match start_notify(&path, raw_tx.clone()) {
-        Ok(registration) => WatchSource::Notify {
-            _registration: registration,
-        },
+    let mut registrations = Vec::new();
+    let polled_every = match start_notify(&path, raw_tx.clone()) {
+        Ok(registration) => {
+            registrations.push(registration);
+            poll::changes_elsewhere(&path).then_some(poll::REMOTE_INTERVAL)
+        }
         Err(notify_error) => {
-            let stamp = std::fs::symlink_metadata(&path)
-                .map(|metadata| directory_stamp(&metadata))
-                .map_err(|source| FileError::Watch {
-                    path: path.clone(),
-                    message: format!("{notify_error}; polling also failed: {source}"),
-                })?;
             tracing::warn!(
                 target: "file_core::watch",
                 event = "directory_watch_polling",
@@ -123,66 +113,31 @@ fn watch_directory_with(
                 error = %notify_error,
                 "directory cannot be watched; polling it for changes"
             );
-            WatchSource::Polling(tokio::spawn(poll_directory(path.clone(), stamp, raw_tx)))
+            Some(poll::WITHOUT_NOTIFY_INTERVAL)
         }
+    };
+    let polling = match polled_every {
+        Some(every) => {
+            // inotify 报过的那边也记着，不再报第二遍。
+            if !registrations.is_empty() {
+                let observing = start_notify(&path, observed_tx);
+                registrations.push(observing.map_err(|error| unwatchable(error.to_string()))?);
+            }
+            let seen = poll::Seen::now(&path, observed_rx);
+            let seen = seen.map_err(|error| unwatchable(error.to_string()))?;
+            let polling = poll::poll_directory(path.clone(), seen, every, raw_tx);
+            Some(tokio::spawn(polling))
+        }
+        None => None,
     };
 
     tokio::spawn(debounce_events(path, raw_rx, change_tx, debounce));
 
     Ok(DirectoryWatcher {
-        source,
+        _registrations: registrations,
+        polling,
         events: change_rx,
     })
-}
-
-/// 目录本身的身份与时间：条目增删改名会改 mtime/ctime，目录被换会改 dev/ino。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DirectoryStamp {
-    #[cfg(unix)]
-    identity: (u64, u64),
-    modified: Option<std::time::SystemTime>,
-    #[cfg(unix)]
-    changed: (i64, i64),
-}
-
-fn directory_stamp(metadata: &std::fs::Metadata) -> DirectoryStamp {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        DirectoryStamp {
-            identity: (metadata.dev(), metadata.ino()),
-            modified: metadata.modified().ok(),
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        DirectoryStamp {
-            modified: metadata.modified().ok(),
-        }
-    }
-}
-
-/// 目录本身变了就要求整目录重读；读不到（被删、被换、没权限）也算变了，由重读给出真实结果。
-async fn poll_directory(
-    path: PathBuf,
-    stamp: DirectoryStamp,
-    raw_tx: mpsc::UnboundedSender<Vec<RawEntryChange>>,
-) {
-    let mut last = Some(stamp);
-    loop {
-        sleep(DIRECTORY_POLL_INTERVAL).await;
-        let current = tokio::fs::symlink_metadata(&path)
-            .await
-            .ok()
-            .map(|metadata| directory_stamp(&metadata));
-        if current != last {
-            last = current;
-            if raw_tx.send(vec![RawEntryChange::Rescan]).is_err() {
-                return;
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,10 +412,8 @@ mod tests {
             unavailable_notify,
         )
         .unwrap();
-        let WatchSource::Polling(task) = &watcher.source else {
-            panic!("the watcher should have fallen back to polling");
-        };
-        let poll = task.abort_handle();
+        let polling = watcher.polling.as_ref();
+        let poll = polling.expect("it fell back to polling").abort_handle();
 
         drop(watcher);
         tokio::time::sleep(Duration::from_millis(50)).await;

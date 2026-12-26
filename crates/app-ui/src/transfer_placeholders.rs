@@ -393,11 +393,12 @@ impl IncomingOrder {
         }
         self.sizes_revision = incoming.sizes_revision();
         self.members = Arc::clone(incoming.members());
-        self.placements.clear();
-        self.followed.clear();
         if known == members.len() && self.sort.field != SortField::Size {
+            self.keep_places();
             return;
         }
+        self.placements.clear();
+        self.followed.clear();
         let added = members[known..].iter();
         self.hashes
             .extend(added.map(|member| path_hash(&member.target)));
@@ -414,6 +415,23 @@ impl IncomingOrder {
             .collect();
         standings.sort_by(|(left, _), (right, _)| left.compare(right, self.sort));
         self.waiting = standings.into_iter().map(|(_, index)| index).collect();
+    }
+
+    /// 只是知道了各项多大，次序和位置照旧：几万个不重新归并。
+    fn keep_places(&mut self) {
+        let drawn = (self.placements.drain(..))
+            .filter_map(|(version, placed)| Some((version, placed.upgrade()?)))
+            .collect::<Vec<_>>();
+        self.followed.clear();
+        for (version, placed) in drawn {
+            let order = Rc::clone(&placed.waiting.order);
+            let resized = Rc::new(PlaceholderPlacement {
+                waiting: WaitingItems::new(Arc::clone(&self.members), order),
+                runs: placed.runs.clone(),
+            });
+            self.placements.push((version, Rc::downgrade(&resized)));
+            self.followed.push((version, resized));
+        }
     }
 
     fn follow_edit(&mut self, entries: &DirectoryEntrySnapshot, edit: &EntryEdit) {

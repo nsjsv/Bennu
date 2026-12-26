@@ -207,6 +207,30 @@ fn sizes_reorder_the_placeholders_and_progress_does_not() {
     assert!((ring_fraction(member, progress) - 0.5).abs() < 0.001);
 }
 
+/// 按名字排的，数完各项多大以后还在原来的地方，知道了多大。
+#[test]
+fn placeholders_sorted_by_name_stay_put_when_their_sizes_are_known() {
+    let mut queue = FileOperationQueue::new();
+    let task = announce_copies(&mut queue, &["/t/a", "/t/c"]);
+    let orders = IncomingOrders::default();
+    let entries = listing(&["/t/b"]);
+    let _drawn = place(&orders, &queue, &entries, BY_NAME);
+
+    let sized = TransferEntrySnapshot {
+        total_bytes: Some(9),
+        ..queued("/t/c")
+    };
+    queue.update_incoming(task, vec![sized]);
+
+    let placed = place(&orders, &queue, &entries, BY_NAME);
+    assert_eq!(shown(&entries, &placed), ["+a", "b", "+c"]);
+    assert_eq!(placed.waiting.member(1).total_bytes, Some(9));
+    assert!(Rc::ptr_eq(
+        &placed,
+        &place(&orders, &queue, &entries, BY_NAME)
+    ));
+}
+
 /// 线性同余，够打乱测试数据。
 struct Shuffle(u64);
 

@@ -245,7 +245,7 @@ impl Default for SearchFilterPresetState {
         Self {
             selected_entry_types: Vec::new(),
             text_scope: SearchTextScope::NameAndContent,
-            match_mode: SearchMatchMode::Plain,
+            match_mode: SearchMatchMode::PlainOrSimilar,
             date_field: SearchDateField::Modified,
             date_preset: SearchDatePreset::Any,
             size_preset: SearchSizePreset::Any,

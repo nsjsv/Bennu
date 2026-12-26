@@ -43,13 +43,16 @@ pub(crate) fn result_count_label(
     })
 }
 
-/// 结果之外要说的话：退化、正则限制、翻页失败、部分结果、截断。空结果的原因在列表里说。
+/// 结果之外要说的话：退化、只是名字差不多、正则限制、翻页失败、部分结果、截断。空结果的原因在列表里说。
 pub(crate) fn search_notices(search: &SearchWorkspaceState, loaded_results: usize) -> Vec<String> {
     let mut notices = Vec::new();
     if search.content_search_is_degraded() {
         notices.push(tr!(
             "Content indexing is unavailable; matching file names only."
         ));
+    }
+    if search.shows_similar_names() {
+        notices.push(tr!("Nothing matches exactly. These names are similar."));
     }
     if search.filters.match_mode == SearchMatchMode::Regex {
         notices.push(tr!("Regex mode matches file names only."));

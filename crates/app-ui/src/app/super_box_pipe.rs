@@ -65,6 +65,7 @@ impl FileBrowser {
                     query_id: 0,
                     terms: query.terms.clone(),
                     text_scope: SearchTextScope::NameAndContent,
+                    // 这些要交给后面的命令：只要真对上的，不猜。
                     match_mode: SearchMatchMode::Plain,
                     scope: SearchScope::Global,
                     recursive: true,

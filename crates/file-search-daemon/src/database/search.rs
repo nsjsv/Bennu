@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use file_search::filter_semantics::ResolvedFilters;
 use file_search::mime::MimeDatabase;
@@ -12,7 +11,7 @@ use crate::model::{
     SearchProviderFailure, SearchQuery, SearchResultBatch, SearchScope, SearchTextScope,
 };
 use crate::query_state::QueryState;
-use crate::result_snapshots::SnapshotRow;
+use crate::result_snapshots::{FoundRows, SnapshotRow};
 use crate::text_matching::{locate_content_term, term_finds_name, SearchTerms};
 
 use super::{
@@ -26,12 +25,16 @@ mod candidates;
 mod ordered_search;
 #[path = "scan_start.rs"]
 mod scan_start;
+#[path = "similar_search.rs"]
+mod similar_search;
 
 #[cfg(test)]
 use candidates::candidate_sql;
 pub(super) use candidates::register_name_search;
 use candidates::{ranked_rows, TextPredicates};
+use ordered_search::{ordered_rows, ordered_similar_rows, FieldOrder};
 use scan_start::ScanStart;
+use similar_search::most_similar_rows;
 
 pub(super) const QUERY_VISIBLE_PREDICATE: &str = "f.observation_state = 'observable'
     AND NOT EXISTS (
@@ -77,17 +80,21 @@ impl SearchDatabase {
                 field,
                 direction,
                 directories_first,
-            } => self.search_snapshot(query, &terms, &text, query_state, |connection| {
-                ordered_search::ordered_rows(
-                    connection,
-                    query,
-                    &text,
-                    &filters,
+            } => {
+                let order = FieldOrder {
                     field,
                     direction,
                     directories_first,
+                };
+                self.search_snapshot(
+                    query,
+                    &terms,
+                    &text,
+                    query_state,
+                    |connection| ordered_rows(connection, query, &text, &filters, order),
+                    |connection| ordered_similar_rows(connection, query, &terms, &filters, order),
                 )
-            }),
+            }
             SearchOrder::Relevance if query.match_mode == SearchMatchMode::Regex => {
                 self.search_regex(query, &filters)
             }
@@ -96,8 +103,12 @@ impl SearchDatabase {
             }
             // 有搜索词就按相关度排：排序要看每条命中的名字、位置和时间，拿不到「只算前一页」
             // 的捷径。
-            SearchOrder::Relevance => {
-                self.search_snapshot(query, &terms, &text, query_state, |connection| {
+            SearchOrder::Relevance => self.search_snapshot(
+                query,
+                &terms,
+                &text,
+                query_state,
+                |connection| {
                     ranked_rows(
                         connection,
                         query,
@@ -106,8 +117,9 @@ impl SearchDatabase {
                         &filters,
                         &query_state.recent_files.last_used(),
                     )
-                })
-            }
+                },
+                |connection| most_similar_rows(connection, query, &terms, &filters),
+            ),
         }
     }
 
@@ -119,28 +131,39 @@ impl SearchDatabase {
         terms: &SearchTerms,
         text: &TextPredicates,
         query_state: &QueryState,
-        all_rows: impl FnOnce(&Connection) -> SearchResult<Vec<SnapshotRow>>,
+        matching_rows: impl FnOnce(&Connection) -> SearchResult<Vec<SnapshotRow>>,
+        similar_rows: impl FnOnce(&Connection) -> SearchResult<Vec<SnapshotRow>>,
     ) -> SearchResult<SearchResultBatch> {
         let limit = query.limit.clamp(1, 200);
         let result_snapshots = &query_state.result_snapshots;
         let transaction = self.connection.unchecked_transaction()?;
-        let (snapshot_id, rows, position) = match query.cursor {
+        let (snapshot_id, found, position) = match query.cursor {
             None => {
-                let rows: Arc<[SnapshotRow]> = all_rows(&transaction)?.into();
-                (result_snapshots.insert(query, Arc::clone(&rows)), rows, 0)
+                let matching = matching_rows(&transaction)?;
+                let only_similar =
+                    matching.is_empty() && query.match_mode == SearchMatchMode::PlainOrSimilar;
+                let rows = match only_similar {
+                    true => similar_rows(&transaction)?,
+                    false => matching,
+                };
+                let found = FoundRows {
+                    rows: rows.into(),
+                    only_similar,
+                };
+                (result_snapshots.insert(query, found.clone()), found, 0)
             }
             Some(SearchCursor::Snapshot {
                 snapshot_id,
                 position,
             }) => {
-                let rows =
+                let found =
                     result_snapshots
                         .get(snapshot_id, query)
                         .ok_or(SearchError::SearchFailed {
                             query_id: query.query_id,
                             failure: SearchProviderFailure::SnapshotExpired,
                         })?;
-                (snapshot_id, rows, position)
+                (snapshot_id, found, position)
             }
             Some(SearchCursor::Offset { .. }) => {
                 return Err(SearchError::InvalidQuery(
@@ -148,16 +171,16 @@ impl SearchDatabase {
                 ));
             }
         };
-        if position > rows.len() {
+        if position > found.rows.len() {
             return Err(SearchError::InvalidQuery(
                 "search cursor is past the end of its results".to_owned(),
             ));
         }
         let (hits, next_position) =
-            ranked_page(&transaction, query, terms, text, &rows, position, limit)?;
+            ranked_page(&transaction, query, terms, text, &found, position, limit)?;
         transaction.commit()?;
 
-        let has_more = next_position < rows.len();
+        let has_more = next_position < found.rows.len();
         Ok(SearchResultBatch {
             query_id: query.query_id,
             hits,
@@ -372,11 +395,12 @@ fn ranked_page(
     query: &SearchQuery,
     terms: &SearchTerms,
     text: &TextPredicates,
-    rows: &[SnapshotRow],
+    found: &FoundRows,
     mut position: usize,
     limit: usize,
 ) -> SearchResult<(Vec<SearchHit>, usize)> {
     let (preview_projection, preview_join) = preview_columns(query, text);
+    let rows = &found.rows;
     let mut hits = Vec::with_capacity(limit);
     while hits.len() < limit && position < rows.len() {
         let chunk = &rows[position..rows.len().min(position + limit - hits.len())];
@@ -400,6 +424,10 @@ fn ranked_page(
         hits.extend(chunk.iter().filter_map(|row| {
             visible.remove(&row.rowid).map(|hit| SearchHit {
                 rank: row.rank,
+                match_source: match found.only_similar {
+                    true => MatchSource::SimilarName,
+                    false => hit.match_source,
+                },
                 ..hit
             })
         }));

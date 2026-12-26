@@ -48,7 +48,7 @@ impl FileBrowser {
             query_id: generation,
             terms: query.terms,
             text_scope,
-            match_mode: SearchMatchMode::Plain,
+            match_mode: SearchMatchMode::PlainOrSimilar,
             scope: SearchScope::Global,
             recursive: true,
             filters: query.search_filters,

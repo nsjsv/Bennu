@@ -319,8 +319,8 @@ impl FileBrowser {
     pub(super) fn toggle_search_regex(&mut self) -> Task<Message> {
         self.refine_search(|search| {
             search.filters.match_mode = match search.filters.match_mode {
-                SearchMatchMode::Plain => SearchMatchMode::Regex,
-                SearchMatchMode::Regex => SearchMatchMode::Plain,
+                SearchMatchMode::Plain | SearchMatchMode::PlainOrSimilar => SearchMatchMode::Regex,
+                SearchMatchMode::Regex => SearchMatchMode::PlainOrSimilar,
             };
         })
     }

@@ -74,8 +74,12 @@ pub enum SearchSortDirection {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SearchMatchMode {
+    /// 词要原样在名字（和正文）里，汉字的拼音也算。
     #[default]
     Plain,
+    /// 同上，一条都没有时换成名字差不多的（`MatchSource::SimilarName`）。结果要接着当成命令的参数时不能用它：
+    /// 那是猜的。
+    PlainOrSimilar,
     Regex,
 }
 
@@ -312,6 +316,7 @@ impl SearchFileKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatchSource {
     Name,
+    SimilarName,
     Content,
     Metadata,
 }
@@ -444,7 +449,7 @@ pub enum SearchProviderFailure {
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 22;
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {

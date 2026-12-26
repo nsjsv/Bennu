@@ -20,6 +20,14 @@ pub(crate) struct SnapshotRow {
     pub(crate) rank: f64,
 }
 
+/// 定格下来的全部命中。
+#[derive(Debug, Clone)]
+pub(crate) struct FoundRows {
+    pub(crate) rows: Arc<[SnapshotRow]>,
+    /// 一条对上的都没有，这些是名字差不多的。
+    pub(crate) only_similar: bool,
+}
+
 /// 要先看到全部命中才能排的查询在第一页定格的全部命中顺序。界面每翻一页都重新连接
 /// 服务，所以定格结果不挂在连接上，由所有连接共享，凭游标里的编号取回。
 pub(crate) struct ResultSnapshots {
@@ -33,7 +41,7 @@ struct ResultSnapshot {
     /// 去掉 query_id/limit/cursor 的查询（顺序也在里面）。编号必须配同一个查询才算数，
     /// 防止编号碰撞或游标被拿去配别的查询时返回错的结果。
     query: SearchQuery,
-    rows: Arc<[SnapshotRow]>,
+    found: FoundRows,
     last_used: Instant,
 }
 
@@ -49,7 +57,7 @@ impl Default for ResultSnapshots {
 }
 
 impl ResultSnapshots {
-    pub(crate) fn insert(&self, query: &SearchQuery, rows: Arc<[SnapshotRow]>) -> u64 {
+    pub(crate) fn insert(&self, query: &SearchQuery, found: FoundRows) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut snapshots = self.lock();
         if snapshots.len() == MAX_RESULT_SNAPSHOTS {
@@ -64,7 +72,7 @@ impl ResultSnapshots {
         snapshots.push(ResultSnapshot {
             id,
             query: snapshot_identity(query),
-            rows,
+            found,
             last_used: Instant::now(),
         });
         drop(snapshots);
@@ -72,14 +80,14 @@ impl ResultSnapshots {
         id
     }
 
-    pub(crate) fn get(&self, id: u64, query: &SearchQuery) -> Option<Arc<[SnapshotRow]>> {
+    pub(crate) fn get(&self, id: u64, query: &SearchQuery) -> Option<FoundRows> {
         let identity = snapshot_identity(query);
         let mut snapshots = self.lock();
         let snapshot = snapshots
             .iter_mut()
             .find(|snapshot| snapshot.id == id && snapshot.query == identity)?;
         snapshot.last_used = Instant::now();
-        Some(Arc::clone(&snapshot.rows))
+        Some(snapshot.found.clone())
     }
 
     /// 释放到期的定格，返回剩下的最早到期时刻。
@@ -127,10 +135,13 @@ fn snapshot_identity(query: &SearchQuery) -> SearchQuery {
 mod tests {
     use super::*;
 
-    fn rows(count: i64) -> Arc<[SnapshotRow]> {
-        (0..count)
-            .map(|rowid| SnapshotRow { rowid, rank: -1.0 })
-            .collect()
+    fn rows(count: i64) -> FoundRows {
+        FoundRows {
+            rows: (0..count)
+                .map(|rowid| SnapshotRow { rowid, rank: -1.0 })
+                .collect(),
+            only_similar: false,
+        }
     }
 
     #[test]
@@ -142,7 +153,7 @@ mod tests {
         let mut next_page = query.clone();
         next_page.query_id = 2;
         next_page.limit = 7;
-        assert_eq!(snapshots.get(id, &next_page).unwrap().len(), 3);
+        assert_eq!(snapshots.get(id, &next_page).unwrap().rows.len(), 3);
         assert!(snapshots.get(id + 1, &query).is_none());
         assert!(snapshots
             .get(id, &SearchQuery::global(1, "other"))

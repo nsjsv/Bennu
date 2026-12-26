@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -14,10 +15,33 @@ use crate::mime::{type_for_name_only, MimeDatabase};
 use crate::model::{
     MatchSource, SearchFileKind, SearchHit, SearchMatchMode, SearchQuery, SearchScope,
 };
+use crate::similar_names::SimilarNames;
 use crate::text_matching::{normalize_search_text, SearchTerms};
 
 /// 头一批够一屏就交，之后隔这么久交一次：扫一棵大树时结果边扫边出，收的一头又不用为零零碎碎的每一小批重排一遍。
 const BATCH_WAIT: Duration = Duration::from_millis(100);
+
+/// 名字怎么算对上。
+enum NameRule {
+    Terms(SearchTerms),
+    Regex(regex::Regex),
+}
+
+impl NameRule {
+    fn matches(&self, name: &str) -> bool {
+        match self {
+            Self::Terms(terms) => terms.find_name(&normalize_search_text(name)),
+            // 正则自行处理大小写折叠，匹配原名。
+            Self::Regex(regex) => regex.is_match(name),
+        }
+    }
+}
+
+/// 扫的时候顺带留着的、名字差不多的条目：扫完了一条真对上的都没有才交。
+struct SimilarHits {
+    names: SimilarNames,
+    hits: Vec<SearchHit>,
+}
 
 /// 当场遍历目录树找名字对得上的条目，按批交出去，整棵扫完才停（或被取消）：和用户在别的文件管理器里
 /// 递归搜一样，结果是全的。要多少由收的一头定：`emit_batch` 回 `Break` 就不再找。
@@ -95,19 +119,27 @@ pub fn search_directory_fallback(
         }
     };
     let terms = SearchTerms::parse(&query.terms);
-    let name_regex = (query.match_mode == SearchMatchMode::Regex)
-        .then(|| query.match_mode.name_regex(&query.terms))
-        .transpose()?;
+    let found_by_name = match terms.is_empty() {
+        true => MatchSource::Metadata,
+        false => MatchSource::Name,
+    };
+    let mut similar = match query.match_mode {
+        SearchMatchMode::PlainOrSimilar => SimilarNames::new(&terms),
+        SearchMatchMode::Plain | SearchMatchMode::Regex => None,
+    }
+    .map(|names| SimilarHits {
+        names,
+        hits: Vec::new(),
+    });
+    let name_rule = match query.match_mode {
+        SearchMatchMode::Plain | SearchMatchMode::PlainOrSimilar => NameRule::Terms(terms),
+        SearchMatchMode::Regex => NameRule::Regex(query.match_mode.name_regex(&query.terms)?),
+    };
     let types = MimeDatabase::system();
     let filters = query.filters.resolve(&types);
     let mut enough = query.limit.clamp(1, 200);
     let mut batch = Vec::with_capacity(enough);
     let mut emitted_at = Instant::now();
-    let name_matches = |name: &str| match &name_regex {
-        // 正则自行处理大小写折叠，匹配原名。
-        Some(name_regex) => name_regex.is_match(name),
-        None => terms.find_name(&normalize_search_text(name)),
-    };
 
     loop {
         ensure_not_cancelled(cancellation)?;
@@ -120,8 +152,13 @@ pub fn search_directory_fallback(
             enough = usize::MAX;
         }
         // 名字对不上的文件不看磁盘；目录照样交出来，往下走，名字在下面比。
-        let Some(event) =
-            walker.next_event_keeping(|name| name_matches(&name.to_string_lossy()))?
+        let Some(event) = walker.next_event_keeping(|name| {
+            let name = name.to_string_lossy();
+            name_rule.matches(&name)
+                || similar
+                    .as_mut()
+                    .is_some_and(|similar| similar.names.score(&name).is_some())
+        })?
         else {
             break;
         };
@@ -129,9 +166,14 @@ pub fn search_directory_fallback(
             continue;
         };
         let name = display_name(entry.path());
-        if !name_matches(&name) {
-            continue;
-        }
+        let similarity = match (name_rule.matches(&name), similar.as_mut()) {
+            (true, _) => None,
+            (false, Some(similar)) => match similar.names.score(&name) {
+                Some(score) => Some(score),
+                None => continue,
+            },
+            (false, None) => continue,
+        };
         let search_name = normalize_search_text(&name);
 
         let metadata = entry.metadata();
@@ -164,7 +206,7 @@ pub fn search_directory_fallback(
         let tags =
             filter_tags.unwrap_or_else(|| file_core::read_tags(entry.path()).unwrap_or_default());
 
-        batch.push(SearchHit {
+        let hit = SearchHit {
             path: entry.path().to_path_buf(),
             display_name: name,
             kind: entry.kind(),
@@ -172,23 +214,43 @@ pub fn search_directory_fallback(
             modified_ms,
             accessed_ms,
             created_ms,
-            rank: 0.0,
+            rank: similarity.map_or(0.0, f64::from),
             snippet: None,
-            match_source: if terms.is_empty() {
-                MatchSource::Metadata
-            } else {
-                MatchSource::Name
+            match_source: match similarity {
+                Some(_) => MatchSource::SimilarName,
+                None => found_by_name,
             },
             tags,
-        });
+        };
+        match similarity.and(similar.as_mut()) {
+            Some(similar) => similar.hits.push(hit),
+            None => {
+                // 有真对上的，猜的就不要了。
+                similar = None;
+                batch.push(hit);
+            }
+        }
     }
 
     ensure_not_cancelled(cancellation)?;
+    if let Some(SimilarHits { mut hits, .. }) = similar {
+        hits.sort_by(most_similar_first);
+        batch = hits;
+    }
     if !batch.is_empty() {
         // 已经扫完了，要不要接着找都一样。
         let _ = emit_batch(batch);
     }
     Ok(())
+}
+
+/// 越像越前；一样像的，名字短的（多出来的字少）在前。
+fn most_similar_first(left: &SearchHit, right: &SearchHit) -> Ordering {
+    right
+        .rank
+        .total_cmp(&left.rank)
+        .then(left.display_name.len().cmp(&right.display_name.len()))
+        .then_with(|| left.path.cmp(&right.path))
 }
 
 #[cfg(test)]
@@ -370,6 +432,31 @@ mod tests {
         let batch_lengths: Vec<usize> = batches_of(&query).iter().map(Vec::len).collect();
 
         assert_eq!(batch_lengths, vec![200, 1]);
+    }
+
+    /// 有真对上的就只要它们；一条都没有才给名字差不多的，最像的在前。
+    #[test]
+    fn similar_names_are_given_only_when_nothing_matches() {
+        let content = tempdir().unwrap();
+        for name in ["con_fig.txt", "notes.txt", "config", "confg-old.txt"] {
+            fs::write(content.path().join(name), "").unwrap();
+        }
+        let found = |match_mode| {
+            let mut query = directory_query(content.path().to_path_buf(), "confg");
+            query.match_mode = match_mode;
+            let hits = batches_of(&query).into_iter().flatten();
+            hits.map(|hit| (hit.display_name, hit.match_source))
+                .collect::<Vec<_>>()
+        };
+        let literal = [("confg-old.txt".to_owned(), MatchSource::Name)];
+        assert_eq!(found(SearchMatchMode::PlainOrSimilar), literal);
+
+        fs::remove_file(content.path().join("confg-old.txt")).unwrap();
+        assert_eq!(
+            found(SearchMatchMode::PlainOrSimilar),
+            ["config", "con_fig.txt"].map(|name| (name.to_owned(), MatchSource::SimilarName))
+        );
+        assert!(found(SearchMatchMode::Plain).is_empty());
     }
 
     #[test]

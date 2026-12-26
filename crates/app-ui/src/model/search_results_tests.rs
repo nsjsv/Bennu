@@ -1,15 +1,15 @@
 use std::path::PathBuf;
 
 use file_operations::{CompletedPathMigration, CompletedPathMigrations};
+use file_search::text_highlight::SearchHighlighter;
 use file_search::{
     MatchSource, SearchCursor, SearchFileKind, SearchHit, SearchMatchMode, SearchOrder,
     SearchQuery, SearchResultBatch, SearchScope, SearchTextScope,
 };
 
 use super::super::search::{
-    DirectoryFallbackOutcome, FoundEntries, SearchHighlighter, SearchResultCompletion,
-    SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
-    SEARCH_RESULT_WINDOW,
+    DirectoryFallbackOutcome, FoundEntries, SearchResultCompletion, SearchWorkspaceSessionId,
+    SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT, SEARCH_RESULT_WINDOW,
 };
 use super::super::{BrowserLocation, BrowserTab, PathBatch};
 
@@ -45,7 +45,7 @@ fn hit(index: usize) -> SearchHit {
 }
 
 fn found(hits: Vec<SearchHit>) -> FoundEntries {
-    FoundEntries::new(hits, &SearchHighlighter::for_query(&query(1, "report")))
+    FoundEntries::new(hits, &mut SearchHighlighter::for_query(&query(1, "report")))
 }
 
 fn page(query_id: u64, hits: Vec<SearchHit>, next_offset: Option<usize>) -> SearchResultBatch {

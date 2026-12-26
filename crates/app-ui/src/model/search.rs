@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use file_search::{SearchCursor, SearchOrder, SearchQuery, SearchResultBatch, SearchTextScope};
+use file_search::text_highlight::SearchHighlighter;
+use file_search::{
+    MatchSource, SearchCursor, SearchOrder, SearchQuery, SearchResultBatch, SearchTextScope,
+};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use file_search::filter_presets::{
@@ -11,7 +14,7 @@ pub(crate) use file_search::filter_presets::{
 mod history;
 pub(crate) use history::{InputHistory, SearchHistory};
 mod found;
-pub(crate) use found::{FoundEntries, SearchHighlighter, SearchHitDetail};
+pub(crate) use found::{FoundEntries, SearchHitDetail};
 mod filter_menu;
 pub(crate) use filter_menu::{SearchFilterMenu, SearchFilterPick};
 mod order;
@@ -496,8 +499,8 @@ impl SearchWorkspaceState {
             SearchResultCompletion::MoreAvailable
         });
         let query = self.run.active_query.as_ref().expect("等着回信就在搜");
-        let highlighter = SearchHighlighter::for_query(query);
-        (placement, FoundEntries::new(batch.hits, &highlighter))
+        let mut highlighter = SearchHighlighter::for_query(query);
+        (placement, FoundEntries::new(batch.hits, &mut highlighter))
     }
 
     /// 新到的一批落到标签上的方式：标签上还是上一次的结果就换掉。
@@ -599,13 +602,14 @@ impl SearchWorkspaceState {
         let Some(query) = &self.run.active_query else {
             return;
         };
-        let highlighter = SearchHighlighter::for_query(query);
+        let mut highlighter = SearchHighlighter::for_query(query);
         let details = self.details_mut();
         let migrated = moved
             .into_iter()
             .filter_map(|(previous, migrated, display_name)| {
                 let mut detail = details.remove(&previous)?;
-                detail.name_highlights = highlighter.name_ranges(&display_name);
+                detail.name_highlights =
+                    highlighter.name_ranges(&display_name, detail.match_source);
                 Some((migrated, detail))
             })
             .collect::<Vec<_>>();
@@ -671,6 +675,14 @@ impl SearchWorkspaceState {
 
     pub(crate) fn content_search_is_degraded(&self) -> bool {
         self.results_match_names_only
+    }
+
+    /// 标签上的结果是不是都没对上、只是名字差不多：要么全是，要么一条都不是。
+    pub(crate) fn shows_similar_names(&self) -> bool {
+        self.details
+            .values()
+            .next()
+            .is_some_and(|detail| detail.match_source == MatchSource::SimilarName)
     }
 }
 

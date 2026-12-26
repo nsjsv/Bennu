@@ -8,8 +8,7 @@ use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
 
 use file_search::find_query::read_find_query;
-use file_search::text_highlight::{content_match_ranges, name_match_ranges};
-use file_search::text_matching::SearchTerms;
+use file_search::text_highlight::SearchHighlighter;
 use file_search::{
     search_directory_fallback, SearchError, SearchExcludeRules, SearchFilters, SearchHit,
     SearchMatchMode, SearchOrder, SearchProviderFailure, SearchQuery, SearchScope, SearchTextScope,
@@ -47,13 +46,13 @@ pub(crate) struct SearchMatch {
 }
 
 impl SearchMatch {
-    fn of(hit: &SearchHit, name: &str, terms: &SearchTerms) -> Self {
+    fn of(hit: &SearchHit, name: &str, highlighter: &mut SearchHighlighter) -> Self {
         let snippet = hit.snippet.clone().filter(|snippet| !snippet.is_empty());
         Self {
-            name_highlights: name_match_ranges(name, terms),
+            name_highlights: highlighter.name_ranges(name, hit.match_source),
             snippet_highlights: snippet
                 .as_deref()
-                .map(|snippet| content_match_ranges(snippet, terms))
+                .map(|snippet| highlighter.snippet_ranges(snippet))
                 .unwrap_or_default(),
             snippet,
         }
@@ -176,7 +175,7 @@ pub(crate) async fn search_entries(
     let Some(query) = search_query(spec)? else {
         return Ok(DirectoryScanOutcome::default());
     };
-    let terms = SearchTerms::parse(&query.terms);
+    let mut highlighter = SearchHighlighter::for_query(&query);
     let indexed = match file_search::default_socket_path() {
         Ok(socket) => {
             file_search::search_via_socket_with_cancellation(
@@ -202,7 +201,7 @@ pub(crate) async fn search_entries(
     for (rank, hit) in hits.iter().enumerate() {
         // 记下先后：点列头排过再点回来时按它回到相关度顺序。
         let entry = hit.directory_entry().with_discovery_index(rank);
-        let found = SearchMatch::of(hit, &entry.name().to_string_lossy(), &terms);
+        let found = SearchMatch::of(hit, &entry.name().to_string_lossy(), &mut highlighter);
         search_matches.insert(hit.path.clone(), found);
         entries.push(entry);
     }
@@ -248,7 +247,7 @@ fn search_query(spec: SearchSpec) -> Result<Option<SearchQuery>, String> {
         query_id: 1,
         terms,
         text_scope,
-        match_mode: SearchMatchMode::Plain,
+        match_mode: SearchMatchMode::PlainOrSimilar,
         scope,
         recursive: true,
         filters,
@@ -371,18 +370,18 @@ mod tests {
             match_source: MatchSource::Content,
             tags: Vec::new(),
         };
-        let terms = SearchTerms::parse("invoice");
+        let mut highlighter = SearchHighlighter::for_query(&SearchQuery::global(1, "invoice"));
 
         let found = SearchMatch::of(
             &hit("pay the invoice by Friday"),
             "Invoice 2026.pdf",
-            &terms,
+            &mut highlighter,
         );
         assert_eq!(found.name_highlights, [0..7]);
         assert_eq!(found.snippet.as_deref(), Some("pay the invoice by Friday"));
         assert_eq!(found.snippet_highlights, [8..15]);
 
-        let found = SearchMatch::of(&hit(""), "Invoice 2026.pdf", &terms);
+        let found = SearchMatch::of(&hit(""), "Invoice 2026.pdf", &mut highlighter);
         assert_eq!(found.snippet, None);
         assert!(found.snippet_highlights.is_empty());
     }

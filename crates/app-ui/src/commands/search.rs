@@ -1,6 +1,7 @@
 use std::ops::ControlFlow;
 
 use crate::task::Task;
+use file_search::text_highlight::SearchHighlighter;
 use file_search::{
     default_socket_path, search_directory_fallback, search_via_socket_with_cancellation,
     SearchError, SearchExcludeRules, SearchProviderFailure, SearchQuery,
@@ -10,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::model::{
     DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome, IndexedSearchRequest, Message,
-    SearchHighlighter, SearchRunId, SEARCH_RESULT_TOTAL_LIMIT,
+    SearchRunId, SEARCH_RESULT_TOTAL_LIMIT,
 };
 
 const DIRECTORY_FALLBACK_STREAM_CAPACITY: usize = 8;
@@ -65,7 +66,7 @@ pub(crate) fn directory_fallback_search_command(
                 tokio::sync::mpsc::channel(DIRECTORY_FALLBACK_WORKER_CAPACITY);
             let worker_cancellation = cancellation.clone();
             let fallback_worker = tokio::task::spawn_blocking(move || {
-                let highlighter = SearchHighlighter::for_query(&query);
+                let mut highlighter = SearchHighlighter::for_query(&query);
                 let mut room = SEARCH_RESULT_TOTAL_LIMIT;
                 let mut ending = DirectoryFallbackOutcome::Completed;
                 search_directory_fallback(&query, &rules, &worker_cancellation, |mut hits| {
@@ -74,7 +75,7 @@ pub(crate) fn directory_fallback_search_command(
                     }
                     hits.truncate(room);
                     room -= hits.len();
-                    let found = FoundEntries::new(hits, &highlighter);
+                    let found = FoundEntries::new(hits, &mut highlighter);
                     match batch_sender.blocking_send(found) {
                         Ok(()) if ending == DirectoryFallbackOutcome::Completed => {
                             ControlFlow::Continue(())

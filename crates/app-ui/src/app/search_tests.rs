@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
+use file_search::text_highlight::SearchHighlighter;
 use file_search::{
     MatchSource, SearchFileKind, SearchHit, SearchMatchMode, SearchResultBatch, SearchScope,
     SearchTextScope,
@@ -20,7 +21,7 @@ use crate::model::BrowserLocation;
 use crate::model::{
     BrowserViewMode, DirectoryFallbackOutcome, FoundEntries, HistoryEntry, IndexedSearchOutcome,
     IndexedSearchRequest, LastSearchScope, Message, SearchDirectoryScope, SearchEntryTypePreset,
-    SearchHighlighter, SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
+    SearchResultCompletion, SearchServiceDiagnosticKind, SearchSizePreset,
     SEARCH_RESULT_TOTAL_LIMIT,
 };
 
@@ -78,7 +79,7 @@ fn found(hits: Vec<SearchHit>) -> FoundEntries {
         limit: SEARCH_RESULT_WINDOW,
         cursor: None,
     };
-    FoundEntries::new(hits, &SearchHighlighter::for_query(&query))
+    FoundEntries::new(hits, &mut SearchHighlighter::for_query(&query))
 }
 
 fn indexed_batch(query_id: u64, hits: Vec<SearchHit>, finished: bool) -> SearchResultBatch {
@@ -613,6 +614,36 @@ async fn a_scan_stops_at_the_total_limit_and_keeps_what_it_found_first() {
     assert_eq!(search_notices(search, SEARCH_RESULT_TOTAL_LIMIT).len(), 2);
 }
 
+/// 没有真对上的，扫出来的是名字差不多的：标出对上的字母，上面说一句是猜的。
+#[tokio::test]
+async fn names_that_are_only_similar_are_said_to_be_so() {
+    let folder = tempdir().unwrap();
+    for name in ["config", "notes"] {
+        std::fs::File::create(folder.path().join(name)).unwrap();
+    }
+    let mut browser = browser_for_search_tests(folder.path().to_path_buf());
+    let search_for = async |browser: &mut FileBrowser, terms: &str| {
+        stabilize_search_input(browser, terms);
+        let request = pending_indexed_request(browser);
+        drop(browser.accept_search_results(request, IndexedSearchOutcome::ScopeNotIndexed));
+        let scan = browser.start_verified_directory_fallback(
+            request.run,
+            "not indexed".to_owned(),
+            Ok(file_search::SearchPathPreferences::default()),
+        );
+        crate::app::task_driving_tests::drive(browser, scan).await;
+    };
+
+    search_for(&mut browser, "confg").await;
+    let search = browser.active_search().unwrap();
+    let config = search.detail(&folder.path().join("config")).unwrap();
+    assert_eq!(config.name_highlights, [0..4, 5..6]);
+    assert!(search.shows_similar_names());
+
+    search_for(&mut browser, "conf").await;
+    assert!(!browser.active_search().unwrap().shows_similar_names());
+}
+
 #[test]
 fn stale_generation_cannot_pollute_restarted_or_closed_workspace() {
     let mut browser = browser_for_search_tests(PathBuf::from("/workspace"));
@@ -809,9 +840,12 @@ fn toggling_regex_off_restores_selected_text_scope() {
     drop(browser.toggle_search_regex());
 
     let workspace = browser.active_search().unwrap();
-    assert_eq!(workspace.filters.match_mode, SearchMatchMode::Plain);
+    assert_eq!(
+        workspace.filters.match_mode,
+        SearchMatchMode::PlainOrSimilar
+    );
     let query = workspace.run.active_query.as_ref().unwrap();
-    assert_eq!(query.match_mode, SearchMatchMode::Plain);
+    assert_eq!(query.match_mode, SearchMatchMode::PlainOrSimilar);
     assert_eq!(query.text_scope, SearchTextScope::NameAndContent);
 }
 

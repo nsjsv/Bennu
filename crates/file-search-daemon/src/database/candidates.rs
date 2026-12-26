@@ -28,6 +28,8 @@ use super::{append_scope_filter, QUERY_VISIBLE_PREDICATE};
 pub(super) struct TextPredicates {
     pub(super) match_expression: Option<String>,
     pub(super) short_terms: Vec<TermCondition>,
+    /// 名字里有没有某个短词的 SQL 条件，词是它唯一的参数。
+    name_has_term: &'static str,
     /// 有的词能当拼音时是全部的词，不然是空的：拼音对上的名字全文索引查不到，另走一句。
     spelled_terms: Vec<TermCondition>,
 }
@@ -72,6 +74,7 @@ impl TextPredicates {
         Self {
             match_expression: (!phrases.is_empty()).then(|| phrases.join(" AND ")),
             short_terms,
+            name_has_term: "instr(f.search_name, ?) > 0",
             spelled_terms,
         }
     }
@@ -80,13 +83,29 @@ impl TextPredicates {
         Self::new(&SearchTerms::parse(""), SearchTextScope::NameOnly)
     }
 
+    /// 每个词的字母按先后都在名字里：名字差不多的都过得了这一关，过不了的不用打分。
+    pub(super) fn letters_in_order(terms: &SearchTerms) -> Self {
+        Self {
+            match_expression: None,
+            short_terms: terms
+                .iter()
+                .map(|term| TermCondition {
+                    term: term.to_owned(),
+                    content_expression: None,
+                })
+                .collect(),
+            name_has_term: "letters_in_order(f.search_name, ?)",
+            spelled_terms: Vec::new(),
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.match_expression.is_none() && self.short_terms.is_empty()
     }
 
     pub(super) fn append_short_term_sql(&self, sql: &mut String, values: &mut Vec<Value>) {
         for condition in &self.short_terms {
-            condition.append_sql("instr(f.search_name, ?) > 0", sql, values);
+            condition.append_sql(self.name_has_term, sql, values);
         }
     }
 }
@@ -112,7 +131,7 @@ impl TermCondition {
     }
 }
 
-/// 给连接加上按名字规则（含拼音）比对的 SQL 函数。
+/// 给连接加上比对名字的 SQL 函数：按名字规则（含拼音），和只看字母先后。
 pub(in crate::database) fn register_name_search(connection: &Connection) -> rusqlite::Result<()> {
     connection.create_scalar_function(
         "term_finds_name",
@@ -122,6 +141,22 @@ pub(in crate::database) fn register_name_search(connection: &Connection) -> rusq
             let term = arguments.get_raw(0).as_str()?;
             let search_name = arguments.get_raw(1).as_str()?;
             Ok(term_finds_name(term, search_name))
+        },
+    )?;
+    connection.create_scalar_function(
+        "letters_in_order",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |arguments| {
+            let mut rest = arguments.get_raw(0).as_str()?;
+            let term = arguments.get_raw(1).as_str()?;
+            Ok(term.chars().all(|letter| match rest.find(letter) {
+                Some(at) => {
+                    rest = &rest[at + letter.len_utf8()..];
+                    true
+                }
+                None => false,
+            }))
         },
     )
 }

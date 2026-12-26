@@ -178,10 +178,9 @@ pub(crate) use search::{
     DirectoryFallbackOutcome, FoundEntries, IndexedSearchOutcome, IndexedSearchRequest,
     InputHistory, LastSearchScope, SearchDateField, SearchDatePreset, SearchDirectoryScope,
     SearchEntryTypePreset, SearchFilterMenu, SearchFilterPick, SearchFilterPresetState,
-    SearchHighlighter, SearchHistory, SearchHistoryInteraction, SearchHitDetail,
-    SearchInputStabilizationRequest, SearchInputStabilizationSubject, SearchResultCompletion,
-    SearchRunId, SearchSizePreset, SearchWorkspaceSessionId, SearchWorkspaceState,
-    SEARCH_RESULT_TOTAL_LIMIT,
+    SearchHistory, SearchHistoryInteraction, SearchHitDetail, SearchInputStabilizationRequest,
+    SearchInputStabilizationSubject, SearchResultCompletion, SearchRunId, SearchSizePreset,
+    SearchWorkspaceSessionId, SearchWorkspaceState, SEARCH_RESULT_TOTAL_LIMIT,
 };
 mod search_service;
 pub(crate) use search_service::{

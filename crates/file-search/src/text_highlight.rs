@@ -5,7 +5,51 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::model::{MatchSource, SearchMatchMode, SearchQuery};
+use crate::similar_names::SimilarNames;
 use crate::text_matching::{content_tokens, normalize_search_text, pinyin_runs, SearchTerms};
+
+/// 一次搜索的结果里要标出来的字：怎么对上的就怎么标。
+pub struct SearchHighlighter {
+    terms: SearchTerms,
+    name_regex: Option<regex::Regex>,
+    similar_names: Option<SimilarNames>,
+}
+
+impl SearchHighlighter {
+    pub fn for_query(query: &SearchQuery) -> Self {
+        let terms = SearchTerms::parse(&query.terms);
+        let (name_regex, similar_names) = match query.match_mode {
+            SearchMatchMode::Plain => (None, None),
+            SearchMatchMode::PlainOrSimilar => (None, SimilarNames::new(&terms)),
+            SearchMatchMode::Regex => {
+                let regex = query.match_mode.name_regex(&query.terms);
+                (Some(regex.expect("写错的正则发不出查询")), None)
+            }
+        };
+        Self {
+            terms,
+            name_regex,
+            similar_names,
+        }
+    }
+
+    pub fn name_ranges(&mut self, display_name: &str, source: MatchSource) -> Vec<Range<usize>> {
+        match (source, &mut self.similar_names, &self.name_regex) {
+            (MatchSource::SimilarName, Some(similar), _) => similar.matched_ranges(display_name),
+            (_, _, Some(regex)) => regex
+                .find_iter(display_name)
+                .filter(|found| !found.is_empty())
+                .map(|found| found.range())
+                .collect(),
+            (_, _, None) => name_match_ranges(display_name, &self.terms),
+        }
+    }
+
+    pub fn snippet_ranges(&self, snippet: &str) -> Vec<Range<usize>> {
+        content_match_ranges(snippet, &self.terms)
+    }
+}
 
 /// 名字里每个词出现的位置（原文字节区间，已排序并合并重叠）；字面上没有的词标出读成它的那几个汉字。
 pub fn name_match_ranges(text: &str, terms: &SearchTerms) -> Vec<Range<usize>> {

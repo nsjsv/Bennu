@@ -13,9 +13,11 @@ use crate::model::{
     SearchFileKind, SearchMatchMode, SearchQuery, SearchSortDirection, SearchSortField,
 };
 use crate::result_snapshots::SnapshotRow;
+use crate::text_matching::SearchTerms;
 
 use super::candidates::{each_candidate, TextPredicates};
 use super::path_from_storage_bytes;
+use super::similar_search::each_similar;
 
 struct OrderedCandidate {
     rowid: i64,
@@ -40,31 +42,59 @@ impl OrderedCandidate {
     }
 }
 
-/// 全部命中按 `field` 排好的行；同序时按 rowid，翻页顺序因此是确定的。
+/// 按哪个字段排，见 `SearchOrder::Field`。
+#[derive(Clone, Copy)]
+pub(super) struct FieldOrder {
+    pub(super) field: SearchSortField,
+    pub(super) direction: SearchSortDirection,
+    pub(super) directories_first: bool,
+}
+
+/// 全部命中按 `order` 排好的行。
 pub(super) fn ordered_rows(
     connection: &Connection,
     query: &SearchQuery,
     text: &TextPredicates,
     filters: &ResolvedFilters<'_>,
-    field: SearchSortField,
-    direction: SearchSortDirection,
-    directories_first: bool,
+    order: FieldOrder,
 ) -> SearchResult<Vec<SnapshotRow>> {
-    let mut candidates = match query.match_mode {
-        SearchMatchMode::Plain => plain_candidates(connection, query, text, filters)?,
+    let candidates = match query.match_mode {
+        SearchMatchMode::Plain | SearchMatchMode::PlainOrSimilar => {
+            plain_candidates(connection, query, text, filters)?
+        }
         SearchMatchMode::Regex => regex_candidates(connection, query, filters)?,
     };
+    Ok(rows_in_order(candidates, order))
+}
+
+/// 名字差不多的按 `order` 排好的行。
+pub(super) fn ordered_similar_rows(
+    connection: &Connection,
+    query: &SearchQuery,
+    terms: &SearchTerms,
+    filters: &ResolvedFilters<'_>,
+    order: FieldOrder,
+) -> SearchResult<Vec<SnapshotRow>> {
+    let mut candidates = Vec::new();
+    each_similar(connection, query, terms, filters, |row, _| {
+        candidates.push(candidate_from_row(row)?);
+        Ok(())
+    })?;
+    Ok(rows_in_order(candidates, order))
+}
+
+/// 同序时按 rowid，翻页顺序因此是确定的。
+fn rows_in_order(mut candidates: Vec<OrderedCandidate>, order: FieldOrder) -> Vec<SnapshotRow> {
     candidates.sort_unstable_by(|left, right| {
-        compare_candidates(left, right, field, direction, directories_first)
-            .then(left.rowid.cmp(&right.rowid))
+        compare_candidates(left, right, order).then(left.rowid.cmp(&right.rowid))
     });
-    Ok(candidates
+    candidates
         .into_iter()
         .map(|candidate| SnapshotRow {
             rowid: candidate.rowid,
             rank: 0.0,
         })
-        .collect())
+        .collect()
 }
 
 fn plain_candidates(
@@ -113,11 +143,9 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OrderedCandid
 fn compare_candidates(
     left: &OrderedCandidate,
     right: &OrderedCandidate,
-    field: SearchSortField,
-    direction: SearchSortDirection,
-    directories_first: bool,
+    order: FieldOrder,
 ) -> Ordering {
-    if directories_first {
+    if order.directories_first {
         let left_is_directory = left.kind == SearchFileKind::Directory;
         let right_is_directory = right.kind == SearchFileKind::Directory;
         if left_is_directory != right_is_directory {
@@ -125,7 +153,7 @@ fn compare_candidates(
         }
     }
     let by_name = || left.name().cmp(right.name());
-    let ordering = match field {
+    let ordering = match order.field {
         SearchSortField::Name => by_name(),
         SearchSortField::Location => left.location().cmp(right.location()).then_with(by_name),
         SearchSortField::Size => left.size.cmp(&right.size).then_with(by_name),
@@ -134,7 +162,7 @@ fn compare_candidates(
             .then_with(by_name),
         SearchSortField::Modified => left.modified_ms.cmp(&right.modified_ms).then_with(by_name),
     };
-    match direction {
+    match order.direction {
         SearchSortDirection::Ascending => ordering,
         SearchSortDirection::Descending => ordering.reverse(),
     }

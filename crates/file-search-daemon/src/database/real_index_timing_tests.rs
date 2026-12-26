@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use super::SearchDatabase;
 use crate::model::{
-    SearchOrder, SearchQuery, SearchScope, SearchSortDirection, SearchSortField, SearchTextScope,
+    SearchMatchMode, SearchOrder, SearchQuery, SearchScope, SearchSortDirection, SearchSortField,
+    SearchTextScope,
 };
 use crate::query_state::QueryState;
 
@@ -23,9 +24,10 @@ fn a_real_index_answers() {
             println!("{scope_name} {text_scope:?}");
             for terms in [
                 "a", "ab", "图", "报告", "rep", "json", "config", "src", "readme", "main rs", "xz",
-                "xiazai", "baogao", "zzzqqq",
+                "xiazai", "baogao", "zzzqqq", "confg", "tdmain", "pkgbld", "qxz",
             ] {
                 let query = SearchQuery {
+                    match_mode: SearchMatchMode::PlainOrSimilar,
                     text_scope,
                     scope: scope.clone(),
                     limit: 100,
@@ -43,6 +45,7 @@ fn a_real_index_answers() {
                                 .result_snapshots
                                 .get(snapshot_id, &query)
                                 .unwrap()
+                                .rows
                                 .len()
                         }
                         _ => batch.hits.len(),

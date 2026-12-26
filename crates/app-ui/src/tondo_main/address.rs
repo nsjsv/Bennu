@@ -18,9 +18,7 @@ use super::files::dropped_into;
 use super::MainShell;
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::network_neighborhood::{neighborhood_label, NetworkNeighborhoodMessage};
-use crate::model::{
-    displayed_address_directory, BrowserLocation, BrowserPaneId, FileDropTarget, Message,
-};
+use crate::model::{BrowserLocation, BrowserPaneId, FileDropTarget, Message};
 
 const HEIGHT: f32 = 32.0;
 const ICON: f32 = 16.0;
@@ -229,8 +227,7 @@ fn address_path(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
     let mut key = DefaultHasher::new();
     match &tab.location {
         BrowserLocation::Directory(directory) => {
-            let open_column = tab.deepest_open_column_directory.as_ref();
-            let shown = displayed_address_directory(directory, tab.view_mode(), open_column);
+            let shown = tab.shown_directory_from(directory);
             crumbs.directory(shell, pane, shown);
             shown.hash(&mut key);
         }

@@ -6,8 +6,8 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserPaneLayout, LandingFolder, Message, PendingOperation,
-    SplitAxis, TransferSources,
+    BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserTab, LandingFolder, Message,
+    PendingOperation, SplitAxis, TransferSources,
 };
 
 impl FileBrowser {
@@ -74,7 +74,7 @@ impl FileBrowser {
     pub(super) fn other_pane_landing(&self) -> Option<LandingFolder> {
         self.other_pane_id()
             .and_then(|other| self.pane_by_id(other))
-            .and_then(|pane| landing_folder_of(&pane.tab().location))
+            .and_then(|pane| landing_folder_of(pane.tab()))
     }
 
     pub(crate) fn other_pane_id(&self) -> Option<BrowserPaneId> {
@@ -90,10 +90,12 @@ impl FileBrowser {
     }
 }
 
-/// 另一侧能往里放东西的文件夹：普通文件夹，或以管理员身份看着的（以管理员身份往里写）。
-fn landing_folder_of(location: &BrowserLocation) -> Option<LandingFolder> {
-    match location {
-        BrowserLocation::Directory(directory) => Some(LandingFolder::own(directory.clone())),
+/// 另一侧能往里放东西的文件夹：地址栏写着的那个，或以管理员身份看着的（以管理员身份往里写）。
+fn landing_folder_of(tab: &BrowserTab) -> Option<LandingFolder> {
+    match &tab.location {
+        BrowserLocation::Directory(directory) => Some(LandingFolder::own(
+            tab.shown_directory_from(directory).to_path_buf(),
+        )),
         BrowserLocation::Administrator(directory) => Some(LandingFolder {
             directory: directory.clone(),
             access: desktop_linux::FileAccess::Administrator,

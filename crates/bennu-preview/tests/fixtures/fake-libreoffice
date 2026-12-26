@@ -18,6 +18,8 @@ done
 
 [ -n "$source_path" ]
 [ -n "$output_dir" ]
+# 只写得了工作区：源文件旁边写不进，或者写在自己那份 /tmp 里，外面看不到。记录都留在工作区的家目录里。
+touch "${source_path}.beside" 2>/dev/null || true
 {
     for argument in "$@"; do
         printf 'arg=%s\n' "$argument"
@@ -28,9 +30,9 @@ done
     printf 'XDG_CACHE_HOME=%s\n' "${XDG_CACHE_HOME-}"
     printf 'XDG_DATA_HOME=%s\n' "${XDG_DATA_HOME-}"
     printf 'SAL_DISABLE_OPENCL=%s\n' "${SAL_DISABLE_OPENCL-}"
-} > "${source_path}.invocation"
-printf '%s\n' "$$" > "${source_path}.pid"
-printf 'started\n' > "${source_path}.started"
+} > "$HOME/invocation"
+printf '%s\n' "$$" > "$HOME/pid"
+printf 'started\n' > "$HOME/started"
 
 name=$(basename "$source_path")
 case "$name" in
@@ -59,20 +61,20 @@ case "$name" in
         exit 0
         ;;
     output-escape.*)
-        external_dir=$(cat "${source_path}.external")
-        rm -rf "$output_dir"
-        ln -s "$external_dir" "$output_dir"
-        printf 'external-pdf' > "$external_dir/escaped.pdf"
+        mkdir "$HOME/elsewhere"
+        printf 'pdf' > "$HOME/elsewhere/escaped.pdf"
+        rmdir "$output_dir"
+        ln -s "$HOME/elsewhere" "$output_dir"
         exit 0
         ;;
     descendant-timeout.*|descendant-cancel.*)
         sleep 20 &
-        printf '%s\n' "$!" > "${source_path}.pid.child"
+        printf '%s\n' "$!" > "$HOME/child-pid"
         wait
         ;;
     leader-early-exit.*)
         sleep 20 &
-        printf '%s\n' "$!" > "${source_path}.pid.child"
+        printf '%s\n' "$!" > "$HOME/child-pid"
         exit 0
         ;;
     timeout.*|running-cancel.*)
@@ -90,27 +92,10 @@ case "$name" in
         printf 'fixture conversion failure\001 detail\n' >&2
         exit 9
         ;;
-    holding.*|concurrency-*.*)
-        if [ "$name" = "holding.docx" ]; then
-            counter="$source_path"
-        else
-            counter="$(dirname "$source_path")/office-concurrency"
-        fi
-        lock="${counter}.counter-lock"
-        while ! mkdir "$lock" 2>/dev/null; do sleep 0.005; done
-        current=$(cat "${counter}.current" 2>/dev/null || printf '0')
-        maximum=$(cat "${counter}.maximum" 2>/dev/null || printf '0')
-        current=$((current + 1))
-        printf '%s\n' "$current" > "${counter}.current"
-        if [ "$current" -gt "$maximum" ]; then
-            printf '%s\n' "$current" > "${counter}.maximum"
-        fi
-        rmdir "$lock"
-        if [ "$name" = "holding.docx" ]; then sleep 0.25; else sleep 0.08; fi
-        while ! mkdir "$lock" 2>/dev/null; do sleep 0.005; done
-        current=$(cat "${counter}.current")
-        printf '%s\n' "$((current - 1))" > "${counter}.current"
-        rmdir "$lock"
+    holding.*)
+        date +%s%N > "$HOME/began"
+        sleep 0.1
+        date +%s%N > "$HOME/ended"
         exit 9
         ;;
     *)

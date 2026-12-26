@@ -131,12 +131,14 @@ async fn fake_conversion_uses_strict_arguments_isolated_environment_and_one_pdf(
     .expect("converted PDF");
 
     assert_eq!(output, workspace.output_dir().join("valid document.pdf"));
+    let beside_source = PathBuf::from(format!("{}.beside", source.display()));
+    assert!(!beside_source.exists(), "写到了工作区外面");
     let entries = std::fs::read_dir(workspace.output_dir())
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     assert_eq!(entries.len(), 1);
-    let invocation = std::fs::read_to_string(format!("{}.invocation", source.display())).unwrap();
+    let invocation = std::fs::read_to_string(workspace.home_dir().join("invocation")).unwrap();
     let arguments = invocation
         .lines()
         .filter_map(|line| line.strip_prefix("arg="))
@@ -177,7 +179,7 @@ async fn fake_conversion_uses_strict_arguments_isolated_environment_and_one_pdf(
 async fn missing_libreoffice_falls_back_only_to_soffice() {
     let directory = tempdir().unwrap();
     let source = create_source(directory.path(), "fallback.docx").await;
-    let request = office_request(source.clone(), 1024);
+    let request = office_request(source, 1024);
     let workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
     let programs = OfficePrograms {
         libreoffice: directory.path().join("missing-libreoffice"),
@@ -195,7 +197,7 @@ async fn missing_libreoffice_falls_back_only_to_soffice() {
     .unwrap();
 
     assert!(output.is_some());
-    let invocation = std::fs::read_to_string(format!("{}.invocation", source.display())).unwrap();
+    let invocation = std::fs::read_to_string(workspace.home_dir().join("invocation")).unwrap();
     assert!(invocation
         .lines()
         .any(|line| line == "SAL_DISABLE_OPENCL=1"));
@@ -250,14 +252,7 @@ async fn conversion_rejects_invalid_or_oversized_output() {
 #[tokio::test]
 async fn output_directory_replacement_cannot_escape_the_workspace() {
     let directory = tempdir().unwrap();
-    let external = tempdir().unwrap();
     let source = create_source(directory.path(), "output-escape.docx").await;
-    tokio::fs::write(
-        format!("{}.external", source.display()),
-        external.path().as_os_str().as_encoded_bytes(),
-    )
-    .await
-    .unwrap();
     let request = office_request(source, 4096);
 
     let error = prepare_office_document_workspace(
@@ -269,9 +264,6 @@ async fn output_directory_replacement_cannot_escape_the_workspace() {
     .expect_err("replaced output directory");
 
     assert!(error.contains("output directory identity changed"));
-    let escaped_pdf = external.path().join("escaped.pdf");
-    assert_eq!(std::fs::read(&escaped_pdf).unwrap(), b"external-pdf");
-    assert!(escaped_pdf.exists());
 }
 
 #[tokio::test]
@@ -326,12 +318,10 @@ async fn without_user_namespaces_office_preview_says_it_is_off() {
 #[tokio::test]
 async fn waiting_cancellation_never_spawns_a_child() {
     let directory = tempdir().unwrap();
-    let holding_dir = directory.path().join("first");
-    tokio::fs::create_dir(&holding_dir).await.unwrap();
-    let holding_source = create_source(&holding_dir, "holding.docx").await;
-    let holding_marker = PathBuf::from(format!("{}.started", holding_source.display()));
+    let holding_source = create_source(directory.path(), "holding.docx").await;
     let holding_request = office_request(holding_source, 1024);
     let holding_workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
+    let holding_marker = holding_workspace.home_dir().join("started");
     let programs = fake_office_programs();
     let first = tokio::spawn(async move {
         convert_office_document_in_workspace(
@@ -346,16 +336,17 @@ async fn waiting_cancellation_never_spawns_a_child() {
     wait_for_path(&holding_marker).await;
 
     let cancelled_source = create_source(directory.path(), "waiting-cancel.docx").await;
-    let cancelled_marker = PathBuf::from(format!("{}.started", cancelled_source.display()));
     let cancelled_request = office_request(cancelled_source, 1024);
     let cancellation = cancelled_request.cancellation.clone();
-    let cancelled_workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
+    let cancelled_workspace = Arc::new(OfficeDocumentPreviewWorkspace::create().unwrap());
+    let cancelled_home = cancelled_workspace.home_dir().to_owned();
+    let workspace = cancelled_workspace.clone();
     let programs = fake_office_programs();
     let waiting = tokio::spawn(async move {
         convert_office_document_in_workspace(
             &cancelled_request,
             DocumentPreviewFormat::Office(OfficeDocumentFormat::Docx),
-            &cancelled_workspace,
+            &workspace,
             &programs,
             OfficeConversionLimits::default(),
         )
@@ -364,7 +355,7 @@ async fn waiting_cancellation_never_spawns_a_child() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     cancellation.cancel();
     assert!(waiting.await.unwrap().unwrap().is_none());
-    assert!(!cancelled_marker.exists());
+    assert!(cancelled_home.exists() && !cancelled_home.join("started").exists());
     let _ = first.await.unwrap();
 }
 
@@ -372,7 +363,7 @@ async fn waiting_cancellation_never_spawns_a_child() {
 async fn running_cancel_timeout_and_output_limit_reap_the_child() {
     let directory = tempdir().unwrap();
     let timeout_source = create_source(directory.path(), "timeout.docx").await;
-    let timeout_request = office_request(timeout_source.clone(), 1024);
+    let timeout_request = office_request(timeout_source, 1024);
     let timeout_workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
     let timeout_error = convert_office_document_in_workspace(
         &timeout_request,
@@ -384,17 +375,14 @@ async fn running_cancel_timeout_and_output_limit_reap_the_child() {
     .await
     .expect_err("timeout");
     assert!(timeout_error.contains("timed out"));
-    let pid = std::fs::read_to_string(format!("{}.pid", timeout_source.display()))
-        .unwrap()
-        .trim()
-        .to_owned();
-    assert!(!Path::new("/proc").join(pid).exists());
+    let pid = read_process_id(&timeout_workspace.home_dir().join("pid"));
+    assert!(!process_is_running(pid));
 
     let cancel_source = create_source(directory.path(), "running-cancel.docx").await;
-    let cancel_marker = PathBuf::from(format!("{}.started", cancel_source.display()));
-    let cancel_request = office_request(cancel_source.clone(), 1024);
+    let cancel_request = office_request(cancel_source, 1024);
     let cancellation = cancel_request.cancellation.clone();
     let cancel_workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
+    let cancel_home = cancel_workspace.home_dir().to_owned();
     let programs = fake_office_programs();
     let running = tokio::spawn(async move {
         convert_office_document_in_workspace(
@@ -406,14 +394,11 @@ async fn running_cancel_timeout_and_output_limit_reap_the_child() {
         )
         .await
     });
-    wait_for_path(&cancel_marker).await;
+    wait_for_path(&cancel_home.join("started")).await;
+    let pid = read_process_id(&cancel_home.join("pid"));
     cancellation.cancel();
     assert!(running.await.unwrap().unwrap().is_none());
-    let pid = std::fs::read_to_string(format!("{}.pid", cancel_source.display()))
-        .unwrap()
-        .trim()
-        .to_owned();
-    assert!(!Path::new("/proc").join(pid).exists());
+    assert!(!process_is_running(pid));
 
     let output_source = create_source(directory.path(), "output-limit.docx").await;
     let output_request = office_request(output_source, 1024);
@@ -439,10 +424,10 @@ async fn timeout_kills_descendants_that_hold_pipes_after_parent_exit() {
     let directory = tempdir().unwrap();
     for name in ["descendant-timeout.docx", "leader-early-exit.docx"] {
         let source = create_source(directory.path(), name).await;
-        let parent_pid_path = PathBuf::from(format!("{}.pid", source.display()));
-        let child_pid_path = PathBuf::from(format!("{}.pid.child", source.display()));
         let request = office_request(source, 4096);
         let workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
+        let parent_pid_path = workspace.home_dir().join("pid");
+        let child_pid_path = workspace.home_dir().join("child-pid");
         let programs = fake_office_programs();
         let job = tokio::spawn(async move {
             convert_office_document_in_workspace(
@@ -476,11 +461,11 @@ async fn timeout_kills_descendants_that_hold_pipes_after_parent_exit() {
 async fn cancellation_kills_parent_and_descendant_pipe_holder() {
     let directory = tempdir().unwrap();
     let source = create_source(directory.path(), "descendant-cancel.docx").await;
-    let parent_pid_path = PathBuf::from(format!("{}.pid", source.display()));
-    let child_pid_path = PathBuf::from(format!("{}.pid.child", source.display()));
     let request = office_request(source, 4096);
     let cancellation = request.cancellation.clone();
     let workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
+    let parent_pid_path = workspace.home_dir().join("pid");
+    let child_pid_path = workspace.home_dir().join("child-pid");
     let programs = fake_office_programs();
     let job = tokio::spawn(async move {
         convert_office_document_in_workspace(
@@ -510,36 +495,34 @@ async fn cancellation_kills_parent_and_descendant_pipe_holder() {
     assert_follow_up_conversion_acquires_permit(directory.path(), "after-cancel.docx").await;
 }
 
+/// 同时要转的几份一份接一份：前一份的 LibreOffice 退出了才起下一份。
 #[tokio::test]
-async fn office_conversions_share_one_global_permit() {
+async fn office_conversions_run_one_at_a_time() {
     let directory = tempdir().unwrap();
-    let mut jobs = Vec::new();
-    for index in 0..3 {
-        let source = create_source(directory.path(), &format!("concurrency-{index}.docx")).await;
-        let request = office_request(source, 1024);
+    let source = create_source(directory.path(), "holding.docx").await;
+    let conversions = (0..3).map(|_| async {
+        let request = office_request(source.clone(), 1024);
         let workspace = OfficeDocumentPreviewWorkspace::create().unwrap();
-        let programs = fake_office_programs();
-        jobs.push(tokio::spawn(async move {
-            convert_office_document_in_workspace(
-                &request,
-                DocumentPreviewFormat::Office(OfficeDocumentFormat::Docx),
-                &workspace,
-                &programs,
-                OfficeConversionLimits::default(),
-            )
-            .await
-        }));
-    }
-    for job in jobs {
-        assert!(job.await.unwrap().is_err());
-    }
+        convert_office_document_in_workspace(
+            &request,
+            DocumentPreviewFormat::Office(OfficeDocumentFormat::Docx),
+            &workspace,
+            &fake_office_programs(),
+            OfficeConversionLimits::default(),
+        )
+        .await
+        .expect_err("假的转不出来");
+        let moment = |name: &str| -> u64 {
+            let written = std::fs::read_to_string(workspace.home_dir().join(name)).unwrap();
+            written.trim().parse().unwrap()
+        };
+        (moment("began"), moment("ended"))
+    });
 
-    let maximum = std::fs::read_to_string(directory.path().join("office-concurrency.maximum"))
-        .unwrap()
-        .trim()
-        .parse::<usize>()
-        .unwrap();
-    assert_eq!(maximum, OFFICE_CONVERSION_CONCURRENCY);
+    let mut ran = futures::future::join_all(conversions).await;
+    ran.sort_unstable();
+
+    assert!(ran.windows(2).all(|pair| pair[0].1 <= pair[1].0), "{ran:?}");
 }
 
 #[tokio::test]

@@ -91,7 +91,6 @@ impl FileBrowser {
 
     pub(in crate::app) fn clear_file_selection(&mut self) {
         self.tab_mut().clear_selection();
-        self.rename_input.clear();
     }
 
     fn column_select_all_directory(&self) -> Option<PathBuf> {
@@ -231,13 +230,18 @@ impl FileBrowser {
                 .find(|path| !is_removed(path))
                 .map(Path::to_path_buf)
         });
-        let Some(target) = target else {
-            self.clear_file_selection();
-            self.preview_engine.clear_preview();
-            return Task::none();
+        // 让给下一个不是用户自己选的：做出来的还在等的照样等。
+        let awaited = self.tab_mut().awaited.take();
+        let focusing = match target {
+            Some(target) => self.select_path_from_keyboard(target),
+            None => {
+                self.clear_file_selection();
+                self.preview_engine.clear_preview();
+                Task::none()
+            }
         };
-
-        self.select_path_from_keyboard(target)
+        self.tab_mut().awaited = awaited;
+        focusing
     }
 
     pub(super) fn active_file_selection(&self) -> Vec<PathBuf> {
@@ -285,15 +289,7 @@ impl FileBrowser {
 
     pub(super) fn focus_path(&mut self, path: PathBuf) {
         self.pending_keyboard_column_focus = None;
-        self.update_rename_input(&path);
-        self.tab_mut().selected = Some(path);
+        self.tab_mut().focus_on(Some(path));
         self.preview_engine.clear_preview();
-    }
-
-    fn update_rename_input(&mut self, path: &Path) {
-        self.rename_input = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
     }
 }

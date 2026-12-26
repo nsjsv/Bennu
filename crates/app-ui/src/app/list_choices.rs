@@ -208,7 +208,7 @@ impl FileBrowser {
         tab.selection_anchor = anchor;
         match cursor {
             Some(cursor) => self.focus_path(cursor),
-            None => self.tab_mut().selected = None,
+            None => self.tab_mut().focus_on(None),
         }
     }
 }

@@ -9,8 +9,8 @@ use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::commands::{load_directory_command, reload_expanded_directory_command};
 use crate::model::{
-    empty_directory_entry_snapshot, pane_entry, BrowserLocation, BrowserPaneId, BrowserViewMode,
-    DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadRequest,
+    empty_directory_entry_snapshot, pane_entry, AwaitedEntries, BrowserLocation, BrowserPaneId,
+    BrowserViewMode, DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadRequest,
     DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryOrderPhase, EntryEdit,
     ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry, ListingSource, Message,
     NavigationMode,
@@ -159,8 +159,6 @@ impl FileBrowser {
 
         pane.directory_loading_placeholder = None;
         let tab = pane.tab_mut();
-        let awaited_results = tab.awaited_results.take();
-        let awaited_results = awaited_results.filter(|awaited| awaited.still_wanted(tab));
         tab.location = BrowserLocation::Directory(path.clone());
         tab.entries = entries.clone();
         tab.follow_listing_replacement(&path, replacement.as_ref());
@@ -197,12 +195,10 @@ impl FileBrowser {
         if self.tab().directory_order_phase.is_ready() {
             startup_trace::mark_once("initial_directory_ready");
         }
-        let command = self.focus_created_entry_for_rename();
         self.clamp_pane_viewports(&[pane_id]);
-        let results = awaited_results.map(|awaited| self.select_results(awaited.results));
+        let awaited = self.look_for_awaited_entries();
         Task::batch([
-            command,
-            results.unwrap_or_else(Task::none),
+            awaited,
             folder_sizes,
             self.schedule_thumbnail_refresh_for_pane(pane_id),
             self.schedule_visible_list_directory_summaries_for_pane(pane_id),
@@ -561,6 +557,8 @@ impl FileBrowser {
         self.pending_keyboard_column_focus = None;
         self.preview_engine.clear_preview();
         self.renaming = None;
+        let awaited = &mut self.tab_mut().awaited;
+        awaited.take_if(|awaited| matches!(awaited, AwaitedEntries::Rename(_)));
     }
 }
 

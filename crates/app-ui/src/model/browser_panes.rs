@@ -415,8 +415,8 @@ pub(crate) struct BrowserTab {
     pub(crate) selected: Option<PathBuf>,
     pub(crate) selected_paths: SelectedPaths,
     pub(crate) selection_anchor: Option<PathBuf>,
-    /// 列表读好以后要选中的（刚做出来的）。
-    pub(crate) awaited_results: Option<AwaitedResults>,
+    /// 等的时候用户自己选了别的就不等了（见 `focus_on`）：抢过来的话，接着按删除键删的是它们。
+    pub(crate) awaited: Option<AwaitedEntries>,
     pub(crate) deepest_open_column_directory: Option<PathBuf>,
     /// 用户点名要去的路径（地址栏、定位找到的文件），见 `ScanOptions::revealed_path`。
     /// 一直留到离开这棵目录树：在栏里点到别处时，上一级栏里那个隐藏条目还在，点得回去。
@@ -446,26 +446,11 @@ pub(crate) struct PendingDirectoryChanges {
     changes: Vec<ResolvedEntryChange>,
 }
 
-/// 要选中的几个（刚做出来的），等列表读好、位置找好。
+/// 刚做出来的，等列表列出来了要拿它们怎么办。
 #[derive(Debug, Clone)]
-pub(crate) struct AwaitedResults {
-    pub(crate) results: Arc<[PathBuf]>,
-    /// 定下要选它们时选中的版本号。
-    selection: u64,
-}
-
-impl AwaitedResults {
-    pub(crate) fn new(results: Arc<[PathBuf]>, tab: &BrowserTab) -> Self {
-        Self {
-            results,
-            selection: tab.selected_paths.revision(),
-        }
-    }
-
-    /// 等的时候用户自己选了别的就不选它们了：抢过来的话，接着按删除键删的是它们。
-    pub(crate) fn still_wanted(&self, tab: &BrowserTab) -> bool {
-        self.selection == tab.selected_paths.revision()
-    }
+pub(crate) enum AwaitedEntries {
+    Select(Arc<[PathBuf]>),
+    Rename(PathBuf),
 }
 
 impl BrowserTab {
@@ -597,7 +582,7 @@ impl BrowserTab {
             selected: None,
             selected_paths: SelectedPaths::default(),
             selection_anchor: None,
-            awaited_results: None,
+            awaited: None,
             deepest_open_column_directory: None,
             revealed_path: None,
             expanded_directories: HashMap::new(),
@@ -713,11 +698,16 @@ impl BrowserTab {
         }
     }
 
+    /// 用户把焦点放到 `focus` 上（没有就是哪个都不在）。
+    pub(crate) fn focus_on(&mut self, focus: Option<PathBuf>) {
+        self.selected = focus;
+        self.awaited = None;
+    }
+
     pub(crate) fn clear_selection(&mut self) {
-        self.selected = None;
+        self.focus_on(None);
         self.selected_paths.clear();
         self.selection_anchor = None;
-        self.awaited_results = None;
     }
 
     /// `directory` 的列表整个换成新读到的之后：在这个目录里选中、新列表里却没有的（读之前就

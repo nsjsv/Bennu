@@ -1,9 +1,11 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
+use std::time::SystemTime;
 
 use crate::entry_record::EntryRecord;
 use crate::{
-    DirectoryEntry, DirectoryMetadataState, DiscoveredDirectoryEntry, FileKind, ScanOptions,
+    DirectoryEntry, DirectoryFilesystemMetadata, DirectoryMetadataState, DiscoveredDirectoryEntry,
+    FileKind, ScanOptions,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,14 +42,24 @@ pub fn sort_entries(entries: &mut [DirectoryEntry], options: &ScanOptions) {
     entries.clone_from_slice(&sorted);
 }
 
-/// 排好的顺序：第几位是原来的第几个。一大批一起排，每个名字只算一次排序键。
+/// 排好的顺序：第几位是原来的第几个。
 pub fn sort_entry_indices(entries: &[DirectoryEntry], options: &ScanOptions) -> Vec<usize> {
-    let names = NameSortKeys::new(entries.iter().map(DirectoryEntry::name));
-    let mut order = (0..entries.len()).collect::<Vec<_>>();
+    let standings = entries
+        .iter()
+        .map(|entry| (entry.name(), SortStanding::of(entry, options)));
+    sort_by_standing(standings, options.sort_direction)
+}
+
+/// 照每一项的名字和 [`SortStanding`] 排好的顺序：第几位是原来的第几个。一大批一起排，每个名字只算一次排序键。
+pub fn sort_by_standing<'a>(
+    items: impl Iterator<Item = (&'a OsStr, SortStanding)>,
+    direction: SortDirection,
+) -> Vec<usize> {
+    let (names, standings): (Vec<_>, Vec<_>) = items.unzip();
+    let names = NameSortKeys::new(names.into_iter());
+    let mut order = (0..standings.len()).collect::<Vec<_>>();
     order.sort_unstable_by(|&left, &right| {
-        compare_entries_with(&entries[left], &entries[right], options, || {
-            names.compare(left, right)
-        })
+        standings[left].compare(&standings[right], direction, || names.compare(left, right))
     });
     order
 }
@@ -64,130 +76,120 @@ pub fn sort_discovered_entry_indices(
     entries: &[DiscoveredDirectoryEntry],
     options: &ScanOptions,
 ) -> Vec<usize> {
-    let names = NameSortKeys::new(entries.iter().map(DiscoveredDirectoryEntry::name));
-    let mut indices = (0..entries.len()).collect::<Vec<_>>();
-    indices.sort_unstable_by(|&left, &right| {
-        compare_records(
-            entries[left].record(),
-            entries[right].record(),
-            options,
-            || names.compare(left, right),
-        )
+    let standings = entries.iter().map(|entry| {
+        let standing = SortStanding::of_record(entry.record(), options);
+        (entry.name(), standing)
     });
-    indices
+    sort_by_standing(standings, options.sort_direction)
 }
 
-/// 两个条目的先后。扫描结果、界面条目、监视器报来的条目都走这一个：增量插入的位置和整目录重读排出来的
-/// 必须一样。按大小、时间排时，信息齐的在前，拿不到的其次，还没补的最后（不随升降序翻转）。
-/// `names` 是两者名字的先后：单个比较时现比，一大批一起排时查算好的排序键。
-fn compare_records(
-    left: &EntryRecord,
-    right: &EntryRecord,
-    options: &ScanOptions,
-    names: impl FnOnce() -> Ordering,
-) -> Ordering {
-    if let Some(ordering) = directory_position(left.kind, right.kind, options) {
-        return ordering;
+/// 一个条目照这次的排法排在哪，除了名字（一样的再比名字）。扫描结果、界面条目、监视器报来的条目都走这一个：增量插入的
+/// 位置和整目录重读排出来的必须一样。
+///
+/// 一个条目只读一次、拿读到的比：文件信息随时会在后台补上，边比边读的话同一个条目前后两次不一样，排序库发现前后矛盾
+/// 就崩了。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortStanding {
+    after_folders: bool,
+    readiness: Readiness,
+    value: SortValue,
+}
+
+/// 按大小、时间排时，信息齐的在前，拿不到的其次，还没补的最后（不随升降序翻转）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Readiness {
+    Known,
+    Unavailable,
+    Pending,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SortValue {
+    /// 只按名字排，或者不知道。
+    NameOnly,
+    Kind(u8),
+    Size(u64),
+    Time(Option<SystemTime>),
+}
+
+impl SortStanding {
+    pub fn of(entry: &DirectoryEntry, options: &ScanOptions) -> Self {
+        Self::of_record(entry.record(), options)
     }
 
-    let ordering = match options.sort_field {
-        SortField::Kind => kind_rank(left.kind)
-            .cmp(&kind_rank(right.kind))
-            .then_with(names),
-        SortField::Name => names(),
-        SortField::Size => {
-            return compare_filesystem_metadata(
-                left,
-                right,
-                options,
-                |metadata| metadata.len,
-                names,
-            );
+    /// 排在所有文件前面、按 `size` 排的文件夹（列表里按大小排时），还不知道的在最后。
+    pub fn sized_folder(size: Option<u64>) -> Self {
+        let (readiness, value) = match size {
+            Some(size) => (Readiness::Known, SortValue::Size(size)),
+            None => (Readiness::Pending, SortValue::NameOnly),
+        };
+        Self {
+            after_folders: false,
+            readiness,
+            value,
         }
-        SortField::Modified => {
-            return compare_filesystem_metadata(
-                left,
-                right,
-                options,
-                |metadata| metadata.modified,
-                names,
-            );
-        }
-        SortField::Changed => {
-            return compare_filesystem_metadata(
-                left,
-                right,
-                options,
-                |metadata| metadata.changed,
-                names,
-            );
-        }
-    };
-    apply_sort_direction(ordering, options.sort_direction)
-}
+    }
 
-fn compare_filesystem_metadata<T: Ord>(
-    left: &EntryRecord,
-    right: &EntryRecord,
-    options: &ScanOptions,
-    value: impl Fn(&crate::DirectoryFilesystemMetadata) -> T,
-    names: impl FnOnce() -> Ordering,
-) -> Ordering {
-    match (left.filesystem_metadata(), right.filesystem_metadata()) {
-        (
-            DirectoryMetadataState::Complete(left_metadata),
-            DirectoryMetadataState::Complete(right_metadata),
-        ) => apply_sort_direction(
-            value(left_metadata)
-                .cmp(&value(right_metadata))
-                .then_with(names),
-            options.sort_direction,
-        ),
-        (DirectoryMetadataState::Complete(_), _) => Ordering::Less,
-        (_, DirectoryMetadataState::Complete(_)) => Ordering::Greater,
-        (DirectoryMetadataState::Unavailable(_), DirectoryMetadataState::Pending) => Ordering::Less,
-        (DirectoryMetadataState::Pending, DirectoryMetadataState::Unavailable(_)) => {
-            Ordering::Greater
+    /// 不管文件夹在不在前那个设置，一律排在文件夹后面。
+    pub fn after_folders(self) -> Self {
+        Self {
+            after_folders: true,
+            ..self
         }
-        _ => apply_sort_direction(names(), options.sort_direction),
+    }
+
+    fn of_record(record: &EntryRecord, options: &ScanOptions) -> Self {
+        let from_metadata = |value: fn(&DirectoryFilesystemMetadata) -> SortValue| match record
+            .filesystem_metadata()
+        {
+            DirectoryMetadataState::Complete(metadata) => (Readiness::Known, value(metadata)),
+            DirectoryMetadataState::Unavailable(_) => (Readiness::Unavailable, SortValue::NameOnly),
+            DirectoryMetadataState::Pending => (Readiness::Pending, SortValue::NameOnly),
+        };
+        let (readiness, value) = match options.sort_field {
+            SortField::Name => (Readiness::Known, SortValue::NameOnly),
+            SortField::Kind => (Readiness::Known, SortValue::Kind(kind_rank(record.kind))),
+            SortField::Size => from_metadata(|metadata| SortValue::Size(metadata.len)),
+            SortField::Modified => from_metadata(|metadata| SortValue::Time(metadata.modified)),
+            SortField::Changed => from_metadata(|metadata| SortValue::Time(metadata.changed)),
+        };
+        Self {
+            after_folders: options.directories_first && record.kind != FileKind::Directory,
+            readiness,
+            value,
+        }
+    }
+
+    /// `names` 是两者名字的先后：单个比较时现比，一大批一起排时查算好的排序键。
+    pub fn compare(
+        &self,
+        other: &Self,
+        direction: SortDirection,
+        names: impl FnOnce() -> Ordering,
+    ) -> Ordering {
+        (self.after_folders, self.readiness)
+            .cmp(&(other.after_folders, other.readiness))
+            .then_with(|| {
+                let ordering = self.value.cmp(&other.value).then_with(names);
+                match direction {
+                    SortDirection::Ascending => ordering,
+                    SortDirection::Descending => ordering.reverse(),
+                }
+            })
     }
 }
 
+/// 两个条目的先后（见 [`SortStanding`]）。
 pub fn compare_entries(
     left: &DirectoryEntry,
     right: &DirectoryEntry,
     options: &ScanOptions,
 ) -> Ordering {
-    compare_entries_with(left, right, options, || {
-        compare_names(left.name(), right.name())
-    })
-}
-
-fn compare_entries_with(
-    left: &DirectoryEntry,
-    right: &DirectoryEntry,
-    options: &ScanOptions,
-    names: impl FnOnce() -> Ordering,
-) -> Ordering {
-    compare_records(left.record(), right.record(), options, names)
-}
-
-fn directory_position(left: FileKind, right: FileKind, options: &ScanOptions) -> Option<Ordering> {
-    if !options.directories_first {
-        return None;
-    }
-    match (left == FileKind::Directory, right == FileKind::Directory) {
-        (true, false) => Some(Ordering::Less),
-        (false, true) => Some(Ordering::Greater),
-        _ => None,
-    }
-}
-
-fn apply_sort_direction(ordering: Ordering, direction: SortDirection) -> Ordering {
-    match direction {
-        SortDirection::Ascending => ordering,
-        SortDirection::Descending => ordering.reverse(),
-    }
+    SortStanding::of(left, options).compare(
+        &SortStanding::of(right, options),
+        options.sort_direction,
+        || compare_names(left.name(), right.name()),
+    )
 }
 
 fn kind_rank(kind: FileKind) -> u8 {
@@ -324,7 +326,7 @@ fn folded_case(character: char) -> char {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use super::*;
     use crate::EntryMetadata;
@@ -483,5 +485,54 @@ mod tests {
             SystemTime::UNIX_EPOCH + Duration::from_secs(978_307_200)
         );
         assert!(changed > before, "{changed:?}");
+    }
+
+    /// 按大小排着的时候，后台正好把文件信息一个个补上：同一个条目不能前一次比是「还没补」、后一次比是一百兆，排序库
+    /// 发现前后矛盾就崩。
+    #[test]
+    fn file_information_arriving_while_sorting_does_not_contradict_itself() {
+        let options = ScanOptions {
+            sort_field: SortField::Size,
+            ..ScanOptions::default()
+        };
+        for _ in 0..40 {
+            let entries: Vec<_> = (0..3000_u64)
+                .map(|index| {
+                    DirectoryEntry::new(
+                        PathBuf::from(format!("/folder/{index}")),
+                        FileKind::File,
+                        EntryMetadata::pending(),
+                        false,
+                    )
+                })
+                .collect();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    for (index, entry) in entries.iter().enumerate() {
+                        let known = DirectoryFilesystemMetadata {
+                            len: (index as u64).wrapping_mul(2_654_435_761) % 4096,
+                            modified: None,
+                            accessed: None,
+                            created: None,
+                            changed: None,
+                            readonly: false,
+                            permissions_mode: None,
+                            user_id: None,
+                            group_id: None,
+                            link_target: None,
+                        };
+                        let cell = &entry.record().filesystem_metadata;
+                        cell.set(Ok(known)).expect("只补一次");
+                        // 和排序差不多快：整趟排序里一直有新补上的。
+                        for _ in 0..100 {
+                            std::hint::spin_loop();
+                        }
+                    }
+                });
+                let mut order = sort_entry_indices(&entries, &options);
+                order.sort_unstable();
+                assert!(order.into_iter().eq(0..entries.len()));
+            });
+        }
     }
 }

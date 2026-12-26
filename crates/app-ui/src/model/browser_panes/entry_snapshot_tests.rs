@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use file_core::{EntryMetadata, FileKind};
+use file_core::{EntryMetadata, FileKind, SortField};
 
 use super::*;
 
@@ -115,6 +115,7 @@ fn sized(path: &str, kind: FileKind, len: u64) -> DirectoryEntry {
 #[test]
 fn batched_edits_match_a_full_sort() {
     let options = file_core::ScanOptions::default();
+    let order = ListingOrder::as_scanned(&options);
     let compare = |left: &DirectoryEntry, right: &DirectoryEntry| {
         file_core::compare_entries(left, right, &options)
     };
@@ -175,7 +176,7 @@ fn batched_edits_match_a_full_sort() {
 
             let gone = changes.iter().filter(|(_, change)| change.is_none());
             let arrived = changes.values().flatten().cloned().collect();
-            let edit = snapshot.apply_edit(gone.map(|(path, _)| path.as_path()), arrived, compare);
+            let edit = snapshot.apply_edit(gone.map(|(path, _)| path.as_path()), arrived, &order);
 
             let shown = |entries: &[DirectoryEntry]| {
                 entries
@@ -206,24 +207,29 @@ fn batched_edits_match_a_full_sort() {
 #[test]
 fn an_entry_that_moves_ignores_where_it_stood() {
     let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let order = ListingOrder::as_scanned(&ScanOptions {
+        sort_field: SortField::Size,
+        ..ScanOptions::default()
+    });
     for moved in names {
         for weight in (0..20).step_by(2) {
-            let weight_of = |entry: &DirectoryEntry| match entry.name().to_str().unwrap() {
-                name if name == moved => weight,
-                name => names.iter().position(|known| *known == name).unwrap() * 2 + 1,
+            let weighed = |(index, name): (usize, &&str)| {
+                let weight = match *name == moved {
+                    true => weight,
+                    false => index as u64 * 2 + 1,
+                };
+                sized(&format!("/dir/{name}"), FileKind::File, weight)
             };
-            let compare = |left: &DirectoryEntry, right: &DirectoryEntry| {
-                weight_of(left).cmp(&weight_of(right))
-            };
-            let mut snapshot: DirectoryEntrySnapshot = (names.iter())
-                .map(|name| entry(&format!("/dir/{name}")))
-                .collect();
+            let mut snapshot: DirectoryEntrySnapshot =
+                names.iter().enumerate().map(weighed).collect();
 
-            let arrived = vec![entry(&format!("/dir/{moved}"))];
-            snapshot.apply_edit([], arrived, compare).unwrap();
+            let arrived = snapshot.find(Path::new(&format!("/dir/{moved}"))).cloned();
+            snapshot
+                .apply_edit([], arrived.into_iter().collect(), &order)
+                .unwrap();
 
             assert!(
-                snapshot.is_sorted_by_key(weight_of),
+                snapshot.is_sorted_by_key(DirectoryEntry::size),
                 "{moved} → {weight}: {snapshot:?}"
             );
         }

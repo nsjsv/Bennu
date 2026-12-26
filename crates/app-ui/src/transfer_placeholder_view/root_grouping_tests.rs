@@ -317,6 +317,7 @@ fn size_grouping_sends_unknown_placeholder_size_to_last_bucket() {
 #[test]
 fn followed_group_keys_match_a_recompute() {
     let options = file_core::ScanOptions::default();
+    let order = crate::app::listing_order::ListingOrder::as_scanned(&options);
     let compare = |left: &DirectoryEntry, right: &DirectoryEntry| {
         file_core::compare_entries(left, right, &options)
     };
@@ -341,7 +342,7 @@ fn followed_group_keys_match_a_recompute() {
         let mut keys = computed(&entries, &grouping);
         let arrived = names[4..].iter().map(|name| entry_for(name)).collect();
         let gone = [Path::new("/d/B.txt")];
-        let edit: EntryEdit = entries.apply_edit(gone, arrived, compare).unwrap();
+        let edit: EntryEdit = entries.apply_edit(gone, arrived, &order).unwrap();
         keys.follow_edit(&entries, &edit);
         assert_eq!(
             sections(&entries, &[], &grouping, &keys),

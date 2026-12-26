@@ -138,8 +138,8 @@ pub use scan::{
     DirectoryScanBatch, FileError, ScanOptions, ScanWarning,
 };
 pub use sort::{
-    compare_entries, compare_names, sort_discovered_entry_indices, sort_entries,
-    sort_entry_indices, sort_is_ready, SortDirection, SortField,
+    compare_entries, compare_names, sort_by_standing, sort_discovered_entry_indices, sort_entries,
+    sort_entry_indices, sort_is_ready, SortDirection, SortField, SortStanding,
 };
 pub use tags::{
     apply_tag_edits, change_tags, read_tags, tag_in_scope, tag_key, tag_levels, Tag,

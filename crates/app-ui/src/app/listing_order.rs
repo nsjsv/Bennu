@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::Path;
 
-use file_core::{DirectoryEntry, FileKind, ScanOptions, SortDirection, SortField};
+use file_core::{DirectoryEntry, FileKind, ScanOptions, SortDirection, SortField, SortStanding};
 
 use crate::model::{
     BrowserTab, BrowserViewMode, ExpandedDirectoryStatus, FolderSummaries,
@@ -22,13 +22,12 @@ pub(crate) struct ListingOrder {
 }
 
 /// 文件夹按显示的大小排要读的：这个目录下算好的文件夹大小、展开着的子文件夹里有几项（按名字）、
-/// 显示哪种大小、升降序。
+/// 显示哪种大小。
 #[derive(Debug, Clone)]
 struct FolderSizeOrder {
     summaries: FolderSummaries,
     loaded_child_counts: HashMap<OsString, usize>,
     mode: ListDirectorySizeDisplayMode,
-    direction: SortDirection,
 }
 
 impl ListingOrder {
@@ -59,7 +58,6 @@ impl ListingOrder {
                     })
                     .collect(),
                 mode,
-                direction: options.sort_direction,
             }),
         }
     }
@@ -77,9 +75,6 @@ impl ListingOrder {
     pub(crate) fn sort_by(&mut self, field: SortField, direction: SortDirection) {
         self.options.sort_field = field;
         self.options.sort_direction = direction;
-        if let Some(order) = &mut self.folder_sizes {
-            order.direction = direction;
-        }
     }
 
     /// 读目录时用的规则（隐藏文件列不列也在里面）。
@@ -93,111 +88,43 @@ impl ListingOrder {
 
     /// 整表排好的顺序：第几位是原来的第几个（后台线程里调）。
     pub(crate) fn sorted_indices(&self, entries: &[DirectoryEntry]) -> Vec<usize> {
-        if self.folder_sizes.is_none() {
-            return file_core::sort_entry_indices(entries, &self.options);
-        }
-        let mut order = (0..entries.len()).collect::<Vec<_>>();
-        order.sort_unstable_by(|&left, &right| self.compare(&entries[left], &entries[right]));
-        order
+        let standings = entries
+            .iter()
+            .map(|entry| (entry.name(), self.standing(entry)));
+        file_core::sort_by_standing(standings, self.options.sort_direction)
     }
 
     pub(crate) fn compare(&self, left: &DirectoryEntry, right: &DirectoryEntry) -> Ordering {
-        let Some(order) = &self.folder_sizes else {
-            return file_core::compare_entries(left, right, &self.options);
-        };
-        match (
-            left.kind() == FileKind::Directory,
-            right.kind() == FileKind::Directory,
-        ) {
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            (false, false) => compare_file_sizes(left, right, order.direction),
-            (true, true) => order.compare_folders(left, right),
+        self.standing(left)
+            .compare(&self.standing(right), self.options.sort_direction, || {
+                file_core::compare_names(left.name(), right.name())
+            })
+    }
+
+    fn standing(&self, entry: &DirectoryEntry) -> SortStanding {
+        match &self.folder_sizes {
+            None => SortStanding::of(entry, &self.options),
+            Some(sizes) if entry.kind() == FileKind::Directory => {
+                SortStanding::sized_folder(sizes.displayed_size(entry))
+            }
+            Some(_) => SortStanding::of(entry, &self.options).after_folders(),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DirectoryDisplayedSizeValue {
-    Known(u64),
-    Unknown,
 }
 
 impl FolderSizeOrder {
-    fn compare_folders(&self, left: &DirectoryEntry, right: &DirectoryEntry) -> Ordering {
-        match (self.displayed_size(left), self.displayed_size(right)) {
-            (
-                DirectoryDisplayedSizeValue::Known(left_value),
-                DirectoryDisplayedSizeValue::Known(right_value),
-            ) => apply_sort_direction(
-                left_value
-                    .cmp(&right_value)
-                    .then_with(|| compare_entry_names(left, right)),
-                self.direction,
-            ),
-            (DirectoryDisplayedSizeValue::Known(_), DirectoryDisplayedSizeValue::Unknown) => {
-                Ordering::Less
-            }
-            (DirectoryDisplayedSizeValue::Unknown, DirectoryDisplayedSizeValue::Known(_)) => {
-                Ordering::Greater
-            }
-            (DirectoryDisplayedSizeValue::Unknown, DirectoryDisplayedSizeValue::Unknown) => {
-                apply_sort_direction(compare_entry_names(left, right), self.direction)
-            }
-        }
-    }
-
-    fn displayed_size(&self, entry: &DirectoryEntry) -> DirectoryDisplayedSizeValue {
+    /// 显示的大小（项目数或总大小），还不知道的是 `None`。
+    fn displayed_size(&self, entry: &DirectoryEntry) -> Option<u64> {
         let name = entry.name();
         let summary = self.summaries.summary(name);
         match self.mode {
             ListDirectorySizeDisplayMode::ItemCount => summary
-                .map(|summary| summary.direct_child_count as u64)
-                .or_else(|| {
-                    self.loaded_child_counts
-                        .get(name)
-                        .map(|count| *count as u64)
-                })
-                .map(DirectoryDisplayedSizeValue::Known)
-                .unwrap_or(DirectoryDisplayedSizeValue::Unknown),
+                .map(|summary| summary.direct_child_count)
+                .or_else(|| self.loaded_child_counts.get(name).copied())
+                .map(|count| count as u64),
             ListDirectorySizeDisplayMode::RecursiveTotalSize => summary
                 .and_then(|summary| summary.recursive_total_size)
-                .map(|size| DirectoryDisplayedSizeValue::Known(size.bytes))
-                .unwrap_or(DirectoryDisplayedSizeValue::Unknown),
+                .map(|size| size.bytes),
         }
-    }
-}
-
-fn compare_file_sizes(
-    left: &DirectoryEntry,
-    right: &DirectoryEntry,
-    sort_direction: SortDirection,
-) -> Ordering {
-    apply_sort_direction(
-        left.size()
-            .cmp(&right.size())
-            .then_with(|| compare_entry_names(left, right)),
-        sort_direction,
-    )
-}
-
-fn compare_entry_names(left: &DirectoryEntry, right: &DirectoryEntry) -> Ordering {
-    file_core::compare_entries(
-        left,
-        right,
-        &ScanOptions {
-            include_hidden: true,
-            revealed_path: None,
-            sort_field: SortField::Name,
-            sort_direction: SortDirection::Ascending,
-            directories_first: false,
-        },
-    )
-}
-
-fn apply_sort_direction(ordering: Ordering, sort_direction: SortDirection) -> Ordering {
-    match sort_direction {
-        SortDirection::Ascending => ordering,
-        SortDirection::Descending => ordering.reverse(),
     }
 }

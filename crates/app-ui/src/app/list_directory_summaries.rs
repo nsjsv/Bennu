@@ -130,9 +130,7 @@ impl FileBrowser {
             let Some(entry) = entries.find(folder).cloned() else {
                 continue;
             };
-            let Some(edit) =
-                entries.apply_edit([], vec![entry], |left, right| order.compare(left, right))
-            else {
+            let Some(edit) = entries.apply_edit([], vec![entry], &order) else {
                 continue;
             };
             tab.root_groups.follow_edit(entries, &edit);

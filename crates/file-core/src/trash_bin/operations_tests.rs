@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -42,6 +43,12 @@ fn scan_single_entry(fixture: &Path) -> TrashRestoreEntry {
     scan_home_entries(fixture).remove(0).restore_entry()
 }
 
+/// 原来那个挪开而不是删掉：删了的 inode 号马上就会给新的用。
+fn replace_payload(trash_path: &Path, payload: &[u8]) {
+    fs::rename(trash_path, trash_path.with_file_name("displaced")).unwrap();
+    fs::write(trash_path, payload).unwrap();
+}
+
 #[tokio::test]
 async fn restore_and_delete_reject_historical_entries_without_side_effects() {
     let fixture = tempdir().unwrap();
@@ -65,8 +72,7 @@ async fn restore_and_delete_reject_historical_entries_without_side_effects() {
 async fn payload_replacement_is_rejected_before_permanent_delete() {
     let fixture = tempdir().unwrap();
     let entry = scan_single_entry(fixture.path());
-    fs::remove_file(&entry.trash_path).unwrap();
-    fs::write(&entry.trash_path, b"replacement").unwrap();
+    replace_payload(&entry.trash_path, b"replacement");
 
     let error = delete_trash_entry(entry.clone()).await.unwrap_err();
 
@@ -84,6 +90,29 @@ async fn verified_entry_can_be_deleted_with_its_info_file() {
 
     assert!(!entry.trash_path.exists());
     assert!(!entry.info_path.exists());
+}
+
+/// 放进来以后程序还在往里写：还是那一个，拿得回来也删得掉。
+#[tokio::test]
+async fn an_item_still_being_written_can_be_restored_and_deleted() {
+    let fixture = tempdir().unwrap();
+    let write_more = |entry: &TrashRestoreEntry| {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(&entry.trash_path)
+            .unwrap();
+        file.write_all(b" and more").unwrap();
+    };
+
+    let entry = scan_single_entry(fixture.path());
+    write_more(&entry);
+    let restored = restore_trash_entry(entry).await.unwrap();
+    assert_eq!(fs::read(restored).unwrap(), b"payload and more");
+
+    let entry = scan_single_entry(fixture.path());
+    write_more(&entry);
+    delete_trash_entry(entry.clone()).await.unwrap();
+    assert!(!entry.trash_path.exists());
 }
 
 #[tokio::test]
@@ -175,8 +204,7 @@ async fn empty_trash_continues_after_identity_failure_and_reports_partial_comple
         b"original",
     );
     let entries = scan_home_entries(fixture.path());
-    fs::remove_file(root.join("files/b-replaced")).unwrap();
-    fs::write(root.join("files/b-replaced"), b"foreign").unwrap();
+    replace_payload(&root.join("files/b-replaced"), b"foreign");
 
     let error = empty_verified_trash_scan(
         super::super::model::TrashScan {
@@ -250,8 +278,7 @@ async fn batch_delete_rejects_replaced_payload_and_deletes_the_rest() {
         .unwrap();
     let replaced = entries.remove(replaced_index).restore_entry();
     let valid = entries.remove(0).restore_entry();
-    fs::remove_file(&replaced.trash_path).unwrap();
-    fs::write(&replaced.trash_path, b"foreign").unwrap();
+    replace_payload(&replaced.trash_path, b"foreign");
 
     let batch = super::super::batch::TrashVerificationBatch::new();
     batch.delete_entry(valid).await.unwrap();

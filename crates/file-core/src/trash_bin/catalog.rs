@@ -509,6 +509,7 @@ pub(super) fn trash_object_identity(metadata: &fs::Metadata) -> TrashObjectIdent
             modified_nanoseconds: metadata.mtime_nsec(),
             changed_seconds: metadata.ctime(),
             changed_nanoseconds: metadata.ctime_nsec(),
+            created: metadata.created().ok(),
         }
     }
 
@@ -523,6 +524,7 @@ pub(super) fn trash_object_identity(metadata: &fs::Metadata) -> TrashObjectIdent
             modified_nanoseconds: 0,
             changed_seconds: 0,
             changed_nanoseconds: 0,
+            created: metadata.created().ok(),
         }
     }
 }

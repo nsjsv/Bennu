@@ -34,7 +34,7 @@ pub(super) fn iced_key(input: &KeyInput) -> Option<(keyboard::Key, keyboard::Mod
             }
             _ => None,
         },
-        Key::Function(_) | Key::Modifier => None,
+        Key::Insert | Key::Function(_) | Key::Modifier => None,
     }?;
     Some((key, iced_modifiers(input.modifiers)))
 }

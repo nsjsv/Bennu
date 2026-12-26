@@ -53,6 +53,7 @@ pub enum Key {
     PageUp,
     PageDown,
     Backspace,
+    Insert,
     Delete,
     Enter,
     Escape,

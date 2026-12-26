@@ -83,6 +83,7 @@ fn key_from_keysym(keysym: Keysym) -> Key {
         Keysym::Page_Up | Keysym::KP_Page_Up => Key::PageUp,
         Keysym::Page_Down | Keysym::KP_Page_Down => Key::PageDown,
         Keysym::BackSpace => Key::Backspace,
+        Keysym::Insert | Keysym::KP_Insert => Key::Insert,
         Keysym::Delete | Keysym::KP_Delete => Key::Delete,
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::Escape => Key::Escape,
@@ -184,6 +185,8 @@ mod tests {
             assert_eq!(key_from_keysym(modifier), Key::Modifier);
         }
         assert_eq!(key_from_keysym(Keysym::Menu), Key::Menu);
+        assert_eq!(key_from_keysym(Keysym::Insert), Key::Insert);
+        assert_eq!(key_from_keysym(Keysym::KP_Insert), Key::Insert);
         assert_eq!(key_from_keysym(Keysym::XF86_Paste), Key::Paste);
     }
 }

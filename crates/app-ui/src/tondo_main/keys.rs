@@ -23,6 +23,7 @@ pub(super) fn key_pressed(input: &KeyInput) -> Option<Message> {
         tondo::Key::PageUp => named(Named::PageUp),
         tondo::Key::PageDown => named(Named::PageDown),
         tondo::Key::Backspace => named(Named::Backspace),
+        tondo::Key::Insert => named(Named::Insert),
         tondo::Key::Delete => named(Named::Delete),
         tondo::Key::Enter => named(Named::Enter),
         tondo::Key::Escape => named(Named::Escape),
@@ -119,5 +120,28 @@ mod tests {
         };
         assert_eq!(key, Key::Character("c".into()));
         assert_eq!(modified_key, Key::Character("C".into()));
+    }
+    /// 终端里的程序拿 Insert 切换插入和改写、标记文件：这个键漏掉的话按了没有一点反应。
+    #[test]
+    fn the_insert_key_reaches_the_program_in_the_terminal() {
+        let input = KeyInput {
+            key: tondo::Key::Insert,
+            text: None,
+            modifiers: tondo::Modifiers::default(),
+        };
+        let Some(Message::KeyboardKeyPressed {
+            modified_key,
+            modifiers,
+            ..
+        }) = key_pressed(&input)
+        else {
+            panic!("Insert 交给状态机");
+        };
+        let typed = crate::terminal_panel::input::input_for_key(
+            &modified_key,
+            modifiers,
+            alacritty_terminal::term::TermMode::empty(),
+        );
+        assert_eq!(typed.into_bytes(), b"\x1b[2~");
     }
 }

@@ -252,7 +252,10 @@ impl NamedKey {
             tondo::Key::Menu => Self::ContextMenu,
             // 和主窗口认的一样只到 F12。
             tondo::Key::Function(number @ 1..=12) => Self::Function(number),
-            tondo::Key::Function(_) | tondo::Key::Modifier | tondo::Key::Other => return None,
+            tondo::Key::Insert
+            | tondo::Key::Function(_)
+            | tondo::Key::Modifier
+            | tondo::Key::Other => return None,
         })
     }
 

@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use cosmic_text::CacheKeyFlags;
 
-use crate::{Canvas, Color, FontStyle, FontWeight, TextSystem};
+use crate::{Canvas, Color, FontStyle, FontWeight, Rect, TextSystem};
 
 const TEXT: &str = "第一行文字有点长，窄的时候会折成好几行。\nSecond line\n\n第四行";
 
@@ -73,6 +73,82 @@ fn the_caret_and_hit_testing_agree() {
             "第 {byte} 个字节"
         );
     }
+}
+
+/// 从右往左写的字、两个方向混着的：光标在后面那个字开头的那边，选中一个字只铺它那一块，点在光标旁边还是同一个地方。
+/// 方向换过来的地方，一个位置在屏幕上有两处，点哪边说不准。
+#[test]
+fn the_caret_and_the_selection_follow_the_writing_direction() {
+    let mut text = TextSystem::new();
+    for (sample, width) in [
+        ("שלום", None),
+        ("مرحبا بالعالم", None),
+        ("שלום עולם", Some(50.0)),
+        ("report שלום 2.txt", None),
+        ("שלום report עולם", None),
+        ("剥咚鋆ליקח剥咚", Some(60.0)),
+    ] {
+        let paragraph = text.paragraph(sample, 16.0, FontWeight::Regular, width);
+        for run in paragraph.buffer.layout_runs() {
+            for (index, glyph) in run
+                .glyphs
+                .iter()
+                .enumerate()
+                .filter(|(_, glyph)| glyph.w > 0.0)
+            {
+                let caret = paragraph.caret(glyph.start);
+                let (left, right) = (glyph.x, glyph.x + glyph.w);
+                let opening = if glyph.level.is_rtl() { right } else { left };
+                assert_eq!(
+                    (caret.x, caret.top),
+                    (opening, run.line_top),
+                    "{sample} {}",
+                    glyph.start
+                );
+                assert_eq!(
+                    paragraph.spans(glyph.start..glyph.end),
+                    [Rect::from_edges(
+                        left.round() as i32,
+                        run.line_top.round() as i32,
+                        right.round() as i32,
+                        run.line_top.round() as i32 + paragraph.line_height() as i32,
+                    )],
+                    "{sample} {}",
+                    glyph.start
+                );
+                let before = match glyph.level.is_rtl() == run.rtl {
+                    true => index.checked_sub(1),
+                    false => Some(index + 1),
+                };
+                let before = before.and_then(|index| run.glyphs.get(index));
+                if before.is_some_and(|before| before.level == glyph.level) {
+                    for x in [caret.x - 1.0, caret.x + 1.0] {
+                        assert_eq!(paragraph.hit(x, caret.top + 5.0), glyph.start, "{sample}");
+                    }
+                }
+            }
+        }
+    }
+    let hebrew = text.paragraph("שלום", 16.0, FontWeight::Regular, None);
+    assert_eq!(hebrew.caret(hebrew.text().len()).x, 0.0, "末尾在最左边");
+}
+
+/// 选到行尾的换行符（空行也是）、折行吃掉的空格留一点宽度；折在两个字中间的，从下一行开头选起时上一行什么都没有。
+#[test]
+fn a_selected_line_break_shows_and_a_fold_between_letters_does_not() {
+    let mut text = TextSystem::new();
+    let broken = text.paragraph("ab\n\ncd", 16.0, FontWeight::Regular, None);
+    let spans = broken.spans(2..5);
+    assert_eq!(spans.len(), 3, "第一行末尾、空行、「c」：{spans:?}");
+    assert_eq!(spans[0].x, broken.caret(2).x.round() as i32);
+    assert!(spans.iter().all(|span| span.width > 0));
+    assert_eq!(broken.spans(5..6).len(), 1, "只有「c」");
+    let folded = text.paragraph("一二三四五六", 16.0, FontWeight::Regular, Some(50.0));
+    let next_row = (0..18)
+        .step_by(3)
+        .find(|byte| folded.caret(*byte).top > 0.0);
+    let next_row = next_row.expect("折行了");
+    assert_eq!(folded.spans(next_row..next_row + 3).len(), 1, "上一行没有");
 }
 
 #[test]

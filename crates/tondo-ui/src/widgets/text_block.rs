@@ -257,12 +257,15 @@ impl<S: 'static> Widget<S> for TextBlock {
                     cx.text().rich_paragraph(&parts, size, Some(width))
                 }
             };
-            if self.align == Align::Center {
-                let within = match self.frame.width {
-                    Length::Hug | Length::Shrink => paragraph.width().ceil(),
-                    _ => width,
-                };
-                paragraph.center_lines(cx.text(), within);
+            let hugs = matches!(self.frame.width, Length::Hug | Length::Shrink);
+            match (self.align, hugs) {
+                (Align::Center, true) => {
+                    let widest = paragraph.width().ceil();
+                    paragraph.center_lines(cx.text(), widest);
+                }
+                (Align::Center, false) => paragraph.center_lines(cx.text(), width),
+                (_, true) => paragraph.hug(cx.text()),
+                (_, false) => {}
             }
             self.shaped = Some((size, width, paragraph));
             // 换了排法：选中的两头直接到新地方，不从旧排法里飞过来。

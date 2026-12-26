@@ -208,9 +208,11 @@ impl<S: 'static> Widget<S> for Toast<S> {
                 .map(|(label, _)| text.line(label, size, FontWeight::Medium));
             // 再窄一行也排得下一个字。
             let room = (widest - padding - action.as_ref().map_or(0.0, beside)).max(size);
+            let mut message = text.paragraph(&self.message, size, FontWeight::Regular, Some(room));
+            message.hug(text);
             self.shaped = Some(Shaped {
                 fitting,
-                message: text.paragraph(&self.message, size, FontWeight::Regular, Some(room)),
+                message,
                 action,
             });
         }

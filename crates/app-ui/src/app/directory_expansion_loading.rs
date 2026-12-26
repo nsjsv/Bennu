@@ -10,35 +10,36 @@ use crate::model::{
 };
 
 impl FileBrowser {
+    /// 同 [`Self::directory_load_is_current`]，问的是展开的文件夹。
+    fn expanded_directory_load_is_current(&self, request: &ExpandedDirectoryLoadRequest) -> bool {
+        self.pane_by_id(request.pane_id)
+            .and_then(|pane| pane.tab().expanded_directories.get(&request.path))
+            .is_some_and(|expanded| expanded.load_generation == request.generation)
+    }
+
     pub(super) fn accept_expanded_directory_discovery_batch(
         &mut self,
         request: ExpandedDirectoryLoadRequest,
         batch: DirectoryDiscoveryBatch,
     ) -> Task<Message> {
-        let pane_id = request.pane_id;
-        let Some(pane) = self.pane_by_id(pane_id) else {
+        if !self.expanded_directory_load_is_current(&request) {
             return Task::none();
-        };
-        let options = pane
-            .tab()
-            .listing_options(&self.options, &self.folder_sorts, &request.path);
+        }
+        let options = self.listing_options(request.pane_id, &request.path);
         let mut entries = batch
             .entries
             .iter()
             .map(file_core::DiscoveredDirectoryEntry::display_entry)
             .collect::<Vec<_>>();
         file_core::sort_entries(&mut entries, &options);
-        let Some(expanded) = self
-            .pane_by_id_mut(pane_id)
+        let expanded = self
+            .pane_by_id_mut(request.pane_id)
             .and_then(|pane| pane.tab_mut().expanded_directories.get_mut(&request.path))
-        else {
-            return Task::none();
-        };
+            .expect("the load request matched this directory");
         // 分批只填第一次加载的空列表；刷新中的旧条目等结果落地整体替换。
-        if expanded.load_generation != request.generation || expanded.status.has_listing() {
-            return Task::none();
+        if !expanded.status.has_listing() {
+            expanded.entries.make_mut().extend(entries);
         }
-        expanded.entries.make_mut().extend(entries);
         Task::none()
     }
 
@@ -89,21 +90,18 @@ impl FileBrowser {
             DirectoryLoadFailure,
         >,
     ) -> Task<Message> {
+        if !self.expanded_directory_load_is_current(&request) {
+            return Task::none();
+        }
         let pane_id = request.pane_id;
         let options = self.listing_options(pane_id, &request.path);
         let loaded_path = request.path.clone();
         let mut loaded_child_count = None;
         let pending_failure = {
-            let Some(tab) = self.pane_by_id_mut(pane_id).map(|pane| pane.tab_mut()) else {
-                return Task::none();
-            };
-            if !tab
-                .expanded_directories
-                .get(&request.path)
-                .is_some_and(|expanded| expanded.load_generation == request.generation)
-            {
-                return Task::none();
-            }
+            let tab = self
+                .pane_by_id_mut(pane_id)
+                .expect("the load request matched this pane")
+                .tab_mut();
             let queued_changes =
                 tab.take_changes_queued_during_scan(&request.path, request.generation);
             let expanded = tab

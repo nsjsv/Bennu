@@ -328,18 +328,7 @@ impl FileBrowser {
         self.forget_search_interaction();
         self.invalidate_startup_directory_validation();
         for pane in &mut self.panes {
-            if let Some(cancellation) = pane.directory_load_cancel.take() {
-                cancellation.cancel();
-            }
-            for expanded in pane
-                .tabs
-                .iter_mut()
-                .flat_map(|tab| tab.expanded_directories.values_mut())
-            {
-                if let Some(cancellation) = expanded.load_cancel.take() {
-                    cancellation.cancel();
-                }
-            }
+            pane.stop_reading();
         }
         self.directory_metadata_in_flight.clear();
         self.clear_file_properties_state();

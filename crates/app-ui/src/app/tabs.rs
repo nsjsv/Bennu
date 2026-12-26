@@ -224,12 +224,10 @@ impl FileBrowser {
         let source = self.pane_by_id(source_pane_id);
         let alone = source.is_some_and(|source| source.tabs.len() == 1);
         if alone && region.axis() == current_axis && landed_on != source_pane_id {
-            // 唯一的标签挪到另一边：原来那个窗格空了，两个并成一个。
+            // 唯一的标签挪到另一边：原来那个窗格空了，两个并成一个，再切到它（由现在的窗格重读）。
             self.activate_pane(landed_on);
             self.merge_into_active_pane(source_pane_id);
-            self.pane_mut().activate_tab(tab_id);
-            self.reset_active_pane_context();
-            return Task::none();
+            return self.select_tab(tab_id);
         }
         // 唯一的标签换个方向分：整个窗格挪到那一边，标签还在它里面。
         let destination_id = if alone { source_pane_id } else { landed_on };

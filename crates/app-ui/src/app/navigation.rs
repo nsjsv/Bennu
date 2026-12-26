@@ -35,6 +35,15 @@ impl FileBrowser {
             .begin_directory_load(path)
     }
 
+    /// 窗格还在等 `request` 的回信。回信在路上时窗格可能收掉了、去了别处、又重读了一次：收信的先问这一句，
+    /// 不等了的丢掉；往下的都信窗格在、列着的就是请求的那个目录。
+    pub(super) fn directory_load_is_current(&self, request: &DirectoryLoadRequest) -> bool {
+        self.pane_by_id(request.pane_id).is_some_and(|pane| {
+            request.generation == pane.directory_load_generation
+                && pane.tab().current_directory() == Some(request.path.as_path())
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn next_directory_load_request(&mut self, path: PathBuf) -> DirectoryLoadRequest {
         self.begin_directory_load(self.active_pane_id(), path).0
@@ -66,12 +75,10 @@ impl FileBrowser {
         request: DirectoryLoadRequest,
         batch: DirectoryDiscoveryBatch,
     ) -> Task<Message> {
-        let Some(pane) = self.pane_by_id(request.pane_id) else {
+        if !self.directory_load_is_current(&request) {
             return Task::none();
-        };
-        let options = pane
-            .tab()
-            .listing_options(&self.options, &self.folder_sorts, &request.path);
+        }
+        let options = self.listing_options(request.pane_id, &request.path);
         let mut entries = batch
             .entries
             .iter()
@@ -81,14 +88,7 @@ impl FileBrowser {
 
         let pane = self
             .pane_by_id_mut(request.pane_id)
-            .expect("刚刚还在的窗格");
-        if !directory_load_request_matches_pane(
-            &request,
-            pane.tab().current_directory(),
-            pane.directory_load_generation,
-        ) {
-            return Task::none();
-        }
+            .expect("the load request matched this pane");
         // 分批只用来填从空开始的列表；刷新中的完整列表等结果落地整体替换，
         // 往上追加会让新旧条目重复出现、计数翻倍。
         if !pane.tab().directory_collection_phase.is_discovering() {
@@ -148,20 +148,15 @@ impl FileBrowser {
         replacement: Option<EntryEdit>,
         root_groups: Option<crate::root_groups::RootGroupKeys>,
     ) -> Task<Message> {
+        if !self.directory_load_is_current(&request) {
+            return Task::none();
+        }
         let pane_id = request.pane_id;
         let sort_options = self.listing_options(pane_id, &path);
         let is_active = pane_id == self.active_pane_id();
-        let Some(pane) = self.pane_by_id_mut(pane_id) else {
-            return Task::none();
-        };
-        if !directory_load_request_matches_pane(
-            &request,
-            pane.tab().current_directory(),
-            pane.directory_load_generation,
-        ) {
-            return Task::none();
-        }
-
+        let pane = self
+            .pane_by_id_mut(pane_id)
+            .expect("the load request matched this pane");
         pane.directory_loading_placeholder = None;
         let tab = pane.tab_mut();
         tab.location = BrowserLocation::Directory(path.clone());
@@ -580,14 +575,6 @@ pub(super) fn directory_order_phase_after_collection(
             direction: options.sort_direction,
         }
     }
-}
-
-fn directory_load_request_matches_pane(
-    request: &DirectoryLoadRequest,
-    current_directory: Option<&Path>,
-    generation: u64,
-) -> bool {
-    request.generation == generation && current_directory == Some(request.path.as_path())
 }
 
 /// 往上级走时刚出来的地方：列表、图标里是途经的那个子文件夹，到了上级选中它；多栏里那串栏

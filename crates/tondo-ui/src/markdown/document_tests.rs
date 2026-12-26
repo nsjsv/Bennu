@@ -18,26 +18,37 @@ fn text_blocks(rendered: &Document) -> Vec<(TextKind, Option<ListMarker>, &str)>
 #[test]
 fn headings_lists_and_quotes_keep_their_kind_and_markers() {
     let rendered = Document::parse("# Title\n\n- [x] done\n- next\n\n3. third\n\n> quoted\n");
+    let item = |behind, text| (TextKind::ListItem { depth: 0, behind }, Some(behind), text);
     assert_eq!(
         text_blocks(&rendered),
         vec![
             (TextKind::Heading(1), None, "Title"),
-            (
-                TextKind::ListItem { depth: 0 },
-                Some(ListMarker::Task { done: true }),
-                "done"
-            ),
-            (
-                TextKind::ListItem { depth: 0 },
-                Some(ListMarker::Bullet),
-                "next"
-            ),
-            (
-                TextKind::ListItem { depth: 0 },
-                Some(ListMarker::Ordered(3)),
-                "third"
-            ),
+            item(ListMarker::Task { done: true }, "done"),
+            item(ListMarker::Bullet, "next"),
+            item(ListMarker::Ordered(3), "third"),
             (TextKind::Quote { depth: 1 }, None, "quoted"),
+        ]
+    );
+}
+
+#[test]
+fn every_paragraph_of_an_item_knows_the_marker_it_stands_behind() {
+    let rendered = Document::parse("9. one\n\n   more\n\n   - [ ] task\n\n     more\n\n   last\n");
+    let behind: Vec<_> = (text_blocks(&rendered).into_iter())
+        .map(|(kind, marker, _)| match kind {
+            TextKind::ListItem { depth, behind } => (depth, behind, marker.is_some()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let (nine, task) = (ListMarker::Ordered(9), ListMarker::Task { done: false });
+    assert_eq!(
+        behind,
+        [
+            (0, nine, true),
+            (0, nine, false),
+            (1, task, true),
+            (1, task, false),
+            (0, nine, false),
         ]
     );
 }
@@ -291,23 +302,25 @@ fn an_edit_far_from_the_end_leaves_the_rest_alone() {
 /// 一项里写了几段：后面的另起一段、和头一段的字对齐，不粘在一起。
 #[test]
 fn an_item_keeps_its_paragraphs_apart() {
-    let item = TextKind::ListItem { depth: 0 };
+    let bullet = ListMarker::Bullet;
+    let item = |behind| TextKind::ListItem { depth: 0, behind };
     assert_eq!(
         text_blocks(&Document::parse(
             "- a\n\n  b\n\n  ```\n  c\n  ```\n\n  d\n- e\n"
         )),
         [
-            (item, Some(ListMarker::Bullet), "a"),
-            (item, None, "b"),
-            (item, None, "d"),
-            (item, Some(ListMarker::Bullet), "e"),
+            (item(bullet), Some(bullet), "a"),
+            (item(bullet), None, "b"),
+            (item(bullet), None, "d"),
+            (item(bullet), Some(bullet), "e"),
         ]
     );
+    let first = ListMarker::Ordered(1);
     assert_eq!(
         text_blocks(&Document::parse("> 1. a\n>\n>    b\n>\n>    > c\n>\n> d\n")),
         [
-            (item, Some(ListMarker::Ordered(1)), "a"),
-            (item, None, "b"),
+            (item(first), Some(first), "a"),
+            (item(first), None, "b"),
             (TextKind::Quote { depth: 2 }, None, "c"),
             (TextKind::Quote { depth: 1 }, None, "d"),
         ]

@@ -77,6 +77,8 @@ enum Active {
 struct List {
     /// 下一个序号（无序列表为 `None`）。
     next: Option<u64>,
+    /// 现在这一项的符号。
+    marker: ListMarker,
     /// 写在几层引用里面：再往里的引用是列表项里的引用。
     quote_depth: usize,
 }
@@ -156,8 +158,13 @@ impl Collector<'_> {
                 self.lines.push(self.whole_lines(range));
             }
             Event::TaskListMarker(checked) => {
-                if let Some(Active::Text { marker, .. }) = &mut self.active {
-                    *marker = Some(ListMarker::Task { done: checked });
+                let task = ListMarker::Task { done: checked };
+                if let Some(list) = self.lists.last_mut() {
+                    list.marker = task;
+                }
+                let item = self.item();
+                if let Some(Active::Text { kind, marker, .. }) = &mut self.active {
+                    (*kind, *marker) = (item, Some(task));
                 }
                 self.reach(range.end);
             }
@@ -215,17 +222,12 @@ impl Collector<'_> {
                 self.finish_active();
                 self.lists.push(List {
                     next: start,
+                    marker: ListMarker::Bullet,
                     quote_depth: self.quote_depth,
                 });
             }
             Tag::Item => {
-                let marker = match self.lists.last_mut().and_then(|list| list.next.as_mut()) {
-                    Some(number) => {
-                        *number += 1;
-                        ListMarker::Ordered(*number - 1)
-                    }
-                    None => ListMarker::Bullet,
-                };
+                let marker = self.next_marker();
                 self.start_text(self.item(), Some(marker), range.start);
                 // 只有符号的一项（`- ` 后面还没字）：这一项也到这一行行尾。
                 let first_line = line_end(self.source, range.start);
@@ -372,7 +374,23 @@ impl Collector<'_> {
     fn item(&self) -> TextKind {
         TextKind::ListItem {
             depth: self.lists.len().saturating_sub(1),
+            behind: (self.lists.last()).map_or(ListMarker::Bullet, |list| list.marker),
         }
+    }
+
+    /// 现在这层列表里下一项的符号。
+    fn next_marker(&mut self) -> ListMarker {
+        let Some(list) = self.lists.last_mut() else {
+            return ListMarker::Bullet;
+        };
+        list.marker = match &mut list.next {
+            Some(number) => {
+                *number += 1;
+                ListMarker::Ordered(*number - 1)
+            }
+            None => ListMarker::Bullet,
+        };
+        list.marker
     }
 
     /// 列表项里的头一段接在列表项的符号后面。

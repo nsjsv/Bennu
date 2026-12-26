@@ -6,13 +6,11 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use tondo::{
-    CaretBlink, Color, GlyphLook, Glyphs, Painter, Rect, Spring, SpringParams, TextSystem,
-};
+use tondo::{CaretBlink, Color, GlyphLook, Glyphs, Painter, Rect, Spring, SpringParams};
 
 use super::sheet::{Piece, Sheet, Stage};
-use crate::theme::{Palette, Tone};
-use crate::widget::{Animation, Change};
+use crate::theme::Tone;
+use crate::widget::{Animation, Change, PaintCx};
 use crate::widgets::caret_breath::Breath;
 use crate::widgets::selection_edges::SelectionEdges;
 
@@ -39,15 +37,36 @@ pub(super) struct Motion {
     /// 新换上的块，按块的先后。
     arrivals: Vec<Arrival>,
     ghosts: Vec<Ghost>,
+    fading: Vec<Fading>,
     height: Spring,
     /// 画的、排的都照它，不直接读弹簧：挪了不到一档不重画。
     painted: Look,
 }
 
-/// 新换上的一块：符号从多浓开始，动着的字从什么样子出发（按字节排好序）。
+/// 一块除了字以外的多浓：旁边画的（列表的点、引用的竖条），和字底下、上面的（行内代码的底、删除线）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Shade {
+    pub(super) mark: f32,
+    pub(super) deco: f32,
+}
+
+impl Shade {
+    const NONE: Shade = Shade {
+        mark: 0.0,
+        deco: 0.0,
+    };
+
+    fn is_full(self) -> bool {
+        self.mark >= 1.0 && self.deco >= 1.0
+    }
+}
+
+/// 新换上的一块：除了字以外的从多浓开始，动着的字从什么样子出发（按字节排好序）。
 struct Arrival {
     piece: usize,
-    deco: f32,
+    shade: Shade,
+    /// 旁边画的从离新地方多远（竖着，往下为正）的地方跟着字一起滑过来。
+    mark_from: f32,
     from: Vec<(usize, Start)>,
     moving: Range<usize>,
 }
@@ -60,6 +79,12 @@ struct Start {
 }
 
 impl Start {
+    /// 本来就在新地方。
+    const THERE: Start = Start {
+        offset: (0.0, 0.0),
+        alpha: 1.0,
+    };
+
     fn at(self, progress: f32) -> GlyphLook {
         let left = 1.0 - progress;
         GlyphLook {
@@ -81,6 +106,13 @@ struct Ghost {
     depth: f32,
 }
 
+/// 换下去的一块旁边画的，新的一块不接着画：在原来的地方（上沿在 `top`）从 `alpha` 那么浓淡出。
+struct Fading {
+    piece: Piece,
+    top: f32,
+    alpha: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Look {
     /// 光标多亮（焦点乘呼吸），按 1/255。
@@ -100,10 +132,11 @@ pub(super) struct Moved {
     pub(super) left: Vec<Left>,
 }
 
-/// 换下去的一块：排好的样子、原来画着的上沿、每个字在原文里的下落。
+/// 换下去的一块：排好的样子、原来画着的上沿、画着多浓、每个字在原文里的下落。
 pub(super) struct Left {
     pub(super) piece: Piece,
     pub(super) top: f32,
+    pub(super) shade: Shade,
     pub(super) fates: Vec<Fate>,
 }
 
@@ -133,6 +166,7 @@ impl Motion {
             reach: 0.0,
             arrivals: Vec::new(),
             ghosts: Vec::new(),
+            fading: Vec::new(),
             height: place(),
             painted: Look::default(),
         }
@@ -195,6 +229,7 @@ impl Motion {
         self.drift.clear();
         self.arrivals.clear();
         self.ghosts.clear();
+        self.fading.clear();
         self.painted = self.look();
     }
 
@@ -214,6 +249,9 @@ impl Motion {
         for ghost in &mut self.ghosts {
             ghost.origin.1 += distance;
         }
+        for fading in &mut self.fading {
+            fading.top += distance;
+        }
         self.height.shift(f64::from(height) - self.height.target());
         self.painted = self.look();
     }
@@ -229,6 +267,14 @@ impl Motion {
         self.drift.get(piece).copied().unwrap_or(0.0) * (1.0 - self.progress_now())
     }
 
+    /// 第 `piece` 块现在画着多浓（下一趟过渡从这里接着）。
+    pub(super) fn shade_now(&self, piece: usize) -> Shade {
+        Shade {
+            mark: self.mark(piece).alpha,
+            deco: self.deco(piece),
+        }
+    }
+
     /// 光标现在画在多高（相对整篇的上沿）：过渡只让它附近的字一个个滑。
     pub(super) fn caret_top(&self) -> f32 {
         self.painted.places[1] as f32 / 8.0
@@ -239,7 +285,7 @@ impl Motion {
     }
 
     /// 重排了一回：每块从原来画着的地方出发，每个字从它在原文里那个位置原来画着的地方出发。
-    pub(super) fn start(&mut self, sheet: &Sheet, moved: Moved) {
+    pub(super) fn start(&mut self, sheet: &Sheet, mut moved: Moved) {
         let mut drift = vec![0.0; moved.was.len()];
         for (index, was) in moved.was.iter().enumerate() {
             if let Some(was) = was {
@@ -247,20 +293,22 @@ impl Motion {
             }
         }
         // 换下去的字原来画在哪，按原文位置排好序。
-        let mut olds: Vec<(usize, f32, f32)> = Vec::new();
-        for left in &moved.left {
+        let mut olds: Vec<(usize, f32, f32, usize)> = Vec::new();
+        for (index, left) in moved.left.iter().enumerate() {
             let Some(((x, y), places)) = left.piece.glyphs() else {
                 continue;
             };
             for (place, fate) in places.iter().zip(&left.fates) {
                 if let Fate::At(source) = fate {
-                    olds.push((*source, x + place.x, left.top + y + place.top));
+                    olds.push((*source, x + place.x, left.top + y + place.top, index));
                 }
             }
         }
         olds.sort_by_key(|(source, ..)| *source);
         olds.dedup_by_key(|(source, ..)| *source);
         let mut claimed = vec![false; olds.len()];
+        // 旁边画的有新的一块接着画。
+        let mut continued = vec![false; moved.left.len()];
         let mut arrivals = Vec::with_capacity(moved.arrived.len());
         for (index, fates) in &moved.arrived {
             let piece = sheet.piece(*index);
@@ -268,14 +316,15 @@ impl Motion {
                 // 表格、分隔线整块淡入。
                 arrivals.push(Arrival {
                     piece: *index,
-                    deco: 0.0,
+                    shade: Shade::NONE,
+                    mark_from: 0.0,
                     from: Vec::new(),
                     moving: 0..0,
                 });
                 continue;
             };
             let mut from = Vec::new();
-            let mut matched = false;
+            let mut same = None;
             for (place, fate) in places.iter().zip(fates) {
                 let Fate::At(source) = fate else {
                     continue;
@@ -283,8 +332,8 @@ impl Motion {
                 let start = match olds.binary_search_by_key(source, |(source, ..)| *source) {
                     Ok(old) => {
                         claimed[old] = true;
-                        matched = true;
-                        let (_, old_x, old_y) = olds[old];
+                        let (_, old_x, old_y, left) = olds[old];
+                        same.get_or_insert(left);
                         Start {
                             offset: (old_x - (x + place.x), old_y - (piece.top() + y + place.top)),
                             alpha: 1.0,
@@ -305,15 +354,25 @@ impl Motion {
                 (Some((first, _)), Some((last, _))) => *first..*last + 1,
                 _ => 0..0,
             };
-            // 列表的点、引用的竖条只在渲染好的块上有：收回渲染样子时淡入。代码的底、行内代码的底换样子前后都有，
-            // 是同一块换了样子（有字对得上）就一直在；整块新出来的才淡入。
-            let deco = match (piece.marked(), matched) {
-                (false, true) => 1.0,
-                _ => 0.0,
-            };
+            // 同一块换了样子（有字对得上；字全换了的看是不是就在原来的地方）：前后都有的照原来那么浓接着，不重新淡入，
+            // 不然每打一个字都闪一下。这回才有的、整块新出来的淡入。
+            let same = same.or_else(|| {
+                (moved.left.iter()).position(|left| (left.top - piece.top()).abs() < 0.5)
+            });
+            let (mut shade, mut mark_from) = (Shade::NONE, 0.0);
+            if let Some(same) = same {
+                let left = &moved.left[same];
+                shade.deco = left.shade.deco;
+                if piece.marked_like(&left.piece) {
+                    continued[same] = true;
+                    shade.mark = left.shade.mark;
+                    mark_from = left.top - piece.top();
+                }
+            }
             arrivals.push(Arrival {
                 piece: *index,
-                deco,
+                shade,
+                mark_from,
                 from,
                 moving,
             });
@@ -355,17 +414,27 @@ impl Motion {
                 });
             }
         }
+        let fading: Vec<Fading> = (moved.left.drain(..).zip(continued))
+            .filter(|(left, continued)| !continued && left.piece.is_marked())
+            .map(|(left, _)| Fading {
+                piece: left.piece,
+                top: left.top,
+                alpha: left.shade.mark,
+            })
+            .collect();
         let still = drift.iter().all(|drift| drift.abs() < 0.5)
-            && arrivals
-                .iter()
-                .all(|arrival| arrival.from.is_empty() && arrival.deco >= 1.0)
-            && ghosts.is_empty();
+            && arrivals.iter().all(|arrival| {
+                arrival.from.is_empty() && arrival.shade.is_full() && arrival.mark_from.abs() < 0.5
+            })
+            && ghosts.is_empty()
+            && fading.is_empty();
         self.reach = drift
             .iter()
             .fold(0.0_f32, |reach, drift| reach.max(drift.abs()));
         self.drift = drift;
         self.arrivals = arrivals;
         self.ghosts = ghosts;
+        self.fading = fading;
         self.progress = Spring::new(if still { 1.0 } else { 0.0 }, SpringParams::MOTION);
         self.progress.set_target(1.0);
         self.painted = self.look();
@@ -386,6 +455,7 @@ impl Motion {
             self.drift.clear();
             self.arrivals.clear();
             self.ghosts.clear();
+            self.fading.clear();
             self.reach = 0.0;
         }
         let mut animation = Animation {
@@ -464,30 +534,34 @@ impl Motion {
         &self.edges
     }
 
-    /// 画换下去的字（`origin` 是整篇的左上角在画布上的位置）。
+    /// 画换下去的字、它们旁边的符号（`sheet` 是换好以后的整篇，画在 `area` 里）。
     pub(super) fn paint_ghosts(
         &self,
+        sheet: &Sheet,
         painter: &mut Painter,
-        text: &mut TextSystem,
-        palette: &Palette,
-        origin: (i32, i32),
+        cx: &mut PaintCx<'_>,
+        area: Rect,
     ) {
         let progress = self.progress_now();
+        for fading in &self.fading {
+            let alpha = fading.alpha * (1.0 - progress);
+            sheet.paint_mark_of(&fading.piece, painter, cx, area, fading.top, alpha);
+        }
         for ghost in &self.ghosts {
             let colors: Vec<Color> = ghost
                 .tones
                 .iter()
                 .map(|tone| {
-                    let color = palette.tone(*tone);
+                    let color = cx.theme.palette.tone(*tone);
                     color.with_alpha(color.a * (1.0 - progress))
                 })
                 .collect();
             let fall = ghost.depth * progress * progress;
             let at = (
-                origin.0 + ghost.origin.0.round() as i32,
-                origin.1 + (ghost.origin.1 + fall).round() as i32,
+                area.x + ghost.origin.0.round() as i32,
+                area.y + (ghost.origin.1 + fall).round() as i32,
             );
-            ghost.glyphs.draw(painter, text, at, &colors);
+            ghost.glyphs.draw(painter, cx.text, at, &colors);
         }
     }
 
@@ -508,11 +582,19 @@ impl Stage for Motion {
         (self.reach * (1.0 - self.progress_now())).ceil() as i32
     }
 
+    fn mark(&self, piece: usize) -> GlyphLook {
+        let start = self.arrival(piece).map(|arrival| Start {
+            offset: (0.0, arrival.mark_from),
+            alpha: arrival.shade.mark,
+        });
+        start.unwrap_or(Start::THERE).at(self.progress_now())
+    }
+
     fn deco(&self, piece: usize) -> f32 {
-        let progress = self.progress_now();
-        self.arrival(piece).map_or(1.0, |arrival| {
-            arrival.deco + (1.0 - arrival.deco) * progress
-        })
+        let from = self
+            .arrival(piece)
+            .map_or(1.0, |arrival| arrival.shade.deco);
+        from + (1.0 - from) * self.progress_now()
     }
 
     fn moving(&self, piece: usize) -> Range<usize> {
@@ -521,17 +603,11 @@ impl Stage for Motion {
     }
 
     fn glyph(&self, piece: usize, byte: usize) -> GlyphLook {
-        let still = GlyphLook {
-            offset: (0, 0),
-            alpha: 1.0,
-        };
-        let Some(arrival) = self.arrival(piece) else {
-            return still;
-        };
-        match arrival.from.binary_search_by_key(&byte, |(byte, _)| *byte) {
-            Ok(index) => arrival.from[index].1.at(self.progress_now()),
-            Err(_) => still,
-        }
+        let start = self.arrival(piece).and_then(|arrival| {
+            let found = arrival.from.binary_search_by_key(&byte, |(byte, _)| *byte);
+            found.ok().map(|index| arrival.from[index].1)
+        });
+        start.unwrap_or(Start::THERE).at(self.progress_now())
     }
 }
 

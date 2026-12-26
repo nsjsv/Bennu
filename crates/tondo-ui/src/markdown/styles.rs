@@ -163,12 +163,12 @@ pub(super) fn source_look(
 }
 
 /// 编辑器里一段字（段落、标题、列表项、引用）的样子：照原文排，符号藏起来，只露出光标碰着的——光标在里面（或挨着两头）
-/// 的行内格式，光标所在那一行开头的标题 `#`、引用 `>`、缩进和行尾的符号，光标挨着的列表符号。
+/// 的行内格式，光标所在那一行开头的标题 `#`、引用 `>`、缩进和行尾的符号，光标在里面的列表符号。
 pub(super) struct LiveLook {
     pub(super) text: String,
     pub(super) styles: Vec<SpanStyle>,
-    /// 列表的符号藏着：照样画成圆点、序号、待办框。
-    pub(super) marker_hidden: bool,
+    /// 列表的符号露着原文：到显示出来的第几个字节为止。藏着的画成圆点、序号、待办框。
+    pub(super) raw_marker: Option<usize>,
     pub(super) map: LiveMap,
 }
 
@@ -213,7 +213,7 @@ impl LiveMap {
     }
 }
 
-/// 光标碰着这一块的哪些符号（编辑器按它看这一块要不要重排）：光标在第几行、在哪几个行内格式里、挨没挨着列表符号。
+/// 光标碰着这一块的哪些符号（编辑器按它看这一块要不要重排）：光标在第几行、在哪几个行内格式里、在不在列表符号里。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reveal {
     line: usize,
@@ -231,7 +231,7 @@ impl Reveal {
         let first_line = &source[..super::collect::line_end(source, 0)];
         let marker = match kind {
             TextKind::ListItem { .. } => list_marker(first_line)
-                .is_some_and(|marker| marker.start <= caret && caret <= marker.end),
+                .is_some_and(|marker| within_marker(first_line, &marker, caret)),
             _ => false,
         };
         Self {
@@ -240,6 +240,13 @@ impl Reveal {
             marker,
         }
     }
+}
+
+/// 光标在 `line` 开头的列表符号 `marker` 里，或者它还没打完（后面的空格还没打）。在空格后面就是在写字了：刚起的一项
+/// 马上是圆点，打字时不再换。
+fn within_marker(line: &str, marker: &Range<usize>, caret: usize) -> bool {
+    let end = marker.end - usize::from(line[..marker.end].ends_with(' '));
+    marker.start <= caret && caret <= end
 }
 
 /// `kind` 这种一段字照原文 `source`（它占的那几行）排、藏了符号的样子；光标在原文第 `caret` 个字节（不在这一块是
@@ -304,9 +311,16 @@ pub(super) fn live_look(
     if source.len() > at {
         put(at..source.len(), markup);
     }
-    let marker_hidden = matches!(kind, TextKind::ListItem { .. })
-        && list_marker(&source[..super::collect::line_end(source, 0)])
-            .is_none_or(|marker| marker.is_empty() || hidden[marker.start]);
+    if text.is_empty() {
+        // 只有符号、又藏着的一项：光标、点它都在符号后面。
+        map.keep(0, source.len(), 0);
+    }
+    let raw_marker = match kind {
+        TextKind::ListItem { .. } => list_marker(&source[..super::collect::line_end(source, 0)]),
+        _ => None,
+    }
+    .filter(|marker| !hidden[marker.start])
+    .map(|marker| map.shown(marker.end));
     if let (Some(caret), Some(preedit)) = (caret, preedit) {
         let base = SpanStyle {
             weight,
@@ -317,7 +331,7 @@ pub(super) fn live_look(
     LiveLook {
         text,
         styles: out,
-        marker_hidden,
+        raw_marker,
         map,
     }
 }
@@ -364,7 +378,9 @@ fn hidden_bytes(
             }
             hidden[byte] = match (owner[byte], &marker) {
                 (Some(index), _) => !touches(&inline.elements[index]),
-                (None, Some(marker)) if marker.contains(&byte) => !touches(marker),
+                (None, Some(marker)) if marker.contains(&byte) => {
+                    !caret.is_some_and(|caret| within_marker(line, marker, caret))
+                }
                 // 整行都是符号（setext 标题的下划线）、行首的 `#`、`>`、缩进、行尾的 `#`：光标在这一行才露出来。
                 (None, _) => match (first, last) {
                     (Some(first), Some(last)) if byte > first && byte < last => false,

@@ -448,17 +448,9 @@ impl<S: 'static> Widget<S> for MarkdownEditor<S> {
             laid.sheet
                 .selection_rows(from, to, shown, &self.motion, edges)
         };
-        let origin = (page.x, page.y);
-        laid.sheet.paint(
-            painter,
-            cx,
-            page,
-            |_| Vec::new(),
-            rows,
-            &self.motion,
-        );
-        self.motion
-            .paint_ghosts(painter, cx.text, &cx.theme.palette, origin);
+        laid.sheet
+            .paint(painter, cx, page, |_| Vec::new(), rows, &self.motion);
+        self.motion.paint_ghosts(&laid.sheet, painter, cx, page);
         if let Some(preedit) = state.edit.preedit() {
             // 正在拼的字下面一道细线，和已经上屏的分开。
             let start = places.spot(state.edit.cursor());

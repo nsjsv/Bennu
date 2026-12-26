@@ -24,11 +24,9 @@ const BLOCK_GAP: f32 = 10.0;
 const HEADING_SPACE: f32 = 8.0;
 /// 列表每深一层、引用每多套一层往里缩多少。
 const INDENT: f32 = 20.0;
-/// 列表项前面的符号占多宽，和后面的字隔多远。
-const MARKER_WIDTH: f32 = 22.0;
-const MARKER_GAP: f32 = 4.0;
-/// 待办项的勾选框多大。
+/// 待办项的勾选框多大，和后面的字隔多远。
 const CHECK_SIZE: f32 = 14.0;
+const CHECK_GAP: f32 = 6.0;
 /// 引用左边那道竖条多宽，和字隔多远。
 const QUOTE_BAR: f32 = 3.0;
 const QUOTE_GAP: f32 = 12.0;
@@ -154,6 +152,15 @@ enum Deco {
     Panel {
         label: Option<TextLine>,
     },
+}
+
+impl Deco {
+    fn x(&self) -> f32 {
+        match self {
+            Deco::Marker { x, .. } | Deco::Check { x, .. } | Deco::Quote { x } => *x,
+            Deco::Plain | Deco::Panel { .. } => 0.0,
+        }
+    }
 }
 
 impl Sheet {
@@ -497,15 +504,21 @@ impl Piece {
         }
     }
 
-    /// 旁边有列表的点、待办框、引用的竖条（只有渲染好的块有）。
-    pub(crate) fn marked(&self) -> bool {
-        matches!(
-            self.body(),
-            Some(Body::Run(Run {
-                deco: Deco::Marker { .. } | Deco::Check { .. } | Deco::Quote { .. },
-                ..
-            }))
-        )
+    /// 旁边画的和 `other` 旁边的是同一种，离块左边一样远（都没画也算）。
+    pub(crate) fn marked_like(&self, other: &Piece) -> bool {
+        let deco = |piece: &Piece| match piece.body() {
+            Some(Body::Run(run)) => Some((std::mem::discriminant(&run.deco), run.deco.x())),
+            Some(Body::Table(_) | Body::Rule) | None => None,
+        };
+        deco(self) == deco(other)
+    }
+
+    /// 旁边画了东西（列表的点、引用的竖条、代码块的底）。
+    pub(crate) fn is_marked(&self) -> bool {
+        let Some(Body::Run(run)) = self.body() else {
+            return false;
+        };
+        !matches!(run.deco, Deco::Plain)
     }
 
     /// `keep` 的那些字节开头的字照现在排的样子另存一份，和每一截的颜色（换下去的字照原样淡出）。
@@ -547,7 +560,8 @@ impl Piece {
             } => {
                 let inline = &content.inline;
                 let spans = inline_styles(inline, text_weight(*kind));
-                let run = lay_text(shaper, *kind, *marker, &inline.text, spans);
+                let marker = marker.map(Mark::Drawn);
+                let run = lay_text(shaper, *kind, marker, &inline.text, spans);
                 (run.paragraph.height().ceil(), Body::Run(run))
             }
             Block::Code {
@@ -601,12 +615,15 @@ impl Piece {
     }
 
     /// 编辑器里的一段字（段落、标题、列表项、引用）照原文排、藏了符号的样子（`look`）：缩进、列表的点、引用的竖条
-    /// 和渲染好的一样，列表的符号露出来时不画点。
+    /// 和渲染好的一样；列表的符号露出来时不画点，字还在原来的地方。
     pub(crate) fn live(shaper: &mut Shaper<'_>, block: &Block, look: &LiveLook) -> Self {
         let Block::Text { kind, marker, .. } = block else {
             return Self::rendered(shaper, block);
         };
-        let marker = marker.filter(|_| look.marker_hidden);
+        let marker = match look.raw_marker {
+            Some(end) => Some(Mark::Written(&look.text[..end])),
+            None => marker.map(Mark::Drawn),
+        };
         let run = lay_text(shaper, *kind, marker, &look.text, look.styles.clone());
         Self::new(
             run.paragraph.height().ceil(),
@@ -665,11 +682,26 @@ fn text_weight(kind: TextKind) -> Option<FontWeight> {
     }
 }
 
-/// 排一段分截的字 `text`：缩进、列表的点（`marker`；列表项没给的不画）、引用的竖条照这一段是什么。
+/// 列表项前面的符号：画出来的，或者编辑器里露着的原文（连着前面的缩进，在这一段字的开头）。
+enum Mark<'a> {
+    Drawn(ListMarker),
+    Written(&'a str),
+}
+
+/// 列表项的字离它的符号多远：接在符号和一个空格后面，和打出来的一样宽。
+fn behind_marker(shaper: &mut Shaper<'_>, marker: ListMarker) -> f32 {
+    match marker {
+        ListMarker::Bullet => body_line(shaper, "- ").width(),
+        ListMarker::Ordered(number) => body_line(shaper, &format!("{number}. ")).width(),
+        ListMarker::Task { .. } => (CHECK_SIZE + CHECK_GAP) * shaper.form.scale,
+    }
+}
+
+/// 排一段分截的字 `text`：缩进、列表的符号（`mark`；没给的不画）、引用的竖条照这一段是什么。
 fn lay_text(
     shaper: &mut Shaper<'_>,
     kind: TextKind,
-    marker: Option<ListMarker>,
+    mark: Option<Mark<'_>>,
     text: &str,
     spans: Vec<SpanStyle>,
 ) -> Run {
@@ -682,22 +714,26 @@ fn lay_text(
         _ => (TextSize::Body, Tone::Text),
     };
     let (left, deco) = match kind {
-        TextKind::ListItem { depth } => {
+        TextKind::ListItem { depth, behind } => {
             let x = (depth as f32 * INDENT * px).round();
-            let left = x + ((MARKER_WIDTH + MARKER_GAP) * px).round();
-            let deco = match marker {
-                Some(ListMarker::Task { done }) => Deco::Check { x, done },
-                Some(ListMarker::Bullet) => Deco::Marker {
-                    label: body_line(shaper, "•"),
-                    x,
-                },
-                Some(ListMarker::Ordered(number)) => Deco::Marker {
-                    label: body_line(shaper, &format!("{number}.")),
-                    x,
-                },
-                None => Deco::Plain,
-            };
-            (left, deco)
+            let words = x + behind_marker(shaper, behind).round();
+            match mark {
+                Some(Mark::Written(raw)) => {
+                    // 原文伸到字的左边去，字不挪；最后的空格可能还没打，照打了算。缩进比画出来的还宽时从头排。
+                    let raw = body_line(shaper, &format!("{} ", raw.trim_end()));
+                    ((words - raw.width()).round().max(0.0), Deco::Plain)
+                }
+                Some(Mark::Drawn(ListMarker::Task { done })) => (words, Deco::Check { x, done }),
+                Some(Mark::Drawn(ListMarker::Bullet)) => {
+                    let label = body_line(shaper, "•");
+                    (words, Deco::Marker { label, x })
+                }
+                Some(Mark::Drawn(ListMarker::Ordered(number))) => {
+                    let label = body_line(shaper, &format!("{number}."));
+                    (words, Deco::Marker { label, x })
+                }
+                None => (words, Deco::Plain),
+            }
         }
         TextKind::Quote { depth } => {
             // 套了几层的，外面几层的竖条不重复画，只往里缩。

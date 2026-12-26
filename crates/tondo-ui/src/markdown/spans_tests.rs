@@ -202,26 +202,26 @@ fn heading_and_quote_marks_show_on_the_caret_line_and_an_underline_folds_away() 
 }
 
 #[test]
-fn a_list_marker_shows_only_when_the_caret_touches_it() {
-    let look = live("- [ ] task", None);
-    assert_eq!((look.text.as_str(), look.marker_hidden), ("task", true));
-    let look = live("- [ ] task", Some(8));
-    assert_eq!(
-        (look.text.as_str(), look.marker_hidden),
-        ("task", true),
-        "光标在字中间"
-    );
-    let look = live("- [ ] task", Some(6));
-    assert_eq!(
-        (look.text.as_str(), look.marker_hidden),
-        ("- [ ] task", false)
-    );
-    let look = live("- [ ] ", Some(6));
-    assert_eq!(
-        (look.text.as_str(), look.marker_hidden),
-        ("- [ ] ", false),
-        "空的一项"
-    );
+fn a_list_marker_shows_only_when_the_caret_is_in_it() {
+    let shown = |source, caret| {
+        let look = live(source, caret);
+        (look.text, look.raw_marker)
+    };
+    let drawn = |text: &str| (text.to_owned(), None);
+    let written = |text: &str, marker| (text.to_owned(), Some(marker));
+    assert_eq!(shown("- [ ] task", None), drawn("task"));
+    assert_eq!(shown("- [ ] task", Some(8)), drawn("task"), "光标在字中间");
+    assert_eq!(shown("- [ ] task", Some(6)), drawn("task"), "在字前面");
+    assert_eq!(shown("- [ ] task", Some(5)), written("- [ ] task", 6));
+    assert_eq!(shown("- [ ] ", Some(6)), drawn(""), "空的一项");
+    assert_eq!(shown("- [ ]", Some(5)), written("- [ ]", 5), "还没打完");
+    assert_eq!(shown("1.", Some(2)), written("1.", 2));
+}
+
+#[test]
+fn a_click_on_an_empty_item_lands_behind_its_marker() {
+    let look = live("- ", None);
+    assert_eq!((look.map.source(0), look.map.shown(2)), (2, 0));
 }
 
 #[test]

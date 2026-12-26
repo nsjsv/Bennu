@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use bennu_localization::tr;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
-    tag_tree_rows, SidebarLocation, SidebarLocationKind, SidebarSection, TagFold, TagTreeRow,
-    TRASH_KEY,
+    tag_tree_rows, SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarSection,
+    TagFold, TagTreeRow, TRASH_KEY,
 };
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::theme::tag_dot;
@@ -39,7 +39,11 @@ enum Place {
         filter: TagFilter,
         key: String,
     },
-    Device(StorageDeviceId),
+    /// `key` 是记先后用的（[`SidebarDeviceEntry::order_key`]）。
+    Device {
+        id: StorageDeviceId,
+        key: String,
+    },
     Connection(NetworkConnectionId),
 }
 
@@ -67,8 +71,7 @@ fn key(place: &Place) -> String {
         Place::Trash => TRASH_KEY.to_owned(),
         Place::PhoneReceive => "phone-receive".to_owned(),
         Place::SmartFolder(query) => query.clone(),
-        Place::Tag { key, .. } => key.clone(),
-        Place::Device(id) => id.as_str().to_owned(),
+        Place::Tag { key, .. } | Place::Device { key, .. } => key.clone(),
         Place::Connection(id) => id.as_str().to_owned(),
     }
 }
@@ -195,7 +198,7 @@ impl Rail<'_> {
                         true => IconSymbol::Lock,
                         false => IconSymbol::HardDrive,
                     };
-                    let place = Place::Device(device.id.clone());
+                    let place = device_place(device);
                     self.mounted_entry(
                         (device.label.clone(), icon, place),
                         device.is_mounted(),
@@ -277,13 +280,20 @@ pub(super) fn sidebar(
             Place::PhoneReceive => SessionMessage::PhoneReceive(PhoneReceiveMessage::Requested),
             Place::SmartFolder(query) => SessionMessage::SidebarSmartFolderPressed { query },
             Place::Tag { filter, .. } => SessionMessage::SidebarTagPressed { filter },
-            Place::Device(id) => SessionMessage::SidebarDevicePressed { id },
+            Place::Device { id, .. } => SessionMessage::SidebarDevicePressed { id },
             Place::Connection(id) => SessionMessage::SidebarConnectionPressed { id },
         };
         shell.session_message(portal, message);
     })
     .width(fill())
     .into()
+}
+
+fn device_place(device: &SidebarDeviceEntry) -> Place {
+    Place::Device {
+        id: device.id.clone(),
+        key: device.order_key().to_owned(),
+    }
 }
 
 /// 现在在哪：侧栏里没有这一处（别的文件夹、搜索框的搜索）时哪一项都不亮。
@@ -311,7 +321,7 @@ fn here(session: &PickerSession) -> Option<Place> {
     }
     let directory = session.target_directory()?;
     if let Some(device) = selected_sidebar_device(&sidebar.devices, directory) {
-        return Some(Place::Device(device.id.clone()));
+        return Some(device_place(device));
     }
     if let Some(connection) = sidebar.connections.iter().find(|connection| {
         connection

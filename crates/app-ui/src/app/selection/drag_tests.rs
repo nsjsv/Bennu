@@ -54,6 +54,7 @@ fn links_are_only_made_between_folders_on_this_computer() {
     let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
     browser.sidebar_devices.devices = vec![SidebarDeviceEntry {
         id: StorageDeviceId::new("gvfs"),
+        uuid: None,
         label: "gvfs".to_owned(),
         detail: None,
         size_bytes: 0,

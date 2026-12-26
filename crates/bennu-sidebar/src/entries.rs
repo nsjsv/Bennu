@@ -39,6 +39,7 @@ impl SidebarDeviceAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SidebarDeviceEntry {
     pub id: StorageDeviceId,
+    pub uuid: Option<String>,
     pub label: String,
     pub detail: Option<String>,
     pub size_bytes: u64,
@@ -68,6 +69,7 @@ impl SidebarDeviceEntry {
 
         Self {
             id: device.id,
+            uuid: device.uuid,
             label: device.label,
             detail,
             size_bytes: device.size_bytes,
@@ -78,6 +80,11 @@ impl SidebarDeviceEntry {
             can_unmount: device.can_unmount,
             removal: device.removal,
         }
+    }
+
+    /// 记先后用的键：分区自己的编号，没有的（手机、空盘）按系统给的名字。
+    pub fn order_key(&self) -> &str {
+        self.uuid.as_deref().unwrap_or(self.id.as_str())
     }
 
     pub fn primary_mount_path(&self) -> Option<&Path> {
@@ -313,6 +320,7 @@ mod tests {
     fn device(id: &str, mount_points: Vec<PathBuf>) -> SidebarDeviceEntry {
         SidebarDeviceEntry {
             id: StorageDeviceId::new(id),
+            uuid: None,
             label: id.to_owned(),
             detail: None,
             size_bytes: 0,

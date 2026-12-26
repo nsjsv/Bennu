@@ -6,10 +6,8 @@ use desktop_linux::{StorageDeviceId, StorageDeviceSnapshot};
 use super::FileBrowser;
 use crate::commands::{sidebar_device_action_command, sidebar_devices_command};
 use crate::model::{BrowserPaneId, Message, NavigationMode};
-use crate::sidebar_devices::{
-    SidebarDeviceAction, SidebarDeviceActionRequest, SidebarDeviceEntry,
-};
-use bennu_sidebar::{EncryptedUnlock, SidebarDeviceActionOutcome};
+use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest, SidebarDeviceEntry};
+use bennu_sidebar::{EncryptedUnlock, SidebarDeviceActionOutcome, SidebarSection};
 
 impl FileBrowser {
     pub(crate) fn sidebar_device_is_selected(&self, id: &StorageDeviceId) -> bool {
@@ -23,10 +21,21 @@ impl FileBrowser {
         &mut self,
         result: StorageDeviceSnapshot,
     ) -> Task<Message> {
-        if self.sidebar_devices.accept_loaded(result) {
-            sidebar_devices_command()
-        } else {
-            Task::none()
+        let reload = match self.sidebar_devices.accept_loaded(result) {
+            true => sidebar_devices_command(),
+            false => Task::none(),
+        };
+        Task::batch([reload, self.rekey_sidebar_devices()])
+    }
+
+    /// 0.7.0-rc.2 和更早的版本按系统给的名字记设备的先后，那时拖好的换成按分区编号记。
+    fn rekey_sidebar_devices(&mut self) -> Task<Message> {
+        let devices = self.sidebar_devices.devices.iter();
+        let renames = devices.map(|device| (device.id.as_str(), device.order_key()));
+        let order = &mut self.user_config.sidebar_order;
+        match order.rename_entries(SidebarSection::Devices, renames) {
+            true => self.persist_user_preferences_command(),
+            false => Task::none(),
         }
     }
 
@@ -176,6 +185,7 @@ mod tests {
             .accept_loaded(StorageDeviceSnapshot {
                 devices: vec![StorageDevice {
                     id: StorageDeviceId::GvfsVolume("activation:mtp://phone/".to_owned()),
+                    uuid: None,
                     label: "Phone".to_owned(),
                     device_path: None,
                     filesystem_type: "GVfs".to_owned(),
@@ -196,5 +206,64 @@ mod tests {
 
         assert!(browser.path_is_remote_mount(Path::new("/run/user/1000/gvfs/mtp:host=phone/DCIM")));
         assert!(!browser.path_is_remote_mount(Path::new("/home/user/DCIM")));
+    }
+
+    fn disk(name: &str, uuid: &str) -> StorageDevice {
+        StorageDevice {
+            id: StorageDeviceId::new(name),
+            uuid: Some(uuid.to_owned()),
+            label: uuid.to_owned(),
+            device_path: None,
+            filesystem_type: "ext4".to_owned(),
+            size_bytes: 0,
+            mount_state: StorageDeviceMountState::Unmounted,
+            access: StorageDeviceAccess::LocalFilesystem,
+            is_removable: false,
+            can_mount: true,
+            can_unmount: false,
+            can_eject: false,
+            can_power_off: false,
+            removal: None,
+        }
+    }
+
+    /// 重启后系统把两块盘的名字对调了，侧栏里的先后还跟着盘走；原来按名字记下的也一样。
+    #[test]
+    fn disks_stay_where_they_were_dragged_when_the_system_swaps_their_names() {
+        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let load = |browser: &mut FileBrowser, devices: [StorageDevice; 2]| {
+            drop(browser.accept_sidebar_devices(StorageDeviceSnapshot {
+                devices: devices.into(),
+                provider_failures: Vec::new(),
+            }));
+        };
+        let shown = |browser: &FileBrowser| -> Vec<String> {
+            let devices = browser.sidebar_devices.devices.clone();
+            let order = &browser.user_config.sidebar_order;
+            order
+                .entries(
+                    SidebarSection::Devices,
+                    devices,
+                    SidebarDeviceEntry::order_key,
+                )
+                .into_iter()
+                .map(|device| device.label)
+                .collect()
+        };
+        let by_name = ["sdb1", "sda1"].map(str::to_owned).into();
+        let order = &mut browser.user_config.sidebar_order;
+        order.arrange_entries(SidebarSection::Devices, by_name);
+
+        load(
+            &mut browser,
+            [disk("sda1", "photos"), disk("sdb1", "music")],
+        );
+        assert_eq!(shown(&browser), ["music", "photos"]);
+
+        load(
+            &mut browser,
+            [disk("sda1", "music"), disk("sdb1", "photos")],
+        );
+        assert_eq!(shown(&browser), ["music", "photos"], "名字对调以后");
     }
 }

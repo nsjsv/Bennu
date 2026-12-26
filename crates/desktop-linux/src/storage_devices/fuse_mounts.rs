@@ -116,6 +116,7 @@ impl From<FuseMount> for StorageDevice {
     fn from(mount: FuseMount) -> Self {
         Self {
             id: StorageDeviceId::FuseMount(mount.identity),
+            uuid: None,
             label: glib::filename_display_basename(&mount.path).to_string(),
             device_path: None,
             filesystem_type: mount.filesystem_type,

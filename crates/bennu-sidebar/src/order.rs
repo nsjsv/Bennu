@@ -92,6 +92,29 @@ impl SidebarOrder {
         *record = remembered(shown, record);
     }
 
+    /// `section` 组里记着的键换一个：`renames` 是旧的、新的。换了什么返回真。
+    pub fn rename_entries<'a>(
+        &mut self,
+        section: SidebarSection,
+        renames: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> bool {
+        let Some(record) = self.entries.get_mut(section.name()) else {
+            return false;
+        };
+        let mut renamed = false;
+        for (old, new) in renames {
+            let Some(place) = record.iter().position(|key| key == old && old != new) else {
+                continue;
+            };
+            match record.iter().any(|key| key == new) {
+                true => drop(record.remove(place)),
+                false => new.clone_into(&mut record[place]),
+            }
+            renamed = true;
+        }
+        renamed
+    }
+
     /// 标签树照记着的先后排：每一层里各自排，下层跟着上层走。
     pub fn tag_rows(&self, rows: Vec<TagTreeRow>) -> Vec<TagTreeRow> {
         match self.entries.get(SidebarSection::Tags.name()) {

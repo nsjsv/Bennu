@@ -147,6 +147,7 @@ mod tests {
     fn locked_device() -> SidebarDeviceEntry {
         SidebarDeviceEntry {
             id: StorageDeviceId::new("/org/freedesktop/UDisks2/block_devices/sdb1"),
+            uuid: None,
             label: "Backup".to_owned(),
             detail: None,
             size_bytes: 1 << 30,

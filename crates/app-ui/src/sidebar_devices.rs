@@ -128,6 +128,7 @@ mod tests {
         state.accept_loaded(StorageDeviceSnapshot {
             devices: vec![StorageDevice {
                 id: StorageDeviceId::new("disk"),
+                uuid: None,
                 label: "Disk".to_owned(),
                 device_path: Some(PathBuf::from("/dev/sdb1")),
                 filesystem_type: "vfat".to_owned(),
@@ -172,6 +173,7 @@ mod tests {
         let storage = StorageDeviceSnapshot {
             devices: vec![StorageDevice {
                 id: StorageDeviceId::new("disk"),
+                uuid: None,
                 label: "Disk".to_owned(),
                 device_path: Some(PathBuf::from("/dev/sdb1")),
                 filesystem_type: "vfat".to_owned(),

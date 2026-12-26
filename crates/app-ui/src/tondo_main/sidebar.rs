@@ -22,7 +22,9 @@ use crate::app::{FileBrowser, SidebarArrangement};
 use crate::model::{BrowserLocation, FileDropTarget, Message, SidebarBookmarkDropSlot};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::view::location_icon_symbol;
-use bennu_sidebar::{SidebarNetworkConnectionAction, SidebarSection, TRASH_KEY};
+use bennu_sidebar::{
+    SidebarDeviceEntry, SidebarNetworkConnectionAction, SidebarSection, TRASH_KEY,
+};
 
 #[path = "sidebar_tags.rs"]
 mod tags;
@@ -45,7 +47,11 @@ enum Place {
     Connection(NetworkConnectionId),
     /// 连着、但没保存的网络位置（地址栏里连的、别的程序连的），按挂在哪认。
     Unsaved(PathBuf),
-    Device(StorageDeviceId),
+    /// `key` 是记先后用的（[`SidebarDeviceEntry::order_key`]）。
+    Device {
+        id: StorageDeviceId,
+        key: String,
+    },
 }
 
 type Side = Nav<MainShell, Option<Place>>;
@@ -59,10 +65,9 @@ fn key(place: &Place) -> String {
         Place::LocalSend => "local-send".to_owned(),
         Place::LocalSendDevice(fingerprint) => format!("local-send:{fingerprint}"),
         Place::SmartFolder(query) => query.clone(),
-        Place::Tag { key, .. } => key.clone(),
+        Place::Tag { key, .. } | Place::Device { key, .. } => key.clone(),
         Place::Neighborhood => "neighborhood".to_owned(),
         Place::Connection(id) => id.as_str().to_owned(),
-        Place::Device(id) => id.as_str().to_owned(),
     }
 }
 
@@ -100,7 +105,7 @@ fn landing(browser: &FileBrowser, place: &Place) -> Option<FileDropTarget> {
             .entry(id)
             .and_then(|connection| connection.mount_path())
             .map(|mount| FileDropTarget::Directory(mount.to_path_buf())),
-        Place::Device(id) => browser
+        Place::Device { id, .. } => browser
             .sidebar_devices
             .devices
             .iter()
@@ -165,7 +170,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                 Place::Connection(id) => {
                     Message::NetworkConnection(NetworkConnectionMessage::Pressed(id))
                 }
-                Place::Device(id) => Message::SidebarDevicePressed(id),
+                Place::Device { id, .. } => Message::SidebarDevicePressed(id),
             };
             shell.dispatch(message);
         })
@@ -180,7 +185,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                 Place::Connection(id) => {
                     Message::NetworkConnection(NetworkConnectionMessage::MiddlePressed(pane, id))
                 }
-                Place::Device(id) => Message::SidebarDeviceMiddlePressed(pane, id),
+                Place::Device { id, .. } => Message::SidebarDeviceMiddlePressed(pane, id),
                 Place::LocalSend
                 | Place::LocalSendDevice(_)
                 | Place::SmartFolder(_)
@@ -406,7 +411,7 @@ fn devices(shell: &MainShell, sidebar: Side) -> Side {
             true => IconSymbol::Lock,
             false => IconSymbol::HardDrive,
         };
-        let place = Place::Device(device.id.clone());
+        let place = device_place(device);
         let (place, entry) = entry(shell, device.label.clone(), icon, place);
         let entry = with_status(
             entry,
@@ -470,7 +475,7 @@ fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
                 })
                 .collect()
         }
-        Some(Place::Device(id)) => {
+        Some(Place::Device { id, .. }) => {
             // 按下右键和菜单画出来之间设备可能刚被拔掉。
             let Some(device) = browser
                 .sidebar_devices
@@ -586,6 +591,13 @@ fn local_send_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
         .collect()
 }
 
+fn device_place(device: &SidebarDeviceEntry) -> Place {
+    Place::Device {
+        id: device.id.clone(),
+        key: device.order_key().to_owned(),
+    }
+}
+
 /// 现在在哪：侧栏里没有这一处（别的文件夹、不是按一个标签找的搜索）时哪一项都不亮。
 fn here(browser: &FileBrowser) -> Option<Place> {
     if let Some(device) = browser
@@ -594,7 +606,7 @@ fn here(browser: &FileBrowser) -> Option<Place> {
         .iter()
         .find(|device| browser.sidebar_device_is_selected(&device.id))
     {
-        return Some(Place::Device(device.id.clone()));
+        return Some(device_place(device));
     }
     let connections = &browser.network_connections;
     if let Some(connection) = connections

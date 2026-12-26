@@ -15,27 +15,27 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use tondo::{
-    Axis, Color, FontStyle, FontWeight, Key, KeyInput, Painter, Paragraph, PointerButton, Rect,
-    TextLine, Transfer,
-};
+use tondo::{Axis, Color, FontWeight, Painter, Paragraph, PointerButton, Rect, TextLine, Transfer};
 use tondo_ui::glide::{Glide, WHEEL_STEP};
-use tondo_ui::highlight::{TextToken, TokenKind};
+use tondo_ui::highlight::TokenKind;
 use tondo_ui::{
     newer, scroll_bar, Animation, Change, Children, Constraints, EditCommand, EditMenu, Editing,
     Element, Event, EventCx, Extent, LayoutCx, PaintCx, Status, Widget,
 };
 
-use crate::panel_text::wide_script_runs;
 use crate::preview_message::PreviewMessage;
 use crate::row_position::RowPosition;
 use crate::text_document::{
-    ClipboardTarget, FindEvent, JumpPlace, SearchDirection, TextJump, TextPosition,
-    TextPreviewDocument, TextViewerEvent, TextViewport, ViewerJump,
+    ClipboardTarget, JumpPlace, TextPosition, TextPreviewDocument, TextViewerEvent, TextViewport,
+    ViewerJump,
 };
-use crate::text_preview_viewer::{columns_in_row, selection_text, word_range};
+use crate::text_preview_viewer::word_range;
 use crate::text_view::{TextViewChange, TextViewSettings};
 use crate::tondo_panel::PreviewHost;
+
+use keys::{key, publish_primary, select_all, write_selection};
+use shaping::font_px;
+pub(crate) use shaping::match_color;
 
 /// 四周留白、行号栏左右的留白、行号栏和正文之间的空（逻辑像素）。
 const PADDING: f32 = 8.0;
@@ -50,10 +50,6 @@ const MULTI_CLICK_DISTANCE: f64 = 6.0;
 /// 拖着选到了上下边外面：每出去 1 逻辑像素每秒滚这么多，最快这么多。
 const AUTOSCROLL_GAIN: f32 = 20.0;
 const AUTOSCROLL_MAX: f32 = 4000.0;
-/// 搜索框里预先填上的选中文字最多多长。
-const SEED_MAX_BYTES: usize = 200;
-/// 翻一页翻看得见的这么多：留一截上一屏的，读着接得上。
-const PAGE_SHARE: f32 = 0.9;
 /// 右边留给滚动条的一条多宽（逻辑像素），和滚动区一样：字不伸进去，滑块不盖字。
 const BAR_WIDTH: f32 = 14.0;
 
@@ -221,223 +217,7 @@ impl<H: PreviewHost> TextViewer<H> {
     }
 }
 
-/// 字号（逻辑像素）换成排字用的物理像素。
-fn font_px(view: TextViewSettings, scale: f32) -> f32 {
-    view.font_size() * scale
-}
-
-/// 一行字按字体分段（全角文字用界面字体，其余等宽）再按记号切开：每截的字、字体、记号种类。
-fn spans<'a>(
-    content: &'a str,
-    tokens: &[TextToken],
-) -> Vec<(&'a str, FontStyle, Option<TokenKind>)> {
-    let style = |wide: bool| FontStyle {
-        weight: FontWeight::Regular,
-        italic: false,
-        monospace: !wide,
-    };
-    let mut spans = Vec::new();
-    for (run, wide) in wide_script_runs(content) {
-        let mut position = run.start;
-        for token in tokens
-            .iter()
-            .filter(|token| token.range.start < run.end && token.range.end > run.start)
-        {
-            let start = token.range.start.max(run.start);
-            let end = token.range.end.min(run.end);
-            if start > position {
-                spans.push((&content[position..start], style(wide), None));
-            }
-            spans.push((&content[start..end], style(wide), Some(token.kind)));
-            position = end;
-        }
-        if position < run.end || run.is_empty() {
-            spans.push((&content[position..run.end], style(wide), None));
-        }
-    }
-    if spans.is_empty() {
-        spans.push(("", style(false), None));
-    }
-    spans
-}
-
 impl<H: PreviewHost> TextViewer<H> {
-    /// 和文档、设置对上：换了文档从头来；字号、换行、缩放变了重排并留在看的那一行；文档发来新的跳转就照做。
-    fn sync(&mut self, cx: &mut LayoutCx<'_, H>, document: &TextPreviewDocument, own: Extent) {
-        let scale = cx.scale();
-        let view = self.view;
-        let state = &mut self.state;
-        if state.document != Some(document.id()) {
-            *state = State {
-                document: Some(document.id()),
-                ..State::default()
-            };
-            state.position.anchor = document.rows().front().map_or(0, |row| row.start);
-        }
-        state.scale = scale;
-        let shaped_for = (view, scale.to_bits());
-        if state.shaped_for != Some(shaped_for) {
-            let previous = state.position.line_height;
-            // 一行多高按真排出来的量：和画的时候一样高。
-            let probe = cx.text().rich_line(
-                &[("0", FontStyle::from(FontWeight::Regular))],
-                font_px(view, scale),
-            );
-            state.position.line_height = probe.height() / scale;
-            if previous > 0.0 {
-                state.position.pixel *= state.position.line_height / previous;
-            }
-            state.position.forget_heights();
-            state.rows.clear();
-            state.numbers.clear();
-            state.widest = 0.0;
-            state.scroll_x = 0.0;
-            state.digits = 0;
-            state.shaped_for = Some(shaped_for);
-        }
-        let digits = (document.largest_line_number().max(1).ilog10() as usize + 1).max(MIN_DIGITS);
-        if state.digits != digits {
-            state.digits = digits;
-            let probe = cx
-                .text()
-                .rich_line(&[(&"0".repeat(digits), mono())], font_px(view, scale));
-            state.gutter_width = (probe.width() / scale).ceil() + GUTTER_PADDING * 2.0;
-            state.numbers.clear();
-        }
-        let logical = |physical: f32| physical / scale;
-        state.text_width =
-            (logical(own.width) - state.gutter_width - GUTTER_GAP - PADDING * 2.0 - BAR_WIDTH)
-                .max(0.0);
-        state.position.viewport_height = (logical(own.height) - PADDING * 2.0).max(0.0);
-        if state.revision != Some(document.revision()) {
-            state.revision = Some(document.revision());
-            state.position.keep_heights_within(document);
-        }
-        if let Some(jump) = document.jump() {
-            if state.jump != Some(jump.revision) {
-                state.jump = Some(jump.revision);
-                state.thumb_waiting = None;
-                apply_jump(state, document, jump);
-            }
-        }
-        if let Some(fraction) = state.thumb.take() {
-            state.vertical.stop();
-            state.thumb_waiting = None;
-            if let Some(jump) = state.position.scroll_to_fraction(document, fraction) {
-                state.thumb_waiting = Some(fraction);
-                state.outbox.push(TextViewerEvent::JumpRequested(jump));
-            }
-        }
-        state.position.normalize(document);
-        let (down, right) = std::mem::take(&mut state.pending);
-        if down != 0.0 && state.position.scroll_by(document, down) != down {
-            state.vertical.stop();
-        }
-        if right != 0.0 {
-            let before = state.scroll_x;
-            state.scroll_x = (before + right).clamp(0.0, state.max_scroll_x(view.wrap));
-            if state.scroll_x - before != right {
-                state.horizontal.stop();
-            }
-        }
-    }
-
-    /// 排看得见的行：仍在视口里的接着用，新进来的才排。从顶上那一行往下一行行排、按排出来的高度往下走，不先按估的
-    /// 行高圈出一屏：超长行切成的一段换行后几百行高，按估的一屏要排几十段。
-    fn shape_rows(&mut self, cx: &mut LayoutCx<'_, H>, document: &TextPreviewDocument) {
-        let view = self.view;
-        let state = &mut self.state;
-        let scale = state.scale;
-        let wrap_width = view.wrap.then_some(state.text_width * scale);
-        let mut previous = std::mem::take(&mut state.rows);
-        let rows = document.rows();
-        // 上面 sync 里 normalize 过：窗口里有行时顶上那一行一定是其中一行的起点。
-        let mut index = match rows.is_empty() {
-            true => 0,
-            false => state
-                .position
-                .anchor_index(document)
-                .expect("normalize 以后顶上那一行是窗口里一行的起点"),
-        };
-        let mut y = -state.position.pixel;
-        while index < rows.len() && y < state.position.viewport_height {
-            let row = &rows[index];
-            index += 1;
-            let tokens = document.row_tokens(row.start);
-            let reused = previous
-                .iter()
-                .position(|shaped| {
-                    shaped.start == row.start
-                        && shaped.end == row.end
-                        && shaped.colored == tokens.is_some()
-                })
-                .map(|at| previous.swap_remove(at));
-            let mut shaped = match reused {
-                Some(shaped) => shaped,
-                None => {
-                    let pieces = spans(&row.text, tokens.map_or(&[][..], |tokens| &tokens[..]));
-                    let styled: Vec<(&str, FontStyle)> = pieces
-                        .iter()
-                        .map(|(text, style, _)| (*text, *style))
-                        .collect();
-                    let paragraph =
-                        cx.text()
-                            .rich_paragraph(&styled, font_px(view, scale), wrap_width);
-                    state
-                        .position
-                        .note_height(row.start, paragraph.height() / scale);
-                    state.widest = state.widest.max(paragraph.width() / scale);
-                    ShapedRow {
-                        start: row.start,
-                        end: row.end,
-                        colored: tokens.is_some(),
-                        paragraph,
-                        kinds: pieces.into_iter().map(|(_, _, kind)| kind).collect(),
-                        marks: Vec::new(),
-                        marks_revision: None,
-                        y,
-                    }
-                }
-            };
-            shaped.y = y;
-            if shaped.marks_revision != Some(document.revision()) {
-                shaped.marks = match_marks(document, row, &shaped.paragraph);
-                shaped.marks_revision = Some(document.revision());
-            }
-            y += state.position.row_height(row.start);
-            if y > 0.0 {
-                state.rows.push(shaped);
-            }
-        }
-        state.scroll_x = state.scroll_x.min(state.max_scroll_x(view.wrap));
-
-        let mut previous = std::mem::take(&mut state.numbers);
-        let shaped: Vec<(u64, f32)> = state.rows.iter().map(|row| (row.start, row.y)).collect();
-        for (start, y) in shaped {
-            let Ok(index) = document.row_index(start) else {
-                continue;
-            };
-            let row = &rows[index];
-            let Some(number) = row.line_number.filter(|_| row.is_line_start()) else {
-                continue;
-            };
-            let reused = previous
-                .iter()
-                .position(|shaped| shaped.start == start && shaped.number == number)
-                .map(|at| previous.swap_remove(at));
-            let mut entry = reused.unwrap_or_else(|| ShapedNumber {
-                start,
-                number,
-                line: cx
-                    .text()
-                    .rich_line(&[(&(number + 1).to_string(), mono())], font_px(view, scale)),
-                y,
-            });
-            entry.y = y;
-            state.numbers.push(entry);
-        }
-    }
-
     /// 右边的滚动条：滑块按位置、看得见的占多少摆，拖到哪交回来（排版时照着滚）。
     fn place_bar(&mut self, cx: &mut LayoutCx<'_, H>, document: &TextPreviewDocument, own: Extent) {
         let Some(&bar) = cx.children().first() else {
@@ -521,199 +301,6 @@ impl<H: PreviewHost> TextViewer<H> {
             });
         }
         status
-    }
-}
-
-/// 选好了：写主选区（中键粘贴）。选到窗口外的交给引擎后台读；太大的不写，也不提示。
-fn publish_primary(
-    state: &mut State,
-    document: Option<&TextPreviewDocument>,
-    effects: &mut Effects,
-) {
-    write_selection(state, document, effects, ClipboardTarget::Primary);
-}
-
-/// 把选中的写到剪贴板或主选区：全在窗口里的直接拼出来，有一头在窗口外的让引擎读。
-fn write_selection(
-    state: &mut State,
-    document: Option<&TextPreviewDocument>,
-    effects: &mut Effects,
-    target: ClipboardTarget,
-) {
-    let (Some((from, to)), Some(document)) = (state.selected(), document) else {
-        return;
-    };
-    if !TextPreviewDocument::copy_fits(from, to) {
-        match target {
-            ClipboardTarget::Standard => state.outbox.push(TextViewerEvent::CopyRefused),
-            // 一选就写的主选区不打扰人。
-            ClipboardTarget::Primary => {}
-        }
-        return;
-    }
-    match selection_text(document, from, to) {
-        Some(text) if text.is_empty() => {}
-        Some(text) => match target {
-            ClipboardTarget::Standard => effects.copy = Some(text),
-            ClipboardTarget::Primary => effects.primary = Some(text),
-        },
-        None => state
-            .outbox
-            .push(TextViewerEvent::CopyRequested { from, to, target }),
-    }
-}
-
-/// 拿着键盘焦点时按的键。用不上的交给外面（宿主关窗口的 Esc、切换文件的方向键）。
-fn key(
-    state: &mut State,
-    document: &TextPreviewDocument,
-    input: &KeyInput,
-    effects: &mut Effects,
-) -> Status {
-    let modifiers = input.modifiers;
-    let text = input.text.as_deref().map(str::to_ascii_lowercase);
-    let find = |event| TextViewerEvent::Find(event);
-    let event = match (input.key, text.as_deref()) {
-        (Key::Escape, _) => {
-            if document.find_bar().is_some() {
-                Some(find(FindEvent::Close))
-            } else if state.selected().is_some() {
-                state.anchor = state.cursor;
-                effects.change |= Change::PAINT;
-                return Status::Handled;
-            } else {
-                return Status::Ignored;
-            }
-        }
-        (Key::Function(3), _) => Some(find(FindEvent::Step(if modifiers.shift {
-            SearchDirection::Backward
-        } else {
-            SearchDirection::Forward
-        }))),
-        (_, Some("f")) if modifiers.ctrl => Some(find(FindEvent::OpenSearch {
-            seed: seed(state, document),
-        })),
-        (_, Some("g")) if modifiers.ctrl => Some(find(FindEvent::OpenGoto)),
-        (_, Some("=" | "+")) if modifiers.ctrl => {
-            Some(TextViewerEvent::ChangeView(TextViewChange::ZoomIn))
-        }
-        (_, Some("-" | "_")) if modifiers.ctrl => {
-            Some(TextViewerEvent::ChangeView(TextViewChange::ZoomOut))
-        }
-        (_, Some("0")) if modifiers.ctrl => {
-            Some(TextViewerEvent::ChangeView(TextViewChange::ZoomReset))
-        }
-        (_, Some("z")) if modifiers.alt && !modifiers.ctrl => {
-            Some(TextViewerEvent::ChangeView(TextViewChange::ToggleWrap))
-        }
-        (_, Some("c")) if modifiers.ctrl => {
-            write_selection(state, Some(document), effects, ClipboardTarget::Standard);
-            return Status::Handled;
-        }
-        (_, Some("a")) if modifiers.ctrl => {
-            select_all(state, document, effects);
-            return Status::Handled;
-        }
-        (Key::Home, _) => Some(TextViewerEvent::JumpRequested(TextJump::Start)),
-        (Key::End, _) => Some(TextViewerEvent::JumpRequested(TextJump::End)),
-        (Key::Up | Key::Down | Key::PageUp | Key::PageDown, _) => {
-            let line = state.position.line_height;
-            let page = state.position.viewport_height * PAGE_SHARE;
-            let distance = match input.key {
-                Key::Up => -line,
-                Key::Down => line,
-                Key::PageUp => -page,
-                _ => page,
-            };
-            state.pending.0 += distance;
-            effects.change |= Change::LAYOUT | Change::PAINT;
-            return Status::Handled;
-        }
-        _ => None,
-    };
-    match event {
-        Some(event) => {
-            state.outbox.push(event);
-            Status::Handled
-        }
-        None => Status::Ignored,
-    }
-}
-
-/// 全选是从文件头到文件尾两个位置，不把整篇读进来。
-fn select_all(state: &mut State, document: &TextPreviewDocument, effects: &mut Effects) {
-    state.anchor = Some(TextPosition { row: 0, column: 0 });
-    state.cursor = Some(TextPosition {
-        row: document.len(),
-        column: 0,
-    });
-    publish_primary(state, Some(document), effects);
-    effects.change |= Change::PAINT;
-}
-
-/// 打开搜索时预先填上的：选区在一段之内、不太长时选的那几个字。
-fn seed(state: &State, document: &TextPreviewDocument) -> Option<String> {
-    let (from, to) = state.selected()?;
-    if from.row != to.row {
-        return None;
-    }
-    // 选区那一段可能已经滚出读进来的窗口了：那就不预先填。
-    let index = document.row_index(from.row).ok()?;
-    let text = &document.rows()[index].text;
-    let low = text.floor_char_boundary(from.column);
-    let high = text.floor_char_boundary(to.column);
-    (high - low <= SEED_MAX_BYTES && low < high).then(|| text[low..high].to_owned())
-}
-
-/// 这一行里各处匹配的底色。匹配按起点排好，一处匹配最多跨两段，所以只要再看起点在这一行之前的最后一处。
-fn match_marks(
-    document: &TextPreviewDocument,
-    row: &crate::text_document::TextRow,
-    paragraph: &Paragraph,
-) -> Vec<(Rect, bool)> {
-    let matches = document.search_matches();
-    if matches.is_empty() {
-        return Vec::new();
-    }
-    let current = document.current_match();
-    let first = matches
-        .partition_point(|found| found.start.row < row.start)
-        .saturating_sub(1);
-    let mut marks = Vec::new();
-    for found in &matches[first..] {
-        if found.start.row > row.start {
-            break;
-        }
-        let Some((from, to)) = columns_in_row(row, found.start, found.end) else {
-            continue;
-        };
-        let is_current = current == Some(*found);
-        marks.extend(
-            paragraph
-                .spans(from..to)
-                .into_iter()
-                .map(|rect| (rect, is_current)),
-        );
-    }
-    marks
-}
-
-/// 匹配的底色：浅黄，当前那处橙；深色底上淡一点。
-pub(crate) fn match_color(palette: &tondo_ui::Palette, current: bool) -> Color {
-    let dark = palette.window.r + palette.window.g + palette.window.b < 1.5;
-    match (current, dark) {
-        (false, false) => Color::rgba(250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0, 0.38),
-        (false, true) => Color::rgba(250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0, 0.24),
-        (true, false) => Color::rgba(249.0 / 255.0, 115.0 / 255.0, 22.0 / 255.0, 0.55),
-        (true, true) => Color::rgba(251.0 / 255.0, 146.0 / 255.0, 60.0 / 255.0, 0.55),
-    }
-}
-
-fn mono() -> FontStyle {
-    FontStyle {
-        weight: FontWeight::Regular,
-        italic: false,
-        monospace: true,
     }
 }
 
@@ -1166,6 +753,8 @@ impl<H: PreviewHost> From<TextViewer<H>> for Element<H> {
     }
 }
 
+mod keys;
+mod shaping;
 #[cfg(test)]
 #[path = "tondo_text_viewer_tests.rs"]
 mod tests;

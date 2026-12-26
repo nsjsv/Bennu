@@ -1,4 +1,6 @@
 use super::*;
+use crate::text_document::index::IndexCursor;
+use crate::text_document::rows::LineCountAt;
 
 use super::test_support::settle;
 

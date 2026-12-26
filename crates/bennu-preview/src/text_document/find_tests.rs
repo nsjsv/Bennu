@@ -1,3 +1,4 @@
+use crate::text_document::search_scan::TextMatch;
 use crate::text_document::test_support::settle;
 use crate::text_document::*;
 

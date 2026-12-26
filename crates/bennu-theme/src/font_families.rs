@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use cosmic_text::{fontconfig_faces, fontdb, skrifa, Fallback, FontSystem};
+use cosmic_text::{fontconfig_faces, fontdb, skrifa, Fallback};
 use skrifa::MetadataProvider;
 use tondo::fonts::interface_fonts;
 use unicode_script::UnicodeScript;

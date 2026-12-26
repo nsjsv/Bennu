@@ -10,11 +10,15 @@ mod highlight;
 mod index;
 mod line_breaks;
 mod open;
+mod reading;
 mod rendered_find;
 mod rows;
 mod search_scan;
 mod watch;
 mod window;
+
+pub use reading::TextReadReply;
+pub(crate) use reading::{RowsRequest, TextRead, TextReadReplyKind};
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -27,21 +31,18 @@ pub(crate) use find::TextFind;
 use find::WindowChange;
 pub(crate) use find::{FindBar, SearchSummary};
 use highlight::HighlightState;
-pub(crate) use highlight::{highlight_worker, HighlightStart, HighlightedRows};
+pub(crate) use highlight::{highlight_worker, HighlightedRows};
 pub(crate) use index::{IndexProgress, LineCountStatus};
 pub(crate) use open::MARKDOWN_RENDER_LIMIT_BYTES;
 pub(crate) use open::{FileChange, JumpPlace, RowBatch, TextJump, TextOpened};
 pub(crate) use rows::{TextPosition, TextRow};
-pub(crate) use search_scan::{SearchDirection, TextMatch};
+pub(crate) use search_scan::SearchDirection;
 pub(crate) use watch::text_file_watch_subscription;
 
-pub(crate) use index::{count_lines, line_start_for_number, IndexCursor, LineSeek};
+pub(crate) use index::{count_lines, line_start_for_number};
 pub(crate) use open::{check_file_change, file_stamp, open_text, read_rows, FileStamp};
-pub(crate) use rows::{read_full, ByteSource, LineCountAt, RowBudget, RowReader, RowStart};
-pub(crate) use search_scan::{
-    count_matches, find_match, match_ordinal, CountProgress, MatchScanner, SearchCheckpoint,
-    SearchMatcher,
-};
+pub(crate) use rows::{read_full, ByteSource, RowBudget, RowReader};
+pub(crate) use search_scan::{count_matches, find_match, match_ordinal, MatchScanner};
 
 use index::LineIndex;
 
@@ -127,120 +128,6 @@ pub enum FindEvent {
 pub enum ClipboardTarget {
     Standard,
     Primary,
-}
-
-impl ClipboardTarget {}
-
-/// 后台读取的回复；内容只有引擎和文档看得懂。
-#[derive(Debug, Clone)]
-pub struct TextReadReply(pub(crate) TextReadReplyKind);
-
-#[derive(Debug, Clone)]
-pub(crate) enum TextReadReplyKind {
-    Rows {
-        generation: u64,
-        request: RowsRequest,
-        outcome: Result<RowBatch, String>,
-    },
-    Number {
-        generation: u64,
-        line_start: u64,
-        outcome: Result<u64, String>,
-    },
-    Index(IndexProgress),
-    FileChecked(Result<(FileChange, Option<FileStamp>), String>),
-    Selection {
-        target: ClipboardTarget,
-        outcome: Result<String, String>,
-    },
-    HighlightLanguage(Option<tondo_ui::highlight::HighlightLanguage>),
-    HighlightRows(HighlightedRows),
-    SearchCounted {
-        generation: u64,
-        progress: CountProgress,
-    },
-    SearchFound {
-        generation: u64,
-        outcome: Result<Option<TextMatch>, String>,
-    },
-    SearchOrdinal {
-        generation: u64,
-        at: TextMatch,
-        outcome: Result<u64, String>,
-    },
-    LineStart {
-        line: u64,
-        outcome: Result<u64, String>,
-    },
-    Reopened(Result<Arc<TextOpened>, String>),
-}
-
-/// 文档要的后台读取。
-#[derive(Debug)]
-pub(crate) enum TextRead {
-    Rows {
-        generation: u64,
-        request: RowsRequest,
-    },
-    /// 窗口第一行（一个原始行的行首）的行号。
-    Number {
-        generation: u64,
-        line_start: u64,
-        known: LineCountAt,
-    },
-    Count {
-        start: IndexCursor,
-        first_checkpoint: usize,
-        len: u64,
-        cancel: CancellationToken,
-    },
-    /// 启动这个文档的高亮线程。
-    Highlight(HighlightStart),
-    /// 等高亮线程给这些行上色的回复（被更新的请求替换时取消）。
-    HighlightRows(futures::channel::oneshot::Receiver<HighlightedRows>),
-    /// 从检查点 `start` 往后数匹配。
-    SearchCount {
-        generation: u64,
-        matcher: SearchMatcher,
-        start: SearchCheckpoint,
-        cancel: CancellationToken,
-    },
-    /// 从 `from`（所在原始行行首 `line_start`）往后/往前找下一个匹配。
-    SearchFind {
-        generation: u64,
-        matcher: SearchMatcher,
-        line_start: u64,
-        from: TextPosition,
-        direction: SearchDirection,
-        cancel: CancellationToken,
-    },
-    /// 匹配 `at` 是第几个：从检查点 `from` 数到它。
-    SearchOrdinal {
-        generation: u64,
-        matcher: SearchMatcher,
-        at: TextMatch,
-        from: SearchCheckpoint,
-        cancel: CancellationToken,
-    },
-    /// 第 `line` 行（从 0 数）的行首。
-    LineStart { line: u64, seek: LineSeek },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowsRequest {
-    Forward {
-        from: RowStart,
-        line_number: Option<u64>,
-    },
-    Backward {
-        before: RowStart,
-        line_number: Option<u64>,
-    },
-    Around {
-        jump: TextJump,
-        floor: Option<RowStart>,
-        known: Option<LineCountAt>,
-    },
 }
 
 /// 渲染的样子看到了哪：文件改写了重新打开、换成编辑器时还停在那里。停靠栏和预览窗口可以同时画着同一份，各记各的。
@@ -806,64 +693,14 @@ impl TextPreviewDocument {
     }
 }
 
-#[cfg(test)]
-impl TextPreviewDocument {}
-
-/// 测试用：把内存里的 UTF-8 字节当成文件打开，窗口读在 `jump` 处。
-#[cfg(test)]
-pub(crate) fn document_from_bytes(bytes: Vec<u8>, jump: TextJump) -> TextPreviewDocument {
-    let opened = opened_from_bytes(bytes, jump, TextPreviewFormat::Plain);
-    TextPreviewDocument::open(1, PathBuf::from("/tmp/text-preview-test.txt"), &opened).0
-}
-
-/// 测试用：内存里的 UTF-8 字节打开后的样子。Markdown、CSV 照真的那样解析出渲染形态。
-#[cfg(test)]
-pub(crate) fn opened_from_bytes(
-    bytes: Vec<u8>,
-    jump: TextJump,
-    format: TextPreviewFormat,
-) -> TextOpened {
-    let whole = String::from_utf8_lossy(&bytes).into_owned();
-    let markdown =
-        (format == TextPreviewFormat::Markdown).then(|| Arc::new(Document::parse(&whole)));
-    let table = (format == TextPreviewFormat::Delimited)
-        .then(|| Arc::new(DelimitedTable::parse(&whole, true)));
-    let len = bytes.len() as u64;
-    let source: Arc<dyn ByteSource> = Arc::new(bytes);
-    let decoding = TextDecoding::new(encoding_rs::UTF_8, 0);
-    let reader = RowReader {
-        source: source.as_ref(),
-        decoding,
-        len,
-    };
-    let known = Some(LineCountAt {
-        offset: 0,
-        lines_before: 0,
-    });
-    let batch = open::rows_around(&reader, jump, None, known).expect("rows");
-    TextOpened {
-        source,
-        decoding,
-        encoding_chosen: false,
-        stamp: FileStamp {
-            identity: (0, 0),
-            len,
-            modified: None,
-            tail: Vec::new(),
-        },
-        batch,
-        markdown,
-        table,
-        format,
-    }
-}
-
 fn decoding_lookahead() -> u64 {
     decoding::CUT_LOOKAHEAD_BYTES
 }
 
 #[cfg(test)]
 pub(crate) mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{document_from_bytes, opened_from_bytes};
 
 #[cfg(test)]
 #[path = "document_tests.rs"]

@@ -87,8 +87,10 @@ pub(super) fn subscribe(
         .map(|(watched, _)| watched.clone());
     let watched = match heard {
         Some(watched) => watched,
-        // 没人听这个目录；这条路径上要是还记着别的目录，那个已经删了或者挪走了。
+        // 没人听这个目录；这条路径上要是还记着别的目录，那个已经删了或者挪走了。挪走的还听得到，它的变化会当成
+        // 这条路径上的报来，先撤掉。
         None => {
+            unwatch(&mut watcher, directory);
             watcher.watch(directory, RecursiveMode::NonRecursive)?;
             directory.to_path_buf()
         }
@@ -131,19 +133,24 @@ impl Drop for Registration {
         if !unheard {
             return;
         }
-        match watcher.unwatch(&self.watched) {
-            Ok(()) => {}
-            // 目录删了 notify 自己撤了（找不到）；挪走、卸载了内核撤了（EINVAL）。都已经不在听了。
-            Err(error) if is_already_unwatched(&error) => {}
-            // 丢弃时没有调用方可报：记下来，这个监听一直占着 inotify 的名额。
-            Err(error) => tracing::warn!(
-                target: "file_core::watch",
-                event = "directory_watch_not_removed",
-                path = %self.watched.display(),
-                %error,
-                "directory watch could not be removed after its last listener left"
-            ),
-        }
+        unwatch(&mut watcher, &self.watched);
+    }
+}
+
+/// 撤掉 `directory` 这条路径上的 inotify 监听；没有就算了。
+fn unwatch(watcher: &mut RecommendedWatcher, directory: &Path) {
+    match watcher.unwatch(directory) {
+        Ok(()) => {}
+        // 目录删了 notify 自己撤了（找不到）；挪走、卸载了内核撤了（EINVAL）。都已经不在听了。
+        Err(error) if is_already_unwatched(&error) => {}
+        // 撤不掉不碍着接着听别的，没有要给用户看的：记下来，这个监听一直占着 inotify 的名额。
+        Err(error) => tracing::warn!(
+            target: "file_core::watch",
+            event = "directory_watch_not_removed",
+            path = %directory.display(),
+            %error,
+            "directory watch could not be removed"
+        ),
     }
 }
 

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+use bennu_subprocess::outside_environment;
 use gio::glib;
 use gio::prelude::*;
 use gio_unix::prelude::*;
@@ -420,6 +421,18 @@ fn in_terminal(app: &DesktopAppInfo, prefix: &str) -> Result<DesktopAppInfo, Ope
         .ok_or_else(|| not_started("the program's desktop file is not usable".to_owned()))
 }
 
+/// GIO 起程序时用的环境（见 [`outside_environment`]）。
+pub(crate) fn launch_context() -> gio::AppLaunchContext {
+    let context = gio::AppLaunchContext::new();
+    for (name, value) in outside_environment() {
+        match value {
+            Some(value) => context.setenv(name, value),
+            None => context.unsetenv(name),
+        }
+    }
+    context
+}
+
 /// 起的程序和 Bennu 所在的终端断开标准输入输出：vim 这类程序不能抢走启动 Bennu 的那个终端。
 fn launch(app: &DesktopAppInfo, paths: &[PathBuf]) -> Result<(), OpenError> {
     let not_started = |reason: String| OpenError::Launch {
@@ -438,7 +451,7 @@ fn launch(app: &DesktopAppInfo, paths: &[PathBuf]) -> Result<(), OpenError> {
         .map_err(|error| not_started(error.to_string()))?;
     app.launch_uris_as_manager_with_fds(
         &uris,
-        None::<&gio::AppLaunchContext>,
+        Some(&launch_context()),
         glib::SpawnFlags::SEARCH_PATH,
         None,
         None,

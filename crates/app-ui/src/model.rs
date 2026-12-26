@@ -30,7 +30,6 @@ use crate::config::{RenderingGpuPreference, UiLanguage, UiLanguageSetting, UserC
 use crate::network_connections::NetworkConnectionMessage;
 use crate::shortcuts::CaptureSlot;
 use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
-use crate::startup_rendering::StartupRenderingEnvironmentStatus;
 use crate::thumbnail_cache::ThumbnailLoadOutcome;
 use file_operations::FileOperationCompletion;
 use file_operations::QueuedTransfer;
@@ -917,7 +916,6 @@ pub(crate) struct StartupEnvironment {
     /// 各文件夹单独选过的排序。启动目录一读就要用，所以和设置一起读，不等状态库那一步。
     pub(crate) folder_sorts: Result<Vec<bennu_state::StoredFolderSort>, String>,
     pub(crate) state_database_path: PathBuf,
-    pub(crate) rendering_environment_status: StartupRenderingEnvironmentStatus,
 }
 
 /// 文件区菜单在哪儿打开：文件夹里能粘贴、新建；搜索结果里没有落点，多一项「打开所在

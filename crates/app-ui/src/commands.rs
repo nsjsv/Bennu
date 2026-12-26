@@ -6,6 +6,7 @@ use bennu_state::{
     BrowserSessionStore, FolderSortChange, FolderSortStore, StateDatabase, StoredFolderSort,
     StoredWindowSize, UserSettingsStore, WindowSizeStore,
 };
+use bennu_subprocess::outside_command;
 use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
 use file_core::{
     check_transfer_conflicts as check_core_transfer_conflicts,
@@ -22,7 +23,6 @@ use crate::model::{
     AddressSuggestionRequest, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
     StartupSessionPlanRequest, TransferConflictMode,
 };
-use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 use crate::startup_trace;
 use crate::thumbnail_cache::{
     ThumbnailLoadOutcome, ThumbnailLoadPolicy, ThumbnailLoadResult, ThumbnailWork,
@@ -114,11 +114,9 @@ pub(crate) use startup_paths::{
     startup_directory_validation_command, startup_session_plan_command,
 };
 
-pub(crate) fn startup_environment_command(
-    startup_rendering_environment: StartupRenderingEnvironment,
-) -> Task<Message> {
+pub(crate) fn startup_environment_command() -> Task<Message> {
     Task::perform(
-        load_startup_environment(startup_rendering_environment),
+        startup_environment_with(load_startup_settings),
         |startup_environment| Message::StartupEnvironmentLoaded(Box::new(startup_environment)),
     )
 }
@@ -389,7 +387,7 @@ pub(crate) fn open_new_window_command(directory: PathBuf) -> Task<Message> {
     Task::perform(
         async move {
             let spawned = std::env::current_exe().and_then(|executable| {
-                tokio::process::Command::new(executable)
+                tokio::process::Command::from(outside_command(executable))
                     .arg("--new-window")
                     .arg("--")
                     .arg(&directory)
@@ -529,12 +527,6 @@ async fn load_trash(
         .map_err(|error| error.to_string())
 }
 
-async fn load_startup_environment(
-    startup_rendering_environment: StartupRenderingEnvironment,
-) -> StartupEnvironment {
-    startup_environment_with(startup_rendering_environment, load_startup_settings).await
-}
-
 /// 启动时只有这一步依赖读设置；它出问题不牵连主目录、数据库位置等真值。
 struct LoadedStartupSettings {
     user_config: config::UserConfig,
@@ -565,18 +557,12 @@ fn read_startup_folder_sorts() -> Result<Vec<StoredFolderSort>, String> {
 }
 
 async fn startup_environment_with(
-    startup_rendering_environment: StartupRenderingEnvironment,
     load_settings: impl FnOnce() -> LoadedStartupSettings + Send + 'static,
 ) -> StartupEnvironment {
     startup_trace::mark_once("startup_environment_started");
     let settings = tokio::task::spawn_blocking(load_settings)
         .await
         .unwrap_or_else(|error| settings_after_load_crash(&error.to_string()));
-    let rendering_environment_status =
-        StartupRenderingEnvironmentStatus::for_loaded_config_with_runtime(
-            settings.user_config.rendering_gpu_preference,
-            &startup_rendering_environment,
-        );
     StartupEnvironment {
         home: file_core::app_dirs::home_dir(),
         system_language: bennu_localization::detect_system_language(),
@@ -584,7 +570,6 @@ async fn startup_environment_with(
         folder_sorts: settings.folder_sorts,
         settings_recoveries: settings.settings_recoveries,
         state_database_path: config::default_state_database_path(),
-        rendering_environment_status,
     }
 }
 
@@ -710,15 +695,10 @@ mod transfer_conflict_check_tests;
 #[cfg(test)]
 mod startup_environment_tests {
     use super::*;
-    use crate::startup_rendering::StartupRenderingBackend;
 
     #[tokio::test]
     async fn a_crashed_settings_load_keeps_real_paths_and_blocks_saving() {
-        let environment = startup_environment_with(
-            StartupRenderingEnvironment::fast_default(StartupRenderingBackend::Vulkan),
-            || panic!("settings loader bug"),
-        )
-        .await;
+        let environment = startup_environment_with(|| panic!("settings loader bug")).await;
 
         assert_eq!(environment.home, file_core::app_dirs::home_dir());
         assert_eq!(

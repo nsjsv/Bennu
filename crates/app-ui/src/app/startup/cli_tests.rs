@@ -16,7 +16,6 @@ use crate::model::{
     BrowserTabSession, BrowserViewMode, ClassifiedStartupSession, ColumnBrowserViewport,
     LoadedStateDatabase, StartupEnvironment, StartupSessionPlanRequest, StartupSessionSource,
 };
-use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 
 fn startup_environment(
     home: PathBuf,
@@ -30,11 +29,6 @@ fn startup_environment(
         folder_sorts: Ok(Vec::new()),
         settings_recoveries: Vec::new(),
         state_database_path,
-        rendering_environment_status: StartupRenderingEnvironmentStatus::ready(
-            StartupRenderingEnvironment::fast_default(
-                crate::startup_rendering::StartupRenderingBackend::Gl,
-            ),
-        ),
     }
 }
 

@@ -7,6 +7,7 @@ use std::ffi::OsStr;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use bennu_subprocess::outside_command;
 use file_core::{FileError, FileOperationControls, FileOperationRunState};
 use tokio::process::Command;
 
@@ -90,7 +91,7 @@ async fn run_command(
         .await
         .map_err(CommandFailure::Interrupted)?;
     let program_name = display_name(&invocation.program);
-    let mut child = Command::new(&invocation.program)
+    let mut child = Command::from(outside_command(&invocation.program))
         .args(&invocation.arguments)
         .current_dir(&invocation.working_directory)
         .stdin(Stdio::null())

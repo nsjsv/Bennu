@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::vte::ansi::Processor;
+use bennu_subprocess::outside_environment;
 use file_operations::CommandInvocation;
 use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
 use tokio::sync::mpsc::UnboundedSender;
@@ -152,6 +153,12 @@ pub(crate) fn spawn_terminal_session(
     let mut command = CommandBuilder::new(&program.program);
     command.args(&program.arguments);
     command.cwd(&program.working_directory);
+    for (name, value) in outside_environment() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        }
+    }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     let child = pair

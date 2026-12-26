@@ -32,7 +32,6 @@ impl FileBrowser {
         let home = startup_environment.home;
         self.system_language = startup_environment.system_language;
         let state_database_path = startup_environment.state_database_path;
-        let rendering_environment_status = startup_environment.rendering_environment_status;
         let settings_recoveries = startup_environment.settings_recoveries;
 
         let start_search_service = self.apply_loaded_user_config(startup_environment.user_config);
@@ -43,10 +42,6 @@ impl FileBrowser {
             }
         }
         self.home_dir = home.clone();
-        self.pending_renderer_restart_environment = rendering_environment_status
-            .restart_required
-            .then_some(rendering_environment_status.environment);
-        self.restart_notice_visible = self.pending_renderer_restart_environment.is_some();
         let configured_favorites = self.user_config.sidebar_favorites.clone();
         self.sidebar_locations = vec![home_sidebar_location(&home)];
         let explicit_startup_session = self

@@ -10,7 +10,6 @@ use crate::model::{
     BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, ExpandedDirectory,
     ExpandedDirectoryStatus, SplitAxis, StartupEnvironment,
 };
-use crate::startup_rendering::{StartupRenderingEnvironment, StartupRenderingEnvironmentStatus};
 
 fn test_entry(path: PathBuf, kind: FileKind) -> DirectoryEntry {
     DirectoryEntry::new(
@@ -75,11 +74,6 @@ fn loaded_user_config_updates_startup_view_mode() {
         folder_sorts: Ok(Vec::new()),
         settings_recoveries: Vec::new(),
         state_database_path: PathBuf::from("/tmp/state.sqlite"),
-        rendering_environment_status: StartupRenderingEnvironmentStatus::ready(
-            StartupRenderingEnvironment::fast_default(
-                crate::startup_rendering::StartupRenderingBackend::Gl,
-            ),
-        ),
     }));
 
     assert_eq!(browser.tab().view_mode(), BrowserViewMode::List);

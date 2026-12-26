@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
+use bennu_subprocess::outside_command;
 use thiserror::Error;
 use tokio::process::Command;
 
@@ -65,7 +66,7 @@ pub enum UrlOpenError {
 }
 
 pub async fn open_url(url: &str) -> Result<(), UrlOpenError> {
-    let status = Command::new(XDG_OPEN)
+    let status = Command::from(outside_command(XDG_OPEN))
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

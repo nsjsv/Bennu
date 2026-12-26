@@ -7,6 +7,7 @@
 //! 赶不上一次刷新就隔两次，帧率掉下来，1% low 抓的就是这个。
 
 use std::collections::VecDeque;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use tondo::{Application, Damage, WindowId};
@@ -18,6 +19,11 @@ use crate::App;
 const KEEP: usize = 1000;
 /// 一直在画时多久报一次；刷新率按最近这么长算。
 const LIVE_EVERY: Duration = Duration::from_millis(500);
+
+/// 设了 `TONDO_SLOW_FRAMES` 时，画一帧（重新描述、排版、画，不含交给合成器）超过这么久就往 stderr 记一行。
+const SLOW: Duration = Duration::from_millis(4);
+static REPORT_SLOW: LazyLock<bool> =
+    LazyLock::new(|| std::env::var_os("TONDO_SLOW_FRAMES").is_some());
 
 /// 一阵画帧的统计。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +110,9 @@ impl<A: App> Runtime<A> {
         cost: Duration,
         damage: &Damage,
     ) {
+        if cost > SLOW && *REPORT_SLOW {
+            eprintln!("[slow frame] {cost:?} window {window}");
+        }
         let ongoing = self.wants_frame(window);
         let (common, pane) = self.enter(window);
         if !damage.is_empty() || pane.tree.has_damage() {

@@ -344,6 +344,57 @@ fn successful_trash_focuses_the_next_entry() {
     assert_eq!(browser.tab().selected_paths, HashSet::from([next]));
 }
 
+/// 列表里展开着一个空文件夹，它下面那句「没有项目」不是条目：删掉它前面、后面的，焦点都落在紧接着的条目上。
+#[test]
+fn the_focus_steps_over_rows_that_are_not_entries() {
+    let path = |name: &str| PathBuf::from("/workspace").join(name);
+    for (deleted, next) in [("a.txt", "empty"), ("b.txt", "c.txt"), ("c.txt", "b.txt")] {
+        let (mut browser, _) = FileBrowser::new(config::default_user_config());
+        let entry = |name: &str, kind| {
+            let metadata = file_core::EntryMetadata::default();
+            file_core::DirectoryEntry::new(path(name), kind, metadata, false)
+        };
+        let tab = browser.tab_mut();
+        tab.location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+        tab.choose_view_mode(crate::model::BrowserViewMode::List);
+        tab.directory_collection_phase = crate::model::DirectoryCollectionPhase::Ready;
+        tab.entries = vec![
+            entry("a.txt", file_core::FileKind::File),
+            entry("empty", file_core::FileKind::Directory),
+            entry("b.txt", file_core::FileKind::File),
+            entry("c.txt", file_core::FileKind::File),
+        ]
+        .into();
+        tab.expanded_directories.insert(
+            path("empty"),
+            crate::model::ExpandedDirectory {
+                entries: Vec::new().into(),
+                listing_source: None,
+                status: crate::model::ExpandedDirectoryStatus::Loaded,
+                load_generation: 0,
+                load_cancel: None,
+                directory_order_phase: tab.directory_order_phase,
+            },
+        );
+        browser.select_path(path(deleted));
+
+        let task_id = browser.operation_queue.enqueue(QueuedFileOperation::Trash {
+            paths: vec![path(deleted)],
+        });
+        let outcome = FileOperationOutcome::Trash {
+            entries: Vec::new(),
+            untrashable: Vec::new(),
+        };
+        let finished =
+            browser.finish_operation(task_id, FileOperationCompletion::Succeeded(outcome));
+        take_in(&mut browser, finished, |message| {
+            matches!(message, Message::FocusedEntryRemoved { .. })
+        });
+
+        assert_eq!(browser.tab().selected, Some(path(next)), "删了 {deleted}");
+    }
+}
+
 #[test]
 fn untrashable_items_stay_selected_and_ask_to_delete_permanently() {
     let (mut browser, _) = FileBrowser::new(config::default_user_config());

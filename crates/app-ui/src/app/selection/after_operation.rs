@@ -244,13 +244,6 @@ impl FileBrowser {
         let pane = self
             .pane_view(self.active_pane_id())
             .expect("活动窗格一直在");
-        let rows = self.list_items(pane.id);
-        let Some(place) = rows.selectable_position(pane, path) else {
-            return around;
-        };
-        [0..place, place + 1..rows.selectable_len()].map(|items| match items.is_empty() {
-            true => OperationTargets::default(),
-            false => rows.item_targets(pane, &[items]),
-        })
+        self.list_items(pane.id).entries_around(pane, path)
     }
 }

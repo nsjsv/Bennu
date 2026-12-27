@@ -256,6 +256,38 @@ impl ListRowLayout {
         targets
     }
 
+    /// `path` 前面的条目和后面的条目，按显示的先后；它不在这里时两边都空着。
+    pub(crate) fn entries_around(
+        &self,
+        pane: BrowserPaneView<'_>,
+        path: &Path,
+    ) -> [OperationTargets; 2] {
+        let Some(item) = self.item_of_path(pane, path) else {
+            return Default::default();
+        };
+        [0..item, item + 1..self.item_count()]
+            .map(|items| self.item_targets(pane, &self.entries_among(items)))
+    }
+
+    /// `items` 里是条目的那几段：遇到不是条目的项（状态、占位）就断开。
+    fn entries_among(&self, items: Range<usize>) -> Vec<Range<usize>> {
+        let mut runs = Vec::new();
+        let mut start = items.start;
+        for inert in self.inert_items().iter() {
+            if inert.start >= items.end {
+                break;
+            }
+            if start < inert.start {
+                runs.push(start..inert.start);
+            }
+            start = start.max(inert.end);
+        }
+        if start < items.end {
+            runs.push(start..items.end);
+        }
+        runs
+    }
+
     /// `items` 这几段项按先后落在哪几段条目里：`run` 收第几段、段里从第几个位置到第几个。
     fn for_each_run(&self, items: &[Range<usize>], mut run: impl FnMut(usize, Range<usize>)) {
         for items in items {

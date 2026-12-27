@@ -17,6 +17,7 @@ mod settings;
 mod transfer;
 mod tray;
 mod tray_menu;
+mod wakeup;
 mod wayland;
 mod x11;
 

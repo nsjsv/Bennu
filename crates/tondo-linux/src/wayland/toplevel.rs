@@ -26,6 +26,7 @@ use super::regions::{SurfaceGeometry, SurfaceRegions};
 use super::scale::Scaling;
 use super::window::Client;
 use crate::decoration::{Decorated, Decoration, Edge, Look, Zone, RESIZE_REACH};
+use crate::wakeup::Armed;
 
 /// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
 /// 变化）时，隔这么久再试：没交东西就等不到合成器的帧回调。
@@ -53,7 +54,7 @@ pub(crate) struct Toplevel {
     pub(crate) frame_pending: bool,
     retry: Option<RegistrationToken>,
     /// 按应用要求定好的唤醒时刻。
-    pub(crate) wakeup: Option<(Instant, RegistrationToken)>,
+    pub(crate) wakeup: Armed,
     /// 定时器到点了、弹出面刚配置好：下一次有机会就画一帧，不管应用说要不要。
     pub(crate) woken: bool,
     /// 尺寸、缩放或外框变了，还没按新的画：合成器在等新尺寸的画面，这次醒来最后就画，不等帧回调。

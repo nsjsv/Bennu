@@ -124,10 +124,12 @@ impl FileBrowser {
                     item_changed |= targets.len() != count;
                 }
                 ResolvedEntryChange::Renamed { from, to } => {
+                    let path = to.path();
                     for target in targets.iter_mut().filter(|target| *target == from) {
-                        *target = to.path().to_path_buf();
-                        item_changed = true;
+                        *target = path.to_path_buf();
                     }
+                    // 看着的改了名，或者别的文件改名顶替了它：还是这一项，要重读。
+                    item_changed |= targets.iter().any(|target| target == path);
                 }
                 ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
                     item_changed |= targets.iter().any(|target| target == entry.path());

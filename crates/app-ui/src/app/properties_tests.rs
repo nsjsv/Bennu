@@ -594,6 +594,31 @@ fn only_the_target_and_the_inside_of_a_single_folder_count() {
     assert_eq!(unsettled(&browser), Some(FilePropertiesReread::Contents));
 }
 
+/// 别的文件改名换上来（很多程序先写临时文件再换上去）：还是看着的那一项，内容变了。
+#[test]
+fn a_file_replaced_by_a_rename_is_read_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("notes.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let mut browser = browser_with_loaded_properties(file.clone(), 1, image_snapshot(file.clone()));
+
+    disk_changed(
+        &mut browser,
+        temp.path(),
+        vec![file_core::ResolvedEntryChange::Renamed {
+            from: temp.path().join("notes.txt.tmp"),
+            to: discovered(&file),
+        }],
+    );
+
+    let properties = browser.properties.as_ref().unwrap();
+    assert_eq!(
+        properties.unsettled_changes,
+        Some(FilePropertiesReread::Item)
+    );
+    assert_eq!(properties.targets, FilePropertiesTargetSet::single(file));
+}
+
 /// 删掉了的拿掉；一个都不剩，属性窗口跟着关。
 #[test]
 fn removed_targets_leave_and_the_window_closes_when_none_is_left() {

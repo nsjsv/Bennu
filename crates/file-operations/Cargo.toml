@@ -30,3 +30,4 @@ test-support = []
 libc = "0.2"
 tempfile.workspace = true
 tracing-subscriber.workspace = true
+xattr = "1.6.1"

@@ -1706,6 +1706,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "xattr",
 ]
 
 [[package]]

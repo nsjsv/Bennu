@@ -6,7 +6,9 @@
 //! --nocapture`（回收站在 `XDG_DATA_HOME` 里，不碰自己的）。出错时说出种子，`FILE_MANAGER_UNDO_SEED=<种子>` 重来那一次。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -41,6 +43,29 @@ enum Node {
 }
 
 type Picture = BTreeMap<PathBuf, Node>;
+
+/// 平常的，和容易写错、撞上编号和临时名的。最后一个占满 255 字节。
+fn names() -> Vec<String> {
+    let odd = [
+        "甲",
+        "乙.txt",
+        "丙",
+        "a.tar.gz",
+        ".藏",
+        "甲 2",
+        "乙 2.txt",
+        " 两头空 ",
+        "%41%",
+        "换\n行",
+        "-rf",
+        "乙.txt.part",
+        "\\",
+    ];
+    odd.map(str::to_owned)
+        .into_iter()
+        .chain([format!("{}.txt", "长".repeat(83)) + "xx"])
+        .collect()
+}
 
 fn look(roots: &[PathBuf]) -> Picture {
     let mut seen = Picture::new();
@@ -177,7 +202,7 @@ impl Walk {
         if some.is_empty() {
             return QueuedFileOperation::CreateDirectory { parent: folder };
         }
-        let names = ["甲", "乙.txt", "丙", "a.tar.gz", ".藏", "甲/里/面"];
+        let names = names();
         match self.dice.roll(16) {
             0..=2 => QueuedFileOperation::Copy {
                 transfers: self.transfers(now),
@@ -187,7 +212,10 @@ impl Walk {
             },
             7 => QueuedFileOperation::Rename {
                 path: some[0].clone(),
-                new_name: self.dice.pick(&names[..5]).into(),
+                new_name: match self.dice.roll(8) {
+                    0 => OsString::from_vec(b"\xff\xc4\xe3.txt".to_vec()),
+                    _ => self.dice.pick(&names).into(),
+                },
             },
             8 => QueuedFileOperation::BatchRename {
                 items: self.batch_rename(some),
@@ -195,12 +223,15 @@ impl Walk {
             9 => QueuedFileOperation::CreateDirectory { parent: folder },
             10 => QueuedFileOperation::CreateEmptyFile {
                 parent: folder,
-                name: (*self.dice.pick(&names[..5])).to_owned(),
+                name: self.dice.pick(&names).clone(),
             },
             11 => QueuedFileOperation::CreateDirectories {
                 parent: some[0].parent().unwrap().to_owned(),
                 names: (0..1 + self.dice.roll(3))
-                    .map(|_| (*self.dice.pick(&names)).to_owned())
+                    .map(|_| match self.dice.roll(6) {
+                        0 => "甲/里/面".to_owned(),
+                        _ => self.dice.pick(&names).clone(),
+                    })
                     .collect(),
                 gather_sources: match self.dice.roll(2) {
                     0 => Vec::new(),
@@ -400,7 +431,7 @@ impl Walk {
         let marks = [".part", ".replaced", ".moved", ".bennu-"];
         let provisional = after.keys().find(|path| {
             let name = path.file_name().unwrap().to_string_lossy();
-            marks.iter().any(|mark| name.contains(mark))
+            name.starts_with('.') && marks.iter().any(|mark| name.contains(mark))
         });
         if let Some(path) = provisional {
             return Err(format!("留下了半成品 {}", path.display()));

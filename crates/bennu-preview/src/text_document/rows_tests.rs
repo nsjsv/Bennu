@@ -260,3 +260,82 @@ fn a_file_cut_short_while_reading_ends_where_its_bytes_end() {
         }
     }
 }
+
+/// 乱字节的文件：半个字、坏字节、超长行、各种换行混着来。从哪儿读都不崩，切出来的行都一样。
+#[test]
+fn damaged_files_split_the_same_wherever_they_are_read_from() {
+    use encoding_rs::{BIG5, EUC_JP, EUC_KR, GB18030, SHIFT_JIS, UTF_16BE};
+    let encodings = [
+        UTF_8, UTF_16LE, UTF_16BE, GBK, GB18030, BIG5, SHIFT_JIS, EUC_JP, EUC_KR,
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut roll = move |sides: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as usize % sides
+    };
+    for round in 0..40 {
+        let encoding = encodings[roll(encodings.len())];
+        let mut bytes = Vec::new();
+        while bytes.len() < 25_000 {
+            let piece: &[u8] = match roll(14) {
+                0 => b"\n",
+                1 => b"\r\n",
+                2 => b"\r",
+                3 => b"\n\0",
+                4 => b"\0\n",
+                5 => &[0xf0, 0x9f, 0x98],
+                6 => "e\u{301}👨\u{200d}👩".as_bytes(),
+                7 => &[0x81],
+                8 => &[0xff, 0xd8, 0x00, 0xdc],
+                9 => "中文，标点".as_bytes(),
+                10 => &[0xb0, 0xa1, 0xc4, 0xe3],
+                11 => b"\0",
+                _ => b"plain words 0123",
+            };
+            for _ in 0..[1, 1, 1, 40, 700][roll(5)] {
+                bytes.extend_from_slice(piece);
+            }
+        }
+        let sample = Sample {
+            decoding: TextDecoding::new(encoding, [0, 2, 3][roll(3)]),
+            bytes,
+            lines: Vec::new(),
+        };
+        let rows = all_rows(&sample);
+        let reader = reader(&sample);
+        let place = |what: &str| format!("第 {round} 个（{}）：{what}", encoding.name());
+        assert_eq!(
+            rows.last().expect("有字").end,
+            reader.len,
+            "{}",
+            place("读到头")
+        );
+        for _ in 0..40 {
+            let index = roll(rows.len());
+            let row = &rows[index];
+            let offset = row.start + roll((row.end - row.start) as usize) as u64;
+            let found = reader.row_at(offset, None).expect("内存里读得到");
+            assert_eq!(
+                found,
+                row.row_start(),
+                "{}",
+                place(&format!("{offset} 在哪行"))
+            );
+            let budget = RowBudget {
+                rows: 30,
+                bytes: 20_000,
+            };
+            let before = reader
+                .rows_before(row.row_start(), row.line_number, budget)
+                .expect("内存里读得到");
+            assert_eq!(
+                before,
+                rows[index - before.len()..index],
+                "{}",
+                place("往前读")
+            );
+        }
+    }
+}

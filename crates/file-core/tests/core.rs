@@ -48,10 +48,14 @@ mod archive_creation;
 mod archive_formats;
 #[path = "core/archive_members.rs"]
 mod archive_members;
+#[path = "core/archive_round_trip.rs"]
+mod archive_round_trip;
 #[path = "core/archive_tar.rs"]
 mod archive_tar;
 #[path = "core/ops.rs"]
 mod ops;
+#[path = "core/planted.rs"]
+mod planted;
 #[path = "core/scan.rs"]
 mod scan;
 #[path = "core/sort.rs"]

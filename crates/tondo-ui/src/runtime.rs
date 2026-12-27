@@ -755,6 +755,10 @@ mod details_tests;
 mod outline_tests;
 
 #[cfg(test)]
+#[path = "overflow_row_tests.rs"]
+mod overflow_row_tests;
+
+#[cfg(test)]
 #[path = "unfolded_tests.rs"]
 mod unfolded_tests;
 

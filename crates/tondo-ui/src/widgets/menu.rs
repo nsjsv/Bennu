@@ -244,14 +244,11 @@ impl<S: 'static> MenuPanel<S> {
     /// 下一行、上一行能点的（转圈）。
     fn step(&self, forward: bool) -> Option<usize> {
         let count = self.items.len();
-        let start = self.active.unwrap_or(if forward { count - 1 } else { 0 });
-        (1..=count)
-            .map(|offset| {
-                if forward {
-                    (start + offset) % count
-                } else {
-                    (start + count - offset) % count
-                }
+        // 没有高亮的时候，往下从头一行起，往上从最后一行起。
+        (0..count)
+            .map(|passed| match forward {
+                true => (self.active.map_or(0, |active| active + 1) + passed) % count,
+                false => (self.active.unwrap_or(0) + count - 1 - passed) % count,
             })
             .find(|index| self.items[*index].enabled())
     }

@@ -13,6 +13,7 @@ pub mod flags {
     pub const FILE_OPERATION: &str = "file-operation";
     pub const READ: &str = "--read";
     pub const WRITE: &str = "--write";
+    pub const LIST: &str = "--list";
     pub const GPU: &str = "--gpu";
     pub const UNIX_SOCKETS: &str = "--unix-sockets";
     pub const PRIVATE_DIRS: &str = "--private-dirs";
@@ -32,6 +33,7 @@ pub mod exit {
 pub struct ToolAccess {
     reads: Vec<PathBuf>,
     writes: Vec<PathBuf>,
+    lists: Vec<PathBuf>,
     gpu: bool,
     unix_sockets: bool,
     private_dirs: bool,
@@ -59,6 +61,12 @@ impl ToolAccess {
         self
     }
 
+    /// 看得到 `directory` 里有哪些名字，里面的文件还是读不到。
+    pub fn and_listing(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.lists.push(directory.into());
+        self
+    }
+
     /// 视频硬解：显卡的设备节点。
     pub fn with_gpu(mut self) -> Self {
         self.gpu = true;
@@ -81,7 +89,11 @@ impl ToolAccess {
 
     fn launcher_arguments(&self) -> Vec<&OsStr> {
         let mut arguments = Vec::new();
-        for (flag, paths) in [(flags::READ, &self.reads), (flags::WRITE, &self.writes)] {
+        for (flag, paths) in [
+            (flags::READ, &self.reads),
+            (flags::WRITE, &self.writes),
+            (flags::LIST, &self.lists),
+        ] {
             for path in paths {
                 arguments.push(OsStr::new(flag));
                 arguments.push(path.as_os_str());
@@ -192,11 +204,16 @@ pub fn companion_program(name: &str, debug_override: &str) -> Result<PathBuf, St
         })
 }
 
+/// 给工具的文件限制真管用：内核没有 landlock 时工具照常起，写得到哪儿没人拦。
+pub fn files_are_restricted() -> bool {
+    landlock_abi() >= 1
+}
+
 /// 用户选的（2026-11-29）：内核没有 landlock 时工具照常用，只断网、碰不了别的进程；记一次。
 fn warn_once_without_file_restriction() {
     static CHECKED: Once = Once::new();
     CHECKED.call_once(|| {
-        if landlock_abi() < 1 {
+        if !files_are_restricted() {
             tracing::warn!(
                 target: "tool_confinement",
                 "the kernel has no landlock: external tools run without file restrictions (still offline)"

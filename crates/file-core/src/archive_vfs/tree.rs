@@ -24,6 +24,8 @@ struct ArchiveMemberNode {
     info: Option<ArchiveMemberInfo>,
     /// 列目录工具打印的原样路径，解出这个成员时按它找；只有列出过的条目才有。
     stored_path: Option<Vec<u8>>,
+    /// 上面各层的存名不能拿来找，见 [`ArchiveListingEntry::splits_at_backslashes`]。
+    found_only_by_whole_path: bool,
     children: BTreeMap<OsString, ArchiveMemberNode>,
 }
 
@@ -47,11 +49,15 @@ impl ArchiveMemberNode {
         totals: &mut (usize, u64),
     ) {
         if let Some(own) = &self.stored_path {
-            stored.insert(stored_ancestor(own, depth).to_vec());
+            let levels = match self.found_only_by_whole_path {
+                true => 0,
+                false => depth,
+            };
+            stored.insert(stored_ancestor(own, levels).to_vec());
         }
         if let Some(info) = self.info.as_ref().filter(|_| !self.is_directory()) {
             totals.0 += 1;
-            totals.1 += info.len;
+            totals.1 = totals.1.saturating_add(info.len);
         }
         for child in self.children.values() {
             child.collect_picked(depth + 1, stored, totals);
@@ -71,12 +77,12 @@ impl ArchiveMemberNode {
 #[derive(Debug, Default)]
 pub(crate) struct ArchiveMemberTree {
     root: ArchiveMemberNode,
+    /// 有的文件存了不止一份（往 tar 后面追加的、zip 里重复写的），后来的算数。
+    pub(crate) replaces_own_files: bool,
 }
 
 impl ArchiveMemberTree {
-    /// 由成员列表构建树。成员路径支持 `/` 与 `\` 分隔（7z/zip 历史
-    /// 产物），`.` 段被忽略，绝对路径与含 `..` 段的成员被整体拒绝
-    /// （zip-slip 防护）。
+    /// 由成员列表构建树。`.` 段被忽略，绝对路径与含 `..` 段的成员被整体拒绝（zip-slip 防护）。
     pub(crate) fn build(members: impl IntoIterator<Item = ArchiveListingEntry>) -> Self {
         let mut tree = Self::default();
         for member in members {
@@ -96,11 +102,13 @@ impl ArchiveMemberTree {
         // 目录的节点（先前作为中间段出现过）不接受文件信息。
         let is_aggregate_directory = !node.children.is_empty();
         if member.kind == FileKind::Directory || !is_aggregate_directory {
+            self.replaces_own_files |= node.info.is_some() && !node.is_directory();
             node.info = Some(ArchiveMemberInfo {
                 kind: member.kind,
                 len: member.len,
                 modified: member.modified,
             });
+            node.found_only_by_whole_path = member.splits_at_backslashes();
             node.stored_path = Some(member.stored_path);
         }
     }
@@ -183,7 +191,7 @@ impl ArchiveMemberTree {
     }
 }
 
-/// `stored` 往上 `levels` 层那个文件夹的存名。用 `\` 分的层，解压工具不当文件夹，只能一个一个给全名。
+/// `stored` 往上 `levels` 层那个文件夹的存名。
 fn stored_ancestor(stored: &[u8], levels: usize) -> &[u8] {
     let whole = trim_separators(stored);
     let mut ancestor = whole;
@@ -192,7 +200,7 @@ fn stored_ancestor(stored: &[u8], levels: usize) -> &[u8] {
             return whole;
         };
         let (above, name) = ancestor.split_at(separator);
-        if name.contains(&b'\\') || name == b"/." {
+        if name == b"/." {
             return whole;
         }
         ancestor = trim_separators(above);
@@ -214,7 +222,7 @@ pub(crate) fn normalized_member_segments(raw_path: &str) -> Option<Vec<OsString>
         return None;
     }
     let segments = raw_path
-        .split(['/', '\\'])
+        .split('/')
         .filter(|segment| !matches!(*segment, "" | "."))
         .map(OsString::from)
         .collect::<Vec<_>>();
@@ -223,7 +231,7 @@ pub(crate) fn normalized_member_segments(raw_path: &str) -> Option<Vec<OsString>
 
 /// 成员路径是绝对路径或带 `..` 段：树里不收它，解压工具却会去掉前缀把它写进解压目录。
 pub(super) fn member_path_escapes(raw_path: &str) -> bool {
-    raw_path.starts_with(['/', '\\']) || raw_path.split(['/', '\\']).any(|segment| segment == "..")
+    raw_path.starts_with('/') || raw_path.split('/').any(|segment| segment == "..")
 }
 
 #[cfg(test)]
@@ -271,8 +279,8 @@ mod tests {
     }
 
     #[test]
-    fn windows_separators_and_dot_segments_normalize() {
-        let tree = ArchiveMemberTree::build([member(".\\docs\\readme.md", FileKind::File, 5)]);
+    fn dot_segments_are_left_out() {
+        let tree = ArchiveMemberTree::build([member("./docs/./readme.md", FileKind::File, 5)]);
 
         assert_eq!(child_names(&tree, ""), vec!["docs"]);
         assert_eq!(child_names(&tree, "docs"), vec!["readme.md"]);
@@ -308,13 +316,14 @@ mod tests {
     /// 解压工具不把 `\` 分的层当文件夹：给文件夹名什么也解不出来。
     #[test]
     fn folders_separated_by_backslashes_are_picked_file_by_file() {
-        let tree = ArchiveMemberTree::build([
-            member("docs\\a.txt", FileKind::File, 1),
-            member("docs\\deep/b.txt", FileKind::File, 1),
-        ]);
+        let stored_as = |stored: &str| ArchiveListingEntry {
+            stored_path: stored.as_bytes().to_vec(),
+            ..member(&stored.replace('\\', "/"), FileKind::File, 1)
+        };
+        let tree = ArchiveMemberTree::build(["docs\\a.txt", "docs\\deep/b.txt"].map(stored_as));
 
         assert_eq!(picked(&tree, "docs"), ["docs\\a.txt", "docs\\deep/b.txt"]);
-        assert_eq!(picked(&tree, "docs/deep"), ["docs\\deep"]);
+        assert_eq!(picked(&tree, "docs/deep"), ["docs\\deep/b.txt"]);
     }
 
     #[test]

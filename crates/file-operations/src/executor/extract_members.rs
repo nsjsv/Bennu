@@ -7,7 +7,7 @@ use file_core::{
     ArchivePassword, FileError, FileOperationControls,
 };
 
-use super::run_archive_operation;
+use super::{extract_where_it_fits, extraction_failure_text};
 use crate::{FileOperationEvent, FileOperationEventSender, FileOperationOutcome};
 
 pub(crate) async fn run_queued_extract_archive_members(
@@ -20,8 +20,12 @@ pub(crate) async fn run_queued_extract_archive_members(
 ) -> Result<FileOperationOutcome, String> {
     let request = ArchiveMemberExtractionRequest::new(sources.clone(), destination.clone())
         .with_password(password);
-    let outcome = run_archive_operation(task_id, output, |progress| {
-        extract_archive_members_with_controls_and_progress(request, controls, progress)
+    let outcome = extract_where_it_fits(&controls, task_id, output, |progress| {
+        extract_archive_members_with_controls_and_progress(
+            request.clone(),
+            controls.clone(),
+            progress,
+        )
     })
     .await;
     match outcome {
@@ -44,7 +48,7 @@ pub(crate) async fn run_queued_extract_archive_members(
                     })
                     .await;
             }
-            Err(error.to_string())
+            Err(extraction_failure_text(error))
         }
     }
 }

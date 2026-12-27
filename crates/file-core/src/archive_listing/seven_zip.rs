@@ -34,13 +34,12 @@ pub(crate) async fn list_seven_zip_entries(
 ) -> Result<Vec<SevenZipListedEntry>, FileError> {
     let mut command =
         tool_confinement::command(locate_seven_zip()?, &super::preview_tool_access(archive));
-    command.arg("l").arg("-slt").arg("-bd").arg("-bsp0");
+    // -spd：包的路径里有 `*` 也按字面用，不去找别的包。
+    command.args(["l", "-slt", "-bd", "-bsp0", "-spd"]);
     if let Some(password) = password {
         command.arg(format!("-p{}", password.as_str()));
     }
-    // 时间按 UTC 打印，解析时不必猜本地时区。
     command
-        .env("TZ", "UTC0")
         .arg("--")
         .arg(archive)
         .stdin(Stdio::null())
@@ -116,10 +115,15 @@ pub(crate) fn parse_seven_zip_entries(technical_listing: &[u8]) -> Vec<SevenZipL
             "Folder" if value == "+" || value.eq_ignore_ascii_case("true") => {
                 entry.member.kind = FileKind::Directory;
             }
-            "Attributes" => apply_attributes(&mut entry.member, &value),
+            // cpio、光盘镜像叫 `Mode`。
+            "Attributes" | "Mode" => apply_attributes(&mut entry.member, &value),
             "Size" => entry.member.len = value.parse().unwrap_or(0),
             "Modified" => entry.member.modified = parse_modified(&value),
             "Encrypted" => entry.encrypted = value == "+",
+            "Host OS" => {
+                entry.member.backslash_separates =
+                    matches!(value.as_str(), "FAT" | "NTFS" | "VFAT" | "HPFS");
+            }
             "Block" => entry.block = value.parse().ok(),
             _ => {}
         }
@@ -133,13 +137,14 @@ fn listed_entry(path: &[u8]) -> SevenZipListedEntry {
     SevenZipListedEntry {
         member: StoredMember {
             stored_path: path.to_vec(),
-            kind: if path.ends_with(b"/") || path.ends_with(b"\\") {
+            kind: if path.ends_with(b"/") {
                 FileKind::Directory
             } else {
                 FileKind::File
             },
             len: 0,
             modified: None,
+            backslash_separates: false,
         },
         encrypted: false,
         block: None,
@@ -159,16 +164,20 @@ fn apply_attributes(member: &mut StoredMember, attributes: &str) {
     }
 }
 
-/// `2026-11-14 09:06:26.7436731` 或不带小数；列目录时已让 7z 按 UTC 打印。
+/// `2026-11-14 09:06:26.7436731` 或不带小数，是本地时间。不让 7z 按 UTC 打印：Windows 自带的压缩存的就是
+/// 不带时区的本地时间，7z 原样打出来，当成 UTC 就差了几个小时。
 fn parse_modified(value: &str) -> Option<SystemTime> {
     chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
-        .ok()
-        .map(|time| SystemTime::from(time.and_utc()))
+        .ok()?
+        .and_local_timezone(chrono::Local)
+        .earliest()
+        .map(SystemTime::from)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use std::time::Duration;
 
     /// xz、bzip2、zstd 只压一个文件、不记名字：那一项没有 `Path`，照样列出来（名字由调用方补）。
@@ -205,7 +214,13 @@ mod tests {
         assert_eq!(entries[1].member.len, 12);
         assert_eq!(
             entries[1].member.modified,
-            Some(SystemTime::UNIX_EPOCH + Duration::from_millis(1_794_647_186_500))
+            Some(
+                SystemTime::from(
+                    chrono::Local
+                        .with_ymd_and_hms(2026, 11, 14, 9, 6, 26)
+                        .unwrap()
+                ) + Duration::from_millis(500)
+            )
         );
         assert!(entries[1].encrypted);
         assert_eq!(entries[1].block, Some(3));

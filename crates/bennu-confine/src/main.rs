@@ -1,4 +1,4 @@
-//! `bennu-confine [--read 路径]... [--write 路径]... [--gpu] [--unix-sockets] -- 工具 参数...`
+//! `bennu-confine [--read 路径]... [--write 路径]... [--list 目录]... [--gpu] [--unix-sockets] -- 工具 参数...`
 //!
 //! 转储限额和多余 fd 的关闭跨 exec 生效。预览工具另加 landlock、seccomp；`file-operation 工具 参数...`
 //! （压缩、转换）读写的是用户自己选的，不进预览沙盒。为什么用单独的启动器见 `tool_confinement`。
@@ -18,6 +18,7 @@ use tool_confinement::flags;
 pub(crate) struct Invocation {
     pub(crate) reads: Vec<PathBuf>,
     pub(crate) writes: Vec<PathBuf>,
+    pub(crate) lists: Vec<PathBuf>,
     pub(crate) gpu: bool,
     pub(crate) unix_sockets: bool,
     pub(crate) private_dirs: bool,
@@ -30,6 +31,7 @@ impl Invocation {
         let mut invocation = Self {
             reads: Vec::new(),
             writes: Vec::new(),
+            lists: Vec::new(),
             gpu: false,
             unix_sockets: false,
             private_dirs: false,
@@ -44,6 +46,9 @@ impl Invocation {
                 Some(flags::WRITE) => invocation
                     .writes
                     .push(path_after(&mut arguments, flags::WRITE)?),
+                Some(flags::LIST) => invocation
+                    .lists
+                    .push(path_after(&mut arguments, flags::LIST)?),
                 Some(flags::GPU) => invocation.gpu = true,
                 Some(flags::UNIX_SOCKETS) => invocation.unix_sockets = true,
                 Some(flags::PRIVATE_DIRS) => invocation.private_dirs = true,

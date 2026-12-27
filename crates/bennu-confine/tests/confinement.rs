@@ -182,6 +182,22 @@ fn only_the_given_directory_is_writable() {
 }
 
 #[test]
+fn a_folder_given_for_listing_keeps_its_files_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("notes.txt");
+    std::fs::write(&file, "secret").unwrap();
+    let folder = folder.path().to_str().unwrap();
+    assert_denied(&confined(&[], &["list", folder]));
+    assert_allowed(&confined(&["--list", folder], &["list", folder]));
+    for attempt in ["read", "write"] {
+        assert_denied(&confined(
+            &["--list", folder],
+            &[attempt, file.to_str().unwrap()],
+        ));
+    }
+}
+
+#[test]
 fn the_session_and_other_processes_are_out_of_reach() {
     // 抽象 socket（不少桌面服务用它）：给了 unix socket 也连不上域外的。
     use std::os::linux::net::SocketAddrExt;

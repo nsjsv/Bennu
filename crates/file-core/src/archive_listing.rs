@@ -1,6 +1,8 @@
 //! 列压缩包目录：zip、7z、rar 交给系统 7z，tar 一类交给系统 tar。两边都给出包里原样存的
 //! 名字字节，再统一转成显示用的名字（见 `member_names`）。
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -18,7 +20,7 @@ pub(crate) use tar::list_tar_members;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchiveListingEntry {
-    /// 显示用路径：包里存的不是 UTF-8 时已按识别出的编码转好。
+    /// 显示用路径：包里存的不是 UTF-8 时已按识别出的编码转好，分隔都是 `/`。
     pub path: String,
     /// 包里原样存的路径字节（列目录工具打印的样子），解出单个成员时按它找。
     pub(crate) stored_path: Vec<u8>,
@@ -28,6 +30,18 @@ pub struct ArchiveListingEntry {
     pub modified: Option<SystemTime>,
 }
 
+impl ArchiveListingEntry {
+    pub(crate) fn stored(&self) -> &Path {
+        Path::new(OsStr::from_bytes(&self.stored_path))
+    }
+
+    /// 包里拿 `\` 分的层：解压工具不认，写出来整条路径是一个文件名。
+    pub(crate) fn splits_at_backslashes(&self) -> bool {
+        let levels = |path: &[u8]| path.iter().filter(|byte| **byte == b'/').count();
+        levels(self.path.as_bytes()) > levels(&self.stored_path)
+    }
+}
+
 /// 列目录工具给出的一条，名字还没转成显示用的。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredMember {
@@ -35,6 +49,16 @@ pub(crate) struct StoredMember {
     pub(crate) kind: FileKind,
     pub(crate) len: u64,
     pub(crate) modified: Option<SystemTime>,
+    /// DOS、Windows 上打的 zip：名字里的 `\` 也是分隔。别处打的，`\` 就是名字里的一个字。
+    pub(crate) backslash_separates: bool,
+}
+
+/// 这些成员解开一共多大。大小是包里写的，不能信：加不下就当最大。
+pub(crate) fn unpacked_bytes<'a>(members: impl IntoIterator<Item = &'a StoredMember>) -> u64 {
+    members
+        .into_iter()
+        .filter(|member| member.kind != FileKind::Directory)
+        .fold(0, |total, member| total.saturating_add(member.len))
 }
 
 pub async fn list_archive_members(
@@ -75,12 +99,22 @@ pub(crate) fn listing_entries(members: Vec<StoredMember>) -> Vec<ArchiveListingE
     members
         .into_iter()
         .zip(display_paths)
-        .map(|(member, path)| ArchiveListingEntry {
-            path,
-            stored_path: member.stored_path,
-            kind: member.kind,
-            len: member.len,
-            modified: member.modified,
+        .map(|(member, mut path)| {
+            let mut kind = member.kind;
+            // 转好编码才能换：GBK 里有的字第二个字节就是 `\`。
+            if member.backslash_separates {
+                path = path.replace('\\', "/");
+                if path.ends_with('/') {
+                    kind = FileKind::Directory;
+                }
+            }
+            ArchiveListingEntry {
+                path,
+                stored_path: member.stored_path,
+                kind,
+                len: member.len,
+                modified: member.modified,
+            }
         })
         .collect()
 }
@@ -118,11 +152,20 @@ async fn read_archive_header(path: &Path) -> Option<Vec<u8>> {
 
 /// 预览时 7z、tar 能读什么：这个包，分卷的话连同目录里它的其它卷（受限的工具只读得到交给它的文件）。
 pub(crate) fn preview_tool_access(archive: &Path) -> tool_confinement::ToolAccess {
-    sibling_volumes(archive)
+    let access = sibling_volumes(archive)
         .into_iter()
         .fold(tool_confinement::ToolAccess::reading(archive), |access, volume| {
             access.and_reading(volume)
-        })
+        });
+    let (Some(folder), Some(name)) = (archive.parent(), archive.file_name()) else {
+        return access;
+    };
+    // 7z 见到包名里有 `*`、`?`，说了按字面用也要先列一遍文件夹才去开它。
+    if name.as_bytes().iter().any(|byte| b"*?".contains(byte)) {
+        access.and_listing(folder)
+    } else {
+        access
+    }
 }
 
 /// 同一套分卷的其它卷：`x.partN.rar`；老式 `x.rar` + `x.r00`…`x.v99`；`x.zip` + `x.z01`…；`x.7z.001` 这类

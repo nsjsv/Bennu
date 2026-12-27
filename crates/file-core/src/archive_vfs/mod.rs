@@ -28,8 +28,9 @@ pub(crate) use tree::normalized_member_segments;
 /// 直接解在压缩包旁边，解压工具写出的每样东西都得落在这个顶层下面。两种成员做不到，有就返回
 /// `None`、解进新文件夹：绝对路径、带 `..` 的（工具去掉前缀写进压缩包所在的文件夹，树里却看不到）；
 /// 符号链接（可以指向压缩包旁边别的文件夹，解压工具认为没出界，会顺着它把后面的成员写进去）。
+/// 同一个文件存了不止一份的也不行：在用户的文件夹里解时不许盖已有的，后来的那一份就盖不掉先解出来的。
 pub(crate) fn single_root_entry(
-    members: Vec<crate::archive_listing::StoredMember>,
+    members: &[crate::archive_listing::StoredMember],
 ) -> Option<std::ffi::OsString> {
     if members
         .iter()
@@ -37,16 +38,18 @@ pub(crate) fn single_root_entry(
     {
         return None;
     }
-    let entries = crate::archive_listing::listing_entries(members);
+    let entries = crate::archive_listing::listing_entries(members.to_vec());
     if entries
         .iter()
         .any(|entry| tree::member_path_escapes(&entry.path))
     {
         return None;
     }
-    tree::ArchiveMemberTree::build(entries)
-        .single_root_name()
-        .cloned()
+    let tree = tree::ArchiveMemberTree::build(entries);
+    if tree.replaces_own_files {
+        return None;
+    }
+    tree.single_root_name().cloned()
 }
 
 /// 把包内成员（或文件夹子树）物化为可直接打开/预览的临时文件，
@@ -442,6 +445,7 @@ mod tests {
             kind,
             len: 0,
             modified: None,
+            backslash_separates: false,
         };
         let root = || {
             vec![
@@ -451,20 +455,23 @@ mod tests {
             ]
         };
         assert_eq!(
-            single_root_entry(root()),
+            single_root_entry(&root()),
             Some(std::ffi::OsString::from("photos"))
         );
         for intruder in [
             member("/.git/hooks/post-checkout", FileKind::File),
             member("../.git/hooks/post-checkout", FileKind::File),
             member("photos/../../escape", FileKind::File),
-            member("photos\\..\\..\\escape", FileKind::File),
+            crate::archive_listing::StoredMember {
+                backslash_separates: true,
+                ..member("photos\\..\\..\\escape", FileKind::File)
+            },
             member("photos/k", FileKind::Symlink),
         ] {
             let stored = String::from_utf8_lossy(&intruder.stored_path).into_owned();
             let mut members = root();
             members.push(intruder);
-            assert_eq!(single_root_entry(members), None, "{stored}");
+            assert_eq!(single_root_entry(&members), None, "{stored}");
         }
     }
 
@@ -476,21 +483,21 @@ mod tests {
         let single_path = workspace.path().join("single.tar");
         write_tar(&single_path, &[("root/", b""), ("root/a.txt", b"1")]);
         assert_eq!(
-            single_root_entry(members(&single_path).await.unwrap()),
+            single_root_entry(&members(&single_path).await.unwrap()),
             Some(std::ffi::OsString::from("root"))
         );
 
         let scattered_path = workspace.path().join("scattered.tar");
         write_tar(&scattered_path, &[("a.txt", b"1"), ("dir/", b"")]);
         assert_eq!(
-            single_root_entry(members(&scattered_path).await.unwrap()),
+            single_root_entry(&members(&scattered_path).await.unwrap()),
             None
         );
 
         let lone_file_path = workspace.path().join("lone.tar");
         write_tar(&lone_file_path, &[("only.txt", b"1")]);
         assert_eq!(
-            single_root_entry(members(&lone_file_path).await.unwrap()),
+            single_root_entry(&members(&lone_file_path).await.unwrap()),
             Some(std::ffi::OsString::from("only.txt"))
         );
     }

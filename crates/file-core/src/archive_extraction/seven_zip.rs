@@ -1,7 +1,6 @@
 //! zip / 7z / rar 整包解压：只走系统 7z。入队前的检查只列目录、最多试解一个
 //! 文件；任务里只解一遍。整包 `7z t` 曾让一个 3 GB 的包被完整处理三遍。
 
-use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Stdio;
@@ -10,9 +9,11 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use super::display_names::rename_to_display_names;
+use super::links::{create_links_to_root, link_switch, undo_rewritten_links};
 use super::{extraction_target, ArchiveExtractionRequest, ExtractionTarget};
 use crate::archive_listing::{
-    list_seven_zip_entries, listing_entries, preview_tool_access, SevenZipListedEntry,
+    list_seven_zip_entries, listing_entries, preview_tool_access, unpacked_bytes,
+    ArchiveListingEntry, SevenZipListedEntry,
 };
 use crate::seven_zip_job::{
     locate_seven_zip, run_seven_zip_job, seven_zip_failure, SevenZipJobFailure, SevenZipProgress,
@@ -51,10 +52,7 @@ pub(super) async fn inspect_archive_with_seven_zip(
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = tokio::select! {
-        output = command.output() => output.map_err(|source| FileError::Archive {
-            path: archive.to_path_buf(),
-            message: format!("could not run 7z: {source}"),
-        })?,
+        output = command.output() => output.map_err(|source| could_not_run(archive, &source))?,
         _ = cancel.cancelled() => return Err(FileError::Cancelled),
     };
     if output.status.success() {
@@ -82,30 +80,33 @@ pub(super) async fn extract_archive_with_seven_zip(
     )
     .await?;
     let total_entries = entries.len();
-    let total_bytes = entries
-        .iter()
-        .filter(|entry| !entry.is_directory())
-        .map(|entry| entry.member.len)
-        .sum::<u64>();
-    let members = entries.iter().map(|entry| entry.member.clone()).collect();
-    let target = extraction_target(request, async { Some(members) }).await?;
-    run_seven_zip_extraction(
-        seven_zip_extract_command(&program, request, &target),
+    let members = entries
+        .into_iter()
+        .map(|entry| entry.member)
+        .collect::<Vec<_>>();
+    let total_bytes = unpacked_bytes(&members);
+    let target = extraction_target(request, Some(&members)).await?;
+    let members = listing_entries(members);
+    let extracted = run_seven_zip_extraction(
+        seven_zip_extract_command(&program, request, &target, &members).await?,
         &request.archive,
         request.password.as_ref(),
         &mut controls,
         |sample| {
             progress(ArchiveProgress {
-                completed_bytes: total_bytes * u64::from(sample.percent) / 100,
+                completed_bytes: sample.completed_bytes(total_bytes),
                 total_bytes,
                 completed_entries: sample.completed_items.min(total_entries),
                 total_entries: Some(total_entries),
             });
         },
     )
-    .await?;
-    let members = listing_entries(entries.into_iter().map(|entry| entry.member).collect());
-    rename_to_display_names(target.directory(), &members)?;
+    .await;
+    // 有一项坏了或者不安全，7z 跳过它、把剩下的解完才报错：解出来的那些链接、名字照样要改过来。
+    let extracted = extracted.and_then(|()| create_links_to_root(target.directory(), &members));
+    let restored = undo_rewritten_links(target.directory(), &members)
+        .and_then(|()| rename_to_display_names(target.directory(), &members));
+    extracted.and(restored)?;
     Ok(target)
 }
 
@@ -120,10 +121,7 @@ pub(crate) async fn run_seven_zip_extraction(
         .await
         .map_err(|failure| match failure {
             SevenZipJobFailure::Interrupted(error) => error,
-            SevenZipJobFailure::Spawn(source) => FileError::Archive {
-                path: archive.to_path_buf(),
-                message: format!("could not run 7z: {source}"),
-            },
+            SevenZipJobFailure::Spawn(source) => could_not_run(archive, &source),
             SevenZipJobFailure::Exited { status, stderr } => {
                 seven_zip_failure(archive, password.is_some(), status, &[], &stderr)
             }
@@ -141,7 +139,7 @@ fn password_probe_entry(entries: &[SevenZipListedEntry]) -> Option<&SevenZipList
             let cost = match entry.block {
                 Some(block) => {
                     let bytes = block_bytes.entry(block).or_default();
-                    *bytes += entry.member.len;
+                    *bytes = bytes.saturating_add(entry.member.len);
                     *bytes
                 }
                 None => entry.member.len,
@@ -153,13 +151,14 @@ fn password_probe_entry(entries: &[SevenZipListedEntry]) -> Option<&SevenZipList
         .map(|(entry, _)| entry)
 }
 
-pub(super) fn seven_zip_extract_command(
+async fn seven_zip_extract_command(
     program: &Path,
     request: &ArchiveExtractionRequest,
     target: &ExtractionTarget,
-) -> Command {
-    let mut command = extracting_command(program, &request.archive, target.directory());
-    command.arg("x").arg("-y").arg("-bsp1").arg("-bso0");
+    members: &[ArchiveListingEntry],
+) -> Result<Command, FileError> {
+    let mut command =
+        extracting_command(program, &request.archive, target.directory(), members).await?;
     if let ExtractionTarget::BesideArchive { .. } = target {
         // 解进已有的文件夹时，遇到同名文件给解出来的那个改名（`a_1.jpg`），原有的不动。
         command.arg("-aou");
@@ -167,23 +166,37 @@ pub(super) fn seven_zip_extract_command(
     if let Some(password) = &request.password {
         command.arg(format!("-p{}", password.as_str()));
     }
-    // `--` 之后都当文件名，`-o` 必须写在它前面。
-    command
-        .arg(seven_zip_output_directory_switch(target.directory()))
-        .arg("--")
-        .arg(&request.archive);
-    command
+    command.arg("--").arg(&request.archive);
+    Ok(command)
 }
 
-/// 只读得到这个包、只写得进 `into`：包是别人给的，解压程序有漏洞也写不到别处。
-pub(crate) fn extracting_command(program: &Path, archive: &Path, into: &Path) -> Command {
-    tool_confinement::command(program, &preview_tool_access(archive).and_writing(into))
+/// 解进 `into`，也只读得到这个包、只写得进 `into`：包是别人给的，解压程序有漏洞也写不到别处。
+///
+/// 名字里的 `*` 都按字面用：在 `into` 里起，不用 `-o` 说（7z 会把那里面的 `*` 换成包名）；`-spd` 管包的路径
+/// 和成员名，不当通配符。
+pub(crate) async fn extracting_command(
+    program: &Path,
+    archive: &Path,
+    into: &Path,
+    members: &[ArchiveListingEntry],
+) -> Result<Command, FileError> {
+    let link_switch = link_switch(program, members)
+        .await
+        .map_err(|source| could_not_run(archive, &source))?;
+    let mut command =
+        tool_confinement::command(program, &preview_tool_access(archive).and_writing(into));
+    command
+        .current_dir(into)
+        .args(["x", "-y", "-bsp1", "-bso0", "-spd"])
+        .args(link_switch);
+    Ok(command)
 }
 
-pub(crate) fn seven_zip_output_directory_switch(destination: &Path) -> OsString {
-    let mut output_switch = OsString::from("-o");
-    output_switch.push(destination.as_os_str());
-    output_switch
+fn could_not_run(archive: &Path, source: &std::io::Error) -> FileError {
+    FileError::Archive {
+        path: archive.to_path_buf(),
+        message: format!("could not run 7z: {source}"),
+    }
 }
 
 #[cfg(test)]

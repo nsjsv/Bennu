@@ -485,7 +485,7 @@ fn archive_kind_rank(kind: FileKind) -> u8 {
 }
 
 fn archive_path_segments(path: &str) -> Vec<&str> {
-    path.split(['/', '\\'])
+    path.split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect()
 }

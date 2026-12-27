@@ -129,10 +129,13 @@ impl FileBrowser {
                     item_changed |= leave(targets, &mut left, &mut renamed, path);
                 }
                 ResolvedEntryChange::Renamed { from, to } => {
+                    let path = to.path();
                     if leave(targets, &mut left, &mut renamed, from) {
-                        renamed.insert(to.path());
+                        renamed.insert(path);
                         item_changed = true;
                     }
+                    // 别的文件改名顶替了它：还是这一项，内容变了。
+                    item_changed |= targets.contains(path) && !left.contains(path);
                 }
                 ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
                     let path = entry.path();

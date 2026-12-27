@@ -835,6 +835,14 @@ mod title_bar_tests;
 mod pointer_tests;
 
 #[cfg(test)]
+#[path = "records_costs_tests.rs"]
+mod records_costs_tests;
+
+#[cfg(test)]
+#[path = "records_tests.rs"]
+mod records_tests;
+
+#[cfg(test)]
 #[path = "settings_tests.rs"]
 mod settings_tests;
 

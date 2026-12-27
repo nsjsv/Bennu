@@ -122,12 +122,6 @@ impl TextBlock {
         self
     }
 
-    /// 整段字（不带格式）。
-    #[cfg(test)]
-    pub(crate) fn content(&self) -> &str {
-        &self.content
-    }
-
     /// 选中底色两头现在在哪、要到哪（测试看）。
     #[cfg(test)]
     pub(crate) fn selection_edges(&self) -> Option<[(f32, f32); 2]> {

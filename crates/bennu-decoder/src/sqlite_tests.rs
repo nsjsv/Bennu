@@ -27,7 +27,7 @@ fn lists_user_tables_with_row_counts() {
     let tables = database(&path).tables().unwrap();
     let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
     assert_eq!(names, ["logs", "users", "weird\"name"]);
-    assert_eq!(tables[1].row_count, 1);
+    assert_eq!(tables[1].row_count, Some(1));
 }
 
 #[test]
@@ -184,4 +184,27 @@ fn databases_in_wal_mode_open_without_touching_the_file() {
     assert_eq!(table.rows, [vec![SqliteCell::Integer(1)]]);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     drop(connection);
+}
+
+#[test]
+fn a_table_that_cannot_be_counted_does_not_hide_the_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("extension.db");
+    create(
+        &path,
+        "CREATE TABLE users (id INTEGER);
+         INSERT INTO users VALUES (1);
+         PRAGMA writable_schema = ON;
+         INSERT INTO sqlite_schema (type, name, tbl_name, rootpage, sql)
+         VALUES ('table', 'places', 'places', 0, 'CREATE VIRTUAL TABLE places USING spatial(x)');",
+    );
+    let database = database(&path);
+    let tables = database.tables().unwrap();
+    let summary: Vec<_> = tables
+        .iter()
+        .map(|table| (table.name.as_str(), table.row_count))
+        .collect();
+    assert_eq!(summary, [("places", None), ("users", Some(1))]);
+    let reason = database.table("places").unwrap_err().to_string();
+    assert!(reason.contains("no such module: spatial"), "{reason}");
 }

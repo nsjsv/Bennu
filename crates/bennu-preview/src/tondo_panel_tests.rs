@@ -694,18 +694,18 @@ fn a_song_shows_its_name_and_the_play_button_and_keys_reach_the_player() {
 
 #[test]
 fn a_database_lists_its_tables_shows_the_first_one_and_a_click_picks_another() {
-    use crate::sqlite_preview::{
-        SqliteCell, SqliteDatabasePreview, SqliteTableData, SqliteTableSummary,
-    };
+    use sandboxed_decoding::protocol::{SqliteCell, SqliteRows};
+
+    use crate::sqlite_preview::{QueriedRows, SqliteDatabasePreview, SqliteTableSummary};
     let database = SqliteDatabasePreview {
         tables: vec![
             SqliteTableSummary {
                 name: "songs".to_owned(),
-                row_count: 2,
+                row_count: Some(2),
             },
             SqliteTableSummary {
                 name: "artists".to_owned(),
-                row_count: 7,
+                row_count: Some(7),
             },
         ],
     };
@@ -713,8 +713,7 @@ fn a_database_lists_its_tables_shows_the_first_one_and_a_click_picks_another() {
     let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
     drop(engine.start_sqlite_preview(path.clone(), &database));
     let state = engine.sqlite_preview.as_mut().expect("刚建好");
-    state.table_data = Some(SqliteTableData {
-        table: "songs".to_owned(),
+    state.table_rows = Some(Ok(QueriedRows::from(SqliteRows {
         columns: vec!["title".to_owned(), "plays".to_owned()],
         rows: vec![
             vec![
@@ -724,7 +723,7 @@ fn a_database_lists_its_tables_shows_the_first_one_and_a_click_picks_another() {
             vec![SqliteCell::Text("Night".to_owned()), SqliteCell::Null],
         ],
         truncated: false,
-    });
+    })));
     engine.preview = Some(PreviewState::Ready(PreviewContent::Sqlite(database)));
     engine.preview_shown_path = Some(path);
     let mut panel = Panel::with_engine(engine, None);
@@ -970,6 +969,38 @@ fn in_the_window_an_image_sits_on_black_with_a_zoom_bar_and_i_toggles_its_info()
         matches!(sent.last(), Some(PreviewMessage::ImageInfoToggled)),
         "窗口里 I 开关信息层：{sent:?}"
     );
+}
+
+#[test]
+fn a_table_that_cannot_be_read_says_why_and_a_late_answer_about_another_is_dropped() {
+    use crate::sqlite_preview::{SqliteDatabasePreview, SqlitePreviewMessage, SqliteTableSummary};
+    let table = |name: &str| SqliteTableSummary {
+        name: name.to_owned(),
+        row_count: Some(1),
+    };
+    let database = SqliteDatabasePreview {
+        tables: vec![table("broken"), table("songs")],
+    };
+    let path = PathBuf::from("/data/library.db");
+    let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
+    engine.preview = Some(PreviewState::Ready(PreviewContent::Sqlite(
+        database.clone(),
+    )));
+    engine.preview_shown_path = Some(path.clone());
+    drop(engine.start_sqlite_preview(path, &database));
+    let failed = |table: &str| SqlitePreviewMessage::TableRowsLoaded {
+        generation: 1,
+        table: table.to_owned(),
+        rows: Err(format!("no such module: {table}")),
+    };
+    drop(engine.handle_sqlite_preview_message(SqlitePreviewMessage::TableSelected("songs".into())));
+    drop(engine.handle_sqlite_preview_message(failed("broken")));
+    let state = engine.sqlite_preview.as_ref().expect("开着");
+    assert!(state.table_rows.is_none(), "还在等点的那个表");
+
+    drop(engine.handle_sqlite_preview_message(failed("songs")));
+    let mut panel = Panel::with_engine(engine, None);
+    assert!(panel.find("no such module: songs").is_some());
 }
 
 #[test]

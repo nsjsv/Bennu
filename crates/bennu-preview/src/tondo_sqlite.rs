@@ -1,20 +1,21 @@
 //! SQLite 的预览：左边表的列表（上面一个筛选框，每个表一行名字一行行数），中间一条能拖的缝，右边选中的表的前 200
-//! 行。数据到之前右边空着，不闪「加载中」。预览窗口里多一页：打一句 SQL 看结果；停靠栏窄，没有这一页。
+//! 行。换一个表时旧的留到新的读好，不空一下、不闪「加载中」。预览窗口里多一页：打一句 SQL 看结果；停靠栏窄，没有这一页。
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use bennu_localization::tr;
 use tondo_ui::{
-    column, container, fill, list, scroll, segmented, space, split, table, text, text_input, Axis,
-    Edges, Element, Selection, TextSize, Tone,
+    awaiting, column, container, fill, list, records, segmented, space, split, swap, text,
+    text_input, Axis, Edges, Element, Selection, TextSize, Tone,
 };
 
 use crate::engine::{SqlitePreviewState, SQLITE_DATA_MIN_WIDTH, SQLITE_TABLES_MIN_WIDTH};
 use crate::preview_message::PreviewMessage;
+use crate::preview_reveal::LOADING_HINT_DELAY;
 use crate::sqlite_preview::{
-    SqliteCell, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
+    QueriedRows, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
 };
-use crate::sqlite_preview_panel::cell_text;
 use crate::tondo_panel::PreviewHost;
 
 /// 表列表一行多高：名字一行、行数一行小字。
@@ -68,17 +69,19 @@ fn sql_page<H: PreviewHost>(state: &SqlitePreviewState) -> Element<H> {
         .on_submit(|host: &mut H| host.dispatch_preview(send(SqlitePreviewMessage::SqlSubmitted)))
         .width(fill());
     let outcome: Element<H> = match &state.sql_result {
-        Some(Ok(outcome)) if outcome.columns.is_empty() => {
-            note(tr!("Statement executed. No result rows."), Tone::Muted)
+        Some(outcome) => {
+            let rows = outcome.as_ref().ok().and_then(|rows| rows.records.as_ref());
+            rows_or_reason(outcome).key(rows.map(Arc::as_ptr))
         }
-        Some(Ok(outcome)) => rows_table(&outcome.columns, &outcome.rows, outcome.truncated),
-        Some(Err(error)) => note(error.clone(), Tone::Danger),
         None => space(fill(), fill()).into(),
     };
-    column![container(input).padding(Edges::all(FIELD_INSET)), outcome]
-        .width(fill())
-        .height(fill())
-        .into()
+    column![
+        container(input).padding(Edges::all(FIELD_INSET)),
+        swap(outcome)
+    ]
+    .width(fill())
+    .height(fill())
+    .into()
 }
 
 fn note<H: PreviewHost>(words: String, tone: Tone) -> Element<H> {
@@ -89,26 +92,17 @@ fn note<H: PreviewHost>(words: String, tone: Tone) -> Element<H> {
         .into()
 }
 
-/// 表头和各行；只读了前 200 行时下面说一句。
-fn rows_table<H: PreviewHost>(
-    columns: &[String],
-    rows: &[Vec<SqliteCell>],
-    truncated: bool,
-) -> Element<H> {
-    let header = columns
-        .iter()
-        .map(|name| text(name.clone()).into())
-        .collect();
-    let rows = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|cell| text(cell_text(cell)).into())
-                .collect()
-        })
-        .collect();
-    let mut parts: Vec<Element<H>> = vec![table(header, rows).into()];
-    if truncated {
+/// 查出来的几行，只读了前 200 行时下面说一句；没有行、查不出来的说一声。
+fn rows_or_reason<H: PreviewHost>(outcome: &Result<QueriedRows, String>) -> Element<H> {
+    let queried = match outcome {
+        Ok(queried) => queried,
+        Err(error) => return note(error.clone(), Tone::Danger),
+    };
+    let Some(rows) = &queried.records else {
+        return note(tr!("Statement executed. No result rows."), Tone::Muted);
+    };
+    let mut parts = vec![records(Arc::clone(rows))];
+    if queried.truncated {
         parts.push(
             text(tr!("Only the first 200 rows are shown."))
                 .size(TextSize::Caption)
@@ -116,7 +110,7 @@ fn rows_table<H: PreviewHost>(
                 .into(),
         );
     }
-    scroll(column(parts).gap(GAP).padding(Edges::all(GAP))).into()
+    column(parts).gap(GAP).padding(Edges::all(GAP)).into()
 }
 
 /// 表的列表和选中那个表的数据：停靠栏里就是它。
@@ -132,17 +126,21 @@ pub(crate) fn sqlite_tables<H: PreviewHost>(
             .into();
     }
     let state = session(host);
-    let data: Element<H> = match &state.table_data {
-        Some(data) => rows_table(&data.columns, &data.rows, data.truncated),
-        None => container(column![]).width(fill()).height(fill()).into(),
+    let data = match &state.table_rows {
+        Some(rows) => swap(rows_or_reason(rows).key(&state.selected_table)),
+        None => awaiting(space(fill(), fill()), LOADING_HINT_DELAY),
     };
-    split(Axis::Horizontal, table_list(preview, state), data)
-        .at(state.tables_width)
-        .min(SQLITE_TABLES_MIN_WIDTH, SQLITE_DATA_MIN_WIDTH)
-        .on_resize(|host: &mut H, width| {
-            host.dispatch_preview(send(SqlitePreviewMessage::TablesResized(width)))
-        })
-        .into()
+    split(
+        Axis::Horizontal,
+        table_list(preview, state),
+        Element::from(data),
+    )
+    .at(state.tables_width)
+    .min(SQLITE_TABLES_MIN_WIDTH, SQLITE_DATA_MIN_WIDTH)
+    .on_resize(|host: &mut H, width| {
+        host.dispatch_preview(send(SqlitePreviewMessage::TablesResized(width)))
+    })
+    .into()
 }
 
 /// 筛选框和筛出来的表：点一个就看它的数据。
@@ -151,7 +149,7 @@ fn table_list<H: PreviewHost>(
     state: &SqlitePreviewState,
 ) -> Element<H> {
     let filter = state.table_filter.to_lowercase();
-    let shown: Vec<(String, u64)> = preview
+    let shown: Vec<(String, Option<u64>)> = preview
         .tables
         .iter()
         .filter(|table| filter.is_empty() || table.name.to_lowercase().contains(&filter))
@@ -174,11 +172,10 @@ fn table_list<H: PreviewHost>(
         let names = Rc::clone(&drawn);
         list(drawn.len(), TABLE_ROW_HEIGHT, move |_: &H, index| {
             let (name, rows) = &drawn[index];
+            let rows = rows.map_or_else(|| tr!("Unreadable"), |rows| rows.to_string());
             column![
                 text(name.clone()).elide_middle(),
-                text(rows.to_string())
-                    .size(TextSize::Caption)
-                    .tone(Tone::Muted),
+                text(rows).size(TextSize::Caption).tone(Tone::Muted),
             ]
             .gap(1.0)
             .padding(Edges::symmetric(5.0, 8.0))

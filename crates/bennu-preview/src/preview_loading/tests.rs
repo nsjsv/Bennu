@@ -313,8 +313,9 @@ async fn load_preview_cuts_csv_and_tsv_files_into_a_table() {
         };
         assert_eq!(opened.format, TextPreviewFormat::Delimited, "{name}");
         let table = opened.table.as_deref().expect("parsed table");
-        assert_eq!(table.columns, ["name", "city"], "{name}");
-        assert_eq!(table.rows.len(), 2, "{name}");
+        let header: Vec<&str> = table.records.row(0).collect();
+        assert_eq!(header, ["name", "city"], "{name}");
+        assert_eq!(table.records.len(), 2, "{name}");
     }
 }
 

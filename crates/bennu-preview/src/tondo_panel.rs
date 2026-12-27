@@ -13,7 +13,6 @@ use bennu_ui_types::mouse::ScrollDelta;
 use file_core::FileKind;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::markdown::Document as MarkdownDocument;
-use tondo_ui::prelude::FontWeight;
 use tondo_ui::{
     awaiting, button, column, come_and_go, container, fill, fitted, gestures, hover_overlay, icon,
     icon_button, image, layers, paragraph, progress_ring, row, scroll, shortcuts, space, swap,
@@ -597,29 +596,19 @@ fn rendered_keys<H: PreviewHost>(content: impl Into<Element<H>>, bar_open: bool)
     shortcuts(content, keys).into()
 }
 
-/// CSV、TSV 渲染成表：表头加粗，表自己横着滚，整块竖着滚；只读了前面一部分时下面一行说明。
+/// CSV、TSV 渲染成表；只读了前面一部分时下面一行说明。
 fn delimited_table<H: PreviewHost>(table: &DelimitedTable) -> Element<H> {
-    let header = table
-        .columns
-        .iter()
-        .map(|name| text(name.clone()).weight(FontWeight::Semibold).into())
-        .collect();
-    let rows = table
-        .rows
-        .iter()
-        .map(|row| row.iter().map(|cell| text(cell.clone()).into()).collect())
-        .collect();
-    let mut parts: Vec<Element<H>> = vec![tondo_ui::table(header, rows).into()];
+    let mut parts = vec![tondo_ui::records(Arc::clone(&table.records))];
     if table.truncated {
         parts.push(caption(tr!(
             "Only the first %1 rows are shown.",
-            table.rows.len()
+            table.records.len()
         )));
     }
-    scroll(
-        container(column(parts).gap(GAP).align(Align::Start)).padding(Edges::symmetric(12.0, 16.0)),
-    )
-    .into()
+    column(parts)
+        .gap(GAP)
+        .padding(Edges::symmetric(12.0, 16.0))
+        .into()
 }
 
 /// 分页文档：搜索开着时搜索条在上面，下面是能滚的页；预览窗口里底下一直浮着缩放和页码。停靠栏里没有（键盘照旧）。

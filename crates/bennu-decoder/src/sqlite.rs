@@ -14,7 +14,7 @@ use crate::source::Source;
 
 /// 表数据和 SQL 结果最多给这么多行；多读一行看有没有截断。
 const ROW_LIMIT: usize = 200;
-/// 表格一格最多显示 64 个字（中间省略）：长文本只留开头、结尾各这么多字，显示不变，200 行乘几十列的
+/// 表格一格只显示两头各 64 个字：长文本只留开头、结尾各这么多字，显示不变，200 行乘几十列的
 /// 大文本也装得进一条消息（上限 16 MB）。
 const CELL_TEXT_KEPT_CHARS: usize = 128;
 
@@ -77,7 +77,7 @@ impl Database {
         })
     }
 
-    /// 用户建的表（不含 SQLite 自己的），每张多少行。
+    /// 用户建的表（不含 SQLite 自己的），每张多少行（数不出来的没有）。
     pub(crate) fn tables(&self) -> Result<Vec<SqliteTableSummary>, SqliteError> {
         let mut statement = self.connection.prepare(
             "SELECT name FROM sqlite_schema \
@@ -87,17 +87,13 @@ impl Database {
         let names = statement
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
-        names
-            .into_iter()
-            .map(|name| {
-                let row_count = self.connection.query_row(
-                    &format!("SELECT COUNT(*) FROM {}", quote_identifier(&name)),
-                    [],
-                    |row| row.get(0),
-                )?;
-                Ok(SqliteTableSummary { name, row_count })
-            })
-            .collect()
+        let summaries = names.into_iter().map(|name| {
+            let count = format!("SELECT COUNT(*) FROM {}", quote_identifier(&name));
+            // 一张表数不出来不耽误看别的；为什么读不了，选中它读行时再说。
+            let row_count = self.connection.query_row(&count, [], |row| row.get(0)).ok();
+            SqliteTableSummary { name, row_count }
+        });
+        Ok(summaries.collect())
     }
 
     pub(crate) fn table(&self, name: &str) -> Result<SqliteRows, SqliteError> {

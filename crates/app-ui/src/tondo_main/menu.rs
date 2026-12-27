@@ -17,7 +17,7 @@ use super::MainShell;
 use crate::app::tags::{TagMessage, TagPresence};
 use crate::context_menu_rows::{MenuRow, MenuRowKind};
 use crate::model::{
-    BrowserLocation, BrowserPaneId, FilePropertiesMessage, Message, SortedPlace, TrashMenuItem,
+    BrowserLocation, BrowserPaneId, FilePropertiesMessage, Message, RememberedPlace, TrashMenuItem,
 };
 use crate::shortcuts::LetterMode;
 use crate::tondo_theme::tag_dot;
@@ -151,7 +151,7 @@ fn sends(message: Message) -> impl Fn(&mut MainShell) + 'static {
 }
 
 /// 回收站里按右键：选中的就是菜单对着的（菜单开着时借用选中，见 `app::menu_target`）；对着东西时才有恢复、
-/// 永久删除、属性，对着空白处时才有排序方式。
+/// 永久删除、属性，对着空白处时才有排序、分组、显示方式。
 fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
     let tab = shell.browser.tab();
     let target = tab
@@ -188,14 +188,12 @@ fn trash_menu(shell: &MainShell) -> Vec<MenuItem<MainShell>> {
         })
         .collect();
     if target.is_none() {
-        // 「清空回收站」能在设置里关掉，那时排序方式就是第一项。
+        // 「清空回收站」能在设置里关掉，那时怎么看的那几项就在最前面。
         if !items.is_empty() {
             items.push(separator());
         }
-        items.push(item(
-            shell,
-            shell.browser.sort_menu_row(&SortedPlace::Trash),
-        ));
+        let rows = shell.browser.display_menu_rows(&RememberedPlace::Trash);
+        items.extend(rows.into_iter().map(|row| item(shell, row)));
     }
     items
 }

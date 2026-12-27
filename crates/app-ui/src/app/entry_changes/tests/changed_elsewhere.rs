@@ -57,7 +57,7 @@ impl Shell {
     fn new(home: &Path) -> Self {
         let (sender, messages) = mpsc::unbounded_channel();
         let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+        browser.show_folders_in(BrowserViewMode::List);
         browser.home_dir = home.to_path_buf();
         browser.right_dock.open(DockPanel::FolderTree);
         Self {

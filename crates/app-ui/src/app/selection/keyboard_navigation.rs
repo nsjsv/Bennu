@@ -12,8 +12,8 @@ use crate::commands::{
     open_terminal_command, open_video_from_command,
 };
 use crate::model::{
-    BrowserLocation, ExpandedDirectory, ExpandedDirectoryStatus, ImageViewports, Message,
-    NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
+    BrowserLocation, BrowserViewMode, ExpandedDirectory, ExpandedDirectoryStatus, ImageViewports,
+    Message, NavigationMode, PreviewState, PreviewWindowProfile, ReadFailureReason,
 };
 
 impl FileBrowser {
@@ -124,6 +124,24 @@ impl FileBrowser {
         Task::batch([load, self.request_browser_session_save()])
     }
 
+    /// 分栏里从哪一栏展开到 `folder`：现在的第一栏，或者两者共同的上级。
+    fn first_column_toward(&self, folder: &Path) -> PathBuf {
+        match self.tab().current_directory() {
+            Some(current) if folder.starts_with(current) => current.to_path_buf(),
+            Some(current) => common_ancestor(current, folder),
+            None => folder.to_path_buf(),
+        }
+    }
+
+    /// 分栏里能不能一路展开到 `folder`：要换第一栏时，那个上级得也是分栏看的。
+    pub(in crate::app) fn columns_reach(&self, folder: &Path) -> bool {
+        let root = self.first_column_toward(folder);
+        self.tab().view_mode() == BrowserViewMode::Columns
+            && (self.tab().current_directory() == Some(root.as_path())
+                || self.view_mode_on_arrival(&BrowserLocation::Directory(root))
+                    == BrowserViewMode::Columns)
+    }
+
     /// 多栏视图里一路展开到 `folder`（它成为最后一栏），再选中 `selection`。`folder` 在当前第一栏
     /// 下面时第一栏不动；不在时从两者共同的上级开始（第一栏换成它）。要去的地方是点名的：
     /// 不显示隐藏文件时，路上的隐藏目录和选中的隐藏条目也列在各自的上一级栏里。
@@ -132,14 +150,9 @@ impl FileBrowser {
         folder: PathBuf,
         selection: Option<PathBuf>,
     ) -> Task<Message> {
-        let current = self.tab().current_directory().map(Path::to_path_buf);
-        let root = match &current {
-            Some(current) if folder.starts_with(current) => current.clone(),
-            Some(current) => common_ancestor(current, &folder),
-            None => folder.clone(),
-        };
+        let root = self.first_column_toward(&folder);
         let mut tasks = Vec::new();
-        if current.as_ref() != Some(&root) {
+        if self.tab().current_directory() != Some(root.as_path()) {
             tasks.push(self.navigate_to(root.clone(), NavigationMode::RecordHistory));
         }
         // 先换点名再开栏：要重读的上级和新开的栏都按新规则列。

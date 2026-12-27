@@ -6,7 +6,7 @@ use desktop_linux::{DesktopActivationEvent, DesktopStartupId, LocalWorkspaceRequ
 
 use super::startup::StartupLocation;
 use super::FileBrowser;
-use crate::model::{BrowserTab, FilePropertiesTargetSet, Message};
+use crate::model::{BrowserLocation, BrowserTab, FilePropertiesTargetSet, Message};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DesktopWorkspaceMergePlan {
@@ -219,6 +219,8 @@ impl FileBrowser {
         let first_target_tab_id = first_target.tab_id;
 
         for tab_merge in &plan.tabs {
+            let folder = BrowserLocation::Directory(tab_merge.directory.clone());
+            let new_tab = self.new_tab_at(tab_merge.tab_id, folder);
             let pane = self
                 .pane_by_id_mut(tab_merge.pane_id)
                 .expect("merge plan references existing pane");
@@ -232,9 +234,7 @@ impl FileBrowser {
                     replace_tab_selection(tab, &tab_merge.selected_paths);
                 }
                 DesktopTabPlacement::Append => {
-                    let mut tab =
-                        BrowserTab::directory(tab_merge.tab_id, tab_merge.directory.clone());
-                    tab.choose_view_mode(pane.tab().chosen_view_mode());
+                    let mut tab = new_tab;
                     replace_tab_selection(&mut tab, &tab_merge.selected_paths);
                     pane.tabs.push(tab);
                 }
@@ -516,14 +516,13 @@ mod tests {
     #[test]
     fn a_picker_asking_gets_the_folder_in_view_but_not_the_trash() {
         let (mut browser, _task) = FileBrowser::new(crate::config::ui_thread_startup_config());
-        browser.tab_mut().location =
-            crate::model::BrowserLocation::Directory(PathBuf::from("/workspace"));
+        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
         let (reply, mut receiver) = desktop_linux::ShownFoldersReply::channel();
         let _task =
             browser.accept_desktop_activation(DesktopActivationEvent::ShownFoldersRequested(reply));
         assert_eq!(receiver.try_recv().unwrap(), [PathBuf::from("/workspace")]);
 
-        browser.tab_mut().location = crate::model::BrowserLocation::Trash;
+        browser.tab_mut().location = BrowserLocation::Trash;
         let (reply, mut receiver) = desktop_linux::ShownFoldersReply::channel();
         let _task =
             browser.accept_desktop_activation(DesktopActivationEvent::ShownFoldersRequested(reply));

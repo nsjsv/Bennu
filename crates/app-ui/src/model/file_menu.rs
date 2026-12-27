@@ -39,9 +39,6 @@ pub(crate) struct FileContextMenuState {
     pub(crate) paste_directory: PathBuf,
     pub(crate) selection: SelectionMenuAvailability,
     pub(crate) delete_action: FileDeleteAction,
-    /// 打开菜单时按 pane 视图模式求值的分组方式入口门控
-    /// （仅空白菜单为真）；渲染层只读该结果，不再感知视图模式。
-    pub(crate) grouping_entry_visible: bool,
     /// 选中的里面有压缩包：解压那一组才出现。
     pub(crate) some_archives: bool,
     /// 菜单发起位置在压缩包内部（含包根）：条目菜单切换为只读子集。

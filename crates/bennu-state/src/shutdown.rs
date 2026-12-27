@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::browser_session::upsert_browser_session;
 use crate::database::StateDatabase;
-use crate::folder_sorts::{write_folder_sorts, FolderSortChange};
+use crate::folder_displays::{write_folder_displays, FolderDisplayChange};
 use crate::preferences_payload::{write_user_preferences, PreferencesChange};
 use crate::{StoreResult, StoredBrowserSession};
 
@@ -21,8 +21,8 @@ pub enum StoredBrowserSessionShutdown {
 pub struct StoredApplicationShutdown<T> {
     pub browser_session: StoredBrowserSessionShutdown,
     pub user_preferences: Option<PreferencesChange<T>>,
-    /// 还没写下的文件夹排序。
-    pub folder_sorts: Vec<FolderSortChange>,
+    /// 还没写下的文件夹显示方式。
+    pub folder_displays: Vec<FolderDisplayChange>,
 }
 
 impl StateDatabase {
@@ -33,7 +33,7 @@ impl StateDatabase {
         let StoredApplicationShutdown {
             browser_session,
             user_preferences,
-            folder_sorts,
+            folder_displays,
         } = shutdown;
         let browser_session_json = match &browser_session {
             StoredBrowserSessionShutdown::Skip => None,
@@ -48,7 +48,7 @@ impl StateDatabase {
         if let Some(payload_json) = browser_session_json {
             upsert_browser_session(&transaction, &payload_json)?;
         }
-        write_folder_sorts(&transaction, &folder_sorts)?;
+        write_folder_displays(&transaction, &folder_displays)?;
         transaction.commit()?;
         Ok(())
     }

@@ -62,14 +62,15 @@ impl ApplicationLaunchRequest {
         }
     }
 
+    /// `view_mode_of` 说每个文件夹用哪种视图。
     pub(crate) fn explicit_browser_session(
         &self,
-        view_mode: BrowserViewMode,
+        view_mode_of: impl Fn(&BrowserLocation) -> BrowserViewMode,
     ) -> Option<BrowserSessionSnapshot> {
         let Self::ExplicitWorkspace(workspace) = self else {
             return None;
         };
-        Some(workspace.browser_session(view_mode))
+        Some(workspace.browser_session(view_mode_of))
     }
 }
 
@@ -87,20 +88,24 @@ impl ExplicitWorkspace {
         }
     }
 
-    fn browser_session(&self, view_mode: BrowserViewMode) -> BrowserSessionSnapshot {
+    fn browser_session(
+        &self,
+        view_mode_of: impl Fn(&BrowserLocation) -> BrowserViewMode,
+    ) -> BrowserSessionSnapshot {
         let tabs = self
             .workspace
             .tabs()
             .iter()
             .enumerate()
-            .map(|(id, tab)| BrowserTabSession {
+            .map(|(id, tab)| (id, tab, BrowserLocation::Directory(tab.directory().into())))
+            .map(|(id, tab, location)| BrowserTabSession {
                 id,
-                location: BrowserLocation::Directory(tab.directory().to_path_buf()),
+                view_mode: view_mode_of(&location),
+                location,
                 selected: tab.selected_paths().first().cloned(),
                 selected_paths: tab.selected_paths().iter().cloned().collect(),
                 deepest_open_column_directory: None,
                 expanded_directories: Vec::new(),
-                view_mode,
                 back_stack: Vec::new(),
                 forward_stack: Vec::new(),
             })
@@ -570,7 +575,7 @@ mod tests {
             BrowserViewMode::Columns,
         ] {
             let session = request
-                .explicit_browser_session(view_mode)
+                .explicit_browser_session(|_| view_mode)
                 .expect("build explicit browser session");
 
             assert_eq!(

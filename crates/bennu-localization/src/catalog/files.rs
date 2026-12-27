@@ -218,10 +218,18 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Ascending", "升序"),
     ("Descending", "降序"),
     ("Use Default Sort", "用默认排序"),
-    ("Failed to save the sort order: %1", "没能保存排序方式：%1"),
+    // 显示方式：视图、排序、分组合起来
+    ("Display Style", "显示方式"),
+    ("Same for Subfolders", "子文件夹也用这种"),
+    ("Make This the Default", "设为默认"),
+    ("Use the Default", "用默认显示方式"),
     (
-        "Could not read the saved sort orders: %1",
-        "读不出保存的排序方式：%1",
+        "Failed to save how folders are shown: %1",
+        "没能保存文件夹的显示方式：%1",
+    ),
+    (
+        "Could not read how folders are shown: %1",
+        "读不出保存的文件夹显示方式：%1",
     ),
     // 分组
     ("Group By", "分组方式"),

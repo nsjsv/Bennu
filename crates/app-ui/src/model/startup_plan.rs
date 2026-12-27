@@ -66,7 +66,7 @@ pub(crate) struct StartupEnvironment {
     pub(crate) user_config: UserConfig,
     /// 读设置、配置时要告诉用户的事；界面接收后提示一次并据此决定能否写回。
     pub(crate) settings_recoveries: Vec<crate::config::SettingsRecovery>,
-    /// 各文件夹单独选过的排序。启动目录一读就要用，所以和设置一起读，不等状态库那一步。
-    pub(crate) folder_sorts: Result<Vec<bennu_state::StoredFolderSort>, String>,
+    /// 各文件夹自己的显示方式。启动目录一读就要用，所以和设置一起读，不等状态库那一步。
+    pub(crate) folder_displays: Result<Vec<bennu_state::StoredFolderDisplay>, String>,
     pub(crate) state_database_path: PathBuf,
 }

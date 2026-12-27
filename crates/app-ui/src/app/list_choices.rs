@@ -54,13 +54,13 @@ impl FileBrowser {
             .selected
             .clone()
             .or_else(|| tab.selected_paths.iter().next().map(Path::to_path_buf));
-        let (menu, sorted_place) = match (&tab.location, target, blank) {
+        let (menu, place) = match (&tab.location, target, blank) {
             // 回收站的菜单是另一套，接到回收站那一块时再画。
             (BrowserLocation::Trash, _, _) => return Vec::new(),
             (_, Some(target), _) => (self.entry_menu_state(target), None),
             (_, None, Some(directory)) => (
                 self.blank_menu_state(directory.to_path_buf()),
-                tab.sorted_place(directory),
+                tab.display_place(directory),
             ),
             // 搜索结果、网络位置没有「这个文件夹」的菜单。
             (_, None, None) => return Vec::new(),
@@ -69,9 +69,10 @@ impl FileBrowser {
             &menu,
             &self.user_config.context_menus,
             self.keyboard_modifiers,
-            self.user_config.file_grouping,
         );
-        rows.extend(sorted_place.map(|place| self.sort_menu_row(&place)));
+        if let Some(place) = place {
+            rows.extend(self.display_menu_rows(&place));
+        }
         rows
     }
 

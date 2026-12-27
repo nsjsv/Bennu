@@ -26,7 +26,7 @@ fn startup_environment(
         home,
         system_language: config::UiLanguage::English,
         user_config,
-        folder_sorts: Ok(Vec::new()),
+        folder_displays: Ok(Vec::new()),
         settings_recoveries: Vec::new(),
         state_database_path,
     }

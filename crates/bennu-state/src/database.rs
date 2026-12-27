@@ -94,13 +94,9 @@ impl OpenDatabase {
         ] {
             writer.execute_batch(schema)?;
         }
-        // 后来加的表：旧库只读时建不了，照样打开（记不住窗口大小、文件夹的排序而已，读时当没有）。
-        for schema in [
-            crate::window_sizes::SCHEMA_SQL,
-            crate::folder_sorts::SCHEMA_SQL,
-        ] {
-            unless_unwritable(writer.execute_batch(schema))?;
-        }
+        // 后来加的表：旧库只读时建不了，照样打开（记不住窗口大小、文件夹的显示方式而已，读时当没有）。
+        unless_unwritable(writer.execute_batch(crate::window_sizes::SCHEMA_SQL))?;
+        unless_unwritable(crate::folder_displays::create_table(&writer))?;
         unless_unwritable(drop_retired_task_tables(&writer))?;
         unless_unwritable(convert_to_incremental_vacuum(&writer))?;
         remove_retired_lock_files(&path);

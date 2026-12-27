@@ -2,7 +2,7 @@
 //! 每行带着它对应的快捷键，菜单里显示的键和实际键位是同一份。
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bennu_ui_types::keyboard;
@@ -20,7 +20,7 @@ use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuState,
     FileDeleteAction, FileEntryMenuEntry, FileGroupingMode, FileMenuPlace, FilePropertiesMessage,
-    ListColumnKind, ListSortPreference, Message, SortChoice, SortedPlace,
+    FolderDisplayMessage, ListColumnKind, ListSortPreference, Message, RememberedPlace, SortChoice,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use bennu_theme::icons::IconSymbol;
@@ -39,7 +39,7 @@ pub(crate) enum MenuSection {
     Delete,
     Tags,
     Properties,
-    /// 空白处菜单末尾的“分组方式”“排序方式”，管的是怎么看，不是对文件做什么。
+    /// 空白处菜单末尾的“排序方式”“分组方式”“显示方式”，管的是怎么看，不是对文件做什么。
     View,
     /// “排序方式”子菜单里，按哪一列下面的升序、降序。
     SortDirection,
@@ -156,7 +156,6 @@ pub(crate) fn file_context_menu_rows(
     menu: &FileContextMenuState,
     context_menus: &ContextMenuPreferences,
     keyboard_modifiers: keyboard::Modifiers,
-    file_grouping: FileGroupingMode,
 ) -> Vec<MenuRow> {
     let alt_held = keyboard_modifiers.alt();
     let shift_held = keyboard_modifiers.shift();
@@ -174,10 +173,6 @@ pub(crate) fn file_context_menu_rows(
                 rows.push(group_row(anchor, &members, menu, alt_held));
             }
         }
-    }
-    // 空白菜单末尾的固定「分组方式」触发行:构造时已按视图模式门控,条目菜单一律不带。
-    if menu.grouping_entry_visible {
-        rows.push(file_grouping_row(file_grouping));
     }
     rows
 }
@@ -678,7 +673,7 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
 
 /// 「排序方式」：对着 `place` 这一个位置，记在它自己名下。和「分组方式」一样，选了菜单留着。
 pub(crate) fn sort_row(
-    place: &SortedPlace,
+    place: &RememberedPlace,
     current: ListSortPreference,
     follows_default: bool,
 ) -> MenuRow {
@@ -689,7 +684,10 @@ pub(crate) fn sort_row(
         shortcut: None,
         kind: MenuRowKind::Toggle {
             checked,
-            message: Message::FolderSortChosen(place.clone(), choice),
+            message: Message::FolderDisplay(FolderDisplayMessage::SortChosen(
+                place.clone(),
+                choice,
+            )),
         },
     };
     let mut members = ListColumnKind::SORTABLE
@@ -736,29 +734,12 @@ pub(crate) fn sort_direction_label(direction: SortDirection) -> String {
     }
 }
 
-/// 空白菜单的「分组方式」：纯触发器，七项单选；选一项只换档，菜单留在原地便于连续切换。
-fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
-    let members = [
-        FileGroupingMode::None,
-        FileGroupingMode::NameInitial,
-        FileGroupingMode::Kind,
-        FileGroupingMode::Size,
-        FileGroupingMode::ModifiedTime,
-        FileGroupingMode::CreatedTime,
-        FileGroupingMode::AccessedTime,
-    ]
-    .into_iter()
-    .map(|mode| MenuRow {
-        icon: None,
-        label: mode.label(),
-        section: MenuSection::View,
-        shortcut: None,
-        kind: MenuRowKind::Toggle {
-            checked: mode == current,
-            message: Message::FileGroupingModeSelected(mode),
-        },
-    })
-    .collect();
+/// 「分组方式」：选一项只换档，菜单留在原地便于连续切换。
+pub(crate) fn grouping_row(place: &RememberedPlace, current: FileGroupingMode) -> MenuRow {
+    let members = FileGroupingMode::ALL.map(|mode| {
+        let chosen = FolderDisplayMessage::GroupingChosen(place.clone(), mode);
+        display_choice(mode.label(), mode == current, chosen)
+    });
     MenuRow {
         icon: Some(IconSymbol::List),
         label: tr!("Group By"),
@@ -766,7 +747,53 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         shortcut: None,
         kind: MenuRowKind::Submenu {
             on_press: None,
+            members: members.into(),
+        },
+    }
+}
+
+/// 「显示方式」：`place` 现在看到的这种（视图、排序、分组）还给谁用。打着勾的已经是这样了。
+/// `subfolders_too` 是这个文件夹和它的子文件夹是不是都这样显示，回收站没有。
+pub(crate) fn display_row(
+    place: &RememberedPlace,
+    subfolders_too: Option<(PathBuf, bool)>,
+    is_default: bool,
+    follows_default: bool,
+) -> MenuRow {
+    let subfolders = subfolders_too.map(|(folder, alike)| {
+        let given = FolderDisplayMessage::GivenToSubfolders(folder);
+        display_choice(tr!("Same for Subfolders"), alike, given)
+    });
+    let made_default = FolderDisplayMessage::MadeDefault(place.clone());
+    let forgotten = FolderDisplayMessage::Forgotten(place.clone());
+    let members = subfolders
+        .into_iter()
+        .chain([
+            display_choice(tr!("Make This the Default"), is_default, made_default),
+            display_choice(tr!("Use the Default"), follows_default, forgotten),
+        ])
+        .collect();
+    MenuRow {
+        icon: Some(IconSymbol::Eye),
+        label: tr!("Display Style"),
+        section: MenuSection::View,
+        shortcut: None,
+        kind: MenuRowKind::Submenu {
+            on_press: None,
             members,
+        },
+    }
+}
+
+fn display_choice(label: String, checked: bool, message: FolderDisplayMessage) -> MenuRow {
+    MenuRow {
+        icon: None,
+        label,
+        section: MenuSection::View,
+        shortcut: None,
+        kind: MenuRowKind::Toggle {
+            checked,
+            message: Message::FolderDisplay(message),
         },
     }
 }

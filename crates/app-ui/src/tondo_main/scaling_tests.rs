@@ -19,7 +19,7 @@ use crate::app::tags::TagMessage;
 use crate::app::{FileBrowser, SuperBoxMessage};
 use crate::model::{
     BatchRenameMessage, BatchRenameRuleKind, BrowserViewMode, DirectoryEntrySnapshot,
-    ListingSource, Message,
+    FileGroupingMode, FolderDisplay, FolderDisplayMessage, ListingSource, Message, RememberedPlace,
 };
 use crate::shortcuts::ShortcutAction;
 use crate::tondo_windows::SideWindow;
@@ -192,6 +192,27 @@ fn rename_message(window: &mut Window, message: BatchRenameMessage) {
     say(window, Message::BatchRename(message));
 }
 
+/// 记着一万个文件夹各自的显示方式。
+fn remember_many_folders(window: &mut Window, round: usize) {
+    if round > 0 {
+        return;
+    }
+    window.change(|shell| {
+        let default = shell.browser.default_display();
+        let own = FolderDisplay {
+            grouping: FileGroupingMode::Kind,
+            ..default
+        };
+        for index in 0..10_000 {
+            let folder = PathBuf::from(format!("/many/{}/{index}", index % 100));
+            let place = RememberedPlace::Folder(folder.clone());
+            let displays = &mut shell.browser.folder_displays;
+            displays.remember(&place, own, default);
+            displays.remember_for_subfolders(&folder, own, default);
+        }
+    });
+}
+
 fn operations(chosen: Chosen) -> Vec<Operation> {
     let operation = |name, prepare, step| Operation {
         name,
@@ -258,6 +279,27 @@ fn operations(chosen: Chosen) -> Vec<Operation> {
     match chosen {
         Chosen::One => operations.extend([
             operation("往下", nothing, |window, _| window.input(key(Key::Down))),
+            operation("换视图", remember_many_folders, |window, round| {
+                shortcut(
+                    window,
+                    match round % 2 {
+                        0 => ShortcutAction::ListView,
+                        _ => ShortcutAction::IconsView,
+                    },
+                );
+            }),
+            operation("换默认视图", remember_many_folders, |window, round| {
+                let view_mode = match round % 2 {
+                    0 => BrowserViewMode::Icons,
+                    _ => BrowserViewMode::List,
+                };
+                let default = FolderDisplay {
+                    view_mode,
+                    ..window.browser().default_display()
+                };
+                let chosen = FolderDisplayMessage::DefaultChosen(default);
+                say(window, Message::FolderDisplay(chosen));
+            }),
             operation("翻页", nothing, |window, _| {
                 window.input(key(Key::PageDown))
             }),

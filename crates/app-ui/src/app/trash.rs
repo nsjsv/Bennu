@@ -3,7 +3,7 @@ use crate::task::Task;
 use super::FileBrowser;
 use crate::commands::load_trash_command;
 use crate::model::{
-    BrowserLocation, BrowserTab, DirectoryCollectionPhase, LoadedTrash, Message, SortedPlace,
+    BrowserLocation, BrowserTab, DirectoryCollectionPhase, LoadedTrash, Message,
     TrashRefreshCompletionDecision, TrashRefreshRequest,
 };
 
@@ -102,10 +102,14 @@ impl FileBrowser {
 
     fn load_trash(&self, request: Option<TrashRefreshRequest>) -> Task<Message> {
         request.map_or_else(Task::none, |request| {
+            let sort = self.root_sort(&BrowserLocation::Trash);
             load_trash_command(
                 request,
-                self.folder_sorts
-                    .scan_options(Some(&SortedPlace::Trash), &self.options),
+                file_core::ScanOptions {
+                    sort_field: sort.field,
+                    sort_direction: sort.direction,
+                    ..self.options.clone()
+                },
                 self.trash_refresh
                     .snapshot()
                     .map(|snapshot| snapshot.listing.clone()),

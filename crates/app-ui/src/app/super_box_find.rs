@@ -110,19 +110,15 @@ impl FileBrowser {
                 None => return Task::none(),
             }
         };
-        let columns = self.tab().view_mode() == BrowserViewMode::Columns;
-        match (
-            columns,
-            self.user_config.super_box_found_in_columns,
-            selection,
-        ) {
-            (true, FoundInColumns::ExpandFromFirstColumn, selection) => {
+        let in_columns = self.tab().view_mode() == BrowserViewMode::Columns;
+        match (self.user_config.super_box_found_in_columns, selection) {
+            (FoundInColumns::ExpandFromFirstColumn, selection) if self.columns_reach(&folder) => {
                 self.reveal_in_columns(folder, selection)
             }
-            (true, FoundInColumns::OpenFile, Some(file)) => {
+            (FoundInColumns::OpenFile, Some(file)) if in_columns => {
                 crate::commands::open_file_command(file, self.terminal_emulator.clone())
             }
-            (_, _, selection) => {
+            (_, selection) => {
                 let navigation = self.navigate_to(folder, NavigationMode::RecordHistory);
                 let Some(selection) = selection else {
                     return navigation;

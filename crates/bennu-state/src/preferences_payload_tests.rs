@@ -218,7 +218,7 @@ fn keys_this_version_does_not_know_survive_the_shutdown_commit() {
         .commit_application_shutdown(StoredApplicationShutdown {
             browser_session: StoredBrowserSessionShutdown::Skip,
             user_preferences: Some(unchanged(Document::default())),
-            folder_sorts: Vec::new(),
+            folder_displays: Vec::new(),
         })
         .unwrap();
 

@@ -2,7 +2,7 @@ use super::actions::ActionMessage;
 use super::articles::article_refusal;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::model::{Message, NavigationMode};
+use crate::model::{FolderDisplayMessage, Message, NavigationMode};
 use crate::task::{Task, UiTask};
 use crate::terminal_panel::TerminalPanelMessage;
 use crate::ui_request::ClipboardTarget;
@@ -34,8 +34,8 @@ impl FileBrowser {
                 Message::UserPreferencesSaved(outcome) => {
                     self.accept_application_shutdown_user_preferences_saved(outcome)
                 }
-                Message::FolderSortsSaved(outcome) => {
-                    self.accept_application_shutdown_folder_sorts_saved(outcome)
+                Message::FolderDisplay(FolderDisplayMessage::Saved(outcome)) => {
+                    self.accept_application_shutdown_folder_displays_saved(outcome)
                 }
                 Message::ArticleClosed => self.accept_article_closed_without_main_window(),
                 Message::ArticleRefused(path, reason) => {
@@ -216,21 +216,16 @@ impl FileBrowser {
                 self.accept_file_operation_moves_renamed(moves)
             }
             Message::HistoryReplayAdvanced(advance) => self.accept_replay_advance(*advance),
-            Message::PathsMigrated(migrations) => {
-                self.migrate_completed_paths(&migrations);
-                Task::none()
-            }
+            Message::PathsMigrated(migrations) => self.migrate_completed_paths(&migrations),
             Message::FileOperationFinished(task_id, finished) => {
                 self.accept_file_operation_finished(task_id, *finished)
             }
             Message::StateDatabaseChanged => Task::batch([
                 self.reread_user_preferences_command(),
-                self.reread_folder_sorts_command(),
+                self.reread_folder_displays_command(),
             ]),
             Message::StoredUserPreferencesRead(read) => self.accept_stored_user_preferences(read),
-            Message::StoredFolderSortsRead(read) => self.accept_stored_folder_sorts(read),
-            Message::FolderSortChosen(place, choice) => self.choose_folder_sort(place, choice),
-            Message::FolderSortsSaved(outcome) => self.accept_folder_sorts_saved(outcome),
+            Message::FolderDisplay(message) => self.update_folder_display(message),
             Message::EditArticleRequested(path) => self.edit_articles(vec![path], None),
             Message::ArticleOpened => {
                 self.articles_open += 1;
@@ -245,7 +240,6 @@ impl FileBrowser {
                 self.show_global_error(article_refusal(&path, &reason));
                 Task::none()
             }
-            Message::DefaultSortSelected(sort) => self.select_default_sort(sort),
             Message::DesktopNotificationPublished(outcome) => {
                 self.accept_desktop_notification_published(outcome)
             }
@@ -369,7 +363,6 @@ impl FileBrowser {
             Message::ListColumnVisibilityToggled(column) => {
                 self.toggle_list_column_visibility(column)
             }
-            Message::FileGroupingModeSelected(mode) => self.select_file_grouping_mode(mode),
             Message::ListDirectorySummaryLoaded(request, outcome) => {
                 self.accept_list_directory_summary(request, outcome)
             }

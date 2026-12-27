@@ -7,7 +7,7 @@ mod browser_session;
 mod command_outputs;
 mod database;
 mod error;
-mod folder_sorts;
+mod folder_displays;
 mod preferences_payload;
 mod shutdown;
 mod stored_path;
@@ -25,7 +25,9 @@ pub use command_outputs::{
 };
 pub use database::StateDatabase;
 pub use error::{StoreError, StoreResult};
-pub use folder_sorts::{FolderSortChange, FolderSortStore, StoredFolderSort};
+pub use folder_displays::{
+    DisplayScope, FolderDisplayChange, FolderDisplayStore, StoredFolderDisplay,
+};
 pub use preferences_payload::{
     merge_stored_preferences, PreferencesChange, UnreadablePreferences,
     UnreadablePreferencesBackup, UserPreferencesRead, USER_PREFERENCES_KEY,

@@ -7,8 +7,8 @@ use file_core::FileKind;
 use crate::app::actions::ActionSubject;
 use crate::app::FileBrowser;
 use crate::model::{
-    file_grouping_entry_visible, BrowserLocation, FileContextMenuState, FileDeleteAction,
-    FileMenuPlace, FileMenuTargetKind, SelectionMenuAvailability,
+    BrowserLocation, FileContextMenuState, FileDeleteAction, FileMenuPlace, FileMenuTargetKind,
+    SelectionMenuAvailability,
 };
 
 impl FileBrowser {
@@ -37,8 +37,6 @@ impl FileBrowser {
                 can_run,
             },
             delete_action: self.file_delete_action_for_selection(),
-            // 分组方式入口只属于空白菜单,条目菜单一律不带。
-            grouping_entry_visible: false,
             // 解压那一组出不出现:选中的里面有没有压缩包、是不是已经在包里面。
             some_archives: self.selection_traits().some_archives,
             inside_archive: self.current_directory_is_inside_archive(),
@@ -55,9 +53,6 @@ impl FileBrowser {
             target_kind: FileMenuTargetKind::File,
             selection: SelectionMenuAvailability::default(),
             delete_action: FileDeleteAction::MoveToTrash,
-            // 按打开菜单那一刻的视图模式定死入口可见性,后续视图
-            // 切换不会让已打开的菜单中途长出入口。
-            grouping_entry_visible: file_grouping_entry_visible(self.tab().view_mode()),
             some_archives: false,
             inside_archive: self.current_directory_is_inside_archive(),
             actions: self.applicable_actions(&ActionSubject::Folder(directory.clone())),

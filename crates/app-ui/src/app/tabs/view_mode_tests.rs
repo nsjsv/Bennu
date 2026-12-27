@@ -71,7 +71,7 @@ fn loaded_user_config_updates_startup_view_mode() {
         home: PathBuf::from("/home/user"),
         system_language: config::UiLanguage::English,
         user_config,
-        folder_sorts: Ok(Vec::new()),
+        folder_displays: Ok(Vec::new()),
         settings_recoveries: Vec::new(),
         state_database_path: PathBuf::from("/tmp/state.sqlite"),
     }));

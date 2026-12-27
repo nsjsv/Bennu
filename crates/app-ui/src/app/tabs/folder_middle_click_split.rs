@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use crate::task::Task;
 
 use crate::app::FileBrowser;
-use crate::model::{BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, Message, SplitAxis};
+use crate::model::{
+    BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab, Message, SplitAxis,
+};
 
 impl FileBrowser {
     pub(in crate::app) fn open_directory_from_middle_click(
@@ -78,13 +80,10 @@ impl FileBrowser {
         }
     }
 
-    /// 分屏里新开的标签页和普通新标签页一样，沿用当前标签页的视图。
     fn next_directory_tab(&mut self, directory: PathBuf) -> BrowserTab {
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
-        let mut tab = BrowserTab::directory(tab_id, directory);
-        tab.choose_view_mode(self.tab().chosen_view_mode());
-        tab
+        self.new_tab_at(tab_id, BrowserLocation::Directory(directory))
     }
 
     fn put_directory_tab_in_pane(&mut self, pane_id: BrowserPaneId, tab: BrowserTab) {

@@ -212,7 +212,7 @@ fn a_folder_asked_for_while_only_editing_opens_the_main_window_there() {
     assert!(browser.main_window_open());
     let asked = browser
         .application_launch_request
-        .explicit_browser_session(crate::model::BrowserViewMode::List);
+        .explicit_browser_session(|_| crate::model::BrowserViewMode::List);
     let tabs = &asked.expect("照这条请求启动").panes[0].tabs;
     let shown = BrowserLocation::Directory(folder.path().into());
     assert_eq!(tabs.len(), 1);

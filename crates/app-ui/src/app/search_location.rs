@@ -147,7 +147,8 @@ impl FileBrowser {
                 tab.forward_stack.clear();
             }
         }
-        tab.location = location;
+        self.arrive_at(location);
+        let tab = self.tab_mut();
         tab.prepared_search = None;
         tab.listing_source = None;
         tab.close_expanded_directories();

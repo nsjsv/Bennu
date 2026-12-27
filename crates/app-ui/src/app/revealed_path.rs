@@ -17,7 +17,7 @@ impl FileBrowser {
         self.pane_by_id(pane_id)
             .expect("a directory listing belongs to an existing pane")
             .tab()
-            .listing_options(&self.options, &self.folder_sorts, directory)
+            .listing_options(&self.options, &self.folder_displays, directory)
     }
 
     /// 活动标签改为点名 `path`。不显示隐藏文件时，新旧路径上的隐藏部分有出入的，所在目录的

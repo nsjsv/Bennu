@@ -296,15 +296,7 @@ fn size_key_title_shows_range_or_single_value() {
 
 #[test]
 fn grouping_mode_config_values_roundtrip() {
-    for mode in [
-        FileGroupingMode::None,
-        FileGroupingMode::NameInitial,
-        FileGroupingMode::Kind,
-        FileGroupingMode::Size,
-        FileGroupingMode::ModifiedTime,
-        FileGroupingMode::CreatedTime,
-        FileGroupingMode::AccessedTime,
-    ] {
+    for mode in FileGroupingMode::ALL {
         assert_eq!(
             FileGroupingMode::from_config_value(mode.config_value()),
             Some(mode)
@@ -322,16 +314,6 @@ fn grouping_mode_labels_use_menu_keys() {
     assert_eq!(FileGroupingMode::ModifiedTime.label(), "Date Modified");
     assert_eq!(FileGroupingMode::CreatedTime.label(), "Date Created");
     assert_eq!(FileGroupingMode::AccessedTime.label(), "Date Accessed");
-}
-
-#[test]
-fn grouping_menu_entry_is_listed_only_for_list_and_icons_views() {
-    use crate::model::BrowserViewMode;
-
-    assert!(file_grouping_entry_visible(BrowserViewMode::List));
-    assert!(file_grouping_entry_visible(BrowserViewMode::Icons));
-    // 多栏视图不应用分组,菜单也不提供入口。
-    assert!(!file_grouping_entry_visible(BrowserViewMode::Columns));
 }
 
 /// 索引栏短标签的统一出口:键 → 描述符 → 短标签。

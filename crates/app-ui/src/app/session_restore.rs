@@ -100,8 +100,7 @@ impl FileBrowser {
     ) -> Task<Message> {
         // 启动目录替换整个窗格集合；窗格对象本身保留，让加载代号继续单调递增，
         // 旧请求的迟到响应不会撞上新一轮的代号。
-        let mut tab = BrowserTab::directory(0, directory.clone());
-        tab.choose_view_mode(self.tab().chosen_view_mode());
+        let tab = self.new_tab_at(0, BrowserLocation::Directory(directory.clone()));
         self.panes.retain(|pane| pane.id == BrowserPaneId::PRIMARY);
         let pane = self
             .pane_by_id_mut(BrowserPaneId::PRIMARY)

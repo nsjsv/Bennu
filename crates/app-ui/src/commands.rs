@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bennu_state::{
-    BrowserSessionStore, FolderSortChange, FolderSortStore, StateDatabase, StoredFolderSort,
-    StoredWindowSize, UserSettingsStore, WindowSizeStore,
+    BrowserSessionStore, FolderDisplayChange, FolderDisplayStore, StateDatabase,
+    StoredFolderDisplay, StoredWindowSize, UserSettingsStore, WindowSizeStore,
 };
 use bennu_subprocess::outside_command;
 use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
@@ -19,8 +19,9 @@ use crate::app::archive_member_password::ArchiveMemberPasswordAction;
 use crate::app::programs::ProgramMessage;
 use crate::config;
 use crate::model::{
-    AddressSuggestionRequest, DirectoryEntrySnapshot, LoadedStateDatabase, LoadedTrash, Message,
-    SidebarLocation, StartupEnvironment, StartupSessionPlanRequest, TrashRefreshRequest,
+    AddressSuggestionRequest, DirectoryEntrySnapshot, FolderDisplayMessage, LoadedStateDatabase,
+    LoadedTrash, Message, SidebarLocation, StartupEnvironment, StartupSessionPlanRequest,
+    TrashRefreshRequest,
 };
 use crate::startup_trace;
 use crate::thumbnail_cache::{
@@ -201,9 +202,9 @@ pub(crate) fn save_window_size_command(
     )
 }
 
-pub(crate) fn save_folder_sorts_command(
-    store: FolderSortStore,
-    changes: Vec<FolderSortChange>,
+pub(crate) fn save_folder_displays_command(
+    store: FolderDisplayStore,
+    changes: Vec<FolderDisplayChange>,
 ) -> Task<Message> {
     Task::perform(
         async move {
@@ -212,11 +213,11 @@ pub(crate) fn save_folder_sorts_command(
                 .map_err(|error| error.to_string())?
                 .map_err(|error| error.to_string())
         },
-        Message::FolderSortsSaved,
+        |outcome| Message::FolderDisplay(FolderDisplayMessage::Saved(outcome)),
     )
 }
 
-pub(crate) fn read_folder_sorts_command(store: FolderSortStore) -> Task<Message> {
+pub(crate) fn read_folder_displays_command(store: FolderDisplayStore) -> Task<Message> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || store.read())
@@ -224,7 +225,7 @@ pub(crate) fn read_folder_sorts_command(store: FolderSortStore) -> Task<Message>
                 .map_err(|error| error.to_string())?
                 .map_err(|error| error.to_string())
         },
-        Message::StoredFolderSortsRead,
+        |read| Message::FolderDisplay(FolderDisplayMessage::StoredRead(read)),
     )
 }
 
@@ -463,7 +464,7 @@ async fn load_trash(
 /// 启动时只有这一步依赖读设置；它出问题不牵连主目录、数据库位置等真值。
 struct LoadedStartupSettings {
     user_config: config::UserConfig,
-    folder_sorts: Result<Vec<StoredFolderSort>, String>,
+    folder_displays: Result<Vec<StoredFolderDisplay>, String>,
     settings_recoveries: Vec<config::SettingsRecovery>,
 }
 
@@ -476,7 +477,7 @@ fn load_startup_settings() -> LoadedStartupSettings {
     startup_trace::mark_once("startup_user_config_loaded");
     LoadedStartupSettings {
         user_config: loaded_user_config.config,
-        folder_sorts: read_startup_folder_sorts(),
+        folder_displays: read_startup_folder_displays(),
         settings_recoveries: loaded_app_config
             .recovery
             .into_iter()
@@ -486,9 +487,9 @@ fn load_startup_settings() -> LoadedStartupSettings {
     }
 }
 
-fn read_startup_folder_sorts() -> Result<Vec<StoredFolderSort>, String> {
+fn read_startup_folder_displays() -> Result<Vec<StoredFolderDisplay>, String> {
     StateDatabase::open(config::default_state_database_path())
-        .and_then(|database| FolderSortStore::from(database).read())
+        .and_then(|database| FolderDisplayStore::from(database).read())
         .map_err(|error| error.to_string())
 }
 
@@ -503,7 +504,7 @@ async fn startup_environment_with(
         home: file_core::app_dirs::home_dir(),
         system_language: bennu_localization::detect_system_language(),
         user_config: settings.user_config,
-        folder_sorts: settings.folder_sorts,
+        folder_displays: settings.folder_displays,
         settings_recoveries: settings.settings_recoveries,
         state_database_path: config::default_state_database_path(),
     }
@@ -521,7 +522,7 @@ fn settings_after_load_crash(error: &str) -> LoadedStartupSettings {
     );
     LoadedStartupSettings {
         user_config: config::default_user_config(),
-        folder_sorts: Ok(Vec::new()),
+        folder_displays: Ok(Vec::new()),
         settings_recoveries: [
             config::SettingsSource::Preferences,
             config::SettingsSource::AppConfig,

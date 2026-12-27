@@ -87,13 +87,15 @@ pub(crate) use list_view_preferences::{
     list_column_kind_config_value, list_column_kind_from_config_value, ListColumnConfig,
     ListColumnKind, ListSortPreference, ListViewPreferences,
 };
-mod folder_sorts;
-pub(crate) use folder_sorts::{FolderSorts, SortChoice, SortedPlace};
+mod folder_displays;
+pub(crate) use folder_displays::{
+    FolderDisplay, FolderDisplayMessage, FolderDisplays, RememberedPlace, SortChoice,
+};
 mod file_grouping;
 pub(crate) use file_grouping::{
-    date_group_key, dynamic_size_buckets, file_grouping_entry_visible, kind_category_group_key,
-    name_initial_group_key, size_group_bucket_index, FileGroupDescriptor, FileGroupKey,
-    FileGroupRailEntry, FileGroupingMode,
+    date_group_key, dynamic_size_buckets, kind_category_group_key, name_initial_group_key,
+    size_group_bucket_index, FileGroupDescriptor, FileGroupKey, FileGroupRailEntry,
+    FileGroupingMode,
 };
 mod list_directory_summary;
 pub(crate) use list_directory_summary::{
@@ -307,10 +309,8 @@ pub(crate) enum Message {
     StateDatabaseChanged,
     /// 重读的设置（别的 Bennu 进程可能改过）。
     StoredUserPreferencesRead(Result<crate::config::UserPreferences, String>),
-    /// 重读的各文件夹的排序（同上）。
-    StoredFolderSortsRead(Result<Vec<bennu_state::StoredFolderSort>, String>),
-    FolderSortChosen(SortedPlace, SortChoice),
-    FolderSortsSaved(Result<(), String>),
+    /// 每个文件夹自己的视图、排序、分组。
+    FolderDisplay(FolderDisplayMessage),
     /// 右键菜单里要改这篇 Markdown。
     EditArticleRequested(PathBuf),
     /// 预览窗口换成了编辑窗口。
@@ -318,8 +318,6 @@ pub(crate) enum Message {
     ArticleClosed,
     /// 这个文件改不了，为什么。
     ArticleRefused(PathBuf, String),
-    /// 设置里的默认排序：没单独选过的文件夹都用它。
-    DefaultSortSelected(ListSortPreference),
     DesktopNotificationPublished(Result<(), String>),
     FileOperationIndicatorPressed,
     /// 在弹出的任务列表外面按了（Tondo 画的窗口）：收起。按在圆钮上时圆钮自己先开关了一次，这里只收不开。
@@ -377,7 +375,6 @@ pub(crate) enum Message {
     ListColumnVisibilityToggled(ListColumnKind),
     /// 拖列头换了先后：前一个挪到后一个前面，没有后一个是挪到最后。
     ListColumnMoved(ListColumnKind, Option<ListColumnKind>),
-    FileGroupingModeSelected(FileGroupingMode),
     ListDirectorySummaryLoaded(
         ListDirectorySummaryLoadRequest,
         Result<ListDirectorySummary, String>,

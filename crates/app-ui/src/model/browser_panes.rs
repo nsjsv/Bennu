@@ -271,10 +271,12 @@ impl BrowserPane {
         &mut self,
         unavailable_directory: &Path,
         parent_directory: PathBuf,
+        view_mode: BrowserViewMode,
     ) {
         let tab = self.tab_mut();
         tab.forget_history_into(unavailable_directory, &parent_directory);
         tab.location = BrowserLocation::Directory(parent_directory);
+        tab.choose_view_mode(view_mode);
         tab.invalidate_cached_directory_tree();
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
         tab.listing_source = None;

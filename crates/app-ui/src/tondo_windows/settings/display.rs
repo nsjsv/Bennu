@@ -1,4 +1,4 @@
-//! 「视图」：文件列表显示什么、多栏视图怎么排、双击空白处做什么。
+//! 「视图」：文件夹默认怎么显示、列表显示什么、多栏视图怎么排、双击空白处做什么。
 
 use file_core::{SortDirection, SortField};
 use tondo_ui::{switch, Element};
@@ -7,16 +7,21 @@ use super::chrome::page;
 use crate::app::FileBrowser;
 use crate::config::{BlankDoubleClick, ColumnWidthAdjustMode};
 use crate::context_menu_rows::sort_direction_label;
-use crate::model::{ListColumnKind, ListSortPreference, Message};
+use crate::model::{
+    BrowserViewMode, FileGroupingMode, FolderDisplay, FolderDisplayMessage, ListColumnKind,
+    ListSortPreference, Message,
+};
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use crate::tondo_windows::app::WindowsApp;
-use crate::tondo_windows::page::{group, setting, Choices, Note};
+use crate::tondo_windows::page::{group, setting, Choices};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayPage {
     hidden: bool,
     recursive_size: bool,
-    sort: ListSortPreference,
+    default: FolderDisplay,
+    view_mode: Choices<BrowserViewMode>,
+    grouping: Choices<FileGroupingMode>,
     sort_field: Choices<SortField>,
     sort_direction: Choices<SortDirection>,
     column_width: Choices<ColumnWidthAdjustMode>,
@@ -27,22 +32,42 @@ pub(crate) struct DisplayPage {
 impl DisplayPage {
     pub(super) fn of(browser: &FileBrowser) -> Self {
         let config = browser.user_config();
-        let sort = browser.default_sort();
+        let default = browser.default_display();
         Self {
             hidden: browser.options.include_hidden,
             recursive_size: config
                 .list_directory_size_display_mode
                 .uses_recursive_total_size(),
-            sort,
+            default,
+            view_mode: Choices::new(
+                [
+                    BrowserViewMode::Columns,
+                    BrowserViewMode::List,
+                    BrowserViewMode::Icons,
+                    BrowserViewMode::Gallery,
+                ],
+                |view_mode| match view_mode {
+                    BrowserViewMode::Columns => tr!("Columns View"),
+                    BrowserViewMode::List => tr!("List View"),
+                    BrowserViewMode::Icons => tr!("Icons View"),
+                    BrowserViewMode::Gallery => tr!("Gallery View"),
+                },
+                &default.view_mode,
+            ),
+            grouping: Choices::new(
+                FileGroupingMode::ALL,
+                |grouping| grouping.label(),
+                &default.grouping,
+            ),
             sort_field: Choices::new(
                 ListColumnKind::SORTABLE.map(|(_, field)| field),
                 |field| ListColumnKind::sorted_by(*field).label(),
-                &sort.field,
+                &default.sort.field,
             ),
             sort_direction: Choices::new(
                 [SortDirection::Ascending, SortDirection::Descending],
                 |direction| sort_direction_label(*direction),
-                &sort.direction,
+                &default.sort.direction,
             ),
             column_width: Choices::new(
                 [
@@ -65,10 +90,57 @@ impl DisplayPage {
     }
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
-        let sort = self.sort;
+        let default = self.default;
+        let chosen = |display| Message::FolderDisplay(FolderDisplayMessage::DefaultChosen(display));
+        let sorted = move |sort| chosen(FolderDisplay { sort, ..default });
         page(
             app,
             vec![
+                group(
+                    Some(tr!("Folders without a style of their own")),
+                    vec![
+                        setting(
+                            tr!("Default view"),
+                            None,
+                            self.view_mode.dropdown(move |view_mode| {
+                                chosen(FolderDisplay {
+                                    view_mode,
+                                    ..default
+                                })
+                            }),
+                        ),
+                        setting(
+                            tr!("Default sort"),
+                            None,
+                            self.sort_field.dropdown(move |field| {
+                                sorted(ListSortPreference {
+                                    field,
+                                    ..default.sort
+                                })
+                            }),
+                        ),
+                        setting(
+                            tr!("Default sort direction"),
+                            None,
+                            self.sort_direction.dropdown(move |direction| {
+                                sorted(ListSortPreference {
+                                    direction,
+                                    ..default.sort
+                                })
+                            }),
+                        ),
+                        setting(
+                            tr!("Default grouping"),
+                            None,
+                            self.grouping.dropdown(move |grouping| {
+                                chosen(FolderDisplay {
+                                    grouping,
+                                    ..default
+                                })
+                            }),
+                        ),
+                    ],
+                ),
                 group(
                     Some(tr!("File display")),
                     vec![
@@ -89,25 +161,6 @@ impl DisplayPage {
                                     app.send(Message::ListDirectorySizeDisplayModeToggled);
                                 },
                             ),
-                        ),
-                        setting(
-                            tr!("Default sort"),
-                            Some(Note::Hint(tr!(
-                                "Used by folders that have no sort order of their own"
-                            ))),
-                            self.sort_field.dropdown(move |field| {
-                                Message::DefaultSortSelected(ListSortPreference { field, ..sort })
-                            }),
-                        ),
-                        setting(
-                            tr!("Default sort direction"),
-                            None,
-                            self.sort_direction.dropdown(move |direction| {
-                                Message::DefaultSortSelected(ListSortPreference {
-                                    direction,
-                                    ..sort
-                                })
-                            }),
                         ),
                     ],
                 ),

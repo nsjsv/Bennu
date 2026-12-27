@@ -169,7 +169,7 @@ fn completed_refresh_removes_unmounted_entries_and_selection_from_all_trash_pane
         false,
     );
     let trash_tab = |id| {
-        let mut tab = BrowserTab::trash(id);
+        let mut tab = BrowserTab::at(id, BrowserLocation::Trash);
         tab.entries = vec![directory_entry.clone()].into();
         tab.selected = Some(trashed_path.clone());
         tab.selected_paths.insert(trashed_path.clone());
@@ -237,8 +237,8 @@ fn completed_refresh_survives_initiating_tab_close_and_updates_other_trash_pane(
     let (mut browser, _) = FileBrowser::new(config::default_user_config());
     let primary_id = BrowserPaneId::PRIMARY;
     let secondary_id = BrowserPaneId(1);
-    let primary_trash = pane_from_tab(primary_id, BrowserTab::trash(1));
-    let mut secondary_tab = BrowserTab::trash(2);
+    let primary_trash = pane_from_tab(primary_id, BrowserTab::at(1, BrowserLocation::Trash));
+    let mut secondary_tab = BrowserTab::at(2, BrowserLocation::Trash);
     let trashed_path = PathBuf::from("/trash/files/item.txt");
     secondary_tab.selected = Some(trashed_path.clone());
     secondary_tab.selected_paths.insert(trashed_path.clone());

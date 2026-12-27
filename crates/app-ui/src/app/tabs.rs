@@ -4,8 +4,8 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{
-    tab_session_from_live, BrowserPane, BrowserPaneId, BrowserPaneLayout, BrowserTab,
-    BrowserViewMode, Message, NavigationMode, PulledTab, SplitAxis, SplitRegion,
+    tab_session_from_live, BrowserLocation, BrowserPane, BrowserPaneId, BrowserPaneLayout,
+    BrowserTab, Message, NavigationMode, PulledTab, SplitAxis, SplitRegion,
 };
 
 mod closed_tabs;
@@ -17,11 +17,8 @@ mod view_mode_tests;
 
 impl FileBrowser {
     pub(super) fn open_directory_in_new_tab(&mut self, directory: PathBuf) -> Task<Message> {
-        self.add_tab_and_activate(|id, view_mode| {
-            let mut tab = BrowserTab::directory(id, directory.clone());
-            tab.choose_view_mode(view_mode);
-            tab
-        });
+        let location = BrowserLocation::Directory(directory.clone());
+        self.add_tab_and_activate(|browser, id| browser.new_tab_at(id, location));
         Task::batch([
             self.navigate_to(directory, NavigationMode::KeepHistory),
             self.request_browser_session_save(),
@@ -29,28 +26,23 @@ impl FileBrowser {
     }
 
     pub(super) fn open_trash_in_new_tab(&mut self) -> Task<Message> {
-        self.add_tab_and_activate(|id, view_mode| {
-            let mut tab = BrowserTab::trash(id);
-            tab.choose_view_mode(view_mode);
-            tab
-        });
+        self.add_tab_and_activate(|browser, id| browser.new_tab_at(id, BrowserLocation::Trash));
         Task::batch([
             self.open_trash_view(NavigationMode::KeepHistory),
             self.request_browser_session_save(),
         ])
     }
 
-    /// 在活动窗格末尾新增标签并切过去。新标签沿用当前标签的视图模式，
-    /// 目录由调用方随后导航。
-    fn add_tab_and_activate(&mut self, new_tab: impl FnOnce(usize, BrowserViewMode) -> BrowserTab) {
+    /// 在活动窗格末尾新增标签并切过去，里面的东西由调用方随后导航去读。
+    fn add_tab_and_activate(&mut self, new_tab: impl FnOnce(&Self, usize) -> BrowserTab) {
         self.cancel_address_editing();
         self.preview_engine.clear_preview();
 
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
-        let view_mode = self.tab().chosen_view_mode();
+        let tab = new_tab(self, tab_id);
         let pane = self.pane_mut();
-        pane.tabs.push(new_tab(tab_id, view_mode));
+        pane.tabs.push(tab);
         pane.activate_tab(tab_id);
         self.follow_terminal_panel_directory();
     }

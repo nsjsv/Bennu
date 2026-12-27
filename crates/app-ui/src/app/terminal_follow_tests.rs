@@ -20,7 +20,9 @@ fn list_tab(id: usize, directory: &str) -> BrowserTab {
 }
 
 fn browser_with_expanded_terminal(directory: &str) -> FileBrowser {
-    let (mut browser, _) = FileBrowser::new(config::default_user_config());
+    let mut config = config::default_user_config();
+    config.browser_view_mode = BrowserViewMode::List;
+    let (mut browser, _) = FileBrowser::new(config);
     *browser.tab_mut() = list_tab(browser.active_tab_id(), directory);
     browser.terminal_panel.expand_without_shell();
     browser

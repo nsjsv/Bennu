@@ -29,6 +29,8 @@ mod entry_marks;
 #[cfg(test)]
 mod file_icon_style_tests;
 mod files;
+#[cfg(test)]
+mod folder_change_tests;
 mod gallery;
 #[cfg(test)]
 mod garbled_names_tests;

@@ -1,9 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::model::{
-    BrowserTab, BrowserViewMode,
-};
+use crate::model::{BrowserLocation, BrowserTab, BrowserViewMode};
 
 #[test]
 fn column_tab_drop_destination_follows_displayed_directory_only_for_columns() {
@@ -27,7 +25,7 @@ fn column_tab_drop_destination_follows_displayed_directory_only_for_columns() {
     }
 
     assert_eq!(
-        BrowserTab::trash(2).file_drop_destination(),
+        BrowserTab::at(2, BrowserLocation::Trash).file_drop_destination(),
         Some(TabDropDestination::Trash),
     );
 }

@@ -3,10 +3,10 @@
 //! 把别的进程改的键拿过来。
 //!
 //! 拿过来的全局设置马上作用到这个进程：语言、预览、终端、侧栏书签、网络连接、LocalSend；
-//! 主题、密度、快捷键这类画界面时直接读设置的不用管。窗口自己的状态（侧栏宽度、右侧预览、
-//! 视图方式、默认排序、显示隐藏文件）只记进设置，给以后新开的窗口用，不去改这个窗口正在用的：
-//! 拖宽一个窗口的侧栏，不该让另一个窗口跟着变。每个文件夹自己的排序说的是那个文件夹，不属于哪个
-//! 窗口，所以跟着变，见 `folder_sorting.rs`。
+//! 主题、密度、快捷键这类画界面时直接读设置的不用管。窗口自己的状态（侧栏宽度、右侧预览、显示隐藏
+//! 文件）只记进设置，给以后新开的窗口用，不去改这个窗口正在用的：拖宽一个窗口的侧栏，不该让另一个
+//! 窗口跟着变。视图、排序、分组说的是文件夹，不属于哪个窗口：默认的和各文件夹自己的都跟着变，开着的
+//! 标签不换视图，见 `folder_display.rs`。
 
 use crate::task::Task;
 use bennu_state::{merge_stored_preferences, PreferencesChange};
@@ -85,7 +85,9 @@ impl FileBrowser {
         if preferences == before {
             return Task::none();
         }
+        let sorts = self.shown_sorts();
         preferences.apply_to_user_config(&mut self.user_config);
+        self.follow_default_sort();
         let after = preferences;
         if before.language_setting != after.language_setting {
             self.refresh_current_language();
@@ -124,7 +126,8 @@ impl FileBrowser {
         if before.visible_column_count != after.visible_column_count {
             self.forget_column_widths();
         }
-        let mut tasks = Vec::new();
+        self.clamp_visible_pane_viewports();
+        let mut tasks = vec![self.relist_resorted(&sorts)];
         if before.network_connections != after.network_connections {
             self.network_connections
                 .adopt_saved_connections(after.network_connections.clone());

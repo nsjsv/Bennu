@@ -57,6 +57,8 @@ impl Window {
         view_mode: BrowserViewMode,
         entries: impl Into<DirectoryEntrySnapshot>,
     ) -> Self {
+        // 别的文件夹也这样看：换地方、分屏以后还是这种视图。
+        shell.browser.show_folders_in(view_mode);
         let tab = shell.browser.tab_mut();
         tab.location = BrowserLocation::Directory(PathBuf::from("/files"));
         tab.choose_view_mode(view_mode);

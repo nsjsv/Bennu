@@ -190,7 +190,9 @@ mod tests {
 
     /// 列表视图、终端展开、激活标签是跑着 `script` 的 shell 标签。
     fn browser_with_shell(directory: &Path, script: &str) -> FileBrowser {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let mut config = crate::config::default_user_config();
+        config.browser_view_mode = BrowserViewMode::List;
+        let (mut browser, _) = FileBrowser::new(config);
         let mut tab =
             crate::model::BrowserTab::directory(browser.active_tab_id(), directory.to_path_buf());
         tab.choose_view_mode(BrowserViewMode::List);

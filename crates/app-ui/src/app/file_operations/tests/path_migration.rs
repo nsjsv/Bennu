@@ -104,7 +104,7 @@ async fn direct_move_batch_rejects_late_scan_when_current_directory_path_is_unch
     let stale_request = browser.next_directory_load_request(current_directory.clone());
 
     let moved = vec![CompletedPathMigration::new(source, target)];
-    browser.migrate_completed_paths(&CompletedPathMigrations::from(moved));
+    drop(browser.migrate_completed_paths(&CompletedPathMigrations::from(moved)));
     drop(browser.reload_visible_panes_after_file_operation());
 
     assert_eq!(

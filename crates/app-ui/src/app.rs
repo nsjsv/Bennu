@@ -35,9 +35,7 @@ mod file_operation_notifications;
 mod file_operation_rows;
 mod file_operations;
 pub(crate) mod finished_operation;
-mod folder_sorting;
-#[cfg(test)]
-mod folder_sorting_tests;
+mod folder_display;
 mod folder_styles;
 pub(crate) mod folder_tree;
 pub(crate) mod font_settings;
@@ -366,9 +364,9 @@ pub(crate) struct FileBrowser {
     pub(crate) panes: Vec<BrowserPane>,
     pub(crate) pane_layout: BrowserPaneLayout,
     pulled_tab: Option<PulledTab>,
-    /// 显示和排序的规则；里面的排序是默认排序，单独选过的在 `folder_sorts`。
+    /// 显示和排序的规则；里面的排序是默认排序，单独改过的在 `folder_displays`。
     pub(crate) options: ScanOptions,
-    pub(crate) folder_sorts: crate::model::FolderSorts,
+    pub(crate) folder_displays: crate::model::FolderDisplays,
     application_launch_request: ApplicationLaunchRequest,
     startup_location: startup::StartupLocation,
     /// 启动位置还没摆上时来的请求，摆上以后照先后做。

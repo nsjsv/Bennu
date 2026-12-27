@@ -79,7 +79,7 @@ impl FileBrowser {
             for tab in &mut pane.tabs {
                 // 每个标签按自己的点名路径决定哪些隐藏条目在列表里。
                 let sort_options =
-                    tab.listing_options(&base_options, &self.folder_sorts, directory);
+                    tab.listing_options(&base_options, &self.folder_displays, directory);
                 let order = ListingOrder::for_listing(
                     tab,
                     &sort_options,

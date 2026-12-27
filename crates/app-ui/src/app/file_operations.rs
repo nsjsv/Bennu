@@ -170,7 +170,7 @@ impl FileBrowser {
             })
             .collect::<Vec<_>>()
             .into();
-        self.migrate_completed_paths(&migrations);
+        tasks.push(self.migrate_completed_paths(&migrations));
         Task::batch(tasks)
     }
 
@@ -348,9 +348,12 @@ impl FileBrowser {
         )
     }
 
-    pub(super) fn migrate_completed_paths(&mut self, migrations: &CompletedPathMigrations) {
+    pub(super) fn migrate_completed_paths(
+        &mut self,
+        migrations: &CompletedPathMigrations,
+    ) -> Task<Message> {
         if migrations.is_empty() {
-            return;
+            return Task::none();
         }
 
         for pane in &mut self.panes {
@@ -367,6 +370,7 @@ impl FileBrowser {
             })
             .collect();
         self.shelf.follow(migrations);
+        self.folder_displays.follow(migrations);
         if let Some(path) = &mut self.renaming {
             *path = path_after_completed_migrations(path, migrations);
         }
@@ -378,6 +382,7 @@ impl FileBrowser {
 
         self.follow_terminal_panel_directory();
         self.clamp_visible_pane_viewports();
+        self.save_folder_displays()
     }
 
     pub(super) fn commit_rename(&mut self) -> Task<Message> {

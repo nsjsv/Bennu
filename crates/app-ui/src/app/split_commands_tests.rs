@@ -31,7 +31,8 @@ fn tab_count(browser: &FileBrowser) -> usize {
 #[test]
 fn f3_splits_the_current_folder_and_merges_back_without_losing_tabs() {
     let mut browser = browser_in(Path::new("/workspace"));
-    browser.tab_mut().choose_view_mode(BrowserViewMode::List);
+    let pane = browser.active_pane_id();
+    drop(browser.select_browser_view_mode(pane, BrowserViewMode::List));
 
     press(&mut browser, f(3), Modifiers::default());
     assert!(matches!(

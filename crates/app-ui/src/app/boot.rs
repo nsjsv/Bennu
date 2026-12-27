@@ -232,7 +232,7 @@ impl FileBrowser {
             },
             pulled_tab: None,
             options: options.clone(),
-            folder_sorts: crate::model::FolderSorts::default(),
+            folder_displays: crate::model::FolderDisplays::default(),
             application_launch_request,
             startup_location: startup::StartupLocation::Unresolved,
             waiting_activations: Vec::new(),

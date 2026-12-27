@@ -51,7 +51,7 @@ impl FileBrowser {
             return Task::none();
         };
         let location = snapshot.location.clone();
-        self.add_tab_and_activate(|id, _| {
+        self.add_tab_and_activate(|_, id| {
             snapshot.id = id;
             snapshot.to_browser_tab()
         });

@@ -1,26 +1,16 @@
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::task::Task;
 
 use super::FileBrowser;
 use crate::list_view::LIST_HEADER_HEIGHT;
-use crate::model::{BrowserPaneId, BrowserViewMode, FileGroupingMode, Message};
+use crate::model::{BrowserPaneId, BrowserViewMode, FolderDisplay, Message, RememberedPlace};
 use crate::thumbnail_cache::ColumnViewport;
 use bennu_theme::virtual_range::vertical_scroll_delta_to_reveal;
 
 impl FileBrowser {
-    /// 选择文件分组维度:只写全局配置并持久化。分组是纯视图概念,
-    /// 视图层下次渲染自然重算,绝不触碰目录加载生命周期(不重扫)。
-    pub(super) fn select_file_grouping_mode(&mut self, mode: FileGroupingMode) -> Task<Message> {
-        if self.user_config.file_grouping == mode {
-            return Task::none();
-        }
-        self.user_config.file_grouping = mode;
-        self.clamp_visible_pane_viewports();
-        Task::batch([self.persist_user_preferences_command()])
-    }
-
+    /// 工具栏、快捷键换视图：正看着的标签换过去，这个文件夹以后也用它。同一个文件夹开在别处的不动：分屏两侧可以
+    /// 一边列表一边大图。
     pub(super) fn select_browser_view_mode(
         &mut self,
         pane_id: BrowserPaneId,
@@ -30,54 +20,77 @@ impl FileBrowser {
         if self.tab().chosen_view_mode() == view_mode {
             return Task::none();
         }
-
-        // 下面的过渡都按实际显示方式算：回收站里在列表和分栏之间换，显示不变，只记下选择。
-        let previous_mode = self.tab().view_mode();
-        let shown_mode = self.tab().view_mode_when_chosen(view_mode);
-        use BrowserViewMode::{Columns, Gallery, Icons, List};
-        // 列表、图标网格、画廊展开着的是同一批文件夹：互相换不动它。
-        let transition_command = match (previous_mode, shown_mode) {
-            (Columns, List | Icons | Gallery) => {
-                self.sync_expanded_directories_to_open_columns();
-                Task::none()
-            }
-            (List | Icons | Gallery, Columns) => self.sync_open_column_directory_to_selection(),
-            (List | Icons | Gallery, List | Icons | Gallery) | (Columns, Columns) => Task::none(),
-        };
-        let expanded_sorts = self.expanded_folder_sorts();
-        self.tab_mut().choose_view_mode(view_mode);
-        let reordered = self.relist_reordered_folders(expanded_sorts);
-        self.hovered_entry = None;
-        self.cursor_paste_directory = None;
-        self.clear_column_interaction_context();
-        self.pending_keyboard_column_focus = None;
-        self.user_config.browser_view_mode = view_mode;
-        self.follow_terminal_panel_directory();
-        // 离开了画廊、主窗口里没有别处接着画：大图不留在内存里。
-        if previous_mode == Gallery && self.preview_spot().is_none() {
-            self.preview_engine.clear_preview();
+        if let Some(place) = RememberedPlace::of_location(&self.tab().location) {
+            let display = self.display_of(&place);
+            self.remember_display(
+                &place,
+                FolderDisplay {
+                    view_mode,
+                    ..display
+                },
+            );
         }
-        let (list_metadata_command, list_directory_summary_command) = match shown_mode {
-            List => (
+        let sorts = self.shown_sorts();
+        let turned = self.show_tab_as(pane_id, self.tab().id, view_mode);
+        // 展开着的文件夹跟谁排也换了：分栏里各用自己的，别的视图里跟着根层。
+        Task::batch([
+            turned,
+            self.relist_resorted(&sorts),
+            self.save_folder_displays(),
+        ])
+    }
+
+    /// 窗格 `pane_id` 里的标签 `tab_id` 原地换一种视图。后台的标签切过去时会重读，这里只换它的状态。
+    pub(super) fn show_tab_as(
+        &mut self,
+        pane_id: BrowserPaneId,
+        tab_id: usize,
+        view_mode: BrowserViewMode,
+    ) -> Task<Message> {
+        let is_active_pane = pane_id == self.active_pane_id();
+        let pane = self.pane_by_id_mut(pane_id).expect("换的是现在有的窗格");
+        let is_shown = pane.active_tab_id == tab_id;
+        let tab = pane.tabs.iter_mut().find(|tab| tab.id == tab_id);
+        let tab = tab.expect("换的是现在有的标签");
+        let left_mode = tab.view_mode();
+        tab.turn_to_view_mode(view_mode);
+        let shown_mode = tab.view_mode();
+        if !is_shown {
+            return self.request_browser_session_save();
+        }
+        let opened = match (is_active_pane, &tab.selected) {
+            (true, Some(selected)) if shown_mode == BrowserViewMode::Columns => {
+                let selected = selected.clone();
+                self.open_column_for_directory(selected)
+            }
+            _ => Task::none(),
+        };
+        if is_active_pane {
+            self.hovered_entry = None;
+            self.cursor_paste_directory = None;
+            self.clear_column_interaction_context();
+            self.pending_keyboard_column_focus = None;
+            self.follow_terminal_panel_directory();
+            // 离开了画廊、主窗口里没有别处接着画：大图不留在内存里。
+            if left_mode == BrowserViewMode::Gallery && self.preview_spot().is_none() {
+                self.preview_engine.clear_preview();
+            }
+        }
+        let details = match shown_mode {
+            BrowserViewMode::List => Task::batch([
                 self.schedule_visible_directory_metadata(
                     pane_id,
-                    Some(self.list_demand_viewport_after_view_switch()),
+                    Some(self.list_demand_viewport_after_view_switch(pane_id)),
                 ),
                 self.schedule_visible_list_directory_summaries_for_pane(pane_id),
-            ),
-            Gallery => (
-                self.schedule_selected_directory_metadata(pane_id),
-                Task::none(),
-            ),
-            Columns | Icons => (Task::none(), Task::none()),
+            ]),
+            BrowserViewMode::Gallery => self.schedule_selected_directory_metadata(pane_id),
+            BrowserViewMode::Columns | BrowserViewMode::Icons => Task::none(),
         };
         self.clamp_pane_viewports(&[pane_id]);
         Task::batch([
-            transition_command,
-            reordered,
-            list_metadata_command,
-            list_directory_summary_command,
-            self.persist_user_preferences_command(),
+            opened,
+            details,
             self.schedule_thumbnail_refresh(),
             self.request_browser_session_save(),
         ])
@@ -87,10 +100,9 @@ impl FileBrowser {
     /// (列表头一次排出来会滚到它,位置要到那时才报告,落点只能在此同步推算),否则从顶部开始。
     /// 不能沿用 `column_viewports` 记录:切换瞬间该键下还是多栏当前列
     /// 的滚动偏移,按它取 demand 范围会漏掉列表首屏行的元数据。
-    fn list_demand_viewport_after_view_switch(&self) -> ColumnViewport {
+    fn list_demand_viewport_after_view_switch(&self, pane_id: BrowserPaneId) -> ColumnViewport {
         let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
-        let pane_id = self.active_pane_id();
-        let anchor = self.tab().selected.as_ref().and_then(|path| {
+        let anchor = self.pane_tab(pane_id).selected.as_ref().and_then(|path| {
             // 列表渲染的是"真实条目+传输占位+状态行"的合并行流,reveal
             // 落点必须按同一条流推算,占位行在选中项上方时不漏算。
             let pane = self.pane_view(pane_id)?;
@@ -98,7 +110,7 @@ impl FileBrowser {
                 crate::transfer_placeholder_view::list_row_layout(self, pane, row_height)
                     .vertical_bounds(pane, path, LIST_HEADER_HEIGHT)?;
             Some(reveal_target_y(
-                self.pane().list_viewport.as_ref(),
+                pane.list_viewport.as_ref(),
                 item_offset,
                 item_height,
             ))
@@ -238,46 +250,6 @@ impl FileBrowser {
             self.request_browser_session_save(),
         ])
     }
-
-    fn sync_expanded_directories_to_open_columns(&mut self) {
-        let retained_paths = crate::three_column_view::column_directories(self)
-            .into_iter()
-            .filter(|path| self.tab().current_directory() != Some(path.as_path()))
-            .collect::<HashSet<_>>();
-        self.tab_mut()
-            .expanded_directories
-            .retain(|path, expanded| {
-                let open = retained_paths.contains(path);
-                if let (false, Some(cancellation)) = (open, &expanded.load_cancel) {
-                    cancellation.cancel();
-                }
-                open
-            });
-    }
-
-    fn sync_open_column_directory_to_selection(&mut self) -> Task<Message> {
-        let selected = self.tab().selected.clone();
-        let selected_is_directory = selected
-            .as_deref()
-            .map(|path| self.entry_acts_as_directory(path));
-        match (selected, selected_is_directory) {
-            (Some(path), Some(true)) => {
-                let command = self.open_column_for_directory(path);
-                self.sync_expanded_directories_to_open_columns();
-                command
-            }
-            (Some(path), Some(_)) => {
-                self.set_deepest_open_column_directory(path.parent().map(Path::to_path_buf));
-                self.sync_expanded_directories_to_open_columns();
-                Task::none()
-            }
-            _ => {
-                self.set_deepest_open_column_directory(None);
-                self.sync_expanded_directories_to_open_columns();
-                Task::none()
-            }
-        }
-    }
 }
 
 /// 视口已有记录时做最小滚动揭示；从未记录过视口时把选中项滚到顶部可见。
@@ -298,6 +270,8 @@ fn reveal_target_y(viewport: Option<&ColumnViewport>, item_offset: f32, item_hei
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     use crate::model::BrowserLocation;
@@ -471,45 +445,5 @@ mod tests {
             browser.clamp_visible_pane_viewports();
             assert_eq!(browser.pane().column_viewports[&root].offset_y, expected);
         }
-    }
-
-    #[test]
-    fn selecting_file_grouping_updates_config_without_touching_directory_loading() {
-        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
-        browser.tab_mut().choose_view_mode(BrowserViewMode::List);
-        browser.tab_mut().directory_collection_phase =
-            crate::model::DirectoryCollectionPhase::Ready;
-        let load_generation_before = browser.pane().directory_load_generation;
-        let collection_phase_before = browser.tab().directory_collection_phase;
-
-        drop(
-            browser.update(crate::model::Message::FileGroupingModeSelected(
-                crate::model::FileGroupingMode::Kind,
-            )),
-        );
-
-        assert_eq!(
-            browser.user_config.file_grouping,
-            crate::model::FileGroupingMode::Kind
-        );
-        // 分组是纯视图概念:目录加载代数与收集阶段必须原封不动。
-        assert_eq!(
-            browser.pane().directory_load_generation,
-            load_generation_before
-        );
-        assert_eq!(
-            browser.tab().directory_collection_phase,
-            collection_phase_before
-        );
-        // 选择即走用户偏好持久化出口(与视图模式切换同一通道)。
-        assert!(browser.user_preferences_save_in_flight);
-
-        // 重复选择同一维度不产生新的持久化写请求。
-        drop(
-            browser.update(crate::model::Message::FileGroupingModeSelected(
-                crate::model::FileGroupingMode::Kind,
-            )),
-        );
-        assert!(browser.pending_user_preferences_save.is_none());
     }
 }

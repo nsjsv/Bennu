@@ -16,8 +16,9 @@ use crate::model::path_migration::{
     retain_optional_path_outside_subtree,
 };
 use crate::model::{
-    displayed_address_directory, BrowserLocation, FolderSorts, HistoryEntry, LocationReadFailure,
-    ReadFailureReason, SearchWorkspaceState, SortedPlace, TabDropDestination,
+    displayed_address_directory, BrowserLocation, FolderDisplays, HistoryEntry, ListSortPreference,
+    LocationReadFailure, ReadFailureReason, RememberedPlace, SearchWorkspaceState,
+    TabDropDestination,
 };
 
 use super::entry_snapshot::{DirectoryEntrySnapshot, EntryEdit};
@@ -136,13 +137,13 @@ impl BrowserTab {
         });
     }
 
-    /// `directory` 那份列表跟着哪个位置的排序。分栏里每一栏是一个文件夹，各用自己的；列表、图标里
+    /// `directory` 那份列表跟着哪个位置的显示方式。分栏里每一栏是一个文件夹，各用自己的；列表、图标里
     /// 展开的子文件夹跟着根层：表头只有一个箭头，说的是整张列表。
-    pub(crate) fn sorted_place(&self, directory: &Path) -> Option<SortedPlace> {
+    pub(crate) fn display_place(&self, directory: &Path) -> Option<RememberedPlace> {
         match self.view_mode() {
-            BrowserViewMode::Columns => Some(SortedPlace::Folder(directory.to_path_buf())),
+            BrowserViewMode::Columns => Some(RememberedPlace::Folder(directory.to_path_buf())),
             BrowserViewMode::List | BrowserViewMode::Icons | BrowserViewMode::Gallery => {
-                SortedPlace::of_location(&self.location)
+                RememberedPlace::of_location(&self.location)
             }
         }
     }
@@ -151,12 +152,17 @@ impl BrowserTab {
     pub(crate) fn listing_options(
         &self,
         base: &ScanOptions,
-        sorts: &FolderSorts,
+        displays: &FolderDisplays,
         directory: &Path,
     ) -> ScanOptions {
+        let default = ListSortPreference::of(base);
+        let sort = self.display_place(directory);
+        let sort = sort.map_or(default, |place| displays.sort_of(&place, default));
         ScanOptions {
             revealed_path: self.revealed_path.clone(),
-            ..sorts.scan_options(self.sorted_place(directory).as_ref(), base)
+            sort_field: sort.field,
+            sort_direction: sort.direction,
+            ..base.clone()
         }
     }
 
@@ -189,6 +195,42 @@ impl BrowserTab {
         self.chosen_view_mode = view_mode;
     }
 
+    /// 原地换一种视图。几种视图用同一份展开着的文件夹：列表、图标、画廊之间换不动它；离开分栏只留开着的那串栏，
+    /// 进分栏照选中的接成一串。回收站里在列表和分栏之间换，显示不变，只记下选择。
+    pub(crate) fn turn_to_view_mode(&mut self, view_mode: BrowserViewMode) {
+        let was_columns = self.view_mode() == BrowserViewMode::Columns;
+        self.choose_view_mode(view_mode);
+        let is_columns = self.view_mode() == BrowserViewMode::Columns;
+        if was_columns == is_columns {
+            return;
+        }
+        if is_columns {
+            let open = self.selected.as_deref().and_then(|selected| {
+                match self.expanded_directories.contains_key(selected) {
+                    true => Some(selected),
+                    false => selected.parent(),
+                }
+            });
+            self.open_columns_to(open.map(Path::to_path_buf));
+        }
+        let deepest = self.deepest_open_column_directory.as_deref();
+        self.expanded_directories.retain(|path, expanded| {
+            let open = deepest.is_some_and(|deepest| deepest.starts_with(path));
+            if let (false, Some(cancellation)) = (open, &expanded.load_cancel) {
+                cancellation.cancel();
+            }
+            open
+        });
+    }
+
+    /// 分栏一直开到 `directory`；第一栏自己、不在它下面的不算。
+    pub(crate) fn open_columns_to(&mut self, directory: Option<PathBuf>) {
+        let first_column = self.location.directory();
+        self.deepest_open_column_directory = directory.filter(|directory| {
+            first_column.is_some_and(|first| directory != first && directory.starts_with(first))
+        });
+    }
+
     /// 把文件拖到这个标签上时放到哪儿；搜索结果、局域网不是放文件的地方。
     pub(crate) fn file_drop_destination(&self) -> Option<TabDropDestination> {
         match &self.location {
@@ -204,10 +246,6 @@ impl BrowserTab {
 
     pub(crate) fn directory(id: usize, directory: PathBuf) -> Self {
         Self::at(id, BrowserLocation::Directory(directory))
-    }
-
-    pub(crate) fn trash(id: usize) -> Self {
-        Self::at(id, BrowserLocation::Trash)
     }
 
     pub(crate) fn at(id: usize, location: BrowserLocation) -> Self {

@@ -85,12 +85,7 @@ impl FileBrowser {
     }
 
     pub(super) fn set_deepest_open_column_directory(&mut self, directory: Option<PathBuf>) {
-        let tab = self.tab_mut();
-        tab.deepest_open_column_directory = directory.filter(|directory| {
-            tab.location
-                .directory()
-                .is_some_and(|current| directory != current && directory.starts_with(current))
-        });
+        self.tab_mut().open_columns_to(directory);
     }
 
     pub(in crate::app) fn clear_file_selection(&mut self) {

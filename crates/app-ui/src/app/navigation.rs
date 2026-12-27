@@ -205,7 +205,9 @@ impl FileBrowser {
     }
 
     pub(crate) fn navigate_to(&mut self, path: PathBuf, mode: NavigationMode) -> Task<Message> {
-        let came_out_of = self.came_out_of(&path);
+        let destination = BrowserLocation::Directory(path.clone());
+        let stays_in_columns = self.view_mode_on_arrival(&destination) == BrowserViewMode::Columns;
+        let came_out_of = self.came_out_of(&path, stays_in_columns);
         self.cancel_address_editing();
         let tab = self.tab_mut();
         if mode == NavigationMode::RecordHistory {
@@ -219,8 +221,8 @@ impl FileBrowser {
             }
         }
         self.forget_search_interaction();
+        self.arrive_at(destination);
         let tab = self.tab_mut();
-        tab.location = BrowserLocation::Directory(path.clone());
         tab.close_expanded_directories();
         tab.clear_selection();
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
@@ -256,7 +258,8 @@ impl FileBrowser {
     }
 
     /// 去的是现在所在文件夹的上级（上一级、后退、点面包屑、地址栏都算）时，刚从哪里出来。
-    fn came_out_of(&self, destination: &Path) -> Option<CameOutOf> {
+    /// 那边不是分栏看的，开着的栏接不过去。
+    fn came_out_of(&self, destination: &Path, stays_in_columns: bool) -> Option<CameOutOf> {
         let tab = self.tab();
         let current = tab.current_directory()?;
         if current == destination || !current.starts_with(destination) {
@@ -265,7 +268,7 @@ impl FileBrowser {
         // 刚出来的地方根本没列出来过（打的是文件、或者它已经没了）：没有栏可留，在上级里选中它。
         let was_shown = !tab.directory_collection_phase.is_discovering();
         Some(match tab.view_mode() {
-            BrowserViewMode::Columns if was_shown => {
+            BrowserViewMode::Columns if was_shown && stays_in_columns => {
                 let folder = tab
                     .deepest_open_column_directory
                     .clone()
@@ -301,8 +304,8 @@ impl FileBrowser {
             }
         }
         self.forget_search_interaction();
+        self.arrive_at(BrowserLocation::Trash);
         let tab = self.tab_mut();
-        tab.location = BrowserLocation::Trash;
         tab.listing_source = None;
         tab.close_expanded_directories();
         tab.clear_selection();

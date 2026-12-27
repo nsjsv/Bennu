@@ -7,7 +7,7 @@ use crate::commands::{
 };
 use crate::config::{SettingsPersistence, UserConfig};
 use crate::model::{
-    FolderSorts, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
+    FolderDisplays, LoadedStateDatabase, Message, SidebarLocation, StartupEnvironment,
     StartupSessionPlan, StartupSessionPlanRequest, StartupSessionSource,
 };
 use crate::startup_trace;
@@ -35,10 +35,10 @@ impl FileBrowser {
         let settings_recoveries = startup_environment.settings_recoveries;
 
         let start_search_service = self.apply_loaded_user_config(startup_environment.user_config);
-        match startup_environment.folder_sorts {
-            Ok(stored) => self.folder_sorts = FolderSorts::from_stored(stored),
+        match startup_environment.folder_displays {
+            Ok(stored) => self.folder_displays = FolderDisplays::from_stored(stored),
             Err(error) => {
-                self.show_global_error(tr!("Could not read the saved sort orders: %1", error));
+                self.show_global_error(tr!("Could not read how folders are shown: %1", error));
             }
         }
         self.home_dir = home.clone();
@@ -46,7 +46,7 @@ impl FileBrowser {
         self.sidebar_locations = vec![home_sidebar_location(&home)];
         let explicit_startup_session = self
             .application_launch_request
-            .explicit_browser_session(self.tab().chosen_view_mode());
+            .explicit_browser_session(|folder| self.view_mode_on_arrival(folder));
         let startup_command = if let Some(session) = explicit_startup_session {
             self.apply_startup_session_plan(StartupSessionPlan::Session(session), &home)
         } else {
@@ -120,7 +120,7 @@ impl FileBrowser {
                     loaded_store.column_width_reference_content_width;
                 let classified_startup_session = loaded_store.classified_startup_session;
                 self.state_database = Some(loaded_store.database);
-                let folder_sorts_saved = self.save_folder_sorts();
+                let folder_displays_saved = self.save_folder_displays();
                 if !persisted_column_width_overrides.is_empty() {
                     self.apply_column_width_overrides(
                         persisted_column_width_overrides,
@@ -132,7 +132,7 @@ impl FileBrowser {
                     .unwrap_or_else(Task::none);
                 return Task::batch([
                     session_command,
-                    folder_sorts_saved,
+                    folder_displays_saved,
                     self.maybe_flush_pending_browser_session_save(),
                     self.load_transfer_history(),
                     self.load_past_super_box_runs(),
@@ -166,8 +166,6 @@ impl FileBrowser {
         self.terminal_emulator = user_config.terminal_emulator.clone();
         self.rendering_gpu_preference = user_config.rendering_gpu_preference;
         self.options.include_hidden = user_config.show_hidden_files;
-        self.options.sort_field = user_config.list_view_preferences.sort().field;
-        self.options.sort_direction = user_config.list_view_preferences.sort().direction;
         self.tab_mut()
             .choose_view_mode(user_config.browser_view_mode);
         self.preview_size_limit_inputs =
@@ -192,6 +190,7 @@ impl FileBrowser {
         self.search_service = search_service;
         self.user_config = user_config;
         self.relist_tags();
+        self.follow_default_sort();
         self.apply_media_preferences_to_preview();
         self.refresh_current_language();
         // 设置页设备名输入框显示生效别名（配置值优先，缺省 hostname）。

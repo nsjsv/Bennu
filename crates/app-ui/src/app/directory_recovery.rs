@@ -6,8 +6,8 @@ use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
 use crate::commands::load_directory_command;
 use crate::model::{
-    BrowserPaneId, BrowserViewMode, DirectoryCollectionPhase, DirectoryLoadFailure,
-    DirectoryLoadRequest, Message, NavigationMode, ReadFailureReason,
+    BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryCollectionPhase,
+    DirectoryLoadFailure, DirectoryLoadRequest, Message, NavigationMode, ReadFailureReason,
 };
 
 /// 展开进不去的文件夹时的提示：说清怎么进去。
@@ -77,9 +77,11 @@ impl FileBrowser {
             return self.navigate_to(parent_directory, NavigationMode::KeepHistory);
         }
 
+        let parent = BrowserLocation::Directory(parent_directory.clone());
+        let view_mode = self.view_mode_on_arrival(&parent);
         self.pane_by_id_mut(request.pane_id)
             .expect("the failed request belongs to an existing pane")
-            .recover_from_unavailable_directory(&request.path, parent_directory.clone());
+            .recover_from_unavailable_directory(&request.path, parent_directory.clone(), view_mode);
         self.follow_terminal_panel_directory();
         let options = self.listing_options(request.pane_id, &parent_directory);
         let (parent_request, cancellation) =
@@ -151,7 +153,7 @@ mod tests {
     use super::*;
     use crate::app::global_error::{recorded_global_error_count, reset_recorded_global_errors};
     use crate::config;
-    use crate::model::{BrowserLocation, HistoryEntry};
+    use crate::model::HistoryEntry;
     use crate::model::{BrowserPane, BrowserTab, ExpandedDirectory, ExpandedDirectoryStatus};
     use crate::thumbnail_cache::ColumnViewport;
 

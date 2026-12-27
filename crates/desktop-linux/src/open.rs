@@ -7,6 +7,7 @@ use thiserror::Error;
 use tokio::process::Command;
 
 use crate::gio_runtime::GioRuntimeError;
+use crate::program_scope::spawn_in_own_scope;
 use crate::terminal_emulators::{terminal_launcher, TerminalChoice};
 
 const XDG_OPEN: &str = "xdg-open";
@@ -100,13 +101,13 @@ pub async fn open_terminal_at_directory(
             terminal: terminal.clone(),
         }
     })?;
-    launcher
-        .directory_command(&directory)
-        .spawn()
-        .map_err(|source| OpenError::TerminalSpawn {
+    let mut command = launcher.directory_command(&directory);
+    spawn_in_own_scope(&mut command, &launcher.application, &[]).map_err(|source| {
+        OpenError::TerminalSpawn {
             path: directory,
             source,
-        })?;
+        }
+    })?;
     Ok(())
 }
 
@@ -123,12 +124,10 @@ pub async fn run_in_terminal(
                 application: name.to_owned(),
                 terminal: terminal.clone(),
             })?;
-    launcher
-        .running_command(command)
-        .spawn()
-        .map_err(|source| OpenError::Launch {
-            application: name.to_owned(),
-            reason: source.to_string(),
-        })?;
+    let mut command = launcher.running_command(command);
+    spawn_in_own_scope(&mut command, name, &[]).map_err(|source| OpenError::Launch {
+        application: name.to_owned(),
+        reason: source.to_string(),
+    })?;
     Ok(())
 }

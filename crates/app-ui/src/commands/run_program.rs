@@ -137,14 +137,18 @@ async fn start_program(path: &Path, starting: Duration) -> Result<(), String> {
         .expect("刚接了管道")
         .try_into()
         .map_err(not_started)?;
-    let mut program = Command::from(outside_command(path))
+    let mut command = Command::from(outside_command(path));
+    command
         .current_dir(path.parent().expect("文件都在一个文件夹里"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(errors)
-        .process_group(0)
-        .spawn()
+        .process_group(0);
+    // 收错误输出的跟着程序走：留在 Bennu 那一组里的话，Bennu 关了那一组还在。
+    let mut program = desktop_linux::spawn_in_own_scope(&mut command, &name, &[&last_words])
         .map_err(not_started)?;
+    // 它还拿着错误输出的那一头，不放掉的话 `tail` 等不到头。
+    drop(command);
     let Ok(ended) = tokio::time::timeout(starting, program.wait()).await else {
         return Ok(());
     };

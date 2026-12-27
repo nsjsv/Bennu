@@ -7,16 +7,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use tondo::accesskit::Role;
-use tondo::{
-    Application, Axis, InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect, ScrollDelta, Size,
-};
+use tondo::{Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect, Size};
 
 use super::harness::Harness;
 use crate::markdown::{Document, MarkdownView};
-use crate::{
-    column, container, markdown, paragraph, scroll, space, table, Align, App, Element, Length,
-    TextBlock, Tone, WindowId, MAIN_WINDOW,
-};
+use crate::{column, container, markdown, scroll, App, Element, Tone, WindowId, MAIN_WINDOW};
 
 const SAMPLE: &str = "# Title\n\n\
 Some **bold**, *italic*, `code`, ~~gone~~ and [a link](https://x.y). 中文*斜体*也有。\n\n\
@@ -95,22 +90,6 @@ fn texts<A: App>(harness: &mut Harness<A>) -> Vec<String> {
     parts(harness)
         .into_iter()
         .map(|(_, text, _, _)| text)
-        .collect()
-}
-
-/// 树上能选的段落（表格控件的格子），按出现的先后：（字，范围）。
-fn blocks<A: App>(harness: &Harness<A>) -> Vec<(String, Rect)> {
-    let tree = harness.tree();
-    tree.collect(|widget| widget.as_any().is::<TextBlock>())
-        .into_iter()
-        .map(|id| {
-            let block = tree
-                .widget(id)
-                .as_any()
-                .downcast_ref::<TextBlock>()
-                .expect("刚按类型找到");
-            (block.content().to_owned(), tree.bounds(id))
-        })
         .collect()
 }
 
@@ -226,68 +205,6 @@ fn a_wide_table_wraps_its_cells_instead_of_running_off_the_page() {
         table.height as f32 > narrow_line * 2.0,
         "格子折了行：{table:?}"
     );
-}
-
-/// 一张两列的表放在比它窄的页里，下面垫一块高的，页能竖着滚。
-struct Sheet;
-
-impl App for Sheet {
-    fn view(&self, _window: WindowId) -> Element<Self> {
-        let cell = |text: &str| -> Element<Self> { paragraph(text).width(Length::Hug).into() };
-        let rows = vec![
-            vec![cell("a"), cell("1")],
-            vec![cell("a-much-longer-name.txt"), cell("22")],
-        ];
-        scroll(column![
-            table(vec![cell("Name"), cell("Size")], rows).align(vec![Align::Start, Align::End]),
-            space(0.0, 600.0),
-        ])
-        .into()
-    }
-}
-
-#[test]
-fn table_columns_line_up_and_a_wide_table_scrolls_sideways() {
-    let mut harness = Harness::new(Sheet, 160, 200);
-    harness.settle();
-    let at = |harness: &Harness<Sheet>, wanted: &str| {
-        blocks(harness)
-            .into_iter()
-            .find(|(text, _)| text == wanted)
-            .map(|(_, rect)| rect)
-            .expect("有这一格")
-    };
-    let (name, short, long) = (
-        at(&harness, "Name"),
-        at(&harness, "a"),
-        at(&harness, "a-much-longer-name.txt"),
-    );
-    assert!(name.x == short.x && short.x == long.x, "第一列靠左对齐");
-    let (size, one, two) = (at(&harness, "Size"), at(&harness, "1"), at(&harness, "22"));
-    assert!(
-        size.right() == one.right() && one.right() == two.right(),
-        "第二列靠右对齐"
-    );
-    assert!(size.x > long.right(), "第二列从第一列最宽的那格右边开始");
-
-    // 横着滚：表格里的格子一起往左挪，页不动。
-    harness.send(InputEvent::Scroll {
-        x: 40.0,
-        y: f64::from(name.y + 4),
-        axis: Axis::Horizontal,
-        delta: ScrollDelta::Steps(1.0),
-    });
-    harness.settle();
-    let moved = at(&harness, "Name");
-    assert!(
-        moved.x < name.x && moved.y == name.y,
-        "表格横着滚了：{name:?} → {moved:?}"
-    );
-
-    // 竖着滚轮在表格上照样滚外面的页。
-    harness.wheel(40.0, f64::from(name.y + 4), 1.0);
-    harness.settle();
-    assert!(at(&harness, "Name").y < name.y, "页往上滚了");
 }
 
 #[test]

@@ -118,6 +118,10 @@ mod past_end_tests;
 mod pile_tests;
 #[path = "pointer_tests.rs"]
 mod pointer_tests;
+#[path = "records_costs_tests.rs"]
+mod records_costs_tests;
+#[path = "records_tests.rs"]
+mod records_tests;
 #[path = "reorder_bar_tests.rs"]
 mod reorder_bar_tests;
 #[path = "reorder_row_tests.rs"]

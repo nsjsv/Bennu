@@ -9,7 +9,7 @@ use crate::task::Task;
 use crate::preview::{PreviewContent, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::sqlite_preview::{
-    SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab, SqliteRows, SqliteTableData,
+    QueriedRows, SqliteDatabasePreview, SqlitePreviewMessage, SqlitePreviewTab,
 };
 
 /// SQLite 预览的交互状态：随预览会话在 `start_sqlite_preview` 重建。
@@ -18,11 +18,11 @@ pub struct SqlitePreviewState {
     pub generation: u64,
     pub active_tab: SqlitePreviewTab,
     pub selected_table: Option<String>,
-    pub table_loading: bool,
-    pub table_data: Option<SqliteTableData>,
+    /// 选中的表的头几行；还没读好时没有。
+    pub table_rows: Option<Result<QueriedRows, String>>,
     pub sql_text: String,
     pub sql_running: bool,
-    pub sql_result: Option<Result<SqliteRows, String>>,
+    pub sql_result: Option<Result<QueriedRows, String>>,
     pub table_filter: String,
     pub tables_width: f32,
 }
@@ -32,17 +32,19 @@ pub(crate) const SQLITE_DEFAULT_TABLES_WIDTH: f32 = 240.0;
 pub(crate) const SQLITE_TABLES_MIN_WIDTH: f32 = 140.0;
 pub(crate) const SQLITE_DATA_MIN_WIDTH: f32 = 320.0;
 
-fn sqlite_table_data_command(
+fn sqlite_table_rows_command(
     path: PathBuf,
     table: String,
     generation: u64,
 ) -> Task<PreviewMessage> {
     Task::perform(
-        crate::sqlite_preview::load_sqlite_table_data(path.clone(), table.clone()),
-        move |outcome| {
-            PreviewMessage::SqlitePreview(SqlitePreviewMessage::TableDataLoaded(
-                generation, outcome,
-            ))
+        crate::sqlite_preview::load_sqlite_table_rows(path, table.clone()),
+        move |rows| {
+            PreviewMessage::SqlitePreview(SqlitePreviewMessage::TableRowsLoaded {
+                generation,
+                table,
+                rows,
+            })
         },
     )
 }
@@ -72,8 +74,7 @@ impl super::PreviewEngine {
             sql_text: String::new(),
             tables_width: SQLITE_DEFAULT_TABLES_WIDTH,
             selected_table: None,
-            table_loading: false,
-            table_data: None,
+            table_rows: None,
             sql_running: false,
             sql_result: None,
         };
@@ -81,8 +82,7 @@ impl super::PreviewEngine {
             // 自动选中第一个表并加载数据。
             Some(summary) => {
                 state.selected_table = Some(summary.name.clone());
-                state.table_loading = true;
-                sqlite_table_data_command(path, summary.name.clone(), generation)
+                sqlite_table_rows_command(path, summary.name.clone(), generation)
             }
             None => Task::none(),
         };
@@ -145,25 +145,21 @@ impl super::PreviewEngine {
                 let generation = state.generation;
                 let path = state.path.clone();
                 state.selected_table = Some(table.clone());
-                state.table_loading = true;
-                state.table_data = None;
-                sqlite_table_data_command(path, table, generation)
+                state.table_rows = None;
+                sqlite_table_rows_command(path, table, generation)
             }
-            SqlitePreviewMessage::TableDataLoaded(generation, outcome) => {
+            SqlitePreviewMessage::TableRowsLoaded {
+                generation,
+                table,
+                rows,
+            } => {
                 let Some(state) = self.active_sqlite_preview_mut() else {
                     return Task::none();
                 };
-                if state.generation != generation || !state.table_loading {
-                    return Task::none();
+                // 读着的时候又点了别的表：读好的、读不出来的都丢掉，等现在这个的。
+                if state.generation == generation && state.selected_table == Some(table) {
+                    state.table_rows = Some(rows);
                 }
-                // 切表竞态：过期表的数据到达时保留 loading 状态等当前表。
-                if let Ok(data) = &outcome {
-                    if state.selected_table.as_deref() != Some(data.table.as_str()) {
-                        return Task::none();
-                    }
-                }
-                state.table_loading = false;
-                state.table_data = outcome.ok();
                 Task::none()
             }
             SqlitePreviewMessage::SqlFinished(generation, outcome) => {

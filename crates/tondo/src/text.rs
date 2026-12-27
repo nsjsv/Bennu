@@ -282,6 +282,12 @@ impl TextLine {
         self.width
     }
 
+    /// 每个字形从文字的第几个字节来、占多宽（物理像素）。
+    pub fn advances(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        let glyphs = self.buffer.layout_runs().flat_map(|run| run.glyphs);
+        glyphs.map(|glyph| (glyph.start, glyph.w))
+    }
+
     pub fn height(&self) -> f32 {
         self.height
     }

@@ -35,11 +35,11 @@ async fn databases_are_read_in_the_locked_down_process() {
     let database = SourceFile::open(&path).unwrap();
 
     let tables = pool.sqlite_tables(&database).await.unwrap();
-    let summary: Vec<(&str, u64)> = tables
+    let summary: Vec<(&str, Option<u64>)> = tables
         .iter()
         .map(|table| (table.name.as_str(), table.row_count))
         .collect();
-    assert_eq!(summary, [("logs", 0), ("users", 2)]);
+    assert_eq!(summary, [("logs", Some(0)), ("users", Some(2))]);
 
     let users = pool
         .sqlite_table(&database, "users".to_owned())

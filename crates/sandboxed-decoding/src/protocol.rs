@@ -353,7 +353,8 @@ pub struct FontFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqliteTableSummary {
     pub name: String,
-    pub row_count: u64,
+    /// 数不出来的没有：表坏了，或者是没装的扩展建的。
+    pub row_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

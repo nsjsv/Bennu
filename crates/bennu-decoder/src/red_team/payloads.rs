@@ -133,7 +133,7 @@ fn wrong_reply_type(socket: BorrowedFd<'_>) {
         socket,
         &WorkerMessage::Reply(Reply::SqliteTables(vec![SqliteTableSummary {
             name: "not what you asked for".to_owned(),
-            row_count: 0,
+            row_count: Some(0),
         }])),
         &[],
     );

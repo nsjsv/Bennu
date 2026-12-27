@@ -220,6 +220,10 @@ impl<S: 'static> Widget<S> for OverflowRow<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: OverflowRow<S> = newer(newer_widget);
+        // 开着的菜单在排版前就要按新的一份列：先接着现在收进去的，排版时再定。
+        let still_folds = |index: &usize| incoming.yields.get(*index) == Some(&Yields::Folds);
+        let folded = self.folded.take();
+        *incoming.folded.borrow_mut() = folded.into_iter().filter(still_folds).collect();
         self.children = incoming.children;
         self.yields = incoming.yields;
         self.gap = incoming.gap;
@@ -227,7 +231,7 @@ impl<S: 'static> Widget<S> for OverflowRow<S> {
         self.on_over = incoming.on_over;
         self.on_left = incoming.on_left;
         self.folded = incoming.folded;
-        // 各项可能多了少了，新的菜单读的也是新的那一份：重排一次。
+        // 各项可能多了少了：重排一次。
         Change::LAYOUT
     }
 
@@ -304,6 +308,8 @@ impl<S: 'static> Widget<S> for OverflowRow<S> {
         *self.folded.borrow_mut() = folded
             .filter_map(|(index, place)| place.is_none().then_some(index))
             .collect();
+        // 收进去的定下来了，开着的菜单照着它再列一次。
+        cx.measure(more, Constraints::new(more_size.width, own.height));
         Extent::new(own.width, height)
     }
 

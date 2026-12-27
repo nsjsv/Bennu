@@ -106,6 +106,8 @@ mod option_card_tests;
 mod options_tests;
 #[path = "outline_tests.rs"]
 mod outline_tests;
+#[path = "overflow_row_tests.rs"]
+mod overflow_row_tests;
 #[path = "overlay_tests.rs"]
 mod overlay_tests;
 #[path = "pages_tests.rs"]

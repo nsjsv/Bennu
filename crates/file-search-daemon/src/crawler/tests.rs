@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::Connection;
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::SearchIndexConfig;
@@ -622,7 +622,7 @@ async fn coverage_repair_enumerates_only_the_scope_direct_children() {
     indexer.rebuild().await.unwrap();
 
     let repair = indexer
-        .repair_scopes_with_progress_cancelled(
+        .rebuild_paths_with_progress_cancelled(
             vec![content.path().to_path_buf()],
             &CancellationToken::new(),
             |_| {},
@@ -655,7 +655,7 @@ async fn watch_budget_patrol_checks_parent_and_nested_directories_independently(
     fs::write(&nested_file, "fresh nested token").unwrap();
 
     let patrol = indexer
-        .patrol_unwatched_directories_with_progress_cancelled(
+        .rebuild_paths_with_progress_cancelled(
             vec![content.path().to_path_buf(), nested],
             &CancellationToken::new(),
             |_| {},
@@ -920,4 +920,58 @@ async fn a_cancelled_crawl_commits_what_it_wrote_before_returning() {
         .unwrap()
         .hits;
     assert_eq!(hits.len(), 1);
+}
+
+fn hits(db_dir: &TempDir, terms: &str) -> usize {
+    let reader = SearchDatabase::open_read_only(&db_dir.path().join("search.sqlite")).unwrap();
+    let found = reader.search(&SearchQuery::global(1, terms), &QueryState::default());
+    found.unwrap().hits.len()
+}
+
+/// 解包、`cp -a`、同步都会最后改文件夹的时间：同一批里既有上面的文件夹，又有它里面深处的东西，哪个都不能漏。
+#[tokio::test]
+async fn what_changed_deeper_down_is_not_lost_when_a_folder_above_it_changed_too() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let outer = content.path().join("outer");
+    let inner = outer.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(inner.join("gone.txt"), "departed").unwrap();
+    let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+    assert_eq!(hits(&db_dir, "departed"), 1);
+
+    fs::write(inner.join("new.txt"), "arrived").unwrap();
+    fs::remove_file(inner.join("gone.txt")).unwrap();
+    let changed = [
+        content.path().to_path_buf(),
+        inner.join("new.txt"),
+        outer,
+        inner.join("gone.txt"),
+    ];
+    indexer.rebuild_paths(changed.to_vec()).await.unwrap();
+
+    assert_eq!(hits(&db_dir, "arrived"), 1);
+    assert_eq!(hits(&db_dir, "departed"), 0);
+}
+
+/// 进不去的文件夹连同里面一层层的一起藏起来；又进得去了，里面一层层的也都回来。
+#[tokio::test]
+async fn everything_below_a_folder_that_opens_again_comes_back() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    let outer = content.path().join("outer");
+    let deep = outer.join("inner/deep");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("note.txt"), "buried").unwrap();
+    let indexer = SearchIndexer::new(writer_in(&db_dir), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+
+    fs::set_permissions(&outer, fs::Permissions::from_mode(0o0)).unwrap();
+    indexer.rebuild_paths(vec![outer.clone()]).await.unwrap();
+    assert_eq!((hits(&db_dir, "buried"), hits(&db_dir, "deep")), (0, 0));
+
+    fs::set_permissions(&outer, fs::Permissions::from_mode(0o700)).unwrap();
+    indexer.rebuild_paths(vec![outer]).await.unwrap();
+    assert_eq!((hits(&db_dir, "buried"), hits(&db_dir, "deep")), (1, 1));
 }

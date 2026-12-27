@@ -213,45 +213,6 @@ impl SearchIndexer {
         .await
     }
 
-    pub(crate) async fn repair_scopes_with_progress_cancelled(
-        &self,
-        scopes: Vec<PathBuf>,
-        cancellation: &CancellationToken,
-        mut on_progress: impl FnMut(IndexMaintenanceProgress),
-    ) -> SearchResult<RebuildStats> {
-        self.committed(async {
-            ensure_not_cancelled(cancellation)?;
-            let mut stats = RebuildStats::default();
-            self.reconcile_changed_paths(scopes, &mut stats, cancellation, &mut on_progress)
-                .await?;
-            Ok(stats)
-        })
-        .await
-    }
-
-    pub(crate) async fn patrol_unwatched_directories_with_progress_cancelled(
-        &self,
-        directories: Vec<PathBuf>,
-        cancellation: &CancellationToken,
-        mut on_progress: impl FnMut(IndexMaintenanceProgress),
-    ) -> SearchResult<RebuildStats> {
-        self.committed(async {
-            ensure_not_cancelled(cancellation)?;
-            let mut stats = RebuildStats::default();
-            for directory in directories {
-                self.reconcile_changed_paths(
-                    vec![directory],
-                    &mut stats,
-                    cancellation,
-                    &mut on_progress,
-                )
-                .await?;
-            }
-            Ok(stats)
-        })
-        .await
-    }
-
     pub(crate) async fn recover_dirty_roots_with_progress_cancelled(
         &self,
         scopes: Vec<PathBuf>,

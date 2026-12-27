@@ -189,27 +189,13 @@ fn run_index_maintenance(
                     .rebuild_with_progress_cancelled(crawl_cancellation, on_progress)
                     .await?
             }
-            DaemonWorkRequest::ChangedPaths { changed_paths } => {
-                indexer
-                    .rebuild_paths_with_progress_cancelled(
-                        changed_paths,
-                        crawl_cancellation,
-                        on_progress,
-                    )
-                    .await?
+            DaemonWorkRequest::ChangedPaths {
+                changed_paths: paths,
             }
-            DaemonWorkRequest::CoverageRepair { scopes } => {
+            | DaemonWorkRequest::CoverageRepair { scopes: paths }
+            | DaemonWorkRequest::WatchBudgetPatrol { directories: paths } => {
                 indexer
-                    .repair_scopes_with_progress_cancelled(scopes, crawl_cancellation, on_progress)
-                    .await?
-            }
-            DaemonWorkRequest::WatchBudgetPatrol { directories } => {
-                indexer
-                    .patrol_unwatched_directories_with_progress_cancelled(
-                        directories,
-                        crawl_cancellation,
-                        on_progress,
-                    )
+                    .rebuild_paths_with_progress_cancelled(paths, crawl_cancellation, on_progress)
                     .await?
             }
             DaemonWorkRequest::DirtyRootRecovery { roots } => {

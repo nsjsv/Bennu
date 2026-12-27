@@ -1,3 +1,4 @@
+mod changed_elsewhere;
 mod while_scanning;
 
 use std::path::{Path, PathBuf};

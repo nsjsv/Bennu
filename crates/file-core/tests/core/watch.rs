@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn directory_watcher_coalesces_creates_into_added_entries() {
     let dir = tempdir().unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(40));
 
     fs::write(dir.path().join("one"), b"1").unwrap();
     fs::write(dir.path().join("two"), b"2").unwrap();
@@ -32,7 +32,7 @@ async fn directory_watcher_coalesces_creates_into_added_entries() {
 #[tokio::test]
 async fn directory_watcher_reports_rename_with_old_and_new_paths() {
     let dir = tempdir().unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(40));
 
     let source = dir.path().join("before.txt");
     let target = dir.path().join("after.txt");
@@ -59,10 +59,11 @@ async fn directory_watcher_reports_rename_with_old_and_new_paths() {
     assert_eq!(fs::read(renamed.1.path()).unwrap(), b"content");
 }
 
+/// 建了又删的也说一声没了：中间正好有人读过一遍目录的话它已经在列表里，不说就一直留着。
 #[tokio::test]
-async fn directory_watcher_folds_create_then_delete_to_nothing() {
+async fn a_file_that_came_and_went_is_reported_gone() {
     let dir = tempdir().unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(40));
 
     let path = dir.path().join("ephemeral.txt");
     fs::write(&path, b"temporary").unwrap();
@@ -74,14 +75,13 @@ async fn directory_watcher_folds_create_then_delete_to_nothing() {
         .unwrap();
 
     assert!(
-        change
-            .changes
-            .iter()
-            .all(|change| !matches!(change, ResolvedEntryChange::Added(_))),
-        "create+delete inside one window must not surface an addition, got {:?}",
+        matches!(
+            change.changes.as_slice(),
+            [ResolvedEntryChange::Removed { path: gone }] if *gone == path
+        ),
+        "{:?}",
         change.changes
     );
-    // 删除事件可以保留：应用方对不存在的条目幂等跳过。
 }
 
 /// 往目录里一下子涌进几千个文件（复制一批进来）：逐项报，每个路径一窗里只报一次，不改成整目录
@@ -89,7 +89,7 @@ async fn directory_watcher_folds_create_then_delete_to_nothing() {
 #[tokio::test]
 async fn a_burst_of_new_files_is_reported_entry_by_entry() {
     let dir = tempdir().unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(400)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(400));
 
     for index in 0..3000 {
         fs::write(dir.path().join(format!("bulk-{index}")), b"x").unwrap();
@@ -119,12 +119,12 @@ async fn a_burst_of_new_files_is_reported_entry_by_entry() {
     }
 }
 
-/// 复制先写 `.名字.part`、写完补权限再改成正式名：一窗里只报正式名新增这一项，临时名的新建、
-/// 写、改名都不报。
+/// 复制先写 `.名字.part`、写完补权限再改成正式名：一窗里只报从临时名改成正式名这一项，临时名的新建、
+/// 写都不另报。
 #[tokio::test]
-async fn a_file_written_under_a_temporary_name_arrives_as_one_new_entry() {
+async fn a_file_written_under_a_temporary_name_arrives_as_one_change() {
     let dir = tempdir().unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200));
 
     let part = dir.path().join(".photo.jpg.part");
     let done = dir.path().join("photo.jpg");
@@ -141,7 +141,7 @@ async fn a_file_written_under_a_temporary_name_arrives_as_one_new_entry() {
     assert!(
         matches!(
             window.changes.as_slice(),
-            [ResolvedEntryChange::Added(entry)] if entry.path() == done
+            [ResolvedEntryChange::Renamed { from, to }] if *from == part && to.path() == done
         ),
         "{:?}",
         window.changes
@@ -155,7 +155,7 @@ async fn many_writes_to_one_file_in_a_window_are_reported_once() {
     let dir = tempdir().unwrap();
     let log = dir.path().join("app.log");
     fs::write(&log, b"").unwrap();
-    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200)).unwrap();
+    let mut watcher = watch_directory(dir.path(), std::time::Duration::from_millis(200));
 
     let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
     for line in 0..50 {
@@ -185,7 +185,10 @@ async fn many_watched_folders_share_one_inotify_thread() {
     for index in 0..6 {
         let folder = dir.path().join(format!("folder-{index}"));
         fs::create_dir(&folder).unwrap();
-        watchers.push(watch_directory(&folder, std::time::Duration::from_millis(40)).unwrap());
+        watchers.push(watch_directory(
+            &folder,
+            std::time::Duration::from_millis(40),
+        ));
     }
 
     let inotify_threads = fs::read_dir("/proc/self/task")
@@ -200,8 +203,8 @@ async fn many_watched_folders_share_one_inotify_thread() {
 #[tokio::test]
 async fn a_folder_watched_twice_keeps_reporting_after_one_watcher_stops() {
     let dir = tempdir().unwrap();
-    let first = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
-    let mut second = watch_directory(dir.path(), std::time::Duration::from_millis(40)).unwrap();
+    let first = watch_directory(dir.path(), std::time::Duration::from_millis(40));
+    let mut second = watch_directory(dir.path(), std::time::Duration::from_millis(40));
     drop(first);
 
     fs::write(dir.path().join("new.txt"), b"x").unwrap();
@@ -224,8 +227,8 @@ async fn moving_between_watched_folders_removes_here_and_adds_there() {
     fs::create_dir(&here).unwrap();
     fs::create_dir(&there).unwrap();
     fs::write(here.join("moved.txt"), b"x").unwrap();
-    let mut from = watch_directory(&here, std::time::Duration::from_millis(40)).unwrap();
-    let mut to = watch_directory(&there, std::time::Duration::from_millis(40)).unwrap();
+    let mut from = watch_directory(&here, std::time::Duration::from_millis(40));
+    let mut to = watch_directory(&there, std::time::Duration::from_millis(40));
 
     fs::rename(here.join("moved.txt"), there.join("moved.txt")).unwrap();
 
@@ -262,7 +265,7 @@ async fn assert_followed_after(replace: impl FnOnce(&Path)) {
     let dir = tempdir().unwrap();
     let watched = dir.path().join("build");
     fs::create_dir(&watched).unwrap();
-    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20)).unwrap();
+    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20));
 
     replace(&watched);
     let changes = next_changes(&mut watcher).await;
@@ -276,6 +279,50 @@ async fn assert_followed_after(replace: impl FnOnce(&Path)) {
     let changes = next_changes(&mut watcher).await;
     assert!(
         matches!(changes.as_slice(), [ResolvedEntryChange::Added(entry)] if entry.path() == added),
+        "{changes:?}"
+    );
+}
+
+/// 分栏、展开着的文件夹、文件夹树里，上级也在听：挪走又挪回来以后照样听得到它里面的。
+#[tokio::test]
+async fn a_folder_moved_away_and_back_is_still_followed_while_its_parent_is_watched_too() {
+    let mut above = None;
+    assert_followed_after(|watched| {
+        let parent = watched.parent().unwrap();
+        above = Some(watch_directory(
+            parent,
+            std::time::Duration::from_millis(20),
+        ));
+        let aside = watched.with_extension("aside");
+        fs::rename(watched, &aside).unwrap();
+        fs::rename(&aside, watched).unwrap();
+    })
+    .await;
+}
+
+/// 分栏里一层层都在听：上面一层挪走又挪回来，下面几层也照样听得到。
+#[tokio::test]
+async fn what_is_below_a_folder_moved_away_and_back_is_still_followed() {
+    let dir = tempdir().unwrap();
+    let outer = dir.path().join("outer");
+    let inner = outer.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    let watch = |folder: &Path| watch_directory(folder, std::time::Duration::from_millis(20));
+    let (_above, _outer, mut below) = (watch(dir.path()), watch(&outer), watch(&inner));
+
+    let aside = dir.path().join("aside");
+    fs::rename(&outer, &aside).unwrap();
+    fs::rename(&aside, &outer).unwrap();
+    let changes = next_changes(&mut below).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::RescanRequired]),
+        "{changes:?}"
+    );
+
+    fs::write(inner.join("new.txt"), b"new").unwrap();
+    let changes = next_changes(&mut below).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::Added(_)]),
         "{changes:?}"
     );
 }
@@ -300,13 +347,35 @@ async fn a_folder_swapped_for_another_is_followed_instead_of_the_old_one() {
     .await;
 }
 
+/// 开始听的时候还没有（刚让人挪走，插上才有的盘）：等它来了要求重读一次，之后照常听。
+#[tokio::test]
+async fn a_folder_that_is_not_there_yet_is_followed_once_it_comes() {
+    let dir = tempdir().unwrap();
+    let watched = dir.path().join("later");
+    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20));
+
+    fs::create_dir(&watched).unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::RescanRequired]),
+        "{changes:?}"
+    );
+
+    fs::write(watched.join("new.txt"), b"new").unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::Added(_)]),
+        "{changes:?}"
+    );
+}
+
 /// 没了一会儿才回来：没了要求重读一次，回来了再要求一次。
 #[tokio::test]
 async fn a_folder_that_comes_back_later_is_followed_again() {
     let dir = tempdir().unwrap();
     let watched = dir.path().join("build");
     fs::create_dir(&watched).unwrap();
-    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20)).unwrap();
+    let mut watcher = watch_directory(&watched, std::time::Duration::from_millis(20));
 
     fs::remove_dir(&watched).unwrap();
     let gone = next_changes(&mut watcher).await;

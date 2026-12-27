@@ -86,24 +86,12 @@ fn watch_plan(paths: &[PathBuf]) -> BTreeMap<PathBuf, Interest> {
     plan
 }
 
-/// 等到任何一个位置有相关变化。一个都监视不了时返回 false，之后就不再重读，直到下次启动。
+/// 等到任何一个位置有相关变化。监视器都停了时返回 false。
 async fn wait_for_change(paths: &[PathBuf]) -> bool {
-    let mut watchers = Vec::new();
-    for (watched, interest) in watch_plan(paths) {
-        match watch_directory(&watched, RELOAD_DEBOUNCE) {
-            Ok(watcher) => watchers.push((watcher, interest)),
-            Err(error) => tracing::warn!(
-                target: "app_ui::actions",
-                event = "action_folder_watch_unavailable",
-                path = %watched.display(),
-                %error,
-                "changes here take effect after a restart"
-            ),
-        }
-    }
-    if watchers.is_empty() {
-        return false;
-    }
+    let plan = watch_plan(paths).into_iter();
+    let mut watchers: Vec<_> = plan
+        .map(|(watched, interest)| (watch_directory(&watched, RELOAD_DEBOUNCE), interest))
+        .collect();
     let waits = watchers
         .iter_mut()
         .map(|(watcher, interest)| next_relevant_change(watcher, interest).boxed())

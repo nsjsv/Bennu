@@ -71,26 +71,15 @@ impl super::PreviewEngine {
 fn watch_folder(key: &(u64, PathBuf)) -> impl Stream<Item = PreviewMessage> + use<> {
     let (generation, directory) = key.clone();
     bennu_ui_types::stream::channel(1, async move |mut output| {
-        match file_core::watch_directory(&directory, FOLDER_WATCH_DEBOUNCE) {
-            Ok(mut watcher) => {
-                while watcher.recv().await.is_some() {
-                    let changed = PreviewMessage::FolderPreview(FolderPreviewMessage::Changed {
-                        generation,
-                        directory: directory.clone(),
-                    });
-                    if output.send(changed).await.is_err() {
-                        return;
-                    }
-                }
+        let mut watcher = file_core::watch_directory(&directory, FOLDER_WATCH_DEBOUNCE);
+        while watcher.recv().await.is_some() {
+            let changed = PreviewMessage::FolderPreview(FolderPreviewMessage::Changed {
+                generation,
+                directory: directory.clone(),
+            });
+            if output.send(changed).await.is_err() {
+                return;
             }
-            // 连轮询都起不来说明文件夹本身读不到，读目录时会报出原因。
-            Err(error) => tracing::warn!(
-                target: "bennu_preview::folder_preview",
-                event = "folder_watch_unavailable",
-                path = %directory.display(),
-                %error,
-                "folder preview will not follow changes"
-            ),
         }
         futures::future::pending::<()>().await;
     })

@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::subscription::Subscription;
 use desktop_linux::DesktopActivationRuntime;
@@ -137,13 +137,11 @@ fn properties_watch_stream(
 ) -> impl futures::Stream<Item = Message> + 'static {
     let path = path.clone();
     bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
-        // 连轮询都起不来说明目录读不到；属性照样能看，只是不跟着变。
-        if let Ok(mut watcher) = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE) {
-            while let Some(change) = watcher.recv().await {
-                let message = Message::FileProperties(FilePropertiesMessage::DiskChanged(change));
-                if output.send(message).await.is_err() {
-                    break;
-                }
+        let mut watcher = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE);
+        while let Some(change) = watcher.recv().await {
+            let message = Message::FileProperties(FilePropertiesMessage::DiskChanged(change));
+            if output.send(message).await.is_err() {
+                break;
             }
         }
         futures::future::pending().await
@@ -162,15 +160,13 @@ fn git_dir_watch_stream(
 ) -> impl futures::Stream<Item = Message> + 'static {
     let (root, git_dir) = (root.clone(), git_dir.clone());
     bennu_ui_types::stream::channel(1, async move |mut output| {
-        // 看不了就只在目录变化、回到窗口时重读。
-        if let Ok(mut watcher) = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE) {
-            while watcher.recv().await.is_some() {
-                let message = Message::GitStatus(
-                    crate::app::git_status::GitStatusMessage::GitDirChanged(root.clone()),
-                );
-                if output.send(message).await.is_err() {
-                    break;
-                }
+        let mut watcher = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE);
+        while watcher.recv().await.is_some() {
+            let message = Message::GitStatus(
+                crate::app::git_status::GitStatusMessage::GitDirChanged(root.clone()),
+            );
+            if output.send(message).await.is_err() {
+                break;
             }
         }
         futures::future::pending().await
@@ -237,26 +233,15 @@ fn state_database_stream(
         else {
             return futures::future::pending().await;
         };
-        match watch_directory(directory, OPERATION_STORE_WATCH_DEBOUNCE) {
-            Ok(mut watcher) => {
-                while let Some(observed) = watcher.recv().await {
-                    let touches_database = observed
-                        .changes
-                        .iter()
-                        .any(|change| change_touches_database(change, database_name));
-                    if touches_database && output.send(Message::StateDatabaseChanged).await.is_err()
-                    {
-                        break;
-                    }
-                }
+        let mut watcher = watch_directory(directory, OPERATION_STORE_WATCH_DEBOUNCE);
+        while let Some(observed) = watcher.recv().await {
+            let touches_database = observed
+                .changes
+                .iter()
+                .any(|change| change_touches_database(change, database_name));
+            if touches_database && output.send(Message::StateDatabaseChanged).await.is_err() {
+                break;
             }
-            Err(error) => tracing::warn!(
-                target: "app_ui::file_operations",
-                event = "state_database_watch_unavailable",
-                path = %directory.display(),
-                %error,
-                "settings changed by other Bennu processes are picked up at the next start"
-            ),
         }
         futures::future::pending().await
     })
@@ -382,37 +367,47 @@ fn directory_watch_stream(
         ..ScanOptions::default()
     };
     bennu_ui_types::stream::channel(DIRECTORY_WATCH_CHANNEL_SIZE, async move |mut output| {
-        match watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE) {
-            Ok(mut watcher) => {
-                while let Some(mut change) = watcher.recv().await {
-                    change
-                        .changes
-                        .retain(|change| change.affects_listing(&listing));
-                    // 几万个一起变时一次报来几千条：分开交，一条消息不占满一帧。
-                    let mut changes = change.changes.into_iter().peekable();
-                    while changes.peek().is_some() {
-                        let message = Message::ObservedDirectoryChanges(DirectoryEntryChanges {
-                            directory: change.directory.clone(),
-                            changes: changes.by_ref().take(CHANGES_PER_MESSAGE).collect(),
-                        });
-                        if output.send(message).await.is_err() {
-                            return;
-                        }
-                    }
+        let mut watcher = watch_directory(&path, DIRECTORY_WATCH_DEBOUNCE);
+        if changed_lately(&path) {
+            let read_again = Message::ObservedDirectoryChanges(DirectoryEntryChanges {
+                directory: path.clone(),
+                changes: vec![ResolvedEntryChange::RescanRequired],
+            });
+            if output.send(read_again).await.is_err() {
+                return;
+            }
+        }
+        while let Some(mut change) = watcher.recv().await {
+            change
+                .changes
+                .retain(|change| change.affects_listing(&listing));
+            // 几万个一起变时一次报来几千条：分开交，一条消息不占满一帧。
+            let mut changes = change.changes.into_iter().peekable();
+            while changes.peek().is_some() {
+                let message = Message::ObservedDirectoryChanges(DirectoryEntryChanges {
+                    directory: change.directory.clone(),
+                    changes: changes.by_ref().take(CHANGES_PER_MESSAGE).collect(),
+                });
+                if output.send(message).await.is_err() {
+                    return;
                 }
             }
-            // 连轮询都起不来说明目录本身读不到；目录加载会报出真实原因，这里只留记录。
-            Err(error) => tracing::warn!(
-                target: "app_ui::directory_watch",
-                event = "directory_watch_unavailable",
-                path = %path.display(),
-                %error,
-                "directory changes will not be followed"
-            ),
         }
 
         futures::future::pending().await
     })
+}
+
+/// 列目录先开始，监听等界面这一轮更新做完才开，中间的变化没人报。这么久以内变过的（或者已经没了的）听上以后
+/// 重读一遍。
+const LISTED_BEFORE_WATCHED: Duration = Duration::from_secs(2);
+
+fn changed_lately(directory: &Path) -> bool {
+    let modified = std::fs::metadata(directory).and_then(|metadata| metadata.modified());
+    let settled = |modified: SystemTime| {
+        (modified.elapsed()).is_ok_and(|since| since > LISTED_BEFORE_WATCHED)
+    };
+    !modified.is_ok_and(settled)
 }
 
 fn matugen_colors_stream(path: &PathBuf) -> impl futures::Stream<Item = Message> + 'static {
@@ -432,7 +427,7 @@ fn matugen_colors_stream(path: &PathBuf) -> impl futures::Stream<Item = Message>
             futures::future::pending().await
         }
 
-        let watcher = watch_directory(directory, DIRECTORY_WATCH_DEBOUNCE);
+        let mut watcher = watch_directory(directory, DIRECTORY_WATCH_DEBOUNCE);
 
         if output
             .send(Message::MatugenColorsUpdated(
@@ -443,18 +438,6 @@ fn matugen_colors_stream(path: &PathBuf) -> impl futures::Stream<Item = Message>
         {
             return;
         }
-
-        let mut watcher = match watcher {
-            Ok(watcher) => watcher,
-            Err(error) => {
-                let _ = output
-                    .send(Message::MatugenColorsUpdated(Err(format!(
-                        "could not watch matugen theme directory: {error}"
-                    ))))
-                    .await;
-                futures::future::pending().await
-            }
-        };
 
         while watcher.recv().await.is_some() {
             if output

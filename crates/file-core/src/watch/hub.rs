@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -24,10 +25,19 @@ type Watches = HashMap<PathBuf, Watch>;
 struct Watch {
     /// 监听时这条路径指着的目录（设备号、inode 号）。经别的路径打开的，是同一个目录就挂过来。
     directory: (u64, u64),
-    /// 目录已经删了，内核随之撤了监听。删了又建回来的目录常拿到同一个 inode 号，光比 inode 认不出来，
-    /// 要重新监听（B-032：原来这条路径还有人听就不再监听，新建回来的目录不刷新）。
+    /// 目录从这条路径上没了：删了的内核随之撤了监听，挪走的上级也在听时 notify 自己撤。删了又建回来的常拿到同一个
+    /// inode 号，挪走又挪回来的就是同一个，光比 inode 认不出来，都要重新监听（B-032：原来这条路径还有人听就不再
+    /// 监听，新建回来的目录不刷新）。
     gone: bool,
     listeners: Vec<Listener>,
+}
+
+impl Watch {
+    fn ask_for_rescan(&self) {
+        for listener in &self.listeners {
+            let _ = listener.sender.send(vec![RawEntryChange::Rescan]);
+        }
+    }
 }
 
 struct Listener {
@@ -170,17 +180,26 @@ fn deliver(watches: &mut Watches, result: notify::Result<notify::Event>) {
         Ok(event) if !event.need_rescan() => event,
         _ => {
             for watch in watches.values() {
-                for listener in &watch.listeners {
-                    let _ = listener.sender.send(vec![RawEntryChange::Rescan]);
-                }
+                watch.ask_for_rescan();
             }
             return;
         }
     };
-    if event.kind.is_remove() {
-        for path in &event.paths {
-            if let Some(watch) = watches.get_mut(path) {
+    let moved_away = EventKind::Modify(ModifyKind::Name(RenameMode::From));
+    if event.kind.is_remove() || event.kind == moved_away {
+        for left in &event.paths {
+            if !watches.contains_key(left) {
+                continue;
+            }
+            let below = watches
+                .iter_mut()
+                .filter(|(path, _)| path.starts_with(left));
+            for (path, watch) in below {
                 watch.gone = true;
+                // 它自己的事件下面会交；下面几层的 notify 也一起撤了，却没有事件说到它们。
+                if path != left {
+                    watch.ask_for_rescan();
+                }
             }
         }
     }

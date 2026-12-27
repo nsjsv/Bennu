@@ -2,7 +2,7 @@
 //! Home、End 按排好的样子挪；块和块之间的空隙一下跳过、退格一下删掉；输入法；剪切、复制、粘贴（复制的是原文）。
 //! 按着指针做的（点、拖着选、拖着挪字、拖进来的）见 `editor_drag.rs`。
 
-use tondo::{Key, KeyInput, PointerButton, Transfer, TransferKinds};
+use tondo::{ImeInput, Key, KeyInput, PointerButton, Transfer, TransferKinds};
 
 use super::document::Block;
 use super::editor::{caret_spot, places, MarkdownEditor};
@@ -76,6 +76,16 @@ impl<S: 'static> MarkdownEditor<S> {
                 Status::Handled
             }
             Event::Key(input) => self.key(input, cx),
+            // 本来就没在拼字，发来的还是没有：输入法只是在回应光标挪了（滚动时每次都告诉它光标在哪），不是在打字。
+            // 当成打字去露出光标，就把刚滚的又滚回去了。
+            Event::Ime(ImeInput::Preedit(preedit))
+                if !self.composing()
+                    && preedit
+                        .as_ref()
+                        .is_none_or(|preedit| preedit.text.is_empty()) =>
+            {
+                Status::Handled
+            }
             Event::Ime(input) => {
                 self.draft.state_mut().edit.ime(input.clone());
                 self.changed(cx);

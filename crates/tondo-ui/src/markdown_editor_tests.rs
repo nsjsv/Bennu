@@ -379,6 +379,33 @@ fn composing_text_shows_inside_the_block_and_commits_into_the_source() {
     assert_eq!(shown(&mut harness), ["Hi你"]);
 }
 
+/// 滚动时光标在屏幕上挪了，会告诉输入法，输入法回一个空的更新：这不是在打字，不能滚回光标那里。
+#[test]
+fn an_empty_answer_of_the_input_method_does_not_scroll_back_to_the_caret() {
+    let mut harness = writer(&"A paragraph of text.\n\n".repeat(60));
+    focus(&mut harness);
+    let top = |harness: &Harness<Writer>| {
+        harness
+            .runtime
+            .bounds_of::<MarkdownEditor<Writer>>(MAIN_WINDOW)[0]
+            .y
+    };
+    let start = top(&harness);
+    harness.wheel(200.0, 150.0, 5.0);
+    harness.settle();
+    let scrolled = top(&harness);
+    assert!(scrolled < start - 200, "滚下去了：{start} -> {scrolled}");
+    harness.send(InputEvent::Ime(ImeInput::Preedit(None)));
+    harness.settle();
+    assert_eq!(top(&harness), scrolled, "停在滚到的地方");
+    harness.send(InputEvent::Ime(ImeInput::Preedit(Some(Preedit {
+        text: "ni".into(),
+        cursor: None,
+    }))));
+    harness.settle();
+    assert!(top(&harness) > scrolled + 200, "真在拼字时露出光标");
+}
+
 #[test]
 fn an_empty_draft_takes_typing_and_becomes_a_heading() {
     let mut harness = writer("");

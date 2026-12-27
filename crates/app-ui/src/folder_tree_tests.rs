@@ -152,6 +152,42 @@ fn only_changes_to_folders_read_the_level_again() {
     assert_eq!(tree.accept_changes(&elsewhere), None, "not in the tree");
 }
 
+/// 展开着的一层里来了新文件夹、换了「显示隐藏文件」，读完之前照旧显示原来的：不空一下，滚到哪也不丢。
+#[test]
+fn a_level_being_read_again_keeps_its_rows() {
+    let mut tree = followed_tree();
+    let before = ["music", "work", "  code", "  notes"];
+    let arrived = |path: &str| {
+        let folder = ResolvedEntryChange::Added(entry(path, FileKind::Directory));
+        let above = Path::new(path).parent().unwrap().to_str().unwrap();
+        changes(above, vec![folder])
+    };
+
+    let request = tree.accept_changes(&arrived("/home/me/new")).unwrap();
+    assert_eq!(row_names(&tree), before);
+    answer(&mut tree, &request, &["/home/me/new", "/home/me/work"]);
+    assert_eq!(row_names(&tree), ["new", "work", "  code", "  notes"]);
+
+    let shown = row_names(&tree);
+    tree.relist_all(true);
+    assert_eq!(row_names(&tree), shown);
+}
+
+/// 读不到的（跟过去时已经没了，没权限）收起来、不再看着；以后它又有了、放开了，点一下照常展开。
+#[test]
+fn a_folder_that_cannot_be_read_folds_up_again() {
+    let mut tree = followed_tree();
+    let work = Path::new("/home/me/work");
+    let request = tree.relist_all(false);
+    let request = request.iter().find(|request| request.directory == work);
+    tree.accept_listing(work, request.unwrap().request, None);
+
+    assert_eq!(row_names(&tree), ["music", "work"]);
+    assert_eq!(tree.rows()[1].expander, Expander::Collapsed);
+    assert!(!tree.watched_directories().any(|path| path == work));
+    assert!(tree.toggle(work).is_some(), "read again");
+}
+
 #[test]
 fn a_removed_folder_takes_what_was_open_inside_it_along() {
     let mut tree = followed_tree();

@@ -6,7 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use file_core::{hidden_sibling_path, rename_to_free_name};
+use file_core::{hidden_sibling_path, rename_to_free_name, EntryNameKind};
 use tokio::fs::File;
 
 use super::destination::numbered_names;
@@ -24,7 +24,7 @@ impl PartialFile {
         let wanted = directory.join(file_name);
         let part = hidden_sibling_path(&wanted, ".part");
         let name = part.file_name().expect("刚起的名字").to_string_lossy();
-        for candidate in numbered_names(&name) {
+        for candidate in numbered_names(&name, EntryNameKind::File) {
             let part = part.with_file_name(candidate);
             match File::create_new(&part).await {
                 Ok(file) => {
@@ -44,7 +44,7 @@ impl PartialFile {
         let wanted = self.wanted.clone();
         let published = tokio::task::spawn_blocking(move || {
             let name = wanted.file_name().expect("文件都有名字").to_string_lossy();
-            for candidate in numbered_names(&name) {
+            for candidate in numbered_names(&name, EntryNameKind::File) {
                 let target = wanted.with_file_name(candidate);
                 match rename_to_free_name(&part, &target) {
                     Ok(()) => return Ok(target),

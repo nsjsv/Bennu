@@ -89,7 +89,7 @@ pub use entry::{
 pub use entry_naming::{
     entry_name_candidates, entry_name_with_suffix, entry_stem, hidden_sibling_path,
     validate_entry_name, EntryNameCandidates, EntryNameKind, InvalidEntryName,
-    ENTRY_NAME_LAST_CANDIDATE_NUMBER, ENTRY_NAME_MAX_BYTES,
+    ENTRY_NAME_LAST_CANDIDATE_NUMBER,
 };
 pub use extended_attributes::AttributeAccessError;
 pub use external_tools::ExternalTool;

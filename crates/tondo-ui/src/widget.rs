@@ -1056,9 +1056,17 @@ impl PaintCx<'_> {
     }
 
     /// 在垫着的底上放一层 `layer`（选中的淡底）：整块换成叠好的颜色。滑动时两块叠在一起、垫在下面的条纹和悬停底，
-    /// 都不会让它更深。
-    pub(crate) fn lay(&self, painter: &mut Painter, rect: Rect, radius: f32, layer: Color) {
-        painter.replace_rounded_rect(rect, radius, layer.laid_on(self.ground));
+    /// 都不会让它更深。淡入淡出时 `strength` 不到 1：条纹露出剩下的几成。
+    pub(crate) fn lay(
+        &self,
+        painter: &mut Painter,
+        rect: Rect,
+        radius: f32,
+        layer: Color,
+        strength: f32,
+    ) {
+        let color = layer.laid_on(self.ground);
+        painter.replace_rounded_rect_partly(rect, radius, color, strength);
     }
 
     /// 悬停底归窗口那一块管（[`crate::glow`]）：给了 [`Widget::hover_spot`] 的控件不画自己的悬停底。

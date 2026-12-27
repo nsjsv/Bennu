@@ -153,14 +153,25 @@ impl Renderer {
                 Some(Primitive::Shape { shape, color }) => {
                     frame.shape(Pass::Blend, ShapeInstance::shape(&shape, clip, color));
                 }
-                Some(Primitive::Replace { shape, color }) => {
+                Some(Primitive::Replace {
+                    shape,
+                    color,
+                    strength,
+                }) => {
                     let (full, rims) = full_and_rims(&shape);
-                    frame.shape(Pass::Clear, ShapeInstance::fill(full, clip, color));
-                    let whole = Color::rgba(0.0, 0.0, 0.0, 1.0);
-                    for (pass, color) in [(Pass::Erase, whole), (Pass::Add, color)] {
-                        for rim in rims {
-                            let instance = ShapeInstance::shape(&shape, clip.intersect(rim), color);
-                            frame.shape(pass, instance);
+                    // 全换掉的中间盖一遍就行；只换几成的，中间也得和边上一样先擦掉几成再加上。
+                    let partly: &[Rect] = if strength < 1.0 {
+                        &[clip]
+                    } else {
+                        frame.shape(Pass::Clear, ShapeInstance::fill(full, clip, color));
+                        &rims
+                    };
+                    let erased = Color::rgba(0.0, 0.0, 0.0, strength);
+                    for (pass, color) in [(Pass::Erase, erased), (Pass::Add, color.faded(strength))]
+                    {
+                        for part in partly {
+                            let area = clip.intersect(*part);
+                            frame.shape(pass, ShapeInstance::shape(&shape, area, color));
                         }
                     }
                 }

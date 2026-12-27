@@ -224,27 +224,25 @@ impl<'a> Raster<'a> {
         let area = rect.intersect(self.clip);
         let source = color.premultiplied(1.0);
         for y in area.y..area.bottom() {
-            self.replace_span(y, area.x, area.right(), source);
+            self.replace_span(y, area.x, area.right(), source, 255);
         }
     }
 
-    /// 一行里 `[start, end)` 直接换成同一个预乘颜色。
-    fn replace_span(&mut self, y: i32, start: i32, end: i32, source: [u8; 4]) {
-        if start < end {
-            for pixel in self.span_mut(y, start, end).as_chunks_mut::<4>().0 {
-                *pixel = source;
-            }
+    /// 一行里 `[start, end)` 从原来的像素朝同一个预乘颜色 `source` 走 `level`（0..=255）：满的就是换成它。
+    fn replace_span(&mut self, y: i32, start: i32, end: i32, source: [u8; 4], level: u32) {
+        if start >= end {
+            return;
         }
-    }
-
-    /// 从原来的像素朝预乘颜色 `source` 走 `coverage`（0..=255）：满的就是换成它。
-    fn replace_pixel(&mut self, x: i32, y: i32, source: [u8; 4], coverage: u32) {
-        let index = self.index(x, y);
-        let pixel = &mut self.pixels[index..index + 4];
-        let below = u32::from_le_bytes((&*pixel).try_into().expect("一个像素四个字节"));
-        let mixed = scale_channels(below, 255 - coverage)
-            + scale_channels(u32::from_le_bytes(source), coverage);
-        pixel.copy_from_slice(&mixed.to_le_bytes());
+        let pixels = self.span_mut(y, start, end).as_chunks_mut::<4>().0;
+        if level == 255 {
+            pixels.fill(source);
+            return;
+        }
+        let toward = scale_channels(u32::from_le_bytes(source), level);
+        for pixel in pixels {
+            let kept = scale_channels(u32::from_le_bytes(*pixel), 255 - level);
+            *pixel = (kept + toward).to_le_bytes();
+        }
     }
 
     pub(crate) fn fill_rect(&mut self, rect: Rect, color: Color) {
@@ -270,14 +268,24 @@ impl<'a> Raster<'a> {
         );
     }
 
-    /// 同 [`Self::fill_rounded_rect`]，盖到的像素直接换成 `color`，不和原来的混；角上按覆盖率从原来的过渡到它。
-    pub(crate) fn replace_rounded_rect(&mut self, rect: Rect, mask: &CornerMask, color: Color) {
+    /// 同 [`Self::fill_rounded_rect`]，盖到的像素从原来的换成 `color`（换到 `strength` 那几成），不和原来的混；角上按
+    /// 覆盖率再少换一些。
+    pub(crate) fn replace_rounded_rect(
+        &mut self,
+        rect: Rect,
+        mask: &CornerMask,
+        color: Color,
+        strength: f32,
+    ) {
         let source = color.premultiplied(1.0);
+        let full = level(strength);
         self.masked_rows(
             rect,
             mask,
-            |raster, y, start, end| raster.replace_span(y, start, end, source),
-            |raster, x, y, coverage| raster.replace_pixel(x, y, source, u32::from(coverage)),
+            |raster, y, start, end| raster.replace_span(y, start, end, source, full),
+            |raster, x, y, coverage| {
+                raster.replace_span(y, x, x + 1, source, div255(full * u32::from(coverage)));
+            },
         );
     }
 
@@ -342,21 +350,18 @@ impl<'a> Raster<'a> {
         );
     }
 
-    /// 同 [`Self::fill_shape`]，盖到的像素直接换成 `color`，不和原来的混；没盖满的按覆盖率从原来的过渡到它。
-    pub(crate) fn replace_shape(&mut self, shape: &RoundedShape, color: Color) {
+    /// 同 [`Self::fill_shape`]，盖到的像素从原来的换成 `color`（换到 `strength` 那几成），不和原来的混；没盖满的按
+    /// 覆盖率再少换一些。
+    pub(crate) fn replace_shape(&mut self, shape: &RoundedShape, color: Color, strength: f32) {
         let source = color.premultiplied(1.0);
-        let level = |coverage: f32| (coverage * 255.0 + 0.5) as u32;
         self.shape_rows(
             shape,
-            |raster, y, start, end, coverage| match level(coverage) {
-                255 => raster.replace_span(y, start, end, source),
-                partial => {
-                    for x in start..end {
-                        raster.replace_pixel(x, y, source, partial);
-                    }
-                }
+            |raster, y, start, end, coverage| {
+                raster.replace_span(y, start, end, source, level(coverage * strength));
             },
-            |raster, x, y, coverage| raster.replace_pixel(x, y, source, level(coverage)),
+            |raster, x, y, coverage| {
+                raster.replace_span(y, x, x + 1, source, level(coverage * strength));
+            },
         );
     }
 
@@ -635,6 +640,11 @@ pub(crate) fn scale_channels(pixel: u32, keep: u32) -> u32 {
     let high = ((pixel >> 8) & 0x00ff_00ff) * keep + 0x0080_0080;
     let high = (high + ((high >> 8) & 0x00ff_00ff)) & 0xff00_ff00;
     low | high
+}
+
+/// 0..=1 的几成换成 0..=255。
+fn level(share: f32) -> u32 {
+    (share * 255.0 + 0.5) as u32
 }
 
 /// `value / 255` 四舍五入，不做除法。

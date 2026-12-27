@@ -168,6 +168,44 @@ fn replacing_a_rounded_rect_swaps_the_ground_instead_of_piling_on_it() {
     }
 }
 
+/// 只换几成的正好在原来的和换上去的中间：底下的花样露出剩下的几成，不是一开始就整个没了。整像素对齐的和边在小数
+/// 像素上的都是。
+#[test]
+fn replacing_partly_leaves_the_rest_of_what_was_there() {
+    let area = Rect::new(0, 0, 60, 40);
+    let panel = Rect::new(8, 6, 44, 28);
+    let (striped, glass) = (
+        Color::hex(0xe0e0e0).with_alpha(0.92),
+        Color::hex(0x3366aa).with_alpha(0.6),
+    );
+    let painted = |paint: &dyn Fn(&mut crate::Painter)| {
+        let mut canvas = Canvas::new(60, 40);
+        {
+            let mut painter = canvas.painter(area);
+            painter.clear(area, striped);
+            paint(&mut painter);
+        }
+        canvas
+    };
+    let before = painted(&|_| {});
+    let edges = [8.0, 6.0, 52.0, 34.0];
+    let after = painted(&|painter| painter.replace_rounded_edges(edges, 12.0, glass));
+    for strength in [0.25_f32, 0.5, 0.9] {
+        let aligned = painted(&|painter| {
+            painter.replace_rounded_rect_partly(panel, 12.0, glass, strength);
+        });
+        let halfway = before.pixels().iter().zip(after.pixels());
+        for (got, (before, after)) in aligned.pixels().iter().zip(halfway) {
+            let (before, after) = (f32::from(*before), f32::from(*after));
+            let wanted = before + (after - before) * strength;
+            assert!(
+                (f32::from(*got) - wanted).abs() <= 2.0,
+                "换 {strength}：{got} 对 {wanted}"
+            );
+        }
+    }
+}
+
 /// 描边整段算的部分、整像素宽的查表画的，都和逐个像素算「外框减内框」一样：大圆角、胶囊、比圆角还窄的也是。
 #[test]
 fn stroke_spans_match_per_pixel_coverage() {

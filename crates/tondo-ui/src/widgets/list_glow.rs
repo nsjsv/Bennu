@@ -300,7 +300,6 @@ impl Glows {
 
     /// 现在各块的样子：（key、内容里的范围、浓淡、是不是悬停那块）。
     fn looks(&self, unit: (f64, f64)) -> Vec<(u64, Rect, u8, Shade)> {
-        // 淡出中的垫在最下面：选中的底是换上去的（[`PaintCx::lay`]），盖在上面会把下面实的那块挖淡。
         self.leaving
             .iter()
             .chain(&self.blocks)
@@ -822,7 +821,7 @@ impl<S: 'static> Widget<S> for Glow {
             Shade::Hover => {
                 painter.fill_rounded_rect(rect, radius, palette.state_layer(HOVER_LAYER * alpha))
             }
-            Shade::Selected => cx.lay(painter, rect, radius, palette.accent_soft.faded(alpha)),
+            Shade::Selected => cx.lay(painter, rect, radius, palette.accent_soft, alpha),
             Shade::Drop => paint_drop_target(painter, cx, rect, radius, alpha),
         }
     }

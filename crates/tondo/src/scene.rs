@@ -62,11 +62,13 @@ pub(crate) enum Command {
         shape: RoundedShape,
         color: Color,
     },
-    /// 圆角矩形里面直接换成这个颜色，不混色；边上没盖满的从原来的过渡到它。整像素对齐的带上矩形和角的覆盖率表。
+    /// 圆角矩形里面从原来的换成这个颜色，不混色：`strength` 是 1 就全换掉，不到 1 换到那几成；边上没盖满的按覆盖率
+    /// 再少换一些。整像素对齐的带上矩形和角的覆盖率表。
     Replace {
         shape: RoundedShape,
         mask: Option<(Rect, Arc<CornerMask>)>,
         color: Color,
+        strength: f32,
     },
     /// 外框减内框的一圈边。整像素对齐、整像素宽的带上两框的角的覆盖率表（`masks`），按表画，不逐个像素
     /// 算曲线：大圆角的卡片描一圈细线，逐个算的话角里几千个像素各算两遍曲线。
@@ -224,9 +226,14 @@ impl Step {
                 rect, mask, color, ..
             } => raster.fill_rounded_rect(*rect, mask, *color),
             Command::Shape { shape, color } => raster.fill_shape(shape, *color),
-            Command::Replace { shape, mask, color } => match mask {
-                Some((rect, mask)) => raster.replace_rounded_rect(*rect, mask, *color),
-                None => raster.replace_shape(shape, *color),
+            Command::Replace {
+                shape,
+                mask,
+                color,
+                strength,
+            } => match mask {
+                Some((rect, mask)) => raster.replace_rounded_rect(*rect, mask, *color, *strength),
+                None => raster.replace_shape(shape, *color, *strength),
             },
             Command::Stroke {
                 outer,

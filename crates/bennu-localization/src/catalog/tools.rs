@@ -230,6 +230,10 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("4 GB (FAT32)", "4 GB（FAT32 U 盘）"),
     ("Custom size", "自定义"),
     ("Enter the size of each volume in MB.", "填每卷多少 MB。"),
+    (
+        "ZIP passwords can only use up to 99 English letters, digits and symbols. 7z takes any.",
+        "zip 的密码只能用英文字母、数字和符号，最多 99 个；要用中文密码就选 7z。",
+    ),
     ("tar archives cannot be split.", "tar 归档不能分卷。"),
     (
         "zip and 7z need 7-Zip. Install it with: %1",

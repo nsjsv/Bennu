@@ -162,7 +162,7 @@ impl ArchiveCreationState {
         !self.checking_target && self.creation_request().is_ok()
     }
 
-    /// 按现在填的建包请求；名字不行、自定义的分卷大小不对时是要显示的原因。
+    /// 按现在填的建包请求；名字、密码不行，自定义的分卷大小不对时是要显示的原因。
     pub(crate) fn creation_request(&self) -> Result<ArchiveCreationRequest, String> {
         let name = self.file_name.trim();
         validate_entry_name(OsStr::new(name)).map_err(archive_name_error)?;
@@ -173,7 +173,7 @@ impl ArchiveCreationState {
                 .join(format!("{}.{}", name, self.format.extension())),
             format: self.format,
             compression_level: self.compression_level,
-            password: self.archive_password(),
+            password: self.archive_password()?,
             volume_size: self.volume_size()?,
         })
     }
@@ -253,10 +253,16 @@ impl ArchiveCreationState {
         self.checking_target = false;
     }
 
-    fn archive_password(&self) -> Option<ArchivePassword> {
-        self.password_supported()
-            .then(|| self.password.to_archive_password())
-            .flatten()
+    fn archive_password(&self) -> Result<Option<ArchivePassword>, String> {
+        if !self.password_supported() {
+            return Ok(None);
+        }
+        match self.password.to_archive_password() {
+            Some(password) if !password.can_lock(self.format) => Err(tr!(
+                "ZIP passwords can only use up to 99 English letters, digits and symbols. 7z takes any."
+            )),
+            password => Ok(password),
+        }
     }
 }
 
@@ -569,6 +575,18 @@ mod tests {
                 "{name:?}"
             );
         }
+    }
+
+    /// 7z 建不了中文密码的 zip：没点「创建」就说，换成 7z 格式就行。
+    #[test]
+    fn a_zip_password_that_cannot_work_is_told_before_creating() {
+        let mut state = state_named("report");
+        state.update_password(ArchivePasswordDraft::new("密码".to_owned()));
+        assert!(!state.can_submit());
+        assert!(state.creation_request().unwrap_err().contains("ZIP"));
+
+        state.select_format(ArchiveFormat::SevenZip);
+        assert!(state.creation_request().unwrap().password.is_some());
     }
 
     #[test]

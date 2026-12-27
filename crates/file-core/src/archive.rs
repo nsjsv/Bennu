@@ -92,6 +92,17 @@ impl ArchivePassword {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// 建 `format` 的包能不能用这个密码。zip 没说密码按什么编码，7z 建 zip 时只收英文键盘上打得出的，
+    /// 最长 99 个。
+    pub fn can_lock(&self, format: ArchiveFormat) -> bool {
+        format != ArchiveFormat::Zip
+            || self.0.len() <= 99
+                && self
+                    .0
+                    .chars()
+                    .all(|character| character == ' ' || character.is_ascii_graphic())
+    }
 }
 
 impl fmt::Debug for ArchivePassword {

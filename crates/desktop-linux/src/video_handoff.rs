@@ -9,7 +9,7 @@ use gio::glib;
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
 
-use crate::applications::{launch_context, open_path};
+use crate::applications::{application_id, launch, open_path};
 use crate::gio_runtime::run_on_gio_thread;
 use crate::open::OpenError;
 use crate::terminal_emulators::TerminalChoice;
@@ -25,10 +25,10 @@ pub async fn open_video_from(
     let file = path.clone();
     let video_type = mime_type.to_owned();
     let started = run_on_gio_thread(move |_| async move {
-        timed_launch(&video_type, position).map(|launch| launch.start(&file))
+        timed_launch(&video_type, position).is_some_and(|timed| timed.start(&file).is_ok())
     })
-    .await;
-    if let Ok(Some(Ok(()))) = started {
+    .await?;
+    if started {
         return Ok(());
     }
     open_path(path, mime_type, terminal).await
@@ -50,19 +50,19 @@ fn timed_launch(mime_type: &str, position: Duration) -> Option<TimedLaunch> {
             .split_whitespace()
             .any(|token| matches!(token, "%u" | "%U")),
         startup_notify: app.boolean("StartupNotify"),
-        name: app.name().into(),
+        application_id: application_id(&app),
     })
 }
 
 struct TimedLaunch {
     command_line: String,
-    name: String,
+    application_id: String,
     takes_uris: bool,
     startup_notify: bool,
 }
 
 impl TimedLaunch {
-    fn start(self, path: &Path) -> Result<(), glib::Error> {
+    fn start(self, path: &Path) -> Result<(), OpenError> {
         let mut flags = if self.takes_uris {
             gio::AppInfoCreateFlags::SUPPORTS_URIS
         } else {
@@ -71,9 +71,14 @@ impl TimedLaunch {
         if self.startup_notify {
             flags |= gio::AppInfoCreateFlags::SUPPORTS_STARTUP_NOTIFICATION;
         }
-        let app =
-            gio::AppInfo::create_from_commandline(&self.command_line, Some(&self.name), flags)?;
-        app.launch(&[gio::File::for_path(path)], Some(&launch_context()))
+        let app = gio::AppInfo::create_from_commandline(&self.command_line, None, flags)
+            .map_err(|error| OpenError::Launch {
+                application: self.application_id.clone(),
+                reason: error.message().to_owned(),
+            })?
+            .downcast::<DesktopAppInfo>()
+            .expect("GIO 从命令行建的就是 DesktopAppInfo");
+        launch(&app, &self.application_id, &[path.to_owned()])
     }
 }
 
@@ -240,7 +245,7 @@ mod tests {
         );
         TimedLaunch {
             command_line: command_line_from(&exec, AT).expect("known player"),
-            name: "mpv".to_owned(),
+            application_id: "mpv.desktop".to_owned(),
             takes_uris: true,
             startup_notify: false,
         }

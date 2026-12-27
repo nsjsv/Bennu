@@ -295,6 +295,7 @@ fn terminal_from_command(command: &str) -> Option<TerminalLauncher> {
         XDG_TERMINAL_EXEC if arguments.is_empty() => {
             glib::find_program_in_path(&program)?;
             Some(TerminalLauncher {
+                application: program.clone(),
                 program,
                 program_arguments: arguments,
                 exec_argument: None,
@@ -304,6 +305,7 @@ fn terminal_from_command(command: &str) -> Option<TerminalLauncher> {
         X_TERMINAL_EMULATOR if arguments.is_empty() => {
             glib::find_program_in_path(&program)?;
             Some(TerminalLauncher {
+                application: program.clone(),
                 program,
                 program_arguments: arguments,
                 exec_argument: Some(DEFAULT_EXEC_ARGUMENT.to_owned()),
@@ -377,6 +379,7 @@ fn standalone_terminal_launcher(
         })
         .unwrap_or_else(|| DEFAULT_EXEC_ARGUMENT.to_owned());
     Some(TerminalLauncher {
+        application: desktop_id.to_owned(),
         program,
         program_arguments,
         exec_argument: (!exec_argument.is_empty()).then_some(exec_argument),
@@ -420,6 +423,8 @@ fn without_field_codes(argument: String) -> Option<String> {
 /// 一个能起的终端：它自己的命令行，运行命令前要加的参数，指定工作目录的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TerminalLauncher {
+    /// desktop ID；没有 desktop 文件的是命令名。
+    pub(crate) application: String,
     program: String,
     program_arguments: Vec<String>,
     exec_argument: Option<String>,

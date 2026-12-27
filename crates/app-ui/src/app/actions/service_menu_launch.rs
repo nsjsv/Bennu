@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use bennu_subprocess::outside_command;
+use desktop_linux::spawn_in_own_scope;
 
 use crate::task::Task;
 
@@ -34,16 +35,19 @@ impl FileBrowser {
             }
         };
         let program = definition.command.program().map(str::to_owned);
-        Task::perform(start_processes(program, launches), move |result| {
+        let menu = definition.key.file.to_string();
+        Task::perform(start_processes(program, menu, launches), move |result| {
             Message::Action(ActionMessage::ServiceMenuEnded { name, result })
         })
     }
 }
 
 /// 先确认程序在（同 KIO，免得 sh 悄悄报"找不到命令"），再逐个启动。不等它们结束：
-/// tokio 在后台回收退出的子进程。各自一个进程组，在终端里按 Ctrl+C 不会把它们一起带走。
+/// tokio 在后台回收退出的子进程。各自一个进程组，在终端里按 Ctrl+C 不会把它们一起带走。`menu` 是服务菜单的文件名，
+/// 系统监视器里按它认。
 async fn start_processes(
     program: Option<String>,
+    menu: String,
     launches: Vec<ShellLaunch>,
 ) -> Result<(), String> {
     if let Some(program) = program {
@@ -52,7 +56,8 @@ async fn start_processes(
             .map_err(|error| error.to_string())??;
     }
     for launch in launches {
-        tokio::process::Command::from(outside_command("/bin/sh"))
+        let mut command = tokio::process::Command::from(outside_command("/bin/sh"));
+        command
             .arg("-c")
             .arg(&launch.script)
             .arg("sh")
@@ -61,9 +66,8 @@ async fn start_processes(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .map_err(|error| error.to_string())?;
+            .process_group(0);
+        spawn_in_own_scope(&mut command, &menu, &[]).map_err(|error| error.to_string())?;
     }
     Ok(())
 }

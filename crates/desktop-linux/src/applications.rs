@@ -17,6 +17,7 @@ use crate::command_line::split_command_line;
 use crate::desktop_file::DesktopFile;
 use crate::gio_runtime::run_on_gio_thread;
 use crate::open::OpenError;
+use crate::program_scope::in_own_scopes;
 use crate::terminal_emulators::{terminal_launcher_now, TerminalChoice};
 
 const DESKTOP_ENTRY: &str = "Desktop Entry";
@@ -295,7 +296,8 @@ impl Program {
     fn start(self, paths: &[PathBuf], terminal: &TerminalChoice) -> Result<(), OpenError> {
         let app = match self {
             Self::Installed(app) if app.boolean("Terminal") => {
-                in_terminal(&app, &terminal_prefix(app.name().as_str(), terminal)?)?
+                let hosted = in_terminal(&app, &terminal_prefix(app.name().as_str(), terminal)?)?;
+                return launch(&hosted, &application_id(&app), paths);
             }
             Self::Installed(app) => app,
             Self::Command {
@@ -313,8 +315,13 @@ impl Program {
                 )?
             }
         };
-        launch(&app, paths)
+        launch(&app, &application_id(&app), paths)
     }
+}
+
+/// 系统里认这个程序的名字；用户输入的命令没有 desktop ID，用程序名。
+pub(crate) fn application_id(app: &DesktopAppInfo) -> String {
+    app.id().unwrap_or_else(|| app.name()).into()
 }
 
 fn installed(desktop_id: &str) -> Result<DesktopAppInfo, OpenError> {
@@ -422,7 +429,7 @@ fn in_terminal(app: &DesktopAppInfo, prefix: &str) -> Result<DesktopAppInfo, Ope
 }
 
 /// GIO 起程序时用的环境（见 [`outside_environment`]）。
-pub(crate) fn launch_context() -> gio::AppLaunchContext {
+fn launch_context() -> gio::AppLaunchContext {
     let context = gio::AppLaunchContext::new();
     for (name, value) in outside_environment() {
         match value {
@@ -433,8 +440,13 @@ pub(crate) fn launch_context() -> gio::AppLaunchContext {
     context
 }
 
-/// 起的程序和 Bennu 所在的终端断开标准输入输出：vim 这类程序不能抢走启动 Bennu 的那个终端。
-fn launch(app: &DesktopAppInfo, paths: &[PathBuf]) -> Result<(), OpenError> {
+/// 起的程序和 Bennu 所在的终端断开标准输入输出：vim 这类程序不能抢走启动 Bennu 的那个终端。起几个进程就分几组，
+/// 都算在 `application_id` 名下。
+pub(crate) fn launch(
+    app: &DesktopAppInfo,
+    application_id: &str,
+    paths: &[PathBuf],
+) -> Result<(), OpenError> {
     let not_started = |reason: String| OpenError::Launch {
         application: app.name().into(),
         reason,
@@ -449,16 +461,19 @@ fn launch(app: &DesktopAppInfo, paths: &[PathBuf]) -> Result<(), OpenError> {
         .write(true)
         .open("/dev/null")
         .map_err(|error| not_started(error.to_string()))?;
-    app.launch_uris_as_manager_with_fds(
-        &uris,
-        Some(&launch_context()),
-        glib::SpawnFlags::SEARCH_PATH,
-        None,
-        None,
-        Some(&input),
-        Some(&output),
-        Some(&output),
-    )
+    in_own_scopes(application_id, &[], |gate| {
+        app.launch_uris_as_manager_with_fds(
+            &uris,
+            Some(&launch_context()),
+            glib::SpawnFlags::SEARCH_PATH,
+            Some(Box::new(move || gate.pass())),
+            None,
+            Some(&input),
+            Some(&output),
+            Some(&output),
+        )
+    })
+    .map_err(|error| not_started(error.to_string()))?
     .map_err(|error| not_started(error.message().to_owned()))
 }
 

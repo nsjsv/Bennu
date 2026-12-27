@@ -16,6 +16,7 @@ mod launcher_file;
 pub mod network_mounts;
 pub mod network_secrets;
 pub mod open;
+mod program_scope;
 mod running_bennu;
 mod secret_tool;
 mod storage_changes;
@@ -80,6 +81,7 @@ pub use network_secrets::{
     store_network_connection_credentials, NetworkSecretError,
 };
 pub use open::{open_terminal_at_directory, open_url, OpenError, UrlOpenError};
+pub use program_scope::spawn_in_own_scope;
 pub use running_bennu::{
     bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,
     ShownFoldersReply,

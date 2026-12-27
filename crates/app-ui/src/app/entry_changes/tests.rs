@@ -1,3 +1,5 @@
+mod changed_elsewhere;
+
 use std::path::{Path, PathBuf};
 
 use file_core::{

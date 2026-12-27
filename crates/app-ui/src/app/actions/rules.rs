@@ -11,14 +11,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::subscription::Subscription;
+use crate::task::Task;
 use file_core::watch::{watch_directory, DirectoryEntryChanges, ResolvedEntryChange};
 use file_core::FileKind;
 use file_search::filter_semantics::EntryFacts;
 use file_search::text_matching::{normalize_search_text, SearchTerms};
 use file_search::SearchFileKind;
 use futures::SinkExt;
-use crate::subscription::Subscription;
-use crate::task::Task;
 
 use super::run::RunPlan;
 use super::ActionMessage;
@@ -232,26 +232,15 @@ fn rule_watch_stream(
 ) -> impl futures::Stream<Item = Message> + 'static {
     let (rule, folder) = (rule.clone(), folder.clone());
     bennu_ui_types::stream::channel(8, async move |mut output| {
-        match watch_directory(&folder, WATCH_DEBOUNCE) {
-            Ok(mut watcher) => {
-                while let Some(changes) = watcher.recv().await {
-                    let message = Message::Action(ActionMessage::RuleFolderChanged {
-                        rule: rule.clone(),
-                        changes,
-                    });
-                    if output.send(message).await.is_err() {
-                        break;
-                    }
-                }
+        let mut watcher = watch_directory(&folder, WATCH_DEBOUNCE);
+        while let Some(changes) = watcher.recv().await {
+            let message = Message::Action(ActionMessage::RuleFolderChanged {
+                rule: rule.clone(),
+                changes,
+            });
+            if output.send(message).await.is_err() {
+                break;
             }
-            // 文件夹没了、读不了：规则不跑，留个记录。
-            Err(error) => tracing::warn!(
-                target: "app_ui::actions",
-                event = "rule_folder_unwatchable",
-                folder = %folder.display(),
-                %error,
-                "a rule's folder cannot be watched"
-            ),
         }
         futures::future::pending().await
     })

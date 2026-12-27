@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use notify::EventKind;
 use tokio::sync::mpsc;
-use tokio::time::{sleep, timeout};
+use tokio::task::{spawn_blocking, JoinSet};
+use tokio::time::sleep;
 
 use crate::directory_metadata::DiscoveredDirectoryEntry;
 use crate::scan::ScanOptions;
-use crate::FileError;
 
 /// watcher 产出的一条条目级变更。新增/改名目标/内容变化的条目都在
 /// resolve 阶段完成 stat（携带完整显示元数据），应用方无需再做 IO。
@@ -53,8 +53,8 @@ pub struct DirectoryEntryChanges {
 const DIRECTORY_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 pub struct DirectoryWatcher {
-    /// 接收、合并变化的，和用不了 inotify 时隔一会儿看一眼的。不随接收端自动结束，没人看了就停掉。
-    tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// 听着、合并变化的。不随接收端自动结束，没人看了就停掉。
+    task: tokio::task::JoinHandle<()>,
     events: mpsc::UnboundedReceiver<DirectoryEntryChanges>,
 }
 
@@ -68,23 +68,18 @@ impl DirectoryWatcher {
 
 impl Drop for DirectoryWatcher {
     fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
-        }
+        self.task.abort();
     }
 }
 
-/// 监听一个目录的条目变化。inotify 建不起来（如名额用完）时退回轮询目录本身，
-/// 只能发现条目增删改名（发现不了已有文件内容变化），与 KDirWatch 的 stat 方式相同；
-/// 只有目录连 stat 都做不到时才失败。
-pub fn watch_directory(
-    path: impl AsRef<Path>,
-    debounce: Duration,
-) -> Result<DirectoryWatcher, FileError> {
+/// 监听一个目录的条目变化。inotify 建不起来（如名额用完）时退回轮询目录本身，只能发现条目增删改名，发现不了
+/// 已有文件内容变了。
+/// 目录不在（还没有、没了、挪走了）时隔一会儿看它来了没有，来了要求重读一次，接着听。
+pub fn watch_directory(path: impl AsRef<Path>, debounce: Duration) -> DirectoryWatcher {
     watch_directory_with(path.as_ref(), debounce, hub::subscribe)
 }
 
-/// 看着的目录没了以后隔多久看它回来没有：只 stat 一次。
+/// 看着的目录不在时隔多久看它来了没有：只 stat 一次。
 const LOOK_FOR_RETURN: Duration = Duration::from_secs(1);
 
 type RawChangeSender = mpsc::UnboundedSender<Vec<RawEntryChange>>;
@@ -114,43 +109,134 @@ fn watch_directory_with(
     path: &Path,
     debounce: Duration,
     start_notify: StartNotify,
-) -> Result<DirectoryWatcher, FileError> {
-    let path = path.to_path_buf();
-    let (raw_tx, raw_rx) = mpsc::unbounded_channel();
+) -> DirectoryWatcher {
     let (change_tx, change_rx) = mpsc::unbounded_channel();
-
-    let mut listening = Listening {
-        path: path.clone(),
-        start_notify,
-        sender: Some(raw_tx.clone()),
-        registration: None,
-    };
-    let mut tasks = Vec::new();
-    if let Err(notify_error) = listening.renew() {
-        let stamp = std::fs::symlink_metadata(&path)
-            .map(|metadata| directory_stamp(&metadata))
-            .map_err(|source| FileError::Watch {
-                path: path.clone(),
-                message: format!("{notify_error}; polling also failed: {source}"),
-            })?;
-        tracing::warn!(
-            target: "file_core::watch",
-            event = "directory_watch_polling",
-            path = %path.display(),
-            error = %notify_error,
-            "directory cannot be watched; polling it for changes"
-        );
-        listening.sender = None;
-        tasks.push(tokio::spawn(poll_directory(path.clone(), stamp, raw_tx)));
-    }
-    tasks.push(tokio::spawn(debounce_events(
-        listening, raw_rx, change_tx, debounce,
-    )));
-
-    Ok(DirectoryWatcher {
-        tasks,
+    // 头一回在这里就听上：调用的人随后改的都听得到。
+    let mut started = Watching::start(path, start_notify);
+    let path = path.to_path_buf();
+    let task = tokio::spawn(async move {
+        loop {
+            let error = match started {
+                Ok(watching) => watching.report_changes(debounce, &change_tx).await,
+                Err(error) => error,
+            };
+            tracing::warn!(
+                target: "file_core::watch",
+                event = "directory_watch_lost",
+                path = %path.display(),
+                %error,
+                "watched directory is not there; looking for its return"
+            );
+            started = Ok(once_it_is_there(&path, start_notify).await);
+            let _ = change_tx.send(DirectoryEntryChanges {
+                directory: path.clone(),
+                changes: vec![ResolvedEntryChange::RescanRequired],
+            });
+        }
+    });
+    DirectoryWatcher {
+        task,
         events: change_rx,
-    })
+    }
+}
+
+async fn once_it_is_there(path: &Path, start_notify: StartNotify) -> Watching {
+    loop {
+        sleep(LOOK_FOR_RETURN).await;
+        let looked_at = path.to_path_buf();
+        let started = spawn_blocking(move || Watching::start(&looked_at, start_notify));
+        // 还不在：没了的时候说过一次，不再说。
+        if let Ok(watching) = started.await.expect("登记监听不会崩") {
+            return watching;
+        }
+    }
+}
+
+/// 听着一个现在在的目录。
+struct Watching {
+    listening: Listening,
+    raw: mpsc::UnboundedReceiver<Vec<RawEntryChange>>,
+    /// 隔一会儿自己看的那个任务；丢掉就停。
+    _polling: JoinSet<()>,
+}
+
+impl Watching {
+    /// 目录不在时失败。
+    fn start(path: &Path, start_notify: StartNotify) -> notify::Result<Self> {
+        std::fs::metadata(path).map_err(notify::Error::io)?;
+        let (raw_tx, raw) = mpsc::unbounded_channel();
+        let mut listening = Listening {
+            path: path.to_path_buf(),
+            start_notify,
+            sender: Some(raw_tx.clone()),
+            registration: None,
+        };
+        let mut polling = JoinSet::new();
+        if let Err(notify_error) = listening.renew() {
+            tracing::warn!(
+                target: "file_core::watch",
+                event = "directory_watch_polling",
+                path = %path.display(),
+                error = %notify_error,
+                "directory cannot be watched; polling it for changes"
+            );
+            listening.sender = None;
+            let metadata = std::fs::symlink_metadata(path).map_err(notify::Error::io)?;
+            let stamp = directory_stamp(&metadata);
+            polling.spawn(poll_directory(path.to_path_buf(), stamp, raw_tx));
+        }
+        Ok(Self {
+            listening,
+            raw,
+            _polling: polling,
+        })
+    }
+
+    /// 合并变化往外报，报到目录不在了为止（最后要求重读一次，由重读说出它没了）。
+    async fn report_changes(
+        self,
+        debounce: Duration,
+        change_tx: &mpsc::UnboundedSender<DirectoryEntryChanges>,
+    ) -> notify::Error {
+        let Self {
+            mut listening,
+            mut raw,
+            _polling,
+        } = self;
+        let directory = listening.path.clone();
+        let report = |changes| {
+            let _ = change_tx.send(DirectoryEntryChanges {
+                directory: directory.clone(),
+                changes,
+            });
+        };
+        loop {
+            let mut window = raw.recv().await.expect("听着的和自己看的都留着发送端");
+            sleep(debounce).await;
+            while let Ok(next) = raw.try_recv() {
+                window.extend(next);
+            }
+
+            // 一窗变化再多也逐项报：每个变了的路径看一次磁盘，开销只和变了多少有关。整目录重读要把没变的
+            // 也全看一遍，往大目录里一直写文件时（复制一批进来）每一窗都重读，越写越慢。只有内核说事件
+            // 丢了、监听的目录本身变了、轮询发现变了，才要整个重读。
+            if window.contains(&RawEntryChange::Rescan) {
+                let renewing = spawn_blocking(move || {
+                    let renewed = listening.renew();
+                    (listening, renewed)
+                });
+                let renewed;
+                (listening, renewed) = renewing.await.expect("登记监听不会崩");
+                report(vec![ResolvedEntryChange::RescanRequired]);
+                if let Err(gone) = renewed {
+                    return gone;
+                }
+            } else {
+                let resolving = spawn_blocking(move || resolve_touched(touched_paths(window)));
+                report(resolving.await.expect("看一遍磁盘不会崩"));
+            }
+        }
+    }
 }
 
 /// 目录本身的身份与时间：条目增删改名会改 mtime/ctime，目录被换会改 dev/ino。
@@ -261,79 +347,13 @@ fn raw_entry_changes(watched: &Path, event: &notify::Event) -> Vec<RawEntryChang
     }
 }
 
-async fn debounce_events(
-    mut listening: Listening,
-    mut raw_rx: mpsc::UnboundedReceiver<Vec<RawEntryChange>>,
-    change_tx: mpsc::UnboundedSender<DirectoryEntryChanges>,
-    debounce: Duration,
-) {
-    let directory = listening.path.clone();
-    let mut listening_here = true;
-    loop {
-        let arrived = if listening_here {
-            raw_rx.recv().await
-        } else {
-            // 目录没了：听不到它再出现，隔一会儿看一眼。
-            match timeout(LOOK_FOR_RETURN, raw_rx.recv()).await {
-                Ok(arrived) => arrived,
-                Err(_) => Some(vec![RawEntryChange::Rescan]),
-            }
-        };
-        let Some(mut raw) = arrived else {
-            return;
-        };
-        sleep(debounce).await;
-        while let Ok(next) = raw_rx.try_recv() {
-            raw.extend(next);
-        }
-
-        // 一窗变化再多也逐项报：每个变了的路径看一次磁盘，开销只和变了多少有关。整目录重读要把没变的
-        // 也全看一遍，往大目录里一直写文件时（复制一批进来）每一窗都重读，越写越慢。只有内核说事件
-        // 丢了、监听的目录本身变了、轮询发现变了，才要整个重读。
-        let changes = if raw.contains(&RawEntryChange::Rescan) {
-            let was_here = listening_here;
-            let renewing = tokio::task::spawn_blocking(move || {
-                let renewed = listening.renew();
-                (listening, renewed)
-            });
-            let renewed;
-            (listening, renewed) = renewing.await.expect("登记监听不会崩");
-            listening_here = renewed.is_ok();
-            match renewed {
-                Ok(()) => {}
-                Err(error) if was_here => tracing::warn!(
-                    target: "file_core::watch",
-                    event = "directory_watch_lost",
-                    path = %directory.display(),
-                    %error,
-                    "watched directory is gone; looking for its return"
-                ),
-                // 没了的时候说过一次，还没回来就不再说。
-                Err(_) => continue,
-            }
-            vec![ResolvedEntryChange::RescanRequired]
-        } else {
-            tokio::task::spawn_blocking(move || resolve_touched(touched_paths(raw)))
-                .await
-                .unwrap_or_default()
-        };
-
-        let _ = change_tx.send(DirectoryEntryChanges {
-            directory: directory.clone(),
-            changes,
-        });
-    }
-}
-
 /// 一个窗口里一个路径的经过。同一个文件在一窗里常有好几件事：复制先建 `.名字.part`、写、改权限、
 /// 改时间，再改成正式名（改名又拆成移走、移来、改名三条）；按路径合成一件，每个路径只看一次磁盘。
 struct Touched {
     path: PathBuf,
-    /// 这一窗里它的第一件事是出现（新建、改名改成它）：窗口开始时它不在，最后也不在就什么都不报。
-    appeared_first: bool,
     /// 这一窗里出现过：报新增而不是内容变了（文件夹树据此看要不要重列）。
     arrived: bool,
-    /// 改名改成它时的原名；原名是这一窗里才出现的（临时文件改成正式名）就不算改名。
+    /// 改名改成它时的原名。
     renamed_from: Option<PathBuf>,
 }
 
@@ -341,11 +361,10 @@ struct Touched {
 fn touched_paths(raw: Vec<RawEntryChange>) -> Vec<Touched> {
     let mut touched: Vec<Touched> = Vec::new();
     let mut positions: HashMap<PathBuf, usize> = HashMap::new();
-    let mut touch = |path: PathBuf, appearing: bool| -> usize {
+    let mut touch = |path: PathBuf| -> usize {
         *positions.entry(path.clone()).or_insert_with(|| {
             touched.push(Touched {
                 path,
-                appeared_first: appearing,
                 arrived: false,
                 renamed_from: None,
             });
@@ -355,31 +374,29 @@ fn touched_paths(raw: Vec<RawEntryChange>) -> Vec<Touched> {
     let mut arrivals = Vec::new();
     for change in raw {
         match change {
-            RawEntryChange::Added(path) => arrivals.push((touch(path, true), None)),
+            RawEntryChange::Added(path) => arrivals.push((touch(path), None)),
             RawEntryChange::ContentChanged(path) | RawEntryChange::Removed(path) => {
-                touch(path, false);
+                touch(path);
             }
             RawEntryChange::Renamed(from, to) => {
-                let from_position = touch(from.clone(), false);
-                arrivals.push((touch(to, true), Some((from_position, from))));
+                touch(from.clone());
+                arrivals.push((touch(to), Some(from)));
             }
             RawEntryChange::Rescan => {}
         }
     }
-    for (position, renamed) in arrivals {
+    for (position, renamed_from) in arrivals {
         touched[position].arrived = true;
-        if let Some((from_position, from)) = renamed {
-            if !touched[from_position].appeared_first {
-                touched[position].renamed_from = Some(from);
-            }
+        if renamed_from.is_some() {
+            touched[position].renamed_from = renamed_from;
         }
     }
     touched
 }
 
 /// 每个路径看一次磁盘（stat，顺带读标签），整窗在线程池里一趟做完。还在的报新增、改名或内容变了，
-/// 不在了的报删除；这一窗里才出现又没了的（临时文件）不报。改名的原名又有了同名的新东西时不当改名，
-/// 两头各报各的。
+/// 不在了的报删除；这一窗里才出现又没了的（临时文件）也报：中间正好有人读过一遍目录的话它就在列表里，
+/// 不说就一直留着。改名的原名又有了同名的新东西时不当改名，两头各报各的。
 fn resolve_touched(touched: Vec<Touched>) -> Vec<ResolvedEntryChange> {
     let found: Vec<Option<DiscoveredDirectoryEntry>> = touched
         .iter()
@@ -411,7 +428,7 @@ fn resolve_touched(touched: Vec<Touched>) -> Vec<ResolvedEntryChange> {
                 _ if touched.arrived => ResolvedEntryChange::Added(entry),
                 _ => ResolvedEntryChange::ContentChanged(entry),
             }),
-            None if touched.appeared_first || renamed_away.contains(touched.path.as_path()) => {}
+            None if renamed_away.contains(touched.path.as_path()) => {}
             None => resolved.push(ResolvedEntryChange::Removed {
                 path: touched.path.clone(),
             }),
@@ -482,8 +499,7 @@ mod tests {
                 Duration::from_millis(20),
                 unavailable_notify,
             )
-        })
-        .unwrap();
+        });
         assert_eq!(warnings.load(Ordering::SeqCst), 1);
 
         std::fs::write(directory.path().join("new.txt"), b"new").unwrap();
@@ -506,35 +522,18 @@ mod tests {
             directory.path(),
             Duration::from_millis(20),
             unavailable_notify,
-        )
-        .unwrap();
-        let polling: Vec<_> = watcher
-            .tasks
-            .iter()
-            .map(|task| task.abort_handle())
-            .collect();
+        );
+        let running = || {
+            tokio::runtime::Handle::current()
+                .metrics()
+                .num_alive_tasks()
+        };
+        assert_eq!(running(), 2, "看着的和合并的");
 
         drop(watcher);
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        assert!(polling.iter().all(|task| task.is_finished()));
-    }
-
-    #[test]
-    fn a_folder_that_cannot_even_be_read_fails_to_watch() {
-        let directory = tempfile::tempdir().unwrap();
-        let missing = directory.path().join("missing");
-
-        let outcome = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                watch_directory_with(&missing, Duration::from_millis(20), unavailable_notify)
-                    .map(|_| ())
-            });
-
-        assert!(matches!(outcome, Err(FileError::Watch { path, .. }) if path == missing));
+        assert_eq!(running(), 0);
     }
 
     /// 看不见的变化在监视源头就丢掉；看得见的一端（改名的任一端）要留着。
@@ -612,7 +611,7 @@ mod tests {
         std::fs::write(&archive, b"zip").unwrap();
 
         for watched in [&folder, &archive] {
-            let mut watcher = watch_directory(watched, Duration::from_millis(20)).unwrap();
+            let mut watcher = watch_directory(watched, Duration::from_millis(20));
             xattr::set(watched, crate::tags::TAGS_ATTRIBUTE, b"work").unwrap();
 
             let changes = tokio::time::timeout(Duration::from_secs(5), watcher.recv())
@@ -637,7 +636,7 @@ mod tests {
     async fn reading_the_watched_folder_reports_nothing() {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("a.txt"), b"a").unwrap();
-        let mut watcher = watch_directory(directory.path(), Duration::from_millis(20)).unwrap();
+        let mut watcher = watch_directory(directory.path(), Duration::from_millis(20));
 
         let listed = std::fs::read_dir(directory.path()).unwrap().count();
 
@@ -694,8 +693,8 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = base.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let mut through_real = watch_directory(&real, Duration::from_millis(20)).unwrap();
-        let mut through_link = watch_directory(&link, Duration::from_millis(20)).unwrap();
+        let mut through_real = watch_directory(&real, Duration::from_millis(20));
+        let mut through_link = watch_directory(&link, Duration::from_millis(20));
 
         std::fs::write(real.join("one"), b"1").unwrap();
 
@@ -717,8 +716,8 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = base.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let mut through_real = watch_directory(&real, Duration::from_millis(20)).unwrap();
-        drop(watch_directory(&link, Duration::from_millis(20)).unwrap());
+        let mut through_real = watch_directory(&real, Duration::from_millis(20));
+        drop(watch_directory(&link, Duration::from_millis(20)));
 
         std::fs::write(real.join("two"), b"2").unwrap();
 
@@ -734,12 +733,12 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let directory = base.path().join("out");
         std::fs::create_dir(&directory).unwrap();
-        let _old = watch_directory(&directory, Duration::from_millis(20)).unwrap();
+        let _old = watch_directory(&directory, Duration::from_millis(20));
         std::fs::remove_dir(&directory).unwrap();
         std::fs::create_dir(&directory).unwrap();
         // 旧的那份要先听到目录删了；用户删完再打开，中间总有这么一会儿。
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let mut reopened = watch_directory(&directory, Duration::from_millis(20)).unwrap();
+        let mut reopened = watch_directory(&directory, Duration::from_millis(20));
 
         std::fs::write(directory.join("three"), b"3").unwrap();
 

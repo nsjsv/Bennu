@@ -702,14 +702,20 @@ fn a_filter_bar_works_on_its_own_side_of_the_split() {
 /// 已经选中了再点一下名字就改名，三种看法一样：框盖在名字上，选中的是不带扩展名的那段，撞了名下面写着为什么。
 #[test]
 fn pressing_a_chosen_name_again_renames_it_in_every_view() {
+    let folder = tempfile::tempdir().unwrap();
+    let names = ["first.txt", "second.txt"];
+    for name in names {
+        std::fs::write(folder.path().join(name), "").unwrap();
+    }
     for view_mode in [
         BrowserViewMode::List,
         BrowserViewMode::Icons,
         BrowserViewMode::Columns,
     ] {
-        let names = ["first.txt", "second.txt"];
-        let entries: Vec<_> = names.map(|name| entry(name, FileKind::File)).into();
-        let mut window = Window::showing(view_mode, entries);
+        let mut window = Window::showing(view_mode, Vec::new());
+        window.open_folder(folder.path().to_path_buf());
+        window.work_until(|browser| browser.tab().entries.len() == names.len());
+        window.settle();
         let name = |window: &Window, index: usize| {
             let names = window.runtime.bounds_of::<InPlace<MainShell>>(MAIN_WINDOW);
             let name = names[index];
@@ -735,7 +741,7 @@ fn pressing_a_chosen_name_again_renames_it_in_every_view() {
         window.press(second, PointerButton::Primary);
         wait(&mut window);
         let renaming = window.browser().renaming.as_deref();
-        assert_eq!(renaming, Some(Path::new("/files/second.txt")));
+        assert_eq!(renaming, Some(folder.path().join("second.txt").as_path()));
 
         // 工具栏上的搜索框是第一个，改名框浮在最上面。
         let boxes = |window: &Window| {

@@ -16,7 +16,7 @@ use super::MainShell;
 use crate::app::FileBrowser;
 use crate::model::{
     BrowserLocation, BrowserViewMode, DirectoryCollectionPhase, DirectoryEntrySnapshot,
-    ExpandedDirectoryStatus, Message,
+    ExpandedDirectoryStatus, Message, NavigationMode,
 };
 use crate::shortcuts::LetterMode;
 use crate::task::Action;
@@ -174,6 +174,17 @@ impl Window {
         self.runtime.woken();
         self.runtime
             .window_requests(MAIN_WINDOW, &mut Default::default());
+    }
+
+    /// 去盘上真有的一个文件夹，还没读完。
+    pub(in crate::tondo_main) fn open_folder(&mut self, folder: PathBuf) {
+        self.begin(move |shell| {
+            let _runtime = shell.executor.enter();
+            let opened = shell
+                .browser
+                .navigate_to(folder, NavigationMode::RecordHistory);
+            shell.spawn(opened);
+        });
     }
 
     /// 派出去的活在这里接着跑，跑到 `done`。

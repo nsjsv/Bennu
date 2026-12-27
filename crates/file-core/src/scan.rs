@@ -504,8 +504,6 @@ pub enum FileError {
     /// 调用方据此问用户要不要直接永久删除。
     #[error("{path:?} cannot be moved to Trash: {reason}")]
     TrashUnavailable { path: PathBuf, reason: String },
-    #[error("could not watch {path:?}: {message}")]
-    Watch { path: PathBuf, message: String },
     #[error("archive {path:?}: {message}")]
     Archive { path: PathBuf, message: String },
     #[error("could not convert {path:?}: {message}")]

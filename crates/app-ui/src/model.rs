@@ -62,11 +62,10 @@ pub(crate) use browser_panes::{
     empty_directory_entry_snapshot, outermost_paths, pane_entry, AwaitedEntries, BrowserPane,
     BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, ColumnBrowserViewport,
     DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadFailure, DirectoryLoadRequest,
-    DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryMetadataLoadContext,
-    DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest, DirectoryOrderPhase, EntryEdit,
-    ExpandedDirectory, ExpandedDirectoryLoadRequest, ExpandedDirectoryStatus, OperationTargets,
-    SelectedItem, SelectedPaths, SelectionChange, SelectionEditEffect, SelectionMark, SplitAxis,
-    SplitRegion,
+    DirectoryMetadataLoadContext, DirectoryMetadataLoadFailure, DirectoryMetadataLoadRequest,
+    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest,
+    ExpandedDirectoryStatus, OperationTargets, SelectedItem, SelectedPaths, SelectionChange,
+    SelectionEditEffect, SelectionMark, SplitAxis, SplitRegion,
 };
 pub(crate) use browser_panes::{
     index_by_path, next_content_revision, path_hash, release_in_background, run_end,

@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use crate::thumbnail_cache::ColumnViewport;
 use file_operations::CompletedPathMigrations;
 
-use super::path_migration::{migrate_directory_entry, migrate_path_map_keys};
+use super::path_migration::migrate_path_map_keys;
 use super::{BrowserLocation, ListSortPreference};
 
 mod browser_tab;
@@ -111,26 +111,15 @@ pub(crate) struct ColumnBrowserViewport {
     pub(crate) width: f32,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct DirectoryLoadingPlaceholder {
-    pub(crate) entries: Vec<DirectoryLoadingPlaceholderEntry>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct DirectoryLoadingPlaceholderEntry {
-    pub(crate) entry: DirectoryEntry,
-}
-
 /// 窗格：一组标签，加上只属于窗格自己的加载与滚动状态。浏览状态（目录、
 /// 条目、选择、历史……）只存在于标签里；窗格同一时刻只加载活动标签，所以
-/// 加载代号、取消令牌、占位和滚动视口跟着窗格走。「活动标签」只是
+/// 加载代号、取消令牌和滚动视口跟着窗格走。「活动标签」只是
 /// `active_tab_id` 这个引用，`tab()` 取到的就是唯一的那份。
 #[derive(Debug, Clone)]
 pub(crate) struct BrowserPane {
     pub(crate) id: BrowserPaneId,
     pub(crate) tabs: Vec<BrowserTab>,
     pub(crate) active_tab_id: usize,
-    pub(crate) directory_loading_placeholder: Option<DirectoryLoadingPlaceholder>,
     pub(crate) column_browser_viewport: ColumnBrowserViewport,
     /// 多栏视图每一栏的滚动位置，键是那一栏的目录。
     pub(crate) column_viewports: HashMap<PathBuf, ColumnViewport>,
@@ -180,7 +169,6 @@ impl BrowserPane {
             id,
             active_tab_id,
             tabs,
-            directory_loading_placeholder: None,
             column_browser_viewport: ColumnBrowserViewport::default(),
             column_viewports: HashMap::new(),
             list_viewport: None,
@@ -209,11 +197,10 @@ impl BrowserPane {
             .expect("a pane owns its active tab")
     }
 
-    /// 切换活动标签。占位属于离开的那个目录，不带给新标签。
+    /// 切换活动标签。
     pub(crate) fn activate_tab(&mut self, tab_id: usize) {
         debug_assert!(self.tabs.iter().any(|tab| tab.id == tab_id));
         self.active_tab_id = tab_id;
-        self.directory_loading_placeholder = None;
     }
 
     /// 开始活动标签的一次目录加载：作废上一次（取消令牌、换代号），迟到的
@@ -275,11 +262,6 @@ impl BrowserPane {
         match active_effect.cached_tree {
             CachedTreeEffect::Kept => {}
             CachedTreeEffect::PathsMigrated => {
-                if let Some(placeholder) = &mut self.directory_loading_placeholder {
-                    for placeholder_entry in &mut placeholder.entries {
-                        migrate_directory_entry(&mut placeholder_entry.entry, migrations);
-                    }
-                }
                 migrate_path_map_keys(&mut self.column_viewports, migrations);
             }
         }
@@ -302,7 +284,6 @@ impl BrowserPane {
     pub(crate) fn discard_unavailable_directory_subtree(&mut self, unavailable_directory: &Path) {
         self.tab_mut()
             .discard_unavailable_directory_subtree(unavailable_directory);
-        self.directory_loading_placeholder = None;
         self.column_viewports
             .retain(|path, _| !path.starts_with(unavailable_directory));
     }
@@ -316,10 +297,8 @@ impl BrowserPane {
         self.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
     }
 
-    /// 活动标签换了目录或缓存的目录树作废时，窗格自己持有的那部分：占位与
-    /// 多栏滚动位置。
+    /// 活动标签换了目录或缓存的目录树作废时，窗格自己持有的那部分：滚动位置。
     pub(crate) fn reset_directory_view(&mut self) {
-        self.directory_loading_placeholder = None;
         self.column_browser_viewport = ColumnBrowserViewport::default();
         self.column_viewports.clear();
         self.list_viewport = None;

@@ -121,7 +121,6 @@ impl FileBrowser {
                 let pane = self
                     .pane_by_id_mut(pane_id)
                     .expect("a reload targets an existing pane");
-                pane.directory_loading_placeholder = None;
                 let tab = pane.tab_mut();
                 tab.directory_collection_phase = if has_trash_snapshot {
                     DirectoryCollectionPhase::Ready
@@ -139,7 +138,6 @@ impl FileBrowser {
         let pane = self
             .pane_by_id_mut(pane_id)
             .expect("a reload targets an existing pane");
-        pane.directory_loading_placeholder = None;
         let tab = pane.tab_mut();
         // 已显示完整列表时是刷新：旧列表一直留着，结果落地整体替换。
         tab.directory_collection_phase = match tab.directory_collection_phase {

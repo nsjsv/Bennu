@@ -153,7 +153,6 @@ impl FileBrowser {
             return Task::none();
         }
         pane.directory_load_cancel = None;
-        pane.directory_loading_placeholder = None;
         let tab = pane.tab_mut();
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
         match listed {

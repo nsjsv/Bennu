@@ -10,9 +10,8 @@ use crate::commands::{load_directory_command, reload_expanded_directory_command}
 use crate::model::{
     empty_directory_entry_snapshot, pane_entry, AwaitedEntries, BrowserLocation, BrowserPaneId,
     BrowserViewMode, DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadRequest,
-    DirectoryLoadingPlaceholder, DirectoryLoadingPlaceholderEntry, DirectoryOrderPhase, EntryEdit,
-    ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry, ListingSource, Message,
-    NavigationMode, PathBatch,
+    DirectoryOrderPhase, EntryEdit, ExpandedDirectory, ExpandedDirectoryLoadRequest, HistoryEntry,
+    ListingSource, Message, NavigationMode, PathBatch,
 };
 use crate::startup_trace;
 /// 「上一级」的目的地，按当前位置的种类分。
@@ -97,7 +96,6 @@ impl FileBrowser {
         let appended = entries.len();
         let old_revision = pane.tab().entries.revision();
         pane.tab_mut().entries.make_mut().extend(entries);
-        pane.directory_loading_placeholder = None;
         self.follow_discovery_batch(request.pane_id, old_revision, appended);
         Task::none()
     }
@@ -157,7 +155,6 @@ impl FileBrowser {
         let pane = self
             .pane_by_id_mut(pane_id)
             .expect("the load request matched this pane");
-        pane.directory_loading_placeholder = None;
         let tab = pane.tab_mut();
         tab.location = BrowserLocation::Directory(path.clone());
         tab.entries = entries.clone();
@@ -210,7 +207,6 @@ impl FileBrowser {
     pub(crate) fn navigate_to(&mut self, path: PathBuf, mode: NavigationMode) -> Task<Message> {
         let came_out_of = self.came_out_of(&path);
         self.cancel_address_editing();
-        let loading_placeholder = self.capture_directory_loading_placeholder();
         let tab = self.tab_mut();
         if mode == NavigationMode::RecordHistory {
             // 回收站不进历史：从回收站出来不记它。
@@ -231,7 +227,6 @@ impl FileBrowser {
         self.set_entries(empty_directory_entry_snapshot());
         let pane = self.pane_mut();
         pane.reset_directory_view();
-        pane.directory_loading_placeholder = loading_placeholder;
         self.clear_selection_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
         self.follow_terminal_panel_directory();
@@ -298,11 +293,6 @@ impl FileBrowser {
             .trash_refresh
             .snapshot()
             .map(|snapshot| snapshot.listing.clone());
-        let loading_placeholder = if cached.is_some() {
-            None
-        } else {
-            self.capture_directory_loading_placeholder()
-        };
         let tab = self.tab_mut();
         if mode == NavigationMode::RecordHistory {
             if let Some(previous) = tab.history_entry() {
@@ -324,7 +314,6 @@ impl FileBrowser {
         self.set_entries(cached.unwrap_or_default());
         let pane = self.pane_mut();
         pane.reset_directory_view();
-        pane.directory_loading_placeholder = loading_placeholder;
         pane.cancel_directory_load();
         self.clear_selection_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
@@ -486,46 +475,6 @@ impl FileBrowser {
     pub(crate) fn entry_for_path(&self, path: &Path) -> Option<&DirectoryEntry> {
         let tab = self.tab();
         pane_entry(&tab.entries, &tab.expanded_directories, path)
-    }
-
-    fn capture_directory_loading_placeholder(&self) -> Option<DirectoryLoadingPlaceholder> {
-        let tab = self.tab();
-        if tab.view_mode() != BrowserViewMode::List || tab.entries.is_empty() {
-            return None;
-        }
-
-        let row_height = crate::list_view::list_row_height(self.user_config.list_view_density);
-        let pane = self.pane_view(self.active_pane_id())?;
-        let layout = crate::transfer_placeholder_view::list_row_layout(self, pane, row_height);
-        let range = pane
-            .list_viewport
-            .map(|viewport| {
-                layout.range_for_viewport(
-                    crate::list_view::LIST_HEADER_HEIGHT,
-                    viewport.offset_y,
-                    viewport.height,
-                    crate::list_view::LIST_OVERSCAN_ROWS,
-                )
-            })
-            .unwrap_or_else(|| {
-                layout.initial_range(crate::list_view::list_initial_rows(
-                    self.main_window_height,
-                    self.user_config.list_view_density,
-                ))
-            });
-        // 条纹照抄正在显示的那份行流，换目录时这几行的颜色不跳。
-        let entries = (range.start..range.end)
-            .filter_map(|row| match layout.row(pane, row)? {
-                crate::transfer_placeholder_view::ListTransferRow::Entry { visible, .. } => {
-                    Some(DirectoryLoadingPlaceholderEntry {
-                        entry: visible.entry.clone(),
-                    })
-                }
-                _ => None,
-            })
-            .collect();
-
-        Some(DirectoryLoadingPlaceholder { entries })
     }
 
     /// 换位置时清掉依附于旧选择的交互状态（拖拽、悬停、菜单、重命名……）。

@@ -9,7 +9,6 @@ use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
 use smithay_client_toolkit::reexports::calloop::ping::make_ping;
-use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay_client_toolkit::reexports::calloop::{self, EventLoop, LoopHandle, RegistrationToken};
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
@@ -52,6 +51,7 @@ use crate::cursor::cursor_icon;
 use crate::gpu::Gpu;
 use crate::launch::Launches;
 use crate::tray::TrayService;
+use crate::wakeup;
 use crate::RunError;
 
 /// 连上了、开窗口必需的接口都有的合成器。还没碰应用：到这一步之前出的错，调用方可以换 X11 再试。
@@ -405,32 +405,17 @@ impl Client {
         top.configured && (top.resized || ready)
     }
 
-    /// 让事件循环在窗口 `index` 要求的时刻醒来；时刻变了就换掉原来的定时器。
+    /// 让事件循环在窗口 `index` 要求的时刻醒来。
     pub(crate) fn sync_wakeup(&mut self, index: usize) {
         let top = &mut self.windows[index];
-        let wanted = self.app.next_wakeup(top.id);
-        if top.wakeup.as_ref().map(|(at, _)| *at) == wanted {
-            return;
-        }
-        if let Some((_, token)) = top.wakeup.take() {
-            self.loop_handle.remove(token);
-        }
-        let Some(at) = wanted else {
-            return;
+        let (window, wanted) = (top.id, self.app.next_wakeup(top.id));
+        let ring = move |client: &mut Client| {
+            if let Some(index) = client.index_of(window) {
+                client.windows[index].wakeup = None;
+                client.windows[index].woken = true;
+            }
         };
-        let window = top.id;
-        let inserted =
-            self.loop_handle
-                .insert_source(Timer::from_deadline(at), move |_, _, client| {
-                    if let Some(index) = client.index_of(window) {
-                        client.windows[index].wakeup = None;
-                        client.windows[index].woken = true;
-                    }
-                    TimeoutAction::Drop
-                });
-        if let Ok(token) = inserted {
-            self.windows[index].wakeup = Some((at, token));
-        }
+        wakeup::sync(&self.loop_handle, &mut top.wakeup, top.woken, wanted, ring);
     }
 
     /// 输入法跟着它进了的那个窗口：那里聚焦的输入框里的光标（换成表面上的逻辑像素）。

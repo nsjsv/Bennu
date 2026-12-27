@@ -22,6 +22,7 @@ use super::frame::WindowFrame;
 use super::output::{Drawable, Framed, Output, Sent};
 use super::popups::Popups;
 use crate::parent::{modal_blockers, own_parent};
+use crate::wakeup::Armed;
 
 /// 窗口要收的事件。
 fn events() -> EventMask {
@@ -58,7 +59,7 @@ pub(crate) struct X11Window {
     pub(crate) next_frame: Instant,
     pub(crate) frame_timer: Option<RegistrationToken>,
     /// 按应用要求定好的唤醒时刻。
-    pub(crate) wakeup: Option<(Instant, RegistrationToken)>,
+    pub(crate) wakeup: Armed,
     /// 定时器到点了、露出来了：下一次有机会就画一帧，不管应用说要不要。
     pub(crate) woken: bool,
     previous_frame: Duration,

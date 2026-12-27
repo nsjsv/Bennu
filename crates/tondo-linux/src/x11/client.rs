@@ -37,6 +37,7 @@ use crate::bus::Bus;
 use crate::gpu::Gpu;
 use crate::launch::Launches;
 use crate::tray::TrayService;
+use crate::wakeup;
 use crate::RunError;
 
 /// 没量到刷新率时按这个。
@@ -477,33 +478,18 @@ impl Client {
         self.windows[index].frame_timer = inserted.ok();
     }
 
-    /// 让事件循环在窗口 `index` 要求的时刻醒来；时刻变了就换掉原来的定时器。
+    /// 让事件循环在窗口 `index` 要求的时刻醒来。
     fn sync_wakeup(&mut self, index: usize) {
         let top = &mut self.windows[index];
-        let wanted = self.app.next_wakeup(top.id);
-        if top.wakeup.as_ref().map(|(at, _)| *at) == wanted {
-            return;
-        }
-        if let Some((_, token)) = top.wakeup.take() {
-            self.loop_handle.remove(token);
-        }
-        let Some(at) = wanted else {
-            return;
+        let (window, wanted) = (top.id, self.app.next_wakeup(top.id));
+        let ring = move |client: &mut Client| {
+            if let Some(index) = client.index_of(window) {
+                client.windows[index].wakeup = None;
+                client.windows[index].woken = true;
+            }
+            client.after_event();
         };
-        let window = top.id;
-        let inserted =
-            self.loop_handle
-                .insert_source(Timer::from_deadline(at), move |_, _, client| {
-                    if let Some(index) = client.index_of(window) {
-                        client.windows[index].wakeup = None;
-                        client.windows[index].woken = true;
-                    }
-                    client.after_event();
-                    TimeoutAction::Drop
-                });
-        if let Ok(token) = inserted {
-            self.windows[index].wakeup = Some((at, token));
-        }
+        wakeup::sync(&self.loop_handle, &mut top.wakeup, top.woken, wanted, ring);
     }
 
     /// 读进来的事件都处理完，有处理的就跟上应用。

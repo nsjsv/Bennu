@@ -83,15 +83,15 @@ pub(crate) async fn cache_remote_preview_file(
         return Ok(cache_path);
     }
 
-    // 先下载进缓存目录里这一项自己的临时目录，下完再挪到位。复制在失败、取消时会留下没写完的
+    // 先下载进缓存目录里这一次自己的临时目录，下完再挪到位。复制在失败、取消时会留下没写完的
     // `.part`（用户的复制要留，这里是缓存的内部文件），所以临时目录由缓存自己整个删掉——
-    // 预览常被切走取消，不删的话缓存里会堆满半截文件。
-    let incoming = incoming_directory(&cache_path);
-    let _ = fs::remove_dir_all(&incoming).await;
-    fs::create_dir_all(&incoming)
-        .await
+    // 预览常被切走取消，不删的话缓存里会堆满半截文件。每次一个新的：切走又马上回来时，上一次的还在停，
+    // 它删的只能是它自己的。没删掉的（程序被杀）半小时后按过期清掉。
+    let incoming = tempfile::Builder::new()
+        .prefix(".incoming-")
+        .tempdir_in(&request.cache_dir)
         .map_err(|error| format!("could not prepare remote preview download: {error}"))?;
-    let downloaded = incoming.join("file");
+    let downloaded = incoming.path().join("file");
     let transfer_options =
         FileTransferOptions::running(request.cancel).with_progress_sender(progress);
     // 预览缓存只需要文件内容:权限/扩展属性/ACL 与缓存语义无关,所以不采用
@@ -104,7 +104,7 @@ pub(crate) async fn cache_remote_preview_file(
                 stopped.error
             )),
         };
-    let _ = fs::remove_dir_all(&incoming).await;
+    drop(incoming);
     moved_into_place?;
     // 下载新增文件后再次清理，保证总量始终在预算内。
     log_cache_cleanup_failure(
@@ -148,13 +148,6 @@ fn log_cache_cleanup_failure(cache_dir: &Path, step: &'static str, outcome: io::
             "remote preview cache cleanup failed"
         );
     }
-}
-
-/// 一项下载用的临时目录：缓存目录里的隐藏目录，名字跟着缓存文件走，下一次下载同一项时先清掉上次的残留。
-fn incoming_directory(cache_path: &Path) -> PathBuf {
-    let mut name = std::ffi::OsString::from(".incoming-");
-    name.push(cache_path.file_name().unwrap_or_default());
-    cache_path.with_file_name(name)
 }
 
 fn remote_preview_cache_path(
@@ -409,6 +402,41 @@ mod tests {
 
         let mut left = tokio::fs::read_dir(&cache_dir).await.expect("cache dir");
         assert!(left.next_entry().await.expect("read cache dir").is_none());
+    }
+
+    /// 切走又马上回来、两个窗口看同一个文件：几次下载叠在一起，取消了的那次收拾自己的，不碰还在下的。
+    #[tokio::test(flavor = "multi_thread")]
+    async fn overlapping_downloads_of_one_file_do_not_remove_each_other() {
+        let temp_dir = tempdir().expect("temp dir");
+        let source = temp_dir.path().join("remote.bin");
+        std::fs::write(&source, vec![7; 4 << 20]).expect("write source");
+        for round in 0..10 {
+            let cache_dir = temp_dir.path().join(format!("cache-{round}"));
+            let downloads = (0..8).map(|index| {
+                let cancel = CancellationToken::new();
+                let canceled = index % 2 == 1;
+                if canceled {
+                    cancel.cancel();
+                }
+                let (progress, _receiver) = mpsc::unbounded_channel();
+                let request =
+                    RemotePreviewCacheRequest::new(source.clone(), cache_dir.clone(), cancel);
+                let download = tokio::spawn(cache_remote_preview_file(request, progress));
+                async move { (canceled, download.await.expect("download task")) }
+            });
+            for (canceled, outcome) in futures::future::join_all(downloads).await {
+                match canceled {
+                    // 别人已经下好了的话，取消了的那次也拿得到。
+                    true => drop(outcome),
+                    false => {
+                        let cached = std::fs::read(outcome.expect("download")).expect("cached");
+                        assert_eq!(cached.len(), 4 << 20);
+                    }
+                }
+            }
+            let left = std::fs::read_dir(&cache_dir).expect("cache dir").count();
+            assert_eq!(left, 1, "only the finished download stays");
+        }
     }
 
     /// 源文件很久以前改过：刚下好的缓存项照样从下载完算年龄，第二次预览直接用它，不重新下载。

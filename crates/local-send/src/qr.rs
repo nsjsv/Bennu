@@ -17,6 +17,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use bennu_localization::format_file_size;
+use file_core::EntryNameKind;
 use futures_util::StreamExt;
 use parking_lot::Mutex;
 use rustix::fs::Access;
@@ -187,7 +188,11 @@ pub(crate) async fn start_with_idle_timeout(
     for item in items {
         let size = source_size(&item.source).await?;
         // 从不同文件夹选来的可以同名：包里同名的话，手机解开时后一个盖掉前一个。
-        let entry_name = numbered_names(&item.display_name)
+        let kind = match &item.source {
+            QrSource::Dir(_) => EntryNameKind::Directory,
+            QrSource::File(_) => EntryNameKind::File,
+        };
+        let entry_name = numbered_names(&item.display_name, kind)
             .find(|name| entry_names.insert(name.clone()))
             .ok_or_else(|| LocalSendError::InvalidPath {
                 path: PathBuf::from(&item.display_name),

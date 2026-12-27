@@ -481,14 +481,14 @@ fn batch_rename_sort_changes_sequence_order() {
 }
 
 #[test]
-fn batch_rename_natural_sort_orders_embedded_numbers() {
-    let mut state = state_for_names(&["file10.txt", "file2.txt", "file1.txt"]);
+fn natural_order_numbers_the_files_as_the_list_shows_them() {
+    let mut state = state_for_names(&["file10.txt", "É2", "file2.txt", "file02.txt", "é1"]);
     state.draft.sort.mode = BatchRenameSortMode::NaturalAscending;
     state.preview = state.draft.preview();
 
     assert_eq!(
         preview_original_names(&state),
-        vec!["file1.txt", "file2.txt", "file10.txt"]
+        vec!["file02.txt", "file2.txt", "file10.txt", "é1", "É2"]
     );
 }
 

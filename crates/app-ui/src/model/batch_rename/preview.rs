@@ -1,11 +1,11 @@
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use file_core::{validate_entry_name, BatchRenameItem};
+use file_core::{compare_names, validate_entry_name, BatchRenameItem};
 
 use super::transforms::{rename_with_rules, PreparedBatchRenameRules};
 use super::{
@@ -203,8 +203,10 @@ impl BatchRenameDraft {
         };
         match self.sort.mode {
             BatchRenameSortMode::SelectionOrder => {}
+            // 和列表里看到的先后一样。
             BatchRenameSortMode::NaturalAscending => sorted.sort_by(|left, right| {
-                natural_name_cmp(self.original_name(*left), self.original_name(*right))
+                let [left, right] = [left, right].map(|item| self.original_name(*item).as_ref());
+                compare_names(left, right)
             }),
             BatchRenameSortMode::NameAscending => sorted.sort_by_cached_key(lower),
             BatchRenameSortMode::NameDescending => {
@@ -233,71 +235,4 @@ fn file_extension_for_sort(name: &str) -> String {
         .and_then(|extension| extension.to_str())
         .unwrap_or("")
         .to_lowercase()
-}
-
-fn natural_name_cmp(left: &str, right: &str) -> Ordering {
-    let mut left_chars = left.chars().peekable();
-    let mut right_chars = right.chars().peekable();
-
-    loop {
-        match (left_chars.peek().copied(), right_chars.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(left_char), Some(right_char)) => {
-                if left_char.is_ascii_digit() && right_char.is_ascii_digit() {
-                    let left_number = consume_ascii_digits(&mut left_chars);
-                    let right_number = consume_ascii_digits(&mut right_chars);
-                    match compare_ascii_digit_runs(&left_number, &right_number) {
-                        Ordering::Equal => continue,
-                        ordering => return ordering,
-                    }
-                }
-
-                let left_lower = left_char.to_ascii_lowercase();
-                let right_lower = right_char.to_ascii_lowercase();
-                match left_lower.cmp(&right_lower) {
-                    Ordering::Equal => {
-                        left_chars.next();
-                        right_chars.next();
-                    }
-                    ordering => return ordering,
-                }
-            }
-        }
-    }
-}
-
-fn consume_ascii_digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut digits = String::new();
-    while let Some(character) = chars.peek().copied() {
-        if !character.is_ascii_digit() {
-            break;
-        }
-        digits.push(character);
-        chars.next();
-    }
-    digits
-}
-
-fn compare_ascii_digit_runs(left: &str, right: &str) -> Ordering {
-    let left_trimmed = left.trim_start_matches('0');
-    let right_trimmed = right.trim_start_matches('0');
-    let left_normalized = if left_trimmed.is_empty() {
-        "0"
-    } else {
-        left_trimmed
-    };
-    let right_normalized = if right_trimmed.is_empty() {
-        "0"
-    } else {
-        right_trimmed
-    };
-    match left_normalized.len().cmp(&right_normalized.len()) {
-        Ordering::Equal => match left_normalized.cmp(right_normalized) {
-            Ordering::Equal => left.len().cmp(&right.len()),
-            ordering => ordering,
-        },
-        ordering => ordering,
-    }
 }

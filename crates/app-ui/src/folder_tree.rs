@@ -16,14 +16,13 @@ pub(crate) struct FolderNode {
     pub(crate) name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Listing {
-    Loading {
-        request: u64,
-    },
-    Loaded(Vec<FolderNode>),
-    /// 读不了（没权限、已经没了）：当作没有子文件夹。
-    Unreadable,
+/// 树里的一层：一个文件夹里的子文件夹。重读的时候照旧显示上一次读到的。
+#[derive(Debug, Clone, Default)]
+struct Level {
+    /// 还没读到过是 `None`。
+    folders: Option<Vec<FolderNode>>,
+    /// 正在读的那一次，早先几次的结果丢掉。
+    reading: Option<u64>,
 }
 
 /// 要在后台读的一个文件夹；读完带着 `request` 回来，对不上（期间又读了一次）就丢掉。
@@ -56,7 +55,7 @@ pub(crate) struct FolderRow<'a> {
 pub(crate) struct FolderTree {
     root: PathBuf,
     include_hidden: bool,
-    listings: HashMap<PathBuf, Listing>,
+    levels: HashMap<PathBuf, Level>,
     /// 展开着的文件夹（不含根，根总是列着）。
     expanded: HashSet<PathBuf>,
     /// 活动窗格的当前目录：高亮它。
@@ -78,7 +77,7 @@ impl FolderTree {
         Self {
             root,
             include_hidden,
-            listings: HashMap::new(),
+            levels: HashMap::new(),
             expanded: HashSet::new(),
             current: None,
             next_request: 0,
@@ -100,7 +99,7 @@ impl FolderTree {
     /// 根还没列过时列它（刚建好的树）。
     pub(crate) fn list_root(&mut self) -> Option<ListingRequest> {
         let root = self.root.clone();
-        (!self.listings.contains_key(&root)).then(|| self.start_listing(root))
+        (!self.levels.contains_key(&root)).then(|| self.start_listing(root))
     }
 
     /// 当前目录换了：展开根和它之间的每一级，高亮它，高亮着的那一行由树的列表自己滚到看得见。
@@ -115,7 +114,7 @@ impl FolderTree {
             .collect::<Vec<_>>();
         for ancestor in ancestors.into_iter().rev() {
             self.expanded.insert(ancestor.clone());
-            if !self.listings.contains_key(&ancestor) {
+            if !self.levels.contains_key(&ancestor) {
                 requests.push(self.start_listing(ancestor));
             }
         }
@@ -129,33 +128,33 @@ impl FolderTree {
             return None;
         }
         self.expanded.insert(directory.to_path_buf());
-        (!self.listings.contains_key(directory))
-            .then(|| self.start_listing(directory.to_path_buf()))
+        (!self.levels.contains_key(directory)).then(|| self.start_listing(directory.to_path_buf()))
     }
 
-    /// 后台读完了一个文件夹。不是最近一次请求的结果（期间又读了一次、已经收起）丢掉。
+    /// 后台读完了一个文件夹。不是最近一次请求的结果（期间又读了一次、已经收起）丢掉。读不到的（没权限、已经没了）
+    /// 收起来，不再看着；根收不起来，当作没有子文件夹。
     pub(crate) fn accept_listing(
         &mut self,
         directory: &Path,
         request: u64,
         folders: Option<Vec<FolderNode>>,
     ) {
-        let Some(listing) = self.listings.get_mut(directory) else {
+        let asked = self.levels.get_mut(directory);
+        let Some(level) = asked.filter(|level| level.reading == Some(request)) else {
             return;
         };
-        if *listing != (Listing::Loading { request }) {
+        if folders.is_none() && directory != self.root {
+            self.forget_subtree(directory);
             return;
         }
-        *listing = match folders {
-            Some(folders) => Listing::Loaded(folders),
-            None => Listing::Unreadable,
-        };
+        level.reading = None;
+        level.folders = Some(folders.unwrap_or_default());
     }
 
     /// 「显示隐藏文件」换了：列过的都重列。
     pub(crate) fn relist_all(&mut self, include_hidden: bool) -> Vec<ListingRequest> {
         self.include_hidden = include_hidden;
-        let listed = self.listings.keys().cloned().collect::<Vec<_>>();
+        let listed = self.levels.keys().cloned().collect::<Vec<_>>();
         listed
             .into_iter()
             .map(|directory| self.start_listing(directory))
@@ -175,12 +174,11 @@ impl FolderTree {
         changes: &DirectoryEntryChanges,
     ) -> Option<ListingRequest> {
         let directory = &changes.directory;
-        let listing = self.listings.get(directory)?;
+        let level = self.levels.get(directory)?;
         // 还在读时不知道哪些已经读进去了：凡是可能涉及文件夹的变化都重读。
-        let is_child = |path: &Path| match listing {
-            Listing::Loaded(folders) => folders.iter().any(|folder| folder.path == path),
-            Listing::Loading { .. } => true,
-            Listing::Unreadable => false,
+        let is_child = |path: &Path| {
+            let mut folders = level.folders.iter().flatten();
+            level.reading.is_some() || folders.any(|folder| folder.path == path)
         };
         let may_be_folder =
             |kind: FileKind| matches!(kind, FileKind::Directory | FileKind::Symlink);
@@ -218,17 +216,14 @@ impl FolderTree {
     }
 
     fn push_rows<'a>(&'a self, directory: &Path, depth: usize, rows: &mut Vec<FolderRow<'a>>) {
-        let Some(Listing::Loaded(folders)) = self.listings.get(directory) else {
-            return;
-        };
-        for folder in folders {
+        let read = |path: &Path| self.levels.get(path)?.folders.as_ref();
+        for folder in read(directory).into_iter().flatten() {
             let expanded = self.expanded.contains(&folder.path);
-            let expander = match self.listings.get(&folder.path) {
-                Some(Listing::Loaded(children)) if children.is_empty() => Expander::Empty,
-                Some(Listing::Unreadable) => Expander::Empty,
-                Some(Listing::Loading { .. }) if expanded => Expander::Loading,
-                Some(_) if expanded => Expander::Expanded,
-                _ => Expander::Collapsed,
+            let expander = match (read(&folder.path), expanded) {
+                (Some(children), _) if children.is_empty() => Expander::Empty,
+                (Some(_), true) => Expander::Expanded,
+                (None, true) => Expander::Loading,
+                (_, false) => Expander::Collapsed,
             };
             rows.push(FolderRow {
                 path: &folder.path,
@@ -245,8 +240,7 @@ impl FolderTree {
     fn start_listing(&mut self, directory: PathBuf) -> ListingRequest {
         self.next_request += 1;
         let request = self.next_request;
-        self.listings
-            .insert(directory.clone(), Listing::Loading { request });
+        self.levels.entry(directory.clone()).or_default().reading = Some(request);
         ListingRequest {
             directory,
             request,
@@ -257,7 +251,7 @@ impl FolderTree {
     /// 收起或删掉一个文件夹：它和下面展开过的都不再展开、不再记列表（也就不再看着）。
     fn forget_subtree(&mut self, directory: &Path) {
         self.expanded.retain(|path| !path.starts_with(directory));
-        self.listings.retain(|path, _| !path.starts_with(directory));
+        self.levels.retain(|path, _| !path.starts_with(directory));
     }
 }
 

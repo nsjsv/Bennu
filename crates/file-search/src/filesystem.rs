@@ -458,9 +458,9 @@ pub fn ensure_not_cancelled(cancellation: &CancellationToken) -> SearchResult<()
 
 pub fn display_name(path: &Path) -> String {
     path.file_name()
-        .and_then(OsStr::to_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn file_time_ms(time: Option<SystemTime>) -> Option<i64> {

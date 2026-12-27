@@ -71,9 +71,6 @@ impl FileBrowser {
             {
                 apply_trash_snapshot_to_tab(tab, entries);
             }
-            if pane.tab().location == BrowserLocation::Trash {
-                pane.directory_loading_placeholder = None;
-            }
         }
     }
 
@@ -81,7 +78,6 @@ impl FileBrowser {
         for pane in &mut self.panes {
             if pane.tab().location == BrowserLocation::Trash {
                 pane.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-                pane.directory_loading_placeholder = None;
             }
         }
     }

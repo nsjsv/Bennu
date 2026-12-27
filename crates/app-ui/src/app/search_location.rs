@@ -150,7 +150,6 @@ impl FileBrowser {
         self.set_entries(empty_directory_entry_snapshot());
         let pane = self.pane_mut();
         pane.reset_directory_view();
-        pane.directory_loading_placeholder = None;
         pane.cancel_directory_load();
         self.clear_selection_context();
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);

@@ -100,7 +100,6 @@ impl FileBrowser {
             return;
         };
         pane.tab_mut().directory_collection_phase = DirectoryCollectionPhase::Ready;
-        pane.directory_loading_placeholder = None;
         pane.directory_load_cancel = None;
     }
 

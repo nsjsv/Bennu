@@ -1,22 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use file_core::DirectoryEntry;
-
 use super::{EntryEdit, ExpandedDirectory, ExpandedDirectoryStatus};
 use file_operations::{
     completed_migrations_change_path, path_after_completed_migrations, CompletedPathMigrations,
 };
-
-pub(super) fn migrate_directory_entry(
-    entry: &mut DirectoryEntry,
-    migrations: &CompletedPathMigrations,
-) {
-    let migrated_path = path_after_completed_migrations(entry.path(), migrations);
-    if migrated_path != entry.path() {
-        entry.relocate(migrated_path);
-    }
-}
 
 pub(super) fn migrate_optional_path(
     path: &mut Option<PathBuf>,

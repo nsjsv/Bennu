@@ -12,6 +12,7 @@ use file_core::{
     SymbolicLinkRequest, TrashRestoreEntry, TrashVerificationBatch,
 };
 
+use crate::events::space_shortage_reason;
 use crate::FileOperationProgressUpdate;
 use crate::{
     new_directory_name, FileOperationEventSender, QueuedFileOperation, RunningFileOperation,
@@ -26,6 +27,7 @@ use self::entry_gathering::{
 };
 use self::extract_members::run_queued_extract_archive_members;
 use self::step_pacer::QueuedStepPacer;
+use self::transfers::wait_for_space;
 
 const BYTE_PROGRESS_UI_INTERVAL: Duration = file_core::PROGRESS_REPORT_INTERVAL;
 
@@ -210,14 +212,41 @@ async fn run_queued_extract_archive(
     task_id: u64,
     output: &FileOperationEventSender,
 ) -> Result<FileOperationOutcome, String> {
-    run_archive_operation(task_id, output, |progress| {
-        extract_archive_with_controls_and_progress(request, controls, progress)
+    extract_where_it_fits(&controls, task_id, output, |progress| {
+        extract_archive_with_controls_and_progress(request.clone(), controls.clone(), progress)
     })
     .await
     .map(|extracted| FileOperationOutcome::Extracted {
         placed: extracted.placed,
     })
-    .map_err(|error| error.to_string())
+    .map_err(extraction_failure_text)
+}
+
+/// 整包解压、单独解成员共用：放不下时它们什么都没写就停下，问过用户、腾出地方了从头再来。
+pub(crate) async fn extract_where_it_fits<Operation, Produced>(
+    controls: &FileOperationControls,
+    task_id: u64,
+    output: &FileOperationEventSender,
+    extract: impl Fn(Box<dyn FnMut(ArchiveProgress) + Send>) -> Operation,
+) -> Result<Produced, FileError>
+where
+    Operation: Future<Output = Result<Produced, FileError>>,
+{
+    loop {
+        match run_archive_operation(task_id, output, &extract).await {
+            Err(FileError::NotEnoughSpace(shortage)) => {
+                wait_for_space(shortage, controls, task_id, output).await?;
+            }
+            finished => return finished,
+        }
+    }
+}
+
+pub(crate) fn extraction_failure_text(error: FileError) -> String {
+    match error {
+        FileError::NotEnoughSpace(shortage) => space_shortage_reason(&shortage),
+        error => error.to_string(),
+    }
 }
 
 async fn run_queued_create_archive(
@@ -586,6 +615,8 @@ mod transfers;
 
 #[cfg(test)]
 mod archive_progress_tests;
+#[cfg(test)]
+mod extraction_tests;
 #[cfg(test)]
 mod item_count_tests;
 

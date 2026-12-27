@@ -9,7 +9,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
-use super::{extraction_target, reject_tar_password, ArchiveExtractionRequest, ExtractionTarget};
+use super::{
+    extraction_target, reject_tar_password, ArchiveExtractionPlacement, ArchiveExtractionRequest,
+    ExtractionTarget,
+};
 use crate::archive_listing::list_tar_members;
 use crate::tar_job::{
     collect_output, extracting_tar_command, pump_with_controls, tar_failure, PumpFailure,
@@ -22,10 +25,12 @@ pub(super) async fn extract_tar_archive(
     progress: impl FnMut(ArchiveProgress),
 ) -> Result<ExtractionTarget, FileError> {
     reject_tar_password(&request.archive, request.password.as_ref())?;
-    let target = extraction_target(request, async {
-        list_tar_members(&request.archive).await.ok()
-    })
-    .await?;
+    // 列一遍要把整个包读完，解进新文件夹用不着。列不出来时让解压自己报出具体错误。
+    let members = match request.placement {
+        ArchiveExtractionPlacement::Smart => list_tar_members(&request.archive).await.ok(),
+        ArchiveExtractionPlacement::ArchiveFolder => None,
+    };
+    let target = extraction_target(request, members.as_deref()).await?;
 
     let mut command = extracting_tar_command(target.directory());
     if let ExtractionTarget::BesideArchive { .. } = target {

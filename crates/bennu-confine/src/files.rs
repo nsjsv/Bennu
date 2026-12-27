@@ -76,7 +76,8 @@ pub(crate) fn restrict(invocation: &Invocation, tmp: TmpAccess) -> Result<(), Ru
             &invocation.reads,
             read_without_execute(),
         ))?
-        .add_rules(path_beneath_rules(&invocation.writes, read_write))?;
+        .add_rules(path_beneath_rules(&invocation.writes, read_write))?
+        .add_rules(path_beneath_rules(&invocation.lists, AccessFs::ReadDir))?;
     ruleset = match tmp {
         TmpAccess::None => ruleset,
         TmpAccess::Private(hidden) => {

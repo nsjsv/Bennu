@@ -2,18 +2,19 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::archive_listing::StoredMember;
+use crate::archive_listing::{unpacked_bytes, StoredMember};
+use crate::ops::refuse_without_space;
 
 use self::seven_zip::{extract_archive_with_seven_zip, inspect_archive_with_seven_zip};
 use self::tar::extract_tar_archive;
 use crate::{ArchivePassword, ArchiveProgress, FileError, FileOperationControls};
 
 pub(crate) mod display_names;
+pub(crate) mod links;
 pub(crate) mod seven_zip;
 pub(crate) mod tar;
 
@@ -251,14 +252,16 @@ impl ExtractionTarget {
     }
 }
 
-/// `members` 是这个包列出的成员，只在智能解压时才会被等待：整包解进包名文件夹用不着它，
-/// tar 也就不用为此多读一遍包。
+/// `members` 是这个包列出的成员，没列过、列不出来时为 `None`。放不下就在这里停下，什么都还没建。
 pub(crate) async fn extraction_target(
     request: &ArchiveExtractionRequest,
-    members: impl Future<Output = Option<Vec<StoredMember>>>,
+    members: Option<&[StoredMember]>,
 ) -> Result<ExtractionTarget, FileError> {
+    if let Some(members) = members {
+        refuse_without_space(&request.landing_directory, unpacked_bytes(members))?;
+    }
     if request.placement == ArchiveExtractionPlacement::Smart {
-        if let Some(root) = free_single_root(request, members.await) {
+        if let Some(root) = free_single_root(request, members) {
             return Ok(ExtractionTarget::BesideArchive {
                 landing: request.landing_directory.clone(),
                 root,
@@ -278,7 +281,7 @@ pub(crate) async fn extraction_target(
 /// 列不出成员（坏包、头部加密又没给密码）时按多根处理，让解压本身报出具体错误。
 fn free_single_root(
     request: &ArchiveExtractionRequest,
-    members: Option<Vec<StoredMember>>,
+    members: Option<&[StoredMember]>,
 ) -> Option<OsString> {
     let root = crate::archive_vfs::single_root_entry(members?)?;
     let free = matches!(

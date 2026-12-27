@@ -677,3 +677,82 @@ async fn failed_seven_zip_extraction_keeps_its_output() {
         assert!(metadata.is_dir());
     }
 }
+
+/// 坏了一项、别的都解出来了：解出来的名字照样改成认得出的。
+#[tokio::test]
+async fn names_come_out_right_even_when_one_member_is_damaged() {
+    if !seven_zip_available() {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let archive = dir.path().join("windows.zip");
+    let files = ["年度工作总结报告.txt", "会议记录与安排.txt"].map(|name| {
+        (
+            encoding_rs::GBK.encode(name).0.into_owned(),
+            name.as_bytes().to_vec(),
+        )
+    });
+    let mut bytes = gbk_zip_bytes(&files);
+    let damaged = files[1].1.clone();
+    let at = bytes
+        .windows(damaged.len())
+        .position(|window| window == damaged)
+        .unwrap();
+    bytes[at] ^= 0xff;
+    fs::write(&archive, bytes).unwrap();
+
+    let outcome = extract_archive_with_progress(
+        into_archive_folder(&archive),
+        CancellationToken::new(),
+        |_| {},
+    )
+    .await;
+
+    assert!(
+        matches!(outcome, Err(FileError::Archive { .. })),
+        "{outcome:?}"
+    );
+    let good = dir.path().join("windows/年度工作总结报告.txt");
+    assert_eq!(fs::read(good).unwrap(), files[0].1);
+}
+
+/// 说是解开有几十 TB 的包：动手之前就不解，什么也不留下。
+#[tokio::test]
+async fn an_archive_larger_than_the_free_space_is_not_unpacked_at_all() {
+    if !seven_zip_available() {
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let archive = dir.path().join("bomb.zip");
+    fs::write(&archive, zip_claiming_terabytes()).unwrap();
+
+    for request in [smart(&archive), into_archive_folder(&archive)] {
+        let outcome =
+            extract_archive_with_progress(request, CancellationToken::new(), |_| {}).await;
+        let Err(FileError::NotEnoughSpace(shortage)) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(shortage.destination, dir.path());
+        assert!(shortage.required_bytes > shortage.available_bytes);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+/// 5000 个文件，每个都说自己解开有 4 GB。
+fn zip_claiming_terabytes() -> Vec<u8> {
+    let files = (0..5000)
+        .map(|index| (format!("bomb/{index}").into_bytes(), b"0".to_vec()))
+        .collect::<Vec<_>>();
+    let mut bytes = gbk_zip_bytes(&files);
+    // 本地文件头和中央目录里各写了一遍：压缩方法改成 deflate，解开的大小改成 4 GB。
+    for (signature, method, size) in [(b"PK\x03\x04", 8, 22), (b"PK\x01\x02", 10, 24)] {
+        let records = (0..bytes.len() - 4)
+            .filter(|at| bytes[*at..*at + 4] == *signature)
+            .collect::<Vec<_>>();
+        for at in records {
+            bytes[at + method] = 8;
+            bytes[at + size..at + size + 4].copy_from_slice(&(u32::MAX - 1).to_le_bytes());
+        }
+    }
+    bytes
+}

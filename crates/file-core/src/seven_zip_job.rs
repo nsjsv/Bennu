@@ -20,7 +20,7 @@ pub(crate) fn locate_seven_zip() -> Result<PathBuf, FileError> {
         .ok_or(FileError::ToolMissing(ExternalTool::SevenZip))
 }
 
-/// 7z 失败的统一分类：先认密码问题，再补分卷后续卷的提示，其余把 7z 的原话给用户。
+/// 7z 失败的统一分类：先认密码问题，再补分卷后续卷的提示，其余把 7z 报错的那几句给用户。
 pub(crate) fn seven_zip_failure(
     archive: &Path,
     password_provided: bool,
@@ -30,18 +30,16 @@ pub(crate) fn seven_zip_failure(
 ) -> FileError {
     let stdout = String::from_utf8_lossy(stdout);
     let stderr = String::from_utf8_lossy(stderr);
-    let combined_output = [stdout.trim(), stderr.trim()]
-        .into_iter()
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if let Some(error) = seven_zip_password_error(&combined_output, password_provided, archive) {
+    if let Some(error) = seven_zip_password_error(&stdout, &stderr, password_provided, archive) {
         return error;
     }
-    let message = if combined_output.is_empty() {
-        format!("7z exited with status {status}")
-    } else {
-        combined_output
+    let reason = match stderr.trim() {
+        "" => listing_errors(&stdout),
+        reason => reason.to_owned(),
+    };
+    let message = match reason.is_empty() {
+        true => format!("7z exited with status {status}"),
+        false => reason,
     };
     // 分卷后续卷 7z 只报裸的 Headers Error：按文件名补一句「请打开第一个卷」。
     let message = match split_volume_hint(archive) {
@@ -54,12 +52,30 @@ pub(crate) fn seven_zip_failure(
     }
 }
 
+/// 列目录时包坏了，7z 不写标准错误，原因在标准输出的 `ERRORS:` 下面，前后都是列出来的内容。
+fn listing_errors(stdout: &str) -> String {
+    stdout
+        .lines()
+        .skip_while(|line| *line != "ERRORS:")
+        .skip(1)
+        .take_while(|line| !line.is_empty() && !line.contains(" = "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `-bsp1` 进度流里的一次更新。`completed_items` 是 7z 报的已完成条目数
 /// （目录也算），为 0 时 7z 不写这个数。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SevenZipProgress {
     pub(crate) percent: u8,
     pub(crate) completed_items: usize,
+}
+
+impl SevenZipProgress {
+    /// 一共 `total_bytes` 时做完了多少。大小是包里写的，多大都有可能，乘的时候不能溢出。
+    pub(crate) fn completed_bytes(self, total_bytes: u64) -> u64 {
+        (u128::from(total_bytes) * u128::from(self.percent) / 100) as u64
+    }
 }
 
 #[derive(Debug)]

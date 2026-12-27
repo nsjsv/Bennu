@@ -65,6 +65,7 @@ fn parse_tar_listing_line(line: &[u8]) -> Option<StoredMember> {
         // 设备文件这一栏是 `主,次` 设备号，不是大小。
         len: size.parse().unwrap_or(0),
         modified,
+        backslash_separates: false,
     })
 }
 

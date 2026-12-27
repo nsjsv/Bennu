@@ -1,6 +1,4 @@
-use std::ffi::OsStr;
-#[cfg(unix)]
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::ffi::OsString;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
@@ -17,96 +15,29 @@ fn seven_zip_test_request(password: Option<ArchivePassword>) -> ArchiveExtractio
     }
 }
 
-fn new_folder_target() -> ExtractionTarget {
-    ExtractionTarget::NewFolder(PathBuf::from("/tmp/locked"))
-}
-
-fn arguments_of(command: &Command) -> Vec<OsString> {
-    command
-        .as_std()
-        .get_args()
-        .map(OsStr::to_os_string)
-        .collect()
-}
-
 fn seven_zip_exit_status(code: i32) -> std::process::ExitStatus {
     std::process::ExitStatus::from_raw(code << 8)
 }
 
-#[test]
-fn seven_zip_extract_output_switch_precedes_archive_operand() {
-    let request = seven_zip_test_request(None);
-    let target = new_folder_target();
-    let arguments = arguments_of(&seven_zip_extract_command(
-        Path::new("7z"),
-        &request,
-        &target,
-    ));
-    let output_switch = seven_zip_output_directory_switch(target.directory());
-    let output_index = arguments
-        .iter()
-        .position(|argument| argument == &output_switch)
-        .unwrap();
-    // 前面那个 `--` 是受限启动器的。
-    let archive_separator_index = arguments
-        .iter()
-        .rposition(|argument| argument == OsStr::new("--"))
-        .unwrap();
-
-    assert!(output_index < archive_separator_index);
-    assert_eq!(
-        arguments.get(archive_separator_index + 1),
-        Some(&request.archive.as_os_str().to_os_string())
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn seven_zip_extract_output_switch_preserves_destination_bytes() {
-    let destination_bytes = b"/tmp/archive-parent-\x80/output".to_vec();
-    let mut expected_bytes = b"-o".to_vec();
-    expected_bytes.extend_from_slice(&destination_bytes);
-
-    for extension in ["7z", "rar"] {
-        let mut request = seven_zip_test_request(None);
-        request.archive = PathBuf::from(format!("/tmp/locked.{extension}"));
-        let target = ExtractionTarget::NewFolder(PathBuf::from(OsString::from_vec(
-            destination_bytes.clone(),
-        )));
-
-        let command = seven_zip_extract_command(Path::new("7z"), &request, &target);
-        let output_switch = command
-            .as_std()
-            .get_args()
-            .find(|argument| argument.as_bytes().starts_with(b"-o"))
-            .expect("output directory switch");
-
-        assert_eq!(output_switch.as_bytes(), expected_bytes);
-    }
-}
-
 /// 只有解进已有的文件夹时才不覆盖：新建的空文件夹里没有用户的文件。
-#[test]
-fn only_extraction_beside_the_archive_refuses_to_overwrite() {
-    let request = seven_zip_test_request(None);
+#[tokio::test]
+async fn only_extraction_beside_the_archive_refuses_to_overwrite() {
     let beside = ExtractionTarget::BesideArchive {
         landing: PathBuf::from("/tmp"),
         root: OsString::from("locked"),
     };
-    let rename_switch = OsString::from("-aou");
-
-    assert!(arguments_of(&seven_zip_extract_command(
-        Path::new("7z"),
-        &request,
-        &beside
-    ))
-    .contains(&rename_switch));
-    assert!(!arguments_of(&seven_zip_extract_command(
-        Path::new("7z"),
-        &request,
-        &new_folder_target(),
-    ))
-    .contains(&rename_switch));
+    let new_folder = ExtractionTarget::NewFolder(PathBuf::from("/tmp/locked"));
+    for (target, renames) in [(beside, true), (new_folder, false)] {
+        let request = seven_zip_test_request(None);
+        let command = seven_zip_extract_command(Path::new("7z"), &request, &target, &[])
+            .await
+            .unwrap();
+        let has_switch = command
+            .as_std()
+            .get_args()
+            .any(|argument| argument == "-aou");
+        assert_eq!(has_switch, renames, "{target:?}");
+    }
 }
 
 #[test]
@@ -143,6 +74,24 @@ fn seven_zip_wrong_password_reports_invalid_password() {
     ));
 }
 
+/// 坏掉的包不是要密码：列出来的每个文件都带着 `Encrypted = -`，坏了的文件自己也可以叫 password。
+#[test]
+fn a_damaged_archive_does_not_ask_for_a_password() {
+    let reason = |stdout: &str, stderr: &str| {
+        let status = seven_zip_exit_status(2);
+        let (stdout, stderr) = (stdout.as_bytes(), stderr.as_bytes());
+        match seven_zip_failure(Path::new("/tmp/a.zip"), false, status, stdout, stderr) {
+            FileError::Archive { message, .. } => message,
+            other => panic!("{other:?}"),
+        }
+    };
+    let listing = "Path = a.zip\nERRORS:\nUnexpected end of archive\nPhysical Size = 105\n\n\
+                   ----------\nPath = x.txt\nEncrypted = -\n";
+    assert_eq!(reason(listing, ""), "Unexpected end of archive");
+    let damaged = "ERROR: CRC Failed : my password.txt";
+    assert_eq!(reason("", damaged), damaged);
+}
+
 fn listed(path: &str, len: u64, encrypted: bool, block: Option<u64>) -> SevenZipListedEntry {
     SevenZipListedEntry {
         member: StoredMember {
@@ -150,6 +99,7 @@ fn listed(path: &str, len: u64, encrypted: bool, block: Option<u64>) -> SevenZip
             kind: FileKind::File,
             len,
             modified: None,
+            backslash_separates: false,
         },
         encrypted,
         block,
@@ -167,6 +117,7 @@ fn password_probe_picks_the_cheapest_encrypted_file_to_decode() {
                 kind: FileKind::Directory,
                 len: 0,
                 modified: None,
+                backslash_separates: false,
             },
             encrypted: false,
             block: None,

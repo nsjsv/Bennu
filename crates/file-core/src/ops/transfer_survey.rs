@@ -70,6 +70,16 @@ impl FilesystemFacts {
         })
     }
 
+    /// 放不下 `required_bytes` 时差多少；查不出还剩多少的算放得下。
+    fn shortage(self, destination: PathBuf, required_bytes: u64) -> Option<SpaceShortage> {
+        let available_bytes = self.available_bytes?;
+        (required_bytes > available_bytes).then_some(SpaceShortage {
+            destination,
+            required_bytes,
+            available_bytes,
+        })
+    }
+
     pub(crate) fn clones_copies(self) -> bool {
         matches!(
             self.kind,
@@ -167,30 +177,34 @@ impl TransferSurvey {
             .filter_map(|item| item.demand.clone())
             .collect::<Vec<_>>();
         tokio::task::spawn_blocking(move || {
-            let mut by_device: HashMap<u64, (PathBuf, u64, Option<u64>)> = HashMap::new();
+            let mut by_device: HashMap<u64, (PathBuf, u64, FilesystemFacts)> = HashMap::new();
             for (target_directory, bytes) in demands {
                 let Ok(facts) = FilesystemFacts::read(&target_directory) else {
                     continue;
                 };
                 let slot = by_device
                     .entry(facts.device)
-                    .or_insert_with(|| (target_directory, 0, facts.available_bytes));
+                    .or_insert_with(|| (target_directory, 0, facts));
                 slot.1 = slot.1.saturating_add(bytes);
             }
             by_device
                 .into_values()
-                .find_map(|(destination, required_bytes, available_bytes)| {
-                    let available_bytes = available_bytes?;
-                    (required_bytes > available_bytes).then_some(SpaceShortage {
-                        destination,
-                        required_bytes,
-                        available_bytes,
-                    })
+                .find_map(|(destination, required_bytes, facts)| {
+                    facts.shortage(destination, required_bytes)
                 })
         })
         .await
         .ok()
         .flatten()
+    }
+}
+
+/// 往 `directory` 里写 `required_bytes` 之前问一声，放不下就是错误。文件夹看不了的不在这里说，写的时候自己会报。
+pub(crate) fn refuse_without_space(directory: &Path, required_bytes: u64) -> Result<(), FileError> {
+    let facts = FilesystemFacts::read(directory).ok();
+    match facts.and_then(|facts| facts.shortage(directory.to_path_buf(), required_bytes)) {
+        Some(shortage) => Err(FileError::NotEnoughSpace(shortage)),
+        None => Ok(()),
     }
 }
 

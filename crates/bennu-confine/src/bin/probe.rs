@@ -13,6 +13,7 @@ fn main() {
             file.read(&mut first).map(drop)
         }),
         "write" => std::fs::File::create(argument(1)).and_then(|mut file| file.write_all(b"x")),
+        "list" => std::fs::read_dir(argument(1)).map(drop),
         "tcp" => {
             std::net::TcpStream::connect(("127.0.0.1", argument(1).parse().unwrap_or(1))).map(drop)
         }

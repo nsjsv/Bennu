@@ -65,6 +65,7 @@ pub use transfer_strategy::{
     copy_regular_file_payload, ficlone_supported, PayloadCopyOutcome, PayloadCopyStrategy,
     RegularFilePayloadCopy, TransferStrategyEngine,
 };
+pub(crate) use transfer_survey::refuse_without_space;
 pub use transfer_survey::{
     SpaceShortage, TransferOperation, TransferRequest, TransferSurvey, TransferTally,
 };

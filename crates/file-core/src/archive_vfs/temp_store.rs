@@ -10,7 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
@@ -161,37 +161,46 @@ async fn extract_file_member(
         "archive format is not supported for member extraction",
     ))?;
     let members = crate::archive_listing::list_archive_members_with_format(archive, format).await?;
-    let tree = ArchiveMemberTree::build(members);
+    let tree = ArchiveMemberTree::build(members.iter().cloned());
     let stored = tree.stored_file(inner).ok_or_else(|| FileError::Archive {
         path: archive.to_path_buf(),
         message: format!("archive member not found: {}", inner.display()),
     })?;
-    extract_member(archive, format, stored, output, password).await
+    // 同一个文件可以存了不止一份（往 tar 后面追加的、zip 里重复写的），整包解出来留下的是最后一份。
+    let mut copies = members
+        .iter()
+        .filter(|member| member.stored_path == stored)
+        .map(|member| member.len)
+        .collect::<Vec<_>>();
+    copies.pop();
+    extract_member(archive, format, stored, &copies, output, password).await
 }
 
 /// 成员解到 stdout、写进 `output`：zip/7z/rar 用 `7z e -so`，tar 一类用 `tar -x -O`。
-/// 两边都按字面匹配名字，不当通配符。
+/// 两边都按字面匹配名字，不当通配符。`earlier_copies` 是同名的、排在它前面的几份各多大。
 async fn extract_member(
     archive: &Path,
     format: ArchiveExtractionFormat,
     stored_member: &[u8],
+    earlier_copies: &[u64],
     output: tokio::fs::File,
     password: Option<&ArchivePassword>,
 ) -> Result<(), FileError> {
     let member = OsStr::from_bytes(stored_member);
-    let command = match format {
+    // tar 数得出要第几份；7z 会把同名的几份接着写出来，前面的跳过去。
+    let (command, skipped_bytes) = match format {
         ArchiveExtractionFormat::Tar => {
             let mut command = previewing_tar_command(archive);
             command
                 .arg("-x")
                 .arg("-O")
                 .arg("--no-wildcards")
-                .arg("--occurrence=1")
+                .arg(format!("--occurrence={}", earlier_copies.len() + 1))
                 .arg("-f")
                 .arg(archive)
                 .arg("--")
                 .arg(member);
-            command
+            (command, 0)
         }
         ArchiveExtractionFormat::Zip
         | ArchiveExtractionFormat::SevenZip
@@ -217,10 +226,13 @@ async fn extract_member(
                 .arg(member)
                 .stdin(Stdio::null())
                 .kill_on_drop(true);
-            command
+            let skipped_bytes = earlier_copies
+                .iter()
+                .fold(0_u64, |total, len| total.saturating_add(*len));
+            (command, skipped_bytes)
         }
     };
-    match run_member_to_file(command, output).await {
+    match run_member_to_file(command, skipped_bytes, output).await {
         Ok(()) => Ok(()),
         Err(MemberFailure::Io(source)) => Err(FileError::Archive {
             path: archive.to_path_buf(),
@@ -238,10 +250,11 @@ enum MemberFailure {
     Exited { status: ExitStatus, stderr: Vec<u8> },
 }
 
-/// 子进程 stdout 拷进目标文件。stderr 与拷贝并发读尽：子进程往 stderr 写诊断的同时 stdout
+/// 子进程 stdout 去掉开头 `skipped_bytes`，拷进目标文件。stderr 与拷贝并发读尽：子进程往 stderr 写诊断的同时 stdout
 /// 一直在流式输出，等 stdout 读完再收 stderr 会因管道写端阻塞互相卡死。
 async fn run_member_to_file(
     mut command: Command,
+    skipped_bytes: u64,
     mut output: tokio::fs::File,
 ) -> Result<(), MemberFailure> {
     let mut child = command
@@ -251,7 +264,12 @@ async fn run_member_to_file(
         .map_err(MemberFailure::Io)?;
     let mut stdout = child.stdout.take().expect("member stdout is piped");
     let stderr = collect_output(child.stderr.take().expect("member stderr is piped"));
-    let copied = tokio::io::copy(&mut stdout, &mut output).await;
+    let copied = async {
+        let mut skipped = (&mut stdout).take(skipped_bytes);
+        tokio::io::copy(&mut skipped, &mut tokio::io::sink()).await?;
+        tokio::io::copy(&mut stdout, &mut output).await
+    }
+    .await;
     let written = match copied {
         Ok(_) => output.flush().await,
         Err(error) => {

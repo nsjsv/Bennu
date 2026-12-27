@@ -5,6 +5,7 @@ fn access_becomes_launcher_flags_before_the_tool() {
     let access = ToolAccess::reading("/videos/a.mp4")
         .and_reading("/videos/a.srt")
         .and_writing("/tmp/out")
+        .and_listing("/videos")
         .with_gpu();
     let command = std_command("/bin/sh", &access);
     assert_eq!(
@@ -16,6 +17,8 @@ fn access_becomes_launcher_flags_before_the_tool() {
             "/videos/a.srt",
             "--write",
             "/tmp/out",
+            "--list",
+            "/videos",
             "--gpu",
             "--",
             "/bin/sh",

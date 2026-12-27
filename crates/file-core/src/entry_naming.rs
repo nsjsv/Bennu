@@ -134,6 +134,19 @@ pub(crate) fn entry_name_prefix(name: &OsStr, max_bytes: usize) -> &OsStr {
     }
 }
 
+/// 放不下的名字剪短主名，扩展名留全。
+pub(crate) fn shortened_entry_name(name: &OsStr, kind: EntryNameKind) -> OsString {
+    let (stem, extension) = split_entry_name(name, kind);
+    let Some(extension) = extension else {
+        return entry_name_prefix(name, ENTRY_NAME_MAX_BYTES).to_os_string();
+    };
+    let room = ENTRY_NAME_MAX_BYTES - extension.len() - 1;
+    let mut shortened = entry_name_prefix(&stem, room).to_os_string();
+    shortened.push(".");
+    shortened.push(extension);
+    shortened
+}
+
 /// `path` 旁边的隐藏名「.名字后缀」：没写完的、换下来的先放在那儿，认得出是谁的。名字太长时剪短，不然
 /// 名字本身建得出来的文件，反而因为多了后缀做不成。
 pub fn hidden_sibling_path(path: &Path, suffix: &str) -> PathBuf {

@@ -259,3 +259,53 @@ async fn an_opened_member_is_private_read_only_and_follows_its_archive() {
         .unwrap();
     assert_eq!(fs::read_to_string(open().await).unwrap(), "two");
 }
+
+/// 往包里追加同名的文件，旧的那份还在包里：打开、整包解压看到的都是后来的那一份。
+#[tokio::test]
+async fn a_file_stored_twice_is_the_later_one_everywhere() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source");
+    fs::create_dir_all(source.join("notes")).unwrap();
+    let note = source.join("notes/a.txt");
+    fs::write(&note, "the first draft").unwrap();
+    let tar = dir.path().join("a.tar");
+    let run_tar = |mode: &str| {
+        let mut command = Command::new("tar");
+        command
+            .arg(mode)
+            .arg(&tar)
+            .arg("notes")
+            .current_dir(&source);
+        assert!(command.status().unwrap().success());
+    };
+    run_tar("-cf");
+    fs::write(&note, "final").unwrap();
+    run_tar("-rf");
+    let mut archives = vec![tar];
+    if seven_zip_available() {
+        let zip = dir.path().join("b.zip");
+        let copies = ["the first draft", "final"]
+            .map(|contents| (b"notes/a.txt".to_vec(), contents.as_bytes().to_vec()));
+        fs::write(&zip, gbk_zip_bytes(&copies)).unwrap();
+        archives.push(zip);
+    }
+
+    for archive in archives {
+        let opened = materialize_archive_member_for_open(
+            &archive.join("notes/a.txt"),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read_to_string(opened).unwrap(), "final");
+
+        let placed = super::archive::extract(super::archive::smart(&archive))
+            .await
+            .placed;
+        assert_eq!(names_in(&placed), ["notes"]);
+        assert_eq!(names_in(&placed.join("notes")), ["a.txt"]);
+        let note = fs::read_to_string(placed.join("notes/a.txt")).unwrap();
+        assert_eq!(note, "final");
+    }
+}

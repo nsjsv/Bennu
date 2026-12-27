@@ -5,11 +5,15 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::fs::Metadata;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+use filetime::FileTime;
 
 use crate::archive_listing::ArchiveListingEntry;
 use crate::archive_vfs::normalized_member_segments;
+use crate::entry_naming::{shortened_entry_name, EntryNameKind};
 use crate::ops::move_to_available_name;
 use crate::{FileError, FileKind};
 
@@ -18,23 +22,29 @@ pub(crate) fn rename_to_display_names(
     destination: &Path,
     members: &[ArchiveListingEntry],
 ) -> Result<(), FileError> {
-    for (stored_prefix, display_name) in renamed_components(members) {
+    let (split, renamed): (Vec<_>, Vec<_>) = members
+        .iter()
+        .filter(|member| member.path.as_bytes() != member.stored_path)
+        .partition(|member| member.splits_at_backslashes());
+    for (stored_prefix, display_name) in renamed_components(&renamed) {
         let stored = Path::new(OsStr::from_bytes(&stored_prefix));
-        if let Some((directory, written)) = extracted_entry(destination, stored)? {
-            move_to_available_name(&written, &directory, OsStr::new(&display_name))?;
+        if let Some((written, metadata)) = extracted_entry(destination, stored)? {
+            let folder = written.parent().expect("解出来的都在 destination 里");
+            let kind = EntryNameKind::of_metadata(&metadata);
+            keeping_time_of(folder, || {
+                give_name(&written, folder, OsStr::new(&display_name), kind)
+            })?;
         }
     }
-    let (folders, files): (Vec<_>, Vec<_>) = members
-        .iter()
-        .filter(|member| member.path.contains('\\'))
+    let (folders, files): (Vec<_>, Vec<_>) = split
+        .into_iter()
         .partition(|member| member.kind == FileKind::Directory);
     for member in files.into_iter().chain(folders) {
         // 带 `..` 的不动：放过去就出了目标文件夹。
         let Some(mut segments) = normalized_member_segments(&member.path) else {
             continue;
         };
-        let stored = Path::new(member.path.trim_matches('/'));
-        let Some((_, written)) = extracted_entry(destination, stored)? else {
+        let Some((written, _)) = extracted_entry(destination, member.stored())? else {
             continue;
         };
         let is_folder = member.kind == FileKind::Directory;
@@ -50,31 +60,77 @@ pub(crate) fn rename_to_display_names(
             // 里面的都挪走了，这个空壳不要；还有东西就删不掉，留着。
             let _ = std::fs::remove_dir(&written);
         } else {
-            move_to_available_name(&written, &folder, &name)?;
+            give_name(&written, &folder, &name, EntryNameKind::File)?;
         }
     }
     Ok(())
 }
 
-/// 解出来的一项在哪个文件夹里、完整路径。没有的不用管：工具当成不安全路径跳过了，或者这次没选它。
-fn extracted_entry(
-    destination: &Path,
-    relative: &Path,
-) -> Result<Option<(PathBuf, PathBuf)>, FileError> {
-    let mut directory = destination.to_path_buf();
-    if let Some(folders) = relative.parent() {
-        for folder in folders {
-            directory.push(folder);
-            if !entry_metadata(&directory)?.is_some_and(|metadata| metadata.is_dir()) {
-                return Ok(None);
-            }
+/// GBK 一个字两个字节，转成 UTF-8 是三个：Windows 上放得下的名字，这里放不下时剪短。
+fn give_name(
+    written: &Path,
+    folder: &Path,
+    name: &OsStr,
+    kind: EntryNameKind,
+) -> Result<(), FileError> {
+    match move_to_available_name(written, folder, name) {
+        Err(FileError::Rename { source, .. })
+            if source.kind() == std::io::ErrorKind::InvalidFilename =>
+        {
+            move_to_available_name(written, folder, &shortened_entry_name(name, kind)).map(drop)
         }
+        named => named.map(drop),
     }
-    let Some(name) = relative.file_name() else {
+}
+
+/// 在解出来的文件夹里动东西，它自己的时间还是包里存的那个。
+pub(super) fn keeping_time_of<T>(
+    folder: &Path,
+    change: impl FnOnce() -> Result<T, FileError>,
+) -> Result<T, FileError> {
+    let before = folder.metadata().map_err(|source| FileError::Metadata {
+        path: folder.to_path_buf(),
+        source,
+    })?;
+    let changed = change()?;
+    // 有的网络位置不让设时间。东西都对，7z 自己设不上时也不算失败。
+    let _ = filetime::set_file_mtime(folder, FileTime::from_last_modification_time(&before));
+    Ok(changed)
+}
+
+/// 解出来的一项。没有的不用管：工具当成不安全路径跳过了，或者这次没选它。
+pub(super) fn extracted_entry(
+    destination: &Path,
+    stored: &Path,
+) -> Result<Option<(PathBuf, Metadata)>, FileError> {
+    let (Some(folder), Some(name)) = (stored.parent(), stored.file_name()) else {
         return Ok(None);
     };
-    let entry = directory.join(name);
-    Ok(entry_metadata(&entry)?.map(|_| (directory, entry)))
+    let Some(folder) = extracted_folder(destination, folder)? else {
+        return Ok(None);
+    };
+    let entry = folder.join(name);
+    Ok(entry_metadata(&entry)?.map(|metadata| (entry, metadata)))
+}
+
+/// 解出来的文件夹。成员的路径是别人写的：带 `..` 的、中间有一层是链接的都当没有，不然就走到外面去了。
+pub(super) fn extracted_folder(
+    destination: &Path,
+    stored: &Path,
+) -> Result<Option<PathBuf>, FileError> {
+    let mut folder = destination.to_path_buf();
+    for level in stored.components() {
+        match level {
+            Component::Normal(name) => folder.push(name),
+            // 解压工具去掉了开头的 `/`、`./`。
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => continue,
+            Component::ParentDir => return Ok(None),
+        }
+        if !entry_metadata(&folder)?.is_some_and(|metadata| metadata.is_dir()) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(folder))
 }
 
 /// `destination` 里的文件夹 `relative`，没有的一层层建好。中间有一层是别的东西（链接也算）时没有。
@@ -101,7 +157,7 @@ fn real_folder(destination: &Path, relative: &Path) -> Result<Option<PathBuf>, F
 }
 
 /// 这一项本身（不跟随链接）；没有时是 `None`。
-fn entry_metadata(path: &Path) -> Result<Option<std::fs::Metadata>, FileError> {
+pub(super) fn entry_metadata(path: &Path) -> Result<Option<Metadata>, FileError> {
     match path.symlink_metadata() {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -114,12 +170,9 @@ fn entry_metadata(path: &Path) -> Result<Option<std::fs::Metadata>, FileError> {
 
 /// 要改名的每一层：磁盘上写出的路径（包里存的前缀）→ 这一层的显示名。没有单独条目的
 /// 中间目录也在里面。深的在前：先改上层目录，下层的路径就对不上了。
-fn renamed_components(members: &[ArchiveListingEntry]) -> Vec<(Vec<u8>, String)> {
+fn renamed_components(members: &[&ArchiveListingEntry]) -> Vec<(Vec<u8>, String)> {
     let mut renames = BTreeMap::new();
-    for member in members
-        .iter()
-        .filter(|member| member.path.as_bytes() != member.stored_path)
-    {
+    for member in members {
         let stored_parts = member
             .stored_path
             .split(|byte| *byte == b'/')
@@ -151,7 +204,7 @@ mod tests {
         ArchiveListingEntry {
             path: display.to_owned(),
             stored_path: stored.to_vec(),
-            kind: if display.ends_with(['/', '\\']) {
+            kind: if display.ends_with('/') {
                 FileKind::Directory
             } else {
                 FileKind::File
@@ -164,9 +217,9 @@ mod tests {
     #[test]
     fn every_level_that_differs_is_renamed_deepest_first() {
         let renames = renamed_components(&[
-            member(b"\xce\xc4/", "文/"),
-            member(b"\xce\xc4/b\xb1.txt", "文/b报.txt"),
-            member(b"plain/\xb2/c.txt", "plain/档/c.txt"),
+            &member(b"\xce\xc4/", "文/"),
+            &member(b"\xce\xc4/b\xb1.txt", "文/b报.txt"),
+            &member(b"plain/\xb2/c.txt", "plain/档/c.txt"),
         ]);
 
         assert_eq!(
@@ -177,6 +230,30 @@ mod tests {
                 (b"\xce\xc4".to_vec(), "文".to_owned()),
             ]
         );
+    }
+
+    /// GBK 一个字两个字节，转成 UTF-8 是三个：Windows 上放得下的名字这里放不下。
+    #[test]
+    fn a_display_name_too_long_for_the_disk_is_cut_short() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let long = format!("{}.txt", "报".repeat(100));
+        let stored = encoding_rs::GBK.encode(&long).0.into_owned();
+        for raw in [&stored[..], b"\xb1\xa8.txt"] {
+            std::fs::write(directory.path().join(OsStr::from_bytes(raw)), raw).unwrap();
+        }
+
+        rename_to_display_names(
+            directory.path(),
+            &[member(&stored, &long), member(b"\xb1\xa8.txt", "报.txt")],
+        )
+        .expect("rename");
+
+        let shortened = format!("{}.txt", "报".repeat(83));
+        assert_eq!(
+            std::fs::read(directory.path().join(shortened)).unwrap(),
+            stored
+        );
+        assert!(directory.path().join("报.txt").exists());
     }
 
     #[test]
@@ -219,8 +296,8 @@ mod tests {
             &destination,
             &[
                 member(b"link/\xb1\xa8.txt", "link/报.txt"),
-                member(b"link/a\\b.txt", "link/a\\b.txt"),
-                member(b"link\\planted.txt", "link\\planted.txt"),
+                member(b"link/a\\b.txt", "link/a/b.txt"),
+                member(b"link\\planted.txt", "link/planted.txt"),
             ],
         )
         .expect("rename");
@@ -237,6 +314,21 @@ mod tests {
         assert!(destination.join("link\\planted.txt").exists());
     }
 
+    /// 成员的路径往上走：照着它找，改的就是旁边用户自己的文件。
+    #[test]
+    fn members_named_upwards_do_not_lead_the_renaming_outside() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let destination = dir.path().join("out");
+        std::fs::create_dir(&destination).unwrap();
+        let mine = dir.path().join(OsStr::from_bytes(b"\xb1\xa8.txt"));
+        std::fs::write(&mine, b"mine").unwrap();
+
+        rename_to_display_names(&destination, &[member(b"../\xb1\xa8.txt", "../报.txt")])
+            .expect("rename");
+
+        assert!(mine.exists());
+    }
+
     #[test]
     fn names_with_backslashes_become_folders_inside_the_destination() {
         let outside = tempfile::tempdir().expect("temp dir");
@@ -248,9 +340,9 @@ mod tests {
         rename_to_display_names(
             &destination,
             &[
-                member(b"docs\\empty\\", "docs\\empty\\"),
-                member(b"docs\\a.txt", "docs\\a.txt"),
-                member(b"..\\escape.txt", "..\\escape.txt"),
+                member(b"docs\\empty\\", "docs/empty/"),
+                member(b"docs\\a.txt", "docs/a.txt"),
+                member(b"..\\escape.txt", "../escape.txt"),
             ],
         )
         .expect("rename");

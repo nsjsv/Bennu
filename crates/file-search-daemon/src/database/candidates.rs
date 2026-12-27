@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use file_search::filter_semantics::ResolvedFilters;
+use file_search::similar_names::letters_in_order;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
 use rusqlite::{params_from_iter, Connection, Row};
@@ -148,15 +149,9 @@ pub(in crate::database) fn register_name_search(connection: &Connection) -> rusq
         2,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |arguments| {
-            let mut rest = arguments.get_raw(0).as_str()?;
+            let search_name = arguments.get_raw(0).as_str()?;
             let term = arguments.get_raw(1).as_str()?;
-            Ok(term.chars().all(|letter| match rest.find(letter) {
-                Some(at) => {
-                    rest = &rest[at + letter.len_utf8()..];
-                    true
-                }
-                None => false,
-            }))
+            Ok(letters_in_order(term, search_name))
         },
     )
 }

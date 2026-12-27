@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use nucleo_matcher::chars::normalize;
 use nucleo_matcher::pattern::{Atom, AtomKind, CaseMatching, Normalization};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use unicode_segmentation::UnicodeSegmentation;
@@ -94,6 +95,24 @@ impl SimilarNames {
         }
         ranges
     }
+}
+
+/// 规范化的词，字母按先后都在规范化名称里：过不了这一关的不用打分。哪些字母算一个，和打分同一条规则
+/// （ł 当 l、ø 当 o，规范化不管它们）。
+pub fn letters_in_order(term: &str, search_name: &str) -> bool {
+    if search_name.is_ascii() {
+        let mut rest = search_name;
+        return term.chars().all(|wanted| match rest.find(wanted) {
+            Some(at) => {
+                rest = &rest[at + wanted.len_utf8()..];
+                true
+            }
+            None => false,
+        });
+    }
+    let mut letters = search_name.chars();
+    term.chars()
+        .all(|wanted| letters.any(|letter| letter == wanted || normalize(letter) == wanted))
 }
 
 #[cfg(test)]

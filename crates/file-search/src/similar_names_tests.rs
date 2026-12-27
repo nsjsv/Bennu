@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_matching::normalize_search_text;
 
 fn score(query: &str, name: &str) -> Option<u32> {
     SimilarNames::new(&SearchTerms::parse(query))
@@ -29,6 +30,24 @@ fn letters_skipped_in_a_name_still_find_it() {
     ] {
         assert_eq!(score(query, name), None, "{query} 不找 {name}");
     }
+}
+
+/// 索引先拿它筛一遍再打分：打分认得的都得放过去。
+#[test]
+fn whatever_scores_has_its_letters_in_order() {
+    for (query, name) in [
+        ("rdme", "README.md"),
+        ("lodz", "łódź.txt"),
+        ("smorre", "Smørrebrød"),
+    ] {
+        assert!(score(query, name).is_some(), "{query} 找 {name}");
+        let terms = SearchTerms::parse(query);
+        let search_name = normalize_search_text(name);
+        assert!(terms
+            .iter()
+            .all(|term| letters_in_order(term, &search_name)));
+    }
+    assert!(!letters_in_order("lodz", "łod.txt"));
 }
 
 /// 隔得少的更像。

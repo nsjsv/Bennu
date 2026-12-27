@@ -321,19 +321,40 @@ impl Painter<'_> {
     /// 圆角矩形（边可以落在小数像素上，`edges` 是左、上、右、下）里面直接换成 `color`，不和原来的像素混：半透明的底
     /// 上再放一块圆角的、更透的底，或者几块同色的叠在一起不越叠越实。
     pub fn replace_rounded_edges(&mut self, edges: [f32; 4], radius: f32, color: Color) {
+        self.replace_partly(edges, radius, color, 1.0);
+    }
+
+    fn replace_partly(&mut self, edges: [f32; 4], radius: f32, color: Color, strength: f32) {
         let [left, top, right, bottom] = edges;
         let shape = RoundedShape::from_edges(left, top, right, bottom, radius);
         let mask = whole_pixels(edges).map(|rect| (rect, self.caches.corners.mask_for(&shape)));
         self.record(
             shape.pixel_bounds(),
-            Command::Replace { shape, mask, color },
+            Command::Replace {
+                shape,
+                mask,
+                color,
+                strength,
+            },
         );
     }
 
     /// 同 [`Self::replace_rounded_edges`]，整像素对齐的。
     pub fn replace_rounded_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        self.replace_rounded_rect_partly(rect, radius, color, 1.0);
+    }
+
+    /// 同 [`Self::replace_rounded_rect`]，只换到 `strength`（0..=1），剩下几成还是原来的（正淡入淡出的一块）。先把
+    /// `color` 淡下去再换不行：底下的花样一开始就整个没了，淡完那一下又整个跳出来。
+    pub fn replace_rounded_rect_partly(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        color: Color,
+        strength: f32,
+    ) {
         let edges = [rect.x, rect.y, rect.right(), rect.bottom()].map(|edge| edge as f32);
-        self.replace_rounded_edges(edges, radius, color);
+        self.replace_partly(edges, radius, color, strength);
     }
 
     fn fill_shape(&mut self, shape: RoundedShape, color: Color) {

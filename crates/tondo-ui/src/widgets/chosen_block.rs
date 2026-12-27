@@ -76,6 +76,7 @@ impl<S: 'static> Widget<S> for BlockCard {
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
         let radius = cx.px(cx.theme.radius.control);
-        cx.lay(painter, cx.bounds, radius, cx.theme.palette.tone(self.0));
+        let color = cx.theme.palette.tone(self.0);
+        cx.lay(painter, cx.bounds, radius, color, 1.0);
     }
 }

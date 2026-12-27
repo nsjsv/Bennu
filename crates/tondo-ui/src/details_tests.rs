@@ -404,3 +404,35 @@ fn stripes_stay_where_they_are_when_rows_come_and_go() {
         [false, true, false, true, false, false]
     );
 }
+
+/// 选中的底淡入淡出时，底下的条纹跟着一点点露出来、盖住：那一格的颜色一直在条纹色和选中色之间，不先变成没有条纹的
+/// 底、淡完再跳出来。
+#[test]
+fn a_stripe_shows_through_while_the_selection_over_it_fades() {
+    let mut harness = sheet([150.0, 80.0, 120.0]);
+    // 第二行有条纹；取没有字的地方。
+    let striped = |harness: &Harness<Sheet>| harness.pixel(401, (HEADER + ROW * 1.5) as i32);
+    let plain = striped(&harness);
+    harness.change(|app| app.selection = Selection::only(1));
+    harness.settle();
+    let chosen = striped(&harness);
+    assert_ne!(plain, chosen);
+    for selection in [Selection::default(), Selection::only(1)] {
+        harness.change(|app| app.selection = selection);
+        let mut frames = 0;
+        while harness.wants_frame() && frames < 120 {
+            harness.frame();
+            let now = striped(&harness);
+            for ((now, plain), chosen) in now.into_iter().zip(plain).zip(chosen) {
+                let between =
+                    plain.min(chosen).saturating_sub(1)..=plain.max(chosen).saturating_add(1);
+                assert!(
+                    between.contains(&now),
+                    "第 {frames} 帧：{now} 不在 {between:?}"
+                );
+            }
+            frames += 1;
+        }
+        assert!(frames > 3, "淡入淡出，不是一下子换");
+    }
+}

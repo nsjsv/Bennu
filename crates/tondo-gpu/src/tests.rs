@@ -357,7 +357,8 @@ fn rounded_groups_match_the_cpu() {
     assert_close(&cpu, &gpu, 2);
 }
 
-/// 圆角里面整块换掉的（半透明的底上更透的面板、叠着的选中块）：整像素对齐的、边在小数像素上的、只露出一角的。
+/// 圆角里面整块换掉的（半透明的底上更透的面板、叠着的选中块）：整像素对齐的、边在小数像素上的、只露出一角的、只换
+/// 几成的。
 #[test]
 fn replaced_rounded_rects_match_the_cpu() {
     let Some(context) = context() else {
@@ -377,6 +378,11 @@ fn replaced_rounded_rects_match_the_cpu() {
             painter
                 .clipped(Rect::new(130, 90, 60, 50))
                 .replace_rounded_rect(Rect::new(140, 80, 160, 100), 20.0, glass);
+            painter.fill_rect(Rect::new(200, 100, 110, 45), Color::hex(0x202020));
+            for (top, strength) in [(96, 0.3), (130, 0.8)] {
+                let fading = Rect::new(206, top, 90, 30);
+                painter.replace_rounded_rect_partly(fading, 10.0, glass, strength);
+            }
         });
     });
     assert_close(&cpu, &gpu, 2);

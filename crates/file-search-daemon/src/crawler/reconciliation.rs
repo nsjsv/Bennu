@@ -145,6 +145,8 @@ impl SearchIndexer {
         Ok(())
     }
 
+    /// 一批里既有文件夹又有它里面的东西时各核对各的：已知的文件夹只列它自己那一层，里面深处变了什么要靠它们自己的
+    /// 路径。只有整个没了的、进不去的、头一次整棵扫过的，里面的才不用再看。
     pub(super) async fn reconcile_changed_paths(
         &self,
         changed_paths: Vec<PathBuf>,
@@ -153,51 +155,73 @@ impl SearchIndexer {
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
         ensure_not_cancelled(cancellation)?;
-        let changed_paths = self.collapse_paths_by_owning_root(changed_paths);
-        for changed_path in changed_paths {
-            report_progress_if_due(stats, containing_directory(&changed_path), on_progress);
-            ensure_not_cancelled(cancellation)?;
-            match self.observe_index_path(&changed_path)? {
-                FilesystemObservation::Complete(entry)
-                    if entry.kind() == SearchFileKind::Directory =>
-                {
-                    if self
-                        .writer
-                        .directory_snapshot(changed_path.clone())?
-                        .is_some()
+        for root in self.config.available_roots() {
+            let mut owned: Vec<&PathBuf> = changed_paths
+                .iter()
+                .filter(|path| self.config.owning_root(path) == Some(root.as_path()))
+                .collect();
+            // 排好以后文件夹在前，它里面的都紧跟着它。
+            owned.sort_unstable();
+            owned.dedup();
+            let mut settled: Option<PathBuf> = None;
+            for changed_path in owned {
+                if (settled.as_ref()).is_some_and(|above| changed_path.starts_with(above)) {
+                    continue;
+                }
+                report_progress_if_due(stats, containing_directory(changed_path), on_progress);
+                ensure_not_cancelled(cancellation)?;
+                match self.observe_index_path(changed_path)? {
+                    FilesystemObservation::Complete(entry)
+                        if entry.kind() == SearchFileKind::Directory =>
                     {
-                        self.reconcile_directory(&changed_path, stats, cancellation, on_progress)
+                        if self
+                            .writer
+                            .directory_snapshot(changed_path.clone())?
+                            .is_some()
+                        {
+                            self.reconcile_directory(
+                                changed_path,
+                                stats,
+                                cancellation,
+                                on_progress,
+                            )
                             .await?;
-                    } else {
-                        self.delete_scope(&changed_path, false, stats)?;
-                        self.cold_scan_scope(&changed_path, stats, cancellation, on_progress)
+                        } else {
+                            self.delete_scope(changed_path, false, stats)?;
+                            self.cold_scan_scope(changed_path, stats, cancellation, on_progress)
+                                .await?;
+                            settled = Some(changed_path.clone());
+                        }
+                    }
+                    FilesystemObservation::Complete(entry)
+                        if entry.kind() == SearchFileKind::File =>
+                    {
+                        if self
+                            .writer
+                            .directory_snapshot(changed_path.clone())?
+                            .is_some()
+                        {
+                            self.delete_scope(changed_path, true, stats)?;
+                        }
+                        self.index_observed_batch(vec![entry], stats, cancellation, on_progress)
                             .await?;
                     }
-                }
-                FilesystemObservation::Complete(entry) if entry.kind() == SearchFileKind::File => {
-                    if self
-                        .writer
-                        .directory_snapshot(changed_path.clone())?
-                        .is_some()
-                    {
-                        self.delete_scope(&changed_path, true, stats)?;
+                    FilesystemObservation::Complete(_) => {
+                        self.delete_scope(changed_path, false, stats)?;
                     }
-                    self.index_observed_batch(vec![entry], stats, cancellation, on_progress)
-                        .await?;
+                    FilesystemObservation::Inaccessible { scope } => {
+                        self.mark_scope_inaccessible(&scope, false, stats)?;
+                        settled = Some(scope);
+                    }
+                    FilesystemObservation::Missing { scope }
+                    | FilesystemObservation::PolicyExcluded { scope } => {
+                        let directory_changed =
+                            self.writer.directory_snapshot(scope.clone())?.is_some();
+                        self.delete_scope(&scope, directory_changed, stats)?;
+                        settled = Some(scope);
+                    }
+                    FilesystemObservation::DelegatedToNestedRoot { .. } => {}
                 }
-                FilesystemObservation::Complete(_) => {
-                    self.delete_scope(&changed_path, false, stats)?;
-                }
-                FilesystemObservation::Inaccessible { scope } => {
-                    self.mark_scope_inaccessible(&scope, false, stats)?;
-                }
-                FilesystemObservation::Missing { scope }
-                | FilesystemObservation::PolicyExcluded { scope } => {
-                    let directory_changed =
-                        self.writer.directory_snapshot(scope.clone())?.is_some();
-                    self.delete_scope(&scope, directory_changed, stats)?;
-                }
-                FilesystemObservation::DelegatedToNestedRoot { .. } => {}
             }
         }
         Ok(())
@@ -359,6 +383,7 @@ impl SearchIndexer {
         .await
     }
 
+    /// 重新列一个已知的文件夹。里面还记着进不去的子文件夹（它跟着上级一起藏起来的）也一层层重新列。
     async fn reconcile_directory(
         &self,
         directory: &Path,
@@ -366,8 +391,24 @@ impl SearchIndexer {
         cancellation: &CancellationToken,
         on_progress: &mut impl FnMut(IndexMaintenanceProgress),
     ) -> SearchResult<()> {
+        let mut waiting = vec![directory.to_path_buf()];
+        while let Some(directory) = waiting.pop() {
+            let hidden = self.list_known_directory(&directory, stats, cancellation, on_progress);
+            waiting.extend(hidden.await?);
+        }
+        Ok(())
+    }
+
+    /// 列 `directory` 这一层，交回里面还记着进不去的子文件夹。
+    async fn list_known_directory(
+        &self,
+        directory: &Path,
+        stats: &mut RebuildStats,
+        cancellation: &CancellationToken,
+        on_progress: &mut impl FnMut(IndexMaintenanceProgress),
+    ) -> SearchResult<Vec<PathBuf>> {
         let Some((root, boundary)) = self.observable_boundary_for_path(directory)? else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let mut walker = match boundary.walk_directory(
             directory,
@@ -377,16 +418,17 @@ impl SearchIndexer {
             FilesystemObservation::Complete(walker) => walker,
             FilesystemObservation::Inaccessible { scope } => {
                 self.mark_scope_inaccessible(&scope, true, stats)?;
-                return Ok(());
+                return Ok(Vec::new());
             }
             FilesystemObservation::Missing { scope }
             | FilesystemObservation::PolicyExcluded { scope } => {
                 self.delete_scope(&scope, true, stats)?;
-                return Ok(());
+                return Ok(Vec::new());
             }
-            FilesystemObservation::DelegatedToNestedRoot { .. } => return Ok(()),
+            FilesystemObservation::DelegatedToNestedRoot { .. } => return Ok(Vec::new()),
         };
         let mut pending_batch = PendingClassificationBatch::new();
+        let mut hidden = Vec::new();
 
         while let Some(event) = walker.next_event()? {
             ensure_not_cancelled(cancellation)?;
@@ -404,21 +446,25 @@ impl SearchIndexer {
                         .await?;
                 }
                 TraversalEvent::Entry(entry) if entry.kind() == SearchFileKind::Directory => {
-                    if self
-                        .writer
-                        .directory_snapshot(entry.path().to_path_buf())?
-                        .is_none()
-                    {
-                        self.delete_scope(entry.path(), false, stats)?;
-                        self.crawl_directory_tree(
-                            &boundary,
-                            &root,
-                            entry.path(),
-                            stats,
-                            cancellation,
-                            on_progress,
-                        )
-                        .await?;
+                    match self.writer.directory_snapshot(entry.path().to_path_buf())? {
+                        None => {
+                            self.delete_scope(entry.path(), false, stats)?;
+                            self.crawl_directory_tree(
+                                &boundary,
+                                &root,
+                                entry.path(),
+                                stats,
+                                cancellation,
+                                on_progress,
+                            )
+                            .await?;
+                        }
+                        Some(known) => match known.observation_state {
+                            EntryObservationState::Observable => {}
+                            EntryObservationState::Inaccessible => {
+                                hidden.push(entry.path().to_path_buf());
+                            }
+                        },
                     }
                 }
                 TraversalEvent::Entry(_) => {}
@@ -458,7 +504,8 @@ impl SearchIndexer {
             cancellation,
             on_progress,
         )
-        .await
+        .await?;
+        Ok(hidden)
     }
 
     fn reconcile_known_direct_children(

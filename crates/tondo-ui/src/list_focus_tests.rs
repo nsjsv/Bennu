@@ -8,7 +8,8 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::{
-    context_menu, list, menu_item, row, text, App, Element, Selection, WindowId, MAIN_WINDOW,
+    context_menu, list, menu_item, nav_sizes, row, text, App, Element, Selection, WindowId,
+    MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 400;
@@ -166,7 +167,8 @@ fn a_middle_press_reports_what_it_landed_on_without_choosing_it() {
     // 侧栏第二项（下载）、列表第二行。
     let second_place = (
         f64::from(places.x + 20),
-        f64::from(places.y) + 4.0 + 40.0 + 2.0 + 20.0,
+        f64::from(places.y)
+            + f64::from(nav_sizes::TOP + nav_sizes::ROW_GAP + nav_sizes::ROW_HEIGHT * 1.5),
     );
     let second_row = (f64::from(rows.x + 20), f64::from(rows.y) + ROW * 1.5);
     for (x, y) in [center(tab), center(segment), second_place, second_row] {

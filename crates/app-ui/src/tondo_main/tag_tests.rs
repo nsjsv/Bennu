@@ -4,7 +4,7 @@ use bennu_sidebar::{DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH}
 use file_core::TagColor;
 use file_search::{TagFilter, TagJoin};
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Rect};
-use tondo_ui::{Dots, Item, List, MenuButton, TextInput, MAIN_WINDOW};
+use tondo_ui::{nav_sizes, Dots, Item, List, MenuButton, TextInput, MAIN_WINDOW};
 
 use super::test_window::{Window, SIZE};
 use super::MainShell;
@@ -89,7 +89,8 @@ fn every_color_fits_across_a_narrow_row() {
         window.run(Message::Tags(TagMessage::NamingStarted(surface, target)));
         // 头一个是打名字那一行自己的圆点。
         let colors = &dots(window)[1..=TagColor::ALL.len()];
-        assert_eq!(colors[0].x, mark.x, "{surface:?}");
+        let middle = |dot: Rect| 2 * dot.x + dot.width;
+        assert_eq!(middle(colors[0]), middle(mark), "{surface:?}");
         for pair in colors.windows(2) {
             assert_eq!(pair[0].width, pair[1].width, "{surface:?}");
             assert_eq!(pair[0].y, pair[1].y, "{surface:?}");
@@ -118,7 +119,11 @@ fn the_page_of_all_tags_lists_them_beside_what_has_the_picked_one() {
 
     // 「所有标签」紧接在最后一个标签下面。
     let last = in_sidebar[in_sidebar.len() - 1];
-    let all = (f64::from(last.x + 30), f64::from(last.y + 42 + 6));
+    let step = nav_sizes::ROW_HEIGHT + nav_sizes::ROW_GAP;
+    let all = (
+        f64::from(last.x + 30),
+        f64::from(last.y + 6) + f64::from(step),
+    );
     window.press(all, PointerButton::Primary);
     assert_eq!(
         files(&window).x,
@@ -224,7 +229,11 @@ fn pressing_the_tags_caption_folds_the_section() {
     let mut window = window();
     let marks = |window: &Window| window.runtime.bounds_of::<Dots>(MAIN_WINDOW).len();
     let first = window.runtime.bounds_of::<Dots>(MAIN_WINDOW)[0];
-    let caption = (f64::from(first.x + 10), f64::from(first.y) - 28.0);
+    let up = nav_sizes::ROW_HEIGHT / 2.0 + nav_sizes::CAPTION_HEIGHT / 2.0;
+    let caption = (
+        f64::from(first.x + 10),
+        f64::from(first.y + first.height / 2) - f64::from(up),
+    );
     let listed = marks(&window);
     window.press(caption, PointerButton::Primary);
     assert_eq!(marks(&window), 0);

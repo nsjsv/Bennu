@@ -84,7 +84,7 @@ impl SettingsSnapshot {
                 ..Edges::ZERO
             }),
             WindowControlSide::Right => row![name].padding(Edges {
-                left: RAIL_INSET + 16.0,
+                left: RAIL_INSET + tondo_ui::nav_sizes::INSET,
                 ..Edges::ZERO
             }),
         };

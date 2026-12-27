@@ -4,14 +4,15 @@
 use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
-use crate::{nav, nav_entry, App, Element, Icon, NavEntry, Presence, WindowId};
+use crate::{nav, nav_entry, nav_sizes, App, Element, Icon, NavEntry, Presence, WindowId};
 
 const WIDTH: u32 = 240;
-/// 和导航里的尺寸一样（逻辑像素，测试窗口缩放是 1）：顶上留的、小标题、一行加行间、组间。
-const TOP: f64 = 4.0;
-const CAPTION: f64 = 30.0;
-const STEP: f64 = 42.0;
-const GROUP_GAP: f64 = 10.0;
+const TOP: f64 = nav_sizes::TOP as f64;
+const CAPTION: f64 = nav_sizes::CAPTION_HEIGHT as f64;
+const HALF: f64 = nav_sizes::ROW_HEIGHT as f64 / 2.0;
+/// 一行加行间。
+const STEP: f64 = 2.0 * HALF + nav_sizes::ROW_GAP as f64;
+const GROUP_GAP: f64 = nav_sizes::GROUP_GAP as f64;
 
 /// 「位置」两项、「标签」三项（乙下面有丙）、「设备」一项。
 struct Side {
@@ -82,7 +83,7 @@ fn side() -> Harness<Side> {
 
 /// 第一组第 `index` 项、第二组小标题、第二组第 `index` 项、第三组小标题的中间。
 fn place(index: usize) -> f64 {
-    TOP + index as f64 * STEP + 20.0
+    TOP + index as f64 * STEP + HALF
 }
 
 fn tags() -> f64 {
@@ -90,7 +91,7 @@ fn tags() -> f64 {
 }
 
 fn tag(index: usize) -> f64 {
-    tags() + CAPTION / 2.0 + index as f64 * STEP + 20.0
+    tags() + CAPTION / 2.0 + index as f64 * STEP + HALF
 }
 
 fn devices() -> f64 {
@@ -175,7 +176,7 @@ fn a_whole_group_moves_by_its_caption() {
     drag(&mut harness, devices(), 5.0);
     assert_eq!(captions(&harness), ["设备", "", "标签"]);
     // 没有小标题的组自己拖不起来：按在它的项上拖的是那一项。
-    harness.click(60.0, TOP + CAPTION + 20.0);
+    harness.click(60.0, TOP + CAPTION + HALF);
     harness.settle();
     assert_eq!(harness.runtime.app().place, "U 盘", "点得到新位置上的项");
 }
@@ -185,7 +186,7 @@ fn an_item_that_is_not_mounted_looks_fainter() {
     let mut harness = side();
     // 名字、图标那一条里最亮的一点（深色底上的字）。
     let brightest = |harness: &Harness<Side>| {
-        let y = devices() + CAPTION / 2.0 + 20.0;
+        let y = devices() + CAPTION / 2.0 + HALF;
         (16..120)
             .flat_map(|x| (-10..10).map(move |dy| (x, y as i32 + dy)))
             .map(|(x, y)| harness.pixel(x, y)[1])
@@ -208,7 +209,7 @@ fn rows_added_while_others_are_moving_join_in() {
     harness.change(|app| app.sections[2].1.push(("移动硬盘", 0)));
     harness.frames(2);
     harness.settle();
-    harness.click(60.0, devices() + CAPTION / 2.0 + STEP + 20.0);
+    harness.click(60.0, devices() + CAPTION / 2.0 + STEP + HALF);
     harness.settle();
     assert_eq!(harness.runtime.app().place, "移动硬盘");
 }

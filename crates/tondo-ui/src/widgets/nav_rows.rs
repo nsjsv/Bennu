@@ -8,9 +8,11 @@ use tondo::{Spring, SpringParams};
 
 use super::super::appear::Appear;
 use super::super::text::text;
-use super::{
-    Fold, Nav, NavEntry, CAPTION_HEIGHT, GROUP_GAP, INSET, QUIET_GAP, ROW_GAP, ROW_HEIGHT, TOP,
+use super::sizes::{
+    AXIS, CAPTION_HEIGHT, DRAWN_HEIGHT, GROUP_GAP, INSET, LABEL, NOTE_HEIGHT, QUIET_GAP, ROW_GAP,
+    ROW_HEIGHT, TOP,
 };
+use super::{Fold, Nav, NavEntry};
 use crate::element::{Element, Key};
 use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
@@ -22,9 +24,9 @@ use crate::widget::{LayoutCx, Slot};
 pub(super) enum RowKind {
     Caption,
     Entry(usize),
-    /// 一行灰字：和项里的图标对齐，竖着在中间。
+    /// 一行灰字：和项的名字对齐。
     Note,
-    /// 应用自己画的一行：和项一样宽、一样高。
+    /// 应用自己画的一行：和项一样宽。
     Drawn,
 }
 
@@ -59,7 +61,9 @@ impl<T> Row<T> {
         match self.kind {
             RowKind::Caption if self.group.0.is_empty() => 0.0,
             RowKind::Caption => CAPTION_HEIGHT,
-            RowKind::Entry(_) | RowKind::Note | RowKind::Drawn => ROW_HEIGHT,
+            RowKind::Entry(_) => ROW_HEIGHT,
+            RowKind::Note => NOTE_HEIGHT,
+            RowKind::Drawn => DRAWN_HEIGHT,
         }
     }
 }
@@ -72,23 +76,30 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self
     }
 
-    /// 点刚加的这一组的小标题收起、展开它，后面跟一个箭头说现在是哪样。收着时列哪些由应用定，这里只管把少了的行收回去。
+    /// 点刚加的这一组的小标题收起、展开它；指针停在小标题上时后面淡出一个箭头。收着时只剩小标题和它右边的控件，这一组
+    /// 已经加的、接着加的都不列。
     pub fn section_folds(mut self, open: bool, on_toggle: impl Fn(&mut S) + 'static) -> Self {
         let section = self.sections.last_mut().expect("先加一组");
         section.fold = Some(Fold {
             open,
             on_toggle: Rc::new(on_toggle),
         });
+        if !open {
+            section.tucked = section.entries.len();
+            section.rows.clear();
+            section.entries.clear();
+            section.extras.clear();
+        }
         self
     }
 
-    /// 刚加的这一组接着往下一行灰字：选不了，和项一样高、和项里的图标对齐。
+    /// 刚加的这一组接着往下一行灰字：选不了，和项的名字对齐。
     pub fn section_note(self, note: impl Into<String>) -> Self {
         let note = text(note.into()).size(TextSize::Caption).tone(Tone::Muted);
         self.push_extra(RowKind::Note, note.into())
     }
 
-    /// 刚加的这一组接着往下应用自己画的一行，和项一样宽、一样高：导航不选它，方向键跳过它，点、悬停、菜单都归它自己。
+    /// 刚加的这一组接着往下应用自己画的一行，和项一样宽：导航不选它，方向键跳过它，点、悬停、菜单都归它自己。
     pub fn section_row(self, row: impl Into<Element<S>>) -> Self {
         self.push_extra(RowKind::Drawn, row.into())
     }
@@ -99,6 +110,10 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         entries: impl IntoIterator<Item = impl Into<NavEntry<S, T>>>,
     ) -> Self {
         let section = self.sections.last_mut().expect("先加一组");
+        if section.is_folded() {
+            section.tucked += entries.into_iter().count();
+            return self;
+        }
         for entry in entries {
             section.rows.push(RowKind::Entry(section.entries.len()));
             section.entries.push(entry.into());
@@ -108,8 +123,10 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
 
     fn push_extra(mut self, kind: RowKind, element: Element<S>) -> Self {
         let section = self.sections.last_mut().expect("先加一组");
-        section.rows.push(kind);
-        section.extras.push(element);
+        if !section.is_folded() {
+            section.rows.push(kind);
+            section.extras.push(element);
+        }
         self
     }
 
@@ -225,15 +242,15 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         }
     }
 
-    /// 量、摆一行的控件：项贴着左边，字和项里的图标对齐、竖着在中间。
+    /// 量、摆一行的控件：灰字和项的名字对齐、竖着在中间，别的贴着左边。
     fn set_row(&self, cx: &mut LayoutCx<'_, S>, node: NodeId, row: &Row<T>, room: Constraints) {
         let size = cx.measure(node, room);
         let top = row.shown() * cx.scale();
         let (x, y) = match row.kind {
-            RowKind::Entry(_) | RowKind::Drawn => (0.0, top),
-            RowKind::Caption | RowKind::Note => {
+            RowKind::Caption | RowKind::Entry(_) | RowKind::Drawn => (0.0, top),
+            RowKind::Note => {
                 let spare = cx.px(row.height()) - size.height;
-                (cx.px(INSET), top + spare / 2.0)
+                (cx.px(LABEL), top + spare / 2.0)
             }
         };
         cx.place(node, x.round(), y.round());
@@ -246,16 +263,19 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         let mut tops = vec![TOP; self.rows.len()];
         let mut y = TOP;
         let mut first = true;
+        // 上面紧挨着的是小标题：那一组收着，或者空着。
+        let mut below_caption = false;
         for &index in order {
             let row = &self.rows[index];
             let hidden = self.hidden(row.section);
             if row.kind != RowKind::Caption {
                 tops[index] = y;
-                y += ROW_HEIGHT + ROW_GAP;
+                y += row.height() + ROW_GAP;
+                below_caption = false;
                 continue;
             }
             if !first && !hidden {
-                y += GROUP_GAP;
+                y += if below_caption { ROW_GAP } else { GROUP_GAP };
             }
             tops[index] = y;
             if hidden {
@@ -267,6 +287,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
                 (true, false) => QUIET_GAP,
             };
             first = false;
+            below_caption = true;
         }
         (tops, y + GROUP_GAP)
     }
@@ -318,15 +339,15 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         }
         let height = cx.px(row.height());
         let room = match row.kind {
-            RowKind::Entry(_) | RowKind::Drawn => Constraints::tight(width, height.round()),
-            RowKind::Caption | RowKind::Note => {
-                Constraints::new((width - 2.0 * cx.px(INSET)).max(0.0), height)
+            RowKind::Caption | RowKind::Entry(_) | RowKind::Drawn => {
+                Constraints::tight(width, height.round())
             }
+            RowKind::Note => Constraints::new((width - cx.px(LABEL + INSET)).max(0.0), height),
         };
         self.set_row(cx, node, row, room);
     }
 
-    /// 小标题右边的控件竖着在那一条中间、贴右边。
+    /// 小标题右边的控件竖着在那一条中间，中线离右边和图标的中线离左边一样远。
     pub(super) fn place_action(
         &self,
         cx: &mut LayoutCx<'_, S>,
@@ -346,7 +367,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
             .expect("每组都有小标题那一行");
         let room = cx.px(CAPTION_HEIGHT);
         let size = cx.measure(node, Constraints::new(width, room));
-        let x = width - size.width - cx.px(INSET / 2.0);
+        let x = width - cx.px(AXIS) - size.width / 2.0;
         let y = caption.shown() * cx.scale() + (room - size.height) / 2.0;
         cx.place(node, x.round(), y.round());
         cx.fade(node, caption.appear.look().opacity());

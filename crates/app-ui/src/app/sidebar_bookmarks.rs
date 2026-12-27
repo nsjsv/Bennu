@@ -4,7 +4,7 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::model::{Message, SidebarBookmarkDropSlot, SidebarLocation, SidebarLocationKind};
-use bennu_sidebar::sidebar_favorite_configs;
+use bennu_sidebar::{sidebar_favorite_configs, SidebarSection};
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +37,10 @@ impl FileBrowser {
             }
         }
         self.replace_sidebar_favorites(favorites);
+        // 那一组收着就展开，看得见加到了哪。
+        self.user_config
+            .sidebar_folded
+            .unfold(SidebarSection::Favorites);
         self.save_sidebar_favorites()
     }
 

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use bennu_sidebar::SidebarSection;
 use file_core::{tag_in_scope, Tag, TagBranch, TagChange, TagColor, TagEdit, TagName};
 use file_operations::QueuedFileOperation;
 use file_search::{KnownTags, TagFilter};
@@ -121,8 +122,8 @@ impl FileBrowser {
             self.relist_tag_tree();
         }
         let unfolded = match surface {
-            TagSurface::Sidebar if self.user_config.sidebar_tags_folded => {
-                self.toggle_sidebar_tags()
+            TagSurface::Sidebar if self.user_config.sidebar_folded.unfold(SidebarSection::Tags) => {
+                self.persist_user_preferences_command()
             }
             TagSurface::Sidebar | TagSurface::Page | TagSurface::Settings => Task::none(),
         };

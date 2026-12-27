@@ -14,9 +14,9 @@ use file_search::KnownTags;
 
 use bennu_localization::tr;
 use bennu_sidebar::{
-    normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarDeviceAction,
-    SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation, SidebarNetworkConnectionEntry,
-    SidebarOrder, SidebarTagTree, TagList, DEFAULT_SIDEBAR_WIDTH,
+    normalize_sidebar_width, sidebar_locations, EncryptedUnlock, FoldedSections, Passphrase,
+    SidebarDeviceAction, SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation,
+    SidebarNetworkConnectionEntry, SidebarOrder, SidebarTagTree, TagList, DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
     load_network_mounts, load_storage_devices, MountedNetworkLocation, NetworkConnection,
@@ -48,6 +48,9 @@ pub(crate) struct PickerSidebarState {
     pub(crate) smart_folders: Vec<String>,
     /// 用户在主程序的侧栏里拖成的先后。
     pub(crate) order: SidebarOrder,
+    /// 收着的几组：开始时和主程序一样，在这里收起、展开的只管这个窗口。
+    pub(crate) folded: FoldedSections,
+    pub(crate) bennu_folders_folded: bool,
     /// 主程序存下的标签清单。
     tag_list: TagList,
     /// 搜索服务索引到的标签，各有几个文件。
@@ -73,6 +76,8 @@ impl Default for PickerSidebarState {
             folder_styles: HashMap::new(),
             smart_folders: Vec::new(),
             order: SidebarOrder::default(),
+            folded: FoldedSections::default(),
+            bennu_folders_folded: false,
             tag_list: TagList::default(),
             known_tags: KnownTags::default(),
             tag_tree: SidebarTagTree::default(),
@@ -121,6 +126,7 @@ pub(crate) struct SidebarPlaces {
     pub(crate) connections: Vec<SidebarNetworkConnectionEntry>,
     pub(crate) smart_folders: Vec<String>,
     pub(crate) order: SidebarOrder,
+    pub(crate) folded: FoldedSections,
     pub(crate) tag_list: TagList,
 }
 
@@ -163,6 +169,7 @@ pub(crate) async fn load_sidebar_places() -> SidebarPlaces {
             .collect(),
         smart_folders: settings.smart_folders,
         order: settings.order,
+        folded: settings.folded,
         tag_list: settings.tag_list,
     }
 }
@@ -240,6 +247,7 @@ impl PickerSession {
                 sidebar.connections = places.connections;
                 sidebar.smart_folders = places.smart_folders;
                 sidebar.order = places.order;
+                sidebar.folded = places.folded;
                 sidebar.tag_list = places.tag_list;
                 sidebar.relist_tags();
             }

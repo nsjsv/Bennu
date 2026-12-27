@@ -3,12 +3,13 @@
 use tondo::DragOrigin;
 
 use super::rows::RowKind;
-use super::{Nav, CAPTION_HEIGHT, INSERT_EDGE, ROW_GAP, ROW_HEIGHT};
+use super::sizes::{CAPTION_HEIGHT, ROW_GAP, ROW_HEIGHT};
+use super::{Nav, INSERT_EDGE};
 use crate::widget::{Change, EventCx};
 
 impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     /// 拖着 `origin` 拖来的东西停在 `y`（窗口坐标）时落在能插的那组的哪道缝上：项的上下边、小标题、组下面的空白
-    /// 是缝，项的中间不是（放进那一项）；不在那组里、那组不要它是 `None`。
+    /// 是缝，项的中间不是（放进那一项）；那组收着时插在最后。不在那组里、那组不要它是 `None`。
     pub(super) fn gap_at(&self, cx: &EventCx<'_, S>, y: f64, origin: DragOrigin) -> Option<usize> {
         let section = self
             .inserts
@@ -25,7 +26,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         if !(self.caption_top(section)..below).contains(&y) {
             return None;
         }
-        let mut count = 0;
+        let mut count = self.sections[section].tucked;
         for row in self.entry_rows(section) {
             let top = row.shown();
             if y < top + INSERT_EDGE {

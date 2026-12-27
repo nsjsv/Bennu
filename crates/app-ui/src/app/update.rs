@@ -390,6 +390,10 @@ impl FileBrowser {
             Message::SidebarBookmarkAddRequested(path) => self.add_sidebar_bookmark(path),
             Message::SidebarBookmarkDeleteRequested(path) => self.delete_sidebar_bookmark(path),
             Message::SidebarArranged(arrangement) => self.arrange_sidebar(arrangement),
+            Message::SidebarSectionFoldToggled(section) => {
+                self.user_config.sidebar_folded.toggle(section);
+                self.persist_user_preferences_command()
+            }
             Message::SmartFolderOpened(query) => self.open_smart_folder(&query),
             Message::SmartFolderRemoved(query) => self.remove_smart_folder(&query),
             Message::RightDock(message) => self.handle_right_dock_message(message),

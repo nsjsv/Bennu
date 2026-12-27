@@ -7,8 +7,8 @@ use tondo::{Axis, InputEvent, Rect, ScrollDelta};
 
 use super::harness::Harness;
 use crate::{
-    column, container, fill, item, nav, row, scroll, select, switch, text, App, Corner, Element,
-    Icon, Item, Select, Tone, WindowId, MAIN_WINDOW,
+    column, container, fill, item, nav, nav_sizes, row, scroll, select, switch, text, App, Corner,
+    Element, Icon, Item, Select, Tone, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 640;
@@ -78,9 +78,11 @@ fn roam(harness: &Harness<Desk>) -> Option<Rect> {
     harness.runtime.glow_rects(MAIN_WINDOW)[1]
 }
 
-/// 侧栏第 `index` 项：顶上空 4，每项 40 高、隔 2。
+/// 侧栏第 `index` 项。
 fn side_item(index: usize) -> Rect {
-    Rect::new(0, 4 + 42 * index as i32, 200, 40)
+    let (top, row) = (nav_sizes::TOP as i32, nav_sizes::ROW_HEIGHT as i32);
+    let step = row + nav_sizes::ROW_GAP as i32;
+    Rect::new(0, top + step * index as i32, 200, row)
 }
 
 /// 右边那一列里指针 `(x, y)` 下面那一行垫悬停底的样子：整行上下各缩进一像素。
@@ -132,9 +134,10 @@ fn frames_until_still(harness: &mut Harness<Desk>) -> Vec<[Option<Rect>; 2]> {
     seen
 }
 
-/// 路上一直是一整块：不缩成一小滴（太淡，看着像中间空了一下）。
+/// 路上一直是一整块：不缩成一小滴（太淡，看着像中间空了一下），至少有侧栏一项的一半高。
 fn solid_all_the_way(seen: &[Rect]) -> bool {
-    seen.iter().all(|rect| rect.width.min(rect.height) >= 18)
+    let half = nav_sizes::ROW_HEIGHT as i32 / 2;
+    seen.iter().all(|rect| rect.width.min(rect.height) >= half)
 }
 
 #[test]

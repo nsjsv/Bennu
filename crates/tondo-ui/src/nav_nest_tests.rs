@@ -4,13 +4,14 @@
 use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
-use crate::{nav, nav_entry, App, Element, Icon, NavEntry, WindowId};
+use crate::{nav, nav_entry, nav_sizes, App, Element, Icon, NavEntry, WindowId};
 
 const WIDTH: u32 = 240;
-/// 和导航里的尺寸一样（逻辑像素，测试窗口缩放是 1）：顶上留的、小标题、一行加行间。
-const TOP: f64 = 4.0;
-const CAPTION: f64 = 30.0;
-const STEP: f64 = 42.0;
+const TOP: f64 = nav_sizes::TOP as f64;
+const CAPTION: f64 = nav_sizes::CAPTION_HEIGHT as f64;
+const HALF: f64 = nav_sizes::ROW_HEIGHT as f64 / 2.0;
+/// 一行加行间。
+const STEP: f64 = 2.0 * HALF + nav_sizes::ROW_GAP as f64;
 
 /// 甲、乙（下面有丙）、丁；丁谁的下面都放不进。
 #[derive(Clone, Default)]
@@ -48,12 +49,12 @@ impl App for Side {
 
 /// 第 `row` 项的中间；0 是第一项。
 fn middle(row: usize) -> f64 {
-    TOP + CAPTION + row as f64 * STEP + 20.0
+    TOP + CAPTION + row as f64 * STEP + HALF
 }
 
 /// 第 `row` 项上面那道缝。
 fn seam(row: usize) -> f64 {
-    middle(row) - 21.0
+    middle(row) - STEP / 2.0
 }
 
 fn drag(from: f64, to: f64) -> Side {
@@ -118,7 +119,7 @@ fn an_item_let_go_where_it_cannot_land_goes_back() {
 /// 固定的那一行（第 4 项）自己拖不起来，别的也拖不到它下面去；点它照样选。
 #[test]
 fn a_fixed_item_stays_last_and_cannot_be_dragged() {
-    for (from, to) in [(middle(4), seam(0)), (middle(0), middle(4) + 21.0)] {
+    for (from, to) in [(middle(4), seam(0)), (middle(0), middle(4) + STEP / 2.0)] {
         let side = drag(from, to);
         assert!(side.nested.is_empty() && side.arranged.is_empty());
     }

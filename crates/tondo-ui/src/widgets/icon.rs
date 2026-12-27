@@ -115,7 +115,13 @@ pub(crate) fn draw_icon(painter: &mut Painter, icon: &Icon, frame: Rect, color: 
 }
 
 /// 同 [`draw_icon`]，绕 `frame` 的中心顺时针转 `turn`（弧度）。
-fn draw_turned_icon(painter: &mut Painter, icon: &Icon, frame: Rect, turn: f32, color: Color) {
+pub(super) fn draw_turned_icon(
+    painter: &mut Painter,
+    icon: &Icon,
+    frame: Rect,
+    turn: f32,
+    color: Color,
+) {
     let size = (frame.width, frame.height);
     let key = match icon {
         Icon::Svg(svg) => crate::element::hash_key(&(svg.identity(), size)),
@@ -394,8 +400,7 @@ pub struct IconButton<S: 'static> {
     face: Face,
     /// 刚换下来的图标，和新图标浮现了几成（0 → 1）。
     replaced: Option<(Icon, Spring)>,
-    /// 一块里最要紧的那个按钮（播放）：强调色的圆，比别的大一圈。
-    prominent: bool,
+    weight: Weight,
     /// 图片缩成按钮上画的大小（排版时缩，换了图片、缩放才重缩）。
     shown_picture: Option<Image>,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
@@ -410,6 +415,16 @@ pub struct IconButton<S: 'static> {
     pressable: Pressable,
 }
 
+/// 按钮在它那一块里多要紧。
+#[derive(Clone, Copy, PartialEq)]
+enum Weight {
+    Regular,
+    /// 最要紧的那个（播放）：强调色的圆，比别的大一圈。
+    Prominent,
+    /// 附带的（小标题旁的「+」、一行里的箭头）：小一圈，平时颜色淡，指针停上来才和字一样亮。
+    Minor,
+}
+
 /// 忙着时图标转一圈多久（秒）。
 const SPIN: f64 = 1.0;
 /// 按钮上的图标、图片多大（逻辑像素）。
@@ -417,6 +432,9 @@ const FACE: f32 = 20.0;
 /// 强调色的圆钮多大，上面的图标多大（逻辑像素）。
 const PROMINENT: f32 = 48.0;
 const PROMINENT_FACE: f32 = 24.0;
+/// 小一圈的按钮多大，上面的图标多大（逻辑像素）。
+const MINOR: f32 = 26.0;
+const MINOR_FACE: f32 = 16.0;
 /// 按不了时用户换上的图片淡成多少（线条图标换成淡的颜色，图片不能上色）。
 const PICTURE_UNAVAILABLE: f32 = 0.45;
 
@@ -442,7 +460,7 @@ fn button_with<S: 'static>(face: Face) -> IconButton<S> {
     IconButton {
         face,
         replaced: None,
-        prominent: false,
+        weight: Weight::Regular,
         shown_picture: None,
         destructive: false,
         toggled: false,
@@ -472,15 +490,22 @@ impl<S: 'static> IconButton<S> {
 
     /// 画成强调色的圆，大一圈：一块里只有一个最要紧的按钮时用（播放）。
     pub fn prominent(mut self) -> Self {
-        self.prominent = true;
+        self.weight = Weight::Prominent;
+        self
+    }
+
+    /// 小一圈、淡一些：侧栏小标题旁的「+」、一行里的箭头这些附带的。
+    pub fn small(mut self) -> Self {
+        self.weight = Weight::Minor;
         self
     }
 
     /// 按钮上的图标多大（逻辑像素）。
     fn face_edge(&self) -> f32 {
-        match self.prominent {
-            true => PROMINENT_FACE,
-            false => FACE,
+        match self.weight {
+            Weight::Regular => FACE,
+            Weight::Prominent => PROMINENT_FACE,
+            Weight::Minor => MINOR_FACE,
         }
     }
 
@@ -530,11 +555,11 @@ impl<S: 'static> Widget<S> for IconButton<S> {
                 change |= Change::ANIMATE;
             }
         }
-        if self.prominent != incoming.prominent {
+        if self.weight != incoming.weight {
             change |= Change::LAYOUT | Change::PAINT;
         }
         self.face = incoming.face;
-        self.prominent = incoming.prominent;
+        self.weight = incoming.weight;
         self.destructive = incoming.destructive;
         self.toggled = incoming.toggled;
         self.busy = incoming.busy;
@@ -554,18 +579,19 @@ impl<S: 'static> Widget<S> for IconButton<S> {
                 self.shown_picture = Some(contained(picture, side));
             }
         }
-        let side = match self.prominent {
-            true => PROMINENT,
-            false => cx.theme().control_height,
+        let side = match self.weight {
+            Weight::Regular => cx.theme().control_height,
+            Weight::Prominent => PROMINENT,
+            Weight::Minor => MINOR,
         } * cx.scale();
         constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
     }
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
-        self.on_press.as_ref().map(|_| match self.prominent {
+        self.on_press.as_ref().map(|_| match self.weight {
             // 自己有底色的，悬停底包在外面。
-            true => Spot::wrapping(bounds, bounds.height as f32 / 2.0, scale),
-            false => Spot::filling(bounds, theme.radius.control, scale),
+            Weight::Prominent => Spot::wrapping(bounds, bounds.height as f32 / 2.0, scale),
+            Weight::Regular | Weight::Minor => Spot::filling(bounds, theme.radius.control, scale),
         })
     }
 
@@ -575,12 +601,13 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         // 窗口那一块悬停底垫着时不再自己画悬停的底，按下的那一层照画。
         let hover_layer = if cx.glow_covers_hover() { 0.0 } else { hover };
         let press = self.pressable.press_amount();
-        let radius = match self.prominent {
+        let prominent = self.weight == Weight::Prominent;
+        let radius = match prominent {
             true => bounds.height as f32 / 2.0,
             false => cx.px(cx.theme.radius.control),
         };
         let scale = self.pressable.scale(bounds, cx.scale);
-        if self.prominent {
+        if prominent {
             let fill = match self.on_press {
                 Some(_) => palette.accent,
                 None => palette.accent.faded(PICTURE_UNAVAILABLE),
@@ -624,10 +651,11 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             side,
         );
         let color = match (available, self.destructive) {
-            _ if self.prominent => palette.on_accent,
+            _ if prominent => palette.on_accent,
             (false, _) => palette.faint,
             (true, true) => palette.text.mix(palette.danger, hover),
             (true, false) if self.toggled => palette.on_accent_soft,
+            (true, false) if self.weight == Weight::Minor => palette.muted.mix(palette.text, hover),
             (true, false) => palette.text,
         };
         let turn = (self.turned * std::f64::consts::TAU) as f32;

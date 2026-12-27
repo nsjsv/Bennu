@@ -11,7 +11,8 @@ use crate::tag_tree::TagTreeRow;
 /// 回收站那一项的键（别的项用路径、编号）。
 pub const TRASH_KEY: &str = "trash";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SidebarSection {
     /// 主目录这些位置、回收站、LocalSend。
     Places,
@@ -43,6 +44,30 @@ impl SidebarSection {
             Self::Network => "network",
             Self::Devices => "devices",
         }
+    }
+}
+
+/// 收着的几组。主程序记着，文件选择窗口打开时照着收。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FoldedSections(Vec<SidebarSection>);
+
+impl FoldedSections {
+    pub fn contains(&self, section: SidebarSection) -> bool {
+        self.0.contains(&section)
+    }
+
+    pub fn toggle(&mut self, section: SidebarSection) {
+        if !self.unfold(section) {
+            self.0.push(section);
+        }
+    }
+
+    /// 本来收着的返回真。
+    pub fn unfold(&mut self, section: SidebarSection) -> bool {
+        let folded = self.0.len();
+        self.0.retain(|known| *known != section);
+        self.0.len() < folded
     }
 }
 

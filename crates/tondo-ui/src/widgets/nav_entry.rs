@@ -1,7 +1,10 @@
 //! 侧栏的一项是什么：名字、图标（或一簇颜色点）、现在怎么样。
 
+use std::rc::Rc;
+
 use super::super::choice::Dot;
 use super::super::icon::Icon;
+use super::Fold;
 use crate::element::Element;
 
 /// 侧栏的一项（[`super::Nav::section`]）；没别的要说时直接写 `(名字, 图标, 值)`。
@@ -14,8 +17,8 @@ pub struct NavEntry<S: 'static, T> {
     pub(super) hint: Option<String>,
     pub(super) picked: bool,
     pub(super) fixed: bool,
-    /// 名字右边的控件；交给树以后就空了，下面一样也是。
-    pub(super) trailing: Option<Element<S>>,
+    pub(super) fold: Option<Fold<S>>,
+    /// 名字右边的一样；交给树以后就空了。
     pub(super) aside: Option<Element<S>>,
 }
 
@@ -59,7 +62,7 @@ pub fn nav_entry<S: 'static, T>(
         hint: None,
         picked: false,
         fixed: false,
-        trailing: None,
+        fold: None,
         aside: None,
     }
 }
@@ -94,13 +97,16 @@ impl<S: 'static, T> NavEntry<S, T> {
         self
     }
 
-    /// 名字右边放一个控件（展开、收起下层的箭头）。
-    pub fn trailing(mut self, control: impl Into<Element<S>>) -> Self {
-        self.trailing = Some(control.into());
+    /// 它下面还有几层，`open` 是展开着：指针停在这一项上时右边淡出一个箭头，点了展开、收起。列不列下面那几层由应用定。
+    pub fn folds(mut self, open: bool, on_toggle: impl Fn(&mut S) + 'static) -> Self {
+        self.fold = Some(Fold {
+            open,
+            on_toggle: Rc::new(on_toggle),
+        });
         self
     }
 
-    /// 名字和右边的控件之间放一样小东西（几个文件）。
+    /// 最右边放一样小东西（几个文件）；箭头出来时让给箭头。
     pub fn aside(mut self, aside: impl Into<Element<S>>) -> Self {
         self.aside = Some(aside.into());
         self

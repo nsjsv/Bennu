@@ -77,4 +77,26 @@ mod tests {
             browser.user_config.sidebar_favorites
         );
     }
+
+    /// 哪一组都能收起，存着；往收着的一组里加东西就展开它，别的还收着。
+    #[test]
+    fn a_folded_group_opens_again_when_something_is_added_to_it() {
+        use SidebarSection::{Devices, Favorites, SmartFolders};
+        let (mut browser, _) = FileBrowser::new(crate::config::default_user_config());
+        let all = [Favorites, SmartFolders, Devices];
+        for section in all {
+            drop(browser.update(Message::SidebarSectionFoldToggled(section)));
+        }
+        let folded = |browser: &FileBrowser| {
+            let mut reread = crate::config::default_user_config();
+            let saved = browser.user_config.user_preferences();
+            saved.apply_to_user_config(&mut reread);
+            all.map(|section| reread.sidebar_folded.contains(section))
+        };
+        assert_eq!(folded(&browser), [true, true, true]);
+        drop(browser.add_sidebar_bookmark(PathBuf::from("/a")));
+        assert_eq!(folded(&browser), [false, true, true]);
+        drop(browser.save_smart_folder("报告".to_owned()));
+        assert_eq!(folded(&browser), [false, false, true]);
+    }
 }

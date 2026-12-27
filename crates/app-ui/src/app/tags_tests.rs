@@ -651,12 +651,18 @@ fn searching_within_a_tag_gives_way_to_the_whole_tag_again() {
 #[test]
 fn naming_a_tag_opens_the_folded_section_again() {
     let mut browser = knowing(&[]);
-    let mut say = |message: TagMessage| {
-        drop(browser.update(Message::Tags(message)));
-        browser.user_config.sidebar_tags_folded
+    let mut say = |message: Message| {
+        drop(browser.update(message));
+        let folded = &browser.user_config.sidebar_folded;
+        folded.contains(bennu_sidebar::SidebarSection::Tags)
     };
-    let new = |surface| TagMessage::NamingStarted(surface, TagNamingTarget::New { under: None });
-    assert!(say(TagMessage::SidebarSectionToggled));
+    let new = |surface| {
+        let target = TagNamingTarget::New { under: None };
+        Message::Tags(TagMessage::NamingStarted(surface, target))
+    };
+    assert!(say(Message::SidebarSectionFoldToggled(
+        bennu_sidebar::SidebarSection::Tags
+    )));
     assert!(say(new(TagSurface::Page)), "那一列里新建，侧栏不动");
     assert!(!say(new(TagSurface::Sidebar)));
 }

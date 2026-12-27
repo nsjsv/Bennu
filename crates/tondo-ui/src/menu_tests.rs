@@ -7,7 +7,9 @@ use tondo::{
 };
 
 use super::harness::Harness;
-use crate::{context_menu, menu_item, separator, text, App, Element, WindowId, MAIN_WINDOW};
+use crate::{
+    context_menu, menu_item, nav_sizes, separator, text, App, Element, WindowId, MAIN_WINDOW,
+};
 
 #[derive(Default)]
 struct Desk {
@@ -625,8 +627,9 @@ fn a_right_click_on_a_nav_entry_opens_the_menu_for_that_entry() {
     }
     let mut harness = Harness::new(Places::default(), WIDTH, HEIGHT);
     harness.settle();
-    // 第二项：顶上空 4，一行 40、行间 2。
-    let (x, y) = (60.0, 4.0 + 42.0 + 20.0);
+    // 第二项。
+    let second = nav_sizes::TOP + nav_sizes::ROW_GAP + nav_sizes::ROW_HEIGHT * 1.5;
+    let (x, y) = (60.0, f64::from(second));
     harness.point_at(None, x, y);
     harness.send(InputEvent::PointerPressed {
         x,

@@ -11,11 +11,12 @@ use super::super::jelly::JellySpan;
 use super::super::list::glow::paint_drop_target;
 use super::super::press::quantize;
 use super::rows::RowKind;
-use super::{Nav, INSET, LINE, ROW_GAP, ROW_HEIGHT};
+use super::sizes::{INSET, ROW_GAP, ROW_HEIGHT};
+use super::{Nav, LINE};
 use crate::widget::{EventCx, PaintCx};
 
 /// 一项的上下边各这么宽算在缝里（逻辑像素）。
-const EDGE: f32 = 10.0;
+const EDGE: f32 = 8.0;
 
 type Takes<S, T> = Rc<dyn Fn(&S, &T, Option<&T>) -> bool>;
 type NestAction<S, T> = Rc<dyn Fn(&mut S, T, Option<T>)>;

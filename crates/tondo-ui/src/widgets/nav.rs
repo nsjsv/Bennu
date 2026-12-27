@@ -8,27 +8,22 @@ use std::rc::Rc;
 
 use tondo::accesskit::{Node, Role};
 use tondo::{
-    DragOrigin, Dropped, FontWeight, Key, Painter, PointerButton, PointerShape, PopupSide, Rect,
-    Spring, SpringParams, TransferKinds,
+    DragOrigin, Dropped, Key, Painter, PointerButton, PointerShape, PopupSide, Rect, Spring,
+    SpringParams, TransferKinds,
 };
 
 use super::appear::Appear;
 use super::chosen_block::BlockCard;
-use super::icon::{icon, Icon};
 use super::jelly::JellySpan;
-use super::layout::row;
 use super::menu::menu_panel;
 use super::menu_item::MenuItem;
-use super::pointer::with_pointer;
 use super::press::hand;
 use super::reorder::LiftCard;
-use super::swap::swap;
-use super::text::text;
 use super::tooltip::tooltip;
 use crate::element::{self, Element};
-use crate::theme::{Corner, TextSize, Tone};
+use crate::theme::{Corner, Tone};
 use crate::tree::NodeId;
-use crate::units::{fill, Align, Constraints, Extent, Frame, Length};
+use crate::units::{Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, Leaving,
     PaintCx, Status, Widget,
@@ -36,6 +31,8 @@ use crate::widget::{
 
 #[path = "nav_arrange.rs"]
 mod arrange;
+#[path = "nav_caption.rs"]
+mod caption;
 #[path = "nav_entry.rs"]
 mod entry;
 #[path = "nav_inserts.rs"]
@@ -46,28 +43,16 @@ mod item;
 mod nest;
 #[path = "nav_rows.rs"]
 mod rows;
+#[path = "nav_sizes.rs"]
+pub mod sizes;
 
 pub use entry::{nav_entry, NavEntry, NavMark, Presence};
+pub(crate) use caption::NavCaption;
 use item::{ItemDrop, NavItem};
 use nest::{LandingMark, Nests};
 use rows::{Row, RowKind};
+use sizes::{INSET, ROW_HEIGHT};
 
-/// 尺寸（逻辑像素）。
-const TOP: f32 = 4.0;
-const CAPTION_HEIGHT: f32 = 30.0;
-const ROW_HEIGHT: f32 = 40.0;
-const ROW_GAP: f32 = 2.0;
-const GROUP_GAP: f32 = 10.0;
-/// 没有小标题的组上面多空这么多：组和组只靠留白分开（设置窗口的分类栏），比有小标题时空得少。
-const QUIET_GAP: f32 = 12.0;
-const INSET: f32 = 16.0;
-const ICON: f32 = 20.0;
-const ICON_GAP: f32 = 12.0;
-/// 下一层往里缩多少：看得出是下一层就行，侧栏窄，再多名字就被截了。
-const LEVEL_INDENT: f32 = 16.0;
-/// 点了能收起的小标题后面的箭头多大、离字多远。
-const FOLD_ICON: f32 = 12.0;
-const FOLD_GAP: f32 = 4.0;
 /// 能插的那组里一项的上下这么宽算在缝里：放下是插一项，不是放进它。
 const INSERT_EDGE: f32 = 8.0;
 /// 缝里那道线多粗。
@@ -77,6 +62,8 @@ struct Section<S: 'static, T> {
     caption: String,
     /// 点小标题收起、展开这一组（[`Nav::section_folds`]）。
     fold: Option<Fold<S>>,
+    /// 收着时没列出来的项有几个。
+    tucked: usize,
     /// 小标题下面从上到下各是什么。
     rows: Vec<RowKind>,
     entries: Vec<NavEntry<S, T>>,
@@ -84,9 +71,24 @@ struct Section<S: 'static, T> {
     extras: Vec<Element<S>>,
 }
 
-struct Fold<S> {
+struct Fold<S: 'static> {
     open: bool,
     on_toggle: ChooseAction<S>,
+}
+
+impl<S> Clone for Fold<S> {
+    fn clone(&self) -> Self {
+        Self {
+            open: self.open,
+            on_toggle: Rc::clone(&self.on_toggle),
+        }
+    }
+}
+
+impl<S: 'static, T> Section<S, T> {
+    fn is_folded(&self) -> bool {
+        self.fold.as_ref().is_some_and(|fold| !fold.open)
+    }
 }
 
 type SelectAction<S, T> = Rc<dyn Fn(&mut S, T)>;
@@ -208,6 +210,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         self.sections.push(Section {
             caption: caption.into(),
             fold: None,
+            tucked: 0,
             rows: Vec::new(),
             entries: Vec::new(),
             extras: Vec::new(),
@@ -293,6 +296,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     fn hidden(&self, section: usize) -> bool {
         !self.revealed
             && self.sections[section].entries.is_empty()
+            && self.sections[section].tucked == 0
             && self
                 .inserts
                 .as_ref()
@@ -319,37 +323,12 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         rows.chain([top, bottom, lift, shade(&self.pill_appear)])
     }
 
-    /// 第 `section` 组的小标题；点了能收起、展开的后面跟一个箭头，整条都是手形。
-    fn caption(&self, section: usize) -> Element<S> {
-        let of_section = &self.sections[section];
-        let caption = text(of_section.caption.as_str())
-            .size(TextSize::Caption)
-            .weight(FontWeight::Medium)
-            .tone(Tone::Muted);
-        let Some(fold) = &of_section.fold else {
-            return caption.into();
-        };
-        let chevron = match fold.open {
-            true => Icon::ChevronDown,
-            false => Icon::ChevronRight,
-        };
-        let chevron = icon(chevron).size(FOLD_ICON).tone(Tone::Muted);
-        let chevron = swap(Element::from(chevron).key(fold.open));
-        let line = row(vec![caption.into(), chevron.into()])
-            .gap(FOLD_GAP)
-            .align(Align::Center)
-            .width(fill())
-            .height(fill());
-        with_pointer(PointerShape::Pointer, line).into()
-    }
-
-    /// 第 `section` 组的 `entry` 的控件，`right` 是名字右边的控件、它左边的；有说明的外面包着悬停提示。
-    fn item(&self, section: usize, entry: usize, right: [Option<Element<S>>; 2]) -> Element<S> {
+    /// 第 `section` 组的 `entry` 的控件，`aside` 是名字右边的；有说明的外面包着悬停提示。
+    fn item(&self, section: usize, entry: usize, aside: Option<Element<S>>) -> Element<S> {
         let of_section = &self.sections[section];
         let entry = &of_section.entries[entry];
         let value = &entry.value;
         let selected = *value == self.selected;
-        let [trailing, aside] = right;
         let item = Element::new(NavItem {
             label: entry.label.clone(),
             mark: entry.mark.clone(),
@@ -357,7 +336,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
             presence: entry.presence,
             selected,
             picked: entry.picked,
-            trailing,
+            fold: entry.fold.clone(),
             aside,
             takes_focus: self.keys_moved && selected,
             choose: self.action.clone().map(|action| {
@@ -427,15 +406,16 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         ];
         let keys: Vec<element::Key> = self.rows.iter().map(|row| row.key).collect();
         for section in 0..self.sections.len() {
-            children.push(self.caption(section));
             let of_section = &mut self.sections[section];
+            let caption = NavCaption::new(of_section.caption.clone(), of_section.fold.clone());
+            children.push(Element::new(caption));
             let mut extras = std::mem::take(&mut of_section.extras).into_iter();
             for kind in of_section.rows.clone() {
                 children.push(match kind {
                     RowKind::Entry(entry) => {
                         let of_entry = &mut self.sections[section].entries[entry];
-                        let right = [of_entry.trailing.take(), of_entry.aside.take()];
-                        self.item(section, entry, right)
+                        let aside = of_entry.aside.take();
+                        self.item(section, entry, aside)
                     }
                     RowKind::Caption | RowKind::Note | RowKind::Drawn => {
                         extras.next().expect("灰字、画的行各带着一个控件")

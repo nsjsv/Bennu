@@ -5,15 +5,19 @@
 use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
-use crate::{icon_button, item, nav, text, App, Element, Icon, WindowId};
+use crate::{
+    icon_button, item, nav, nav_entry, nav_sizes, text, App, Element, Icon, IconButton, WindowId,
+    MAIN_WINDOW,
+};
 
 const WIDTH: u32 = 240;
-/// 和导航里的尺寸一样（逻辑像素，测试窗口缩放是 1）：顶上留的、小标题、一行、行间、组间。
-const TOP: f64 = 4.0;
-const CAPTION: f64 = 30.0;
-const ROW: f64 = 40.0;
-const ROW_GAP: f64 = 2.0;
-const GROUP_GAP: f64 = 10.0;
+const TOP: f64 = nav_sizes::TOP as f64;
+const CAPTION: f64 = nav_sizes::CAPTION_HEIGHT as f64;
+const ROW: f64 = nav_sizes::ROW_HEIGHT as f64;
+const ROW_GAP: f64 = nav_sizes::ROW_GAP as f64;
+const GROUP_GAP: f64 = nav_sizes::GROUP_GAP as f64;
+const NOTE: f64 = nav_sizes::NOTE_HEIGHT as f64;
+const DRAWN: f64 = nav_sizes::DRAWN_HEIGHT as f64;
 
 #[derive(Default)]
 struct Side {
@@ -23,18 +27,18 @@ struct Side {
     /// 第一组项下面有一行应用自己画的；点了几下。
     drawn: bool,
     pressed: u32,
-    /// 第一组点小标题收起；收着时一项都不列。
+    /// 第一组收着。
     folded: bool,
+    /// 「U 盘」下面还有几层，点箭头展开、收起。
+    opened: bool,
     /// 各组拖成了什么先后。
     arranged: Vec<usize>,
 }
 
 impl App for Side {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        let listed = [("局域网", Icon::Home, 0)];
-        let listed = listed.into_iter().filter(|_| !self.folded);
         let mut side = nav(self.place)
-            .section("网络", listed)
+            .section("网络", [("局域网", Icon::Home, 0)])
             .section_folds(!self.folded, |app: &mut Side| app.folded = !app.folded)
             .section_action(icon_button(Icon::Plus).on_press(|app: &mut Side| app.added += 1));
         if self.noted {
@@ -43,11 +47,15 @@ impl App for Side {
         if self.drawn {
             side = side.section_row(item(text("工作")).on_press(|app: &mut Side| app.pressed += 1));
         }
-        side.section("设备", [("U 盘", Icon::Usb, 1)])
-            .on_select(|app: &mut Side, place| app.place = place)
-            .on_arrange_sections(|app: &mut Side, order| app.arranged = order)
-            .width(WIDTH as f32)
-            .into()
+        let disk = nav_entry("U 盘", Icon::Usb, 1);
+        side.section(
+            "设备",
+            [disk.folds(self.opened, |app: &mut Side| app.opened = !app.opened)],
+        )
+        .on_select(|app: &mut Side, place| app.place = place)
+        .on_arrange_sections(|app: &mut Side, order| app.arranged = order)
+        .width(WIDTH as f32)
+        .into()
     }
 }
 
@@ -64,10 +72,10 @@ fn side(noted: bool) -> Harness<Side> {
     harness
 }
 
-/// 第二组那一项的中间（第一组一项，下面有没有一行灰字）。
-fn second_item(noted: bool) -> f64 {
-    let notes = if noted { ROW + ROW_GAP } else { 0.0 };
-    TOP + CAPTION + ROW + ROW_GAP + notes + GROUP_GAP + CAPTION + ROW / 2.0
+/// 第二组那一项的中间：第一组一项，下面还有一行 `below` 高的。
+fn second_item(below: Option<f64>) -> f64 {
+    let below = below.map_or(0.0, |height| height + ROW_GAP);
+    TOP + CAPTION + ROW + ROW_GAP + below + GROUP_GAP + CAPTION + ROW / 2.0
 }
 
 #[test]
@@ -84,16 +92,16 @@ fn the_button_beside_a_caption_presses_without_choosing_an_item() {
 fn a_note_takes_a_row_that_cannot_be_chosen_and_pushes_the_next_group_down() {
     let mut harness = side(true);
     // 灰字那一行：在第一组的项下面。
-    harness.click(40.0, TOP + CAPTION + ROW + ROW_GAP + ROW / 2.0);
+    harness.click(40.0, TOP + CAPTION + ROW + ROW_GAP + NOTE / 2.0);
     harness.settle();
     assert_eq!(harness.runtime.app().place, 0, "灰字选不了");
-    harness.click(40.0, second_item(true));
+    harness.click(40.0, second_item(Some(NOTE)));
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1, "第二组的项让到灰字下面");
 
     // 没有灰字时第二组的项就在灰字那一行原来的地方往上。
     let mut harness = side(false);
-    harness.click(40.0, second_item(false));
+    harness.click(40.0, second_item(None));
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1);
 }
@@ -109,12 +117,12 @@ fn a_drawn_row_takes_a_row_presses_by_itself_and_pushes_the_next_group_down() {
         300,
     );
     harness.settle();
-    harness.click(40.0, TOP + CAPTION + ROW + ROW_GAP + ROW / 2.0);
+    harness.click(40.0, TOP + CAPTION + ROW + ROW_GAP + DRAWN / 2.0);
     harness.settle();
     assert_eq!(harness.runtime.app().pressed, 1, "点到了自己画的那一行");
     assert_eq!(harness.runtime.app().place, 0, "选中的项没换");
     // 和一行灰字一样让出一行。
-    harness.click(40.0, second_item(true));
+    harness.click(40.0, second_item(Some(DRAWN)));
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1, "第二组的项让到那一行下面");
 }
@@ -130,7 +138,7 @@ fn pressing_a_caption_folds_its_group_and_dragging_it_still_moves_the_group() {
         assert_eq!(harness.runtime.app().folded, folded);
     }
     // 收着时第二组跟着上来：小标题紧接在第一组的小标题下面。
-    harness.click(40.0, TOP + CAPTION + GROUP_GAP + CAPTION + ROW / 2.0);
+    harness.click(40.0, TOP + CAPTION + ROW_GAP + CAPTION + ROW / 2.0);
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1);
 
@@ -153,4 +161,52 @@ fn pressing_a_caption_folds_its_group_and_dragging_it_still_moves_the_group() {
     harness.settle();
     assert_eq!(harness.runtime.app().arranged, [1, 0]);
     assert!(harness.runtime.app().folded, "拖了不算点");
+}
+
+/// 一项下面还有几层时，收起、展开的箭头平时看不见，指针停在那一行上才出来；点它不选那一项。
+#[test]
+fn the_arrow_of_an_item_shows_only_while_the_pointer_is_on_it() {
+    let mut harness = side(false);
+    // 依次是小标题旁的「+」、箭头。
+    let arrow = |harness: &Harness<Side>| {
+        let shades = harness
+            .runtime
+            .opacities_of::<IconButton<Side>>(MAIN_WINDOW);
+        let places = harness.runtime.bounds_of::<IconButton<Side>>(MAIN_WINDOW);
+        let shown: Vec<_> = shades.into_iter().zip(places).collect();
+        *shown.iter().max_by_key(|(_, at)| at.y).expect("箭头")
+    };
+    assert_eq!(arrow(&harness).0, 0.0);
+    harness.point_at(None, 40.0, second_item(None));
+    harness.settle();
+    let (shade, at) = arrow(&harness);
+    assert_eq!(shade, 1.0);
+    let middle = f64::from(at.x) + f64::from(at.width) / 2.0;
+    assert_eq!(f64::from(WIDTH) - middle, f64::from(nav_sizes::AXIS));
+
+    harness.click(middle, second_item(None));
+    harness.settle();
+    assert!(harness.runtime.app().opened);
+    assert_eq!(harness.runtime.app().place, 0, "点箭头不选那一项");
+    harness.point_at(None, 40.0, 290.0);
+    harness.settle();
+    assert_eq!(arrow(&harness).0, 0.0, "挪走了又收起来");
+}
+
+/// 小标题后面的箭头也是平时不画，指针停在小标题上才出来。
+#[test]
+fn the_arrow_of_a_caption_shows_only_while_the_pointer_is_on_it() {
+    let mut harness = side(false);
+    // 小标题那一条里，字后面、「+」前面。
+    let inked = |harness: &Harness<Side>| {
+        let ground = harness.pixel(150, (TOP + 2.0) as i32);
+        let band = TOP as i32..(TOP + CAPTION) as i32;
+        band.flat_map(|y| (48..80).map(move |x| (x, y)))
+            .filter(|(x, y)| harness.pixel(*x, *y) != ground)
+            .count()
+    };
+    assert_eq!(inked(&harness), 0);
+    harness.point_at(None, 24.0, TOP + CAPTION / 2.0);
+    harness.settle();
+    assert!(inked(&harness) > 0);
 }

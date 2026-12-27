@@ -258,9 +258,9 @@ pub(crate) struct StoredUserPreferences {
     /// 侧栏 LocalSend 下面的设备收着；缺省（旧版本数据）= 展开。
     #[serde(default)]
     pub sidebar_local_send_folded: bool,
-    /// 侧栏「标签」一组收着；缺省（旧版本数据）= 展开。
+    /// 侧栏里收着的几组；缺省（旧版本数据）= 都展开。
     #[serde(default)]
-    pub sidebar_tags_folded: bool,
+    pub sidebar_folded: bennu_sidebar::FoldedSections,
     /// 双击文件区空白处执行什么（`none`、内置命令或动作的存储名）；None = 旧版本数据。
     #[serde(default)]
     pub blank_double_click: Option<String>,
@@ -401,7 +401,7 @@ impl Default for StoredUserPreferences {
             sidebar_order: Default::default(),
             tag_list: None,
             sidebar_local_send_folded: false,
-            sidebar_tags_folded: false,
+            sidebar_folded: Default::default(),
             blank_double_click: None,
         }
     }

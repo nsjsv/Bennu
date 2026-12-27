@@ -41,12 +41,6 @@ impl FileBrowser {
         Task::none()
     }
 
-    pub(super) fn toggle_sidebar_tags(&mut self) -> Task<Message> {
-        let folded = &mut self.user_config.sidebar_tags_folded;
-        *folded = !*folded;
-        self.persist_user_preferences_command()
-    }
-
     /// 点了侧栏的一行：去看带着这一支标签的文件和文件夹。按着 Ctrl 时加进当前搜索，已在里面就去掉。
     pub(super) fn open_sidebar_tag(&mut self, filter: TagFilter) -> Task<Message> {
         if self.keyboard_modifiers.control() && self.active_search().is_some() {

@@ -2,6 +2,8 @@
 //! 侧栏里点开就是这样一次搜索（范围是全部索引，同 `f:`）；右键移除。在框的文件模式里按 Ctrl+S
 //! 存下。存的是字：人看得懂，筛选的读法以后变了也照样能打开。
 
+use bennu_sidebar::SidebarSection;
+
 use crate::task::Task;
 
 use super::FileBrowser;
@@ -15,6 +17,10 @@ impl FileBrowser {
             return Task::none();
         }
         self.user_config.smart_folders.push(query);
+        // 那一组收着就展开，看得见加到了哪。
+        self.user_config
+            .sidebar_folded
+            .unfold(SidebarSection::SmartFolders);
         Task::batch([
             self.persist_user_preferences_command(),
             self.show_hint(tr!("Saved as a smart folder in the sidebar")),

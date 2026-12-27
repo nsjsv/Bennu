@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use bennu_sidebar::SidebarSection;
 use file_core::{
     tag_key, DirectoryEntry, EntryMetadata, FileKind, Tag, TagBranch, TagColor, TagName,
 };
@@ -162,6 +163,34 @@ fn many_tags_fit_in_a_frame() {
             say(window, Message::Tags(folded));
         };
         report("展开收起一支", timed(&mut window, nothing, fold));
+        // 有下层的行上箭头淡出来。
+        let ((x, y), out) = (side, files);
+        report(
+            "停到侧栏一行上",
+            timed(
+                &mut window,
+                |window| window.input(InputEvent::PointerMoved { x: out.0, y: out.1 }),
+                |window, round| {
+                    let y = y - 34.0 * round as f64;
+                    window.input(InputEvent::PointerMoved { x, y });
+                },
+            ),
+        );
+        let section = |window: &mut Window, _| {
+            say(
+                window,
+                Message::SidebarSectionFoldToggled(SidebarSection::Tags),
+            );
+        };
+        report("收起展开整组标签", timed(&mut window, nothing, section));
+        if window
+            .browser()
+            .user_config()
+            .sidebar_folded
+            .contains(SidebarSection::Tags)
+        {
+            section(&mut window, 0);
+        }
         report(
             "右键",
             timed(

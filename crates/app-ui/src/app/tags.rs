@@ -66,8 +66,6 @@ pub(crate) enum TagMessage {
     PageFiltersOpened,
     /// 一行右边的箭头：展开或收起它的下层（`TagTreeRow::key`）。侧栏和「所有标签」那一列一起。
     FoldToggled(String),
-    /// 侧栏「标签」的小标题：收起、展开整组。
-    SidebarSectionToggled,
     /// 拖到 `above` 下面，`None` 是最上层。
     Nested {
         branch: TagBranch,
@@ -142,7 +140,6 @@ impl FileBrowser {
                 Task::none()
             }
             TagMessage::FoldToggled(key) => self.toggle_tag_fold(key),
-            TagMessage::SidebarSectionToggled => self.toggle_sidebar_tags(),
             TagMessage::Nested { branch, above } => self.nest_tag(branch, above),
             TagMessage::ShownInSidebar(key, shown) => {
                 self.user_config.tag_list.show_in_sidebar(&key, shown);

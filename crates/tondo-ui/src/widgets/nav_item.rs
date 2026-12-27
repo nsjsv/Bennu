@@ -1,5 +1,5 @@
-//! 侧栏里的一项：图标（或颜色点、转圈）加名字，右边可以有一个控件，控件左边还可以有一样小东西（几个文件）。选中时换强调色，
-//! 底色是导航垫在底下的选中块、窗口那一块悬停底。
+//! 侧栏里的一项：图标（或颜色点、转圈）加名字，右边可以有一样小东西（几个文件）。下面还有几层的，指针停上来、键盘走到时那里
+//! 换成收起、展开的箭头。选中时换强调色，底色是导航垫在底下的选中块、窗口那一块悬停底。
 
 use std::rc::Rc;
 
@@ -9,14 +9,15 @@ use tondo::{
     TextLine, TransferKinds,
 };
 
+use super::super::appear::Appear;
 use super::super::dots::dots;
-use super::super::icon::draw_icon;
+use super::super::icon::{draw_icon, icon_button, Icon};
 use super::super::list::glow::paint_drop_target;
 use super::super::press::{hand, quantize};
 use super::super::ring::progress_ring;
+use super::sizes::{AXIS, DOT, ICON, ICON_GAP, INSET, LEVEL_INDENT};
 use super::{
-    ChooseAction, InsertTakes, ItemDropAction, ItemTakes, NavMark, Presence, ICON, ICON_GAP,
-    INSERT_EDGE, INSET, LEVEL_INDENT,
+    ChooseAction, Fold, InsertTakes, ItemDropAction, ItemTakes, NavMark, Presence, INSERT_EDGE,
 };
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
@@ -28,6 +29,9 @@ use crate::widget::{
     Status, Widget,
 };
 
+/// 名字和右边的东西至少隔多远（逻辑像素）。
+const RIGHT_GAP: f32 = 4.0;
+
 pub(super) struct NavItem<S: 'static> {
     pub(super) label: String,
     pub(super) mark: NavMark,
@@ -35,8 +39,8 @@ pub(super) struct NavItem<S: 'static> {
     pub(super) presence: Presence,
     pub(super) selected: bool,
     pub(super) picked: bool,
-    /// 名字右边的控件；交给树以后就空了，下面一样也是。
-    pub(super) trailing: Option<Element<S>>,
+    pub(super) fold: Option<Fold<S>>,
+    /// 名字右边的一样；交给树以后就空了。
     pub(super) aside: Option<Element<S>>,
     /// 方向键选到了这一项：接过焦点。
     pub(super) takes_focus: bool,
@@ -56,6 +60,8 @@ pub(super) struct ItemState {
     drop_shown: i32,
     shaped: Option<(f32, TextLine)>,
     right: f32,
+    /// 收起、展开的箭头出来了几成。
+    chevron: Appear,
 }
 
 impl Default for ItemState {
@@ -65,6 +71,7 @@ impl Default for ItemState {
             drop_shown: 0,
             shaped: None,
             right: 0.0,
+            chevron: Appear::hidden(),
         }
     }
 }
@@ -102,19 +109,27 @@ impl<S: 'static> NavItem<S> {
         cx.invalidate(Change::ANIMATE);
     }
 
-    /// 从右往左摆名字右边的控件、控件左边的那一样。
+    /// 摆名字右边的：箭头的中线和小标题的「+」上下对齐；另一样贴着右边，箭头出来时淡掉。
     fn place_right(&mut self, cx: &mut LayoutCx<'_, S>, own: Extent, children: &[NodeId]) {
         let room = Constraints::new(own.width, own.height);
-        let mut right = cx.px(INSET / 2.0);
-        for node in children {
-            let extent = cx.measure(*node, room);
-            let left = own.width - right - extent.width;
-            cx.place(
-                *node,
-                left.round(),
-                ((own.height - extent.height) / 2.0).round(),
-            );
-            right += extent.width;
+        let (chevrons, asides) = children.split_at(usize::from(self.fold.is_some()));
+        let shown = self.state.chevron.look().opacity();
+        let mut right = cx.px(INSET);
+        let mut place = |node: NodeId, from_right: fn(f32, f32) -> f32, opacity: f32| {
+            let extent = cx.measure(node, room);
+            let own_right = from_right(cx.scale(), extent.width);
+            let x = own.width - own_right - extent.width;
+            let y = (own.height - extent.height) / 2.0;
+            cx.place(node, x.round(), y.round());
+            cx.fade(node, opacity);
+            right = right.max(own_right + extent.width + cx.px(RIGHT_GAP));
+        };
+        for node in chevrons {
+            place(*node, |scale, width| AXIS * scale - width / 2.0, shown);
+        }
+        for node in asides {
+            let faded = if chevrons.is_empty() { 0.0 } else { shown };
+            place(*node, |scale, _| INSET * scale, 1.0 - faded);
         }
         self.state.right = right;
     }
@@ -132,6 +147,9 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         node.set_selected(self.selected || self.picked);
         if self.presence == Presence::Busy {
             node.set_busy();
+        }
+        if let Some(fold) = &self.fold {
+            node.set_expanded(fold.open);
         }
         if self.choose.is_some() {
             node.add_action(Action::Click);
@@ -158,18 +176,25 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         change
     }
 
-    /// 颜色点、转圈，和右边的控件。
+    /// 颜色点、转圈，箭头，右边的一样。
     fn children(&mut self, _app: &S) -> Children<S> {
         let mark = match (&self.mark, self.presence) {
             (_, Presence::Busy) => Some(progress_ring(None).size(ICON).into()),
-            (NavMark::Dots(colors), _) => Some(dots(colors.clone()).into()),
+            (NavMark::Dots(colors), _) => Some(dots(colors.clone()).size(DOT).into()),
             (NavMark::Icon(_), _) => None,
         };
-        // 哪个是哪个按 key 认：图标换成转圈时右边的控件还是原来那个。
+        // 哪个是哪个按 key 认：图标换成转圈时右边的还是原来那个。
         let mark = mark.map(|mark: Element<S>| mark.key("mark"));
-        let trailing = self.trailing.take().map(|control| control.key("trailing"));
+        let chevron = self.fold.clone().map(|fold| {
+            let chevron = icon_button(match fold.open {
+                true => Icon::ChevronDown,
+                false => Icon::ChevronRight,
+            });
+            let chevron = chevron.small().on_press(move |app| (fold.on_toggle)(app));
+            Element::from(chevron).key("chevron")
+        });
         let aside = self.aside.take().map(|aside| aside.key("aside"));
-        Children::New(mark.into_iter().chain(trailing).chain(aside).collect())
+        Children::New(mark.into_iter().chain(chevron).chain(aside).collect())
     }
 
     fn pointer_shape(&self) -> PointerShape {
@@ -224,9 +249,12 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         let shown = quantize(state.dropping.value());
         let change = Change::paint_if(&state.drop_shown, &shown);
         state.drop_shown = shown;
+        let chevron = state.chevron.look();
+        state.chevron.step(seconds);
+        let change = change | Change::layout_if(&chevron, &state.chevron.look());
         Animation {
             change,
-            running: !state.dropping.is_settled(),
+            running: !(state.dropping.is_settled() && state.chevron.is_settled()),
             ..Animation::IDLE
         }
     }
@@ -264,8 +292,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         if let Some((_, line)) = &self.state.shaped {
             let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
             let x = frame.right() + cx.px(ICON_GAP).round() as i32;
-            // 放不下时末尾省略，不让字被项的边、右边的控件切掉半个。
-            let right = self.state.right.max(cx.px(INSET));
+            // 放不下时末尾省略，不让字被项的边、右边的东西切掉半个。
+            let right = self.state.right;
             let color = match (lit, here) {
                 (true, _) => palette.on_accent_soft,
                 (false, true) => palette.text,
@@ -284,6 +312,14 @@ impl<S: 'static> Widget<S> for NavItem<S> {
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
         match *event {
+            Event::Hovered(wanted) | Event::ShowFocus(wanted) if self.fold.is_some() => {
+                match wanted {
+                    true => self.state.chevron.come(),
+                    false => self.state.chevron.leave(),
+                }
+                cx.invalidate(Change::ANIMATE);
+                Status::Ignored
+            }
             Event::PointerPressed {
                 button: PointerButton::Primary,
                 ..

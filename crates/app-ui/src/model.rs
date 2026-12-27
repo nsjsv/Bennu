@@ -388,6 +388,8 @@ pub(crate) enum Message {
     SidebarBookmarkDeleteRequested(PathBuf),
     /// 侧栏里拖着换了先后。
     SidebarArranged(crate::app::SidebarArrangement),
+    /// 点了侧栏一组的小标题：收起、展开。
+    SidebarSectionFoldToggled(bennu_sidebar::SidebarSection),
     /// 侧栏里点了一个智能文件夹（它存的 `f:` 写法）。
     SmartFolderOpened(String),
     SmartFolderRemoved(String),

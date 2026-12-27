@@ -1,4 +1,5 @@
 use crate::task::Task;
+use bennu_sidebar::SidebarSection;
 use desktop_linux::{
     NetworkConnection, NetworkConnectionId, NetworkMountCredentials, NetworkProtocol,
 };
@@ -222,7 +223,7 @@ impl FileBrowser {
             Ok(connection) => {
                 self.network_connections
                     .upsert_saved(SavedNetworkConnection::new(connection, false));
-                self.user_config.network_connections = self.network_connections.saved_connections();
+                self.keep_new_network_connection();
                 Task::batch([
                     self.persist_user_preferences_command(),
                     self.refresh_network_mount_states(),
@@ -233,6 +234,14 @@ impl FileBrowser {
                 Task::none()
             }
         }
+    }
+
+    /// 存下的连接多了一个：记进设置；侧栏那一组收着就展开，看得见加到了哪。
+    fn keep_new_network_connection(&mut self) {
+        self.user_config.network_connections = self.network_connections.saved_connections();
+        self.user_config
+            .sidebar_folded
+            .unfold(SidebarSection::Network);
     }
 
     fn perform_network_connection_action(
@@ -579,7 +588,7 @@ impl FileBrowser {
                 connection.clone(),
                 auto_connect,
             ));
-        self.user_config.network_connections = self.network_connections.saved_connections();
+        self.keep_new_network_connection();
         self.network_connection_editor = None;
         if should_connect {
             Task::batch([

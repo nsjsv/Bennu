@@ -176,7 +176,7 @@ pub use widgets::list::{
 pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
 pub use widgets::menu_item::{menu_dot, menu_dots, menu_item, separator, MenuDot, MenuItem};
 pub use widgets::morph::{morph, Morph};
-pub use widgets::nav::{nav, nav_entry, Nav, NavEntry, NavMark, Presence};
+pub use widgets::nav::{nav, nav_entry, sizes as nav_sizes, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
 pub use widgets::overflow_row::{drop_row, overflow_row, OverflowRow, Yields};
 pub use widgets::pages::{pages, Pages};

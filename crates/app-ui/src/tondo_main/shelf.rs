@@ -19,7 +19,7 @@ use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
 
 /// 托盘、一摞里的一张各占多大，离左边多远（逻辑像素）：正中和下面侧栏各项的图标在一条竖线上。
 const CARD: f32 = 26.0;
-const INSET: f32 = 13.0;
+const INSET: f32 = tondo_ui::nav_sizes::AXIS - CARD / 2.0;
 const TRAY: f32 = 20.0;
 /// 卡片上的缩略图四边留一圈白，像洗出来的照片；类型图标再小一点。
 const CARD_FACE: Face = Face {

@@ -213,6 +213,11 @@ pub(crate) enum SessionMessage {
     SidebarTagPressed {
         filter: file_search::TagFilter,
     },
+    /// 点了一组的小标题：收起、展开。
+    SidebarSectionFoldToggled {
+        section: bennu_sidebar::SidebarSection,
+    },
+    SidebarBennuFoldersFoldToggled,
     /// 标签行右边的箭头：展开或收起它的下层（`TagTreeRow::key`）。
     SidebarTagFoldToggled {
         key: String,

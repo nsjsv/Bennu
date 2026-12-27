@@ -5,7 +5,8 @@ use tondo::{DragOrigin, InputEvent, Rect, Transfer, TransferKinds};
 
 use super::harness::Harness;
 use crate::widgets::list::glow::Glow;
-use crate::{drop_area, list, text, App, Element, WindowId, MAIN_WINDOW};
+use crate::widgets::nav::NavCaption;
+use crate::{drop_area, list, nav_sizes, text, App, Element, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 300;
 const HEIGHT: u32 = 200;
@@ -147,7 +148,10 @@ impl App for Places {
 fn a_sidebar_place_takes_only_the_kinds_the_app_says_fit() {
     let mut harness = Harness::new(Places::default(), WIDTH, HEIGHT);
     harness.settle();
-    // 第一项在 4 到 44，第二项在 46 到 86，第三项在 88 到 128（逻辑像素，缩放 1）。
+    let middle = |item: f32| {
+        let step = nav_sizes::ROW_HEIGHT + nav_sizes::ROW_GAP;
+        f64::from(nav_sizes::TOP + step * item + nav_sizes::ROW_HEIGHT / 2.0)
+    };
     let picture = TransferKinds {
         image: true,
         ..TransferKinds::NONE
@@ -162,16 +166,20 @@ fn a_sidebar_place_takes_only_the_kinds_the_app_says_fit() {
             })
             .accept_drop
     };
-    assert_eq!(over(&mut harness, 66.0, FILES), None, "设备不接");
+    assert_eq!(over(&mut harness, middle(1.0), FILES), None, "设备不接");
     harness.send(InputEvent::DragLeft);
-    assert_eq!(over(&mut harness, 108.0, picture), None, "回收站不收图片");
-    assert_eq!(over(&mut harness, 108.0, FILES), Some(FILES));
+    assert_eq!(
+        over(&mut harness, middle(2.0), picture),
+        None,
+        "回收站不收图片"
+    );
+    assert_eq!(over(&mut harness, middle(2.0), FILES), Some(FILES));
     harness.send(InputEvent::DragLeft);
-    let folder = over(&mut harness, 24.0, picture);
+    let folder = over(&mut harness, middle(0.0), picture);
     assert_eq!(folder, Some(TransferKinds::ANYTHING));
     harness.send(InputEvent::Dropped {
         x: 60.0,
-        y: 24.0,
+        y: middle(0.0),
         transfer: Ok(Transfer::Files(vec!["file:///a".into()].into())),
         origin: DragOrigin::OtherApp,
     });
@@ -297,6 +305,7 @@ fn files_held_at_the_bottom_edge_scroll_the_list_to_folders_below() {
 #[derive(Default)]
 struct Favorites {
     favorites: Vec<&'static str>,
+    folded: bool,
     dropped: Vec<&'static str>,
     inserted: Vec<usize>,
 }
@@ -310,6 +319,7 @@ impl App for Favorites {
         crate::nav("主目录")
             .section("", [("主目录", crate::Icon::Home, "主目录")])
             .section("收藏", favorites)
+            .section_folds(!self.folded, |_: &mut Favorites| {})
             .inserts(
                 |_: &Favorites, origin| origin == DragOrigin::ThisApp,
                 |app: &mut Favorites, index, _, _| app.inserted.push(index),
@@ -349,26 +359,51 @@ fn own_drags_insert_into_the_gaps_of_the_favorites() {
     };
     let mut harness = Harness::new(favorites, WIDTH, HEIGHT);
     harness.settle();
-    // 主目录 4 到 44；收藏的小标题 56 到 86；甲 86 到 126，乙 128 到 168，组下面空到 180（逻辑像素，缩放 1）。
-    let before = harness.pixel(100, 127);
+    let (row, gap) = (nav_sizes::ROW_HEIGHT, nav_sizes::ROW_GAP);
+    let caption = nav_sizes::TOP + row + gap + nav_sizes::GROUP_GAP;
+    let first = caption + nav_sizes::CAPTION_HEIGHT;
+    let seam = first + row + gap / 2.0;
+    let line = |harness: &Harness<Favorites>| harness.pixel(100, seam as i32);
+    let before = line(&harness);
+    let on_seam = f64::from(seam) - 5.0;
     harness.send(InputEvent::DragEntered {
         x: 60.0,
-        y: 122.0,
+        y: on_seam,
         offered: FILES,
         origin: DragOrigin::ThisApp,
     });
     harness.settle();
-    assert_ne!(harness.pixel(100, 127), before, "甲和乙中间亮一道线");
+    assert_ne!(line(&harness), before, "甲和乙中间亮一道线");
     harness.send(InputEvent::DragLeft);
     harness.settle();
-    assert_eq!(harness.pixel(100, 127), before, "拖走了线收起");
-    for y in [122.0, 105.0, 70.0, 175.0] {
-        dropped_at(&mut harness, y, DragOrigin::ThisApp);
+    assert_eq!(line(&harness), before, "拖走了线收起");
+    let below = first + 2.0 * (row + gap) + 4.0;
+    for y in [first + row / 2.0, caption + 10.0, below] {
+        dropped_at(&mut harness, f64::from(y), DragOrigin::ThisApp);
     }
-    dropped_at(&mut harness, 122.0, DragOrigin::OtherApp);
+    dropped_at(&mut harness, on_seam, DragOrigin::ThisApp);
+    dropped_at(&mut harness, on_seam, DragOrigin::OtherApp);
     let app = harness.runtime.app();
-    assert_eq!(app.inserted, [1, 0, 2]);
+    assert_eq!(app.inserted, [0, 2, 1]);
     assert_eq!(app.dropped, ["甲", "甲"]);
+}
+
+/// 收藏收着时放在小标题上：加到最后。
+#[test]
+fn an_own_drag_onto_the_folded_favorites_goes_last() {
+    let favorites = Favorites {
+        favorites: vec!["甲", "乙"],
+        folded: true,
+        ..Favorites::default()
+    };
+    let mut harness = Harness::new(favorites, WIDTH, HEIGHT);
+    harness.settle();
+    let caption = harness
+        .runtime
+        .bounds_of::<NavCaption<Favorites>>(MAIN_WINDOW)[1];
+    let middle = f64::from(caption.y) + f64::from(caption.height) / 2.0;
+    dropped_at(&mut harness, middle, DragOrigin::ThisApp);
+    assert_eq!(harness.runtime.app().inserted, [2]);
 }
 
 /// 收藏空着时平时不画；拖着能插的东西进了窗口才露出小标题，放在上面插成第一个，拖走了又收起。
@@ -379,7 +414,7 @@ fn an_empty_favorites_group_shows_up_only_while_something_it_takes_is_dragged_in
     let caption = |harness: &Harness<Favorites>| {
         harness
             .runtime
-            .bounds_of::<crate::widgets::text::Text>(MAIN_WINDOW)[1]
+            .bounds_of::<NavCaption<Favorites>>(MAIN_WINDOW)[1]
     };
     assert!(caption(&harness).is_empty(), "平时不画收藏的小标题");
     harness.send(InputEvent::DragEntered {
@@ -405,7 +440,7 @@ fn an_empty_favorites_group_shows_up_only_while_something_it_takes_is_dragged_in
     harness.send(InputEvent::DragLeft);
     harness.settle();
     assert!(caption(&harness).is_empty(), "拖走了又收起");
-    dropped_at(&mut harness, 70.0, DragOrigin::ThisApp);
+    dropped_at(&mut harness, 60.0, DragOrigin::ThisApp);
     assert_eq!(harness.runtime.app().inserted, [0]);
 }
 

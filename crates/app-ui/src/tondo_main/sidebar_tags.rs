@@ -4,11 +4,12 @@
 
 use std::iter;
 
-use bennu_sidebar::TagTreeRow;
+use bennu_sidebar::{SidebarSection, TagTreeRow};
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::sidebar_tags::tag_entry;
 use file_core::{Tag, TagColor};
 use file_search::{TagFilter, TagFilters};
+use tondo_ui::nav_sizes::{DOT, ICON, INSET, LEVEL_INDENT};
 use tondo_ui::{
     container, dots, fill, icon_button, menu_dot, menu_dots, menu_item, nav_entry, paragraph, row,
     separator, text_input, tooltip, Align, Edges, Element, MenuItem, TextSize, Tone,
@@ -16,7 +17,7 @@ use tondo_ui::{
 
 use super::super::view::RAIL_INSET;
 use super::super::MainShell;
-use super::{Entry, Place, Side};
+use super::{titled, Entry, Place, Side};
 use crate::app::tags::{branch_of, row_filter, TagMessage, TagNaming, TagNamingTarget, TagSurface};
 use crate::app::FileBrowser;
 use crate::model::search::TagsView;
@@ -24,27 +25,17 @@ use crate::model::{FileDropTarget, Message, SettingsCategory};
 use crate::tags::{color_buttons, TagColorLook, COLOR_BUTTON};
 use crate::tondo_theme::tag_dot;
 
-/// 就地画的几行和标签行对齐（逻辑像素）：离左边、右边多远，圆点那一格多宽，下一层往里缩多少。
-const INSET: f32 = 16.0;
-const RIGHT: f32 = 8.0;
-const MARK: f32 = 20.0;
-const LEVEL_INDENT: f32 = 16.0;
+/// 就地画的几行离右边多远（逻辑像素）。
+const RIGHT: f32 = 6.0;
 /// 一簇最多几个点。
 const CLUSTER_DOTS: usize = 3;
 
 pub(super) fn tags(shell: &MainShell, sidebar: Side) -> Side {
     let browser = &shell.browser;
-    let folded = browser.user_config().sidebar_tags_folded;
-    let sidebar = sidebar
-        .section(tr!("Tags"), iter::empty::<Entry>())
-        .section_folds(!folded, |shell: &mut MainShell| {
-            send(shell, TagMessage::SidebarSectionToggled);
-        })
+    let section = SidebarSection::Tags;
+    let sidebar = titled(shell, sidebar, section, tr!("Tags"), iter::empty())
         .section_action(new_tag(shell, TagSurface::Sidebar))
         .nests(can_nest, nest);
-    if folded {
-        return sidebar;
-    }
     let search = browser.active_search();
     let rows = TagRows {
         shell,
@@ -63,7 +54,7 @@ pub(super) fn tags(shell: &MainShell, sidebar: Side) -> Side {
 
 /// 小标题右边的「+」：在最上层就地新建一个。
 pub(super) fn new_tag(shell: &MainShell, surface: TagSurface) -> Element<MainShell> {
-    let plus = icon_button(shell.pictures.symbol(IconSymbol::Plus));
+    let plus = icon_button(shell.pictures.symbol(IconSymbol::Plus)).small();
     let plus = plus.on_press(move |shell: &mut MainShell| {
         let target = TagNamingTarget::New { under: None };
         send(shell, TagMessage::NamingStarted(surface, target));
@@ -143,9 +134,9 @@ impl TagRows<'_> {
             TagNamingTarget::Rename(_) => None,
         };
         let cluster = worn.iter().copied().chain(picked).take(CLUSTER_DOTS);
-        let cluster = container(dots(cluster.map(tag_dot).collect()))
+        let cluster = container(dots(cluster.map(tag_dot).collect()).size(DOT))
             .center()
-            .width(MARK);
+            .width(ICON);
         let field = name_field(naming).width(fill());
         let field = row![cluster, field].gap(4.0).align(Align::Center);
         sidebar = sidebar.section_row(drawn_row(level_left(depth), field.width(fill())));
@@ -196,10 +187,10 @@ fn colors_across(
     picked: Option<TagColor>,
     on_pick: fn(TagColor) -> TagMessage,
 ) -> Element<MainShell> {
-    let first = level_left(depth) + MARK / 2.0;
+    let first = level_left(depth) + ICON / 2.0;
     let room = width - RIGHT - first;
     // 第一个从它的正中算起。
-    let each = (room / (colors.len() as f32 - 0.5)).clamp(MARK / 2.0, COLOR_BUTTON);
+    let each = (room / (colors.len() as f32 - 0.5)).clamp(ICON / 2.0, COLOR_BUTTON);
     let colors = color_buttons(colors, picked, each, move |shell: &mut MainShell, color| {
         send(shell, on_pick(color));
     });

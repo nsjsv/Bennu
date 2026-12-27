@@ -14,7 +14,7 @@ use bennu_tondo::sidebar_tags::tag_entry;
 use bennu_ui_types::window;
 use desktop_linux::{NetworkConnectionId, StorageDeviceId};
 use file_search::TagFilter;
-use tondo_ui::{fill, nav, nav_entry, Element, Icon, Nav, NavEntry, Presence};
+use tondo_ui::{fill, nav, nav_entry, Element, Nav, NavEntry, Presence};
 
 use super::PortalShell;
 use crate::picker_session::phone_receive::PhoneReceiveMessage;
@@ -150,10 +150,7 @@ impl Rail<'_> {
             }
             SidebarSection::Favorites => {
                 let favorites: Vec<Entry> = self.folders(true).map(|(_, entry)| entry).collect();
-                let side = match favorites.is_empty() {
-                    true => side,
-                    false => side.section(tr!("Favorites"), favorites),
-                };
+                let side = self.titled(side, section, tr!("Favorites"), favorites);
                 return self.bennu_folders(side);
             }
             SidebarSection::SmartFolders => {
@@ -167,11 +164,13 @@ impl Rail<'_> {
                 let tree = &sidebar.tag_tree;
                 let mut entries: Vec<Entry> = tree.listed().map(|row| self.tag(row)).collect();
                 if tree.tucked().next().is_some() {
-                    let chevron = match tree.all_shown() {
-                        true => Icon::ChevronDown,
-                        false => Icon::ChevronRight,
+                    let portal = self.portal;
+                    let label = tr!("All tags");
+                    let (_, all) = self.entry(label, IconSymbol::Tag, Place::AllTags);
+                    let toggle = move |shell: &mut PortalShell| {
+                        shell.session_message(portal, SessionMessage::SidebarAllTagsToggled);
                     };
-                    entries.push(nav_entry(tr!("All tags"), chevron, Some(Place::AllTags)));
+                    entries.push(all.folds(tree.all_shown(), toggle));
                 }
                 if tree.all_shown() {
                     entries.extend(tree.tucked().map(|row| self.tag(row)));
@@ -214,10 +213,27 @@ impl Rail<'_> {
                 (tr!("Devices"), self.arranged(section, devices))
             }
         };
-        match entries.is_empty() {
-            true => side,
-            false => side.section(caption, entries),
+        self.titled(side, section, caption, entries)
+    }
+
+    /// 空的不画；点小标题收起、展开。
+    fn titled(
+        &self,
+        side: Side,
+        section: SidebarSection,
+        caption: String,
+        entries: Vec<Entry>,
+    ) -> Side {
+        if entries.is_empty() {
+            return side;
         }
+        let portal = self.portal;
+        let folded = self.session.sidebar().folded.contains(section);
+        side.section(caption, entries)
+            .section_folds(!folded, move |shell: &mut PortalShell| {
+                let toggled = SessionMessage::SidebarSectionFoldToggled { section };
+                shell.session_message(portal, toggled);
+            })
     }
 
     fn tag(&self, row: &TagTreeRow) -> Entry {
@@ -252,7 +268,14 @@ impl Rail<'_> {
             let place = Place::Folder(folder.clone());
             self.entry(name, IconSymbol::FolderOpen, place).1
         });
-        side.section(tr!("Open in Bennu"), entries)
+        let portal = self.portal;
+        let folded = self.session.sidebar().bennu_folders_folded;
+        side.section(tr!("Open in Bennu"), entries).section_folds(
+            !folded,
+            move |shell: &mut PortalShell| {
+                shell.session_message(portal, SessionMessage::SidebarBennuFoldersFoldToggled);
+            },
+        )
     }
 }
 

@@ -9,8 +9,8 @@ use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
 use tondo::{Dropped, TransferKinds};
 use tondo_ui::{
-    fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, Icon, MenuItem, Nav,
-    NavEntry, Presence,
+    fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, MenuItem, Nav, NavEntry,
+    Presence,
 };
 
 use super::files::folder_takes;
@@ -276,6 +276,22 @@ fn folders(shell: &MainShell, favorite: bool) -> impl Iterator<Item = (Place, En
         })
 }
 
+/// 接着画 `section` 这一组，点小标题收起、展开。
+fn titled(
+    shell: &MainShell,
+    sidebar: Side,
+    section: SidebarSection,
+    caption: String,
+    entries: impl IntoIterator<Item = Entry>,
+) -> Side {
+    let folded = shell.browser.user_config().sidebar_folded.contains(section);
+    sidebar
+        .section(caption, entries)
+        .section_folds(!folded, move |shell: &mut MainShell| {
+            shell.dispatch(Message::SidebarSectionFoldToggled(section));
+        })
+}
+
 fn places(shell: &MainShell, sidebar: Side) -> Side {
     let browser = &shell.browser;
     let trash = entry(shell, tr!("Trash"), IconSymbol::Trash, Place::Trash);
@@ -308,43 +324,32 @@ fn local_send(shell: &MainShell) -> Vec<Entry> {
         return vec![own];
     }
     let folded = config.sidebar_local_send_folded;
-    let fold = icon_button(chevron(!folded)).on_press(|shell: &mut MainShell| {
-        shell.dispatch(Message::Transfer(
-            TransferMessage::SidebarDevicesFoldToggled,
-        ));
-    });
     let below = match folded {
         true => Vec::new(),
         false => arranged(&shell.browser, SidebarSection::Places, listed),
     };
-    iter::once(own.trailing(fold)).chain(below).collect()
-}
-
-/// 向右的箭头，展开时朝下。
-fn chevron(open: bool) -> Icon {
-    match open {
-        true => Icon::ChevronDown,
-        false => Icon::ChevronRight,
-    }
+    let own = own.folds(!folded, |shell: &mut MainShell| {
+        shell.dispatch(Message::Transfer(
+            TransferMessage::SidebarDevicesFoldToggled,
+        ));
+    });
+    iter::once(own).chain(below).collect()
 }
 
 /// 收藏空着时侧栏不画它，自己拖着一个还没收藏的文件夹进了窗口才露出来，好有地方放。
 fn favorites(shell: &MainShell, sidebar: Side) -> Side {
-    sidebar
-        .section(
-            tr!("Favorites"),
-            folders(shell, true).map(|(_, entry)| entry),
-        )
-        .inserts(
-            |shell: &MainShell, origin| {
-                origin == DragOrigin::ThisApp && shell.browser.own_drag_makes_favorite()
-            },
-            |shell: &mut MainShell, index, content, origin| {
-                let slot = SidebarBookmarkDropSlot::Insert { index };
-                let target = FileDropTarget::SidebarBookmarkSlot(slot);
-                shell.dispatch(Message::Dropped(target, content, origin));
-            },
-        )
+    let entries = folders(shell, true).map(|(_, entry)| entry);
+    let section = SidebarSection::Favorites;
+    titled(shell, sidebar, section, tr!("Favorites"), entries).inserts(
+        |shell: &MainShell, origin| {
+            origin == DragOrigin::ThisApp && shell.browser.own_drag_makes_favorite()
+        },
+        |shell: &mut MainShell, index, content, origin| {
+            let slot = SidebarBookmarkDropSlot::Insert { index };
+            let target = FileDropTarget::SidebarBookmarkSlot(slot);
+            shell.dispatch(Message::Dropped(target, content, origin));
+        },
+    )
 }
 
 fn smart_folders(shell: &MainShell, sidebar: Side) -> Side {
@@ -353,7 +358,8 @@ fn smart_folders(shell: &MainShell, sidebar: Side) -> Side {
         let place = Place::SmartFolder(query.clone());
         entry(shell, query.clone(), IconSymbol::Search, place).1
     });
-    sidebar.section(tr!("Smart Folders"), entries)
+    let section = SidebarSection::SmartFolders;
+    titled(shell, sidebar, section, tr!("Smart Folders"), entries)
 }
 
 /// 会挂上、卸下的一项（设备、网络连接）现在怎么样：正在弄的转圈，没挂上的画淡；停在上面说名字和 `status`。
@@ -398,19 +404,16 @@ fn network(shell: &MainShell, sidebar: Side) -> Side {
             with_status(entry, &mounted.label, status, true, false),
         )
     });
-    let add =
-        icon_button(shell.pictures.symbol(IconSymbol::Plus)).on_press(|shell: &mut MainShell| {
-            shell.dispatch(Message::NetworkConnection(
-                NetworkConnectionMessage::AddRequested,
-            ));
-        });
+    let add = icon_button(shell.pictures.symbol(IconSymbol::Plus)).small();
+    let add = add.on_press(|shell: &mut MainShell| {
+        shell.dispatch(Message::NetworkConnection(
+            NetworkConnectionMessage::AddRequested,
+        ));
+    });
+    let section = SidebarSection::Network;
     let all = iter::once(neighborhood).chain(saved).chain(unsaved);
-    let sidebar = sidebar
-        .section(
-            tr!("Network"),
-            arranged(browser, SidebarSection::Network, all),
-        )
-        .section_action(add);
+    let all = arranged(browser, section, all);
+    let sidebar = titled(shell, sidebar, section, tr!("Network"), all).section_action(add);
     if connections.entries.is_empty() && connections.unsaved.is_empty() {
         sidebar.section_note(tr!("No saved connections"))
     } else if connections.unavailable.is_some() {
@@ -439,10 +442,9 @@ fn devices(shell: &MainShell, sidebar: Side) -> Side {
         );
         (place, entry)
     });
-    let sidebar = sidebar.section(
-        tr!("Devices"),
-        arranged(&shell.browser, SidebarSection::Devices, devices),
-    );
+    let section = SidebarSection::Devices;
+    let devices = arranged(&shell.browser, section, devices);
+    let sidebar = titled(shell, sidebar, section, tr!("Devices"), devices);
     match device_failure(&found.provider_failures) {
         Some(failure) => sidebar.section_note(failure),
         None if found.devices.is_empty() && found.is_loading() => {
@@ -715,11 +717,14 @@ mod tests {
             now += std::time::Duration::from_millis(16);
         };
         frame(&mut runtime);
-        // 小标题、项的高度和导航里的一样；收藏空着，不画。
+        // 收藏空着，不画。
         let places = runtime.app().browser.sidebar_locations.len() as f64 + 2.0;
         let side = runtime.bounds_of::<Nav<MainShell, Option<Place>>>(MAIN_WINDOW)[0];
-        let first = f64::from(side.y) + 4.0 + places * 42.0 + 10.0 + 30.0 + 20.0;
-        let (x, second) = (f64::from(side.x) + 60.0, first + 42.0);
+        use tondo_ui::nav_sizes::{CAPTION_HEIGHT, GROUP_GAP, ROW_GAP, ROW_HEIGHT, TOP};
+        let step = f64::from(ROW_HEIGHT + ROW_GAP);
+        let first = TOP + GROUP_GAP + CAPTION_HEIGHT + ROW_HEIGHT / 2.0;
+        let first = f64::from(side.y) + places * step + f64::from(first);
+        let (x, second) = (f64::from(side.x) + 60.0, first + step);
         let mut send = |runtime: &mut Runtime<MainShell>, event| {
             runtime.input(MAIN_WINDOW, event, &mut Default::default());
             frame(runtime);

@@ -344,7 +344,7 @@ pub(crate) struct UserConfig {
     /// 侧栏 LocalSend 下面的设备收起来了。
     pub(crate) sidebar_local_send_folded: bool,
     /// 侧栏「标签」一组收着，只剩小标题。
-    pub(crate) sidebar_tags_folded: bool,
+    pub(crate) sidebar_folded: bennu_sidebar::FoldedSections,
     /// 最近一次搜索的范围记忆；打开下一个搜索工作区时恢复为默认档。
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
@@ -502,7 +502,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         sidebar_order,
         tag_list,
         sidebar_local_send_folded: false,
-        sidebar_tags_folded: false,
+        sidebar_folded: Default::default(),
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -580,7 +580,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         sidebar_order: Default::default(),
         tag_list: Default::default(),
         sidebar_local_send_folded: false,
-        sidebar_tags_folded: false,
+        sidebar_folded: Default::default(),
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,

@@ -2,6 +2,7 @@
 //! 描述里的。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use super::harness::Harness;
+use crate::widgets::nav::NavCaption;
 use crate::{gathering, nav, space, App, Element, Icon, Space, Text, WindowId, MAIN_WINDOW};
 
 const HEIGHT: i32 = 40;
@@ -85,17 +86,20 @@ impl App for Places {
 fn sidebar_rows_fold_out_from_under_the_one_above() {
     let mut harness = Harness::new(Places { notes: 0 }, 300, 400);
     harness.settle();
-    // 依次是第一组的小标题、灰字、第二组的小标题、正在收回去的。
+    // 依次是第一组的小标题、灰字（正在收回去的也算）、第二组的小标题。
     let tops = |harness: &Harness<Places>| -> Vec<i32> {
-        let labels = harness.runtime.bounds_of::<Text>(MAIN_WINDOW);
-        labels.iter().map(|label| label.y).collect()
+        let mut rows = harness.runtime.bounds_of::<Text>(MAIN_WINDOW);
+        let captions = harness.runtime.bounds_of::<NavCaption<Places>>(MAIN_WINDOW);
+        rows.insert(0, captions[0]);
+        rows.push(captions[1]);
+        rows.iter().map(|row| row.y).collect()
     };
     let shades = |harness: &Harness<Places>| harness.runtime.opacities_of::<Text>(MAIN_WINDOW);
     let folded = tops(&harness);
     harness.change(|app| app.notes = 2);
     harness.frame();
     harness.frame();
-    assert!(shades(&harness)[1..3].iter().all(|shade| *shade < 1.0));
+    assert!(shades(&harness).iter().all(|shade| *shade < 1.0));
     let steady = |frames: &[Vec<i32>], row: usize| {
         let steps = frames
             .windows(2)
@@ -106,12 +110,16 @@ fn sidebar_rows_fold_out_from_under_the_one_above() {
     assert!(steady(&out, 2) && steady(&out, 3), "{out:?}");
     let open = tops(&harness);
     assert!(open.windows(2).all(|pair| pair[1] > pair[0]), "{open:?}");
-    assert_eq!(shades(&harness), [1.0; 4]);
+    assert_eq!(shades(&harness), [1.0; 2]);
 
     harness.change(|app| app.notes = 0);
     harness.frame();
     let back = frames(&mut harness, tops);
-    assert!(steady(&back[..back.len() - 1], 1), "{back:?}");
+    let below: Vec<Vec<i32>> = back
+        .iter()
+        .map(|rows| rows[rows.len() - 1..].to_vec())
+        .collect();
+    assert!(steady(&below, 0), "{back:?}");
     assert_eq!(back[0].len(), 4, "没了的先留着淡掉");
     assert_eq!(tops(&harness), folded);
 }

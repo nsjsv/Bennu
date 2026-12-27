@@ -535,6 +535,15 @@ impl PickerSession {
                 self.sidebar_smart_folder_pressed(query)
             }
             SessionMessage::SidebarTagPressed { filter } => self.sidebar_tag_pressed(filter),
+            SessionMessage::SidebarSectionFoldToggled { section } => {
+                self.sidebar.folded.toggle(section);
+                SessionEffect::None
+            }
+            SessionMessage::SidebarBennuFoldersFoldToggled => {
+                let folded = &mut self.sidebar.bennu_folders_folded;
+                *folded = !*folded;
+                SessionEffect::None
+            }
             SessionMessage::SidebarTagFoldToggled { key } => self.sidebar_tag_fold_toggled(key),
             SessionMessage::SidebarAllTagsToggled => self.sidebar_all_tags_toggled(),
             SessionMessage::SidebarDevicePressed { id } => self.sidebar_device_pressed(id),

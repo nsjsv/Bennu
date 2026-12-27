@@ -93,7 +93,7 @@ pub(crate) struct UserPreferences {
     pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
     pub(crate) tag_list: bennu_sidebar::TagList,
     pub(crate) sidebar_local_send_folded: bool,
-    pub(crate) sidebar_tags_folded: bool,
+    pub(crate) sidebar_folded: bennu_sidebar::FoldedSections,
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
@@ -169,7 +169,7 @@ impl UserPreferences {
             sidebar_order: config.sidebar_order.clone(),
             tag_list: config.tag_list.clone(),
             sidebar_local_send_folded: config.sidebar_local_send_folded,
-            sidebar_tags_folded: config.sidebar_tags_folded,
+            sidebar_folded: config.sidebar_folded.clone(),
             last_search_scope: config.last_search_scope.clone(),
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
@@ -244,7 +244,7 @@ impl UserPreferences {
         config.sidebar_order = self.sidebar_order.clone();
         config.tag_list = self.tag_list.clone();
         config.sidebar_local_send_folded = self.sidebar_local_send_folded;
-        config.sidebar_tags_folded = self.sidebar_tags_folded;
+        config.sidebar_folded = self.sidebar_folded.clone();
         config.last_search_scope = self.last_search_scope.clone();
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
@@ -357,7 +357,7 @@ impl UserPreferences {
         stored.sidebar_order = self.sidebar_order.clone();
         stored.tag_list = Some(self.tag_list.clone());
         stored.sidebar_local_send_folded = self.sidebar_local_send_folded;
-        stored.sidebar_tags_folded = self.sidebar_tags_folded;
+        stored.sidebar_folded = self.sidebar_folded.clone();
         stored.last_search_scope = self.last_search_scope.as_ref().map(|scope| match scope {
             LastSearchScope::Global => StoredLastSearchScope::Global,
             LastSearchScope::Directory(path) => StoredLastSearchScope::Directory {
@@ -609,7 +609,7 @@ impl UserPreferences {
             sidebar_order,
             tag_list,
             sidebar_local_send_folded: stored.sidebar_local_send_folded,
-            sidebar_tags_folded: stored.sidebar_tags_folded,
+            sidebar_folded: stored.sidebar_folded.clone(),
             // None = 旧版本数据，用默认值。
             super_box_found_in_columns: match stored.super_box_found_in_columns.as_deref() {
                 None => default_preferences.super_box_found_in_columns,

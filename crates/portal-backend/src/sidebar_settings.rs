@@ -5,8 +5,8 @@ use std::path::Path;
 
 use bennu_localization::current_language;
 use bennu_sidebar::{
-    network_connections_from_stored, sidebar_favorites_from_stored, SidebarConfig, SidebarOrder,
-    StoredNetworkConnection, StoredSidebarFavorite, TagList,
+    network_connections_from_stored, sidebar_favorites_from_stored, FoldedSections, SidebarConfig,
+    SidebarOrder, StoredNetworkConnection, StoredSidebarFavorite, TagList,
 };
 use bennu_state::{StoreResult, UserSettingsStore};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ struct SidebarSettings {
     smart_folders: Vec<String>,
     #[serde(default)]
     sidebar_order: SidebarOrder,
+    #[serde(default)]
+    sidebar_folded: FoldedSections,
     tag_list: Option<TagList>,
 }
 
@@ -31,6 +33,8 @@ pub(crate) struct PickerSidebarSettings {
     pub(crate) smart_folders: Vec<String>,
     /// 用户在主程序的侧栏里拖成的先后。
     pub(crate) order: SidebarOrder,
+    /// 用户在主程序的侧栏里收着的几组。
+    pub(crate) folded: FoldedSections,
     pub(crate) tag_list: TagList,
 }
 
@@ -57,6 +61,7 @@ impl From<SidebarSettings> for PickerSidebarSettings {
             },
             smart_folders: settings.smart_folders,
             order,
+            folded: settings.sidebar_folded,
             tag_list,
         }
     }
@@ -100,6 +105,8 @@ mod tests {
         sidebar_order.arrange_sections(&[SidebarSection::Devices, SidebarSection::Places]);
         let mut tag_list = TagList::first(current_language(), &mut sidebar_order);
         tag_list.show_in_sidebar("旅行", false);
+        let mut folded = FoldedSections::default();
+        folded.toggle(SidebarSection::Network);
         let saved = SidebarSettings {
             sidebar_favorites: Some(vec![StoredSidebarFavorite {
                 label: "Projects".to_owned(),
@@ -111,6 +118,7 @@ mod tests {
             ],
             smart_folders: vec!["会议 类型:文档".to_owned()],
             sidebar_order,
+            sidebar_folded: folded.clone(),
             tag_list: Some(tag_list.clone()),
         };
         UserSettingsStore::new(&database)
@@ -126,6 +134,7 @@ mod tests {
 
         assert_eq!(settings.smart_folders, ["会议 类型:文档"]);
         assert_eq!(settings.order.sections()[0], SidebarSection::Devices);
+        assert_eq!(settings.folded, folded);
         assert_eq!(settings.tag_list, tag_list);
         assert_eq!(
             config.favorites,

@@ -6,6 +6,7 @@ pub(crate) enum SettingsCategory {
     Appearance,
     View,
     Preview,
+    Tags,
     ContextMenu,
     Actions,
     Search,
@@ -16,11 +17,12 @@ pub(crate) enum SettingsCategory {
 }
 
 impl SettingsCategory {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::General,
         Self::Appearance,
         Self::View,
         Self::Preview,
+        Self::Tags,
         Self::ContextMenu,
         Self::Actions,
         Self::Search,
@@ -36,6 +38,7 @@ impl SettingsCategory {
             Self::Appearance => tr!("Appearance"),
             Self::View => tr!("View"),
             Self::Preview => tr!("Preview"),
+            Self::Tags => tr!("Tags"),
             Self::ContextMenu => tr!("Context menus"),
             Self::Actions => tr!("Actions"),
             Self::Search => tr!("Search"),
@@ -52,6 +55,7 @@ impl SettingsCategory {
             Self::Appearance => IconSymbol::Palette,
             Self::View => IconSymbol::Grid,
             Self::Preview => IconSymbol::Eye,
+            Self::Tags => IconSymbol::Tag,
             Self::ContextMenu => IconSymbol::Menu,
             Self::Actions => IconSymbol::Play,
             Self::Search => IconSymbol::Search,

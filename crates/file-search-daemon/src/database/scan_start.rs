@@ -23,7 +23,7 @@ pub(super) enum ScanStart {
     ScopeRows(RecursiveStorageRange),
     /// 名字索引（只含可见文件的规范化名字）：短词在索引上比，对上了才回表看范围和过滤条件。
     NameIndex,
-    /// 有标签条件：只有带标签的行，整台机器通常也就几百个。
+    /// 要带着某个标签：只有带标签的行，整台机器通常也就几百个。
     TaggedRows,
     /// 整张表，按行号从头读到尾：每一行都是候选，或者只有一个字母——多半名字里都有，按哪个索引的顺序
     /// 回表都要东翻西找，更慢（53 万行里 39 万行对上时 360 ms 对 136 ms）。
@@ -37,7 +37,7 @@ impl ScanStart {
         text: &TextPredicates,
         filters: &ResolvedFilters<'_>,
     ) -> SearchResult<Self> {
-        if filters.needs_tags() {
+        if filters.finds_only_tagged() {
             return Ok(Self::TaggedRows);
         }
         if let SearchScope::Directory(directory) = &query.scope {

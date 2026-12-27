@@ -12,6 +12,7 @@ use tondo::{
 
 use super::app::{SideWindow, WindowsApp};
 use super::{Link, WindowsSnapshot};
+use crate::app::FileBrowser;
 use crate::model::Message;
 
 /// 小窗口在主程序的运行时上起后台活：测试里主窗口要开它们时先进来。
@@ -24,7 +25,9 @@ pub(crate) fn executor() -> &'static tokio::runtime::Runtime {
 pub(super) struct Opened {
     pub(super) runtime: tondo_ui::Runtime<WindowsApp>,
     messages: mpsc::UnboundedReceiver<Message>,
+    link: Arc<Mutex<Link>>,
     pub(super) canvas: Canvas,
+    now: Instant,
     pub(super) window: WindowId,
 }
 
@@ -36,10 +39,11 @@ impl Opened {
         (width, height): (u32, u32),
     ) -> Self {
         let (sender, messages) = mpsc::unbounded_channel();
+        let link = Arc::new(Mutex::new(Link::default()));
         let app = WindowsApp::new(
             snapshot,
             sender,
-            Arc::new(Mutex::new(Link::default())),
+            Arc::clone(&link),
             executor().handle().clone(),
         );
         let mut runtime = tondo_ui::Runtime::new(app);
@@ -48,7 +52,9 @@ impl Opened {
         let mut opened = Self {
             runtime,
             messages,
+            link,
             canvas: Canvas::new(width, height),
+            now: Instant::now(),
             window,
         };
         opened.settle();
@@ -57,21 +63,39 @@ impl Opened {
         opened
     }
 
+    /// 主窗口交来新的一份快照。
+    pub(super) fn show(&mut self, browser: &FileBrowser) {
+        self.hand_over(browser);
+        self.settle();
+    }
+
+    /// 收了新的快照，还没画。
+    pub(super) fn hand_over(&mut self, browser: &FileBrowser) {
+        let snapshot = WindowsSnapshot::of(browser).expect("窗口还开着");
+        let link = self.link.lock().expect("没有别的线程");
+        let handle = link.handle.as_ref().expect("窗口开着就有句柄");
+        handle.update(move |app| app.show(snapshot));
+        drop(link);
+        self.runtime.woken();
+    }
+
+    /// 画一帧，自己记着走到了什么时候。
+    pub(super) fn frame(&mut self) {
+        let context = FrameContext {
+            now: self.now,
+            previous_frame: Duration::ZERO,
+        };
+        let mut damage = Damage::default();
+        self.runtime
+            .paint(self.window, context, &mut self.canvas, &mut damage);
+        self.now += Duration::from_micros(16_667);
+    }
+
     /// 像平台那样一帧帧画，直到不再要帧（出现的动画走完）。
     pub(super) fn settle(&mut self) {
-        let mut now = Instant::now();
+        self.now = self.now.max(Instant::now());
         for _ in 0..240 {
-            let mut damage = Damage::default();
-            self.runtime.paint(
-                self.window,
-                FrameContext {
-                    now,
-                    previous_frame: Duration::ZERO,
-                },
-                &mut self.canvas,
-                &mut damage,
-            );
-            now += Duration::from_micros(16_667);
+            self.frame();
             if !self.runtime.wants_frame(self.window) {
                 return;
             }

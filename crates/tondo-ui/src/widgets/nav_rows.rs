@@ -2,11 +2,15 @@
 //! （标签颜色那一排）。每行该在哪、现在画在哪：多了少了、换了先后时，各行从画着的地方滑过去；多出来的从上面那一行
 //! 底下滑出来淡入，没了的收回上面那一行底下淡掉。
 
+use std::rc::Rc;
+
 use tondo::{Spring, SpringParams};
 
 use super::super::appear::Appear;
 use super::super::text::text;
-use super::{Nav, NavEntry, CAPTION_HEIGHT, GROUP_GAP, INSET, QUIET_GAP, ROW_GAP, ROW_HEIGHT, TOP};
+use super::{
+    Fold, Nav, NavEntry, CAPTION_HEIGHT, GROUP_GAP, INSET, QUIET_GAP, ROW_GAP, ROW_HEIGHT, TOP,
+};
 use crate::element::{Element, Key};
 use crate::theme::{TextSize, Tone};
 use crate::tree::NodeId;
@@ -65,6 +69,16 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     pub fn section_action(mut self, action: impl Into<Element<S>>) -> Self {
         let section = self.sections.len().checked_sub(1).expect("先加一组");
         self.actions.push((section, action.into()));
+        self
+    }
+
+    /// 点刚加的这一组的小标题收起、展开它，后面跟一个箭头说现在是哪样。收着时列哪些由应用定，这里只管把少了的行收回去。
+    pub fn section_folds(mut self, open: bool, on_toggle: impl Fn(&mut S) + 'static) -> Self {
+        let section = self.sections.last_mut().expect("先加一组");
+        section.fold = Some(Fold {
+            open,
+            on_toggle: Rc::new(on_toggle),
+        });
         self
     }
 
@@ -131,7 +145,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         }
         let was_at = |row: &Row<T>, guess: usize| {
             let same = |other: &Row<T>| other.group == row.group && other.id == row.id;
-            // 多半没换过先后，先看原来的位置。
+            // 多半还跟在原来的上一行后面，先看那里。
             match old.get(guess).is_some_and(same) {
                 true => Some(guess),
                 false => old.iter().position(same),
@@ -139,17 +153,19 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         };
         let (mut held, mut carried) = (None, None);
         let first = old.is_empty();
-        let mut kept = vec![false; old.len()];
+        let mut kept = vec![None; old.len()];
+        let mut follows = 0;
         let mut above = None;
         let mut added = Vec::new();
         for (index, row) in rows.iter_mut().enumerate() {
-            let Some(was) = was_at(row, index) else {
+            let Some(was) = was_at(row, follows) else {
                 row.key = self.fresh;
                 self.fresh += 1;
                 added.push((index, above));
                 continue;
             };
-            kept[was] = true;
+            kept[was] = Some(index);
+            follows = was + 1;
             row.key = old[was].key;
             row.top = old[was].top;
             row.appear = old[was].appear;
@@ -180,9 +196,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         // 没了的往还在的上面那一行收。
         let mut above = TOP;
         for (mut row, kept) in old.into_iter().zip(kept) {
-            if kept {
-                let now = self.rows.iter().position(|now| now.key == row.key);
-                above = tops[now.expect("留着的还在")];
+            if let Some(now) = kept {
+                above = tops[now];
                 continue;
             }
             row.top.set_target(f64::from(above));

@@ -90,6 +90,8 @@ mod markdown_view_tests;
 mod media_tests;
 #[path = "menu_tests.rs"]
 mod menu_tests;
+#[path = "menu_dots_tests.rs"]
+mod menu_dots_tests;
 #[path = "morph_tests.rs"]
 mod morph_tests;
 #[path = "motion_tests.rs"]
@@ -100,6 +102,8 @@ mod move_tests;
 mod nav_arrange_tests;
 #[path = "nav_extras_tests.rs"]
 mod nav_extras_tests;
+#[path = "nav_nest_tests.rs"]
+mod nav_nest_tests;
 #[path = "option_card_tests.rs"]
 mod option_card_tests;
 #[path = "options_tests.rs"]

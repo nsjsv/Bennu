@@ -16,6 +16,7 @@ mod preview;
 mod search;
 mod shortcuts;
 mod snapshot;
+mod tags;
 #[cfg(test)]
 mod tests;
 mod transfer;

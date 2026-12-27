@@ -1,11 +1,12 @@
-//! 文件选择器的侧边栏设置：只读主程序状态库里收藏、网络连接、智能文件夹、拖成的先后这几个键，两边侧边栏显示
-//! 同一份。设置文档的其余键与这里无关；备份与提示归主程序启动加载。
+//! 文件选择器的侧边栏设置：只读主程序状态库里收藏、网络连接、智能文件夹、标签清单、拖成的先后这几个键，两边侧边栏
+//! 显示同一份。设置文档的其余键与这里无关；备份与提示归主程序启动加载。
 
 use std::path::Path;
 
+use bennu_localization::current_language;
 use bennu_sidebar::{
     network_connections_from_stored, sidebar_favorites_from_stored, SidebarConfig, SidebarOrder,
-    StoredNetworkConnection, StoredSidebarFavorite,
+    StoredNetworkConnection, StoredSidebarFavorite, TagList,
 };
 use bennu_state::{StoreResult, UserSettingsStore};
 use serde::{Deserialize, Serialize};
@@ -20,39 +21,56 @@ struct SidebarSettings {
     smart_folders: Vec<String>,
     #[serde(default)]
     sidebar_order: SidebarOrder,
+    tag_list: Option<TagList>,
 }
 
-/// 侧栏要的主程序设置：位置（收藏、网络连接）和智能文件夹。
-#[derive(Debug, Default, PartialEq)]
+/// 侧栏要的主程序设置：位置（收藏、网络连接）、智能文件夹和标签清单。
+#[derive(Debug, PartialEq)]
 pub(crate) struct PickerSidebarSettings {
     pub(crate) places: SidebarConfig,
     pub(crate) smart_folders: Vec<String>,
     /// 用户在主程序的侧栏里拖成的先后。
     pub(crate) order: SidebarOrder,
+    pub(crate) tag_list: TagList,
 }
 
-/// 文件选择器每次打开窗口读一次：只读，不备份、不写。还没有设置行时为默认——没设收藏，
-/// 由调用方回落默认用户目录与 GTK 书签。
+/// 没存过设置的样子：没设收藏，由调用方回落默认用户目录与 GTK 书签；标签是主程序第一次打开时放的那几个。
+impl Default for PickerSidebarSettings {
+    fn default() -> Self {
+        SidebarSettings::default().into()
+    }
+}
+
+impl From<SidebarSettings> for PickerSidebarSettings {
+    fn from(settings: SidebarSettings) -> Self {
+        let mut order = settings.sidebar_order;
+        let tag_list = settings
+            .tag_list
+            .unwrap_or_else(|| TagList::first(current_language(), &mut order));
+        Self {
+            places: SidebarConfig {
+                favorites: settings
+                    .sidebar_favorites
+                    .as_deref()
+                    .map(sidebar_favorites_from_stored),
+                network_connections: network_connections_from_stored(&settings.network_connections),
+            },
+            smart_folders: settings.smart_folders,
+            order,
+            tag_list,
+        }
+    }
+}
+
+/// 文件选择器每次打开窗口读一次：只读，不备份、不写。
 pub(crate) fn read_sidebar_settings(
     state_database_path: &Path,
 ) -> StoreResult<PickerSidebarSettings> {
-    let Some(read) = UserSettingsStore::new(state_database_path)?
-        .read_user_preferences(&SidebarSettings::default())?
-    else {
-        return Ok(PickerSidebarSettings::default());
-    };
-    let preferences = read.preferences;
-    Ok(PickerSidebarSettings {
-        places: SidebarConfig {
-            favorites: preferences
-                .sidebar_favorites
-                .as_deref()
-                .map(sidebar_favorites_from_stored),
-            network_connections: network_connections_from_stored(&preferences.network_connections),
-        },
-        smart_folders: preferences.smart_folders,
-        order: preferences.sidebar_order,
-    })
+    let saved = UserSettingsStore::new(state_database_path)?
+        .read_user_preferences(&SidebarSettings::default())?;
+    Ok(saved.map_or_else(PickerSidebarSettings::default, |read| {
+        read.preferences.into()
+    }))
 }
 
 #[cfg(test)]
@@ -75,11 +93,13 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_shows_the_places_and_smart_folders_saved_by_the_main_program() {
+    fn the_sidebar_shows_the_places_smart_folders_and_tags_saved_by_the_main_program() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("state.sqlite");
         let mut sidebar_order = SidebarOrder::default();
         sidebar_order.arrange_sections(&[SidebarSection::Devices, SidebarSection::Places]);
+        let mut tag_list = TagList::first(current_language(), &mut sidebar_order);
+        tag_list.show_in_sidebar("旅行", false);
         let saved = SidebarSettings {
             sidebar_favorites: Some(vec![StoredSidebarFavorite {
                 label: "Projects".to_owned(),
@@ -91,6 +111,7 @@ mod tests {
             ],
             smart_folders: vec!["会议 类型:文档".to_owned()],
             sidebar_order,
+            tag_list: Some(tag_list.clone()),
         };
         UserSettingsStore::new(&database)
             .unwrap()
@@ -105,6 +126,7 @@ mod tests {
 
         assert_eq!(settings.smart_folders, ["会议 类型:文档"]);
         assert_eq!(settings.order.sections()[0], SidebarSection::Devices);
+        assert_eq!(settings.tag_list, tag_list);
         assert_eq!(
             config.favorites,
             Some(vec![SidebarFavoriteConfig {

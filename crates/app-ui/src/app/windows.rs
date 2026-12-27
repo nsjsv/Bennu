@@ -452,13 +452,8 @@ impl FileBrowser {
             }
             Modal::EncryptedUnlock(_) => self.encrypted_unlock = None,
             Modal::BatchRename(_) => self.batch_rename = None,
-            // 先收起展开的颜色，再按一次才关（没改的不写）。
-            Modal::TagEditor(_) => {
-                let editor = self.tag_editor.as_mut().expect("看得见的就是它");
-                if editor.colors_open.take().is_none() {
-                    self.tag_editor = None;
-                }
-            }
+            Modal::TagDeletion(_) => self.tag_deletion = None,
+            Modal::TagEditor(_) => self.tag_editor = None,
             // 先收起展开的菜单，再按一次才关。
             Modal::AdvancedNewFolder(_) => {
                 let state = self.advanced_new_folder.as_mut().expect("看得见的就是它");

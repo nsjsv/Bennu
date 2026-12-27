@@ -1,9 +1,11 @@
-//! 设置里先问一声再做的事：关索引、强制重启索引服务、恢复默认（预览的一类后缀、一个右键菜单）。一个确认框：
+//! 设置里先问一声再做的事：关索引、强制重启索引服务、恢复默认（预览的一类后缀、一个右键菜单）、删标签。一个确认框：
 //! 标题、说清会丢什么、「取消」和红色的确认按钮；Esc、取消关掉，回车确认。等着确认的是哪一个由主窗口记着，
 //! 确认、取消的消息不带它。
 
 use tondo_ui::{button, column, dialog, paragraph, row, space, text, Element, TextSize, Tone};
 
+use crate::app::asks::tag_deletion_notes;
+use crate::app::tags::{TagMessage, TagSurface};
 use crate::app::FileBrowser;
 use crate::model::{IndexPower, Message, SearchServiceRecoveryState, SettingsReset};
 use crate::tondo_windows::app::WindowsApp;
@@ -17,6 +19,11 @@ pub(super) enum Confirmation {
     PreviewExtensions(String),
     /// 某个右键菜单恢复默认（这个菜单叫什么）。
     ContextMenu(String),
+    /// 删一个标签：叫什么、会怎么样。
+    TagDeletion {
+        name: String,
+        notes: Vec<String>,
+    },
 }
 
 impl Confirmation {
@@ -27,6 +34,13 @@ impl Confirmation {
         }
         if service.recovery == SearchServiceRecoveryState::ConfirmingForceRestart {
             return Some(Self::ForceRestart);
+        }
+        let deletion = browser.tag_deletion.as_ref();
+        if let Some(deletion) = deletion.filter(|asked| asked.surface == TagSurface::Settings) {
+            return Some(Self::TagDeletion {
+                name: deletion.branch.name.as_str().to_owned(),
+                notes: tag_deletion_notes(deletion),
+            });
         }
         browser.settings_reset.map(|reset| match reset {
             SettingsReset::PreviewExtensions(index) => Self::PreviewExtensions(
@@ -89,6 +103,17 @@ impl Confirmation {
                     tr!("Restore defaults"),
                 ),
                 reset,
+            ),
+            Self::TagDeletion { name, notes } => (
+                (
+                    tr!("Delete the tag “%1”?", name),
+                    notes.join("\n"),
+                    tr!("Delete"),
+                ),
+                (
+                    Message::Tags(TagMessage::DeletionCanceled),
+                    Message::Tags(TagMessage::DeletionConfirmed),
+                ),
             ),
         };
         (title, body, confirm, cancel, confirmed)

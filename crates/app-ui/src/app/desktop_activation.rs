@@ -171,7 +171,7 @@ impl FileBrowser {
     fn prepare_desktop_workspace_merge(&mut self) -> Task<Message> {
         let commit_rename = self.commit_rename_if_active();
         self.cancel_address_editing();
-        let close_search_workspace = self.close_search_workspace();
+        let leave_search = self.leave_search();
 
         self.destructive_action_confirmation = None;
         self.file_drop_prompt = None;
@@ -188,7 +188,7 @@ impl FileBrowser {
         self.operation_queue.close_panel();
         self.clear_transient_interaction_state();
 
-        Task::batch([commit_rename, close_search_workspace])
+        Task::batch([commit_rename, leave_search])
     }
 
     fn merge_desktop_workspace(

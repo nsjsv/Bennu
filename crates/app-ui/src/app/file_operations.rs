@@ -225,6 +225,9 @@ impl FileBrowser {
             return Task::none();
         };
         self.incoming_orders.forget_finished(&self.operation_queue);
+        if operation.changes_tags() {
+            return self.accept_tags_changed(task_id, changed, completion);
+        }
 
         let completed_successfully = matches!(completion, FileOperationCompletion::Succeeded(_));
         // 重读先开始：下面要选中做出来的，知道正在重读就等读好，不拿还没列出它们的旧列表去找。

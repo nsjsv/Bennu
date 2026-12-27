@@ -10,6 +10,7 @@ mod preview;
 mod search;
 mod settings;
 mod super_box;
+mod tags;
 mod tools;
 mod transfer;
 
@@ -23,6 +24,7 @@ pub(crate) const TABLES: &[&[(&str, &str)]] = &[
     search::ENTRIES,
     settings::ENTRIES,
     super_box::ENTRIES,
+    tags::ENTRIES,
     tools::ENTRIES,
     transfer::ENTRIES,
 ];

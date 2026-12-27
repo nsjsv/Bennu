@@ -1,19 +1,24 @@
 use std::path::Path;
 use std::time::Duration;
 
-use file_search::search_via_socket;
+use file_core::{Tag, TagColor, TagName};
+use file_search::{search_via_socket, tagged_paths_via_socket};
 
 use crate::database::{IndexedFile, SearchDatabase};
 use crate::error::SearchError;
 use crate::extractor::ExtractionStatus;
 use crate::model::{
     IndexHealth, IndexPhase, IndexStatus, SearchCursor, SearchFileKind, SearchProviderFailure,
-    SearchQuery,
+    SearchQuery, TagFilter, MAX_QUERY_RESULTS,
 };
 
 use super::serve_search_socket;
 
 fn insert_needle(database: &SearchDatabase, path: &Path) {
+    insert_tagged(database, path, Vec::new(), "needle");
+}
+
+fn insert_tagged(database: &SearchDatabase, path: &Path, tags: Vec<Tag>, content: &str) {
     database
         .upsert_file(&IndexedFile {
             path: path.to_path_buf(),
@@ -29,11 +34,11 @@ fn insert_needle(database: &SearchDatabase, path: &Path) {
                 metadata: crate::EntryStageProgress::Complete,
                 content: crate::EntryStageProgress::Complete,
             },
-            content: Some("needle".to_owned()),
+            content: Some(content.to_owned()),
             extraction_status: ExtractionStatus::Indexed,
             mtime_ns: Some(1),
             ctime_ns: Some(1),
-            tags: Vec::new(),
+            tags,
         })
         .unwrap();
 }
@@ -68,6 +73,25 @@ async fn ranked_pages_continue_across_connections_and_report_expiry() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+
+    // 标着同一个标签的比一页多，一个不漏、一个不重。
+    let files = MAX_QUERY_RESULTS + 5;
+    for index in 0..files {
+        let tags = vec![Tag {
+            name: TagName::parse("工作/发票").unwrap(),
+            color: TagColor::Red,
+        }];
+        let path = temp_dir.path().join(format!("tagged-{index}"));
+        insert_tagged(&writer_db, &path, tags, "");
+    }
+    let work = TagFilter {
+        name: "工作".to_owned(),
+        color: None,
+    };
+    let mut paths = tagged_paths_via_socket(&socket_path, work).await.unwrap();
+    paths.sort();
+    paths.dedup();
+    assert_eq!(paths.len(), files);
 
     let mut query = SearchQuery::global(1, "needle");
     query.limit = 1;
@@ -107,4 +131,24 @@ async fn ranked_pages_continue_across_connections_and_report_expiry() {
     drop(writer_db);
     server.abort();
     let _ = server.await;
+}
+
+/// 每次提交后都要重数一遍标签：十万个带标签的文件多久。只有优化构建的耗时有意义，所以平时不跑：
+/// `cargo test --profile fast -p file-search-daemon --lib counting_the_tags_of -- --ignored --nocapture`。
+#[test]
+#[ignore = "只在优化构建里量"]
+fn counting_the_tags_of_a_hundred_thousand_files() {
+    let database = SearchDatabase::in_memory().unwrap();
+    database.begin_write_batch().unwrap();
+    for index in 0..100_000_u32 {
+        let tags = [index % 30, index % 7].map(|each| Tag {
+            name: TagName::parse(&format!("组{}/标签{each}", each % 5)).unwrap(),
+            color: TagColor::ALL[each as usize % TagColor::ALL.len()],
+        });
+        let path = format!("/files/{}/{index}.txt", index % 1000);
+        insert_tagged(&database, Path::new(&path), tags.to_vec(), "x");
+    }
+    let started = std::time::Instant::now();
+    let known = database.known_tags().unwrap();
+    println!("{} 个标签：{:.1?}", known.tags.len(), started.elapsed());
 }

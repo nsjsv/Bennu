@@ -1,11 +1,15 @@
 use std::path::PathBuf;
 
 use bennu_localization::{parse_file_size, FileSizeInputError};
-use file_core::{Tag, TagColor};
+use file_core::Tag;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{SearchPathPreferences, VersionedSearchPathPreferences};
 use crate::error::{SearchError, SearchResult};
+
+mod tags;
+
+pub use tags::{KnownTags, TagBranchFiles, TagFilter, TagFilters, TagJoin};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,18 +122,8 @@ pub struct SearchFilters {
     // 旧客户端不带该字段：serde default 兜底为不过滤大小，保持协议双向兼容。
     #[serde(default)]
     pub size: Option<SizeRange>,
-    /// 这些标签都要有。
     #[serde(default)]
-    pub required_tags: Vec<TagFilter>,
-}
-
-/// 按标签筛：名字不分大小写；没写颜色时哪种颜色都算（`标签:工作`），写了就要同色（侧栏点的那一个）。
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TagFilter {
-    pub name: String,
-    #[serde(default)]
-    pub color: Option<TagColor>,
+    pub tags: TagFilters,
 }
 
 /// 文件大小区间，语义统一为 `[min_bytes, max_bytes)`（上界排他）。
@@ -449,7 +443,7 @@ pub enum SearchProviderFailure {
 }
 
 /// 协议 payload 含义变化时提升版本，让新客户端能退休仍在运行的旧 daemon。
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// app 更新后用构建标识识别遗留 daemon；本任务保留现有包版本策略。
 pub fn daemon_build_id() -> String {
@@ -473,7 +467,7 @@ pub enum SearchServiceRequest {
     Version,
     /// 请求 daemon 完成待处理写入后退出，用于退休不兼容的旧进程。
     Shutdown,
-    /// 订阅已知标签：先回一次 `KnownTags`，之后标签集合变了再发。这条连接从此只用于订阅。
+    /// 订阅已知标签：先回一次 `KnownTags`，之后标签、个数变了再发。这条连接从此只用于订阅。
     WatchTags,
     /// 客户端自己刚改了这些路径（比如写了标签）。监听到的变化要等写完、常变的还要退避，那是
     /// 防一直在写的文件；用户在界面上做的改动该马上反映到搜索和侧栏。服务按文件系统现在的
@@ -510,8 +504,7 @@ pub enum SearchServiceEvent {
         protocol: u32,
         build: String,
     },
-    /// 索引里出现过的全部标签名，按名字排好；同一个标签不同大小写只留一种写法（按字节最小的）。
-    KnownTags(Vec<Tag>),
+    KnownTags(KnownTags),
     BusiestDirectories(BusiestDirectories),
 }
 

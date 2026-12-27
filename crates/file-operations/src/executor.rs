@@ -198,6 +198,20 @@ pub async fn run_file_operation(
             )
             .await
         }
+        QueuedFileOperation::ChangeTags { paths, change } => {
+            let change = Arc::new(change);
+            let paths = paths.to_vec();
+            return tags::run_tag_changes(paths, controls, task_id, output, move |path| {
+                (file_core::change_file_tags(&path, &change), path)
+            })
+            .await;
+        }
+        QueuedFileOperation::ReplayTags { changes } => {
+            return tags::run_tag_changes(changes, controls, task_id, output, |change| {
+                (file_core::replay_file_tags(&change), change.path)
+            })
+            .await;
+        }
         QueuedFileOperation::RunCommands { invocations } => {
             run_commands::run_queued_commands(invocations, controls, task_id, output).await
         }
@@ -605,6 +619,7 @@ mod administrator_change;
 mod administrator_transfer;
 pub use administrator_transfer::check_administrator_transfer_conflicts;
 pub use run_commands::program_exit_reason;
+pub use tags::tag_access_error_text;
 mod batch_rename;
 mod convert;
 mod entry_gathering;
@@ -612,6 +627,7 @@ mod extract_members;
 mod progress_events;
 mod run_commands;
 mod step_pacer;
+mod tags;
 mod transfers;
 
 #[cfg(test)]

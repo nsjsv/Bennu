@@ -493,7 +493,7 @@ fn a_batch_commits_as_soon_as_it_holds_enough_changes() {
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
     let mut batch = WriteBatch::new(
-        tokio::sync::watch::channel(KnownTags::from(Vec::new())).0,
+        tokio::sync::watch::channel(KnownTags::default()).0,
         tokio::sync::watch::channel(0).0,
     );
     let file =
@@ -527,7 +527,7 @@ fn a_timed_commit_failure_reaches_the_next_write_exactly_once() {
     let database = SearchDatabase::open(&db_path).unwrap();
     let maintenance_cancelled = AtomicBool::new(false);
     let mut batch = WriteBatch::new(
-        tokio::sync::watch::channel(KnownTags::from(Vec::new())).0,
+        tokio::sync::watch::channel(KnownTags::default()).0,
         tokio::sync::watch::channel(0).0,
     );
     batch.undelivered_commit_failure = Some(SearchError::WorkerFailed("timed commit".to_owned()));

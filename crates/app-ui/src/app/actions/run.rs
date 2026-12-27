@@ -372,7 +372,8 @@ fn produced_paths(outcome: &FileOperationOutcome) -> Vec<PathBuf> {
         | FileOperationOutcome::CreateEmptyFile { .. }
         | FileOperationOutcome::Trash { .. }
         | FileOperationOutcome::Restore { .. }
-        | FileOperationOutcome::NewFolderUngathered { .. } => Vec::new(),
+        | FileOperationOutcome::NewFolderUngathered { .. }
+        | FileOperationOutcome::TagsChanged { .. } => Vec::new(),
     }
 }
 

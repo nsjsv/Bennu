@@ -46,6 +46,11 @@ impl PathBatch {
         })
     }
 
+    pub(crate) fn paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.folders()
+            .flat_map(|(folder, names)| names.iter().map(|name| folder.join(name)))
+    }
+
     /// 每个文件夹里有哪些名字。
     pub(crate) fn folders(&self) -> impl Iterator<Item = (&Path, &HashSet<OsString>)> {
         self.folders

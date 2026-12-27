@@ -717,7 +717,7 @@ fn a_tag_alone_asks_the_index_but_a_type_alone_asks_for_words() {
         panic!("a tag alone asks the index");
     };
     assert_eq!(
-        query.search_filters.required_tags,
+        query.search_filters.tags.wanted,
         [file_search::TagFilter {
             name: "工作".to_owned(),
             color: None,

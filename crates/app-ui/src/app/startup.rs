@@ -191,6 +191,7 @@ impl FileBrowser {
             Self::search_service_as_configured(&user_config);
         self.search_service = search_service;
         self.user_config = user_config;
+        self.relist_tags();
         self.apply_media_preferences_to_preview();
         self.refresh_current_language();
         // 设置页设备名输入框显示生效别名（配置值优先，缺省 hostname）。

@@ -1,4 +1,4 @@
-//! 这次搜索的结果顺序。默认按相关度；点表头选的顺序只属于选它时的词、筛选和范围，三者
+//! 这次搜索的结果顺序。默认按相关度（标签这一页照文件夹的，见 `unchosen_order`）；点表头选的顺序只属于选它时的词、筛选和范围，三者
 //! 任一变了就是一次新搜索，顺序自然回到相关度——不必在每个改词、改筛选的入口各清一次。
 
 use file_core::SortDirection;
@@ -18,20 +18,22 @@ pub(super) struct ChosenSearchOrder {
 impl SearchWorkspaceState {
     /// 下一次查询用的顺序。
     pub(crate) fn order(&self) -> SearchOrder {
-        self.chosen_order
-            .as_ref()
-            .filter(|chosen| {
-                chosen.input == self.input.trim()
-                    && chosen.filters == self.filters
-                    && chosen.scope == self.root.selected_scope()
-            })
-            .map_or(SearchOrder::Relevance, |chosen| chosen.order)
+        self.order_still_chosen()
+            .unwrap_or_else(|| self.unchosen_order())
+    }
+
+    fn order_still_chosen(&self) -> Option<SearchOrder> {
+        let chosen = self.chosen_order.as_ref()?;
+        let same_search = chosen.input == self.input.trim()
+            && chosen.filters == self.filters
+            && chosen.scope == self.root.selected_scope();
+        same_search.then_some(chosen.order)
     }
 
     /// 发起查询前调用：词、筛选或范围已经换了，之前点表头选的顺序作废。之后改回原来的词
     /// 也是一次新搜索，不再沿用它。
     pub(crate) fn drop_order_of_previous_search(&mut self) {
-        if self.order() == SearchOrder::Relevance {
+        if self.order_still_chosen().is_none() {
             self.chosen_order = None;
         }
     }
@@ -54,7 +56,7 @@ impl SearchWorkspaceState {
         });
     }
 
-    /// 点表头：没按这一列排 → 升序，升序 → 降序，降序 → 回到相关度，与文件夹表头同一节奏。
+    /// 点表头：没按这一列排 → 升序，升序 → 降序，降序 → 回到没点时的顺序，与文件夹表头同一节奏。
     /// 这一列给不了搜索结果顺序时返回 false。
     pub(crate) fn click_sort_column(
         &mut self,
@@ -69,22 +71,25 @@ impl SearchWorkspaceState {
             direction: SearchSortDirection::Ascending,
             directories_first,
         };
-        let next = match self.order() {
+        let now = self.order();
+        match now {
             SearchOrder::Field {
                 field: current,
-                direction,
+                direction: SearchSortDirection::Ascending,
                 ..
-            } if current == field => match direction {
-                SearchSortDirection::Ascending => SearchOrder::Field {
-                    field,
-                    direction: SearchSortDirection::Descending,
-                    directories_first,
-                },
-                SearchSortDirection::Descending => SearchOrder::Relevance,
-            },
-            _ => ascending,
-        };
-        self.choose_order(next);
+            } if current == field => self.choose_order(SearchOrder::Field {
+                field,
+                direction: SearchSortDirection::Descending,
+                directories_first,
+            }),
+            // 没点时就是这样降着排的话回去也是它，点了像没反应：换成升序。
+            SearchOrder::Field { field: current, .. }
+                if current == field && self.unchosen_order() != now =>
+            {
+                self.chosen_order = None;
+            }
+            SearchOrder::Field { .. } | SearchOrder::Relevance => self.choose_order(ascending),
+        }
         true
     }
 

@@ -29,6 +29,7 @@ pub struct Item<S: 'static> {
     on_ctrl_press: Option<Action<S>>,
     on_middle_press: Option<Action<S>>,
     payload: Option<Payload<S>>,
+    keeps_focus: bool,
     /// 按下的位置：挪远了就拖出去。
     pressed_at: Option<(f64, f64)>,
     /// 指针在上面、键盘焦点显着时的淡底（浮层里自己画）；整行不缩放，按下那一半不用。
@@ -43,6 +44,7 @@ pub fn item<S: 'static>(content: impl Into<Element<S>>) -> Item<S> {
         on_ctrl_press: None,
         on_middle_press: None,
         payload: None,
+        keeps_focus: false,
         pressed_at: None,
         pressable: Pressable::new(),
     }
@@ -69,6 +71,12 @@ impl<S: 'static> Item<S> {
     /// 能拖出去：按住挪开时拖 `payload` 给的东西（文件、文字），应用这时记下自己拖着什么。没挪开就松手才算点了它。
     pub fn drag(mut self, payload: impl Fn(&mut S) -> Transfer + 'static) -> Self {
         self.payload = Some(Rc::new(payload));
+        self
+    }
+
+    /// 点它不动键盘焦点：正打着字的输入框旁边那几个（挑新标签的颜色），点完接着打。
+    pub fn keep_focus(mut self) -> Self {
+        self.keeps_focus = true;
         self
     }
 
@@ -120,6 +128,7 @@ impl<S: 'static> Widget<S> for Item<S> {
         self.on_ctrl_press = incoming.on_ctrl_press;
         self.on_middle_press = incoming.on_middle_press;
         self.payload = incoming.payload;
+        self.keeps_focus = incoming.keeps_focus;
         Change::NONE
     }
 
@@ -186,6 +195,9 @@ impl<S: 'static> Widget<S> for Item<S> {
                 button: PointerButton::Primary,
                 ..
             } => {
+                if self.keeps_focus {
+                    cx.keep_focus();
+                }
                 let ctrl_action = self.on_ctrl_press.clone().filter(|_| cx.modifiers().ctrl);
                 if let Some(ctrl_action) = ctrl_action {
                     cx.update(|app| ctrl_action(app));

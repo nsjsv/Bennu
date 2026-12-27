@@ -1,6 +1,6 @@
 //! 搜索筛选条上写的字：各个筛选按钮上的当前值、结果数、提示。
 
-use file_search::{SearchMatchMode, SearchTextScope, TagFilter};
+use file_search::{SearchMatchMode, SearchTextScope, TagFilter, TagFilters, TagJoin};
 
 use crate::model::search::SearchFilterPresetState;
 use crate::model::{
@@ -18,12 +18,22 @@ pub(crate) fn text_scope_label(scope: SearchTextScope) -> String {
     }
 }
 
-/// 「标签」按钮上：没选写「标签」，选一个写它的名字，多了写数量。
-pub(crate) fn tags_label(required: &[TagFilter]) -> String {
-    match required {
-        [] => tr!("Tags"),
-        [only] => only.name.clone(),
-        several => tr!("%1 tags", several.len()),
+/// 「标签」按钮上、只按标签找的标题上：「工作 且 甲，不要 丙」。没按标签找时是 `None`。
+pub(crate) fn tags_label(tags: &TagFilters) -> Option<String> {
+    let joined = |tags: &[TagFilter], join: fn(String, &str) -> String| {
+        let mut names = tags.iter().map(|tag| tag.name.as_str());
+        let first = names.next()?.to_owned();
+        Some(names.fold(first, join))
+    };
+    let any = |before, name: &str| tr!("%1 or %2", before, name);
+    let wanted = match tags.join {
+        TagJoin::All => joined(&tags.wanted, |before, name| tr!("%1 and %2", before, name)),
+        TagJoin::Any => joined(&tags.wanted, any),
+    };
+    match (wanted, joined(&tags.unwanted, any)) {
+        (Some(wanted), Some(unwanted)) => Some(tr!("%1, not %2", wanted, unwanted)),
+        (None, Some(unwanted)) => Some(tr!("Without %1", unwanted)),
+        (wanted, None) => wanted,
     }
 }
 
@@ -115,5 +125,39 @@ pub(crate) fn time_label(filters: &SearchFilterPresetState) -> String {
         SearchDateField::Modified => tr!("Modified · %1", preset),
         SearchDateField::Created => tr!("Created · %1", preset),
         SearchDateField::Accessed => tr!("Accessed · %1", preset),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tags_searched_for_read_as_a_sentence() {
+        let label = |wanted: &[&str], join, unwanted: &[&str]| {
+            let group = |names: &[&str]| {
+                let named = |name: &&str| TagFilter {
+                    name: (*name).to_owned(),
+                    color: None,
+                };
+                names.iter().map(named).collect()
+            };
+            tags_label(&TagFilters {
+                wanted: group(wanted),
+                join,
+                unwanted: group(unwanted),
+            })
+        };
+        assert_eq!(label(&[], TagJoin::All, &[]), None);
+        assert_eq!(label(&["a"], TagJoin::All, &[]).unwrap(), "a");
+        assert_eq!(label(&["a", "b"], TagJoin::Any, &[]).unwrap(), "a or b");
+        assert_eq!(
+            label(&["a", "b"], TagJoin::All, &["c"]).unwrap(),
+            "a and b, not c"
+        );
+        assert_eq!(
+            label(&[], TagJoin::All, &["c", "d"]).unwrap(),
+            "Without c or d"
+        );
     }
 }

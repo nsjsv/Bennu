@@ -62,9 +62,16 @@ impl FileBrowser {
         self.tab().open_search()
     }
 
-    /// 光标进了搜索框：筛选条先出来，看着的文件还是这个文件夹的，有东西可搜了才换成结果。
+    /// 筛选条露着：在搜，或者正要搜。看着一个标签时没有。
+    pub(crate) fn shows_search_filters(&self) -> bool {
+        self.open_search()
+            .is_some_and(SearchWorkspaceState::shows_filters)
+    }
+
+    /// 光标进了搜索框、点了「更多筛选」：筛选条先出来，看着的文件还是这个文件夹的，有东西可搜了才换成结果。
     pub(super) fn prepare_search(&mut self) {
-        if self.open_search().is_some() {
+        if let Some(search) = self.open_search_mut() {
+            search.open_filters();
             return;
         }
         // 这里不能搜（回收站、远程文件夹）：没有筛选条，打了字再说原因。
@@ -93,7 +100,7 @@ impl FileBrowser {
         ))
     }
 
-    fn new_search(&mut self, root: PathBuf) -> SearchWorkspaceState {
+    pub(super) fn new_search(&mut self, root: PathBuf) -> SearchWorkspaceState {
         SearchWorkspaceState::new(
             root,
             self.home_dir.clone(),
@@ -282,7 +289,7 @@ impl FileBrowser {
     /// 改了标签：所有搜索结果里的这些条目换上新标签。
     pub(super) fn replace_search_result_tags(
         &mut self,
-        changed: &[(PathBuf, Vec<file_core::Tag>)],
+        changed: &[file_core::FileTagChange],
     ) -> Task<Message> {
         let mut retagged = Vec::new();
         for tab in self.panes.iter_mut().flat_map(|pane| pane.tabs.iter_mut()) {

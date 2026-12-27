@@ -77,7 +77,7 @@ async fn directory_outside_the_index_is_answered_as_not_indexed_without_reading_
 }
 
 struct TaggedSearchService {
-    known_tags: tokio::sync::watch::Receiver<crate::writer::KnownTags>,
+    known_tags: tokio::sync::watch::Receiver<file_search::KnownTags>,
 }
 
 impl SearchSocketService for TaggedSearchService {
@@ -89,7 +89,7 @@ impl SearchSocketService for TaggedSearchService {
         UnavailableSearchService.open_query_reader()
     }
 
-    fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<crate::writer::KnownTags>> {
+    fn known_tags(&self) -> Option<tokio::sync::watch::Receiver<file_search::KnownTags>> {
         Some(self.known_tags.clone())
     }
 }
@@ -156,8 +156,11 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
         name: file_core::TagName::parse(name).unwrap(),
         color: file_core::TagColor::Gray,
     };
-    let (publisher, known_tags) =
-        tokio::sync::watch::channel(crate::writer::KnownTags::from(vec![tag("工作")]));
+    let known = |names: &[&str]| file_search::KnownTags {
+        tags: names.iter().map(|name| tag(name)).collect(),
+        ..Default::default()
+    };
+    let (publisher, known_tags) = tokio::sync::watch::channel(known(&["工作"]));
     let server = tokio::spawn(serve_bound_search_socket(
         bound_socket,
         Arc::new(TaggedSearchService { known_tags }),
@@ -170,7 +173,7 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
         let mut watcher = file_search::KnownTagsWatch::connect(&socket_path)
             .await
             .unwrap();
-        assert_eq!(watcher.next().await.unwrap(), [tag("工作")]);
+        assert_eq!(watcher.next().await.unwrap(), known(&["工作"]));
         watchers.push(watcher);
     }
     assert!(
@@ -180,9 +183,9 @@ async fn tag_watchers_get_updates_without_taking_query_slots() {
             .is_ok()
     );
 
-    publisher.send_replace(vec![tag("发票"), tag("工作")].into());
+    publisher.send_replace(known(&["发票", "工作"]));
     for watcher in &mut watchers {
-        assert_eq!(watcher.next().await.unwrap(), [tag("发票"), tag("工作")]);
+        assert_eq!(watcher.next().await.unwrap(), known(&["发票", "工作"]));
     }
 
     server.abort();

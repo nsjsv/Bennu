@@ -2,7 +2,7 @@
 //! 文件处理），条目装不下的摘要与高亮记在搜索状态的详情里，两边在这里一起变。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use file_operations::{path_after_completed_migrations, CompletedPathMigrations};
 use file_search::{SearchQuery, SearchResultBatch};
@@ -144,13 +144,10 @@ impl BrowserTab {
     }
 
     /// 在本软件里改了标签：结果不受监视，按写完的报告换上新标签。有改动时返回 true。
-    pub(crate) fn retag_search_results(
-        &mut self,
-        changed: &[(PathBuf, Vec<file_core::Tag>)],
-    ) -> bool {
+    pub(crate) fn retag_search_results(&mut self, changed: &[file_core::FileTagChange]) -> bool {
         let changed: HashMap<&Path, &Vec<file_core::Tag>> = changed
             .iter()
-            .map(|(path, tags)| (path.as_path(), tags))
+            .map(|change| (change.path.as_path(), &change.after))
             .collect();
         if self.location.search().is_none()
             || !self

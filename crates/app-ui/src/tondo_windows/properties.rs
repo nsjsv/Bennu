@@ -18,7 +18,7 @@ use bennu_preview::info_overlay::InfoRow;
 use bennu_preview::system_icon::SystemIcon;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
-use file_core::{FileKind, FolderEmblem, FolderStyle, TagColor, VolumeUsage};
+use file_core::{FileKind, FolderEmblem, FolderStyle, Tag, TagColor, VolumeUsage};
 
 use super::page::Note;
 use crate::app::FileBrowser;
@@ -96,7 +96,7 @@ enum Row {
     },
     /// 有哪些标签；`editor` 是点「编辑…」时在主窗口里编辑谁的标签，存不了标签的盘上没有。
     Tags {
-        note: String,
+        tags: Result<Vec<Tag>, String>,
         editor: Option<Arc<[PathBuf]>>,
     },
     /// 所有者、用户组、其他人里的一行：读、写、执行三个开关，点一下立即保存。
@@ -354,15 +354,13 @@ fn target_label(properties: &FilePropertiesState) -> String {
     }
 }
 
-/// 「标签」：有哪些，旁边「编辑…」在主窗口里打开编辑标签对话框。存不了标签的盘上说明原因、按钮不能点。
+/// 「标签」：有哪些，旁边「编辑…」在主窗口里打开「标签…」浮窗。存不了标签的盘上说明原因、按钮不能点。
 fn tags_row(properties: &FilePropertiesState, single: &FilePropertiesSnapshot) -> Row {
-    let note = match &single.tags {
-        Ok(tags) if tags.is_empty() => tr!("No tags yet"),
-        Ok(tags) => crate::tags::tag_names_text(tags),
-        Err(error) => crate::app::tags::tag_access_error_text(error),
-    };
+    let tags = single.tags.as_ref();
     Row::Tags {
-        note,
+        tags: tags
+            .cloned()
+            .map_err(file_operations::tag_access_error_text),
         editor: single
             .tags
             .is_ok()

@@ -130,9 +130,7 @@ pub fn read_find_query(text: &str) -> Result<FindQuery, String> {
                         name: name.as_str().to_owned(),
                         color: None,
                     };
-                    if !filters.requires_tag(&tag) {
-                        filters.toggle_required_tag(tag);
-                    }
+                    filters.tags.want(tag);
                 }
             }
             FilterKey::Size => {
@@ -149,6 +147,36 @@ pub fn read_find_query(text: &str) -> Result<FindQuery, String> {
         filters,
         search_filters,
     })
+}
+
+/// 写法里 `标签:` 后面的名字，`renamed` 给了新名字的换掉，别的字原样。有空白的名字这种写法写不出来，那一个照旧。
+pub fn rename_query_tags(
+    text: &str,
+    renamed: impl Fn(&file_core::TagName) -> Option<file_core::TagName>,
+) -> String {
+    let renamed_part = |part: &str| {
+        let name = file_core::TagName::parse(part).ok()?;
+        renamed(&name).filter(|new| !new.as_str().contains(char::is_whitespace))
+    };
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let Some((FilterKey::Tag, value)) = split_filter(word.trim_end()) else {
+                return word.to_owned();
+            };
+            let key = &word[..word.trim_end().len() - value.len()];
+            let parts: String = value
+                .split_inclusive([',', '，'])
+                .map(|part| {
+                    let written = part.trim_end_matches([',', '，']);
+                    match renamed_part(written) {
+                        Some(new) => format!("{}{}", new.as_str(), &part[written.len()..]),
+                        None => part.to_owned(),
+                    }
+                })
+                .collect();
+            format!("{key}{parts}{}", &word[word.trim_end().len()..])
+        })
+        .collect()
 }
 
 fn type_preset(value: &str) -> Result<SearchEntryTypePreset, String> {
@@ -222,5 +250,26 @@ pub fn tag_name_error_text(error: file_core::TagNameError) -> String {
             tr!("A tag name can't contain line breaks or control characters")
         }
         file_core::TagNameError::TooLong => tr!("This tag name is too long"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use file_core::TagName;
+
+    use super::rename_query_tags;
+
+    /// 只换标签的名字，别的字、逗号、空白都原样；换成带空白的名字写不出来，照旧。
+    #[test]
+    fn renaming_a_tag_in_a_search_leaves_the_rest_as_typed() {
+        let to = |new: &'static str| {
+            move |name: &TagName| (name.key() == "工作").then(|| TagName::parse(new).unwrap())
+        };
+        let query = "工作  报告 标签:工作，发票 tag:工作,旅行";
+        assert_eq!(
+            rename_query_tags(query, to("公司/项目")),
+            "工作  报告 标签:公司/项目，发票 tag:公司/项目,旅行"
+        );
+        assert_eq!(rename_query_tags(query, to("新 公司")), query);
     }
 }

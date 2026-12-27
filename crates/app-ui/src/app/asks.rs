@@ -9,6 +9,7 @@ use desktop_linux::FileClipboardOperation;
 use super::admin_folders::{AdminFolderMessage, AdminOpenPrompt};
 use super::programs::ProgramMessage;
 use super::space_shortage::{SpaceShortageAnswer, SpaceShortagePrompt};
+use super::tags::{TagDeletion, TagMessage};
 use super::toolbar::ToolbarMessage;
 use crate::commands::OfferedProgram;
 use crate::formatting::item_count_label;
@@ -118,6 +119,46 @@ pub(crate) fn destructive(confirmation: &DestructiveActionConfirmation) -> Ask {
         ],
         dismiss: Message::DestructiveActionCanceled,
     }
+}
+
+/// 删标签前问的：几个文件带着它、下级一起删，文件不动。撤销得回来，回车就是删。
+pub(crate) fn tag_deletion(deletion: &TagDeletion) -> Ask {
+    let canceled = Message::Tags(TagMessage::DeletionCanceled);
+    Ask {
+        title: tr!("Delete the tag “%1”?", deletion.branch.name.as_str()),
+        subtitle: None,
+        body: AskBody::Hints(tag_deletion_notes(deletion)),
+        answers: vec![
+            cancel(canceled.clone()),
+            answer(
+                tr!("Delete"),
+                AnswerLook::Suggested,
+                Message::Tags(TagMessage::DeletionConfirmed),
+            ),
+        ],
+        dismiss: canceled,
+    }
+}
+
+/// 删掉会怎么样，一句一行。
+pub(crate) fn tag_deletion_notes(deletion: &TagDeletion) -> Vec<String> {
+    let mut notes = Vec::new();
+    if deletion.has_tags_below {
+        notes.push(tr!("Tags below it are deleted too."));
+    }
+    match deletion.files {
+        0 => notes.push(tr!("No item has it. It is only removed from the list.")),
+        files => {
+            notes.push(tr!(
+                "It is on %1 items. The tag is taken off; the files stay as they are.",
+                files
+            ));
+            notes.push(tr!(
+                "Files in locations that aren't indexed, or on drives that aren't connected, keep the tag."
+            ));
+        }
+    }
+    notes
 }
 
 pub(crate) fn many_openings(openings: &desktop_linux::DefaultOpenings) -> Ask {

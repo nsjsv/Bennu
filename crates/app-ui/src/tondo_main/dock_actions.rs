@@ -29,7 +29,9 @@ pub(super) fn actions(shell: &MainShell) -> Element<MainShell> {
     for menu_row in &rows {
         match &menu_row.kind {
             MenuRowKind::Action(message) => lines.push(action(shell, menu_row, message)),
-            MenuRowKind::Toggle { .. } => unreachable!("快捷操作里没有勾上、去掉的行"),
+            MenuRowKind::Toggle { .. } | MenuRowKind::TagDots(_) | MenuRowKind::Note => {
+                unreachable!("快捷操作里没有勾上、去掉的行，也没有标签")
+            }
             MenuRowKind::Submenu { members, .. } => {
                 let label = text(menu_row.label.clone())
                     .size(TextSize::Caption)

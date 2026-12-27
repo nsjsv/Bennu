@@ -228,7 +228,7 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
                 .on_submit(|shell: &mut MainShell| shell.dispatch(Message::SearchSubmitted))
                 .on_cancel(|shell: &mut MainShell| shell.dispatch(Message::SearchWorkspaceClosed))
                 .width(fill());
-            let width = match shell.search_focused || search.is_some() {
+            let width = match shell.search_focused || browser.shows_search_filters() {
                 true => SEARCHING_INPUT_WIDTH,
                 false => SEARCH_INPUT_WIDTH,
             };

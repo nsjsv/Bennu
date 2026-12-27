@@ -14,8 +14,10 @@ use super::index::IndexPage;
 use super::preview::PreviewPage;
 use super::search::SearchPage;
 use super::shortcuts::ShortcutsPage;
+use super::tags::TagsPage;
 use super::transfer::TransferPage;
 use super::SettingsWindow;
+use crate::app::tags::TagNamingTarget;
 use crate::app::FileBrowser;
 use crate::model::{SettingsCategory, SettingsSubpage};
 use crate::tondo_windows::app::WindowsApp;
@@ -39,6 +41,7 @@ pub(super) enum Page {
     Appearance(AppearancePage),
     Display(DisplayPage),
     Preview(PreviewPage),
+    Tags(TagsPage),
     ContextMenus(ContextMenusPage),
     Shortcuts(ShortcutsPage),
     Actions(ActionsPage),
@@ -80,6 +83,16 @@ impl SettingsSnapshot {
     }
 }
 
+impl SettingsSnapshot {
+    /// 「标签」一页里正给谁打名字。
+    pub(in crate::tondo_windows) fn tag_named(&self) -> Option<&TagNamingTarget> {
+        let Page::Tags(page) = &self.page else {
+            return None;
+        };
+        page.naming()
+    }
+}
+
 impl Page {
     fn of(browser: &FileBrowser, category: SettingsCategory) -> Self {
         match category {
@@ -87,6 +100,7 @@ impl Page {
             SettingsCategory::Appearance => Page::Appearance(AppearancePage::of(browser)),
             SettingsCategory::View => Page::Display(DisplayPage::of(browser)),
             SettingsCategory::Preview => Page::Preview(PreviewPage::of(browser)),
+            SettingsCategory::Tags => Page::Tags(TagsPage::of(browser)),
             SettingsCategory::ContextMenu => Page::ContextMenus(ContextMenusPage::of(browser)),
             SettingsCategory::Shortcuts => Page::Shortcuts(ShortcutsPage::of(browser)),
             SettingsCategory::Actions => Page::Actions(ActionsPage::of(browser)),
@@ -103,6 +117,7 @@ impl Page {
             Page::Appearance(page) => page.view(app),
             Page::Display(page) => page.view(app),
             Page::Preview(page) => page.view(app),
+            Page::Tags(page) => page.view(app),
             Page::ContextMenus(page) => page.view(app),
             Page::Shortcuts(page) => page.view(app),
             Page::Actions(page) => page.view(app),

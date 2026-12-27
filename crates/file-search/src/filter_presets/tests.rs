@@ -2,6 +2,7 @@ use chrono::{Duration, TimeZone};
 use chrono_tz::America::New_York;
 
 use super::*;
+use crate::TagFilter;
 
 #[test]
 fn entry_types_compose_across_kind_and_mime_without_mutating_each_other() {
@@ -403,9 +404,9 @@ fn a_required_tag_searches_without_terms_but_type_and_time_do_not() {
     presets.date_preset = SearchDatePreset::Today;
     assert!(!presets.searches_without_terms());
 
-    presets.required_tags = vec![TagFilter {
+    presets.tags.want(TagFilter {
         name: "工作".to_owned(),
         color: None,
-    }];
+    });
     assert!(presets.searches_without_terms());
 }

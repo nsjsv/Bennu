@@ -8,8 +8,8 @@ use file_search::{
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use file_search::filter_presets::{
-    same_tag_filter, SearchDateField, SearchDatePreset, SearchEntryTypePreset,
-    SearchFilterPresetState, SearchSizePreset,
+    SearchDateField, SearchDatePreset, SearchEntryTypePreset, SearchFilterPresetState,
+    SearchSizePreset,
 };
 mod history;
 pub(crate) use history::{InputHistory, SearchHistory};
@@ -18,6 +18,8 @@ pub(crate) use found::{FoundEntries, SearchHitDetail};
 mod filter_menu;
 pub(crate) use filter_menu::SearchFilterPick;
 mod order;
+mod tags_page;
+pub(crate) use tags_page::{TagsPage, TagsView};
 mod scope;
 pub(crate) use scope::{LastSearchScope, SearchDirectoryScope, SearchRootSnapshot};
 
@@ -235,6 +237,7 @@ pub(crate) struct SearchRecall {
     pub(crate) input: String,
     pub(crate) filters: SearchFilterPresetState,
     pub(crate) order: SearchOrder,
+    pub(crate) tags_page: Option<TagsPage>,
 }
 
 #[derive(Debug, Clone)]
@@ -246,6 +249,8 @@ pub(crate) struct SearchWorkspaceState {
     pub(crate) root: SearchRootSnapshot,
     pub(crate) input: String,
     pub(crate) filters: SearchFilterPresetState,
+    /// 当标签这一页看（点了标签、「所有标签」），不当搜索。
+    tags_page: Option<TagsPage>,
     /// 点表头选的顺序，见 `order()`。
     chosen_order: Option<order::ChosenSearchOrder>,
     pub(crate) run: SearchRunState,
@@ -277,6 +282,7 @@ impl SearchWorkspaceState {
             root: SearchRootSnapshot::new(current_folder, home, last_location),
             input: String::new(),
             filters: SearchFilterPresetState::default(),
+            tags_page: None,
             chosen_order: None,
             run: SearchRunState::new(),
             window: SearchResultWindow::new(),
@@ -297,6 +303,7 @@ impl SearchWorkspaceState {
         state.root.select_scope(recall.scope);
         state.input = recall.input;
         state.filters = recall.filters;
+        state.tags_page = recall.tags_page;
         state.choose_order(recall.order);
         state
     }
@@ -309,7 +316,27 @@ impl SearchWorkspaceState {
             input: self.input.clone(),
             filters: self.filters.clone(),
             order: self.order(),
+            tags_page: self.tags_page.clone(),
         }
+    }
+
+    /// 换成一次平常的搜索，在 `scope` 里找：不再是标签这一页。
+    pub(crate) fn search_anew(
+        &mut self,
+        terms: String,
+        filters: SearchFilterPresetState,
+        scope: SearchDirectoryScope,
+    ) {
+        self.tags_page = None;
+        self.replace_input_immediately(terms);
+        self.filters = filters;
+        self.root.select_scope(scope);
+    }
+
+    /// 改范围、筛选；标签这一页的标签都拿掉了就成了平常的搜索。
+    pub(crate) fn refine(&mut self, change: impl FnOnce(&mut Self)) {
+        change(self);
+        self.leave_page_of_no_tag();
     }
 
     /// 发起搜索的文件夹：关闭搜索回到这里，会话恢复也回到这里。

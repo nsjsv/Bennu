@@ -1,4 +1,4 @@
-//! 菜单里的一项：名字、图标、快捷键、勾、点了做什么、子菜单，或者一道分隔线。
+//! 菜单里的一项：名字、图标、快捷键、勾、点了做什么、子菜单，或者一道分隔线、一排圆点。
 
 use std::rc::Rc;
 
@@ -41,6 +41,57 @@ pub(super) enum Mark {
     Dash,
 }
 
+/// 菜单里一排圆点（[`menu_dots`]）中的一个。
+pub struct MenuDot<S: 'static> {
+    pub(super) dot: Dot,
+    pub(super) name: String,
+    pub(super) mark: Option<Mark>,
+    pub(super) action: Rc<dyn Fn(&mut S)>,
+}
+
+impl<S: 'static> Clone for MenuDot<S> {
+    fn clone(&self) -> Self {
+        Self {
+            dot: self.dot,
+            name: self.name.clone(),
+            mark: self.mark,
+            action: Rc::clone(&self.action),
+        }
+    }
+}
+
+/// 一个叫 `name` 的圆点，点了做 `action`。
+pub fn menu_dot<S: 'static>(
+    dot: Dot,
+    name: impl Into<String>,
+    action: impl Fn(&mut S) + 'static,
+) -> MenuDot<S> {
+    MenuDot {
+        dot,
+        name: name.into(),
+        mark: None,
+        action: Rc::new(action),
+    }
+}
+
+impl<S: 'static> MenuDot<S> {
+    /// 里面打一个勾。
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.mark = checked.then_some(Mark::Check);
+        self
+    }
+
+    /// 里面一道横：选中的几样东西里只有一部分是。
+    pub fn mixed(mut self) -> Self {
+        self.mark = Some(Mark::Dash);
+        self
+    }
+
+    fn look(&self) -> (Dot, String, Option<Mark>) {
+        (self.dot, self.name.clone(), self.mark)
+    }
+}
+
 /// 画出来的样子（比较变没变用）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Look {
@@ -51,6 +102,7 @@ pub(super) struct Look {
     separator: bool,
     enabled: bool,
     submenu: bool,
+    dots: Vec<(Dot, String, Option<Mark>)>,
 }
 
 /// 菜单里的一项。
@@ -62,6 +114,7 @@ pub struct MenuItem<S: 'static> {
     pub(super) action: Option<Action<S>>,
     pub(super) submenu: Vec<MenuItem<S>>,
     pub(super) separator: bool,
+    pub(super) dots: Vec<MenuDot<S>>,
 }
 
 impl<S: 'static> Clone for MenuItem<S> {
@@ -74,6 +127,7 @@ impl<S: 'static> Clone for MenuItem<S> {
             action: self.action.clone(),
             submenu: self.submenu.clone(),
             separator: self.separator,
+            dots: self.dots.clone(),
         }
     }
 }
@@ -88,6 +142,7 @@ pub fn menu_item<S: 'static>(label: impl Into<String>) -> MenuItem<S> {
         action: None,
         submenu: Vec::new(),
         separator: false,
+        dots: Vec::new(),
     }
 }
 
@@ -96,6 +151,14 @@ pub fn separator<S: 'static>() -> MenuItem<S> {
     MenuItem {
         separator: true,
         ..menu_item("")
+    }
+}
+
+/// 一排圆点，`label` 说这一排是什么；一块菜单最多一排。
+pub fn menu_dots<S: 'static>(label: impl Into<String>, dots: Vec<MenuDot<S>>) -> MenuItem<S> {
+    MenuItem {
+        dots,
+        ..menu_item(label)
     }
 }
 
@@ -153,7 +216,8 @@ impl<S: 'static> MenuItem<S> {
     }
 
     pub(super) fn enabled(&self) -> bool {
-        !self.separator && (self.action.is_some() || !self.submenu.is_empty())
+        !self.separator
+            && (self.action.is_some() || !self.submenu.is_empty() || !self.dots.is_empty())
     }
 
     pub(super) fn look(&self) -> Look {
@@ -165,6 +229,7 @@ impl<S: 'static> MenuItem<S> {
             separator: self.separator,
             enabled: self.enabled(),
             submenu: !self.submenu.is_empty(),
+            dots: self.dots.iter().map(MenuDot::look).collect(),
         }
     }
 }

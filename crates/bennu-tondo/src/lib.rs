@@ -7,6 +7,7 @@ pub mod entry_parts;
 pub mod pictures;
 pub mod rail;
 pub mod search_marks;
+pub mod sidebar_tags;
 pub mod system_icons;
 pub mod theme;
 pub mod thumbnails;

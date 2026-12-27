@@ -5,7 +5,7 @@ use file_core::{DirectoryEntry, EntryMetadata, FileKind, SortDirection, SortFiel
 
 use super::FileBrowser;
 use crate::config;
-use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
+use crate::context_menu_rows::{MenuRow, MenuRowKind};
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserViewMode, DirectoryCollectionPhase, DirectoryOrderPhase,
     ExpandedDirectory, ExpandedDirectoryStatus, ListColumnKind, ListDirectorySummary,
@@ -199,8 +199,11 @@ fn sort_choices(rows: &[MenuRow]) -> Vec<(String, bool)> {
     row.members()
         .iter()
         .map(|member| match &member.kind {
-            MenuRowKind::Toggle { mark, .. } => (member.label.clone(), *mark == RowMark::Checked),
-            MenuRowKind::Action(_) | MenuRowKind::Submenu { .. } => {
+            MenuRowKind::Toggle { checked, .. } => (member.label.clone(), *checked),
+            MenuRowKind::Action(_)
+            | MenuRowKind::Submenu { .. }
+            | MenuRowKind::TagDots(_)
+            | MenuRowKind::Note => {
                 panic!("排序方式里都是能勾的")
             }
         })

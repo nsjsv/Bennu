@@ -46,7 +46,8 @@ impl FileBrowser {
         }
         self.user_config.search_index_enabled = false;
         // 已知标签的订阅关着时撤掉，不会再推空列表来清它。
-        self.known_tags.clear();
+        self.known_tags = Default::default();
+        self.relist_tags();
         Task::batch([
             self.persist_app_config_command(),
             turn_off_search_index_command(),
@@ -79,7 +80,7 @@ mod tests {
     #[test]
     fn turning_indexing_off_asks_first_then_saves_and_forgets_the_known_tags() {
         let (mut browser, _) = FileBrowser::new(default_user_config());
-        browser.known_tags = vec![file_core::Tag {
+        browser.known_tags.tags = vec![file_core::Tag {
             name: file_core::TagName::parse("work").unwrap(),
             color: file_core::TagColor::default(),
         }];
@@ -91,7 +92,7 @@ mod tests {
         assert!(browser.confirm_search_index_turn_off().units() > 0);
         assert_eq!(browser.search_service.power, IndexPower::TurningOff);
         assert!(!browser.user_config.search_index_enabled);
-        assert!(browser.known_tags.is_empty());
+        assert!(browser.known_tags.tags.is_empty());
     }
 
     #[test]

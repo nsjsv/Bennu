@@ -423,10 +423,10 @@ fn a_tag_filter_without_terms_reads_only_tagged_rows() {
     ] {
         let mut query = SearchQuery::global(1, "");
         query.scope = scope;
-        query.filters.required_tags = vec![crate::model::TagFilter {
+        query.filters.tags.want(crate::model::TagFilter {
             name: "发票".to_owned(),
             color: None,
-        }];
+        });
 
         let plan = database.search_plan(&query).unwrap();
 

@@ -8,17 +8,22 @@ use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::address_bar::{breadcrumb_segments, BreadcrumbSegment, BreadcrumbSegmentKind};
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::NetworkNeighborhood;
-use file_search::SearchScope;
+use file_core::tag_levels;
+use file_search::{SearchScope, TagFilter, TagFilters};
 use tondo_ui::{
     container, fill, gestures, icon, item, row, scroll_across, squeeze, suggestions, swap, text,
     text_input, with_pointer, Align, Corner, Edges, Element, PointerShape, Tone,
 };
 
 use super::files::dropped_into;
+use super::tag_bar::tag_mark;
 use super::MainShell;
 use crate::app::admin_folders::AdminFolderMessage;
 use crate::app::network_neighborhood::{neighborhood_label, NetworkNeighborhoodMessage};
+use crate::app::tags::TagMessage;
+use crate::model::search::TagsView;
 use crate::model::{BrowserLocation, BrowserPaneId, FileDropTarget, Message};
+use crate::search_filter_labels::tags_label;
 
 const HEIGHT: f32 = 32.0;
 const ICON: f32 = 16.0;
@@ -136,6 +141,49 @@ impl Crumbs {
         }
     }
 
+    /// 「● 旅行」「工作 › ● 发票」：点上面哪层看哪层。「所有标签」那一页最前面写着它；几个标签一起找时写成一句。
+    fn tags(&mut self, shell: &MainShell, view: TagsView, tags: &TagFilters) {
+        let label = tags_label(tags);
+        match view {
+            TagsView::All => {
+                self.lead(shell, IconSymbol::Tag, Tone::Text, Some(tr!("All tags")));
+                if label.is_some() {
+                    self.chevron(shell);
+                }
+            }
+            TagsView::One => {}
+        }
+        let Some(only) = tags.only() else {
+            if let Some(label) = label {
+                self.push(padded(text(label).elide_middle()), Some(CRUMB_FLOOR));
+            }
+            return;
+        };
+        let above = tag_levels(&only.name).filter(|(scope, _)| scope.len() < only.name.len());
+        for (scope, level) in above {
+            let filter = TagFilter {
+                name: scope.to_owned(),
+                color: None,
+            };
+            let level = padded(text(level.to_owned()).elide_middle());
+            let pressed = item(level).on_press(move |shell: &mut MainShell| {
+                let filter = filter.clone();
+                shell.dispatch(Message::Tags(match view {
+                    TagsView::One => TagMessage::SidebarTagOpened(filter),
+                    TagsView::All => TagMessage::PageTagPicked(filter),
+                }));
+            });
+            self.push(pressed, Some(CRUMB_FLOOR));
+            self.chevron(shell);
+        }
+        let mark = tag_mark(shell, only, ICON);
+        let (_, name) = tag_levels(&only.name).last().expect("名字至少有一层");
+        let here = row![mark, text(name.to_owned()).elide_middle()]
+            .gap(8.0)
+            .align(Align::Center);
+        self.push(padded(here), Some(CRUMB_FLOOR));
+    }
+
     /// 「局域网 › 电脑」：在一台电脑里时点「局域网」回到整个局域网。
     fn network(&mut self, shell: &MainShell, place: &NetworkNeighborhood) {
         let whole = NetworkNeighborhood::whole_network();
@@ -231,12 +279,17 @@ fn address_path(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
             crumbs.directory(shell, pane, shown);
             shown.hash(&mut key);
         }
-        BrowserLocation::Search(search) => match search.root.query_scope() {
-            SearchScope::Global => {
+        BrowserLocation::Search(search) => match (search.tags_view(), search.root.query_scope()) {
+            (Some(view), _) => {
+                let tags = &search.filters.tags;
+                crumbs.tags(shell, view, tags);
+                tags_label(tags).hash(&mut key);
+            }
+            (None, SearchScope::Global) => {
                 let everywhere = Some(tr!("All indexed locations"));
                 crumbs.lead(shell, IconSymbol::Search, Tone::Text, everywhere);
             }
-            SearchScope::Directory(directory) => {
+            (None, SearchScope::Directory(directory)) => {
                 crumbs.lead(shell, IconSymbol::Search, Tone::Text, None);
                 crumbs.directory(shell, pane, &directory);
                 directory.hash(&mut key);

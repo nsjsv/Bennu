@@ -27,7 +27,7 @@ fn search(db_dir: &tempfile::TempDir, query: &SearchQuery) -> Vec<crate::model::
 /// 只给名字：哪种颜色都算。
 fn tagged(terms: &str, tags: &[&str]) -> SearchQuery {
     let mut query = SearchQuery::global(1, terms);
-    query.filters.required_tags = tags
+    query.filters.tags.wanted = tags
         .iter()
         .map(|tag| crate::model::TagFilter {
             name: (*tag).to_owned(),
@@ -209,7 +209,7 @@ async fn an_index_from_before_tags_is_completed_without_reading_content() {
 }
 
 #[tokio::test]
-async fn known_tags_change_only_when_the_set_of_names_changes() {
+async fn known_tags_change_only_with_the_tags_or_how_many_files_carry_them() {
     let content = tempdir().unwrap();
     let db_dir = tempdir().unwrap();
     let first = content.path().join("a.txt");
@@ -221,17 +221,81 @@ async fn known_tags_change_only_when_the_set_of_names_changes() {
     let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
     indexer.rebuild().await.unwrap();
     let mut known = writer.known_tags();
-    assert_eq!(names(&known.borrow_and_update()), ["home", "Work"]);
+    assert_eq!(names(&known.borrow_and_update().tags), ["home", "Work"]);
 
-    // 同一个标签换个大小写写在另一个文件上：集合没变，不通知。
-    tag(&second, "work");
+    fs::write(&second, "changed").unwrap();
     indexer.rebuild_paths(vec![second.clone()]).await.unwrap();
     assert!(!known.has_changed().unwrap());
+
+    // 同一个标签换个大小写写在另一个文件上：还是那几个标签，多了一个文件。
+    tag(&second, "work");
+    indexer.rebuild_paths(vec![second.clone()]).await.unwrap();
+    assert!(known.has_changed().unwrap());
+    {
+        let known = known.borrow_and_update();
+        assert_eq!(names(&known.tags), ["home", "Work"]);
+        assert_eq!(known.files(&any_color("WORK")), 2);
+    }
 
     tag(&second, "travel");
     indexer.rebuild_paths(vec![second]).await.unwrap();
     assert!(known.has_changed().unwrap());
-    assert_eq!(names(&known.borrow_and_update()), ["home", "travel", "Work"]);
+    assert_eq!(
+        names(&known.borrow_and_update().tags),
+        ["home", "travel", "Work"]
+    );
+}
+
+fn any_color(name: &str) -> crate::model::TagFilter {
+    crate::model::TagFilter {
+        name: name.to_owned(),
+        color: None,
+    }
+}
+
+/// 每一支的个数和按它找到的一样多：下层的算进上层，一个文件在一支里有两个标签只算一次，颜色分开也数。
+#[tokio::test]
+async fn a_branch_counts_as_many_files_as_searching_it_finds() {
+    let content = tempdir().unwrap();
+    let db_dir = tempdir().unwrap();
+    for (name, tags, colors) in [
+        ("a.txt", "工作,工作/发票", "工作\tred\n工作/发票\tblue"),
+        ("b.txt", "工作/发票/2026", ""),
+        ("c.txt", "工作室", "工作室\tred"),
+        ("d.txt", "工作", "工作\tred"),
+    ] {
+        let path = content.path().join(name);
+        fs::write(&path, "x").unwrap();
+        tag(&path, tags);
+        color(&path, colors);
+    }
+    let writer = writer_in(&db_dir);
+    let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
+    indexer.rebuild().await.unwrap();
+
+    let known = writer.known_tags().borrow().clone();
+    for (name, color, files) in [
+        ("工作", None, 3),
+        ("工作", Some(TagColor::Red), 2),
+        ("工作", Some(TagColor::Blue), 1),
+        ("工作/发票", None, 2),
+        ("工作/发票", Some(TagColor::Red), 0),
+        ("工作室", None, 1),
+        ("没有", None, 0),
+    ] {
+        let filter = crate::model::TagFilter {
+            color,
+            ..any_color(name)
+        };
+        let mut query = tagged("", &[]);
+        query.filters.tags = filter.clone().into();
+        assert_eq!(known.files(&filter), files, "{name} {color:?}");
+        assert_eq!(
+            search(&db_dir, &query).len() as u64,
+            files,
+            "{name} {color:?}"
+        );
+    }
 }
 
 /// 同名不同色是两个标签：已知标签各一份；按名字找哪种颜色都出，带颜色只出同色的。
@@ -250,7 +314,7 @@ async fn the_same_name_in_two_colors_is_two_tags() {
     let indexer = SearchIndexer::new(Arc::clone(&writer), config_for(content.path()));
     indexer.rebuild().await.unwrap();
 
-    let known = writer.known_tags().borrow().to_vec();
+    let known = writer.known_tags().borrow().tags.clone();
     assert_eq!(
         known.iter().map(Tag::identity).collect::<Vec<_>>(),
         [
@@ -260,10 +324,10 @@ async fn the_same_name_in_two_colors_is_two_tags() {
     );
     assert_eq!(search(&db_dir, &tagged("", &["工作"])).len(), 2);
     let mut red_only = tagged("", &[]);
-    red_only.filters.required_tags = vec![crate::model::TagFilter {
+    red_only.filters.tags.want(crate::model::TagFilter {
         name: "工作".to_owned(),
         color: Some(TagColor::Red),
-    }];
+    });
     let hits = search(&db_dir, &red_only);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path, red);

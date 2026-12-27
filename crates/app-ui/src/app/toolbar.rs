@@ -140,7 +140,7 @@ impl FileBrowser {
     pub(crate) fn search_box_is_out(&self) -> bool {
         self.user_config.toolbars.contains(&ToolbarItem::SearchBox)
             || self.summoned_search_box
-            || self.open_search().is_some()
+            || self.shows_search_filters()
     }
 
     /// 底部条此刻画成的行。
@@ -195,7 +195,7 @@ impl FileBrowser {
             | ToolbarItem::TerminalDrawer
             | ToolbarItem::LocalSend
             | ToolbarItem::LocalSendDevice(_) => BUTTON_WIDTH,
-            ToolbarItem::SearchBox if self.open_search().is_some() => SEARCHING_INPUT_WIDTH,
+            ToolbarItem::SearchBox if self.shows_search_filters() => SEARCHING_INPUT_WIDTH,
             ToolbarItem::SearchBox => SEARCH_INPUT_WIDTH,
             ToolbarItem::AddressBar => crate::toolbar::ADDRESS_BAR_MIN_WIDTH,
             ToolbarItem::SelectionSummary | ToolbarItem::KeyboardStatus => TEXT_ITEM_DRAG_WIDTH,

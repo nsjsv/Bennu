@@ -13,8 +13,10 @@ pub struct NavEntry<S: 'static, T> {
     pub(super) presence: Presence,
     pub(super) hint: Option<String>,
     pub(super) picked: bool,
-    /// 名字右边的控件；交给树以后就空了。
+    pub(super) fixed: bool,
+    /// 名字右边的控件；交给树以后就空了，下面一样也是。
     pub(super) trailing: Option<Element<S>>,
+    pub(super) aside: Option<Element<S>>,
 }
 
 /// 名字前面画什么。
@@ -56,7 +58,9 @@ pub fn nav_entry<S: 'static, T>(
         presence: Presence::Here,
         hint: None,
         picked: false,
+        fixed: false,
         trailing: None,
+        aside: None,
     }
 }
 
@@ -84,9 +88,21 @@ impl<S: 'static, T> NavEntry<S, T> {
         self
     }
 
+    /// 不跟别的项换先后：自己拖不起来，别的也拖不过它（「所有标签」那一行）。
+    pub fn fixed(mut self) -> Self {
+        self.fixed = true;
+        self
+    }
+
     /// 名字右边放一个控件（展开、收起下层的箭头）。
     pub fn trailing(mut self, control: impl Into<Element<S>>) -> Self {
         self.trailing = Some(control.into());
+        self
+    }
+
+    /// 名字和右边的控件之间放一样小东西（几个文件）。
+    pub fn aside(mut self, aside: impl Into<Element<S>>) -> Self {
+        self.aside = Some(aside.into());
         self
     }
 }

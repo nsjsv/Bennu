@@ -8,10 +8,11 @@ use crate::logging::bounded_search_log_detail;
 use crate::managed_search_index::ManagedSearchIndex;
 use crate::model::{BusiestDirectories, IndexStatus, SearchPathConfigurationPhase};
 use crate::search_path_store::SearchPathStore;
-use crate::writer::{IndexWriter, KnownTags};
+use crate::writer::IndexWriter;
 use crate::{
     SearchIndexConfig, SearchPathPolicy, SearchPathPreferences, VersionedSearchPathPreferences,
 };
+use file_search::KnownTags;
 
 mod bounded_paths;
 mod busy_directories;

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::{BrowserPaneId, SidebarBookmarkDropSlot};
+use file_core::Tag;
 use tondo::{DragOrigin, TransferKinds};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub(crate) enum FileDropTarget {
     LocalSend,
     /// 侧栏 LocalSend 下面的收藏设备（证书指纹）：直接发给它。
     LocalSendDevice(String),
+    /// 侧栏的一个标签：打上它。不是复制也不是移动，按什么键都一样。
+    Tag(Tag),
     /// 书架：只记着，不动文件。
     Shelf,
     SidebarBookmarkSlot(SidebarBookmarkDropSlot),
@@ -53,6 +56,7 @@ impl FileDropTarget {
             | Self::Trash
             | Self::LocalSend
             | Self::LocalSendDevice(_)
+            | Self::Tag(_)
             | Self::Shelf
             | Self::SidebarBookmarkSlot(_)
             | Self::Tab(TabFileDropTarget {

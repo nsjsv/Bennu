@@ -12,8 +12,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{SearchError, SearchResult};
 use crate::model::{
-    BusiestDirectories, SearchPathConfigurationStatus, SearchQuery, SearchResultBatch,
-    SearchServiceEvent, SearchServiceRequest, SearchServiceStatus,
+    BusiestDirectories, KnownTags, SearchOrder, SearchPathConfigurationStatus, SearchQuery,
+    SearchResultBatch, SearchServiceEvent, SearchServiceRequest, SearchServiceStatus,
+    SearchSortDirection, SearchSortField, TagFilter, MAX_QUERY_RESULTS,
 };
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
 
@@ -194,6 +195,30 @@ pub async fn report_changed_paths_via_socket(
     Ok(())
 }
 
+/// 索引里带着这一支标签的全部文件和文件夹。按名字排：顺序在服务里定格，一页页翻的时候有文件变了也不漏、不重。
+pub async fn tagged_paths_via_socket(
+    socket_path: &Path,
+    filter: TagFilter,
+) -> SearchResult<Vec<PathBuf>> {
+    let mut query = SearchQuery::global(0, "");
+    query.filters.tags = filter.into();
+    query.limit = MAX_QUERY_RESULTS;
+    query.order = SearchOrder::Field {
+        field: SearchSortField::Name,
+        direction: SearchSortDirection::Ascending,
+        directories_first: false,
+    };
+    let mut paths = Vec::new();
+    loop {
+        let batch = search_via_socket(socket_path, query.clone()).await?;
+        paths.extend(batch.hits.into_iter().map(|hit| hit.path));
+        match batch.next_cursor {
+            Some(cursor) => query.cursor = Some(cursor),
+            None => return Ok(paths),
+        }
+    }
+}
+
 /// 留出请求外壳的余量；每条路径另算编码的外壳。
 const CHANGED_PATH_FRAME_BUDGET: usize = MAX_REQUEST_FRAME_BYTES as usize - 256;
 const ENCODED_PATH_OVERHEAD: usize = 64;
@@ -217,7 +242,7 @@ fn changed_path_frames(paths: Vec<PathBuf>) -> Vec<Vec<PathBuf>> {
     frames
 }
 
-/// 订阅已知标签的连接。服务在标签集合变了的时候才发，没变化时连接一直空着。
+/// 订阅已知标签的连接。服务在标签、个数变了的时候才发，没变化时连接一直空着。
 pub struct KnownTagsWatch {
     stream: UnixStream,
 }
@@ -230,12 +255,12 @@ impl KnownTagsWatch {
     }
 
     /// 等下一份已知标签。服务退出或重启时返回错误，调用方隔一会儿重连。
-    pub async fn next(&mut self) -> SearchResult<Vec<file_core::Tag>> {
+    pub async fn next(&mut self) -> SearchResult<KnownTags> {
         loop {
-            if let SearchServiceEvent::KnownTags(tags) =
+            if let SearchServiceEvent::KnownTags(known) =
                 read_service_event(&mut self.stream).await?
             {
-                return Ok(tags);
+                return Ok(known);
             }
         }
     }

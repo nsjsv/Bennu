@@ -10,7 +10,8 @@ use rusqlite::types::Value;
 
 use crate::mime::MimeDatabase;
 use crate::model::{
-    MimePattern, SearchEntryTypeRule, SearchFileKind, SearchFilters, SizeRange, TimeRange,
+    MimePattern, SearchEntryTypeRule, SearchFileKind, SearchFilters, SizeRange, TagFilter, TagJoin,
+    TimeRange,
 };
 
 /// 判断过滤条件所需的条目事实，全部来自同一次观察。`search_name` 是规范化后的名称。
@@ -32,8 +33,50 @@ pub struct ResolvedFilters<'a> {
     kinds: Vec<SearchFileKind>,
     mime_types: Vec<String>,
     mime_prefixes: Vec<&'a str>,
-    /// 要在哪一支里（名字的比较写法）和颜色；颜色为空 = 哪种颜色都算。
-    required_tags: Vec<(String, Option<TagColor>)>,
+    wanted_tags: Vec<TagScope>,
+    unwanted_tags: Vec<TagScope>,
+}
+
+/// 要在哪一支里（名字的比较写法）和颜色；颜色为空 = 哪种颜色都算。
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct TagScope {
+    key: String,
+    color: Option<TagColor>,
+}
+
+impl TagScope {
+    /// 和文件上的名字同样规范化（「工作 / 发票」就是「工作/发票」）；不合法的名字没有标签叫它，
+    /// 原样留着什么都不中。
+    fn all_of(filters: &[TagFilter]) -> Vec<Self> {
+        let mut scopes: Vec<Self> = filters
+            .iter()
+            .map(|filter| Self {
+                key: TagName::parse(&filter.name)
+                    .map_or_else(|_| filter.name.clone(), |name| name.key()),
+                color: filter.color,
+            })
+            .collect();
+        scopes.sort();
+        scopes.dedup();
+        scopes
+    }
+
+    /// 有一个标签落在这一支里、颜色也对上（颜色对整支一样要求）。
+    fn finds(&self, tags: &[Tag]) -> bool {
+        tags.iter().any(|tag| {
+            tag_in_scope(&tag.name.key(), &self.key)
+                && self.color.is_none_or(|color| tag.color == color)
+        })
+    }
+
+    /// 在 `files.tag_keys` 里按整段找这一支（[`tag_keys_storage_value`]）。
+    fn needle(&self) -> Value {
+        let body = tag_key_needle_body(&self.key, self.color);
+        Value::Text(match self.color {
+            Some(_) => format!("{TAG_KEY_SEPARATOR}{body}{TAG_KEY_SEPARATOR}"),
+            None => format!("{TAG_KEY_SEPARATOR}{body}"),
+        })
+    }
 }
 
 /// `files.tag_keys` 列的写法：每个标签和它的每一层上层各一段「比较写法 `\x1e` 颜色」（上层带的是这个
@@ -80,20 +123,9 @@ impl SearchFilters {
             kinds: Vec::new(),
             mime_types: Vec::new(),
             mime_prefixes: Vec::new(),
-            // 和文件上的名字同样规范化（「工作 / 发票」就是「工作/发票」）；不合法的名字没有标签叫它，
-            // 原样留着什么都不中。
-            required_tags: self
-                .required_tags
-                .iter()
-                .map(|filter| {
-                    let scope = TagName::parse(&filter.name)
-                        .map_or_else(|_| filter.name.clone(), |name| name.key());
-                    (scope, filter.color)
-                })
-                .collect(),
+            wanted_tags: TagScope::all_of(&self.tags.wanted),
+            unwanted_tags: TagScope::all_of(&self.tags.unwanted),
         };
-        resolved.required_tags.sort();
-        resolved.required_tags.dedup();
         for rule in &self.entry_type_rules {
             match rule {
                 SearchEntryTypeRule::Kind(kind) => resolved.kinds.push(*kind),
@@ -123,7 +155,12 @@ impl ResolvedFilters<'_> {
 
     /// 有标签条件：判断前要先读条目的标签。
     pub fn needs_tags(&self) -> bool {
-        !self.required_tags.is_empty()
+        !self.filters.tags.is_empty()
+    }
+
+    /// 找到的都带着标签：没有标签的不用看。
+    pub fn finds_only_tagged(&self) -> bool {
+        !self.wanted_tags.is_empty()
     }
 
     pub fn matches(&self, entry: &EntryFacts<'_>) -> bool {
@@ -136,13 +173,13 @@ impl ResolvedFilters<'_> {
             && self.tags_match(entry.tags)
     }
 
-    /// 每个要求的标签都有一个落在它这一支里、颜色也对上的（颜色对整支一样要求）。
     fn tags_match(&self, tags: &[Tag]) -> bool {
-        self.required_tags.iter().all(|(scope, color)| {
-            tags.iter().any(|tag| {
-                tag_in_scope(&tag.name.key(), scope) && color.is_none_or(|color| tag.color == color)
-            })
-        })
+        let mut wanted = self.wanted_tags.iter();
+        let has_wanted = match self.filters.tags.join {
+            TagJoin::All => wanted.all(|scope| scope.finds(tags)),
+            TagJoin::Any => wanted.any(|scope| scope.finds(tags)),
+        };
+        has_wanted && !self.unwanted_tags.iter().any(|scope| scope.finds(tags))
     }
 
     fn type_matches(&self, entry: &EntryFacts<'_>) -> bool {
@@ -173,17 +210,21 @@ impl ResolvedFilters<'_> {
 
     /// `f.tags <> ''` 原样写出：查询条件里有它，SQLite 才肯用只收带标签条目的部分索引。
     fn append_tags_sql(&self, sql: &mut String, values: &mut Vec<Value>) {
-        if self.required_tags.is_empty() {
-            return;
+        if self.finds_only_tagged() {
+            sql.push_str(" AND f.tags <> ''");
         }
-        sql.push_str(" AND f.tags <> ''");
-        for (key, color) in &self.required_tags {
-            sql.push_str(" AND instr(f.tag_keys, ?) > 0");
-            let body = tag_key_needle_body(key, *color);
-            values.push(Value::Text(match color {
-                Some(_) => format!("{TAG_KEY_SEPARATOR}{body}{TAG_KEY_SEPARATOR}"),
-                None => format!("{TAG_KEY_SEPARATOR}{body}"),
-            }));
+        if !self.wanted_tags.is_empty() {
+            let join = match self.filters.tags.join {
+                TagJoin::All => " AND ",
+                TagJoin::Any => " OR ",
+            };
+            let each = vec!["instr(f.tag_keys, ?) > 0"; self.wanted_tags.len()];
+            sql.push_str(&format!(" AND ({})", each.join(join)));
+            values.extend(self.wanted_tags.iter().map(TagScope::needle));
+        }
+        for scope in &self.unwanted_tags {
+            sql.push_str(" AND instr(f.tag_keys, ?) = 0");
+            values.push(scope.needle());
         }
     }
 

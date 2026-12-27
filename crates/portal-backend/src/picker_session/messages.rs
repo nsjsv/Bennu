@@ -217,6 +217,8 @@ pub(crate) enum SessionMessage {
     SidebarTagFoldToggled {
         key: String,
     },
+    /// 「所有标签」那一行：展开或收起没列在侧栏的标签。
+    SidebarAllTagsToggled,
     SidebarDevicePressed {
         id: desktop_linux::StorageDeviceId,
     },

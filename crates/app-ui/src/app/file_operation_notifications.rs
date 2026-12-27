@@ -172,7 +172,9 @@ fn operation_supports_desktop_notification(operation: &QueuedFileOperation) -> b
         )
         | QueuedFileOperation::CreateDirectory { .. }
         | QueuedFileOperation::CreateDirectories { .. }
-        | QueuedFileOperation::CreateEmptyFile { .. } => false,
+        | QueuedFileOperation::CreateEmptyFile { .. }
+        | QueuedFileOperation::ChangeTags { .. }
+        | QueuedFileOperation::ReplayTags { .. } => false,
     }
 }
 

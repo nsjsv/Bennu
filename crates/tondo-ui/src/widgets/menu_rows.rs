@@ -7,14 +7,15 @@ use crate::widget::{Change, EventCx};
 use crate::widgets::menu_item::{Action, MenuItem};
 use crate::widgets::scroller::GUTTER;
 
+use super::dots::dots_height;
 use super::{MenuPanel, ITEM_HEIGHT, OPENER, PADDING, SEPARATOR_HEIGHT};
 
 impl<S: 'static> MenuPanel<S> {
     pub(super) fn row_height(item: &MenuItem<S>) -> f32 {
-        if item.separator {
-            SEPARATOR_HEIGHT
-        } else {
-            ITEM_HEIGHT
+        match (item.separator, item.dots.len()) {
+            (true, _) => SEPARATOR_HEIGHT,
+            (false, 0) => ITEM_HEIGHT,
+            (false, dots) => dots_height(dots),
         }
     }
 
@@ -74,6 +75,9 @@ impl<S: 'static> MenuPanel<S> {
 
     /// 点了第 `index` 行：做它的事（要勾上、去掉的菜单留着，别的收起所有菜单）；没有自己的事的打开子菜单。
     pub(super) fn press(&mut self, index: usize, cx: &mut EventCx<'_, S>) {
+        if self.dots_row() == Some(index) {
+            return self.press_dot(index, cx);
+        }
         match self.items[index].action.clone() {
             Some(Action::App(action)) => {
                 cx.update(|app| action(app));
@@ -118,7 +122,7 @@ impl<S: 'static> MenuPanel<S> {
         let labels: Vec<Option<&str>> = self
             .items
             .iter()
-            .map(|item| item.enabled().then_some(item.label.as_str()))
+            .map(|item| (item.enabled() && item.dots.is_empty()).then_some(item.label.as_str()))
             .collect();
         let found = self.type_ahead.find(text, cx.now(), self.active, &labels);
         if found.is_some() {
@@ -131,9 +135,15 @@ impl<S: 'static> MenuPanel<S> {
     pub(super) fn highlight(&mut self, index: Option<usize>, cx: &mut EventCx<'_, S>) {
         if self.active != index {
             self.active = index;
-            self.aim_glow(cx.scale());
-            cx.invalidate(Change::PAINT | Change::ACCESS);
+            self.highlighted(cx);
         }
+    }
+
+    /// 高亮换了地方（换了一行、圆点里换了一个）。
+    pub(super) fn highlighted(&mut self, cx: &mut EventCx<'_, S>) {
+        self.name_dot();
+        self.aim_glow(cx.scale());
+        cx.invalidate(Change::PAINT | Change::ACCESS);
     }
 
     /// 告诉高亮现在指着哪一行（指针下面的、键盘选到的）、开菜单的控件和各行在哪（菜单左上角起的物理像素，
@@ -148,7 +158,10 @@ impl<S: 'static> MenuPanel<S> {
             if index == OPENER {
                 return self.opener.map(|spot| (spot, visible));
             }
-            self.items.get(index)?.enabled().then(|| {
+            if let Some(dot) = index.checked_sub(self.items.len()) {
+                return self.dot_spot(dot, scale).map(|spot| (spot, visible));
+            }
+            self.items[index].enabled().then(|| {
                 let spot = Spot {
                     rect: self.row(index, width, scale),
                     radius,
@@ -157,7 +170,9 @@ impl<S: 'static> MenuPanel<S> {
                 (spot, visible)
             })
         };
-        let pointed = self.active.map(|index| (index, Parking::Elsewhere));
+        let pointed = self
+            .active
+            .map(|index| (self.part_of(index), Parking::Elsewhere));
         let opener = self.opener.map(|_| OPENER);
         glow.aim(pointed, opener, &place, visible, scale);
         self.glow = glow;

@@ -5,6 +5,7 @@ use super::*;
 use crate::app::info_panel_rows::InfoValueRow;
 use crate::config;
 use crate::model::BrowserLocation;
+use crate::view::InfoValue;
 
 /// 停靠区显示着（默认布局里信息面板是当前标签），活动窗格在 /workspace。
 fn browser() -> FileBrowser {
@@ -166,7 +167,7 @@ fn rows_are_stored_when_the_facts_arrive() {
 
     let browser = browser_showing_a_loaded_file();
     let location = row_keyed_by(&browser, &tr!("Location"));
-    assert_eq!(location.value, "/workspace");
+    assert_eq!(location.value, InfoValue::Text("/workspace".to_owned()));
     assert!(browser.info_panel.rows().values().len() > 1);
 }
 
@@ -222,12 +223,15 @@ fn a_changed_folder_count_replaces_only_its_row() {
     drop(browser.sync_info_panel());
     let before = keys(&browser);
     let items = row_keyed_by(&browser, &tr!("Items"));
-    assert_eq!(items.value, "0");
+    assert_eq!(items.value, InfoValue::Text("0".to_owned()));
 
     browser.tab_mut().entries = vec![file_entry("/workspace/a.txt")].into();
     drop(browser.sync_info_panel());
 
-    assert_eq!(row_keyed_by(&browser, &tr!("Items")).value, "1");
+    assert_eq!(
+        row_keyed_by(&browser, &tr!("Items")).value,
+        InfoValue::Text("1".to_owned())
+    );
     for ((label, old_key), (_, new_key)) in before.iter().zip(keys(&browser).iter()) {
         assert_eq!(
             label == &tr!("Items"),

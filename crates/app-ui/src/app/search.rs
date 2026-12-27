@@ -36,20 +36,23 @@ impl FileBrowser {
         self.tab().location.search()
     }
 
-    fn active_search_mut(&mut self) -> Option<&mut SearchWorkspaceState> {
+    pub(super) fn active_search_mut(&mut self) -> Option<&mut SearchWorkspaceState> {
         self.tab_mut().location.search_mut()
     }
 
     /// 改了范围、筛选：在搜的马上重搜，先选着条件的够搜了就搜。
-    fn refine_search(&mut self, change: impl FnOnce(&mut SearchWorkspaceState)) -> Task<Message> {
+    pub(super) fn refine_search(
+        &mut self,
+        change: impl FnOnce(&mut SearchWorkspaceState),
+    ) -> Task<Message> {
         let Some(search) = self.open_search_mut() else {
             return Task::none();
         };
-        change(search);
+        search.refine(change);
         self.rerun_refined_search()
     }
 
-    fn open_search_mut(&mut self) -> Option<&mut SearchWorkspaceState> {
+    pub(super) fn open_search_mut(&mut self) -> Option<&mut SearchWorkspaceState> {
         let tab = self.tab_mut();
         let prepared = tab.prepared_search.as_deref_mut();
         tab.location.search_mut().or(prepared)
@@ -219,7 +222,13 @@ impl FileBrowser {
     }
 
     pub(super) fn toggle_search_tag(&mut self, tag: file_search::TagFilter) -> Task<Message> {
-        self.refine_search(|search| search.filters.toggle_required_tag(tag))
+        self.refine_search(|search| {
+            let tags = &mut search.filters.tags;
+            match tags.uses(&tag) {
+                true => tags.remove(&tag),
+                false => tags.want(tag),
+            }
+        })
     }
 
     /// 超级输入框的 Ctrl+Enter：在当前标签页打开搜索页，带上框里的词和筛选，范围是全部索引
@@ -239,11 +248,7 @@ impl FileBrowser {
         let Some(search) = self.active_search_mut() else {
             return entered;
         };
-        search.replace_input_immediately(terms);
-        search.filters = filters;
-        search
-            .root
-            .select_scope(SearchDirectoryScope::AllIndexedLocations);
+        search.search_anew(terms, filters, SearchDirectoryScope::AllIndexedLocations);
         Task::batch([entered, self.restart_active_search()])
     }
 
@@ -262,11 +267,7 @@ impl FileBrowser {
         let mut filters = crate::model::SearchFilterPresetState::default();
         filters.select_size_preset(crate::model::SearchSizePreset::Custom);
         filters.custom_size_min = LARGE_FILE_SIZE.to_owned();
-        search.replace_input_immediately(String::new());
-        search.filters = filters;
-        search
-            .root
-            .select_scope(SearchDirectoryScope::CurrentFolder);
+        search.search_anew(String::new(), filters, SearchDirectoryScope::CurrentFolder);
         search.sort_by(
             file_search::SearchSortField::Size,
             file_search::SearchSortDirection::Descending,
@@ -331,11 +332,20 @@ impl FileBrowser {
     }
 
     pub(super) fn reset_search_filters(&mut self) -> Task<Message> {
-        self.refine_search(|search| search.filters.reset())
+        self.refine_search(SearchWorkspaceState::reset_filters)
     }
 
-    /// Esc 或关闭按钮：回到发起搜索的文件夹，这次搜索记进历史；还没搜的收起筛选条就行。
+    /// Esc 或关闭按钮。标签这一页像个文件夹：先收起筛选条、回到整个标签，再按才离开。
     pub(super) fn close_search_workspace(&mut self) -> Task<Message> {
+        let on_tags = self.active_search_mut();
+        match on_tags.is_some_and(SearchWorkspaceState::close_filters) {
+            true => self.restart_active_search(),
+            false => self.leave_search(),
+        }
+    }
+
+    /// 回到发起搜索的文件夹，这次搜索记进历史；还没搜的收起筛选条就行。
+    pub(super) fn leave_search(&mut self) -> Task<Message> {
         let Some(origin) = self
             .active_search()
             .map(|search| search.origin().to_path_buf())
@@ -384,7 +394,11 @@ impl FileBrowser {
         search.drop_order_of_previous_search();
         let generation = search.next_generation();
         let scope = search.root.query_scope();
-        let remembered_scope = search.root.last_search_scope();
+        // 标签在哪儿都一样找全部，不算用户挑过范围。
+        let remembered_scope = match search.tags_view() {
+            None => Some(search.root.last_search_scope()),
+            Some(_) => None,
+        };
         let terms = search.input.trim().to_owned();
         let match_mode = search.filters.match_mode;
         let filters = match search.filters.query_filters_at(Local::now()) {
@@ -420,8 +434,9 @@ impl FileBrowser {
         let Some((request, cancellation)) = tab.begin_search_query(query.clone()) else {
             return Task::none();
         };
+        let remembered = remembered_scope.map(|scope| self.remember_last_search_scope(scope));
         Task::batch([
-            self.remember_last_search_scope(remembered_scope),
+            remembered.unwrap_or_else(Task::none),
             search_with_scope_root_check_command(request, query, cancellation),
             self.search_results_changed(session_id),
         ])

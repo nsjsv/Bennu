@@ -6,16 +6,17 @@
 //! 打开期间主程序改收藏/连接不影响已开窗口。宽度当次窗口有效，
 //! 默认 180、clamp 140–360（bennu-sidebar 共享常量），不持久化。
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use file_core::{FolderStyle, Tag};
+use file_core::FolderStyle;
+use file_search::KnownTags;
 
 use bennu_localization::tr;
 use bennu_sidebar::{
     normalize_sidebar_width, sidebar_locations, EncryptedUnlock, Passphrase, SidebarDeviceAction,
     SidebarDeviceActionOutcome, SidebarDeviceEntry, SidebarLocation, SidebarNetworkConnectionEntry,
-    SidebarOrder, DEFAULT_SIDEBAR_WIDTH,
+    SidebarOrder, SidebarTagTree, TagList, DEFAULT_SIDEBAR_WIDTH,
 };
 use desktop_linux::{
     load_network_mounts, load_storage_devices, MountedNetworkLocation, NetworkConnection,
@@ -47,10 +48,12 @@ pub(crate) struct PickerSidebarState {
     pub(crate) smart_folders: Vec<String>,
     /// 用户在主程序的侧栏里拖成的先后。
     pub(crate) order: SidebarOrder,
-    /// 搜索服务索引到的全部标签。
-    pub(crate) tags: Vec<Tag>,
-    /// 标签树里展开着的行（`TagTreeRow::key`）；有下层的默认收着，不记下来。
-    pub(crate) unfolded_tags: BTreeSet<String>,
+    /// 主程序存下的标签清单。
+    tag_list: TagList,
+    /// 搜索服务索引到的标签，各有几个文件。
+    pub(crate) known_tags: KnownTags,
+    /// 标签一组列的各行。展开着哪些不记下来。
+    pub(crate) tag_tree: SidebarTagTree,
     /// 开着的 Bennu 主窗口里看得见的文件夹（正在用的窗格在前）。
     pub(crate) bennu_folders: Vec<PathBuf>,
 }
@@ -70,8 +73,9 @@ impl Default for PickerSidebarState {
             folder_styles: HashMap::new(),
             smart_folders: Vec::new(),
             order: SidebarOrder::default(),
-            tags: Vec::new(),
-            unfolded_tags: BTreeSet::new(),
+            tag_list: TagList::default(),
+            known_tags: KnownTags::default(),
+            tag_tree: SidebarTagTree::default(),
             bennu_folders: Vec::new(),
         }
     }
@@ -84,6 +88,12 @@ impl PickerSidebarState {
             width: width.map_or(DEFAULT_SIDEBAR_WIDTH, normalize_sidebar_width),
             ..Self::default()
         }
+    }
+
+    /// 标签、清单、先后、展开的变了：重列各行。
+    pub(super) fn relist_tags(&mut self) {
+        let all = self.tag_list.all(&self.known_tags.tags);
+        self.tag_tree.relist(&all, &self.tag_list, &self.order);
     }
 }
 
@@ -100,17 +110,18 @@ pub(crate) enum SidebarPart {
         provider_failures: Vec<StorageDeviceProviderFailure>,
     },
     FolderStyles(HashMap<PathBuf, FolderStyle>),
-    Tags(Vec<Tag>),
+    Tags(KnownTags),
     BennuFolders(Vec<PathBuf>),
 }
 
-/// 主程序设置行里的位置、收藏、保存的网络连接（还没查挂没挂上）、智能文件夹。
+/// 主程序设置行里的位置、收藏、保存的网络连接（还没查挂没挂上）、智能文件夹、标签清单。
 #[derive(Debug, Clone)]
 pub(crate) struct SidebarPlaces {
     pub(crate) locations: Vec<SidebarLocation>,
     pub(crate) connections: Vec<SidebarNetworkConnectionEntry>,
     pub(crate) smart_folders: Vec<String>,
     pub(crate) order: SidebarOrder,
+    pub(crate) tag_list: TagList,
 }
 
 impl SidebarPlaces {
@@ -152,6 +163,7 @@ pub(crate) async fn load_sidebar_places() -> SidebarPlaces {
             .collect(),
         smart_folders: settings.smart_folders,
         order: settings.order,
+        tag_list: settings.tag_list,
     }
 }
 
@@ -228,6 +240,8 @@ impl PickerSession {
                 sidebar.connections = places.connections;
                 sidebar.smart_folders = places.smart_folders;
                 sidebar.order = places.order;
+                sidebar.tag_list = places.tag_list;
+                sidebar.relist_tags();
             }
             SidebarPart::NetworkMounts(mounts) => {
                 for entry in &mut sidebar.connections {
@@ -246,7 +260,10 @@ impl PickerSession {
                 sidebar.provider_failures = provider_failures;
             }
             SidebarPart::FolderStyles(styles) => sidebar.folder_styles = styles,
-            SidebarPart::Tags(tags) => sidebar.tags = tags,
+            SidebarPart::Tags(known) => {
+                sidebar.known_tags = known;
+                sidebar.relist_tags();
+            }
             SidebarPart::BennuFolders(folders) => sidebar.bennu_folders = folders,
         }
         // 侧栏内容高度变了：核实滚动条溢出。

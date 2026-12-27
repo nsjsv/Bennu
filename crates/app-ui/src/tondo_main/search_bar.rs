@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use bennu_theme::icons::IconSymbol;
-use file_search::{SearchMatchMode, SearchTextScope};
+use file_search::{SearchMatchMode, SearchTextScope, TagFilter};
 use tondo_ui::{
     button, column, container, delayed, fill, icon, icon_button, menu_button, menu_item, popover,
     progress_ring, row, separator, text, text_input, tooltip, wrap, Align, Corner, Edges, Element,
@@ -21,7 +21,7 @@ use crate::model::{
 use crate::search_filter_labels::{
     result_count_label, search_notices, tags_label, text_scope_label, time_label, types_label,
 };
-use crate::tags::TagColorLook;
+use crate::tondo_theme::tag_dot;
 
 const FILTER_ICON: f32 = 14.0;
 /// 搜了多久还没完才转圈：打一个字就搜一次，快的不闪。
@@ -112,14 +112,15 @@ pub(super) fn search_bar(
             size_menu,
         ),
     ));
-    // 一个已知标签都没有、也没在筛的时候不出现。
-    if !browser.known_tags.is_empty() || !filters.required_tags.is_empty() {
+    // 看着标签时它们在上面自己那一条里；一个标签都没有、也没在筛的时候不出现。
+    let in_tag_bar = search.tags_view().is_some();
+    if !in_tag_bar && (!browser.all_tags.is_empty() || !filters.tags.is_empty()) {
         parts.push(filter(
             shell,
             pane,
             Some(IconSymbol::Tag),
-            tags_label(&filters.required_tags),
-            !filters.required_tags.is_empty(),
+            tags_label(&filters.tags).unwrap_or_else(|| tr!("Tags")),
+            !filters.tags.is_empty(),
             tags_menu,
         ));
     }
@@ -134,7 +135,7 @@ pub(super) fn search_bar(
         )
         .into(),
     );
-    if !filters.is_default() {
+    if search.is_filtered() {
         parts.push(
             button(tr!("Reset filters"))
                 .plain()
@@ -198,7 +199,7 @@ fn filter(
 }
 
 /// 按钮的样子：图标、当前值、往下的小箭头；改过的垫一层淡的强调色。
-fn face(
+pub(super) fn face(
     shell: &MainShell,
     symbol: Option<IconSymbol>,
     label: String,
@@ -307,13 +308,13 @@ fn close_panel(shell: &mut MainShell) {
 }
 
 /// 筛选条说的是它自己那个窗格的搜索：分屏时可能不是正用着的那一边。只在搜索开着时画，菜单开着时也是。
-fn searching(shell: &MainShell, pane: BrowserPaneId) -> &SearchWorkspaceState {
+pub(super) fn searching(shell: &MainShell, pane: BrowserPaneId) -> &SearchWorkspaceState {
     let search = shell.browser.pane_tab(pane).open_search();
     search.expect("筛选条只在搜索开着时画")
 }
 
 /// 状态机改的是正用着的窗格的搜索：先把这一边换成正用着的。
-fn act(shell: &mut MainShell, pane: BrowserPaneId, message: Message) {
+pub(super) fn act(shell: &mut MainShell, pane: BrowserPaneId, message: Message) {
     shell.dispatch(Message::PaneFocused(pane));
     shell.dispatch(message);
 }
@@ -455,39 +456,39 @@ fn size_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>>
         .collect()
 }
 
-/// 已知标签多选，选上的都要有；同名不同色是两个标签，后面写颜色。
+/// 全部标签，点一个加上（都要有）、去掉；「不要有」的画横。
 fn tags_menu(shell: &MainShell, pane: BrowserPaneId) -> Vec<MenuItem<MainShell>> {
-    let browser = &shell.browser;
-    let search = searching(shell, pane);
-    let filters = &search.filters;
-    let mut choices: Vec<file_search::TagFilter> = browser
-        .known_tags
+    let filters = &searching(shell, pane).filters.tags;
+    let mut choices: Vec<TagFilter> = shell
+        .browser
+        .all_tags
         .iter()
-        .map(|tag| file_search::TagFilter {
+        .map(|tag| TagFilter {
             name: tag.name.as_str().to_owned(),
             color: Some(tag.color),
         })
         .collect();
-    for tag in &filters.required_tags {
-        if !choices
-            .iter()
-            .any(|choice| crate::model::search::same_tag_filter(choice, tag))
-        {
+    // 只写了名字的（哪种颜色都算）、清单里没有的，在筛着就也列出来。
+    for tag in filters.wanted.iter().chain(&filters.unwanted) {
+        if !choices.iter().any(|choice| choice.same_tag(tag)) {
             choices.push(tag.clone());
         }
     }
-    choices
-        .into_iter()
-        .map(|tag| {
-            let color = tag
-                .color
-                .map_or_else(|| tr!("Any color"), TagColorLook::label);
-            pick(
-                pane,
-                format!("{} · {}", tag.name, color),
-                filters.requires_tag(&tag),
-                Message::SearchTagToggled(tag),
-            )
-        })
-        .collect()
+    let choices = choices.into_iter().map(|tag| {
+        let wanted = filters.wants(&tag);
+        let label = match tag.color {
+            Some(_) => tag.name.clone(),
+            None => format!("{} · {}", tag.name, tr!("Any color")),
+        };
+        let item = pick(pane, label, wanted, Message::SearchTagToggled(tag.clone()));
+        let item = match tag.color {
+            Some(color) => item.dot(tag_dot(color)),
+            None => item,
+        };
+        match filters.uses(&tag) && !wanted {
+            true => item.mixed(),
+            false => item,
+        }
+    });
+    choices.collect()
 }

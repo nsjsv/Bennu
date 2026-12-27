@@ -15,7 +15,7 @@ use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::app::launcher_editing::LauncherMessage;
 use crate::app::programs::ProgramMessage;
-use crate::app::tags::{MenuTags, TagMessage, TagPresence};
+use crate::app::tags::{MenuTags, SelectionTags, TagMessage, TagPresence};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuState,
@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use bennu_theme::icons::IconSymbol;
-use file_core::{SortDirection, TagColor};
+use file_core::{SortDirection, Tag};
 
 /// 菜单里的几段。段跟着每一项走，不按位置写死：用户在设置里调了顺序，
 /// 同一段的项挨在一起就合成一段，被拆开了就各自成段。
@@ -37,6 +37,7 @@ pub(crate) enum MenuSection {
     /// 新建、在这里开终端、发到手机。
     NewAndShare,
     Delete,
+    Tags,
     Properties,
     /// 空白处菜单末尾的“分组方式”“排序方式”，管的是怎么看，不是对文件做什么。
     View,
@@ -52,36 +53,21 @@ pub(crate) struct MenuRow {
     pub(crate) label: String,
     pub(crate) section: MenuSection,
     pub(crate) shortcut: Option<ShortcutTarget>,
-    /// 右边的勾：单选项（分组方式）的当前项、选中的都有的标签；只有一部分有的标签是横杠。
     pub(crate) kind: MenuRowKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RowMark {
-    None,
-    Checked,
-    Mixed,
-}
-
-impl RowMark {
-    pub(crate) fn checked_if(checked: bool) -> Self {
-        if checked {
-            Self::Checked
-        } else {
-            Self::None
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum MenuRowKind {
     Action(Message),
-    /// 勾上、去掉的一项：点了菜单留着，可以接着点别的。`dot` 是标签自己的颜色。
+    /// 勾上、去掉的一项：点了菜单留着，可以接着点别的。
     Toggle {
-        mark: RowMark,
-        dot: Option<TagColor>,
+        checked: bool,
         message: Message,
     },
+    /// 一排常用标签的圆点，和选中的有没有它：点一个就加上、去掉，菜单留着。
+    TagDots(Vec<(Tag, TagPresence)>),
+    /// 只说一句为什么这里没有能点的。
+    Note,
     /// 有子菜单的行：停在上面、键盘进去展开 `members`；单点执行 `on_press`，没有自己动作的单点也是展开。
     Submenu {
         on_press: Option<Message>,
@@ -94,15 +80,19 @@ impl MenuRow {
     pub(crate) fn members(&self) -> &[MenuRow] {
         match &self.kind {
             MenuRowKind::Submenu { members, .. } => members,
-            MenuRowKind::Action(_) | MenuRowKind::Toggle { .. } => &[],
+            MenuRowKind::Action(_)
+            | MenuRowKind::Toggle { .. }
+            | MenuRowKind::TagDots(_)
+            | MenuRowKind::Note => &[],
         }
     }
 
-    /// 点这一行发的消息；只能展开的没有。
+    /// 点这一行发的消息；只能展开的、点里面圆点的、说明没有。
     pub(crate) fn press_message(&self) -> Option<&Message> {
         match &self.kind {
             MenuRowKind::Action(message) | MenuRowKind::Toggle { message, .. } => Some(message),
             MenuRowKind::Submenu { on_press, .. } => on_press.as_ref(),
+            MenuRowKind::TagDots(_) | MenuRowKind::Note => None,
         }
     }
 }
@@ -140,7 +130,8 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         | FileAreaMenuItem::SendToPhone
         | FileAreaMenuItem::Actions => MenuSection::NewAndShare,
         FileAreaMenuItem::Delete => MenuSection::Delete,
-        FileAreaMenuItem::Tags | FileAreaMenuItem::Properties => MenuSection::Properties,
+        FileAreaMenuItem::Tags => MenuSection::Tags,
+        FileAreaMenuItem::Properties => MenuSection::Properties,
     }
 }
 
@@ -173,6 +164,7 @@ pub(crate) fn file_context_menu_rows(
     for entry in menu_entries(menu, context_menus) {
         match entry {
             FileEntryMenuEntry::Item(FileAreaMenuItem::Actions) => rows.extend(action_rows(menu)),
+            FileEntryMenuEntry::Item(FileAreaMenuItem::Tags) => rows.extend(tag_rows(&menu.tags)),
             FileEntryMenuEntry::Item(item) => {
                 if let Some(row) = item_row(item, menu, alt_held, shift_held) {
                     rows.push(row);
@@ -409,65 +401,44 @@ fn item_row(
             None,
             Message::Transfer(TransferMessage::SendToPhoneRequested),
         ),
-        (FileAreaMenuItem::Tags, Some(_)) => tags_row(&menu.tags),
         // 组锚点不经普通行渲染;条目专属项不进空白菜单;组成员只渲染在子菜单里。
         _ => return None,
     })
 }
 
-/// 「标签」：子菜单列出标签（`MenuTags::listed`），选中的都有的打勾、部分有的打横杠，点一下全加
-/// 或全去；末尾「编辑标签…」。
-fn tags_row(tags: &MenuTags) -> MenuRow {
-    let editor = Message::Tags(TagMessage::SelectionEditorRequested);
-    let note = |label: String| MenuRow {
+/// 标签那两行：一排常用标签的圆点（设置里挑的，一个都没挑时没有这一行），下面「标签…」打开小浮窗。
+fn tag_rows(tags: &MenuTags) -> Vec<MenuRow> {
+    let row = |label: String, kind: MenuRowKind| MenuRow {
         icon: None,
         label,
-        section: MenuSection::Properties,
+        section: MenuSection::Tags,
         shortcut: None,
-        kind: MenuRowKind::Action(editor.clone()),
+        kind,
     };
-    let mut members = match tags.shown() {
-        None => vec![note(tr!("Reading tags..."))],
-        Some(shown) if shown.none_can_hold_tags() => {
-            vec![note(tr!("This location can't store tags"))]
-        }
-        Some(shown) => tags
-            .listed()
-            .iter()
-            .map(|tag| MenuRow {
-                icon: None,
-                label: tag.name.as_str().to_owned(),
-                section: MenuSection::Properties,
-                shortcut: None,
-                kind: MenuRowKind::Toggle {
-                    mark: match shown.presence(tag) {
-                        TagPresence::All => RowMark::Checked,
-                        TagPresence::Some => RowMark::Mixed,
-                        TagPresence::None => RowMark::None,
-                    },
-                    dot: Some(tag.color),
-                    message: Message::Tags(TagMessage::MenuTagToggled(tag.clone())),
-                },
-            })
-            .collect(),
-    };
-    members.push(MenuRow {
-        icon: Some(IconSymbol::Pencil),
-        label: tr!("Edit Tags..."),
-        section: MenuSection::Properties,
-        shortcut: Some(ShortcutTarget::Builtin(ShortcutAction::EditTags)),
-        kind: MenuRowKind::Action(editor),
-    });
-    MenuRow {
-        icon: Some(FileAreaMenuItem::Tags.icon()),
-        label: FileAreaMenuItem::Tags.label(),
-        section: MenuSection::Properties,
-        shortcut: None,
-        kind: MenuRowKind::Submenu {
-            on_press: None,
-            members,
-        },
+    let shown = tags.shown();
+    if shown.is_some_and(SelectionTags::none_can_hold_tags) {
+        return vec![row(
+            tr!("This location can't store tags"),
+            MenuRowKind::Note,
+        )];
     }
+    let mut rows = Vec::new();
+    if !tags.favorites().is_empty() {
+        // 读到前先不勾。
+        let presence = |tag: &Tag| shown.map_or(TagPresence::None, |shown| shown.presence(tag));
+        let dots = tags.favorites().iter();
+        let dots = dots.map(|tag| (tag.clone(), presence(tag))).collect();
+        rows.push(row(tr!("Tags"), MenuRowKind::TagDots(dots)));
+    }
+    rows.push(MenuRow {
+        icon: Some(FileAreaMenuItem::Tags.icon()),
+        shortcut: Some(ShortcutTarget::Builtin(ShortcutAction::EditTags)),
+        ..row(
+            tr!("Tags..."),
+            MenuRowKind::Action(Message::Tags(TagMessage::SelectionEditorRequested)),
+        )
+    });
+    rows
 }
 
 /// "动作"那一块不超过这么多个时直接排在菜单里，多了收进"动作"子菜单（同 KIO）。
@@ -717,8 +688,7 @@ pub(crate) fn sort_row(
         section,
         shortcut: None,
         kind: MenuRowKind::Toggle {
-            mark: RowMark::checked_if(checked),
-            dot: None,
+            checked,
             message: Message::FolderSortChosen(place.clone(), choice),
         },
     };
@@ -784,8 +754,7 @@ fn file_grouping_row(current: FileGroupingMode) -> MenuRow {
         section: MenuSection::View,
         shortcut: None,
         kind: MenuRowKind::Toggle {
-            mark: RowMark::checked_if(mode == current),
-            dot: None,
+            checked: mode == current,
             message: Message::FileGroupingModeSelected(mode),
         },
     })

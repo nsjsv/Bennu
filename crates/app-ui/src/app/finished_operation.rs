@@ -89,6 +89,10 @@ fn changed_paths(operation: &QueuedFileOperation) -> Vec<Cow<'_, Path>> {
         QueuedFileOperation::Trash { paths } | QueuedFileOperation::DeletePermanently { paths } => {
             borrowed(paths)
         }
+        QueuedFileOperation::ChangeTags { paths, .. } => borrowed(&**paths),
+        QueuedFileOperation::ReplayTags { changes } => {
+            borrowed(changes.iter().map(|change| &change.path))
+        }
         QueuedFileOperation::Restore { entries } => {
             borrowed(entries.iter().map(|entry| &entry.original_path))
         }

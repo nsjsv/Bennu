@@ -49,10 +49,14 @@ pub(crate) fn empty_location(location: &BrowserLocation) -> EmptyLocation {
                 failure.clone()
             } else if search.awaits_results() {
                 return EmptyLocation::Waiting(tr!("Searching..."));
-            } else if search.run.active_query.is_none() {
-                tr!("Type to search")
             } else {
-                tr!("No search results")
+                let on_tags = search.tags_view().is_some();
+                match search.run.active_query {
+                    None if on_tags => tr!("Pick a tag to see what has it"),
+                    None => tr!("Type to search"),
+                    Some(_) if on_tags && !search.is_filtered() => tr!("Nothing has this tag"),
+                    Some(_) => tr!("No search results"),
+                }
             }
         }
     };

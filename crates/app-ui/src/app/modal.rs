@@ -5,7 +5,7 @@ use super::archive_extraction::ArchiveExtractionState;
 use super::archive_member_password::ArchiveMemberPasswordState;
 use super::network_address::NetworkAddressOpen;
 use super::space_shortage::SpaceShortagePrompt;
-use super::tags::TagEditorState;
+use super::tags::{TagDeletion, TagEditorState};
 use super::transfer::{IncomingMessage, IncomingTransferConfirmation};
 use super::FileBrowser;
 use crate::commands::OfferedProgram;
@@ -32,6 +32,8 @@ pub(crate) enum Modal<'a> {
     SpaceShortage(&'a SpaceShortagePrompt),
     EncryptedUnlock(&'a bennu_sidebar::EncryptedUnlock),
     BatchRename(&'a BatchRenameState),
+    TagDeletion(&'a TagDeletion),
+    /// 不压暗背后，画成浮窗。
     TagEditor(&'a TagEditorState),
     AdvancedNewFolder(&'a AdvancedNewFolderState),
     NetworkConnectionEditor(&'a NetworkConnectionEditorState),
@@ -63,6 +65,7 @@ impl FileBrowser {
             self.space_shortage.front().map(Modal::SpaceShortage),
             self.encrypted_unlock.as_ref().map(Modal::EncryptedUnlock),
             self.batch_rename.as_ref().map(Modal::BatchRename),
+            self.main_window_tag_deletion().map(Modal::TagDeletion),
             self.tag_editor.as_ref().map(Modal::TagEditor),
             self.advanced_new_folder
                 .as_ref()
@@ -74,6 +77,12 @@ impl FileBrowser {
         .into_iter()
         .flatten()
         .next()
+    }
+
+    /// 在主窗口里删标签前的那一问；设置里删的在设置窗口里问。
+    pub(super) fn main_window_tag_deletion(&self) -> Option<&TagDeletion> {
+        let deletion = self.tag_deletion.as_ref();
+        deletion.filter(|deletion| deletion.surface.in_main_window())
     }
 }
 

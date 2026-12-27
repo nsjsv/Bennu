@@ -6,7 +6,7 @@ use crate::database::{EntryStageProgress, IndexedEntryStageState, IndexedFile, S
 use crate::extractor::ExtractionStatus;
 use crate::model::{
     MimePattern, SearchEntryTypeRule, SearchFileKind, SearchFilters, SearchQuery, SizeRange,
-    TimeRange,
+    TagJoin, TimeRange,
 };
 use crate::query_state::QueryState;
 use crate::text_matching::normalize_search_text;
@@ -49,18 +49,40 @@ fn tag_names(written: &[&str]) -> Vec<Tag> {
 
 /// 「名字」哪种颜色都算，「名字:颜色」要同色。
 fn required_tags(written: &[&str]) -> SearchFilters {
+    tags(written, TagJoin::All, &[])
+}
+
+/// 要有的几个怎么并，和不要的。
+fn tags(wanted: &[&str], join: TagJoin, unwanted: &[&str]) -> SearchFilters {
+    let group = |written: &[&str]| {
+        let filter = |written: &&str| {
+            let (name, color) = name_and_color(written);
+            crate::model::TagFilter {
+                name: name.to_owned(),
+                color,
+            }
+        };
+        written.iter().map(filter).collect()
+    };
     SearchFilters {
-        required_tags: written
-            .iter()
-            .map(|written| {
-                let (name, color) = name_and_color(written);
-                crate::model::TagFilter {
-                    name: name.to_owned(),
-                    color,
-                }
-            })
-            .collect(),
+        tags: crate::model::TagFilters {
+            wanted: group(wanted),
+            join,
+            unwanted: group(unwanted),
+        },
         ..SearchFilters::default()
+    }
+}
+
+fn tag_case(
+    label: &'static str,
+    filters: SearchFilters,
+    tags: &'static [&'static str],
+    expected: bool,
+) -> FilterCase {
+    FilterCase {
+        tags,
+        ..case(label, filters, "a", SearchFileKind::File, expected)
     }
 }
 
@@ -262,6 +284,48 @@ pub(crate) fn filter_cases() -> Vec<FilterCase> {
                 false,
             )
         },
+        tag_case(
+            "one of the tags is enough",
+            tags(&["工作", "发票"], TagJoin::Any, &[]),
+            &["发票"],
+            true,
+        ),
+        tag_case(
+            "none of the tags is there",
+            tags(&["工作", "发票"], TagJoin::Any, &[]),
+            &["合同"],
+            false,
+        ),
+        tag_case(
+            "an unwanted tag hides the entry, on a lower level too",
+            tags(&["工作"], TagJoin::All, &["发票"]),
+            &["工作", "发票/2026"],
+            false,
+        ),
+        tag_case(
+            "an unwanted color leaves the other colors",
+            tags(&[], TagJoin::All, &["工作:red"]),
+            &["工作:blue"],
+            true,
+        ),
+        tag_case(
+            "an entry without tags has no unwanted ones",
+            tags(&[], TagJoin::All, &["工作"]),
+            &[],
+            true,
+        ),
+        tag_case(
+            "wanted and unwanted tags apply together",
+            tags(&["工作", "发票"], TagJoin::Any, &["作废"]),
+            &["急", "发票"],
+            true,
+        ),
+        tag_case(
+            "one of the tags is not enough when an unwanted one is there",
+            tags(&["工作", "发票"], TagJoin::Any, &["作废"]),
+            &["工作", "作废"],
+            false,
+        ),
         FilterCase {
             tags: &["工作", "发票"],
             ..case(

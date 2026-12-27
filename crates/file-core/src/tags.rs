@@ -277,7 +277,48 @@ pub fn read_tags(path: &Path) -> Result<Vec<Tag>, AttributeAccessError> {
     read_file_tags(path).map(|file| file.tags)
 }
 
-/// 改标签的一步。一串按顺序作用在每个文件上（`apply_tag_edits`）：编辑对话框的预览和写文件
+/// 一支标签：这个名字和它下面的各层。写了颜色就只算这个颜色的（下层也要是这个颜色），没写哪种颜色都算。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TagBranch {
+    pub name: TagName,
+    pub color: Option<TagColor>,
+}
+
+impl TagBranch {
+    pub fn holds(&self, tag: &Tag) -> bool {
+        self.color.is_none_or(|color| tag.color == color)
+            && tag_in_scope(&tag.name.key(), &self.name.key())
+    }
+}
+
+impl TagName {
+    /// 最下面那一层自己的名字：「工作/发票」的「发票」。
+    pub fn label(&self) -> &str {
+        let (_, label) = tag_levels(&self.0).last().expect("名字至少有一层");
+        label
+    }
+
+    /// 上面那一层：「工作/发票」的「工作」；最上层没有。
+    pub fn above(&self) -> Option<Self> {
+        let (above, _) = self.0.rsplit_once(TAG_LEVEL_SEPARATOR)?;
+        Some(Self(above.into()))
+    }
+
+    /// 在 `self` 下面的 `name`。
+    pub fn below(&self, name: &str) -> Result<Self, TagNameError> {
+        Self::parse(&format!("{}{TAG_LEVEL_SEPARATOR}{name}", self.0))
+    }
+
+    /// 这个名字从最上层起有 `above` 那几层，把它们换成 `to`：「工作/发票」的「工作」换成「公司」是「公司/发票」。
+    pub fn moved_under(&self, above: &TagName, to: &TagName) -> Result<Self, TagNameError> {
+        let replaced = above.0.split(TAG_LEVEL_SEPARATOR).count();
+        let kept = self.0.split(TAG_LEVEL_SEPARATOR).skip(replaced);
+        let levels: Vec<&str> = std::iter::once(&*to.0).chain(kept).collect();
+        Self::parse(&levels.join(TAG_LEVEL_SEPARATOR))
+    }
+}
+
+/// 改标签的一步。一串按顺序作用在每个文件上（`apply_tag_edits`）：界面上的预览和写文件
 /// 走同一份规则，看到的就是写进去的。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagEdit {
@@ -312,45 +353,142 @@ pub fn apply_tag_edits(tags: &mut Vec<Tag>, edits: &[TagEdit]) {
     }
 }
 
-/// `changed` 带着写进去的完整标签（不受监视的位置，比如搜索结果，按它更新）；本来就是这样的
-/// 文件不写，也不出现在这里。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TagChangeReport {
-    pub changed: Vec<(PathBuf, Vec<Tag>)>,
-    pub failed: Vec<(PathBuf, AttributeAccessError)>,
+/// 对一批文件的标签做什么。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagChange {
+    Edits(Vec<TagEdit>),
+    /// 整支改名，下层跟着走。
+    Rename {
+        branch: TagBranch,
+        to: TagName,
+    },
+    /// 整支去掉。
+    Remove(TagBranch),
 }
 
-/// 逐个文件读、改、写。阻塞，调用方放到阻塞线程里。没变化的不写：写属性会改 ctime，
-/// 搜索服务会因此再看一遍这个文件。
-pub fn change_tags(paths: &[PathBuf], edits: &[TagEdit]) -> TagChangeReport {
-    let mut report = TagChangeReport::default();
-    for path in paths {
-        match change_file_tags(path, edits) {
-            Ok(Some(tags)) => report.changed.push((path.clone(), tags)),
-            Ok(None) => {}
-            Err(error) => report.failed.push((path.clone(), error)),
+impl TagChange {
+    fn apply(&self, tags: &mut Vec<Tag>) -> Result<(), TagNameError> {
+        match self {
+            Self::Edits(edits) => apply_tag_edits(tags, edits),
+            Self::Remove(branch) => tags.retain(|tag| !branch.holds(tag)),
+            Self::Rename { branch, to } => *tags = renamed_tags(tags, branch, to)?,
+        }
+        Ok(())
+    }
+}
+
+/// `branch` 这一支改叫 `to`，别的不动。改完名字撞上的合成一个：颜色用改名的那个，位置用在前的那个。
+pub fn renamed_tags(
+    tags: &[Tag],
+    branch: &TagBranch,
+    to: &TagName,
+) -> Result<Vec<Tag>, TagNameError> {
+    let mut renamed: Vec<Tag> = Vec::with_capacity(tags.len());
+    for tag in tags {
+        let moved = branch.holds(tag);
+        let name = match moved {
+            true => tag.name.moved_under(&branch.name, to)?,
+            false => tag.name.clone(),
+        };
+        let key = name.key();
+        match renamed.iter_mut().find(|known| known.name.key() == key) {
+            Some(known) if moved => known.color = tag.color,
+            Some(_) => {}
+            None => renamed.push(Tag {
+                name,
+                color: tag.color,
+            }),
         }
     }
-    report
+    Ok(renamed)
 }
 
-fn change_file_tags(path: &Path, edits: &[TagEdit]) -> Result<Option<Vec<Tag>>, AttributeAccessError> {
-    let FileTags { tags, foreign } = read_file_tags(path)?;
-    let mut changed = tags.clone();
-    apply_tag_edits(&mut changed, edits);
-    if changed == tags {
+/// 一个文件上的标签从什么换成了什么。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileTagChange {
+    pub path: PathBuf,
+    pub before: Vec<Tag>,
+    pub after: Vec<Tag>,
+}
+
+impl FileTagChange {
+    pub fn reversed(self) -> Self {
+        Self {
+            path: self.path,
+            before: self.after,
+            after: self.before,
+        }
+    }
+}
+
+/// 读、改、写一个文件的标签，阻塞。本来就是这样的不写，返回 `None`：写属性会改 ctime，搜索服务会因此再看一遍
+/// 这个文件。
+pub fn change_file_tags(
+    path: &Path,
+    change: &TagChange,
+) -> Result<Option<FileTagChange>, AttributeAccessError> {
+    rewrite_file_tags(path, |tags| {
+        let mut changed = tags.to_vec();
+        change
+            .apply(&mut changed)
+            .map_err(|error| AttributeAccessError::Other(error.to_string()))?;
+        Ok(changed)
+    })
+}
+
+/// 把记着的一次改动再做一遍（撤销时给的是反过来的），阻塞。文件上的标签之后又在别处改过时，只加上、去掉那一次的，
+/// 别的留着。
+pub fn replay_file_tags(
+    change: &FileTagChange,
+) -> Result<Option<FileTagChange>, AttributeAccessError> {
+    let FileTagChange {
+        path,
+        before,
+        after,
+    } = change;
+    rewrite_file_tags(path, |tags| {
+        if tags == before {
+            return Ok(after.clone());
+        }
+        let gone = before.iter().filter(|tag| !after.contains(tag));
+        let come = after.iter().filter(|tag| !before.contains(tag));
+        let edits: Vec<TagEdit> = gone
+            .cloned()
+            .map(TagEdit::Remove)
+            .chain(come.cloned().map(TagEdit::Add))
+            .collect();
+        let mut changed = tags.to_vec();
+        apply_tag_edits(&mut changed, &edits);
+        Ok(changed)
+    })
+}
+
+fn rewrite_file_tags(
+    path: &Path,
+    rewrite: impl FnOnce(&[Tag]) -> Result<Vec<Tag>, AttributeAccessError>,
+) -> Result<Option<FileTagChange>, AttributeAccessError> {
+    let FileTags {
+        tags: before,
+        foreign,
+    } = read_file_tags(path)?;
+    let after = rewrite(&before)?;
+    if after == before {
         return Ok(None);
     }
     // 先名字后颜色：颜色写不进去，名字已在，标签只是暂时灰色。
-    let names_after = names_value(&changed, &foreign);
-    if names_after != names_value(&tags, &foreign) {
+    let names_after = names_value(&after, &foreign);
+    if names_after != names_value(&before, &foreign) {
         write_attribute(path, TAGS_ATTRIBUTE, names_after.as_deref())?;
     }
-    let colors_after = colors_value(&changed);
-    if colors_after != colors_value(&tags) {
+    let colors_after = colors_value(&after);
+    if colors_after != colors_value(&before) {
         write_attribute(path, TAG_COLORS_ATTRIBUTE, colors_after.as_deref())?;
     }
-    Ok(Some(changed))
+    Ok(Some(FileTagChange {
+        path: path.to_path_buf(),
+        before,
+        after,
+    }))
 }
 
 #[cfg(test)]

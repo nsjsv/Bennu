@@ -407,10 +407,19 @@ fn some_query(dice: &mut Dice, all: &[PathBuf], folders: &[PathBuf]) -> SearchQu
         filters.modified = Some(TimeRange { start_ms, end_ms });
     }
     if dice.roll(5) == 0 {
-        filters.required_tags.push(TagFilter {
-            name: (*dice.pick(&["工作", "工作/发票", "work", "é", "A"])).to_owned(),
-            color: None,
-        });
+        for _ in 0..=dice.roll(2) {
+            let tag = TagFilter {
+                name: (*dice.pick(&["工作", "工作/发票", "work", "é", "A"])).to_owned(),
+                color: None,
+            };
+            match dice.roll(3) {
+                0 => filters.tags.exclude(tag),
+                _ => filters.tags.want(tag),
+            }
+        }
+        if filters.tags.wanted.len() > 1 && dice.roll(2) == 0 {
+            filters.tags.turn_join();
+        }
     }
     if dice.roll(6) == 0 {
         let kind = *dice.pick(&[SearchFileKind::File, SearchFileKind::Directory]);

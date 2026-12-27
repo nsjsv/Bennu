@@ -59,6 +59,16 @@ impl OperationPathLines for QueuedFileOperation {
             Self::Trash { paths } | Self::DeletePermanently { paths } => {
                 path_lines_from_paths(paths)
             }
+            Self::ChangeTags { paths, .. } => path_lines_from_paths(paths),
+            Self::ReplayTags { changes } => match changes.as_slice() {
+                [] => FileOperationPathLines::empty(),
+                [first, ..] => FileOperationPathLines::from_paths(
+                    &first.path,
+                    &first.path,
+                    parent_path(&first.path),
+                    changes.len(),
+                ),
+            },
             Self::Restore { entries } | Self::DeleteTrashEntries { entries } => {
                 path_lines_from_trash_originals(entries)
             }

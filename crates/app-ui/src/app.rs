@@ -256,17 +256,25 @@ pub(crate) struct FileBrowser {
     pub(crate) network_neighborhoods: network_neighborhood::NetworkNeighborhoods,
     pub(crate) batch_rename: Option<BatchRenameState>,
     pub(crate) advanced_new_folder: Option<AdvancedNewFolderState>,
-    /// 编辑标签对话框。
+    /// 「标签…」小浮窗。
     pub(crate) tag_editor: Option<tags::TagEditorState>,
-    /// 搜索服务推来的已知标签（索引里出现过的），按名字排好；服务没运行时是空的。
-    pub(crate) known_tags: Vec<file_core::Tag>,
-    /// 侧栏「标签」那排颜色收着还是展开、挑了哪个颜色，树里展开了哪些。不存：下次打开照旧。
-    pub(crate) sidebar_tags: tags::SidebarTags,
-    /// 改标签按做的顺序一批一批写。
-    /// 最近打开的那个右键菜单里「标签」要的：选中的是哪些、各有什么标签。
+    /// 搜索服务推来的：索引里有哪些标签、各几个文件；服务没运行时是空的。
+    pub(crate) known_tags: file_search::KnownTags,
+    /// 索引里的和清单里建过的合起来，照侧栏的先后；用 [`FileBrowser::relist_tags`] 重列。
+    pub(crate) all_tags: Vec<file_core::Tag>,
+    /// 设置「标签」一页的各行，跟着 `all_tags` 一起重算。
+    pub(crate) tag_lines: std::sync::Arc<[tags::TagLine]>,
+    /// 侧栏「标签」列的各行、那排颜色。不存：下次打开照旧。
+    pub(crate) tag_tree: bennu_sidebar::SidebarTagTree,
+    /// 最近打开的那个右键菜单里标签那一排要的：选中的是哪些、各有什么标签。
     menu_tags: tags::MenuTags,
+    /// 侧栏、设置里正就地打名字的标签。
+    pub(crate) tag_naming: Option<tags::TagNaming>,
+    /// 问着要不要删的标签。
+    pub(crate) tag_deletion: Option<tags::TagDeletion>,
+    /// 队列里整支改标签的任务各在设置里换了什么，做完一起进撤销记录。
+    tag_names_changes: HashMap<u64, crate::tag_names::TagNamesChange>,
     pub(crate) incoming_orders: crate::transfer_placeholders::IncomingOrders,
-    tag_writes: tags::TagWrites,
     /// 确认时选定的收尾动作(创建后进入/新标签进入),完成边界消费一次。
     pending_created_entry_after: Option<CreatedEntryAfter>,
     pub(crate) sidebar_locations: Vec<SidebarLocation>,

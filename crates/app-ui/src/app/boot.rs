@@ -167,11 +167,15 @@ impl FileBrowser {
             batch_rename: None,
             advanced_new_folder: None,
             tag_editor: None,
-            known_tags: Vec::new(),
-            sidebar_tags: tags::SidebarTags::default(),
+            known_tags: Default::default(),
+            all_tags: Vec::new(),
+            tag_lines: Default::default(),
+            tag_tree: Default::default(),
             menu_tags: tags::MenuTags::default(),
+            tag_naming: None,
+            tag_deletion: None,
+            tag_names_changes: HashMap::new(),
             incoming_orders: Default::default(),
-            tag_writes: tags::TagWrites::default(),
             pending_created_entry_after: None,
             sidebar_locations: Vec::new(),
             shelf: shelf::Shelf::default(),
@@ -326,6 +330,7 @@ impl FileBrowser {
         browser.preview_engine.owner_window = Some(main_window);
         browser.refresh_current_language();
         browser.apply_media_preferences_to_preview();
+        browser.relist_tags();
         browser.refresh_column_width_reference_content_width();
         startup_trace::mark_once("file_browser_new_ready");
         let startup = browser.startup_tasks();

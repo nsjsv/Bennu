@@ -210,7 +210,9 @@ impl FileBrowser {
         let notification =
             self.finished_task_notification(task_id, &operation, terminal_status, &completion);
         let next = self.accept_finished_task(task_id, completion);
-        self.exit_after(Task::batch([notification, next]))
+        // 改标签一批接一批：这一批完了轮到下一批。
+        let queued = self.launch_ready_driver();
+        self.exit_after(Task::batch([notification, next, queued]))
     }
 
     /// 主窗口关了、编辑窗口还开着时程序没退：再次启动照样重开主窗口。最后一个编辑窗口关了才收尾。

@@ -91,7 +91,9 @@ pub(crate) struct UserPreferences {
     pub(crate) super_box_found_in_columns: crate::super_box::FoundInColumns,
     pub(crate) smart_folders: Vec<String>,
     pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
+    pub(crate) tag_list: bennu_sidebar::TagList,
     pub(crate) sidebar_local_send_folded: bool,
+    pub(crate) sidebar_tags_folded: bool,
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) color_scheme: ColorSchemePreset,
@@ -165,7 +167,9 @@ impl UserPreferences {
             super_box_found_in_columns: config.super_box_found_in_columns,
             smart_folders: config.smart_folders.clone(),
             sidebar_order: config.sidebar_order.clone(),
+            tag_list: config.tag_list.clone(),
             sidebar_local_send_folded: config.sidebar_local_send_folded,
+            sidebar_tags_folded: config.sidebar_tags_folded,
             last_search_scope: config.last_search_scope.clone(),
             theme_mode: config.theme_mode,
             color_scheme: config.color_scheme,
@@ -238,7 +242,9 @@ impl UserPreferences {
         config.super_box_found_in_columns = self.super_box_found_in_columns;
         config.smart_folders = self.smart_folders.clone();
         config.sidebar_order = self.sidebar_order.clone();
+        config.tag_list = self.tag_list.clone();
         config.sidebar_local_send_folded = self.sidebar_local_send_folded;
+        config.sidebar_tags_folded = self.sidebar_tags_folded;
         config.last_search_scope = self.last_search_scope.clone();
         config.theme_mode = self.theme_mode;
         config.color_scheme = self.color_scheme;
@@ -349,7 +355,9 @@ impl UserPreferences {
             Some(self.super_box_found_in_columns.config_value().to_owned());
         stored.smart_folders = self.smart_folders.clone();
         stored.sidebar_order = self.sidebar_order.clone();
+        stored.tag_list = Some(self.tag_list.clone());
         stored.sidebar_local_send_folded = self.sidebar_local_send_folded;
+        stored.sidebar_tags_folded = self.sidebar_tags_folded;
         stored.last_search_scope = self.last_search_scope.as_ref().map(|scope| match scope {
             LastSearchScope::Global => StoredLastSearchScope::Global,
             LastSearchScope::Directory(path) => StoredLastSearchScope::Directory {
@@ -464,6 +472,16 @@ impl UserPreferences {
             None => default_preferences.file_grouping,
         };
         let shortcuts = shortcut_config_from_stored(&stored, &mut unrecognized);
+        let language_setting = unrecognized.value_or_default(
+            "language_setting",
+            UiLanguageSetting::from_config_value(&stored.language_setting),
+            default_preferences.language_setting,
+        );
+        let mut sidebar_order = stored.sidebar_order.clone();
+        let tag_list = stored
+            .tag_list
+            .clone()
+            .unwrap_or_else(|| crate::config::first_tag_list(language_setting, &mut sidebar_order));
         let preferences = Self {
             network_list_thumbnail_downloads_enabled: stored
                 .network_list_thumbnail_downloads_enabled,
@@ -490,11 +508,7 @@ impl UserPreferences {
                 &default_preferences.preview_extension_rules,
             ),
             show_hidden_files: stored.show_hidden_files,
-            language_setting: unrecognized.value_or_default(
-                "language_setting",
-                UiLanguageSetting::from_config_value(&stored.language_setting),
-                default_preferences.language_setting,
-            ),
+            language_setting,
             sidebar_width: normalize_sidebar_width(stored.sidebar_width as f32),
             right_dock: right_dock_from_stored(&stored, &mut unrecognized),
             info_panel: info_panel_from_stored(&stored, &default_preferences, &mut unrecognized),
@@ -592,8 +606,10 @@ impl UserPreferences {
                 stored.super_box_history.clone(),
             ),
             smart_folders: stored.smart_folders.clone(),
-            sidebar_order: stored.sidebar_order.clone(),
+            sidebar_order,
+            tag_list,
             sidebar_local_send_folded: stored.sidebar_local_send_folded,
+            sidebar_tags_folded: stored.sidebar_tags_folded,
             // None = 旧版本数据，用默认值。
             super_box_found_in_columns: match stored.super_box_found_in_columns.as_deref() {
                 None => default_preferences.super_box_found_in_columns,

@@ -11,6 +11,7 @@ use crate::database::{
     KnownDirectChild, KnownDirectory, KnownFileEntry, ObservedFile, ScanFileMutation,
     SearchDatabase, SearchPathTransition, MAX_KNOWN_ENTRY_PAGE_ENTRIES,
 };
+use file_search::KnownTags;
 use tokio::sync::watch;
 
 use crate::error::{SearchError, SearchResult};
@@ -116,9 +117,6 @@ pub struct IndexWriter {
     visible_files: watch::Receiver<u64>,
 }
 
-/// 索引里出现过的全部标签名（见 `SearchDatabase::known_tags`）。
-pub(crate) type KnownTags = Arc<[file_core::Tag]>;
-
 impl IndexWriter {
     /// Takes ownership of the one writable database connection and moves it onto
     /// a background thread that applies commands in the order they arrive.
@@ -153,7 +151,7 @@ impl IndexWriter {
         }
     }
 
-    /// 订阅已知标签：写库线程每次提交后重算，集合变了才通知。写库线程退出后 `changed` 报错。
+    /// 订阅已知标签：写库线程每次提交后重算，标签、个数变了才通知。写库线程退出后 `changed` 报错。
     pub(crate) fn known_tags(&self) -> watch::Receiver<KnownTags> {
         self.known_tags.clone()
     }
@@ -579,11 +577,11 @@ impl WriteBatch {
     fn publish_committed_state(&self, database: &SearchDatabase) {
         self.visible_files
             .send_replace(read_visible_files(database));
-        let tags = read_known_tags(database);
+        let known = read_known_tags(database);
         self.known_tags.send_if_modified(|current| {
-            let changed = **current != *tags;
+            let changed = *current != known;
             if changed {
-                *current = tags;
+                *current = known;
             }
             changed
         });
@@ -701,18 +699,15 @@ fn logged_write<T>(
 
 /// 读不出来时记一笔、当没有：已知标签只用来列候选，不能因此停掉写库线程。
 fn read_known_tags(database: &SearchDatabase) -> KnownTags {
-    database
-        .known_tags()
-        .unwrap_or_else(|error| {
-            tracing::warn!(
-                target: "file_search::writer",
-                event = "known_tags_failed",
-                detail = %bounded_search_log_detail(&error.to_string()),
-                "known tags could not be read"
-            );
-            Vec::new()
-        })
-        .into()
+    database.known_tags().unwrap_or_else(|error| {
+        tracing::warn!(
+            target: "file_search::writer",
+            event = "known_tags_failed",
+            detail = %bounded_search_log_detail(&error.to_string()),
+            "known tags could not be read"
+        );
+        KnownTags::default()
+    })
 }
 
 /// 读不出来时记一笔、当 0：这个数只给设置页显示，不能因此停掉写库线程。

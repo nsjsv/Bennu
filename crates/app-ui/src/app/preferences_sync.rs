@@ -96,6 +96,9 @@ impl FileBrowser {
             self.apply_media_preferences_to_preview();
         }
         self.refresh_setting_snapshots();
+        if before.tag_list != after.tag_list || before.sidebar_order != after.sidebar_order {
+            self.relist_tags();
+        }
         if before.preview_size_limits != after.preview_size_limits {
             self.preview_size_limit_inputs =
                 config::preview_size_limit_inputs(&after.preview_size_limits);

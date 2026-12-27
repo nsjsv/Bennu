@@ -62,6 +62,7 @@ mod startup_rendering;
 mod startup_trace;
 mod subscription;
 mod super_box;
+mod tag_names;
 mod tags;
 mod task;
 mod terminal_detach;

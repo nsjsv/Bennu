@@ -11,6 +11,7 @@ use crate::app::FileBrowser;
 use crate::formatting::{format_file_size, format_system_time};
 use crate::info_panel::{info_field_label, InfoField, InfoPanelPreferences};
 use crate::model::{FilePropertiesKindDetails, FilePropertiesSnapshot};
+use file_core::Tag;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct InfoPanelText {
@@ -22,12 +23,21 @@ pub(crate) struct InfoPanelText {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InfoEntry {
     pub(crate) label: String,
-    pub(crate) value: String,
+    pub(crate) value: InfoValue,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum InfoValue {
+    Text(String),
+    Tags(Vec<Tag>),
 }
 
 impl InfoEntry {
     fn new(label: String, value: String) -> Self {
-        Self { label, value }
+        Self {
+            label,
+            value: InfoValue::Text(value),
+        }
     }
 }
 
@@ -109,6 +119,14 @@ fn entry_text(
                         .push(InfoEntry::new(info_field_label(field), pages.to_string()));
                 }
             }
+            InfoField::Tags => {
+                let tags = snapshot.tags.as_ref().ok();
+                let tags = tags.filter(|tags| !tags.is_empty());
+                text.entries.extend(tags.map(|tags| InfoEntry {
+                    label: info_field_label(field),
+                    value: InfoValue::Tags(tags.clone()),
+                }));
+            }
             field => {
                 if let Some(value) = snapshot_value(snapshot, field) {
                     text.entries
@@ -126,12 +144,6 @@ fn snapshot_value(snapshot: &FilePropertiesSnapshot, field: InfoField) -> Option
     let is_directory = matches!(snapshot.details, FilePropertiesKindDetails::Directory(_));
     match field {
         InfoField::Type => Some(type_text(&snapshot.details)),
-        InfoField::Tags => snapshot
-            .tags
-            .as_ref()
-            .ok()
-            .filter(|tags| !tags.is_empty())
-            .map(|tags| crate::tags::tag_names_text(tags)),
         InfoField::Size => (!is_directory).then(|| display_size(snapshot.size_bytes)),
         InfoField::DiskSize => (!is_directory).then(|| display_size(snapshot.disk_size_bytes)),
         InfoField::Location => Some(display_path(&snapshot.location)),
@@ -150,6 +162,6 @@ fn snapshot_value(snapshot: &FilePropertiesSnapshot, field: InfoField) -> Option
             snapshot.owner.user,
             snapshot.owner.group
         )),
-        InfoField::Details | InfoField::Pages => None,
+        InfoField::Details | InfoField::Pages | InfoField::Tags => None,
     }
 }

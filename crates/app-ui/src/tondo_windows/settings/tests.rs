@@ -3,6 +3,8 @@
 use tondo::accesskit::Role;
 use tondo::{Application, InputEvent, Key, Modifiers, WindowState};
 
+mod tags;
+
 use super::SettingsWindow;
 use crate::actions::editor::{ActionEditor, ActionTemplate};
 use crate::actions::RunValues;
@@ -458,7 +460,7 @@ fn the_size_is_remembered_per_screen_and_only_after_a_drag() {
     let elsewhere = Some((3840.0 / zoom, 2160.0 / zoom));
     assert_eq!(
         SettingsWindow::open(zoom, elsewhere, &[laptop]).size(),
-        (744, 640),
+        (744, 684),
         "别的屏幕上没记过：默认大小"
     );
 

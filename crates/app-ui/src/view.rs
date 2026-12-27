@@ -5,7 +5,7 @@ pub(crate) mod property_text;
 mod transfer_conflict;
 pub(crate) mod transfer_task_row;
 
-pub(crate) use info_panel_text::{info_panel_text, InfoPanelText};
+pub(crate) use info_panel_text::{info_panel_text, InfoPanelText, InfoValue};
 pub(crate) use transfer_conflict::{
     conflict_modified_label, conflict_section_title, conflict_size_label, conflict_title,
     ConflictFileSectionKind,
@@ -27,7 +27,7 @@ pub(crate) fn tab_title(location: &BrowserLocation) -> (IconSymbol, String) {
     match location {
         BrowserLocation::Directory(directory) => (IconSymbol::Folder, tab_title_text(directory)),
         BrowserLocation::Trash => (IconSymbol::Trash, tr!("Trash")),
-        BrowserLocation::Search(search) => (IconSymbol::Search, search_tab_title(search)),
+        BrowserLocation::Search(search) => search_tab_title(search),
         BrowserLocation::Network(place) => (
             IconSymbol::Network,
             crate::app::network_neighborhood::neighborhood_label(place),
@@ -36,12 +36,16 @@ pub(crate) fn tab_title(location: &BrowserLocation) -> (IconSymbol, String) {
     }
 }
 
-fn search_tab_title(search: &crate::model::SearchWorkspaceState) -> String {
+fn search_tab_title(search: &crate::model::SearchWorkspaceState) -> (IconSymbol, String) {
     let terms = search.input.trim();
-    if terms.is_empty() {
-        tr!("Search")
-    } else {
-        tr!("Search “%1”", terms)
+    if !terms.is_empty() {
+        return (IconSymbol::Search, tr!("Search “%1”", terms));
+    }
+    let tags = crate::search_filter_labels::tags_label(&search.filters.tags);
+    match search.tags_view() {
+        // 标签名就是这里的名字，像进了一个文件夹。
+        Some(_) => (IconSymbol::Tag, tags.unwrap_or_else(|| tr!("All tags"))),
+        None => (IconSymbol::Search, tags.unwrap_or_else(|| tr!("Search"))),
     }
 }
 

@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use file_core::{
-    BatchRenameItem, CompletedBatchRename, TransferConflictStrategy, TrashRestoreEntry,
+    BatchRenameItem, CompletedBatchRename, FileTagChange, TransferConflictStrategy,
+    TrashRestoreEntry,
 };
 use file_operations::{
     CompletedTransfer, FileOperationHistoryEligibility, FileOperationOutcome, QueuedFileOperation,
@@ -12,6 +13,7 @@ use file_operations::{
 };
 
 use super::HistoryDirection;
+use crate::tag_names::TagNamesChange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileOperationHistoryItem {
@@ -61,6 +63,11 @@ pub(crate) enum FileOperationHistoryItem {
         directory: PathBuf,
         moved: Vec<CompletedTransfer>,
     },
+    /// 改了一批文件的标签；整支改名、换色、删除的还带着设置里跟着换的那几样。
+    ChangeTags {
+        changes: Vec<FileTagChange>,
+        names: Option<Box<TagNamesChange>>,
+    },
 }
 
 impl FileOperationHistoryItem {
@@ -87,6 +94,19 @@ impl FileOperationHistoryItem {
             }
             Self::GatheredIntoNewFolder { directory, .. } => {
                 tr!("New Folder with Selection %1", file_name(directory))
+            }
+            Self::ChangeTags {
+                names: Some(names), ..
+            } => names.edit().summary(),
+            Self::ChangeTags {
+                changes,
+                names: None,
+            } => {
+                let what = match changes.as_slice() {
+                    [change] => file_name(&change.path),
+                    changes => items(changes.len()),
+                };
+                tr!("Change tags of %1", what)
             }
         }
     }
@@ -149,6 +169,9 @@ fn sources_done(outcome: &FileOperationOutcome) -> HashSet<&Path> {
         FileOperationOutcome::Restore { entries, .. } => {
             let sources = entries.iter().map(|entry| entry.trash_path.as_path());
             sources.collect()
+        }
+        FileOperationOutcome::TagsChanged { changes } => {
+            changes.iter().map(|change| change.path.as_path()).collect()
         }
         _ => HashSet::new(),
     }
@@ -234,6 +257,12 @@ impl FileOperationHistoryItem {
                 Some(Self::GatheredIntoNewFolder { directory, moved })
             }
             FileOperationOutcome::GatheredIntoNewFolder { .. } => None,
+            FileOperationOutcome::TagsChanged { changes } => {
+                (!changes.is_empty()).then_some(Self::ChangeTags {
+                    changes,
+                    names: None,
+                })
+            }
         }
     }
 
@@ -286,6 +315,13 @@ impl FileOperationHistoryItem {
                     created_directories: vec![directory.clone()],
                 }
             }
+            Self::ChangeTags { changes, .. } => QueuedFileOperation::ReplayTags {
+                changes: changes
+                    .iter()
+                    .cloned()
+                    .map(FileTagChange::reversed)
+                    .collect(),
+            },
         }
     }
 
@@ -329,6 +365,9 @@ impl FileOperationHistoryItem {
                     sources: transfer_sources(moved),
                 }
             }
+            Self::ChangeTags { changes, .. } => QueuedFileOperation::ReplayTags {
+                changes: changes.clone(),
+            },
         }
     }
 
@@ -340,6 +379,17 @@ impl FileOperationHistoryItem {
     ) -> Vec<Self> {
         match (direction, self, outcome) {
             (_, Self::LeftBehind { .. }, _) => Vec::new(),
+            // 一个文件都没改也记着：设置里的名单跟着换了。
+            (
+                HistoryDirection::Redo,
+                Self::ChangeTags {
+                    names: Some(names), ..
+                },
+                FileOperationOutcome::TagsChanged { changes },
+            ) => vec![Self::ChangeTags {
+                changes,
+                names: Some(names),
+            }],
             // 放进回收站、拿回来，两边一样来回倒。那块盘上没有回收站时什么都没放进去，要不要永久删掉问用户：
             // 拿不回来，没有重做。
             (HistoryDirection::Redo, _, outcome)
@@ -388,6 +438,20 @@ impl FileOperationHistoryItem {
                 let (done, remaining) = split_batch(paths, taken);
                 let item = |paths| Self::Appeared { paths };
                 (done.map(item), remaining.map(item))
+            }
+            Self::ChangeTags { changes, names } => {
+                let taken = |change: &FileTagChange| done.contains(change.path.as_path());
+                let (done, remaining) = split_batch(changes, taken);
+                // 设置里的那几样已经换了：跟着做成的那份走，一个都没做成就还在原来那份里。
+                let (with_done, with_remaining) = match done {
+                    Some(_) => (names, None),
+                    None => (None, names),
+                };
+                let item = |changes, names| Self::ChangeTags { changes, names };
+                (
+                    done.map(|changes| item(changes, with_done)),
+                    remaining.map(|changes| item(changes, with_remaining)),
+                )
             }
             whole @ (Self::Rename { .. }
             | Self::BatchRename { .. }

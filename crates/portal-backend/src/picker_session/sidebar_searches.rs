@@ -1,12 +1,11 @@
-//! 侧栏的「智能文件夹」和「标签」两组，与主程序同：智能文件夹是主程序存下的搜索写法，标签是搜索服务
-//! 索引到的全部标签，按名字分层排成树（`bennu_sidebar::tag_tree_rows`）；点开就是整个索引里的那一次
-//! 搜索，点上层连下层一起找。一个都没有（或服务没运行）时不显示那一组。
+//! 侧栏的「智能文件夹」和「标签」两组，与主程序同：智能文件夹是主程序存下的搜索写法，标签是主程序的清单加上搜索服务
+//! 索引到的，按名字分层排成树（`bennu_sidebar::SidebarTagTree`）；点开就是整个索引里的那一次搜索，点上层连下层一起找。
+//! 一个都没有时不显示那一组。
 
 use std::time::Duration;
 
 use bennu_sidebar::TagTreeRow;
-use file_core::Tag;
-use file_search::TagFilter;
+use file_search::{KnownTags, TagFilter};
 
 use super::picker_location::SearchSpec;
 use super::{PickerLocation, PickerSession, SessionEffect};
@@ -24,10 +23,13 @@ impl PickerSession {
     }
 
     pub(super) fn sidebar_tag_fold_toggled(&mut self, key: String) -> SessionEffect {
-        let unfolded = &mut self.sidebar.unfolded_tags;
-        if !unfolded.remove(&key) {
-            unfolded.insert(key);
-        }
+        self.sidebar.tag_tree.toggle_fold(key);
+        self.sidebar.relist_tags();
+        SessionEffect::None
+    }
+
+    pub(super) fn sidebar_all_tags_toggled(&mut self) -> SessionEffect {
+        self.sidebar.tag_tree.toggle_all();
         SessionEffect::None
     }
 }
@@ -40,10 +42,10 @@ pub(crate) fn tag_row_filter(row: &TagTreeRow) -> TagFilter {
     }
 }
 
-/// 搜索服务索引到的全部标签；服务没运行、没回话时是空的。窗口打开时读一次，不跟着变。
-pub(crate) async fn known_tags() -> Vec<Tag> {
+/// 搜索服务索引到的标签；服务没运行、没回话时是空的。窗口打开时读一次，不跟着变。
+pub(crate) async fn known_tags() -> KnownTags {
     let Ok(socket) = file_search::default_socket_path() else {
-        return Vec::new();
+        return KnownTags::default();
     };
     let read = async {
         let mut watch = file_search::KnownTagsWatch::connect(&socket).await.ok()?;

@@ -13,6 +13,8 @@ use tondo_ui::{
 use super::page::{field_line, FIELD_GAP};
 use super::pictures::Pictures;
 use super::{Link, WindowsSnapshot};
+use super::settings::SettingsSnapshot;
+use crate::app::tags::{TagMessage, TagNamingTarget};
 use crate::model::{Message, SearchPathEntryKind};
 use crate::shortcuts::KeyPress;
 
@@ -89,6 +91,18 @@ pub(crate) enum InputField {
     AddressName,
     AddressIp,
     AddressPort,
+    /// 设置里给标签打名字。
+    TagName(TagNamingTarget),
+}
+
+impl InputField {
+    /// 焦点离开它时要告诉主窗口的：就地打名字的，点了别处就照打好的办。
+    fn left(&self) -> Option<Message> {
+        let Self::TagName(target) = self else {
+            return None;
+        };
+        Some(Message::Tags(TagMessage::NamingLeft(target.clone())))
+    }
 }
 
 impl WindowsApp {
@@ -120,6 +134,12 @@ impl WindowsApp {
         let open = snapshot.open_windows();
         self.focused = self.focused.filter(|window| open.contains(window));
         self.snapshot = snapshot;
+        // 名字交了、不要了，框就收掉，不会再报失焦：草稿跟着丢，下次打开不带着上次的字。
+        let settings = self.snapshot.settings.as_ref();
+        let named = settings.and_then(SettingsSnapshot::tag_named);
+        self.typing.take_if(
+            |(field, _)| matches!(field, InputField::TagName(target) if Some(&*target) != named),
+        );
     }
 
     pub(super) fn raise(&mut self, window: SideWindow) {
@@ -184,6 +204,9 @@ impl WindowsApp {
             .focused(typing.is_some())
             .on_focus(move |app: &mut WindowsApp, focused| {
                 app.typing = focused.then(|| (focused_field.clone(), shown.clone()));
+                if let (false, Some(left)) = (focused, focused_field.left()) {
+                    app.send(left);
+                }
             })
             .on_change(move |app: &mut WindowsApp, text| {
                 app.typing = Some((field.clone(), text.clone()));

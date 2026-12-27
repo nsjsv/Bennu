@@ -439,3 +439,36 @@ fn failed_operation_records_once_but_cancel_completion_does_not() {
     );
     assert_eq!(canceled_queue.tasks()[0].error, None);
 }
+
+/// 同一个文件上连着改两次：前一次做完了才轮到后一次；别的操作不用等。做得快的不在任务列表里露面。
+#[test]
+fn tag_changes_run_one_after_another_and_quick_ones_are_not_listed() {
+    let mut queue = FileOperationQueue::new();
+    let change = |queue: &mut FileOperationQueue| {
+        queue.enqueue(QueuedFileOperation::ChangeTags {
+            paths: [PathBuf::from("/a")].into(),
+            change: file_core::TagChange::Edits(Vec::new()),
+        })
+    };
+    let (first, second) = (change(&mut queue), change(&mut queue));
+    let other = queue.enqueue(sample_operation());
+    let launched = |queue: &mut FileOperationQueue| -> Vec<u64> {
+        std::iter::from_fn(|| queue.poll_driver_launch())
+            .map(|task| task.id)
+            .collect()
+    };
+    assert_eq!(launched(&mut queue), [first, other]);
+    assert_eq!(queue.task_count(), 1);
+
+    queue.finish(first, FileOperationFinish::Succeeded(Landing::Nowhere));
+    queue.clear_terminal_task(first);
+    assert_eq!(launched(&mut queue), [second]);
+    queue.update_progress(
+        second,
+        FileOperationProgressUpdate::IndeterminateItems {
+            completed: 1,
+            total: 2,
+        },
+    );
+    assert_eq!(queue.task_count(), 2);
+}

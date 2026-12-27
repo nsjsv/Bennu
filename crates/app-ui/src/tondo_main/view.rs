@@ -11,24 +11,31 @@ use tondo_ui::{
 };
 
 use super::search_bar::search_bar;
+use super::tag_bar::tag_bar;
 use super::task_indicator::{task_indicator, INDICATOR_MARGIN};
 use super::toolbar::{self, settings_button, window_controls};
 use super::toolbar_editing::{self, dimmed_rail, with_palette};
 use super::trash_notice::trash_notice;
-use super::{bottom_bar, dialogs, dock, files, shelf, sidebar, super_box, tabs, terminal, MainShell};
+use super::{
+    bottom_bar, dialogs, dock, files, shelf, sidebar, super_box, tabs, tag_editor, terminal,
+    MainShell,
+};
 use crate::app::toolbar::HEADER_HEIGHT;
 use crate::config::{MAX_SIDEBAR_WIDTH, MIN_COLUMN_WIDTH, MIN_SIDEBAR_WIDTH};
 use crate::formatting::format_middle_ellipsized_text;
+use crate::model::search::TagsView;
 use crate::model::{
-    BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserViewMode, Message, ScrollbarRegion,
-    SplitAxis, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL,
+    BrowserLocation, BrowserPaneId, BrowserPaneLayout, BrowserTab, BrowserViewMode, Message,
+    ScrollbarRegion, SearchWorkspaceState, SplitAxis, SPLIT_MIN_PANE_SIZE, SPLIT_PORTION_TOTAL,
 };
 
 /// 侧栏里的项离侧栏两边多远（逻辑像素）：选中那块不贴着边。
-const RAIL_INSET: f32 = 10.0;
+pub(super) const RAIL_INSET: f32 = 10.0;
 /// 齿轮离侧栏右边多远：它的图标离右边和书架的图标离左边一样，也正在下面分组标题的加号上头。
 const GEAR_INSET: f32 = RAIL_INSET + (shelf::EMPTY_WIDTH - CONTROL_HEIGHT) / 2.0;
 const CONTENT_INSET: f32 = 8.0;
+/// 窗格窄时「所有标签」那一列最窄让到多宽（逻辑像素）。
+const MIN_TAG_COLUMN_WIDTH: f32 = 140.0;
 /// 侧栏顶上那一条里按钮之间隔多远（逻辑像素）。
 const HEADER_GAP: f32 = 4.0;
 /// 出错提示最多这么多字（三四行），长了从中间省略。
@@ -178,8 +185,9 @@ fn sheet(shell: &MainShell, room: Stretch<MainShell>) -> Element<MainShell> {
     let end = window_controls(shell, WindowControlSide::Right);
     let content = column![
         toolbar::toolbar(shell, room, end),
-        // 超级输入框从工具栏下面弹出来，那一条不占高。
+        // 超级输入框、「标签…」浮窗从工具栏下面弹出来，那一条不占高。
         super_box::super_box(shell),
+        tag_editor::tag_editor(shell),
         with_palette(shell, dock::with_dock(shell, files)),
         unfold(bottom_bar::bottom_bar(shell)),
     ];
@@ -245,7 +253,8 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         unfold(notice).into(),
     ];
     // 筛选条在文件区外面：进出搜索时滑出来、收回去，结果在它下面换。
-    let bar = tab.open_search().map(|search| {
+    let filtering = tab.open_search().filter(|search| search.shows_filters());
+    let bar = filtering.map(|search| {
         // 还没搜：下面是这个文件夹的文件，不是结果。
         let results = tab.location.search().map_or(0, |_| tab.entries.len());
         let bar = container(search_bar(shell, pane, search, results))
@@ -257,7 +266,6 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
             .width(fill());
         Element::from(bar).key(tab.id)
     });
-    parts.push(unfold(bar).into());
     let files = container(files::files(shell, pane))
         .padding(Edges {
             left: CONTENT_INSET,
@@ -286,33 +294,62 @@ fn pane(shell: &MainShell, pane: BrowserPaneId) -> Element<MainShell> {
         // 画廊没有疏密，大图上转是放大它。
         BrowserViewMode::Gallery => None,
     };
-    parts.push(
-        gestures(files)
-            .on_wheel(move |shell: &mut MainShell, wheel, _, _| {
-                let Some(region) = region.clone() else {
-                    return;
-                };
-                let delta = match wheel {
-                    Wheel::Steps(steps) => {
-                        bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y: steps }
-                    }
-                    Wheel::Distance(distance) => bennu_ui_types::mouse::ScrollDelta::Pixels {
-                        x: 0.0,
-                        y: distance,
-                    },
-                };
-                shell.dispatch(Message::ViewDensityWheel(region, delta));
+    let files = gestures(files)
+        .on_wheel(move |shell: &mut MainShell, wheel, _, _| {
+            let Some(region) = region.clone() else {
+                return;
+            };
+            let delta = match wheel {
+                Wheel::Steps(steps) => {
+                    bennu_ui_types::mouse::ScrollDelta::Lines { x: 0.0, y: steps }
+                }
+                Wheel::Distance(distance) => bennu_ui_types::mouse::ScrollDelta::Pixels {
+                    x: 0.0,
+                    y: distance,
+                },
+            };
+            shell.dispatch(Message::ViewDensityWheel(region, delta));
+        })
+        .wheel_needs_ctrl();
+    let tags_in_use = tab.location.search().filter(|search| {
+        let on_tags = search.tags_view().is_some();
+        on_tags && !search.filters.tags.is_empty()
+    });
+    let tag_bar = tags_in_use.map(|search| {
+        let bar = container(tag_bar(shell, pane, search))
+            .padding(Edges {
+                left: CONTENT_INSET,
+                right: CONTENT_INSET,
+                ..Edges::ZERO
             })
-            .wheel_needs_ctrl()
-            .into(),
-    );
+            .width(fill());
+        Element::from(bar).key(tab.id)
+    });
+    let results = column![unfold(tag_bar), unfold(bar), files]
+        .width(fill())
+        .height(fill());
+    // 「所有标签」一页旁边的那一列从左边滑出来，筛选条和文件一起让开。
+    let tags = tags_listed_beside(tab).map(|search| sidebar::tag_column(shell, pane, search));
+    let tags = tags.map(|tags| tags.key("标签"));
+    let beside = split(Axis::Horizontal, tags, Element::from(results).key("文件"))
+        .at(sidebar::TAG_COLUMN_WIDTH)
+        .min(MIN_TAG_COLUMN_WIDTH, MIN_COLUMN_WIDTH)
+        .lined();
+    parts.push(beside.into());
     tondo_ui::column(parts).width(fill()).height(fill()).into()
 }
 
+/// 「所有标签」一页：文件左边有一列全部标签。
+fn tags_listed_beside(tab: &BrowserTab) -> Option<&SearchWorkspaceState> {
+    let search = tab.location.search()?;
+    (search.tags_view() == Some(TagsView::All)).then_some(search)
+}
+
 /// 窗格里横着滚的内容能滑到自己左边多远（逻辑像素）：最左边的一直到窗口的边，隔着悬浮的侧栏透出来；侧栏贴着边时到
-/// 侧栏为止。收着侧栏时也照它露着算：正往外滑的侧栏底下还透着这些内容。
+/// 侧栏为止。收着侧栏时也照它露着算：正往外滑的侧栏底下还透着这些内容。左边列着标签时到那一列为止。
 pub(super) fn room_under_rail(shell: &MainShell, pane: BrowserPaneId) -> f32 {
-    match shell.browser.pane_is_leftmost(pane) {
+    let beside_tags = tags_listed_beside(shell.browser.pane_tab(pane)).is_some();
+    match shell.browser.pane_is_leftmost(pane) && !beside_tags {
         true => shell.browser.sidebar_width_with_margins() + CONTENT_INSET,
         false => 0.0,
     }

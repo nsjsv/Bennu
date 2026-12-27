@@ -1,7 +1,8 @@
 //! 导航列表（侧栏）：分组的小标题和带图标的项，选中块在项之间滑过去。小标题、每一项、选中块都是
 //! 子控件：动的时候只重画动了的那几块。悬停底是窗口的（[`crate::glow`]）：侧栏那一块在项之间滑，停在
 //! 指针最后经过的那一项上。拖着文件停在能放进去的一项上，那一项自己淡入放得进的样子；能插的那组（收藏）里
-//! 停在两项中间的缝上，缝里亮一道线，放下插成新的一项。项和组能按住拖着换先后（[`arrange`]）。
+//! 停在两项中间的缝上，缝里亮一道线，放下插成新的一项。项和组能按住拖着换先后（[`arrange`]），标签还能拖成别的标签的
+//! 下级（[`nest`]）。
 
 use std::rc::Rc;
 
@@ -13,17 +14,21 @@ use tondo::{
 
 use super::appear::Appear;
 use super::chosen_block::BlockCard;
+use super::icon::{icon, Icon};
 use super::jelly::JellySpan;
+use super::layout::row;
 use super::menu::menu_panel;
 use super::menu_item::MenuItem;
+use super::pointer::with_pointer;
 use super::press::hand;
 use super::reorder::LiftCard;
+use super::swap::swap;
 use super::text::text;
 use super::tooltip::tooltip;
 use crate::element::{self, Element};
 use crate::theme::{Corner, TextSize, Tone};
 use crate::tree::NodeId;
-use crate::units::{Constraints, Extent, Frame, Length};
+use crate::units::{fill, Align, Constraints, Extent, Frame, Length};
 use crate::widget::{
     newer, AccessCx, Anchor, Animation, Change, Children, Event, EventCx, LayoutCx, Leaving,
     PaintCx, Status, Widget,
@@ -37,11 +42,14 @@ mod entry;
 mod inserts;
 #[path = "nav_item.rs"]
 mod item;
+#[path = "nav_nest.rs"]
+mod nest;
 #[path = "nav_rows.rs"]
 mod rows;
 
 pub use entry::{nav_entry, NavEntry, NavMark, Presence};
 use item::{ItemDrop, NavItem};
+use nest::{LandingMark, Nests};
 use rows::{Row, RowKind};
 
 /// 尺寸（逻辑像素）。
@@ -57,6 +65,9 @@ const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 12.0;
 /// 下一层往里缩多少：看得出是下一层就行，侧栏窄，再多名字就被截了。
 const LEVEL_INDENT: f32 = 16.0;
+/// 点了能收起的小标题后面的箭头多大、离字多远。
+const FOLD_ICON: f32 = 12.0;
+const FOLD_GAP: f32 = 4.0;
 /// 能插的那组里一项的上下这么宽算在缝里：放下是插一项，不是放进它。
 const INSERT_EDGE: f32 = 8.0;
 /// 缝里那道线多粗。
@@ -64,11 +75,18 @@ const LINE: f32 = 2.0;
 
 struct Section<S: 'static, T> {
     caption: String,
+    /// 点小标题收起、展开这一组（[`Nav::section_folds`]）。
+    fold: Option<Fold<S>>,
     /// 小标题下面从上到下各是什么。
     rows: Vec<RowKind>,
     entries: Vec<NavEntry<S, T>>,
     /// 灰字、应用自己画的行，从上到下；交给树以后就空了。
     extras: Vec<Element<S>>,
+}
+
+struct Fold<S> {
+    open: bool,
+    on_toggle: ChooseAction<S>,
 }
 
 type SelectAction<S, T> = Rc<dyn Fn(&mut S, T)>;
@@ -99,6 +117,7 @@ pub struct Nav<S: 'static, T: 'static> {
     /// 文件能放进哪几项（[`Nav::drop_into`]）。
     drops: Option<(Takes<S, T>, DropAction<S, T>)>,
     inserts: Option<Inserts<S>>,
+    nests: Option<Nests<S, T>>,
     /// 放在第几组小标题右边的控件（[`Nav::section_action`]）；交给树以后只留组号。
     actions: Vec<(usize, Element<S>)>,
     action_sections: Vec<usize>,
@@ -120,6 +139,7 @@ pub struct Nav<S: 'static, T: 'static> {
     revealed: bool,
     /// 拖着停在能插的那组的哪道缝上：第几项的上边，项数是最后一项的下边。
     gap: Option<usize>,
+    landing_mark: LandingMark,
     /// 开着右键菜单：对着哪一项、按在哪（逻辑像素，相对自己左上角）。
     menu_open: Option<(T, (f32, f32))>,
     /// 第几次打开：在别的项上再按右键是新的一块菜单。
@@ -149,6 +169,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         menu: None,
         drops: None,
         inserts: None,
+        nests: None,
         actions: Vec::new(),
         action_sections: Vec::new(),
         arrange: None,
@@ -161,6 +182,7 @@ pub fn nav<S: 'static, T: PartialEq + Clone + 'static>(selected: T) -> Nav<S, T>
         lift: Spring::new(0.0, SpringParams::FADE),
         revealed: false,
         gap: None,
+        landing_mark: LandingMark::default(),
         menu_open: None,
         menus_opened: 0,
         frame: Frame {
@@ -185,6 +207,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
     ) -> Self {
         self.sections.push(Section {
             caption: caption.into(),
+            fold: None,
             rows: Vec::new(),
             entries: Vec::new(),
             extras: Vec::new(),
@@ -296,12 +319,37 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         rows.chain([top, bottom, lift, shade(&self.pill_appear)])
     }
 
-    /// 第 `section` 组的 `entry` 的控件；有说明的外面包着悬停提示。
-    fn item(&self, section: usize, entry: usize, trailing: Option<Element<S>>) -> Element<S> {
+    /// 第 `section` 组的小标题；点了能收起、展开的后面跟一个箭头，整条都是手形。
+    fn caption(&self, section: usize) -> Element<S> {
+        let of_section = &self.sections[section];
+        let caption = text(of_section.caption.as_str())
+            .size(TextSize::Caption)
+            .weight(FontWeight::Medium)
+            .tone(Tone::Muted);
+        let Some(fold) = &of_section.fold else {
+            return caption.into();
+        };
+        let chevron = match fold.open {
+            true => Icon::ChevronDown,
+            false => Icon::ChevronRight,
+        };
+        let chevron = icon(chevron).size(FOLD_ICON).tone(Tone::Muted);
+        let chevron = swap(Element::from(chevron).key(fold.open));
+        let line = row(vec![caption.into(), chevron.into()])
+            .gap(FOLD_GAP)
+            .align(Align::Center)
+            .width(fill())
+            .height(fill());
+        with_pointer(PointerShape::Pointer, line).into()
+    }
+
+    /// 第 `section` 组的 `entry` 的控件，`right` 是名字右边的控件、它左边的；有说明的外面包着悬停提示。
+    fn item(&self, section: usize, entry: usize, right: [Option<Element<S>>; 2]) -> Element<S> {
         let of_section = &self.sections[section];
         let entry = &of_section.entries[entry];
         let value = &entry.value;
         let selected = *value == self.selected;
+        let [trailing, aside] = right;
         let item = Element::new(NavItem {
             label: entry.label.clone(),
             mark: entry.mark.clone(),
@@ -310,6 +358,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
             selected,
             picked: entry.picked,
             trailing,
+            aside,
             takes_focus: self.keys_moved && selected,
             choose: self.action.clone().map(|action| {
                 let value = value.clone();
@@ -357,6 +406,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         self.menu = incoming.menu;
         self.drops = incoming.drops;
         self.inserts = incoming.inserts;
+        self.nests = incoming.nests;
         self.actions = incoming.actions;
         self.arrange = incoming.arrange;
         self.arrange_sections = incoming.arrange_sections;
@@ -377,18 +427,15 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         ];
         let keys: Vec<element::Key> = self.rows.iter().map(|row| row.key).collect();
         for section in 0..self.sections.len() {
-            let caption = text(self.sections[section].caption.as_str())
-                .size(TextSize::Caption)
-                .weight(FontWeight::Medium)
-                .tone(Tone::Muted);
-            children.push(caption.into());
+            children.push(self.caption(section));
             let of_section = &mut self.sections[section];
             let mut extras = std::mem::take(&mut of_section.extras).into_iter();
             for kind in of_section.rows.clone() {
                 children.push(match kind {
                     RowKind::Entry(entry) => {
-                        let trailing = self.sections[section].entries[entry].trailing.take();
-                        self.item(section, entry, trailing)
+                        let of_entry = &mut self.sections[section].entries[entry];
+                        let right = [of_entry.trailing.take(), of_entry.aside.take()];
+                        self.item(section, entry, right)
                     }
                     RowKind::Caption | RowKind::Note | RowKind::Drawn => {
                         extras.next().expect("灰字、画的行各带着一个控件")
@@ -595,6 +642,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
 
     /// 拖着停在缝上：那里一道强调色的线，两头和项里的图标、右边留的一样宽。
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
+        self.paint_landing(painter, cx);
         let Some(gap) = self.gap else {
             return;
         };
@@ -613,6 +661,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
     fn animate(&mut self, seconds: f64) -> Animation {
         let was_moving = self.is_moving();
         let before: Vec<i32> = self.placed().collect();
+        let marked = self.landing_mark.look();
+        self.landing_mark.step(seconds);
         self.pill.step(seconds);
         self.lift.step(seconds);
         self.pill_appear.step(seconds);
@@ -624,8 +674,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
         let stopped = was_moving && !self.is_moving();
         let moved = stopped || !self.placed().eq(before);
         let mut change = if moved { Change::LAYOUT } else { Change::NONE };
-        // 缝里那道线是自己画的，跟着项走。
-        if moved && self.gap.is_some() {
+        // 缝里那道线、落在哪的那块底是自己画的。
+        if moved && self.gap.is_some() || marked != self.landing_mark.look() {
             change |= Change::PAINT;
         }
         Animation {
@@ -642,6 +692,7 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         !self.pill.is_settled()
             || !self.pill_appear.is_settled()
             || !self.lift.is_settled()
+            || !self.landing_mark.is_settled()
             || !self.rows.iter().chain(&self.gone).all(settled)
     }
 

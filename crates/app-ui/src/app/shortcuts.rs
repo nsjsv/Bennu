@@ -46,6 +46,9 @@ impl FileBrowser {
         if let Some(task) = self.super_box_key(&key, modifiers) {
             return task;
         }
+        if let Some(task) = self.tag_editor_key(&key) {
+            return task;
+        }
         // 高级新建文件夹弹窗:Ctrl+Enter 快捷创建,优先于内容快捷键路由;
         // 编辑器把 Ctrl+Enter 当换行捕获,但事件仍会到达全局路由层。
         if self.advanced_new_folder.is_some()
@@ -213,6 +216,8 @@ impl FileBrowser {
             || !self.space_shortage.is_empty()
             || self.network_address.is_some()
             || self.batch_rename.is_some()
+            || self.main_window_tag_deletion().is_some()
+            || self.tag_editor.is_some()
             || self.advanced_new_folder.is_some()
             || self.network_connection_editor.is_some()
             || self.open_with.is_some()
@@ -233,10 +238,12 @@ impl FileBrowser {
             && !self.operation_queue.is_panel_open()
     }
 
-    /// 键盘正被某个输入会话占用(地址栏编辑、各类模态面板);
+    /// 键盘正被某个输入会话占用(地址栏编辑、侧栏里给标签打名字、各类模态面板);
     /// 终端面板据此让出键盘。
     pub(crate) fn keyboard_input_session_is_active(&self) -> bool {
-        self.address_editing.is_some() || !self.file_browser_content_shortcuts_enabled()
+        self.address_editing.is_some()
+            || self.tag_name_takes_keys()
+            || !self.file_browser_content_shortcuts_enabled()
     }
 
     /// 按工具栏按钮、双击空白处：内置命令照它的快捷键执行，动作照动作的快捷键执行。
@@ -369,7 +376,7 @@ impl FileBrowser {
     }
 
     fn dismiss_search_layers(&mut self) -> Option<Task<Message>> {
-        if self.summoned_search_box && self.open_search().is_none() {
+        if self.summoned_search_box && !self.shows_search_filters() {
             self.summoned_search_box = false;
             return Some(Task::none());
         }

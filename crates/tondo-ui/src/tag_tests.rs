@@ -5,7 +5,9 @@ use tondo::{Application, InputEvent, Key, KeyInput, Modifiers};
 
 use super::harness::Harness;
 use crate::widgets::tag::{Mark, TagBody};
-use crate::{column, tag, wrap, App, Element, WindowId, MAIN_WINDOW};
+use crate::{
+    column, item, space, tag, text_input, wrap, App, Element, Item, WindowId, MAIN_WINDOW,
+};
 
 /// 一堆后缀。
 struct Extensions {
@@ -160,4 +162,39 @@ fn a_narrower_window_reflows_the_tags_at_once() {
     let narrow = tags(&harness);
     assert!(narrow.iter().any(|tag| tag.y > wide[0].y), "折行了");
     assert!(!harness.wants_frame(), "宽度变了直接到位，不飞");
+}
+
+/// 正打着字，旁边挑一个颜色：挑上了，接着打的字还进框里。
+#[test]
+fn an_item_beside_a_field_can_be_pressed_without_taking_its_focus() {
+    #[derive(Default)]
+    struct Naming {
+        name: String,
+        picked: bool,
+    }
+    impl App for Naming {
+        fn view(&self, _window: WindowId) -> Element<Self> {
+            column![
+                text_input(self.name.as_str())
+                    .autofocus()
+                    .on_change(|app: &mut Naming, name| app.name = name),
+                item(space(40, 40))
+                    .keep_focus()
+                    .on_press(|app: &mut Naming| app.picked = true),
+            ]
+            .into()
+        }
+    }
+    let mut harness = Harness::new(Naming::default(), 200, 120);
+    harness.settle();
+    let color = harness.runtime.bounds_of::<Item<Naming>>(MAIN_WINDOW)[0];
+    harness.click(f64::from(color.x + 10), f64::from(color.y + 10));
+    harness.send(InputEvent::Key(KeyInput {
+        key: Key::Other,
+        text: Some("a".into()),
+        modifiers: Modifiers::default(),
+    }));
+    let app = harness.runtime.app();
+    assert!(app.picked);
+    assert_eq!(app.name, "a");
 }

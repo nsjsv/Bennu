@@ -68,7 +68,7 @@ pub(super) fn dialogs(shell: &MainShell) -> Element<MainShell> {
         .into()
 }
 
-/// 框里是什么、多宽、Esc 发什么。冲突都答完了的那一下没有要问的。
+/// 框里是什么、多宽、Esc 发什么。冲突都答完了的那一下没有要问的，不是对话框的也没有。
 fn asking<'a>(
     shell: &'a MainShell,
     modal: Modal<'a>,
@@ -116,11 +116,9 @@ fn asking<'a>(
             WIDTH,
             Message::DismissFloating,
         ),
-        Modal::TagEditor(editor) => (
-            super::tag_editor::tag_editor(shell, editor),
-            WIDTH,
-            Message::DismissFloating,
-        ),
+        Modal::TagDeletion(deletion) => ask(asks::tag_deletion(deletion)),
+        // 从工具栏下面弹出来的（`tag_editor`）。
+        Modal::TagEditor(_) => return None,
         Modal::BatchRename(state) => (
             batch_rename::batch_rename(shell, state),
             batch_rename::WIDTH,

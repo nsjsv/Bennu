@@ -70,7 +70,10 @@ impl FileBrowser {
         };
         match self.task_owner(task_id) {
             TaskOwner::User => {
-                self.operation_history.record(end);
+                match self.tag_names_changes.remove(&task_id) {
+                    Some(names) => self.operation_history.record_tag_names(end, names),
+                    None => self.operation_history.record(end),
+                }
                 Task::none()
             }
             TaskOwner::Action => self.accept_action_task_end(task_id, end),
@@ -104,11 +107,15 @@ impl FileBrowser {
     }
 
     pub(super) fn accept_replay_advance(&mut self, advance: ReplayAdvance) -> Task<Message> {
+        let renamed = match advance.tag_names() {
+            Some((names, direction)) => self.replay_tag_names(names, direction),
+            None => Task::none(),
+        };
         let queue = &mut self.operation_queue;
         let next = self
             .operation_history
             .accept_replay_advance(advance, &mut |operation| queue.enqueue(operation));
-        Task::batch([self.launch_ready_driver(), work_out_replay(next)])
+        Task::batch([renamed, self.launch_ready_driver(), work_out_replay(next)])
     }
 }
 

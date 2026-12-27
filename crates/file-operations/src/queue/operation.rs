@@ -2,11 +2,13 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use desktop_linux::FileAccess;
 use file_core::{
     ArchiveCheckRequest, ArchiveCreationRequest, ArchiveExtractionRequest, ArchivePassword,
-    BatchRenameItem, ConversionRequest, EntryNameKind, TransferConflictStrategy, TrashRestoreEntry,
+    BatchRenameItem, ConversionRequest, EntryNameKind, FileTagChange, TagChange,
+    TransferConflictStrategy, TrashRestoreEntry,
 };
 
 use super::new_directory_name;
@@ -103,6 +105,15 @@ pub enum QueuedFileOperation {
     },
     Convert {
         requests: Vec<ConversionRequest>,
+    },
+    /// 改一批文件的标签。
+    ChangeTags {
+        paths: Arc<[PathBuf]>,
+        change: TagChange,
+    },
+    /// 把记着的改动再做一遍（撤销、重做标签改动）。
+    ReplayTags {
+        changes: Vec<FileTagChange>,
     },
     /// 动作里的"执行命令"：依次执行，不经过 shell。不走恢复日志，程序退出后不会重跑。
     RunCommands {
@@ -202,6 +213,11 @@ impl QueuedFileOperation {
         )
     }
 
+    /// 改标签的一个接一个做：同一个文件上两批同时读、改、写，后写完的会冲掉先写的。
+    pub fn changes_tags(&self) -> bool {
+        matches!(self, Self::ChangeTags { .. } | Self::ReplayTags { .. })
+    }
+
     pub fn title(&self) -> String {
         self.title_in(bennu_localization::current_language())
     }
@@ -251,6 +267,7 @@ impl QueuedFileOperation {
             }
             Self::CheckArchive { .. } => tr_in!(language, "Check Archive"),
             Self::Convert { .. } => tr_in!(language, "Convert Format"),
+            Self::ChangeTags { .. } | Self::ReplayTags { .. } => tr_in!(language, "Change Tags"),
             Self::RunCommands { .. } => tr_in!(language, "Run Command"),
         }
     }

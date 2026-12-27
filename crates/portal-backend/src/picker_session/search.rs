@@ -226,7 +226,7 @@ fn search_query(spec: SearchSpec) -> Result<Option<SearchQuery>, String> {
             SearchTextScope::NameAndContent,
             SearchScope::Global,
             SearchFilters {
-                required_tags: vec![tag],
+                tags: tag.into(),
                 ..SearchFilters::default()
             },
         ),
@@ -317,7 +317,7 @@ mod tests {
         let query = search_query(SearchSpec::Tag(tag.clone())).unwrap().unwrap();
         assert_eq!(query.scope, SearchScope::Global);
         assert_eq!(query.terms, "");
-        assert_eq!(query.filters.required_tags, [tag]);
+        assert_eq!(query.filters.tags.only(), Some(&tag));
 
         let query = search_query(SearchSpec::SmartFolder("会议 类型:文档".to_owned()))
             .unwrap()

@@ -23,8 +23,8 @@ use crate::model::{
 };
 use crate::query_state::QueryState;
 use crate::recent_files::RecentFiles;
-use crate::writer::KnownTags;
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
+use file_search::KnownTags;
 
 const MAX_ACTIVE_CLIENTS: usize = 8;
 /// 订阅已知标签的连接另算：每个 Bennu 进程一条，空着时只是一个等通知的任务。满了就关掉新来的，

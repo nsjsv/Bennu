@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
-use tondo::TransferKinds;
+use tondo::{Dropped, TransferKinds};
 use tondo_ui::{
     fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, Icon, MenuItem, Nav,
     NavEntry, Presence,
@@ -16,9 +16,10 @@ use tondo_ui::{
 use super::files::folder_takes;
 use super::MainShell;
 use crate::app::network_neighborhood::NetworkNeighborhoodMessage;
-use crate::app::tags::TagMessage;
+use crate::app::tags::{TagMessage, TagSurface};
 use crate::app::transfer::{device_icon, TransferMessage};
 use crate::app::{FileBrowser, SidebarArrangement};
+use crate::model::search::TagsView;
 use crate::model::{BrowserLocation, FileDropTarget, Message, SidebarBookmarkDropSlot};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::view::location_icon_symbol;
@@ -26,8 +27,12 @@ use bennu_sidebar::{
     SidebarDeviceEntry, SidebarNetworkConnectionAction, SidebarSection, TRASH_KEY,
 };
 
+#[path = "sidebar_tag_column.rs"]
+mod tag_column;
 #[path = "sidebar_tags.rs"]
 mod tags;
+
+pub(super) use tag_column::{tag_column, WIDTH as TAG_COLUMN_WIDTH};
 
 #[derive(Clone, PartialEq)]
 enum Place {
@@ -43,6 +48,8 @@ enum Place {
         filter: TagFilter,
         key: String,
     },
+    /// 列着全部标签的那一页。
+    AllTags,
     Neighborhood,
     Connection(NetworkConnectionId),
     /// 连着、但没保存的网络位置（地址栏里连的、别的程序连的），按挂在哪认。
@@ -66,6 +73,7 @@ fn key(place: &Place) -> String {
         Place::LocalSendDevice(fingerprint) => format!("local-send:{fingerprint}"),
         Place::SmartFolder(query) => query.clone(),
         Place::Tag { key, .. } | Place::Device { key, .. } => key.clone(),
+        Place::AllTags => "all-tags".to_owned(),
         Place::Neighborhood => "neighborhood".to_owned(),
         Place::Connection(id) => id.as_str().to_owned(),
     }
@@ -89,8 +97,8 @@ fn arranged<E>(
         .collect()
 }
 
-/// 放到 `place` 上的文件落在哪：文件夹、回收站、发给 LocalSend；挂着的设备、网络连接是它挂在的地方，没挂上的、
-/// 智能文件夹、标签、局域网放不进。
+/// 放到 `place` 上的文件落在哪：文件夹、回收站、发给 LocalSend、打上标签；挂着的设备、网络连接是它挂在的地方，没挂上的、
+/// 智能文件夹、局域网放不进。
 fn landing(browser: &FileBrowser, place: &Place) -> Option<FileDropTarget> {
     match place {
         Place::Folder(path) | Place::Unsaved(path) => Some(FileDropTarget::Directory(path.clone())),
@@ -99,7 +107,8 @@ fn landing(browser: &FileBrowser, place: &Place) -> Option<FileDropTarget> {
         Place::LocalSendDevice(fingerprint) => {
             Some(FileDropTarget::LocalSendDevice(fingerprint.clone()))
         }
-        Place::SmartFolder(_) | Place::Tag { .. } | Place::Neighborhood => None,
+        Place::Tag { filter, .. } => Some(tags::dropped_onto(browser, filter)),
+        Place::SmartFolder(_) | Place::AllTags | Place::Neighborhood => None,
         Place::Connection(id) => browser
             .network_connections
             .entry(id)
@@ -115,12 +124,14 @@ fn landing(browser: &FileBrowser, place: &Place) -> Option<FileDropTarget> {
     }
 }
 
-/// 这一组现在画不画：智能文件夹、标签、设备一个都没有时不画。
+/// 这一组现在画不画：智能文件夹、设备一个都没有时不画。
 fn is_shown(browser: &FileBrowser, section: SidebarSection) -> bool {
     match section {
-        SidebarSection::Places | SidebarSection::Favorites | SidebarSection::Network => true,
+        SidebarSection::Places
+        | SidebarSection::Favorites
+        | SidebarSection::Tags
+        | SidebarSection::Network => true,
         SidebarSection::SmartFolders => !browser.user_config().smart_folders.is_empty(),
-        SidebarSection::Tags => !browser.known_tags.is_empty(),
         SidebarSection::Devices => {
             let found = &browser.sidebar_devices;
             !found.devices.is_empty() || !found.provider_failures.is_empty() || found.is_loading()
@@ -164,6 +175,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                 }
                 Place::SmartFolder(query) => Message::SmartFolderOpened(query),
                 Place::Tag { filter, .. } => Message::Tags(TagMessage::SidebarTagOpened(filter)),
+                Place::AllTags => Message::Tags(TagMessage::AllTagsOpened),
                 Place::Neighborhood => Message::NetworkNeighborhood(
                     NetworkNeighborhoodMessage::Shown(NetworkNeighborhood::whole_network()),
                 ),
@@ -176,7 +188,7 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
         })
         .on_middle_press(|shell: &mut MainShell, place| {
             let pane = shell.browser.active_pane_id();
-            // LocalSend、智能文件夹、标签、局域网中键不做什么。
+            // LocalSend、智能文件夹、局域网中键不做什么。
             let message = match place.expect("侧栏里的每一项都是一个地方") {
                 Place::Folder(path) | Place::Unsaved(path) => {
                     Message::OpenDirectoryFromMiddleClick(pane, path)
@@ -186,32 +198,37 @@ pub(super) fn sidebar(shell: &MainShell) -> Element<MainShell> {
                     Message::NetworkConnection(NetworkConnectionMessage::MiddlePressed(pane, id))
                 }
                 Place::Device { id, .. } => Message::SidebarDeviceMiddlePressed(pane, id),
+                Place::Tag { filter, .. } => {
+                    Message::Tags(TagMessage::SidebarTagOpenedInNewTab(filter))
+                }
+                Place::AllTags => Message::Tags(TagMessage::AllTagsOpenedInNewTab),
                 Place::LocalSend
                 | Place::LocalSendDevice(_)
                 | Place::SmartFolder(_)
-                | Place::Tag { .. }
                 | Place::Neighborhood => return,
             };
             shell.dispatch(message);
         })
         .menu(|shell: &MainShell, place| menu(shell, place))
-        .drop_into(
-            |shell: &MainShell, place, origin| {
-                let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
-                match landing(&shell.browser, place) {
-                    Some(FileDropTarget::Directory(folder)) => folder_takes(shell, folder, origin),
-                    Some(target) => target.takes(origin),
-                    None => TransferKinds::NONE,
-                }
-            },
-            |shell: &mut MainShell, place, content, origin| {
-                let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
-                let target = landing(&shell.browser, place).expect("放得进才接");
-                shell.dispatch(Message::Dropped(target, content, origin));
-            },
-        )
+        .drop_into(takes, dropped)
         .width(fill())
         .into()
+}
+
+/// 拖着的东西 `place` 收哪几种。
+fn takes(shell: &MainShell, place: &Option<Place>, origin: DragOrigin) -> TransferKinds {
+    let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
+    match landing(&shell.browser, place) {
+        Some(FileDropTarget::Directory(folder)) => folder_takes(shell, folder, origin),
+        Some(target) => target.takes(origin),
+        None => TransferKinds::NONE,
+    }
+}
+
+fn dropped(shell: &mut MainShell, place: &Option<Place>, content: Dropped, origin: DragOrigin) {
+    let place = place.as_ref().expect("侧栏里的每一项都是一个地方");
+    let target = landing(&shell.browser, place).expect("放得进才接");
+    shell.dispatch(Message::Dropped(target, content, origin));
 }
 
 /// 松手时 `section` 组并排的几项换成了 `places` 的先后。
@@ -447,7 +464,8 @@ fn device_failure(failures: &[desktop_linux::StorageDeviceProviderFailure]) -> O
 }
 
 /// 在一项上按右键：收藏的能拿掉，设备能挂载、卸载、推出，存下的网络连接能连、断开、改、删（这两样照设置里摆的），
-/// 智能文件夹能拿掉，连着没存的能断开、存下来，LocalSend 的设备能藏起来、从 LocalSend 那里放回来。别的没有菜单。
+/// 智能文件夹能拿掉，连着没存的能断开、存下来，LocalSend 的设备能藏起来、从 LocalSend 那里放回来，标签见
+/// [`tags::tag_menu`]。别的没有菜单。
 fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
     let browser = &shell.browser;
     let menus = &browser.user_config().context_menus;
@@ -563,7 +581,8 @@ fn menu(shell: &MainShell, place: &Option<Place>) -> Vec<MenuItem<MainShell>> {
             IconSymbol::EyeOff,
             Message::Transfer(TransferMessage::SidebarDeviceToggled(fingerprint.clone())),
         )],
-        Some(Place::Folder(_) | Place::Trash | Place::Tag { .. } | Place::Neighborhood) | None => {
+        Some(Place::Tag { filter, .. }) => tags::tag_menu(shell, filter, TagSurface::Sidebar),
+        Some(Place::Folder(_) | Place::Trash | Place::AllTags | Place::Neighborhood) | None => {
             Vec::new()
         }
     }
@@ -628,7 +647,10 @@ fn here(browser: &FileBrowser) -> Option<Place> {
         BrowserLocation::Directory(directory) => Some(Place::Folder(directory.clone())),
         BrowserLocation::Trash => Some(Place::Trash),
         BrowserLocation::Network(_) => Some(Place::Neighborhood),
-        BrowserLocation::Search(_) => tags::searched_alone(browser),
+        BrowserLocation::Search(search) => match search.tags_view() {
+            Some(TagsView::All) => Some(Place::AllTags),
+            Some(TagsView::One) | None => tags::place_of(browser, &search.filters.tags),
+        },
         BrowserLocation::Administrator(_) => None,
     }
 }

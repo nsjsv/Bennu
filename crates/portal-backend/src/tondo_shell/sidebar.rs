@@ -7,25 +7,19 @@ use std::path::PathBuf;
 use bennu_localization::tr;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
-    tag_tree_rows, SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarSection,
-    TagFold, TagTreeRow, TRASH_KEY,
+    SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarSection, TagTreeRow, TRASH_KEY,
 };
 use bennu_theme::icons::IconSymbol;
-use bennu_tondo::theme::tag_dot;
+use bennu_tondo::sidebar_tags::tag_entry;
 use bennu_ui_types::window;
 use desktop_linux::{NetworkConnectionId, StorageDeviceId};
 use file_search::TagFilter;
-use tondo_ui::{
-    fill, icon_button, nav, nav_entry, Element, Icon, Nav, NavEntry, NavMark, Presence,
-};
+use tondo_ui::{fill, nav, nav_entry, Element, Icon, Nav, NavEntry, Presence};
 
 use super::PortalShell;
 use crate::picker_session::phone_receive::PhoneReceiveMessage;
 use crate::picker_session::sidebar_searches::tag_row_filter;
 use crate::picker_session::{PickerLocation, PickerSession, SearchSpec, SessionMessage};
-
-/// 标签的一簇最多几个点（和主程序一样）。
-const CLUSTER_DOTS: usize = 3;
 
 /// 侧栏的一项是哪个地方。
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +33,8 @@ enum Place {
         filter: TagFilter,
         key: String,
     },
+    /// 点开没列在侧栏的标签。
+    AllTags,
     /// `key` 是记先后用的（[`SidebarDeviceEntry::order_key`]）。
     Device {
         id: StorageDeviceId,
@@ -70,6 +66,7 @@ fn key(place: &Place) -> String {
         Place::Folder(path) => path.to_string_lossy().into_owned(),
         Place::Trash => TRASH_KEY.to_owned(),
         Place::PhoneReceive => "phone-receive".to_owned(),
+        Place::AllTags => "all-tags".to_owned(),
         Place::SmartFolder(query) => query.clone(),
         Place::Tag { key, .. } | Place::Device { key, .. } => key.clone(),
         Place::Connection(id) => id.as_str().to_owned(),
@@ -167,9 +164,18 @@ impl Rail<'_> {
                 (tr!("Smart Folders"), queries.collect())
             }
             SidebarSection::Tags => {
-                let rows = tag_tree_rows(&sidebar.tags, None, &sidebar.unfolded_tags);
-                let rows = sidebar.order.tag_rows(rows).into_iter();
-                let entries = rows.map(|row| tag_entry(self.portal, row)).collect();
+                let tree = &sidebar.tag_tree;
+                let mut entries: Vec<Entry> = tree.listed().map(|row| self.tag(row)).collect();
+                if tree.tucked().next().is_some() {
+                    let chevron = match tree.all_shown() {
+                        true => Icon::ChevronDown,
+                        false => Icon::ChevronRight,
+                    };
+                    entries.push(nav_entry(tr!("All tags"), chevron, Some(Place::AllTags)));
+                }
+                if tree.all_shown() {
+                    entries.extend(tree.tucked().map(|row| self.tag(row)));
+                }
                 (tr!("Tags"), entries)
             }
             SidebarSection::Network => {
@@ -214,6 +220,24 @@ impl Rail<'_> {
         }
     }
 
+    fn tag(&self, row: &TagTreeRow) -> Entry {
+        let filter = tag_row_filter(row);
+        let files = self.session.sidebar().known_tags.files(&filter);
+        let place = Place::Tag {
+            filter,
+            key: row.key.clone(),
+        };
+        let portal = self.portal;
+        tag_entry(
+            row,
+            files,
+            Some(place),
+            move |shell: &mut PortalShell, key| {
+                shell.session_message(portal, SessionMessage::SidebarTagFoldToggled { key });
+            },
+        )
+    }
+
     /// 开着的 Bennu 窗口里的文件夹，跟在收藏后面；一个窗口都没开时不画。
     fn bennu_folders(&self, side: Side) -> Side {
         let folders = &self.session.sidebar().bennu_folders;
@@ -230,31 +254,6 @@ impl Rail<'_> {
         });
         side.section(tr!("Open in Bennu"), entries)
     }
-}
-
-/// 一簇圆点、名字，有下层时右边一个箭头展开、收起。
-fn tag_entry(portal: window::Id, row: TagTreeRow) -> Entry {
-    let place = Place::Tag {
-        filter: tag_row_filter(&row),
-        key: row.key.clone(),
-    };
-    let cluster = row.colors.iter().take(CLUSTER_DOTS);
-    let cluster = NavMark::Dots(cluster.map(|color| tag_dot(*color)).collect());
-    let entry = nav_entry(row.label, cluster, Some(place)).depth(row.depth);
-    let chevron = match row.fold {
-        TagFold::Leaf => return entry,
-        TagFold::Folded => Icon::ChevronRight,
-        TagFold::Unfolded => Icon::ChevronDown,
-    };
-    let key = row.key;
-    entry.trailing(
-        icon_button(chevron).on_press(move |shell: &mut PortalShell| {
-            shell.session_message(
-                portal,
-                SessionMessage::SidebarTagFoldToggled { key: key.clone() },
-            );
-        }),
-    )
 }
 
 pub(super) fn sidebar(
@@ -280,6 +279,7 @@ pub(super) fn sidebar(
             Place::PhoneReceive => SessionMessage::PhoneReceive(PhoneReceiveMessage::Requested),
             Place::SmartFolder(query) => SessionMessage::SidebarSmartFolderPressed { query },
             Place::Tag { filter, .. } => SessionMessage::SidebarTagPressed { filter },
+            Place::AllTags => SessionMessage::SidebarAllTagsToggled,
             Place::Device { id, .. } => SessionMessage::SidebarDevicePressed { id },
             Place::Connection(id) => SessionMessage::SidebarConnectionPressed { id },
         };
@@ -308,13 +308,9 @@ fn here(session: &PickerSession) -> Option<Place> {
             return Some(Place::SmartFolder(query.clone()))
         }
         PickerLocation::Search(SearchSpec::Tag(filter)) => {
-            let key = tag_tree_rows(&sidebar.tags, None, &sidebar.unfolded_tags)
-                .into_iter()
-                .find(|row| tag_row_filter(row) == *filter)
-                .map(|row| row.key)?;
             return Some(Place::Tag {
                 filter: filter.clone(),
-                key,
+                key: file_core::tag_key(&filter.name),
             });
         }
         PickerLocation::Directory(_) | PickerLocation::Search(_) => {}

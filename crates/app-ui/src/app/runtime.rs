@@ -173,8 +173,8 @@ fn git_dir_watch_stream(
     })
 }
 
-/// 搜索服务推来的已知标签（侧栏、标签菜单、筛选栏的候选）。服务没运行或断开时报一份空的，
-/// 侧栏那一组随之收起；隔一会儿重连，服务起来了就又有。
+/// 搜索服务推来的标签（侧栏、小浮窗、筛选栏列的）。服务没运行或断开时报一份空的，只剩清单里建过的；
+/// 隔一会儿重连，服务起来了就又有。
 pub(super) fn known_tags_subscription() -> Subscription<Message> {
     Subscription::run(known_tags_stream)
 }
@@ -191,10 +191,10 @@ fn known_tags_stream() -> impl futures::Stream<Item = Message> + 'static {
         loop {
             if let Ok(socket_path) = file_search::default_socket_path() {
                 if let Ok(mut watch) = file_search::KnownTagsWatch::connect(&socket_path).await {
-                    while let Ok(tags) = watch.next().await {
+                    while let Ok(known) = watch.next().await {
                         retry = KNOWN_TAGS_RETRY_FIRST;
-                        reported_empty = tags.is_empty();
-                        let message = Message::Tags(TagMessage::KnownTagsChanged(tags));
+                        reported_empty = known.tags.is_empty();
+                        let message = Message::Tags(TagMessage::KnownTagsChanged(known));
                         if output.send(message).await.is_err() {
                             return;
                         }
@@ -203,7 +203,7 @@ fn known_tags_stream() -> impl futures::Stream<Item = Message> + 'static {
             }
             if !reported_empty {
                 reported_empty = true;
-                let message = Message::Tags(TagMessage::KnownTagsChanged(Vec::new()));
+                let message = Message::Tags(TagMessage::KnownTagsChanged(Default::default()));
                 if output.send(message).await.is_err() {
                     return;
                 }

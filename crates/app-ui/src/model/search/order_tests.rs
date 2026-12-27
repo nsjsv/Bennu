@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use file_core::SortDirection;
 use file_search::{SearchOrder, SearchSortDirection, SearchSortField};
 
-use crate::model::search::{SearchWorkspaceSessionId, SearchWorkspaceState};
+use crate::model::search::{SearchWorkspaceSessionId, SearchWorkspaceState, TagsView};
 use crate::model::{ListColumnKind, SearchDirectoryScope, SearchEntryTypePreset};
 
 fn search_for(input: &str) -> SearchWorkspaceState {
@@ -114,4 +114,43 @@ fn going_back_to_a_search_restores_its_order() {
         SearchWorkspaceSessionId(2),
     );
     assert_eq!(restored.order(), by_name(SearchSortDirection::Descending));
+}
+
+/// 标签这一页照文件夹的顺序；点表头换，再点回到文件夹的。打了字要找的，最像的排前面。后退回来还是这样。
+#[test]
+fn what_has_a_tag_is_ordered_like_a_folder_until_words_are_typed() {
+    let mut search = search_for("");
+    let folders = file_core::ScanOptions {
+        sort_field: file_core::SortField::Name,
+        sort_direction: SortDirection::Descending,
+        directories_first: true,
+        ..Default::default()
+    };
+    let tag = file_search::TagFilter {
+        name: "工作".to_owned(),
+        color: None,
+    };
+    search.show_tags(TagsView::One, tag.into(), &folders);
+    let (up, down) = (
+        SearchSortDirection::Ascending,
+        SearchSortDirection::Descending,
+    );
+    assert_eq!(search.order(), by_name(down));
+    for direction in [up, down, up] {
+        assert!(search.click_sort_column(ListColumnKind::Name, true));
+        assert_eq!(search.order(), by_name(direction));
+    }
+    search.click_sort_column(ListColumnKind::Size, true);
+    search.click_sort_column(ListColumnKind::Size, true);
+    search.click_sort_column(ListColumnKind::Size, true);
+    assert_eq!(search.order(), by_name(down), "回到文件夹的");
+
+    let _ = search.replace_input("报告".to_owned());
+    assert_eq!(search.order(), SearchOrder::Relevance);
+    let _ = search.replace_input(String::new());
+    let home = PathBuf::from("/home/user");
+    let back =
+        SearchWorkspaceState::from_recall(search.recall(), home, SearchWorkspaceSessionId(2));
+    assert_eq!(back.tags_view(), Some(TagsView::One));
+    assert_eq!(back.order(), by_name(down));
 }

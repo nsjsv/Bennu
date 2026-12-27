@@ -224,9 +224,11 @@ fn action_area(rows: &[MenuRow]) -> Vec<(String, Vec<String>)> {
                     members.iter().map(|member| member.label.clone()).collect(),
                 ))
             }
-            MenuRowKind::Action(_) | MenuRowKind::Toggle { .. } | MenuRowKind::Submenu { .. } => {
-                None
-            }
+            MenuRowKind::Action(_)
+            | MenuRowKind::Toggle { .. }
+            | MenuRowKind::Submenu { .. }
+            | MenuRowKind::TagDots(_)
+            | MenuRowKind::Note => None,
         })
         .collect()
 }

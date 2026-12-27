@@ -1,0 +1,81 @@
+//! 标签：清单、改名换色删除、按标签找、设置里的「标签」页。
+
+pub(super) const ENTRIES: &[(&str, &str)] = &[
+    ("Change Tags", "改标签"),
+    ("Change tags of %1", "改 %1 的标签"),
+    ("Rename tag “%1” to “%2”", "把标签「%1」改名为「%2」"),
+    ("Delete tag “%1”", "删除标签「%1」"),
+    ("Change the color of tag “%1”", "给标签「%1」换颜色"),
+    ("Tags...", "标签..."),
+    ("New Tag", "新建标签"),
+    ("New Tag Below...", "新建子标签..."),
+    ("Rename...", "重命名..."),
+    ("Delete...", "删除..."),
+    ("All tags", "所有标签"),
+    ("Pick a tag to see what has it", "点一个标签，看哪些东西带着它"),
+    ("Nothing has this tag", "没有东西带着这个标签"),
+    ("Tag settings...", "标签设置..."),
+    ("Tag name", "标签名"),
+    (
+        "Use “/” to put a tag below another: Work/Invoices",
+        "用「/」放到另一个标签下面：工作/发票",
+    ),
+    ("There is already a tag “%1”", "已经有标签「%1」了"),
+    ("Delete the tag “%1”?", "删除标签「%1」？"),
+    (
+        "It is on %1 items. The tag is taken off; the files stay as they are.",
+        "有 %1 项带着它。只去掉标签，文件不动。",
+    ),
+    (
+        "No item has it. It is only removed from the list.",
+        "没有文件带着它，只从清单里去掉。",
+    ),
+    ("Tags below it are deleted too.", "它下面的标签也一起删掉。"),
+    (
+        "Files in locations that aren't indexed, or on drives that aren't connected, keep the tag.",
+        "没建索引的位置、没插着的盘上的文件改不到。",
+    ),
+    (
+        "Turn on the search index to rename, recolor or delete tags on files.",
+        "打开搜索索引，才能给文件上的标签改名、换颜色、删除。",
+    ),
+    (
+        "The files with this tag could not be found: %1",
+        "找不到带这个标签的文件：%1",
+    ),
+    ("Search or create a tag", "找标签，或打字新建"),
+    ("Create “%1”", "新建「%1」"),
+    ("Another tag", "再选标签"),
+    ("Without", "不要"),
+    ("More filters", "更多筛选"),
+    ("and", "且"),
+    ("or", "或"),
+    ("not", "不要"),
+    (
+        "All of them are needed. Press to need any.",
+        "都要有。点一下换成有一个就行。",
+    ),
+    (
+        "Any of them is enough. Press to need all.",
+        "有一个就行。点一下换成都要有。",
+    ),
+    ("%1 or %2", "%1 或 %2"),
+    ("%1 and %2", "%1 且 %2"),
+    ("%1, not %2", "%1，不要 %2"),
+    ("Without %1", "没有 %1"),
+    (
+        "Changing tags needs the search index",
+        "改标签要先打开搜索索引",
+    ),
+    ("Frequently used", "常用"),
+    ("Show in the context menu", "放进右键菜单"),
+    ("Take out of the context menu", "从右键菜单拿掉"),
+    (
+        "These are the dots in the context menu. Drag them to change their order.",
+        "右键菜单里的那一排圆点，拖着换先后。",
+    ),
+    (
+        "Press the star next to a tag to put it here.",
+        "点标签右边的星星就放进来。",
+    ),
+];

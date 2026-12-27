@@ -126,17 +126,16 @@ fn sidebar_tags_fold_and_a_row_opens_its_whole_branch() {
         name: file_core::TagName::parse(name).unwrap(),
         color,
     };
-    session.accept_sidebar_part(crate::picker_session::SidebarPart::Tags(vec![
-        tag("工作", file_core::TagColor::Red),
-        tag("工作/发票", file_core::TagColor::Blue),
-    ]));
-    let rows = |session: &PickerSession| {
-        bennu_sidebar::tag_tree_rows(
-            &session.sidebar().tags,
-            None,
-            &session.sidebar().unfolded_tags,
-        )
-    };
+    session.accept_sidebar_part(crate::picker_session::SidebarPart::Tags(
+        file_search::KnownTags {
+            tags: vec![
+                tag("工作", file_core::TagColor::Red),
+                tag("工作/发票", file_core::TagColor::Blue),
+            ],
+            branches: Vec::new(),
+        },
+    ));
+    let rows = |session: &PickerSession| session.sidebar().tag_tree.rows().to_vec();
 
     assert_eq!(rows(&session).len(), 1);
     let key = rows(&session)[0].key.clone();

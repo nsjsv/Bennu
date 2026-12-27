@@ -15,7 +15,7 @@ use crate::tondo_windows::page::{sheet, SHEET_INSET};
 /// 没记过大小时开多大、最小多大（放大前的逻辑像素，跟着界面字号放大）：按内容定，分类栏整列放得下、
 /// 不用滚；宽到配色刚好排四列（卡片不比缩略图宽出多少），多留两像素，各种缩放取整后也不掉成三列。
 /// 不按屏幕的几成算：高分辨率的屏幕靠缩放和界面字号放大，用户拖过的大小记下来。
-const DEFAULT_SIZE: (u32, u32) = (744, 640);
+const DEFAULT_SIZE: (u32, u32) = (744, 684);
 pub(in crate::tondo_windows) const MIN_SIZE: (u32, u32) = (640, 440);
 /// 分类栏多宽、项离窗口边多远。宽度刚好放下最长的一项（英文的「Context menus」用等宽字体时），再宽中文时
 /// 右边空得太多。
@@ -68,7 +68,7 @@ impl SettingsSnapshot {
         let nav = nav(self.category)
             // 按用途分几组，组和组只靠留白分开。
             .section("", entries(&[General, Appearance]))
-            .section("", entries(&[View, Preview, ContextMenu]))
+            .section("", entries(&[View, Preview, Tags, ContextMenu]))
             .section("", entries(&[Shortcuts, Actions]))
             .section("", entries(&[Search, Index, Transfer]))
             .section("", entries(&[About]))

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use bennu_localization::{tr_in, UiLanguage};
 use file_core::{
-    CompletedBatchRename, FileError, InvalidEntryName, MetadataKind, MetadataLossSummary,
-    TrashRestoreEntry,
+    CompletedBatchRename, FileError, FileTagChange, InvalidEntryName, MetadataKind,
+    MetadataLossSummary, TrashRestoreEntry,
 };
 
 use crate::events::ITEMS_PER_EVENT;
@@ -126,6 +126,10 @@ pub enum FileOperationOutcome {
     /// 撤销收纳：条目都已移回；新建目录里有了别的内容时保留并提示，不算失败。
     NewFolderUngathered {
         kept_directories: Vec<KeptNewFolder>,
+    },
+    /// 真改了的那些文件；本来就是那样的不在里面。
+    TagsChanged {
+        changes: Vec<FileTagChange>,
     },
     Convert {
         /// 逐文件失败的「源名: 原因」清单;空表示全部成功。
@@ -350,6 +354,9 @@ impl FileOperationOutcome {
             Self::Convert { outputs, .. } => outputs.clone(),
             Self::CreatedArchive { archive } => vec![archive.clone()],
             Self::Extracted { placed } => vec![placed.clone()],
+            Self::TagsChanged { changes } => {
+                changes.iter().map(|change| change.path.clone()).collect()
+            }
         };
         if entries.is_empty() {
             Landing::Nowhere
@@ -387,7 +394,8 @@ impl FileOperationOutcome {
             | Self::NewFolderUngathered { .. }
             | Self::Convert { .. }
             | Self::CreatedArchive { .. }
-            | Self::Extracted { .. } => Vec::new(),
+            | Self::Extracted { .. }
+            | Self::TagsChanged { .. } => Vec::new(),
         }
     }
 }

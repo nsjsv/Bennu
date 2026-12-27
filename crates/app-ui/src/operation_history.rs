@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use file_operations::{FileOperationOutcome, QueuedFileOperation};
 
 use crate::model::release_in_background;
+use crate::tag_names::TagNamesChange;
 
 mod item;
 mod replay;
@@ -104,6 +105,18 @@ impl FileOperationHistory {
                 }
             }
         }
+    }
+
+    /// 整支改标签的一次：设置里的名单已经换了，文件上改成了几个都算做过。
+    pub(crate) fn record_tag_names(&mut self, end: TaskEnd, names: TagNamesChange) {
+        let changes = match end.outcome() {
+            FileOperationOutcome::TagsChanged { changes } => changes,
+            _ => Vec::new(),
+        };
+        let names = Some(Box::new(names));
+        let item = FileOperationHistoryItem::ChangeTags { changes, names };
+        push_entry(&mut self.undo_stack, vec![item]);
+        self.drop_redo();
     }
 
     fn drop_redo(&mut self) {

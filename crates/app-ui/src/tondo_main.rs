@@ -53,7 +53,12 @@ mod shortcut_help;
 mod sidebar;
 mod super_box;
 mod tabs;
+mod tag_bar;
 mod tag_editor;
+#[cfg(test)]
+mod tag_costs_tests;
+#[cfg(test)]
+mod tag_tests;
 mod task_indicator;
 mod terminal;
 mod terminal_grid;

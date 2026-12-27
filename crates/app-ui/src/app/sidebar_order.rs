@@ -31,6 +31,9 @@ impl FileBrowser {
                 self.user_config
                     .sidebar_order
                     .arrange_entries(section, keys);
+                if section == SidebarSection::Tags {
+                    self.relist_tags();
+                }
             }
         }
         self.persist_user_preferences_command()

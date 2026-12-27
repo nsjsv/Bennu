@@ -185,6 +185,15 @@ impl UiLanguageSetting {
     }
 }
 
+/// 还没有标签清单时的那一份，照界面语言取名，先后记进 `order`。
+pub(crate) fn first_tag_list(
+    language: UiLanguageSetting,
+    order: &mut bennu_sidebar::SidebarOrder,
+) -> bennu_sidebar::TagList {
+    let system = bennu_localization::detect_system_language();
+    bennu_sidebar::TagList::first(language.resolve(system), order)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RenderingGpuPreference {
     DisplayGpu,
@@ -330,8 +339,12 @@ pub(crate) struct UserConfig {
     pub(crate) smart_folders: Vec<String>,
     /// 侧栏里各组、组里各项的先后：拖着换过的才记。
     pub(crate) sidebar_order: bennu_sidebar::SidebarOrder,
+    /// 建过的、不在侧栏列的、常用的标签。
+    pub(crate) tag_list: bennu_sidebar::TagList,
     /// 侧栏 LocalSend 下面的设备收起来了。
     pub(crate) sidebar_local_send_folded: bool,
+    /// 侧栏「标签」一组收着，只剩小标题。
+    pub(crate) sidebar_tags_folded: bool,
     /// 最近一次搜索的范围记忆；打开下一个搜索工作区时恢复为默认档。
     pub(crate) last_search_scope: Option<LastSearchScope>,
     pub(crate) theme_mode: ThemeMode,
@@ -455,6 +468,8 @@ pub(crate) fn default_state_database_path() -> PathBuf {
 }
 
 pub(crate) fn default_user_config() -> UserConfig {
+    let mut sidebar_order = Default::default();
+    let tag_list = first_tag_list(UiLanguageSetting::System, &mut sidebar_order);
     UserConfig {
         network_list_thumbnail_downloads_enabled: false,
         preview_size_limits: PreviewFileSizeLimits::with_default_limits(),
@@ -484,8 +499,10 @@ pub(crate) fn default_user_config() -> UserConfig {
         super_box_mode: crate::super_box::BoxMode::Search,
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
-        sidebar_order: Default::default(),
+        sidebar_order,
+        tag_list,
         sidebar_local_send_folded: false,
+        sidebar_tags_folded: false,
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,
@@ -561,7 +578,9 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         super_box_found_in_columns: crate::super_box::FoundInColumns::ExpandFromFirstColumn,
         smart_folders: Vec::new(),
         sidebar_order: Default::default(),
+        tag_list: Default::default(),
         sidebar_local_send_folded: false,
+        sidebar_tags_folded: false,
         last_search_scope: None,
         theme_mode: ThemeMode::Automatic,
         color_scheme: ColorSchemePreset::Default,

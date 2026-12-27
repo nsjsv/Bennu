@@ -152,6 +152,11 @@ impl FileOperationTask {
         self.execution_phase == Some(FileOperationExecutionPhase::Flushing)
     }
 
+    /// 在任务列表里列出来：改标签多半几毫秒就做完，做了一会儿、报过进度的才列，不然点一下标签圆钮就闪一下。
+    fn is_listed(&self) -> bool {
+        !(self.operation.changes_tags() && self.is_preparing())
+    }
+
     /// 有驱动在做或在等的任务（运行、暂停、取消中）。
     fn is_active(&self) -> bool {
         !self.status.is_terminal()
@@ -194,6 +199,11 @@ impl FileOperationQueue {
         &self.tasks
     }
 
+    /// 任务列表、圆钮上看得见的。
+    pub fn listed_tasks(&self) -> impl DoubleEndedIterator<Item = &FileOperationTask> {
+        self.tasks.iter().filter(|task| task.is_listed())
+    }
+
     /// 是否存在仍在运行(未到终态)的回收站变更类批量任务。
     pub fn has_running_trash_change_operation(&self) -> bool {
         self.tasks
@@ -217,7 +227,7 @@ impl FileOperationQueue {
     }
 
     pub fn unread_count(&self) -> usize {
-        self.tasks.iter().filter(|task| !task.is_read).count()
+        self.listed_tasks().filter(|task| !task.is_read).count()
     }
 
     pub fn has_unread_warning_task(&self) -> bool {
@@ -268,14 +278,19 @@ impl FileOperationQueue {
     }
 
     /// 签发驱动者:第一个运行中、取消中且尚未签发的任务。暂停的任务等恢复后再签发也一样：
-    /// 驱动一开头就会停在运行状态上。
+    /// 驱动一开头就会停在运行状态上。改标签的等前一个改标签的做完（[`QueuedFileOperation::changes_tags`]）。
     pub fn poll_driver_launch(&mut self) -> Option<RunningFileOperation> {
+        let changing_tags = self
+            .tasks
+            .iter()
+            .any(|task| task.driver_running && task.is_active() && task.operation.changes_tags());
         let task = self.tasks.iter_mut().find(|task| {
             !task.driver_running
                 && matches!(
                     task.status,
                     FileOperationStatus::Running | FileOperationStatus::Canceling
                 )
+                && !(changing_tags && task.operation.changes_tags())
         })?;
         task.driver_running = true;
         Some(task.running())
@@ -501,12 +516,15 @@ impl FileOperationQueue {
     }
 
     pub fn task_count(&self) -> usize {
-        self.tasks.len()
+        self.listed_tasks().count()
     }
 
     /// 有任务在做、而且全都停着（暂停）：圆钮这时显示暂停。只要还有一个在跑就不算。
     pub fn active_work_is_paused(&self) -> bool {
-        let mut active = self.tasks.iter().filter(|task| task.is_active()).peekable();
+        let mut active = self
+            .listed_tasks()
+            .filter(|task| task.is_active())
+            .peekable();
         active.peek().is_some() && active.all(|task| task.status == FileOperationStatus::Paused)
     }
 

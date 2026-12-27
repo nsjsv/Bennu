@@ -14,11 +14,12 @@ use crate::model::{
     FilePropertiesMessage, FilePropertiesPermissionAccess, FilePropertiesPermissionClass,
     FilePropertiesPermissions, Message, WindowControlSide,
 };
+use crate::tags::tag_blocks;
 use crate::tondo_theme::tag_dot;
 use crate::tondo_windows::app::{close_button, header_row, WindowsApp, CLOSE_INSET};
 use crate::tondo_windows::page::{
-    group, label_row, notice, setting, sheet, trailing_setting, wide_setting, Item, Note,
-    SHEET_INSET,
+    group, inset, label_row, notice, setting, sheet, trailing_setting, unfolding, wide_setting,
+    Item, Note, SHEET_INSET,
 };
 use bennu_preview::tag_looks::TagColorLook;
 
@@ -119,14 +120,19 @@ fn row_view(each: &Row) -> Item {
         .key(label),
         Row::Notice(note) => notice(note.clone()),
         Row::Label { title, note } => label_row(title.clone(), note.clone()),
-        Row::Tags { note, editor } => {
+        Row::Tags { tags, editor } => {
             let mut edit = button(tr!("Edit..."));
             if let Some(paths) = editor.clone() {
                 edit = edit.on_press(move |app: &mut WindowsApp| {
                     app.send(Message::Tags(TagMessage::EditorRequested(paths.clone())));
                 });
             }
-            setting(tr!("Tags"), Some(Note::Hint(note.clone())), edit)
+            let (note, blocks) = match tags {
+                Ok(tags) if tags.is_empty() => (Some(tr!("No tags yet")), None),
+                Ok(tags) => (None, Some(inset(tag_blocks(tags)))),
+                Err(reason) => (Some(reason.clone()), None),
+            };
+            unfolding(setting(tr!("Tags"), note.map(Note::Hint), edit), blocks)
         }
         Row::Permission {
             class,

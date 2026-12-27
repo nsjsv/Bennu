@@ -44,8 +44,11 @@ fn file_with(names: &[u8], colors: Option<&str>) -> (tempfile::TempDir, PathBuf)
     (directory, path)
 }
 
-fn change(path: &Path, edits: &[TagEdit]) -> TagChangeReport {
-    change_tags(std::slice::from_ref(&path.to_path_buf()), edits)
+/// 改了的话，写进去的是哪些。
+fn change(path: &Path, edits: &[TagEdit]) -> Option<Vec<Tag>> {
+    change_file_tags(path, &TagChange::Edits(edits.to_vec()))
+        .unwrap()
+        .map(|change| change.after)
 }
 
 #[test]
@@ -141,7 +144,7 @@ fn adding_a_name_in_another_color_recolors_it_on_that_file() {
     let report = change(&path, &[TagEdit::Add(colored("work", TagColor::Blue))]);
 
     assert_eq!(
-        report.changed[0].1,
+        report.unwrap(),
         [colored("work", TagColor::Blue), gray("home")]
     );
     assert_eq!(raw_value(&path).unwrap(), b"work,home");
@@ -155,7 +158,7 @@ fn removing_needs_the_same_color_and_gray_tags_store_no_color() {
 
     assert_eq!(
         change(&path, &[TagEdit::Remove(colored("work", TagColor::Blue))]),
-        TagChangeReport::default()
+        None
     );
     change(&path, &[TagEdit::Remove(colored("WORK", TagColor::Red))]);
 
@@ -219,9 +222,7 @@ fn changes_are_written_to_the_shared_attribute_and_read_back() {
 
     let report = change(&path, &[TagEdit::Add(colored("工作", TagColor::Red))]);
 
-    assert!(report.failed.is_empty());
-    assert_eq!(report.changed.len(), 1);
-    assert_eq!(names(&report.changed[0].1), ["from-elsewhere", "工作"]);
+    assert_eq!(names(&report.unwrap()), ["from-elsewhere", "工作"]);
     assert_eq!(raw_value(&path).unwrap(), "from-elsewhere,工作".as_bytes());
     assert_eq!(raw_colors(&path).unwrap(), "工作\tred");
     assert_eq!(
@@ -239,7 +240,7 @@ fn removing_the_last_tag_deletes_the_attribute() {
 
     let report = change(&path, &[TagEdit::Remove(gray("ONLY"))]);
 
-    assert_eq!(report.changed, vec![(path.clone(), Vec::new())]);
+    assert_eq!(report, Some(Vec::new()));
     assert_eq!(raw_value(&path), None);
 }
 
@@ -255,7 +256,7 @@ fn a_change_that_alters_nothing_does_not_write() {
         &[TagEdit::Add(gray("A")), TagEdit::Remove(gray("missing"))],
     );
 
-    assert_eq!(report, TagChangeReport::default());
+    assert_eq!(report, None);
 }
 
 #[test]
@@ -268,27 +269,103 @@ fn symlinks_carry_the_tags_of_their_target() {
 
     let report = change(&link, &[TagEdit::Add(gray("linked"))]);
 
-    assert!(report.failed.is_empty());
+    assert_eq!(names(&report.unwrap()), ["linked"]);
     assert_eq!(names(&read_tags(&target).unwrap()), ["linked"]);
 }
 
 #[test]
-fn failures_are_reported_per_file_with_their_reason() {
+fn a_missing_file_says_so() {
     let directory = tempfile::tempdir().unwrap();
-    let present = directory.path().join("present.txt");
-    let missing = directory.path().join("missing.txt");
-    fs::write(&present, b"x").unwrap();
-
-    let report = change_tags(
-        &[missing.clone(), present.clone()],
-        &[TagEdit::Add(gray("a"))],
-    );
-
     assert_eq!(
-        report.failed,
-        vec![(missing, AttributeAccessError::Missing)]
+        change_file_tags(
+            &directory.path().join("missing.txt"),
+            &TagChange::Edits(vec![TagEdit::Add(gray("a"))]),
+        ),
+        Err(AttributeAccessError::Missing)
     );
-    assert_eq!(report.changed.len(), 1);
+}
+
+fn branch(name: &str, color: Option<TagColor>) -> TagBranch {
+    TagBranch {
+        name: tag(name),
+        color,
+    }
+}
+
+/// 改名连下层一起换，名字只是开头一样的（「工作室」）、别的颜色的不动。
+#[test]
+fn renaming_a_branch_carries_the_levels_below_it() {
+    let tags = [
+        colored("Work", TagColor::Red),
+        colored("work/发票/2026", TagColor::Blue),
+        gray("workshop"),
+    ];
+    let to = tag("公司/旧");
+    assert_eq!(
+        renamed_tags(&tags, &branch("work", None), &to).unwrap(),
+        [
+            colored("公司/旧", TagColor::Red),
+            colored("公司/旧/发票/2026", TagColor::Blue),
+            gray("workshop"),
+        ]
+    );
+    assert_eq!(
+        renamed_tags(&tags, &branch("work", Some(TagColor::Red)), &to).unwrap()[1],
+        tags[1]
+    );
+}
+
+/// 改成文件上已有的名字：一个名字还是只有一种颜色，用改名的那个的。
+#[test]
+fn renaming_onto_a_name_the_file_has_merges_them() {
+    let red = colored("工作", TagColor::Red);
+    for tags in [[red.clone(), gray("项目")], [gray("项目"), red]] {
+        assert_eq!(
+            renamed_tags(&tags, &branch("工作", None), &tag("项目")).unwrap(),
+            [colored("项目", TagColor::Red)]
+        );
+    }
+}
+
+#[test]
+fn a_level_that_would_get_too_long_is_refused_and_the_file_is_left_alone() {
+    let long = "x".repeat(MAX_TAG_NAME_BYTES - 2);
+    let (_directory, path) = file_with(format!("a/{long}").as_bytes(), None);
+    let rename = TagChange::Rename {
+        branch: branch("a", None),
+        to: tag("much longer"),
+    };
+    assert!(matches!(
+        change_file_tags(&path, &rename),
+        Err(AttributeAccessError::Other(_))
+    ));
+    assert_eq!(raw_value(&path).unwrap(), format!("a/{long}").as_bytes());
+}
+
+/// 撤销恢复成原来的样子，先后也一样；之后在别处又加的留着。
+#[test]
+fn undoing_a_change_gives_back_the_old_tags_and_keeps_later_ones() {
+    let (_directory, path) = file_with(b"a,work,b", Some("work	red"));
+    let before = read_tags(&path).unwrap();
+    let removed = change_file_tags(&path, &TagChange::Remove(branch("work", None)))
+        .unwrap()
+        .unwrap();
+    let undo = removed.reversed();
+    let undone = replay_file_tags(&undo).unwrap().unwrap();
+    assert_eq!(read_tags(&path).unwrap(), before);
+
+    replay_file_tags(&undone.reversed()).unwrap();
+    change(&path, &[TagEdit::Add(gray("later"))]);
+    replay_file_tags(&undo).unwrap();
+    assert_eq!(
+        read_tags(&path).unwrap(),
+        [
+            gray("a"),
+            gray("b"),
+            gray("later"),
+            colored("work", TagColor::Red)
+        ]
+    );
 }
 
 mod entries {
@@ -572,5 +649,16 @@ mod entries {
             None,
         );
         assert_eq!(member.display_entry().tags(), Some(&[][..]));
+    }
+
+    #[test]
+    fn a_name_knows_its_own_level_and_the_ones_around_it() {
+        let name = |text: &str| TagName::parse(text).unwrap();
+        let invoice = name("工作/2026/发票");
+        assert_eq!(invoice.label(), "发票");
+        assert_eq!(invoice.above(), Some(name("工作/2026")));
+        assert_eq!(name("工作").above(), None);
+        assert_eq!(name("工作").below("发票"), Ok(name("工作/发票")));
+        assert!(name("工作").below(&"长".repeat(100)).is_err());
     }
 }

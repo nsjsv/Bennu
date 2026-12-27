@@ -12,10 +12,10 @@ use crate::model::{
     SearchProviderFailure, SearchServicePhase, SearchServiceStatus,
 };
 use crate::protocol::{nothing_counted_yet, SearchSocketService};
-use crate::writer::KnownTags;
 use crate::{
     SearchDatabase, SearchIndexConfig, SearchPathPreferences, VersionedSearchPathPreferences,
 };
+use file_search::KnownTags;
 
 struct SearchServiceRuntimeState {
     phase: SearchServicePhase,

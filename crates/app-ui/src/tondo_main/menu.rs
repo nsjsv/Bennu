@@ -4,13 +4,18 @@
 use std::path::Path;
 
 use bennu_theme::icons::IconSymbol;
+use file_core::Tag;
 use tondo::{Key, KeyInput};
-use tondo_ui::{context_menu, menu_item, separator, ContextMenu, Element, MenuItem, Selection};
+use tondo_ui::{
+    context_menu, menu_dot, menu_dots, menu_item, separator, ContextMenu, Element, MenuDot,
+    MenuItem, Selection,
+};
 
 use super::entry_items::selection_shown;
 use super::files::chosen;
 use super::MainShell;
-use crate::context_menu_rows::{MenuRow, MenuRowKind, RowMark};
+use crate::app::tags::{TagMessage, TagPresence};
+use crate::context_menu_rows::{MenuRow, MenuRowKind};
 use crate::model::{
     BrowserLocation, BrowserPaneId, FilePropertiesMessage, Message, SortedPlace, TrashMenuItem,
 };
@@ -94,7 +99,7 @@ fn items(shell: &MainShell, rows: Vec<MenuRow>) -> Vec<MenuItem<MainShell>> {
 }
 
 fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
-    let mut item = menu_item(row.label);
+    let mut item = menu_item(row.label.as_str());
     if let Some(symbol) = row.icon {
         item = item.icon(shell.pictures.symbol(symbol));
     }
@@ -106,18 +111,11 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
     }
     match row.kind {
         MenuRowKind::Action(message) => item.on_press(acts(message)),
-        MenuRowKind::Toggle { mark, dot, message } => {
-            let item = match dot {
-                Some(color) => item.dot(tag_dot(color)),
-                None => item,
-            };
-            let item = match mark {
-                RowMark::None => item,
-                RowMark::Checked => item.checked(true),
-                RowMark::Mixed => item.mixed(),
-            };
-            item.on_toggle(sends(message))
+        MenuRowKind::Toggle { checked, message } => item.checked(checked).on_toggle(sends(message)),
+        MenuRowKind::TagDots(tags) => {
+            menu_dots(row.label, tags.into_iter().map(favorite_dot).collect())
         }
+        MenuRowKind::Note => item,
         MenuRowKind::Submenu { on_press, members } => {
             let item = item.submenu(items(shell, members));
             match on_press {
@@ -125,6 +123,18 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
                 None => item,
             }
         }
+    }
+}
+
+/// 常用标签的一个圆点：选中的都有的打勾，只有一部分有的画横。
+fn favorite_dot((tag, presence): (Tag, TagPresence)) -> MenuDot<MainShell> {
+    let name = tag.name.as_str().to_owned();
+    let toggled = Message::Tags(TagMessage::MenuTagToggled(tag.clone()));
+    let dot = menu_dot(tag_dot(tag.color), name, sends(toggled));
+    match presence {
+        TagPresence::All => dot.checked(true),
+        TagPresence::Some => dot.mixed(),
+        TagPresence::None => dot,
     }
 }
 

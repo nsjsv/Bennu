@@ -15,6 +15,8 @@ use crate::formatting::format_middle_ellipsized_text;
 use crate::info_panel::info_field_label;
 use crate::info_panel::InfoField;
 use crate::model::Message;
+use crate::tags::tag_blocks;
+use crate::view::InfoValue;
 
 /// 标签那一列多宽；值在右边，长了折行。名字太长时从中间省略到这么多字。
 const LABEL_WIDTH: f32 = 84.0;
@@ -38,7 +40,11 @@ pub(super) fn info(shell: &MainShell) -> Element<MainShell> {
                             .size(TextSize::Caption)
                             .tone(Tone::Muted)
                             .width(LABEL_WIDTH),
-                        paragraph(value.value.clone()).width(fill()),
+                        match &value.value {
+                            InfoValue::Text(words) =>
+                                Element::from(paragraph(words.clone()).width(fill())),
+                            InfoValue::Tags(tags) => tag_blocks(tags),
+                        },
                     ]
                     .gap(ROW_GAP)
                     .width(fill()),

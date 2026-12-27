@@ -22,6 +22,7 @@ pub use events::{
 };
 pub use executor::{
     check_administrator_transfer_conflicts, program_exit_reason, run_file_operation,
+    tag_access_error_text,
 };
 pub use outcome::{
     completed_migrations_change_path, completed_migrations_leaving_directory_tree,

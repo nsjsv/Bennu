@@ -26,7 +26,7 @@ impl PanelRow<'_> {
 fn operation_queue_display_tasks(
     queue: &FileOperationQueue,
 ) -> impl Iterator<Item = &FileOperationTask> {
-    queue.tasks().iter().rev()
+    queue.listed_tasks().rev()
 }
 
 /// 最新的在上面；同一时刻开始的保持各自原来的先后。
@@ -136,7 +136,8 @@ pub(crate) fn queue_indicator_ring(
         return QueueIndicatorRing::PausedIndeterminate;
     }
     // 文件任务没有确定进度时，进度环跟着 LocalSend 收发走。
-    if !queue.has_active_task() {
+    let working = queue.listed_tasks().any(|task| !task.status.is_terminal());
+    if !working {
         if let Some(fraction) = transfers.active_fraction() {
             return QueueIndicatorRing::Determinate {
                 fraction,
@@ -144,7 +145,7 @@ pub(crate) fn queue_indicator_ring(
             };
         }
     }
-    if queue.has_active_task() || transfers.has_active() {
+    if working || transfers.has_active() {
         QueueIndicatorRing::ActiveIndeterminate
     } else {
         QueueIndicatorRing::Hidden

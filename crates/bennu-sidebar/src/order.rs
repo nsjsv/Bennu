@@ -1,8 +1,9 @@
 //! 侧栏里各组、组里各项的先后：用户拖着换过的才记，没换过的照本来的样子排。主程序记，文件选择窗口照着排。
 //! 收藏、智能文件夹自己就是有先后的一串，直接改那一串，不在这里记。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use file_core::{tag_levels, Tag};
 use serde::{Deserialize, Serialize};
 
 use crate::tag_tree::TagTreeRow;
@@ -92,6 +93,22 @@ impl SidebarOrder {
         *record = remembered(shown, record);
     }
 
+    /// 全部标签拖成了 `shown` 的先后。只在同一层的几个之间算：真正排成什么样看 [`crate::tags_in_order`]，下层总跟着
+    /// 上层，拖出去的回到上层下面。
+    pub fn arrange_tags(&mut self, shown: &[Tag]) {
+        let mut keys = Vec::new();
+        let mut listed = HashSet::new();
+        for tag in shown {
+            let key = tag.name.key();
+            for (scope, _) in tag_levels(&key) {
+                if listed.insert(scope.to_owned()) {
+                    keys.push(scope.to_owned());
+                }
+            }
+        }
+        self.arrange_entries(SidebarSection::Tags, keys);
+    }
+
     /// `section` 组里记着的键换一个：`renames` 是旧的、新的。换了什么返回真。
     pub fn rename_entries<'a>(
         &mut self,
@@ -113,6 +130,18 @@ impl SidebarOrder {
             renamed = true;
         }
         renamed
+    }
+
+    /// 标签记着的先后：名字的比较写法。
+    pub fn tags(&self) -> &[String] {
+        self.entries
+            .get(SidebarSection::Tags.name())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn set_tags(&mut self, keys: Vec<String>) {
+        self.entries
+            .insert(SidebarSection::Tags.name().to_owned(), keys);
     }
 
     /// 标签树照记着的先后排：每一层里各自排，下层跟着上层走。
@@ -213,7 +242,7 @@ mod tests {
                 color: TagColor::Red,
             })
             .collect();
-        let rows = || tag_tree_rows(&known, None, &BTreeSet::from(["工作".to_owned()]));
+        let rows = || tag_tree_rows(&known, &BTreeSet::from(["工作".to_owned()]));
         let labels = |rows: Vec<TagTreeRow>| -> Vec<String> {
             rows.into_iter().map(|row| row.label).collect()
         };

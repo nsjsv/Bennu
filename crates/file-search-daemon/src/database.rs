@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
-use file_core::{Tag, TagColor, TagName};
+use file_core::{tag_levels, Tag, TagColor, TagName};
 
 use crate::error::{SearchError, SearchResult};
 use crate::extractor::ExtractionStatus;
@@ -12,6 +12,7 @@ use crate::path_encoding::{path_from_storage, storage_bytes};
 use crate::text_matching::{content_index_text, name_index_text, normalize_search_text};
 use content_cooldown::{content_cooldown_until_ms, fulltext_digest, record_cooling_file};
 use file_search::filter_semantics::tag_keys_storage_value;
+use file_search::{KnownTags, TagBranchFiles};
 use write_batch::WriteSavepoint;
 
 #[path = "database/content_cooldown.rs"]
@@ -496,20 +497,34 @@ fn tags_from_storage(value: &str) -> Vec<Tag> {
 }
 
 impl SearchDatabase {
-    /// 索引里出现过的全部标签（名字 + 颜色），按名字的比较写法再按颜色排好；同名同色不同大小写
-    /// 留按字节最小的那种写法（不随扫描顺序变，集合没变就不会误报变化）。只扫带标签的行（部分
-    /// 索引），每次提交后都要跑，不能随索引大小变慢。
-    pub(crate) fn known_tags(&self) -> SearchResult<Vec<Tag>> {
+    /// 索引里出现过的全部标签（名字 + 颜色）和每一支带着几个文件。标签按名字的比较写法再按颜色排好；
+    /// 同名同色不同大小写留按字节最小的那种写法（不随扫描顺序变，集合没变就不会误报变化）。只扫带标签的行
+    /// （部分索引），每次提交后都要跑，不能随索引大小变慢；标得一样的文件多半很多，先归并再拆开算。
+    pub(crate) fn known_tags(&self) -> SearchResult<KnownTags> {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT tags FROM files f INDEXED BY files_tagged
              WHERE tags <> '' AND {}",
             search::QUERY_VISIBLE_PREDICATE
         ))?;
-        let mut by_key = BTreeMap::new();
+        let mut files_tagged_alike: HashMap<String, u64> = HashMap::new();
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
-            let value: String = row.get(0)?;
+            let value = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            match files_tagged_alike.get_mut(value) {
+                Some(files) => *files += 1,
+                None => {
+                    files_tagged_alike.insert(value.to_owned(), 1);
+                }
+            }
+        }
+        let mut by_key = BTreeMap::new();
+        let mut branches: BTreeMap<String, (u64, BTreeMap<TagColor, u64>)> = BTreeMap::new();
+        for (value, files) in files_tagged_alike {
+            let mut held: BTreeMap<String, BTreeSet<TagColor>> = BTreeMap::new();
             for tag in tags_from_storage(&value) {
+                for (scope, _) in tag_levels(&tag.name.key()) {
+                    held.entry(scope.to_owned()).or_default().insert(tag.color);
+                }
                 let spelling = by_key
                     .entry(tag.identity())
                     .or_insert_with(|| tag.clone());
@@ -517,8 +532,25 @@ impl SearchDatabase {
                     *spelling = tag;
                 }
             }
+            for (scope, colors) in held {
+                let (all, by_color) = branches.entry(scope).or_default();
+                *all += files;
+                for color in colors {
+                    *by_color.entry(color).or_default() += files;
+                }
+            }
         }
-        Ok(by_key.into_values().collect())
+        Ok(KnownTags {
+            tags: by_key.into_values().collect(),
+            branches: branches
+                .into_iter()
+                .map(|(scope, (files, colors))| TagBranchFiles {
+                    scope,
+                    files,
+                    colors: colors.into_iter().collect(),
+                })
+                .collect(),
+        })
     }
 }
 

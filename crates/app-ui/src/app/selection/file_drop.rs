@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use crate::task::Task;
 use desktop_linux::FileAccess;
+use file_core::TagEdit;
 
 use super::super::FileBrowser;
 use super::OwnDrag;
@@ -87,6 +88,9 @@ impl FileBrowser {
                 .hand_paths_to(origin, |browser, paths| {
                     browser.send_paths_to_favorite(&fingerprint, paths)
                 }),
+            FileDropTarget::Tag(tag) => self.hand_paths_to(origin, |browser, paths| {
+                browser.edit_tags(paths.into(), vec![TagEdit::Add(tag)])
+            }),
             FileDropTarget::Shelf => self.hand_paths_to(origin, Self::put_on_shelf),
             // 拖进终端只是打路径：不动文件，按住修饰键也一样。
             FileDropTarget::Terminal(session) => {

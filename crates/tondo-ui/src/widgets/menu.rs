@@ -1,7 +1,7 @@
 //! 菜单：右键菜单、下拉框的菜单、子菜单。每个菜单是自己一块弹出的面，能超出窗口。指针移上去
 //! 高亮，有子菜单的一行移上去就打开；已经开着别的子菜单时，指针正往子菜单那边走就先不换（斜着
 //! 划过去不被路过的行抢走），不是往那边走就马上换；键盘上下选、回车点、右键进子菜单、左键退出来。
-//! 行比能占的高度多时在菜单里滚；滚轮只滚菜单，不交给后面的窗口。
+//! 行比能占的高度多时在菜单里滚；滚轮只滚菜单，不交给后面的窗口。一行也可以是一排圆点（[`dots`]）。
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -9,6 +9,7 @@ use std::time::Duration;
 use tondo::accesskit::{self, Node, Role, Toggled};
 use tondo::{FontWeight, Key, KeyInput, Painter, PointerButton, PointerShape, Rect, TextLine};
 
+use self::dots::{dots_width, DotsLook};
 use super::appear::{Appear, Appearance};
 use super::icon::{draw_icon, Icon};
 use super::menu_item::{Leading, Mark, MenuItem};
@@ -106,12 +107,14 @@ pub(crate) struct MenuPanel<S: 'static> {
     type_ahead: TypeAhead,
     /// 按开菜单的地方（开它的控件所在的面上的物理像素）：高光头一回从这里出来，用过就清掉。
     launch: Option<(f64, f64)>,
+    dots: DotsLook,
 }
 
-/// 一行里排好的字：名字、快捷键。
+/// 一行里排好的字：名字、快捷键、各个圆点的名字。
 struct RowText {
     label: TextLine,
     shortcut: Option<TextLine>,
+    dot_names: Vec<TextLine>,
 }
 
 /// 新开的一块菜单。`first_active` 是键盘打开的：先高亮第一行能点的。
@@ -159,6 +162,8 @@ fn panel<S: 'static>(
 ) -> MenuPanel<S> {
     let mut appear = Appear::hidden();
     appear.come();
+    let mut dots = DotsLook::default();
+    dots.follow(items.iter().flat_map(|item| &item.dots));
     MenuPanel {
         items,
         anchor,
@@ -187,6 +192,7 @@ fn panel<S: 'static>(
         fresh: true,
         type_ahead: TypeAhead::default(),
         launch: None,
+        dots,
     }
 }
 
@@ -202,12 +208,12 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     fn accessibility(&self, cx: &AccessCx<'_, S>) -> Option<Node> {
         let mut node = Node::new(Role::Menu);
         if let Some(active) = self.active {
-            node.set_active_descendant(cx.part(active));
+            node.set_active_descendant(cx.part(self.part_of(active)));
         }
         Some(node)
     }
 
-    /// 一行一块：分隔线也占一块（第几块就是第几行）。
+    /// 一行一块：分隔线也占一块（第几块就是第几行）；圆点一个一块，接在后面。
     fn accessible_parts(&self, cx: &AccessCx<'_, S>) -> Vec<Node> {
         let bounds = cx.bounds();
         self.items
@@ -216,6 +222,11 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             .map(|(index, item)| {
                 if item.separator {
                     return Node::new(Role::Splitter);
+                }
+                if !item.dots.is_empty() {
+                    let mut node = Node::new(Role::Group);
+                    node.set_label(item.label.as_str());
+                    return node;
                 }
                 let toggled = item.mark.map(|mark| match mark {
                     Mark::Check => Toggled::True,
@@ -246,6 +257,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 node.set_bounds(access_rect(row));
                 node
             })
+            .chain(self.dot_nodes(bounds, cx.scale()))
             .collect()
     }
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
@@ -262,6 +274,8 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 self.open = None;
             }
         }
+        self.dots
+            .follow(incoming.items.iter().flat_map(|item| &item.dots));
         self.items = incoming.items;
         self.anchor = incoming.anchor;
         self.tallest = incoming.tallest;
@@ -296,7 +310,13 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 .items
                 .iter()
                 .map(|item| RowText {
-                    label: text.line(&item.label, size, FontWeight::Regular),
+                    label: match item.dots.is_empty() {
+                        true => text.line(&item.label, size, FontWeight::Regular),
+                        false => text.line(&item.label, small, FontWeight::Regular),
+                    },
+                    dot_names: (item.dots.iter())
+                        .map(|dot| text.line(&dot.name, small, FontWeight::Regular))
+                        .collect(),
                     shortcut: item
                         .shortcut
                         .as_ref()
@@ -323,8 +343,11 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         // 放不下时右边让出滚动条那一条，字的地方不变。
         self.scrolls = height < 2.0 * PADDING + rows;
         let gutter = if self.scrolls { GUTTER - PADDING } else { 0.0 };
-        let width =
-            (widest + cx.px(2.0 * PADDING + leading + TRAILING + gutter)).max(cx.px(MIN_WIDTH));
+        let dots = self.dots_row().map_or(0.0, |row| {
+            2.0 * PADDING + dots_width(self.items[row].dots.len())
+        });
+        let width = (widest + cx.px(2.0 * PADDING + leading + TRAILING + gutter))
+            .max(cx.px(MIN_WIDTH.max(dots + gutter)));
         let own = constraints.fit(Frame::default(), Extent::new(width, cx.px(height)), scale);
         self.width = own.width / scale;
         self.size = (own.width.round() as i32, own.height.round() as i32);
@@ -352,11 +375,10 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         if shift != self.shift {
             self.shift = shift;
             if let Some(local) = self.local_pointer {
-                let under = self
-                    .row_under(local, scale)
-                    .filter(|index| self.items[*index].enabled());
+                let under = self.pressable_under(local, scale);
                 if self.active != under {
                     self.active = under;
+                    self.name_dot();
                     self.glow.content_moved();
                     cx.animate();
                 }
@@ -424,7 +446,8 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             return;
         };
         let icons = self.items.iter().any(|item| item.leading.is_some());
-        let px = |logical: f32| (logical * cx.scale).round() as i32;
+        let scale = cx.scale;
+        let px = |logical: f32| (logical * scale).round() as i32;
         // 滚到一半的行在上下内边距那里切齐；滚出去的不画（几百个字体的列表也只画露出来的十来行）。
         let visible = self.viewport(cx.scale).translate(bounds.x, bounds.y);
         if let Some((thumb, color)) = self.scroller.drawn_thumb(palette) {
@@ -453,6 +476,10 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     Rect::new(row.x + px(8.0), y, row.width - px(16.0), px(1.0).max(1)),
                     palette.outline.faded(0.5 * alpha),
                 );
+                continue;
+            }
+            if !item.dots.is_empty() {
+                self.paint_dots(painter, cx, (item, line), row, alpha);
                 continue;
             }
             let ink = if item.enabled() {
@@ -530,19 +557,22 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
             return Status::Handled;
         }
         match event {
-            Event::Activate(Pressed::Part(index)) => {
-                if self.items.get(*index).is_some_and(MenuItem::enabled) {
-                    self.press(*index, cx);
+            Event::Activate(Pressed::Part(part)) => {
+                let index = self.row_of_part(*part);
+                if self.items.get(index).is_some_and(MenuItem::enabled) {
+                    self.press(index, cx);
                 }
                 Status::Handled
             }
             Event::PointerMoved { x, y } => {
                 // 灰的行、分隔线、上下的空白上都不高亮；有子菜单的才去开它的子菜单。
                 self.local_pointer = Some(local(*x, *y));
-                let row = self
-                    .row_under(local(*x, *y), scale)
-                    .filter(|index| self.items[*index].enabled());
-                self.highlight(row, cx);
+                let pointed = self.dots.pointed;
+                let row = self.pressable_under(local(*x, *y), scale);
+                match row == self.active && pointed != self.dots.pointed {
+                    true => self.highlighted(cx),
+                    false => self.highlight(row, cx),
+                }
                 self.glow.pointer_moved();
                 let target = row.filter(|index| !self.items[*index].submenu.is_empty());
                 self.aim((*x, *y), target, cx);
@@ -578,10 +608,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                 y,
                 button: PointerButton::Primary,
             } => {
-                if let Some(index) = self
-                    .row_under(local(*x, *y), scale)
-                    .filter(|index| self.items[*index].enabled())
-                {
+                if let Some(index) = self.pressable_under(local(*x, *y), scale) {
                     self.press(index, cx);
                 }
                 Status::Handled
@@ -605,6 +632,9 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
                     };
                     self.highlight(next, cx);
                     self.reveal(next);
+                    Status::Handled
+                }
+                key @ (Key::Left | Key::Right) if self.step_dot(key == Key::Right, cx) => {
                     Status::Handled
                 }
                 Key::Right => {
@@ -650,6 +680,7 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         let look = (self.appear.look(), self.glow.look());
         let mut change = Change::paint_if(&(self.painted, self.painted_glow), &look);
         (self.painted, self.painted_glow) = look;
+        change |= self.dots.step(seconds);
         // 行是自己画的：滚到新的位置要重排（记下挪了多少）、重画。
         let scrolled = self.scroller.animate(seconds);
         if scrolled.change.relayouts() {
@@ -657,7 +688,10 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
         }
         Animation {
             change,
-            running: !self.appear.is_settled() || self.glow.is_running() || scrolled.running,
+            running: !self.appear.is_settled()
+                || self.glow.is_running()
+                || scrolled.running
+                || !self.dots.is_settled(),
             ..Animation::IDLE
         }
     }
@@ -667,6 +701,8 @@ impl<S: 'static> Widget<S> for MenuPanel<S> {
     }
 }
 
+#[path = "menu_dots.rs"]
+mod dots;
 #[path = "menu_rows.rs"]
 mod rows;
 #[path = "menu_submenu.rs"]

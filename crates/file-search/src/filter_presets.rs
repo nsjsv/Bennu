@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone};
 use crate::{
     normalize_extension_tokens, normalize_size_range, FilterInputError, MimePattern,
     SearchEntryTypeRule, SearchFileKind, SearchFilters, SearchMatchMode, SearchTextScope,
-    SizeRange, TagFilter, TimeRange,
+    SizeRange, TagFilters, TimeRange,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,8 +236,8 @@ pub struct SearchFilterPresetState {
     pub custom_extensions: String,
     pub custom_size_min: String,
     pub custom_size_max: String,
-    /// 都要有的标签（筛选栏的标签按钮、`标签:`、侧栏的标签）。
-    pub required_tags: Vec<TagFilter>,
+    /// 筛选栏的标签按钮、`标签:`、侧栏的标签。
+    pub tags: TagFilters,
 }
 
 impl Default for SearchFilterPresetState {
@@ -252,7 +252,7 @@ impl Default for SearchFilterPresetState {
             custom_extensions: String::new(),
             custom_size_min: String::new(),
             custom_size_max: String::new(),
-            required_tags: Vec::new(),
+            tags: TagFilters::default(),
         }
     }
 }
@@ -298,13 +298,13 @@ impl SearchFilterPresetState {
             && (!self.custom_size_min.trim().is_empty() || !self.custom_size_max.trim().is_empty())
     }
 
-    /// 没有搜索词时这些筛选自己就是要找的东西：手写的后缀、手写的大小、要有的标签（侧栏点
+    /// 没有搜索词时这些筛选自己就是要找的东西：手写的后缀、手写的大小、标签（侧栏点
     /// 标签就是只按它找）。类型、时间只缩小范围，单靠它们仍是空闲态。搜索页和文件模式的
     /// 超级框都按这一条放行。
     pub fn searches_without_terms(&self) -> bool {
         self.custom_extensions_are_active()
             || self.custom_size_has_intent()
-            || !self.required_tags.is_empty()
+            || !self.tags.is_empty()
     }
 
     pub fn reset(&mut self) {
@@ -313,21 +313,6 @@ impl SearchFilterPresetState {
 
     pub fn is_default(&self) -> bool {
         self == &Self::default()
-    }
-
-    pub fn requires_tag(&self, tag: &TagFilter) -> bool {
-        self.required_tags
-            .iter()
-            .any(|required| same_tag_filter(required, tag))
-    }
-
-    pub fn toggle_required_tag(&mut self, tag: TagFilter) {
-        if self.requires_tag(&tag) {
-            self.required_tags
-                .retain(|required| !same_tag_filter(required, &tag));
-        } else {
-            self.required_tags.push(tag);
-        }
     }
 
     pub fn query_filters_at<Tz>(&self, now: DateTime<Tz>) -> Result<SearchFilters, String>
@@ -365,14 +350,9 @@ impl SearchFilterPresetState {
             created,
             extensions,
             size,
-            required_tags: self.required_tags.clone(),
+            tags: self.tags.clone(),
         })
     }
-}
-
-/// 名字不分大小写；颜色要一样（「任何颜色」和「红色」是两个筛选）。
-pub fn same_tag_filter(left: &TagFilter, right: &TagFilter) -> bool {
-    left.color == right.color && file_core::tag_key(&left.name) == file_core::tag_key(&right.name)
 }
 
 fn filter_input_error_message(error: FilterInputError) -> String {

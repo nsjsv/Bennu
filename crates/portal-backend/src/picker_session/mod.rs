@@ -536,6 +536,7 @@ impl PickerSession {
             }
             SessionMessage::SidebarTagPressed { filter } => self.sidebar_tag_pressed(filter),
             SessionMessage::SidebarTagFoldToggled { key } => self.sidebar_tag_fold_toggled(key),
+            SessionMessage::SidebarAllTagsToggled => self.sidebar_all_tags_toggled(),
             SessionMessage::SidebarDevicePressed { id } => self.sidebar_device_pressed(id),
             SessionMessage::SidebarConnectionPressed { id } => self.sidebar_connection_pressed(id),
             SessionMessage::SidebarDeviceActionFinished { id, outcome } => {

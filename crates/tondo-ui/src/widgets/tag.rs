@@ -1,4 +1,4 @@
-//! 能删的小块（预览里的一个后缀）：圆的淡灰底、小字，后面一个 ×。点 × 的范围是 × 那一头整个高、24 宽，不只图标那
+//! 能删的小块（预览里的一个后缀、文件上的一个标签）：圆的淡灰底、小字，前面可以有一个颜色点，后面一个 ×。点 × 的范围是 × 那一头整个高、24 宽，不只图标那
 //! 12 像素；悬停只在 × 外面垫一个小圆（窗口那一块悬停底），不包整块：能点的只有它。Tab 停在 × 上，空格、回车、
 //! Delete、Backspace 删。删掉以后后面的滑过来、加的淡入，由装它们的 [`crate::wrap`] 管。
 
@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use tondo::{accesskit, FontWeight, Key, Painter, PointerButton, PointerShape, Rect, TextLine};
 
+use super::choice::Dot;
 use super::icon::{draw_icon, Icon};
 use super::press::{hand, Pressable};
 use crate::element::Element;
@@ -17,11 +18,17 @@ use crate::widget::{
 };
 
 /// 字离左边多远、和 × 那一头隔多远、× 那一头多宽、离右边多远、整块多高（逻辑像素）。
-const LEADING: f32 = 12.0;
+pub(super) const LEADING: f32 = 12.0;
 const SPACING: f32 = 2.0;
 pub(super) const MARK_WIDTH: f32 = 24.0;
 const TRAILING: f32 = 2.0;
 const HEIGHT: f32 = 26.0;
+/// 颜色点多大、离左边和字多远（逻辑像素）。
+const DOT: f32 = 8.0;
+const DOT_LEADING: f32 = 9.0;
+const DOT_GAP: f32 = 6.0;
+/// 有颜色点时字离左边多远。
+pub(super) const DOT_INSET: f32 = DOT_LEADING + DOT + DOT_GAP;
 /// × 多大、悬停时垫的小圆多大（逻辑像素）。
 const MARK: f32 = 12.0;
 const MARK_HALO: f32 = 20.0;
@@ -31,6 +38,7 @@ pub(super) type Action<S> = Rc<dyn Fn(&mut S)>;
 /// 还没交给树的能删的小块。
 pub struct Tag<S: 'static> {
     label: String,
+    dot: Option<Dot>,
     on_remove: Option<Action<S>>,
 }
 
@@ -38,11 +46,18 @@ pub struct Tag<S: 'static> {
 pub fn tag<S: 'static>(label: impl Into<String>) -> Tag<S> {
     Tag {
         label: label.into(),
+        dot: None,
         on_remove: None,
     }
 }
 
 impl<S: 'static> Tag<S> {
+    /// 字前面一个颜色点。
+    pub fn dot(mut self, dot: Dot) -> Self {
+        self.dot = Some(dot);
+        self
+    }
+
     /// 点 × 时做什么：应用把它删掉。
     pub fn on_remove(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_remove = Some(Rc::new(action));
@@ -60,6 +75,7 @@ impl<S: 'static> From<Tag<S>> for Element<S> {
         Element::with_children(
             TagBody {
                 label: tag.label,
+                dot: tag.dot,
                 shaped: None,
             },
             children,
@@ -70,14 +86,28 @@ impl<S: 'static> From<Tag<S>> for Element<S> {
 /// 底和字；× 是子控件。
 pub(crate) struct TagBody {
     label: String,
+    dot: Option<Dot>,
     shaped: Option<(f32, TextLine)>,
+}
+
+impl TagBody {
+    /// 字离左边多远（逻辑像素）。
+    fn leading(&self) -> f32 {
+        match self.dot {
+            Some(_) => DOT_INSET,
+            None => LEADING,
+        }
+    }
 }
 
 impl<S: 'static> Widget<S> for TagBody {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: TagBody = newer(newer_widget);
+        let recolored = Change::layout_if(&self.dot.is_some(), &incoming.dot.is_some())
+            | Change::paint_if(&self.dot, &incoming.dot);
+        self.dot = incoming.dot;
         if incoming.label == self.label {
-            return Change::NONE;
+            return recolored;
         }
         self.label = incoming.label;
         self.shaped = None;
@@ -92,7 +122,7 @@ impl<S: 'static> Widget<S> for TagBody {
         }
         let text = self.shaped.as_ref().expect("刚排好").1.width().ceil();
         let height = cx.px(HEIGHT).round();
-        let mut width = cx.px(LEADING) + text;
+        let mut width = cx.px(self.leading()) + text;
         if let Some(mark) = cx.children().first().copied() {
             let (x, mark_width) = ((width + cx.px(SPACING)).round(), cx.px(MARK_WIDTH).round());
             cx.measure(mark, Constraints::tight(mark_width, height));
@@ -109,15 +139,40 @@ impl<S: 'static> Widget<S> for TagBody {
     }
 
     fn paint(&self, painter: &mut Painter, cx: &mut PaintCx<'_>) {
-        let rect = cx.bounds;
-        let palette = &cx.theme.palette;
-        painter.fill_rounded_rect(rect, rect.height as f32 / 2.0, palette.high);
         if let Some((_, line)) = &self.shaped {
-            let x = rect.x + cx.px(LEADING).round() as i32;
-            let y = rect.y + ((rect.height as f32 - line.height()) / 2.0).round() as i32;
-            line.draw(painter, cx.text, x, y, palette.text);
+            let text_end = cx.px(self.leading()).round() as i32 + line.width().ceil() as i32;
+            let width = text_end + cx.px(LEADING).ceil() as i32;
+            paint_block(painter, cx, cx.bounds, self.dot, line, width);
         }
     }
+}
+
+/// 一块的底、颜色点、名字。名字和右边的留白一共到 `width`（物理像素）为止，长了截断。
+pub(super) fn paint_block(
+    painter: &mut Painter,
+    cx: &mut PaintCx<'_>,
+    block: Rect,
+    dot: Option<Dot>,
+    line: &TextLine,
+    width: i32,
+) {
+    let palette = &cx.theme.palette;
+    painter.fill_rounded_rect(block, block.height as f32 / 2.0, palette.high);
+    let leading = match dot {
+        Some(dot) => {
+            let center = (
+                block.x as f32 + cx.px(DOT_LEADING + DOT / 2.0),
+                block.y as f32 + block.height as f32 / 2.0,
+            );
+            painter.fill_circle(center, cx.px(DOT / 2.0), dot.color(palette));
+            DOT_INSET
+        }
+        None => LEADING,
+    };
+    let leading = cx.px(leading).round() as i32;
+    let y = block.y + ((block.height as f32 - line.height()) / 2.0).round() as i32;
+    let room = width - leading - cx.px(LEADING).floor() as i32;
+    line.draw_fitted(painter, cx.text, block.x + leading, y, room, palette.text);
 }
 
 /// 拿掉 `label` 的 ×（小块后面、停靠栏的面板头上）：给它的地方整个能点。

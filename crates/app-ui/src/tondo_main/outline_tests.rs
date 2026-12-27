@@ -15,6 +15,7 @@ use super::MainShell;
 use crate::app::archive_creation::ArchiveCreationMessage;
 use crate::app::checksum::ChecksumMessage;
 use crate::app::launcher_editing::LauncherPage;
+use crate::app::tags::{TagMessage, TagNamingTarget, TagSurface};
 use crate::model::{
     AdvancedNewFolderMode, AdvancedNewFolderState, BatchRenameMessage, BatchRenameRuleKind,
     BrowserLocation, BrowserViewMode, ConvertDefaults, ConvertEdit, ConvertPage, ConvertSource,
@@ -97,6 +98,26 @@ fn renaming(shell: &mut MainShell, view_mode: BrowserViewMode) {
     shell.rename_focus = Some((path, 0..1));
 }
 
+/// 侧栏里就地新建标签，打好 `name` 按了回车；名字不对的留在那里说明。
+fn naming_a_tag(shell: &mut MainShell, name: &str) {
+    let messages = [
+        TagMessage::NamingStarted(TagSurface::Sidebar, TagNamingTarget::New { under: None }),
+        TagMessage::NamingInputChanged(name.to_owned()),
+    ];
+    for message in messages {
+        drop(shell.browser.update(Message::Tags(message)));
+    }
+    if !name.is_empty() {
+        drop(
+            shell
+                .browser
+                .update(Message::Tags(TagMessage::NamingSubmitted)),
+        );
+    }
+    let naming = shell.browser.tag_naming.as_ref().expect("还在打");
+    assert_eq!(naming.error.is_some(), !name.is_empty());
+}
+
 fn cut_in(shell: MainShell) -> Vec<(tondo::Rect, tondo::Rect)> {
     let mut runtime = Runtime::new(shell);
     runtime.configure(MAIN_WINDOW, SIZE, 1.0);
@@ -119,7 +140,7 @@ fn cut_in(shell: MainShell) -> Vec<(tondo::Rect, tondo::Rect)> {
 #[test]
 fn no_control_in_the_main_window_has_its_outline_cut() {
     type Open = (&'static str, fn(&mut MainShell));
-    let opened: [Open; 21] = [
+    let opened: [Open; 26] = [
         ("什么都没开", |_| {}),
         ("转换", |shell| {
             let browser = &mut shell.browser;
@@ -178,9 +199,37 @@ fn no_control_in_the_main_window_has_its_outline_cut() {
         ("编辑标签", |shell| {
             let browser = &mut shell.browser;
             let targets = [PathBuf::from("/files/a.txt")].into();
-            let message = crate::app::tags::TagMessage::EditorRequested(targets);
+            let message = TagMessage::EditorRequested(targets);
             drop(browser.update(Message::Tags(message)));
             assert!(browser.tag_editor.is_some());
+        }),
+        ("侧栏里新建标签", |shell| naming_a_tag(shell, "")),
+        ("侧栏里标签名不对", |shell| {
+            naming_a_tag(shell, "a,b")
+        }),
+        ("所有标签", |shell| {
+            run(shell, Message::Tags(TagMessage::AllTagsOpened));
+        }),
+        ("几个标签一起看", |shell| {
+            let named = |name: &str| file_search::TagFilter {
+                name: name.to_owned(),
+                color: None,
+            };
+            let shown = [
+                Message::Tags(TagMessage::SidebarTagOpened(named("red"))),
+                Message::SearchTagToggled(named("工作/发票")),
+                Message::Tags(TagMessage::TagExcluded(named("blue"))),
+                Message::Tags(TagMessage::PageFiltersOpened),
+            ];
+            for message in shown {
+                drop(shell.browser.update(message));
+            }
+        }),
+        ("所有标签里新建", |shell| {
+            run(shell, Message::Tags(TagMessage::AllTagsOpened));
+            let target = TagNamingTarget::New { under: None };
+            let naming = TagMessage::NamingStarted(TagSurface::Page, target);
+            run(shell, Message::Tags(naming));
         }),
         ("网络连接", |shell| {
             let browser = &mut shell.browser;

@@ -15,8 +15,8 @@ use crate::model::{
     PROTOCOL_VERSION,
 };
 use crate::query_state::QueryState;
-use crate::writer::KnownTags;
 use crate::{SearchPathPreferences, VersionedSearchPathPreferences};
+use file_search::KnownTags;
 
 use super::{
     nothing_counted_yet, read_service_request, read_service_request_before,
@@ -339,7 +339,7 @@ impl TagWatch {
     /// 写库线程退出（索引重开）时结束，客户端自己重连。服务退出时由服务端直接取消。
     pub(super) async fn serve(mut self) -> SearchResult<()> {
         loop {
-            let tags = self.known_tags.borrow_and_update().to_vec();
+            let tags = self.known_tags.borrow_and_update().clone();
             write_service_event(&mut self.stream, &SearchServiceEvent::KnownTags(tags)).await?;
             let mut probe = [0_u8; 1];
             tokio::select! {

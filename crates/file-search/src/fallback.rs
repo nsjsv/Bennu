@@ -333,11 +333,11 @@ mod tests {
             hits
         };
         let mut work = directory_query(content.path().to_path_buf(), "");
-        work.filters.required_tags = vec![filter("工作", None)];
+        work.filters.tags = filter("工作", None).into();
         let mut both = work.clone();
-        both.filters.required_tags.push(filter("发票", None));
+        both.filters.tags.want(filter("发票", None));
         let mut red_work = work.clone();
-        red_work.filters.required_tags = vec![filter("工作", Some(file_core::TagColor::Red))];
+        red_work.filters.tags = filter("工作", Some(file_core::TagColor::Red)).into();
 
         let work_hits = run(&work);
         assert_eq!(

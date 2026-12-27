@@ -5,6 +5,7 @@ use file_operations::QueuedFileOperation;
 
 use super::item::take_left_behind;
 use super::{FileOperationHistoryItem, HistoryDirection, HistoryEntry, TaskEnd};
+use crate::tag_names::TagNamesChange;
 
 /// 正在重放的一条记录。
 #[derive(Debug, Clone)]
@@ -55,6 +56,21 @@ pub(crate) enum ReplayAdvance {
         finished: Vec<FileOperationHistoryItem>,
         remaining: Option<HistoryEntry>,
     },
+}
+
+impl ReplayAdvance {
+    /// 下一项是整支改标签的：设置里跟着换的那几样，朝哪个方向再做一遍。
+    pub(crate) fn tag_names(&self) -> Option<(&TagNamesChange, HistoryDirection)> {
+        match self {
+            Self::Next { replayed, .. } => match &replayed.item {
+                FileOperationHistoryItem::ChangeTags {
+                    names: Some(names), ..
+                } => Some((names, replayed.replay.direction)),
+                _ => None,
+            },
+            Self::Done { .. } | Self::Stopped { .. } => None,
+        }
+    }
 }
 
 impl ReplayWork {

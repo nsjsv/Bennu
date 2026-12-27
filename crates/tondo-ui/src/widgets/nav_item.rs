@@ -1,5 +1,5 @@
-//! 侧栏里的一项：图标（或颜色点、转圈）加名字，右边可以有一个控件。选中时换强调色，底色是导航垫在底下的选中块、
-//! 窗口那一块悬停底。
+//! 侧栏里的一项：图标（或颜色点、转圈）加名字，右边可以有一个控件，控件左边还可以有一样小东西（几个文件）。选中时换强调色，
+//! 底色是导航垫在底下的选中块、窗口那一块悬停底。
 
 use std::rc::Rc;
 
@@ -21,6 +21,7 @@ use super::{
 use crate::element::Element;
 use crate::glow::{Parking, Spot};
 use crate::theme::Theme;
+use crate::tree::NodeId;
 use crate::units::{Constraints, Extent};
 use crate::widget::{
     newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
@@ -34,8 +35,9 @@ pub(super) struct NavItem<S: 'static> {
     pub(super) presence: Presence,
     pub(super) selected: bool,
     pub(super) picked: bool,
-    /// 名字右边的控件；交给树以后就空了。
+    /// 名字右边的控件；交给树以后就空了，下面一样也是。
     pub(super) trailing: Option<Element<S>>,
+    pub(super) aside: Option<Element<S>>,
     /// 方向键选到了这一项：接过焦点。
     pub(super) takes_focus: bool,
     pub(super) choose: Option<ChooseAction<S>>,
@@ -48,12 +50,12 @@ pub(super) struct NavItem<S: 'static> {
 }
 
 /// 新描述不带来的：拖着文件停在这一项上、放得进去的样子淡入淡出和画出来的浓淡（按 4096 取整），排好的名字，
-/// 右边的控件多宽（物理像素，没有是 0）。
+/// 名字右边的东西从离右边多远起（物理像素）。
 pub(super) struct ItemState {
     dropping: Spring,
     drop_shown: i32,
     shaped: Option<(f32, TextLine)>,
-    trailing_width: f32,
+    right: f32,
 }
 
 impl Default for ItemState {
@@ -62,7 +64,7 @@ impl Default for ItemState {
             dropping: Spring::new(0.0, SpringParams::FADE),
             drop_shown: 0,
             shaped: None,
-            trailing_width: 0.0,
+            right: 0.0,
         }
     }
 }
@@ -98,6 +100,23 @@ impl<S: 'static> NavItem<S> {
     fn light(&mut self, lit: bool, cx: &mut EventCx<'_, S>) {
         self.state.dropping.set_target(f64::from(u8::from(lit)));
         cx.invalidate(Change::ANIMATE);
+    }
+
+    /// 从右往左摆名字右边的控件、控件左边的那一样。
+    fn place_right(&mut self, cx: &mut LayoutCx<'_, S>, own: Extent, children: &[NodeId]) {
+        let room = Constraints::new(own.width, own.height);
+        let mut right = cx.px(INSET / 2.0);
+        for node in children {
+            let extent = cx.measure(*node, room);
+            let left = own.width - right - extent.width;
+            cx.place(
+                *node,
+                left.round(),
+                ((own.height - extent.height) / 2.0).round(),
+            );
+            right += extent.width;
+        }
+        self.state.right = right;
     }
 
     /// 图标那一格的左边离自己左边多远（逻辑像素）。
@@ -149,7 +168,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         // 哪个是哪个按 key 认：图标换成转圈时右边的控件还是原来那个。
         let mark = mark.map(|mark: Element<S>| mark.key("mark"));
         let trailing = self.trailing.take().map(|control| control.key("trailing"));
-        Children::New(mark.into_iter().chain(trailing).collect())
+        let aside = self.aside.take().map(|aside| aside.key("aside"));
+        Children::New(mark.into_iter().chain(trailing).chain(aside).collect())
     }
 
     fn pointer_shape(&self) -> PointerShape {
@@ -182,10 +202,10 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             self.state.shaped = Some((size, line));
         }
         let own = constraints.min;
-        let mut children = cx.children().into_iter();
+        let children = cx.children();
         let marked = matches!(self.mark, NavMark::Dots(_)) || self.presence == Presence::Busy;
-        if marked {
-            let mark = children.next().expect("颜色点、转圈是头一个");
+        let (marks, right) = children.split_at(usize::from(marked));
+        if let [mark] = *marks {
             let extent = cx.measure(mark, Constraints::new(own.width, own.height));
             let left = cx.px(self.mark_left()) + (cx.px(ICON) - extent.width) / 2.0;
             cx.place(
@@ -194,17 +214,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
                 ((own.height - extent.height) / 2.0).round(),
             );
         }
-        if let Some(control) = children.next() {
-            let extent = cx.measure(control, Constraints::new(own.width, own.height));
-            cx.place(
-                control,
-                (own.width - extent.width - cx.px(INSET / 2.0)).round(),
-                ((own.height - extent.height) / 2.0).round(),
-            );
-            self.state.trailing_width = extent.width;
-        } else {
-            self.state.trailing_width = 0.0;
-        }
+        self.place_right(cx, own, right);
         own
     }
 
@@ -255,10 +265,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
             let x = frame.right() + cx.px(ICON_GAP).round() as i32;
             // 放不下时末尾省略，不让字被项的边、右边的控件切掉半个。
-            let right = match self.state.trailing_width {
-                0.0 => cx.px(INSET),
-                width => width + cx.px(INSET / 2.0),
-            };
+            let right = self.state.right.max(cx.px(INSET));
             let color = match (lit, here) {
                 (true, _) => palette.on_accent_soft,
                 (false, true) => palette.text,

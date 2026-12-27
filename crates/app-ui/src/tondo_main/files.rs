@@ -13,8 +13,9 @@ use file_operations::IncomingMember;
 use tondo::{DragOrigin, KeyInput, TransferKinds};
 use tondo_ui::{
     awaiting, button, column, container, details, drop_area, fill, folded_input, in_place, layers,
-    list, menu_item, progress_ring, row, see_through, space, swap, text, unfold, Align, Column,
-    Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder, TextSize, Tone,
+    list, menu_item, progress_ring, row, see_through, space, swap, tag_strip, text, unfold, Align,
+    Column, Corner, DropArea, Element, List, MenuItem, ScrollMotion, Selection, SortOrder,
+    TextSize, Tone,
 };
 
 use super::entry_items::{of_entries, pane_shown, unfolding_in_groups};
@@ -36,6 +37,7 @@ use crate::model::{
 };
 use crate::shortcuts::{KeyArea, KeyPress};
 use crate::thumbnail_cache::LIST_THUMBNAIL_EDGE;
+use crate::tondo_theme::tag_dot;
 use crate::transfer_placeholder_view::{ListRowLayout, ListTransferRow};
 use crate::visible_entries::VisibleEntryStatusRow;
 
@@ -192,7 +194,8 @@ fn next_steps(search: &SearchWorkspaceState) -> Vec<Element<MainShell>> {
         let home = SearchFilterPick::Scope(SearchDirectoryScope::Home);
         step(tr!("Search all of Home"), Message::SearchFilterPicked(home))
     });
-    let unfiltered = (!search.filters.is_default())
+    let unfiltered = search
+        .is_filtered()
         .then(|| step(tr!("Reset filters"), Message::SearchFiltersReset));
     wider.into_iter().chain(unfiltered).collect()
 }
@@ -584,6 +587,13 @@ fn entry_cell(
             }
             entry_marks::faded_entry(shell, entry, row(parts).align(Align::Center).into())
         }
+        ListColumnKind::Tags => {
+            // 还没读到时先空着。
+            let tags = entry.tags().unwrap_or_default().iter();
+            let tags = tags.map(|tag| (tag.name.as_str().to_owned(), tag_dot(tag.color)));
+            let strip = tag_strip(tags.collect());
+            entry_part(pane, entry.path(), EntryPart::Column(kind as usize), strip)
+        }
         kind => {
             let value = text(column_text(browser, entry, &entry.metadata(), kind))
                 .size(TextSize::Caption)
@@ -682,7 +692,7 @@ pub(super) fn pane_focused(pane: BrowserPaneId) -> impl Fn(&mut MainShell, bool)
     }
 }
 
-/// 文字框（搜索、改名、编辑地址、超级输入框）开着时键盘归它，不然归文件列表。摆工具栏时也不归文件列表：
+/// 文字框（搜索、改名、编辑地址、超级输入框、给标签打名字、「标签…」浮窗）开着时键盘归它，不然归文件列表。摆工具栏时也不归文件列表：
 /// 文件区压暗了，键归面板（筛选框）。
 pub(super) fn files_take_keys(shell: &MainShell) -> bool {
     let browser = &shell.browser;
@@ -690,6 +700,8 @@ pub(super) fn files_take_keys(shell: &MainShell) -> bool {
         && browser.renaming.is_none()
         && browser.address_editing.is_none()
         && browser.super_box.is_none()
+        && !browser.tag_name_takes_keys()
+        && browser.tag_editor.is_none()
         && browser.toolbar_editing.is_none()
         // 终端拿着键盘，或者开着它的回看搜索（键在搜索框里）：都不是文件区的。
         && !browser.terminal_panel.is_focused()

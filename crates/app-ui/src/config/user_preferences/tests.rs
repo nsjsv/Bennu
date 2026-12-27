@@ -447,6 +447,7 @@ fn favorites_keep_what_was_set_about_them_across_saves() {
         hidden_in_sidebar: true,
     }];
     config.sidebar_local_send_folded = true;
+    config.sidebar_tags_folded = true;
 
     let stored = UserPreferences::from_user_config(&config).to_stored();
     let interpreted = UserPreferences::from_stored(stored, &default_user_config());
@@ -456,6 +457,7 @@ fn favorites_keep_what_was_set_about_them_across_saves() {
         config.transfer_favorite_devices
     );
     assert!(interpreted.preferences.sidebar_local_send_folded);
+    assert!(interpreted.preferences.sidebar_tags_folded);
     assert!(interpreted.unrecognized.into_keys().is_empty());
 }
 

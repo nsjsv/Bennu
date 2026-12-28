@@ -38,6 +38,7 @@ pub(crate) mod preview_panel;
 mod preview_reveal;
 pub(crate) mod remote_preview_cache;
 mod row_position;
+mod scroll_bars;
 pub(crate) mod sqlite_preview;
 pub(crate) mod subscription;
 pub mod svg_fonts;

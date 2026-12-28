@@ -515,6 +515,38 @@ fn dragging_the_scroll_bar_scrolls_the_document() {
     );
 }
 
+/// 放大到页比面板宽：下边有横着的滚动条，拖到最右看得见页的右边。
+#[test]
+fn a_page_wider_than_the_panel_scrolls_sideways_with_the_bar_below() {
+    let mut document = ten_pages();
+    document.set_zoom(2.0).expect("放大一倍");
+    render_wanted(&mut document);
+    let mut viewer = Viewer::reading(PreviewLoadSurface::MainWindow, document, 1.0);
+    viewer.settle();
+    // 放大以后停在正中，滑块在中间。
+    let y = f64::from(HEIGHT) - 7.0;
+    viewer.send(InputEvent::PointerMoved { x: 150.0, y });
+    viewer.send(InputEvent::PointerPressed {
+        x: 150.0,
+        y,
+        button: PointerButton::Primary,
+    });
+    viewer.send(InputEvent::PointerMoved { x: 900.0, y });
+    viewer.send(InputEvent::PointerReleased {
+        x: 900.0,
+        y,
+        button: PointerButton::Primary,
+    });
+    let document = viewer.runtime.app().shown();
+    let end = document.content_width() - WIDTH as f32;
+    assert!(end > 100.0, "页比面板宽");
+    assert!(
+        (document.horizontal_offset() - end).abs() < 1.0,
+        "到了最右：{}",
+        document.horizontal_offset()
+    );
+}
+
 #[test]
 fn a_rendered_page_fades_in_from_blank_paper() {
     let mut viewer = Viewer::reading(PreviewLoadSurface::MainWindow, ten_blank_pages(), 1.0);

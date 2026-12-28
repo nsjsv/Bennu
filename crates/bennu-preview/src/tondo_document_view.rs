@@ -2,12 +2,10 @@
 //! （文档按它决定渲染哪几页），文档自己跳了（翻页、缩放、跳到匹配）就跟着跳。
 //!
 //! 页是白纸（颜色不跟主题），渲染好的页图按页的大小画上去；搜索匹配、当前那处、选中的字按页内比例画成
-//! 半透明色块；还没渲染好的先是一张白纸，图到了淡入，等久了才写「正在渲染」。右边一条滚动条。按下、拖、双击换成页内比例交给文档（拖选、选词）；键盘：PageUp/PageDown/Home/End 翻页，+/-/0 缩放，
+//! 半透明色块；还没渲染好的先是一张白纸，图到了淡入，等久了才写「正在渲染」。右边一条滚动条，页比面板宽时下边也有一条。按下、拖、双击换成页内比例交给文档（拖选、选词）；键盘：PageUp/PageDown/Home/End 翻页，+/-/0 缩放，
 //! Ctrl+滚轮缩放，Ctrl+F 搜索、F3 下一处、Ctrl+C 复制。
 
-use std::cell::Cell;
 use std::marker::PhantomData;
-use std::rc::Rc;
 use std::time::Duration;
 
 use bennu_localization::tr;
@@ -29,6 +27,7 @@ use crate::engine::PreviewLoadSurface;
 use crate::preview::{PreviewContent, PreviewSize, PreviewState};
 use crate::preview_message::PreviewMessage;
 use crate::preview_reveal::LOADING_HINT_DELAY;
+use crate::scroll_bars::{place_scroll_bar, DraggedTo};
 use crate::text_document::SearchDirection;
 use crate::tondo_panel::PreviewHost;
 
@@ -45,7 +44,10 @@ const SAME_OFFSET: f32 = 0.5;
 pub(crate) fn document_view<H: PreviewHost>(surface: PreviewLoadSurface) -> DocumentView<H> {
     DocumentView {
         state: State::default(),
-        bar: Some(scroll_bar(0.0, 1.0).into()),
+        bars: Some(vec![
+            scroll_bar(Axis::Vertical, 0.0, 1.0).into(),
+            scroll_bar(Axis::Horizontal, 0.0, 1.0).into(),
+        ]),
         surface,
         host: PhantomData,
     }
@@ -53,8 +55,8 @@ pub(crate) fn document_view<H: PreviewHost>(surface: PreviewLoadSurface) -> Docu
 
 pub(crate) struct DocumentView<H: 'static> {
     state: State,
-    /// 滚动条：新建时交给框架，之后在排版时照滚到哪更新。
-    bar: Option<Element<H>>,
+    /// 竖着、横着的滚动条：新建时交给框架，之后在排版时照滚到哪更新。
+    bars: Option<Vec<Element<H>>>,
     /// 在停靠栏还是预览窗口里：排出来多大按它交给宿主。
     surface: PreviewLoadSurface,
     host: PhantomData<fn(&H)>,
@@ -68,8 +70,9 @@ struct State {
     pending: (f32, f32),
     vertical: Glide,
     horizontal: Glide,
-    /// 滚动条拖到了哪（0 到 1），排版时照着滚。
-    thumb: Rc<Cell<Option<f64>>>,
+    /// 竖着、横着的滚动条拖到了哪，排版时照着滚。
+    thumb: DraggedTo,
+    thumb_across: DraggedTo,
     /// 上次看到的文档位置：文档自己挪了（不是照着报上去的挪的）就跟着跳。
     seen: Option<(f32, f32)>,
     /// 上次报上去的：位置、视口高、文档的排版代号。
@@ -254,6 +257,10 @@ impl State {
             self.offset.1 = (fraction * f64::from(max_y)) as f32;
             self.vertical.stop();
         }
+        if let Some(fraction) = self.thumb_across.take() {
+            self.offset.0 = (fraction * f64::from(max_x)) as f32;
+            self.horizontal.stop();
+        }
         let (right, down) = std::mem::take(&mut self.pending);
         self.offset = (
             (self.offset.0 + right).clamp(0.0, max_x),
@@ -387,22 +394,50 @@ impl State {
 }
 
 impl<H: PreviewHost> DocumentView<H> {
-    /// 右边的滚动条：滑块照滚到哪、看得见几成摆，拖到哪记下来，排版时照着滚。
-    fn place_bar(&self, cx: &mut LayoutCx<'_, H>, content_height: f32, own: Extent) {
-        let room = own.height / self.state.scale;
-        let hidden = (content_height - room).max(0.0);
-        let position = match hidden > 0.0 {
-            true => self.state.offset.1 / hidden,
-            false => 0.0,
+    /// 右边、下边的滚动条：滑块照滚到哪、看得见几成摆，拖到哪记下来，排版时照着滚。
+    fn place_bars(
+        &self,
+        cx: &mut LayoutCx<'_, H>,
+        document: &PagedDocumentPreview,
+        room: Extent,
+        own: Extent,
+    ) {
+        let [down, across] = cx.children()[..] else {
+            unreachable!("两条滚动条");
         };
-        let share = (room / content_height.max(room)).into();
-        let thumb = self.state.thumb.clone();
-        let bar = scroll_bar(position.into(), share)
-            .on_drag(move |_host: &mut H, at| thumb.set(Some(at)));
-        let bar = cx.update_child(cx.children()[0], bar.into());
-        let width = cx.px(SCROLL_GUTTER);
-        cx.measure(bar, Constraints::tight(width, own.height));
-        cx.place(bar, own.width - width, 0.0);
+        // 面板拉窄的那一刻，文档还是照原来的宽排的，要等它重排：那不算页比面板宽，横条不闪出来。
+        let wider = document.centered_horizontal_offset() * 2.0 >= SAME_OFFSET;
+        let content_width = if wider {
+            document.content_width()
+        } else {
+            room.width
+        };
+        let reach = |offset: f32, content: f32, room: f32| {
+            let hidden = content - room;
+            match hidden > 0.0 {
+                true => ((offset / hidden).into(), (room / content).into()),
+                false => (0.0, 1.0),
+            }
+        };
+        let (width, height) = (own.width.round() as i32, own.height.round() as i32);
+        let bar = cx.px(SCROLL_GUTTER).round() as i32;
+        let state = &self.state;
+        place_scroll_bar(
+            cx,
+            down,
+            Axis::Vertical,
+            reach(state.offset.1, document.content_height(), room.height),
+            &state.thumb,
+            Rect::from_edges(width - bar, 0, width, height),
+        );
+        place_scroll_bar(
+            cx,
+            across,
+            Axis::Horizontal,
+            reach(state.offset.0, content_width, room.width),
+            &state.thumb_across,
+            Rect::from_edges(0, height - bar, (width - bar).max(0), height),
+        );
     }
 
     /// 排版时定下要交的事，在事件里交（排版时改不了应用）。
@@ -432,8 +467,8 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
     }
 
     fn children(&mut self, _app: &H) -> Children<H> {
-        match self.bar.take() {
-            Some(bar) => Children::New(vec![bar]),
+        match self.bars.take() {
+            Some(bars) => Children::New(bars),
             None => Children::Keep,
         }
     }
@@ -465,7 +500,7 @@ impl<H: PreviewHost> Widget<H> for DocumentView<H> {
                 self.state.sync(document, room);
                 self.state.place_pages(cx, document, room);
                 self.state.queue_report(document, room);
-                self.place_bar(cx, document.content_height(), own);
+                self.place_bars(cx, document, room, own);
             }
             None => {
                 self.state.pages.clear();

@@ -9,10 +9,8 @@
 //! 翻页、Home/End 到头到尾，Ctrl+F 查找、Ctrl+G 跳行、F3 下一处，Ctrl+加减 0 改字号、Alt+Z 换行；Esc 先关查找条再
 //! 取消选区。查找条本身、右键菜单、拖滑块后面接着搬（见 `.trellis/tasks/12-14-tondo-preview-window/design.md`）。
 
-use std::cell::Cell;
 use std::marker::PhantomData;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use tondo::{Axis, Color, FontWeight, Painter, Paragraph, PointerButton, Rect, TextLine, Transfer};
@@ -25,6 +23,7 @@ use tondo_ui::{
 
 use crate::preview_message::PreviewMessage;
 use crate::row_position::RowPosition;
+use crate::scroll_bars::{place_scroll_bar, DraggedTo};
 use crate::text_document::{
     ClipboardTarget, JumpPlace, TextPosition, TextPreviewDocument, TextViewerEvent, TextViewport,
     ViewerJump,
@@ -52,6 +51,15 @@ const AUTOSCROLL_GAIN: f32 = 20.0;
 const AUTOSCROLL_MAX: f32 = 4000.0;
 /// 右边留给滚动条的一条多宽（逻辑像素），和滚动区一样：字不伸进去，滑块不盖字。
 const BAR_WIDTH: f32 = 14.0;
+
+/// 正文下面空多少（逻辑像素）。不换行时总给横着的滚动条留着那一条：滚着滚着露出一行长的、横条出来时，字不挪。
+fn bottom_room(view: TextViewSettings) -> f32 {
+    if view.wrap {
+        PADDING
+    } else {
+        BAR_WIDTH
+    }
+}
 
 /// 停靠栏、预览窗口里的文本：`path` 是看的哪个文件（文档换成别的文件时不画旧的）。
 pub(crate) fn text_viewer<H: PreviewHost>(path: PathBuf, view: TextViewSettings) -> TextViewer<H> {
@@ -110,12 +118,13 @@ struct State {
     autoscroll: f32,
     /// 拖着选时指针在正文区里的位置（逻辑像素，已经夹进正文区）：自动滚的每一帧按它重新放光标。
     drag_at: (f32, f32),
-    /// 滚动条拖到了哪（滚动条交回来，排版时照着滚）。
-    thumb: Rc<Cell<Option<f32>>>,
+    /// 竖着、横着的滚动条拖到了哪（滚动条交回来，排版时照着滚）。
+    thumb: DraggedTo,
+    thumb_across: DraggedTo,
     /// 拖到了窗口外、等引擎读过来的这一阵，滑块先画在拖到的地方。
-    thumb_waiting: Option<f32>,
-    /// 滚动条这个子控件已经建了。
-    bar_made: bool,
+    thumb_waiting: Option<f64>,
+    /// 两条滚动条已经建了。
+    bars_made: bool,
     /// 右键菜单：复制、全选（只用鼠标的人靠它复制）。
     menu: EditMenu,
 }
@@ -224,27 +233,41 @@ impl<H: PreviewHost> TextViewer<H> {
 }
 
 impl<H: PreviewHost> TextViewer<H> {
-    /// 右边的滚动条：滑块按位置、看得见的占多少摆，拖到哪交回来（排版时照着滚）。
-    fn place_bar(&mut self, cx: &mut LayoutCx<'_, H>, document: &TextPreviewDocument, own: Extent) {
-        let Some(&bar) = cx.children().first() else {
-            return;
+    /// 右边、下边的滚动条：滑块按滚到哪、看得见几成摆，拖到哪记下来，排版时照着滚。横着的只管正文，行号栏不跟着滚。
+    fn place_bars(&self, cx: &mut LayoutCx<'_, H>, document: &TextPreviewDocument, own: Extent) {
+        let [down, across] = cx.children()[..] else {
+            unreachable!("两条滚动条");
         };
         let state = &self.state;
         let fraction = state
             .thumb_waiting
-            .unwrap_or_else(|| state.position.fraction(document));
+            .unwrap_or_else(|| state.position.fraction(document).into());
         let share = if document.is_empty() {
             1.0
         } else {
             state.position.share(document)
         };
-        let dragged = state.thumb.clone();
-        let element = scroll_bar(f64::from(fraction), f64::from(share))
-            .on_drag(move |_host: &mut H, at| dragged.set(Some(at as f32)));
-        let bar = cx.update_child(bar, element.into());
-        let width = cx.px(BAR_WIDTH);
-        cx.measure(bar, Constraints::tight(width, own.height));
-        cx.place(bar, own.width - width, 0.0);
+        let (width, height) = (own.width.round() as i32, own.height.round() as i32);
+        let bar = cx.px(BAR_WIDTH).round() as i32;
+        let beside = Rect::from_edges(width - bar, 0, width, height);
+        let reach = (fraction, share.into());
+        place_scroll_bar(cx, down, Axis::Vertical, reach, &state.thumb, beside);
+        let hidden = state.max_scroll_x(self.view.wrap);
+        let reach = match hidden > 0.0 {
+            true => (state.scroll_x / hidden, state.text_width / state.widest),
+            false => (0.0, 1.0),
+        };
+        let left = cx.px(state.gutter_width + GUTTER_GAP).round() as i32;
+        let below = Rect::from_edges(left, height - bar, (width - bar).max(left), height);
+        let reach = (reach.0.into(), reach.1.into());
+        place_scroll_bar(
+            cx,
+            across,
+            Axis::Horizontal,
+            reach,
+            &state.thumb_across,
+            below,
+        );
     }
 
     /// 看得见的范围变了就排一条报告。滚着的时候（滚轮、触控板滑行）只在引擎用得上时报：每条报告都是一条应用消息。
@@ -362,11 +385,14 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
     }
 
     fn children(&mut self, _app: &H) -> Children<H> {
-        if self.state.bar_made {
+        if self.state.bars_made {
             return Children::Keep;
         }
-        self.state.bar_made = true;
-        Children::New(vec![scroll_bar(0.0, 1.0).into()])
+        self.state.bars_made = true;
+        Children::New(vec![
+            scroll_bar(Axis::Vertical, 0.0, 1.0).into(),
+            scroll_bar(Axis::Horizontal, 0.0, 1.0).into(),
+        ])
     }
 
     /// 占满给的地方（和查找条一起竖着排时占剩下的）。
@@ -389,6 +415,7 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         if document.is_empty() {
             self.state.rows.clear();
             self.state.numbers.clear();
+            self.state.widest = 0.0;
             if self.state.empty.is_none() {
                 let line = cx.text().line(
                     &bennu_localization::tr!("(empty file)"),
@@ -410,7 +437,7 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
             }
         }
         self.queue_report(document);
-        self.place_bar(cx, document, own);
+        self.place_bars(cx, document, own);
         self.state.menu.sync_labels(cx);
         let has_selection = self.state.selected().is_some();
         cx.set_float(self.state.menu.panel(Editing::ReadOnly, has_selection));
@@ -433,8 +460,8 @@ impl<H: PreviewHost> Widget<H> for TextViewer<H> {
         let text_area = Rect::new(
             text_left,
             text_top,
-            (bounds.right() - px(PADDING) - text_left).max(0),
-            (bounds.bottom() - px(PADDING) - text_top).max(0),
+            (bounds.right() - px(BAR_WIDTH) - text_left).max(0),
+            (bounds.bottom() - px(bottom_room(self.view)) - text_top).max(0),
         );
         if let Some(empty) = &state.empty {
             empty.draw(painter, cx.text, text_area.x, text_area.y, palette.faint);

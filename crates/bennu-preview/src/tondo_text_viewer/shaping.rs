@@ -11,8 +11,8 @@ use crate::text_view::TextViewSettings;
 use crate::tondo_panel::PreviewHost;
 
 use super::{
-    apply_jump, ShapedNumber, ShapedRow, State, TextViewer, BAR_WIDTH, GUTTER_GAP, GUTTER_PADDING,
-    MIN_DIGITS, PADDING,
+    apply_jump, bottom_room, ShapedNumber, ShapedRow, State, TextViewer, BAR_WIDTH, GUTTER_GAP,
+    GUTTER_PADDING, MIN_DIGITS, PADDING,
 };
 
 /// 字号（逻辑像素）换成排字用的物理像素。
@@ -157,7 +157,8 @@ impl<H: PreviewHost> TextViewer<H> {
         state.text_width =
             (logical(own.width) - state.gutter_width - GUTTER_GAP - PADDING * 2.0 - BAR_WIDTH)
                 .max(0.0);
-        state.position.viewport_height = (logical(own.height) - PADDING * 2.0).max(0.0);
+        state.position.viewport_height =
+            (logical(own.height) - PADDING - bottom_room(view)).max(0.0);
         if state.revision != Some(document.revision()) {
             state.revision = Some(document.revision());
             state.position.keep_heights_within(document);
@@ -176,13 +177,17 @@ impl<H: PreviewHost> TextViewer<H> {
             state.vertical.stop();
             let jump = match state.thumb_waiting {
                 // 前一处还没读到：这一处排在它后面。就地滚过去的话，它到了又把画面带走。
-                Some(_) => Some(state.position.jump_to_fraction(document, fraction)),
-                None => state.position.scroll_to_fraction(document, fraction),
+                Some(_) => Some(state.position.jump_to_fraction(document, fraction as f32)),
+                None => (state.position).scroll_to_fraction(document, fraction as f32),
             };
             state.thumb_waiting = jump.map(|_| fraction);
             state
                 .outbox
                 .extend(jump.map(TextViewerEvent::JumpRequested));
+        }
+        if let Some(fraction) = state.thumb_across.take() {
+            state.horizontal.stop();
+            state.scroll_x = fraction as f32 * state.max_scroll_x(view.wrap);
         }
         state.position.normalize(document);
         let (down, right) = std::mem::take(&mut state.pending);

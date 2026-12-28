@@ -28,6 +28,7 @@ use crate::tondo_panel::PreviewHost;
 struct Host {
     engine: PreviewEngine,
     sent: Vec<PreviewMessage>,
+    view: TextViewSettings,
     /// 像引擎那样替文档读：在读的那些，下一件事来的时候读完（读得没有拖得快）。`None` 是只记消息。
     reading: Option<Vec<TextRead>>,
 }
@@ -76,7 +77,7 @@ impl PreviewHost for Host {
     fn preview_panel_sized(&mut self, _surface: PreviewLoadSurface, _size: PreviewSize) {}
 
     fn text_view(&self) -> TextViewSettings {
-        TextViewSettings::default()
+        self.view
     }
 }
 
@@ -88,8 +89,7 @@ impl App for Host {
             .as_ref()
             .expect("开着文档");
         let bar = crate::tondo_find_bar::find_bar(self, document);
-        let viewer =
-            text_viewer(PathBuf::from(PATH), TextViewSettings::default()).find_open(bar.is_some());
+        let viewer = text_viewer(PathBuf::from(PATH), self.view).find_open(bar.is_some());
         let mut parts: Vec<Element<Self>> = bar.into_iter().collect();
         parts.push(viewer.into());
         tondo_ui::column(parts).into()
@@ -120,15 +120,20 @@ impl Viewer {
     }
 
     fn with(document: TextPreviewDocument) -> Self {
-        Self::hosted(document, None)
+        Self::hosted(document, TextViewSettings::default(), None)
     }
 
-    fn hosted(document: TextPreviewDocument, reading: Option<Vec<TextRead>>) -> Self {
+    fn hosted(
+        document: TextPreviewDocument,
+        view: TextViewSettings,
+        reading: Option<Vec<TextRead>>,
+    ) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::MainWindow);
         engine.text_preview_document = Some(document);
         let mut runtime = Runtime::new(Host {
             engine,
             sent: Vec::new(),
+            view,
             reading,
         });
         runtime.configure(
@@ -423,7 +428,7 @@ fn dragging_the_scroll_bar_repaints_the_text() {
 fn dragging_through_a_large_file_shows_the_places_on_the_way() {
     let document = document_from_bytes(lines(200_000), TextJump::Start);
     let len = document.len() as f64;
-    let mut viewer = Viewer::hosted(document, Some(Vec::new()));
+    let mut viewer = Viewer::hosted(document, TextViewSettings::default(), Some(Vec::new()));
     let x = f64::from(WIDTH) - 7.0;
     viewer.press(x, 20.0);
     let before = viewer.reports().len();
@@ -446,6 +451,40 @@ fn dragging_through_a_large_file_shows_the_places_on_the_way() {
     let last = viewer.reports().last().expect("报了").first_row as f64 / len;
     assert!((0.65..0.75).contains(&last), "停在松手的地方：{last}");
     viewer.assert_the_screen_is_up_to_date();
+}
+
+/// 不换行、有放不下的长行：下边有横着的滚动条，拖到最右看得见行尾。换行时没有。
+#[test]
+fn long_lines_scroll_sideways_with_the_bar_below() {
+    let y = HEIGHT - 7;
+    let showing = |wrap| {
+        let line = format!("start {} finish\n", "x".repeat(300));
+        let document = document_from_bytes(line.repeat(50).into_bytes(), TextJump::Start);
+        let view = TextViewSettings {
+            wrap,
+            ..TextViewSettings::default()
+        };
+        Viewer::hosted(document, view, None)
+    };
+    let has_bar = |viewer: &Viewer| {
+        let blank = viewer.canvas.rgba_at(WIDTH - 2, HEIGHT - 2);
+        (0..WIDTH - 20).any(|x| viewer.canvas.rgba_at(x, y) != blank)
+    };
+    assert!(!has_bar(&showing(true)));
+
+    let mut viewer = showing(false);
+    assert!(has_bar(&viewer));
+    let y = f64::from(y);
+    viewer.press(60.0, y);
+    viewer.send(InputEvent::PointerMoved { x: 900.0, y });
+    viewer.release(900.0, y);
+    viewer.assert_the_screen_is_up_to_date();
+    viewer.press(360.0, 20.0);
+    viewer.release(360.0, 20.0);
+    viewer.press(360.0, 20.0);
+    viewer.release(360.0, 20.0);
+    let copied = viewer.ctrl("c").copy;
+    assert_eq!(copied, Some(Transfer::Text("finish".to_owned())));
 }
 
 #[test]

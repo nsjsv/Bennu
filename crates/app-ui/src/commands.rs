@@ -275,17 +275,13 @@ pub(crate) fn thumbnail_commands(cache_dir: PathBuf, works: Vec<ThumbnailWork>) 
     }))
 }
 
-/// 关于页的开源仓库链接；点击后交给系统默认浏览器。
-const ABOUT_REPOSITORY_URL: &str = "https://github.com/nsjsv/Bennu";
+pub(crate) const REPOSITORY_URL: &str = "https://github.com/nsjsv/Bennu";
 
-pub(crate) fn open_about_repository_link_command() -> Task<Message> {
+/// 「关于」里的链接（仓库、新版本的发布页），交给系统默认浏览器。
+pub(crate) fn open_web_page_command(address: String) -> Task<Message> {
     Task::perform(
-        async {
-            open_url(ABOUT_REPOSITORY_URL)
-                .await
-                .map_err(|error| error.to_string())
-        },
-        Message::AboutRepositoryLinkOpened,
+        async move { open_url(&address).await.map_err(|error| error.to_string()) },
+        Message::WebPageOpened,
     )
 }
 

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
-    container, context_menu, drag_window, fill, icon, icon_button, menu_item, overflow_row,
-    picture_button, row, space, stretch, suggestions, swap, text, text_input, tooltip,
+    container, context_menu, drag_window, fill, icon, icon_button, layers, menu_item, overflow_row,
+    picture_button, row, see_through, space, stretch, suggestions, swap, text, text_input, tooltip,
     window_button, Align, Corner, Edges, Element, MenuItem, Stretch, TextSize, Tone, WindowButton,
     Yields,
 };
@@ -23,6 +23,7 @@ use crate::app::toolbar_icons::ToolbarGlyph;
 use crate::model::Message;
 use crate::shortcuts::KeyPress;
 use crate::toolbar::{RowItems, ToolbarBar, ToolbarItem};
+use crate::update_dot::update_dot;
 use crate::view::keyboard_status;
 
 const INSET: f32 = 12.0;
@@ -350,14 +351,24 @@ pub(super) fn window_controls_for(
         .collect()
 }
 
-/// 打开设置窗口。
+/// 打开设置窗口。有没看过的新版本时角上一个小圆点，提示里说是哪一版。
 pub(super) fn settings_button(shell: &MainShell) -> Element<MainShell> {
-    tooltip(
+    let unseen = shell.browser.unseen_release();
+    let hint = unseen.map_or_else(
+        || tr!("Settings"),
+        |version| tr!("Settings (version %1 is available)", version),
+    );
+    let button = tooltip(
         icon_button(shell.pictures.symbol(IconSymbol::Settings))
             .on_press(|shell: &mut MainShell| shell.dispatch(Message::SettingsOpened)),
-        tr!("Settings"),
-    )
-    .into()
+        hint,
+    );
+    // 在齿轮的右上方，不压着它的线；点到圆点也是点按钮。
+    let dot = container(update_dot(unseen.is_some())).padding(5.0);
+    layers(vec![button.into(), see_through(dot)])
+        .align(Align::End)
+        .align_y(Align::Start)
+        .into()
 }
 
 #[cfg(test)]

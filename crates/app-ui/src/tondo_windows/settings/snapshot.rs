@@ -30,6 +30,8 @@ pub(crate) struct SettingsSnapshot {
     /// 开着二级页（日志、编辑一个动作）时它的名字：顶上一条换成返回和它。
     pub(super) subpage: Option<String>,
     pub(super) page: Page,
+    /// 有新版本还没在「关于」里看过：分类栏的「关于」上一个小圆点。
+    pub(super) unseen_release: bool,
     /// 开着的确认框问的是什么。
     pub(super) confirming: Option<Confirmation>,
 }
@@ -78,6 +80,7 @@ impl SettingsSnapshot {
             category,
             subpage,
             page,
+            unseen_release: browser.unseen_release().is_some(),
             confirming: Confirmation::of(browser),
         }
     }

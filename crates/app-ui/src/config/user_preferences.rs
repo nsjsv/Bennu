@@ -99,6 +99,7 @@ pub(crate) struct UserPreferences {
     pub(crate) color_scheme: ColorSchemePreset,
     pub(crate) hand_pointer_on_controls: bool,
     pub(crate) gpu_acceleration: bool,
+    pub(crate) updates: super::UpdatePreferences,
     pub(crate) file_icon_style: FileIconStyle,
     pub(crate) context_menus: ContextMenuPreferences,
     pub(crate) toolbars: crate::toolbar::ToolbarLayout,
@@ -175,6 +176,7 @@ impl UserPreferences {
             color_scheme: config.color_scheme,
             hand_pointer_on_controls: config.hand_pointer_on_controls,
             gpu_acceleration: config.gpu_acceleration,
+            updates: config.updates.clone(),
             file_icon_style: config.file_icon_style,
             context_menus: config.context_menus.clone(),
             toolbars: config.toolbars.clone(),
@@ -250,6 +252,7 @@ impl UserPreferences {
         config.color_scheme = self.color_scheme;
         config.hand_pointer_on_controls = self.hand_pointer_on_controls;
         config.gpu_acceleration = self.gpu_acceleration;
+        config.updates = self.updates.clone();
         config.file_icon_style = self.file_icon_style;
         config.context_menus = self.context_menus.clone();
         config.toolbars = self.toolbars.clone();
@@ -368,6 +371,7 @@ impl UserPreferences {
         stored.color_scheme = self.color_scheme.config_value().to_owned();
         stored.hand_pointer_on_controls = Some(self.hand_pointer_on_controls);
         stored.gpu_acceleration = self.gpu_acceleration;
+        stored.updates = self.updates.clone();
         stored.file_icon_style = Some(self.file_icon_style.config_value().to_owned());
         stored.context_menu_layouts = Some(stored_context_menu_layouts(&self.context_menus));
         stored.toolbars = stored_toolbars(&self.toolbars, &self.toolbar_icons);
@@ -640,6 +644,7 @@ impl UserPreferences {
                 .hand_pointer_on_controls
                 .unwrap_or(default_preferences.hand_pointer_on_controls),
             gpu_acceleration: stored.gpu_acceleration,
+            updates: stored.updates.clone(),
             // None = 旧版本数据，用默认的彩色图标。
             file_icon_style: match stored.file_icon_style.as_deref() {
                 None => default_preferences.file_icon_style,

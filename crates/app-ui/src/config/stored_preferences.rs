@@ -264,6 +264,8 @@ pub(crate) struct StoredUserPreferences {
     /// 双击文件区空白处执行什么（`none`、内置命令或动作的存储名）；None = 旧版本数据。
     #[serde(default)]
     pub blank_double_click: Option<String>,
+    #[serde(flatten)]
+    pub updates: super::UpdatePreferences,
 }
 
 /// 收藏设备条目:fingerprint 是 LocalSend 设备身份(证书指纹)。
@@ -403,6 +405,7 @@ impl Default for StoredUserPreferences {
             sidebar_local_send_folded: false,
             sidebar_folded: Default::default(),
             blank_double_click: None,
+            updates: Default::default(),
         }
     }
 }

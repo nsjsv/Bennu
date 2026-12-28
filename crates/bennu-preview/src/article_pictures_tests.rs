@@ -153,7 +153,10 @@ async fn pictures_on_the_web_are_downloaded_without_saying_who_is_reading() {
 
     let too_large = DOWNLOAD_LIMIT_BYTES as usize + 1;
     let (link, _) = website("200 OK", vec![0; too_large]).await;
-    let reason = tr!("larger than %1", format_file_size(DOWNLOAD_LIMIT_BYTES));
+    let reason = tr!(
+        "larger than %1",
+        bennu_localization::format_file_size(DOWNLOAD_LIMIT_BYTES)
+    );
     assert_eq!(outcome(&home, wanted(&link)).await, Err(reason));
 
     let nobody = TcpListener::bind("127.0.0.1:0")

@@ -3,14 +3,15 @@
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
-    container, drag_window, icon_button, nav, pages, row, scroll, swap, text, Align, Edges,
-    Element, TextSize,
+    container, drag_window, icon_button, nav, nav_entry, pages, row, scroll, swap, text, Align,
+    Edges, Element, TextSize,
 };
 
 use super::snapshot::{Page, SettingsSnapshot};
 use crate::model::{Message, SettingsCategory, WindowControlSide};
 use crate::tondo_windows::app::{close_button, header_row, WindowsApp, CLOSE_INSET, HEADER_HEIGHT};
 use crate::tondo_windows::page::{sheet, SHEET_INSET};
+use crate::update_dot::update_dot;
 
 /// 没记过大小时开多大、最小多大（放大前的逻辑像素，跟着界面字号放大）：按内容定，分类栏整列放得下、
 /// 不用滚；宽到配色刚好排四列（卡片不比缩略图宽出多少），多留两像素，各种缩放取整后也不掉成三列。
@@ -58,13 +59,19 @@ impl SettingsSnapshot {
 
     /// 分类栏里：顶上是窗口的名字，下面是各个分类。
     fn rail(&self, app: &WindowsApp) -> Element<WindowsApp> {
+        use SettingsCategory::*;
         let entries = |categories: &[SettingsCategory]| {
             categories
                 .iter()
-                .map(|category| (category.label(), app.symbol(category.icon()), *category))
+                .map(|category| {
+                    let entry = nav_entry(category.label(), app.symbol(category.icon()), *category);
+                    match category {
+                        About => entry.aside(update_dot(self.unseen_release)),
+                        _ => entry,
+                    }
+                })
                 .collect::<Vec<_>>()
         };
-        use SettingsCategory::*;
         let nav = nav(self.category)
             // 按用途分几组，组和组只靠留白分开。
             .section("", entries(&[General, Appearance]))

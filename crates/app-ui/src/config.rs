@@ -51,6 +51,8 @@ pub(crate) use stored_preferences::{
     COLUMN_WIDTH_ADJUST_MODE_UNIFORM, LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING,
     LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,
 };
+mod updates;
+pub(crate) use updates::{UpdateLastCheck, UpdatePreferences};
 mod user_config_loading;
 pub(crate) use user_config_loading::{
     load_user_config_for_app_config, read_user_preferences_without_repair,
@@ -353,6 +355,7 @@ pub(crate) struct UserConfig {
     pub(crate) hand_pointer_on_controls: bool,
     /// 所有窗口都用显卡画。关着时只有放视频的窗口用。
     pub(crate) gpu_acceleration: bool,
+    pub(crate) updates: UpdatePreferences,
     /// 文件、文件夹图标用彩色的还是跟文字同色的线条图标。
     pub(crate) file_icon_style: bennu_theme::file_icons::FileIconStyle,
     pub(crate) browser_view_mode: BrowserViewMode,
@@ -508,6 +511,7 @@ pub(crate) fn default_user_config() -> UserConfig {
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
         gpu_acceleration: false,
+        updates: UpdatePreferences::default(),
         file_icon_style: bennu_theme::file_icons::FileIconStyle::Colored,
         browser_view_mode: BrowserViewMode::Columns,
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,
@@ -586,6 +590,7 @@ pub(crate) fn ui_thread_startup_config() -> UserConfig {
         color_scheme: ColorSchemePreset::Default,
         hand_pointer_on_controls: false,
         gpu_acceleration: false,
+        updates: UpdatePreferences::default(),
         file_icon_style: bennu_theme::file_icons::FileIconStyle::Colored,
         browser_view_mode: BrowserViewMode::Columns,
         visible_column_count: DEFAULT_VISIBLE_COLUMN_COUNT,

@@ -91,6 +91,7 @@ impl FileBrowser {
         subscriptions.push(storage_change_subscription());
         subscriptions.extend(self.network_neighborhood_subscriptions());
         subscriptions.extend(color_subscriptions());
+        subscriptions.extend(self.update_check_subscription());
         if self.user_config.file_icon_style == FileIconStyle::System {
             subscriptions.push(icon_theme_subscription());
         }

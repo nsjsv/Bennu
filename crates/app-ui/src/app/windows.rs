@@ -80,6 +80,7 @@ impl FileBrowser {
             (SettingsCategory::About, Some(SettingsSubpage::Logs)) => {
                 self.refresh_application_logs()
             }
+            (SettingsCategory::About, _) => self.mark_release_seen(),
             (SettingsCategory::Appearance, _) => self.read_installed_fonts(),
             (SettingsCategory::General, _) => crate::commands::installed_terminals_command(),
             _ => Task::none(),
@@ -113,7 +114,7 @@ impl FileBrowser {
             return Task::none();
         }
         self.settings_subpage = None;
-        Task::none()
+        self.refresh_visible_settings_page()
     }
 
     /// 窗口图标跟着界面的深浅走（系统深浅、设置里改的都算）：update 出口比一次。外壳每次报窗口时按它给图标

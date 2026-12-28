@@ -258,6 +258,7 @@ impl FileBrowser {
             rendering_gpu_preference: user_config.rendering_gpu_preference,
             restart_notice_visible: false,
             troubleshooting_info_copied: false,
+            update_check: Default::default(),
             installed_fonts: font_settings::InstalledFontList::default(),
             installed_terminals: Vec::new(),
             startup_rendering,

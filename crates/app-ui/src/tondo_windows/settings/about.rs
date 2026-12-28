@@ -1,9 +1,13 @@
 //! 「关于」：程序图标、名字、版本，许可证，仓库链接、日志、复制排错信息；日志是它下面的二级页。
 
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{column, container, paragraph, swap, text, Align, Edges, Element, TextSize, Tone};
+use semver::Version;
+use tondo_ui::{
+    column, container, paragraph, swap, switch, text, Align, Edges, Element, TextSize, Tone,
+};
 
 use super::chrome::page;
+use crate::app::updates::{UpdateCheck, UpdateMessage};
 use crate::app::FileBrowser;
 use crate::formatting::format_system_time;
 use crate::model::{ApplicationLogLevel, Message, SettingsSubpage};
@@ -13,17 +17,73 @@ use crate::tondo_windows::page::{dependent, group, inset, link, notice, setting,
 /// 品牌名，不翻译。
 const APP_DISPLAY_NAME: &str = "Bennu";
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AboutPage {
+    newer_release: Option<Version>,
+    /// 「检查更新」下面那行小字；还没查过时没有。
+    check: Option<Note>,
+    checks_itself: bool,
     /// 刚复制过排错信息：说明换成「复制好了」。
     copied: bool,
 }
 
 impl AboutPage {
     pub(super) fn of(browser: &FileBrowser) -> Self {
+        let updates = &browser.user_config().updates;
+        let newer_release = browser.newer_release().cloned();
+        let last_checked = updates.last_check.as_ref().map(|last| {
+            let time = format_system_time(last.at);
+            Note::Hint(match newer_release {
+                Some(_) => tr!("Last checked: %1", time),
+                None => tr!("Last checked: %1. No newer version.", time),
+            })
+        });
         Self {
+            check: match &browser.update_check {
+                UpdateCheck::Idle => last_checked,
+                UpdateCheck::Running => Some(Note::Hint(tr!("Checking..."))),
+                UpdateCheck::Failed(reason) => {
+                    Some(Note::Error(tr!("Could not check for updates: %1", reason)))
+                }
+            },
+            newer_release,
+            checks_itself: updates.automatic,
             copied: browser.troubleshooting_info_copied,
         }
+    }
+
+    /// 「更新」一组：有新版本时最上面一行说是哪一版。
+    fn updates(&self, app: &WindowsApp) -> Element<WindowsApp> {
+        let update = |message: UpdateMessage| {
+            move |app: &mut WindowsApp| app.send(Message::Update(message.clone()))
+        };
+        let newer = self.newer_release.as_ref().map(|version| {
+            link(
+                tr!("Version %1 is available", version),
+                Some(Note::Hint(tr!(
+                    "See what is new and get it in your browser."
+                ))),
+                app.symbol(IconSymbol::ArrowUpRight),
+                update(UpdateMessage::ReleasePageRequested(version.clone())),
+            )
+        });
+        let check = link(
+            tr!("Check for Updates"),
+            self.check.clone(),
+            app.symbol(IconSymbol::Refresh),
+            update(UpdateMessage::CheckRequested),
+        );
+        let toggle = update(UpdateMessage::AutomaticToggled);
+        let automatic = setting(
+            tr!("Check for updates automatically"),
+            Some(Note::Hint(tr!(
+                "Once a day. Only reads the latest version number from GitHub."
+            ))),
+            switch(String::new(), self.checks_itself)
+                .on_toggle(move |app: &mut WindowsApp, _| toggle(app)),
+        );
+        let rows = newer.into_iter().chain([check, automatic]).collect();
+        group(Some(tr!("Updates")), rows)
     }
 
     pub(super) fn view(&self, app: &WindowsApp) -> Element<WindowsApp> {
@@ -52,6 +112,7 @@ impl AboutPage {
                 })
                 .width(tondo_ui::fill())
                 .into(),
+            self.updates(app),
             group(
                 Some(tr!("License")),
                 vec![

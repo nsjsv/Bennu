@@ -662,20 +662,21 @@ impl FileBrowser {
             Message::SettingsSubpageOpened(subpage) => self.select_settings_subpage(subpage),
             Message::SettingsSubpageClosed => self.close_settings_subpage(),
             Message::AboutRepositoryLinkPressed => {
-                crate::commands::open_about_repository_link_command()
+                crate::commands::open_web_page_command(crate::commands::REPOSITORY_URL.to_owned())
             }
             Message::TroubleshootingInfoCopyRequested => self.copy_troubleshooting_info(),
             Message::TroubleshootingInfoGathered(text) => {
                 self.finish_troubleshooting_info_copy(text)
             }
-            Message::AboutRepositoryLinkOpened(Ok(())) => {
+            Message::WebPageOpened(Ok(())) => {
                 self.retract_global_error(GlobalErrorSource::Launch);
                 Task::none()
             }
-            Message::AboutRepositoryLinkOpened(Err(error)) => {
+            Message::WebPageOpened(Err(error)) => {
                 self.show_global_error_from(GlobalErrorSource::Launch, error);
                 Task::none()
             }
+            Message::Update(message) => self.update_updates(message),
             Message::ContextMenuSettingsPageSelected(page) => {
                 self.select_context_menu_settings_page(page)
             }

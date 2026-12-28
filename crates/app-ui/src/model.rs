@@ -22,6 +22,7 @@ use crate::app::archive_member_password::{
 use crate::app::checksum::ChecksumMessage;
 use crate::app::convert::ConvertMessage;
 use crate::app::finished_operation::FinishedOperation;
+use crate::app::updates::UpdateMessage;
 use crate::app::{LocatedResults, PlannedLanding, PlannedOperation};
 use crate::config::{RenderingGpuPreference, UiLanguageSetting};
 use crate::network_connections::NetworkConnectionMessage;
@@ -593,7 +594,8 @@ pub(crate) enum Message {
     AboutRepositoryLinkPressed,
     TroubleshootingInfoCopyRequested,
     TroubleshootingInfoGathered(String),
-    AboutRepositoryLinkOpened(Result<(), String>),
+    WebPageOpened(Result<(), String>),
+    Update(UpdateMessage),
     ContextMenuSettingsPageSelected(ContextMenuSettingsPage),
     ContextMenuSettingsItemToggled {
         page: ContextMenuSettingsPage,

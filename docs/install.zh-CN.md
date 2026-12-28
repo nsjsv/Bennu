@@ -60,7 +60,7 @@ sudo apt update && sudo apt install bennu
 - **换渠道**：用另一个地址重新运行第一条命令（覆盖同一个文件），再 `sudo apt update && sudo apt upgrade`。从测试版换回正式版时，apt 不会降级：已经装着的测试版留着，下一个正式版出来后自动升上去。
 - **签名**：两个源都用 `bennu.sources` 里嵌的密钥签名，指纹 `ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`。
 - **2026-12-07 之前加过源的**：源的地址变了，重新运行一次上面的第一条命令就行。
-- **不加源**：从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.deb`，`sudo apt install ./bennu_*_amd64.deb`。这样装的不会自动更新。
+- **不加源**：从 [Releases](https://github.com/nsjsv/Bennu/releases) 下载 `.deb`，`sudo apt install ./bennu_*_amd64.deb`。这样装的不会自动更新；「设置 → 关于」里可以开更新提醒。
 
 ## NixOS
 
@@ -100,7 +100,7 @@ in
 sudo dnf install ./bennu-*.rpm
 ```
 
-更新时下载新的 rpm，再运行同一条命令。
+更新时下载新的 rpm，再运行同一条命令。「设置 → 关于」里可以开更新提醒。
 
 openSUSE 可以试试同一个 rpm（`sudo zypper install ./bennu-*.rpm`）。它的依赖按 Fedora 的包名写，openSUSE 上可能装不上，遇到请提交到 Issues。
 

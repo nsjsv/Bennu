@@ -143,6 +143,7 @@ mod trash;
 mod trash_tests;
 mod troubleshooting_info;
 mod update;
+pub(crate) mod updates;
 mod video_fullscreen;
 mod view_density;
 mod view_modes;
@@ -388,6 +389,7 @@ pub(crate) struct FileBrowser {
     pub(crate) restart_notice_visible: bool,
     /// 「关于」里的诊断信息复制过了：那一行改为提示已复制，离开「关于」时清掉。
     pub(crate) troubleshooting_info_copied: bool,
+    pub(crate) update_check: updates::UpdateCheck,
     pub(crate) installed_fonts: font_settings::InstalledFontList,
     /// 设置常规页每次显示时重读，装了新终端不用重启。
     pub(crate) installed_terminals: Vec<desktop_linux::InstalledTerminal>,

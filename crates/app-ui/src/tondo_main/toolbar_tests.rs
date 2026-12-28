@@ -5,7 +5,9 @@ use tondo::{Application, Canvas, Damage, FrameContext, InputEvent, PointerButton
 use tondo_ui::{IconButton, Runtime, TextInput, MAIN_WINDOW};
 
 use super::*;
+use crate::model::BrowserViewMode;
 use crate::tondo_main::preview_window::tests::{shell, shell_with};
+use crate::tondo_main::test_window::Window;
 
 /// 地址栏占剩下的地方，不挤右边的：平时是一段段的路径，改字时是输入框，搜索框都还是那么宽、在它右边。
 #[test]
@@ -88,4 +90,37 @@ fn sidebar_and_toolbar_buttons_share_a_middle_line_in_both_sidebar_styles() {
             "{style:?}：{bar:?}"
         );
     }
+}
+
+/// 点在圆点上也是点设置按钮：它盖在按钮的角上。看过以后淡掉。
+#[test]
+fn the_dot_for_a_new_release_belongs_to_the_settings_button() {
+    let mut config = crate::config::default_user_config();
+    config.updates.last_check = Some(crate::config::UpdateLastCheck {
+        at: std::time::SystemTime::now(),
+        latest: semver::Version::new(99, 0, 0),
+    });
+    let mut shell = shell_with(config);
+    shell.browser.selected_settings_category = crate::model::SettingsCategory::About;
+    let mut window = Window::of(shell, BrowserViewMode::List, Vec::new());
+    let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+    let gear = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Settings (version 99.0.0 is available)"))
+        .and_then(|(_, node)| node.bounds())
+        .expect("提示里说是哪一版");
+    assert!(window.browser().unseen_release().is_some());
+
+    let dot = (gear.x1 - 8.0, gear.y0 + 8.0);
+    let color = |window: &Window| window.canvas.rgba_at(dot.0 as u32, dot.1 as u32);
+    let shown = color(&window);
+    window.press(dot, PointerButton::Primary);
+    assert!(
+        window.browser().unseen_release().is_none(),
+        "设置开在「关于」上"
+    );
+    // 指针挪开，角上只剩侧栏的底。
+    window.send(InputEvent::PointerMoved { x: 700.0, y: 500.0 });
+    assert_ne!(color(&window), shown);
 }

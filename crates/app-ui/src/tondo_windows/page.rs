@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use tondo::FontWeight;
 use tondo_ui::{
-    column, container, gathering, icon, item, row, rule, segmented, select, space, text, unfold,
-    Align, Edges, Element, Icon, TextSize, Tone,
+    column, container, gathering, icon, item, row, rule, segmented, select, space, swap, text,
+    unfold, Align, Edges, Element, Icon, TextSize, Tone,
 };
 
 use super::app::WindowsApp;
@@ -23,7 +23,7 @@ const CONTROL_WIDTH: f32 = 260.0;
 pub(super) type Item = Element<WindowsApp>;
 
 /// 名字下面那行小字：平常是灰的说明，出了问题（路径不对、端口被占）是红的。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub(crate) enum Note {
     Hint(String),
     Error(String),
@@ -145,7 +145,10 @@ fn described(words: String) -> Item {
 
 /// 名字和说明那一列。说明来去时撑开、收起。
 fn label(title: String, note: Option<Note>) -> Item {
-    let note = note.as_ref().map(Note::view);
+    label_over(title, note.as_ref().map(Note::view))
+}
+
+fn label_over(title: String, note: Option<Item>) -> Item {
     column![text(title), unfold(note).gap(3.0)]
         .width(tondo_ui::fill())
         .into()
@@ -196,16 +199,17 @@ pub(super) fn notice(note: Note) -> Item {
     Item::from(line.width(tondo_ui::fill())).key("一句话")
 }
 
-/// 整行能点的一行（进二级页、开链接、做一件事）：右边一个小图标说明点了去哪。
+/// 整行能点的一行（进二级页、开链接、做一件事）：右边一个小图标说明点了去哪。说明写着做得怎么样了的，换一句时淡过去。
 pub(super) fn link(
     title: String,
     note: Option<Note>,
     sign: Icon,
     action: impl Fn(&mut WindowsApp) + 'static,
 ) -> Item {
+    let note = note.map(|note| swap(note.view().key(note)).fading_in().into());
     let line = item(
         row![
-            label(title.clone(), note),
+            label_over(title.clone(), note),
             space(16, 0),
             icon(sign).size(16.0).tone(Tone::Muted),
             space(0, ROW_HEIGHT),

@@ -41,6 +41,7 @@ mod folder_comparison;
 mod folder_tree;
 mod formatting;
 mod info_panel;
+mod latest_release;
 mod list_cell_text;
 mod list_view;
 mod model;
@@ -71,6 +72,7 @@ mod tondo_main;
 mod tondo_theme;
 mod tondo_windows;
 mod ui_request;
+mod update_dot;
 // 纯搬移：文本预览模型已下沉 bennu-preview，re-export 维持
 // crate::text_preview::* 既有调用路径（model.rs 的 Message 变体、
 // commands/preview.rs 的命令适配层经由本路径消费）。

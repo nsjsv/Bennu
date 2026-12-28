@@ -72,5 +72,6 @@ pub mod video_preview;
 pub(crate) mod video_preview_panel;
 pub(crate) mod video_surface;
 mod video_track_text;
+pub mod web_download;
 pub mod window_shell;
 pub(crate) mod zoom_tiles;

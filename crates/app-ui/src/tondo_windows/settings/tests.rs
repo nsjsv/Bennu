@@ -3,6 +3,7 @@
 use tondo::accesskit::Role;
 use tondo::{Application, InputEvent, Key, Modifiers, WindowState};
 
+mod about;
 mod tags;
 
 use super::SettingsWindow;

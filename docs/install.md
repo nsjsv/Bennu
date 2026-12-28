@@ -60,7 +60,7 @@ sudo apt update && sudo apt install bennu
 - **Switching channels**: run the first command again with the other address (it overwrites the same file), then `sudo apt update && sudo apt upgrade`. apt does not downgrade, so after switching back to releases the installed release candidate stays until the next release replaces it.
 - **Signing**: both repositories are signed with the key embedded in `bennu.sources`, fingerprint `ED75 2A8E 4E4E 0763 3792 44FB 3B26 9B18 D8BA 114E`.
 - **Added the repository before December 7, 2026?** Its address has changed; run the first command above once more.
-- **Without the repository**: download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) and run `sudo apt install ./bennu_*_amd64.deb`. It will not update itself.
+- **Without the repository**: download the `.deb` from [Releases](https://github.com/nsjsv/Bennu/releases) and run `sudo apt install ./bennu_*_amd64.deb`. It will not update itself; Bennu can tell you when a new version is out (Settings → About).
 
 ## NixOS
 
@@ -100,7 +100,7 @@ There is no rpm repository yet, so each version has to be downloaded from [Relea
 sudo dnf install ./bennu-*.rpm
 ```
 
-To update, download the new rpm and run the same command.
+To update, download the new rpm and run the same command. Bennu can tell you when a new version is out (Settings → About).
 
 On openSUSE you can try the same rpm (`sudo zypper install ./bennu-*.rpm`). Its dependencies use Fedora's package names, so it may not install there; if it doesn't, please open an issue.
 

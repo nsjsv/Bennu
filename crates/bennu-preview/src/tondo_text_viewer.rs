@@ -193,6 +193,12 @@ impl State {
         last
     }
 
+    /// 要引擎跳的还没跳完：没交出去的、交了还在读的。
+    fn awaits_jump(&self, document: &TextPreviewDocument) -> bool {
+        document.is_jumping()
+            || (self.outbox.iter()).any(|event| matches!(event, TextViewerEvent::JumpRequested(_)))
+    }
+
     fn max_scroll_x(&self, wrap: bool) -> f32 {
         if wrap {
             0.0
@@ -343,16 +349,12 @@ fn ordered(a: TextPosition, b: TextPosition) -> (TextPosition, TextPosition) {
 impl<H: PreviewHost> Widget<H> for TextViewer<H> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<H>>) -> Change {
         let incoming: TextViewer<H> = newer(newer_widget);
-        let changed = self.path != incoming.path || self.view != incoming.view;
         let find_closed = self.find_open && !incoming.find_open;
         self.path = incoming.path;
         self.view = incoming.view;
         self.find_open = incoming.find_open;
-        // 文档的内容在应用里：每次重新描述都可能换了窗口、来了记号、跳了，排一次版对一对。
-        let mut change = Change::LAYOUT;
-        if changed {
-            change |= Change::PAINT;
-        }
+        // 文档的内容在应用里：每次重新描述都可能换了窗口、来了记号、跳了，排一次版对一对；字是自己画的，要一起重画。
+        let mut change = Change::LAYOUT | Change::PAINT;
         if find_closed {
             change |= Change::FOCUS;
         }

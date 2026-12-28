@@ -165,17 +165,24 @@ impl<H: PreviewHost> TextViewer<H> {
         if let Some(jump) = document.jump() {
             if state.jump != Some(jump.revision) {
                 state.jump = Some(jump.revision);
-                state.thumb_waiting = None;
+                // 拖着的时候读到的可能只是路过的一处，滑块等最后那处到了再放。
+                if !state.awaits_jump(document) {
+                    state.thumb_waiting = None;
+                }
                 apply_jump(state, document, jump);
             }
         }
         if let Some(fraction) = state.thumb.take() {
             state.vertical.stop();
-            state.thumb_waiting = None;
-            if let Some(jump) = state.position.scroll_to_fraction(document, fraction) {
-                state.thumb_waiting = Some(fraction);
-                state.outbox.push(TextViewerEvent::JumpRequested(jump));
-            }
+            let jump = match state.thumb_waiting {
+                // 前一处还没读到：这一处排在它后面。就地滚过去的话，它到了又把画面带走。
+                Some(_) => Some(state.position.jump_to_fraction(document, fraction)),
+                None => state.position.scroll_to_fraction(document, fraction),
+            };
+            state.thumb_waiting = jump.map(|_| fraction);
+            state
+                .outbox
+                .extend(jump.map(TextViewerEvent::JumpRequested));
         }
         state.position.normalize(document);
         let (down, right) = std::mem::take(&mut state.pending);

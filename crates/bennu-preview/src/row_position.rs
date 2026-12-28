@@ -241,6 +241,23 @@ impl RowPosition {
         (top / range as f64).clamp(0.0, 1.0) as f32
     }
 
+    /// 拖滑块到 `fraction` 时该看文件里哪（按字节比例）。
+    pub(crate) fn jump_to_fraction(
+        &self,
+        document: &TextPreviewDocument,
+        fraction: f32,
+    ) -> TextJump {
+        if fraction <= 0.0 {
+            TextJump::Start
+        } else if fraction >= 1.0 {
+            TextJump::End
+        } else {
+            let range = (document.len() - document.data_start())
+                .saturating_sub(self.viewport_bytes(document)) as f64;
+            TextJump::Offset(document.data_start() + (f64::from(fraction) * range) as u64)
+        }
+    }
+
     /// 拖滑块到 `fraction`：读进来的行里够得着就地滚过去（拖着时落点大多就在刚读进来的那些行里，不用每帧都让引擎
     /// 重读）；够不着交回要引擎跳到哪。
     pub(crate) fn scroll_to_fraction(
@@ -257,15 +274,7 @@ impl RowPosition {
             self.scroll_by(document, fraction * range);
             return None;
         }
-        let jump = if fraction <= 0.0 {
-            TextJump::Start
-        } else if fraction >= 1.0 {
-            TextJump::End
-        } else {
-            let range = (document.len() - document.data_start())
-                .saturating_sub(self.viewport_bytes(document)) as f64;
-            TextJump::Offset(document.data_start() + (f64::from(fraction) * range) as u64)
-        };
+        let jump = self.jump_to_fraction(document, fraction);
         let (anchor, lift) = match jump {
             TextJump::Start if document.at_start() => (first.start, 0.0),
             TextJump::End if document.at_end() => (self.anchor, f32::MAX / 4.0),

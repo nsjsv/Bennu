@@ -15,7 +15,7 @@ use super::pictures::Pictures;
 use super::{Link, WindowsSnapshot};
 use super::settings::SettingsSnapshot;
 use crate::app::tags::{TagMessage, TagNamingTarget};
-use crate::model::{Message, SearchPathEntryKind};
+use crate::model::{FileAreaMenuItem, Message, SearchPathEntryKind};
 use crate::shortcuts::KeyPress;
 
 /// 一个 Tondo 窗口。窗口号就是它在这里的序号。
@@ -61,6 +61,15 @@ pub(crate) struct WindowsApp {
     pub(super) pictures: Pictures,
     /// 正在打字的那个输入框和它里面的字：以这里为准，主窗口那边的快照还没跟上时接着打字不会拿旧的值拼。
     typing: Option<(InputField, String)>,
+    /// 右键菜单那一页里正往横按钮那排拖着的一项。
+    pub(super) lifted_button: Option<LiftedButton>,
+}
+
+/// 拖着的一项：从菜单里拖起、要放到最上面当横按钮的，或者本来就在上面的。
+pub(super) struct LiftedButton {
+    pub(super) item: FileAreaMenuItem,
+    /// 拖到了离那一排左上角多远（逻辑像素）；没在那一排上面时没有。
+    pub(super) over: Option<(f32, f32)>,
 }
 
 /// 各窗口里的输入框。
@@ -125,6 +134,7 @@ impl WindowsApp {
             focused: None,
             pictures,
             typing: None,
+            lifted_button: None,
         }
     }
 

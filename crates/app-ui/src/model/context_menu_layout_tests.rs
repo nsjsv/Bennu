@@ -62,7 +62,11 @@ fn defaults_match_existing_menu_structure() {
             },
             FileEntryMenuEntry::Group {
                 anchor: FileAreaMenuItem::NewEntry,
-                members: vec![FileAreaMenuItem::NewFolderFromSelection],
+                members: vec![
+                    FileAreaMenuItem::NewFile,
+                    FileAreaMenuItem::NewFolder,
+                    FileAreaMenuItem::NewFolderFromSelection,
+                ],
             },
             FileEntryMenuEntry::Item(FileAreaMenuItem::OpenTerminalHere),
             FileEntryMenuEntry::Item(FileAreaMenuItem::SendToPhone),
@@ -317,19 +321,25 @@ fn empty_member_lists_degrade_or_omit_group_rows() {
             ..
         }
     )));
-    // 「新建...」硬编码行恒在:成员隐藏也保持组行。
-    toggle_item(&mut preferences, FileAreaMenuItem::NewFolderFromSelection);
+    // 「新建...」也只会展开：成员全部隐藏就整行省略。
+    for member in [
+        FileAreaMenuItem::NewFile,
+        FileAreaMenuItem::NewFolder,
+        FileAreaMenuItem::NewFolderFromSelection,
+    ] {
+        toggle_item(&mut preferences, member);
+    }
     let entries = preferences.file_entry_menu_entries(
         FileMenuPlace::Folder,
         FileMenuTargetKind::File,
         EVERYTHING_AVAILABLE,
     );
-    assert!(entries.iter().any(|entry| matches!(
+    assert!(!entries.iter().any(|entry| matches!(
         entry,
         FileEntryMenuEntry::Group {
             anchor: FileAreaMenuItem::NewEntry,
-            members
-        } if members.is_empty()
+            ..
+        }
     )));
 }
 
@@ -420,7 +430,7 @@ fn stored_layout_missing_new_items_puts_them_back_where_they_belong() {
 fn file_entry_settings_rows_project_groups_to_single_rows() {
     let preferences = ContextMenuPreferences::defaults();
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
-    // 33 项中 14 个成员被收进组面板,顶级行 = 19 行。
+    // 35 项中 16 个成员收在组里,顶级行 = 19 行。
     assert_eq!(rows.len(), 19);
     let group_anchors: Vec<_> = rows.iter().filter_map(|row| row.group_anchor).collect();
     assert_eq!(
@@ -437,7 +447,8 @@ fn file_entry_settings_rows_project_groups_to_single_rows() {
     assert_eq!(rows[0].entry_index, 0);
     assert_eq!(rows[4].entry_index, 8);
     // 成员面板行带布局下标,按成员表顺序。
-    let members = preferences.file_entry_settings_member_rows(FileAreaMenuItem::Tools);
+    let members = preferences
+        .settings_member_rows(ContextMenuSettingsPage::FileEntry, FileAreaMenuItem::Tools);
     assert_eq!(members.len(), 6);
     assert_eq!(members[0].label, "Create Archive...");
     assert_eq!(members[5].label, "Create Symbolic Link");
@@ -446,18 +457,22 @@ fn file_entry_settings_rows_project_groups_to_single_rows() {
 #[test]
 fn file_entry_drag_moves_the_anchor_entry_only() {
     let mut preferences = ContextMenuPreferences::defaults();
-    // 复制组锚点是第 7 行(布局下标 11);拖到第 14 行(发送到手机,布局下标 28):
-    // 锚点条目换位,成员条目留在原下标。
-    preferences.reorder_settings_row(ContextMenuSettingsPage::FileEntry, 7, 14);
+    // 复制组锚点是第 7 行;拖到第 14 行(发送到手机)：锚点条目换位,成员条目留在原下标。
+    let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
+    preferences.reorder_settings_row(
+        ContextMenuSettingsPage::FileEntry,
+        rows[7].entry_index,
+        rows[14].entry_index,
+    );
     let rows = preferences.settings_rows(ContextMenuSettingsPage::FileEntry);
     assert_eq!(rows[14].label, "Copy");
-    // 锚点移走后,原下标 11 由成员 Duplicate 顶上;CopyPath 前移到 25。
+    // 锚点移走后,原下标 11 由成员 Duplicate 顶上;CopyPath 前移到 27。
     assert_eq!(
         preferences.file_entry.entries[11].item,
         FileAreaMenuItem::Duplicate
     );
     assert_eq!(
-        preferences.file_entry.entries[25].item,
+        preferences.file_entry.entries[27].item,
         FileAreaMenuItem::CopyPath
     );
 }
@@ -484,6 +499,7 @@ fn list_columns_keep_name_visible() {
             locked: true,
             entry_index: name_index,
             group_anchor: None,
+            button: None,
         }
     );
 }
@@ -575,4 +591,56 @@ fn add_to_favorites_is_offered_only_for_folders_not_yet_in_favorites() {
     for target_kind in [FileMenuTargetKind::FavoriteFolder, FileMenuTargetKind::File] {
         assert!(!top_level_items(target_kind).contains(&FileAreaMenuItem::AddToFavorites));
     }
+}
+
+/// 放几个都行、不重复：新来的插在落下的那一格，后面的往后让；已经在上面的只是挪地方。
+#[test]
+fn a_button_goes_in_where_it_lands_and_the_rest_make_room() {
+    use FileAreaMenuItem::{Copy, Delete, Move, Paste, Rename};
+    let four = MenuButtons::for_entries();
+    assert_eq!(four.items(), [Move, Copy, Paste, Rename]);
+
+    let five = four.with(Delete, 1);
+    assert_eq!(five.items(), [Move, Delete, Copy, Paste, Rename]);
+    assert_eq!(
+        five.with(Move, 2).items(),
+        [Delete, Copy, Move, Paste, Rename]
+    );
+    assert_eq!(five.with(Delete, 99).items().last(), Some(&Delete));
+}
+
+/// 有横按钮以前存的配置用默认的；存过的（清空了的也算）照存的，放不上来的、重复的不要。
+#[test]
+fn stored_buttons_come_back_and_settings_from_before_them_get_the_defaults() {
+    let defaults = ContextMenuPreferences::defaults();
+    let mut values = defaults.to_config_values();
+    values.buttons = None;
+    assert_eq!(
+        ContextMenuPreferences::from_config_values(&values),
+        defaults
+    );
+
+    let mut preferences = defaults;
+    preferences.set_buttons(
+        ContextMenuSettingsPage::FileBlank,
+        MenuButtons::from_config_values(&[]),
+    );
+    preferences.button_names = false;
+    let restored = ContextMenuPreferences::from_config_values(&preferences.to_config_values());
+    assert_eq!(restored, preferences);
+
+    let ids = [
+        "tools", "copy", "bogus", "copy", "delete", "open", "paste", "rename",
+    ];
+    let buttons = MenuButtons::from_config_values(&ids.map(str::to_owned));
+    assert_eq!(
+        buttons.items(),
+        [
+            FileAreaMenuItem::Copy,
+            FileAreaMenuItem::Delete,
+            FileAreaMenuItem::Open,
+            FileAreaMenuItem::Paste,
+            FileAreaMenuItem::Rename
+        ]
+    );
 }

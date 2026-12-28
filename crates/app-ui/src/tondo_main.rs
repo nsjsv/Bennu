@@ -39,6 +39,8 @@ mod keys;
 mod launcher_editor;
 mod launcher_lists;
 mod menu;
+#[cfg(test)]
+mod menu_button_costs_tests;
 mod network;
 mod new_folders;
 mod open_with;

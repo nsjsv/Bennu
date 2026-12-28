@@ -4,11 +4,14 @@
 use tondo::{Spring, SpringParams};
 
 use super::reorder::DRAG_THRESHOLD;
+use crate::element::Key;
 use crate::widget::Change;
 
 pub(super) struct Slide {
     /// 每个排好的开头和长短。
     slots: Vec<(f32, f32)>,
+    /// 各个的 key（[`Self::arrange_keyed`] 给的；没给过是空的）：应用自己换了先后时认得出谁是谁。
+    keys: Vec<Key>,
     gap: f32,
     /// 每个画在离排好的位置多远：让位、放下时顺着滑。
     shifts: Vec<Spring>,
@@ -55,6 +58,7 @@ impl Slide {
     pub(super) fn new() -> Self {
         Self {
             slots: Vec::new(),
+            keys: Vec::new(),
             gap: 0.0,
             shifts: Vec::new(),
             grab: None,
@@ -74,6 +78,28 @@ impl Slide {
         };
         self.arrange(lengths.into_iter().map(after).collect(), gap);
         (start - gap).max(0.0)
+    }
+
+    /// 同 [`Self::arrange`]，各个是 `keys`：不是拖的、应用自己换了先后（别处的东西插进来、从中间挪走）时，还在的从画着的
+    /// 地方滑到新位置。
+    pub(super) fn arrange_keyed(&mut self, keys: Vec<Key>, slots: Vec<(f32, f32)>, gap: f32) {
+        let drawn: Vec<(Key, f32)> = (self.keys.iter().enumerate())
+            .map(|(index, key)| (*key, self.drawn(index)))
+            .collect();
+        let stayed = |order: &[Key], others: &[Key]| -> Vec<Key> {
+            let both = order.iter().filter(|key| others.contains(key));
+            both.copied().collect()
+        };
+        let rearranged = stayed(&self.keys, &keys) != stayed(&keys, &self.keys);
+        self.arrange(slots, gap);
+        if rearranged && self.grab.is_none() {
+            for (index, key) in keys.iter().enumerate() {
+                if let Some((_, was)) = drawn.iter().find(|(before, _)| before == key) {
+                    self.shifts[index] = sliding_from(was - self.slots[index].0);
+                }
+            }
+        }
+        self.keys = keys;
     }
 
     /// 各个就排在 `slots`（开头、长短），一个挨一个隔 `gap`；正撑开、收着的旁边隔得不一样。拖着的话定下谁让开。
@@ -298,6 +324,11 @@ impl Slide {
         placed[from].0 = self.slots[from].0 + dragged;
         let moved = placed.remove(from);
         placed.insert(to, moved);
+        // 列头不给 key。
+        if !self.keys.is_empty() {
+            let key = self.keys.remove(from);
+            self.keys.insert(to, key);
+        }
         let mut start = 0.0;
         for (index, (drawn, length)) in placed.into_iter().enumerate() {
             self.shifts[index] = sliding_from(drawn - start);

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use tondo::{FontWeight, Painter, TextLine};
+use tondo::{FontWeight, Painter, Rect, TextLine};
 
 use super::appear::{Appear, Appearance};
 use super::content::Content;
@@ -13,7 +13,7 @@ use crate::widget::{
 };
 
 /// 指针停多久才出提示。
-const DELAY: Duration = Duration::from_millis(500);
+pub(super) const DELAY: Duration = Duration::from_millis(500);
 /// 提示里字离四边多远（逻辑像素）。
 const PADDING: (f32, f32) = (10.0, 5.0);
 /// 快捷键离说明多远（逻辑像素），比说明淡几成。
@@ -137,6 +137,33 @@ impl<S: 'static> Widget<S> for Tooltip<S> {
 
 crate::into_element!(generic Tooltip);
 
+/// 只有 `line` 一句时提示多大（物理像素）。
+pub(super) fn tip_size(line: &TextLine, scale: f32) -> Extent {
+    Extent::new(
+        line.width().ceil() + 2.0 * PADDING.0 * scale,
+        line.height().ceil() + 2.0 * PADDING.1 * scale,
+    )
+}
+
+/// 在 `bounds` 画提示的底和 `line` 那一句，出来、收起时滑一点。返回那一句画在哪。
+pub(super) fn paint_tip(
+    painter: &mut Painter,
+    cx: &mut PaintCx<'_>,
+    bounds: Rect,
+    line: &TextLine,
+    look: Appearance,
+) -> (i32, i32) {
+    let palette = &cx.theme.palette;
+    let alpha = look.opacity();
+    let bounds = bounds.translate(0, look.offset(cx.px(SLIDE)));
+    let radius = cx.px(cx.theme.radius.tip);
+    painter.fill_rounded_rect(bounds, radius, palette.inverse.with_alpha(alpha * 0.96));
+    let x = bounds.x + cx.px(PADDING.0).round() as i32;
+    let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
+    line.draw(painter, cx.text, x, y, palette.on_inverse.with_alpha(alpha));
+    (x, y)
+}
+
 /// 提示本身：反色的小圆角块。
 struct Bubble {
     text: String,
@@ -185,10 +212,8 @@ impl<S: 'static> Widget<S> for Bubble {
             true => 0.0,
             false => keys.width().ceil() + cx.px(KEYS_GAP),
         };
-        let content = Extent::new(
-            line.width().ceil() + keys_width + cx.px(2.0 * PADDING.0),
-            line.height().ceil() + cx.px(2.0 * PADDING.1),
-        );
+        let mut content = tip_size(line, cx.scale());
+        content.width += keys_width;
         constraints.fit(Frame::default(), content, cx.scale())
     }
 
@@ -196,12 +221,7 @@ impl<S: 'static> Widget<S> for Bubble {
         let (_, line, keys) = self.shaped.as_ref().expect("排过版才画");
         let palette = &cx.theme.palette;
         let alpha = self.look.opacity();
-        let bounds = cx.bounds.translate(0, self.look.offset(cx.px(SLIDE)));
-        let radius = cx.px(cx.theme.radius.tip);
-        painter.fill_rounded_rect(bounds, radius, palette.inverse.with_alpha(alpha * 0.96));
-        let x = bounds.x + cx.px(PADDING.0).round() as i32;
-        let y = bounds.y + ((bounds.height as f32 - line.height()) / 2.0).round() as i32;
-        line.draw(painter, cx.text, x, y, palette.on_inverse.with_alpha(alpha));
+        let (x, y) = paint_tip(painter, cx, cx.bounds, line, self.look);
         let x = x + (line.width().ceil() + cx.px(KEYS_GAP)).round() as i32;
         let faint = palette.on_inverse.with_alpha(alpha * KEYS_OPACITY);
         keys.draw(painter, cx.text, x, y, faint);

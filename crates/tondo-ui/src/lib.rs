@@ -72,6 +72,7 @@ mod widgets {
     pub mod pointer;
     pub mod popover;
     pub(crate) mod press;
+    pub mod pull_grid;
     pub(crate) mod pulled_tab;
     pub mod records;
     pub mod reorder;
@@ -145,7 +146,7 @@ pub use widget::{
 };
 pub use widgets::between::{between, Between};
 pub use widgets::button::{button, Button, ButtonStyle};
-pub use widgets::carry::see_through;
+pub use widgets::carry::{carry_area, see_through};
 pub use widgets::checkerboard::{checkerboard, Checkerboard};
 pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
@@ -173,8 +174,12 @@ pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{
     details, filmstrip, grid, list, Branch, Column, Fold, List, ScrollMotion, SortOrder, Unfolded,
 };
+pub use widgets::menu::button_row::menu_button_grid;
 pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
-pub use widgets::menu_item::{menu_dot, menu_dots, menu_item, separator, MenuDot, MenuItem};
+pub use widgets::menu_item::{
+    menu_buttons, menu_dot, menu_dots, menu_item, row_button, separator, MenuDot, MenuItem,
+    RowButton,
+};
 pub use widgets::morph::{morph, Morph};
 pub use widgets::nav::{nav, nav_entry, sizes as nav_sizes, Nav, NavEntry, NavMark, Presence};
 pub use widgets::option_card::{option_card, OptionCard};
@@ -187,6 +192,7 @@ pub use tondo::{Image, Resample, Svg, VideoFrame};
 pub use widgets::faded::{faded, Faded};
 pub use widgets::pointer::{with_pointer, WithPointer};
 pub use widgets::records::{records, Records};
+pub use widgets::pull_grid::{pull_grid, CellGrid, PullGrid};
 pub use widgets::reorder::{reorder, Reorder};
 pub use widgets::reorder_bar::{reorder_bar, BarEnd, BarSlot, ReorderBar, ReorderBarElement};
 pub use widgets::reorder_row::{reorder_row, Landing, Pull, ReorderRow};

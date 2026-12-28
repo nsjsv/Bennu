@@ -1,5 +1,6 @@
 use super::*;
-use crate::config::{StoredFavoriteTransferDevice, StoredToolbarIconSource};
+use crate::config::{StoredFavoriteTransferDevice, StoredMenuButtons, StoredToolbarIconSource};
+use crate::model::FileAreaMenuItem;
 
 #[test]
 fn retired_color_schemes_are_read_as_their_successor_without_a_warning() {
@@ -738,4 +739,34 @@ fn a_toolbar_icon_this_version_does_not_know_is_dropped_and_reported() {
         .collect();
     assert_eq!(icons, ["action:deploy"]);
     assert_eq!(interpreted.unrecognized.into_keys(), vec!["toolbars"]);
+}
+
+/// 有横按钮之前存下的菜单用默认的那几个，不算读不懂；存过的照存的，认不得的一个会说出来。
+#[test]
+fn menu_buttons_stored_before_they_existed_fall_back_and_unknown_ones_are_noted() {
+    let config = default_user_config();
+    let mut stored = UserPreferences::from_user_config(&config).to_stored();
+    let layouts = stored.context_menu_layouts.as_mut().expect("存了菜单");
+    let buttons = layouts.buttons.take().expect("存了横按钮");
+    let interpreted = UserPreferences::from_stored(stored.clone(), &config);
+    assert_eq!(
+        interpreted.preferences.context_menus, config.context_menus,
+        "没有这一项就用默认的"
+    );
+    assert!(interpreted.unrecognized.into_keys().is_empty());
+
+    let layouts = stored.context_menu_layouts.as_mut().expect("存了菜单");
+    layouts.buttons = Some(StoredMenuButtons {
+        file_entry: vec!["delete".to_owned(), "bogus".to_owned()],
+        named: false,
+        ..buttons
+    });
+    let interpreted = UserPreferences::from_stored(stored, &config);
+    let menus = &interpreted.preferences.context_menus;
+    assert_eq!(menus.file_entry_buttons.items(), [FileAreaMenuItem::Delete]);
+    assert!(!menus.button_names);
+    assert_eq!(
+        interpreted.unrecognized.into_keys(),
+        vec!["context_menu_layouts"]
+    );
 }

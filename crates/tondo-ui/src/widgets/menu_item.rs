@@ -1,4 +1,4 @@
-//! 菜单里的一项：名字、图标、快捷键、勾、点了做什么、子菜单，或者一道分隔线、一排圆点。
+//! 菜单里的一项：名字、图标、快捷键、勾、点了做什么、子菜单，或者一道分隔线、一排圆点、一排横按钮。
 
 use std::rc::Rc;
 
@@ -92,6 +92,55 @@ impl<S: 'static> MenuDot<S> {
     }
 }
 
+/// 菜单里一排横按钮（[`menu_buttons`]）中的一个。
+pub struct RowButton<S: 'static> {
+    pub(super) icon: Icon,
+    pub(super) name: String,
+    pub(super) action: Rc<dyn Fn(&mut S)>,
+    pub(super) submenu: Vec<MenuItem<S>>,
+}
+
+impl<S: 'static> Clone for RowButton<S> {
+    fn clone(&self) -> Self {
+        Self {
+            icon: self.icon.clone(),
+            name: self.name.clone(),
+            action: Rc::clone(&self.action),
+            submenu: self.submenu.clone(),
+        }
+    }
+}
+
+/// 一个叫 `name` 的横按钮，点了做 `action`，做完菜单收起。
+pub fn row_button<S: 'static>(
+    icon: Icon,
+    name: impl Into<String>,
+    action: impl Fn(&mut S) + 'static,
+) -> RowButton<S> {
+    RowButton {
+        icon,
+        name: name.into(),
+        action: Rc::new(action),
+        submenu: Vec::new(),
+    }
+}
+
+impl<S: 'static> RowButton<S> {
+    /// 右键（键盘是菜单键、Shift+F10）在它下面展开 `items`；左键照样做自己的事。图标旁边有个小箭头看得出来。
+    pub fn submenu(mut self, items: Vec<MenuItem<S>>) -> Self {
+        self.submenu = items;
+        self
+    }
+
+    fn look(&self) -> (Icon, String, bool) {
+        (
+            self.icon.clone(),
+            self.name.clone(),
+            !self.submenu.is_empty(),
+        )
+    }
+}
+
 /// 画出来的样子（比较变没变用）。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Look {
@@ -103,6 +152,8 @@ pub(super) struct Look {
     enabled: bool,
     submenu: bool,
     dots: Vec<(Dot, String, Option<Mark>)>,
+    buttons: Vec<(Icon, String, bool)>,
+    named: bool,
 }
 
 /// 菜单里的一项。
@@ -115,6 +166,9 @@ pub struct MenuItem<S: 'static> {
     pub(super) submenu: Vec<MenuItem<S>>,
     pub(super) separator: bool,
     pub(super) dots: Vec<MenuDot<S>>,
+    pub(super) buttons: Vec<RowButton<S>>,
+    /// 横按钮的图标下面写不写名字。
+    pub(super) named: bool,
 }
 
 impl<S: 'static> Clone for MenuItem<S> {
@@ -128,6 +182,8 @@ impl<S: 'static> Clone for MenuItem<S> {
             submenu: self.submenu.clone(),
             separator: self.separator,
             dots: self.dots.clone(),
+            buttons: self.buttons.clone(),
+            named: self.named,
         }
     }
 }
@@ -143,6 +199,8 @@ pub fn menu_item<S: 'static>(label: impl Into<String>) -> MenuItem<S> {
         submenu: Vec::new(),
         separator: false,
         dots: Vec::new(),
+        buttons: Vec::new(),
+        named: true,
     }
 }
 
@@ -162,7 +220,24 @@ pub fn menu_dots<S: 'static>(label: impl Into<String>, dots: Vec<MenuDot<S>>) ->
     }
 }
 
+/// 一排横按钮，平分一行；`label` 说这一排是什么（读屏念的）。
+pub fn menu_buttons<S: 'static>(
+    label: impl Into<String>,
+    buttons: Vec<RowButton<S>>,
+) -> MenuItem<S> {
+    MenuItem {
+        buttons,
+        ..menu_item(label)
+    }
+}
+
 impl<S: 'static> MenuItem<S> {
+    /// 横按钮的图标下面写不写名字（默认写）。
+    pub fn named(mut self, named: bool) -> Self {
+        self.named = named;
+        self
+    }
+
     pub fn icon(mut self, icon: Icon) -> Self {
         self.leading = Some(Leading::Icon(icon));
         self
@@ -216,8 +291,12 @@ impl<S: 'static> MenuItem<S> {
     }
 
     pub(super) fn enabled(&self) -> bool {
-        !self.separator
-            && (self.action.is_some() || !self.submenu.is_empty() || !self.dots.is_empty())
+        !self.separator && (self.action.is_some() || !self.submenu.is_empty() || self.cells() > 0)
+    }
+
+    /// 这一行排着几格能点的（圆点、横按钮；一行只有一种）；普通的一行是 0。
+    pub(super) fn cells(&self) -> usize {
+        self.dots.len() + self.buttons.len()
     }
 
     pub(super) fn look(&self) -> Look {
@@ -230,6 +309,8 @@ impl<S: 'static> MenuItem<S> {
             enabled: self.enabled(),
             submenu: !self.submenu.is_empty(),
             dots: self.dots.iter().map(MenuDot::look).collect(),
+            buttons: self.buttons.iter().map(RowButton::look).collect(),
+            named: self.named,
         }
     }
 }

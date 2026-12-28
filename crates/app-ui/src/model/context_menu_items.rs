@@ -3,7 +3,7 @@
 use crate::model::SearchEntryTypePreset;
 use bennu_theme::icons::IconSymbol;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FileAreaMenuItem {
     Open,
     /// 只给有执行权限的程序、脚本。
@@ -38,6 +38,8 @@ pub(crate) enum FileAreaMenuItem {
     EditLauncher,
     EditArticle,
     NewEntry,
+    NewFile,
+    NewFolder,
     NewFolderFromSelection,
     OpenTerminalHere,
     CopyPath,
@@ -51,7 +53,7 @@ pub(crate) enum FileAreaMenuItem {
     Actions,
 }
 
-pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 33] = [
+pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 35] = [
     FileAreaMenuItem::Open,
     FileAreaMenuItem::Run,
     FileAreaMenuItem::OpenContainingFolder,
@@ -76,6 +78,8 @@ pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 33] = [
     FileAreaMenuItem::EditLauncher,
     FileAreaMenuItem::EditArticle,
     FileAreaMenuItem::NewEntry,
+    FileAreaMenuItem::NewFile,
+    FileAreaMenuItem::NewFolder,
     FileAreaMenuItem::NewFolderFromSelection,
     FileAreaMenuItem::OpenTerminalHere,
     FileAreaMenuItem::CopyPath,
@@ -88,14 +92,16 @@ pub(crate) const FILE_ENTRY_MENU_ITEMS: [FileAreaMenuItem; 33] = [
 ];
 
 /// 空白处右键菜单的项全集(条目菜单的子集)。
-pub(crate) const FILE_BLANK_MENU_ITEMS: [FileAreaMenuItem; 4] = [
+pub(crate) const FILE_BLANK_MENU_ITEMS: [FileAreaMenuItem; 6] = [
     FileAreaMenuItem::Paste,
     FileAreaMenuItem::NewEntry,
+    FileAreaMenuItem::NewFile,
+    FileAreaMenuItem::NewFolder,
     FileAreaMenuItem::OpenTerminalHere,
     FileAreaMenuItem::Actions,
 ];
 
-/// 文件条目菜单的悬停子菜单分组。锚点行单点执行自身动作(纯触发器除外),
+/// 文件条目菜单、空白处菜单的悬停子菜单分组。锚点行单点执行自身动作(纯触发器除外),
 /// 成员渲染进子菜单且保留独立可见性;组是结构常量,不参与存储与排序配置。
 pub(crate) struct FileEntryMenuGroupSpec {
     pub(crate) anchor: FileAreaMenuItem,
@@ -133,7 +139,11 @@ pub(crate) const FILE_ENTRY_MENU_GROUPS: [FileEntryMenuGroupSpec; 5] = [
     },
     FileEntryMenuGroupSpec {
         anchor: FileAreaMenuItem::NewEntry,
-        members: &[FileAreaMenuItem::NewFolderFromSelection],
+        members: &[
+            FileAreaMenuItem::NewFile,
+            FileAreaMenuItem::NewFolder,
+            FileAreaMenuItem::NewFolderFromSelection,
+        ],
     },
 ];
 
@@ -181,6 +191,8 @@ impl FileAreaMenuItem {
             Self::EditLauncher => tr!("Edit Launcher..."),
             Self::EditArticle => tr!("Edit Markdown"),
             Self::NewEntry => tr!("New..."),
+            Self::NewFile => tr!("New File"),
+            Self::NewFolder => tr!("New Folder"),
             Self::NewFolderFromSelection => tr!("New Folder with Selection"),
             Self::OpenTerminalHere => tr!("Open Terminal Here"),
             Self::CopyPath => tr!("Copy Path"),
@@ -219,6 +231,8 @@ impl FileAreaMenuItem {
             Self::EditLauncher => "edit_launcher",
             Self::EditArticle => "edit_markdown",
             Self::NewEntry => "new_entry",
+            Self::NewFile => "new_file",
+            Self::NewFolder => "new_folder",
             Self::NewFolderFromSelection => "new_folder_from_selection",
             Self::OpenTerminalHere => "open_terminal_here",
             Self::CopyPath => "copy_path",
@@ -257,6 +271,8 @@ impl FileAreaMenuItem {
             "edit_launcher" => Self::EditLauncher,
             "edit_markdown" => Self::EditArticle,
             "new_entry" => Self::NewEntry,
+            "new_file" => Self::NewFile,
+            "new_folder" => Self::NewFolder,
             "new_folder_from_selection" => Self::NewFolderFromSelection,
             "open_terminal_here" => Self::OpenTerminalHere,
             "copy_path" => Self::CopyPath,
@@ -272,7 +288,12 @@ impl FileAreaMenuItem {
 
     /// 纯触发器锚点:自身无动作,单点仅展开子菜单(成员空时整行省略)。
     pub(crate) fn is_pure_trigger(self) -> bool {
-        matches!(self, Self::Tools)
+        matches!(self, Self::Tools | Self::NewEntry)
+    }
+
+    /// 能不能放到最上面那排横按钮里：点了就做一件事的才行，只展开子菜单的、排出来是好几行的（标签、动作）不行。
+    pub(crate) fn can_be_a_button(self) -> bool {
+        !self.is_pure_trigger() && !matches!(self, Self::Tags | Self::Actions)
     }
 
     /// 与 floating_panels 菜单渲染使用的图标保持一致。
@@ -287,14 +308,18 @@ impl FileAreaMenuItem {
             Self::OpenWith => IconSymbol::Monitor,
             Self::OpenAsAdministrator => IconSymbol::Lock,
             Self::AddToFavorites => IconSymbol::Bookmark,
-            Self::Copy | Self::Duplicate | Self::Paste => IconSymbol::Copy,
-            Self::Move => IconSymbol::ArrowRight,
+            Self::Copy => IconSymbol::Copy,
+            Self::Duplicate => IconSymbol::CopyPlus,
+            Self::Paste => IconSymbol::ClipboardPaste,
+            Self::Move => IconSymbol::Scissors,
             Self::Tools | Self::EditLauncher => IconSymbol::Settings,
             Self::CreateArchive => IconSymbol::FileArchive,
             Self::ConvertFormat => IconSymbol::FileImage,
             Self::FileChecksum => IconSymbol::Hash,
             Self::Rename | Self::BatchRename | Self::EditArticle => IconSymbol::Pencil,
             Self::NewEntry => IconSymbol::File,
+            Self::NewFile => IconSymbol::FilePlus,
+            Self::NewFolder => IconSymbol::FolderPlus,
             Self::NewFolderFromSelection => IconSymbol::Folder,
             Self::OpenTerminalHere => IconSymbol::Terminal,
             Self::CopyPath => IconSymbol::List,

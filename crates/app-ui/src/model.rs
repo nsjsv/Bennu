@@ -169,6 +169,7 @@ mod context_menu_items;
 mod context_menu_layout;
 #[cfg(test)]
 mod context_menu_layout_tests;
+mod menu_buttons;
 pub(crate) use bennu_theme::window_controls::{
     WindowControlKind, WindowControlPlacement, WindowControlSide, WindowControlVisibility,
     WindowControlsConfig,
@@ -176,9 +177,10 @@ pub(crate) use bennu_theme::window_controls::{
 pub(crate) use context_menu_items::{FileAreaMenuItem, TrashMenuItem};
 pub(crate) use context_menu_layout::{
     ContextMenuLayoutConfigValues, ContextMenuPreferences, ContextMenuSettingsPage,
-    ContextMenuSettingsRow, FileEntryMenuEntry, SelectionMenuAvailability,
+    ContextMenuSettingsRow, FileEntryMenuEntry, MenuButtonConfigValues, SelectionMenuAvailability,
     CONTEXT_MENU_SETTINGS_PAGES,
 };
+pub(crate) use menu_buttons::MenuButtons;
 mod application_logs;
 pub(crate) use application_logs::{
     ApplicationLogEntry, ApplicationLogLevel, ApplicationLogRequest, ApplicationLogSource,
@@ -601,12 +603,18 @@ pub(crate) enum Message {
         page: ContextMenuSettingsPage,
         index: usize,
     },
-    /// 设置里把第 `from` 行拖到了第 `to` 个位置。
+    /// 设置里拖着换了先后：布局里第 `from` 项挪到第 `to` 个位置。
     ContextMenuSettingsItemMoved {
         page: ContextMenuSettingsPage,
         from: usize,
         to: usize,
     },
+    /// 设置里改了这个菜单最上面的横按钮：现在是这几个。
+    ContextMenuButtonsChanged {
+        page: ContextMenuSettingsPage,
+        buttons: MenuButtons,
+    },
+    ContextMenuButtonNamesToggled(bool),
     /// 设置里点了恢复默认：先开确认框。
     SettingsResetRequested(SettingsReset),
     /// 确认框里确认、取消（确认的是开着的那一个）。

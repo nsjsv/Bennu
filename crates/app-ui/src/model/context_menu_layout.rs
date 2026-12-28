@@ -4,6 +4,7 @@
 //! ContextMenuState 构造边界的空菜单判定、设置页展示与编辑都从这里取数据。
 
 use super::context_menu_items::*;
+use super::menu_buttons::MenuButtons;
 use crate::model::{FileMenuPlace, FileMenuTargetKind, ListColumnKind, SearchEntryTypePreset};
 use crate::network_connections::SidebarNetworkConnectionAction;
 use crate::sidebar_devices::SidebarDeviceAction;
@@ -114,6 +115,10 @@ impl<I: Copy + PartialEq> ContextMenuLayout<I> {
 pub(crate) struct ContextMenuPreferences {
     pub(crate) file_entry: ContextMenuLayout<FileAreaMenuItem>,
     pub(crate) file_blank: ContextMenuLayout<FileAreaMenuItem>,
+    pub(crate) file_entry_buttons: MenuButtons,
+    pub(crate) file_blank_buttons: MenuButtons,
+    /// 横按钮的图标下面写不写名字，两个菜单一样。
+    pub(crate) button_names: bool,
     pub(crate) trash: ContextMenuLayout<TrashMenuItem>,
     pub(crate) search_entry_types: ContextMenuLayout<SearchEntryTypePreset>,
     pub(crate) list_columns: ContextMenuLayout<ListColumnKind>,
@@ -122,7 +127,7 @@ pub(crate) struct ContextMenuPreferences {
     pub(crate) network_connection: ContextMenuLayout<SidebarNetworkConnectionAction>,
 }
 
-/// 文件条目菜单的一级结构:普通行 / 组行(锚点 + 可见成员)。
+/// 文件条目菜单、空白处菜单的一级结构:普通行 / 组行(锚点 + 可见成员)。
 /// 菜单渲染与空菜单判定共用;组成员不占一级行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FileEntryMenuEntry {
@@ -153,7 +158,37 @@ pub(crate) struct SelectionMenuAvailability {
     pub(crate) can_run: bool,
 }
 
-/// 菜单布局的存储无关形态:8 页 × 有序 (id, visible)。由 config 层与 Stored 结构互转。
+impl SelectionMenuAvailability {
+    /// 菜单在 `place`、对着 `target_kind` 弹出来时，这一批用不用得上 `item`。行和横按钮都问这里。
+    pub(crate) fn offers(
+        self,
+        item: FileAreaMenuItem,
+        place: FileMenuPlace,
+        target_kind: FileMenuTargetKind,
+    ) -> bool {
+        match item {
+            FileAreaMenuItem::FileChecksum => target_kind == FileMenuTargetKind::File,
+            FileAreaMenuItem::AddToFavorites => target_kind == FileMenuTargetKind::Folder,
+            FileAreaMenuItem::BatchRename => self.can_batch_rename,
+            FileAreaMenuItem::CreateSymlink => self.can_create_symlink,
+            FileAreaMenuItem::ConvertFormat => self.can_convert,
+            FileAreaMenuItem::OpenAsAdministrator => self.can_open_as_administrator,
+            FileAreaMenuItem::BrowseArchive => self.can_browse_archive,
+            FileAreaMenuItem::EditLauncher => self.can_edit_launcher,
+            FileAreaMenuItem::EditArticle => self.can_edit_article,
+            FileAreaMenuItem::Run => self.can_run,
+            FileAreaMenuItem::OpenContainingFolder => place == FileMenuPlace::SearchResults,
+            FileAreaMenuItem::Paste
+            | FileAreaMenuItem::NewEntry
+            | FileAreaMenuItem::NewFile
+            | FileAreaMenuItem::NewFolder
+            | FileAreaMenuItem::NewFolderFromSelection => place == FileMenuPlace::Folder,
+            _ => true,
+        }
+    }
+}
+
+/// 菜单布局的存储无关形态:8 页 × 有序 (id, visible)，和横按钮。由 config 层与 Stored 结构互转。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct ContextMenuLayoutConfigValues {
     pub(crate) file_entry: Vec<(String, bool)>,
@@ -164,6 +199,15 @@ pub(crate) struct ContextMenuLayoutConfigValues {
     pub(crate) sidebar_bookmark: Vec<(String, bool)>,
     pub(crate) sidebar_device: Vec<(String, bool)>,
     pub(crate) network_connection: Vec<(String, bool)>,
+    /// `None` 是没存过（有横按钮以前的配置）。
+    pub(crate) buttons: Option<MenuButtonConfigValues>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MenuButtonConfigValues {
+    pub(crate) file_entry: Vec<String>,
+    pub(crate) file_blank: Vec<String>,
+    pub(crate) named: bool,
 }
 
 impl ContextMenuPreferences {
@@ -171,6 +215,9 @@ impl ContextMenuPreferences {
         Self {
             file_entry: ContextMenuLayout::all_visible(FILE_ENTRY_MENU_ITEMS),
             file_blank: ContextMenuLayout::all_visible(FILE_BLANK_MENU_ITEMS),
+            file_entry_buttons: MenuButtons::for_entries(),
+            file_blank_buttons: MenuButtons::for_blank_area(),
+            button_names: true,
             trash: ContextMenuLayout::all_visible(TRASH_MENU_ITEMS),
             search_entry_types: ContextMenuLayout::all_visible(SearchEntryTypePreset::ALL),
             list_columns: ContextMenuLayout::all_visible(ListColumnKind::ALL),
@@ -204,11 +251,31 @@ impl ContextMenuPreferences {
             network_connection: self
                 .network_connection
                 .to_config_values(network_action_config_values::network_config_value),
+            buttons: Some(MenuButtonConfigValues {
+                file_entry: self.file_entry_buttons.to_config_values(),
+                file_blank: self.file_blank_buttons.to_config_values(),
+                named: self.button_names,
+            }),
         }
     }
 
     pub(crate) fn from_config_values(values: &ContextMenuLayoutConfigValues) -> Self {
+        let (file_entry_buttons, file_blank_buttons, button_names) = match &values.buttons {
+            Some(buttons) => (
+                MenuButtons::from_config_values(&buttons.file_entry),
+                MenuButtons::from_config_values(&buttons.file_blank),
+                buttons.named,
+            ),
+            None => (
+                MenuButtons::for_entries(),
+                MenuButtons::for_blank_area(),
+                true,
+            ),
+        };
         Self {
+            file_entry_buttons,
+            file_blank_buttons,
+            button_names,
             file_entry: ContextMenuLayout::normalized_from_stored(
                 &values.file_entry,
                 &FILE_ENTRY_MENU_ITEMS,
@@ -260,65 +327,13 @@ impl ContextMenuPreferences {
         target_kind: FileMenuTargetKind,
         selection: SelectionMenuAvailability,
     ) -> Vec<FileEntryMenuEntry> {
-        let eligible = |entry: &ContextMenuEntry<FileAreaMenuItem>| {
-            entry.visible
-                && match entry.item {
-                    FileAreaMenuItem::FileChecksum => target_kind == FileMenuTargetKind::File,
-                    FileAreaMenuItem::AddToFavorites => target_kind == FileMenuTargetKind::Folder,
-                    FileAreaMenuItem::BatchRename => selection.can_batch_rename,
-                    FileAreaMenuItem::CreateSymlink => selection.can_create_symlink,
-                    FileAreaMenuItem::ConvertFormat => selection.can_convert,
-                    FileAreaMenuItem::OpenAsAdministrator => selection.can_open_as_administrator,
-                    FileAreaMenuItem::BrowseArchive => selection.can_browse_archive,
-                    FileAreaMenuItem::EditLauncher => selection.can_edit_launcher,
-                    FileAreaMenuItem::EditArticle => selection.can_edit_article,
-                    FileAreaMenuItem::Run => selection.can_run,
-                    FileAreaMenuItem::OpenContainingFolder => place == FileMenuPlace::SearchResults,
-                    FileAreaMenuItem::Paste
-                    | FileAreaMenuItem::NewEntry
-                    | FileAreaMenuItem::NewFolderFromSelection => place == FileMenuPlace::Folder,
-                    _ => true,
-                }
-        };
-        let mut entries = Vec::new();
-        for entry in &self.file_entry.entries {
-            if !eligible(entry) {
-                continue;
-            }
-            // 成员不占一级行,由所属组锚点收进子菜单。
-            if file_entry_group_anchor_of(entry.item).is_some() {
-                continue;
-            }
-            let Some(group) = file_entry_group_of(entry.item) else {
-                entries.push(FileEntryMenuEntry::Item(entry.item));
-                continue;
-            };
-            let members: Vec<_> = self
-                .file_entry
-                .entries
-                .iter()
-                .filter(|candidate| eligible(candidate) && group.members.contains(&candidate.item))
-                .map(|candidate| candidate.item)
-                .collect();
-            // 「新建...」子菜单硬编码行恒在,成员空也保持组行;
-            // 动作锚点成员空时退化为普通行;纯触发器(工具)成员空时整行省略。
-            if members.is_empty() && entry.item != FileAreaMenuItem::NewEntry {
-                if entry.item.is_pure_trigger() {
-                    continue;
-                }
-                entries.push(FileEntryMenuEntry::Item(entry.item));
-                continue;
-            }
-            entries.push(FileEntryMenuEntry::Group {
-                anchor: entry.item,
-                members,
-            });
-        }
-        entries
+        grouped_entries(&self.file_entry, |item| {
+            selection.offers(item, place, target_kind)
+        })
     }
 
-    pub(crate) fn file_blank_items(&self) -> Vec<FileAreaMenuItem> {
-        self.file_blank.ordered_visible_where(|_| true)
+    pub(crate) fn file_blank_menu_entries(&self) -> Vec<FileEntryMenuEntry> {
+        grouped_entries(&self.file_blank, |_| true)
     }
 
     pub(crate) fn trash_items(&self, has_target: bool) -> Vec<TrashMenuItem> {
@@ -367,6 +382,45 @@ impl ContextMenuPreferences {
     }
 }
 
+impl ContextMenuLayout<FileAreaMenuItem> {
+    /// `anchor` 收着的那一组里看得见、`offered` 说用得上的成员；没收着东西的是空的。
+    pub(crate) fn shown_members(
+        &self,
+        anchor: FileAreaMenuItem,
+        offered: impl Fn(FileAreaMenuItem) -> bool,
+    ) -> Vec<FileAreaMenuItem> {
+        let Some(group) = file_entry_group_of(anchor) else {
+            return Vec::new();
+        };
+        self.ordered_visible_where(|item| group.members.contains(item) && offered(*item))
+    }
+}
+
+/// 看得见、`offered` 说用得上的各项，成员收进自己那一组。
+fn grouped_entries(
+    layout: &ContextMenuLayout<FileAreaMenuItem>,
+    offered: impl Fn(FileAreaMenuItem) -> bool,
+) -> Vec<FileEntryMenuEntry> {
+    let items = layout.ordered_visible_where(|item| offered(*item));
+    let mut entries = Vec::new();
+    for item in &items {
+        if file_entry_group_anchor_of(*item).is_some() {
+            continue;
+        }
+        let members = layout.shown_members(*item, &offered);
+        // 成员一个都没有：自己有事做的（没收着东西的也是）成普通行，只会展开的整行省略。
+        match (members.is_empty(), item.is_pure_trigger()) {
+            (false, _) => entries.push(FileEntryMenuEntry::Group {
+                anchor: *item,
+                members,
+            }),
+            (true, false) => entries.push(FileEntryMenuEntry::Item(*item)),
+            (true, true) => {}
+        }
+    }
+    entries
+}
+
 /// 设置页翻页器的页序(与翻页展示顺序一致)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ContextMenuSettingsPage {
@@ -392,8 +446,9 @@ pub(crate) const CONTEXT_MENU_SETTINGS_PAGES: [ContextMenuSettingsPage; 8] = [
 ];
 
 /// 设置页列表的页无关行模型:异构布局类型被封装在 ContextMenuPreferences 内部。
-/// entry_index 是该行在所属布局 entries 里的真实下标(眼睛开关的落点,
-/// 对文件条目页与行号不同,其余页恒等);group_anchor 标记组行(带 ▸,点开成员面板)。
+/// entry_index 是该行在所属布局 entries 里的真实下标(眼睛开关、拖着换位都按它,
+/// 有分组的菜单里和行号不同);group_anchor 标记组行(点 › 展开成员);button 是它放到横按钮
+/// 那一排时的那一项,放不上去的没有。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContextMenuSettingsRow {
     pub(crate) label: String,
@@ -402,6 +457,7 @@ pub(crate) struct ContextMenuSettingsRow {
     pub(crate) locked: bool,
     pub(crate) entry_index: usize,
     pub(crate) group_anchor: Option<FileAreaMenuItem>,
+    pub(crate) button: Option<FileAreaMenuItem>,
 }
 
 impl ContextMenuSettingsPage {
@@ -425,12 +481,8 @@ impl ContextMenuPreferences {
         page: ContextMenuSettingsPage,
     ) -> Vec<ContextMenuSettingsRow> {
         match page {
-            ContextMenuSettingsPage::FileEntry => self.file_entry_settings_rows(),
-            ContextMenuSettingsPage::FileBlank => settings_rows_for(
-                &self.file_blank,
-                FileAreaMenuItem::label,
-                FileAreaMenuItem::icon,
-            ),
+            ContextMenuSettingsPage::FileEntry => grouped_settings_rows(&self.file_entry),
+            ContextMenuSettingsPage::FileBlank => grouped_settings_rows(&self.file_blank),
             ContextMenuSettingsPage::Trash => {
                 settings_rows_for(&self.trash, TrashMenuItem::label, TrashMenuItem::icon)
             }
@@ -454,6 +506,7 @@ impl ContextMenuPreferences {
                     locked: entry.item == ListColumnKind::Name,
                     entry_index,
                     group_anchor: None,
+                    button: None,
                 })
                 .collect(),
             ContextMenuSettingsPage::SidebarBookmark => settings_rows_for(
@@ -473,6 +526,7 @@ impl ContextMenuPreferences {
                     locked: false,
                     entry_index,
                     group_anchor: None,
+                    button: None,
                 })
                 .collect(),
             ContextMenuSettingsPage::NetworkConnection => self
@@ -487,6 +541,7 @@ impl ContextMenuPreferences {
                     locked: false,
                     entry_index,
                     group_anchor: None,
+                    button: None,
                 })
                 .collect(),
         }
@@ -517,6 +572,8 @@ impl ContextMenuPreferences {
         }
     }
 
+    /// `from`、`to` 是布局里的真实下标（[`ContextMenuSettingsRow::entry_index`]）。挪组的锚点时成员不跟着挪：
+    /// 画的时候按组收，看着是整组一起走。
     pub(crate) fn reorder_settings_row(
         &mut self,
         page: ContextMenuSettingsPage,
@@ -524,15 +581,7 @@ impl ContextMenuPreferences {
         to: usize,
     ) {
         match page {
-            ContextMenuSettingsPage::FileEntry => {
-                // 行号映射到锚点条目下标后再换位;成员条目不随动,渲染按组收纳,
-                // 视觉上整组(触发行+子菜单)一起移动。
-                let rows = self.file_entry_settings_rows();
-                if let (Some(from_row), Some(to_row)) = (rows.get(from), rows.get(to)) {
-                    self.file_entry
-                        .reordered(from_row.entry_index, to_row.entry_index);
-                }
-            }
+            ContextMenuSettingsPage::FileEntry => self.file_entry.reordered(from, to),
             ContextMenuSettingsPage::FileBlank => self.file_blank.reordered(from, to),
             ContextMenuSettingsPage::Trash => self.trash.reordered(from, to),
             ContextMenuSettingsPage::SearchEntryTypes => {
@@ -550,10 +599,12 @@ impl ContextMenuPreferences {
     pub(crate) fn reset_settings_page(&mut self, page: ContextMenuSettingsPage) {
         match page {
             ContextMenuSettingsPage::FileEntry => {
-                self.file_entry = ContextMenuLayout::all_visible(FILE_ENTRY_MENU_ITEMS)
+                self.file_entry = ContextMenuLayout::all_visible(FILE_ENTRY_MENU_ITEMS);
+                self.file_entry_buttons = MenuButtons::for_entries();
             }
             ContextMenuSettingsPage::FileBlank => {
-                self.file_blank = ContextMenuLayout::all_visible(FILE_BLANK_MENU_ITEMS)
+                self.file_blank = ContextMenuLayout::all_visible(FILE_BLANK_MENU_ITEMS);
+                self.file_blank_buttons = MenuButtons::for_blank_area();
             }
             ContextMenuSettingsPage::Trash => {
                 self.trash = ContextMenuLayout::all_visible(TRASH_MENU_ITEMS)
@@ -618,51 +669,91 @@ fn settings_rows_for<I: Copy + PartialEq>(
             locked: false,
             entry_index,
             group_anchor: None,
+            button: None,
+        })
+        .collect()
+}
+
+/// 有分组的菜单的顶级行:非成员项 + 组锚点行;成员在 [`ContextMenuPreferences::settings_member_rows`]。
+fn grouped_settings_rows(
+    layout: &ContextMenuLayout<FileAreaMenuItem>,
+) -> Vec<ContextMenuSettingsRow> {
+    let rows = settings_rows_for(layout, FileAreaMenuItem::label, FileAreaMenuItem::icon);
+    let items = layout.entries.iter().map(|entry| entry.item);
+    rows.into_iter()
+        .zip(items)
+        .filter(|(_, item)| file_entry_group_anchor_of(*item).is_none())
+        .map(|(row, item)| ContextMenuSettingsRow {
+            group_anchor: file_entry_group_of(item).map(|group| group.anchor),
+            button: item.can_be_a_button().then_some(item),
+            ..row
         })
         .collect()
 }
 
 impl ContextMenuPreferences {
-    /// 文件条目页的顶级行:非成员项 + 组锚点行;成员只出现在悬停成员面板里。
-    fn file_entry_settings_rows(&self) -> Vec<ContextMenuSettingsRow> {
-        self.file_entry
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| file_entry_group_anchor_of(entry.item).is_none())
-            .map(|(entry_index, entry)| ContextMenuSettingsRow {
-                label: entry.item.label(),
-                icon: entry.item.icon(),
-                visible: entry.visible,
-                locked: false,
-                entry_index,
-                group_anchor: file_entry_group_of(entry.item).map(|group| group.anchor),
+    /// 点开的那一组的成员行。
+    pub(crate) fn settings_member_rows(
+        &self,
+        page: ContextMenuSettingsPage,
+        anchor: FileAreaMenuItem,
+    ) -> Vec<ContextMenuSettingsRow> {
+        let layout = match page {
+            ContextMenuSettingsPage::FileEntry => &self.file_entry,
+            ContextMenuSettingsPage::FileBlank => &self.file_blank,
+            _ => unreachable!("别的菜单没有分组"),
+        };
+        let rows = settings_rows_for(layout, FileAreaMenuItem::label, FileAreaMenuItem::icon);
+        let items = layout.entries.iter().map(|entry| entry.item);
+        rows.into_iter()
+            .zip(items)
+            .filter(|(_, item)| file_entry_group_anchor_of(*item) == Some(anchor))
+            .map(|(row, item)| ContextMenuSettingsRow {
+                button: item.can_be_a_button().then_some(item),
+                ..row
             })
             .collect()
     }
 
-    /// 文件条目页悬停成员面板的成员行:独立眼睛开关,无拖拽手柄。
-    pub(crate) fn file_entry_settings_member_rows(
-        &self,
-        anchor: FileAreaMenuItem,
-    ) -> Vec<ContextMenuSettingsRow> {
-        let Some(group) = file_entry_group_of(anchor) else {
-            return Vec::new();
+    /// 这个菜单最上面的横按钮；没有这一排的菜单是 `None`。
+    pub(crate) fn buttons(&self, page: ContextMenuSettingsPage) -> Option<&MenuButtons> {
+        match page {
+            ContextMenuSettingsPage::FileEntry => Some(&self.file_entry_buttons),
+            ContextMenuSettingsPage::FileBlank => Some(&self.file_blank_buttons),
+            ContextMenuSettingsPage::Trash
+            | ContextMenuSettingsPage::SearchEntryTypes
+            | ContextMenuSettingsPage::ListColumns
+            | ContextMenuSettingsPage::SidebarBookmark
+            | ContextMenuSettingsPage::SidebarDevice
+            | ContextMenuSettingsPage::NetworkConnection => None,
+        }
+    }
+
+    /// `page` 的菜单里放成横按钮以后右键能展开的那几项：收着一组、组里还有看得见的。
+    pub(crate) fn unfolding_buttons(&self, page: ContextMenuSettingsPage) -> Vec<FileAreaMenuItem> {
+        let layout = match page {
+            ContextMenuSettingsPage::FileEntry => &self.file_entry,
+            ContextMenuSettingsPage::FileBlank => &self.file_blank,
+            ContextMenuSettingsPage::Trash
+            | ContextMenuSettingsPage::SearchEntryTypes
+            | ContextMenuSettingsPage::ListColumns
+            | ContextMenuSettingsPage::SidebarBookmark
+            | ContextMenuSettingsPage::SidebarDevice
+            | ContextMenuSettingsPage::NetworkConnection => return Vec::new(),
         };
-        self.file_entry
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| group.members.contains(&entry.item))
-            .map(|(entry_index, entry)| ContextMenuSettingsRow {
-                label: entry.item.label(),
-                icon: entry.item.icon(),
-                visible: entry.visible,
-                locked: false,
-                entry_index,
-                group_anchor: None,
-            })
+        let items = layout.entries.iter().map(|entry| entry.item);
+        items
+            .filter(|item| item.can_be_a_button())
+            .filter(|item| !layout.shown_members(*item, |_| true).is_empty())
             .collect()
+    }
+
+    pub(crate) fn set_buttons(&mut self, page: ContextMenuSettingsPage, buttons: MenuButtons) {
+        match page {
+            ContextMenuSettingsPage::FileEntry => self.file_entry_buttons = buttons,
+            ContextMenuSettingsPage::FileBlank => self.file_blank_buttons = buttons,
+            _ => unreachable!("别的菜单没有横按钮"),
+        }
     }
 }
 

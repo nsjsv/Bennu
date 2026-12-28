@@ -7,15 +7,17 @@ use crate::widget::{Change, EventCx};
 use crate::widgets::menu_item::{Action, MenuItem};
 use crate::widgets::scroller::GUTTER;
 
+use super::button_row::buttons_height;
 use super::dots::dots_height;
 use super::{MenuPanel, ITEM_HEIGHT, OPENER, PADDING, SEPARATOR_HEIGHT};
 
 impl<S: 'static> MenuPanel<S> {
     pub(super) fn row_height(item: &MenuItem<S>) -> f32 {
-        match (item.separator, item.dots.len()) {
-            (true, _) => SEPARATOR_HEIGHT,
-            (false, 0) => ITEM_HEIGHT,
-            (false, dots) => dots_height(dots),
+        match (item.separator, item.dots.len(), item.buttons.len()) {
+            (true, _, _) => SEPARATOR_HEIGHT,
+            (false, 0, 0) => ITEM_HEIGHT,
+            (false, 0, _) => buttons_height(item),
+            (false, dots, _) => dots_height(dots),
         }
     }
 
@@ -75,8 +77,8 @@ impl<S: 'static> MenuPanel<S> {
 
     /// 点了第 `index` 行：做它的事（要勾上、去掉的菜单留着，别的收起所有菜单）；没有自己的事的打开子菜单。
     pub(super) fn press(&mut self, index: usize, cx: &mut EventCx<'_, S>) {
-        if self.dots_row() == Some(index) {
-            return self.press_dot(index, cx);
+        if self.items[index].cells() > 0 {
+            return self.press_cell(index, cx);
         }
         match self.items[index].action.clone() {
             Some(Action::App(action)) => {
@@ -122,7 +124,7 @@ impl<S: 'static> MenuPanel<S> {
         let labels: Vec<Option<&str>> = self
             .items
             .iter()
-            .map(|item| (item.enabled() && item.dots.is_empty()).then_some(item.label.as_str()))
+            .map(|item| (item.enabled() && item.cells() == 0).then_some(item.label.as_str()))
             .collect();
         let found = self.type_ahead.find(text, cx.now(), self.active, &labels);
         if found.is_some() {
@@ -135,14 +137,20 @@ impl<S: 'static> MenuPanel<S> {
     pub(super) fn highlight(&mut self, index: Option<usize>, cx: &mut EventCx<'_, S>) {
         if self.active != index {
             self.active = index;
+            // 上下换行时还指着原来那一格；这一行没那么多格就指最后一格。
+            let cells = index.map_or(0, |row| self.items[row].cells());
+            if cells > 0 {
+                self.pointed = self.pointed.min(cells - 1);
+            }
             self.highlighted(cx);
         }
     }
 
-    /// 高亮换了地方（换了一行、圆点里换了一个）。
+    /// 高亮换了地方（换了一行、一行里换了一格）。
     pub(super) fn highlighted(&mut self, cx: &mut EventCx<'_, S>) {
         self.name_dot();
         self.aim_glow(cx.scale());
+        self.aim_tip(cx);
         cx.invalidate(Change::PAINT | Change::ACCESS);
     }
 
@@ -158,8 +166,8 @@ impl<S: 'static> MenuPanel<S> {
             if index == OPENER {
                 return self.opener.map(|spot| (spot, visible));
             }
-            if let Some(dot) = index.checked_sub(self.items.len()) {
-                return self.dot_spot(dot, scale).map(|spot| (spot, visible));
+            if index >= self.items.len() {
+                return self.cell_spot(index, scale).map(|spot| (spot, visible));
             }
             self.items[index].enabled().then(|| {
                 let spot = Spot {

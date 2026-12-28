@@ -684,6 +684,7 @@ async fn the_menu_marks_the_tags_the_selection_has() {
             MenuRowKind::Action(_)
             | MenuRowKind::Toggle { .. }
             | MenuRowKind::Submenu { .. }
+            | MenuRowKind::Buttons { .. }
             | MenuRowKind::Note => None,
         });
         dots.next().expect("有一排圆点")

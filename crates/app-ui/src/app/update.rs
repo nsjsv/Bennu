@@ -686,6 +686,14 @@ impl FileBrowser {
             Message::ContextMenuSettingsItemMoved { page, from, to } => {
                 self.move_context_menu_settings_item(page, from, to)
             }
+            Message::ContextMenuButtonsChanged { page, buttons } => {
+                self.user_config.context_menus.set_buttons(page, buttons);
+                self.persist_user_preferences_command()
+            }
+            Message::ContextMenuButtonNamesToggled(named) => {
+                self.user_config.context_menus.button_names = named;
+                self.persist_user_preferences_command()
+            }
             Message::SettingsResetRequested(reset) => {
                 self.settings_reset = Some(reset);
                 Task::none()

@@ -328,6 +328,16 @@ pub(crate) struct StoredContextMenuLayouts {
     pub sidebar_bookmark: StoredContextMenuLayout,
     pub sidebar_device: StoredContextMenuLayout,
     pub network_connection: StoredContextMenuLayout,
+    /// 最上面那排横按钮；没有这一段的是有横按钮以前存的，用默认的。
+    #[serde(default)]
+    pub buttons: Option<StoredMenuButtons>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredMenuButtons {
+    pub file_entry: Vec<String>,
+    pub file_blank: Vec<String>,
+    pub named: bool,
 }
 
 impl Default for StoredUserPreferences {

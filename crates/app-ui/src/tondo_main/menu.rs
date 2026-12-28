@@ -7,8 +7,8 @@ use bennu_theme::icons::IconSymbol;
 use file_core::Tag;
 use tondo::{Key, KeyInput};
 use tondo_ui::{
-    context_menu, menu_dot, menu_dots, menu_item, separator, ContextMenu, Element, MenuDot,
-    MenuItem, Selection,
+    context_menu, menu_buttons, menu_dot, menu_dots, menu_item, row_button, separator, ContextMenu,
+    Element, MenuDot, MenuItem, RowButton, Selection,
 };
 
 use super::entry_items::selection_shown;
@@ -115,6 +115,10 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
         MenuRowKind::TagDots(tags) => {
             menu_dots(row.label, tags.into_iter().map(favorite_dot).collect())
         }
+        MenuRowKind::Buttons { buttons, named } => {
+            let buttons = buttons.into_iter().map(|row| button(shell, row));
+            menu_buttons(row.label, buttons.collect()).named(named)
+        }
         MenuRowKind::Note => item,
         MenuRowKind::Submenu { on_press, members } => {
             let item = item.submenu(items(shell, members));
@@ -124,6 +128,14 @@ fn item(shell: &MainShell, row: MenuRow) -> MenuItem<MainShell> {
             }
         }
     }
+}
+
+/// 最上面那排里的一个：图标、名字、做的事、子菜单都是那一行的。
+fn button(shell: &MainShell, row: MenuRow) -> RowButton<MainShell> {
+    let message = row.press_message().expect("放得上来的都有事做").clone();
+    let icon = row.icon.expect("放得上来的都有图标");
+    let members = items(shell, row.members().to_vec());
+    row_button(shell.pictures.symbol(icon), row.label, acts(message)).submenu(members)
 }
 
 /// 常用标签的一个圆点：选中的都有的打勾，只有一部分有的画横。

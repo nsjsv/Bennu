@@ -228,6 +228,7 @@ fn action_area(rows: &[MenuRow]) -> Vec<(String, Vec<String>)> {
             | MenuRowKind::Toggle { .. }
             | MenuRowKind::Submenu { .. }
             | MenuRowKind::TagDots(_)
+            | MenuRowKind::Buttons { .. }
             | MenuRowKind::Note => None,
         })
         .collect()

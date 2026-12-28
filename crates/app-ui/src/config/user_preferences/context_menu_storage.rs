@@ -3,10 +3,10 @@
 use super::super::unrecognized_settings::UnrecognizedSettings;
 use super::super::{
     StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts,
-    StoredUserPreferences,
+    StoredMenuButtons, StoredUserPreferences,
 };
 use super::UserPreferences;
-use crate::model::{ContextMenuLayoutConfigValues, ContextMenuPreferences};
+use crate::model::{ContextMenuLayoutConfigValues, ContextMenuPreferences, MenuButtonConfigValues};
 
 pub(super) fn stored_context_menu_layouts(
     preferences: &ContextMenuPreferences,
@@ -30,6 +30,11 @@ pub(super) fn stored_context_menu_layouts(
         sidebar_bookmark: layout(&values.sidebar_bookmark),
         sidebar_device: layout(&values.sidebar_device),
         network_connection: layout(&values.network_connection),
+        buttons: values.buttons.map(|buttons| StoredMenuButtons {
+            file_entry: buttons.file_entry,
+            file_blank: buttons.file_blank,
+            named: buttons.named,
+        }),
     }
 }
 
@@ -57,6 +62,11 @@ pub(super) fn context_menu_preferences_from_stored(
         sidebar_bookmark: config_values(&layouts.sidebar_bookmark),
         sidebar_device: config_values(&layouts.sidebar_device),
         network_connection: config_values(&layouts.network_connection),
+        buttons: (layouts.buttons.as_ref()).map(|buttons| MenuButtonConfigValues {
+            file_entry: buttons.file_entry.clone(),
+            file_blank: buttons.file_blank.clone(),
+            named: buttons.named,
+        }),
     };
     let preferences = ContextMenuPreferences::from_config_values(&stored_values);
     // 解码会丢掉不认识的菜单项；转回配置值后，原来有、现在没有的 id 就是被丢掉的。
@@ -71,7 +81,10 @@ pub(super) fn context_menu_preferences_from_stored(
                     .any(|(decoded_id, _)| decoded_id == stored_id)
             })
         });
-    if dropped_unknown_item {
+    // 横按钮没有眼睛，不认识的、重复的都直接丢掉：和存的不一样就是丢了。
+    let dropped_button =
+        stored_values.buttons.is_some() && stored_values.buttons != decoded_values.buttons;
+    if dropped_unknown_item || dropped_button {
         unrecognized.note("context_menu_layouts");
     }
     preferences

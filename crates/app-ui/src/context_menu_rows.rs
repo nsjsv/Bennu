@@ -1,8 +1,10 @@
 //! 文件区右键菜单有哪些行：视图按它画，键盘按它走，键盘执行的就是鼠标点那一行发的消息。
 //! 每行带着它对应的快捷键，菜单里显示的键和实际键位是同一份。
 
+pub(crate) mod view_rows;
+
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use bennu_ui_types::keyboard;
@@ -19,17 +21,18 @@ use crate::app::tags::{MenuTags, SelectionTags, TagMessage, TagPresence};
 use crate::app::transfer::TransferMessage;
 use crate::model::{
     BatchRenameMessage, ContextMenuPreferences, FileAreaMenuItem, FileContextMenuState,
-    FileDeleteAction, FileEntryMenuEntry, FileGroupingMode, FileMenuPlace, FilePropertiesMessage,
-    FolderDisplayMessage, ListColumnKind, ListSortPreference, Message, RememberedPlace, SortChoice,
+    FileDeleteAction, FileEntryMenuEntry, FileMenuPlace, FilePropertiesMessage, Message,
 };
 use crate::shortcuts::{ShortcutAction, ShortcutTarget};
 use bennu_theme::icons::IconSymbol;
-use file_core::{SortDirection, Tag};
+use file_core::Tag;
 
 /// 菜单里的几段。段跟着每一项走，不按位置写死：用户在设置里调了顺序，
 /// 同一段的项挨在一起就合成一段，被拆开了就各自成段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuSection {
+    /// 最上面那排横按钮。
+    Buttons,
     Open,
     /// 对选中的文件本身动手：复制、移动、改名，以及“工具”里的压缩、转换、校验、建链接。
     /// 工具放这段还因为已存下的顺序里它夹在移动和粘贴之间，放别段会把这段劈成两半。
@@ -66,6 +69,11 @@ pub(crate) enum MenuRowKind {
     },
     /// 一排常用标签的圆点，和选中的有没有它：点一个就加上、去掉，菜单留着。
     TagDots(Vec<(Tag, TagPresence)>),
+    /// 最上面一排横按钮，每个就是做同一件事的那一行；`named` 是图标下面写不写名字。
+    Buttons {
+        buttons: Vec<MenuRow>,
+        named: bool,
+    },
     /// 只说一句为什么这里没有能点的。
     Note,
     /// 有子菜单的行：停在上面、键盘进去展开 `members`；单点执行 `on_press`，没有自己动作的单点也是展开。
@@ -76,23 +84,23 @@ pub(crate) enum MenuRowKind {
 }
 
 impl MenuRow {
-    #[cfg(test)]
     pub(crate) fn members(&self) -> &[MenuRow] {
         match &self.kind {
             MenuRowKind::Submenu { members, .. } => members,
             MenuRowKind::Action(_)
             | MenuRowKind::Toggle { .. }
             | MenuRowKind::TagDots(_)
+            | MenuRowKind::Buttons { .. }
             | MenuRowKind::Note => &[],
         }
     }
 
-    /// 点这一行发的消息；只能展开的、点里面圆点的、说明没有。
+    /// 点这一行发的消息；只能展开的、点里面圆点和按钮的、说明没有。
     pub(crate) fn press_message(&self) -> Option<&Message> {
         match &self.kind {
             MenuRowKind::Action(message) | MenuRowKind::Toggle { message, .. } => Some(message),
             MenuRowKind::Submenu { on_press, .. } => on_press.as_ref(),
-            MenuRowKind::TagDots(_) | MenuRowKind::Note => None,
+            MenuRowKind::TagDots(_) | MenuRowKind::Buttons { .. } | MenuRowKind::Note => None,
         }
     }
 }
@@ -125,6 +133,8 @@ fn item_section(item: FileAreaMenuItem) -> MenuSection {
         | FileAreaMenuItem::FileChecksum
         | FileAreaMenuItem::CreateSymlink => MenuSection::Edit,
         FileAreaMenuItem::NewEntry
+        | FileAreaMenuItem::NewFile
+        | FileAreaMenuItem::NewFolder
         | FileAreaMenuItem::NewFolderFromSelection
         | FileAreaMenuItem::OpenTerminalHere
         | FileAreaMenuItem::SendToPhone
@@ -159,7 +169,9 @@ pub(crate) fn file_context_menu_rows(
 ) -> Vec<MenuRow> {
     let alt_held = keyboard_modifiers.alt();
     let shift_held = keyboard_modifiers.shift();
-    let mut rows = Vec::new();
+    let mut rows: Vec<MenuRow> = button_row(menu, context_menus, alt_held, shift_held)
+        .into_iter()
+        .collect();
     for entry in menu_entries(menu, context_menus) {
         match entry {
             FileEntryMenuEntry::Item(FileAreaMenuItem::Actions) => rows.extend(action_rows(menu)),
@@ -175,6 +187,89 @@ pub(crate) fn file_context_menu_rows(
         }
     }
     rows
+}
+
+/// 最上面那排横按钮；放上去的这时一个都用不了时没有。收着一组的（复制、重命名）带着它的成员，右键展开；它那一行藏了，成员照样在。
+fn button_row(
+    menu: &FileContextMenuState,
+    context_menus: &ContextMenuPreferences,
+    alt_held: bool,
+    shift_held: bool,
+) -> Option<MenuRow> {
+    let (buttons, layout) = match menu.target {
+        Some(_) => (&context_menus.file_entry_buttons, &context_menus.file_entry),
+        None => (&context_menus.file_blank_buttons, &context_menus.file_blank),
+    };
+    let buttons: Vec<MenuRow> = (buttons.items().iter().copied())
+        .filter(|item| offers(menu, *item))
+        .filter_map(|item| {
+            let members = layout.shown_members(item, |member| offers(menu, member));
+            match members.is_empty() {
+                true => {
+                    item_row(item, menu, alt_held, shift_held).or_else(|| member_row(item, menu))
+                }
+                false => Some(group_row(item, &members, menu, alt_held)),
+            }
+        })
+        .collect();
+    (!buttons.is_empty()).then(|| MenuRow {
+        icon: None,
+        label: tr!("Buttons"),
+        section: MenuSection::Buttons,
+        shortcut: None,
+        kind: MenuRowKind::Buttons {
+            buttons,
+            named: context_menus.button_names,
+        },
+    })
+}
+
+/// 这个菜单里用不用得上 `item`，不管它那一行藏没藏。
+fn offers(menu: &FileContextMenuState, item: FileAreaMenuItem) -> bool {
+    match (&menu.target, menu.place) {
+        (Some(_), FileMenuPlace::Administrator) => ADMINISTRATOR_ITEMS.contains(&item),
+        (Some(_), _) if menu.inside_archive => INSIDE_ARCHIVE_ITEMS.contains(&item),
+        (Some(_), place) => {
+            menu.selection.offers(item, place, menu.target_kind)
+                && (menu.some_archives || !is_extract(item))
+        }
+        (None, FileMenuPlace::Administrator) => ADMINISTRATOR_BLANK_ITEMS.contains(&item),
+        (None, _) => true,
+    }
+}
+
+/// 以管理员身份看着时只有经 admin 后端做得到的几项。
+const ADMINISTRATOR_ITEMS: [FileAreaMenuItem; 6] = [
+    FileAreaMenuItem::Open,
+    FileAreaMenuItem::Copy,
+    FileAreaMenuItem::Move,
+    FileAreaMenuItem::CopyPath,
+    FileAreaMenuItem::Rename,
+    FileAreaMenuItem::Delete,
+];
+const ADMINISTRATOR_BLANK_ITEMS: [FileAreaMenuItem; 3] = [
+    FileAreaMenuItem::Paste,
+    FileAreaMenuItem::NewFile,
+    FileAreaMenuItem::NewFolder,
+];
+/// 包内只读：写操作与解压入口都没有。
+const INSIDE_ARCHIVE_ITEMS: [FileAreaMenuItem; 4] = [
+    FileAreaMenuItem::Open,
+    FileAreaMenuItem::Copy,
+    FileAreaMenuItem::CopyPath,
+    FileAreaMenuItem::Properties,
+];
+
+/// 解压一组只属于压缩包条目。
+fn is_extract(item: FileAreaMenuItem) -> bool {
+    matches!(
+        item,
+        FileAreaMenuItem::SmartExtractHere
+            | FileAreaMenuItem::ExtractToArchiveFolder
+            | FileAreaMenuItem::ExtractTo
+            | FileAreaMenuItem::CheckArchive
+            | FileAreaMenuItem::BrowseArchive
+    )
 }
 
 /// 「重命名」：对着好几个时开批量改名，一个就在原地改。
@@ -229,82 +324,38 @@ pub(crate) fn quick_action_rows(
     rows
 }
 
-/// 配置后的结构列表;空白菜单没有组成员,只有「New...」组行。
+/// 配置后的结构列表。
 fn menu_entries(
     menu: &FileContextMenuState,
     context_menus: &ContextMenuPreferences,
 ) -> Vec<FileEntryMenuEntry> {
-    if menu.place == FileMenuPlace::Administrator {
-        // 以管理员身份看着时只有经 admin 后端做得到的几项。
-        return match menu.target {
-            Some(_) => [
-                FileAreaMenuItem::Open,
-                FileAreaMenuItem::Copy,
-                FileAreaMenuItem::Move,
-                FileAreaMenuItem::CopyPath,
-                FileAreaMenuItem::Rename,
-                FileAreaMenuItem::Delete,
-            ]
-            .into_iter()
-            .map(FileEntryMenuEntry::Item)
-            .collect(),
-            None => vec![
-                FileEntryMenuEntry::Item(FileAreaMenuItem::Paste),
-                FileEntryMenuEntry::Group {
-                    anchor: FileAreaMenuItem::NewEntry,
-                    members: Vec::new(),
-                },
-            ],
-        };
+    match (&menu.target, menu.place) {
+        (Some(_), FileMenuPlace::Administrator) => {
+            ADMINISTRATOR_ITEMS.map(FileEntryMenuEntry::Item).into()
+        }
+        (None, FileMenuPlace::Administrator) => vec![
+            FileEntryMenuEntry::Item(FileAreaMenuItem::Paste),
+            FileEntryMenuEntry::Group {
+                anchor: FileAreaMenuItem::NewEntry,
+                members: vec![FileAreaMenuItem::NewFile, FileAreaMenuItem::NewFolder],
+            },
+        ],
+        (None, _) => context_menus.file_blank_menu_entries(),
+        (Some(_), _) if menu.inside_archive => {
+            INSIDE_ARCHIVE_ITEMS.map(FileEntryMenuEntry::Item).into()
+        }
+        (Some(_), place) => {
+            let mut entries =
+                context_menus.file_entry_menu_entries(place, menu.target_kind, menu.selection);
+            if !menu.some_archives {
+                entries.retain(|entry| match entry {
+                    FileEntryMenuEntry::Item(item) => !is_extract(*item),
+                    FileEntryMenuEntry::Group { anchor, .. } => !is_extract(*anchor),
+                });
+            }
+            entries
+        }
     }
-    let Some(_) = &menu.target else {
-        return context_menus
-            .file_blank_items()
-            .into_iter()
-            .map(|item| {
-                if item == FileAreaMenuItem::NewEntry {
-                    FileEntryMenuEntry::Group {
-                        anchor: item,
-                        members: Vec::new(),
-                    }
-                } else {
-                    FileEntryMenuEntry::Item(item)
-                }
-            })
-            .collect();
-    };
-    if menu.inside_archive {
-        // 包内只读：条目菜单切换为固定的只读子集，写操作与解压入口整体不渲染。
-        return [
-            FileAreaMenuItem::Open,
-            FileAreaMenuItem::Copy,
-            FileAreaMenuItem::CopyPath,
-            FileAreaMenuItem::Properties,
-        ]
-        .into_iter()
-        .map(FileEntryMenuEntry::Item)
-        .collect();
-    }
-    let mut entries =
-        context_menus.file_entry_menu_entries(menu.place, menu.target_kind, menu.selection);
-    if !menu.some_archives {
-        // 解压一组只属于压缩包条目；其余归档无关选中不含它们。
-        let is_extract = |item: &FileAreaMenuItem| {
-            matches!(
-                item,
-                FileAreaMenuItem::SmartExtractHere
-                    | FileAreaMenuItem::ExtractToArchiveFolder
-                    | FileAreaMenuItem::ExtractTo
-                    | FileAreaMenuItem::CheckArchive
-                    | FileAreaMenuItem::BrowseArchive
-            )
-        };
-        entries.retain(|entry| match entry {
-            FileEntryMenuEntry::Item(item) => !is_extract(item),
-            FileEntryMenuEntry::Group { members, .. } => !members.iter().any(is_extract),
-        });
-    }
-    entries
 }
 
 fn terminal_directory(menu: &FileContextMenuState) -> std::path::PathBuf {
@@ -369,12 +420,8 @@ fn item_row(
             Message::SidebarBookmarkAddRequested(path.clone()),
         ),
         (FileAreaMenuItem::Copy, _) => copy_row(alt_held),
-        (FileAreaMenuItem::Move, _) => {
-            row(IconSymbol::ArrowRight, Some(A::Cut), Message::MoveSelected)
-        }
-        (FileAreaMenuItem::Paste, _) => {
-            row(IconSymbol::Copy, Some(A::Paste), Message::PastePending)
-        }
+        (FileAreaMenuItem::Move, _) => row(item.icon(), Some(A::Cut), Message::MoveSelected),
+        (FileAreaMenuItem::Paste, _) => row(item.icon(), Some(A::Paste), Message::PastePending),
         (FileAreaMenuItem::Rename, Some(path)) => row(
             IconSymbol::Pencil,
             Some(A::RenameSelected),
@@ -594,29 +641,11 @@ fn group_row(
         ),
         other => (Some(other.icon()), other.label(), None, None),
     };
-    let mut member_rows = Vec::new();
-    if anchor == FileAreaMenuItem::NewEntry {
-        member_rows.push(action_row(
-            anchor,
-            IconSymbol::File,
-            tr!("New File"),
-            Some(ShortcutAction::NewFile),
-            Message::CreateEmptyFile(menu.paste_directory.clone()),
-        ));
-        member_rows.push(action_row(
-            anchor,
-            IconSymbol::Folder,
-            tr!("New Folder"),
-            Some(ShortcutAction::NewFolder),
-            Message::CreateDirectory(menu.paste_directory.clone()),
-        ));
-    }
-    member_rows.extend(
-        members
-            .iter()
-            .copied()
-            .filter_map(|member| member_row(member, menu)),
-    );
+    let member_rows = members
+        .iter()
+        .copied()
+        .filter_map(|member| member_row(member, menu))
+        .collect();
     MenuRow {
         icon,
         label,
@@ -648,6 +677,14 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
         FileAreaMenuItem::BatchRename => {
             (None, Message::BatchRename(BatchRenameMessage::OpenSelected))
         }
+        FileAreaMenuItem::NewFile => (
+            Some(A::NewFile),
+            Message::CreateEmptyFile(menu.paste_directory.clone()),
+        ),
+        FileAreaMenuItem::NewFolder => (
+            Some(A::NewFolder),
+            Message::CreateDirectory(menu.paste_directory.clone()),
+        ),
         FileAreaMenuItem::NewFolderFromSelection => (
             Some(A::NewFolderFromSelection),
             Message::NewFolderFromSelection,
@@ -669,131 +706,4 @@ fn member_row(member: FileAreaMenuItem, menu: &FileContextMenuState) -> Option<M
         shortcut,
         message,
     ))
-}
-
-/// 「排序方式」：对着 `place` 这一个位置，记在它自己名下。和「分组方式」一样，选了菜单留着。
-pub(crate) fn sort_row(
-    place: &RememberedPlace,
-    current: ListSortPreference,
-    follows_default: bool,
-) -> MenuRow {
-    let choice = |label: String, section: MenuSection, checked: bool, choice: SortChoice| MenuRow {
-        icon: None,
-        label,
-        section,
-        shortcut: None,
-        kind: MenuRowKind::Toggle {
-            checked,
-            message: Message::FolderDisplay(FolderDisplayMessage::SortChosen(
-                place.clone(),
-                choice,
-            )),
-        },
-    };
-    let mut members = ListColumnKind::SORTABLE
-        .into_iter()
-        .map(|(column, field)| {
-            choice(
-                column.label(),
-                MenuSection::View,
-                field == current.field,
-                SortChoice::Field(field),
-            )
-        })
-        .collect::<Vec<_>>();
-    for direction in [SortDirection::Ascending, SortDirection::Descending] {
-        members.push(choice(
-            sort_direction_label(direction),
-            MenuSection::SortDirection,
-            direction == current.direction,
-            SortChoice::Direction(direction),
-        ));
-    }
-    members.push(choice(
-        tr!("Use Default Sort"),
-        MenuSection::SortDefault,
-        follows_default,
-        SortChoice::Default,
-    ));
-    MenuRow {
-        icon: Some(IconSymbol::ArrowUpDown),
-        label: tr!("Sort By"),
-        section: MenuSection::View,
-        shortcut: None,
-        kind: MenuRowKind::Submenu {
-            on_press: None,
-            members,
-        },
-    }
-}
-
-pub(crate) fn sort_direction_label(direction: SortDirection) -> String {
-    match direction {
-        SortDirection::Ascending => tr!("Ascending"),
-        SortDirection::Descending => tr!("Descending"),
-    }
-}
-
-/// 「分组方式」：选一项只换档，菜单留在原地便于连续切换。
-pub(crate) fn grouping_row(place: &RememberedPlace, current: FileGroupingMode) -> MenuRow {
-    let members = FileGroupingMode::ALL.map(|mode| {
-        let chosen = FolderDisplayMessage::GroupingChosen(place.clone(), mode);
-        display_choice(mode.label(), mode == current, chosen)
-    });
-    MenuRow {
-        icon: Some(IconSymbol::List),
-        label: tr!("Group By"),
-        section: MenuSection::View,
-        shortcut: None,
-        kind: MenuRowKind::Submenu {
-            on_press: None,
-            members: members.into(),
-        },
-    }
-}
-
-/// 「显示方式」：`place` 现在看到的这种（视图、排序、分组）还给谁用。打着勾的已经是这样了。
-/// `subfolders_too` 是这个文件夹和它的子文件夹是不是都这样显示，回收站没有。
-pub(crate) fn display_row(
-    place: &RememberedPlace,
-    subfolders_too: Option<(PathBuf, bool)>,
-    is_default: bool,
-    follows_default: bool,
-) -> MenuRow {
-    let subfolders = subfolders_too.map(|(folder, alike)| {
-        let given = FolderDisplayMessage::GivenToSubfolders(folder);
-        display_choice(tr!("Same for Subfolders"), alike, given)
-    });
-    let made_default = FolderDisplayMessage::MadeDefault(place.clone());
-    let forgotten = FolderDisplayMessage::Forgotten(place.clone());
-    let members = subfolders
-        .into_iter()
-        .chain([
-            display_choice(tr!("Make This the Default"), is_default, made_default),
-            display_choice(tr!("Use the Default"), follows_default, forgotten),
-        ])
-        .collect();
-    MenuRow {
-        icon: Some(IconSymbol::Eye),
-        label: tr!("Display Style"),
-        section: MenuSection::View,
-        shortcut: None,
-        kind: MenuRowKind::Submenu {
-            on_press: None,
-            members,
-        },
-    }
-}
-
-fn display_choice(label: String, checked: bool, message: FolderDisplayMessage) -> MenuRow {
-    MenuRow {
-        icon: None,
-        label,
-        section: MenuSection::View,
-        shortcut: None,
-        kind: MenuRowKind::Toggle {
-            checked,
-            message: Message::FolderDisplay(message),
-        },
-    }
 }

@@ -226,7 +226,8 @@ mod tests {
     use crate::app::FileBrowser;
     use crate::config::default_user_config;
     use crate::context_menu_rows::MenuRow;
-    use crate::model::{BrowserLocation, BrowserPaneId, ListSelection, Message};
+    use crate::context_menu_rows::MenuRowKind;
+    use crate::model::{BrowserLocation, BrowserPaneId, FileAreaMenuItem, ListSelection, Message};
     use crate::shortcuts::ShortcutAction;
     use crate::task::Action;
     use crate::ui_request::UiRequest;
@@ -331,6 +332,57 @@ mod tests {
                 "{carried:?}"
             );
         }
+    }
+
+    /// 最上面那排按钮做的就是同名那一行做的事，按住 Alt 时跟着变；眼睛藏了那一行，按钮还在。这里用不了的不出。
+    #[test]
+    fn the_buttons_on_top_do_what_their_rows_do() {
+        let buttons = |browser: &FileBrowser, blank| -> Vec<MenuRow> {
+            let rows = browser.list_menu_rows(blank);
+            match rows.into_iter().next().map(|row| row.kind) {
+                Some(MenuRowKind::Buttons { buttons, .. }) => buttons,
+                _ => Vec::new(),
+            }
+        };
+        let labels = |rows: &[MenuRow]| -> Vec<String> {
+            rows.iter().map(|row| row.label.clone()).collect()
+        };
+        let (mut browser, _) = FileBrowser::new(default_user_config());
+        browser.tab_mut().location = BrowserLocation::Directory(PathBuf::from("/workspace"));
+        let blank = Some(Path::new("/workspace"));
+        assert_eq!(
+            labels(&buttons(&browser, blank)),
+            ["Paste", "New File", "New Folder", "Open Terminal Here"]
+        );
+
+        browser.select_path(PathBuf::from("/workspace/report.txt"));
+        let shown = buttons(&browser, None);
+        assert_eq!(labels(&shown), ["Move", "Copy", "Paste", "Rename"]);
+        let rows = browser.list_menu_rows(None);
+        for button in &shown {
+            let row = rows.iter().find(|row| row.label == button.label);
+            let does = |row: &MenuRow| format!("{:?}", row.press_message());
+            assert_eq!(does(row.expect("那一行还在")), does(button));
+        }
+
+        // 右键展开的和那一行的子菜单一样。
+        assert_eq!(labels(shown[1].members()), ["Duplicate", "Copy Path"]);
+        assert!(shown[0].members().is_empty());
+
+        browser.keyboard_modifiers = Modifiers::ALT;
+        assert_eq!(labels(&buttons(&browser, None))[1], "Copy Path");
+        browser.keyboard_modifiers = Modifiers::default();
+        let entries = &mut browser.user_config.context_menus.file_entry.entries;
+        for entry in entries {
+            entry.visible = false;
+        }
+        assert_eq!(buttons(&browser, None).len(), 4);
+        // 只藏了「复制」那一行：它的成员还能从按钮上展开；成员自己藏了的不出。
+        for entry in &mut browser.user_config.context_menus.file_entry.entries {
+            entry.visible = entry.item == FileAreaMenuItem::CopyPath;
+        }
+        let shown = buttons(&browser, None);
+        assert_eq!(labels(shown[1].members()), ["Copy Path"]);
     }
 
     #[test]

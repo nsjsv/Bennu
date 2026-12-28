@@ -45,8 +45,8 @@ mod unrecognized_settings;
 pub(crate) use stored_preferences::{
     StoredContextMenuItemEntry, StoredContextMenuLayout, StoredContextMenuLayouts, StoredDockGroup,
     StoredFavoriteTransferDevice, StoredInfoPanel, StoredLastSearchScope, StoredListViewColumn,
-    StoredRightDock, StoredShortcutOverride, StoredToolbarIcon, StoredToolbarIconSource,
-    StoredToolbars, StoredUserPreferences, StoredVerifiedTransferDevice,
+    StoredMenuButtons, StoredRightDock, StoredShortcutOverride, StoredToolbarIcon,
+    StoredToolbarIconSource, StoredToolbars, StoredUserPreferences, StoredVerifiedTransferDevice,
     StoredWindowControlPlacement, COLUMN_WIDTH_ADJUST_MODE_PER_COLUMN,
     COLUMN_WIDTH_ADJUST_MODE_UNIFORM, LAUNCH_WINDOW_POLICY_MERGE_INTO_EXISTING,
     LAUNCH_WINDOW_POLICY_OPEN_NEW_WINDOW,

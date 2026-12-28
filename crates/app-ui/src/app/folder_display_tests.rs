@@ -208,6 +208,7 @@ fn sort_choices(rows: &[MenuRow]) -> Vec<(String, bool)> {
             MenuRowKind::Action(_)
             | MenuRowKind::Submenu { .. }
             | MenuRowKind::TagDots(_)
+            | MenuRowKind::Buttons { .. }
             | MenuRowKind::Note => {
                 panic!("排序方式里都是能勾的")
             }
@@ -384,6 +385,7 @@ fn display_choices(browser: &FileBrowser, column: &str) -> Vec<bool> {
         MenuRowKind::Action(_)
         | MenuRowKind::Submenu { .. }
         | MenuRowKind::TagDots(_)
+        | MenuRowKind::Buttons { .. }
         | MenuRowKind::Note => panic!("显示方式里都是能勾的"),
     };
     let members = row.expect("空白处的菜单里有显示方式").members();

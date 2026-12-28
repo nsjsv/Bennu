@@ -1,7 +1,8 @@
 //! 能拖着换顺序的一列（右键菜单里各项的顺序）：按住一行拖开，它浮起来跟着指针走，别的行滑开让出
 //! 位置；松手报从第几行挪到第几行。应用在回调里就把顺序改掉，下一份描述就是新顺序，各行从松手时画的
 //! 地方滑到新位置。行里自己接按下的（开关、按钮）照常点，从那里拖不起来。多了一行从上一行底下撑开，少了一行收起来
-//! （[`Comings`]）。
+//! （[`Comings`]）。往上拉出这一列的离开原位跟着指针走
+//! （[`Reorder::on_pull`]），可以放到上面别的地方。
 
 use std::rc::Rc;
 
@@ -9,6 +10,7 @@ use tondo::{Painter, PointerButton, Rect};
 
 use super::comings::Comings;
 use super::layout::RULE_ALPHA;
+use super::pulled_tab::{Landing, Pull, Pulling, PULL_DISTANCE};
 use super::slide::{Released, Slide};
 use super::sliding::{sliding, Shows};
 use crate::element::{hash_key, Element, Key};
@@ -35,6 +37,7 @@ pub struct Reorder<S: 'static> {
     divider: Option<f32>,
     frame: Frame,
     on_move: Option<MoveAction<S>>,
+    pulling: Pulling<S>,
     slide: Slide,
 }
 
@@ -55,6 +58,7 @@ pub fn reorder<S: 'static>(rows: Vec<Element<S>>) -> Reorder<S> {
             height: Length::Hug,
         },
         on_move: None,
+        pulling: Pulling::never(),
         slide: Slide::new(),
     }
 }
@@ -82,6 +86,17 @@ impl<S: 'static> Reorder<S> {
         self.on_move = Some(Rc::new(action));
         self
     }
+
+    /// 按住第几行往上拉出了这一列：它离开原位跟着指针走，长得像 `look` 给的那样。指针每挪一下、拉回来、松手都报，返回这时
+    /// 松手有没有地方收它：没有就飞回原位。经过的 [`crate::carry_area`] 另外报它在哪。
+    pub fn on_pull(
+        mut self,
+        look: impl Fn(&S, usize) -> Element<S> + 'static,
+        action: impl Fn(&mut S, usize, Pull) -> Landing + 'static,
+    ) -> Self {
+        self.pulling = Pulling::by(look, action);
+        self
+    }
 }
 
 impl<S: 'static> Widget<S> for Reorder<S> {
@@ -92,7 +107,10 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         self.divider = incoming.divider;
         self.frame = incoming.frame;
         self.on_move = incoming.on_move;
-        let keys = incoming.rows.iter().map(|(key, _)| (*key, ())).collect();
+        let keys: Vec<(Key, ())> = incoming.rows.iter().map(|(key, _)| (*key, ())).collect();
+        self.pulling.renew(incoming.pulling, |flying| {
+            keys.iter().any(|(key, ())| *key == flying)
+        });
         self.rows = incoming.rows;
         if self.comings.turn_to(keys, |(), ()| {}) {
             change |= Change::ANIMATE;
@@ -101,7 +119,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         change | Change::LAYOUT
     }
 
-    fn children(&mut self, _app: &S) -> Children<S> {
+    fn children(&mut self, app: &S) -> Children<S> {
         let mut rows = std::mem::take(&mut self.rows).into_iter();
         // 第一个子控件是拖着时垫在那行底下的卡片：和那行一起抬起来，画在别的行上面、那行下面。
         let mut children = vec![Element::new(LiftCard {
@@ -116,6 +134,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
             slot.key = Some(seat.key);
             children.push(slot);
         }
+        children.extend(self.pulling.described(app, |key| self.index_of(key)));
         Children::New(children)
     }
 
@@ -128,8 +147,12 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         if let Some(kept) = self.comings.drop_gone() {
             let rows = kept.into_iter().map(|seat| children[seat + 1]);
             children = std::iter::once(children[0]).chain(rows).collect();
-            cx.set_children(children.iter().copied().map(Slot::Keep).collect());
+            let kept = children.iter().copied().chain(cx.float());
+            cx.set_children(kept.map(Slot::Keep).collect());
         }
+        let seats = self.comings.seats();
+        self.pulling
+            .land(|key| seats.iter().any(|seat| seat.leaving && seat.key == key));
         let (&card, rows) = children.split_first().expect("卡片一直在");
         let room = constraints.inside(self.frame, cx.scale()).max;
         let gap = cx.px(self.gap);
@@ -154,15 +177,26 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         let height = (y - gap).max(0.0);
         let there: Vec<usize> = self.there().collect();
         let places = there.iter().map(|seat| slots[*seat]);
-        self.slide.arrange(places.collect(), gap);
+        let keys = there.iter().map(|seat| self.comings.seats()[*seat].key);
+        self.slide
+            .arrange_keyed(keys.collect(), places.collect(), gap);
         // 卡片垫着谁谁就浮在上面，到卡片淡完：先放下的话卡片盖在它上面，指针也按到卡片上。
         let carried = self.slide.carried().map(|index| there[index]);
         for (index, seat) in there.iter().enumerate() {
             slots[*seat].0 = self.slide.drawn(index);
         }
         for (seat, row) in rows.iter().enumerate() {
-            cx.place(*row, 0.0, slots[seat].0);
+            let (top, height) = slots[seat];
+            cx.place(*row, 0.0, top);
             cx.lift(*row, carried == Some(seat));
+            let stand = &self.comings.seats()[seat];
+            let place = Rect::new(
+                0,
+                top.round() as i32,
+                room.width.round() as i32,
+                height.round() as i32,
+            );
+            cx.fade(*row, self.pulling.seated(stand.key, place, stand.leaving));
         }
         if self.slide.is_moving() {
             cx.animate();
@@ -180,7 +214,12 @@ impl<S: 'static> Widget<S> for Reorder<S> {
             }
         }
         cx.lift(card, true);
-        cx.fade(card, self.slide.lift());
+        // 飞着时卡片跟着飞的那个走，原位上不留一张。
+        let lift = self.slide.lift();
+        cx.fade(card, if self.pulling.is_flying() { 0.0 } else { lift });
+        let seats = self.comings.seats();
+        let index_of = |key| there.iter().position(|seat| seats[*seat].key == key);
+        self.pulling.arrange(cx, lift, index_of);
         constraints.fit(self.frame, Extent::new(room.width, height), cx.scale())
     }
 
@@ -200,18 +239,30 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                 };
                 self.slide.press(row, y);
                 cx.capture_pointer();
+                if self.pulling.is_possible() {
+                    cx.carry();
+                }
                 Status::Handled
             }
-            Event::PointerMoved { y, .. } => match self.slide.drag(y, cx.scale()) {
-                Some(change) => {
-                    if change.relayouts() {
-                        cx.invalidate(change | self.lines_move());
-                    }
-                    Status::Handled
+            Event::PointerMoved { x, y } => {
+                let Some(grabbed) = self.slide.grabbed() else {
+                    return Status::Ignored;
+                };
+                // 拉在外面时它的位置回到原处，别的不让位。
+                let moved = match self.pull(grabbed, (x, y), cx) {
+                    true => self.slide.hold_back(),
+                    false => self.slide.drag(y, cx.scale()),
+                };
+                let change = moved.expect("刚看过按着");
+                if change.relayouts() {
+                    cx.invalidate(change | self.lines_move());
                 }
-                None => Status::Ignored,
-            },
+                Status::Handled
+            }
             Event::PointerReleased { .. } => {
+                if self.pulling.let_go(self.slide.grabbed(), cx) {
+                    cx.invalidate(Change::ANIMATE);
+                }
                 match self.slide.release() {
                     None => return Status::Ignored,
                     Some(Released::Pressed(_)) => return Status::Handled,
@@ -227,7 +278,8 @@ impl<S: 'static> Widget<S> for Reorder<S> {
 
     fn animate(&mut self, seconds: f64) -> Animation {
         let (mut change, running) = self.slide.step(seconds);
-        if self.comings.step(seconds) {
+        let came = self.comings.step(seconds);
+        if self.pulling.step(seconds) || came {
             change |= Change::LAYOUT;
         }
         if change.relayouts() {
@@ -235,7 +287,7 @@ impl<S: 'static> Widget<S> for Reorder<S> {
         }
         Animation {
             change,
-            running: running || !self.comings.is_settled(),
+            running: running || !self.comings.is_settled() || self.pulling.is_moving(),
             ..Animation::IDLE
         }
     }
@@ -266,6 +318,26 @@ impl<S: 'static> Widget<S> for Reorder<S> {
 crate::into_element!(generic Reorder);
 
 impl<S: 'static> Reorder<S> {
+    /// 按着第 `index` 行的指针挪到了 `(x, y)`：往上出了这一列、在外面挪、回来了，告诉应用。返回是不是在外面。只认往上：
+    /// 排顺序时指针常往左右歪、往下拖过头。
+    fn pull(&mut self, index: usize, (x, y): (f64, f64), cx: &mut EventCx<'_, S>) -> bool {
+        let bounds = cx.bounds();
+        let outside = y < f64::from(bounds.y) - PULL_DISTANCE * f64::from(cx.scale());
+        let seat = self.there().nth(index).expect("按着的还在");
+        let key = self.comings.seats()[seat].key;
+        let home = || {
+            let (top, height) = (self.slide.drawn(index), self.slide.slot(index).1);
+            Rect::new(0, top.round() as i32, bounds.width, height.round() as i32)
+        };
+        self.pulling.follow((index, key), home, (x, y), outside, cx)
+    }
+
+    /// 还要着的里 `key` 是第几行。
+    fn index_of(&self, key: Key) -> Option<usize> {
+        self.there()
+            .position(|seat| self.comings.seats()[seat].key == key)
+    }
+
     /// 还要着的各行在这一串里排第几：序号按它们数，正收着的不算。
     fn there(&self) -> impl Iterator<Item = usize> + '_ {
         let seats = self.comings.seats().iter().enumerate();

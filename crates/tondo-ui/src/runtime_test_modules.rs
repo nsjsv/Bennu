@@ -90,6 +90,8 @@ mod markdown_view_tests;
 mod media_tests;
 #[path = "menu_tests.rs"]
 mod menu_tests;
+#[path = "menu_button_row_tests.rs"]
+mod menu_button_row_tests;
 #[path = "menu_dots_tests.rs"]
 mod menu_dots_tests;
 #[path = "morph_tests.rs"]
@@ -120,6 +122,8 @@ mod pages_tests;
 mod past_end_tests;
 #[path = "pile_tests.rs"]
 mod pile_tests;
+#[path = "pull_grid_tests.rs"]
+mod pull_grid_tests;
 #[path = "pointer_tests.rs"]
 mod pointer_tests;
 #[path = "records_costs_tests.rs"]

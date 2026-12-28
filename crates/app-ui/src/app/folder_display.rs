@@ -13,7 +13,8 @@ use crate::task::Task;
 
 use super::FileBrowser;
 use crate::commands::{read_folder_displays_command, save_folder_displays_command};
-use crate::context_menu_rows::{display_row, grouping_row, sort_row, MenuRow};
+use crate::context_menu_rows::view_rows::{display_row, grouping_row, sort_row};
+use crate::context_menu_rows::MenuRow;
 use crate::model::{
     BrowserLocation, BrowserPaneId, BrowserTab, BrowserViewMode, DirectoryMetadataLoadContext,
     FileGroupingMode, FolderDisplay, FolderDisplayMessage, ListColumnKind, ListSortPreference,

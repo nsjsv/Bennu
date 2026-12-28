@@ -13,7 +13,7 @@ impl FileBrowser {
         Task::none()
     }
 
-    /// 文件条目页点开、收起一个组的成员。
+    /// 点开、收起一个组的成员。
     pub(super) fn update_context_menu_preview_expansion(
         &mut self,
         expansion: Option<FileAreaMenuItem>,
@@ -33,7 +33,7 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    /// 设置里拖完松手：第 `from` 行挪到第 `to` 个位置，存起来。
+    /// 设置里拖完松手：布局里第 `from` 项挪到第 `to` 个位置，存起来。
     pub(super) fn move_context_menu_settings_item(
         &mut self,
         page: ContextMenuSettingsPage,

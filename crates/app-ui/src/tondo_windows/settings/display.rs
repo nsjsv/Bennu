@@ -6,7 +6,7 @@ use tondo_ui::{switch, Element};
 use super::chrome::page;
 use crate::app::FileBrowser;
 use crate::config::{BlankDoubleClick, ColumnWidthAdjustMode};
-use crate::context_menu_rows::sort_direction_label;
+use crate::context_menu_rows::view_rows::sort_direction_label;
 use crate::model::{
     BrowserViewMode, FileGroupingMode, FolderDisplay, FolderDisplayMessage, ListColumnKind,
     ListSortPreference, Message,

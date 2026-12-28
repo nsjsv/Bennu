@@ -12,7 +12,7 @@ use tondo::{accesskit, PointerButton, PointerShape, Rect, ScrollDelta};
 use super::chosen_block::{BlockCard, ChosenBlock};
 use super::comings::Comings;
 use super::press::hand;
-use super::pulled_tab::{Flight, FlightLook, PulledTab};
+use super::pulled_tab::{Pulling, PULL_DISTANCE};
 use super::reorder::LiftCard;
 use super::scroll::WHEEL_STEP;
 use super::scroller::Scroller;
@@ -29,26 +29,10 @@ use crate::widget::{
     Slot, Status, Widget,
 };
 
-pub use super::pulled_tab::Landing;
+pub use super::pulled_tab::{Landing, Pull};
 
 type IndexAction<S> = Rc<dyn Fn(&mut S, usize)>;
-type PullAction<S> = Rc<dyn Fn(&mut S, usize, Pull) -> Landing>;
-type PulledLook<S> = Rc<dyn Fn(&S, usize) -> Element<S>>;
 type MoveAction<S> = Rc<dyn Fn(&mut S, usize, usize)>;
-
-/// 离这一排的上下边这么远（逻辑像素）算拉了出去：横着排的时候手歪一点不算。
-const PULL_DISTANCE: f64 = 16.0;
-
-/// 按住的那个拉到了这一排外面。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pull {
-    /// 指针在窗口的哪（逻辑像素）。
-    At(f32, f32),
-    /// 又拉回这一排：接着排顺序。
-    Back,
-    /// 在外面松了手；顺序没变。
-    Dropped,
-}
 
 pub struct ReorderRow<S: 'static> {
     /// 新描述带来的各个和它们的 key，交给树以后就空了。
@@ -59,10 +43,7 @@ pub struct ReorderRow<S: 'static> {
     on_select: Option<IndexAction<S>>,
     on_middle_press: Option<IndexAction<S>>,
     on_move: Option<MoveAction<S>>,
-    on_pull: Option<(PulledLook<S>, PullAction<S>)>,
-    /// 拉在外面、正飞回来、被别处收下正淡掉的那个；上次排版画成什么样。
-    flight: Option<Flight>,
-    flown: Option<FlightLook>,
+    pulling: Pulling<S>,
     slide: Slide,
     /// 放不下时最窄缩到多宽（逻辑像素）。
     least: f32,
@@ -94,9 +75,7 @@ pub fn reorder_row<S: 'static>(tabs: Vec<Element<S>>) -> ReorderRow<S> {
         on_select: None,
         on_middle_press: None,
         on_move: None,
-        on_pull: None,
-        flight: None,
-        flown: None,
+        pulling: Pulling::never(),
         slide: Slide::new(),
         least: 0.0,
         selected: None,
@@ -155,7 +134,7 @@ impl<S: 'static> ReorderRow<S> {
         look: impl Fn(&S, usize) -> Element<S> + 'static,
         action: impl Fn(&mut S, usize, Pull) -> Landing + 'static,
     ) -> Self {
-        self.on_pull = Some((Rc::new(look), Rc::new(action)));
+        self.pulling = Pulling::by(look, action);
         self
     }
 }
@@ -170,13 +149,10 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         self.on_select = incoming.on_select;
         self.on_middle_press = incoming.on_middle_press;
         self.on_move = incoming.on_move;
-        self.on_pull = incoming.on_pull;
         let keys: Vec<(Key, ())> = incoming.tabs.iter().map(|(key, _)| (*key, ())).collect();
-        if let Some(flight) = &mut self.flight {
-            if !keys.iter().any(|(key, ())| *key == flight.key) {
-                flight.vanish();
-            }
-        }
+        self.pulling.renew(incoming.pulling, |flying| {
+            keys.iter().any(|(key, ())| *key == flying)
+        });
         self.tabs = incoming.tabs;
         match self.comings.turn_to(keys, |(), ()| {}) {
             true => Change::LAYOUT | Change::ANIMATE,
@@ -214,7 +190,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             tab.key = Some(seat.key);
             children.push(tab);
         }
-        children.extend(self.flown.and_then(|look| self.pulled_tab(app, look)));
+        children.extend(self.pulling.described(app, |key| self.index_of(key)));
         Children::New(children)
     }
 
@@ -230,7 +206,9 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             let kept = children.iter().copied().chain(cx.float());
             cx.set_children(kept.map(Slot::Keep).collect());
         }
-        self.land();
+        let seats = self.comings.seats();
+        self.pulling
+            .land(|key| seats.iter().any(|seat| seat.leaving && seat.key == key));
         let [card, block, tabs @ ..] = &children[..] else {
             unreachable!("卡片和垫着的那块一直在");
         };
@@ -251,7 +229,9 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         let content = (start - gap).max(0.0);
         let there: Vec<usize> = self.there().collect();
         let slots = there.iter().map(|seat| (starts[*seat], sizes[*seat].width));
-        self.slide.arrange(slots.collect(), gap);
+        let keys = there.iter().map(|seat| self.comings.seats()[*seat].key);
+        self.slide
+            .arrange_keyed(keys.collect(), slots.collect(), gap);
         let size = constraints.fit(self.frame, Extent::new(content, height), cx.scale());
         let scrolled = self.scroll_to_selected(cx, content, size.width);
         for (index, seat) in there.iter().enumerate() {
@@ -264,23 +244,14 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
             cx.place(*tab, starts[seat] - scrolled, y);
             cx.lift(*tab, carried == Some(seat));
             let stand = &self.comings.seats()[seat];
-            let shown = match self
-                .flight
-                .as_mut()
-                .filter(|flight| flight.key == stand.key)
-            {
-                Some(flight) => {
-                    let size = sizes[seat];
-                    let left = (starts[seat] - scrolled).round() as i32;
-                    let (width, height) = (size.width.round() as i32, size.height.round() as i32);
-                    flight.settle_at(Rect::new(left, y.round() as i32, width, height));
-                    match stand.leaving {
-                        true => 0.0,
-                        false => flight.left_behind(),
-                    }
-                }
-                None => 1.0,
-            };
+            let size = sizes[seat];
+            let place = Rect::new(
+                (starts[seat] - scrolled).round() as i32,
+                y.round() as i32,
+                size.width.round() as i32,
+                size.height.round() as i32,
+            );
+            let shown = self.pulling.seated(stand.key, place, stand.leaving);
             cx.fade(*tab, shown);
         }
         let (left, right) = match self.selected {
@@ -314,18 +285,10 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         cx.lift(card, true);
         // 飞着时卡片跟着飞的那个走，原位上不留一张。
         let lift = self.slide.lift();
-        cx.fade(card, if self.flight.is_some() { 0.0 } else { lift });
-        let scale = cx.scale();
-        self.flown = self.flight.as_ref().map(|flight| flight.look(lift, scale));
-        // 已经飞着的只换地方：这一排可能正收起来、应用不再描述它，不能再问里面是什么。
-        let flying = self.flown.and_then(|look| match cx.float() {
-            Some(_) => {
-                let content = None;
-                Some(Element::new(PulledTab { content, look }))
-            }
-            None => self.pulled_tab(cx.app(), look),
-        });
-        cx.set_float(flying);
+        cx.fade(card, if self.pulling.is_flying() { 0.0 } else { lift });
+        let seats = self.comings.seats();
+        let index_of = |key| there.iter().position(|seat| seats[*seat].key == key);
+        self.pulling.arrange(cx, lift, index_of);
         size
     }
 
@@ -400,11 +363,7 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 Status::Handled
             }
             Event::PointerReleased { .. } => {
-                if let Some(flight) = self.flight.as_mut().filter(|flight| flight.is_out()) {
-                    flight.let_go();
-                    let index = self.slide.grabbed().expect("拉在外面的还按着");
-                    let (_, action) = self.on_pull.clone().expect("有动作才拉得出去");
-                    cx.update(|app| action(app, index, Pull::Dropped));
+                if self.pulling.let_go(self.slide.grabbed(), cx) {
                     cx.invalidate(Change::ANIMATE);
                 }
                 match self.slide.release() {
@@ -427,15 +386,12 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
         let (mut change, running) = self.slide.step(seconds);
         let across = self.across.animate(seconds);
         let came = self.comings.step(seconds);
-        let flew = self
-            .flight
-            .as_mut()
-            .is_some_and(|flight| flight.step(seconds));
+        let flew = self.pulling.step(seconds);
         if self.block.step(seconds) || came || flew {
             change |= Change::LAYOUT;
         }
-        let flying = self.flight.as_ref().is_some_and(Flight::is_moving);
-        let settled = self.comings.is_settled() && self.block.is_settled() && !flying;
+        let settled =
+            self.comings.is_settled() && self.block.is_settled() && !self.pulling.is_moving();
         Animation {
             change: change | across.change,
             running: running || across.running || !settled,
@@ -449,64 +405,23 @@ crate::into_element!(generic ReorderRow);
 impl<S: 'static> ReorderRow<S> {
     /// 按着第 `index` 个的指针挪到了 `(x, y)`：出了这一排、在外面挪、回来了，告诉应用。返回是不是在外面。
     fn pull(&mut self, index: usize, (x, y): (f64, f64), cx: &mut EventCx<'_, S>) -> bool {
-        let Some((_, action)) = self.on_pull.clone() else {
-            return false;
-        };
-        let (bounds, scale) = (cx.bounds(), f64::from(cx.scale()));
-        let reach = PULL_DISTANCE * scale;
+        let bounds = cx.bounds();
+        let reach = PULL_DISTANCE * f64::from(cx.scale());
         let outside = y < f64::from(bounds.y) - reach || y > f64::from(bounds.bottom()) + reach;
         let seat = self.there().nth(index).expect("按着的还在");
         let key = self.comings.seats()[seat].key;
-        let pointer = (
-            (x - f64::from(bounds.x)) as f32,
-            (y - f64::from(bounds.y)) as f32,
-        );
-        // 上一个还在往回飞时又拉出另一个：跟着指针的是这一个。
-        let flight = self.flight.take().filter(|flight| flight.key == key);
-        if !outside {
-            self.flight = flight.map(|mut flight| {
-                flight.point_at(pointer);
-                if flight.is_out() {
-                    flight.go_home();
-                    cx.update(|app| action(app, index, Pull::Back));
-                }
-                flight
-            });
-            return false;
-        }
-        let at = Pull::At((x / scale) as f32, (y / scale) as f32);
-        let landing = cx.update(|app| action(app, index, at));
-        let mut flight = flight.unwrap_or_else(|| {
+        let home = || {
             let left = self.slide.drawn(index) - self.across.pixel_offset() as f32;
             let width = self.slide.slot(index).1.round() as i32;
-            let home = Rect::new(left.round() as i32, 0, width, bounds.height);
-            Flight::new(key, home, pointer)
-        });
-        flight.point_at(pointer);
-        flight.pull(landing);
-        self.flight = Some(flight);
-        true
+            Rect::new(left.round() as i32, 0, width, bounds.height)
+        };
+        self.pulling.follow((index, key), home, (x, y), outside, cx)
     }
 
-    /// 飞着的那个到了没有：到了就不再画它。被收走的等它在这一排里的位置也收拢了：早拿掉，正收着的那一格又露出来。
-    fn land(&mut self) {
-        let mut leaving = self.comings.seats().iter().filter(|seat| seat.leaving);
-        self.flight = self
-            .flight
-            .take()
-            .filter(|flight| !flight.is_over() || leaving.any(|seat| seat.key == flight.key));
-    }
-
-    /// 飞着的那个；这一排里已经没有它的，留着树上原来的样子。
-    fn pulled_tab(&self, app: &S, look: FlightLook) -> Option<Element<S>> {
-        let flight = self.flight.as_ref()?;
-        let (tab, _) = self.on_pull.as_ref()?;
-        let seats = self.comings.seats();
-        let index = self.there().position(|seat| seats[seat].key == flight.key);
-        Some(Element::new(PulledTab {
-            content: index.map(|index| tab(app, index)),
-            look,
-        }))
+    /// 还要着的里 `key` 是第几个。
+    fn index_of(&self, key: Key) -> Option<usize> {
+        self.there()
+            .position(|seat| self.comings.seats()[seat].key == key)
     }
 
     /// 还要着的各个在这一串里排第几：序号按它们数，正收着的不算。

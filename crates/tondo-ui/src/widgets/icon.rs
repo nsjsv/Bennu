@@ -4,15 +4,17 @@
 use std::rc::Rc;
 
 use tondo::{
-    accesskit, Color, Image, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams, Svg,
+    accesskit, Color, Painter, PointerButton, PointerShape, Rect, Spring, SpringParams, Svg,
 };
 
 use super::press::{hand, Pressable, PRESS_REACH};
+use crate::element::{hash_key, Element};
 use crate::glow::Spot;
 use crate::theme::{Theme, Tone};
 use crate::units::{Constraints, Extent, Frame};
 use crate::widget::{
-    newer, AccessCx, Animation, Change, Event, EventCx, LayoutCx, PaintCx, Pressed, Status, Widget,
+    newer, AccessCx, Animation, Change, Children, Event, EventCx, LayoutCx, PaintCx, Pressed,
+    Status, Widget,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,13 +356,6 @@ impl<S: 'static> Widget<S> for IconView {
 
 crate::into_element!(IconView);
 
-/// `picture` 按比例缩进 `side` 见方：长边是 `side`。
-fn contained(picture: &Image, side: u32) -> Image {
-    let longest = picture.width().max(picture.height());
-    let fit = |edge: u32| (u64::from(edge) * u64::from(side)).div_ceil(u64::from(longest)) as u32;
-    picture.scaled(fit(picture.width()), fit(picture.height()))
-}
-
 /// 点了以后做的事。
 pub(crate) enum Press<S> {
     /// 改应用状态。
@@ -397,12 +392,17 @@ impl<S> Press<S> {
 
 /// 只有图标的方形按钮：平时没有底，悬停时垫上悬停底（窗口那一块，浮层里自己画），按下时浮出一层淡底。
 pub struct IconButton<S: 'static> {
-    face: Face,
+    icon: Icon,
+    /// 盖住图标的一样；交给树以后就空了，盖没盖着看 `pictured`。
+    picture: Option<Element<S>>,
+    pictured: bool,
+    /// 第几次盖上：淡到一半又盖上时是新的一个，正在淡掉的那个停住不动了。
+    covering: u32,
+    /// 图标露出几成：盖着时是 0。
+    bare: Spring,
     /// 刚换下来的图标，和新图标浮现了几成（0 → 1）。
     replaced: Option<(Icon, Spring)>,
     weight: Weight,
-    /// 图片缩成按钮上画的大小（排版时缩，换了图片、缩放才重缩）。
-    shown_picture: Option<Image>,
     /// 关窗口这种不可挽回的：悬停时浮出警示色。
     destructive: bool,
     /// 切换按钮开着（正在从手机接收这类开了就一直在做的）：垫一块强调色的淡底。
@@ -427,41 +427,26 @@ enum Weight {
 
 /// 忙着时图标转一圈多久（秒）。
 const SPIN: f64 = 1.0;
-/// 按钮上的图标、图片多大（逻辑像素）。
-const FACE: f32 = 20.0;
+/// 按钮上的图标多大，盖住它的（[`IconButton::picture`]）也照这个大小画（逻辑像素）。
+pub const BUTTON_ICON: f32 = 20.0;
 /// 强调色的圆钮多大，上面的图标多大（逻辑像素）。
 const PROMINENT: f32 = 48.0;
 const PROMINENT_FACE: f32 = 24.0;
 /// 小一圈的按钮多大，上面的图标多大（逻辑像素）。
 const MINOR: f32 = 26.0;
 const MINOR_FACE: f32 = 16.0;
-/// 按不了时用户换上的图片淡成多少（线条图标换成淡的颜色，图片不能上色）。
+/// 按不了时盖住图标的淡成多少（线条图标换成淡的颜色，它不能上色）。
 const PICTURE_UNAVAILABLE: f32 = 0.45;
 
-/// 按钮上画的。
-#[derive(Clone, PartialEq)]
-enum Face {
-    /// 线条图标：按状态上色。
-    Icon(Icon),
-    /// 用户换上的图片（工具栏按钮换的图标）：原样画，不上色，按不了时淡一些。
-    Picture(Image),
-}
-
 pub fn icon_button<S: 'static>(icon: Icon) -> IconButton<S> {
-    button_with(Face::Icon(icon))
-}
-
-/// 画着一张图片的 [`icon_button`]：用户给按钮换上的图片，原样画在图标的位置，按不了时淡一些。
-pub fn picture_button<S: 'static>(picture: Image) -> IconButton<S> {
-    button_with(Face::Picture(picture))
-}
-
-fn button_with<S: 'static>(face: Face) -> IconButton<S> {
     IconButton {
-        face,
+        icon,
+        picture: None,
+        pictured: false,
+        covering: 0,
+        bare: Spring::new(1.0, SpringParams::FADE),
         replaced: None,
         weight: Weight::Regular,
-        shown_picture: None,
         destructive: false,
         toggled: false,
         busy: false,
@@ -474,6 +459,14 @@ fn button_with<S: 'static>(face: Face) -> IconButton<S> {
 impl<S: 'static> IconButton<S> {
     pub fn on_press(mut self, action: impl Fn(&mut S) + 'static) -> Self {
         self.on_press = Some(Press::App(Rc::new(action)));
+        self
+    }
+
+    /// 图标换成应用自己画的（用户给按钮选的图标），[`BUTTON_ICON`] 见方：不上色，按不了时淡一些。
+    pub fn picture(mut self, picture: impl Into<Element<S>>) -> Self {
+        self.picture = Some(picture.into());
+        self.pictured = true;
+        self.bare = Spring::new(0.0, SpringParams::FADE);
         self
     }
 
@@ -500,10 +493,19 @@ impl<S: 'static> IconButton<S> {
         self
     }
 
+    fn bare_share(&self) -> f32 {
+        self.bare.value().clamp(0.0, 1.0) as f32
+    }
+
+    /// 按得了，或者正忙着：照常的颜色。
+    fn available(&self) -> bool {
+        self.on_press.is_some() || self.busy
+    }
+
     /// 按钮上的图标多大（逻辑像素）。
     fn face_edge(&self) -> f32 {
         match self.weight {
-            Weight::Regular => FACE,
+            Weight::Regular => BUTTON_ICON,
             Weight::Prominent => PROMINENT_FACE,
             Weight::Minor => MINOR_FACE,
         }
@@ -529,7 +531,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         let enabled = |button: &IconButton<S>| button.on_press.is_some();
         let looks = |button: &IconButton<S>| {
             (
-                button.face.clone(),
+                button.icon.clone(),
                 button.destructive,
                 button.toggled,
                 enabled(button),
@@ -544,21 +546,28 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         if self.busy != incoming.busy {
             change |= Change::ACCESS | Change::ANIMATE;
         }
-        if self.face != incoming.face {
-            self.shown_picture = None;
+        // 图标换图标（播放变暂停）淡过去，不硬切。
+        if self.icon != incoming.icon {
+            let mut shown = Spring::new(0.0, SpringParams::FADE);
+            shown.set_target(1.0);
+            self.replaced = Some((self.icon.clone(), shown));
+            change |= Change::ANIMATE;
+        }
+        if self.pictured != incoming.pictured {
+            self.bare.set_target(incoming.bare.target());
+            self.covering += u32::from(incoming.pictured);
+            change |= Change::ANIMATE;
+        }
+        // 盖着的那一样浓淡在排版时给。
+        if incoming.pictured && enabled(self) != enabled(&incoming) {
             change |= Change::LAYOUT;
-            // 图标换图标（播放变暂停）淡过去，不硬切。
-            if let (Face::Icon(old), Face::Icon(_)) = (&self.face, &incoming.face) {
-                let mut shown = Spring::new(0.0, SpringParams::FADE);
-                shown.set_target(1.0);
-                self.replaced = Some((old.clone(), shown));
-                change |= Change::ANIMATE;
-            }
         }
         if self.weight != incoming.weight {
             change |= Change::LAYOUT | Change::PAINT;
         }
-        self.face = incoming.face;
+        self.icon = incoming.icon;
+        self.picture = incoming.picture;
+        self.pictured = incoming.pictured;
         self.weight = incoming.weight;
         self.destructive = incoming.destructive;
         self.toggled = incoming.toggled;
@@ -571,20 +580,44 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         PRESS_REACH
     }
 
-    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
-        if let Face::Picture(picture) = &self.face {
-            let side = cx.px(self.face_edge()).round() as u32;
-            let fits = |shown: &Image| shown.width().max(shown.height()) == side;
-            if !self.shown_picture.as_ref().is_some_and(fits) {
-                self.shown_picture = Some(contained(picture, side));
-            }
+    /// 拿掉的那一样留到淡完：没盖过的按钮一个子控件都没有。
+    fn children(&mut self, _app: &S) -> Children<S> {
+        let picture = self.picture.take();
+        let leaving = picture.is_none() && self.bare.value() < 1.0;
+        Children::Lingering {
+            now: picture
+                .into_iter()
+                .map(|each| each.key(self.covering))
+                .collect(),
+            gone: leaving
+                .then(|| hash_key(&self.covering))
+                .into_iter()
+                .collect(),
         }
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_, S>, constraints: Constraints) -> Extent {
         let side = match self.weight {
             Weight::Regular => cx.theme().control_height,
             Weight::Prominent => PROMINENT,
             Weight::Minor => MINOR,
         } * cx.scale();
-        constraints.fit(Frame::default(), Extent::new(side, side), cx.scale())
+        let own = constraints.fit(Frame::default(), Extent::new(side, side), cx.scale());
+        let face = cx.px(self.face_edge()).round();
+        let available = match self.available() {
+            true => 1.0,
+            false => PICTURE_UNAVAILABLE,
+        };
+        for picture in cx.children() {
+            cx.fade(picture, (1.0 - self.bare_share()) * available);
+            let extent = cx.measure(picture, Constraints::new(face, face));
+            cx.place(
+                picture,
+                ((own.width - extent.width) / 2.0).round(),
+                ((own.height - extent.height) / 2.0).round(),
+            );
+        }
+        own
     }
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {
@@ -624,25 +657,10 @@ impl<S: 'static> Widget<S> for IconButton<S> {
         if layer.a > 0.0 {
             painter.fill_rounded_rect_scaled(bounds, radius, (scale, scale), layer);
         }
-        let available = self.on_press.is_some() || self.busy;
-        let icon = match (&self.face, &self.shown_picture) {
-            (Face::Icon(icon), _) => icon,
-            (Face::Picture(_), Some(picture)) => {
-                let (width, height) = (picture.width() as i32, picture.height() as i32);
-                let at = Rect::new(
-                    bounds.x + (bounds.width - width) / 2,
-                    bounds.y + (bounds.height - height) / 2,
-                    width,
-                    height,
-                );
-                let opacity = if available { 1.0 } else { PICTURE_UNAVAILABLE };
-                painter.faded(at, opacity, |faded| {
-                    faded.draw_image(picture, (at.x, at.y), at, 0.0);
-                });
-                return;
-            }
-            (Face::Picture(_), None) => unreachable!("排版时缩好了图片"),
-        };
+        let bare = self.bare_share();
+        if bare == 0.0 {
+            return;
+        }
         let side = cx.px(self.face_edge()).round() as i32;
         let frame = Rect::new(
             bounds.x + (bounds.width - side) / 2,
@@ -650,7 +668,7 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             side,
             side,
         );
-        let color = match (available, self.destructive) {
+        let color = match (self.available(), self.destructive) {
             _ if prominent => palette.on_accent,
             (false, _) => palette.faint,
             (true, true) => palette.text.mix(palette.danger, hover),
@@ -658,14 +676,15 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             (true, false) if self.weight == Weight::Minor => palette.muted.mix(palette.text, hover),
             (true, false) => palette.text,
         };
+        let color = color.faded(bare);
         let turn = (self.turned * std::f64::consts::TAU) as f32;
         let Some((old, shown)) = &self.replaced else {
-            draw_turned_icon(painter, icon, frame, turn, color);
+            draw_turned_icon(painter, &self.icon, frame, turn, color);
             return;
         };
         let shown = shown.value().clamp(0.0, 1.0) as f32;
         draw_turned_icon(painter, old, frame, turn, color.faded(1.0 - shown));
-        draw_turned_icon(painter, icon, frame, turn, color.faded(shown));
+        draw_turned_icon(painter, &self.icon, frame, turn, color.faded(shown));
     }
 
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
@@ -717,6 +736,11 @@ impl<S: 'static> Widget<S> for IconButton<S> {
             }
             animation.change |= Change::PAINT;
             animation.running |= self.replaced.is_some();
+        }
+        if !self.bare.is_settled() {
+            self.bare.step(seconds);
+            animation.change |= Change::LAYOUT | Change::PAINT;
+            animation.running |= !self.bare.is_settled();
         }
         if self.busy || self.turned > 0.0 {
             let turned = self.turned + seconds / SPIN;

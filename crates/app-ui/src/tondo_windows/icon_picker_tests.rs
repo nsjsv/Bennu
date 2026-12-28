@@ -7,13 +7,14 @@ use tondo::accesskit::Role;
 use tondo::{Application, Axis, Key, Modifiers, ScrollDelta};
 
 use super::*;
+use crate::app::icon_picker::IconUse;
 use crate::app::FileBrowser;
 use crate::model::{FilePropertiesRequest, FilePropertiesState, FilePropertiesTargetSet};
 use crate::tondo_windows::test_window::{executor, Opened};
 use crate::tondo_windows::WindowsSnapshot;
 
-fn themed(name: &str) -> FolderIcon {
-    FolderIcon::Themed(name.into())
+fn themed(name: &str) -> ChosenIcon {
+    ChosenIcon::Themed(name.into())
 }
 
 /// 「选择图标」开着，列着 `icons`。
@@ -26,9 +27,7 @@ fn picking(theme: &Arc<IconTheme>, icons: HashMap<String, IconContext>) -> FileB
     };
     let state = FilePropertiesState::loading(request, Default::default());
     browser.properties = Some(state);
-    drop(browser.update(Message::FileProperties(
-        FilePropertiesMessage::FolderIconPickerRequested,
-    )));
+    drop(browser.update(Message::IconPickerRequested(IconUse::Folder)));
     drop(browser.update(Message::SystemIconThemeChanged(Arc::clone(theme))));
     let catalog = Arc::new(IconCatalog::new(Vec::new(), icons));
     let listed = IconPickerMessage::Listed(Arc::clone(theme), Ok(catalog));
@@ -63,11 +62,9 @@ fn exchange(window: &mut Opened, browser: &mut FileBrowser) -> Vec<Message> {
     sent
 }
 
-fn picked(sent: &[Message]) -> Option<&FolderIcon> {
+fn picked(sent: &[Message]) -> Option<&ChosenIcon> {
     sent.iter().find_map(|message| match message {
-        Message::FileProperties(FilePropertiesMessage::IconPicker(IconPickerMessage::Chosen(
-            icon,
-        ))) => Some(icon),
+        Message::IconPicker(IconPickerMessage::Chosen(icon)) => Some(icon),
         _ => None,
     })
 }
@@ -110,7 +107,7 @@ fn typing_right_away_searches_and_enter_never_uses_a_hidden_icon() {
     let mut browser = few();
     drop(browser.update(send(IconPickerMessage::Selected(Some(themed("camp"))))));
     let mut not_yet = WindowsSnapshot::of(&browser).expect("属性窗口开着");
-    not_yet.icon_picker = None;
+    not_yet.contents.icon_picker = None;
     let mut window = Opened::of(not_yet, SideWindow::Properties, DEFAULT_SIZE);
     window.hand_over(&browser);
     window.runtime.windows();

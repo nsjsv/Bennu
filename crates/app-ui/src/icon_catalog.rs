@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use desktop_linux::{Application, ApplicationIcon, IconContext};
-use file_core::FolderIcon;
+use file_core::ChosenIcon;
 
 /// 图标的类别，照这个先后排。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -51,7 +51,7 @@ impl IconCategory {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CatalogIcon {
-    pub(crate) icon: FolderIcon,
+    pub(crate) icon: ChosenIcon,
     /// 程序的图标写程序的名字，别的写图标的名字。
     pub(crate) label: String,
     pub(crate) category: IconCategory,
@@ -81,15 +81,15 @@ impl IconCatalog {
         mut themed: HashMap<String, IconContext>,
     ) -> Self {
         let mut icons: Vec<CatalogIcon> = Vec::new();
-        let mut listed: HashMap<FolderIcon, usize> = HashMap::new();
+        let mut listed: HashMap<ChosenIcon, usize> = HashMap::new();
         for application in applications {
             let (icon, name) = match application.icon {
                 Some(ApplicationIcon::Named(name)) if themed.contains_key(&name) => {
-                    (FolderIcon::Themed(name.as_str().into()), name)
+                    (ChosenIcon::Themed(name.as_str().into()), name)
                 }
                 Some(ApplicationIcon::File(file)) if file.is_file() => {
                     let name = file.file_stem().unwrap_or_default().to_string_lossy();
-                    (FolderIcon::Picture(file.clone()), name.into_owned())
+                    (ChosenIcon::Picture(file.clone()), name.into_owned())
                 }
                 Some(ApplicationIcon::Named(_) | ApplicationIcon::File(_)) | None => continue,
             };
@@ -108,14 +108,14 @@ impl IconCatalog {
             });
         }
         for icon in listed.keys() {
-            if let FolderIcon::Themed(name) = icon {
+            if let ChosenIcon::Themed(name) = icon {
                 themed.remove(name.as_ref());
             }
         }
         let mut themed: Vec<(String, IconContext)> = themed.into_iter().collect();
         themed.sort_unstable_by(|(one, _), (other, _)| one.cmp(other));
         icons.extend(themed.into_iter().map(|(name, context)| CatalogIcon {
-            icon: FolderIcon::Themed(name.as_str().into()),
+            icon: ChosenIcon::Themed(name.as_str().into()),
             searched: name.to_lowercase(),
             label: name,
             category: IconCategory::of(context),

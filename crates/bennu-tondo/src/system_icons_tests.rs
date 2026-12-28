@@ -117,7 +117,7 @@ fn nothing_is_fetched_before_the_theme_is_known() {
     assert!(asked.lock().expect("单线程").is_empty());
 }
 
-fn chosen(icons: &SystemIcons, icon: &FolderIcon) -> SystemIconShown {
+fn chosen(icons: &SystemIcons, icon: &ChosenIcon) -> SystemIconShown {
     icons
         .chosen::<()>(icon, 20.0, || tondo_ui::space(20.0, 20.0).into())
         .1
@@ -132,12 +132,12 @@ fn a_chosen_name_asks_for_the_theme_once_and_a_picture_never_does() {
     let asking = Arc::clone(&asked);
     icons.ask_for_theme = Some(Box::new(move || *asking.lock().expect("单线程") += 1));
 
-    let picture = FolderIcon::Picture("/home/me/trip.jpg".into());
+    let picture = ChosenIcon::Picture("/home/me/trip.jpg".into());
     assert_eq!(chosen(&icons, &picture), SystemIconShown::Awaiting);
     assert_eq!(fetched.lock().expect("单线程").len(), 1);
     assert_eq!(*asked.lock().expect("单线程"), 0);
 
-    let camp = FolderIcon::Themed("org.example.Camp".into());
+    let camp = ChosenIcon::Themed("org.example.Camp".into());
     for _ in 0..100 {
         assert_eq!(chosen(&icons, &camp), SystemIconShown::Awaiting);
     }

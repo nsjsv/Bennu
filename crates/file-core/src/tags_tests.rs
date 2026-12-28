@@ -444,7 +444,7 @@ mod entries {
         assert_eq!(folders[1].folder_cover(), None);
         assert_eq!(
             folders[1].folder_style().unwrap().icon,
-            Some(crate::FolderIcon::Picture(picture))
+            Some(crate::ChosenIcon::Picture(picture))
         );
     }
 
@@ -572,7 +572,7 @@ mod entries {
         assert_eq!(folder.folder_cover(), None);
         assert_eq!(
             folder.folder_style().unwrap().icon,
-            Some(crate::FolderIcon::Themed("folder-games".into()))
+            Some(crate::ChosenIcon::Themed("folder-games".into()))
         );
     }
 

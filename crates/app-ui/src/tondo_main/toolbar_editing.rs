@@ -6,15 +6,16 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::SidebarStyle;
 use bennu_tondo::rail::{rail_margin, RAIL_CORNER};
 use tondo_ui::{
-    button, column, come_and_go, container, drop_row, fill, gestures, icon, icon_button, image,
-    item, layers, pages, paragraph, row, scroll, see_through, space, text, text_input, tooltip,
-    wrap, Align, ButtonStyle, Corner, Edges, Element, TextSize, Tone, Yields,
+    button, column, come_and_go, container, drop_row, fill, gestures, icon, item, layers, pages,
+    paragraph, row, scroll, see_through, space, text, text_input, tooltip, wrap, Align,
+    ButtonStyle, Corner, Edges, Element, TextSize, Tone, Yields,
 };
 
 use super::tabs::pointer_at;
-use super::toolbar::{gap, item_element, yields};
+use super::toolbar::{gap, glyph_button, glyph_face, item_element, yields};
 use super::MainShell;
-use crate::app::toolbar::{ToolbarMessage, ACTION_ICON, TOOLBAR_ICON_SIZE};
+use crate::app::icon_picker::IconUse;
+use crate::app::toolbar::{ToolbarMessage, TOOLBAR_ICON_SIZE};
 use crate::app::toolbar_editing::{
     ToolbarDrag, ToolbarDragOrigin, ToolbarDropTarget, ToolbarEditing, ToolbarEditingMessage,
 };
@@ -302,7 +303,7 @@ fn covered(
 /// 中间的面板：能放的项一组组排着，上面按名字筛；右键动作、设备时换成更改图标页，大小不变。
 fn palette(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShell> {
     let (depth, page) = match &editing.icon_choice {
-        Some(item) => (1, icon_chooser(shell, item)),
+        Some(choice) => (1, icon_chooser(shell, &choice.item)),
         None => (0, palette_items(shell, editing)),
     };
     let page = container(page).padding(24.0).width(fill()).height(fill());
@@ -404,7 +405,7 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
 fn palette_tile(shell: &MainShell, entry: PaletteEntry, placed: bool) -> Element<MainShell> {
     let tone = if placed { Tone::Faint } else { Tone::Text };
     // 已经放进栏的底槽也淡下去，不光字、图标是淡的。
-    let icon_box = container(glyph(shell, &entry.icon, tone, TOOLBAR_ICON_SIZE))
+    let icon_box = container(glyph_face(shell, &entry.icon, tone, TOOLBAR_ICON_SIZE))
         .center()
         .background(if placed { Tone::Card } else { Tone::High })
         .corner(Corner::Control)
@@ -438,25 +439,8 @@ fn palette_tile(shell: &MainShell, entry: PaletteEntry, placed: bool) -> Element
     .into()
 }
 
-/// 动作、设备的图标：换过图片的画图片，还没解好先画动作的图标。
-fn glyph(shell: &MainShell, glyph: &ToolbarGlyph, tone: Tone, size: f32) -> Element<MainShell> {
-    let symbol = |symbol| {
-        icon(shell.pictures.symbol(symbol))
-            .size(size)
-            .tone(tone)
-            .into()
-    };
-    match glyph {
-        ToolbarGlyph::Symbol(name) => symbol(*name),
-        ToolbarGlyph::Picture(handle) => shell.picture(handle).map_or_else(
-            || symbol(ACTION_ICON),
-            |picture| image(picture).width(size).height(size).into(),
-        ),
-    }
-}
-
-/// 更改图标页：第一格是默认图标，换过图片时第二格是那张图，后面是能挑的内置图标；用着的那格描一圈强调色。
-/// 点一格就换上、回到项目列表。
+/// 更改图标页：第一格是默认图标，从「选择图标」里选过时第二格是那一个，后面是能挑的内置图标；用着的那格描一圈
+/// 强调色。点一格就换上、回到项目列表。
 fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     let browser = &shell.browser;
     let default = browser.custom_icon_default(item);
@@ -474,17 +458,17 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
         }
     };
     let mut choices: Vec<Element<MainShell>> = vec![tooltip(
-        choice(shell, &ToolbarGlyph::Symbol(default), current.is_none()).on_press(change(None)),
+        choice(shell, &default.into(), current.is_none()).on_press(change(None)),
         tr!("Default Icon"),
     )
     .into()];
-    if let Some(ToolbarIcon::Picture(_)) = current {
+    if let Some(ToolbarIcon::Chosen(_)) = current {
         choices.push(choice(shell, &browser.toolbar_glyph(item, default), true).into());
     }
     choices.extend(PICKABLE_SYMBOLS.iter().map(|(symbol, _)| {
         let icon = ToolbarIcon::Symbol(*symbol);
         let chosen = current == Some(&icon);
-        choice(shell, &ToolbarGlyph::Symbol(*symbol), chosen)
+        choice(shell, &(*symbol).into(), chosen)
             .on_press(change(Some(icon)))
             .into()
     }));
@@ -492,7 +476,6 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
         .toolbar_press(item)
         .map(|press| press.name)
         .unwrap_or_default();
-    let picture = item.clone();
     column![
         text(tr!("Change Icon")).size(TextSize::Title),
         text(name).size(TextSize::Caption).tone(Tone::Muted),
@@ -500,11 +483,8 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
             .height(fill())
             .flush(),
         row![
-            button(tr!("Choose Picture…")).on_press(move |shell: &mut MainShell| {
-                editing_message(
-                    shell,
-                    ToolbarEditingMessage::PictureRequested(picture.clone()),
-                );
+            button(tr!("More Icons...")).on_press(|shell: &mut MainShell| {
+                shell.dispatch(Message::IconPickerRequested(IconUse::ToolbarItem));
             }),
             space(fill(), 0),
             button(tr!("Cancel")).on_press(|shell: &mut MainShell| {
@@ -518,10 +498,10 @@ fn icon_chooser(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     .into()
 }
 
-/// 一格：底槽里一个图标；用着的那格描一圈强调色。当前那张图没有 `on_press`，点了没反应。
+/// 一格：底槽里一个图标；用着的那格描一圈强调色。选过的那一个没有 `on_press`，点了没反应。
 fn choice(shell: &MainShell, icon: &ToolbarGlyph, chosen: bool) -> tondo_ui::Item<MainShell> {
     let tone = if chosen { Tone::AccentInk } else { Tone::Text };
-    let face = container(glyph(shell, icon, tone, CHOICE_ICON_SIZE))
+    let face = container(glyph_face(shell, icon, tone, CHOICE_ICON_SIZE))
         .center()
         .background(Tone::High)
         .corner(Corner::Row)
@@ -547,13 +527,7 @@ pub(super) fn drag_ghost(shell: &MainShell) -> Element<MainShell> {
         return see_through(space(0, 0));
     };
     let body: Element<MainShell> = match browser.toolbar_press(&drag.item) {
-        Some(press) => {
-            let symbol = match press.icon {
-                ToolbarGlyph::Symbol(symbol) => symbol,
-                ToolbarGlyph::Picture(_) => ACTION_ICON,
-            };
-            icon_button(shell.pictures.symbol(symbol)).into()
-        }
+        Some(press) => glyph_button(shell, &press.icon).into(),
         None => stand_in(shell, &drag.item),
     };
     let lifted = container(body)
@@ -610,7 +584,7 @@ fn stand_in(shell: &MainShell, item: &ToolbarItem) -> Element<MainShell> {
     let entry = element_entry(item.clone());
     container(
         row![
-            glyph(shell, &entry.icon, Tone::Muted, TOOLBAR_ICON_SIZE),
+            glyph_face(shell, &entry.icon, Tone::Muted, TOOLBAR_ICON_SIZE),
             text(entry.label).size(TextSize::Caption).tone(Tone::Muted),
         ]
         .gap(6.0)

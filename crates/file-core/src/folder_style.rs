@@ -8,9 +8,9 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::chosen_icon::ChosenIcon;
 use crate::extended_attributes::{read_attribute, write_attribute, AttributeAccessError};
 use crate::tags::TagColor;
 
@@ -28,16 +28,7 @@ pub struct FolderStyle {
     pub color: Option<TagColor>,
     pub emblem: Option<FolderEmblem>,
     /// 整个换成它；画得出它时颜色、小图标不起作用。
-    pub icon: Option<FolderIcon>,
-}
-
-/// 代替文件夹图标的那一个。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum FolderIcon {
-    /// 图标主题、装了的程序带的，只记名字：换了主题跟着变，换台电脑也认。
-    Themed(Arc<str>),
-    /// 图片文件的绝对路径。
-    Picture(PathBuf),
+    pub icon: Option<ChosenIcon>,
 }
 
 /// 还在的封面图：路径和看到时的大小、修改时间。
@@ -53,8 +44,8 @@ impl FolderCover {
     /// 搬过来的文件夹不用重设，在这里另设的盖过它。
     pub(crate) fn find(folder: &Path, style: &FolderStyle) -> Option<Self> {
         let chosen = match &style.icon {
-            Some(FolderIcon::Themed(_)) => return None,
-            Some(FolderIcon::Picture(picture)) => Self::look_at(picture),
+            Some(ChosenIcon::Themed(_)) => return None,
+            Some(ChosenIcon::Picture(picture)) => Self::look_at(picture),
             None => None,
         };
         chosen.or_else(|| {
@@ -152,15 +143,14 @@ impl FolderStyle {
             pair(EMBLEM_KEY, emblem.as_str().as_bytes());
         }
         match &self.icon {
-            Some(FolderIcon::Themed(name)) => pair(THEMED_ICON_KEY, name.as_bytes()),
-            Some(FolderIcon::Picture(picture)) => pair(COVER_KEY, picture.as_os_str().as_bytes()),
+            Some(ChosenIcon::Themed(name)) => pair(THEMED_ICON_KEY, name.as_bytes()),
+            Some(ChosenIcon::Picture(picture)) => pair(COVER_KEY, picture.as_os_str().as_bytes()),
             None => {}
         }
         (!value.is_empty()).then_some(value)
     }
 
-    /// 认不得的键、写坏的值、相对路径、带 `/` 的图标名都当没设：别人手改坏了只是回到默认样子，压缩包、
-    /// U 盘带来的名字也指不到主题外面去。
+    /// 认不得的键、写坏的值、相对路径、不是名字的图标名都当没设：别人手改坏了只是回到默认样子。
     fn decode(bytes: &[u8]) -> Self {
         let mut style = Self::default();
         let mut fields = bytes.split(|byte| *byte == 0);
@@ -169,15 +159,12 @@ impl FolderStyle {
             match key {
                 COLOR_KEY => style.color = text.and_then(TagColor::parse),
                 EMBLEM_KEY => style.emblem = text.and_then(FolderEmblem::parse),
-                THEMED_ICON_KEY => {
-                    let name = text.filter(|name| !name.is_empty() && !name.contains('/'));
-                    style.icon = name.map(|name| FolderIcon::Themed(name.into()));
-                }
+                THEMED_ICON_KEY => style.icon = text.and_then(ChosenIcon::themed),
                 COVER_KEY => {
                     let picture = Path::new(OsStr::from_bytes(value));
                     style.icon = picture
                         .is_absolute()
-                        .then(|| FolderIcon::Picture(picture.to_path_buf()));
+                        .then(|| ChosenIcon::Picture(picture.to_path_buf()));
                 }
                 _ => {}
             }
@@ -246,7 +233,7 @@ pub fn read_folder_style(folder: &Path) -> Result<FolderStyle, AttributeAccessEr
 pub enum FolderStyleEdit {
     Color(Option<TagColor>),
     Emblem(Option<FolderEmblem>),
-    Icon(Option<FolderIcon>),
+    Icon(Option<ChosenIcon>),
     /// 全部回到默认。
     Clear,
 }

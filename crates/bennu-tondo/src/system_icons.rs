@@ -1,5 +1,5 @@
-//! 系统图标主题里的图标（文件图标「跟随系统」时的、用户给文件夹选的）和用户选的图片：画到哪个才在后台去找、去解，
-//! 每个解一次。图标文件可能是网上下来的主题带的，交给受限的解码进程解。都没有时这里什么都没有。
+//! 系统图标主题里的图标（文件图标「跟随系统」时的、用户给文件夹、按钮、启动器选的）和用户选的图片：画到哪个才在后台
+//! 去找、去解，每个解一次。图标文件可能是网上下来的主题带的，交给受限的解码进程解。都没有时这里什么都没有。
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -8,9 +8,12 @@ use std::time::Duration;
 
 use bennu_preview::system_icon::SystemIcon;
 use desktop_linux::IconTheme;
-use file_core::FolderIcon;
+use file_core::ChosenIcon;
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
+use thumbnails::{
+    load_or_generate_thumbnail, thumbnail_cache_dir, ThumbnailRequest, ThumbnailSourceMetadata,
+};
 use tondo_ui::{delayed, image, Element, Handle};
 
 use crate::decoded_pictures::{DecodedPictures, Look};
@@ -64,8 +67,8 @@ impl Grade {
 enum Wanted {
     /// 主题里代表这种条目的。
     Kind(SystemIcon),
-    /// 用户给文件夹选的。
-    Chosen(FolderIcon),
+    /// 用户选的。
+    Chosen(ChosenIcon),
 }
 
 /// 第几次换的主题里的哪个图标、哪一档。
@@ -167,10 +170,10 @@ impl SystemIcons {
         self.picture(Wanted::Kind(icon), side, instead)
     }
 
-    /// 用户给文件夹选的图标，`side` 见方；找不到（主题卸了、图片删了）、解不了的画 `instead`。
+    /// 用户选的图标，`side` 见方；找不到（主题卸了、图片删了）、解不了的画 `instead`。
     pub(crate) fn chosen<A: 'static>(
         &self,
-        icon: &FolderIcon,
+        icon: &ChosenIcon,
         side: f32,
         instead: impl FnOnce() -> Element<A>,
     ) -> (Element<A>, SystemIconShown) {
@@ -231,8 +234,8 @@ impl SystemIcons {
         let theme = self.theme.as_ref().map(Arc::clone);
         match icon {
             Wanted::Kind(icon) => Some(Place::Kind(theme?, *icon)),
-            Wanted::Chosen(FolderIcon::Picture(file)) => Some(Place::File(file.clone())),
-            Wanted::Chosen(FolderIcon::Themed(name)) => {
+            Wanted::Chosen(ChosenIcon::Picture(file)) => Some(Place::File(file.clone())),
+            Wanted::Chosen(ChosenIcon::Themed(name)) => {
                 if theme.is_none() {
                     self.ask_for_theme();
                 }
@@ -252,21 +255,56 @@ impl WantedIcon {
     async fn fetch(self) -> FetchedIcon {
         let Self { key, place } = self;
         let grade = key.grade;
-        let file = tokio::task::spawn_blocking(move || match place {
+        let image = match place {
             Place::Kind(theme, icon) => {
                 let names = icon.names();
-                fitting(grade, |size| theme.file(&names, size))
+                themed_image(grade, move |size| theme.file(&names, size)).await
             }
-            Place::Named(theme, name) => fitting(grade, |size| theme.application_file(&name, size)),
-            Place::File(file) => Some(file),
-        })
-        .await
-        .expect("找文件不会 panic");
-        let image = match file {
-            Some(file) => decode_icon(&file, key.grade.pixels()).await,
-            None => None,
+            Place::Named(theme, name) => {
+                themed_image(grade, move |size| theme.application_file(&name, size)).await
+            }
+            Place::File(file) => chosen_picture(&file, grade.pixels()).await,
         };
         FetchedIcon { key, image }
+    }
+}
+
+async fn themed_image(
+    grade: Grade,
+    find: impl Fn(u16) -> Option<PathBuf> + Send + 'static,
+) -> Option<tondo::Image> {
+    let file = tokio::task::spawn_blocking(move || fitting(grade, find))
+        .await
+        .expect("找文件不会 panic")?;
+    decode_icon(&file, grade.pixels()).await
+}
+
+/// 用户选的图片，最长边不小于 `pixels`（本来就小的照原样）。可能是一张大照片，走缩略图那一套：什么格式都认，做过一次
+/// 就存在缓存里，下次开程序不用再解原图。读不了的没有图，原因记进日志。
+pub async fn chosen_picture(file: &Path, pixels: u16) -> Option<tondo::Image> {
+    let made = async {
+        let metadata = tokio::fs::metadata(file)
+            .await
+            .map_err(|error| error.to_string())?;
+        let version = ThumbnailSourceMetadata {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        };
+        let request = ThumbnailRequest::new(file, version, pixels.into());
+        load_or_generate_thumbnail(thumbnail_cache_dir(), request)
+            .await
+            .map_err(|error| error.to_string())
+    };
+    match made.await {
+        Ok(thumbnail) => {
+            tokio::task::spawn_blocking(move || crate::thumbnails::decode(&thumbnail.output))
+                .await
+                .expect("解缓存里的图不会 panic")
+        }
+        Err(reason) => {
+            tracing::warn!(file = %file.display(), reason, "a chosen picture could not be read");
+            None
+        }
     }
 }
 

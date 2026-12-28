@@ -299,8 +299,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "把项目拖到上面或下面的栏里，拖出栏就移除。挨着的按钮连成一组，中间放一个「分隔」就分开。右键栏上的动作或设备可以换图标。"
     ),
     ("Change Icon", "更改图标"),
-    ("Choose Picture…", "选择图片…"),
-    ("Choose a picture", "选择图片"),
+    ("More Icons...", "更多图标…"),
     ("Default Icon", "默认图标"),
     ("This picture can't be used as an icon.", "这张图片不能用作图标。"),
     ("Find an item", "查找项目"),

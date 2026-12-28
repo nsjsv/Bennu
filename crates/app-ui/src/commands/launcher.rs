@@ -1,23 +1,15 @@
-//! 「编辑启动器」读文件、存文件、找图标，都在后台线程上。
+//! 「编辑启动器」读文件、存文件，都在后台线程上。
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use bennu_tondo::system_icons::decode_icon;
-use desktop_linux::{
-    application_icon_file, icon_theme, launcher_destination, ApplicationIcon, Launcher,
-    LauncherFileError,
-};
+use desktop_linux::{launcher_destination, Launcher, LauncherFileError};
 use file_core::whole_file::replace_whole_file;
 
-use crate::app::launcher_editing::{LauncherEditing, LauncherMessage};
-use crate::model::Message;
-use crate::task::Task;
+use crate::app::launcher_editing::LauncherEditing;
 
 /// 启动器都是几 KB 的小文件；比这还大的不是启动器，不往内存里读。
 const MAX_LAUNCHER_BYTES: u64 = 1024 * 1024;
-/// 框里的图标显示 48，留够 2 倍屏。
-const ICON_PIXELS: u16 = 96;
 
 pub(crate) async fn read_launcher(path: PathBuf) -> Result<LauncherEditing, String> {
     in_background(move || {
@@ -46,40 +38,6 @@ pub(crate) async fn save_launcher(
         replace_whole_file(&saves_to, &text).map_err(|error| about(&saves_to, &error))
     })
     .await
-}
-
-/// 找得到、解得了的才有图。
-pub(crate) fn launcher_icon_command(icon: String) -> Task<Message> {
-    let named = named_icon(&icon);
-    Task::perform(
-        async move {
-            let theme = icon_theme().await;
-            let file = tokio::task::spawn_blocking(move || {
-                application_icon_file(&named, &theme, ICON_PIXELS)
-            })
-            .await
-            .expect("找图标的线程不会崩")?;
-            decode_icon(&file, ICON_PIXELS).await
-        },
-        move |image| {
-            Message::Launcher(LauncherMessage::IconLoaded {
-                icon: icon.clone(),
-                image,
-            })
-        },
-    )
-}
-
-/// 名字后面带着图片后缀的（`editor.png`）也按主题里的名字找，桌面启动它时也是这样。
-fn named_icon(icon: &str) -> ApplicationIcon {
-    if Path::new(icon).is_absolute() {
-        return ApplicationIcon::File(icon.into());
-    }
-    let name = [".png", ".svg", ".xpm"]
-        .iter()
-        .find_map(|suffix| icon.strip_suffix(suffix))
-        .unwrap_or(icon);
-    ApplicationIcon::Named(name.to_owned())
 }
 
 /// 自己已经有一份的（以前改过系统的这一个）接着改那一份：起作用的是它。

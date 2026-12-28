@@ -18,7 +18,7 @@ use bennu_preview::info_overlay::InfoRow;
 use bennu_preview::system_icon::SystemIcon;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
-use file_core::{FileKind, FolderEmblem, FolderIcon, FolderStyle, Tag, TagColor, VolumeUsage};
+use file_core::{ChosenIcon, FileKind, FolderEmblem, FolderStyle, Tag, TagColor, VolumeUsage};
 
 use super::page::Note;
 use crate::app::FileBrowser;
@@ -519,8 +519,8 @@ fn folder_style_group(
         },
         Row::FolderIcon {
             note: icon.map(|icon| match icon {
-                Some(FolderIcon::Themed(name)) => name.to_string(),
-                Some(FolderIcon::Picture(picture)) => picture
+                Some(ChosenIcon::Themed(name)) => name.to_string(),
+                Some(ChosenIcon::Picture(picture)) => picture
                     .file_name()
                     .unwrap_or(picture.as_os_str())
                     .to_string_lossy()

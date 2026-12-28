@@ -4,8 +4,8 @@
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{LauncherKind, LauncherList, LauncherProblem, LauncherSwitch, LauncherText};
 use tondo_ui::{
-    button, column, container, fill, icon, image, pages, paragraph, row, scroll, segmented, swap,
-    switch, text, text_input, unfold, Align, Edges, Element, Length, TextSize, Tone,
+    button, column, container, fill, icon, pages, paragraph, row, scroll, segmented, swap, switch,
+    text, text_input, unfold, Align, Edges, Element, Length, TextSize, Tone,
 };
 
 use super::convert::{card, control_row, Row};
@@ -13,9 +13,10 @@ use super::dialogs::{cancel, field, sheet};
 use super::launcher_lists::{categories, entries, other_keys, shortcuts};
 use super::MainShell;
 use crate::app::asks::path_name;
+use crate::app::icon_picker::IconUse;
 use crate::app::launcher_editing::{
-    LauncherEdit, LauncherEditing, LauncherField, LauncherMessage, LauncherPage, LauncherPick,
-    LauncherSaving,
+    written_icon, LauncherEdit, LauncherEditing, LauncherField, LauncherMessage, LauncherPage,
+    LauncherPick, LauncherSaving,
 };
 use crate::model::Message;
 use crate::search_result_text::location_text;
@@ -101,7 +102,10 @@ fn common(shell: &MainShell, editing: &LauncherEditing) -> Vec<Element<MainShell
         ),
         field(
             tr!("Icon"),
-            picked(text_line(editing, LauncherText::Icon), LauncherPick::Icon),
+            picked(
+                text_line(editing, LauncherText::Icon),
+                Message::IconPickerRequested(IconUse::Launcher),
+            ),
         ),
     ];
     match launcher.kind {
@@ -110,14 +114,14 @@ fn common(shell: &MainShell, editing: &LauncherEditing) -> Vec<Element<MainShell
                 tr!("Command"),
                 picked(
                     text_line(editing, LauncherText::Command),
-                    LauncherPick::Program,
+                    pick(LauncherPick::Program),
                 ),
             ),
             field(
                 tr!("Working Folder"),
                 picked(
                     text_line(editing, LauncherText::WorkingDirectory),
-                    LauncherPick::WorkingDirectory,
+                    pick(LauncherPick::WorkingDirectory),
                 ),
             ),
             field(tr!("Category"), categories(editing)),
@@ -233,7 +237,7 @@ fn advanced(shell: &MainShell, editing: &LauncherEditing) -> Vec<Element<MainShe
             None,
             picked(
                 text_line(editing, LauncherText::RequiredProgram),
-                LauncherPick::RequiredProgram,
+                pick(LauncherPick::RequiredProgram),
             ),
         ));
     }
@@ -311,30 +315,32 @@ fn note(words: String, tone: Tone) -> Element<MainShell> {
     paragraph(words).size(TextSize::Caption).tone(tone).into()
 }
 
-/// 能打字，也能从文件选择窗口里挑。
-pub(super) fn picked(input: Element<MainShell>, pick: LauncherPick) -> Element<MainShell> {
-    let choose = button(tr!("Choose...")).on_press(move |shell: &mut MainShell| {
-        let pick = LauncherMessage::PickRequested(pick.clone());
-        shell.dispatch(Message::Launcher(pick));
-    });
+/// 能打字，也能按「选择…」从别的窗口里挑。
+pub(super) fn picked(input: Element<MainShell>, choose: Message) -> Element<MainShell> {
+    let choose = button(tr!("Choose..."))
+        .on_press(move |shell: &mut MainShell| shell.dispatch(choose.clone()));
     row![input, choose].gap(6.0).align(Align::Center).into()
 }
 
-/// 改图标的名字时，找到了就淡过去，找不到是通用的那个。
+pub(super) fn pick(pick: LauncherPick) -> Message {
+    Message::Launcher(LauncherMessage::PickRequested(pick))
+}
+
+/// 改图标的名字时，找到了就淡过去，找不到、没写是通用的那个。
 fn picture(shell: &MainShell, editing: &LauncherEditing) -> Element<MainShell> {
-    let shown: Element<MainShell> = match &editing.icon {
-        Some(found) => image(found.clone())
-            .width(LAUNCHER_ICON)
-            .height(LAUNCHER_ICON)
-            .into(),
-        None => container(icon(shell.pictures.symbol(IconSymbol::Monitor)).size(SYMBOL_ICON))
+    let generic = || {
+        container(icon(shell.pictures.symbol(IconSymbol::Monitor)).size(SYMBOL_ICON))
             .center()
             .width(LAUNCHER_ICON)
             .height(LAUNCHER_ICON)
-            .into(),
+            .into()
     };
-    let shown = shown.key(editing.icon.as_ref().map(tondo::Image::identity));
-    swap(shown).into()
+    let written = written_icon(&editing.launcher[LauncherText::Icon]);
+    let shown: Element<MainShell> = match &written {
+        Some(written) => shell.pictures.chosen_icon(written, LAUNCHER_ICON, generic),
+        None => generic(),
+    };
+    swap(shown.key(written.is_some())).crossfading().into()
 }
 
 fn trouble(editing: &LauncherEditing) -> Option<String> {

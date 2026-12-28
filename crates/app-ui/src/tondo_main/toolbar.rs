@@ -6,16 +6,16 @@ use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::{WindowControlKind, WindowControlSide};
 use tondo_ui::{
     container, context_menu, drag_window, fill, icon, icon_button, layers, menu_item, overflow_row,
-    picture_button, row, see_through, space, stretch, suggestions, swap, text, text_input, tooltip,
-    window_button, Align, Corner, Edges, Element, MenuItem, Stretch, TextSize, Tone, WindowButton,
-    Yields,
+    row, see_through, space, stretch, suggestions, swap, text, text_input, tooltip, window_button,
+    Align, Corner, Edges, Element, IconButton, MenuItem, Stretch, TextSize, Tone, WindowButton,
+    Yields, BUTTON_ICON,
 };
 
 use super::address::address;
 use super::files::dropped_into;
 use super::toolbar_editing::editing_strip;
 use super::MainShell;
-use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress, ACTION_ICON};
+use crate::app::toolbar::{ToolbarButtonState, ToolbarMessage, ToolbarPress};
 use crate::app::toolbar::{
     HEADER_HEIGHT, SEARCHING_INPUT_WIDTH, SEARCH_INPUT_WIDTH, SECOND_ROW_HEIGHT,
 };
@@ -178,12 +178,8 @@ fn folded_item(shell: &MainShell, item: &ToolbarItem) -> MenuItem<MainShell> {
         .browser
         .toolbar_press(item)
         .expect("收进去的都是能按的");
-    let symbol = match press.icon {
-        ToolbarGlyph::Symbol(symbol) => symbol,
-        // 菜单里只有单色的图标。
-        ToolbarGlyph::Picture(_) => ACTION_ICON,
-    };
-    let mut row = menu_item(press.name).icon(shell.pictures.symbol(symbol));
+    // 菜单里只有单色的图标。
+    let mut row = menu_item(press.name).icon(shell.pictures.symbol(press.icon.symbol));
     if let Some(keys) = item_keys(shell, item) {
         row = row.shortcut(keys);
     }
@@ -259,16 +255,34 @@ pub(super) fn item_element(shell: &MainShell, item: &ToolbarItem) -> Element<Mai
     }
 }
 
+pub(super) fn glyph_button(shell: &MainShell, glyph: &ToolbarGlyph) -> IconButton<MainShell> {
+    let button = icon_button(shell.pictures.symbol(glyph.symbol));
+    match glyph.chosen {
+        Some(_) => button.picture(glyph_face(shell, glyph, Tone::Text, BUTTON_ICON)),
+        None => button,
+    }
+}
+
+/// 按钮上画的，不带按钮：换过图标的画换上的，画不出来画原来的图标。
+pub(super) fn glyph_face(
+    shell: &MainShell,
+    glyph: &ToolbarGlyph,
+    tone: Tone,
+    size: f32,
+) -> Element<MainShell> {
+    let symbol = || {
+        let symbol = shell.pictures.symbol(glyph.symbol);
+        icon(symbol).size(size).tone(tone).into()
+    };
+    match &glyph.chosen {
+        Some(chosen) => shell.pictures.chosen_icon(chosen, size, symbol),
+        None => symbol(),
+    }
+}
+
 /// 能按的一项：开着的画成按下去的样子，这一刻做不了的不接按。
 fn pressable(shell: &MainShell, press: ToolbarPress, keys: Option<String>) -> Element<MainShell> {
-    let symbol = |symbol| icon_button(shell.pictures.symbol(symbol));
-    let mut pressed = match press.icon {
-        ToolbarGlyph::Symbol(glyph) => symbol(glyph),
-        // 用户换上的图片：解好以前先画动作的图标。
-        ToolbarGlyph::Picture(handle) => shell
-            .picture(&handle)
-            .map_or_else(|| symbol(ACTION_ICON), picture_button),
-    };
+    let mut pressed = glyph_button(shell, &press.icon);
     match press.state {
         ToolbarButtonState::Ready => {}
         ToolbarButtonState::Lit => pressed = pressed.toggled(true),

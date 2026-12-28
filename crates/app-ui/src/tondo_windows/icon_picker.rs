@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bennu_theme::icons::IconSymbol;
-use file_core::FolderIcon;
+use file_core::ChosenIcon;
 use tondo_ui::{
     button, column, container, delayed, fill, grid, paragraph, progress_ring, row, select, space,
     swap, text, Align, Edges, Element, Length, Selection, TextSize, Tone,
@@ -14,9 +14,9 @@ use tondo_ui::{
 
 use super::app::{close_button, header_row, InputField, SideWindow, WindowsApp, CLOSE_INSET};
 use super::page::{Item, Note, ROW_INSET, SHEET_INSET};
-use crate::app::{IconPicker, IconPickerMessage, PickableIcons};
+use crate::app::icon_picker::{IconPicker, IconPickerMessage, PickableIcons};
 use crate::icon_catalog::{IconCatalog, IconCategory, ShownIcons};
-use crate::model::{FilePropertiesMessage, Message, WindowControlSide};
+use crate::model::{Message, WindowControlSide};
 
 /// 开多大、最小多大（放大前的逻辑像素）。
 pub(super) const DEFAULT_SIZE: (u32, u32) = (680, 600);
@@ -173,17 +173,17 @@ fn icons(picker: &IconPicker, catalog: &Arc<IconCatalog>) -> Item {
         .into()
 }
 
-fn icon_at<'a>(catalog: &'a IconCatalog, shown: &ShownIcons, item: usize) -> &'a FolderIcon {
+fn icon_at<'a>(catalog: &'a IconCatalog, shown: &ShownIcons, item: usize) -> &'a ChosenIcon {
     &catalog.icons[shown.order[item] as usize].icon
 }
 
-fn cell(app: &WindowsApp, icon: &FolderIcon, label: &str) -> Item {
+fn cell(app: &WindowsApp, icon: &ChosenIcon, label: &str) -> Item {
     let name = paragraph(label)
         .max_lines(NAME_LINES)
         .align(Align::Center)
         .width(Length::Hug)
         .size(TextSize::Caption);
-    column![app.folder_icon(icon, ICON), name]
+    column![app.icon_to_choose(icon, ICON), name]
         .gap(NAME_GAP)
         .padding(PADDING)
         .align(Align::Center)
@@ -241,7 +241,7 @@ fn footer(picker: &IconPicker) -> Item {
 }
 
 fn send(message: IconPickerMessage) -> Message {
-    Message::FileProperties(FilePropertiesMessage::IconPicker(message))
+    Message::IconPicker(message)
 }
 
 #[cfg(test)]

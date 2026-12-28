@@ -659,6 +659,7 @@ fn toolbar_layout_is_stored_only_when_it_differs_from_the_default() {
                 },
             ),
         ],
+        themed_icons: vec![themed_toolbar_icon("action:build", "applications-games")],
     });
     let interpreted = UserPreferences::from_stored(stored.clone(), &default);
     assert!(interpreted.unrecognized.into_keys().is_empty());
@@ -678,6 +679,7 @@ fn a_toolbar_item_this_version_does_not_know_is_dropped_and_reported() {
         top_second_row: Vec::new(),
         bottom_second_row: Vec::new(),
         icons: Vec::new(),
+        themed_icons: Vec::new(),
     });
 
     let interpreted = UserPreferences::from_stored(stored, &default);
@@ -699,7 +701,14 @@ fn toolbar_icon(item: &str, icon: StoredToolbarIconSource) -> crate::config::Sto
     }
 }
 
-/// 认不出的图标名、给内置命令换的图标（只有动作、设备能换）丢掉并报告；认得的留下。
+fn themed_toolbar_icon(item: &str, name: &str) -> crate::config::StoredThemedToolbarIcon {
+    crate::config::StoredThemedToolbarIcon {
+        item: item.into(),
+        name: name.into(),
+    }
+}
+
+/// 认不出的图标名、指到主题外面去的、给内置命令换的图标（只有动作、设备能换）丢掉并报告；认得的留下。
 #[test]
 fn a_toolbar_icon_this_version_does_not_know_is_dropped_and_reported() {
     let default = default_user_config();
@@ -727,6 +736,7 @@ fn a_toolbar_icon_this_version_does_not_know_is_dropped_and_reported() {
                 },
             ),
         ],
+        themed_icons: vec![themed_toolbar_icon("action:build", "../../secret")],
     });
 
     let interpreted = UserPreferences::from_stored(stored, &default);

@@ -54,6 +54,10 @@ pub(crate) struct StoredToolbars {
     /// 动作、收藏设备换上的图标。后加的：没有这个键的旧数据读成空的。
     #[serde(default)]
     pub icons: Vec<StoredToolbarIcon>,
+    /// 换成图标主题里的图标的。不放进 `icons`：旧版本在那里碰到没见过的种类，整份工具栏设置都读不
+    /// 出来；没见过的键它跳过。
+    #[serde(default)]
+    pub themed_icons: Vec<StoredThemedToolbarIcon>,
 }
 
 /// `item` 是项的存储名（和 `top` / `bottom` 里的一样）。
@@ -62,6 +66,13 @@ pub(crate) struct StoredToolbarIcon {
     pub item: String,
     #[serde(flatten)]
     pub icon: StoredToolbarIconSource,
+}
+
+/// `name` 是主题里的图标名。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StoredThemedToolbarIcon {
+    pub item: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

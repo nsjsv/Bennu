@@ -787,7 +787,7 @@ mod tests {
         assert!(runtime.app().browser.icon_theme_in_use().is_none());
 
         let style = file_core::FolderStyle {
-            icon: Some(file_core::FolderIcon::Themed("folder-games".into())),
+            icon: Some(file_core::ChosenIcon::Themed("folder-games".into())),
             ..file_core::FolderStyle::default()
         };
         let handle = runtime.app().handle.clone().expect("窗口开着就有句柄");

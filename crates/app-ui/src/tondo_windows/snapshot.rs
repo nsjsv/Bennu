@@ -11,7 +11,8 @@ use super::local_send::LocalSendSnapshot;
 use super::properties::PropertiesSnapshot;
 use super::send_to_phone::SendToPhoneSnapshot;
 use super::settings::SettingsSnapshot;
-use crate::app::{FileBrowser, IconPicker};
+use crate::app::icon_picker::IconPicker;
+use crate::app::FileBrowser;
 use crate::model::{WindowControlKind, WindowControlSide};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +35,12 @@ pub(crate) struct WindowsSnapshot {
     pub(super) sidebar_style: SidebarStyle,
     pub(super) backdrop: tondo::Backdrop,
     pub(super) rendering: tondo_ui::Rendering,
+    pub(super) contents: WindowContents,
+}
+
+/// 各个窗口里的东西：主窗口这边哪份状态在，哪个窗口就开着，哪个都能单独开。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WindowContents {
     pub(super) settings: Option<SettingsSnapshot>,
     pub(super) properties: Option<PropertiesSnapshot>,
     pub(super) icon_picker: Option<IconPicker>,
@@ -44,23 +51,17 @@ pub(crate) struct WindowsSnapshot {
 impl WindowsSnapshot {
     /// 一个窗口都没开时没有：主窗口丢掉界面线程。
     pub(crate) fn of(browser: &FileBrowser) -> Option<Self> {
-        let settings = browser
-            .settings_window
-            .as_ref()
-            .map(|window| SettingsSnapshot::of(browser, window));
-        let properties = PropertiesSnapshot::of(browser);
-        // 它在属性窗口的状态里，属性窗口没了它也没了。
-        let icon_picker = browser
-            .properties
-            .as_ref()
-            .and_then(|properties| properties.icon_picker.clone());
-        let local_send = LocalSendSnapshot::of(browser);
-        let send_to_phone = SendToPhoneSnapshot::of(browser);
-        if settings.is_none()
-            && properties.is_none()
-            && local_send.is_none()
-            && send_to_phone.is_none()
-        {
+        let contents = WindowContents {
+            settings: browser
+                .settings_window
+                .as_ref()
+                .map(|window| SettingsSnapshot::of(browser, window)),
+            properties: PropertiesSnapshot::of(browser),
+            icon_picker: browser.icon_picker().cloned(),
+            local_send: LocalSendSnapshot::of(browser),
+            send_to_phone: SendToPhoneSnapshot::of(browser),
+        };
+        if contents.open_windows().is_empty() {
             return None;
         }
         Some(Self {
@@ -78,22 +79,31 @@ impl WindowsSnapshot {
             sidebar_style: browser.user_config().sidebar_style,
             backdrop: browser.user_config().window_transparency.backdrop(),
             rendering: browser.interface_rendering(),
+            contents,
+        })
+    }
+
+    pub(crate) fn open_windows(&self) -> Vec<SideWindow> {
+        self.contents.open_windows()
+    }
+}
+
+impl WindowContents {
+    /// 逐个拆开、不写 `..`：加了窗口没在这里列上就编不过，不然它单独开着时窗口出不来。
+    fn open_windows(&self) -> Vec<SideWindow> {
+        let Self {
             settings,
             properties,
             icon_picker,
             local_send,
             send_to_phone,
-        })
-    }
-
-    /// 开着哪些窗口：主窗口这边哪份状态在，哪个窗口就开着。
-    pub(crate) fn open_windows(&self) -> Vec<SideWindow> {
+        } = self;
         [
-            (SideWindow::Settings, self.settings.is_some()),
-            (SideWindow::Properties, self.properties.is_some()),
-            (SideWindow::IconPicker, self.icon_picker.is_some()),
-            (SideWindow::LocalSend, self.local_send.is_some()),
-            (SideWindow::SendToPhone, self.send_to_phone.is_some()),
+            (SideWindow::Settings, settings.is_some()),
+            (SideWindow::Properties, properties.is_some()),
+            (SideWindow::IconPicker, icon_picker.is_some()),
+            (SideWindow::LocalSend, local_send.is_some()),
+            (SideWindow::SendToPhone, send_to_phone.is_some()),
         ]
         .into_iter()
         .filter_map(|(window, open)| open.then_some(window))

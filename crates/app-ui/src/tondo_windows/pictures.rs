@@ -3,8 +3,8 @@
 
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::icons::IconSymbol;
-use file_core::{FolderIcon, FolderStyle};
-use tondo_ui::{space, Element, Icon};
+use file_core::{ChosenIcon, FolderStyle};
+use tondo_ui::{icon, space, Element, Icon, Tone};
 
 use super::app::WindowsApp;
 use super::WindowsSnapshot;
@@ -23,15 +23,16 @@ pub(super) struct Pictures {
 impl Pictures {
     pub(super) fn learn(&mut self, snapshot: &WindowsSnapshot) {
         self.icons.system_icons.follow(snapshot.icon_theme.as_ref());
-        if let Some(settings) = &snapshot.settings {
+        if let Some(settings) = &snapshot.contents.settings {
             let (thumbnails, app_icon) = settings.pictures();
             self.learn_thumbnails(thumbnails);
             if app_icon && self.app_icon.is_none() {
                 self.app_icon = crate::app_icon::display_icon_image();
             }
         }
-        let local_send = snapshot.local_send.as_ref().and_then(|each| each.qr_url());
-        let send_to_phone = snapshot
+        let contents = &snapshot.contents;
+        let local_send = contents.local_send.as_ref().and_then(|each| each.qr_url());
+        let send_to_phone = contents
             .send_to_phone
             .as_ref()
             .and_then(|each| each.qr_url());
@@ -84,9 +85,14 @@ impl WindowsApp {
             .styled_entry_icon(icon, style, self.snapshot.dark, size)
     }
 
-    /// 「选择图标」里的一格。
-    pub(super) fn folder_icon(&self, icon: &FolderIcon, size: f32) -> Element<Self> {
-        self.pictures.icons.folder_icon(icon, size)
+    /// 「选择图标」里的一格；解不了的画一个灰的图片图标。
+    pub(super) fn icon_to_choose(&self, chosen: &ChosenIcon, size: f32) -> Element<Self> {
+        self.pictures.icons.chosen_icon(chosen, size, || {
+            icon(self.symbol(IconSymbol::FileImage))
+                .size(size)
+                .tone(Tone::Faint)
+                .into()
+        })
     }
 
     /// 配色缩略图。

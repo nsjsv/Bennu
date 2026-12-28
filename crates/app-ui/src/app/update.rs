@@ -440,6 +440,8 @@ impl FileBrowser {
             Message::ArchiveCreation(message) => self.handle_archive_creation_message(message),
             Message::Convert(message) => self.handle_convert_message(message),
             Message::Launcher(message) => self.handle_launcher_message(message),
+            Message::IconPickerRequested(used_for) => self.open_icon_picker(used_for),
+            Message::IconPicker(message) => self.handle_icon_picker_message(message),
             Message::Program(message) => self.handle_program_message(message),
             Message::Action(message) => self.handle_action_message(message),
             Message::SuperBox(message) => self.handle_super_box_message(message),

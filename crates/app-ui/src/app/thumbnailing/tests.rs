@@ -482,7 +482,7 @@ fn a_cover_result_is_matched_against_the_folder_it_is_shown_on() {
     std::fs::write(&cover, b"png").unwrap();
     let report = file_core::change_folder_styles(
         std::slice::from_ref(&folder),
-        &file_core::FolderStyleEdit::Icon(Some(file_core::FolderIcon::Picture(cover.clone()))),
+        &file_core::FolderStyleEdit::Icon(Some(file_core::ChosenIcon::Picture(cover.clone()))),
     );
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     let folder_entry = directory_entry(folder);

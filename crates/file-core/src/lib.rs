@@ -13,6 +13,7 @@ mod archive_test_fixtures;
 pub mod archive_vfs;
 pub mod byte_progress;
 pub mod checksum;
+mod chosen_icon;
 pub mod data_dir_migration;
 pub mod directory_metadata;
 pub mod directory_usage;
@@ -73,6 +74,7 @@ pub use checksum::{
     parse_checksum_file, ChecksumAlgorithm, ChecksumFileContent, ChecksumFileEntry,
     ChecksumProgress, FileChecksums, ALL_CHECKSUM_ALGORITHMS,
 };
+pub use chosen_icon::ChosenIcon;
 pub use directory_metadata::{
     group_name, resolve_directory_metadata, status_changed, user_name, DirectoryFilesystemMetadata,
     DirectoryIdentityNames, DirectoryMetadataRequest, DirectoryMetadataRequirement,
@@ -94,7 +96,7 @@ pub use entry_naming::{
 pub use extended_attributes::AttributeAccessError;
 pub use external_tools::ExternalTool;
 pub use folder_style::{
-    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderIcon, FolderStyle,
+    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderStyle,
     FolderStyleChangeReport, FolderStyleEdit,
 };
 pub use media::{

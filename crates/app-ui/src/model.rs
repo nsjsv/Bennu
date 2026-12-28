@@ -440,6 +440,9 @@ pub(crate) enum Message {
     ArchiveCreation(ArchiveCreationMessage),
     Convert(ConvertMessage),
     Launcher(crate::app::launcher_editing::LauncherMessage),
+    /// 打开「选择图标」窗口。
+    IconPickerRequested(crate::app::icon_picker::IconUse),
+    IconPicker(crate::app::icon_picker::IconPickerMessage),
     Program(crate::app::programs::ProgramMessage),
     Action(crate::app::actions::ActionMessage),
     SuperBox(crate::app::SuperBoxMessage),
@@ -565,7 +568,7 @@ pub(crate) enum Message {
     SearchServiceIncidentDetailsCopyRequested(SearchServiceDiagnosticKind),
     SystemModeChanged(AppearanceMode),
     SystemIconThemeChanged(std::sync::Arc<desktop_linux::IconTheme>),
-    /// 画到了文件夹自己选的主题图标，手上还没有主题。
+    /// 画到了用户选的主题图标，手上还没有主题。
     IconThemeWanted,
     MatugenColorsUpdated(Result<Option<MatugenColors>, String>),
     /// 存成功时带着写下的那份设置。

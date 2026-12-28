@@ -5,12 +5,11 @@ use std::path::{Path, PathBuf};
 
 use desktop_linux::{Launcher, LauncherList, LauncherProblem, LauncherSwitch, LauncherText};
 use file_core::mime::MimeDatabase;
+use file_core::ChosenIcon;
 
+use super::icon_picker::{IconPicker, IconUse};
 use super::FileBrowser;
-use crate::commands::{
-    choose_directory, choose_file, choose_picture, launcher_icon_command, read_launcher,
-    save_launcher,
-};
+use crate::commands::{choose_directory, choose_file, read_launcher, save_launcher};
 use crate::model::Message;
 use crate::task::Task;
 
@@ -22,11 +21,6 @@ pub(crate) enum LauncherMessage {
     Edited(LauncherEdit),
     PickRequested(LauncherPick),
     Picked(LauncherPick, Result<Option<PathBuf>, String>),
-    /// `icon` 是照哪个名字找的：找的时候又改了名字的不要。
-    IconLoaded {
-        icon: String,
-        image: Option<tondo::Image>,
-    },
     Submitted,
     /// 存的是哪一个。
     Saved(PathBuf, Result<(), String>),
@@ -59,11 +53,9 @@ pub(crate) enum LauncherField {
 /// 不用打字、从文件选择窗口里挑的。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LauncherPick {
-    Icon,
     Program,
     WorkingDirectory,
     RequiredProgram,
-    ShortcutIcon(String),
     ShortcutProgram(String),
 }
 
@@ -85,7 +77,8 @@ pub(crate) struct LauncherEditing {
     typed: [String; LauncherList::ALL.len()],
     /// 打在文件类型的框里、认不出是什么类型的。
     pub(crate) unknown_type: Option<String>,
-    pub(crate) icon: Option<tondo::Image>,
+    /// 正在给它、它的一项快捷操作选图标。
+    pub(crate) icon_picker: Option<IconPicker>,
     pub(crate) progress: LauncherSaving,
 }
 
@@ -109,7 +102,7 @@ impl LauncherEditing {
             page: LauncherPage::Common,
             typed: Default::default(),
             unknown_type: None,
-            icon: None,
+            icon_picker: None,
             progress: LauncherSaving::Editing,
         }
     }
@@ -149,6 +142,8 @@ impl LauncherEditing {
             LauncherEdit::ShortcutAdded => launcher.add_shortcut(),
             LauncherEdit::ShortcutRemoved(id) => {
                 launcher.shortcuts.retain(|shortcut| shortcut.id() != id);
+                let picked_for = IconUse::LauncherShortcut(id);
+                self.icon_picker.take_if(|open| open.used_for == picked_for);
             }
         }
     }
@@ -237,7 +232,10 @@ impl FileBrowser {
             LauncherMessage::EditRequested(path) => Task::perform(read_launcher(path), |read| {
                 Message::Launcher(LauncherMessage::Read(read.map(Box::new)))
             }),
-            LauncherMessage::Read(Ok(editing)) => self.show_launcher(*editing),
+            LauncherMessage::Read(Ok(editing)) => {
+                self.show_launcher(*editing);
+                Task::none()
+            }
             LauncherMessage::Read(Err(error)) => {
                 self.show_global_error(error);
                 Task::none()
@@ -248,30 +246,18 @@ impl FileBrowser {
                 }
                 Task::none()
             }
-            LauncherMessage::Edited(edit) => self.edit_launcher(edit),
+            LauncherMessage::Edited(edit) => {
+                self.edit_launcher(edit);
+                Task::none()
+            }
             LauncherMessage::PickRequested(pick) => pick_command(pick),
-            LauncherMessage::Picked(pick, Ok(Some(path))) => match picked_edit(pick, &path) {
-                Some(edit) => self.edit_launcher(edit),
-                None => {
-                    self.show_global_error(tr!(
-                        "“%1” has a name that can't be written in a launcher",
-                        path.display()
-                    ));
-                    Task::none()
-                }
-            },
+            LauncherMessage::Picked(pick, Ok(Some(path))) => {
+                self.edit_launcher_with_path(&path, |path| picked_edit(pick, path));
+                Task::none()
+            }
             LauncherMessage::Picked(_, Ok(None)) => Task::none(),
             LauncherMessage::Picked(_, Err(error)) => {
                 self.show_global_error(error);
-                Task::none()
-            }
-            LauncherMessage::IconLoaded { icon, image } => {
-                // 找图标、存文件都是异步回来的，框可能已经关了、换了一个。
-                if let Some(editing) = &mut self.launcher_editing {
-                    if editing.launcher[LauncherText::Icon] == icon {
-                        editing.icon = image;
-                    }
-                }
                 Task::none()
             }
             LauncherMessage::Submitted => self.save_edited_launcher(),
@@ -282,7 +268,7 @@ impl FileBrowser {
         }
     }
 
-    fn show_launcher(&mut self, editing: LauncherEditing) -> Task<Message> {
+    fn show_launcher(&mut self, editing: LauncherEditing) {
         self.open_with = None;
         self.archive_creation = None;
         self.archive_extraction = None;
@@ -291,27 +277,42 @@ impl FileBrowser {
         self.operation_queue.close_panel();
         self.cancel_address_editing();
 
-        let icon = launcher_icon_command(editing.launcher[LauncherText::Icon].clone());
         self.launcher_editing = Some(editing);
-        icon
     }
 
-    fn edit_launcher(&mut self, edit: LauncherEdit) -> Task<Message> {
+    fn edit_launcher(&mut self, edit: LauncherEdit) {
         let Some(editing) = &mut self.launcher_editing else {
-            return Task::none();
+            return;
         };
         // 正在存的就是现在填的这份，存完框就关了。
         if editing.progress == LauncherSaving::Saving {
-            return Task::none();
+            return;
         }
         editing.progress = LauncherSaving::Editing;
-        let shown_icon = editing.launcher[LauncherText::Icon].clone();
         editing.apply(edit);
-        let icon = &editing.launcher[LauncherText::Icon];
-        if *icon == shown_icon {
-            return Task::none();
+    }
+
+    /// 把挑来的 `path` 填进去。启动器是文本文件，名字不是 UTF-8 的写不进去，说出来。
+    fn edit_launcher_with_path(&mut self, path: &Path, edit: impl FnOnce(&str) -> LauncherEdit) {
+        match path.to_str() {
+            Some(path) => self.edit_launcher(edit(path)),
+            None => self.show_global_error(tr!(
+                "“%1” has a name that can't be written in a launcher",
+                path.display()
+            )),
         }
-        launcher_icon_command(icon.clone())
+    }
+
+    /// 「选择图标」里挑的填进 `into`。
+    pub(super) fn write_launcher_icon(&mut self, into: LauncherField, icon: ChosenIcon) {
+        match icon {
+            ChosenIcon::Themed(name) => {
+                self.edit_launcher(LauncherEdit::Written(into, name.to_string()))
+            }
+            ChosenIcon::Picture(picture) => self.edit_launcher_with_path(&picture, |picture| {
+                LauncherEdit::Written(into, picture.to_owned())
+            }),
+        }
     }
 
     /// 在输入框里按回车也走这里：填的有问题、正在存时不存。
@@ -333,6 +334,7 @@ impl FileBrowser {
             return Task::none();
         }
         editing.progress = LauncherSaving::Saving;
+        editing.icon_picker = None;
         let path = editing.path.clone();
         Task::perform(
             save_launcher(
@@ -363,9 +365,6 @@ fn pick_command(pick: LauncherPick) -> Task<Message> {
     let wanted = pick.clone();
     let chosen = move |chosen| Message::Launcher(LauncherMessage::Picked(pick.clone(), chosen));
     match wanted {
-        LauncherPick::Icon | LauncherPick::ShortcutIcon(_) => {
-            Task::perform(choose_picture(tr!("Choose an Icon")), chosen)
-        }
         LauncherPick::Program
         | LauncherPick::RequiredProgram
         | LauncherPick::ShortcutProgram(_) => {
@@ -377,13 +376,21 @@ fn pick_command(pick: LauncherPick) -> Task<Message> {
     }
 }
 
-/// 启动器是文本文件，名字不是 UTF-8 的写不进去。
-fn picked_edit(pick: LauncherPick, path: &Path) -> Option<LauncherEdit> {
-    let path = path.to_str()?;
+/// 启动器里写的图标：绝对路径是图片，别的是主题里的名字。名字后面带着图片后缀的（`editor.png`）也按名字找，桌面启动它时
+/// 也是这样。
+pub(crate) fn written_icon(icon: &str) -> Option<ChosenIcon> {
+    if Path::new(icon).is_absolute() {
+        return Some(ChosenIcon::Picture(icon.into()));
+    }
+    let suffixes = [".png", ".svg", ".xpm"];
+    let name = suffixes.iter().find_map(|suffix| icon.strip_suffix(suffix));
+    ChosenIcon::themed(name.unwrap_or(icon))
+}
+
+fn picked_edit(pick: LauncherPick, path: &str) -> LauncherEdit {
     let plain = || path.to_owned();
     let command = || desktop_linux::command_argument(path);
     let (field, value) = match pick {
-        LauncherPick::Icon => (LauncherField::Text(LauncherText::Icon), plain()),
         LauncherPick::Program => (LauncherField::Text(LauncherText::Command), command()),
         LauncherPick::WorkingDirectory => {
             let folder = LauncherField::Text(LauncherText::WorkingDirectory);
@@ -393,10 +400,9 @@ fn picked_edit(pick: LauncherPick, path: &Path) -> Option<LauncherEdit> {
             let program = LauncherField::Text(LauncherText::RequiredProgram);
             (program, plain())
         }
-        LauncherPick::ShortcutIcon(id) => (LauncherField::ShortcutIcon(id), plain()),
         LauncherPick::ShortcutProgram(id) => (LauncherField::ShortcutCommand(id), command()),
     };
-    Some(LauncherEdit::Written(field, value))
+    LauncherEdit::Written(field, value)
 }
 
 #[cfg(test)]
@@ -494,9 +500,8 @@ mod tests {
     /// 路径里有空格、`%` 的程序挑进来，命令照样只有它一个词。
     #[test]
     fn a_picked_program_is_quoted_for_the_command_line() {
-        let path = Path::new("/opt/my tools/100%.AppImage");
-        let Some(LauncherEdit::Written(_, command)) = picked_edit(LauncherPick::Program, path)
-        else {
+        let path = "/opt/my tools/100%.AppImage";
+        let LauncherEdit::Written(_, command) = picked_edit(LauncherPick::Program, path) else {
             panic!("a program fills in the command");
         };
         assert_eq!(command, "'/opt/my tools/100%%.AppImage'");

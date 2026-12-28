@@ -1,8 +1,7 @@
-//! 换图标：右键打开更改图标页、挑图标 / 恢复默认、选的图片读得了才换上。
-
-use std::path::PathBuf;
+//! 换图标：右键打开更改图标页、挑图标 / 恢复默认、从「选择图标」里选。
 
 use super::*;
+use crate::app::icon_picker::{IconPickerMessage, IconUse};
 use crate::app::toolbar::ToolbarMessage;
 use crate::app::toolbar_editing::ToolbarEditingMessage;
 use crate::config;
@@ -44,14 +43,12 @@ fn icon_choice(browser: &FileBrowser) -> Option<ToolbarItem> {
     browser
         .toolbar_editing
         .as_ref()
-        .and_then(|editing| editing.icon_choice.clone())
+        .and_then(|editing| editing.icon_choice.as_ref())
+        .map(|choice| choice.item.clone())
 }
 
-fn drawn_symbol(browser: &FileBrowser, item: &ToolbarItem) -> Option<IconSymbol> {
-    match browser.toolbar_press(item).expect("a button").icon {
-        ToolbarGlyph::Symbol(symbol) => Some(symbol),
-        ToolbarGlyph::Picture(_) => None,
-    }
+fn drawn(browser: &FileBrowser, item: &ToolbarItem) -> ToolbarGlyph {
+    browser.toolbar_press(item).expect("a button").icon
 }
 
 #[test]
@@ -86,16 +83,13 @@ fn choosing_an_icon_or_the_default_changes_the_button_and_returns_to_the_list() 
             index: 1,
         })),
     );
-    assert_eq!(
-        drawn_symbol(&browser, &phone()),
-        Some(IconSymbol::Smartphone)
-    );
+    assert_eq!(drawn(&browser, &phone()), IconSymbol::Smartphone.into());
 
     drop(browser.update(editing(ToolbarEditingMessage::IconChanged {
         item: phone(),
         icon: Some(ToolbarIcon::Symbol(IconSymbol::Zap)),
     })));
-    assert_eq!(drawn_symbol(&browser, &phone()), Some(IconSymbol::Zap));
+    assert_eq!(drawn(&browser, &phone()), IconSymbol::Zap.into());
     assert_eq!(icon_choice(&browser), None);
     assert!(browser
         .user_config
@@ -108,78 +102,45 @@ fn choosing_an_icon_or_the_default_changes_the_button_and_returns_to_the_list() 
         item: phone(),
         icon: None,
     })));
-    assert_eq!(
-        drawn_symbol(&browser, &phone()),
-        Some(IconSymbol::Smartphone)
-    );
+    assert_eq!(drawn(&browser, &phone()), IconSymbol::Smartphone.into());
 }
 
+/// 从更改图标页打开的「选择图标」：选了就换上、存下来、回到项目列表；画不出来时露出的是这一项原来的图标。再打开时
+/// 选着它。更改图标页关了，窗口跟着没有。
 #[test]
-fn a_chosen_picture_replaces_the_icon_only_once_it_is_read() {
+fn an_icon_from_the_picker_covers_the_one_the_button_had() {
+    let _runtime = crate::tondo_windows::test_window::executor().enter();
     let mut browser = editing_browser();
-    let picture = PathBuf::from("/pictures/cat.png");
-
+    let change_phone = || {
+        editing(ToolbarEditingMessage::IconChoiceRequested {
+            bar: ToolbarBar::Top,
+            index: 1,
+        })
+    };
+    let more_icons = || Message::IconPickerRequested(IconUse::ToolbarItem);
+    drop(browser.update(change_phone()));
+    drop(browser.update(more_icons()));
+    let chosen = ChosenIcon::Themed("phone".into());
     drop(
-        browser.update(Message::Toolbar(ToolbarMessage::ChosenPictureRead {
-            item: phone(),
-            path: picture.clone(),
-            read: Err("not an image".to_owned()),
-        })),
-    );
-    assert_eq!(
-        drawn_symbol(&browser, &phone()),
-        Some(IconSymbol::Smartphone)
-    );
-    assert!(
-        browser.current_error().is_some(),
-        "a picture that can't be read says so"
+        browser.update(Message::IconPicker(IconPickerMessage::Chosen(
+            chosen.clone(),
+        ))),
     );
 
-    drop(
-        browser.update(Message::Toolbar(ToolbarMessage::ChosenPictureRead {
-            item: phone(),
-            path: picture.clone(),
-            read: Ok(Handle::new(0, "/nowhere/icon.png".into())),
-        })),
-    );
-    assert_eq!(
-        drawn_symbol(&browser, &phone()),
-        None,
-        "the picture is drawn"
-    );
-    assert_eq!(
-        browser.user_config.toolbar_icons.get(&phone()),
-        Some(&ToolbarIcon::Picture(picture))
-    );
-}
+    let glyph = ToolbarGlyph {
+        chosen: Some(chosen.clone()),
+        symbol: IconSymbol::Smartphone,
+    };
+    assert_eq!(drawn(&browser, &phone()), glyph);
+    assert_eq!(icon_choice(&browser), None);
+    assert!(browser.icon_picker().is_none());
 
-/// 设置里记着的图片读不了（文件没了）：画默认图标，设置留着。
-#[tokio::test]
-async fn a_picture_that_is_gone_draws_the_default_icon_and_stays_in_the_settings() {
-    let directory = tempfile::tempdir().unwrap();
-    let gone = directory.path().join("gone.png");
-    let mut browser = editing_browser();
-    browser
-        .user_config
-        .toolbar_icons
-        .set(phone(), ToolbarIcon::Picture(gone.clone()));
-
-    let read = read_picture(directory.path().to_path_buf(), gone.clone()).await;
-    drop(
-        browser.update(Message::Toolbar(ToolbarMessage::PictureRead {
-            path: gone.clone(),
-            handle: read.ok(),
-        })),
-    );
-
-    assert_eq!(
-        drawn_symbol(&browser, &phone()),
-        Some(IconSymbol::Smartphone)
-    );
-    assert_eq!(
-        browser.user_config.toolbar_icons.get(&phone()),
-        Some(&ToolbarIcon::Picture(gone))
-    );
+    drop(browser.update(change_phone()));
+    drop(browser.update(more_icons()));
+    let picker = browser.icon_picker().expect("开着");
+    assert_eq!(picker.selected, Some(chosen));
+    drop(browser.update(editing(ToolbarEditingMessage::IconChoiceClosed)));
+    assert!(browser.icon_picker().is_none());
 }
 
 #[test]
@@ -187,8 +148,8 @@ fn builtin_buttons_draw_their_own_icon_and_every_button_is_one_segment_wide() {
     let browser = editing_browser();
     let delete = ToolbarItem::Button(ShortcutTarget::Builtin(ShortcutAction::Delete));
     assert_eq!(
-        drawn_symbol(&browser, &delete),
-        Some(ShortcutAction::Delete.icon())
+        drawn(&browser, &delete),
+        ShortcutAction::Delete.icon().into()
     );
     assert_eq!(
         browser.toolbar_item_drag_width(&phone()),

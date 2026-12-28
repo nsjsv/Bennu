@@ -4,6 +4,7 @@
 use crate::task::{Task, UiTask};
 use bennu_ui_types::Point;
 
+use super::toolbar_icons::ToolbarIconChoice;
 use super::{FileBrowser, POINTER_DRAG_ACTIVATION_DISTANCE};
 use crate::model::Message;
 use crate::toolbar::{
@@ -35,7 +36,6 @@ pub(crate) enum ToolbarEditingMessage {
         item: ToolbarItem,
         icon: Option<ToolbarIcon>,
     },
-    PictureRequested(ToolbarItem),
     IconChoiceClosed,
 }
 
@@ -63,7 +63,7 @@ pub(crate) struct ToolbarEditing {
     /// 「恢复默认」点过一次，再点才真恢复。
     pub(crate) reset_confirmation: bool,
     /// 正在给它换图标：面板画更改图标页。
-    pub(crate) icon_choice: Option<ToolbarItem>,
+    pub(crate) icon_choice: Option<ToolbarIconChoice>,
 }
 
 #[derive(Debug, Clone)]
@@ -157,9 +157,6 @@ impl FileBrowser {
             }
             ToolbarEditingMessage::IconChanged { item, icon } => {
                 return self.change_toolbar_icon(item, icon);
-            }
-            ToolbarEditingMessage::PictureRequested(item) => {
-                return self.choose_toolbar_picture(item);
             }
             ToolbarEditingMessage::IconChoiceClosed => editing.icon_choice = None,
         }

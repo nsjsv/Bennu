@@ -15,7 +15,10 @@ use crate::model::{
 use crate::task::Task;
 
 impl FileBrowser {
-    pub(super) fn edit_properties_folder_style(&mut self, edit: FolderStyleEdit) -> Task<Message> {
+    pub(in crate::app) fn edit_properties_folder_style(
+        &mut self,
+        edit: FolderStyleEdit,
+    ) -> Task<Message> {
         let Some(properties) = self.properties.as_mut() else {
             return Task::none();
         };

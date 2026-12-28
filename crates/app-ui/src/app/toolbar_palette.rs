@@ -36,7 +36,7 @@ pub(crate) fn element_entry(item: ToolbarItem) -> PaletteEntry {
     };
     PaletteEntry {
         item,
-        icon: ToolbarGlyph::Symbol(icon),
+        icon: icon.into(),
         label,
     }
 }
@@ -92,7 +92,7 @@ pub(crate) fn palette_sections(browser: &FileBrowser) -> Vec<PaletteSection> {
         if let Some(section) = sections.last_mut() {
             section.entries.push(PaletteEntry {
                 item: ToolbarItem::Button(ShortcutTarget::Builtin(action)),
-                icon: ToolbarGlyph::Symbol(action.icon()),
+                icon: action.icon().into(),
                 label: action.label(),
             });
         }

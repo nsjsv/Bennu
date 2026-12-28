@@ -181,30 +181,33 @@ fn an_icon_given_less_room_shrinks_instead_of_being_cut() {
     }
 }
 
-/// 工具栏按钮换上的图片：原样画（不按状态上色），缩成图标那么大；按不了时淡一些。
+/// 工具栏按钮换上的图标：原样画（不按状态上色），和图标一样大；按不了时淡一些。
 struct Pictured {
-    picture: Image,
+    picture: Option<Image>,
     pressable: bool,
 }
 
 impl App for Pictured {
     fn view(&self, _window: WindowId) -> Element<Self> {
-        let button = crate::picture_button(self.picture.clone());
-        let button = match self.pressable {
-            true => button.on_press(|_: &mut Pictured| {}),
-            false => button,
-        };
+        let mut button = crate::icon_button(crate::Icon::Home);
+        if let Some(picture) = &self.picture {
+            let side = crate::BUTTON_ICON;
+            button = button.picture(image(picture.clone()).width(side).height(side));
+        }
+        if self.pressable {
+            button = button.on_press(|_: &mut Pictured| {});
+        }
         column![button].padding(10).into()
     }
 }
 
 #[test]
-fn a_picture_button_shows_its_picture_as_it_is_and_fades_it_when_it_cannot_be_pressed() {
+fn a_picture_covers_the_icon_of_a_button_and_fades_when_it_cannot_be_pressed() {
     let red = (0..8 * 8).flat_map(|_| [255, 0, 0, 255]).collect();
     let picture = Image::from_rgba(8, 8, red).expect("尺寸对");
     let mut harness = Harness::new(
         Pictured {
-            picture,
+            picture: None,
             pressable: true,
         },
         100,
@@ -215,17 +218,45 @@ fn a_picture_button_shows_its_picture_as_it_is_and_fades_it_when_it_cannot_be_pr
         .runtime
         .bounds_of::<crate::IconButton<Pictured>>(MAIN_WINDOW)[0];
     let middle = (button.x + button.width / 2, button.y + button.height / 2);
-    assert_eq!(
-        harness.pixel(middle.0, middle.1),
-        [255, 0, 0, 255],
-        "原样的红"
+    // 门中间那条线：图标画着什么一看就知道。
+    let icon = |harness: &Harness<Pictured>| -> Vec<[u8; 4]> {
+        let across = middle.0 - 9..middle.0 + 9;
+        across.map(|x| harness.pixel(x, middle.1 + 4)).collect()
+    };
+    let bare = icon(&harness);
+
+    harness.change(|app| app.picture = Some(picture.clone()));
+    harness.frames(2);
+    let [red, green, ..] = harness.pixel(middle.0, middle.1 + 4);
+    assert!(
+        red > green && green > 0,
+        "淡入，不是一下换掉：{red}, {green}"
     );
+    harness.settle();
+    assert!(icon(&harness)
+        .iter()
+        .all(|pixel| *pixel == [255, 0, 0, 255]));
     let beside = harness.pixel(middle.0 - 12, middle.1);
-    assert_ne!(beside, [255, 0, 0, 255], "缩成 20 见方，不铺满按钮");
+    assert_ne!(beside, [255, 0, 0, 255], "和图标一样大，不铺满按钮");
+
     harness.change(|app| app.pressable = false);
     harness.settle();
     let [red, green, ..] = harness.pixel(middle.0, middle.1);
     assert!(red < 255 && red > green, "按不了时淡一些：{red}, {green}");
+
+    harness.change(|app| {
+        app.pressable = true;
+        app.picture = None;
+    });
+    harness.frames(2);
+    assert_ne!(icon(&harness), bare, "淡出，不是一下拿掉");
+    // 淡到一半又换上。
+    harness.change(|app| app.picture = Some(picture));
+    harness.settle();
+    assert_eq!(harness.pixel(middle.0, middle.1), [255, 0, 0, 255]);
+    harness.change(|app| app.picture = None);
+    harness.settle();
+    assert_eq!(icon(&harness), bare);
 }
 
 /// 一张 4×2 的红图拉满 200×40：横竖各缩各的，铺满整块，不留边。

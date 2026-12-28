@@ -11,7 +11,7 @@ use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
 use bennu_theme::entry_badges::{entry_badge_size, EntryBadge};
 use bennu_theme::file_icons::{FileIcon, FileIconStyle, FolderMotive};
 use bennu_theme::icons::IconSymbol;
-use file_core::{DirectoryEntry, FolderIcon, FolderStyle, TagColor};
+use file_core::{ChosenIcon, DirectoryEntry, FolderStyle, TagColor};
 use tondo::{Color, Image};
 use tondo_ui::{
     container, icon, image, layers, row, space, swap, text, Align, Corner, Edges, Element, Icon,
@@ -36,7 +36,7 @@ enum Shown {
     Colored,
     Monochrome,
     System(SystemIconShown),
-    /// 用户给文件夹选的哪一个（按内容算的号）。
+    /// 用户选的哪一个（按内容算的号）。
     Chosen(u64, SystemIconShown),
 }
 
@@ -78,7 +78,7 @@ impl Pictures {
     /// 画 `chosen`；没有、找不到、解不了的画条目自己的。
     fn chosen_or_own_icon<A: 'static>(
         &self,
-        chosen: Option<&FolderIcon>,
+        chosen: Option<&ChosenIcon>,
         icon: EntryIcon,
         style: Option<&FolderStyle>,
         dark: bool,
@@ -88,12 +88,12 @@ impl Pictures {
         let Some(chosen) = chosen else {
             return own();
         };
-        self.chosen_icon(chosen, size, || own().0)
+        self.chosen_icon_and_kind(chosen, size, || own().0)
     }
 
-    fn chosen_icon<A: 'static>(
+    fn chosen_icon_and_kind<A: 'static>(
         &self,
-        chosen: &FolderIcon,
+        chosen: &ChosenIcon,
         size: f32,
         instead: impl FnOnce() -> Element<A>,
     ) -> (Element<A>, Shown) {
@@ -103,14 +103,14 @@ impl Pictures {
         (picture, Shown::Chosen(which.finish(), shown))
     }
 
-    /// 能选给文件夹的一个图标，不看是哪个文件夹（「选择图标」里的一格）；解不了的画一个灰的图片图标。
-    pub fn folder_icon<A: 'static>(&self, chosen: &FolderIcon, size: f32) -> Element<A> {
-        crossfading(self.chosen_icon(chosen, size, || {
-            icon(self.symbol(IconSymbol::FileImage))
-                .size(size)
-                .tone(Tone::Faint)
-                .into()
-        }))
+    /// 用户选的图标（工具栏按钮的、启动器的、「选择图标」里的一格）；找不到、解不了的画 `instead`。
+    pub fn chosen_icon<A: 'static>(
+        &self,
+        chosen: &ChosenIcon,
+        size: f32,
+        instead: impl FnOnce() -> Element<A>,
+    ) -> Element<A> {
+        crossfading(self.chosen_icon_and_kind(chosen, size, instead))
     }
 
     fn entry_icon_and_kind<A: 'static>(
@@ -236,7 +236,7 @@ impl Pictures {
                 // 选的是图片时等它的缩略图，不另外解一份。
                 let named = style
                     .and_then(|style| style.icon.as_ref())
-                    .filter(|chosen| matches!(chosen, FolderIcon::Themed(_)));
+                    .filter(|chosen| matches!(chosen, ChosenIcon::Themed(_)));
                 self.chosen_or_own_icon(named, icon, style, dark, side)
             }
         };

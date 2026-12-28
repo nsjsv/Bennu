@@ -119,6 +119,7 @@ impl WindowsApp {
     /// 设置窗口开着时它的快照：设置的各页只在设置窗口开着时才画。
     pub(super) fn settings(&self) -> &SettingsSnapshot {
         self.snapshot
+            .contents
             .settings
             .as_ref()
             .expect("设置的各页只在设置窗口开着时画")
@@ -126,7 +127,7 @@ impl WindowsApp {
 
     /// 动一下手里的设置快照，不等主窗口交回新的（拖着换了顺序：等一来一回，松手的那一帧会跳）。
     pub(super) fn adjust(&mut self, change: impl FnOnce(&mut Page)) {
-        if let Some(settings) = &mut self.snapshot.settings {
+        if let Some(settings) = &mut self.snapshot.contents.settings {
             change(&mut settings.page);
         }
     }

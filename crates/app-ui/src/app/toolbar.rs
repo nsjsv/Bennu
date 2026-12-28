@@ -41,17 +41,6 @@ pub(crate) enum ToolbarMessage {
     Pressed(ShortcutTarget),
     /// 右键菜单「自定义工具栏…」、设置里的入口。
     CustomizeRequested,
-    /// 设置里换上的图片读完了；读不了是 `None`。
-    PictureRead {
-        path: std::path::PathBuf,
-        handle: Option<bennu_ui_types::image::Handle>,
-    },
-    /// 「选择图片…」选的图读完了：读得了才给这一项换上。
-    ChosenPictureRead {
-        item: ToolbarItem,
-        path: std::path::PathBuf,
-        read: Result<bennu_ui_types::image::Handle, String>,
-    },
     /// 拖到按钮上的文件在后台查完了：查得到的路径和它是不是文件夹。
     DroppedFilesInspected {
         command: DroppedFilesCommand,
@@ -95,13 +84,6 @@ impl FileBrowser {
         match message {
             ToolbarMessage::Pressed(target) => self.invoke_shortcut_target(target),
             ToolbarMessage::CustomizeRequested => self.begin_toolbar_editing(),
-            ToolbarMessage::PictureRead { path, handle } => {
-                self.accept_toolbar_picture(path, handle);
-                Task::none()
-            }
-            ToolbarMessage::ChosenPictureRead { item, path, read } => {
-                self.accept_chosen_toolbar_picture(item, path, read)
-            }
             ToolbarMessage::DroppedFilesInspected { command, items } => {
                 self.run_dropped_files_command(command, items)
             }
@@ -238,7 +220,7 @@ impl FileBrowser {
             }),
             // 不带快捷键：Ctrl+` 是「切换终端」命令，开着时会彻底关掉，和这个开关不是一回事。
             ToolbarItem::TerminalDrawer => Some(ToolbarPress {
-                icon: ToolbarGlyph::Symbol(IconSymbol::Terminal),
+                icon: IconSymbol::Terminal.into(),
                 name: tr!("Show or Hide Terminal"),
                 state: if self.terminal_panel.is_expanded() {
                     ToolbarButtonState::Lit
@@ -248,7 +230,7 @@ impl FileBrowser {
                 message: Message::TerminalPanel(TerminalPanelMessage::ToggleRequested),
             }),
             ToolbarItem::LocalSend => Some(ToolbarPress {
-                icon: ToolbarGlyph::Symbol(IconSymbol::Send),
+                icon: IconSymbol::Send.into(),
                 name: tr!("LocalSend"),
                 state: ToolbarButtonState::Ready,
                 message: Message::Transfer(TransferMessage::LocalSendWindowRequested),

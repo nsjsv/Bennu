@@ -252,10 +252,7 @@ fn local_send_buttons_open_the_window_and_devices_follow_the_favorites() {
     };
 
     let press = browser.toolbar_press(&phone).expect("a button");
-    assert!(matches!(
-        press.icon,
-        crate::app::toolbar_icons::ToolbarGlyph::Symbol(IconSymbol::Smartphone)
-    ));
+    assert_eq!(press.icon, IconSymbol::Smartphone.into());
     assert_eq!(press.name, "Pixel");
     assert!(opens_the_window(press));
     assert!(opens_the_window(

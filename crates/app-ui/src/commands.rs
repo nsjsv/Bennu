@@ -45,11 +45,12 @@ mod browser_session;
 mod config_persistence;
 pub(crate) use config_persistence::{save_app_config_command, save_user_preferences_command};
 mod file_chooser;
-pub(crate) use file_chooser::{choose_directory, choose_file, choose_picture};
+use file_chooser::choose_picture;
+pub(crate) use file_chooser::{choose_directory, choose_file};
 mod icon_catalog;
-pub(crate) use icon_catalog::list_icons;
+pub(crate) use icon_catalog::{choose_icon_picture, list_icons};
 mod launcher;
-pub(crate) use launcher::{launcher_icon_command, read_launcher, save_launcher};
+pub(crate) use launcher::{read_launcher, save_launcher};
 mod open_with;
 pub(crate) use open_with::{
     application_icons_command, choose_program_command, open_or_offer_to_run,

@@ -8,9 +8,11 @@ use tondo_ui::{
 };
 
 use super::convert::{card, Row};
-use super::launcher_editor::{edited, line, picked, stacked_row, submit};
+use super::launcher_editor::{edited, line, pick, picked, stacked_row, submit};
 use super::MainShell;
+use crate::app::icon_picker::IconUse;
 use crate::app::launcher_editing::{LauncherEdit, LauncherEditing, LauncherField, LauncherPick};
+use crate::model::Message;
 
 const PIECE_GAP: f32 = 6.0;
 
@@ -127,11 +129,11 @@ pub(super) fn shortcuts(shell: &MainShell, editing: &LauncherEditing) -> Element
             .align(Align::Center),
             picked(
                 line(&shortcut.command, &tr!("Command"), command),
-                LauncherPick::ShortcutProgram(id.clone()),
+                pick(LauncherPick::ShortcutProgram(id.clone())),
             ),
             picked(
                 line(&shortcut.icon, &tr!("Icon"), icon),
-                LauncherPick::ShortcutIcon(id.clone()),
+                Message::IconPickerRequested(IconUse::LauncherShortcut(id.clone())),
             ),
         ];
         let lines = lines.gap(6.0).padding(Edges::symmetric(8.0, 0.0));

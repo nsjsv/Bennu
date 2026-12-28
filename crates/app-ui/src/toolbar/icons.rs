@@ -1,17 +1,16 @@
 //! 动作、收藏设备按钮换上的图标。只有这两种能换：它们没有自己的图标，内置命令的图标是配好的
 //! （用户 2026-12-07 定）。
 
-use std::path::{Path, PathBuf};
-
 use bennu_theme::icons::IconSymbol;
+use file_core::ChosenIcon;
 
 use super::ToolbarItem;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ToolbarIcon {
     Symbol(IconSymbol),
-    /// 用户选的图片。读不了（文件没了、坏了）时画默认图标，设置留着，文件回来又显示。
-    Picture(PathBuf),
+    /// 从「选择图标」里选的。画不出来（主题里没有、文件没了）时画默认图标，设置留着，回来了又显示。
+    Chosen(ChosenIcon),
 }
 
 /// 更改图标页里能挑的内置图标和它们存下来的名字。名字存进了设置，定了就不改。
@@ -127,13 +126,6 @@ impl ToolbarIcons {
 
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&ToolbarItem, &ToolbarIcon)> {
         self.0.iter().map(|(item, icon)| (item, icon))
-    }
-
-    pub(crate) fn pictures(&self) -> impl Iterator<Item = &Path> {
-        self.0.iter().filter_map(|(_, icon)| match icon {
-            ToolbarIcon::Picture(path) => Some(path.as_path()),
-            ToolbarIcon::Symbol(_) => None,
-        })
     }
 }
 

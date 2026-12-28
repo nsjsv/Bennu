@@ -43,6 +43,7 @@ pub(crate) mod gallery;
 mod gallery_neighbours;
 pub(crate) mod git_status;
 mod global_error;
+pub(crate) mod icon_picker;
 pub(crate) mod info_panel;
 pub(crate) mod info_panel_rows;
 pub(crate) mod launcher_editing;
@@ -151,9 +152,7 @@ mod vim_keys;
 mod window_control_settings;
 mod windows;
 
-pub(crate) use properties::{
-    folder_style_error_text, IconPicker, IconPickerMessage, PickableIcons,
-};
+pub(crate) use properties::folder_style_error_text;
 pub(crate) use runtime::run;
 pub(crate) use sidebar_order::SidebarArrangement;
 pub(crate) use super_box::SuperBoxMessage;
@@ -418,8 +417,8 @@ pub(crate) struct FileBrowser {
     pub(crate) summoned_search_box: bool,
     /// 正在主窗口里摆工具栏（右键「自定义工具栏…」进入）。
     pub(crate) toolbar_editing: Option<toolbar_editing::ToolbarEditing>,
-    /// 工具栏按钮换上的图片，读好以后按路径记着。
-    toolbar_pictures: toolbar_icons::ToolbarPictures,
+    /// 开过几次「选择图标」。
+    icon_pickers_opened: u64,
     next_search_workspace_session_id: u64,
     focused_column_directory: Option<PathBuf>,
     last_pointer_clicked_column_directory: Option<PathBuf>,
@@ -480,7 +479,7 @@ pub(crate) struct FileBrowser {
     application_theme: ApplicationTheme,
     /// 系统的图标主题，用到过才读过；现在用不用看 [`FileBrowser::icon_theme_in_use`]。
     system_icon_theme: Option<Arc<desktop_linux::IconTheme>>,
-    /// 画过文件夹自己选的主题图标，或者开过「选择图标」：文件图标没选「跟随系统」也要读着主题。
+    /// 画过用户选的主题图标，或者开过「选择图标」：文件图标没选「跟随系统」也要读着主题。
     icon_theme_wanted: bool,
     /// 窗口图标是按哪种深浅给的。
     window_icon_appearance: AppearanceMode,

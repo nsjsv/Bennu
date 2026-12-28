@@ -9,6 +9,7 @@ use tondo_ui::{
 };
 
 use super::{Group, Heading, PropertiesSnapshot, Row};
+use crate::app::icon_picker::IconUse;
 use crate::app::tags::TagMessage;
 use crate::model::{
     FilePropertiesMessage, FilePropertiesPermissionAccess, FilePropertiesPermissionClass,
@@ -169,9 +170,7 @@ fn row_view(each: &Row) -> Item {
             let mut choose = button(tr!("Choose..."));
             if *editable {
                 choose = choose.on_press(|app: &mut WindowsApp| {
-                    app.send(Message::FileProperties(
-                        FilePropertiesMessage::FolderIconPickerRequested,
-                    ));
+                    app.send(Message::IconPickerRequested(IconUse::Folder));
                 });
             }
             let remove = style_button(tr!("Remove"), *removable, FolderStyleEdit::Icon(None));

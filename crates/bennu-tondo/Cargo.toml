@@ -16,6 +16,7 @@ desktop-linux = { path = "../desktop-linux" }
 file-core = { path = "../file-core" }
 image.workspace = true
 sandboxed-decoding = { path = "../sandboxed-decoding" }
+thumbnails = { path = "../thumbnails" }
 tokio.workspace = true
 tondo = { path = "../tondo" }
 tondo-ui = { path = "../tondo-ui" }

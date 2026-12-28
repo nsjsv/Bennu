@@ -234,7 +234,7 @@ fn a_folder_with_its_own_icon_sets_its_color_aside() {
         unreachable!("读好的单个文件夹");
     };
     single.folder_style = Ok(FolderStyle {
-        icon: Some(FolderIcon::Themed("folder-games".into())),
+        icon: Some(ChosenIcon::Themed("folder-games".into())),
         ..FolderStyle::default()
     });
     let mut window = open(state);

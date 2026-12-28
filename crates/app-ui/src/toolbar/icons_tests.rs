@@ -14,7 +14,7 @@ fn toolbar_icons_only_take_actions_and_favorite_devices() {
     assert!(icons.set(action.clone(), star.clone()));
     assert!(icons.set(
         phone.clone(),
-        ToolbarIcon::Picture(PathBuf::from("/p/cat.png"))
+        ToolbarIcon::Chosen(ChosenIcon::Picture("/p/cat.png".into()))
     ));
     assert!(!icons.set(
         ToolbarItem::Button(ShortcutTarget::Builtin(ShortcutAction::Delete)),
@@ -22,10 +22,6 @@ fn toolbar_icons_only_take_actions_and_favorite_devices() {
     ));
     assert!(!icons.set(ToolbarItem::LocalSend, star.clone()));
     assert_eq!(icons.get(&action), Some(&star));
-    assert_eq!(
-        icons.pictures().collect::<Vec<_>>(),
-        [Path::new("/p/cat.png")]
-    );
 
     // 换第二次是替换，不是多一条。
     assert!(icons.set(action.clone(), ToolbarIcon::Symbol(IconSymbol::Zap)));

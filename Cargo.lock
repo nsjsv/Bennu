@@ -738,6 +738,7 @@ dependencies = [
  "file-core",
  "image",
  "sandboxed-decoding",
+ "thumbnails",
  "tokio",
  "tondo",
  "tondo-ui",

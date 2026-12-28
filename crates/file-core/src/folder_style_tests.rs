@@ -8,7 +8,7 @@ fn folder() -> tempfile::TempDir {
 fn a_style_round_trips_through_the_attribute_and_clearing_removes_it() {
     let directory = folder();
     let path = directory.path().to_path_buf();
-    let picture = FolderIcon::Picture(PathBuf::from("/home/me/Pictures/行\n程.jpg"));
+    let picture = ChosenIcon::Picture(PathBuf::from("/home/me/Pictures/行\n程.jpg"));
 
     for edit in [
         FolderStyleEdit::Color(Some(TagColor::Blue)),
@@ -37,7 +37,7 @@ fn a_style_round_trips_through_the_attribute_and_clearing_removes_it() {
 fn a_folder_has_one_icon_of_its_own_whichever_way_it_was_chosen() {
     let directory = folder();
     let path = directory.path().to_path_buf();
-    let chosen = |icon: Option<FolderIcon>| {
+    let chosen = |icon: Option<ChosenIcon>| {
         let report =
             change_folder_styles(std::slice::from_ref(&path), &FolderStyleEdit::Icon(icon));
         assert!(report.failed.is_empty(), "{report:?}");
@@ -46,8 +46,8 @@ fn a_folder_has_one_icon_of_its_own_whichever_way_it_was_chosen() {
     let color = FolderStyleEdit::Color(Some(TagColor::Blue));
     change_folder_styles(std::slice::from_ref(&path), &color);
 
-    let picture = FolderIcon::Picture("/home/me/trip.jpg".into());
-    let themed = FolderIcon::Themed("org.example.Camp".into());
+    let picture = ChosenIcon::Picture("/home/me/trip.jpg".into());
+    let themed = ChosenIcon::Themed("org.example.Camp".into());
     for icon in [Some(picture), Some(themed), None] {
         let expected = FolderStyle {
             color: Some(TagColor::Blue),

@@ -32,8 +32,7 @@ use crate::{config, startup_trace};
 
 use super::{
     actions, dock_hover, file_operations, font_settings, gallery, gallery_neighbours, info_panel,
-    quick_actions_panel, selection, shelf, startup, tags, toolbar_icons, transfer,
-    transfer_service, FileBrowser,
+    quick_actions_panel, selection, shelf, startup, tags, transfer, transfer_service, FileBrowser,
 };
 
 impl FileBrowser {
@@ -277,7 +276,7 @@ impl FileBrowser {
             search_history_interaction: crate::model::SearchHistoryInteraction::default(),
             summoned_search_box: false,
             toolbar_editing: None,
-            toolbar_pictures: toolbar_icons::ToolbarPictures::new(),
+            icon_pickers_opened: 0,
             next_search_workspace_session_id: 1,
             focused_column_directory: None,
             last_pointer_clicked_column_directory: None,

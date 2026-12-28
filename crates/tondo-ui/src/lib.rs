@@ -162,7 +162,7 @@ pub use widgets::fluid::{fluid, Fluid};
 pub use widgets::gathering::{gathering, Gathering};
 pub use widgets::gestures::{gestures, Gestures, KeyAction, Wheel};
 pub use widgets::hover_overlay::{hover_overlay, HoverOverlay, HOVER_OVERLAY_IDLE};
-pub use widgets::icon::{icon, icon_button, picture_button, Icon, IconButton, IconView};
+pub use widgets::icon::{icon, icon_button, Icon, IconButton, IconView, BUTTON_ICON};
 pub use widgets::in_place::{in_place, InPlace};
 pub use widgets::item::{item, Item};
 pub use widgets::key_capture::{key_capture, KeyCapture};

@@ -564,7 +564,7 @@ fn a_folder_with_a_cover_asks_for_the_cover_thumbnail() {
     std::fs::create_dir(&folder_path).unwrap();
     file_core::change_folder_styles(
         std::slice::from_ref(&folder_path),
-        &file_core::FolderStyleEdit::Icon(Some(file_core::FolderIcon::Picture(cover.clone()))),
+        &file_core::FolderStyleEdit::Icon(Some(file_core::ChosenIcon::Picture(cover.clone()))),
     );
     let folder = |path: &std::path::Path| {
         file_core::DirectoryEntry::new(

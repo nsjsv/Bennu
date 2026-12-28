@@ -5,7 +5,8 @@
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use bennu_subprocess::outside_command;
@@ -291,42 +292,63 @@ fn terminal_from_kdeglobals() -> Option<TerminalLauncher> {
 
 fn terminal_from_command(command: &str) -> Option<TerminalLauncher> {
     let (program, arguments) = terminal_exec(command)?;
-    match Path::new(&program).file_name()?.to_str()? {
-        XDG_TERMINAL_EXEC if arguments.is_empty() => {
-            glib::find_program_in_path(&program)?;
-            Some(TerminalLauncher {
-                application: program.clone(),
-                program,
-                program_arguments: arguments,
-                exec_argument: None,
-                directory_argument: None,
-            })
-        }
-        X_TERMINAL_EMULATOR if arguments.is_empty() => {
-            glib::find_program_in_path(&program)?;
-            Some(TerminalLauncher {
-                application: program.clone(),
-                program,
-                program_arguments: arguments,
-                exec_argument: Some(DEFAULT_EXEC_ARGUMENT.to_owned()),
-                directory_argument: None,
-            })
-        }
-        _ => registered_command(&program, arguments),
+    // 这两个只是替人起终端的：先认出是哪个终端、直接起它，系统监视器里才是它的名字和图标。认不出的还交给它们起。
+    let (terminal, exec_argument) = match Path::new(&program).file_name()?.to_str()? {
+        XDG_TERMINAL_EXEC if arguments.is_empty() => (preferred_terminal(&program), None),
+        X_TERMINAL_EMULATOR if arguments.is_empty() => (
+            registered_command(&program, &arguments),
+            Some(DEFAULT_EXEC_ARGUMENT.to_owned()),
+        ),
+        _ => return registered_command(&program, &arguments),
+    };
+    terminal.or_else(|| {
+        glib::find_program_in_path(&program)?;
+        Some(TerminalLauncher {
+            application: program.clone(),
+            program,
+            program_arguments: arguments,
+            exec_argument,
+            directory_argument: None,
+        })
+    })
+}
+
+/// `xdg-terminal-exec` 会起的那个终端。它自己起也要先这样找一遍，所以问了再直接起不会更慢。
+fn preferred_terminal(program: &str) -> Option<TerminalLauncher> {
+    const PRINT_ID: &str = "--print-id";
+    let program = installed_program(program)?;
+    // 0.13 以前的不认这个选项，会当成要跑的命令，真开出一个终端来。
+    let knows_the_option = fs::read(&program)
+        .ok()?
+        .windows(PRINT_ID.len())
+        .any(|text| text == PRINT_ID.as_bytes());
+    if !knows_the_option {
+        return None;
     }
+    // 问不出来就照旧交给它起，起不来时那边会报。
+    let answer = outside_command(&program)
+        .arg(PRINT_ID)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    shown_launcher(std::str::from_utf8(&answer.stdout).ok()?.trim_end())
 }
 
 /// 配置只能认出已登记的终端。多个入口共用一个程序时用参数区分。
-fn registered_command(program: &str, arguments: Vec<String>) -> Option<TerminalLauncher> {
-    let executable = glib::find_program_in_path(program)?;
+fn registered_command(program: &str, arguments: &[String]) -> Option<TerminalLauncher> {
+    let executable = installed_program(program)?;
     standalone_terminals()
         .into_iter()
         .map(|(_, terminal)| terminal.launcher)
         .find(|launcher| {
-            (launcher.program == program
-                || glib::find_program_in_path(&launcher.program).as_ref() == Some(&executable))
-                && launcher.program_arguments == arguments
+            launcher.program_arguments == arguments
+                && installed_program(&launcher.program).as_ref() == Some(&executable)
         })
+}
+
+/// 命令落到哪个文件。顺着链接走到底：有的系统把默认终端做成一个链接，不走到底认不出是哪个。
+fn installed_program(command: &str) -> Option<PathBuf> {
+    fs::canonicalize(glib::find_program_in_path(command)?).ok()
 }
 
 struct ScannedTerminal {

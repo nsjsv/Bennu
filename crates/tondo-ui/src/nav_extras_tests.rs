@@ -5,9 +5,10 @@
 use tondo::{InputEvent, PointerButton};
 
 use super::harness::Harness;
+use crate::widgets::icon::IconView;
 use crate::{
-    icon_button, item, nav, nav_entry, nav_sizes, text, App, Element, Icon, IconButton, WindowId,
-    MAIN_WINDOW,
+    icon, icon_button, item, nav, nav_entry, nav_sizes, text, App, Element, Icon, IconButton,
+    Presence, WindowId, MAIN_WINDOW,
 };
 
 const WIDTH: u32 = 240;
@@ -125,6 +126,51 @@ fn a_drawn_row_takes_a_row_presses_by_itself_and_pushes_the_next_group_down() {
     harness.click(40.0, second_item(Some(DRAWN)));
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1, "第二组的项让到那一行下面");
+}
+
+struct Folders {
+    place: u32,
+    presence: Presence,
+}
+
+impl App for Folders {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let games = nav_entry("游戏", Icon::Home, 1)
+            .picture(icon(Icon::Usb).size(nav_sizes::ICON))
+            .presence(self.presence);
+        nav(self.place)
+            .section("收藏", [games])
+            .on_select(|app: &mut Folders, place| app.place = place)
+            .width(WIDTH as f32)
+            .into()
+    }
+}
+
+/// 应用自己画的正好占图标那一格，按在它上面也是选这一项；忙着时换成转圈，忙完还是它。
+#[test]
+fn a_picture_takes_the_place_of_the_icon() {
+    let app = Folders {
+        place: 0,
+        presence: Presence::Here,
+    };
+    let mut harness = Harness::new(app, WIDTH, 300);
+    harness.settle();
+    let pictures = |harness: &Harness<Folders>| harness.runtime.bounds_of::<IconView>(MAIN_WINDOW);
+    let row = TOP + CAPTION + ROW / 2.0;
+    let side = nav_sizes::ICON as i32;
+    let slot = tondo::Rect::new(nav_sizes::INSET as i32, row as i32 - side / 2, side, side);
+    assert_eq!(pictures(&harness), [slot]);
+
+    harness.click(f64::from(nav_sizes::AXIS), row);
+    harness.settle();
+    assert_eq!(harness.runtime.app().place, 1);
+
+    for (presence, shown) in [(Presence::Busy, 0), (Presence::Here, 1)] {
+        harness.change(|app| app.presence = presence);
+        // 转圈一直在动，不等它停。
+        harness.frame();
+        assert_eq!(pictures(&harness).len(), shown, "{presence:?}");
+    }
 }
 
 /// 点小标题哪里都行（字上、后面的空白）；按着拖还是换组的先后，不收起；旁边的按钮还是它自己的。

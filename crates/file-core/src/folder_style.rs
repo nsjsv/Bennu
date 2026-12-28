@@ -1,6 +1,6 @@
-//! 文件夹样式：图标的颜色、叠在上面的小图标、封面图。存在文件夹自己的扩展属性里，改名、移动跟着走，
-//! 不多出文件。封面只记图片路径（文件管理器的通行做法：图片改了封面跟着变，图片没了回到默认图标）；
-//! ext4 一个文件的扩展属性一共只有约 4 KiB，存图片本身只能存很小的。
+//! 文件夹样式：图标的颜色、叠在上面的小图标，或者整个换成别的图标。存在文件夹自己的扩展属性里，改名、
+//! 移动跟着走，不多出文件。换成图片的只记路径（文件管理器的通行做法：图片改了跟着变，图片没了回到默认
+//! 图标）；ext4 一个文件的扩展属性一共只有约 4 KiB，存图片本身只能存很小的。
 
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
@@ -8,6 +8,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::extended_attributes::{read_attribute, write_attribute, AttributeAccessError};
@@ -18,6 +19,7 @@ pub const FOLDER_STYLE_ATTRIBUTE: &str = "user.bennu.folder_style";
 
 const COLOR_KEY: &[u8] = b"color";
 const EMBLEM_KEY: &[u8] = b"emblem";
+const THEMED_ICON_KEY: &[u8] = b"icon";
 const COVER_KEY: &[u8] = b"cover";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,8 +27,17 @@ pub struct FolderStyle {
     /// 文件夹图标的颜色（和标签同一套色块）。
     pub color: Option<TagColor>,
     pub emblem: Option<FolderEmblem>,
-    /// 封面图的绝对路径。
-    pub cover: Option<PathBuf>,
+    /// 整个换成它；画得出它时颜色、小图标不起作用。
+    pub icon: Option<FolderIcon>,
+}
+
+/// 代替文件夹图标的那一个。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FolderIcon {
+    /// 图标主题、装了的程序带的，只记名字：换了主题跟着变，换台电脑也认。
+    Themed(Arc<str>),
+    /// 图片文件的绝对路径。
+    Picture(PathBuf),
 }
 
 /// 还在的封面图：路径和看到时的大小、修改时间。
@@ -38,10 +49,15 @@ pub struct FolderCover {
 }
 
 impl FolderCover {
-    /// 阻塞。样式里的封面图在就用它，不在再看文件夹自己的 `.directory` 指的图：从别的文件管理器
+    /// 阻塞。样式里选的图片在就用它，不在再看文件夹自己的 `.directory` 指的图：从别的文件管理器
     /// 搬过来的文件夹不用重设，在这里另设的盖过它。
     pub(crate) fn find(folder: &Path, style: &FolderStyle) -> Option<Self> {
-        style.cover.as_deref().and_then(Self::look_at).or_else(|| {
+        let chosen = match &style.icon {
+            Some(FolderIcon::Themed(_)) => return None,
+            Some(FolderIcon::Picture(picture)) => Self::look_at(picture),
+            None => None,
+        };
+        chosen.or_else(|| {
             directory_file_icon(folder)
                 .as_deref()
                 .and_then(Self::look_at)
@@ -135,13 +151,16 @@ impl FolderStyle {
         if let Some(emblem) = self.emblem {
             pair(EMBLEM_KEY, emblem.as_str().as_bytes());
         }
-        if let Some(cover) = &self.cover {
-            pair(COVER_KEY, cover.as_os_str().as_bytes());
+        match &self.icon {
+            Some(FolderIcon::Themed(name)) => pair(THEMED_ICON_KEY, name.as_bytes()),
+            Some(FolderIcon::Picture(picture)) => pair(COVER_KEY, picture.as_os_str().as_bytes()),
+            None => {}
         }
         (!value.is_empty()).then_some(value)
     }
 
-    /// 认不得的键、写坏的值、相对路径都当没设：别人手改坏了只是回到默认样子。
+    /// 认不得的键、写坏的值、相对路径、带 `/` 的图标名都当没设：别人手改坏了只是回到默认样子，压缩包、
+    /// U 盘带来的名字也指不到主题外面去。
     fn decode(bytes: &[u8]) -> Self {
         let mut style = Self::default();
         let mut fields = bytes.split(|byte| *byte == 0);
@@ -150,9 +169,15 @@ impl FolderStyle {
             match key {
                 COLOR_KEY => style.color = text.and_then(TagColor::parse),
                 EMBLEM_KEY => style.emblem = text.and_then(FolderEmblem::parse),
+                THEMED_ICON_KEY => {
+                    let name = text.filter(|name| !name.is_empty() && !name.contains('/'));
+                    style.icon = name.map(|name| FolderIcon::Themed(name.into()));
+                }
                 COVER_KEY => {
-                    let cover = Path::new(OsStr::from_bytes(value));
-                    style.cover = cover.is_absolute().then(|| cover.to_path_buf());
+                    let picture = Path::new(OsStr::from_bytes(value));
+                    style.icon = picture
+                        .is_absolute()
+                        .then(|| FolderIcon::Picture(picture.to_path_buf()));
                 }
                 _ => {}
             }
@@ -216,12 +241,12 @@ pub fn read_folder_style(folder: &Path) -> Result<FolderStyle, AttributeAccessEr
         .unwrap_or_default())
 }
 
-/// 改样式的一项；别的项保持每个文件夹原来的（给几个文件夹一起换颜色，各自的封面不动）。
+/// 改样式的一项；别的项保持每个文件夹原来的（给几个文件夹一起换颜色，各自的图标不动）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderStyleEdit {
     Color(Option<TagColor>),
     Emblem(Option<FolderEmblem>),
-    Cover(Option<PathBuf>),
+    Icon(Option<FolderIcon>),
     /// 全部回到默认。
     Clear,
 }
@@ -231,7 +256,7 @@ impl FolderStyleEdit {
         match self {
             Self::Color(color) => style.color = *color,
             Self::Emblem(emblem) => style.emblem = *emblem,
-            Self::Cover(cover) => style.cover = cover.clone(),
+            Self::Icon(icon) => style.icon = icon.clone(),
             Self::Clear => *style = FolderStyle::default(),
         }
     }

@@ -235,7 +235,7 @@ impl MainShell {
         self.preview_window.follow(&self.browser.preview_engine);
         self.pictures
             .system_icons
-            .follow(self.browser.followed_icon_theme());
+            .follow(self.browser.icon_theme_in_use());
         self.spawn(task);
         self.listen();
     }
@@ -698,6 +698,7 @@ impl App for MainShell {
             self.executor.handle().clone(),
             handle.clone(),
             |shell| &mut shell.pictures.system_icons,
+            |shell| shell.dispatch(Message::IconThemeWanted),
         );
         self.handle = Some(handle);
         if let Some(boot) = self.boot.take() {

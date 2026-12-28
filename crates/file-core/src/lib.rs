@@ -94,7 +94,7 @@ pub use entry_naming::{
 pub use extended_attributes::AttributeAccessError;
 pub use external_tools::ExternalTool;
 pub use folder_style::{
-    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderStyle,
+    change_folder_styles, read_folder_style, FolderCover, FolderEmblem, FolderIcon, FolderStyle,
     FolderStyleChangeReport, FolderStyleEdit,
 };
 pub use media::{

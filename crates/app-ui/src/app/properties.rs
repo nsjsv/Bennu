@@ -74,7 +74,8 @@ impl FileBrowser {
             FilePropertiesMessage::FolderStyleEdited(edit) => {
                 self.edit_properties_folder_style(edit)
             }
-            FilePropertiesMessage::FolderCoverRequested => self.request_properties_folder_cover(),
+            FilePropertiesMessage::FolderIconPickerRequested => self.open_icon_picker(),
+            FilePropertiesMessage::IconPicker(message) => self.accept_icon_picker_message(message),
             FilePropertiesMessage::FolderStyleWritten(request, report) => {
                 self.accept_properties_folder_style(request, report)
             }
@@ -564,7 +565,9 @@ fn current_file_properties_request(properties: &FilePropertiesState) -> FileProp
 
 #[path = "properties/folder_style.rs"]
 mod folder_style;
+mod icon_picker;
 pub(crate) use folder_style::folder_style_error_text;
+pub(crate) use icon_picker::{IconPicker, IconPickerMessage, PickableIcons};
 
 #[cfg(test)]
 #[path = "properties_tests.rs"]

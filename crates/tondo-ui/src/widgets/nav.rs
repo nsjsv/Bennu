@@ -323,8 +323,14 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         rows.chain([top, bottom, lift, shade(&self.pill_appear)])
     }
 
-    /// 第 `section` 组的 `entry` 的控件，`aside` 是名字右边的；有说明的外面包着悬停提示。
-    fn item(&self, section: usize, entry: usize, aside: Option<Element<S>>) -> Element<S> {
+    /// 第 `section` 组的 `entry` 的控件，`picture` 是代替图标的，`aside` 是名字右边的；有说明的外面包着悬停提示。
+    fn item(
+        &self,
+        section: usize,
+        entry: usize,
+        picture: Option<Element<S>>,
+        aside: Option<Element<S>>,
+    ) -> Element<S> {
         let of_section = &self.sections[section];
         let entry = &of_section.entries[entry];
         let value = &entry.value;
@@ -332,6 +338,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         let item = Element::new(NavItem {
             label: entry.label.clone(),
             mark: entry.mark.clone(),
+            pictured: picture.is_some(),
+            picture,
             depth: entry.depth,
             presence: entry.presence,
             selected,
@@ -414,8 +422,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
                 children.push(match kind {
                     RowKind::Entry(entry) => {
                         let of_entry = &mut self.sections[section].entries[entry];
-                        let aside = of_entry.aside.take();
-                        self.item(section, entry, aside)
+                        let (picture, aside) = (of_entry.picture.take(), of_entry.aside.take());
+                        self.item(section, entry, picture, aside)
                     }
                     RowKind::Caption | RowKind::Note | RowKind::Drawn => {
                         extras.next().expect("灰字、画的行各带着一个控件")

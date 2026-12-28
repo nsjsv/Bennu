@@ -6,7 +6,6 @@ use std::time::Duration;
 use bennu_preview::animated_image_preview::animated_image_preview_subscription;
 use bennu_preview::engine::{audio_preview_tick_subscription, video_preview_tick_subscription};
 use bennu_preview::video_preview::video_preview_subscription;
-use bennu_theme::file_icons::FileIconStyle;
 
 use crate::app::runtime::{
     desktop_activation_subscription, directory_watch_subscription, icon_theme_subscription,
@@ -92,7 +91,7 @@ impl FileBrowser {
         subscriptions.extend(self.network_neighborhood_subscriptions());
         subscriptions.extend(color_subscriptions());
         subscriptions.extend(self.update_check_subscription());
-        if self.user_config.file_icon_style == FileIconStyle::System {
+        if self.uses_icon_theme() {
             subscriptions.push(icon_theme_subscription());
         }
 

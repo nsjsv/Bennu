@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use bennu_localization::tr;
+use bennu_preview::entry_icons::EntryIcon;
 use bennu_sidebar::entries::selected_sidebar_device;
 use bennu_sidebar::{
     SidebarDeviceEntry, SidebarLocation, SidebarLocationKind, SidebarSection, TagTreeRow, TRASH_KEY,
@@ -14,7 +15,7 @@ use bennu_tondo::sidebar_tags::tag_entry;
 use bennu_ui_types::window;
 use desktop_linux::{NetworkConnectionId, StorageDeviceId};
 use file_search::TagFilter;
-use tondo_ui::{fill, nav, nav_entry, Element, Nav, NavEntry, Presence};
+use tondo_ui::{fill, nav, nav_entry, nav_sizes, Element, Nav, NavEntry, Presence};
 
 use super::PortalShell;
 use crate::picker_session::phone_receive::PhoneReceiveMessage;
@@ -123,12 +124,21 @@ impl Rail<'_> {
         let locations = self.session.sidebar().locations.iter();
         locations
             .filter(move |location| location.kind.is_user_favorite() == favorite)
-            .map(|location| {
-                self.entry(
-                    location.display_label(),
-                    location_symbol(location),
-                    Place::Folder(location.path.clone()),
-                )
+            .map(move |location| {
+                let symbol = location_symbol(location);
+                let place = Place::Folder(location.path.clone());
+                let (place, entry) = self.entry(location.display_label(), symbol, place);
+                // 只读了收藏的，主目录这些有自己的图标。
+                let entry = match self.session.sidebar().folder_styles.get(&location.path) {
+                    Some(style) => entry.picture(self.shell.pictures.styled_entry_icon(
+                        EntryIcon::Monochrome(symbol),
+                        Some(style),
+                        self.shell.dark(),
+                        nav_sizes::ICON,
+                    )),
+                    None => entry,
+                };
+                (place, entry)
             })
     }
 

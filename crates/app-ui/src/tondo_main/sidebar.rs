@@ -4,13 +4,14 @@
 use std::iter;
 use std::path::PathBuf;
 
+use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
 use tondo::{Dropped, TransferKinds};
 use tondo_ui::{
-    fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, MenuItem, Nav, NavEntry,
-    Presence,
+    fill, icon_button, menu_item, nav, nav_entry, nav_sizes, DragOrigin, Element, MenuItem, Nav,
+    NavEntry, Presence,
 };
 
 use super::files::folder_takes;
@@ -261,18 +262,27 @@ fn entry(shell: &MainShell, label: String, symbol: IconSymbol, place: Place) -> 
     (place.clone(), nav_entry(label, icon, Some(place)))
 }
 
-/// 常用位置里的文件夹：`favorite` 是收藏的，否则是主目录、下载这些。
+/// 常用位置里的文件夹：`favorite` 是收藏的，否则是主目录、下载这些。收藏的设了样式就照样式画；主目录这些有自己的
+/// 图标，不换。
 fn folders(shell: &MainShell, favorite: bool) -> impl Iterator<Item = (Place, Entry)> + '_ {
     let locations = shell.browser.sidebar_locations.iter();
     locations
         .filter(move |location| location.kind.is_user_favorite() == favorite)
         .map(move |location| {
-            entry(
-                shell,
-                location.display_label(),
-                location_icon_symbol(location),
-                Place::Folder(location.path.clone()),
-            )
+            let symbol = location_icon_symbol(location);
+            let place = Place::Folder(location.path.clone());
+            let (place, entry) = entry(shell, location.display_label(), symbol, place);
+            let style = shell.browser.folder_styles.get(&location.path);
+            let entry = match style.filter(|_| favorite) {
+                Some(style) => entry.picture(shell.pictures.styled_entry_icon(
+                    EntryIcon::Monochrome(symbol),
+                    Some(style),
+                    shell.browser.is_dark(),
+                    nav_sizes::ICON,
+                )),
+                None => entry,
+            };
+            (place, entry)
         })
 }
 
@@ -746,5 +756,48 @@ mod tests {
         send(&mut runtime, InputEvent::PointerReleased { x, y, button });
         let saved = &runtime.app().browser.user_config().smart_folders;
         assert_eq!(*saved, ["乙", "甲"]);
+    }
+
+    /// 收藏的文件夹选了主题里的图标：侧栏画它，这时才去读系统的图标主题。
+    #[test]
+    fn a_favorite_with_its_own_icon_is_drawn_from_the_icon_theme() {
+        let mut shell = shell();
+        let games = PathBuf::from("/files/games");
+        shell.browser.sidebar_locations = vec![bennu_sidebar::SidebarLocation {
+            label: "games".to_owned(),
+            path: games.clone(),
+            kind: bennu_sidebar::SidebarLocationKind::Bookmark,
+        }];
+        let mut runtime = Runtime::new(shell);
+        let size = Size {
+            width: 1000,
+            height: 900,
+        };
+        runtime.configure(MAIN_WINDOW, size, 1.0);
+        let mut canvas = Canvas::new(size.width, size.height);
+        let mut draw = |runtime: &mut Runtime<MainShell>| {
+            let context = FrameContext {
+                now: std::time::Instant::now(),
+                previous_frame: std::time::Duration::ZERO,
+            };
+            runtime.paint(MAIN_WINDOW, context, &mut canvas, &mut Damage::default());
+            runtime.woken();
+        };
+        draw(&mut runtime);
+        assert!(runtime.app().browser.icon_theme_in_use().is_none());
+
+        let style = file_core::FolderStyle {
+            icon: Some(file_core::FolderIcon::Themed("folder-games".into())),
+            ..file_core::FolderStyle::default()
+        };
+        let handle = runtime.app().handle.clone().expect("窗口开着就有句柄");
+        handle.update(move |shell: &mut MainShell| {
+            shell.dispatch(Message::FolderStylesRead(vec![(games, style)]));
+            let theme = desktop_linux::IconTheme::load(None);
+            shell.dispatch(Message::SystemIconThemeChanged(theme.into()));
+        });
+        runtime.woken();
+        draw(&mut runtime);
+        assert!(runtime.app().browser.icon_theme_in_use().is_some());
     }
 }

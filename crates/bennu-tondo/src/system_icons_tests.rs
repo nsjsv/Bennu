@@ -116,3 +116,35 @@ fn nothing_is_fetched_before_the_theme_is_known() {
     assert_eq!(shown(&icons, downloads, 20.0), SystemIconShown::Awaiting);
     assert!(asked.lock().expect("单线程").is_empty());
 }
+
+fn chosen(icons: &SystemIcons, icon: &FolderIcon) -> SystemIconShown {
+    icons
+        .chosen::<()>(icon, 20.0, || tondo_ui::space(20.0, 20.0).into())
+        .1
+}
+
+/// 按名字选的图标要主题：画到时才叫应用去读，一屏都画着也只叫一次；图片文件用不着主题。
+#[test]
+fn a_chosen_name_asks_for_the_theme_once_and_a_picture_never_does() {
+    let (mut icons, fetched) = following(&no_theme());
+    icons.follow(None);
+    let asked: Arc<Mutex<usize>> = Arc::default();
+    let asking = Arc::clone(&asked);
+    icons.ask_for_theme = Some(Box::new(move || *asking.lock().expect("单线程") += 1));
+
+    let picture = FolderIcon::Picture("/home/me/trip.jpg".into());
+    assert_eq!(chosen(&icons, &picture), SystemIconShown::Awaiting);
+    assert_eq!(fetched.lock().expect("单线程").len(), 1);
+    assert_eq!(*asked.lock().expect("单线程"), 0);
+
+    let camp = FolderIcon::Themed("org.example.Camp".into());
+    for _ in 0..100 {
+        assert_eq!(chosen(&icons, &camp), SystemIconShown::Awaiting);
+    }
+    assert_eq!(*asked.lock().expect("单线程"), 1);
+    assert_eq!(fetched.lock().expect("单线程").len(), 1);
+
+    icons.follow(Some(&no_theme()));
+    chosen(&icons, &camp);
+    assert_eq!(fetched.lock().expect("单线程").len(), 2);
+}

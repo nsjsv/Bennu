@@ -11,7 +11,7 @@ use super::local_send::LocalSendSnapshot;
 use super::properties::PropertiesSnapshot;
 use super::send_to_phone::SendToPhoneSnapshot;
 use super::settings::SettingsSnapshot;
-use crate::app::FileBrowser;
+use crate::app::{FileBrowser, IconPicker};
 use crate::model::{WindowControlKind, WindowControlSide};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,7 +20,7 @@ pub(crate) struct WindowsSnapshot {
     pub(super) dark: bool,
     /// 用户选的配色铺开成的 Tondo 配色（[`crate::tondo_theme`]），和主窗口一样。
     pub(super) theme: tondo_ui::Theme,
-    /// 文件图标跟着的系统图标主题；不跟随系统、还没读到时没有。
+    /// 系统的图标主题；用不着、还没读到时没有。
     pub(super) icon_theme: Option<Arc<IconTheme>>,
     /// 跟着「界面字号」整体放大几倍，和主窗口一样。
     pub(super) zoom: f32,
@@ -36,6 +36,7 @@ pub(crate) struct WindowsSnapshot {
     pub(super) rendering: tondo_ui::Rendering,
     pub(super) settings: Option<SettingsSnapshot>,
     pub(super) properties: Option<PropertiesSnapshot>,
+    pub(super) icon_picker: Option<IconPicker>,
     pub(super) local_send: Option<LocalSendSnapshot>,
     pub(super) send_to_phone: Option<SendToPhoneSnapshot>,
 }
@@ -48,6 +49,11 @@ impl WindowsSnapshot {
             .as_ref()
             .map(|window| SettingsSnapshot::of(browser, window));
         let properties = PropertiesSnapshot::of(browser);
+        // 它在属性窗口的状态里，属性窗口没了它也没了。
+        let icon_picker = browser
+            .properties
+            .as_ref()
+            .and_then(|properties| properties.icon_picker.clone());
         let local_send = LocalSendSnapshot::of(browser);
         let send_to_phone = SendToPhoneSnapshot::of(browser);
         if settings.is_none()
@@ -60,7 +66,7 @@ impl WindowsSnapshot {
         Some(Self {
             dark: browser.is_dark(),
             theme: crate::tondo_theme::of(browser),
-            icon_theme: browser.followed_icon_theme().cloned(),
+            icon_theme: browser.icon_theme_in_use().cloned(),
             zoom: browser.interface_scale(),
             icon: browser.window_icon(),
             parent: browser.main_window_export.clone(),
@@ -74,6 +80,7 @@ impl WindowsSnapshot {
             rendering: browser.interface_rendering(),
             settings,
             properties,
+            icon_picker,
             local_send,
             send_to_phone,
         })
@@ -84,6 +91,7 @@ impl WindowsSnapshot {
         [
             (SideWindow::Settings, self.settings.is_some()),
             (SideWindow::Properties, self.properties.is_some()),
+            (SideWindow::IconPicker, self.icon_picker.is_some()),
             (SideWindow::LocalSend, self.local_send.is_some()),
             (SideWindow::SendToPhone, self.send_to_phone.is_some()),
         ]

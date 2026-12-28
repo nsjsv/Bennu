@@ -18,7 +18,7 @@ use bennu_preview::info_overlay::InfoRow;
 use bennu_preview::system_icon::SystemIcon;
 use bennu_theme::file_icons::{FileIcon, FileIconStyle};
 use bennu_theme::icons::IconSymbol;
-use file_core::{FileKind, FolderEmblem, FolderStyle, Tag, TagColor, VolumeUsage};
+use file_core::{FileKind, FolderEmblem, FolderIcon, FolderStyle, Tag, TagColor, VolumeUsage};
 
 use super::page::Note;
 use crate::app::FileBrowser;
@@ -50,6 +50,8 @@ pub(crate) struct PropertiesSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 struct Heading {
     icon: EntryIcon,
+    /// 文件夹设的样式：改了当场看得到。
+    style: Option<FolderStyle>,
     title: String,
     subtitle: String,
 }
@@ -119,8 +121,8 @@ enum Row {
         current: Option<Option<FolderEmblem>>,
         editable: bool,
     },
-    /// 封面：现在用的图片名；`removable` 是有封面可去掉。
-    FolderCover {
+    /// 图标：现在用的叫什么；`removable` 是有选过的可去掉。
+    FolderIcon {
         note: Option<String>,
         editable: bool,
         removable: bool,
@@ -194,6 +196,7 @@ impl PropertiesSnapshot {
         let kind = single.details.kind();
         self.heading = Some(Heading {
             icon: path_entry_icon(icons, kind, &single.location.join(&single.name)),
+            style: single.folder_style.as_ref().ok().cloned(),
             title: display_name(&single.name),
             subtitle: heading_subtitle(single),
         });
@@ -251,6 +254,7 @@ impl PropertiesSnapshot {
                     instead: FileIcon::FILE,
                 },
             },
+            style: None,
             title: item_count_label(aggregate.target_count),
             subtitle: aggregate_type_label(aggregate),
         });
@@ -488,7 +492,7 @@ fn used_fraction(volume: &VolumeUsage) -> f32 {
     (used as f64 / volume.total_bytes as f64) as f32
 }
 
-/// 文件夹的「样式」：颜色、小图标、封面、重置。改的是窗口里所有的文件夹。`current` 是单个文件夹时它现在的样式；
+/// 文件夹的「样式」：颜色、小图标、图标、重置。图标整个换掉文件夹的样子，选了它颜色、小图标就不能改。改的是窗口里所有的文件夹。`current` 是单个文件夹时它现在的样式；
 /// `unavailable` 是这个盘存不了的原因；`failure` 是上一次改没改成的原因。
 fn folder_style_group(
     current: Option<&FolderStyle>,
@@ -496,7 +500,8 @@ fn folder_style_group(
     failure: Option<&str>,
 ) -> Group {
     let editable = unavailable.is_none();
-    let cover = current.map(|style| style.cover.clone());
+    let icon = current.map(|style| style.icon.as_ref());
+    let own_looks = editable && icon.flatten().is_none();
     let mut rows = Vec::new();
     if let Some(reason) = unavailable {
         rows.push(Row::Notice(Note::Hint(reason)));
@@ -506,23 +511,24 @@ fn folder_style_group(
     rows.extend([
         Row::FolderColor {
             current: current.map(|style| style.color),
-            editable,
+            editable: own_looks,
         },
         Row::FolderEmblem {
             current: current.map(|style| style.emblem),
-            editable,
+            editable: own_looks,
         },
-        Row::FolderCover {
-            note: cover.as_ref().map(|cover| match cover {
-                Some(cover) => cover
+        Row::FolderIcon {
+            note: icon.map(|icon| match icon {
+                Some(FolderIcon::Themed(name)) => name.to_string(),
+                Some(FolderIcon::Picture(picture)) => picture
                     .file_name()
-                    .unwrap_or(cover.as_os_str())
+                    .unwrap_or(picture.as_os_str())
                     .to_string_lossy()
                     .into_owned(),
-                None => tr!("No cover"),
+                None => tr!("Default"),
             }),
             editable,
-            removable: editable && cover != Some(None),
+            removable: editable && icon != Some(None),
         },
         Row::FolderReset {
             enabled: editable && current.is_none_or(|style| !style.is_default()),

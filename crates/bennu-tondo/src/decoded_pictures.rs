@@ -70,9 +70,9 @@ impl<K> Default for DecodedPictures<K> {
     }
 }
 
-impl<K: Copy + Eq + Hash> DecodedPictures<K> {
+impl<K: Clone + Eq + Hash> DecodedPictures<K> {
     pub(crate) fn look(&mut self, key: K) -> Look {
-        if let Some(image) = self.draw(key) {
+        if let Some(image) = self.draw(&key) {
             return Look::Ready(image);
         }
         match self.pictures.get(&key) {
@@ -86,10 +86,10 @@ impl<K: Copy + Eq + Hash> DecodedPictures<K> {
     }
 
     /// 解好了的拿来画；没有的不去解。
-    pub(crate) fn draw(&mut self, key: K) -> Option<tondo::Image> {
+    pub(crate) fn draw(&mut self, key: &K) -> Option<tondo::Image> {
         self.clock += 1;
         self.last_drawn = self.clock;
-        let Some(Picture::Ready(decoded)) = self.pictures.get_mut(&key) else {
+        let Some(Picture::Ready(decoded)) = self.pictures.get_mut(key) else {
             return None;
         };
         let image = decoded.image()?;
@@ -134,7 +134,7 @@ impl<K: Copy + Eq + Hash> DecodedPictures<K> {
                 return true;
             };
             if decoded.kept.is_some() && decoded.touched <= self.last_drawn {
-                drawn.push((decoded.touched, *key));
+                drawn.push((decoded.touched, key.clone()));
             }
             decoded.kept.is_some() || decoded.shown.is_alive()
         });

@@ -1,4 +1,4 @@
-//! 用 Tondo 画的窗口（设置、属性、LocalSend、发送到手机）：在同一个界面线程上跑、自己连 Wayland（或 X11），
+//! 用 Tondo 画的窗口（设置、属性、选择图标、LocalSend、发送到手机）：在同一个界面线程上跑、自己连 Wayland（或 X11），
 //! 和主窗口在同一个进程里。
 //!
 //! 主窗口每次 `update` 完把开着的窗口要显示的东西整理成一份 [`WindowsSnapshot`] 交过去（变了才交）；窗口里的
@@ -8,6 +8,7 @@
 
 mod app;
 mod devices;
+mod icon_picker;
 mod local_send;
 #[cfg(test)]
 mod outline_tests;

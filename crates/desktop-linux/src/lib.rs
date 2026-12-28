@@ -38,8 +38,9 @@ pub use admin_files::{
 };
 pub use applications::{
     application_icon_file, applications_for_type, command_argument, default_application,
-    default_openings, open_path, open_paths_with, other_applications, Application, ApplicationIcon,
-    ApplicationLaunch, CommandHost, DefaultOpening, DefaultOpenings, TypeApplications,
+    default_openings, installed_applications, open_path, open_paths_with, other_applications,
+    Application, ApplicationIcon, ApplicationLaunch, CommandHost, DefaultOpening, DefaultOpenings,
+    TypeApplications,
 };
 pub use desktop_notifications::{publish_desktop_notification, DesktopNotificationError};
 pub use display_renderer::{detect_display_renderer_gpu, DisplayRendererGpu};
@@ -64,7 +65,7 @@ pub use file_manager_activation::{
     StandardFileManagerServiceStatus, FILE_MANAGER1_BUS_NAME, FILE_MANAGER1_OBJECT_PATH,
     FILE_MANAGER_ACTIVATION_BUS_NAME, FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
-pub use icon_theme::IconTheme;
+pub use icon_theme::{IconContext, IconTheme};
 pub use launcher_file::{
     launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherList, LauncherProblem,
     LauncherShortcut, LauncherSwitch, LauncherText, OtherKey,

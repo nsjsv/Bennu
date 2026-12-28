@@ -3,6 +3,7 @@
 
 use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::icons::IconSymbol;
+use file_core::{FolderIcon, FolderStyle};
 use tondo_ui::{space, Element, Icon};
 
 use super::app::WindowsApp;
@@ -71,11 +72,21 @@ impl WindowsApp {
         self.pictures.icons.symbol(symbol)
     }
 
-    /// 文件、文件夹的图标，和主窗口的一样。
-    pub(super) fn entry_icon(&self, icon: EntryIcon, size: f32) -> Element<Self> {
+    /// 文件、文件夹的图标，和主窗口的一样；文件夹设了样式的按样式画。
+    pub(super) fn styled_entry_icon(
+        &self,
+        icon: EntryIcon,
+        style: Option<&FolderStyle>,
+        size: f32,
+    ) -> Element<Self> {
         self.pictures
             .icons
-            .entry_icon(icon, self.snapshot.dark, size)
+            .styled_entry_icon(icon, style, self.snapshot.dark, size)
+    }
+
+    /// 「选择图标」里的一格。
+    pub(super) fn folder_icon(&self, icon: &FolderIcon, size: f32) -> Element<Self> {
+        self.pictures.icons.folder_icon(icon, size)
     }
 
     /// 配色缩略图。

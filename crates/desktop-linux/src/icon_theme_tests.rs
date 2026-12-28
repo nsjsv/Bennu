@@ -197,3 +197,56 @@ fn a_theme_that_is_not_installed_says_so_and_leaves_the_base_icons() {
     installed.theme("own", "Gone", "", &[FIXED_48], &[]);
     assert_eq!(installed.load("Gone").name(), Some("Gone"));
 }
+
+/// 挑图标时列出来的：一个名字一次、照自己主题归的类，界面自己上色的单色图标和动画不列；列出来的都找得到文件。
+#[test]
+fn every_pickable_icon_is_listed_once_under_its_own_themes_category() {
+    let installed = Installed::new();
+    const PLACES: (&str, &str) = ("48/places", "Size=48\nContext=Places");
+    const APPS: (&str, &str) = ("48/apps", "Size=48\nContext=Applications");
+    const SMALL_PLACES: (&str, &str) = ("16/places", "Size=16\nContext=Places");
+    const ANIMATIONS: (&str, &str) = ("48/animations", "Size=48\nContext=Animations");
+    installed.theme(
+        "shared",
+        "Leaf",
+        "Branch",
+        &[PLACES, SMALL_PLACES, ANIMATIONS],
+        &[
+            "48/places/folder-games.svg",
+            "16/places/folder-games.svg",
+            "48/places/folder-games-symbolic.svg",
+            "48/places/org.example.Camp.png",
+            "48/places/README.txt",
+            "48/animations/working.svg",
+        ],
+    );
+    installed.theme(
+        "shared",
+        "Branch",
+        "",
+        &[APPS, FIXED_48],
+        &[
+            "48/apps/folder-games.svg",
+            "48/apps/painter.svg",
+            "48/mimetypes/text.svg",
+        ],
+    );
+    std::fs::write(installed.root("shared").join("loose.png"), "").unwrap();
+    let theme = installed.load("Leaf");
+
+    let icons = theme.icons();
+    // `/usr/share/pixmaps` 里有什么看这台电脑。
+    for (name, context) in [
+        ("folder-games", IconContext::Places),
+        ("org.example.Camp", IconContext::Places),
+        ("painter", IconContext::Applications),
+        ("text", IconContext::Other),
+        ("loose", IconContext::Applications),
+    ] {
+        assert_eq!(icons.get(name), Some(&context), "{name}");
+        assert!(theme.application_file(name, 48).is_some(), "{name}");
+    }
+    for name in ["folder-games-symbolic", "README", "working"] {
+        assert!(!icons.contains_key(name), "{name}");
+    }
+}

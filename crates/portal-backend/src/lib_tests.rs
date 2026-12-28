@@ -106,9 +106,9 @@ fn an_idle_chooser_does_not_follow_the_system_icons() {
     daemon.look.file_icon_style = bennu_theme::file_icons::FileIconStyle::System;
     let theme = std::sync::Arc::new(desktop_linux::IconTheme::load(None));
     drop(update(&mut daemon, Message::SystemIconThemeChanged(theme)));
-    assert!(daemon.followed_icon_theme().is_none());
+    assert!(daemon.icon_theme_in_use().is_none());
 
     let window = window::Id::unique();
     daemon.windows.insert(window, session_with_title(None));
-    assert!(daemon.followed_icon_theme().is_some());
+    assert!(daemon.icon_theme_in_use().is_some());
 }

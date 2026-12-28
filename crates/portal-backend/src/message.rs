@@ -26,6 +26,8 @@ pub(crate) enum Message {
     SystemModeChanged(bennu_theme::AppearanceMode),
     /// 系统的图标主题：开始跟随时报一次现在的，之后每换一次报一次。
     SystemIconThemeChanged(Arc<desktop_linux::IconTheme>),
+    /// 画到了文件夹自己选的主题图标，手上还没有主题。
+    IconThemeWanted,
     Session(window::Id, SessionMessage),
     /// ffmpeg 编码器探测完了：发给每个选择窗（能转换的格式可能多了）。
     ConversionEncodersProbed(file_core::ConversionEncoderAvailability),

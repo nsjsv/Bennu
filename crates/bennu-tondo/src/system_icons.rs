@@ -1,13 +1,14 @@
-//! 系统图标主题里的文件图标：画到哪种才在后台去找、去解，每种解一次。图标文件可能是网上下来的主题带的，交给受限的
-//! 解码进程解。没选「跟随系统」时这里什么都没有。
+//! 系统图标主题里的图标（文件图标「跟随系统」时的、用户给文件夹选的）和用户选的图片：画到哪个才在后台去找、去解，
+//! 每个解一次。图标文件可能是网上下来的主题带的，交给受限的解码进程解。都没有时这里什么都没有。
 
-use std::cell::RefCell;
-use std::path::Path;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bennu_preview::system_icon::SystemIcon;
 use desktop_linux::IconTheme;
+use file_core::FolderIcon;
 use sandboxed_decoding::protocol::{DecodeBound, RasterSource};
 use sandboxed_decoding::{BuiltinOutcome, DecoderPool, SourceFile};
 use tondo_ui::{delayed, image, Element, Handle};
@@ -58,11 +59,20 @@ impl Grade {
     }
 }
 
+/// 要哪个图标。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Wanted {
+    /// 主题里代表这种条目的。
+    Kind(SystemIcon),
+    /// 用户给文件夹选的。
+    Chosen(FolderIcon),
+}
+
 /// 第几次换的主题里的哪个图标、哪一档。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct IconKey {
     round: u64,
-    icon: SystemIcon,
+    icon: Wanted,
     grade: Grade,
 }
 
@@ -73,12 +83,22 @@ pub struct SystemIcons {
     round: u64,
     known: RefCell<DecodedPictures<IconKey>>,
     fetcher: Option<Box<dyn Fn(WantedIcon) + Send>>,
+    /// 要画用户按名字选的图标、手上却没有主题：说一声，由应用去读。说过就不再说。
+    ask_for_theme: Option<Box<dyn Fn() + Send>>,
+    asked_for_theme: Cell<bool>,
 }
 
 /// 要去找、去解的一个图标。
 struct WantedIcon {
     key: IconKey,
-    theme: Arc<IconTheme>,
+    place: Place,
+}
+
+/// 去哪儿找。
+enum Place {
+    Kind(Arc<IconTheme>, SystemIcon),
+    Named(Arc<IconTheme>, Arc<str>),
+    File(PathBuf),
 }
 
 /// 找来的；主题里没有、解不了的没有图。
@@ -99,13 +119,17 @@ pub(crate) enum SystemIconShown {
 }
 
 impl SystemIcons {
-    /// 应用开始跑时调一次：以后在 `executor` 上找、解，好了经 `app` 交回 `icons` 指的这一份。
+    /// 应用开始跑时调一次：以后在 `executor` 上找、解，好了经 `app` 交回 `icons` 指的这一份。`want_theme` 是没选
+    /// 「跟随系统」也要用到主题时叫的，应用读好了照旧经 [`Self::follow`] 交来。
     pub fn fetch_on<A: 'static>(
         &mut self,
         executor: tokio::runtime::Handle,
         app: Handle<A>,
         icons: fn(&mut A) -> &mut Self,
+        want_theme: fn(&mut A),
     ) {
+        let asked = app.clone();
+        self.ask_for_theme = Some(Box::new(move || asked.update(want_theme)));
         self.fetcher = Some(Box::new(move |wanted| {
             let app = app.clone();
             executor.spawn(async move {
@@ -115,7 +139,7 @@ impl SystemIcons {
         }));
     }
 
-    /// 系统现在用的主题；不跟随系统时没有。
+    /// 系统现在用的主题；用不着时没有。
     pub fn follow(&mut self, theme: Option<&Arc<IconTheme>>) {
         let same = self.theme.as_ref() == theme;
         // 内容一样也换上新读的那一份：同一份的下次比得出没换，不用整份比。
@@ -133,9 +157,29 @@ impl SystemIcons {
         }
     }
 
+    /// 主题里代表这种条目的图标，`side` 见方；没有的画 `instead`。
     pub(crate) fn drawn<A: 'static>(
         &self,
         icon: SystemIcon,
+        side: f32,
+        instead: impl FnOnce() -> Element<A>,
+    ) -> (Element<A>, SystemIconShown) {
+        self.picture(Wanted::Kind(icon), side, instead)
+    }
+
+    /// 用户给文件夹选的图标，`side` 见方；找不到（主题卸了、图片删了）、解不了的画 `instead`。
+    pub(crate) fn chosen<A: 'static>(
+        &self,
+        icon: &FolderIcon,
+        side: f32,
+        instead: impl FnOnce() -> Element<A>,
+    ) -> (Element<A>, SystemIconShown) {
+        self.picture(Wanted::Chosen(icon.clone()), side, instead)
+    }
+
+    fn picture<A: 'static>(
+        &self,
+        icon: Wanted,
         side: f32,
         instead: impl FnOnce() -> Element<A>,
     ) -> (Element<A>, SystemIconShown) {
@@ -153,13 +197,16 @@ impl SystemIcons {
     }
 
     /// 要的那一档没好时，手上有别的档先用它，不空着。
-    fn look(&self, icon: SystemIcon, grade: Grade) -> Look {
-        let (Some(theme), Some(fetcher)) = (&self.theme, &self.fetcher) else {
+    fn look(&self, icon: Wanted, grade: Grade) -> Look {
+        let Some(fetcher) = &self.fetcher else {
+            return Look::Decoding;
+        };
+        let Some(place) = self.place(&icon) else {
             return Look::Decoding;
         };
         let key = |grade| IconKey {
             round: self.round,
-            icon,
+            icon: icon.clone(),
             grade,
         };
         let mut known = self.known.borrow_mut();
@@ -167,30 +214,51 @@ impl SystemIcons {
         if matches!(look, Look::New) {
             fetcher(WantedIcon {
                 key: key(grade),
-                theme: Arc::clone(theme),
+                place,
             });
         }
         if matches!(look, Look::New | Look::Decoding) {
             let others = Grade::ALL.into_iter().rev();
-            if let Some(picture) = others.map(key).find_map(|other| known.draw(other)) {
+            if let Some(picture) = others.map(key).find_map(|other| known.draw(&other)) {
                 return Look::Ready(picture);
             }
         }
         look
     }
+
+    /// 要用主题、主题还没读到时没有；没人在读的叫应用去读。
+    fn place(&self, icon: &Wanted) -> Option<Place> {
+        let theme = self.theme.as_ref().map(Arc::clone);
+        match icon {
+            Wanted::Kind(icon) => Some(Place::Kind(theme?, *icon)),
+            Wanted::Chosen(FolderIcon::Picture(file)) => Some(Place::File(file.clone())),
+            Wanted::Chosen(FolderIcon::Themed(name)) => {
+                if theme.is_none() {
+                    self.ask_for_theme();
+                }
+                Some(Place::Named(theme?, Arc::clone(name)))
+            }
+        }
+    }
+
+    fn ask_for_theme(&self) {
+        if let (Some(ask), false) = (&self.ask_for_theme, self.asked_for_theme.replace(true)) {
+            ask();
+        }
+    }
 }
 
 impl WantedIcon {
     async fn fetch(self) -> FetchedIcon {
-        let Self { key, theme } = self;
-        let file = tokio::task::spawn_blocking(move || {
-            let names = key.icon.names();
-            let file = theme.file(&names, key.grade.size())?;
-            // 像素图没法放大，直接找够大的；画的图多大都清楚，用专门给这个大小画的那张。
-            match is_svg(&file) {
-                true => Some(file),
-                false => theme.file(&names, key.grade.pixels()),
+        let Self { key, place } = self;
+        let grade = key.grade;
+        let file = tokio::task::spawn_blocking(move || match place {
+            Place::Kind(theme, icon) => {
+                let names = icon.names();
+                fitting(grade, |size| theme.file(&names, size))
             }
+            Place::Named(theme, name) => fitting(grade, |size| theme.application_file(&name, size)),
+            Place::File(file) => Some(file),
         })
         .await
         .expect("找文件不会 panic");
@@ -199,6 +267,15 @@ impl WantedIcon {
             None => None,
         };
         FetchedIcon { key, image }
+    }
+}
+
+/// 像素图没法放大，直接找够大的；画的图多大都清楚，用专门给这个大小画的那张。
+fn fitting(grade: Grade, find: impl Fn(u16) -> Option<PathBuf>) -> Option<PathBuf> {
+    let file = find(grade.size())?;
+    match is_svg(&file) {
+        true => Some(file),
+        false => find(grade.pixels()),
     }
 }
 

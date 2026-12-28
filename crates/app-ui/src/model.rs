@@ -565,6 +565,8 @@ pub(crate) enum Message {
     SearchServiceIncidentDetailsCopyRequested(SearchServiceDiagnosticKind),
     SystemModeChanged(AppearanceMode),
     SystemIconThemeChanged(std::sync::Arc<desktop_linux::IconTheme>),
+    /// 画到了文件夹自己选的主题图标，手上还没有主题。
+    IconThemeWanted,
     MatugenColorsUpdated(Result<Option<MatugenColors>, String>),
     /// 存成功时带着写下的那份设置。
     UserPreferencesSaved(Result<crate::config::UserPreferences, String>),

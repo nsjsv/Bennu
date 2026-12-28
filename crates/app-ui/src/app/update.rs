@@ -603,6 +603,10 @@ impl FileBrowser {
             }
             Message::SystemIconThemeChanged(theme) => {
                 self.system_icon_theme = Some(theme);
+                self.list_pickable_icons()
+            }
+            Message::IconThemeWanted => {
+                self.icon_theme_wanted = true;
                 Task::none()
             }
             Message::MatugenColorsUpdated(Ok(colors)) => {

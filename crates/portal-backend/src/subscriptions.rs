@@ -24,7 +24,7 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
         Subscription::run(bridge_events),
         Subscription::run(system_mode_changes),
     ];
-    if daemon.shows_system_icons() {
+    if daemon.uses_icon_theme() {
         subscriptions.push(Subscription::run(icon_theme_changes));
     }
     // 媒体播放/帧流订阅（主软件 app.rs 的 gating 模式：读引擎活跃态，

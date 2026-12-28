@@ -7,6 +7,8 @@ use bennu_preview::info_overlay::InfoRow;
 use file_core::{FileKind, VolumeUsage};
 use tokio_util::sync::CancellationToken;
 
+use crate::app::{IconPicker, IconPickerMessage};
+
 /// 看谁的属性：至少一个。每条读取进度、每画一次都带着它，几万个也不抄。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FilePropertiesTargetSet {
@@ -94,8 +96,9 @@ pub(crate) enum FilePropertiesMessage {
     TargetsChosen(FilePropertiesTargetSet),
     /// 「样式」里改了一项：改在所有选中的文件夹上。
     FolderStyleEdited(file_core::FolderStyleEdit),
-    /// 「选封面图…」：打开文件选择对话框。
-    FolderCoverRequested,
+    /// 打开「选择图标」窗口。
+    FolderIconPickerRequested,
+    IconPicker(IconPickerMessage),
     FolderStyleWritten(FilePropertiesRequest, file_core::FolderStyleChangeReport),
     /// 顶栏的刷新按钮或刷新键：全部重读。
     RefreshRequested,
@@ -130,6 +133,8 @@ pub(crate) struct FilePropertiesState {
     pub(crate) unsettled_changes: Option<FilePropertiesReread>,
     /// 上一次改样式没改成的原因（几个文件夹里有改不了的也算）。
     pub(crate) folder_style_failure: Option<String>,
+    /// 「选择图标」窗口开着时在挑什么。
+    pub(crate) icon_picker: Option<IconPicker>,
 }
 
 impl FilePropertiesState {
@@ -142,6 +147,7 @@ impl FilePropertiesState {
             load_cancel: cancellation,
             unsettled_changes: None,
             folder_style_failure: None,
+            icon_picker: None,
         }
     }
 

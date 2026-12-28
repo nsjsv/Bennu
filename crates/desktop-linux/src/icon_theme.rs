@@ -1,7 +1,9 @@
 //! 图标主题：照 freedesktop 的 Icon Theme 规范读一个主题和它的上级，按名字、大小找图标文件。
 //! 要读盘，在阻塞线程上用。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +17,41 @@ const UNTHEMED_FOLDER: &str = "/usr/share/pixmaps";
 /// 规范里还有 XPM，内置解码器不认。
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
 const DEFAULT_THRESHOLD: u16 = 2;
+
+/// 主题作者给一个文件夹的图标归的类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IconContext {
+    Places,
+    Applications,
+    FileTypes,
+    Devices,
+    Emblems,
+    Emotes,
+    Actions,
+    Status,
+    /// 没写、少见的（国旗、分类）。
+    Other,
+}
+
+impl IconContext {
+    /// 动画的一帧帧拼在一张图里，不是一个图标：没有。
+    fn read(written: Option<&str>) -> Option<Self> {
+        Some(
+            match written.unwrap_or_default().to_ascii_lowercase().as_str() {
+                "animations" => return None,
+                "places" => Self::Places,
+                "applications" | "apps" => Self::Applications,
+                "mimetypes" | "filetypes" => Self::FileTypes,
+                "devices" => Self::Devices,
+                "emblems" => Self::Emblems,
+                "emotes" => Self::Emotes,
+                "actions" => Self::Actions,
+                "status" => Self::Status,
+                _ => Self::Other,
+            },
+        )
+    }
+}
 
 /// 读好的一个主题。之后装上、删掉的主题要重新读才看得见。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +71,8 @@ struct IconFolder {
     pixels: RangeInclusive<u16>,
     /// 给几倍屏画的。
     scale: u16,
+    /// 放动画的没有。
+    context: Option<IconContext>,
 }
 
 impl IconTheme {
@@ -87,12 +126,28 @@ impl IconTheme {
     }
 
     /// 程序的图标：主题里没有时，不属于哪个主题的也找。
-    pub(crate) fn application_file(&self, name: &str, size: u16) -> Option<PathBuf> {
+    pub fn application_file(&self, name: &str, size: u16) -> Option<PathBuf> {
         self.file(&[name.to_owned()], size).or_else(|| {
             self.unthemed
                 .iter()
                 .find_map(|folder| icon_in(folder, name))
         })
+    }
+
+    /// 挑得出来的每个图标的名字和类别，一个名字一次；自己和上级都有的照自己的归类。界面自己上色的单色图标
+    /// （`-symbolic`）不算：照原样画，在深色底上看不见。
+    pub fn icons(&self) -> HashMap<String, IconContext> {
+        let themed = self.layers.iter().flatten();
+        let themed = themed.filter_map(|folder| Some((folder.path.as_path(), folder.context?)));
+        let unthemed = self.unthemed.iter();
+        let unthemed = unthemed.map(|folder| (folder.as_path(), IconContext::Applications));
+        let mut icons = HashMap::new();
+        for (folder, context) in themed.chain(unthemed) {
+            for name in names_in(folder) {
+                icons.entry(name).or_insert(context);
+            }
+        }
+        icons
     }
 }
 
@@ -111,6 +166,32 @@ fn icon_in(folder: &Path, name: &str) -> Option<PathBuf> {
         .iter()
         .map(|extension| folder.join(format!("{name}.{extension}")))
         .find(|file| file.is_file())
+}
+
+/// 一个文件夹读不了只少它里面的，记下来，别的照样列。
+fn names_in(folder: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(folder)
+        .and_then(|entries| entries.map(|entry| Ok(entry?.file_name())).collect());
+    let files: Vec<OsString> = match files {
+        Ok(files) => files,
+        // 不属于主题的那几处多半没有。
+        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            tracing::warn!(folder = %folder.display(), %error, "a folder of icons could not be read");
+            return Vec::new();
+        }
+    };
+    files
+        .iter()
+        .filter_map(|file| {
+            let (name, extension) = file.to_str()?.rsplit_once('.')?;
+            let pickable = EXTENSIONS.contains(&extension)
+                && !name.is_empty()
+                && !name.ends_with("-symbolic")
+                && !name.ends_with(".symbolic");
+            pickable.then(|| name.to_owned())
+        })
+        .collect()
 }
 
 /// 装着没有。`seen` 里的不再读：上级可以绕成圈。
@@ -163,6 +244,7 @@ fn read_theme(roots: &[PathBuf], name: &str) -> Option<(Vec<IconFolder>, Vec<Str
         let Some((pixels, scale)) = folder_sizes(&index, folder) else {
             continue;
         };
+        let context = IconContext::read(index.value(folder, "Context").as_deref());
         folders.extend(
             roots
                 .iter()
@@ -172,6 +254,7 @@ fn read_theme(roots: &[PathBuf], name: &str) -> Option<(Vec<IconFolder>, Vec<Str
                     path,
                     pixels: pixels.clone(),
                     scale,
+                    context,
                 }),
         );
     }

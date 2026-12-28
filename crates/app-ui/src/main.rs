@@ -40,6 +40,7 @@ mod duplicates;
 mod folder_comparison;
 mod folder_tree;
 mod formatting;
+mod icon_catalog;
 mod info_panel;
 mod latest_release;
 mod list_cell_text;

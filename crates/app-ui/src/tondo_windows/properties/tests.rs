@@ -70,6 +70,7 @@ fn loaded(snapshot: FilePropertiesSnapshot) -> FilePropertiesState {
         load_cancel: CancellationToken::new(),
         unsettled_changes: None,
         folder_style_failure: None,
+        icon_picker: None,
     }
 }
 
@@ -221,6 +222,40 @@ fn a_folder_changes_its_color_and_resets_its_style() {
             FilePropertiesMessage::ApplyPermissionsToEnclosedItems
         )]
     ));
+}
+
+/// 图标把文件夹的样子整个换掉：写着用的哪个，颜色不能改，去掉它才行。
+#[test]
+fn a_folder_with_its_own_icon_sets_its_color_aside() {
+    let mut state = folder();
+    let FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Single(single)) =
+        &mut state.load_state
+    else {
+        unreachable!("读好的单个文件夹");
+    };
+    single.folder_style = Ok(FolderStyle {
+        icon: Some(FolderIcon::Themed("folder-games".into())),
+        ..FolderStyle::default()
+    });
+    let mut window = open(state);
+    assert!(window.find("folder-games").is_some());
+
+    let blue = window.words("Blue");
+    window.click(blue);
+    assert!(window.sent().is_empty());
+
+    let remove = window.words("Remove");
+    window.click(remove);
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::FileProperties(
+                FilePropertiesMessage::FolderStyleEdited(file_core::FolderStyleEdit::Icon(None))
+            )]
+        ),
+        "{sent:?}"
+    );
 }
 
 #[test]

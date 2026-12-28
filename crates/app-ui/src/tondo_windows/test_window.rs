@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tondo::accesskit::Role;
 use tondo::{
-    Application, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers, PointerButton,
-    Size, WindowId, WindowRequests,
+    Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
+    PointerButton, ScrollDelta, Size, WindowId, WindowRequests,
 };
 
 use super::app::{SideWindow, WindowsApp};
@@ -135,6 +135,13 @@ impl Opened {
             y,
             button: PointerButton::Primary,
         });
+    }
+
+    /// 只把滚动交进去，不画。
+    pub(super) fn scroll(&mut self, (x, y): (f64, f64), delta: ScrollDelta, axis: Axis) {
+        let event = InputEvent::Scroll { x, y, axis, delta };
+        self.runtime
+            .input(self.window, event, &mut WindowRequests::default());
     }
 
     pub(super) fn click(&mut self, spot: (f64, f64)) {

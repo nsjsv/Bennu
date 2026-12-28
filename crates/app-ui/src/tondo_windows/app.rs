@@ -23,14 +23,17 @@ use crate::shortcuts::KeyPress;
 pub(crate) enum SideWindow {
     Settings,
     Properties,
+    /// 从属性窗口里打开的「选择图标」。
+    IconPicker,
     LocalSend,
     SendToPhone,
 }
 
 impl SideWindow {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Settings,
         Self::Properties,
+        Self::IconPicker,
         Self::LocalSend,
         Self::SendToPhone,
     ];
@@ -102,6 +105,8 @@ pub(crate) enum InputField {
     AddressPort,
     /// 设置里给标签打名字。
     TagName(TagNamingTarget),
+    /// 「选择图标」里搜图标。
+    IconSearch,
 }
 
 impl InputField {
@@ -143,6 +148,10 @@ impl WindowsApp {
         // 收掉的窗口不一定再报失焦，同一个窗口再开时要能重新报。
         let open = snapshot.open_windows();
         self.focused = self.focused.filter(|window| open.contains(window));
+        // 「选择图标」一开就能打字搜。
+        if snapshot.icon_picker.is_some() && self.snapshot.icon_picker.is_none() {
+            self.typing = Some((InputField::IconSearch, String::new()));
+        }
         self.snapshot = snapshot;
         // 名字交了、不要了，框就收掉，不会再报失焦：草稿跟着丢，下次打开不带着上次的字。
         let settings = self.snapshot.settings.as_ref();
@@ -321,6 +330,14 @@ impl App for WindowsApp {
                 super::properties::MIN_SIZE,
             ));
         }
+        if snapshot.icon_picker.is_some() {
+            windows.push(self.window(
+                SideWindow::IconPicker,
+                tr!("Choose an Icon - Bennu"),
+                super::icon_picker::DEFAULT_SIZE,
+                super::icon_picker::MIN_SIZE,
+            ));
+        }
         if snapshot.local_send.is_some() {
             windows.push(self.window(
                 SideWindow::LocalSend,
@@ -346,6 +363,10 @@ impl App for WindowsApp {
             Some(SideWindow::Settings) => snapshot.settings.as_ref().map(|each| each.view(self)),
             Some(SideWindow::Properties) => {
                 snapshot.properties.as_ref().map(|each| each.view(self))
+            }
+            Some(SideWindow::IconPicker) => {
+                let picker = snapshot.icon_picker.as_ref();
+                picker.map(|picker| super::icon_picker::view(picker, self))
             }
             Some(SideWindow::LocalSend) => snapshot.local_send.as_ref().map(|each| each.view(self)),
             Some(SideWindow::SendToPhone) => {
@@ -432,12 +453,12 @@ impl App for WindowsApp {
     }
 
     fn started(&mut self, handle: Handle<Self>) {
-        self.pictures
-            .icons
-            .system_icons
-            .fetch_on(self.executor.clone(), handle.clone(), |app| {
-                &mut app.pictures.icons.system_icons
-            });
+        self.pictures.icons.system_icons.fetch_on(
+            self.executor.clone(),
+            handle.clone(),
+            |app| &mut app.pictures.icons.system_icons,
+            |app| app.send(Message::IconThemeWanted),
+        );
         let link = Arc::clone(&self.link);
         let mut link = link
             .lock()

@@ -360,6 +360,7 @@ fn browser_with_loaded_properties(
         load_cancel: CancellationToken::new(),
         unsettled_changes: None,
         folder_style_failure: None,
+        icon_picker: None,
     });
     browser.properties_load_generation = generation;
     browser

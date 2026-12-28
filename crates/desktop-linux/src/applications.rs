@@ -103,10 +103,24 @@ pub async fn applications_for_type(
 pub async fn other_applications(
     languages: &'static [&'static str],
 ) -> Result<Vec<Application>, OpenError> {
+    shown_applications(languages, opens_files).await
+}
+
+/// 系统里所有该显示的程序，按名字排好。
+pub async fn installed_applications(
+    languages: &'static [&'static str],
+) -> Result<Vec<Application>, OpenError> {
+    shown_applications(languages, |_| true).await
+}
+
+async fn shown_applications(
+    languages: &'static [&'static str],
+    wanted: fn(&gio::AppInfo) -> bool,
+) -> Result<Vec<Application>, OpenError> {
     let applications = run_on_gio_thread(move |_| async move {
         let mut applications = gio::AppInfo::all()
             .into_iter()
-            .filter(|app| app.should_show() && opens_files(app))
+            .filter(|app| app.should_show() && wanted(app))
             .filter_map(|app| application(&app, languages))
             .collect::<Vec<_>>();
         applications.sort_by_cached_key(|application| application.name.to_lowercase());

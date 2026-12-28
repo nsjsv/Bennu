@@ -37,7 +37,7 @@ impl Thumbnails {
 
     /// 这张已经解好了就拿来画；没解的不去解（要的那一张还没好，先拿手上别的尺寸顶着）。
     pub fn at_hand(&mut self, handle: &Handle) -> Option<tondo::Image> {
-        self.draw(handle.id())
+        self.draw(&handle.id())
     }
 
     /// 这张画上去就行，这里不用留：预览占位的大图一张几 MB，看完不会滚回来再要。

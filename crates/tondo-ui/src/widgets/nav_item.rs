@@ -35,6 +35,9 @@ const RIGHT_GAP: f32 = 4.0;
 pub(super) struct NavItem<S: 'static> {
     pub(super) label: String,
     pub(super) mark: NavMark,
+    /// 代替 `mark` 的一样；交给树以后就空了，画没画着看 `pictured`。
+    pub(super) picture: Option<Element<S>>,
+    pub(super) pictured: bool,
     pub(super) depth: usize,
     pub(super) presence: Presence,
     pub(super) selected: bool,
@@ -159,7 +162,7 @@ impl<S: 'static> Widget<S> for NavItem<S> {
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
         let incoming: NavItem<S> = newer(newer_widget);
-        let looks = |item: &Self| (item.presence, item.selected, item.picked);
+        let looks = |item: &Self| (item.presence, item.selected, item.picked, item.pictured);
         let mut change = Change::paint_if(
             &(&self.mark, looks(self)),
             &(&incoming.mark, looks(&incoming)),
@@ -176,12 +179,13 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         change
     }
 
-    /// 颜色点、转圈，箭头，右边的一样。
+    /// 颜色点、代替图标的、转圈，箭头，右边的一样。
     fn children(&mut self, _app: &S) -> Children<S> {
-        let mark = match (&self.mark, self.presence) {
-            (_, Presence::Busy) => Some(progress_ring(None).size(ICON).into()),
-            (NavMark::Dots(colors), _) => Some(dots(colors.clone()).size(DOT).into()),
-            (NavMark::Icon(_), _) => None,
+        let mark = match (self.picture.take(), &self.mark, self.presence) {
+            (_, _, Presence::Busy) => Some(progress_ring(None).size(ICON).into()),
+            (Some(picture), _, _) => Some(picture),
+            (None, NavMark::Dots(colors), _) => Some(dots(colors.clone()).size(DOT).into()),
+            (None, NavMark::Icon(_), _) => None,
         };
         // 哪个是哪个按 key 认：图标换成转圈时右边的还是原来那个。
         let mark = mark.map(|mark: Element<S>| mark.key("mark"));
@@ -228,7 +232,9 @@ impl<S: 'static> Widget<S> for NavItem<S> {
         }
         let own = constraints.min;
         let children = cx.children();
-        let marked = matches!(self.mark, NavMark::Dots(_)) || self.presence == Presence::Busy;
+        let marked = matches!(self.mark, NavMark::Dots(_))
+            || self.pictured
+            || self.presence == Presence::Busy;
         let (marks, right) = children.split_at(usize::from(marked));
         if let [mark] = *marks {
             let extent = cx.measure(mark, Constraints::new(own.width, own.height));
@@ -280,7 +286,8 @@ impl<S: 'static> Widget<S> for NavItem<S> {
             icon,
             icon,
         );
-        if let (NavMark::Icon(mark), Presence::Here | Presence::Away) = (&self.mark, self.presence)
+        if let (NavMark::Icon(mark), false, Presence::Here | Presence::Away) =
+            (&self.mark, self.pictured, self.presence)
         {
             let color = match (lit, here) {
                 (true, _) => palette.accent_ink,

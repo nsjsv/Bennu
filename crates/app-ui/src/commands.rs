@@ -46,6 +46,8 @@ mod config_persistence;
 pub(crate) use config_persistence::{save_app_config_command, save_user_preferences_command};
 mod file_chooser;
 pub(crate) use file_chooser::{choose_directory, choose_file, choose_picture};
+mod icon_catalog;
+pub(crate) use icon_catalog::list_icons;
 mod launcher;
 pub(crate) use launcher::{launcher_icon_command, read_launcher, save_launcher};
 mod open_with;

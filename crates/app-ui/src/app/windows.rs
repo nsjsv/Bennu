@@ -237,6 +237,7 @@ impl FileBrowser {
         match window {
             SideWindow::Settings => return self.close_settings_window(),
             SideWindow::Properties => self.close_properties_window(),
+            SideWindow::IconPicker => self.close_icon_picker(),
             SideWindow::LocalSend => self.close_local_send_window(),
             SideWindow::SendToPhone => self.close_send_to_phone_window(),
         }

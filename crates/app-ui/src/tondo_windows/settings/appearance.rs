@@ -198,7 +198,8 @@ impl AppearancePage {
                 &config.file_icon_style,
             ),
             icons_note: browser
-                .followed_icon_theme()
+                .icon_theme_in_use()
+                .filter(|_| config.file_icon_style == FileIconStyle::System)
                 .map(|theme| match theme.name() {
                     Some(name) => Note::Hint(tr!("Icon theme: %1", name)),
                     None => Note::Hint(tr!(

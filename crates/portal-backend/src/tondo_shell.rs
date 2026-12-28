@@ -184,7 +184,7 @@ impl PortalShell {
         self.preview_window.follow(&self.daemon.preview.engine);
         self.pictures
             .system_icons
-            .follow(self.daemon.followed_icon_theme());
+            .follow(self.daemon.icon_theme_in_use());
         self.spawn(task);
         self.listen();
     }
@@ -604,6 +604,7 @@ impl App for PortalShell {
             self.executor.handle().clone(),
             handle.clone(),
             |shell| &mut shell.pictures.system_icons,
+            |shell| shell.dispatch(crate::Message::IconThemeWanted),
         );
         self.handle = Some(handle);
         self.listen();

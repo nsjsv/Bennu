@@ -443,8 +443,8 @@ mod entries {
         assert_eq!((cover.path.as_path(), cover.len), (picture.as_path(), 9));
         assert_eq!(folders[1].folder_cover(), None);
         assert_eq!(
-            folders[1].folder_style().unwrap().cover.as_deref(),
-            Some(picture.as_path())
+            folders[1].folder_style().unwrap().icon,
+            Some(crate::FolderIcon::Picture(picture))
         );
     }
 
@@ -547,6 +547,32 @@ mod entries {
         assert_eq!(
             folders[1].folder_cover().unwrap().path,
             folders[1].path().join("pic.png")
+        );
+    }
+
+    /// 在这里选了主题里的图标，`.directory` 里的图片就不再顶上来。
+    #[test]
+    fn a_themed_icon_wins_over_the_directory_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = folder_with_directory_file(
+            directory.path(),
+            "games",
+            "[Desktop Entry]\nIcon=./pic.png\n",
+        );
+        let value = b"icon\0folder-games\0";
+        xattr::set(
+            folder.path(),
+            crate::folder_style::FOLDER_STYLE_ATTRIBUTE,
+            value,
+        )
+        .unwrap();
+
+        read_entry_attributes(std::slice::from_ref(&folder));
+
+        assert_eq!(folder.folder_cover(), None);
+        assert_eq!(
+            folder.folder_style().unwrap().icon,
+            Some(crate::FolderIcon::Themed("folder-games".into()))
         );
     }
 

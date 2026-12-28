@@ -75,7 +75,7 @@ impl PropertiesSnapshot {
 /// 大图标、名字（长了折行，能选）、一行灰字。
 fn heading_view(app: &WindowsApp, heading: &Heading) -> Item {
     row![
-        app.entry_icon(heading.icon, HEADING_ICON),
+        app.styled_entry_icon(heading.icon, heading.style.as_ref(), HEADING_ICON),
         column![
             tondo_ui::paragraph(heading.title.clone()).size(TextSize::Title),
             text(heading.subtitle.clone())
@@ -161,7 +161,7 @@ fn row_view(each: &Row) -> Item {
         Row::FolderEmblem { current, editable } => {
             setting(tr!("Emblem"), None, emblem_select(*current, *editable))
         }
-        Row::FolderCover {
+        Row::FolderIcon {
             note,
             editable,
             removable,
@@ -170,13 +170,13 @@ fn row_view(each: &Row) -> Item {
             if *editable {
                 choose = choose.on_press(|app: &mut WindowsApp| {
                     app.send(Message::FileProperties(
-                        FilePropertiesMessage::FolderCoverRequested,
+                        FilePropertiesMessage::FolderIconPickerRequested,
                     ));
                 });
             }
-            let remove = style_button(tr!("Remove"), *removable, FolderStyleEdit::Cover(None));
+            let remove = style_button(tr!("Remove"), *removable, FolderStyleEdit::Icon(None));
             trailing_setting(
-                tr!("Cover"),
+                tr!("Icon"),
                 note.clone().map(Note::Hint),
                 row![choose, remove].gap(6.0),
             )

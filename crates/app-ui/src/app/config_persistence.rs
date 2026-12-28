@@ -47,11 +47,16 @@ impl FileBrowser {
         self.persist_user_preferences_command()
     }
 
-    /// 文件图标跟着的系统图标主题；没选「跟随系统」、还没读到时没有。
-    pub(crate) fn followed_icon_theme(&self) -> Option<&Arc<IconTheme>> {
+    /// 要不要读着系统的图标主题：文件图标选了「跟随系统」，或者有文件夹自己选了主题里的图标。
+    pub(super) fn uses_icon_theme(&self) -> bool {
+        self.user_config.file_icon_style == FileIconStyle::System || self.icon_theme_wanted
+    }
+
+    /// 系统的图标主题；用不着、还没读到时没有。
+    pub(crate) fn icon_theme_in_use(&self) -> Option<&Arc<IconTheme>> {
         self.system_icon_theme
             .as_ref()
-            .filter(|_| self.user_config.file_icon_style == FileIconStyle::System)
+            .filter(|_| self.uses_icon_theme())
     }
 
     /// 设置的变都以持久化或采纳别的进程的改动收尾，这里是别处拿着的设置快照的唯一刷新点：
@@ -154,17 +159,21 @@ mod file_icon_style_tests {
     use super::*;
 
     #[test]
-    fn the_system_icon_theme_is_followed_only_while_it_is_chosen() {
+    fn the_system_icon_theme_is_used_only_while_something_is_drawn_from_it() {
         let (mut browser, _) = FileBrowser::new(config::default_user_config());
         drop(browser.update(Message::FileIconStyleSelected(FileIconStyle::System)));
-        assert!(browser.followed_icon_theme().is_none());
+        assert!(browser.icon_theme_in_use().is_none());
 
         let theme = Arc::new(IconTheme::load(None));
         drop(browser.update(Message::SystemIconThemeChanged(theme)));
-        assert!(browser.followed_icon_theme().is_some());
+        assert!(browser.icon_theme_in_use().is_some());
 
         drop(browser.update(Message::FileIconStyleSelected(FileIconStyle::Colored)));
-        assert!(browser.followed_icon_theme().is_none());
+        assert!(browser.icon_theme_in_use().is_none());
+
+        // 画到一个自己选了主题图标的文件夹。
+        drop(browser.update(Message::IconThemeWanted));
+        assert!(browser.icon_theme_in_use().is_some());
     }
 
     #[test]

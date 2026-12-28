@@ -1,4 +1,4 @@
-//! 属性窗口里的「样式」：改选中文件夹的颜色、小图标、封面。写在文件夹自己的扩展属性里
+//! 属性窗口里的「样式」：改选中文件夹的颜色、小图标、图标。写在文件夹自己的扩展属性里
 //! （`file_core::folder_style`）；主窗口里的条目靠文件夹监视器换上新样子，和标签一样。
 
 use std::sync::Arc;
@@ -35,21 +35,6 @@ impl FileBrowser {
             },
             move |report| {
                 Message::FileProperties(FilePropertiesMessage::FolderStyleWritten(request, report))
-            },
-        )
-    }
-
-    pub(super) fn request_properties_folder_cover(&mut self) -> Task<Message> {
-        Task::future(crate::commands::choose_picture(tr!("Choose a cover picture"))).then(
-            |chosen| match chosen {
-                Ok(Some(picture)) => Task::done(Message::FileProperties(
-                    FilePropertiesMessage::FolderStyleEdited(FolderStyleEdit::Cover(Some(picture))),
-                )),
-                Ok(None) => Task::none(),
-                Err(error) => {
-                    tracing::warn!(target: "app_ui::properties", %error, "the picture chooser failed");
-                    Task::none()
-                }
             },
         )
     }

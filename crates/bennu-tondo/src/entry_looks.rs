@@ -1,5 +1,7 @@
-//! 条目身上用户给的样子：文件夹设的颜色、小图标（规则在 `bennu_preview::folder_looks`），文件名旁的
+//! 条目身上用户给的样子：文件夹设的颜色、小图标（规则在 `bennu_preview::folder_looks`）、换成的图标，文件名旁的
 //! 标签圆点（颜色在 `bennu_preview::tag_looks`）。主窗口和文件选择门户都用。
+
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bennu_preview::entry_icons::{file_entry_icon, link_badge, EntryIcon};
 use bennu_preview::folder_looks::{
@@ -9,7 +11,7 @@ use bennu_preview::tag_looks::{shown_tag_dots, tag_rgb};
 use bennu_theme::entry_badges::{entry_badge_size, EntryBadge};
 use bennu_theme::file_icons::{FileIcon, FileIconStyle, FolderMotive};
 use bennu_theme::icons::IconSymbol;
-use file_core::{DirectoryEntry, FolderStyle, TagColor};
+use file_core::{DirectoryEntry, FolderIcon, FolderStyle, TagColor};
 use tondo::{Color, Image};
 use tondo_ui::{
     container, icon, image, layers, row, space, swap, text, Align, Corner, Edges, Element, Icon,
@@ -34,12 +36,16 @@ enum Shown {
     Colored,
     Monochrome,
     System(SystemIconShown),
+    /// 用户给文件夹选的哪一个（按内容算的号）。
+    Chosen(u64, SystemIconShown),
 }
 
 fn crossfading<A: 'static>((picture, shown): (Element<A>, Shown)) -> Element<A> {
     let picture = swap(picture.key(shown)).crossfading();
     match shown {
-        Shown::System(SystemIconShown::Awaiting) => picture.holding(PATIENCE).into(),
+        Shown::System(SystemIconShown::Awaiting) | Shown::Chosen(_, SystemIconShown::Awaiting) => {
+            picture.holding(PATIENCE).into()
+        }
         _ => picture.into(),
     }
 }
@@ -56,8 +62,8 @@ pub fn tag_color(color: TagColor, dark: bool) -> Color {
 }
 
 impl Pictures {
-    /// 条目的图标，文件夹设了样式（颜色、小图标）就按样式画：彩色图标按层重画，单色的是线条文件夹上叠小图标，系统的
-    /// 染不了色，画彩色的那一套；没设的照常（[`Pictures::entry_icon`]）。
+    /// 条目的图标，文件夹设了样式就按样式画：选了图标、图片的整个换成它；设了颜色、小图标的，彩色图标按层重画，单色的是
+    /// 线条文件夹上叠小图标，系统的染不了色，画彩色的那一套；没设的照常（[`Pictures::entry_icon`]）。
     pub fn styled_entry_icon<A: 'static>(
         &self,
         icon: EntryIcon,
@@ -65,7 +71,46 @@ impl Pictures {
         dark: bool,
         size: f32,
     ) -> Element<A> {
-        crossfading(self.entry_icon_and_kind(icon, style, dark, size))
+        let chosen = style.and_then(|style| style.icon.as_ref());
+        crossfading(self.chosen_or_own_icon(chosen, icon, style, dark, size))
+    }
+
+    /// 画 `chosen`；没有、找不到、解不了的画条目自己的。
+    fn chosen_or_own_icon<A: 'static>(
+        &self,
+        chosen: Option<&FolderIcon>,
+        icon: EntryIcon,
+        style: Option<&FolderStyle>,
+        dark: bool,
+        size: f32,
+    ) -> (Element<A>, Shown) {
+        let own = || self.entry_icon_and_kind(icon, style, dark, size);
+        let Some(chosen) = chosen else {
+            return own();
+        };
+        self.chosen_icon(chosen, size, || own().0)
+    }
+
+    fn chosen_icon<A: 'static>(
+        &self,
+        chosen: &FolderIcon,
+        size: f32,
+        instead: impl FnOnce() -> Element<A>,
+    ) -> (Element<A>, Shown) {
+        let mut which = DefaultHasher::new();
+        chosen.hash(&mut which);
+        let (picture, shown) = self.system_icons.chosen(chosen, size, instead);
+        (picture, Shown::Chosen(which.finish(), shown))
+    }
+
+    /// 能选给文件夹的一个图标，不看是哪个文件夹（「选择图标」里的一格）；解不了的画一个灰的图片图标。
+    pub fn folder_icon<A: 'static>(&self, chosen: &FolderIcon, size: f32) -> Element<A> {
+        crossfading(self.chosen_icon(chosen, size, || {
+            icon(self.symbol(IconSymbol::FileImage))
+                .size(size)
+                .tone(Tone::Faint)
+                .into()
+        }))
     }
 
     fn entry_icon_and_kind<A: 'static>(
@@ -75,7 +120,7 @@ impl Pictures {
         dark: bool,
         size: f32,
     ) -> (Element<A>, Shown) {
-        let style = style.filter(|style| !style.is_default());
+        let style = style.filter(|style| style.color.is_some() || style.emblem.is_some());
         match (icon, style) {
             (EntryIcon::Colored(icon), None) => {
                 (self.colored_icon(icon, dark, size), Shown::Colored)
@@ -187,7 +232,12 @@ impl Pictures {
             ),
             None => {
                 let icon = file_entry_icon(icons, entry);
-                self.entry_icon_and_kind(icon, entry.folder_style(), dark, side)
+                let style = entry.folder_style();
+                // 选的是图片时等它的缩略图，不另外解一份。
+                let named = style
+                    .and_then(|style| style.icon.as_ref())
+                    .filter(|chosen| matches!(chosen, FolderIcon::Themed(_)));
+                self.chosen_or_own_icon(named, icon, style, dark, side)
             }
         };
         self.with_link_badge(crossfading(picture), entry, side)

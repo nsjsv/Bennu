@@ -288,7 +288,7 @@ fn system_mode_stream() -> impl futures::Stream<Item = Message> {
         .chain(futures::stream::pending())
 }
 
-/// 系统的图标主题：报一次现在的，之后每换一次报一次。文件图标「跟随系统」时才听。
+/// 系统的图标主题：报一次现在的，之后每换一次报一次。用得着时才听（[`FileBrowser::uses_icon_theme`]）。
 pub(super) fn icon_theme_subscription() -> Subscription<Message> {
     Subscription::run(icon_theme_stream)
 }

@@ -54,7 +54,7 @@ impl EntryAttributes {
 static DEFAULT_FOLDER_STYLE: FolderStyle = FolderStyle {
     color: None,
     emblem: None,
-    cover: None,
+    icon: None,
 };
 
 /// 现成条目（搜索命中、占位条目等）说拿不到信息时没有原因可写。

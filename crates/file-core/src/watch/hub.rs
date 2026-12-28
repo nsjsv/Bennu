@@ -14,6 +14,7 @@ use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
+use super::above::{Above, Levels};
 use super::{raw_entry_changes, RawEntryChange};
 
 /// 按交给 inotify 的那条路径记：inotify 对一个目录（同一个 inode）只给一个监听号，notify 只记最后一次
@@ -53,6 +54,7 @@ struct WatchHub {
     /// 时正要拿 `watches`。
     watcher: Mutex<RecommendedWatcher>,
     watches: Arc<Mutex<Watches>>,
+    above: Above,
     next_id: AtomicU64,
 }
 
@@ -60,6 +62,8 @@ struct WatchHub {
 pub(super) struct Registration {
     watched: PathBuf,
     id: u64,
+    /// 只为持有：丢掉就不再听各级上级。
+    _above: Levels,
 }
 
 /// 第一次用时建；inotify 建不起来（实例用完）时一直是 `Err`，每个目录各自退回轮询。
@@ -73,6 +77,7 @@ static HUB: LazyLock<Result<WatchHub, String>> = LazyLock::new(|| {
     Ok(WatchHub {
         watcher: Mutex::new(watcher),
         watches,
+        above: Above::new().map_err(|error| error.to_string())?,
         next_id: AtomicU64::new(0),
     })
 });
@@ -85,6 +90,12 @@ pub(super) fn subscribe(
     let hub = HUB
         .as_ref()
         .map_err(|error| notify::Error::generic(error))?;
+    let id = hub.next_id.fetch_add(1, Ordering::Relaxed);
+    // 先听上级再认目录：认完以后上级才让人换掉的，会要求重新登记。
+    let above = hub
+        .above
+        .follow(directory, id, &sender)
+        .map_err(notify::Error::io)?;
     let metadata = std::fs::metadata(directory).map_err(notify::Error::io)?;
     let identity = (metadata.dev(), metadata.ino());
     let mut watcher = hub.watcher.lock().expect("watch hub");
@@ -105,7 +116,6 @@ pub(super) fn subscribe(
             directory.to_path_buf()
         }
     };
-    let id = hub.next_id.fetch_add(1, Ordering::Relaxed);
     let mut watches = hub.watches.lock().expect("watch listeners");
     let watch = watches.entry(watched.clone()).or_insert_with(|| Watch {
         directory: identity,
@@ -119,7 +129,11 @@ pub(super) fn subscribe(
         path: directory.to_path_buf(),
         sender,
     });
-    Ok(Registration { watched, id })
+    Ok(Registration {
+        watched,
+        id,
+        _above: above,
+    })
 }
 
 impl Drop for Registration {

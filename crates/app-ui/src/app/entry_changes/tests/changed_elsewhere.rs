@@ -221,17 +221,7 @@ fn listed(entries: &DirectoryEntrySnapshot) -> Listed {
     entries.collect()
 }
 
-/// 挪走 `from`。正看着的文件夹在它里面时不挪：系统只报文件夹自己和它里面的变化，上级挪走了听不到，要刷新一次才知道。
-fn carry(from: &Path, to: &Path, shell: &Shell) -> String {
-    let mut shown = shell.shown_tabs().map(shown);
-    if shown.any(|shown| shown != from && shown.starts_with(from)) {
-        return format!("不挪 {from:?}：正看着里面的");
-    }
-    let moved = fs::rename(from, to).is_ok();
-    format!("改名 {from:?} → {to:?} {moved}")
-}
-
-fn change_the_disk(dice: &mut Dice, folders: &[PathBuf], shell: &Shell, round: usize) -> String {
+fn change_the_disk(dice: &mut Dice, folders: &[PathBuf], round: usize) -> String {
     let names = ["a", "b", "c", "sub", ".part", "d.txt"];
     let path = |dice: &mut Dice| dice.pick(folders).join(dice.pick(&names));
     let target = path(dice);
@@ -254,7 +244,8 @@ fn change_the_disk(dice: &mut Dice, folders: &[PathBuf], shell: &Shell, round: u
         }
         5 | 6 => {
             let from = path(dice);
-            carry(&from, &target, shell)
+            let moved = fs::rename(&from, &target).is_ok();
+            format!("改名 {from:?} → {target:?} {moved}")
         }
         _ => {
             let part = target.with_file_name(".part");
@@ -377,9 +368,10 @@ async fn play(seed: u64, rounds: usize) {
                         true => (&root, &aside),
                         false => (&aside, &root),
                     };
-                    carry(from, to, &shell)
+                    let moved = fs::rename(from, to).is_ok();
+                    format!("改名 {from:?} → {to:?} {moved}")
                 }
-                _ => change_the_disk(&mut dice, &folders, &shell, round),
+                _ => change_the_disk(&mut dice, &folders, round),
             };
             did.push(did_what);
             let pause = Duration::from_millis([0, 0, 5, 60, 300][dice.roll(5)]);

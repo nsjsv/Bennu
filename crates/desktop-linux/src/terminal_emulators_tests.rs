@@ -152,6 +152,11 @@ fn automatic_terminal_follows_system_preferences_before_desktop_defaults() {
     };
 
     check("ubuntu:GNOME", "");
+    let put_program = |name: &str, script: &str| {
+        let program = home.join(name);
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    };
     for program in [
         "ghostty",
         "gnome-terminal",
@@ -159,7 +164,7 @@ fn automatic_terminal_follows_system_preferences_before_desktop_defaults() {
         "kgx",
         "xfce4-terminal",
     ] {
-        symlink("/bin/true", home.join(program)).unwrap();
+        put_program(program, "");
     }
     install("com.mitchellh.ghostty.desktop", "ghostty");
     check("ubuntu:GNOME", "ghostty -e");
@@ -172,16 +177,34 @@ fn automatic_terminal_follows_system_preferences_before_desktop_defaults() {
     install("xfce4-terminal.desktop", "xfce4-terminal");
     check("ubuntu:GNOME", "kgx -e");
     check("Xfce", "xfce4-terminal -x");
-    symlink("/bin/true", home.join("x-terminal-emulator")).unwrap();
+    // 链接到哪个终端就是哪个；链到别的脚本上的认不出，还用它。
+    let linked = home.join(X_TERMINAL_EMULATOR);
+    symlink("konsole", &linked).unwrap();
+    check("ubuntu:GNOME", "konsole -e");
+    fs::remove_file(&linked).unwrap();
+    put_program(X_TERMINAL_EMULATOR, "");
     check("ubuntu:GNOME", "x-terminal-emulator -e");
-    fs::set_permissions(
-        home.join(XDG_TERMINAL_EXEC),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    // 说得出会起哪个终端的就直接起那个；说的不是装着的终端，还用它。
+    put_program(
+        XDG_TERMINAL_EXEC,
+        "#!/bin/sh\n[ \"$*\" = --print-id ] && echo org.kde.konsole.desktop\n",
+    );
     check("ubuntu:GNOME", "x-terminal-emulator -e");
-    fs::remove_file(home.join("x-terminal-emulator")).unwrap();
+    fs::remove_file(&linked).unwrap();
+    check("ubuntu:GNOME", "konsole -e");
+    put_program(
+        XDG_TERMINAL_EXEC,
+        "#!/bin/sh\n# --print-id\necho org.kde.konsole.desktop:new-tab\n",
+    );
     check("ubuntu:GNOME", XDG_TERMINAL_EXEC);
+    // 旧的不认这个选项，会当成命令真去跑：不能问它。
+    let ran = home.join("ran");
+    put_program(
+        XDG_TERMINAL_EXEC,
+        &format!("#!/bin/sh\n: > '{}'\n", ran.display()),
+    );
+    check("ubuntu:GNOME", XDG_TERMINAL_EXEC);
+    assert!(!ran.exists(), "没有真的开终端");
 
     let globals = home.join("kdeglobals");
     fs::write(

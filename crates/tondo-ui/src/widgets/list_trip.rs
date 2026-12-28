@@ -122,6 +122,7 @@ impl Spot {
             slot: self.slot,
             shown: self.shown,
             clear: self.clear,
+            held: true,
         }
     }
 }
@@ -178,4 +179,6 @@ pub(super) struct Placed {
     pub(super) slot: Rect,
     pub(super) shown: f32,
     pub(super) clear: f32,
+    /// 节点还在树上：那次排版以后又描述过的，可能已经把它连同里面的内容拿掉了。
+    pub(super) held: bool,
 }

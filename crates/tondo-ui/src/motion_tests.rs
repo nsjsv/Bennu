@@ -811,3 +811,59 @@ fn the_selected_block_finds_its_row_when_items_above_go_before_a_frame() {
     let selected = harness.runtime.bounds_of::<Glow>(MAIN_WINDOW)[0];
     assert_eq!(selected.y, 2 * ROW as i32);
 }
+
+struct Files {
+    ids: Vec<u32>,
+    animated: bool,
+}
+
+impl App for Files {
+    fn animations(&self) -> bool {
+        self.animated
+    }
+
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let ids = Rc::new(self.ids.clone());
+        let (keys, positions) = (Rc::clone(&ids), Rc::clone(&ids));
+        list(ids.len(), 26.0, |_: &Files, _| crate::space(10, 10).into())
+            .order(
+                move |index| keys[index],
+                move |id: &u32| positions.iter().position(|other| other == id),
+            )
+            .outline(
+                |_: &Files, _| Branch {
+                    depth: 0,
+                    fold: Fold::Leaf,
+                },
+                |_, _| {},
+            )
+            .complete()
+            .into()
+    }
+}
+
+/// 一起删掉中间隔着一个的两个文件，还没画下一帧列表又变了一次：第一次变化把两行都拿掉了，第二次看着像收起了
+/// 一段，不能再去要已经拿掉的那一行。
+#[test]
+fn rows_removed_by_two_changes_within_one_frame_leave_quietly() {
+    for animated in [true, false] {
+        for then in [vec![1, 2], vec![0, 1], vec![0], Vec::new()] {
+            let ids = vec![0, 1, 2];
+            let mut harness = Harness::new(Files { ids, animated }, WIDTH, HEIGHT);
+            harness.settle();
+            for ids in [vec![1], then.clone()] {
+                harness.change(|app| app.ids = ids);
+                // 来了输入就重新描述，不排版。
+                harness.send(InputEvent::PointerMoved { x: 300.0, y: 290.0 });
+            }
+            harness.settle();
+            let cells = harness.runtime.bounds_of::<Cell<Files>>(MAIN_WINDOW);
+            assert_eq!(
+                cells.len(),
+                then.len(),
+                "animated {animated}, then {then:?}"
+            );
+        }
+    }
+    tondo::set_reduced_motion(false);
+}

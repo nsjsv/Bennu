@@ -244,7 +244,7 @@ impl Motion {
     /// 重新描述了（应用状态变了）：上次画了、现在看得见的位置上没有了、在新顺序里还在别处的条目往外走。
     /// `visible` 是看得见的那些位置，`order` 是新的顺序，一共 `count` 个。
     pub(super) fn leavers(
-        &self,
+        &mut self,
         visible: &Range<usize>,
         order: Option<&Order>,
         count: usize,
@@ -254,7 +254,8 @@ impl Motion {
             return Vec::new();
         };
         let staying: Vec<Key> = visible.clone().map(|index| key_at(order, index)).collect();
-        self.placed
+        let leaving: Vec<(Key, Seat)> = self
+            .placed
             .iter()
             .filter(|placed| !staying.contains(&placed.key))
             .filter_map(|placed| {
@@ -262,17 +263,26 @@ impl Motion {
                 let index = match placed.seat {
                     Seat::At(index) => index,
                     // 还在缩回去的接着走。
-                    Seat::Gone => return self.in_flight(key).then_some((key, Seat::Gone)),
+                    Seat::Gone => {
+                        return (placed.held && self.in_flight(key)).then_some((key, Seat::Gone));
+                    }
                 };
                 if fold.is_some_and(|fold| {
                     !fold.opening && (fold.at..fold.at + fold.len).contains(&index)
                 }) {
-                    return Some((key, Seat::Gone));
+                    // 没了的只剩原来节点里的样子；排版前的上一次描述已经拿掉了节点的，什么都不剩。
+                    return placed.held.then_some((key, Seat::Gone));
                 }
                 let now = moved_to(index, shown.order.as_ref(), order)?;
                 (now < count && !visible.contains(&now)).then_some((key, Seat::At(now)))
             })
-            .collect()
+            .collect();
+        for placed in &mut self.placed {
+            let key = placed.key;
+            placed.held =
+                staying.contains(&key) || leaving.iter().any(|(leaver, _)| *leaver == key);
+        }
+        leaving
     }
 
     /// 描述里换了显示方式（列表↔网格、行高、分组）。行不再是一行压着一行，正从哪一行底下出来的不算了。

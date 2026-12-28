@@ -442,6 +442,11 @@ impl TextPreviewDocument {
         self.jump
     }
 
+    /// 还有跳转在读。
+    pub(crate) fn is_jumping(&self) -> bool {
+        self.jump_in_flight
+    }
+
     /// 查看器最近报告的可见范围（改编码、文件改写重新打开时据此保位置）。
     pub(crate) fn viewport(&self) -> Option<TextViewport> {
         self.viewport
@@ -644,10 +649,6 @@ impl TextPreviewDocument {
                 }
             }
             RowsRequest::Around { jump, .. } => {
-                if let Some(jump) = self.queued_jump.take() {
-                    // 拖动滑块时只有最新的落点有意义。
-                    return self.jump_to(jump);
-                }
                 self.replace_window(batch);
                 if let (TextJump::Reveal(position), Some(viewer_jump)) = (jump, &mut self.jump) {
                     viewer_jump.cursor = Some(position);
@@ -657,7 +658,10 @@ impl TextPreviewDocument {
         };
         self.refresh_window_matches(change);
         self.trim_window();
-        let mut reads = self.extension_reads();
+        // 拖着滑块不停：读到的已经显示了，接着只去最新的落点。等停下来才显示的话，拖的时候画面一直不动。
+        let queued = self.queued_jump.take();
+        let mut reads = queued.map_or_else(Vec::new, |jump| self.jump_to(jump));
+        reads.extend(self.extension_reads());
         reads.extend(self.numbering_read());
         reads.extend(self.highlight_read());
         reads

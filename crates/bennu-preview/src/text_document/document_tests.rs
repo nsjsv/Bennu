@@ -1,6 +1,6 @@
 use super::*;
 
-use super::test_support::settle;
+use super::test_support::{execute, settle};
 
 fn numbered_lines(count: usize) -> Vec<u8> {
     (0..count)
@@ -97,16 +97,22 @@ fn reading_near_the_window_edges_extends_the_window_in_both_directions() {
     assert_contiguous(&document);
 }
 
+/// 拖着滑块不停：读到一处就显示一处，接着只读最新的落点，中间的跳过。
 #[test]
-fn only_the_latest_of_several_quick_jumps_is_applied() {
+fn quick_jumps_show_what_was_read_and_go_on_to_the_latest() {
     let mut document = document_from_bytes(numbered_lines(200_000), TextJump::Start);
-    let first = document.jump_to(TextJump::Offset(100_000));
+    let mut first = document.jump_to(TextJump::Offset(1_000_000));
     assert_eq!(first.len(), 1);
-    // 拖滑块：第一次还在读，后面的只记最新的。
-    assert!(document.jump_to(TextJump::Offset(500_000)).is_empty());
+    assert!(document.jump_to(TextJump::Offset(1_500_000)).is_empty());
     assert!(document.jump_to(TextJump::End).is_empty());
 
-    settle(&mut document, first);
+    let next = execute(&mut document, first.remove(0));
+    let window = document.rows();
+    let read = window[0].start..window[window.len() - 1].end;
+    assert!(read.contains(&1_000_000), "读到的先显示：{read:?}");
+    assert!(document.is_jumping(), "还要去最新的那处");
+
+    settle(&mut document, next);
     let jump = document.jump().expect("jump");
     assert_eq!(jump.place, JumpPlace::Bottom);
     assert!(document.at_end());

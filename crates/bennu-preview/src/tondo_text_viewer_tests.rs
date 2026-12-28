@@ -18,13 +18,18 @@ use crate::engine::{PreviewEngine, PreviewLoadSurface};
 use crate::entry_icons::EntryIcon;
 use crate::preview::PreviewSize;
 use crate::preview_message::PreviewMessage;
-use crate::text_document::{document_from_bytes, TextJump, TextViewerEvent, TextViewport};
+use crate::text_document::test_support::execute;
+use crate::text_document::{
+    document_from_bytes, TextJump, TextPreviewDocument, TextRead, TextViewerEvent, TextViewport,
+};
 use crate::text_view::TextViewSettings;
 use crate::tondo_panel::PreviewHost;
 
 struct Host {
     engine: PreviewEngine,
     sent: Vec<PreviewMessage>,
+    /// 像引擎那样替文档读：在读的那些，下一件事来的时候读完（读得没有拖得快）。`None` 是只记消息。
+    reading: Option<Vec<TextRead>>,
 }
 
 impl PreviewHost for Host {
@@ -33,6 +38,22 @@ impl PreviewHost for Host {
     }
 
     fn dispatch_preview(&mut self, message: PreviewMessage) {
+        let document = self.engine.text_preview_document.as_mut();
+        if let Some((document, reading)) = document.zip(self.reading.as_mut()) {
+            let earlier = std::mem::take(reading);
+            match &message {
+                PreviewMessage::TextViewer(TextViewerEvent::JumpRequested(jump)) => {
+                    reading.extend(document.jump_to(*jump));
+                }
+                PreviewMessage::TextViewer(TextViewerEvent::ViewportChanged(viewport)) => {
+                    reading.extend(document.accept_viewport(*viewport));
+                }
+                _ => {}
+            }
+            for read in earlier {
+                reading.extend(execute(document, read));
+            }
+        }
         self.sent.push(message);
     }
 
@@ -98,12 +119,17 @@ impl Viewer {
         Self::with(document_from_bytes(bytes, TextJump::Start))
     }
 
-    fn with(document: crate::text_document::TextPreviewDocument) -> Self {
+    fn with(document: TextPreviewDocument) -> Self {
+        Self::hosted(document, None)
+    }
+
+    fn hosted(document: TextPreviewDocument, reading: Option<Vec<TextRead>>) -> Self {
         let mut engine = test_engine(PreviewLoadSurface::RightDockedPanel);
         engine.text_preview_document = Some(document);
         let mut runtime = Runtime::new(Host {
             engine,
             sent: Vec::new(),
+            reading,
         });
         runtime.configure(
             MAIN_WINDOW,
@@ -122,18 +148,22 @@ impl Viewer {
         viewer
     }
 
+    fn frame(&mut self) {
+        self.runtime.paint(
+            MAIN_WINDOW,
+            FrameContext {
+                now: self.now,
+                previous_frame: Duration::ZERO,
+            },
+            &mut self.canvas,
+            &mut Damage::default(),
+        );
+        self.now += Duration::from_micros(16_667);
+    }
+
     fn settle(&mut self) {
         for _ in 0..600 {
-            self.runtime.paint(
-                MAIN_WINDOW,
-                FrameContext {
-                    now: self.now,
-                    previous_frame: Duration::ZERO,
-                },
-                &mut self.canvas,
-                &mut Damage::default(),
-            );
-            self.now += Duration::from_micros(16_667);
+            self.frame();
             if !self.runtime.wants_frame(MAIN_WINDOW) {
                 match self.runtime.next_wakeup(MAIN_WINDOW) {
                     Some(at) => self.now = self.now.max(at),
@@ -192,6 +222,24 @@ impl Viewer {
                 _ => None,
             })
             .collect()
+    }
+
+    /// 屏幕上的和现在整个重画一遍的一样：内容换了却没重画，屏幕上还留着旧的。
+    fn assert_the_screen_is_up_to_date(&mut self) {
+        let mut afresh = Canvas::new(WIDTH, HEIGHT);
+        self.runtime.paint(
+            MAIN_WINDOW,
+            FrameContext {
+                now: self.now,
+                previous_frame: Duration::ZERO,
+            },
+            &mut afresh,
+            &mut Damage::default(),
+        );
+        let stale = (0..HEIGHT)
+            .filter(|&y| (0..WIDTH).any(|x| self.canvas.rgba_at(x, y) != afresh.rgba_at(x, y)))
+            .count();
+        assert_eq!(stale, 0, "有 {stale} 行像素还是旧的");
     }
 
     /// 正文区里有字的像素行（底色是窗口色，字和底不一样）。
@@ -356,6 +404,48 @@ fn dragging_the_scroll_bar_to_the_bottom_shows_the_end() {
     viewer.release(x, f64::from(HEIGHT) + 200.0);
     let last = *viewer.reports().last().expect("报了");
     assert!(last.at_bottom, "到底了：{last:?}");
+}
+
+/// 拖着滑块，画面就跟着换，不用等滚一下。
+#[test]
+fn dragging_the_scroll_bar_repaints_the_text() {
+    let mut viewer = Viewer::showing(lines(100));
+    let x = f64::from(WIDTH) - 7.0;
+    viewer.press(x, 20.0);
+    viewer.send(InputEvent::PointerMoved { x, y: 150.0 });
+    let last = *viewer.reports().last().expect("报了");
+    assert!(last.first_row > 0, "拖下去了：{last:?}");
+    viewer.assert_the_screen_is_up_to_date();
+}
+
+/// 大文件拖着不停、读的赶不上拖的：路过的地方照样显示出来，最后停在松手的地方。
+#[test]
+fn dragging_through_a_large_file_shows_the_places_on_the_way() {
+    let document = document_from_bytes(lines(200_000), TextJump::Start);
+    let len = document.len() as f64;
+    let mut viewer = Viewer::hosted(document, Some(Vec::new()));
+    let x = f64::from(WIDTH) - 7.0;
+    viewer.press(x, 20.0);
+    let before = viewer.reports().len();
+    // 一下接一下拖，中间不等画到不动。
+    for y in [80.0, 110.0, 140.0, 170.0, 200.0] {
+        viewer.runtime.input(
+            MAIN_WINDOW,
+            InputEvent::PointerMoved { x, y },
+            &mut WindowRequests::default(),
+        );
+        viewer.frame();
+        viewer.frame();
+    }
+    let on_the_way = viewer.reports()[before..]
+        .iter()
+        .filter(|report| (0.1..0.6).contains(&(report.first_row as f64 / len)))
+        .count();
+    assert!(on_the_way > 1, "路上显示过的地方：{on_the_way}");
+    viewer.release(x, 200.0);
+    let last = viewer.reports().last().expect("报了").first_row as f64 / len;
+    assert!((0.65..0.75).contains(&last), "停在松手的地方：{last}");
+    viewer.assert_the_screen_is_up_to_date();
 }
 
 #[test]

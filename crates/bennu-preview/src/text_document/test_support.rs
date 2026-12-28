@@ -18,7 +18,7 @@ pub(crate) fn settle(document: &mut TextPreviewDocument, mut reads: Vec<TextRead
     panic!("reads never settled");
 }
 
-fn execute(document: &mut TextPreviewDocument, read: TextRead) -> Vec<TextRead> {
+pub(crate) fn execute(document: &mut TextPreviewDocument, read: TextRead) -> Vec<TextRead> {
     let source = document.source();
     let reader = RowReader {
         source: source.as_ref(),

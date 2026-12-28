@@ -47,7 +47,8 @@ impl Pictures {
         dark: bool,
         size: f32,
     ) -> Element<A> {
-        let Some(style) = style.filter(|style| !style.is_default()) else {
+        let styled = |style: &&FolderStyle| style.color.is_some() || style.emblem.is_some();
+        let Some(style) = style.filter(styled) else {
             return self.entry_icon(icon, dark, size);
         };
         match icon {

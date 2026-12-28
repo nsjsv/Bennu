@@ -53,7 +53,8 @@ const GROUP_GAP: f32 = 10.0;
 /// 没有小标题的组上面多空这么多：组和组只靠留白分开（设置窗口的分类栏），比有小标题时空得少。
 const QUIET_GAP: f32 = 12.0;
 const INSET: f32 = 16.0;
-const ICON: f32 = 20.0;
+/// 图标见方；应用自己画了代替它的（[`NavEntry::picture`]）也照这个大小。
+pub const ICON: f32 = 20.0;
 const ICON_GAP: f32 = 12.0;
 /// 下一层往里缩多少：看得出是下一层就行，侧栏窄，再多名字就被截了。
 const LEVEL_INDENT: f32 = 16.0;
@@ -296,8 +297,14 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         rows.chain([top, bottom, lift, shade(&self.pill_appear)])
     }
 
-    /// 第 `section` 组的 `entry` 的控件；有说明的外面包着悬停提示。
-    fn item(&self, section: usize, entry: usize, trailing: Option<Element<S>>) -> Element<S> {
+    /// 第 `section` 组的 `entry` 的控件，`picture` 是代替图标的，`trailing` 是名字右边的；有说明的外面包着悬停提示。
+    fn item(
+        &self,
+        section: usize,
+        entry: usize,
+        picture: Option<Element<S>>,
+        trailing: Option<Element<S>>,
+    ) -> Element<S> {
         let of_section = &self.sections[section];
         let entry = &of_section.entries[entry];
         let value = &entry.value;
@@ -305,6 +312,8 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
         let item = Element::new(NavItem {
             label: entry.label.clone(),
             mark: entry.mark.clone(),
+            pictured: picture.is_some(),
+            picture,
             depth: entry.depth,
             presence: entry.presence,
             selected,
@@ -387,8 +396,10 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Widget<S> for Nav<S, T> {
             for kind in of_section.rows.clone() {
                 children.push(match kind {
                     RowKind::Entry(entry) => {
-                        let trailing = self.sections[section].entries[entry].trailing.take();
-                        self.item(section, entry, trailing)
+                        let of_entry = &mut self.sections[section].entries[entry];
+                        let (picture, trailing) =
+                            (of_entry.picture.take(), of_entry.trailing.take());
+                        self.item(section, entry, picture, trailing)
                     }
                     RowKind::Caption | RowKind::Note | RowKind::Drawn => {
                         extras.next().expect("灰字、画的行各带着一个控件")

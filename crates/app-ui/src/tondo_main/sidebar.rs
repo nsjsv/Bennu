@@ -4,13 +4,14 @@
 use std::iter;
 use std::path::PathBuf;
 
+use bennu_preview::entry_icons::EntryIcon;
 use bennu_theme::icons::IconSymbol;
 use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
 use tondo::TransferKinds;
 use tondo_ui::{
     fill, icon_button, menu_item, nav, nav_entry, DragOrigin, Element, Icon, MenuItem, Nav,
-    NavEntry, Presence,
+    NavEntry, Presence, NAV_ICON,
 };
 
 use super::files::folder_takes;
@@ -244,18 +245,27 @@ fn entry(shell: &MainShell, label: String, symbol: IconSymbol, place: Place) -> 
     (place.clone(), nav_entry(label, icon, Some(place)))
 }
 
-/// 常用位置里的文件夹：`favorite` 是收藏的，否则是主目录、下载这些。
+/// 常用位置里的文件夹：`favorite` 是收藏的，否则是主目录、下载这些。收藏的设了样式就照样式画；主目录这些有自己的
+/// 图标，不换。
 fn folders(shell: &MainShell, favorite: bool) -> impl Iterator<Item = (Place, Entry)> + '_ {
     let locations = shell.browser.sidebar_locations.iter();
     locations
         .filter(move |location| location.kind.is_user_favorite() == favorite)
         .map(move |location| {
-            entry(
-                shell,
-                location.display_label(),
-                location_icon_symbol(location),
-                Place::Folder(location.path.clone()),
-            )
+            let symbol = location_icon_symbol(location);
+            let place = Place::Folder(location.path.clone());
+            let (place, entry) = entry(shell, location.display_label(), symbol, place);
+            let style = shell.browser.folder_styles.get(&location.path);
+            let entry = match style.filter(|_| favorite) {
+                Some(style) => entry.picture(shell.pictures.styled_entry_icon(
+                    EntryIcon::Monochrome(symbol),
+                    Some(style),
+                    shell.browser.is_dark(),
+                    NAV_ICON,
+                )),
+                None => entry,
+            };
+            (place, entry)
         })
 }
 
@@ -719,5 +729,66 @@ mod tests {
         send(&mut runtime, InputEvent::PointerReleased { x, y, button });
         let saved = &runtime.app().browser.user_config().smart_folders;
         assert_eq!(*saved, ["乙", "甲"]);
+    }
+
+    /// 收藏的文件夹设了颜色：侧栏里只有它那一格图标变了，变成这个颜色的。
+    #[test]
+    fn a_favorite_with_a_color_is_drawn_in_it() {
+        let mut shell = shell();
+        let games = PathBuf::from("/files/games");
+        shell.browser.sidebar_locations = vec![bennu_sidebar::SidebarLocation {
+            label: "games".to_owned(),
+            path: games.clone(),
+            kind: bennu_sidebar::SidebarLocationKind::Bookmark,
+        }];
+        let mut runtime = Runtime::new(shell);
+        let size = Size {
+            width: 1000,
+            height: 900,
+        };
+        runtime.configure(MAIN_WINDOW, size, 1.0);
+        let mut canvas = Canvas::new(size.width, size.height);
+        let mut now = std::time::Instant::now();
+        let mut settled = |runtime: &mut Runtime<MainShell>| {
+            for _ in 0..60 {
+                let context = FrameContext {
+                    now,
+                    previous_frame: std::time::Duration::ZERO,
+                };
+                runtime.paint(MAIN_WINDOW, context, &mut canvas, &mut Damage::default());
+                runtime.woken();
+                now += std::time::Duration::from_millis(16);
+            }
+            canvas.pixels().to_vec()
+        };
+        let plain = settled(&mut runtime);
+
+        let style = file_core::FolderStyle {
+            color: Some(file_core::TagColor::Red),
+            ..file_core::FolderStyle::default()
+        };
+        let handle = runtime.app().handle.clone().expect("窗口开着就有句柄");
+        handle.update(move |shell: &mut MainShell| {
+            shell.dispatch(Message::FolderStylesRead(vec![(games, style)]));
+        });
+        runtime.woken();
+        let colored = settled(&mut runtime);
+
+        let width = size.width as usize;
+        let (before, after) = (plain.as_chunks::<4>().0, colored.as_chunks::<4>().0);
+        let changed: Vec<(usize, usize, [u8; 4])> = iter::zip(before, after)
+            .enumerate()
+            .filter(|(_, (before, after))| before != after)
+            .map(|(at, (_, after))| (at % width, at / width, *after))
+            .collect();
+        // 画布里一点是蓝、绿、红、浓淡。
+        let red = |pixel: [u8; 4]| pixel[2] > pixel[1].saturating_add(60);
+        assert!(changed.iter().any(|(_, _, pixel)| red(*pixel)), "没染上色");
+        let span = |of: fn(&(usize, usize, [u8; 4])) -> usize| {
+            let (least, most) = (changed.iter().map(of).min(), changed.iter().map(of).max());
+            most.expect("刚看过有变的") - least.expect("刚看过有变的")
+        };
+        let icon = NAV_ICON as usize;
+        assert!(span(|at| at.0) < icon && span(|at| at.1) < icon);
     }
 }

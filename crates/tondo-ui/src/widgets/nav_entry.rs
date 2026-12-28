@@ -8,6 +8,8 @@ use crate::element::Element;
 pub struct NavEntry<S: 'static, T> {
     pub(super) label: String,
     pub(super) mark: NavMark,
+    /// 代替 `mark` 的一样；交给树以后就空了。
+    pub(super) picture: Option<Element<S>>,
     pub(super) value: T,
     pub(super) depth: usize,
     pub(super) presence: Presence,
@@ -51,6 +53,7 @@ pub fn nav_entry<S: 'static, T>(
     NavEntry {
         label: label.into(),
         mark: mark.into(),
+        picture: None,
         value,
         depth: 0,
         presence: Presence::Here,
@@ -81,6 +84,12 @@ impl<S: 'static, T> NavEntry<S, T> {
     /// 选中的那一项之外也算选着的（搜索同时用着几个标签）：垫着一样的底。
     pub fn picked(mut self, picked: bool) -> Self {
         self.picked = picked;
+        self
+    }
+
+    /// 图标那一格放应用自己画的（设了颜色、小图标的文件夹），`ICON` 见方；忙着时照样换成转圈。
+    pub fn picture(mut self, picture: impl Into<Element<S>>) -> Self {
+        self.picture = Some(picture.into());
         self
     }
 

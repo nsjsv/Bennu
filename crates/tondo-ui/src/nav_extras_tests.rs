@@ -3,15 +3,20 @@
 //! 每一帧照样核对两条不变量（见 [`super::harness`]）。
 
 use super::harness::Harness;
-use crate::{icon_button, item, nav, text, App, Element, Icon, WindowId};
+use crate::widgets::icon::IconView;
+use crate::{
+    icon, icon_button, item, nav, nav_entry, text, App, Element, Icon, Presence, WindowId,
+    MAIN_WINDOW, NAV_ICON,
+};
 
 const WIDTH: u32 = 240;
-/// 和导航里的尺寸一样（逻辑像素，测试窗口缩放是 1）：顶上留的、小标题、一行、行间、组间。
+/// 和导航里的尺寸一样（逻辑像素，测试窗口缩放是 1）：顶上留的、小标题、一行、行间、组间、图标离左边。
 const TOP: f64 = 4.0;
 const CAPTION: f64 = 30.0;
 const ROW: f64 = 40.0;
 const ROW_GAP: f64 = 2.0;
 const GROUP_GAP: f64 = 10.0;
+const INSET: f64 = 16.0;
 
 #[derive(Default)]
 struct Side {
@@ -107,4 +112,49 @@ fn a_drawn_row_takes_a_row_presses_by_itself_and_pushes_the_next_group_down() {
     harness.click(40.0, second_item(true));
     harness.settle();
     assert_eq!(harness.runtime.app().place, 1, "第二组的项让到那一行下面");
+}
+
+struct Folders {
+    place: u32,
+    presence: Presence,
+}
+
+impl App for Folders {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let games = nav_entry("游戏", Icon::Home, 1)
+            .picture(icon(Icon::Usb).size(NAV_ICON))
+            .presence(self.presence);
+        nav(self.place)
+            .section("收藏", [games])
+            .on_select(|app: &mut Folders, place| app.place = place)
+            .width(WIDTH as f32)
+            .into()
+    }
+}
+
+/// 应用自己画的正好占图标那一格，按在它上面也是选这一项；忙着时换成转圈，忙完还是它。
+#[test]
+fn a_picture_takes_the_place_of_the_icon() {
+    let app = Folders {
+        place: 0,
+        presence: Presence::Here,
+    };
+    let mut harness = Harness::new(app, WIDTH, 300);
+    harness.settle();
+    let pictures = |harness: &Harness<Folders>| harness.runtime.bounds_of::<IconView>(MAIN_WINDOW);
+    let row = TOP + CAPTION + ROW / 2.0;
+    let side = NAV_ICON as i32;
+    let slot = tondo::Rect::new(INSET as i32, row as i32 - side / 2, side, side);
+    assert_eq!(pictures(&harness), [slot]);
+
+    harness.click(INSET + f64::from(NAV_ICON) / 2.0, row);
+    harness.settle();
+    assert_eq!(harness.runtime.app().place, 1);
+
+    for (presence, shown) in [(Presence::Busy, 0), (Presence::Here, 1)] {
+        harness.change(|app| app.presence = presence);
+        // 转圈一直在动，不等它停。
+        harness.frame();
+        assert_eq!(pictures(&harness).len(), shown, "{presence:?}");
+    }
 }

@@ -54,6 +54,7 @@ pub struct DirectoryWatcher {
     events: mpsc::UnboundedReceiver<DirectoryEntryChanges>,
 }
 
+mod above;
 mod hub;
 mod poll;
 

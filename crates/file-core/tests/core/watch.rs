@@ -395,3 +395,102 @@ async fn a_folder_that_comes_back_later_is_followed_again() {
         "{changes:?}"
     );
 }
+
+/// 只听着最里面那个时，`change` 动了它的上级：马上要求重读。
+async fn assert_told_of(
+    open: impl FnOnce(&Path) -> std::path::PathBuf,
+    change: impl FnOnce(&Path),
+) -> (tempfile::TempDir, DirectoryWatcher) {
+    let dir = tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("outer/middle/inner")).unwrap();
+    let opened = open(dir.path());
+    let mut watcher = watch_directory(&opened, std::time::Duration::from_millis(20));
+
+    change(dir.path());
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::RescanRequired]),
+        "{changes:?}"
+    );
+    (dir, watcher)
+}
+
+/// 别的程序挪走了上级，没有别处在听那几级：马上知道，挪回来接着听（B-109）。
+#[tokio::test]
+async fn a_folder_whose_ancestor_is_moved_away_asks_for_a_rescan_and_is_followed_once_back() {
+    let inner = |root: &Path| root.join("outer/middle/inner");
+    let (dir, mut watcher) = assert_told_of(inner, |root| {
+        fs::rename(root.join("outer"), root.join("aside")).unwrap();
+    })
+    .await;
+
+    fs::rename(dir.path().join("aside"), dir.path().join("outer")).unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::RescanRequired]),
+        "{changes:?}"
+    );
+
+    let added = inner(dir.path()).join("new.txt");
+    fs::write(&added, b"new").unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::Added(entry)] if entry.path() == added),
+        "{changes:?}"
+    );
+}
+
+/// 上级换成了另一份（里面也有同名的）：接着听新的那份。
+#[tokio::test]
+async fn a_folder_whose_ancestor_is_swapped_is_followed_in_the_new_one() {
+    let inner = |root: &Path| root.join("outer/middle/inner");
+    let (dir, mut watcher) = assert_told_of(inner, |root| {
+        fs::rename(root.join("outer"), root.join("old")).unwrap();
+        fs::create_dir_all(inner(root)).unwrap();
+    })
+    .await;
+
+    let added = inner(dir.path()).join("new.txt");
+    fs::write(&added, b"new").unwrap();
+    let changes = next_changes(&mut watcher).await;
+    assert!(
+        matches!(changes.as_slice(), [ResolvedEntryChange::Added(entry)] if entry.path() == added),
+        "{changes:?}"
+    );
+}
+
+/// 经符号链接打开的：链接指到别处了、它指到的那边的上级挪走了，都知道。
+#[tokio::test]
+async fn a_folder_opened_through_a_link_hears_of_the_link_and_of_where_it_leads() {
+    let linked = |root: &Path| {
+        std::os::unix::fs::symlink(root.join("outer/middle"), root.join("link")).unwrap();
+        root.join("link/inner")
+    };
+    assert_told_of(linked, |root| {
+        fs::remove_file(root.join("link")).unwrap();
+    })
+    .await;
+    assert_told_of(linked, |root| {
+        fs::rename(root.join("outer"), root.join("aside")).unwrap();
+    })
+    .await;
+}
+
+/// 上级里别的东西怎么变都不关它的事：不然家目录、`/tmp` 里一有动静就重读。
+#[tokio::test]
+async fn what_else_happens_in_the_ancestors_is_not_reported() {
+    let dir = tempdir().unwrap();
+    let inner = dir.path().join("outer/inner");
+    fs::create_dir_all(&inner).unwrap();
+    let mut watcher = watch_directory(&inner, std::time::Duration::from_millis(20));
+
+    for above in [dir.path().to_path_buf(), dir.path().join("outer")] {
+        fs::write(above.join("beside.txt"), b"x").unwrap();
+        fs::rename(above.join("beside.txt"), above.join("renamed.txt")).unwrap();
+        fs::remove_file(above.join("renamed.txt")).unwrap();
+        fs::set_permissions(&above, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    }
+
+    let heard = tokio::time::timeout(std::time::Duration::from_millis(300), watcher.recv()).await;
+    assert!(heard.is_err(), "{heard:?}");
+}

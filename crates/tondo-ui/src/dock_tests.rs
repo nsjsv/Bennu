@@ -300,3 +300,16 @@ fn cells_grow_in_and_shrink_away_while_the_others_give_way() {
         (vec!["下"], 0, 1.0),
     ]);
 }
+
+#[test]
+fn escape_puts_a_dragged_panel_back() {
+    let mut harness = panels(&[&["一"], &["二"], &["三"]], true, 600);
+    let resting = harness.bounds_at(150.0, 300.0);
+    press(&mut harness, 50.0, 16.0);
+    drag(&mut harness, 150.0, 300.0);
+    harness.escape();
+    assert_eq!(harness.bounds_at(150.0, 300.0), resting, "哪儿都不亮");
+    release(&mut harness, 150.0, 300.0);
+    let app = harness.runtime.app();
+    assert!(app.moved.is_empty() && app.selected.is_empty());
+}

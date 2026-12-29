@@ -378,6 +378,15 @@ impl<S: 'static> Widget<S> for ReorderRow<S> {
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }
+            Event::HoldCancelled => {
+                let grabbed = self.slide.grabbed();
+                if !self.slide.cancel() {
+                    return Status::Ignored;
+                }
+                self.pulling.take_back(grabbed, cx);
+                cx.invalidate(Change::LAYOUT);
+                Status::Handled
+            }
             _ => Status::Ignored,
         }
     }

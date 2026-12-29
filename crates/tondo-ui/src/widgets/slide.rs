@@ -228,6 +228,16 @@ impl Slide {
         Some(Change::LAYOUT)
     }
 
+    /// 不拖了，还按着也不再跟：都滑回自己的位置。没拖开过时不算，返回假。
+    pub(super) fn cancel(&mut self) -> bool {
+        if (self.grab).is_none_or(|grab| grab.stage == Stage::Pressed) {
+            return false;
+        }
+        self.hold_back();
+        self.grab = None;
+        true
+    }
+
     /// 松开：本来就没按着时没有。挪了位置时各个的位移已经按新顺序算好，调用方跟着把顺序改掉。
     pub(super) fn release(&mut self) -> Option<Released> {
         let grab = self.grab?;

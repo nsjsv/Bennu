@@ -1,12 +1,12 @@
 //! 拖着换顺序的一列：拖开才算、报从第几挪到第几、拖着的那行在上面、行里的开关照常点。每一帧照样核对两条不变量
 //! （见 [`super::harness`]）。
 
-use tondo::{InputEvent, PointerButton};
+use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton};
 
 use super::harness::Harness;
 use crate::{
-    carry_area, column, container, fill, reorder, space, switch, text, App, Element, Landing, Pull,
-    WindowId,
+    button, carry_area, column, container, fill, reorder, scroll, space, switch, text, App,
+    Element, Landing, Pull, WindowId, MAIN_WINDOW,
 };
 
 /// 行高、行间隔（逻辑像素，测试窗口缩放是 1）。
@@ -354,4 +354,133 @@ fn rows_the_app_rearranges_slide_from_where_they_are_drawn() {
     assert!(first[1] < step && first[2] < 2 * step, "{first:?}");
     harness.settle();
     assert_eq!(tops(&harness), settled);
+}
+
+/// 拖到一半按 Esc：各行滑回原来的位置，松手什么也不报；再拖还是照常。
+#[test]
+fn escape_puts_a_dragged_row_back() {
+    let mut harness = rows(&["一", "二", "三"]);
+    press(&mut harness, middle(0));
+    drag(&mut harness, middle(2));
+    harness.escape();
+    for index in 0..3 {
+        let top = harness.bounds_at(100.0, middle(index)).y;
+        assert_eq!(top, (index as f64 * (ROW + GAP)) as i32, "第 {index} 行");
+    }
+    // 键还按着，指针再怎么挪也不拖了。
+    drag(&mut harness, middle(1));
+    release(&mut harness, middle(1));
+    assert!(harness.runtime.app().moves.is_empty());
+    press(&mut harness, middle(0));
+    drag(&mut harness, middle(1) + 4.0);
+    release(&mut harness, middle(1) + 4.0);
+    assert_eq!(harness.runtime.app().moves, [(0, 1)]);
+}
+
+/// 从列里拉到了外面时按 Esc：它飞回来，接它的那块也不亮了。
+#[test]
+fn escape_brings_back_a_row_pulled_out() {
+    let mut harness = Harness::new(Shelf::default(), 300, 300);
+    harness.settle();
+    let second = SHELF + middle(1);
+    shelf_pointer(&mut harness, 100.0, second);
+    shelf_button(&mut harness, 100.0, second, true);
+    shelf_pointer(&mut harness, 100.0, 20.0);
+    harness.escape();
+    let app = harness.runtime.app();
+    assert_eq!((app.lifted, app.over), (None, None));
+    shelf_button(&mut harness, 100.0, 20.0, false);
+    let app = harness.runtime.app();
+    assert!(app.dropped.is_empty() && app.moves.is_empty());
+}
+
+/// 在一个要滚的框里、各行都能拿焦点的一列。
+struct Steps {
+    keyed: bool,
+    names: Vec<&'static str>,
+    pressed: Vec<&'static str>,
+}
+
+impl App for Steps {
+    fn view(&self, _window: WindowId) -> Element<Self> {
+        let row = |name: &&'static str| {
+            let name = *name;
+            let press = button(name).on_press(move |app: &mut Steps| app.pressed.push(name));
+            let row = Element::from(container(press).height(ROW as f32).width(fill()));
+            match self.keyed {
+                true => row.key(name),
+                false => row,
+            }
+        };
+        let list =
+            reorder(self.names.iter().map(row).collect()).on_move(|app: &mut Steps, from, to| {
+                let name = app.names.remove(from);
+                app.names.insert(to, name);
+            });
+        scroll(list).height(3.0 * ROW as f32).into()
+    }
+}
+
+#[test]
+fn alt_and_the_arrows_move_the_row_that_holds_the_focus() {
+    for keyed in [true, false] {
+        move_by_keys(keyed);
+    }
+}
+
+/// Alt+↑/↓：焦点在哪一行里就挪哪一行，焦点跟着它，滑过去；到头了不动，挪出框外的滚到看得见。应用给不给 key 都一样。
+fn move_by_keys(keyed: bool) {
+    let names = vec!["一", "二", "三", "四", "五", "六"];
+    let steps = Steps {
+        keyed,
+        names,
+        pressed: Vec::new(),
+    };
+    let mut harness = Harness::new(steps, 300, 3 * ROW as u32);
+    harness.settle();
+    let key = |harness: &mut Harness<Steps>, key: Key, alt: bool| {
+        let modifiers = Modifiers {
+            alt,
+            ..Modifiers::default()
+        };
+        let text = (key == Key::Other).then(|| " ".to_owned());
+        harness.send(InputEvent::Key(KeyInput {
+            key,
+            text,
+            modifiers,
+        }));
+    };
+    let focus = |harness: &Harness<Steps>| {
+        let bounds = harness.runtime.shown_focus_bounds(MAIN_WINDOW);
+        f64::from(bounds.expect("焦点显着").y)
+    };
+    key(&mut harness, Key::Tab, false);
+    harness.settle();
+    let top = focus(&harness);
+
+    key(&mut harness, Key::Down, true);
+    assert_eq!(harness.runtime.app().names[..3], ["二", "一", "三"]);
+    harness.frames(2);
+    let sliding = focus(&harness) - top;
+    assert!(sliding > 0.0 && sliding < ROW, "滑过去，不跳：{sliding}");
+    harness.settle();
+    assert_eq!(focus(&harness), top + ROW);
+
+    for _ in 0..8 {
+        key(&mut harness, Key::Down, true);
+        harness.settle();
+        assert!(focus(&harness) < 3.0 * ROW, "滚到看得见");
+    }
+    let moved = ["二", "三", "四", "五", "六", "一"];
+    assert_eq!(harness.runtime.app().names, moved, "到头了不动");
+    key(&mut harness, Key::Other, false);
+    assert_eq!(harness.runtime.app().pressed, ["一"], "焦点还在它身上");
+
+    for _ in 0..8 {
+        key(&mut harness, Key::Up, true);
+        harness.settle();
+        assert!(focus(&harness) >= 0.0, "滚到看得见");
+    }
+    let back = ["一", "二", "三", "四", "五", "六"];
+    assert_eq!(harness.runtime.app().names, back);
 }

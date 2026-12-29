@@ -237,6 +237,12 @@ impl<S: 'static, T: PartialEq + Clone + 'static> Nav<S, T> {
                 cx.invalidate(Change::LAYOUT);
                 Some(Status::Handled)
             }
+            Event::HoldCancelled => {
+                self.grab.take_if(|grab| grab.dragging)?;
+                self.show_landing(None);
+                cx.invalidate(Change::LAYOUT);
+                Some(Status::Handled)
+            }
             _ => None,
         }
     }

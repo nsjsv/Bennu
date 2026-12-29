@@ -213,3 +213,19 @@ fn rows_added_while_others_are_moving_join_in() {
     harness.settle();
     assert_eq!(harness.runtime.app().place, "移动硬盘");
 }
+
+/// 拖到一半按 Esc：回到原来的位置，松手不换先后，也不算点了它。
+#[test]
+fn escape_puts_a_dragged_item_back() {
+    let mut harness = side();
+    let resting = harness.bounds_at(60.0, place(1));
+    press(&mut harness, place(0));
+    harness.point_at(None, 60.0, place(1) + 4.0);
+    harness.settle();
+    harness.escape();
+    assert_eq!(harness.bounds_at(60.0, place(1)), resting);
+    release(&mut harness, place(1));
+    harness.settle();
+    assert_eq!(names(&harness, 0), ["主目录", "下载"]);
+    assert_eq!(harness.runtime.app().place, "主目录");
+}

@@ -15,6 +15,8 @@ use crate::{
 struct Desk {
     opened: u32,
     sorted_by: Option<&'static str>,
+    /// 交到应用手里的键。
+    reached_app: Vec<Key>,
 }
 
 impl App for Desk {
@@ -36,6 +38,11 @@ impl App for Desk {
         )
         .into()
     }
+
+    fn shortcut(&mut self, _window: WindowId, input: &KeyInput) -> bool {
+        self.reached_app.push(input.key);
+        true
+    }
 }
 
 const WIDTH: u32 = 400;
@@ -54,6 +61,24 @@ fn right_click(harness: &mut Harness<Desk>, x: f64, y: f64) {
         button: PointerButton::Secondary,
     });
     harness.settle();
+}
+
+/// 菜单开着时，它没用上的左右、翻页键到它为止：底下的列表不跟着走，不然菜单就对着别的了。应用的快捷键照样响。
+#[test]
+fn keys_that_move_stop_at_an_open_menu() {
+    let mut harness = Harness::new(Desk::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let moves = [Key::Left, Key::Right, Key::PageUp, Key::PageDown];
+    right_click(&mut harness, 50.0, 50.0);
+    for pressed in moves.into_iter().chain([Key::Delete]) {
+        key(&mut harness, pressed);
+    }
+    assert_eq!(harness.runtime.app().reached_app, [Key::Delete]);
+    key(&mut harness, Key::Escape);
+    for pressed in moves {
+        key(&mut harness, pressed);
+    }
+    assert_eq!(harness.runtime.app().reached_app[1..], moves);
 }
 
 /// 菜单面上第 `row` 行（按行高算，不管分隔线）的中间。

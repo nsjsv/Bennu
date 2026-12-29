@@ -42,6 +42,21 @@ impl<A: App> Pane<A> {
         self.carry = Some(Carry { taker });
     }
 
+    /// 按住的那个正拖着什么就让它放回去：指针不再归它，接着的那个也不接了。
+    pub(super) fn cancel_hold(&mut self, common: &mut Common<A>, now: Instant) -> bool {
+        let Some(id) = self.captured else {
+            return false;
+        };
+        if self.send(common, id, &Event::HoldCancelled, now) == Status::Ignored {
+            return false;
+        }
+        self.captured = None;
+        if let Some(carry) = self.carry.take() {
+            self.end_carry(common, carry, now);
+        }
+        true
+    }
+
     pub(super) fn end_carry(&mut self, common: &mut Common<A>, carry: Carry, now: Instant) {
         if let Some(taker) = carry.taker.filter(|id| self.tree.contains(*id)) {
             self.send(common, taker, &Event::CarryLeft, now);

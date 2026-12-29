@@ -450,3 +450,25 @@ fn a_tab_taken_elsewhere_fades_where_it_was_dropped() {
     assert_eq!(flying(&harness), None);
     assert_eq!(harness.runtime.app().names, ["二", "三"]);
 }
+
+/// 拖到一半按 Esc：还在这一排里的滑回原位，拉出去的飞回来；松手都不算。
+#[test]
+fn escape_puts_a_dragged_tab_back() {
+    for (to, pulls) in [((left_half(2), Y), 0), ((200.0, 80.0), 2)] {
+        let mut harness = tabs(&["一", "二", "三"], false);
+        press(&mut harness, left_half(0), PointerButton::Primary);
+        harness.send(InputEvent::PointerMoved { x: to.0, y: to.1 });
+        harness.settle();
+        harness.escape();
+        assert_eq!(flying(&harness), None);
+        for index in 0..3 {
+            let left = harness.bounds_at(left_half(index), Y).x;
+            assert_eq!(left, (index as f64 * (TAB + GAP)) as i32, "第 {index} 个");
+        }
+        release(&mut harness, to.0, PointerButton::Primary);
+        let app = harness.runtime.app();
+        assert!(app.moves.is_empty());
+        assert_eq!(app.pulls.len(), pulls);
+        assert!(app.pulls.last().is_none_or(|(_, last)| *last == Pull::Back));
+    }
+}

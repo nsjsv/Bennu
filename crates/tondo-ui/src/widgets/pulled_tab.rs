@@ -283,6 +283,16 @@ impl<S: 'static> Pulling<S> {
         true
     }
 
+    /// 不拖了：第 `index` 个还在外面就飞回来，告诉应用它回来了。
+    pub(super) fn take_back(&mut self, index: Option<usize>, cx: &mut EventCx<'_, S>) {
+        let flight = self.flight.as_mut().filter(|flight| flight.is_out());
+        if let Some((flight, index)) = flight.zip(index) {
+            flight.go_home();
+            let (_, action) = self.actions.clone().expect("有动作才拉得出去");
+            cx.update(|app| action(app, index, Pull::Back));
+        }
+    }
+
     /// 飞着的那个到了没有：到了就不再画它。被收走的等它在这一排里的位置也收拢了（`closing` 说还在不在收）：早拿掉，
     /// 正收着的那一格又露出来。
     pub(super) fn land(&mut self, closing: impl Fn(Key) -> bool) {

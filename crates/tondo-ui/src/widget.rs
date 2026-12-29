@@ -270,6 +270,8 @@ pub enum Event {
         y: f64,
         button: PointerButton,
     },
+    /// 指针还按着，按了 Esc：正拖着什么就放回原处、当没拖过，用掉这个事件，指针不再归它。只是按着的不管，Esc 照常。
+    HoldCancelled,
     /// 滚了一个方向。按着 Shift 转滚轮是横着滚（框架已经换好了）。
     Scroll {
         x: f64,

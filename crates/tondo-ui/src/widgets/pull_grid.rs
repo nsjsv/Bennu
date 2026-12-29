@@ -109,8 +109,8 @@ fn places<S: 'static>(cells: &[(Key, Element<S>)], grid: &CellGrid) -> Vec<(Key,
 }
 
 impl<S: 'static> PullGrid<S> {
-    /// 按住第几格拖开了：它跟着指针走，长得像 `look` 给的那样。指针每挪一下、松手都报（一直是 [`Pull::At`]，在自己上面也算），
-    /// 返回这时松手有没有别处收它：没有就飞回这里它现在的那一格。
+    /// 按住第几格拖开了：它跟着指针走，长得像 `look` 给的那样。指针每挪一下、松手都报（一直是 [`Pull::At`]，在自己上面也算；
+    /// [`Pull::Back`] 是按 Esc 不拖了），返回这时松手有没有别处收它：没有就飞回这里它现在的那一格。
     pub fn on_pull(
         mut self,
         look: impl Fn(&S, usize) -> Element<S> + 'static,
@@ -269,6 +269,14 @@ impl<S: 'static> Widget<S> for PullGrid<S> {
                 if self.pulling.let_go(self.slot_of(grab.key), cx) {
                     cx.invalidate(Change::ANIMATE);
                 }
+                Status::Handled
+            }
+            Event::HoldCancelled => {
+                let Some(grab) = self.grab.take_if(|grab| grab.pulled) else {
+                    return Status::Ignored;
+                };
+                self.pulling.take_back(self.slot_of(grab.key), cx);
+                cx.invalidate(Change::ANIMATE);
                 Status::Handled
             }
             _ => Status::Ignored,

@@ -508,6 +508,11 @@ impl<S: 'static, T: Copy + PartialEq + Hash + 'static> Widget<S> for Dock<S, T> 
                 cx.invalidate(Change::LAYOUT);
                 Status::Handled
             }
+            Event::HoldCancelled if self.grab.take_if(|grab| grab.dragging).is_some() => {
+                self.drop = None;
+                cx.invalidate(Change::LAYOUT);
+                Status::Handled
+            }
             _ => Status::Ignored,
         }
     }

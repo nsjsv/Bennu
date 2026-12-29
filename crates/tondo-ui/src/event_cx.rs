@@ -18,6 +18,7 @@ pub struct EventCx<'a, S: 'static> {
     pub(crate) theme: &'a Theme,
     pub(crate) tree: &'a Tree<S>,
     pub(crate) node: NodeId,
+    pub(crate) focused: Option<NodeId>,
     pub(crate) scale: f32,
     pub(crate) modifiers: Modifiers,
     pub(crate) pointer_at: Option<(f64, f64)>,
@@ -54,6 +55,15 @@ pub(crate) struct Outcome {
 }
 
 impl<S: 'static> EventCx<'_, S> {
+    /// 键盘焦点在第几个子控件那一支里；在自己身上、在别处时没有。
+    pub(crate) fn focused_child(&self) -> Option<usize> {
+        let path = self.tree.path_to(self.focused?);
+        let own = path.iter().position(|id| *id == self.node)?;
+        let branch = path.get(own + 1)?;
+        let children = self.tree.children(self.node).iter();
+        children.into_iter().position(|child| child == branch)
+    }
+
     /// 现在按着的 Ctrl、Shift 这些：点的时候看它决定是加选还是连选。
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers

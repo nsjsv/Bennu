@@ -2,6 +2,8 @@
 //! 按住一个横着拖：它浮起来跟着指针走，别的滑开让位；落在两头离它最近的空位上，拖过中间就归另一头。松手报
 //! 从哪挪到哪，应用在回调里改顺序。
 //!
+//! 键盘：Tab 停在每个东西上，按 Alt+←/→ 和旁边的换，过了中间就到另一头，焦点跟着它走。
+//!
 //! 每个东西画在哪是一根弹簧，跟着节点走、不按第几个（应用给每个子控件一个 key）：换了顺序、开关了一个、
 //! 一下全换了，旁边的都从画着的地方滑到新地方，新出现的在自己的地方淡入。条变宽变窄、换缩放时直接到位。
 
@@ -9,12 +11,12 @@ use std::rc::Rc;
 
 use tondo::{PointerButton, Rect, Spring, SpringParams};
 
-use super::reorder::{nearest, LiftCard, DRAG_THRESHOLD};
+use super::reorder::{nearest, nudge, LiftCard, DRAG_THRESHOLD};
 use crate::element::Element;
 use crate::glow::Spot;
 use crate::theme::{Corner, Theme};
 use crate::tree::NodeId;
-use crate::units::{fill, Constraints, Extent, Frame, Length};
+use crate::units::{fill, Axis, Constraints, Extent, Frame, Length};
 use crate::widget::{newer, Animation, Change, Event, EventCx, LayoutCx, Status, Widget};
 
 /// 条的哪一头。
@@ -121,6 +123,13 @@ impl Lineup {
         rest
     }
 
+    /// 再放一个进来有哪些空位，从左往右。
+    fn openings(&self) -> impl Iterator<Item = BarSlot> + '_ {
+        [BarEnd::Start, BarEnd::End]
+            .into_iter()
+            .flat_map(|end| (0..=self.side(end).len()).map(move |index| BarSlot { end, index }))
+    }
+
     fn with(mut self, item: usize, slot: BarSlot) -> Self {
         match slot.end {
             BarEnd::Start => self.start.insert(slot.index, item),
@@ -162,16 +171,22 @@ impl Laid {
     /// （[`nearest`]）。拖过中间就离另一头的空位近了，归另一头。
     fn target(&self, item: usize, drawn: f32) -> BarSlot {
         let rest = Lineup::of(self).without(item);
-        let slots = [BarEnd::Start, BarEnd::End]
-            .into_iter()
-            .flat_map(|end| (0..=rest.side(end).len()).map(move |index| BarSlot { end, index }));
         nearest(
-            slots.map(|slot| {
+            rest.openings().map(|slot| {
                 let placed = rest.clone().with(item, slot).positions(self);
                 (slot, placed[item])
             }),
             drawn,
         )
+    }
+
+    /// 第 `item` 个现在在哪、往左（-1）往右（1）挪一个到哪；到头了没有。
+    fn beside(&self, item: usize, step: isize) -> Option<(BarSlot, BarSlot)> {
+        let lineup = Lineup::of(self);
+        let from = lineup.slot(item);
+        let openings: Vec<BarSlot> = lineup.without(item).openings().collect();
+        let at = openings.iter().position(|slot| *slot == from)?;
+        Some((from, *openings.get(at.checked_add_signed(step)?)?))
     }
 }
 
@@ -262,6 +277,19 @@ impl<S: 'static> ReorderBar<S> {
 
     fn place(&self, node: NodeId) -> Option<&Place> {
         self.places.iter().find(|place| place.node == node)
+    }
+
+    /// 第 `item` 个放到 `to`。它的弹簧已经跟到了松手的地方，这里就把各个的目标换成放好以后的位置，下一帧起从画着的
+    /// 地方滑过去：留到排版再定的话要晚一帧才动（动画先推、后排版）。
+    fn put_down(&mut self, item: usize, to: BarSlot) {
+        let laid = self.laid.as_ref().expect("拖得起来就排过");
+        let settled = Lineup::of(laid).without(item).with(item, to);
+        for (node, x) in laid.nodes.iter().zip(settled.positions(laid)) {
+            if let Some(place) = self.places.iter_mut().find(|place| place.node == *node) {
+                place.x.set_target(f64::from(x));
+            }
+        }
+        self.lift.set_target(0.0);
     }
 }
 
@@ -439,27 +467,41 @@ impl<S: 'static> Widget<S> for ReorderBar<S> {
                 }
                 let laid = self.laid.as_ref().expect("按得到东西就排过");
                 let item = laid.item(grab.node).expect("排版时看过还在");
-                let lineup = Lineup::of(laid);
-                let from = lineup.slot(item);
+                let from = Lineup::of(laid).slot(item);
                 let to = laid.target(item, laid.dragged_x(&grab, item));
-                // 它的弹簧已经跟到了松手的地方。这里就把各个的目标换成放好以后的位置，下一帧起从画着的地方
-                // 滑过去：留到排版再定的话要晚一帧才动（动画先推、后排版）。
-                let settled = match from == to {
-                    true => lineup,
-                    false => lineup.without(item).with(item, to),
-                };
-                let positions = settled.positions(laid);
-                for (node, x) in laid.nodes.iter().zip(positions) {
-                    if let Some(place) = self.places.iter_mut().find(|place| place.node == *node) {
-                        place.x.set_target(f64::from(x));
-                    }
-                }
-                self.lift.set_target(0.0);
+                self.put_down(item, to);
                 if from != to {
                     let action = Rc::clone(self.on_move.as_ref().expect("开头看过有"));
                     cx.update(|app| action(app, from, to));
                 }
                 cx.invalidate(Change::LAYOUT | Change::ANIMATE);
+                Status::Handled
+            }
+            Event::HoldCancelled => {
+                let Some(grab) = self.grab.take_if(|grab| grab.dragging) else {
+                    return Status::Ignored;
+                };
+                let laid = self.laid.as_ref().expect("按得到东西就排过");
+                let item = laid.item(grab.node).expect("排版时看过还在");
+                self.put_down(item, Lineup::of(laid).slot(item));
+                cx.invalidate(Change::LAYOUT | Change::ANIMATE);
+                Status::Handled
+            }
+            Event::Key(ref input) => {
+                let (Some(step), Some(child), None) = (
+                    nudge(input, Axis::Horizontal),
+                    cx.focused_child(),
+                    self.grab,
+                ) else {
+                    return Status::Ignored;
+                };
+                let laid = self.laid.as_ref().expect("拿得到焦点就排过");
+                // 第一个子控件是卡片。
+                if let Some((from, to)) = laid.beside(child - 1, step) {
+                    let action = Rc::clone(self.on_move.as_ref().expect("开头看过有"));
+                    cx.update(|app| action(app, from, to));
+                    cx.invalidate(Change::LAYOUT | Change::ANIMATE);
+                }
                 Status::Handled
             }
             _ => Status::Ignored,
@@ -517,6 +559,10 @@ impl<S: 'static> Widget<S> for Grip {
         let size = cx.measure(content, constraints);
         cx.place(content, 0.0, 0.0);
         size
+    }
+
+    fn focusable(&self) -> bool {
+        self.draggable
     }
 
     fn hover_spot(&self, bounds: Rect, scale: f32, theme: &Theme) -> Option<Spot> {

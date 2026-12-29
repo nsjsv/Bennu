@@ -141,6 +141,8 @@ impl<A: App> Pane<A> {
                 let path = self.hit(x, y);
                 self.bubble(common, &path, &Event::Scroll { x, y, axis, delta }, now);
             }
+            InputEvent::Key(input) if input.key == Key::Escape && self.cancel_hold(common, now) => {
+            }
             InputEvent::Key(input)
                 if input.key == Key::Escape && self.close_top_menu(common, now) => {}
             // 对话框开着时 Esc 直接给它（关掉）：框里的输入框拿着焦点时也是按一下就关。
@@ -163,6 +165,14 @@ impl<A: App> Pane<A> {
                 });
                 let path = target.map(|id| self.tree.path_to(id)).unwrap_or_default();
                 if self.key_along(common, &path, &input, now) == Status::Handled {
+                    return;
+                }
+                // 菜单没用上的左右、翻页到它为止：底下的列表跟着走了，菜单对着的就不是原来那一项了。
+                let moves = matches!(
+                    input.key,
+                    Key::Left | Key::Right | Key::PageUp | Key::PageDown
+                );
+                if moves && self.tree.open_menu().is_some() {
                     return;
                 }
                 if dialog.is_none() && common.app.shortcut(self.id, &input) {

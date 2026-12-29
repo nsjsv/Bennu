@@ -149,6 +149,7 @@ impl<A: App> Pane<A> {
             theme: &common.shared.theme,
             tree: &self.tree,
             node: id,
+            focused: self.focused,
             scale: self.tree.surface_scale(self.tree.surface(id)),
             modifiers: common.modifiers,
             pointer_at: self.pointer,

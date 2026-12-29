@@ -1,7 +1,10 @@
 //! 两头放东西、能拖着排的一条：同一头里换顺序、拖过中间换头、手抖不算；松手、多了少了一个时从画着的地方滑到位，
 //! 新出现的淡入；条变宽、少动画时直接到位；指针是抓手。每一帧照样核对两条不变量（见 [`super::harness`]）。
 
-use tondo::{Application, InputEvent, PointerButton, PointerShape, Rect, SystemSettings};
+use tondo::{
+    Application, InputEvent, Key, KeyInput, Modifiers, PointerButton, PointerShape, Rect,
+    SystemSettings,
+};
 
 use super::harness::Harness;
 use crate::tree::Surface;
@@ -324,4 +327,60 @@ fn the_pointer_stays_an_arrow_over_a_thing_that_can_only_be_dragged() {
     press(&mut harness, 15.0);
     drag(&mut harness, 60.0);
     assert_eq!(shape(&harness), PointerShape::Default);
+}
+
+#[test]
+fn escape_puts_a_dragged_thing_back() {
+    let mut harness = bar(&[30, 40], &[50, 60]);
+    press(&mut harness, 15.0);
+    drag(&mut harness, 190.0);
+    harness.escape();
+    assert_eq!((left_of(&harness, 30), left_of(&harness, 40)), (0, 34));
+    release(&mut harness, 190.0);
+    assert!(harness.runtime.app().moves.is_empty());
+}
+
+/// Alt+←/→：焦点在哪个上就挪哪个，过了中间到另一头，焦点跟着它，滑过去；到头了不动。
+#[test]
+fn alt_and_the_arrows_move_the_thing_that_holds_the_focus() {
+    let mut harness = bar(&[20, 30], &[40]);
+    let key = |harness: &mut Harness<Bar>, key: Key, alt: bool| {
+        let modifiers = Modifiers {
+            alt,
+            ..Modifiers::default()
+        };
+        harness.send(InputEvent::Key(KeyInput {
+            key,
+            text: None,
+            modifiers,
+        }));
+    };
+    let order = |harness: &Harness<Bar>| {
+        let app = harness.runtime.app();
+        (app.start.clone(), app.end.clone())
+    };
+    key(&mut harness, Key::Tab, false);
+    harness.settle();
+
+    key(&mut harness, Key::Right, true);
+    assert_eq!(order(&harness), (vec![30, 20], vec![40]));
+    harness.frames(2);
+    let sliding = left_of(&harness, 20);
+    assert!(sliding > 0 && sliding < 34, "滑过去，不跳：{sliding}");
+    harness.settle();
+    key(&mut harness, Key::Right, true);
+    harness.settle();
+    assert_eq!(order(&harness), (vec![30], vec![20, 40]));
+    for _ in 0..2 {
+        key(&mut harness, Key::Right, true);
+        harness.settle();
+    }
+    assert_eq!(order(&harness), (vec![30], vec![40, 20]), "到头了不动");
+    let shown = harness.runtime.shown_focus_bounds(MAIN_WINDOW).unwrap();
+    assert_eq!((shown.x, shown.width), (WIDTH as i32 - 20, 20));
+    for _ in 0..4 {
+        key(&mut harness, Key::Left, true);
+        harness.settle();
+    }
+    assert_eq!(order(&harness), (vec![20, 30], vec![40]));
 }

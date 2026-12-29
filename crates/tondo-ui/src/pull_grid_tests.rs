@@ -48,7 +48,7 @@ impl App for Cells {
             move |app: &mut Cells, slot, pull| {
                 match pull {
                     Pull::At(..) => app.lifted = Some(names[slot]),
-                    Pull::Back => unreachable!("一直跟着指针"),
+                    Pull::Back => app.lifted = None,
                     Pull::Dropped => {
                         let landed = app.landed();
                         let lifted = app.lifted.take().expect("拖着的");
@@ -158,4 +158,23 @@ fn cells_the_app_rearranges_slide_from_where_they_are_drawn() {
     harness.settle();
     assert_eq!(places(&harness)[..3], slots);
     assert_eq!(height(&harness), 60);
+}
+
+/// 拖到一半按 Esc：在里面的滑回原来那一格，在外面的飞回来；都不改先后，松手也不算拿掉。
+#[test]
+fn escape_puts_a_dragged_cell_back() {
+    for to in [(60.0, 45.0), (200.0, 150.0)] {
+        let mut harness = opened(&["一", "二", "三", "四", "五"]);
+        let slots = places(&harness);
+        point(&mut harness, (20.0, 15.0));
+        button(&mut harness, (20.0, 15.0), true);
+        point(&mut harness, to);
+        harness.escape();
+        button(&mut harness, to, false);
+        harness.settle();
+        let app = harness.runtime.app();
+        assert_eq!((app.lifted, app.over), (None, None));
+        assert_eq!(app.names, ["一", "二", "三", "四", "五"]);
+        assert_eq!(places(&harness), slots);
+    }
 }

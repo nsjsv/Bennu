@@ -3,10 +3,12 @@
 //! 地方滑到新位置。行里自己接按下的（开关、按钮）照常点，从那里拖不起来。多了一行从上一行底下撑开，少了一行收起来
 //! （[`Comings`]）。往上拉出这一列的离开原位跟着指针走
 //! （[`Reorder::on_pull`]），可以放到上面别的地方。
+//!
+//! 键盘：焦点在哪一行里，按 Alt+↑/↓ 那一行就和旁边的换，焦点跟着它走。
 
 use std::rc::Rc;
 
-use tondo::{Painter, PointerButton, Rect};
+use tondo::{Key as Pressed, KeyInput, Modifiers, Painter, PointerButton, Rect};
 
 use super::comings::Comings;
 use super::layout::RULE_ALPHA;
@@ -31,6 +33,8 @@ type MoveAction<S> = Rc<dyn Fn(&mut S, usize, usize)>;
 pub struct Reorder<S: 'static> {
     /// 新描述带来的各行和它们的 key，交给树以后就空了。
     rows: Vec<(Key, Element<S>)>,
+    /// 应用没给 key 的行这里记着谁是谁：挪了就跟着换，节点、焦点、滑动都认它。
+    names: Vec<usize>,
     comings: Comings<()>,
     gap: f32,
     /// 相邻两行中间画细线时两头缩进多少（逻辑像素）；`None` 不画。
@@ -39,6 +43,8 @@ pub struct Reorder<S: 'static> {
     on_move: Option<MoveAction<S>>,
     pulling: Pulling<S>,
     slide: Slide,
+    /// 键盘刚挪到第几行：排完版滚到看得见它。
+    nudged: usize,
 }
 
 /// `reorder(rows)`：能拖着换顺序的一列行，默认占满宽，行间隔 `gap`（`.gap(…)` 改）。
@@ -49,6 +55,7 @@ pub fn reorder<S: 'static>(rows: Vec<Element<S>>) -> Reorder<S> {
     };
     let rows: Vec<(Key, Element<S>)> = rows.into_iter().enumerate().map(keyed).collect();
     Reorder {
+        names: (0..rows.len()).collect(),
         comings: Comings::here(rows.iter().map(|(key, _)| (*key, ()))),
         rows,
         gap: 0.0,
@@ -60,6 +67,7 @@ pub fn reorder<S: 'static>(rows: Vec<Element<S>>) -> Reorder<S> {
         on_move: None,
         pulling: Pulling::never(),
         slide: Slide::new(),
+        nudged: 0,
     }
 }
 
@@ -101,7 +109,17 @@ impl<S: 'static> Reorder<S> {
 
 impl<S: 'static> Widget<S> for Reorder<S> {
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {
-        let incoming: Reorder<S> = newer(newer_widget);
+        let mut incoming: Reorder<S> = newer(newer_widget);
+        self.names.truncate(incoming.rows.len());
+        while self.names.len() < incoming.rows.len() {
+            self.names
+                .push(self.names.iter().max().map_or(0, |last| last + 1));
+        }
+        for (name, (key, row)) in self.names.iter().zip(&mut incoming.rows) {
+            if row.key.is_none() {
+                *key = hash_key(name);
+            }
+        }
         let mut change = Change::paint_if(&self.divider, &incoming.divider);
         self.gap = incoming.gap;
         self.divider = incoming.divider;
@@ -267,13 +285,53 @@ impl<S: 'static> Widget<S> for Reorder<S> {
                     None => return Status::Ignored,
                     Some(Released::Pressed(_)) => return Status::Handled,
                     Some(Released::Returned) => {}
-                    Some(Released::Moved { from, to }) => cx.update(|app| on_move(app, from, to)),
+                    Some(Released::Moved { from, to }) => {
+                        self.rename(from, to);
+                        cx.update(|app| on_move(app, from, to));
+                    }
                 }
                 cx.invalidate(Change::LAYOUT | self.lines_move());
                 Status::Handled
             }
+            Event::HoldCancelled => {
+                let grabbed = self.slide.grabbed();
+                if !self.slide.cancel() {
+                    return Status::Ignored;
+                }
+                self.pulling.take_back(grabbed, cx);
+                cx.invalidate(Change::LAYOUT | self.lines_move());
+                Status::Handled
+            }
+            Event::Key(ref input) => {
+                let row = |child| self.there().position(|seat| seat + 1 == child);
+                let (Some(step), Some(from), None) = (
+                    nudge(input, Axis::Vertical),
+                    cx.focused_child().and_then(row),
+                    self.slide.grabbed(),
+                ) else {
+                    return Status::Ignored;
+                };
+                let to = from.checked_add_signed(step);
+                if let Some(to) = to.filter(|to| *to < self.slide.count()) {
+                    self.nudged = to;
+                    self.rename(from, to);
+                    cx.update(|app| on_move(app, from, to));
+                    cx.invalidate(Change::LAYOUT | Change::REVEAL | self.lines_move());
+                }
+                Status::Handled
+            }
             _ => Status::Ignored,
         }
+    }
+
+    fn reveal_area(&self, bounds: Rect) -> Option<Rect> {
+        let (top, height) = self.slide.slot(self.nudged);
+        Some(Rect::new(
+            bounds.x,
+            bounds.y + top.round() as i32,
+            bounds.width,
+            height.round() as i32,
+        ))
     }
 
     fn animate(&mut self, seconds: f64) -> Animation {
@@ -332,6 +390,11 @@ impl<S: 'static> Reorder<S> {
         self.pulling.follow((index, key), home, (x, y), outside, cx)
     }
 
+    fn rename(&mut self, from: usize, to: usize) {
+        let name = self.names.remove(from);
+        self.names.insert(to, name);
+    }
+
     /// 还要着的里 `key` 是第几行。
     fn index_of(&self, key: Key) -> Option<usize> {
         self.there()
@@ -350,6 +413,24 @@ impl<S: 'static> Reorder<S> {
             Some(_) => Change::PAINT,
             None => Change::NONE,
         }
+    }
+}
+
+/// 只按着 Alt 的方向键：沿 `axis` 往回挪一个是 -1，往后挪一个是 1；别的键没有。
+pub(super) fn nudge(input: &KeyInput, axis: Axis) -> Option<isize> {
+    let only_alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    let (back, forward) = match axis {
+        Axis::Vertical => (Pressed::Up, Pressed::Down),
+        Axis::Horizontal => (Pressed::Left, Pressed::Right),
+    };
+    match input.key {
+        _ if input.modifiers != only_alt => None,
+        key if key == back => Some(-1),
+        key if key == forward => Some(1),
+        _ => None,
     }
 }
 

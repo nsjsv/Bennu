@@ -464,6 +464,12 @@ impl<S: 'static> Widget<S> for Title<S> {
                 }
                 Status::Handled
             }
+            Event::HoldCancelled if self.slide.borrow_mut().cancel() => {
+                self.pressed = false;
+                self.hover.set_target(0.0);
+                cx.invalidate(Change::LAYOUT);
+                Status::Handled
+            }
             _ => Status::Ignored,
         }
     }

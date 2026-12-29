@@ -1,6 +1,7 @@
 //! 测试用的窗口：按帧推、发输入，每一帧都核对控件层的三条不变量：
 //! 1. 一帧里变了的像素全都落在报给合成器的区域里；
 //! 2. 按区域画出来的画面，和此刻整窗从头画的一模一样。
+//!
 //! 3. 给读屏软件的树，它那边的库收得下。
 //!
 //! 弹出面还要排成一串（见 [`check_stacking`]）。几个窗口时像平台那样照 [`Application::windows`]
@@ -10,8 +11,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use tondo::{
-    Application, Axis, Canvas, Color, Damage, FrameContext, InputEvent, PointerButton, Rect,
-    ScrollDelta, Size, WindowId, WindowRequests, MAIN_WINDOW,
+    Application, Axis, Canvas, Color, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
+    PointerButton, Rect, ScrollDelta, Size, WindowId, WindowRequests, MAIN_WINDOW,
 };
 
 use super::Runtime;
@@ -150,6 +151,16 @@ impl<A: App> Harness<A> {
             y,
             button: PointerButton::Primary,
         });
+    }
+
+    /// 按一下 Esc，等停稳。
+    pub(super) fn escape(&mut self) {
+        self.send(InputEvent::Key(KeyInput {
+            key: Key::Escape,
+            text: None,
+            modifiers: Modifiers::default(),
+        }));
+        self.settle();
     }
 
     /// 有窗口要画就画，直到都不要了。

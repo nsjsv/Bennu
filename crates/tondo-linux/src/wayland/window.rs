@@ -152,7 +152,6 @@ pub(crate) fn run(
         loop_handle: event_loop.handle(),
         connection,
         queue,
-        failure: None,
         exit: false,
     };
     // 别的线程叫醒：eventfd 只是写一下，几次叫醒在事件循环里合成一次。
@@ -173,7 +172,7 @@ pub(crate) fn run(
         }
         client.after_event();
     }
-    client.failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 pub(crate) struct Client {
@@ -240,8 +239,6 @@ pub(crate) struct Client {
     pub(crate) connection: Connection,
     /// 帧回调要挂在被分发的那个队列上，否则永远等不到。
     pub(crate) queue: QueueHandle<Client>,
-    /// 建不出窗口（共享内存不够）：退出，[`run`] 把它交回去。
-    failure: Option<RunError>,
     exit: bool,
 }
 
@@ -289,20 +286,15 @@ impl Client {
         for spec in wanted {
             match self.windows.iter_mut().find(|top| top.id == spec.id) {
                 Some(top) => top.update(spec),
-                None => match Toplevel::create(self, spec) {
-                    Ok(top) => {
-                        // 启动时的令牌给第一个窗口：合成器凭它给焦点、结束启动时转圈的光标。
-                        if let Some(token) = self.startup_token.take() {
-                            self.activate(top.surface(), Some(token));
-                        }
-                        created.push(top.id);
-                        self.windows.push(top);
+                None => {
+                    let top = Toplevel::create(self, spec);
+                    // 启动时的令牌给第一个窗口：合成器凭它给焦点、结束启动时转圈的光标。
+                    if let Some(token) = self.startup_token.take() {
+                        self.activate(top.surface(), Some(token));
                     }
-                    Err(error) => {
-                        self.failure = Some(error.into());
-                        self.exit = true;
-                    }
-                },
+                    created.push(top.id);
+                    self.windows.push(top);
+                }
             }
         }
         self.sync_parents();

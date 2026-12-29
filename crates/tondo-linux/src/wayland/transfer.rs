@@ -271,7 +271,7 @@ impl Client {
         let mut icon = drag
             .image
             .as_ref()
-            .and_then(|image| self.drag_icon(index, image));
+            .map(|image| self.drag_icon(index, image));
         let icon_surface = icon.as_ref().map(|icon| icon.surface.wl_surface());
         source.start_drag(device, self.windows[index].surface(), icon_surface, *serial);
         // 开始拖以后它才是拖放图标，这时才交画面。
@@ -284,7 +284,7 @@ impl Client {
     }
 
     /// 拖着走的图的那块面，按窗口 `index` 的缩放显示。
-    fn drag_icon(&self, index: usize, image: &DragImage) -> Option<DragIcon> {
+    fn drag_icon(&self, index: usize, image: &DragImage) -> DragIcon {
         let scaling = &self.windows[index].scaling;
         let surface: Surface = self.compositor.create_surface(&self.queue).into();
         let factor = scaling.factor();
@@ -293,11 +293,11 @@ impl Client {
             logical(image.canvas.width()),
             logical(image.canvas.height()),
         );
-        Some(DragIcon {
+        DragIcon {
             viewport: scaling.scale_like_window(surface.wl_surface(), &self.queue, size),
-            presenter: Presenter::new(&self.shm).ok()?,
+            presenter: Presenter::new(&self.shm),
             surface,
-        })
+        }
     }
 
     /// 交上拖着走的图，`grip` 那一点对着指针。

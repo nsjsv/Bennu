@@ -8,7 +8,6 @@ use smithay_client_toolkit::reexports::csd_frame::WindowManagerCapabilities;
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowDecorations};
 use smithay_client_toolkit::shell::xdg::XdgSurface;
 use smithay_client_toolkit::shell::WaylandSurface;
-use smithay_client_toolkit::shm::CreatePoolError;
 use tondo::{
     Activation, Backdrop, Color, Damage, FrameContext, FrameStyle, InputEvent, Resize, Screen,
     Size, WindowAction, WindowId, WindowState,
@@ -31,6 +30,8 @@ use crate::wakeup::Armed;
 /// 有改动要画、但这一帧什么都没交出去（缓冲区都被合成器压着，或者动画这一帧没有看得见的
 /// 变化）时，隔这么久再试：没交东西就等不到合成器的帧回调。
 const RETRY_DELAY: Duration = Duration::from_millis(8);
+/// 换过大小以后隔这么久丢掉旧大小的缓冲区。
+const TIDY_DELAY: Duration = Duration::from_secs(1);
 
 /// 字段的先后就是收的先后：弹出面、缩放和区域这些挂在窗口的面上的对象先收，窗口（和它的面）最后。
 pub(crate) struct Toplevel {
@@ -53,6 +54,8 @@ pub(crate) struct Toplevel {
     /// 交了一帧、合成器的帧回调还没来：这时不画，免得一个显示周期里画好几遍。
     pub(crate) frame_pending: bool,
     retry: Option<RegistrationToken>,
+    /// 换过大小：过一会儿丢掉旧大小的缓冲区。
+    tidying: Option<RegistrationToken>,
     /// 按应用要求定好的唤醒时刻。
     pub(crate) wakeup: Armed,
     /// 定时器到点了、弹出面刚配置好：下一次有机会就画一帧，不管应用说要不要。
@@ -91,7 +94,7 @@ pub(crate) struct Toplevel {
 }
 
 impl Toplevel {
-    pub(crate) fn create(client: &Client, spec: tondo::Window) -> Result<Self, CreatePoolError> {
+    pub(crate) fn create(client: &Client, spec: tondo::Window) -> Self {
         let queue = &client.queue;
         let surface = client.compositor.create_surface(queue);
         // 带着「改成这么大」开的窗口按它开，这一次就算做过了。
@@ -110,14 +113,14 @@ impl Toplevel {
             window.set_fullscreen(None);
         }
         // 第一次提交由建窗的地方在挂好父窗口以后做（`Client::sync_windows`）。
-        Ok(Self {
+        Self {
             id: spec.id,
             access: crate::access::adapter(spec.id, client.access_events.clone()),
             access_active: false,
             popups: Popups::default(),
             scaling,
             regions,
-            output: Output::shm(&client.shm, (1, 1))?,
+            output: Output::shm(&client.shm, (1, 1)),
             spec,
             decoration: Decoration::new(Look::Shadowed),
             margin: 0,
@@ -125,6 +128,7 @@ impl Toplevel {
             configured: false,
             frame_pending: false,
             retry: None,
+            tidying: None,
             wakeup: None,
             woken: false,
             resized: false,
@@ -144,7 +148,7 @@ impl Toplevel {
             parent: ParentLink::default(),
             export: ExportLink::default(),
             window,
-        })
+        }
     }
 
     /// 应用改了标题、最小尺寸、窗口底、全屏（父窗口在 [`Client::sync_parents`] 里跟上）。
@@ -233,6 +237,7 @@ impl Toplevel {
             .map(|(_, token)| token)
             .into_iter()
             .chain(self.retry)
+            .chain(self.tidying)
     }
 
     /// 窗口底现在真画成哪种。
@@ -449,6 +454,7 @@ impl Client {
         }
         if window_presented {
             self.windows[index].previous_frame = started.elapsed();
+            self.arm_tidying(index);
         }
     }
 
@@ -460,9 +466,7 @@ impl Client {
             return;
         }
         let surface = self.windows[index].surface().clone();
-        let Some(output) = self.output_for(wanted, &surface) else {
-            return;
-        };
+        let output = self.output_for(wanted, &surface);
         let top = &mut self.windows[index];
         let bounds = top.output.bounds();
         top.output = output;
@@ -476,14 +480,14 @@ impl Client {
         &mut self,
         wanted: Option<std::sync::Arc<tondo_gpu::GpuContext>>,
         surface: &WlSurface,
-    ) -> Option<Output> {
+    ) -> Output {
         if let Some(context) = wanted {
             match Output::gpu(context, &self.connection, surface, (1, 1)) {
-                Ok(output) => return Some(output),
+                Ok(output) => return output,
                 Err(error) => self.gpu.give_up(error),
             }
         }
-        Output::shm(&self.shm, (1, 1)).ok()
+        Output::shm(&self.shm, (1, 1))
     }
 
     /// 显卡交不了画面了：以后都用 CPU 画，马上按 CPU 重画一帧。
@@ -550,6 +554,26 @@ impl Client {
                 None
             }
         }
+    }
+
+    /// 旧大小的缓冲区拖着改大小时还要接着用，停下来才丢；停下来以后可能再没有一帧，所以定个时刻。
+    fn arm_tidying(&mut self, index: usize) {
+        let top = &mut self.windows[index];
+        if top.tidying.is_some() || !top.output.has_old_sizes() {
+            return;
+        }
+        let window = top.id;
+        let inserted = self.loop_handle.insert_source(
+            Timer::from_duration(TIDY_DELAY),
+            move |_, _, client| {
+                if let Some(index) = client.index_of(window) {
+                    client.windows[index].tidying = None;
+                    client.windows[index].output.drop_old_sizes();
+                }
+                TimeoutAction::Drop
+            },
+        );
+        self.windows[index].tidying = inserted.ok();
     }
 
     fn arm_retry(&mut self, index: usize) {

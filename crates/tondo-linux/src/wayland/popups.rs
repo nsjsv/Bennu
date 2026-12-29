@@ -197,7 +197,7 @@ impl Client {
         popup.wl_surface().commit();
         // 和窗口用同一种画法。
         let wanted = self.windows[index].output.context().cloned();
-        let mut output = self.output_for(wanted, popup.wl_surface())?;
+        let mut output = self.output_for(wanted, popup.wl_surface());
         output.resize(spec.size.width, spec.size.height);
         Some(PopupSurface {
             spec: spec.clone(),
@@ -216,10 +216,9 @@ impl Client {
         for position in 0..self.windows[index].popups.open.len() {
             let open = &self.windows[index].popups.open[position];
             let (surface, size) = (open.popup.wl_surface().clone(), open.spec.size);
-            if let Some(mut output) = self.output_for(wanted.clone(), &surface) {
-                output.resize(size.width, size.height);
-                self.windows[index].popups.open[position].output = output;
-            }
+            let mut output = self.output_for(wanted.clone(), &surface);
+            output.resize(size.width, size.height);
+            self.windows[index].popups.open[position].output = output;
         }
     }
 

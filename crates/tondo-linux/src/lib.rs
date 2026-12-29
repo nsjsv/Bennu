@@ -21,7 +21,6 @@ mod wakeup;
 mod wayland;
 mod x11;
 
-use smithay_client_toolkit::shm::CreatePoolError;
 use tondo::Application;
 use wayland_client::backend::protocol::ProtocolError;
 use wayland_client::globals::{BindError, GlobalError};
@@ -56,8 +55,6 @@ pub enum RunError {
     Protocol(#[from] ProtocolError),
     #[error("事件循环出错：{0}")]
     EventLoop(#[from] calloop::Error),
-    #[error("建共享内存失败：{0}")]
-    SharedMemory(#[from] CreatePoolError),
     #[error("连不上 X 服务器：{0}")]
     X11Connect(#[from] x11rb::errors::ConnectError),
     #[error("和 X 服务器之间出错：{0}")]

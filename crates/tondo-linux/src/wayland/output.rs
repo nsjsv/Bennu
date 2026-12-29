@@ -4,7 +4,7 @@
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-use smithay_client_toolkit::shm::{CreatePoolError, Shm};
+use smithay_client_toolkit::shm::Shm;
 use tondo::{Backdrop, Canvas, Damage, PaintTarget, Rect};
 use tondo_gpu::wgpu::rwh::{
     RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
@@ -62,11 +62,11 @@ impl Presented {
 pub(crate) struct Broken(pub(crate) String);
 
 impl Output {
-    pub(crate) fn shm(shm: &Shm, (width, height): (u32, u32)) -> Result<Self, CreatePoolError> {
-        Ok(Self::Shm {
+    pub(crate) fn shm(shm: &Shm, (width, height): (u32, u32)) -> Self {
+        Self::Shm {
             canvas: Canvas::new(width, height),
-            presenter: Presenter::new(shm)?,
-        })
+            presenter: Presenter::new(shm),
+        }
     }
 
     /// 用显卡 `context` 画、交到 `surface` 上的。面是窗口自己的：窗口收掉前先收它（字段的先后）。
@@ -143,6 +143,21 @@ impl Output {
         match self {
             Self::Shm { presenter, .. } => presenter.has_unsent(),
             Self::Gpu(gpu) => gpu.stale,
+        }
+    }
+
+    /// 换过大小以后还留着旧大小的缓冲区（显卡的归驱动管）。
+    pub(crate) fn has_old_sizes(&self) -> bool {
+        match self {
+            Self::Shm { presenter, .. } => presenter.has_old_sizes(),
+            Self::Gpu(_) => false,
+        }
+    }
+
+    pub(crate) fn drop_old_sizes(&mut self) {
+        match self {
+            Self::Shm { presenter, .. } => presenter.drop_old_sizes(),
+            Self::Gpu(_) => {}
         }
     }
 

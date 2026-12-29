@@ -745,6 +745,7 @@ pub(super) fn renamable(
         input = input.select_on_focus(range.clone());
     }
     let input = input
+        .placeholder(tr!("New name"))
         .focused(focus.is_some())
         .on_change(|shell: &mut MainShell, name| shell.dispatch(Message::RenameInputChanged(name)))
         .on_submit(|shell: &mut MainShell| shell.dispatch(Message::RenameSelected))

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tondo::{Key, KeyInput, WindowState};
 use tondo_ui::{
-    drag_window, row, space, split_button, window_button, Activation, Align, App, Edges, Element,
-    Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
+    drag_window, row, space, split_button, tooltip, window_button, Activation, Align, App, Edges,
+    Element, Handle, Labels, TextInput, Theme, Window, WindowButton, WindowId,
 };
 
 use super::page::{field_line, FIELD_GAP};
@@ -285,7 +285,7 @@ pub(super) const HEADER_HEIGHT: f32 = 56.0;
 pub(super) const CLOSE_INSET: f32 = 12.0;
 
 pub(super) fn close_button() -> Element<WindowsApp> {
-    window_button(WindowButton::Close).into()
+    tooltip(window_button(WindowButton::Close), tr!("Close")).into()
 }
 
 /// 窗口顶上一条：左边 `heading`，右边 `trailing` 几个按钮，离左右窗口边各 `left`、`right`；拖它挪窗口。

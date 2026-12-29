@@ -7,7 +7,7 @@ use bennu_theme::icons::IconSymbol;
 use file_core::{ChecksumAlgorithm, ALL_CHECKSUM_ALGORITHMS};
 use tondo_ui::{
     button, container, fill, gathering, icon, icon_button, list, paragraph, row, rule, text,
-    text_input, Align, Corner, Edges, Element, Selection, Tone,
+    text_input, tooltip, Align, Corner, Edges, Element, Selection, Tone,
 };
 
 use super::dialogs::{field, framed_scrolling};
@@ -147,7 +147,7 @@ fn digest_row(
     row![
         text(algorithm.label()).width(ALGORITHM_WIDTH),
         text(value).elide_middle().width(fill()),
-        copy,
+        tooltip(copy, tr!("Copy")),
     ]
     .gap(8.0)
     .align(Align::Center)

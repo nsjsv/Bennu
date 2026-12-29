@@ -163,7 +163,8 @@ pub(super) fn setting(title: String, note: Option<Note>, control: impl Into<Item
         container(control.into())
             .align_x(Align::End)
             .align_y(Align::Center)
-            .width(CONTROL_WIDTH),
+            .width(CONTROL_WIDTH)
+            .named(title.clone()),
         // 撑住最矮的行高：只有一个开关的行和有下拉框的行一样高；说明折了行就跟着长。
         space(0, ROW_HEIGHT),
     ];
@@ -173,7 +174,8 @@ pub(super) fn setting(title: String, note: Option<Note>, control: impl Into<Item
 
 /// 控件比右边那一栏宽的一行（路径输入框、几个键）：名字在上，控件在下面占满。
 pub(super) fn wide_setting(title: String, note: Option<Note>, control: impl Into<Item>) -> Item {
-    let lines = column![label(title.clone(), note), control.into()].gap(8.0);
+    let control = container(control.into()).named(title.clone());
+    let lines = column![label(title.clone(), note), control].gap(8.0);
     Item::from(lines.padding(row_edges(8.0)).width(tondo_ui::fill())).key(title)
 }
 
@@ -186,7 +188,7 @@ pub(super) fn trailing_setting(
     let line = row![
         label(title.clone(), note),
         space(16, 0),
-        control.into(),
+        container(control.into()).named(title.clone()),
         space(0, ROW_HEIGHT)
     ];
     let line = line.align(Align::Center).padding(row_edges(4.0));

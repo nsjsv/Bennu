@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use bennu_localization::format_duration;
+use bennu_localization::{format_duration, tr};
 use tondo_ui::{
     container, fill, fitted, hover_overlay, image, layers, row, slider, text, Align, Element,
     TextSize, Tone,
@@ -60,7 +60,9 @@ pub(crate) fn animated_window<H: PreviewHost>(
         });
     let bar = floating_bar(
         row![
-            container(progress).width(fill()),
+            container(progress)
+                .width(fill())
+                .named(tr!("Playback Position")),
             text(position_label(position, duration)).size(TextSize::Caption),
         ]
         .gap(10.0)

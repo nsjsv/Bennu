@@ -225,12 +225,14 @@ fn window_controls<H: PreviewHost>(
     let (position, duration) = progress_of(details, playback);
     let playing =
         playback.is_some_and(|playback| playback.status == VideoPreviewPlaybackStatus::Playing);
-    let play = icon_button(host.symbol(if playing {
-        IconSymbol::Pause
-    } else {
-        IconSymbol::Play
-    }))
-    .on_press(|host: &mut H| host.dispatch_preview(PreviewMessage::VideoPreviewPlaybackToggled));
+    let (symbol, says) = match playing {
+        true => (IconSymbol::Pause, tr!("Pause")),
+        false => (IconSymbol::Play, tr!("Play")),
+    };
+    let play = icon_button(host.symbol(symbol)).on_press(|host: &mut H| {
+        host.dispatch_preview(PreviewMessage::VideoPreviewPlaybackToggled)
+    });
+    let play = tooltip(play, says);
     let time = text(format!(
         "{} / {}",
         format_duration(position),
@@ -327,7 +329,8 @@ fn window_controls<H: PreviewHost>(
                 host.dispatch_preview(PreviewMessage::MediaVolumeChanged(value as f32))
             }
         ))
-        .width(VOLUME_WIDTH),
+        .width(VOLUME_WIDTH)
+        .named(tr!("Volume")),
     ]
     .gap(6.0)
     .align(Align::Center);
@@ -369,9 +372,13 @@ fn video_progress<H: PreviewHost>(
         PreviewMessage::VideoPreviewSeekRequested,
         PreviewMessage::VideoPreviewSeekCommitted,
     );
-    match duration {
+    let progress: Element<H> = match duration {
         Some(_) => tondo_scrub::with_pictures(progress, playback).into(),
         // 不知道一共多长，指针那里是几秒说不准。
         None => progress.into(),
-    }
+    };
+    container(progress)
+        .width(fill())
+        .named(tr!("Playback Position"))
+        .into()
 }

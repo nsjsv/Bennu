@@ -11,6 +11,7 @@ use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, PointerButton, Size, WindowRequests,
 };
 use tondo_ui::keyboard::{Key, KeyInput, Modifiers};
+use tondo_ui::readable::check_readable;
 use tondo_ui::{space, App, Element, Runtime, WindowId, MAIN_WINDOW};
 
 use super::{docked_preview, window_preview, PreviewHost};
@@ -196,6 +197,7 @@ impl Panel {
                 &mut self.canvas,
                 &mut Damage::default(),
             );
+            check_readable(self.runtime.accessibility_tree(MAIN_WINDOW));
             self.now += Duration::from_micros(16_667);
         }
     }
@@ -211,6 +213,7 @@ impl Panel {
                 &mut self.canvas,
                 &mut Damage::default(),
             );
+            check_readable(self.runtime.accessibility_tree(MAIN_WINDOW));
             self.now += Duration::from_micros(16_667);
             if !self.runtime.wants_frame(MAIN_WINDOW) {
                 // 像平台那样等到要的时间再画（「加载中」等一会儿才出来）。

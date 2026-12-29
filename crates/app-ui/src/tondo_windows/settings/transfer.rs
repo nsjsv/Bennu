@@ -1,7 +1,7 @@
 //! 「传输」：接收开关和没开起来的原因、接收确认、PIN、端口、接收目录、设备名；收藏的设备；验证过的设备。
 
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{button, icon_button, switch, Element};
+use tondo_ui::{button, icon_button, switch, tooltip, Element};
 
 use super::chrome::page;
 use crate::app::transfer::{
@@ -324,7 +324,7 @@ impl TransferPage {
                     input,
                     device.alias != device.draft,
                     submit,
-                    vec![remove.into()],
+                    vec![tooltip(remove, tr!("Remove from favorites")).into()],
                 ),
             )
             .key(&device.fingerprint)

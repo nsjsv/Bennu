@@ -169,7 +169,7 @@ fn knob_row(spec: KnobRow, value: String, message: impl Fn(String) -> Message + 
                     .tone(Tone::Muted)
                     .into()
             }));
-            words.push(input.into());
+            words.push(container(input).named(spec.label.clone()).into());
             let line = tondo_ui::column(words)
                 .gap(6.0)
                 .padding(Edges::symmetric(8.0, 0.0));

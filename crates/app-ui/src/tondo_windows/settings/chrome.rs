@@ -3,8 +3,8 @@
 use bennu_theme::icons::IconSymbol;
 use bennu_tondo::rail::beside_rail;
 use tondo_ui::{
-    container, drag_window, icon_button, nav, nav_entry, pages, row, scroll, swap, text, Align,
-    Edges, Element, TextSize,
+    container, drag_window, icon_button, nav, nav_entry, pages, row, scroll, swap, text, tooltip,
+    Align, Edges, Element, TextSize,
 };
 
 use super::snapshot::{Page, SettingsSnapshot};
@@ -138,14 +138,16 @@ impl WindowsApp {
         let settings = self.settings();
         let title = |words: String| text(words).size(TextSize::Headline);
         let heading: Element<Self> = match &settings.subpage {
-            Some(name) => row![
-                icon_button(self.symbol(IconSymbol::ArrowLeft)).on_press(|app: &mut WindowsApp| {
-                    app.send(Message::SettingsSubpageClosed);
-                }),
-                title(name.clone()),
-            ]
-            .align(Align::Center)
-            .into(),
+            Some(name) => {
+                let back = icon_button(self.symbol(IconSymbol::ArrowLeft)).on_press(
+                    |app: &mut WindowsApp| {
+                        app.send(Message::SettingsSubpageClosed);
+                    },
+                );
+                row![tooltip(back, tr!("Back")), title(name.clone())]
+                    .align(Align::Center)
+                    .into()
+            }
             None => title(settings.category.label()).into(),
         };
         // 二级页的返回按钮放在页边留白里，名字差不多还和页里的字对齐。关闭放在左边时在分类栏顶上。

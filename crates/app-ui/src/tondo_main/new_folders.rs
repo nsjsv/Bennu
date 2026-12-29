@@ -3,9 +3,9 @@
 //! 是建完进去、在新标签里进去。
 
 use tondo_ui::{
-    button, checkbox, column, fill, gathering, icon_button, menu_button, menu_item, reveal, row,
-    scroll, segmented, space, text, text_area, text_input, tooltip, Align, Element, MenuItem,
-    TextSize, Tone,
+    button, checkbox, column, container, fill, gathering, icon_button, menu_button, menu_item,
+    reveal, row, scroll, segmented, space, text, text_area, text_input, tooltip, Align, Element,
+    MenuItem, TextSize, Tone,
 };
 
 use bennu_theme::icons::IconSymbol;
@@ -36,12 +36,15 @@ pub(super) fn new_folders(shell: &MainShell, state: &AdvancedNewFolderState) -> 
         shell.dispatch(send(AdvancedNewFolderMessage::ModeSelected(modes[index])));
     });
     let editor: Element<MainShell> = match state.mode {
-        AdvancedNewFolderMode::NameList => text_area(state.draft.as_str())
-            .focused(true)
-            .on_change(|shell: &mut MainShell, draft| {
-                shell.dispatch(send(AdvancedNewFolderMessage::DraftChanged(draft)));
-            })
-            .into(),
+        AdvancedNewFolderMode::NameList => {
+            container(text_area(state.draft.as_str()).focused(true).on_change(
+                |shell: &mut MainShell, draft| {
+                    shell.dispatch(send(AdvancedNewFolderMessage::DraftChanged(draft)));
+                },
+            ))
+            .named(tr!("Name list"))
+            .into()
+        }
         AdvancedNewFolderMode::Numbered => row![
             number(
                 tr!("Prefix"),
@@ -175,11 +178,14 @@ fn number(
     value: &str,
     changed: fn(String) -> AdvancedNewFolderMessage,
 ) -> Element<MainShell> {
+    let input = text_input(value).on_change(move |shell: &mut MainShell, value| {
+        shell.dispatch(send(changed(value)));
+    });
     column![
-        text(label).size(TextSize::Caption).tone(Tone::Muted),
-        text_input(value).on_change(move |shell: &mut MainShell, value| {
-            shell.dispatch(send(changed(value)));
-        }),
+        text(label.as_str())
+            .size(TextSize::Caption)
+            .tone(Tone::Muted),
+        container(input).named(label),
     ]
     .gap(4.0)
     .width(fill())

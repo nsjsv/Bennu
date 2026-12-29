@@ -186,6 +186,10 @@ pub(super) fn view(shell: &MainShell, article: &Article) -> Element<MainShell> {
                 };
                 shell.zoom_article(window, change);
             });
+    let page = container(page)
+        .named(article.name())
+        .width(fill())
+        .height(fill());
     let above = column![
         unfold(problem_notice(shell, article)),
         unfold(article_find::bar(shell, article)),

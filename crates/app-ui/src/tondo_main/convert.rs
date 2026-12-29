@@ -281,7 +281,7 @@ pub(super) fn control_row(
     }));
     let line = row![
         tondo_ui::column(words).gap(2.0).width(fill()),
-        control.into()
+        container(control).named(label.clone()),
     ]
     .gap(12.0)
     .align(Align::Center)
@@ -407,6 +407,7 @@ fn target_size_row<E: 'static>(
             shell.dispatch(wrap(SectionEdit::TargetSizeUnit(SIZE_UNITS[index])));
         })
         .width(SIZE_UNIT_WIDTH);
+    let unit = container(unit).named(tr!("Unit"));
     control_row(
         tr!("Target size per file"),
         None,

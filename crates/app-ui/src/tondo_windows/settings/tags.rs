@@ -7,7 +7,7 @@ use bennu_sidebar::{tags_in_order, SidebarOrder};
 use bennu_theme::icons::IconSymbol;
 use file_core::{Tag, TagColor};
 use tondo_ui::{
-    container, dots, fill, icon, icon_button, item, menu_button, menu_dot, menu_dots, reorder,
+    container, dots, fill, icon_button, item, menu_button, menu_dot, menu_dots, reorder,
     reorder_row, row, space, tag, text, tooltip, Align, Edges, Element, MenuItem, TextSize, Tone,
 };
 
@@ -15,6 +15,7 @@ use super::chrome::page;
 use super::snapshot::Page;
 use crate::app::tags::{TagLine, TagMessage, TagNamingTarget, TagSurface};
 use crate::app::FileBrowser;
+use crate::drag_grip::drag_grip;
 use crate::model::{Message, SettingsCategory};
 use crate::tags::{color_buttons, TagColorLook, COLOR_BUTTON};
 use crate::tondo_theme::tag_dot;
@@ -196,10 +197,8 @@ impl TagsPage {
             .naming
             .as_ref()
             .filter(|naming| naming.target == TagNamingTarget::Rename(each.branch.clone()));
-        let grip = icon(app.symbol(IconSymbol::GripVertical))
-            .size(GRIP)
-            .tone(Tone::Faint);
-        let mut parts: Vec<Item> = vec![grip.into(), self.color(each)];
+        let grip = drag_grip(app.symbol(IconSymbol::GripVertical), GRIP);
+        let mut parts: Vec<Item> = vec![grip, self.color(each)];
         match naming {
             Some(naming) => parts.push(name_field(app, naming).key("打名字")),
             None => {
@@ -284,7 +283,7 @@ impl TagsPage {
                     TagMessage::DeletionRequested(TagSurface::Settings, each.branch.clone());
                 press(IconSymbol::Trash, tr!("Delete..."), asked)
             }
-            false => icon_button(app.symbol(IconSymbol::Trash)).into(),
+            false => tooltip(icon_button(app.symbol(IconSymbol::Trash)), tr!("Delete...")).into(),
         };
         vec![star, eye, delete]
     }

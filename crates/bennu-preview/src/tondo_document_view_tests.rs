@@ -12,6 +12,7 @@ use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, KeyInput, Modifiers, PointerButton,
     ScrollDelta, Size, WindowRequests,
 };
+use tondo_ui::readable::check_readable;
 use tondo_ui::{space, App, Element, Runtime, TextInput, WindowId, MAIN_WINDOW};
 
 use super::document_view;
@@ -231,6 +232,7 @@ impl Viewer {
             &mut self.canvas,
             &mut Damage::default(),
         );
+        check_readable(self.runtime.accessibility_tree(MAIN_WINDOW));
         self.now += Duration::from_micros(16_667);
     }
 

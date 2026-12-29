@@ -263,6 +263,7 @@ pub(super) fn stacked_row(
         let caption = text(caption).size(TextSize::Caption);
         caption.tone(Tone::Muted).into()
     }));
+    let control = container(control).named(label.clone());
     let lines = column![column(words).gap(2.0), control]
         .gap(8.0)
         .padding(Edges::symmetric(8.0, 0.0))

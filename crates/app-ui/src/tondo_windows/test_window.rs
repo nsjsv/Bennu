@@ -9,6 +9,7 @@ use tondo::{
     Application, Axis, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers,
     PointerButton, ScrollDelta, Size, WindowId, WindowRequests,
 };
+use tondo_ui::readable::check_readable;
 
 use super::app::{SideWindow, WindowsApp};
 use super::{Link, WindowsSnapshot};
@@ -88,6 +89,7 @@ impl Opened {
         let mut damage = Damage::default();
         self.runtime
             .paint(self.window, context, &mut self.canvas, &mut damage);
+        check_readable(self.runtime.accessibility_tree(self.window));
         self.now += Duration::from_micros(16_667);
     }
 

@@ -449,7 +449,10 @@ pub(super) fn sheet(
 
 /// 上面一行小字标签，下面是输入框。
 pub(super) fn field(label: String, input: Element<MainShell>) -> Element<MainShell> {
-    column![text(label).size(TextSize::Caption).tone(Tone::Muted), input]
+    let heading = text(label.as_str())
+        .size(TextSize::Caption)
+        .tone(Tone::Muted);
+    column![heading, container(input).named(label)]
         .gap(6.0)
         .into()
 }

@@ -382,7 +382,11 @@ fn timeline<H: PreviewHost>(
             Element::from(waiting).key("滑杆")
         }
     };
-    swap(shown).into()
+    // 图就是进度条。
+    container(swap(shown))
+        .width(fill())
+        .named(tr!("Playback Position"))
+        .into()
 }
 
 /// 图还没有时说它现在怎样；有了没有。
@@ -491,11 +495,14 @@ fn frequency_scale<H: PreviewHost>(sample_rate: Option<u32>) -> Element<H> {
 }
 
 fn audio_progress<H: PreviewHost>(position: Duration, duration: Option<Duration>) -> Element<H> {
-    progress_slider(
+    let progress = progress_slider(
         position,
         duration,
         PreviewMessage::AudioPreviewSeekRequested,
         PreviewMessage::AudioPreviewSeekCommitted,
-    )
-    .into()
+    );
+    container(progress)
+        .width(fill())
+        .named(tr!("Playback Position"))
+        .into()
 }

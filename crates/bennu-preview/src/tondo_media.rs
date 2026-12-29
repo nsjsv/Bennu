@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use bennu_localization::format_duration;
+use bennu_localization::{format_duration, tr};
 use bennu_theme::icons::IconSymbol;
 use tondo_ui::keyboard::{Key, KeyInput};
 use tondo_ui::{
@@ -218,13 +218,14 @@ pub(crate) fn transport_buttons<H: PreviewHost>(host: &H, transport: Transport) 
         transport.end_action_label,
     );
     let toggle = transport.toggle;
-    let play = icon_button(host.symbol(if transport.playing {
-        IconSymbol::PauseFilled
-    } else {
-        IconSymbol::PlayFilled
-    }))
-    .prominent()
-    .on_press(move |host: &mut H| host.dispatch_preview(toggle.clone()));
+    let (symbol, says) = match transport.playing {
+        true => (IconSymbol::PauseFilled, tr!("Pause")),
+        false => (IconSymbol::PlayFilled, tr!("Play")),
+    };
+    let play = icon_button(host.symbol(symbol))
+        .prominent()
+        .on_press(move |host: &mut H| host.dispatch_preview(toggle.clone()));
+    let play = tooltip(play, says);
     let volume = row![
         icon(host.symbol(IconSymbol::Volume2)).tone(Tone::Muted),
         slider(0.0..=1.0, f64::from(transport.volume)).on_change(|host: &mut H, value| {
@@ -240,9 +241,13 @@ pub(crate) fn transport_buttons<H: PreviewHost>(host: &H, transport: Transport) 
             .width(fill())
             .align_x(Align::Start),
         play,
-        container(container(volume).max_width(VOLUME_MAX_WIDTH))
-            .width(fill())
-            .align_x(Align::End),
+        container(
+            container(volume)
+                .max_width(VOLUME_MAX_WIDTH)
+                .named(tr!("Volume"))
+        )
+        .width(fill())
+        .align_x(Align::End),
     ]
     .gap(8.0)
     .align(Align::Center)

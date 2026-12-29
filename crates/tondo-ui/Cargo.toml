@@ -22,7 +22,12 @@ percent-encoding.workspace = true
 # 源文件要 19 秒，跳到大文件中间要等很久才上色。
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-onig"] }
 two-face = { version = "0.5.2", default-features = false, features = ["syntect-onig"] }
+# 读屏那边收树的库（`tondo-linux` 经 accesskit_unix 用的就是它）：树不合规矩它就崩，测试里拿它验。
+accesskit_consumer = { version = "0.39", optional = true }
+
+[features]
+# 用它的应用在测试里核对自己的窗口（`readable`）。
+test-support = ["dep:accesskit_consumer"]
 
 [dev-dependencies]
-# 读屏那边收树的库（`tondo-linux` 经 accesskit_unix 用的就是它）：树不合规矩它就崩，测试里拿它验。
 accesskit_consumer = "0.39"

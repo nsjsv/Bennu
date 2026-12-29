@@ -78,9 +78,9 @@ impl<S: 'static> Tree<S> {
             return;
         }
         let widget: &dyn Widget<S> = self.widget(id);
-        if let Some(own) = widget.accessible_name() {
-            *name = Some(own.to_owned());
-        }
+        // 起的名字只给自己里面的：里面没有要名字的，不留给后面不相干的控件。
+        let mut own = widget.accessible_name().map(str::to_owned);
+        let name = if own.is_some() { &mut own } else { name };
         let cx = AccessCx {
             tree: self,
             node: id,
@@ -91,12 +91,7 @@ impl<S: 'static> Tree<S> {
             }
             return;
         };
-        if let Some(name) = name.take() {
-            match node.label() {
-                None => node.set_label(name),
-                Some(_) => node.set_description(name),
-            }
-        }
+        let name = name.take();
         let (dx, dy) = self.surface_offset(self.surface(id));
         let mut children = Vec::new();
         let mut inside = String::new();
@@ -114,6 +109,13 @@ impl<S: 'static> Tree<S> {
         }
         if node.label().is_none() && NAMED_BY_CONTENT.contains(&node.role()) && !inside.is_empty() {
             node.set_label(inside.as_str());
+        }
+        // 自己有字的（「检查更新」这种按钮）照念，外面给的跟在后面。
+        if let Some(name) = name {
+            match node.label() {
+                None => node.set_label(name),
+                Some(_) => node.set_description(name),
+            }
         }
         let said = node.label().or(node.value()).unwrap_or(inside.as_str());
         if !said.is_empty() {

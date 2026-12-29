@@ -3,8 +3,8 @@
 
 use file_core::{ArchiveFormat, ExternalTool};
 use tondo_ui::{
-    button, column, gathering, password_input, reveal, row, segmented, select, text, text_input,
-    unfold, Align, Element,
+    button, column, container, gathering, password_input, reveal, row, segmented, select, text,
+    text_input, unfold, Align, Element,
 };
 
 use super::dialogs::{cancel, error, field, framed, hint};
@@ -163,6 +163,7 @@ fn volumes(state: &ArchiveCreationState) -> Element<MainShell> {
             })
             .on_submit(submit)
             .width(CUSTOM_VOLUME_WIDTH);
+        let size = container(size).named(tr!("Size"));
         row![size, text("MB")].gap(8.0).align(Align::Center).into()
     });
     row![choices, reveal(custom).gap(8.0)].into()

@@ -1,7 +1,8 @@
 //! 预览窗口里分页文档底下那一条：缩小、比例、放大、回到铺满宽度，第几页（点进去打页码，回车跳过去）/ 一共几页。
 
+use bennu_localization::tr;
 use bennu_theme::icons::IconSymbol;
-use tondo_ui::{container, icon_button, row, space, text, text_input, Align, Element};
+use tondo_ui::{container, icon_button, row, space, text, text_input, tooltip, Align, Element};
 
 use crate::document_preview::{DocumentPreviewMessage, DocumentZoom, PagedDocumentPreview};
 use crate::preview_message::PreviewMessage;
@@ -24,33 +25,37 @@ pub(crate) fn page_bar<H: PreviewHost>(host: &H, document: &PagedDocumentPreview
         false => zoom(IconSymbol::Maximize, DocumentZoom::FitWidth),
     };
     let number = document.page_number_text();
+    let page = text_input(number.clone())
+        .select_on_focus(0..number.len())
+        .on_change(|host: &mut H, draft| {
+            host.dispatch_preview(PreviewMessage::DocumentPreview(
+                DocumentPreviewMessage::PageNumberEdited(draft),
+            ))
+        })
+        .on_submit(send::<H>(DocumentPreviewMessage::PageNumberSubmitted))
+        .on_cancel(send::<H>(DocumentPreviewMessage::PageNumberAbandoned))
+        .on_focus(|host: &mut H, focused| {
+            if !focused {
+                host.dispatch_preview(PreviewMessage::DocumentPreview(
+                    DocumentPreviewMessage::PageNumberAbandoned,
+                ));
+            }
+        })
+        .width(PAGE_NUMBER_WIDTH);
     let parts: Vec<Element<H>> = vec![
-        zoom(IconSymbol::ZoomOut, DocumentZoom::Out).into(),
+        tooltip(
+            zoom(IconSymbol::ZoomOut, DocumentZoom::Out),
+            tr!("Zoom Out"),
+        )
+        .into(),
         container(text(format!("{:.0}%", document.zoom() * 100.0)))
             .width(PERCENT_WIDTH)
             .align_x(Align::Center)
             .into(),
-        zoom(IconSymbol::ZoomIn, DocumentZoom::In).into(),
-        fit_width.into(),
+        tooltip(zoom(IconSymbol::ZoomIn, DocumentZoom::In), tr!("Zoom In")).into(),
+        tooltip(fit_width, tr!("Fit to Width")).into(),
         space(8.0, 0.0).into(),
-        text_input(number.clone())
-            .select_on_focus(0..number.len())
-            .on_change(|host: &mut H, draft| {
-                host.dispatch_preview(PreviewMessage::DocumentPreview(
-                    DocumentPreviewMessage::PageNumberEdited(draft),
-                ))
-            })
-            .on_submit(send::<H>(DocumentPreviewMessage::PageNumberSubmitted))
-            .on_cancel(send::<H>(DocumentPreviewMessage::PageNumberAbandoned))
-            .on_focus(|host: &mut H, focused| {
-                if !focused {
-                    host.dispatch_preview(PreviewMessage::DocumentPreview(
-                        DocumentPreviewMessage::PageNumberAbandoned,
-                    ));
-                }
-            })
-            .width(PAGE_NUMBER_WIDTH)
-            .into(),
+        container(page).named(tr!("Page")).into(),
         text(format!("/ {}", document.page_count())).into(),
         space(6.0, 0.0).into(),
     ];

@@ -12,6 +12,7 @@ use tondo_ui::{
 use super::chrome::page;
 use super::snapshot::Page;
 use crate::app::FileBrowser;
+use crate::drag_grip::drag_grip;
 use crate::model::{
     ContextMenuSettingsPage, ContextMenuSettingsRow, FileAreaMenuItem, MenuButtons, Message,
     SettingsReset, CONTEXT_MENU_SETTINGS_PAGES,
@@ -290,26 +291,24 @@ impl ContextMenusPage {
             && self.expanded.as_ref().map(|(anchor, _)| *anchor) == entry.group_anchor;
         let mut parts: Vec<Element<WindowsApp>> = vec![row_face(app, each).into()];
         if let Some(anchor) = entry.group_anchor {
-            let chevron = match open {
-                true => Icon::ChevronDown,
-                false => Icon::ChevronRight,
+            let (chevron, says) = match open {
+                true => (Icon::ChevronDown, tr!("Hide what is inside")),
+                false => (Icon::ChevronRight, tr!("Show what is inside")),
             };
-            parts.push(
-                icon_button(chevron)
-                    .on_press(move |app: &mut WindowsApp| {
-                        app.send(Message::ContextMenuPreviewExpansionChanged(
-                            (!open).then_some(anchor),
-                        ));
-                    })
-                    .into(),
-            );
+            let chevron = icon_button(chevron).on_press(move |app: &mut WindowsApp| {
+                app.send(Message::ContextMenuPreviewExpansionChanged(
+                    (!open).then_some(anchor),
+                ));
+            });
+            parts.push(tooltip(chevron, says).into());
         }
         if let (Some(item), Some(buttons)) = (entry.button, &self.buttons) {
             parts.push(pin(app, menu, buttons, item));
         }
-        let eye = match entry.visible {
-            true => IconSymbol::Eye,
-            false => IconSymbol::EyeOff,
+        let (eye, says) = match entry.visible {
+            true if entry.locked => (IconSymbol::Eye, tr!("Always in the menu")),
+            true => (IconSymbol::Eye, tr!("Hide from the menu")),
+            false => (IconSymbol::EyeOff, tr!("Show in the menu")),
         };
         let mut eye = icon_button(app.symbol(eye));
         if !entry.locked {
@@ -318,7 +317,7 @@ impl ContextMenusPage {
                 app.send(Message::ContextMenuSettingsItemToggled { page: menu, index });
             });
         }
-        parts.push(eye.into());
+        parts.push(tooltip(eye, says).into());
         let line = container(row(parts).align(Align::Center))
             .padding(Edges {
                 left: 10.0,
@@ -441,10 +440,7 @@ fn row_face(app: &WindowsApp, each: &MenuRow) -> tondo_ui::Stack<WindowsApp> {
         None => icon(app.symbol(entry.icon)).size(16.0).tone(tone).into(),
     };
     row(vec![
-        icon(app.symbol(IconSymbol::GripVertical))
-            .size(18.0)
-            .tone(Tone::Faint)
-            .into(),
+        drag_grip(app.symbol(IconSymbol::GripVertical), 18.0),
         sign,
         text(entry.label.clone())
             .tone(tone)

@@ -36,6 +36,7 @@ mod config;
 mod context_menu_rows;
 mod directory_summary;
 mod directory_totals;
+mod drag_grip;
 mod duplicates;
 mod folder_comparison;
 mod folder_tree;

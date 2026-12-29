@@ -10,8 +10,8 @@ use desktop_linux::{NetworkConnectionId, NetworkNeighborhood, StorageDeviceId};
 use file_search::TagFilter;
 use tondo::{Dropped, TransferKinds};
 use tondo_ui::{
-    fill, icon_button, menu_item, nav, nav_entry, nav_sizes, DragOrigin, Element, MenuItem, Nav,
-    NavEntry, Presence,
+    fill, icon_button, menu_item, nav, nav_entry, nav_sizes, tooltip, DragOrigin, Element,
+    MenuItem, Nav, NavEntry, Presence,
 };
 
 use super::files::folder_takes;
@@ -420,6 +420,7 @@ fn network(shell: &MainShell, sidebar: Side) -> Side {
             NetworkConnectionMessage::AddRequested,
         ));
     });
+    let add = tooltip(add, tr!("Add Network Connection"));
     let section = SidebarSection::Network;
     let all = iter::once(neighborhood).chain(saved).chain(unsaved);
     let all = arranged(browser, section, all);

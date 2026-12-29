@@ -12,7 +12,7 @@ use file_core::tag_levels;
 use file_search::{SearchScope, TagFilter, TagFilters};
 use tondo_ui::{
     container, fill, gestures, icon, item, row, scroll_across, squeeze, suggestions, swap, text,
-    text_input, with_pointer, Align, Corner, Edges, Element, PointerShape, Tone,
+    text_input, tooltip, with_pointer, Align, Corner, Edges, Element, PointerShape, Tone,
 };
 
 use super::files::dropped_into;
@@ -49,6 +49,7 @@ pub(super) fn address(shell: &MainShell) -> Element<MainShell> {
             field = field.select_on_focus(0..session.draft.len());
         }
         let field = field
+            .placeholder(tr!("Go to a path; ~ is your home folder"))
             .focused(true)
             .on_change(move |shell: &mut MainShell, draft| {
                 shell.dispatch(Message::AddressDraftChanged(pane, draft));
@@ -123,10 +124,7 @@ impl Crumbs {
             if index > 0 {
                 self.chevron(shell);
             }
-            let floor = match segment.kind {
-                BreadcrumbSegmentKind::Home => None,
-                BreadcrumbSegmentKind::Root | BreadcrumbSegmentKind::Name(_) => Some(CRUMB_FLOOR),
-            };
+            let at_home = matches!(segment.kind, BreadcrumbSegmentKind::Home);
             let (target, opened) = (segment.target.clone(), segment.target.clone());
             let pressed = item(padded(segment_label(shell, &segment)))
                 .on_press(move |shell: &mut MainShell| {
@@ -137,7 +135,11 @@ impl Crumbs {
                     shell.dispatch(Message::OpenDirectoryFromMiddleClick(pane, opened.clone()));
                 });
             let segment = dropped_into(pressed, FileDropTarget::Directory(segment.target));
-            self.push(segment, floor);
+            match at_home {
+                // 只有一个小房子，没有字：提示也是读屏软件念的名字。
+                true => self.push(tooltip(segment, tr!("Home")), None),
+                false => self.push(segment, Some(CRUMB_FLOOR)),
+            }
         }
     }
 

@@ -8,13 +8,14 @@ use tondo::FontWeight;
 use tondo_ui::{
     button, checkbox, chip, column, container, details, fill, gathering, icon, icon_button, item,
     menu_button, menu_item, reorder, rich_text, row, select, space, span, text, text_area,
-    text_input, wrap, Align, Column, Corner, Edges, Element, Icon, Length, MenuItem, Select,
-    TextSize, Tone,
+    text_input, tooltip, wrap, Align, Column, Corner, Edges, Element, Icon, Length, MenuItem,
+    Select, TextSize, Tone,
 };
 
 use super::dialogs::{actions, error};
 use super::MainShell;
 use crate::batch_rename_labels::{diff_name_display, rule_summary, PREVIEW_NAME_MAX_CHARS};
+use crate::drag_grip::drag_grip;
 use crate::formatting::format_middle_ellipsized_text;
 use crate::model::{
     BatchRenameCaseRule, BatchRenameExtensionMode, BatchRenameInsertMode, BatchRenameInsertRule,
@@ -140,9 +141,7 @@ fn rule_row(
         (true, None, false) => Tone::Text,
     };
     let line = row![
-        icon(shell.pictures.symbol(IconSymbol::GripVertical))
-            .size(16.0)
-            .tone(Tone::Faint),
+        drag_grip(shell.pictures.symbol(IconSymbol::GripVertical), 16.0),
         checkbox(String::new(), rule.enabled).on_toggle(move |shell: &mut MainShell, _| {
             shell.dispatch(send(BatchRenameMessage::RuleEnabledToggled(id)));
         }),
@@ -159,10 +158,13 @@ fn rule_row(
         .on_press(move |shell: &mut MainShell| {
             shell.dispatch(send(BatchRenameMessage::RuleSelected(id)));
         }),
-        icon_button(shell.pictures.symbol(IconSymbol::Close)).on_press(
-            move |shell: &mut MainShell| {
-                shell.dispatch(send(BatchRenameMessage::RuleRemoved(id)));
-            }
+        tooltip(
+            icon_button(shell.pictures.symbol(IconSymbol::Close)).on_press(
+                move |shell: &mut MainShell| {
+                    shell.dispatch(send(BatchRenameMessage::RuleRemoved(id)));
+                }
+            ),
+            tr!("Remove This Rule"),
         ),
     ]
     .gap(8.0)
@@ -263,19 +265,22 @@ fn rule_editor(rule: &BatchRenameRule, trouble: Option<&str>) -> Element<MainShe
         // 一行一个名字，照预览的顺序给。
         BatchRenameRuleParams::List(params) => vec![column![
             heading(tr!("Names")),
-            text_area(params.names.as_str()).rows(4).on_change(
+            container(text_area(params.names.as_str()).rows(4).on_change(
                 move |shell: &mut MainShell, names| {
                     shell.dispatch(send(BatchRenameMessage::ListNamesChanged(id, names)));
                 }
-            ),
+            ))
+            .named(tr!("Names")),
         ]
         .gap(4.0)
         .into()],
     };
     fields.extend(trouble.map(|words| error(words.to_owned())));
+    let kind = rule.params.kind().label();
+    // 下拉框自己没有写名字，读屏软件念这条规则是哪一种。
     column![
-        heading(rule.params.kind().label()),
-        gathering(fields).gap(10.0),
+        heading(kind.clone()),
+        container(gathering(fields).gap(10.0)).named(kind),
     ]
     .gap(8.0)
     .into()
@@ -514,7 +519,7 @@ fn preview(state: &BatchRenameState) -> Element<MainShell> {
             heading(tr!("Preview")),
             space(fill(), 0),
             heading(tr!("Sort order")),
-            sort,
+            container(sort).named(tr!("Sort order")),
         ]
         .gap(8.0)
         .align(Align::Center),
@@ -544,6 +549,7 @@ fn preview_cell(shell: &MainShell, row: usize, column: usize) -> Element<MainShe
         .into(),
         2 => match shown.editing {
             Some(input) => text_input(input)
+                .placeholder(tr!("New name"))
                 .focused(true)
                 .select_on_focus(0..input.len())
                 .on_change(|shell: &mut MainShell, name| {
@@ -608,15 +614,13 @@ fn field(
     value: &str,
     changed: impl Fn(String) -> BatchRenameMessage + 'static,
 ) -> Element<MainShell> {
-    column![
-        heading(label),
-        text_input(value).on_change(move |shell: &mut MainShell, value| {
-            shell.dispatch(send(changed(value)));
-        }),
-    ]
-    .gap(4.0)
-    .width(fill())
-    .into()
+    let input = text_input(value).on_change(move |shell: &mut MainShell, value| {
+        shell.dispatch(send(changed(value)));
+    });
+    column![heading(label.clone()), container(input).named(label)]
+        .gap(4.0)
+        .width(fill())
+        .into()
 }
 
 fn toggle(

@@ -559,7 +559,10 @@ impl<S: 'static> Widget<S> for Choice<S> {
             Kind::Checkbox | Kind::Chip { .. } => accesskit::Role::CheckBox,
         };
         let mut node = accesskit::Node::new(role);
-        node.set_label(self.label.as_str());
+        // 名字写在旁边的没有自己的字，叫什么由外面给（[`crate::Container::named`]）。
+        if !self.label.is_empty() {
+            node.set_label(self.label.as_str());
+        }
         node.set_toggled(match self.state {
             State::On => accesskit::Toggled::True,
             State::Mixed => accesskit::Toggled::Mixed,

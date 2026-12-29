@@ -86,13 +86,15 @@ pub fn search_bar<H: 'static>(
         let act = act.clone();
         move |host: &mut H| act(host, event.clone())
     };
-    let arrow = |icon, direction| {
+    let arrow = |icon, direction, name| {
         let button = icon_button(symbol(icon));
-        match bar.found {
+        let button = match bar.found {
             true => button.on_press(doing(SearchBarEvent::Step(direction))),
             false => button,
-        }
+        };
+        tooltip(button, name).into()
     };
+    let close = icon_button(symbol(IconSymbol::Close)).on_press(doing(SearchBarEvent::Closed));
     let typed = act.clone();
     let input = bar_input(bar.query.text.clone(), tr!("Search"))
         .on_cancel(doing(SearchBarEvent::Closed))
@@ -106,11 +108,17 @@ pub fn search_bar<H: 'static>(
             .size(TextSize::Caption)
             .tone(Tone::Muted)
             .into(),
-        arrow(IconSymbol::ArrowUp, SearchDirection::Backward).into(),
-        arrow(IconSymbol::ArrowDown, SearchDirection::Forward).into(),
-        icon_button(symbol(IconSymbol::Close))
-            .on_press(doing(SearchBarEvent::Closed))
-            .into(),
+        arrow(
+            IconSymbol::ArrowUp,
+            SearchDirection::Backward,
+            tr!("Previous Match"),
+        ),
+        arrow(
+            IconSymbol::ArrowDown,
+            SearchDirection::Forward,
+            tr!("Next Match"),
+        ),
+        tooltip(close, tr!("Close search")).into(),
     ]);
     let keys = {
         let act = act.clone();
@@ -231,7 +239,8 @@ fn goto_row<H: PreviewHost>(host: &H, document: &TextPreviewDocument, value: &st
         );
     }
     let close = icon_button(host.symbol(IconSymbol::Close));
-    parts.push(close.on_press(send::<H>(FindEvent::Close)).into());
+    let close = close.on_press(send::<H>(FindEvent::Close));
+    parts.push(tooltip(close, tr!("Close")).into());
     row(parts)
 }
 

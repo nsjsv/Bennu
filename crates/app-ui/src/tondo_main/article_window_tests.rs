@@ -9,6 +9,7 @@ use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers, PointerButton,
     Size, WindowRequests, WindowState,
 };
+use tondo_ui::readable::check_readable;
 use tondo_ui::{App, WindowId};
 
 use super::*;
@@ -74,7 +75,8 @@ impl Desk {
         shell.executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .unwrap();
+            .unwrap()
+            .into();
         let main = MainWindow::of(shell, BrowserViewMode::List, Vec::new());
         let mut desk = Self::reading_in(main, source.as_bytes());
         let started = Instant::now();
@@ -140,6 +142,7 @@ impl Desk {
         let runtime = &mut self.main.runtime;
         let damage = &mut Damage::default();
         runtime.paint(self.window, context, &mut self.canvas, damage);
+        check_readable(runtime.accessibility_tree(self.window));
         self.main.now += Duration::from_millis(16);
     }
 

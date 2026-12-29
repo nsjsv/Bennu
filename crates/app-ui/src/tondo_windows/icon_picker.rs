@@ -123,6 +123,7 @@ fn tools(picker: &IconPicker, app: &WindowsApp) -> Item {
             app.send(send(IconPickerMessage::CategoryChosen(category)));
         })
         .width(CATEGORY_WIDTH);
+    let category = container(category).named(tr!("Category"));
     row![search, category]
         .gap(8.0)
         .align(Align::Center)

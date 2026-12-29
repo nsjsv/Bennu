@@ -12,6 +12,8 @@ mod handle;
 pub mod highlight;
 mod labels;
 pub mod markdown;
+#[cfg(feature = "test-support")]
+pub mod readable;
 mod runtime;
 mod scaled_picture;
 mod selection;

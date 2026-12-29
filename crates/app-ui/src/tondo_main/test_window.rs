@@ -11,6 +11,7 @@ use tondo::{
     Application, Canvas, Damage, FrameContext, InputEvent, Key, KeyInput, Modifiers, PointerButton,
     Size,
 };
+use tondo_ui::readable::check_readable;
 use tondo_ui::{List, Runtime, MAIN_WINDOW};
 
 use super::preview_window::tests::shell;
@@ -90,6 +91,7 @@ impl Window {
             &mut self.canvas,
             &mut Damage::default(),
         );
+        check_readable(self.runtime.accessibility_tree(MAIN_WINDOW));
         self.now += Duration::from_millis(16);
     }
 
@@ -193,7 +195,7 @@ impl Window {
             .window_requests(MAIN_WINDOW, &mut Default::default());
     }
 
-    /// 收下后台交回来的，全收完。
+    /// 收下后台交回来的，全收完；要开别的程序的，像不给激活令牌的窗口管理器那样答一声。
     pub(in crate::tondo_main) fn woken(&mut self) {
         while self.woken.swap(false, Ordering::Relaxed) {
             self.runtime.woken();

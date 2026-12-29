@@ -280,7 +280,7 @@ fn constraints_along(axis: Axis, main: f32, cross: f32) -> Constraints {
     Constraints::new(width, height)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct ContainerProps {
     padding: Edges,
     background: Option<Tone>,
@@ -294,6 +294,7 @@ struct ContainerProps {
     /// 最高多高、最宽多宽（逻辑像素）。
     max_height: Option<f32>,
     max_width: Option<f32>,
+    name: Option<String>,
 }
 
 /// 包一个子控件：留白、底色、圆角、边框、对齐。
@@ -315,12 +316,19 @@ pub fn container<S: 'static>(child: impl Into<Element<S>>) -> Container<S> {
             frame: Frame::default(),
             max_height: None,
             max_width: None,
+            name: None,
         },
         child: Some(child.into()),
     }
 }
 
 impl<S: 'static> Container<S> {
+    /// 里面的控件在读屏软件那边叫什么：开关、下拉框的名字写在旁边，自己没有字。
+    pub fn named(mut self, name: String) -> Self {
+        self.props.name = Some(name);
+        self
+    }
+
     pub fn padding(mut self, padding: impl Into<Edges>) -> Self {
         self.props.padding = padding.into();
         self
@@ -427,6 +435,10 @@ impl<S: 'static> Widget<S> for ContainerWidget {
     fn paints(&self) -> bool {
         let props = &self.props;
         props.background.is_some() || props.border.is_some() || props.shadow.is_some()
+    }
+
+    fn accessible_name(&self) -> Option<&str> {
+        self.props.name.as_deref()
     }
 
     fn merge(&mut self, newer_widget: Box<dyn Widget<S>>) -> Change {

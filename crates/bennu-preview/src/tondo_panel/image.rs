@@ -197,22 +197,28 @@ fn zoom_bar<H: PreviewHost>(host: &H, percent: f32, info_shown: bool) -> Element
     };
     let at_actual_size = (percent - 100.0).abs() <= ACTUAL_SIZE_TOLERANCE_PERCENT;
     let toggle: Element<H> = if at_actual_size {
-        icon_button(host.symbol(IconSymbol::Maximize))
-            .on_press(viewport(PreviewImageViewportMessage::FitOrActualToggled))
-            .into()
+        let fit = icon_button(host.symbol(IconSymbol::Maximize))
+            .on_press(viewport(PreviewImageViewportMessage::FitOrActualToggled));
+        tooltip(fit, tr!("Fit to Window")).into()
     } else {
-        button("1:1")
-            .on_press(viewport(PreviewImageViewportMessage::FitOrActualToggled))
-            .into()
+        let actual =
+            button("1:1").on_press(viewport(PreviewImageViewportMessage::FitOrActualToggled));
+        tooltip(actual, tr!("Actual Size")).into()
     };
     row![
-        icon_button(host.symbol(IconSymbol::ZoomOut))
-            .on_press(viewport(PreviewImageViewportMessage::ZoomedOut)),
+        tooltip(
+            icon_button(host.symbol(IconSymbol::ZoomOut))
+                .on_press(viewport(PreviewImageViewportMessage::ZoomedOut)),
+            tr!("Zoom Out"),
+        ),
         container(text(format!("{percent:.0}%")))
             .width(ZOOM_PERCENT_WIDTH)
             .align_x(Align::Center),
-        icon_button(host.symbol(IconSymbol::ZoomIn))
-            .on_press(viewport(PreviewImageViewportMessage::ZoomedIn)),
+        tooltip(
+            icon_button(host.symbol(IconSymbol::ZoomIn))
+                .on_press(viewport(PreviewImageViewportMessage::ZoomedIn)),
+            tr!("Zoom In"),
+        ),
         space(4.0, 0.0),
         toggle,
         tooltip(

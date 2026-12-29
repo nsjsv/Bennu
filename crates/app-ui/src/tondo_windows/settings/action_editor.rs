@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use bennu_theme::icons::IconSymbol;
 use file_core::{ArchiveExtractionPlacement, EntryNameKind};
 use tondo_ui::{
-    button, checkbox, column, container, icon, icon_button, paragraph, reorder, reveal, row, space,
+    button, checkbox, column, container, icon_button, paragraph, reorder, reveal, row, space,
     tooltip, wrap, Align, Edges, Element, Tone,
 };
 
@@ -22,6 +22,7 @@ use crate::actions::editor::{
 use crate::actions::{TemplateItem, TrashScope};
 use crate::app::actions::{ActionMessage, EditorMessage};
 use crate::app::FileBrowser;
+use crate::drag_grip::drag_grip;
 use crate::model::{ConvertibleMediaKind, Message};
 use crate::shortcuts::ShortcutTarget;
 use crate::tondo_windows::app::{InputField, WindowsApp};
@@ -420,9 +421,7 @@ impl StepCard {
             )
             .width(200.0),
             tooltip(remove, tr!("Remove This Step")),
-            icon(app.symbol(IconSymbol::GripVertical))
-                .size(14.0)
-                .tone(Tone::Faint),
+            drag_grip(app.symbol(IconSymbol::GripVertical), 14.0),
         ]
         .gap(4.0)
         .align(Align::Center);

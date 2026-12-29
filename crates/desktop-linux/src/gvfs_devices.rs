@@ -46,8 +46,7 @@ struct GvfsVolumeFacts {
 }
 
 pub(super) async fn load_gvfs_storage_devices() -> Result<Vec<StorageDevice>, GvfsDeviceError> {
-    run_on_gio_thread(|monitor| async move { load_gvfs_storage_devices_on_context(&monitor) })
-        .await?
+    Ok(run_on_gio_thread(|monitor| async move { gvfs_storage_devices(&monitor) }).await?)
 }
 
 pub(super) async fn mount_gvfs_storage_device(
@@ -73,9 +72,7 @@ pub(super) async fn remove_gvfs_storage_device(identity: String) -> Result<(), G
     .await?
 }
 
-fn load_gvfs_storage_devices_on_context(
-    monitor: &gio::VolumeMonitor,
-) -> Result<Vec<StorageDevice>, GvfsDeviceError> {
+fn gvfs_storage_devices(monitor: &gio::VolumeMonitor) -> Vec<StorageDevice> {
     let mounts = monitor.mounts();
     monitor
         .volumes()
@@ -220,12 +217,15 @@ fn storage_device_from_volume(
     volume: &gio::Volume,
     facts: GvfsVolumeFacts,
     mount: Option<gio::Mount>,
-) -> Result<StorageDevice, GvfsDeviceError> {
-    let mount_state = match mount.as_ref() {
-        Some(mount) => {
-            StorageDeviceMountState::Mounted(vec![mounted_path(&facts.identity, mount)?])
-        }
-        None => StorageDeviceMountState::Unmounted,
+) -> StorageDevice {
+    let mounted_at = mount
+        .as_ref()
+        .map(|mount| mounted_path(&facts.identity, mount));
+    let mount_state = match mounted_at {
+        Some(Ok(path)) => StorageDeviceMountState::Mounted(vec![path]),
+        // 挂上了却没有能进去的文件夹（比如没装 gvfs-fuse）：照样列着，点它时会再找一次，
+        // 那时把找不到的原因给用户看。
+        Some(Err(_)) | None => StorageDeviceMountState::Unmounted,
     };
     let drive = volume.drive();
     let can_eject = mount.as_ref().is_some_and(MountExt::can_eject)
@@ -239,7 +239,7 @@ fn storage_device_from_volume(
     } else {
         None
     };
-    Ok(StorageDevice {
+    StorageDevice {
         id: StorageDeviceId::GvfsVolume(facts.identity),
         uuid: None,
         label: facts.label,
@@ -254,7 +254,7 @@ fn storage_device_from_volume(
         can_eject,
         can_power_off: can_stop,
         removal,
-    })
+    }
 }
 
 fn mounted_path(identity: &str, mount: &gio::Mount) -> Result<PathBuf, GvfsDeviceError> {

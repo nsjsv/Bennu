@@ -208,28 +208,37 @@ pub async fn load_storage_devices() -> StorageDeviceSnapshot {
         gvfs_devices::load_gvfs_storage_devices(),
         fuse_mounts::load(),
     );
-    merge_storage_device_results(
-        udisks_result.map_err(|error| error.to_string()),
-        gvfs_result.map_err(|error| error.to_string()),
+    merge_storage_devices(
+        udisks_result.unwrap_or_else(|error| vec![Err(error)]),
+        match gvfs_result {
+            Ok(devices) => devices.into_iter().map(Ok).collect(),
+            Err(error) => vec![Err(error.into())],
+        },
         mounts,
     )
 }
 
-fn merge_storage_device_results(
-    udisks_result: Result<Vec<StorageDevice>, String>,
-    gvfs_result: Result<Vec<StorageDevice>, String>,
+/// 一个设备读不出来只少它自己，同一路和另一路的别的设备照样列。
+fn merge_storage_devices(
+    udisks: Vec<Result<StorageDevice, StorageDeviceError>>,
+    gvfs: Vec<Result<StorageDevice, StorageDeviceError>>,
     mut mounts: Vec<fuse_mounts::FuseMount>,
 ) -> StorageDeviceSnapshot {
     let mut snapshot = StorageDeviceSnapshot::default();
     for (provider, devices) in [
-        (StorageDeviceProvider::Udisks, udisks_result),
-        (StorageDeviceProvider::Gvfs, gvfs_result),
+        (StorageDeviceProvider::Udisks, udisks),
+        (StorageDeviceProvider::Gvfs, gvfs),
     ] {
-        match devices {
-            Ok(devices) => snapshot.devices.extend(devices),
-            Err(message) => snapshot
-                .provider_failures
-                .push(StorageDeviceProviderFailure { provider, message }),
+        for device in devices {
+            match device {
+                Ok(device) => snapshot.devices.push(device),
+                Err(error) => snapshot
+                    .provider_failures
+                    .push(StorageDeviceProviderFailure {
+                        provider,
+                        message: error.to_string(),
+                    }),
+            }
         }
     }
     let claimed: HashSet<_> = snapshot
@@ -250,39 +259,39 @@ fn merge_storage_device_results(
     snapshot
 }
 
-async fn load_udisks_storage_devices() -> Result<Vec<StorageDevice>, StorageDeviceError> {
+async fn load_udisks_storage_devices(
+) -> Result<Vec<Result<StorageDevice, StorageDeviceError>>, StorageDeviceError> {
     let client = Client::new().await?;
     let managed_objects = client.object_manager().get_managed_objects().await?;
     let user = DesktopUserContext::from_process_environment();
     let mut devices = Vec::new();
-
     for (object_path, interfaces) in &managed_objects {
-        let content = match udisks_row_kind(interfaces) {
-            UdisksRowKind::Skipped => continue,
-            UdisksRowKind::Filesystem => {
-                RowContent::Filesystem(client.object(object_path.clone())?)
-            }
-            UdisksRowKind::Encrypted { cleartext: None } => RowContent::Locked,
-            UdisksRowKind::Encrypted {
-                cleartext: Some(cleartext),
-            } => match managed_objects.get(&cleartext) {
-                Some(cleartext_interfaces) if has_filesystem(cleartext_interfaces) => {
-                    RowContent::Filesystem(client.object(cleartext)?)
+        let device = async {
+            let content = match udisks_row_kind(interfaces) {
+                UdisksRowKind::Skipped => return Ok(None),
+                UdisksRowKind::Filesystem => {
+                    RowContent::Filesystem(client.object(object_path.clone())?)
                 }
-                _ => RowContent::NoFilesystem,
-            },
+                UdisksRowKind::Encrypted { cleartext: None } => RowContent::Locked,
+                UdisksRowKind::Encrypted {
+                    cleartext: Some(cleartext),
+                } => match managed_objects.get(&cleartext) {
+                    Some(cleartext_interfaces) if has_filesystem(cleartext_interfaces) => {
+                        RowContent::Filesystem(client.object(cleartext)?)
+                    }
+                    _ => RowContent::NoFilesystem,
+                },
+            };
+            let row = UdisksRow {
+                id: object_path.clone(),
+                device: client.object(object_path.clone())?,
+                content,
+                is_loop_device: has_interface(interfaces, LOOP_INTERFACE),
+            };
+            storage_device_from_row(&client, row, &user).await
         };
-        let row = UdisksRow {
-            id: object_path.clone(),
-            device: client.object(object_path.clone())?,
-            content,
-            is_loop_device: has_interface(interfaces, LOOP_INTERFACE),
-        };
-        if let Some(device) = storage_device_from_row(&client, row, &user).await? {
-            devices.push(device);
-        }
+        devices.extend(device.await.transpose());
     }
-
     Ok(devices)
 }
 
@@ -679,12 +688,11 @@ mod tests {
         assert_eq!(label, "sdb1");
     }
 
-    #[test]
-    fn provider_merge_keeps_both_successful_sources() {
-        let local = StorageDevice {
-            id: StorageDeviceId::UdisksObject("disk".to_owned()),
+    fn disk(id: &str) -> StorageDevice {
+        StorageDevice {
+            id: StorageDeviceId::UdisksObject(id.to_owned()),
             uuid: None,
-            label: "Disk".to_owned(),
+            label: id.to_owned(),
             device_path: Some(PathBuf::from("/dev/sdb1")),
             filesystem_type: "vfat".to_owned(),
             size_bytes: 1,
@@ -696,53 +704,53 @@ mod tests {
             can_eject: false,
             can_power_off: false,
             removal: None,
-        };
-        let portable = StorageDevice {
-            id: StorageDeviceId::GvfsVolume("activation:mtp://phone/".to_owned()),
-            uuid: None,
-            label: "Phone".to_owned(),
-            device_path: None,
-            filesystem_type: "GVfs".to_owned(),
-            size_bytes: 0,
-            mount_state: StorageDeviceMountState::Unmounted,
-            access: StorageDeviceAccess::RemoteFilesystem,
-            is_removable: true,
-            can_mount: true,
-            can_unmount: false,
-            can_eject: true,
-            can_power_off: false,
-            removal: Some(StorageDeviceRemoval::Eject),
-        };
+        }
+    }
 
-        let snapshot = merge_storage_device_results(Ok(vec![local]), Ok(vec![portable]), vec![]);
+    fn phone() -> StorageDevice {
+        StorageDevice {
+            id: StorageDeviceId::GvfsVolume("activation:mtp://phone/".to_owned()),
+            access: StorageDeviceAccess::RemoteFilesystem,
+            ..disk("phone")
+        }
+    }
+
+    fn unreadable() -> Result<StorageDevice, StorageDeviceError> {
+        Err(StorageDeviceError::Refused("unavailable".to_owned()))
+    }
+
+    #[test]
+    fn provider_merge_keeps_both_successful_sources() {
+        let snapshot = merge_storage_devices(vec![Ok(disk("disk"))], vec![Ok(phone())], vec![]);
 
         assert_eq!(snapshot.devices.len(), 2);
         assert!(snapshot.provider_failures.is_empty());
     }
 
     #[test]
-    fn provider_merge_keeps_successful_devices_when_other_provider_fails() {
-        let device = StorageDevice {
-            id: StorageDeviceId::UdisksObject("disk".to_owned()),
-            uuid: None,
-            label: "Disk".to_owned(),
-            device_path: Some(PathBuf::from("/dev/sdb1")),
-            filesystem_type: "vfat".to_owned(),
-            size_bytes: 1,
-            mount_state: StorageDeviceMountState::Unmounted,
-            access: StorageDeviceAccess::LocalFilesystem,
-            is_removable: true,
-            can_mount: true,
-            can_unmount: false,
-            can_eject: false,
-            can_power_off: false,
-            removal: None,
-        };
-        let snapshot = merge_storage_device_results(
-            Ok(vec![device]),
-            Err("GVfs backend unavailable".to_owned()),
+    fn a_device_that_cannot_be_read_does_not_take_the_others_with_it() {
+        let snapshot = merge_storage_devices(
+            vec![Ok(disk("first")), unreadable(), Ok(disk("second"))],
+            vec![Ok(phone())],
             vec![],
         );
+
+        let labels: Vec<_> = snapshot
+            .devices
+            .iter()
+            .map(|device| &device.label)
+            .collect();
+        assert_eq!(labels, ["first", "phone", "second"]);
+        assert_eq!(snapshot.provider_failures.len(), 1);
+        assert_eq!(
+            snapshot.provider_failures[0].provider,
+            StorageDeviceProvider::Udisks
+        );
+    }
+
+    #[test]
+    fn provider_merge_keeps_successful_devices_when_other_provider_fails() {
+        let snapshot = merge_storage_devices(vec![Ok(disk("disk"))], vec![unreadable()], vec![]);
 
         assert_eq!(snapshot.devices.len(), 1);
         assert_eq!(snapshot.provider_failures.len(), 1);
@@ -754,11 +762,7 @@ mod tests {
 
     #[test]
     fn provider_merge_keeps_both_provider_failures() {
-        let snapshot = merge_storage_device_results(
-            Err("UDisks unavailable".to_owned()),
-            Err("GVfs unavailable".to_owned()),
-            vec![],
-        );
+        let snapshot = merge_storage_devices(vec![unreadable()], vec![unreadable()], vec![]);
 
         assert!(snapshot.devices.is_empty());
         assert_eq!(snapshot.provider_failures.len(), 2);

@@ -558,9 +558,7 @@ impl<A: App> Application for Runtime<A> {
     fn accessibility_tree(&mut self, window: WindowId) -> accesskit::TreeUpdate {
         let (_, pane) = self.enter(window);
         pane.access_stale = false;
-        // 菜单开着时按键归最里层的菜单（见 [`Pane::input`]），读屏软件的焦点也在那。
-        let focus = pane.tree.open_menu().or(pane.focused);
-        pane.tree.accessibility(&pane.title, focus)
+        pane.readable()
     }
 
     fn accessibility_update(&mut self, window: WindowId) -> Option<accesskit::TreeUpdate> {

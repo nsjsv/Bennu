@@ -1,6 +1,7 @@
-//! 测试用的窗口：按帧推、发输入，每一帧都核对控件层的两条不变量：
+//! 测试用的窗口：按帧推、发输入，每一帧都核对控件层的三条不变量：
 //! 1. 一帧里变了的像素全都落在报给合成器的区域里；
 //! 2. 按区域画出来的画面，和此刻整窗从头画的一模一样。
+//! 3. 给读屏软件的树，它那边的库收得下。
 //!
 //! 弹出面还要排成一串（见 [`check_stacking`]）。几个窗口时像平台那样照 [`Application::windows`]
 //! 建、收各窗口的画布，每帧每个窗口都画、都核对；输入交给 [`Harness::target`] 那个窗口。
@@ -179,7 +180,7 @@ impl<A: App> Harness<A> {
     }
 
     /// 画一帧：每个窗口，再画它的每块弹出面（像平台那样：新的、换了大小的弹出面给一块新画布）。
-    /// 窗口和每块弹出面都核对两条不变量。返回输入交给的那个窗口报的变化区域。
+    /// 窗口和每块弹出面都核对前两条不变量，窗口再核对第三条。返回输入交给的那个窗口报的变化区域。
     pub(super) fn frame(&mut self) -> Damage {
         let frame = FrameContext {
             now: self.now,
@@ -216,6 +217,8 @@ impl<A: App> Harness<A> {
             &damage,
             &reference,
         );
+        // 编号撞了、焦点指着没报的控件，读屏那边的库当场崩掉，整个程序跟着没。
+        accesskit_consumer::Tree::new(self.runtime.pane(window).readable(), true);
         let popups = self.runtime.popups(window);
         check_stacking(self.frames, &popups);
         surface

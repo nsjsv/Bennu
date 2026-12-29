@@ -692,12 +692,23 @@ pub(crate) fn access_id(id: NodeId) -> accesskit::NodeId {
     accesskit::NodeId(id.to_bits() & !PART)
 }
 
-/// 节点自己画的第 `part` 块的编号：标记 1 位、第几块 7 位、节点的位置 24 位、代数 32 位。位置、块数
-/// 超不过（控件树里不会有一千多万个节点，菜单不会有一百多项）。
+/// 一块的编号里，节点的位置、代数各占几位；剩下的 24 位是第几块。
+const INDEX_BITS: u32 = 20;
+const GENERATION_BITS: u32 = 19;
+
+/// 节点自己画的第 `part` 块的编号。长文章的段、表格的格子都是一块，几万块是常事：两块撞了号，读屏那边的库
+/// 当场崩掉。位置超不过（列表只留看得见的几行，控件树里不会有一百万个节点）；代数留不全，用到第 2¹⁹ 代的
+/// 那一格认不回来，读屏软件对它里面的一块做的事不做。
 fn part_id(id: NodeId, part: usize) -> accesskit::NodeId {
     let bits = id.to_bits();
-    let (generation, index) = (bits >> 32, bits & 0xff_ffff);
-    accesskit::NodeId(PART | ((part as u64 & 0x7f) << 56) | (index << 32) | generation)
+    let generation = (bits >> 32) & low(GENERATION_BITS);
+    let index = bits & low(INDEX_BITS);
+    let within = (index << GENERATION_BITS) | generation;
+    accesskit::NodeId(PART | ((part as u64) << (INDEX_BITS + GENERATION_BITS)) | within)
+}
+
+const fn low(bits: u32) -> u64 {
+    (1 << bits) - 1
 }
 
 /// 读屏软件给的编号是哪个节点、它自己画的第几块。
@@ -706,9 +717,13 @@ pub(crate) fn access_target(id: accesskit::NodeId) -> (NodeId, Option<usize>) {
     if bits & PART == 0 {
         return (NodeId::from_bits(bits), None);
     }
-    let (generation, index) = (bits & 0xffff_ffff, (bits >> 32) & 0xff_ffff);
-    let part = ((bits >> 56) & 0x7f) as usize;
-    (NodeId::from_bits((generation << 32) | index), Some(part))
+    let generation = bits & low(GENERATION_BITS);
+    let index = (bits >> GENERATION_BITS) & low(INDEX_BITS);
+    let part = (bits & !PART) >> (INDEX_BITS + GENERATION_BITS);
+    (
+        NodeId::from_bits((generation << 32) | index),
+        Some(part as usize),
+    )
 }
 
 /// 排版、绘制都要用到的东西：字体、主题、缩放。

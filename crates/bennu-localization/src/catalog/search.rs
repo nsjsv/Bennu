@@ -76,7 +76,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("This folder is not indexed", "这个文件夹没有建索引"),
     ("Search root is unavailable", "要搜索的文件夹不可用"),
     ("Search root is unavailable: %1", "要搜索的文件夹不可用：%1"),
-    ("Invalid regular expression: %1", "无效的正则表达式：%1"),
+    ("Invalid regular expression: %1", "正则写得不对：%1"),
     ("character %1, %2", "第 %1 个字，%2"),
     ("this ( has no matching )", "这个 ( 没有配上 )"),
     ("this ) has no matching (", "这个 ) 前面没有 ("),

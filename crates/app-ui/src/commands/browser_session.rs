@@ -3,6 +3,7 @@ use bennu_state::{BrowserSessionStore, StoreError, StoreResult};
 use crate::model::{
     snapshot_from_stored, snapshot_to_stored, BrowserSessionSnapshot, SavedBrowserSession,
 };
+use crate::store_error_text::store_error_text;
 
 pub(super) async fn persist_browser_session(
     session_store: BrowserSessionStore,
@@ -14,7 +15,7 @@ pub(super) async fn persist_browser_session(
     tokio::task::spawn_blocking(move || session_store.replace_browser_session(&stored))
         .await
         .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+        .map_err(store_error_text)
 }
 
 /// 读不懂的会话只记日志、原样留在库里，下次保存会话时覆盖。

@@ -1,5 +1,6 @@
 //! 高级新建文件夹弹窗的应用层：打开、更新草稿、确认入队。
 
+use bennu_localization::io_error_text;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -151,7 +152,7 @@ async fn nested_parent_listing(path: &Path) -> NestedParentListing {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             NestedParentListing::Names(HashSet::new())
         }
-        Err(error) => NestedParentListing::Unreadable(error.to_string()),
+        Err(error) => NestedParentListing::Unreadable(io_error_text(&error)),
     }
 }
 

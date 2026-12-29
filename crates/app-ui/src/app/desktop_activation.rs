@@ -154,7 +154,10 @@ impl FileBrowser {
         error: String,
     ) -> Task<Message> {
         self.file_manager_activation = None;
-        self.show_global_error(format!("Desktop activation stopped: {error}"));
+        self.show_global_error(tr!(
+            "Other programs can no longer reach this window: %1",
+            error
+        ));
         Task::none()
     }
 

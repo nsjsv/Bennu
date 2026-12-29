@@ -64,6 +64,7 @@ mod sole_process;
 mod startup_probe_cache;
 mod startup_rendering;
 mod startup_trace;
+mod store_error_text;
 mod subscription;
 mod super_box;
 mod tag_names;

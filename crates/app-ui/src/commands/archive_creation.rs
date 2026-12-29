@@ -1,3 +1,4 @@
+use file_operations::file_error_text;
 use std::path::PathBuf;
 
 use crate::task::Task;
@@ -15,7 +16,7 @@ pub(crate) fn check_archive_target_command(
         async move {
             is_transfer_target_available(target)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| file_error_text(&error))
         },
         move |available| {
             Message::ArchiveCreation(ArchiveCreationMessage::TargetChecked {

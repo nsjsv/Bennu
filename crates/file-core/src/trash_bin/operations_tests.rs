@@ -76,7 +76,13 @@ async fn payload_replacement_is_rejected_before_permanent_delete() {
 
     let error = delete_trash_entry(entry.clone()).await.unwrap_err();
 
-    assert!(error.to_string().contains("identity changed"));
+    assert!(matches!(
+        error,
+        FileError::Refused {
+            reason: Refusal::ChangedInTrash,
+            ..
+        }
+    ));
     assert_eq!(fs::read(&entry.trash_path).unwrap(), b"replacement");
     assert!(entry.info_path.exists());
 }
@@ -181,7 +187,13 @@ async fn replaced_trash_root_is_rejected_without_touching_either_tree() {
 
     let error = delete_trash_entry(entry).await.unwrap_err();
 
-    assert!(error.to_string().contains("identity changed"));
+    assert!(matches!(
+        error,
+        FileError::Refused {
+            reason: Refusal::ChangedInTrash,
+            ..
+        }
+    ));
     assert_eq!(fs::read(displaced.join("files/item")).unwrap(), b"payload");
     assert!(root.join("files").read_dir().unwrap().next().is_none());
 }
@@ -216,7 +228,10 @@ async fn empty_trash_continues_after_identity_failure_and_reports_partial_comple
     .await
     .unwrap_err();
 
-    assert!(error.to_string().contains("partially emptied"));
+    assert!(matches!(
+        error,
+        FileError::Refused { path, reason: Refusal::ChangedInTrash } if path.ends_with("b-replaced")
+    ));
     assert!(!root.join("files/a-valid").exists());
     assert!(!root.join("info/a-valid.trashinfo").exists());
     assert_eq!(fs::read(root.join("files/b-replaced")).unwrap(), b"foreign");
@@ -284,7 +299,13 @@ async fn batch_delete_rejects_replaced_payload_and_deletes_the_rest() {
     batch.delete_entry(valid).await.unwrap();
     let error = batch.delete_entry(replaced.clone()).await.unwrap_err();
 
-    assert!(error.to_string().contains("identity changed"));
+    assert!(matches!(
+        error,
+        FileError::Refused {
+            reason: Refusal::ChangedInTrash,
+            ..
+        }
+    ));
     assert_eq!(fs::read(&replaced.trash_path).unwrap(), b"foreign");
     assert!(replaced.info_path.exists());
     assert!(!root.join("files/a-valid").exists());

@@ -3,6 +3,7 @@
 //! 计算跑在 tokio 后台,进度经 stream 通道转发进 UI;每次计算持有全局唯一
 //! 代际号,面板重开、切换文件或取消后,迟到消息按代际丢弃,不会污染新计算。
 
+use bennu_localization::io_error_text;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -455,10 +456,14 @@ async fn choose_checksum_file() -> ChecksumMessage {
             .uris()
             .first()
             .and_then(|uri| uri.to_file_path().ok())
-            .ok_or_else(|| "the selected checksum file is not a local file".to_owned())?;
-        let text = tokio::fs::read_to_string(&path)
-            .await
-            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+            .ok_or_else(|| tr!("The checksum file is not on this computer"))?;
+        let text = tokio::fs::read_to_string(&path).await.map_err(|error| {
+            tr!(
+                "Could not read “%1”: %2",
+                path.display(),
+                io_error_text(&error)
+            )
+        })?;
         let content = parse_checksum_file(&text)
             .map_err(|message| format!("{}: {message}", path.display()))?;
         Ok(ChecksumFileLoad::Loaded { path, content })

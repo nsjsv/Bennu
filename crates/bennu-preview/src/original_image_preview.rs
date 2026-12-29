@@ -1,3 +1,4 @@
+use bennu_localization::io_error_text;
 use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
@@ -158,7 +159,7 @@ pub async fn read_ahead(
 ) -> Result<OriginalImagePreview, String> {
     let looked_at = async {
         let metadata = tokio::fs::metadata(&path).await;
-        let len = metadata.map_err(|error| error.to_string())?.len();
+        let len = metadata.map_err(|error| io_error_text(&error))?.len();
         if limit != 0 && len > limit {
             return Err(format!("{len} bytes is over the limit"));
         }
@@ -234,8 +235,7 @@ fn placeholder(raster: &RgbaPixels) -> Picture {
 /// SVG 在解码进程里解析一次、留着；先按屏幕大小（`bound`，小图也放大到它）渲染整张。
 async fn load_svg_preview(path: &Path, bound: DecodeBound) -> Result<OriginalImagePreview, String> {
     let failed = |error: DecodeError| format!("could not render original SVG {path:?}: {error}");
-    let source = SourceFile::open(path)
-        .map_err(|error| format!("could not read original image {path:?}: {error}"))?;
+    let source = SourceFile::open(path).map_err(|error| io_error_text(&error))?;
     let mut session = DecoderPool::shared()
         .open_svg(&source)
         .await

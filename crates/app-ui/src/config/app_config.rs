@@ -4,6 +4,7 @@
 use std::io;
 use std::path::Path;
 
+use bennu_localization::io_error_text;
 use bennu_state::PreferencesChange;
 
 use super::config_file::{
@@ -76,7 +77,7 @@ pub(super) fn load_and_repair_app_config_at(path: &Path) -> LoadedAppConfig {
             config: default_app_config(),
             recovery: Some(SettingsRecovery::Unavailable {
                 source: SettingsSource::AppConfig,
-                error: error.to_string(),
+                error: io_error_text(&error),
             }),
         },
         Ok(ConfigFileContent::Missing) => LoadedAppConfig {
@@ -133,7 +134,7 @@ fn repair_app_config(
         }
         Err(error) => SettingsRecovery::NotBackedUp {
             source: SettingsSource::AppConfig,
-            error: error.to_string(),
+            error: io_error_text(&error),
         },
     };
     LoadedAppConfig {

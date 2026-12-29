@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use bennu_localization::tr;
+use bennu_localization::{io_error_text, tr};
 use encoding_rs::Encoding;
 use file_core::whole_file::{followed_path, replace_whole_file};
 use rustix::fs::{access, Access};
@@ -66,8 +66,8 @@ pub(crate) async fn read_editable(
 
 fn read_whole(path: PathBuf, decoding: TextDecoding) -> Result<EditableText, String> {
     // 存不回去的一开始就说，不等人改了半天。
-    writable(&path).map_err(|error| tr!("This file can't be changed: %1", error))?;
-    let unreadable = |error| tr!("Could not open this file: %1", error);
+    writable(&path)
+        .map_err(|error| tr!("This file can't be changed: %1", io_error_text(&error)))?;
     let file = File::open(&path).map_err(unreadable)?;
     let stamp = file_stamp(&file).map_err(unreadable)?;
     if stamp.len > MARKDOWN_RENDER_LIMIT_BYTES {
@@ -110,7 +110,10 @@ impl EditableText {
     /// 没在预览里看着、直接要改的。
     pub async fn open(path: PathBuf) -> Result<Self, String> {
         blocking(move || {
-            let unreadable = |error| tr!("Could not open this file: %1", error);
+            // 管道一打开就等着别人往里写。
+            if !std::fs::metadata(&path).map_err(unreadable)?.is_file() {
+                return Err(tr!("Only files can be edited."));
+            }
             let decoding = detected_decoding(&File::open(&path).map_err(unreadable)?)?;
             read_whole(path, decoding)
         })
@@ -127,8 +130,7 @@ impl OnDisk {
     /// 读出来（上次存）以后别处动过它没有。
     pub async fn changed_elsewhere(self, path: PathBuf) -> Result<Option<ChangeElsewhere>, String> {
         let look = move || {
-            let (change, _) = check_file_change(&path, &self.stamp)
-                .map_err(|error| tr!("Could not open this file: %1", error))?;
+            let (change, _) = check_file_change(&path, &self.stamp).map_err(unreadable)?;
             Ok(match change {
                 FileChange::Unchanged => None,
                 FileChange::Appended { .. } | FileChange::Rewritten => {
@@ -162,7 +164,11 @@ impl OnDisk {
             })?;
             let mut bytes = self.mark.clone();
             bytes.extend_from_slice(&body);
-            let unwritten = |error| tr!("Could not save: %1", error);
+            let unwritten = |error: io::Error| match error.kind() {
+                // 文件不在了会新写一个，这里少的是文件夹。
+                io::ErrorKind::NotFound => tr!("Could not save: its folder is gone"),
+                _ => tr!("Could not save: %1", io_error_text(&error)),
+            };
             replace_whole_file(&path, &bytes).map_err(unwritten)?;
             let stamp = File::open(&path)
                 .and_then(|file| file_stamp(&file))
@@ -171,6 +177,10 @@ impl OnDisk {
         };
         blocking(write).await.map_err(SaveProblem::Failed)
     }
+}
+
+fn unreadable(error: io::Error) -> String {
+    tr!("Could not open this file: %1", io_error_text(&error))
 }
 
 /// 换一整份上去（[`replace_whole_file`]）要能写它、也能在它旁边放一份新的。
@@ -306,6 +316,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
+    }
+
+    /// 管道、文件夹不是能改的东西：马上说，不等着。存的时候文件夹没了，说的是文件夹。
+    #[tokio::test]
+    async fn only_files_are_edited_and_a_gone_folder_is_named() {
+        let (folder, path) = written("a.md", b"one");
+        let pipe = folder.path().join("pipe.md");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, 0o600.into()).unwrap();
+        for not_a_file in [pipe, folder.path().to_owned()] {
+            let refused = EditableText::open(not_a_file).await.unwrap_err();
+            assert_eq!(refused, tr!("Only files can be edited."));
+        }
+        let page = opened(&path, UTF_8, 0);
+        std::fs::remove_dir_all(folder.path()).unwrap();
+        let saved = page.on_disk.overwrite(path, "two".into()).await;
+        let gone = tr!("Could not save: its folder is gone");
+        assert_eq!(saved, Err(SaveProblem::Failed(gone)));
     }
 
     /// 存不回去的一开始就不让改：文件只读，或者放不下新的一份（文件夹不让写）。

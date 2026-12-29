@@ -1,6 +1,13 @@
 //! 设置窗口：通用、外观、视图、预览、右键菜单、搜索、传输、快捷键、关于。
 
 pub(super) const ENTRIES: &[(&str, &str)] = &[
+    ("The settings were not saved", "设置没存上"),
+    ("The column widths were not saved", "列宽没存上"),
+    ("The open tabs were not saved", "打开着的标签没存上"),
+    (
+        "Other programs can no longer reach this window: %1",
+        "别的程序叫不到这个窗口了：%1",
+    ),
     // 分类与通用
     ("Settings", "设置"),
     ("General", "通用"),
@@ -60,8 +67,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Window controls", "窗口控制"),
     (
-        "Drag a button to reorder it, or past the middle to move it to the other side",
-        "拖着按钮换顺序，拖过中间换到另一边",
+        "Drag a button to reorder it, or past the middle to move it to the other side. With the keyboard: Alt+← and Alt+→",
+        "拖着按钮换顺序，拖过中间换到另一边。用键盘按 Alt+←、Alt+→",
     ),
     // 外观 → 窗口控制：侧栏样式。
     ("Sidebar", "侧栏"),
@@ -122,6 +129,11 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Put on top as a button", "放到最上面当按钮"),
     ("Take off the top", "从最上面拿掉"),
+    ("Show what is inside", "展开里面的项"),
+    ("Hide what is inside", "收起里面的项"),
+    ("Show in the menu", "在菜单里显示"),
+    ("Hide from the menu", "从菜单里藏起来"),
+    ("Always in the menu", "一直在菜单里"),
     ("Menu", "菜单"),
     ("Network", "网络"),
     ("Preview window", "预览窗口"),
@@ -349,6 +361,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Settings could not be loaded (%1). Defaults are in use and changes will not be saved this time.", "无法读取设置（%1）。本次使用默认设置，修改不会保存。"),
     ("The configuration file could not be loaded (%1). Defaults are in use and changes will not be written to it this time.", "无法读取配置文件（%1）。本次使用默认配置，不会写入配置文件。"),
     ("Settings from the old configuration file could not be saved (%1). They are in use for this session.", "旧配置文件中的设置没能保存（%1），本次仍然生效。"),
+    ("the file with your settings cannot be opened; check its permissions", "存设置的文件打不开，看看它的权限"),
     ("The file with your settings, open tabs and history was damaged, so Bennu started with a new one. The damaged file was kept as %1.", "保存设置、标签和历史的文件坏了，已换成新的。坏的那份留在 %1。"),
     // 关于
     ("Version %1", "版本 %1"),

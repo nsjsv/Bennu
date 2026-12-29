@@ -1,3 +1,4 @@
+use bennu_localization::io_error_text;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -160,8 +161,7 @@ pub(crate) async fn load_animated_image_preview(
     generation: u64,
 ) -> Result<AnimatedImagePreview, String> {
     let pool = DecoderPool::shared();
-    let source = SourceFile::open(&path)
-        .map_err(|error| format!("could not open animated image preview: {error}"))?;
+    let source = SourceFile::open(&path).map_err(|error| io_error_text(&error))?;
     let timing = pool.animation_timing(&source).await.map_err(decode_error)?;
     validate_animated_image_frame_decode_budget(timing.canvas.width, timing.canvas.height)?;
     let mut frames = pool
@@ -294,8 +294,7 @@ async fn stream_animated_image_preview(
     output: &mut Sender<PreviewMessage>,
 ) -> Result<(), String> {
     let pool = DecoderPool::shared();
-    let source = SourceFile::open(&path)
-        .map_err(|error| format!("could not open animated image preview: {error}"))?;
+    let source = SourceFile::open(&path).map_err(|error| io_error_text(&error))?;
     let mut cycle_start_position = start_position;
     loop {
         // 一遍一遍重新解（帧要按顺序合成，跳不了）；解码进程最多领先一帧，丢掉这个流就停。

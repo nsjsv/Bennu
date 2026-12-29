@@ -20,13 +20,14 @@ use desktop_linux::{
 };
 use file_core::{
     entry_name_candidates, hidden_sibling_path, refuse_mounts_inside, EntryNameKind, FileError,
-    FileOperationControls, TransferConflictItem, TransferConflictMetadata,
+    FileOperationControls, Refusal, TransferConflictItem, TransferConflictMetadata,
     TransferConflictStrategy, WrittenFilesystems,
 };
 
 use super::{progress_due, send_file_operation_progress};
+use crate::file_error_text::access_error_text;
 use crate::{
-    AdministratorTransferKind, FileOperationEventSender, FileOperationOutcome,
+    file_error_text, AdministratorTransferKind, FileOperationEventSender, FileOperationOutcome,
     FileOperationProgressUpdate, QueuedTransfer, TransferAccess,
 };
 
@@ -75,7 +76,7 @@ pub(super) async fn run_administrator_transfer(
         wait_until_running(&mut controls).await?;
         let tree = scan_tree(&transfer.source, access.sources)
             .await
-            .map_err(failed)?;
+            .map_err(access_error_text)?;
         planned.push((transfer, tree));
     }
     let progress = TransferProgress::new(
@@ -100,7 +101,7 @@ pub(super) async fn run_administrator_transfer(
         wait_until_running(&mut run.controls).await?;
         match resolve_landing(&transfer, &tree, access)
             .await
-            .map_err(failed)?
+            .map_err(access_error_text)?
         {
             Some(landing) => run.transfer(&transfer.source, &tree, landing).await?,
             None => run.progress.skip(&tree),
@@ -110,15 +111,11 @@ pub(super) async fn run_administrator_transfer(
     Ok(FileOperationOutcome::NoHistory)
 }
 
-fn failed(error: FileAccessError) -> String {
-    error.to_string()
-}
-
 async fn wait_until_running(controls: &mut FileOperationControls) -> Result<(), String> {
     controls
         .wait_until_running()
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| file_error_text(&error))
 }
 
 /// 入队前的冲突检查：目标已有的每一项，带上两头的样子给对话框。只问还没定策略（`Fail`）
@@ -134,14 +131,14 @@ pub async fn check_administrator_transfer_conflicts(
     {
         let Some(target) = access_entry_info(transfer.target.clone(), access.targets)
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(access_error_text)?
         else {
             continue;
         };
         // 源不在了没有冲突要问：做的时候会报。
         let Some(source) = access_entry_info(transfer.source.clone(), access.sources)
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(access_error_text)?
         else {
             continue;
         };
@@ -170,7 +167,12 @@ pub(super) async fn scan_tree(
 ) -> Result<Vec<TreeItem>, FileAccessError> {
     let info = access_entry_info(root.to_path_buf(), access)
         .await?
-        .ok_or_else(|| FileAccessError::Failed(format!("{} does not exist", root.display())))?;
+        .ok_or_else(|| {
+            failed(FileError::Metadata {
+                path: root.to_path_buf(),
+                source: std::io::ErrorKind::NotFound.into(),
+            })
+        })?;
     let mut items = vec![TreeItem {
         relative: PathBuf::new(),
         info,
@@ -217,11 +219,11 @@ async fn resolve_landing(
 ) -> Result<Option<Landing>, FileAccessError> {
     let source = &tree[0];
     let target = &transfer.target;
-    let refused = |reason: &str| {
-        Err(FileAccessError::Failed(format!(
-            "{}: {reason}",
-            target.display()
-        )))
+    let refused = |reason| {
+        Err(failed(FileError::Refused {
+            path: target.clone(),
+            reason,
+        }))
     };
     let parent = target.parent().expect("目标都在一个文件夹里");
     let parent = access_followed_identity(parent.to_path_buf(), access.targets).await?;
@@ -229,7 +231,7 @@ async fn resolve_landing(
         .iter()
         .any(|item| item.is_directory() && Some(item.info.identity) == parent)
     {
-        return refused("cannot put a folder inside itself");
+        return refused(Refusal::DirectoryIntoItself);
     }
     let Some(existing) = access_entry_info(target.clone(), access.targets).await? else {
         return Ok(Some(Landing::Free(target.clone())));
@@ -251,7 +253,7 @@ async fn resolve_landing(
             Ok(Some(Landing::Free(free)))
         }
         TransferConflictStrategy::Merge | TransferConflictStrategy::Replace if same_entry => {
-            refused("the source and the target are the same item")
+            refused(Refusal::SameItem)
         }
         TransferConflictStrategy::Merge => Ok((source.is_directory() && existing_is_directory)
             .then(|| Landing::Merge(target.clone()))),
@@ -259,13 +261,13 @@ async fn resolve_landing(
             let replaced = scan_tree(target, access.targets).await?;
             let is_replaced = |identity| replaced.iter().any(|item| item.info.identity == identity);
             if is_replaced(source.info.identity) {
-                return refused("cannot replace a folder with something inside it");
+                return refused(Refusal::ReplacingItsSource);
             }
             if source.info.kind == AccessEntryKind::Symlink {
                 let leads_to =
                     access_followed_identity(transfer.source.clone(), access.sources).await?;
                 if leads_to.is_some_and(is_replaced) {
-                    return refused("cannot replace an item with a link that leads to it");
+                    return refused(Refusal::LinkOverWhatItPointsTo);
                 }
             }
             if !source.is_directory() && !existing_is_directory {
@@ -299,12 +301,17 @@ async fn first_free_path(
     Err(FileAccessError::Exists(path.display().to_string()))
 }
 
+fn failed(error: FileError) -> FileAccessError {
+    FileAccessError::Failed(file_error_text(&error))
+}
+
 async fn refuse_mounts(directory: &Path) -> Result<(), FileAccessError> {
-    let directory = directory.to_path_buf();
-    tokio::task::spawn_blocking(move || refuse_mounts_inside(&directory))
-        .await
-        .expect("查挂载表不会崩")
-        .map_err(|error| FileAccessError::Failed(error.to_string()))
+    let path = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        refuse_mounts_inside(&path).map_err(|source| failed(FileError::Delete { path, source }))
+    })
+    .await
+    .expect("查挂载表不会崩")
 }
 
 /// 并进已有的文件夹时，目标里原来就有的那些。
@@ -374,7 +381,7 @@ fn renamed<T>(attempt: Result<T, FileAccessError>) -> Result<Option<T>, String> 
     match attempt {
         Ok(done) => Ok(Some(done)),
         Err(FileAccessError::NotARename(_)) => Ok(None),
-        Err(error) => Err(failed(error)),
+        Err(error) => Err(access_error_text(error)),
     }
 }
 
@@ -431,7 +438,7 @@ impl TransferRun<'_> {
             Landing::Merge(target) => {
                 let already_there = AlreadyThere::look(&target, tree, targets)
                     .await
-                    .map_err(failed)?;
+                    .map_err(access_error_text)?;
                 self.copy_tree(source, &target, tree, already_there).await
             }
             Landing::OverFile(target) => {
@@ -451,7 +458,7 @@ impl TransferRun<'_> {
                     if let Some(old) = renamed(swap_in(source, &target, targets).await)? {
                         delete_tree(&old, &replaced, targets)
                             .await
-                            .map_err(failed)?;
+                            .map_err(access_error_text)?;
                         return Ok(Placed::Renamed);
                     }
                 }
@@ -459,7 +466,7 @@ impl TransferRun<'_> {
                     let staged = hidden_sibling_path(&target, ".part");
                     let staged = first_free_path(&staged, EntryNameKind::Directory, targets)
                         .await
-                        .map_err(failed)?;
+                        .map_err(access_error_text)?;
                     self.swap_in_copied(source, &staged, &target, tree).await?
                 } else {
                     let part = self.write_part(source, &target, &tree[0]).await?;
@@ -468,7 +475,7 @@ impl TransferRun<'_> {
                 };
                 delete_tree(&old, &replaced, targets)
                     .await
-                    .map_err(failed)?;
+                    .map_err(access_error_text)?;
                 Ok(Placed::Copied(AlreadyThere::default()))
             }
         }
@@ -487,13 +494,15 @@ impl TransferRun<'_> {
         // 这一步成了，`staged` 才是自己的。
         access_make_directory(staged.into(), targets)
             .await
-            .map_err(failed)?;
+            .map_err(access_error_text)?;
         let made = AlreadyThere {
             folders: HashSet::from([PathBuf::new()]),
             left_behind: Vec::new(),
         };
         let swapped = match self.copy_tree(source, staged, tree, made).await {
-            Ok(_) => swap_in(staged, target, targets).await.map_err(failed),
+            Ok(_) => swap_in(staged, target, targets)
+                .await
+                .map_err(access_error_text),
             Err(error) => Err(error),
         };
         if swapped.is_err() {
@@ -526,7 +535,7 @@ impl TransferRun<'_> {
             } else if item.is_directory() {
                 access_make_directory(target, targets)
                     .await
-                    .map_err(failed)?;
+                    .map_err(access_error_text)?;
                 self.progress.finish_item(0);
             } else {
                 let part = self
@@ -567,7 +576,7 @@ impl TransferRun<'_> {
                 }
             }
         }
-        Err(failed(FileAccessError::Exists(
+        Err(access_error_text(FileAccessError::Exists(
             wanted.display().to_string(),
         )))
     }
@@ -603,7 +612,7 @@ impl TransferRun<'_> {
         if published.is_err() {
             let _ = access_delete(part, self.access.targets).await;
         }
-        published.map_err(failed)
+        published.map_err(access_error_text)
     }
 
     /// 移动里拷过去的，删掉源。先等写的都到盘上，再看一遍源：从清点到现在变过的话，拷过去的可能是旧
@@ -617,11 +626,11 @@ impl TransferRun<'_> {
         self.written
             .flush(&mut self.controls)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| file_error_text(&error))?;
         let sources = self.access.sources;
         let now = scan_tree(source, sources)
             .await
-            .map_err(failed)?
+            .map_err(access_error_text)?
             .into_iter()
             .map(|item| (item.relative, item.info))
             .collect::<HashMap<_, _>>();
@@ -640,7 +649,9 @@ impl TransferRun<'_> {
             ));
         }
         if moved.len() < tree.len() || !tree[0].is_directory() {
-            return delete_tree(source, &moved, sources).await.map_err(failed);
+            return delete_tree(source, &moved, sources)
+                .await
+                .map_err(access_error_text);
         }
         remove_whole_tree(source, tree, sources, &mut self.controls).await
     }
@@ -683,17 +694,21 @@ async fn remove_whole_tree(
     let aside = hidden_sibling_path(source, ".moved");
     let aside = first_free_path(&aside, EntryNameKind::Directory, access)
         .await
-        .map_err(failed)?;
+        .map_err(access_error_text)?;
     if access_rename_to(source.into(), aside.clone(), access)
         .await
         .is_err()
     {
         // 装着它的文件夹不让改名：就地删里面的，删不掉的由它报。
-        return delete_tree(source, tree, access).await.map_err(failed);
+        return delete_tree(source, tree, access)
+            .await
+            .map_err(access_error_text);
     }
     let removed = match written_down(&aside, controls).await {
-        Ok(()) => delete_tree(&aside, tree, access).await.map_err(failed),
-        Err(error) => Err(error.to_string()),
+        Ok(()) => delete_tree(&aside, tree, access)
+            .await
+            .map_err(access_error_text),
+        Err(error) => Err(file_error_text(&error)),
     };
     let Err(error) = removed else {
         return Ok(());
@@ -704,7 +719,7 @@ async fn remove_whole_tree(
             "{error}; {} is now at {}: {}",
             source.display(),
             aside.display(),
-            failed(stuck)
+            access_error_text(stuck)
         )),
     }
 }

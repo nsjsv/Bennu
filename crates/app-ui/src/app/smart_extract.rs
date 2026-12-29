@@ -4,6 +4,7 @@
 //! 在解压真正开始时定：排队期间同一个包可能已经被解过，入队时看到的空位到那时不一定还空着；
 //! 而且只放进原来没有的位置，从不解进已有的文件夹。
 
+use file_operations::file_error_text;
 use std::path::PathBuf;
 
 use file_core::{
@@ -148,7 +149,7 @@ impl FileBrowser {
             .map(|job| match job {
                 Ok(job) => self.start_archive_job(job),
                 Err(error) => {
-                    self.show_global_error(error.to_string());
+                    self.show_global_error(file_error_text(&error));
                     crate::task::Task::none()
                 }
             })

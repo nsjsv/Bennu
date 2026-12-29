@@ -346,7 +346,7 @@ fn network_neighborhood_stream(
                 | NetworkMountError::QuestionAsked { .. } => {
                     tr!("Connect to see what is shared here.")
                 }
-                error => error.to_string(),
+                error => bennu_sidebar::network_mount_error_text(&error),
             });
             Message::NetworkNeighborhood(NetworkNeighborhoodMessage::Listed(
                 place.clone(),

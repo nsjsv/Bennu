@@ -1,7 +1,8 @@
 use bennu_localization::UiLanguage;
 use file_core::{batch_rename_paths, BatchRenameItem, FileError, FileOperationControls};
 
-use crate::FileOperationOutcome;
+use crate::file_error_text::{file_error_text_in, unrestored_items_text};
+use crate::{file_error_text, FileOperationOutcome};
 
 pub(super) async fn run_queued_batch_rename(
     items: Vec<BatchRenameItem>,
@@ -10,7 +11,7 @@ pub(super) async fn run_queued_batch_rename(
     controls
         .wait_until_running()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     let renames = batch_rename_paths(items).await.map_err(|error| {
         batch_rename_failure_text(&error, bennu_localization::current_language())
     })?;
@@ -29,7 +30,7 @@ fn batch_rename_failure_text(error: &FileError, language: UiLanguage) -> String 
             items,
             cause
         ),
-        None => error.to_string(),
+        None => file_error_text_in(error, language),
     }
 }
 
@@ -42,7 +43,7 @@ pub(super) fn rename_failure_text(error: &FileError, language: UiLanguage) -> St
             items,
             cause
         ),
-        None => error.to_string(),
+        None => file_error_text_in(error, language),
     }
 }
 
@@ -54,20 +55,10 @@ fn incomplete_rename_texts(error: &FileError, language: UiLanguage) -> Option<(S
     else {
         return None;
     };
-    let items = unrestored
-        .iter()
-        .map(|item| {
-            tr_in!(
-                language,
-                "%1 → %2 (%3)",
-                item.original.display(),
-                item.current.display(),
-                item.error
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(&tr_in!(language, "; "));
-    Some((cause.to_string(), items))
+    Some((
+        file_error_text_in(cause, language),
+        unrestored_items_text(unrestored, language),
+    ))
 }
 
 #[cfg(test)]
@@ -103,7 +94,7 @@ mod tests {
             "Batch rename failed and some items could not get their original names back: \
              /docs/a.txt → /docs/.bennu-batch-rename-0.tmp ("
         ));
-        assert!(text.ends_with("Original error: operation cancelled"));
+        assert!(text.ends_with("Original error: Canceled"));
     }
 
     #[test]
@@ -113,14 +104,6 @@ mod tests {
         assert!(text.starts_with(
             "批量重命名失败，部分项目未能恢复原名：/docs/a.txt → /docs/.bennu-batch-rename-0.tmp（"
         ));
-        assert!(text.ends_with("原始错误：operation cancelled"));
-    }
-
-    #[test]
-    fn other_batch_rename_failures_keep_the_error_text() {
-        assert_eq!(
-            batch_rename_failure_text(&FileError::Cancelled, UiLanguage::English),
-            "operation cancelled"
-        );
+        assert!(text.ends_with("原始错误：已取消"));
     }
 }

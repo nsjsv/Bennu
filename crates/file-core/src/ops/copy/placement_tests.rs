@@ -637,7 +637,7 @@ async fn a_link_never_replaces_what_it_points_to() {
                 matches!(
                     refused,
                     Err(StoppedTransfer {
-                        error: FileError::InvalidInput { .. },
+                        error: FileError::Refused { .. },
                         unfinished: None
                     })
                 ),

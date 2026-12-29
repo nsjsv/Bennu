@@ -12,10 +12,10 @@ use file_core::{
     SymbolicLinkRequest, TrashRestoreEntry, TrashVerificationBatch,
 };
 
-use crate::events::space_shortage_reason;
 use crate::FileOperationProgressUpdate;
 use crate::{
-    new_directory_name, FileOperationEventSender, QueuedFileOperation, RunningFileOperation,
+    file_error_text, new_directory_name, FileOperationEventSender, QueuedFileOperation,
+    RunningFileOperation,
 };
 use crate::{FileOperationCompletion, FileOperationOutcome, RenameRejection};
 
@@ -168,7 +168,7 @@ pub async fn run_file_operation(
             })
             .await
             .map(|()| FileOperationOutcome::NoHistory)
-            .map_err(|error| error.to_string())
+            .map_err(|error| file_error_text(&error))
         }
         QueuedFileOperation::ExtractArchiveMembers {
             sources,
@@ -233,7 +233,7 @@ async fn run_queued_extract_archive(
     .map(|extracted| FileOperationOutcome::Extracted {
         placed: extracted.placed,
     })
-    .map_err(extraction_failure_text)
+    .map_err(|error| file_error_text(&error))
 }
 
 /// 整包解压、单独解成员共用：放不下时它们什么都没写就停下，问过用户、腾出地方了从头再来。
@@ -256,13 +256,6 @@ where
     }
 }
 
-pub(crate) fn extraction_failure_text(error: FileError) -> String {
-    match error {
-        FileError::NotEnoughSpace(shortage) => space_shortage_reason(&shortage),
-        error => error.to_string(),
-    }
-}
-
 async fn run_queued_create_archive(
     request: ArchiveCreationRequest,
     controls: FileOperationControls,
@@ -274,7 +267,7 @@ async fn run_queued_create_archive(
     })
     .await
     .map(|archive| FileOperationOutcome::CreatedArchive { archive })
-    .map_err(|error| error.to_string())
+    .map_err(|error| file_error_text(&error))
 }
 
 /// 压缩、解压、包内成员提取同一套转发：产出方随时写最新进度，这里按界面
@@ -336,7 +329,7 @@ async fn run_queued_rename(
 ) -> FileOperationCompletion {
     send_file_operation_progress(output, task_id, FileOperationProgressUpdate::Indeterminate).await;
     if let Err(error) = controls.wait_until_running().await {
-        return FileOperationCompletion::from_result(Err(error.to_string()));
+        return FileOperationCompletion::from_result(Err(file_error_text(&error)));
     }
     let target = match rename_entry(path.clone(), new_name.clone()).await {
         Ok(target) => target,
@@ -378,11 +371,11 @@ async fn run_queued_create_directory(
     controls
         .wait_until_running()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     // 被占用时 file-core 原子创建并续编号（基名 2、基名 3…）。
     let path = create_directory_at_available_name(parent.join(new_directory_name()))
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     send_file_operation_progress(
         output,
         task_id,
@@ -404,10 +397,10 @@ async fn run_queued_create_empty_file(
     controls
         .wait_until_running()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     let path = create_empty_file_at_available_name(preferred)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     send_file_operation_progress(
         output,
         task_id,
@@ -438,7 +431,7 @@ async fn run_queued_create_symbolic_links(
     // 建成的链接不进撤销历史、也不选中，实际路径（可能已续编号）由目录刷新呈现。
     create_symbolic_links(requests, &mut pacer)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     Ok(FileOperationOutcome::NoHistory)
 }
 
@@ -450,7 +443,7 @@ fn settled(outcome: FileOperationOutcome, error: Option<FileError>) -> FileOpera
             FileOperationCompletion::Canceled(outcome)
         }
         Some(error) => FileOperationCompletion::Failed {
-            error: error.to_string(),
+            error: file_error_text(&error),
             partial_outcome: outcome,
         },
     }
@@ -577,7 +570,7 @@ async fn run_queued_delete_trash_entries(
     };
     match each_item(entries, controls, task_id, output, delete).await {
         (_, None) => Ok(FileOperationOutcome::NoHistory),
-        (_, Some(error)) => Err(error.to_string()),
+        (_, Some(error)) => Err(file_error_text(&error)),
     }
 }
 
@@ -589,7 +582,7 @@ async fn run_queued_delete_permanently(
 ) -> Result<FileOperationOutcome, String> {
     match each_item(paths, controls, task_id, output, delete_path_permanently).await {
         (_, None) => Ok(FileOperationOutcome::NoHistory),
-        (_, Some(error)) => Err(error.to_string()),
+        (_, Some(error)) => Err(file_error_text(&error)),
     }
 }
 
@@ -602,10 +595,10 @@ async fn run_queued_empty_trash(
     controls
         .wait_until_running()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     file_core::empty_trash_with_cancellation(controls.cancellation_token())
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     Ok(FileOperationOutcome::NoHistory)
 }
 

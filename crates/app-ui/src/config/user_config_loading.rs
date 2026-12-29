@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use bennu_localization::io_error_text;
 use bennu_state::{
     PreferencesChange, StateDatabase, StoreResult, UnreadablePreferences, UserSettingsStore,
 };
@@ -9,6 +10,7 @@ use super::legacy_toml;
 use super::settings_recovery::{ResetSettings, SettingsRecovery, SettingsSource};
 use super::unrecognized_settings::UnrecognizedSettings;
 use super::{default_state_database_path, default_user_config, UserConfig, UserPreferences};
+use crate::store_error_text::store_error_text;
 
 /// 启动时读到的设置，以及读的过程中要告诉用户的事。
 #[derive(Debug)]
@@ -59,7 +61,7 @@ pub(super) fn load_user_config_from_sources(
 
     let store = match UserSettingsStore::new(state_database_path) {
         Ok(store) => store,
-        Err(error) => return unavailable(default, error.to_string()),
+        Err(error) => return unavailable(default, store_error_text(error)),
     };
     match store.read_user_preferences(&default.user_preferences().to_stored()) {
         Ok(Some(read)) => {
@@ -79,7 +81,7 @@ pub(super) fn load_user_config_from_sources(
             let migrated = match legacy {
                 Ok(migrated) => migrated,
                 // 旧配置读不了：不写设置，下次启动再迁移。
-                Err(error) => return unavailable(default, error.to_string()),
+                Err(error) => return unavailable(default, io_error_text(&error)),
             };
             let recovery = store
                 .save_user_preferences(&PreferencesChange {
@@ -88,14 +90,14 @@ pub(super) fn load_user_config_from_sources(
                 })
                 .err()
                 .map(|error| SettingsRecovery::MigrationNotSaved {
-                    error: error.to_string(),
+                    error: store_error_text(error),
                 });
             LoadedUserConfig {
                 config: migrated,
                 recovery,
             }
         }
-        Err(error) => unavailable(default, error.to_string()),
+        Err(error) => unavailable(default, store_error_text(error)),
     }
 }
 
@@ -157,7 +159,7 @@ fn repair_user_preferences(
         }
         Err(error) => SettingsRecovery::NotBackedUp {
             source: SettingsSource::Preferences,
-            error: error.to_string(),
+            error: store_error_text(error),
         },
     }
 }

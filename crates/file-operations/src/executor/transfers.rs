@@ -19,8 +19,9 @@ use file_core::{
 
 use crate::events::{space_shortage_reason, ITEMS_PER_EVENT};
 use crate::{
-    CompletedTransfer, FileOperationCompletion, FileOperationEvent, FileOperationEventSender,
-    FileOperationHistoryEligibility, FileOperationOutcome, QueuedTransfer, TransferEntrySnapshot,
+    file_error_text, CompletedTransfer, FileOperationCompletion, FileOperationEvent,
+    FileOperationEventSender, FileOperationHistoryEligibility, FileOperationOutcome,
+    QueuedTransfer, TransferEntrySnapshot,
 };
 
 use super::{progress_due, QueuedTransferMode, BYTE_PROGRESS_UI_INTERVAL};
@@ -394,7 +395,7 @@ impl SettledTransfers {
                 FileOperationCompletion::Canceled(self.outcome())
             }
             error => FileOperationCompletion::Failed {
-                error: error.to_string(),
+                error: file_error_text(&error),
                 partial_outcome: self.outcome(),
             },
         }

@@ -147,7 +147,13 @@ async fn an_archive_cannot_go_inside_a_folder_it_holds() {
         )
         .await;
         assert!(
-            matches!(created, Err(FileError::InvalidInput { .. })),
+            matches!(
+                created,
+                Err(FileError::Refused {
+                    reason: Refusal::ArchiveInsideItsSource,
+                    ..
+                })
+            ),
             "{created:?}"
         );
     }
@@ -183,7 +189,7 @@ async fn a_pipe_is_refused_instead_of_waited_for() {
     .await;
 
     match created {
-        Err(FileError::InvalidInput { path, .. }) => assert_eq!(path, pipe),
+        Err(FileError::Refused { path, .. }) => assert_eq!(path, pipe),
         other => panic!("unexpected outcome: {other:?}"),
     }
     assert_eq!(names_in(dir.path()), ["folder"]);

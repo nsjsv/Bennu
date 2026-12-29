@@ -58,10 +58,11 @@ fn overwrite(real: &Path, content: &[u8], whole: NamedTempFile) -> io::Result<()
         Err((error, false)) => Err(error),
         Err((error, true)) => {
             let (_, kept) = whole.keep()?;
-            Err(io::Error::new(
-                error.kind(),
-                format!("{error} (the new content is in {})", kept.display()),
-            ))
+            // 不带原来的分类：照着分类说原因的地方会把它在哪丢掉。
+            Err(io::Error::other(format!(
+                "{error} (the new content is in {})",
+                kept.display()
+            )))
         }
     }
 }

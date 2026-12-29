@@ -311,12 +311,9 @@ async fn copy_conflict_replace_rejects_target_directory_containing_source_path()
     .unwrap_err();
 
     match error.error {
-        FileError::InvalidInput { path, message } => {
+        FileError::Refused { path, reason } => {
             assert_eq!(path, inner);
-            assert_eq!(
-                message,
-                "cannot replace a target directory that contains the source path"
-            );
+            assert_eq!(reason, Refusal::ReplacingItsSource);
         }
         other => panic!("unexpected error: {other:?}"),
     }
@@ -467,9 +464,9 @@ async fn copy_directory_rejects_target_inside_source() {
     .unwrap_err();
 
     match error {
-        FileError::InvalidInput { path, message } => {
+        FileError::Refused { path, reason } => {
             assert_eq!(path, copied);
-            assert_eq!(message, "cannot copy a directory into itself");
+            assert_eq!(reason, Refusal::DirectoryIntoItself);
         }
         other => panic!("unexpected error: {other:?}"),
     }
@@ -505,9 +502,9 @@ async fn a_directory_is_not_placed_inside_itself_through_a_symlink() {
 
     for error in [copied, moved] {
         match error.error {
-            FileError::InvalidInput { path, message } => {
+            FileError::Refused { path, reason } => {
                 assert_eq!(path, inside);
-                assert_eq!(message, "cannot copy a directory into itself");
+                assert_eq!(reason, Refusal::DirectoryIntoItself);
             }
             other => panic!("unexpected error: {other:?}"),
         }
@@ -535,8 +532,7 @@ async fn assert_moving_onto_itself_is_refused(
     .await
     .unwrap_err();
     assert!(
-        matches!(&error.error, FileError::InvalidInput { path, message }
-            if path == to && message == "the source and the target are the same item"),
+        matches!(&error.error, FileError::Refused { path, reason: Refusal::SameItem } if path == to),
         "{error:?}"
     );
 }
@@ -595,12 +591,9 @@ async fn replace_rejects_a_target_containing_the_source_through_a_symlink() {
     .unwrap_err();
 
     match error.error {
-        FileError::InvalidInput { path, message } => {
+        FileError::Refused { path, reason } => {
             assert_eq!(path, target);
-            assert_eq!(
-                message,
-                "cannot replace a target directory that contains the source path"
-            );
+            assert_eq!(reason, Refusal::ReplacingItsSource);
         }
         other => panic!("unexpected error: {other:?}"),
     }

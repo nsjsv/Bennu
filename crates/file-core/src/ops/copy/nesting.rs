@@ -9,7 +9,7 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use crate::FileError;
+use crate::{FileError, Refusal};
 
 use super::super::run_blocking;
 use super::placement::copy_error;
@@ -27,9 +27,9 @@ pub(super) async fn ensure_directory_is_not_placed_inside_itself(
     let (from, to) = (from.to_path_buf(), to.to_path_buf());
     run_blocking(move || {
         if parent_lies_in(&to, source).map_err(|error| copy_error(&from, &to, error))? {
-            return Err(FileError::InvalidInput {
+            return Err(FileError::Refused {
                 path: to,
-                message: "cannot copy a directory into itself".to_owned(),
+                reason: Refusal::DirectoryIntoItself,
             });
         }
         Ok(())
@@ -50,25 +50,14 @@ pub(super) async fn ensure_replacement_outlives_the_target(
     let target_is_directory = target_metadata.is_dir();
     let (from, to) = (from.to_path_buf(), to.to_path_buf());
     run_blocking(move || {
-        let refused = |to: PathBuf, message: &str| {
-            Err(FileError::InvalidInput {
-                path: to,
-                message: message.to_owned(),
-            })
-        };
+        let refused = |path: PathBuf, reason| Err(FileError::Refused { path, reason });
         if target_is_directory
             && parent_lies_in(&from, target).map_err(|error| copy_error(&from, &to, error))?
         {
-            return refused(
-                to,
-                "cannot replace a target directory that contains the source path",
-            );
+            return refused(to, Refusal::ReplacingItsSource);
         }
         if source_is_link && link_leads_into(&from, target) {
-            return refused(
-                to,
-                "cannot replace an item with a link that points to it or into it",
-            );
+            return refused(to, Refusal::LinkOverWhatItPointsTo);
         }
         Ok(())
     })
@@ -85,9 +74,9 @@ pub(super) fn ensure_target_is_another_item(
     if Identity::of(source_metadata) != Identity::of(target_metadata) {
         return Ok(());
     }
-    Err(FileError::InvalidInput {
+    Err(FileError::Refused {
         path: to.to_path_buf(),
-        message: "the source and the target are the same item".to_owned(),
+        reason: Refusal::SameItem,
     })
 }
 

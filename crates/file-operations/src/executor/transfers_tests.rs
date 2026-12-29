@@ -1,5 +1,6 @@
 //! 复制、移动驱动：一项出错不拦其它项、移动成批报出、放不下先问。
 
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::Duration;
 
@@ -176,19 +177,20 @@ async fn a_canceled_transfer_ends_canceled_with_what_was_done() {
     );
 }
 
-fn oversized_sparse_source(source_directory: &Path, target_directory: &Path) -> Option<PathBuf> {
+/// 比目标盘剩下的还大的文件：地方占着，字没写过，不费盘。
+fn oversized_source(source_directory: &Path, target_directory: &Path) -> Option<PathBuf> {
     let available = file_core::volume_usage(target_directory)
         .ok()?
         .available_bytes;
     let source = source_directory.join("huge.bin");
-    std::fs::File::create(&source)
-        .ok()?
-        .set_len(available + (512 << 20))
-        .ok()?;
-    Some(source)
+    let file = std::fs::File::create(&source).ok()?;
+    let length = libc::off_t::try_from(available + (512 << 20)).ok()?;
+    // SAFETY: 描述符在 `file` 手里开着。
+    let reserved = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, length) };
+    (reserved == 0).then_some(source)
 }
 
-/// 往一块放不下的盘上复制的任务，正在跑。目标放在 tmpfs（/dev/shm）上、源是真实盘上的稀疏文件：万一没拦住，
+/// 往一块放不下的盘上复制的任务，正在跑。目标放在 tmpfs（/dev/shm）上、源在真实盘上：万一没拦住，
 /// 最多写满那块内存盘。
 struct OversizedCopy {
     _source: tempfile::TempDir,
@@ -204,7 +206,7 @@ impl OversizedCopy {
     fn start() -> Option<Self> {
         let directory = tempfile::tempdir().unwrap();
         let small_disk = tempfile::tempdir_in("/dev/shm").ok()?;
-        let source = oversized_sparse_source(directory.path(), small_disk.path())?;
+        let source = oversized_source(directory.path(), small_disk.path())?;
         let transfers = vec![QueuedTransfer::new(
             source,
             small_disk.path().join("huge.bin"),

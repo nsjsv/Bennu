@@ -234,7 +234,8 @@ fn latin1_bytes(text: &str) -> Option<Vec<u8>> {
 /// ffprobe 的 JSON 把秒数写成字符串（如 "215.640000"）。
 pub(crate) fn seconds_field(value: &Value) -> Option<Duration> {
     let seconds = value.as_str()?.parse::<f64>().ok()?;
-    (seconds.is_finite() && seconds > 0.0).then(|| Duration::from_secs_f64(seconds))
+    let duration = Duration::try_from_secs_f64(seconds).ok()?;
+    (!duration.is_zero()).then_some(duration)
 }
 
 /// 只拆包不解码地过一遍音轨，取最后的时间戳；比解码快一个数量级，但要读完整个文件。

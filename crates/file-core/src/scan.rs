@@ -397,6 +397,32 @@ pub fn is_hidden_name(name: &std::ffi::OsStr) -> bool {
     name.as_bytes().first() == Some(&b'.')
 }
 
+/// 要做的事本身不成立，再试几次也一样。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error("a directory cannot go inside itself")]
+    DirectoryIntoItself,
+    #[error("the source lies inside the directory it would replace")]
+    ReplacingItsSource,
+    #[error("a link cannot replace what it points to or into")]
+    LinkOverWhatItPointsTo,
+    #[error("the source and the target are the same item")]
+    SameItem,
+    #[error("pipes, sockets and devices cannot be copied")]
+    SpecialFile,
+    #[error("pipes, sockets and devices cannot go into this kind of archive")]
+    SpecialFileInArchive,
+    #[error("the archive cannot be inside a folder that goes into it")]
+    ArchiveInsideItsSource,
+    #[error("ZIP archive entry names must be valid UTF-8")]
+    ZipNameNotUtf8,
+    #[error("the trash is inside it")]
+    HoldsTheTrash,
+    /// 列出来以后别的程序动过它：不知道还是不是用户看着的那一个。
+    #[error("it changed since the trash was listed")]
+    ChangedInTrash,
+}
+
 #[derive(Debug, Error)]
 pub enum FileError {
     #[error("could not read directory {path:?}: {source}")]
@@ -485,8 +511,21 @@ pub enum FileError {
         #[source]
         source: std::io::Error,
     },
-    #[error("could not move {path:?} to trash: {message}")]
+    #[error("could not move {path:?} to trash: {source}")]
+    MoveToTrash {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// 回收站（或者里面的一项）不对劲，没有动它。
+    #[error("{path:?}: {message}")]
     Trash { path: PathBuf, message: String },
+    /// 清空时不止一项没删掉。
+    #[error("{} item(s) in the trash were not deleted: {first}{}", .others.len() + 1, .others.iter().map(|other| format!("; {other}")).collect::<String>())]
+    TrashNotEmptied {
+        first: Box<FileError>,
+        others: Vec<FileError>,
+    },
     /// 这个位置用不了回收站（建不起合规的回收站、系统内部挂载等），什么都没动。
     /// 调用方据此问用户要不要直接永久删除。
     #[error("{path:?} cannot be moved to Trash: {reason}")]
@@ -514,6 +553,8 @@ pub enum FileError {
         .0.destination, .0.required_bytes, .0.available_bytes
     )]
     NotEnoughSpace(crate::SpaceShortage),
+    #[error("{path:?}: {reason}")]
+    Refused { path: PathBuf, reason: Refusal },
     #[error("invalid input for {path:?}: {message}")]
     InvalidInput { path: PathBuf, message: String },
     #[error("no available name based on {base:?} in {directory:?}")]

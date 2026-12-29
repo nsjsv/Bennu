@@ -2,6 +2,7 @@ use crate::task::Task;
 use file_core::{
     resolve_directory_metadata, DirectoryEntry, DirectoryMetadataRequest, DirectoryMetadataResolver,
 };
+use file_operations::file_error_text;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::{
@@ -74,7 +75,9 @@ pub(crate) fn load_directory_metadata_command(
                 Err(file_core::FileError::Cancelled) => {
                     Err(DirectoryMetadataLoadFailure::Cancelled)
                 }
-                Err(error) => Err(DirectoryMetadataLoadFailure::ReadFailed(error.to_string())),
+                Err(error) => Err(DirectoryMetadataLoadFailure::ReadFailed(file_error_text(
+                    &error,
+                ))),
             }
         },
         move |outcome| Message::DirectoryMetadataResolved(request, outcome),

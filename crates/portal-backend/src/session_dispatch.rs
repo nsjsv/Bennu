@@ -1,5 +1,6 @@
 //! 会话消息的分发：手势合成、会话 update、效果翻译成 Task（扫描、滚动、聚焦、转换……）。
 
+use file_operations::file_error_text;
 use desktop_linux::DesktopClipboardContent;
 use bennu_ui_types::window;
 use tokio_util::sync::CancellationToken;
@@ -191,7 +192,7 @@ pub(crate) fn apply_session_message(
             async move {
                 file_core::rename_entry(path, name)
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| file_error_text(&error))
             },
             move |result| Message::Session(window_id, SessionMessage::EntryRenamed { result }),
         ),
@@ -204,7 +205,7 @@ pub(crate) fn apply_session_message(
             async move {
                 file_core::create_file_with_contents_at_available_name(path, bytes.to_vec())
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| file_error_text(&error))
             },
             move |saved| Message::Session(window_id, SessionMessage::PastedImageSaved(saved)),
         ),
@@ -214,7 +215,7 @@ pub(crate) fn apply_session_message(
                 for path in paths {
                     if let Err(error) = file_core::trash_path(&path, CancellationToken::new()).await
                     {
-                        failures.push(error.to_string());
+                        failures.push(file_error_text(&error));
                     }
                 }
                 (!failures.is_empty()).then(|| failures.join("\n"))

@@ -287,6 +287,38 @@ fn cancelled_request_moves_nothing() {
     assert!(!fixture.context.data_home.exists());
 }
 
+/// 装着回收站的文件夹（主目录、`.local`）扔不进去：说是因为这个，不是系统那句「参数不对」；没权限的照说没权限。
+#[test]
+fn a_folder_that_holds_the_trash_says_so() {
+    let fixture = fixture("ext4", "/dev/volume");
+    let home = fixture.root.join("data");
+    fs::create_dir(&home).unwrap();
+    let error = fixture.trash(&home).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            FileError::Refused { path, reason: Refusal::HoldsTheTrash } if *path == home
+        ),
+        "{error:?}"
+    );
+    let left: Vec<_> = home.join("Trash/info").read_dir().unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    let locked = fixture.root.join("locked");
+    fs::create_dir(&locked).unwrap();
+    write_file(&locked.join("kept.txt"));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+    let error = fixture.trash(&locked.join("kept.txt")).unwrap_err();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(
+            &error,
+            FileError::MoveToTrash { source, .. } if source.kind() == io::ErrorKind::PermissionDenied
+        ),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn source_canonicalizes_the_parent_without_following_the_leaf() {
     let fixture = tempdir().unwrap();

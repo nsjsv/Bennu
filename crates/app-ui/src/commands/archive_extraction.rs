@@ -1,6 +1,7 @@
 use crate::task::Task;
 use desktop_linux::TerminalChoice;
 use file_core::{inspect_archive, ArchivePassword, FileError};
+use file_operations::file_error_text;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::archive_extraction::{
@@ -32,7 +33,7 @@ fn archive_extraction_inspection_from_error(error: FileError) -> ArchiveExtracti
     match error {
         FileError::ArchivePasswordRequired { .. } => ArchiveExtractionInspection::PasswordRequired,
         FileError::ArchiveInvalidPassword { .. } => ArchiveExtractionInspection::InvalidPassword,
-        error => ArchiveExtractionInspection::Failed(error.to_string()),
+        error => ArchiveExtractionInspection::Failed(file_error_text(&error)),
     }
 }
 
@@ -68,7 +69,7 @@ pub(crate) fn open_archive_member_with_password_command(
                 Err(FileError::ArchiveInvalidPassword { .. }) => {
                     ArchiveMemberOpenOutcome::InvalidPassword
                 }
-                Err(error) => ArchiveMemberOpenOutcome::Failed(error.to_string()),
+                Err(error) => ArchiveMemberOpenOutcome::Failed(file_error_text(&error)),
             };
             (path, outcome)
         },

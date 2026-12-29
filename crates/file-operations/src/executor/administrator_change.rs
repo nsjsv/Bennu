@@ -11,9 +11,10 @@ use file_core::{entry_name_candidates, EntryNameKind, FileOperationControls};
 
 use super::administrator_transfer::{delete_tree, scan_tree};
 use super::{send_file_operation_progress, ItemCountReporter};
+use crate::file_error_text::access_error_text;
 use crate::{
-    new_directory_name, AdministratorChange, FileOperationCompletion, FileOperationEventSender,
-    FileOperationOutcome, FileOperationProgressUpdate, RenameRejection,
+    file_error_text, new_directory_name, AdministratorChange, FileOperationCompletion,
+    FileOperationEventSender, FileOperationOutcome, FileOperationProgressUpdate, RenameRejection,
 };
 
 const ADMINISTRATOR: FileAccess = FileAccess::Administrator;
@@ -26,10 +27,11 @@ pub(super) async fn run_administrator_change(
 ) -> FileOperationCompletion {
     send_file_operation_progress(output, task_id, FileOperationProgressUpdate::Indeterminate).await;
     if let Err(error) = controls.wait_until_running().await {
-        return FileOperationCompletion::from_result(Err(error.to_string()));
+        return FileOperationCompletion::from_result(Err(file_error_text(&error)));
     }
-    let failed =
-        |error: FileAccessError| FileOperationCompletion::from_result(Err(error.to_string()));
+    let failed = |error: FileAccessError| {
+        FileOperationCompletion::from_result(Err(access_error_text(error)))
+    };
     match change {
         AdministratorChange::CreateDirectory { parent } => {
             match create_at_available_name(parent, new_directory_name(), EntryNameKind::Directory)
@@ -51,7 +53,7 @@ pub(super) async fn run_administrator_change(
             let mut progress = ItemCountReporter::new(output, task_id);
             for (index, path) in paths.into_iter().enumerate() {
                 if let Err(error) = controls.wait_until_running().await {
-                    return FileOperationCompletion::from_result(Err(error.to_string()));
+                    return FileOperationCompletion::from_result(Err(file_error_text(&error)));
                 }
                 let deleted = match scan_tree(&path, ADMINISTRATOR).await {
                     Ok(tree) => delete_tree(&path, &tree, ADMINISTRATOR).await,
@@ -113,6 +115,6 @@ async fn rename(path: PathBuf, new_name: OsString) -> FileOperationCompletion {
             attempted_name: new_name,
             reason: RenameRejection::NameTaken,
         },
-        Err(error) => FileOperationCompletion::from_result(Err(error.to_string())),
+        Err(error) => FileOperationCompletion::from_result(Err(access_error_text(error))),
     }
 }

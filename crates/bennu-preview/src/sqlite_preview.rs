@@ -1,5 +1,6 @@
 //! SQLite 预览：数据库文件交给解码进程只读打开（见 `sandboxed_decoding`），这里只拿回表和行。
 
+use bennu_localization::io_error_text;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,5 +96,5 @@ fn cell_text(value: SqliteCell) -> String {
 }
 
 fn open(path: &Path) -> Result<SourceFile, String> {
-    SourceFile::open(path).map_err(|error| format!("Could not open database: {error}"))
+    SourceFile::open(path).map_err(|error| io_error_text(&error))
 }

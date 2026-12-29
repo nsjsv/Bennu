@@ -1,5 +1,6 @@
 //! 「编辑启动器」读文件、存文件，都在后台线程上。
 
+use bennu_localization::io_error_text;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -82,7 +83,7 @@ fn malformed(path: &Path, error: &LauncherFileError) -> String {
 }
 
 fn about(path: &Path, error: &io::Error) -> String {
-    format!("{}: {error}", path.display())
+    format!("{}: {}", path.display(), io_error_text(error))
 }
 
 async fn in_background<T: Send + 'static>(

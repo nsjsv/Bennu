@@ -15,7 +15,7 @@ use self::compressed_tar::write_compressed_tar_archive;
 use self::seven_zip::write_archive_with_seven_zip;
 use crate::{
     entry_name_candidates, rename_to_free_name, ArchiveProgress, EntryNameKind, FileError,
-    FileKind, FileOperationControls,
+    FileKind, FileOperationControls, Refusal,
 };
 
 mod compressed_tar;
@@ -411,9 +411,9 @@ fn ensure_target_is_outside(target: &Path, sources: &[PathBuf]) -> Result<(), Fi
     for source in sources {
         let is_directory = fs::symlink_metadata(source).is_ok_and(|metadata| metadata.is_dir());
         if is_directory && landing.starts_with(real(source)?) {
-            return Err(FileError::InvalidInput {
+            return Err(FileError::Refused {
                 path: target.to_path_buf(),
-                message: "the archive cannot be inside a folder that goes into it".to_owned(),
+                reason: Refusal::ArchiveInsideItsSource,
             });
         }
     }
@@ -537,9 +537,9 @@ fn ensure_utf8_zip_names(sources: &ArchiveSources) -> Result<(), FileError> {
         .iter()
         .find(|entry| entry.relative_path.to_str().is_none())
     {
-        Some(entry) => Err(FileError::InvalidInput {
+        Some(entry) => Err(FileError::Refused {
             path: sources.base_directory.join(&entry.relative_path),
-            message: "ZIP archive entry names must be valid UTF-8".to_owned(),
+            reason: Refusal::ZipNameNotUtf8,
         }),
         None => Ok(()),
     }
@@ -552,9 +552,9 @@ fn ensure_seven_zip_holds(sources: &ArchiveSources) -> Result<(), FileError> {
         .iter()
         .find(|entry| entry.kind == FileKind::Other)
     {
-        Some(entry) => Err(FileError::InvalidInput {
+        Some(entry) => Err(FileError::Refused {
             path: sources.base_directory.join(&entry.relative_path),
-            message: "pipes, sockets and devices cannot go into this kind of archive".to_owned(),
+            reason: Refusal::SpecialFileInArchive,
         }),
         None => Ok(()),
     }

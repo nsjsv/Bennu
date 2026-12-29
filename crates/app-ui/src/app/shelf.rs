@@ -3,6 +3,7 @@
 //!
 //! 书架上的在这里改了名、上级文件夹挪了，跟着走；它自己被挪到别处（从书架拿走的也是这样）、删掉了，就不在书架上了。
 
+use bennu_localization::io_error_text;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -168,7 +169,7 @@ fn inspect(paths: Vec<PathBuf>) -> ShelfMessage {
     for path in paths {
         match DiscoveredDirectoryEntry::read(&path) {
             Ok(entry) => found.push(entry.display_entry()),
-            Err(error) => unreadable.push((path, error.to_string())),
+            Err(error) => unreadable.push((path, io_error_text(&error))),
         }
     }
     ShelfMessage::Inspected { found, unreadable }

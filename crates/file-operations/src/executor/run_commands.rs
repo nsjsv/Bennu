@@ -7,12 +7,13 @@ use std::ffi::OsStr;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
+use bennu_localization::io_error_text;
 use bennu_subprocess::outside_command;
 use file_core::{FileError, FileOperationControls, FileOperationRunState};
 use tokio::process::Command;
 
 use super::ItemCountReporter;
-use crate::{CommandInvocation, FileOperationEventSender, FileOperationOutcome};
+use crate::{file_error_text, CommandInvocation, FileOperationEventSender, FileOperationOutcome};
 
 /// 失败说明里保留的输出末尾。
 const OUTPUT_TAIL_BYTES: usize = 4 * 1024;
@@ -55,8 +56,10 @@ enum CommandFailure {
 impl std::fmt::Display for CommandFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
-            Self::Interrupted(error) => error.to_string(),
-            Self::Start { program, error } => tr!("Could not start %1: %2", program, error),
+            Self::Interrupted(error) => file_error_text(error),
+            Self::Start { program, error } => {
+                tr!("Could not start %1: %2", program, io_error_text(error))
+            }
             Self::Exited {
                 program,
                 status,

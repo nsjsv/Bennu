@@ -490,5 +490,10 @@ async fn tagged_paths(filter: TagFilter) -> Result<Vec<PathBuf>, String> {
     let socket = file_search::default_socket_path().map_err(|error| error.to_string())?;
     file_search::tagged_paths_via_socket(&socket, filter)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| match error {
+            file_search::SearchError::ProtocolIo(_) => {
+                tr!("The search service is not running; start it on the Search settings page")
+            }
+            error => error.to_string(),
+        })
 }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::config::UiLanguage;
 use crate::model::next_content_revision;
+use bennu_localization::io_error_text;
 use file_core::mime::MimeDatabase;
 
 use super::action_file::parse_action_file;
@@ -182,7 +183,7 @@ impl ActionLibrary {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return library,
             Err(error) => {
-                library.problems.push(folder_problem(error.to_string()));
+                library.problems.push(folder_problem(io_error_text(&error)));
                 return library;
             }
         };
@@ -200,7 +201,7 @@ impl ActionLibrary {
                 })
                 .collect::<Vec<_>>(),
             Err(error) => {
-                library.problems.push(folder_problem(error.to_string()));
+                library.problems.push(folder_problem(io_error_text(&error)));
                 return library;
             }
         };
@@ -338,8 +339,8 @@ pub(super) fn read_trusted_text(file: &Path) -> Result<(String, Metadata), Strin
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(file)
-        .map_err(|error| error.to_string())?;
-    let metadata = handle.metadata().map_err(|error| error.to_string())?;
+        .map_err(|error| io_error_text(&error))?;
+    let metadata = handle.metadata().map_err(|error| io_error_text(&error))?;
     if !metadata.is_file() {
         return Err(tr!("It is not a regular file"));
     }
@@ -357,7 +358,7 @@ fn read_text(handle: &mut File) -> Result<String, String> {
     handle
         .take(LARGEST_ACTION_FILE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| io_error_text(&error))?;
     String::from_utf8(bytes).map_err(|_| tr!("It is not UTF-8 text"))
 }
 

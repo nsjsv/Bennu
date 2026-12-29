@@ -14,13 +14,16 @@ pub(crate) fn remove_entry_blocking(path: &Path) -> io::Result<()> {
     std::fs::remove_dir_all(path)
 }
 
+/// 要删的文件夹里挂着别的盘。
+#[derive(Debug, thiserror::Error)]
+#[error("{0:?} is mounted there; unmount it first")]
+pub struct MountedInside(pub PathBuf);
+
 /// `directory` 自己或里面挂着别的盘就报错。整棵删之前问；不经这里的删法（以管理员身份的）自己问一次。
 pub fn refuse_mounts_inside(directory: &Path) -> io::Result<()> {
     let mounted = parse_mount_table(&std::fs::read(PROC_SELF_MOUNTINFO)?).mounts;
     match mount_point_inside(&real_path(directory)?, &mounted) {
-        Some(mount_point) => Err(io::Error::other(format!(
-            "{mount_point:?} is mounted there; unmount it first"
-        ))),
+        Some(mount_point) => Err(io::Error::other(MountedInside(mount_point.to_path_buf()))),
         None => Ok(()),
     }
 }

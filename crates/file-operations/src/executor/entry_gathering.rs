@@ -3,13 +3,17 @@
 
 use std::path::PathBuf;
 
+use bennu_localization::io_error_text;
 use file_core::{
     create_directory_tree, gather_entries_into_new_directory, restore_gathered_entries, EntryMove,
     FileOperationControls,
 };
 
 use super::step_pacer::QueuedStepPacer;
-use crate::{CompletedTransfer, FileOperationEventSender, FileOperationOutcome, KeptNewFolder};
+use crate::{
+    file_error_text, CompletedTransfer, FileOperationEventSender, FileOperationOutcome,
+    KeptNewFolder,
+};
 
 pub(super) async fn run_queued_create_directories(
     parent: PathBuf,
@@ -22,7 +26,7 @@ pub(super) async fn run_queued_create_directories(
     let mut pacer = QueuedStepPacer::new(&mut controls, output, task_id);
     let tree = create_directory_tree(parent.clone(), names.clone(), gather_sources, &mut pacer)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     Ok(FileOperationOutcome::CreateDirectories {
         parent,
         leaves: names,
@@ -42,7 +46,7 @@ pub(super) async fn run_queued_gather_selection_into_new_folder(
     let mut pacer = QueuedStepPacer::new(&mut controls, output, task_id);
     let gathered = gather_entries_into_new_directory(directory, sources, &mut pacer)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     Ok(FileOperationOutcome::GatheredIntoNewFolder {
         directory: gathered.directory,
         moved: completed_transfers(gathered.moved),
@@ -61,14 +65,14 @@ pub(super) async fn run_queued_ungather_new_folder(
     let restored =
         restore_gathered_entries(directory, restore_targets, created_directories, &mut pacer)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| file_error_text(&error))?;
     Ok(FileOperationOutcome::NewFolderUngathered {
         kept_directories: restored
             .kept_directories
             .into_iter()
             .map(|kept| KeptNewFolder {
                 path: kept.path,
-                reason: kept.error.to_string(),
+                reason: io_error_text(&kept.error),
             })
             .collect(),
     })

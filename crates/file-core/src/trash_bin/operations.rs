@@ -8,7 +8,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::transfer_conflict::first_available_entry_path_blocking;
-use crate::{EntryNameKind, FileError, ScanOptions};
+use crate::{EntryNameKind, FileError, Refusal, ScanOptions};
 
 use super::batch::VerifiedTrashLocations;
 use super::catalog::inspect_trash_object;
@@ -68,29 +68,28 @@ async fn empty_verified_trash_scan(
         .skipped
         .into_iter()
         .filter(|warning| !represented_info_paths.contains(&warning.path))
-        .map(|warning| format!("{}: {}", warning.path.display(), warning.message))
+        .map(|warning| FileError::Trash {
+            path: warning.path,
+            message: warning.message,
+        })
         .collect::<Vec<_>>();
     let batch = super::batch::TrashVerificationBatch::new();
     for entry in scan.entries {
         if cancellation.is_cancelled() {
             return Err(FileError::Cancelled);
         }
-        let path = entry.trash_path.clone();
         if let Err(error) = batch.delete_entry(entry.restore_entry()).await {
-            failures.push(format!("{}: {error}", path.display()));
+            failures.push(error);
         }
     }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(FileError::Trash {
-            path: PathBuf::from("Trash"),
-            message: format!(
-                "Trash was only partially emptied; {} item(s) or location(s) failed: {}",
-                failures.len(),
-                failures.join("; ")
-            ),
-        })
+    let mut failures = failures.into_iter();
+    match (failures.next(), failures.as_slice()) {
+        (None, _) => Ok(()),
+        (Some(only), []) => Err(only),
+        (Some(first), _) => Err(FileError::TrashNotEmptied {
+            first: Box::new(first),
+            others: failures.collect(),
+        }),
     }
 }
 
@@ -112,10 +111,7 @@ pub(super) fn verify_entry_identity_with_locations(
         .path
         .join(trash_info_name(&expected.item_name));
     if entry.trash_path != expected_trash_path || entry.info_path != expected_info_path {
-        return Err(FileError::Trash {
-            path: entry.trash_path.clone(),
-            message: "Trash entry paths do not match the verified location identity".to_owned(),
-        });
+        return Err(changed(entry));
     }
 
     verify_trash_info_identity(entry, expected)?;
@@ -125,12 +121,16 @@ pub(super) fn verify_entry_identity_with_locations(
             source,
         })?;
     if !payload.same_payload(&expected.payload) {
-        return Err(FileError::Trash {
-            path: entry.trash_path.clone(),
-            message: "Trash payload identity changed since the Trash snapshot".to_owned(),
-        });
+        return Err(changed(entry));
     }
     Ok(expected.clone())
+}
+
+fn changed(entry: &TrashRestoreEntry) -> FileError {
+    FileError::Refused {
+        path: entry.trash_path.clone(),
+        reason: Refusal::ChangedInTrash,
+    }
 }
 
 pub(super) fn remove_trash_payload(entry: &TrashRestoreEntry) -> Result<(), FileError> {
@@ -161,11 +161,7 @@ pub(super) fn verify_trash_info_identity(
         message: problem.message,
     })?;
     if parsed.original_path != entry.original_path || parsed.identity != expected.info {
-        return Err(FileError::Trash {
-            path: entry.info_path.clone(),
-            message: ".trashinfo identity or original path changed since the Trash snapshot"
-                .to_owned(),
-        });
+        return Err(changed(entry));
     }
     Ok(())
 }

@@ -22,7 +22,7 @@ use super::trash_info::{create_trash_info, remove_unused_trash_info};
 use crate::entry_naming::{entry_name_prefix, ENTRY_NAME_MAX_BYTES};
 use crate::mount_table::MountTableEntry;
 use crate::ops::{move_without_replacing, NoReplaceRenameError, SystemEntryFilesystem};
-use crate::{FileError, ScanWarning};
+use crate::{FileError, Refusal, ScanWarning};
 
 /// 放入回收站并返回确切的条目：选好位置，先独占
 /// `.trashinfo` 名字，再把文件移进 `files/`。位置用的是扫描同一套检查，所以放进去
@@ -234,9 +234,9 @@ fn move_into_location(
     path: &Path,
     location: TrashLocationGuard,
 ) -> Result<TrashRestoreEntry, FileError> {
-    let trash_error = |message: String| FileError::Trash {
+    let not_moved = |source: io::Error| FileError::MoveToTrash {
         path: path.to_path_buf(),
-        message,
+        source,
     };
     let name = path
         .file_name()
@@ -254,12 +254,7 @@ fn move_into_location(
         let info = match create_trash_info(&info_path, path_value) {
             Ok(info) => info,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(trash_error(format!(
-                    "cannot create {}: {error}",
-                    info_path.display()
-                )))
-            }
+            Err(error) => return Err(not_moved(error)),
         };
         let trash_path = location.files.path.join(&item_name);
         // 名字已由 `.trashinfo` 独占（规范里名字归属以它为准），这里只防 `files/` 里的孤儿。
@@ -277,15 +272,20 @@ fn move_into_location(
                         ),
                     })
                 }
-                error => return Err(trash_error(error.into_io_error().to_string())),
+                // 搬进自己里面，系统只说参数不对。
+                _ if holds(path, &location.files.path) => {
+                    return Err(FileError::Refused {
+                        path: path.to_path_buf(),
+                        reason: Refusal::HoldsTheTrash,
+                    })
+                }
+                error => return Err(not_moved(error.into_io_error())),
             }
         }
         // rename 会改 ctime，payload 身份只能在移动后取。
-        let payload = inspect_trash_object(&trash_path).map_err(|error| {
-            trash_error(format!(
-                "moved to Trash, but {} cannot be inspected: {error}",
-                trash_path.display()
-            ))
+        let payload = inspect_trash_object(&trash_path).map_err(|source| FileError::Metadata {
+            path: trash_path.clone(),
+            source,
         })?;
         return Ok(TrashRestoreEntry {
             trash_path,
@@ -300,6 +300,11 @@ fn move_into_location(
         });
     }
     unreachable!("Trash item name candidates are unbounded")
+}
+
+/// 回收站的 `files` 在 `folder` 里面。`folder` 已经没有符号链接了，`files` 的路径里还可以有。
+fn holds(folder: &Path, files: &Path) -> bool {
+    fs::canonicalize(files).is_ok_and(|files| files.starts_with(folder))
 }
 
 /// 同名时编号插在第一个点前（`a.2.tar.gz`、`.2.env`），没有点就接在末尾。太长的剪短，给 `.trashinfo` 留出

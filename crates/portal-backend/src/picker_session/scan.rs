@@ -1,6 +1,7 @@
 //! 目录扫描与内容加载载荷：扫描结果按目标路径回填根列表或展开节点。
 //! 独立成文件，控制 picker_session/mod.rs 的行数。
 
+use file_operations::file_error_text;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -63,7 +64,7 @@ async fn scan_listing(
     let scan =
         scan_directory_with_progress(&directory, listing_scan_options(), cancellation, |_| {})
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| file_error_text(&error))?;
     Ok(DirectoryScanOutcome {
         entries: scan.entries,
         ..DirectoryScanOutcome::default()
@@ -75,7 +76,7 @@ async fn scan_listing(
 async fn scan_trash_listing() -> Result<DirectoryScanOutcome, String> {
     let scan = scan_trash(listing_scan_options())
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_error_text(&error))?;
     let entries = scan.entries.into_iter().map(|trash| trash.entry).collect();
     Ok(DirectoryScanOutcome {
         entries,

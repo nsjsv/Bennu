@@ -2,6 +2,7 @@ use crate::task::Task;
 use bennu_state::{StateDatabase, StoredApplicationShutdown};
 
 use crate::model::Message;
+use crate::store_error_text::store_error_text;
 
 pub(crate) fn commit_application_shutdown_command(
     database: Option<StateDatabase>,
@@ -13,7 +14,7 @@ pub(crate) fn commit_application_shutdown_command(
                 Some(database) => Some(database),
                 None if shutdown.user_preferences.is_some() => Some(
                     StateDatabase::open(crate::config::default_state_database_path())
-                        .map_err(|error| error.to_string())?,
+                        .map_err(store_error_text)?,
                 ),
                 None => None,
             };
@@ -29,7 +30,7 @@ pub(crate) fn commit_application_shutdown_command(
             tokio::task::spawn_blocking(move || database.commit_application_shutdown(shutdown))
                 .await
                 .map_err(|error| format!("application shutdown worker failed: {error}"))?
-                .map_err(|error| error.to_string())
+                .map_err(store_error_text)
         },
         Message::ApplicationShutdownPersisted,
     )

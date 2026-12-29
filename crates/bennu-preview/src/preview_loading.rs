@@ -1,3 +1,5 @@
+use bennu_localization::io_error_text;
+use file_operations::file_error_text;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -239,13 +241,13 @@ pub(crate) async fn load_directory_preview_children(
     scan_directory(path, options)
         .await
         .map(|scan| scan.entries)
-        .map_err(|error| error.to_string())
+        .map_err(|error| file_error_text(&error))
 }
 
 async fn load_archive_preview(path: PathBuf) -> Result<PreviewContent, String> {
     let archive_bytes = tokio::fs::metadata(&path)
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| io_error_text(&error))?
         .len();
     // 自定义归档后缀无法从扩展名推断解压后端，按文件头嗅探决定。
     let format = sniff_archive_extraction_format(&path).await;
@@ -254,7 +256,7 @@ async fn load_archive_preview(path: PathBuf) -> Result<PreviewContent, String> {
         Err(FileError::ToolMissing(tool)) => {
             return Ok(PreviewContent::ToolRequired { path, tool })
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(file_error_text(&error)),
     };
     let mut tree_builder = ArchiveTreeBuilder::new();
     for member in members {
@@ -268,7 +270,7 @@ async fn load_archive_preview(path: PathBuf) -> Result<PreviewContent, String> {
 async fn load_audio_preview(path: PathBuf) -> Result<PreviewContent, String> {
     let len = tokio::fs::metadata(&path)
         .await
-        .map_err(|error| tr!("Could not read this audio file: %1", error.to_string()))?
+        .map_err(|error| tr!("Could not read this audio file: %1", io_error_text(&error)))?
         .len();
     match probe_audio_preview(path.clone()).await {
         Ok(probe) => Ok(PreviewContent::Audio {
@@ -293,7 +295,7 @@ async fn load_video_preview(path: PathBuf) -> Result<PreviewContent, String> {
     crate::video_preview::start_hwaccel_detection();
     let len = tokio::fs::metadata(&path)
         .await
-        .map_err(|error| tr!("Could not read this video file: %1", error.to_string()))?
+        .map_err(|error| tr!("Could not read this video file: %1", io_error_text(&error)))?
         .len();
     match probe_video_preview(path.clone()).await {
         Ok(probe) if probe.video.is_none() => load_audio_preview(path).await,

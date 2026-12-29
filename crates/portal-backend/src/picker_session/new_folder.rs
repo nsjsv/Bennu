@@ -1,6 +1,7 @@
 //! 新建文件夹（保存窗、选文件夹窗）：顶栏按钮或 Ctrl+Shift+N 打开一个小框，
 //! 预填不重名的「新建文件夹」；建好直接进去。建在当前文件夹（多栏 = 焦点栏文件夹），回收站里不能建。
 
+use bennu_localization::io_error_text;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
@@ -124,6 +125,6 @@ pub(crate) async fn create_folder(path: PathBuf) -> Result<PathBuf, String> {
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(tr!("A file or folder with this name already exists."))
         }
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(io_error_text(&error)),
     }
 }

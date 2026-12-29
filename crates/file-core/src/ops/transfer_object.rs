@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use std::os::unix::fs::FileTypeExt;
 use tokio::fs;
 
-use crate::FileError;
+use crate::{FileError, Refusal};
 
 #[derive(Debug, Clone)]
 pub(super) enum TransferSourceKind {
@@ -42,32 +41,11 @@ pub(super) async fn inspect_transfer_source(
             })?;
         TransferSourceKind::SymbolicLink { target }
     } else {
-        return Err(unsupported_transfer_source(path, &file_type));
+        return Err(FileError::Refused {
+            path: path.to_path_buf(),
+            reason: Refusal::SpecialFile,
+        });
     };
 
     Ok(TransferSourceObject { kind, metadata })
-}
-
-fn unsupported_transfer_source(path: &Path, file_type: &std::fs::FileType) -> FileError {
-    FileError::InvalidInput {
-        path: path.to_path_buf(),
-        message: format!(
-            "cannot transfer unsupported {} object",
-            special_file_kind(file_type)
-        ),
-    }
-}
-
-fn special_file_kind(file_type: &std::fs::FileType) -> &'static str {
-    if file_type.is_fifo() {
-        "FIFO"
-    } else if file_type.is_socket() {
-        "socket"
-    } else if file_type.is_block_device() {
-        "block device"
-    } else if file_type.is_char_device() {
-        "character device"
-    } else {
-        "filesystem"
-    }
 }

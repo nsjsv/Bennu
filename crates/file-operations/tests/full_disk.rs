@@ -34,14 +34,21 @@ const TOO_BIG: usize = 40 * MIB as usize;
 const JUST_ENOUGH: u64 = 440 * MIB;
 const JUST_FITS: usize = 400 * MIB as usize;
 
+/// 一开始就放不下、停下来问的，没有人答：算失败。
 async fn run(operation: QueuedFileOperation) -> FileOperationCompletion {
     let mut queue = FileOperationQueue::new();
-    queue.enqueue(operation);
+    let id = queue.enqueue(operation);
     let running = queue.poll_driver_launch().unwrap();
     let (events, mut received) = tokio::sync::mpsc::channel(64);
-    let drain = tokio::spawn(async move { while received.recv().await.is_some() {} });
+    let answer = tokio::spawn(async move {
+        while let Some(event) = received.recv().await {
+            if let FileOperationEvent::SpaceShortage { .. } = event {
+                queue.fail_unanswered(id);
+            }
+        }
+    });
     let completion = run_file_operation(running, events).await;
-    drain.await.unwrap();
+    answer.await.unwrap();
     completion
 }
 
@@ -161,12 +168,13 @@ async fn run_until_space_runs_out(
     run.await.unwrap()
 }
 
-/// 因为盘满失败，话里说得出是盘满（用户看得懂该腾地方）。
+/// 因为盘满失败，话里说得出是盘满（用户看得懂该腾地方）：写到一半满的，或者一开始就看出放不下的。
 fn fails_for_space(completion: FileOperationCompletion) {
     match completion {
         FileOperationCompletion::Failed { error, .. } => {
             eprintln!("{error}");
-            assert!(error.contains("No space left on device"), "{error}");
+            let says_so = ["No space left on device", "is free there"];
+            assert!(says_so.iter().any(|words| error.contains(words)), "{error}");
         }
         other => panic!("盘满了应该失败：{other:?}"),
     }
@@ -316,16 +324,25 @@ async fn an_extraction_that_does_not_fit_says_so() {
             "{created:?}"
         );
         let packed = fs::read(&archive).unwrap();
-        let request = ArchiveExtractionRequest::into_directory(
-            archive.clone(),
-            disks.small.path(),
-            ArchiveExtractionPlacement::Smart,
-        )
-        .unwrap();
+        let extraction = |placement| {
+            let landing = disks.small.path();
+            let request =
+                ArchiveExtractionRequest::into_directory(archive.clone(), landing, placement);
+            QueuedFileOperation::ExtractArchive {
+                request: request.unwrap(),
+            }
+        };
         eprint!("{format:?}：");
-        fails_for_space(run(QueuedFileOperation::ExtractArchive { request }).await);
+        fails_for_space(run(extraction(ArchiveExtractionPlacement::Smart)).await);
         assert_eq!(fs::read(&archive).unwrap(), packed);
-        fs::remove_dir_all(disks.small.path().join("album")).unwrap();
+        assert_eq!(disks.on_small(), Vec::<String>::new(), "放不下就还没动手");
+        // tar 要解一遍才知道多大，指明解进新文件夹时不先看：写到满为止，解出来的留着。
+        if matches!(format, ArchiveFormat::TarGz | ArchiveFormat::TarZst) {
+            eprint!("{format:?} 新文件夹：");
+            fails_for_space(run(extraction(ArchiveExtractionPlacement::ArchiveFolder)).await);
+            assert_eq!(fs::read(&archive).unwrap(), packed);
+            fs::remove_dir_all(disks.small.path().join("album")).unwrap();
+        }
 
         let members = vec![archive.join("album/big.bin")];
         eprint!("{format:?} 单个成员：");

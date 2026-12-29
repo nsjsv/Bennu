@@ -346,6 +346,26 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Open With", "打开方式"),
     ("Open %1 Items", "打开 %1 个项目"),
     ("Default open failed: %1", "默认打开失败：%1"),
+    (
+        "This kind of file has no default program (%1)",
+        "这种文件还没有默认程序（%1）",
+    ),
+    ("%1 is no longer installed", "%1 已经卸载了"),
+    ("The command cannot be read: %1", "命令看不懂：%1"),
+    (
+        "Opened with %1, which could not be made the default for this kind of file (%2): %3",
+        "用 %1 打开了，但没能把它设成这种文件（%2）的默认程序：%3",
+    ),
+    (
+        "%1 needs a terminal and none was found. Choose one in the settings.",
+        "%1 要在终端里运行，没找到能用的终端。请在设置里选一个。",
+    ),
+    (
+        "No terminal was found. Choose one in the settings.",
+        "没找到能用的终端。请在设置里选一个。",
+    ),
+    ("Could not start the terminal: %1", "没能打开终端：%1"),
+    ("No program could open %1", "没有程序能打开 %1"),
     ("Loading applications...", "正在读取程序..."),
     (
         "Search applications or type a command",

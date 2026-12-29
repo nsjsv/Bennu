@@ -3,6 +3,7 @@ use bennu_state::{PreferencesChange, UserSettingsStore};
 
 use crate::config;
 use crate::model::Message;
+use crate::store_error_text::store_error_text;
 
 pub(crate) fn save_app_config_command(
     change: PreferencesChange<config::AppConfig>,
@@ -27,7 +28,7 @@ async fn persist_app_config(
     tokio::task::spawn_blocking(move || config::save_app_config(&change).map(|()| change.current))
         .await
         .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+        .map_err(|error| bennu_localization::io_error_text(&error))
 }
 
 async fn persist_user_preferences(
@@ -43,5 +44,5 @@ async fn persist_user_preferences(
     })
     .await
     .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())
+    .map_err(store_error_text)
 }

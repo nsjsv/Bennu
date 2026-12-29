@@ -128,9 +128,9 @@ pub use ops::{
     LeftoverEntry, RestoredGatheredEntries, SymbolicLinkRequest,
 };
 pub use ops::{
-    move_path_with_options, refuse_mounts_inside, rename_to_free_name, MovedSources, SpaceShortage,
-    TransferOperation, TransferRequest, TransferStrategyEngine, TransferSurvey, TransferTally,
-    WrittenFilesystems,
+    move_path_with_options, refuse_mounts_inside, rename_to_free_name, MountedInside, MovedSources,
+    SpaceShortage, TransferOperation, TransferRequest, TransferStrategyEngine, TransferSurvey,
+    TransferTally, WrittenFilesystems,
 };
 pub use ops::{
     CopiedTarget, MetadataKind, MetadataLossSample, MetadataLossSummary, StoppedTransfer,
@@ -139,7 +139,7 @@ pub use ops::{
 pub use scan::{
     discover_directory_with_progress, is_hidden_name, revealed_hidden_entries, scan_directory,
     scan_directory_with_progress, DirectoryDiscovery, DirectoryDiscoveryBatch, DirectoryScan,
-    DirectoryScanBatch, FileError, ScanOptions, ScanWarning,
+    DirectoryScanBatch, FileError, Refusal, ScanOptions, ScanWarning,
 };
 pub use sort::{
     compare_entries, compare_names, sort_by_standing, sort_discovered_entry_indices, sort_entries,

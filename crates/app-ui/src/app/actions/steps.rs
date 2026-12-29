@@ -188,7 +188,7 @@ fn prepare_on_disk(
                     .map(|archive| {
                         ArchiveExtractionRequest::new(archive, placement)
                             .map(|request| QueuedFileOperation::ExtractArchive { request })
-                            .map_err(|error| error.to_string())
+                            .map_err(|error| file_operations::file_error_text(&error))
                     })
                     .collect::<Result<_, _>>()?,
             );

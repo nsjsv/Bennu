@@ -1,6 +1,7 @@
 //! 比较两个文件夹，只看它们自己列着的，不往里面的文件夹走：每一边挑出只有它有的、比另一边新的。会读盘，只在后台线程
 //! 调用。
 
+use bennu_localization::io_error_text;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -122,7 +123,7 @@ fn read_contents(entry: &DirectoryEntry) -> Result<Contents, String> {
         FileKind::Symlink => fs::read_link(entry.path()).map(Contents::Link),
         FileKind::Directory | FileKind::Other => Ok(Contents::Unread),
     };
-    read.map_err(|error| format!("{}: {error}", entry.path().display()))
+    read.map_err(|error| format!("{}: {}", entry.path().display(), io_error_text(&error)))
 }
 
 fn file_contents(path: &Path) -> io::Result<Contents> {

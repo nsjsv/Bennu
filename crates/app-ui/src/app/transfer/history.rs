@@ -12,6 +12,7 @@ use bennu_state::{
     StoredTransferResult, TransferHistoryStore,
 };
 use crate::task::{Task, UiTask};
+use crate::store_error_text::store_error_text;
 use local_send::{FileOutcome, ReceiveReport, ReceivedOutcome, SendReport};
 
 use super::super::FileBrowser;
@@ -268,7 +269,7 @@ impl FileBrowser {
                 tokio::task::spawn_blocking(move || store.append(&stored, HISTORY_LIMIT))
                     .await
                     .map_err(|error| error.to_string())
-                    .and_then(|written| written.map_err(|error| error.to_string()))
+                    .and_then(|written| written.map_err(store_error_text))
             },
             |outcome| Message::Transfer(TransferMessage::HistorySaved(outcome.err())),
         )
@@ -288,7 +289,7 @@ impl FileBrowser {
                 })
                 .await
                 .map_err(|error| error.to_string())
-                .and_then(|read| read.map_err(|error| error.to_string()))
+                .and_then(|read| read.map_err(store_error_text))
                 .map(|read| {
                     read.records
                         .into_iter()
@@ -323,7 +324,7 @@ impl FileBrowser {
                 tokio::task::spawn_blocking(move || store.clear())
                     .await
                     .map_err(|error| error.to_string())
-                    .and_then(|cleared| cleared.map_err(|error| error.to_string()))
+                    .and_then(|cleared| cleared.map_err(store_error_text))
             },
             |outcome| Message::Transfer(TransferMessage::HistorySaved(outcome.err())),
         )

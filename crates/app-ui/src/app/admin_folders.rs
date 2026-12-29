@@ -12,6 +12,7 @@ use file_core::{
     is_hidden_name, sort_entries, DirectoryEntry, DirectoryMetadataAvailability, EntryMetadata,
     FileKind, LinkTarget, ScanOptions,
 };
+use file_operations::access_error_text;
 
 use super::FileBrowser;
 use crate::model::{
@@ -165,7 +166,11 @@ impl FileBrowser {
                 tab.clear_selection();
                 let reason = match error {
                     FileAccessError::NotAuthorized => ReadFailureReason::NotAuthorized,
-                    error => ReadFailureReason::AdministratorFailed(error.to_string()),
+                    // 问句自己说「以管理员身份打不开」，这里只要原因。
+                    FileAccessError::Unavailable(reason) => {
+                        ReadFailureReason::AdministratorFailed(reason)
+                    }
+                    error => ReadFailureReason::AdministratorFailed(access_error_text(error)),
                 };
                 tab.fail_to_read_here(reason.clone());
                 if is_active {
@@ -204,7 +209,7 @@ impl FileBrowser {
                 async move {
                     desktop_linux::read_only_copy_of_admin_file(path)
                         .await
-                        .map_err(|error| error.to_string())
+                        .map_err(access_error_text)
                 }
             },
             move |copied| Message::AdminFolder(AdminFolderMessage::CopiedForPreview(path, copied)),
@@ -219,7 +224,7 @@ impl FileBrowser {
                 async move {
                     desktop_linux::read_only_copy_of_admin_file(path)
                         .await
-                        .map_err(|error| error.to_string())
+                        .map_err(access_error_text)
                 }
             },
             move |copied| Message::AdminFolder(AdminFolderMessage::CopiedForOpening(path, copied)),

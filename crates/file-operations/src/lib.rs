@@ -11,6 +11,7 @@ extern crate bennu_localization;
 
 mod events;
 mod executor;
+mod file_error_text;
 mod outcome;
 mod progress;
 mod progress_rate;
@@ -24,6 +25,7 @@ pub use executor::{
     check_administrator_transfer_conflicts, program_exit_reason, run_file_operation,
     tag_access_error_text,
 };
+pub use file_error_text::{access_error_text, file_error_text};
 pub use outcome::{
     completed_migrations_change_path, completed_migrations_leaving_directory_tree,
     completed_migrations_move_within_directory_tree, completed_migrations_touch_directory_tree,

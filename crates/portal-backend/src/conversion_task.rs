@@ -2,6 +2,7 @@
 //! 拍摄地点的函数（要缩小的照片先看大不大），进度、结果回到会话；取消按钮停掉在跑的那个。输出放在 Bennu 缓存的一个新子目录里，
 //! 开始前清掉一天以前的子目录（缓存，不是用户的文件）。
 
+use file_operations::file_error_text;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -136,7 +137,7 @@ async fn convert_all(
                                 return ConversionOutcome::Failed(tr!(
                                     "Could not shrink %1: %2",
                                     name(),
-                                    error
+                                    file_error_text(&error)
                                 ));
                             }
                         }
@@ -149,7 +150,7 @@ async fn convert_all(
                                 return ConversionOutcome::Failed(tr!(
                                     "Could not remove the location from %1: %2",
                                     name(),
-                                    error
+                                    file_error_text(&error)
                                 ));
                             }
                         }

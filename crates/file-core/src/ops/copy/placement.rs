@@ -728,6 +728,10 @@ fn reported_at_final_name(error: FileError, staged: &Path, final_path: &Path) ->
             path: rebased(path),
             source,
         },
+        FileError::Refused { path, reason } => FileError::Refused {
+            path: rebased(path),
+            reason,
+        },
         FileError::InvalidInput { path, message } => FileError::InvalidInput {
             path: rebased(path),
             message,

@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(test)]
 use std::os::unix::fs::PermissionsExt;
 
-use crate::{FileError, ScanWarning};
+use crate::{FileError, Refusal, ScanWarning};
 
 use super::model::{
     OriginalPathBase, TrashLocationGuard, TrashLocationKind, TrashObjectIdentity, TrashObjectKind,
@@ -207,7 +207,10 @@ fn trash_candidate_exists(path: &Path, warnings: &mut Vec<ScanWarning>) -> bool 
         Err(error)
             if matches!(
                 error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                // 挂载点可以是一个文件（容器里的 `/etc/hosts`）。
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::PermissionDenied
             ) =>
         {
             false
@@ -412,7 +415,7 @@ pub(super) fn revalidate_trash_location(location: &TrashLocationGuard) -> Result
     if let Some(expected_top) = &location.top_identity {
         let current = inspect_directory(&location.top_directory, DirectoryExpectation::MountTop)
             .map_err(|problem| location_error(&problem.path, problem.message))?;
-        require_same_directory(&current, expected_top, "mounted top-level directory")?;
+        require_same_directory(&current, expected_top)?;
     }
     if let Some(expected_shared) = &location.shared_root {
         let current = inspect_directory(
@@ -422,19 +425,11 @@ pub(super) fn revalidate_trash_location(location: &TrashLocationGuard) -> Result
             },
         )
         .map_err(|problem| location_error(&problem.path, problem.message))?;
-        require_same_directory(
-            &current,
-            &expected_shared.identity,
-            "shared Trash directory",
-        )?;
+        require_same_directory(&current, &expected_shared.identity)?;
     }
 
     let expected_device = location.trash_root.identity.device;
-    for (expected, label) in [
-        (&location.trash_root, "Trash root"),
-        (&location.files, "Trash files directory"),
-        (&location.info, "Trash info directory"),
-    ] {
+    for expected in [&location.trash_root, &location.files, &location.info] {
         let current = inspect_directory(
             &expected.path,
             DirectoryExpectation::OwnedTrash {
@@ -443,7 +438,7 @@ pub(super) fn revalidate_trash_location(location: &TrashLocationGuard) -> Result
             },
         )
         .map_err(|problem| location_error(&problem.path, problem.message))?;
-        require_same_directory(&current, &expected.identity, label)?;
+        require_same_directory(&current, &expected.identity)?;
     }
     Ok(())
 }
@@ -451,15 +446,14 @@ pub(super) fn revalidate_trash_location(location: &TrashLocationGuard) -> Result
 fn require_same_directory(
     current: &VerifiedTrashDirectory,
     expected: &TrashObjectIdentity,
-    label: &str,
 ) -> Result<(), FileError> {
     if current.identity.same_object(expected) {
         Ok(())
     } else {
-        Err(location_error(
-            &current.path,
-            format!("{label} identity changed since the Trash snapshot"),
-        ))
+        Err(FileError::Refused {
+            path: current.path.clone(),
+            reason: Refusal::ChangedInTrash,
+        })
     }
 }
 
@@ -622,6 +616,25 @@ mod tests {
         assert_eq!(catalog.locations[0].kind, TrashLocationKind::Home);
         assert_eq!(catalog.locations[1].kind, TrashLocationKind::SharedVolume);
         assert_eq!(catalog.locations[2].kind, TrashLocationKind::PrivateVolume);
+        assert!(catalog.warnings.is_empty());
+    }
+
+    /// 容器、沙盒里 `/etc/hosts` 这样的文件自己就是一个挂载点：那里没有回收站，清空时不算没清干净。
+    #[test]
+    fn a_mounted_file_has_no_trash_and_is_not_a_problem() {
+        let fixture = tempdir().unwrap();
+        let hosts = fixture.path().join("hosts");
+        fs::write(&hosts, "").unwrap();
+        let mountinfo = format!("1 0 8:1 / {} rw - ext4 /dev/test rw\n", hosts.display());
+
+        let catalog = discover_trash_locations_from_mountinfo(
+            &fixture.path().join("data"),
+            effective_user_id(),
+            mountinfo.as_bytes(),
+        )
+        .unwrap();
+
+        assert!(catalog.locations.is_empty());
         assert!(catalog.warnings.is_empty());
     }
 

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -169,6 +169,15 @@ pub fn plant_one(dice: &mut Dice, path: &Path, depth: usize, odd: bool) {
             let size = dice.pick(&[0, 1, 511, 512, 513, 70_000]);
             let bytes: Vec<u8> = (0..size).map(|_| dice.roll(251) as u8).collect();
             fs::write(path, bytes).unwrap();
+            // 跳着写、后面留空的：没写过的地方是空洞。
+            if dice.roll(4) == 0 {
+                let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+                file.set_len(dice.roll(60) as u64 * 10_000).unwrap();
+                for _ in 0..dice.roll(3) {
+                    let at = dice.roll(60) as u64 * 10_000;
+                    file.write_all_at(b"written later", at).unwrap();
+                }
+            }
             [0o644, 0o755, 0o444]
         }
     };

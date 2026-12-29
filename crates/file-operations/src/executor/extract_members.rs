@@ -7,8 +7,8 @@ use file_core::{
     ArchivePassword, FileError, FileOperationControls,
 };
 
-use super::{extract_where_it_fits, extraction_failure_text};
-use crate::{FileOperationEvent, FileOperationEventSender, FileOperationOutcome};
+use super::extract_where_it_fits;
+use crate::{file_error_text, FileOperationEvent, FileOperationEventSender, FileOperationOutcome};
 
 pub(crate) async fn run_queued_extract_archive_members(
     sources: Vec<PathBuf>,
@@ -48,7 +48,7 @@ pub(crate) async fn run_queued_extract_archive_members(
                     })
                     .await;
             }
-            Err(extraction_failure_text(error))
+            Err(file_error_text(&error))
         }
     }
 }

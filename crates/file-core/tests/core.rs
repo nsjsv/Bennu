@@ -14,8 +14,8 @@ use file_core::{
     ArchiveProgress, BatchRenameItem, DirectoryEntry, DirectoryMetadataAvailability,
     DirectoryMetadataRequest, DirectoryMetadataRequirement, DirectoryMetadataState,
     DirectoryWatcher, EntryMetadata, FileError, FileKind, FileOperationControls,
-    FileOperationRunState, FileTransferOptions, ResolvedEntryChange, ScanOptions, SortDirection,
-    SortField, TransferConflictCheck, TransferConflictStrategy,
+    FileOperationRunState, FileTransferOptions, Refusal, ResolvedEntryChange, ScanOptions,
+    SortDirection, SortField, TransferConflictCheck, TransferConflictStrategy,
 };
 use tempfile::tempdir;
 

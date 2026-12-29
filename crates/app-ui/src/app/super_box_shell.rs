@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::store_error_text::store_error_text;
 use crate::task::Task;
 use bennu_state::{CommandOutputStore, StoredCommandOutput, StoredCommandResult, StoredExit};
 
@@ -249,7 +250,7 @@ impl FileBrowser {
                 tokio::task::spawn_blocking(move || store.save(&record, PAST_RUNS_KEPT))
                     .await
                     .map_err(|error| error.to_string())
-                    .and_then(|saved| saved.map_err(|error| error.to_string()))
+                    .and_then(|saved| saved.map_err(store_error_text))
             },
             |saved| Message::SuperBox(SuperBoxMessage::PastRunSaved(saved.err())),
         )
@@ -265,7 +266,7 @@ impl FileBrowser {
                 tokio::task::spawn_blocking(move || store.read())
                     .await
                     .map_err(|error| error.to_string())
-                    .and_then(|read| read.map_err(|error| error.to_string()))
+                    .and_then(|read| read.map_err(store_error_text))
                     .map(|records| records.into_iter().map(from_stored).collect())
             },
             |loaded| Message::SuperBox(SuperBoxMessage::PastRunsLoaded(loaded)),

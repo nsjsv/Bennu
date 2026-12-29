@@ -335,7 +335,10 @@ pub(super) fn typed_network_address(
     if scheme.is_empty() || scheme.eq_ignore_ascii_case("file") || scheme.contains('/') {
         return None;
     }
-    Some(desktop_linux::NetworkTarget::parse(draft).map_err(|error| error.to_string()))
+    Some(
+        desktop_linux::NetworkTarget::parse(draft)
+            .map_err(|error| bennu_sidebar::network_mount_error_text(&error)),
+    )
 }
 
 #[cfg(test)]

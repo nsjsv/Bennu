@@ -500,9 +500,9 @@ async fn zip_rejects_non_utf8_entries_before_creating_target() {
         .unwrap_err();
 
         match error {
-            FileError::InvalidInput { path, message } => {
+            FileError::Refused { path, reason } => {
                 assert_eq!(path, first_source);
-                assert!(message.contains("UTF-8"));
+                assert_eq!(reason, Refusal::ZipNameNotUtf8);
             }
             other => panic!("unexpected error: {other:?}"),
         }

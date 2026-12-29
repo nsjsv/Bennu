@@ -176,11 +176,11 @@ fn read_text_sample(file: &File) -> Result<(Vec<u8>, bool), String> {
 }
 
 fn open_file(path: &Path) -> Result<File, String> {
-    File::open(path).map_err(|error| format!("could not open text preview: {error}"))
+    File::open(path).map_err(read_error)
 }
 
 fn read_error(error: std::io::Error) -> String {
-    format!("could not read text preview: {error}")
+    bennu_localization::io_error_text(&error)
 }
 
 async fn blocking<T: Send + 'static>(
@@ -188,7 +188,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|error| format!("could not read text preview: {error}"))?
+        .expect("读文本的线程不会崩")
 }
 
 fn not_text() -> String {

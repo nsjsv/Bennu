@@ -34,7 +34,7 @@ mod rename_noreplace;
 pub(crate) use entry_moves::{
     move_to_available_name, move_without_replacing, no_replace_rename_error, SystemEntryFilesystem,
 };
-pub use entry_removal::refuse_mounts_inside;
+pub use entry_removal::{refuse_mounts_inside, MountedInside};
 pub(crate) use entry_removal::remove_entry_blocking;
 pub(crate) use rename_noreplace::NoReplaceRenameError;
 mod transfer_metadata;

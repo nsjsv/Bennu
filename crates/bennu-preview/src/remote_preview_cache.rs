@@ -1,3 +1,4 @@
+use bennu_localization::{io_error_text, tr};
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -64,9 +65,10 @@ pub(crate) async fn cache_remote_preview_file(
     );
 
     let source_metadata = fs::metadata(&request.source_path).await.map_err(|error| {
-        format!(
-            "could not read remote preview source {:?}: {error}",
-            request.source_path
+        tr!(
+            "Could not read “%1”: %2",
+            request.source_path.display(),
+            io_error_text(&error)
         )
     })?;
     if !source_metadata.is_file() {

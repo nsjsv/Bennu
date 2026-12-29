@@ -1,3 +1,4 @@
+use file_operations::file_error_text;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -27,6 +28,7 @@ use crate::startup_trace;
 use crate::thumbnail_cache::{
     ThumbnailLoadOutcome, ThumbnailLoadPolicy, ThumbnailLoadResult, ThumbnailWork,
 };
+use crate::store_error_text::store_error_text;
 use bennu_sidebar::{home_sidebar_location, sidebar_locations};
 
 mod archive_creation;
@@ -199,7 +201,7 @@ pub(crate) fn save_window_size_command(
             tokio::task::spawn_blocking(move || store.write(window_key, remembered))
                 .await
                 .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())
+                .map_err(store_error_text)
         },
         Message::SettingsWindowSizeSaved,
     )
@@ -214,7 +216,7 @@ pub(crate) fn save_folder_displays_command(
             tokio::task::spawn_blocking(move || store.apply(&changes))
                 .await
                 .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())
+                .map_err(store_error_text)
         },
         |outcome| Message::FolderDisplay(FolderDisplayMessage::Saved(outcome)),
     )
@@ -226,7 +228,7 @@ pub(crate) fn read_folder_displays_command(store: FolderDisplayStore) -> Task<Me
             tokio::task::spawn_blocking(move || store.read())
                 .await
                 .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())
+                .map_err(store_error_text)
         },
         |read| Message::FolderDisplay(FolderDisplayMessage::StoredRead(read)),
     )
@@ -319,7 +321,7 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
                             invalid_retry: true,
                         }
                     }
-                    Err(error) => MemberOpenOutcome::Opened(Err(error.to_string())),
+                    Err(error) => MemberOpenOutcome::Opened(Err(file_error_text(&error))),
                 }
             },
             move |outcome| match outcome {
@@ -443,7 +445,7 @@ pub(crate) fn create_clipboard_file_command(path: PathBuf, contents: Vec<u8>) ->
         async move {
             create_file_with_contents_at_available_name(path, contents)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| file_operations::file_error_text(&error))
         },
         Message::ClipboardFileCreated,
     )
@@ -456,7 +458,7 @@ async fn load_trash(
 ) -> Result<LoadedTrash, String> {
     let scan = scan_trash_with_cancellation(options, cancellation)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| file_operations::file_error_text(&error))?;
     Ok(LoadedTrash::build(scan, shown.as_ref()))
 }
 
@@ -489,7 +491,7 @@ fn load_startup_settings() -> LoadedStartupSettings {
 fn read_startup_folder_displays() -> Result<Vec<StoredFolderDisplay>, String> {
     StateDatabase::open(config::default_state_database_path())
         .and_then(|database| FolderDisplayStore::from(database).read())
-        .map_err(|error| error.to_string())
+        .map_err(store_error_text)
 }
 
 async fn startup_environment_with(
@@ -566,7 +568,7 @@ async fn load_state_database(
     })
     .await
     .map_err(|error| error.to_string())?;
-    store_outcome.map_err(|error| error.to_string())
+    store_outcome.map_err(store_error_text)
 }
 
 async fn persist_column_width_overrides(
@@ -589,7 +591,7 @@ async fn persist_column_width_overrides(
     })
     .await
     .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())
+    .map_err(store_error_text)
 }
 
 async fn load_thumbnail(cache_dir: PathBuf, work: ThumbnailWork) -> ThumbnailLoadOutcome {

@@ -3,9 +3,7 @@ use std::time::Duration;
 
 use crate::task::{Task, UiTask};
 use chrono::Local;
-use file_search::{
-    SearchError, SearchExcludeRules, SearchMatchMode, SearchQuery, SearchScope, SearchTextScope,
-};
+use file_search::{SearchExcludeRules, SearchMatchMode, SearchQuery, SearchScope, SearchTextScope};
 use tokio_util::sync::CancellationToken;
 
 use super::FileBrowser;
@@ -23,6 +21,7 @@ use crate::model::{
     SearchServiceRecoveryAction, SearchServiceStatusRequest, SearchSizePreset,
     SearchWorkspaceSessionId, SearchWorkspaceState,
 };
+use crate::regex_trouble::regex_trouble;
 use crate::ui_request::ClipboardTarget;
 
 const SEARCH_INPUT_STABILIZATION_DELAY: Duration = Duration::from_millis(120);
@@ -409,8 +408,9 @@ impl FileBrowser {
             }
         };
         if let SearchMatchMode::Regex = match_mode {
-            if let Err(SearchError::InvalidQuery(message)) = match_mode.name_regex(&terms) {
-                tab.reject_search_query(tr!("Invalid regular expression: %1", message));
+            if match_mode.name_regex(&terms).is_err() {
+                let trouble = regex_trouble(&terms);
+                tab.reject_search_query(tr!("Invalid regular expression: %1", trouble));
                 return self.search_results_changed(session_id);
             }
         }

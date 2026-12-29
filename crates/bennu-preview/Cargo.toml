@@ -50,6 +50,8 @@ libc = "0.2"
 bennu-subprocess = { path = "../bennu-subprocess" }
 # 面板文本辅助的翻译单源（translate_current）。
 bennu-localization = { path = "../bennu-localization" }
+# 只用它把文件错误说成人话的那一份。
+file-operations = { path = "../file-operations" }
 # Markdown 的解析、语法高亮的分词在 Tondo 的控件层里。
 tondo-ui = { path = "../tondo-ui" }
 # Tondo 画的文本查看器是预览自己写的控件，排字、画图要 Tondo 的底层。

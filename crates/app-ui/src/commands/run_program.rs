@@ -1,5 +1,6 @@
 //! 运行用户自己的程序和脚本：程序直接起，脚本在设置里选的终端里跑。
 
+use bennu_localization::io_error_text;
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -101,8 +102,8 @@ async fn in_background<T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+        .expect("放到后台做的那件事不会崩")
+        .map_err(|error| io_error_text(&error))
 }
 
 fn allow_owner_to_run(path: &Path) -> std::io::Result<()> {
@@ -119,7 +120,7 @@ async fn start_program(path: &Path, starting: Duration) -> Result<(), String> {
             "%1 is not allowed to run: its permissions or the drive it is on forbid it",
             name
         ),
-        _ => tr!("Could not start %1: %2", name, error),
+        _ => tr!("Could not start %1: %2", name, io_error_text(&error)),
     };
     // 错误输出交给 `tail` 收着、只留结尾。不自己收：Bennu 先退出的话管道就断了，
     // 程序再写一句就会被 SIGPIPE 杀掉。

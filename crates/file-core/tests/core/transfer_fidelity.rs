@@ -337,9 +337,9 @@ mod unix {
         let error = copy(&source, &target).await.unwrap_err();
 
         match error {
-            FileError::InvalidInput { path, message } => {
+            FileError::Refused { path, reason } => {
                 assert_eq!(path, source);
-                assert!(message.contains("socket"));
+                assert_eq!(reason, Refusal::SpecialFile);
             }
             other => panic!("unexpected error: {other:?}"),
         }
@@ -371,9 +371,9 @@ mod unix {
             .unwrap_err();
 
         match error {
-            FileError::InvalidInput { path, message } => {
+            FileError::Refused { path, reason } => {
                 assert_eq!(path, source);
-                assert!(message.contains("FIFO"));
+                assert_eq!(reason, Refusal::SpecialFile);
             }
             other => panic!("unexpected error: {other:?}"),
         }
@@ -406,7 +406,7 @@ mod unix {
             .unwrap()
             .unwrap_err();
 
-        assert!(matches!(error, FileError::InvalidInput { path, .. } if path == source_fifo));
+        assert!(matches!(error, FileError::Refused { path, .. } if path == source_fifo));
         // 失败时已经建好的留着：不替用户删看得见的东西。
         assert!(fs::symlink_metadata(&target).unwrap().is_dir());
         assert!(fs::symlink_metadata(target.join("child-fifo")).is_err());

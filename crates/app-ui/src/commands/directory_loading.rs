@@ -3,6 +3,7 @@ use file_core::{
     discover_directory_with_progress, DirectoryDiscovery, DirectoryDiscoveryBatch, FileError,
     ScanOptions,
 };
+use file_operations::file_error_text;
 use futures::SinkExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -197,7 +198,7 @@ fn classify_directory_load_failure(file_error: FileError) -> DirectoryLoadFailur
         }
         _ => None,
     };
-    let message = file_error.to_string();
+    let message = file_error_text(&file_error);
     match reading_failed_with {
         Some(std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
             DirectoryLoadFailure::DirectoryUnavailable { message }

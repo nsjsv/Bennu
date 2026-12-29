@@ -23,6 +23,8 @@ bennu-state = { path = "../bennu-state" }
 # 预览的守卫/窗口/回流全走本 crate。
 bennu-preview = { path = "../bennu-preview" }
 bennu-localization = { path = "../bennu-localization" }
+# 只用它把文件错误说成人话的那一份。
+file-operations = { path = "../file-operations" }
 # 交回给外壳的活（`src/task.rs`）是 Tondo 的 Task。
 tondo-ui = { path = "../tondo-ui" }
 # 选择窗口的 Tondo 外壳（默认；见 `.trellis/tasks/12-19-tondo-portal/`）。

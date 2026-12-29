@@ -142,7 +142,7 @@ impl TitleBar {
         }
         let explained = row![
             Note::Hint(tr!(
-                "Drag a button to reorder it, or past the middle to move it to the other side"
+                "Drag a button to reorder it, or past the middle to move it to the other side. With the keyboard: Alt+← and Alt+→"
             ))
             .view(),
             reset

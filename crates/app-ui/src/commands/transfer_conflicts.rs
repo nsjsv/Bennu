@@ -1,5 +1,7 @@
 //! 复制、移动之前看哪些撞名；对话框里选了「合并」的展开成里面的一项一项再看。
 
+use bennu_localization::io_error_text;
+use file_operations::file_error_text;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -35,7 +37,7 @@ async fn own_conflicts(transfers: &[QueuedTransfer]) -> Result<Vec<TransferConfl
         .collect();
     check_transfer_conflicts(undecided)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| file_error_text(&error))
 }
 
 pub(crate) fn expand_transfer_conflict_merges_command(
@@ -67,12 +69,12 @@ async fn expand_transfer_conflict_merges(
     for (source_directory, target_directory) in merge_pairs {
         let mut entries = tokio::fs::read_dir(&source_directory)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| io_error_text(&error))?;
         let mut names = Vec::new();
         while let Some(entry) = entries
             .next_entry()
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| io_error_text(&error))?
         {
             names.push(entry.file_name());
         }

@@ -451,15 +451,16 @@ impl<S: 'static> Tree<S> {
             }
             let offset = self.node(child).origin;
             let offset = (offset.0 + dx as f32, offset.1 + dy as f32);
-            let clip = match self.widget(child).pinned() {
-                true => inner_clip,
-                false => scrolling_clip,
+            // 钉住的不在挪的那块里，只跟着外面那层挪。
+            let (clip, shift) = match self.widget(child).pinned() {
+                true => (inner_clip, shift),
+                false => (scrolling_clip, inner_shift),
             };
             self.update_bounds(
                 child,
                 (origin.0 + offset.0, origin.1 + offset.1),
                 clip,
-                inner_shift,
+                shift,
                 scale,
                 surface,
             );

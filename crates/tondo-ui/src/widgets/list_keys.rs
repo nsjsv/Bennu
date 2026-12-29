@@ -11,6 +11,7 @@ use tondo::{Key, KeyInput, Rect};
 
 use super::super::scroller::GUTTER;
 use super::course::Course;
+use super::select::Settled;
 use super::{CursorDue, List};
 use crate::element::hash_key;
 use crate::selection::Selection;
@@ -106,7 +107,7 @@ impl<S: 'static> List<S> {
         let stepped = plain && next.len() == 1 && next.cursor() != cursor;
         self.select(cx, next);
         if stepped {
-            self.settle(cx);
+            self.settle(cx, Settled::Stepped);
         }
         Status::Handled
     }
@@ -148,22 +149,17 @@ impl<S: 'static> List<S> {
     fn heading(&self, key: Key, cursor: Option<usize>) -> Option<usize> {
         let last = self.count.checked_sub(1)?;
         let grid = self.cell_width.is_some();
+        let turned = self.course.turn_key(key);
         let Some(at) = cursor else {
-            return matches!(
-                key,
-                Key::Up
-                    | Key::Down
-                    | Key::Left
-                    | Key::Right
-                    | Key::Home
-                    | Key::End
-                    | Key::PageUp
-                    | Key::PageDown
-            )
-            .then_some(if key == Key::End { last } else { 0 });
+            return match turned {
+                Key::Up | Key::Down | Key::Home | Key::PageUp | Key::PageDown => Some(0),
+                Key::Left | Key::Right if grid => Some(0),
+                Key::End => Some(last),
+                _ => None,
+            };
         };
         let lines = &self.lines;
-        let target = match self.course.turn_key(key) {
+        let target = match turned {
             Key::Up => lines.step_line(at, false).unwrap_or(at),
             Key::Down => lines.step_line(at, true).unwrap_or(at),
             Key::Left if grid => at.saturating_sub(1),

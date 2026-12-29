@@ -4,7 +4,7 @@
 use tondo::{InputEvent, Key, KeyInput, Modifiers, PointerButton, Transfer};
 
 use super::harness::Harness;
-use crate::{list, text, App, Element, ScrollMotion, Selection, WindowId, MAIN_WINDOW};
+use crate::{list, text, App, Element, ScrollMotion, Selection, Settled, WindowId, MAIN_WINDOW};
 
 const WIDTH: u32 = 360;
 const HEIGHT: u32 = 300;
@@ -17,8 +17,8 @@ struct Folder {
     opened: Vec<usize>,
     /// 选中改了几次。
     chosen: usize,
-    /// 每次定下来时选着哪些。
-    settled: Vec<Vec<usize>>,
+    /// 每次定下来时选着哪些，怎么定的。
+    settled: Vec<(Vec<usize>, Settled)>,
     blank_double_clicks: usize,
 }
 
@@ -32,7 +32,9 @@ impl App for Folder {
             app.selection = selection;
             app.chosen += 1;
         })
-        .on_settled(|app: &mut Folder| app.settled.push(app.selection.iter().collect()))
+        .on_settled(|app: &mut Folder, how| {
+            app.settled.push((app.selection.iter().collect(), how));
+        })
         .on_menu_target(|app: &mut Folder, target| app.selection = target)
         .on_activate(|app: &mut Folder, index| app.opened.push(index))
         .on_blank_double_click(|app: &mut Folder| app.blank_double_clicks += 1)
@@ -278,13 +280,31 @@ fn a_choice_settles_on_a_still_release_or_a_plain_arrow_key() {
     click(&mut harness, row(0));
     hold(&mut harness, false, false);
     click(&mut harness, (row(0).0, ROW * 7.0));
-    let settled = [vec![2], vec![3], vec![]];
+    let settled = [
+        (vec![2], Settled::Clicked),
+        (vec![3], Settled::Stepped),
+        (vec![], Settled::Clicked),
+    ];
     assert_eq!(harness.runtime.app().settled, settled);
 
     harness.send(InputEvent::PointerPressed { x, y, button });
     harness.request(InputEvent::PointerMoved { x: x + 30.0, y });
     harness.send(InputEvent::PointerReleased { x, y, button });
     assert_eq!(harness.runtime.app().settled, settled, "拖走了");
+}
+
+/// 什么都没选时：上下键从头一个开始；左右在一列的列表里不是挪动，留给应用（分栏里换一栏）。
+#[test]
+fn left_and_right_choose_nothing_in_a_list_of_one_column() {
+    let mut harness = folder(5);
+    // 点空白处：焦点到列表上，什么都没选。
+    click(&mut harness, (row(0).0, ROW * 7.0));
+    for key in [Key::Left, Key::Right] {
+        press_key(&mut harness, key, None, false, false);
+        assert_eq!(selected(&harness), []);
+    }
+    press_key(&mut harness, Key::Down, None, false, false);
+    assert_eq!(selected(&harness), [0]);
 }
 
 /// 图标网格：每格 100×100，内容 80×80 放在正中，格子之间有空白能拉框。

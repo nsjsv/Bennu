@@ -72,6 +72,8 @@ const PATIENCE: Duration = Duration::from_millis(500);
 /// 看文件的地方：读着时是 `None`，读好了是它的名字。读着时上面滑出一条工具条。
 struct Reader {
     ready: Option<&'static str>,
+    /// 读好了的马上就在，不淡入。
+    at_once: bool,
 }
 
 const TOOLS: i32 = 20;
@@ -79,7 +81,16 @@ const TOOLS: i32 = 20;
 impl App for Reader {
     fn view(&self, _window: WindowId) -> Element<Self> {
         let (tools, shown) = match self.ready {
-            Some(name) => (None, swap(Element::from(text(name)).key(name)).fading_in()),
+            Some(name) => {
+                let shown = swap(Element::from(text(name)).key(name));
+                (
+                    None,
+                    match self.at_once {
+                        true => shown,
+                        false => shown.fading_in(),
+                    },
+                )
+            }
             None => (
                 Some(space(fill(), TOOLS).into()),
                 awaiting(text("Loading"), PATIENCE),
@@ -95,7 +106,11 @@ fn shown(harness: &Harness<Reader>) -> Vec<f32> {
 }
 
 fn reader() -> Harness<Reader> {
-    let mut harness = Harness::new(Reader { ready: Some("甲") }, 200, 60);
+    let reading = Reader {
+        ready: Some("甲"),
+        at_once: false,
+    };
+    let mut harness = Harness::new(reading, 200, 60);
     harness.settle();
     assert_eq!(shown(&harness), vec![1.0]);
     harness
@@ -133,6 +148,26 @@ fn a_long_wait_lets_the_old_content_go_and_shows_the_hint() {
     harness.wait_for_wakeup();
     harness.settle();
     assert_eq!(shown(&harness), vec![1.0], "只剩提示");
+}
+
+/// 等的时候旧的还盖着，新的马上在底下也看不出蹦；提示露面以后底下是空的，要淡入。
+#[test]
+fn what_comes_after_the_hint_fades_in_even_when_it_usually_is_there_at_once() {
+    for hinted in [false, true] {
+        let mut harness = reader();
+        harness.change(|app| (app.ready, app.at_once) = (None, true));
+        harness.settle();
+        if hinted {
+            harness.wait_for_wakeup();
+            harness.settle();
+        }
+        harness.change(|app| app.ready = Some("乙"));
+        harness.frame();
+        let arrived = shown(&harness)[0];
+        assert_eq!(arrived < 1.0, hinted, "{arrived}");
+        harness.settle();
+        assert_eq!(shown(&harness), vec![1.0]);
+    }
 }
 
 /// 一张张看的图：读好了是它的名字，还没读好时是个图标。

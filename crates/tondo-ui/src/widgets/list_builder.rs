@@ -93,6 +93,7 @@ pub(super) fn collection<S: 'static>(
         scroller: Scroller::new(Axis::Vertical),
         cursor_due: CursorDue::Arriving,
         batch: None,
+        place: Default::default(),
         pinned: 0,
         dress: Dress::on(),
         covered: 0,

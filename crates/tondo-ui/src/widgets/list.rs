@@ -11,6 +11,8 @@ use tondo::{accesskit, Painter, PointerShape, Rect};
 pub use columns::{Column, SortOrder};
 pub use course::filmstrip;
 pub use outline::{Branch, Fold};
+pub use place::ListPlace;
+pub use select::Settled;
 pub use shown::ScrollMotion;
 pub use weave::Unfolded;
 
@@ -78,6 +80,8 @@ mod moves;
 mod nodes;
 #[path = "list_outline.rs"]
 mod outline;
+#[path = "list_place.rs"]
+mod place;
 #[path = "list_rail.rs"]
 mod rail;
 #[path = "list_select.rs"]
@@ -158,6 +162,7 @@ pub struct List<S: 'static> {
     cursor_due: CursorDue,
     /// 列的是哪一批（[`List::from_top`]）。
     batch: Option<Key>,
+    place: place::Place,
     /// 上次排版时条目前面空着多少（物理像素）：上面钉着的列头的高；胶片条放得下时让它在正中的那一截。
     pinned: i32,
     /// 列头和条纹怎么来、怎么走（[`dress`]）；列头滑出来了多少（物理像素），只有它下面那块跟着滚。
@@ -291,6 +296,7 @@ impl<S: 'static> Widget<S> for List<S> {
             }
             change |= Change::LAYOUT;
         }
+        change |= self.follow_place(incoming.place);
         change |= Change::layout_if(&self.cell_width, &incoming.cell_width);
         match (&mut self.rows, incoming.rows) {
             (Rows::Table(table), Rows::Table(incoming)) => {
@@ -475,6 +481,7 @@ impl<S: 'static> Widget<S> for List<S> {
         };
         let visible = (own.height - pinned).max(0.0);
         let viewport = f64::from((visible - below) / scale);
+        self.resume_place();
         self.scroller.arrange(content, viewport, scale);
         // 胶片条变宽变窄、多了少了：原来在正中的还在正中。
         if was_centred && !self.centred_on_cursor() && self.cursor_due == CursorDue::Shown {
@@ -484,6 +491,7 @@ impl<S: 'static> Widget<S> for List<S> {
             cx.animate();
         }
         let offset = self.scroller.arrange(content, viewport, scale) as f64;
+        self.keep_place();
         let across = match &mut self.rows {
             Rows::Table(table) => table.across.arrange(
                 f64::from(columns_width / scale),

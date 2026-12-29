@@ -66,6 +66,8 @@ mod key_capture_tests;
 mod keyboard_tests;
 #[path = "list_focus_tests.rs"]
 mod list_focus_tests;
+#[path = "list_random_tests.rs"]
+mod list_random_tests;
 #[path = "list_rail_tests.rs"]
 mod list_rail_tests;
 #[path = "long_markdown_tests.rs"]

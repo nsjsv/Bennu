@@ -172,7 +172,8 @@ pub use widgets::layout::{
 };
 pub use widgets::lazy::{lazy, Lazy};
 pub use widgets::list::{
-    details, filmstrip, grid, list, Branch, Column, Fold, List, ScrollMotion, SortOrder, Unfolded,
+    details, filmstrip, grid, list, Branch, Column, Fold, List, ListPlace, ScrollMotion, Settled,
+    SortOrder, Unfolded,
 };
 pub use widgets::menu::button_row::menu_button_grid;
 pub use widgets::menu_button::{choice_button, menu_button, MenuButton};
@@ -358,7 +359,7 @@ pub trait App: Sized + 'static {
     }
 
     /// 要不要把键盘交给这个窗口里标着 [`Element::keyboard_target`] 的控件（内容刚出现、盖着它的条刚关掉）。
-    /// 答了「要」应用就不再报；窗口里没有这样的控件时什么也不做。
+    /// 答了「要」应用就不再报；窗口里还没有这样的控件就等它出来，等的时候用户点了别处就算了。
     fn take_keyboard(&mut self, _window: WindowId) -> bool {
         false
     }

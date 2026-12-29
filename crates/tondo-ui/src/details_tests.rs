@@ -436,3 +436,23 @@ fn a_stripe_shows_through_while_the_selection_over_it_fades() {
         assert!(frames > 3, "淡入淡出，不是一下子换");
     }
 }
+
+/// 列头拖到一半按 Esc：各列回到原位，松手不换先后，也不算点了它（不换排序）。
+#[test]
+fn escape_puts_a_dragged_title_back() {
+    let mut harness = sheet([150.0, 80.0, 120.0]);
+    let (button, y) = (PointerButton::Primary, HEADER / 2.0);
+    let resting = title_at(&harness, 298.0);
+    let x = 350.0;
+    harness.send(InputEvent::PointerMoved { x, y });
+    harness.send(InputEvent::PointerPressed { x, y, button });
+    harness.send(InputEvent::PointerMoved { x: 40.0, y });
+    harness.settle();
+    assert_ne!(title_at(&harness, 298.0), resting);
+    harness.escape();
+    assert_eq!(title_at(&harness, 298.0), resting);
+    harness.send(InputEvent::PointerReleased { x: 40.0, y, button });
+    harness.settle();
+    assert_eq!(harness.runtime.app().titles, ["名称", "大小", "时间"]);
+    assert_eq!(harness.runtime.app().sort, (0, SortOrder::Ascending));
+}

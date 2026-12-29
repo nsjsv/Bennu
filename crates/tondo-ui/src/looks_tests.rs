@@ -89,8 +89,8 @@ fn tab(harness: &mut Harness<Looks>) {
 /// 字离它的边 12。
 fn corner_is_filled(harness: &Harness<Looks>) -> bool {
     let card = harness.bounds_at(184.0 + 12.0, 16.0);
-    let middle = harness.pixel(card.x + card.width / 2, card.y + card.height / 2);
-    harness.pixel(card.x, card.y) == middle
+    let inside = harness.pixel(card.x + card.width / 2, card.y + 6);
+    harness.pixel(card.x, card.y) == inside
 }
 
 #[test]

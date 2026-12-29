@@ -137,7 +137,7 @@ fn column(
         .on_select(chosen(move |rows| {
             Message::ColumnMarked(pane, at.clone(), rows)
         }))
-        .on_settled(move |shell: &mut MainShell| {
+        .on_settled(move |shell: &mut MainShell, _| {
             shell.dispatch(Message::ColumnChoiceSettled(pane, settled_at.clone()));
         })
         .focused(focused && files_take_keys(shell))

@@ -21,9 +21,18 @@ const MENU_RING: f32 = 1.5;
 
 pub(super) type SelectAction<S> = Rc<dyn Fn(&mut S, Selection)>;
 pub(super) type ActivateAction<S> = Rc<dyn Fn(&mut S, usize)>;
-pub(super) type SettledAction<S> = Rc<dyn Fn(&mut S)>;
+pub(super) type SettledAction<S> = Rc<dyn Fn(&mut S, Settled)>;
 pub(super) type BlankAction<S> = Rc<dyn Fn(&mut S)>;
 pub(super) type DragPayload<S> = Rc<dyn Fn(&mut S, &Selection) -> Transfer>;
+
+/// 选中是怎么定下来的（[`List::on_settled`]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// 点了一下。
+    Clicked,
+    /// 方向键挪过去的：还可能接着挪。
+    Stepped,
+}
 
 /// 按下以后、松开之前这一下在干什么。
 pub(super) enum Gesture {
@@ -72,7 +81,7 @@ impl<S: 'static> List<S> {
 
     /// 选中定下来了做什么：点了一下松开、没拖没拉框（点空白处也算），或者方向键挪过去的。选中了就打开的列表（分栏）在这里
     /// 打开：按下那一刻还不知道是不是要拖走它。按着 Ctrl、Shift 选好几个不算。
-    pub fn on_settled(mut self, action: impl Fn(&mut S) + 'static) -> Self {
+    pub fn on_settled(mut self, action: impl Fn(&mut S, Settled) + 'static) -> Self {
         self.on_settled = Some(Rc::new(action));
         self
     }
@@ -181,10 +190,10 @@ impl<S: 'static> List<S> {
                             self.select(cx, Selection::only(index));
                         }
                         if settles {
-                            self.settle(cx);
+                            self.settle(cx, Settled::Clicked);
                         }
                     }
-                    Gesture::Blank { settles: true, .. } => self.settle(cx),
+                    Gesture::Blank { settles: true, .. } => self.settle(cx, Settled::Clicked),
                     Gesture::Blank { .. } => {}
                     Gesture::Marquee(_) => self.end_marquee(cx),
                 }
@@ -303,9 +312,9 @@ impl<S: 'static> List<S> {
         }
     }
 
-    pub(super) fn settle(&self, cx: &mut EventCx<'_, S>) {
+    pub(super) fn settle(&self, cx: &mut EventCx<'_, S>, how: Settled) {
         if let Some(action) = self.on_settled.clone() {
-            cx.update(|app| action(app));
+            cx.update(|app| action(app, how));
         }
     }
 

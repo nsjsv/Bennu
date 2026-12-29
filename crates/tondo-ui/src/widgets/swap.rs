@@ -115,10 +115,12 @@ pub fn come_and_go<S: 'static>(content: Option<Element<S>>) -> Swap<S> {
     swap(content.key(there)).fading_in()
 }
 
-/// 要换成的内容还没读好：原来的再留 `patience` 这么久（点不到），还没好才淡成 `hint`。读得快的从旧的直接淡成新的，中间
-/// 不空、不闪一下「加载中」。一直在等的不重新计时。
+const HINT: &str = "还没读好的提示";
+
+/// 要换成的内容还没读好：原来的再留 `patience` 这么久（点不到，点到的是底下还看不见的 `hint`），还没好才淡成 `hint`。读得快的
+/// 从旧的直接淡成新的，中间不空、不闪一下「加载中」；提示露面以后才来的淡入。一直在等的不重新计时。
 pub fn awaiting<S: 'static>(hint: impl Into<Element<S>>, patience: Duration) -> Swap<S> {
-    swap(Element::from(delayed(hint, patience)).key("还没读好")).holding(patience)
+    swap(Element::from(delayed(hint, patience)).key(HINT)).holding(patience)
 }
 
 impl<S: 'static> Swap<S> {
@@ -206,6 +208,8 @@ impl<S: 'static> Swap<S> {
 
     /// 换成 `content`：现在这一个留下来淡掉；还在等的（提示还没露面）直接拿掉，淡掉的还是等之前的那一个。
     fn exchange(&mut self, cx: &mut LayoutCx<'_, S>, content: Element<S>) {
+        // 提示已经露面了：它底下是空的，新的一下子就在会蹦出来。
+        let after_hint = !self.held && self.key == Some(hash_key(&HINT));
         self.key = content.key;
         let home = std::mem::replace(&mut self.home, self.incoming_home);
         if self.held {
@@ -225,6 +229,7 @@ impl<S: 'static> Swap<S> {
         self.held = self.patience.is_some();
         self.arriving = match self.held {
             true => Appear::hidden(),
+            false if after_hint => Self::arrival_of(Arrival::FadingIn),
             false => Self::arrival_of(self.arrival),
         };
         if self.side != 0.0 {

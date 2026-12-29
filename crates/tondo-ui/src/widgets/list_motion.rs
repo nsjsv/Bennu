@@ -440,7 +440,7 @@ impl Motion {
         let shown = self.shown.as_ref()?;
         let in_view = |placed: &&Placed| f64::from(placed.slot.y) >= shown.view.0;
         let placed = cursor
-            .and_then(|cursor| self.last_placed(key_at(shown.order.as_ref(), cursor)))
+            .and_then(|cursor| self.last_placed(key_at(next.order.as_ref(), cursor)))
             .filter(in_view)
             .or_else(|| {
                 let in_view = self.placed.iter().filter(in_view);

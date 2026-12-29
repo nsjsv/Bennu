@@ -3,7 +3,7 @@
 
 use std::iter;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// 选中的条目（下标），以及 Shift 连选从哪个起（`anchor`）、键盘焦点在哪个（`cursor`）。
 ///
@@ -11,14 +11,14 @@ use std::rc::Rc;
 /// 不复制；查一个选没选中是二分。
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
-    ranges: Rc<[Range<usize>]>,
+    ranges: Arc<[Range<usize>]>,
     anchor: Option<usize>,
     cursor: Option<usize>,
 }
 
 impl PartialEq for Selection {
     fn eq(&self, other: &Self) -> bool {
-        (Rc::ptr_eq(&self.ranges, &other.ranges) || self.ranges == other.ranges)
+        (Arc::ptr_eq(&self.ranges, &other.ranges) || self.ranges == other.ranges)
             && self.anchor == other.anchor
             && self.cursor == other.cursor
     }
@@ -101,8 +101,8 @@ impl Selection {
         }
     }
 
-    /// 去掉 `items`（从小到大）那几段。连选起点、焦点不动：它们只落在能选的项上。
-    pub(crate) fn without(&self, items: &[Range<usize>]) -> Self {
+    /// 去掉 `items`（从小到大）那几段。连选起点、焦点不动。
+    pub fn without(&self, items: &[Range<usize>]) -> Self {
         let mut ranges = Vec::with_capacity(self.ranges.len());
         for range in self.ranges.iter() {
             let first = items.partition_point(|run| run.end <= range.start);
@@ -182,7 +182,7 @@ impl Selection {
 }
 
 /// 排好、去掉空的、重叠和挨着的并成一段。
-fn normalized(mut ranges: Vec<Range<usize>>) -> Rc<[Range<usize>]> {
+fn normalized(mut ranges: Vec<Range<usize>>) -> Arc<[Range<usize>]> {
     ranges.retain(|range| !range.is_empty());
     ranges.sort_unstable_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());

@@ -198,9 +198,11 @@ async fn direct_send_refuses_a_device_whose_certificate_is_not_the_chosen_one() 
         .unwrap_err();
 
     assert!(
-        error
-            .to_string()
-            .contains("does not belong to the device you chose"),
+        matches!(
+            &error,
+            crate::LocalSendError::Transfer(crate::TransferFailure::AnotherDevice(reason))
+                if reason.contains("does not belong to the device you chose")
+        ),
         "{error}"
     );
     // 握手就断了：连文件清单都没到接收端。

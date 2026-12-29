@@ -241,7 +241,7 @@ fn icons_come_first_and_the_text_is_one_choice_away() {
 fn a_finished_send_says_how_it_went() {
     let failure = || local_send::FileFailure {
         file_name: "b.txt".to_owned(),
-        reason: "connection reset".to_owned(),
+        reason: local_send::TransferFailure::Silent,
     };
     let ended = |sent, failed| DirectSendPhase::Finished {
         sent,

@@ -144,7 +144,7 @@ impl FileBrowser {
                 session_id,
                 file_id,
                 received,
-            } => self.accept_receive_progress(&session_id, file_id, received),
+            } => self.accept_receive_progress(&session_id, &file_id, received),
             LinkEvent::Finished { session_id, report } => {
                 return self.finish_receive(&session_id, &report);
             }

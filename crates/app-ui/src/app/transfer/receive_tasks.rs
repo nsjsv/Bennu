@@ -28,7 +28,7 @@ impl FileBrowser {
     pub(super) fn accept_receive_progress(
         &mut self,
         session_id: &str,
-        file_id: String,
+        file_id: &str,
         received: u64,
     ) {
         if let Some(TransferKind::Receive(receive)) = self

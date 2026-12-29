@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{prepared, remote_device, spawn_receive, wait_for};
-use crate::{LocalSendError, ReceiveEvent, SendReport};
+use crate::{LocalSendError, ReceiveEvent, SendReport, TransferFailure};
 
 /// 假接收端（明文 HTTP）：prepare-upload 只给 `tokens` 里的文件发令牌；upload 前
 /// `mismatches` 次回 422，之后 200；记下收到的 upload 与 cancel 次数。
@@ -115,7 +115,7 @@ async fn a_file_is_given_up_after_three_mismatches_and_the_session_is_canceled()
     assert_eq!(report.sent(), 0);
     assert_eq!(
         report.failures()[0].reason,
-        "the received file did not match its checksum 3 times"
+        TransferFailure::ChecksumMismatch
     );
     assert_eq!(receiver.uploads.load(Ordering::SeqCst), 3);
     assert_eq!(receiver.cancels.load(Ordering::SeqCst), 1);
@@ -174,6 +174,63 @@ async fn one_file_failing_mid_send_does_not_stop_the_others() {
         .files
         .iter()
         .any(|file| file.file_name == "a.txt" && file.outcome == crate::ReceivedOutcome::Canceled));
+}
+
+/// 对方的程序关了：连不上就别再一个个文件去试（出了网的，每个要等五秒）。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_that_is_gone_is_not_tried_again_for_every_file() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut accepted, _) = listener.accept().await.unwrap();
+        drop(listener);
+        accepted.read_buf(&mut Vec::new()).await.unwrap();
+        let body = r#"{"sessionId":"s","files":{"0":"t","1":"t","2":"t"}}"#;
+        let length = body.len();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+        );
+        accepted.write_all(response.as_bytes()).await.unwrap();
+        // 请求可能没读完，这时关掉会把刚写的也冲掉。
+        std::future::pending::<()>().await;
+    });
+    let source = tempfile::tempdir().unwrap();
+    let items = ["a.txt", "b.txt", "c.txt"].map(|name| source.path().join(name));
+    for item in &items {
+        std::fs::write(item, "x").unwrap();
+    }
+    let files = prepared(items.to_vec()).await;
+    let (sender, _) = crate::send::sender_with_new_identity(source.path());
+    let target = crate::DeviceInfo {
+        address: Some("127.0.0.1".parse().unwrap()),
+        port,
+        protocol: "http".into(),
+        ..remote_device("FAKE", "Fake")
+    };
+    let (progress, mut started) = tokio::sync::mpsc::channel(16);
+
+    let report = sender
+        .send(
+            &target,
+            &files,
+            None,
+            progress,
+            &crate::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let failures = report.failures();
+    assert_eq!(failures.len(), 3);
+    assert!(failures
+        .iter()
+        .all(|failure| matches!(failure.reason, TransferFailure::Unreachable(_))));
+    let mut tried = Vec::new();
+    while let Some(progress) = started.recv().await {
+        tried.push(progress.file_name);
+    }
+    assert_eq!(tried, ["a.txt"]);
 }
 
 // —— 端到端：真实接收端 ——

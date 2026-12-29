@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -179,6 +179,17 @@ impl ReceiveState {
 /// 同一 IP 连续输错几次 PIN 后拦住（同官方）。
 const MAX_PIN_FAILURES: u32 = 3;
 
+/// 对方先发来的文件清单最多多大。一个文件两三百字节：十万个约 25 MB，默认的 2 MB 只够八千个。
+pub(crate) const FILE_LIST_LIMIT: usize = 64 * 1024 * 1024;
+
+/// 清单里的文件；编号以清单的键为准（令牌、进度都认它），里面写的是对方随手填的。
+pub(crate) fn listed_files(files: HashMap<String, FileMetadata>) -> Vec<FileMetadata> {
+    files
+        .into_iter()
+        .map(|(id, file)| FileMetadata { id, ..file })
+        .collect()
+}
+
 /// prepare-upload 的查询参数：发送方带的 PIN。
 #[derive(serde::Deserialize)]
 struct PinQuery {
@@ -190,7 +201,10 @@ pub(crate) fn router(state: Arc<ReceiveState>) -> Router {
         .route("/api/localsend/v1/info", get(info))
         .route("/api/localsend/v2/info", get(info))
         .route("/api/localsend/v2/register", post(register))
-        .route("/api/localsend/v2/prepare-upload", post(prepare_upload))
+        .route(
+            "/api/localsend/v2/prepare-upload",
+            post(prepare_upload).layer(DefaultBodyLimit::max(FILE_LIST_LIMIT)),
+        )
         .route("/api/localsend/v2/upload", post(upload))
         .route("/api/localsend/v2/cancel", post(cancel))
         .with_state(state)
@@ -303,7 +317,7 @@ async fn prepare_upload(
     accepted.send(ReceiveEvent::RequestAccepted {
         session_id,
         device: request.info,
-        files: request.files.into_values().collect(),
+        files: listed_files(request.files),
     });
     (StatusCode::CREATED, Json(Some(response)))
 }
@@ -362,7 +376,7 @@ async fn request_acceptance<'a>(
         .send(ReceiveEvent::IncomingRequest {
             device: request.info.clone(),
             session_id: session_id.to_owned(),
-            files: request.files.values().cloned().collect(),
+            files: listed_files(request.files.clone()),
         });
     let answer = tokio::select! {
         answer = timeout_at(deadline, decision) => answer,

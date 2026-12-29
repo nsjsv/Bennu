@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
-use local_send::{CancellationToken, FileMetadata, LinkControl, PrepareProgress};
+use local_send::{CancellationToken, FileFailure, FileMetadata, LinkControl, PrepareProgress};
 
 use super::direct_send::{DirectSendPhase, DirectSendState};
 
@@ -57,9 +57,15 @@ pub(crate) struct ReceiveTask {
     /// 发送方的名字：收藏里起过名的用收藏名；手机网页是"网页 IP"。
     pub(crate) sender: String,
     pub(crate) source: ReceiveSource,
-    pub(crate) files: Vec<FileMetadata>,
-    /// fileId → 已收字节（重传时从头算）。
-    received: HashMap<String, u64>,
+    /// 第一个文件的名字，写在标题里。
+    pub(crate) first_file: String,
+    /// fileId → 收到哪了。
+    files: HashMap<String, ReceivingFile>,
+    // 下面三个随进度记着：文件可能有十万个，不能每来一次进度、每画一帧都加一遍。
+    pub(crate) bytes_done: u64,
+    pub(crate) bytes_total: u64,
+    /// 收完了几个文件。
+    pub(crate) files_done: usize,
     pub(crate) speed: SpeedMeter,
     pub(crate) phase: ReceivePhase,
 }
@@ -73,14 +79,20 @@ pub(crate) enum ReceiveSource {
     Link(LinkControl),
 }
 
+#[derive(Debug)]
+struct ReceivingFile {
+    size: u64,
+    /// 还没开始收是 None：空文件收到 0 字节就收完了。
+    received: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReceivePhase {
     Receiving,
     Canceling,
-    /// `failed`：(文件名, 原因)。
     Finished {
         saved: usize,
-        failed: Vec<(String, String)>,
+        failed: Vec<FileFailure>,
     },
     Canceled {
         saved: usize,
@@ -119,36 +131,42 @@ impl ReceiveTask {
         source: ReceiveSource,
         files: Vec<FileMetadata>,
     ) -> Self {
+        let first_file = files.first().expect("空清单在接收端就回绝了");
         Self {
             session_id,
             sender,
             source,
-            files,
-            received: HashMap::new(),
+            first_file: first_file.file_name.clone(),
+            bytes_done: 0,
+            // 大小是对方自报的。
+            bytes_total: files
+                .iter()
+                .fold(0, |total, file| total.saturating_add(file.size)),
+            files_done: 0,
+            files: files
+                .into_iter()
+                .map(|file| {
+                    let (size, received) = (file.size, None);
+                    (file.id, ReceivingFile { size, received })
+                })
+                .collect(),
             speed: SpeedMeter::default(),
             phase: ReceivePhase::Receiving,
         }
     }
 
-    pub(super) fn record_progress(&mut self, file_id: String, received: u64) {
-        self.received.insert(file_id, received);
-        self.speed.sample(self.bytes_done(), Instant::now());
+    pub(super) fn record_progress(&mut self, file_id: &str, received: u64) {
+        let file = self.files.get_mut(file_id).expect("只报清单里的文件的进度");
+        // 重传从头算：上次记的先退掉。
+        self.bytes_done = self.bytes_done - file.received.unwrap_or(0) + received;
+        self.files_done -= usize::from(file.received == Some(file.size));
+        self.files_done += usize::from(received == file.size);
+        file.received = Some(received);
+        self.speed.sample(self.bytes_done, Instant::now());
     }
 
-    pub(crate) fn bytes_done(&self) -> u64 {
-        self.received.values().sum()
-    }
-
-    pub(crate) fn bytes_total(&self) -> u64 {
-        self.files.iter().map(|file| file.size).sum()
-    }
-
-    /// 收完了几个文件。
-    pub(crate) fn files_done(&self) -> usize {
-        self.files
-            .iter()
-            .filter(|file| self.received.get(&file.id) == Some(&file.size))
-            .count()
+    pub(crate) fn file_count(&self) -> usize {
+        self.files.len()
     }
 }
 
@@ -196,7 +214,7 @@ impl TransferTask {
                 }
                 _ => return None,
             },
-            TransferKind::Receive(receive) => (receive.bytes_done(), receive.bytes_total()),
+            TransferKind::Receive(receive) => (receive.bytes_done, receive.bytes_total),
         };
         // 有总量才算确定：发送端第一次报进度前还在等对方接受。
         (total > 0).then(|| (done.min(total) as f32) / (total as f32))

@@ -17,12 +17,13 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::device::{DeviceInfo, FileMetadata, PrepareUploadRequest, PrepareUploadResponse};
-use crate::error::{error_chain_text, LocalSendError};
+use crate::error::LocalSendError;
+use crate::failure::{FileFailure, TransferFailure};
 use crate::outbound_tls::OutboundTls;
 
 pub(crate) mod prepare;
 
-use prepare::{FileFailure, PreparedFile, PreparedFiles};
+use prepare::{PreparedFile, PreparedFiles};
 
 /// 直推进度事件的节流步长。
 const PROGRESS_STEP: u64 = 1024 * 1024;
@@ -63,8 +64,7 @@ pub struct FileReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileOutcome {
     Sent,
-    /// 英文原因（日志与界面详情都显示它）。
-    Failed(String),
+    Failed(TransferFailure),
     Canceled,
 }
 
@@ -239,9 +239,19 @@ impl DirectSender {
             };
             match outcome {
                 Ok(()) => reports.push(FileReport::of(file, FileOutcome::Sent)),
-                Err(reason) => {
+                // 对方不在了：后面的也一样连不上，每个都去试要各等一次连接超时。
+                Err(failure @ TransferFailure::Unreachable(_)) => {
                     announced_file_failed = true;
-                    reports.push(FileReport::of(file, FileOutcome::Failed(reason)));
+                    reports.extend(
+                        files.files[index..]
+                            .iter()
+                            .map(|file| FileReport::of(file, FileOutcome::Failed(failure.clone()))),
+                    );
+                    break;
+                }
+                Err(failure) => {
+                    announced_file_failed = true;
+                    reports.push(FileReport::of(file, FileOutcome::Failed(failure)));
                 }
             }
         }
@@ -297,7 +307,7 @@ impl DirectSender {
                 .body(text.to_owned())
                 .send()
                 .await
-                .map_err(|source| LocalSendError::Request { endpoint, source })
+                .map_err(|error| LocalSendError::Transfer(error.into()))
         };
         let response = match unless_canceled(cancel, upload).await {
             Err(LocalSendError::Canceled) => {
@@ -307,10 +317,7 @@ impl DirectSender {
             response => response?,
         };
         if !response.status().is_success() {
-            return Err(LocalSendError::PeerRejected {
-                status: response.status(),
-                endpoint,
-            });
+            return Err(TransferFailure::Refused(response.status().as_u16()).into());
         }
         Ok(())
     }
@@ -346,10 +353,7 @@ impl DirectSender {
         if let Some(pin) = pin {
             prepare = prepare.query(&[("pin", pin)]);
         }
-        let response = prepare
-            .send()
-            .await
-            .map_err(|source| LocalSendError::Request { endpoint, source })?;
+        let response = prepare.send().await.map_err(TransferFailure::from)?;
         if response.status() == reqwest::StatusCode::NO_CONTENT {
             return Ok(None);
         }
@@ -360,7 +364,7 @@ impl DirectSender {
             .json()
             .await
             .map(Some)
-            .map_err(|source| LocalSendError::Request { endpoint, source })
+            .map_err(|error| LocalSendError::Transfer(error.into()))
     }
 }
 
@@ -376,10 +380,7 @@ async fn unless_canceled<T>(
 }
 
 fn not_taken(file: &PreparedFile) -> FileReport {
-    FileReport::of(
-        file,
-        FileOutcome::Failed("the device did not take this file".to_owned()),
-    )
+    FileReport::of(file, FileOutcome::Failed(TransferFailure::NotTaken))
 }
 
 /// prepare-upload 被拒的原因：PIN、拒绝、拦截各有各的意思（同官方发送端的分支），
@@ -390,10 +391,7 @@ fn prepare_upload_refusal(status: reqwest::StatusCode, pin_given: bool) -> Local
         reqwest::StatusCode::UNAUTHORIZED => LocalSendError::PinRequired,
         reqwest::StatusCode::FORBIDDEN => LocalSendError::Declined,
         reqwest::StatusCode::TOO_MANY_REQUESTS => LocalSendError::TooManyPinAttempts,
-        status => LocalSendError::PeerRejected {
-            status,
-            endpoint: "prepare-upload",
-        },
+        status => TransferFailure::Refused(status.as_u16()).into(),
     }
 }
 
@@ -408,35 +406,24 @@ struct Upload<'a> {
     reporter: ProgressReporter,
 }
 
-enum UploadError {
-    ChecksumMismatch,
-    Other(String),
-}
-
 impl Upload<'_> {
     /// 对方说校验不符（422）就整个文件重传，同一文件最多共传 3 次。
-    async fn with_retries(&self) -> Result<(), String> {
-        for attempt in 1..=MAX_UPLOAD_ATTEMPTS {
+    async fn with_retries(&self) -> Result<(), TransferFailure> {
+        for _ in 1..MAX_UPLOAD_ATTEMPTS {
             match self.once().await {
-                Ok(()) => return Ok(()),
-                Err(UploadError::ChecksumMismatch) if attempt < MAX_UPLOAD_ATTEMPTS => continue,
-                Err(UploadError::ChecksumMismatch) => break,
-                Err(UploadError::Other(reason)) => return Err(reason),
+                Err(TransferFailure::ChecksumMismatch) => {}
+                settled => return settled,
             }
         }
-        Err(format!(
-            "the received file did not match its checksum {MAX_UPLOAD_ATTEMPTS} times"
-        ))
+        self.once().await
     }
 
-    async fn once(&self) -> Result<(), UploadError> {
+    async fn once(&self) -> Result<(), TransferFailure> {
         let url = format!(
             "{}/api/localsend/v2/upload?sessionId={}&fileId={}&token={}",
             self.base, self.session_id, self.file_id, self.token
         );
-        let source = tokio::fs::File::open(&self.file.path)
-            .await
-            .map_err(|error| UploadError::Other(error.to_string()))?;
+        let source = tokio::fs::File::open(&self.file.path).await?;
         // 计数 AsyncRead 包装：ReaderStream 从中切分出 chunk，进度按节流步长投递。
         let reader = CountingReader {
             inner: source,
@@ -451,12 +438,13 @@ impl Upload<'_> {
                 tokio_util::io::ReaderStream::new(reader),
             ))
             .send()
-            .await
-            .map_err(|error| UploadError::Other(error_chain_text(&error)))?;
+            .await?;
         match response.status() {
             status if status.is_success() => {}
-            reqwest::StatusCode::UNPROCESSABLE_ENTITY => return Err(UploadError::ChecksumMismatch),
-            status => return Err(UploadError::Other(format!("HTTP {status}"))),
+            reqwest::StatusCode::UNPROCESSABLE_ENTITY => {
+                return Err(TransferFailure::ChecksumMismatch)
+            }
+            status => return Err(TransferFailure::Refused(status.as_u16())),
         }
         // 发送端进度只反映本机读取量；HTTP 200 即对端确认接收完成。
         self.reporter.report(self.file.size);
@@ -611,7 +599,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prepare_upload_failure_text_keeps_every_cause() {
+    async fn prepare_upload_failure_text_keeps_the_connection_cause() {
         // 绑定后立即释放：拿到一个确定无人监听的本机端口。
         let address = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -633,22 +621,11 @@ mod tests {
             .await
             .unwrap_err();
 
-        let LocalSendError::Request {
-            endpoint: "prepare-upload",
-            source,
-        } = &error
-        else {
-            panic!("expected a prepare-upload request error, got {error:?}");
-        };
+        assert!(matches!(
+            error,
+            LocalSendError::Transfer(TransferFailure::Unreachable(_))
+        ));
         let text = error.to_string();
-        let mut layer: Option<&(dyn std::error::Error + 'static)> = Some(source);
-        while let Some(current) = layer {
-            assert!(
-                text.contains(&current.to_string()),
-                "{text:?} lost {current}"
-            );
-            layer = current.source();
-        }
         let refused = std::net::TcpStream::connect(address)
             .unwrap_err()
             .to_string();
@@ -698,6 +675,7 @@ mod tests {
         let refused = std::net::TcpStream::connect(address)
             .unwrap_err()
             .to_string();
+        let reason = reason.to_string();
         assert!(reason.contains(&refused), "{reason:?} lost {refused:?}");
     }
 }

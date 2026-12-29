@@ -640,7 +640,7 @@ impl FileBrowser {
                 file_id,
                 received,
             } => {
-                self.accept_receive_progress(&session_id, file_id, received);
+                self.accept_receive_progress(&session_id, &file_id, received);
                 crate::task::Task::none()
             }
             ReceiveEvent::ReceiveFinished { session_id, report } => {
@@ -746,6 +746,7 @@ mod background;
 mod device_checks;
 mod device_search;
 mod direct_send;
+mod failures;
 mod favorites;
 mod history;
 mod incoming;
@@ -766,13 +767,12 @@ use device_search::DeviceSearch;
 pub(crate) use direct_send::{
     DirectSendFailure, DirectSendOutcome, DirectSendPhase, DirectSendState, Outgoing,
 };
+pub(crate) use failures::failed_file_lines;
 pub(crate) use favorites::{
     device_icon, service_favorites, AddressFormMessage, FavoriteAddressForm, FavoriteRow,
 };
 pub(crate) use history::{Direction, HistoryItem, HistoryRecord, HistoryResult, TransferHistory};
-pub(crate) use incoming::{
-    incoming_entries, IncomingEntry, IncomingStep, IncomingTransferConfirmation,
-};
+pub(crate) use incoming::{IncomingEntry, IncomingStep, IncomingTransferConfirmation};
 pub(crate) use link_receive::{LinkReceiveMessage, LinkReceivePhase, LinkReceiving};
 pub(crate) use local_send_window::LocalSendPage;
 pub(crate) use local_send_window::{ChooserTarget, LocalSendWindow, StagedSize, StagedTab};

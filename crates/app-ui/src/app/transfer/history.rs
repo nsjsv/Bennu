@@ -15,10 +15,11 @@ use crate::task::{Task, UiTask};
 use local_send::{FileOutcome, ReceiveReport, ReceivedOutcome, SendReport};
 
 use super::super::FileBrowser;
+use super::failures::transfer_failure_message;
 use super::{IncomingMessage, MessageTitle, TransferMessage};
 use crate::model::Message;
 
-/// 最多留几条：满了挤掉最早的。
+/// 最多留几条：满了挤掉最早的。一次就超过的（十万个文件的文件夹）只记前面这么多，后面的不必生成、写库。
 pub(crate) const HISTORY_LIMIT: usize = 200;
 
 #[derive(Debug, Default)]
@@ -83,6 +84,7 @@ impl NewRecord {
         report
             .files
             .iter()
+            .take(HISTORY_LIMIT)
             .map(|file| Self {
                 direction: Direction::Sent,
                 device: device.to_owned(),
@@ -94,7 +96,9 @@ impl NewRecord {
                 },
                 result: match &file.outcome {
                     FileOutcome::Sent => HistoryResult::Done,
-                    FileOutcome::Failed(reason) => HistoryResult::Failed(reason.clone()),
+                    FileOutcome::Failed(reason) => {
+                        HistoryResult::Failed(transfer_failure_message(reason))
+                    }
                     FileOutcome::Canceled => HistoryResult::Canceled,
                 },
             })
@@ -106,12 +110,14 @@ impl NewRecord {
         report
             .files
             .iter()
+            .take(HISTORY_LIMIT)
             .map(|file| {
                 let (path, result) = match &file.outcome {
                     ReceivedOutcome::Saved(path) => (Some(path.clone()), HistoryResult::Done),
-                    ReceivedOutcome::Failed(reason) => {
-                        (None, HistoryResult::Failed(reason.clone()))
-                    }
+                    ReceivedOutcome::Failed(reason) => (
+                        None,
+                        HistoryResult::Failed(transfer_failure_message(reason)),
+                    ),
                     ReceivedOutcome::Canceled => (None, HistoryResult::Canceled),
                 };
                 Self {

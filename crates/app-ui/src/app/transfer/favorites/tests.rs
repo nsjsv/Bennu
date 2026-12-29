@@ -329,7 +329,7 @@ fn a_failed_connection_keeps_the_form_open_with_the_reason() {
         (FindDeviceError::ThisDevice, tr!("This is this computer.")),
         (
             FindDeviceError::Unreachable("connection refused".to_owned()),
-            tr!("Could not connect: %1", "connection refused"),
+            tr!("Could not connect. Is LocalSend open on that device?"),
         ),
     ] {
         let mut browser = browser();

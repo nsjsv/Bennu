@@ -22,6 +22,7 @@ use crate::model::{
 };
 
 use super::entry_snapshot::{DirectoryEntrySnapshot, EntryEdit};
+use super::seen_places::LeftSelection;
 use super::selected_paths::SelectedPaths;
 use super::{
     empty_directory_entry_snapshot, retain_direct_entry_selection, BrowserViewMode,
@@ -129,6 +130,18 @@ impl BrowserTab {
         };
         // 一批批填着的、没读成的不带目录。
         (listing.directory() == Some(directory)).then_some(listing)
+    }
+
+    /// 读 `directory` 时拿哪份旧列表和新的对照，选中的好跟过去：选中的指着的那份（回到看过的文件夹时，它不是显示着的），
+    /// 没有就是显示着的。
+    pub(crate) fn listing_to_follow(&self, directory: &Path) -> Option<DirectoryEntrySnapshot> {
+        let shown = match self.current_directory() == Some(directory) {
+            true => &self.entries,
+            false => &self.expanded_directories.get(directory)?.entries,
+        };
+        let chosen_in = self.selected_paths.listing_of(directory);
+        let followed = chosen_in.unwrap_or(shown);
+        (!followed.is_empty()).then(|| followed.clone())
     }
 
     pub(crate) fn fail_to_read_here(&mut self, reason: ReadFailureReason) {
@@ -399,18 +412,60 @@ impl BrowserTab {
         self.selection_anchor = None;
     }
 
-    /// `directory` 的列表整个换成新读到的之后：在这个目录里选中、新列表里却没有的（读之前就
-    /// 没了）不再选着，和增量变化删掉条目时一样；子文件夹里的选择不归这次列表管。
-    /// 当前目录整个重读成了 `self.entries`：选中、锚点跟到新列表，没了的去掉（见
-    /// `SelectedPaths::follow_replacement`）。
+    /// 离开现在的位置：展开着的收起来，选中的清掉。是文件夹的话记下选中着什么，回来时接着选（[`Self::choose_as_before`]）。
+    pub(crate) fn leave(&mut self) {
+        let folder = match &self.location {
+            BrowserLocation::Directory(folder) | BrowserLocation::Administrator(folder) => folder,
+            // 不能后退回去的，和回去要重新搜、重新列的。
+            BrowserLocation::Trash | BrowserLocation::Search(_) | BrowserLocation::Network(_) => {
+                self.close_expanded_directories();
+                return self.clear_selection();
+            }
+        };
+        let in_columns = self.view_mode() == BrowserViewMode::Columns;
+        let focused_column = self.selected.as_deref().and_then(Path::parent);
+        let chosen_in = match focused_column.filter(|_| in_columns) {
+            Some(column) => column,
+            None => folder,
+        };
+        let directly_there = |path: &PathBuf| path.parent() == Some(chosen_in);
+        let left = LeftSelection {
+            focus: self.selected.clone().filter(directly_there),
+            paths: self.selected_paths.put_away(chosen_in),
+            anchor: self.selection_anchor.clone().filter(directly_there),
+            revealed: self.revealed_path.clone(),
+            open_column: self.deepest_open_column_directory.clone(),
+        };
+        self.seen_places.leave(self.location.key(), left);
+        self.close_expanded_directories();
+        self.clear_selection();
+    }
+
+    /// 回到了看过的文件夹：离开时选中的接着选着。返回分栏里那时开到哪一栏。没来过的、新去的什么都不选。
+    pub(crate) fn choose_as_before(&mut self) -> Option<PathBuf> {
+        let left = self.seen_places.take_selection(&self.location.key())?;
+        let in_columns = self.view_mode() == BrowserViewMode::Columns;
+        // 那时开着几栏，现在不用分栏看了：选中的在没展开的文件夹里，看不见的不选。
+        if left.open_column.is_some() && !in_columns {
+            return None;
+        }
+        self.selected = left.focus;
+        self.selected_paths = left.paths;
+        self.selection_anchor = left.anchor;
+        self.revealed_path = left.revealed;
+        left.open_column
+    }
+
+    /// `directory` 整个重读成了 `entries`：在它里面选中的、锚点跟到新列表，没了的（读之前就没了）去掉，和增量变化删掉
+    /// 条目时一样（见 `SelectedPaths::follow_replacement`）；别的文件夹里的选择不归这次列表管。
     pub(crate) fn follow_listing_replacement(
         &mut self,
         directory: &Path,
+        entries: &DirectoryEntrySnapshot,
         replacement: Option<&EntryEdit>,
     ) {
         self.selected_paths
-            .follow_replacement(directory, &self.entries, replacement);
-        let entries = &self.entries;
+            .follow_replacement(directory, entries, replacement);
         let missing =
             |path: &Path| path.parent() == Some(directory) && entries.position(path).is_none();
         if self.selected.as_deref().is_some_and(missing) {

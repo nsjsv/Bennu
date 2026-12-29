@@ -367,3 +367,34 @@ fn ranges_in_a_listing_cover_runs_across_words_and_paths_kept_elsewhere() {
     let expected: Vec<usize> = (3..140).chain([150, 170, 199]).collect();
     assert_eq!(covered, expected);
 }
+
+/// 选得少不留着整份列表，一大片的不逐个抄；就地展开的文件夹里的都不带走。
+#[test]
+fn what_is_put_away_is_only_what_was_in_the_folder_itself() {
+    let folder = Path::new("/d");
+    let in_folder = |folder: &str, count: usize| -> DirectoryEntrySnapshot {
+        let paths = (0..count).map(|index| PathBuf::from(format!("{folder}/{index}")));
+        let entries = paths
+            .map(|path| DirectoryEntry::new(path, FileKind::File, EntryMetadata::default(), false));
+        let entries: DirectoryEntrySnapshot = entries.collect();
+        entries.in_directory(Path::new(folder))
+    };
+    for (count, keeps_the_listing) in [(3, false), (3_000, true)] {
+        let entries = in_folder("/d", count);
+        let mut selected = SelectedPaths::default();
+        selected.select_indices(&entries, 0..count);
+        selected.select_indices(&in_folder("/d/open", 5), 0..5);
+
+        let away = selected.put_away(folder);
+
+        assert!(selected.is_empty());
+        assert_eq!(away.len(), count);
+        assert!(away.iter().all(|path| path.parent() == Some(folder)));
+        assert_eq!(away.listing_of(folder).is_some(), keeps_the_listing);
+        // 头一批才列出来几个：从少的那边找，找到的一样。
+        let first = in_folder("/d", 2);
+        let mut found = away.ranges_in(&first);
+        found.sort_by_key(|range| range.start);
+        assert_eq!(found.into_iter().flatten().collect::<Vec<_>>(), [0, 1]);
+    }
+}

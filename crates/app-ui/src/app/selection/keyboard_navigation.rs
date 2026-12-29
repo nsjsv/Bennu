@@ -162,21 +162,26 @@ impl FileBrowser {
         }
         // 先换点名再开栏：要重读的上级和新开的栏都按新规则列。
         tasks.push(self.reveal_path(selection.clone().unwrap_or_else(|| folder.clone())));
-        let mut chain = folder
-            .ancestors()
-            .take_while(|directory| *directory != root)
-            .map(Path::to_path_buf)
-            .collect::<Vec<_>>();
-        chain.reverse();
-        for directory in &chain {
-            tasks.push(self.load_column(directory.clone()));
-        }
-        self.set_deepest_open_column_directory(chain.last().cloned());
+        tasks.push(self.open_columns_down_to(&folder));
         if let Some(selection) = selection {
             self.select_path(selection);
         }
         tasks.extend([self.request_browser_session_save()]);
         Task::batch(tasks)
+    }
+
+    /// 从第一栏一路开到 `folder`（就在第一栏里、或者更深）。
+    pub(in crate::app) fn open_columns_down_to(&mut self, folder: &Path) -> Task<Message> {
+        let root = self.tab().current_directory();
+        let mut chain = folder
+            .ancestors()
+            .take_while(|directory| Some(*directory) != root)
+            .map(Path::to_path_buf)
+            .collect::<Vec<_>>();
+        chain.reverse();
+        self.set_deepest_open_column_directory(chain.last().cloned());
+        let columns = chain.into_iter().map(|folder| self.load_column(folder));
+        Task::batch(columns.collect::<Vec<_>>())
     }
 
     /// 展开 `path`（就地展开、开一栏都是它）：已经开着就不动，没有就建一份“加载中”并去读。
@@ -202,8 +207,10 @@ impl FileBrowser {
             path.clone(),
             &mut expanded,
         );
-        self.tab_mut().expanded_directories.insert(path, expanded);
-        load_expanded_directory_command(request, options, cancellation)
+        let tab = self.tab_mut();
+        tab.expanded_directories.insert(path.clone(), expanded);
+        let followed = tab.listing_to_follow(&path);
+        load_expanded_directory_command(request, options, cancellation, followed)
     }
 
     pub(super) fn open_preview(&mut self) -> Task<Message> {

@@ -253,7 +253,14 @@ impl SelectedPaths {
                         word &= u64::MAX.checked_shl(start + run).unwrap_or(0);
                     }
                 }
-            } else if listing.entries.may_share_paths_with(entries) {
+            } else if !listing.entries.may_share_paths_with(entries) {
+                continue;
+            } else if entries.len() < listing.count {
+                // 从少的那边找：回到选了十万个的文件夹，头一批才列出来一百来个。
+                let chosen = |&index: &usize| listing.position_of(entries[index].path()).is_some();
+                let chosen = (0..entries.len()).filter(chosen);
+                ranges.extend(chosen.map(|index| index..index + 1));
+            } else {
                 ranges.extend(
                     listing
                         .selected_indices()
@@ -399,6 +406,39 @@ impl SelectedPaths {
         self.loose.clear();
         self.len = 0;
         self.open_new_ledger();
+    }
+
+    /// 离开 `directory`：直接在它里面选中的收起来带走，这里清空。别处的（就地展开着、跟着收起来的文件夹里）不要：回来时
+    /// 看不见的不能选着。选得不多的改按路径记，不为几项留着整份列表；一大片的照旧指着列表，逐个抄路径会卡住界面。
+    pub(crate) fn put_away(&mut self, directory: &Path) -> Self {
+        const MANY: usize = 2_000;
+        let mut left = std::mem::take(self);
+        self.open_new_ledger();
+        left.listings.retain(|listing| {
+            let listed = listing.entries.directory();
+            listed.is_none_or(|listed| listed == directory)
+        });
+        if let Some(whole) = left
+            .listings
+            .iter()
+            .find(|listing| listing.count > MANY && listing.entries.directory().is_some())
+        {
+            let mut kept = Self {
+                len: whole.count,
+                listings: vec![whole.clone()],
+                ..Self::default()
+            };
+            kept.open_new_ledger();
+            return kept;
+        }
+        let here = left.iter().filter(|path| path.parent() == Some(directory));
+        here.map(Path::to_path_buf).collect()
+    }
+
+    /// 选中的指着 `directory` 的哪一份列表。
+    pub(crate) fn listing_of(&self, directory: &Path) -> Option<&DirectoryEntrySnapshot> {
+        let mut listings = self.listings.iter().map(|listing| &listing.entries);
+        listings.find(|entries| entries.directory() == Some(directory))
     }
 
     /// 整体换成 `paths`。
@@ -608,8 +648,15 @@ impl SelectedPaths {
         replacement: Option<&EntryEdit>,
     ) {
         let before = self.len;
+        // 整份换掉的，没有「同一路径换了条目」要记：只平移位图，不看新来的那些（可能有十万个）。
         if let Some(edit) = replacement {
-            self.follow_edit(entries, edit);
+            let mut listings = self.listings.iter_mut();
+            if let Some(listing) =
+                listings.find(|listing| listing.entries.revision() == edit.old_revision)
+            {
+                *listing = listing.moved(entries, &edit.runs);
+            }
+            self.listings.retain(|listing| listing.count > 0);
         }
         let stale = |listing: &ListingSelection| {
             listing.entries.directory() == Some(directory)

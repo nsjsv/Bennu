@@ -20,8 +20,8 @@ const LEFT_FOR_LANDING: usize = 1_000;
 pub(super) struct ScanCatchUp {
     changes: Vec<ResolvedEntryChange>,
     order: ListingOrder,
-    /// 正显示着、要被换掉的那份。
-    shown: DirectoryEntrySnapshot,
+    /// 选中的照哪份旧列表跟过来。
+    followed: Option<DirectoryEntrySnapshot>,
     root_groups: Option<RootGroupsRequest>,
 }
 
@@ -29,9 +29,8 @@ impl ScanCatchUp {
     pub(super) fn apply(self, mut read: PrebuiltDirectoryDiscovery) -> PrebuiltDirectoryDiscovery {
         let listing = &mut read.display_entries;
         edit_listing(listing, &mut read.source, &self.changes, &self.order);
-        if read.replacement.is_some() {
-            read.replacement = Some(read.display_entries.replacing(&self.shown));
-        }
+        let followed = self.followed.as_ref();
+        read.replacement = followed.map(|followed| read.display_entries.replacing(followed));
         read.with_root_groups(self.root_groups)
     }
 }
@@ -48,18 +47,17 @@ impl FileBrowser {
         if tab.queued_during_scan(directory, scan_generation) <= LEFT_FOR_LANDING {
             return None;
         }
-        let (shown, root_groups) = if tab.current_directory() == Some(directory) {
-            (tab.entries.clone(), self.root_groups_request(pane_id))
-        } else {
-            let expanded = tab.expanded_directories.get(directory)?;
-            (expanded.entries.clone(), None)
+        let followed = tab.listing_to_follow(directory);
+        let root_groups = match tab.current_directory() == Some(directory) {
+            true => self.root_groups_request(pane_id),
+            false => None,
         };
         let order = ListingOrder::as_scanned(&self.listing_options(pane_id, directory));
         let tab = self.pane_by_id_mut(pane_id)?.tab_mut();
         Some(ScanCatchUp {
             changes: tab.take_changes_queued_during_scan(directory, scan_generation),
             order,
-            shown,
+            followed,
             root_groups,
         })
     }

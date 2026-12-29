@@ -128,7 +128,14 @@ impl FileBrowser {
         for (entries, indices) in batches {
             match owner_of(entries) {
                 Some(owner) => chosen.push((owner, entries.clone(), indices)),
-                // 指着已经换掉的旧列表：按路径到现在的列表里找。
+                // 指着已经换掉的旧列表：按路径到现在的列表里找。回到选了十万个的文件夹，头一批才列出来一百来个，从少的
+                // 那边找。
+                None if pane.entries.len() < indices.len()
+                    && entries.may_share_paths_with(pane.entries) =>
+                {
+                    let found = pane.selected_paths.ranges_in(pane.entries).into_iter();
+                    selected.extend(found.flatten().map(|index| pane.entries[index].path()));
+                }
                 None => selected.extend(
                     indices
                         .iter()

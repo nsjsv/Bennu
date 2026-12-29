@@ -65,10 +65,7 @@ pub(crate) use open_with::{
 mod run_program;
 pub(crate) use run_program::{run_file_command, run_offered_program_command, OfferedProgram};
 mod directory_loading;
-pub(crate) use directory_loading::{
-    load_directory_command, load_expanded_directory_command, reload_directory_command,
-    reload_expanded_directory_command,
-};
+pub(crate) use directory_loading::{load_directory_command, load_expanded_directory_command};
 mod directory_metadata;
 mod listing_resort;
 pub(crate) use directory_metadata::{

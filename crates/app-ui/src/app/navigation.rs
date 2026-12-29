@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 use super::entry_changes::replay_changes_queued_during_current_scan;
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::commands::{load_directory_command, reload_expanded_directory_command};
+use crate::commands::{load_directory_command, load_expanded_directory_command};
 use crate::model::{
     empty_directory_entry_snapshot, pane_entry, AwaitedEntries, BrowserLocation, BrowserPaneId,
     BrowserViewMode, DirectoryCollectionPhase, DirectoryEntrySnapshot, DirectoryLoadRequest,
@@ -158,7 +158,7 @@ impl FileBrowser {
         let tab = pane.tab_mut();
         tab.location = BrowserLocation::Directory(path.clone());
         tab.entries = entries.clone();
-        tab.follow_listing_replacement(&path, replacement.as_ref());
+        tab.follow_listing_replacement(&path, &entries, replacement.as_ref());
         if let Some(keys) = root_groups {
             tab.root_groups.accept(keys);
         }
@@ -219,16 +219,19 @@ impl FileBrowser {
                 tab.back_stack.push(previous);
                 tab.forward_stack.clear();
             }
-            // 新去的从头看；往上走是回到刚才来的地方，和后退一样停在那里。
-            if came_out_of.is_none() {
-                tab.seen_places.forget(&destination.key());
-            }
         }
         self.forget_search_interaction();
         self.arrive_at(destination);
         let tab = self.tab_mut();
-        tab.close_expanded_directories();
-        tab.clear_selection();
+        // 新去的从头看；往上走是回到刚才来的地方，和后退一样停在那里。
+        if mode == NavigationMode::RecordHistory && came_out_of.is_none() {
+            tab.seen_places.forget(&tab.location.key());
+        }
+        // 往上走的选中刚出来的那个（下面），不是上次选中的。
+        let open_column = match came_out_of {
+            None => tab.choose_as_before(),
+            Some(_) => None,
+        };
         tab.directory_collection_phase = DirectoryCollectionPhase::Discovering;
         self.set_entries(empty_directory_entry_snapshot());
         let pane = self.pane_mut();
@@ -240,21 +243,28 @@ impl FileBrowser {
         let (request, cancellation) = self.begin_directory_load(self.active_pane_id(), path);
         // 目录已切换：按新存活树裁剪摘要缓存（内存上界机制）。
         self.prune_list_directory_summaries_to_live_roots();
+        let followed = self.tab().listing_to_follow(&request.path);
         let navigated = Task::batch([
             load_directory_command(
                 request,
                 options,
                 cancellation,
+                followed,
                 self.root_groups_request(self.active_pane_id()),
             ),
             self.request_browser_session_save(),
         ]);
         match came_out_of {
-            None => navigated,
+            None => match open_column {
+                Some(folder) => Task::batch([navigated, self.open_columns_down_to(&folder)]),
+                None => navigated,
+            },
             Some(CameOutOf::Columns { folder, selection }) => {
                 Task::batch([navigated, self.reveal_in_columns(folder, selection)])
             }
             Some(CameOutOf::Folder(child)) => {
+                let tab = self.tab();
+                tab.seen_places.list(&tab.location).show_choice();
                 Task::batch([navigated, self.reveal_and_select(child)])
             }
         }
@@ -311,8 +321,6 @@ impl FileBrowser {
         self.arrive_at(BrowserLocation::Trash);
         let tab = self.tab_mut();
         tab.listing_source = None;
-        tab.close_expanded_directories();
-        tab.clear_selection();
         tab.directory_collection_phase = if cached.is_some() {
             DirectoryCollectionPhase::Ready
         } else {
@@ -392,18 +400,19 @@ impl FileBrowser {
             return self.reload_pane(pane_id);
         }
         let options = self.listing_options(pane_id, path);
-        let Some(expanded) = self
+        let tab = self
             .pane_by_id_mut(pane_id)
-            .and_then(|pane| pane.tab_mut().expanded_directories.get_mut(path))
-        else {
+            .expect("上面刚看过它")
+            .tab_mut();
+        let followed = tab.listing_to_follow(path);
+        let Some(expanded) = tab.expanded_directories.get_mut(path) else {
             // 这个窗格不显示该目录。
             return Task::none();
         };
         expanded.status = expanded.status.reloading();
-        let shown = expanded.entries.clone();
         let (request, cancellation) =
             Self::next_expanded_directory_load_request(pane_id, path.to_path_buf(), expanded);
-        reload_expanded_directory_command(request, options, cancellation, shown)
+        load_expanded_directory_command(request, options, cancellation, followed)
     }
 
     /// 「上一级」去哪；到顶了（根目录、网上邻居最外层、回收站）是 `None`，按钮也据此变灰。

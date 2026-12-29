@@ -146,14 +146,16 @@ impl FileBrowser {
                 tab.back_stack.push(entry);
                 tab.forward_stack.clear();
             }
-            tab.seen_places.forget(&location.key());
         }
         self.arrive_at(location);
         let tab = self.tab_mut();
+        if mode == NavigationMode::RecordHistory {
+            tab.seen_places.forget(&tab.location.key());
+        }
+        // 这几种都不用分栏看。
+        tab.choose_as_before();
         tab.prepared_search = None;
         tab.listing_source = None;
-        tab.close_expanded_directories();
-        tab.clear_selection();
         tab.directory_collection_phase = DirectoryCollectionPhase::Ready;
         self.set_entries(empty_directory_entry_snapshot());
         let pane = self.pane_mut();

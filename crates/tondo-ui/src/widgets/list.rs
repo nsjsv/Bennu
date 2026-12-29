@@ -278,6 +278,11 @@ impl<S: 'static> Widget<S> for List<S> {
             if moved && !(unfolds && carried) && self.cursor_due == CursorDue::Shown {
                 self.cursor_due = CursorDue::Moved;
             }
+            if let (Some(from), Some(to)) = (self.cursor_key(), incoming.cursor_key()) {
+                if from != to {
+                    self.settle_here();
+                }
+            }
             match carried {
                 true => self.glows.carry(&self.selection, &incoming.selection),
                 false => self

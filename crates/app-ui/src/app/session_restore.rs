@@ -123,6 +123,7 @@ impl FileBrowser {
             request,
             options,
             cancellation,
+            None,
             self.root_groups_request(BrowserPaneId::PRIMARY),
         )
     }

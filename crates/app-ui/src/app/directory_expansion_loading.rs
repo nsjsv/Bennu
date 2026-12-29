@@ -111,13 +111,9 @@ impl FileBrowser {
 
             match entries {
                 Ok((entries, source, replacement)) => {
-                    expanded.entries = entries;
+                    expanded.entries = entries.clone();
                     expanded.listing_source = source;
-                    tab.selected_paths.follow_replacement(
-                        &request.path,
-                        &expanded.entries,
-                        replacement.as_ref(),
-                    );
+                    tab.follow_listing_replacement(&request.path, &entries, replacement.as_ref());
                     // 扫描读到的是启动那一刻的磁盘，期间到达的变化排在队里，落地后补上。
                     if !queued_changes.is_empty() {
                         apply_to_expanded_directory(

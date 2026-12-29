@@ -86,10 +86,11 @@ impl FileBrowser {
         )
     }
 
-    /// 活动标签换到 `location`，视图跟着换成那里的。
+    /// 活动标签离开原来的地方，换到 `location`，视图跟着换成那里的。
     pub(super) fn arrive_at(&mut self, location: BrowserLocation) {
         let view_mode = self.view_mode_on_arrival(&location);
         let tab = self.tab_mut();
+        tab.leave();
         tab.location = location;
         tab.choose_view_mode(view_mode);
     }

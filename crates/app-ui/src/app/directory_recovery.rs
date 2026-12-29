@@ -91,6 +91,7 @@ impl FileBrowser {
                 parent_request,
                 options,
                 cancellation,
+                None,
                 self.root_groups_request(request.pane_id),
             ),
             self.request_browser_session_save(),

@@ -1,9 +1,10 @@
-//! 回到看过的地方，停在原来滚到的那里；新去一个地方从头看。
+//! 回到看过的地方，停在原来滚到的那里，离开时选中的还选着；新去一个地方从头看，什么都不选。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use tondo::accesskit::Role;
-use tondo::{Application, Axis, InputEvent, ScrollDelta};
+use tondo::{Application, Axis, InputEvent, Modifiers, PointerButton, ScrollDelta};
 use tondo_ui::{List, MAIN_WINDOW};
 
 use super::test_window::Window;
@@ -73,6 +74,29 @@ fn shown(window: &mut Window) -> Vec<(Option<usize>, i64)> {
         .filter(|node| node.role() == Role::ListBoxOption)
         .filter_map(|node| Some((node.position_in_set(), node.bounds()?.y0.round() as i64)))
         .collect()
+}
+
+/// 点 `name` 那一项，按着 `modifiers`。
+fn click(window: &mut Window, name: &str, modifiers: Modifiers) {
+    let tree = window.runtime.accessibility_tree(MAIN_WINDOW);
+    let mut items = tree.nodes.iter().map(|(_, node)| node);
+    let item = items
+        .find(|node| {
+            node.role() == Role::ListBoxOption
+                && node.label().is_some_and(|label| label.contains(name))
+        })
+        .unwrap_or_else(|| panic!("看不见 {name}"));
+    let at = item.bounds().unwrap();
+    let at = ((at.x0 + at.x1) / 2.0, (at.y0 + at.y1) / 2.0);
+    window.send(InputEvent::Modifiers(modifiers));
+    window.press(at, PointerButton::Primary);
+    window.send(InputEvent::Modifiers(Modifiers::default()));
+}
+
+/// 选中的那几个、焦点在哪一个上。
+fn selection(window: &Window) -> (HashSet<PathBuf>, Option<PathBuf>) {
+    let tab = window.browser().tab();
+    (tab.selected_paths.to_path_set(), tab.selected.clone())
 }
 
 const SCROLLING_DOWN: [BrowserViewMode; 3] = [
@@ -156,6 +180,105 @@ fn each_tab_keeps_the_place_it_was_scrolled_to() {
             assert_eq!(shown(&mut window), top, "{view_mode:?}：没滚过的，{same}");
             switch(&mut window, first, &here);
             assert_eq!(shown(&mut window), left, "{view_mode:?}：切回来，{same}");
+        }
+    }
+}
+
+/// 选中的滚在外面也一样：停在原来的地方，不去找它。
+#[test]
+fn going_back_selects_what_was_selected_without_moving_to_it() {
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    };
+    for view_mode in SCROLLING_DOWN {
+        let root = tempfile::tempdir().unwrap();
+        let (mut window, here, there) = window(view_mode, root.path());
+        click(&mut window, "001.txt", Modifiers::default());
+        click(&mut window, "003.txt", ctrl);
+        let chosen = selection(&window);
+        assert_eq!(chosen.0.len(), 2, "{view_mode:?}");
+        scroll(&mut window, 12.0);
+        let left = shown(&mut window);
+
+        go(&mut window, &there);
+        assert_eq!(selection(&window), Default::default(), "{view_mode:?}");
+        press(&mut window, ShortcutAction::NavigateBack, &here);
+        assert_eq!(selection(&window), chosen, "{view_mode:?}：后退");
+        assert_eq!(shown(&mut window), left, "{view_mode:?}：没去找选中的");
+        press(&mut window, ShortcutAction::NavigateForward, &there);
+        assert_eq!(selection(&window), Default::default(), "{view_mode:?}");
+        go(&mut window, &here);
+        assert_eq!(
+            selection(&window),
+            Default::default(),
+            "{view_mode:?}：又新去一次，什么都不选"
+        );
+    }
+}
+
+/// 离开的工夫删掉的不再选着：接着按删除键、复制，动的只是看得见的。
+#[test]
+fn what_was_deleted_meanwhile_is_not_selected_again() {
+    for view_mode in SCROLLING_DOWN {
+        for gone in ["001.txt", "003.txt"] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut window, here, there) = window(view_mode, root.path());
+            click(&mut window, "001.txt", Modifiers::default());
+            let ctrl = Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            };
+            click(&mut window, "003.txt", ctrl);
+            go(&mut window, &there);
+            std::fs::remove_file(here.join(gone)).unwrap();
+            press(&mut window, ShortcutAction::NavigateBack, &here);
+            let (chosen, focus) = selection(&window);
+            assert_eq!(chosen.len(), 1, "{view_mode:?}");
+            assert!(!chosen.contains(&here.join(gone)), "{view_mode:?}");
+            assert_ne!(focus, Some(here.join(gone)), "{view_mode:?}");
+        }
+    }
+}
+
+#[test]
+fn going_back_in_columns_opens_the_columns_that_were_open() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut window, here, there) = window(BrowserViewMode::Columns, root.path());
+    let inside = here.join("inside");
+    std::fs::write(inside.join("deep.txt"), "").unwrap();
+    let read = |folder: PathBuf| {
+        move |browser: &FileBrowser| {
+            let open = browser.tab().expanded_directories.get(&folder);
+            open.is_some_and(|open| !open.entries.is_empty())
+        }
+    };
+    click(&mut window, "inside", Modifiers::default());
+    window.work_until(read(inside.clone()));
+    window.settle();
+    click(&mut window, "deep.txt", Modifiers::default());
+    let chosen = selection(&window);
+    assert_eq!(chosen.1, Some(inside.join("deep.txt")));
+
+    for gone in [false, true] {
+        go(&mut window, &there);
+        if gone {
+            std::fs::remove_file(inside.join("deep.txt")).unwrap();
+            std::fs::write(inside.join("other.txt"), "").unwrap();
+        }
+        window.begin(|shell| {
+            let _runtime = shell.executor.enter();
+            let back = shell.browser.invoke_shortcut(ShortcutAction::NavigateBack);
+            shell.spawn(back);
+        });
+        window.work_until(read(inside.clone()));
+        window.settle();
+        let tab = window.browser().tab();
+        assert_eq!(tab.current_directory(), Some(here.as_path()));
+        assert_eq!(tab.deepest_open_column_directory, Some(inside.clone()));
+        match gone {
+            false => assert_eq!(selection(&window), chosen),
+            true => assert_eq!(selection(&window), Default::default()),
         }
     }
 }

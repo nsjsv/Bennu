@@ -6,7 +6,7 @@ use crate::task::Task;
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
-use crate::commands::{reload_directory_command, reload_expanded_directory_command};
+use crate::commands::{load_directory_command, load_expanded_directory_command};
 use crate::model::{
     BrowserLocation, BrowserPaneId, DirectoryCollectionPhase, LocationKey, Message,
 };
@@ -149,17 +149,18 @@ impl FileBrowser {
         self.retract_global_error(GlobalErrorSource::DirectoryLoad);
 
         let mut commands = self.refresh_expanded_directory_commands(pane_id);
-        let shown = self
+        let followed = self
             .pane_by_id(pane_id)
-            .map(|pane| pane.tab().entries.clone())
-            .unwrap_or_default();
+            .expect("a reload targets an existing pane")
+            .tab()
+            .listing_to_follow(&current_dir);
         let options = self.listing_options(pane_id, &current_dir);
         let (request, cancellation) = self.begin_directory_load(pane_id, current_dir);
-        commands.push(reload_directory_command(
+        commands.push(load_directory_command(
             request,
             options,
             cancellation,
-            shown,
+            followed,
             self.root_groups_request(pane_id),
         ));
         Task::batch(commands)
@@ -184,19 +185,16 @@ impl FileBrowser {
             .into_iter()
             .filter_map(|path| {
                 let options = self.listing_options(pane_id, &path);
-                let expanded = self
-                    .pane_by_id_mut(pane_id)?
-                    .tab_mut()
-                    .expanded_directories
-                    .get_mut(&path)?;
-                let shown = expanded.entries.clone();
+                let tab = self.pane_by_id_mut(pane_id)?.tab_mut();
+                let followed = tab.listing_to_follow(&path);
+                let expanded = tab.expanded_directories.get_mut(&path)?;
                 let (request, cancellation) =
                     Self::next_expanded_directory_load_request(pane_id, path, expanded);
-                Some(reload_expanded_directory_command(
+                Some(load_expanded_directory_command(
                     request,
                     options,
                     cancellation,
-                    shown,
+                    followed,
                 ))
             })
             .collect()

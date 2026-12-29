@@ -434,6 +434,50 @@ fn a_renamed_file_is_not_silently_written_under_its_old_name() {
     assert_eq!(desk.on_disk(), b"more one\n");
 }
 
+/// 「仍然保存」连点两下、存着的时候点：一次写完再写下一次，不再问，写进去的是最后的样子。
+#[test]
+fn saving_anyway_waits_for_the_save_under_way() {
+    let mut desk = Desk::editing(b"one\n");
+    desk.type_words("more ");
+    std::fs::remove_file(desk.path()).unwrap();
+    desk.ctrl("s");
+    desk.work_until(|shell| shell.articles[0].problem.is_some());
+    desk.settle();
+    desk.click("Save Anyway");
+    desk.click("Save Anyway");
+    desk.work_a_while();
+    assert_eq!(desk.on_disk(), b"more one\n");
+    assert!(!desk.told("moved or deleted"));
+
+    desk.type_words("and ");
+    std::fs::remove_file(desk.path()).unwrap();
+    desk.ctrl("s");
+    desk.work_until(|shell| shell.articles[0].problem.is_some());
+    desk.settle();
+    desk.ctrl("s");
+    desk.click("Save Anyway");
+    desk.work_a_while();
+    assert_eq!(desk.on_disk(), b"more and one\n");
+    assert!(!desk.told("moved or deleted"));
+}
+
+/// 点了「重新载入」还没读完就点「仍然保存」：听后一个的，写进去的字还在窗口里。
+#[test]
+fn a_save_called_for_while_reloading_wins() {
+    let mut desk = Desk::editing(b"one\n");
+    desk.type_words("more ");
+    std::fs::write(desk.path(), "elsewhere\n").unwrap();
+    desk.ctrl("s");
+    desk.work_until(|shell| shell.articles[0].problem.is_some());
+    desk.settle();
+    desk.click("Reload");
+    desk.click("Save Anyway");
+    desk.work_a_while();
+    assert_eq!(desk.on_disk(), b"more one\n");
+    assert_eq!(desk.article().draft.text(), "more one\n");
+    assert_eq!(desk.titles(), ["README.md"]);
+}
+
 /// 存不回去的不进编辑器：还是预览，说为什么。
 #[test]
 fn a_file_that_cannot_be_written_back_stays_a_preview_and_says_why() {

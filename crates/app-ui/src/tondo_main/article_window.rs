@@ -44,14 +44,23 @@ pub(super) struct Article {
     saved: u64,
     /// 正在往盘上写的是第几次改的。
     writing: Option<u64>,
-    /// 写着的时候又要存：写完接着写后来改的。
-    save_again: bool,
+    /// 写着的时候又要存：写完再来一次。
+    save_again: Option<Saving>,
     /// 顶上那一条说的：没存成，或者别处动过它。
     problem: Option<SaveProblem>,
     leaving: Leaving,
     size: (u32, u32),
     state: WindowState,
     activation: Option<Activation>,
+}
+
+/// 盘上那份在别处动过，存的时候怎么办。写着的时候要了两种，听后面这种。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Saving {
+    /// 不写，问。
+    Asking,
+    /// 盖掉。
+    Anyway,
 }
 
 /// 要关窗口走到了哪一步。
@@ -71,6 +80,11 @@ impl Article {
 
     fn unsaved(&self) -> bool {
         self.draft.revision() != self.saved
+    }
+
+    /// 盘上还是 `known` 的时候派出去的活，做完时这里已经又往上写了。
+    fn written_since(&self, known: &OnDisk) -> bool {
+        self.writing.is_some() || self.on_disk != *known
     }
 
     fn name(&self) -> String {
@@ -137,7 +151,7 @@ fn header(shell: &MainShell, article: &Article) -> Element<MainShell> {
     let save = (article.unsaved()).then(|| {
         let save = button(tr!("Save"))
             .primary()
-            .on_press(move |shell: &mut MainShell| shell.save_article(window));
+            .on_press(move |shell: &mut MainShell| shell.save_article(window, Saving::Asking));
         tooltip(save, tr!("Save (Ctrl+S)")).into()
     });
     let mut right = vec![reveal(save).into()];
@@ -154,7 +168,7 @@ fn problem_notice(shell: &MainShell, article: &Article) -> Option<Element<MainSh
     let save_anyway = || {
         button(tr!("Save Anyway"))
             .plain()
-            .on_press(move |shell: &mut MainShell| shell.write_article(window, OnDisk::overwrite))
+            .on_press(move |shell: &mut MainShell| shell.save_article(window, Saving::Anyway))
             .into()
     };
     let reload = || {
@@ -211,7 +225,7 @@ fn leaving_dialog(article: &Article) -> Element<MainShell> {
     let stay = move |shell: &mut MainShell| shell.article(window).leaving = Leaving::Staying;
     let save = move |shell: &mut MainShell| {
         shell.article(window).leaving = Leaving::OnceSaved;
-        shell.save_article(window);
+        shell.save_article(window, Saving::Asking);
     };
     let content = framed(
         tr!("Save changes to “%1”?", article.name()),
@@ -315,7 +329,7 @@ impl MainShell {
             view,
             on_disk: read.on_disk,
             writing: None,
-            save_again: false,
+            save_again: None,
             problem: None,
             leaving: Leaving::Staying,
             size,
@@ -325,29 +339,27 @@ impl MainShell {
         self.dispatch(Message::ArticlesOpened);
     }
 
-    fn save_article(&mut self, window: WindowId) {
+    /// 一次只写一份：两次叠着写，盘上留下的不一定是后一次的。
+    fn save_article(&mut self, window: WindowId, saving: Saving) {
         let article = self.article(window);
         if article.writing.is_some() {
-            article.save_again = true;
-        } else if article.unsaved() {
-            self.write_article(window, OnDisk::save);
+            article.save_again = article.save_again.max(Some(saving));
+        } else if saving == Saving::Anyway || article.unsaved() {
+            self.write_article(window, saving);
         }
     }
 
-    fn write_article<Written>(
-        &mut self,
-        window: WindowId,
-        write: impl FnOnce(OnDisk, PathBuf, String) -> Written,
-    ) where
-        Written: Future<Output = Result<OnDisk, SaveProblem>> + Send + 'static,
-    {
+    fn write_article(&mut self, window: WindowId, saving: Saving) {
         let article = self.article(window);
         article.writing = Some(article.draft.revision());
-        let work = write(
-            article.on_disk.clone(),
-            article.path.clone(),
-            article.draft.text(),
-        );
+        let (on_disk, path) = (article.on_disk.clone(), article.path.clone());
+        let text = article.draft.text();
+        let work = async move {
+            match saving {
+                Saving::Asking => on_disk.save(path, text).await,
+                Saving::Anyway => on_disk.overwrite(path, text).await,
+            }
+        };
         self.after(work, move |shell, outcome| {
             shell.article_written(window, outcome);
         });
@@ -358,23 +370,28 @@ impl MainShell {
             return;
         };
         let written = article.writing.take().expect("写着的才会写完");
-        let again = std::mem::take(&mut article.save_again);
-        match outcome {
-            Ok(on_disk) => {
+        let again = article.save_again.take();
+        match (outcome, again) {
+            (Ok(on_disk), _) => {
                 article.on_disk = on_disk;
                 article.saved = written;
                 article.problem = None;
             }
-            Err(problem) => {
+            // 要问的已经答了。
+            (Err(SaveProblem::Elsewhere(_)), Some(Saving::Anyway)) => {
+                return self.write_article(window, Saving::Anyway);
+            }
+            (Err(problem), _) => {
                 article.problem = Some(problem);
                 article.leaving = Leaving::Staying;
                 return;
             }
         }
-        if again && article.unsaved() {
-            self.save_article(window);
-        } else if article.leaving == Leaving::OnceSaved {
-            self.leave_article(window);
+        let leaving = article.leaving;
+        match again.filter(|_| article.unsaved()) {
+            Some(saving) => self.save_article(window, saving),
+            None if leaving == Leaving::OnceSaved => self.leave_article(window),
+            None => {}
         }
     }
 
@@ -411,8 +428,8 @@ impl MainShell {
             let Some(article) = shell.article_if_open(window) else {
                 return;
             };
-            if article.writing.is_some() || article.on_disk != known {
-                // 看的时候存了一次：存的时候自己会比。
+            if article.written_since(&known) {
+                // 存的时候自己会比。
                 return;
             }
             match changed {
@@ -434,11 +451,16 @@ impl MainShell {
     fn reload_article(&mut self, window: WindowId) {
         let article = self.article(window);
         let revision = article.draft.revision();
-        let read = EditableText::read_again(article.path.clone(), article.on_disk.clone());
+        let known = article.on_disk.clone();
+        let read = EditableText::read_again(article.path.clone(), known.clone());
         self.after(read, move |shell, read| {
             let Some(article) = shell.article_if_open(window) else {
                 return;
             };
+            if article.written_since(&known) {
+                // 又说要存这里的：读到的不要了。
+                return;
+            }
             article.problem = match read {
                 Ok(_) if article.draft.revision() != revision => {
                     // 读的时候又打了字：不冲掉。
@@ -466,7 +488,7 @@ impl MainShell {
             return false;
         }
         match key.text.as_deref().map(str::to_ascii_lowercase).as_deref() {
-            Some("s") => self.save_article(window),
+            Some("s") => self.save_article(window, Saving::Asking),
             Some("w") => self.leave_article(window),
             Some("=" | "+") => self.zoom_article(window, TextViewChange::ZoomIn),
             Some("-" | "_") => self.zoom_article(window, TextViewChange::ZoomOut),

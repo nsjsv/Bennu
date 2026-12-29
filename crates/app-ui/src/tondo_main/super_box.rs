@@ -114,7 +114,7 @@ fn panel<'a>(shell: &'a MainShell, super_box: &'a SuperBox) -> Element<MainShell
 fn field(super_box: &SuperBox) -> Element<MainShell> {
     let mode = super_box.mode();
     let input = text_input(super_box.input())
-        .placeholder(placeholder(mode))
+        .placeholder(mode.prompt())
         .focused(true)
         .on_change(|shell: &mut MainShell, text| {
             shell.dispatch(send(SuperBoxMessage::InputChanged(text)));
@@ -214,20 +214,8 @@ fn tab_list(list: &TabList) -> Element<MainShell> {
         .into()
 }
 
-fn placeholder(mode: BoxMode) -> String {
-    match mode {
-        BoxMode::Search => tr!("Find a feature, action, setting or favorite"),
-        BoxMode::Files => tr!("Find files in the index"),
-        BoxMode::Path => tr!("Go to a path; ~ is your home folder"),
-        BoxMode::New => tr!("Name of the new file; end it with / for a folder"),
-        BoxMode::Rename => tr!("New name; {n} numbers several items"),
-        BoxMode::Shell => tr!("A command for your shell"),
-        BoxMode::Calculate => tr!("A sum or a unit conversion"),
-        BoxMode::Send => tr!("Which device to send the selected items to"),
-    }
-}
-
-/// 没有结果时的一行：框是空的就说这个模式能做什么，打了字就说正在找或者没找到。
+/// 没有结果时的一行：框是空的就写最用得上的一句（别的用法在快捷键一览里），打了字就说正在找
+/// 或者没找到。
 fn empty_hint(super_box: &SuperBox) -> String {
     if !super_box.input().trim().is_empty() {
         return match super_box.find_status() {
@@ -236,28 +224,14 @@ fn empty_hint(super_box: &SuperBox) -> String {
         };
     }
     match super_box.mode() {
-        BoxMode::Files => tr!(
-            "Type what to look for. type:, time:, size: and tag: narrow it down, for example type:images time:7d size:>10m tag:work. Ctrl+Enter opens the search page, Ctrl+S saves it as a smart folder in the sidebar."
-        ),
-        BoxMode::Shell => tr!(
-            "Type a command. It runs in this folder with your shell, the selected items are its arguments (\"$@\", in fish $argv). Tab completes, → takes the faded suggestion. Full-screen programs move to the terminal panel; Ctrl+Enter runs the command there."
-        ),
-        BoxMode::Search => tr!(
-            "Type to find what to do. Start with f:, g:, n:, s:, = or @ to find files, go to a path, make a new item, run a command, work out a sum or send the selection; Tab in an empty box lists them. *.mp4 | an action runs actions on files."
-        ),
-        BoxMode::Path => tr!(
-            "Type a path, or start with / or ~ in search. Tab completes it, → takes the faded suggestion."
-        ),
+        BoxMode::Search => tr!("Press Tab for other modes: files, commands, sums…"),
+        BoxMode::Files => tr!("Filters work too: type:images time:7d size:>10m tag:work"),
+        BoxMode::Path => tr!("Tab completes, → takes the faded suggestion"),
         BoxMode::New => tr!("Type a name; end it with / to make a folder"),
-        BoxMode::Calculate => tr!(
-            "Type a sum: + - * / ^, brackets, % and units, for example 2^10 or 1 GiB to MB. Enter copies the answer."
-        ),
-        BoxMode::Send => tr!(
-            "Type part of a device's name. Enter sends the selected items to it."
-        ),
-        BoxMode::Rename => tr!(
-            "Type the new name. With several items selected it is a pattern: {n} is the number, {name}, {stem} and {ext} the old name, for example photo-{n}.{ext}."
-        ),
+        BoxMode::Rename => tr!("For several items, write it like photo-{n}.{ext}"),
+        BoxMode::Shell => tr!("Runs in this folder, with the selected items as arguments"),
+        BoxMode::Calculate => tr!("For example 2^10 or 1 GiB to MB; Enter copies the answer"),
+        BoxMode::Send => tr!("Type a device's name, then press Enter"),
     }
 }
 

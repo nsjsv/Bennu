@@ -332,7 +332,7 @@ impl TransferPage {
         described_group(
             tr!("Favorite devices"),
             tr!(
-                "Press Enter to save a name. Clear it and press Enter to use the device's own name again. Files from favorite devices are accepted automatically."
+                "Press Enter to save a name. Clear it and press Enter to use the device's own name again."
             ),
             rows.collect(),
         )

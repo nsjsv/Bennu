@@ -254,9 +254,7 @@ impl FileBrowser {
             || self.file_drop_prompt.is_some()
             || self.transfer_conflict.is_some()
         {
-            self.show_global_error(tr!(
-                "Finish the current file operation prompt before dropping files"
-            ));
+            self.show_global_error(tr!("Answer the open dialog before dropping files"));
             return Task::none();
         }
         self.open_with = None;

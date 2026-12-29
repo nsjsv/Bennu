@@ -162,7 +162,7 @@ pub(super) fn page_render_plan(
     {
         (
             target_width,
-            u32::try_from(target_height).map_err(|_| tr!("PDF page is too tall"))?,
+            u32::try_from(target_height).map_err(|_| tr!("This page is too large to preview"))?,
             if page.quarter_turn {
                 DocumentScaleAxis::Height(target_width)
             } else {
@@ -191,14 +191,14 @@ pub(super) fn page_render_plan(
         || height > MAX_DOCUMENT_PAGE_EDGE
         || u64::from(width).saturating_mul(u64::from(height)) > MAX_DOCUMENT_PAGE_PIXELS
     {
-        return Err(tr!("PDF page exceeds the rendering pixel budget"));
+        return Err(tr!("This page is too large to preview"));
     }
     let estimated_rgba_bytes = u64::from(width)
         .checked_mul(u64::from(height))
         .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or_else(|| tr!("PDF page rendering size overflowed"))?;
+        .ok_or_else(|| tr!("This page is too large to preview"))?;
     if estimated_rgba_bytes > MAX_READY_DOCUMENT_RGBA_BYTES {
-        return Err(tr!("PDF page exceeds the preview memory budget"));
+        return Err(tr!("This page is too large to preview"));
     }
     Ok(DocumentPageRenderPlan {
         width,

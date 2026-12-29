@@ -77,7 +77,7 @@ fn cumulative_layout_height_overflow_is_rejected() {
     )
     .unwrap_err();
 
-    assert_eq!(error, "PDF document layout height overflowed");
+    assert_eq!(error, "This PDF is too long to preview");
 }
 
 #[test]

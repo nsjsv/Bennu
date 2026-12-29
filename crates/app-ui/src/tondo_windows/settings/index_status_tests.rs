@@ -149,7 +149,7 @@ fn diagnostic_copy_uses_stable_user_facing_text() {
     );
     assert!(
         diagnostic_recommendation(SearchServiceDiagnosticKind::ComponentIncompatible)
-            .contains("Reinstall")
+            .contains("reinstall Bennu")
     );
 }
 

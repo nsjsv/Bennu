@@ -269,7 +269,7 @@ fn mixed_local_and_network_delete_is_rejected() {
     assert!(browser.destructive_action_confirmation.is_none());
     assert_eq!(
         browser.current_error(),
-        Some("Delete local and remote items separately so local files can use Trash")
+        Some("Network items have no Trash; delete them separately from local ones")
     );
 }
 

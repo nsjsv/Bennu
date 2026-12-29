@@ -327,14 +327,14 @@ fn rendered_page(
     ppm: &[u8],
 ) -> Result<DocumentPageRenderResult, String> {
     if ppm.is_empty() {
-        return Err(tr!("Poppler produced an empty PDF page image"));
+        return Err(tr!("Poppler drew nothing for this page"));
     }
     let page = page_ppm::parse_page_ppm(ppm, &request.plan).map_err(|error| match error {
         page_ppm::PagePpmError::Malformed(reason) => {
             tr!("Could not inspect rendered PDF page: %1", reason)
         }
         page_ppm::PagePpmError::OverBudget => {
-            tr!("Rendered PDF page exceeds the planned rendering budget")
+            tr!("This page is too large to preview")
         }
     })?;
     let rgba_bytes = page.rgba.len() as u64;

@@ -385,7 +385,7 @@ fn palette_items(shell: &MainShell, editing: &ToolbarEditing) -> Element<MainShe
     column![
         text(tr!("Customize Toolbars")).size(TextSize::Title),
         paragraph(tr!(
-            "Drag items onto the bars at the top or bottom; drag one off a bar to remove it. Buttons next to each other join into one group, and a separator between them splits it. Right-click an action or device on a bar to change its icon."
+            "Drag items onto the bars at the top or bottom; drag one off to remove it. Right-click an action or device to change its icon."
         ))
         .size(TextSize::Caption)
         .tone(Tone::Muted)

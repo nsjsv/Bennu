@@ -6,6 +6,7 @@ use super::key_press::KeyPress;
 use super::keymap::{LiveKeymap, ShortcutTarget};
 use super::letter_layer::LetterMode;
 use crate::actions::ActionId;
+use crate::super_box::BoxMode;
 
 pub(crate) struct HelpSection {
     pub(crate) title: String,
@@ -85,6 +86,7 @@ pub(crate) fn shortcut_help_sections<'a>(
     if letter_mode == LetterMode::Vim {
         sections.push(vim_section());
     }
+    sections.push(super_box_section());
     sections.extend(preview_sections());
     sections
 }
@@ -135,6 +137,41 @@ fn vim_section() -> HelpSection {
             row("cc", A::CopyPath.label()),
             row("gh", A::NavigateHome.label()),
         ],
+    }
+}
+
+fn super_box_section() -> HelpSection {
+    let mut rows = vec![
+        row("Tab", tr!("Complete, or list the modes in an empty box")),
+        row("→", tr!("Take the faded suggestion")),
+        row("Shift+Tab", tr!("Next mode")),
+    ];
+    let tagged = |mode: BoxMode| mode.tag().map(|tag| row(tag, mode.prompt()));
+    rows.extend(BoxMode::ALL.into_iter().filter_map(tagged));
+    rows.extend([
+        row("/  ~", tr!("Also starts a path")),
+        row(
+            tr!("type: time: size: tag:"),
+            tr!("Narrow down the files, like type:images size:>10m"),
+        ),
+        row(
+            "{n} {name} {stem} {ext}",
+            tr!("In a new name: number, old name, old name without extension, extension"),
+        ),
+        row("$@", tr!("The selected items in a command ($argv in fish)")),
+        row(
+            tr!("*.mp4 | action"),
+            tr!("Run an action on the matching files"),
+        ),
+        row(
+            "Ctrl+Enter",
+            tr!("Open the search page, or run the command in the terminal panel"),
+        ),
+        row("Ctrl+S", tr!("Save as a smart folder or an action")),
+    ]);
+    HelpSection {
+        title: tr!("Super Box"),
+        rows,
     }
 }
 
@@ -214,6 +251,14 @@ mod tests {
                 .map(|row| row.keys.as_str()),
             Some("—")
         );
+    }
+
+    #[test]
+    fn the_sheet_lists_every_super_box_tag() {
+        let section = super_box_section();
+        for tag in BoxMode::ALL.into_iter().filter_map(BoxMode::tag) {
+            assert!(section.rows.iter().any(|row| row.keys == tag), "{tag}");
+        }
     }
 
     #[test]

@@ -75,7 +75,7 @@ impl ShortcutsPage {
             vec![setting(
                 tr!("Letter Keys"),
                 Some(Note::Hint(tr!(
-                    "What plain letters do in the file list. With Vim commands, h j k l move, y x p copy, cut and paste, d moves to the trash and / jumps to a name; F1 lists them all."
+                    "What plain letters do in the file list. With Vim commands on, F1 lists the keys."
                 ))),
                 self.letters.segmented(Message::LetterModeSelected),
             )],

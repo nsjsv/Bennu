@@ -313,9 +313,7 @@ impl State {
                 DocumentPageView::Ready(handle) => (host.picture(handle), None),
                 DocumentPageView::Error(error) => (None, Some(error.to_owned())),
                 DocumentPageView::Loading => (None, Some(tr!("Rendering page..."))),
-                DocumentPageView::Deferred => {
-                    (None, Some(tr!("Page deferred by preview memory limit")))
-                }
+                DocumentPageView::Deferred => (None, Some(tr!("Scroll here to show this page"))),
             };
             let (mut arrival, scaled) = before
                 .iter()

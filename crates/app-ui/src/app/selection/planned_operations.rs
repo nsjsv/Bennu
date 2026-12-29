@@ -213,7 +213,7 @@ fn plan_trash(paths: Vec<PathBuf>, network_mounts: &[PathBuf]) -> PlannedOperati
         PlannedOperation::Ask(DestructiveActionConfirmation::DeletePermanently { paths })
     } else {
         PlannedOperation::Refuse(tr!(
-            "Delete local and remote items separately so local files can use Trash"
+            "Network items have no Trash; delete them separately from local ones"
         ))
     }
 }

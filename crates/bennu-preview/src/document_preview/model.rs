@@ -507,7 +507,7 @@ impl PagedDocumentPreview {
             let Ok(plan) = page_render_plan(self.pages[page_index], self.width_bucket) else {
                 self.in_flight.remove(&page_index);
                 self.failures
-                    .insert(page_index, tr!("PDF page exceeds the rendering budget"));
+                    .insert(page_index, tr!("This page is too large to preview"));
                 continue;
             };
             requests.push(DocumentPageRenderRequest {
@@ -569,12 +569,12 @@ impl PagedDocumentPreview {
             self.display_heights.push(height);
             top += height;
             if !top.is_finite() {
-                return Err(tr!("PDF document layout height overflowed"));
+                return Err(tr!("This PDF is too long to preview"));
             }
             if index + 1 < self.pages.len() {
                 top += DOCUMENT_PAGE_GAP;
                 if !top.is_finite() {
-                    return Err(tr!("PDF document layout height overflowed"));
+                    return Err(tr!("This PDF is too long to preview"));
                 }
             }
         }

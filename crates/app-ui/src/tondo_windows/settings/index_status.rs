@@ -426,25 +426,31 @@ fn diagnostic_title(kind: SearchServiceDiagnosticKind) -> String {
     match kind {
         SearchServiceDiagnosticKind::EndpointTimedOut => tr!("Search service response is delayed"),
         SearchServiceDiagnosticKind::EndpointUnavailable => tr!("Cannot reach the search service"),
-        SearchServiceDiagnosticKind::ServiceChanging => tr!("Search service is changing"),
-        SearchServiceDiagnosticKind::ServiceUnverified => tr!("Cannot verify the search service"),
+        SearchServiceDiagnosticKind::ServiceChanging => {
+            tr!("Search service is starting or stopping")
+        }
+        SearchServiceDiagnosticKind::ServiceUnverified => {
+            tr!("Could not check the search service")
+        }
         SearchServiceDiagnosticKind::EndpointInvalid => {
-            tr!("Search service connection is inconsistent")
+            tr!("The search service gave a wrong answer")
         }
         SearchServiceDiagnosticKind::ComponentIncompatible => {
-            tr!("Search service components do not match")
+            tr!("The search service and Bennu are different versions")
         }
         SearchServiceDiagnosticKind::RecoveryFailed => tr!("Could not restart the search service"),
-        SearchServiceDiagnosticKind::ServiceDegraded => tr!("Search service needs attention"),
+        SearchServiceDiagnosticKind::ServiceDegraded => tr!("Search service has a problem"),
         SearchServiceDiagnosticKind::ServiceFailed => tr!("Search service stopped working"),
         SearchServiceDiagnosticKind::IndexedQueriesUnavailable => {
             tr!("Indexed search is temporarily unavailable")
         }
         SearchServiceDiagnosticKind::IndexFailed => tr!("Index update failed"),
         SearchServiceDiagnosticKind::IndexMaintenanceDegraded => {
-            tr!("Index maintenance needs attention")
+            tr!("Updating the index has a problem")
         }
-        SearchServiceDiagnosticKind::IndexMaintenanceFailed => tr!("Index maintenance stopped"),
+        SearchServiceDiagnosticKind::IndexMaintenanceFailed => {
+            tr!("The index is no longer updated")
+        }
     }
 }
 
@@ -452,30 +458,28 @@ fn diagnostic_recommendation(kind: SearchServiceDiagnosticKind) -> String {
     match kind {
         SearchServiceDiagnosticKind::EndpointTimedOut
         | SearchServiceDiagnosticKind::EndpointUnavailable
-        | SearchServiceDiagnosticKind::ServiceChanging => tr!(
-            "Wait for automatic rechecking. If the problem continues, restart the index service."
-        ),
-        SearchServiceDiagnosticKind::ServiceUnverified => tr!(
-            "Review the technical details. Restart the index service if the problem continues."
-        ),
+        | SearchServiceDiagnosticKind::ServiceChanging
+        | SearchServiceDiagnosticKind::ServiceUnverified => {
+            tr!("It is checked again automatically. If this stays, restart the index service.")
+        }
         SearchServiceDiagnosticKind::EndpointInvalid => {
-            tr!("Restart the index service to establish a verified connection.")
+            tr!("Restart the index service to connect again.")
         }
         SearchServiceDiagnosticKind::ComponentIncompatible => {
-            tr!("Reinstall the search components from the current Bennu package.")
+            tr!("Restart the index service. If they still differ, reinstall Bennu.")
         }
-        SearchServiceDiagnosticKind::RecoveryFailed => tr!(
-            "Review the technical details. Use force restart only if the service remains unresponsive."
-        ),
+        SearchServiceDiagnosticKind::RecoveryFailed => {
+            tr!("If it still does not respond, use Force Restart.")
+        }
         SearchServiceDiagnosticKind::ServiceDegraded
         | SearchServiceDiagnosticKind::IndexedQueriesUnavailable
         | SearchServiceDiagnosticKind::IndexMaintenanceDegraded => {
-            tr!("Search may use a slower fallback while the service recovers.")
+            tr!("Search may be slower until this recovers.")
         }
         SearchServiceDiagnosticKind::ServiceFailed
         | SearchServiceDiagnosticKind::IndexFailed
         | SearchServiceDiagnosticKind::IndexMaintenanceFailed => {
-            tr!("Restart the index service. Existing index data and settings will be kept.")
+            tr!("Restart the index service. The index and settings are kept.")
         }
     }
 }

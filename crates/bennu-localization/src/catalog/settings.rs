@@ -125,9 +125,9 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Menu", "菜单"),
     ("Network", "网络"),
     ("Remote List Thumbnails", "远程位置列表缩略图"),
-    ("When enabled, images and videos on remote locations may use more data.", "启用后，远程位置中的图片和视频可能会使用更多流量。"),
+    ("When enabled, images and videos on remote locations may use more data.", "打开后，看远程位置的图片和视频会多用流量。"),
     ("Enter a whole number from 0 to 3.", "请输入 0 到 3 的整数。"),
-    ("Enter an extension like txt (a leading dot is optional).", "请输入类似 txt 的后缀（前导点可省略）。"),
+    ("Enter an extension like txt (a leading dot is optional).", "写一个后缀，比如 txt。"),
     ("Extra Text Extensions", "额外当作文本的后缀"),
     ("Extra Audio Extensions", "额外当作音频的后缀"),
     ("Extra Video Extensions", "额外当作视频的后缀"),
@@ -154,8 +154,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "在 LocalSend 窗口里点设备右边的 ☆ 收藏它。收藏设备发来的文件会自动接收。",
     ),
     (
-        "Press Enter to save a name. Clear it and press Enter to use the device's own name again. Files from favorite devices are accepted automatically.",
-        "改完名字按回车保存；清空后按回车，恢复成对方设备的名字。收藏设备发来的文件会自动接收。",
+        "Press Enter to save a name. Clear it and press Enter to use the device's own name again.",
+        "改完名字按回车保存；清空后按回车，恢复成对方设备的名字。",
     ),
     ("Receive files", "接收文件"),
     ("Confirm incoming files", "接收确认"),
@@ -199,7 +199,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Hide from Sidebar", "从侧栏隐藏"),
     ("Jump to: %1", "跳转：%1"),
     ("Letter Keys", "字母键"),
-    ("What plain letters do in the file list. With Vim commands, h j k l move, y x p copy, cut and paste, d moves to the trash and / jumps to a name; F1 lists them all.", "在文件列表里直接按字母时做什么。选 vim 命令时，h j k l 移动，y x p 复制、剪切、粘贴，d 移到回收站，/ 跳到名字；按 F1 看全部。"),
+    ("What plain letters do in the file list. With Vim commands on, F1 lists the keys.", "在文件列表里直接按字母时做什么。选了 vim 命令，按 F1 看有哪些键。"),
     ("Type to Jump", "打字跳转"),
     ("Vim Commands", "vim 命令"),
     ("-- Select --", "-- 选择 --"),
@@ -295,8 +295,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Customize Toolbars…", "自定义工具栏…"),
     ("Customize Toolbars", "自定义工具栏"),
     (
-        "Drag items onto the bars at the top or bottom; drag one off a bar to remove it. Buttons next to each other join into one group, and a separator between them splits it. Right-click an action or device on a bar to change its icon.",
-        "把项目拖到上面或下面的栏里，拖出栏就移除。挨着的按钮连成一组，中间放一个「分隔」就分开。右键栏上的动作或设备可以换图标。"
+        "Drag items onto the bars at the top or bottom; drag one off to remove it. Right-click an action or device to change its icon.",
+        "把项目拖到上面或下面的栏里，拖出去就拿掉。右键动作或设备可以换图标。"
     ),
     ("Change Icon", "更改图标"),
     ("More Icons...", "更多图标…"),

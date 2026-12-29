@@ -277,12 +277,12 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "将文件移动到当前文件夹。",
     ),
     (
-        "Finish the current file operation prompt before dropping files",
-        "请先完成当前文件操作提示，再拖放文件",
+        "Answer the open dialog before dropping files",
+        "先回答弹出来的框，再拖文件",
     ),
     (
-        "Delete local and remote items separately so local files can use Trash",
-        "请分别删除本地和远程项目，以便本地文件可以移入回收站",
+        "Network items have no Trash; delete them separately from local ones",
+        "网络上的文件没有回收站，和本机的分开删",
     ),
     (
         "Copy files into the current folder.",

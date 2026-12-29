@@ -66,6 +66,20 @@ impl BoxMode {
         }
     }
 
+    /// 框里还没打字时写着的那句，快捷键一览里也用它说明标签。
+    pub(crate) fn prompt(self) -> String {
+        match self {
+            Self::Search => tr!("Find a feature, action, setting or favorite"),
+            Self::Files => tr!("Find files in the index"),
+            Self::Path => tr!("Go to a path; ~ is your home folder"),
+            Self::New => tr!("Name of the new file; end it with / for a folder"),
+            Self::Rename => tr!("New name; {n} numbers several items"),
+            Self::Shell => tr!("A command for your shell"),
+            Self::Calculate => tr!("A sum or a unit conversion"),
+            Self::Send => tr!("Which device to send the selected items to"),
+        }
+    }
+
     pub(crate) fn next(self) -> Self {
         let index = Self::ALL.iter().position(|mode| *mode == self).unwrap_or(0);
         Self::ALL[(index + 1) % Self::ALL.len()]

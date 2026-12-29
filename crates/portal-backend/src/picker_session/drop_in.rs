@@ -36,7 +36,6 @@ impl PickerSession {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            self.overwrite_targets.clear();
             return self.begin_navigation(PickerLocation::Directory(folder));
         }
         // 同一个文件夹里拖来的一起选中；不能多选时只选第一个。

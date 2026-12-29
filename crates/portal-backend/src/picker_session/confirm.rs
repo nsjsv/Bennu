@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bennu_localization::tr;
 use bennu_theme::address_bar::typed_path;
 
 use super::{PickerLocation, PickerSession, SessionEffect};
@@ -42,13 +43,49 @@ fn complete_extension(name: &str, rule: Option<&FilterRule>) -> String {
     name.to_string()
 }
 
+/// 点了保存却先停下的：对这几个地方说的，等用户再点一次或者改。
+#[derive(Debug)]
+pub(super) struct SaveHold {
+    targets: Vec<PathBuf>,
+    pub(super) reason: SaveHoldReason,
+}
+
+#[derive(Debug)]
+pub(super) enum SaveHoldReason {
+    /// 这些已经有了：再点一次就是答应覆盖。
+    Overwrites(Vec<PathBuf>),
+    /// 存不进去，为什么。
+    Impossible(String),
+}
+
+/// 里面哪些已经有了；有一个存不进去（没有那个文件夹、名字太长、进不去）就说为什么：交出去的话只有别的程序知道写不成。
+fn already_there(targets: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut taken = Vec::new();
+    for target in targets {
+        match std::fs::metadata(target) {
+            Ok(_) => taken.push(target.clone()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(folder) = target.parent().filter(|folder| !folder.is_dir()) {
+                    return Err(tr!("There is no folder “%1”", folder.display()));
+                }
+            }
+            Err(error) => return Err(tr!("Cannot save here: %1", error)),
+        }
+    }
+    Ok(taken)
+}
+
 impl PickerSession {
     pub(crate) fn confirm(&mut self) -> SessionEffect {
         if self.conversion_running() {
             return SessionEffect::None;
         }
-        if !self.overwrite_targets.is_empty() {
-            return self.confirm_overwrite();
+        if let Some(SaveHold {
+            targets,
+            reason: SaveHoldReason::Overwrites(_),
+        }) = self.save_hold.take()
+        {
+            return self.reply_confirmed(targets);
         }
         match &self.kind {
             PickerKind::OpenFile { directory, .. } => {
@@ -66,82 +103,67 @@ impl PickerSession {
                 }
                 self.reply_confirmed(paths)
             }
-            PickerKind::SaveFile { .. } => {
-                // 回收站不是目录，没有保存目标（can_confirm 已禁用按钮，这里拦住
-                // 输入框回车）。
-                let Some(directory) = self.target_directory() else {
-                    return SessionEffect::None;
-                };
-                // 名字可以带路径（`~/…`、`子文件夹/名字`、绝对路径），和地址栏同样解析。
-                let Some(typed) = typed_path(&self.name_input, Some(directory), &self.home_dir)
-                else {
-                    return SessionEffect::None;
-                };
-                // 是已有的文件夹：进去、名字框清空，不是要覆盖它。
-                if typed.is_dir() {
+            PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => {
+                // 名字是已有的文件夹：进去、名字框清空，不是要覆盖它。
+                if let Some(folder) = self.typed_target().filter(|typed| typed.is_dir()) {
                     self.name_input.clear();
-                    return self.begin_navigation(PickerLocation::Directory(typed));
+                    return self.begin_navigation(PickerLocation::Directory(folder));
                 }
-                let (Some(parent), Some(name)) = (typed.parent(), typed.file_name()) else {
+                // 没地方存（回收站、空名字）：按钮已经禁用，这里拦住名字框里的回车。
+                let targets = self.save_targets();
+                if targets.is_empty() {
                     return SessionEffect::None;
+                }
+                let reason = match already_there(&targets) {
+                    Ok(taken) if taken.is_empty() => return self.reply_confirmed(targets),
+                    Ok(taken) => SaveHoldReason::Overwrites(taken),
+                    Err(problem) => SaveHoldReason::Impossible(problem),
                 };
-                // 补全在 exists 之前：覆盖确认文案与实际落盘名字
-                // 一致（"照片"+已有"照片.png"须触发覆盖确认）。
-                let completed =
-                    complete_extension(&name.to_string_lossy(), self.active_filter.active_rule());
-                let target = parent.join(completed);
-                if target.exists() {
-                    self.overwrite_targets = vec![target];
-                    return SessionEffect::None;
-                }
-                self.reply_confirmed(vec![target])
-            }
-            PickerKind::SaveFiles { default_names } => {
-                if default_names.is_empty() {
-                    return SessionEffect::None;
-                }
-                let Some(targets) = self.batch_targets(default_names) else {
-                    return SessionEffect::None;
-                };
-                // 只把冲突子集送进覆盖确认；确认后仍返回全部目标（写
-                // 文件由调用方执行，覆盖确认只是 UI 层防误覆盖）。
-                let conflicts: Vec<PathBuf> = targets
-                    .iter()
-                    .filter(|target| target.exists())
-                    .cloned()
-                    .collect();
-                if !conflicts.is_empty() {
-                    self.overwrite_targets = conflicts;
-                    return SessionEffect::None;
-                }
-                self.reply_confirmed(targets)
+                self.save_hold = Some(SaveHold { targets, reason });
+                SessionEffect::None
             }
         }
     }
 
-    /// SaveFiles 的全部确认目标：目标目录 / 每个名字（名字列表是调用
-    /// 方资产，永不改写）。回收站不是目录，没有目标。
-    fn batch_targets(&self, names: &[std::ffi::OsString]) -> Option<Vec<PathBuf>> {
-        let directory = self.target_directory()?;
-        Some(names.iter().map(|name| directory.join(name)).collect())
+    /// 名字框里写的地方：可以带路径（`~/…`、`子文件夹/名字`、绝对路径），和地址栏同样解析。
+    fn typed_target(&self) -> Option<PathBuf> {
+        match self.kind {
+            PickerKind::SaveFile { .. } => {
+                typed_path(&self.name_input, self.target_directory(), &self.home_dir)
+            }
+            PickerKind::SaveFiles { .. } | PickerKind::OpenFile { .. } => None,
+        }
     }
 
-    fn confirm_overwrite(&mut self) -> SessionEffect {
-        // SaveFile：冲突集即全部目标（单目标，扩展名已在首次判定时
-        // 补全，不重算）；SaveFiles：重算全部目标，冲突子集只是触发
-        // 条件，确认后含未冲突项一并返回。
-        let conflicts = std::mem::take(&mut self.overwrite_targets);
-        if conflicts.is_empty() {
-            return SessionEffect::None;
+    /// 现在点保存会存到哪：名字补上格式的扩展名；调用方给的一串名字照原样放进眼前的文件夹。
+    fn save_targets(&self) -> Vec<PathBuf> {
+        match (&self.kind, self.target_directory()) {
+            (PickerKind::OpenFile { .. }, _) | (_, None) => Vec::new(),
+            (PickerKind::SaveFile { .. }, Some(_)) => self
+                .typed_target()
+                .and_then(|typed| {
+                    let name = typed.file_name()?.to_string_lossy();
+                    let completed = complete_extension(&name, self.active_filter.active_rule());
+                    Some(typed.with_file_name(completed))
+                })
+                .into_iter()
+                .collect(),
+            (PickerKind::SaveFiles { default_names }, Some(directory)) => default_names
+                .iter()
+                .map(|name| directory.join(name))
+                .collect(),
         }
-        let targets = match &self.kind {
-            PickerKind::SaveFiles { default_names } => match self.batch_targets(default_names) {
-                Some(targets) => targets,
-                None => return SessionEffect::None,
-            },
-            _ => conflicts,
-        };
-        self.reply_confirmed(targets)
+    }
+
+    /// 问的、说的都是那几个地方：名字、文件夹、格式随便哪样变了，存的就不是那里，不能还当用户答应过。
+    pub(super) fn drop_outdated_save_hold(&mut self) {
+        if self
+            .save_hold
+            .as_ref()
+            .is_some_and(|hold| hold.targets != self.save_targets())
+        {
+            self.save_hold = None;
+        }
     }
 
     pub(super) fn reply_confirmed(&mut self, paths: Vec<PathBuf>) -> SessionEffect {

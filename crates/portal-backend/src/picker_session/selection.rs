@@ -122,7 +122,6 @@ impl PickerSession {
             && entry.followed_kind() == FileKind::File
         {
             self.name_input = entry.name().to_string_lossy().into_owned();
-            self.overwrite_targets.clear();
         }
         if !self.entry_selectable(&entry) {
             // 落在不可选的行上：旧选中熄灭，否则“文件选中 + 文件夹光标”两处高亮。
@@ -160,7 +159,6 @@ impl PickerSession {
             .map(|entry| entry.name().to_string_lossy().into_owned());
         if let Some(name) = picked {
             self.name_input = name;
-            self.overwrite_targets.clear();
         }
     }
 
@@ -277,7 +275,6 @@ impl PickerSession {
             }
             PickerKind::SaveFile { .. } => {
                 self.name_input = entry.name().to_string_lossy().into_owned();
-                self.overwrite_targets.clear();
                 SessionEffect::None
             }
             // 返回的是调用方给的名字列表，与单个条目无关。

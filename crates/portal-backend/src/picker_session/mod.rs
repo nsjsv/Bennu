@@ -57,6 +57,7 @@ pub(crate) use sidebar::{
 
 pub(crate) use address_editing::PathSuggestionDirection;
 use columns::ColumnsState;
+use confirm::SaveHoldReason;
 pub(crate) use effects::SessionEffect;
 use expansion::ExpansionState;
 use keyboard_nav::KeyboardNavState;
@@ -117,10 +118,8 @@ pub(crate) struct PickerSession {
     /// 调用方 choices 选项（选中值由 ChoiceSelected 簿记，回信时按
     /// 顺序回传）；三种模式都可携带。
     choices: Vec<PickerChoice>,
-    /// SaveFile/SaveFiles 二次确认目标集：非空时确认按钮变为"覆盖"。
-    /// SaveFile 场景即长度 1；SaveFiles 只装冲突子集（确认后仍返回
-    /// 全部目标）。
-    overwrite_targets: Vec<PathBuf>,
+    /// 点了保存却先停下的：问要不要覆盖，或者说为什么存不进去。
+    save_hold: Option<confirm::SaveHold>,
     /// 地址栏编辑会话（共享层模型）；None = 面包屑态。
     address_editing: Option<AddressEditingSession>,
     /// 面包屑 ↔ 编辑渐变过渡；退出方向携带草稿快照供渐出帧渲染。
@@ -211,7 +210,7 @@ impl PickerSession {
             keyboard_nav: KeyboardNavState::default(),
             name_input,
             choices: choices.clone(),
-            overwrite_targets: Vec::new(),
+            save_hold: None,
             address_editing: None,
             address_bar_transition: None,
             home_dir: file_core::app_dirs::home_dir(),
@@ -295,7 +294,18 @@ impl PickerSession {
     }
 
     pub(crate) fn overwrite_targets(&self) -> &[PathBuf] {
-        &self.overwrite_targets
+        match self.save_hold.as_ref().map(|hold| &hold.reason) {
+            Some(SaveHoldReason::Overwrites(taken)) => taken,
+            Some(SaveHoldReason::Impossible(_)) | None => &[],
+        }
+    }
+
+    /// 点了保存却存不进去，为什么。
+    pub(crate) fn save_problem(&self) -> Option<&str> {
+        match self.save_hold.as_ref().map(|hold| &hold.reason) {
+            Some(SaveHoldReason::Impossible(problem)) => Some(problem),
+            Some(SaveHoldReason::Overwrites(_)) | None => None,
+        }
     }
 
     /// 确认按钮文案：调用方 accept_label 优先，缺省按模式定。
@@ -309,7 +319,7 @@ impl PickerSession {
             } => tr!("Select"),
             PickerKind::OpenFile { .. } => tr!("Open"),
             PickerKind::SaveFile { .. } | PickerKind::SaveFiles { .. } => {
-                if self.overwrite_targets.is_empty() {
+                if self.overwrite_targets().is_empty() {
                     tr!("Save")
                 } else {
                     tr!("Overwrite")
@@ -348,6 +358,12 @@ impl PickerSession {
     }
 
     pub(crate) fn update(&mut self, message: SessionMessage) -> SessionEffect {
+        let effect = self.take_in(message);
+        self.drop_outdated_save_hold();
+        effect
+    }
+
+    fn take_in(&mut self, message: SessionMessage) -> SessionEffect {
         match message {
             SessionMessage::ScanReady(result) => {
                 // 等着落的条目在根列表里：展开的文件夹先读好不算。
@@ -419,8 +435,6 @@ impl PickerSession {
             }
             SessionMessage::NameInputChanged(text) => {
                 self.name_input = text;
-                // 改名后覆盖确认失效，需对新名字重新判定。
-                self.overwrite_targets.clear();
                 SessionEffect::None
             }
             SessionMessage::ConfirmPressed => self.confirm(),
@@ -443,7 +457,7 @@ impl PickerSession {
                 SessionEffect::None
             }
             SessionMessage::OverwriteDeclined => {
-                self.overwrite_targets.clear();
+                self.save_hold = None;
                 SessionEffect::None
             }
             SessionMessage::SelectAllPressed => {

@@ -1,7 +1,10 @@
 use std::fs;
 use std::process::Command;
 
+use futures::StreamExt;
+
 use super::*;
+use crate::app::runtime::directory_watch_stream;
 use crate::app::task_driving_tests::drive;
 use crate::model::{BrowserLocation, FileEntryContentModifier};
 
@@ -142,6 +145,56 @@ async fn a_folder_outside_any_repository_reads_nothing() {
     assert_eq!(browser.git_status.work_tree_of.get(&root), Some(&None));
     assert!(browser.git_status.work_trees.is_empty());
     assert_eq!(mark_of(&browser, &root.join("plain.txt")), None);
+}
+
+/// 正看着的文件夹里 `git init`、改忽略规则、删掉 `.git`：没开「显示隐藏文件」，标记也马上跟上。
+#[tokio::test]
+async fn a_repository_that_comes_and_goes_in_the_open_folder_is_followed() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let file = root.join("plain.txt");
+    fs::write(&file, "x").unwrap();
+    let mut browser = browser_showing(&root).await;
+    let watched = (root.clone(), false);
+    let mut changes = std::pin::pin!(directory_watch_stream(&watched));
+    // 文件夹是刚建的：听上以后头一件就是「重读一遍」。
+    changes.next().await.unwrap();
+    let mut wait_for = async |mark: Option<GitMark>| {
+        while mark_of(&browser, &file) != mark {
+            let change = tokio::time::timeout(Duration::from_secs(5), changes.next()).await;
+            let change = browser.update(change.expect("nothing was reported").unwrap());
+            drive(&mut browser, change).await;
+        }
+    };
+
+    git(&root, &["init", "-q"]);
+    wait_for(Some(GitMark::Letter("U", GitTone::Untracked))).await;
+    fs::write(root.join(".gitignore"), "*.txt\n").unwrap();
+    wait_for(None).await;
+    fs::remove_file(root.join(".gitignore")).unwrap();
+    wait_for(Some(GitMark::Letter("U", GitTone::Untracked))).await;
+    fs::remove_dir_all(root.join(".git")).unwrap();
+    wait_for(None).await;
+}
+
+/// 在上面哪一级建的仓库没人报：回到窗口时再找一遍。
+#[tokio::test]
+async fn a_repository_made_further_up_is_found_when_the_window_is_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let source = root.join("src");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("lib.rs"), "x").unwrap();
+    let mut browser = browser_showing(&source).await;
+
+    git(&root, &["init", "-q"]);
+    let back = browser.update(Message::WindowFocused(browser.main_window));
+    drive(&mut browser, back).await;
+
+    assert_eq!(
+        mark_of(&browser, &source.join("lib.rs")),
+        Some(GitMark::Letter("U", GitTone::Untracked))
+    );
 }
 
 /// 同一仓库里显示着的几个目录合成一次读，范围只留最上面的；别的仓库各读各的。

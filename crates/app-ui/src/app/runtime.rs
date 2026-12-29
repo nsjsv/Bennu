@@ -8,6 +8,7 @@ use desktop_linux::DesktopActivationRuntime;
 use file_core::{watch_directory, DirectoryEntryChanges, ResolvedEntryChange, ScanOptions};
 use futures::SinkExt;
 
+use super::git_status::{touches_repository, GitStatusMessage};
 use crate::command_line::ApplicationLaunchRequest;
 use crate::model::{FilePropertiesMessage, Message};
 use crate::startup_rendering::StartupRendering;
@@ -162,9 +163,7 @@ fn git_dir_watch_stream(
     bennu_ui_types::stream::channel(1, async move |mut output| {
         let mut watcher = watch_directory(&git_dir, DIRECTORY_WATCH_DEBOUNCE);
         while watcher.recv().await.is_some() {
-            let message = Message::GitStatus(
-                crate::app::git_status::GitStatusMessage::GitDirChanged(root.clone()),
-            );
+            let message = Message::GitStatus(GitStatusMessage::GitDirChanged(root.clone()));
             if output.send(message).await.is_err() {
                 break;
             }
@@ -358,7 +357,7 @@ fn network_neighborhood_stream(
         .chain(futures::stream::pending())
 }
 
-fn directory_watch_stream(
+pub(super) fn directory_watch_stream(
     (path, passes_hidden): &(PathBuf, bool),
 ) -> impl futures::Stream<Item = Message> + 'static {
     let path = path.clone();
@@ -378,6 +377,12 @@ fn directory_watch_stream(
             }
         }
         while let Some(mut change) = watcher.recv().await {
+            if change.changes.iter().any(touches_repository) {
+                let touched = GitStatusMessage::RepositoryTouched(change.directory.clone());
+                if output.send(Message::GitStatus(touched)).await.is_err() {
+                    return;
+                }
+            }
             change
                 .changes
                 .retain(|change| change.affects_listing(&listing));

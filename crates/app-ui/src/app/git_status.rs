@@ -34,6 +34,25 @@ pub(crate) enum GitStatusMessage {
     },
     /// 仓库目录里有变化：暂存、提交、切分支。
     GitDirChanged(PathBuf),
+    /// 显示着的这个文件夹里，仓库建了、没了，或者忽略规则改了。
+    RepositoryTouched(PathBuf),
+}
+
+/// 不显示隐藏文件时列表用不着的变化不往上报，而 `.git`、`.gitignore` 正好是隐藏的，单独认出来。
+/// 要整个重读的时候说不准有没有它们，也算。
+pub(super) fn touches_repository(change: &ResolvedEntryChange) -> bool {
+    let read_by_git = |path: &Path| {
+        path.file_name()
+            .is_some_and(|name| name == ".git" || name == ".gitignore")
+    };
+    match change {
+        ResolvedEntryChange::Added(entry) | ResolvedEntryChange::ContentChanged(entry) => {
+            read_by_git(entry.path())
+        }
+        ResolvedEntryChange::Removed { path } => read_by_git(path),
+        ResolvedEntryChange::Renamed { from, to } => read_by_git(from) || read_by_git(to.path()),
+        ResolvedEntryChange::RescanRequired => true,
+    }
 }
 
 /// 名字旁画什么。
@@ -67,6 +86,8 @@ pub(crate) struct GitStatusState {
     git_missing: bool,
     /// 显示着的目录在哪个工作树里（`None` 是不在仓库里）。只留显示着的。
     work_tree_of: HashMap<PathBuf, Option<GitWorkTree>>,
+    /// 要（再）找一遍仓库的。找到以前照原来的画，标记不闪；正在找的等找完再找。
+    to_find: HashSet<PathBuf>,
     finding: HashSet<PathBuf>,
     work_trees: HashMap<PathBuf, WorkTreeStatus>,
     /// 上次看到的显示目录（排好序）：没变、也没有要读的就什么都不做。
@@ -153,6 +174,14 @@ impl GitStatusState {
         }
     }
 
+    fn start_due_searches(&mut self) -> Vec<Task<Message>> {
+        let finding = &mut self.finding;
+        self.to_find
+            .extract_if(|directory| finding.insert(directory.clone()))
+            .map(find_work_tree_task)
+            .collect()
+    }
+
     fn start_due_reads(&mut self) -> Vec<Task<Message>> {
         let mut tasks = Vec::new();
         for (root, status) in &mut self.work_trees {
@@ -178,22 +207,19 @@ impl FileBrowser {
         displayed.sort();
         displayed.dedup();
         let state = &mut self.git_status;
-        let mut tasks = Vec::new();
         if displayed != state.displayed {
             state.displayed = displayed;
             let displayed = &state.displayed;
             state
                 .work_tree_of
                 .retain(|directory, _| displayed.binary_search(directory).is_ok());
-            for directory in displayed {
-                if !state.work_tree_of.contains_key(directory)
-                    && state.finding.insert(directory.clone())
-                {
-                    tasks.push(find_work_tree_task(directory.clone()));
-                }
-            }
+            let new = displayed.iter().filter(|directory| {
+                !state.work_tree_of.contains_key(*directory) && !state.finding.contains(*directory)
+            });
+            state.to_find.extend(new.cloned());
             state.regroup();
         }
+        let mut tasks = state.start_due_searches();
         tasks.extend(state.start_due_reads());
         Task::batch(tasks)
     }
@@ -254,6 +280,16 @@ impl FileBrowser {
                     status.stale = true;
                 }
             }
+            GitStatusMessage::RepositoryTouched(directory) => {
+                let below = state.displayed.iter();
+                let below = below.filter(|displayed| displayed.starts_with(&directory));
+                state.to_find.extend(below.cloned());
+                if let Some(Some(work_tree)) = state.work_tree_of.get(&directory) {
+                    if let Some(status) = state.work_trees.get_mut(&work_tree.root) {
+                        status.stale = true;
+                    }
+                }
+            }
         }
         Task::none()
     }
@@ -285,8 +321,10 @@ impl FileBrowser {
         }
     }
 
-    /// 回到窗口时外面可能刚提交过、改过子文件夹里的文件：都重读一遍。
+    /// 回到窗口时外面可能刚提交过、改过子文件夹里的文件、在上面哪一级建了仓库：都重读、重找一遍。
     pub(super) fn note_git_focus_returned(&mut self) {
+        let displayed = self.git_status.displayed.iter().cloned();
+        self.git_status.to_find.extend(displayed);
         for status in self.git_status.work_trees.values_mut() {
             status.stale = true;
         }

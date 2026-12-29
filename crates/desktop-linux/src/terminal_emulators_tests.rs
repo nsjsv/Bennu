@@ -35,7 +35,7 @@ fn exec_field_codes_are_dropped_and_quoting_is_kept() {
         "warp.desktop",
         &terminal_entry(r#"sh --title=%c%% "two words" %U"#, ""),
     );
-    let command = launcher.directory_command(Path::new("/tmp"));
+    let command = launcher.directory_command(Path::new("/tmp"), None);
 
     assert_eq!(command.as_std().get_program(), OsStr::new("sh"));
     assert_eq!(
@@ -85,7 +85,7 @@ fn directory_command_sets_the_working_directory_and_the_declared_argument() {
     let directory = Path::new("/tmp/example");
     let open_in = |extra: &str| {
         let launcher = launcher_for("a.desktop", &terminal_entry("sh --new-window", extra));
-        let command = launcher.directory_command(directory);
+        let command = launcher.directory_command(directory, None);
         assert_eq!(command.as_std().get_current_dir(), Some(directory));
         arguments_of(&command)
     };

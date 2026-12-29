@@ -11,27 +11,29 @@ use gio_unix::DesktopAppInfo;
 
 use crate::applications::{application_id, launch, open_path};
 use crate::gio_runtime::run_on_gio_thread;
+use crate::launch_context::LaunchContext;
 use crate::open::OpenError;
-use crate::terminal_emulators::TerminalChoice;
 
 /// 用 `mime_type` 的默认程序从 `position` 接着放 `path`；带不上位置时照常打开。
 pub async fn open_video_from(
     path: impl AsRef<Path>,
     mime_type: &str,
     position: Duration,
-    terminal: &TerminalChoice,
+    context: &LaunchContext,
 ) -> Result<(), OpenError> {
     let path = path.as_ref().to_path_buf();
     let file = path.clone();
     let video_type = mime_type.to_owned();
+    let handed_on = context.clone();
     let started = run_on_gio_thread(move |_| async move {
-        timed_launch(&video_type, position).is_some_and(|timed| timed.start(&file).is_ok())
+        timed_launch(&video_type, position)
+            .is_some_and(|timed| timed.start(&file, &handed_on).is_ok())
     })
     .await?;
     if started {
         return Ok(());
     }
-    open_path(path, mime_type, terminal).await
+    open_path(path, mime_type, context).await
 }
 
 /// 默认程序的启动命令改成从 `position` 开始。不是认得的播放器、要在终端里开的（照常打开时
@@ -62,7 +64,7 @@ struct TimedLaunch {
 }
 
 impl TimedLaunch {
-    fn start(self, path: &Path) -> Result<(), OpenError> {
+    fn start(self, path: &Path, context: &LaunchContext) -> Result<(), OpenError> {
         let mut flags = if self.takes_uris {
             gio::AppInfoCreateFlags::SUPPORTS_URIS
         } else {
@@ -78,7 +80,7 @@ impl TimedLaunch {
             })?
             .downcast::<DesktopAppInfo>()
             .expect("GIO 从命令行建的就是 DesktopAppInfo");
-        launch(&app, &self.application_id, &[path.to_owned()])
+        launch(&app, &self.application_id, &[path.to_owned()], context)
     }
 }
 
@@ -165,6 +167,7 @@ fn exec_token(token: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::terminal_emulators::TerminalChoice;
 
     const AT: Duration = Duration::from_millis(90_500);
 
@@ -249,7 +252,13 @@ mod tests {
             takes_uris: true,
             startup_notify: false,
         }
-        .start(&video)
+        .start(
+            &video,
+            &LaunchContext {
+                terminal: TerminalChoice::Automatic,
+                activation_token: None,
+            },
+        )
         .expect("launch");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

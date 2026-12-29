@@ -88,6 +88,7 @@ use desktop_linux::{
 use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Activation, DragOrigin, Formats, KeyInput, PointerButton, Transfer};
+use bennu_tondo::launch_tokens::LaunchTokens;
 use bennu_tondo::Pictures;
 use tondo_ui::{
     swap, App, ClipboardRead, ClipboardWrite, Element, Handle, Labels, Selection, Theme, Window,
@@ -158,6 +159,7 @@ pub(crate) fn run(
         keyboard_menu: false,
         key_instead: None,
         content_keyboard: false,
+        launch_tokens: LaunchTokens::default(),
     };
     let ended = tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID);
     Arc::into_inner(executor)
@@ -217,6 +219,7 @@ pub(crate) struct MainShell {
     key_instead: Option<KeyInput>,
     /// 要把键盘交给预览内容，还没交。
     content_keyboard: bool,
+    launch_tokens: LaunchTokens,
 }
 
 type PasteReply = Box<dyn FnOnce(&mut MainShell, Option<String>)>;
@@ -405,6 +408,7 @@ impl MainShell {
                 true => {}
                 false => self.key_instead = Some(keys::moving(movement)),
             },
+            UiRequest::LaunchToken(reply) => self.launch_tokens.ask(reply),
             UiRequest::EditArticles { paths, token } => self.open_articles(paths, token),
             UiRequest::FocusPreviewWindow => self.preview_window.focus(),
             UiRequest::FocusPreviewContent => self.content_keyboard = true,
@@ -531,6 +535,14 @@ impl App for MainShell {
 
     fn clipboard_writes(&mut self) -> Vec<ClipboardWrite> {
         std::mem::take(&mut self.clipboard_writes)
+    }
+
+    fn launches(&self) -> Vec<u64> {
+        self.launch_tokens.waiting()
+    }
+
+    fn launch_token(&mut self, id: u64, token: Option<String>) {
+        self.launch_tokens.arrived(id, token);
     }
 
     fn clipboard_read(&mut self, _window: WindowId) -> Option<ClipboardRead> {

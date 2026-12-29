@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use bennu_subprocess::outside_command;
+use bennu_subprocess::{outside_command, outside_window_command};
 use gio::glib;
 use gio::prelude::*;
 use gio_unix::DesktopAppInfo;
@@ -455,8 +455,8 @@ pub(crate) struct TerminalLauncher {
 
 impl TerminalLauncher {
     /// 在 `directory` 开一个终端。没声明目录参数的终端靠继承工作目录。
-    pub(crate) fn directory_command(&self, directory: &Path) -> Command {
-        let mut command = self.terminal_command();
+    pub(crate) fn directory_command(&self, directory: &Path, token: Option<&str>) -> Command {
+        let mut command = self.terminal_command(token);
         if let Some(argument) = &self.directory_argument {
             if argument.ends_with('=') {
                 let mut joined = OsString::from(argument);
@@ -480,14 +480,14 @@ impl TerminalLauncher {
             .join(" ")
     }
 
-    pub(crate) fn running_command(&self, command: &[OsString]) -> Command {
-        let mut terminal = self.terminal_command();
+    pub(crate) fn running_command(&self, command: &[OsString], token: Option<&str>) -> Command {
+        let mut terminal = self.terminal_command(token);
         terminal.args(&self.exec_argument).args(command);
         terminal
     }
 
-    fn terminal_command(&self) -> Command {
-        let mut command = Command::from(outside_command(&self.program));
+    fn terminal_command(&self, token: Option<&str>) -> Command {
+        let mut command = Command::from(outside_window_command(&self.program, token));
         command
             .args(&self.program_arguments)
             .stdin(Stdio::null())

@@ -153,7 +153,7 @@ pub(crate) fn spawn_terminal_session(
     let mut command = CommandBuilder::new(&program.program);
     command.args(&program.arguments);
     command.cwd(&program.working_directory);
-    for (name, value) in outside_environment() {
+    for (name, value) in outside_environment(None) {
         match value {
             Some(value) => command.env(name, value),
             None => command.env_remove(name),

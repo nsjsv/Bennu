@@ -38,7 +38,7 @@ async fn a_program_that_ends_at_once_says_why() {
         "#!/bin/sh\necho starting >&2\necho 'libfuse.so.2 is missing' >&2\nexit 127\n",
     );
 
-    let error = start_program(&fails, STARTING).await.unwrap_err();
+    let error = start_program(&fails, STARTING, None).await.unwrap_err();
 
     assert!(error.contains("tool exited with status 127"), "{error}");
     assert!(error.contains("libfuse.so.2 is missing"), "{error}");
@@ -49,7 +49,7 @@ async fn a_program_starts_in_its_own_folder() {
     let folder = tempfile::tempdir().unwrap();
     let program = script(folder.path(), "tool", "#!/bin/sh\npwd > where\n");
 
-    start_program(&program, STARTING).await.unwrap();
+    start_program(&program, STARTING, None).await.unwrap();
 
     let ran_in = std::fs::read_to_string(folder.path().join("where")).unwrap();
     assert_eq!(
@@ -68,7 +68,7 @@ async fn a_running_program_may_keep_talking_after_nobody_listens() {
         "#!/bin/sh\nsleep 0.3\nseq 1 50000 >&2 && touch still-alive\n",
     );
 
-    start_program(&program, Duration::from_millis(50))
+    start_program(&program, Duration::from_millis(50), None)
         .await
         .unwrap();
 

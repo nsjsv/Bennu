@@ -8,7 +8,9 @@
 
 mod outside_programs;
 
-pub use outside_programs::{outside_command, outside_environment, set_own_environment};
+pub use outside_programs::{
+    outside_command, outside_environment, outside_window_command, set_own_environment,
+};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 

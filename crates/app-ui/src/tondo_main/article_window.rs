@@ -15,6 +15,7 @@ use bennu_preview::text_view::{TextViewChange, TextViewSettings};
 use bennu_preview::tondo_panel::RENDERED_SWITCH_HEIGHT;
 use bennu_theme::icons::IconSymbol;
 use bennu_theme::window_controls::WindowControlSide;
+use futures::channel::oneshot;
 use futures::StreamExt;
 use tondo::{Activation, Key, KeyInput};
 use tondo_ui::markdown::{markdown_editor, Draft, Pictures, ReadingPlace};
@@ -593,7 +594,9 @@ impl MainShell {
     /// 点了文章里的链接。
     fn follow_article_link(&mut self, window: WindowId, link: &str) {
         let find = LinkTarget::find(self.article(window).path.clone(), link.into());
-        let open = async { open_article_link(find.await?).await };
+        let (reply, token) = oneshot::channel();
+        self.launch_tokens.ask(reply);
+        let open = async { open_article_link(find.await?, token.await.ok().flatten()).await };
         self.after(open, move |shell, opened| match opened {
             Ok(Some(place)) => shell.dispatch(Message::DesktopActivationReceived(place)),
             Ok(None) => {}

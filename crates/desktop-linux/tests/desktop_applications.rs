@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use desktop_linux::{
     application_icon_file, applications_for_type, default_application, default_openings,
     installed_terminals, open_path, open_paths_with, other_applications, ApplicationIcon,
-    ApplicationLaunch, CommandHost, DefaultOpening, IconTheme, OpenError, TerminalChoice,
+    ApplicationLaunch, CommandHost, DefaultOpening, IconTheme, LaunchContext, OpenError,
+    TerminalChoice,
 };
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -211,6 +212,13 @@ fn ids(applications: &[desktop_linux::Application]) -> Vec<&str> {
         .collect()
 }
 
+fn in_terminal(terminal: TerminalChoice) -> LaunchContext {
+    LaunchContext {
+        terminal,
+        activation_token: None,
+    }
+}
+
 fn text(path: &Path) -> String {
     path.display().to_string()
 }
@@ -280,7 +288,7 @@ async fn the_default_program_opens_a_file_with_its_input_and_output_detached() {
     let (fixture, _one_at_a_time) = fixture().await;
     let document = fixture.document("notes.md");
 
-    open_path(&document, MARKDOWN, &TerminalChoice::Automatic)
+    open_path(&document, MARKDOWN, &in_terminal(TerminalChoice::Automatic))
         .await
         .unwrap();
 
@@ -297,7 +305,7 @@ async fn a_type_without_a_default_program_says_so() {
     let error = open_path(
         &document,
         "application/x-bennu-nothing",
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap_err();
@@ -318,7 +326,7 @@ async fn a_chosen_program_gets_every_file_at_once() {
         vec![first.clone(), second.clone()],
         ApplicationLaunch::Installed("bennu-editor.desktop".to_owned()),
         None,
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap();
@@ -380,7 +388,7 @@ async fn setting_the_default_is_remembered() {
         vec![document],
         ApplicationLaunch::Installed("bennu-editor.desktop".to_owned()),
         Some("text/x-bennu-chosen".to_owned()),
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap();
@@ -412,7 +420,7 @@ async fn a_command_gets_the_file_last() {
             host: CommandHost::Direct,
         },
         None,
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap();
@@ -434,7 +442,7 @@ async fn a_command_made_the_default_is_saved_as_a_program() {
             host: CommandHost::Direct,
         },
         Some("text/x-bennu-saved".to_owned()),
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap();
@@ -457,7 +465,9 @@ async fn a_command_made_the_default_is_saved_as_a_program() {
 async fn a_terminal_command_made_the_default_still_runs_in_the_terminal() {
     let (fixture, _one_at_a_time) = fixture().await;
     let document = fixture.document("saved terminal.md");
-    let terminal = TerminalChoice::DesktopEntry("bennu-term.desktop".to_owned());
+    let terminal = in_terminal(TerminalChoice::DesktopEntry(
+        "bennu-term.desktop".to_owned(),
+    ));
 
     open_paths_with(
         vec![document.clone()],
@@ -494,7 +504,9 @@ async fn programs_that_need_a_terminal_run_in_the_chosen_one() {
         vec![document.clone()],
         ApplicationLaunch::Installed("bennu-console-app.desktop".to_owned()),
         None,
-        &TerminalChoice::DesktopEntry("bennu-term.desktop".to_owned()),
+        &in_terminal(TerminalChoice::DesktopEntry(
+            "bennu-term.desktop".to_owned(),
+        )),
     )
     .await
     .unwrap();
@@ -524,7 +536,7 @@ async fn a_command_can_run_in_the_automatic_terminal() {
             host: CommandHost::Terminal,
         },
         None,
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap();
@@ -550,7 +562,7 @@ async fn a_missing_terminal_is_reported() {
         vec![fixture.document("nowhere.txt")],
         ApplicationLaunch::Installed("bennu-console-app.desktop".to_owned()),
         None,
-        &TerminalChoice::DesktopEntry("gone.desktop".to_owned()),
+        &in_terminal(TerminalChoice::DesktopEntry("gone.desktop".to_owned())),
     )
     .await
     .unwrap_err();
@@ -589,7 +601,9 @@ async fn a_terminal_that_changed_its_desktop_id_still_runs_programs() {
         vec![document.clone()],
         ApplicationLaunch::Installed("bennu-console-app.desktop".to_owned()),
         None,
-        &TerminalChoice::DesktopEntry("renamed-term.desktop".to_owned()),
+        &in_terminal(TerminalChoice::DesktopEntry(
+            "renamed-term.desktop".to_owned(),
+        )),
     )
     .await
     .unwrap();
@@ -621,7 +635,7 @@ async fn a_command_gets_every_file_at_once_even_in_a_terminal() {
             host: CommandHost::Direct,
         },
         None,
-        &TerminalChoice::Automatic,
+        &in_terminal(TerminalChoice::Automatic),
     )
     .await
     .unwrap();
@@ -637,7 +651,9 @@ async fn a_command_gets_every_file_at_once_even_in_a_terminal() {
             host: CommandHost::Terminal,
         },
         None,
-        &TerminalChoice::DesktopEntry("bennu-term.desktop".to_owned()),
+        &in_terminal(TerminalChoice::DesktopEntry(
+            "bennu-term.desktop".to_owned(),
+        )),
     )
     .await
     .unwrap();

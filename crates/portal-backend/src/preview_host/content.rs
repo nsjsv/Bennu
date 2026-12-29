@@ -6,7 +6,9 @@
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
-use crate::task::{PortalTask, Task};
+use crate::task::{PortalRequest, PortalTask, Task};
+use bennu_tondo::launch_errors::url_open_error_text;
+use bennu_tondo::launch_tokens::launching;
 use bennu_ui_types::window;
 use file_core::{DirectoryEntry, FileKind};
 
@@ -82,9 +84,11 @@ fn open_in_picker(daemon: &mut PickerDaemon, path: PathBuf, kind: FileKind) -> T
 fn open_article_link(daemon: &mut PickerDaemon, target: LinkTarget) -> Task<Message> {
     let folder = match target {
         LinkTarget::Address(address) => {
-            let open = async move { desktop_linux::open_url(&address).await };
-            return Task::perform(open, |opened| {
-                let opened = opened.map_err(|error| error.to_string());
+            let open = async move |token: Option<String>| {
+                desktop_linux::open_url(&address, token.as_deref()).await
+            };
+            return launching(PortalRequest::LaunchToken, open, |opened| {
+                let opened = opened.map_err(|error| url_open_error_text(&error));
                 let opened = ArticleLinkMessage::Opened(opened);
                 Message::Preview(PreviewMessage::ArticleLink(opened))
             });

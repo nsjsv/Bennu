@@ -5,10 +5,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use bennu_subprocess::outside_command;
+use bennu_subprocess::outside_window_command;
 use desktop_linux::spawn_in_own_scope;
 
-use crate::task::Task;
+use crate::task::{launching, Task};
 
 use super::{ActionMessage, FileBrowser};
 use crate::actions::service_menu::exec::{ExecValues, ShellLaunch};
@@ -36,9 +36,10 @@ impl FileBrowser {
         };
         let program = definition.command.program().map(str::to_owned);
         let menu = definition.key.file.to_string();
-        Task::perform(start_processes(program, menu, launches), move |result| {
-            Message::Action(ActionMessage::ServiceMenuEnded { name, result })
-        })
+        launching(
+            |token| start_processes(program, menu, launches, token),
+            move |result| Message::Action(ActionMessage::ServiceMenuEnded { name, result }),
+        )
     }
 }
 
@@ -49,6 +50,7 @@ async fn start_processes(
     program: Option<String>,
     menu: String,
     launches: Vec<ShellLaunch>,
+    launch_token: Option<String>,
 ) -> Result<(), String> {
     if let Some(program) = program {
         tokio::task::spawn_blocking(move || check_program(&program))
@@ -56,7 +58,8 @@ async fn start_processes(
             .map_err(|error| error.to_string())??;
     }
     for launch in launches {
-        let mut command = tokio::process::Command::from(outside_command("/bin/sh"));
+        let shell = outside_window_command("/bin/sh", launch_token.as_deref());
+        let mut command = tokio::process::Command::from(shell);
         command
             .arg("-c")
             .arg(&launch.script)

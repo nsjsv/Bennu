@@ -1,5 +1,5 @@
-use crate::task::Task;
-use desktop_linux::TerminalChoice;
+use crate::task::{launching, Task};
+use desktop_linux::{LaunchContext, TerminalChoice};
 use file_core::{inspect_archive, ArchivePassword, FileError};
 use file_operations::file_error_text;
 use tokio_util::sync::CancellationToken;
@@ -51,8 +51,12 @@ pub(crate) fn open_archive_member_with_password_command(
     password: ArchivePassword,
     terminal: TerminalChoice,
 ) -> Task<Message> {
-    Task::perform(
-        async move {
+    launching(
+        async move |activation_token| {
+            let context = LaunchContext {
+                terminal,
+                activation_token,
+            };
             let outcome = match file_core::materialize_archive_member_for_open(
                 &path,
                 Some(password),
@@ -61,7 +65,7 @@ pub(crate) fn open_archive_member_with_password_command(
             .await
             {
                 Ok(materialized) => {
-                    match super::open_with_default_program(materialized, &terminal).await {
+                    match super::open_with_default_program(materialized, &context).await {
                         Ok(()) => ArchiveMemberOpenOutcome::Opened,
                         Err(error) => ArchiveMemberOpenOutcome::Failed(error),
                     }

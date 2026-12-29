@@ -3,10 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::task::Task;
+use crate::task::{launching, Task};
+use bennu_tondo::launch_errors::open_error_text;
 use bennu_tondo::system_icons::decode_icon;
 use desktop_linux::{
-    ApplicationIcon, ApplicationLaunch, DefaultOpenings, OpenError, TerminalChoice,
+    ApplicationIcon, ApplicationLaunch, DefaultOpenings, LaunchContext, OpenError, TerminalChoice,
 };
 use file_core::mime::MimeDatabase;
 use futures::stream::{self, StreamExt};
@@ -26,28 +27,28 @@ const ICON_DECODES_AT_ONCE: usize = 4;
 /// 用默认程序打开 `path`。
 pub(crate) async fn open_with_default_program(
     path: PathBuf,
-    terminal: &TerminalChoice,
+    context: &LaunchContext,
 ) -> Result<(), String> {
     let types = open_with_types(vec![path.clone()]).await?;
-    desktop_linux::open_path(&path, &types.listed, terminal)
+    desktop_linux::open_path(&path, &types.listed, context)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| open_error_text(&error))
 }
 
 /// 双击用户自己的文件：没有默认程序、本身是个程序的，交回去问要不要运行。
 pub(crate) async fn open_or_offer_to_run(
     path: PathBuf,
-    terminal: &TerminalChoice,
+    context: &LaunchContext,
 ) -> Result<Option<OfferedProgram>, String> {
     let types = open_with_types(vec![path.clone()]).await?;
-    let unclaimed = match desktop_linux::open_path(&path, &types.listed, terminal).await {
+    let unclaimed = match desktop_linux::open_path(&path, &types.listed, context).await {
         Ok(()) => return Ok(None),
         Err(error @ OpenError::NoDefaultApplication { .. }) => error,
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(open_error_text(&error)),
     };
     match offered_program(path, &types.listed).await? {
         Some(program) => Ok(Some(program)),
-        None => Err(unclaimed.to_string()),
+        None => Err(open_error_text(&unclaimed)),
     }
 }
 
@@ -67,19 +68,19 @@ pub(crate) async fn plan_default_openings(paths: Vec<PathBuf>) -> Result<Default
     .map_err(|error| error.to_string())?;
     desktop_linux::default_openings(files)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| open_error_text(&error))
 }
 
 /// 正在预览的视频交给默认程序，从 `position` 接着放。
 pub(crate) async fn open_video_with_default_program(
     path: PathBuf,
     position: std::time::Duration,
-    terminal: &TerminalChoice,
+    context: &LaunchContext,
 ) -> Result<(), String> {
     let types = open_with_types(vec![path.clone()]).await?;
-    desktop_linux::open_video_from(&path, &types.listed, position, terminal)
+    desktop_linux::open_video_from(&path, &types.listed, position, context)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| open_error_text(&error))
 }
 
 /// 对话框打开时：判类型，列这种类型的程序。
@@ -95,7 +96,7 @@ pub(crate) fn open_with_listing_command(
                 bennu_localization::current_language().locale_tags(),
             )
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| open_error_text(&error))?;
             Ok((types, applications))
         },
         move |listing| Message::OpenWith(OpenWithMessage::Listed(request, listing)),
@@ -107,7 +108,7 @@ pub(crate) fn other_applications_command(request: OpenWithRequestId) -> Task<Mes
         async move {
             desktop_linux::other_applications(bennu_localization::current_language().locale_tags())
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| open_error_text(&error))
         },
         move |applications| Message::OpenWith(OpenWithMessage::OthersLoaded(request, applications)),
     )
@@ -119,11 +120,15 @@ pub(crate) fn open_with_launch_command(
     default_for: Option<String>,
     terminal: TerminalChoice,
 ) -> Task<Message> {
-    Task::perform(
-        async move {
-            desktop_linux::open_paths_with(paths, launch, default_for, &terminal)
+    launching(
+        async move |activation_token| {
+            let context = LaunchContext {
+                terminal,
+                activation_token,
+            };
+            desktop_linux::open_paths_with(paths, launch, default_for, &context)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| open_error_text(&error))
         },
         |result| Message::OpenWith(OpenWithMessage::Finished(result)),
     )

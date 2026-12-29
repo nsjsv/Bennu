@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use bennu_tondo::launch_tokens::TokenReply;
 use futures::channel::oneshot;
 
 use crate::model::ClipboardBatch;
@@ -38,6 +39,8 @@ pub(crate) enum UiRequest {
     FocusMainWindow { token: Option<String> },
     /// 主窗口所在的屏幕；平台还没说过时是 `None`。
     ReadScreen(oneshot::Sender<Option<tondo::Screen>>),
+    /// 要开别的程序了，向窗口管理器要一个激活令牌（见 [`crate::task::launching`]）。
+    LaunchToken(TokenReply),
     /// 各开一个编辑窗口；已经在改的把它的窗口提到前面。`token` 同上，给头一个。
     EditArticles {
         paths: Vec<PathBuf>,

@@ -52,6 +52,7 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         keyboard_menu: false,
         key_instead: None,
         content_keyboard: false,
+        launch_tokens: Default::default(),
     }
 }
 

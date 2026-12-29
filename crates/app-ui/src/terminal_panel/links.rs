@@ -8,7 +8,8 @@ use alacritty_terminal::index::{Column, Direction, Point};
 use alacritty_terminal::term::search::{RegexIter, RegexSearch};
 use alacritty_terminal::term::Term;
 
-use crate::task::Task;
+use crate::task::{launching, Task};
+use bennu_tondo::launch_errors::url_open_error_text;
 
 use super::emulator::grid_point;
 use super::session::EventProxy;
@@ -94,11 +95,11 @@ impl FileBrowser {
     /// Ctrl+点击：网址交给系统默认程序；路径在后台看一眼，在就到文件区里定位。
     pub(super) fn open_terminal_link(&mut self, link: TerminalLink) -> Task<Message> {
         match link {
-            TerminalLink::Url(url) => Task::perform(
-                async move {
-                    desktop_linux::open_url(&url)
+            TerminalLink::Url(url) => launching(
+                async move |token| {
+                    desktop_linux::open_url(&url, token.as_deref())
                         .await
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| url_open_error_text(&error))
                 },
                 |outcome| Message::TerminalPanel(TerminalPanelMessage::LinkOpenFinished(outcome)),
             ),

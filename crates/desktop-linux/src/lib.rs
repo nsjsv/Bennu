@@ -13,6 +13,7 @@ mod gio_runtime;
 mod gvfs_devices;
 mod gvfs_paths;
 mod icon_theme;
+mod launch_context;
 mod launcher_file;
 mod mount_users;
 pub mod network_mounts;
@@ -67,6 +68,7 @@ pub use file_manager_activation::{
     FILE_MANAGER_ACTIVATION_BUS_NAME, FILE_MANAGER_ACTIVATION_OBJECT_PATH,
 };
 pub use icon_theme::{IconContext, IconTheme};
+pub use launch_context::LaunchContext;
 pub use launcher_file::{
     launcher_destination, Launcher, LauncherFileError, LauncherKind, LauncherList, LauncherProblem,
     LauncherShortcut, LauncherSwitch, LauncherText, OtherKey,
@@ -85,7 +87,9 @@ pub use network_secrets::{
     clear_network_connection_credentials, lookup_network_connection_credentials,
     store_network_connection_credentials, NetworkSecretError,
 };
-pub use open::{open_terminal_at_directory, open_url, run_in_terminal, OpenError, UrlOpenError};
+pub use open::{
+    open_terminal_at_directory, open_url, run_in_terminal, CommandProblem, OpenError, UrlOpenError,
+};
 pub use program_scope::spawn_in_own_scope;
 pub use running_bennu::{
     bennu_is_running, files_received_by_running_bennu, shown_folders_of_running_bennu,

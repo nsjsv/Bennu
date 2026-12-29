@@ -198,6 +198,9 @@ impl Window {
         while self.woken.swap(false, Ordering::Relaxed) {
             self.runtime.woken();
         }
+        for launch in self.runtime.launches() {
+            self.runtime.launch_token(launch, None);
+        }
     }
 
     /// 去盘上真有的一个文件夹，还没读完。

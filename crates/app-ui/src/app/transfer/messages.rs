@@ -3,7 +3,8 @@
 //!
 //! 服务入队后回 204，这里只管显示：复制、链接用浏览器打开、关掉看下一条。
 
-use crate::task::{Task, UiTask};
+use crate::task::{launching, Task, UiTask};
+use bennu_tondo::launch_errors::url_open_error_text;
 use local_send::{DeviceInfo, TextLease};
 
 use super::super::FileBrowser;
@@ -83,11 +84,11 @@ impl FileBrowser {
             return Task::none();
         };
         let link = link.to_owned();
-        Task::perform(
-            async move {
-                desktop_linux::open_url(&link)
+        launching(
+            async move |token| {
+                desktop_linux::open_url(&link, token.as_deref())
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| url_open_error_text(&error))
             },
             |outcome| Message::Transfer(TransferMessage::IncomingMessageLinkFailed(outcome.err())),
         )

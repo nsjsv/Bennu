@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-use bennu_subprocess::outside_environment;
 use gio::glib;
 use gio::prelude::*;
 use gio_unix::prelude::*;
@@ -17,7 +16,8 @@ use crate::command_line::split_command_line;
 use crate::desktop_file::DesktopFile;
 use crate::gio_runtime::run_on_gio_thread;
 use crate::icon_theme::IconTheme;
-use crate::open::OpenError;
+use crate::launch_context::LaunchContext;
+use crate::open::{CommandProblem, OpenError};
 use crate::program_scope::in_own_scopes;
 use crate::terminal_emulators::{terminal_launcher_now, TerminalChoice};
 
@@ -147,11 +147,11 @@ pub async fn default_application(
 pub async fn open_path(
     path: impl AsRef<Path>,
     mime_type: &str,
-    terminal: &TerminalChoice,
+    context: &LaunchContext,
 ) -> Result<(), OpenError> {
     let path = path.as_ref().to_path_buf();
     let mime_type = mime_type.to_owned();
-    let terminal = terminal.clone();
+    let context = context.clone();
     run_on_gio_thread(move |_| async move {
         let app = gio::AppInfo::default_for_type(&mime_type, false)
             .and_then(|app| app.downcast::<DesktopAppInfo>().ok())
@@ -159,7 +159,7 @@ pub async fn open_path(
                 path: path.clone(),
                 mime_type,
             })?;
-        Program::Installed(app).start(&[path], &terminal)
+        Program::Installed(app).start(&[path], &context)
     })
     .await?
 }
@@ -237,15 +237,15 @@ pub async fn open_paths_with(
     paths: Vec<PathBuf>,
     launch: ApplicationLaunch,
     default_for: Option<String>,
-    terminal: &TerminalChoice,
+    context: &LaunchContext,
 ) -> Result<(), OpenError> {
-    let terminal = terminal.clone();
+    let context = context.clone();
     run_on_gio_thread(move |_| async move {
         let (program, default_not_saved) = match default_for {
             Some(mime_type) => Program::saved_as_default(launch, &mime_type)?,
             None => (Program::of(launch)?, None),
         };
-        program.start(&paths, &terminal)?;
+        program.start(&paths, &context)?;
         default_not_saved.map_or(Ok(()), Err)
     })
     .await?
@@ -306,11 +306,12 @@ impl Program {
         Ok((program, Some(not_saved)))
     }
 
-    fn start(self, paths: &[PathBuf], terminal: &TerminalChoice) -> Result<(), OpenError> {
+    fn start(self, paths: &[PathBuf], context: &LaunchContext) -> Result<(), OpenError> {
+        let terminal = &context.terminal;
         let app = match self {
             Self::Installed(app) if app.boolean("Terminal") => {
                 let hosted = in_terminal(&app, &terminal_prefix(app.name().as_str(), terminal)?)?;
-                return launch(&hosted, &application_id(&app), paths);
+                return launch(&hosted, &application_id(&app), paths, context);
             }
             Self::Installed(app) => app,
             Self::Command {
@@ -328,7 +329,7 @@ impl Program {
                 )?
             }
         };
-        launch(&app, &application_id(&app), paths)
+        launch(&app, &application_id(&app), paths, context)
     }
 }
 
@@ -351,14 +352,12 @@ fn command_program(
     command_line: &str,
     flags: gio::AppInfoCreateFlags,
 ) -> Result<DesktopAppInfo, OpenError> {
-    let invalid = |reason: String| OpenError::InvalidCommand {
+    let invalid = |problem| OpenError::InvalidCommand {
         command_line: command_line.to_owned(),
-        reason,
+        problem,
     };
-    let arguments = split_command_line(command_line).map_err(|error| invalid(error.to_string()))?;
-    let program = arguments
-        .first()
-        .ok_or_else(|| invalid("the command is empty".to_owned()))?;
+    let arguments = split_command_line(command_line).map_err(|error| invalid(error.into()))?;
+    let program = arguments.first().expect("空命令上一句就切不出来");
     let exec = if takes_files(command_line) {
         command_line.to_owned()
     } else {
@@ -379,7 +378,7 @@ fn command_program(
     }
     // GLib 认不出 `Exec` 的程序（不在 PATH 里、没有执行权限）时不给建程序。
     DesktopAppInfo::from_keyfile(&key_file)
-        .ok_or_else(|| invalid(format!("{program} was not found")))
+        .ok_or_else(|| invalid(CommandProblem::ProgramNotFound(program.clone())))
 }
 
 /// `Exec` 里接文件的字段码（`f` `F` `u` `U`）；`%%` 是字面的 `%`。
@@ -441,24 +440,13 @@ fn in_terminal(app: &DesktopAppInfo, prefix: &str) -> Result<DesktopAppInfo, Ope
         .ok_or_else(|| not_started("the program's desktop file is not usable".to_owned()))
 }
 
-/// GIO 起程序时用的环境（见 [`outside_environment`]）。
-fn launch_context() -> gio::AppLaunchContext {
-    let context = gio::AppLaunchContext::new();
-    for (name, value) in outside_environment() {
-        match value {
-            Some(value) => context.setenv(name, value),
-            None => context.unsetenv(name),
-        }
-    }
-    context
-}
-
 /// 起的程序和 Bennu 所在的终端断开标准输入输出：vim 这类程序不能抢走启动 Bennu 的那个终端。起几个进程就分几组，
 /// 都算在 `application_id` 名下。
 pub(crate) fn launch(
     app: &DesktopAppInfo,
     application_id: &str,
     paths: &[PathBuf],
+    context: &LaunchContext,
 ) -> Result<(), OpenError> {
     let not_started = |reason: String| OpenError::Launch {
         application: app.name().into(),
@@ -477,7 +465,7 @@ pub(crate) fn launch(
     in_own_scopes(application_id, &[], |gate| {
         app.launch_uris_as_manager_with_fds(
             &uris,
-            Some(&launch_context()),
+            Some(&context.for_gio()),
             glib::SpawnFlags::SEARCH_PATH,
             Some(Box::new(move || gate.pass())),
             None,

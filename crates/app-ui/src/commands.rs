@@ -7,12 +7,15 @@ use bennu_state::{
     BrowserSessionStore, FolderDisplayChange, FolderDisplayStore, StateDatabase,
     StoredFolderDisplay, StoredWindowSize, UserSettingsStore, WindowSizeStore,
 };
-use bennu_subprocess::outside_command;
-use desktop_linux::{installed_terminals, open_terminal_at_directory, open_url, TerminalChoice};
+use bennu_subprocess::outside_window_command;
+use bennu_tondo::launch_errors::{open_error_text, url_open_error_text};
+use desktop_linux::{
+    installed_terminals, open_terminal_at_directory, open_url, LaunchContext, TerminalChoice,
+};
 use file_core::{
     create_file_with_contents_at_available_name, scan_trash_with_cancellation, ScanOptions,
 };
-use crate::task::Task;
+use crate::task::{launching, Task};
 
 use tokio_util::sync::CancellationToken;
 
@@ -25,10 +28,10 @@ use crate::model::{
     TrashRefreshRequest,
 };
 use crate::startup_trace;
+use crate::store_error_text::store_error_text;
 use crate::thumbnail_cache::{
     ThumbnailLoadOutcome, ThumbnailLoadPolicy, ThumbnailLoadResult, ThumbnailWork,
 };
-use crate::store_error_text::store_error_text;
 use bennu_sidebar::{home_sidebar_location, sidebar_locations};
 
 mod archive_creation;
@@ -284,8 +287,12 @@ pub(crate) const REPOSITORY_URL: &str = "https://github.com/nsjsv/Bennu";
 
 /// 「关于」里的链接（仓库、新版本的发布页），交给系统默认浏览器。
 pub(crate) fn open_web_page_command(address: String) -> Task<Message> {
-    Task::perform(
-        async move { open_url(&address).await.map_err(|error| error.to_string()) },
+    launching(
+        async move |token| {
+            open_url(&address, token.as_deref())
+                .await
+                .map_err(|error| url_open_error_text(&error))
+        },
         Message::WebPageOpened,
     )
 }
@@ -295,8 +302,12 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
     // 对外部程序无意义。
     if file_core::archive_path_identity(&path) == file_core::ArchivePathIdentity::InsideArchive {
         let opened_path = path.clone();
-        return Task::perform(
-            async move {
+        return launching(
+            async move |activation_token| {
+                let context = LaunchContext {
+                    terminal,
+                    activation_token,
+                };
                 // FileError 在此处分类:密码类失败转弹窗请求(不再落进
                 // OpenFileFinished 的字符串错误里,否则无法再识别);其余
                 // 错误照旧走原路径。首次物化不带密码,弹窗提交后才带密码
@@ -309,7 +320,7 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
                 .await
                 {
                     Ok(materialized) => MemberOpenOutcome::Opened(
-                        open_with_default_program(materialized, &terminal).await,
+                        open_with_default_program(materialized, &context).await,
                     ),
                     Err(file_core::FileError::ArchivePasswordRequired { .. }) => {
                         MemberOpenOutcome::PasswordRequired {
@@ -337,11 +348,15 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
     }
 
     let opened_path = path.clone();
-    Task::perform(
-        async move {
-            match open_web_link_file(&path).await {
+    launching(
+        async move |activation_token| {
+            let context = LaunchContext {
+                terminal,
+                activation_token,
+            };
+            match open_web_link_file(&path, &context).await {
                 Some(opened) => opened.map(|()| None),
-                None => open_or_offer_to_run(path, &terminal).await,
+                None => open_or_offer_to_run(path, &context).await,
             }
         },
         move |opened| match opened {
@@ -355,11 +370,15 @@ pub(crate) fn open_file_command(path: PathBuf, terminal: TerminalChoice) -> Task
 /// 打开用户的文件的副本（以管理员身份看的文件）：是程序也不问要不要运行，那不是用户的那个文件。
 pub(crate) fn open_file_copy_command(copy: PathBuf, terminal: TerminalChoice) -> Task<Message> {
     let opened_path = copy.clone();
-    Task::perform(
-        async move {
-            match open_web_link_file(&copy).await {
+    launching(
+        async move |activation_token| {
+            let context = LaunchContext {
+                terminal,
+                activation_token,
+            };
+            match open_web_link_file(&copy, &context).await {
                 Some(opened) => opened,
-                None => open_with_default_program(copy, &terminal).await,
+                None => open_with_default_program(copy, &context).await,
             }
         },
         move |result| Message::OpenFileFinished(opened_path, result),
@@ -373,16 +392,23 @@ pub(crate) fn open_video_from_command(
     terminal: TerminalChoice,
 ) -> Task<Message> {
     let opened_path = path.clone();
-    Task::perform(
-        async move { open_with::open_video_with_default_program(path, position, &terminal).await },
+    launching(
+        async move |activation_token| {
+            let context = LaunchContext {
+                terminal,
+                activation_token,
+            };
+            open_with::open_video_with_default_program(path, position, &context).await
+        },
         move |result| Message::OpenFileFinished(opened_path.clone(), result),
     )
 }
 
 /// 拖网址存成的链接文件：把网址交给浏览器，不让 .desktop 的默认程序去处理它。别的文件是 `None`。
-async fn open_web_link_file(path: &Path) -> Option<Result<(), String>> {
+async fn open_web_link_file(path: &Path, context: &LaunchContext) -> Option<Result<(), String>> {
     let url = web_link_file(path).await?;
-    Some(open_url(&url).await.map_err(|error| error.to_string()))
+    let opened = open_url(&url, context.activation_token.as_deref()).await;
+    Some(opened.map_err(|error| url_open_error_text(&error)))
 }
 
 /// 链接文件里的网址（见 `desktop_linux::web_link_of_desktop_entry`）；别的文件、太大的不算。
@@ -407,11 +433,15 @@ pub(crate) fn installed_terminals_command() -> Task<Message> {
 }
 
 pub(crate) fn open_terminal_command(directory: PathBuf, terminal: TerminalChoice) -> Task<Message> {
-    Task::perform(
-        async move {
-            open_terminal_at_directory(directory, &terminal)
+    launching(
+        async move |activation_token| {
+            let context = LaunchContext {
+                terminal,
+                activation_token,
+            };
+            open_terminal_at_directory(directory, &context)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| open_error_text(&error))
         },
         Message::OpenTerminalFinished,
     )
@@ -419,10 +449,10 @@ pub(crate) fn open_terminal_command(directory: PathBuf, terminal: TerminalChoice
 
 /// 另开一个窗口（`bennu --new-window 文件夹`）。窗口是独立进程，丢掉句柄后由 tokio 回收。
 pub(crate) fn open_new_window_command(directory: PathBuf) -> Task<Message> {
-    Task::perform(
-        async move {
+    launching(
+        async move |token| {
             let spawned = std::env::current_exe().and_then(|executable| {
-                tokio::process::Command::from(outside_command(executable))
+                tokio::process::Command::from(outside_window_command(executable, token.as_deref()))
                     .arg("--new-window")
                     .arg("--")
                     .arg(&directory)
@@ -470,6 +500,8 @@ struct LoadedStartupSettings {
 }
 
 fn load_startup_settings() -> LoadedStartupSettings {
+    // 设置里选了哪种语言要读了才知道；读不出时为什么也要有句话，先照系统的说。
+    bennu_localization::set_current_language(bennu_localization::detect_system_language());
     let loaded_app_config = config::load_and_repair_app_config();
     startup_trace::mark_once("startup_app_config_loaded");
     let replaced_database =

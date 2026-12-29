@@ -1,6 +1,7 @@
 //! 门户的状态机交回给外壳的活：Tondo 的 [`tondo_ui::Task`]，要窗口做的事是 [`PortalRequest`]，Tondo 外壳（`tondo_shell`）
 //! 把它跑起来。见 `.trellis/tasks/12-19-tondo-portal/design.md` 第 1 步。
 
+use bennu_tondo::launch_tokens::TokenReply;
 use bennu_ui_types::window;
 use futures::channel::oneshot;
 
@@ -31,6 +32,8 @@ pub(crate) enum PortalRequest {
         window: window::Id,
         action: WindowAction,
     },
+    /// 要开别的程序了，向窗口管理器要一个激活令牌（见 [`bennu_tondo::launch_tokens::launching`]）。
+    LaunchToken(TokenReply),
     /// 预览要窗口做的事。
     Preview(bennu_preview::task::PreviewRequest),
 }

@@ -1,5 +1,7 @@
 //! 主窗口的状态机交回给外壳的活：[`tondo_ui::Task`]，要窗口做的事是 [`UiRequest`]，由外壳跑起来。
 
+use std::future::Future;
+
 use futures::channel::oneshot;
 
 use crate::ui_request::{ClipboardTarget, UiRequest};
@@ -42,6 +44,19 @@ impl<T: Send + 'static> UiTask<T> for Task<T> {
     fn preview(task: bennu_preview::task::Task<T>) -> Self {
         task.map_request(UiRequest::from)
     }
+}
+
+/// 开别的程序：要到激活令牌再跑 `launch`（见 [`bennu_tondo::launch_tokens::launching`]）。
+pub(crate) fn launching<T, A, F>(
+    launch: impl FnOnce(Option<String>) -> F + Send + 'static,
+    finished: impl FnOnce(A) -> T + Send + 'static,
+) -> Task<T>
+where
+    T: Send + 'static,
+    A: Send + 'static,
+    F: Future<Output = A> + Send + 'static,
+{
+    bennu_tondo::launch_tokens::launching(UiRequest::LaunchToken, launch, finished)
 }
 
 /// 问外壳一件事，交回它的回话。外壳答不上来（丢了回话：Tondo 外壳还没有的事、外壳在退出）就什么都不交，

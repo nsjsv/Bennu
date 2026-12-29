@@ -732,12 +732,14 @@ dependencies = [
 name = "bennu-tondo"
 version = "0.7.0-rc.2"
 dependencies = [
+ "bennu-localization",
  "bennu-preview",
  "bennu-sidebar",
  "bennu-theme",
  "bennu-ui-types",
  "desktop-linux",
  "file-core",
+ "futures",
  "image",
  "sandboxed-decoding",
  "thumbnails",

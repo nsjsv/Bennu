@@ -12,7 +12,7 @@ use bennu_preview::preview_message::ArticleLinkMessage;
 use bennu_preview::text_document::TextViewerEvent;
 use std::path::PathBuf;
 
-use crate::task::{Task, UiTask};
+use crate::task::{launching, Task, UiTask};
 
 use super::global_error::GlobalErrorSource;
 use super::FileBrowser;
@@ -100,13 +100,14 @@ impl FileBrowser {
             PreviewMessage::FolderEntryOpened { path, kind } => {
                 self.open_folder_preview_entry(path, kind)
             }
-            PreviewMessage::ArticleLink(ArticleLinkMessage::Open(target)) => {
-                Task::perform(open_article_link(target), |opened| match opened {
+            PreviewMessage::ArticleLink(ArticleLinkMessage::Open(target)) => launching(
+                |token| open_article_link(target, token),
+                |opened| match opened {
                     Ok(Some(place)) => Message::DesktopActivationReceived(place),
                     Ok(None) => article_link(ArticleLinkMessage::Opened(Ok(()))),
                     Err(reason) => article_link(ArticleLinkMessage::Opened(Err(reason))),
-                })
-            }
+                },
+            ),
             // 焦点簿记归宿主；窗口在消息回到宿主前已被关掉时，不能让它
             // 指向已死窗口。
             PreviewMessage::PreviewWindowPresented(window) => {

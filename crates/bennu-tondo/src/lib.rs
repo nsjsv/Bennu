@@ -4,6 +4,8 @@
 mod decoded_pictures;
 pub mod entry_looks;
 pub mod entry_parts;
+pub mod launch_errors;
+pub mod launch_tokens;
 pub mod pictures;
 pub mod rail;
 pub mod search_marks;

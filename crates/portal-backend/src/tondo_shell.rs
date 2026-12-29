@@ -19,6 +19,7 @@ mod view;
 use std::collections::HashMap;
 
 use bennu_localization::tr;
+use bennu_tondo::launch_tokens::LaunchTokens;
 use bennu_tondo::Pictures;
 use bennu_ui_types::window;
 use futures::channel::oneshot;
@@ -77,6 +78,7 @@ pub(crate) struct PortalShell {
     paste_wanted: Option<WindowId>,
     /// 要把键盘交给预览内容，还没交。
     content_keyboard: bool,
+    launch_tokens: LaunchTokens,
 }
 
 /// 一个输入框：哪个会话（请求路径）里的哪个框。
@@ -172,6 +174,7 @@ impl PortalShell {
             clipboard_writes: Vec::new(),
             paste_wanted: None,
             content_keyboard: false,
+            launch_tokens: LaunchTokens::default(),
         }
     }
 
@@ -284,6 +287,7 @@ impl PortalShell {
                 }
             }
             PortalRequest::Window { window, action } => self.window_action(window, action),
+            PortalRequest::LaunchToken(reply) => self.launch_tokens.ask(reply),
             PortalRequest::Preview(request) => self.perform_preview(request),
         }
     }
@@ -436,6 +440,14 @@ impl App for PortalShell {
     /// 窗口都关了也常驻：下一个请求来了直接开窗（热启动）。
     fn background_work(&self) -> bool {
         true
+    }
+
+    fn launches(&self) -> Vec<u64> {
+        self.launch_tokens.waiting()
+    }
+
+    fn launch_token(&mut self, id: u64, token: Option<String>) {
+        self.launch_tokens.arrived(id, token);
     }
 
     /// 预览开着自己的窗口时内容在那里，否则在开预览的那个选择窗里。

@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use bennu_subprocess::outside_command;
-use desktop_linux::TerminalChoice;
+use bennu_subprocess::{outside_command, outside_window_command};
+use bennu_tondo::launch_errors::open_error_text;
+use desktop_linux::{LaunchContext, TerminalChoice};
 use file_core::native_program::is_native_program;
 use file_operations::program_exit_reason;
 use tokio::process::Command;
@@ -16,7 +17,7 @@ use tokio::process::Command;
 use crate::app::asks::path_name;
 use crate::app::programs::ProgramMessage;
 use crate::model::Message;
-use crate::task::Task;
+use crate::task::{launching, Task};
 
 /// 起来以后这么久还在，就当起来了；之后它怎么退是它自己的事。
 const STARTING: Duration = Duration::from_secs(5);
@@ -64,7 +65,7 @@ pub(super) async fn offered_program(
 
 /// 用户点了「运行」「允许并运行」。
 pub(crate) fn run_offered_program_command(program: OfferedProgram) -> Task<Message> {
-    finishing(async move {
+    finishing(async move |token| {
         let path = program.path;
         if program.needs_permission {
             let allowed = path.clone();
@@ -72,27 +73,32 @@ pub(crate) fn run_offered_program_command(program: OfferedProgram) -> Task<Messa
                 .await
                 .map_err(|reason| tr!("Could not allow %1 to run: %2", path_name(&path), reason))?;
         }
-        start_program(&path, STARTING).await
+        start_program(&path, STARTING, token.as_deref()).await
     })
 }
 
 /// 右键「运行」。
 pub(crate) fn run_file_command(path: PathBuf, terminal: TerminalChoice) -> Task<Message> {
-    finishing(async move {
+    finishing(async move |activation_token| {
         let looked_at = path.clone();
         if in_background(move || is_native_program(&looked_at)).await? {
-            return start_program(&path, STARTING).await;
+            return start_program(&path, STARTING, activation_token.as_deref()).await;
         }
-        desktop_linux::run_in_terminal(&path_name(&path), &script_in_terminal(&path), &terminal)
+        let context = LaunchContext {
+            terminal,
+            activation_token,
+        };
+        desktop_linux::run_in_terminal(&path_name(&path), &script_in_terminal(&path), &context)
             .await
-            .map_err(|error| error.to_string())
+            .map_err(|error| open_error_text(&error))
     })
 }
 
-fn finishing(
-    running: impl std::future::Future<Output = Result<(), String>> + Send + 'static,
-) -> Task<Message> {
-    Task::perform(running, |result| {
+fn finishing<F>(run: impl FnOnce(Option<String>) -> F + Send + 'static) -> Task<Message>
+where
+    F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
+    launching(run, |result| {
         Message::Program(ProgramMessage::Started(result))
     })
 }
@@ -113,7 +119,11 @@ fn allow_owner_to_run(path: &Path) -> std::io::Result<()> {
 }
 
 /// 在它自己的文件夹里起。`starting` 这段时间里出错退出的（缺库最常见）报它最后说的话。
-async fn start_program(path: &Path, starting: Duration) -> Result<(), String> {
+async fn start_program(
+    path: &Path,
+    starting: Duration,
+    launch_token: Option<&str>,
+) -> Result<(), String> {
     let name = path_name(path);
     let not_started = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::PermissionDenied => tr!(
@@ -138,7 +148,7 @@ async fn start_program(path: &Path, starting: Duration) -> Result<(), String> {
         .expect("刚接了管道")
         .try_into()
         .map_err(not_started)?;
-    let mut command = Command::from(outside_command(path));
+    let mut command = Command::from(outside_window_command(path, launch_token));
     command
         .current_dir(path.parent().expect("文件都在一个文件夹里"))
         .stdin(Stdio::null())

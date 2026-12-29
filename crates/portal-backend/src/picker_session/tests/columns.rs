@@ -277,6 +277,7 @@ fn save_file_saves_into_focused_lane_directory() {
     });
     let root = session.current_directory().unwrap().to_path_buf();
     let adir = root.join("adir");
+    std::fs::create_dir(&adir).unwrap();
     scan(&mut session, &root, &[("adir", FileKind::Directory)]);
     session.update(session.column_click(0, 0, false, false));
     // 焦点在第 1 栏（点击目录后进入）：保存路径 = 第 1 栏目录 + 名字。

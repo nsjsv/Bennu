@@ -52,6 +52,9 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
         "%1 个文件已存在，确认覆盖？",
     ),
     ("Choose Another Name", "换个名字"),
+    // 存不进去
+    ("There is no folder “%1”", "没有“%1”这个文件夹"),
+    ("Cannot save here: %1", "存不到这里：%1"),
     // 格式不符时自动转换
     (
         "Selected files will be converted to %1 first",

@@ -31,6 +31,11 @@ pub(super) fn footer(
     }
     parts.extend(conversion_status(session));
     parts.extend(overwrite_notice(portal, session).map(|notice| notice.key("覆盖")));
+    parts.extend(
+        session
+            .save_problem()
+            .map(|problem| notice(paragraph(problem.to_owned()).into()).key("存不了")),
+    );
 
     let mut bar: Vec<Element<PortalShell>> = Vec::new();
     match session.kind() {
@@ -127,13 +132,8 @@ fn save_name(
     let request_path = session.request_path().to_owned();
     let name = session.name_input();
     let focus = shell.field_focus(&request_path, PortalField::SaveName, name);
-    // 保存窗一打开就能打名字：拿到焦点，选中主名（`报告.pdf` 的 `报告`），扩展名留着。
-    let opening = crate::picker_windows::save_name_focus(session).map(|stem| {
-        use unicode_segmentation::UnicodeSegmentation;
-        name.grapheme_indices(true)
-            .nth(stem)
-            .map_or(name.len(), |(at, _)| at)
-    });
+    // 保存窗一打开就能打名字：拿到焦点，选中主名，扩展名留着。
+    let selected = focus.select.clone().unwrap_or_else(|| stem_range(name));
     let mut field = text_input(name)
         .placeholder(tr!("File name"))
         .autofocus()
@@ -146,13 +146,19 @@ fn save_name(
         .on_submit(move |shell: &mut PortalShell| {
             shell.session_message(portal, SessionMessage::ConfirmPressed);
         })
+        .select_on_focus(selected)
         .width(fill());
-    match (focus.select, opening) {
-        (Some(range), _) => field = field.focused(true).select_on_focus(range),
-        (None, Some(stem_end)) => field = field.select_on_focus(0..stem_end),
-        (None, None) => {}
+    if focus.select.is_some() {
+        field = field.focused(true);
     }
     field.into()
+}
+
+/// 名字框里主名在哪（`报告.pdf` 的 `报告`）；写着路径时是最后那一段的，前面的文件夹不算名字。
+fn stem_range(name: &str) -> std::ops::Range<usize> {
+    let start = name.rfind('/').map_or(0, |slash| slash + 1);
+    let stem = file_core::entry_stem(&name[start..], file_core::EntryNameKind::File);
+    start..start + stem.len()
 }
 
 /// 调用方给的选项：每个一行，有选项的是下拉，没有的（协议的真假形态）是勾选。
@@ -337,4 +343,22 @@ fn notice(content: Element<PortalShell>) -> Element<PortalShell> {
         .corner(Corner::Control)
         .width(fill())
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stem_range;
+
+    #[test]
+    fn the_stem_of_a_typed_path_is_that_of_its_last_part() {
+        for (name, stem) in [
+            ("报告.pdf", "报告"),
+            ("照片/1.png", "1"),
+            ("~/照片.旧/合影.tar.gz", "合影.tar"),
+            ("照片/", ""),
+            ("", ""),
+        ] {
+            assert_eq!(&name[stem_range(name)], stem, "{name}");
+        }
+    }
 }

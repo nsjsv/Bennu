@@ -293,3 +293,90 @@ fn confirmed_reply_carries_active_filter_rule() {
         })
     );
 }
+
+fn saving_as(name: &str, folder: &Path) -> (PickerSession, oneshot::Receiver<PickerResolution>) {
+    let (reply, receiver) = oneshot::channel();
+    let kind = PickerKind::SaveFile {
+        default_name: Some(name.to_string()),
+    };
+    let mut request = spec(kind, glob_filter("*.png"));
+    request.filters.push(FilterRule {
+        name: "JPG".to_string(),
+        patterns: vec![FilePattern::Glob("*.jpg".to_string())],
+    });
+    request.active_filter = Some(0);
+    let view =
+        crate::picker_session::DisplayChoices::viewing(crate::picker_session::PickerViewMode::List);
+    let session = PickerSession::new(
+        &request,
+        "/req/test".to_string(),
+        folder.to_path_buf(),
+        view,
+        reply,
+    );
+    (session, receiver)
+}
+
+/// 答应覆盖的是问的那一份：问完换了文件夹、换了格式，再点保存存的是眼前这个地方，不许盖掉原来那一份。
+#[test]
+fn agreeing_to_overwrite_counts_only_for_the_file_asked_about() {
+    let base = tempfile::tempdir().unwrap();
+    let elsewhere = base.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(base.path().join("photo.png"), "x").unwrap();
+    let moves = [
+        (
+            SessionMessage::SidebarLocationPressed {
+                path: elsewhere.clone(),
+            },
+            elsewhere.join("photo.png"),
+        ),
+        (
+            SessionMessage::FilterSelected { rule: 1 },
+            base.path().join("photo.jpg"),
+        ),
+    ];
+    for (moved, saved) in moves {
+        let (mut session, receiver) = saving_as("photo", base.path());
+        session.update(SessionMessage::ConfirmPressed);
+        assert_eq!(
+            session.overwrite_targets(),
+            [base.path().join("photo.png").as_path()]
+        );
+
+        session.update(moved);
+        assert!(session.overwrite_targets().is_empty());
+        assert_eq!(session.accept_button_label(), tr!("Save"));
+
+        session.update(SessionMessage::ConfirmPressed);
+        let PickerResolution::Confirmed(payload) = receiver.blocking_recv().unwrap() else {
+            panic!("应为 Confirmed 载荷");
+        };
+        assert_eq!(payload.paths, [saved]);
+    }
+}
+
+#[test]
+fn a_place_nothing_can_be_saved_to_is_explained_instead_of_handed_over() {
+    let base = tempfile::tempdir().unwrap();
+    fs::write(base.path().join("note.txt"), "x").unwrap();
+    let too_long = "长".repeat(100);
+    for name in ["missing/photo.png", "note.txt/photo.png", &too_long] {
+        let (mut session, mut receiver) = saving_as(name, base.path());
+        session.update(SessionMessage::ConfirmPressed);
+        assert!(session.save_problem().is_some(), "{name}");
+        assert!(receiver.try_recv().is_err(), "{name}");
+
+        session.update(SessionMessage::NameInputChanged("photo.png".to_string()));
+        assert_eq!(session.save_problem(), None);
+        session.update(SessionMessage::ConfirmPressed);
+        assert!(receiver.try_recv().is_ok(), "{name}");
+    }
+
+    // 建好了缺的文件夹，再点一次就行。
+    let (mut session, mut receiver) = saving_as("missing/photo.png", base.path());
+    session.update(SessionMessage::ConfirmPressed);
+    fs::create_dir(base.path().join("missing")).unwrap();
+    session.update(SessionMessage::ConfirmPressed);
+    assert!(receiver.try_recv().is_ok());
+}

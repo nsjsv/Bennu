@@ -8,7 +8,7 @@ use crate::dbus_file_chooser::PickerInvocation;
 use crate::picker_session::conversion::{ImageSize, PhotoLocation};
 use crate::picker_session::{PickerSession, SessionEffect};
 use crate::tasks::root_listing_task;
-use crate::{location, picker_request, sidebar_bridge, theme, EncoderProbe, Message, PickerDaemon};
+use crate::{location, sidebar_bridge, theme, EncoderProbe, Message, PickerDaemon};
 
 pub(crate) fn open_picker_window(
     daemon: &mut PickerDaemon,
@@ -79,16 +79,6 @@ pub(crate) fn open_picker_window(
     startup_tasks.push(crate::task::window(window_id, WindowAction::GainFocus));
     startup_tasks.push(encoder_probe);
     Task::batch(startup_tasks)
-}
-
-/// 保存窗一打开就能打名字：聚焦名字框，选中主名（`报告.pdf` 的 `报告`），扩展名留着。这里是主名有几个字。
-pub(crate) fn save_name_focus(session: &PickerSession) -> Option<usize> {
-    use unicode_segmentation::UnicodeSegmentation;
-    if !matches!(session.kind(), picker_request::PickerKind::SaveFile { .. }) {
-        return None;
-    }
-    let stem = file_core::entry_stem(session.name_input(), file_core::EntryNameKind::File);
-    Some(stem.graphemes(true).count())
 }
 
 pub(crate) fn remember_portal_memory(

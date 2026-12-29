@@ -152,10 +152,10 @@ impl Sheet {
         self.pieces.iter().filter(|piece| piece.is_laid()).count()
     }
 
-    /// 和 `area` 上下相交的块。
+    /// 和 `area` 上下相交的块。只是挨着的不算：照着它停住的话，它变了高，露着的全跟着挪。
     pub(super) fn blocks_in(&self, area: &Range<f32>) -> Range<usize> {
-        let first = (self.pieces).partition_point(|piece| piece.bottom() < area.start);
-        let last = (self.pieces).partition_point(|piece| piece.top <= area.end);
+        let first = (self.pieces).partition_point(|piece| piece.bottom() <= area.start);
+        let last = (self.pieces).partition_point(|piece| piece.top < area.end);
         first..last.max(first)
     }
 

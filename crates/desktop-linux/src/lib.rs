@@ -13,6 +13,7 @@ mod gio_runtime;
 mod gvfs_devices;
 mod gvfs_paths;
 mod launcher_file;
+mod mount_users;
 pub mod network_mounts;
 pub mod network_secrets;
 pub mod open;

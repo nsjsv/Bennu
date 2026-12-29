@@ -104,8 +104,8 @@ impl FileBrowser {
             Message::SidebarDeviceActionSelected(id, action) => {
                 self.perform_sidebar_device_action(id, action)
             }
-            Message::SidebarDeviceActionFinished(request, action, result) => {
-                self.accept_sidebar_device_action_finished(request, action, result)
+            Message::SidebarDeviceActionFinished(id, result) => {
+                self.accept_sidebar_device_action_finished(&id, result)
             }
             Message::EncryptedUnlock(message) => self.handle_encrypted_unlock_message(message),
             Message::NetworkAddress(message) => self.handle_network_address_message(message),

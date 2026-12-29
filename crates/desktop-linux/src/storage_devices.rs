@@ -8,17 +8,17 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use crate::encrypted_volumes::{
-    has_filesystem, udisks_row_kind, unlock, unlock_with_saved_passphrase, PassphraseRetention,
-    SavedPassphraseUnlock, UdisksRowKind, UdisksVolume, UnlockedStorageDevice,
+    call_udisks, has_filesystem, udisks_row_kind, unlock, unlock_with_saved_passphrase,
+    PassphraseRetention, SavedPassphraseUnlock, UdisksRowKind, UdisksVolume, UnlockedStorageDevice,
 };
-use crate::gvfs_devices;
+use crate::gvfs_devices::{self, GvfsDeviceError};
 use crate::storage_device_visibility::{
     udisks_device_is_visible, DesktopUserContext, UdisksFstabEntry, UdisksVisibilityFacts,
 };
 use thiserror::Error;
 use udisks2::zbus::names::OwnedInterfaceName;
 use udisks2::zbus::zvariant::{OwnedObjectPath, OwnedValue};
-use udisks2::{standard_options, Client};
+use udisks2::Client;
 
 pub(crate) const FILESYSTEM_INTERFACE: &str = "org.freedesktop.UDisks2.Filesystem";
 const LOOP_INTERFACE: &str = "org.freedesktop.UDisks2.Loop";
@@ -146,6 +146,17 @@ pub enum StorageDeviceError {
     Fdo(#[from] udisks2::zbus::fdo::Error),
     #[error("D-Bus object path error: {0}")]
     ObjectPath(#[from] udisks2::zbus::zvariant::Error),
+    /// 有程序在用，卸不下来。`programs` 是看得到的那些的名字。
+    #[error("in use by {programs:?}")]
+    Busy { programs: Vec<String> },
+    /// 系统问密码的框，用户取消了。
+    #[error("the authorization dialog was dismissed")]
+    Dismissed,
+    #[error("not authorized")]
+    NotAuthorized,
+    /// 系统（UDisks、GVfs）说的原因，原话。
+    #[error("{0}")]
+    Refused(String),
     #[error("GVfs error: {0}")]
     Gvfs(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("umount {path:?}: {source}")]
@@ -167,13 +178,27 @@ pub enum StorageDeviceError {
     NoFilesystem,
     #[error("{0}")]
     Unlock(String),
-    #[error("keyring error: {0}")]
-    Keyring(String),
 }
 
 impl From<Infallible> for StorageDeviceError {
     fn from(value: Infallible) -> Self {
         match value {}
+    }
+}
+
+impl From<GvfsDeviceError> for StorageDeviceError {
+    fn from(error: GvfsDeviceError) -> Self {
+        let GvfsDeviceError::Gio { source, .. } = &error else {
+            return Self::Gvfs(Box::new(error));
+        };
+        match source.kind::<gio::IOErrorEnum>() {
+            // `FailedHandled` 是 GVfs 已经和用户说过了。
+            Some(gio::IOErrorEnum::FailedHandled | gio::IOErrorEnum::Cancelled) => Self::Dismissed,
+            Some(gio::IOErrorEnum::Busy) => Self::Busy {
+                programs: Vec::new(),
+            },
+            _ => Self::Refused(source.message().to_owned()),
+        }
     }
 }
 
@@ -264,9 +289,9 @@ async fn load_udisks_storage_devices() -> Result<Vec<StorageDevice>, StorageDevi
 pub async fn mount_storage_device(id: StorageDeviceId) -> Result<PathBuf, StorageDeviceError> {
     match id {
         StorageDeviceId::FuseMount(_) => Err(StorageDeviceError::ActionUnavailable("mount")),
-        StorageDeviceId::GvfsVolume(identity) => gvfs_devices::mount_gvfs_storage_device(identity)
-            .await
-            .map_err(|error| StorageDeviceError::Gvfs(Box::new(error))),
+        StorageDeviceId::GvfsVolume(identity) => {
+            Ok(gvfs_devices::mount_gvfs_storage_device(identity).await?)
+        }
         StorageDeviceId::UdisksObject(object_path) => {
             let client = Client::new().await?;
             UdisksVolume::resolve(&client, object_path)
@@ -311,9 +336,7 @@ pub async fn unmount_storage_device(id: StorageDeviceId) -> Result<(), StorageDe
     match id {
         StorageDeviceId::FuseMount(identity) => fuse_mounts::unmount(identity).await,
         StorageDeviceId::GvfsVolume(identity) => {
-            gvfs_devices::unmount_gvfs_storage_device(identity)
-                .await
-                .map_err(|error| StorageDeviceError::Gvfs(Box::new(error)))
+            Ok(gvfs_devices::unmount_gvfs_storage_device(identity).await?)
         }
         StorageDeviceId::UdisksObject(object_path) => {
             let client = Client::new().await?;
@@ -330,23 +353,23 @@ pub async fn eject_or_power_off_storage_device(
 ) -> Result<(), StorageDeviceError> {
     match id {
         StorageDeviceId::FuseMount(_) => Err(StorageDeviceError::ActionUnavailable("eject")),
-        StorageDeviceId::GvfsVolume(identity) => gvfs_devices::remove_gvfs_storage_device(identity)
-            .await
-            .map_err(|error| StorageDeviceError::Gvfs(Box::new(error))),
+        StorageDeviceId::GvfsVolume(identity) => {
+            Ok(gvfs_devices::remove_gvfs_storage_device(identity).await?)
+        }
         StorageDeviceId::UdisksObject(object_path) => {
             let client = Client::new().await?;
             let volume = UdisksVolume::resolve(&client, object_path).await?;
-            volume.unmount().await?;
             let block = volume.device().block().await?;
+            for volume in UdisksVolume::on_drive(&client, &block.drive().await?).await? {
+                volume.unmount().await?;
+            }
             let drive = client.drive_for_block(&block).await?;
 
             if drive.can_power_off().await.unwrap_or(false) {
-                drive.power_off(standard_options(false)).await?;
-                return Ok(());
+                return call_udisks(drive.inner(), "PowerOff").await;
             }
             if drive.ejectable().await.unwrap_or(false) {
-                drive.eject(standard_options(false)).await?;
-                return Ok(());
+                return call_udisks(drive.inner(), "Eject").await;
             }
 
             Err(StorageDeviceError::ActionUnavailable(
@@ -600,7 +623,7 @@ fn first_non_empty(values: impl IntoIterator<Item = String>) -> Option<String> {
         .find(|value| !value.is_empty())
 }
 
-fn path_from_udisks_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
+pub(crate) fn path_from_udisks_bytes(bytes: Vec<u8>) -> Option<PathBuf> {
     let bytes = trim_nul_bytes(bytes);
     if bytes.is_empty() {
         None

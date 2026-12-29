@@ -29,7 +29,7 @@ use crate::app::convert::ConvertMessage;
 use crate::config::{RenderingGpuPreference, UiLanguage, UiLanguageSetting, UserConfig};
 use crate::network_connections::NetworkConnectionMessage;
 use crate::shortcuts::CaptureSlot;
-use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest};
+use crate::sidebar_devices::SidebarDeviceAction;
 use crate::thumbnail_cache::ThumbnailLoadOutcome;
 use file_operations::FileOperationCompletion;
 use file_operations::QueuedTransfer;
@@ -266,8 +266,7 @@ pub(crate) enum Message {
     SidebarDeviceMiddlePressed(BrowserPaneId, StorageDeviceId),
     SidebarDeviceActionSelected(StorageDeviceId, SidebarDeviceAction),
     SidebarDeviceActionFinished(
-        SidebarDeviceActionRequest,
-        SidebarDeviceAction,
+        StorageDeviceId,
         Result<bennu_sidebar::SidebarDeviceActionOutcome, String>,
     ),
     EncryptedUnlock(crate::app::encrypted_unlock::EncryptedUnlockMessage),

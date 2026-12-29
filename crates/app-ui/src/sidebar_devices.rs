@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use desktop_linux::{StorageDeviceId, StorageDeviceProviderFailure, StorageDeviceSnapshot};
@@ -6,12 +7,6 @@ use desktop_linux::{StorageDeviceId, StorageDeviceProviderFailure, StorageDevice
 // 最长前缀选中判定）已下沉 bennu-sidebar（portal 侧栏与主程序共用）；
 // re-export 维持 crate::sidebar_devices::* 既有路径。
 pub(crate) use bennu_sidebar::{selected_sidebar_device, SidebarDeviceAction, SidebarDeviceEntry};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SidebarDeviceActionRequest {
-    pub(crate) id: StorageDeviceId,
-    pub(crate) generation: u64,
-}
 
 /// 设备列表只在有变化时重新加载，没有下一次轮询来补漏：加载途中又来的变化
 /// 不能丢，只能记下来，等这次跑完立刻再跑一次。
@@ -28,8 +23,8 @@ pub(crate) struct SidebarDeviceState {
     pub(crate) devices: Vec<SidebarDeviceEntry>,
     pub(crate) provider_failures: Vec<StorageDeviceProviderFailure>,
     load: DeviceListLoad,
-    pub(crate) pending_action: Option<SidebarDeviceActionRequest>,
-    next_action_generation: u64,
+    /// 正在挂上、卸下、解锁的设备。
+    pending_actions: HashSet<StorageDeviceId>,
 }
 
 impl SidebarDeviceState {
@@ -83,36 +78,18 @@ impl SidebarDeviceState {
         selected_sidebar_device(&self.devices, current_dir).map(|device| &device.id)
     }
 
-    pub(crate) fn begin_action(
-        &mut self,
-        id: StorageDeviceId,
-    ) -> Option<SidebarDeviceActionRequest> {
-        if self.pending_action.is_some() || self.device(&id).is_none() {
-            return None;
-        }
-
-        self.next_action_generation = self.next_action_generation.wrapping_add(1);
-        let request = SidebarDeviceActionRequest {
-            id,
-            generation: self.next_action_generation,
-        };
-        self.pending_action = Some(request.clone());
-        Some(request)
+    /// 这个设备上开始做一件事；已经在做别的、设备不在了是 `None`。
+    pub(crate) fn begin_action(&mut self, id: &StorageDeviceId) -> Option<SidebarDeviceEntry> {
+        let device = self.device(id)?.clone();
+        self.pending_actions.insert(id.clone()).then_some(device)
     }
 
-    pub(crate) fn accept_action_finished(&mut self, request: &SidebarDeviceActionRequest) -> bool {
-        if self.pending_action.as_ref() != Some(request) {
-            return false;
-        }
-        self.pending_action = None;
-        true
+    pub(crate) fn finish_action(&mut self, id: &StorageDeviceId) {
+        self.pending_actions.remove(id);
     }
 
-    /// 正在挂上、卸下、解锁这个设备。
     pub(crate) fn is_action_pending(&self, id: &StorageDeviceId) -> bool {
-        self.pending_action
-            .as_ref()
-            .is_some_and(|request| request.id == *id)
+        self.pending_actions.contains(id)
     }
 }
 
@@ -122,39 +99,45 @@ mod tests {
     use desktop_linux::{StorageDevice, StorageDeviceAccess, StorageDeviceMountState};
     use std::path::PathBuf;
 
-    #[test]
-    fn stale_action_result_cannot_clear_new_request_for_same_device() {
-        let mut state = SidebarDeviceState::default();
-        state.accept_loaded(StorageDeviceSnapshot {
-            devices: vec![StorageDevice {
-                id: StorageDeviceId::new("disk"),
-                uuid: None,
-                label: "Disk".to_owned(),
-                device_path: Some(PathBuf::from("/dev/sdb1")),
-                filesystem_type: "vfat".to_owned(),
-                size_bytes: 1,
-                mount_state: StorageDeviceMountState::Unmounted,
-                access: StorageDeviceAccess::LocalFilesystem,
-                is_removable: true,
-                can_mount: true,
-                can_unmount: false,
-                can_eject: false,
-                can_power_off: false,
-                removal: None,
-            }],
-            provider_failures: Vec::new(),
-        });
-        let first = state
-            .begin_action(StorageDeviceId::new("disk"))
-            .expect("first action request");
-        assert!(state.accept_action_finished(&first));
-        let second = state
-            .begin_action(StorageDeviceId::new("disk"))
-            .expect("second action request");
-
-        assert!(!state.accept_action_finished(&first));
-        assert_eq!(state.pending_action, Some(second));
+    fn unmounted_disk() -> StorageDevice {
+        StorageDevice {
+            id: StorageDeviceId::new("disk"),
+            uuid: None,
+            label: "Disk".to_owned(),
+            device_path: Some(PathBuf::from("/dev/sdb1")),
+            filesystem_type: "vfat".to_owned(),
+            size_bytes: 8,
+            mount_state: StorageDeviceMountState::Unmounted,
+            access: StorageDeviceAccess::LocalFilesystem,
+            is_removable: true,
+            can_mount: true,
+            can_unmount: false,
+            can_eject: false,
+            can_power_off: false,
+            removal: None,
+        }
     }
+
+    /// 一个 U 盘在慢慢写回、弹出时，别的盘照样能点。
+    #[test]
+    fn devices_are_busy_one_by_one() {
+        let mut state = SidebarDeviceState::default();
+        let [stick, disk] = ["stick", "disk"].map(StorageDeviceId::new);
+        state.devices = [&stick, &disk]
+            .map(|id| SidebarDeviceEntry {
+                id: id.clone(),
+                ..SidebarDeviceEntry::from_storage_device(unmounted_disk())
+            })
+            .into();
+
+        assert!(state.begin_action(&stick).is_some());
+        assert!(state.begin_action(&stick).is_none(), "it is already busy");
+        assert!(state.begin_action(&disk).is_some());
+
+        state.finish_action(&stick);
+        assert!(!state.is_action_pending(&stick) && state.is_action_pending(&disk));
+    }
+
     #[test]
     fn change_during_a_load_triggers_exactly_one_more_load() {
         let mut state = SidebarDeviceState::loading();
@@ -171,22 +154,7 @@ mod tests {
     #[test]
     fn partial_provider_failure_keeps_devices_and_failure() {
         let storage = StorageDeviceSnapshot {
-            devices: vec![StorageDevice {
-                id: StorageDeviceId::new("disk"),
-                uuid: None,
-                label: "Disk".to_owned(),
-                device_path: Some(PathBuf::from("/dev/sdb1")),
-                filesystem_type: "vfat".to_owned(),
-                size_bytes: 8,
-                mount_state: StorageDeviceMountState::Unmounted,
-                access: StorageDeviceAccess::LocalFilesystem,
-                is_removable: true,
-                can_mount: true,
-                can_unmount: false,
-                can_eject: false,
-                can_power_off: false,
-                removal: None,
-            }],
+            devices: vec![unmounted_disk()],
             provider_failures: vec![StorageDeviceProviderFailure {
                 provider: desktop_linux::StorageDeviceProvider::Gvfs,
                 message: "gvfs backend unavailable".to_owned(),

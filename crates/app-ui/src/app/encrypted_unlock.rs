@@ -2,14 +2,13 @@
 //! 这里只接主程序的消息、命令和打开挂载点。
 
 use bennu_sidebar::Passphrase;
-use desktop_linux::{PassphraseRetention, UnlockedStorageDevice};
+use desktop_linux::{PassphraseRetention, StorageDeviceId, UnlockedStorageDevice};
 use crate::task::Task;
 
 use super::sidebar_devices::unlocked_without_filesystem_text;
 use super::FileBrowser;
 use crate::commands::encrypted_unlock_command;
 use crate::model::{Message, NavigationMode};
-use crate::sidebar_devices::SidebarDeviceActionRequest;
 
 #[derive(Debug, Clone)]
 pub(crate) enum EncryptedUnlockMessage {
@@ -17,7 +16,7 @@ pub(crate) enum EncryptedUnlockMessage {
     RememberToggled(bool),
     Submitted,
     Finished(
-        SidebarDeviceActionRequest,
+        StorageDeviceId,
         Result<UnlockedStorageDevice, String>,
     ),
 }
@@ -45,8 +44,8 @@ impl FileBrowser {
                 Task::none()
             }
             EncryptedUnlockMessage::Submitted => self.submit_encrypted_unlock(),
-            EncryptedUnlockMessage::Finished(request, outcome) => {
-                self.accept_encrypted_unlock_finished(request, outcome)
+            EncryptedUnlockMessage::Finished(id, outcome) => {
+                self.accept_encrypted_unlock_finished(&id, outcome)
             }
         }
     }
@@ -59,27 +58,27 @@ impl FileBrowser {
             return Task::none();
         }
         // 侧栏那一行显示「处理中」，期间这台设备上的别的动作都不接。
-        let Some(request) = self.sidebar_devices.begin_action(unlock.device().clone()) else {
+        if self.sidebar_devices.begin_action(unlock.device()).is_none() {
             return Task::none();
-        };
+        }
         let Some(attempt) = unlock.submit() else {
             return Task::none();
         };
-        encrypted_unlock_command(request, attempt)
+        encrypted_unlock_command(attempt)
     }
 
     fn accept_encrypted_unlock_finished(
         &mut self,
-        request: SidebarDeviceActionRequest,
+        id: &StorageDeviceId,
         outcome: Result<UnlockedStorageDevice, String>,
     ) -> Task<Message> {
-        self.sidebar_devices.accept_action_finished(&request);
+        self.sidebar_devices.finish_action(id);
         let refresh_command = self.refresh_sidebar_devices();
         // 解锁途中关了框：盘照样解开了，只是不再替用户打开它，失败也不再提。
         let dialog_is_waiting = self
             .encrypted_unlock
             .as_ref()
-            .is_some_and(|unlock| unlock.device() == &request.id && unlock.is_unlocking());
+            .is_some_and(|unlock| unlock.device() == id && unlock.is_unlocking());
         if !dialog_is_waiting {
             return refresh_command;
         }
@@ -102,7 +101,7 @@ impl FileBrowser {
                 self.navigate_to(path, NavigationMode::RecordHistory),
             ]),
             None => {
-                if let Some(device) = self.sidebar_devices.device(&request.id).cloned() {
+                if let Some(device) = self.sidebar_devices.device(id).cloned() {
                     self.show_global_error(unlocked_without_filesystem_text(&device));
                 }
                 refresh_command

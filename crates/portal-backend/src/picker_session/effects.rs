@@ -63,7 +63,7 @@ pub(crate) enum SessionEffect {
     LoadSidebarData,
     /// 侧边栏设备挂载 / 解锁（先试钥匙串里存的密码）：回信 `SidebarDeviceActionFinished`。
     DeviceAction(
-        desktop_linux::StorageDeviceId,
+        bennu_sidebar::SidebarDeviceEntry,
         bennu_sidebar::SidebarDeviceAction,
     ),
     /// 解锁表单提交：回信 `UnlockFinished`。

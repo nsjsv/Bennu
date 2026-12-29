@@ -7,7 +7,6 @@ use desktop_linux::{
 };
 
 use super::*;
-use crate::sidebar_devices::SidebarDeviceAction;
 
 fn luks_id() -> StorageDeviceId {
     StorageDeviceId::new("/org/freedesktop/UDisks2/block_devices/loop0")
@@ -40,33 +39,24 @@ fn browser_with_locked_drive() -> FileBrowser {
 }
 
 /// 点锁着的盘 → 钥匙串里没存 → 开框。
-fn open_unlock_dialog(browser: &mut FileBrowser) -> SidebarDeviceActionRequest {
+fn open_unlock_dialog(browser: &mut FileBrowser) {
     drop(browser.update(Message::SidebarDevicePressed(luks_id())));
-    let request = browser
-        .sidebar_devices
-        .pending_action
-        .clone()
-        .expect("pressing a locked drive starts the unlock");
+    assert!(browser.sidebar_devices.is_action_pending(&luks_id()));
     drop(browser.update(Message::SidebarDeviceActionFinished(
-        request.clone(),
-        SidebarDeviceAction::Unlock,
+        luks_id(),
         Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
             saved_passphrase_problem: None,
         }),
     )));
-    request
+    assert!(!browser.sidebar_devices.is_action_pending(&luks_id()));
 }
 
-fn type_and_submit(browser: &mut FileBrowser, passphrase: &str) -> SidebarDeviceActionRequest {
+fn type_and_submit(browser: &mut FileBrowser, passphrase: &str) {
     drop(browser.update(Message::EncryptedUnlock(
         EncryptedUnlockMessage::PassphraseChanged(Passphrase::new(passphrase.to_owned())),
     )));
     drop(browser.update(Message::EncryptedUnlock(EncryptedUnlockMessage::Submitted)));
-    browser
-        .sidebar_devices
-        .pending_action
-        .clone()
-        .expect("submitting marks the drive busy")
+    assert!(browser.sidebar_devices.is_action_pending(&luks_id()));
 }
 
 #[test]
@@ -77,7 +67,19 @@ fn a_locked_drive_without_a_saved_password_opens_the_unlock_dialog() {
     let unlock = browser.encrypted_unlock.as_ref().expect("dialog open");
     assert_eq!(unlock.device(), &luks_id());
     assert!(!unlock.remembers());
-    assert!(browser.sidebar_devices.pending_action.is_none());
+}
+
+#[test]
+fn cancelling_the_system_password_prompt_says_nothing_and_an_ejected_stick_says_so() {
+    let mut browser = browser_with_locked_drive();
+    let finished = |outcome| Message::SidebarDeviceActionFinished(luks_id(), Ok(outcome));
+
+    drop(browser.update(finished(SidebarDeviceActionOutcome::Dismissed)));
+    assert!(browser.global_error_notification.is_none());
+
+    let text = "“Backup” can be unplugged now".to_owned();
+    drop(browser.update(finished(SidebarDeviceActionOutcome::Removed(text.clone()))));
+    assert_eq!(browser.action_hint.map(|hint| hint.text), Some(text));
 }
 
 #[test]
@@ -88,14 +90,14 @@ fn a_wrong_password_keeps_the_dialog_and_a_right_one_opens_the_drive() {
         EncryptedUnlockMessage::RememberToggled(true),
     )));
 
-    let request = type_and_submit(&mut browser, "wrong");
+    type_and_submit(&mut browser, "wrong");
     assert!(browser
         .encrypted_unlock
         .as_ref()
         .is_some_and(|unlock| unlock.is_unlocking()));
     drop(
         browser.update(Message::EncryptedUnlock(EncryptedUnlockMessage::Finished(
-            request,
+            luks_id(),
             Err("No key available with this passphrase".to_owned()),
         ))),
     );
@@ -108,13 +110,13 @@ fn a_wrong_password_keeps_the_dialog_and_a_right_one_opens_the_drive() {
         Some("No key available with this passphrase")
     );
     assert!(unlock.remembers(), "the checkbox survives a failed attempt");
-    assert!(browser.sidebar_devices.pending_action.is_none());
+    assert!(!browser.sidebar_devices.is_action_pending(&luks_id()));
 
-    let request = type_and_submit(&mut browser, "right");
+    type_and_submit(&mut browser, "right");
     let mount = PathBuf::from("/run/media/user/Backup");
     drop(
         browser.update(Message::EncryptedUnlock(EncryptedUnlockMessage::Finished(
-            request,
+            luks_id(),
             Ok(UnlockedStorageDevice {
                 mount_path: Some(mount.clone()),
                 retention_failure: None,
@@ -129,14 +131,14 @@ fn a_wrong_password_keeps_the_dialog_and_a_right_one_opens_the_drive() {
 fn closing_the_dialog_while_unlocking_does_not_open_the_drive_afterwards() {
     let mut browser = browser_with_locked_drive();
     open_unlock_dialog(&mut browser);
-    let request = type_and_submit(&mut browser, "secret");
+    type_and_submit(&mut browser, "secret");
     let before = browser.tab().current_directory().map(PathBuf::from);
 
     drop(browser.update(Message::DismissFloating));
     assert!(browser.encrypted_unlock.is_none());
     drop(
         browser.update(Message::EncryptedUnlock(EncryptedUnlockMessage::Finished(
-            request,
+            luks_id(),
             Ok(UnlockedStorageDevice {
                 mount_path: Some(PathBuf::from("/run/media/user/Backup")),
                 retention_failure: None,
@@ -145,7 +147,7 @@ fn closing_the_dialog_while_unlocking_does_not_open_the_drive_afterwards() {
     );
 
     assert_eq!(browser.tab().current_directory().map(PathBuf::from), before);
-    assert!(browser.sidebar_devices.pending_action.is_none());
+    assert!(!browser.sidebar_devices.is_action_pending(&luks_id()));
 }
 
 #[test]
@@ -155,6 +157,7 @@ fn the_unlock_attempt_carries_the_remember_choice() {
             .sidebar_devices
             .device(&luks_id())
             .expect("listed"),
+        None,
     );
     unlock.set_passphrase(Passphrase::new("secret".to_owned()));
     unlock.set_retention(PassphraseRetention::Remember);

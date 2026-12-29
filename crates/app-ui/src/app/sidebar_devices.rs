@@ -6,7 +6,7 @@ use desktop_linux::{StorageDeviceId, StorageDeviceSnapshot};
 use super::FileBrowser;
 use crate::commands::{sidebar_device_action_command, sidebar_devices_command};
 use crate::model::{BrowserPaneId, Message, NavigationMode};
-use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceActionRequest, SidebarDeviceEntry};
+use crate::sidebar_devices::{SidebarDeviceAction, SidebarDeviceEntry};
 use bennu_sidebar::{EncryptedUnlock, SidebarDeviceActionOutcome, SidebarSection};
 
 impl FileBrowser {
@@ -49,7 +49,7 @@ impl FileBrowser {
 
     pub(super) fn handle_sidebar_device_pressed(&mut self, id: StorageDeviceId) -> Task<Message> {
         let rename_command = self.commit_rename_if_active();
-        let Some(device) = self.sidebar_devices.device(&id).cloned() else {
+        let Some(device) = self.sidebar_devices.device(&id) else {
             return rename_command;
         };
 
@@ -67,12 +67,9 @@ impl FileBrowser {
             return rename_command;
         };
 
-        let Some(request) = self.sidebar_devices.begin_action(id) else {
-            return rename_command;
-        };
         Task::batch([
             rename_command,
-            sidebar_device_action_command(request, action),
+            self.perform_sidebar_device_action(id, action),
         ])
     }
 
@@ -99,25 +96,21 @@ impl FileBrowser {
         id: StorageDeviceId,
         action: SidebarDeviceAction,
     ) -> Task<Message> {
-        let Some(request) = self.sidebar_devices.begin_action(id) else {
-            return Task::none();
-        };
-        sidebar_device_action_command(request, action)
+        match self.sidebar_devices.begin_action(&id) {
+            Some(device) => sidebar_device_action_command(device, action),
+            None => Task::none(),
+        }
     }
 
     pub(super) fn accept_sidebar_device_action_finished(
         &mut self,
-        request: SidebarDeviceActionRequest,
-        action: SidebarDeviceAction,
+        id: &StorageDeviceId,
         result: Result<SidebarDeviceActionOutcome, String>,
     ) -> Task<Message> {
-        let is_current = self.sidebar_devices.accept_action_finished(&request);
+        self.sidebar_devices.finish_action(id);
         let refresh_command = self.refresh_sidebar_devices();
-        if !is_current {
-            return refresh_command;
-        }
         // 拔掉了的设备不再打开、不再问密码；出的错照样报。
-        let device = self.sidebar_devices.device(&request.id).cloned();
+        let device = self.sidebar_devices.device(id).cloned();
 
         match (result, device) {
             (Ok(SidebarDeviceActionOutcome::Opened(path)), Some(_)) => Task::batch([
@@ -130,24 +123,20 @@ impl FileBrowser {
                 }),
                 Some(device),
             ) => {
-                self.encrypted_unlock = Some(match saved_passphrase_problem {
-                    Some(problem) => {
-                        EncryptedUnlock::after_rejected_saved_passphrase(&device, &problem)
-                    }
-                    None => EncryptedUnlock::new(&device),
-                });
+                self.encrypted_unlock =
+                    Some(EncryptedUnlock::new(&device, saved_passphrase_problem));
                 refresh_command
             }
             (Ok(SidebarDeviceActionOutcome::UnlockedWithoutFilesystem), Some(device)) => {
                 self.show_global_error(unlocked_without_filesystem_text(&device));
                 refresh_command
             }
+            (Ok(SidebarDeviceActionOutcome::Removed(text)), _) => {
+                Task::batch([refresh_command, self.show_hint(text)])
+            }
             (Ok(_), _) => refresh_command,
             (Err(error), _) => {
-                self.show_global_error(format!(
-                    "Could not {} storage device: {error}",
-                    sidebar_device_action_error_verb(action)
-                ));
+                self.show_global_error(error);
                 refresh_command
             }
         }
@@ -159,15 +148,6 @@ pub(super) fn unlocked_without_filesystem_text(device: &SidebarDeviceEntry) -> S
         "%1 is unlocked, but it has no filesystem that can be opened.",
         device.label
     )
-}
-
-fn sidebar_device_action_error_verb(action: SidebarDeviceAction) -> &'static str {
-    match action {
-        SidebarDeviceAction::Unlock => "unlock",
-        SidebarDeviceAction::Mount => "mount",
-        SidebarDeviceAction::Unmount => "unmount",
-        SidebarDeviceAction::Eject => "eject",
-    }
 }
 
 #[cfg(test)]

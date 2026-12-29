@@ -280,8 +280,9 @@ impl PickerSession {
         if self.sidebar.mounting_devices.contains(&id) {
             return SessionEffect::None;
         }
-        self.sidebar.mounting_devices.insert(id.clone());
-        SessionEffect::DeviceAction(id, action)
+        let device = device.clone();
+        self.sidebar.mounting_devices.insert(id);
+        SessionEffect::DeviceAction(device, action)
     }
 
     /// 挂载 / 解锁回信：打开了就刷新该条目挂载状态并导航（清除提示），要密码就开解锁表单，
@@ -302,19 +303,18 @@ impl PickerSession {
             Ok(SidebarDeviceActionOutcome::NeedsPassphrase {
                 saved_passphrase_problem,
             }) => {
-                self.sidebar.unlock = Some(match saved_passphrase_problem {
-                    Some(problem) => {
-                        EncryptedUnlock::after_rejected_saved_passphrase(device, &problem)
-                    }
-                    None => EncryptedUnlock::new(device),
-                });
+                self.sidebar.unlock = Some(EncryptedUnlock::new(device, saved_passphrase_problem));
                 SessionEffect::None
             }
             Ok(SidebarDeviceActionOutcome::UnlockedWithoutFilesystem) => {
                 self.sidebar.notice = Some(unlocked_without_filesystem_text(device));
                 SessionEffect::None
             }
-            Ok(SidebarDeviceActionOutcome::Done) => SessionEffect::None,
+            Ok(
+                SidebarDeviceActionOutcome::Unmounted
+                | SidebarDeviceActionOutcome::Removed(_)
+                | SidebarDeviceActionOutcome::Dismissed,
+            ) => SessionEffect::None,
             Err(details) => {
                 self.sidebar.notice = Some(details);
                 SessionEffect::None

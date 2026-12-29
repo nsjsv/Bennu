@@ -39,11 +39,12 @@ pub(crate) fn sidebar_data_task(window_id: window::Id) -> Task<Message> {
 /// 设备挂载 / 解锁：回信携带结果（打开的路径、要密码、错误）。
 pub(crate) fn device_action_task(
     window_id: window::Id,
-    id: desktop_linux::StorageDeviceId,
+    device: bennu_sidebar::SidebarDeviceEntry,
     action: bennu_sidebar::SidebarDeviceAction,
 ) -> Task<Message> {
+    let id = device.id.clone();
     Task::perform(
-        bennu_sidebar::perform_sidebar_device_action(id.clone(), action),
+        bennu_sidebar::perform_sidebar_device_action(device, action),
         move |outcome| {
             Message::Session(
                 window_id,

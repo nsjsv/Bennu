@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+{{STYLE}}
+  main { box-sizing: border-box; max-width: 480px; margin: 0 auto; padding: 1em; }
+  ul { list-style: none; margin: 0 0 1em; padding: 0; border-radius: 0.8em; overflow: hidden; background: var(--card); text-align: left; }
+  li + li { border-top: 1px solid var(--page); }
+  li a { display: flex; gap: 1em; align-items: baseline; padding: 0.9em 1em; color: inherit; text-decoration: none; transition: background 0.15s; }
+  li a:hover, li a:active { background: var(--accent-wash); }
+  .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .size { color: var(--muted); font-size: 0.9em; white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>{{TITLE}}</h1>
+<main>
+<ul>{{ROWS}}</ul>
+{{ALL}}
+</main>
+</body>
+</html>

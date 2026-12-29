@@ -23,6 +23,7 @@ async fn qr_serves_index_files_and_zip_then_finishes() {
     std::fs::write(nested.join("readme.md"), b"hello zip").unwrap();
 
     let handle = QrDownloadServer::start_with_idle_timeout(
+        "TestPC".into(),
         vec![
             QrItem {
                 display_name: "alpha.txt".into(),
@@ -130,6 +131,7 @@ async fn qr_times_out_when_idle_and_shuts_down() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("idle.txt"), b"z").unwrap();
     let handle = QrDownloadServer::start_with_idle_timeout(
+        "TestPC".into(),
         vec![QrItem {
             display_name: "idle.txt".into(),
             source: QrSource::File(dir.path().join("idle.txt")),
@@ -153,6 +155,7 @@ async fn qr_handle_drop_stops_server() {
     std::fs::write(dir.path().join("x.txt"), b"x").unwrap();
     let port = {
         let handle = QrDownloadServer::start_with_idle_timeout(
+            "TestPC".into(),
             vec![QrItem {
                 display_name: "x.txt".into(),
                 source: QrSource::File(dir.path().join("x.txt")),
@@ -213,7 +216,7 @@ async fn every_link_on_the_download_page_delivers_its_files() {
         .collect::<Vec<_>>();
     std::fs::write(folder.join("deep/large.bin"), &large).unwrap();
     std::fs::write(dir.path().join("a.txt"), "one").unwrap();
-    std::fs::write(dir.path().join("other/a.txt"), "two").unwrap();
+    std::fs::write(dir.path().join("other/a.txt"), "").unwrap();
     std::os::unix::fs::symlink("missing", folder.join("broken")).unwrap();
     std::os::unix::fs::symlink("..", folder.join("up")).unwrap();
     std::os::unix::fs::symlink("deep/large.bin", folder.join("link.bin")).unwrap();
@@ -222,44 +225,61 @@ async fn every_link_on_the_download_page_delivers_its_files() {
         source: QrSource::File(path),
     };
 
-    let handle = QrDownloadServer::start_with_idle_timeout(
-        vec![
+    let start = || async {
+        let items = vec![
             file(dir.path().join("a.txt")),
             file(dir.path().join("other/a.txt")),
             QrItem {
                 display_name: "docs".into(),
-                source: QrSource::Dir(folder),
+                source: QrSource::Dir(folder.clone()),
             },
-        ],
-        Duration::from_secs(120),
-    )
-    .await
-    .unwrap();
-    let url = &handle.urls()[0];
-    let url = format!("http://127.0.0.1:{}/{}", port_of(url), token_of(url));
-    let page = client().get(&url).send().await.unwrap();
-    let mut links = links_in(&page.text().await.unwrap(), &url);
-    // 文件夹那行和「全部下载」是同一个链接；全下完服务就关了，只点一次。
-    links.dedup();
-
-    assert_eq!(links.len(), 3);
-    let mut downloads = Vec::new();
-    for link in links {
+        ];
+        let idle = Duration::from_secs(120);
+        let handle = QrDownloadServer::start_with_idle_timeout("TestPC".into(), items, idle)
+            .await
+            .unwrap();
+        let url = &handle.urls()[0];
+        let url = format!("http://127.0.0.1:{}/{}", port_of(url), token_of(url));
+        let page = client().get(&url).send().await.unwrap();
+        let links = links_in(&page.text().await.unwrap(), &url);
+        (handle, links)
+    };
+    let get = |link: String| async move {
         let response = client().get(&link).send().await.unwrap();
         assert_eq!(response.status(), 200, "{link}");
-        downloads.push(response.bytes().await.unwrap().to_vec());
-    }
-    assert_eq!(downloads[0], b"one");
-    assert_eq!(downloads[1], b"two");
+        let announced = response.content_length();
+        (announced, response.bytes().await.unwrap().to_vec())
+    };
+
+    // 每一行下的就是它自己；全下完服务就关了，「全部下载」另开一次。
+    let (rows, links) = start().await;
+    let mut events = rows.events();
+    let [first, second, docs, _all] = <[String; 4]>::try_from(links).unwrap();
+    // 手机要靠大小显示进度。
+    assert_eq!(get(first).await, (Some(3), b"one".to_vec()));
+    assert_eq!(get(second).await, (Some(0), Vec::new()));
+    let folder = [
+        ("docs/deep/large.bin".to_owned(), large.clone()),
+        ("docs/link.bin".to_owned(), large),
+    ];
+    assert_eq!(zip_contents(get(docs).await.1).await, folder);
+    tokio::time::timeout(
+        super::TEST_TIMEOUT,
+        wait_for(&mut events, |event| matches!(event, QrEvent::Finished)),
+    )
+    .await
+    .expect("everything was downloaded, one row at a time");
+
+    let (_everything, mut links) = start().await;
+    let everything = zip_contents(get(links.pop().unwrap()).await.1).await;
     assert_eq!(
-        zip_contents(downloads.pop().unwrap()).await,
+        everything[..2],
         [
             ("a.txt".to_owned(), b"one".to_vec()),
-            ("a (1).txt".to_owned(), b"two".to_vec()),
-            ("docs/deep/large.bin".to_owned(), large.clone()),
-            ("docs/link.bin".to_owned(), large),
+            ("a (1).txt".to_owned(), Vec::new()),
         ]
     );
+    assert_eq!(everything[2..], folder);
 }
 
 /// 打到一半读不下去：下载要断掉，不能好好地结束成半个包。
@@ -273,6 +293,7 @@ async fn a_zip_that_cannot_be_finished_fails_the_download() {
         source: QrSource::File(dir.path().join(name)),
     };
     let handle = QrDownloadServer::start_with_idle_timeout(
+        "TestPC".into(),
         vec![item("a.txt"), item("b.txt")],
         Duration::from_secs(120),
     )

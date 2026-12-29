@@ -5,24 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{TITLE}}</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; line-height: 1.5; text-align: center; color: #202124; }
-  h1 { font-size: 1.3em; margin: 0; padding: 1em 1em 0; word-break: break-word; }
+{{STYLE}}
   #content { box-sizing: border-box; max-width: 400px; margin: 10vh auto 0; padding: 1em; border: 2px dashed transparent; border-radius: 0.5em; }
-  #content.drag-over { border-color: #1a73e8; background: #e8f0fe; }
-  #choose { width: 100%; padding: 0.9em; font: inherit; font-size: 1.3em; color: #fff; background: #1a73e8; border: none; border-radius: 0.5em; cursor: pointer; }
-  #hint { color: #5f6368; }
+  #content.drag-over { border-color: var(--accent); background: var(--accent-wash); }
+  #hint { color: var(--muted); }
   /* 手机上没有拖放。 */
   @media (pointer: coarse) { #hint { display: none; } }
-  #bar { width: 100%; height: 0.6em; margin-top: 1em; }
+  #bar { width: 100%; height: 0.6em; margin-top: 1em; accent-color: var(--accent); }
   #status { font-size: 1.2em; word-break: break-word; }
-  #status.error { color: #c5221f; }
+  #status.error { color: var(--danger); }
 </style>
 </head>
 <body>
 <noscript>{{NOSCRIPT}}</noscript>
 <h1>{{TITLE}}</h1>
 <div id="content">
-  <button id="choose" type="button">{{CHOOSE}}</button>
+  <button id="choose" class="action" type="button">{{CHOOSE}}</button>
   <p id="hint">{{DROP_HINT}}</p>
   <input id="files" type="file" multiple style="display: none">
   <progress id="bar" max="100" value="0" style="display: none"></progress>

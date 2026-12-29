@@ -285,7 +285,7 @@ impl FileBrowser {
         let items = qr_items_from_paths(paths);
         crate::task::Task::batch([
             self.prepare_auxiliary_window_open(),
-            qr_transfer_session_command(items, cancel),
+            qr_transfer_session_command(self.effective_transfer_device_alias(), items, cancel),
         ])
     }
 
@@ -688,6 +688,7 @@ fn qr_items_from_paths(paths: Vec<PathBuf>) -> Vec<QrItem> {
 
 /// 二维码下载会话：服务句柄随流存活，窗口关闭走 cancel 收尾。
 fn qr_transfer_session_command(
+    computer_name: String,
     items: Vec<QrItem>,
     cancel: CancellationToken,
 ) -> crate::task::Task<Message> {
@@ -695,7 +696,7 @@ fn qr_transfer_session_command(
         bennu_ui_types::stream::channel(32, async move |mut output| {
             let server = tokio::select! {
                 _ = cancel.cancelled() => return,
-                server = QrDownloadServer::start(items) => server,
+                server = QrDownloadServer::start(computer_name, items) => server,
             };
             let handle = match server {
                 Ok(handle) => handle,

@@ -3,6 +3,7 @@
 //! 服务生命周期：全部条目下载完成 / 10 分钟无活动 / 句柄 drop 或显式 shutdown。
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -27,7 +28,9 @@ use tokio::task::JoinHandle;
 use tokio_util::compat::FuturesAsyncWriteCompatExt;
 
 use crate::error::LocalSendError;
+use crate::phone_page::{self, Download};
 use crate::receive::numbered_names;
+use crate::send::mime_of;
 use crate::send::prepare::{collect_directory, FoundFile};
 use crate::QrEvent;
 
@@ -72,6 +75,7 @@ struct ItemSize {
 }
 
 struct QrShared {
+    computer_name: String,
     token: String,
     items: Vec<ItemMeta>,
     events: broadcast::Sender<QrEvent>,
@@ -79,7 +83,7 @@ struct QrShared {
     bytes_sent: AtomicU64,
     /// 进行中的响应数量（Progress.active 语义）。
     active: AtomicUsize,
-    /// 已完整下载过的条目下标（读到 EOF 才算）。
+    /// 已完整下载过的条目下标。
     downloaded: Mutex<HashSet<usize>>,
     last_activity: Mutex<Instant>,
     connected: AtomicBool,
@@ -123,17 +127,6 @@ impl QrShared {
     }
 }
 
-/// 进行中响应的守卫：离开作用域（发送完成或客户端断开）自动减计数。
-struct ActiveGuard {
-    shared: Arc<QrShared>,
-}
-
-impl Drop for ActiveGuard {
-    fn drop(&mut self) {
-        self.shared.end_response();
-    }
-}
-
 /// 一次性下载服务句柄：`urls` 是各候选网卡地址的下载链接（二维码按
 /// 用户选中的地址生成），`events` 驱动窗口进度。
 pub struct QrDownloadHandle {
@@ -169,12 +162,16 @@ impl Drop for QrDownloadHandle {
 }
 
 /// LocalSend 契约入口：启动一次性下载服务（默认 10 分钟无活动关停）。
-pub(crate) async fn start(items: Vec<QrItem>) -> Result<QrDownloadHandle, LocalSendError> {
-    start_with_idle_timeout(items, DEFAULT_IDLE_TIMEOUT).await
+pub(crate) async fn start(
+    computer_name: String,
+    items: Vec<QrItem>,
+) -> Result<QrDownloadHandle, LocalSendError> {
+    start_with_idle_timeout(computer_name, items, DEFAULT_IDLE_TIMEOUT).await
 }
 
 /// 测试可注入空闲超时的启动变体。
 pub(crate) async fn start_with_idle_timeout(
+    computer_name: String,
     items: Vec<QrItem>,
     idle_timeout: Duration,
 ) -> Result<QrDownloadHandle, LocalSendError> {
@@ -236,6 +233,7 @@ pub(crate) async fn start_with_idle_timeout(
 
     let (events_tx, events_rx) = broadcast::channel(EVENT_CAPACITY);
     let shared = Arc::new(QrShared {
+        computer_name,
         token,
         items: metas,
         events: events_tx,
@@ -396,7 +394,8 @@ fn router(shared: Arc<QrShared>) -> Router {
     Router::new()
         .route("/{token}", get(index_page))
         .route("/{token}/file/{index}", get(serve_file))
-        .route("/{token}/zip", get(serve_zip))
+        .route("/{token}/zip/{index}", get(serve_folder))
+        .route("/{token}/zip", get(serve_everything))
         .with_state(shared)
 }
 
@@ -414,30 +413,32 @@ async fn index_page(
     }
     shared.touch();
     shared.notify_connected();
-    let mut rows = String::new();
-    for (index, item) in shared.items.iter().enumerate() {
-        let size_text = if item.size.complete {
-            format_file_size(item.size.bytes)
-        } else {
-            format!("≥ {}", format_file_size(item.size.bytes))
-        };
-        // 目录条目没有单文件链接，指向整包 zip。
-        let href = match item.source {
-            QrSource::File(_) => format!("/{token}/file/{index}"),
-            QrSource::Dir(_) => format!("/{token}/zip"),
-        };
-        rows.push_str(&format!(
-            "<li><a href=\"{href}\">{}</a> <small>{size_text}</small></li>",
-            html_escape(&item.display_name),
-        ));
-    }
-    let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>Downloads</title></head><body><h1>Downloads</h1><ul>{rows}</ul>\
-         <p><a href=\"/{token}/zip\">Download all (zip)</a></p></body></html>"
-    );
-    Html(body).into_response()
+    let downloads: Vec<Download> = shared
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let size = format_file_size(item.size.bytes);
+            Download {
+                href: match item.source {
+                    QrSource::File(_) => format!("/{token}/file/{index}"),
+                    QrSource::Dir(_) => format!("/{token}/zip/{index}"),
+                },
+                name: item.display_name.clone(),
+                size: match item.size.complete {
+                    true => size,
+                    false => format!("≥ {size}"),
+                },
+            }
+        })
+        .collect();
+    let all = (downloads.len() > 1).then(|| format!("/{token}/zip"));
+    Html(phone_page::download(
+        &shared.computer_name,
+        &downloads,
+        all.as_deref(),
+    ))
+    .into_response()
 }
 
 async fn serve_file(
@@ -454,49 +455,76 @@ async fn serve_file(
         // 列表页对目录条目只提供 zip 链接；/file/{i} 指向目录时同样 404。
         return StatusCode::NOT_FOUND.into_response();
     };
-    let file = match tokio::fs::File::open(path).await {
-        Ok(file) => file,
-        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    let Ok(file) = tokio::fs::File::open(path).await else {
+        return StatusCode::NOT_FOUND.into_response();
     };
+    let Ok(metadata) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let size = metadata.len();
     shared.begin_response();
 
-    // CountingReader 读到 EOF 时登记"已下载"；ActiveGuard 在流结束时回收计数。
     let reader = CountingReader {
-        inner: file,
+        // 说好多大就给多大：传着又变长的不算，变短了下载会断掉，不会把半截当成下完。
+        inner: file.take(size),
         shared: Arc::clone(&shared),
         index,
-        done: false,
-        guard: ActiveGuard {
-            shared: Arc::clone(&shared),
-        },
     };
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(reader));
-    let mut response = Response::new(body);
-    response.headers_mut().insert(
-        header::CONTENT_DISPOSITION,
-        content_disposition(&item.display_name),
-    );
-    response
+    let headers = [
+        (
+            header::CONTENT_DISPOSITION,
+            content_disposition(&item.display_name),
+        ),
+        // 手机靠它显示下了多少、还剩多久。
+        (header::CONTENT_LENGTH, size.into()),
+        (
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static(mime_of(&item.display_name)),
+        ),
+    ];
+    (headers, body).into_response()
 }
 
-async fn serve_zip(
+/// 点了一个文件夹：只打包它。
+async fn serve_folder(
+    State(shared): State<Arc<QrShared>>,
+    AxumPath((token, index)): AxumPath<(String, usize)>,
+) -> Response {
+    if !check_token(&shared, &token) || index >= shared.items.len() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    zip_response(shared, index..index + 1)
+}
+
+async fn serve_everything(
     State(shared): State<Arc<QrShared>>,
     AxumPath(token): AxumPath<String>,
 ) -> Response {
     if !check_token(&shared, &token) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let everything = 0..shared.items.len();
+    zip_response(shared, everything)
+}
+
+/// 把这几样打成一个包发过去。
+fn zip_response(shared: Arc<QrShared>, packed: Range<usize>) -> Response {
     shared.begin_response();
+    let zip_name = match &shared.items[packed.clone()] {
+        [only] => only.zip_name.clone(),
+        _ => "download.zip".to_string(),
+    };
 
     // zip 流式写进程内管道：async_zip 产出 → duplex → HTTP body，无临时文件。
     let (tx, rx) = tokio::io::duplex(DUPLEX_BUFFER);
     let zip_shared = Arc::clone(&shared);
     let written = tokio::spawn(async move {
         let mut tx = tx;
-        let written = write_zip_stream(&mut tx, &zip_shared).await;
+        let written = write_zip_stream(&mut tx, &zip_shared, packed.clone()).await;
         if written.is_ok() {
-            // 完整写出 zip = 全部条目已交付（duplex 背压保证消费完才算成功）。
-            zip_shared.mark_downloaded(0..zip_shared.items.len());
+            // 完整写出 zip = 这几样已交付（duplex 背压保证消费完才算成功）。
+            zip_shared.mark_downloaded(packed);
         }
         let _ = tx.shutdown().await;
         zip_shared.end_response();
@@ -514,11 +542,6 @@ async fn serve_zip(
     })
     .filter_map(|failure| std::future::ready(failure.map(Err)));
 
-    let zip_name = if shared.items.len() == 1 {
-        shared.items[0].zip_name.clone()
-    } else {
-        "download.zip".to_string()
-    };
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(rx).chain(failure));
     let mut response = Response::new(body);
     response
@@ -527,10 +550,14 @@ async fn serve_zip(
     response
 }
 
-/// 把全部条目写入 zip 流：逐个文件边读边压，不落盘，也不把整个文件读进内存。
-async fn write_zip_stream(sink: &mut DuplexStream, shared: &Arc<QrShared>) -> std::io::Result<()> {
+/// 逐个文件边读边压，不落盘，也不把整个文件读进内存。
+async fn write_zip_stream(
+    sink: &mut DuplexStream,
+    shared: &Arc<QrShared>,
+    packed: Range<usize>,
+) -> std::io::Result<()> {
     let mut writer = async_zip::tokio::write::ZipFileWriter::with_tokio(sink);
-    for item in &shared.items {
+    for item in &shared.items[packed] {
         let files = match &item.source {
             QrSource::File(path) => vec![(item.entry_name.clone(), path.clone())],
             QrSource::Dir(directory) => {
@@ -603,23 +630,12 @@ fn content_disposition(name: &str) -> header::HeaderValue {
         .unwrap_or(header::HeaderValue::from_static("attachment"))
 }
 
-/// HTML 文本转义：文件名来自用户选择，防止注入列表页。
-pub(crate) fn html_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-/// 计数 AsyncRead：透传文件字节并累计到共享计数器；EOF 即标记条目完整下载。
+/// 发一个文件：交出去多少随时记着。响应结束（发完、对方断开）时它跟着丢掉，全交出去了的才算下完：
+/// 传够了说好的大小，服务器就不再往下读，等不到读到头。
 struct CountingReader {
-    inner: tokio::fs::File,
+    inner: tokio::io::Take<tokio::fs::File>,
     shared: Arc<QrShared>,
     index: usize,
-    done: bool,
-    /// 保底计数回收：Drop 时机 = 响应流结束（完成或断开）。仅作为 Drop 守卫持有。
-    #[allow(dead_code)]
-    guard: ActiveGuard,
 }
 
 impl AsyncRead for CountingReader {
@@ -631,18 +647,21 @@ impl AsyncRead for CountingReader {
         let this = self.get_mut();
         let before = buf.filled().len();
         let result = Pin::new(&mut this.inner).poll_read(cx, buf);
-        if let Poll::Ready(Ok(())) = &result {
-            let read = (buf.filled().len() - before) as u64;
-            if read > 0 {
-                this.shared.bytes_sent.fetch_add(read, Ordering::Relaxed);
-                this.shared.touch();
-            } else if !this.done {
-                // Ok(0) = EOF：条目完整交付。
-                this.done = true;
-                this.shared.mark_downloaded([this.index]);
-            }
+        let read = (buf.filled().len() - before) as u64;
+        if read > 0 {
+            this.shared.bytes_sent.fetch_add(read, Ordering::Relaxed);
+            this.shared.touch();
         }
         result
+    }
+}
+
+impl Drop for CountingReader {
+    fn drop(&mut self) {
+        if self.inner.limit() == 0 {
+            self.shared.mark_downloaded([self.index]);
+        }
+        self.shared.end_response();
     }
 }
 
@@ -683,11 +702,6 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
 
         assert!(dir_size(&directory.path().join("missing")).is_err());
-    }
-
-    #[test]
-    fn html_escape_escapes_markup() {
-        assert_eq!(html_escape("<a&b>"), "&lt;a&amp;b&gt;");
     }
 
     #[test]

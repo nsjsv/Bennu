@@ -19,6 +19,7 @@ mod failure;
 mod identity;
 mod link;
 mod outbound_tls;
+mod phone_page;
 mod qr;
 mod receive;
 mod send;
@@ -601,16 +602,20 @@ pub struct QrDownloadServer;
 
 impl QrDownloadServer {
     /// 启动一次性下载服务（默认 10 分钟无活动自动关停）。
-    pub async fn start(items: Vec<QrItem>) -> Result<QrDownloadHandle, LocalSendError> {
-        qr::start(items).await
+    pub async fn start(
+        computer_name: String,
+        items: Vec<QrItem>,
+    ) -> Result<QrDownloadHandle, LocalSendError> {
+        qr::start(computer_name, items).await
     }
 
     /// 测试/特殊场景：注入空闲超时。
     pub async fn start_with_idle_timeout(
+        computer_name: String,
         items: Vec<QrItem>,
         idle_timeout: Duration,
     ) -> Result<QrDownloadHandle, LocalSendError> {
-        qr::start_with_idle_timeout(items, idle_timeout).await
+        qr::start_with_idle_timeout(computer_name, items, idle_timeout).await
     }
 }
 

@@ -465,7 +465,7 @@ async fn cancel_session(client: &reqwest::Client, base: &str, session_id: &str) 
 }
 
 /// 扩展名 → MIME；未知类型统一 octet-stream（浏览器/对端都按下载处理）。
-fn mime_of(file_name: &str) -> &'static str {
+pub(crate) fn mime_of(file_name: &str) -> &'static str {
     mime_guess::MimeGuess::from_path(Path::new(file_name))
         .first_raw()
         .unwrap_or("application/octet-stream")

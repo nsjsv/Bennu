@@ -1,0 +1,15 @@
+  :root {
+    color-scheme: light dark;
+    --ink: #202124; --muted: #5f6368; --page: #ffffff; --card: #f1f3f4;
+    --accent: #1a73e8; --on-accent: #ffffff; --accent-wash: #e8f0fe; --danger: #c5221f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8eaed; --muted: #9aa0a6; --page: #1b1c1f; --card: #2a2b2f;
+      --accent: #8ab4f8; --on-accent: #1b1c1f; --accent-wash: #26324a; --danger: #f28b82;
+    }
+  }
+  body { font-family: system-ui, sans-serif; margin: 0; line-height: 1.5; text-align: center; color: var(--ink); background: var(--page); }
+  h1 { font-size: 1.3em; margin: 0; padding: 1em 1em 0; overflow-wrap: anywhere; }
+  .action { display: block; box-sizing: border-box; width: 100%; padding: 0.9em; font: inherit; font-size: 1.2em; color: var(--on-accent); background: var(--accent); border: none; border-radius: 0.5em; cursor: pointer; text-decoration: none; transition: opacity 0.15s; }
+  .action:active { opacity: 0.7; }

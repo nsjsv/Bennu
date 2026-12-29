@@ -266,6 +266,9 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Browser %1", "网页 %1"),
     // 通过链接接收：手机上的网页
     ("Send files to %1", "发送文件到 %1"),
+    // 扫码下载：手机上的网页
+    ("Files from %1", "来自 %1 的文件"),
+    ("Download all (zip)", "全部下载（zip）"),
     ("Or drop files here.", "或者把文件拖到这里"),
     ("This page needs JavaScript.", "这个网页需要打开 JavaScript。"),
     (

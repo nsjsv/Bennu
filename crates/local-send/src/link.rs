@@ -25,12 +25,11 @@ use tokio::task::JoinHandle;
 
 use crate::device::FileMetadata;
 use crate::error::LocalSendError;
+use crate::phone_page;
 use crate::receive::{
     listed_files, Arrival, CancelQuery, ReceiveReport, ReceiveSessions, SessionEvents, UploadQuery,
     FILE_LIST_LIMIT,
 };
-
-mod page;
 
 /// 进度按每 MiB 一条，几部手机同时发也够界面跟上。
 const EVENT_CAPACITY: usize = 256;
@@ -271,9 +270,13 @@ fn router(shared: Arc<LinkShared>) -> Router {
 async fn upload_page(State(shared): State<Arc<LinkShared>>) -> Response {
     shared.touch();
     if !*shared.accepting.read().await {
-        return (StatusCode::GONE, Html(page::stopped(&shared.computer_name))).into_response();
+        return (
+            StatusCode::GONE,
+            Html(phone_page::stopped(&shared.computer_name)),
+        )
+            .into_response();
     }
-    Html(page::upload(&shared.computer_name, &shared.base_path)).into_response()
+    Html(phone_page::upload(&shared.computer_name, &shared.base_path)).into_response()
 }
 
 /// 网页发来的这次要传哪些文件（不像 LocalSend 设备那样带设备信息：网页没有身份）。

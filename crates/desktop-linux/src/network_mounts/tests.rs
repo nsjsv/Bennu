@@ -265,6 +265,7 @@ fn user_login() -> MountLogin {
 }
 
 use super::answers::{login_reply, mount_operation, LoginReply, UnansweredPrompt};
+use crate::gio_runtime::run_on_gio_thread;
 
 fn provided(
     reply: LoginReply,
@@ -422,99 +423,107 @@ fn without_an_answer_the_login_prompt_goes_back_to_the_user() {
     ));
 }
 
-#[test]
-fn mount_operation_answers_the_first_login_request_and_declines_the_rest() {
-    let unanswered = Rc::new(RefCell::new(None));
-    let operation = mount_operation(
-        MountAnswers {
-            login: Some(user_login()),
-            question: None,
-        },
-        unanswered.clone(),
-    );
-    let replies = Rc::new(RefCell::new(Vec::new()));
-    let recorded = replies.clone();
-    operation.connect_reply(move |_, result| recorded.borrow_mut().push(result));
-    let ask = || {
-        operation.emit_by_name::<()>(
-            "ask-password",
-            &[
-                &"Password required",
-                &"guest",
-                &"WORKGROUP",
-                &gio::AskPasswordFlags::NEED_PASSWORD,
-            ],
-        )
-    };
-
-    ask();
-    assert_eq!(operation.password().as_deref(), Some("secret-password"));
-    assert_eq!(*unanswered.borrow(), None);
-    ask();
-
-    assert_eq!(
-        *replies.borrow(),
-        [
-            gio::MountOperationResult::Handled,
-            gio::MountOperationResult::Aborted
-        ]
-    );
-    assert!(matches!(
-        &*unanswered.borrow(),
-        Some(UnansweredPrompt::Login(prompt)) if prompt.rejected
-    ));
-}
-
-#[test]
-fn questions_are_answered_only_with_the_users_choice_for_that_question() {
-    let question = "The identity of the remote computer is unknown.";
-    let ask = |answers: MountAnswers| {
+#[tokio::test]
+async fn mount_operation_answers_the_first_login_request_and_declines_the_rest() {
+    run_on_gio_thread(|_| async {
         let unanswered = Rc::new(RefCell::new(None));
-        let operation = mount_operation(answers, unanswered.clone());
+        let operation = mount_operation(
+            MountAnswers {
+                login: Some(user_login()),
+                question: None,
+            },
+            unanswered.clone(),
+        );
         let replies = Rc::new(RefCell::new(Vec::new()));
         let recorded = replies.clone();
         operation.connect_reply(move |_, result| recorded.borrow_mut().push(result));
-        operation.emit_by_name::<()>(
-            "ask-question",
-            &[
-                &question,
-                &glib::StrV::from(["Log In Anyway", "Cancel Login"]).to_value(),
-            ],
+        let ask = || {
+            operation.emit_by_name::<()>(
+                "ask-password",
+                &[
+                    &"Password required",
+                    &"guest",
+                    &"WORKGROUP",
+                    &gio::AskPasswordFlags::NEED_PASSWORD,
+                ],
+            )
+        };
+
+        ask();
+        assert_eq!(operation.password().as_deref(), Some("secret-password"));
+        assert_eq!(*unanswered.borrow(), None);
+        ask();
+
+        assert_eq!(
+            *replies.borrow(),
+            [
+                gio::MountOperationResult::Handled,
+                gio::MountOperationResult::Aborted
+            ]
         );
-        let replies = replies.borrow().clone();
-        (replies, operation.choice(), unanswered.take())
-    };
+        assert!(matches!(
+            &*unanswered.borrow(),
+            Some(UnansweredPrompt::Login(prompt)) if prompt.rejected
+        ));
+    })
+    .await
+    .unwrap();
+}
 
-    let (replies, _, unanswered) = ask(MountAnswers::default());
-    assert_eq!(replies, [gio::MountOperationResult::Aborted]);
-    assert_eq!(
-        unanswered,
-        Some(UnansweredPrompt::Question(MountQuestion {
-            message: question.to_owned(),
-            choices: vec!["Log In Anyway".to_owned(), "Cancel Login".to_owned()],
-        }))
-    );
+#[tokio::test]
+async fn questions_are_answered_only_with_the_users_choice_for_that_question() {
+    run_on_gio_thread(|_| async {
+        let question = "The identity of the remote computer is unknown.";
+        let ask = |answers: MountAnswers| {
+            let unanswered = Rc::new(RefCell::new(None));
+            let operation = mount_operation(answers, unanswered.clone());
+            let replies = Rc::new(RefCell::new(Vec::new()));
+            let recorded = replies.clone();
+            operation.connect_reply(move |_, result| recorded.borrow_mut().push(result));
+            operation.emit_by_name::<()>(
+                "ask-question",
+                &[
+                    &question,
+                    &glib::StrV::from(["Log In Anyway", "Cancel Login"]).to_value(),
+                ],
+            );
+            let replies = replies.borrow().clone();
+            (replies, operation.choice(), unanswered.take())
+        };
 
-    let (replies, choice, unanswered) = ask(MountAnswers {
-        login: None,
-        question: Some(QuestionAnswer {
-            question: question.to_owned(),
-            choice: 0,
-        }),
-    });
-    assert_eq!(replies, [gio::MountOperationResult::Handled]);
-    assert_eq!(choice, 0);
-    assert_eq!(unanswered, None);
+        let (replies, _, unanswered) = ask(MountAnswers::default());
+        assert_eq!(replies, [gio::MountOperationResult::Aborted]);
+        assert_eq!(
+            unanswered,
+            Some(UnansweredPrompt::Question(MountQuestion {
+                message: question.to_owned(),
+                choices: vec!["Log In Anyway".to_owned(), "Cancel Login".to_owned()],
+            }))
+        );
 
-    // 换了问题就不拿旧的回答去答。
-    let (replies, _, _) = ask(MountAnswers {
-        login: None,
-        question: Some(QuestionAnswer {
-            question: "Another question".to_owned(),
-            choice: 0,
-        }),
-    });
-    assert_eq!(replies, [gio::MountOperationResult::Aborted]);
+        let (replies, choice, unanswered) = ask(MountAnswers {
+            login: None,
+            question: Some(QuestionAnswer {
+                question: question.to_owned(),
+                choice: 0,
+            }),
+        });
+        assert_eq!(replies, [gio::MountOperationResult::Handled]);
+        assert_eq!(choice, 0);
+        assert_eq!(unanswered, None);
+
+        // 换了问题就不拿旧的回答去答。
+        let (replies, _, _) = ask(MountAnswers {
+            login: None,
+            question: Some(QuestionAnswer {
+                question: "Another question".to_owned(),
+                choice: 0,
+            }),
+        });
+        assert_eq!(replies, [gio::MountOperationResult::Aborted]);
+    })
+    .await
+    .unwrap();
 }
 
 /// 同一个错误码配英文、中文两种消息，分类必须相同：分类只看错误码。

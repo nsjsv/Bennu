@@ -303,17 +303,17 @@ impl<S: 'static> Tree<S> {
         std::mem::take(&mut self.access_changed)
     }
 
-    /// 给标着「键盘给这里」的控件记一个要焦点（[`crate::Element::keyboard_target`]）。
-    pub(crate) fn want_keyboard_target(&mut self) {
+    /// 给标着「键盘给这里」、不在退场的控件记一个要焦点（[`crate::Element::keyboard_target`]）；答有没有这样的。
+    pub(crate) fn want_keyboard_target(&mut self) -> bool {
         let target = self.nodes.iter().enumerate().find_map(|(index, node)| {
-            node.as_ref()?.keyboard_target.then(|| NodeId {
+            let node = node.as_ref()?;
+            (node.keyboard_target && !node.inert).then(|| NodeId {
                 index: index as u32,
                 generation: self.generations[index],
             })
         });
-        if let Some(id) = target {
-            self.focus_requests.push((id, true));
-        }
+        self.focus_requests.extend(target.map(|id| (id, true)));
+        target.is_some()
     }
 
     pub(crate) fn has_reveal_requests(&self) -> bool {

@@ -51,6 +51,10 @@ impl<A: App> Pane<A> {
 
     /// 照控件的请求换焦点：要的给它，交出的（得是它有焦点才算）收回。按键以后要的显出来。
     pub(super) fn settle_focus(&mut self, common: &mut Common<A>, now: Instant) {
+        // 要重排的先不找：现在标着的可能是正要换走的那一页。
+        if self.keyboard_due && !self.tree.needs_layout() {
+            self.keyboard_due = !self.tree.want_keyboard_target();
+        }
         for (id, wanted) in self.tree.take_focus_requests() {
             if !self.tree.contains(id) {
                 continue;
@@ -84,6 +88,8 @@ impl<A: App> Pane<A> {
             self.send(common, previous, &Event::Focused(false), now);
         }
         if let Some(next) = next {
+            // 等着的时候用户自己点了别处：不再抢。
+            self.keyboard_due = false;
             self.send(common, next, &Event::Focused(true), now);
         }
         self.reshow(common, before, now);

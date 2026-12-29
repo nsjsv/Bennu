@@ -35,6 +35,7 @@ impl<A: App> Pane<A> {
             captured: None,
             carry: None,
             focused: None,
+            keyboard_due: false,
             focus_shown: false,
             driver: super::focus::Driver::Pointer,
             reveal_pending: false,
@@ -252,7 +253,7 @@ impl<A: App> Pane<A> {
             self.read_for_app(read);
         }
         if common.app.take_keyboard(self.id) {
-            self.tree.want_keyboard_target();
+            self.keyboard_due = true;
             self.settle_focus(common, now);
         }
         if common.app.keyboard_menu(self.id) {

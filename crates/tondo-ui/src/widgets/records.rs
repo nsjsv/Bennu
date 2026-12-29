@@ -6,7 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use tondo::accesskit::{Node, Role};
-use tondo::{line_height, Axis, FontWeight, Painter, Rect, TextLine, TextSystem};
+use tondo::{
+    line_height, Axis, FontWeight, Key, KeyInput, Modifiers, Painter, PointerButton, Rect,
+    TextLine, TextSystem,
+};
 
 use super::layout::RULE_ALPHA;
 use super::scroll::WHEEL_STEP;
@@ -162,7 +165,7 @@ impl Advances {
     }
 }
 
-/// 一张只读的表，占满给它的地方。`records` 换成另一份才重新量列宽。
+/// 一张只读的表，占满给它的地方。拿着键盘时方向键、翻页键、Home、End 都能滚。`records` 换成另一份才重新量列宽。
 pub fn records<S: 'static>(records: Arc<Records>) -> Element<S> {
     let widget = RecordsView {
         records,
@@ -265,6 +268,23 @@ impl RecordsView {
 
     fn offsets(&self) -> (i64, i64) {
         (self.across.pixel_offset(), self.down.pixel_offset())
+    }
+
+    fn key(&mut self, input: &KeyInput) -> Status {
+        // 带着修饰键的是外面的快捷键。
+        if input.modifiers != Modifiers::default() {
+            return Status::Ignored;
+        }
+        let row = f64::from(self.row_height) / f64::from(self.down.scale());
+        match input.key {
+            Key::Up => self.down.step(-row),
+            Key::Down => self.down.step(row),
+            Key::Left => self.across.step(-WHEEL_STEP),
+            Key::Right => self.across.step(WHEEL_STEP),
+            key if self.down.page(key) => {}
+            _ => return Status::Ignored,
+        }
+        Status::Handled
     }
 
     /// 滚动了：格子、表头的底、行间的线都是自己画的，要重画。
@@ -391,13 +411,36 @@ impl<S: 'static> Widget<S> for RecordsView {
         Overflow::Clip
     }
 
+    fn focusable(&self) -> bool {
+        true
+    }
+
     fn event(&mut self, event: &Event, cx: &mut EventCx<'_, S>) -> Status {
+        if let Event::Key(input) = event {
+            let status = self.key(input);
+            if status == Status::Handled {
+                cx.invalidate(Change::ANIMATE);
+            }
+            return status;
+        }
         let before = self.offsets();
         let status = match self.down.event(event, cx, WHEEL_STEP) {
             Status::Handled => Status::Handled,
             Status::Ignored => self.across.event(event, cx, WHEEL_STEP),
         };
         cx.invalidate(self.scrolled(before));
+        // 滚动条不要的一下落在格子上：键盘归这张表。
+        let pressed = matches!(
+            event,
+            Event::PointerPressed {
+                button: PointerButton::Primary,
+                ..
+            }
+        );
+        if pressed && status == Status::Ignored {
+            cx.request_focus();
+            return Status::Handled;
+        }
         status
     }
 

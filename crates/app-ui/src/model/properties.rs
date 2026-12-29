@@ -67,10 +67,7 @@ pub(crate) enum FilePropertiesMessage {
         FilePropertiesRequest,
         Result<FilePropertiesPermissionWriteOutcome, String>,
     ),
-    EnclosedPermissionsUpdated(
-        FilePropertiesRequest,
-        Result<FilePropertiesPermissions, String>,
-    ),
+    EnclosedPermissionsUpdated(FilePropertiesRequest, PermissionBatchOutcome),
     Requested(PathBuf),
     /// 「样式」里改了一项：改在所有选中的文件夹上。
     FolderStyleEdited(file_core::FolderStyleEdit),
@@ -196,17 +193,10 @@ pub(crate) enum FilePropertiesPresentation {
 }
 
 impl FilePropertiesPresentation {
-    pub(crate) fn permissions(&self) -> Option<FilePropertiesPermissions> {
+    pub(crate) fn permissions(&self) -> Option<PermissionSpread> {
         match self {
-            Self::Single(snapshot) => snapshot.permissions,
+            Self::Single(snapshot) => snapshot.permissions.map(PermissionSpread::of),
             Self::Aggregate(snapshot) => snapshot.permissions,
-        }
-    }
-
-    pub(crate) fn set_permissions(&mut self, permissions: FilePropertiesPermissions) {
-        match self {
-            Self::Single(snapshot) => snapshot.permissions = Some(permissions),
-            Self::Aggregate(snapshot) => snapshot.permissions = Some(permissions),
         }
     }
 }
@@ -311,7 +301,8 @@ pub(crate) struct FilePropertiesAggregateSnapshot {
     pub(crate) common_modified: Option<SystemTime>,
     pub(crate) common_accessed: Option<SystemTime>,
     pub(crate) common_changed: Option<SystemTime>,
-    pub(crate) permissions: Option<FilePropertiesPermissions>,
+    /// 里面有链接时是 `None`：链接没有自己的权限。
+    pub(crate) permissions: Option<PermissionSpread>,
     pub(crate) permission_baselines: Vec<FilePropertiesPermissionBaseline>,
 }
 
@@ -319,7 +310,6 @@ pub(crate) struct FilePropertiesAggregateSnapshot {
 pub(crate) struct FilePropertiesPermissionBaseline {
     pub(crate) path: PathBuf,
     pub(crate) identity: FilePropertiesIdentity,
-    pub(crate) permissions: FilePropertiesPermissions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,10 +327,22 @@ pub(crate) struct PermissionBatchPathFailure {
     pub(crate) error: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PermissionBatchOutcome {
-    pub(crate) succeeded_paths: Vec<PathBuf>,
+    pub(crate) succeeded_count: usize,
     pub(crate) failures: Vec<PermissionBatchPathFailure>,
+}
+
+impl PermissionBatchOutcome {
+    pub(crate) fn record(&mut self, path: &Path, written: Result<(), String>) {
+        match written {
+            Ok(()) => self.succeeded_count += 1,
+            Err(error) => self.failures.push(PermissionBatchPathFailure {
+                path: path.to_path_buf(),
+                error,
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,18 +371,28 @@ impl FilePropertiesPermissions {
         self.mode & permission_mask(class, access) != 0
     }
 
-    pub(crate) fn toggled(
-        self,
-        class: FilePropertiesPermissionClass,
-        access: FilePropertiesPermissionAccess,
-    ) -> Self {
-        let mask = permission_mask(class, access);
-        let mode = if self.mode & mask == 0 {
-            self.mode | mask
-        } else {
-            self.mode & !mask
+    pub(crate) fn changed(self, change: PermissionChange) -> Self {
+        let mask = permission_mask(change.class, change.access);
+        Self::from_mode(match change.granted {
+            true => self.mode | mask,
+            false => self.mode & !mask,
+        })
+    }
+
+    /// 文件夹的权限套到里面一个文件上（它现在是 `current`）：读写照着来，执行只跟给本来就能执行的，不然文档、
+    /// 照片全成了程序。前面那一位在文件夹上是别的意思，文件留着自己的。
+    pub(crate) fn for_enclosed_file(self, current: Self) -> Self {
+        let runnable = current.mode & 0o111 != 0;
+        let access = match runnable {
+            true => self.mode & 0o777,
+            false => self.mode & 0o666,
         };
-        Self::from_mode(mode)
+        Self::from_mode(access | (current.mode & 0o7000))
+    }
+
+    /// 所有者列得出、进得去这个文件夹。
+    pub(crate) fn owner_can_enter(self) -> bool {
+        self.mode & 0o500 == 0o500
     }
 
     pub(crate) fn octal_string(self) -> String {
@@ -407,6 +419,82 @@ impl FilePropertiesPermissions {
             ]
         })
         .collect()
+    }
+}
+
+/// 给上或收掉其中一项权限，别的不动。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PermissionChange {
+    pub(crate) class: FilePropertiesPermissionClass,
+    pub(crate) access: FilePropertiesPermissionAccess,
+    pub(crate) granted: bool,
+}
+
+/// 看着的这几个的权限合起来看：大家都有的，和至少一个有的。只有一个、或者都一样时两份相同。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PermissionSpread {
+    shared: FilePropertiesPermissions,
+    any: FilePropertiesPermissions,
+}
+
+/// 一项权限有多少个有。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PermissionHolders {
+    All,
+    Some,
+    None,
+}
+
+impl PermissionSpread {
+    pub(crate) fn of(permissions: FilePropertiesPermissions) -> Self {
+        Self {
+            shared: permissions,
+            any: permissions,
+        }
+    }
+
+    pub(crate) fn include(&mut self, permissions: FilePropertiesPermissions) {
+        self.shared.mode &= permissions.mode;
+        self.any.mode |= permissions.mode;
+    }
+
+    /// 都一样时的那一份。
+    pub(crate) fn uniform(self) -> Option<FilePropertiesPermissions> {
+        (self.shared == self.any).then_some(self.shared)
+    }
+
+    pub(crate) fn holders(
+        self,
+        class: FilePropertiesPermissionClass,
+        access: FilePropertiesPermissionAccess,
+    ) -> PermissionHolders {
+        if self.shared.contains(class, access) {
+            PermissionHolders::All
+        } else if self.any.contains(class, access) {
+            PermissionHolders::Some
+        } else {
+            PermissionHolders::None
+        }
+    }
+
+    /// 点一下这一项：都有就都收掉，不然都给上。
+    pub(crate) fn toggle(
+        self,
+        class: FilePropertiesPermissionClass,
+        access: FilePropertiesPermissionAccess,
+    ) -> PermissionChange {
+        PermissionChange {
+            class,
+            access,
+            granted: self.holders(class, access) != PermissionHolders::All,
+        }
+    }
+
+    pub(crate) fn changed(self, change: PermissionChange) -> Self {
+        Self {
+            shared: self.shared.changed(change),
+            any: self.any.changed(change),
+        }
     }
 }
 
@@ -466,18 +554,16 @@ pub(crate) enum FilePropertiesPermissionWriteOutcome {
 pub(crate) enum FilePropertiesPermissionUpdate {
     Idle,
     SavingCurrentItem {
-        permissions: FilePropertiesPermissions,
+        permissions: PermissionSpread,
     },
     SavingTargetSet {
-        permissions: FilePropertiesPermissions,
+        permissions: PermissionSpread,
     },
     ApplyingToEnclosedItems {
-        permissions: FilePropertiesPermissions,
+        permissions: PermissionSpread,
     },
-    TargetSetCompleted {
-        succeeded_count: usize,
-        failures: Vec<PermissionBatchPathFailure>,
-    },
+    /// 改了好几个（选中的，或者连里面的一起）：成了几个，哪些没成。
+    BatchCompleted(PermissionBatchOutcome),
     Failed(String),
 }
 
@@ -491,12 +577,12 @@ impl FilePropertiesPermissionUpdate {
         )
     }
 
-    pub(crate) fn pending_permissions(&self) -> Option<FilePropertiesPermissions> {
+    pub(crate) fn pending_permissions(&self) -> Option<PermissionSpread> {
         match self {
             Self::SavingCurrentItem { permissions }
             | Self::SavingTargetSet { permissions }
             | Self::ApplyingToEnclosedItems { permissions } => Some(*permissions),
-            Self::Idle | Self::TargetSetCompleted { .. } | Self::Failed(_) => None,
+            Self::Idle | Self::BatchCompleted(_) | Self::Failed(_) => None,
         }
     }
 }

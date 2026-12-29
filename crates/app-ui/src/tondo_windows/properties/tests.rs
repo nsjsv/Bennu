@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use tokio_util::sync::CancellationToken;
@@ -9,7 +9,7 @@ use super::*;
 use crate::app::tags::TagMessage;
 use crate::model::{
     FilePropertiesFileDetails, FilePropertiesMessage, FilePropertiesPermissionAccess,
-    FilePropertiesTargetSet, Message, PermissionBatchPathFailure,
+    FilePropertiesPermissions, FilePropertiesTargetSet, Message, PermissionBatchOutcome,
 };
 use crate::shortcuts::{KeyPress, NamedKey};
 use crate::tondo_windows::app::SideWindow;
@@ -94,6 +94,42 @@ fn folder() -> FilePropertiesState {
     ))
 }
 
+/// 选中三个文件，权限 0755、0644、0600。
+fn several_with_different_permissions() -> FilePropertiesState {
+    let mut permissions = PermissionSpread::of(FilePropertiesPermissions::from_mode(0o755));
+    for mode in [0o644, 0o600] {
+        permissions.include(FilePropertiesPermissions::from_mode(mode));
+    }
+    let snapshot = FilePropertiesAggregateSnapshot {
+        target_count: 3,
+        file_count: 3,
+        directory_count: 0,
+        symlink_count: 0,
+        other_count: 0,
+        total_size_bytes: 2048,
+        total_disk_size_bytes: 4096,
+        recursive_contents: contents(0),
+        common_parent: Some("/tmp".into()),
+        common_kind: Some(FileKind::File),
+        common_created: None,
+        common_modified: None,
+        common_accessed: None,
+        common_changed: None,
+        permissions: Some(permissions),
+        permission_baselines: Vec::new(),
+    };
+    FilePropertiesState {
+        targets: FilePropertiesTargetSet::new(
+            ["/tmp/a", "/tmp/b", "/tmp/c"].map(PathBuf::from).to_vec(),
+        )
+        .expect("three paths"),
+        load_state: FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Aggregate(
+            snapshot,
+        )),
+        ..folder()
+    }
+}
+
 /// 调样子用：单个文件、文件夹、几项、在读四种各画深浅两张。默认不跑：
 /// `cargo test -p app-ui properties_shots -- --ignored`。
 #[test]
@@ -106,6 +142,7 @@ fn properties_shots() {
             loaded(single(file_details(Some("PNG image")), None)),
         ),
         ("folder", folder()),
+        ("several", several_with_different_permissions()),
     ];
     for (name, properties) in cases {
         for dark in [true, false] {
@@ -148,11 +185,33 @@ fn toggling_an_access_saves_it_at_once() {
     );
 }
 
+/// 选中的几个权限不一样，照样一项一项点着改。
+#[test]
+fn items_with_different_permissions_can_still_be_changed_together() {
+    let mut window = open(several_with_different_permissions());
+    assert!(window.find("Permissions are read-only").is_none());
+    let chips = window.spots(Role::CheckBox);
+    window.click(chips[4]);
+    let sent = window.sent();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Message::FileProperties(
+                FilePropertiesMessage::PermissionToggled(
+                    FilePropertiesPermissionClass::Group,
+                    FilePropertiesPermissionAccess::Write
+                )
+            )]
+        ),
+        "{sent:?}"
+    );
+}
+
 #[test]
 fn while_permissions_are_saved_nothing_can_be_toggled_or_refreshed() {
     let mut properties = loaded(single(file_details(None), None));
     properties.permission_update = FilePropertiesPermissionUpdate::SavingCurrentItem {
-        permissions: FilePropertiesPermissions::from_mode(0o600),
+        permissions: PermissionSpread::of(FilePropertiesPermissions::from_mode(0o600)),
     };
     let mut window = open(properties);
     for each in window.spots(Role::CheckBox) {
@@ -244,30 +303,33 @@ fn escape_and_the_refresh_key_go_to_the_main_window() {
 
 #[test]
 fn saving_permissions_is_gray_and_anything_that_failed_is_red() {
-    let permissions = FilePropertiesPermissions::from_mode(0o644);
+    let permissions = PermissionSpread::of(FilePropertiesPermissions::from_mode(0o644));
     assert!(permissions_status(&FilePropertiesPermissionUpdate::Idle).is_none());
     assert!(matches!(
         permissions_status(&FilePropertiesPermissionUpdate::SavingCurrentItem { permissions }),
         Some(Note::Hint(_))
     ));
     assert!(matches!(
-        permissions_status(&FilePropertiesPermissionUpdate::TargetSetCompleted {
-            succeeded_count: 2,
-            failures: Vec::new(),
-        }),
+        permissions_status(&FilePropertiesPermissionUpdate::BatchCompleted(
+            PermissionBatchOutcome {
+                succeeded_count: 2,
+                failures: Vec::new(),
+            }
+        )),
         Some(Note::Hint(_))
     ));
-    // 部分失败也是失败。
-    assert!(matches!(
-        permissions_status(&FilePropertiesPermissionUpdate::TargetSetCompleted {
-            succeeded_count: 1,
-            failures: vec![PermissionBatchPathFailure {
-                path: "/tmp/a".into(),
-                error: "denied".to_owned(),
-            }],
-        }),
-        Some(Note::Error(_))
-    ));
+    // 部分失败也是失败；一大批没改成的只列前几个。
+    let mut batch = PermissionBatchOutcome::default();
+    batch.record(Path::new("/tmp/a"), Ok(()));
+    for _ in 0..1000 {
+        batch.record(Path::new("/tmp/b"), Err("denied".to_owned()));
+    }
+    let Some(Note::Error(words)) =
+        permissions_status(&FilePropertiesPermissionUpdate::BatchCompleted(batch))
+    else {
+        panic!("a partial failure is a failure");
+    };
+    assert_eq!(words.lines().count(), 7);
     assert!(matches!(
         permissions_status(&FilePropertiesPermissionUpdate::Failed("denied".to_owned())),
         Some(Note::Error(_))

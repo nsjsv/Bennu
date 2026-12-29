@@ -25,8 +25,8 @@ use crate::model::{
     FilePropertiesAggregateSnapshot, FilePropertiesDirectoryContents,
     FilePropertiesDirectoryContentsState, FilePropertiesKindDetails, FilePropertiesLoadState,
     FilePropertiesLookup, FilePropertiesOwner, FilePropertiesPermissionClass,
-    FilePropertiesPermissionUpdate, FilePropertiesPermissions, FilePropertiesPresentation,
-    FilePropertiesSnapshot, FilePropertiesState,
+    FilePropertiesPermissionUpdate, FilePropertiesPresentation, FilePropertiesSnapshot,
+    FilePropertiesState, PermissionSpread,
 };
 use crate::view::property_text::{
     display_path, display_permissions, display_size, time_rows, type_text,
@@ -101,7 +101,7 @@ enum Row {
     Permission {
         class: FilePropertiesPermissionClass,
         note: String,
-        permissions: FilePropertiesPermissions,
+        permissions: PermissionSpread,
         editable: bool,
     },
     /// 文件夹的「应用到里面的所有项目」。
@@ -222,7 +222,7 @@ impl PropertiesSnapshot {
         ));
         self.permissions(
             &properties.permission_update,
-            single.permissions,
+            single.permissions.map(PermissionSpread::of),
             Some(&single.owner),
             kind == FileKind::Directory,
         );
@@ -293,7 +293,7 @@ impl PropertiesSnapshot {
     fn permissions(
         &mut self,
         update: &FilePropertiesPermissionUpdate,
-        permissions: Option<FilePropertiesPermissions>,
+        permissions: Option<PermissionSpread>,
         owner: Option<&FilePropertiesOwner>,
         is_directory: bool,
     ) {
@@ -311,7 +311,10 @@ impl PropertiesSnapshot {
                     .collect();
                 rows.push(value_row(
                     tr!("Current mode"),
-                    display_permissions(permissions),
+                    match permissions.uniform() {
+                        Some(permissions) => display_permissions(permissions),
+                        None => tr!("Not all the same; an outlined one is on for some"),
+                    },
                 ));
                 if is_directory {
                     rows.push(Row::ApplyToEnclosed { enabled: editable });
@@ -537,6 +540,9 @@ fn aggregate_type_label(aggregate: &FilePropertiesAggregateSnapshot) -> String {
     }
 }
 
+/// 没改成的最多列几个。
+const FAILURES_SHOWN: usize = 5;
+
 /// 保存中是灰字；失败（含部分失败）是红字。
 fn permissions_status(update: &FilePropertiesPermissionUpdate) -> Option<Note> {
     let note = match update {
@@ -550,24 +556,29 @@ fn permissions_status(update: &FilePropertiesPermissionUpdate) -> Option<Note> {
         FilePropertiesPermissionUpdate::ApplyingToEnclosedItems { .. } => {
             Note::Hint(tr!("Applying permissions to enclosed items..."))
         }
-        FilePropertiesPermissionUpdate::TargetSetCompleted {
-            succeeded_count,
-            failures,
-        } => {
-            if failures.is_empty() {
-                Note::Hint(tr!("Updated permissions for %1 items.", succeeded_count))
-            } else {
-                Note::Error(tr!(
-                    "Updated %1 items; %2 items failed. %3",
-                    succeeded_count,
-                    failures.len(),
-                    failures
-                        .iter()
-                        .map(|failure| format!("{:?}: {}", failure.path, failure.error))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ))
+        FilePropertiesPermissionUpdate::BatchCompleted(outcome) if outcome.failures.is_empty() => {
+            Note::Hint(tr!(
+                "Updated permissions for %1 items.",
+                outcome.succeeded_count
+            ))
+        }
+        FilePropertiesPermissionUpdate::BatchCompleted(outcome) => {
+            let failures = &outcome.failures;
+            let mut lines = vec![tr!(
+                "Updated %1 items; %2 items failed.",
+                outcome.succeeded_count,
+                failures.len()
+            )];
+            lines.extend(
+                failures
+                    .iter()
+                    .take(FAILURES_SHOWN)
+                    .map(|failure| format!("{}  {}", display_path(&failure.path), failure.error)),
+            );
+            if failures.len() > FAILURES_SHOWN {
+                lines.push(tr!("and %1 more", failures.len() - FAILURES_SHOWN));
             }
+            Note::Error(lines.join("\n"))
         }
         FilePropertiesPermissionUpdate::Failed(error) => {
             Note::Error(tr!("Could not update permissions: %1", error))

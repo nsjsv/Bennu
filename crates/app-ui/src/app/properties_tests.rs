@@ -3,8 +3,8 @@ use file_core::FileKind;
 use super::*;
 use crate::model::{
     FilePropertiesFileDetails, FilePropertiesLookup, FilePropertiesOwner,
-    FilePropertiesPermissionWriteOutcome, FilePropertiesPresentation, FilePropertiesSnapshot,
-    PermissionBatchOutcome, PermissionBatchPathFailure,
+    FilePropertiesPermissionWriteOutcome, FilePropertiesPermissions, FilePropertiesPresentation,
+    FilePropertiesSnapshot, PermissionBatchOutcome,
 };
 
 #[test]
@@ -137,7 +137,7 @@ fn current_item_permission_save_updates_snapshot_permissions() {
     let mut browser = browser_with_loaded_directory_properties(path.clone(), 2);
     browser.properties.as_mut().unwrap().permission_update =
         FilePropertiesPermissionUpdate::SavingCurrentItem {
-            permissions: FilePropertiesPermissions::from_mode(0o755),
+            permissions: PermissionSpread::of(FilePropertiesPermissions::from_mode(0o755)),
         };
 
     let _command = browser.accept_file_properties_permissions(
@@ -172,21 +172,16 @@ fn target_set_permission_outcome_reloads_and_preserves_partial_fact() {
         CancellationToken::new(),
     ));
     browser.properties_load_generation = 4;
+    let mut batch = PermissionBatchOutcome::default();
+    batch.record(&first, Ok(()));
+    batch.record(&second, Err("identity changed".to_owned()));
 
     let _command = browser.accept_file_properties_permissions(
         FilePropertiesRequest {
             targets,
             generation: 4,
         },
-        Ok(FilePropertiesPermissionWriteOutcome::Batch(
-            PermissionBatchOutcome {
-                succeeded_paths: vec![first],
-                failures: vec![PermissionBatchPathFailure {
-                    path: second,
-                    error: "identity changed".to_owned(),
-                }],
-            },
-        )),
+        Ok(FilePropertiesPermissionWriteOutcome::Batch(batch)),
     );
 
     let properties = browser.properties.as_ref().expect("properties remain open");
@@ -197,10 +192,8 @@ fn target_set_permission_outcome_reloads_and_preserves_partial_fact() {
     ));
     assert!(matches!(
         properties.permission_update,
-        FilePropertiesPermissionUpdate::TargetSetCompleted {
-            succeeded_count: 1,
-            ref failures,
-        } if failures.len() == 1
+        FilePropertiesPermissionUpdate::BatchCompleted(ref outcome)
+            if (outcome.succeeded_count, outcome.failures.len()) == (1, 1)
     ));
 }
 
@@ -210,18 +203,14 @@ fn enclosed_permission_result_rejects_stale_generation_for_same_targets() {
     let mut browser = browser_with_loaded_directory_properties(path.clone(), 2);
     browser.properties.as_mut().unwrap().permission_update =
         FilePropertiesPermissionUpdate::ApplyingToEnclosedItems {
-            permissions: FilePropertiesPermissions::from_mode(0o755),
+            permissions: PermissionSpread::of(FilePropertiesPermissions::from_mode(0o755)),
         };
 
     let _command = browser.accept_file_properties_enclosed_permissions(
         properties_request(path, 1),
-        Ok(FilePropertiesPermissions::from_mode(0o700)),
+        PermissionBatchOutcome::default(),
     );
 
-    assert_eq!(
-        loaded_single_snapshot(&browser).permissions,
-        Some(FilePropertiesPermissions::from_mode(0o755))
-    );
     assert!(matches!(
         browser.properties.as_ref().unwrap().permission_update,
         FilePropertiesPermissionUpdate::ApplyingToEnclosedItems { .. }
@@ -234,7 +223,7 @@ fn permission_actions_are_ignored_while_enclosed_permissions_are_applying() {
     let mut browser = browser_with_loaded_directory_properties(path, 2);
     browser.properties.as_mut().unwrap().permission_update =
         FilePropertiesPermissionUpdate::ApplyingToEnclosedItems {
-            permissions: FilePropertiesPermissions::from_mode(0o755),
+            permissions: PermissionSpread::of(FilePropertiesPermissions::from_mode(0o755)),
         };
 
     let _toggle = browser.toggle_file_properties_permission(
@@ -437,7 +426,9 @@ fn aggregate_snapshot(target_count: usize) -> FilePropertiesAggregateSnapshot {
         common_modified: None,
         common_accessed: None,
         common_changed: None,
-        permissions: Some(FilePropertiesPermissions::from_mode(0o644)),
+        permissions: Some(PermissionSpread::of(FilePropertiesPermissions::from_mode(
+            0o644,
+        ))),
         permission_baselines: Vec::new(),
     }
 }
@@ -667,7 +658,7 @@ fn refresh_reads_everything_again_but_waits_for_a_permission_write() {
 
     let properties = browser.properties.as_mut().unwrap();
     properties.permission_update = FilePropertiesPermissionUpdate::SavingCurrentItem {
-        permissions: FilePropertiesPermissions::from_mode(0o644),
+        permissions: PermissionSpread::of(FilePropertiesPermissions::from_mode(0o644)),
     };
     properties.unsettled_changes = Some(FilePropertiesReread::Item);
     let writing = generation(&browser);

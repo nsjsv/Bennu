@@ -4,15 +4,15 @@ use bennu_preview::folder_looks::emblem_label;
 use bennu_theme::icons::IconSymbol;
 use file_core::{FolderEmblem, FolderStyleEdit, TagColor};
 use tondo_ui::{
-    button, chip, column, icon_button, progress, progress_ring, reveal, row, select, text, tooltip,
-    wrap, Align, Element, TextSize, Tone,
+    button, chip, column, icon_button, mixed_chip, progress, progress_ring, reveal, row, select,
+    text, tooltip, wrap, Align, Element, TextSize, Tone,
 };
 
 use super::{Group, Heading, PropertiesSnapshot, Row};
 use crate::app::tags::TagMessage;
 use crate::model::{
-    FilePropertiesMessage, FilePropertiesPermissionAccess, FilePropertiesPermissionClass,
-    FilePropertiesPermissions, Message, WindowControlSide,
+    FilePropertiesMessage, FilePropertiesPermissionAccess, FilePropertiesPermissionClass, Message,
+    PermissionHolders, PermissionSpread, WindowControlSide,
 };
 use crate::tondo_theme::tag_dot;
 use crate::tondo_windows::app::{close_button, header_row, WindowsApp, CLOSE_INSET};
@@ -235,14 +235,17 @@ fn value_row(label: &str, value: &str, counting: bool) -> Item {
 /// 读、写、执行：开着的是选中的样子；正在保存时都点不了，免得两次 chmod 交错。
 fn access_chips(
     class: FilePropertiesPermissionClass,
-    permissions: FilePropertiesPermissions,
+    permissions: PermissionSpread,
     editable: bool,
 ) -> Item {
     let chips = FilePropertiesPermissionAccess::ALL
         .into_iter()
         .map(|access| {
-            let on = permissions.contains(class, access);
-            let mut each = chip(access.label(), on);
+            let mut each = match permissions.holders(class, access) {
+                PermissionHolders::All => chip(access.label(), true),
+                PermissionHolders::Some => mixed_chip(access.label()),
+                PermissionHolders::None => chip(access.label(), false),
+            };
             if editable {
                 each = each.on_toggle(move |app: &mut WindowsApp, _| {
                     app.send(Message::FileProperties(

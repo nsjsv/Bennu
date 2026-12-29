@@ -145,7 +145,7 @@ pub use widgets::between::{between, Between};
 pub use widgets::button::{button, Button, ButtonStyle};
 pub use widgets::carry::see_through;
 pub use widgets::checkerboard::{checkerboard, Checkerboard};
-pub use widgets::choice::{checkbox, chip, radio, switch, Choice, Dot};
+pub use widgets::choice::{checkbox, chip, mixed_chip, radio, switch, Choice, Dot};
 pub use widgets::context_menu::{context_menu, ContextMenu};
 pub use widgets::delayed::{delayed, Delayed};
 pub use widgets::dialog::{dialog, Dialog};

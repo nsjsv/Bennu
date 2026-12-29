@@ -68,12 +68,41 @@ impl Kind {
     }
 }
 
+/// 现在是什么状态。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum State {
+    Off,
+    /// 管着好几样东西，只有一部分开着。
+    Mixed,
+    On,
+}
+
+impl State {
+    /// 动画停在哪：0 是关、1 是开，混着的在正中间。
+    fn rest(self) -> f64 {
+        match self {
+            State::Off => 0.0,
+            State::Mixed => 0.5,
+            State::On => 1.0,
+        }
+    }
+}
+
+impl From<bool> for State {
+    fn from(on: bool) -> Self {
+        match on {
+            true => State::On,
+            false => State::Off,
+        }
+    }
+}
+
 /// 换状态时对应用做的事，参数是新状态。
 type ToggleAction<S> = Rc<dyn Fn(&mut S, bool)>;
 
 pub struct Choice<S: 'static> {
     label: String,
-    on: bool,
+    state: State,
     kind: Kind,
     action: Option<ToggleAction<S>>,
     frame: Frame,
@@ -88,11 +117,11 @@ pub struct Choice<S: 'static> {
     painted_knob: (i32, i32),
 }
 
-fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<S> {
-    let start = f64::from(u8::from(on));
+fn choice<S: 'static>(label: impl Into<String>, state: State, kind: Kind) -> Choice<S> {
+    let start = state.rest();
     Choice {
         label: label.into(),
-        on,
+        state,
         kind,
         action: None,
         frame: Frame::default(),
@@ -107,29 +136,34 @@ fn choice<S: 'static>(label: impl Into<String>, on: bool, kind: Kind) -> Choice<
 
 /// 开关：左边文字，右边滑动的圆钮。
 pub fn switch<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
-    choice(label, on, Kind::Switch)
+    choice(label, on.into(), Kind::Switch)
 }
 
 /// 勾选框：左边方框，打勾时勾从左往右画出来。
 pub fn checkbox<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
-    choice(label, on, Kind::Checkbox)
+    choice(label, on.into(), Kind::Checkbox)
 }
 
 /// 单选：一组里只有一个选中，点了只会选中、不会取消。
 pub fn radio<S: 'static>(label: impl Into<String>, selected: bool) -> Choice<S> {
-    choice(label, selected, Kind::Radio)
+    choice(label, selected.into(), Kind::Radio)
 }
 
 /// 标签：圆角块，选中时换成强调色的实底。
 pub fn chip<S: 'static>(label: impl Into<String>, on: bool) -> Choice<S> {
-    choice(label, on, Kind::Chip { dot: None })
+    choice(label, on.into(), Kind::Chip { dot: None })
+}
+
+/// 管着好几样东西、只有一部分开着的标签：描着强调色的边，点一下全开。
+pub fn mixed_chip<S: 'static>(label: impl Into<String>) -> Choice<S> {
+    choice(label, State::Mixed, Kind::Chip { dot: None })
 }
 
 impl<S: 'static> Choice<S> {
     /// 点了（指针、读屏软件）：开关、复选框翻过来，单选的选上（已经选上的不再报）。
     fn flip(&self, cx: &mut EventCx<'_, S>, action: &ToggleAction<S>) {
-        let next = self.kind == Kind::Radio || !self.on;
-        if next != self.on {
+        let next = self.kind == Kind::Radio || self.state != State::On;
+        if State::from(next) != self.state {
             cx.update(|app| action(app, next));
         }
     }
@@ -353,11 +387,22 @@ impl<S: 'static> Choice<S> {
         // 选中的换成强调色的实底、字反过来（和勾上的勾选框、打开的开关一样）：强调色的淡底和没选的灰底只差一点
         // 亮度，分不出来（2026-12-14 用户：「标签的选中和没选的颜色根本分辨不出来」）。
         let on = self.t().clamp(0.0, 1.0);
-        let (fill, ink) = (
-            palette.high.mix(palette.accent, on),
-            palette.text.mix(palette.on_accent, on),
+        // 走到一半是「一部分开着」：先描出边，后一半字才反过来，停在中间时字看得清。
+        let (edge, ink) = (
+            palette.accent.faded((on * 2.0).min(1.0)),
+            palette
+                .text
+                .mix(palette.on_accent, (on * 2.0 - 1.0).max(0.0)),
         );
-        painter.fill_rounded_rect_scaled(bounds, radius, scale, fill);
+        painter.fill_rounded_rect_scaled(
+            bounds,
+            radius,
+            scale,
+            palette.high.mix(palette.accent, on.powi(3)),
+        );
+        if on > 0.0 {
+            painter.stroke_rounded_rect_scaled(bounds, radius, scale.0, cx.px(1.8).round(), edge);
+        }
         let hover = match cx.glow_covers_hover() {
             true => 0.0,
             false => self.pressable.hover_amount(),
@@ -394,8 +439,8 @@ impl<S: 'static> Widget<S> for Choice<S> {
             self.motion.retune(incoming.kind.motion());
             change |= Change::PAINT;
         }
-        if self.on != incoming.on {
-            let target = f64::from(u8::from(incoming.on));
+        if self.state != incoming.state {
+            let target = incoming.state.rest();
             self.motion.set_target(target);
             // 只有开关有圆钮要滑；别的不动它，免得白推动画、白重画。
             if incoming.kind == Kind::Switch {
@@ -409,7 +454,7 @@ impl<S: 'static> Widget<S> for Choice<S> {
             change |= Change::PAINT;
         }
         self.label = incoming.label;
-        self.on = incoming.on;
+        self.state = incoming.state;
         self.kind = incoming.kind;
         self.action = incoming.action;
         self.frame = incoming.frame;
@@ -507,9 +552,10 @@ impl<S: 'static> Widget<S> for Choice<S> {
         };
         let mut node = accesskit::Node::new(role);
         node.set_label(self.label.as_str());
-        node.set_toggled(match self.on {
-            true => accesskit::Toggled::True,
-            false => accesskit::Toggled::False,
+        node.set_toggled(match self.state {
+            State::On => accesskit::Toggled::True,
+            State::Mixed => accesskit::Toggled::Mixed,
+            State::Off => accesskit::Toggled::False,
         });
         match self.action {
             Some(_) => node.add_action(accesskit::Action::Click),

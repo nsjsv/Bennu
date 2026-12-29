@@ -95,6 +95,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("the connection is gone", "连接断了"),
     ("the disk reported a read or write error", "盘报了读写错误"),
     ("the disk is gone", "盘不在了"),
+    ("Could not read the folder “%1”: %2", "读不了文件夹“%1”：%2"),
+    ("Could not read “%1”: %2", "读不了“%1”：%2"),
     (", ", "、"),
     ("%1 (%2)", "%1（%2）"),
     ("... (+%1)", "……（另 %1 个）"),
@@ -180,6 +182,8 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("Saving permissions for selected items...", "正在保存所选项目的权限..."),
     ("Applying permissions to enclosed items...", "正在将权限应用到包含的项目..."),
     ("Updated permissions for %1 items.", "已更新 %1 个项目的权限。"),
-    ("Updated %1 items; %2 items failed. %3", "已更新 %1 个项目；%2 个项目失败。%3"),
+    ("Updated %1 items; %2 items failed.", "已更新 %1 个项目，%2 个没改成。"),
+    ("Another item has taken its place", "这里已经换成了别的东西"),
+    ("Not all the same; an outlined one is on for some", "不都一样；描了边的只有一部分有"),
     ("Could not update permissions: %1", "无法更新权限：%1"),
 ];

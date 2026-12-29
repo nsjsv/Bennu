@@ -4,7 +4,14 @@ use std::path::Path;
 
 use tempfile::tempdir;
 
+use super::permissions::{
+    write_file_properties_target_set_permissions, write_permissions_with_enclosed,
+};
 use super::*;
+use crate::model::{
+    FilePropertiesPermissionAccess, FilePropertiesPermissionClass, FilePropertiesPermissions,
+    PermissionBatchOutcome, PermissionHolders,
+};
 
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
@@ -58,7 +65,7 @@ fn aggregate_properties_honor_cancellation_before_initial_stat() {
     ))
     .expect_err("cancelled aggregate must stop");
 
-    assert_eq!(error, "operation cancelled");
+    assert_eq!(error, "Canceled");
 }
 
 #[test]
@@ -77,7 +84,41 @@ fn aggregate_symlink_makes_permissions_read_only() {
     .expect("aggregate properties");
 
     assert_eq!(snapshot.permissions, None);
-    assert!(snapshot.permission_baselines.is_empty());
+}
+
+/// 几个权限不一样的文件一起改：只动点的那一位，各自别的权限都留着，包括打开窗口以后才改过的。
+#[test]
+fn files_with_different_permissions_change_only_what_was_clicked() {
+    let temp = tempdir().expect("create temp dir");
+    let script = temp.path().join("script.sh");
+    let secret = temp.path().join("secret.txt");
+    for (path, mode) in [(&script, 0o755), (&secret, 0o600)] {
+        fs::write(path, b"content").expect("write file");
+        set_mode(path, mode);
+    }
+    let snapshot = block_on(read_aggregate_file_properties(
+        &[script.clone(), secret.clone()],
+        CancellationToken::new(),
+        |_| {},
+    ))
+    .expect("aggregate properties");
+    let permissions = snapshot.permissions.expect("neither is a link");
+    let class = FilePropertiesPermissionClass::Group;
+    let access = FilePropertiesPermissionAccess::Read;
+    assert_eq!(permissions.uniform(), None);
+    assert_eq!(permissions.holders(class, access), PermissionHolders::Some);
+    set_mode(&secret, 0o400);
+
+    let change = permissions.toggle(class, access);
+    let outcome =
+        write_file_properties_target_set_permissions(snapshot.permission_baselines, change);
+
+    assert_eq!((outcome.succeeded_count, outcome.failures.len()), (2, 0));
+    assert_mode(&script, 0o755);
+    assert_mode(&secret, 0o440);
+    let after = permissions.changed(change);
+    assert_eq!(after.holders(class, access), PermissionHolders::All);
+    assert!(!after.toggle(class, access).granted);
 }
 
 #[test]
@@ -88,34 +129,11 @@ fn target_set_permissions_use_descriptor_even_without_read_permission() {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("remove permissions");
     let baseline = permission_baseline(&file);
 
-    let outcome = write_file_properties_target_set_permissions(
-        vec![baseline],
-        FilePropertiesPermissions::from_mode(0o600),
-    );
+    let outcome = write_file_properties_target_set_permissions(vec![baseline], OWNER_MAY_WRITE);
 
     assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
-    assert_eq!(outcome.succeeded_paths, vec![file.clone()]);
-    assert_mode(&file, 0o600);
-}
-
-#[test]
-fn target_set_permissions_reject_mode_change_before_commit() {
-    let temp = tempdir().expect("create temp dir");
-    let file = temp.path().join("file.txt");
-    fs::write(&file, b"content").expect("write file");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("set baseline mode");
-    let baseline = permission_baseline(&file);
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).expect("change mode");
-
-    let outcome = write_file_properties_target_set_permissions(
-        vec![baseline],
-        FilePropertiesPermissions::from_mode(0o700),
-    );
-
-    assert!(outcome.succeeded_paths.is_empty());
-    assert_eq!(outcome.failures.len(), 1);
-    assert!(outcome.failures[0].error.contains("permissions changed"));
-    assert_mode(&file, 0o640);
+    assert_eq!(outcome.succeeded_count, 1);
+    assert_mode(&file, 0o200);
 }
 
 #[test]
@@ -128,116 +146,136 @@ fn target_set_permissions_reject_path_replacement_before_commit() {
     let baseline = permission_baseline(&file);
     fs::rename(&file, &retired).expect("retire original");
     fs::write(&file, b"replacement").expect("write replacement");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("set replacement mode");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o400)).expect("set replacement mode");
 
-    let outcome = write_file_properties_target_set_permissions(
-        vec![baseline],
-        FilePropertiesPermissions::from_mode(0o700),
-    );
+    let outcome = write_file_properties_target_set_permissions(vec![baseline], OWNER_MAY_WRITE);
 
-    assert!(outcome.succeeded_paths.is_empty());
+    assert_eq!(outcome.succeeded_count, 0);
     assert_eq!(outcome.failures.len(), 1);
-    assert!(outcome.failures[0].error.contains("identity changed"));
-    assert_mode(&file, 0o600);
+    assert_eq!(
+        outcome.failures[0].error,
+        tr!("Another item has taken its place")
+    );
+    assert_mode(&file, 0o400);
     assert_mode(&retired, 0o600);
 }
+
+const OWNER_MAY_WRITE: PermissionChange = PermissionChange {
+    class: FilePropertiesPermissionClass::Owner,
+    access: FilePropertiesPermissionAccess::Write,
+    granted: true,
+};
 
 fn permission_baseline(path: &Path) -> FilePropertiesPermissionBaseline {
     let metadata = fs::symlink_metadata(path).expect("metadata");
     FilePropertiesPermissionBaseline {
         path: path.to_path_buf(),
-        identity: metadata_properties_identity(&metadata).expect("identity"),
-        permissions: metadata_properties_permissions(&metadata, false).expect("permissions"),
+        identity: metadata_properties_identity(&metadata),
     }
 }
 
+/// 文件夹 `root` 里有一个子文件夹，里面一篇文档、一个脚本。
+struct Enclosing {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    child: PathBuf,
+    document: PathBuf,
+    script: PathBuf,
+}
+
+impl Enclosing {
+    fn new() -> Self {
+        let temp = tempdir().expect("create temp dir");
+        let root = temp.path().join("root");
+        let child = root.join("child");
+        let (document, script) = (child.join("document.txt"), child.join("script.sh"));
+        fs::create_dir_all(&child).expect("create folders");
+        for (path, mode) in [(&document, 0o600), (&script, 0o700)] {
+            fs::write(path, "content").expect("write file");
+            set_mode(path, mode);
+        }
+        Self {
+            _temp: temp,
+            root,
+            child,
+            document,
+            script,
+        }
+    }
+
+    fn apply(&self, mode: u32) -> PermissionBatchOutcome {
+        let mut outcome = PermissionBatchOutcome::default();
+        let permissions = FilePropertiesPermissions::from_mode(mode);
+        write_permissions_with_enclosed(&self.root, permissions, &mut outcome);
+        outcome
+    }
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set mode");
+}
+
+/// 文件夹要能进去才有执行权限；照搬到文件上，每篇文档、每张照片都成了程序。
 #[test]
-fn recursive_permissions_apply_to_root_directories_and_files() {
-    let temp = tempdir().expect("create temp dir");
-    let root = temp.path().join("root");
-    let child_dir = root.join("child");
-    let file = child_dir.join("file.txt");
-    fs::create_dir(&root).expect("create root");
-    fs::create_dir(&child_dir).expect("create child");
-    fs::write(&file, "content").expect("write file");
+fn only_what_could_already_run_gets_the_folders_execute_permission() {
+    let folders = Enclosing::new();
 
-    write_file_properties_permissions_to_enclosed_items(
-        root.clone(),
-        FilePropertiesPermissions::from_mode(0o755),
-    )
-    .expect("apply recursive permissions");
+    let outcome = folders.apply(0o2755);
 
-    assert_mode(&root, 0o755);
-    assert_mode(&child_dir, 0o755);
-    assert_mode(&file, 0o755);
+    assert_eq!((outcome.succeeded_count, outcome.failures.len()), (4, 0));
+    assert_mode(&folders.root, 0o2755);
+    assert_mode(&folders.child, 0o2755);
+    assert_mode(&folders.document, 0o644);
+    assert_mode(&folders.script, 0o755);
+}
+
+#[test]
+fn one_item_that_cannot_be_changed_does_not_stop_the_rest() {
+    let folders = Enclosing::new();
+    // 不让读的文件夹自己改得了，里面列不出来；旁边的照样改。
+    let closed = folders.root.join("a closed one");
+    fs::create_dir(&closed).expect("create folder");
+    set_mode(&closed, 0o000);
+    if fs::read_dir(&closed).is_ok() {
+        return;
+    }
+
+    let outcome = folders.apply(0o300);
+    set_mode(&folders.root, 0o700);
+    set_mode(&folders.child, 0o700);
+
+    assert_eq!(outcome.failures.len(), 1);
+    assert_eq!(outcome.failures[0].path, closed);
+    assert_mode(&folders.document, 0o200);
+}
+
+/// 收权限时先改里面再改自己，放权限时反过来：哪一边都不会把自己关在门外。
+#[test]
+fn folders_can_be_closed_and_opened_again_with_everything_inside() {
+    let folders = Enclosing::new();
+
+    let closed = folders.apply(0o600);
+    let opened = folders.apply(0o750);
+
+    assert!(closed.failures.is_empty(), "{closed:?}");
+    assert!(opened.failures.is_empty(), "{opened:?}");
+    assert_mode(&folders.root, 0o750);
+    assert_mode(&folders.child, 0o750);
+    assert_mode(&folders.document, 0o640);
 }
 
 #[test]
 fn recursive_permissions_skip_symlinks_and_do_not_follow_targets() {
-    let temp = tempdir().expect("create temp dir");
-    let root = temp.path().join("root");
-    let target = temp.path().join("target.txt");
-    let link = root.join("target-link");
-    fs::create_dir(&root).expect("create root");
+    let folders = Enclosing::new();
+    let target = folders._temp.path().join("target.txt");
     fs::write(&target, "target").expect("write target");
-    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("set target mode");
-    symlink(&target, &link).expect("create symlink");
+    set_mode(&target, 0o600);
+    symlink(&target, folders.root.join("target-link")).expect("create symlink");
 
-    write_file_properties_permissions_to_enclosed_items(
-        root.clone(),
-        FilePropertiesPermissions::from_mode(0o644),
-    )
-    .expect("apply recursive permissions");
+    let outcome = folders.apply(0o755);
 
-    assert_mode(&root, 0o644);
+    assert_eq!((outcome.succeeded_count, outcome.failures.len()), (4, 0));
     assert_mode(&target, 0o600);
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
-        .expect("restore root permissions");
-    assert!(fs::symlink_metadata(&link)
-        .expect("link metadata")
-        .file_type()
-        .is_symlink());
-}
-
-#[test]
-fn recursive_permissions_use_postorder_when_directory_execute_is_removed() {
-    let temp = tempdir().expect("create temp dir");
-    let root = temp.path().join("root");
-    let child_dir = root.join("child");
-    let file = child_dir.join("file.txt");
-    fs::create_dir(&root).expect("create root");
-    fs::create_dir(&child_dir).expect("create child");
-    fs::write(&file, "content").expect("write file");
-
-    write_file_properties_permissions_to_enclosed_items(
-        root.clone(),
-        FilePropertiesPermissions::from_mode(0o600),
-    )
-    .expect("apply recursive permissions");
-
-    assert_mode(&root, 0o600);
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
-        .expect("restore root permissions");
-    assert_mode(&child_dir, 0o600);
-    fs::set_permissions(&child_dir, fs::Permissions::from_mode(0o700))
-        .expect("restore child permissions");
-    assert_mode(&file, 0o600);
-}
-
-#[test]
-fn recursive_permissions_reject_non_directories() {
-    let temp = tempdir().expect("create temp dir");
-    let file = temp.path().join("file.txt");
-    fs::write(&file, "content").expect("write file");
-
-    let error = write_file_properties_permissions_to_enclosed_items(
-        file.clone(),
-        FilePropertiesPermissions::from_mode(0o644),
-    )
-    .expect_err("file recursive permissions should fail");
-
-    assert!(error.contains("item is not a folder"));
-    assert!(error.contains(file.to_string_lossy().as_ref()));
 }
 
 fn assert_mode(path: &Path, expected_mode: u32) {

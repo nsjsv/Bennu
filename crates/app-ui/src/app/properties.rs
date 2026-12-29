@@ -15,9 +15,9 @@ use crate::model::{
     FilePropertiesDirectoryContentsState, FilePropertiesKindDetails, FilePropertiesLoadState,
     FilePropertiesMessage, FilePropertiesPermissionAccess, FilePropertiesPermissionClass,
     FilePropertiesPermissionUpdate, FilePropertiesPermissionWriteOutcome,
-    FilePropertiesPermissions, FilePropertiesPresentation, FilePropertiesRequest,
-    FilePropertiesReread, FilePropertiesSnapshot, FilePropertiesState, FilePropertiesTargetSet,
-    Message,
+    FilePropertiesPresentation, FilePropertiesRequest, FilePropertiesReread,
+    FilePropertiesSnapshot, FilePropertiesState, FilePropertiesTargetSet, Message,
+    PermissionBatchOutcome, PermissionSpread,
 };
 
 impl FileBrowser {
@@ -384,6 +384,8 @@ impl FileBrowser {
         let Some(current_permissions) = presentation.permissions() else {
             return Task::none();
         };
+        let change = current_permissions.toggle(class, access);
+        let permissions = current_permissions.changed(change);
         let (write_targets, pending_update) = match presentation {
             FilePropertiesPresentation::Single(_) => (
                 FilePropertiesPermissionTargets::Single(
@@ -393,30 +395,18 @@ impl FileBrowser {
                         .expect("single presentation has one target")
                         .to_path_buf(),
                 ),
-                FilePropertiesPermissionUpdate::SavingCurrentItem {
-                    permissions: current_permissions.toggled(class, access),
-                },
+                FilePropertiesPermissionUpdate::SavingCurrentItem { permissions },
             ),
-            FilePropertiesPresentation::Aggregate(snapshot) => {
-                if snapshot.permission_baselines.len() != snapshot.target_count {
-                    return Task::none();
-                }
-                (
-                    FilePropertiesPermissionTargets::TargetSet(
-                        snapshot.permission_baselines.clone(),
-                    ),
-                    FilePropertiesPermissionUpdate::SavingTargetSet {
-                        permissions: current_permissions.toggled(class, access),
-                    },
-                )
-            }
+            FilePropertiesPresentation::Aggregate(snapshot) => (
+                FilePropertiesPermissionTargets::TargetSet(snapshot.permission_baselines.clone()),
+                FilePropertiesPermissionUpdate::SavingTargetSet { permissions },
+            ),
         };
-        let next_permissions = current_permissions.toggled(class, access);
         properties.permission_update = pending_update;
         set_file_properties_permissions_command(
             current_file_properties_request(properties),
             write_targets,
-            next_permissions,
+            change,
         )
     }
 
@@ -440,7 +430,7 @@ impl FileBrowser {
         };
 
         properties.permission_update = FilePropertiesPermissionUpdate::ApplyingToEnclosedItems {
-            permissions: current_permissions,
+            permissions: PermissionSpread::of(current_permissions),
         };
         apply_file_properties_permissions_to_enclosed_items_command(
             current_file_properties_request(properties),
@@ -462,22 +452,21 @@ impl FileBrowser {
 
         match outcome {
             Ok(FilePropertiesPermissionWriteOutcome::Single(permissions)) => {
-                if let FilePropertiesLoadState::Loaded(presentation) = &mut properties.load_state {
-                    presentation.set_permissions(permissions);
+                if let FilePropertiesLoadState::Loaded(FilePropertiesPresentation::Single(
+                    snapshot,
+                )) = &mut properties.load_state
+                {
+                    snapshot.permissions = Some(permissions);
                 }
                 properties.permission_update = FilePropertiesPermissionUpdate::Idle;
                 Task::none()
             }
             Ok(FilePropertiesPermissionWriteOutcome::Batch(batch)) => {
-                let update = FilePropertiesPermissionUpdate::TargetSetCompleted {
-                    succeeded_count: batch.succeeded_paths.len(),
-                    failures: batch.failures,
-                };
                 let targets = properties.targets.clone();
                 let (request, cancellation) = self.next_file_properties_request(targets);
                 let mut reloading =
                     FilePropertiesState::loading(request.clone(), cancellation.clone());
-                reloading.permission_update = update;
+                reloading.permission_update = FilePropertiesPermissionUpdate::BatchCompleted(batch);
                 self.properties = Some(reloading);
                 file_properties_command(request, cancellation, FilePropertiesReread::All, None)
             }
@@ -491,25 +480,15 @@ impl FileBrowser {
     pub(super) fn accept_file_properties_enclosed_permissions(
         &mut self,
         request: FilePropertiesRequest,
-        outcome: Result<FilePropertiesPermissions, String>,
+        outcome: PermissionBatchOutcome,
     ) -> Task<Message> {
-        let Some(properties) = self.properties.as_mut() else {
-            return Task::none();
-        };
-        if !file_properties_request_matches(properties, &request) {
-            return Task::none();
-        }
-
-        match outcome {
-            Ok(permissions) => {
-                if let FilePropertiesLoadState::Loaded(presentation) = &mut properties.load_state {
-                    presentation.set_permissions(permissions);
-                }
-                properties.permission_update = FilePropertiesPermissionUpdate::Idle;
-            }
-            Err(error) => {
-                properties.permission_update = FilePropertiesPermissionUpdate::Failed(error);
-            }
+        // 这个文件夹自己的权限没有变，不用重读。
+        if let Some(properties) = self
+            .properties
+            .as_mut()
+            .filter(|properties| file_properties_request_matches(properties, &request))
+        {
+            properties.permission_update = FilePropertiesPermissionUpdate::BatchCompleted(outcome);
         }
         Task::none()
     }

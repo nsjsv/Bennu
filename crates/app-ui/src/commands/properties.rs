@@ -1,11 +1,11 @@
+use bennu_localization::io_error_text;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 
 use file_core::mime::MimeDatabase;
 use file_core::{FileKind, MediaByName};
-use futures::channel::mpsc::Sender as IcedSender;
+use futures::channel::mpsc::Sender;
 use futures::SinkExt;
 use crate::task::Task;
 use tokio_util::sync::CancellationToken;
@@ -15,12 +15,16 @@ use crate::model::{
     FilePropertiesAggregateSnapshot, FilePropertiesDirectoryContents,
     FilePropertiesDirectoryContentsState, FilePropertiesFileDetails, FilePropertiesIdentity,
     FilePropertiesKindDetails, FilePropertiesLookup, FilePropertiesMessage, FilePropertiesOwner,
-    FilePropertiesPermissionBaseline, FilePropertiesPermissionWriteOutcome,
-    FilePropertiesPermissions, FilePropertiesPresentation, FilePropertiesRequest,
-    FilePropertiesReread, FilePropertiesSnapshot, Message, PermissionBatchOutcome,
-    PermissionBatchPathFailure,
+    FilePropertiesPermissionBaseline, FilePropertiesPermissions, FilePropertiesPresentation,
+    FilePropertiesRequest, FilePropertiesReread, FilePropertiesSnapshot, Message, PermissionChange,
+    PermissionSpread,
 };
 use file_core::DirectoryUsage;
+
+use permissions::{
+    apply_file_properties_permissions_to_enclosed_items, metadata_permissions,
+    set_file_properties_permissions,
+};
 
 const FILE_PROPERTIES_CHANNEL_SIZE: usize = 8;
 
@@ -145,6 +149,8 @@ fn single_file_properties_command(
     ))
 }
 
+#[path = "properties_permissions.rs"]
+mod permissions;
 #[path = "properties_reread.rs"]
 mod reread;
 use reread::keep_previous_slow_properties;
@@ -161,7 +167,7 @@ async fn read_slow_properties(
     path: &Path,
     lookups: SlowPropertyLookups,
     cancellation: &CancellationToken,
-    output: &IcedSender<Message>,
+    output: &Sender<Message>,
 ) {
     let contents = async {
         if lookups.directory_contents {
@@ -238,10 +244,10 @@ fn aggregate_file_properties_command(
 pub(crate) fn set_file_properties_permissions_command(
     request: FilePropertiesRequest,
     targets: FilePropertiesPermissionTargets,
-    permissions: FilePropertiesPermissions,
+    change: PermissionChange,
 ) -> Task<Message> {
     Task::perform(
-        set_file_properties_permissions(targets, permissions),
+        set_file_properties_permissions(targets, change),
         move |permissions_outcome| {
             Message::FileProperties(FilePropertiesMessage::PermissionsUpdated(
                 request.clone(),
@@ -279,41 +285,11 @@ async fn load_file_properties(
         .map_err(|error| error.to_string())?
 }
 
-async fn set_file_properties_permissions(
-    targets: FilePropertiesPermissionTargets,
-    permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissionWriteOutcome, String> {
-    tokio::task::spawn_blocking(move || match targets {
-        FilePropertiesPermissionTargets::Single(path) => {
-            write_file_properties_permissions(path, permissions)
-                .map(FilePropertiesPermissionWriteOutcome::Single)
-        }
-        FilePropertiesPermissionTargets::TargetSet(baselines) => {
-            Ok(FilePropertiesPermissionWriteOutcome::Batch(
-                write_file_properties_target_set_permissions(baselines, permissions),
-            ))
-        }
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-async fn apply_file_properties_permissions_to_enclosed_items(
-    path: PathBuf,
-    permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    tokio::task::spawn_blocking(move || {
-        write_file_properties_permissions_to_enclosed_items(path, permissions)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
 /// 快的一次读完：stat、所有者名、类型和类型名、链接指向、所在磁盘；慢的记下来后台读。
 fn read_file_properties(
     path: PathBuf,
 ) -> Result<(FilePropertiesSnapshot, SlowPropertyLookups), String> {
-    let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+    let metadata = std::fs::symlink_metadata(&path).map_err(|error| io_error_text(&error))?;
     let name = path
         .file_name()
         .map(|name| name.to_os_string())
@@ -356,13 +332,13 @@ fn read_file_properties(
             ))
         }
         FileKind::Symlink => FilePropertiesKindDetails::Symlink(
-            std::fs::read_link(&path).map_err(|error| error.to_string()),
+            std::fs::read_link(&path).map_err(|error| io_error_text(&error)),
         ),
         FileKind::Other => FilePropertiesKindDetails::Other,
     };
     // 文件夹可能自己就是挂载点；其余条目（链接本身也是）在所在文件夹的磁盘上。
     let volume = file_core::volume_usage(if metadata.is_dir() { &path } else { &location })
-        .map_err(|error| error.to_string());
+        .map_err(|error| io_error_text(&error));
 
     Ok((
         FilePropertiesSnapshot {
@@ -380,7 +356,7 @@ fn read_file_properties(
                 group: file_core::group_name(metadata.gid()),
             },
             volume,
-            permissions: metadata_properties_permissions(&metadata, metadata.is_symlink()),
+            permissions: (!metadata.is_symlink()).then(|| metadata_permissions(&metadata)),
             tags: file_core::read_tags(&path),
             folder_style,
         },
@@ -399,7 +375,7 @@ async fn read_aggregate_file_properties(
         let mut inspected = Vec::with_capacity(inspection_paths.len());
         for path in inspection_paths {
             if inspection_cancellation.is_cancelled() {
-                return Err("operation cancelled".to_owned());
+                return Err(tr!("Canceled"));
             }
             inspected.push(inspect_aggregate_target(path)?);
         }
@@ -419,9 +395,9 @@ async fn read_aggregate_file_properties(
     })
     .await
     .map_err(|failure| match failure {
-        MeasureFailure::Cancelled => "operation cancelled".to_owned(),
+        MeasureFailure::Cancelled => tr!("Canceled"),
         MeasureFailure::Unreadable(path, error) => {
-            format!("could not read directory contents for {path:?}: {error}")
+            tr!("Could not read the folder “%1”: %2", path.display(), error)
         }
     })?;
     let snapshot = with_directory_usage(&snapshot, usage);
@@ -438,7 +414,9 @@ struct InspectedAggregateTarget {
 
 fn inspect_aggregate_target(path: PathBuf) -> Result<InspectedAggregateTarget, String> {
     let metadata = std::fs::symlink_metadata(&path)
-        .map_err(|error| format!("could not inspect {:?}: {error}", path))?;
+        .map_err(|error| {
+            tr!("Could not read “%1”: %2", path.display(), io_error_text(&error))
+        })?;
     let kind = file_kind_for_metadata(&metadata);
     Ok(InspectedAggregateTarget {
         path,
@@ -466,8 +444,7 @@ fn aggregate_snapshot_for_targets(
     let mut common_modified = first.metadata.modified().ok();
     let mut common_accessed = first.metadata.accessed().ok();
     let mut common_changed = file_core::status_changed(&first.metadata);
-    let mut common_permissions =
-        metadata_properties_permissions(&first.metadata, first.metadata.file_type().is_symlink());
+    let mut permissions = PermissionSpread::of(metadata_permissions(&first.metadata));
     let mut permission_baselines = Vec::with_capacity(targets.len());
 
     for target in targets {
@@ -496,27 +473,11 @@ fn aggregate_snapshot_for_targets(
             &mut common_changed,
             file_core::status_changed(&target.metadata),
         );
-        let permissions = metadata_properties_permissions(
-            &target.metadata,
-            target.metadata.file_type().is_symlink(),
-        );
-        if permissions != common_permissions {
-            common_permissions = None;
-        }
-        if let (Some(permissions), Some(identity)) =
-            (permissions, metadata_properties_identity(&target.metadata))
-        {
-            permission_baselines.push(FilePropertiesPermissionBaseline {
-                path: target.path.clone(),
-                identity,
-                permissions,
-            });
-        }
-    }
-
-    if permission_baselines.len() != targets.len() {
-        common_permissions = None;
-        permission_baselines.clear();
+        permissions.include(metadata_permissions(&target.metadata));
+        permission_baselines.push(FilePropertiesPermissionBaseline {
+            path: target.path.clone(),
+            identity: metadata_properties_identity(&target.metadata),
+        });
     }
 
     Ok(FilePropertiesAggregateSnapshot {
@@ -540,7 +501,7 @@ fn aggregate_snapshot_for_targets(
         common_modified,
         common_accessed,
         common_changed,
-        permissions: common_permissions,
+        permissions: (symlink_count == 0).then_some(permissions),
         permission_baselines,
     })
 }
@@ -584,24 +545,18 @@ fn file_kind_for_metadata(metadata: &std::fs::Metadata) -> FileKind {
     }
 }
 
-#[cfg(unix)]
-fn metadata_properties_identity(metadata: &std::fs::Metadata) -> Option<FilePropertiesIdentity> {
-    Some(FilePropertiesIdentity {
+fn metadata_properties_identity(metadata: &std::fs::Metadata) -> FilePropertiesIdentity {
+    FilePropertiesIdentity {
         device: metadata.dev(),
         inode: metadata.ino(),
         kind: file_kind_for_metadata(metadata),
-    })
-}
-
-#[cfg(not(unix))]
-fn metadata_properties_identity(_metadata: &std::fs::Metadata) -> Option<FilePropertiesIdentity> {
-    None
+    }
 }
 
 async fn load_directory_properties_contents(
     request: FilePropertiesRequest,
     cancellation: &CancellationToken,
-    output: &mut IcedSender<Message>,
+    output: &mut Sender<Message>,
 ) -> Result<FilePropertiesDirectoryContents, String> {
     let path = request
         .targets
@@ -617,197 +572,9 @@ async fn load_directory_properties_contents(
     .await
     .map(FilePropertiesDirectoryContents::from)
     .map_err(|failure| match failure {
-        MeasureFailure::Cancelled => "operation cancelled".to_owned(),
+        MeasureFailure::Cancelled => tr!("Canceled"),
         MeasureFailure::Unreadable(_, error) => error,
     })
-}
-
-#[cfg(unix)]
-fn metadata_properties_permissions(
-    metadata: &std::fs::Metadata,
-    is_symlink: bool,
-) -> Option<FilePropertiesPermissions> {
-    (!is_symlink).then(|| FilePropertiesPermissions::from_mode(metadata.permissions().mode()))
-}
-
-#[cfg(not(unix))]
-fn metadata_properties_permissions(
-    _metadata: &std::fs::Metadata,
-    _is_symlink: bool,
-) -> Option<FilePropertiesPermissions> {
-    None
-}
-
-#[cfg(unix)]
-fn write_file_properties_permissions(
-    path: PathBuf,
-    permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-    if metadata.file_type().is_symlink() {
-        return Err("symbolic link permissions cannot be changed".to_owned());
-    }
-
-    let mut fs_permissions = metadata.permissions();
-    fs_permissions.set_mode(permissions.mode());
-    std::fs::set_permissions(&path, fs_permissions).map_err(|error| error.to_string())?;
-
-    let refreshed = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-    Ok(FilePropertiesPermissions::from_mode(
-        refreshed.permissions().mode(),
-    ))
-}
-
-#[cfg(unix)]
-fn write_file_properties_target_set_permissions(
-    baselines: Vec<FilePropertiesPermissionBaseline>,
-    permissions: FilePropertiesPermissions,
-) -> PermissionBatchOutcome {
-    let mut succeeded_paths = Vec::new();
-    let mut failures = Vec::new();
-    for baseline in baselines {
-        match write_verified_file_properties_permissions(&baseline, permissions) {
-            Ok(()) => succeeded_paths.push(baseline.path),
-            Err(error) => failures.push(PermissionBatchPathFailure {
-                path: baseline.path,
-                error,
-            }),
-        }
-    }
-    PermissionBatchOutcome {
-        succeeded_paths,
-        failures,
-    }
-}
-
-#[cfg(unix)]
-fn write_verified_file_properties_permissions(
-    baseline: &FilePropertiesPermissionBaseline,
-    permissions: FilePropertiesPermissions,
-) -> Result<(), String> {
-    use rustix::fs::{fstat, open, FileType, Mode, OFlags};
-    use std::os::fd::AsRawFd;
-
-    let descriptor = open(
-        &baseline.path,
-        OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::empty(),
-    )
-    .map_err(|error| format!("could not open target without following links: {error}"))?;
-    let status = fstat(&descriptor)
-        .map_err(|error| format!("could not verify opened target identity: {error}"))?;
-    let opened_kind = match FileType::from_raw_mode(status.st_mode) {
-        FileType::RegularFile => FileKind::File,
-        FileType::Directory => FileKind::Directory,
-        FileType::Symlink => FileKind::Symlink,
-        _ => FileKind::Other,
-    };
-    if status.st_dev != baseline.identity.device
-        || status.st_ino != baseline.identity.inode
-        || opened_kind != baseline.identity.kind
-    {
-        return Err("target identity changed before permission update".to_owned());
-    }
-    let current_permissions = FilePropertiesPermissions::from_mode(status.st_mode as u32);
-    if current_permissions != baseline.permissions {
-        return Err("target permissions changed before permission update".to_owned());
-    }
-    let descriptor_path = PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_raw_fd()));
-    std::fs::set_permissions(
-        descriptor_path,
-        std::fs::Permissions::from_mode(permissions.mode()),
-    )
-    .map_err(|error| format!("could not set permissions: {error}"))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn write_file_properties_target_set_permissions(
-    baselines: Vec<FilePropertiesPermissionBaseline>,
-    _permissions: FilePropertiesPermissions,
-) -> PermissionBatchOutcome {
-    PermissionBatchOutcome {
-        succeeded_paths: Vec::new(),
-        failures: baselines
-            .into_iter()
-            .map(|baseline| PermissionBatchPathFailure {
-                path: baseline.path,
-                error: "permission editing is only available on Unix filesystems".to_owned(),
-            })
-            .collect(),
-    }
-}
-
-#[cfg(unix)]
-fn write_file_properties_permissions_to_enclosed_items(
-    path: PathBuf,
-    permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    let metadata = std::fs::symlink_metadata(&path)
-        .map_err(|error| format!("could not inspect {:?}: {error}", path))?;
-    if metadata.file_type().is_symlink() {
-        return Err(format!(
-            "could not apply permissions to enclosed items for {:?}: symbolic links are not directories",
-            path
-        ));
-    }
-    if !metadata.file_type().is_dir() {
-        return Err(format!(
-            "could not apply permissions to enclosed items for {:?}: item is not a folder",
-            path
-        ));
-    }
-
-    write_permissions_postorder(&path, permissions)?;
-    let refreshed = std::fs::symlink_metadata(&path)
-        .map_err(|error| format!("could not refresh permissions for {:?}: {error}", path))?;
-    Ok(FilePropertiesPermissions::from_mode(
-        refreshed.permissions().mode(),
-    ))
-}
-
-#[cfg(unix)]
-fn write_permissions_postorder(
-    path: &Path,
-    permissions: FilePropertiesPermissions,
-) -> Result<(), String> {
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|error| format!("could not inspect {:?}: {error}", path))?;
-    let file_type = metadata.file_type();
-    if file_type.is_symlink() {
-        return Ok(());
-    }
-
-    if file_type.is_dir() {
-        for entry in std::fs::read_dir(path)
-            .map_err(|error| format!("could not list folder {:?}: {error}", path))?
-        {
-            let entry = entry
-                .map_err(|error| format!("could not read entry in folder {:?}: {error}", path))?;
-            write_permissions_postorder(&entry.path(), permissions)?;
-        }
-    }
-
-    let mut fs_permissions = metadata.permissions();
-    fs_permissions.set_mode(permissions.mode());
-    std::fs::set_permissions(path, fs_permissions)
-        .map_err(|error| format!("could not set permissions for {:?}: {error}", path))
-}
-
-#[cfg(not(unix))]
-fn write_file_properties_permissions(
-    _path: PathBuf,
-    _permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    Err("permission editing is only available on Unix filesystems".to_owned())
-}
-
-#[cfg(not(unix))]
-fn write_file_properties_permissions_to_enclosed_items(
-    _path: PathBuf,
-    _permissions: FilePropertiesPermissions,
-) -> Result<FilePropertiesPermissions, String> {
-    Err("permission editing is only available on Unix filesystems".to_owned())
 }
 
 impl From<DirectoryUsage> for FilePropertiesDirectoryContents {
@@ -822,6 +589,6 @@ impl From<DirectoryUsage> for FilePropertiesDirectoryContents {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "properties_tests.rs"]
 mod tests;

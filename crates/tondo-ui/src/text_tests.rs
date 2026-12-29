@@ -394,6 +394,27 @@ fn copy_cut_and_paste_go_through_the_clipboard() {
     );
 }
 
+/// 剪贴板里是整个日志文件：地址栏、搜索框里只收开头一截，不然之后每打一个字都要卡几秒；多行的框照收。
+#[test]
+fn a_huge_paste_into_one_line_is_cut_and_into_many_lines_is_not() {
+    let mut harness = Harness::new(Notes::default(), WIDTH, HEIGHT);
+    harness.settle();
+    let log = "one log line\n".repeat(3_000);
+    for input in harness.runtime.bounds_of::<TextInput<Notes>>(MAIN_WINDOW) {
+        press(
+            &mut harness,
+            f64::from(input.x + 70),
+            f64::from(input.y + 20),
+        );
+        harness.send(InputEvent::Pasted(Transfer::Text(log.clone())));
+        harness.settle();
+    }
+    let Notes { title, note } = harness.runtime.app();
+    assert_eq!(title.chars().count(), 32_767);
+    assert!(title.starts_with("one log line one log line "));
+    assert_eq!(*note, log);
+}
+
 #[test]
 fn text_dragged_in_drops_where_the_pointer_is() {
     let mut harness = Harness::new(

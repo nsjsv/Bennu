@@ -12,6 +12,8 @@ use tondo::{
 pub(super) struct Typing {
     /// 这一趟动的、淡的字从什么样子出发，按显示内容里的字节排好序；不在里面的照常画。
     from: Vec<(usize, Start)>,
+    /// 改的那几行下面的，从哪个字节起：整行上下挪，挪得都一样，不一个字一个字记。
+    below: Option<(usize, Start)>,
     /// 0 → 1：从出发的样子到该在的样子。
     progress: Spring,
     ghosts: Vec<Ghost>,
@@ -66,6 +68,7 @@ impl Typing {
     pub(super) fn new() -> Self {
         let mut typing = Self {
             from: Vec::new(),
+            below: None,
             progress: Spring::new(1.0, SpringParams::MOTION),
             ghosts: Vec::new(),
             area: None,
@@ -75,25 +78,60 @@ impl Typing {
         typing
     }
 
-    /// 字从 `old`（拼着的拼音在 `preedit`）改成了 `new`：只看两头没变的那几段，中间换掉的就是删的、打的。
+    /// `text`（拼着的拼音在 `preedit`）由 `retype` 换成 `shown`：只看两头没变的那几段，中间换掉的就是删的、打的。
+    ///
+    /// 没改的行排得和原来一样，只会整行上下挪：一个个看的只有改了的行、本来就各动各的字，一万行里打一个字不用全看。
     pub(super) fn typed(
         &mut self,
-        old: &Paragraph,
+        text: &mut Paragraph,
         preedit: Option<Range<usize>>,
-        new: &Paragraph,
+        shown: &str,
+        retype: impl FnOnce(&mut Paragraph),
     ) {
-        let (before, after) = (old.text(), new.text());
-        let head = common_prefix(before, after);
-        let tail = common_suffix(&before[head..], &after[head..]);
-        let removed = head..before.len() - tail;
-        let added_end = after.len() - tail;
+        let before = text.text();
+        let (old_len, new_len) = (before.len(), shown.len());
+        let head = common_prefix(before, shown);
+        let tail = common_suffix(&before[head..], &shown[head..]);
+        let removed = head..old_len - tail;
+        let added_end = new_len - tail;
         let preedit = preedit.unwrap_or_default();
-        let fallen = old.glyphs(|byte| removed.contains(&byte) && !preedit.contains(&byte));
+        let fallen = text.glyphs(removed.clone(), |byte| !preedit.contains(&byte));
+        let moving = [self.from.first(), self.from.last(), self.below.as_ref()];
+        let (first, last) = (moving.into_iter().flatten())
+            .fold((removed.start, removed.end), |(first, last), (byte, _)| {
+                (first.min(*byte), last.max(*byte))
+            });
+        let lines = text.line_at(first).start..text.line_at(last).end;
+        let mut earlier = text.places_in(lines.clone());
+        earlier.sort_by_key(|place| place.byte);
+        let height = text.height();
+        retype(text);
+        let end = lines.end + new_len - old_len;
+        let sunk = text.height() - height;
         let mut area = self.area;
+        // 再往下的行跟着挪多少，从正画着的地方出发。
+        let lag = self.drawn(lines.end + 1).offset.1 - sunk;
+        let below = (end < new_len && lag.abs() >= 0.5).then_some((
+            end + 1,
+            Start {
+                offset: (0.0, lag),
+                alpha: 1.0,
+            },
+        ));
+        if let Some((byte, _)) = below {
+            let pad = text.line_height();
+            let path = Rect::from_edges(
+                -pad.ceil() as i32,
+                (text.row_at(byte).start + lag.min(0.0) - pad).floor() as i32,
+                (text.width() + pad).ceil() as i32,
+                (text.height() + lag.max(0.0) + pad).ceil() as i32,
+            );
+            area = Some(area.map_or(path, |area| area.union(path)));
+        }
         if !fallen.is_empty() {
             let mut fall = Spring::new(0.0, SpringParams::FADE);
             fall.set_target(1.0);
-            let depth = new.line_height();
+            let depth = text.line_height();
             for place in fallen.places() {
                 let path = reach(place, (0.0, 0.0)).union(reach(place, (0.0, depth)));
                 area = Some(area.map_or(path, |area| area.union(path)));
@@ -107,13 +145,11 @@ impl Typing {
         // 换掉以后的字在原来那段字里是哪个字节；新打的没有。
         let source = |byte: usize| match byte {
             byte if byte < head => Some(byte),
-            byte if byte >= added_end => Some(byte + before.len() - after.len()),
+            byte if byte >= added_end => Some(byte + old_len - new_len),
             _ => None,
         };
-        let mut earlier = old.places();
-        earlier.sort_by_key(|place| place.byte);
         let mut from = Vec::new();
-        for place in new.places() {
+        for place in text.places_in(lines.start..end) {
             let start = match source(place.byte) {
                 None => Start {
                     offset: (0.0, 0.0),
@@ -143,6 +179,7 @@ impl Typing {
         from.sort_by_key(|(byte, _)| *byte);
         from.dedup_by_key(|(byte, _)| *byte);
         self.from = from;
+        self.below = below;
         self.area = area;
         self.progress = Spring::new(0.0, SpringParams::MOTION);
         self.progress.set_target(1.0);
@@ -152,6 +189,7 @@ impl Typing {
     /// 字整段重排了（应用改了值、换了字号）：都停下，掉着的不掉了。
     pub(super) fn land(&mut self) {
         self.from.clear();
+        self.below = None;
         self.ghosts.clear();
         self.area = None;
         self.progress.jump_to(1.0);
@@ -171,6 +209,7 @@ impl Typing {
         let running = !self.progress.is_settled() || !self.ghosts.is_empty();
         if !running {
             self.from.clear();
+            self.below = None;
             self.area = None;
         }
         (running, changed)
@@ -196,10 +235,13 @@ impl Typing {
     /// 字节 `byte` 开头的字正画成什么样子。
     fn drawn(&self, byte: usize) -> Start {
         let progress = self.painted.progress as f32 / STEPS;
-        match self.from.binary_search_by_key(&byte, |(byte, _)| *byte) {
-            Ok(index) => self.from[index].1.at(progress),
-            Err(_) => Start::AT_REST,
-        }
+        let own = self.from.binary_search_by_key(&byte, |(byte, _)| *byte);
+        let start = match (own, self.below) {
+            (Ok(index), _) => self.from[index].1,
+            (Err(_), Some((first, start))) if byte >= first => start,
+            (Err(_), _) => Start::AT_REST,
+        };
+        start.at(progress)
     }
 
     /// 画字：动着的按走到的样子，掉着的照删之前的地方往下挪。段落的左上角在 `origin`。
@@ -211,10 +253,19 @@ impl Typing {
         origin: (i32, i32),
         color: Color,
     ) {
-        let moving = match (self.from.first(), self.from.last()) {
-            (Some((first, _)), Some((last, _))) => *first..*last + 1,
-            _ => 0..0,
+        // 离露出来的地方比挪得最远的还远的，这一帧怎么挪都看不见：回车以后下面一万行都在动，也只问眼前这几行。
+        let farthest = (self.from.iter().chain(&self.below))
+            .fold(0.0_f32, |far, (_, start)| far.max(start.offset.1.abs()));
+        let clip = painter.clip();
+        let [top, bottom] = [clip.y, clip.bottom()].map(|edge| (edge - origin.1) as f32);
+        let near = text.letters_in(top - farthest..bottom + farthest);
+        let first = self.from.first().or(self.below.as_ref());
+        let last = match (self.from.last(), self.below) {
+            (_, Some(_)) => near.end,
+            (Some((last, _)), None) => near.end.min(*last + 1),
+            (None, None) => 0,
         };
+        let moving = first.map_or(0, |(first, _)| near.start.max(*first))..last;
         text.draw_with(painter, system, origin, &[color], moving, |byte| {
             let Start { offset, alpha } = self.drawn(byte);
             GlyphLook {
@@ -294,3 +345,7 @@ fn common_suffix(a: &str, b: &str) -> usize {
         .map(|(x, _)| x.len_utf8())
         .sum()
 }
+
+#[cfg(test)]
+#[path = "text_input_typing_tests.rs"]
+mod tests;

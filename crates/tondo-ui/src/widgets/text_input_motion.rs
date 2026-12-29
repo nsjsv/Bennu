@@ -2,7 +2,6 @@
 //! 警示圈、占位字淡入淡出，回车交了时框闪一下，打字时字淡入、滑开、往下掉（[`super::typing`]）。位置都在字的
 //! 坐标里（物理像素，相对整段字的左上角），目标由排好的字定（[`Motion::aim`]）。
 
-use std::ops::Range;
 use std::time::Duration;
 
 use tondo::{CaretBlink, Color, Painter, Paragraph, Rect, Spring, SpringParams, TextSystem};
@@ -141,14 +140,19 @@ impl Motion {
         self.flash.set_target(0.0);
     }
 
-    /// 字从 `old`（拼着的拼音在 `preedit`）改成了 `new`：新字淡入、挪了的滑过去、删掉的往下掉。
+    /// 排好的字换成 `shown`：新字淡入、挪了的滑过去、删掉的往下掉（拼着的拼音换掉不算删）。
     pub(super) fn typed(
         &mut self,
-        old: &Paragraph,
-        preedit: Option<Range<usize>>,
-        new: &Paragraph,
+        shaped: &mut Shaped,
+        lines: Lines,
+        system: &mut TextSystem,
+        shown: &str,
     ) {
-        self.typing.typed(old, preedit, new);
+        let (size, wrap) = (shaped.size, shaped.wrap);
+        let retype = |text: &mut Paragraph| lines.retype(text, system, shown, size, wrap);
+        let preedit = shaped.preedit.clone();
+        self.typing.typed(&mut shaped.text, preedit, shown, retype);
+        shaped.empty = shown.is_empty();
     }
 
     /// 排版时整段重排了（应用改了值、换了字号）：字不从旧排法里的地方动过来。

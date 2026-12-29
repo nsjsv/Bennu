@@ -100,6 +100,10 @@ pub fn interface_fonts() -> &'static InterfaceFonts {
         let (interface, monospace) = CHOSEN_FAMILIES.get_or_init(Default::default);
         let (adopted, fallback) = adopt_system_fonts(FontSystem::new(), interface, monospace);
         let (locale, database) = adopted.into_locale_and_db();
+        assert!(
+            !database.is_empty(),
+            "no fonts are installed on this system; install one, such as Noto Sans, and start again"
+        );
         InterfaceFonts {
             database,
             fallback,

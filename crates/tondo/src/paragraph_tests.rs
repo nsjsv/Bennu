@@ -416,9 +416,7 @@ fn a_row_is_where_counting_from_the_top_puts_it() {
             .iter()
             .map(|glyph| (glyph.start, glyph.end))
             .collect();
-        // 从上往下加和直接算的，末位的舍入可以不一样。
-        let heights = [run.line_top, run.line_y, run.line_height, run.line_w]
-            .map(|height| (height * 100.0).round());
+        let heights = [run.line_top, run.line_y, run.line_height, run.line_w];
         (run.line_i, run.rtl, heights, glyphs)
     };
     let counted: Vec<_> = laid.buffer.layout_runs().map(whole).collect();

@@ -1,6 +1,6 @@
 //! 一行字：分段排的各段按自己的颜色画在自己的位置上；只有一段的和普通的一行一模一样。
 
-use crate::{Canvas, Color, FontWeight, Rect, TextSystem};
+use crate::{Canvas, Color, FontStyle, FontWeight, Rect, TextSystem};
 
 const WIDTH: u32 = 400;
 const HEIGHT: u32 = 40;
@@ -99,6 +99,51 @@ fn a_single_span_draws_exactly_like_a_plain_line() {
             canvases[0].pixels() == canvases[1].pixels(),
             "{max_width} 宽"
         );
+    }
+}
+
+/// 同样大小的字都站在同一条线上：一行里混进别的字体的字（汉字、符号、表情），这一行不跟着高一点低一点——
+/// 一列文件名里中文的、英文的、带怪字的挨着，差一两像素就看着歪。
+#[test]
+fn a_line_stands_on_the_same_baseline_whatever_else_is_in_it() {
+    let mut text = TextSystem::new();
+    let colors = [Color::hex(0xff0000), Color::hex(0x0000ff)];
+    let red = |canvas: &Canvas| {
+        let painted = |y: &u32| (0..WIDTH).any(|x| canvas.rgba_at(x, *y)[0] > 0);
+        let mut rows = (0..HEIGHT).filter(painted);
+        let first = rows.next().expect("有字");
+        (first, rows.next_back().unwrap_or(first))
+    };
+    for monospace in [false, true] {
+        let style = FontStyle {
+            monospace,
+            ..FontStyle::default()
+        };
+        for size in 11..25 {
+            let mut stands = |also: &str| {
+                let parts = [("Hxg", style), (also, style)];
+                let mut canvases = [Canvas::new(WIDTH, HEIGHT), Canvas::new(WIDTH, HEIGHT)];
+                let clip = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+                text.rich_line(&parts, size as f32).draw_spans(
+                    &mut canvases[0].painter(clip),
+                    &mut text,
+                    (0, 0),
+                    WIDTH as i32,
+                    &colors,
+                );
+                text.rich_paragraph(&parts, size as f32, None).draw_spans(
+                    &mut canvases[1].painter(clip),
+                    &mut text,
+                    (0, 0),
+                    &colors,
+                );
+                canvases.each_ref().map(red)
+            };
+            let alone = stands("abc");
+            for also in ["季度报告", "a\nb", "😀", "한국어", "ไทย"] {
+                assert_eq!(stands(also), alone, "{size} 像素，后面跟着 {also:?}");
+            }
+        }
     }
 }
 

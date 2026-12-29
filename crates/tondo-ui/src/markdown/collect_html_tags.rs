@@ -177,8 +177,8 @@ impl Role {
             "blockquote" => Role::Quote,
             "ul" | "menu" => Role::List(None),
             "ol" => {
-                let start = get("start").and_then(|start| start.trim().parse().ok());
-                Role::List(Some(start.unwrap_or(1)))
+                let start = get("start").and_then(|start| start.trim().parse::<u32>().ok());
+                Role::List(Some(start.unwrap_or(1).into()))
             }
             "li" => Role::Item,
             "pre" => Role::Code(get("lang")),

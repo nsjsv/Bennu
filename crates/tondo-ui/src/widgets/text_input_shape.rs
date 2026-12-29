@@ -42,6 +42,24 @@ impl Lines {
         paragraph
     }
 
+    /// 照 [`Self::shape`] 排好的 `paragraph` 换成 `shown`，字号、折行宽照旧。
+    pub(super) fn retype(
+        self,
+        paragraph: &mut Paragraph,
+        text: &mut TextSystem,
+        shown: &str,
+        size: f32,
+        wrap: Option<f32>,
+    ) {
+        match self {
+            // 值是一行的，改了就是整行重排；折着行的还收过宽（[`Paragraph::hug`]），要从原来的宽度重新折。
+            Lines::Single | Lines::Folded { .. } => {
+                *paragraph = self.shape(text, shown, size, wrap);
+            }
+            Lines::Multi { .. } => paragraph.retype(text, shown),
+        }
+    }
+
     /// 字离框的左右边、上下边多远（逻辑像素）。单行的竖着居中。
     pub(super) fn padding(self) -> (f32, f32) {
         match self {
@@ -79,18 +97,6 @@ pub(super) struct Shaped {
 }
 
 impl Shaped {
-    /// 字换成 `shown` 这段，字号、折行宽照旧；交回原来排好的那段（打字的动画要从它出发）。
-    pub(super) fn reshape(
-        &mut self,
-        lines: Lines,
-        text: &mut TextSystem,
-        shown: &str,
-    ) -> Paragraph {
-        let fresh = lines.shape(text, shown, self.size, self.wrap);
-        self.empty = shown.is_empty();
-        std::mem::replace(&mut self.text, fresh)
-    }
-
     /// 光标、选中、拼写换成 `shown` 里的。
     pub(super) fn follow(&mut self, shown: DisplayedText) {
         self.cursor = shown.cursor;

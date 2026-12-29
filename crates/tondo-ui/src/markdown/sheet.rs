@@ -701,7 +701,7 @@ impl Piece {
         let insets = run.insets.iter().filter(|inset| keep(inset.at));
         Some(Keepsake {
             insets: insets.cloned().collect(),
-            glyphs: run.paragraph.glyphs(keep),
+            glyphs: (run.paragraph).glyphs(0..run.paragraph.text().len(), keep),
             tones,
         })
     }

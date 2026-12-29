@@ -114,6 +114,8 @@ pub struct TextSystem {
     /// 用到过的字形（见 [`crate::glyph`]）；找不到字体的是 `None`。
     glyphs: HashMap<CacheKey, Option<Arc<Glyph>>>,
     ellipses: HashMap<(u32, FontWeight), Rc<TextLine>>,
+    /// 界面字体、等宽字体各自的基线（[`Self::baseline`]），字号为 1 时的。
+    baselines: [Option<f32>; 2],
 }
 
 impl Default for TextSystem {
@@ -129,6 +131,7 @@ impl TextSystem {
             fonts: Fonts::load(),
             glyphs: HashMap::new(),
             ellipses: HashMap::new(),
+            baselines: [None; 2],
         }
     }
 
@@ -163,6 +166,27 @@ impl TextSystem {
             .style(slant)
     }
 
+    /// 字号 `size` 的一行字，基线在这一行正中间往下多少。只看界面字体（或者等宽字体）自己的高低：排版库按这一行
+    /// 用到的所有字体算，混进一个汉字、一个符号，这一行就比旁边的高一点低一点。
+    pub(crate) fn baseline(&mut self, size: f32, monospace: bool) -> f32 {
+        let of_one = match self.baselines[usize::from(monospace)] {
+            Some(known) => known,
+            None => {
+                let attrs = Self::attrs(FontStyle {
+                    monospace,
+                    ..FontStyle::default()
+                });
+                let fonts = self.fonts();
+                let mut buffer = Buffer::new(fonts, Metrics::new(1.0, 1.0));
+                buffer.set_text(fonts, "x", &attrs, Shaping::Basic, None);
+                buffer.shape_until_scroll(fonts, false);
+                let run = buffer.layout_runs().next().expect("排了一个字");
+                *self.baselines[usize::from(monospace)].insert(run.line_y - 0.5)
+            }
+        };
+        of_one * size
+    }
+
     /// 排好一行字。`size` 是物理像素下的字号：按真实像素排、按真实像素光栅化，缩放时才不发虚。
     pub fn line(&mut self, text: &str, size: f32, weight: FontWeight) -> TextLine {
         let metrics = Metrics::new(size, line_height(size));
@@ -183,6 +207,7 @@ impl TextSystem {
             buffer,
             width,
             height: metrics.line_height,
+            baseline: self.baseline(size, false),
             size,
             weight,
         }
@@ -195,6 +220,7 @@ impl TextSystem {
         let weight = spans
             .first()
             .map_or(FontWeight::Regular, |(_, style)| style.weight);
+        let monospace = spans.iter().all(|(_, style)| style.monospace);
         let spans: Vec<(Cow<'_, str>, FontStyle)> = spans
             .iter()
             .map(|(text, style)| (visible_controls(text), *style))
@@ -222,6 +248,7 @@ impl TextSystem {
             buffer,
             width,
             height: metrics.line_height,
+            baseline: self.baseline(size, monospace),
             size,
             weight,
         }
@@ -273,6 +300,7 @@ pub struct TextLine {
     buffer: Buffer,
     width: f32,
     height: f32,
+    baseline: f32,
     size: f32,
     weight: FontWeight,
 }
@@ -301,14 +329,7 @@ impl TextLine {
         top: i32,
         color: Color,
     ) {
-        draw_runs(
-            &self.buffer,
-            painter,
-            text,
-            (x, top),
-            &[color],
-            f32::INFINITY,
-        );
+        self.draw_until(painter, text, (x, top), &[color], f32::INFINITY);
     }
 
     /// 按格子画（终端的一段 ASCII 字）：从第几个字节起的字形落在第几格，格宽 `cell`（物理像素），字形在格子里
@@ -323,7 +344,7 @@ impl TextLine {
     ) {
         let clip = painter.clip();
         for run in self.buffer.layout_runs() {
-            let line = LineBox::of(&run);
+            let line = LineBox::of(&run, self.baseline);
             if !line.meets(clip, top) {
                 continue;
             }
@@ -365,25 +386,18 @@ impl TextLine {
         color: Color,
     ) {
         if self.width <= max_width as f32 {
-            draw_runs(
-                &self.buffer,
-                painter,
-                text,
-                (x, top),
-                &[color],
-                f32::INFINITY,
-            );
+            self.draw_until(painter, text, (x, top), &[color], f32::INFINITY);
             return;
         }
         let ellipsis = text.ellipsis(self.size, self.weight);
         let side = (max_width as f32 - ellipsis.width) / 2.0;
-        let head = draw_runs(&self.buffer, painter, text, (x, top), &[color], side);
+        let head = self.draw_until(painter, text, (x, top), &[color], side);
         ellipsis.draw(painter, text, x + head.round() as i32, top, color);
         // 尾巴右边和 `max_width` 对齐：整行往左挪，只画挪进来的那一截。
         let shift = (max_width as f32 - self.width).floor() as i32;
         let clip = painter.clip();
         for run in self.buffer.layout_runs() {
-            let line = LineBox::of(&run);
+            let line = LineBox::of(&run, self.baseline);
             if !line.meets(clip, top) {
                 continue;
             }
@@ -408,12 +422,12 @@ impl TextLine {
         colors: &[Color],
     ) {
         if self.width <= max_width as f32 {
-            draw_runs(&self.buffer, painter, text, (x, top), colors, f32::INFINITY);
+            self.draw_until(painter, text, (x, top), colors, f32::INFINITY);
             return;
         }
         let ellipsis = text.ellipsis(self.size, self.weight);
         let limit = max_width as f32 - ellipsis.width;
-        let end = draw_runs(&self.buffer, painter, text, (x, top), colors, limit);
+        let end = self.draw_until(painter, text, (x, top), colors, limit);
         let cut = self
             .buffer
             .layout_runs()
@@ -433,36 +447,35 @@ impl TextLine {
             .map(|glyph| (glyph.x, glyph.x + glyph.w))
             .reduce(|(left, right), (from, to)| (left.min(from), right.max(to)))
     }
-}
 
-/// 画 `buffer` 里排好的字：画到右边缘超过 `limit` 的第一个字形为止，返回画到的右边缘。只画和
-/// 画笔裁剪范围上下相交的行：长文章重画一小块时不用把每个字都过一遍。每个字按它所在的段
-/// （排的时候记在字形上）取 `colors` 里的颜色，没分段的都是第 0 段。
-pub(crate) fn draw_runs(
-    buffer: &Buffer,
-    painter: &mut Painter,
-    text: &mut TextSystem,
-    origin: (i32, i32),
-    colors: &[Color],
-    limit: f32,
-) -> f32 {
-    let clip = painter.clip();
-    let mut drawn_until = 0.0;
-    for run in buffer.layout_runs() {
-        let line = LineBox::of(&run);
-        if !line.meets(clip, origin.1) {
-            continue;
-        }
-        for glyph in run.glyphs {
-            if glyph.x + glyph.w > limit {
-                return drawn_until;
+    /// 画到右边缘超过 `limit` 的第一个字形为止，返回画到的右边缘。每个字按它所在的段（排的时候记在字形上）取
+    /// `colors` 里的颜色，没分段的都是第 0 段。
+    fn draw_until(
+        &self,
+        painter: &mut Painter,
+        text: &mut TextSystem,
+        origin: (i32, i32),
+        colors: &[Color],
+        limit: f32,
+    ) -> f32 {
+        let clip = painter.clip();
+        let mut drawn_until = 0.0;
+        for run in self.buffer.layout_runs() {
+            let line = LineBox::of(&run, self.baseline);
+            if !line.meets(clip, origin.1) {
+                continue;
             }
-            drawn_until = glyph.x + glyph.w;
-            let color = colors[glyph.metadata.min(colors.len() - 1)];
-            record_glyph(painter, text, glyph, line, origin, color);
+            for glyph in run.glyphs {
+                if glyph.x + glyph.w > limit {
+                    return drawn_until;
+                }
+                drawn_until = glyph.x + glyph.w;
+                let color = colors[glyph.metadata.min(colors.len() - 1)];
+                record_glyph(painter, text, glyph, line, origin, color);
+            }
         }
+        drawn_until
     }
-    drawn_until
 }
 
 /// 字形所在那一行（相对整段字的左上角）：上沿、基线、行高。
@@ -474,10 +487,11 @@ pub(crate) struct LineBox {
 }
 
 impl LineBox {
-    pub(crate) fn of(run: &cosmic_text::LayoutRun<'_>) -> LineBox {
+    /// `baseline` 是基线在一行正中间往下多少（[`TextSystem::baseline`]）。
+    pub(crate) fn of(run: &cosmic_text::LayoutRun<'_>, baseline: f32) -> LineBox {
         LineBox {
             top: run.line_top,
-            baseline: run.line_y,
+            baseline: run.line_top + run.line_height / 2.0 + baseline,
             height: run.line_height,
         }
     }

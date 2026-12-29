@@ -12,8 +12,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 use crate::text::{
-    draw_runs, line_height, record_glyph, shaping_for, visible_controls, FontStyle, FontWeight,
-    Level, LineBox, TextSystem, GAP, TAB_WIDTH,
+    line_height, record_glyph, shaping_for, visible_controls, FontStyle, FontWeight, Level,
+    LineBox, TextSystem, GAP, TAB_WIDTH,
 };
 use crate::{Color, Painter, Rect};
 
@@ -33,7 +33,9 @@ pub struct Paragraph {
     width: f32,
     height: f32,
     line_height: f32,
-    /// 每一截站多高；都在基线上时空着，画的时候不用一个个问。
+    /// 基线在每一行正中间往下多少（[`TextSystem::baseline`]）。
+    baseline: f32,
+    /// 每一截站多高；都在基线上时空着。
     levels: Vec<Level>,
     size: f32,
 }
@@ -128,9 +130,7 @@ impl TextSystem {
     ) -> Paragraph {
         let metrics = Metrics::new(size, line_height(size));
         let text: String = spans.iter().map(|(text, _)| *text).collect();
-        let starts: Vec<usize> = std::iter::once(0)
-            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
-            .collect();
+        let starts = line_starts(&text);
         let mut pieces: Vec<Piece> = Vec::with_capacity(spans.len());
         let mut start = 0;
         for (index, (part, style)) in spans.iter().enumerate() {
@@ -154,30 +154,24 @@ impl TextSystem {
             pieces = slanted_upright(&pieces, &missing, spans, size);
             buffer = self.shape(&text, &starts, &pieces, metrics, width);
         }
-        let (mut widest, mut bottom) = (0.0_f32, 0.0_f32);
-        let mut tops = Vec::with_capacity(starts.len());
-        for line in &buffer.lines {
-            tops.push(bottom);
-            for row in line.layout_opt().expect(LAID) {
-                widest = widest.max(row.w);
-                bottom += row.line_height_opt.unwrap_or(metrics.line_height);
-            }
-        }
         let on_baseline = (spans.iter()).all(|(_, style)| style.level == Level::Baseline);
-        Paragraph {
+        let mut paragraph = Paragraph {
             buffer,
             text,
             starts,
-            tops,
-            width: widest,
-            height: bottom.max(metrics.line_height),
+            tops: Vec::new(),
+            width: 0.0,
+            height: 0.0,
             line_height: metrics.line_height,
+            baseline: self.baseline(size, spans.iter().all(|(_, style)| style.monospace)),
             levels: match on_baseline {
                 true => Vec::new(),
                 false => spans.iter().map(|(_, style)| style.level).collect(),
             },
             size,
-        }
+        };
+        paragraph.measure();
+        paragraph
     }
 
     /// 按 `width` 折行、最多 `lines` 行的一段字（图标下面的文件名）。排不下时前几行不动，最后一行去掉中间换成省略号：
@@ -297,14 +291,7 @@ impl TextSystem {
             false => shaping_for(text),
         };
         let line = |(row, start): (usize, &usize)| {
-            let line = match starts.get(row + 1) {
-                // `\r\n` 换行的，`\r` 不算这一行的字。
-                Some(next) => {
-                    let line = &text[*start..next - 1];
-                    line.strip_suffix('\r').unwrap_or(line)
-                }
-                None => &text[*start..],
-            };
+            let line = line_text(text, starts, row);
             let attrs = match pieces {
                 [(_, attrs)] => AttrsList::new(attrs),
                 _ => attrs_within(pieces, *start..*start + line.len()),
@@ -319,6 +306,24 @@ impl TextSystem {
         buffer.lines = starts.iter().enumerate().map(line).collect();
         buffer.shape_until_scroll(fonts, false);
         buffer
+    }
+}
+
+/// `text` 按换行符分开的每一行从哪个字节开始。
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect()
+}
+
+/// 按换行符分的第 `row` 行的字；`\r\n` 换行的，`\r` 不算这一行的字。
+fn line_text<'a>(text: &'a str, starts: &[usize], row: usize) -> &'a str {
+    match starts.get(row + 1) {
+        Some(next) => {
+            let line = &text[starts[row]..next - 1];
+            line.strip_suffix('\r').unwrap_or(line)
+        }
+        None => &text[starts[row]..],
     }
 }
 
@@ -492,14 +497,9 @@ impl Paragraph {
         origin: (i32, i32),
         colors: &[Color],
     ) {
-        match self.levels.is_empty() {
-            true => {
-                draw_runs(&self.buffer, painter, text, origin, colors, f32::INFINITY);
-            }
-            false => self.draw_with(painter, text, origin, colors, 0..0, |_| {
-                unreachable!("没有在动的字")
-            }),
-        }
+        self.draw_with(painter, text, origin, colors, 0..0, |_| {
+            unreachable!("没有在动的字")
+        });
     }
 
     /// 字形画在哪一行、哪条基线上；空出来的地方没有字可画，是 `None`。
@@ -524,8 +524,15 @@ impl Paragraph {
         mut look: impl FnMut(usize) -> GlyphLook,
     ) {
         let clip = painter.clip();
-        for run in self.buffer.layout_runs() {
-            let (line, start) = (LineBox::of(&run), self.starts[run.line_i]);
+        // 上下各多看一像素：正好挨着边的行也算露出来（`LineBox::meets`）。
+        let [top, bottom] = [clip.y - 1, clip.bottom() + 1].map(|edge| (edge - origin.1) as f32);
+        let mut lines = self.lines_in(top..bottom);
+        if !moving.is_empty() {
+            lines.start = lines.start.min(self.cursor(moving.start).line);
+            lines.end = lines.end.max(self.cursor(moving.end - 1).line + 1);
+        }
+        for run in self.rows(lines) {
+            let (line, start) = (LineBox::of(&run, self.baseline), self.starts[run.line_i]);
             // 挪着的字可能从看不见的行挪进来：有它们的行不跳过。
             let moves = run
                 .glyphs
@@ -562,10 +569,11 @@ impl Paragraph {
         }
     }
 
-    /// 从 `keep` 的那些字节开头的字照现在排的样子另存一份。
-    pub fn glyphs(&self, keep: impl Fn(usize) -> bool) -> Glyphs {
+    /// `range` 里从 `keep` 的那些字节开头的字照现在排的样子另存一份。
+    pub fn glyphs(&self, range: Range<usize>, keep: impl Fn(usize) -> bool) -> Glyphs {
         let glyphs = self
-            .placed()
+            .placed_in(self.lines_of(&range))
+            .filter(|(byte, ..)| range.contains(byte))
             .filter(|(byte, ..)| keep(*byte))
             .filter_map(|(byte, glyph, line)| {
                 Some((byte, glyph.clone(), self.standing(glyph, line)?))
@@ -607,14 +615,26 @@ impl Paragraph {
 
     /// 每个字占的地方，按排出来的先后（从右往左排的字不按字节的先后）。
     pub fn places(&self) -> Vec<GlyphPlace> {
-        self.placed()
+        self.places_in(0..self.text.len())
+    }
+
+    /// `range` 碰到的那几行（按换行符分的）里每个字占的地方，同 [`Self::places`]。
+    pub fn places_in(&self, range: Range<usize>) -> Vec<GlyphPlace> {
+        self.placed_in(self.lines_of(&range))
             .map(|(byte, glyph, line)| place(byte, glyph, line))
             .collect()
     }
 
     fn placed(&self) -> impl Iterator<Item = (usize, &LayoutGlyph, LineBox)> {
-        self.buffer.layout_runs().flat_map(move |run| {
-            let (line, start) = (LineBox::of(&run), self.starts[run.line_i]);
+        self.placed_in(0..self.starts.len())
+    }
+
+    fn placed_in(
+        &self,
+        lines: Range<usize>,
+    ) -> impl Iterator<Item = (usize, &LayoutGlyph, LineBox)> {
+        self.rows(lines).flat_map(move |run| {
+            let (line, start) = (LineBox::of(&run, self.baseline), self.starts[run.line_i]);
             run.glyphs
                 .iter()
                 .map(move |glyph| (start + glyph.start, glyph, line))
@@ -631,7 +651,7 @@ impl Paragraph {
             line.layout_opt().expect(LAID).iter().map(move |row| {
                 let (line_top, line_height) = (bottom, row.line_height_opt.unwrap_or(usual));
                 bottom += line_height;
-                let centered = (line_height - row.max_ascent - row.max_descent) / 2.0;
+                let centered = (line_height - (row.max_ascent + row.max_descent)) / 2.0;
                 LayoutRun {
                     line_i,
                     text: line.text(),
@@ -646,14 +666,23 @@ impl Paragraph {
         })
     }
 
-    /// 从多高到多高（相对段落的上沿，可以伸到段落外面）之间排着的那几行，从第几个字节到第几个。
-    pub fn letters_in(&self, heights: Range<f32>) -> Range<usize> {
-        let tops = &self.tops;
+    /// `range` 碰到按换行符分的哪几行。
+    fn lines_of(&self, range: &Range<usize>) -> Range<usize> {
+        self.cursor(range.start).line..self.cursor(range.end).line + 1
+    }
+
+    /// 从多高到多高（相对段落的上沿，可以伸到段落外面）之间是按换行符分的哪几行。
+    fn lines_in(&self, heights: Range<f32>) -> Range<usize> {
         // 上沿在段落上面的从第一行起。
-        let first = tops.partition_point(|top| *top <= heights.start).max(1) - 1;
-        let mut below = self.rows(first..tops.len());
+        let first = self.tops.partition_point(|top| *top <= heights.start);
+        first.max(1) - 1..self.tops.partition_point(|top| *top < heights.end)
+    }
+
+    /// 从多高到多高（同 [`Self::lines_in`]）之间排着的那几行，从第几个字节到第几个。
+    pub fn letters_in(&self, heights: Range<f32>) -> Range<usize> {
+        let Range { start, end: last } = self.lines_in(heights.clone());
+        let mut below = self.rows(start..self.tops.len());
         let start = below.find(|run| run.line_top + run.line_height > heights.start);
-        let last = tops.partition_point(|top| *top < heights.end);
         let above = self.rows(last.max(1) - 1..last);
         let end = above.take_while(|run| run.line_top < heights.end).last();
         let letters = |run: &LayoutRun<'_>| run.glyphs.iter().map(|glyph| glyph.start).min();
@@ -667,8 +696,7 @@ impl Paragraph {
     /// 看得出连着下一行。
     pub fn spans(&self, range: Range<usize>) -> Vec<Rect> {
         let mut spans = Vec::new();
-        let lines = self.cursor(range.start).line..self.cursor(range.end).line + 1;
-        let mut runs = self.rows(lines).peekable();
+        let mut runs = self.rows(self.lines_of(&range)).peekable();
         while let Some(run) = runs.next() {
             let start = self.starts[run.line_i];
             let within = range.start.max(start) - start..range.end.max(start) - start;
@@ -887,6 +915,9 @@ impl Glyphs {
         }
     }
 }
+
+#[path = "paragraph_retype.rs"]
+mod retype;
 
 #[cfg(test)]
 #[path = "paragraph_tests.rs"]

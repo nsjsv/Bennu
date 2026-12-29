@@ -38,9 +38,8 @@ impl<S: 'static> TextInput<S> {
         // 把输入法关了又开，输入法关的时候替按住的键补一个松开：长按删除只删一个字。还没排过的等排版。
         if let Some(shaped) = &mut self.shaped {
             if shaped.text.text() != shown.text {
-                let old = shaped.reshape(self.lines, cx.text(), &shown.text);
                 self.motion
-                    .typed(&old, shaped.preedit.clone(), &shaped.text);
+                    .typed(shaped, self.lines, cx.text(), &shown.text);
                 cx.invalidate(Change::LAYOUT);
             }
             self.retarget(shown);
@@ -62,7 +61,7 @@ impl<S: 'static> TextInput<S> {
         self.motion.aim(shaped, self.lines, self.has_focus);
     }
 
-    /// 粘贴、拖进来的东西插到光标处：文件按路径一个一行；值是一行的（单行、折着行的）换行换成空格。
+    /// 粘贴、拖进来的东西插到光标处：文件按路径一个一行；值是一行的（单行、折着行的）换行换成空格，太长的截断。
     pub(super) fn insert_transfer(&mut self, transfer: &Transfer) {
         let text = match transfer {
             Transfer::Text(text) => text.clone(),
@@ -74,7 +73,12 @@ impl<S: 'static> TextInput<S> {
             | Transfer::Formats(_) => return,
         };
         let text = match self.lines {
-            Lines::Single | Lines::Folded { .. } => text.replace(['\r', '\n'], " "),
+            Lines::Single | Lines::Folded { .. } => {
+                let letters = text.chars().take(LONGEST_LINE);
+                letters
+                    .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+                    .collect()
+            }
             Lines::Multi { .. } => text,
         };
         self.edit.insert(&text);
@@ -180,6 +184,10 @@ impl<S: 'static> TextInput<S> {
         }
     }
 }
+
+/// 值是一行的框一次最多贴进多少个字：一行没法只排一部分，不小心把几兆的东西贴进地址栏、搜索框，之后每打一个字都要卡
+/// 几秒。这么长排一遍几十毫秒。
+const LONGEST_LINE: usize = 32_767;
 
 /// 密码框里每个字画成的点。
 const MASK: char = '•';

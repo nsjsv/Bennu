@@ -99,3 +99,18 @@ fn media_streams_active_while_video_preview_is_playing() {
     assert!(media.video.is_some_and(|segment| segment.path == path));
     assert!(media.animated_image.is_none());
 }
+
+/// 设备列表不等有人插拔才来：窗口一开就先给一份。
+#[tokio::test]
+async fn an_opened_chooser_gets_its_devices_without_waiting_for_a_change() {
+    use futures::StreamExt;
+    let window = window::Id::unique();
+    let first = Box::pin(crate::subscriptions::device_lists(&window))
+        .next()
+        .await;
+    let Some(Message::Session(for_window, SessionMessage::SidebarPartLoaded(part))) = first else {
+        panic!("the first thing that arrives is a part of the sidebar");
+    };
+    assert_eq!(for_window, window);
+    assert!(matches!(*part, picker_session::SidebarPart::Devices { .. }));
+}

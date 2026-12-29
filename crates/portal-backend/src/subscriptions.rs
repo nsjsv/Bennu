@@ -15,7 +15,7 @@ use bennu_preview::video_preview::video_preview_subscription;
 use tokio::sync::mpsc;
 
 use crate::dbus_file_chooser::BridgeEvent;
-use crate::picker_session::SessionMessage;
+use crate::picker_session::{load_devices, SessionMessage};
 use crate::{Message, PickerDaemon};
 
 /// 门户要一直听着的（框架无关）。
@@ -44,8 +44,9 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
             .folder_preview_subscription()
             .map(Message::Preview),
     );
-    // 各选择窗看着的文件夹：有变化就重读（订阅身份 = 窗口 + 文件夹，不再看的自然撤掉）。
+    // 各选择窗的设备列表，和看着的文件夹：有变化就重读（订阅身份 = 窗口 + 文件夹，不再看的自然撤掉）。
     for (window, session) in &daemon.windows {
+        subscriptions.push(Subscription::run_with(*window, device_lists));
         for directory in session.watched_directories() {
             subscriptions.push(Subscription::run_with(
                 WatchedDirectory {
@@ -72,6 +73,20 @@ pub(crate) fn subscription(daemon: &PickerDaemon) -> Subscription<Message> {
         subscriptions.push(video_preview_subscription(segment).map(Message::Preview));
     }
     Subscription::batch(subscriptions)
+}
+
+/// 设备列表：打开时读一次，插上、拔掉、挂上后再读。第一次还没读完就开始听，那期间插上的不会漏；
+/// 两次读同时在跑也按先后报，先读的不会盖掉后读的。
+pub(crate) fn device_lists(window: &bennu_ui_types::window::Id) -> impl Stream<Item = Message> {
+    let window = *window;
+    stream::once(async {})
+        .chain(desktop_linux::storage_changes())
+        .map(|()| load_devices())
+        .buffered(2)
+        .map(move |devices| {
+            Message::Session(window, SessionMessage::SidebarPartLoaded(Box::new(devices)))
+        })
+        .chain(stream::pending())
 }
 
 /// 变化攒这么久报一次，与主程序同值：解压、批量复制时不至于每个文件重读一次。

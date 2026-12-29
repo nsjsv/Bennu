@@ -92,7 +92,7 @@ fn parse_clip_time(text: &str) -> Result<Option<Duration>, ConvertInputError> {
     let seconds = seconds_text
         .parse::<f64>()
         .ok()
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+        .filter(|seconds| *seconds >= 0.0)
         .filter(|seconds| larger_units.is_empty() || *seconds < 60.0)
         .ok_or(ConvertInputError::Trim)?;
     let mut total = seconds;
@@ -106,7 +106,9 @@ fn parse_clip_time(text: &str) -> Result<Option<Duration>, ConvertInputError> {
         }
         total += f64::from(value) * 60f64.powi(index as i32 + 1);
     }
-    Ok(Some(Duration::from_secs_f64(total)))
+    Duration::try_from_secs_f64(total)
+        .map(Some)
+        .map_err(|_| ConvertInputError::Trim)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,7 +331,16 @@ mod tests {
         assert_eq!(parse_clip_time("1:30"), seconds(90.0));
         assert_eq!(parse_clip_time("75:00"), seconds(4500.0));
         assert_eq!(parse_clip_time("1:02:03.5"), seconds(3723.5));
-        for invalid in ["1:60", "1:60:00", "abc", "1::2", "-5", "1:2:3:4", "1.5:00"] {
+        for invalid in [
+            "1:60",
+            "1:60:00",
+            "abc",
+            "1::2",
+            "-5",
+            "1:2:3:4",
+            "1.5:00",
+            "99999999999999999999",
+        ] {
             assert_eq!(
                 parse_clip_time(invalid),
                 Err(ConvertInputError::Trim),

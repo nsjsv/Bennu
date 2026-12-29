@@ -1,5 +1,5 @@
-//! 所有 GIO 操作共用的一个常驻线程。GIO 对象只能在拥有它的线程与 thread-default
-//! `MainContext` 上使用；进程级 `VolumeMonitor` 要由一直在跑的主循环驱动，设备拔出等信号
+//! 所有 GIO 操作共用的一个常驻线程，跑的是 GLib 的全局默认主循环，进程里没有别人跑它。GIO 对象只能在拥有它的线程与
+//! 它的 `MainContext` 上使用；进程级 `VolumeMonitor` 要由一直在跑的主循环驱动，设备拔出等信号
 //! 才会继续更新（见 gvfs-device-guidelines）。调用方的闭包在该线程上构造 future，作为主循环
 //! 上的本地任务执行，彼此不阻塞——一个慢的网络挂载不会挡住设备刷新。跨线程只返回纯 Rust 值。
 
@@ -51,7 +51,9 @@ impl GioRuntime {
         thread::Builder::new()
             .name("bennu-gio".to_owned())
             .spawn(move || {
-                let context = MainContext::new();
+                // 手机、相机插拔时 GVfs 把「变了」放进全局默认的主循环里报，不管监视器是在哪个线程建的：自己另建一个的话，
+                // 名单更新了却没人知道，要重开程序才看得见。
+                let context = MainContext::default();
                 let spawner = context.clone();
                 context.block_on(async move {
                     let monitor = gio::VolumeMonitor::get();
@@ -145,7 +147,7 @@ mod tests {
             run_on_gio_thread(|_| async {
                 (
                     thread::current().id(),
-                    MainContext::thread_default().is_some(),
+                    MainContext::ref_thread_default().is_owner(),
                 )
             })
         };
@@ -155,6 +157,21 @@ mod tests {
         assert!(first.1 && second.1);
         assert_eq!(first.0, second.0);
         assert_ne!(first.0, thread::current().id());
+    }
+
+    /// 手机插拔是 GVfs 放在这里报的，没人跑它就永远收不到。
+    #[tokio::test]
+    async fn what_is_put_on_the_default_main_loop_runs_on_the_gio_thread() {
+        let gio_thread = run_on_gio_thread(|_| async { thread::current().id() });
+        let gio_thread = gio_thread.await.unwrap();
+        let (sender, receiver) = oneshot::channel();
+        gio::glib::idle_add_once(move || {
+            let _ = sender.send(thread::current().id());
+        });
+
+        let ran_on = tokio::time::timeout(Duration::from_secs(5), receiver).await;
+
+        assert_eq!(ran_on.expect("没有人跑它").unwrap(), gio_thread);
     }
 
     #[tokio::test]

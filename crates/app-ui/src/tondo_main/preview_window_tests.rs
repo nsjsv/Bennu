@@ -26,7 +26,8 @@ pub(in crate::tondo_main) fn shell_with(user_config: crate::config::UserConfig) 
         executor: tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
-            .expect("测试里建得了运行时"),
+            .expect("测试里建得了运行时")
+            .into(),
         handle: None,
         boot: None,
         listening: HashMap::new(),

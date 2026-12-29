@@ -80,6 +80,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use desktop_linux::{
     file_clipboard_bytes, DesktopActivationEvent, DesktopActivationRuntime, FILE_CLIPBOARD_MIMES,
@@ -105,6 +106,10 @@ use crate::ui_request::{ClipboardTarget, TextSelection, UiRequest};
 
 const APP_ID: &str = "bennu";
 
+/// 窗口都关了以后，还在读盘的线程最多等这么久。要写完的都已经等过了，剩下的读出来也没人看；平时几十毫秒就收完，
+/// 断了的网络盘却永远读不回来，一直等着进程就退不掉。
+const CLOSING_GRACE: Duration = Duration::from_secs(1);
+
 pub(crate) fn run(
     application_launch_request: ApplicationLaunchRequest,
     file_manager_activation: Option<Arc<DesktopActivationRuntime>>,
@@ -116,6 +121,7 @@ pub(crate) fn run(
         .thread_name("bennu-tasks")
         .build()
         .expect("建 tokio 运行时只在系统资源耗尽时失败，那样也开不了窗口");
+    let executor = Arc::new(executor);
     // 状态机建起来时就可能起 tokio 的活。
     let runtime = executor.enter();
     let (browser, boot) = FileBrowser::boot_for_tondo(
@@ -127,7 +133,7 @@ pub(crate) fn run(
     drop(runtime);
     let shell = MainShell {
         browser,
-        executor,
+        executor: Arc::clone(&executor),
         handle: None,
         boot: Some(boot),
         listening: HashMap::new(),
@@ -153,12 +159,16 @@ pub(crate) fn run(
         key_instead: None,
         content_keyboard: false,
     };
-    tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID)
+    let ended = tondo_linux::run(Box::new(tondo_ui::Runtime::new(shell)), APP_ID);
+    Arc::into_inner(executor)
+        .expect("另一份在外壳手里，外壳已经跟着窗口没了")
+        .shutdown_timeout(CLOSING_GRACE);
+    ended
 }
 
 pub(crate) struct MainShell {
     pub(crate) browser: FileBrowser,
-    executor: tokio::runtime::Runtime,
+    executor: Arc<tokio::runtime::Runtime>,
     handle: Option<Handle<MainShell>>,
     /// 启动时的活：界面线程开始跑、有了句柄才能交回结果，那时再放出去。
     boot: Option<Task<Message>>,

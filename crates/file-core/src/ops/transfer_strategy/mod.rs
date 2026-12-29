@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod payload_copy;
+mod written_parts;
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -17,6 +18,7 @@ mod tests;
 
 pub(crate) use payload_copy::remove_unfinished_target;
 pub use payload_copy::{copy_regular_file_payload, PayloadCopyOutcome, RegularFilePayloadCopy};
+pub(crate) use written_parts::{keeps_holes, occupied_bytes};
 
 /// 单个普通文件 payload 的搬运方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

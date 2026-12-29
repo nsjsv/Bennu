@@ -2,20 +2,22 @@
 //!
 //! 只在内存里数，不留条目清单：10 万个文件的清单曾经占 120 MB 内存、往状态库写 200 MB。
 //! 空间只算一定要占新空间的部分：同一个文件系统上的移动（改名）、能克隆的文件系统上同盘复制、
-//! 两边都是 btrfs（可能是同一个盘的子卷）、选了「跳过」且目标已在的项都不算；普通文件按目标块大小取整，
-//! 每个目录一块。目标报不出容量（`f_blocks == 0`）不查。没有「仍然复制」，所以只能漏拦不能错拦。
+//! 两边都是 btrfs（可能是同一个盘的子卷）、选了「跳过」且目标已在的项都不算；普通文件按目标块大小取整
+//! （有空洞、复制时会跳过去的只算写过的），每个目录一块。目标报不出容量（`f_blocks == 0`）不查。没有「仍然复制」，所以只能漏拦不能错拦。
 
 use std::collections::HashMap;
+use std::fs::Metadata;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::transfer_strategy::{keeps_holes, occupied_bytes};
 use crate::{FileError, FileOperationControls, TransferConflictStrategy};
 
 pub(crate) const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
 pub(crate) const XFS_SUPER_MAGIC: u64 = 0x5846_5342;
-const BCACHEFS_SUPER_MAGIC: u64 = 0xca45_1a4e;
+pub(crate) const BCACHEFS_SUPER_MAGIC: u64 = 0xca45_1a4e;
 /// 目标盘报不出块大小时按它算。
 const FALLBACK_BLOCK_SIZE: u64 = 4096;
 
@@ -125,8 +127,8 @@ impl TransferSurvey {
                 let target_facts = *facts
                     .entry(target_directory.to_path_buf())
                     .or_insert_with_key(|path| FilesystemFacts::read(path).ok());
-                let block_size = target_facts.map_or(FALLBACK_BLOCK_SIZE, |facts| facts.block_size);
-                let tally = match tally_tree(&request.source, block_size, &controls, &counter) {
+                let footprint = Footprint::between(source_facts, target_facts);
+                let tally = match tally_tree(&request.source, footprint, &controls, &counter) {
                     Ok(tally) => Some(tally),
                     Err(TallyError::Stopped(error)) => return Err(error),
                     Err(TallyError::Unreadable) => None,
@@ -213,14 +215,41 @@ enum TallyError {
     Unreadable,
 }
 
-/// 数一棵树：返回工作量和按 `block_size` 取整后要占的空间（普通文件取整、每个目录一块、链接不占）。
+/// 目标盘上一项占多大地方。
+#[derive(Clone, Copy)]
+struct Footprint {
+    block_size: u64,
+    /// 空洞搬过去还空着：只算写过的。
+    skips_holes: bool,
+}
+
+impl Footprint {
+    fn between(source: Option<FilesystemFacts>, target: Option<FilesystemFacts>) -> Self {
+        let keeps = |facts: Option<FilesystemFacts>| facts.is_some_and(|it| keeps_holes(it.kind));
+        Self {
+            block_size: target.map_or(FALLBACK_BLOCK_SIZE, |facts| facts.block_size),
+            skips_holes: keeps(source) && keeps(target),
+        }
+    }
+
+    fn of_file(self, metadata: &Metadata) -> u64 {
+        let written = match self.skips_holes {
+            true => metadata.len().min(occupied_bytes(metadata)),
+            false => metadata.len(),
+        };
+        written
+            .div_ceil(self.block_size)
+            .saturating_mul(self.block_size)
+    }
+}
+
+/// 数一棵树：返回工作量和在目标盘上要占的空间（普通文件取整、每个目录一块、链接不占）。
 fn tally_tree(
     root: &Path,
-    block_size: u64,
+    footprint: Footprint,
     controls: &FileOperationControls,
     scanned: &AtomicUsize,
 ) -> Result<(TransferTally, u64), TallyError> {
-    let blocks = |bytes: u64| bytes.div_ceil(block_size).saturating_mul(block_size);
     let mut tally = TransferTally::default();
     let mut allocated = 0_u64;
     let mut pending = vec![root.to_path_buf()];
@@ -228,7 +257,7 @@ fn tally_tree(
     if !root_metadata.is_dir() {
         if root_metadata.is_file() {
             tally.bytes = root_metadata.len();
-            allocated = blocks(root_metadata.len());
+            allocated = footprint.of_file(&root_metadata);
         }
         tally.files = 1;
         scanned.fetch_add(1, Ordering::Relaxed);
@@ -236,7 +265,7 @@ fn tally_tree(
     }
     while let Some(directory) = pending.pop() {
         controls.checkpoint_now().map_err(TallyError::Stopped)?;
-        allocated = allocated.saturating_add(block_size);
+        allocated = allocated.saturating_add(footprint.block_size);
         let entries = std::fs::read_dir(&directory).map_err(|_| TallyError::Unreadable)?;
         for entry in entries {
             controls.checkpoint_now().map_err(TallyError::Stopped)?;
@@ -250,7 +279,7 @@ fn tally_tree(
                 tally.files += 1;
                 if metadata.is_file() {
                     tally.bytes = tally.bytes.saturating_add(metadata.len());
-                    allocated = allocated.saturating_add(blocks(metadata.len()));
+                    allocated = allocated.saturating_add(footprint.of_file(&metadata));
                 }
             }
         }

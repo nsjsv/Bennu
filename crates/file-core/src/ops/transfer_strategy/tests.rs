@@ -1,4 +1,4 @@
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, watch};
@@ -240,6 +240,81 @@ async fn progress_events_are_monotonic_and_end_at_total() {
     let last = events.last().unwrap();
     assert_eq!(last.bytes_done, content.len() as u64);
     assert_eq!(last.bytes_total, content.len() as u64);
+}
+
+/// 哪几兆写了字、一共几兆长：开头、中间、末尾有没有空洞都过到，还有整个没写过的。
+#[tokio::test]
+async fn holes_are_skipped_and_stay_holes() {
+    const MIB: u64 = 1 << 20;
+    let directory = tempfile::tempdir().unwrap();
+    let kind = rustix::fs::statfs(directory.path()).unwrap().f_type as u64;
+    if !super::keeps_holes(kind) {
+        println!("临时文件夹在认不得空洞的盘上，没测");
+        return;
+    }
+    let layouts: [(&[u64], u64); 5] = [
+        (&[1, 2, 7], 32),
+        (&[0, 9], 32),
+        (&[0, 31], 32),
+        (&[5], 32),
+        (&[], 32),
+    ];
+    for (index, (parts, length)) in layouts.into_iter().enumerate() {
+        let source_path = directory.path().join(format!("source{index}"));
+        let source = std::fs::File::create(&source_path).unwrap();
+        for part in parts {
+            let mut letters = vec![0; MIB as usize];
+            getrandom::fill(&mut letters).unwrap();
+            source.write_all_at(&letters, part * MIB).unwrap();
+        }
+        // 不是整块长的。
+        source.set_len(length * MIB + 123).unwrap();
+        source.sync_all().unwrap();
+        let metadata = source.metadata().unwrap();
+        for strategy in [
+            PayloadCopyStrategy::KernelRange,
+            PayloadCopyStrategy::KernelSend,
+            PayloadCopyStrategy::UserLoop,
+        ] {
+            let engine = TransferStrategyEngine::probe(metadata.dev(), directory.path());
+            engine.force_strategy(metadata.dev(), metadata.dev(), strategy);
+            let (sender, mut receiver) = mpsc::unbounded_channel::<CopyProgress>();
+            let target_path = directory.path().join(format!("target{index}-{strategy:?}"));
+            let outcome = copy_regular_file_payload(RegularFilePayloadCopy {
+                source: &source_path,
+                target: &target_path,
+                source_device: metadata.dev(),
+                bytes_total: metadata.len(),
+                engine: &engine,
+                controls: &mut running_controls(),
+                progress: Some(&sender),
+            })
+            .await
+            .unwrap();
+            drop(sender);
+            assert_eq!(
+                (outcome.strategy, outcome.bytes),
+                (strategy, metadata.len())
+            );
+            let same = std::fs::read(&target_path).unwrap() == std::fs::read(&source_path).unwrap();
+            assert!(same, "{parts:?} {strategy:?}");
+            let mut completions = 0;
+            while let Some(event) = receiver.recv().await {
+                completions += usize::from(event.bytes_done == event.bytes_total);
+            }
+            assert_eq!(completions, 1, "{parts:?} {strategy:?}");
+            if strategy != PayloadCopyStrategy::UserLoop {
+                let target = std::fs::File::open(&target_path).unwrap();
+                target.sync_all().unwrap();
+                let occupied = super::occupied_bytes(&target.metadata().unwrap());
+                // 有的文件系统写的时候自己多留几兆。
+                assert!(
+                    occupied <= length * MIB / 2,
+                    "{parts:?} {strategy:?} 占了 {occupied}"
+                );
+            }
+        }
+    }
 }
 
 /// 接收方按“开始事件 + 第一条 done == total”判断单个文件完成：每种策略、

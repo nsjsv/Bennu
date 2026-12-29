@@ -4,11 +4,15 @@ use std::io::{self, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use rustix::fs::{copy_file_range, fadvise, ioctl_ficlone, sendfile, Advice};
+use rustix::fs::{
+    copy_file_range, fadvise, ftruncate, ioctl_ficlone, seek, sendfile, Advice,
+    SeekFrom as RawSeekFrom,
+};
 use rustix::io::Errno;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+use super::written_parts::WrittenParts;
 use super::{PayloadCopyStrategy, TransferStrategyEngine};
 use crate::ops::copy::{CopyProgress, FileOperationControls, ProgressSender};
 use crate::FileError;
@@ -49,22 +53,8 @@ pub async fn copy_regular_file_payload(
         controls,
         progress,
     } = copy;
-    let (source_file, target_file, target_device) = open_payload_files(source, target).await?;
-    let copied = copy_into_created_target(
-        CreatedTarget {
-            source,
-            target,
-            source_file,
-            target_file,
-            source_device,
-            target_device,
-        },
-        bytes_total,
-        engine,
-        controls,
-        progress,
-    )
-    .await;
+    let created = open_payload_files(source, target, source_device).await?;
+    let copied = copy_into_created_target(created, bytes_total, engine, controls, progress).await;
     if copied.is_err() {
         // 目标是上面刚新建的，没写完就失败、取消了是自己的半成品，删掉不占盘（2026-12-19 用户定）。
         remove_unfinished_target(target).await;
@@ -94,6 +84,7 @@ struct CreatedTarget<'a> {
     target: &'a Path,
     source_file: File,
     target_file: File,
+    written: WrittenParts,
     source_device: u64,
     target_device: u64,
 }
@@ -110,6 +101,7 @@ async fn copy_into_created_target(
         target,
         mut source_file,
         mut target_file,
+        written,
         source_device,
         target_device,
     } = created;
@@ -145,27 +137,39 @@ async fn copy_into_created_target(
                 .await
             }
             PayloadCopyStrategy::KernelRange => {
-                try_kernel_range(
+                let copy = KernelCopy {
                     source,
                     target,
-                    &source_file,
-                    &target_file,
+                    source_file: &source_file,
+                    target_file: &target_file,
+                    written,
                     controls,
                     progress,
                     bytes_total,
-                )
+                };
+                try_in_kernel(attempted, copy, |offset, most| {
+                    let (mut from, mut to) = (offset, offset);
+                    let (from, to) = (Some(&mut from), Some(&mut to));
+                    copy_file_range(&source_file, from, &target_file, to, most)
+                })
                 .await
             }
             PayloadCopyStrategy::KernelSend => {
-                try_kernel_send(
+                let copy = KernelCopy {
                     source,
                     target,
-                    &source_file,
-                    &target_file,
+                    source_file: &source_file,
+                    target_file: &target_file,
+                    written,
                     controls,
                     progress,
                     bytes_total,
-                )
+                };
+                try_in_kernel(attempted, copy, |mut offset, most| {
+                    // sendfile 只往目标自己的读写位置写。
+                    seek(&target_file, RawSeekFrom::Start(offset))?;
+                    sendfile(&target_file, &source_file, Some(&mut offset), most)
+                })
                 .await
             }
             PayloadCopyStrategy::UserLoop => {
@@ -215,25 +219,41 @@ async fn copy_into_created_target(
 
 /// 打开源、新建目标（create_new）、读目标的设备号：放在线程池的同一趟里做。各走一趟时，
 /// 小文件光这三步的线程往返就比搬数据本身还慢。目标设备号在新建之后才拿得到。
-async fn open_payload_files(source: &Path, target: &Path) -> Result<(File, File, u64), FileError> {
-    let (source, target) = (source.to_path_buf(), target.to_path_buf());
-    crate::ops::run_blocking(move || {
+async fn open_payload_files<'a>(
+    source: &'a Path,
+    target: &'a Path,
+    source_device: u64,
+) -> Result<CreatedTarget<'a>, FileError> {
+    let paths = (source.to_path_buf(), target.to_path_buf());
+    let (source_file, target_file, written, target_device) = crate::ops::run_blocking(move || {
+        let (source, target) = paths;
         let open = || -> io::Result<_> {
             let source_file = std::fs::File::open(&source)?;
             let target_file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&target)?;
+            let written = WrittenParts::of(&source_file, &target_file)?;
             let target_device = target_file.metadata()?.dev();
             Ok((
                 File::from_std(source_file),
                 File::from_std(target_file),
+                written,
                 target_device,
             ))
         };
         open().map_err(|error_source| copy_error(&source, &target, error_source))
     })
-    .await
+    .await?;
+    Ok(CreatedTarget {
+        source,
+        target,
+        source_file,
+        target_file,
+        written,
+        source_device,
+        target_device,
+    })
 }
 
 enum StrategyFailure {
@@ -296,58 +316,81 @@ async fn try_kernel_clone(
     })
 }
 
-async fn try_kernel_range(
-    source: &Path,
-    target: &Path,
-    source_file: &File,
-    target_file: &File,
-    controls: &mut FileOperationControls,
-    progress: Option<&ProgressSender>,
+/// 内核里一块块搬的入参集合；字段含义与外层请求一致。
+struct KernelCopy<'a> {
+    source: &'a Path,
+    target: &'a Path,
+    source_file: &'a File,
+    target_file: &'a File,
+    written: WrittenParts,
+    controls: &'a mut FileOperationControls,
+    progress: Option<&'a ProgressSender>,
     bytes_total: u64,
+}
+
+/// 内核里一块块搬：`move_chunk` 从给的位置起搬最多这么多字节，写到目标的同一个位置。没写过字的地方跳过去，目标里
+/// 也空着。源自己的读写位置一直在开头，降级重试不用重新打开。
+async fn try_in_kernel(
+    strategy: PayloadCopyStrategy,
+    KernelCopy {
+        source,
+        target,
+        source_file,
+        target_file,
+        mut written,
+        controls,
+        progress,
+        bytes_total,
+    }: KernelCopy<'_>,
+    move_chunk: impl Fn(u64, usize) -> rustix::io::Result<usize>,
 ) -> Result<PayloadCopyOutcome, StrategyFailure> {
-    // 内核快拷是同步系统调用：本地文件系统上单块为内核内 memcpy（毫秒级），
-    // 显式偏移量让 fd 自身偏移保持零点，降级重试无需重新打开。
-    let mut source_offset = 0u64;
-    let mut target_offset = 0u64;
-    let mut bytes_done = 0u64;
+    let report = |bytes_done| {
+        if let Some(progress) = progress {
+            let _ = progress.send(CopyProgress {
+                from: source.to_path_buf(),
+                to: target.to_path_buf(),
+                bytes_done,
+                bytes_total,
+            });
+        }
+    };
+    let mut offset = 0u64;
     let mut first_chunk = true;
     loop {
         controls
             .wait_until_running()
             .await
             .map_err(control_failure)?;
-        match copy_file_range(
-            source_file,
-            Some(&mut source_offset),
-            target_file,
-            Some(&mut target_offset),
-            KERNEL_CHUNK_SIZE,
-        ) {
-            Ok(0) => break,
-            Ok(moved) => {
-                bytes_done += moved as u64;
-                first_chunk = false;
-                if let Some(progress) = progress {
-                    let _ = progress.send(CopyProgress {
-                        from: source.to_path_buf(),
-                        to: target.to_path_buf(),
-                        bytes_done,
-                        bytes_total,
-                    });
+        let (start, length) = written
+            .next(source_file, offset)
+            .map_err(|error| StrategyFailure::Io(error.into()))?;
+        let skipped = start > offset;
+        offset = start;
+        match move_chunk(offset, length.min(KERNEL_CHUNK_SIZE as u64) as usize) {
+            Ok(0) => {
+                // 末尾是空洞的，没有字写过去把长度撑到那里。
+                if skipped {
+                    ftruncate(target_file, offset)
+                        .map_err(|error| StrategyFailure::Io(error.into()))?;
+                    report(offset);
                 }
+                break;
+            }
+            Ok(moved) => {
+                offset += moved as u64;
+                first_chunk = false;
+                report(offset);
                 yield_between_chunks().await;
             }
             Err(error) if first_chunk && is_unsupported_device_error(error) => {
-                return Err(StrategyFailure::UnsupportedDevice {
-                    from: PayloadCopyStrategy::KernelRange,
-                });
+                return Err(StrategyFailure::UnsupportedDevice { from: strategy });
             }
             Err(error) => return Err(StrategyFailure::Io(error.into())),
         }
     }
     Ok(PayloadCopyOutcome {
-        strategy: PayloadCopyStrategy::KernelRange,
-        bytes: bytes_done,
+        strategy,
+        bytes: offset,
     })
 }
 
@@ -357,59 +400,6 @@ async fn try_kernel_range(
 /// MiB，进度停在 208 MiB 六秒，目录体积一直在涨）。
 async fn yield_between_chunks() {
     tokio::task::yield_now().await;
-}
-
-/// 跨文件系统时的内核搬运：源按显式偏移读，目标从它自己的读写位置（新建的空文件，从 0 开始）往后写；
-/// 降级重试前 `reset_target_for_retry` 把位置拨回 0。
-async fn try_kernel_send(
-    source: &Path,
-    target: &Path,
-    source_file: &File,
-    target_file: &File,
-    controls: &mut FileOperationControls,
-    progress: Option<&ProgressSender>,
-    bytes_total: u64,
-) -> Result<PayloadCopyOutcome, StrategyFailure> {
-    let mut source_offset = 0u64;
-    let mut bytes_done = 0u64;
-    let mut first_chunk = true;
-    loop {
-        controls
-            .wait_until_running()
-            .await
-            .map_err(control_failure)?;
-        match sendfile(
-            target_file,
-            source_file,
-            Some(&mut source_offset),
-            KERNEL_CHUNK_SIZE,
-        ) {
-            Ok(0) => break,
-            Ok(moved) => {
-                bytes_done += moved as u64;
-                first_chunk = false;
-                if let Some(progress) = progress {
-                    let _ = progress.send(CopyProgress {
-                        from: source.to_path_buf(),
-                        to: target.to_path_buf(),
-                        bytes_done,
-                        bytes_total,
-                    });
-                }
-                yield_between_chunks().await;
-            }
-            Err(error) if first_chunk && is_unsupported_device_error(error) => {
-                return Err(StrategyFailure::UnsupportedDevice {
-                    from: PayloadCopyStrategy::KernelSend,
-                });
-            }
-            Err(error) => return Err(StrategyFailure::Io(error.into())),
-        }
-    }
-    Ok(PayloadCopyOutcome {
-        strategy: PayloadCopyStrategy::KernelSend,
-        bytes: bytes_done,
-    })
 }
 
 /// UserLoop 阶梯位的入参集合;字段含义与外层请求一致。

@@ -17,6 +17,14 @@ fn facts(device: u64, kind: u64) -> FilesystemFacts {
     }
 }
 
+/// 空洞也写满的盘。
+fn whole(block_size: u64) -> Footprint {
+    Footprint {
+        block_size,
+        skips_holes: false,
+    }
+}
+
 fn controls() -> FileOperationControls {
     FileOperationControls::running(CancellationToken::new())
 }
@@ -37,7 +45,8 @@ fn a_tree_counts_files_and_links_and_whole_blocks() {
     let folder = folder(directory.path());
     let scanned = AtomicUsize::new(0);
 
-    let Ok((tally, allocated)) = tally_tree(&folder, 32 * 1024, &controls(), &scanned) else {
+    let Ok((tally, allocated)) = tally_tree(&folder, whole(32 * 1024), &controls(), &scanned)
+    else {
         panic!("the folder is readable");
     };
 
@@ -57,10 +66,32 @@ fn a_tree_counts_files_and_links_and_whole_blocks() {
 fn an_empty_folder_still_counts_as_one_item() {
     let directory = tempdir().unwrap();
     let scanned = AtomicUsize::new(0);
-    let Ok((tally, _)) = tally_tree(directory.path(), 4096, &controls(), &scanned) else {
+    let Ok((tally, _)) = tally_tree(directory.path(), whole(4096), &controls(), &scanned) else {
         panic!("readable");
     };
     assert_eq!(tally, TransferTally { files: 1, bytes: 0 });
+}
+
+/// 虚拟机的硬盘写过 1 MiB、看着 1 TiB：放到认得空洞的盘上只要 1 MiB，不能说放不下；U 盘（exFAT）上要整份写。
+#[test]
+fn a_file_with_holes_needs_only_what_was_written_where_holes_stay() {
+    let directory = tempdir().unwrap();
+    let disk = directory.path().join("disk.img");
+    let file = std::fs::File::create(&disk).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[1; 1 << 20], 5 << 30).unwrap();
+    file.set_len(1 << 40).unwrap();
+    let needed = |target| {
+        let footprint = Footprint::between(Some(facts(1, EXT4_SUPER_MAGIC)), Some(target));
+        let Ok((tally, allocated)) =
+            tally_tree(&disk, footprint, &controls(), &AtomicUsize::new(0))
+        else {
+            panic!("readable");
+        };
+        assert_eq!(tally.bytes, 1 << 40, "进度还是照看着的长度数");
+        allocated
+    };
+    assert!(needed(facts(2, EXT4_SUPER_MAGIC)) < 2 << 20);
+    assert_eq!(needed(facts(2, VFAT_SUPER_MAGIC)), 1 << 40);
 }
 
 #[test]

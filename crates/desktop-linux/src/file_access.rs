@@ -276,7 +276,7 @@ where
     Work: FnOnce() -> Started + Send + 'static,
     Started: std::future::Future<Output = Result<T, FileAccessError>> + 'static,
 {
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         if access == FileAccess::Administrator {
             mount_admin_backend().await?;
         }
@@ -436,7 +436,7 @@ mod tests {
     fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(run_on_gio_thread(move |_| async move { work() }))
+            .block_on(run_on_gio_thread(move || async move { work() }))
             .unwrap()
     }
 }

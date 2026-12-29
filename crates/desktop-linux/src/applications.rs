@@ -72,7 +72,7 @@ pub async fn applications_for_type(
     mime_type: String,
     languages: &'static [&'static str],
 ) -> Result<TypeApplications, OpenError> {
-    let applications = run_on_gio_thread(move |_| async move {
+    let applications = run_on_gio_thread(move || async move {
         let mut listed = HashSet::new();
         let mut unlisted = |apps: Vec<gio::AppInfo>| {
             apps.into_iter()
@@ -117,7 +117,7 @@ async fn shown_applications(
     languages: &'static [&'static str],
     wanted: fn(&gio::AppInfo) -> bool,
 ) -> Result<Vec<Application>, OpenError> {
-    let applications = run_on_gio_thread(move |_| async move {
+    let applications = run_on_gio_thread(move || async move {
         let mut applications = gio::AppInfo::all()
             .into_iter()
             .filter(|app| app.should_show() && wanted(app))
@@ -135,7 +135,7 @@ pub async fn default_application(
     mime_type: String,
     languages: &'static [&'static str],
 ) -> Result<Option<Application>, OpenError> {
-    let application = run_on_gio_thread(move |_| async move {
+    let application = run_on_gio_thread(move || async move {
         gio::AppInfo::default_for_type(&mime_type, false)
             .and_then(|app| application(&app, languages))
     })
@@ -152,7 +152,7 @@ pub async fn open_path(
     let path = path.as_ref().to_path_buf();
     let mime_type = mime_type.to_owned();
     let context = context.clone();
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         let app = gio::AppInfo::default_for_type(&mime_type, false)
             .and_then(|app| app.downcast::<DesktopAppInfo>().ok())
             .ok_or_else(|| OpenError::NoDefaultApplication {
@@ -193,7 +193,7 @@ impl DefaultOpenings {
 
 /// `files` 是路径和它的类型。
 pub async fn default_openings(files: Vec<(PathBuf, String)>) -> Result<DefaultOpenings, OpenError> {
-    let openings = run_on_gio_thread(move |_| async move {
+    let openings = run_on_gio_thread(move || async move {
         // 类型 → 默认程序和它是不是一个文件一个进程；同类型的文件只问一次。
         let mut defaults = HashMap::<String, Option<(String, bool)>>::new();
         let mut openings = DefaultOpenings::default();
@@ -240,7 +240,7 @@ pub async fn open_paths_with(
     context: &LaunchContext,
 ) -> Result<(), OpenError> {
     let context = context.clone();
-    run_on_gio_thread(move |_| async move {
+    run_on_gio_thread(move || async move {
         let (program, default_not_saved) = match default_for {
             Some(mime_type) => Program::saved_as_default(launch, &mime_type)?,
             None => (Program::of(launch)?, None),

@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use gio::prelude::{DriveExt, FileExt, MountExt, VolumeExt, VolumeMonitorExt};
 use thiserror::Error;
 
-use crate::gio_runtime::{run_on_gio_thread, GioRuntimeError};
+use crate::gio_runtime::{
+    run_on_gio_thread, volume_monitor, volume_monitor_if_up, GioRuntimeError,
+};
 use crate::gvfs_paths::{default_gvfs_fuse_root, resolve_gvfs_mount_path, GvfsMountPathError};
 use crate::storage_devices::{
     StorageDevice, StorageDeviceAccess, StorageDeviceId, StorageDeviceMountState,
@@ -45,28 +47,35 @@ struct GvfsVolumeFacts {
     activation_root_is_native: Option<bool>,
 }
 
+/// 设备监视器还没起来时一个也没有，不让硬盘、U 盘等它：起来时 [`crate::storage_changes`] 报一次，那时再列。
 pub(super) async fn load_gvfs_storage_devices() -> Result<Vec<StorageDevice>, GvfsDeviceError> {
-    Ok(run_on_gio_thread(|monitor| async move { gvfs_storage_devices(&monitor) }).await?)
+    let devices = run_on_gio_thread(|| async {
+        volume_monitor_if_up().map_or_else(Vec::new, |monitor| gvfs_storage_devices(&monitor))
+    });
+    Ok(devices.await?)
 }
 
 pub(super) async fn mount_gvfs_storage_device(
     identity: String,
 ) -> Result<PathBuf, GvfsDeviceError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_on_gio_thread(move || async move {
+        let monitor = volume_monitor().await;
         mount_gvfs_storage_device_on_context(&monitor, identity).await
     })
     .await?
 }
 
 pub(super) async fn unmount_gvfs_storage_device(identity: String) -> Result<(), GvfsDeviceError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_on_gio_thread(move || async move {
+        let monitor = volume_monitor().await;
         unmount_gvfs_storage_device_on_context(&monitor, identity).await
     })
     .await?
 }
 
 pub(super) async fn remove_gvfs_storage_device(identity: String) -> Result<(), GvfsDeviceError> {
-    run_on_gio_thread(move |monitor| async move {
+    run_on_gio_thread(move || async move {
+        let monitor = volume_monitor().await;
         remove_gvfs_storage_device_on_context(&monitor, identity).await
     })
     .await?

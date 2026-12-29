@@ -425,7 +425,7 @@ fn without_an_answer_the_login_prompt_goes_back_to_the_user() {
 
 #[tokio::test]
 async fn mount_operation_answers_the_first_login_request_and_declines_the_rest() {
-    run_on_gio_thread(|_| async {
+    run_on_gio_thread(|| async {
         let unanswered = Rc::new(RefCell::new(None));
         let operation = mount_operation(
             MountAnswers {
@@ -472,7 +472,7 @@ async fn mount_operation_answers_the_first_login_request_and_declines_the_rest()
 
 #[tokio::test]
 async fn questions_are_answered_only_with_the_users_choice_for_that_question() {
-    run_on_gio_thread(|_| async {
+    run_on_gio_thread(|| async {
         let question = "The identity of the remote computer is unknown.";
         let ask = |answers: MountAnswers| {
             let unanswered = Rc::new(RefCell::new(None));

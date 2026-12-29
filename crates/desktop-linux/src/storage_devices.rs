@@ -202,6 +202,7 @@ impl From<GvfsDeviceError> for StorageDeviceError {
     }
 }
 
+/// 手机、相机那一路还没起来时先给别的，起来后 [`crate::storage_changes`] 会报一次。
 pub async fn load_storage_devices() -> StorageDeviceSnapshot {
     let (udisks_result, gvfs_result, mounts) = tokio::join!(
         load_udisks_storage_devices(),

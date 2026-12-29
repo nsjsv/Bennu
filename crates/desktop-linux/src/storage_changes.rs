@@ -7,7 +7,7 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 use zbus::message::Type as MessageType;
 use zbus::{Connection, MatchRule, MessageStream};
 
-use crate::gio_runtime::run_on_gio_thread;
+use crate::gio_runtime::{run_on_gio_thread, volume_monitor};
 
 /// 一次插入或挂载会连发十几个信号；安静这么久才算一次变化。
 const CHANGE_SETTLE: Duration = Duration::from_millis(200);
@@ -28,7 +28,7 @@ const MOUNT_TABLE_SIGNALS: [&str; 2] = ["mounts-changed", "mountpoints-changed"]
 ///
 /// 两路来源缺一不可：GIO VolumeMonitor 覆盖挂载和 gvfs 的卷（含网络位置），
 /// 但没装 gvfs 时它看不到未挂载的块设备，那部分只有 UDisks2 的信号能报出来。
-/// 任一路连不上只记一条警告，另一路照常工作。
+/// 任一路连不上只记一条警告，另一路照常工作。VolumeMonitor 起来得慢，接上它时也报一次。
 pub fn storage_changes() -> impl Stream<Item = ()> + Send + 'static {
     let changes = stream::select(gio_volume_changes(), udisks_changes());
     stream::unfold(changes, |mut changes| async move {
@@ -40,13 +40,16 @@ pub fn storage_changes() -> impl Stream<Item = ()> + Send + 'static {
 
 fn gio_volume_changes() -> BoxStream<'static, ()> {
     let (sender, mut receiver) = mpsc::unbounded_channel();
-    let connected = run_on_gio_thread(move |monitor| async move {
+    let connected = run_on_gio_thread(move || async move {
         // GIO 对象只能在 bennu-gio 线程上用：信号在这里连，也要在这里断，
         // 所以挂一个本地任务等到流被丢弃（发送端关闭）再断开。
         let table = gio_unix::MountMonitor::get();
-        let volume_signals = connect_changes(&monitor, &VOLUME_MONITOR_SIGNALS, &sender);
         let table_signals = connect_changes(&table, &MOUNT_TABLE_SIGNALS, &sender);
         MainContext::ref_thread_default().spawn_local(async move {
+            let monitor = volume_monitor().await;
+            let volume_signals = connect_changes(&monitor, &VOLUME_MONITOR_SIGNALS, &sender);
+            // 接上之前列的可能没有手机、相机，那之前的插拔也没人报：叫人再列一次。
+            let _ = sender.send(());
             sender.closed().await;
             for signal in volume_signals {
                 monitor.disconnect(signal);
